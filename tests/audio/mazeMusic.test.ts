@@ -255,6 +255,26 @@ test('a new zone asked for too near a bar line takes the one after, so the ease 
   expect(v.state.zone).toBe(5);
 });
 
+test('a jump in urgency while a zone change waits still brings the pad and the pulse back up after it', () => {
+  // At 80 bpm, zone 3 asked for 1.4 s before a bar line: it is due at the one after, its ease down planned 2.9 s on.
+  // Urgency then jumps to 1 (a time jump): at 130 bpm both bar lines come sooner, the second before that ease down.
+  const { v } = newVoice();
+  v.play(1, 0, 0);
+  const i = bank(v);
+  const [t0] = barLines(i);
+  const asked = frames(v, 1 + 1 / 60, t0 + barSeconds(mazeTempo(0)) - 1.4, 0, 0) + 1 / 60;
+  v.play(asked, 3, 0);
+  const [down] = i.shift.gain.events;
+  expect(down[2]).toBeCloseTo(asked + 2.9, 1);
+  const end = frames(v, asked + 1 / 60, asked + 8, 3, 1);
+  const flip = barLines(i).filter((t) => t > asked)[1];
+  expect(flip).toBeLessThan(down[2]); // the bar line the change was due at came before its planned ease down
+  expect(padAt(i, flip, ZONE_MUSIC[3].root)).toEqual(degrees(ZONE_MUSIC[3].chords[0]));
+  expect(v.state.zone).toBe(3);
+  expect(i.shift.gain.settles()).toBe(1);
+  expect(valueAt(i.shift.gain, end, 1)).toBeGreaterThan(0.9);
+});
+
 test('a new zone whose bar line a stop took back still comes in once the music picks up', () => {
   const { v } = newVoice();
   const u = 0.5, d = ZONE_MUSIC[3];
@@ -372,6 +392,24 @@ test('back in while the fade still sounds, it picks up where it was: flickering 
     expect(Math.abs(k - Math.round(k))).toBeLessThan(1e-6);
   }
   expect(all.filter((t) => t > now - 2).length).toBeGreaterThanOrEqual(Math.floor(2 / (2 * step)) - 1); // a tick every second step
+});
+
+test('new nodes after a release take the mix again, at the same urgency as before', () => {
+  // Played, stopped, the release over (a play after it lets the old nodes go), then played at the same urgency.
+  const { v } = newVoice();
+  const now = frames(v, 1, 2, 2, 0.5);
+  const first = bank(v);
+  v.stop(now, 1);
+  v.play(now + 2.5, 2, 0.5);
+  const again = bank(v);
+  expect(again).not.toBe(first);
+  for (const k of ['drone', 'pad', 'pulse', 'tick'] as const) expect(again.layers[k].gain.settles()).toBeGreaterThan(0);
+  // Let go at once, mid-play (dispose), with no stop before it: the next nodes still take the mix.
+  v.dispose();
+  v.play(now + 3, 2, 0.5);
+  const third = bank(v);
+  expect(third).not.toBe(again);
+  for (const k of ['drone', 'pad', 'pulse', 'tick'] as const) expect(third.layers[k].gain.settles()).toBeGreaterThan(0);
 });
 
 test('the pulse sits apart from the heartbeat', () => {

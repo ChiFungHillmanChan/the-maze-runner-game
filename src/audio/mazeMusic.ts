@@ -322,6 +322,7 @@ export class MazeVoice {
     this.bank = null;
     this.sounding = false;
     this.silentBy = -Infinity;
+    this.mixedAt = NaN; // the next bank's layers start at 0, so its first play mixes them, whatever the urgency
     if (!b) return;
     for (const src of b.sources) {
       try {
@@ -387,6 +388,9 @@ export class MazeVoice {
       this.zone = this.want;
       this.bar = 0;
       this.retune = DRONE.glide;
+      // The ease down was planned at the tempo of its asking: after a jump in urgency the bar line can come before it,
+      // so whatever of it is still to come is taken back, and the ease up always ends at 1.
+      b.shift.gain.cancelScheduledValues(t);
       b.shift.gain.setTargetAtTime(1, t, ZONE_EASE / 3);
     }
     const z = ZONE_MUSIC[this.zone], chord = z.chords[this.bar % z.chords.length];
