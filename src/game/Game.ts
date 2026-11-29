@@ -266,11 +266,12 @@ export class Game {
     const { pages, caught, nightsOutside, coreDoorOpen } = save;
     Object.assign(this.run, { pages: [...pages], caught, nightsOutside, coreDoorOpen });
     this.view = createScene(renderer, opts.graphics.effective());
-    // From here a throw (a system that fails to build) is rethrown as it was, once two things are freed: the people,
-    // when they are made by then (ended, so their kit landing later builds and compiles nothing), then the scene kit
-    // (the Finish unbound, so nothing is in play over the title, and the warm the early compile asked for draws
-    // nothing). Nothing else built before the throw is freed: GameUi's elements stay in uiRoot, Input's listeners on
-    // the document, and the other systems as they are (jank-yard review, Minor 1; jtidy review 1, Important 2).
+    // From here a throw (a system that fails to build) is rethrown as it was, once what holds the page is freed, each
+    // only if made by then and in dispose()'s order: the input and the pointer control (their listeners off the page);
+    // the people (ended, so their kit landing later builds and compiles nothing); GameUi (its elements out of uiRoot);
+    // then the scene kit (the Finish unbound, so nothing is in play over the title, and the warm the early compile asked
+    // for draws nothing). The other systems stay as they are (jank-yard review, Minor 1; jtidy review 1, Important 2;
+    // the jtidy follow-up).
     try {
       const tex = makeTextures();
       const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -392,7 +393,13 @@ export class Game {
       void this.compileAll();
     } catch (e) {
       try {
-        freeAll([() => this.peopleSystem?.dispose(), () => this.view.dispose()]); // the people first, as dispose() orders them
+        freeAll([
+          () => this.input?.dispose(),
+          () => this.control?.dispose(),
+          () => this.peopleSystem?.dispose(),
+          () => this.ui?.dispose(),
+          () => this.view.dispose(),
+        ]);
       } catch {
         // the build's own error is the one startFailed reports
       }

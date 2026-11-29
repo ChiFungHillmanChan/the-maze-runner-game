@@ -156,9 +156,12 @@ const fakes = vi.hoisted(() => {
   }
   class Input {
     static last: Input;
+    /** What the next Input made throws, if anything: a build that fails as its input binds (the jtidy follow-up). */
+    static fail: Error | null = null;
     locked = true;
     next: Partial<InputFrame> = {};
     constructor() {
+      if (Input.fail) throw Input.fail;
       Input.last = this;
     }
     poll(): InputFrame {
@@ -244,10 +247,13 @@ const fakes = vi.hoisted(() => {
    */
   const story = { make: null as (() => unknown[]) | null, real: null as unknown as () => unknown[], made: 0 };
   /**
-   * The scene kits made, each with how often it was disposed; with `finish` on, a kit binds the renderer's Finish as
-   * createScene does, compiles through it and unbinds it at dispose (a build that throws, jtidy).
+   * The scene kits made, each with how often it was disposed and what Game had freed before its first dispose; with
+   * `finish` on, a kit binds the renderer's Finish as createScene does, compiles through it and unbinds it at dispose (a
+   * build that throws, jtidy).
    */
-  const kits = { made: [] as { renderer: unknown; disposed: number }[], finish: false, throwOnDispose: false, real: false };
+  const kits = {
+    made: [] as { renderer: unknown; disposed: number; freedFirst: string[] | null }[], finish: false, throwOnDispose: false, real: false,
+  };
   return { Ui, Input, Control, Overlay, Names, freed, story, kits };
 });
 
@@ -285,7 +291,7 @@ vi.mock('../../src/render/scene', async (orig) => {
       scene.background = new THREE.Color();
       const camera = new THREE.PerspectiveCamera();
       scene.add(camera);
-      const made = { renderer, disposed: 0 };
+      const made = { renderer, disposed: 0, freedFirst: null as string[] | null };
       fakes.kits.made.push(made);
       const finish = fakes.kits.finish ? Finish.for(renderer as unknown as THREE.WebGLRenderer) : null;
       finish?.bind(scene, camera, { night: 0, dim: 1, sun: 1 });
@@ -297,6 +303,7 @@ vi.mock('../../src/render/scene', async (orig) => {
         placedFogColor: (out: InstanceType<typeof THREE.Color>) => out.copy(scene.fog!.color),
         dispose() {
           made.disposed++;
+          made.freedFirst ??= [...fakes.freed];
           finish?.unbind();
           if (fakes.kits.throwOnDispose) throw new Error('the kit would not go');
         },
@@ -411,6 +418,7 @@ afterEach(() => {
   fakes.kits.finish = false;
   fakes.kits.throwOnDispose = false;
   fakes.kits.real = false;
+  fakes.Input.fail = null;
 });
 
 /** A run system that records the frames it steps on and the dawns it hears. */
@@ -713,7 +721,7 @@ describe("jank-yard: the run's compile takes in the meshes its build adds after 
 });
 
 describe('a build that throws (jank-yard review, Minor 1; jtidy)', () => {
-  test('a throw after the scene kit is made (a late system, the story here) frees the kit alone and is rethrown as it was: the Finish unbound, nothing in play, and the warm the early compile asked for draws nothing over the title', async () => {
+  test('a throw after the scene kit is made (a late system, the story here) is rethrown as it was, the kit freed: the Finish unbound, nothing in play, and the warm the early compile asked for draws nothing over the title', async () => {
     const { Finish } = await import('../../src/render/gfx/finish');
     const { inPlay } = await import('../../src/render/gfx/inPlay');
     const { MainWarm } = await import('../../src/render/gfx/mainWarm');
@@ -740,7 +748,7 @@ describe('a build that throws (jank-yard review, Minor 1; jtidy)', () => {
       expect(kit.disposed).toBe(1);
       expect(unbind.mock.contexts).toEqual([Finish.for(kit.renderer as THREE.WebGLRenderer)]);
       expect(inPlay()).toBe(false); // the texture bank paints on the title again
-      expect(fakes.freed).toEqual([]); // the other systems built before the throw are not disposed: the people and the kit alone
+      expect(fakes.freed).toEqual(['input', 'control', 'ui']); // and the input, the pointer control and the UI (the jtidy follow-up); the other systems as they are
       const shadowsInBuild = shadow.mock.calls.length;
       await new Promise((go) => setTimeout(go, 0)); // the build's task is over: its warm, asked by the early compile
       expect(main).not.toHaveBeenCalled(); // nothing drawn over the title
@@ -801,6 +809,55 @@ describe('a build that throws, and what it frees (jtidy review 1, Important 2)',
       } finally {
         people.mockRestore();
       }
+    }
+  });
+
+  test("a throw after the UI, the input and the pointer control are made frees them as dispose() does: the input and the control, the people once, the UI, then the kit (the jtidy follow-up)", () => {
+    const end = PeopleSystem.prototype.dispose;
+    const people = vi.spyOn(PeopleSystem.prototype, 'dispose').mockImplementation(function (this: PeopleSystem) {
+      fakes.freed.push('people');
+      end.call(this);
+    });
+    try {
+      expect(failedBuild()).toBe(broken);
+      expect(fakes.freed).toEqual(['input', 'control', 'people', 'ui']); // GameUi's layer out of uiRoot, no listener left on the page
+      expect(people).toHaveBeenCalledOnce(); // never again as one of the systems
+      expect(fakes.kits.made.map((k) => [k.disposed, k.freedFirst])).toEqual([[1, ['input', 'control', 'people', 'ui']]]); // the kit last
+    } finally {
+      people.mockRestore();
+    }
+  });
+
+  test('a throw as the input binds, before the pointer control and the people, frees the UI and the kit and nothing not made (the jtidy follow-up)', () => {
+    const lost = new Error('the input would not bind');
+    fakes.Input.fail = lost;
+    const people = vi.spyOn(PeopleSystem.prototype, 'dispose');
+    try {
+      let thrown: unknown = null;
+      try {
+        rig();
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown).toBe(lost); // the build's own error, not a TypeError from a part never made
+      expect(fakes.freed).toEqual(['ui']);
+      expect(people).not.toHaveBeenCalled();
+      expect(fakes.kits.made.map((k) => k.disposed)).toEqual([1]);
+    } finally {
+      people.mockRestore();
+    }
+  });
+
+  test("the UI's dispose throwing is swallowed too: the kit after it is still freed, and the build's own error is the one thrown (the jtidy follow-up)", () => {
+    const ui = vi.spyOn(fakes.Ui.prototype, 'dispose').mockImplementation(() => {
+      throw new Error('the UI would not go');
+    });
+    try {
+      expect(failedBuild()).toBe(broken);
+      expect(fakes.freed).toEqual(['input', 'control']);
+      expect(fakes.kits.made.map((k) => k.disposed)).toEqual([1]);
+    } finally {
+      ui.mockRestore();
     }
   });
 });
