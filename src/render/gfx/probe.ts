@@ -118,6 +118,21 @@ export function presetVerdict(samples: readonly number[], stoppedEarly: boolean,
   return Math.max(ms, samples.reduce((sum, x) => sum + x, 0) / samples.length);
 }
 
+/** High's price on the chip: uncapped, the test clears High at 0.88x the game's rate (R6-9's work-rate calibration). */
+export const HIGH_PRICE = 1.22;
+/** Medium's price on the chip: uncapped, the test clears Medium at 0.90x the game's rate (the same calibration). */
+export const MEDIUM_PRICE = 1.19;
+
+/**
+ * What a preset's graphics-chip time is multiplied by before it is judged: the game's cost of that preset, not the test
+ * scene's, so Auto's pick, the early stop and the cut all see the game's time. Low is unpriced. Frame times are
+ * unpriced too: held to the display, they say a frame was ready in time, not what it cost.
+ */
+export function chipPrice(preset: Preset, gpu: boolean): number {
+  if (!gpu) return 1;
+  return preset === 'high' ? HIGH_PRICE : preset === 'medium' ? MEDIUM_PRICE : 1;
+}
+
 export interface ProbeScene {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
@@ -475,7 +490,8 @@ function makeGpuTimer(r: THREE.WebGLRenderer, onSample: (tag: number, ms: number
  *   progress as not fitting (`cut`), with a finite time over its limit (R15h). Never [], so a computer too slow to
  *   finish gets an answer (Low) and is not tested again on every load.
  * - A preset is judged by the graphics chip's own times where the context can read them (they come in a few frames
- *   late), else by the frame times (R22b). It stops early only on times of the kind it is judged by.
+ *   late), else by the frame times (R22b). It stops early only on times of the kind it is judged by. The chip's times
+ *   for High and Medium are priced (chipPrice) before anything judges them, and resolved priced.
  * - [] when stopped by an abort or a hidden page before a preset fitted: nothing was learnt, and it tests again later.
  * - [] for a software chip, without drawing (Auto's answer there is Low, unmeasured).
  * - [] when the test scene could not be set up or a frame failed: no measurement is better than a wrong one.
@@ -579,7 +595,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       const gpu = timer !== null && gpuSamples.length >= MIN_EARLY;
       const n = gpu ? gpuSamples.length : frameSamples.length;
       const sofar = n === 0 ? 0 : gpu ? gpuSum / n : medianMs(frameSamples, sorted);
-      results.push({ preset: presets[idx], ms: Math.max(sofar, 2 * limit(gpu)), gpu, cut: true });
+      results.push({ preset: presets[idx], ms: Math.max(sofar * chipPrice(presets[idx], gpu), 2 * limit(gpu)), gpu, cut: true });
       finish(results);
     };
     const wallCap = setTimeout(cutShort, WALL_CAP_MS);
@@ -717,7 +733,8 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     /** Ends the preset's measuring: records it, and goes on to the next unless it fitted or none is left. */
     const endPreset = (stoppedEarly: boolean): void => {
       const gpu = timer !== null && gpuSamples.length >= MIN_EARLY;
-      const m: Measured = { preset: presets[idx], ms: presetVerdict(gpu ? gpuSamples : frameSamples, stoppedEarly, gpu, sorted), gpu };
+      const ms = presetVerdict(gpu ? gpuSamples : frameSamples, stoppedEarly, gpu, sorted) * chipPrice(presets[idx], gpu);
+      const m: Measured = { preset: presets[idx], ms, gpu };
       results.push(m);
       if (m.ms <= limit(gpu) || ++idx >= presets.length) finish(results);
       else void prepare();
@@ -754,7 +771,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
           // With a timer, only the chip's own times can stop the preset early: the frame times before they come in are
           // not the kind it is judged by. Without one, the frame times' median does (R22b).
           const slow = timer !== null
-            ? gpuSamples.length >= MIN_EARLY && gpuSum / gpuSamples.length > 2 * GPU_FIT_MS
+            ? gpuSamples.length >= MIN_EARLY && (gpuSum / gpuSamples.length) * chipPrice(presets[idx], true) > 2 * GPU_FIT_MS
             : frameSamples.length >= MIN_EARLY && medianMs(frameSamples, sorted) > 2 * FRAME_FIT_MS;
           const full = frameSamples.length >= MEASURE && (!timer || gpuSamples.length >= MEASURE || frameSamples.length >= MEASURE + 30);
           if (slow || full) endPreset(slow);

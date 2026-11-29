@@ -12,7 +12,7 @@ import { MASK_SPAN, MASK_TEXELS } from '../../../src/render/gfx/paint/baseMask';
 import { GROUND_SETS } from '../../../src/render/gfx/paint/groundSets';
 import { setJob, setShape, type CardSet, type SetSpec } from '../../../src/render/gfx/paint/pbr';
 import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
-import { PROBE_LOOK, buildProbeScene, presetVerdict, runProbe } from '../../../src/render/gfx/probe';
+import { HIGH_PRICE, MEDIUM_PRICE, PROBE_LOOK, buildProbeScene, chipPrice, presetVerdict, runProbe } from '../../../src/render/gfx/probe';
 import { CARD_STAND, PROBE_CARDS, PROBE_SHEET } from '../../../src/render/gfx/probeParts';
 import { presetValues, type Device, type GraphicsValues, type Preset } from '../../../src/render/gfx/settings';
 import { WARM_LAYER, depthKind } from '../../../src/render/gfx/shadowWarm';
@@ -733,6 +733,13 @@ test('medianMs with a Float64Array scratch gives the same medians, however big t
   expect(medianMs([], s)).toBe(Infinity);
   expect(medianMs([9, 7, 8], new Float64Array(90))).toBe(8); // the probe's: most of it spare
   expect(presetVerdict([...Array<number>(59).fill(16.7), 214], false, false, new Float64Array(90))).toBe(16.7);
+});
+
+test("r69card resume 3: only the chip's times for High and Medium are priced; Low's and every frame time are not", () => {
+  expect([chipPrice('high', true), chipPrice('medium', true), chipPrice('low', true)]).toEqual([1.22, 1.19, 1]);
+  // Frame times are held to the display (16.7 ms at 60 Hz whatever the frame cost), so a price would push every 60 Hz
+  // screen without a chip timer over FRAME_FIT_MS (16.7 x 1.19 = 19.9 > 18.2): they stay as measured.
+  for (const p of ['high', 'medium', 'low'] as const) expect(chipPrice(p, false)).toBe(1);
 });
 
 test('no samples never fit', () => {
@@ -1606,15 +1613,78 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     rig.setFrameMs(17);
     rig.setHitch(23, 214); // the second measured frame, while no GPU result has come in yet
     const { out } = await probeFor(rig);
-    expect(out).toEqual([{ preset: 'high', ms: 5, gpu: true }]);
+    expect(out).toEqual([{ preset: 'high', ms: 5 * HIGH_PRICE, gpu: true }]); // High's chip time, priced (r69card resume 3)
   });
 
   test("R22b: with a GPU timer, a chip that is slow on its own times still stops early", async () => {
     const rig = rigProbe({ gpuMs: 30 }); // over twice the 12 ms limit
     rig.setFrameMs(17);
     const { out } = await probeFor(rig);
-    expect(out.map((m) => [m.preset, m.ms, m.gpu])).toEqual([['high', 30, true], ['medium', 30, true], ['low', 30, true]]);
+    // Each preset's chip time, priced (r69card resume 3): Low is unpriced.
+    expect(out.map((m) => [m.preset, m.ms, m.gpu])).toEqual([['high', 30 * HIGH_PRICE, true], ['medium', 30 * MEDIUM_PRICE, true], ['low', 30, true]]);
     expect(rig.log.filter((e) => e === 'draw').length).toBeLessThan(3 * (20 + 20)); // each stopped near its tenth GPU time
+  });
+
+  // r69card resume 3: the chip's time for High and Medium is priced before the fit test, by the work-rate calibration
+  // (R6-9 resume 2: uncapped, the test clears High's frames at 0.88x the game's rate and Medium's at 0.90x). Low is unpriced.
+  // A desktop starts at High; a tablet at Medium (R22a).
+  const tablet: Device = { touch: true, shortSide: 820 };
+  const onChip = async (gpuMs: number, d?: Device): Promise<{ out: Measured[]; rig: Rigged }> => {
+    vi.unstubAllGlobals();
+    const rig = rigProbe({ gpuMs });
+    rig.setFrameMs(17);
+    const { out } = await probeFor(rig, undefined, undefined, d);
+    return { out, rig };
+  };
+
+  test("r69card resume 3: Medium's chip time is priced x1.19 against the 12 ms line: 10.08 ms fits, 10.09 does not (12 / 1.19 = 10.084)", async () => {
+    expect(GPU_FIT_MS).toBe(12);
+    const fits = (await onChip(10.08, tablet)).out;
+    expect(fits.map((m) => m.preset)).toEqual(['medium']);
+    expect(fits[0].ms).toBeCloseTo(10.08 * 1.19, 9);
+    expect(fits[0].ms).toBeLessThanOrEqual(GPU_FIT_MS);
+    const over = (await onChip(10.09, tablet)).out;
+    expect(over.map((m) => m.preset)).toEqual(['medium', 'low']);
+    expect(over[0].ms).toBeCloseTo(10.09 * 1.19, 9);
+    expect(over[0].ms).toBeGreaterThan(GPU_FIT_MS);
+    expect(over[1].ms).toBeCloseTo(10.09, 9); // Low is unpriced
+  });
+
+  test("r69card resume 3: High's chip time is priced x1.22 against the 12 ms line: 9.83 ms fits, 9.84 does not (12 / 1.22 = 9.836)", async () => {
+    const fits = (await onChip(9.83)).out;
+    expect(fits.map((m) => m.preset)).toEqual(['high']);
+    expect(fits[0].ms).toBeCloseTo(9.83 * 1.22, 9);
+    expect(fits[0].ms).toBeLessThanOrEqual(GPU_FIT_MS);
+    const over = (await onChip(9.84)).out;
+    expect(over.map((m) => m.preset)).toEqual(['high', 'medium']);
+    expect(over[0].ms).toBeCloseTo(9.84 * 1.22, 9);
+    expect(over[0].ms).toBeGreaterThan(GPU_FIT_MS);
+    expect(over[1].ms).toBeCloseTo(9.84 * 1.19, 9); // Medium at its own price fits
+  });
+
+  test("r69card resume 3: Auto's pick follows the priced times: a chip reading of 10.2 ms picks Low, and 10.0 picks Medium", async () => {
+    const desk900: Device = { touch: false, shortSide: 900 }; // probeFor's device
+    const slow = (await onChip(10.2)).out; // High 12.44 and Medium 12.14, priced: neither fits
+    expect(slow.map((m) => m.preset)).toEqual(['high', 'medium', 'low']);
+    expect(pickPreset('apple', desk900, slow)).toBe('low');
+    const fast = (await onChip(10.0)).out; // High 12.2, over; Medium 11.9, under
+    expect(fast.map((m) => m.preset)).toEqual(['high', 'medium']);
+    expect(pickPreset('apple', desk900, fast)).toBe('medium');
+  });
+
+  test("r69card resume 3: the early stop sees the priced time: 21 ms on the chip stops Medium early (x1.19 is 25, over twice 12), not Low", async () => {
+    const { out, rig } = await onChip(21, tablet);
+    expect(out.map((m) => m.preset)).toEqual(['medium', 'low']);
+    expect(out[0].ms).toBeCloseTo(21 * 1.19, 9);
+    expect(out[1].ms).toBeCloseTo(21, 9);
+    const draws: number[] = [];
+    for (const e of rig.log) {
+      if (e === 'first') draws.push(0);
+      else if (e === 'draw' && draws.length > 0) draws[draws.length - 1]++;
+    }
+    expect(draws).toHaveLength(2);
+    expect(draws[0]).toBeLessThan(20 + 20); // Medium: stopped near its tenth GPU time
+    expect(draws[1]).toBeGreaterThanOrEqual(20 + 60); // Low, unpriced, under twice 12: its whole window
   });
 
   test('each preset draws through its own plan: the scene into the scene target at its smoothing, its passes, then the output on the canvas', async () => {
@@ -1652,7 +1722,7 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
   test('with a GPU timer, a measured frame is timed whole: its scene, its passes and the output pass on the canvas', async () => {
     const rig = rigProbe({ gpuMs: 5 });
     const { out } = await probeFor(rig);
-    expect(out).toEqual([{ preset: 'high', ms: 5, gpu: true }]);
+    expect(out).toEqual([{ preset: 'high', ms: 5 * HIGH_PRICE, gpu: true }]); // High's chip time, priced (r69card resume 3)
     const timed = rig.spans.join(' ').match(/q\+ [^q]*q-/g) ?? [];
     expect(timed.length).toBeGreaterThanOrEqual(60);
     for (const span of timed) expect(span).toBe('q+ S O q-');
