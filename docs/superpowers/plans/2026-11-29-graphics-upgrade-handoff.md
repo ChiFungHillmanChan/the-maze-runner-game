@@ -52,7 +52,7 @@ The real-world graphics upgrade puts the whole game in look C, the look the owne
 
 **Stage 1b: light and sky** (hand-off: `2026-11-27-graphics-stage1b-handoff.md`; numbers: `2026-11-27-graphics-stage1b-numbers.md`).
 - Light from the sky (71645a2), Auto's test drawing the new look (4c10598), a night that reads with the Husk's core green from 10 m (95e5747), measured against stage 0 (d47c702), and the how-to (e331cfb). The final review's wave: e5ab8d6.
-- **A caveat since** (d9331f1, in the stage 1b numbers doc's "How it was measured" and in the stage 4 hand-off): Part B's bench smoke run showed the bench from before B5a held by the opening scene's filming in every scene, so the stage 1b and stage 4 bench tables, and any stage 2 row timed on that bench, most likely timed a paused run. They are valid against each other only. B5a's fix marks the opening and the first night seen (f5c6781).
+- **A caveat since** (d9331f1, in the stage 1b numbers doc's "How it was measured" and in the stage 4 hand-off): Part B's bench smoke run showed the bench from before B5a held by the opening scene's filming in every scene, so the stage 1b and stage 4 bench tables most likely timed a paused run. They are valid against each other only. B5a's fix marks the opening and the first night seen (f5c6781).
 
 **Stage 2: the base in look C** (plan: `2026-11-27-graphics-stage2-base.md`).
 - The base composed on the look page (e27711e), grass, flowers and paths (f74652f), fire and air (4e0f11a), the scene hooks (7c6daa4), and the probe drawing grass and a pine (38f43be).
