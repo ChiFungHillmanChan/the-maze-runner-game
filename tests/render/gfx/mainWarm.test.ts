@@ -148,7 +148,7 @@ describe("the main pass's warm draw (jank-yard)", () => {
 
   test('kinds: each new kind once, in the scene\'s order, hidden ones too', () => {
     const { scene, wall, page, figure, crowd, grass, course, spark } = smallScene();
-    expect(new MainWarm().kinds(scene)).toEqual([wall, page, figure, crowd, grass, course, spark].map(mainKind)); // the two walls are one kind
+    expect(new MainWarm().kinds(scene, null)).toEqual([wall, page, figure, crowd, grass, course, spark].map(mainKind)); // the two walls are one kind
   });
 
   test('one draw into a 1 x 1 twin of the scene target: one of each kind, shown, unculled and on the layer the camera alone sees; the lights the frame\'s, the shadow pass not run; a round trip after', () => {
@@ -215,19 +215,19 @@ describe("the main pass's warm draw (jank-yard)", () => {
     const { scene, camera, wall, wall2, page, figure, crowd, grass, course, spark } = smallScene();
     const { renderer, drawn, calls } = stub();
     const warm = new MainWarm(), of = sceneTarget();
-    const all = warm.kinds(scene);
+    const all = warm.kinds(scene, of);
     expect(warm.warm(renderer, scene, camera, of, mainKind(figure))).toBe(true);
     const seen = (i: number): THREE.Object3D[] => drawn[i].meshes.filter((m) => m.seen).map((m) => m.o);
     expect(seen(0)).toEqual([figure]);
     expect(drawn[0].meshes.find((m) => m.o === page)!.shown).toBe(false); // what is not drawn is not shown either
     expect(calls).toEqual(['getError after 1']);
-    expect(warm.kinds(scene)).toEqual(all.filter((k) => k !== mainKind(figure)));
+    expect(warm.kinds(scene, of)).toEqual(all.filter((k) => k !== mainKind(figure)));
     expect(warm.warm(renderer, scene, camera, of, mainKind(figure))).toBe(false);
     expect(warm.warm(renderer, scene, camera, of, 'no such kind')).toBe(false);
     expect(drawn).toHaveLength(1);
     expect(warm.warm(renderer, scene, camera, of, mainKind(wall))).toBe(true);
     expect(seen(1)).toEqual([wall]); // the walls' kind, one draw of it
-    expect(warm.kinds(scene)).toEqual([page, crowd, grass, course, spark].map(mainKind)); // wall2, of its kind, is marked too
+    expect(warm.kinds(scene, of)).toEqual([page, crowd, grass, course, spark].map(mainKind)); // wall2, of its kind, is marked too
     expect(warm.warm(renderer, scene, camera, of)).toBe(true); // the rest, all at once, as the build's
     expect(seen(2)).toEqual([page, crowd, grass, course, spark]);
     expect(wall2.name).toBe('wall2');
@@ -239,7 +239,7 @@ describe("the main pass's warm draw (jank-yard)", () => {
     const warm = new MainWarm(), of = sceneTarget();
     expect(warm.warm(renderer, scene, camera, of)).toBe(true);
     expect(warm.warm(renderer, scene, camera, of)).toBe(false);
-    expect(warm.kinds(scene)).toEqual([]);
+    expect(warm.kinds(scene, of)).toEqual([]);
     expect(drawn).toHaveLength(1);
     const kit = new THREE.Group(); // the people's figures, arriving in a hidden group
     kit.visible = false;
@@ -300,7 +300,7 @@ describe("the main pass's warm draw (jank-yard)", () => {
     expect(mainKind(none)).toBe(mainKind(some));
     const { renderer, drawn } = stub();
     const warm = new MainWarm(), of = sceneTarget();
-    expect(warm.kinds(scene)).toEqual([mainKind(some)]);
+    expect(warm.kinds(scene, of)).toEqual([mainKind(some)]);
     expect(warm.warm(renderer, scene, camera, of)).toBe(true);
     const at = (i: number, o: THREE.Object3D) => drawn[i].meshes.find((m) => m.o === o)!;
     expect([at(0, none).seen, at(0, none).count]).toEqual([false, 0]); // never drawn over an empty instance buffer
@@ -329,6 +329,32 @@ describe("the main pass's warm draw (jank-yard)", () => {
     }
     expect(flags(scene)).toEqual(before);
     expect(herd.count).toBe(0);
+  });
+
+  test("the record is per target kind (switchfix Fix 1): a draw warmed into a 1-sample target is new for a 4-sample one and for the canvas; a kind warmed into the 4-sample target draws into a 4-sample twin and leaves the others new for it; drop makes all new for every kind", () => {
+    const { scene, camera, wall, figure } = smallScene();
+    const { renderer, drawn } = stub();
+    const warm = new MainWarm();
+    const four = sceneTarget();
+    const one = new THREE.WebGLRenderTarget(1920, 1080, { type: THREE.HalfFloatType, samples: 0, depthBuffer: true, depthTexture: new THREE.DepthTexture(1920, 1080), colorSpace: THREE.NoColorSpace });
+    const all = warm.kinds(scene, one);
+    expect(warm.warm(renderer, scene, camera, one)).toBe(true); // Medium's build: every kind into a 1-sample twin
+    expect(drawn[0].target!.samples).toBe(0);
+    expect(warm.kinds(scene, one)).toEqual([]);
+    expect(warm.kinds(scene, four)).toEqual(all); // High's target: another pipeline for every one of them
+    expect(warm.kinds(scene, null)).toEqual(all); // and the canvas (the direct route)
+    expect(warm.warm(renderer, scene, camera, four, mainKind(figure))).toBe(true);
+    expect(drawn[1].target!.samples).toBe(4);
+    expect(drawn[1].meshes.filter((m) => m.seen).map((m) => m.o)).toEqual([figure]);
+    expect(warm.kinds(scene, four)).toEqual(all.filter((k) => k !== mainKind(figure)));
+    expect(warm.kinds(scene, null)).toEqual(all); // the canvas's record is its own
+    expect(warm.warm(renderer, scene, camera, four)).toBe(true); // the rest
+    expect([warm.kinds(scene, one), warm.kinds(scene, four)]).toEqual([[], []]);
+    expect(warm.warm(renderer, scene, camera, one)).toBe(false); // back to Medium: its pipelines stand, nothing twice
+    expect(warm.warm(renderer, scene, camera, new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType, samples: 4, depthBuffer: true, depthTexture: new THREE.DepthTexture(8, 8), colorSpace: THREE.NoColorSpace }))).toBe(false); // another target of a kind warmed
+    warm.drop(); // a restored context: every program and pipeline went with the lost one
+    expect([warm.kinds(scene, one), warm.kinds(scene, four), warm.kinds(scene, null)]).toEqual([all, all, all]);
+    expect(wall.name).toBe('wall');
   });
 
   test('the twin is made again only when the scene target\'s kind changes, or after a restored context (drop); free disposes it', () => {

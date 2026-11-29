@@ -587,7 +587,7 @@ export class Finish {
     const scene = this.scene, camera = this.camera;
     if (scene === null || camera === null || !this.runDrawn || this.lent !== null) return undefined;
     const r = this.renderer;
-    if (this.playWarm === null && this.shadowWarm.kinds(r, scene).length === 0 && this.mainWarm.kinds(scene).length === 0) return undefined;
+    if (this.playWarm === null && this.shadowWarm.kinds(r, scene).length === 0 && this.mainWarm.kinds(scene, this.warmInto()).length === 0) return undefined;
     return this.afterInPlay(scene, camera);
   }
 
@@ -916,17 +916,15 @@ export class Finish {
     try {
       if (depth.length > 0) {
         this.shadowWarm.warm(r, scene, camera, depth[0]);
-        more = depth.length > 1 || this.mainWarm.kinds(scene).length > 0;
+        more = depth.length > 1 || this.mainWarm.kinds(scene, this.warmInto()).length > 0;
       } else {
-        const kinds = this.mainWarm.kinds(scene);
+        const into = this.warmInto();
+        const kinds = this.mainWarm.kinds(scene, into);
         if (kinds.length > 0 && this.compiling > 0) {
           job.parked = true; // a compile in flight may still be building them: the last to settle carries the job on
           return;
         }
-        if (kinds.length > 0) {
-          if (this.current.route === 'passes' && this.target === null) this.make();
-          this.mainWarm.warm(r, scene, camera, this.current.route === 'direct' ? null : this.target, kinds[0]);
-        }
+        if (kinds.length > 0) this.mainWarm.warm(r, scene, camera, into, kinds[0]);
         more = kinds.length > 1;
       }
     } catch (e) {
@@ -935,6 +933,16 @@ export class Finish {
     }
     if (!more) return this.endPlayWarm();
     if (this.current.route === 'passes') this.askSlice(job);
+  }
+
+  /**
+   * What the warm in play's main kinds are drawn for (MainWarm.warm's `into`, whose kind its record is kept by): the
+   * canvas on the direct route, else the scene target, made if missing.
+   */
+  private warmInto(): THREE.WebGLRenderTarget | null {
+    if (this.current.route === 'direct') return null;
+    if (this.target === null) this.make();
+    return this.target;
   }
 
   /**
