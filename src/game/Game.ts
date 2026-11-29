@@ -153,9 +153,10 @@ export interface GameOptions {
    */
   music: Pick<MusicDirector, 'update' | 'stop'>;
   /**
-   * Lets the base music's pieces load (PieceLoader.arm) once the sound's graph is built, and says whether it has: false
-   * till then, as a decode before the graph fails (ruling R24). Asked from MUSIC_ARM_AFTER s after the run's first frame
-   * drawn, each frame until it answers true.
+   * Lets the base music's pieces load (PieceLoader.arm) once the sound's graph is built, as a decode before it fails
+   * (ruling R24), which lifts the hold the run's start put on them (ruling R33). Says whether to stop asking: true once
+   * armed, or where no graph ever comes. Asked from MUSIC_ARM_AFTER s after the run's first frame drawn, each frame
+   * until it answers true.
    */
   armMusic(): boolean;
 }
@@ -237,9 +238,9 @@ export class Game {
   private readonly sound: SoundFrame;
   /** The music director's frame, refreshed in place each frame of play (updateMusic). */
   private readonly musicFrame: MusicFrame = { now: 0, tp: { day: 1, phase: 'day', t: 0 }, place: 'base', zone: -1, talking: false, cutscene: false };
-  /** The rAF time (ms) of the run's first frame drawn, -1 before it; and whether the session has armed the music's loading. */
+  /** The rAF time (ms) of the run's first frame drawn, -1 before it; and whether armMusic has said to stop asking. */
   private firstDrawn = -1;
-  private musicArmed = false;
+  private armSettled = false;
   private readonly dust = new WallDust();
   /** Indexed by page - 1. */
   private readonly pageProps: Object3D[];
@@ -584,12 +585,13 @@ export class Game {
   }
 
   /**
-   * From MUSIC_ARM_AFTER s after the run's first frame drawn, asks the session to let the base music's pieces load,
-   * each frame until it says it has (it waits for the sound's graph: ruling R24), then never again.
+   * From MUSIC_ARM_AFTER s after the run's first frame drawn, asks the session to let the base music's pieces load (and
+   * so lift the hold the run's start put on them), each frame until it says to stop (it waits for the sound's graph:
+   * ruling R24), then never again.
    */
   private armMusicLater(now: number): void {
-    if (this.musicArmed || this.firstDrawn < 0 || now - this.firstDrawn < MUSIC_ARM_AFTER * 1000) return;
-    this.musicArmed = this.opts.armMusic();
+    if (this.armSettled || this.firstDrawn < 0 || now - this.firstDrawn < MUSIC_ARM_AFTER * 1000) return;
+    this.armSettled = this.opts.armMusic();
   }
 
   /** The old graphics tier the values in force draw like (legacyTier), for what still goes by tiers (the people's figures). */

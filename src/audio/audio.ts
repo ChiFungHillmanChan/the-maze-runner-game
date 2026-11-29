@@ -331,6 +331,11 @@ export class AudioEngine {
     return audioContextClass() ? 'locked' : 'unavailable';
   }
 
+  /** The graph is built (a task after unlock()): decode() and the music's calls act only from then. */
+  get ready(): boolean {
+    return this.g !== null;
+  }
+
   /**
    * Call once at idle after load: makes the context, which takes about 100 ms, so the tap that starts a run doesn't.
    * It is left as the browser makes it without a gesture: suspended, or running if the page has already had a gesture;

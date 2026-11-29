@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import type { MusicFrame } from '../../src/audio/musicDirector';
+import { PieceLoader, armWhenReady } from '../../src/audio/musicLoader';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { loadSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
@@ -2026,6 +2027,21 @@ describe('the music (Task 10): the run drives the session\'s director', () => {
     expect(arm).toHaveBeenCalledTimes(3); // the graph built on the third ask
     for (let i = 0; i < 5; i++) r.tick();
     expect(arm).toHaveBeenCalledTimes(3);
+  });
+
+  test("a loader held at the run's start (main.ts startRun: ruling R33) fetches nothing through the build and first frames; the run's own ask lifts the hold", () => {
+    const fetchBytes = vi.fn(() => new Promise<ArrayBuffer>(() => {}));
+    const loader = new PieceLoader(['a.m4a'], () => new Promise<AudioBuffer>(() => {}), fetchBytes);
+    loader.arm(); // the title armed it
+    loader.hold(); // the run's start
+    const r = rig({ armMusic: () => armWhenReady(loader, { ready: true, state: 'running' }) });
+    loader.want(0); // the director asks for a piece from the run's first frame
+    r.tick(0); // the first frame drawn
+    r.tick(1000);
+    r.tick(MUSIC_ARM_AFTER * 1000 - 1050);
+    expect(fetchBytes).not.toHaveBeenCalled();
+    r.tick(50);
+    expect(fetchBytes).toHaveBeenCalledTimes(1);
   });
 
   test('the debug B key jumps to the runners back, where the speed-up begins: today\'s, else the next day\'s through its dawn', () => {
