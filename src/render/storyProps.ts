@@ -69,9 +69,11 @@ const TRAP_LIGHT_Y = 1.0;
 /**
  * The lit trap's fire: the base's (base/fire), trimmed to its flames, embers and sparks, so nothing drifts through the
  * maze's walls and no mist stands round the base's trees. Its flames stand a little taller than the campfire's, over a bed
- * spread across the 1.7 m stack, from the top of the stack's logs (TRAP_FIRE_Y).
+ * spread across the 1.7 m stack, from the top of the stack's logs (TRAP_FIRE_Y). Where there is no bloom (Low, or a device
+ * drawn direct) its stacked flame cards wash out to a flat yellow sheet, so they are lowered there to 0.35 of the glow: the
+ * husk-burns shots on Low read as separate orange flames round a yellow core at 0.35, and still as a yellow mass at 0.55.
  */
-const TRAP_FIRE = { trimmed: true, flameScale: 1.1, bed: 0.85 } as const;
+const TRAP_FIRE = { trimmed: true, flameScale: 1.1, bed: 0.85, lowFlameGain: 0.35 } as const;
 const TRAP_FIRE_Y = 0.54;
 /** Where the core sits: on the floor, held at the chest, and in the socket (up the wall, a little proud of it). */
 const CORE_Y = { loose: 0.24, carried: 1.0, socketed: 1.35 } as const;

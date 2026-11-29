@@ -4,6 +4,8 @@ import { CONFIG } from '../../src/config';
 import { MID, WALL_FACE, cellCenter, cellIdx } from '../../src/core/grid';
 import type { PropView } from '../../src/story/beat';
 import { awareIn } from '../../src/render/gfx/aware';
+import { FIRE_GLOW } from '../../src/render/base/fire';
+import { HIGH, LOW, tell } from './drawCost';
 import { StoryPropsView } from '../../src/render/storyProps';
 
 const at = cellCenter(cellIdx(MID, MID - 12));
@@ -187,6 +189,22 @@ describe('StoryPropsView', () => {
     expect(fire.parent).toBeNull();
     expect(freed).toBe(2);
     expect(textures).toBe(0);
+  });
+
+  test('the trap\'s flames are 0.35 of the glow where there is no bloom (Low), and the glow where it runs (High)', () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    const fire = scene.getObjectByName('storyTrapFire')!;
+    const color = ((fire.getObjectByName('fireFlames') as THREE.Mesh).material as THREE.ShaderMaterial).uniforms.uColor.value as THREE.Color;
+    const glow = new THREE.Color(0xff5a10).multiplyScalar(FIRE_GLOW);
+    const near = (want: number, label: string): void =>
+      [color.r, color.g, color.b].forEach((x, i) => expect(x, `${label} [${i}]`).toBeCloseTo([glow.r, glow.g, glow.b][i] * want, 6));
+    v.apply([view('trap', 'lit')]);
+    for (const [values, gain, label] of [[LOW, 0.35, 'Low'], [HIGH, 1, 'High'], [{ ...HIGH, glow: false }, 0.35, 'High drawn without bloom'], [LOW, 0.35, 'Low again']] as const) {
+      tell(fire, values);
+      near(gain, label);
+    }
+    v.dispose();
   });
 
   test('the core glows in every state, and sits higher carried and socketed than loose', () => {
