@@ -61,6 +61,8 @@ export interface HerdFigure {
   readonly core: number;
   /** Its own seconds: its pulse's clock. */
   readonly clock: number;
+  /** The motion's packed pose (pure/motion.ts' POSE_LEN numbers, in P's order), the same array every frame; absent: the rest pose. */
+  readonly pose?: Float32Array;
 }
 
 export const HERD_NAME = 'husks';
