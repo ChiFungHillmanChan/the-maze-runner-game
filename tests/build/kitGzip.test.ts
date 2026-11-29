@@ -48,3 +48,15 @@ test('a bundle without the kit is a no-op', () => {
   run(bundle);
   expect(JSON.stringify(bundle)).toBe(before);
 });
+
+// The loader's fflate fallback (render/kitLoad) is imported dynamically, so it is a chunk of its own that only browsers
+// without DecompressionStream fetch. It lives under node_modules/three, which manualChunks sends to the three chunk
+// (loaded at start by everyone), so it needs its own rule ahead of that one.
+const output = config.build?.rollupOptions?.output;
+const manualChunks = (Array.isArray(output) ? output[0] : output)?.manualChunks as (id: string) => string | null | undefined;
+
+test('three\'s bundled fflate is a chunk of its own, not part of the three chunk, on either kind of slash', () => {
+  expect(manualChunks('/repo/node_modules/three/examples/jsm/libs/fflate.module.js')).toBe('fflate');
+  expect(manualChunks('C:\\repo\\node_modules\\three\\examples\\jsm\\libs\\fflate.module.js')).toBe('fflate');
+  expect(manualChunks('/repo/node_modules/three/build/three.module.js')).toBe('three');
+});
