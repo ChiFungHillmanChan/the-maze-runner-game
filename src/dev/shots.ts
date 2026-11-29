@@ -1999,7 +1999,7 @@ const pageAt = (tp: TimePoint, metres: number): View => async (game) => {
 };
 
 /** The burn's moment (huskBurns): its Husk in the fire after "It's right there", before the first flash hides it. */
-const BURN_AT = 2;
+export const BURN_AT = 2;
 /** How far out of the dead end from the trap's centre the burn's Husk stands: in the fire (FIRE.burnRadius is 1.5 m). */
 const BURN_HUSK_OUT = 1.2;
 /** How far back into the dead end from the trap's centre the scene's camera stands (scenes/act34's BEHIND_FIRE). */
@@ -2058,10 +2058,52 @@ const HUSK_CLEAR = { half: 0.5, y1: 2.1 } as const;
 /** A mist crop: this far to the side of its sheet's middle (away from the Husk), and this many m each way. */
 const MIST_SIDE = 0.7;
 const MIST_HALF = 0.3;
-/** The burn's `still`: a face of the dead end's side walls, above the mist (its sheets reach about 2.1 m), this big each way along the wall. */
-const BURN_STILL = { y0: 2.3, y1: 2.8, half: 0.3 } as const;
-/** Where along the dead end's run (m out from its centre) `still` is tried, nearest its mouth first. */
-const BURN_STILL_ALONG = [1.6, 1.0, 0.4] as const;
+/**
+ * The burn's `still`: a face of the dead end's side walls above the mist (its sheets reach 2.08 m), BURN_STILL.half m each
+ * way along the wall and from y0 to y1 up it. The burn's camera stands 1.3 m back in the dead end at the player's eye
+ * (1.7 m) and looks out of it, 17 degrees down, so the top of the frame cuts the side walls low: only 2.2 to 2.5 m at the
+ * mouth end, and a sliver further in (a face of 2.3 to 2.8 m, as this was, never fits), and the back wall is
+ * behind the eye. This is the band between the mist and the frame's top, at the mouth end where that is highest. Nothing
+ * that moves of itself reaches it: the trap's flames and glow stop at 2.0 m, tufts and rocks at 0.6 m, the mist at 2.08 m,
+ * the base's campfire (its flicker, its motes) is over 80 m off, and the Husk's box ends at 2.1 m. The Husk's core light
+ * (6 m) and the trap's light (10 m) do reach it, but the first is read as its period mean like every crop, and the second
+ * is steady while the scene is held at BURN_AT (the burn's flashes come from 3.3 s).
+ */
+const BURN_STILL = { y0: 2.2, y1: 2.4, half: 0.25 } as const;
+/** Where along the dead end's run (m out from its centre) `still` is tried, the mouth end first: its far edge is the cell's own wall's end, 1.7 m. */
+const BURN_STILL_ALONG = [1.45, 1.35, 1.25] as const;
+
+/**
+ * The faces wind-burn-a's `still` may take, the first to fit first: BURN_STILL_ALONG on either side wall of the dead end
+ * whose trap stands at (x, z) and faces out along (ux, uz), BURN_STILL.half each way along the wall and BURN_STILL.y0 to
+ * BURN_STILL.y1 up it.
+ */
+export function burnStillFaces(site: { x: number; z: number; ux: number; uz: number }): WorldPoint[][] {
+  const { x, z, ux, uz } = site;
+  return BURN_STILL_ALONG.flatMap((a) => [1, -1].map((side) =>
+    face(x - side * uz * WALL_FACE + ux * a, z + side * ux * WALL_FACE + uz * a, ux, uz, BURN_STILL.half, BURN_STILL.y0, BURN_STILL.y1),
+  ));
+}
+
+/** The first of burnStillFaces that `clear` takes, or null. */
+export function burnStill(site: { x: number; z: number; ux: number; uz: number }, clear: (points: WorldPoint[]) => boolean): WorldPoint[] | null {
+  return burnStillFaces(site).find(clear) ?? null;
+}
+
+/**
+ * Whether a face is a fit crop on the burn's view: wholly on the `width` x `height` canvas seen through `viewProjection`,
+ * and clear of the box the Husk standing at (hx, hz) takes (HUSK_CLEAR), the trap facing out along (ux, uz).
+ */
+export function clearOfHusk(
+  site: { ux: number; uz: number; hx: number; hz: number }, viewProjection: ArrayLike<number>, width: number, height: number,
+): (points: WorldPoint[]) => boolean {
+  const { ux, uz, hx, hz } = site;
+  const husk = pixelBox(face(hx, hz, -uz, ux, HUSK_CLEAR.half, 0, HUSK_CLEAR.y1), viewProjection, width, height);
+  return (points) => {
+    if (!wholeIn(points, viewProjection, width, height)) return false;
+    return !husk || !boxesMeet(pixelBox(points, viewProjection, width, height)!, husk);
+  };
+}
 
 /** The instances of the scene's instanced mesh `name`, in the world: each one's place and its scale across and up. */
 function instancesOf(game: Game, name: string): { x: number; y: number; z: number; sx: number; sy: number }[] {
@@ -2089,11 +2131,7 @@ function burnWindCrops(game: Game, site: { x: number; z: number; ux: number; uz:
   const vp = camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse).elements;
   const ex = camera.matrixWorld.elements[12], ez = camera.matrixWorld.elements[14];
   const { x, z, ux, uz, hx, hz } = site;
-  const husk = pixelBox(face(hx, hz, -uz, ux, HUSK_CLEAR.half, 0, HUSK_CLEAR.y1), vp, width, height);
-  const clear = (points: WorldPoint[]): boolean => {
-    if (!wholeIn(points, vp, width, height)) return false;
-    return !husk || !boxesMeet(pixelBox(points, vp, width, height)!, husk);
-  };
+  const clear = clearOfHusk({ ux, uz, hx, hz }, vp, width, height);
   /** The unit across the eye's line to (px, pz), on the ground. */
   const across = (px: number, pz: number): [number, number] => {
     const d = Math.hypot(px - ex, pz - ez) || 1;
@@ -2111,9 +2149,7 @@ function burnWindCrops(game: Game, site: { x: number; z: number; ux: number; uz:
     return face(m.x + side * ax * MIST_SIDE, m.z + side * az * MIST_SIDE, ax, az, MIST_HALF, Math.max(0.1, m.y - MIST_HALF), m.y + MIST_HALF);
   }).find(clear);
   if (!mist) throw new Error('no mist sheet is wholly in the frame clear of the Husk');
-  const still = BURN_STILL_ALONG.flatMap((a) => [1, -1].map((side) =>
-    face(x - side * uz * WALL_FACE + ux * a, z + side * ux * WALL_FACE + uz * a, ux, uz, BURN_STILL.half, BURN_STILL.y0, BURN_STILL.y1),
-  )).find(clear);
+  const still = burnStill({ x, z, ux, uz }, clear);
   if (!still) throw new Error('no face of the dead end\'s side walls above the mist is wholly in the frame');
   viewCrops.set('tuft', () => tuft);
   viewCrops.set('mist', () => mist);
