@@ -1,0 +1,461 @@
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import { GALLERY_SCREENS, GALLERY_SLOTS, LONG_NAME, LONG_OBJECTIVE, TOASTS_JOINED } from '../../src/dev/uiGalleryFixtures';
+import { slotLabel } from '../../src/ui/menus';
+
+// The UI gallery's screens (src/dev/uiGalleryFixtures.ts) mount their real classes without throwing, and never touch
+// the browser's storage. This project has no DOM library, so the screens mount into a small DOM of the test's own below:
+// elements with classes, attributes, children and text, listeners with click bubbling, simple selectors, and a canvas
+// whose 2D context draws nothing. Layout reads give 0, as an unlaid page's do.
+
+type Listener = (e: FakeEvent) => void;
+
+class FakeEvent {
+  defaultPrevented = false;
+  stopped = false;
+  target: FakeNode | null = null;
+  readonly button = 0;
+  readonly pointerId = 1;
+  readonly clientX = 0;
+  readonly clientY = 0;
+  constructor(readonly type: string) {}
+  preventDefault(): void {
+    this.defaultPrevented = true;
+  }
+  stopPropagation(): void {
+    this.stopped = true;
+  }
+}
+
+class FakeTarget {
+  private readonly listeners = new Map<string, Listener[]>();
+  addEventListener(type: string, fn: Listener): void {
+    const list = this.listeners.get(type) ?? [];
+    if (!list.includes(fn)) list.push(fn);
+    this.listeners.set(type, list);
+  }
+  removeEventListener(type: string, fn: Listener): void {
+    this.listeners.set(type, (this.listeners.get(type) ?? []).filter((f) => f !== fn));
+  }
+  /** Calls this target's own listeners for `e`. */
+  fire(e: FakeEvent): void {
+    for (const fn of [...(this.listeners.get(e.type) ?? [])]) fn(e);
+  }
+  dispatchEvent(e: FakeEvent): boolean {
+    this.fire(e);
+    return !e.defaultPrevented;
+  }
+}
+
+class FakeNode extends FakeTarget {
+  parentNode: FakeElement | null = null;
+  constructor(readonly ownerDocument: FakeDocument) {
+    super();
+  }
+  get textContent(): string {
+    return '';
+  }
+  remove(): void {
+    const p = this.parentNode;
+    if (!p) return;
+    p.childNodes.splice(p.childNodes.indexOf(this), 1);
+    this.parentNode = null;
+  }
+}
+
+class FakeText extends FakeNode {
+  constructor(doc: FakeDocument, readonly data: string) {
+    super(doc);
+  }
+  override get textContent(): string {
+    return this.data;
+  }
+}
+
+/** A 2D context that draws nothing: every method is a no-op, every property keeps what it is set to. */
+function fakeContext(canvas: FakeElement): unknown {
+  const props: Record<string | symbol, unknown> = { canvas };
+  const noop = (): undefined => undefined;
+  const special: Record<string, unknown> = {
+    measureText: (t: string) => ({ width: String(t).length * 7, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 }),
+    getLineDash: () => [],
+    createLinearGradient: () => ({ addColorStop: noop }),
+    createRadialGradient: () => ({ addColorStop: noop }),
+    createPattern: () => ({ setTransform: noop }),
+    getImageData: (_x: number, _y: number, w = 1, h = 1) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+  };
+  return new Proxy(props, {
+    get: (t, k) => (k in t ? t[k] : typeof k === 'string' && k in special ? special[k] : noop),
+    set: (t, k, v) => {
+      t[k] = v;
+      return true;
+    },
+  });
+}
+
+/** One compound selector: a tag, classes, and [attr] or [attr="value"] tests. */
+interface Compound {
+  tag: string | null;
+  classes: string[];
+  attrs: [string, string | null][];
+}
+
+function parseCompound(text: string): Compound {
+  const c: Compound = { tag: null, classes: [], attrs: [] };
+  for (const m of text.matchAll(/([.#]?[\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/g)) {
+    if (m[2]) c.attrs.push([m[2], m[3] ?? null]);
+    else if (m[1].startsWith('.')) c.classes.push(m[1].slice(1));
+    else if (m[1].startsWith('#')) c.attrs.push(['id', m[1].slice(1)]);
+    else c.tag = m[1].toLowerCase();
+  }
+  return c;
+}
+
+class FakeClassList {
+  constructor(private readonly el: FakeElement) {}
+  private get list(): string[] {
+    return this.el.className.split(/\s+/).filter(Boolean);
+  }
+  private set list(v: string[]) {
+    this.el.className = v.join(' ');
+  }
+  contains(c: string): boolean {
+    return this.list.includes(c);
+  }
+  add(...cs: string[]): void {
+    this.list = [...new Set([...this.list, ...cs])];
+  }
+  remove(...cs: string[]): void {
+    this.list = this.list.filter((c) => !cs.includes(c));
+  }
+  toggle(c: string, force?: boolean): boolean {
+    const on = force ?? !this.contains(c);
+    if (on) this.add(c);
+    else this.remove(c);
+    return on;
+  }
+}
+
+class FakeStyle {
+  [k: string]: unknown;
+  private readonly custom = new Map<string, string>();
+  setProperty(k: string, v: string): void {
+    this.custom.set(k, v);
+  }
+  getPropertyValue(k: string): string {
+    return this.custom.get(k) ?? '';
+  }
+  removeProperty(k: string): string {
+    const v = this.getPropertyValue(k);
+    this.custom.delete(k);
+    return v;
+  }
+}
+
+class FakeElement extends FakeNode {
+  [k: string]: unknown;
+  className = '';
+  hidden = false;
+  disabled = false;
+  innerHTMLText = '';
+  readonly tagName: string;
+  readonly childNodes: FakeNode[] = [];
+  readonly style = new FakeStyle();
+  readonly dataset: Record<string, string> = {};
+  readonly classList = new FakeClassList(this);
+  readonly attrs = new Map<string, string>();
+  width = 300;
+  height = 150;
+  clientWidth = 0;
+  clientHeight = 0;
+  offsetWidth = 0;
+  offsetHeight = 0;
+  scrollHeight = 0;
+  scrollTop = 0;
+
+  constructor(doc: FakeDocument, tag: string) {
+    super(doc);
+    this.tagName = tag.toUpperCase();
+  }
+
+  get children(): FakeElement[] {
+    return this.childNodes.filter((n): n is FakeElement => n instanceof FakeElement);
+  }
+  get parentElement(): FakeElement | null {
+    return this.parentNode;
+  }
+  override get textContent(): string {
+    return this.childNodes.map((n) => n.textContent).join('');
+  }
+  set textContent(v: string | null) {
+    for (const n of this.childNodes) n.parentNode = null;
+    this.childNodes.length = 0;
+    if (v !== null && v !== '') this.append(String(v));
+  }
+  get innerHTML(): string {
+    return this.innerHTMLText;
+  }
+  set innerHTML(v: string) {
+    this.textContent = '';
+    this.innerHTMLText = v;
+    // The markup is not parsed; one element stands for it, so the pane counts as filled.
+    if (v) this.append(new FakeElement(this.ownerDocument, 'div'));
+  }
+  get id(): string {
+    return this.attrs.get('id') ?? '';
+  }
+  set id(v: string) {
+    this.attrs.set('id', v);
+  }
+
+  private adopt(nodes: (FakeNode | string)[]): FakeNode[] {
+    return nodes.map((n) => {
+      const node = n instanceof FakeNode ? n : new FakeText(this.ownerDocument, String(n));
+      node.remove();
+      node.parentNode = this;
+      return node;
+    });
+  }
+  append(...nodes: (FakeNode | string)[]): void {
+    this.childNodes.push(...this.adopt(nodes));
+  }
+  prepend(...nodes: (FakeNode | string)[]): void {
+    this.childNodes.unshift(...this.adopt(nodes));
+  }
+  appendChild<T extends FakeNode>(n: T): T {
+    this.append(n);
+    return n;
+  }
+  replaceChildren(...nodes: (FakeNode | string)[]): void {
+    this.textContent = '';
+    this.append(...nodes);
+  }
+  contains(n: FakeNode | null): boolean {
+    for (let at: FakeNode | null = n; at; at = at.parentNode) if (at === this) return true;
+    return false;
+  }
+
+  setAttribute(k: string, v: string): void {
+    if (k === 'class') this.className = String(v);
+    else this.attrs.set(k, String(v));
+  }
+  getAttribute(k: string): string | null {
+    return k === 'class' ? this.className : (this.attrs.get(k) ?? null);
+  }
+  removeAttribute(k: string): void {
+    this.attrs.delete(k);
+  }
+  hasAttribute(k: string): boolean {
+    return this.getAttribute(k) !== null;
+  }
+
+  private matchesCompound(c: Compound): boolean {
+    if (c.tag !== null && this.tagName.toLowerCase() !== c.tag) return false;
+    if (!c.classes.every((k) => this.classList.contains(k))) return false;
+    return c.attrs.every(([k, v]) => (v === null ? this.hasAttribute(k) : this.getAttribute(k) === v));
+  }
+  /** Whether this element matches `selector`: compounds joined by the descendant combinator. */
+  matches(selector: string): boolean {
+    const parts = selector.trim().split(/\s+/).map(parseCompound);
+    if (!this.matchesCompound(parts[parts.length - 1])) return false;
+    let i = parts.length - 2;
+    for (let at = this.parentNode; at && i >= 0; at = at.parentNode) if (at.matchesCompound(parts[i])) i--;
+    return i < 0;
+  }
+  private descendants(): FakeElement[] {
+    return this.children.flatMap((c) => [c, ...c.descendants()]);
+  }
+  querySelectorAll(selector: string): FakeElement[] {
+    const alternatives = selector.split(',');
+    return this.descendants().filter((el) => alternatives.some((a) => el.matches(a)));
+  }
+  querySelector(selector: string): FakeElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+
+  focus(): void {
+    this.ownerDocument.activeElement = this;
+  }
+  blur(): void {
+    if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body;
+  }
+  select(): void {}
+  /** A click, bubbling up through the parents until a listener stops it. */
+  click(): void {
+    if (this.disabled) return;
+    const e = new FakeEvent('click');
+    e.target = this;
+    for (let at: FakeElement | null = this; at && !e.stopped; at = at.parentNode) at.fire(e);
+  }
+  getContext(): unknown {
+    return fakeContext(this);
+  }
+  getBoundingClientRect(): DOMRect {
+    return { x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON: () => ({}) };
+  }
+  setPointerCapture(): void {}
+  releasePointerCapture(): void {}
+  hasPointerCapture(): boolean {
+    return false;
+  }
+}
+
+class FakeWindow extends FakeTarget {
+  readonly innerWidth = 1440;
+  readonly innerHeight = 900;
+  readonly devicePixelRatio = 1;
+  private next = 0;
+  /** Timers and frames are handed an id and never run: a mount is drawn by what it does at once. */
+  setTimeout(): number {
+    return ++this.next;
+  }
+  clearTimeout(): void {}
+  requestAnimationFrame(): number {
+    return ++this.next;
+  }
+  cancelAnimationFrame(): void {}
+}
+
+class FakeDocument extends FakeTarget {
+  readonly defaultView = new FakeWindow();
+  readonly documentElement: FakeElement;
+  readonly body: FakeElement;
+  activeElement: FakeElement | null = null;
+  readonly pointerLockElement = null;
+  constructor() {
+    super();
+    this.documentElement = new FakeElement(this, 'html');
+    this.body = new FakeElement(this, 'body');
+    this.documentElement.append(this.body);
+    this.activeElement = this.body;
+  }
+  createElement(tag: string): FakeElement {
+    return new FakeElement(this, tag);
+  }
+  createElementNS(_ns: string, tag: string): FakeElement {
+    return new FakeElement(this, tag);
+  }
+  createTextNode(text: string): FakeText {
+    return new FakeText(this, text);
+  }
+  getElementById(id: string): FakeElement | null {
+    return this.documentElement.querySelector(`#${id}`);
+  }
+  exitPointerLock(): void {}
+}
+
+/** Every key read or written in the storage the test puts in the browser's place. */
+const storageKeys: string[] = [];
+const spyStorage = {
+  getItem: (k: string) => (storageKeys.push(k), null),
+  setItem: (k: string) => void storageKeys.push(k),
+  removeItem: (k: string) => void storageKeys.push(k),
+  key: () => null,
+  clear: () => {},
+  length: 0,
+};
+
+/** A path that records nothing: its every method is a no-op. */
+class FakePath {
+  constructor() {
+    return new Proxy(this, { get: () => () => undefined });
+  }
+}
+
+const globals = ['document', 'window', 'HTMLElement', 'Path2D', 'localStorage'] as const;
+const saved = new Map<string, PropertyDescriptor | undefined>();
+
+/** The globals a mount reaches for (glyphs.ts reads `document`, the HUD's toast `window`), as the given document's. */
+function useDocument(doc: FakeDocument): void {
+  const values: Record<(typeof globals)[number], unknown> = {
+    document: doc, window: doc.defaultView, HTMLElement: FakeElement, Path2D: FakePath, localStorage: spyStorage,
+  };
+  for (const k of globals) Object.defineProperty(globalThis, k, { value: values[k], configurable: true, writable: true });
+}
+
+beforeEach(() => {
+  for (const k of globals) saved.set(k, Object.getOwnPropertyDescriptor(globalThis, k));
+  storageKeys.length = 0;
+});
+
+afterEach(() => {
+  for (const k of globals) {
+    const d = saved.get(k);
+    if (d) Object.defineProperty(globalThis, k, d);
+    else delete (globalThis as Record<string, unknown>)[k];
+  }
+});
+
+/** Mounts `screen` into a fresh root of a fresh document, in touch mode or not, and hands back the root. */
+function mount(screen: (typeof GALLERY_SCREENS)[number], touch: boolean): FakeElement {
+  const doc = new FakeDocument();
+  useDocument(doc);
+  doc.documentElement.classList.toggle('touch-input', touch);
+  const root = doc.createElement('div');
+  root.id = 'ui';
+  doc.body.append(root);
+  screen.mount(root as unknown as HTMLElement, doc as unknown as Document);
+  return root;
+}
+
+/** Each screen in each mode it is shot in. */
+const MOUNTS = GALLERY_SCREENS.flatMap((s) => [...(s.touchOnly ? [] : [false]), ...(s.touchToo || s.touchOnly ? [true] : [])].map((touch) => ({ s, touch })));
+
+test('every gallery screen id is unique and mounts without throwing', () => {
+  const ids = GALLERY_SCREENS.map((s) => s.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  for (const id of ids) expect(id, id).toMatch(/^[a-z][a-z0-9-]*$/);
+  for (const { s, touch } of MOUNTS) {
+    let root: FakeElement | null = null;
+    expect(() => (root = mount(s, touch)), `${s.id}${touch ? ' (touch)' : ''}`).not.toThrow();
+    expect(root!.children.length, `${s.id}${touch ? ' (touch)' : ''}`).toBeGreaterThan(0);
+  }
+});
+
+test('the gallery has every screen of the plan, and touch-play only in touch mode', () => {
+  expect(GALLERY_SCREENS.map((s) => s.id)).toEqual([
+    'title', 'title-armed', 'pause', 'pause-confirm', 'settings-game', 'settings-controls', 'settings-graphics', 'card', 'entering', 'lost', 'name', 'end-won',
+    'hud-day', 'hud-dusk-task', 'hud-night-hide',
+    'dialogue', 'cutscene',
+    'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'pen',
+    'page', 'board', 'exit', 'fade-caught', 'rotate',
+    'touch-play',
+  ]);
+  expect(GALLERY_SCREENS.find((s) => s.id === 'touch-play')?.touchOnly).toBe(true);
+});
+
+test('the gallery touches no save slot', () => {
+  useDocument(new FakeDocument());
+  localStorage.getItem('probe'); // the spy hears a read
+  expect(storageKeys).toEqual(['probe']);
+  storageKeys.length = 0;
+  for (const { s, touch } of MOUNTS) mount(s, touch);
+  expect(storageKeys.filter((k) => /slot/.test(k))).toEqual([]);
+  expect(storageKeys).toEqual([]); // nor anything else: whatever wants a store gets an in-memory one
+});
+
+test('the fixtures carry the long strings', () => {
+  // The longest objective is rescue.ts's own, word for word, and longer than every other there.
+  const rescue = readFileSync(new URL('../../src/story/beats/rescue.ts', import.meta.url), 'utf8');
+  const objectives = [...rescue.slice(rescue.indexOf('const OBJECTIVES')).split('};')[0].matchAll(/: (["'])(.*?)\1,/g)].map((m) => m[2]);
+  expect(objectives).toContain(LONG_OBJECTIVE);
+  expect(Math.max(...objectives.map((o) => o.length))).toBe(LONG_OBJECTIVE.length);
+  expect(LONG_NAME).toMatch(/^[A-Za-z]+$/);
+  expect(LONG_NAME.length).toBe(CONFIG.NAME.max);
+  expect(TOASTS_JOINED.split(' · ')).toHaveLength(3);
+  expect(GALLERY_SLOTS.map((s, i) => slotLabel(s, i + 1))).toContain("Slot 3 · Can't be read");
+});
+
+test('the screens show the long strings where they belong', () => {
+  const text = (id: string, touch = false): string => mount(GALLERY_SCREENS.find((s) => s.id === id)!, touch).textContent;
+  expect(text('hud-dusk-task')).toContain(LONG_OBJECTIVE);
+  expect(text('hud-day')).toContain(TOASTS_JOINED);
+  expect(text('dialogue')).toContain(LONG_NAME);
+  expect(text('title')).toContain("Slot 3 · Can't be read");
+  expect(text('title-armed')).toContain('Tap again to overwrite');
+  const confirmBox = (id: string): FakeElement | null => mount(GALLERY_SCREENS.find((s) => s.id === id)!, false).querySelector('.menu-confirm');
+  expect(confirmBox('pause')?.hidden).toBe(true);
+  expect(confirmBox('pause-confirm')?.hidden).toBe(false);
+  expect(confirmBox('pause-confirm')?.textContent).toContain('Quit to title? Progress since dawn is lost.');
+});
