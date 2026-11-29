@@ -2189,14 +2189,15 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       f.draw(() => {});
       expect(f.apply(plans.high)).toBe(true); // rerouted: the caller compiles
       const into: (THREE.WebGLRenderTarget | null)[] = [];
-      let linked!: () => void;
+      const links: (() => void)[] = [];
       let heard = false;
       void (f.compile(() => {
         into.push(r.getRenderTarget());
-        return new Promise<void>((go) => (linked = go));
+        return new Promise<void>((go) => links.push(go));
       }) as Promise<void>).then(() => (heard = true));
-      expect(into).toHaveLength(1);
-      expect(into[0]).not.toBeNull(); // a render target's program key (any)
+      expect(into).toHaveLength(2);
+      expect(into[0]).toBeNull(); // first for the canvas the frames still draw (review 1, Important 1)
+      expect(into[1]).not.toBeNull(); // then a render target's program key (any)
       expect(r.getRenderTarget()).toBeNull();
       const direct = (i: number): void => {
         const n = fr.draws.length;
@@ -2208,7 +2209,14 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
         await hand.idle(); // nothing while the compile is in flight
       }
       expect(f.hold().passesDue).toBe(true);
-      linked();
+      links[1](); // the plan's settles first: the warm waits on the drawn route's still
+      await taskEnds();
+      for (let i = 0; i < 3; i++) {
+        direct(i);
+        await hand.idle();
+      }
+      expect([f.hold().passesDue, heard]).toEqual([true, false]);
+      links[0]();
       await taskEnds();
       let slices = 0;
       for (; slices < 60 && f.sceneTarget === null; slices++) {
@@ -2596,6 +2604,120 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       for (let i = 0; i < 3; i++) expect(p.frame(i === 0 ? 120 : 16)).toEqual({ before: four, into: four, after: four }); // Resume
     } finally {
       p.done();
+    }
+  });
+
+  /**
+   * The program keys of `scene`'s materials as three reads them (WebGLPrograms: into a render target or the canvas, the
+   * shadow map on or off), at each compileAsync of it (`compiled`), and at each frame's scene draw (`frame`): review 1,
+   * Important 1. The shadows are the renderer's switch, turned at once by the scene kit's applyGraphics.
+   */
+  function programKeys(f: Finish, r: THREE.WebGLRenderer, scene: THREE.Scene) {
+    const key = (): string => `${r.getRenderTarget() === null ? 'canvas' : 'target'}${r.shadowMap.enabled ? ' shadows' : ''}`;
+    const compiled: string[] = [];
+    const own = r.compileAsync;
+    r.compileAsync = function (this: THREE.WebGLRenderer, o: THREE.Object3D, c: THREE.Camera, ...rest: unknown[]) {
+      if (o === scene) compiled.push(key());
+      return (own as (...a: unknown[]) => Promise<unknown>).call(this, o, c, ...rest);
+    } as typeof r.compileAsync;
+    const camera = new THREE.PerspectiveCamera();
+    return {
+      compiled,
+      /** The caller's compile (Game's compileAll: `toggled || rerouted`), its promise left to the warm. */
+      compile: (): void => void f.compile(() => r.compileAsync(scene, camera)),
+      /** A frame: the key its scene draw read. */
+      frame: (): string => {
+        let drawn = '';
+        f.draw(() => (drawn = key()));
+        return drawn;
+      },
+    };
+  }
+
+  /** `run`'s frames and idle slices, a frame then a slice, until `swapped`: each frame's key one a compile made. */
+  async function playOnTill(run: { compiled: string[]; frame: () => string }, hand: ReturnType<typeof idleByHand>, swapped: () => boolean): Promise<string[]> {
+    const drawn: string[] = [];
+    for (let i = 0; i < 40 && !swapped(); i++) {
+      drawn.push(run.frame());
+      expect(run.compiled, `frame ${i}: ${drawn.at(-1)}`).toContain(drawn.at(-1));
+      await hand.idle();
+    }
+    expect(swapped()).toBe(true);
+    drawn.push(run.frame());
+    expect(run.compiled).toContain(drawn.at(-1));
+    return drawn;
+  }
+
+  test("switchfix review 1, Important 1 (i): phone Low (shadows off, direct) to High in play: the shadows on at once, the compile that follows compiles for the canvas the frames still draw, then for a render target, the plan's; no frame draws a program key no compile made, before the swap or after", async () => {
+    const hand = idleByHand();
+    const { f, r, scene, restore } = built(plans.low);
+    try {
+      r.shadowMap.enabled = false; // a phone's Low
+      const run = programKeys(f, r, scene);
+      run.compile(); // the build's
+      await taskEnds();
+      expect(run.frame()).toBe('canvas');
+      const from = run.compiled.length;
+      r.shadowMap.enabled = true; // High: applyGraphics turns them on before the Finish's apply
+      expect(f.apply(plans.high)).toBe(true);
+      run.compile();
+      expect(run.compiled.slice(from)).toEqual(['canvas shadows', 'target shadows']); // the drawn route's first, before any frame
+      await taskEnds();
+      const drawn = await playOnTill(run, hand, () => f.sceneTarget !== null);
+      expect([drawn[0], drawn.at(-1)]).toEqual(['canvas shadows', 'target shadows']);
+    } finally {
+      restore();
+      hand.restore();
+    }
+  });
+
+  test("switchfix review 1, Important 1 (ii): High to phone Low (shadows off) in play: the compile that follows compiles for the scene target the frames still draw into, then for the canvas, the plan's; no frame draws a program key no compile made", async () => {
+    const hand = idleByHand();
+    const { f, r, scene, restore } = built(plans.high);
+    try {
+      const run = programKeys(f, r, scene);
+      run.compile(); // the build's
+      await taskEnds();
+      expect(run.frame()).toBe('target shadows');
+      const from = run.compiled.length;
+      r.shadowMap.enabled = false; // a phone's Low
+      expect(f.apply(plans.low)).toBe(true);
+      run.compile();
+      expect(run.compiled.slice(from)).toEqual(['target', 'canvas']);
+      await taskEnds();
+      const drawn = await playOnTill(run, hand, () => f.sceneTarget === null);
+      expect([drawn[0], drawn.at(-1)]).toEqual(['target', 'canvas']);
+    } finally {
+      restore();
+      hand.restore();
+    }
+  });
+
+  test("switchfix review 1, Important 1 (iii): Custom Shadows Off chosen while a Low to High swap waits: its compile is for the canvas the frames still draw too, then the plan's target; no frame draws a program key no compile made", async () => {
+    const hand = idleByHand();
+    const { f, r, scene, restore } = built(plans.low);
+    try {
+      const run = programKeys(f, r, scene);
+      run.compile(); // the build's
+      await taskEnds();
+      expect(run.frame()).toBe('canvas shadows');
+      expect(f.apply(plans.high)).toBe(true);
+      run.compile();
+      await taskEnds();
+      expect(run.frame()).toBe('canvas shadows'); // the swap waits
+      expect(f.sceneTarget).toBeNull();
+      const from = run.compiled.length;
+      r.shadowMap.enabled = false; // Custom: Shadows Off
+      const off = { ...high, shadows: 'off' } as GraphicsValues;
+      f.apply(finishPlan(off, off, true));
+      run.compile();
+      expect(run.compiled.slice(from)).toEqual(['canvas', 'target']);
+      await taskEnds();
+      const drawn = await playOnTill(run, hand, () => f.sceneTarget !== null);
+      expect([drawn[0], drawn.at(-1)]).toEqual(['canvas', 'target']);
+    } finally {
+      restore();
+      hand.restore();
     }
   });
 });

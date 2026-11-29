@@ -742,17 +742,28 @@ export class Finish {
    * systems the build makes after its compile are in them, and no frame is drawn between (jank-yard).
    *
    * While the Finish is lent (lend), a compile is the run's, and compiles for it alone (compileLent, R6-7).
+   *
+   * While a swap of route waits (switchfix Fix 2), the frames draw on the route drawn till then: `plain()` compiles for
+   * it first (drawnRoute), then for the plan's, both counted in flight and the promise returned held on both. A change
+   * that turns the shadows on or off moves the drawn route's program keys too (three's reads the shadow map's switch
+   * and the lights casting), so without it the frames would build those programs at their draws (review 1, Important
+   * 1: a phone's Low, shadows off, to or from any preset; Custom Shadows while a swap waits). Where nothing moved,
+   * three finds each program built, and the compile is a traversal.
    */
   compile<T>(plain: () => T): T {
     if (this.lent !== null) return this.compileLent(plain, this.lent);
     const first = !this.runCompiled;
     if (!this.runDrawn) this.warmBuild();
+    const drawn = this.pending && this.route !== this.current.route ? this.drawnRoute(plain) : undefined;
+    if (drawn !== undefined) this.countInFlight(drawn);
+    const held = (warmed: PromiseLike<unknown> | undefined): PromiseLike<unknown> | undefined =>
+      isPromise(drawn) ? Promise.all([warmed, drawn]) : warmed;
     if (this.current.route === 'direct') {
       const compiled = plain();
       this.runCompiled = true;
       if (this.runDrawn) this.countInFlight(compiled);
       const warmed = this.warmShadowsAfter(compiled, first);
-      return this.runDrawn ? heldFor(compiled, warmed) : compiled;
+      return this.runDrawn ? heldFor(compiled, held(warmed)) : compiled;
     }
     const r = this.renderer;
     if (this.route === 'passes' && this.target === null) this.make();
@@ -768,7 +779,21 @@ export class Finish {
       const warmed = this.warmShadowsAfter(compiled, first); // it draws into a target of its own, and puts the scene target back
       // In play the warm in play stages it (stepPlayWarm): drawn here, its first draws would wait on the links just sent.
       if (this.passesDue && !this.runDrawn) this.warmPasses();
-      return this.runDrawn ? heldFor(compiled, warmed) : compiled;
+      return this.runDrawn ? heldFor(compiled, held(warmed)) : compiled;
+    } finally {
+      r.setRenderTarget(before);
+    }
+  }
+
+  /**
+   * compile's `plain()` for the route the frames draw while a swap of route waits: the canvas bound on the direct, the
+   * scene target drawn into on the passes; the renderer's target put back, even on a throw.
+   */
+  private drawnRoute<T>(plain: () => T): T {
+    const r = this.renderer, before = r.getRenderTarget();
+    r.setRenderTarget(this.route === 'direct' ? null : this.target);
+    try {
+      return plain();
     } finally {
       r.setRenderTarget(before);
     }
