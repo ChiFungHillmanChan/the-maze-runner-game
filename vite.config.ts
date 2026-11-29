@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib';
 import { configDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
@@ -23,6 +24,20 @@ export default defineConfig({
         });
       },
     },
+    {
+      // Build only: the people's kit (src/render/baked/kit.bin, 3.76 MB) is emitted gzipped at rest, 1.7 MB or so, so it travels
+      // small whatever the host compresses (most hosts gzip JS but not .bin). The file keeps its name, assets/kit-<hash>.bin; the
+      // asset is found by the file it came from, not by its name. The source file stays raw and the dev server serves it raw;
+      // render/kitLoad inflates what starts with gzip's magic and takes anything else as it is. The config imports no game source.
+      name: 'kit-gzip',
+      apply: 'build',
+      generateBundle(_options, bundle) {
+        for (const item of Object.values(bundle)) {
+          if (item.type !== 'asset' || !item.originalFileNames.some((f) => /(^|[\\/])src[\\/]render[\\/]baked[\\/]kit\.bin$/.test(f))) continue;
+          item.source = gzipSync(typeof item.source === 'string' ? Buffer.from(item.source) : item.source, { level: 9 });
+        }
+      },
+    },
   ],
   build: {
     rollupOptions: {
@@ -33,8 +48,11 @@ export default defineConfig({
         // names), and index imports them from it. The chunk imports nothing, so there is no circular chunk, and
         // index.html loads it at start with index and three, as all of it loaded inside index before.
         // (src/render/gfx is no seam: rolldown pulls what a chunk imports into it, three too.)
+        // three's bundled fflate (render/kitLoad inflates the gzipped kit with it where DecompressionStream is missing) is a
+        // chunk of its own, ahead of the three rule it sits under: it is imported dynamically, so only those browsers fetch it.
         manualChunks: (id) =>
-          /[\\/]node_modules[\\/]three[\\/]/.test(id) ? 'three' : /[\\/]src[\\/]people[\\/]/.test(id) ? 'people' : null,
+          /[\\/]node_modules[\\/]three[\\/]examples[\\/]jsm[\\/]libs[\\/]fflate\.module\.js$/.test(id) ? 'fflate'
+            : /[\\/]node_modules[\\/]three[\\/]/.test(id) ? 'three' : /[\\/]src[\\/]people[\\/]/.test(id) ? 'people' : null,
       },
     },
     // three.js alone minifies to about 663 kB, past the default 500 kB warning; the game's own code is split into index

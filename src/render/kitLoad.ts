@@ -37,7 +37,58 @@ export interface KitTiming { steps: number; longestMs: number; totalMs: number }
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** The kit file's bytes, or a KitError naming `url`: it could not be downloaded, or it answered with an error status. */
+/** True for bytes that start with gzip's magic (1f 8b): the build stores the kit gzipped (vite.config's kit-gzip plugin). */
+const isGzip = (b: Uint8Array): boolean => b.length > 2 && b[0] === 0x1f && b[1] === 0x8b;
+
+/** gzip bytes inflated by the browser itself (Chrome 80+, Safari 16.4+, Firefox 113+), off the main thread. */
+const inflateNative = (bytes: Uint8Array): Promise<ArrayBuffer> =>
+  new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+
+/** How long the fflate worker has to answer before the main thread inflates the kit instead: a worker that fails without a message (a blob worker a strict CSP blocks, in a browser that reports it as an event) never calls back. */
+export const KIT_WORKER_WAIT_MS = 4000;
+
+/**
+ * gzip bytes inflated by three's bundled fflate (no new dependency), for browsers without DecompressionStream. It is
+ * imported only here, so it is a chunk of its own that only these browsers fetch. The async gunzip runs in a worker, so
+ * the main thread never inflates 3.7 MB in one task. Where that fails (no Worker, a blocked blob worker, an error from
+ * the worker, or no answer in KIT_WORKER_WAIT_MS), gunzipSync does it on the main thread, once, at the kit's load; fflate
+ * reports a corrupt file from either form, so a file the sync form also fails on is the broken one. The promise is
+ * settled from inside the worker's callback (a throw there would be nobody's to catch), and only once: a later callback
+ * is ignored. No path leaves the load pending.
+ */
+async function inflateFflate(bytes: Uint8Array): Promise<ArrayBuffer> {
+  const { gunzip, gunzipSync } = await import('three/examples/jsm/libs/fflate.module.js');
+  const out = await new Promise<Uint8Array>((resolve, reject) => {
+    let settled = false;
+    const settle = (run: () => void): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { run(); } catch (e) { reject(e); }
+    };
+    const sync = (): void => settle(() => resolve(gunzipSync(bytes)));
+    const timer = setTimeout(sync, KIT_WORKER_WAIT_MS);
+    try {
+      gunzip(bytes, (err, data) => (err ? sync() : settle(() => resolve(data))));
+    } catch {
+      sync();
+    }
+  });
+  return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer;
+}
+
+/** The kit's raw bytes: a gzipped file inflated (a KitError, `is broken`, if it will not), anything else as it is (dev, tests, a host that already decoded a transport encoding). */
+async function inflate(file: ArrayBuffer, url: string): Promise<ArrayBuffer> {
+  const bytes = new Uint8Array(file);
+  if (!isGzip(bytes)) return file;
+  try {
+    return typeof DecompressionStream === 'function' ? await inflateNative(bytes) : await inflateFflate(bytes);
+  } catch (e) { // the native stream's own error can have no message at all
+    throw new KitError(`is broken (could not be inflated: ${messageOf(e) || 'the gzip data is cut off or corrupt'})`, url);
+  }
+}
+
+/** The kit file's bytes, or a KitError naming `url`: it could not be downloaded, or it answered with an error status, or its gzip is broken. */
 async function download(url: string): Promise<ArrayBuffer> {
   let res: Response;
   try {
@@ -46,11 +97,13 @@ async function download(url: string): Promise<ArrayBuffer> {
     throw new KitError(`could not be downloaded (${messageOf(e)})`, url);
   }
   if (!res.ok) throw new KitError(`answered ${res.status}`, url);
+  let file: ArrayBuffer;
   try {
-    return await res.arrayBuffer();
+    file = await res.arrayBuffer();
   } catch (e) {
     throw new KitError(`could not be downloaded (${messageOf(e)})`, url); // cut off mid-way
   }
+  return inflate(file, url);
 }
 
 /** The dev server's ?latekit=<ms> (dev/lateKit): that long, or at once without it. */
