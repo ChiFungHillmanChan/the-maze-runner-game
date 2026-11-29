@@ -568,3 +568,115 @@ test('flameScale multiplies each card\'s aScale, and the bed sizes where the fla
   }
   expect(reach, 'wider than today\'s 0.4').toBeGreaterThan(FIRE_BED.radius);
 });
+
+// --- lowFlameGain: the flames lowered where there is no bloom, so a big trimmed fire on Low keeps its orange -----------------
+
+/** The flames' glow as built: 0xff5a10 times FIRE_GLOW, in linear light. */
+const GLOW = new THREE.Color(0xff5a10).multiplyScalar(FIRE_GLOW);
+const rgb = (c: THREE.Color): number[] => [c.r, c.g, c.b];
+const flameColor = (root: THREE.Object3D): THREE.Color => uniform<THREE.Color>(named(root, 'fireFlames'), 'uColor');
+const scaled = (c: THREE.Color, want: readonly number[], label: string): void => rgb(c).forEach((x, i) => expect(x, `${label} [${i}]`).toBeCloseTo(want[i], 6));
+/** What a build compiles and draws, beyond its bytes: each mesh's name, count, program key, defines, shader text and uniform names. */
+const shape = (root: THREE.Object3D): unknown[] => meshes(root).map((m) => ({
+  name: m.name, count: m.count, key: mat(m).customProgramCacheKey(), defines: { ...mat(m).defines },
+  vert: mat(m).vertexShader, frag: mat(m).fragmentShader, uniforms: Object.keys(mat(m).uniforms).sort(),
+}));
+
+test('Low has no bloom and High has: the presets the gain is decided from', () => {
+  expect(LOW.glow).toBe(false);
+  expect(HIGH.glow).toBe(true);
+});
+
+test('lowFlameGain absent or 1: the flames are the glow as built on Low and on High, the base\'s fire and a trimmed one', () => {
+  const cases = [['base', AT, undefined], ['base {}', AT, {}], ['base 1', AT, { lowFlameGain: 1 }], ['trimmed', TRAP, TRIMMED], ['trimmed 1', TRAP, { ...TRIMMED, lowFlameGain: 1 }]] as const;
+  for (const [label, at, opts] of cases) {
+    const t = buildFireFx(at, surfaces, opts), c = flameColor(t);
+    expect(rgb(c), `${label} as built`).toEqual(rgb(GLOW));
+    for (const v of [LOW, HIGH, LOW, { ...HIGH, glow: false }]) {
+      tell(t, v);
+      expect(flameColor(t), `${label}: the same Color`).toBe(c);
+      expect(rgb(c), `${label}, glow ${v.glow}`).toEqual(rgb(GLOW)); // exact: the base's fire is byte-identical
+    }
+  }
+  // The base's flames hold the uniforms they always did, and no more.
+  expect(Object.keys(mat(named(buildFireFx(AT, surfaces), 'fireFlames')).uniforms).sort()).toEqual(['fogColor', 'fogDensity', 'fogFar', 'fogNear', 'uColor', 'uLit', 'uMap', 'uTime']);
+});
+
+test('lowFlameGain 0.7: under the Low values (no bloom) the flames are 0.7 of the glow; under High (bloom) the glow again', () => {
+  const t = buildFireFx(TRAP, surfaces, { ...TRIMMED, flameScale: 1.1, bed: 0.85, lowFlameGain: 0.7 }), c = flameColor(t);
+  const low = rgb(GLOW).map((x) => x * 0.7);
+  expect(rgb(c), 'as built it draws as High').toEqual(rgb(GLOW));
+  tell(t, LOW);
+  expect(flameColor(t)).toBe(c);
+  scaled(c, low, 'Low');
+  tell(t, HIGH);
+  expect(flameColor(t)).toBe(c);
+  expect(rgb(c), 'High').toEqual(rgb(GLOW));
+  // What decides is Glow & colour (the bloom), not the effects or any other value.
+  tell(t, { ...HIGH, glow: false });
+  scaled(c, low, 'High without glow');
+  tell(t, { ...LOW, glow: true });
+  expect(rgb(c), 'Low with glow').toEqual(rgb(GLOW));
+  // The full set takes it the same way.
+  const full = buildFireFx(AT, surfaces, { lowFlameGain: 0.7 });
+  tell(full, LOW);
+  scaled(flameColor(full), low, 'full set, Low');
+  tell(full, HIGH);
+  expect(rgb(flameColor(full)), 'full set, High').toEqual(rgb(GLOW));
+});
+
+test('switching Low, High, Low again and again lands on the right value each time: written from the glow, never multiplied in', () => {
+  const t = buildFireFx(TRAP, surfaces, { ...TRIMMED, lowFlameGain: 0.7 }), c = flameColor(t);
+  const low = rgb(GLOW).map((x) => x * 0.7);
+  for (let i = 0; i < 5; i++) {
+    tell(t, LOW);
+    tell(t, LOW); // told Low twice: lowered once
+    scaled(c, low, `Low ${i}`);
+    tell(t, HIGH);
+    tell(t, HIGH);
+    expect(rgb(c), `High ${i}`).toEqual(rgb(GLOW));
+  }
+  expect(flameColor(t)).toBe(c);
+});
+
+test('lowFlameGain compiles nothing new and adds nothing: the same meshes, counts, keys, shaders, materials and uniforms', () => {
+  for (const [label, at, base] of [['full', AT, {}], ['trimmed', TRAP, TRIMMED]] as const) {
+    const plain = buildFireFx(at, surfaces, base), lowered = buildFireFx(at, surfaces, { ...base, lowFlameGain: 0.55 });
+    const mats = meshes(lowered).map((m) => m.material), us = meshes(lowered).map((m) => mat(m).uniforms), color = flameColor(lowered);
+    expect(lowered.children.map((c) => c.name), label).toEqual(plain.children.map((c) => c.name));
+    for (const v of [LOW, HIGH, LOW]) {
+      tell(plain, v);
+      tell(lowered, v);
+      expect(shape(lowered), `${label}, glow ${v.glow}`).toEqual(shape(plain));
+      expect(bytes(lowered), `${label}, glow ${v.glow}`).toEqual(bytes(plain));
+      expect(drawCost(lowered), `${label}, glow ${v.glow}`).toEqual(drawCost(plain));
+      meshes(lowered).forEach((m, k) => {
+        expect(m.material, m.name).toBe(mats[k]);
+        expect(mat(m).uniforms, m.name).toBe(us[k]);
+        expect(m.visible, m.name).toBe(true);
+      });
+      expect(flameColor(lowered)).toBe(color);
+    }
+    expect(mat(named(lowered, 'fireFlames')).customProgramCacheKey()).toBe('fireFlames');
+  }
+});
+
+test('setFireLit works alongside it: lighting or darkening leaves the flames\' colour, and Low or High leaves uLit', () => {
+  const t = buildFireFx(TRAP, surfaces, { ...TRIMMED, lowFlameGain: 0.7 }), c = flameColor(t);
+  const low = rgb(GLOW).map((x) => x * 0.7);
+  const lit = (): number[] => meshes(t).map((m) => uniform<number>(m, 'uLit'));
+  tell(t, LOW);
+  setFireLit(t, 0);
+  expect(lit()).toEqual([0, 0]);
+  scaled(c, low, 'Low, dark');
+  tell(t, HIGH);
+  expect(lit(), 'High keeps it dark').toEqual([0, 0]);
+  expect(rgb(c), 'High, dark').toEqual(rgb(GLOW));
+  setFireLit(t, 1);
+  expect(lit()).toEqual([1, 1]);
+  expect(rgb(c), 'High, lit').toEqual(rgb(GLOW));
+  tell(t, LOW);
+  expect(lit(), 'Low keeps it lit').toEqual([1, 1]);
+  scaled(c, low, 'Low, lit');
+  expect(flameColor(t)).toBe(c);
+});
