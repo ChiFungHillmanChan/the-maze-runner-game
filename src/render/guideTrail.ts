@@ -11,11 +11,13 @@ import { PRINT_END_GAP, PRINT_MAX, PRINT_SPACING, arcNearest, placePrints, print
 // - Where the prints go is guideTrail/place (pure); how they look is guideTrail/material (a shader, no texture).
 // - setPath writes the instances (their matrices and `aPrint`), and only for a path that differs from the last one. update
 //   writes two uniforms' values (the glow's clock and the player's arc position) and nothing else.
-// - The warm-up: the mesh is made here, with room for PRINT_MAX prints, and never leaves the root; its material, geometry,
-//   attributes and program key never change. No path (count 0) only hides the mesh, and setEnabled(false) only hides the
-//   root. The run's compile (SceneKit.compile: renderer.compileAsync, which walks hidden meshes too) and the build's warm
-//   draw (gfx/mainWarm: it shows a hidden mesh and draws an instanced one of count 0 with one instance, but never one with
-//   no room) so build its program and pipeline, as long as the root is in the run's scene before that compile.
+// - The warm-up: the mesh is made here, with room for PRINT_MAX prints, and never leaves the root; its material, geometry
+//   and attributes never change (its program still follows the route and the lights' state, as every unlit material's
+//   does: guideTrail/material). No path (count 0) only hides the mesh, and setEnabled(false) only hides the root. The
+//   run's compile (SceneKit.compile: renderer.compileAsync, which walks hidden meshes too) and the build's warm draw
+//   (gfx/mainWarm: it shows a hidden mesh and draws an instanced one of count 0 with one instance, but never one with no
+//   room, per target kind and lights state) so build its programs and pipelines, as long as the root is in the run's
+//   scene before that compile.
 
 /** A point on the ground, in world metres. */
 export interface GuidePoint {

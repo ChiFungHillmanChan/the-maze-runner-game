@@ -13,17 +13,25 @@ import { DISPLAY_HELD_GLSL } from '../gfx/unlit';
 //   would be finer than a few pixels, so nothing shimmers far off; and a thin dark rim round it, which edges the chalk on
 //   a bright floor by day and is lost in the dark at night.
 // - The colour is a display colour (gfx/unlit's displayHeld, as the story's held materials): the same pale gold on screen
-//   at every exposure, by day and at night, on both routes. A scene's dark dims it (uDim, through the Aware the trail
-//   sets: 1 at each sky, k on each dimmed frame).
+//   at every exposure, by day and at night, on both routes, where a print is drawn whole (alpha 1). A scene's dark dims
+//   it (uDim, through the Aware the trail sets: 1 at each sky, k on each dimmed frame).
+// - Where a print is faded (alpha below 1: behind the player, in the fog, the cap's tail) the routes part. Low draws
+//   straight to the canvas and blends in display space, after this shader's ACES and sRGB; Medium and up blend in the
+//   scene target's linear HDR and only then tone map, grade and vignette (and by day lay the ground's GTAO over it). So a
+//   faded print reads brighter there than on Low: about 1.6 times at alpha 0.5. Not calibrated here: if the routes are
+//   to match, a gain on the alpha is set in the browser, as PAGE_GLOW_NIGHT_GAIN was.
 // - Prints behind the player fade out within FADE_BEHIND m of them (uPlayer, their arc position); a brightening runs along
 //   the trail toward its end (uTime, wrapped to GLOW_PERIOD): each print brightens once a period, the crests GLOW_LENGTH m
 //   apart, so it moves at GLOW_LENGTH / GLOW_PERIOD m/s.
 // - The fog touches it lightly: fog on for three's fogDensity only, half of its fade at most (FOG_SHARE), and all of
 //   fogFirst's tail (FOG_TAIL), so nothing pops out at the camera's far plane. It ends with three's stock tone mapping
-//   (STOCK_TONEMAPPING: fogFirst's tonemapping_fragment would mix three's own fog in) and colour space, so it shows alike
-//   drawn straight to the canvas (Low's route) and into the scene target the passes finish (the others).
-// - No defines, no texture, one program key (TRAIL_PROGRAM_KEY), every uniform held by reference: nothing about it changes
-//   at runtime but the uniforms' values, so the program the run's warm-up builds is the one every frame draws with.
+//   (STOCK_TONEMAPPING: fogFirst's tonemapping_fragment would mix three's own fog in) and colour space, so a whole print
+//   shows alike drawn straight to the canvas (Low's route) and into the scene target the passes finish (the others).
+// - No defines, no texture, every uniform held by reference, and nothing of its own that changes at runtime but the
+//   uniforms' values. Its custom key (TRAIL_PROGRAM_KEY) is appended to three's own program key, not put in its place, so
+//   the program still follows the route (the canvas keys ACES and sRGB, the scene target no tone mapping and linear) and
+//   the lights' state (their counts, and whether the shadow map is on), as every unlit material's does: one program per
+//   route and lights state, each built by the run's compile and gfx/mainWarm's warm (per target kind and lights state).
 // - Transparent, writing no depth, lifted by its instances (PRINT_LIFT) and a polygon offset over the ground and every
 //   decal on it (the burrows' -3, the paths' and grooves' -2).
 
@@ -40,7 +48,10 @@ export const GLOW_PERIOD = 1.5;
 export const GLOW_LENGTH = 7;
 /** The share of the fog's fade the prints take: they read through fog as a fainter trail. */
 export const FOG_SHARE = 0.5;
-/** The program's cache key: one program for every trail. */
+/**
+ * The trail's custom program cache key. three appends it to its own key (which still keys the route and the lights'
+ * state), so it only tells the trail's program from other shader materials'; the shader's source already does as much.
+ */
 export const TRAIL_PROGRAM_KEY = 'guide:trail';
 
 /** The colours, as display colours (sRGB): the chalk, its crest at the brightening, and the rim round the sole. */
