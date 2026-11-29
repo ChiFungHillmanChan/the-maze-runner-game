@@ -12,7 +12,7 @@ import { PEOPLE_SETS } from '../../../src/render/gfx/paint/peopleSets';
 import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
 import { setJob, setShape, standIns, type CardSet, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { BASE_SETS, DRAWN_SETS, MAZE_DRAWN_SETS, SETS, setKey, setKeys, setSide, setSpec } from '../../../src/render/gfx/paint/sets';
-import { PAINT_NAMES, PAINT_SIZE, PAINT_VERSION, paintAll, paintJob, paintShape } from '../../../src/render/gfx/painters';
+import { PAINT_SIZE, PAINT_VERSION, paintAll, paintJob, paintShape } from '../../../src/render/gfx/painters';
 import { fnv } from '../texturePins';
 
 const step: TexelSet = {
@@ -589,7 +589,7 @@ test("a layered set's stand-ins are one a layer: a colour of three bytes and a r
 test('the seven legacy textures are untouched by the new keys', () => {
   expect(PAINT_VERSION).toBeGreaterThanOrEqual(2);
   expect(paintShape('stone')).toEqual({ ...PAINT_SIZE.stone, maps: 1 });
-  for (const n of PAINT_NAMES) {
+  for (const n of Object.keys(PAINT_SIZE) as (keyof typeof PAINT_SIZE)[]) { // all seven painters (the warm list, PAINT_NAMES, leaves stone and floor out)
     expect(paintShape(n), n).toEqual({ ...PAINT_SIZE[n], maps: 1 });
     expect(paintJob(n).out.length, n).toBe(PAINT_SIZE[n].w * PAINT_SIZE[n].h * 4);
   }

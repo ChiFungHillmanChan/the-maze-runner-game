@@ -27,13 +27,19 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        // three.js goes in a chunk of its own (ruling P2-R38), so the game's own code is a chunk apart from it.
-        manualChunks: (id) => (/[\\/]node_modules[\\/]three[\\/]/.test(id) ? 'three' : null),
+        // three.js goes in a chunk of its own (ruling P2-R38), so the game's own code is a chunk apart from it. The people's
+        // words and routines (src/people, mostly its dialogue lines) go in a second one. Rolldown puts into that chunk the
+        // modules src/people imports too (src/config, src/core's clock, grid, sectors, rng and layout, src/story's ids and
+        // names), and index imports them from it. The chunk imports nothing, so there is no circular chunk, and
+        // index.html loads it at start with index and three, as all of it loaded inside index before.
+        // (src/render/gfx is no seam: rolldown pulls what a chunk imports into it, three too.)
+        manualChunks: (id) =>
+          /[\\/]node_modules[\\/]three[\\/]/.test(id) ? 'three' : /[\\/]src[\\/]people[\\/]/.test(id) ? 'people' : null,
       },
     },
-    // three.js alone minifies to about 606 kB, past the default 500 kB warning; the game's own chunk (the people now come
-    // from a baked kit, not glTF files) is about 669 kB. Each stays under this limit, which is not to be raised again:
-    // a chunk that outgrows it is split instead.
+    // three.js alone minifies to about 663 kB, past the default 500 kB warning; the game's own code is split into index
+    // (about 640 kB) and people (about 270 kB). Each stays under this limit, which is not to be raised again:
+    // a chunk that outgrows it is split instead (and the graphics work's own line for index is 900 kB).
     chunkSizeWarningLimit: 1000,
   },
   // Worktrees inside the repo folder (.worktrees/) hold other branches' copies of the tests: never collect them.

@@ -4,8 +4,10 @@ import { PINNED, fnv } from '../texturePins';
 
 const NAMES = Object.keys(PINNED) as PaintName[];
 
-test('every texture is named once, in makeTextures order; the version is a whole number, from 2 (the sets) on', () => {
-  expect(PAINT_NAMES).toEqual(NAMES);
+test('every painter is named once; the warm list is what makeTextures builds, in its order; the version is a whole number, from 2 (the sets) on', () => {
+  // The painters know all seven legacy names (each still paints its pinned bytes); the legacy stone and floor are worn by
+  // nothing since look C, so the page's warm list leaves them out (s3 ledger 204).
+  expect(PAINT_NAMES).toEqual(NAMES.filter((n) => n !== 'stone' && n !== 'floor'));
   expect(Object.keys(PAINT_SIZE).sort()).toEqual([...NAMES].sort());
   expect(Object.keys(PAINT_FLAT).sort()).toEqual([...NAMES].sort());
   expect(Number.isInteger(PAINT_VERSION)).toBe(true);

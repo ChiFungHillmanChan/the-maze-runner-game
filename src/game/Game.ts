@@ -1,4 +1,4 @@
-import type { Object3D, WebGLRenderer } from 'three';
+import { Color, type Object3D, type WebGLRenderer } from 'three';
 import type { AudioEngine } from '../audio/audio';
 import { Soundscape, type SoundFrame } from '../audio/soundscape';
 import { CONFIG } from '../config';
@@ -236,6 +236,8 @@ export class Game {
    * talk, and hold only while the view is held.
    */
   private windSeconds = 0;
+  /** The fog's colour as this frame draws it, for the wall dust's haze: written each frame (placedFogColor), made once. */
+  private readonly dustFog = new Color();
   /** The camera's height: down while crouched, easing (eyeHeight). */
   private eye: number = CONFIG.PLAYER.eye;
   /** See lastSave. */
@@ -891,18 +893,17 @@ export class Game {
     const shot = this.cutscene.advance(realDt); // a scene's frame on its real seconds, or null: filmed below
     applyPoses(this.maze, this.world, tp, this.doors.corePose(), this.held);
     applyVaultGlyphs(this.maze, this.world, tp, this.viewSeconds);
-    // From the slope's first frame (under the ending's white flash) the run is drawn in a morning's light, though its
-    // clock still holds the night: the held night's 25 m fog and 35 m far plane would hide the slope and its sky.
+    // From the frame after the slope first shows (BEYOND_SHOWN is set in the systems' draw, after this pick, so that first
+    // frame keeps the held night's light under the ending's flash at full white) the run is drawn in a morning's light,
+    // though its clock still holds the night: the held night's 25 m fog and 35 m far plane would hide the slope and its sky.
     const sky = skyAt(this.beyondShown ? ENDING_LIGHT : tp), look = skyView(sky);
     applySky(sky, this.view.lights, scene, look.background);
     if (shot) this.view.dimLights(shot.lights); // once, after applySky, which sets the lights afresh
+    this.view.keepSkyFog(this.beyondShown); // and the ending's fog the Sky's with its light, not the exit door's placed colour
     // At night the 25 m fog hides all past 35 m, so none of it is drawn; the plane comes in only once the background
     // is the fog colour, so it never cuts a hard edge at dusk (R17).
     this.view.setFar(look.far);
     this.view.sunDir.copy(sky.sunDir);
-    // The fog as drawn this frame: the Sky's colour, or in a scene the same dimmed with the lights (dimLights writes it
-    // from the Sky's, once, so the hex is the Sky's own whenever nothing is dimmed). getHex() allocates nothing.
-    this.dust.update(dt, this.maze.moving, scene.fog?.color.getHex() ?? sky.fogColor);
     // The wind and the fire on the view's real seconds: a scene's campfire flickers and its grass sways. The flicker is
     // a pure sum of sines (fireFlicker), so the same second always looks the same.
     this.windSeconds += realDt;
@@ -921,6 +922,10 @@ export class Game {
       this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
       this.view.followShadow(p.x, p.z);
     }
+    // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour
+    // in the Yard, the corridor's in the maze, in a scene the same dimmed with the lights. Read once the camera is placed,
+    // so a cut's first frame has the new place's haze (SR-5). It writes dustFog; getHex() allocates nothing.
+    this.dust.update(dt, this.maze.moving, this.view.placedFogColor(this.dustFog).getHex());
     for (const s of this.systems) s.draw?.(dt, realDt); // with the camera placed: the people cull by this frame's view
     this.view.draw();
   }
