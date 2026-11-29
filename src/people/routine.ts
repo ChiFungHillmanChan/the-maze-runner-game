@@ -4,7 +4,7 @@ import { rngFor } from '../core/rng';
 import { arriveAt, cageEvent } from './cage';
 import { CAST, castIndex, type NpcDef, type NpcId } from './cast';
 import { BREAKFAST_FROM, BREAKFAST_TO, SUPPER_FROM, SUPPER_TO } from './mealTimes';
-import { MEETING_PLACES, placeSpot, type PlaceId } from './places';
+import { MEETING_PLACES, sharedSpot, type PlaceId } from './places';
 import { routeBetween } from './walkGraph';
 
 // Everyone's day (spec §6.3): a list of stops, each a time, a place's slot and what they do there, and where anyone is
@@ -148,6 +148,38 @@ const STOPS = new Map<string, readonly Stop[]>();
 /** The memo is emptied when it grows past this: a long game's days, never a frame's worth. */
 const STOPS_MAX = 4096;
 
+/**
+ * The list each memo last gave each person, and what for: a frame asks again for the same day, seed and `home`, so it
+ * is found with no key built (a key string per person per frame was most of the people's garbage).
+ */
+interface Recent {
+  day: number;
+  seed: number;
+  home: boolean;
+  stops: readonly Stop[];
+}
+const RECENT_PLAN = new Map<NpcId, Recent>();
+const RECENT_DAY = new Map<NpcId, Recent>();
+
+/** `memo`'s last list for `id`, when it was for this day, seed and `home`; else null. */
+function recent(memo: Map<NpcId, Recent>, id: NpcId, day: number, seed: number, home: boolean): readonly Stop[] | null {
+  const r = memo.get(id);
+  return r !== undefined && r.day === day && r.seed === seed && r.home === home ? r.stops : null;
+}
+
+/** `stops` as `memo`'s last list for `id`, and `stops` back. */
+function remember(memo: Map<NpcId, Recent>, id: NpcId, day: number, seed: number, home: boolean, stops: readonly Stop[]): readonly Stop[] {
+  const r = memo.get(id);
+  if (r === undefined) memo.set(id, { day, seed, home, stops });
+  else {
+    r.day = day;
+    r.seed = seed;
+    r.home = home;
+    r.stops = stops;
+  }
+  return stops;
+}
+
 /** `make`'s stops kept under `key`, frozen, since the list is shared. */
 function kept(key: string, make: () => Stop[]): readonly Stop[] {
   const known = STOPS.get(key);
@@ -164,11 +196,13 @@ function kept(key: string, make: () => Stop[]): readonly Stop[] {
  * Memoised on (id, day, seed, home); the list is shared, so it is frozen.
  */
 export function plannedStops(def: NpcDef, day: number, seed: number, home = false): readonly Stop[] {
-  return kept(`plan|${def.id}|${day}|${seed}|${home ? 1 : 0}`, () => {
+  const known = recent(RECENT_PLAN, def.id, day, seed, home);
+  if (known) return known;
+  return remember(RECENT_PLAN, def.id, day, seed, home, kept(`plan|${def.id}|${day}|${seed}|${home ? 1 : 0}`, () => {
     const rng = rngFor(seed, 'routine', def.id, day);
     return drafts(def, day, seed, home).map(({ fixed, ...s }) =>
       ({ ...s, from: fixed ? s.from : s.from + (rng.next() * 2 - 1) * CONFIG.PEOPLE.jitter }));
-  });
+  }));
 }
 
 /** Where the hurt lie at the healer's: its second slot, Juno at work at its first. */
@@ -194,14 +228,16 @@ export function hurtToday(seed: number, day: number): NpcId | null {
  * (PeopleSim.cut; poseAt says where they go then). Memoised and frozen as plannedStops is.
  */
 export function stopsFor(def: NpcDef, day: number, seed: number, home = false): readonly Stop[] {
-  return kept(`${def.id}|${day}|${seed}|${home ? 1 : 0}`, () => {
+  const known = recent(RECENT_DAY, def.id, day, seed, home);
+  if (known) return known;
+  return remember(RECENT_DAY, def.id, day, seed, home, kept(`${def.id}|${day}|${seed}|${home ? 1 : 0}`, () => {
     const plan = plannedStops(def, day, seed, home);
     const first = plan.findIndex((s) => s.activity === 'work');
     if (hurtToday(seed, day) !== def.id || first < 0) return [...plan];
     let end = first;
     while (end < plan.length && plan[end].activity === 'work') end++;
     return [...plan.slice(0, first), { from: plan[first].from, place: 'healer', slot: HURT_SLOT, activity: 'hurt' }, ...plan.slice(end)];
-  });
+  }));
 }
 
 /** Where the whisperers meet on `day`: one of MEETING_PLACES. */
@@ -226,13 +262,17 @@ const OFF_STAGE: ReadonlySet<Activity> = new Set(['sleep', 'away']);
  * along the way they face (render/characters 'lie') and the slot faces the building.
  */
 function standing(id: NpcId, at: At, onStage = !OFF_STAGE.has(at.activity)): NpcPose {
-  const s = placeSpot(at.place, at.slot);
+  const s = sharedSpot(at.place, at.slot);
   const yaw = at.activity === 'hurt' ? s.yaw + (s.yaw > 0 ? -Math.PI : Math.PI) : s.yaw;
   return { id, x: s.x, z: s.z, yaw, gait: 'still', activity: at.activity, place: at.place, onStage };
 }
 
-/** `d` m along `path` toward `at`'s slot, or standing there once the path is walked. */
-function along(id: NpcId, at: At, path: readonly Pt[], d: number, gait: 'walk' | 'jog'): NpcPose {
+/**
+ * `d` m along `path` toward `at`'s slot, or standing there once the path is walked. `total` is the path's length when
+ * known (its Route's): someone well past it is standing without the walk along it being measured again, every frame.
+ */
+function along(id: NpcId, at: At, path: readonly Pt[], d: number, gait: 'walk' | 'jog', total = Infinity): NpcPose {
+  if (d > total + PAST_END) return standing(id, at);
   for (let j = 1; j < path.length; j++) {
     const a = path[j - 1], b = path[j], dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz);
     if (len === 0) continue;
@@ -244,6 +284,9 @@ function along(id: NpcId, at: At, path: readonly Pt[], d: number, gait: 'walk' |
   }
   return standing(id, at);
 }
+
+/** Further than this past a path's end is past it however its length was summed (along's short cut). */
+const PAST_END = 1e-6;
 
 /** `d` m along a path, and the path back from there to its start. */
 function backFrom(path: readonly Pt[], d: number): Pt[] {
@@ -273,11 +316,11 @@ const SPARE = 2 * CONFIG.PEOPLE.yieldMax;
  * walk there before the stop after it, SPARE s to spare, into the first stop after it there is time to reach, so a
  * walk from a cut ends in time as every other does.
  */
-function cutDay(def: NpcDef, day: number, seed: number, home: boolean, start: At, cutAt: number | null): { stops: readonly Stop[]; cut: number } {
+function cutDay(def: NpcDef, day: number, seed: number, home: boolean, start: At, cutAt: number | null): CutDay {
   const stops = stopsFor(def, day, seed, home);
-  if (cutAt === null) return { stops, cut: -1 };
+  if (cutAt === null) return cutDayOf(stops, -1);
   const cut = stops.findIndex((s, k) => CUT_SHORT.has(s.activity) && s.from <= cutAt && k + 1 < stops.length && cutAt < stops[k + 1].from);
-  if (cut < 0 || stops[cut].activity !== 'hurt') return { stops, cut };
+  if (cut < 0 || stops[cut].activity !== 'hurt') return cutDayOf(stops, cut);
   const plan = plannedStops(def, day, seed, home);
   const speed = def.gate !== undefined ? CONFIG.PEOPLE.jog : CONFIG.PEOPLE.walk;
   const prev = cut > 0 ? stops[cut - 1] : start, there = routeBetween(prev, stops[cut]);
@@ -287,8 +330,36 @@ function cutDay(def: NpcDef, day: number, seed: number, home: boolean, start: At
   let k = plan.findIndex((s) => s.activity === 'work');
   while (k + 1 < plan.length && plan[k + 1].activity === 'work' && plan[k + 1].from <= cutAt) k++;
   while (k + 1 < plan.length && cutAt + walk(plan[k]) > plan[k + 1].from - SPARE) k++;
-  return { stops: [...stops.slice(0, cut + 1), ...plan.slice(k)], cut };
+  return cutDayOf([...stops.slice(0, cut + 1), ...plan.slice(k)], cut);
 }
+
+/** cutDay's answer: the day's stops and the stop the cut ends (-1 for none). */
+interface CutDay {
+  stops: readonly Stop[];
+  cut: number;
+}
+/** The one CutDay, filled in by each cutDay: its caller (poseAt) reads it at once, before anything else can call. */
+const CUT_DAY: CutDay = { stops: [], cut: -1 };
+function cutDayOf(stops: readonly Stop[], cut: number): CutDay {
+  CUT_DAY.stops = stops;
+  CUT_DAY.cut = cut;
+  return CUT_DAY;
+}
+
+/** Before the day's first stop: at their hut, as at dawn. One each, made once (poseAt asks every frame). */
+const AT_HUT = new WeakMap<NpcDef, At>();
+function hutOf(def: NpcDef): At {
+  let at = AT_HUT.get(def);
+  if (!at) AT_HUT.set(def, (at = Object.freeze({ place: def.hut, slot: def.hutSlot, activity: 'idle' })));
+  return at;
+}
+/** An arrival not yet come up: on the hatch rim. */
+const IN_CAGE: At = Object.freeze({ place: 'cage', slot: 0, activity: 'cage' });
+
+/** The stop before stop `k`: `start` before the first. */
+const prevOf = (stops: readonly Stop[], start: At, k: number): At => (k > 0 ? stops[k - 1] : start);
+/** When stop `k` starts: the cut's time for the stop the cut ends into. */
+const fromOf = (stops: readonly Stop[], cut: number, cutAt: number | null, k: number): number => (cut >= 0 && k === cut + 1 ? cutAt! : stops[k].from);
 
 /**
  * Where `def` is at `tp`. The current stop is the latest whose start is at or before cycleSeconds(tp) - delay (a
@@ -299,24 +370,26 @@ function cutDay(def: NpcDef, day: number, seed: number, home: boolean, start: At
  * back the way they came and on. `home` goes to stopsFor. An arrival not yet come up is off stage on the hatch rim.
  */
 export function poseAt(def: NpcDef, tp: TimePoint, seed: number, cutAt: number | null = null, delay = 0, home = false): NpcPose {
-  if (!presentAt(def, tp)) return standing(def.id, { place: 'cage', slot: 0, activity: 'cage' }, false);
+  if (!presentAt(def, tp)) return standing(def.id, IN_CAGE, false);
   const t = cycleSeconds(tp) - delay;
-  const start: At = def.arrivesOn === tp.day ? stopsFor(def, tp.day, seed, home)[0] : { place: def.hut, slot: def.hutSlot, activity: 'idle' };
+  const start: At = def.arrivesOn === tp.day ? stopsFor(def, tp.day, seed, home)[0] : hutOf(def);
   const { stops, cut } = cutDay(def, tp.day, seed, home, start, cutAt);
-  const prevOf = (k: number): At => (k > 0 ? stops[k - 1] : start);
-  const fromOf = (k: number): number => (cut >= 0 && k === cut + 1 ? cutAt! : stops[k].from);
 
   let i = -1;
-  while (i + 1 < stops.length && fromOf(i + 1) <= t) i++;
+  while (i + 1 < stops.length && fromOf(stops, cut, cutAt, i + 1) <= t) i++;
   if (i < 0) return standing(def.id, start);
 
   const speed = def.gate !== undefined ? CONFIG.PEOPLE.jog : CONFIG.PEOPLE.walk;
   const gait = def.gate !== undefined ? 'jog' : 'walk';
-  let path: readonly Pt[] = routeBetween(prevOf(i), stops[i]).points;
+  const route = routeBetween(prevOf(stops, start, i), stops[i]);
+  let path: readonly Pt[] = route.points, total = route.length;
   if (cut >= 0 && i === cut + 1) {
-    const there = routeBetween(prevOf(cut), stops[cut]);
+    const there = routeBetween(prevOf(stops, start, cut), stops[cut]);
     const walked = speed * (cutAt! - stops[cut].from);
-    if (walked < there.length) path = [...backFrom(there.points, walked), ...routeBetween(prevOf(cut), stops[i]).points.slice(1)];
+    if (walked < there.length) {
+      path = [...backFrom(there.points, walked), ...routeBetween(prevOf(stops, start, cut), stops[i]).points.slice(1)];
+      total = Infinity; // the turned-back walk's length is not kept: along measures it
+    }
   }
-  return along(def.id, stops[i], path, speed * (t - fromOf(i)), gait);
+  return along(def.id, stops[i], path, speed * (t - fromOf(stops, cut, cutAt, i)), gait, total);
 }

@@ -66,9 +66,52 @@ export function holdDisplay(shader: THREE.WebGLProgramParametersWithUniforms, _r
 
 const holdKey = (): string => DISPLAY_HOLD_KEY;
 
-/** Whether `m` is held. */
+/** A shader patch a held material runs before its hold (holdWith). */
+export type HeldPatch = (shader: THREE.WebGLProgramParametersWithUniforms) => void;
+
+/** One key's held patch: the patch it was made with, and the one onBeforeCompile and program key made for it. */
+interface HeldWith {
+  readonly patch: HeldPatch;
+  readonly compile: (shader: THREE.WebGLProgramParametersWithUniforms, renderer: THREE.WebGLRenderer) => void;
+  readonly key: () => string;
+}
+
+/** Every key holdWith has held with, and what it made for it: made the first time and kept. */
+const heldWith = new Map<string, HeldWith>();
+
+/**
+ * Holds `m` now, at its build, with a patch of its own: its onBeforeCompile runs `patch`, then holdDisplay, and its
+ * program key is `${DISPLAY_HOLD_KEY}:${key}`. One composed function a key, made the first time and kept, so every
+ * material held with one key shares one onBeforeCompile and one program. A key reused with a different patch throws:
+ * the second caller would be handed the first one's shader. isHeld is true of it, so holdDisplaySets leaves it.
+ */
+export function holdWith(m: THREE.MeshBasicMaterial, key: string, patch: HeldPatch): THREE.MeshBasicMaterial {
+  let h = heldWith.get(key);
+  if (!h) {
+    const programKey = `${DISPLAY_HOLD_KEY}:${key}`;
+    h = {
+      patch,
+      compile: (shader, renderer) => {
+        patch(shader);
+        holdDisplay(shader, renderer);
+      },
+      key: () => programKey,
+    };
+    heldWith.set(key, h);
+  } else if (h.patch !== patch) {
+    throw new Error(`holdWith: the key ${key} is held with another patch already`);
+  }
+  m.onBeforeCompile = h.compile;
+  m.customProgramCacheKey = h.key;
+  m.needsUpdate = true;
+  return m;
+}
+
+/** Whether `m` is held: by holdDisplay alone, or with a patch of its own (holdWith). */
 export function isHeld(m: THREE.Material): boolean {
-  return m.onBeforeCompile === holdDisplay;
+  if (m.onBeforeCompile === holdDisplay) return true;
+  for (const h of heldWith.values()) if (m.onBeforeCompile === h.compile) return true;
+  return false;
 }
 
 /**

@@ -32,7 +32,12 @@ interface Walk {
   through: number;
 }
 
-const freshWalk = (): Walk => ({ delay: 0, waiting: false, waited: 0, through: -Infinity });
+const FRESH_WALK: Readonly<Walk> = Object.freeze({ delay: 0, waiting: false, waited: 0, through: -Infinity });
+const freshWalk = (): Walk => ({ ...FRESH_WALK });
+/** `w` as a fresh walk, in place: a still person's walk is reset every step, so nothing is made for it. */
+const resetWalk = (w: Walk): void => {
+  Object.assign(w, FRESH_WALK);
+};
 
 type Pt = { readonly x: number; readonly z: number };
 
@@ -139,7 +144,8 @@ export class PeopleSim {
     if (newDay) for (const [id, c] of this.cuts) if (c.day !== tp.day) this.cuts.delete(id);
     this.last = { day: tp.day, phase: tp.phase, t: tp.t };
     const poses: NpcPose[] = [];
-    for (const def of CAST) {
+    for (let k = 0; k < CAST.length; k++) { // an index, not for-of: the cast is frozen, and its iterator allocates each step
+      const def = CAST[k];
       if (presentAt(def, tp) && !this.absent(def.id, tp.day, cs)) {
         poses.push(this.inMaze(def, tp.day, cs, this.poseOf(def, tp, cs, Math.max(0, moved), player)));
       } else this.walks.delete(def.id);
@@ -233,7 +239,7 @@ export class PeopleSim {
       // Arrived, or standing all along: a wait holds up one walk only. Walks end HELD_MAX s or more before the next
       // stop, so dropping the delay leaves them standing where they are.
       const delay = w.delay;
-      Object.assign(w, freshWalk());
+      resetWalk(w);
       return delay === 0 ? pose : this.routine(def, tp, 0);
     }
     const speed = pose.gait === 'jog' ? CONFIG.PEOPLE.jog : CONFIG.PEOPLE.walk;

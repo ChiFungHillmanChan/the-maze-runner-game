@@ -5,7 +5,7 @@ import { CONFIG } from '../../src/config';
 import type { Phase, TimePoint } from '../../src/core/clock';
 import { applyGraphics, createRenderer, createScene, setChosenSource, SHADOW_LEVELS, skyView, VIEW_FOV, viewFar } from '../../src/render/scene';
 import { pixelRatioForBudget } from '../../src/render/gfx/budget';
-import { Finish, denyFloatTargets, floatTargets } from '../../src/render/gfx/finish';
+import { Finish, SWAP_WAIT_FRAMES, denyFloatTargets, floatTargets } from '../../src/render/gfx/finish';
 import { MainWarm } from '../../src/render/gfx/mainWarm';
 import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
 import { FINISH_LOOK, vignetteFor } from '../../src/render/gfx/finishPasses';
@@ -516,11 +516,22 @@ describe('the scene kit keeps the old Graphics row working', () => {
     kit.draw();
     expect(fake.draws.slice(from + 2).map((d) => d.frame)).toEqual([start + 2, start + 2]);
     expect(info.resets).toBe(resets + 2);
-    kit.applyGraphics(presetValues('low', DEVICE), 1); // one draw a frame, counted the same
-    kit.draw();
-    expect(fake.draws.slice(from + 4).map((d) => d.frame)).toEqual([start + 3]);
-    expect(info.render.frame).toBe(start + 3);
-    expect(info.resets).toBe(resets + 3);
+    const held = performance.now();
+    Finish.for(fake.renderer).now = () => held; // the gap rule's clock held: no time of play, so only the frames count
+    kit.applyGraphics(presetValues('low', DEVICE), 1); // the direct route, once its warm in play is done (switchfix)
+    // Fewer frames than ruling 2's fallback takes (SWAP_WAIT_FRAMES): the swap must be the warm's, in a slice.
+    let i = 0;
+    for (; i < SWAP_WAIT_FRAMES && Finish.for(fake.renderer).sceneTarget !== null; i++) {
+      kit.draw(); // each a main kind into the canvas at its start, on the passes route still
+      await new Promise((go) => setTimeout(go, 0)); // an idle slice: the swap's
+    }
+    expect(i).toBeLessThan(SWAP_WAIT_FRAMES - 1); // the warm's swap, never the fallback's
+    expect(Finish.for(fake.renderer).sceneTarget).toBeNull();
+    const low = info.render.frame, lowResets = info.resets, lowFrom = fake.draws.length;
+    kit.draw(); // one draw a frame, counted the same
+    expect(fake.draws.slice(lowFrom).map((d) => d.frame)).toEqual([low + 1]);
+    expect(info.render.frame).toBe(low + 1);
+    expect(info.resets).toBe(lowResets + 1);
   });
 
   test('R3-12: with AO and Glow & colour on, GTAO\'s draws, the combine, bloom\'s mips and the grade share the frame\'s number too', () => {

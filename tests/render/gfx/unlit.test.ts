@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { createWorld } from '../../../src/core/world';
 import { createBeyond } from '../../../src/render/beyond';
+import { PROJECT_UV_KEY, projectUvPatch } from '../../../src/render/gfx/projectUv';
 import {
-  DISPLAY_GAIN, DISPLAY_HELD_GLSL, DISPLAY_HELD_LINE, DISPLAY_HOLD_KEY, DISPLAY_SETS, beforeToneMapping, holdDisplay, holdDisplaySets, isHeld,
+  DISPLAY_GAIN, DISPLAY_HELD_GLSL, DISPLAY_HELD_LINE, DISPLAY_HOLD_KEY, DISPLAY_SETS, beforeToneMapping, holdDisplay, holdDisplaySets, holdWith,
+  isHeld,
 } from '../../../src/render/gfx/unlit';
 import { ACES_IN_INV, ACES_OUT_INV, FIT, EXPOSURE_BASE, glslMat3 } from '../../../src/render/gfx/tone';
 import { createShaft } from '../../../src/render/shaft';
@@ -167,4 +169,26 @@ test('R9-4: without the define a held program is what it was (Low byte-identical
   expect(resolveGain(f, false)).toBe(before.fragmentShader);
   const gain = DISPLAY_HELD_LINE.split('\n')[2];
   expect(resolveGain(f, true)).toBe(before.fragmentShader.replace(HELD_CALL, `${HELD_CALL}\n${gain}`));
+});
+
+const shaderOf = (id: 'basic' | 'standard') =>
+  ({ vertexShader: THREE.ShaderLib[id].vertexShader, fragmentShader: THREE.ShaderLib[id].fragmentShader, uniforms: {} }) as unknown as THREE.WebGLProgramParametersWithUniforms;
+
+test('holdWith: held at build with its own patch first; holdDisplaySets leaves it and holds the rest; one function a key', () => {
+  const m = holdWith(new THREE.MeshBasicMaterial({ vertexColors: true }), PROJECT_UV_KEY, projectUvPatch);
+  expect(isHeld(m)).toBe(true);
+  expect(m.customProgramCacheKey()).toBe(`${DISPLAY_HOLD_KEY}:${PROJECT_UV_KEY}`);
+  const shaft = new THREE.Group();
+  shaft.name = 'shaft';
+  shaft.add(new THREE.Mesh(new THREE.BoxGeometry(), m), new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()));
+  const own = m.onBeforeCompile;
+  expect(holdDisplaySets(shaft)).toBe(1); // the plain one alone
+  expect(holdDisplaySets(shaft)).toBe(0); // and a second call holds nothing (a restored context, a second run)
+  expect(m.onBeforeCompile).toBe(own);
+  const s = shaderOf('basic');
+  m.onBeforeCompile(s, {} as THREE.WebGLRenderer);
+  expect(s.fragmentShader).toContain('#define vMapUv pMapUv');
+  expect(s.fragmentShader).toContain('gl_FragColor.rgb = displayHeld( gl_FragColor.rgb );');
+  expect(holdWith(new THREE.MeshBasicMaterial(), PROJECT_UV_KEY, projectUvPatch).onBeforeCompile).toBe(own);
+  expect(() => holdWith(new THREE.MeshBasicMaterial(), PROJECT_UV_KEY, () => {})).toThrow(/holdWith.*projUv/); // review M2
 });

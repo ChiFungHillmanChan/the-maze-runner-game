@@ -12,7 +12,10 @@ import { WARM_LAYER } from './shadowWarm';
 // (that is the shadow warm's, gfx/shadowWarm). A round trip after it (getError) waits for the GPU process to have built
 // it all, so none of it lands in the first frame. Everything it changes is put back exactly as it was. The draw is a
 // renderer.render, so it counts a frame (info.render.frame), as the shadow warm does: never set back, as three updates
-// a geometry, an instance buffer and a skeleton once a frame number.
+// a geometry, an instance buffer and a skeleton once a frame number. What it has warmed is kept per kind of target drawn
+// into (targetKind, or the canvas): a pipeline is built for a target's samples and formats, so a draw warmed into
+// Medium's 1-sample scene target is new for High's 4-sample one (switchfix). A session has at most three: the canvas
+// and the scene target at either sample count. A pipeline once built stays built, so going back warms nothing twice.
 
 /** What three draws with a program of its own: a mesh (skinned and instanced too), points, a line, a sprite. */
 type Drawable = THREE.Mesh | THREE.Points | THREE.Line | THREE.Sprite;
@@ -72,17 +75,24 @@ interface Kept {
 
 /** Draws the main pass once with one draw of each new kind, and puts everything back. One per Finish, for the session. */
 export class MainWarm {
-  /** Each draw a warm draw has warmed (drawn, or of a kind drawn), with the material it had: its program and pipeline stand. */
-  private warmed = new WeakMap<THREE.Object3D, THREE.Material | THREE.Material[]>();
+  /**
+   * Each draw a warm draw has warmed (drawn, or of a kind drawn), with the material it had, by the kind of target it was
+   * warmed into (recordOf): its program and pipeline for that kind stand.
+   */
+  private warmed = new Map<string, WeakMap<THREE.Object3D, THREE.Material | THREE.Material[]>>();
   /** The 1 x 1 twin of the scene target, made on the first warm draw on the passes route, and the kind it twins. */
   private twin: THREE.WebGLRenderTarget | null = null;
   private twinKind = '';
 
-  /** The kinds (mainKind) of the draws new since the last warm draw, in the scene's order. */
-  kinds(scene: THREE.Scene): string[] {
+  /**
+   * The kinds (mainKind) of the draws new for `into` (a scene target, or null for the canvas: as warm's) since the last
+   * warm draw into a target of its kind, in the scene's order.
+   */
+  kinds(scene: THREE.Scene, into: THREE.WebGLRenderTarget | null): string[] {
     const out: string[] = [];
+    const warmed = this.recordOf(into);
     scene.traverse((o) => {
-      if (!drawable(o) || roomless(o) || this.warmed.get(o) === o.material) return;
+      if (!drawable(o) || roomless(o) || warmed.get(o) === o.material) return;
       const kind = mainKind(o);
       if (!out.includes(kind)) out.push(kind);
     });
@@ -92,20 +102,21 @@ export class MainWarm {
   /**
    * The warm draw of `scene` seen by `camera`, when some draw is new since the last: true when it drew. `into`: the
    * scene target the frames draw into (its 1 x 1 twin is drawn into), or null on the direct route (the canvas, scissored
-   * to one pixel). Each new kind's first draw (in the scene's order; never one with no room for an instance: roomless)
+   * to one pixel); what is new is what is new for its kind of target (kinds). Each new kind's first draw (in the scene's order; never one with no room for an instance: roomless)
    * is shown, unculled, on WARM_LAYER, with at least one instance and a draw range; the camera sees WARM_LAYER alone, the lights are put on it too, a light hidden stays
    * hidden, and the shadow map is not drawn. All of it is put back, the render target, the scissor and the shadow map's
    * switches too, whether the draw throws or not; one that throws warms nothing. With `kind` (mainKind), that kind alone
-   * is drawn and marked, if it is new: a stage of the warm in play, a kind a slice (gfx/finish, jtidy).
+   * is drawn and marked, if it is new: a step of the warm in play, a kind a step (gfx/finish, jtidy).
    */
   warm(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, into: THREE.WebGLRenderTarget | null, kind?: string): boolean {
     const firsts = new Map<string, Drawable>();
     const all: Drawable[] = [];
     const lights: THREE.Light[] = [];
     const hiddenLights: THREE.Light[] = [];
+    const warmed = this.recordOf(into);
     scene.traverse((o) => {
       if (drawable(o)) {
-        if (roomless(o) || this.warmed.get(o) === o.material) return;
+        if (roomless(o) || warmed.get(o) === o.material) return;
         const its = mainKind(o);
         if (kind !== undefined && its !== kind) return;
         all.push(o);
@@ -178,7 +189,7 @@ export class MainWarm {
       }
       renderer.render(scene, camera);
       renderer.getContext().getError(); // a round trip: the GPU process has built what the draw needed
-      for (const o of all) this.warmed.set(o, o.material);
+      for (const o of all) warmed.set(o, o.material);
       return true;
     } finally {
       camera.layers.mask = cameraMask;
@@ -201,12 +212,12 @@ export class MainWarm {
 
   /**
    * After a restored context: the twin's GL objects went with the lost one, so it is dropped, not disposed; and so did
-   * every program and pipeline, so the next warm draw draws every kind again.
+   * every program and pipeline, so the next warm draw draws every kind again, into any kind of target.
    */
   drop(): void {
     this.twin = null;
     this.twinKind = '';
-    this.warmed = new WeakMap();
+    this.warmed = new Map();
   }
 
   /** Frees the twin (a run's end); the next warm draw makes it again. */
@@ -214,6 +225,17 @@ export class MainWarm {
     this.twin?.dispose();
     this.twin = null;
     this.twinKind = '';
+  }
+
+  /** What has been warmed into targets of `into`'s kind (targetKind), or into the canvas (null). */
+  private recordOf(into: THREE.WebGLRenderTarget | null): WeakMap<THREE.Object3D, THREE.Material | THREE.Material[]> {
+    const kind = into === null ? 'canvas' : targetKind(into);
+    let record = this.warmed.get(kind);
+    if (record === undefined) {
+      record = new WeakMap();
+      this.warmed.set(kind, record);
+    }
+    return record;
   }
 
   /** The 1 x 1 twin of `of` (finishPasses' twinOf): its kind (targetKind), its formats, samples and attachments. */

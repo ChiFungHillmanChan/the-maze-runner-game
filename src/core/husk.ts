@@ -93,7 +93,8 @@ export function offLimits(sealed: Sealed): (cell: number, walls: Walls) => boole
 
 /** True while h is within activeRadius cells of any of `centres`: the player, and whatever else keeps a Husk stepping. */
 export function isActiveNear(h: Pick<Husk, 'x' | 'z'>, centres: readonly { x: number; z: number }[]): boolean {
-  return centres.some((c) => isActive(h, c.x, c.z));
+  for (let i = 0; i < centres.length; i++) if (isActive(h, centres[i].x, centres[i].z)) return true; // no closure: every Husk, every step
+  return false;
 }
 
 /** `walls` with the `gates` edges shut, written into `into` (a fresh copy without it): the walls a Husk plans on. */

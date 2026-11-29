@@ -285,7 +285,7 @@ describe('the shade look', () => {
     const c = chunkedInstances(geo, lit('shade'), 2, (i, o) => { o.position.set(i * 60, 0, 0); }, { name: 'hideRecess', receiveShadow: true });
     const scene = new THREE.Scene();
     scene.add(...c.meshes);
-    const kinds = new MainWarm().kinds(scene);
+    const kinds = new MainWarm().kinds(scene, null); // the canvas: the direct route's warm
     for (const mesh of c.meshes) {
       expect(kinds).toContain(mainKind(mesh));
       expect(mainKind(mesh)).toContain('aPart:1:Float32Array');

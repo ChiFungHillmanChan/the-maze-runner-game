@@ -12,7 +12,7 @@ import { MASK_SPAN, MASK_TEXELS } from '../../../src/render/gfx/paint/baseMask';
 import { GROUND_SETS } from '../../../src/render/gfx/paint/groundSets';
 import { setJob, setShape, type CardSet, type SetSpec } from '../../../src/render/gfx/paint/pbr';
 import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
-import { HIGH_PRICE, MEDIUM_PRICE, PROBE_LOOK, buildProbeScene, chipPrice, presetVerdict, runProbe } from '../../../src/render/gfx/probe';
+import { HIGH_PRICE, MEDIUM_PRICE, PROBE_FIGURES, PROBE_HUSKS, PROBE_LOOK, buildProbeScene, chipPrice, presetVerdict, runProbe } from '../../../src/render/gfx/probe';
 import { CARD_STAND, PROBE_CARDS, PROBE_SHEET } from '../../../src/render/gfx/probeParts';
 import { presetValues, type Device, type GraphicsValues, type Preset } from '../../../src/render/gfx/settings';
 import { WARM_LAYER, depthKind } from '../../../src/render/gfx/shadowWarm';
@@ -22,6 +22,11 @@ import { skyLight } from '../../../src/render/gfx/skyLight';
 import { fogDensity } from '../../../src/render/gfx/skyLook';
 import { Surfaces, sessionSurfaces } from '../../../src/render/gfx/surfaces';
 import { WIND } from '../../../src/render/gfx/wind';
+import { CANYON } from '../../../src/render/maze/stone';
+import { HERD_NAME } from '../../../src/render/husk/herd';
+import { huskMaterials } from '../../../src/render/husk/materials';
+import { HUSK_H } from '../../../src/render/husk/pure/frame';
+import { huskShape } from '../../../src/render/husk/shape';
 import { skyAt } from '../../../src/render/sky';
 import { drawCost, tell } from '../drawCost';
 import { fakeRenderer } from '../fakeRenderer';
@@ -173,9 +178,10 @@ test('R6-8 and P9: the calibrated scene stays as calibrated: its draws, its tria
   // Calibrated against the game's own views timed as the test times its frames (R6-8): the test's High at 1.07 times
   // the game's, Medium at 0.86. A change to the slabs' count, size, height, spacing or order, their material or its
   // map, the sun's shadow box, the ground, the view, the grass and the tree (P9: stage 2's main cost, told each
-  // preset's values), or R6-9's card layer and sheet (gfx/probeParts), moves its cost: it is calibrated again (the
+  // preset's values), or R6-9's card layer and sheet (gfx/probeParts), or B9's herd, moves its cost: it is calibrated again (the
   // like-for-like table in the task 6 report; for the grass and the tree, at the end of stage 2 Task 13; for the card
-  // layer and the sheet, R6-9's pairs, the r69card report) and these numbers are pinned anew.
+  // layer and the sheet, R6-9's pairs, the r69card report) and these numbers are pinned anew. The ratios above are of
+  // the scene before B9's herd: the herd's (its six Husks, 46,128 triangles) are owed to B9's calibration in W2.
   const kit = buildProbeScene(16 / 9);
   try {
     /** Each shown mesh's draws, casting draws and triangles (drawCost: instances, draw ranges and instanceCount counted). */
@@ -184,8 +190,9 @@ test('R6-8 and P9: the calibrated scene stays as calibrated: its draws, its tria
     // At dusk the stars and the moon are hidden: the dome, the slabs and the ground; then the grass (one draw on instanced
     // geometry, its instanceCount the preset's blades, five triangles a blade, three for Low's short one) and one pine,
     // its bark (96 triangles) and its cards (432, two triangles each, thinned by Detail distance: all on Far, 70 % on
-    // Medium, 45 % on Near); then R6-9's card layer (the cards again, an instance a crown) and the sheet (one quad). Eight
-    // draws at every preset; three cast, the slabs, the cards and the card layer: the shadow pass's three draws.
+    // Medium, 45 % on Near); then R6-9's card layer (the cards again, an instance a crown) and the sheet (one quad); then
+    // B9's herd (four draws, whatever the preset). Twelve draws at every preset; five cast, the slabs, the cards, the card
+    // layer, the herd's stone and its root: the shadow pass's five draws.
     const perPreset = {
       high: { blades: 48_000, perBlade: 5, cards: 432 },
       medium: { blades: 43_760, perBlade: 5, cards: 302 },
@@ -204,14 +211,19 @@ test('R6-8 and P9: the calibrated scene stays as calibrated: its draws, its tria
         { name: 'trees:pine:leaves', draws: 1, casting: 1, triangles: cards * 2 },
         { name: PROBE_CARDS, draws: 1, casting: 1, triangles: cards * 2 * CARD_STAND.length },
         { name: PROBE_SHEET, draws: 1, casting: 0, triangles: 2 },
+        // B9's herd: PROBE_HUSKS Husks in four meshes, 7,688 triangles each (stone 4,168, root 3,338, core 180, halo 2).
+        { name: `${HERD_NAME}:stone`, draws: 1, casting: 1, triangles: PROBE_HUSKS * 4168 },
+        { name: `${HERD_NAME}:root`, draws: 1, casting: 1, triangles: PROBE_HUSKS * 3338 },
+        { name: `${HERD_NAME}:core`, draws: 1, casting: 0, triangles: PROBE_HUSKS * 180 },
+        { name: `${HERD_NAME}:halo`, draws: 1, casting: 0, triangles: PROBE_HUSKS * 2 },
       ]);
       const whole = drawCost(kit.scene);
-      expect([whole.draws, whole.casting], p).toEqual([8, 3]);
+      expect([whole.draws, whole.casting], p).toEqual([12, 5]);
       totals[p] = whole.triangles;
     }
-    // Written out: 285,712 triangles on High (240,000 of them grass, 20,736 the card layer's 24 crowns), 258,012 on Medium,
-    // 64,592 on Low.
-    expect(totals).toEqual({ high: 285_712, medium: 258_012, low: 64_592 });
+    // Written out: 331,840 triangles on High (240,000 of them grass, 20,736 the card layer's 24 crowns, 46,128 the herd's six
+    // Husks), 304,140 on Medium, 110,720 on Low.
+    expect(totals).toEqual({ high: 331_840, medium: 304_140, low: 110_720 });
     // The overdraw: the camera stands in a clear corridor four metres wide, which shows the sky and the ground far
     // off down its middle; either side, wall behind wall.
     const { mean, covered, shaded } = slabLayers(kit, 128, 72);
@@ -266,7 +278,13 @@ function cardsAndSheet(scene: THREE.Object3D): { cards: THREE.InstancedMesh; she
 /** Every mesh stage 2 and R6-9 brought into the test, in the order a preset's first frames bring them in. */
 function stagedMeshes(scene: THREE.Object3D): THREE.Mesh[] {
   const { cards, sheet } = cardsAndSheet(scene);
-  return [...grassAndTree(scene).meshes, cards, sheet];
+  return [...grassAndTree(scene).meshes, cards, sheet, ...herdMeshes(scene)];
+}
+
+/** The probe scene's herd's four meshes (B9), in the order the herd builds them: the stone, the root, the core, the halo. */
+function herdMeshes(scene: THREE.Object3D): THREE.InstancedMesh[] {
+  const root = scene.getObjectByName(HERD_NAME);
+  return root === undefined ? [] : root.children.filter((o): o is THREE.InstancedMesh => (o as THREE.InstancedMesh).isInstancedMesh);
 }
 
 test('R6-9: the scene holds one card layer and one blended sheet, each a part of its own: the cards drawn as the game\'s leaves are, the sheet blended as the fire\'s haze and the mist are', () => {
@@ -362,9 +380,111 @@ test('R6-9: told each preset, the card layer thins with Detail distance as the t
 test('R6-9 and P9: the card layer and the sheet are staged as the grass and the tree are, after them; the sheet, which never casts, is kept out of the shadow warm draws as the grass and the bark are', () => {
   const kit = buildProbeScene(16 / 9);
   try {
-    expect(kit.staged.map((m) => m.name)).toEqual(['baseGrass', 'trees:pine:bark', 'trees:pine:leaves', PROBE_CARDS, PROBE_SHEET]);
+    expect(kit.staged.map((m) => m.name).slice(0, 5)).toEqual(['baseGrass', 'trees:pine:bark', 'trees:pine:leaves', PROBE_CARDS, PROBE_SHEET]);
     expect(kit.staged).toEqual(stagedMeshes(kit.scene));
-    expect(kit.neverCast.map((m) => m.name)).toEqual(['baseGrass', 'trees:pine:bark', PROBE_SHEET]);
+    expect(kit.neverCast.map((m) => m.name).slice(0, 3)).toEqual(['baseGrass', 'trees:pine:bark', PROBE_SHEET]);
+  } finally {
+    kit.dispose();
+  }
+});
+
+test('B9: the probe scene draws the herd: 4 colour and 2 shadow calls, PROBE_HUSKS × 7688 colour triangles', () => {
+  const kit = buildProbeScene(16 / 9);
+  try {
+    expect(PROBE_HUSKS).toBe(6);
+    const root = kit.scene.getObjectByName(HERD_NAME)!;
+    expect(root.parent).toBe(kit.scene);
+    expect(drawCost(root)).toEqual({ draws: 4, casting: 2, triangles: PROBE_HUSKS * 7688 });
+    // The same after a frame's own sync (three's render walks updateMatrixWorld), and at every preset's values.
+    for (const p of ['high', 'medium', 'low'] as const) {
+      kit.graphics(presetValues(p, desk));
+      kit.scene.updateMatrixWorld();
+      expect(drawCost(root), p).toEqual({ draws: 4, casting: 2, triangles: PROBE_HUSKS * 7688 });
+    }
+  } finally {
+    kit.dispose();
+  }
+});
+
+test('B9: the probe herd is staged with the first frames, and disposing the probe frees it', () => {
+  const kit = buildProbeScene(16 / 9);
+  const herd = herdMeshes(kit.scene);
+  expect(herd, 'one herd, four meshes').toHaveLength(4);
+  const shape = huskShape();
+  const freed: string[] = [];
+  const sessionFreed: string[] = [];
+  try {
+    // After the sheet, a mesh a frame (each has a program of its own): the stone, the root, the core, the halo. The stone and
+    // the root cast, so they have their shadow warm draws; the core and the halo never cast, so they are kept out of them.
+    expect(kit.staged.map((m) => m.name)).toEqual([
+      'baseGrass', 'trees:pine:bark', 'trees:pine:leaves', PROBE_CARDS, PROBE_SHEET, `${HERD_NAME}:stone`, `${HERD_NAME}:root`, `${HERD_NAME}:core`, `${HERD_NAME}:halo`,
+    ]);
+    expect(kit.staged.slice(5)).toEqual(herd);
+    expect(kit.neverCast.map((m) => m.name)).toEqual(['baseGrass', 'trees:pine:bark', PROBE_SHEET, `${HERD_NAME}:core`, `${HERD_NAME}:halo`]);
+    expect(herd.map((m) => m.castShadow)).toEqual([true, true, false, false]);
+    expect(herd.map((m) => m.frustumCulled)).toEqual([false, false, false, false]); // culled off, as every probe mesh
+    // The materials are the session's, shared with a run's own herd: never freed with the probe.
+    const materials = huskMaterials();
+    for (const [name, mat] of Object.entries(materials)) mat.addEventListener('dispose', () => sessionFreed.push(name));
+    expect(Object.keys(materials)).toEqual(['stone', 'root', 'core', 'halo', 'depth']);
+    herd.forEach((m, i) => {
+      m.geometry.addEventListener('dispose', () => freed.push(`geometry ${i}`));
+      m.addEventListener('dispose', () => freed.push(`mesh ${i}`));
+    });
+  } finally {
+    kit.dispose();
+  }
+  expect(kit.scene.getObjectByName(HERD_NAME), 'out of the scene first').toBeUndefined();
+  expect(sessionFreed, "the session's husk materials are kept").toEqual([]);
+  expect(freed.sort()).toEqual(['geometry 0', 'geometry 1', 'geometry 2', 'geometry 3', 'mesh 0', 'mesh 1', 'mesh 2', 'mesh 3']);
+  // The herd's own geometries let go of the shape's index and attributes before they were freed; the shape still has them.
+  expect(herd.every((m) => m.geometry.getAttribute('position') === undefined)).toBe(true);
+  expect(shape.stone.getAttribute('position')).toBeDefined();
+});
+
+test('B9: the probe herd packs all PROBE_HUSKS figures: no eye, all above the floor', () => {
+  const kit = buildProbeScene(16 / 9);
+  try {
+    const herd = herdMeshes(kit.scene);
+    expect(herd, 'one herd, four meshes').toHaveLength(4);
+    expect(PROBE_FIGURES).toHaveLength(PROBE_HUSKS);
+    expect(herd.map((m) => m.count)).toEqual([PROBE_HUSKS, PROBE_HUSKS, PROBE_HUSKS, PROBE_HUSKS]); // built with it, before any frame
+    kit.scene.updateMatrixWorld();
+    expect(herd.map((m) => m.count)).toEqual([PROBE_HUSKS, PROBE_HUSKS, PROBE_HUSKS, PROBE_HUSKS]);
+    // Six standing figures on the floor: shown, bodies up, cores full, arms down, each its own pulse.
+    for (const f of PROBE_FIGURES) {
+      expect([f.shown, f.bodyY, f.core, f.armL, f.armR]).toEqual([true, 0, 1, 0, 0]);
+      expect(f.bodyY + HUSK_H).toBeGreaterThan(0);
+    }
+    expect(PROBE_FIGURES.map((f) => f.clock)).toEqual([0, 1.1, 2.2, 3.3, 4.4, 5.5]);
+    // 4 to 24 m from the camera, inside its view (the camera's own frustum holds the figure's feet and its head), each facing it.
+    const cam = kit.camera;
+    cam.updateMatrixWorld();
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    const dists: number[] = [];
+    for (const f of PROBE_FIGURES) {
+      const d = Math.hypot(f.x - cam.position.x, f.z - cam.position.z);
+      dists.push(d);
+      expect(d).toBeGreaterThanOrEqual(4 - 1e-9);
+      expect(d).toBeLessThanOrEqual(24 + 1e-9);
+      expect(frustum.containsPoint(new THREE.Vector3(f.x, 0, f.z)), 'feet').toBe(true);
+      expect(frustum.containsPoint(new THREE.Vector3(f.x, HUSK_H, f.z)), 'head').toBe(true);
+      // A Husk faces local -z, turned by its yaw.
+      const faces = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), f.yaw);
+      const toCamera = new THREE.Vector3(cam.position.x - f.x, 0, cam.position.z - f.z).normalize();
+      expect(faces.dot(toCamera), 'faces the camera').toBeCloseTo(1, 6);
+    }
+    expect(Math.min(...dists)).toBeCloseTo(4, 0);
+    expect(Math.max(...dists)).toBeCloseTo(24, 0);
+    // Each stands in the corridor's four metres (no slab: the walls stand at x = 2 and 6, a figure's room FIGURE_R is its own
+    // margin), 3 m or more clear of the tree at (6, 15), and apart from the others.
+    for (const f of PROBE_FIGURES) {
+      expect(Math.abs(f.x - cam.position.x), 'in the corridor').toBeLessThanOrEqual(1);
+      expect(Math.hypot(f.x - 6, f.z - 15), 'clear of the tree').toBeGreaterThanOrEqual(3);
+    }
+    for (let i = 0; i < PROBE_FIGURES.length; i++) for (let j = i + 1; j < PROBE_FIGURES.length; j++) {
+      expect(Math.hypot(PROBE_FIGURES[i].x - PROBE_FIGURES[j].x, PROBE_FIGURES[i].z - PROBE_FIGURES[j].z)).toBeGreaterThan(2);
+    }
   } finally {
     kit.dispose();
   }
@@ -1084,11 +1204,11 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
 
   test('frames too slow for 8 s of measuring: the preset in progress does not fit, with a finite time', async () => {
     const rig = rigProbe();
-    // Under twice the limit, so no preset stops early: each takes 74 frames that count, 2.66 s (its first frame, the one
-    // after it and the five that bring the staged meshes in do not count), and one long task in High's adds 64 ms, so the
-    // 8 s run out near Low's end.
+    // Under twice the limit, so no preset stops early: each takes 70 frames that count, 2.52 s (its first frame, the one
+    // after it and the nine that bring the staged meshes in, B9's herd's four among them, do not count), and one long task
+    // in High's adds 600 ms, so the 8 s run out near Low's end.
     rig.setFrameMs(36);
-    rig.setHitch(40, 100);
+    rig.setHitch(40, 636);
     const { out, ms } = await probeFor(rig);
     expect(out.map((m) => m.preset)).toEqual(['high', 'medium', 'low']);
     const low = out[2];
@@ -1097,9 +1217,9 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(low.ms).toBeCloseTo(2 * FRAME_FIT_MS, 5);
     expect(low.cut).toBe(true); // so the answer is confirmed on the next load (R22d)
     expect(out[0]).not.toHaveProperty('cut');
-    // Ended by the measuring deadline (8 s of frames that count, then each preset's seven that do not and the steps
+    // Ended by the measuring deadline (8 s of frames that count, then each preset's eleven that do not and the steps
     // between), a few frames before Low's end.
-    expect(ms).toBeLessThan(9000);
+    expect(ms).toBeLessThan(9500);
     expect(pickPreset('apple', { touch: false, shortSide: 900 }, out)).toBe('low');
   });
 
@@ -1175,15 +1295,27 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
 
   test('frames of 250 ms still trip the 8 s of measuring: the preset in progress does not fit, with a finite time', async () => {
     const rig = rigProbe();
-    // Over twice the limit: High stops after 10 measured frames, 24 counted in all, 6 s; the 8 s run out in Medium's
-    // warm-up, before it has a measured frame.
+    // Over twice the limit: High stops after 10 measured frames, 20 counted in all (its first frame, the one after it and the
+    // nine staged frames, B9's herd's four among them, do not count), 5.2 s. Medium counts from its eleventh frame, and the
+    // 8 s run out after two measured frames, fewer than MIN_EARLY, so its time is those frames' median, 250 ms.
     rig.setFrameMs(250);
     const { out } = await probeFor(rig);
     expect(out.map((m) => m.preset)).toEqual(['high', 'medium']);
     expect(out[0].ms).toBeGreaterThan(FRAME_FIT_MS);
-    expect(out[1]).toEqual({ preset: 'medium', ms: 2 * FRAME_FIT_MS, gpu: false, cut: true }); // cut during its warm-up
+    expect(out[1]).toEqual({ preset: 'medium', ms: 250, gpu: false, cut: true }); // cut in its first measured frames
     expect(Number.isFinite(out[0].ms)).toBe(true);
     expect(pickPreset('apple', { touch: false, shortSide: 900 }, out)).toBe('low'); // as when 34 ms frames trip it
+  });
+
+  test('frames of 300 ms trip the 8 s of measuring in the next preset\'s warm-up, before it has a measured frame: its time is twice the limit', async () => {
+    const rig = rigProbe();
+    // High: 20 counted frames, 6 s. Medium's counted frames add 300 ms each: the 8 s run out at its seventh, four frames
+    // before its measuring starts (after its twentieth).
+    rig.setFrameMs(300);
+    const { out } = await probeFor(rig);
+    expect(out.map((m) => m.preset)).toEqual(['high', 'medium']);
+    expect(out[1]).toEqual({ preset: 'medium', ms: 2 * FRAME_FIT_MS, gpu: false, cut: true });
+    expect(pickPreset('apple', { touch: false, shortSide: 900 }, out)).toBe('low');
   });
 
   test('a preset draws its first frame, then 20 warm-up frames, then 60 measured ones', async () => {
@@ -1261,13 +1393,13 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(firstPreset.at(-1)).toBe('ask');
     // Each pass's draw alone (its pipeline), a slice each, then the warm-up's draws in a slice of their own; then the
     // shadow pass's depth programs, a slice a draw: the scene's as it was before stage 2, a kind of depth program a draw
-    // (its sky's meshes, its slabs and ground), then the tree's cards' (P9), then the card layer's (R6-9); the grass, the
-    // bark and the sheet, which never cast, have none.
+    // (its sky's meshes, its slabs and ground), then the tree's cards' (P9), then the card layer's (R6-9), then the herd's
+    // stone's and its root's (B9); the grass, the bark, the sheet, the core and the halo, which never cast, have none.
     const rest = firstPreset.slice(head.length, -1);
     const warms = rest.slice(0, rest.indexOf('shadow') - 1), shadows = rest.slice(warms.length);
     expect(warms.length / 2).toBeGreaterThan(2);
     expect(warms).toEqual(warms.map((_, i) => (i % 2 === 0 ? 'idle' : 'warm')));
-    expect(shadows.length / 2).toBe(kindsBeforeStage2(rig.scene()!) + 2);
+    expect(shadows.length / 2).toBe(kindsBeforeStage2(rig.scene()!) + 4);
     expect(shadows).toEqual(shadows.map((_, i) => (i % 2 === 0 ? 'idle' : 'shadow')));
     const second = rig.log.slice(rig.log.lastIndexOf('compile') - 2);
     expect(second.slice(0, second.indexOf('first'))).toEqual(['idle', 'idle', 'compile', 'idle', 'idle', 'idle', 'ask']); // nothing left to warm
@@ -1326,8 +1458,8 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(into).not.toBe('none');
     const testScene = rig.scene()!;
     // The test's own warm draws alone: its scene's, a kind of depth program a draw, then the tree's cards' (P9), then the
-    // card layer's (R6-9).
-    expect(warmsOf(testScene)).toBe(kindsBeforeStage2(testScene) + 2);
+    // card layer's (R6-9), then the herd's stone's and its root's (B9).
+    expect(warmsOf(testScene)).toBe(kindsBeforeStage2(testScene) + 4);
     expect(warmsOf(run.scene)).toBe(1); // the run's kit, warmed for the run once it had it back
     expect(rig.finish.hold().bound!.scene).toBe(run.scene);
   });
@@ -1393,10 +1525,51 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
           if (k > 0) expect(h.at, `${label}: ${name} told ${presets[k]} after ${presets[k - 1]}'s frames`).toBeGreaterThan(firstFrames[k - 1]);
         });
       }
+      // Nothing else hears it: B9's herd and its canyon node share the session's husk materials and the canyon's uniforms,
+      // which the probe must not write (the test below).
       expect(heard.log.map((h) => h.name).sort(), label).toEqual([...presets.map(() => 'baseGrass'), ...presets.map(() => 'tree:pine')].sort());
       vi.unstubAllGlobals();
     }
     expect(WIND.uTime.value).toBe(wind);
+  });
+
+  test("B9: the probe leaves the session's husk materials and the canyon's uniforms as it found them: its sky and its presets reach only what it built", async () => {
+    const m = huskMaterials();
+    /** A uniform's value as plain numbers. */
+    const plain = (v: unknown): unknown => (Array.isArray(v) ? v.map(plain) : typeof v === 'object' && v !== null ? Array.from((v as THREE.Vector4).toArray()) : v);
+    /** The material's glow uniform, as its patch would hand it to a program; `to` sets all four of its numbers first. */
+    const held = (mat: THREE.MeshStandardMaterial, to?: number): unknown => {
+      const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+      mat.onBeforeCompile(shader as unknown as Parameters<typeof mat.onBeforeCompile>[0], {} as THREE.WebGLRenderer);
+      const glow = shader.uniforms.uGlow.value as THREE.Vector4;
+      if (to !== undefined) glow.set(to, to, to, to);
+      return plain(glow);
+    };
+    const snapshot = (): unknown => ({
+      normal: [plain(m.stone.normalScale), plain(m.root.normalScale)],
+      glow: [held(m.stone), held(m.root)],
+      halo: m.halo.uniforms.uI.value,
+      canyon: Object.fromEntries(Object.entries(CANYON).map(([k, u]) => [k, plain((u as THREE.IUniform).value)])),
+    });
+    // Sentinels first, none a value any preset or sky writes, so an earlier test's leavings cannot make this one pass.
+    m.stone.normalScale.set(9, 9);
+    m.root.normalScale.set(8, 8);
+    held(m.stone, 7);
+    held(m.root, 6);
+    m.halo.uniforms.uI.value = 5;
+    CANYON.uRelief.value = 0.5;
+    CANYON.uReliefFade.value.set(1, 2);
+    CANYON.uReliefSteps.value.set(1, 2, 3);
+    CANYON.uVisMin.value = 0.123;
+    CANYON.uWet.value = 0.456;
+    CANYON.uSheets.value = 0.789;
+    CANYON.uMist.value.set(0.1, 0.2, 0.3, 0.4);
+    const before = JSON.stringify(snapshot());
+    const rig = rigProbe();
+    rig.setFrameMs(34, 34, 16); // High and Medium do not fit: the whole walk, each preset told its values, the dusk sky told
+    const { out } = await probeFor(rig);
+    expect(out.map((r) => r.preset)).toEqual(['high', 'medium', 'low']);
+    expect(JSON.stringify(snapshot())).toBe(before);
   });
 
   test('R12b-2 and R6-9: the shadow pass\'s warm draws warm the slabs, the cards and the card layer, and never the grass, the bark or the sheet, which never cast in the test: the cards cast, the bark and the grass receive only', async () => {
@@ -1405,7 +1578,9 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     rig.setFrameMs(34, 34, 16); // High and Medium do not fit: all three presets, each with its compile's warm step
     const compiledWithGrass: boolean[] = [], compiledWithBark: boolean[] = [];
     const treeWhole = (tree: THREE.Object3D): boolean => tree.children.map((o) => o.name).join(',') === 'trees:pine:bark,trees:pine:leaves';
+    const herdSeen: THREE.InstancedMesh[] = []; // the herd's four, as the first compile found them (the probe frees its scene at the end)
     rig.onCompile((scene) => {
+      if (herdSeen.length === 0) herdSeen.push(...herdMeshes(scene));
       const { grass, tree } = grassAndTree(scene);
       compiledWithGrass.push(grass.parent === scene);
       compiledWithBark.push(treeWhole(tree));
@@ -1430,19 +1605,28 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     // Every warm draw, at every preset: the slabs among the casters of their kind's draw, the cards' and the card layer's;
     // the cards in the draw that brings them in and the card layer's after it; the card layer in its own, the last; the
     // grass, the bark and the sheet in none, so no depth program is built for one that no draw of the test would use. The
-    // scene as it was before stage 2, a kind of depth program a draw, then the cards, then the card layer.
-    expect(rig.casters).toHaveLength(kindsBeforeStage2(rig.scene()!) + 2);
-    expect(rig.casters.filter((c) => c.includes(slabs as THREE.Mesh))).toHaveLength(3);
+    // scene as it was before stage 2, a kind of depth program a draw, then the cards, then the card layer, then B9's herd's
+    // stone and its root (its core and its halo never cast: in none either).
+    const [stone, root, core, halo] = herdSeen;
+    expect(herdSeen).toHaveLength(4);
+    expect(rig.casters).toHaveLength(kindsBeforeStage2(rig.scene()!) + 4);
+    expect(rig.casters.filter((c) => c.includes(slabs as THREE.Mesh))).toHaveLength(5);
     for (const c of rig.casters) {
       expect(c).not.toContain(grass);
       expect(c).not.toContain(bark);
       expect(c).not.toContain(sheet);
+      expect(c).not.toContain(core);
+      expect(c).not.toContain(halo);
     }
     expect(rig.casters.at(-1)).toContain(slabs);
-    expect(rig.casters.at(-2)).toContain(cards);
-    expect(rig.casters.at(-1)).toContain(layer);
-    for (const c of rig.casters.slice(0, -2)) expect(c).not.toContain(cards);
-    for (const c of rig.casters.slice(0, -1)) expect(c).not.toContain(layer);
+    expect(rig.casters.at(-4)).toContain(cards);
+    expect(rig.casters.at(-3)).toContain(layer);
+    expect(rig.casters.at(-2)).toContain(stone);
+    expect(rig.casters.at(-1)).toContain(root);
+    for (const c of rig.casters.slice(0, -4)) expect(c).not.toContain(cards);
+    for (const c of rig.casters.slice(0, -3)) expect(c).not.toContain(layer);
+    for (const c of rig.casters.slice(0, -2)) expect(c).not.toContain(stone);
+    for (const c of rig.casters.slice(0, -1)) expect(c).not.toContain(root);
     // Yet every compile still builds their own programs, and every frame draws them in their places.
     expect(compiledWithGrass).toEqual([true, true, true]);
     expect(compiledWithBark).toEqual([true, true, true]);
@@ -1456,7 +1640,9 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     rig.idleSlices();
     rig.setFrameMs(34, 34, 16); // High and Medium do not fit: all three presets
     const atFirst: { material: THREE.Material; version: number }[][] = [];
+    const herdSeen: THREE.InstancedMesh[] = []; // the herd's four (the probe frees its scene at the end, and takes the herd out of it)
     rig.onFirstDraw(() => {
+      if (herdSeen.length === 0) herdSeen.push(...herdMeshes(rig.scene()!));
       atFirst.push(stagedMeshes(rig.scene()!).map((m) => ({ material: m.material as THREE.Material, version: (m.material as THREE.Material).version })));
     });
     const { out } = await probeFor(rig);
@@ -1465,8 +1651,10 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     // bark and cards, the card layer and the sheet, shown, with the materials and material versions its frames draw with:
     // their programs, at that preset's route and shadows, are built there, not in a frame.
     expect(rig.compiled).toHaveLength(3);
-    const meshes = stagedMeshes(rig.compiled[0].scene);
-    expect(meshes.map((m) => m.name)).toEqual(['baseGrass', 'trees:pine:bark', 'trees:pine:leaves', PROBE_CARDS, PROBE_SHEET]);
+    const meshes = [...stagedMeshes(rig.compiled[0].scene), ...herdSeen];
+    expect(meshes.map((m) => m.name)).toEqual([
+      'baseGrass', 'trees:pine:bark', 'trees:pine:leaves', PROBE_CARDS, PROBE_SHEET, ...['stone', 'root', 'core', 'halo'].map((p) => `${HERD_NAME}:${p}`),
+    ]);
     rig.compiled.forEach((c, k) => {
       for (const mesh of meshes) {
         const seen = c.meshes.find((x) => x.mesh === mesh);
@@ -1479,16 +1667,21 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     // kind's depth programs (the cards' alpha-tested one), then the card layer, the cards' kind, in one of its own. The
     // grass, the bark and the sheet, which never cast, are in none (the next test). The later presets have nothing new
     // to warm.
-    const [grassMesh, barkMesh, cardsMesh, layerMesh, sheetMesh] = meshes;
+    // Then B9's herd's stone and its root, a draw each (its core and its halo never cast: in none).
+    const [grassMesh, barkMesh, cardsMesh, layerMesh, sheetMesh, stoneMesh, rootMesh, coreMesh, haloMesh] = meshes;
     const before = kindsBeforeStage2(rig.scene()!);
-    expect(rig.casters).toHaveLength(before + 2);
-    for (const c of rig.casters.slice(0, -2)) for (const mesh of meshes) expect(c, mesh.name).not.toContain(mesh);
-    expect(rig.casters.at(-2), 'the staged draw: the cards').toContain(cardsMesh);
-    expect(rig.casters.at(-2), 'the staged draw: the cards').not.toContain(layerMesh);
-    expect(rig.casters.at(-1), 'the staged draw: the card layer').toContain(layerMesh);
-    for (const c of rig.casters) for (const mesh of [grassMesh, barkMesh, sheetMesh]) expect(c, mesh.name).not.toContain(mesh);
+    expect(rig.casters).toHaveLength(before + 4);
+    for (const c of rig.casters.slice(0, -4)) for (const mesh of meshes) expect(c, mesh.name).not.toContain(mesh);
+    expect(rig.casters.at(-4), 'the staged draw: the cards').toContain(cardsMesh);
+    expect(rig.casters.at(-4), 'the staged draw: the cards').not.toContain(layerMesh);
+    expect(rig.casters.at(-3), 'the staged draw: the card layer').toContain(layerMesh);
+    expect(rig.casters.at(-3), 'the staged draw: the card layer').not.toContain(stoneMesh);
+    expect(rig.casters.at(-2), 'the staged draw: the herd\'s stone').toContain(stoneMesh);
+    expect(rig.casters.at(-2), 'the staged draw: the herd\'s stone').not.toContain(rootMesh);
+    expect(rig.casters.at(-1), 'the staged draw: the herd\'s root').toContain(rootMesh);
+    for (const c of rig.casters) for (const mesh of [grassMesh, barkMesh, sheetMesh, coreMesh, haloMesh]) expect(c, mesh.name).not.toContain(mesh);
     const shadows = rig.log.flatMap((e, i) => (e === 'shadow' ? [i] : []));
-    expect(shadows).toHaveLength(before + 2);
+    expect(shadows).toHaveLength(before + 4);
     for (const i of shadows) expect(rig.log[i - 1]).toBe('idle');
     expect(shadows.at(-1)!).toBeLessThan(rig.log.indexOf('first'));
     expect(rig.log.slice(shadows.at(-1)! - 1, shadows.at(-1)! + 2)).toEqual(['idle', 'shadow', 'ask']);
@@ -1497,11 +1690,12 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     const back = grassAndTree(rig.scene()!);
     expect(back.grass.parent).toBe(rig.scene());
     expect(back.tree.children.map((o) => o.name)).toEqual(['trees:pine:bark', 'trees:pine:leaves']);
-    expect(stagedMeshes(rig.scene()!)).toEqual(meshes);
+    expect(stagedMeshes(rig.scene()!)).toEqual(meshes.slice(0, 5)); // the herd is out of the scene by now (freed with it)
     expect([layerMesh.parent, sheetMesh.parent]).toEqual([rig.scene(), rig.scene()]);
+    expect(herdSeen.map((m) => m.parent?.name)).toEqual(Array(4).fill(HERD_NAME)); // and its four stand in its root, as built
   });
 
-  test('P9 and R6-9: each preset\'s first frames bring the staged meshes in one a frame, the grass, the bark, the cards, the card layer, then the sheet, so no frame holds more than one\'s first draw; every measured frame draws them all', async () => {
+  test('P9 and R6-9: each preset\'s first frames bring the staged meshes in one a frame, the grass, the bark, the cards, the card layer, the sheet, then the herd\'s four, so no frame holds more than one\'s first draw; every measured frame draws them all', async () => {
     const rig = rigProbe();
     rig.idleSlices();
     rig.setFrameMs(34, 34, 16); // High and Medium do not fit: all three presets
@@ -1519,10 +1713,11 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(out.map((m) => m.preset)).toEqual(['high', 'medium', 'low']);
     expect(seen).toHaveLength(3);
     seen.forEach((frames, k) => {
-      expect(frames.slice(0, 6), out[k].preset).toEqual([0, 1, 2, 3, 4, 5].map((n) => [0, 1, 2, 3, 4].map((i) => i < n)));
-      // The rest, the warm-up's last frames and every measured one, draw all five.
+      // Nine staged meshes: the grass, the bark, the cards, the card layer, the sheet, then B9's herd's stone, root, core, halo.
+      expect(frames.slice(0, 10), out[k].preset).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => i < n)));
+      // The rest, the warm-up's last frames and every measured one, draw all nine.
       expect(frames.length, out[k].preset).toBeGreaterThan(20);
-      expect(frames.slice(6).every((f) => f.every(Boolean)), out[k].preset).toBe(true);
+      expect(frames.slice(10).every((f) => f.every(Boolean)), out[k].preset).toBe(true);
     });
     // Each preset's compile and the shadow pass's warm draw found them all shown: their programs are built ahead.
     rig.compiled.forEach((c) => expect(stagedMeshes(c.scene).every((m) => c.meshes.some((x) => x.mesh === m))).toBe(true));
@@ -1835,7 +2030,7 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
 test('autostamp: the look the test draws is stamped by a positive integer', () => {
   expect(Number.isInteger(PROBE_LOOK)).toBe(true);
   expect(PROBE_LOOK).toBeGreaterThanOrEqual(1);
-  // 2: R6-9's card layer and blended sheet joined the scene (r69card). Bump with a materially costlier test scene, and
-  // say why in the commit.
-  expect(PROBE_LOOK).toBe(2);
+  // 2: R6-9's card layer and blended sheet joined the scene (r69card). 3: B9, the herd of PROBE_HUSKS Husks. Bump with a
+  // materially costlier test scene, and say why in the commit.
+  expect(PROBE_LOOK).toBe(3);
 });
