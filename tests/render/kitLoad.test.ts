@@ -7,8 +7,22 @@ import { printKit } from '../../scripts/kitPrint';
 import { BODY_IDS } from '../../src/people/bodies';
 import { CLIP_NAMES } from '../../src/render/characters';
 import { KIT_MAGIC, KIT_VERSION, KitError, decodeKit } from '../../src/render/kitFile';
-import { KIT_SLICE_MS, loadKit, yieldToBrowser, type KitTiming } from '../../src/render/kitLoad';
+import { KIT_SLICE_MS, KIT_WORKER_WAIT_MS, loadKit, yieldToBrowser, type KitTiming } from '../../src/render/kitLoad';
 import { codeOnly } from '../codeOnly';
+
+// fflate with its two inflate functions swappable per test (the real ones by default): Node has no Worker, so only a mock
+// can make the worker form call back late, with an error, or never.
+type Gunzip = (data: Uint8Array, cb: (err: Error | null, data: Uint8Array) => void) => unknown;
+type GunzipSync = (data: Uint8Array) => Uint8Array;
+const fflateSwap = vi.hoisted(() => ({ gunzip: null as unknown, gunzipSync: null as unknown }));
+vi.mock('three/examples/jsm/libs/fflate.module.js', async (original) => {
+  const real = await original<typeof import('three/examples/jsm/libs/fflate.module.js')>();
+  return {
+    ...real,
+    gunzip: (...a: unknown[]) => ((fflateSwap.gunzip ?? real.gunzip) as (...x: unknown[]) => unknown)(...a),
+    gunzipSync: (...a: unknown[]) => ((fflateSwap.gunzipSync ?? real.gunzipSync) as (...x: unknown[]) => unknown)(...a),
+  };
+});
 
 // The page loads the people as the one baked kit file: one fetch, then the decode in short steps, with a turn for the
 // browser each time KIT_SLICE_MS of work has passed. Whatever answers instead of the kit is a KitError naming the URL, and nothing else is
@@ -40,7 +54,7 @@ beforeEach(() => {
     return answer();
   });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); fflateSwap.gunzip = null; fflateSwap.gunzipSync = null; });
 
 test('the page fetches the kit and nothing else, and gets the kit the file holds', async () => {
   const kit = await loadKit('/k.bin', BODY_IDS, async () => {});
@@ -90,6 +104,48 @@ test.each([
   expect((e as KitError).url).toBe('/k.bin');
   expect((e as KitError).reason).toMatch(/^is broken \(could not be inflated: .+\)$/);
   expect(fetched).toEqual(['/k.bin']);
+});
+
+// The worker form of fflate's gunzip calls back later, from a worker's message: a throw there is nobody's to catch, and a worker
+// that fails without a message never calls back. Neither may leave the kit's load pending: it ends in the kit or a KitError.
+test('a worker that reports an error, and a gunzipSync that fails too, rejects with a KitError naming the URL (it does not hang)', async () => {
+  vi.stubGlobal('DecompressionStream', undefined);
+  fflateSwap.gunzip = ((_d, cb) => { setTimeout(() => cb(new Error('unexpected EOF'), new Uint8Array(0)), 0); }) as Gunzip;
+  fflateSwap.gunzipSync = (() => { throw new Error('unexpected EOF'); }) as GunzipSync;
+  answer = () => new Response(asBuffer(gzipped()));
+  const e = await loadKit('/k.bin', BODY_IDS, async () => {}).then(() => null, (x: unknown) => x);
+  expect(e).toBeInstanceOf(KitError);
+  expect((e as KitError).url).toBe('/k.bin');
+  expect((e as KitError).reason).toBe('is broken (could not be inflated: unexpected EOF)');
+});
+
+test('a worker that reports an error, where gunzipSync inflates the file, decodes the kit', async () => {
+  vi.stubGlobal('DecompressionStream', undefined);
+  fflateSwap.gunzip = ((_d, cb) => { setTimeout(() => cb(new Error('worker failed'), new Uint8Array(0)), 0); }) as Gunzip;
+  answer = () => new Response(asBuffer(gzipped()));
+  const kit = await loadKit('/k.bin', BODY_IDS, async () => {});
+  expect(printKit(kit)).toEqual(printKit(decodeKit(committed(), BODY_IDS)));
+});
+
+test('a worker that never calls back is given KIT_WORKER_WAIT_MS, then gunzipSync inflates the file; a late callback is ignored', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal('DecompressionStream', undefined);
+    let late: (() => void) | null = null;
+    fflateSwap.gunzip = ((_d, cb) => { late = () => cb(null, new Uint8Array(0)); }) as Gunzip;
+    answer = () => new Response(asBuffer(gzipped()));
+    let kit: unknown = null;
+    void loadKit('/k.bin', BODY_IDS, async () => {}).then((k) => (kit = k));
+    await vi.advanceTimersByTimeAsync(KIT_WORKER_WAIT_MS - 10);
+    expect(kit).toBeNull();
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kit).not.toBeNull();
+    expect(printKit(kit as Awaited<ReturnType<typeof loadKit>>)).toEqual(printKit(decodeKit(committed(), BODY_IDS)));
+    late!(); // after the kit is in: nothing happens
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('the dev server\'s ?latekit=<ms> lands the kit that long after it is decoded, so a run started meanwhile gets it in play (C8, jtidy); without it, at once', async () => {
@@ -156,6 +212,8 @@ test.each([
   ['the SPA fallback page with 200', () => new Response('<!doctype html><html>'), /not a kit file/],
   ['an LFS pointer', () => new Response('version https://git-lfs.github.com/spec/v1'), /not a kit file/],
   ['a download cut off mid-way', () => new Response(new ReadableStream({ pull: (c) => c.error(new TypeError('network error')) })), /could not be downloaded \(network error\)/],
+  ['an empty answer', () => new Response(new Uint8Array(0)), /not a kit file/],
+  ['a 1-byte answer', () => new Response(new Uint8Array([0x1f])), /not a kit file/],
   ['a file cut short', () => new Response(committed().slice(0, 1000)), /kit \/k\.bin: cut short \(1000 of \d+ bytes\)/],
   ['a file that breaks past its header', () => new Response(brokenIndex()), /kit \/k\.bin: is broken \(.+\)/],
 ])('%s rejects with a KitError naming the URL, and nothing else is fetched (Review Focus 3)', async (_, answerWith, msg) => {
