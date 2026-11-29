@@ -46,12 +46,16 @@ const BUILD_MS = 70;
  * play builds the bank (BUILD_MS, stamped anew as performance.now() would be). Then the bench's `each` (never in
  * callback 0, which only starts the clock), told the window time give or take `jitter` ms, as collect works it out from
  * the frame's own time rather than a sum. `frame(k)` is callback k's cost otherwise. Only if `builds`: music off or a
- * stopped clock builds nothing.
+ * stopped clock builds nothing. `during(k)` runs at the start of callback k (a context resuming mid-window).
  */
-function playWindow(phase: Phase, { game, player, audio }: ReturnType<typeof gateGame>, frame: (k: number) => number, { builds = true, jitter = 0 } = {}) {
+function playWindow(
+  phase: Phase, { game, player, audio }: ReturnType<typeof gateGame>, frame: (k: number) => number,
+  { builds = true, jitter = 0, during = (_k: number): void => undefined } = {},
+) {
   const intervals: number[] = [];
   let outSince = -1, built = false;
   for (let k = 0, t = 0; t < PHASE_MS; k++) {
+    during(k);
     const inMaze = !isYard(worldToCell(player.x, player.z));
     if (inMaze && outSince < 0) outSince = t;
     let cost = frame(k);
@@ -97,7 +101,8 @@ test('gate-out (W-MU), on the bench\'s seed: by day at urgency 0, from a few cel
   for (let i = 1; i < path.length; i++) {
     const a = cellCenter(path[i - 1]!), b = cellCenter(path[i]!);
     expect(Math.hypot(b.x - a.x, b.z - a.z), `step ${i}`).toBe(CONFIG.CELL); // neighbours
-    if (i > GATE_OUT_YARD) expect(walls[edgeBetween(path[i - 1]!, path[i]!)], `maze step ${i}`).toBe(0); // open
+    // open: the gate's own edge (step GATE_OUT_YARD, from the Yard's edge row to the gate's outer cell) and the maze's after it
+    if (i >= GATE_OUT_YARD) expect(walls[edgeBetween(path[i - 1]!, path[i]!)], `${i === GATE_OUT_YARD ? 'the gate' : 'maze step'} ${i}`).toBe(0);
   }
   // It stands on the first cell, facing the gate (north).
   const start = cellCenter(path[0]!);
@@ -189,17 +194,36 @@ test('gate-out\'s verdict: the build\'s frame and its nodes on a row of its own;
   expect(splitMark(offIntervals, quiet.markMs!()).markMs).toBeNull();
   expect(quiet.note!()).toBe('music=off sound=running built=none');
   expect(quiet.verdict!()).toEqual({ line: `music off, sound running: out of the gate at ${Math.round(CROSS_MS)} ms; no maze bank built, as music off has it`, voided: null });
-  // Music on but nothing built (a context that never ran: its clock stands still, so the place never counts): void, and why.
-  const stuck = gateGame({ state: 'suspended' });
-  const held = setGateOut(stuck.game);
-  playWindow(held, stuck, () => 1000 / 60, { builds: false });
-  expect(held.verdict!().voided).toBe('music on, but no maze bank built in the window: the sound is suspended, so its clock stands still and the place never counts (a bench Chrome needs --autoplay-policy=no-user-gesture-required)');
-  // Music on, built, but the sound not running by the window's end: void too, as its audio thread is not in the frames.
-  const later = gateGame();
-  const dropped = setGateOut(later.game);
-  playWindow(dropped, later, () => 1000 / 60);
-  later.audio.state = 'interrupted';
-  expect(dropped.verdict!().voided).toBe('music on, but the sound is interrupted: the music\'s audio thread is not in these frames');
+  // F2: the sound is read at the window's first frame and after it, and the row is void unless both are running, on
+  // both arms (the sounds share the context: like for like means both arms run it). The reason has no double quote.
+  const reason = (from: string, to: string): string =>
+    `the sound was ${from} at the window's start and ${to} after it, not running throughout: its audio thread is not in all these frames, and a stopped clock never counts the place, so neither arm compares (a bench Chrome needs --autoplay-policy=no-user-gesture-required)`;
+  for (const musicEnabled of [true, false]) {
+    const arm = musicEnabled ? 'music on' : 'music off';
+    // Never ran (suspended throughout: its clock stands still, so nothing is built).
+    const stuck = gateGame({ state: 'suspended', musicEnabled });
+    const held = setGateOut(stuck.game);
+    playWindow(held, stuck, () => 1000 / 60, { builds: false });
+    expect(held.verdict!().voided, arm).toBe(reason('suspended', 'suspended'));
+    // Resumed mid-window: running after it, but not at its start, so part of the window had no audio thread.
+    const woke = gateGame({ state: 'suspended', musicEnabled });
+    const resumed = setGateOut(woke.game);
+    playWindow(resumed, woke, () => 1000 / 60, { builds: musicEnabled, during: (k) => void (k === 30 && (woke.audio.state = 'running')) });
+    expect(woke.audio.state).toBe('running');
+    expect(resumed.verdict!().voided, arm).toBe(reason('suspended', 'running'));
+    // Running at the start, interrupted by the end.
+    const later = gateGame({ musicEnabled });
+    const dropped = setGateOut(later.game);
+    playWindow(dropped, later, () => 1000 / 60, { builds: musicEnabled });
+    later.audio.state = 'interrupted';
+    expect(dropped.verdict!().voided, arm).toBe(reason('running', 'interrupted'));
+    for (const v of [held, resumed, dropped].map((p) => p.verdict!())) {
+      expect(v.voided, arm).not.toContain('"');
+      expect(v.line, arm).not.toContain('"');
+    }
+  }
+  // Asked with no window run (no first frame read): void, its start read as none.
+  expect(setGateOut(gateGame().game).verdict!().voided).toBe(reason('none', 'running'));
   // set() clears what the last window did: no mark until its own window builds, which it marks, from a stale stamp.
   void phase.set(on.game);
   expect(phase.note!()).toBe('music=on sound=running built=pending');
@@ -208,6 +232,30 @@ test('gate-out\'s verdict: the build\'s frame and its nodes on a row of its own;
   const again = playWindow(phase, on, () => 1000 / 60);
   expect(on.audio.mazeBuiltAt).not.toBe(stale); // stamped anew
   expect(splitMark(again, phase.markMs!())).toEqual({ markMs: BUILD_MS, worstOtherMs: 1000 / 60 });
+});
+
+test('gate-out (M3): music on, the sound running throughout, but no maze bank built in the window: void, and it says so', () => {
+  const g = gateGame();
+  const phase = setGateOut(g.game);
+  const intervals = playWindow(phase, g, () => 1000 / 60, { builds: false });
+  expect(splitMark(intervals, phase.markMs!()).markMs).toBeNull(); // no mark, so no jump row
+  expect(phase.note!()).toBe('music=on sound=running built=none');
+  expect(phase.verdict!()).toEqual({
+    line: `music on, sound running: out of the gate at ${Math.round(CROSS_MS)} ms; no maze bank built in the window`,
+    voided: 'music on, but no maze bank built in the window',
+  });
+});
+
+test('gate-out (M5): its `each` makes no object a frame: no literal array or object, no new, no spread or template, nothing that makes one', () => {
+  const run = source('dev/bench.ts');
+  const phase = run.slice(run.indexOf('export function gateOutPhase('), run.indexOf('export const NAMED_SCENES'));
+  const from = phase.indexOf('    each(game, progress) {');
+  expect(from).toBeGreaterThan(-1);
+  const each = phase.slice(from, phase.indexOf('\n    },\n', from)).replace(/\/\/.*$/gm, ''); // its body, comments aside
+  expect(each).toContain('alongPath(centres, (ms * CONFIG.PLAYER.walk) / CONFIG.PLAYER.sprint, here);'); // into `here`, made once
+  expect(each).toContain('game.audio.mazeBuiltAt');
+  expect(each).not.toMatch(/\[\]|\{\s*\w+\s*:/); // no literal array or object a frame
+  expect(each).not.toMatch(/\bnew\b|\.\.\.|`|\.(map|filter|slice|concat|flatMap)\(|\b(cellCenter|cellXY|pathCentres|gateOutPath|wallsAt|sprintPath)\(/);
 });
 
 test('gate-out\'s rows, as benchLines prints them: its row, the jump row (the build\'s frame), then its verdict line', () => {
