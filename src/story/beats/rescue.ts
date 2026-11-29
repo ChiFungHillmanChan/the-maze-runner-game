@@ -13,7 +13,7 @@ import { F } from '../ids';
 import { completeMission, missionStatus } from '../missions';
 import { gatesShutIn, homeMetres, rescueSite, rescueWindow } from '../sites';
 import type { RescueState } from '../state';
-import { homeTarget } from '../targets';
+import { aim, homeTarget, targetSlot } from '../targets';
 
 // The rescue (Phase 4, beat 8): a runner, Ivo, does not come home. You find him and his cache, then help him home before
 // the gates shut, or leave him. The outcome is home, lost or left, and it gates Pell's forecast (C13, C14, C15). Its
@@ -362,22 +362,35 @@ const OBJECTIVES: Partial<Record<RescueState['phase'], string>> = {
 
 /**
  * Where each phase's objective is done, for the guide, once the player knows the place: Ivo where he lies, his cache
- * (named to them), Ivo waiting there, and home once he follows. Calling has none: finding him is the task.
+ * (named to them), Ivo waiting there, and home once he follows. Calling has none: finding him is the task. Written into
+ * `out`, the beat's own (story/targets).
  */
-function target(c: StoryCtx, r: RescueState): StoryTarget | null {
-  const at = (p: Pt, label: string): StoryTarget => ({ x: p.x, z: p.z, label, mission: 'rescue' });
+function target(c: StoryCtx, r: RescueState, out: StoryTarget): StoryTarget | null {
   switch (r.phase) {
-    case 'pinned': return at(siteSpot(r.ivo), 'Ivo');
-    case 'carried': return at(slabPose(c.walls, r.slab), "Ivo's cache");
-    case 'cached': return at(cacheSpot(c.walls, r.cache), "Ivo's cache");
-    case 'free': return hasFlag(c.people, WITH_YOU) ? homeTarget(c.player.cell, 'rescue') : at(cacheSpot(c.walls, r.cache), 'Ivo');
+    case 'pinned': {
+      const p = cellCenter(r.ivo); // siteSpot's place
+      return aim(out, p.x, p.z, 'Ivo');
+    }
+    case 'carried': {
+      const p = slabPose(c.walls, r.slab);
+      return aim(out, p.x, p.z, "Ivo's cache");
+    }
+    case 'cached': {
+      const p = cacheSpot(c.walls, r.cache);
+      return aim(out, p.x, p.z, "Ivo's cache");
+    }
+    case 'free': {
+      if (hasFlag(c.people, WITH_YOU)) return homeTarget(c.player.cell, out);
+      const p = cacheSpot(c.walls, r.cache);
+      return aim(out, p.x, p.z, 'Ivo');
+    }
     default: return null;
   }
 }
 
-function hud(c: StoryCtx): Partial<StoryHud> {
+function hud(c: StoryCtx, out: StoryTarget): Partial<StoryHud> {
   const r = c.story.rescue;
-  return r && OBJECTIVES[r.phase] ? { objective: OBJECTIVES[r.phase], target: target(c, r) } : {};
+  return r && OBJECTIVES[r.phase] ? { objective: OBJECTIVES[r.phase], target: target(c, r, out) } : {};
 }
 
 /** The stone over him until you free him, and the slab at the cache: drawn aside until the night, shut through it. */
@@ -390,7 +403,11 @@ function props(c: StoryCtx): readonly PropView[] {
   return out;
 }
 
-const rescue: Beat = { id: 'rescue', step, uses, stage, rules, hud, props };
+/** The rescue's beat, with a target of its own for the guide (hud's `out`), made once with it. */
+function rescueBeat(): Beat {
+  const at = targetSlot('rescue');
+  return { id: 'rescue', step, uses, stage, rules, hud: (c) => hud(c, at), props };
+}
 
 /** The forecast mission is done once the map reads ahead: from the rescue's grant, or Pell's later one. */
 const forecast: Beat = {
@@ -401,5 +418,5 @@ const forecast: Beat = {
 };
 
 export function makeRescueBeats(): Beat[] {
-  return [rescue, forecast];
+  return [rescueBeat(), forecast];
 }

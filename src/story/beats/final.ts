@@ -13,7 +13,7 @@ import { F, mission } from '../ids';
 import { completeMission, missionStatus } from '../missions';
 import { gateLines, insideGate, nearestGate } from '../sites';
 import type { StorySave } from '../state';
-import { personTarget } from '../targets';
+import { aim, personTarget, targetSlot } from '../targets';
 
 // Act 4 (C23, C24, C25): the council, the evening's choice, the final run as a column, and the win. The run lives in the
 // save's `story.final`: `live` from its dusk until the door opens, the column it formed, and those a Husk has taken.
@@ -75,6 +75,10 @@ function gateSpot(c: StoryCtx): Spot {
 }
 
 export function makeFinalBeats(): Beat[] {
+  /** For the guide: Rook's place for the council, and the exit door's, written afresh in place (story/targets). */
+  const rookAt = targetSlot('council'), exitAt = targetSlot('final');
+  /** The world exitAt was worked out for: the exit never moves in a run, so once a world. */
+  let exitOf: StoryCtx['world'] | null = null;
   /** The council has been cued this session. A reload before the choice plays it once more. */
   let councilCued = false;
   /** The exit has opened and the ending is playing: the column is out of reach of the Husks. */
@@ -108,7 +112,7 @@ export function makeFinalBeats(): Beat[] {
     },
     /** For the guide: Rook, to tell and then to answer, until the night of the run is chosen. */
     hud(c) {
-      const rook = !finalOf(c) && missionStatus('council', c.people.story.flags, c.tp.day) === 'open' ? personTarget(c, 'rook', 'council') : null;
+      const rook = !finalOf(c) && missionStatus('council', c.people.story.flags, c.tp.day) === 'open' ? personTarget(c, 'rook', rookAt) : null;
       return rook ? { target: rook } : {};
     },
   };
@@ -172,7 +176,12 @@ export function makeFinalBeats(): Beat[] {
     /** For the guide: the exit door, where its panel is used from, all the run until it opens. */
     hud(c) {
       if (!liveOf(c) || won) return {};
-      return { target: { ...anchorOf(c.world.exit.cell, c.world.exit.side), label: 'exit door', mission: 'final' } };
+      if (exitOf !== c.world) {
+        const at = anchorOf(c.world.exit.cell, c.world.exit.side);
+        aim(exitAt, at.x, at.z, 'exit door');
+        exitOf = c.world;
+      }
+      return { target: exitAt };
     },
     /** The four beams while the gates are held: from the end of the jamming scene to the door's opening. */
     props(c): readonly PropView[] {
