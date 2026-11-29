@@ -3,7 +3,8 @@ import { expect, test } from 'vitest';
 import { CONFIG } from '../../../src/config';
 import { SKY_MAX, SkyDome } from '../../../src/render/gfx/skyDome';
 import { HAZE_LOW_FROM, HAZE_LOW_TO } from '../../../src/render/gfx/placedFog';
-import { hazeMask, hazeOf, skyParams, type SkyParams } from '../../../src/render/gfx/skyLook';
+import { presetValues } from '../../../src/render/gfx/settings';
+import { CLOUD_COVERAGE, hazeMask, hazeOf, skyParams, type SkyParams } from '../../../src/render/gfx/skyLook';
 import { skyAt } from '../../../src/render/sky';
 
 const blank = (): SkyParams => ({
@@ -179,19 +180,21 @@ test('set takes every number from the Sky: the Preetham sky, the night, the haze
   expect(moon.visible).toBe(false);
 });
 
-test('the env dome shares every uniform but shows no sun disc and is never dimmed, and holds neither moon nor stars', () => {
+test('the env dome shares every uniform but its cloud cover, shows no sun disc, is never dimmed, and holds neither moon nor stars', () => {
   const d = new SkyDome();
   expect(d.envScene.children).toHaveLength(1);
   const env = d.envScene.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   expect(env.material).not.toBe(d.dayMaterial);
   expect(env.material.fragmentShader).toBe(d.dayMaterial.fragmentShader);
   for (const [k, v] of Object.entries(d.dayMaterial.uniforms)) {
-    if (k === 'showSunDisc' || k === 'skyDim' || k === 'hazeLow') continue;
+    if (k === 'showSunDisc' || k === 'skyDim' || k === 'hazeLow' || k === 'cloudCoverage') continue;
     expect(env.material.uniforms[k]).toBe(v); // the same uniform object: set once, both see it
   }
   // The low haze is the day dome's alone (Task 15, F-18): the env dome's is its haze colour, the Sky's, wherever the eye is.
   expect(env.material.uniforms.hazeLow).toBe(env.material.uniforms.hazeColor);
   expect(env.material.uniforms.hazeLow).not.toBe(d.dayMaterial.uniforms.hazeLow);
+  // The cloud cover is the day dome's own (B7): Low draws the dome without clouds, never the light from the sky.
+  expect(env.material.uniforms.cloudCoverage).not.toBe(d.dayMaterial.uniforms.cloudCoverage);
   expect(d.dayMaterial.uniforms.showSunDisc.value).toBe(1);
   expect(env.material.uniforms.showSunDisc.value).toBe(0);
   d.dim(0.2);
@@ -302,4 +305,16 @@ test('dispose frees the geometries and the materials', () => {
   }
   d.dispose();
   expect(freed).toBe(seen.size);
+});
+
+test('B7: Low draws the day dome without its clouds (fx low), Medium to Ultra with them; the env dome keeps them on every preset', () => {
+  const d = new SkyDome();
+  const env = d.envScene.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  expect(d.dayMaterial.uniforms.cloudCoverage.value).toBe(CLOUD_COVERAGE); // until the values are heard, as it was
+  for (const p of ['low', 'medium', 'high', 'ultra'] as const) {
+    d.graphics(presetValues(p, { touch: false, shortSide: 1080 }));
+    expect(d.dayMaterial.uniforms.cloudCoverage.value, p).toBe(p === 'low' ? 0 : 0.4); // three's Sky skips its cloud noise at 0
+    expect(env.material.uniforms.cloudCoverage.value, p).toBe(0.4); // the light from the sky is the same on every preset
+  }
+  d.dispose();
 });
