@@ -756,8 +756,12 @@ export class Finish {
     if (!this.runDrawn) this.warmBuild();
     const drawn = this.pending && this.route !== this.current.route ? this.drawnRoute(plain) : undefined;
     if (drawn !== undefined) this.countInFlight(drawn);
-    const held = (warmed: PromiseLike<unknown> | undefined): PromiseLike<unknown> | undefined =>
-      isPromise(drawn) ? Promise.all([warmed, drawn]) : warmed;
+    const held = (warmed: PromiseLike<unknown> | undefined): PromiseLike<unknown> | undefined => {
+      if (!isPromise(drawn)) return warmed;
+      const both = Promise.all([warmed, drawn]);
+      both.catch(() => {}); // heard by the caller through heldFor, once the plan's has settled: never unhandled meanwhile
+      return both;
+    };
     if (this.current.route === 'direct') {
       const compiled = plain();
       this.runCompiled = true;

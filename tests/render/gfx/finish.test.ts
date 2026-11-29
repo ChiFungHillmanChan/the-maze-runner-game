@@ -2721,6 +2721,36 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     }
   });
 
+  test("switchfix review 2, Minor 1: while a route swap waits, a drawn route's compile that rejects (a lost context) while the plan's resolves later: the caller's promise rejects with it, and no rejection goes unhandled", async () => {
+    const hand = idleByHand();
+    const unhandled: unknown[] = [];
+    const heard = (e: unknown): void => void unhandled.push(e);
+    process.on('unhandledRejection', heard);
+    const { f, r, restore } = built(plans.low);
+    try {
+      f.compile(() => Promise.resolve()); // the build's
+      await taskEnds();
+      f.draw(() => {});
+      expect(f.apply(plans.high)).toBe(true); // a swap of route waits
+      const lost = new Error('context lost');
+      const bound: (THREE.WebGLRenderTarget | null)[] = [];
+      let caught: unknown = null;
+      const compiled = f.compile(() => {
+        bound.push(r.getRenderTarget());
+        return bound.length === 1 ? Promise.reject(lost) : new Promise<void>((go) => setTimeout(go, 0));
+      }) as Promise<void>;
+      compiled.then(undefined, (e: unknown) => (caught = e));
+      expect([bound[0], bound[1] !== null]).toEqual([null, true]); // the drawn route's (the canvas) first
+      for (let i = 0; i < 4; i++) await taskEnds();
+      expect(caught).toBe(lost);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', heard);
+      restore();
+      hand.restore();
+    }
+  });
+
   test("switchfix review 1, Minor 1: a throw at once from the passes' first stage in play (their compile) parks nothing: the warm in play goes on to the main kinds, and the swap waiting (Low to High) comes in a slice, well before ruling 2's fallback", async () => {
     const hand = idleByHand();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
