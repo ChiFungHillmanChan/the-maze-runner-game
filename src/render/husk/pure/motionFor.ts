@@ -79,6 +79,10 @@ export const STATE_FOR: Readonly<Record<HuskMode, MotionState>> = Object.freeze(
 /** The rise's clock rate: its 2.3 s of mockup in the sim's CONFIG.HUSK.emerge (2.0 s), so it stands as the Husk starts to hunt. */
 export const RISE_RATE = STATES.rise.dur / CONFIG.HUSK.emerge;
 
+/** The tear's clock rate: its 1.7 s of mockup in the sim's CONFIG.HUSK.flushStun (1.0 s), so the vines are torn open as the
+ *  Husk chases again, not cut off halfway. */
+export const FLUSH_RATE = STATES.flush.dur / CONFIG.HUSK.flushStun;
+
 /**
  * Seconds into the dawn sink (played at rate 1) from which the figure is buried: motion.ts's sinkPose takes its sink
  * channel to 1 by here (ss(0.8, 2.8, t)). render/husk.ts sinks the figure over this long and frees it then, so it ends
@@ -128,7 +132,10 @@ export function motionFor(cue: MotionCue, memo: MotionMemo, current: MotionState
     if (!memo.holding) play = 'spot';
   } else {
     const want = STATE_FOR[cue.mode];
-    if (want !== current && (cue.mode !== memo.mode || letGo || (!oneShot(current) && !oneShot(want)))) play = want;
+    if (want !== current && (cue.mode !== memo.mode || letGo || (!oneShot(current) && !oneShot(want)))) {
+      play = want;
+      if (want === 'flush') rate = FLUSH_RATE;
+    }
   }
   if (play === null && cue.jumped && !oneShot(current) && !cue.burning && !cue.caught && !cue.sinking) play = current;
   const hard = cue.jumped || play === 'rise' || (letGo && play !== null);

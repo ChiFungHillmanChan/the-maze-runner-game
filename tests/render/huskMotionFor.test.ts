@@ -5,7 +5,7 @@ import type { HuskMode } from '../../src/core/husk';
 import { huskPose, newPose, P, STATES, type MotionState } from '../../src/render/husk/pure/motion';
 import { DROP_GAME, HuskMotion, SPOT_GAME, stateLength } from '../../src/render/husk/pure/motionDriver';
 import {
-  RISE_RATE, SINK_BURIED, STATE_FOR, motionFor, newMemo, newPlay, resetMemo, type MotionCue, type MotionMemo, type MotionPlay,
+  FLUSH_RATE, RISE_RATE, SINK_BURIED, STATE_FOR, motionFor, newMemo, newPlay, resetMemo, type MotionCue, type MotionMemo, type MotionPlay,
 } from '../../src/render/husk/pure/motionFor';
 
 const MODES: readonly HuskMode[] = ['patrol', 'investigate', 'chase', 'search', 'sniff', 'flush', 'stunned', 'flee'];
@@ -56,13 +56,13 @@ test('STATE_FOR: each mode its own state; the flush is its run to the spot on al
   expect(STATES.chase.dur).toBe(0);
 });
 
-test('every mode, as it begins from every other, plays its state, softly at rate 1, unless the figure is in it already', () => {
+test('every mode, as it begins from every other, plays its state, softly, at rate 1 but the tear (fit to the stun), unless the figure is in it already', () => {
   for (const from of MODES) {
     for (const to of MODES) {
       if (to === from) continue;
       const got = ask(cue({ mode: to }), memo(from), STATE_FOR[from]);
       if (STATE_FOR[to] === STATE_FOR[from]) expect(got, `${from} -> ${to}`).toBeNull();
-      else expect(got, `${from} -> ${to}`).toEqual({ state: STATE_FOR[to], hard: false, rate: 1 });
+      else expect(got, `${from} -> ${to}`).toEqual({ state: STATE_FOR[to], hard: false, rate: STATE_FOR[to] === 'flush' ? FLUSH_RATE : 1 });
     }
   }
 });
@@ -70,11 +70,15 @@ test('every mode, as it begins from every other, plays its state, softly at rate
 test('a mode that stays plays nothing more: its one-shot chains on by itself (tear, stagger, then it stands), never again', () => {
   // dev/shots holdHusk's endless stun: the tear plays once as it begins.
   const steps = run(() => ({ mode: 'stunned' }), 6, { mode: 'chase', from: 'chase' });
-  expect(plays(steps)).toEqual([{ t: 0, state: 'flush', hard: false, rate: 1 }]);
+  expect(plays(steps)).toEqual([{ t: 0, state: 'flush', hard: false, rate: FLUSH_RATE }]);
   const seen = steps.map((s) => s.state).filter((s, i, all) => i === 0 || all[i - 1] !== s);
   expect(seen).toEqual(['flush', 'stunned', 'patrol']);
-  expect(stateAt(steps, STATES.flush.dur - 0.05)).toBe('flush');
-  expect(stateAt(steps, STATES.flush.dur + STATES.stunned.dur + 0.05)).toBe('patrol');
+  // The tear fits the sim's stun (CONFIG.HUSK.flushStun): torn open as the Husk would chase again.
+  const tear = STATES.flush.dur / FLUSH_RATE;
+  expect(tear).toBeCloseTo(CONFIG.HUSK.flushStun, 9);
+  expect(stateAt(steps, tear - 0.05)).toBe('flush');
+  expect(stateAt(steps, tear + 0.05)).toBe('stunned');
+  expect(stateAt(steps, tear + STATES.stunned.dur + 0.05)).toBe('patrol');
 });
 
 test('the drift back: a loop a chain left that is not the mode\'s goes to the mode\'s loop; a one-shot mode never replays', () => {
