@@ -4,7 +4,7 @@ import { awareIn, type Aware, type GroundAhead } from './gfx/aware';
 import { pixelRatioForBudget } from './gfx/budget';
 import { EnvLight, envFixed, pmremBaker } from './gfx/envLight';
 import { HELD_DAY, HELD_NIGHT } from './gfx/envPolicy';
-import { Finish, floatTargets } from './gfx/finish';
+import { ContextLost, Finish, floatTargets } from './gfx/finish';
 import type { LightShare } from './gfx/finishPasses';
 import { finishPlan } from './gfx/finishPlan';
 import { installFogFirst } from './gfx/fogFirst';
@@ -90,9 +90,12 @@ export interface SceneKit {
    * shown only meanwhile (NightFlow.warmUp) are compiled against too, and a throw from it escapes; the promise resolves
    * once the shaders are ready. Should it ever reject, the scene is compiled again plainly (renderer.compile), through
    * the Finish as well. The compile fallback runs only after compileAsync rejects, outside warmUp's window, so it
-   * compiles against only the lights shown then, though still every mesh. In three 0.187 it never rejects; recheck on
-   * a three upgrade. The first compile builds the light from the sky first (gfx/envLight), so its map is on the scene
-   * before the lit materials compile: behind the loading, as Game compiles before the first frame.
+   * compiles against only the lights shown then, though still every mesh. In three 0.187 compileAsync never rejects
+   * (recheck on a three upgrade), but the Finish's promise does on a lost context (ContextLost, compilehole): then it
+   * resolves, compiling nothing again, as nothing is built on a lost context and the restore builds every program at
+   * its first draw; what waits on it (the people's hold) goes on, and Game's callers stay void. The first compile builds
+   * the light from the sky first (gfx/envLight), so its map is on the scene before the lit materials compile: behind
+   * the loading, as Game compiles before the first frame.
    */
   compile(): Promise<unknown>;
   /** Centres the sun's shadow box on (x, z), snapped to whole shadow texels so shadow edges don't crawl. */
@@ -491,7 +494,8 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   };
   const compileWaiting = (): Promise<unknown> => renderer.compileAsync(scene, camera);
   const compilePlain = (): Set<THREE.Material> => renderer.compile(scene, camera);
-  const compileAgain = (): Set<THREE.Material> => finish.compile(compilePlain);
+  /** The fallback for a compileAsync that rejects; none for a lost context (ContextLost): nothing would be built. */
+  const compileAgain = (e: unknown): Set<THREE.Material> | undefined => (e instanceof ContextLost ? undefined : finish.compile(compilePlain));
   const compile = (): Promise<unknown> => {
     holdDisplaySets(scene); // DisplayHold and the page glows' gain first, so their programs compile here, before play
     pageGlows.attach(scene);
