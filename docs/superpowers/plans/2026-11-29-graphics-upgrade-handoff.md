@@ -3,10 +3,10 @@
 The real-world graphics upgrade puts the whole game in look C, the look the owner approved: the base, the maze, the people, the Husks, the shaft, the story's props and the ending, on four presets that Auto picks from a first-start test. The design is `docs/superpowers/specs/2026-11-26-real-world-graphics-design.md`. This file is the whole-upgrade hand-off of stage 5 Part B's Task B12. Part C's hand-off is a section of it, as the story session (desktop-3a) asked (Part C's Q10: one document).
 
 - **This is a draft,** written at f1ca4fe on `gfx/real-world`, before the windows W2, W-LK and W-C2 ran.
-  - Every number a window still owes is a marked placeholder: `[W2]`, `[W-LK]`, `[BL1]` to `[BL6]` and `[BL8]`, and `[B11]` for the device rows. The list is at the end, with what fills each.
+  - Every number a window still owes is a marked placeholder: `[W2]`, `[W-LK]`, `[W-C2]` for C9's bench numbers, `[BL1]`, `[BL5]`, `[BL6]` and `[BL8]` for Part C's other baseline lines, and `[B11]` for the device rows. The list is at the end, with what fills each.
   - Nothing here estimates a number. Where a ledger moved a plan, the ledger is followed, and the differences are listed at the end.
 - **Where it is:** `gfx/real-world`. The story session merges it into `design/the-living-maze`, last as 60b26f8 (gfx at 7893547). Nothing is on `main`, and nothing is pushed.
-  - After this draft's base, C9 (the bench's story phase) merged as d529b77 (lane/gfx5-c9 at d79476b).
+  - C9 (the bench's story phase) has landed: merged into gfx as d529b77 on f1ca4fe (lane/gfx5-c9 at d79476b). This lane stays cut from f1ca4fe, so its own tree doesn't carry C9; this file describes it as landed.
 - **Gate:** at f1ca4fe, 4481 passed and 1 skipped, index 679.40 kB; at d529b77, 4489 passed and 1 skipped, index 682.84 kB. No chunk is over 1000 kB.
 - **Sources.** Plans sit next to this file. The ledgers are git-ignored `progress.md` files, cited as `sdd/<plan folder>/<file>`:
   - `sdd/2026-11-28-graphics-stage5-husks/` holds Part A's ledger and Part B's reports (B1, B4, W1);
@@ -143,7 +143,7 @@ The real-world graphics upgrade puts the whole game in look C, the look the owne
 | `FIRE_INTENSITY` 9 → 12, with the story session's OK on three conditions | 2ed6ee8 (`src/render/base.ts:426`) | base-night Low passed its 3-load condition at −14.4 %, thin (the worst load −17.2 %, the flicker's phase); B4's re-shoot at 878d1a3 read −12.2 %. |
 | No clouds in Low's day dome | 3a7112d, 3639e8e, 3d3eaf3 | A value to revert; the ending is unchanged (its sky isn't the day dome). |
 | hide-night passes on 8 × 8 blocks (the story session's criterion), not by a lever | Part B ledger, B7's block read | none to the game: its dark tenth is fine wall detail (8 × 8 p10 −11.8 % on every preset). The owner may overrule from the pictures. |
-| `huskLights`: Low keeps 3 of the Husks' 6 pool lights, fixed for a run | 8512d8e (in 526360f); the story session's wiring lane is not in f1ca4fe | 0.11 ms at noon on Low against N = 2. A player who drops to Low mid-run waits for the next run. Its window is W-LK `[W-LK]`. |
+| `huskLights`: Low keeps 3 of the Husks' 6 pool lights, fixed for a run | 8512d8e (in 526360f). The story session's wiring (lane/story-huskLights) merges after W-LK: **pending** `[W-LK]` | 0.11 ms at noon on Low against N = 2. A player who drops to Low mid-run waits for the next run. |
 | MainWarm keeps its record per lights state | 9891ffd, 4a0a23a, 8f3188e (in 526360f) | The first switch each way after a count change redraws each unlit kind once, linking nothing. |
 | A pool light steps its intensity in `CORE_LIGHT`/48 steps (the story session's) | f06abac | A standing Husk's light moves in steps of about 2.5 %. |
 | `lowFlameGain` for the trimmed fire, with aware things hearing the glow as drawn | f1ca4fe (8afe3ab, 3746112, 26c1e6a) | A no-float device now also gets the Husk's no-glow halo (1.5 ×): the same fix. |
@@ -233,7 +233,7 @@ Average ms a frame, uncapped, at the bench's size. W1 is the head a72f955. Every
 | maze-run | 1.80 | `[W2]` | 3.82 | `[W2]` | 11.21 | `[W2]` |
 | maze-husks | 1.86 | `[W2]` | 3.92 | `[W2]` | 8.09 | `[W2]` |
 | maze-night90 | 1.71 | `[W2]` | 3.84 | `[W2]` | 7.84 | `[W2]` |
-| story (C9's phase; not in W1) | — | `[W2]` | — | `[W2]` | — | `[W2]` |
+| story (C9's phase, d529b77; not in W1) | — | `[W-C2]` | — | `[W-C2]` | — | `[W-C2]` |
 
 - B10 step 1's rule: every row a lever touched is no worse than W1 by more than 1 ms a frame or 5 %, whichever is larger, unless the lever was a cost lever. The deltas: `[W2]`.
 - The same-bench rule holds: W1's rows were timed on the post-B5a `bench.ts`, and W2 times on the same bench. `maze-run`'s jump row is compared only between rows from the fixed index (578d1db).
@@ -348,10 +348,10 @@ Part C put the story's own pieces in look C: the lift shaft, the story's props i
 - **C6,** the ending's slope in `meadow`, short grass without blades, over its own vertex colours, and B8's guard (0b6e230, at 98801ff; the `beyond.ts` hunk OK'd byte-equal). The slope's crops are within ±10 % (largest 2.2 %) and green-dominant; the ending's sun core reads (255, 255, 251), halo 0.9576.
 - **C7,** the ending's sky: closed with W-C1's pictures. The slope's far half keeps a third to a half of its colour to the last band, so §5.8's line is met. Steps 2–5 did not run: no ending `Sky`, no `sky.ts` hunk.
 - **C8,** the lantern in look C's warm white: 0xffd3a2, intensity 44.7, decay 2, as the story session ruled; its reach and no-cast kept (2f3a36d, at 2be4c7a; `src/render/scene.ts:180-182`).
-- **C9,** the bench's story phase: the trailer, the burn, the socket and the ending, filmed as its last phase, with voids shown on the row (d529b77, at d79476b; after this draft's base). Its readings are W-C2's `[BL2]` to `[BL4]`.
+- **C9,** the bench's story phase: the trailer, the burn, the socket and the ending, filmed as its last phase, with voids shown on the row. **Landed** at d529b77 (lane/gfx5-c9 at d79476b), merged on f1ca4fe; the story session OK'd the `bench.ts` hunk byte-equal. Its bench numbers are owed by W-C2 `[W-C2]` (C9 steps 3–6): the Part C ledger holds none yet. They fill BL2 to BL4 below.
 - **The story session's lanes in Part C:** the dawn sky as a whole dome round the door (a9c7b12, at 5a6b974), and the lit trap burning with the base's fire, trimmed, its logs in bark through set, lit and burnt (7aab912, at 9d1e5df, carrying lane/gfx-trapfire at bc869a7).
 - **Mini-lanes:** the look page keeps its textures (352e548, 95dcaa3, 08ade6a, in 166b352); `FireOpts.lowFlameGain` and the glow as drawn (f1ca4fe).
-- **Owed:** W-C2 (C9 steps 3–6, the baseline lines `[BL1]` to `[BL8]`).
+- **Owed:** W-C2 (C9 steps 3–6): C9's bench numbers `[W-C2]`, and the baseline lines `[BL1]`, `[BL5]`, `[BL6]` and `[BL8]`.
 
 ### Rulings PC1–PC10, as applied
 
@@ -375,9 +375,9 @@ Each is read in W-C2 on the M5 in desktop Chrome, every row with its load, its C
 | # | Line | The rule | Value |
 |---|---|---|---|
 | BL1 | Draw calls and triangles in every Part C view on High | equal to the before's; under §7's 400 calls and 1.5 M | `[BL1]` |
-| BL2 | The worst frame through the `story` phase, `VSYNC=1`, Low, Medium and High | under 50 ms in every one of the four films | `[BL2]` |
-| BL3 | The `story` phase's average and 95th percentile on High | average ≤ 16.7 ms; p95 < 20 ms | `[BL3]` |
-| BL4 | Low, every bench scene and the `story` phase, after against before | no slower by more than 1 ms a frame | `[BL4]` |
+| BL2 | The worst frame through the `story` phase, `VSYNC=1`, Low, Medium and High | under 50 ms in every one of the four films | `[W-C2]` (C9's bench) |
+| BL3 | The `story` phase's average and 95th percentile on High | average ≤ 16.7 ms; p95 < 20 ms | `[W-C2]` (C9's bench) |
+| BL4 | Low, every bench scene and the `story` phase, after against before | no slower by more than 1 ms a frame | `[W-C2]` (C9's bench) |
 | BL5 | Programs: the run's count at build, and `story-programs` before and after | before = after; the build's count rises by at most the new programs | `[BL5]` |
 | BL6 | The build's compile time | within the before's time plus the new programs' mean compile time; the run's first frame under 50 ms | `[BL6]` |
 | BL7 | Texture memory of the new sets, computed (side² × 4 B × maps × 4/3) | `shaftplate` (1 map, 512): High 1.33 MiB, Low 0.33 MiB. `meadow` (2 maps, 512: `src/render/gfx/paint/groundSets.ts:137`): High 2.67 MiB, Low 0.67 MiB. The props add 0 | as computed |
@@ -444,9 +444,10 @@ W-C1 shot three candidates beside `C0`; the story session picked d20. Values are
 
 | Placeholder | What fills it |
 |---|---|
-| `[W2]` | Window W2 (B10): the constraints ledger's W2 column; the W1 → W2 deltas and the `story` row; R6-9's Medium and High ratios with the herd in the probe, the idle M5's pick, and whether the sets were painted; the drills (the software renderer, the lost context with C27's M8, the crash on start); the step drill's route change after the switch fix; Low against `TODAY` (C21); the heap after the alloc and heap lanes (C31) |
-| `[W-LK]` | Window W-LK, on the story session's `huskLights` wiring (lane/story-huskLights): a Medium run then a Low run with no frame over 50 ms after the start; the mid-run Low ↔ Medium drill both ways and the reverse switch; Shadows On, Off, On mid-run; Low's timing at 3 lights against 6 |
-| `[BL1]`–`[BL6]`, `[BL8]` | Window W-C2 (C9 steps 3–6), on the bench's `story` phase and the Part C views |
+| `[W2]` | Window W2 (B10): the constraints ledger's W2 column; the W1 → W2 deltas; R6-9's Medium and High ratios with the herd in the probe, the idle M5's pick, and whether the sets were painted; the drills (the software renderer, the lost context with C27's M8, the crash on start); the step drill's route change after the switch fix; Low against `TODAY` (C21); the heap after the alloc and heap lanes (C31) |
+| `[W-LK]` | Window W-LK, on the story session's `huskLights` wiring (lane/story-huskLights), which merges after it and is pending until then: a Medium run then a Low run with no frame over 50 ms after the start; the mid-run Low ↔ Medium drill both ways and the reverse switch; Shadows On, Off, On mid-run; Low's timing at 3 lights against 6 |
+| `[W-C2]` | Window W-C2 (C9 steps 3–6): C9's bench numbers on the `story` phase (BL2, BL3, BL4) and the `story` row of the W1 → W2 table |
+| `[BL1]`, `[BL5]`, `[BL6]`, `[BL8]` | Window W-C2: Part C's other baseline lines, on the Part C views, the build's programs and compile, and the first start's paint |
 | `[B11]` | The device rows (B11): the laptop, the iPad and the phone, owed and never gating |
 
 ## Where the ledgers moved the plans
@@ -465,6 +466,6 @@ Each follows the later ruling; each is listed so a reader of the plans isn't mis
 - **Part A's Task 10 has no hand-off of its own;** W1 ran its rows at `PRE_CULL`, and this file carries its items.
 - **H5's `CORE_I` is 1.3,** not the plan's expected ~1.85. **H9 is superseded** by B9.
 - **The holder has four numbers,** `{ x, z, halfTan, eyeY }`, not B8's three or B12's "two"; the how-to's line follows the code.
-- **`huskLights`** (Low 3) is a preset field no plan named: B7's pool-light pricing and the story session's ruling.
-- **C9 landed after f1ca4fe** (d529b77), so this draft's base doesn't carry it.
+- **`huskLights`** (Low 3) is a preset field no plan named: B7's pool-light pricing and the story session's ruling. Its wiring is the story session's lane, which merges after W-LK: pending `[W-LK]`.
+- **C9 landed at d529b77,** merged on f1ca4fe, after this lane was cut; the lane stays at f1ca4fe and describes it as landed.
 - **The how-to's item 10** cited `husk.ts:131` and `storyProps.ts:227` for a 1.3 emissive on both cores; both were stale (C39).
