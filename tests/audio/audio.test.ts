@@ -1334,7 +1334,7 @@ test('a base piece follows its level, and stops with a fade', () => {
   expect(a.probe().music!.base).toBe(false);
   const events = p.gain.events.length;
   a.baseLevel(1, 1); // nothing playing: nothing to follow
-  a.baseStop(1);
+  a.baseStop(3); // and a slower stop leaves the fade under way alone
   expect(p.gain.events.length).toBe(events);
   expect(p.stops()).toHaveLength(1);
   // A fade of 0, or none that is a number, still fades a little rather than clicking, and never throws.
@@ -1478,6 +1478,110 @@ test('silence() stops the base piece', () => {
   expect(p.stops()[0]).toBeGreaterThan(4);
   expect(p.stops()[0]).toBeLessThanOrEqual(4 + 2);
   expect(a.probe().music!.base).toBe(false);
+});
+
+test('silence() reaches a piece still fading out, and a shorter fade overtakes a longer one', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  /** The fade `piece` is on now: [time constant, its source's stop]; the stop is the last one asked for, as in WebAudio. */
+  const fade = (piece: ReturnType<typeof pieceOf>) => {
+    const [method, value, , tau] = lastEvent(piece.gain);
+    expect([method, value]).toEqual(['setTargetAtTime', 0]);
+    expect(piece.gain.settles()).toBe(0);
+    return { tau: tau!, stop: piece.stops().at(-1)! };
+  };
+  // A crossfade under way, then the run ends: both pieces go with everything else, not over the crossfade's 3 s.
+  lastCtx.currentTime = 2;
+  const b1 = pieceBuffer(), b2 = pieceBuffer();
+  a.basePlay(b1, 1, 3);
+  lastCtx.currentTime = 10;
+  a.basePlay(b2, 1, 3);
+  const one = pieceOf(b1), two = pieceOf(b2);
+  const crossfading = fade(one).stop;
+  lastCtx.currentTime = 10.5;
+  a.silence();
+  for (const piece of [one, two]) {
+    const f = fade(piece);
+    expect(lastEvent(piece.gain)[2]).toBe(10.5);
+    expect(f.tau).toBeLessThanOrEqual(0.2);
+    expect(f.stop).toBeLessThanOrEqual(10.5 + 1);
+  }
+  expect(fade(one).stop).toBeLessThan(crossfading);
+  // A piece being stopped slowly, then music turned off: the shorter fade overtakes it too.
+  lastCtx.currentTime = 20;
+  const s = pieceBuffer();
+  a.basePlay(s, 1, 3);
+  lastCtx.currentTime = 21;
+  a.baseStop(3);
+  const slow = fade(pieceOf(s)).stop;
+  lastCtx.currentTime = 22;
+  a.baseStop(MUSIC.offFade);
+  expect(fade(pieceOf(s)).stop).toBeLessThan(slow);
+  expect(fade(pieceOf(s)).stop).toBeLessThanOrEqual(22 + 2 * MUSIC.offFade);
+  // A third piece with a shorter fade than the crossfade under way: once its fade ends, only it is heard.
+  lastCtx.currentTime = 30;
+  const c1 = pieceBuffer(), c2 = pieceBuffer(), c3 = pieceBuffer();
+  a.basePlay(c1, 1, 3);
+  lastCtx.currentTime = 40;
+  a.basePlay(c2, 1, 3);
+  const oldest = pieceOf(c1), middle = pieceOf(c2);
+  const before = fade(oldest).stop;
+  lastCtx.currentTime = 41;
+  a.basePlay(c3, 1, 0.6);
+  for (const piece of [oldest, middle]) {
+    const f = fade(piece);
+    expect(lastEvent(piece.gain)[2]).toBe(41);
+    expect(f.tau * 3).toBeLessThanOrEqual(0.6 + 1e-9); // about silent within the new fade
+    expect(f.stop).toBeLessThanOrEqual(41 + 2 * 0.6 + 1e-9);
+  }
+  expect(fade(oldest).stop).toBeLessThan(before);
+  const newest = pieceOf(c3);
+  expect(newest.gain.settles()).toBe(1);
+  expect(newest.stops()).toEqual([]);
+  // A slower fade after it leaves the faster ones alone.
+  const events = oldest.gain.events.length, stops = oldest.stops().length;
+  lastCtx.currentTime = 41.1;
+  a.baseStop(3);
+  expect(oldest.gain.events.length).toBe(events);
+  expect(oldest.stops()).toHaveLength(stops);
+  // A piece that has ended is let go: a later fade asks nothing of it.
+  oldest.ended();
+  lastCtx.currentTime = 41.2;
+  a.silence();
+  expect(oldest.gain.events.length).toBe(events);
+  expect(oldest.stops()).toHaveLength(stops);
+});
+
+test('baseLevel called every frame with the same level and fade adds nothing after the first', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  lastCtx.currentTime = 2;
+  const b = pieceBuffer();
+  a.basePlay(b, 1, 3);
+  const p = pieceOf(b);
+  a.baseLevel(1, 3);
+  const events = p.gain.events.length;
+  for (let frame = 1; frame <= 60; frame++) {
+    lastCtx.currentTime = 2 + frame / 60;
+    a.baseLevel(1, 3);
+  }
+  expect(p.gain.events.length).toBe(events);
+  // A new level, or a new fade, is applied again.
+  a.baseLevel(0.9, 3);
+  expect(p.gain.events.length).toBe(events + 1);
+  a.baseLevel(0.9, 1);
+  expect(p.gain.events.length).toBe(events + 2);
+  a.baseLevel(0.9, 1);
+  expect(p.gain.events.length).toBe(events + 2);
+  // A new piece starts afresh: the same call applies to it.
+  const c = pieceBuffer();
+  a.basePlay(c, 0.9, 1);
+  const q = pieceOf(c);
+  const fresh = q.gain.events.length;
+  a.baseLevel(0.9, 1);
+  expect(q.gain.events.length).toBe(fresh + 1);
 });
 
 test('decode rejects before the graph and decodes after', async () => {

@@ -232,10 +232,15 @@ interface Heart {
   last: number;
 }
 
-/** A base piece playing: its source, and the gain it fades and levels by. */
+/** A base piece playing or fading out: its source, and the gain it fades and levels by. */
 interface BasePiece {
   src: AudioBufferSourceNode;
   out: GainNode;
+  /** The level and time constant baseLevel last gave it (NaN before any), so a call per frame adds nothing new. */
+  level: number;
+  tau: number;
+  /** When its source stops: Infinity while it plays, then the end of its fade out. */
+  stopAt: number;
 }
 
 interface Graph {
@@ -311,6 +316,8 @@ export class AudioEngine {
   private grindDipped = false;
   /** The base piece playing, if any: the next one, baseStop() or silence() fades it out. */
   private base: BasePiece | null = null;
+  /** The pieces still fading out until their sources end, so a shorter fade (silence(), music off) can overtake theirs. */
+  private readonly fading = new Set<BasePiece>();
 
   get state(): AudioProbe['state'] {
     if (this.g) return this.g.ctx.state;
@@ -414,6 +421,7 @@ export class AudioEngine {
     this.endWaking();
     if (this.pending) clearTimeout(this.pending.timer);
     this.pending = this.g = this.warm = this.base = null;
+    this.fading.clear();
     this.disposed = true;
     ctx?.close().catch(() => {});
   }
@@ -434,7 +442,7 @@ export class AudioEngine {
 
   /**
    * Every long-lived voice falls silent: the grind and breath pools, the wind, the cookhouse murmur, a talk's murmur, the
-   * heartbeat and the base piece. Each starts on its next call.
+   * heartbeat and the base music (the piece playing, and any still fading out). Each starts on its next call.
    */
   silence(): void {
     const g = this.g;
@@ -639,37 +647,54 @@ export class AudioEngine {
     src.connect(out);
     glide(out.gain, finite01(level), t, tau);
     src.start(t);
-    const piece: BasePiece = { src, out };
+    const piece: BasePiece = { src, out, level: NaN, tau: NaN, stopAt: Infinity };
     // Played through, or stopped after its fade: let it go.
     src.onended = () => {
       out.disconnect();
+      this.fading.delete(piece);
       if (this.base === piece) this.base = null;
     };
     this.base = piece;
   }
 
-  /** The base piece playing moves to `level` (0..1), about there `fade` s from now (Ruling R2: seconds, not a time constant). */
+  /**
+   * The base piece playing moves to `level` (0..1), about there `fade` s from now (Ruling R2: seconds, not a time
+   * constant). Called every frame (Ruling R5): the same level and fade again add nothing.
+   */
   baseLevel(level: number, fade: number): void {
     const g = this.g, piece = this.base;
-    if (g && piece) glide(piece.out.gain, finite01(level), g.ctx.currentTime, fadeTau(fade));
+    if (!g || !piece) return;
+    const v = finite01(level), tau = fadeTau(fade);
+    if (v === piece.level && tau === piece.tau) return;
+    piece.level = v;
+    piece.tau = tau;
+    glide(piece.out.gain, v, g.ctx.currentTime, tau);
   }
 
-  /** The base piece playing fades out over `fade` s and stops. */
+  /** The base piece playing fades out over `fade` s and stops; so does any still fading slower. */
   baseStop(fade: number): void {
     if (this.g) this.endBase(this.g.ctx.currentTime, fadeTau(fade));
   }
 
-  /** The base piece playing fades out from `t` with time constant `tau`, and its source stops once it is silent. */
+  /**
+   * The base piece playing, and every one still fading out, fade from `t` with time constant `tau` and stop once
+   * silent. A piece already fading faster is left alone; a slower one is faded again, and its stop (the last one asked
+   * for is the one that holds) moves sooner.
+   */
   private endBase(t: number, tau: number): void {
-    const piece = this.base;
+    if (this.base) this.fading.add(this.base);
     this.base = null;
-    if (!piece) return;
-    piece.out.gain.cancelScheduledValues(t);
-    glide(piece.out.gain, 0, t, tau);
-    try {
-      piece.src.stop(t + FADE_STOP * tau);
-    } catch {
-      // already ended
+    const stopAt = t + FADE_STOP * tau;
+    for (const piece of this.fading) {
+      if (piece.stopAt <= stopAt) continue;
+      piece.stopAt = stopAt;
+      piece.out.gain.cancelScheduledValues(t);
+      glide(piece.out.gain, 0, t, tau);
+      try {
+        piece.src.stop(stopAt);
+      } catch {
+        // already ended
+      }
     }
   }
 
