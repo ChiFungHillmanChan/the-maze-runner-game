@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { N } from '../../../src/core/grid';
 import { SECTORS } from '../../../src/core/sectors';
+import { chunkedInstances } from '../../../src/render/chunks';
 import {
-  PLAIN_WEATHER, RECESS_KEY, RECESS_LOOKS, RECESS_SHADE, RECESS_VOID, hideRecessGeometry, hideRecessMaterial, type RecessLook,
+  PLAIN_WEATHER, RECESS_KEY, RECESS_LOOKS, RECESS_SHADE, RECESS_VOID, SHADE_KEY, hideRecessGeometry, hideRecessMaterial, type RecessLook,
 } from '../../../src/render/gfx/hideRecess';
+import { MainWarm, mainKind } from '../../../src/render/gfx/mainWarm';
 import { MAZE_SETS } from '../../../src/render/gfx/paint/mazeSets';
 import type { TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
@@ -19,7 +21,7 @@ const S = new Surfaces('high', null);
 const M = mazeMaterials(S, layoutTexture(fixtureLayout().layout));
 /** The lock slabs' material (render/maze.ts's LOCK_COLOR): an instanced riding stone with no instance colour. */
 const LOCK = M.piece(0x8e8c88);
-const lit = (look: 'plain' | 'stone', s: Surfaces = S): THREE.MeshStandardMaterial => hideRecessMaterial(look, RECESS_SHADE, s) as THREE.MeshStandardMaterial;
+const lit = (look: 'plain' | 'shade' | 'stone', s: Surfaces = S): THREE.MeshStandardMaterial => hideRecessMaterial(look, RECESS_SHADE, s) as THREE.MeshStandardMaterial;
 const linear = (srgb: readonly number[]): THREE.Color => new THREE.Color().setRGB(srgb[0] / 255, srgb[1] / 255, srgb[2] / 255, THREE.SRGBColorSpace);
 
 describe('the three looks', () => {
@@ -33,8 +35,8 @@ describe('the three looks', () => {
     expect(m.customProgramCacheKey()).toBe(new THREE.MeshBasicMaterial().customProgramCacheKey());
   });
 
-  test('plain and stone are lit: MeshStandardMaterials that take the fog, the lights and the canyon\'s light', () => {
-    for (const look of ['plain', 'stone'] as const) {
+  test('plain, shade and stone are lit: MeshStandardMaterials that take the fog, the lights and the canyon\'s light', () => {
+    for (const look of ['plain', 'shade', 'stone'] as const) {
       const m = lit(look);
       expect(m, look).toBeInstanceOf(THREE.MeshStandardMaterial);
       expect(m.fog, look).toBe(true);
@@ -49,7 +51,7 @@ describe('the three looks', () => {
 
   test('each look is a new material each call; an unknown look throws', () => {
     for (const look of RECESS_LOOKS) expect(hideRecessMaterial(look, RECESS_SHADE, S)).not.toBe(hideRecessMaterial(look, RECESS_SHADE, S));
-    expect(RECESS_LOOKS).toEqual(['plain', 'stone', 'void']);
+    expect(RECESS_LOOKS).toEqual(['plain', 'shade', 'stone', 'void']);
     expect(() => hideRecessMaterial('glass' as RecessLook, RECESS_SHADE, S)).toThrow(/glass/);
   });
 });
@@ -138,14 +140,15 @@ describe('the hollow', () => {
     expect(at).toBeLessThan(f.indexOf('#include <tonemapping_fragment>'));
   });
 
-  test('the shade is a uniform (plain\'s multiplier, stone\'s colour): any shade is the same program; outside (0, 1] throws', () => {
-    for (const look of ['plain', 'stone'] as const) {
+  test('the shade is a uniform (plain\'s and shade\'s multiplier, stone\'s colour): any shade is the same program; outside (0, 1] throws', () => {
+    for (const look of ['plain', 'shade', 'stone'] as const) {
       const a = hideRecessMaterial(look, 0.2, S), b = hideRecessMaterial(look, 0.45, S);
       expect(a.customProgramCacheKey()).toBe(b.customProgramCacheKey());
       expect(compiled(a).fragmentShader).toBe(compiled(b).fragmentShader);
       for (const bad of [0, -0.1, 1.2, Number.NaN]) expect(() => hideRecessMaterial(look, bad, S), `${look} ${bad}`).toThrow(/shade/);
     }
     expect(compiled(hideRecessMaterial('plain', 0.2, S)).uniforms.uRecessShade.value).toBe(0.2);
+    expect(compiled(hideRecessMaterial('shade', 0.2, S)).uniforms.uRecessShade.value).toBe(0.2);
     expect((hideRecessMaterial('stone', 0.2, S) as THREE.MeshStandardMaterial).color.g).toBeCloseTo(STONE_GAIN * 0.2, 6);
   });
 
@@ -188,7 +191,7 @@ describe('the programs', () => {
 
 describe('the canyon cell', () => {
   test('a lit recess reads the canyon from a one-texel map: every maze cell is on its grid, of a zone (not the Yard), with no walls', () => {
-    for (const look of ['plain', 'stone'] as const) {
+    for (const look of ['plain', 'shade', 'stone'] as const) {
       const u = compiled(lit(look)).uniforms;
       const tex = u.tLayout.value as THREE.DataTexture;
       expect(tex.image.width, look).toBe(1);
@@ -228,5 +231,65 @@ describe('the geometry', () => {
   test('twice adds it once: the same attribute is kept', () => {
     const g = hideRecessGeometry(shape()), a = g.getAttribute('aPart');
     expect(hideRecessGeometry(g).getAttribute('aPart')).toBe(a);
+  });
+});
+
+describe('the shade look', () => {
+  /** shade's fragment with its two lines taken out: the uniform and the multiply. */
+  const unshaded = (f: string): string => f.replace('\nuniform float uRecessShade;', '').replace(/gl_FragColor\.rgb \*= uRecessShade;[^\n]*\n/, '');
+
+  test('shade is the walls\' riding stone, word for word but for its shade: the lock slabs\' vertex shader, their fragment with two lines more', () => {
+    const r = compiled(lit('shade')), l = compiled(LOCK);
+    expect(r.vertexShader).toBe(l.vertexShader); // its own UVs, in relief, aPart read (hideRecessGeometry's 0)
+    expect(r.fragmentShader).not.toBe(l.fragmentShader);
+    expect(unshaded(r.fragmentShader)).toBe(l.fragmentShader);
+    for (const k of ['map', 'normalMap', 'roughnessMap', 'aoMap'] as const) expect(lit('shade')[k], k).toBe(LOCK[k]);
+    expect(Object.keys(r.uniforms).sort()).toEqual([...Object.keys(l.uniforms), 'uRecessShade'].sort());
+  });
+
+  test('shade shades all its light, not its colour: the walls\' grey at their gain, the zones\' mean moss', () => {
+    const m = lit('shade'), s = compiled(m);
+    for (const ch of [m.color.r, m.color.g, m.color.b]) expect(ch).toBeCloseTo(STONE_GAIN, 6);
+    expect(s.uniforms.uRecessShade.value).toBe(RECESS_SHADE);
+    expect(s.uniforms.uMossZone).not.toBe(CANYON.uMossZone);
+    expect(s.uniforms.uMossZone).toBe(compiled(lit('stone')).uniforms.uMossZone);
+  });
+
+  test('the shade multiplies the frame\'s light after the canyon\'s mist and before the tone mapping and the scene\'s fog', () => {
+    const f = compiled(lit('shade')).fragmentShader;
+    expect(f.match(/uniform float uRecessShade;/g)).toHaveLength(1);
+    expect(f.match(/\*= uRecessShade;/g)).toHaveLength(1);
+    const at = f.indexOf('gl_FragColor.rgb *= uRecessShade;');
+    expect(at).toBeGreaterThan(f.indexOf('#include <opaque_fragment>')); // diffuse and specular alike
+    expect(at).toBeGreaterThan(f.indexOf('mix( gl_FragColor.rgb, uMistColor * uDim')); // the mist in front of it too
+    expect(at).toBeLessThan(f.indexOf('#include <tonemapping_fragment>')); // in linear light
+    expect(f.indexOf('#include <tonemapping_fragment>')).toBeLessThan(f.indexOf('#include <fog_fragment>'));
+    expect(f).not.toContain('outgoingLight *= uRecessShade;'); // not plain's place
+  });
+
+  test('shade is one program of its own: the riding stone\'s key and SHADE_KEY, the same at every texture quality', () => {
+    const riding = `mz:${JSON.stringify(wallStoneOpts(S, true))}`;
+    expect(lit('shade').customProgramCacheKey()).toBe(`${riding}${SHADE_KEY}`);
+    expect(lit('shade', new Surfaces('low', null)).customProgramCacheKey()).toBe(lit('shade').customProgramCacheKey());
+    const maze = [M.wall, M.riding, M.floor, M.rock, M.stones, M.tuft, M.plant, M.leaf, LOCK].map((m) => m.customProgramCacheKey());
+    expect(maze).not.toContain(lit('shade').customProgramCacheKey());
+    const keys = (['plain', 'shade', 'stone'] as const).map((look) => lit(look).customProgramCacheKey());
+    expect(new Set(keys).size).toBe(3);
+    expect(SHADE_KEY).not.toBe(RECESS_KEY);
+  });
+
+  test('a recess in shade is built at the build: the main warm draws its kind (aPart in its layout), and it casts no shadow', () => {
+    const geo = hideRecessGeometry(new THREE.PlaneGeometry(1.3, 2.3));
+    const c = chunkedInstances(geo, lit('shade'), 2, (i, o) => { o.position.set(i * 60, 0, 0); }, { name: 'hideRecess', receiveShadow: true });
+    const scene = new THREE.Scene();
+    scene.add(...c.meshes);
+    const kinds = new MainWarm().kinds(scene);
+    for (const mesh of c.meshes) {
+      expect(kinds).toContain(mainKind(mesh));
+      expect(mainKind(mesh)).toContain('aPart:1:Float32Array');
+      expect(mesh.instanceColor).toBeNull();
+      expect(mesh.castShadow).toBe(false); // no shadow program: the shadow warm has nothing of it
+      expect(mesh.receiveShadow).toBe(true);
+    }
   });
 });

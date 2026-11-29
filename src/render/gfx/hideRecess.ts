@@ -24,21 +24,27 @@ import { sessionSurfaces, type Surfaces } from './surfaces';
 // - 'plain': a flat colour, the walls' mean stone at a wall's foot, on the canyon's sky term alone, and RECESS_SHADE of all
 //   its light, diffuse and specular, as a multiplier before the mist and the fog. A program of its own ('mz:' + its
 //   options + RECESS_KEY), the same on Low and High; built with the maze, so the build's compile and warm draw have it.
+// - 'shade': 'stone''s stone at the walls' own colour, and RECESS_SHADE of all of it, diffuse and specular, after the
+//   canyon's mist (so the mist in front of the hollow darkens with it, as the void's black ignores the mist) and before
+//   the tone mapping and the scene's fog. It keeps a hollow where 'stone' loses it: under the lantern (its sheen) and in
+//   the dusk's mist (the window's sdd/2026-11-28-graphics-stage3-maze/task-recess-report.md). A program of its own (the
+//   riding stone's key + SHADE_KEY), the same on Low and High, built with the maze as 'plain''s is; it takes the place of
+//   today's recess-only MeshBasicMaterial program, so a run has as many programs as today.
 //
 // A lit recess has no run's layout map (props.ts is handed none), so it reads the canyon from a one-texel map of its own:
 // a maze cell (not the Yard: zone 0 is open sky) with no walls, for every cell of the grid. All the stone reads of a cell
 // is its zone: stoneOpen (0 here, as for every hide spot, none being in the Yard) and its moss, which 'stone' takes as every
 // zone's mean. Both are uniforms: no program's key or text changes for them.
 
-export type RecessLook = 'plain' | 'stone' | 'void';
-export const RECESS_LOOKS: readonly RecessLook[] = ['plain', 'stone', 'void'];
+export type RecessLook = 'plain' | 'shade' | 'stone' | 'void';
+export const RECESS_LOOKS: readonly RecessLook[] = ['plain', 'shade', 'stone', 'void'];
 
 /** Today's recess colour (render/props'): the void's. */
 export const RECESS_VOID = 0x070605;
 
 /**
- * The share of the wall's light the recess gets: 'plain''s, all of it; 'stone''s, its diffuse (its colour). Through three's
- * ACES at the corridor's floor-level walls (display 0.15 at dusk to 0.45 in a noon's shade), it shows 0.25-0.40 of its wall
+ * The share of the wall's light the recess gets: 'plain''s and 'shade''s, all of it; 'stone''s, its diffuse (its colour).
+ * Through three's ACES at the corridor's floor-level walls (display 0.15 at dusk to 0.45 in a noon's shade), it shows 0.25-0.40 of its wall
  * (desktop-3a's bound 1: 0.45 at most) and, at dusk's wall (0.16), about 10/255 over the void (bound 2: 3/255 at least).
  * ACES crushes its toe: a tenth of the light would show as the void by dusk. The pictures
  * (sdd/2026-11-28-graphics-stage3-maze/task-recess-report.md) measure it in the game.
@@ -54,6 +60,9 @@ export const PLAIN_WEATHER = 0.6;
 
 /** What 'plain''s program key adds to its stone's ('mz:' + its options): no maze stone is shaded. */
 export const RECESS_KEY = '|recess';
+
+/** What 'shade''s program key adds to the riding stone's: its shade, after the mist. */
+export const SHADE_KEY = '|recess-after-mist';
 
 /** The zone byte of the canyon cell: zone 0 + 1, a maze zone's (the Yard's is 0). Only its being no Yard is read. */
 const CELL_ZONE = 1;
@@ -106,6 +115,36 @@ function shaded<M extends THREE.MeshStandardMaterial>(m: M, shade: number): M {
   return m;
 }
 
+/**
+ * 'shade''s shading of a patched stone material `m`: the frame's colour times `shade` (a uniform, its own) after the
+ * canyon's mist (the stone patch's, just before the tone mapping) and so before the scene's fog. Its key is its stone's
+ * plus SHADE_KEY.
+ */
+function shadedAfterMist<M extends THREE.MeshStandardMaterial>(m: M, shade: number): M {
+  const stone = m.onBeforeCompile, key = `${m.customProgramCacheKey()}${SHADE_KEY}`, uRecessShade = { value: shade };
+  m.onBeforeCompile = (s, renderer) => {
+    stone.call(m, s, renderer);
+    s.uniforms.uRecessShade = uRecessShade;
+    s.fragmentShader = swap(s.fragmentShader, '#include <common>', '#include <common>\nuniform float uRecessShade;');
+    s.fragmentShader = swap(s.fragmentShader, '#include <tonemapping_fragment>',
+      'gl_FragColor.rgb *= uRecessShade; // the back of a hollow, through the mist in front of it\n#include <tonemapping_fragment>');
+  };
+  m.customProgramCacheKey = () => key;
+  return m;
+}
+
+/** The walls' riding stone on the canyon cell, in no zone's cast (grey at `gain`), with the zones' mean moss: 'stone''s and 'shade''s. */
+function recessStone(s: Surfaces, noise: THREE.Texture, gain: number): THREE.MeshStandardMaterial {
+  const m = stonePatch(reliefMaterial(s.set('mazewall')), canyonCell(), wallStoneOpts(s, true), noise);
+  m.color.setScalar(gain); // a zone's tint has STONE_GAIN's luma; no zone's cast
+  const stone = m.onBeforeCompile;
+  m.onBeforeCompile = (sh, renderer) => {
+    stone.call(m, sh, renderer);
+    sh.uniforms.uMossZone = RECESS_MOSS; // a uniform of its own: the program is the riding stone's as it is
+  };
+  return m;
+}
+
 const linear = (srgb: readonly number[]): THREE.Color => new THREE.Color().setRGB(srgb[0] / 255, srgb[1] / 255, srgb[2] / 255, THREE.SRGBColorSpace);
 
 /**
@@ -117,21 +156,15 @@ const linear = (srgb: readonly number[]): THREE.Color => new THREE.Color().setRG
  */
 export function hideRecessMaterial(look: RecessLook, shade = RECESS_SHADE, s: Surfaces = sessionSurfaces()): THREE.Material {
   if (look === 'void') return new THREE.MeshBasicMaterial({ color: RECESS_VOID });
-  if (look !== 'plain' && look !== 'stone') throw new Error(`hideRecess: no look '${String(look)}' (${RECESS_LOOKS.join(', ')})`);
+  if (look !== 'plain' && look !== 'shade' && look !== 'stone') throw new Error(`hideRecess: no look '${String(look)}' (${RECESS_LOOKS.join(', ')})`);
   if (!(shade > 0 && shade <= 1)) throw new Error(`hideRecess: a shade is a share of the wall's light, over 0 and at most 1, not ${shade}`);
   const noise = s.set('mazenoise').map;
   if (look === 'plain') {
     const color = linear((MAZE_SETS.mazewall as TexelSet).flat).multiplyScalar(STONE_GAIN * PLAIN_WEATHER);
     return shaded(stonePatch(new THREE.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0 }), canyonCell(), { weather: 'none' }, noise), shade);
   }
-  const m = stonePatch(reliefMaterial(s.set('mazewall')), canyonCell(), wallStoneOpts(s, true), noise);
-  m.color.setScalar(STONE_GAIN * shade); // a zone's tint has STONE_GAIN's luma; no zone's cast; the hollow's share
-  const stone = m.onBeforeCompile;
-  m.onBeforeCompile = (sh, renderer) => {
-    stone.call(m, sh, renderer);
-    sh.uniforms.uMossZone = RECESS_MOSS; // a uniform of its own: the program is the riding stone's as it is
-  };
-  return m;
+  if (look === 'shade') return shadedAfterMist(recessStone(s, noise, STONE_GAIN), shade);
+  return recessStone(s, noise, STONE_GAIN * shade); // the hollow's share in its colour: the riding stone's program as it is
 }
 
 /**
