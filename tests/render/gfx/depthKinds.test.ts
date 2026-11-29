@@ -403,7 +403,7 @@ describe('the shadow pass under a light-count change (lightkey, item 2)', () => 
   const keyOf = (renderer: THREE.WebGLRenderer, m: THREE.Material): string =>
     (renderer.properties.get(m) as { currentProgram: { cacheKey: string } }).currentProgram.cacheKey;
 
-  test("three, pinned: a depth program's key holds the light counts (one first drawn under 8 point lights has another key than one under 9, and one under 9 again the first's), yet a depth material drawn once is never looked up again for a new count", () => {
+  test("three, pinned: a depth program's key holds the light counts (one first drawn under 8 point lights has another key than one under 9, and one under 9 again the first's), yet a depth material drawn once is never looked up again for a new count alone (materialNeedsLights leaves it out): only a lookup for another reason (DepthKinds' gaps: a version bump, an object's new kind) keys it under the counts then", () => {
     const { renderer, scene, camera } = lit();
     const points = Array.from({ length: 9 }, () => new THREE.PointLight(0xffaa66, 4, 12));
     scene.add(...points);

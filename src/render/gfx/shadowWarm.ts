@@ -24,6 +24,20 @@ import { DepthKinds, gameDepth } from './depthKinds';
 // Each mesh a warm draw draws is first given its kind's depth material (gfx/depthKinds, task alloc), so no depth
 // material is shared by casters whose programs differ and a frame in play looks no program up; the warm draw builds
 // those programs, so none is built in play.
+//
+// A depth or distance material keeps the program it was first linked with across a light-count change (lightkey,
+// review 2's m1). Its key holds the counts, as every key but a raw shader's does (lightsState), but three reads them only
+// at a lookup, and setProgram looks a material up for a new lights state only when it takes the lights (`if (
+// materialProperties.needsLights && ( materialProperties.lightsStateVersion !== lights.state.version ) )`), which
+// WebGLRenderer's materialNeedsLights leaves both out of (`return material.isMeshLambertMaterial ||
+// material.isMeshToonMaterial || material.isMeshPhongMaterial || material.isMeshStandardMaterial ||
+// material.isShadowMaterial || ( material.isShaderMaterial && material.lights === true );`, WebGLRenderer.js 2881-2885).
+// The depth shaders read no light, so the old program draws them right. So the record is per mesh, material and kind
+// alone, with no lights state: a run with fewer Husk lights warms no caster again, and links nothing for one. Only a
+// lookup for another reason (DepthKinds' gaps: a version bump, an object's new kind) keys a depth material under the
+// counts in force, and after a count change links in that frame's shadow pass; the game meets none in play. The shadows
+// turned on mid-run (a run built with them off) make every caster not yet drawn new: the warm in play's steps
+// (gfx/finish) draw each kind's depth material first under the counts in force, as before lightkey.
 
 /** The layer the warm draw's camera sees: the lights are put on it as well, and no mesh is, so the main pass draws nothing. */
 export const WARM_LAYER = 30;
