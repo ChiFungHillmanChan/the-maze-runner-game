@@ -71,46 +71,69 @@ export interface UseAnchor {
  * only while they allow sleep.
  */
 export function findInteraction(
-  p: PlayerState, world: World, run: RunState, tp: TimePoint, extra: readonly UseAnchor[] = [], rules: Readonly<StoryRules> = FREE_RULES,
+  p: PlayerState, world: World, run: RunState, tp: TimePoint, extra: readonly UseAnchor[] = NO_ANCHORS, rules: Readonly<StoryRules> = FREE_RULES,
 ): Interaction | null {
+  // Every frame: no closure and no iterator here (they were most of this call's garbage), only a target once one is found.
   const here = worldToCell(p.x, p.z);
-  const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+  const b = BEST;
+  b.x = p.x;
+  b.z = p.z;
+  b.fx = Math.sin(p.yaw);
+  b.fz = -Math.cos(p.yaw);
+  b.priority = -Infinity;
+  b.dist = Infinity;
   let best: Interaction | null = null;
-  let bestPriority = -Infinity;
-  let bestDist = Infinity;
 
-  /**
-   * True, and the new best priority and distance, when the anchor at (x, z) is in `reach`, in view, and above the best's
-   * priority or as high and nearer.
-   */
-  const better = (x: number, z: number, reach = REACH, priority = 0): boolean => {
-    if (priority < bestPriority) return false;
-    const dx = x - p.x, dz = z - p.z;
-    const d = Math.hypot(dx, dz);
-    if (d > reach || (priority === bestPriority && d >= bestDist)) return false;
-    // Standing on the anchor counts as facing it.
-    if (d > 1e-6 && (dx * fx + dz * fz) / d < COS_VIEW) return false;
-    bestPriority = priority;
-    bestDist = d;
-    return true;
-  };
-  const onWall = (cell: number, side: Dir): boolean => {
-    if (cell !== here) return false;
-    const a = anchorOf(cell, side);
-    return better(a.x, a.z);
-  };
-
-  for (const pp of world.pages) if (!pp.held && !run.pages[pp.page - 1] && onWall(pp.cell, pp.side)) best = { kind: 'page', page: pp.page };
-  for (const h of world.hideSpots) if (onWall(h.cell, h.side)) best = { kind: 'hide', spot: h.id };
-  if (onWall(world.exit.cell, world.exit.side)) {
+  const pages = world.pages, spots = world.hideSpots;
+  for (let i = 0; i < pages.length; i++) {
+    const pp = pages[i];
+    if (!pp.held && !run.pages[pp.page - 1] && onWall(here, pp.cell, pp.side)) best = { kind: 'page', page: pp.page };
+  }
+  for (let i = 0; i < spots.length; i++) if (onWall(here, spots[i].cell, spots[i].side)) best = { kind: 'hide', spot: spots[i].id };
+  if (onWall(here, world.exit.cell, world.exit.side)) {
     const cold = exitPrompt(tp, rules.exitLive);
     best = cold === null ? { kind: 'exit' } : { kind: 'exit', cold };
   }
   // The sealed door has no anchor of its own: the Husk's core opens it, at its socket (the story's use, Task 26).
   const inShelter = p.x >= SHELTER_BOX.minX && p.x <= SHELTER_BOX.maxX && p.z >= SHELTER_BOX.minZ && p.z <= SHELTER_BOX.maxZ;
-  if (rules.sleep && canSleep(tp) && inShelter && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z)) best = { kind: 'bedroll' };
-  for (const a of extra) if (better(a.x, a.z, a.reach, a.priority)) best = a.target;
+  if (rules.sleep && canSleep(tp) && inShelter && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z, REACH, 0)) best = { kind: 'bedroll' };
+  for (let i = 0; i < extra.length; i++) {
+    const a = extra[i];
+    if (better(a.x, a.z, a.reach, a.priority)) best = a.target;
+  }
   return best;
+}
+
+const NO_ANCHORS: readonly UseAnchor[] = Object.freeze([]);
+
+/**
+ * findInteraction's search so far: where the player stands and faces, and the best target's priority and distance.
+ * One for the module, set afresh by each call (which never runs inside itself).
+ */
+const BEST = { x: 0, z: 0, fx: 0, fz: 0, priority: -Infinity, dist: Infinity };
+
+/**
+ * True, and the new best priority and distance, when the anchor at (x, z) is in `reach`, in view, and above the best's
+ * priority or as high and nearer.
+ */
+function better(x: number, z: number, reach = REACH, priority = 0): boolean {
+  const b = BEST;
+  if (priority < b.priority) return false;
+  const dx = x - b.x, dz = z - b.z;
+  const d = Math.hypot(dx, dz);
+  if (d > reach || (priority === b.priority && d >= b.dist)) return false;
+  // Standing on the anchor counts as facing it.
+  if (d > 1e-6 && (dx * b.fx + dz * b.fz) / d < COS_VIEW) return false;
+  b.priority = priority;
+  b.dist = d;
+  return true;
+}
+
+/** A wall-mounted target, which answers only from inside its own cell (`here`), at the built-in reach and priority. */
+function onWall(here: number, cell: number, side: Dir): boolean {
+  if (cell !== here) return false;
+  const a = anchorOf(cell, side);
+  return better(a.x, a.z, REACH, 0);
 }
 
 /**
