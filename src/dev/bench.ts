@@ -550,6 +550,41 @@ export function huskWavePhase(): Phase {
   };
 }
 
+/** The most frames maze-night90 waits for the night's own spawn to come before it times what it has. */
+const SPAWN_FRAMES = 60;
+
+/**
+ * maze-night90 (Task 9's night-90): the night's real maximum as a player meets it, the 90 Husks of BENCH_SEED's burrows
+ * standing spread across the maze, with the herd's view cull in. It uses the night's own spawn, not debugSpawn (which
+ * brings each Husk out of the burrow nearest the player: 90 of them at one burrow, a draw worst case that no night is).
+ * nightFlow spawns a night once a day (`spawnedFor`), and the scenes before this one have used day 1's, so it jumps to the
+ * same hour of day 2: the same world and the same burrows (spawnHusks takes none of the day), and the game's next update
+ * clears the figures that are out and stands one on each burrow. `set` waits for that spawn (up to SPAWN_FRAMES frames), then
+ * CONFIG.HUSK.emerge s and 500 ms more, so the timed window has the herd standing, and the player stands where maze-husks
+ * does. It waits on `next`, one frame a call and its time in ms (the page's own frames); never invents a count: the
+ * note says how many came out, whatever it is.
+ */
+export function mazeNight90Phase(next: () => Promise<number> = nextFrame): Phase {
+  const tp: TimePoint = { day: 2, phase: 'night', t: NIGHTFALL.t };
+  const wave2: TimePoint = { day: 2, phase: 'night', t: CONFIG.WAVE_TIMES[1] };
+  let out: string | null = null;
+  return {
+    name: 'maze-night90',
+    note: () => `husks=${out ?? 'pending'}`,
+    async set(game) {
+      out = null;
+      game.clock.jumpTo(tp);
+      game.night.god = true;
+      const stand = huskStand(game.world, wallsAt(game.world, tp, game.run), wallsAt(game.world, wave2, game.run));
+      at(game, stand.x, stand.z, stand.yaw, 0);
+      for (let i = 0; i < SPAWN_FRAMES && game.night.husks.length < game.world.burrows.length; i++) await next();
+      const from = await next();
+      for (let now = from; now - from < CONFIG.HUSK.emerge * 1000 + 500; ) now = await next(); // they rise (emerge), then stand a moment
+      out = `${game.night.husks.length}/${game.world.burrows.length}`;
+    },
+  };
+}
+
 export const PHASES: readonly Phase[] = [
   {
     name: 'base-noon',
@@ -580,6 +615,7 @@ export const PHASES: readonly Phase[] = [
   },
   mazeRunPhase(),
   huskWavePhase(),
+  mazeNight90Phase(),
 ];
 
 /** What the page logs after `BENCH `: the start, each scene and what each was drawn with, in the order of PHASES. */
