@@ -425,3 +425,144 @@ test('the haze reads the fog only where there is fog, and is a plain grey where 
   // fogColor is read nowhere outside the guard (three declares it only under USE_FOG).
   expect(frag.replace(frag.slice(frag.indexOf('#ifdef USE_FOG'), frag.indexOf('#endif', frag.indexOf('#ifdef USE_FOG')) + 6), '')).not.toMatch(/\bfogColor\b/);
 });
+
+// --- The trimmed set: flames, embers and sparks only (the story's trap), and the options that size it ---------------------
+
+const TRAP = { fire: { x: 4, y: 0, z: -3 }, chimneys: [] };
+const TRIMMED = { trimmed: true } as const;
+/** Every instance attribute of every mesh, as numbers: what two builds must agree on to be the same bytes. */
+const bytes = (root: THREE.Object3D): Record<string, Record<string, number[]>> => {
+  const out: Record<string, Record<string, number[]>> = {};
+  for (const m of meshes(root)) {
+    out[m.name] = { count: [m.count] };
+    for (const [k, a] of Object.entries(m.geometry.attributes)) out[m.name][k] = Array.from((a as THREE.BufferAttribute).array);
+  }
+  return out;
+};
+/** A cheap checksum of `bytes`, so the full set's layout can be pinned. */
+const sum = (root: THREE.Object3D): number => {
+  let h = 0;
+  const b = bytes(root);
+  for (const name of Object.keys(b).sort()) for (const k of Object.keys(b[name]).sort()) b[name][k].forEach((v, i) => { h = (h + Math.fround(v) * ((i % 97) + 1) + name.length + k.length) % 1e9; });
+  return h;
+};
+
+test('a trimmed set draws flames, embers and sparks only: no motes, no haze, no mist cards, no chimney smoke', () => {
+  const t = buildFireFx({ ...TRAP, chimneys: [{ x: 0, y: 6, z: 0 }], mist: [{ x: 9, y: 0, z: 9 }] }, surfaces, TRIMMED);
+  expect(t.children.map((c) => c.name)).toEqual(['fireFlames', 'fireSparks']);
+  expect(t.getObjectByName('fireHaze')).toBeUndefined();
+  const kind = Array.from(attr(named(t, 'fireSparks'), 'aKind').array);
+  expect(kind).toHaveLength(FX.embers + FX.sparks);
+  expect(kind.every((k) => k === 0 || k === 1)).toBe(true);
+  expect(kind.filter((k) => k === 0)).toHaveLength(FX.embers);
+  expect(named(t, 'fireSparks').count).toBe(FX.embers + FX.sparks);
+  expect(named(t, 'fireFlames').count).toBe(6);
+  tell(t, HIGH);
+  expect(drawCost(t)).toMatchObject({ draws: 2, casting: 0 });
+});
+
+test('a trimmed set never reaches for the base\'s trees: the mist fallback does not run', () => {
+  // The fallback maps TREES into places; watch that call on the array itself, which the full set makes and the trimmed set must not.
+  const trees = TREES as unknown as { map: unknown };
+  const map = TREES.map.bind(TREES) as (...x: unknown[]) => unknown;
+  let reads = 0;
+  trees.map = (...a: unknown[]) => { reads++; return map(...a); };
+  try {
+    buildFireFx(TRAP, surfaces, TRIMMED);
+    expect(reads).toBe(0);
+    buildFireFx(TRAP, surfaces);
+    expect(reads).toBeGreaterThan(0); // the full set does, so the watch works
+  } finally {
+    delete trees.map;
+  }
+});
+
+test('a trimmed set compiles nothing new: its flames and sparks have the full set\'s program keys and shader text', () => {
+  const t = buildFireFx(TRAP, surfaces, TRIMMED), full = buildFireFx(TRAP, surfaces);
+  for (const name of ['fireFlames', 'fireSparks']) {
+    expect(mat(named(t, name)).customProgramCacheKey(), name).toBe(name);
+    expect(mat(named(t, name)).customProgramCacheKey(), name).toBe(mat(named(full, name)).customProgramCacheKey());
+    expect(mat(named(t, name)).vertexShader, name).toBe(mat(named(full, name)).vertexShader);
+    expect(mat(named(t, name)).fragmentShader, name).toBe(mat(named(full, name)).fragmentShader);
+    expect(Object.keys(mat(named(t, name)).uniforms).sort(), name).toEqual(Object.keys(mat(named(full, name)).uniforms).sort());
+  }
+});
+
+test('a trimmed set\'s flames, embers and sparks are the full set\'s own, place for place (the same seeded sequence)', () => {
+  const t = buildFireFx(TRAP, surfaces, TRIMMED), full = buildFireFx(TRAP, surfaces);
+  for (const a of ['aSeed', 'aScale']) expect(Array.from(attr(named(t, 'fireFlames'), a).array), a).toEqual(Array.from(attr(named(full, 'fireFlames'), a).array));
+  const n = FX.embers + FX.sparks;
+  for (const [a, size] of [['aSeed', 4], ['aKind', 1]] as const) {
+    expect(Array.from(attr(named(t, 'fireSparks'), a).array), a).toEqual(Array.from(attr(named(full, 'fireSparks'), a).array).slice(0, n * size));
+  }
+});
+
+test('the full set is unchanged by the options: the same children, counts and seeds, with none, {} or the defaults named', () => {
+  const plain = buildFireFx(AT, surfaces);
+  expect(plain.children.map((c) => c.name)).toEqual(['fireHaze', 'fireFlames', 'fireSparks']);
+  expect([named(plain, 'fireHaze').count, named(plain, 'fireFlames').count, named(plain, 'fireSparks').count]).toEqual([FX.puffs * 3 + FX.mist, 6, 400]);
+  expect(bytes(buildFireFx(AT, surfaces, {}))).toEqual(bytes(plain));
+  expect(bytes(buildFireFx(AT, surfaces, { trimmed: false, flameScale: 1, bed: FIRE_BED.radius }))).toEqual(bytes(plain));
+  expect(bytes(buildFireFx(AT, surfaces, undefined))).toEqual(bytes(plain));
+  expect(sum(plain)).toBeCloseTo(FULL_SUM, 2); // pinned from the build before the options existed
+});
+const FULL_SUM = 461415.53534841095;
+
+test('setFireLit and graphics(v) work on a trimmed set, with no haze to count or light', () => {
+  const t = buildFireFx(TRAP, surfaces, TRIMMED);
+  tell(t, { ...HIGH, fx: 'low' });
+  expect(named(t, 'fireSparks').count).toBe(FX.embers); // Low: flames and embers only
+  expect(named(t, 'fireFlames').count).toBe(6);
+  expect(drawCost(t).draws).toBe(2);
+  tell(t, HIGH);
+  expect(named(t, 'fireSparks').count).toBe(FX.embers + FX.sparks); // High: and the sparks, which are all it has
+  tellSky(t, skyAt(LOOK_TIMES.dusk)); // the sky call has no haze to write and does not throw
+  tellSky(t, skyAt(LOOK_TIMES.night));
+  setFireLit(t, 0);
+  for (const m of meshes(t)) expect(mat(m).uniforms.uLit.value, m.name).toBe(0);
+  setFireLit(t, 1);
+  for (const m of meshes(t)) expect(mat(m).uniforms.uLit.value, m.name).toBe(1);
+  tell(t, LOW);
+  expect(named(t, 'fireSparks').count).toBe(FX.embers);
+  expect(awareIn(t)).toHaveLength(1);
+});
+
+test('a trimmed set never disposes or copies the session\'s flame and softdot textures', () => {
+  const flame = surfaces.set('flame').map, dot = surfaces.set('softdot').map;
+  let disposed = 0;
+  for (const tex of [flame, dot]) tex.addEventListener('dispose', () => disposed++);
+  const t = buildFireFx(TRAP, surfaces, TRIMMED);
+  expect(uniform(named(t, 'fireFlames'), 'uMap')).toBe(flame);
+  expect(uniform(named(t, 'fireSparks'), 'uMap')).toBe(dot);
+  expect(surfaces.set('flame').map).toBe(flame);
+  expect(disposed).toBe(0);
+});
+
+test('flameScale multiplies each card\'s aScale, and the bed sizes where the flames and embers lie; the defaults are today\'s', () => {
+  const base = Array.from(attr(named(fx, 'fireFlames'), 'aScale').array);
+  for (const s of [0.5, 1.1, 2]) {
+    const big = buildFireFx(AT, surfaces, { flameScale: s });
+    Array.from(attr(named(big, 'fireFlames'), 'aScale').array).forEach((v, i) => expect(v, `x${s} card ${i}`).toBeCloseTo(base[i] * s, 5));
+  }
+  expect(Math.min(...base)).toBeGreaterThanOrEqual(0.5);
+  expect(Math.max(...base)).toBeLessThanOrEqual(1);
+  // The bed: a wider one spreads the flames (±bed/2 round the middle) and the embers (within bed of it); the seeds' order is the same.
+  const wide = buildFireFx(TRAP, surfaces, { trimmed: true, bed: 0.85, flameScale: 1.1 });
+  const fl = attr(named(wide, 'fireFlames'), 'aSeed'), em = attr(named(wide, 'fireSparks'), 'aSeed');
+  let far = 0;
+  for (let i = 0; i < 6; i++) {
+    expect(Math.abs(fl.getX(i) - TRAP.fire.x), `flame ${i}`).toBeLessThanOrEqual(0.425 + 1e-6);
+    expect(Math.abs(fl.getZ(i) - TRAP.fire.z), `flame ${i}`).toBeLessThanOrEqual(0.425 + 1e-6);
+    far = Math.max(far, Math.abs(fl.getX(i) - TRAP.fire.x), Math.abs(fl.getZ(i) - TRAP.fire.z));
+  }
+  expect(far, 'wider than today\'s 0.2').toBeGreaterThan(0.2);
+  let reach = 0;
+  for (let i = 0; i < FX.embers; i++) {
+    const r = Math.hypot(em.getX(i) - TRAP.fire.x, em.getZ(i) - TRAP.fire.z);
+    expect(r, `ember ${i}`).toBeLessThanOrEqual(0.85 + 1e-6);
+    reach = Math.max(reach, r);
+    expect(em.getY(i) - TRAP.fire.y, `ember ${i}`).toBeGreaterThanOrEqual(FIRE_BED.low);
+    expect(em.getY(i) - TRAP.fire.y, `ember ${i}`).toBeLessThanOrEqual(FIRE_BED.high);
+  }
+  expect(reach, 'wider than today\'s 0.4').toBeGreaterThan(FIRE_BED.radius);
+});
