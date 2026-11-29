@@ -185,11 +185,16 @@ export class Finish {
   private pendingMs = 0;
   private pendingFrames = 0;
   /**
-   * When the last frame began (performance.now), and the gap before it: whether the frames are in play by the gap rule
+   * When the last frame began (now), and the gap before it: whether the frames are in play by the gap rule
    * (NO_PLAY_GAP_MS: framesInPlay), for ruling 2's count and ruling 4's kinds a slice.
    */
   private drawnAt = -Infinity;
   private frameGap = Infinity;
+  /**
+   * The clock the gap rule reads, in ms (drawnAt, frameGap: rulings 2 and 4): performance.now. A test sets its own, so
+   * no stall of the machine under it reads as a gap.
+   */
+  now: () => number = () => performance.now();
   /**
    * Whether the output pass's first draw to the canvas is due at the next frame's start: the first frame on the passes
    * route after a swap from the direct (adopt), as warmBuild draws it at a build's end.
@@ -485,7 +490,7 @@ export class Finish {
    * none (its build's), so play starts with it.
    */
   private swapOverdue(): void {
-    const now = performance.now();
+    const now = this.now();
     this.frameGap = this.runDrawn ? now - this.drawnAt : 0;
     this.drawnAt = now;
     if (!this.pending) return;
@@ -500,7 +505,7 @@ export class Finish {
    * HELD_REDRAW_MS apart): ruling 4's slices then draw more kinds each.
    */
   private framesInPlay(): boolean {
-    return performance.now() - this.drawnAt < NO_PLAY_GAP_MS && this.frameGap < NO_PLAY_GAP_MS;
+    return this.now() - this.drawnAt < NO_PLAY_GAP_MS && this.frameGap < NO_PLAY_GAP_MS;
   }
 
   /**

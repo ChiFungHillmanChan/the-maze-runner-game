@@ -40,13 +40,19 @@ function sunIn(scene: THREE.Scene): THREE.Scene {
   return scene;
 }
 
+/**
+ * A Finish of its own, a scene bound. Its clock (Finish.now: the gap rule's, rulings 2 and 4) is `clock`, moved by hand
+ * only: no test reads real time, so a stall under load is no gap.
+ */
 function rig(float = true) {
   const fr = fakeRenderer({ float });
   const f = Finish.for(fr.renderer);
+  const clock = { now: 1000 };
+  f.now = () => clock.now;
   const light: LightShare = { night: 0, dim: 1, sun: 1 };
   const scene = sunIn(new THREE.Scene());
   f.bind(scene, new THREE.PerspectiveCamera(), light);
-  return { f, fr, r: fr.renderer, light, scene };
+  return { f, fr, r: fr.renderer, light, scene, clock };
 }
 
 describe('the Finish', () => {
@@ -1114,7 +1120,7 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
    * opts.perKind it marks them by the kind of target too, as MainWarm's record is kept (switchfix Fix 1).
    */
   function built(plan = finishPlan(high, high, true), opts: { depth?: boolean; perKind?: boolean } = {}) {
-    const { f, fr, r, scene, light } = rig();
+    const { f, fr, r, scene, light, clock } = rig();
     const mesh = (): THREE.Mesh => caster(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
     scene.add(mesh());
     f.apply(plan);
@@ -1175,7 +1181,7 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       depthKinds?.mockRestore();
       depthWarm.mockRestore();
     };
-    return { f, fr, r, scene, light, mesh, warmed, drawnKinds, log, casts, spy, restore };
+    return { f, fr, r, scene, light, clock, mesh, warmed, drawnKinds, log, casts, spy, restore };
   }
   /** The end of the task: the microtasks queued in it have run. */
   const taskEnds = (): Promise<void> => new Promise((go) => setTimeout(go, 0));
@@ -2416,9 +2422,7 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
 
   test("switchfix ruling 2: a swap whose warm never ends (a compile in flight that never settles) still comes, at the start of the first frame after 5 s of play frames counted from the first after the change (30 a second: fewer than 300 frames); a held view's redraws (250 ms apart) count for no time; never mid-draw", async () => {
     const hand = idleByHand();
-    let now = 1000;
-    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
-    const { f, r, restore } = built(plans.medium, { perKind: true });
+    const { f, r, clock, restore } = built(plans.medium, { perKind: true });
     try {
       f.compile(() => Promise.resolve());
       await taskEnds();
@@ -2427,14 +2431,13 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       void f.compile(() => new Promise<void>(() => {})); // in flight for good: the main kinds wait on it
       f.apply(plans.high);
       const four = nextOf(f)!;
-      now += 5000; // a long gap before the first frame after the change: not counted
+      clock.now += 5000; // a long gap before the first frame after the change: not counted
       for (let i = 0; i < 3; i++) await hand.idle();
       expect(f.sceneTarget).toBe(one); // the warm waits, parked
       let played = 0;
-      const frame = (gap: number) => {
-        now += gap;
-        const seen = frameOf(f, r);
-        return seen;
+      const frame = (gap: number): Framed => {
+        clock.now += gap;
+        return frameOf(f, r);
       };
       expect(frame(16)).toEqual({ before: one, into: one, after: one }); // the first after the change: the count starts
       for (let i = 0; i < 10; i++) expect(frame(250).after).toBe(one); // the menu's held redraws: none counted
@@ -2446,7 +2449,6 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       expect(four.samples).toBe(4);
       expect(frame(33)).toEqual({ before: four, into: four, after: four });
     } finally {
-      clock.mockRestore();
       restore();
       hand.restore();
     }
@@ -2454,9 +2456,7 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
 
   test("switchfix ruling 2, the frame count: a swap whose warm never ends comes at the start of the frame after the 300th drawn since the change, under 5 s of play (fast frames, 8 ms apart), a held view's redraws (250 ms apart, no time of play) counted too; never mid-draw", async () => {
     const hand = idleByHand();
-    let now = 1000;
-    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
-    const { f, r, restore } = built(plans.medium, { perKind: true });
+    const { f, r, clock, restore } = built(plans.medium, { perKind: true });
     try {
       f.compile(() => Promise.resolve());
       await taskEnds();
@@ -2467,7 +2467,7 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       const four = nextOf(f)!;
       for (let i = 0; i < 3; i++) await hand.idle();
       const frame = (gap: number): Framed => {
-        now += gap;
+        clock.now += gap;
         return frameOf(f, r);
       };
       for (let i = 1; i <= 100; i++) expect(frame(250), `held ${i}`).toEqual({ before: one, into: one, after: one }); // the menu's
@@ -2475,21 +2475,20 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       expect(frame(8)).toEqual({ before: one, into: four, after: four }); // the 301st: 300 drawn since the change
       expect(frame(8)).toEqual({ before: four, into: four, after: four });
     } finally {
-      clock.mockRestore();
       restore();
       hand.restore();
     }
   });
 
   /**
-   * Medium in play on `now`'s clock (performance.now stood in), built's own mesh and `more` more, each a main kind of its
-   * own: the run's build and warm, then frames of play 16 ms apart, the last at `now`. For ruling 4's tests.
+   * Medium in play, built's own mesh and `more` more, each a main kind of its
+   * own: the run's build and warm, then frames of play 16 ms apart on the Finish's clock (rig's), the last at its `now`.
+   * For ruling 4's tests.
    */
   async function playing(more: number) {
     const hand = idleByHand();
-    const clock = { now: 1000 };
-    const spied = vi.spyOn(performance, 'now').mockImplementation(() => clock.now);
     const run = built(plans.medium, { perKind: true });
+    const clock = run.clock;
     for (let i = 0; i < more; i++) run.scene.add(run.mesh());
     run.f.compile(() => Promise.resolve());
     await taskEnds();
@@ -2504,7 +2503,6 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
         return frameOf(run.f, run.r);
       },
       done: (): void => {
-        spied.mockRestore();
         run.restore();
         hand.restore();
       },
@@ -2552,6 +2550,24 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       p.frame(16);
       await p.hand.idle();
       expect([p.kinds(), p.f.sceneTarget === one, p.hand.asked()]).toEqual([6, false, 0]);
+    } finally {
+      p.done();
+    }
+  });
+
+  test("switchfix ruling 4 reads the Finish's own clock (Finish.now), not real time: a real 250 ms between a frame of play and the slices, with no time passed on that clock, is in play still: 1 kind a slice", async () => {
+    const p = await playing(3); // 4 main kinds
+    try {
+      const one = p.f.sceneTarget!;
+      p.f.apply(plans.high);
+      void p.f.warmAfterChange();
+      expect(p.frame(16).into).toBe(one);
+      await new Promise((go) => setTimeout(go, 250)); // a stall under load: real time only
+      for (let i = 1; i <= 3; i++) {
+        await p.hand.idle(() => 50);
+        expect(p.kinds(), `slice ${i}`).toBe(i);
+      }
+      expect(p.f.sceneTarget).toBe(one);
     } finally {
       p.done();
     }
