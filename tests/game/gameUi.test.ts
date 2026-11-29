@@ -3,10 +3,14 @@ import type { TimePoint } from '../../src/core/clock';
 import { MapMemory } from '../../src/core/mapMemory';
 import { newRun } from '../../src/core/rules';
 import { CELL_COUNT, cellCenter, edgeCells } from '../../src/core/grid';
+import { isYard } from '../../src/core/sectors';
+import { wallsAt } from '../../src/core/timeline';
 import { nextNight } from '../../src/core/schedule';
 import { createWorld } from '../../src/core/world';
 import { GameUi, type MapKnowledge, type UiRun } from '../../src/game/gameUi';
-import type { DutyGuideView, Guide } from '../../src/game/guide';
+import { whereText, type DutyGuideView, type Guide } from '../../src/game/guide';
+import { guidePath } from '../../src/game/guidePath';
+import type { StoryHud } from '../../src/story/beat';
 import { stationSpot } from '../../src/people/duties';
 import { TASKS, type StepAt } from '../../src/people/tasks';
 import type { GuidePoint } from '../../src/render/guideTrail';
@@ -202,6 +206,61 @@ test('the Today card: the HUD gets the guide and its where line, the trail its p
   view = { ...view, task: null, done: true };
   ui.updateHud(TP, 0.016);
   expect([guide().source, paths.at(-1), panel.absorbed.at(-1), hud.state.duty]).toEqual(['free', null, false, 'Duty: Woodcutting with Bram']);
+});
+
+/**
+ * A GameUi on a real world with the trail's paths recorded, for the trail in the maze: the player in the maze cell just
+ * outside the north gate (`out`), the Yard's cell just inside it (`inside`), today's duty not yet read (its board the
+ * card's place, in the Yard), and the walls as the map ticks work them out.
+ */
+function trailUi() {
+  const el = { append() {}, classList: { toggle() {} } };
+  const uiRoot = { ownerDocument: { createElement: () => ({ ...el }) }, appendChild: <T>(c: T) => c };
+  const gate = WORLD.base.gateEdges.N, [a, b] = edgeCells(gate);
+  const out = cellCenter(isYard(a) ? b : a), inside = cellCenter(isYard(a) ? a : b);
+  const board = stationSpot('board', TP.day, 1, 0);
+  const view: DutyGuideView = { duty: 'woodcutter', label: 'Woodcutting with Bram', known: false, done: false, runDay: false, task: null, start: null, board };
+  const paths: (readonly GuidePoint[] | null)[] = [];
+  const player = { x: out.x, z: out.z, yaw: 0, stamina: 1, crouched: false, sprintScale: 1 };
+  const state = newRun();
+  const run = {
+    world: WORLD, memory: new MapMemory(), run: state, people: livePeople(newPeople()), player,
+    night: { hideMeter: () => null, setWalls() {}, lanternOn: false, hiddenIn: -1 },
+    duties: { runner: { run: null }, guideView: () => view },
+    trail: { setPath: (p: readonly GuidePoint[] | null) => void paths.push(p) },
+  } as unknown as UiRun;
+  const ui = new GameUi(uiRoot as unknown as HTMLElement, run, () => {}, () => {});
+  return { ui, hud: fakes.Hud.last, paths, player, state, gate, out, inside, board };
+}
+
+/** The story's lines with an objective and its place `at`, named `label`. */
+const storyAt = (at: { x: number; z: number }, label: string): StoryHud => ({ objective: 'Find Mara at her gate.', meter: null, items: null, target: { x: at.x, z: at.z, label } });
+
+test("out in the maze a Yard target gets the card's arrow and its distance as the crow flies, and no trail; the story's place gets one (guide review M5)", () => {
+  const { ui, hud, paths, player, out, inside, board } = trailUi();
+  ui.stepMap(0.3, TP); // the day's walls: the gates open, a way in for the trail
+  ui.updateHud(TP, 0.6);
+  const guide = hud.state.guide as Guide;
+  expect([guide.source, guide.target?.label]).toEqual(['duty', 'duty board']);
+  expect(guidePath(player, board, wallsAt(WORLD, TP, newRun()))).not.toBeNull(); // a way there there would be
+  expect(paths).toEqual([]); // but none is laid
+  expect(hud.state.where).toBe(whereText(guide.target!, player, player.yaw)); // as the crow flies
+  // Back in the Yard, the same place: the trail leads, along the walk graph.
+  Object.assign(player, inside);
+  ui.updateHud(TP, 0.6);
+  expect(paths).toHaveLength(1);
+  expect(paths[0]!.at(-1)).toEqual({ x: board.x, z: board.z });
+  // Out again: put away, the card's place still shown.
+  Object.assign(player, out);
+  ui.updateHud(TP, 0.6);
+  expect(paths.at(-1)).toBeNull();
+  expect(hud.state.where).toMatch(/^[↑↗→↘↓↙←↖] duty board · \d+ m$/);
+  // A place the story names (someone at the gate, inside it): the trail leads from the maze, through the gate.
+  ui.storyView = { hud: storyAt(inside, 'Mara'), missions: [], overheard: [] };
+  ui.updateHud(TP, 0.6);
+  expect((hud.state.guide as Guide).source).toBe('story');
+  expect(paths).toHaveLength(3);
+  expect([paths[2]![0], paths[2]!.at(-1)]).toEqual([{ x: out.x, z: out.z }, { x: inside.x, z: inside.z }]);
 });
 
 // The Chart House board and the journal: never both, and the board never a night stale.

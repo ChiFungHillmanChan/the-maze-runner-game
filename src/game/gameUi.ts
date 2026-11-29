@@ -3,6 +3,7 @@ import { PHASE_LENGTH, type TimePoint } from '../core/clock';
 import { CELL_COUNT, worldToCell, type Walls } from '../core/grid';
 import { MapMemory, viewRange, visibleCells } from '../core/mapMemory';
 import { exitUnlocked, type RunState } from '../core/rules';
+import { isYard } from '../core/sectors';
 import { blockingKey, stateIndexAt, wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
 import type { BoardView } from '../people/board';
@@ -26,7 +27,7 @@ import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
 import { peopleRows, type PeopleRow } from '../ui/peopleTab';
 import { TaskHud } from '../ui/taskHud';
 import { TouchSource } from '../ui/touchControls';
-import { arrowIndex, guideFor, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget } from './guide';
+import { arrowIndex, guideFor, trailLeads, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget } from './guide';
 import { guidePath, pathLength } from './guidePath';
 import type { InputFrame } from './input';
 import type { Interaction } from './interact';
@@ -243,6 +244,9 @@ export class GameUi {
   private pathCell = -2;
   private pathTarget: GuideTarget | null = null;
   private pathWalls: Walls | null = null;
+  /** The player's cell at the last HUD update, and whether it is out in the maze (where the trail leads less: trailLeads). */
+  private leadCell = -2;
+  private inMaze = false;
   /** The where line as last made, and what it was made from, so an unchanged one is not made again. */
   private readonly whereShown = { label: '', arrow: -2, metres: -2, text: null as string | null };
 
@@ -460,11 +464,18 @@ export class GameUi {
   /**
    * The trail's path to the guide's target: laid afresh when the target changes (another place, or one that walked
    * TARGET_MOVE m), when the player enters another cell, or when a path not found before may be found on new walls, at
-   * most every PATH_EVERY s; none, and the trail put away, without a target. Returns the metres along it from the player
-   * (to its second point, then on along it), or null for none, when the where line goes as the crow flies.
+   * most every PATH_EVERY s; none, and the trail put away, without a target, or out in the maze for a Yard target
+   * (trailLeads). Returns the metres along it from the player (to its second point, then on along it), or null for none,
+   * when the where line goes as the crow flies.
    */
   private stepTrail(g: Guide, dt: number): number | null {
-    const { player } = this.r, t = g.target;
+    const { player } = this.r;
+    const cell = worldToCell(player.x, player.z);
+    if (cell !== this.leadCell) {
+      this.leadCell = cell;
+      this.inMaze = cell >= 0 && !isYard(cell);
+    }
+    const t = trailLeads(g, this.inMaze) ? g.target : null;
     this.pathIn -= dt;
     if (t === null) {
       if (this.pathTarget !== null) {
@@ -473,7 +484,7 @@ export class GameUi {
       }
       return null;
     }
-    const cell = worldToCell(player.x, player.z), p = this.pathTarget;
+    const p = this.pathTarget;
     const moved = p === null || p.label !== t.label || Math.hypot(p.x - t.x, p.z - t.z) > TARGET_MOVE;
     const retry = this.path === null && this.walls !== this.pathWalls;
     if ((moved || retry || cell !== this.pathCell) && this.pathIn <= 0) {

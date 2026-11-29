@@ -6,7 +6,9 @@ import type { GuidePoint } from '../render/guideTrail';
 
 // The guide trail's path (docs/superpowers/specs/2026-11-29-guide-design.md §5): from the player to the guide's target,
 // along the walk graph inside the Yard and through the maze's cells by A* over the walls as they stand. The guide only
-// ever has a target the player knows (game/guide), so this leads only there. Pure; ask it at most twice a second.
+// ever has a target the player knows (game/guide), and from the maze GameUi asks for a way only to the story's places and
+// the way home (guide trailLeads): A* finds the true route, through cells the player may never have seen, so it is never
+// asked for one to a Yard target from out there. Pure; ask it at most twice a second.
 
 /** The search through the maze gives up after this many cells (pathfind astar's maxNodes): no path, no trail. */
 export const GUIDE_MAX_NODES = 6000;

@@ -6,7 +6,7 @@ import { isYard } from '../../src/core/sectors';
 import { stationSpot } from '../../src/people/duties';
 import { TASKS, type StepAt, type TaskId } from '../../src/people/tasks';
 import {
-  ARROWS, guideFor, howText, placeOf, stepText, whereText, type DutyGuideView, type GuideInput, type GuideTask,
+  ARROWS, guideFor, howText, placeOf, stepText, trailLeads, whereText, type DutyGuideView, type GuideInput, type GuideTask,
 } from '../../src/game/guide';
 import { guidePath, pathLength } from '../../src/game/guidePath';
 import type { StoryHud } from '../../src/story/beat';
@@ -205,6 +205,27 @@ test("in the maze the guide points only at places the player knows: a mission's 
   delete flags[mission('forecast')];
   const final = guideFor(input({ story: story(null, exit), flags }));
   expect([final.title, final.target?.label]).toEqual(['The final run', 'exit door']);
+});
+
+test("trailLeads: in the Yard to every target; out in the maze only to the story's places and the way home, never a Yard target (guide review M5)", () => {
+  const dusk: TimePoint = { day: LATE, phase: 'dusk', t: 10 };
+  const ivo = { x: MAZE.x + 8, z: MAZE.z, label: 'Ivo', mission: 'rescue' as const };
+  const exit = { x: 300, z: 0, label: 'exit door', mission: 'final' as const };
+  const flags = { ...doneThrough('council') };
+  delete flags[mission('forecast')];
+  const cases = [
+    ['story', input({ player: MAZE, story: story('Ivo is hurt.', ivo) }), true],
+    ['home', input({ tp: dusk, player: MAZE }), true],
+    ['mission', input({ player: MAZE, story: story(null, exit), flags }), true],
+    ['task', input({ player: MAZE, duties: duties({ task: task('wood.fell', 1, 0, true), known: true }) }), false],
+    ['duty', input({ player: MAZE, duties: duties() }), false],
+  ] as const;
+  for (const [source, i, inMaze] of cases) {
+    const g = guideFor(i);
+    expect([g.source, g.target === null], source).toEqual([source, false]); // each has a place: the card's arrow points there
+    expect(trailLeads(g, true), `${source} in the maze`).toBe(inMaze);
+    expect(trailLeads(g, false), `${source} in the Yard`).toBe(true);
+  }
 });
 
 test('whereText: one of eight arrows from where the player faces, metres to the nearest 5, `here` under 4 m', () => {

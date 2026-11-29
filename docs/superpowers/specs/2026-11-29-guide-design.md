@@ -18,6 +18,7 @@ Today the HUD's objective card shows something only during the rescue. The rest 
    - the home gate at dusk;
    - places the story has shown or named: Ivo, his cache, Mara's landmark on the first run, the core door once the whisperers have revealed it, and the exit on the final run.
    - **Never** to a page not yet found, a vault not yet seen, or a burrow.
+   - **No trail in the maze to a Yard target** (a duty task, today's duty, a mission without a story target): the true route there would show unexplored cells. The card keeps its arrow, with the distance as the crow flies.
    - Inside the Yard, the trail always leads.
 
 ## 3. Goals, non-goals, anti-goals

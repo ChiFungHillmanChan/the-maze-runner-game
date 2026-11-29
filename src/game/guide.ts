@@ -14,7 +14,7 @@ import { PLACE } from '../ui/taskHud';
 // where, from the first source that applies: the story's objective, the way home at dusk, the duty task running,
 // today's duty, the first open mission, and free time. It names only places the player knows (§2): the Yard's
 // stations, the gates, and the places the story has shown or named (StoryHud.target). Pure: GameUi asks it a few times a
-// second, and draws the card and lays the trail from what it says.
+// second, and draws the card and lays the trail from what it says; out in the maze, the trail only where trailLeads says.
 
 /** `Today` for the day's work, missions and free time; `Now` for the story's urgent objectives and the way home. */
 export type GuideLabel = 'Today' | 'Now';
@@ -270,6 +270,16 @@ function fromMission(i: GuideInput): Guide | null {
 
 /** 6. Nothing to do. */
 const freeTime = (): Guide => ({ title: FREE_TITLE, label: 'Today', steps: one(FREE_STEP), how: null, target: null, source: 'free' });
+
+/**
+ * Whether the trail leads to `g`'s target (§2), for a player `inMaze` (out of the Yard) or not. In the Yard, always. Out
+ * in the maze, only to the places the story has shown or named (StoryHud.target: the story's own targets, and a
+ * mission's, which is only ever the story's) and to the way home: a Yard target (a duty task's station, the duty board, a
+ * duty's start) gets the card's arrow and distance alone there, as the crow flies, for the true route to it would lead
+ * through cells the player may never have seen.
+ */
+export const trailLeads = (g: Guide, inMaze: boolean): boolean =>
+  !inMaze || g.source === 'story' || g.source === 'home' || g.source === 'mission';
 
 /** What the Today card says now: the first of §4's sources that applies. */
 export function guideFor(i: GuideInput): Guide {
