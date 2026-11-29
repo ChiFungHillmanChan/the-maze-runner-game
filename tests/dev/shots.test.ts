@@ -36,6 +36,15 @@ import { envLine, heldAt, hideHerd, jump, leaderFault, twinReading, viewTurn } f
 import { allRisen } from '../../src/dev/shots';
 import { BURN_AT, burnStill, burnStillFaces, clearOfHusk } from '../../src/dev/shots';
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
+import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCarry, woodEye } from '../../src/dev/shots';
+import { dutyLabel } from '../../src/game/duties';
+import { guideFor } from '../../src/game/guide';
+import { guidePath } from '../../src/game/guidePath';
+import { isYard } from '../../src/core/sectors';
+import { stationSpot } from '../../src/people/duties';
+import { livePeople, newPeople } from '../../src/people/state';
+import { DutyRunner, type StepAt } from '../../src/people/tasks';
+import { GATE_NAMES } from '../../src/story/targets';
 import { grassShare } from '../../src/render/gfx/paint/baseMask';
 import type { Game } from '../../src/game/Game';
 import type { TimePoint } from '../../src/core/clock';
@@ -370,9 +379,14 @@ test("Task 9's far views: a Husk at 30, 34 and 36 m at night with the lantern ou
 
 /** The views stage 5 Part B appends after S3_T15_VIEWS, block by block: every block before them counts its place from the end past these. */
 const partB = (): number => NIGHT_TWIN_VIEWS.length + TRACK_VIEWS.length + WIND_VIEWS.length;
-/** The views stage 5 Part C appends after Part B's blocks (PART_C_VIEWS), and what every earlier block counts from the end past (tail). */
+/** The views stage 5 Part C appends after Part B's blocks (PART_C_VIEWS). */
 const partC = (): number => PART_C_VIEWS.length;
-const tail = (): number => partB() + partC();
+/** The guide's views, appended after Part C's (GUIDE_VIEWS). */
+const guide = (): number => GUIDE_VIEWS.length;
+/** What Part B's blocks count their places from the end past: Part C's views, then the guide's. */
+const afterB = (): number => partC() + guide();
+/** What every block before Part B's counts its place from the end past. */
+const tail = (): number => partB() + afterB();
 const endingViews = ENDING_VIEWS as readonly ShotName[];
 
 test('R8-1: the night views measured against today, appended at the end of the views', () => {
@@ -634,7 +648,7 @@ test('trackFaults: darker than the settled night by over 3 % and over 1/255 fail
 });
 
 test("the dusk track comes next: every point on day 1, the corridor's then the base's, each at its point on a held clock", () => {
-  expect(SHOTS.slice(-TRACK_VIEWS.length - WIND_VIEWS.length - partC(), -WIND_VIEWS.length - partC())).toEqual(TRACK_VIEWS);
+  expect(SHOTS.slice(-TRACK_VIEWS.length - WIND_VIEWS.length - afterB(), -WIND_VIEWS.length - afterB())).toEqual(TRACK_VIEWS);
   expect(TRACK_VIEWS).toHaveLength(32);
   expect([...DUSK_TRACK, DAWN_INFO].every((p) => p.day === 1)).toBe(true);
   expect(DAWN_INFO).toEqual({ day: 1, phase: 'dawn', t: 3 });
@@ -824,8 +838,10 @@ describe('stage 3 Task 15\'s views: on a maze walled everywhere but where opened
     expect(SHOTS.filter((n) => n === 'corridor-dusk-deep')).toHaveLength(1);
     const before = SHOTS.filter((n) => n !== 'corridor-dusk-deep'); // SHOTS as it was
     const order = shotOrder(SHOTS);
-    // shot last of the views before Part B's, whose twin goes with its pair: then the track, the wind pairs, Part C's close-ups, the ending's views
-    expect(order.slice(order.indexOf('corridor-dusk-deep') + 1)).toEqual([...TRACK_VIEWS, ...WIND_VIEWS, ...PART_C_VIEWS.filter((n) => !endingViews.includes(n)), ...ENDING_VIEWS]);
+    // shot last of the views before Part B's, whose twin goes with its pair: then the track, the wind pairs, Part C's close-ups, the guide's, the ending's views
+    expect(order.slice(order.indexOf('corridor-dusk-deep') + 1)).toEqual([
+      ...TRACK_VIEWS, ...WIND_VIEWS, ...PART_C_VIEWS.filter((n) => !endingViews.includes(n)), ...GUIDE_VIEWS, ...ENDING_VIEWS,
+    ]);
     expect(order.filter((n) => n !== 'corridor-dusk-deep')).toEqual(shotOrder(before));
   });
 
@@ -1198,7 +1214,7 @@ test('a wind pair shares one page: asking for -b shoots -a straight before it', 
 });
 test('the wind pairs come last, each -b following its -a, and only the -a views are kept up for their -b', () => {
   expect(WIND_VIEWS).toEqual(['wind-talk-a', 'wind-talk-b', 'wind-burn-a', 'wind-burn-b']);
-  expect(SHOTS.slice(-WIND_VIEWS.length - partC(), -partC())).toEqual(WIND_VIEWS);
+  expect(SHOTS.slice(-WIND_VIEWS.length - afterB(), -afterB())).toEqual(WIND_VIEWS);
   expect(FOLLOWS).toEqual({ 'husk-night-10-twin': 'husk-night-10', 'wind-talk-b': 'wind-talk-a', 'wind-burn-b': 'wind-burn-a' });
   expect([...KEEPS]).toEqual(['wind-talk-a', 'wind-burn-a']); // the twin's pair is undone as before: its Husk let go
   expect(WIND_GAP_MS).toBe(1000);
@@ -1491,13 +1507,13 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
     return scene;
   };
 
-  test("Part C: the story pieces' views come last, after Part B's blocks", () => {
+  test("Part C: the story pieces' views come after Part B's blocks, the guide's after them", () => {
     expect(PART_C_VIEWS).toEqual([
       'story-stone', 'story-slab', 'story-trap-burnt', 'story-socket', 'story-socket-filled', 'story-timber',
       'ending-out', 'ending-back', 'ending-sky', 'story-programs',
     ]);
-    expect(SHOTS.slice(-partC())).toEqual(PART_C_VIEWS);
-    expect(SHOTS.slice(-partC() - WIND_VIEWS.length, -partC())).toEqual(WIND_VIEWS); // Part B's last block just before
+    expect(SHOTS.slice(-afterB(), -guide())).toEqual(PART_C_VIEWS);
+    expect(SHOTS.slice(-afterB() - WIND_VIEWS.length, -afterB())).toEqual(WIND_VIEWS); // Part B's last block just before
   });
 
   test("shotOrder: every ending view is shot last, the ending first among them (the morning light stays to the run's end)", () => {
@@ -1626,5 +1642,122 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
     expect(body.indexOf("{ id: 'trailer' }, SHAFT_AT")).toBeGreaterThan(-1);
     expect(body.indexOf("{ id: 'trailer' }, SHAFT_AT")).toBeLessThan(body.indexOf("PART_C_AT['ending-sky']"));
     expect(shotsWanted('?shots=1&only=story-programs')).toEqual(['story-programs']);
+  });
+});
+
+describe("the guide's views: the Today card and its footprint trail by day in the Yard, at dusk out in the maze, and by night", () => {
+  /** The angle between two yaws, 0 to pi. */
+  const apart = (a: number, b: number): number => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
+  test("they come last in SHOTS, after Part C's, are shot before the ending's views, and --only names the three alone", () => {
+    expect(GUIDE_VIEWS).toEqual(['guide-day', 'guide-dusk', 'guide-night']);
+    expect(SHOTS.slice(-guide())).toEqual(GUIDE_VIEWS);
+    for (const v of GUIDE_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
+    // scripts/shots.mjs --only guide-day,guide-dusk,guide-night: three planned (no leader, no ending view), in this order
+    expect(shotOrder(shotsWanted('?shots=1&only=guide-day,guide-dusk,guide-night')!)).toEqual(GUIDE_VIEWS);
+    expect(shotOrder(shotsWanted('?shots=1&only=guide-night,guide-day')!)).toEqual(['guide-day', 'guide-night']);
+    expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - guide(), -ENDING_VIEWS.length)).toEqual(GUIDE_VIEWS); // the ending's light comes after
+  });
+
+  test("their clocks: noon on day 1; a third into day 2's dusk, before the gates begin to close; the views' night", () => {
+    expect(GUIDE_AT).toEqual({
+      'guide-day': { day: 1, phase: 'day', t: CONFIG.DAY / 2 },
+      'guide-dusk': { day: 2, phase: 'dusk', t: CONFIG.DUSK / 3 },
+      'guide-night': { day: 1, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 },
+    });
+    expect(GUIDE_AT['guide-dusk'].t).toBeLessThan(CONFIG.DUSK - CONFIG.GATE_CLOSE);
+    expect(GUIDE_GATE_OUT).toBe(3 * CONFIG.CELL);
+  });
+
+  test('alongPath: the point so many metres along a path, its end past it', () => {
+    const path = [{ x: 0, z: 0 }, { x: 0, z: 4 }, { x: 3, z: 4 }];
+    expect(alongPath(path, 0)).toEqual({ x: 0, z: 0 });
+    expect(alongPath(path, 2)).toEqual({ x: 0, z: 2 });
+    expect(alongPath(path, 4)).toEqual({ x: 0, z: 4 });
+    expect(alongPath(path, 5)).toEqual({ x: 1, z: 4 });
+    expect(alongPath(path, 9)).toEqual({ x: 3, z: 4 });
+    expect(alongPath([{ x: 1, z: 1 }], 3)).toEqual({ x: 1, z: 1 });
+    expect(() => alongPath([], 1)).toThrow(RangeError);
+  });
+
+  test('woodAtCarry: the woodcutting through its chop and its first load, the second in hand, on the runner; nothing leaves or reaches the stores', () => {
+    const people = livePeople(newPeople()), stores = { ...people.stores }, runner = new DutyRunner();
+    const run = woodAtCarry(runner, people, 1);
+    expect(runner.run).toBe(run);
+    expect(run.def.id).toBe('wood.fell');
+    expect({ step: run.stepIndex, progress: run.progress, target: run.target, carrying: run.carrying, done: run.done })
+      .toEqual({ step: 1, progress: 1, target: 2, carrying: true, done: false });
+    expect(people.stores).toEqual(stores);
+    expect(people.felled).toBe(0);
+    expect(people.story.flags['task.wood.fell']).toBeUndefined();
+  });
+
+  test("guide-day's card is the task's: Woodcutting with Bram, the chop done, the carry now at 1 / 2, the split to do, the woodpile its place", () => {
+    const people = livePeople(newPeople()), run = woodAtCarry(new DutyRunner(), people, 1), tp = GUIDE_AT['guide-day'];
+    const spot = (at: StepAt) => stationSpot(at === 'bed' ? 'bed1' : at, tp.day, BENCH_SEED, people.felled);
+    const { eye } = woodEye(tp.day, BENCH_SEED, people.felled);
+    const g = guideFor({
+      tp, player: eye, story: null, held: false, runLine: null, flags: {}, touch: false,
+      duties: {
+        duty: null, label: null, known: false, done: false, runDay: false, start: null, board: spot('board'),
+        task: {
+          def: run.def, title: dutyLabel(run.def.duty), stepIndex: run.stepIndex, progress: run.progress, target: run.target, carrying: run.carrying,
+          spot, repair: 'the pen gate',
+        },
+      },
+    });
+    expect(g.source).toBe('task');
+    expect(g.title).toBe('Woodcutting with Bram');
+    expect(g.steps.map((s) => [s.state, s.count ?? null])).toEqual([['done', null], ['now', '1 / 2'], ['todo', null]]);
+    expect(g.target).toEqual({ ...stationSpot('woodpile', tp.day, BENCH_SEED, 0), label: 'woodpile' });
+  });
+
+  test("guide-day's eye: by the next tree to fell in the NW forest, in the Yard, looking down the trail's walk-graph way to the woodpile, roughly toward it, at the ground", () => {
+    const tp = GUIDE_AT['guide-day'], { eye, target, path } = woodEye(tp.day, BENCH_SEED, 0);
+    const tree = stationSpot('fellTree', tp.day, BENCH_SEED, 0), pile = stationSpot('woodpile', tp.day, BENCH_SEED, 0);
+    expect({ x: eye.x, z: eye.z }).toEqual(tree);
+    expect(eye.x < 0 && eye.z < 0).toBe(true); // the forest's quadrant
+    expect(isYard(worldToCell(eye.x, eye.z))).toBe(true);
+    expect(target).toEqual(pile);
+    expect(path).toEqual(guidePath(tree, pile, null)); // the path GameUi lays from there
+    expect(path.length).toBeGreaterThan(2); // the walk graph's way, not the straight fallback
+    const look = alongPath(path, GUIDE_LOOK);
+    expect(eye.yaw).toBeCloseTo(yawToward(eye.x, eye.z, look.x, look.z), 9);
+    expect(apart(eye.yaw, yawToward(eye.x, eye.z, pile.x, pile.z))).toBeLessThan(Math.PI / 4);
+    expect(eye.pitch).toBeCloseTo(Math.atan2(-CONFIG.PLAYER.eye, Math.hypot(look.x - eye.x, look.z - eye.z)), 9);
+  });
+
+  test("guide-dusk on the bench's seed: a gate's way out runs three cells straight at day 2's dusk; the eye stands in the maze facing the gate, and the guide's way home is that gate, its trail back through it", () => {
+    const world = createWorld(BENCH_SEED), tp = GUIDE_AT['guide-dusk'], walls = wallsAt(world, tp, newRun());
+    const v = gateView(world.base.gateEdges, walls, GUIDE_GATE_OUT);
+    expect(v).not.toBeNull();
+    const cell = worldToCell(v!.x, v!.z);
+    expect(cell).toBeGreaterThanOrEqual(0);
+    expect(isYard(cell)).toBe(false);
+    const g = guideFor({ tp, player: v!, story: null, held: false, duties: null, runLine: null, flags: {}, touch: false });
+    expect({ source: g.source, title: g.title, label: g.target?.label }).toEqual({ source: 'home', title: 'Get back inside', label: GATE_NAMES[v!.gate] });
+    expect(apart(v!.yaw, yawToward(v!.x, v!.z, g.target!.x, g.target!.z))).toBeLessThan(Math.PI / 8);
+    const path = guidePath(v!, g.target!, walls);
+    expect(path).not.toBeNull();
+    expect(path!.at(-1)).toEqual({ x: g.target!.x, z: g.target!.z });
+    const inYard = path!.map((p) => isYard(worldToCell(p.x, p.z)));
+    expect(inYard[0]).toBe(false);
+    expect(inYard.at(-1)).toBe(true); // out in the maze, then through the gate into the Yard
+  });
+
+  test("the views are wired to them: guide-day and -night are guideWood at their clocks, guide-dusk guideHome; the task begun after the jump's step, each card and trail waited for from its own source", () => {
+    const text = source('dev/shots.ts');
+    expect(text).toContain("'guide-day': guideWood(GUIDE_AT['guide-day']),");
+    expect(text).toContain("'guide-dusk': guideHome(GUIDE_AT['guide-dusk']),");
+    expect(text).toContain("'guide-night': guideWood(GUIDE_AT['guide-night']),");
+    const wood = text.slice(text.indexOf('const guideWood = '), text.indexOf('const guideHome = '));
+    const order = ['await jump(game, tp);', 'stand(game, eye.x, eye.z, eye.yaw, eye.pitch);', 'await frames(GUIDE_FRAMES);', 'woodAtCarry(game.duties.runner, game.people, tp.day);', "await guideShown(game, watch, 'task');"];
+    for (let i = 1; i < order.length; i++) expect(wood.indexOf(order[i]), order[i]).toBeGreaterThan(wood.indexOf(order[i - 1]));
+    expect(wood.indexOf(order[0])).toBeGreaterThan(-1);
+    expect(wood).toContain('game.duties.runner.abandon();');
+    const home = text.slice(text.indexOf('const guideHome = '), text.indexOf('function views('));
+    expect(home).toContain('gateView(game.world.base.gateEdges, wallsAt(game.world, tp, game.run), GUIDE_GATE_OUT)');
+    expect(home).toContain("await guideShown(game, watch, 'home');");
+    expect(home).toContain('GATE_NAMES[v.gate]');
   });
 });
