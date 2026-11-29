@@ -3,9 +3,12 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { describe, expect, onTestFinished, test, vi } from 'vitest';
-import { Finish, SEED, SWAP_WAIT_FRAMES, denyFloatTargets, floatTargets, seedPdNoise } from '../../../src/render/gfx/finish';
+import {
+  Finish, HELD_FRAME_BUDGET_MS, HELD_KINDS_A_FRAME, SEED, SWAP_WAIT_FRAMES, denyFloatTargets, floatTargets, seedPdNoise,
+} from '../../../src/render/gfx/finish';
 import { FINISH_LOOK, FULL_LIGHT, NumberedQuad, compileQuads, targetKind, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
 import { finishPlan, type FinishPlan } from '../../../src/render/gfx/finishPlan';
+import { markPlayFrame, tookPlayFrame } from '../../../src/render/gfx/inPlay';
 import { levelsOf, presetValues, type GraphicsValues, type SettingKey } from '../../../src/render/gfx/settings';
 import { STEP_ORDER } from '../../../src/render/gfx/smooth';
 import { MainWarm, mainKind } from '../../../src/render/gfx/mainWarm';
@@ -2611,6 +2614,163 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       for (let i = 0; i < 3; i++) expect(p.frame(i === 0 ? 120 : 16)).toEqual({ before: four, into: four, after: four }); // Resume
     } finally {
       p.done();
+    }
+  });
+
+  /**
+   * heldbatch: High in play, built's own mesh and `more` more (each a main kind of its own), each canvas kind's warm
+   * draw costing `cost` ms on the Finish's clock (a chip building its pipeline: 0.5 ms fast, 8 ms slow). The run's build
+   * and 5 frames of play. `choose()` is Low chosen (the scene kit's apply, then Game's compileAll, its task run out);
+   * `frame(gap, play)` a frame `gap` ms after the last thing on that clock, the game's word that it is one of play first
+   * with `play` (the graphics controller's frame(): markPlayFrame), giving the canvas kinds its start took (`took`), the
+   * target its scene draw went into and the canvas kinds still cold as it drew (`cold`); `slice()` the idle slice 10 ms
+   * after it.
+   */
+  async function highToLow(more: number, cost: number) {
+    const hand = idleByHand();
+    const run = built(plans.high, { perKind: true });
+    const { f, r, clock, scene } = run;
+    for (let i = 0; i < more; i++) scene.add(run.mesh());
+    f.compile(() => Promise.resolve());
+    await taskEnds();
+    for (let i = 0; i < 5; i++) {
+      clock.now += 16;
+      f.draw(() => {});
+    }
+    tookPlayFrame(); // no word from an earlier test stands
+    const t = f.sceneTarget!;
+    let took = 0;
+    const own = run.spy.getMockImplementation()!;
+    run.spy.mockImplementation((...a) => {
+      if (a[3] === null && a[4] !== undefined) {
+        took++;
+        clock.now += cost; // the draw's pipeline built, on the Finish's clock
+      }
+      return own(...a);
+    });
+    const camera = new THREE.PerspectiveCamera();
+    const cold = (): number => MainWarm.prototype.kinds(r, scene, camera, null).length; // the canvas kinds still new (built's)
+    return {
+      ...run, hand, t, cold,
+      choose: async (): Promise<void> => {
+        expect(f.apply(plans.low)).toBe(true);
+        void f.compile(() => Promise.resolve());
+        await taskEnds();
+      },
+      frame: (gap: number, play = false): { took: number; into: THREE.WebGLRenderTarget | null | undefined; cold: number } => {
+        clock.now += gap;
+        if (play) markPlayFrame();
+        const was = took;
+        let into: THREE.WebGLRenderTarget | null | undefined, left = -1;
+        f.draw(() => {
+          into = r.getRenderTarget();
+          left = cold();
+        });
+        return { took: took - was, into, cold: left };
+      },
+      slice: async (): Promise<void> => {
+        clock.now += 10;
+        await hand.idle();
+      },
+      done: (): void => {
+        tookPlayFrame();
+        run.restore();
+        hand.restore();
+      },
+    };
+  }
+
+  test("heldbatch: High to Low with the paused menu up (the game's 97 canvas kinds): a held redraw's start takes canvas kinds till HELD_KINDS_A_FRAME (16), or till its warm has run HELD_FRAME_BUDGET_MS (24 ms), before its own draw: a fast chip (0.5 ms a kind) 16 a redraw, the swap in the slice after the 7th (1.75 s of the menu, not 24 s); a slow chip (8 ms a kind) 3, the budget stopping it; till the swap every frame draws into the scene target, its programs warm; the target freed once, in the swap's slice; after it no frame draws a canvas kind cold", async () => {
+    expect([HELD_KINDS_A_FRAME, HELD_FRAME_BUDGET_MS]).toEqual([16, 24]);
+    for (const [cost, per, redraws] of [[0.5, 16, 7], [8, 3, 33]] as const) {
+      const p = await highToLow(96, cost);
+      try {
+        let freed = 0;
+        p.t.addEventListener('dispose', () => void freed++);
+        p.frame(16); // the menu opens: the held view's first frame
+        p.frame(250); // a held redraw (no word of play: it never asks the frame-rate limit)
+        await p.choose();
+        expect(p.cold()).toBe(97);
+        const takes: number[] = [];
+        while (p.f.sceneTarget !== null && takes.length < 100) {
+          const before = p.clock.now + 250;
+          const held = p.frame(250);
+          expect([held.into, freed], `chip ${cost}, redraw ${takes.length + 1}`).toEqual([p.t, 0]); // drawn on into the scene target
+          expect(p.clock.now - before, `chip ${cost}`).toBeLessThanOrEqual(HELD_FRAME_BUDGET_MS); // its warm's run
+          takes.push(held.took);
+          await p.slice();
+        }
+        expect(takes, `chip ${cost}`).toEqual([...Array<number>(redraws - 1).fill(per), 97 - per * (redraws - 1)]);
+        expect([p.cold(), freed, p.hand.asked()], `chip ${cost}`).toEqual([0, 1, 0]); // swapped in the slice after the last
+        expect(p.frame(250), `chip ${cost}`).toEqual({ took: 0, into: null, cold: 0 }); // the menu's next redraw: direct, warm
+        for (let i = 0; i < 3; i++) expect(p.frame(i === 0 ? 120 : 16, true), `chip ${cost}, Resume ${i}`).toEqual({ took: 0, into: null, cold: 0 });
+      } finally {
+        p.done();
+      }
+    }
+  });
+
+  test("heldbatch: in play a frame's start takes one canvas kind, as ever, a fast chip's too; and from Resume on none takes more, its first frame neither, though it comes 210 ms after the last held redraw, its gap the menu's (review 1, M2): the game says it is a frame of play (markPlayFrame), as it says of every frame of play; with no word the gap alone would take it for a held redraw", async () => {
+    const inPlay = await highToLow(96, 0.5);
+    try {
+      await inPlay.choose(); // Low chosen in play
+      for (let i = 0; i < 6; i++) {
+        expect(inPlay.frame(16, i % 2 === 0), `frame ${i}`).toEqual({ took: 1, into: inPlay.t, cold: 96 - i });
+        await inPlay.slice();
+      }
+    } finally {
+      inPlay.done();
+    }
+    for (const word of [true, false]) {
+      const p = await highToLow(96, 0.5);
+      try {
+        p.frame(16);
+        p.frame(250);
+        await p.choose();
+        expect(p.frame(250).took).toBe(16); // a held redraw
+        await p.slice();
+        const first = p.frame(210, word); // Resume: the first frame of play, its gap the menu's
+        expect(first, `word ${word}`).toEqual({ took: word ? 1 : 16, into: p.t, cold: word ? 80 : 65 });
+        if (!word) continue;
+        for (let i = 0; i < 3; i++) {
+          await p.slice();
+          expect(p.frame(16, true).took, `Resume ${i + 1}`).toBe(1);
+        }
+      } finally {
+        p.done();
+      }
+    }
+  });
+
+  test("heldbatch: the batch makes nothing a frame: the frame start's loop (warmAtFrameStart), draw, and the word of play (markPlayFrame, tookPlayFrame) make no object by `new`, a literal, a closure, a spread, a template string or an iterator (the reading tests/render/people.test.ts makes of a frame's methods)", () => {
+    /** `fn`'s body as it runs, its comments taken out: from its first brace, so a declaration's own `function` is not read. */
+    const codeOf = (fn: unknown): string => {
+      const text = String(fn).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+      return text.slice(text.indexOf('{'));
+    };
+    const allocates: readonly (readonly [string, RegExp])[] = [
+      ['new', /\bnew\s/],
+      ['an array literal', /(?:^|[=(,:?[!&|]|\breturn|\bconst|\blet)\s*\[/m],
+      ['an object literal', /(?:[=(,:?[]|\breturn)\s*\{/],
+      ['a closure', /=>|\bfunction\b/],
+      ['a spread', /\.\.\./],
+      ['a template string', /`/],
+      ['an iterator', /\bfor\s*\([^;)]*\bof\b/],
+      ['an allocating call', /\.(?:map|filter|slice|concat|forEach|reduce|flat|flatMap|entries|keys|values|sort)\(|\bArray\.from\b|\bObject\.(?:keys|values|entries|assign)\b/],
+    ];
+    const finds = (fn: unknown): string[] => allocates.filter(([, re]) => re.test(codeOf(fn))).map(([what]) => what);
+    expect(finds(function made(this: { go(f: () => void): void }) { // the reading finds what a body makes
+      this.go(() => {});
+      return [1];
+    })).toEqual(['an array literal', 'a closure']);
+    const proto = Finish.prototype as unknown as Record<string, unknown>;
+    const loop = codeOf(proto.warmAtFrameStart);
+    expect(loop).toContain('HELD_KINDS_A_FRAME'); // the batch is in it
+    expect(loop).toContain('HELD_FRAME_BUDGET_MS');
+    for (const [name, fn] of [['warmAtFrameStart', proto.warmAtFrameStart], ['draw', proto.draw], ['markPlayFrame', markPlayFrame], ['tookPlayFrame', tookPlayFrame]] as const) {
+      const text = codeOf(fn);
+      expect(text.length, name).toBeGreaterThan(20);
+      for (const [what, re] of allocates) expect(re.test(text), `${name} makes ${what}`).toBe(false);
     }
   });
 

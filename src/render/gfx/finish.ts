@@ -10,7 +10,7 @@ import {
   type QuadDraw, type QuadPass,
 } from './finishPasses';
 import { DIRECT_PLAN, type FinishPlan, type Route } from './finishPlan';
-import { markInPlay } from './inPlay';
+import { markInPlay, tookPlayFrame } from './inPlay';
 import { MainWarm } from './mainWarm';
 import { ShadowWarm } from './shadowWarm';
 import { IDLE_SLICE_WAIT_MS, WARM_STEP_MIN_IDLE_MS, idleSlice, type IdleSlice } from './startup';
@@ -97,6 +97,12 @@ const IDLE_KINDS_A_SLICE = 4;
 
 /** Ruling 4: a slice draws no further kind once less than this is left of it (timeRemaining): one more pipeline would run past its end. */
 const SLICE_LEFT_MS = 2;
+
+/** heldbatch (follow-up #83): the most kinds a held redraw's start takes on the direct route: a fast chip builds no long frame. */
+export const HELD_KINDS_A_FRAME = 16;
+
+/** heldbatch: a held redraw's start takes no further kind once its warm has run this long: a menu click's worst delay stays well under ~100 ms. */
+export const HELD_FRAME_BUDGET_MS = 24;
 
 /**
  * compilehole (review 1, I1): on the direct route, how long after a slice first finds no frame begun for NO_PLAY_GAP_MS
@@ -280,7 +286,7 @@ export class Finish {
   private heldShadows: boolean | null = null;
   /**
    * When the last frame began (now), and the gap before it: whether the frames are in play by the gap rule
-   * (NO_PLAY_GAP_MS: framesInPlay), for ruling 2's count and ruling 4's kinds a slice.
+   * (NO_PLAY_GAP_MS: framesInPlay), for ruling 2's count, ruling 4's kinds a slice and a held redraw's batch (heldbatch).
    */
   private drawnAt = -Infinity;
   private frameGap = Infinity;
@@ -789,7 +795,8 @@ export class Finish {
   /**
    * Whether the frames are in play by the gap rule (NO_PLAY_GAP_MS): the last began under it ago, itself under it after
    * the one before. Not while no frame has been drawn for that long, nor after a held view's redraw (the paused menu's,
-   * HELD_REDRAW_MS apart): ruling 4's slices then draw more kinds each.
+   * HELD_REDRAW_MS apart): ruling 4's slices then draw more kinds each, and on the direct route a held redraw's start
+   * a batch (warmAtFrameStart, heldbatch).
    */
   private framesInPlay(): boolean {
     return this.now() - this.drawnAt < NO_PLAY_GAP_MS && this.frameGap < NO_PLAY_GAP_MS;
@@ -890,12 +897,13 @@ export class Finish {
    * from the direct draws the output pass's pixel on the canvas first, within the frame (outputDue). While a change of
    * the shadow switch waits for its warm (holdShadows, looked at after ruling 2's check and before the warm's step), the
    * scene is drawn with the switch held, the renderer's and the caster's, and both are put back as asked after, whatever
-   * happens; nothing is made for it.
+   * happens; nothing is made for it. The game's word that this frame is one of play (gfx/inPlay: tookPlayFrame) is
+   * taken at its start, every frame, so a held redraw's batch (warmAtFrameStart, heldbatch) never hears a stale one.
    */
   draw(drawScene: () => void): void {
     this.swapOverdue();
     this.holdShadows();
-    this.warmAtFrameStart();
+    this.warmAtFrameStart(tookPlayFrame());
     const r = this.renderer, info = r.info; // read each frame: a restored context makes a new one
     const autoReset = info.autoReset;
     this.frame = info.render.frame + 1;
@@ -1449,8 +1457,8 @@ export class Finish {
    * one kind's program and pipeline, several landing together never stack in one, and a person's first frame builds
    * none at its draw (jtidy, item 8). The depth draws go to ShadowWarm's own target. On the passes route a step is an idle slice
    * (idleSlice's, as warmShadowsStaged's), drawn into the scene target's twin; out of play a slice takes up to 4 steps
-   * (askSlice, ruling 4). On the direct route it is the start of a
-   * frame drawn (warmAtFrameStart), before the frame's own draw: its pixel is the canvas's, and between frames a frame
+   * (askSlice, ruling 4). On the direct route it is the start of a frame drawn (warmAtFrameStart; a held redraw's takes
+   * a batch of steps, heldbatch), before the frame's own draw: its pixel is the canvas's, and between frames a frame
    * the frame-rate limit or a held view skips would show the canvas cleared but for that pixel; within the frame, the
    * frame then draws the canvas whole. Each step draws the first kind still new then, so a kind is drawn once, and one
    * new since (a second compile in play joins the warm under way) is drawn too. Returns what settles once no kind is
@@ -1550,12 +1558,30 @@ export class Finish {
   /**
    * A frame's start (draw): on the direct route, the warm in play's next step, within the frame; on the passes route,
    * its next idle slice asked for, should none be (after a lend, or a route changed). Nothing when no warm is under way.
+   *
+   * heldbatch (follow-up #83): on the direct route a held redraw's start (the paused menu's, every HELD_REDRAW_MS: no
+   * frame of play by the gap rule, framesInPlay) takes steps in a loop, each within the frame as one is, till
+   * HELD_KINDS_A_FRAME are taken or its warm has run HELD_FRAME_BUDGET_MS on the Finish's clock (now), whichever comes
+   * first: High to Low's 97 canvas kinds in about 7 redraws, not 97. A frame of play takes one, as ever, and so does one
+   * the game says is of play (`play`: gfx/inPlay's word), whatever its gap: the first after Resume can come 200 ms or
+   * more after the last held redraw, and the gap alone reads it as another (switchfix review 1, M2). Nothing is made
+   * for it.
    */
-  private warmAtFrameStart(): void {
+  private warmAtFrameStart(play: boolean): void {
     const job = this.playWarm;
     if (job === null || this.lent !== null || job.parked) return;
-    if (this.current.route === 'direct') this.stepPlayWarm(job, false);
-    else this.askSlice(job);
+    if (this.current.route !== 'direct') {
+      this.askSlice(job);
+      return;
+    }
+    if (play || this.framesInPlay()) {
+      this.stepPlayWarm(job, false);
+      return;
+    }
+    const from = this.now();
+    for (let n = 0; n < HELD_KINDS_A_FRAME; n++) {
+      if (!this.stepPlayWarm(job, false) || this.now() - from >= HELD_FRAME_BUDGET_MS) return;
+    }
   }
 
   /**
@@ -1571,8 +1597,9 @@ export class Finish {
    * direct route, whose steps are a frame's start's (`inSlice` false), in a slice asked for it, never in a frame; and
    * then the job ends. On the direct route a slice takes no main kind, its pixel being the canvas's; once the frames have
    * stopped (`idle`: quietOnDirect) it takes the depth kinds, which draw into ShadowWarm's own target, and once only main kinds are
-   * left lets the waiters go (letGo, compilehole item 1). True when, in a slice, a kind was drawn and another is
-   * new still: the slice's caller takes the next step or asks for the next slice (askSlice, ruling 4).
+   * left lets the waiters go (letGo, compilehole item 1). True when, in a slice or at a frame's start on the direct
+   * route, a kind was drawn and another is new still: the slice's caller takes the next step or asks for the next slice
+   * (askSlice, ruling 4); a held redraw's start takes the next, and a frame of play's none (warmAtFrameStart, heldbatch).
    */
   private stepPlayWarm(job: PlayWarm, inSlice: boolean, idle = false): boolean {
     if (this.playWarm !== job || this.lent !== null) return false;
@@ -1614,8 +1641,8 @@ export class Finish {
       return false;
     }
     if (more) {
-      if (inSlice) return true;
-      if (this.current.route === 'passes') this.askSlice(job);
+      if (inSlice || this.current.route === 'direct') return true; // a held redraw's start takes the next (warmAtFrameStart)
+      this.askSlice(job);
       return false;
     }
     if (this.waits() && this.compiling > 0) {

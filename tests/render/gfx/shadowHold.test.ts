@@ -601,3 +601,76 @@ describe('shadowswitch: what else meets the wait', () => {
     }
   });
 });
+
+describe('heldbatch: with the paused menu up, a held redraw on the direct route warms a batch of canvas kinds', () => {
+  /**
+   * `g`'s held redraws (250 ms apart on the Finish's clock, no word of play: a held view never asks the frame-rate limit),
+   * each then its idle slice, until `done()`: the main kinds each redraw's start warmed (`per`), and the scene target
+   * drawn after each (`targets`).
+   */
+  async function heldTill(g: ReturnType<typeof run>, hand: ReturnType<typeof idleByHand>, steps: { count: () => number }, done: () => boolean) {
+    const per: number[] = [], targets: (THREE.WebGLRenderTarget | null)[] = [];
+    for (let i = 0; i < 20 && !done(); i++) {
+      const was = steps.count();
+      g.frame(250);
+      per.push(steps.count() - was);
+      targets.push(g.f.sceneTarget);
+      await polled();
+      await hand.idle();
+    }
+    expect(done()).toBe(true);
+    return { per, targets };
+  }
+
+  test("High to Low on three's own renderer (26 canvas kinds): a held redraw's start warms 16, then the rest; the frames draw on into the scene target till the swap, in a slice; no frame's scene draw links a program or draws one for the first time, held or after Resume, with and without parallel links", async () => {
+    for (const parallel of [false, true]) {
+      const hand = idleByHand();
+      const steps = mainSteps();
+      const g = run('high', { float: true, parallel, walls: 20 });
+      await g.build();
+      const target = g.f.sceneTarget;
+      expect(target).not.toBeNull();
+      g.frame(16);
+      g.frame(250); // the menu up
+      const before = { ...g.seen };
+      const low = presetValues('low', desk);
+      expect(low.shadows).not.toBe('off'); // a desk's Low: no shadow switch with it
+      g.set(true, finishPlan(low, low, true));
+      g.compile();
+      await polled();
+      const { per, targets } = await heldTill(g, hand, steps, () => g.f.sceneTarget === null);
+      expect(per, `parallel ${parallel}`).toEqual([16, 10]);
+      expect(targets, `parallel ${parallel}`).toEqual([target, target]); // drawn on into the target: the swap in the slice after
+      g.frame(250); // the menu's next redraw: direct
+      for (let i = 0; i < 3; i++) g.frame(16); // Resume
+      expect([g.seen.linksIn, g.seen.firstIn, g.seen.waited], `parallel ${parallel}`).toEqual([before.linksIn, before.firstIn, 0]);
+      for (const end of ends) end();
+      ends = [];
+      vi.restoreAllMocks();
+    }
+  });
+
+  test("Low (the direct route), Shadows Off with the paused menu up: a held redraw's start warms a batch under the new switch, each unlit draw looked up under it, the frame's own draw under the old; the swap in a slice; no frame's scene draw links or first-draws a program, the unlit ones too, held or after Resume", async () => {
+    for (const parallel of [false, true]) {
+      const hand = idleByHand();
+      const steps = mainSteps();
+      const g = run('low', { float: false, parallel, walls: 20 });
+      expect(g.f.plan.route).toBe('direct');
+      await g.build();
+      g.frame(16);
+      g.frame(250); // the menu up
+      const before = { ...g.seen };
+      g.set(false);
+      g.compile();
+      await polled();
+      const { per } = await heldTill(g, hand, steps, () => !g.frames[g.frames.length - 1].shadows);
+      expect(per, `parallel ${parallel}`).toEqual([16, 10, 0]); // the last: the first redraw after the swap, the new switch
+      g.frame(250);
+      for (let i = 0; i < 3; i++) expect(g.frame(16).shadows).toBe(false); // Resume
+      expect([g.seen.linksIn, g.seen.firstIn, g.seen.waited], `parallel ${parallel}`).toEqual([before.linksIn, before.firstIn, 0]);
+      for (const end of ends) end();
+      ends = [];
+      vi.restoreAllMocks();
+    }
+  });
+});
