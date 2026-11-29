@@ -95,10 +95,15 @@ test("the browser's paint: the build runs in a task after the next frame's callb
 });
 
 test('the cover sits over every menu, under the lost-context cover and the rotate card', () => {
+  // A layer's z-index as a number, or as a layer token (`var(--z-menu)`) read from where :root sets it.
   const z = (rule: string): number => {
-    const m = new RegExp(`^\\.${rule} \\{[^}]*?z-index: (\\d+);`, 'm').exec(STYLES);
+    const m = new RegExp(`^\\.${rule} \\{[^}]*?z-index: (\\d+|var\\(--z-[a-z-]+\\));`, 'm').exec(STYLES);
     if (!m) throw new Error(`no z-index for .${rule}`);
-    return Number(m[1]);
+    const token = /^var\((--z-[a-z-]+)\)$/.exec(m[1]);
+    if (!token) return Number(m[1]);
+    const set = new RegExp(`^\\s*${token[1]}: (\\d+);`, 'm').exec(STYLES);
+    if (!set) throw new Error(`no value for ${token[1]}`);
+    return Number(set[1]);
   };
   const entering = z('menu-entering');
   for (const under of ['menu', 'menu-title', 'menu-card', 'menu-settings']) expect(entering).toBeGreaterThan(z(under));

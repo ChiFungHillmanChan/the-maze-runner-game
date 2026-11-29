@@ -24,12 +24,22 @@ html.touch-input .gfx-res input[type='range'] {
   width: 150px;
 }
 
+/* The rest of the menus' targets at full size: every button, the title's disclosure and the seed field. A short screen
+   (compact) keeps today's sizes, 32 px at least (10-compact.css). */
+@media not all and (max-height: 500px) {
+  html.touch-input .menu-button,
+  html.touch-input .menu-seed > summary,
+  html.touch-input .menu-seed-field {
+    min-height: 44px;
+  }
+}
+
 .menu-end {
-  background: radial-gradient(rgba(20, 16, 12, 0.7), rgba(0, 0, 0, 0.92));
+  background: radial-gradient(var(--c-end-glow), var(--c-end-edge));
 }
 
 .menu-end.won {
-  background: radial-gradient(rgba(255, 246, 220, 0.3), rgba(0, 0, 0, 0.85));
+  background: radial-gradient(var(--c-won-glow), var(--c-won-edge));
 }
 
 .menu-end-title {
@@ -41,17 +51,17 @@ html.touch-input .gfx-res input[type='range'] {
   grid-template-columns: auto auto;
   gap: 6px 24px;
   margin: 4px 0;
-  font: 16px system-ui, sans-serif;
+  font: 16px var(--font-ui);
 }
 
 .menu-stats dt {
   text-align: right;
-  color: #b9ae94;
+  color: var(--c-muted);
 }
 
 .menu-stats dd {
   margin: 0;
   text-align: left;
-  font-family: ui-monospace, Menlo, monospace;
+  font-family: var(--font-mono);
 }
 
