@@ -26,10 +26,11 @@ import { sessionSurfaces, type Surfaces } from './surfaces';
 //   options + RECESS_KEY), the same on Low and High; built with the maze, so the build's compile and warm draw have it.
 // - 'shade': 'stone''s stone at the walls' own colour, and RECESS_SHADE of all of it, diffuse and specular, after the
 //   canyon's mist (so the mist in front of the hollow darkens with it, as the void's black ignores the mist) and before
-//   the tone mapping and the scene's fog. It keeps a hollow where 'stone' loses it: under the lantern (its sheen) and in
-//   the dusk's mist (the window's sdd/2026-11-28-graphics-stage3-maze/task-recess-report.md). A program of its own (the
-//   riding stone's key + SHADE_KEY), the same on Low and High, built with the maze as 'plain''s is; it takes the place of
-//   today's recess-only MeshBasicMaterial program, so a run has as many programs as today.
+//   the tone mapping and the scene's fog. It keeps a hollow where 'stone' loses it: in the dusk's mist (in the game, on
+//   Low and High: 0.21-0.29 of its wall, where 'stone' showed 0.58-0.72) and under the lantern, where 'stone' keeps its
+//   sheen (0.36-0.38 of the wall under it, where 'stone' showed 0.48-0.58). A program of its own (the riding stone's
+//   key + SHADE_KEY), the same on Low and High, built with the maze as 'plain''s is; it takes the place of today's
+//   recess-only MeshBasicMaterial program, so a run has as many programs as today.
 //
 // A lit recess has no run's layout map (props.ts is handed none), so it reads the canyon from a one-texel map of its own:
 // a maze cell (not the Yard: zone 0 is open sky) with no walls, for every cell of the grid. All the stone reads of a cell
@@ -44,10 +45,13 @@ export const RECESS_VOID = 0x070605;
 
 /**
  * The share of the wall's light the recess gets: 'plain''s and 'shade''s, all of it; 'stone''s, its diffuse (its colour).
- * Through three's ACES at the corridor's floor-level walls (display 0.15 at dusk to 0.45 in a noon's shade), it shows 0.25-0.40 of its wall
- * (desktop-3a's bound 1: 0.45 at most) and, at dusk's wall (0.16), about 10/255 over the void (bound 2: 3/255 at least).
- * ACES crushes its toe: a tenth of the light would show as the void by dusk. The pictures
- * (sdd/2026-11-28-graphics-stage3-maze/task-recess-report.md) measure it in the game.
+ * In a model (a grey wall and its recess in the same light through three's ACES and the sRGB encode, with no mist, no
+ * specular, and the wall read at the recess's own distance and angle), at the corridor's floor-level walls (display 0.15
+ * at dusk to 0.45 in a noon's shade) the recess shows 0.25-0.40 of its wall (desktop-3a's bound 1: 0.45 at most) and, at
+ * dusk's wall (0.16), about 10/255 over the void (bound 2: 3/255 at least). ACES crushes its toe: a tenth of the light
+ * would show as the void by dusk. The game differs: under the lantern at 3 m, 'shade' showed 0.50 of the wall crop
+ * beside it (3.25 m off, at 23 deg) and 0.36-0.37 of the wall under it (the recess hidden: the same distance and angle),
+ * on Low and High. Bound 1 is scored there on the wall under it, like for like (desktop-3a's ruling).
  */
 export const RECESS_SHADE = 0.3;
 

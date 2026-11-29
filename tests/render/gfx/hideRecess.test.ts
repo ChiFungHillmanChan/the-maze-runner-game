@@ -152,8 +152,10 @@ describe('the hollow', () => {
     expect((hideRecessMaterial('stone', 0.2, S) as THREE.MeshStandardMaterial).color.g).toBeCloseTo(STONE_GAIN * 0.2, 6);
   });
 
-  test('RECESS_SHADE, through three\'s ACES and the sRGB encode, keeps a hollow by day and is no void (bounds 1 and 2\'s model)', () => {
-    // A grey wall shown at display level d, and the recess beside it in the same light at RECESS_SHADE of it.
+  test('RECESS_SHADE, through three\'s ACES and the sRGB encode, keeps a hollow by day and is no void (a model, not the game)', () => {
+    // A grey wall shown at display level d, and the recess beside it in the same light at RECESS_SHADE of it: no mist, no
+    // specular, the wall at the recess's own distance and angle. The game under the lantern at 3 m showed 'shade' at 0.50
+    // of the wall crop beside it and 0.36-0.37 of the wall under it (bound 1 is scored on the latter, like for like).
     const show = (l: number): number => srgbEncode(acesFilmic([l, l, l], 1, [0, 0, 0])[1]);
     const sceneOf = (d: number): number => {
       let lo = 0, hi = 64;
