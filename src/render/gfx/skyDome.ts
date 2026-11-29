@@ -3,6 +3,7 @@ import { Sky as ThreeSky } from 'three/examples/jsm/objects/Sky.js';
 import { mulberry32 } from '../../core/rng';
 import type { Sky } from '../sky';
 import { HAZE_LOW_FROM, HAZE_LOW_TO } from './placedFog';
+import type { GraphicsValues } from './settings';
 import {
   CLOUD_COVERAGE, CLOUD_DENSITY, HAZE_FULL, HAZE_GONE, LOW_BAND, NIGHT_BELOW, NIGHT_CLOUD, NIGHT_COVER, NIGHT_HORIZON, NIGHT_TOP, SKY_MAX,
   hazeOf, skyParams, type SkyParams,
@@ -201,6 +202,9 @@ export class SkyDome {
     });
     this.dayMaterial = dome(1, shared.skyDim, { value: new THREE.Color() });
     this.envMaterial = dome(0, { value: 1 }, shared.hazeColor);
+    // The day dome's own cloud cover (B7): graphics() takes it to 0 where the effects are Low, and three's Sky then skips
+    // its cloud noise (0.03-0.11 ms on Low). The env dome keeps the shared cover, so the light from the sky never changes.
+    this.dayMaterial.uniforms.cloudCoverage = { value: CLOUD_COVERAGE };
     const box = new THREE.BoxGeometry(1, 1, 1);
     this.dome = new THREE.Mesh(box, this.dayMaterial);
     this.dome.name = 'skyDome';
@@ -276,6 +280,11 @@ export class SkyDome {
     this.stars.visible = p.stars > 0;
     this.moon.visible = sky.isMoon;
     this.moon.quaternion.setFromUnitVectors(NEG_Z, this.dir.set(sky.sunDir.x, sky.sunDir.y, sky.sunDir.z).normalize());
+  }
+
+  /** The graphics values: the day dome's clouds are drawn but where the effects (fx) are Low; the env dome's always (B7). */
+  graphics(v: Readonly<Pick<GraphicsValues, 'fx'>>): void {
+    this.dayMaterial.uniforms.cloudCoverage.value = v.fx === 'low' ? 0 : CLOUD_COVERAGE;
   }
 
   /**

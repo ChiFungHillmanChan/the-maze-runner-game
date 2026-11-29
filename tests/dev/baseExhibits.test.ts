@@ -4,10 +4,12 @@ import { CONFIG } from '../../src/config';
 import { BASE_PROPS, SPAWN, TREES, footprint } from '../../src/core/baseLayout';
 import { CAMPFIRE, FIRESIDE } from '../../src/dev/bench';
 import type { Exhibit } from '../../src/dev/exhibit';
+import { buildFireStage } from '../../src/dev/exhibits/fire';
 import fireside, { PITCH } from '../../src/dev/exhibits/fireside';
 import treesCards from '../../src/dev/exhibits/trees-cards';
 import whole from '../../src/dev/exhibits/whole';
 import { LOOK_DEVICE } from '../../src/dev/look';
+import { FIRE_INTENSITY } from '../../src/render/base';
 import type { BaseLook } from '../../src/render/base/compose';
 import { buildForest } from '../../src/render/base/trees';
 import { presetValues } from '../../src/render/gfx/settings';
@@ -71,4 +73,13 @@ test('no eye of the base\'s wide views, nor the cards\' close-up, stands under a
   for (const e of [whole, fireside, treesCards]) expect(clear(e), e.name).toBeGreaterThan(0.5);
   // The crowns reach 5 to 8 m out: the close-up stands past its own tree's.
   expect(Math.max(...all.map((c) => c.reach))).toBeGreaterThan(5);
+});
+
+test('fire: the stage\'s one light is the game\'s campfire light, at its strength (render/base\'s FIRE_INTENSITY, 12 since B7)', () => {
+  const lights: THREE.PointLight[] = [];
+  buildFireStage().traverse((o) => {
+    if ((o as THREE.PointLight).isPointLight) lights.push(o as THREE.PointLight);
+  });
+  expect(lights).toHaveLength(1);
+  expect(lights[0].intensity).toBe(FIRE_INTENSITY);
 });

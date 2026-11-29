@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../../core/rng';
+import { FIRE_INTENSITY } from '../../render/base';
 import { FIRE_BED, buildFireFx } from '../../render/base/fire';
 import { SEAT } from '../../render/characters';
 import type { Vec3 } from '../../render/base/vec3';
@@ -20,8 +21,8 @@ const CHIMNEYS = [{ x: 16.5, y: 6, z: 16 }, { x: 8, y: 6, z: 17.5 }] as const;
 const WALL_Z = 22;
 const RING_R = 0.82;
 const STONES = 13;
-/** The game's campfire light, as render/base.ts has it (its constants are private there). */
-const LIGHT = { colour: 0xff9a4a, intensity: 9, range: 11, height: 0.9 } as const;
+/** The game's campfire light, as render/base.ts has it: its strength by name, the rest copied (private there). */
+const LIGHT = { colour: 0xff9a4a, intensity: FIRE_INTENSITY, range: 11, height: 0.9 } as const;
 /** A seat log's size, as the game's fire seats are (render/base.ts's LOG_RADIUS and LOG_LENGTH). */
 const LOG = { radius: 0.13, length: 0.85, out: 2 } as const;
 

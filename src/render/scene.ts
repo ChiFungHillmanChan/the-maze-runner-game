@@ -541,6 +541,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     fitFinish();
     const rerouted = finish.apply(finishPlan(v, chosen, floatTargets(renderer)));
     env.setRoute(finish.plan.route); // the direct route never bakes in play (R5-3)
+    sky.graphics(v); // the day dome's clouds follow the effects (gfx/skyDome, B7)
     // Texture quality reaches the session's sets (keep-smooth never steps it, so v's is the one chosen); setQuality
     // returns at once when it is the quality in force, so every apply may call it. Then the aware things hear v.
     sessionSurfaces().setQuality(v.textures);

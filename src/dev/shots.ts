@@ -2633,7 +2633,7 @@ function views(): Record<ShotName, View> {
     'corridor-dusk': withoutPieces(corridor(DUSK)),
     'corridor-night': withoutPieces(corridor(NIGHT)),
     'corridor-night-lantern': withoutPieces(corridor(NIGHT, true)),
-    'hide-night': hide(NIGHT),
+    'hide-night': withoutPieces(hide(NIGHT)),
     // Inside the lift shaft: the trailer, the car on its way up.
     shaft: async (game) => {
       await jump(game, AFTERNOON);
