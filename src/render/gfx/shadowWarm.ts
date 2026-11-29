@@ -97,7 +97,9 @@ function shown(o: THREE.Object3D): boolean {
 /**
  * Whether the shadow pass may draw `o` now: it casts, or its owner says it may (castsInTurn). One that may not has no
  * depth program worth building now (jtidy item 9: the people, who cast only on High); it stays new, so the warm draw
- * after the change that lets it cast (a compile follows every graphics change) builds it.
+ * after the change that lets it cast builds it. Most changes compile nothing (Medium to High keeps the shadows on and
+ * the route), so that draw is the warm in play each graphics change starts once the owners have heard it
+ * (Finish.warmAfterChange, jtidy fix round 2), or a compile's when the change compiles too.
  */
 function mayCast(o: THREE.Object3D): boolean {
   return o.castShadow || (inTurn.get(o)?.may() ?? false);

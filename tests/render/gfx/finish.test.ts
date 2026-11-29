@@ -1506,6 +1506,102 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     }
   });
 
+  test("fix round 2 (Important 1): a graphics change in play that no compile follows (Medium to High: the shadows on and the passes route on both) starts the warm in play: nothing within the call, then the people's body depths a kind an idle slice, frames between drawing none, and what it returns settles after the last (jtidy)", async () => {
+    const hand = idleByHand();
+    let tier = 'medium';
+    const { f, scene, log, casts, restore } = built(plans.medium, { depth: true });
+    try {
+      const rook = personFor(() => tier, 'rook'), mara = personFor(() => tier, 'mara');
+      scene.add(rook, mara);
+      f.compile(() => Promise.resolve()); // the build's: Medium warms no person (item 9)
+      await taskEnds();
+      f.draw(() => {});
+      const from = log.length;
+      tier = 'high'; // the scene kit tells its aware things first: the people hear High
+      expect(f.apply(plans.high)).toBe(false); // the same route: no recompile asked
+      let heard = false;
+      void f.warmAfterChange()!.then(() => (heard = true));
+      expect(log.slice(from)).toEqual([]); // none within the call
+      await taskEnds();
+      expect([hand.asked(), heard]).toEqual([1, false]);
+      await hand.idle();
+      expect(log.slice(from)).toEqual([`depth ${depthKind(rook)}`]);
+      f.draw(() => {}); // a frame between draws no kind on the passes route
+      expect(log.slice(from)).toHaveLength(1);
+      await hand.idle();
+      expect([log.slice(from), heard]).toEqual([[`depth ${depthKind(rook)}`, `depth ${depthKind(mara)}`], true]);
+      expect(casts.slice(-2)).toEqual([['rook'], ['mara']]);
+      expect(hand.asked()).toBe(0);
+    } finally {
+      restore();
+      hand.restore();
+    }
+  });
+
+  test("fix round 2 (Important 1): on a device that draws every preset direct (no half-float targets), Low to High starts it too, a kind at each frame's start before the frame's own draw, no idle slice asked (jtidy)", async () => {
+    const hand = idleByHand();
+    let tier = 'low';
+    const { f, scene, log, restore } = built(finishPlan(low, low, false), { depth: true });
+    try {
+      const rook = personFor(() => tier, 'rook'), mara = personFor(() => tier, 'mara');
+      scene.add(rook, mara);
+      f.compile(() => Promise.resolve());
+      await taskEnds();
+      f.draw(() => {});
+      const from = log.length;
+      tier = 'high';
+      expect(f.apply(finishPlan(high, high, false))).toBe(false); // direct on both
+      let heard = false;
+      void f.warmAfterChange()!.then(() => (heard = true));
+      await taskEnds();
+      expect([log.slice(from), hand.asked()]).toEqual([[], 0]);
+      for (const [i, person] of [rook, mara].entries()) {
+        const atDraw: string[][] = [];
+        f.draw(() => void atDraw.push(log.slice(from)));
+        expect(atDraw[0].at(-1)).toBe(`depth ${depthKind(person)}`); // before the frame's own draw
+        expect(atDraw[0]).toHaveLength(i + 1);
+        await taskEnds();
+      }
+      expect([heard, hand.asked()]).toEqual([true, 0]);
+    } finally {
+      restore();
+      hand.restore();
+    }
+  });
+
+  test("fix round 2 (Important 1): a change with no kind new (a same-tier change: Texture quality, say) starts nothing: no warm draw, no idle slice asked, nothing returned; nor before the run's first frame (the build's warms draw it), nor while the Finish is lent (jtidy)", async () => {
+    const hand = idleByHand();
+    const { f, fr, scene, log, restore } = built(plans.high, { depth: true });
+    try {
+      scene.add(personFor(() => 'high', 'rook'));
+      expect(f.warmAfterChange()).toBeUndefined(); // before the first frame, though all is new
+      f.compile(() => Promise.resolve());
+      await taskEnds();
+      /** A frame's draws: the scene's and the passes'. */
+      const frameDraws = (): number => {
+        const n = fr.draws.length;
+        f.draw(() => {});
+        return fr.draws.length - n;
+      };
+      const steady = frameDraws();
+      const from = log.length;
+      expect(f.warmAfterChange()).toBeUndefined(); // the build warmed every kind: none is new
+      await taskEnds();
+      expect([log.slice(from), hand.asked(), frameDraws()]).toEqual([[], 0, steady]); // the frame's own draws alone
+      const other = sunIn(new THREE.Scene());
+      other.add(caster(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())));
+      const held = f.lend(other, new THREE.PerspectiveCamera(), FULL_LIGHT); // the graphics test draws its own scene
+      f.draw(() => {});
+      expect(f.warmAfterChange()).toBeUndefined(); // the drawer's scene is not the run's to warm
+      await taskEnds();
+      expect([log.slice(from), hand.asked()]).toEqual([[], 0]);
+      f.restore(held);
+    } finally {
+      restore();
+      hand.restore();
+    }
+  });
+
   test("on the direct route a kind a frame, at the frame's start before its own draw, into the canvas; between frames none, nor any idle slice asked; the compile's promise settles after the last (jtidy)", async () => {
     const hand = idleByHand();
     const { f, scene, mesh, warmed, drawnKinds, restore } = built(finishPlan(low, low, true));

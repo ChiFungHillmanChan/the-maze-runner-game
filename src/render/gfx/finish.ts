@@ -556,6 +556,25 @@ export class Finish {
   }
 
   /**
+   * A graphics change applied to the bound run in play (the scene kit's applyGraphics, once its aware things have heard
+   * the values, jtidy fix round 2): the warm in play (afterInPlay) starts, or the one under way goes on, when some kind
+   * is new for the values now. No compile is needed for it. A change that lets a caster cast (the people's bodies on a
+   * switch to High from Medium, by Custom shadows or keep-smooth's undo back up, or from Low on a device that draws every
+   * preset direct) needs no new main program, so nothing compiles after it; one that does (the shadows turned on or off,
+   * a new route) compiles too, and that compile joins this warm. Nothing when no kind is new (a same-tier change: Texture
+   * quality, say): no step, no slice asked, nothing made, undefined returned. Before the run's first frame the build's
+   * warms draw it all; while the Finish is lent the scene is the drawer's, not the run's (the graphics test sets its
+   * record once it has given the Finish back). Returns what settles once the warm is done, as afterInPlay's.
+   */
+  warmAfterChange(): Promise<void> | undefined {
+    const scene = this.scene, camera = this.camera;
+    if (scene === null || camera === null || !this.runDrawn || this.lent !== null) return undefined;
+    const r = this.renderer;
+    if (this.playWarm === null && this.shadowWarm.kinds(r, scene).length === 0 && this.mainWarm.kinds(scene).length === 0) return undefined;
+    return this.afterInPlay(scene, camera);
+  }
+
+  /**
    * A compile while the Finish is lent (lend, R6-7): the run's, whose kit came in meanwhile (the people's figures). Its
    * materials compile as the run draws them: for a render target on its passes route (any: a program's key reads only
    * whether it draws into one), for the canvas on its direct route, and with the shadow map switched as the run had it,
@@ -814,7 +833,8 @@ export class Finish {
 
   /**
    * After a compile of the bound run's in play, its programs built (the people's kit landing after the first frame, C8;
-   * a menu's change; before the first frame the build's warm draws it, warmBuild): the shadow pass's warm draw
+   * a menu's change; before the first frame the build's warm draws it, warmBuild), or a graphics change that no compile
+   * follows (warmAfterChange): the shadow pass's warm draw
    * (gfx/shadowWarm) of each depth kind not drawn yet, while the shadows are on, then the main pass's (gfx/mainWarm) of
    * each kind not drawn yet, one kind a step (ShadowWarm.warm's and MainWarm.warm's `kind`), so no step builds more than
    * one kind's program and pipeline, several landing together never stack in one, and a person's first frame builds
