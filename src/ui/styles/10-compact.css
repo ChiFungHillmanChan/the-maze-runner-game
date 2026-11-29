@@ -565,6 +565,11 @@
     gap: 8px;
   }
 
+  /* Never under 32 px, packed tight. */
+  .menu-tabs button {
+    min-height: 32px;
+  }
+
   .gfx {
     gap: 10px;
   }
@@ -586,8 +591,21 @@
     margin: 0;
   }
 
-  .menu-title .menu-seed {
+  .menu-title .menu-seed-field {
     padding: 5px 10px;
+  }
+
+  .menu-foot {
+    gap: 6px 12px;
+    margin-top: 0;
+  }
+
+  .menu-seed > summary {
+    min-height: 32px;
+  }
+
+  .menu-seed-row {
+    margin-top: 2px;
   }
 
   .menu-slots,
@@ -599,7 +617,12 @@
     padding: 3px 10px;
   }
 
+  .menu-slot-label {
+    font-size: 16px;
+  }
+
   .menu-slot-buttons .menu-button {
+    min-height: 32px;
     padding: 5px 12px;
   }
 
@@ -609,6 +632,7 @@
 
   .menu-tag {
     margin: 0 0 4px;
+    font-size: 16px;
   }
 
   .menu-heading {
