@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { N } from '../../src/core/grid';
 import { eraseAt, extendStroke, startStroke, type Stroke } from '../../src/core/mapMarks';
-import { MARKS_KEY, loadMarks, saveMarks, type KV } from '../../src/core/save';
+import { loadSlotMarks, saveSlotMarks, slotMarksKey, type KV } from '../../src/core/save';
 
 const mem = (): KV => { const m = new Map<string, string>(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: k => void m.delete(k) }; };
 
@@ -29,7 +29,7 @@ test('limits hold', () => {
 });
 
 test('points clamp to the map and round to 0.01', () => {
-  const s = startStroke([], -3, 99)!;
+  const s = startStroke([], -3, N + 3)!;
   expect(s).toEqual([0, N]);
   expect(startStroke([], 1.23456, 2.0049)).toEqual([1.23, 2]);
   expect(extendStroke(s, 3.14159, -4)).toBe(true);
@@ -48,19 +48,20 @@ test('the eraser takes whole strokes it touches', () => {
   expect(eraseAt([[5, 5]], 6, 5)).toEqual([[5, 5]]);
 });
 
-test('marks round-trip by seed', () => {
+test('marks round-trip by slot and seed', () => {
   const kv = mem();
   const s: Stroke[] = [[1, 2, 3, 4], [5, 5]];
-  expect(saveMarks(kv, 7, s)).toBe(true);
-  expect(loadMarks(kv, 7)).toEqual(s);
-  expect(saveMarks(null, 7, s)).toBe(false);
-  expect(loadMarks(null, 7)).toEqual([]);
+  expect(saveSlotMarks(kv, 2, 7, s)).toBe(true);
+  expect(loadSlotMarks(kv, 2, 7)).toEqual(s);
+  expect(loadSlotMarks(kv, 1, 7)).toEqual([]); // another slot's
+  expect(saveSlotMarks(null, 2, 7, s)).toBe(false);
+  expect(loadSlotMarks(null, 2, 7)).toEqual([]);
 });
 
 test('wrong seed or bad data loads as none', () => {
   const kv = mem();
-  saveMarks(kv, 7, [[1, 2, 3, 4]]);
-  expect(loadMarks(kv, 8)).toEqual([]);
+  saveSlotMarks(kv, 1, 7, [[1, 2, 3, 4]]);
+  expect(loadSlotMarks(kv, 1, 8)).toEqual([]);
   const bad: unknown[] = [
     '{',
     { seed: 7, strokes: 'x' },
@@ -74,10 +75,10 @@ test('wrong seed or bad data loads as none', () => {
     { seed: 7, strokes: Array.from({ length: CONFIG.MARKS.maxStrokes + 1 }, () => [1, 1]) },
   ];
   for (const v of bad) {
-    kv.setItem(MARKS_KEY, typeof v === 'string' ? v : JSON.stringify(v));
-    expect(loadMarks(kv, 7)).toEqual([]);
+    kv.setItem(slotMarksKey(1), typeof v === 'string' ? v : JSON.stringify(v));
+    expect(loadSlotMarks(kv, 1, 7)).toEqual([]);
   }
   const boom: KV = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); }, removeItem: () => {} };
-  expect(loadMarks(boom, 7)).toEqual([]);
-  expect(saveMarks(boom, 7, [[1, 1]])).toBe(false);
+  expect(loadSlotMarks(boom, 1, 7)).toEqual([]);
+  expect(saveSlotMarks(boom, 1, 7, [[1, 1]])).toBe(false);
 });

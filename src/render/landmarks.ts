@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { cellCenter, type Dir } from '../core/grid';
 import { landmarkSpot, type LandmarkSpot } from '../core/placements';
-import { SECTORS } from '../core/sectors';
 import type { World } from '../core/world';
 import { mergeParts, part, partsMaterial, placeOnWall, type Part } from './props';
 
@@ -175,7 +174,7 @@ const BUILDERS: Record<string, () => Part[]> = {
 
 let material: THREE.MeshStandardMaterial | null = null;
 
-/** The landmark `kind` (a SECTORS landmark kind) as one merged mesh, standing at `spot` in `cell`. */
+/** The landmark `kind` (a kind from a SECTORS entry's landmarks) as one merged mesh, standing at `spot` in `cell`. */
 export function buildLandmark(kind: string, cell: number, spot: LandmarkSpot): THREE.Object3D {
   const build = BUILDERS[kind];
   if (!build) throw new Error(`unknown landmark kind "${kind}"`);
@@ -192,13 +191,10 @@ export function buildLandmark(kind: string, cell: number, spot: LandmarkSpot): T
   return mesh;
 }
 
-/** Every sector's landmark in its landmark cell, in sector order. */
+/** Every landmark in its cell, in world.landmarks order (zone-major, then slot). */
 export function buildLandmarks(world: World): THREE.Group {
   const g = new THREE.Group();
   g.name = 'landmarks';
-  SECTORS.forEach((s) => {
-    const cell = world.landmarks[s.id];
-    g.add(buildLandmark(s.landmark.kind, cell, landmarkSpot(world, cell)));
-  });
+  for (const l of world.landmarks) g.add(buildLandmark(l.kind, l.cell, landmarkSpot(world, l.cell)));
   return g;
 }

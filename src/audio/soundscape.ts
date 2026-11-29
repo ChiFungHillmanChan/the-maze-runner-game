@@ -7,7 +7,8 @@ import { heartbeatBpm, type AudioEngine, type SoundPos } from './audio';
 
 // When the game makes which sound: footstep cadence, Husk clicks, sniffs and breathing, the heartbeat, the wind, and
 // which moving pieces grind. Game calls update() once a frame and the one-off moments (horn, pickup, buzz, door)
-// straight on the AudioEngine (ruling R16). A vault door grinds through its whole warning (ruling R17).
+// straight on the AudioEngine (ruling R16). A vault door grinds through its whole warning (ruling R17). The base's own
+// sounds (the bell, the cage, the tools and the cookhouse) are base life's (game/baseLife), levelled here like the wind.
 
 const A = CONFIG.AUDIO;
 /** Moving at least this fast (m/s) counts as walking; faster than STEP_MAX is a teleport (a wake, stepping out). */
@@ -20,10 +21,12 @@ export type SoundOut = Pick<
   'footstep' | 'grindStart' | 'grindStop' | 'breathStart' | 'breathStop' | 'heartbeat' | 'huskClick' | 'sniff' | 'wind' | 'setListener' | 'silence'
 >;
 
-/** A wall piece that moved on the last pose (a shift wall, gate leaf or vault door). A three.js Mesh fits. */
-export interface Mover {
+/**
+ * A wall piece that moved on the last pose (a shift wall, gate leaf or vault door): its id and where it stands now. A
+ * maze Piece fits; it is updated in place as it slides, so a voice re-picked later hears where it went.
+ */
+export interface Mover extends SoundPos {
   readonly id: number;
-  readonly position: SoundPos;
 }
 
 /** A vault and its door piece, which grinds from its vaultWarn until it has shut (vaultWarningAt). */
@@ -36,7 +39,7 @@ export interface SoundFrame {
   /** Real seconds since the last frame, clamped like the logic step. */
   dt: number;
   tp: TimePoint;
-  player: { readonly x: number; readonly z: number; readonly yaw: number; readonly noisy: boolean };
+  player: { readonly x: number; readonly z: number; readonly yaw: number; readonly noisy: boolean; readonly crouched: boolean };
   hidden: boolean;
   /** The player's steps make no sound: a blackout, the exit door opening, or the run over. */
   silentSteps: boolean;
@@ -57,6 +60,24 @@ export function windLevel(tp: TimePoint): number {
     case 'dawn':
       return tp.t / CONFIG.DAWN;
   }
+}
+
+/**
+ * The cookhouse at mealtimes (sound design, not spec values): its murmur is full with COOK_FULL or more people eating
+ * there, full within COOK_NEAR m of them, and gone COOK_FAR m away.
+ */
+const COOK_FULL = 6;
+const COOK_NEAR = 6;
+const COOK_FAR = 40;
+
+/**
+ * The cookhouse murmur's level (AudioEngine.cookhouse), 0..1, for `eaters` people eating there whose middle is `dist`
+ * m from the player: more of them louder, and falling away steadily from COOK_NEAR to COOK_FAR m. None, none.
+ */
+export function cookhouseLevel(dist: number, eaters: number): number {
+  const crowd = Math.min(1, Math.max(0, eaters) / COOK_FULL);
+  const near = Math.min(1, Math.max(0, (COOK_FAR - dist) / (COOK_FAR - COOK_NEAR)));
+  return crowd * near;
 }
 
 export class Soundscape {
@@ -105,7 +126,10 @@ export class Soundscape {
     this.out.silence();
   }
 
-  /** Every 0.5 s walking and 0.33 s sprinting; the first step of a walk falls at once. */
+  /**
+   * Every 0.5 s walking and 0.33 s sprinting; crouched, CROUCH.stepInterval times as far apart as walking, at
+   * CROUCH.stepVolume. The first step of a walk falls at once.
+   */
   private footsteps(f: SoundFrame): void {
     const p = f.player;
     const speed = Math.hypot(p.x - this.lastX, p.z - this.lastZ) / f.dt; // NaN on the first frame
@@ -117,8 +141,13 @@ export class Soundscape {
       return;
     }
     if (this.stepWait <= 0) {
-      this.out.footstep(p.noisy);
-      this.stepWait += p.noisy ? A.stepSprint : A.stepWalk;
+      if (p.crouched) {
+        this.out.footstep(false, CONFIG.CROUCH.stepVolume);
+        this.stepWait += A.stepWalk * CONFIG.CROUCH.stepInterval;
+      } else {
+        this.out.footstep(p.noisy);
+        this.stepWait += p.noisy ? A.stepSprint : A.stepWalk;
+      }
     }
     this.stepWait -= f.dt;
   }
@@ -201,7 +230,7 @@ export class Soundscape {
     if ((this.repick -= f.dt) > 0) return;
     this.repick = A.grindRepick;
     const { x, z } = f.player;
-    const dist = (m: Mover): number => Math.hypot(m.position.x - x, m.position.z - z);
+    const dist = (m: Mover): number => Math.hypot(m.x - x, m.z - z);
     const byDistance = (a: Mover, b: Mover): number => dist(a) - dist(b);
     const wall = f.movers.filter((m) => !has(warning, m.id)).sort(byDistance);
     const chosen = [...[...warning].sort(byDistance), ...wall].slice(0, A.grindVoices);
@@ -211,7 +240,7 @@ export class Soundscape {
       this.grinding.delete(id);
     }
     for (const m of chosen) {
-      this.out.grindStart(m.id, m.position, has(warning, m.id));
+      this.out.grindStart(m.id, m, has(warning, m.id));
       this.grinding.add(m.id);
     }
   }

@@ -1,0 +1,312 @@
+/* A page, read in full. */
+.page-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-panel);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  box-sizing: border-box;
+}
+
+.page-overlay[hidden] {
+  display: none;
+}
+
+.page-sheet {
+  width: min(440px, 80vw);
+  padding: 26px 32px 18px;
+  background: var(--c-paper-2);
+  color: var(--c-ink);
+  border-radius: var(--r-1);
+  box-shadow: var(--sh-journal-sheet);
+  font: italic 17px/1.5 var(--font-serif);
+  overflow-wrap: anywhere;
+  transform: rotate(-1deg);
+}
+
+.page-title {
+  font-size: 15px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-style: normal;
+  opacity: 0.7;
+}
+
+.page-glyph {
+  display: flex;
+  justify-content: center;
+  margin: 6px 0 2px;
+}
+
+.page-glyph canvas {
+  width: 96px;
+  height: 96px;
+}
+
+.page-code {
+  text-align: center;
+  font-size: 13px;
+  font-style: normal;
+  opacity: 0.65;
+  margin-bottom: 12px;
+}
+
+.page-close {
+  margin-top: 14px;
+  text-align: right;
+  font: 12px var(--font-ui);
+  opacity: 0.6;
+}
+
+/* The Chart House board, read where it hangs: a pinned sheet over the view, clear of the HUD's top row. It holds nobody
+   still, so on a desktop it takes no pointer. Over the touch layer (z 4); the journal, later in the layer at the same
+   z, opens over it. ChartBoardPanel shrinks its text (--board-fit) until every line fits the sheet; on a phone or a
+   short screen it stops at a 12px floor and the sheet scrolls instead (the touch rule and the short-screen rule). */
+.chart-board {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-journal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* The top is the HUD row (to 56px) and the strip a two-line toast stands in over the sheet (about 72px). */
+  padding: calc(128px + var(--safe-top)) var(--safe-right) calc(12px + var(--safe-bottom)) var(--safe-left);
+  box-sizing: border-box;
+}
+
+.chart-board[hidden] {
+  display: none;
+}
+
+.chart-board-sheet {
+  --fit: var(--board-fit, 1);
+  width: min(560px, 86vw);
+  max-height: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 18px 26px 12px;
+  background: var(--c-paper-3);
+  color: var(--c-ink);
+  border-radius: var(--r-1);
+  box-shadow: var(--sh-journal-sheet);
+  font: calc(15px * var(--fit)) / 1.4 var(--font-serif);
+  overflow-wrap: anywhere;
+}
+
+.chart-board-title {
+  margin-bottom: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--c-journal-rule);
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+.chart-board-line {
+  margin-bottom: 0.45em;
+}
+
+.chart-board-foot {
+  margin-top: 10px;
+  text-align: right;
+  font: 12px var(--font-ui);
+  opacity: 0.6;
+}
+
+/* The keys on a desktop, the tap in touch mode. */
+.chart-board-tap {
+  display: none;
+}
+
+/* The exit panel takes the mouse, so it is the one overlay that receives pointer events. */
+.exit-panel {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-panel);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  box-sizing: border-box;
+  background: var(--c-scrim);
+  pointer-events: auto;
+  font-family: var(--font-ui);
+}
+
+.exit-panel[hidden] {
+  display: none;
+}
+
+.exit-panel-box {
+  padding: 20px var(--s-5);
+  border-radius: var(--r-2);
+  background: var(--c-panel);
+  box-shadow: 0 10px 50px var(--c-exit-drop), inset 0 0 0 1px var(--c-line);
+  color: var(--c-text);
+  text-align: center;
+}
+
+.exit-title {
+  margin-bottom: 14px;
+  font: italic 19px/1.25 var(--font-serif);
+  color: var(--c-muted);
+}
+
+/* The code from the player's own pages, on a strip of paper above the dials (M7). */
+.exit-strip {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  margin: 0 auto 14px;
+  padding: 6px 12px 16px;
+  width: max-content;
+  border-radius: 3px;
+  background: var(--c-paper-3);
+  box-shadow: 0 2px 8px var(--c-exit-strip-drop);
+}
+
+.exit-strip-cell {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.exit-strip-cell canvas {
+  width: 30px;
+  height: 30px;
+}
+
+.exit-strip-n {
+  position: absolute;
+  bottom: -13px;
+  font: 600 10px var(--font-ui);
+  color: var(--c-ink);
+  opacity: 0.6;
+}
+
+.exit-slots {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin-bottom: 18px;
+}
+
+.exit-slot {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--c-exit-well);
+  box-shadow: inset 0 0 0 2px var(--c-exit-rim), 0 0 12px var(--c-exit-glow);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.exit-slot canvas,
+.exit-key canvas {
+  width: 36px;
+  height: 36px;
+}
+
+.exit-keys {
+  display: grid;
+  grid-template-columns: repeat(6, 52px);
+  gap: 8px;
+  justify-content: center;
+}
+
+.exit-key,
+.exit-action {
+  border: 0;
+  border-radius: var(--r-1);
+  background: var(--c-button);
+  color: var(--c-exit-ink);
+  cursor: pointer;
+  font: 600 15px var(--font-ui);
+}
+
+.exit-key {
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.exit-key:hover,
+.exit-action:hover {
+  background: var(--c-button-hover);
+}
+
+.exit-key:focus-visible,
+.exit-action:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
+}
+
+.exit-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 16px;
+}
+
+.exit-action {
+  min-width: 96px;
+  padding: 10px 20px;
+}
+
+/* Touch: Clear and Close a finger's height (the glyph keys are 44 px or more already), compact included. */
+html.touch-input .exit-action {
+  min-height: 44px;
+}
+
+.exit-panel.buzz .exit-panel-box {
+  animation: buzz 0.45s linear;
+}
+
+.exit-panel.buzz .exit-slot {
+  box-shadow: inset 0 0 0 2px var(--c-danger), 0 0 16px var(--c-exit-wrong-glow);
+}
+
+.exit-panel.won .exit-slot {
+  box-shadow: inset 0 0 0 2px var(--c-exit-won), 0 0 22px var(--c-exit-won-glow);
+}
+
+@keyframes buzz {
+  0%, 100% { transform: translateX(0); }
+  15%, 55% { transform: translateX(-9px); }
+  35%, 75% { transform: translateX(9px); }
+}
+
+/* The fade to black (sleeping, being caught), over everything but the debug panel. */
+.fade {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-fade);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 calc(var(--s-4) + var(--safe-right)) 0 calc(var(--s-4) + var(--safe-left));
+  box-sizing: border-box;
+  background: var(--c-veil);
+}
+
+.fade-caption {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font: italic 30px/1.3 var(--font-serif);
+  letter-spacing: 0.08em;
+  color: var(--c-muted);
+}
+
+.fade[hidden] {
+  display: none;
+}
+

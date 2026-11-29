@@ -1,20 +1,23 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
-import { DIRS, EDGE_COUNT, MID, N, SIDE_UNIT, anchorOf, cellCenter, edgeCenter, edgeIsVertical } from '../core/grid';
-import type { Husk, HuskMode } from '../core/husk';
-import { gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPoseAt } from '../core/timeline';
+import { DIRS, EDGE_COUNT, MID, N, SIDE_UNIT, anchorOf, cellCenter, edgeCenter, edgeIsVertical, toGrid } from '../core/grid';
+import { isActive, type Husk, type HuskMode } from '../core/husk';
+import type { RunWalls } from '../core/shiftWalls';
+import { DOOR_BLOCKS_ABOVE, gatePoseAt, shiftPoseAt, stateIndexAt, vaultDoorPoseAt } from '../core/timeline';
 import type { World } from '../core/world';
 import { gateLeafCenter, shiftWallCenter } from '../core/wallBoxes';
 import type { PlayerState } from '../game/player';
 import type { WebGLInfo } from 'three';
+import { clampView, type MapView } from './pen';
 
 /** N lands this long before a wave, so the clock's own advance fires the wave and its events a moment later. */
 const WAVE_LEAD = 0.1;
 
 /**
  * Where the debug N key puts the clock: just before the next wave. Day and dusk lead into this cycle's night;
- * dawn and a night past its last wave lead into the next cycle's. The run has no last wave; the null return stays for
- * callers written when it had.
+ * dawn and a night past its last wave lead into the next cycle's. Wave 1 opens the night at t 0, so the jump to it
+ * lands at the end of dusk, and the clock's own advance then crosses nightfall. Already inside the lead, it stays put
+ * rather than step back in time. The run has no last wave; the null return stays for callers written when it had.
  */
 export function nextWaveJump(tp: TimePoint): TimePoint | null {
   if (tp.phase === 'night') {
@@ -22,7 +25,10 @@ export function nextWaveJump(tp: TimePoint): TimePoint | null {
     if (wave !== undefined) return { day: tp.day, phase: 'night', t: Math.max(tp.t, wave - WAVE_LEAD) };
   }
   const day = tp.phase === 'day' || tp.phase === 'dusk' ? tp.day : tp.day + 1;
-  return { day, phase: 'night', t: CONFIG.WAVE_TIMES[0] - WAVE_LEAD };
+  const lead = CONFIG.WAVE_TIMES[0] - WAVE_LEAD;
+  if (lead >= 0) return { day, phase: 'night', t: lead };
+  const t = CONFIG.DUSK + lead;
+  return { day, phase: 'dusk', t: tp.phase === 'dusk' ? Math.max(tp.t, t) : t };
 }
 
 /** The cycle whose dawn the debug D key wakes into: this one's, or the next one's when already in dawn. */
@@ -45,13 +51,26 @@ function parseKey(key: string): { code: string; alt: boolean } {
   return { code, alt };
 }
 
+/** The overlay's map shows this many cells across, around the player: the whole 155-cell grid is too small to read. */
+export const DEBUG_SPAN = 60;
+
+/** The window of the grid the overlay's map shows: DEBUG_SPAN cells centred on the player at (x, z) metres, kept on the grid. */
+export function debugWindow(x: number, z: number): MapView {
+  return clampView({ cx: toGrid(x), cy: toGrid(z), span: DEBUG_SPAN });
+}
+
 const MAP_PX_PER_M = 2;
 const HALF = (N * CONFIG.CELL) / 2;
-const MAP_SIZE = N * CONFIG.CELL * MAP_PX_PER_M;
+/** Canvas px per grid unit. */
+const UNIT = CONFIG.CELL * MAP_PX_PER_M;
+/** The fixed walls are drawn once for the whole grid; the map shows a DEBUG_SPAN window of it. */
+const BASE_SIZE = N * UNIT;
+const MAP_SIZE = DEBUG_SPAN * UNIT;
 const MAP_HZ = 15;
+/** World metres to px on the whole-grid base; the map's transform shifts that to its window. */
 const toPx = (m: number): number => (m + HALF) * MAP_PX_PER_M;
 
-/** What the overlay shows of the night: the Husks out now, how far they see the player, and god mode. */
+/** What the overlay shows of the night: every Husk out tonight, how far they see the player, and god mode. */
 export interface DebugNight {
   husks: readonly Husk[];
   sight: number;
@@ -59,11 +78,14 @@ export interface DebugNight {
 }
 
 const MODE_COLOR: Record<HuskMode, string> = {
-  patrol: '#9be89b', investigate: '#ffd84a', chase: '#ff4a4a', search: '#ff9a3c', sniff: '#d68cff', flush: '#ff5cc8', stunned: '#7cc4ff',
+  patrol: '#9be89b', investigate: '#ffd84a', chase: '#ff4a4a', search: '#ff9a3c', sniff: '#d68cff', flush: '#ff5cc8', stunned: '#7cc4ff', flee: '#4af0d8',
 };
+/** A Husk frozen out of the player's range. */
+const FROZEN_COLOR = 'rgba(170, 170, 170, 0.55)';
 
 /**
- * The ?debug=1 overlay: a top-down map of the walls and the player, clock readouts and FPS, and a key registry.
+ * The ?debug=1 overlay: a top-down map of the walls and the player in a DEBUG_SPAN-cell window that follows the player
+ * (debugWindow), clock readouts and FPS, and a key registry.
  * Game registers the clock keys; later tasks add theirs with addKey. With `reveal` set, the map also shows the
  * pages still to find, the exit and the vaults.
  */
@@ -80,6 +102,8 @@ export class DebugOverlay {
   private frames = 0;
   private since = -1;
   private lastDraw = -Infinity;
+  /** Whether a world point (metres) falls in the map's window, or a cell beyond it: set by each drawMap. */
+  private inWindow: (x: number, z: number) => boolean = () => true;
 
   constructor(uiRoot: HTMLElement, private readonly world: World, private readonly doc: Document = uiRoot.ownerDocument) {
     this.root = doc.createElement('div');
@@ -104,7 +128,10 @@ export class DebugOverlay {
   }
 
   /** Call once per frame. `now` is the rAF timestamp in ms; `pagesTaken` is indexed by page - 1. */
-  update(now: number, tp: TimePoint, player: PlayerState, timeScale: number, pagesTaken: readonly boolean[], night?: DebugNight): void {
+  update(
+    now: number, tp: TimePoint, player: PlayerState, timeScale: number, pagesTaken: readonly boolean[], night: DebugNight | undefined,
+    run: Readonly<RunWalls>,
+  ): void {
     this.frames++;
     if (this.since < 0) this.since = now;
     if (now - this.since >= 500) {
@@ -114,13 +141,14 @@ export class DebugOverlay {
     }
     if (now - this.lastDraw < 1000 / MAP_HZ) return;
     this.lastDraw = now;
+    const near = night ? night.husks.filter((h) => isActive(h, player.x, player.z)).length : 0;
     this.readout.textContent =
       `day ${tp.day}  ${tp.phase}  t ${tp.t.toFixed(1)}\n` +
       `state ${stateIndexAt(tp)}  time x${timeScale}\n` +
-      (night ? `husks ${night.husks.length}  sight ${night.sight} m${night.god ? '  GOD' : ''}\n` : '') +
+      (night ? `husks ${night.husks.length} (${near} near)  sight ${night.sight} m${night.god ? '  GOD' : ''}\n` : '') +
       `${this.fps.toFixed(0)} fps`;
-    this.drawMap(tp, player, pagesTaken);
-    if (night) this.drawHusks(night.husks);
+    this.drawMap(tp, player, pagesTaken, run);
+    if (night) this.drawHusks(night.husks, player);
   }
 
   dispose(): void {
@@ -139,10 +167,10 @@ export class DebugOverlay {
 
   private drawBase(): HTMLCanvasElement {
     const c = this.doc.createElement('canvas');
-    c.width = c.height = MAP_SIZE;
+    c.width = c.height = BASE_SIZE;
     const g = c.getContext('2d')!;
     g.fillStyle = 'rgba(20, 18, 14, 0.85)';
-    g.fillRect(0, 0, MAP_SIZE, MAP_SIZE);
+    g.fillRect(0, 0, BASE_SIZE, BASE_SIZE);
     const yard0 = toPx((CONFIG.YARD_MIN - MID) * CONFIG.CELL - CONFIG.CELL / 2);
     const yard1 = toPx((CONFIG.YARD_MAX - MID) * CONFIG.CELL + CONFIG.CELL / 2);
     g.fillStyle = 'rgba(70, 100, 50, 0.6)';
@@ -151,27 +179,35 @@ export class DebugOverlay {
     g.lineWidth = 1.5;
     g.beginPath();
     for (let e = 0; e < EDGE_COUNT; e++) if (this.world.fixed[e] === 1) segment(g, edgeCenter(e), edgeIsVertical(e), CONFIG.CELL);
-    g.rect(0.75, 0.75, MAP_SIZE - 1.5, MAP_SIZE - 1.5);
+    g.rect(0.75, 0.75, BASE_SIZE - 1.5, BASE_SIZE - 1.5);
     g.stroke();
     return c;
   }
 
-  private drawMap(tp: TimePoint, p: PlayerState, pagesTaken: readonly boolean[]): void {
+  /** The window around the player, then the walls and doors in it. Leaves the window's transform on for drawHusks. */
+  private drawMap(tp: TimePoint, p: PlayerState, pagesTaken: readonly boolean[], run: Readonly<RunWalls>): void {
     const g = this.ctx;
+    const win = debugWindow(p.x, p.z);
+    const reach = win.span / 2 + 1;
+    this.inWindow = (x, z) => Math.abs(toGrid(x) - win.cx) <= reach && Math.abs(toGrid(z) - win.cy) <= reach;
+    g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, MAP_SIZE, MAP_SIZE);
+    g.setTransform(1, 0, 0, 1, -(win.cx - win.span / 2) * UNIT, -(win.cy - win.span / 2) * UNIT);
     g.drawImage(this.base, 0, 0);
     g.lineWidth = 2;
 
     const shift = shiftPoseAt(this.world, tp);
     for (const sw of this.world.shiftWalls) {
       const pose = shift[sw.id];
+      const c = shiftWallCenter(sw, pose);
+      if (!this.inWindow(c.x, c.z)) continue;
       g.strokeStyle = pose > 0 && pose < 1 ? '#ffb040' : '#6fa8d8';
       g.beginPath();
-      segment(g, shiftWallCenter(sw, pose), edgeIsVertical(sw.edges[0]), CONFIG.CELL);
+      segment(g, c, edgeIsVertical(sw.edges[0]), CONFIG.CELL);
       g.stroke();
     }
 
-    const gate = gatePoseAt(tp);
+    const gate = gatePoseAt(tp, run.gatesHeld);
     if (gate > 0) {
       g.strokeStyle = '#e0e0e0';
       g.beginPath();
@@ -184,12 +220,18 @@ export class DebugOverlay {
 
     this.world.vaults.forEach((v) => {
       const c = edgeCenter(v.door);
-      const open = vaultDoorPoseAt(v, tp) <= 0.1;
+      const open = vaultDoorPoseAt(v, tp) <= DOOR_BLOCKS_ABOVE;
       g.strokeStyle = open ? 'rgba(200, 120, 70, 0.35)' : '#c87846';
       g.beginPath();
       segment(g, c, edgeIsVertical(v.door), CONFIG.CELL);
       g.stroke();
     });
+
+    const core = this.world.base.sealed.door;
+    g.strokeStyle = run.coreDoorOpen ? 'rgba(200, 120, 70, 0.35)' : '#c87846';
+    g.beginPath();
+    segment(g, edgeCenter(core), edgeIsVertical(core), CONFIG.CELL);
+    g.stroke();
 
     if (this.reveal) this.drawReveal(pagesTaken);
 
@@ -204,15 +246,26 @@ export class DebugOverlay {
     g.stroke();
   }
 
-  /** Each Husk as a dot coloured by its mode, with a facing tick and the mode written beside it. */
-  private drawHusks(husks: readonly Husk[]): void {
+  /**
+   * Every Husk: one in the player's range as a dot coloured by its mode, with a facing tick and the mode written beside
+   * it; one frozen out of range as a small grey dot.
+   */
+  private drawHusks(husks: readonly Husk[], p: PlayerState): void {
     const g = this.ctx;
     g.lineWidth = 1.5;
     g.font = '9px ui-monospace, Menlo, monospace';
     g.textAlign = 'left';
     g.textBaseline = 'middle';
     for (const h of husks) {
+      if (!this.inWindow(h.x, h.z)) continue;
       const x = toPx(h.x), z = toPx(h.z);
+      if (!isActive(h, p.x, p.z)) {
+        g.fillStyle = FROZEN_COLOR;
+        g.beginPath();
+        g.arc(x, z, 2, 0, Math.PI * 2);
+        g.fill();
+        continue;
+      }
       g.fillStyle = g.strokeStyle = MODE_COLOR[h.mode];
       g.beginPath();
       g.arc(x, z, 3.5, 0, Math.PI * 2);
@@ -249,7 +302,7 @@ export class DebugOverlay {
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     for (const pp of this.world.pages) {
-      if (pagesTaken[pp.page - 1]) continue;
+      if (pp.held || pagesTaken[pp.page - 1]) continue; // a held page hangs on no wall
       const a = anchorOf(pp.cell, pp.side);
       g.fillStyle = '#ffd84a';
       g.beginPath();

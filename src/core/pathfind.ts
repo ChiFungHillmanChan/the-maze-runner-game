@@ -1,13 +1,15 @@
+import { CONFIG } from '../config';
 import { N, CELL_COUNT, V_EDGES, type Walls } from './grid';
 
 const queue = new Int32Array(CELL_COUNT);
 
 /**
  * Multi-source BFS over open edges. Returns steps from the nearest start per cell,
- * or -1 where unreachable. Hot path (called thousands of times in tests), so it uses
- * typed arrays and a shared flat queue instead of allocating per call.
+ * or -1 where unreachable or, when `maxDist` is given, more than `maxDist` steps away: the search stops there.
+ * Hot path (called thousands of times in tests), so it uses typed arrays and a shared
+ * flat queue instead of allocating per call.
  */
-export function bfsDistances(walls: Walls, starts: number[]): Int32Array {
+export function bfsDistances(walls: Walls, starts: number[], maxDist = Infinity): Int32Array {
   const dist = new Int32Array(CELL_COUNT).fill(-1);
   let head = 0, tail = 0;
   for (const s of starts) {
@@ -18,6 +20,7 @@ export function bfsDistances(walls: Walls, starts: number[]): Int32Array {
   }
   while (head < tail) {
     const c = queue[head++];
+    if (dist[c] >= maxDist) break; // cells leave the queue nearest first, so every cell still in it is as far
     const x = c % N, y = (c - x) / N;
     const d = dist[c] + 1;
     // N, E, S, W; edge indices follow grid.ts (vertical edges first, then horizontal).
@@ -77,9 +80,11 @@ function heapPop(): number {
 
 /**
  * Shortest cell path from `from` to `to` over open edges, including both ends, or null when `to` is unreachable.
- * Manhattan distance is the heuristic, so the path is as short as a BFS one. Deterministic for given walls.
+ * Manhattan distance is the heuristic, so the path is as short as a BFS one. Deterministic for given walls. It gives
+ * up, null too, after expanding `maxNodes` cells: a target walled off from `from` then costs a bounded search, not
+ * the whole maze.
  */
-export function astar(walls: Walls, from: number, to: number): number[] | null {
+export function astar(walls: Walls, from: number, to: number, maxNodes: number = CONFIG.HUSKS.maxNodes): number[] | null {
   if (++stamp === 0xffffffff) { seen.fill(0); closed.fill(0); stamp = 1; }
   const tx = to % N, ty = (to - tx) / N;
   const h = (c: number): number => { const x = c % N; return Math.abs(x - tx) + Math.abs((c - x) / N - ty); };
@@ -98,6 +103,7 @@ export function astar(walls: Walls, from: number, to: number): number[] | null {
     heapPush((g + hn) * H_SCALE + hn, n);
   };
 
+  let expanded = 0;
   while (heapSize > 0) {
     const c = heapPop();
     if (closed[c] === stamp) continue;
@@ -106,6 +112,7 @@ export function astar(walls: Walls, from: number, to: number): number[] | null {
       for (let k = to; k !== -1; k = parent[k]) path.push(k);
       return path.reverse();
     }
+    if (expanded++ === maxNodes) return null;
     closed[c] = stamp;
     const x = c % N, y = (c - x) / N;
     const g = gCost[c] + 1;

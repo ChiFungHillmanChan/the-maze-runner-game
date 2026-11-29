@@ -1,0 +1,186 @@
+import * as THREE from 'three';
+import { expect, test } from 'vitest';
+import { BASE_PATHS, BASE_PROPS, BASE_WALL_FACE, footprint, type BaseBox } from '../../../src/core/baseLayout';
+import { EDGE_BAND, FIRE_RING, PATH_OUT, PLOTS, RIBBONS, bandOf, buildPaths, dirtShade } from '../../../src/render/base/paths';
+import { FIRE_CLEAR, YARD_HALF, grassShare } from '../../../src/render/gfx/paint/baseMask';
+import { Surfaces } from '../../../src/render/gfx/surfaces';
+import { drawCost } from '../drawCost';
+
+// The yard's worn paths and its dirt plots, one soft-edged mesh of dirt.
+
+test('the paths lie just over the ground from gate to gate, soft-edged, one draw', () => {
+  const p = buildPaths(new Surfaces('high', null)), box = new THREE.Box3().setFromObject(p), m = p.material as THREE.MeshStandardMaterial;
+  expect(box.min.y).toBeGreaterThan(0.002); expect(box.max.y).toBeLessThan(0.02);
+  expect(box.max.x - box.min.x).toBeGreaterThan(2 * YARD_HALF - 1); expect(box.max.z - box.min.z).toBeGreaterThan(2 * YARD_HALF - 1);
+  expect(m.alphaMap!.channel).toBe(1); expect(m.alphaMap!.colorSpace).toBe(THREE.NoColorSpace); expect(m.transparent && !m.depthWrite).toBe(true);
+  expect(drawCost(p)).toMatchObject({ draws: 1, casting: 0 }); expect(p.geometry.getAttribute('uv1')).toBeTruthy();
+});
+
+const s = new Surfaces('high', null), paths = buildPaths(s);
+paths.updateMatrixWorld(true);
+const ray = new THREE.Raycaster();
+const DOWN = new THREE.Vector3(0, -1, 0);
+/** Every layer of dirt over (x, z), each with its uv (world metres) and uv1 (along in metres, across 0..1). */
+function layers(x: number, z: number): { uv: THREE.Vector2; uv1: THREE.Vector2 }[] {
+  ray.set(new THREE.Vector3(x, 5, z), DOWN);
+  return ray.intersectObject(paths).map((hit) => ({ uv: hit.uv!, uv1: hit.uv1! }));
+}
+/** The first layer of dirt over (x, z), or null for none. */
+const under = (x: number, z: number): { uv: THREE.Vector2; uv1: THREE.Vector2 } | null => layers(x, z)[0] ?? null;
+/** Whole dirt, whatever the edge's noise: pathedge is opaque wherever its v is within 0.025 of the middle (edge ≥ 0.95). */
+const whole = (x: number, z: number): boolean => layers(x, z).some((h) => Math.abs(h.uv1.y - 0.5) <= 0.025);
+const inset = (b: BaseBox, d: number): BaseBox => ({ minX: b.minX + d, maxX: b.maxX - d, minZ: b.minZ + d, maxZ: b.maxZ - d });
+const grid = (b: BaseBox, step: number): [number, number][] => {
+  const out: [number, number][] = [];
+  for (let x = b.minX; x <= b.maxX + 1e-9; x += Math.min(step, Math.max(b.maxX - b.minX, 1e-3))) {
+    for (let z = b.minZ; z <= b.maxZ + 1e-9; z += Math.min(step, Math.max(b.maxZ - b.minZ, 1e-3))) out.push([x, z]);
+  }
+  return out;
+};
+
+test('it wears the dirt, in metres, and the path edge\'s alpha on the second UV set, clamped across', () => {
+  const m = paths.material as THREE.MeshStandardMaterial, dirt = s.set('dirt'), edge = s.set('pathedge');
+  expect(paths.name).toBe('basePaths');
+  expect(m.map).toBe(dirt.map); expect(m.normalMap).toBe(dirt.normalMap); expect(m.roughness).toBe(dirt.rough);
+  expect(m.alphaMap).toBe(edge.map); expect(m.alphaMap!.wrapT).toBe(THREE.ClampToEdgeWrapping);
+  expect(m.polygonOffset).toBe(true); expect(m.polygonOffsetFactor).toBe(-2); expect(m.polygonOffsetUnits).toBe(-2);
+  expect(paths.receiveShadow).toBe(true); expect(paths.castShadow).toBe(false);
+  expect(paths.position.y).toBe(0.006);
+  // (Minor b) drawn first of the see-through things, so the fire's haze, smoke and sparks lie over the dirt, never under it.
+  expect(paths.renderOrder).toBe(-1);
+  for (const [x, z] of [[0.3, 20.7], [-31.2, -1.5], [2.5, -40]]) {
+    const h = under(x, z)!;
+    expect(h.uv.x).toBeCloseTo(x, 4); expect(h.uv.y).toBeCloseTo(-z, 4); // u east, v north, in metres
+  }
+});
+
+test('every path is dirt from end to end, whole down its middle, and ragged only at its sides', () => {
+  for (const b of BASE_PATHS) {
+    for (const [x, z] of grid(inset(b, 0.02), 1.5)) expect(under(x, z), `${x}, ${z}`).not.toBeNull();
+    // Whole once the soft band is crossed: EDGE_BAND from the ribbon's side, which is PATH_OUT outside the box.
+    const alongX = b.maxX - b.minX > b.maxZ - b.minZ, band = EDGE_BAND - PATH_OUT + 0.01;
+    const middle = alongX ? { ...b, minZ: b.minZ + band, maxZ: b.maxZ - band } : { ...b, minX: b.minX + band, maxX: b.maxX - band };
+    for (const [x, z] of grid(inset(middle, 0.02), 1.5)) expect(whole(x, z), `${x}, ${z}`).toBe(true);
+  }
+});
+
+test('the edge\'s noise runs along each path in metres: a copy a metre, as pathedge is painted', () => {
+  const a = under(-0.3, 30.25)!, b = under(-0.3, 31.25)!, c = under(30.25, 1.1)!, d = under(31.25, 1.1)!;
+  expect(Math.abs(b.uv1.x - a.uv1.x)).toBeCloseTo(1, 4);
+  expect(Math.abs(d.uv1.x - c.uv1.x)).toBeCloseTo(1, 4);
+  expect(a.uv1.y).toBeCloseTo(0.5, 6);
+});
+
+test('each ribbon is its path grown PATH_OUT across; a spur runs on EDGE_BAND into the cross path, so its square end never shows', () => {
+  expect(RIBBONS.length).toBe(BASE_PATHS.length);
+  BASE_PATHS.forEach((b, i) => {
+    const r = RIBBONS[i], alongX = b.maxX - b.minX > b.maxZ - b.minZ;
+    expect(r.along).toBe(alongX ? 'x' : 'z');
+    const [lo, hi] = alongX ? [r.box.minZ, r.box.maxZ] : [r.box.minX, r.box.maxX];
+    const [blo, bhi] = alongX ? [b.minZ, b.maxZ] : [b.minX, b.maxX];
+    expect(lo).toBeCloseTo(blo - PATH_OUT, 9); expect(hi).toBeCloseTo(bhi + PATH_OUT, 9);
+    const [a0, a1] = alongX ? [r.box.minX, r.box.maxX] : [r.box.minZ, r.box.maxZ];
+    const [b0, b1] = alongX ? [b.minX, b.maxX] : [b.minZ, b.maxZ];
+    if (i < 2) { // the cross paths: gate to gate, and no further
+      expect([a0, a1]).toEqual([b0, b1]);
+      return;
+    }
+    // A spur: its end nearer the centre line runs EDGE_BAND into the cross path, its door end PATH_OUT under the door.
+    const inner = Math.abs(b0) < Math.abs(b1) ? 0 : 1;
+    expect(inner === 0 ? b0 - a0 : a1 - b1).toBeCloseTo(EDGE_BAND, 9);
+    expect(inner === 0 ? a1 - b1 : b0 - a0).toBeCloseTo(PATH_OUT, 9);
+    // And where it ends, the cross path's dirt is whole.
+    const mid = alongX ? (b.minZ + b.maxZ) / 2 : (b.minX + b.maxX) / 2, end = inner === 0 ? a0 : a1;
+    expect(whole(alongX ? end : mid, alongX ? mid : end)).toBe(true);
+  });
+});
+
+test('P2: a plot of whole dirt under every field and under the herb bed, ragged round its edge, in the same draw', () => {
+  for (const kind of ['field', 'herbBed'] as const) {
+    for (const p of BASE_PROPS.filter((q) => q.kind === kind)) {
+      const b = footprint(p);
+      for (const [x, z] of grid(b, 0.75)) expect(whole(x, z), `${p.id} at ${x}, ${z}`).toBe(true);
+      // Its edge is soft beyond the footprint, and gone a band's width out.
+      // Its south side (the fields stand 3 m apart east and west, where their plots meet).
+      expect(under(p.x, b.maxZ + PATH_OUT + 0.1)).not.toBeNull();
+      expect(whole(p.x, b.maxZ + PATH_OUT + 0.1)).toBe(false);
+      expect(under(p.x, b.maxZ + PLOTS.find((q) => q.id === p.id)!.out + 0.05)).toBeNull();
+    }
+  }
+  expect(PLOTS.map((q) => q.id)).toEqual(expect.arrayContaining(['field1', 'field2', 'field3', 'field4', 'herbBed']));
+  expect(drawCost(paths).draws).toBe(1);
+});
+
+test('the fire\'s ring of trodden earth and the goats\' pen are dirt too', () => {
+  const fire = BASE_PROPS.find((p) => p.kind === 'campfire')!, pen = BASE_PROPS.find((p) => p.kind === 'pen')!;
+  // The ring runs as far as the mask grows no grass round the fire (Task 11 raised it from 3.5 m to clear the seats).
+  expect(FIRE_RING).toBe(FIRE_CLEAR);
+  expect(FIRE_RING).toBe(3.8);
+  for (let a = 0; a < 12; a++) {
+    const t = (a / 12) * Math.PI * 2;
+    expect(whole(fire.x + 2 * Math.cos(t), fire.z + 2 * Math.sin(t))).toBe(true);
+    expect(under(fire.x + (FIRE_RING - 0.1) * Math.cos(t), fire.z + (FIRE_RING - 0.1) * Math.sin(t))).not.toBeNull();
+    expect(under(fire.x + (FIRE_RING + 0.1) * Math.cos(t), fire.z + (FIRE_RING + 0.1) * Math.sin(t))).toBeNull();
+  }
+  for (const [x, z] of grid(footprint(pen), 1)) expect(whole(x, z), `pen at ${x}, ${z}`).toBe(true);
+});
+
+/** How far (x, z) is from the box `b` (0 inside it). */
+const outside = (b: BaseBox, x: number, z: number): number =>
+  Math.hypot(Math.max(0, b.minX - x, x - b.maxX), Math.max(0, b.minZ - z, z - b.maxZ));
+
+test('a plot\'s band meets itself all round: u runs on round its corners and closes on a whole metre', () => {
+  for (const plot of PLOTS) {
+    const band = bandOf(plot), first = band[0], last = band.at(-1)!;
+    expect([last.x, last.z, last.ox, last.oz]).toEqual([first.x, first.z, first.ox, first.oz]);
+    expect(first.u).toBe(0);
+    expect(Math.abs(last.u - Math.round(last.u))).toBeLessThan(1e-9);
+    expect(last.u).toBeGreaterThanOrEqual(1);
+    for (let i = 1; i < band.length; i++) {
+      const a = band[i - 1], b = band[i];
+      // u grows by the middle of the band's own step, give or take the rounding to a whole metre.
+      const step = Math.hypot((a.x + a.ox) / 2 - (b.x + b.ox) / 2, (a.z + a.oz) / 2 - (b.z + b.oz) / 2);
+      expect(b.u - a.u, plot.id).toBeGreaterThanOrEqual(step * 0.95);
+      expect(b.u - a.u, plot.id).toBeLessThanOrEqual(step * 1.05 + 1e-9);
+    }
+    for (const b of band) {
+      expect(outside(plot.core, b.x, b.z)).toBeCloseTo(plot.out - EDGE_BAND, 9);
+      expect(outside(plot.core, b.ox, b.oz)).toBeCloseTo(plot.out, 9);
+    }
+  }
+  // Midway round its band, the plot's own dirt is half way through its soft edge.
+  const field = PLOTS.find((p) => p.id === 'field1')!, h = layers(field.core.minX + 3.3, field.core.maxZ + field.out - EDGE_BAND / 2);
+  expect(h.length).toBe(1);
+  expect(h[0].uv1.y).toBeCloseTo(0.25, 6);
+});
+
+test('the dirt is shaded in patches larger than its 2 m copy, so a long path shows no checker', () => {
+  expect((paths.material as THREE.MeshStandardMaterial).vertexColors).toBe(true);
+  const c = paths.geometry.getAttribute('color'), pos = paths.geometry.getAttribute('position');
+  let lo = Infinity, hi = -Infinity, sum = 0;
+  for (let i = 0; i < c.count; i++) {
+    expect(c.getY(i)).toBe(c.getX(i)); expect(c.getZ(i)).toBe(c.getX(i)); // light and dark, not a tint
+    expect(c.getX(i)).toBeCloseTo(dirtShade(pos.getX(i), pos.getZ(i)), 6);
+    lo = Math.min(lo, c.getX(i)); hi = Math.max(hi, c.getX(i)); sum += c.getX(i);
+  }
+  expect(lo).toBeGreaterThanOrEqual(0.84); expect(hi).toBeLessThanOrEqual(1.16);
+  expect(hi - lo).toBeGreaterThan(0.15);
+  expect(Math.abs(sum / c.count - 1)).toBeLessThan(0.05);
+  // Down the cross path, spots a copy apart (the same texels) are often shaded apart.
+  let apart = 0, all = 0;
+  for (let z = -60; z < 60; z += 2, all++) if (Math.abs(dirtShade(0.3, z) - dirtShade(0.3, z + 2)) > 0.03) apart++;
+  expect(apart / all).toBeGreaterThan(0.3);
+  // Its cells are at most CELL (1 m) along a path, so the shade follows the patches.
+  const a = under(-0.3, 30.25)!, b = under(-0.3, 30.75)!;
+  expect(a).not.toBeNull(); expect(b).not.toBeNull();
+});
+
+test('nothing beyond the base\'s walls, and nothing but flat ground', () => {
+  const box = new THREE.Box3().setFromObject(paths);
+  expect(box.min.x).toBeGreaterThanOrEqual(-BASE_WALL_FACE - 1e-6); expect(box.max.x).toBeLessThanOrEqual(BASE_WALL_FACE + 1e-6);
+  expect(box.min.z).toBeGreaterThanOrEqual(-BASE_WALL_FACE - 1e-6); expect(box.max.z).toBeLessThanOrEqual(BASE_WALL_FACE + 1e-6);
+  const n = paths.geometry.getAttribute('normal');
+  for (let i = 0; i < n.count; i++) expect(n.getY(i)).toBe(1);
+  const uv1 = paths.geometry.getAttribute('uv1');
+  for (let i = 0; i < uv1.count; i++) expect(uv1.getY(i) >= 0 && uv1.getY(i) <= 1).toBe(true);
+});

@@ -1,10 +1,18 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { promptText, useLabel } from '../../src/game/gameUi';
-import { FingerTracker, controlsShown, engagedAfter, pressEndsTouch, shouldGate, stickVector, touchModeAtLoad, touchModeWanted, zoneAt } from '../../src/game/touch';
+import { promptText, useLabel, useText } from '../../src/game/gameUi';
+import { withTouch, type InputFrame } from '../../src/game/input';
+import { newPlayer, stepPlayer } from '../../src/game/player';
+import {
+  FingerTracker, controlsShown, crouchLabel, engagedAfter, pressEndsTouch, shouldGate, stickVector, touchFrame, touchModeAtLoad, touchModeWanted,
+  zoneAt, type TouchFrame,
+} from '../../src/game/touch';
 import { CONTROLS_LINE } from '../../src/ui/controls';
+import { TouchSource } from '../../src/ui/touchControls';
 import { goFullscreenLandscape } from '../../src/ui/fullscreen';
-import { HINT_MAX, HINT_MIN, hintFloor, journalFoot } from '../../src/ui/journal';
+import {
+  HINT_MAX, HINT_MIN, HINT_STEP, PEOPLE_FIT_MAX, PEOPLE_FIT_MIN, PEOPLE_FIT_STEP, fitDown, hintFloor, journalFoot, peopleFitFloor,
+} from '../../src/ui/journal';
 import { menuHint, resumeHeading } from '../../src/ui/menus';
 import { pageCloseHint } from '../../src/ui/overlays';
 import { ROTATE_NOTE, ROTATE_TEXT } from '../../src/ui/rotateGate';
@@ -30,6 +38,99 @@ test('the stick reads analog and sprints at full tilt', () => {
   const diagonal = stickVector(40, -40); // full tilt, forward ~0.71: a sprint
   expect(Math.hypot(diagonal.forward, diagonal.strafe)).toBeCloseTo(1);
   expect(diagonal.sprint).toBe(true);
+});
+
+test('the Crouch button toggles, and its label follows', () => {
+  expect(crouchLabel(false)).toBe('Crouch');
+  expect(crouchLabel(true)).toBe('Stand');
+  const keys: InputFrame = {
+    forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
+    pen: false,
+  };
+  const none: TouchFrame = {
+    forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
+    skipHeld: false,
+  };
+  const tap: TouchFrame = { ...none, crouch: true };
+  const p = newPlayer(0);
+  const frame = (t: TouchFrame) => stepPlayer(p, withTouch(keys, t), () => [], 1 / 60);
+  frame(tap);
+  expect(crouchLabel(p.crouched)).toBe('Stand');
+  frame(none); // a tap is one press: the next frame leaves it be
+  expect(crouchLabel(p.crouched)).toBe('Stand');
+  frame(tap);
+  expect(crouchLabel(p.crouched)).toBe('Crouch');
+});
+
+test('on touch a crouched player at full tilt creeps on; only Stand stands them up', () => {
+  const P = CONFIG.PLAYER, dt = 1 / 60;
+  const keys: InputFrame = {
+    forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
+    pen: false,
+  };
+  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false };
+  const fingers = new FingerTracker();
+  fingers.down(1, 100, 300, 'stick');
+  fingers.move(1, 100, 300 - R); // full tilt straight ahead: a sprint, standing
+  const p = newPlayer(0);
+  /** The Crouch button's player, as GameUi tells it after each frame (setCrouched). */
+  let shown = false;
+  /** One frame as the run has it: TouchSource.poll's frame, the step, then the button's label. Metres a second walked. */
+  const frame = (tap: boolean, k: InputFrame = keys): number => {
+    const z = p.z;
+    stepPlayer(p, withTouch(k, touchFrame(fingers.take(), { ...taps, crouch: tap }, shown)), () => [], dt);
+    shown = p.crouched;
+    return (z - p.z) / dt; // yaw 0 faces north, -z
+  };
+  expect(frame(false)).toBeCloseTo(P.sprint);
+  expect(frame(true)).toBeCloseTo(CONFIG.CROUCH.walk); // a tap on Crouch at full tilt creeps at once
+  for (let i = 0; i < 60; i++) expect(frame(false)).toBeCloseTo(CONFIG.CROUCH.walk); // a second on, still creeping
+  expect(p.crouched).toBe(true);
+  expect(p.noisy).toBe(false);
+  expect(crouchLabel(shown)).toBe('Stand');
+  expect(frame(true)).toBeCloseTo(P.sprint); // a tap on Stand at full tilt gets up and sprints in the same frame
+  expect(crouchLabel(shown)).toBe('Crouch');
+  // A keyboard's Shift still stands a crouched player up and sprints (desktop, or ?touch=1 with keys).
+  frame(true);
+  expect(p.crouched).toBe(true);
+  expect(frame(false, { ...keys, sprint: true })).toBeCloseTo(P.sprint);
+  expect(p.crouched).toBe(false);
+});
+
+test('useHeld follows the touch Use finger', () => {
+  const f = new FingerTracker();
+  expect(f.useHeld).toBe(false);
+  expect(f.down(7, 760, 330, 'use')).toBe(true); // the Use button's finger, down
+  expect(f.useHeld).toBe(true);
+  // A thumb on the stick and a look drag come and go beside it; the Use finger holds on, and turns nothing.
+  f.down(8, 100, 300, 'stick');
+  f.down(9, 500, 200, 'look');
+  f.move(8, 100, 300 - R);
+  f.move(7, 790, 300); // sliding on the button
+  expect(f.take()).toMatchObject({ forward: 1, lookDX: 0, lookDY: 0 });
+  f.up(8);
+  f.up(9);
+  expect(f.useHeld).toBe(true);
+  expect(f.down(10, 770, 320, 'use')).toBe(false); // one Use finger at a time
+  f.up(7); // lifted
+  expect(f.useHeld).toBe(false);
+  f.down(7, 760, 330, 'use');
+  f.cancel(7); // the browser took it
+  expect(f.useHeld).toBe(false);
+  f.down(7, 760, 330, 'use');
+  f.release(); // hidden, or portrait
+  expect(f.useHeld).toBe(false);
+  // The frame TouchSource sends carries it, and Input ORs it with a held E.
+  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false };
+  const move = { forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 };
+  expect(touchFrame(move, taps, false, true).useHeld).toBe(true);
+  expect(touchFrame(move, taps, false, false).useHeld).toBe(false);
+  const keys: InputFrame = {
+    forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
+    pen: false,
+  };
+  expect(withTouch(keys, touchFrame(move, taps, false, true)).useHeld).toBe(true);
+  expect(withTouch({ ...keys, useHeld: true }, touchFrame(move, taps, false, false)).useHeld).toBe(true);
 });
 
 test('cancel releases the stick (Review Focus 1)', () => {
@@ -235,13 +336,121 @@ test('fullscreen helper: asks for full screen then a landscape lock; refusals an
 });
 
 test('the controls are up while the run plays, and under the journal while drawing; never under a menu', () => {
-  expect(controlsShown(true, null, false)).toBe(true);
-  expect(controlsShown(true, 'menu', true)).toBe(true); // the pen: up, but under the journal
-  expect(controlsShown(true, 'menu', false)).toBe(false); // settings, the title or the exit panel
-  expect(controlsShown(true, 'focus', false)).toBe(false); // the pause menu
-  expect(controlsShown(true, 'ended', false)).toBe(false); // the end screen
-  expect(controlsShown(true, 'locking', false)).toBe(false);
-  expect(controlsShown(false, null, false)).toBe(false); // desktop
+  expect(controlsShown(true, null, false)).toBe('all');
+  expect(controlsShown(true, 'menu', true)).toBe('all'); // the pen: up, but under the journal
+  expect(controlsShown(true, 'menu', false)).toBe('none'); // settings, the title or the exit panel
+  expect(controlsShown(true, 'focus', false)).toBe('none'); // the pause menu
+  expect(controlsShown(true, 'ended', false)).toBe('none'); // the end screen
+  expect(controlsShown(true, 'locking', false)).toBe('none');
+  expect(controlsShown(true, 'talk', false)).toBe('none');
+  expect(controlsShown(false, null, false)).toBe('none'); // desktop
+});
+
+test('during a scene only Skip shows, and the Skip finger is held until it lifts', () => {
+  expect(controlsShown(true, 'scene', false)).toBe('skip');
+  expect(controlsShown(true, 'scene', true)).toBe('skip');
+  expect(controlsShown(false, 'scene', false)).toBe('none'); // desktop: Space or Esc
+  const f = new FingerTracker();
+  expect(f.skipHeld).toBe(false);
+  expect(f.down(3, 760, 180, 'skip')).toBe(true);
+  expect(f.skipHeld).toBe(true);
+  expect(f.down(4, 770, 190, 'skip')).toBe(false); // one Skip finger at a time
+  expect(f.useHeld).toBe(false); // it is not the Use finger
+  f.up(3);
+  expect(f.skipHeld).toBe(false);
+  f.down(3, 760, 180, 'skip');
+  f.release(); // the controls changed (the scene ended): a finger still down must land again
+  expect(f.skipHeld).toBe(false);
+  // The frame TouchSource sends carries it, and Input ORs it with Space or Esc held.
+  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false };
+  const move = { forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 };
+  expect(touchFrame(move, taps, false, false, true).skipHeld).toBe(true);
+  expect(touchFrame(move, taps, false).skipHeld).toBe(false);
+  const keys: InputFrame = {
+    forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
+    pen: false, skipHeld: false,
+  };
+  expect(withTouch(keys, touchFrame(move, taps, false, false, true)).skipHeld).toBe(true);
+  expect(withTouch({ ...keys, skipHeld: true }, touchFrame(move, taps, false)).skipHeld).toBe(true);
+  expect(withTouch(keys, touchFrame(move, taps, false)).skipHeld).toBe(false);
+});
+
+// The touch layer itself, on just enough of a DOM to build it (Node has none): elements that are event targets, with a
+// class list, a hidden flag, children and a style.
+class FakeEl extends EventTarget {
+  className = '';
+  textContent = '';
+  type = '';
+  hidden = false;
+  clientWidth = 800;
+  readonly kids: FakeEl[] = [];
+  readonly style = { transform: '', setProperty: (): void => {} };
+  private readonly extra = new Set<string>();
+  readonly classList = {
+    add: (c: string) => void this.extra.add(c),
+    remove: (c: string) => void this.extra.delete(c),
+    toggle: (c: string, on?: boolean) => void ((on ?? !this.has(c)) ? this.extra.add(c) : this.extra.delete(c)),
+    contains: (c: string) => this.has(c),
+  };
+  constructor(readonly ownerDocument: unknown) {
+    super();
+  }
+  has(c: string): boolean {
+    return this.className.split(' ').includes(c) || this.extra.has(c);
+  }
+  appendChild(c: FakeEl): FakeEl {
+    this.kids.push(c);
+    return c;
+  }
+  append(...cs: FakeEl[]): void {
+    for (const c of cs) this.appendChild(c);
+  }
+  setAttribute(): void {}
+  setPointerCapture(): void {}
+  /** Every element below this one with all of a `.a.b` selector's classes. */
+  querySelectorAll(selector: string): FakeEl[] {
+    const want = selector.split('.').filter(Boolean);
+    return this.kids.flatMap((k) => [...(want.every((c) => k.has(c)) ? [k] : []), ...k.querySelectorAll(selector)]);
+  }
+  find(c: string): FakeEl {
+    const hit = this.querySelectorAll(`.${c}`)[0];
+    if (!hit) throw new Error(`no .${c}`);
+    return hit;
+  }
+}
+
+const pointer = (type: string, pointerId: number, clientX = 700, clientY = 180) =>
+  Object.assign(new Event(type, { cancelable: true }), { pointerId, clientX, clientY, button: 0 });
+
+test('in a scene the touch layer is up with only its Skip button: the class hides the rest, and the stick and look do nothing', () => {
+  const doc = { createElement: () => new FakeEl(doc) };
+  const ui = new FakeEl(doc);
+  const touch = new TouchSource(ui as unknown as HTMLElement);
+  const root = ui.kids[0], skip = root.find('touch-skip');
+  expect(root.hidden).toBe(true);
+  touch.show('all');
+  expect([root.hidden, root.has('touch-filming')]).toEqual([false, false]);
+  touch.show('skip');
+  expect([root.hidden, root.has('touch-filming')]).toEqual([false, true]); // CSS hides all but Skip under it
+  skip.dispatchEvent(pointer('pointerdown', 7));
+  expect(skip.has('down')).toBe(true);
+  expect(touch.poll().skipHeld).toBe(true);
+  expect(touch.poll().skipHeld).toBe(true); // held, not tapped
+  // A thumb elsewhere on the glass neither walks nor looks while the scene plays.
+  root.dispatchEvent(pointer('pointerdown', 8, 50, 300));
+  root.dispatchEvent(pointer('pointermove', 8, 50, 200));
+  root.dispatchEvent(pointer('pointerdown', 9, 600, 300));
+  root.dispatchEvent(pointer('pointermove', 9, 650, 300));
+  expect(touch.poll()).toMatchObject({ forward: 0, lookDX: 0, skipHeld: true });
+  root.dispatchEvent(pointer('pointerup', 7)); // the lift bubbles to the layer, which lets go of it
+  expect(touch.poll().skipHeld).toBe(false);
+  // The scene ends with Skip still down: the finger lets go, so the hold never carries on into play or the next scene.
+  skip.dispatchEvent(pointer('pointerdown', 10));
+  touch.show('all');
+  expect(touch.poll().skipHeld).toBe(false);
+  expect([root.hidden, root.has('touch-filming'), skip.has('down')]).toEqual([false, false, false]);
+  touch.show('none');
+  expect(root.hidden).toBe(true);
 });
 
 test('prompt text: touch mode drops the E key hint, and the Use button carries the verb', () => {
@@ -271,6 +480,33 @@ test('prompt text: touch mode drops the E key hint, and the Use button carries t
   expect(useLabel(null, none)).toBeNull();
 });
 
+test('prompt text: Talk to Bram; touch drops the key, the Use button says Talk', () => {
+  const none = [false, false, false, false, false, false];
+  const bram = { kind: 'talk', npc: 'bram' } as const;
+  expect(useText(bram)).toEqual({ prompt: 'Talk to Bram', verb: 'Talk' });
+  expect(promptText(bram, none, false)).toBe('E  Talk to Bram');
+  expect(promptText(bram, none, true)).toBe('Talk to Bram');
+  expect(useLabel(bram, none)).toBe('Talk');
+  expect(promptText({ kind: 'talk', npc: 'tamsin' }, none, false)).toBe('E  Talk to Tamsin');
+  // The table keeps every other kind's words.
+  expect(useText({ kind: 'page', page: 1 })).toEqual({ prompt: 'Take the page', verb: 'Take' });
+  expect(useText({ kind: 'stepOut' })).toEqual({ prompt: 'Step out', verb: 'Step out' });
+});
+
+test('prompt text: the serving table says Eat at a meal, else Take a bowl', () => {
+  const none = [false, false, false, false, false, false];
+  expect(useText({ kind: 'cookhouse', eat: true })).toEqual({ prompt: 'Eat a meal', verb: 'Eat' });
+  expect(useText({ kind: 'cookhouse', eat: false })).toEqual({ prompt: 'Take a bowl to give someone', verb: 'Take a bowl' });
+  expect(promptText({ kind: 'cookhouse', eat: true }, none, false)).toBe('E  Eat a meal');
+  expect(useLabel({ kind: 'cookhouse', eat: false }, none)).toBe('Take a bowl');
+});
+
+test('the runner test and the Chart House board have their words', () => {
+  expect(useText({ kind: 'runnerTest', again: false })).toEqual({ prompt: 'Take the runner test', verb: 'Run' });
+  expect(useText({ kind: 'runnerTest', again: true })).toEqual({ prompt: 'Run the course again', verb: 'Run' });
+  expect(useText({ kind: 'chartBoard' })).toEqual({ prompt: 'Read the Chart House board', verb: 'Read' });
+});
+
 test("touch mode's words: the journal footer, the page's close hint and the pause heading", () => {
   expect(journalFoot(false, false)).toBe('Tab  close  ·  Q  next tab  ·  the walls keep moving while you read');
   expect(journalFoot(true, false)).toBe('Drawing: time stands still  ·  M or Done  back to the maze');
@@ -291,4 +527,53 @@ test("the title and pause menus' reminder line: keys on a desktop, the touch con
 test('in touch mode the pages pane scrolls, so the hint text keeps its normal size', () => {
   expect(hintFloor(false)).toBe(HINT_MIN);
   expect(hintFloor(true)).toBe(HINT_MAX);
+});
+
+// Under pointer lock nothing in the journal can scroll, so the Pages tab and the People tab both fit their pane: a size
+// shrinks in steps until the pane holds everything (fitDown), down to a floor that touch mode, which scrolls by finger,
+// keeps at the full size.
+
+/** A pane that holds everything at `limit` and below, keeping a log of the sizes it was set to, as the journal sets them. */
+const paneFitting = (limit: number) => {
+  const set: number[] = [];
+  return { set, fits: (v: number) => (set.push(v), v <= limit + 1e-9) };
+};
+
+test('a pane fits by shrinking step by step to the first size that fits, never below its floor', () => {
+  // Fits at once: set once, at the full size.
+  const roomy = paneFitting(2);
+  expect(fitDown(roomy.fits, 1, 0.6, 0.05)).toBe(1);
+  expect(roomy.set).toEqual([1]);
+  // Fits at 0.8: the steps on the way, then 0.8, which is the last set and so stays in place.
+  const snug = paneFitting(0.8);
+  expect(fitDown(snug.fits, 1, 0.6, 0.05)).toBe(0.8);
+  expect(snug.set).toEqual([1, 0.95, 0.9, 0.85, 0.8]);
+  // Never fits: it stops at the floor and leaves the floor set.
+  const full = paneFitting(0.1);
+  expect(fitDown(full.fits, 1, 0.6, 0.05)).toBe(0.6);
+  expect(full.set.at(-1)).toBe(0.6);
+  expect(Math.min(...full.set)).toBe(0.6);
+  // A step that does not divide the range still ends on the floor.
+  const odd = paneFitting(0);
+  expect(fitDown(odd.fits, 13.5, 8, 2)).toBe(8);
+  expect(odd.set).toEqual([13.5, 11.5, 9.5, 8]);
+  // The Pages tab's hint text, as it always fitted: 13.5 down by 0.5 to 8.
+  const pages = paneFitting(10);
+  expect(fitDown(pages.fits, HINT_MAX, hintFloor(false), HINT_STEP)).toBe(10);
+  expect(pages.set).toEqual([13.5, 13, 12.5, 12, 11.5, 11, 10.5, 10]);
+});
+
+test("in touch mode the people pane scrolls, so the cards keep their size; on a desktop they shrink until all fit", () => {
+  expect(peopleFitFloor(false)).toBe(PEOPLE_FIT_MIN);
+  expect(peopleFitFloor(true)).toBe(PEOPLE_FIT_MAX);
+  expect(PEOPLE_FIT_MAX).toBe(1);
+  expect(PEOPLE_FIT_MIN).toBeGreaterThan(0.5);
+  expect(PEOPLE_FIT_MIN).toBeLessThan(PEOPLE_FIT_MAX);
+  // Too many cards for the pane: a desktop shrinks them to the floor, touch keeps them whole and scrolls.
+  expect(fitDown(paneFitting(0).fits, PEOPLE_FIT_MAX, peopleFitFloor(false), PEOPLE_FIT_STEP)).toBe(PEOPLE_FIT_MIN);
+  const touch = paneFitting(0);
+  expect(fitDown(touch.fits, PEOPLE_FIT_MAX, peopleFitFloor(true), PEOPLE_FIT_STEP)).toBe(PEOPLE_FIT_MAX);
+  expect(touch.set).toEqual([PEOPLE_FIT_MAX]);
+  // A pane they nearly fit: a desktop takes the largest step that fits.
+  expect(fitDown(paneFitting(0.9).fits, PEOPLE_FIT_MAX, peopleFitFloor(false), PEOPLE_FIT_STEP)).toBe(0.9);
 });

@@ -1,9 +1,18 @@
 import { CONFIG } from '../config';
 import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
 import type { HideMeter } from '../core/hiding';
+import type { StoryHud } from '../story/beat';
+import { countdownText } from './clockText';
 
-/** A toast fades this long after it appears. */
+/** A short toast fades this long after it appears. */
 export const TOAST_MS = 2500;
+/** A longer one stays up this long for each character, to be read (the runner test's rules are about 200). */
+export const TOAST_MS_PER_CHAR = 65;
+/** No toast stays up longer than this, however long. */
+export const TOAST_MAX_MS = 8000;
+
+/** How long a toast of `text` stays up: TOAST_MS, or its reading time if that is more, up to TOAST_MAX_MS. */
+export const toastMs = (text: string): number => Math.min(TOAST_MAX_MS, Math.max(TOAST_MS, text.length * TOAST_MS_PER_CHAR));
 
 export interface HudState {
   /** Player yaw: 0 faces north, growing clockwise. */
@@ -21,6 +30,25 @@ export interface HudState {
   toast: string | null;
   /** The air timer while the player is hidden or out breathing; leave it out and the meter hides. */
   hide?: HideMeter;
+  /** Crouching: `Crouching` shows under the stamina bar. */
+  crouched: boolean;
+  /** A fed day (a meal yesterday): the sprint lasts longer, and the stamina bar is ringed in gold. */
+  fed: boolean;
+  /** Today's duty under the day (`Duty: Farming with Bram`, then `Duty done`), or null for none. */
+  duty: string | null;
+  /** The story's lines: the objective under the duty line, its meter, and the items beside the stamina. Null for none. */
+  story: StoryHud | null;
+  /** True while the story holds the night (the final run): the clock's countdown line hides. Absent means false. */
+  clockHeld?: boolean;
+}
+
+/**
+ * A prompt as the HUD draws it: the key as a keycap, then the verb. A desktop prompt comes as `'E  Take the page'`
+ * (the key, two spaces, the words); touch mode's, and the exit panel's dark line, come with no key.
+ */
+export function promptParts(prompt: string): { key: string | null; verb: string } {
+  const m = /^(\S{1,5}) {2}(\S[\s\S]*)$/.exec(prompt);
+  return m ? { key: m[1], verb: m[2] } : { key: null, verb: prompt };
 }
 
 /** The air timer's label: the seconds of air left, or 'breathing' while out of the spot. */
@@ -32,16 +60,15 @@ const CYCLE = PHASES.reduce((s, p) => s + PHASE_LENGTH[p], 0);
 
 /**
  * The day the HUD shows (ruling R15): the clock's cycle, except that dawn already reads as the coming day, as the
- * player wakes into it. Display only; the clock's dawn still belongs to the night that just ended. Past the last
- * day it keeps counting: that is overtime.
+ * player wakes into it. Display only; the clock's dawn still belongs to the night that just ended. It has no end.
  */
 export function hudDay(tp: TimePoint): number {
   return tp.phase === 'dawn' ? tp.day + 1 : tp.day;
 }
 
-/** "Day 3 / 7" up to the last day, then plain "Day 8": overtime has no end to count towards. */
+/** "Day 12": the days have no end to count towards. */
 export function dayLabel(day: number): string {
-  return day > CONFIG.DAYS ? `Day ${day}` : `Day ${day} / ${CONFIG.DAYS}`;
+  return `Day ${day}`;
 }
 
 /** The compass bearing faced, in degrees clockwise from north, in [0, 360). */
@@ -69,7 +96,6 @@ const LABELS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const DIAL = 40;
 const RING = 14;
 const NOON = cycleFraction('day', 0.5);
-const PHASE_COLOR: Record<Phase, string> = { day: '#e8c860', dusk: '#d8703a', night: '#3a4a82', dawn: '#c88aa0' };
 
 const SVG = 'http://www.w3.org/2000/svg';
 
@@ -83,14 +109,24 @@ function ringPoint(f: number): string {
 }
 
 /**
- * The in-game HUD: compass strip (top centre), day counter and sun dial (top left), pages held (top right),
- * stamina bar and air timer (bottom centre), the interaction prompt and a toast. update() is cheap to call
- * every frame; it only touches the DOM when something it shows has changed.
+ * The in-game HUD, in corner stacks (spec §5.3): each is a flex column, so a part that hides closes its stack up and
+ * nothing is placed by adding up the sizes of the parts above it.
+ * - Top left (`.hud-stack-tl`): the clock chip (sun dial, the day, and the countdown to the next change), the story's
+ *   objective as a card, today's duty, and then the task panel (TaskHud mounts itself there).
+ * - Top centre: the compass strip, on its own.
+ * - Top right (`.hud-stack-tr`): pages held, then the mini map (MiniMap mounts itself there).
+ * - The prompt group (`.hud-prompt-group`), 22% up the screen: the story's meter above the interaction prompt, whose
+ *   key is drawn as a keycap. The meter keeps its place whether or not a prompt shows.
+ * - Bottom centre (`.hud-bottom`): the air timer, the crouch mark and the stamina bar (ringed in gold on a fed day),
+ *   with the story's items beside the stamina.
+ * - The toast, on its own layer above the overlays.
+ * The story's lines show only while the story gives them. update() is cheap to call every frame; it only touches the
+ * DOM when something it shows has changed.
  */
 export class Hud {
   private readonly strip: HTMLElement;
-  private readonly dayChip: HTMLElement;
   private readonly dayText: HTMLElement;
+  private readonly countdownEl: HTMLElement;
   private readonly hand: SVGGElement;
   private readonly orb: SVGCircleElement;
   private readonly pagesText: HTMLElement;
@@ -99,11 +135,25 @@ export class Hud {
   private readonly hideEl: HTMLElement;
   private readonly hideLabel: HTMLElement;
   private readonly hideFill: HTMLElement;
+  private readonly crouchEl: HTMLElement;
+  private readonly dutyEl: HTMLElement;
+  private readonly objectiveEl: HTMLElement;
+  private readonly objectiveText: HTMLElement;
+  private readonly storyMeter: HTMLElement;
+  private readonly storyMeterLabel: HTMLElement;
+  private readonly storyMeterFill: HTMLElement;
+  private readonly itemsEl: HTMLElement;
   private readonly promptEl: HTMLElement;
+  private readonly promptKey: HTMLElement;
+  private readonly promptVerb: HTMLElement;
   private readonly toastEl: HTMLElement;
   private toastTimer = 0;
   /** What is on screen now, so unchanged values skip the DOM. */
-  private shown = { strip: '', day: -1, hand: '', moon: false, pages: -1, stamina: '', hide: '', prompt: null as string | null };
+  private shown = {
+    strip: '', day: -1, hand: '', moon: false, pages: -1, stamina: '', fed: false, hide: '', crouched: false, duty: null as string | null,
+    prompt: null as string | null, countdown: null as string | null, warn: false,
+    objective: null as string | null, meterLabel: null as string | null, meterFill: -1, items: null as string | null,
+  };
 
   constructor(uiRoot: HTMLElement) {
     const doc = uiRoot.ownerDocument;
@@ -111,6 +161,8 @@ export class Hud {
     const compass = div(doc, 'hud-compass hud-chip');
     compass.style.width = `${STRIP_W}px`;
     this.strip = compass.appendChild(div(doc, 'hud-strip'));
+    // The strip's middle at the box's middle, so a box narrowed by the stylesheet (short screens) still centres the heading.
+    this.strip.style.left = `calc(50% - ${STRIP_W / 2}px)`;
     // Bearings from -STRIP_SPAN/2 to 360 + STRIP_SPAN/2, so any heading has a full window of marks around it.
     for (let b = -STRIP_SPAN / 2; b <= 360 + STRIP_SPAN / 2; b += 15) {
       const at = (b + STRIP_SPAN / 2) * PX_PER_DEG;
@@ -121,6 +173,12 @@ export class Hud {
     }
     compass.append(div(doc, 'hud-caret'));
 
+    // The corner stacks, in this order; TaskHud and MiniMap mount into theirs after this.
+    const topLeft = div(doc, 'hud-stack hud-stack-tl');
+    const topRight = div(doc, 'hud-stack hud-stack-tr');
+    const promptGroup = div(doc, 'hud-stack hud-prompt-group');
+    const bottom = div(doc, 'hud-stack hud-bottom');
+
     const day = div(doc, 'hud-day hud-chip');
     const svg = doc.createElementNS(SVG, 'svg');
     svg.setAttribute('class', 'hud-dial');
@@ -130,8 +188,7 @@ export class Hud {
       const to = from + PHASE_LENGTH[p] / CYCLE;
       const arc = doc.createElementNS(SVG, 'path');
       arc.setAttribute('d', `M ${ringPoint(from)} A ${RING} ${RING} 0 ${to - from > 0.5 ? 1 : 0} 1 ${ringPoint(to)}`);
-      arc.setAttribute('stroke', PHASE_COLOR[p]);
-      arc.setAttribute('class', 'hud-dial-arc');
+      arc.setAttribute('class', `hud-dial-arc hud-dial-${p}`); // its colour is the phase's token (02-hud.css)
       svg.append(arc);
       from = to;
     }
@@ -145,25 +202,52 @@ export class Hud {
     this.orb.setAttribute('r', '4');
     this.orb.setAttribute('class', 'hud-dial-orb');
     this.hand.append(line, this.orb);
-    svg.append(this.hand);
-    this.dayChip = day;
-    this.dayText = div(doc, 'hud-day-text');
-    day.append(svg, this.dayText);
+    const hub = doc.createElementNS(SVG, 'circle');
+    for (const [k, v] of [['cx', DIAL / 2], ['cy', DIAL / 2], ['r', 2]] as const) hub.setAttribute(k, String(v));
+    hub.setAttribute('class', 'hud-dial-hub');
+    svg.append(this.hand, hub);
+    const clockText = div(doc, 'hud-clock-text');
+    this.dayText = clockText.appendChild(div(doc, 'hud-day-text'));
+    this.countdownEl = clockText.appendChild(div(doc, 'hud-countdown'));
+    this.countdownEl.hidden = true;
+    day.append(svg, clockText);
+
+    this.objectiveEl = div(doc, 'hud-objective hud-chip');
+    this.objectiveEl.append(div(doc, 'hud-objective-label', 'Now'));
+    this.objectiveText = this.objectiveEl.appendChild(div(doc, 'hud-objective-text'));
+    this.objectiveEl.hidden = true;
+    this.dutyEl = div(doc, 'hud-duty hud-chip');
+    this.dutyEl.hidden = true;
+    topLeft.append(day, this.objectiveEl, this.dutyEl);
 
     this.pagesText = div(doc, 'hud-pages hud-chip');
+    topRight.append(this.pagesText);
 
-    this.stamina = div(doc, 'hud-meter hud-stamina');
-    this.staminaFill = this.stamina.appendChild(div(doc, 'hud-meter-fill'));
+    this.storyMeter = div(doc, 'hud-meter hud-story-meter');
+    this.storyMeterLabel = this.storyMeter.appendChild(div(doc, 'hud-meter-label', ''));
+    this.storyMeterFill = this.storyMeter.appendChild(div(doc, 'hud-meter-fill'));
+    this.storyMeter.hidden = true;
+    this.promptEl = div(doc, 'prompt');
+    this.promptKey = this.promptEl.appendChild(div(doc, 'prompt-key'));
+    this.promptVerb = this.promptEl.appendChild(div(doc, 'prompt-verb'));
+    this.promptEl.hidden = true;
+    promptGroup.append(this.storyMeter, this.promptEl);
+
     this.hideEl = div(doc, 'hud-meter hud-hide');
     this.hideLabel = this.hideEl.appendChild(div(doc, 'hud-meter-label', ''));
     this.hideFill = this.hideEl.appendChild(div(doc, 'hud-meter-fill'));
     this.hideEl.hidden = true;
+    this.crouchEl = div(doc, 'hud-crouch hud-chip', 'Crouching');
+    this.crouchEl.hidden = true;
+    this.stamina = div(doc, 'hud-meter hud-stamina');
+    this.staminaFill = this.stamina.appendChild(div(doc, 'hud-meter-fill'));
+    this.itemsEl = div(doc, 'hud-items hud-chip');
+    this.itemsEl.hidden = true;
+    bottom.append(this.hideEl, this.crouchEl, this.stamina, this.itemsEl);
 
-    this.promptEl = div(doc, 'prompt');
-    this.promptEl.hidden = true;
     this.toastEl = div(doc, 'toast');
 
-    uiRoot.append(compass, day, this.pagesText, this.hideEl, this.stamina, this.promptEl, this.toastEl);
+    uiRoot.append(compass, topLeft, topRight, promptGroup, bottom, this.toastEl);
   }
 
   update(s: HudState): void {
@@ -172,15 +256,22 @@ export class Hud {
     const strip = (STRIP_W / 2 - (headingDeg(s.yaw) + STRIP_SPAN / 2) * PX_PER_DEG).toFixed(1);
     if (strip !== shown.strip) this.strip.style.transform = `translateX(${(shown.strip = strip)}px)`;
 
-    if (s.day !== shown.day) {
-      this.dayText.textContent = dayLabel((shown.day = s.day));
-      this.dayChip.classList.toggle('overtime', s.day > CONFIG.DAYS);
-    }
+    if (s.day !== shown.day) this.dayText.textContent = dayLabel((shown.day = s.day));
     const hand = (cycleFraction(s.phase, Math.min(1, Math.max(0, s.phaseProgress))) - NOON) * 360;
     const handText = hand.toFixed(1);
     if (handText !== shown.hand) this.hand.setAttribute('transform', `rotate(${(shown.hand = handText)} ${DIAL / 2} ${DIAL / 2})`);
     const moon = s.phase === 'night';
     if (moon !== shown.moon) this.orb.classList.toggle('moon', (shown.moon = moon));
+
+    // The countdown changes its words at most once a second, and only then is it written.
+    const count = countdownText(s.phase, s.phaseProgress, s.clockHeld);
+    const countText = count?.text ?? null;
+    if (countText !== shown.countdown) {
+      this.countdownEl.hidden = countText === null;
+      this.countdownEl.textContent = (shown.countdown = countText) ?? '';
+    }
+    const warn = count?.warn ?? false;
+    if (warn !== shown.warn) this.countdownEl.classList.toggle('warn', (shown.warn = warn));
 
     if (s.pages !== shown.pages) this.pagesText.textContent = `Pages ${(shown.pages = s.pages)} / ${CONFIG.PAGES}`;
 
@@ -191,6 +282,8 @@ export class Hud {
       this.stamina.classList.toggle('low', s.stamina < 0.25);
       if (s.stamina < 1) this.staminaFill.style.transform = `scaleX(${stamina})`;
     }
+
+    if (s.fed !== shown.fed) this.stamina.classList.toggle('fed', (shown.fed = s.fed));
 
     const text = s.hide ? hideMeterText(s.hide) : '';
     const fill = s.hide ? Math.min(1, Math.max(0, s.hide.fill)).toFixed(3) : '';
@@ -205,9 +298,45 @@ export class Hud {
       }
     }
 
+    if (s.crouched !== shown.crouched) this.crouchEl.hidden = !(shown.crouched = s.crouched);
+
+    if (s.duty !== shown.duty) {
+      this.dutyEl.textContent = (shown.duty = s.duty) ?? '';
+      this.dutyEl.hidden = s.duty === null;
+    }
+
+    const story = s.story;
+    const objective = story?.objective ?? null;
+    if (objective !== shown.objective) {
+      this.objectiveText.textContent = (shown.objective = objective) ?? '';
+      this.objectiveEl.hidden = objective === null;
+    }
+    const items = story?.items ?? null;
+    if (items !== shown.items) {
+      this.itemsEl.textContent = (shown.items = items) ?? '';
+      this.itemsEl.hidden = items === null;
+    }
+    const meter = story?.meter ?? null;
+    const label = meter?.label ?? null;
+    if (label !== shown.meterLabel) {
+      this.storyMeter.hidden = label === null;
+      this.storyMeterLabel.textContent = (shown.meterLabel = label) ?? '';
+      shown.meterFill = -1; // a meter coming back redraws its bar
+    }
+    if (meter) {
+      const fill = Math.min(1, Math.max(0, meter.value));
+      if (fill !== shown.meterFill) this.storyMeterFill.style.transform = `scaleX(${(shown.meterFill = fill).toFixed(3)})`;
+    }
+
     if (s.prompt !== shown.prompt) {
-      this.promptEl.textContent = (shown.prompt = s.prompt) ?? '';
+      shown.prompt = s.prompt;
       this.promptEl.hidden = s.prompt === null;
+      if (s.prompt !== null) {
+        const { key, verb } = promptParts(s.prompt);
+        this.promptKey.textContent = key ?? '';
+        this.promptKey.hidden = key === null; // touch mode's prompts have no key: the Use button carries the verb
+        this.promptVerb.textContent = verb;
+      }
     }
 
     if (s.toast !== null) this.showToast(s.toast);
@@ -217,6 +346,6 @@ export class Hud {
     this.toastEl.textContent = text;
     this.toastEl.classList.add('show');
     clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('show'), TOAST_MS);
+    this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('show'), toastMs(text));
   }
 }

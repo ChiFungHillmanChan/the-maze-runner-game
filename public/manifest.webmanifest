@@ -3,6 +3,6 @@
   "display": "fullscreen",
   "orientation": "landscape",
   "background_color": "#000000",
-  "theme_color": "#0a1428",
+  "theme_color": "#0d0c0a",
   "start_url": "."
 }

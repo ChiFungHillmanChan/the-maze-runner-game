@@ -1,6 +1,12 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { cycleFraction, dayLabel, headingDeg, hideMeterText, hudDay } from '../../src/ui/hud';
+import type { StoryHud } from '../../src/story/beat';
+import {
+  Hud, TOAST_MAX_MS, TOAST_MS, TOAST_MS_PER_CHAR, cycleFraction, dayLabel, headingDeg, hideMeterText, hudDay, promptParts, toastMs,
+  type HudState,
+} from '../../src/ui/hud';
+import { MiniMap } from '../../src/ui/miniMap';
+import { TaskHud } from '../../src/ui/taskHud';
 
 const CYCLE = CONFIG.DAY + CONFIG.DUSK + CONFIG.NIGHT + CONFIG.DAWN;
 
@@ -23,21 +29,221 @@ test('cycleFraction runs day, dusk, night, dawn around one dial', () => {
   expect(cycleFraction('dawn', 1)).toBeCloseTo(1);
 });
 
-test('R15: dawn reads as the coming day, and past the last day it is overtime', () => {
+test('R15: dawn reads as the coming day, with no last day', () => {
   expect(hudDay({ day: 2, phase: 'day', t: 0 })).toBe(2);
   expect(hudDay({ day: 2, phase: 'night', t: 149 })).toBe(2);
   expect(hudDay({ day: 2, phase: 'dawn', t: 0 })).toBe(3);
-  expect(hudDay({ day: CONFIG.DAYS, phase: 'dawn', t: 0 })).toBe(CONFIG.DAYS + 1);
   expect(hudDay({ day: 7, phase: 'dawn', t: 0 })).toBe(8);
   expect(hudDay({ day: 30, phase: 'night', t: 0 })).toBe(30);
 });
 
-test('dayLabel: "Day n / 7" up to the last day, then plain "Day n"', () => {
-  expect([3, 7, 8, 12].map(dayLabel)).toEqual(['Day 3 / 7', 'Day 7 / 7', 'Day 8', 'Day 12']);
+test('dayLabel reads "Day N": no week to count towards', () => {
+  expect(dayLabel(12)).toBe('Day 12');
+  expect([1, 3, 7, 8, 60].map(dayLabel)).toEqual(['Day 1', 'Day 3', 'Day 7', 'Day 8', 'Day 60']);
 });
 
 test('hideMeterText: the air left in whole seconds while holding, "breathing" while out', () => {
   expect(hideMeterText({ breathing: false, fill: 1, seconds: 12 })).toBe('air 12s');
   expect(hideMeterText({ breathing: false, fill: 0.5, seconds: 6 })).toBe('air 6s');
   expect(hideMeterText({ breathing: true, fill: 0.3, seconds: 2 })).toBe('breathing');
+});
+
+test('toastMs: a short toast keeps its 2.5 s, a long one stays to be read, and none passes the cap', () => {
+  expect(toastMs('Page 3 of 12')).toBe(TOAST_MS);
+  expect(toastMs('')).toBe(TOAST_MS);
+  expect(toastMs('x'.repeat(100))).toBe(100 * TOAST_MS_PER_CHAR);
+  expect(toastMs('x'.repeat(100))).toBeGreaterThan(TOAST_MS);
+  expect(toastMs('x'.repeat(200))).toBe(TOAST_MAX_MS); // 200 characters would be 13 s: the cap holds
+  expect(toastMs('x'.repeat(10_000))).toBe(TOAST_MAX_MS);
+  // Never shorter for a longer text.
+  expect(toastMs('x'.repeat(120))).toBeGreaterThanOrEqual(toastMs('x'.repeat(60)));
+});
+
+/**
+ * A stand-in for the DOM the HUD builds into: it records class names, text, hidden, style and the classes toggled, and
+ * answers the one query the task panel and the mini map make (`:scope > .x`, a child by class). The mini map's canvas
+ * gets a context and listeners that do nothing.
+ */
+class El {
+  className = '';
+  textContent = '';
+  hidden = false;
+  readonly kids: El[] = [];
+  readonly style: Record<string, string> = {};
+  readonly attrs: Record<string, string> = {};
+  readonly classes = new Set<string>();
+  readonly classList = {
+    toggle: (c: string, on?: boolean) => ((on ?? !this.classes.has(c)) ? this.classes.add(c) : this.classes.delete(c)),
+    add: (c: string) => this.classes.add(c),
+    remove: (c: string) => this.classes.delete(c),
+  };
+  constructor(readonly ownerDocument: unknown) {}
+  getContext(): object {
+    return {};
+  }
+  addEventListener(): void {}
+  querySelector(selector: string): El | null {
+    const child = /^:scope > \.([\w-]+)$/.exec(selector);
+    if (!child) throw new Error(`the stand-in answers only ':scope > .class', not ${selector}`);
+    return this.kids.find((k) => k.className.split(' ').includes(child[1])) ?? null;
+  }
+  appendChild(c: El): El {
+    this.kids.push(c);
+    return c;
+  }
+  append(...cs: El[]): void {
+    this.kids.push(...cs);
+  }
+  setAttribute(k: string, v: string): void {
+    this.attrs[k] = v;
+  }
+  /** The first element below this one (or itself) with `cls` among its class names. */
+  find(cls: string): El | undefined {
+    if (this.className.split(' ').includes(cls)) return this;
+    for (const k of this.kids) {
+      const f = k.find(cls);
+      if (f) return f;
+    }
+    return undefined;
+  }
+}
+
+const state = (story: StoryHud | null): HudState => ({
+  yaw: 0, stamina: 1, day: 1, phase: 'day', phaseProgress: 0, pages: 0, prompt: null, toast: null, crouched: false, fed: false, duty: null, story,
+});
+
+/** A HUD on the stand-in DOM, and its root. */
+function built(): { hud: Hud; root: El } {
+  const doc: { createElement(): El; createElementNS(): El } = { createElement: () => new El(doc), createElementNS: () => new El(doc) };
+  const root = new El(doc);
+  return { hud: new Hud(root as unknown as HTMLElement), root };
+}
+
+const classes = (e: El): string[] => e.kids.map((k) => k.className);
+
+test("the HUD's corner stacks hold their parts in order, and the task panel and mini map mount into theirs", () => {
+  const { root } = built();
+  // As GameUi builds them: the HUD first, then the mini map and the task panel.
+  new MiniMap(root as unknown as HTMLElement, () => {});
+  new TaskHud(root as unknown as HTMLElement);
+  expect(classes(root)).toEqual([
+    'hud-compass hud-chip', 'hud-stack hud-stack-tl', 'hud-stack hud-stack-tr', 'hud-stack hud-prompt-group', 'hud-stack hud-bottom', 'toast',
+  ]);
+  const [, tl, tr, promptGroup, bottom] = root.kids;
+  expect(classes(tl)).toEqual(['hud-day hud-chip', 'hud-objective hud-chip', 'hud-duty hud-chip', 'task-hud hud-chip']);
+  expect(classes(tr)).toEqual(['hud-pages hud-chip', 'mini-map']);
+  expect(classes(promptGroup)).toEqual(['hud-meter hud-story-meter', 'prompt']);
+  expect(classes(bottom)).toEqual(['hud-meter hud-hide', 'hud-crouch hud-chip', 'hud-meter hud-stamina', 'hud-items hud-chip']);
+  // The clock chip: the dial, then the day over the countdown. The objective card: "Now", then its words.
+  expect(classes(root.find('hud-clock-text')!)).toEqual(['hud-day-text', 'hud-countdown']);
+  expect(classes(root.find('hud-objective')!)).toEqual(['hud-objective-label', 'hud-objective-text']);
+  expect(root.find('hud-objective-label')!.textContent).toBe('Now');
+  expect(classes(root.find('prompt')!)).toEqual(['prompt-key', 'prompt-verb']);
+});
+
+test('the countdown writes only when its text changes, at most once a second, and warns at dusk', () => {
+  const { hud, root } = built();
+  const countdown = root.find('hud-countdown')!;
+  let writes = 0;
+  let text = '';
+  Object.defineProperty(countdown, 'textContent', { get: () => text, set: (v: string) => ((text = v), writes++) });
+  const at = (phase: HudState['phase'], seconds: number): HudState =>
+    ({ ...state(null), phase, phaseProgress: seconds / ({ day: CONFIG.DAY, dusk: CONFIG.DUSK, night: CONFIG.NIGHT, dawn: CONFIG.DAWN })[phase] });
+
+  hud.update(at('day', 410));
+  expect([text, countdown.hidden, writes]).toEqual(['Dusk in 3:10', false, 1]);
+  hud.update(at('day', 410.2)); // 0.2 s on, the same second
+  hud.update(at('day', 410.9));
+  expect(writes).toBe(1);
+  hud.update(at('day', 411));
+  expect([text, writes]).toEqual(['Dusk in 3:09', 2]);
+  expect(countdown.classes.has('warn')).toBe(false);
+  hud.update(at('dusk', 18));
+  expect([text, countdown.classes.has('warn')]).toEqual(['Gates close in 0:27', true]);
+  hud.update(at('night', 0));
+  expect([text, countdown.classes.has('warn')]).toEqual(['Dawn in 2:30', false]);
+});
+
+test('the countdown hides while the story holds the night, and comes back when it lets go', () => {
+  const { hud, root } = built();
+  const countdown = root.find('hud-countdown')!;
+  const night = (clockHeld?: boolean): HudState => ({ ...state(null), phase: 'night', phaseProgress: 148 / CONFIG.NIGHT, clockHeld });
+  hud.update(night(true));
+  expect(countdown.hidden).toBe(true);
+  hud.update(night());
+  expect([countdown.hidden, countdown.textContent]).toEqual([false, 'Dawn in 0:02']);
+  hud.update(night(true));
+  expect(countdown.hidden).toBe(true);
+});
+
+test('a prompt splits into keycap and verb; a touch prompt, and the dark panel, have no key', () => {
+  expect(promptParts('E  Talk to Mara')).toEqual({ key: 'E', verb: 'Talk to Mara' });
+  expect(promptParts('Talk to Mara')).toEqual({ key: null, verb: 'Talk to Mara' });
+  expect(promptParts('The panel is dark (3/6 pages)')).toEqual({ key: null, verb: 'The panel is dark (3/6 pages)' });
+
+  const { hud, root } = built();
+  const prompt = root.find('prompt')!, key = root.find('prompt-key')!, verb = root.find('prompt-verb')!;
+  expect(prompt.hidden).toBe(true);
+  hud.update({ ...state(null), prompt: 'E  Take the page' });
+  expect([prompt.hidden, key.hidden, key.textContent, verb.textContent]).toEqual([false, false, 'E', 'Take the page']);
+  hud.update({ ...state(null), prompt: 'Take the page' });
+  expect([prompt.hidden, key.hidden, verb.textContent]).toEqual([false, true, 'Take the page']);
+  hud.update(state(null));
+  expect(prompt.hidden).toBe(true);
+});
+
+test('a hidden objective hides its whole card, label and all', () => {
+  const { hud, root } = built();
+  const card = root.find('hud-objective')!;
+  hud.update(state({ objective: 'Find the door.', meter: null, items: null }));
+  expect([card.hidden, root.find('hud-objective-text')!.textContent]).toEqual([false, 'Find the door.']);
+  hud.update(state({ objective: null, meter: null, items: null }));
+  expect(card.hidden).toBe(true);
+});
+
+test('the HUD draws the objective, meter and items only when given', () => {
+  const { hud, root } = built();
+  const objective = root.find('hud-objective')!;
+  const meter = root.find('hud-story-meter')!;
+  const items = root.find('hud-items')!;
+
+  // Nothing given, as in every game before the story speaks: all three stay hidden.
+  hud.update(state(null));
+  expect([objective.hidden, meter.hidden, items.hidden]).toEqual([true, true, true]);
+  hud.update(state({ objective: null, meter: null, items: null }));
+  expect([objective.hidden, meter.hidden, items.hidden]).toEqual([true, true, true]);
+
+  hud.update(state({ objective: 'Ask Ewan to build the fire.', meter: { label: 'Listening', value: 0.4 }, items: 'Core 1' }));
+  expect([objective.hidden, meter.hidden, items.hidden]).toEqual([false, false, false]);
+  expect(objective.find('hud-objective-text')!.textContent).toBe('Ask Ewan to build the fire.');
+  expect(meter.find('hud-meter-label')!.textContent).toBe('Listening');
+  expect(meter.find('hud-meter-fill')!.style.transform).toBe('scaleX(0.400)');
+  expect(items.textContent).toBe('Core 1');
+
+  // Only the objective: the meter and items hide again; a meter value past 1 is held at the bar's end.
+  hud.update(state({ objective: 'Find the door.', meter: null, items: null }));
+  expect([objective.hidden, meter.hidden, items.hidden]).toEqual([false, true, true]);
+  hud.update(state({ objective: null, meter: { label: 'Listening', value: 7 }, items: null }));
+  expect([objective.hidden, meter.hidden]).toEqual([true, false]);
+  expect(meter.find('hud-meter-fill')!.style.transform).toBe('scaleX(1.000)');
+});
+
+test('the story meter writes only on change, and a label holding a bar is kept whole', () => {
+  const { hud, root } = built();
+  const meter = root.find('hud-story-meter')!;
+  const label = meter.find('hud-meter-label')!;
+  const fill = meter.find('hud-meter-fill')!;
+  let writes = 0;
+  let transform = '';
+  Object.defineProperty(fill.style, 'transform', { get: () => transform, set: (v: string) => ((transform = v), writes++) });
+
+  const given = (value: number): HudState => state({ objective: null, meter: { label: 'Heard | seen', value }, items: null });
+  hud.update(given(0.5));
+  expect(label.textContent).toBe('Heard | seen');
+  expect(transform).toBe('scaleX(0.500)');
+  hud.update(given(0.5));
+  hud.update(given(0.5));
+  expect(writes).toBe(1);
+  hud.update(given(0.75));
+  expect([writes, transform]).toEqual([2, 'scaleX(0.750)']);
 });

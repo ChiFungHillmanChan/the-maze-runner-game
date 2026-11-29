@@ -12,17 +12,28 @@ export interface ScreamCue {
 }
 
 /**
- * One cue per spot, so a ragged chorus rather than one blast: a random start within CONFIG.SCREAM.stagger, a pitch
- * within ±pitchSpread and a length between minLength and maxLength. Draws one rand() per field, in that order.
+ * One cue for each of the CONFIG.SCREAM.maxVoices spots nearest the listener, in the spots' own order, so a ragged
+ * chorus rather than one blast: a random start within stagger, a pitch within ±pitchSpread and a length between
+ * minLength and maxLength. Draws one rand() per field, in that order.
  */
-export function screamPlan(spots: readonly { x: number; z: number }[], rand: () => number): ScreamCue[] {
-  const { stagger, pitchSpread, minLength, maxLength } = CONFIG.SCREAM;
-  return spots.map(({ x, z }) => {
+export function screamPlan(
+  spots: readonly { x: number; z: number }[], rand: () => number, listener: { x: number; z: number },
+): ScreamCue[] {
+  const { stagger, pitchSpread, minLength, maxLength, maxVoices } = CONFIG.SCREAM;
+  return nearest(spots, listener, maxVoices).map(({ x, z }) => {
     const delay = rand() * stagger;
     const pitch = 1 - pitchSpread + 2 * pitchSpread * rand();
     const length = minLength + (maxLength - minLength) * rand();
     return { pos: { x, z }, delay, pitch, length };
   });
+}
+
+/** The `n` spots nearest `to` (the earlier one on a tie), in their order in `spots`. */
+function nearest<T extends { x: number; z: number }>(spots: readonly T[], to: { x: number; z: number }, n: number): readonly T[] {
+  if (spots.length <= n) return spots;
+  const d = (s: T): number => Math.hypot(s.x - to.x, s.z - to.z);
+  const keep = new Set([...spots.keys()].sort((a, b) => d(spots[a]) - d(spots[b]) || a - b).slice(0, n));
+  return spots.filter((_, i) => keep.has(i));
 }
 
 /** Debug K: one scream at once, at plain pitch and 1.6 s long, 6 m in front of `p` (forward = (sin yaw, −cos yaw)). */

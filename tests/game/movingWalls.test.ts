@@ -2,13 +2,20 @@ import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { DIRS, edgeCells, edgeCenter, edgeIsVertical, neighbor, worldToCell } from '../../src/core/grid';
-import { gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../../src/core/timeline';
+import { DIRS, N, cellCenter, edgeCells, edgeCenter, edgeIsVertical, neighbor, worldToCell } from '../../src/core/grid';
+import { planThrough } from '../../src/core/layout';
+import { DOOR_BLOCKS_ABOVE, gatePoseAt, locksAt, shiftPoseAt, vaultDoorPoseAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 import { gateLeafCenter, shiftWallCenter } from '../../src/core/wallBoxes';
 import { liveBoxSource, propBoxes, resolveCircle, staticBoxSource, type WallBox } from '../../src/game/collision';
+import { awareIn } from '../../src/render/gfx/aware';
+import { sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { WallDust, applyPoses, buildMazeMeshes } from '../../src/render/maze';
 import { makeTextures } from '../../src/render/textures';
+import { HIGH, LOW } from '../render/drawCost';
+
+/** The core door's pose while the run has it shut (coreDoorPoseAt). */
+const SHUT_POSE = 1;
 
 const inside = (p: { x: number; z: number }, b: WallBox) => p.x > b.minX && p.x < b.maxX && p.z > b.minZ && p.z < b.maxZ;
 const centreOf = (b: WallBox) => ({ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2 });
@@ -17,21 +24,38 @@ test('gate close sequence never leaves the player inside a wall (Review Focus 2)
   const w = createWorld(7); const g = w.base.gateEdges.N; const c = edgeCenter(g);
   let pos = { x: c.x + 0.05, z: c.z };
   for (let t = 45; t <= 60; t += 0.5) {
-    const boxes = liveBoxSource(w, { day: 1, phase: 'dusk', t })(pos.x, pos.z);
+    const boxes = liveBoxSource(w, { day: 1, phase: 'dusk', t }, SHUT_POSE)(pos.x, pos.z);
     pos = resolveCircle(pos.x, pos.z, CONFIG.PLAYER.radius, boxes);
   }
-  const final = liveBoxSource(w, { day: 1, phase: 'night', t: 0 })(pos.x, pos.z);
+  const final = liveBoxSource(w, { day: 1, phase: 'night', t: 0 }, SHUT_POSE)(pos.x, pos.z);
   for (const b of final) expect(pos.x > b.minX && pos.x < b.maxX && pos.z > b.minZ && pos.z < b.maxZ).toBe(false);
   expect(worldToCell(pos.x, pos.z)).not.toBe(-1);
 });
 
 test('vault door blocks only above 0.1', () => {
   const w = createWorld(7); const v = w.vaults[0]; const dc = edgeCenter(v.door);
-  const has = (tp: TimePoint) => liveBoxSource(w, tp)(dc.x, dc.z).some(b => Math.abs((b.minX + b.maxX) / 2 - dc.x) < 0.01 && Math.abs((b.minZ + b.maxZ) / 2 - dc.z) < 0.01);
+  const has = (tp: TimePoint) => liveBoxSource(w, tp, SHUT_POSE)(dc.x, dc.z).some(b => Math.abs((b.minX + b.maxX) / 2 - dc.x) < 0.01 && Math.abs((b.minZ + b.maxZ) / 2 - dc.z) < 0.01);
   expect(has({ day: 2, phase: 'night', t: 100 })).toBe(false); expect(has({ day: 2, phase: 'day', t: 0 })).toBe(true);
 });
 
+test('the core door blocks until its pose is down to DOOR_BLOCKS_ABOVE, by day or night', () => {
+  const w = createWorld(7); const dc = edgeCenter(w.base.sealed.door);
+  const has = (tp: TimePoint, pose: number) => liveBoxSource(w, tp, pose)(dc.x, dc.z)
+    .some(b => Math.abs((b.minX + b.maxX) / 2 - dc.x) < 0.01 && Math.abs((b.minZ + b.maxZ) / 2 - dc.z) < 0.01);
+  for (const tp of [{ day: 1, phase: 'day', t: 0 }, { day: 3, phase: 'night', t: 100 }] as TimePoint[]) {
+    expect(has(tp, 1)).toBe(true);
+    expect(has(tp, DOOR_BLOCKS_ABOVE + 0.01)).toBe(true);
+    expect(has(tp, DOOR_BLOCKS_ABOVE)).toBe(false);
+    expect(has(tp, 0)).toBe(false);
+    // M1, in metres: the door's top stands pose * WALL_H up. It blocks until that is down to a metre.
+    expect(has(tp, 3 / CONFIG.WALL_H)).toBe(true);
+    expect(has(tp, 1.1 / CONFIG.WALL_H)).toBe(true);
+    expect(has(tp, 0.9 / CONFIG.WALL_H)).toBe(false);
+  }
+});
+
 const W = createWorld(7);
+planThrough(W, 7); // a week of waves, so the sweeps below see every zone's walls move
 const R = CONFIG.PLAYER.radius;
 
 /** The first wave that moved a shift wall, and that wall. */
@@ -50,9 +74,9 @@ function firstSlide() {
 function standInPath(start: { x: number; z: number }, tps: TimePoint[]): { x: number; z: number } {
   let pos = start;
   for (const tp of tps) {
-    const boxes = liveBoxSource(W, tp)(pos.x, pos.z);
+    const boxes = liveBoxSource(W, tp, SHUT_POSE)(pos.x, pos.z);
     pos = resolveCircle(pos.x, pos.z, R, boxes);
-    for (const b of liveBoxSource(W, tp)(pos.x, pos.z)) expect(inside(pos, b)).toBe(false);
+    for (const b of liveBoxSource(W, tp, SHUT_POSE)(pos.x, pos.z)) expect(inside(pos, b)).toBe(false);
   }
   return pos;
 }
@@ -62,18 +86,42 @@ describe('liveBoxSource', () => {
     const fixed = staticBoxSource(W.fixed);
     const props = propBoxes(W);
     const key = (b: WallBox) => `${b.line},${b.minX.toFixed(3)},${b.minZ.toFixed(3)}`;
-    for (const [x, z] of [[0, 0], [-60, -60], [30, -22], [-18, 41]]) {
-      const live = liveBoxSource(W, { day: 3, phase: 'day', t: 10 })(x, z);
+    // The base centre (the hatch rim), the grid's north-west corner (the boundary), a landmark and a hide spot.
+    const corner = -(N * CONFIG.CELL) / 2 + 2;
+    const lm = cellCenter(W.landmarks[0].cell), hide = cellCenter(W.hideSpots[0].cell);
+    for (const [x, z] of [[0, 0], [corner, corner], [lm.x + 1, lm.z - 0.5], [hide.x - 0.7, hide.z + 1.2]]) {
+      const live = liveBoxSource(W, { day: 3, phase: 'day', t: 10 }, SHUT_POSE)(x, z);
       const near = props.filter((b) => x >= b.minX - 4 && x <= b.maxX + 4 && z >= b.minZ - 4 && z <= b.maxZ + 4);
       expect(live.filter((b) => !b.moving).map(key).sort()).toEqual([...fixed(x, z), ...near].map(key).sort());
     }
-    expect(liveBoxSource(W, { day: 1, phase: 'day', t: 0 })(0, 0).filter((b) => props.some((p) => key(p) === key(b)))).not.toEqual([]);
+    expect(liveBoxSource(W, { day: 1, phase: 'day', t: 0 }, SHUT_POSE)(0, 0).filter((b) => props.some((p) => key(p) === key(b)))).not.toEqual([]);
+  });
+
+  test('every moving piece in the maze is in the walls at each corner of its box', () => {
+    const { night, t0 } = firstSlide();
+    const tp: TimePoint = { day: night, phase: 'night', t: t0 + 4 }; // some walls mid-slide, the gates and vault doors shut
+    const src = liveBoxSource(W, tp, SHUT_POSE);
+    const pose = shiftPoseAt(W, tp);
+    const centres = [
+      ...W.shiftWalls.map((sw) => shiftWallCenter(sw, pose[sw.id])),
+      ...DIRS.flatMap((d) => ([-1, 1] as const).map((s) => gateLeafCenter(W.base.gateEdges[d], s, gatePoseAt(tp)))),
+      ...W.vaults.map((v) => edgeCenter(v.door)),
+    ];
+    const key = (b: WallBox) => [b.minX, b.maxX, b.minZ, b.maxZ].map((v) => v.toFixed(4)).join();
+    for (const c of centres) {
+      const own = src(c.x, c.z).filter((b) => b.moving && Math.hypot(centreOf(b).x - c.x, centreOf(b).z - c.z) < 1e-6);
+      expect(own).toHaveLength(1);
+      const b = own[0];
+      for (const [x, z] of [[b.minX, b.minZ], [b.minX, b.maxZ], [b.maxX, b.minZ], [b.maxX, b.maxZ]]) {
+        expect(src(x, z).filter((o) => o.moving).map(key)).toContain(key(b));
+      }
+    }
   });
 
   test('a parked shift wall is a moving box on its current edge', () => {
     const sw = W.shiftWalls[0];
     const c = edgeCenter(sw.edges[0]);
-    const boxes = liveBoxSource(W, { day: 1, phase: 'day', t: 0 })(c.x, c.z);
+    const boxes = liveBoxSource(W, { day: 1, phase: 'day', t: 0 }, SHUT_POSE)(c.x, c.z);
     const own = boxes.filter((b) => b.moving && Math.hypot(centreOf(b).x - c.x, centreOf(b).z - c.z) < 1e-6);
     expect(own).toHaveLength(1);
     expect(own[0].line).toBe(edgeIsVertical(sw.edges[0]) ? 'z' : 'x');
@@ -86,7 +134,7 @@ describe('liveBoxSource', () => {
     expect(pose).toBeGreaterThan(0);
     expect(pose).toBeLessThan(1);
     const c = shiftWallCenter(sw, pose);
-    const boxes = liveBoxSource(W, tp)(c.x, c.z);
+    const boxes = liveBoxSource(W, tp, SHUT_POSE)(c.x, c.z);
     expect(boxes.some((b) => b.moving && Math.hypot(centreOf(b).x - c.x, centreOf(b).z - c.z) < 1e-6)).toBe(true);
   });
 
@@ -94,8 +142,8 @@ describe('liveBoxSource', () => {
     for (const d of DIRS) {
       const g = W.base.gateEdges[d];
       const c = edgeCenter(g);
-      expect(resolveCircle(c.x, c.z, R, liveBoxSource(W, { day: 1, phase: 'day', t: 100 })(c.x, c.z))).toEqual(c);
-      const night = liveBoxSource(W, { day: 1, phase: 'night', t: 0 })(c.x, c.z);
+      expect(resolveCircle(c.x, c.z, R, liveBoxSource(W, { day: 1, phase: 'day', t: 100 }, SHUT_POSE)(c.x, c.z))).toEqual(c);
+      const night = liveBoxSource(W, { day: 1, phase: 'night', t: 0 }, SHUT_POSE)(c.x, c.z);
       const leaves = night.filter((b) => b.moving && ([-1, 1] as const).some((s) => {
         const lc = gateLeafCenter(g, s, 1);
         return Math.hypot(centreOf(b).x - lc.x, centreOf(b).z - lc.z) < 1e-6;
@@ -112,7 +160,7 @@ describe('liveBoxSource', () => {
   test('a vault door box runs along its door edge', () => {
     const v = W.vaults[1];
     const dc = edgeCenter(v.door);
-    const door = liveBoxSource(W, { day: 1, phase: 'day', t: 0 })(dc.x, dc.z)
+    const door = liveBoxSource(W, { day: 1, phase: 'day', t: 0 }, SHUT_POSE)(dc.x, dc.z)
       .find((b) => Math.hypot(centreOf(b).x - dc.x, centreOf(b).z - dc.z) < 1e-6)!;
     expect(door.moving).toBe(true);
     expect(door.line).toBe(edgeIsVertical(v.door) ? 'z' : 'x');
@@ -123,7 +171,7 @@ describe('liveBoxSource', () => {
     const c = edgeCenter(to);
     const off = edgeIsVertical(to) ? { x: 0.05, z: 0 } : { x: 0, z: 0.05 };
     const tps: TimePoint[] = [];
-    for (let t = t0 - 0.5; t <= t0 + CONFIG.SHIFT_DURATION + 0.5; t += 0.1) tps.push({ day: night, phase: 'night', t });
+    for (let t = Math.max(0, t0 - 0.5); t <= t0 + CONFIG.SHIFT_DURATION + 0.5; t += 0.1) tps.push({ day: night, phase: 'night', t });
     const end = standInPath({ x: c.x + off.x, z: c.z + off.z }, tps);
     expect(edgeCells(to)).toContain(worldToCell(end.x, end.z));
     expect(shiftPoseAt(W, tps[tps.length - 1])[sw.id]).toBe(W.states[firstSlide().k][sw.id]);
@@ -131,7 +179,7 @@ describe('liveBoxSource', () => {
 
   test('a vault door closing on the player pushes them into the vault or the corridor (Review Focus 2)', () => {
     const v = W.vaults[0];
-    const night = v.nights[0];
+    const night = v.period; // its first night open
     const dc = edgeCenter(v.door);
     const off = edgeIsVertical(v.door) ? { x: -0.05, z: 0.3 } : { x: 0.3, z: -0.05 };
     const tps: TimePoint[] = [];
@@ -167,14 +215,14 @@ describe('closing walls next to props (ruling R23)', () => {
         const to = W.states[k][sw.id];
         if (to === W.states[k - 1][sw.id] || seen.has(`${sw.id}:${to}`)) continue;
         seen.add(`${sw.id}:${to}`);
-        out.push({ label: `wave ${k} wall ${sw.id}`, tps: span(night, 'night', t0 - 0.1, t0 + CONFIG.SHIFT_DURATION + 0.1), cells: sw.edges.flatMap(edgeCells) });
+        out.push({ label: `wave ${k} wall ${sw.id}`, tps: span(night, 'night', Math.max(0, t0 - 0.1), t0 + CONFIG.SHIFT_DURATION + 0.1), cells: sw.edges.flatMap(edgeCells) });
       }
     }
     const gates = Object.values(W.base.gateEdges).flatMap(edgeCells);
     out.push({ label: 'gates close', tps: span(1, 'dusk', 44.9, 60), cells: gates });
     out.push({ label: 'gates open', tps: span(1, 'dawn', 0, 15), cells: gates });
     W.vaults.forEach((v, i) => {
-      const night = v.nights[0];
+      const night = v.period; // its first night open
       out.push({ label: `vault ${i} opens`, tps: span(night, 'night', 74.9, 78.2), cells: edgeCells(v.door) });
       out.push({ label: `vault ${i} closes`, tps: span(night, 'night', 134.9, 138.2), cells: edgeCells(v.door) });
     });
@@ -195,9 +243,10 @@ describe('closing walls next to props (ruling R23)', () => {
       });
       if (starts.length === 0) continue;
       // Standing still, the player is resolved against the live boxes every step, as the game does.
-      let pos = starts.map((p) => resolveCircle(p.x, p.z, R, liveBoxSource(W, m.tps[0])(p.x, p.z)));
+      const first = liveBoxSource(W, m.tps[0], SHUT_POSE);
+      let pos = starts.map((p) => resolveCircle(p.x, p.z, R, first(p.x, p.z)));
       for (const tp of m.tps) {
-        const src = liveBoxSource(W, tp);
+        const src = liveBoxSource(W, tp, SHUT_POSE);
         pos = pos.map((p, i) => {
           const q = resolveCircle(p.x, p.z, R, src(p.x, p.z));
           // Without props the player always ends flush against what pushed them; a prop must not change that.
@@ -220,19 +269,25 @@ describe('applyPoses', () => {
   test('shift walls sit at lerp(edgeCenter(edges[0]), edgeCenter(edges[1]), pose)', () => {
     const { night, t0 } = firstSlide();
     const tp: TimePoint = { day: night, phase: 'night', t: t0 + 4 };
-    applyPoses(m, W, tp);
+    applyPoses(m, W, tp, SHUT_POSE);
     const pose = shiftPoseAt(W, tp);
+    const mat = new THREE.Matrix4(), p = new THREE.Vector3();
     W.shiftWalls.forEach((sw, i) => {
       const a = edgeCenter(sw.edges[0]), b = edgeCenter(sw.edges[1]);
-      expect(m.shift[i].position.x).toBeCloseTo(a.x + (b.x - a.x) * pose[i]);
-      expect(m.shift[i].position.z).toBeCloseTo(a.z + (b.z - a.z) * pose[i]);
+      const { chunk, index } = m.shift.at[i];
+      m.shift.meshes[chunk].getMatrixAt(index, mat);
+      p.setFromMatrixPosition(mat);
+      expect(p.x).toBeCloseTo(a.x + (b.x - a.x) * pose[i]);
+      expect(p.z).toBeCloseTo(a.z + (b.z - a.z) * pose[i]);
+      expect(m.pieces.shift[i].x).toBe(a.x + (b.x - a.x) * pose[i]);
+      expect(m.pieces.shift[i].z).toBe(a.z + (b.z - a.z) * pose[i]);
     });
   });
 
   test('gate half-leaves slide from inside the Yard wall into the gap', () => {
     for (const t of [40, 50, 55, 60]) {
       const tp: TimePoint = { day: 1, phase: 'dusk', t };
-      applyPoses(m, W, tp);
+      applyPoses(m, W, tp, SHUT_POSE);
       DIRS.forEach((d, i) => {
         ([-1, 1] as const).forEach((side, j) => {
           const want = gateLeafCenter(W.base.gateEdges[d], side, gatePoseAt(tp));
@@ -243,12 +298,12 @@ describe('applyPoses', () => {
     }
   });
 
-  test('vault doors rise from the floor: height = pose * 10 m', () => {
+  test('vault doors rise from the floor: height = pose * WALL_H', () => {
     const v = W.vaults[0];
-    const night = v.nights[0];
+    const night = v.period; // its first night open
     for (const t of [70, 75.75, 76.5, 77.25, 80]) {
       const tp: TimePoint = { day: night, phase: 'night', t };
-      applyPoses(m, W, tp);
+      applyPoses(m, W, tp, SHUT_POSE);
       const pose = vaultDoorPoseAt(v, tp);
       const door = m.vaultDoors[0];
       if (pose === 0) {
@@ -261,23 +316,47 @@ describe('applyPoses', () => {
     }
   });
 
+  test('the core door sinks into the floor as its pose falls, and is moving while it does', () => {
+    const tp: TimePoint = { day: 1, phase: 'day', t: 100 };
+    const door = m.coreDoor;
+    applyPoses(m, W, tp, SHUT_POSE);
+    expect(door.visible).toBe(true);
+    expect(new THREE.Box3().setFromObject(door).max.y).toBeCloseTo(CONFIG.WALL_H); // shut while the run has it shut
+    for (const pose of [1, 0.75, 0.5, 0.25]) {
+      applyPoses(m, W, tp, pose);
+      expect(door.visible).toBe(true);
+      expect(new THREE.Box3().setFromObject(door).max.y).toBeCloseTo(pose * CONFIG.WALL_H);
+      expect(m.moving.includes(m.pieces.coreDoor)).toBe(pose < 1);
+    }
+    applyPoses(m, W, tp, 0);
+    expect(door.visible).toBe(false);
+    expect(m.moving.includes(m.pieces.coreDoor)).toBe(false);
+    applyPoses(m, W, tp, 1);
+  });
+
   test('moving lists exactly the pieces that moved since the last call', () => {
-    applyPoses(m, W, { day: 1, phase: 'day', t: 100 });
-    applyPoses(m, W, { day: 1, phase: 'day', t: 101 });
+    applyPoses(m, W, { day: 1, phase: 'day', t: 100 }, SHUT_POSE);
+    applyPoses(m, W, { day: 1, phase: 'day', t: 101 }, SHUT_POSE);
     expect(m.moving).toHaveLength(0);
-    applyPoses(m, W, { day: 1, phase: 'dusk', t: 50 });
-    applyPoses(m, W, { day: 1, phase: 'dusk', t: 50.1 });
-    expect(new Set(m.moving)).toEqual(new Set(m.gateLeaves));
-    applyPoses(m, W, { day: 1, phase: 'dusk', t: 50.1 }); // time stood still: nothing is moving
+    applyPoses(m, W, { day: 1, phase: 'dusk', t: 50 }, SHUT_POSE);
+    applyPoses(m, W, { day: 1, phase: 'dusk', t: 50.1 }, SHUT_POSE);
+    expect(new Set(m.moving)).toEqual(new Set(m.pieces.gateLeaves));
+    DIRS.forEach((d, i) => ([-1, 1] as const).forEach((side, j) => {
+      const at = gateLeafCenter(W.base.gateEdges[d], side, gatePoseAt({ day: 1, phase: 'dusk', t: 50.1 }));
+      expect(m.pieces.gateLeaves[2 * i + j]).toMatchObject({ x: at.x, z: at.z });
+    }));
+    applyPoses(m, W, { day: 1, phase: 'dusk', t: 50.1 }, SHUT_POSE); // time stood still: nothing is moving
     expect(m.moving).toHaveLength(0);
 
     const { night, t0 } = firstSlide();
-    applyPoses(m, W, { day: night, phase: 'night', t: t0 + 4 });
-    applyPoses(m, W, { day: night, phase: 'night', t: t0 + 4.1 });
+    applyPoses(m, W, { day: night, phase: 'night', t: t0 + 4 }, SHUT_POSE);
+    applyPoses(m, W, { day: night, phase: 'night', t: t0 + 4.1 }, SHUT_POSE);
     const pose = shiftPoseAt(W, { day: night, phase: 'night', t: t0 + 4.1 });
-    const sliding = m.shift.filter((_, i) => pose[i] > 0 && pose[i] < 1);
+    const sliding = m.pieces.shift.filter((_, i) => pose[i] > 0 && pose[i] < 1);
     expect(sliding.length).toBeGreaterThan(0);
-    expect(new Set(m.moving)).toEqual(new Set(sliding));
+    // The locks rise and sink with wave 1, as the shift walls slide.
+    const locks = locksAt(W, { day: night, phase: 'night', t: t0 + 4.1 }).filter((lk) => lk.pose < 1).map((lk) => m.pieces.locks.get(lk.edge)!);
+    expect(new Set(m.moving)).toEqual(new Set([...sliding, ...locks]));
   });
 });
 
@@ -298,28 +377,58 @@ describe('WallDust', () => {
     dust.update(0.1, [], 0x808080);
     expect(alive(dust)).toBe(0);
 
-    for (let i = 0; i < 10; i++) dust.update(1 / 60, [m.shift[0]], 0x808080);
+    for (let i = 0; i < 10; i++) dust.update(1 / 60, [m.pieces.shift[0]], 0x808080);
     expect(alive(dust)).toBeGreaterThan(0);
     // Puffs start at the wall's base.
-    const wall = m.shift[0].position;
+    const wall = m.pieces.shift[0];
     for (let i = 0; i < pos.count; i++) {
       if (dust.points.geometry.getAttribute('color').getW(i) === 0) continue;
       expect(Math.hypot(pos.getX(i) - wall.x, pos.getZ(i) - wall.z)).toBeLessThan(CONFIG.CELL);
       expect(pos.getY(i)).toBeLessThan(2);
     }
     // Many moving walls for a long time never grow the pool.
-    for (let i = 0; i < 300; i++) dust.update(1 / 60, m.shift, 0x808080);
+    for (let i = 0; i < 300; i++) dust.update(1 / 60, m.pieces.shift, 0x808080);
     expect(dust.points.geometry.getAttribute('position')).toBe(pos);
     expect(pos.count).toBe(512);
     for (let i = 0; i < 300; i++) dust.update(1 / 60, [], 0x808080);
     expect(alive(dust)).toBe(0);
   });
 
+  test('its puff is the session\'s mazepuff sprite, and at Fog, smoke & fireflies low it puffs 35 % as often', () => {
+    const dust = new WallDust(), material = dust.points.material as THREE.PointsMaterial;
+    expect(material.map).toBe(sessionSurfaces().set('mazepuff').map);
+    expect(material.transparent).toBe(true);
+    expect(material.depthWrite).toBe(false);
+    // It hears the graphics values as the scene tells them (gfx/aware), on its points, which the scene holds.
+    const [aware] = awareIn(dust.points);
+    expect(aware?.graphics).toBeTypeOf('function');
+    const m = buildMazeMeshes(W, makeTextures()), wall = [m.pieces.shift[0]];
+    const puffs = (v: typeof HIGH) => {
+      const d = new WallDust();
+      awareIn(d.points)[0].graphics!(v);
+      for (let i = 0; i < 60; i++) d.update(1 / 60, wall, 0x808080);
+      return alive(d);
+    };
+    const high = puffs(HIGH), low = puffs(LOW);
+    expect(high).toBeGreaterThanOrEqual(23); // DUST_RATE (24) a second at one moving wall, give or take the float sum
+    expect(high).toBeLessThanOrEqual(24);
+    expect(low).toBeGreaterThanOrEqual(Math.floor(0.35 * high) - 1);
+    expect(low).toBeLessThanOrEqual(Math.ceil(0.35 * high) + 1);
+    // Told High again, it puffs at the full rate; nothing about it is built again.
+    const d = new WallDust(), mat = d.points.material, geo = d.points.geometry;
+    awareIn(d.points)[0].graphics!(LOW);
+    awareIn(d.points)[0].graphics!(HIGH);
+    for (let i = 0; i < 60; i++) d.update(1 / 60, wall, 0x808080);
+    expect(alive(d)).toBeGreaterThanOrEqual(23);
+    expect([d.points.material, d.points.geometry]).toEqual([mat, geo]);
+    m.near.dispose();
+  });
+
   test('a big wave thins the puffs instead of recycling live ones, so none pops out mid-air', () => {
     const m = buildMazeMeshes(W, makeTextures());
     const dust = new WallDust();
     const color = dust.points.geometry.getAttribute('color');
-    const movers = m.shift.slice(0, 30);
+    const movers = m.pieces.shift.slice(0, 30);
     expect(movers).toHaveLength(30);
     let prev = new Float32Array(color.count);
     let pops = 0;

@@ -1,0 +1,135 @@
+import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import { CELL_COUNT } from '../../src/core/grid';
+import { CAST } from '../../src/people/cast';
+import { becomeRunner, newRunner } from '../../src/people/runner';
+import { hasFlag, newPeople, setFlag } from '../../src/people/state';
+import { mission } from '../../src/story/ids';
+import { copyStory, migrateStory, newStory, readStory, type StorySave } from '../../src/story/state';
+
+/** A story block with every field in use. */
+const full = (): StorySave => ({
+  name: 'Wren-Ash',
+  gateBlocks: 3,
+  rescue: { day: 15, ivo: 10, cache: 20, slab: 30, phase: 'cached' },
+  trap: { cell: 40, lit: true },
+  core: { cell: 50 },
+  items: { traps: 2, swings: 5 },
+  final: { day: 41, live: true, column: ['rook', 'mara'], taken: ['kit'] },
+});
+
+describe('readStory', () => {
+  test('a story block round-trips through readStory', () => {
+    const s = full();
+    expect(readStory(JSON.parse(JSON.stringify(s)))).toEqual(s);
+    expect(readStory({ ...s, core: 'carried', rescue: null, trap: null, final: null })).toEqual({ ...s, core: 'carried', rescue: null, trap: null, final: null });
+    expect(readStory(JSON.parse(JSON.stringify(newStory())))).toEqual(newStory());
+  });
+
+  test('anything that is not an object reads as a new story', () => {
+    for (const raw of [null, undefined, 7, 'story', [], true]) expect(readStory(raw)).toEqual(newStory());
+  });
+
+  test('a bad name becomes null; a good one is cleaned', () => {
+    expect(readStory({ ...full(), name: '<b>' }).name).toBeNull();
+    expect(readStory({ ...full(), name: 42 }).name).toBeNull();
+    expect(readStory({ ...full(), name: 'x'.repeat(CONFIG.NAME.max + 1) }).name).toBeNull();
+    expect(readStory({ ...full(), name: '  Ada   Lee ' }).name).toBe('Ada Lee');
+  });
+
+  test('cells outside the grid drop their block', () => {
+    const s = full();
+    expect(readStory({ ...s, rescue: { ...s.rescue, ivo: -7 } }).rescue).toBeNull();
+    expect(readStory({ ...s, rescue: { ...s.rescue, cache: CELL_COUNT } }).rescue).toBeNull();
+    expect(readStory({ ...s, rescue: { ...s.rescue, slab: 1.5 } }).rescue).toBeNull();
+    expect(readStory({ ...s, trap: { cell: -1, lit: true } }).trap).toBeNull();
+    expect(readStory({ ...s, core: { cell: CELL_COUNT } }).core).toBeNull();
+    expect(readStory({ ...s, rescue: { ...s.rescue, ivo: CELL_COUNT - 1 } }).rescue).not.toBeNull();
+    expect(readStory({ ...s, trap: { cell: 0, lit: false } }).trap).toEqual({ cell: 0, lit: false });
+  });
+
+  test('a rescue with an unknown phase or a bad day is dropped; a core is a cell or "carried"', () => {
+    const s = full();
+    expect(readStory({ ...s, rescue: { ...s.rescue, phase: 'dancing' } }).rescue).toBeNull();
+    expect(readStory({ ...s, rescue: { ...s.rescue, day: 0 } }).rescue).toBeNull();
+    expect(readStory({ ...s, core: 'dropped' }).core).toBeNull();
+    expect(readStory({ ...s, core: 'carried' }).core).toBe('carried');
+  });
+
+  test('items clamp to 0..99 and gateBlocks to 0..1000', () => {
+    const s = readStory({ ...full(), gateBlocks: 5000, items: { traps: 250, swings: -4 } });
+    expect(s.gateBlocks).toBe(1000);
+    expect(s.items).toEqual({ traps: 99, swings: 0 });
+    expect(readStory({ ...full(), gateBlocks: -2, items: { traps: 'many' } }).gateBlocks).toBe(0);
+    expect(readStory({ ...full(), items: { traps: 'many' } }).items).toEqual({ traps: 0, swings: 0 });
+  });
+
+  test('unknown people are left out of the column and the taken', () => {
+    const s = readStory({ ...full(), final: { day: 41, live: true, column: ['rook', 'nobody', 7, 'mara', 'rook'], taken: ['ghost', 'kit'] } });
+    expect(s.final).toEqual({ day: 41, live: true, column: ['rook', 'mara'], taken: ['kit'] });
+    expect(readStory({ ...full(), final: { day: 41, live: true, column: 'rook', taken: null } }).final).toEqual({ day: 41, live: true, column: [], taken: [] });
+    expect(readStory({ ...full(), final: { day: 'x', live: true, column: [], taken: [] } }).final).toBeNull();
+  });
+
+  test('every cast member is a known person', () => {
+    const ids = CAST.map((d) => d.id);
+    expect(readStory({ ...full(), final: { day: 41, live: false, column: ids, taken: [] } }).final?.column).toEqual(ids);
+  });
+});
+
+describe('copyStory', () => {
+  test('is a deep copy: nothing is shared with the original', () => {
+    const s = full();
+    const c = copyStory(s);
+    expect(c).toEqual(s);
+    c.items.traps = 9;
+    c.rescue!.phase = 'free';
+    c.trap!.lit = false;
+    c.final!.column.push('sol');
+    c.final!.taken.push('sol');
+    expect(s).toEqual(full());
+    expect(copyStory({ ...s, core: { cell: 5 } }).core).not.toBe(s.core);
+    expect(copyStory(newStory())).toEqual(newStory());
+  });
+});
+
+describe('migrateStory', () => {
+  test('a save past cycle 0 marks the opening done: trailer, arrival and the first night', () => {
+    const people = newPeople();
+    const story = migrateStory(people, 40, false, newRunner());
+    for (const id of ['trailer', 'arrival', 'night1'] as const) expect(hasFlag(people, mission(id))).toBe(true);
+    for (const id of ['place', 'test', 'ready', 'kill'] as const) expect(hasFlag(people, mission(id))).toBe(false);
+    expect(story).toEqual(newStory());
+  });
+
+  test('a save at cycle 0 marks nothing', () => {
+    const people = newPeople();
+    migrateStory(people, 0, false, newRunner());
+    expect(people.story.flags).toEqual({});
+  });
+
+  test('a runner block with a pass marks place and test done', () => {
+    const people = newPeople();
+    const runner = newRunner();
+    becomeRunner(runner, 6, 25);
+    migrateStory(people, 9, false, runner);
+    expect(hasFlag(people, mission('place'))).toBe(true);
+    expect(hasFlag(people, mission('test'))).toBe(true);
+    expect(hasFlag(people, mission('ready'))).toBe(false);
+  });
+
+  test('an open core door marks ready and kill done', () => {
+    const people = newPeople();
+    migrateStory(people, 30, true, newRunner());
+    expect(hasFlag(people, mission('ready'))).toBe(true);
+    expect(hasFlag(people, mission('kill'))).toBe(true);
+    expect(hasFlag(people, mission('test'))).toBe(false);
+  });
+
+  test('a flag already set keeps its day', () => {
+    const people = newPeople();
+    setFlag(people, mission('arrival'), 1);
+    migrateStory(people, 40, false, newRunner());
+    expect(people.story.flags[mission('arrival')]).toBe(1);
+  });
+});

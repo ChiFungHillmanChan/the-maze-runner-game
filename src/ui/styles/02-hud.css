@@ -1,0 +1,515 @@
+/* HUD, in look A (spec §5.3): corner stacks of chips on one spacing grid. Every block sits on a translucent warm dark
+   chip with a text shadow, so it reads in noon glare and at night, and none has a blur behind it (blur costs weak
+   graphics cards). It stacks above the journal (z 5) so the compass, meters and prompt stay usable while walking with
+   the map open. */
+.hud-chip,
+.hud-meter,
+.prompt,
+.toast {
+  border-radius: var(--r-1);
+  background: var(--c-chip);
+  color: var(--c-text);
+  font-family: var(--font-ui);
+  text-shadow: var(--hud-text-shadow);
+}
+
+/* The corner stacks (Hud builds them): each a flex column one gap apart, so a part that hides closes its stack up and
+   nothing is placed by adding up the sizes of the parts above it. */
+.hud-stack {
+  position: absolute;
+  z-index: var(--z-hud);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  pointer-events: none;
+}
+
+/* Every part keeps its size in its stack; only the objective gives way (12-story.css), on a screen too short for all. */
+.hud-stack > * {
+  flex-shrink: 0;
+}
+
+/* Top left: the clock, the objective, the duty line, then the task panel. It stops a gap short of the story meter in
+   the middle, and above the prompt's room over its 22% line, so even at 640x360 with a long objective and a task
+   running it never runs under the prompt group or off the screen. */
+.hud-stack-tl {
+  top: calc(var(--hud-top) + var(--safe-top));
+  left: calc(var(--hud-edge) + var(--safe-left));
+  align-items: flex-start;
+  max-width: min(var(--stack-tl-w), calc(50% - var(--story-meter-w) / 2 - var(--gap) - var(--hud-edge) - var(--safe-left)));
+  max-height: calc(78% - var(--prompt-h) - var(--gap) - var(--hud-top) - var(--safe-top) - var(--safe-bottom));
+}
+
+/* Top right: the pages chip, then the mini map. It reaches the screen's corner and keeps its inset as padding, so a
+   part placed on its own (touch mode's mini map, 09-touch.css) is placed in the screen's terms. */
+.hud-stack-tr {
+  top: 0;
+  right: 0;
+  padding: calc(var(--hud-top) + var(--safe-top)) calc(var(--hud-edge) + var(--safe-right)) 0 0;
+  align-items: flex-end;
+}
+
+/* The prompt group, centred 22% up the screen: the story's meter over the prompt. The prompt stands in the room kept at
+   the group's foot, so the meter keeps its place whether or not a prompt shows, and the bottom group moves neither. */
+.hud-prompt-group {
+  left: 50%;
+  bottom: calc(22% + var(--safe-bottom));
+  width: min(560px, calc(100% - 2 * var(--hud-edge)));
+  padding-bottom: calc(var(--prompt-h) + var(--gap));
+  align-items: center;
+  transform: translateX(-50%);
+}
+
+/* Bottom centre: the air timer, the crouch mark, and the stamina bar at the foot, where it stays while the others come
+   and go. The story's items stand beside the bar (12-story.css). */
+.hud-bottom {
+  left: 50%;
+  bottom: calc(var(--s-5) + var(--safe-bottom));
+  align-items: center;
+  transform: translateX(-50%);
+}
+
+/* Top centre, on its own: the compass strip, a chip tall, fading out at both ends. */
+.hud-compass {
+  position: absolute;
+  z-index: var(--z-hud);
+  top: calc(var(--hud-top) + var(--safe-top));
+  left: 50%;
+  height: var(--chip-h);
+  transform: translateX(-50%);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, black 16%, black 84%, transparent);
+  mask-image: linear-gradient(90deg, transparent, black 16%, black 84%, transparent);
+}
+
+.hud-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  will-change: transform;
+}
+
+.hud-mark,
+.hud-tick {
+  position: absolute;
+  transform: translateX(-50%);
+}
+
+.hud-mark {
+  top: calc((var(--chip-h) - 16px) / 2);
+  font: 600 12px/16px var(--font-ui);
+  letter-spacing: 0.04em;
+  color: var(--c-hud-quiet);
+}
+
+.hud-mark.hud-cardinal {
+  top: calc((var(--chip-h) - 20px) / 2);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 20px;
+  color: var(--c-hud-cardinal);
+}
+
+.hud-tick {
+  top: calc((var(--chip-h) - 8px) / 2);
+  width: 1px;
+  height: 8px;
+  background: var(--c-hud-tick);
+}
+
+.hud-caret {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  margin-left: -5px;
+  border: 5px solid transparent;
+  border-bottom-color: var(--c-accent);
+}
+
+/* The clock chip: the sun dial, then the day in the serif with the countdown to the next change under it (in the
+   warning colour at dusk). Rounded at the dial's end. */
+.hud-day {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 14px 5px 6px;
+  border-radius: 26px var(--r-2) var(--r-2) 26px;
+  box-shadow: inset 0 0 0 1px var(--c-hud-hairline);
+}
+
+.hud-dial {
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
+
+.hud-dial-arc {
+  fill: none;
+  stroke-width: 5;
+}
+
+.hud-dial-day {
+  stroke: var(--c-day);
+}
+
+.hud-dial-dusk {
+  stroke: var(--c-dusk);
+}
+
+.hud-dial-night {
+  stroke: var(--c-night);
+}
+
+.hud-dial-dawn {
+  stroke: var(--c-dawn);
+}
+
+.hud-dial-hand {
+  stroke: var(--c-hud-hand);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.hud-dial-orb {
+  fill: var(--c-hud-sun);
+  stroke: var(--c-hud-orb-edge);
+  stroke-width: 1;
+}
+
+.hud-dial-orb.moon {
+  fill: var(--c-hud-moon);
+}
+
+.hud-dial-hub {
+  fill: var(--c-hud-hand);
+}
+
+.hud-clock-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.hud-day-text {
+  font: 600 19px/1.1 var(--font-serif);
+  letter-spacing: 0.02em;
+}
+
+.hud-countdown {
+  font: 600 13px/1.25 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hud-countdown.warn {
+  color: var(--c-warn);
+}
+
+/* Pages held, top right. As tall as a chip (--chip-h), so the mini map under it, and the frame counter under that, are
+   placed from the size tokens. */
+.hud-pages {
+  box-sizing: border-box;
+  height: var(--chip-h);
+  padding: 0 12px;
+  font: 600 18px var(--font-serif);
+  line-height: var(--chip-h);
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The corner mini map (from stage 1), under the pages chip: the journal's sketch round the player on a scrap of the
+   journal's paper. It hides while the journal is open, so it never sits over the book. Its size is CONFIG.MAP.mini's
+   (--mini-size, and --mini-size-touch in touch mode), set by MiniMap. On a desktop it takes no pointer, so a click
+   there still reaches the view and takes the lock. */
+.mini-map {
+  display: block;
+  border-radius: var(--r-1);
+  background: var(--c-paper);
+  box-shadow: inset 0 0 18px var(--c-mini-shade), 0 4px 14px var(--c-mini-drop);
+  pointer-events: none;
+}
+
+.mini-map[hidden] {
+  display: none;
+}
+
+/* The bars: a dark well with the fill in it. Each places its label above itself. */
+.hud-meter {
+  position: relative;
+  width: var(--meter-w);
+  height: var(--meter-h);
+  padding: 2px;
+  border-radius: var(--r-2);
+  background: var(--c-meter-well);
+  transition: opacity 0.4s;
+}
+
+.hud-meter[hidden] {
+  display: none;
+}
+
+.hud-stamina.full {
+  opacity: 0;
+}
+
+.hud-meter-fill {
+  height: 100%;
+  border-radius: var(--r-1);
+  background: var(--c-meter-fill);
+  transform-origin: left;
+}
+
+/* A fed day (a meal yesterday): the bar lasts longer, so it is ringed and filled in gold. */
+.hud-stamina.fed {
+  box-shadow: 0 0 0 1px var(--c-fed);
+}
+
+.hud-stamina.fed .hud-meter-fill {
+  background: var(--c-fed-fill);
+}
+
+.hud-stamina.low .hud-meter-fill {
+  background: var(--c-stamina-low);
+}
+
+.hud-hide .hud-meter-fill {
+  background: var(--c-air);
+}
+
+/* Out of the spot, breathing: a pale green, so the fill reads differently from the held air. */
+.hud-hide.breathing .hud-meter-fill {
+  background: var(--c-breathing);
+}
+
+.hud-meter-label {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  left: 0;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+/* Crouching: a small mark over the stamina bar, there even while the bar is full and hidden. */
+.hud-crouch {
+  padding: 2px 10px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+
+.hud-crouch[hidden] {
+  display: none;
+}
+
+/* Today's duty or run, under the objective: `Duty: Farming with Bram`, then `Duty done`. One line, cut short if long. */
+.hud-duty {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 5px 10px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-duty[hidden] {
+  display: none;
+}
+
+/* The running task, last in the top-left stack: its name and step, what it asks, a bar with the count, and a beat dot. */
+.task-hud {
+  box-sizing: border-box;
+  width: 250px;
+  max-width: 100%;
+  padding: 8px 12px 9px;
+  border-radius: var(--r-2);
+  overflow-wrap: anywhere;
+  transition: box-shadow 0.15s;
+}
+
+.task-hud[hidden] {
+  display: none;
+}
+
+.task-hud.hit {
+  box-shadow: inset 0 0 0 2px var(--c-task-hit);
+  transition: none;
+}
+
+.task-hud.miss {
+  box-shadow: inset 0 0 0 2px var(--c-task-miss);
+  transition: none;
+}
+
+.task-hud-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font: 600 15px/1.2 var(--font-serif);
+  letter-spacing: 0.02em;
+}
+
+.task-hud-step {
+  font: 12px var(--font-ui);
+  color: var(--c-hud-quiet);
+  white-space: nowrap;
+}
+
+.task-hud-prompt {
+  margin-top: 0.2em;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.task-hud-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 0.4em;
+}
+
+.task-hud-bar {
+  flex: 1;
+  height: 6px;
+  padding: 1px;
+  border-radius: 3px;
+  background: var(--c-task-well);
+}
+
+.task-hud-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--c-meter-fill);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+.task-hud-count {
+  min-width: 4.5em;
+  font: 12px var(--font-ui);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A rhythm step's beat: it swells on each beat, and is green while a press would land on it. */
+.task-hud-beat {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--c-meter-fill);
+}
+
+.task-hud-beat.on {
+  background: var(--c-task-beat);
+}
+
+.task-hud-beat[hidden] {
+  display: none;
+}
+
+/* The interaction prompt: the key as a keycap (a light key), then the verb. It stands in the room at the prompt group's
+   foot, centred. In touch mode there is no key: the Use button carries the verb. One line; a long verb is cut short. */
+.prompt {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 100%;
+  min-height: var(--prompt-h);
+  margin: 0 auto;
+  padding: 3px 14px;
+  font-size: 17px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-shadow: var(--hud-text-shadow-strong);
+}
+
+.prompt[hidden] {
+  display: none;
+}
+
+.prompt-key {
+  display: grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  min-width: 28px;
+  height: 28px;
+  margin-left: -10px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--c-key);
+  box-shadow: 0 2px 0 var(--c-key-edge);
+  color: var(--c-ink);
+  font: 700 15px/1 var(--font-ui);
+  text-shadow: none;
+}
+
+.prompt-key[hidden] {
+  display: none;
+}
+
+.prompt-verb {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Above the overlays and clear of the page sheet, so a pickup toast shows over the page being read. It is as wide as its
+   words, up to 560 px, and then wraps (centred), so a long toast never reaches what stands to either side of it:
+   in touch mode that is the mini map (--toast-gutter). While the Chart House board is read it stands in the strip above
+   the board's sheet, which leaves that room (.chart-board's padding), so it never covers the sheet's title. */
+.toast {
+  --toast-gutter: 12px;
+  position: absolute;
+  z-index: var(--z-toast);
+  left: 50%;
+  top: 16%;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: min(560px, calc(100% - 2 * var(--toast-gutter)));
+  box-sizing: border-box;
+  padding: 0.4em 1.1em;
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-style: italic;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  text-align: center;
+  overflow-wrap: anywhere;
+  text-shadow: var(--hud-text-shadow-strong);
+  opacity: 0;
+  transition: opacity 0.5s ease-out;
+}
+
+.game-ui:has(.chart-board:not([hidden])) .toast {
+  top: calc(56px + var(--safe-top));
+  transform: translateX(-50%);
+}
+
+.toast.show {
+  opacity: 1;
+  transition: none;
+}
+
+/* While a sheet is open over the play (the journal, the Chart House board, a page, the exit panel), the HUD's story
+   lines, task panel, prompt and bottom bars step aside: they sat on the sheet's tabs and title at every size (the
+   gallery's pictures). The clock, compass, pages chip and mini map stay. In a conversation only the bottom bars step
+   aside, so none shows through the panel. visibility, not display: nothing moves or reflows when a sheet opens. */
+.game-ui:has(:is(.journal, .chart-board, .page-overlay, .exit-panel):not([hidden])) :is(.hud-objective, .hud-duty, .task-hud, .hud-prompt-group, .hud-bottom) {
+  visibility: hidden;
+}
+
+.game-ui:has(.dialogue:not([hidden])) .hud-bottom {
+  visibility: hidden;
+}

@@ -68,7 +68,7 @@ export const toGrid = (m: number): number => m / CONFIG.CELL + MID + 0.5;
 /** The grid column (from x) or row (from z) a world coordinate lies in; outside 0..N-1 off the grid. */
 export const gridIndex = (m: number): number => Math.floor(m / CONFIG.CELL + 0.5) + MID;
 
-/** World centre of a cell in metres: cell (15,15) is the origin, north is -z. */
+/** World centre of a cell in metres: cell (MID, MID) is the origin, north is -z. */
 export function cellCenter(c: number): { x: number; z: number } {
   const [cx, cy] = cellXY(c);
   return { x: (cx - MID) * CONFIG.CELL, z: (cy - MID) * CONFIG.CELL };
@@ -93,9 +93,30 @@ export function anchorOf(cell: number, side: Dir): { x: number; z: number } {
 
 export const edgeIsVertical = (e: number): boolean => e < V_EDGES;
 
-/** World midpoint of an edge (where the wall segment is centred). */
+/** World midpoint of an edge (where the wall segment is centred). A new object each call: per frame, edgeCenterInto. */
 export function edgeCenter(e: number): { x: number; z: number } {
-  const [a, b] = edgeCells(e);
-  const ca = cellCenter(a), cb = cellCenter(b);
-  return { x: (ca.x + cb.x) / 2, z: (ca.z + cb.z) / 2 };
+  return edgeCenterInto(e, { x: 0, z: 0 });
+}
+
+/**
+ * edgeCenter written into `out`, which it returns, with nothing allocated: the midpoint of the centres of the edge's two
+ * cells (edgeCells), worked out as cellCenter works each out.
+ */
+export function edgeCenterInto(e: number, out: { x: number; z: number }): { x: number; z: number } {
+  let ax: number, ay: number, bx: number, by: number;
+  if (e < V_EDGES) {
+    ax = e % (N - 1);
+    ay = Math.floor(e / (N - 1));
+    bx = ax + 1;
+    by = ay;
+  } else {
+    const k = e - V_EDGES;
+    ax = k % N;
+    ay = Math.floor(k / N);
+    bx = ax;
+    by = ay + 1;
+  }
+  out.x = ((ax - MID) * CONFIG.CELL + (bx - MID) * CONFIG.CELL) / 2;
+  out.z = ((ay - MID) * CONFIG.CELL + (by - MID) * CONFIG.CELL) / 2;
+  return out;
 }

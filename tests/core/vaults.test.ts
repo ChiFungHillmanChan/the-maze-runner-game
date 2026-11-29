@@ -11,7 +11,7 @@ const L = buildLayout(7);
 test('vaults', () => {
   expect(L.vaults).toHaveLength(2); expect(L.vaults[0].sector).not.toBe(L.vaults[1].sector);
   L.vaults.forEach((v, i) => {
-    expect(ringDist(v.cell)).toBeGreaterThanOrEqual(11); expect(v.nights).toEqual(CONFIG.VAULT_NIGHTS[i]);
+    expect(ringDist(v.cell)).toBeGreaterThanOrEqual(CONFIG.VAULT_MIN_RING); expect(v.period).toBe(CONFIG.VAULT_PERIODS[i]);
     const open = DIRS.filter(d => canPass(L.base.walls, v.cell, d)); expect(open).toHaveLength(1);
     expect(edgeOfSide(v.cell, open[0])).toBe(v.door);
   });
@@ -19,7 +19,7 @@ test('vaults', () => {
 
 test('vaults avoid landmarks and the Yard, and record their own sector', () => {
   for (const v of L.vaults) {
-    expect(L.landmarks).not.toContain(v.cell);
+    expect(L.landmarks.map(l => l.cell)).not.toContain(v.cell);
     expect(isYard(v.cell)).toBe(false);
     expect(v.sector).toBe(sectorOfCell(v.cell));
   }
@@ -34,7 +34,7 @@ test('vault doors are open in the base maze and in fixed', () => {
 
 test('placeVaults is deterministic and seed-dependent', () => {
   const base = generateBaseMaze(7);
-  expect(placeVaults(7, base, placeLandmarks(7))).toEqual(L.vaults);
+  expect(placeVaults(7, base, placeLandmarks(7, base.sealed))).toEqual(L.vaults);
   const other = buildLayout(8).vaults.map(v => v.cell);
   expect(other).not.toEqual(L.vaults.map(v => v.cell));
 });

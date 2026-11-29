@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { RenderScale, pixelRatioFor, settingTier, tierFor } from '../../src/render/quality';
+import { RenderScale } from '../../src/render/quality';
 
 /** Plays `seconds` of frames at a steady `fps`; returns the scale after each frame that changed it. */
 const play = (s: RenderScale, seconds: number, fps: number): number[] => {
@@ -45,40 +45,6 @@ test('the tiers and the adaptive scale use the spec numbers', () => {
     minGain: 0.1,
     maxFrame: 0.25,
   });
-});
-
-test('tiers by device and setting', () => {
-  expect(tierFor({ touch: false, shortSide: 900 }, 'auto')).toBe('high');
-  expect(tierFor({ touch: true, shortSide: 820 }, 'auto')).toBe('medium');
-  expect(tierFor({ touch: true, shortSide: 700 }, 'auto')).toBe('medium');
-  expect(tierFor({ touch: true, shortSide: 699 }, 'auto')).toBe('low');
-  expect(tierFor({ touch: true, shortSide: 390 }, 'auto')).toBe('low');
-  expect(tierFor({ touch: false, shortSide: 390 }, 'auto')).toBe('high'); // a small desktop window is still a desktop
-  expect(tierFor({ touch: false, shortSide: 900 }, 'low')).toBe('low');
-  expect(tierFor({ touch: true, shortSide: 390 }, 'high')).toBe('high');
-  expect(tierFor({ touch: true, shortSide: 820 }, 'low')).toBe('low');
-});
-
-test('Auto keeps the tier the device got at load; High and Low override it', () => {
-  // The run draws at settingTier(the tier tierFor gave Auto at load, the setting now): touch mode coming on later is
-  // not an input, so a touchscreen laptop tapped mid-run keeps its high tier.
-  for (const auto of ['high', 'medium', 'low'] as const) {
-    expect(settingTier(auto, 'auto')).toBe(auto);
-    expect(settingTier(auto, 'high')).toBe('high');
-    expect(settingTier(auto, 'low')).toBe('low');
-  }
-  const laptop = tierFor({ touch: false, shortSide: 1080 }, 'auto');
-  expect(settingTier(laptop, 'auto')).toBe('high');
-});
-
-test('the pixel ratio is the screen\'s, up to the tier\'s cap, times the render scale', () => {
-  expect(pixelRatioFor(1, 'high', 1)).toBe(1); // a desktop at 1x and at 2x, as before: min(dpr, 2)
-  expect(pixelRatioFor(2, 'high', 1)).toBe(2);
-  expect(pixelRatioFor(3, 'high', 1)).toBe(2);
-  expect(pixelRatioFor(3, 'medium', 1)).toBe(1.5);
-  expect(pixelRatioFor(3, 'low', 1)).toBe(1.25);
-  expect(pixelRatioFor(3, 'low', 0.7)).toBeCloseTo(0.875);
-  expect(pixelRatioFor(1, 'low', 0.8)).toBeCloseTo(0.8);
 });
 
 test('slow frames lower the scale, fast ones raise it slowly', () => {
@@ -230,4 +196,46 @@ test('a change of tier mid-run starts the scale afresh: no hold, ceiling or step
   expect(step.setTier('low')).toBe(true);
   expect(step.scale).toBe(1);
   expect(windows(step, 1, () => 31)).toEqual([0.9]); // carried over, 31 fps would fail the old step's check: undone and held
+});
+
+test('RenderScale honours a custom floor and ceiling, and exposes the last window and whether it holds', () => {
+  const floor = new RenderScale({ minScale: 0.85 });
+  expect(floor.lastFps).toBeNull();
+  expect(floor.windows).toBe(0);
+  expect(windows(floor, 4, fillBound(20))).toEqual([0.9, 0.85, 0.85, 0.85]); // steps of 0.1 stop at the floor
+  expect(floor.lastFps).toBeCloseTo(20 / 0.85 ** 2, 0);
+  expect(floor.windows).toBe(4);
+
+  const ceiling = new RenderScale({ maxScale: 0.9 });
+  expect(ceiling.scale).toBe(0.9); // starts at the ceiling
+  expect(windows(ceiling, 1, () => 30)).toEqual([0.8]);
+  expect(windows(ceiling, 6, () => 60)).toEqual([0.8, 0.9, 0.9, 0.9, 0.9, 0.9]); // fast windows stop at 0.9
+
+  const fixed = new RenderScale({ minScale: 0.75, maxScale: 0.75 }); // a scale that cannot move
+  expect(fixed.scale).toBe(0.75);
+  expect(windows(fixed, 3, () => 30)).toEqual([0.75, 0.75, 0.75]);
+  expect(windows(fixed, 4, () => 60)).toEqual([0.75, 0.75, 0.75, 0.75]);
+
+  const held = new RenderScale();
+  expect(held.isHeld).toBe(false);
+  windows(held, 3, () => 30); // 1 → 0.9, the step gains nothing, undone and held
+  expect(held.isHeld).toBe(true);
+});
+
+test('RenderScale thresholds can be set: a 30 fps limit judges against 25 and 28', () => {
+  const s = new RenderScale({ lowFps: 25, highFps: 28 });
+  expect(play(s, 6, 30)).toEqual([]); // 30 fps is fast, not slow, and 1 is the top
+  expect(play(s, 2, 24)).toEqual([0.9]);
+});
+
+test('a last step down cut short by the floor is not judged: no undo, no hold, it stays at the floor (R10c)', () => {
+  // Frame time goes as 0.4 + 0.6 × scale²: each full step gains 12-13%, the 0.05 one to 0.65 only 6%.
+  const s = new RenderScale({ minScale: 0.65 });
+  const scales = windows(s, 8, (scale) => 25 / (0.4 + 0.6 * scale * scale));
+  expect(scales).toEqual([0.9, 0.8, 0.7, 0.65, 0.65, 0.65, 0.65, 0.65]);
+  expect(s.isHeld).toBe(false);
+  // A device that gains nothing at all still holds, at a full step as ever (the existing rule).
+  const flat = new RenderScale({ minScale: 0.65 });
+  windows(flat, 4, () => 30);
+  expect(flat.isHeld).toBe(true);
 });

@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { generateBaseMaze, isYard } from '../../src/core/mazeGen';
 import { bfsDistances } from '../../src/core/pathfind';
-import { EDGE_COUNT, cellIdx, edgeBetween, edgeCells } from '../../src/core/grid';
+import { CONFIG } from '../../src/config';
+import { EDGE_COUNT, MID, YARD_CENTRE, cellIdx, edgeBetween, edgeCells, neighbor } from '../../src/core/grid';
 
 const m = generateBaseMaze(7);
 
@@ -13,10 +14,12 @@ describe('generateBaseMaze', () => {
 
   test('yard open inside, walled outside except gates', () => {
     const gates = new Set(Object.values(m.gateEdges));
-    expect(m.gateEdges.N).toBe(edgeBetween(cellIdx(15, 12), cellIdx(15, 11)));
-    expect(m.gateEdges.E).toBe(edgeBetween(cellIdx(18, 15), cellIdx(19, 15)));
-    expect(m.gateEdges.S).toBe(edgeBetween(cellIdx(15, 18), cellIdx(15, 19)));
-    expect(m.gateEdges.W).toBe(edgeBetween(cellIdx(12, 15), cellIdx(11, 15)));
+    const { YARD_MIN: lo, YARD_MAX: hi } = CONFIG;
+    // Each gate is in the middle of its side of the Yard.
+    expect(m.gateEdges.N).toBe(edgeBetween(cellIdx(MID, lo), cellIdx(MID, lo - 1)));
+    expect(m.gateEdges.E).toBe(edgeBetween(cellIdx(hi, MID), cellIdx(hi + 1, MID)));
+    expect(m.gateEdges.S).toBe(edgeBetween(cellIdx(MID, hi), cellIdx(MID, hi + 1)));
+    expect(m.gateEdges.W).toBe(edgeBetween(cellIdx(lo, MID), cellIdx(lo - 1, MID)));
     for (let e = 0; e < EDGE_COUNT; e++) {
       const [a, b] = edgeCells(e);
       const ya = isYard(a), yb = isYard(b);
@@ -27,7 +30,7 @@ describe('generateBaseMaze', () => {
 
   test('every cell reachable from the yard (seeds 1..50)', () => {
     for (let s = 1; s <= 50; s++) {
-      expect([...bfsDistances(generateBaseMaze(s).walls, [cellIdx(15, 15)])].every((d) => d >= 0)).toBe(true);
+      expect([...bfsDistances(generateBaseMaze(s).walls, [YARD_CENTRE])].every((d) => d >= 0)).toBe(true);
     }
   });
 
@@ -44,12 +47,13 @@ describe('generateBaseMaze', () => {
 
 describe('bfsDistances', () => {
   test('distances from the yard centre and unreachable cells', () => {
-    const d = bfsDistances(m.walls, [cellIdx(15, 15)]);
-    expect(d[cellIdx(15, 15)]).toBe(0);
-    expect(d[cellIdx(15, 14)]).toBe(1);
+    const d = bfsDistances(m.walls, [YARD_CENTRE]);
+    expect(d[YARD_CENTRE]).toBe(0);
+    expect(d[neighbor(YARD_CENTRE, 'N')]).toBe(1);
     const closed = new Uint8Array(EDGE_COUNT).fill(1);
-    const d2 = bfsDistances(closed, [cellIdx(0, 0)]);
-    expect(d2[cellIdx(0, 0)]).toBe(0);
-    expect(d2[cellIdx(1, 0)]).toBe(-1);
+    const corner = cellIdx(0, 0);
+    const d2 = bfsDistances(closed, [corner]);
+    expect(d2[corner]).toBe(0);
+    expect(d2[neighbor(corner, 'E')]).toBe(-1);
   });
 });

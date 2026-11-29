@@ -1,6 +1,7 @@
 import type { Scene } from 'three';
 import { CONFIG } from '../config';
 import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
+import { skyHooks } from './gfx/skyHook';
 import type { SceneLights } from './scene';
 
 // skyAt is a pure function of time; three appears only in applySky, through objects passed in, so this module
@@ -16,24 +17,30 @@ export interface Sky {
   fogColor: number;
   fogFar: number;
   background: number;
+  /** The tone mapping's exposure: fixed for each moment of the sky, never measured from the frame (story rule 2). */
+  exposure: number;
+  /** The environment light's intensity (gfx, Task 5). */
+  env: number;
+  /** How much of a night sky this is: 0 a day sky, 1 a night sky (stars, the night dome). */
+  night: number;
   isMoon: boolean;
 }
 
 /** The blendable part of a sky. */
 type Look = Omit<Sky, 'sunDir' | 'isMoon'>;
 
-const MORNING: Look = { sunColor: 0xffd4a6, sunIntensity: 2.1, ambient: 1.15, fogColor: 0xc6d0d8, background: 0xb6cbe0, fogFar: CONFIG.FOG_DAY };
-const NOON: Look = { sunColor: 0xfff0dc, sunIntensity: 2.6, ambient: 1.3, fogColor: 0xb4cbdc, background: 0xa8c4de, fogFar: CONFIG.FOG_DAY };
-const EVENING: Look = { sunColor: 0xffc690, sunIntensity: 2.3, ambient: 1.15, fogColor: 0xd0c6b0, background: 0xb4c2cc, fogFar: CONFIG.FOG_DAY };
-const DUSK: Look = { sunColor: 0xff6a2c, sunIntensity: 1.8, ambient: 0.8, fogColor: 0xcc7048, background: 0xb85e46, fogFar: 48 };
+const MORNING: Look = { sunColor: 0xffd8ae, sunIntensity: 3.4, ambient: 0.35, fogColor: 0xc4c8ca, background: 0xb6cbe0, fogFar: CONFIG.FOG_DAY, exposure: 0.85, env: 0.15, night: 0 };
+const NOON: Look = { sunColor: 0xfff1dc, sunIntensity: 4.2, ambient: 0.33, fogColor: 0xb4c2cc, background: 0xa8c4de, fogFar: CONFIG.FOG_DAY, exposure: 0.78, env: 0.15, night: 0 };
+const EVENING: Look = { sunColor: 0xffc690, sunIntensity: 3.7, ambient: 0.29, fogColor: 0xc8b49c, background: 0xb4c2cc, fogFar: CONFIG.FOG_DAY, exposure: 0.85, env: 0.16, night: 0 };
+const DUSK: Look = { sunColor: 0xff9050, sunIntensity: 3.2, ambient: 1.55, fogColor: 0xc08a70, background: 0xb85e46, fogFar: 48, exposure: 0.48, env: 0.68, night: 0 };
 /** The last red light, as the gates start to close. */
-const EMBER: Look = { sunColor: 0xe8482a, sunIntensity: 1.0, ambient: 0.6, fogColor: 0x7a3434, background: 0x5a2838, fogFar: 36 };
+const EMBER: Look = { sunColor: 0xe8582e, sunIntensity: 1.7, ambient: 0.8, fogColor: 0x7a3c38, background: 0x5a2838, fogFar: 36, exposure: 1.15, env: 0.04, night: 0.35 };
 /** Violet afterglow while the gates finish closing. */
-const GLOAM: Look = { sunColor: 0xb07090, sunIntensity: 0.45, ambient: 0.45, fogColor: 0x2c2238, background: 0x201a32, fogFar: 28 };
-const NIGHT: Look = { sunColor: 0x9ab6f2, sunIntensity: 0.62, ambient: 0.36, fogColor: 0x0e1a30, background: 0x0a1428, fogFar: CONFIG.FOG_NIGHT };
+const GLOAM: Look = { sunColor: 0xb07090, sunIntensity: 0.75, ambient: 0.86, fogColor: 0x2a2236, background: 0x201a32, fogFar: 28, exposure: 1.35, env: 0.03, night: 0.8 };
+const NIGHT: Look = { sunColor: 0x9fb6ff, sunIntensity: 1.6, ambient: 0.68, fogColor: 0x1e2a48, background: 0x0a1428, fogFar: CONFIG.FOG_NIGHT, exposure: 0.97, env: 2.45, night: 1 };
 /** Night's colours with almost no light: the sun hands over to the moon (and back) here, so the shadow flip goes unseen. */
-const MOONSET: Look = { ...NIGHT, sunIntensity: 0.08 };
-const DAWN: Look = { sunColor: 0xffa47e, sunIntensity: 1.0, ambient: 0.7, fogColor: 0x8c7c92, background: 0x7c7496, fogFar: 40 };
+const MOONSET: Look = { ...NIGHT, sunIntensity: 0.08, ambient: 1.33, env: 0.15 };
+const DAWN: Look = { sunColor: 0xffa47e, sunIntensity: 1.6, ambient: 0.55, fogColor: 0x8c7c92, background: 0x7c7496, fogFar: 40, exposure: 1.1, env: 0.05, night: 0.5 };
 
 /** Keyframes per phase as (share of the phase, look). */
 const TRACKS: Record<Phase, readonly (readonly [number, Look])[]> = {
@@ -76,6 +83,9 @@ function mixLook(a: Look, b: Look, u: number): Look {
     fogColor: mixHex(a.fogColor, b.fogColor, u),
     fogFar: mix(a.fogFar, b.fogFar, u),
     background: mixHex(a.background, b.background, u),
+    exposure: mix(a.exposure, b.exposure, u),
+    env: mix(a.env, b.env, u),
+    night: mix(a.night, b.night, u),
   };
 }
 
@@ -98,8 +108,8 @@ export function skyAt(tp: TimePoint): Sky {
   return { ...lookAt(TRACKS[tp.phase], u), sunDir, isMoon };
 }
 
-/** Fog starts this share of the way to fogFar (12 m of 60 by day). */
-const FOG_NEAR_SHARE = 0.2;
+/** Fog starts this share of the way to fogFar (22 m of 110 by day). */
+export const FOG_NEAR_SHARE = 0.2;
 const GROUND = 0x6e6250;
 
 /** `hex` scaled up until its brightest channel is full: the hue of a sky colour without its darkness. */
@@ -113,9 +123,11 @@ function hueOf(hex: number): number {
 
 /**
  * Applies `sky` to the lights, fog and background. The light's direction is the caller's: copy sky.sunDir into
- * the SceneKit's sunDir, which followShadow uses.
+ * the SceneKit's sunDir, which followShadow uses. `background` is the colour behind everything; a run passes
+ * skyView(sky).background (scene.ts), which turns to the fog colour before the far plane comes in. Last, the scene's
+ * sky hook (gfx/skyHook), if it has one, takes the sky: the exposure, the fog and the sky dome are the graphics'.
  */
-export function applySky(sky: Sky, lights: SceneLights, scene: Scene): void {
+export function applySky(sky: Sky, lights: SceneLights, scene: Scene, background = sky.background): void {
   lights.sun.color.setHex(sky.sunColor);
   lights.sun.intensity = sky.sunIntensity;
   // Skylight takes the sky's hue; the ground bounce is earth tinted by the haze.
@@ -129,5 +141,6 @@ export function applySky(sky: Sky, lights: SceneLights, scene: Scene): void {
     fog.near = sky.fogFar * FOG_NEAR_SHARE;
   }
   const bg = scene.background;
-  if (bg && 'isColor' in bg) bg.setHex(sky.background);
+  if (bg && 'isColor' in bg) bg.setHex(background);
+  skyHooks.get(scene)?.(sky);
 }

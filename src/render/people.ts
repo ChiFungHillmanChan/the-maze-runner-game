@@ -1,0 +1,483 @@
+import * as THREE from 'three';
+import { CONFIG } from '../config';
+import { CAST, paletteFor, type NpcId } from '../people/cast';
+import { blinkAmount, blinkSeed, eyeColourFor, faceFade } from '../people/faces';
+import type { PlaceId } from '../people/places';
+import type { NpcPose } from '../people/routine';
+import {
+  FIGURE_BOUNDS, HOLD_LAST, applyProportions, disposePerson, figureYaw, makePerson, proportionBones,
+  type CharacterKit, type Motion, type ProportionBones,
+} from './characters';
+import { disposeBodyMaterial, dressPerson, setFaceHidden } from './figure/bodyMaterial';
+import { FaceLayer, faceAnchor, faceLook, type FaceLook } from './figure/faceLayer';
+import { makeAware } from './gfx/aware';
+import { legacyTier } from './gfx/settings';
+import { castsInTurn, type InTurn } from './gfx/shadowWarm';
+import { sessionSurfaces } from './gfx/surfaces';
+import type { Tier } from './quality';
+
+// The people on stage: one figure per person, one skinned draw each (render/characters), posed where the people sim
+// says and moving as they are doing. Only those near and in view animate every frame (P2-R4); further out a figure
+// steps now and then, and one out of view or far off is not drawn or stepped at all. Each wears its own body material
+// on the attire set's texture arrays (render/figure/bodyMaterial), its head and fists are scaled after every step of its
+// mixer (PROPORTIONS), and within the face distance (People detail) its face is drawn by the face layer, one instanced
+// draw for all of them (render/figure/faceLayer), blinking on the view's own seconds and fading in by distance alone.
+
+const { draw: DRAW } = CONFIG.PEOPLE;
+
+/**
+ * Whether the people may cast shadows on `tier` (the one the graphics values tell; null until told): on High alone. The
+ * shadow warm goes by it (castsInTurn), so no tier builds the body depth it never draws (jtidy item 9).
+ */
+export function tierCasts(tier: Tier | null): boolean {
+  return tier === 'high';
+}
+
+/**
+ * Seconds of play (update's) a figure waits on High for the shadow warm to build its body depth before it casts
+ * anyway, from the switch up or from the kit's coming (setKit), the depth then built at its first draw, as the kit's
+ * compile has its deadline (game/people's COMPILE_DEADLINE_MS): a warm that never comes must not keep the shadows off
+ * for good.
+ */
+export const DEPTH_WAIT_S = 2;
+
+/**
+ * Whether a figure may cast now (the `casters` nearest within draw.shadow do, frame by frame: update): `tier` lets the
+ * people cast, and the shadow warm has built its body depth (`depth`, castsInTurn's), or `waited`, the seconds of play
+ * since the tier went up or the kit came, has reached DEPTH_WAIT_S. So after a switch up no frame's draw builds the
+ * body depth: the people's shadows come a few frames late, never with a stall (jtidy item 9b). Off the tier, off at
+ * once.
+ */
+export function castsOn(tier: Tier | null, depth: InTurn, waited: number): boolean {
+  return tierCasts(tier) && (depth.warmed || waited >= DEPTH_WAIT_S);
+}
+
+/** Seconds a figure blends from one motion into the next. */
+const FADE = 0.25;
+
+/**
+ * The face distance in metres (People detail, §6.1) on each of the old tiers, Low's, Medium's and High's presets'
+ * (tests/render/peopleLook): what the view goes by until the graphics values tell it theirs (makeAware).
+ */
+export const FACES_BY_TIER: Readonly<Record<Tier, number>> = Object.freeze({ low: 8, medium: 15, high: 25 });
+
+/**
+ * At most this many people cast a shadow, on High and within draw.shadow: the nearest to the eye, ties by id, decided
+ * afresh each frame. Today it is the whole cast, one figure each, so it never binds: at 12 (stage 4 Task 10) the
+ * twelfth and thirteenth trading places in a crowd (the people-cast line-up, a crowd cutscene) popped a foot shadow on
+ * and off, and breakfast, which it was for, never reached it (229 calls on High).
+ *
+ * The ranking stays as the graphics session's lever on the shadow pass's calls (PeopleView's `casters`). Take back if
+ * base-breakfast or people-cast passes 245 calls on High after stage 2 Task 13's new base. The form then is
+ * hysteresis, a caster leaving only 2 places past the cap or once 1.5 m further than the last in, and a fade of its foot
+ * patch over about 0.3 s, never a hard swap.
+ */
+export const SHADOW_CASTERS = CAST.length;
+
+export type AnimTier = 'full' | 'slow' | 'hidden';
+
+/**
+ * How a figure `dist` m from the eye is drawn on graphics `tier`: hidden out of view or past draw.far; within
+ * draw.animate[tier] its mixer steps every frame (full); otherwise every draw.slowEvery-th frame (slow).
+ */
+export function animTier(dist: number, inView: boolean, tier: Tier): AnimTier {
+  if (!inView || dist > DRAW.far) return 'hidden';
+  return dist <= DRAW.animate[tier] ? 'full' : 'slow';
+}
+
+/** Work by place: the fields are dug, wood and food are chopped, the healer and the herder pick things up. */
+const WORK_MOTION: Partial<Record<PlaceId, Motion>> = {
+  fields: 'dig', forestEdge: 'chop', workshop: 'chop', cookhouse: 'chop', healer: 'pickUp', pen: 'pickUp',
+};
+
+/**
+ * What a person's figure plays: their gait on the way, otherwise what they do where they are (a meeting talks). Only the fire sits, on
+ * its log seats (render/base); the cookhouse's eaters stand, as its eating arc has no seats (ruling P2-R15).
+ */
+export function motionFor(pose: NpcPose): Motion {
+  if (pose.gait === 'walk') return 'walk';
+  if (pose.gait === 'jog') return 'jog';
+  switch (pose.activity) {
+    case 'fire':
+      return 'sit';
+    case 'work':
+      return WORK_MOTION[pose.place] ?? 'idle';
+    case 'ring':
+      return 'chop';
+    case 'meet':
+      return 'talk';
+    case 'hurt':
+      return 'lie';
+    default:
+      return 'idle';
+  }
+}
+
+/** A pose to draw: the sim's, or one the story staged, which names the motion to play (else motionFor's). */
+export type ShownPose = NpcPose & { readonly motion?: Motion };
+
+/** Who the player is talking to, and where the player stands: that figure turns to (x, z) and talks. */
+export interface TalkPartner {
+  id: NpcId;
+  x: number;
+  z: number;
+}
+
+/** One person's figure: its root (placed and turned), its one skinned draw and the mixer that moves it. */
+export interface Figure {
+  readonly id: NpcId;
+  readonly root: THREE.Object3D;
+  readonly mesh: THREE.SkinnedMesh;
+  readonly mixer: THREE.AnimationMixer;
+}
+
+/** A person's face as the face layer puts it: on their Head bone through the anchor (faceAnchor), in their colours. */
+interface FaceOf {
+  readonly head: THREE.Bone;
+  readonly anchor: THREE.Matrix4;
+  readonly look: FaceLook;
+}
+
+interface LiveFigure extends Figure {
+  /** Its place in CAST, which spreads the slow figures' steps over the frames. */
+  readonly index: number;
+  /** Whether the shadow warm has built its body depth (castsInTurn): it casts only then, or once the wait runs out. */
+  readonly depth: InTurn;
+  /** Its own body material (dressPerson), whose model's face setFaceHidden folds away. */
+  readonly material: THREE.MeshPhysicalMaterial;
+  /** The bones the proportions scale; null for a body with no Head bone. */
+  readonly bones: ProportionBones | null;
+  /** Its face; null for a body with no Head bone or no Face part, which keeps the model's own features. */
+  readonly face: FaceOf | null;
+  /** Its blink seed (blinkSeed). */
+  readonly seed: number;
+  /** Metres from the eye at the last update that showed it. */
+  dist: number;
+  /** The update it was last ranked in (by distance, for the shadows and the faces). */
+  rankedAt: number;
+  clip: THREE.AnimationClip | null;
+  action: THREE.AnimationAction | null;
+  /** Seconds not yet given to the mixer. */
+  pending: number;
+  /** Drawn at the last update. */
+  shown: boolean;
+  /** The update it was last given a pose in. */
+  posedAt: number;
+  /** Where it stood at that update. */
+  x: number;
+  z: number;
+}
+
+/** A comes before b: nearer the eye, or as near and first by id. */
+const nearer = (a: LiveFigure, b: LiveFigure): boolean => a.dist < b.dist || (a.dist === b.dist && a.id < b.id);
+
+/**
+ * Everyone's figures, under one group in the run's scene, and the face layer, there from the start with no faces and
+ * hidden while it has none (held, or nobody near): three's draw passes a hidden mesh by and its compile does not, so the
+ * face program is built by the kit's compile, under the hold (holdUntil), before any face is drawn, and not at a frame
+ * drawn before the kit. Without a kit (still loading, or it failed) it has no figures. The view stands at the world's
+ * origin: the face layer is put by the heads' world matrices. A disposed view is done: nothing is called on it after.
+ */
+export class PeopleView extends THREE.Group {
+  /** Mixers stepped by the last update. */
+  mixersStepped = 0;
+  /** Every face, one instance each, CAST.length of them at most: kept from kit to kit, freed by dispose. */
+  readonly faces: FaceLayer;
+  private kit: CharacterKit | null = null;
+  private readonly figures = new Map<NpcId, LiveFigure>();
+  /** The figures in CAST order, for the frame's loops (no iterator). */
+  private readonly list: LiveFigure[] = [];
+  /** The figures a setKit replaced: freed once the new kit's compile settles (holdUntil), so the body program stays built. */
+  private readonly retired: LiveFigure[] = [];
+  /** The update count when the last setKit retired its figures: outside a hold they are freed at the second update on. */
+  private retiredAt = 0;
+  /** This update's shown figures, nearest first (by `nearer`), in the first `ranked` places. */
+  private readonly ranked: (LiveFigure | null)[] = new Array<LiveFigure | null>(CAST.length).fill(null);
+  private frame = 0;
+  /** The view's own seconds: the sum of every update's dt, so eyes blink in a talk, when the run's time stands still. */
+  private seconds = 0;
+  /** The face distance the graphics values told (People detail); null until told, when the tier's (FACES_BY_TIER) holds. */
+  private toldFaces: number | null = null;
+  /**
+   * The old tier of the graphics values told (legacyTier, as the game's tier is): the shadows' tier, for the frame's
+   * casters and the shadow warm alike (castsOn, tierCasts); null until told.
+   */
+  private toldTier: Tier | null = null;
+  /**
+   * Seconds of play (update's dt) since the tier told last let the people cast, or since the kit came if later; 0 while
+   * it does not (castsOn).
+   */
+  private castingFor = 0;
+  /** Whether a figure has cast before the warm built its depth (DEPTH_WAIT_S ran out): said once a view, a run. */
+  private castUnwarmed = false;
+  /** True while the latest holdUntil has not settled: nobody is shown. */
+  private held = false;
+  private holds = 0;
+  private readonly frustum = new THREE.Frustum();
+  private readonly viewProjection = new THREE.Matrix4();
+  private readonly sphere = new THREE.Sphere(new THREE.Vector3(), FIGURE_BOUNDS.radius);
+
+  /** `casters`: at most this many cast a shadow on High, the nearest first, ties by id (SHADOW_CASTERS, the lever). */
+  constructor(private readonly casters = SHADOW_CASTERS) {
+    super();
+    this.name = 'people';
+    this.faces = new FaceLayer(CAST.length);
+    this.add(this.faces.mesh);
+    makeAware(this, {
+      graphics: (v) => {
+        this.toldFaces = v.faces;
+        this.toldTier = legacyTier(v);
+      },
+    });
+  }
+
+  /**
+   * One figure per person in CAST, tinted with their palette, each with its own mixer, dressed in its own body material
+   * on the session's attire set, with its proportion bones, face anchor, face colours and blink seed made once here;
+   * hidden until posed. The figures of a kit before are taken off at once and freed once the new kit's compile settles
+   * (holdUntil), or outside a hold at the second update on, once the first has drawn the new ones: freeing all of them
+   * before any new one has drawn would let the body program go, and three would build it again. The face layer and its
+   * material stay as they are.
+   */
+  setKit(kit: CharacterKit): void {
+    this.retire();
+    this.kit = kit;
+    // The new figures' wait for their warm (DEPTH_WAIT_S) starts now: a kit landing late on High waits as after a
+    // switch up, not from the run's start (jtidy fix round 2, Minor 2).
+    this.castingFor = 0;
+    const attire = sessionSurfaces().layers('attire');
+    CAST.forEach((def, index) => {
+      const template = kit.bodies.get(def.body);
+      if (!template) return;
+      const palette = paletteFor(def.id);
+      const root = makePerson(template, palette);
+      root.name = def.id;
+      root.visible = false;
+      const material = dressPerson(root, template, attire);
+      let mesh!: THREE.SkinnedMesh;
+      root.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) mesh = o as THREE.SkinnedMesh; });
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      // Its castShadow is update's, frame by frame: the shadow warm builds the body's depth while the tier told lets
+      // anyone cast, and not otherwise (jtidy item 9), and says when it has (`depth`: item 9b).
+      const depth = castsInTurn(mesh, () => tierCasts(this.toldTier));
+      this.add(root);
+      const bones = proportionBones(root), anchor = faceAnchor(mesh, template);
+      const face = bones && anchor ? { head: bones.head, anchor, look: faceLook(palette, eyeColourFor(def.id)) } : null;
+      const f: LiveFigure = {
+        id: def.id, root, mesh, mixer: new THREE.AnimationMixer(root), index, clip: null, action: null, pending: 0, shown: false,
+        posedAt: -1, x: NaN, z: NaN, material, bones, face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1, depth,
+      };
+      this.figures.set(def.id, f);
+      this.list.push(f);
+    });
+  }
+
+  /**
+   * Hides every figure and face until `compiled` settles: the kit's compile, so nobody is drawn while a program of theirs
+   * is still being built (ruling (a)). A later hold takes over from this one. Once the latest settles, either way, the
+   * figures are shown again from the next update, and those a setKit replaced are freed.
+   */
+  holdUntil(compiled: PromiseLike<unknown>): void {
+    const hold = ++this.holds;
+    this.held = true;
+    const release = (): void => {
+      if (hold !== this.holds) return;
+      this.held = false;
+      this.freeRetired();
+    };
+    compiled.then(release, release);
+  }
+
+  figure(id: NpcId): Figure | undefined {
+    return this.figures.get(id);
+  }
+
+  /** The clip a figure is playing, or fading into; null before its first motion. */
+  clipOf(id: NpcId): THREE.AnimationClip | null {
+    return this.figures.get(id)?.clip ?? null;
+  }
+
+  /**
+   * Plays `motion` on a figure, crossfading FADE s from what it played; a motion the kit has no clip for yet plays
+   * idle. Sit and lie play once and hold their last frame (HOLD_LAST).
+   */
+  setMotion(id: NpcId, motion: Motion): void {
+    const f = this.figures.get(id), kit = this.kit;
+    if (!f || !kit) return;
+    const own = kit.clips.get(motion);
+    const clip = own ?? kit.clips.get('idle');
+    if (!clip || clip === f.clip) return;
+    const next = f.mixer.clipAction(clip);
+    const once = own !== undefined && HOLD_LAST.has(motion);
+    next.reset();
+    next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity);
+    next.clampWhenFinished = once;
+    next.play();
+    if (f.action) f.action.crossFadeTo(next, FADE, false);
+    f.action = next;
+    f.clip = clip;
+  }
+
+  /**
+   * Poses every figure for this frame: each person in `poses` on stage stands where their pose says, facing its way
+   * and playing its `motion`, if it names one, else motionFor(pose); everyone else is hidden. `dt` is the frame's seconds. A walker who has not moved since
+   * the last frame (time stood still) holds its step; standing figures keep breathing. The `talk` partner stands where
+   * their pose says but turns to the player and talks, on the frame's time even though time stands still for the run.
+   * Each mixer step is followed by the proportions. Then, nearest first: on High (the tier the graphics values told)
+   * the `casters` nearest within draw.shadow cast, each once the shadow warm has built its body depth (castsOn); a face
+   * goes on each one within the face distance (the told People detail, else FACES_BY_TIER's for `tier`), at its head as
+   * posed this frame, its blink on the view's own seconds, its fade by distance alone, and the model's own features
+   * fold away while it is fully in. While held (holdUntil) nobody and no face is shown. It makes nothing: it runs every
+   * frame.
+   */
+  update(poses: readonly ShownPose[], camera: THREE.Camera, dt: number, tier: Tier, talk: TalkPartner | null = null): void {
+    this.frame++;
+    this.mixersStepped = 0;
+    this.seconds += dt;
+    // Under the pause menu the view holds still and dt is 0, so the wait stands; a talk's or a scene's real seconds count.
+    this.castingFor = tierCasts(this.toldTier) ? this.castingFor + dt : 0;
+    if (!this.held && this.retired.length > 0 && this.frame - this.retiredAt >= 2) this.freeRetired();
+    camera.updateMatrixWorld();
+    this.frustum.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const eye = camera.matrixWorld.elements;
+    let ranked = 0;
+    for (let i = 0; i < poses.length; i++) {
+      const pose = poses[i];
+      const f = this.figures.get(pose.id);
+      if (!f) continue;
+      f.posedAt = this.frame;
+      if (!pose.onStage) {
+        this.hide(f);
+        continue;
+      }
+      const moved = pose.x !== f.x || pose.z !== f.z;
+      const talking = talk !== null && talk.id === pose.id;
+      f.x = pose.x;
+      f.z = pose.z;
+      f.root.position.set(pose.x, 0, pose.z);
+      f.root.rotation.y = figureYaw(talking ? Math.atan2(talk.x - pose.x, -(talk.z - pose.z)) : pose.yaw);
+      this.setMotion(pose.id, talking ? 'talk' : (pose.motion ?? motionFor(pose)));
+      if (moved || pose.gait === 'still' || talking) f.pending += dt;
+
+      const dist = Math.hypot(pose.x - eye[12], pose.z - eye[14]);
+      this.sphere.center.set(pose.x, FIGURE_BOUNDS.y, pose.z);
+      const how = animTier(dist, this.frustum.intersectsSphere(this.sphere), tier);
+      if (how === 'hidden' || this.held) {
+        this.hide(f);
+        continue;
+      }
+      f.root.visible = true;
+      f.dist = dist;
+      // A figure coming into sight steps at once, so it never shows a frame in its bind pose.
+      if (how === 'full' || !f.shown || (this.frame + f.index) % DRAW.slowEvery === 0) {
+        f.mixer.update(f.pending);
+        f.pending = 0;
+        this.mixersStepped++;
+        // A step may write the bones' scale: the proportions go on after every one (ruling F6).
+        if (f.bones) applyProportions(f.bones);
+      }
+      f.shown = true;
+      if (f.rankedAt !== this.frame) {
+        f.rankedAt = this.frame;
+        this.ranked[ranked++] = f;
+      }
+    }
+    for (let i = 0; i < this.list.length; i++) if (this.list[i].posedAt !== this.frame) this.hide(this.list[i]);
+    this.rank(ranked);
+    this.shadowsAndFaces(ranked, tier);
+  }
+
+  /**
+   * Frees every figure, those a setKit replaced too, and the face layer, and forgets the kit: disposePerson frees a
+   * figure's own buffers and bones (the kit's shared buffers and material stay), disposeBodyMaterial its own body
+   * material (the attire textures stay: they are the session's). The view is done after: nothing is called on it again.
+   */
+  dispose(): void {
+    this.clearFigures(this.list);
+    this.list.length = 0;
+    this.figures.clear();
+    this.ranked.fill(null);
+    this.freeRetired();
+    this.faces.mesh.removeFromParent();
+    this.faces.dispose();
+    this.kit = null;
+  }
+
+  /** The first `n` of the ranked figures in order, nearest first (`nearer`): an insertion sort, in place, making nothing. */
+  private rank(n: number): void {
+    const a = this.ranked;
+    for (let i = 1; i < n; i++) {
+      const f = a[i]!;
+      let j = i - 1;
+      while (j >= 0 && nearer(f, a[j]!)) {
+        a[j + 1] = a[j];
+        j--;
+      }
+      a[j + 1] = f;
+    }
+  }
+
+  /** The shadows and the faces of the `n` shown figures, nearest first (see update). */
+  private shadowsAndFaces(n: number, tier: Tier): void {
+    const metres = this.toldFaces ?? FACES_BY_TIER[tier];
+    this.faces.begin();
+    for (let i = 0; i < n; i++) {
+      const f = this.ranked[i]!;
+      const casts = f.dist <= DRAW.shadow && i < this.casters && castsOn(this.toldTier, f.depth, this.castingFor);
+      if (casts && !f.depth.warmed && !this.castUnwarmed) this.sayCastUnwarmed();
+      f.mesh.castShadow = casts;
+      const fade = f.face ? faceFade(f.dist, metres) : 0;
+      if (fade > 0) {
+        const { head, anchor, look } = f.face!;
+        // This frame's head, posed and scaled: three brings the world matrices up to date only when it draws.
+        head.updateWorldMatrix(true, false);
+        this.faces.put(head.matrixWorld, anchor, look, blinkAmount(f.seed, this.seconds), fade);
+      }
+      setFaceHidden(f.material, fade === 1);
+    }
+    this.faces.end();
+  }
+
+  /** Says, once a view (so once a run), that figures cast before the warm built their depth (castsOn's wait). */
+  private sayCastUnwarmed(): void {
+    this.castUnwarmed = true;
+    console.warn(`people: a figure's shadow depth was not warmed in ${DEPTH_WAIT_S} s of play on High; they cast without it`);
+  }
+
+  /** Takes the figures off for a new kit, and out of the ranking; they are freed by freeRetired. */
+  private retire(): void {
+    for (let i = 0; i < this.list.length; i++) {
+      const f = this.list[i];
+      f.mixer.stopAllAction();
+      f.root.removeFromParent();
+      this.retired.push(f);
+    }
+    this.list.length = 0;
+    this.figures.clear();
+    this.ranked.fill(null);
+    this.retiredAt = this.frame;
+    this.kit = null;
+  }
+
+  private freeRetired(): void {
+    this.clearFigures(this.retired);
+    this.retired.length = 0;
+  }
+
+  /** Frees each of `fs`: its mixer's hold on its clips, its own buffers and bones, and its body material. */
+  private clearFigures(fs: readonly LiveFigure[]): void {
+    for (const f of fs) {
+      f.mixer.stopAllAction();
+      f.mixer.uncacheRoot(f.root);
+      f.root.removeFromParent();
+      disposePerson(f.root);
+      disposeBodyMaterial(f.root);
+    }
+  }
+
+  private hide(f: LiveFigure): void {
+    f.root.visible = false;
+    f.shown = false;
+  }
+}

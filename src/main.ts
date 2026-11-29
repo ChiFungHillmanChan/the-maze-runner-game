@@ -1,18 +1,49 @@
 import { AudioEngine } from './audio/audio';
 import { seedFromText } from './core/rng';
-import { loadGame, loadSettings, saveSettings, type KV, type SaveData } from './core/save';
+import {
+  deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type SaveData,
+} from './core/save';
+import * as bench from './dev/bench'; // dev only: its uses sit behind import.meta.env.DEV, so a production build drops it
+import * as drill from './dev/drill'; // dev only, the same way
+import { floatOffRequested } from './dev/float'; // dev only, the same way
+import * as shots from './dev/shots'; // dev only, the same way
 import { Game } from './game/Game';
+import { deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
-import { settingTier, tierFor } from './render/quality';
-import { createRenderer } from './render/scene';
+import { BODY_IDS } from './people/bodies';
+import { WARM_STEPS } from './people/warm';
+import { KIT_URL } from './render/baked/kitUrl';
+import { chipName, classifyRenderer, fallbackPreset, needsTest } from './render/gfx/auto';
+import { guardContext } from './render/gfx/contextGuard';
+import { GraphicsController } from './render/gfx/controller';
+import { crashNotice } from './render/gfx/copy';
+import { lastStartLabel, markStarted } from './render/gfx/crashGuard';
+import { warmEnv } from './render/gfx/envLight';
+import { denyFloatTargets, floatTargets } from './render/gfx/finish';
+import { PAINT_NAMES } from './render/gfx/painters';
+import { PROBE_LOOK, rendererString, runProbe } from './render/gfx/probe';
+import { loadGraphics, type Device } from './render/gfx/settings';
+import { loadPlan, warmWhenIdle, type WarmStep } from './render/gfx/startup';
+import { followTextureQuality, sessionSurfaces } from './render/gfx/surfaces';
+import { pageBankDeps, startSessionBank } from './render/gfx/textureBank';
+import { PEOPLE_FAILED, loadKit, yieldToBrowser } from './render/kitLoad';
+import { createRenderer, setChosenSource } from './render/scene';
 import { debugRequested } from './ui/controls';
+import { FpsCounter } from './ui/fpsCounter';
 import { goFullscreenLandscape } from './ui/fullscreen';
-import { EndScreen, PauseMenu, SettingsPanel, TitleScreen } from './ui/menus';
+import { GraphicsCard, GraphicsOverlay, SOFTWARE_NOTICE } from './ui/graphicsCard';
+import { createGraphicsFlow } from './ui/graphicsFlow';
+import { testedLine } from './ui/graphicsMenu';
+import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName } from './ui/menus';
 import { RotateGate } from './ui/rotateGate';
+import { EnteringCover, RunEntry, afterPaint } from './ui/runEntry';
 import './ui/styles.css';
 
-// The session: the title screen, then runs, each ending on the end screen or quitting to the title. One renderer and
-// one AudioEngine serve every run, as a page only gets so many WebGL contexts (ruling R19).
+// The session: the title screen, then runs, each in one of the save slots, ending on the end screen or quitting to the
+// title; a death starts the run again from its slot's last save. One renderer and one AudioEngine serve every run, as
+// a page only gets so many WebGL contexts (ruling R19). Around them, graphics: a start that crashed last time comes back
+// a preset lower, Auto tests this computer once the title is quiet, the very first start shows what it picked, and a
+// lost graphics context pauses everything under a cover until it returns.
 
 /** localStorage, or null where the browser blocks it: even reading the property can throw. */
 function storage(): KV | null {
@@ -34,19 +65,104 @@ const settings = loadSettings(kv);
  * Touch controls: on a finger-first device or with ?touch=1 for the session; otherwise from a first touch, until a
  * mouse press turns them off again (touch.ts pressEndsTouch).
  */
-let touchMode = touchModeAtLoad(touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: location.search }));
+// The dev harness pages, the benchmark (?bench=1) and the screenshot tool (?shots=1), dev server only, play with touch
+// mode's engagement, for want of a pointer lock in a headless browser; graphics still sees a desktop (device below). They
+// overwrite this profile's graphics settings and save slot 3, never slots 1 and 2: run them only on a throwaway profile,
+// as scripts/bench.sh and scripts/shots.mjs do.
+const harnessPage = import.meta.env.DEV && (bench.benchRequested(location.search) || shots.shotsRequested(location.search));
+let touchMode = touchModeAtLoad(
+  touchModeWanted({ coarse: matchMedia('(pointer: coarse)').matches, search: harnessPage ? '?touch=1' : location.search }),
+);
 const touchOn = (): boolean => touchMode !== 'off';
 /**
- * Auto graphics' tier, decided once from the device at load: touch mode then, and the screen's short side in CSS px
- * whichever way it is held (a tablet or a phone). Touch mode coming on or off later changes the controls only.
+ * The device as graphics sees it, decided once at load: touch mode then, and the screen's short side in CSS px whichever
+ * way it is held (a tablet or a phone). Touch mode coming on or off later changes the controls only.
  */
-const autoTier = tierFor({ touch: touchOn(), shortSide: Math.min(screen.width, screen.height) }, 'auto');
-// Smoothing is fixed with the WebGL context, so it is the load-time tier's; a later Graphics change sets only the
-// sharpness cap and the shadows.
-const renderer = createRenderer(app, settingTier(autoTier, settings.quality));
+const device: Device = harnessPage
+  ? bench.benchDevice(Math.min(screen.width, screen.height), Math.min(innerWidth, innerHeight)) // never touch, never a phone's size
+  : { touch: touchOn(), shortSide: Math.min(screen.width, screen.height) };
+/**
+ * Auto's preset until the test has measured this computer: by the device alone until the renderer exists, then by the
+ * graphics chip too (R18i).
+ */
+let fallback = fallbackPreset(classifyRenderer(''), device);
+let game: Game | null = null;
+/** Dev only: the context-loss drill (?drill=lose-context) runs once, in the first run of the page. */
+let drillOnce = true;
+/** The Graphics settings, and this session's steps to keep the game smooth. A first start carries the old Graphics row over. */
+const graphics = new GraphicsController(kv, loadGraphics(kv, device, settings.quality, fallback), device, () => fallback, (text) => notify(text));
+// A run's scene starts on the chosen values' draw route, not the stepped ones', so attaching recompiles nothing (R3-7).
+// The controller lives as long as the page, so this is never unregistered.
+setChosenSource(() => graphics.chosen());
+/** What the last start was, if it crashed or hung ('test', or the choice a run started at): read before anything marks this one. */
+const crashLabel = lastStartLabel(kv);
+const crashed = crashLabel !== null;
+const renderer = createRenderer(app);
+if (import.meta.env.DEV && floatOffRequested(location.search)) denyFloatTargets(renderer); // dev: ?float=0 acts as a device without half-float targets
+graphics.setFloatTargets(floatTargets(renderer)); // read once: the Graphics menu greys out what such a device cannot draw (R4-A15)
+// The painted textures, got ready from here for every run: from this browser's cache, else painted in a worker, else in
+// short slices in the page's idle moments (gfx/textureBank). A run that starts before they are in shows stand-in colours.
+const textureBank = startSessionBank(pageBankDeps(
+  () => new Promise<void>((done) => onIdle(done, 100)), // at the latest 100 ms on: a page never idle still paints its slices
+  () => renderer.info.render.frame, // the draws so far: one per kit.draw(), however many passes the Finish makes, and a compile's warm draw counts one too; uploads are paced by them
+  import.meta.env.DEV ? location.search : '',
+));
+void textureBank.prepare(PAINT_NAMES).then(() => {
+  if (import.meta.env.DEV) console.info(`[shiftwall] textures: ${textureBank.summary()}`);
+});
+/** The graphics chip as the browser names it, read once: the browser does not change it within a session. */
+const rendererName = rendererString(renderer);
+const chipClass = classifyRenderer(rendererName);
+const chip = chipName(rendererName);
+fallback = fallbackPreset(chipClass, device);
+graphics.chipRead(rendererName); // Auto follows the better guess (an integrated chip: Medium, not High), and a record from another chip stands no higher
+const plan = loadPlan(crashLabel, chipClass, needsTest(graphics.settings.auto, rendererName, graphics.settings.choice, PROBE_LOOK));
+/** What the title says first: why the graphics went down, or how to give the game the graphics card. */
+let loadNotice = '';
+if (plan.lower) loadNotice = crashNotice(graphics.lowerOne(rendererName)); // a run's start: that choice, once (R22n)
+if (plan.autoLow) {
+  graphics.setAuto({ renderer: rendererName, preset: 'low', measured: [] });
+  if (crashLabel === 'test' && graphics.settings.choice === 'auto') loadNotice = crashNotice('low'); // otherwise nothing it draws changed
+}
+if (crashed) markStarted(kv); // dealt with: the next load does not lower again (R18a)
+if (chipClass === 'software') {
+  graphics.capSession('low'); // whatever the choice, for this session only: a real graphics card gets the choice back (R22k)
+  loadNotice = SOFTWARE_NOTICE;
+}
+// The sets the game draws at the Texture quality chosen, once the chip and the crash guard have had their say: Surfaces
+// takes it before anything asks, and the sets queue behind the painted textures in this same task, so they paint from the
+// page's start and Low never paints High's first. A later change of the chosen quality (the load test, the first-start
+// card, the title's menu, a harness's preset) is followed the same way.
+followTextureQuality(graphics, sessionSurfaces(), textureBank);
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
-let game: Game | null = null;
+/**
+ * The people's figures load from page start, once for every run, and never hold up the click that starts one (ruling
+ * C8): a run shows them once they are in. They are the baked kit (render/kitLoad), one file. A failed load is said
+ * here, once; the runs play on without them.
+ */
+const characters = loadKit(KIT_URL, BODY_IDS, yieldToBrowser, import.meta.env.DEV
+  ? (t) => console.info(`[shiftwall] kit: ${t.steps} steps, longest ${t.longestMs.toFixed(1)} ms, ${Math.round(t.totalMs)} ms in all`)
+  : undefined);
+/** Whether the people could not be loaded: the title shows PEOPLE_FAILED when the load fails, and a run's start clears that status line. */
+let peopleFailed = false;
+// A missing or broken kit is neither a crash the crash guard lowers the preset for nor a startFailed: it is no graphics
+// crash, and a lower preset would not bring the file back. The console names the URL and the reason (a KitError).
+characters.catch((e: unknown) => {
+  console.error('[shiftwall] the people could not be loaded; runs go on without them', e);
+  peopleFailed = true;
+  notify(PEOPLE_FAILED);
+});
+/**
+ * Settles once the people have loaded, or failed to, so nothing measures before (R22c), or QUIET_TIMEOUT_MS on (the flow's bound). It waits for the kit's download,
+ * which runs off the main thread, and its decode steps of 8 ms or less (on the M5), not the seconds the GLBs' parse took.
+ */
+const quiet = characters.then(
+  () => {},
+  () => {},
+);
+/** The slot the run plays in: its dawn saves go there, a death reloads from it, Export save downloads it. */
+let slot = 1;
 
 const settingsPanel = new SettingsPanel(
   ui,
@@ -55,17 +171,46 @@ const settingsPanel = new SettingsPanel(
     saveSettings(kv, s);
     audio.setMaster(s.volume);
   },
+  graphics,
+  // The screen's size in device pixels, read each time the tab is drawn: the window may have moved to another screen.
+  () => ({
+    name: `${chip} · ${Math.round(screen.width * devicePixelRatio)} × ${Math.round(screen.height * devicePixelRatio)}`,
+    line: testedLine(graphics.settings.auto),
+  }),
+  () => flow.testAgain(),
   debugRequested(location.search),
+  () => flow.settingsClosed(),
 );
 const title = new TitleScreen(ui, {
-  newGame: (text) => startRun(seedFromText(text) ?? randomSeed()),
-  continueGame: () => {
-    const save = loadGame(kv);
-    if (save) startRun(save.seed, save);
-    else title.show(false); // the save went bad since the title came up
+  newGame: (s, text) => flow.firstStart(() => enterRun(() => startRun(s, seedFromText(text) ?? randomSeed()))),
+  continueGame: (s) =>
+    flow.firstStart(() => {
+      const save = loadSlot(kv, s);
+      if (save) enterRun(() => startRun(s, save.seed, save));
+      else title.show(hasLegacySave(kv)); // the save went bad since the title came up
+    }),
+  importFile: (s, text) => {
+    const got = importSave(text); // a refused file never touches the slot (Review Focus 3)
+    if (!got) return IMPORT_REFUSED;
+    return saveSlot(kv, s, got.save, got.marks) ? null : IMPORT_NOT_STORED;
   },
+  slots: () => slotSummaries(kv),
   settings: () => settingsPanel.open(),
 });
+const card = new GraphicsCard(ui);
+const overlay = new GraphicsOverlay(ui);
+/** "Entering the maze…" over the menu while a run started from it builds: see RunEntry. */
+const entry = new RunEntry(new EnteringCover(ui), afterPaint(window));
+/**
+ * A run started by a menu's click or tap: the sound and full screen in the gesture, then `build` (a startRun) a painted
+ * frame later, well inside the click's user activation for the pointer lock. A second start meanwhile is dropped.
+ */
+function enterRun(build: () => void): void {
+  entry.enter(() => {
+    audio.unlock(); // before full screen, whose request can use up the tap's user activation on iPad
+    fullscreenOnTouch();
+  }, build);
+}
 const pause = new PauseMenu(ui, {
   resume: () => {
     audio.unlock(); // first: iOS can leave the sound 'interrupted' after an app switch, and full screen may use the tap up
@@ -76,15 +221,62 @@ const pause = new PauseMenu(ui, {
     pause.hide();
     settingsPanel.open();
   },
+  exportSave: () => {
+    // The run's last save as it holds it, so Export works even where storage refused the save or is blocked.
+    if (!game) return;
+    const save = game.lastSave;
+    downloadText(document, exportFileName(slotSummary(slot, save)), exportText(save, game.ui.journal.marks));
+  },
   quit: () => toTitle(),
 });
 const end = new EndScreen(ui, {
-  newGame: () => startRun(seedFromText(title.seedText) ?? randomSeed()),
+  newGame: () => enterRun(() => startRun(slot, seedFromText(title.seedText) ?? randomSeed())), // the slot the won run cleared
   title: () => toTitle(),
 });
 
 /** Touch mode is landscape only: held upright, the card is up and the run lets go of the player (so it pauses). */
 const gate = new RotateGate(ui, touchOn, (up) => game?.setUpright(up));
+
+/** Show frame rate: the frames the renderer draws, whatever draws them. */
+const fps = new FpsCounter(ui, () => graphics.framesPlayed); // frames of play, not the renderer's (R22q)
+const showFps = (): void => fps.setVisible(graphics.effective().showFps);
+graphics.subscribe(showFps);
+showFps();
+
+/** A word to the player (R18e): a toast during a run, else the title's status line, which it replaces. */
+function notify(text: string): void {
+  if (import.meta.env.DEV) console.info(`[shiftwall] ${text}`);
+  if (game) game.ui.notify(text);
+  else title.setStatus(text);
+}
+
+/**
+ * The graphics test and the start marks (ui/graphicsFlow): the load's test once the people are in and the page idle, the
+ * first-start card, Test again, the cover over a lost context, and each run's start marked for the crash guard.
+ */
+const flow = createGraphicsFlow({
+  kv, graphics, rendererName, chip, device, legacyQuality: settings.quality,
+  probe: (signal) => runProbe(renderer, device, signal),
+  quiet, title, card, overlay, settings: settingsPanel,
+  testCover: (on) => document.documentElement.classList.toggle('gfx-testing', on),
+  run: () => game,
+  page: { hidden: () => document.hidden, exitPointerLock: () => document.exitPointerLock(), reload: () => location.reload() },
+  idle: onIdle,
+  later: (fn, ms) => {
+    const timer = window.setTimeout(fn, ms);
+    return () => window.clearTimeout(timer);
+  },
+  standingLine: () => (peopleFailed ? PEOPLE_FAILED : null),
+  log: import.meta.env.DEV ? (line) => console.info(`[shiftwall] ${line}`) : undefined,
+});
+guardContext(renderer.domElement, flow.context);
+// The session's sets upload through the pacer, a few a frame, on screen or not, and again after a run's end frees
+// them (gfx/surfaces: useRenderer) — never while the graphics test measures, so no upload is timed as a frame.
+sessionSurfaces().useRenderer(renderer);
+textureBank.holdUploadsWhile(() => flow.testing !== null);
+flow.armLoadTest(plan.test && !harnessPage); // a harness page starts its own run: no test loads under it
+document.addEventListener('visibilitychange', () => flow.visibilityChanged());
+addEventListener('pagehide', () => flow.pageHiding());
 
 /**
  * Everything follows touch mode: the menus, the run and <html>'s touch-input class (text selection and the long-press
@@ -131,36 +323,94 @@ function fullscreenOnTouch(): void {
 }
 
 /**
- * Call from a click or tap: sound, the pointer lock and full screen all need the user gesture. In touch mode the run
- * engages, unless the rotate card is up.
+ * A run in `runSlot`: Continue's `save`, or with none a New Game on `seed`, which writes its own start save there.
+ * `reload`: a death's reload, which fades in from the death's black with the map's marks as drawn, and carries whether
+ * the run has warned of a refused save and whether storage refused the death's own save (R18). Call from a click or
+ * tap, or from enterRun's build a painted frame after one: sound, the pointer lock and full screen all need the user
+ * gesture (its sound and full screen calls are then the second, and change nothing). In touch mode the run engages,
+ * unless the rotate card is up.
  */
-function startRun(seed: number, save: SaveData | null = null): void {
+function startRun(runSlot: number, seed: number, save: SaveData | null = null, reload: DeathReload | null = null): void {
+  // First, a test still running stops and gives the renderer back as it found it (Review Focus 3); this session tests
+  // no more by itself, and Auto stays on the device's preset until the next load.
+  flow.stopTests();
   audio.unlock(); // before full screen, whose request can use up the tap's user activation on iPad
   fullscreenOnTouch();
   closeRun();
   title.hide();
+  title.setStatus('');
+  card.hide();
   end.hide();
   settingsPanel.hide();
+  slot = runSlot;
+  // The start is marked before the run builds its scene, and cleared once it is built and START_OK_MS have passed: a
+  // mark still there on the next load means it crashed or hung. A build that throws is that crash, now (R22m).
+  flow.runBuilding();
+  try {
+    buildRun(runSlot, seed, save, reload);
+  } catch (e) {
+    startFailed(e);
+    return;
+  }
+  const run = game!;
+  flow.runBuilt();
+  run.setUpright(gate.isOpen);
+  run.start();
+  run.requestLock();
+  if (import.meta.env.DEV) {
+    console.log(`[shiftwall] seed ${seed}`);
+    (window as unknown as { game: Game | null }).game = run;
+    // ?drill=lose-context: the first run's context is lost 5 s in and given back 2 s later (once per page load).
+    if (drillOnce && drill.drillRequested(location.search) === 'lose-context') {
+      drillOnce = false;
+      drill.loseContextSoon(renderer.getContext());
+    }
+  }
+}
+
+/** Builds the run startRun describes, as `game`, with graphics applied to it; throws as its build does. */
+function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null): void {
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, kv, settings, touch: touchOn(), autoTier,
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, kv, settings, touch: touchOn(), graphics, characters,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
       onEnd: (summary) => end.show(summary),
+      // Death (spec §9): the run's own last save, held in memory, with one more catch; storage is only written to.
+      // The reload is the same run, so whether it has warned of a refused save goes with it: it warns once (M5), and
+      // a refused write of the death's own save warns as a dawn's would (R18).
+      onDeath: (last, marks) => {
+        const { save: next, stored } = deathSave(kv, runSlot, last, marks);
+        startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false));
+      },
     },
   });
-  game.setUpright(gate.isOpen);
-  game.start();
-  game.requestLock();
-  if (import.meta.env.DEV) {
-    console.log(`[shiftwall] seed ${seed}`);
-    (window as unknown as { game: Game | null }).game = game;
+  graphics.attach(game.view); // Graphics changes apply to the run at once
+}
+
+/**
+ * A run's build threw (R22m): as a crash would count it, but now, and never a blank page. What was built goes, the
+ * settings go one preset lower (never heavier in any setting), the mark is cleared as dealt with, and the title says so.
+ */
+function startFailed(e: unknown): void {
+  console.error('[shiftwall] the run could not be built; graphics go one preset lower', e);
+  try {
+    closeRun();
+  } catch (err) {
+    console.warn('[shiftwall] what was built of the run could not be freed', err);
+    game = null;
   }
+  const notice = flow.runFailed();
+  toTitle();
+  notify(notice);
 }
 
 function closeRun(): void {
+  flow.runClosed();
+  graphics.attach(null);
   game?.dispose();
   game = null;
+  fps.clear(); // the next reading is of the next run's play
   pause.hide();
   if (import.meta.env.DEV) (window as unknown as { game: Game | null }).game = null;
 }
@@ -169,7 +419,71 @@ function toTitle(): void {
   closeRun();
   end.hide();
   settingsPanel.hide();
-  title.show(loadGame(kv) !== null);
+  title.show(hasLegacySave(kv));
 }
 
 toTitle();
+if (loadNotice) notify(loadNotice);
+
+/**
+ * The page's next idle moment, or the next task where the browser has no idle callback (Safari). `timeout`: at the
+ * latest after that many ms, idle or not.
+ */
+function onIdle(fn: () => void, timeout?: number): void {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => fn(), timeout === undefined ? undefined : { timeout });
+  else setTimeout(fn, 0);
+}
+// Once the title has painted, the builds a run's first click would pay for are done while it sits idle, one step per
+// idle slice (the sound's context, left suspended for the tap to resume; WARM_STEPS; then one throwaway bake of the
+// light from the sky, so the first run does not pay its shaders' compile), never while the graphics test measures. The
+// dev server logs each step's time.
+const WARM_ALL: readonly WarmStep[] = [() => audio.prewarm(), ...WARM_STEPS, () => warmEnv(renderer)];
+requestAnimationFrame(() =>
+  warmWhenIdle(
+    (fn) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(fn) : setTimeout(fn, 0)),
+    () => flow.testing,
+    WARM_ALL,
+    import.meta.env.DEV ? (i, ms) => console.debug('[shiftwall] warm step', i, ms) : undefined,
+  ),
+);
+
+/**
+ * ?bench=1&preset=<p> (dev server only): once the people are in view and the page idle, a New Game in slot 3 on the
+ * benchmark's seed at that preset, with no first-start card and no load test, then dev/bench times it and logs a BENCH
+ * line. It overwrites this profile's graphics settings and save slot 3 (never slots 1 and 2): scripts/bench.sh runs it
+ * on a throwaway profile, and so should anything else. Never in a production build.
+ */
+async function runBenchPage(): Promise<void> {
+  const preset = bench.benchPreset(location.search);
+  if (!preset) return console.error('[shiftwall] bench: preset must be low, medium, high or ultra');
+  bench.asPlayed(renderer); // what a player gets: no shader-error check (R3-16)
+  await quiet;
+  await new Promise<void>((done) => onIdle(done));
+  bench.fixPreset(graphics, preset);
+  const watch = bench.beginStart(); // before the run is built: its build and compile are part of the start
+  startRun(bench.BENCH_SLOT, bench.BENCH_SEED);
+  if (game) await bench.runBench(game, { preset, watch, effective: () => graphics.effective() });
+}
+
+/**
+ * ?shots=1&preset=<p> (dev server only): the benchmark page's New Game (slot 3, its seed, that preset, once the people are
+ * in and the page idle), put by dev/shots in each of its views in turn (?only=<a,b> for some of them), logging a SHOT line
+ * as each settles for scripts/shots.mjs to take the picture; ?bare=1 draws it without the finishing passes, and ?step=1
+ * runs dev/shots' step drill instead. The same throwaway-profile rule holds. Never in a production build.
+ */
+async function runShotsPage(): Promise<void> {
+  const preset = shots.shotPreset(location.search), views = shots.shotsWanted(location.search);
+  if (!preset) return shots.fail('preset must be low, medium, high or ultra');
+  if (!views) return shots.fail(`?only= must name views from ${shots.SHOTS.join(', ')}`);
+  bench.asPlayed(renderer); // as the bench: no shader-error check (R3-16)
+  await quiet;
+  await new Promise<void>((done) => onIdle(done));
+  bench.fixPreset(graphics, preset);
+  startRun(bench.BENCH_SLOT, bench.BENCH_SEED);
+  if (!game) return shots.fail('the run could not be built');
+  // ?bare=1: the preset's route with no finishing pass on it (R3-11); ?step=1: the step drill instead of the views.
+  if (shots.bareRequested(location.search)) graphics.attach(shots.bareView(game.view));
+  if (shots.stepRequested(location.search)) return shots.stepDrill(game, graphics);
+  await shots.runShots(game, renderer.domElement, views);
+}
+if (import.meta.env.DEV && harnessPage) void (bench.benchRequested(location.search) ? runBenchPage() : runShotsPage());

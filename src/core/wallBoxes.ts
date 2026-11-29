@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { SIDE_UNIT, cellCenter, edgeCenter, edgeIsVertical, type Dir } from './grid';
+import { SIDE_UNIT, cellCenter, edgeCenter, edgeCenterInto, edgeIsVertical, type Dir } from './grid';
 import type { ShiftWall } from './shiftWalls';
 
 // Where every wall piece stands as an axis-aligned box: the shared geometry of collision (game/collision.ts), the
@@ -41,15 +41,21 @@ export function boundaryBox(c: number, d: Dir): WallBox {
   return boxAt(ctr.x + ox * half, ctr.z + oz * half, d === 'N' || d === 'S' ? 'x' : 'z');
 }
 
+/**
+ * Scratch for the edge centres gateLeafCenter and shiftWallCenter read, which the render and collision ask for every
+ * frame: written and read within one call, never handed out.
+ */
+const EDGE_A = { x: 0, z: 0 }, EDGE_B = { x: 0, z: 0 };
+
 /** Centre of gate half-leaf `side` (-1 or 1) on gate edge `edge`: pose 0 is open, inside the next wall along, 1 is closed. */
 export function gateLeafCenter(edge: number, side: -1 | 1, pose: number): { x: number; z: number } {
-  const c = edgeCenter(edge);
+  const c = edgeCenterInto(edge, EDGE_A);
   const offset = side * (WALL_LENGTH / 4 + (1 - pose) * (WALL_LENGTH / 2));
   return edgeIsVertical(edge) ? { x: c.x, z: c.z + offset } : { x: c.x + offset, z: c.z };
 }
 
 /** Centre of shift wall `sw` at `pose`: on edges[0] at 0 and edges[1] at 1, sliding along their shared line. */
 export function shiftWallCenter(sw: ShiftWall, pose: number): { x: number; z: number } {
-  const a = edgeCenter(sw.edges[0]), b = edgeCenter(sw.edges[1]);
+  const a = edgeCenterInto(sw.edges[0], EDGE_A), b = edgeCenterInto(sw.edges[1], EDGE_B);
   return { x: a.x + (b.x - a.x) * pose, z: a.z + (b.z - a.z) * pose };
 }

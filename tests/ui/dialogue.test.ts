@@ -1,0 +1,183 @@
+import { expect, test, vi } from 'vitest';
+import { CAST } from '../../src/people/cast';
+import type { TalkView } from '../../src/people/talk';
+import { DialoguePanel, namePlate, replyKey, replyLabel } from '../../src/ui/dialogue';
+
+// The talk panel's labels and keys: which key picks which reply on screen, and which keys it leaves alone. Then the
+// panel itself, on just enough of a DOM to build it (Node has EventTarget but no DOM): its touch-mode close control.
+
+/** An element as the panel uses one: its fields, its children, and click events. */
+class El extends EventTarget {
+  className = '';
+  textContent = '';
+  hidden = false;
+  type = '';
+  scrollTop = 0;
+  parent: El | null = null;
+  readonly kids: (El | string)[] = [];
+  private readonly attrs = new Map<string, string>();
+  constructor(readonly tag: string) {
+    super();
+  }
+  setAttribute(k: string, v: string): void {
+    this.attrs.set(k, v);
+  }
+  getAttribute(k: string): string | null {
+    return this.attrs.get(k) ?? null;
+  }
+  appendChild<T extends El>(c: T): T {
+    this.append(c);
+    return c;
+  }
+  append(...cs: (El | string)[]): void {
+    for (const c of cs) {
+      if (c instanceof El) c.parent = this;
+      this.kids.push(c);
+    }
+  }
+  replaceChildren(...cs: (El | string)[]): void {
+    this.kids.length = 0;
+    this.append(...cs);
+  }
+  remove(): void {
+    const at = this.parent ? this.parent.kids.indexOf(this) : -1;
+    if (at >= 0) this.parent!.kids.splice(at, 1);
+    this.parent = null;
+  }
+  blur(): void {}
+  click(): void {
+    this.dispatchEvent(new Event('click'));
+  }
+  /** This element and every one under it. */
+  all(): El[] {
+    return [this, ...this.kids.flatMap((k) => (k instanceof El ? k.all() : []))];
+  }
+  /** Its text as a page would give it: its own, or its children's run together. */
+  get text(): string {
+    return this.kids.length === 0 ? this.textContent : this.kids.map((k) => (k instanceof El ? k.text : k)).join('');
+  }
+  /** Drawn: neither it nor anything it is in is hidden. */
+  get shown(): boolean {
+    return !this.hidden && (this.parent === null || this.parent.shown);
+  }
+}
+
+/** A panel built on the stand-in DOM, with its picks and closes counted. */
+function panel() {
+  const doc = Object.assign(new EventTarget(), { createElement: (tag: string) => new El(tag) });
+  const ui = new El('div');
+  const p = new DialoguePanel(ui as unknown as HTMLElement, doc as unknown as Document);
+  const choose = vi.fn(), close = vi.fn();
+  p.onChoose = choose;
+  p.onClose = close;
+  const find = (className: string): El[] => ui.all().filter((e) => e.className.split(' ').includes(className));
+  return { p, doc, ui, choose, close, find };
+}
+
+const VIEW: TalkView = { npc: 'rook', node: 'n', lines: ['Easy.'], replies: [{ text: 'Where am I?', index: 0 }, { text: 'Later.', index: 2 }] };
+
+const key = (code: string, more: Partial<Parameters<typeof replyKey>[0]> = {}): Parameters<typeof replyKey>[0] => ({
+  code, repeat: false, altKey: false, ctrlKey: false, metaKey: false, ...more,
+});
+
+test('a reply reads its key and two spaces, then its text; touch mode has no key, so no digit', () => {
+  expect(replyLabel(0, 'Where am I?', false)).toBe('1  Where am I?');
+  expect(replyLabel(3, 'Who made them?', false)).toBe('4  Who made them?');
+  expect(replyLabel(0, 'Where am I?', true)).toBe('Where am I?');
+});
+
+test('1 to 4 pick a reply on screen and Esc walks away; a held key or one with Alt, Ctrl or Cmd does nothing', () => {
+  expect(replyKey(key('Digit1'), 3)).toBe(0);
+  expect(replyKey(key('Numpad3'), 3)).toBe(2);
+  expect(replyKey(key('Digit4'), 3)).toBeNull(); // only three on screen
+  expect(replyKey(key('Digit5'), 4)).toBeNull();
+  expect(replyKey(key('KeyE'), 3)).toBeNull();
+  expect(replyKey(key('Escape'), 2)).toBe('close');
+  // A key held through one node never picks on the next.
+  expect(replyKey(key('Digit2', { repeat: true }), 3)).toBeNull();
+  // Alt+1..3 are the debug time keys; Ctrl and Cmd belong to the browser.
+  expect(replyKey(key('Digit1', { altKey: true }), 3)).toBeNull();
+  expect(replyKey(key('Digit1', { ctrlKey: true }), 3)).toBeNull();
+  expect(replyKey(key('Digit1', { metaKey: true }), 3)).toBeNull();
+});
+
+test('in touch mode a close control, "Leave", walks away as Esc does: the panel closes and nothing is picked', () => {
+  const { p, choose, close, find } = panel();
+  p.open('Rook', VIEW, false);
+  // On a desktop Esc walks away, and there is no close control to see.
+  expect(find('dialogue-close').filter((e) => e.shown)).toHaveLength(0);
+  expect(find('dialogue-reply').map((e) => e.text)).toEqual(['1  Where am I?', '2  Later.']);
+
+  p.open('Rook', VIEW, true);
+  const [leave] = find('dialogue-close').filter((e) => e.shown);
+  expect(leave).toBeDefined();
+  expect(leave.tag).toBe('button');
+  expect(leave.getAttribute('aria-label')).toBe('Leave');
+  expect(find('dialogue-reply').map((e) => e.text)).toEqual(['Where am I?', 'Later.']);
+  leave.click();
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(choose).not.toHaveBeenCalled();
+  expect(p.isOpen).toBe(false);
+  expect(find('dialogue')[0].shown).toBe(false);
+  // Closed, it does nothing more.
+  leave.click();
+  expect(close).toHaveBeenCalledTimes(1);
+
+  // The next talk on a desktop hides it again; a reply still picks.
+  p.open('Rook', VIEW, false);
+  expect(find('dialogue-close').filter((e) => e.shown)).toHaveLength(0);
+  find('dialogue-reply')[1].click();
+  expect(choose).toHaveBeenCalledWith(1);
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+test("namePlate gives the cast's name and job (the People tab's duty), and no job for a newcomer with none", () => {
+  const mara = CAST.find((d) => d.id === 'mara')!;
+  expect(namePlate('mara')).toEqual({ name: 'Mara', job: mara.dutyLabel });
+  expect(namePlate('mara').job).toBe('Lead runner');
+  // Everyone's job is the duty their People-tab card shows, so the two can never disagree.
+  for (const d of CAST) expect(namePlate(d.id)).toEqual({ name: d.name, job: d.dutyLabel });
+  // A newcomer the cast has given no duty label yet: a name, and no job.
+  const cast = [{ id: 'tove' as const, name: 'Tove', dutyLabel: '' }];
+  expect(namePlate('tove', cast)).toEqual({ name: 'Tove', job: null });
+  expect(namePlate('tove', [{ id: 'tove', name: 'Tove', dutyLabel: '   ' }]).job).toBeNull();
+});
+
+test('the plate, the name and then the job, shows once, above the first line, at every node', () => {
+  const { p, find } = panel();
+  const two: TalkView = { npc: 'mara', node: 'n', lines: ['Twenty-five seconds.', 'Tomorrow you take zone C.'], replies: VIEW.replies };
+  for (const touch of [false, true, false]) {
+    p.open('Mara', two, touch);
+    const [lines] = find('dialogue-lines');
+    expect(lines.kids.map((k) => (k as El).className)).toEqual(['dialogue-plate', 'dialogue-line', 'dialogue-line']);
+    expect(find('dialogue-plate')).toHaveLength(1);
+    const plate = lines.kids[0] as El;
+    expect(plate.kids.map((k) => [(k as El).className, (k as El).text])).toEqual([['dialogue-name', 'Mara'], ['dialogue-job', 'Lead runner']]);
+    // The lines carry only what is said: the name is on the plate, not in a line.
+    expect(find('dialogue-line').map((e) => e.text)).toEqual(['Twenty-five seconds.', 'Tomorrow you take zone C.']);
+  }
+  // A node with no line still has its plate.
+  p.open('Mara', { ...two, lines: [] }, false);
+  expect(find('dialogue-lines')[0].kids.map((k) => (k as El).className)).toEqual(['dialogue-plate', 'dialogue-line']);
+});
+
+test('Walk away is always shown: "Esc Walk away" on a desktop, the × close control in touch mode', () => {
+  const { p, find } = panel();
+  const ways = () => [...find('dialogue-foot'), ...find('dialogue-close')].filter((e) => e.shown).map((e) => [e.className, e.text]);
+  p.open('Rook', VIEW, false);
+  expect(ways()).toEqual([['dialogue-foot', 'Esc Walk away']]);
+  expect(find('dialogue-key').map((e) => e.text)).toEqual(['Esc']);
+  p.open('Rook', VIEW, true);
+  expect(ways()).toEqual([['dialogue-close', '×']]);
+  p.open('Rook', VIEW, false); // the next talk on a desktop
+  expect(ways()).toEqual([['dialogue-foot', 'Esc Walk away']]);
+});
+
+test('on a desktop a reply leads with its key in a cap of its own, then its text', () => {
+  const { p, find } = panel();
+  p.open('Rook', VIEW, false);
+  expect(find('dialogue-reply-key').map((e) => e.text)).toEqual(['1', '2']);
+  expect(find('dialogue-reply-text').map((e) => e.text.trim())).toEqual(['Where am I?', 'Later.']);
+  p.open('Rook', VIEW, true);
+  expect(find('dialogue-reply-key')).toHaveLength(0);
+});

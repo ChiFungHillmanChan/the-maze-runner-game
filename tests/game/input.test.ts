@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { Input } from '../../src/game/input';
+import { newPlayer, stepPlayer } from '../../src/game/player';
 import type { TouchFrame } from '../../src/game/touch';
 
-const still: TouchFrame = { forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, interact: false, lantern: false, journal: false, pause: false };
+const still: TouchFrame = {
+  forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
+  skipHeld: false,
+};
 
 // Node has EventTarget but no DOM: a fake document and element are enough to drive Input.
 type FakeDoc = EventTarget & { pointerLockElement: unknown };
@@ -43,13 +47,53 @@ describe('Input', () => {
     expect(input.poll()).toMatchObject({ forward: -1, strafe: -1, sprint: false });
   });
 
-  test('Space does nothing: the frame has no breath key', () => {
+  test('Space is no breath key: held, it is only the skip', () => {
     key('keydown', 'Space');
     const frame = input.poll();
     expect(frame).not.toHaveProperty('holdBreath');
     expect(frame).toEqual({
-      forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, interact: false, lantern: false, journal: false, pause: false, pen: false,
+      forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
+      pen: false, skipHeld: true,
     });
+  });
+
+  test('Space held gives skipHeld; Esc held does; a touch Skip finger does', () => {
+    expect(input.poll().skipHeld).toBe(false);
+    key('keydown', 'Space');
+    expect(input.poll().skipHeld).toBe(true);
+    key('keydown', 'Space', true); // auto-repeat while held
+    expect(input.poll().skipHeld).toBe(true);
+    input.flush(); // a pause forgets presses, not a key still held
+    expect(input.poll().skipHeld).toBe(true);
+    key('keyup', 'Space');
+    expect(input.poll().skipHeld).toBe(false);
+    key('keydown', 'Escape');
+    expect(input.poll()).toMatchObject({ skipHeld: true, pause: true }); // its press is still Esc's own, once
+    expect(input.poll()).toMatchObject({ skipHeld: true, pause: false });
+    key('keyup', 'Escape');
+    expect(input.poll().skipHeld).toBe(false);
+    // The touch layer's Skip finger is ORed with the keys.
+    const t = { engaged: true, frames: [] as TouchFrame[], poll: () => t.frames.shift() ?? still };
+    const touched = new Input(el as unknown as HTMLElement, doc as unknown as Document, t);
+    t.frames.push({ ...still, skipHeld: true });
+    expect(touched.poll().skipHeld).toBe(true);
+    expect(touched.poll().skipHeld).toBe(false);
+    key('keydown', 'Space');
+    expect(touched.poll().skipHeld).toBe(true);
+    touched.dispose();
+  });
+
+  test('while a scene is filmed the mouse looks nowhere, and Space never reaches a focused button', () => {
+    setLock(true); // a scene keeps the lock
+    input.filming = true;
+    move(10, 5);
+    expect(input.poll()).toMatchObject({ lookDX: 0, lookDY: 0 });
+    expect(key('keydown', 'Space').defaultPrevented).toBe(true);
+    expect(key('keyup', 'Space').defaultPrevented).toBe(true);
+    input.filming = false;
+    move(10, 5);
+    expect(input.poll()).toMatchObject({ lookDX: 10, lookDY: 5 });
+    expect(key('keydown', 'Space').defaultPrevented).toBe(false); // out of a scene Space is the page's, as before
   });
 
   test('E, F, Tab and Esc fire once per press', () => {
@@ -69,6 +113,18 @@ describe('Input', () => {
     expect(input.poll()).toMatchObject({ lantern: false, journal: false, pause: false });
   });
 
+  test('J opens the journal like Tab', () => {
+    key('keydown', 'KeyJ');
+    key('keydown', 'KeyJ', true); // auto-repeat while held
+    expect(input.poll()).toMatchObject({ journal: true, interact: false, pen: false });
+    expect(input.poll().journal).toBe(false);
+    key('keyup', 'KeyJ');
+    key('keydown', 'Tab');
+    expect(input.poll().journal).toBe(true);
+    key('keydown', 'KeyJ');
+    expect(input.poll().journal).toBe(true);
+  });
+
   test('M is a once-per-press pen key', () => {
     key('keydown', 'KeyM');
     key('keydown', 'KeyM', true); // auto-repeat while held
@@ -79,6 +135,55 @@ describe('Input', () => {
     key('keydown', 'KeyM');
     expect(input.poll().pen).toBe(true);
     expect(input.poll().pen).toBe(false);
+  });
+
+  test('useHeld follows E held', () => {
+    expect(input.poll().useHeld).toBe(false);
+    key('keydown', 'KeyE');
+    expect(input.poll()).toMatchObject({ interact: true, useHeld: true }); // the press, and the hold it begins
+    key('keydown', 'KeyE', true); // auto-repeat while held
+    expect(input.poll()).toMatchObject({ interact: false, useHeld: true });
+    expect(input.poll()).toMatchObject({ interact: false, useHeld: true });
+    input.flush(); // a pause or a start forgets presses, not a key still held
+    expect(input.poll().useHeld).toBe(true);
+    key('keyup', 'KeyE');
+    expect(input.poll()).toMatchObject({ interact: false, useHeld: false });
+    // A touch source's held Use is a held E too: ORed with the key.
+    const t = { engaged: true, frames: [] as TouchFrame[], poll: () => t.frames.shift() ?? still };
+    const touched = new Input(el as unknown as HTMLElement, doc as unknown as Document, t);
+    t.frames.push({ ...still, useHeld: true });
+    expect(touched.poll().useHeld).toBe(true);
+    expect(touched.poll().useHeld).toBe(false);
+    key('keydown', 'KeyE');
+    t.frames.push({ ...still, useHeld: false });
+    expect(touched.poll().useHeld).toBe(true);
+    touched.dispose();
+  });
+
+  test('C toggles crouch once per press', () => {
+    const p = newPlayer(0);
+    const step = () => {
+      const f = input.poll();
+      stepPlayer(p, f, () => [], 1 / 60);
+      return f.crouch;
+    };
+    key('keydown', 'KeyC');
+    key('keydown', 'KeyC', true); // auto-repeat while held
+    expect(step()).toBe(true);
+    expect(p.crouched).toBe(true);
+    key('keydown', 'KeyC', true);
+    expect(step()).toBe(false);
+    expect(p.crouched).toBe(true); // still held: no second toggle
+    key('keyup', 'KeyC');
+    expect(step()).toBe(false);
+    key('keydown', 'KeyC');
+    expect(step()).toBe(true);
+    expect(p.crouched).toBe(false);
+    key('keyup', 'KeyC');
+    key('keydown', 'KeyC');
+    input.flush(); // a pause or a start forgets it, as every press
+    expect(step()).toBe(false);
+    expect(p.crouched).toBe(false);
   });
 
   test('Tab never moves browser focus while the pointer is locked; unlocked, it moves focus through a menu as usual', () => {
@@ -138,12 +243,13 @@ describe('Input', () => {
     key('keydown', 'KeyD');
     t.frames.push({ ...still, forward: 0.5, strafe: -0.25, lookDX: 16, lookDY: -8, lantern: true, pause: true });
     expect(touched.poll()).toEqual({
-      forward: 1, strafe: 0.75, sprint: false, lookDX: 16, lookDY: -8, interact: false, lantern: true, journal: false, pause: true, pen: false,
+      forward: 1, strafe: 0.75, sprint: false, lookDX: 16, lookDY: -8, crouch: false, interact: false, useHeld: false, lantern: true, journal: false,
+      pause: true, pen: false, skipHeld: false,
     });
     key('keyup', 'KeyW');
     key('keyup', 'KeyD');
-    t.frames.push({ ...still, forward: 0.4, sprint: true, interact: true, journal: true });
-    expect(touched.poll()).toMatchObject({ forward: 0.4, strafe: 0, sprint: true, interact: true, journal: true, lantern: false });
+    t.frames.push({ ...still, forward: 0.4, sprint: true, interact: true, journal: true, crouch: true });
+    expect(touched.poll()).toMatchObject({ forward: 0.4, strafe: 0, sprint: true, interact: true, journal: true, lantern: false, crouch: true });
     t.frames.push({ ...still, lookDX: 30, interact: true });
     touched.flush(); // a pause or a start forgets touch presses and look travel too
     expect(t.frames).toHaveLength(0);
@@ -159,6 +265,20 @@ describe('Input', () => {
     t.engaged = false; // the pause menu is up
     expect(key('keydown', 'Tab').defaultPrevented).toBe(false);
     touched.dispose();
+  });
+
+  test('releaseAll lets go of every key held and every press not yet polled, as a panel that takes the keyboard needs', () => {
+    key('keydown', 'KeyW');
+    key('keydown', 'ShiftLeft');
+    key('keydown', 'KeyE');
+    expect(input.poll()).toMatchObject({ forward: 1, sprint: true, interact: true, useHeld: true });
+    key('keydown', 'KeyC');
+    // The name entry opens: its keyups never reach Input, so W would stay held after it without this.
+    input.releaseAll();
+    expect(input.poll()).toMatchObject({ forward: 0, sprint: false, crouch: false, interact: false, useHeld: false });
+    // A key pressed afresh counts again.
+    key('keydown', 'KeyW');
+    expect(input.poll()).toMatchObject({ forward: 1 });
   });
 
   test('dispose stops listening', () => {

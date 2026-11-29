@@ -34,8 +34,7 @@ function distToSegment(px: number, py: number, ax: number, ay: number, bx: numbe
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
-function touches(s: Stroke, x: number, y: number): boolean {
-  const r = CONFIG.MARKS.eraseRadius;
+function touches(s: Stroke, x: number, y: number, r: number): boolean {
   if (s.length === 2) return Math.hypot(x - s[0], y - s[1]) <= r;
   for (let i = 0; i + 3 < s.length; i += 2) {
     if (distToSegment(x, y, s[i], s[i + 1], s[i + 2], s[i + 3]) <= r) return true;
@@ -43,7 +42,7 @@ function touches(s: Stroke, x: number, y: number): boolean {
   return false;
 }
 
-/** A new array without every stroke that passes within eraseRadius of (x, y). */
-export function eraseAt(strokes: Stroke[], x: number, y: number): Stroke[] {
-  return strokes.filter((s) => !touches(s, x, y));
+/** A new array without every stroke that passes within `radius` grid units of (x, y). */
+export function eraseAt(strokes: Stroke[], x: number, y: number, radius: number = CONFIG.MARKS.eraseRadius): Stroke[] {
+  return strokes.filter((s) => !touches(s, x, y, radius));
 }

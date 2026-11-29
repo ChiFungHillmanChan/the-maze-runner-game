@@ -1,10 +1,12 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
-import { DIRS, EDGE_COUNT, N, SIDE_UNIT, WALL_FACE, cellCenter, cellIdx, edgeBetween, gridIndex, type Dir, type Walls } from '../core/grid';
+import {
+  CELL_COUNT, DIRS, EDGE_COUNT, N, SIDE_UNIT, WALL_FACE, cellCenter, cellIdx, edgeBetween, gridIndex, type Dir, type Walls,
+} from '../core/grid';
 import type { Layout } from '../core/layout';
-import { CAMPFIRE, LANDMARK_FOOTPRINT, YARD_CRATES, landmarkSpot, type LandmarkSpot } from '../core/placements';
-import { SECTORS } from '../core/sectors';
-import { DOOR_BLOCKS_ABOVE, gatePoseAt, shiftPoseAt, vaultDoorPoseAt } from '../core/timeline';
+import { BASE_SOLIDS } from '../core/baseLayout';
+import { LANDMARK_FOOTPRINT, landmarkSpot, type LandmarkSpot } from '../core/placements';
+import { DOOR_BLOCKS_ABOVE, gatePoseAt, locksAt, shiftPoseAt, vaultDoorPoseAt } from '../core/timeline';
 import {
   WALL_LENGTH, boundaryBox, boxAt, edgeBox, gateLeafCenter, lineOf, shiftWallCenter, type WallBox,
 } from '../core/wallBoxes';
@@ -99,14 +101,21 @@ export function staticBoxSource(walls: Walls): BoxSource {
   };
 }
 
-/** The poses at one time point, each worked out on first use. */
+/** The poses at one time point, each worked out on first use, and the core door's (coreDoorPoseAt, real time). */
 class PosesAt {
   private shift?: Float32Array;
   private gate?: number;
-  constructor(private readonly layout: Layout, private readonly tp: TimePoint) {}
+  /** Every lock standing, by edge: locksAt, once. */
+  private locks?: Map<number, number>;
+  constructor(private readonly layout: Layout, private readonly tp: TimePoint, readonly corePose: number, private readonly held: boolean) {}
   shiftPose(id: number): number { return (this.shift ??= shiftPoseAt(this.layout, this.tp))[id]; }
-  gatePose(): number { return (this.gate ??= gatePoseAt(this.tp)); }
+  gatePose(): number { return (this.gate ??= gatePoseAt(this.tp, this.held)); }
   doorPose(vault: number): number { return vaultDoorPoseAt(this.layout.vaults[vault], this.tp); }
+  /** The lock on `edge`: 0 while it is down in the floor. */
+  lockPose(edge: number): number {
+    this.locks ??= new Map(locksAt(this.layout, this.tp).map(({ edge: e, pose }) => [e, pose]));
+    return this.locks.get(edge) ?? 0;
+  }
 }
 
 /** A wall piece that moves: its reach (every box it can ever fill, grown by a cell) and its box, if any, at given poses. */
@@ -132,7 +141,11 @@ function leafBox(edge: number, side: -1 | 1, pose: number): WallBox {
   return boxAt(c.x, c.z, lineOf(edge), WALL_LENGTH / 2, true);
 }
 
-/** Shift walls, gate half-leaves and vault doors. Every box they give is `moving`, at rest too. */
+/**
+ * Shift walls, gate half-leaves, vault doors, the core door and a lock on every border passage. Every box they give is
+ * `moving`, at rest too, so one that rises or closes where the player stands pushes them out across its line, into one
+ * of the cells either side of it, never along it.
+ */
 function buildMovers(world: Layout): Mover[] {
   const out: Mover[] = [];
   for (const sw of world.shiftWalls) {
@@ -152,6 +165,12 @@ function buildMovers(world: Layout): Mover[] {
     const door: WallBox = { ...edgeBox(v.door), moving: true };
     out.push(mover([door], (p) => (p.doorPose(i) > DOOR_BLOCKS_ABOVE ? door : null)));
   });
+  const core: WallBox = { ...edgeBox(world.base.sealed.door), moving: true };
+  out.push(mover([core], (p) => (p.corePose > DOOR_BLOCKS_ABOVE ? core : null)));
+  for (const { edge } of world.passages) {
+    const lock: WallBox = { ...edgeBox(edge), moving: true };
+    out.push(mover([lock], (p) => (p.lockPose(edge) > DOOR_BLOCKS_ABOVE ? lock : null)));
+  }
   return out;
 }
 
@@ -191,31 +210,62 @@ export function landmarkBox(kind: string, cell: number, spot: LandmarkSpot): Wal
   return spanBox(xs, zs);
 }
 
-/** Every solid prop as a static box: each sector's landmark (in sector order), then the campfire and the crates. */
+/**
+ * Every solid prop as a static box: each landmark (in world.landmarks order), then everything solid in the base
+ * (BASE_SOLIDS: its buildings, the shelter's walls and each trunk's square).
+ */
 export function propBoxes(world: World): WallBox[] {
   return [
-    ...SECTORS.map((s) => landmarkBox(s.landmark.kind, world.landmarks[s.id], landmarkSpot(world, world.landmarks[s.id]))),
-    spanBox([CAMPFIRE.x - CAMPFIRE.half, CAMPFIRE.x + CAMPFIRE.half], [CAMPFIRE.z - CAMPFIRE.half, CAMPFIRE.z + CAMPFIRE.half]),
-    ...YARD_CRATES.map((k) => spanBox([k.x - k.size / 2, k.x + k.size / 2], [k.z - k.size / 2, k.z + k.size / 2])),
+    ...world.landmarks.map((l) => landmarkBox(l.kind, l.cell, landmarkSpot(world, l.cell))),
+    ...BASE_SOLIDS.map((b): WallBox => ({ ...b, line: 'x', moving: false })),
   ];
 }
 
-const liveParts = new WeakMap<World, { fixed: BoxSource; props: WallBox[]; movers: Mover[] }>();
+interface Extent { minX: number; maxX: number; minZ: number; maxZ: number }
+/** Cells holding nothing share this list. */
+const NONE: readonly never[] = [];
 
 /**
- * The walls at `tp`: fixed walls, the boundary and the solid props (cached per world), plus the moving pieces at their
- * poses. Only movers whose reach covers (x, z) are posed, and the poses are worked out once per source.
+ * The items whose extent, grown by `grow` m, overlaps each cell, in the order given, so a lookup scans the few near a
+ * point rather than every one in the maze. A point off the grid looks in the nearest cell, whose list holds every item
+ * reaching past it. Cells with none are left empty (read them `?? NONE`).
  */
-export function liveBoxSource(world: World, tp: TimePoint): BoxSource {
+function byCell<T extends Extent>(items: readonly T[], grow: number): (T[] | undefined)[] {
+  const out: (T[] | undefined)[] = new Array(CELL_COUNT);
+  for (const m of items) {
+    const x0 = clampCell(gridIndex(m.minX - grow)), x1 = clampCell(gridIndex(m.maxX + grow));
+    const y0 = clampCell(gridIndex(m.minZ - grow)), y1 = clampCell(gridIndex(m.maxZ + grow));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) (out[cellIdx(x, y)] ??= []).push(m);
+  }
+  return out;
+}
+
+const liveParts = new WeakMap<World, { fixed: BoxSource; props: (WallBox[] | undefined)[]; movers: (Mover[] | undefined)[] }>();
+
+/** A prop counts for a point within this many metres of its box (the 3x3 cells the fixed walls are taken from). */
+const PROP_NEAR = CONFIG.CELL;
+
+/**
+ * The walls at `tp`: fixed walls, the boundary and the solid props within PROP_NEAR (cached per world, the props
+ * bucketed by cell), plus the moving pieces at their poses. Only props and movers listed in the cell of (x, z) are
+ * checked, and the poses are worked out once per source. `corePose` is the core door's (coreDoorPoseAt): 1 while the
+ * run has it shut. It is required, never a default (I3). `held` is RunWalls.gatesHeld: the gates stand open all night, so
+ * their leaves have no box (a ruled exception to I3, as the story is the only thing that holds them).
+ */
+export function liveBoxSource(world: World, tp: TimePoint, corePose: number, held = false): BoxSource {
   let parts = liveParts.get(world);
-  if (!parts) liveParts.set(world, (parts = { fixed: staticBoxSource(world.fixed), props: propBoxes(world), movers: buildMovers(world) }));
+  if (!parts) {
+    const props = byCell(propBoxes(world), PROP_NEAR);
+    liveParts.set(world, (parts = { fixed: staticBoxSource(world.fixed), props, movers: byCell(buildMovers(world), 0) }));
+  }
   const { fixed, props, movers } = parts;
-  const poses = new PosesAt(world, tp);
-  const g = CONFIG.CELL;
+  const poses = new PosesAt(world, tp, corePose, held);
+  const g = PROP_NEAR;
   return (x, z) => {
     const out = fixed(x, z);
-    for (const b of props) if (x >= b.minX - g && x <= b.maxX + g && z >= b.minZ - g && z <= b.maxZ + g) out.push(b);
-    for (const m of movers) {
+    const cell = cellIdx(clampCell(gridIndex(x)), clampCell(gridIndex(z)));
+    for (const b of props[cell] ?? NONE) if (x >= b.minX - g && x <= b.maxX + g && z >= b.minZ - g && z <= b.maxZ + g) out.push(b);
+    for (const m of movers[cell] ?? NONE) {
       if (x < m.minX || x > m.maxX || z < m.minZ || z > m.maxZ) continue;
       const b = m.boxFor(poses);
       if (b) out.push(b);

@@ -1,5 +1,6 @@
 import { CONFIG } from '../config';
-import { isOvertime, vaultOpensOn } from './rules';
+import { vaultOpensOn } from './rules';
+import type { Vault } from './vaults';
 
 export type Phase = 'day' | 'dusk' | 'night' | 'dawn';
 
@@ -17,6 +18,31 @@ const PHASE_ORDER: readonly Phase[] = ['day', 'dusk', 'night', 'dawn'];
 export const PHASE_LENGTH: Readonly<Record<Phase, number>> = {
   day: CONFIG.DAY, dusk: CONFIG.DUSK, night: CONFIG.NIGHT, dawn: CONFIG.DAWN,
 };
+/** Seconds in one cycle: its day, dusk, night and dawn. */
+const CYCLE_LENGTH = PHASE_ORDER.reduce((s, p) => s + PHASE_LENGTH[p], 0);
+
+/** Seconds the clock may move off what it was advanced by before the move counts as a jump (clockJumped). */
+export const JUMP_SECONDS = 1;
+
+/** Seconds from the run's first morning (day 1, day phase, t 0) to `tp`: one count across phases and cycles. */
+function runSeconds(tp: TimePoint): number {
+  let s = 0;
+  for (const p of PHASE_ORDER) {
+    if (p === tp.phase) break;
+    s += PHASE_LENGTH[p];
+  }
+  return (tp.day - 1) * CYCLE_LENGTH + s + tp.t;
+}
+
+/**
+ * Whether the clock got from `from` to `to` by a jump rather than by advancing `seconds` (a step's dt times the time
+ * scale): it moved more than JUMP_SECONDS off that, either way, counted across phases and cycles, so a dawn running
+ * on into the morning is no jump. A sleep, a wake under the black, a debug jump or a jump back is one. With no `from`
+ * (nothing to measure from: a run's first step) it is one too. Pure; Game works it out once a step (StepFrame.jumped).
+ */
+export function clockJumped(from: TimePoint | null, to: TimePoint, seconds: number): boolean {
+  return from === null || Math.abs(runSeconds(to) - runSeconds(from) - seconds) > JUMP_SECONDS;
+}
 
 interface Scheduled { at: number; event: ClockEvent }
 
@@ -35,18 +61,18 @@ function checkTimePoint(tp: TimePoint): void {
 /**
  * Events inside a phase, as (time within the phase, event), in time order. Ties keep
  * schedule order (waves, then vault events by vault index). Events at t = 0 are fired
- * on entering the phase, right after its `phase` event.
+ * on entering the phase, right after its `phase` event: wave 1 opens every night.
  */
-function scheduleFor(phase: Phase, day: number, vaultNights: number[][]): Scheduled[] {
+function scheduleFor(phase: Phase, day: number, vaults: readonly Pick<Vault, 'period'>[]): Scheduled[] {
   const out: Scheduled[] = [];
-  // The gates close at dusk of days 1..DAYS and reopen at the dawn that ends those nights; in overtime they stay open.
-  if (phase === 'dusk' && !isOvertime(day)) out.push({ at: CONFIG.DUSK - CONFIG.GATE_CLOSE, event: { type: 'gatesClosing' } });
-  if (phase === 'dawn' && !isOvertime(day)) out.push({ at: 0, event: { type: 'gatesOpening' } });
+  // The gates close every dusk and reopen every dawn, without end.
+  if (phase === 'dusk') out.push({ at: CONFIG.DUSK - CONFIG.GATE_CLOSE, event: { type: 'gatesClosing' } });
+  if (phase === 'dawn') out.push({ at: 0, event: { type: 'gatesOpening' } });
   if (phase === 'night') {
     CONFIG.WAVE_TIMES.forEach((at, i) => out.push({ at, event: { type: 'wave', day, wave: (i + 1) as 1 | 2 | 3 } }));
     const [, open, close] = CONFIG.WAVE_TIMES;
-    vaultNights.forEach((nights, vault) => {
-      if (!vaultOpensOn(nights, day)) return;
+    vaults.forEach((v, vault) => {
+      if (!vaultOpensOn(v, day)) return;
       out.push({ at: open, event: { type: 'vaultOpen', vault } });
       out.push({ at: close - CONFIG.VAULT_WARN, event: { type: 'vaultWarn', vault } });
       out.push({ at: close + CONFIG.VAULT_DOOR_TIME, event: { type: 'vaultClosed', vault } });
@@ -64,8 +90,11 @@ export class GameClock {
   private _phase: Phase;
   private _t: number;
 
-  /** Throws a RangeError for a start outside the run (see jumpTo). */
-  constructor(private readonly vaultNights: number[][], start: TimePoint = { day: 1, phase: 'day', t: 0 }) {
+  /** `vaults` gives each vault's rota (Vault.period). Throws a RangeError for a start outside the run (see jumpTo). */
+  constructor(
+    private readonly vaults: readonly Pick<Vault, 'period'>[],
+    start: TimePoint = { day: 1, phase: 'day', t: 0 },
+  ) {
     checkTimePoint(start);
     this._day = start.day;
     this._phase = start.phase;
@@ -108,7 +137,7 @@ export class GameClock {
       const step = Math.min(left, toEnd);
       const from = this._t;
       const to = from + step;
-      for (const s of scheduleFor(this._phase, this._day, this.vaultNights)) {
+      for (const s of scheduleFor(this._phase, this._day, this.vaults)) {
         if (s.at > from && s.at <= to) events.push(s.event);
       }
       left -= step;
@@ -126,7 +155,7 @@ export class GameClock {
     this._phase = PHASE_ORDER[(i + 1) % PHASE_ORDER.length];
     this._t = 0;
     events.push({ type: 'phase', phase: this._phase, day: this._day });
-    for (const s of scheduleFor(this._phase, this._day, this.vaultNights)) {
+    for (const s of scheduleFor(this._phase, this._day, this.vaults)) {
       if (s.at === 0) events.push(s.event);
     }
   }

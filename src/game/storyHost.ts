@@ -1,0 +1,167 @@
+import type { AudioEngine } from '../audio/audio';
+import { CONFIG } from '../config';
+import type { GameClock } from '../core/clock';
+import { worldToCell } from '../core/grid';
+import type { RunState } from '../core/rules';
+import { isYard } from '../core/sectors';
+import { wallsAt } from '../core/timeline';
+import type { World } from '../core/world';
+import { coverOf, seenBy } from '../people/cover';
+import type { Spot } from '../people/places';
+import { zoneOf } from '../people/rota';
+import type { RunnerSave } from '../people/runner';
+import { CHART_BOARD } from '../people/runnerPlaces';
+import type { SceneKit } from '../render/scene';
+import type { StoryPropsView } from '../render/storyProps';
+import type { Ending, StoryCtx, StoryCue } from '../story/beat';
+import type { StorySave } from '../story/state';
+import type { CutscenePlayer } from './cutscene';
+import type { Doors } from './doors';
+import type { GameUi } from './gameUi';
+import type { NightFlow } from './nightFlow';
+import type { PeopleSystem } from './people';
+import type { PlayerState } from './player';
+import type { RunnerSystem } from './runner';
+
+// What the story acts on in the running game (Phase 4): the run's parts as the story system sees them, the beats'
+// context built from them each step, and the cues carried out on them. Game hands the parts over whole when it builds
+// the story system, so later tasks reach the run through here and never through Game.
+
+/** The name entry as the story opens it (ui/nameEntry, through Game): it frees the mouse and lets go of every key first. */
+export interface NamePrompt {
+  readonly isOpen: boolean;
+  /** Shows the entry on `suggestion`; `onDone` gets the clean name once it closes, inside the press that closed it. */
+  open(suggestion: string, onDone: (name: string) => void): void;
+}
+
+/** The run's parts the story reads and acts on (Game's, given whole as the story system is built). */
+export interface StoryParts {
+  seed: number;
+  world: World;
+  clock: GameClock;
+  run: RunState;
+  player: PlayerState;
+  people: PeopleSystem;
+  runner: RunnerSave;
+  runnerSys: RunnerSystem;
+  night: NightFlow;
+  doors: Doors;
+  ui: GameUi;
+  audio: AudioEngine;
+  cutscene: CutscenePlayer;
+  kit: SceneKit;
+  /** The story's props in the world (render/storyProps), made once a run with its trap light; the story system frees it. */
+  props: Pick<StoryPropsView, 'apply' | 'dispose'>;
+  /** The name entry (Game builds it on first use, after the session's pause menu, which shares its layer). */
+  names: NamePrompt;
+  touch(): boolean;
+  /** The final run's save (runFlow finalSave): to the slot, and held as the run's latest, so a death in the run reloads it. */
+  writeFinal(spot: Spot): void;
+  /** The run is over, won: the slot is cleared and the session hears it (hooks.onEnd). */
+  endRun(e: Ending): void;
+  /**
+   * The New Game's start save again, with the story as it is now (P4-PF12), while it is still the run's latest save:
+   * once the arrival is done, so a reload before the first dawn never plays the opening again.
+   */
+  rewriteStart(): void;
+  /** A page handed over by the story: taken as one found in the maze is, with `toast` saying so in place of the count's own. */
+  takePage(page: number, toast: string | null): void;
+}
+
+/**
+ * The beats' context now (StoryCtx), `dt` seconds into the step: the clock's time, the walls as they stand with Phase 3's
+ * locks, the player's zone on today's rota (zoneOf, null on a day they do not run), the player in the base or not, the
+ * people as they are drawn and met (the staged among them), tonight's Husks, and who sees whom from the whisperers'
+ * cover.
+ */
+export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx {
+  const tp = p.clock.timePoint();
+  const people = p.people.state;
+  const { x, z, yaw, crouched, noisy } = p.player;
+  const cell = worldToCell(x, z);
+  const player = { x, z, yaw, cell, crouched, sprinting: noisy, hidden: p.night.hiddenIn >= 0, inBase: cell >= 0 && isYard(cell) };
+  const poses = p.people.poses;
+  let cover: ReturnType<typeof coverOf> | null = null;
+  return {
+    seed: p.seed, world: p.world, tp, dt, people, runner: p.runner, zone: zoneOf(p.runnerSys.rotaOn(tp.day), 'player'), story, run: p.run,
+    walls: wallsAt(p.world, tp, p.run), player, poses, husks: p.night.views(),
+    seenBy: (id) => {
+      const w = poses.find((q) => q.id === id && q.onStage);
+      return w !== undefined && seenBy(w, player, (cover ??= coverOf(people.beds)));
+    },
+    talking: p.people.talkingTo,
+  };
+}
+
+/**
+ * Carries out one of the beats' cues: a scene waits its turn in the player's queue, a talk opens wherever its partner
+ * stands (one that cannot is logged), a line goes up on the overlay's strip, a toast and a sound are themselves, and a
+ * placing moves the player there. A page is taken (with its count's toast); the core door opens for good; Pell's board
+ * opens on today's lines where it hangs; the Husks are burnt away, driven back, drawn and watched by the night; the final
+ * run's save is written; and the run ends, won, on its ending. The name entry is the story system's own: it waits for a
+ * scene or a talk to close, and answers with a `named` input.
+ */
+export function runCue(p: StoryParts, cue: StoryCue): void {
+  switch (cue.kind) {
+    case 'scene':
+      p.cutscene.play({ id: cue.id, site: cue.site });
+      return;
+    case 'talk':
+      // Refused: someone hurt, off stage or out of the base, or a talk already open. The beats never ask again.
+      if (!p.people.talkTo(cue.npc)) console.warn(`[shiftwall] the story's talk with "${cue.npc}" could not open`);
+      return;
+    case 'say':
+      p.cutscene.say(cue.who, cue.text);
+      return;
+    case 'toast':
+      p.ui.notify(cue.text);
+      return;
+    case 'sound':
+      p.audio.story(cue.id, cue.at);
+      return;
+    case 'place':
+      Object.assign(p.player, { x: cue.spot.x, z: cue.spot.z, yaw: cue.spot.yaw });
+      return;
+    case 'page':
+      p.takePage(cue.page, null);
+      return;
+    case 'coreDoor':
+      p.doors.openCoreDoor(); // run.coreDoorOpen, which Phase 3's mapStage follows; the Husks path through it at once
+      return;
+    case 'board':
+      openBoard(p);
+      return;
+    case 'removeHusk':
+      p.night.remove(cue.id);
+      return;
+    case 'repel':
+      p.night.repel(cue.x, cue.z, cue.yaw, cue.reach, cue.seconds);
+      return;
+    case 'lure':
+      p.night.lure(cue.x, cue.z, cue.radius, cue.nearest);
+      return;
+    case 'watch':
+      p.night.watch(cue.at);
+      return;
+    case 'finalSave':
+      p.writeFinal(cue.spot);
+      return;
+    case 'end':
+      p.endRun(cue.ending); // the roll call is Game's (Task 35)
+      return;
+    case 'nameEntry':
+      return; // StorySystem's
+  }
+}
+
+/**
+ * Pell's board (beat 6): Phase 3's Chart House board, open on today's lines (GameUi.openBoard: boardLines on the runner
+ * system's board now), as reading it by hand opens it, with the journal put away first. Only within MAP.boardReach of
+ * where it hangs (P4-PF11): her beat walks the player there first.
+ */
+function openBoard(p: StoryParts): void {
+  if (Math.hypot(p.player.x - CHART_BOARD.x, p.player.z - CHART_BOARD.z) > CONFIG.MAP.boardReach) return;
+  const tp = p.clock.timePoint();
+  p.ui.journal.close();
+  p.ui.openBoard(p.runnerSys.knowledge(tp).board, tp);
+}

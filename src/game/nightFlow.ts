@@ -1,30 +1,41 @@
 import type { Object3D } from 'three';
 import { CONFIG } from '../config';
 import type { Phase, TimePoint } from '../core/clock';
-import { SIDE_UNIT, anchorOf, cellCenter, type Dir, type Walls } from '../core/grid';
+import { SIDE_UNIT, anchorOf, cellCenter, worldToCell, type Dir, type Walls } from '../core/grid';
 import { hideMeter, newAir, stepAir, type AirEvent, type HideMeter } from '../core/hiding';
-import { newHusk, stepHusk, type Husk, type HuskEnv, type HuskEvent, type PlayerView } from '../core/husk';
+import {
+  isActiveNear, lureHusk, newHusk, offLimits, repelHusk, shutGates, stepHusk, wakeHusk,
+  type Husk, type HuskEnv, type HuskEvent, type PlayerView,
+} from '../core/husk';
 import type { HideSpot } from '../core/placements';
-import { husksOnNight } from '../core/rules';
 import { rngFor } from '../core/rng';
+import { SECTORS, isYard } from '../core/sectors';
+import type { RunWalls } from '../core/shiftWalls';
 import { wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
+import type { HuskView } from '../story/beat';
 import { HuskPool, animateHusk, type HuskMesh } from '../render/husk';
 import { resolveCircle, type BoxSource } from './collision';
 import type { PlayerState } from './player';
 
 // The night: the Husks out in the maze, the player hiding from them, and the lantern. Game wires this in (R11).
 
-/** Husk figures, and so Husk lights, in the scene at all times: tonight's most plus two for debug H (ruling R12). */
-export const HUSK_POOL = Math.max(...CONFIG.HUSKS_PER_NIGHT) + 2;
+/**
+ * Husk figures in the scene at all times: one per burrow plus two for debug H (ruling R12). Their lights are a separate
+ * pool of CONFIG.HUSKS.lights (ruling R7).
+ */
+export const HUSK_POOL = CONFIG.HUSKS.perZone * SECTORS.length + 2;
 /** While hidden the view turns at most this far either side of straight out from the wall, and this far up or down. */
 const HIDE_YAW = 0.7;
 const HIDE_PITCH = 0.4;
+/** A swing drives back Husks within `reach` metres of the player whose bearing is within this many radians of the look. */
+const REPEL_HALF_ARC = Math.PI / 3;
+/** Modes a lure leaves alone: a Husk already on the player, or driven back. */
+const LURE_DEAF: ReadonlySet<Husk['mode']> = new Set(['chase', 'flush', 'stunned', 'flee']);
 
-/** Night `night`'s Husks, husksOnNight(night) of them, one per burrow in a seeded order. */
-export function spawnHusks(world: World, night: number): Husk[] {
-  const order = rngFor(world.seed, 'husks', night).shuffle([...world.burrows]);
-  return Array.from({ length: husksOnNight(night) }, (_, i) => newHusk(i, order[i % order.length]));
+/** A night's Husks, the same on every night: one out of each burrow, husk i out of burrows[i]. */
+export function spawnHusks(world: World, _night: number): Husk[] {
+  return world.burrows.map((cell, i) => newHusk(i, cell));
 }
 
 /** How far a Husk sees the player: much farther when the lantern is lit. */
@@ -48,8 +59,16 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
  * (runFlow).
  */
 export class NightFlow {
-  /** The Husks hunting now. Ones sinking at dawn are no longer here. */
+  /**
+   * Tonight's Husks, one per burrow, and debug H's. Only the ones in `active` step; the rest stand frozen where they
+   * are, figures hidden. Ones sinking at dawn are no longer here.
+   */
   readonly husks: Husk[] = [];
+  /**
+   * The Husks near enough the player to step (isActive), as the last step found them: the ones the player can meet,
+   * and so the ones the soundscape hears. Updated in place.
+   */
+  readonly active: Husk[] = [];
   /** The hide spot the player is in, -1 when not hidden. */
   hiddenIn = -1;
   /** The air cycle: held while hidden, then a breath out of the spot. */
@@ -61,26 +80,49 @@ export class NightFlow {
   lanternOn = false;
   /** Debug G: a Husk's 'caught' and 'flush' are ignored, and so is being sealed in a vault (Game checks that). */
   god = false;
+  /**
+   * The story's loud night (the final run): Husks hear the player as if sprinting, whatever they do. Off unless the
+   * story turns it on.
+   */
+  forceNoise = false;
   /** What the Husks were told about the player on the last step. */
-  readonly view: PlayerView = { x: 0, z: 0, hiddenIn: -1, lanternOn: false, noisy: false, justHid: false };
+  readonly view: PlayerView = { x: 0, z: 0, hiddenIn: -1, lanternOn: false, noisy: false, justHid: false, crouched: false };
   /** The figure for husks[i]. */
   private readonly meshes: HuskMesh[] = [];
   /** Seconds husks[i] still takes to rise out of its burrow; it hunts only once this is 0. */
   private readonly rising: number[] = [];
+  /** husks[i] is out of range of the player: it stands still, its figure hidden, and its rise waits too. */
+  private readonly frozen: boolean[] = [];
   private readonly sinking: { husk: Husk; mesh: HuskMesh }[] = [];
   /** The burrow spots of the Husks risen since takeRisen() last read them: tonight's scream. */
   private risen: { x: number; z: number }[] = [];
   private readonly pool: HuskPool;
   private readonly env: HuskEnv;
+  /** The places that keep a Husk stepping: the player (centres[0], moved each step) and the watch point when set. */
+  private readonly centres: { x: number; z: number }[] = [{ x: 0, z: 0 }];
+  private watchAt: { x: number; z: number } | null = null;
+  /** The Husks' planning walls: the live walls with every gate shut, so no route of theirs enters the Yard. */
+  private plan: Uint8Array = new Uint8Array(0);
+  private readonly gateEdges: number[];
+  private readonly viewList: HuskView[] = [];
   /** The clock day whose night's Husks have been spawned; 0 before the first. */
   private spawnedFor = 0;
   private nextId = 0;
   private justHid = false;
   private caught = false;
+  /** The Husk whose figure is kept hidden (hideHusk): the one burning in the trap's scene, or null. */
+  private shrouded: number | null = null;
 
-  constructor(private readonly world: World, parent: Object3D, private readonly veil: Object3D) {
+  /** `run` is the run's own walls (the live RunState, read at each night's spawn), so the Husks' walls match the run's. */
+  constructor(
+    private readonly world: World, parent: Object3D, private readonly veil: Object3D,
+    private readonly run: Readonly<RunWalls>,
+  ) {
     this.pool = new HuskPool(parent, HUSK_POOL);
-    this.env = { walls: wallsAt(world, { day: 1, phase: 'night', t: 0 }), hideSpots: world.hideSpots, rng: rngFor(world.seed, 'husk-ai', 0) };
+    const walls = wallsAt(world, { day: 1, phase: 'night', t: 0 }, run);
+    this.gateEdges = Object.values(world.base.gateEdges);
+    this.env = { walls, hideSpots: world.hideSpots, rng: rngFor(world.seed, 'husk-ai', 0), avoid: offLimits(world.base.sealed) };
+    this.setWalls(walls);
     veil.visible = false;
   }
 
@@ -96,18 +138,20 @@ export class NightFlow {
 
   /**
    * Matches the Husks to the clock, which debug jumps move without events: a night whose Husks are not out yet
-   * spawns them, and day or dusk clears any left. Also puts the lantern out by day.
+   * spawns them once it reaches NIGHTS.riseAt (after the big shift), and day or dusk clears any left. Also puts the
+   * lantern out by day.
    */
   sync(tp: TimePoint): void {
     if (tp.phase === 'night') {
-      if (this.spawnedFor !== tp.day) this.spawnNight(tp);
+      if (this.spawnedFor !== tp.day && tp.t >= CONFIG.NIGHTS.riseAt) this.spawnNight(tp);
     } else if (tp.phase !== 'dawn' && (this.husks.length > 0 || this.sinking.length > 0)) this.clear();
     if (!lanternAllowed(tp.phase)) this.lanternOn = false;
   }
 
   /**
-   * The burrow spots of the Husks that rose at nightfall since the last call, once each: Game has them scream. Ones
-   * gone (cleared or sunk) before being read are dropped. Debug H's extra Husks are not counted.
+   * The burrow spots of the Husks that rose (at NIGHTS.riseAt) since the last call, once each: Game has the nearest
+   * CONFIG.SCREAM.maxVoices of them scream.
+   * Ones gone (cleared or sunk) before being read are dropped. Debug H's extra Husks are not counted.
    */
   takeRisen(): readonly { x: number; z: number }[] {
     const spots = this.risen;
@@ -118,6 +162,8 @@ export class NightFlow {
   /** The walls the Husks path through, as wallsAt gives them. */
   setWalls(walls: Walls): void {
     this.env.walls = walls;
+    this.plan = shutGates(walls, this.gateEdges, this.plan.length === walls.length ? this.plan : undefined);
+    this.env.plan = this.plan;
   }
 
   /** Caught since the last dawn: runFlow never counts such a night as one survived outside. */
@@ -125,16 +171,94 @@ export class NightFlow {
     return this.caught;
   }
 
-  /** At every dawn: the Husks sink away and the lantern goes out. */
+  /** At every dawn: the Husks sink away (the frozen ones, unseen, go at once) and the lantern goes out. */
   dawn(): void {
     this.caught = false;
     this.husks.forEach((husk, i) => {
-      this.meshes[i].sink();
-      this.sinking.push({ husk, mesh: this.meshes[i] });
+      const mesh = this.meshes[i];
+      if (this.frozen[i]) {
+        this.pool.release(mesh); // hidden already: no sinking to watch
+        return;
+      }
+      mesh.sink();
+      this.sinking.push({ husk, mesh });
     });
-    this.husks.length = this.meshes.length = this.rising.length = 0;
+    this.husks.length = this.meshes.length = this.rising.length = this.frozen.length = this.active.length = 0;
     this.risen = [];
+    this.shrouded = null;
     this.lanternOn = false; // no lantern by day, and none lit through the fade in after sleeping
+  }
+
+  /**
+   * Draws the Husks within `radius` m of (x, z) to the point to investigate it: only the nearest patrolling one when
+   * `nearest`. One already on the player, flushing or driven back is not drawn, and nor is one still in its burrow or
+   * out of range.
+   */
+  lure(x: number, z: number, radius: number, nearest: boolean): void {
+    const near: Husk[] = [];
+    this.husks.forEach((h, i) => {
+      if (!this.out(i) || LURE_DEAF.has(h.mode) || Math.hypot(h.x - x, h.z - z) > radius) return;
+      if (!nearest || h.mode === 'patrol') near.push(h);
+    });
+    if (nearest) near.sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z) || a.id - b.id);
+    for (const h of nearest ? near.slice(0, 1) : near) lureHusk(h, x, z);
+  }
+
+  /**
+   * A swing of fire from (x, z) looking along `yaw`: every Husk within `reach` m ahead of it (a 60 degree half arc, or
+   * on top of it) flees for `seconds`, a chasing one too.
+   */
+  repel(x: number, z: number, yaw: number, reach: number, seconds: number): void {
+    const fx = Math.sin(yaw), fz = -Math.cos(yaw);
+    this.husks.forEach((h, i) => {
+      if (!this.out(i)) return;
+      const dx = h.x - x, dz = h.z - z, d = Math.hypot(dx, dz);
+      if (d > reach || (d > 1e-6 && (dx * fx + dz * fz) / d < Math.cos(REPEL_HALF_ARC))) return;
+      repelHusk(h, x, z, seconds);
+    });
+  }
+
+  /**
+   * Keeps the Husk `id`'s figure hidden (null: none), where it stands, until it is removed or let go of: the trap's burn
+   * (huskBurns) hides it under the blaze's flash, and the beat removes it once the scene is over (P4-X36). A Husk not
+   * out tonight is ignored. The one let go of shows again, unless it is frozen out of range.
+   */
+  hideHusk(id: number | null): void {
+    const was = this.husks.findIndex((h) => h.id === this.shrouded);
+    if (was >= 0 && !this.frozen[was]) this.meshes[was].body.visible = true;
+    const i = id === null ? -1 : this.husks.findIndex((h) => h.id === id);
+    this.shrouded = i >= 0 ? id : null;
+    if (i >= 0) this.meshes[i].body.visible = false;
+  }
+
+  /** The Husk `id` is gone until dawn: burnt, its figure released at once. An id not out tonight is ignored. */
+  remove(id: number): void {
+    const i = this.husks.findIndex((h) => h.id === id);
+    if (i < 0) return;
+    if (this.shrouded === id) this.shrouded = null;
+    const [h] = this.husks.splice(i, 1);
+    this.pool.release(this.meshes.splice(i, 1)[0]);
+    this.rising.splice(i, 1);
+    if (!this.frozen.splice(i, 1)[0]) this.active.splice(this.active.indexOf(h), 1);
+  }
+
+  /** Keeps the Husks round `at` stepping while the player is far, or (null) goes back to the player alone. */
+  watch(at: { x: number; z: number } | null): void {
+    this.watchAt = at && { x: at.x, z: at.z };
+  }
+
+  /** What the story sees of tonight's Husks. The list and its entries are reused: read them before the next call. */
+  views(): readonly HuskView[] {
+    const list = this.viewList;
+    list.length = this.husks.length;
+    this.husks.forEach((h, i) => {
+      const v = (list[i] ??= { id: h.id, x: h.x, z: h.z, mode: h.mode });
+      v.id = h.id;
+      v.x = h.x;
+      v.z = h.z;
+      v.mode = h.mode;
+    });
+    return list;
   }
 
   /** Being caught tonight means tonight never counts as a night survived outside. */
@@ -154,12 +278,21 @@ export class NightFlow {
     this.lanternOn = false;
   }
 
+  /**
+   * Frees the Husks' herd (HuskPool.dispose): out of the scene, then its own buffers, before the scene's disposeObjects,
+   * so the session's Husk materials and shape stay as they are for the next run. A second call does nothing.
+   */
+  dispose(): void {
+    this.pool.dispose();
+  }
+
   /** Every Husk gone at once, sinking ones too. */
   clear(): void {
     for (const m of this.meshes) this.pool.release(m);
     for (const s of this.sinking) this.pool.release(s.mesh);
-    this.husks.length = this.meshes.length = this.rising.length = this.sinking.length = 0;
+    this.husks.length = this.meshes.length = this.rising.length = this.frozen.length = this.active.length = this.sinking.length = 0;
     this.risen = [];
+    this.shrouded = null;
   }
 
   toggleLantern(phase: Phase): void {
@@ -199,26 +332,43 @@ export class NightFlow {
   }
 
   /**
-   * One tick: the air cycle first (`moving` is the player trying to walk), then every Husk out of the ground steps with
-   * the same clamped dt as the player; one still rising only counts down. A flush throws the player out at once and
-   * ends the air cycle; 'caught' is returned for Game to act on. God mode ignores both.
+   * One tick: the air cycle first (`moving` is the player trying to walk), then every Husk out of the ground and in
+   * range of the player (isActive) steps with the same clamped dt as the player; one still rising only counts down.
+   * One out of range freezes where it stands, its figure hidden; back in range, it stands up on that step and patrols
+   * from the next, its chase forgotten (wakeHusk). A flush throws the player out at once and ends the air cycle;
+   * 'caught' is returned for Game to act on. God mode ignores both. While the gates are held (the final run), a Husk
+   * waiting at a gate's line (it never crosses into the Yard) never takes a player on the Yard side of it (Task 17).
    */
   step(dt: number, moving: boolean, p: PlayerState, boxes: BoxSource): HuskEvent {
     this.airEvent = 'none';
     this.breathe(dt, moving, p, boxes);
     const v = this.view;
     this.see(p);
-    v.noisy = p.noisy; // breathing is silent
+    v.noisy = p.noisy || this.forceNoise; // breathing is silent
+    const c = this.centres;
+    c[0].x = p.x;
+    c[0].z = p.z;
+    c.length = 1;
+    if (this.watchAt) c.push(this.watchAt);
     v.justHid = this.justHid;
     this.justHid = false;
     let result: HuskEvent = 'none';
     for (let i = 0; i < this.husks.length; i++) {
+      if (!isActiveNear(this.husks[i], c)) {
+        if (!this.frozen[i]) this.freeze(i);
+        continue;
+      }
+      if (this.frozen[i]) {
+        this.wake(i);
+        continue;
+      }
       if (this.rising[i] > 0) {
         this.rising[i] -= dt;
         continue;
       }
       const e = stepHusk(this.husks[i], v, this.env, dt);
       if (e === 'none' || this.god) continue;
+      if (e === 'caught' && this.run.gatesHeld === true && isYard(worldToCell(p.x, p.z))) continue;
       if (e === 'caught') return e;
       if (this.hiddenIn >= 0) this.leave(p, boxes, true);
       this.restartAir();
@@ -230,7 +380,7 @@ export class NightFlow {
 
   /**
    * Moves the figures after their Husks, keeping them close as they close in on the player, and lets the sinking ones
-   * finish. Cosmetic; once per drawn frame.
+   * finish; then the pooled lights go to the glowing figures nearest the player. Cosmetic; once per drawn frame.
    */
   animate(dt: number): void {
     this.husks.forEach((h, i) => animateHusk(this.meshes[i], h, dt, this.view));
@@ -241,6 +391,7 @@ export class NightFlow {
       this.pool.release(s.mesh);
       this.sinking.splice(i, 1);
     }
+    this.pool.updateLights(this.view);
   }
 
   /** Debug H: one more Husk out of the burrow nearest the player. Returns the toast to show. */
@@ -255,14 +406,20 @@ export class NightFlow {
     return `Husk ${this.nextId++} out of the nearest burrow`;
   }
 
-  /** Every figure's body shown for the length of `compile`, so the Husk and veil materials compile up front. */
-  warmUp(compile: () => void): void {
+  /**
+   * Every figure's body shown for the length of the synchronous call of `compile`, so the Husk and veil materials compile
+   * up front. Returns what `compile` returns, so a caller can await compileAsync.
+   */
+  warmUp<T>(compile: () => T): T {
     this.pool.revealAll(true);
     const veil = this.veil.visible;
     this.veil.visible = true;
-    compile();
-    this.veil.visible = veil;
-    this.pool.revealAll(false);
+    try {
+      return compile();
+    } finally {
+      this.veil.visible = veil;
+      this.pool.revealAll(false);
+    }
   }
 
   private spawnNight(tp: TimePoint): void {
@@ -270,7 +427,7 @@ export class NightFlow {
     this.spawnedFor = tp.day;
     this.caught = false;
     this.env.rng = rngFor(this.world.seed, 'husk-ai', tp.day);
-    this.env.walls = wallsAt(this.world, tp);
+    this.setWalls(wallsAt(this.world, tp, this.run));
     const husks = spawnHusks(this.world, tp.day);
     for (const h of husks) if (this.add(h)) this.risen.push({ x: h.x, z: h.z });
     this.nextId = husks.length;
@@ -283,7 +440,29 @@ export class NightFlow {
     this.husks.push(h);
     this.meshes.push(m);
     this.rising.push(CONFIG.HUSK.emerge);
+    this.frozen.push(false);
+    this.active.push(h);
     return true;
+  }
+
+  /** husks[i] is risen and awake: out of its burrow and in range, so a lure or a swing can reach it. */
+  private out(i: number): boolean {
+    return this.rising[i] <= 0 && !this.frozen[i];
+  }
+
+  /** husks[i] has left the player's range: it stands where it is, unseen and unheard. */
+  private freeze(i: number): void {
+    this.frozen[i] = true;
+    this.meshes[i].body.visible = false; // a hidden figure has no glow, so no light goes to it
+    this.active.splice(this.active.indexOf(this.husks[i]), 1);
+  }
+
+  /** husks[i] is back in the player's range: its figure shows again where it stood, and it patrols from there. */
+  private wake(i: number): void {
+    this.frozen[i] = false;
+    wakeHusk(this.husks[i]);
+    this.meshes[i].body.visible = this.husks[i].id !== this.shrouded;
+    this.active.push(this.husks[i]);
   }
 
   private spot(id: number): HideSpot {
@@ -317,10 +496,11 @@ export class NightFlow {
     this.airEvent = 'none';
   }
 
-  /** Where the Husks see the player, and whether they are hidden. */
+  /** Where the Husks see the player, whether they are hidden, and whether they crouch. */
   private see(p: PlayerState): void {
     this.view.x = p.x;
     this.view.z = p.z;
+    this.view.crouched = p.crouched;
     this.view.hiddenIn = this.hiddenIn;
     this.view.lanternOn = this.lanternOn;
   }

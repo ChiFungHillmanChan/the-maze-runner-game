@@ -1,28 +1,48 @@
 import { CONFIG } from '../config';
-import { CELL_COUNT, cellXY } from './grid';
+import baked from './baked/landmarks.json';
+import { CELL_COUNT, N, cellXY } from './grid';
+import type { Layout } from './layout';
 import { rngFor } from './rng';
+import { inSealed, type Sealed } from './sealed';
 
 const CENTER = (CONFIG.GRID - 1) / 2;
 
+/** A zone of the maze (the code calls them sectors): a 60° wedge round the Yard with its own tint and three landmarks. */
 export interface SectorDef {
   id: number;
-  dir: string;
+  letter: 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
   name: string;
+  /** Where the zone lies, for the hints: nothing else in the game ties a zone's name to a place. */
+  place: string;
   wallColor: number;
   mossColor: number;
-  landmark: { kind: string; name: string };
+  /** Slot i stands in the ring band CONFIG.LANDMARK_RINGS[i]. */
+  landmarks: readonly { kind: string; name: string }[];
 }
 
+const LANDMARK_NAME: Readonly<Record<string, string>> = {
+  statue: 'fallen statue', fountain: 'dry fountain', sun: 'carved sun', arch: 'collapsed arch',
+  stones: 'standing stones', tree: 'dead tree', bell: 'broken bell', eye: 'stone eye',
+};
+const named = (...kinds: string[]) => kinds.map((kind) => ({ kind, name: LANDMARK_NAME[kind] }));
+
 export const SECTORS: readonly SectorDef[] = [
-  { id: 0, dir: 'N', name: 'Ashen Reach', wallColor: 0x6a6866, mossColor: 0x55604a, landmark: { kind: 'statue', name: 'fallen statue' } },
-  { id: 1, dir: 'NE', name: 'Mossdeep', wallColor: 0x557f45, mossColor: 0x24461f, landmark: { kind: 'fountain', name: 'dry fountain' } },
-  { id: 2, dir: 'E', name: 'Sunscar', wallColor: 0xc9a25a, mossColor: 0x8a7a2f, landmark: { kind: 'sun', name: 'carved sun' } },
-  { id: 3, dir: 'SE', name: 'Rustvein', wallColor: 0x9a5a3c, mossColor: 0x5a4a2a, landmark: { kind: 'arch', name: 'collapsed arch' } },
-  { id: 4, dir: 'S', name: 'Chalkfield', wallColor: 0xd8d4c4, mossColor: 0x8a9a7a, landmark: { kind: 'stones', name: 'standing stones' } },
-  { id: 5, dir: 'SW', name: 'Thornwall', wallColor: 0x5a3f4a, mossColor: 0x3a4a2a, landmark: { kind: 'tree', name: 'dead tree' } },
-  { id: 6, dir: 'W', name: 'Duskmere', wallColor: 0x4a5a8a, mossColor: 0x2a4a5a, landmark: { kind: 'bell', name: 'broken bell' } },
-  { id: 7, dir: 'NW', name: 'Coldstone', wallColor: 0x9dbfcc, mossColor: 0x3a6a6a, landmark: { kind: 'eye', name: 'stone eye' } },
+  { id: 0, letter: 'A', name: 'Ashen Reach', place: 'the north of the maze', wallColor: 0x6a6866, mossColor: 0x55604a, landmarks: named('statue', 'bell', 'stones') },
+  { id: 1, letter: 'B', name: 'Mossdeep', place: 'the north-east of the maze', wallColor: 0x557f45, mossColor: 0x24461f, landmarks: named('fountain', 'tree', 'eye') },
+  { id: 2, letter: 'C', name: 'Sunscar', place: 'the south-east of the maze', wallColor: 0xc9a25a, mossColor: 0x8a7a2f, landmarks: named('sun', 'arch', 'statue') },
+  { id: 3, letter: 'D', name: 'Chalkfield', place: 'the south of the maze', wallColor: 0xd8d4c4, mossColor: 0x8a9a7a, landmarks: named('stones', 'fountain', 'sun') },
+  { id: 4, letter: 'E', name: 'Thornwall', place: 'the south-west of the maze', wallColor: 0x5a3f4a, mossColor: 0x3a4a2a, landmarks: named('tree', 'arch', 'bell') },
+  { id: 5, letter: 'F', name: 'Duskmere', place: 'the north-west of the maze', wallColor: 0x4a5a8a, mossColor: 0x2a4a5a, landmarks: named('eye', 'statue', 'fountain') },
 ];
+
+/** One placed landmark: slot `slot` of zone `zone`, standing in `cell`. */
+export interface Landmark {
+  zone: number;
+  slot: number;
+  kind: string;
+  name: string;
+  cell: number;
+}
 
 export const isYard = (c: number): boolean => {
   const [x, y] = cellXY(c);
@@ -34,30 +54,120 @@ export function ringDist(c: number): number {
   return Math.max(Math.abs(x - CENTER), Math.abs(y - CENTER));
 }
 
-/** -1 in the Yard, else 0..7 clockwise from north (N, NE, E, SE, S, SW, W, NW). */
-export function sectorOfCell(c: number): number {
-  if (isYard(c)) return -1;
-  const [x, y] = cellXY(c);
-  const dx = x - CENTER, dy = y - CENTER;
-  const TAU = Math.PI * 2;
-  const a = (Math.atan2(dx, -dy) + TAU + Math.PI / 8) % TAU;
-  return Math.floor(a / (Math.PI / 4));
+const ZONE_ARC = 360 / 6;
+
+/** The wedge rule at grid position (x, y): -1 in the Yard, else 0..5 clockwise from north, zone A spanning compass bearings −30°..30°. */
+function zoneAt(x: number, y: number): number {
+  if (x >= CONFIG.YARD_MIN && x <= CONFIG.YARD_MAX && y >= CONFIG.YARD_MIN && y <= CONFIG.YARD_MAX) return -1;
+  const bearing = (Math.atan2(x - CENTER, CENTER - y) * 180) / Math.PI;
+  return Math.floor(((bearing + ZONE_ARC / 2 + 360) % 360) / ZONE_ARC);
 }
 
-const [LANDMARK_MIN_RING, LANDMARK_MAX_RING] = CONFIG.LANDMARK_RING;
+/** The wedge rule for cell `c`. */
+function zoneOf(c: number): number {
+  return zoneAt(c % N, Math.floor(c / N));
+}
 
-/** Cells eligible for each sector's landmark, built once (depends on geometry only). */
-const landmarkCandidates: number[][] = (() => {
-  const out: number[][] = SECTORS.map(() => []);
+/** Every cell's zone, a plain loop: no per-cell array and no mapped Int8Array.from, which is a slow path. */
+function buildSectorTable(): Int8Array {
+  const table = new Int8Array(CELL_COUNT);
+  let c = 0;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) table[c++] = zoneAt(x, y);
+  return table;
+}
+
+/**
+ * Every cell's zone (sectorOfCell), worked out once (M2), for the hot loops to read straight: the stale masks look up
+ * each cell of every wave, and an atan2 per lookup made the first map after a long Continue take most of a second.
+ */
+export const SECTOR_OF_CELL: Readonly<Int8Array> = buildSectorTable();
+
+/** -1 in the Yard, else 0..5 clockwise from north: zone A spans compass bearings −30°..30°, then 60° wedges. */
+export function sectorOfCell(c: number): number {
+  return c >= 0 && c < CELL_COUNT ? SECTOR_OF_CELL[c] : zoneOf(c);
+}
+
+let zoneBuilds = 0;
+/** How many zones' landmark candidates have been read from the baked data: 6 once everything has placed landmarks, 0 before. */
+export const landmarkZoneBuilds = (): number => zoneBuilds;
+/** How many times every zone's landmark candidates have been read from the baked data: 1 once all are, 0 before. */
+export const landmarkBuilds = (): number => Math.floor(zoneBuilds / SECTORS.length);
+
+/** One zone's candidates, [slot]: its cells, in cell order, that stand in the slot's ring band, found from the geometry now. */
+export function scanZoneCandidates(zone: number): number[][] {
+  const out = CONFIG.LANDMARK_RINGS.map((): number[] => []);
+  const bands = CONFIG.LANDMARK_RINGS;
   for (let c = 0; c < CELL_COUNT; c++) {
-    const s = sectorOfCell(c);
-    const r = ringDist(c);
-    if (s >= 0 && r >= LANDMARK_MIN_RING && r <= LANDMARK_MAX_RING) out[s].push(c);
+    if (SECTOR_OF_CELL[c] !== zone) continue;
+    const r = Math.max(Math.abs((c % N) - CENTER), Math.abs(Math.floor(c / N) - CENTER)); // ringDist, without its array
+    for (let slot = 0; slot < bands.length; slot++) if (r >= bands[slot][0] && r <= bands[slot][1]) out[slot].push(c);
   }
   return out;
-})();
+}
 
-/** One landmark cell per sector, depending only on the seed. */
-export function placeLandmarks(seed: number): number[] {
-  return SECTORS.map((s) => rngFor(seed, 'landmark', s.id).pick(landmarkCandidates[s.id]));
+/** Cells from runs of neighbouring ones, [first, length, first, length, ...] (the form the baked candidates are written in). */
+export function expandRuns(runs: readonly number[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < runs.length; i += 2) for (let c = runs[i], end = c + runs[i + 1]; c < end; c++) out.push(c);
+  return out;
+}
+
+/** Zone `zone`'s candidates from the baked data (a few thousand cells, expanded from runs). */
+function bakedZoneCandidates(zone: number): number[][] {
+  zoneBuilds++;
+  return baked[zone].map(expandRuns);
+}
+
+/**
+ * Cells eligible for each zone's landmark slots, [slot] (depends on geometry only: baked, npm run bake:people, from
+ * scanZoneCandidates), read a zone at a time on first use and then kept: nothing at module load pays for it. Warmed
+ * while the title idles (people/warm.ts).
+ */
+const zoneCandidates: (number[][] | undefined)[] = SECTORS.map(() => undefined);
+
+/** Zone `zone`'s candidates per landmark slot, read from the baked data if they are not yet. Throws for a zone there is not. */
+export function landmarkCandidates(zone: number): readonly (readonly number[])[] {
+  if (!Number.isInteger(zone) || zone < 0 || zone >= SECTORS.length) throw new RangeError(`there is no zone ${zone}`);
+  return (zoneCandidates[zone] ??= bakedZoneCandidates(zone));
+}
+
+/** Reads zone `zone`'s landmark candidates now if they are not read yet. */
+export function warmLandmarkZone(zone: number): void {
+  landmarkCandidates(zone);
+}
+
+/** Reads every zone's landmark candidates now if they are not read yet. */
+export function warmLandmarks(): void {
+  for (let z = 0; z < SECTORS.length; z++) warmLandmarkZone(z);
+}
+
+/**
+ * Three landmarks per zone, zone-major then slot, each in its slot's ring band and never inside the sealed block; they
+ * depend only on the seed (`sealed` is the seed's own, placeSealed).
+ */
+export function placeLandmarks(seed: number, sealed: Sealed): Landmark[] {
+  return SECTORS.flatMap((s) => s.landmarks.map((l, slot) => {
+    const cells = landmarkCandidates(s.id)[slot].filter((c) => !inSealed(sealed, c));
+    return { zone: s.id, slot, kind: l.kind, name: l.name, cell: rngFor(seed, 'landmark', s.id, slot).pick(cells) };
+  }));
+}
+
+/**
+ * The landmark of `cell`'s own zone nearest to it, cell centre to cell centre; the first in list order on a tie. A Yard
+ * cell has no zone, so it throws.
+ */
+export function nearestLandmark(layout: Pick<Layout, 'landmarks'>, cell: number): Landmark {
+  const zone = sectorOfCell(cell);
+  if (zone < 0) throw new Error(`cell ${cell} is in the Yard, which has no landmarks`);
+  const [x, y] = cellXY(cell);
+  let best: Landmark | null = null;
+  let bestD = Infinity;
+  for (const l of layout.landmarks) {
+    if (l.zone !== zone) continue;
+    const [lx, ly] = cellXY(l.cell);
+    const d = (lx - x) ** 2 + (ly - y) ** 2;
+    if (d < bestD) { best = l; bestD = d; }
+  }
+  if (!best) throw new Error(`zone ${SECTORS[zone].letter} has no landmark`);
+  return best;
 }

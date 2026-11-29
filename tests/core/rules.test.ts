@@ -1,20 +1,30 @@
 import { expect, test } from 'vitest';
-import { caughtEndsRun, codeMatches, exitUnlocked, husksOnNight, isOvertime, newRun, vaultOpensOn, wakeCycleAfterCaught } from '../../src/core/rules';
+import { CONFIG } from '../../src/config';
+import * as rules from '../../src/core/rules';
+import { codeMatches, exitUnlocked, newRun, vaultOpensOn } from '../../src/core/rules';
 
-test('caught loses a day', () => {
-  expect(wakeCycleAfterCaught(3)).toBe(4);
-  expect([6, 7, 8, 40].map(caughtEndsRun)).toEqual([false, false, true, true]);
+test('a catch no longer loses a day: it reloads the last dawn save (runFlow), so the day rule is gone', () => {
+  expect('wakeCycleAfterCaught' in rules).toBe(false);
 });
 
-test('overtime starts after the last day', () => {
-  expect([1, 7, 8, 40].map(isOvertime)).toEqual([false, false, true, true]);
+test('no week and no overtime: the rules that ended it are gone', () => {
+  expect('isOvertime' in rules).toBe(false);
+  expect('caughtEndsRun' in rules).toBe(false);
+  expect('DAYS' in CONFIG).toBe(false);
 });
 
-test('in overtime every night has the most Husks, and every vault opens', () => {
-  expect([1, 7, 8, 50].map(husksOnNight)).toEqual([2, 6, 6, 6]);
-  expect(vaultOpensOn([2, 4, 6], 6)).toBe(true);
-  expect(vaultOpensOn([2, 4, 6], 7)).toBe(false);
-  expect(vaultOpensOn([2, 4, 6], 8)).toBe(true);
+test('no Husk count per night: every burrow has its Husk out every night', () => {
+  expect('husksOnNight' in rules).toBe(false);
+  expect('HUSKS_PER_NIGHT' in CONFIG).toBe(false);
+});
+
+test('vault rota', () => {
+  expect(CONFIG.VAULT_PERIODS).toEqual([2, 3]);
+  const second = { period: 2 }, third = { period: 3 };
+  expect([2, 4, 40].map((n) => vaultOpensOn(second, n))).toEqual([true, true, true]);
+  expect([1, 3].map((n) => vaultOpensOn(second, n))).toEqual([false, false]);
+  expect([3, 6, 39].map((n) => vaultOpensOn(third, n))).toEqual([true, true, true]);
+  expect([1, 2, 4, 40].map((n) => vaultOpensOn(third, n))).toEqual([false, false, false, false]);
 });
 
 test('exit needs all six pages', () => {
@@ -32,7 +42,7 @@ test('code match is exact and ordered', () => {
 
 test('newRun starts fresh each time', () => {
   const a = newRun();
-  expect(a).toEqual({ pages: [false, false, false, false, false, false], caught: 0, nightsOutside: 0, status: 'playing' });
+  expect(a).toEqual({ pages: [false, false, false, false, false, false], caught: 0, nightsOutside: 0, status: 'playing', coreDoorOpen: false });
   a.pages[0] = true;
   expect(newRun().pages[0]).toBe(false);
 });

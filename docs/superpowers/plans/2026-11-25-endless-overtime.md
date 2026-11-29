@@ -14,7 +14,7 @@
   first calls `planThrough(layout, night)`.
 - **The breath cycle is a pure core rule** in `src/core/hiding.ts`. `NightFlow` drives it.
 
-**Tech Stack:** TypeScript, Three.js (render only), Vitest. The project lives in `~/Desktop/maze-runner` on branch
+**Tech Stack:** TypeScript, Three.js (render only), Vitest. The project lives in this repo on branch
 `feat/shiftwall`.
 
 **Spec:** `docs/superpowers/specs/2026-11-25-endless-overtime-design.md` (parts 1 and 2, both approved).

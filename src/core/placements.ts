@@ -1,29 +1,12 @@
 import { CONFIG } from '../config';
-import { CELL_COUNT, DIRS, canPass, edgeOfSide, type Dir } from './grid';
+import { CELL_COUNT, DIRS, MID, N, canPass, edgeOfSide, type Dir } from './grid';
 import type { Layout } from './layout';
-import { rngFor } from './rng';
+import { rngFor, type Rng } from './rng';
+import { inSealed } from './sealed';
 import { isYard, ringDist, sectorOfCell, SECTORS } from './sectors';
 import type { World } from './world';
 
-// ---- the Yard's furniture, and what of each landmark is solid: where render/ builds them and game/ collides ----
-
-/**
- * Where the Yard's campfire burns, and the half-width of its solid stone ring. render/props.ts builds it here. Husks
- * walk the lines between cell centres (every 4 m, so x and z multiples of CELL) and ignore props, so the fire sits in
- * the middle of a block of four Yard cells, well off those lines; tests/core/yardFurniture.test.ts pins the clearance.
- */
-export const CAMPFIRE = { x: 1.9, z: -1.9, half: 0.5 } as const;
-/**
- * The crates on the Yard floor, `size` m a side and turned `turn` radians; render/props.ts builds them, with one more
- * stacked on the first two. Each is solid in its square unturned. The bedroll is ankle-high and stays walkable.
- */
-export const YARD_CRATES = [
-  { x: -2.7, z: 2.3, size: 0.8, turn: 0.3 },
-  { x: -3.6, z: 2.7, size: 0.8, turn: -0.2 },
-  { x: 3.1, z: 2.0, size: 0.7, turn: 0.15 },
-] as const;
-/** Where the Yard bedroll is used: just north of it, beside the Yard centre. */
-export const BEDROLL_ANCHOR = { x: 0, z: 1.5 } as const;
+// ---- what of each landmark is solid: where render/ builds them and game/ collides (the base's own props: baseLayout) ----
 
 /** A landmark's solid base in its wall frame: from x0 to x1 along the face, and `depth` from the face into the cell. */
 export interface Footprint {
@@ -52,19 +35,21 @@ export interface HideSpot { id: number; cell: number; side: Dir }
 export interface ExitPlacement { cell: number; side: Dir; sector: number }
 
 /** Ring distance that splits the inner maze from the outer one for hide-spot density. */
-const OUTER_RING = 11;
+const OUTER_RING = 45;
 /** One hide spot per this many non-Yard cells: inside / outside OUTER_RING. */
 const HIDE_EVERY_INNER = 12;
 const HIDE_EVERY_OUTER = 7;
-const EXIT_RING = 15;
-const BURROW_MIN_RING = 13;
+/** The exit is cut into the outer boundary wall, the outermost ring, inside the sealed block. */
+const EXIT_RING = MID;
+/** Burrows in a crowded zone may stand closer than CONFIG.HUSKS.spacing, but never closer than this (Chebyshev). */
+const BURROW_MIN_SPACING = 3;
 
-/** The outer boundary, or a fixed wall that is not a gate or a vault door. */
+/** The outer boundary, or a fixed wall that is not a gate, a vault door or the core door. */
 export function isPermanentWall(layout: Layout, c: number, d: Dir): boolean {
   const e = edgeOfSide(c, d);
   if (e < 0) return true;
   if (Object.values(layout.base.gateEdges).includes(e)) return false;
-  if (layout.vaults.some((v) => v.door === e)) return false;
+  if (layout.vaults.some((v) => v.door === e) || e === layout.base.sealed.door) return false;
   return layout.fixed[e] === 1;
 }
 
@@ -91,16 +76,14 @@ export function landmarkSpot(world: World, cell: number): LandmarkSpot {
   return CORNERS.reduce((best, c) => (walled(c) > walled(best) ? c : best));
 }
 
-/** Exit door on the outer boundary at ring 15, in a sector that holds neither vault. */
+/**
+ * Exit door in the outer boundary wall of the sealed block, on one of its grid-boundary cells, facing out. The block's
+ * zone holds neither vault (placeVaults).
+ */
 export function placeExit(layout: Layout): ExitPlacement {
-  const vaultSectors = new Set(layout.vaults.map((v) => v.sector));
-  const vaultCells = new Set(layout.vaults.map((v) => v.cell));
   const candidates: number[] = [];
-  for (let c = 0; c < CELL_COUNT; c++) {
-    if (ringDist(c) !== EXIT_RING || vaultCells.has(c) || vaultSectors.has(sectorOfCell(c))) continue;
-    candidates.push(c);
-  }
-  if (candidates.length === 0) throw new Error(`seed ${layout.seed}: no exit cell at ring ${EXIT_RING} outside the vault sectors`);
+  for (let c = 0; c < CELL_COUNT; c++) if (ringDist(c) === EXIT_RING && inSealed(layout.base.sealed, c)) candidates.push(c);
+  if (candidates.length === 0) throw new Error(`seed ${layout.seed}: no exit cell at ring ${EXIT_RING} in the sealed block`);
   const cell = rngFor(layout.seed, 'exit').pick(candidates);
   // A corner cell has two boundary sides; the first in DIRS order wins.
   const side = DIRS.find((d) => edgeOfSide(cell, d) === -1)!;
@@ -131,18 +114,45 @@ export function placeHideSpots(layout: Layout, exitCell: number): HideSpot[] {
   return cells.map((cell, id) => ({ id, cell, side: rng.pick(permanentSides(layout, cell)) }));
 }
 
-/** One burrow per sector, far from the Yard, never in a vault or the exit cell. */
+const chebyshev = (a: number, b: number): number => {
+  const ax = a % N, bx = b % N;
+  return Math.max(Math.abs(ax - bx), Math.abs((a - ax) / N - (b - bx) / N));
+};
+
+/**
+ * `count` of `cells`, each at least `spacing` cells (Chebyshev) from the others, taken greedily in a seeded order. When
+ * they do not fit, the spacing drops by 1 and they are taken again, never below 3: null when not even 3 fits.
+ */
+export function spacedPicks(cells: readonly number[], count: number, spacing: number, rng: Rng): number[] | null {
+  const order = rng.shuffle([...cells]);
+  for (let gap = spacing; gap >= BURROW_MIN_SPACING; gap--) {
+    const picks: number[] = [];
+    for (const c of order) {
+      if (picks.length === count) break;
+      if (picks.every((p) => chebyshev(p, c) >= gap)) picks.push(c);
+    }
+    if (picks.length === count) return picks;
+  }
+  return null;
+}
+
+/**
+ * CONFIG.HUSKS.perZone burrows in every zone, zone-major: at ring minRing or more, `spacing` apart where the zone has
+ * room (spacedPicks), never in a vault, the sealed block or the exit cell (nor the Yard, well inside minRing).
+ */
 export function placeBurrows(layout: Layout, exitCell: number): number[] {
+  const { perZone, minRing, spacing } = CONFIG.HUSKS;
   const rng = rngFor(layout.seed, 'burrow');
   const vaultCells = new Set(layout.vaults.map((v) => v.cell));
   const bySector: number[][] = SECTORS.map(() => []);
   for (let c = 0; c < CELL_COUNT; c++) {
-    if (ringDist(c) < BURROW_MIN_RING || vaultCells.has(c) || c === exitCell) continue;
+    if (ringDist(c) < minRing || vaultCells.has(c) || c === exitCell || inSealed(layout.base.sealed, c)) continue;
     bySector[sectorOfCell(c)].push(c);
   }
-  return bySector.map((cells, s) => {
-    if (cells.length === 0) throw new Error(`seed ${layout.seed}: no burrow cell in sector ${s} at ring >= ${BURROW_MIN_RING}`);
-    return rng.pick(cells);
+  return bySector.flatMap((cells, s) => {
+    const picks = spacedPicks(cells, perZone, spacing, rng);
+    if (!picks) throw new Error(`seed ${layout.seed}: no room for ${perZone} burrows in zone ${SECTORS[s].letter} at ring >= ${minRing}`);
+    return picks;
   });
 }
 

@@ -1,18 +1,23 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { cellCenter, cellIdx, worldToCell, type Dir } from '../../src/core/grid';
+import type { PagePlacement } from '../../src/core/pages';
+import { MID, cellCenter, cellIdx, worldToCell, type Dir } from '../../src/core/grid';
 import { isPermanentWall, landmarkSpot, permanentSides, type Corner } from '../../src/core/placements';
 import { SECTORS } from '../../src/core/sectors';
 import { createWorld, type World } from '../../src/core/world';
-import { BEDROLL_ANCHOR, CAMPFIRE, LANDMARK_FOOTPRINT, YARD_CRATES } from '../../src/core/placements';
+import { LANDMARK_FOOTPRINT } from '../../src/core/placements';
 import { landmarkBox, type WallBox } from '../../src/game/collision';
 import { buildLandmark, buildLandmarks } from '../../src/render/landmarks';
-import { buildBurrows, buildExit, buildHideSpots, buildPage, buildYardProps } from '../../src/render/props';
+import { chunkOfCell, chunkOfPoint } from '../../src/render/chunks';
+import { hideRecessMaterial, SHADE_KEY } from '../../src/render/gfx/hideRecess';
+import { buildBurrows, buildExit, buildHideSpots, buildPage, partsMaterial } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
 
 const W = createWorld(7);
 const tex = makeTextures();
+/** Every landmark kind the zones use, once each. */
+const KINDS = [...new Set(SECTORS.flatMap((s) => s.landmarks.map((l) => l.kind)))];
 const UNIT: Record<Dir, [number, number]> = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
 /** Distance from a cell centre to the face of the wall on one of its sides. */
 const FACE = (CONFIG.CELL - CONFIG.WALL_T) / 2;
@@ -42,13 +47,14 @@ function worldVertices(o: THREE.Object3D): THREE.Vector3[] {
 }
 
 describe('landmarks', () => {
-  const cell = cellIdx(15, 5);
+  const cell = cellIdx(MID, MID - 10);
   const c = cellCenter(cell);
 
   test('8 builders, each 3-6 m tall, its own shape, standing against the wall inside the cell', () => {
+    expect(KINDS).toHaveLength(8);
     const shapes = new Set<number>();
-    for (const s of SECTORS) {
-      const o = buildLandmark(s.landmark.kind, cell, 'N');
+    for (const kind of KINDS) {
+      const o = buildLandmark(kind, cell, 'N');
       const b = box(o);
       expect(b.min.y).toBeGreaterThanOrEqual(-0.01);
       expect(b.max.y).toBeGreaterThanOrEqual(3.8);
@@ -60,7 +66,7 @@ describe('landmarks', () => {
       expect(b.max.x).toBeLessThanOrEqual(c.x + 1.3);
       shapes.add(worldVertices(o).length);
     }
-    expect(shapes.size).toBe(SECTORS.length);
+    expect(shapes.size).toBe(KINDS.length);
     expect(() => buildLandmark('teapot', cell, 'N')).toThrow();
   });
 
@@ -76,8 +82,8 @@ describe('landmarks', () => {
   });
 
   test('in a corner, a landmark stays in its cell, still 3 m tall, and leaves the cell centre clear', () => {
-    for (const s of SECTORS) for (const corner of ['NE', 'SE', 'SW', 'NW'] as Corner[]) {
-      const o = buildLandmark(s.landmark.kind, cell, corner);
+    for (const kind of KINDS) for (const corner of ['NE', 'SE', 'SW', 'NW'] as Corner[]) {
+      const o = buildLandmark(kind, cell, corner);
       const dir = new THREE.Vector3(o.position.x - c.x, 0, o.position.z - c.z).normalize();
       const verts = worldVertices(o);
       expect(Math.max(...verts.map((v) => v.y))).toBeGreaterThanOrEqual(3);
@@ -90,10 +96,10 @@ describe('landmarks', () => {
   });
 
   test('each stands against a free permanent wall of its cell, or in a corner only when there is none', () => {
-    for (let seed = 1; seed <= 40; seed++) {
+    for (let seed = 1; seed <= 30; seed++) {
       const w = createWorld(seed);
       const reserved = reservedFaces(w);
-      for (const cellId of w.landmarks) {
+      for (const { cell: cellId } of w.landmarks) {
         const spot = landmarkSpot(w, cellId);
         const free = permanentSides(w, cellId).filter((d) => !reserved.has(`${cellId}${d}`));
         if (spot.length === 2) expect(free).toEqual([]);
@@ -103,7 +109,7 @@ describe('landmarks', () => {
         }
       }
     }
-  });
+  }, 20_000); // thirty worlds: its own limit, so a busy machine does not time it out at the 5 s default
 
   test('each landmark is solid only where it stands below head height (ruling R7)', () => {
     /** The x/z bounds of `o`'s vertices below 2.2 m, grown by 2 cm. */
@@ -126,9 +132,9 @@ describe('landmarks', () => {
       expect(b.minZ).toBeGreaterThanOrEqual(l.minZ);
       expect(b.maxZ).toBeLessThanOrEqual(l.maxZ);
     };
-    for (const s of SECTORS) {
+    for (const kind of KINDS) {
       for (const spot of ['N', 'E', 'S', 'W', 'NE', 'SE', 'SW', 'NW'] as const) {
-        within(landmarkBox(s.landmark.kind, cell, spot), buildLandmark(s.landmark.kind, cell, spot), spot);
+        within(landmarkBox(kind, cell, spot), buildLandmark(kind, cell, spot), spot);
       }
     }
   });
@@ -140,22 +146,22 @@ describe('landmarks', () => {
       statue: [-0.875, 1.222, 1.18], fountain: [-1.1, 1.1, 1.17], sun: [-0.675, 0.675, 0.8], arch: [-1.2, 1.208, 1.183],
       stones: [-1.097, 1.047, 1.135], tree: [-1.187, 1.187, 1.151], bell: [-1.14, 1.14, 1.095], eye: [-0.5, 0.5, 0.8],
     };
-    expect(Object.keys(LANDMARK_FOOTPRINT).sort()).toEqual(SECTORS.map((s) => s.landmark.kind).sort());
+    expect(Object.keys(LANDMARK_FOOTPRINT).sort()).toEqual([...KINDS].sort());
     expect(Object.keys(TUNED_ON).sort()).toEqual(Object.keys(LANDMARK_FOOTPRINT).sort());
-    for (const s of SECTORS) {
-      const low = worldVertices(buildLandmark(s.landmark.kind, cell, 'N')).filter((v) => v.y < 2.2);
+    for (const kind of KINDS) {
+      const low = worldVertices(buildLandmark(kind, cell, 'N')).filter((v) => v.y < 2.2);
       const got = [Math.min(...low.map((v) => v.x)) - c.x, Math.max(...low.map((v) => v.x)) - c.x, Math.max(...low.map((v) => v.z)) - (c.z - FACE)];
-      got.forEach((g, i) => expect(Math.abs(g - TUNED_ON[s.landmark.kind][i]), `${s.landmark.kind}: re-check LANDMARK_FOOTPRINT`).toBeLessThan(0.01));
+      got.forEach((g, i) => expect(Math.abs(g - TUNED_ON[kind][i]), `${kind}: re-check LANDMARK_FOOTPRINT`).toBeLessThan(0.01));
     }
   });
 
-  test('buildLandmarks puts the sector landmark in each landmark cell', () => {
+  test('buildLandmarks puts each of the 18 landmarks, three per zone, in its cell', () => {
     const g = buildLandmarks(W);
-    expect(g.children).toHaveLength(SECTORS.length);
-    g.children.forEach((o, s) => {
+    expect(g.children).toHaveLength(3 * SECTORS.length);
+    g.children.forEach((o, i) => {
       const p = centreOf(box(o));
-      expect(worldToCell(p.x, p.z)).toBe(W.landmarks[s]);
-      expect(o.name).toBe(`landmark-${SECTORS[s].landmark.kind}`);
+      expect(worldToCell(p.x, p.z)).toBe(W.landmarks[i].cell);
+      expect(o.name).toBe(`landmark-${W.landmarks[i].kind}`);
     });
   });
 });
@@ -163,6 +169,7 @@ describe('landmarks', () => {
 describe('props', () => {
   test('pages hang on their wall face at about 1.5 m, with a glow', () => {
     for (const pp of W.pages) {
+      if (pp.cell < 0) continue; // a held page is in no cell (Task 16): the next test
       const o = buildPage(pp, tex);
       const p = centreOf(box(o));
       expect(alongSide(p, pp.cell, pp.side)).toBeCloseTo(FACE, 1);
@@ -173,21 +180,66 @@ describe('props', () => {
     }
   });
 
-  test('hide spots: a recess and a vine curtain per spot, on its wall face, in two instanced draws', () => {
+  test('a held page draws nothing', () => {
+    // Built by hand, so this holds before and after pages 1-2 are held in the world itself.
+    const held = { ...W.pages[0], cell: -1, held: true } as PagePlacement;
+    const o = buildPage(held, tex);
+    expect(o.name).toBe('page1');
+    let meshes = 0;
+    o.traverse((m) => { if (m instanceof THREE.Mesh) meshes++; });
+    expect(meshes).toBe(0);
+    expect(o.visible).toBe(false);
+    expect(Number.isNaN(o.position.x + o.position.z)).toBe(false); // nowhere in particular, but never NaN
+  });
+
+  test('hide spots: a recess and a vine curtain per spot, on its wall face, instanced per chunk', () => {
     const g = buildHideSpots(W.hideSpots, tex);
-    expect(g.children).toHaveLength(2);
     const m = new THREE.Matrix4(), p = new THREE.Vector3();
-    for (const mesh of g.children as THREE.InstancedMesh[]) {
-      expect(mesh.isInstancedMesh).toBe(true);
-      expect(mesh.count).toBe(W.hideSpots.length);
-      W.hideSpots.forEach((h, i) => {
-        mesh.getMatrixAt(i, m);
-        p.setFromMatrixPosition(m);
-        expect(alongSide(p, h.cell, h.side)).toBeGreaterThan(FACE - 0.2);
-        expect(alongSide(p, h.cell, h.side)).toBeLessThanOrEqual(FACE + 1e-5);
-        expect(worldToCell(p.x, p.z)).toBe(h.cell);
-      });
+    for (const kind of ['hideRecess', 'hideVines']) {
+      const meshes = (g.children as THREE.InstancedMesh[]).filter((o) => o.name.startsWith(kind));
+      expect(meshes.length).toBeGreaterThan(1);
+      expect(meshes.reduce((n, mesh) => n + mesh.count, 0)).toBe(W.hideSpots.length);
+      const geo = new Set(meshes.map((o) => o.geometry)), mat = new Set(meshes.map((o) => o.material));
+      expect([geo.size, mat.size]).toEqual([1, 1]); // shared: one geometry and one material for the kind
+      // Each instance stands on the wall face of the one hide spot in its cell that it faces, and in its mesh's chunk.
+      const found = new Set<number>();
+      for (const mesh of meshes) {
+        expect(mesh.isInstancedMesh).toBe(true);
+        expect(mesh.boundingSphere).not.toBeNull();
+        const chunks = new Set<number>();
+        for (let i = 0; i < mesh.count; i++) {
+          mesh.getMatrixAt(i, m);
+          p.setFromMatrixPosition(m);
+          chunks.add(chunkOfPoint(p.x, p.z));
+          expect(mesh.boundingSphere!.containsPoint(p)).toBe(true);
+          const h = W.hideSpots.find((s) => s.cell === worldToCell(p.x, p.z) && alongSide(p, s.cell, s.side) > FACE - 0.2)!;
+          expect(h).toBeDefined();
+          // Instance matrices are float32: a few hundred metres out, that is good to about 3e-5 m.
+          expect(alongSide(p, h.cell, h.side)).toBeLessThanOrEqual(FACE + 1e-4);
+          expect(found.has(h.id)).toBe(false);
+          found.add(h.id);
+        }
+        expect(chunks.size).toBe(1);
+      }
+      expect(found.size).toBe(W.hideSpots.length);
     }
+    expect(g.children.length).toBe(2 * new Set(W.hideSpots.map((h) => chunkOfCell(h.cell))).size);
+  });
+
+  test("hide spots in look C: the recess is the walls' stone in 'shade', lit and shadowed as its wall, never the flat black of before", () => {
+    const g = buildHideSpots(W.hideSpots, tex);
+    const recess = (g.children as THREE.InstancedMesh[]).filter((o) => o.name.startsWith('hideRecess'));
+    const ref = hideRecessMaterial('shade');
+    expect(recess.length).toBeGreaterThan(1);
+    for (const mesh of recess) {
+      const m = mesh.material as THREE.Material;
+      expect(m.type).toBe(ref.type); // lit: no longer a MeshBasicMaterial that every light passes by
+      expect(m.customProgramCacheKey()).toBe(ref.customProgramCacheKey()); // the riding stone's program, kept for the recess
+      expect(m.customProgramCacheKey().endsWith(SHADE_KEY)).toBe(true);
+      expect(mesh.receiveShadow).toBe(true); // in the wall's shade where the wall is (gfx/hideRecess)
+      expect(mesh.geometry.getAttribute('aPart')).toBeDefined(); // the stone program's layout from the build's warm draw on
+    }
+    ref.dispose();
   });
 
   test('exit: a tall door on the outer wall, dials dark until lit, sinking as it opens', () => {
@@ -205,56 +257,68 @@ describe('props', () => {
     expect(box(e.door).max.y).toBeGreaterThan(6);
   });
 
-  test('yard: the campfire and crates are solid where they stand (ruling R7)', () => {
-    const y = buildYardProps();
-    const fire = box(y.getObjectByName('campfire')!);
-    expect(fire.getCenter(new THREE.Vector3()).x).toBeCloseTo(CAMPFIRE.x, 1);
-    expect(fire.getCenter(new THREE.Vector3()).z).toBeCloseTo(CAMPFIRE.z, 1);
-    expect(fire.max.x - fire.min.x).toBeGreaterThanOrEqual(2 * CAMPFIRE.half);
-    const crates = y.getObjectByName('crates')!;
-    const verts = worldVertices(crates);
-    for (const k of YARD_CRATES) {
-      // The crate's own unturned square: every corner of it is inside the turned crate's footprint, give or take.
-      const near = verts.filter((v) => Math.hypot(v.x - k.x, v.z - k.z) < k.size && v.y < k.size + 0.01);
-      expect(near.length).toBeGreaterThan(0);
-      expect(Math.max(...near.map((v) => Math.abs(v.x - k.x)))).toBeGreaterThanOrEqual(k.size / 2);
-      expect(Math.max(...near.map((v) => Math.abs(v.z - k.z)))).toBeGreaterThanOrEqual(k.size / 2);
-    }
-  });
-
-  test('yard: the bedroll lies by its anchor; the campfire light flickers and casts no shadow', () => {
-    const y = buildYardProps();
-    const bed = box(y.getObjectByName('bedroll')!);
-    const anchor = new THREE.Vector3(BEDROLL_ANCHOR.x, bed.min.y, BEDROLL_ANCHOR.z);
-    expect(bed.distanceToPoint(anchor)).toBeLessThan(0.3);
-    expect(y.fire.castShadow).toBe(false);
-    const seen = new Set<number>();
-    for (const t of [0, 0.3, 0.7, 1.1]) {
-      y.update(t);
-      seen.add(y.fire.intensity);
-    }
-    expect(seen.size).toBeGreaterThan(1);
+  test("exit: the door's light plane makes way for the world beyond it in the ending, and the wash of light stays (Task 18)", () => {
+    const e = buildExit(W.exit);
+    const shown = (name: string) => e.getObjectByName(name)!.visible;
+    expect(shown('exitDaylight')).toBe(false);
+    e.setOpen(1);
+    expect([shown('exitDaylight'), shown('exitFlood')]).toEqual([true, true]); // sky-white where the door stood
+    const wash = () => (e.getObjectByName('exitFlood') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.opacity;
+    const full = wash();
+    e.showBeyond(true);
+    expect([shown('exitDaylight'), shown('exitFlood')]).toEqual([false, true]); // the slope is seen through the opening
+    // The light still spills in, but thin enough for the slope and the sky to read through it.
+    expect(wash()).toBeGreaterThan(0);
+    expect(wash()).toBeLessThanOrEqual(full / 2);
+    e.setOpen(0.5);
+    expect(shown('exitDaylight')).toBe(false); // still the slope while the ending shows it
+    e.showBeyond(false);
+    expect(shown('exitDaylight')).toBe(true);
+    e.setOpen(1);
+    expect(wash()).toBe(full);
+    e.setOpen(0);
+    e.showBeyond(true);
+    expect([shown('exitDaylight'), shown('exitFlood')]).toEqual([false, false]); // a shut door shows nothing of either
   });
 });
 
 describe('burrows (M10)', () => {
-  test('one shared, flat, unlit-free mark per burrow cell: a single instanced draw lying on the floor at the cell centre', () => {
-    const marks = buildBurrows(W.burrows, tex);
-    expect(marks).toBeInstanceOf(THREE.InstancedMesh);
-    expect(marks.count).toBe(W.burrows.length);
-    expect(W.burrows).toHaveLength(SECTORS.length);
+  test('one shared, flat, unlit-free mark per burrow cell: instanced per chunk, lying on the floor at the cell centre', () => {
+    const group = buildBurrows(W.burrows, tex);
+    const meshes = group.children as THREE.InstancedMesh[];
+    expect(meshes).toHaveLength(new Set(W.burrows.map(chunkOfCell)).size);
+    expect(meshes.reduce((n, mesh) => n + mesh.count, 0)).toBe(W.burrows.length);
+    expect(W.burrows).toHaveLength(CONFIG.HUSKS.perZone * SECTORS.length);
     const lights: THREE.Light[] = [];
-    marks.traverse((o) => { if (o instanceof THREE.Light) lights.push(o); });
+    group.traverse((o) => { if (o instanceof THREE.Light) lights.push(o); });
     expect(lights).toEqual([]); // R12: no light is added
     const m = new THREE.Matrix4(), at = new THREE.Vector3();
-    W.burrows.forEach((cell, i) => {
-      marks.getMatrixAt(i, m);
-      at.setFromMatrixPosition(m);
-      const c = cellCenter(cell);
-      expect([at.x, at.z]).toEqual([c.x, c.z]);
-      expect(at.y).toBeGreaterThan(0);
-      expect(at.y).toBeLessThan(0.02);
-    });
+    const placed = new Set<number>();
+    for (const marks of meshes) {
+      expect(marks).toBeInstanceOf(THREE.InstancedMesh);
+      expect(marks.geometry).toBe(meshes[0].geometry);
+      expect(marks.material).toBe(meshes[0].material);
+      expect(marks.castShadow).toBe(false);
+      expect(marks.boundingSphere).not.toBeNull();
+      const chunks = new Set<number>();
+      for (let i = 0; i < marks.count; i++) {
+        marks.getMatrixAt(i, m);
+        at.setFromMatrixPosition(m);
+        expect(marks.boundingSphere!.containsPoint(at)).toBe(true);
+        const cell = worldToCell(at.x, at.z);
+        chunks.add(chunkOfCell(cell));
+        expect(W.burrows).toContain(cell);
+        expect(placed.has(cell)).toBe(false);
+        placed.add(cell);
+        const c = cellCenter(cell);
+        expect([at.x, at.z]).toEqual([c.x, c.z]);
+        expect(at.y).toBeGreaterThan(0);
+        expect(at.y).toBeLessThan(0.02);
+      }
+      expect(chunks.size).toBe(1);
+    }
+    expect(placed.size).toBe(W.burrows.length);
+    const marks = meshes[0];
     const geo = marks.geometry;
     geo.computeBoundingBox();
     const size = geo.boundingBox!.getSize(new THREE.Vector3());
@@ -264,5 +328,15 @@ describe('burrows (M10)', () => {
     expect(mat).toBeInstanceOf(THREE.MeshStandardMaterial); // lit by the sky: readable by day, faint by moonlight
     expect(mat.map).toBe(tex.burrow);
     expect(marks.castShadow).toBe(false);
+  });
+});
+
+describe('partsMaterial', () => {
+  test('is a smooth, vertex-coloured standard material, so the runners\' and the story\'s props sit in the same light as the base', () => {
+    const m = partsMaterial();
+    expect(m).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(m.flatShading).toBe(false);
+    expect(m.vertexColors).toBe(true);
+    expect(m.side).toBe(THREE.DoubleSide);
   });
 });

@@ -1,0 +1,67 @@
+/* Touch mode: every target a finger's height, Settings' own rows and Back too. */
+html.touch-input .menu-tabs button,
+html.touch-input .menu-tabs ~ .menu-button,
+html.touch-input .menu-tabs ~ [role='tabpanel'] > .menu-setting,
+html.touch-input .gfx-device .menu-button,
+html.touch-input .gfx-presets .menu-button,
+html.touch-input .gfx-undo,
+html.touch-input .gfx-seg button,
+html.touch-input .gfx-res label,
+html.touch-input .gfx-res input[type='range'] {
+  min-height: 44px;
+}
+
+html.touch-input .gfx-seg button {
+  padding: 0 14px;
+}
+
+html.touch-input .gfx-res input[type='checkbox'] {
+  width: 22px;
+  height: 22px;
+}
+
+html.touch-input .gfx-res input[type='range'] {
+  width: 150px;
+}
+
+/* The rest of the menus' targets at full size: every button, the title's disclosure and the seed field. A short screen
+   (compact) keeps today's sizes, 32 px at least (10-compact.css). */
+@media not all and (max-height: 500px) {
+  html.touch-input .menu-button,
+  html.touch-input .menu-seed > summary,
+  html.touch-input .menu-seed-field {
+    min-height: 44px;
+  }
+}
+
+.menu-end {
+  background: radial-gradient(var(--c-end-glow), var(--c-end-edge));
+}
+
+.menu-end.won {
+  background: radial-gradient(var(--c-won-glow), var(--c-won-edge));
+}
+
+.menu-end-title {
+  font-size: 40px;
+}
+
+.menu-stats {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 6px 24px;
+  margin: 4px 0;
+  font: 16px var(--font-ui);
+}
+
+.menu-stats dt {
+  text-align: right;
+  color: var(--c-muted);
+}
+
+.menu-stats dd {
+  margin: 0;
+  text-align: left;
+  font-family: var(--font-mono);
+}
+

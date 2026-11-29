@@ -2,32 +2,49 @@ import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { SIDE_UNIT, YARD_CENTRE, anchorOf, cellCenter, worldToCell } from '../../src/core/grid';
+import {
+  CELL_COUNT, DIRS, SIDE_UNIT, YARD_CENTRE, anchorOf, cellCenter, cellXY, edgeBetween, edgeCells, edgeCenter, neighbor, worldToCell,
+} from '../../src/core/grid';
 import { newAir } from '../../src/core/hiding';
-import { husksOnNight } from '../../src/core/rules';
-import { ringDist } from '../../src/core/sectors';
+import { isActive } from '../../src/core/husk';
+import { inSealed } from '../../src/core/sealed';
+import { isYard, ringDist, SECTORS } from '../../src/core/sectors';
+import { wallsAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
+import { HuskMesh } from '../../src/render/husk';
 import { liveBoxSource } from '../../src/game/collision';
 import { HUSK_POOL, NightFlow, sightRange, spawnHusks } from '../../src/game/nightFlow';
 import { newPlayer } from '../../src/game/player';
 
-const W = createWorld(7);
+/** The run's own walls (RunState) with the core door never opened. */
+const SHUT = { coreDoorOpen: false };
+/** The core door's pose while the run has it shut (coreDoorPoseAt). */
+const SHUT_POSE = 1;
 
-test('spawn counts per night', () => {
-  [1, 4, 7].forEach(n => expect(spawnHusks(W, n)).toHaveLength(CONFIG.HUSKS_PER_NIGHT[n - 1]));
-  expect(spawnHusks(W, 9)).toHaveLength(6); // overtime nights keep the last count
-  spawnHusks(W, 7).forEach(h => expect(W.burrows).toContain(worldToCell(h.x, h.z)));
+const W = createWorld(7);
+/** Every night's Husks: one per burrow. */
+const ALL = CONFIG.HUSKS.perZone * SECTORS.length;
+
+test('one Husk per burrow, every night', () => {
+  expect(W.burrows).toHaveLength(ALL);
+  for (const n of [1, 4, 7, 9, 40]) {
+    const husks = spawnHusks(W, n);
+    expect(husks).toHaveLength(ALL);
+    expect(husks.map((h) => worldToCell(h.x, h.z))).toEqual(W.burrows);
+    expect(husks.map((h) => h.id)).toEqual([...W.burrows.keys()]);
+  }
 });
 test('sight range follows lantern', () => { expect(sightRange(true)).toBe(30); expect(sightRange(false)).toBe(8); });
 
-const night = (day: number, t = 10): TimePoint => ({ day, phase: 'night', t });
+/** Night `day` at `t`, by default once its Husks have risen (CONFIG.NIGHTS.riseAt). */
+const night = (day: number, t = 20): TimePoint => ({ day, phase: 'night', t });
 const dayTime = (day: number): TimePoint => ({ day, phase: 'day', t: 10 });
 /** The hide spot nearest the Yard: far from every burrow, so no Husk reaches it within a few steps. */
 const SPOT = [...W.hideSpots].sort((a, b) => ringDist(a.cell) - ringDist(b.cell))[0];
 const make = () => {
   const scene = new THREE.Scene();
   const veil = new THREE.Group();
-  return { scene, veil, flow: new NightFlow(W, scene, veil) };
+  return { scene, veil, flow: new NightFlow(W, scene, veil, SHUT) };
 };
 /** How far `p` stands from the centre of SPOT's cell toward SPOT's wall. */
 const towardWall = (p: { x: number; z: number }) => {
@@ -53,11 +70,12 @@ test('sync spawns a night\'s Husks once, and clears them by day or dusk', () => 
   const { flow } = make();
   flow.sync(night(2));
   const first = flow.husks.map((h) => h.id);
-  expect(first).toHaveLength(CONFIG.HUSKS_PER_NIGHT[1]);
+  expect(first).toHaveLength(ALL);
   flow.sync(night(2, 80)); // same night: nothing new, even after a debug jump inside it
   expect(flow.husks.map((h) => h.id)).toEqual(first);
   flow.sync(night(3)); // a jump straight into the next night
-  expect(flow.husks).toHaveLength(CONFIG.HUSKS_PER_NIGHT[2]);
+  expect(flow.husks).toHaveLength(ALL);
+  expect(flow.husks.map((h) => h.id)).toEqual(first);
   flow.sync({ day: 4, phase: 'dusk', t: 30 });
   expect(flow.husks).toHaveLength(0);
   flow.sync(night(4));
@@ -65,19 +83,35 @@ test('sync spawns a night\'s Husks once, and clears them by day or dusk', () => 
   expect(flow.husks).toHaveLength(0);
 });
 
-test('the Husks that rise at nightfall are taken once', () => {
+test('Husks rise after the big wave', () => {
+  expect(CONFIG.NIGHTS.riseAt).toBe(11);
+  expect(CONFIG.NIGHTS.riseAt).toBeGreaterThan(CONFIG.WAVE_TIMES[0] + CONFIG.SHIFT_DURATION); // wave 1 is done
+  const { flow } = make();
+  flow.sync(night(1, 0)); // nightfall: the big shift starts, nothing rises
+  flow.sync(night(1, 5));
+  expect(flow.husks).toHaveLength(0);
+  expect(flow.takeRisen()).toEqual([]); // no scream while the walls grind
+  flow.sync(night(1, 10.99));
+  expect(flow.takeRisen()).toEqual([]);
+  flow.sync(night(1, CONFIG.NIGHTS.riseAt));
+  expect(flow.husks).toHaveLength(ALL);
+  expect(flow.takeRisen()).toEqual(spawnHusks(W, 1).map(({ x, z }) => ({ x, z })));
+  expect(flow.takeRisen()).toEqual([]);
+});
+
+test('the Husks that rise after the big wave are taken once', () => {
   const { flow } = make();
   expect(flow.takeRisen()).toEqual([]); // nothing has risen by day
   flow.sync(night(1));
   const spots = flow.takeRisen();
-  expect(spots).toHaveLength(husksOnNight(1));
+  expect(spots).toHaveLength(ALL);
   expect(spots).toEqual(spawnHusks(W, 1).map(({ x, z }) => ({ x, z })));
   for (const s of spots) expect(W.burrows).toContain(worldToCell(s.x, s.z));
   expect(flow.takeRisen()).toEqual([]);
-  flow.sync(night(1, 10.016)); // the next frame, the same night
+  flow.sync(night(1, 20.016)); // the next frame, the same night
   expect(flow.takeRisen()).toEqual([]);
   flow.sync(night(2)); // a debug jump into the next night: its Husks rise, and scream, too
-  expect(flow.takeRisen()).toHaveLength(husksOnNight(2));
+  expect(flow.takeRisen()).toHaveLength(ALL);
 });
 
 test('Husks gone before they are taken never scream', () => {
@@ -93,13 +127,14 @@ test('Husks gone before they are taken never scream', () => {
 test('R12: the Husk lights are pooled, always in the scene, and dark when idle', () => {
   const { scene, flow } = make();
   const lights = pointLights(scene);
-  expect(lights).toHaveLength(HUSK_POOL);
-  expect(HUSK_POOL).toBe(Math.max(...CONFIG.HUSKS_PER_NIGHT) + 2);
+  expect(lights).toHaveLength(CONFIG.HUSKS.lights); // R7: not one per figure
+  expect(HUSK_POOL).toBe(90 + 2);
   expect(lights.every((l) => shown(l) && l.intensity === 0)).toBe(true);
   flow.sync(night(7));
   flow.animate(3); // fully out of the ground
+  scene.updateMatrixWorld(); // the render's sync places the lights
   expect(pointLights(scene)).toEqual(lights);
-  expect(lights.filter((l) => l.intensity > 0)).toHaveLength(CONFIG.HUSKS_PER_NIGHT[6]);
+  expect(lights.filter((l) => l.intensity > 0)).toHaveLength(CONFIG.HUSKS.lights); // the nearest of the 90
   flow.sync(dayTime(8));
   expect(pointLights(scene)).toEqual(lights);
   expect(lights.every((l) => shown(l) && l.intensity === 0)).toBe(true);
@@ -112,8 +147,10 @@ test('dawn sinks the Husks over 2 s, and ends a night caught', () => {
   flow.dawn();
   expect(flow.husks).toHaveLength(0); // they no longer hunt while they sink
   flow.animate(1);
-  expect(pointLights(scene).filter((l) => l.intensity > 0)).toHaveLength(CONFIG.HUSKS_PER_NIGHT[0]);
+  scene.updateMatrixWorld(); // the render's sync places the lights
+  expect(pointLights(scene).filter((l) => l.intensity > 0)).toHaveLength(CONFIG.HUSKS.lights); // the nearest sinking
   flow.animate(1.05);
+  scene.updateMatrixWorld();
   expect(pointLights(scene).every((l) => l.intensity === 0)).toBe(true);
 
   flow.sync(night(3));
@@ -150,7 +187,7 @@ test('hiding locks the player at the spot facing out; stepping out pushes them c
   expect(facingOut(p.yaw)).toBeGreaterThan(0.7);
   expect(Math.abs(p.pitch)).toBeLessThan(0.5);
 
-  flow.stepOut(p, liveBoxSource(W, tp));
+  flow.stepOut(p, liveBoxSource(W, tp, SHUT_POSE));
   expect(towardWall(p)).toBeCloseTo((CONFIG.CELL - CONFIG.WALL_T) / 2 - CONFIG.PLAYER.radius);
   expect(flow.hiddenIn).toBe(-1);
   expect(veil.visible).toBe(false);
@@ -161,7 +198,7 @@ test('justHid is true for exactly one tick', () => {
   const { flow } = make();
   const tp = night(1);
   flow.sync(tp);
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp, SHUT_POSE);
   flow.hide(SPOT.id, p);
   flow.step(0.016, false, p, boxes);
   expect(flow.view.justHid).toBe(true);
@@ -171,9 +208,19 @@ test('justHid is true for exactly one tick', () => {
   expect(flow.view.hiddenIn).toBe(SPOT.id);
 });
 
-/** One Husk of night 1 put right beside the player in SPOT's cell, the other left in its burrow. */
+/**
+ * The Husk of night 1 nearest SPOT: within range of a player there, so out of the ground and hunting once they have
+ * risen (a frozen Husk moved into range would only wake into a patrol).
+ */
+const nearSpot = (flow: NightFlow) => {
+  const c = cellCenter(SPOT.cell), d = (h: { x: number; z: number }) => Math.hypot(h.x - c.x, h.z - c.z);
+  const h = flow.husks.reduce((a, b) => (d(b) < d(a) ? b : a));
+  expect(flow.active).toContain(h);
+  return h;
+};
+/** That Husk put right beside the player in SPOT's cell, the others left where they are. */
 const huskBeside = (flow: NightFlow, mode: 'chase' | 'flush') => {
-  const h = flow.husks[0], a = anchorOf(SPOT.cell, SPOT.side), c = cellCenter(SPOT.cell);
+  const h = nearSpot(flow), a = anchorOf(SPOT.cell, SPOT.side), c = cellCenter(SPOT.cell);
   Object.assign(h, { mode, path: [], spot: SPOT.id, x: (a.x + c.x) / 2, z: (a.z + c.z) / 2, lastSeen: { x: a.x, z: a.z }, unseen: 0, repath: 0 });
   return h;
 };
@@ -182,7 +229,7 @@ test('a flush ejects the player at the anchor, facing away from the wall, pushed
   const { veil, flow } = make();
   const tp = night(1);
   flow.sync(tp);
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp, SHUT_POSE);
   risen(flow, p, boxes);
   flow.hide(SPOT.id, p);
   flow.step(0.016, false, p, boxes);
@@ -201,7 +248,7 @@ test('caught in the open; god mode ignores caught and flush', () => {
   const { flow } = make();
   const tp = night(1);
   flow.sync(tp);
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp, SHUT_POSE);
   risen(flow, p, boxes);
   const a = anchorOf(SPOT.cell, SPOT.side);
   p.x = a.x; p.z = a.z;
@@ -222,7 +269,7 @@ test('caught in the open; god mode ignores caught and flush', () => {
 
 test('sprinting is noisy; hiding and breathing out are silent', () => {
   const { flow } = make();
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1));
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1), SHUT_POSE);
   p.noisy = true;
   flow.step(0.1, false, p, boxes);
   expect(flow.view.noisy).toBe(true);
@@ -252,7 +299,7 @@ const wait = (flow: NightFlow, p: ReturnType<typeof newPlayer>, boxes: ReturnTyp
 
 test('after 12 s hidden the player steps out to breathe, and 1.5 s later slips back into the same spot', () => {
   const { veil, flow } = make(); // no Husks out: the cycle alone
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1));
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1), SHUT_POSE);
   flow.hide(SPOT.id, p);
   expect(flow.air).toEqual(newAir());
   expect(wait(flow, p, boxes, 119)).toEqual([]);
@@ -291,7 +338,7 @@ test('after 12 s hidden the player steps out to breathe, and 1.5 s later slips b
 
 test('moving while breathing out cancels the way back', () => {
   const { flow } = make();
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1));
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1), SHUT_POSE);
   flow.hide(SPOT.id, p);
   expect(wait(flow, p, boxes, 120)).toEqual(['out']);
   flow.step(0.1, true, p, boxes);
@@ -305,7 +352,7 @@ test('moving while breathing out cancels the way back', () => {
 
 test('E out and E back in restarts the 12 s', () => {
   const { flow } = make();
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1));
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, night(1), SHUT_POSE);
   flow.hide(SPOT.id, p);
   expect(wait(flow, p, boxes, 100)).toEqual([]);
   flow.stepOut(p, boxes);
@@ -330,7 +377,7 @@ test('E out and E back in restarts the 12 s', () => {
 test('a reset during the breath, or a flush while hidden, clears it', () => {
   const { flow } = make();
   const tp = night(1);
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp, SHUT_POSE);
   flow.hide(SPOT.id, p);
   expect(wait(flow, p, boxes, 120)).toEqual(['out']);
   flow.reset();
@@ -362,7 +409,7 @@ test('a Husk that sees the breath tears the spot open when the player slips back
   const { flow } = make();
   const tp = night(1);
   flow.sync(tp);
-  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp, SHUT_POSE);
   risen(flow, p, boxes);
   flow.hide(SPOT.id, p);
   for (let i = 0; i < 119; i++) expect(flow.step(0.1, false, p, boxes)).toBe('none');
@@ -371,10 +418,10 @@ test('a Husk that sees the breath tears the spot open when the player slips back
 
   // A Husk stands 3 m straight out from the spot with its back to it, just beyond the 2.5 m close sense, so it cannot
   // see the breath. The sniff stands in for a Husk pausing on its round: it only holds it still until it turns. The
-  // other Husk patrols on, out of sight of the spot.
+  // other Husks patrol on, out of sight of the spot.
   const a = anchorOf(SPOT.cell, SPOT.side), [nx, nz] = SIDE_UNIT[SPOT.side];
   const toSpot = Math.atan2(nx, -nz);
-  const h = flow.husks[0];
+  const h = nearSpot(flow);
   Object.assign(h, { mode: 'sniff', timer: CONFIG.HUSK.sniffTime, x: a.x - 3 * nx, z: a.z - 3 * nz, heading: toSpot + Math.PI });
   for (let i = 0; i < 12; i++) expect(flow.step(0.1, false, p, boxes)).toBe('none');
   expect(h.mode).toBe('sniff'); // 1.2 s into the breath and still unseen
@@ -433,7 +480,7 @@ test('reset (a caught wake, a disposed run) leaves no hiding, fresh air, no veil
   flow.toggleLantern('night');
   expect(flow.lanternOn).toBe(true);
   flow.hide(SPOT.id, p);
-  flow.step(3, false, p, liveBoxSource(W, night(2))); // 3 s of held air, hidden
+  flow.step(3, false, p, liveBoxSource(W, night(2), SHUT_POSE)); // 3 s of held air, hidden
   expect(flow.hiddenIn).toBe(SPOT.id);
   expect(flow.air.left).toBeCloseTo(CONFIG.HIDE.air - 3);
   expect(veil.visible).toBe(true);
@@ -452,7 +499,7 @@ test('a Husk rising out of its burrow does not hunt until it is fully out', () =
   flow.sync(tp);
   const h = flow.husks[0];
   const p = newPlayer(worldToCell(h.x, h.z)); // standing right on its burrow
-  const boxes = liveBoxSource(W, tp);
+  const boxes = liveBoxSource(W, tp, SHUT_POSE);
   const start = { x: h.x, z: h.z, mode: h.mode };
   for (let i = 0; i < 19; i++) expect(flow.step(0.1, false, p, boxes)).toBe('none');
   expect({ x: h.x, z: h.z, mode: h.mode }).toEqual(start);
@@ -466,7 +513,7 @@ test('a debug Husk rises before it hunts too', () => {
   flow.sync(night(1));
   const p = newPlayer(W.burrows[3]);
   flow.debugSpawn(p, night(1));
-  const boxes = liveBoxSource(W, night(1));
+  const boxes = liveBoxSource(W, night(1), SHUT_POSE);
   for (let i = 0; i < 19; i++) expect(flow.step(0.1, false, p, boxes)).toBe('none');
 });
 
@@ -477,4 +524,392 @@ test('dawn puts the lantern out, so a wake after sleeping fades in on daylight, 
   expect(flow.lanternOn).toBe(true);
   flow.dawn();
   expect(flow.lanternOn).toBe(false);
+});
+
+// ---- only the Husks near the player hunt ----
+
+const vaultCells = new Set(W.vaults.map((v) => v.cell));
+/** Out in the maze: not in the Yard, the sealed block or a vault. */
+const inMaze = (c: number) => !isYard(c) && !inSealed(W.base.sealed, c) && !vaultCells.has(c);
+const cheb = (a: number, b: number) => {
+  const [ax, ay] = cellXY(a), [bx, by] = cellXY(b);
+  return Math.max(Math.abs(ax - bx), Math.abs(ay - by));
+};
+/** The first maze cell exactly `d` cells (Chebyshev) from `from`. */
+const cellAt = (from: number, d: number) => [...Array(CELL_COUNT).keys()].find((c) => inMaze(c) && cheb(c, from) === d)!;
+/** Where the player stands for these tests: a maze corridor well outside the base (ruling R1). */
+const OUT = [...Array(CELL_COUNT).keys()].find((c) => inMaze(c) && ringDist(c) === 50)!;
+/** The figures shown in `scene`. */
+const shownFigures = (scene: THREE.Object3D) => scene.children.filter((o) => o instanceof HuskMesh && o.body.visible).length;
+const inRange = (flow: NightFlow, p: { x: number; z: number }) => flow.husks.filter((h) => isActive(h, p.x, p.z)).length;
+
+test('only Husks near the player step', () => {
+  const { scene, flow } = make();
+  flow.god = true; // tonight's other Husks may find the player; they are not what this test watches
+  flow.sync(night(1));
+  const p = newPlayer(OUT), boxes = liveBoxSource(W, night(1), SHUT_POSE);
+  const [near, far] = flow.husks;
+  Object.assign(near, cellCenter(cellAt(OUT, 10)));
+  Object.assign(far, cellCenter(cellAt(OUT, 40)));
+  risen(flow, p, boxes);
+  const nearAt = { x: near.x, z: near.z }, farAt = { x: far.x, z: far.z };
+  for (let i = 0; i < 20; i++) flow.step(0.1, false, p, boxes); // 2 s
+  expect({ x: far.x, z: far.z }).toEqual(farAt);
+  expect({ x: near.x, z: near.z }).not.toEqual(nearAt);
+  // A frozen Husk's figure is hidden: the figures shown are the Husks in range, and most of the 90 are not.
+  flow.animate(0.016);
+  expect(shownFigures(scene)).toBe(inRange(flow, p));
+  expect(inRange(flow, p)).toBeGreaterThan(0);
+  expect(inRange(flow, p)).toBeLessThan(ALL / 2);
+});
+
+test('a Husk coming back into range patrols', () => {
+  const { scene, flow } = make();
+  flow.god = true;
+  flow.sync(night(1));
+  const p = newPlayer(OUT), boxes = liveBoxSource(W, night(1), SHUT_POSE);
+  const h = flow.husks[0], far = cellAt(OUT, 40);
+  Object.assign(h, cellCenter(far));
+  risen(flow, p, boxes);
+  Object.assign(h, { mode: 'chase', path: [far], lastSeen: { x: h.x, z: h.z }, unseen: 0, repath: 0 });
+  flow.step(0.1, false, p, boxes);
+  expect(h.mode).toBe('chase'); // frozen: nothing about it changes out of range
+  expect(h.path).toEqual([far]);
+  Object.assign(p, cellCenter(cellAt(far, 10))); // the player walks within range of it
+  flow.step(0.1, false, p, boxes);
+  expect(h.mode).toBe('patrol');
+  expect(h.path).toHaveLength(0);
+  expect(h.lastSeen).toBeNull();
+  flow.animate(0.016);
+  expect(shownFigures(scene)).toBe(inRange(flow, p));
+});
+
+test('at dawn the frozen Husks go at once, so every figure is back in the pool once the rest have sunk', () => {
+  const { scene, flow } = make();
+  flow.sync(night(1));
+  const p = newPlayer(OUT), boxes = liveBoxSource(W, night(1), SHUT_POSE);
+  flow.step(0.1, false, p, boxes);
+  flow.animate(3); // the ones in range fully out of the ground
+  const near = inRange(flow, p);
+  expect(near).toBeGreaterThan(0);
+  flow.dawn();
+  flow.animate(1);
+  expect(shownFigures(scene)).toBe(near); // only the ones in range sink; the frozen ones are gone already
+  flow.animate(1.05);
+  expect(shownFigures(scene)).toBe(0);
+  for (let i = 0; i < HUSK_POOL; i++) flow.debugSpawn(p, night(1));
+  expect(flow.husks).toHaveLength(HUSK_POOL);
+});
+
+test('warmUp returns what compile returns, and the figures and veil are hidden again afterwards', () => {
+  const { scene, veil, flow } = make();
+  expect(shownFigures(scene)).toBe(0);
+  expect(veil.visible).toBe(false);
+  let during = { figures: 0, veil: false };
+  const out = flow.warmUp(() => {
+    during = { figures: shownFigures(scene), veil: veil.visible };
+    return 'compiled';
+  });
+  expect(out).toBe('compiled');
+  expect(during.figures).toBeGreaterThan(0);
+  expect(during.veil).toBe(true);
+  expect(shownFigures(scene)).toBe(0);
+  expect(veil.visible).toBe(false);
+});
+
+/** A night at `OUT` with the Husks risen and no Husk able to catch the player: the rig for the story's Husk hooks. */
+const storyNight = () => {
+  const { flow } = make();
+  flow.god = true;
+  flow.sync(night(2));
+  const p = newPlayer(OUT), boxes = liveBoxSource(W, night(2), SHUT_POSE);
+  risen(flow, p, boxes);
+  flow.step(0.1, false, p, boxes);
+  return { flow, p, boxes };
+};
+const hasLegs = (flow: NightFlow, p: { x: number; z: number }) => flow.husks.filter((h) => isActive(h, p.x, p.z));
+
+test('a lure draws the Husks within its radius, or only the nearest', () => {
+  const { flow, p } = storyNight();
+  const [a] = hasLegs(flow, p);
+  const near = { x: a.x, z: a.z };
+  // Everyone in range of the player, so the point's radius is what picks.
+  flow.lure(near.x, near.z, 0.5, true);
+  expect(flow.husks.filter((h) => h.mode === 'investigate').map((h) => h.id)).toEqual([a.id]);
+  for (const h of flow.husks) h.mode = 'patrol';
+  const reach = 40;
+  const inReach = hasLegs(flow, p).filter((h) => Math.hypot(h.x - near.x, h.z - near.z) <= reach);
+  flow.lure(near.x, near.z, reach, false);
+  expect(inReach.length).toBeGreaterThan(0);
+  expect(flow.husks.filter((h) => h.mode === 'investigate').map((h) => h.id).sort()).toEqual(inReach.map((h) => h.id).sort());
+  for (const h of flow.husks) h.mode = 'patrol';
+  flow.lure(near.x, near.z, reach, true);
+  expect(flow.husks.filter((h) => h.mode === 'investigate')).toHaveLength(1);
+});
+test('a nearest lure picks the nearest patrolling Husk, not a nearer one that is searching', () => {
+  const { flow, p } = storyNight();
+  const [a, b] = hasLegs(flow, p);
+  Object.assign(a, { mode: 'search' });
+  Object.assign(b, { x: a.x + 3, z: a.z, mode: 'patrol' });
+  flow.lure(a.x, a.z, 5, true);
+  expect(b.mode).toBe('investigate');
+  expect(a.mode).toBe('search');
+});
+test('a lure leaves a chasing Husk and one out of range alone', () => {
+  const { flow, p } = storyNight();
+  const [a] = hasLegs(flow, p);
+  a.mode = 'chase';
+  const far = flow.husks.find((h) => !isActive(h, p.x, p.z))!;
+  flow.lure(a.x, a.z, 1e6, false);
+  expect(a.mode).toBe('chase');
+  expect(far.mode).toBe('patrol');
+});
+test('a repelled Husk ends farther away and searches after', () => {
+  const { flow, p, boxes } = storyNight();
+  const [a] = hasLegs(flow, p);
+  // The player's swing, from just behind the Husk, looking at it.
+  const yaw = 0, from = { x: a.x, z: a.z + 1 };
+  const before = Math.hypot(a.x - from.x, a.z - from.z);
+  a.mode = 'chase';
+  flow.repel(from.x, from.z, yaw, 3.5, 2);
+  expect(a.mode).toBe('flee');
+  for (let i = 0; i < 15; i++) flow.step(0.1, false, p, boxes);
+  expect(Math.hypot(a.x - from.x, a.z - from.z)).toBeGreaterThan(before);
+  for (let i = 0; i < 10; i++) flow.step(0.1, false, p, boxes);
+  expect(a.mode).toBe('search');
+});
+test('a swing reaches only the Husks ahead and within reach', () => {
+  const { flow, p } = storyNight();
+  const [a, b] = hasLegs(flow, p);
+  // Facing north (−z): `a` sits 2 m ahead, `b` 2 m behind, and a third is farther than the reach.
+  Object.assign(b, { x: a.x, z: a.z + 4 });
+  flow.repel(a.x, a.z + 2, 0, 3.5, 4);
+  expect(a.mode).toBe('flee');
+  expect(b.mode).not.toBe('flee');
+  const c = hasLegs(flow, p).find((h) => h !== a && h !== b);
+  if (c) { Object.assign(c, { x: a.x, z: a.z - 8 }); flow.repel(a.x, a.z + 2, 0, 3.5, 4); expect(c.mode).not.toBe('flee'); }
+});
+test('a Husk near a watch point steps while the player is far', () => {
+  const { flow, p, boxes } = storyNight();
+  const far = flow.husks.find((h) => !isActive(h, p.x, p.z))!;
+  const at = { x: far.x, z: far.z };
+  for (let i = 0; i < 30; i++) flow.step(0.1, false, p, boxes);
+  expect({ x: far.x, z: far.z }).toEqual(at); // frozen: the player is far
+  expect(flow.active).not.toContain(far);
+  flow.watch(at);
+  for (let i = 0; i < 30; i++) flow.step(0.1, false, p, boxes);
+  expect(Math.hypot(far.x - at.x, far.z - at.z)).toBeGreaterThan(0);
+  expect(flow.active).toContain(far);
+  flow.watch(null);
+  flow.step(0.1, false, p, boxes);
+  expect(flow.active).not.toContain(far);
+});
+test('a removed Husk never comes back before dawn', () => {
+  const { flow, p, boxes } = storyNight();
+  const [a] = hasLegs(flow, p), id = a.id, far = flow.husks.find((h) => !isActive(h, p.x, p.z))!;
+  flow.remove(id);
+  flow.remove(far.id);
+  flow.remove(9999); // an id that is not out is ignored
+  expect(flow.husks).toHaveLength(ALL - 2);
+  for (let i = 0; i < 50; i++) { flow.sync(night(2, 20 + i * 0.1)); flow.step(0.1, false, p, boxes); }
+  flow.animate(0.016);
+  expect(flow.husks.some((h) => h.id === id || h.id === far.id)).toBe(false);
+  expect(flow.active).not.toContain(a);
+  expect(flow.views().some((v) => v.id === id)).toBe(false);
+  // The next night puts every Husk back.
+  flow.dawn();
+  flow.sync({ day: 3, phase: 'night', t: 20 });
+  expect(flow.husks).toHaveLength(ALL);
+});
+test("the trap's burn hides its Husk's figure from the scene's first frame until it is removed, and only that one (P4-X36)", () => {
+  const { scene, flow } = make();
+  flow.god = true;
+  flow.sync(night(2));
+  const p = newPlayer(OUT), boxes = liveBoxSource(W, night(2), SHUT_POSE);
+  risen(flow, p, boxes);
+  flow.step(0.1, false, p, boxes);
+  const [a, b] = hasLegs(flow, p);
+  const before = shownFigures(scene);
+  expect(before).toBeGreaterThanOrEqual(2);
+  flow.hideHusk(a.id);
+  expect(shownFigures(scene)).toBe(before - 1); // at once, with no step between
+  // It stays hidden through steps and the figures' animation, the others shown.
+  for (let i = 0; i < 20; i++) flow.step(0.1, false, p, boxes);
+  flow.animate(0.016);
+  expect(shownFigures(scene)).toBe(before - 1);
+  // A frozen one woken keeps hidden: out of range and back.
+  const away = newPlayer(YARD_CENTRE);
+  for (let i = 0; i < 3; i++) flow.step(0.1, false, away, boxes);
+  for (let i = 0; i < 3; i++) flow.step(0.1, false, p, boxes);
+  expect(shownFigures(scene)).toBe(before - 1);
+  // Let go of (a scene that never burnt it), it shows again; another can be hidden in its place.
+  flow.hideHusk(null);
+  expect(shownFigures(scene)).toBe(before);
+  flow.hideHusk(b.id);
+  flow.hideHusk(a.id);
+  expect(shownFigures(scene)).toBe(before - 1);
+  // Burnt: removed, its figure released, and the next to be hidden is a fresh pick.
+  flow.remove(a.id);
+  expect(flow.husks.some((h) => h.id === a.id)).toBe(false);
+  expect(shownFigures(scene)).toBe(before - 1);
+  flow.hideHusk(9999); // not out tonight: nothing hidden
+  expect(shownFigures(scene)).toBe(before - 1);
+});
+
+test('forceNoise makes every step noisy, and is off by default', () => {
+  const { flow, p, boxes } = storyNight();
+  expect(flow.forceNoise).toBe(false);
+  expect(flow.view.noisy).toBe(false);
+  flow.forceNoise = true;
+  flow.step(0.1, false, p, boxes);
+  expect(flow.view.noisy).toBe(true);
+  flow.forceNoise = false;
+  flow.step(0.1, false, p, boxes);
+  expect(flow.view.noisy).toBe(false);
+});
+test('views gives the story each Husk\'s id, place and mode', () => {
+  const { flow, p } = storyNight();
+  const [a] = hasLegs(flow, p);
+  a.mode = 'search';
+  const views = flow.views();
+  expect(views).toHaveLength(ALL);
+  expect(views.find((v) => v.id === a.id)).toEqual({ id: a.id, x: a.x, z: a.z, mode: 'search' });
+  flow.remove(a.id);
+  expect(flow.views()).toHaveLength(ALL - 1);
+});
+test('with the gates held open a chasing Husk stops at the gate line', () => {
+  const { flow, boxes } = storyNight();
+  const [inside, outside] = [...Object.values(W.base.gateEdges)].map((e) => {
+    const [a, b] = edgeCells(e);
+    return isYard(a) ? [a, b] : [b, a];
+  })[0];
+  flow.setWalls(new Uint8Array(W.base.walls)); // every gate open, as held open by the community
+  const p = newPlayer(inside);
+  const h = flow.husks[0];
+  Object.assign(h, cellCenter(outside));
+  flow.step(0.1, false, p, boxes); // in range of the player again: it stands up
+  Object.assign(h, { mode: 'chase', path: [], lastSeen: { x: p.x, z: p.z }, unseen: 0, repath: 0, heading: Math.atan2(p.x - h.x, -(p.z - h.z)) });
+  for (let i = 0; i < 60; i++) {
+    flow.step(0.1, false, p, boxes);
+    expect(isYard(worldToCell(h.x, h.z))).toBe(false);
+  }
+  expect(h.mode).toBe('chase');
+});
+
+/**
+ * A night on the run's walls `run` (the gates held, the final run's, unless it says otherwise): the first gate's Yard and
+ * maze cells, a point `m` m out through its opening (in, for less than 0), and the player stood `at` m out through it.
+ * Every Husk but one is put far off, at the burrow furthest from the gate, where it freezes; the one left is `h`.
+ */
+function gateNight(at: number, run: { coreDoorOpen: boolean; gatesHeld?: boolean } = { coreDoorOpen: false, gatesHeld: true }) {
+  const flow = new NightFlow(W, new THREE.Scene(), new THREE.Group(), run);
+  flow.sync(night(2));
+  const edge = Object.values(W.base.gateEdges)[0];
+  const [a, b] = edgeCells(edge);
+  const [inside, outside] = isYard(a) ? [a, b] : [b, a];
+  const line = edgeCenter(edge), co = cellCenter(outside), ci = cellCenter(inside);
+  const out = { x: Math.sign(co.x - ci.x), z: Math.sign(co.z - ci.z) };
+  const through = (m: number) => ({ x: line.x + out.x * m, z: line.z + out.z * m });
+  const p = Object.assign(newPlayer(inside), through(at));
+  const boxes = liveBoxSource(W, night(2), SHUT_POSE, run.gatesHeld === true);
+  const far = [...W.burrows].sort((x, y) => {
+    const d = (c: number) => Math.hypot(cellCenter(c).x - line.x, cellCenter(c).z - line.z);
+    return d(y) - d(x);
+  })[0];
+  const [h, ...rest] = flow.husks;
+  for (const o of rest) Object.assign(o, cellCenter(far));
+  Object.assign(h, co);
+  flow.god = true;
+  risen(flow, p, boxes); // out of the ground, and in range of the player: it stands up
+  flow.god = false;
+  /** `h` chasing the player, who it has just seen. */
+  const chasing = () => Object.assign(h, {
+    mode: 'chase', path: [], lastSeen: { x: p.x, z: p.z }, unseen: 0, repath: 0, heading: Math.atan2(p.x - h.x, -(p.z - h.z)),
+  });
+  return { flow, run, p, h, boxes, inside, outside, through, chasing };
+}
+
+test('with the gates held, a Husk at the line cannot catch a player back over it in the Yard; on the maze side it can (Task 17)', () => {
+  // The player stood a little out past the opening on the maze side, and the Husk came for them, up to the line.
+  const { flow, p, h, boxes, outside, through, chasing } = gateNight(0.6);
+  chasing();
+  flow.god = true;
+  for (let i = 0; i < 30; i++) flow.step(0.1, false, p, boxes);
+  flow.god = false;
+  expect(worldToCell(h.x, h.z)).toBe(outside);
+  // They step back over the line into the Yard, still in its reach, with no wall between.
+  Object.assign(p, through(-0.3));
+  expect(isYard(worldToCell(p.x, p.z))).toBe(true);
+  expect(Math.hypot(h.x - p.x, h.z - p.z)).toBeLessThanOrEqual(CONFIG.HUSK.catchDist);
+  for (let i = 0; i < 60; i++) {
+    expect(flow.step(0.1, false, p, boxes)).toBe('none');
+    expect(isYard(worldToCell(h.x, h.z))).toBe(false);
+  }
+  expect(h.mode).toBe('chase'); // it waits at the line, watching
+  // One step back over onto the maze side, and it has them.
+  Object.assign(p, through(0.3));
+  expect(flow.step(0.1, false, p, boxes)).toBe('caught');
+});
+
+test("a catch the held gates' line refuses lets the Husks after it step on that frame", () => {
+  const { flow, p, h, boxes, outside, through, chasing } = gateNight(0.6);
+  chasing();
+  flow.god = true;
+  for (let i = 0; i < 30; i++) flow.step(0.1, false, p, boxes);
+  flow.god = false;
+  Object.assign(p, through(-0.3));
+  // A second Husk by the gate on the maze side, patrolling: it still steps in the frames the first stands refused at
+  // the line, and sees the player through the open gate.
+  const other = flow.husks[1];
+  Object.assign(other, cellCenter(outside), { mode: 'patrol', path: [] });
+  // It was far off and frozen in its rise: it stands up and finishes rising first.
+  for (let t = 0; t < CONFIG.HUSK.emerge + 1; t += 0.1) expect(flow.step(0.1, false, p, boxes)).toBe('none');
+  expect(other.mode).toBe('chase');
+  expect(h.mode).toBe('chase');
+});
+
+test('the gates held mid-night and fed through setWalls: a chase routes up to the open gate on the next step (Task 16, Task 17)', () => {
+  const run: { coreDoorOpen: boolean; gatesHeld?: boolean } = { coreDoorOpen: false };
+  const { flow, p, h, boxes, inside, outside, chasing } = gateNight(-1.5, run);
+  // Two cells out from the Yard: a cell of the maze open to the one by the gate.
+  const held = wallsAt(W, night(2), { ...run, gatesHeld: true });
+  const twoOut = DIRS.map((d) => neighbor(outside, d)).find((c) => c >= 0 && c !== inside && !isYard(c) && held[edgeBetween(outside, c)] === 0)!;
+  expect(twoOut).toBeDefined();
+  Object.assign(h, cellCenter(twoOut));
+  chasing();
+  // The gates shut for the night: no way to the player in the Yard, so no route at all.
+  flow.step(0.1, false, p, boxes);
+  expect(h.path).toEqual([]);
+  // Held, and the walls given (GameUi's map step does it on the frame they are held): a route up to the line, no further.
+  run.gatesHeld = true;
+  flow.setWalls(wallsAt(W, night(2), run));
+  h.repath = 0; // its own repath is due: what it plans on is what this checks
+  flow.step(0.1, false, p, boxes);
+  expect(h.path).toEqual([outside]);
+});
+
+/** A fixed night's Husk steps with none of the story's hooks on, folded into one number (FNV-1a over rounded values). */
+const nightHash = (): number => {
+  const { flow } = make();
+  flow.god = true;
+  flow.sync(night(2));
+  const p = newPlayer(OUT), boxes = liveBoxSource(W, night(2), SHUT_POSE);
+  risen(flow, p, boxes);
+  const lead = flow.husks.find((h) => isActive(h, p.x, p.z))!;
+  // Stands the player a few metres from a Husk with the lantern lit and sprinting: it hears, sees, chases and searches.
+  Object.assign(p, { x: lead.x, z: lead.z + 6 });
+  flow.toggleLantern('night');
+  let hash = 2166136261;
+  const mix = (v: string) => { for (let i = 0; i < v.length; i++) hash = Math.imul(hash ^ v.charCodeAt(i), 16777619) >>> 0; };
+  for (let i = 0; i < 400; i++) {
+    p.noisy = i % 40 < 10;
+    if (i === 200) Object.assign(p, cellCenter(OUT));
+    flow.step(0.1, false, p, boxes);
+    if (i % 10 === 9) for (const h of flow.husks) mix(`${h.id}:${h.mode}:${h.x.toFixed(3)}:${h.z.toFixed(3)};`);
+  }
+  return hash;
+};
+
+test('with no story hook on, a night\'s Husk steps are what they were before Phase 4', () => {
+  expect(nightHash()).toBe(646516516);
 });

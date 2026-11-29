@@ -3,7 +3,8 @@ import {
   CELL_COUNT, DIRS, EDGE_COUNT, cellIdx, edgeBetween, edgeCells, edgeOfSide, neighbor,
   type Dir, type Walls,
 } from './grid';
-import { rngFor } from './rng';
+import { rngFor, type Rng } from './rng';
+import { inSealed, placeSealed, type Sealed } from './sealed';
 import { isYard } from './sectors';
 
 export type Rect = { x0: number; y0: number; x1: number; y1: number };
@@ -12,6 +13,8 @@ export interface BaseMaze {
   walls: Walls;
   /** Edge joining the Yard to the maze on each side. Open (0) here; the timeline owns gate state. */
   gateEdges: Record<Dir, number>;
+  /** The sealed corner block. Its door is open (0) here; wallsForState shuts it until the run opens it. */
+  sealed: Sealed;
   /** Non-Yard cells with exactly one open side, after braiding. */
   deadEnds: number;
 }
@@ -37,9 +40,34 @@ function openSides(walls: Walls, c: number): number {
   return n;
 }
 
+/** Iterative DFS from `start` over the cells `inRegion` accepts, opening the wall to each cell it first reaches. */
+function carve(walls: Walls, rng: Rng, start: number, inRegion: (c: number) => boolean): void {
+  const visited = new Uint8Array(CELL_COUNT);
+  visited[start] = 1;
+  const stack = [start];
+  while (stack.length > 0) {
+    const c = stack[stack.length - 1];
+    const options: number[] = [];
+    for (const d of DIRS) {
+      const n = neighbor(c, d);
+      if (n >= 0 && !visited[n] && inRegion(n)) options.push(n);
+    }
+    if (options.length === 0) {
+      stack.pop();
+      continue;
+    }
+    const n = rng.pick(options);
+    walls[edgeBetween(c, n)] = 0;
+    visited[n] = 1;
+    stack.push(n);
+  }
+}
+
 export function generateBaseMaze(seed: number, braid: number = CONFIG.BRAID): BaseMaze {
   const walls: Walls = new Uint8Array(EDGE_COUNT).fill(1);
   const gates = gateEdges();
+  const sealed = placeSealed(seed);
+  const isSealed = (c: number) => inSealed(sealed, c);
 
   // Yard interior open; boundary stays walled except the four gates.
   for (let e = 0; e < EDGE_COUNT; e++) {
@@ -48,30 +76,17 @@ export function generateBaseMaze(seed: number, braid: number = CONFIG.BRAID): Ba
   }
   for (const d of DIRS) walls[gates[d]] = 0;
 
-  // Iterative DFS over non-Yard cells (the ring around the Yard is connected, so this spans them all).
-  const dfs = rngFor(seed, 'maze');
-  const visited = new Uint8Array(CELL_COUNT);
-  const start = cellIdx(0, 0);
-  visited[start] = 1;
-  const stack = [start];
-  while (stack.length > 0) {
-    const c = stack[stack.length - 1];
-    const options: number[] = [];
-    for (const d of DIRS) {
-      const n = neighbor(c, d);
-      if (n >= 0 && !visited[n] && !isYard(n)) options.push(n);
-    }
-    if (options.length === 0) {
-      stack.pop();
-      continue;
-    }
-    const n = dfs.pick(options);
-    walls[edgeBetween(c, n)] = 0;
-    visited[n] = 1;
-    stack.push(n);
-  }
+  // The sealed block is a maze of its own, walled all round but for the core door, left open like the gates.
+  carve(walls, rngFor(seed, 'sealed-maze'), sealed.inside, isSealed);
+  walls[sealed.door] = 0;
 
-  // Braid: each dead end, with probability `braid`, opens one random wall to a non-Yard neighbour.
+  // The main DFS spans every other non-Yard cell: the ring round the Yard less one corner block is connected. It starts
+  // at the cell north of the Yard's north gate, which no corner block can reach.
+  const start = cellIdx((CONFIG.YARD_MIN + CONFIG.YARD_MAX) / 2, CONFIG.YARD_MIN - 1);
+  carve(walls, rngFor(seed, 'maze'), start, (c) => !isYard(c) && !isSealed(c));
+
+  // Braid: each dead end, with probability `braid`, opens one random wall to a non-Yard neighbour on its own side of the
+  // sealed block's boundary, so the core door stays the only way in.
   const br = rngFor(seed, 'braid');
   for (let c = 0; c < CELL_COUNT; c++) {
     if (isYard(c) || openSides(walls, c) !== 1) continue;
@@ -79,7 +94,7 @@ export function generateBaseMaze(seed: number, braid: number = CONFIG.BRAID): Ba
     const options: number[] = [];
     for (const d of DIRS) {
       const n = neighbor(c, d);
-      if (n >= 0 && !isYard(n) && walls[edgeBetween(c, n)] === 1) options.push(n);
+      if (n >= 0 && !isYard(n) && isSealed(n) === isSealed(c) && walls[edgeBetween(c, n)] === 1) options.push(n);
     }
     if (options.length > 0) walls[edgeBetween(c, br.pick(options))] = 0;
   }
@@ -87,5 +102,5 @@ export function generateBaseMaze(seed: number, braid: number = CONFIG.BRAID): Ba
   let deadEnds = 0;
   for (let c = 0; c < CELL_COUNT; c++) if (!isYard(c) && openSides(walls, c) === 1) deadEnds++;
 
-  return { walls, gateEdges: gates, deadEnds };
+  return { walls, gateEdges: gates, sealed, deadEnds };
 }

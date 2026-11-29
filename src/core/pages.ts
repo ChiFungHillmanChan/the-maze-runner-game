@@ -2,7 +2,8 @@ import { CELL_COUNT, cellXY, type Dir } from './grid';
 import type { Layout } from './layout';
 import { permanentSides, type ExitPlacement, type HideSpot } from './placements';
 import { rngFor } from './rng';
-import { isYard, ringDist, sectorOfCell, SECTORS } from './sectors';
+import { inSealed } from './sealed';
+import { nearestLandmark, sectorOfCell, SECTORS } from './sectors';
 
 export interface PagePlacement {
   page: number;
@@ -10,23 +11,17 @@ export interface PagePlacement {
   side: Dir;
   /** Index into layout.vaults, or -1 when the page is not in a vault. */
   vault: number;
+  /** A whisperer holds this page: it hangs on no wall (cell is -1, and side is only a placeholder) and has no use anchor. */
+  held: boolean;
   hint: string;
 }
 
-const PAGE1_RING: [number, number] = [4, 7];
-const FAR_PAGE_MIN_RING = 10;
+/** Pages 1 and 2 are held; pages 3 and 4 lie in vaults 0 and 1; pages 5 and 6 lie in the sealed zone. */
+const HELD_PAGES = 2;
+const VAULT_PAGES = 2;
+const SEALED_PAGES = 2;
 
 const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'] as const;
-
-/**
- * Where each sector lies, by its SECTORS `dir`. Nothing else in the game ties a sector's name to a place, so a hint
- * says it: the player reads it off the HUD compass.
- */
-const SECTOR_PLACE: Record<string, string> = {
-  N: 'the north side of the maze', NE: 'the north-east corner of the maze', E: 'the east side of the maze',
-  SE: 'the south-east corner of the maze', S: 'the south side of the maze', SW: 'the south-west corner of the maze',
-  W: 'the west side of the maze', NW: 'the north-west corner of the maze',
-};
 
 /** Where `to` lies as seen from `from`: one of 8 directions (north is y decreasing), or "right by" within 1 cell. */
 export function compassWord(from: number, to: number): string {
@@ -44,64 +39,74 @@ const relation = (from: number, to: number): string => {
   return w === 'right by' ? w : `${w} of`;
 };
 
-/** [1, 2, 3] nights -> "nights 1, 2 and 3". */
-function formatNights(nights: readonly number[]): string {
-  if (nights.length === 1) return `night ${nights[0]}`;
-  return `nights ${nights.slice(0, -1).join(', ')} and ${nights[nights.length - 1]}`;
+const ORDINALS = ['', '', 'second', 'third', 'fourth', 'fifth', 'sixth'] as const;
+
+/** A vault's rota in words: period 2 -> "every second night", 1 -> "every night". */
+function everyNth(period: number): string {
+  if (period === 1) return 'every night';
+  const nth = ORDINALS[period];
+  if (!nth) throw new RangeError(`no words for a vault period of ${period}`);
+  return `every ${nth} night`;
 }
 
-/** Text of the notes, filled from the real positions so every hint is true. */
-function hintFor(page: number, layout: Layout, cells: number[], exit: ExitPlacement): string {
+/**
+ * Text of the notes, filled from the real positions so every hint is true. The chain: each hint but the last points to
+ * the next page. The two held pages hint at the whisperers' meetings and name no one; the sealed pages are found by
+ * compassWord from the sealed door (its inner cell).
+ */
+function hintFor(page: number, layout: Layout, cells: number[]): string {
+  // The zone, where it lies (read off the HUD compass), and the nearest of its landmarks.
   const spot = (c: number) => {
     const s = SECTORS[sectorOfCell(c)];
-    return `${s.name}, ${SECTOR_PLACE[s.dir]}, ${relation(layout.landmarks[s.id], c)} the ${s.landmark.name}`;
+    const near = nearestLandmark(layout, c);
+    return `zone ${s.letter} (${s.name}), ${s.place}, ${relation(near.cell, c)} the ${near.name}`;
   };
+  const fromDoor = (c: number) => `${relation(layout.base.sealed.inside, c)} the sealed door`;
   switch (page) {
     case 1:
-      return `Read this before dark. At night the walls move. Look down: a wall that stands on a groove in the floor slides along it, and by morning the way you came is gone. Walls with no groove stay put. Another page of mine lies in ${spot(cells[1])}. Go by day. I could not.`;
-    case 2:
-      return `I kept to the walls I could touch. The next page I tore out is in ${spot(cells[2])}. The stone there is cold and I swear it listens. Do not stay.`;
-    case 3:
-      return `Almost the whole way round and still no door. One more page is in ${spot(cells[3])}. Mind your breath. I heard something walking the corridors behind me.`;
-    case 4: {
+      // The whisperers meet in the middle of the day (people/routine), as Kit's tip says: the page sends the player then.
+      return 'I tore my notes in two. The other half is kept by someone who does not keep it alone: they talk in the middle of the day, quietly, where they think nobody listens. Listen first, then ask.';
+    case 2: {
       const v = layout.vaults[0];
-      return `There is a sealed dead end in ${spot(v.cell)}. The door only opens on ${formatNights(v.nights)}, between the second and third waves of the dark, and it closes again before dawn. After the seventh night, when the gates fail, it opens every night. A page is waiting inside. I never dared.`;
+      return `They meet while the rest of us are at work, and I only ever saw them from far off. There is a sealed dead end in ${spot(v.cell)}. Its door opens ${everyNth(v.period)}, between the second and third waves of the dark, and closes again before dawn. A page is waiting inside. I never dared.`;
     }
-    case 5: {
+    case 3: {
       const v = layout.vaults[1];
-      return `A second sealed dead end lies in ${spot(v.cell)}. Its door opens on ${formatNights(v.nights)}, then every night once the gates have failed. The last page is in there. Run when the wall starts to grind.`;
+      return `You found this in the dark, so listen. At night the walls move. Look down: a wall that stands on a groove in the floor slides along it, and by morning the way you came is gone. Walls with no groove stay put. Another page of mine lies in a second sealed dead end, in ${spot(v.cell)}. Its door opens ${everyNth(v.period)}. Run when the wall starts to grind.`;
     }
-    default: {
-      const s = SECTORS[exit.sector];
-      return `The way out is set into the outer wall of ${s.name}, ${SECTOR_PLACE[s.dir]}, ${relation(layout.landmarks[s.id], exit.cell)} the ${s.landmark.name}. A great carved door with a dial of six glyphs. All six pages, in order. Please get out.`;
-    }
+    case 4:
+      // Named from the maze cell outside the core door: the sealed zone lies beyond it.
+      return `Past the sealed door in ${spot(layout.base.sealed.outside)} the walls stop moving. Nobody I knew ever got past it. A page is in there, ${fromDoor(cells[4])}, if the door ever opens for you.`;
+    case 5:
+      return `Keep going. Another page is ${fromDoor(cells[5])}. Mind your breath. Nothing here is as quiet as it looks.`;
+    default:
+      return `The walls stop moving in here. The way out is a great carved door with a dial of six glyphs, set in the outermost wall, ${fromDoor(cells[6])}. All six glyphs, in order. Please get out.`;
   }
 }
 
-/** Page 1 near the Yard, pages 2-4 in three distinct outer sectors, pages 5-6 in the two vaults. */
+/** Pages 1-2 held (no cell), pages 3-4 in the two vaults, pages 5-6 in the sealed zone; none in the Yard. */
 export function placePages(layout: Layout, exit: ExitPlacement, hideSpots: HideSpot[]): PagePlacement[] {
   const rng = rngFor(layout.seed, 'pages');
-  const vaultCells = new Set(layout.vaults.map((v) => v.cell));
   const used = new Set(hideSpots.map((h) => `${h.cell}:${h.side}`));
   const freeSides = (c: number): Dir[] => permanentSides(layout, c).filter((d) => !used.has(`${c}:${d}`));
-  const usable = (c: number): boolean => !isYard(c) && c !== exit.cell && !vaultCells.has(c) && freeSides(c).length > 0;
 
-  const near: number[] = [];
-  const farBySector: number[][] = SECTORS.map(() => []);
-  for (let c = 0; c < CELL_COUNT; c++) {
-    if (!usable(c)) continue;
-    const r = ringDist(c);
-    if (r >= PAGE1_RING[0] && r <= PAGE1_RING[1]) near.push(c);
-    if (r >= FAR_PAGE_MIN_RING) farBySector[sectorOfCell(c)].push(c);
-  }
-  if (near.length === 0) throw new Error(`seed ${layout.seed}: no cell at ring ${PAGE1_RING[0]}..${PAGE1_RING[1]} for page 1`);
-  const farSectors = rng.shuffle(farBySector.map((cells, s) => (cells.length > 0 ? s : -1)).filter((s) => s >= 0)).slice(0, 3);
-  if (farSectors.length < 3) throw new Error(`seed ${layout.seed}: fewer than 3 sectors with a page 2-4 cell at ring >= ${FAR_PAGE_MIN_RING}`);
+  const sealedCells: number[] = [];
+  for (let c = 0; c < CELL_COUNT; c++) if (inSealed(layout.base.sealed, c) && c !== exit.cell && freeSides(c).length > 0) sealedCells.push(c);
+  if (sealedCells.length < SEALED_PAGES) throw new Error(`seed ${layout.seed}: fewer than ${SEALED_PAGES} cells in the sealed zone with a permanent wall free of hide spots`);
 
-  const cells = [rng.pick(near), ...farSectors.map((s) => rng.pick(farBySector[s])), ...layout.vaults.map((v) => v.cell)];
+  const cells = [
+    ...Array<number>(HELD_PAGES).fill(-1),
+    ...layout.vaults.slice(0, VAULT_PAGES).map((v) => v.cell),
+    ...rng.shuffle(sealedCells).slice(0, SEALED_PAGES),
+  ];
+  // hintFor reads the cells by page - 1, and the exit's, which the last page describes, after them.
+  const hintCells = [...cells, exit.cell];
   return cells.map((cell, i) => {
+    const page = i + 1, hint = hintFor(page, layout, hintCells);
+    if (cell < 0) return { page, cell, side: 'N', vault: -1, held: true, hint };
     const sides = freeSides(cell);
-    if (sides.length === 0) throw new Error(`seed ${layout.seed}: page ${i + 1} cell ${cell} has no permanent wall free of hide spots`);
-    return { page: i + 1, cell, side: rng.pick(sides), vault: i >= 4 ? i - 4 : -1, hint: hintFor(i + 1, layout, cells, exit) };
+    if (sides.length === 0) throw new Error(`seed ${layout.seed}: page ${page} cell ${cell} has no permanent wall free of hide spots`);
+    const inVault = page > HELD_PAGES && page <= HELD_PAGES + VAULT_PAGES;
+    return { page, cell, side: rng.pick(sides), vault: inVault ? page - HELD_PAGES - 1 : -1, held: false, hint };
   });
 }

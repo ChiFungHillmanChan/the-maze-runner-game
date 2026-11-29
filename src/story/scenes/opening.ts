@@ -1,0 +1,156 @@
+import { CONFIG } from '../../config';
+import { BASE_PROPS, SPAWN } from '../../core/baseLayout';
+import type { At, Scene, SceneCue } from '../scene';
+import type { SceneId } from '../ids';
+
+// The opening's two scenes (beats 1 and 2): the trailer in the rising cage, and the arrival on the grass. Both are
+// placed from the hatch's own places (never a world coordinate), so they fit every seed, and neither needs a site point.
+// They import from `../scene` only, never from `./index`.
+//
+// The cage's story states, for the game that plays the scenes: `cage` is `shut` (the car 40 m down, the hatch closed),
+// `rising` (the car lifts, easing to the ground by the next cage cue, or over the cue's own `over` seconds) and `open` (the hatch slides open on sky; at the ground once the rise is done).
+// The `lights` cues are the lamp's flicker down the shaft, and the sky's light once the hatch is open.
+
+const EYE = CONFIG.PLAYER.eye;
+const HATCH = BASE_PROPS.find((p) => p.id === 'cage')!;
+
+/** How deep the shaft is, as render/shaft.ts has it: the car starts this far below the ground. */
+const SHAFT_DEPTH = 40;
+/** The step round the hatch's rim, as people/places has it (`RIM_OUT`): slot 0 stands this far from its south face. A test pins the two. */
+const RIM_STEP = 0.7;
+
+/** The rim's south slot, where an arrival stands facing south; `fwd` runs south from it, `right` west. Slot 1 is the west rim, facing east. */
+const RIM: At['ref'] = { place: 'cage', slot: 0 };
+const WEST_RIM: At['ref'] = { place: 'cage', slot: 1 };
+/** From the rim into the car: the player's eye stands in it, this far behind the rim's step (inside the hatch's footprint). */
+const CAR_BACK = HATCH.d / 2 + RIM_STEP;
+/** From the rim to where a New Game puts the player (SPAWN), south of the hatch. */
+const SPAWN_OUT = SPAWN.z - HATCH.z - CAR_BACK;
+/** How far from the hatch's centre the watchers stand, in metres: across the base, well beyond a shout. */
+const WATCH_DIST = 22;
+const WATCH_OUT = WATCH_DIST - CAR_BACK;
+
+const inCar = (up?: number, fwd = 0): At => ({ ref: RIM, fwd: -CAR_BACK + fwd, up });
+/** The player's end spot, and the people who stand round it, measured from the rim. */
+const spawnAt = (right = 0, up?: number): At => ({ ref: RIM, fwd: SPAWN_OUT, right, up });
+/** A spot in the watchers' front row: `across` m south of the line through the player's end spot (z = SPAWN.z), `ahead` m east of the row. */
+const watcherAt = (across = 0, ahead = 0, up?: number): At => ({ ref: WEST_RIM, fwd: -WATCH_OUT + ahead, right: SPAWN.z - HATCH.z + across, up });
+
+// --- The trailer -------------------------------------------------------------------------------------------------------
+
+/** The lamp's flicker down the shaft: a level, and when it takes it. Short and uneven, never a pulse; it stops before the sky's light comes (HATCH_OPEN). */
+const FLICKER: readonly (readonly [number, number])[] = [
+  [1.5, 0.55], [1.62, 0.12], [1.74, 0.6], [2.9, 0.5], [3.0, 0.1], [3.1, 0.45], [3.18, 0.08], [3.3, 0.6],
+  [4.6, 0.55], [4.72, 0.14], [4.84, 0.62], [5.9, 0.48], [6.02, 0.1], [6.12, 0.55],
+];
+
+const TRAILER_LENGTH = 9.6;
+/** The shaft comes up out of the black here, and the eye stands up from the floor over the next second. */
+const LIGHT_UP = 1.0;
+/** The car starts to rise as the eye is up (the camera's own rise starts here too, so the two ease over the same span and the eye stays EYE above the floor). */
+const LIFT_FROM = 2;
+const LIFT_TO = 7.4;
+/**
+ * The hatch starts to slide open here, while the car is still rising, so its leaves are fully apart before the car's top
+ * reaches them (storyCage eases the lift on to LIFT_TO through the `open` cue). The car's top meets the leaves at about
+ * lift 0.94, at 6.6 s; a test pins that the hatch is open by then.
+ */
+const HATCH_OPENS = 4.4;
+/** The sky's light comes as the leaves finish parting. */
+const HATCH_OPEN = HATCH_OPENS + CONFIG.CAGE.hatch;
+/** The trailer goes to black for its hand-back (the player is stood at the rim, outside the hatch), this long before its end. */
+const BLACK_BY = 0.55;
+
+const trailer: Scene = {
+  id: 'trailer',
+  length: TRAILER_LENGTH,
+  letterbox: true,
+  cast: [],
+  // From the car's floor, 40 m down, looking up the shaft; the car stands you up, rises, and stops at the ground.
+  camera: [
+    { t: 0, eye: inCar(0.35 - SHAFT_DEPTH), look: inCar(7 - SHAFT_DEPTH, 0.5) },
+    { t: LIGHT_UP, eye: inCar(0.35 - SHAFT_DEPTH), look: inCar(7 - SHAFT_DEPTH, 0.5) },
+    { t: LIFT_FROM, eye: inCar(EYE - SHAFT_DEPTH), look: inCar(EYE + 7 - SHAFT_DEPTH, 0.4) },
+    { t: LIFT_TO, eye: inCar(), look: inCar(EYE + 7, 0.4) },
+    { t: TRAILER_LENGTH, eye: inCar(), look: inCar(EYE + 14, 1) },
+  ],
+  marks: [],
+  lines: [],
+  cues: [
+    // Black, with the chains and the breathing, and then the shaft comes up out of the dark.
+    { t: 0, kind: 'fade', to: 1, over: 0 },
+    { t: 0, kind: 'lights', level: 0.08, over: 0 },
+    { t: 0, kind: 'prop', id: 'shaft', state: 'on', at: inCar() },
+    { t: 0, kind: 'prop', id: 'cage', state: 'shut', at: inCar() },
+    { t: 0, kind: 'sound', id: 'chains' },
+    { t: 0.8, kind: 'sound', id: 'breath' },
+    { t: LIGHT_UP, kind: 'fade', to: 0, over: 1.4 },
+    { t: LIGHT_UP, kind: 'lights', level: 0.45, over: 0.5 },
+    { t: LIFT_FROM, kind: 'sound', id: 'cageLift' },
+    { t: LIFT_FROM, kind: 'prop', id: 'cage', state: 'rising', at: inCar(), over: LIFT_TO - LIFT_FROM },
+    ...FLICKER.map(([t, level]): SceneCue => ({ t, kind: 'lights', level, over: 0.05 })),
+    // The hatch above slides open on the sky while the car is still rising, and the car comes up through it and stops at the ground.
+    { t: HATCH_OPENS, kind: 'prop', id: 'cage', state: 'open', at: inCar() },
+    { t: HATCH_OPENS, kind: 'sound', id: 'hatch' },
+    { t: HATCH_OPEN, kind: 'lights', level: 1, over: 1.6 },
+    { t: HATCH_OPEN + 0.3, kind: 'flash', over: 1.0 },
+    // Black again, so the hand-back (a step outside the hatch, never inside its solid box) is not seen: the arrival comes up from it.
+    { t: TRAILER_LENGTH - BLACK_BY, kind: 'fade', to: 1, over: BLACK_BY * 0.9 },
+  ],
+  endAt: { ref: RIM },
+};
+
+// --- The arrival -------------------------------------------------------------------------------------------------------
+
+const ARRIVAL_LENGTH = 25;
+/** The camera is over the rim and on the grass by here. */
+const ON_GRASS = 6.6;
+/** Rook sets his tool down, then walks over: the walk's pace is a brisk one, so he reaches the player with the scene's last seconds to speak in. */
+const TOOL_DOWN = 9.8;
+const ROOK_SETS_OFF = 11.2;
+const ROOK_PACE = 1.8;
+const ROOK_SPEAKS = 22;
+
+const arrival: Scene = {
+  id: 'arrival',
+  length: ARRIVAL_LENGTH,
+  letterbox: true,
+  // Rook stands in front of the watchers, with two more who have a word; the rest of the watchers come from the beat's site.
+  cast: [
+    { who: 'rook', at: watcherAt(0, 1.2) },
+    { who: 'mara', at: watcherAt(-2.5, 1) },
+    { who: 'kit', at: watcherAt(2.5, 1) },
+  ],
+  crowd: { at: watcherAt(), rows: 3, gap: 1.1, motion: 'idle' },
+  // The hatch is open on an empty sky; the camera climbs out alone onto the grass and turns to the people across the base.
+  camera: [
+    { t: 0, eye: inCar(), look: inCar(EYE + 8, 0.6) },
+    { t: 2.6, eye: inCar(), look: inCar(EYE + 8, 0.6) },
+    { t: 4.4, eye: { ref: RIM, fwd: 0.4, up: EYE + 0.5 }, look: { ref: RIM, fwd: 9, up: EYE } },
+    { t: ON_GRASS, eye: spawnAt(), look: watcherAt(0, 0, EYE) },
+    { t: ARRIVAL_LENGTH, eye: spawnAt(), look: watcherAt(0, 0, EYE) },
+  ],
+  marks: [
+    // He puts his tool down, and walks over to stand an arm's length and a bit from the newcomer, facing them.
+    { who: 'rook', t: TOOL_DOWN, motion: 'pickUp' },
+    { who: 'rook', t: ROOK_SETS_OFF, to: spawnAt(2.2), speed: ROOK_PACE, then: 'talk', face: spawnAt() },
+  ],
+  lines: [
+    { t: 1.4, who: 'you', text: 'Sky. And nobody at the edge.' },
+    { t: 4.6, who: 'you', text: "I don't know where this is." },
+    { t: 7.2, who: 'you', text: 'So many of them. All watching.' },
+    { t: 9.4, who: 'kit', text: 'Another one.' },
+    { t: 12, who: 'mara', text: "He's coming over. Nobody move." },
+    { t: ROOK_SPEAKS, who: 'rook', text: "Easy. You're all right. I'm Rook." },
+  ],
+  cues: [
+    { t: 0, kind: 'lights', level: 1, over: 0 },
+    { t: 0, kind: 'prop', id: 'shaft', state: 'off', at: inCar() },
+    { t: 0, kind: 'prop', id: 'cage', state: 'open', at: inCar() },
+    { t: 6.8, kind: 'sound', id: 'murmur', at: watcherAt() },
+  ],
+  // The rim faces south, so a quarter turn to its right faces west: the watchers.
+  endAt: { ...spawnAt(), turn: Math.PI / 2 },
+};
+
+export const OPENING_SCENES: Partial<Record<SceneId, Scene>> = { trailer, arrival };

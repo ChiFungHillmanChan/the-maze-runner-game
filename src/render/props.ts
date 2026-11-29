@@ -3,7 +3,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONFIG } from '../config';
 import { SIDE_UNIT, WALL_FACE, cellCenter, type Dir } from '../core/grid';
 import type { PagePlacement } from '../core/pages';
-import { BEDROLL_ANCHOR, CAMPFIRE, YARD_CRATES, type ExitPlacement, type HideSpot } from '../core/placements';
+import type { ExitPlacement, HideSpot } from '../core/placements';
+import { chunkedInstances } from './chunks';
+import { hideRecessGeometry, hideRecessMaterial } from './gfx/hideRecess';
 import type { Textures } from './textures';
 
 /**
@@ -36,12 +38,17 @@ export function part(geo: THREE.BufferGeometry, color: number, at: V3, rot: V3 =
   return { geo: geo.applyMatrix4(matrix), color };
 }
 
-/** One vertex-coloured, non-indexed geometry from many parts, so a whole prop is a single draw. */
-export function mergeParts(parts: Part[]): THREE.BufferGeometry {
+/**
+ * One vertex-coloured, non-indexed geometry from many parts, so a whole prop is a single draw. `withUv` keeps each
+ * part's texture coordinates (every part must have them), for a textured material.
+ */
+export function mergeParts(parts: Part[], withUv = false): THREE.BufferGeometry {
   const color = new THREE.Color();
   const geos = parts.map((p) => {
     const g = p.geo.index ? p.geo.toNonIndexed() : p.geo;
-    for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
+    for (const name of Object.keys(g.attributes)) {
+      if (name !== 'position' && name !== 'normal' && !(withUv && name === 'uv')) g.deleteAttribute(name);
+    }
     color.setHex(p.color);
     const n = g.getAttribute('position').count;
     const rgb = new Float32Array(n * 3);
@@ -58,13 +65,17 @@ export function mergeParts(parts: Part[]): THREE.BufferGeometry {
   return merged;
 }
 
-/** Flat-shaded, vertex-coloured stone, wood and metal for merged props. */
+/**
+ * Smooth-shaded, vertex-coloured stone, wood and metal for merged props: it takes the normals its geometry carries (a
+ * box's faces stay faces, a cone, a lathe or a torus roll), as the base's own materials do, so the runners' and the
+ * story's props sit in the same light as the yard.
+ */
 export function partsMaterial(): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.88, side: THREE.DoubleSide });
+  return new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, side: THREE.DoubleSide });
 }
 
-function partsMesh(name: string, parts: Part[], material: THREE.Material): THREE.Mesh {
-  const mesh = new THREE.Mesh(mergeParts(parts), material);
+export function partsMesh(name: string, parts: Part[], material: THREE.Material, withUv = false): THREE.Mesh {
+  const mesh = new THREE.Mesh(mergeParts(parts, withUv), material);
   mesh.name = name;
   mesh.castShadow = mesh.receiveShadow = true;
   return mesh;
@@ -91,7 +102,7 @@ function glowTexture(): THREE.DataTexture {
   return glow;
 }
 
-function glowMaterial(color: number, opacity: number): THREE.MeshBasicMaterial {
+export function glowMaterial(color: number, opacity: number): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
     map: glowTexture(), color, opacity, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
   });
@@ -106,10 +117,18 @@ const PAGE_H = 0.44;
 const PAGE_Y = 1.5;
 const PAGE_GLOW = 0xffd9a0;
 
-/** A torn page pinned to its wall face at chest height, glowing faintly so it can be found at night. */
+/**
+ * A torn page pinned to its wall face at chest height, glowing faintly so it can be found at night. A page held by
+ * someone (its cell is -1) hangs in no wall: it is an empty, hidden group, so the page's index in the world's list
+ * still names its prop.
+ */
 export function buildPage(pp: PagePlacement, tex: Textures): THREE.Object3D {
   const g = new THREE.Group();
   g.name = `page${pp.page}`;
+  if (pp.cell < 0) {
+    g.visible = false;
+    return g;
+  }
   const paper = new THREE.Mesh(
     new THREE.PlaneGeometry(PAGE_W, PAGE_H),
     new THREE.MeshStandardMaterial({ map: tex.paper, emissive: PAGE_GLOW, emissiveMap: tex.paper, emissiveIntensity: 0.4, roughness: 0.95 }),
@@ -165,30 +184,24 @@ function curtainGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Every hide spot as two instanced draws: a dark recess on the wall face and a curtain of vines in front of it.
- * Shared geometry and materials, no per-spot lights. Instance i is `spots[i]`.
+ * Every hide spot as a dark recess on the wall face and a curtain of vines in front of it, each kind instanced per
+ * chunk (render/chunks): two draws per chunk that holds any. Shared geometry and materials, no per-spot lights. The
+ * recess is the walls' own stone in deep shade (gfx/hideRecess 'shade'), lit and shadowed as the wall round it, so it
+ * reads as a hollow in every light and never as a flat black cut-out.
  */
 export function buildHideSpots(spots: readonly HideSpot[], tex: Textures): THREE.Group {
-  const recess = new THREE.InstancedMesh(recessGeometry(), new THREE.MeshBasicMaterial({ color: 0x070605 }), spots.length);
-  recess.name = 'hideRecess';
-  const vines = new THREE.InstancedMesh(
+  const onWall = (i: number, o: THREE.Object3D): void => {
+    placeOnWall(o, spots[i].cell, spots[i].side);
+  };
+  const recess = chunkedInstances(hideRecessGeometry(recessGeometry()), hideRecessMaterial('shade'), spots.length, onWall, { name: 'hideRecess', receiveShadow: true });
+  const vines = chunkedInstances(
     curtainGeometry(),
     new THREE.MeshStandardMaterial({ map: tex.vine, color: HIDE_VINE_COLOR, alphaTest: 0.5, roughness: 0.85, side: THREE.DoubleSide }),
-    spots.length,
+    spots.length, onWall, { name: 'hideVines', receiveShadow: true },
   );
-  vines.name = 'hideVines';
-  vines.receiveShadow = true;
-  const at = new THREE.Object3D();
-  spots.forEach((h, i) => {
-    placeOnWall(at, h.cell, h.side).updateMatrix();
-    recess.setMatrixAt(i, at.matrix);
-    vines.setMatrixAt(i, at.matrix);
-  });
-  recess.computeBoundingSphere();
-  vines.computeBoundingSphere();
   const g = new THREE.Group();
   g.name = 'hideSpots';
-  g.add(recess, vines);
+  g.add(...recess.meshes, ...vines.meshes);
   return g;
 }
 
@@ -198,27 +211,24 @@ const BURROW_SIZE = 2.6;
 const BURROW_Y = 0.006;
 
 /**
- * Where the Husks rise (M10): a cracked, root-split patch of earth at the centre of each burrow cell, one instanced
- * draw with one material and no light. Lit like the floor, so it reads by day and is faint by moonlight.
+ * Where the Husks rise (M10): a cracked, root-split patch of earth at the centre of each burrow cell, instanced per
+ * chunk (render/chunks) with one shared geometry and material and no light. Lit like the floor, so it reads by day
+ * and is faint by moonlight.
  */
-export function buildBurrows(burrows: readonly number[], tex: Textures): THREE.InstancedMesh {
+export function buildBurrows(burrows: readonly number[], tex: Textures): THREE.Group {
   const geo = new THREE.PlaneGeometry(BURROW_SIZE, BURROW_SIZE).rotateX(-Math.PI / 2);
   const mat = new THREE.MeshStandardMaterial({
     map: tex.burrow, alphaTest: 0.4, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
   });
-  const marks = new THREE.InstancedMesh(geo, mat, burrows.length);
-  marks.name = 'burrows';
-  marks.receiveShadow = true;
-  const at = new THREE.Object3D();
-  burrows.forEach((cell, i) => {
-    const c = cellCenter(cell);
-    at.position.set(c.x, BURROW_Y, c.z);
-    at.rotation.set(0, (cell * 2.39996) % (Math.PI * 2), 0); // each one turned its own way; cosmetic
-    at.updateMatrix();
-    marks.setMatrixAt(i, at.matrix);
-  });
-  marks.computeBoundingSphere();
-  return marks;
+  const marks = chunkedInstances(geo, mat, burrows.length, (i, o) => {
+    const c = cellCenter(burrows[i]);
+    o.position.set(c.x, BURROW_Y, c.z);
+    o.rotation.y = (burrows[i] * 2.39996) % (Math.PI * 2); // each one turned its own way; cosmetic
+  }, { name: 'burrows', receiveShadow: true });
+  const g = new THREE.Group();
+  g.name = 'burrows';
+  g.add(...marks.meshes);
+  return g;
 }
 
 /** How far in front of the camera the hiding veil hangs: just past the near plane. */
@@ -255,6 +265,12 @@ export function buildHideVeil(tex: Textures): THREE.Mesh {
 
 const DOOR_W = 2.4;
 const DOOR_H = 7;
+/** The exit door's opening, which the outer wall behind it opens on while the ending shows the world beyond (render/maze openExitWall). */
+export const EXIT_DOOR = Object.freeze({ w: DOOR_W, h: DOOR_H });
+/** The wash of light spilling in at the open door, at its fullest. */
+const FLOOD = 0.9;
+/** The wash's share while the world beyond is shown: the light still spills in, and the slope and the sky read through it. */
+const BEYOND_WASH = 1 / 3;
 const DOOR_STONE = 0x7a6a56;
 const DOOR_CARVING = 0x9a8a70;
 const FRAME_STONE = 0x5e5850;
@@ -271,6 +287,9 @@ export class ExitProp extends THREE.Group {
   readonly dials: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   private readonly daylight: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private readonly flood: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  /** How far the door is down (setOpen, 0..1), and whether the world beyond it is shown (showBeyond). */
+  private sunk = 0;
+  private beyond = false;
 
   constructor(exit: ExitPlacement) {
     super();
@@ -311,7 +330,9 @@ export class ExitProp extends THREE.Group {
     // What shows through as the door goes down: open sky, and a wash of light spilling into the corridor.
     this.daylight = new THREE.Mesh(new THREE.PlaneGeometry(DOOR_W, DOOR_H), new THREE.MeshBasicMaterial({ color: 0xfff3d6, fog: false }));
     this.daylight.position.set(0, DOOR_H / 2, 0.012);
+    this.daylight.name = 'exitDaylight';
     this.flood = new THREE.Mesh(new THREE.PlaneGeometry(2 * WALL_FACE, 8.5), glowMaterial(0xfff0c8, 0));
+    this.flood.name = 'exitFlood';
     this.flood.position.set(0, DOOR_H / 2, 0.7);
     this.daylight.visible = this.flood.visible = false;
 
@@ -327,85 +348,30 @@ export class ExitProp extends THREE.Group {
   /** 0 = shut, 1 = sunk fully into the floor. */
   setOpen(u: number): void {
     const k = Math.min(1, Math.max(0, u));
+    this.sunk = k;
     this.door.position.y = -k * DOOR_H;
     this.door.visible = k < 1;
-    this.daylight.visible = this.flood.visible = k > 0;
-    this.flood.material.opacity = 0.9 * k;
+    this.showLight();
+  }
+
+  /**
+   * The ending's world beyond the door (render/beyond, the story's `beyond` prop) is shown, or not. While it is, the sky-white
+   * plane in the doorway makes way, so the slope and the sky are seen through the opening (Task 18); the wash of light
+   * into the corridor stays, thinner (BEYOND_WASH), as at full it would white the view out.
+   */
+  showBeyond(on: boolean): void {
+    if (on === this.beyond) return;
+    this.beyond = on;
+    this.showLight();
+  }
+
+  private showLight(): void {
+    this.flood.visible = this.sunk > 0;
+    this.flood.material.opacity = FLOOD * this.sunk * (this.beyond ? BEYOND_WASH : 1);
+    this.daylight.visible = this.sunk > 0 && !this.beyond;
   }
 }
 
 export function buildExit(exit: ExitPlacement): ExitProp {
   return new ExitProp(exit);
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Yard
-
-const FIRE_INTENSITY = 9;
-const FIRE_RANGE = 11;
-
-/** The bedroll, campfire and crates in the Yard. update() makes the fire flicker. */
-export class YardProps extends THREE.Group {
-  readonly fire: THREE.PointLight;
-  private readonly flames: THREE.Mesh;
-
-  constructor() {
-    super();
-    this.name = 'yardProps';
-    const mat = partsMaterial();
-    const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
-    // The bedroll lies east-west with its long edge on the anchor's line.
-    const bz = BEDROLL_ANCHOR.z + 0.45;
-    const bedroll = partsMesh('bedroll', [
-      part(box(1.9, 0.06, 0.8), 0x5d5242, [0, 0.03, bz]),
-      part(box(1.25, 0.1, 0.82), 0x7a3b2e, [0.2, 0.09, bz]),
-      part(box(0.42, 0.14, 0.58), 0xcfc3a5, [-0.68, 0.13, bz]),
-      part(new THREE.CylinderGeometry(0.13, 0.13, 0.78, 10), 0x6a3226, [0.86, 0.15, bz], [Math.PI / 2, 0, 0]),
-    ], mat);
-
-    const ring = Array.from({ length: 9 }, (_, i) => {
-      const a = (i / 9) * Math.PI * 2;
-      return part(new THREE.DodecahedronGeometry(0.14), 0x6b655c, [CAMPFIRE.x + Math.cos(a) * 0.5, 0.09, CAMPFIRE.z + Math.sin(a) * 0.5], [a, a * 2, 0]);
-    });
-    // Three logs, each tipped over and then turned about the vertical, crossing over the embers.
-    const logs = [0, 2.1, 4.2].map((a) => part(new THREE.CylinderGeometry(0.06, 0.08, 0.85, 6).rotateX(Math.PI / 2 - 0.25).rotateY(a),
-      0x4a3423, [CAMPFIRE.x, 0.14, CAMPFIRE.z]));
-    const campfire = partsMesh('campfire', [
-      ...ring, ...logs, part(new THREE.CylinderGeometry(0.36, 0.42, 0.03, 12), 0x1a1410, [CAMPFIRE.x, 0.015, CAMPFIRE.z]),
-    ], mat);
-
-    this.flames = new THREE.Mesh(
-      mergeGeometries([
-        new THREE.ConeGeometry(0.22, 0.7, 7).translate(0, 0.35, 0),
-        new THREE.ConeGeometry(0.15, 0.5, 7).translate(0.12, 0.25, 0.08),
-        new THREE.ConeGeometry(0.13, 0.45, 7).translate(-0.1, 0.22, -0.07),
-      ])!,
-      new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    this.flames.name = 'flames';
-    this.flames.position.set(CAMPFIRE.x, 0.08, CAMPFIRE.z);
-
-    this.fire = new THREE.PointLight(0xff9a4a, FIRE_INTENSITY, FIRE_RANGE, 2);
-    this.fire.name = 'campfireLight';
-    this.fire.castShadow = false;
-    this.fire.position.set(CAMPFIRE.x, 0.8, CAMPFIRE.z);
-
-    const crates = partsMesh('crates', [
-      ...YARD_CRATES.map((k, i) => part(box(k.size, k.size, k.size), i === 0 ? 0x8a6a44 : 0x7a5c3a, [k.x, k.size / 2, k.z], [0, k.turn, 0])),
-      part(box(0.6, 0.6, 0.6), 0x8a6a44, [-2.95, 1.1, 2.45], [0, 0.65, 0]), // stacked on the first two
-    ], mat);
-
-    this.add(bedroll, campfire, this.flames, this.fire, crates);
-  }
-
-  /** Flicker for the fire at `seconds` of real time. Cosmetic, so Math.random is allowed. */
-  update(seconds: number): void {
-    const f = 0.5 + 0.22 * Math.sin(seconds * 11.3) + 0.14 * Math.sin(seconds * 23.7 + 1.1) + 0.14 * Math.random();
-    this.fire.intensity = FIRE_INTENSITY * (0.75 + 0.4 * f);
-    this.flames.scale.set(1, 0.75 + 0.5 * f, 1);
-  }
-}
-
-export function buildYardProps(): YardProps {
-  return new YardProps();
 }

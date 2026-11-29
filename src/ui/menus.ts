@@ -1,9 +1,12 @@
 import { CONFIG } from '../config';
-import type { QualitySetting, Settings } from '../core/save';
+import { CAST } from '../people/cast';
+import { MAX_IMPORT_CHARS, type Settings, type SlotState, type SlotSummary } from '../core/save';
+import type { GraphicsController } from '../render/gfx/controller';
 import {
   CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, TOUCH_LINE, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS,
   type Control,
 } from './controls';
+import { buildGraphicsTab, type ChipInfo, type GraphicsTab } from './graphicsMenu';
 
 // The menus around a run: the title screen, the pause menu, settings and the end screen. Each is a full-screen layer
 // of #ui, hidden until shown. main.ts decides which is up; none of them knows about the others.
@@ -17,6 +20,8 @@ export interface RunSummary {
   nightsOutside: number;
   caught: number;
   seed: number;
+  /** After the final run: who went out, who stayed and who was lost, as names (or cast ids). Absent on any other end. */
+  ending?: { out: readonly string[]; stayed: readonly string[]; lost: readonly string[] };
 }
 
 export function endTitle(s: Pick<RunSummary, 'won' | 'day'>): string {
@@ -32,8 +37,116 @@ export function endStats(s: RunSummary): [string, string][] {
   ];
 }
 
+/** "Rook", "Rook and Mara" or "Rook, Mara and Ivo". */
+const joinNames = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
+/** A cast id shown as the cast's name; anything else (a name already written) is left as it is. */
+const shownName = (who: string): string => CAST.find((d) => d.id === who)?.name ?? who;
+
+/** The end screen's roll call: a line each for who went out, who stayed and who was lost. A list with nobody in it has no line. */
+export function rollCall(e: NonNullable<RunSummary['ending']>): string[] {
+  return ([['Went out', e.out], ['Stayed', e.stayed], ['Lost', e.lost]] as const)
+    .filter(([, who]) => who.length > 0)
+    .map(([label, who]) => `${label}: ${joinNames(who.map(shownName))}.`);
+}
+
 export const QUIT_CONFIRM = 'Quit to title? Progress since dawn is lost.';
-export const NEW_GAME_CONFIRM = 'Start over? Your saved run will be replaced.';
+/** New Game or Import on a slot that is not empty (a run, or one that can't be read) asks for a second tap, in the button itself. */
+export const OVERWRITE_PROMPT = 'Tap again to overwrite';
+/** On the title while the v1 save is still in the browser (spec §10: old saves don't carry over). */
+export const LEGACY_NOTE = "A save from an older version of Shiftwall can't be continued.";
+/** Under a slot's row when the file picked for Import is not an export of this version. */
+export const IMPORT_REFUSED = "That file isn't a Shiftwall save.";
+/** Under a slot's row when the file was a save but storage refused it (blocked, or full). */
+export const IMPORT_NOT_STORED = "The save couldn't be stored in this browser.";
+
+/** Whether the slot holds a run this version can resume, so its row offers Continue. */
+export const resumable = (s: SlotState): s is SlotSummary => s !== null && !('unreadable' in s);
+
+/**
+ * Whether New Game and Import over the slot need the second tap (R9): it holds a run, or something that can't be read
+ * (M4), which one tap must never replace either. Only an empty slot goes at once.
+ */
+export const overwriteNeedsConfirm = (s: SlotState): boolean => s !== null;
+
+/** A title row's label: `Slot 2 · Day 14`, `Slot 2 · Day 14 · evening` for a dusk save, `Slot 1 · Can't be read`, or `Slot 3 · Empty`. */
+export const slotLabel = (s: SlotState, slot: number): string =>
+  `Slot ${slot} · ${s === null ? 'Empty' : resumable(s) ? `Day ${s.day}${s.evening === true ? ' · evening' : ''}` : "Can't be read"}`;
+
+/** The pause menu's Export save file: `shiftwall-slot2-day14.json`. */
+export const exportFileName = (s: SlotSummary): string => `shiftwall-slot${s.slot}-day${s.day}.json`;
+
+/**
+ * Where Enter in the seed field starts a New Game: the first empty slot, or nowhere (null) when none is. A slot that
+ * can't be read is not empty (M4).
+ */
+export function firstEmptySlot(slots: readonly SlotState[]): number | null {
+  const i = slots.indexOf(null);
+  return i < 0 ? null : i + 1;
+}
+
+/**
+ * The title's recent row, whose Continue is the primary button: the resumable slot with the furthest run, an evening
+ * save half a day past that day's dawn. A tie goes to the lower slot; null when no slot can be continued. (Saves carry
+ * no saved-at time yet, so the furthest run stands in for the latest.)
+ */
+export function recentSlot(slots: readonly SlotState[]): number | null {
+  let best: number | null = null;
+  let furthest = -Infinity;
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i];
+    if (!resumable(s)) continue;
+    const at = s.day + (s.evening === true ? 0.5 : 0);
+    if (at > furthest) [best, furthest] = [i + 1, at];
+  }
+  return best;
+}
+
+/**
+ * The overwrite confirm of New Game and Import (R9), never a browser dialog: over a filled slot a tap goes ahead only
+ * as the second within CONFIG.SAVES.overwriteWindowMs, the first only arms it; over an empty slot every tap goes at
+ * once. One per button. Times are ms on one clock. Pure, so it runs in Node.
+ */
+export class TapAgain {
+  /** When the first tap came; -Infinity while not armed. */
+  private armedAt = -Infinity;
+
+  constructor(private readonly windowMs: number = CONFIG.SAVES.overwriteWindowMs) {}
+
+  /** Whether a tap at `now` would go ahead. */
+  armed(now: number): boolean {
+    return now - this.armedAt < this.windowMs;
+  }
+
+  /**
+   * True when this tap goes ahead: at once when `needed` is false (nothing to overwrite), else only as the second tap
+   * in time. Otherwise it arms, and returns false.
+   */
+  tap(now: number, needed = true): boolean {
+    if (!needed) return true;
+    if (this.armed(now)) {
+      this.armedAt = -Infinity;
+      return true;
+    }
+    this.armedAt = now;
+    return false;
+  }
+
+  reset(): void {
+    this.armedAt = -Infinity;
+  }
+}
+
+/** Hands the viewer `text` as a JSON file named `name`, through an object URL. */
+export function downloadText(doc: Document, name: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = Object.assign(doc.createElement('a'), { href: url, download: name });
+  doc.body.append(a);
+  a.click();
+  a.remove();
+  // Some browsers read the URL only after the click returns; it is let go once the download has surely begun.
+  doc.defaultView?.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 
 /** The pause menu's heading. Touch mode has no pointer lock to take back: a tap resumes. */
 export const resumeHeading = (touch: boolean): string => `${touch ? 'Tap' : 'Click'} to resume`;
@@ -76,12 +189,13 @@ export class ConfirmGate {
   }
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className: string, text = ''): HTMLElementTagNameMap[K] {
+/** A `tag` element with a class and its text. */
+export function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className: string, text = ''): HTMLElementTagNameMap[K] {
   return Object.assign(doc.createElement(tag), { className, textContent: text });
 }
 
 /** A button that does `onClick` and nothing else: the click stops here, so a layer's own click never sees it. */
-function button(doc: Document, text: string, onClick: () => void, className = 'menu-button'): HTMLButtonElement {
+export function button(doc: Document, text: string, onClick: () => void, className = 'menu-button'): HTMLButtonElement {
   const b = el(doc, 'button', className, text);
   b.type = 'button';
   b.addEventListener('click', (e) => {
@@ -112,7 +226,7 @@ function confirmBox(doc: Document, text: string, yes: string, replaces: HTMLElem
 }
 
 /** A full-screen menu layer. Hiding it drops keyboard focus from inside it, so Space or Enter never presses a hidden button. */
-class Layer {
+export class Layer {
   readonly root: HTMLElement;
   protected readonly doc: Document;
 
@@ -139,51 +253,82 @@ class Layer {
 }
 
 export interface TitleActions {
-  /** The seed field's text, as typed: empty means a random seed. */
-  newGame(seedText: string): void;
-  continueGame(): void;
+  /** A new run in `slot`, from the seed field's text as typed: empty means a random seed. */
+  newGame(slot: number, seedText: string): void;
+  continueGame(slot: number): void;
+  /** Stores an exported file's text in `slot`: null when it went in, else the line to show under the slot's row. */
+  importFile(slot: number, text: string): string | null;
+  /** The slots as stored now, 1..SLOTS in order. */
+  slots(): SlotState[];
   settings(): void;
 }
 
+/** One slot's row on the title: its label, its buttons and the line under them. */
+interface SlotRow {
+  root: HTMLElement;
+  note: HTMLElement;
+  /** Takes back an armed overwrite. */
+  disarm(): void;
+}
+
 /**
- * SHIFTWALL, a seed field, New Game, Continue (only with a save to resume) and Settings. Enter in the field starts.
- * With a save to resume, New Game first asks whether to replace it (M8).
+ * SHIFTWALL, one row per save slot (the recent one first: recentSlot), then Settings and the seed under "New game
+ * options". A slot with a run offers Continue, New Game and Import; an empty one, or one whose save can't be read (M4),
+ * New Game and Import. New Game and Import over any slot that is not empty need a second tap within
+ * CONFIG.SAVES.overwriteWindowMs (R9). Import reads a file from a hidden file input; one that is refused leaves the
+ * slot as it was and says so under its row. Enter in the seed field starts in the first empty slot.
  */
 export class TitleScreen extends Layer {
   private readonly seed: HTMLInputElement;
-  private readonly resume: HTMLButtonElement;
-  private readonly confirm: ConfirmGate;
   private readonly hint: HTMLElement;
+  private readonly legacy: HTMLElement;
+  private readonly status: HTMLElement;
+  private readonly slotList: HTMLElement;
+  private readonly file: HTMLInputElement;
+  private summaries: SlotState[] = [];
+  private rows: SlotRow[] = [];
+  /** The slot the file input is choosing a file for; 0 for none. */
+  private importing = 0;
 
-  constructor(uiRoot: HTMLElement, a: TitleActions) {
+  constructor(uiRoot: HTMLElement, private readonly a: TitleActions) {
     super(uiRoot, 'menu-title');
     const doc = this.doc;
     const form = el(doc, 'form', 'menu-box');
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      this.confirm.ask(() => a.newGame(this.seed.value), !this.resume.disabled);
+      const slot = firstEmptySlot(this.summaries);
+      if (slot !== null) a.newGame(slot, this.seed.value);
     });
-    this.seed = Object.assign(el(doc, 'input', 'menu-seed'), { type: 'text', placeholder: 'random', autocomplete: 'off', spellcheck: false });
+    this.seed = Object.assign(el(doc, 'input', 'menu-seed-field'), { type: 'text', placeholder: 'random', autocomplete: 'off', spellcheck: false });
     const seedRow = el(doc, 'label', 'menu-seed-row', 'Seed');
     seedRow.append(this.seed);
-    const start = el(doc, 'button', 'menu-button menu-primary', 'New Game');
-    start.type = 'submit';
-    this.resume = button(doc, 'Continue', () => a.continueGame());
-    const row = el(doc, 'div', 'menu-row');
-    row.append(start, this.resume);
-    const ask = confirmBox(doc, NEW_GAME_CONFIRM, 'Start over', row);
-    this.confirm = ask.gate;
+    // The seed waits under a disclosure, closed at first. Closed, it keeps what was typed for New Game; open, Enter in
+    // it starts in the first empty slot, as it is still the form's one text field.
+    const seedOptions = el(doc, 'details', 'menu-seed');
+    seedOptions.append(el(doc, 'summary', '', 'New game options'), seedRow);
+    const foot = el(doc, 'div', 'menu-foot');
+    foot.append(button(doc, 'Settings', () => a.settings(), 'menu-button menu-ghost'), seedOptions);
+    this.legacy = el(doc, 'p', 'menu-legacy', LEGACY_NOTE);
+    this.legacy.hidden = true;
+    this.status = el(doc, 'p', 'menu-status');
+    this.status.setAttribute('role', 'status');
+    this.slotList = el(doc, 'div', 'menu-slots');
     this.hint = el(doc, 'p', 'menu-controls', menuHint(false));
     form.append(
       el(doc, 'h1', 'menu-logo', 'SHIFTWALL'),
       el(doc, 'p', 'menu-tag', 'Six pages hold the way out. The walls move at night.'),
-      seedRow,
-      row,
-      ask.box,
-      button(doc, 'Settings', () => a.settings()),
+      this.status,
+      this.legacy,
+      this.slotList,
+      foot,
       this.hint,
     );
-    this.root.append(form);
+    // Out of sight but not display:none, which some mobile browsers will not open a picker for. Outside the form, so
+    // it never counts towards Enter in the seed field.
+    this.file = Object.assign(el(doc, 'input', 'menu-file'), { type: 'file', accept: '.json,application/json', tabIndex: -1 });
+    this.file.setAttribute('aria-hidden', 'true');
+    this.file.addEventListener('change', () => this.onFile());
+    this.root.append(form, this.file);
   }
 
   get seedText(): string {
@@ -195,28 +340,140 @@ export class TitleScreen extends Layer {
     this.hint.textContent = menuHint(on);
   }
 
-  show(canContinue: boolean): void {
-    this.resume.disabled = !canContinue;
-    this.confirm.no();
+  /** The line under the tag: the graphics test, or a notice. It replaces what was there; '' clears it. */
+  setStatus(text: string): void {
+    this.status.textContent = text;
+  }
+
+  /** Clears the line if it still says `text`, so a later notice stays. */
+  clearStatus(text: string): void {
+    if (this.status.textContent === text) this.setStatus('');
+  }
+
+  /** Up with the slots as stored now; `legacy` adds the line about a v1 save. */
+  show(legacy: boolean): void {
+    this.legacy.hidden = !legacy;
+    this.showSlots();
     this.reveal();
   }
 
   override hide(): void {
-    this.confirm.no();
+    for (const r of this.rows) r.disarm();
+    this.importing = 0;
     super.hide();
+  }
+
+  private showSlots(): void {
+    for (const r of this.rows) r.disarm();
+    this.summaries = this.a.slots();
+    const recent = recentSlot(this.summaries);
+    this.rows = this.summaries.map((s, i) => this.slotRow(s, i + 1, recent));
+    // The recent row is listed first, the rest in slot order; `rows` stays in slot order for note().
+    const shown = recent === null ? this.rows : [this.rows[recent - 1], ...this.rows.filter((_, i) => i !== recent - 1)];
+    this.slotList.replaceChildren(...shown.map((r) => r.root));
+  }
+
+  /**
+   * One primary button on a title with a run to continue: the recent row's Continue (`recent` is its slot). With none,
+   * each empty slot's New Game is primary, as before.
+   */
+  private slotRow(s: SlotState, slot: number, recent: number | null): SlotRow {
+    const doc = this.doc;
+    const root = el(doc, 'div', slot === recent ? 'menu-slot recent' : s === null ? 'menu-slot empty' : 'menu-slot');
+    const note = el(doc, 'p', 'menu-slot-note');
+    note.hidden = true;
+    const filled = overwriteNeedsConfirm(s);
+    const start = this.overwriteButton('New Game', filled, () => this.a.newGame(slot, this.seed.value), filled || recent !== null ? 'menu-button' : 'menu-button menu-primary');
+    const load = this.overwriteButton('Import', filled, () => this.chooseFile(slot), 'menu-button');
+    const buttons = el(doc, 'div', 'menu-slot-buttons');
+    if (resumable(s)) buttons.append(button(doc, 'Continue', () => this.a.continueGame(slot), slot === recent ? 'menu-button menu-primary' : 'menu-button'));
+    buttons.append(start.b, load.b);
+    root.append(el(doc, 'span', 'menu-slot-label', slotLabel(s, slot)), buttons, note);
+    return {
+      root,
+      note,
+      disarm: () => {
+        start.disarm();
+        load.disarm();
+      },
+    };
+  }
+
+  /**
+   * A button that would replace what the slot holds: over a slot that is not empty (`filled`) the first tap only arms
+   * it, reading OVERWRITE_PROMPT until the window runs out, and a second in time does `act` (TapAgain decides). Over an
+   * empty slot it does `act` at once.
+   */
+  private overwriteButton(label: string, filled: boolean, act: () => void, className: string): { b: HTMLButtonElement; disarm(): void } {
+    const win = this.doc.defaultView;
+    const gate = new TapAgain();
+    let timer = 0;
+    const disarm = (): void => {
+      win?.clearTimeout(timer);
+      gate.reset();
+      b.textContent = label;
+      b.classList.remove('armed');
+    };
+    const b = button(this.doc, label, () => {
+      if (!gate.tap(performance.now(), filled)) {
+        b.textContent = OVERWRITE_PROMPT;
+        b.classList.add('armed');
+        win?.clearTimeout(timer);
+        timer = win?.setTimeout(disarm, CONFIG.SAVES.overwriteWindowMs) ?? 0;
+        return;
+      }
+      disarm();
+      act();
+    }, className);
+    return { b, disarm };
+  }
+
+  /** Import: the picker opens for `slot`, inside the tap's gesture. */
+  private chooseFile(slot: number): void {
+    this.importing = slot;
+    this.file.value = ''; // so picking the same file again still fires a change
+    this.file.click();
+  }
+
+  /** The file is read and handed over; a refusal shows under the slot's row and leaves the slot as it was. */
+  private onFile(): void {
+    const file = this.file.files?.[0];
+    const slot = this.importing;
+    if (!file || slot === 0) return;
+    if (file.size > MAX_IMPORT_CHARS) return this.note(slot, IMPORT_REFUSED);
+    file.text().then(
+      (text) => {
+        if (!this.isOpen || this.importing !== slot) return; // the title went, or another Import began, while it read
+        this.importing = 0;
+        const refused = this.a.importFile(slot, text);
+        if (refused) this.note(slot, refused);
+        else this.showSlots();
+      },
+      () => this.note(slot, IMPORT_REFUSED),
+    );
+  }
+
+  private note(slot: number, text: string): void {
+    const row = this.rows[slot - 1];
+    if (!row) return;
+    row.note.textContent = text;
+    row.note.hidden = false;
   }
 }
 
 export interface PauseActions {
   resume(): void;
   settings(): void;
+  /** Downloads the run's last save (its last dawn's, or its start's) and its marks as a file. */
+  exportSave(): void;
   quit(): void;
 }
 
 /**
  * "Click to resume": a click anywhere but the other buttons or the seed resumes, asking for the pointer lock again. In
- * touch mode it reads "Tap to resume", and a tap needs no lock: Game.requestLock engages the run. Quit to title asks
- * first, as everything since the dawn autosave goes with it (M8).
+ * touch mode it reads "Tap to resume", and a tap needs no lock: Game.requestLock engages the run. Export save downloads
+ * the run's last save as the run holds it (spec §10: a browser clearing its storage must not wipe a long game). Quit
+ * to title asks first, as everything since the dawn autosave goes with it (M8).
  */
 export class PauseMenu extends Layer {
   private readonly heading: HTMLElement;
@@ -235,6 +492,7 @@ export class PauseMenu extends Layer {
     row.append(
       button(doc, 'Resume', () => a.resume(), 'menu-button menu-primary'),
       button(doc, 'Settings', () => a.settings()),
+      button(doc, 'Export save', () => a.exportSave()),
       button(doc, 'Quit to title', () => this.confirm.ask(() => a.quit())),
     );
     this.seedText = el(doc, 'p', 'menu-seed-text');
@@ -261,11 +519,6 @@ export class PauseMenu extends Layer {
     super.hide();
   }
 }
-
-/** The Graphics row's buttons, as [setting, label]. */
-export const GRAPHICS_CHOICES: readonly [QualitySetting, string][] = [['auto', 'Auto'], ['high', 'High'], ['low', 'Low']];
-/** The line under the Graphics row: smoothing (MSAA) belongs to the WebGL context, made once at load. */
-export const GRAPHICS_NOTE = 'Auto picks by device. Smoothing changes on reload.';
 
 /** The look slider's name: a finger looks in touch mode. */
 export const sensitivityLabel = (touch: boolean): string => (touch ? 'Look sensitivity' : 'Mouse sensitivity');
@@ -303,25 +556,50 @@ function controlsTable(doc: Document, heading: string, list: readonly Control[])
   return section;
 }
 
+export type SettingsTab = 'game' | 'controls' | 'graphics' | 'sound';
+/** Settings' tabs, as [tab, label], in order. */
+export const SETTINGS_TABS: readonly [SettingsTab, string][] = [['game', 'Game'], ['controls', 'Controls'], ['graphics', 'Graphics'], ['sound', 'Sound']];
+
 /**
- * Look sensitivity, invert Y, master volume and Graphics, then every control the game answers to: the keys, or in
- * touch mode the thumbs and buttons. Changes apply at once (smoothing only on reload).
+ * Settings, in tabs: Game (look sensitivity and invert Y), Controls (every control the game answers to: the keys, or in
+ * touch mode the thumbs and buttons), Graphics (graphicsMenu.ts) and Sound (master volume). Changes apply at once.
+ * The tabs stay in sight while a long tab scrolls.
  */
 export class SettingsPanel extends Layer {
   private readonly sync: (() => void)[] = [];
+  private readonly box: HTMLElement;
   private readonly sensitivityName: HTMLElement;
-  private readonly back: HTMLButtonElement;
-  /** The control lists now shown, just above Back. */
-  private sections: HTMLElement[] = [];
+  private readonly controls: HTMLElement;
+  private readonly graphicsTab: GraphicsTab;
+  private readonly tabs: { tab: SettingsTab; button: HTMLButtonElement; pane: HTMLElement }[];
   private touch = false;
 
-  constructor(uiRoot: HTMLElement, settings: Settings, onChange: (s: Settings) => void, private readonly debug = false) {
+  /**
+   * `graphics` drives the Graphics tab; `chipInfo` fills its "This computer" box, read afresh each time it is drawn;
+   * `onTest` runs Test again, settling when the test has (null hides the button). `onClose` hears the panel close.
+   */
+  constructor(
+    uiRoot: HTMLElement,
+    settings: Settings,
+    onChange: (s: Settings) => void,
+    graphics: GraphicsController,
+    chipInfo: () => ChipInfo,
+    onTest: (() => Promise<void>) | null,
+    private readonly debug = false,
+    private readonly onClose: () => void = () => {},
+  ) {
     super(uiRoot, 'menu-settings');
     const doc = this.doc;
-    const box = el(doc, 'div', 'menu-box menu-settings-box');
-    box.append(el(doc, 'h2', 'menu-heading', 'Settings'));
+    this.box = el(doc, 'div', 'menu-box menu-settings-box');
+    const tabPanel = (tab: SettingsTab): HTMLElement => {
+      const p = el(doc, 'div', '');
+      p.id = `settings-${tab}`;
+      p.setAttribute('role', 'tabpanel');
+      return p;
+    };
+    const panes: Record<SettingsTab, HTMLElement> = { game: tabPanel('game'), controls: tabPanel('controls'), graphics: tabPanel('graphics'), sound: tabPanel('sound') };
     const [lo, hi] = CONFIG.SETTINGS.sensitivityRange;
-    const slider = (label: string, min: number, max: number, step: number, get: () => number, set: (v: number) => void, show: (v: number) => string) => {
+    const slider = (pane: HTMLElement, label: string, min: number, max: number, step: number, get: () => number, set: (v: number) => void, show: (v: number) => string) => {
       const input = Object.assign(el(doc, 'input', 'menu-slider'), { type: 'range', min: String(min), max: String(max), step: String(step) });
       const value = el(doc, 'span', 'menu-value');
       this.sync.push(() => {
@@ -336,10 +614,10 @@ export class SettingsPanel extends Layer {
       const name = el(doc, 'span', '', label);
       const row = el(doc, 'label', 'menu-setting');
       row.append(name, input, value);
-      box.append(row);
+      pane.append(row);
       return name;
     };
-    this.sensitivityName = slider(sensitivityLabel(false), lo, hi, 0.05, () => settings.sensitivity, (v) => (settings.sensitivity = v), (v) => `${v.toFixed(2)}×`);
+    this.sensitivityName = slider(panes.game, sensitivityLabel(false), lo, hi, 0.05, () => settings.sensitivity, (v) => (settings.sensitivity = v), (v) => `${v.toFixed(2)}×`);
     const invert = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
     this.sync.push(() => (invert.checked = settings.invertY));
     invert.addEventListener('change', () => {
@@ -348,30 +626,38 @@ export class SettingsPanel extends Layer {
     });
     const invertRow = el(doc, 'label', 'menu-setting', 'Invert Y');
     invertRow.append(invert);
-    box.append(invertRow);
-    slider('Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
-    // Graphics: three buttons, the one in use lit. Not a <label>, which would hand a click on its name to Auto.
-    const choices = GRAPHICS_CHOICES.map(([q, text]) => {
-      const b = button(doc, text, () => {
-        settings.quality = q;
-        lit();
-        onChange(settings);
-      }, 'menu-button menu-choice');
-      return { q, b };
+    panes.game.append(invertRow);
+    slider(panes.sound, 'Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
+    this.controls = panes.controls;
+    this.graphicsTab = buildGraphicsTab(doc, graphics, chipInfo, onTest);
+    panes.graphics.append(this.graphicsTab.root);
+
+    const bar = el(doc, 'div', 'menu-tabs');
+    bar.setAttribute('role', 'tablist');
+    bar.setAttribute('aria-label', 'Settings');
+    this.tabs = SETTINGS_TABS.map(([tab, text]) => {
+      const b = button(doc, text, () => this.select(tab), '');
+      b.id = `settings-tab-${tab}`;
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-controls', panes[tab].id);
+      panes[tab].setAttribute('aria-labelledby', b.id);
+      bar.append(b);
+      return { tab, button: b, pane: panes[tab] };
     });
-    const lit = (): void => {
-      for (const { q, b } of choices) b.setAttribute('aria-pressed', String(settings.quality === q));
-    };
-    this.sync.push(lit);
-    const group = el(doc, 'div', 'menu-choices');
-    group.append(...choices.map(({ b }) => b));
-    const graphics = el(doc, 'div', 'menu-setting');
-    graphics.append(el(doc, 'span', '', 'Graphics'), group);
-    box.append(graphics, el(doc, 'p', 'menu-note', GRAPHICS_NOTE));
-    this.back = button(doc, 'Back', () => this.hide(), 'menu-button menu-primary');
-    box.append(this.back);
-    this.root.append(box);
+    // The arrow keys move between the tabs; Tab goes from the one shown into its settings.
+    bar.addEventListener('keydown', (e) => {
+      const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      const at = this.tabs.findIndex((t) => t.button === doc.activeElement);
+      if (step === 0 || at < 0) return;
+      e.preventDefault();
+      const next = this.tabs[(at + step + this.tabs.length) % this.tabs.length];
+      this.select(next.tab);
+      next.button.focus();
+    });
+    this.box.append(el(doc, 'h2', 'menu-heading', 'Settings'), bar, ...this.tabs.map((t) => t.pane), button(doc, 'Back', () => this.hide(), 'menu-button menu-primary'));
+    this.root.append(this.box);
     this.showControls();
+    this.select('game');
   }
 
   /** Touch mode: the slider is "Look sensitivity", and the lists name the thumbs and buttons, not the keys. */
@@ -382,14 +668,31 @@ export class SettingsPanel extends Layer {
   }
 
   private showControls(): void {
-    for (const section of this.sections) section.remove();
-    this.sections = controlSections(this.debug, this.touch).map(([heading, list]) => controlsTable(this.doc, heading, list));
-    this.back.before(...this.sections);
+    this.controls.replaceChildren(...controlSections(this.debug, this.touch).map(([heading, list]) => controlsTable(this.doc, heading, list)));
   }
 
-  open(): void {
+  /** Shows `tab` from its top, the others hidden. */
+  private select(tab: SettingsTab): void {
+    for (const t of this.tabs) {
+      const on = t.tab === tab;
+      t.button.setAttribute('aria-selected', String(on));
+      t.button.tabIndex = on ? 0 : -1;
+      t.pane.hidden = !on;
+    }
+    this.box.scrollTop = 0;
+  }
+
+  open(tab: SettingsTab = 'game'): void {
     for (const f of this.sync) f();
+    this.graphicsTab.render();
+    this.select(tab);
     this.reveal();
+  }
+
+  override hide(): void {
+    if (!this.isOpen) return;
+    super.hide();
+    this.onClose();
   }
 }
 
@@ -398,10 +701,11 @@ export interface EndActions {
   title(): void;
 }
 
-/** "Escaped on day N" or "The maze kept you.", the run's stats and seed, then New Game or Title. */
+/** "Escaped on day N" or "The maze kept you.", the roll call after the final run, the run's stats and seed, then New Game or Title. */
 export class EndScreen extends Layer {
   private readonly heading: HTMLElement;
   private readonly stats: HTMLElement;
+  private readonly roll: HTMLElement;
   private readonly seedText: HTMLElement;
 
   constructor(uiRoot: HTMLElement, a: EndActions) {
@@ -410,10 +714,11 @@ export class EndScreen extends Layer {
     const box = el(doc, 'div', 'menu-box');
     this.heading = el(doc, 'h2', 'menu-heading menu-end-title');
     this.stats = el(doc, 'dl', 'menu-stats');
+    this.roll = el(doc, 'div', 'menu-roll');
     this.seedText = el(doc, 'p', 'menu-seed-text');
     const row = el(doc, 'div', 'menu-row');
     row.append(button(doc, 'New Game', () => a.newGame(), 'menu-button menu-primary'), button(doc, 'Title', () => a.title()));
-    box.append(this.heading, this.stats, this.seedText, row);
+    box.append(this.heading, this.roll, this.stats, this.seedText, row);
     this.root.append(box);
   }
 
@@ -421,6 +726,9 @@ export class EndScreen extends Layer {
     this.root.classList.toggle('won', s.won);
     this.heading.textContent = endTitle(s);
     this.stats.replaceChildren(...endStats(s).flatMap(([k, v]) => [el(this.doc, 'dt', '', k), el(this.doc, 'dd', '', v)]));
+    const lines = s.ending ? rollCall(s.ending) : [];
+    this.roll.replaceChildren(...lines.map((line) => el(this.doc, 'p', 'menu-roll-line', line)));
+    this.roll.hidden = lines.length === 0;
     this.seedText.textContent = `Seed ${s.seed}`;
     this.reveal();
   }

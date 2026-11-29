@@ -1,16 +1,37 @@
+import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { anchorOf, worldToCell, type Dir } from '../core/grid';
-import { BEDROLL_ANCHOR } from '../core/placements';
-import { isOvertime, type RunState } from '../core/rules';
-import { gatePoseAt } from '../core/timeline';
+import { BEDROLL_ANCHOR, SHELTER, footprint } from '../core/baseLayout';
+import type { RunState } from '../core/rules';
 import type { World } from '../core/world';
+import type { NpcId } from '../people/cast';
+import type { StationId } from '../people/duties';
+import type { NpcPose } from '../people/routine';
+import { FREE_RULES, type StoryRules, type StoryUse, type StoryUseKind } from '../story/beat';
+import { exitPrompt } from '../ui/exitPanel';
 import type { PlayerState } from './player';
 
 export type Interaction =
   | { kind: 'page'; page: number }
   | { kind: 'hide'; spot: number }
-  | { kind: 'exit' }
-  | { kind: 'bedroll' };
+  /** The exit's panel; `cold` is the exit's line when it will not answer (C22, exitPrompt), and E then does nothing. */
+  | { kind: 'exit'; cold?: string }
+  | { kind: 'bedroll' }
+  | { kind: 'talk'; npc: NpcId }
+  /** The duty board: it says today's duty (game/duties). */
+  | { kind: 'board' }
+  /** A station with work to start (a field whose bed needs work, the tree to fell, the hearth...), and what E begins there. */
+  | { kind: 'duty'; station: StationId; prompt: string }
+  /** The running task's station, with what E does there now (its step's prompt and the Use button's verb). */
+  | { kind: 'task'; prompt: string; verb: string }
+  /** The cookhouse's serving table (game/baseLife): eat a meal there now, or else take a bowl to give someone. */
+  | { kind: 'cookhouse'; eat: boolean }
+  /** The runner test's start post: take the test, or run the course again once it has been passed. */
+  | { kind: 'runnerTest'; again: boolean }
+  /** The Chart House board: it says the zones' chart. */
+  | { kind: 'chartBoard' }
+  /** Something the story offers here (StoryUse): what E does, in the story's own words, and the Use button's verb. */
+  | { kind: 'story'; use: StoryUseKind; prompt: string; verb: string };
 
 /** A target counts within this many metres of its anchor... */
 export const REACH = 1.6;
@@ -18,43 +39,118 @@ export const REACH = 1.6;
 export const VIEW_HALF_ANGLE = Math.PI / 3;
 
 const COS_VIEW = Math.cos(VIEW_HALF_ANGLE);
+const SHELTER_BOX = footprint(SHELTER);
 
-/** Sleep is allowed at night, or at dusk once the gates are fully shut; never in overtime, where a night must be lived. */
+/**
+ * Sleep is allowed only once the night has begun properly: the gates shut, the big shift done and the Husks' scream
+ * over (NIGHTS.sleepAfter). Every night, without end.
+ */
 export function canSleep(tp: TimePoint): boolean {
-  if (isOvertime(tp.day)) return false;
-  return tp.phase === 'night' || (tp.phase === 'dusk' && gatePoseAt(tp) >= 1);
+  return tp.phase === 'night' && tp.t >= CONFIG.NIGHTS.sleepAfter;
 }
 
 /**
- * The target the player would use with E: the nearest anchor within REACH and inside the view cone. A wall-mounted
- * target answers only from inside its own cell, so nothing is ever used through the wall behind it. (From any other
- * cell its anchor is out of reach anyway, or behind that wall.)
+ * A use target a run system adds (RunSystem.anchors): `target` answers within `reach` m of (x, z), inside the view
+ * cone. The built-in targets are priority 0; a higher priority in reach and view wins over any nearer lower one, so a
+ * running task (priority 2) always owns its press.
  */
-export function findInteraction(p: PlayerState, world: World, run: RunState, tp: TimePoint): Interaction | null {
+export interface UseAnchor {
+  x: number;
+  z: number;
+  reach: number;
+  target: Interaction;
+  priority: number;
+}
+
+/**
+ * The target the player would use with E: of the anchors in reach and inside the view cone, the highest priority, then
+ * the nearest. The built-in targets are priority 0 with REACH; `extra` (the run systems' anchors) bring their own. A
+ * wall-mounted target answers only from inside its own cell, and the bedroll only from inside the shelter, so nothing is
+ * ever used through the wall behind it. (From anywhere else its anchor is out of reach anyway, or behind that wall.)
+ * `rules` are the story's (StorySystem.rules()): the exit's panel answers only while they make it live, and the bedroll
+ * only while they allow sleep.
+ */
+export function findInteraction(
+  p: PlayerState, world: World, run: RunState, tp: TimePoint, extra: readonly UseAnchor[] = NO_ANCHORS, rules: Readonly<StoryRules> = FREE_RULES,
+): Interaction | null {
+  // Every frame: no closure and no iterator here (they were most of this call's garbage), only a target once one is found.
   const here = worldToCell(p.x, p.z);
-  const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+  const b = BEST;
+  b.x = p.x;
+  b.z = p.z;
+  b.fx = Math.sin(p.yaw);
+  b.fz = -Math.cos(p.yaw);
+  b.priority = -Infinity;
+  b.dist = Infinity;
   let best: Interaction | null = null;
-  let bestDist = Infinity;
 
-  /** True, and the new best distance, when the anchor at (x, z) is in reach, in view and nearer than the best. */
-  const better = (x: number, z: number): boolean => {
-    const dx = x - p.x, dz = z - p.z;
-    const d = Math.hypot(dx, dz);
-    if (d > REACH || d >= bestDist) return false;
-    // Standing on the anchor counts as facing it.
-    if (d > 1e-6 && (dx * fx + dz * fz) / d < COS_VIEW) return false;
-    bestDist = d;
-    return true;
-  };
-  const onWall = (cell: number, side: Dir): boolean => {
-    if (cell !== here) return false;
-    const a = anchorOf(cell, side);
-    return better(a.x, a.z);
-  };
-
-  for (const pp of world.pages) if (!run.pages[pp.page - 1] && onWall(pp.cell, pp.side)) best = { kind: 'page', page: pp.page };
-  for (const h of world.hideSpots) if (onWall(h.cell, h.side)) best = { kind: 'hide', spot: h.id };
-  if (onWall(world.exit.cell, world.exit.side)) best = { kind: 'exit' };
-  if (canSleep(tp) && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z)) best = { kind: 'bedroll' };
+  const pages = world.pages, spots = world.hideSpots;
+  for (let i = 0; i < pages.length; i++) {
+    const pp = pages[i];
+    if (!pp.held && !run.pages[pp.page - 1] && onWall(here, pp.cell, pp.side)) best = { kind: 'page', page: pp.page };
+  }
+  for (let i = 0; i < spots.length; i++) if (onWall(here, spots[i].cell, spots[i].side)) best = { kind: 'hide', spot: spots[i].id };
+  if (onWall(here, world.exit.cell, world.exit.side)) {
+    const cold = exitPrompt(tp, rules.exitLive);
+    best = cold === null ? { kind: 'exit' } : { kind: 'exit', cold };
+  }
+  // The sealed door has no anchor of its own: the Husk's core opens it, at its socket (the story's use, Task 26).
+  const inShelter = p.x >= SHELTER_BOX.minX && p.x <= SHELTER_BOX.maxX && p.z >= SHELTER_BOX.minZ && p.z <= SHELTER_BOX.maxZ;
+  if (rules.sleep && canSleep(tp) && inShelter && better(BEDROLL_ANCHOR.x, BEDROLL_ANCHOR.z, REACH, 0)) best = { kind: 'bedroll' };
+  for (let i = 0; i < extra.length; i++) {
+    const a = extra[i];
+    if (better(a.x, a.z, a.reach, a.priority)) best = a.target;
+  }
   return best;
+}
+
+const NO_ANCHORS: readonly UseAnchor[] = Object.freeze([]);
+
+/**
+ * findInteraction's search so far: where the player stands and faces, and the best target's priority and distance.
+ * One for the module, set afresh by each call (which never runs inside itself).
+ */
+const BEST = { x: 0, z: 0, fx: 0, fz: 0, priority: -Infinity, dist: Infinity };
+
+/**
+ * True, and the new best priority and distance, when the anchor at (x, z) is in `reach`, in view, and above the best's
+ * priority or as high and nearer.
+ */
+function better(x: number, z: number, reach = REACH, priority = 0): boolean {
+  const b = BEST;
+  if (priority < b.priority) return false;
+  const dx = x - b.x, dz = z - b.z;
+  const d = Math.hypot(dx, dz);
+  if (d > reach || (priority === b.priority && d >= b.dist)) return false;
+  // Standing on the anchor counts as facing it.
+  if (d > 1e-6 && (dx * b.fx + dz * b.fz) / d < COS_VIEW) return false;
+  b.priority = priority;
+  b.dist = d;
+  return true;
+}
+
+/** A wall-mounted target, which answers only from inside its own cell (`here`), at the built-in reach and priority. */
+function onWall(here: number, cell: number, side: Dir): boolean {
+  if (cell !== here) return false;
+  const a = anchorOf(cell, side);
+  return better(a.x, a.z, REACH, 0);
+}
+
+/**
+ * Everyone on stage can be talked to (spec §6.4): one anchor each where they stand, within CONFIG.PEOPLE.talkReach and
+ * at the built-in targets' priority, 0, so the nearest of them and the built-in targets wins. Asleep, out past the gate
+ * or out on a run (activity 'away', on stage when the maze shows them), nobody answers.
+ */
+export function talkAnchors(poses: readonly NpcPose[]): UseAnchor[] {
+  return poses.filter((p) => p.onStage && p.activity !== 'away').map((p) => ({
+    x: p.x, z: p.z, reach: CONFIG.PEOPLE.talkReach, target: { kind: 'talk', npc: p.id }, priority: 0,
+  }));
+}
+
+/**
+ * The story's uses (Beat.uses) as use targets: each where the story puts it, within its own reach and at its own
+ * priority, so a use the story ranks above a talk (priority 0) wins at the same spot.
+ */
+export function storyAnchors(uses: readonly StoryUse[]): UseAnchor[] {
+  return uses.map((u) => ({ x: u.x, z: u.z, reach: u.reach, priority: u.priority, target: { kind: 'story', use: u.use, prompt: u.prompt, verb: u.verb } }));
 }

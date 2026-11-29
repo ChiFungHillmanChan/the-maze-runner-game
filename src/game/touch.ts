@@ -5,16 +5,23 @@ import type { MoveInput } from './player';
 // Touch mode's rules, apart from the DOM (ui/touchControls.ts): when it is on, the stick, look and finger tracking,
 // engagement (touch mode's pointer lock) and when the controls are up.
 
-/** A frame of the touch controls, with InputFrame's meanings. The map pen has no button: it is Draw on the Map tab. */
+/**
+ * A frame of the touch controls, with InputFrame's meanings: `crouch` is a tap of the Crouch button. The map pen has no
+ * button: it is Draw on the Map tab.
+ */
 export interface TouchFrame extends MoveInput {
   /** Use, once per tap. */
   interact: boolean;
+  /** The Use button's finger is down (FingerTracker.useHeld): a hold step counts while it is. */
+  useHeld: boolean;
   /** Lantern, once per tap. */
   lantern: boolean;
   /** Journal, once per tap. */
   journal: boolean;
   /** Pause, once per tap. */
   pause: boolean;
+  /** The Skip button's finger is down (FingerTracker.skipHeld): in a scene, a hold skips it. */
+  skipHeld: boolean;
 }
 
 /** The touch controls as Input reads them. */
@@ -25,8 +32,11 @@ export interface TouchInput {
   poll(): TouchFrame;
 }
 
-/** Where a finger landed: the stick walks, look turns the view. Buttons take their own fingers. */
-export type Zone = 'stick' | 'look';
+/**
+ * Where a finger landed: the stick walks, look turns the view. Buttons take their own fingers; the Use button's is
+ * tracked too (`use`), since a hold step counts while it stays down, and so is the Skip button's (`skip`), held to skip a scene.
+ */
+export type Zone = 'stick' | 'look' | 'use' | 'skip';
 
 /** What changes whether the run has the player in touch mode. Portrait and landscape: the device turned. */
 export type EngageEvent = 'resume' | 'pause' | 'hidden' | 'portrait' | 'landscape';
@@ -56,7 +66,7 @@ export function pressEndsTouch(mode: TouchMode, pointerType: string): boolean {
 }
 
 /** The zone a finger landing at screen x takes, on a screen `width` px wide. */
-export function zoneAt(x: number, width: number): Zone {
+export function zoneAt(x: number, width: number): 'stick' | 'look' {
   return x < CONFIG.TOUCH.stickZone * width ? 'stick' : 'look';
 }
 
@@ -91,17 +101,43 @@ export function engagedAfter(engaged: boolean, e: EngageEvent): boolean {
   }
 }
 
+/** The Crouch button's label: what a tap on it will do. */
+export function crouchLabel(crouched: boolean): 'Crouch' | 'Stand' {
+  return crouched ? 'Stand' : 'Crouch';
+}
+
+/** A frame's taps on the touch buttons: TouchFrame's once-per-tap fields. */
+export type TouchTaps = Pick<TouchFrame, 'interact' | 'crouch' | 'lantern' | 'journal' | 'pause'>;
+
+/**
+ * A frame of the touch controls from the fingers (FingerTracker.take) and the taps since the last, as TouchSource.poll
+ * sends it. The stick never stands a crouched player up (ruling P2-R20): at full tilt they creep on at CROUCH.walk,
+ * and only the Stand button gets them up (a keyboard's Shift still does). `crouched` is the player as the button shows
+ * them (setCrouched). A tap on it this frame turns that over, so a tap on Stand at full tilt gets up and sprints at
+ * once, and a tap on Crouch creeps at once. `useHeld` and `skipHeld` are the Use and Skip buttons' fingers, still down
+ * (FingerTracker.useHeld, skipHeld).
+ */
+export function touchFrame(move: Omit<MoveInput, 'crouch'>, taps: TouchTaps, crouched: boolean, useHeld = false, skipHeld = false): TouchFrame {
+  const creeping = crouched !== taps.crouch;
+  return { ...move, ...taps, useHeld, skipHeld, sprint: move.sprint && !creeping };
+}
+
 /** Whether the "turn your device sideways" card is up: touch mode is landscape only. A tall desktop window plays on. */
 export function shouldGate(env: { touch: boolean; portrait: boolean }): boolean {
   return env.touch && env.portrait;
 }
 
+/** Which of the touch controls are up: all of them, only the Skip button, or none. */
+export type ControlsShown = 'all' | 'skip' | 'none';
+
 /**
- * Whether the touch controls are up: in touch mode, while the run plays, and under the journal while the pen draws.
- * Any other pause has a menu, the exit panel or the end screen up, and they hide.
+ * Which touch controls are up: in touch mode, all of them while the run plays and under the journal while the pen
+ * draws, and only Skip while a scene plays. Any other pause has a menu, the exit panel or the end screen up, and they hide.
  */
-export function controlsShown(touch: boolean, reason: PauseReason | null, drawing: boolean): boolean {
-  return touch && (reason === null || (reason === 'menu' && drawing));
+export function controlsShown(touch: boolean, reason: PauseReason | null, drawing: boolean): ControlsShown {
+  if (!touch) return 'none';
+  if (reason === null || (reason === 'menu' && drawing)) return 'all';
+  return reason === 'scene' ? 'skip' : 'none';
 }
 
 interface Finger {
@@ -114,8 +150,9 @@ interface Finger {
 }
 
 /**
- * Every finger on the controls, each by its pointerId: one on the stick and one looking at most, so two thumbs walk
- * and look at once. A finger lifted or cancelled lets go of whatever it held, so the player never walks on alone.
+ * Every finger on the controls, each by its pointerId: one on the stick, one looking, one on the Use button and one on
+ * the Skip button at most, so two thumbs walk and look at once, or one holds Use. A finger lifted or cancelled lets go
+ * of whatever it held, so the player never walks on alone and no hold step (or skip) counts on.
  */
 export class FingerTracker {
   private readonly fingers = new Map<number, Finger>();
@@ -171,8 +208,18 @@ export class FingerTracker {
     return { x: f.x0, y: f.y0, dx: dx * k + 0, dy: dy * k + 0 };
   }
 
+  /** Whether the Use button's finger is down: held from its pointerdown until it lifts, is cancelled or is released. */
+  get useHeld(): boolean {
+    return this.held('use') !== null;
+  }
+
+  /** Whether the Skip button's finger is down: held from its pointerdown until it lifts, is cancelled or is released. */
+  get skipHeld(): boolean {
+    return this.held('skip') !== null;
+  }
+
   /** This frame's walk and look. The look travel is consumed; the stick holds as long as its finger does. */
-  take(): MoveInput {
+  take(): Omit<MoveInput, 'crouch'> {
     const s = this.held('stick');
     const walk = s ? stickVector(s.x - s.x0, s.y - s.y0) : { forward: 0, strafe: 0, sprint: false };
     const k = CONFIG.TOUCH.lookScale;

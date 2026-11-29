@@ -1,39 +1,74 @@
 // Every tuning constant from the spec lives here. Per-night arrays are indexed by night - 1.
 export const CONFIG = {
   // Grid and walls
-  GRID: 31,
+  GRID: 155,
   CELL: 4,
-  WALL_H: 10,
+  WALL_H: 30,
   WALL_T: 0.6,
-  YARD_MIN: 12,
-  YARD_MAX: 18,
+  YARD_MIN: 60,
+  YARD_MAX: 94,
   BRAID: 0.35,
   SHIFT_WALL_FRACTION: 0.1,
   /** A night wave re-rolls its sectors' shift walls up to this many times to find a valid arrangement. */
   WAVE_ATTEMPTS: 50,
-  /** Share of the shifting sectors' shift walls that must change for a wave candidate to count. */
+  /** Share of a wave's moving shift walls that must change for a wave candidate to count. */
   WAVE_MIN_CHANGE: 0.3,
-  /** Inclusive ring-distance band (from the Yard centre) where sector landmarks may stand. */
-  LANDMARK_RING: [6, 11],
+  /** Inclusive ring-distance bands (from the Yard centre) for each zone's landmarks: slot i of every zone stands in band i. */
+  LANDMARK_RINGS: [[22, 34], [38, 52], [56, 70]],
 
-  // Clock (seconds)
-  DAY: 240,
+  // Clock (seconds). Days run on without end: the gates close over the last GATE_CLOSE s of every dusk and open over
+  // the first GATE_CLOSE s of every dawn. The clock never ends the run.
+  DAY: 600,
   DUSK: 60,
   NIGHT: 150,
   DAWN: 15,
   GATE_CLOSE: 15,
-  /** The nights whose gates close at dusk, 1..DAYS. Overtime follows: from day DAYS + 1 the gates stay open, sleep is refused, a catch ends the run, every vault opens and every night has the last HUSKS_PER_NIGHT entry's Husks. The clock never ends the run. */
-  DAYS: 7,
-  WAVE_TIMES: [5, 75, 135],
-  SHIFT_DURATION: 9,
+  /** Night times of the three wall waves: wave 1, the big shift, at nightfall; waves 2 and 3 settle tonight's zones. */
+  WAVE_TIMES: [0, 75, 135],
+  /** Seconds a moving shift wall takes to slide into place. */
+  SHIFT_DURATION: 10,
   VAULT_DOOR_TIME: 3,
-  SHIFT_SECTORS: [2, 2, 2, 3, 3, 3, 3],
-  VAULT_NIGHTS: [[2, 4, 6], [3, 5, 6]],
+  /**
+   * The vault doors and the core door, which sink into the floor: one blocks the way (the player and the Husks' paths
+   * alike) until its top is down to `blockAbove` metres, below the eye, so the camera never passes through stone.
+   */
+  DOORS: { blockAbove: 1 },
+  /** Vault i opens on every night that is a multiple of VAULT_PERIODS[i], between waves 2 and 3. */
+  VAULT_PERIODS: [2, 3],
   VAULT_WARN: 15,
   /** Vaults sit in dead ends at least this ring distance from the Yard centre. */
-  VAULT_MIN_RING: 11,
+  VAULT_MIN_RING: 55,
 
-  HUSKS_PER_NIGHT: [2, 3, 3, 4, 5, 5, 6],
+  /**
+   * The warning plaques over the vault doors and the core door (ruling R17): the height of the mark's centre, a lintel
+   * well above the player's head. Low enough that, looking level, the mark is in view from a cell and a half out from
+   * the door line (inside the night fog, where the warning pulse plays), and that from the middle of a vault the player
+   * can look up at the inner one without reaching the pitch limit.
+   */
+  PLAQUES: { markY: 5.5 },
+
+  /**
+   * The nights. Each night `zonesMin..zonesMax` zones move (zonesForNight): wave 1 moves all of them, wave 2 only the
+   * first and wave 3 only the second. The Husks rise at `riseAt` s, once wave 1 is done, screaming as they rise; the
+   * bedroll takes the player from `sleepAfter` s, once the scream is over.
+   */
+  NIGHTS: { zonesMin: 2, zonesMax: 3, riseAt: 11, sleepAfter: 14 },
+
+  /**
+   * The sealed zone: a `size` × `size`-cell block in one corner of the grid, behind the core door. It holds the exit.
+   * Once opened, the door sinks into the floor over `doorTime` real seconds and stays open.
+   */
+  SEALED: { size: 20, doorTime: 3 },
+
+  /**
+   * The Husks: `perZone` burrows in every zone, one Husk out of each every night, at ring `minRing` or more and at least
+   * `spacing` cells apart (Chebyshev) within the zone where it has room (placeBurrows relaxes the spacing by 1 until
+   * they fit, never below 3). Only a Husk within `activeRadius` cells (Chebyshev) of the player steps; the rest stand
+   * frozen, unseen. A* gives up after `maxNodes` expansions, so a Husk chasing a player it cannot reach never searches
+   * the whole maze. The figures own no lights: `lights` pooled point lights, always in the scene, go each frame to the
+   * figures nearest the player (ruling R7), so every lit shader sees that many Husk lights however many Husks are out.
+   */
+  HUSKS: { perZone: 15, minRing: 24, spacing: 8, activeRadius: 28, maxNodes: 4000, lights: 6 },
 
   PLAYER: {
     radius: 0.35,
@@ -60,7 +95,7 @@ export const CONFIG = {
     searchTime: 12,
     sniffTime: 4,
     flushStun: 1.0,
-    /** Seconds a Husk takes to rise out of its burrow at nightfall; it hunts only once it is out. */
+    /** Seconds a Husk takes to rise out of its burrow (from NIGHTS.riseAt); it hunts only once it is out. */
     emerge: 2,
     /** Seconds between A* repaths while chasing. */
     repath: 0.5,
@@ -81,8 +116,17 @@ export const CONFIG = {
   /** How far the player takes in cells for the journal map: by day and dawn, and at dusk or night without the lantern. */
   SIGHT_DAY: 20,
   SIGHT_DARK: 6,
-  FOG_DAY: 60,
+  /** Metres to where the fog hides everything: by day, and at night. The camera's far plane follows it (FAR_PLANE). */
+  FOG_DAY: 110,
   FOG_NIGHT: 25,
+  /**
+   * The camera's far plane, past which nothing is drawn, follows the fog's end: as far past it, in proportion, as
+   * `dayMargin` m is past the day fog, but always at least `minMargin` m past it. 130 m by day; 35 m under the 25 m
+   * night fog, so the night spends no draw calls on what the fog hides. As the fog closes in from the day's, the sky's
+   * background blends to the fog colour over its first `blend` m, and only then does the far plane come in (skyView), so
+   * nothing is ever cut against a background that differs from the fog (R17, the dusk seam).
+   */
+  FAR_PLANE: { dayMargin: 20, minMargin: 10, blend: 20 },
   PAGES: 6,
   GLYPHS: 12,
 
@@ -105,18 +149,23 @@ export const CONFIG = {
   },
 
   /**
-   * At nightfall every Husk screams once from its burrow: each starts 0..stagger s late, at a pitch varied by
-   * ±pitchSpread, and lasts minLength..maxLength s, so together they are a ragged chorus.
+   * As they rise (NIGHTS.riseAt) the Husks scream from their burrows, the `maxVoices` nearest the player only: each
+   * starts 0..stagger s late, at a pitch varied by ±pitchSpread, and lasts minLength..maxLength s, so together they
+   * are a ragged chorus.
    */
-  SCREAM: { stagger: 1.5, pitchSpread: 0.2, minLength: 1.2, maxLength: 2 },
+  SCREAM: { stagger: 1.5, pitchSpread: 0.2, minLength: 1.2, maxLength: 2, maxVoices: 8 },
 
   /**
    * Map marks: the strokes the player pens on the journal map. Units are grid cells, the map's own toGrid space (0..GRID).
    * maxStrokes/maxPoints bound memory and the save; minStep thins the points a stroke keeps; eraseRadius is how close
-   * the eraser must pass to a stroke to take it. clearWindowMs: the pen's Clear wipes the marks only on a second tap
-   * this soon (ms) after the first.
+   * the eraser must pass to a stroke to take it, in cells, where no map scale is given. erasePx: the same reach on the
+   * zoomable journal map, in CSS px, so it is the same on screen at every zoom (about what 0.6 cells was on the
+   * 31-cell map). clearWindowMs: the pen's Clear wipes the marks only on a second tap this soon (ms) after the first.
    */
-  MARKS: { maxStrokes: 300, maxPoints: 2000, minStep: 0.12, eraseRadius: 0.6, clearWindowMs: 3000 },
+  MARKS: { maxStrokes: 300, maxPoints: 2000, minStep: 0.12, eraseRadius: 0.6, erasePx: 11, clearWindowMs: 3000 },
+
+  /** Save slots. overwriteWindowMs: New Game on a filled slot starts only on a second tap this soon (ms) after the first. */
+  SAVES: { overwriteWindowMs: 3000 },
 
   /**
    * Touch mode's controls. stickRadius: px from where the thumb landed to the stick's ring, which is full tilt; a push
@@ -127,13 +176,16 @@ export const CONFIG = {
   TOUCH: { stickRadius: 56, sprintAt: 0.95, deadZone: 0.12, lookScale: 1.6, stickZone: 0.45 },
 
   /**
-   * Graphics tiers and the adaptive render scale. A tier sets the smoothing (MSAA, fixed when the game loads), the
+   * Graphics tiers and the adaptive render scale. A tier sets the smoothing (MSAA, applied at once), the
    * sharpness cap (the most device pixels per CSS pixel it draws) and the sun's shadow map size (0: no shadows). The
    * render scale multiplies the cap between minScale and 1, by `step`: after each `window` s of play, an average below
    * lowFps lowers it, and two windows in a row above highFps raise it. A step down whose next window is not at least
    * minGain (a share) faster is undone, and the scale then holds (a frame-rate cap, not the GPU). No frame counts for
-   * more than maxFrame s, so one hitch (a GC pause, a shader compile) can't make a window slow; a step's gain still
-   * shows on a device as slow as 1 / maxFrame (4) fps. Auto takes a touch screen whose short side is tabletShortSide
+   * more than maxFrame s, so one hitch (a GC pause, a shader compile) is one slow frame: it cannot make a window slow
+   * at 60 fps, but at about 45-51 fps it can (a 0.25 s frame in a 2 s window reads as about 7/8 of the true frame
+   * rate f, plus 0.5 fps), so KeepSmooth also leaves out frames over a second, the window after an effect step, and
+   * once a check window that held a hitch; a step's gain
+   * still shows on a device as slow as 1 / maxFrame (4) fps. Auto takes a touch screen whose short side is tabletShortSide
    * CSS px or more for a tablet (medium), and a smaller one for a phone (low).
    */
   QUALITY: {
@@ -151,6 +203,161 @@ export const CONFIG = {
     minGain: 0.1,
     maxFrame: 0.25,
   },
+
+  /**
+   * The people. height: metres a person stands once drawn, head shrunk (render/characters PROPORTIONS); the bind pose
+   * is PROPORTIONS.grow times this. radius: metres a person keeps from anything solid, where they stand and along every
+   * walk (people/walkGraph segmentClear). walk and jog: their speeds in m/s; runners jog every walk. jitter: seconds
+   * either way a routine stop's start is moved by, day by day (people/routine stopsFor). yieldMax: seconds at most a
+   * walking person waits for the player on their path before walking through (ruling C2); every walk leaves twice that
+   * before the next stop, so a walk is held that long at most in all (people/sim). yieldDist: metres from the player
+   * inside which the route just ahead of a walker counts as blocked. talkReach: metres from someone within which E or
+   * Use talks to them (game/interact talkAnchors), in the view cone as every use target is.
+   * draw (render/people): nobody is drawn past `far` m or out of view; within `animate[tier]` m a figure's animation
+   * steps every frame, and further out every `slowEvery`th frame on the time summed since; figures cast shadows only on
+   * High and only within `shadow` m.
+   */
+  PEOPLE: {
+    height: 1.75, radius: 0.35, walk: 2.0, jog: 3.2, jitter: 15, yieldMax: 3, yieldDist: 0.9, talkReach: 2.0,
+    draw: { far: 60, animate: { high: 35, medium: 30, low: 20 }, slowEvery: 4, shadow: 25 },
+  },
+
+  /**
+   * Trust (spec §6.5): each person's in the newcomer, 0..max, from their trustStart (people/cast). It reads as four
+   * levels, each from one of `levels` up (people/state trustLevel). The rest is what each event moves it by
+   * (people/state applyTrust): meeting them (`intro`, once ever); a talk, a duty worked beside them and a meal brought
+   * to them, once a day each; a step of their story; and being caught creeping up on them (`spied`, once a day).
+   * Phase 4's four: bringing Ivo home (`rescue`), leaving him out (`abandon`), breaking one of the rules (`rule`), and
+   * confronting a whisperer (`confront`).
+   */
+  TRUST: {
+    max: 100, levels: [25, 50, 75], intro: 5, talk: 1, duty: 8, meal: 6, storyStep: 10, spied: -10,
+    rescue: 15, abandon: -10, rule: -4, confront: -5,
+  },
+
+  /**
+   * Conversations (spec §6.4; people/talk TalkSession). openGrace: real seconds after a talk opens in which a reply
+   * pick is ignored, so the E or Use press that opened it never also chooses one (Review Focus 3). Real seconds, since
+   * the talk pause holds the game clock.
+   */
+  TALK: { openGrace: 0.25 },
+
+  /**
+   * Duties and their mini-tasks (spec §6.5; people/tasks). `beat` s between the beats of a rhythm, a press within
+   * `beatWindow` s of one counting; `hold` s held for one count of a hold; `reach` m from a station the task counts
+   * there; `leave` m from its station the task is dropped; `walkFor` m/s the walk minSeconds times a task by; `near` m
+   * within which a person works beside you (their duty trust); `sharpTools` the counts' scale once Ewan has sharpened
+   * your tools (his special, ruling C11).
+   */
+  DUTIES: { beat: 0.8, beatWindow: 0.25, hold: 0.8, reach: 2.2, leave: 12, walkFor: 4, near: 15, sharpTools: 0.75 },
+
+  /** Crops (people/crops): a sown bed ripens after `growDays` dawns on which it was watered. */
+  CROPS: { growDays: 3 },
+
+  /**
+   * The whisperers' meetings (ruling C4; people/cover seenBy): standing at their meeting, they see the player within
+   * `notice` m unless cover is between, and break up. Low cover right by a watcher hides nothing: the last
+   * `watcherClear` m of the line to them is theirs to see over.
+   */
+  WHISPER: { notice: 10, watcherClear: 1.5 },
+
+  /**
+   * Crouch (ruling C3; C or the Crouch button toggles it, Shift stands you up and sprints): a slower `walk` in m/s,
+   * the eye lowered to `eye` m, easing there and back over `ease` s. A Husk's close sense (HUSK.proximity) shrinks to
+   * `huskProximity` m, and steps play at `stepVolume`, `stepInterval` times as far apart as walking ones.
+   */
+  CROUCH: { walk: 1.8, eye: 1.0, ease: 0.2, huskProximity: 1.2, stepVolume: 0.35, stepInterval: 1.4 },
+
+  /**
+   * The cage (spec §6.6): it comes up every `every` days with `supplies` for the stores (ruling C9; people/cage
+   * cageArrive), and on an arrival's day with them instead. It starts up at `riseAt` s of the day phase, its hatch opens
+   * over `hatch` s and the lift takes `liftSeconds` s, so an arrival stands on the rim from riseAt + hatch +
+   * liftSeconds (people/cage arriveAt).
+   */
+  CAGE: { every: 7, riseAt: 60, hatch: 2, liftSeconds: 8, supplies: { seeds: 6, cloth: 2, herbs: 1 } },
+
+  /**
+   * Meals (ruling C10; people/state canEat): one eaten at the cookhouse at breakfast or supper makes the next day's
+   * sprint last `sprintBonus` times PLAYER.sprintSeconds, once a day.
+   */
+  MEALS: { sprintBonus: 1.5 },
+
+  /**
+   * The passages (Phase 3): each night's shift also raises `min` to `max` locks, passages shut until the next nightfall. Each lock
+   * must force a detour of at least `minDetour` cells in the state that follows. Each lock count, from the number wanted
+   * down to 1, gets `tries` draws; when none of them fits, fewer locks are planned.
+   */
+  LOCKS: { min: 2, max: 3, minDetour: 24, tries: 12 },
+
+  /**
+   * The runner test (spec §7, beat 5), offered from day `day`: a course east along a line `fromWall` m inside the south wall,
+   * `limit` s to run it, starting `startIn` m in from the wall's west end. The player passes pairs of posts `halfWidth` m
+   * either side of the line at each x of `flags` (the middle pair east of the south gate's mouth, ruling P3-X14), straying
+   * no more than `stray` m, and finishes with a sprint slam into the east wall: a sprinting step that moves under
+   * `slamShare` of what was intended, right after a sprinting step that moved at least `slamShare` of it. The test is armed
+   * `armFor` s from the start post, which answers within `reach` m.
+   */
+  RUNNER_TEST: {
+    day: 6, limit: 27, fromWall: 3.7, startIn: 6.7, flags: [-30, 10, 30], halfWidth: 3.5, stray: 5, armFor: 20, reach: 2.2,
+    slamShare: 0.4,
+  },
+
+  /**
+   * The runners' days: each NPC runner is out between `leave` and `back` s of the cycle, jogging at least `speed`
+   * m/s (the slowest jog, not an average; spare time becomes stops) and never above `maxSpeed`. The chart takes the
+   * latest day, within `lookBack` days, on which a runner ran a zone and came home.
+   */
+  RUNNERS: { leave: 60, back: 440, speed: 3.2, maxSpeed: 4.5, lookBack: 30 },
+
+  /**
+   * The Chart House map: `forecast` is how many nights past the coming one a forecast covers, Pell's (`pell`) or the
+   * rescue's (`rescue`). Both cover the same nights (spec §8: "tomorrow and the two nights after"); Pell's comes later,
+   * from day `pellDay`, and without the rescue's jump in trust. The board answers within `boardReach` m. The corner mini map
+   * spans `mini.span` cells and is `mini.size` px square (`mini.touchSize` in touch mode).
+   */
+  MAP: { forecast: { pell: 3, rescue: 3 }, pellDay: 22, boardReach: 2.2, mini: { span: 24, size: 132, touchSize: 104 } },
+
+  // Phase 4, the story: each block's starting values. The task that reads a block says there what its fields mean, and
+  // tuning (the last task) moves them within what the tests pin. Times are seconds, distances metres, unless a name says cells.
+
+  /** The days each story window first opens (`windows`; the test's and Pell's are Phase 3's), and the story's small counts. */
+  STORY: { windows: { rescue: 15, whisper: 20, council: 40 }, placePartners: 3, greetDays: 3, fastTest: 23 },
+
+  /** Scenes: the skip hold, the letterbox bars, subtitle reading time, the longest a scene may run, and when staged people are released. */
+  SCENES: {
+    skipHold: 0.5, letterbox: 0.12, barsIn: 0.4, readRate: 15, readMin: 1.5, trailerMax: 10, gateMax: 8,
+    sceneMax: 90, endEye: 0.05, releaseUnseen: 0.5, releaseMax: 20,
+  },
+
+  /** The newcomer's name: its length in letters, at least `min` and at most `max` (story/names). */
+  NAME: { min: 1, max: 16 },
+
+  /** Escorts: how far behind the player a follower or the final column keeps, how long a guide waits, the player's trail, and the tour's reach. */
+  ESCORT: { spacing: 1.2, columnSpacing: 1.4, guideWait: 8, trailStep: 0.25, trail: 400, tourReach: 4, tourLeave: 25 },
+
+  /** The gate blocks: the trigger line inside the opening, and the placing time. */
+  GATES: { trigger: 2, placeIn: 4 },
+
+  /** The first run: how long Mara's offer waits, how close it is set off, and `margin` s to spare before the gates close. */
+  FIRST_RUN: { waitUntil: 300, reach: 6, margin: 30 },
+
+  /** The rescue: when it can start, the spare time to get back, how far the call and the cache are, the pace carried, and the Husks' guard and draw. */
+  RESCUE: {
+    minT: 420, leaveSpare: 20, ivoSteps: [6, 14], cacheSteps: [3, 8], reach: 3, cryEvery: 6, pace: 0.5,
+    guard: 12, breach: 1.5, drawEvery: 30, noiseNear: 16, drawCells: 20, catch: 1.0,
+  },
+
+  /** Overhearing: how near and how long to hear a fragment, how many there are, and how many make the sense. */
+  OVERHEAR: { range: 8, seconds: 10, fragments: 6, needed: 4 },
+
+  /** The fire trap: its cost in resin and logs, the lure and how far it is heard, the blaze, and the brand's swings. */
+  FIRE: {
+    resin: 3, logs: 4, lureEvery: 10, hear: 30, burnRadius: 1.5, brandSwings: 6, swingReach: 3,
+    repelReach: 3.5, repelSeconds: 4, swingCooldown: 2, useReach: 2,
+  },
+
+  /** The final run: the trust a person needs to join, when the column forms, what a catch and a wrong lock cost, and the brands. */
+  FINAL: { trustLevel: 2, holdAt: 148, catch: 1.0, wrongLock: 3, gateIn: 4, brands: 3 },
 
   /** Player settings as a fresh install has them, and the range the sensitivity slider covers. */
   SETTINGS: {

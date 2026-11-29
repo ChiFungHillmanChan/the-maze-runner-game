@@ -1,9 +1,13 @@
 import { CONFIG } from '../config';
+import type { StorySound } from '../story/ids';
+import { ENGINE_SOUNDS, STORY_ENGINE, playStorySound } from './storySounds';
 
 // Every sound in the game, synthesised with WebAudio: there are no audio files. AudioEngine only makes sounds;
 // when to make them is soundscape.ts's job (ruling R16).
 //
-// - Nothing is built until unlock(), which must run inside a user gesture, and nothing throws without WebAudio.
+// - Nothing is built until unlock(), which must run inside a user gesture: it resumes the context there (made at idle
+//   after load by prewarm(), or in the tap if that hasn't run), and the graph is built a task later, so the tap that
+//   starts a run doesn't carry the build. Nothing throws without WebAudio.
 // - AudioParams only move by setTargetAtTime or ramps, never by a .value write mid-play, so nothing zippers.
 // - One-shots build their nodes and let them go. Wind, the heartbeat and the grind and breath pools are built once
 //   and reused.
@@ -14,6 +18,10 @@ export interface SoundPos {
   readonly x: number;
   readonly z: number;
 }
+
+/** The tools the base is worked with, each with a sound of its own (AudioEngine.tool). */
+export const TOOLS = ['chop', 'till', 'hammer', 'saw', 'pour', 'stir'] as const;
+export type Tool = (typeof TOOLS)[number];
 
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
 
@@ -26,12 +34,14 @@ export function heartbeatBpm(nearestHuskDist: number): number {
 /** The DEV debug read: the listener and the grind and breath pools as their AudioParams stand now. */
 export interface AudioProbe {
   state: AudioContextState | 'locked' | 'unavailable';
-  /** Null before unlock. */
+  /** Null before the graph is built. */
   listener: { x: number; z: number; forward: [number, number, number]; up: [number, number, number] } | null;
   /** One entry per pooled voice; `id` is null while the voice is free. */
   grind: { id: number | null; x: number; z: number; gain: number; ratchet: boolean }[];
   /** Likewise for the Husk breath voices; `id` is the Husk's. */
   breath: { id: number | null; x: number; z: number; gain: number }[];
+  /** The cookhouse murmur's level now; null before the graph is built. */
+  cookhouse: number | null;
 }
 
 // ---- levels and timings (sound design, not spec values) ----
@@ -54,8 +64,10 @@ const HEART_LEVEL = 0.35;
 const BREATH_LEVEL = 0.45;
 /** Heartbeats are scheduled this far ahead of the audio clock. */
 const HEART_LOOKAHEAD = 0.2;
-/** How long doorOpen() rumbles by default: as long as Game's door takes to sink. */
+/** How long doorOpen() rumbles by default: as long as the exit door takes to sink (Doors). */
 const DOOR_SECONDS = 2;
+/** The longest a gesture's resume() still in flight counts as running for one-shots (AudioEngine.waking). */
+const RESUME_GRACE_MS = 250;
 
 /**
  * A voice let go less than HANDOVER s ago is still fading. Handed to a new piece, it first dips to silence with time
@@ -76,6 +88,45 @@ const GRIND_FALLOFF: Falloff = { ref: 4, rolloff: 1 };
 const HUSK_FALLOFF: Falloff = { ref: 2, rolloff: 1.1 };
 /** A Husk's scream carries across the maze: full level within 8 m, and a slow fall beyond. */
 const SCREAM_FALLOFF: Falloff = { ref: 8, rolloff: 0.6 };
+/** Someone talking is heard close by: full level within 2 m, and a fast fall beyond. */
+const VOICE_FALLOFF: Falloff = { ref: 2, rolloff: 1.4 };
+/** The dusk bell carries across the base from its tower. */
+const BELL_FALLOFF: Falloff = { ref: 14, rolloff: 0.5 };
+/** A tool at work is heard about the place it is worked. */
+const TOOL_FALLOFF: Falloff = { ref: 3, rolloff: 1.2 };
+/** The cage's winch, from the hatch. */
+const LIFT_FALLOFF: Falloff = { ref: 4, rolloff: 1 };
+/** A story sound carries about a scene: full level within 6 m, and a steady fall beyond (40 m away is about a seventh). */
+const STORY_FALLOFF: Falloff = { ref: 6, rolloff: 1 };
+
+/**
+ * A toll of the dusk bell: [ratio to its strike note `note` Hz, level, seconds to die away] for each partial (the hum
+ * an octave down, the prime, the minor-third tierce, the quint, the nominal and two above), the hum and prime doubled
+ * `beat` Hz apart so they waver; the strike is a `strike` s knock of noise at `strikeBand` Hz. Peak level `level`.
+ */
+const BELL = {
+  note: 233, beat: 0.7, strike: 0.05, strikeBand: 2600, level: 0.5,
+  partials: [[0.5, 0.2, 7], [1, 0.26, 5], [1.19, 0.15, 3.5], [1.5, 0.1, 2.5], [2, 0.13, 2], [2.52, 0.05, 1.2], [3.01, 0.04, 0.9]],
+} as const;
+/** The cage's winch: the pawl clicks `click` times a second, under a strained rumble; no lift is longer than `max` s. */
+const LIFT = { click: 6, max: 30, level: 0.24 } as const;
+/** The cookhouse murmur at level 1, and the glide to a new level (s). Clinks of bowls come `clinkGap` [least, most] s apart at level 1. */
+const COOK_PEAK = 0.2;
+const GLIDE_COOK = 0.6;
+const COOK_CLINK_GAP = [0.4, 2.2] as const;
+
+/**
+ * A murmur under a talk's lines (spec §13): a phrase for each line shown, `phrases` at most, `pause` s apart. A phrase
+ * is `syllables` [fewest, most] of `length` [shortest, longest] s, `gap` s apart. A voice's pitch lies in `pitch` Hz
+ * and its vowel band in `vowel` Hz, both from its number; each syllable moves them by up to ±`wander` of themselves,
+ * and each phrase falls by `fall`. All of it goes through a lowpass at `muffle` Hz, so it is a voice and never a word.
+ * Peak level `level`. A murmur cut off (the next node's, or the talk's end) fades with time constant `cut` s and stops
+ * `cutStop` s on.
+ */
+const MURMUR = {
+  phrases: 4, pause: 0.22, syllables: [3, 5], length: [0.09, 0.17], gap: 0.05, pitch: [95, 240], vowel: [450, 1100], wander: 0.06,
+  fall: 0.08, muffle: 1400, level: 0.14, cut: 0.03, cutStop: 0.2,
+} as const;
 
 /** The dusk horn: [Hz, detune in cents] per sawtooth (D2 twice, A2, D3), and [delay s, level] per far-wall echo. */
 const HORN_VOICES: readonly [number, number][] = [[73.42, -5], [73.42, 6], [110, 3], [146.83, -4]];
@@ -103,14 +154,30 @@ const SHRIEK = {
   flutter: 0.12,
   attack: 0.04, level: 0.7,
 };
-/** The scream's distortion: a hard tanh soft clip that squares the saws off and fills in their harmonics. */
-const SHRIEK_CURVE = (() => {
+/**
+ * The scream's distortion: a hard tanh soft clip that squares the saws off and fills in their harmonics. Worked out at
+ * the first scream, not when the module loads, so the title's first paint doesn't wait for it.
+ */
+let shriekCurveMemo: Float32Array<ArrayBuffer> | undefined;
+function shriekCurve(): Float32Array<ArrayBuffer> {
+  if (shriekCurveMemo) return shriekCurveMemo;
   const n = 1024, drive = 4, c = new Float32Array(n);
   for (let i = 0; i < n; i++) c[i] = Math.tanh(drive * ((2 * i) / (n - 1) - 1)) / Math.tanh(drive);
-  return c;
-})();
+  return (shriekCurveMemo = c);
+}
 
 // ---- the graph ----
+
+/** A story sound sounding: the gain it plays through, and the sources still to end. */
+interface StoryVoice {
+  fade: GainNode;
+  live: Set<AudioScheduledSourceNode>;
+  /** hushStory() has cut it: let go of the fade when the last source ends. */
+  hushed: boolean;
+}
+
+/** While story() starts one of the engine's own sounds, every source osc() and noise() make is logged here. */
+let sourceLog: AudioScheduledSourceNode[] | null = null;
 
 /** A long-lived spatial voice in a pool: a grind voice or a breath voice. */
 interface PoolVoice {
@@ -146,6 +213,8 @@ interface Graph {
   white: AudioBuffer;
   brown: AudioBuffer;
   wind: GainNode;
+  /** The cookhouse murmur's level. */
+  cook: GainNode;
   heart: Heart;
   grind: GrindVoice[];
   breath: PoolVoice[];
@@ -158,58 +227,172 @@ function audioContextClass(): typeof AudioContext | undefined {
 
 /**
  * The game's sound. Long-lived voices (wind, heartbeat, grind pool) follow every call once the graph exists;
- * one-shots also need the context running, so sounds never pile up in a suspended context and burst out on resume.
+ * one-shots also need the context running (or the gesture's own resume in flight, for RESUME_GRACE_MS at most), so
+ * sounds never pile up in a suspended context and burst out on resume.
  */
 export class AudioEngine {
   private g: Graph | null = null;
+  /**
+   * From unlock() to the build a task later: the context, made and resumed in the gesture, and the build's timer.
+   * Meanwhile every call behaves as while locked, but suspend() and resume() reach this context, the build takes
+   * setMaster()'s level as it stands when it runs, and a one-shot in a context already running lands the build at once
+   * (live).
+   */
+  private pending: { ctx: AudioContext; timer: ReturnType<typeof setTimeout> } | null = null;
+  /**
+   * From prewarm() to unlock(): the context, as the browser made it outside a gesture: suspended, or running if the page
+   * has already had a gesture; silent until unlock. Only unlock() resumes it; suspend() and resume() don't reach it, and
+   * every call behaves as while locked.
+   */
+  private warm: AudioContext | null = null;
+  /**
+   * unlock()'s resume() in the gesture is in flight: until it settles, either way, or RESUME_GRACE_MS on, one-shots take
+   * the context as running (live), and land the build. Chromium reads a context made without a gesture (prewarm) as
+   * suspended until that resume settles, which can be after the run's first frame has asked for its opening sound, asked
+   * only once; the sound is scheduled now and heard as the context starts. The bound keeps a resume that never settles
+   * (iOS 'interrupted') from piling sounds up. Per-frame calls never count it; suspend(), dispose() and a failed build
+   * end it.
+   */
+  private waking: { timer: ReturnType<typeof setTimeout> } | null = null;
+  /** dispose() has run: no context is made again. */
+  private disposed = false;
   private level = 1;
   /** The wind level last applied, -1 for none yet. */
   private windAt = -1;
+  /** The cookhouse level last applied, and the audio time its next clink may fall. */
+  private cookAt = -1;
+  private nextClink = 0;
+  /** The murmur now playing, if any: the next one, or hush(), cuts it off. */
+  private talk: { env: GainNode; throat: OscillatorNode } | null = null;
+  /** The story sounds still sounding, so hushStory() can fade and stop them. */
+  private storyVoices: StoryVoice[] = [];
   /** The listener as last applied. */
   private readonly lis = { x: NaN, z: NaN, yaw: NaN };
 
   get state(): AudioProbe['state'] {
     if (this.g) return this.g.ctx.state;
+    if (this.disposed) return 'closed';
     return audioContextClass() ? 'locked' : 'unavailable';
   }
 
   /**
-   * Call from a user gesture: builds the graph the first time, and later resumes a context that is not running
-   * (suspended, or iOS's 'interrupted' after an app switch, which only a gesture's resume brings back). A running one is
-   * left alone.
+   * Call once at idle after load: makes the context, which takes about 100 ms, so the tap that starts a run doesn't.
+   * It is left as the browser makes it without a gesture: suspended, or running if the page has already had a gesture;
+   * silent until unlock. It is never resumed or suspended here, and nothing is built, until unlock().
+   * Again, or once there is a context, or after dispose(), it does nothing; it never throws, and if the context can't be
+   * made here, unlock() makes it in the tap.
    */
-  unlock(): void {
-    if (this.g) {
-      if (this.g.ctx.state !== 'running') this.resume();
-      return;
-    }
+  prewarm(): void {
+    if (this.g || this.pending || this.warm || this.disposed) return;
     const Ctx = audioContextClass();
     if (!Ctx) return;
-    let ctx: AudioContext | null = null;
     try {
-      ctx = new Ctx();
-      this.g = build(ctx, this.level);
-      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      this.warm = new Ctx();
     } catch {
-      // No sound rather than a broken game.
-      ctx?.close().catch(() => {});
-      this.g = null;
+      // unlock() tries again in the tap.
     }
   }
 
   /**
+   * Call from a user gesture. The first time it resumes the context, which is all a gesture is needed for (the one
+   * prewarm() made, or one it makes now), and builds the graph a task later (setTimeout 0): the build takes tens of
+   * milliseconds, too long to hold the tap that starts a run. Later it resumes a context that is not running
+   * (suspended, or iOS's 'interrupted' after an app switch, which only a gesture's resume brings back); a running one is
+   * left alone. A call before the build lands (a second tap inside the window) is such a later call: one context, one
+   * build. Till a resume it makes settles (RESUME_GRACE_MS at most), one-shots take the context as running (waking).
+   */
+  unlock(): void {
+    if (this.g) {
+      if (this.g.ctx.state !== 'running') this.wake(this.g.ctx);
+      return;
+    }
+    if (this.pending) {
+      if (this.pending.ctx.state !== 'running') this.wake(this.pending.ctx);
+      return;
+    }
+    const Ctx = audioContextClass();
+    if (!Ctx || this.disposed) return;
+    let ctx: AudioContext | null = this.warm;
+    this.warm = null;
+    try {
+      ctx ??= new Ctx();
+      // Not only 'suspended': iOS can make a context that is already 'interrupted' (during a call, or while another
+      // app holds the audio session), and only this gesture's resume brings it back.
+      if (ctx.state !== 'running') this.wake(ctx);
+    } catch {
+      // No sound rather than a broken game.
+      ctx?.close().catch(() => {});
+      return;
+    }
+    this.pending = { ctx, timer: setTimeout(() => this.land(), 0) };
+  }
+
+  /**
+   * The build unlock() put off, from its timer or from the first one-shot to need it (live), at the master level as it
+   * stands now; if it fails, no sound and the context closed.
+   */
+  private land(): void {
+    const p = this.pending;
+    this.pending = null;
+    if (!p) return;
+    clearTimeout(p.timer);
+    try {
+      this.g = build(p.ctx, this.level);
+    } catch {
+      // No sound rather than a broken game.
+      this.endWaking();
+      p.ctx.close().catch(() => {});
+    }
+  }
+
+  /** Resumes `ctx` in the gesture, and one-shots take it as running till that resume settles (waking). */
+  private wake(ctx: AudioContext): void {
+    const resumed = ctx.resume();
+    this.endWaking();
+    const w = { timer: setTimeout(() => this.endWaking(w), RESUME_GRACE_MS) };
+    this.waking = w;
+    resumed.then(() => this.endWaking(w), () => this.endWaking(w));
+  }
+
+  /** Ends the window `w` opened (by default the one open now), unless a later tap's has taken its place. */
+  private endWaking(w = this.waking): void {
+    if (!w || this.waking !== w) return;
+    clearTimeout(w.timer);
+    this.waking = null;
+  }
+
+  /**
+   * The sound ends for good: a build still to come is called off, the context (built, waiting for its graph, or made by
+   * prewarm() and waiting for unlock()) is closed, and every later call does nothing, unlock() and prewarm() too.
+   * Nothing calls it yet: one engine serves the page.
+   */
+  dispose(): void {
+    const ctx = this.ctx ?? this.warm;
+    this.endWaking();
+    if (this.pending) clearTimeout(this.pending.timer);
+    this.pending = this.g = this.warm = null;
+    this.disposed = true;
+    ctx?.close().catch(() => {});
+  }
+
+  /**
    * Pause: the audio clock stops, so everything scheduled waits with it. Neither call checks the state first, so a
-   * suspend still settling can never swallow the resume that follows it; the context runs them in order.
+   * suspend still settling can never swallow the resume that follows it; the context runs them in order. Before the
+   * build lands they reach the context all the same, so a pause in a run's first moment holds once the graph is there.
    */
   suspend(): void {
-    this.g?.ctx.suspend().catch(() => {});
+    this.endWaking(); // a sound asked for now would wait in the paused context and burst out on resume
+    this.ctx?.suspend().catch(() => {});
   }
 
   resume(): void {
-    this.g?.ctx.resume().catch(() => {});
+    this.ctx?.resume().catch(() => {});
   }
 
-  /** Every long-lived voice falls silent: the grind and breath pools, the wind and the heartbeat. Each starts on its next call. */
+  /**
+   * Every long-lived voice falls silent: the grind and breath pools, the wind, the cookhouse murmur, a talk's murmur and the heartbeat.
+   * Each starts on its next call.
+   */
   silence(): void {
     const g = this.g;
     if (!g) return;
@@ -217,15 +400,19 @@ export class AudioEngine {
     for (const v of g.breath) if (v.id !== null) this.breathStop(v.id);
     const t = g.ctx.currentTime, h = g.heart;
     // Not wind(0): its slow weather glide would blow on under the end screen for seconds.
-    g.wind.gain.cancelScheduledValues(t);
-    glide(g.wind.gain, 0, t, GLIDE_RELEASE);
-    this.windAt = 0;
+    for (const v of [g.wind, g.cook]) {
+      v.gain.cancelScheduledValues(t);
+      glide(v.gain, 0, t, GLIDE_RELEASE);
+    }
+    this.windAt = this.cookAt = 0;
+    this.hush();
+    this.hushStory();
     h.env.gain.cancelScheduledValues(t); // the beats already scheduled ahead
     glide(h.env.gain, 0, t, GLIDE_FAST);
     h.last = -Infinity;
   }
 
-  /** Overall volume, 0..1. Kept for unlock when called before it. */
+  /** Overall volume, 0..1. Kept for the build when called before it lands. */
   setMaster(v: number): void {
     this.level = v;
     const g = this.g;
@@ -325,16 +512,36 @@ export class AudioEngine {
     glide(g.wind.gain, v * WIND_PEAK, g.ctx.currentTime, GLIDE_WIND);
   }
 
+  /**
+   * The cookhouse at mealtimes (spec §13), 0..1, gliding there: a crowd's muffled talk, and now and then the clink of
+   * a bowl, more often the louder it is. Not placed: the caller levels it by how near it is (soundscape cookhouseLevel).
+   * Call it every step; the clinks are one-shots, so they wait while the context is not running.
+   */
+  cookhouse(level: number): void {
+    const g = this.g;
+    if (!g) return;
+    const v = Number.isFinite(level) ? clamp01(level) : 0, t = g.ctx.currentTime;
+    if (v !== this.cookAt && !(Math.abs(v - this.cookAt) < WIND_STEP && v !== 0 && v !== 1)) {
+      this.cookAt = v;
+      glide(g.cook.gain, v * COOK_PEAK, t, GLIDE_COOK);
+    }
+    if (v <= 0.05 || g.ctx.state !== 'running' || t < this.nextClink) return;
+    const [least, most] = COOK_CLINK_GAP;
+    this.nextClink = t + (least + Math.random() * (most - least)) / v;
+    clink(g, t + Math.random() * 0.1, 0.05 * v);
+  }
+
   // ---- one-shots ----
 
-  footstep(sprint: boolean): void {
+  /** One step: grit and a heel knock, brighter and louder sprinting. `volume` (0..1) scales it: crouched steps are soft. */
+  footstep(sprint: boolean, volume = 1): void {
     const g = this.live;
     if (!g) return;
-    const { ctx } = g, t = ctx.currentTime;
+    const { ctx } = g, t = ctx.currentTime, v = clamp01(volume);
     const env = gain(ctx, 0, g.master);
     const src = noise(ctx, g.white, 0.85 + Math.random() * 0.3);
     src.connect(filter(ctx, 'highpass', 90)).connect(filter(ctx, 'lowpass', (sprint ? 1500 : 950) + Math.random() * 250, 0.9)).connect(env);
-    pulse(env.gain, t, sprint ? 0.14 : 0.08, 0.004, sprint ? 0.05 : 0.038);
+    pulse(env.gain, t, (sprint ? 0.14 : 0.08) * v, 0.004, sprint ? 0.05 : 0.038);
     src.start(t, Math.random(), 0.3);
     // The heel: a short low knock under the grit.
     const knock = osc(ctx, 'sine', 110);
@@ -342,7 +549,7 @@ export class AudioEngine {
     knock.frequency.exponentialRampToValueAtTime(55, t + 0.08);
     const knockEnv = gain(ctx, 0, g.master);
     knock.connect(knockEnv);
-    pulse(knockEnv.gain, t, sprint ? 0.16 : 0.1, 0.003, 0.03);
+    pulse(knockEnv.gain, t, (sprint ? 0.16 : 0.1) * v, 0.003, 0.03);
     knock.start(t);
     knock.stop(t + 0.25);
   }
@@ -384,6 +591,169 @@ export class AudioEngine {
     env.gain.linearRampToValueAtTime(0.5, t + 0.9);
     env.gain.setValueAtTime(0.5, t + HORN_HOLD);
     env.gain.setTargetAtTime(0, t + HORN_HOLD, 0.45);
+  }
+
+  /**
+   * One toll of the dusk bell from `pos`: a bronze strike, and its partials ringing on, the low hum longest, with a
+   * slow waver in it.
+   */
+  bell(pos: SoundPos): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime, B = BELL;
+    const out = gain(ctx, B.level, panner(ctx, BELL_FALLOFF, pos, g.master));
+    for (const [ratio, level, seconds] of B.partials) {
+      const env = gain(ctx, 0, out);
+      const f = B.note * ratio;
+      for (const detune of ratio <= 1 ? [0, B.beat] : [0]) {
+        const o = osc(ctx, 'sine', f + detune);
+        o.connect(env);
+        o.start(t);
+        o.stop(t + seconds + 0.3);
+      }
+      pulse(env.gain, t, ratio <= 1 ? level / 2 : level, 0.004, seconds / 4);
+    }
+    const strike = gain(ctx, 0, out);
+    const src = noise(ctx, g.white);
+    src.connect(filter(ctx, 'bandpass', B.strikeBand, 2)).connect(strike);
+    pulse(strike.gain, t, 0.5, 0.001, B.strike / 3);
+    src.start(t, Math.random(), B.strike * 4);
+  }
+
+  /**
+   * The cage coming up the shaft from `pos` for `seconds` (LIFT.max at most): the winch's strained rumble under its
+   * pawl clicking, and a clank as it comes to the top.
+   */
+  cageLift(pos: SoundPos, seconds: number): void {
+    const g = this.live;
+    const len = Math.min(LIFT.max, seconds);
+    if (!g || !(len > 0)) return;
+    const { ctx } = g, t = ctx.currentTime, end = t + len;
+    const out = panner(ctx, LIFT_FALLOFF, pos, g.master);
+    // The strain: low rumble of brown noise and a sawtooth hum, swelling in and falling away at the top.
+    const body = gain(ctx, 0, out);
+    const grit = noise(ctx, g.brown, 0.8);
+    grit.connect(filter(ctx, 'lowpass', 240)).connect(body);
+    const hum = osc(ctx, 'sawtooth', 46);
+    hum.connect(filter(ctx, 'lowpass', 140)).connect(gain(ctx, 0.5, body));
+    body.gain.setValueAtTime(0, t);
+    body.gain.linearRampToValueAtTime(LIFT.level, t + Math.min(0.4, len / 3));
+    body.gain.setValueAtTime(LIFT.level, Math.max(t, end - 0.25));
+    body.gain.setTargetAtTime(0, Math.max(t, end - 0.25), 0.08);
+    grit.start(t, Math.random(), len + 0.5);
+    hum.start(t);
+    hum.stop(end + 0.5);
+    // The pawl: a short click of filtered noise, LIFT.click times a second.
+    const pawl = gain(ctx, 0, out);
+    const tick = noise(ctx, g.white);
+    tick.connect(filter(ctx, 'bandpass', 1900, 4)).connect(pawl);
+    for (let k = 0; k * (1 / LIFT.click) < len - 0.1; k++) pulse(pawl.gain, t + k / LIFT.click, 0.3, 0.002, 0.012);
+    tick.start(t, Math.random(), len + 0.2);
+    // The top: a heavy clank, a knock and a ring of iron.
+    const clank = gain(ctx, 0, out);
+    const knock = osc(ctx, 'sine', 150);
+    knock.frequency.setValueAtTime(150, end);
+    knock.frequency.exponentialRampToValueAtTime(60, end + 0.15);
+    knock.connect(clank);
+    const ring = osc(ctx, 'triangle', 1240);
+    ring.connect(gain(ctx, 0.25, clank));
+    pulse(clank.gain, end, 0.4, 0.003, 0.09);
+    for (const o of [knock, ring]) {
+      o.start(end);
+      o.stop(end + 0.8);
+    }
+  }
+
+  /**
+   * One stroke of a tool at `pos`: an axe or a split log (chop), a spade in soil (till), a hammer on a nail, a saw's
+   * push and pull, water or feed poured, a spoon round a pot (stir).
+   */
+  tool(kind: Tool, pos: SoundPos): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime;
+    const out = panner(ctx, TOOL_FALLOFF, pos, g.master);
+    const r = (lo: number, hi: number): number => lo + Math.random() * (hi - lo);
+    /** A knock: a sine falling from `from` to `to` Hz, peaking at `peak`, dying with time constant `tau`. */
+    const knock = (from: number, to: number, peak: number, tau: number, at = t) => {
+      const o = osc(ctx, 'sine', from);
+      o.frequency.setValueAtTime(from, at);
+      o.frequency.exponentialRampToValueAtTime(to, at + 0.1);
+      const env = gain(ctx, 0, out);
+      o.connect(env);
+      pulse(env.gain, at, peak, 0.002, tau);
+      o.start(at);
+      o.stop(at + tau * 8 + 0.05);
+    };
+    /** Noise through `type` at `freq` Hz, the gain it feeds returned for its envelope; it plays `len` s. */
+    const hiss = (buffer: AudioBuffer, type: BiquadFilterType, freq: number, q: number, len: number, at = t): { env: GainNode; band: BiquadFilterNode } => {
+      const env = gain(ctx, 0, out);
+      const band = filter(ctx, type, freq, q);
+      const src = noise(ctx, buffer, r(0.9, 1.1));
+      src.connect(band).connect(env);
+      src.start(at, Math.random(), len);
+      return { env, band };
+    };
+    switch (kind) {
+      case 'chop': {
+        knock(r(130, 150), 55, 0.32, 0.04);
+        pulse(hiss(g.white, 'bandpass', r(1000, 1300), 1.5, 0.3).env.gain, t, 0.3, 0.001, 0.025);
+        return;
+      }
+      case 'till': {
+        knock(95, 50, 0.16, 0.05);
+        const { env } = hiss(g.brown, 'lowpass', r(650, 800), 0.8, 0.4);
+        env.gain.setValueAtTime(0, t);
+        env.gain.linearRampToValueAtTime(0.3, t + 0.05);
+        env.gain.setTargetAtTime(0, t + 0.07, 0.07);
+        pulse(hiss(g.white, 'highpass', 2600, 0.7, 0.2).env.gain, t + 0.02, 0.04, 0.01, 0.04);
+        return;
+      }
+      case 'hammer': {
+        knock(230, 110, 0.2, 0.03);
+        for (const [f, peak, tau] of [[r(2000, 2200), 0.1, 0.05], [r(3200, 3400), 0.05, 0.03]] as const) {
+          const o = osc(ctx, 'sine', f);
+          const env = gain(ctx, 0, out);
+          o.connect(env);
+          pulse(env.gain, t, peak, 0.001, tau);
+          o.start(t);
+          o.stop(t + 0.4);
+        }
+        pulse(hiss(g.white, 'highpass', 3000, 0.7, 0.1).env.gain, t, 0.18, 0.0008, 0.008);
+        return;
+      }
+      case 'saw': {
+        const { env, band } = hiss(g.white, 'bandpass', 2400, 2.5, 0.6);
+        for (const at of [t, t + 0.26]) {
+          env.gain.setValueAtTime(0, at);
+          env.gain.linearRampToValueAtTime(0.15, at + 0.06);
+          env.gain.setTargetAtTime(0, at + 0.18, 0.03);
+          band.frequency.setValueAtTime(2200, at);
+          band.frequency.linearRampToValueAtTime(3000, at + 0.2);
+        }
+        return;
+      }
+      case 'pour': {
+        const { env, band } = hiss(g.white, 'bandpass', 900, 0.9, 0.8);
+        env.gain.setValueAtTime(0, t);
+        env.gain.linearRampToValueAtTime(0.13, t + 0.1);
+        env.gain.setValueAtTime(0.13, t + 0.45);
+        env.gain.setTargetAtTime(0, t + 0.45, 0.08);
+        for (let k = 0; k < 6; k++) band.frequency.setTargetAtTime(r(700, 1300), t + k * 0.09, 0.03);
+        return;
+      }
+      case 'stir': {
+        const { env, band } = hiss(g.brown, 'bandpass', 420, 2, 0.8);
+        env.gain.setValueAtTime(0, t);
+        env.gain.linearRampToValueAtTime(0.14, t + 0.15);
+        env.gain.setTargetAtTime(0, t + 0.5, 0.08);
+        band.frequency.setValueAtTime(350, t);
+        band.frequency.linearRampToValueAtTime(650, t + 0.3);
+        band.frequency.linearRampToValueAtTime(400, t + 0.6);
+        knock(380, 300, 0.05, 0.05, t + 0.3);
+        return;
+      }
+    }
   }
 
   /** A burst of two to four sharp clicks from `pos`. */
@@ -433,7 +803,7 @@ export class AudioEngine {
     const flutter = gain(ctx, 1 - S.flutter, env);
     // The voice: two saws a few cents apart, wavering together, squared off by the shaper.
     const shaper = ctx.createWaveShaper();
-    shaper.curve = SHRIEK_CURVE;
+    shaper.curve = shriekCurve();
     shaper.oversample = '4x'; // the clipped saws are bright: keep their top end from folding back down
     const voices = gain(ctx, 0.5, shaper);
     const waver = osc(ctx, 'sine', 8 + Math.random() * 3);
@@ -479,6 +849,128 @@ export class AudioEngine {
     src.start(t, Math.random(), len + 0.05);
     waver.start(t);
     waver.stop(stop);
+  }
+
+  /**
+   * Someone talking, from `pos`: a phrase of a few soft syllables for each of the `lines` shown (one at least, and
+   * MURMUR.phrases at most), muffled so no word is heard. `voice` (a hash of who it is) gives them their own pitch and
+   * vowel, so each person sounds like themselves every time.
+   */
+  murmur(pos: SoundPos, voice: number, lines = 1): void {
+    const g = this.live;
+    if (!g) return;
+    this.hush(); // one voice at a time: the last node's murmur ends where this one starts
+    const { ctx } = g, M = MURMUR, t0 = ctx.currentTime;
+    const phrases = Math.min(Math.max(1, Math.floor(lines)), M.phrases);
+    const v = voice >>> 0;
+    const pitch = M.pitch[0] + ((v & 0xffff) / 0xffff) * (M.pitch[1] - M.pitch[0]);
+    const vowel = M.vowel[0] + ((v >>> 16) / 0xffff) * (M.vowel[1] - M.vowel[0]);
+    const env = gain(ctx, 0, panner(ctx, VOICE_FALLOFF, pos, g.master));
+    const muffle = filter(ctx, 'lowpass', M.muffle);
+    muffle.connect(env);
+    const mouth = filter(ctx, 'bandpass', vowel, 1.6);
+    mouth.connect(muffle);
+    const throat = osc(ctx, 'sawtooth', pitch);
+    throat.connect(mouth);
+    const wander = (x: number): number => x * (1 + (Math.random() * 2 - 1) * M.wander);
+    let t = t0 + 0.02;
+    for (let phrase = 0; phrase < phrases; phrase++) {
+      if (phrase > 0) t += M.pause - M.gap; // a breath between lines
+      const n = M.syllables[0] + Math.floor(Math.random() * (M.syllables[1] - M.syllables[0] + 1));
+      for (let i = 0; i < n; i++) {
+        const len = M.length[0] + Math.random() * (M.length[1] - M.length[0]);
+        throat.frequency.setTargetAtTime(wander(pitch) * (1 - (M.fall * i) / n), t, 0.02);
+        mouth.frequency.setTargetAtTime(wander(vowel), t, 0.03);
+        env.gain.setValueAtTime(0, t);
+        env.gain.linearRampToValueAtTime(M.level, t + 0.03);
+        env.gain.setTargetAtTime(0, t + len * 0.6, len * 0.25);
+        t += len + M.gap;
+      }
+    }
+    throat.start(t0);
+    throat.stop(t + 0.3);
+    this.talk = { env, throat };
+  }
+
+  /** Cuts off the murmur playing, with a short fade: the talk is over, or the next node's murmur is to start. */
+  hush(): void {
+    const g = this.g, voice = this.talk;
+    this.talk = null;
+    if (!g || !voice) return;
+    const t = g.ctx.currentTime;
+    voice.env.gain.cancelScheduledValues(t); // the syllables still to come
+    glide(voice.env.gain, 0, t, MURMUR.cut);
+    voice.throat.stop(t + MURMUR.cutStop);
+  }
+
+  /**
+   * A sound of the story, at `at` if it has a place (it fades with distance as everything placed does), or in the head
+   * if not. The story's own sounds are made by storySounds.ts; the engine's own ids go to the methods it already has,
+   * with fixed options (STORY_ENGINE), the spatial ones sounding where the listener stands when no place is given.
+   */
+  story(id: StorySound, at?: SoundPos): void {
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime;
+    const here = (): SoundPos => (Number.isFinite(this.lis.x) ? { x: this.lis.x, z: this.lis.z } : { x: 0, z: 0 });
+    // Everything the sound plays goes through `fade` and every source it starts is logged, so hushStory() can end it.
+    const real = g.master, sources: AudioScheduledSourceNode[] = [];
+    const fade = gain(ctx, 1, ENGINE_SOUNDS.has(id) || !at ? real : panner(ctx, STORY_FALLOFF, at, real));
+    try {
+      switch (id) {
+        // The engine's own: its methods build their nodes on g.master, so for this call that is the fade.
+        case 'scream': case 'bell': case 'cageLift': case 'murmur': case 'horn': case 'doorOpen':
+          g.master = fade;
+          sourceLog = sources;
+          if (id === 'scream') this.scream(at ?? here(), STORY_ENGINE.scream);
+          else if (id === 'bell') this.bell(at ?? here());
+          else if (id === 'cageLift') this.cageLift(at ?? here(), STORY_ENGINE.cageLiftSeconds);
+          else if (id === 'murmur') this.murmur(at ?? here(), STORY_ENGINE.murmur.voice, STORY_ENGINE.murmur.lines);
+          else if (id === 'horn') this.horn();
+          else this.doorOpen();
+          break;
+        default:
+          playStorySound(ctx, fade, id, t, 1, sources);
+      }
+    } finally {
+      g.master = real;
+      sourceLog = null;
+    }
+    const voice: StoryVoice = { fade, live: new Set(sources), hushed: false };
+    // Once every source has ended there is nothing to cut: let the entry go.
+    for (const s of sources) {
+      s.onended = () => {
+        voice.live.delete(s);
+        if (voice.live.size > 0) return;
+        this.storyVoices = this.storyVoices.filter((v) => v !== voice);
+        if (voice.hushed) fade.disconnect();
+      };
+    }
+    if (voice.live.size > 0) this.storyVoices.push(voice);
+  }
+
+  /**
+   * A skipped scene's sounds end: every sound `story()` started and that is still sounding (the story's own, and the
+   * engine's scream, bell, horn, cageLift, doorOpen and murmur when a scene asked for them) fades with a talk's cut
+   * time constant, its sources stop MURMUR.cutStop s on, and its fade is let go once they have. The game's own plays of
+   * those same sounds, outside a story, are not touched.
+   */
+  hushStory(): void {
+    const g = this.g, voices = this.storyVoices;
+    this.storyVoices = [];
+    if (!g) return;
+    const t = g.ctx.currentTime;
+    for (const v of voices) {
+      v.hushed = true;
+      glide(v.fade.gain, 0, t, MURMUR.cut);
+      for (const s of v.live) {
+        try {
+          s.stop(t + MURMUR.cutStop);
+        } catch {
+          // already ended
+        }
+      }
+    }
   }
 
   /** Taking a page: a crinkle of paper and a soft two-note chime. */
@@ -553,22 +1045,32 @@ export class AudioEngine {
     thud.stop(end);
   }
 
-  /** DEV debug read of the listener and the grind pool. */
+  /** DEV debug read of the listener, the grind and breath pools and the cookhouse murmur. */
   probe(): AudioProbe {
     const g = this.g;
-    if (!g) return { state: this.state, listener: null, grind: [], breath: [] };
+    if (!g) return { state: this.state, listener: null, grind: [], breath: [], cookhouse: null };
     const L = g.ctx.listener, l = this.lis;
     const listener: AudioProbe['listener'] = L.positionX
       ? { x: L.positionX.value, z: L.positionZ.value, forward: [L.forwardX.value, L.forwardY.value, L.forwardZ.value], up: [L.upX.value, L.upY.value, L.upZ.value] }
       : { x: l.x, z: l.z, forward: [Math.sin(l.yaw), 0, -Math.cos(l.yaw)], up: [0, 1, 0] };
     const read = (v: PoolVoice) => ({ id: v.id, x: v.panner.positionX?.value ?? NaN, z: v.panner.positionZ?.value ?? NaN, gain: v.out.gain.value });
     const grind = g.grind.map((v) => ({ ...read(v), ratchet: v.ratchet }));
-    return { state: g.ctx.state, listener, grind, breath: g.breath.map(read) };
+    return { state: g.ctx.state, listener, grind, breath: g.breath.map(read), cookhouse: g.cook.gain.value };
   }
 
   /** The graph, when one-shots can play now. */
   private get live(): Graph | null {
-    return this.g?.ctx.state === 'running' ? this.g : null;
+    // A run's first frame can come before the build's task, and a sound it asks for (the opening's chains, at t = 0)
+    // is never asked again: in a context already running, or whose gesture's resume is in flight (waking), it lands the
+    // build here. A context neither would drop the sound anyway, so the build waits for its task.
+    const waking = this.waking !== null;
+    if (this.pending && (waking || this.pending.ctx.state === 'running')) this.land();
+    return this.g && (waking || this.g.ctx.state === 'running') ? this.g : null;
+  }
+
+  /** The context, built or still waiting for its graph. */
+  private get ctx(): AudioContext | null {
+    return this.g?.ctx ?? this.pending?.ctx ?? null;
   }
 }
 
@@ -636,6 +1138,7 @@ function osc(ctx: BaseAudioContext, type: OscillatorType, freq: number): Oscilla
   const o = ctx.createOscillator();
   o.type = type;
   o.frequency.value = freq;
+  sourceLog?.push(o);
   return o;
 }
 
@@ -645,6 +1148,7 @@ function noise(ctx: BaseAudioContext, buffer: AudioBuffer, rate = 1): AudioBuffe
   s.buffer = buffer;
   s.loop = true;
   s.playbackRate.value = rate;
+  sourceLog?.push(s);
   return s;
 }
 
@@ -723,6 +1227,7 @@ function build(ctx: AudioContext, level: number): Graph {
     white,
     brown,
     wind: windVoice(ctx, brown, master),
+    cook: cookhouseVoice(ctx, white, brown, master),
     heart: heartVoice(ctx, brown, master),
     grind: Array.from({ length: CONFIG.AUDIO.grindVoices }, () => grindVoice(ctx, white, brown, master)),
     breath: Array.from({ length: CONFIG.AUDIO.breathVoices }, () => breathVoice(ctx, white, master)),
@@ -750,6 +1255,43 @@ function windVoice(ctx: AudioContext, brown: AudioBuffer, master: AudioNode): Ga
   gust.start();
   howl.start();
   return level;
+}
+
+/**
+ * The cookhouse murmur: a crowd's talk, muffled, as three bands of noise where voices sit, each swelling and falling
+ * on slow beats of its own so it comes and goes as talk does. Starts silent; AudioEngine.cookhouse levels it.
+ */
+function cookhouseVoice(ctx: AudioContext, white: AudioBuffer, brown: AudioBuffer, master: AudioNode): GainNode {
+  const level = gain(ctx, 0, master);
+  const muffle = filter(ctx, 'lowpass', 2000);
+  muffle.connect(level);
+  for (const [buffer, freq, q, share, rates] of [
+    [brown, 520, 1.4, 0.9, [1.7, 0.63]], [white, 1250, 2.2, 0.18, [2.3, 0.9]], [brown, 300, 1, 0.6, [0.8, 0.37]],
+  ] as const) {
+    const band = gain(ctx, share * 0.5, muffle);
+    const src = noise(ctx, buffer, 0.9 + Math.random() * 0.2);
+    src.connect(filter(ctx, 'bandpass', freq, q)).connect(band);
+    for (const rate of rates) {
+      const lfo = osc(ctx, 'sine', rate);
+      lfo.connect(gain(ctx, share * 0.22)).connect(band.gain);
+      lfo.start();
+    }
+    src.start(0, Math.random() * buffer.duration);
+  }
+  return level;
+}
+
+/** A bowl or a spoon set down at the cookhouse at audio time `t`: two short pings, at `peak`. Cosmetic, so Math.random. */
+function clink(g: Graph, t: number, peak: number): void {
+  const { ctx } = g, f = 2400 + Math.random() * 1400;
+  const env = gain(ctx, 0, g.master);
+  for (const [ratio, share] of [[1, 1], [2.7, 0.4]] as const) {
+    const o = osc(ctx, 'sine', f * ratio);
+    o.connect(gain(ctx, share, env));
+    o.start(t);
+    o.stop(t + 0.4);
+  }
+  pulse(env.gain, t, peak, 0.001, 0.05);
 }
 
 /** A soft low thump (a triangle that drops in pitch, plus muffled noise) gated by an envelope the beats drive. */

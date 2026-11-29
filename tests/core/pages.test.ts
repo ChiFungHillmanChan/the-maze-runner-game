@@ -1,15 +1,179 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { createWorld } from '../../src/core/world';
+import { CONFIG } from '../../src/config';
+import type { TimePoint } from '../../src/core/clock';
+import { YARD_CENTRE } from '../../src/core/grid';
+import { bfsDistances } from '../../src/core/pathfind';
+import { compassWord, placePages } from '../../src/core/pages';
+import { isPermanentWall } from '../../src/core/placements';
+import { inSealed } from '../../src/core/sealed';
+import { nearestLandmark, sectorOfCell, SECTORS } from '../../src/core/sectors';
+import { wallsAt } from '../../src/core/timeline';
+import { createWorld, type World } from '../../src/core/world';
+import { CAST } from '../../src/people/cast';
+import { stopsFor } from '../../src/people/routine';
 
-const hints = createWorld(7).pages.map((p) => p.hint);
+const W7 = createWorld(7);
+const hints = W7.pages.map((p) => p.hint);
+const SEEDS = Array.from({ length: 10 }, (_, i) => i + 1);
+const WORLDS = Array.from({ length: 30 }, (_, i) => createWorld(i + 1));
 
-test('page 4 says the first vault opens every night once the gates fail', () => {
-  expect(hints[3]).toContain('After the seventh night, when the gates fail, it opens every night.');
-  expect(hints[3]).toContain('nights 2, 4 and 6');
+/** The words page hints use for a spot: zone, where it lies, and where it is from that zone's nearest landmark. */
+const spotOf = (w: World, c: number) => {
+  const s = SECTORS[sectorOfCell(c)];
+  const near = nearestLandmark(w, c);
+  const way = compassWord(near.cell, c);
+  return `zone ${s.letter} (${s.name}), ${s.place}, ${way === 'right by' ? way : `${way} of`} the ${near.name}`;
+};
+
+/** Where a cell lies from the sealed door, as a hint says it: "north-east of" or "right by", before "the sealed door". */
+const fromDoor = (w: World, c: number) => {
+  const way = compassWord(w.base.sealed.inside, c);
+  return way === 'right by' ? way : `${way} of`;
+};
+
+test('pages 1-2 are held, 3-4 in vaults, 5-6 in the sealed zone (seeds 1..10)', () => {
+  for (const seed of SEEDS) {
+    const w = createWorld(seed);
+    expect(w.pages.map((p) => p.page)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(w.pages.map((p) => p.held)).toEqual([true, true, false, false, false, false]);
+    for (const p of w.pages.slice(0, 2)) expect(p.cell).toBe(-1);
+    expect(w.pages.slice(0, 2).map((p) => p.vault)).toEqual([-1, -1]);
+    expect(w.pages[2].cell).toBe(w.vaults[0].cell);
+    expect(w.pages[3].cell).toBe(w.vaults[1].cell);
+    expect(w.pages.slice(2, 4).map((p) => p.vault)).toEqual([0, 1]);
+    for (const p of w.pages.slice(4)) {
+      expect(inSealed(w.base.sealed, p.cell)).toBe(true);
+      expect(p.vault).toBe(-1);
+    }
+    expect(w.pages[4].cell).not.toBe(w.pages[5].cell);
+    for (const p of w.pages.slice(2)) {
+      expect(isPermanentWall(w, p.cell, p.side)).toBe(true);
+      expect(w.hideSpots.some((h) => h.cell === p.cell && h.side === p.side)).toBe(false);
+      expect(p.cell === w.exit.cell && p.side === w.exit.side).toBe(false);
+    }
+  }
 });
 
-test('page 5 says the second vault opens every night once the gates fail, not "not a night more"', () => {
-  expect(hints[4]).toContain(', then every night once the gates have failed.');
-  expect(hints[4]).not.toContain('not a night more');
-  expect(hints[4]).toContain('nights 3, 5 and 6');
+test('pages 5-6 lie in the sealed zone and are reachable once it opens, seeds 1..10', () => {
+  const noon: TimePoint = { day: 3, phase: 'day', t: CONFIG.DAY / 2 };
+  for (const seed of SEEDS) {
+    const w = createWorld(seed);
+    const shut = bfsDistances(wallsAt(w, noon, { coreDoorOpen: false }), [YARD_CENTRE]);
+    const open = bfsDistances(wallsAt(w, noon, { coreDoorOpen: true }), [YARD_CENTRE]);
+    for (const p of w.pages.slice(4)) {
+      expect(inSealed(w.base.sealed, p.cell)).toBe(true);
+      expect(shut[p.cell], `seed ${seed} page ${p.page} is behind the shut door`).toBe(-1);
+      expect(open[p.cell], `seed ${seed} page ${p.page} is reachable once it opens`).toBeGreaterThan(0);
+    }
+  }
+});
+
+test('every hint but the last points to the next page', () => {
+  const [a, b, c, d, e] = hints;
+  const w = W7;
+  expect(a).toMatch(/other half/);
+  expect(b).toContain(spotOf(w, w.vaults[0].cell)); // page 3 lies in the first vault
+  expect(c).toContain(spotOf(w, w.vaults[1].cell)); // page 4 in the second
+  expect(d).toContain(spotOf(w, w.base.sealed.outside)); // page 5 beyond the sealed door
+  expect(d).toContain(`${fromDoor(w, w.pages[4].cell)} the sealed door`);
+  expect(e).toContain(`${fromDoor(w, w.pages[5].cell)} the sealed door`); // page 6
+  for (const world of WORLDS) {
+    const hs = world.pages.map((p) => p.hint);
+    expect(hs[0]).toMatch(/other half/);
+    expect(hs[1]).toContain(spotOf(world, world.vaults[0].cell));
+    expect(hs[2]).toContain(spotOf(world, world.vaults[1].cell));
+    expect(hs[3]).toContain(spotOf(world, world.base.sealed.outside));
+    expect(hs[3]).toContain(`${fromDoor(world, world.pages[4].cell)} the sealed door`);
+    expect(hs[4]).toContain(`${fromDoor(world, world.pages[5].cell)} the sealed door`);
+  }
+});
+
+test('the held pages send the player to the meetings at the hour they are held, the middle of the day, and name no one', () => {
+  // The whisperers' routine: every meeting starts in the middle of the day and is over well before dusk (seeds 1..10).
+  const whisperers = CAST.filter((d) => d.whisperer);
+  expect(whisperers.length).toBeGreaterThan(0);
+  for (const seed of SEEDS) for (let day = 2; day <= 40; day += 3) for (const d of whisperers) {
+    const stops = stopsFor(d, day, seed);
+    stops.forEach((s, i) => {
+      if (s.activity !== 'meet') return;
+      expect(s.from, `${d.id} on day ${day}`).toBeGreaterThan(CONFIG.DAY / 4);
+      expect(s.from, `${d.id} on day ${day}`).toBeLessThan((3 * CONFIG.DAY) / 4);
+      expect(stops[i + 1]?.from ?? Infinity, `${d.id} on day ${day}`).toBeLessThan(CONFIG.DAY);
+    });
+  }
+  for (const w of WORLDS) {
+    // So pages 1 and 2 say the day, never the dark, of the meetings (page 2's vault opens at night, which is another thing).
+    const [one, two] = w.pages.map((p) => p.hint);
+    expect(one).toMatch(/middle of the day/);
+    expect(one).not.toMatch(/dark|night|lamps?|could not/i);
+    const meeting = two.slice(0, two.indexOf('There is a sealed dead end'));
+    expect(meeting).toMatch(/^They meet while the rest of us/);
+    expect(meeting).not.toMatch(/dark|night|lamps?/i);
+    for (const p of w.pages) expect(p.hint).not.toMatch(/\b(Dace|Wren|Lio|Rook|Sol|Pell|Kit|Ivo|Ewan|Bram)\b/);
+  }
+});
+
+test('page 2 says the first vault opens every second night, word for word', () => {
+  expect(hints[1]).toBe(`They meet while the rest of us are at work, and I only ever saw them from far off. There is a sealed dead end in ${spotOf(W7, W7.vaults[0].cell)}. Its door opens every second night, between the second and third waves of the dark, and closes again before dawn. A page is waiting inside. I never dared.`);
+});
+
+test('page 4 says nobody got past the sealed door, never that anyone came back from beyond it (seeds 1..30)', () => {
+  // No runner has ever been inside (spec §5.2), as the README and Sol say.
+  for (const w of WORLDS) {
+    expect(w.pages[3].hint).not.toMatch(/came back|beyond it/i);
+    expect(w.pages[3].hint).toMatch(/Nobody I knew ever got past it\./);
+  }
+});
+
+test('the public README says of the pages and the doors only what is true, and nothing past Act 1', () => {
+  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
+  const bullet = (head: string) => readme.split('\n').find((l) => l.startsWith(`- **${head}`))!;
+  // Two of the pages are held by people, not hidden: the README says only that there are six, and what they spell.
+  expect(readme).not.toMatch(/hidden in the maze/i);
+  expect(readme).toMatch(/six pages/);
+  // No page opens the sealed door (pages 5 and 6 lie behind it, and it opens another way), and the way out's place is the
+  // story's: the README states no rule for either.
+  const sealed = bullet('The sealed zone');
+  expect(sealed).toMatch(/No runner has ever been inside/);
+  expect(sealed).not.toMatch(/pages?|way out|exit|answers|once you/i);
+  const escape = bullet('Escape.');
+  expect(escape).toMatch(/six pages/);
+  expect(escape).not.toMatch(/sealed|all six pages|with all six|who comes/i);
+  expect(readme).not.toMatch(/once you hold all six pages|all six pages/i);
+  // Nothing that only a later act shows: overhearing, the Act 3 tools, the final run.
+  expect(readme).not.toMatch(/overheard|firebrand|\btrap\b|final run|\bcolumn\b|Husk's core|\bsocket\b|\bcache\b|pinned/i);
+});
+
+test('page 3 says the second vault opens every third night, and keeps the groove warning', () => {
+  expect(hints[2]).toContain(`Another page of mine lies in a second sealed dead end, in ${spotOf(W7, W7.vaults[1].cell)}. Its door opens every third night.`);
+  expect(hints[2]).toMatch(/at night the walls move/i);
+  expect(hints[2]).toMatch(/groove/i);
+});
+
+test('no hint speaks of a last night, a seventh night or gates that fail (seeds 1..30)', () => {
+  for (const w of WORLDS) for (const p of w.pages) expect(p.hint).not.toMatch(/seventh|fail|nights? \d/);
+});
+
+test('the vault hints follow the vaults\' periods', () => {
+  const vaults = W7.vaults.map((v, i) => ({ ...v, period: [1, 4][i] }));
+  const pages = placePages({ ...W7, vaults }, W7.exit, W7.hideSpots);
+  expect(pages[1].hint).toContain('Its door opens every night, between');
+  expect(pages[2].hint).toContain('Its door opens every fourth night.');
+});
+
+test('page 4 names the sealed door by the maze cell outside it, and page 6 ends the chain at the way out (seeds 1..30)', () => {
+  for (const w of WORLDS) {
+    expect(w.pages[3].hint).toContain(`Past the sealed door in ${spotOf(w, w.base.sealed.outside)}`);
+    expect(w.pages[5].hint).toBe(
+      `The walls stop moving in here. The way out is a great carved door with a dial of six glyphs, set in the outermost wall, ${fromDoor(w, w.exit.cell)} the sealed door. All six glyphs, in order. Please get out.`,
+    );
+  }
+});
+
+test("a hint names the zone by letter and name, where it lies, and where the spot is from that zone's nearest landmark (seeds 1..30)", () => {
+  for (const w of WORLDS) {
+    const named = [w.vaults[0].cell, w.vaults[1].cell, w.base.sealed.outside];
+    named.forEach((c, i) => expect(w.pages[i + 1].hint).toContain(spotOf(w, c)));
+  }
 });
