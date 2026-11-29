@@ -122,6 +122,19 @@ describe('the patch', () => {
     expect(MAZE_SETS.mazewall.kind === 'texels' && MAZE_SETS.mazewall.relief!.depth / MAZE_SETS.mazewall.metres).toBeCloseTo(0.026 / 4, 12);
   });
 
+  test('C32: Low pays nothing for the relief it does not draw: the view and the fade are worked out only behind uRelief', () => {
+    for (const m of [M.wall, M.floor, M.riding]) {
+      const f = compiled(m).fragmentShader;
+      const gate = f.indexOf('if ( uRelief > 0.0 ) {');
+      expect(gate, m.name).toBeGreaterThan(0);
+      // Low's uRelief 0 skips the view vector, the camera's distance and the fade's smoothstep, not only the steps
+      for (const work of ['vec3 Vw = normalize( cameraPosition - vWPos );', 'float fade = 1.0 - smoothstep( uReliefFade.x, uReliefFade.y,', 'pUv = pomUv(']) {
+        expect(f.indexOf(work), work).toBeGreaterThan(gate);
+      }
+      expect(f).not.toContain('uRelief > 0.0 && fade');
+    }
+  });
+
   test('the third map is the roughness and the cavity both, read once', () => {
     const f = compiled(M.wall).fragmentShader;
     expect(f.match(/roughnessMap, pUv/g)).toHaveLength(1);
@@ -201,7 +214,7 @@ describe('fix round 1', () => {
     }
     for (const f of [wf, ff]) {
       expect(f).toContain('float fade = 1.0 - smoothstep( uReliefFade.x, uReliefFade.y, length( cameraPosition - vWPos ) );');
-      expect(f).toContain('if ( uRelief > 0.0 && fade > 0.01 ) pUv = pomUv( pUv, vec3( dot( Vw, normalize( vSTan ) ), dot( Vw, normalize( vSBit ) ), dot( Vw, normalize( vWNrm ) ) ), gUx, gUy, fade * uRelief );');
+      expect(f).toContain('if ( fade > 0.01 ) pUv = pomUv( pUv, vec3( dot( Vw, normalize( vSTan ) ), dot( Vw, normalize( vSBit ) ), dot( Vw, normalize( vWNrm ) ) ), gUx, gUy, fade * uRelief );');
     }
     // F-19: stone is opaque once its joint mask is read; a card keeps its cut-out.
     for (const f of [wf, ff, rf]) expect(f).toContain('diffuseColor.a = 1.0; // the joint mask is read');

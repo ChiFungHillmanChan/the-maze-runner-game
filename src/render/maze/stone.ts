@@ -496,10 +496,10 @@ void main() {`;
 function mapStart(k: Kind): string {
   const pom = k.relief > 0 ? `
 vec2 gUx = dFdx( pUv ), gUy = dFdy( pUv );
-{ // the relief: on where Detail distance draws it (a uniform branch, skipped on Low), fading out with distance
+if ( uRelief > 0.0 ) { // the relief, where Detail distance draws it: a uniform branch, so Low works out none of it (C32)
   vec3 Vw = normalize( cameraPosition - vWPos );
-  float fade = 1.0 - smoothstep( uReliefFade.x, uReliefFade.y, length( cameraPosition - vWPos ) );
-  if ( uRelief > 0.0 && fade > 0.01 ) pUv = pomUv( pUv, vec3( dot( Vw, normalize( vSTan ) ), dot( Vw, normalize( vSBit ) ), dot( Vw, normalize( vWNrm ) ) ), gUx, gUy, fade * uRelief );
+  float fade = 1.0 - smoothstep( uReliefFade.x, uReliefFade.y, length( cameraPosition - vWPos ) ); // out with distance
+  if ( fade > 0.01 ) pUv = pomUv( pUv, vec3( dot( Vw, normalize( vSTan ) ), dot( Vw, normalize( vSBit ) ), dot( Vw, normalize( vWNrm ) ) ), gUx, gUy, fade * uRelief );
 }` : '';
   return `#ifdef USE_MAP
 vec2 pUv = vMapUv;
