@@ -15,10 +15,9 @@
 /* Compact: screens up to 500 px tall (phones held sideways, short windows). Everything fits from 640x360 up, inside
    the safe areas. */
 @media (max-height: 500px) {
-  /* The HUD's chips, smaller and closer to the edges. */
+  /* The HUD's chips, smaller. The stacks, the compass and the mini map come closer to the edges by themselves, from the
+     compact size tokens (tokens-hud.css). */
   .hud-day {
-    top: calc(6px + var(--safe-top));
-    left: calc(8px + var(--safe-left));
     gap: 6px;
     padding: 3px 10px 3px 4px;
   }
@@ -29,58 +28,46 @@
   }
 
   .hud-day-text {
-    font-size: 15px;
+    font-size: 16px;
   }
 
+  .hud-countdown {
+    font-size: 12px;
+  }
+
+  /* The compass narrows (its strip stays centred), so on a 640 px wide screen it leaves the clock chip its room. */
   .hud-compass {
-    top: calc(6px + var(--safe-top));
-    height: 26px;
-  }
-
-  .hud-mark {
-    top: 5px;
-  }
-
-  .hud-mark.hud-cardinal {
-    top: 3px;
-  }
-
-  .hud-tick {
-    top: 9px;
+    max-width: 260px;
   }
 
   .hud-pages {
-    top: calc(6px + var(--safe-top));
-    right: calc(8px + var(--safe-right));
-    font-size: 14px;
+    padding: 0 10px;
+    font-size: 15px;
   }
 
-  .hud-stamina {
-    bottom: calc(16px + var(--safe-bottom));
+  /* The top-left stack closes up, so with a task running it fits over the prompt at 640x360. */
+  .hud-stack-tl {
+    gap: var(--s-1);
   }
 
-  .hud-hide {
-    bottom: calc(38px + var(--safe-bottom));
+  .hud-bottom {
+    bottom: calc(var(--s-3) + var(--safe-bottom));
+    gap: var(--s-1);
   }
 
   .hud-crouch {
-    bottom: calc(1px + var(--safe-bottom));
     padding: 0 0.6em;
     font-size: 11px;
   }
 
-  /* The duty line and the task panel under the smaller day chip. */
   .hud-duty {
-    top: calc(6px + 36px + 4px + var(--safe-top));
-    left: calc(8px + var(--safe-left));
+    padding: 3px 8px;
     font-size: 12px;
   }
 
   .task-hud {
-    top: calc(6px + 36px + 4px + 22px + 4px + var(--safe-top));
-    left: calc(8px + var(--safe-left));
     width: 220px;
-    padding: 0.35em 0.7em 0.45em;
+    padding: 5px 9px 6px;
   }
 
   .task-hud-head {
@@ -92,7 +79,14 @@
   }
 
   .prompt {
+    padding: 2px 12px;
     font-size: 15px;
+  }
+
+  .prompt-key {
+    min-width: 24px;
+    height: 24px;
+    font-size: 13px;
   }
 
   .toast {
@@ -164,25 +158,20 @@
 
   /* The mini map under the smaller pages chip. In touch mode it stands beside Journal and Pause, not under them,
      which on a 360 px screen would reach down to Crouch. */
-  .mini-map {
-    top: calc(42px + var(--safe-top));
-    right: calc(8px + var(--safe-right));
-  }
-
   .touch-mode .mini-map {
-    top: calc(42px + var(--safe-top));
-    right: calc(8px + 44px + 8px + 44px + 8px + var(--safe-right));
+    top: calc(var(--hud-top) + var(--chip-h) + var(--gap) + var(--safe-top));
+    right: calc(var(--hud-edge) + 2 * (var(--touch-small) + var(--gap)) + var(--safe-right));
   }
 
-  /* The counter under the smaller map (top 42px); in touch mode the map stands beside the buttons, so the counter goes
-     under Pause, where nothing else is. */
-  .fps-counter {
-    top: calc(42px + 132px + 8px + var(--safe-top));
-    right: calc(8px + var(--safe-right));
+  /* Touch: the pages chip keeps the corner here, with Journal and Pause under it. */
+  .touch-mode .hud-pages {
+    margin: 0;
   }
 
+  /* The counter under the smaller map comes from the compact tokens (06-menus.css). In touch mode the map stands
+     beside the buttons, so the counter goes under Pause, where nothing else is. */
   html.touch-input .fps-counter {
-    top: calc(42px + 44px + 8px + var(--safe-top));
+    top: calc(var(--hud-top) + var(--chip-h) + var(--gap) + var(--touch-small) + var(--gap) + var(--safe-top));
   }
 
   /* The journal fills the height under the HUD row. The tabs, the ✕, the pen's tools and the footer stand in a column

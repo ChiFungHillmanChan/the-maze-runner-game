@@ -27,7 +27,8 @@ export const miniMapTapOpens = (s: MiniMapTapState): boolean =>
   s.controlsUp && !s.pageOpen && !s.exitPanelOpen && !s.escaping && !s.hidden;
 
 /**
- * The corner mini map, top right under the pages chip: the journal's sketch of the cells round the player, north up,
+ * The corner mini map, top right under the pages chip (in the HUD's `.hud-stack-tr` when the HUD is built first, as
+ * GameUi builds it; else straight into `parent`): the journal's sketch of the cells round the player, north up,
  * CONFIG.MAP.mini.span cells across, on a canvas MAP.mini.size px square (touchSize in touch mode). GameUi shows it
  * from stage 1 and redraws it at the 4 Hz map tick while the journal is shut. On a desktop it takes no pointer, so a
  * click there still reaches the view; in touch mode a tap on it calls `onTap`, on the press, as the touch buttons act.
@@ -56,14 +57,14 @@ export class MiniMap {
     this.canvas.addEventListener('touchstart', noClick, { passive: false });
     this.canvas.addEventListener('touchend', noClick, { passive: false });
     this.fit();
-    parent.append(this.canvas);
+    (parent.querySelector<HTMLElement>(':scope > .hud-stack-tr') ?? parent).append(this.canvas);
   }
 
   show(on: boolean): void {
     this.canvas.hidden = !on;
   }
 
-  /** Touch mode: the smaller square (MAP.mini.touchSize), and it takes taps (styles.css). */
+  /** Touch mode: the smaller square (MAP.mini.touchSize), and it takes taps (02-hud.css, 09-touch.css). */
   setTouch(on: boolean): void {
     if (on === this.touch) return;
     this.touch = on;
