@@ -12,7 +12,8 @@ import { MASK_SPAN, MASK_TEXELS } from '../../../src/render/gfx/paint/baseMask';
 import { GROUND_SETS } from '../../../src/render/gfx/paint/groundSets';
 import { setJob, setShape, type CardSet, type SetSpec } from '../../../src/render/gfx/paint/pbr';
 import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
-import { PROBE_LOOK, buildProbeScene, presetVerdict, runProbe } from '../../../src/render/gfx/probe';
+import { HIGH_PRICE, MEDIUM_PRICE, PROBE_LOOK, buildProbeScene, chipPrice, presetVerdict, runProbe } from '../../../src/render/gfx/probe';
+import { CARD_STAND, PROBE_CARDS, PROBE_SHEET } from '../../../src/render/gfx/probeParts';
 import { presetValues, type Device, type GraphicsValues, type Preset } from '../../../src/render/gfx/settings';
 import { WARM_LAYER, depthKind } from '../../../src/render/gfx/shadowWarm';
 import { WARM_STEP_MIN_IDLE_MS } from '../../../src/render/gfx/startup';
@@ -91,7 +92,7 @@ test('A9: the slabs and the ground come with bounding spheres that hold every in
   const kit = buildProbeScene(16 / 9);
   try {
     const meshes = kit.scene.children.filter((o): o is THREE.InstancedMesh => o instanceof THREE.InstancedMesh);
-    expect(meshes.map((m) => m.count)).toEqual([2000, 1]); // the slabs, then the ground
+    expect(meshes.map((m) => m.count)).toEqual([2000, 1, CARD_STAND.length]); // the slabs, the ground, then the card layer (R6-9)
     const m = new THREE.Matrix4();
     const at = new THREE.Vector3();
     const part = new THREE.Sphere();
@@ -171,9 +172,10 @@ function slabLayers(kit: ReturnType<typeof buildProbeScene>, w: number, h: numbe
 test('R6-8 and P9: the calibrated scene stays as calibrated: its draws, its triangles at each preset, the layers a pixel is covered by and shades, its material, its shadow and its ground', () => {
   // Calibrated against the game's own views timed as the test times its frames (R6-8): the test's High at 1.07 times
   // the game's, Medium at 0.86. A change to the slabs' count, size, height, spacing or order, their material or its
-  // map, the sun's shadow box, the ground, the view, or the grass and the tree (P9: stage 2's main cost, told each
-  // preset's values), moves its cost: it is calibrated again (the like-for-like table in the task 6 report; for the
-  // grass and the tree, at the end of stage 2 Task 13) and these numbers are pinned anew.
+  // map, the sun's shadow box, the ground, the view, the grass and the tree (P9: stage 2's main cost, told each
+  // preset's values), or R6-9's card layer and sheet (gfx/probeParts), moves its cost: it is calibrated again (the
+  // like-for-like table in the task 6 report; for the grass and the tree, at the end of stage 2 Task 13; for the card
+  // layer and the sheet, R6-9's pairs, the r69card report) and these numbers are pinned anew.
   const kit = buildProbeScene(16 / 9);
   try {
     /** Each shown mesh's draws, casting draws and triangles (drawCost: instances, draw ranges and instanceCount counted). */
@@ -182,7 +184,8 @@ test('R6-8 and P9: the calibrated scene stays as calibrated: its draws, its tria
     // At dusk the stars and the moon are hidden: the dome, the slabs and the ground; then the grass (one draw on instanced
     // geometry, its instanceCount the preset's blades, five triangles a blade, three for Low's short one) and one pine,
     // its bark (96 triangles) and its cards (432, two triangles each, thinned by Detail distance: all on Far, 70 % on
-    // Medium, 45 % on Near). Six draws at every preset; two cast, the slabs and the cards: the shadow pass's two draws.
+    // Medium, 45 % on Near); then R6-9's card layer (the cards again, an instance a crown) and the sheet (one quad). Eight
+    // draws at every preset; three cast, the slabs, the cards and the card layer: the shadow pass's three draws.
     const perPreset = {
       high: { blades: 48_000, perBlade: 5, cards: 432 },
       medium: { blades: 43_760, perBlade: 5, cards: 302 },
@@ -199,13 +202,16 @@ test('R6-8 and P9: the calibrated scene stays as calibrated: its draws, its tria
         { name: 'baseGrass', draws: 1, casting: 0, triangles: blades * perBlade },
         { name: 'trees:pine:bark', draws: 1, casting: 0, triangles: 96 },
         { name: 'trees:pine:leaves', draws: 1, casting: 1, triangles: cards * 2 },
+        { name: PROBE_CARDS, draws: 1, casting: 1, triangles: cards * 2 * CARD_STAND.length },
+        { name: PROBE_SHEET, draws: 1, casting: 0, triangles: 2 },
       ]);
       const whole = drawCost(kit.scene);
-      expect([whole.draws, whole.casting], p).toEqual([6, 2]);
+      expect([whole.draws, whole.casting], p).toEqual([8, 3]);
       totals[p] = whole.triangles;
     }
-    // Written out: 264,974 triangles on High (240,000 of them grass), 243,514 on Medium, 55,278 on Low.
-    expect(totals).toEqual({ high: 264_974, medium: 243_514, low: 55_278 });
+    // Written out: 285,712 triangles on High (240,000 of them grass, 20,736 the card layer's 24 crowns), 258,012 on Medium,
+    // 64,592 on Low.
+    expect(totals).toEqual({ high: 285_712, medium: 258_012, low: 64_592 });
     // The overdraw: the camera stands in a clear corridor four metres wide, which shows the sky and the ground far
     // off down its middle; either side, wall behind wall.
     const { mean, covered, shaded } = slabLayers(kit, 128, 72);
@@ -247,6 +253,122 @@ function grassAndTree(scene: THREE.Object3D): { grass: THREE.Mesh; tree: THREE.G
   });
   return { grass: grasses[0], tree: trees[0], meshes: [grasses[0], ...treeMeshes] };
 }
+
+/** The probe scene's card layer and sheet (R6-9): each named once under its scene, or the test fails. */
+function cardsAndSheet(scene: THREE.Object3D): { cards: THREE.InstancedMesh; sheet: THREE.Mesh } {
+  const found: Record<string, THREE.Object3D[]> = { [PROBE_CARDS]: [], [PROBE_SHEET]: [] };
+  scene.traverse((o) => found[o.name]?.push(o));
+  expect(found[PROBE_CARDS], 'one card layer').toHaveLength(1);
+  expect(found[PROBE_SHEET], 'one sheet').toHaveLength(1);
+  return { cards: found[PROBE_CARDS][0] as THREE.InstancedMesh, sheet: found[PROBE_SHEET][0] as THREE.Mesh };
+}
+
+/** Every mesh stage 2 and R6-9 brought into the test, in the order a preset's first frames bring them in. */
+function stagedMeshes(scene: THREE.Object3D): THREE.Mesh[] {
+  const { cards, sheet } = cardsAndSheet(scene);
+  return [...grassAndTree(scene).meshes, cards, sheet];
+}
+
+test('R6-9: the scene holds one card layer and one blended sheet, each a part of its own: the cards drawn as the game\'s leaves are, the sheet blended as the fire\'s haze and the mist are', () => {
+  const kit = buildProbeScene(16 / 9);
+  try {
+    const { cards, sheet } = cardsAndSheet(kit.scene);
+    const leaves = grassAndTree(kit.scene).tree.getObjectByName('trees:pine:leaves') as THREE.InstancedMesh;
+    // The cards: the tree's own cards and their material (buildTree's foliage: the forest's one program), so they are cut
+    // out by alpha-to-coverage, write depth, cast and take shadows, and are coloured per instance, as the forest's are.
+    expect(cards).toBeInstanceOf(THREE.InstancedMesh);
+    expect(cards.count).toBe(CARD_STAND.length);
+    expect(cards.geometry).toBe(leaves.geometry);
+    expect(cards.material).toBe(leaves.material);
+    const foliage = cards.material as THREE.MeshStandardMaterial;
+    expect([foliage.alphaToCoverage, foliage.alphaTest, foliage.transparent, foliage.depthWrite, foliage.side]).toEqual([true, 0.45, false, true, THREE.DoubleSide]);
+    expect([cards.castShadow, cards.receiveShadow]).toEqual([true, true]);
+    expect(cards.instanceColor).not.toBeNull(); // as the tree's, so the cards' program is the tree's
+    // The sheet: one quad, blended over what is behind it, writing no depth, casting and taking no shadow, fogged.
+    expect(sheet).not.toBeInstanceOf(THREE.InstancedMesh);
+    expect(sheet.geometry.index!.count).toBe(6);
+    const haze = sheet.material as THREE.Material;
+    expect([haze.transparent, haze.blending, haze.depthWrite, haze.depthTest, haze.side, (haze as THREE.MeshBasicMaterial).fog]).toEqual([true, THREE.NormalBlending, false, true, THREE.FrontSide, true]);
+    expect([sheet.castShadow, sheet.receiveShadow]).toEqual([false, false]);
+    // Both the probe's to show and free, unculled as every probe mesh (R15j).
+    expect([cards.frustumCulled, sheet.frustumCulled]).toEqual([false, false]);
+  } finally {
+    kit.dispose();
+  }
+});
+
+test('R6-9: the card layer stands in the view down the corridor and in the sun\'s shadow box; the sheet stands across the view', () => {
+  const kit = buildProbeScene(16 / 9);
+  try {
+    const { cards, sheet } = cardsAndSheet(kit.scene);
+    const cam = kit.camera, sun = kit.sun;
+    cam.updateMatrixWorld();
+    sun.updateMatrixWorld();
+    sun.target.updateMatrixWorld();
+    sun.shadow.updateMatrices(sun);
+    kit.scene.updateMatrixWorld(); // the card layer's and the sheet's world matrices, as a frame's draw makes them
+    expect(sheet.matrixWorld.equals(new THREE.Matrix4()), 'the sheet placed').toBe(false);
+    const m = new THREE.Matrix4(), p = new THREE.Vector3(), reach = new THREE.Sphere();
+    const leaves = grassAndTree(kit.scene).tree.getObjectByName('trees:pine:leaves') as THREE.InstancedMesh;
+    for (const aspect of [4 / 3, 16 / 9, 21 / 9]) {
+      cam.aspect = aspect;
+      cam.updateProjectionMatrix();
+      for (let i = 0; i < cards.count; i++) {
+        cards.getMatrixAt(i, m);
+        // Its crown's middle, 6 m up the 12 m pine, in the view at every screen shape.
+        p.setFromMatrixPosition(m).setY(6).project(cam);
+        expect(Math.max(Math.abs(p.x), Math.abs(p.y)), `crown ${i} at ${aspect.toFixed(2)}`).toBeLessThan(1);
+        expect(p.z).toBeLessThan(1);
+      }
+      // The sheet's middle in the view, its quad facing the eye.
+      p.setFromMatrixPosition(sheet.matrixWorld).project(cam);
+      expect(Math.max(Math.abs(p.x), Math.abs(p.y))).toBeLessThan(1);
+    }
+    expect(new THREE.Vector3(0, 0, 1).applyQuaternion(sheet.quaternion).dot(new THREE.Vector3().subVectors(cam.position, sheet.position))).toBeGreaterThan(0);
+    // Every crown's reach (the tree's, at its largest cards, swayed) inside the sun's shadow box, as the tree's is.
+    for (let i = 0; i < cards.count; i++) {
+      cards.getMatrixAt(i, m);
+      reach.copy(leaves.boundingSphere!).applyMatrix4(m);
+      p.copy(reach.center).applyMatrix4(sun.shadow.camera.matrixWorldInverse);
+      expect(Math.max(Math.abs(p.x), Math.abs(p.y)) + reach.radius, `crown ${i}`).toBeLessThan(60);
+      expect(-p.z - reach.radius).toBeGreaterThan(sun.shadow.camera.near);
+      expect(-p.z + reach.radius).toBeLessThan(sun.shadow.camera.far);
+    }
+  } finally {
+    kit.dispose();
+  }
+});
+
+test('R6-9: told each preset, the card layer thins with Detail distance as the tree\'s cards and the forest\'s do; on the card split it wears the painted card too', () => {
+  const kit = buildProbeScene(16 / 9);
+  try {
+    const { cards } = cardsAndSheet(kit.scene);
+    for (const p of ['low', 'high', 'medium'] as const) {
+      const v = presetValues(p, desk);
+      kit.graphics(v);
+      expect(cards.geometry.drawRange.count, p).toBe(Math.round(LEAF_SHARE[v.detail][0] * 432) * 6);
+    }
+  } finally {
+    kit.dispose();
+  }
+  const painted = buildProbeScene(16 / 9, 'painted');
+  try {
+    expect((cardsAndSheet(painted.scene).cards.material as THREE.MeshStandardMaterial).map).toBe(sessionSurfaces().set('needle').map);
+  } finally {
+    painted.dispose();
+  }
+});
+
+test('R6-9 and P9: the card layer and the sheet are staged as the grass and the tree are, after them; the sheet, which never casts, is kept out of the shadow warm draws as the grass and the bark are', () => {
+  const kit = buildProbeScene(16 / 9);
+  try {
+    expect(kit.staged.map((m) => m.name)).toEqual(['baseGrass', 'trees:pine:bark', 'trees:pine:leaves', PROBE_CARDS, PROBE_SHEET]);
+    expect(kit.staged).toEqual(stagedMeshes(kit.scene));
+    expect(kit.neverCast.map((m) => m.name)).toEqual(['baseGrass', 'trees:pine:bark', PROBE_SHEET]);
+  } finally {
+    kit.dispose();
+  }
+});
 
 test('P9: the scene holds one grass and one tree, and told Low, then High, then Low, each costs what buildGrass and buildTree cost at those values', () => {
   const kit = buildProbeScene(16 / 9);
@@ -496,6 +618,30 @@ test('R12b-1: the grass grows from the probe\'s own mask, and the cards wear its
   }
 });
 
+test('ledger 249, the card split (dev only): asked for the painted card, the cards wear the session\'s needle card and the probe makes no card of its own nor frees the session\'s', () => {
+  const session = sessionSurfaces().set('needle').map;
+  const freed = vi.fn();
+  session.addEventListener('dispose', freed);
+  const made = vi.spyOn(THREE.DataTexture.prototype, 'dispose');
+  try {
+    const painted = buildProbeScene(16 / 9, 'painted');
+    const cards = grassAndTree(painted.scene).tree.getObjectByName('trees:pine:leaves') as THREE.InstancedMesh;
+    expect((cards.material as THREE.MeshStandardMaterial).map).toBe(session);
+    painted.dispose();
+    expect(freed).not.toHaveBeenCalled();
+    // Its own textures freed: the slabs' noise and the grass's mask; no card of its own was made to free.
+    const ownFreed = made.mock.instances.map((t) => [(t as THREE.DataTexture).image.width, (t as THREE.DataTexture).image.height]);
+    expect(ownFreed.sort()).toEqual([[512, 512], [64, 64]].sort());
+    // Asked for nothing, its own (R12b-1).
+    const own = buildProbeScene(16 / 9);
+    expect(((grassAndTree(own.scene).tree.getObjectByName('trees:pine:leaves') as THREE.Mesh).material as THREE.MeshStandardMaterial).map).not.toBe(session);
+    own.dispose();
+  } finally {
+    made.mockRestore();
+    session.removeEventListener('dispose', freed);
+  }
+});
+
 test('each preset is measured with its own passes and its own smoothing', () => {
   const s = buildProbeScene(16 / 9);
   try {
@@ -589,6 +735,13 @@ test('medianMs with a Float64Array scratch gives the same medians, however big t
   expect(presetVerdict([...Array<number>(59).fill(16.7), 214], false, false, new Float64Array(90))).toBe(16.7);
 });
 
+test("r69card resume 3: only the chip's times for High and Medium are priced; Low's and every frame time are not", () => {
+  expect([chipPrice('high', true), chipPrice('medium', true), chipPrice('low', true)]).toEqual([1.22, 1.19, 1]);
+  // Frame times are held to the display (16.7 ms at 60 Hz whatever the frame cost), so a price would push every 60 Hz
+  // screen without a chip timer over FRAME_FIT_MS (16.7 x 1.19 = 19.9 > 18.2): they stay as measured.
+  for (const p of ['high', 'medium', 'low'] as const) expect(chipPrice(p, false)).toBe(1);
+});
+
 test('no samples never fit', () => {
   for (const gpu of [true, false]) {
     expect(presetVerdict([], true, gpu)).toBe(Infinity);
@@ -659,10 +812,11 @@ interface Rigged {
 /** The meshes shown under `root` (each of its ancestors shown too), in traversal order. */
 /**
  * How many kinds of depth program (depthKind) the test scene's meshes as it was before stage 2 have (P9): its sky's,
- * its slabs' and ground's. Its shadow warm draws them a kind a draw, a slice each, more than one.
+ * its slabs' and ground's (not stage 2's grass and tree, nor R6-9's card layer and sheet). Its shadow warm draws them a
+ * kind a draw, a slice each, more than one.
  */
 function kindsBeforeStage2(scene: THREE.Object3D): number {
-  const { meshes } = grassAndTree(scene);
+  const meshes = stagedMeshes(scene);
   const kinds = new Set<string>();
   scene.traverse((o) => {
     // Of the casters alone: the warm draw builds no depth program for a mesh that casts nothing (jtidy item 9).
@@ -930,9 +1084,11 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
 
   test('frames too slow for 8 s of measuring: the preset in progress does not fit, with a finite time', async () => {
     const rig = rigProbe();
-    // Under twice the limit, so no preset stops early: each takes 80 frames that count, 2.9 s (its first frame and those
-    // that bring stage 2's meshes in do not count).
+    // Under twice the limit, so no preset stops early: each takes 74 frames that count, 2.66 s (its first frame, the one
+    // after it and the five that bring the staged meshes in do not count), and one long task in High's adds 64 ms, so the
+    // 8 s run out near Low's end.
     rig.setFrameMs(36);
+    rig.setHitch(40, 100);
     const { out, ms } = await probeFor(rig);
     expect(out.map((m) => m.preset)).toEqual(['high', 'medium', 'low']);
     const low = out[2];
@@ -941,9 +1097,9 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(low.ms).toBeCloseTo(2 * FRAME_FIT_MS, 5);
     expect(low.cut).toBe(true); // so the answer is confirmed on the next load (R22d)
     expect(out[0]).not.toHaveProperty('cut');
-    // Ended by the measuring deadline (8 s of frames that count, then each preset's few that do not), not by running Low
-    // to its end (about 9.2 s).
-    expect(ms).toBeLessThan(8800);
+    // Ended by the measuring deadline (8 s of frames that count, then each preset's seven that do not and the steps
+    // between), a few frames before Low's end.
+    expect(ms).toBeLessThan(9000);
     expect(pickPreset('apple', { touch: false, shortSide: 900 }, out)).toBe('low');
   });
 
@@ -993,13 +1149,14 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
   test("P9: a preset's staged first frames are not counted against the deadline: each 3 s, the preset still gets its whole measured window", async () => {
     const rig = rigProbe();
     rig.setFrameMs(16); // High's frames fit
-    rig.setStagedFrameMs(3000, 3); // the grass's, the bark's and the cards' first draws, a frame each: 9 s, past the 8 s
+    // The grass's, the bark's, the tree's cards', the card layer's and the sheet's first draws, a frame each: 15 s, past the 8 s.
+    rig.setStagedFrameMs(3000, 5);
     const { out, ms } = await probeFor(rig);
     expect(out).toHaveLength(1);
     expect(out[0].preset).toBe('high');
     expect(out[0]).not.toHaveProperty('cut'); // measured in full: the deadline's clock starts after the last staged frame
     expect(out[0].ms).toBeCloseTo(16, 5);
-    expect(ms).toBeGreaterThan(9000 + 80 * 16); // the staged frames, then the warm-up and measured frames
+    expect(ms).toBeGreaterThan(15_000 + 80 * 16); // the staged frames, then the warm-up and measured frames
   });
 
   test("a slow first frame of each preset is not counted: the test still walks to an answer", async () => {
@@ -1016,9 +1173,11 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(pickPreset('apple', { touch: false, shortSide: 900 }, out)).toBe('low');
   });
 
-  test('frames of 200 ms still trip the 8 s of measuring: the preset in progress does not fit, with a finite time', async () => {
+  test('frames of 250 ms still trip the 8 s of measuring: the preset in progress does not fit, with a finite time', async () => {
     const rig = rigProbe();
-    rig.setFrameMs(200); // over twice the limit: each preset stops after 10 measured frames, 5.8 s counted
+    // Over twice the limit: High stops after 10 measured frames, 24 counted in all, 6 s; the 8 s run out in Medium's
+    // warm-up, before it has a measured frame.
+    rig.setFrameMs(250);
     const { out } = await probeFor(rig);
     expect(out.map((m) => m.preset)).toEqual(['high', 'medium']);
     expect(out[0].ms).toBeGreaterThan(FRAME_FIT_MS);
@@ -1053,11 +1212,12 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
       if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
     });
     const own = meshes.filter((m): m is THREE.InstancedMesh => m instanceof THREE.InstancedMesh);
-    // The slabs and the ground, as before the new look (R6-5); then the tree's bark and cards, one instance each (P9).
-    expect(own.map((m) => m.count)).toEqual([2000, 1, 1, 1]);
-    expect(meshes.map((m) => m.name).filter(Boolean)).toEqual(['skyDome', 'skyMoon', 'baseGrass', 'trees:pine:bark', 'trees:pine:leaves']);
-    expect(meshes).toHaveLength(7);
-    expect(meshes.map((m) => m.frustumCulled)).toEqual([false, false, false, false, false, false, false]);
+    // The slabs and the ground, as before the new look (R6-5); then the tree's bark and cards, one instance each (P9); then
+    // the card layer, a crown an instance (R6-9).
+    expect(own.map((m) => m.count)).toEqual([2000, 1, 1, 1, CARD_STAND.length]);
+    expect(meshes.map((m) => m.name).filter(Boolean)).toEqual(['skyDome', 'skyMoon', 'baseGrass', 'trees:pine:bark', 'trees:pine:leaves', PROBE_CARDS, PROBE_SHEET]);
+    expect(meshes).toHaveLength(9);
+    expect(meshes.map((m) => m.frustumCulled)).toEqual(meshes.map(() => false));
   });
 
   test('R6-2: the light from the sky is built after the first task break, once the warm step has run, before the first compile', async () => {
@@ -1101,12 +1261,13 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(firstPreset.at(-1)).toBe('ask');
     // Each pass's draw alone (its pipeline), a slice each, then the warm-up's draws in a slice of their own; then the
     // shadow pass's depth programs, a slice a draw: the scene's as it was before stage 2, a kind of depth program a draw
-    // (its sky's meshes, its slabs and ground), then the cards' (P9); the grass and the bark, which never cast, have none.
+    // (its sky's meshes, its slabs and ground), then the tree's cards' (P9), then the card layer's (R6-9); the grass, the
+    // bark and the sheet, which never cast, have none.
     const rest = firstPreset.slice(head.length, -1);
     const warms = rest.slice(0, rest.indexOf('shadow') - 1), shadows = rest.slice(warms.length);
     expect(warms.length / 2).toBeGreaterThan(2);
     expect(warms).toEqual(warms.map((_, i) => (i % 2 === 0 ? 'idle' : 'warm')));
-    expect(shadows.length / 2).toBe(kindsBeforeStage2(rig.scene()!) + 1);
+    expect(shadows.length / 2).toBe(kindsBeforeStage2(rig.scene()!) + 2);
     expect(shadows).toEqual(shadows.map((_, i) => (i % 2 === 0 ? 'idle' : 'shadow')));
     const second = rig.log.slice(rig.log.lastIndexOf('compile') - 2);
     expect(second.slice(0, second.indexOf('first'))).toEqual(['idle', 'idle', 'compile', 'idle', 'idle', 'idle', 'ask']); // nothing left to warm
@@ -1164,8 +1325,9 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(into).not.toBeNull(); // the run's High draws into a scene target: so its kit compiled
     expect(into).not.toBe('none');
     const testScene = rig.scene()!;
-    // The test's own warm draws alone: its scene's, a kind of depth program a draw, then the cards' (P9).
-    expect(warmsOf(testScene)).toBe(kindsBeforeStage2(testScene) + 1);
+    // The test's own warm draws alone: its scene's, a kind of depth program a draw, then the tree's cards' (P9), then the
+    // card layer's (R6-9).
+    expect(warmsOf(testScene)).toBe(kindsBeforeStage2(testScene) + 2);
     expect(warmsOf(run.scene)).toBe(1); // the run's kit, warmed for the run once it had it back
     expect(rig.finish.hold().bound!.scene).toBe(run.scene);
   });
@@ -1237,7 +1399,7 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(WIND.uTime.value).toBe(wind);
   });
 
-  test('R12b-2: the shadow pass\'s warm draws warm the slabs and the cards, and never the grass or the bark, which never cast in the test: the cards cast, the bark and the grass receive only', async () => {
+  test('R12b-2 and R6-9: the shadow pass\'s warm draws warm the slabs, the cards and the card layer, and never the grass, the bark or the sheet, which never cast in the test: the cards cast, the bark and the grass receive only', async () => {
     const rig = rigProbe();
     rig.idleSlices();
     rig.setFrameMs(34, 34, 16); // High and Medium do not fit: all three presets, each with its compile's warm step
@@ -1257,47 +1419,54 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(out.map((m) => m.preset)).toEqual(['high', 'medium', 'low']);
     const { grass, tree } = grassAndTree(rig.scene()!);
     const bark = tree.getObjectByName('trees:pine:bark') as THREE.InstancedMesh, cards = tree.getObjectByName('trees:pine:leaves') as THREE.InstancedMesh;
+    const { cards: layer, sheet } = cardsAndSheet(rig.scene()!);
     const slabs = rig.scene()!.children.find((o) => (o as THREE.InstancedMesh).isInstancedMesh && (o as THREE.InstancedMesh).count === 2000);
     expect(slabs).toBeDefined();
-    // As built, and as every frame draws them: the cards cast, the bark and the grass receive only.
+    // As built, and as every frame draws them: the cards and the card layer cast, the bark and the grass receive only, the
+    // sheet neither.
     expect([cards.castShadow, cards.receiveShadow, bark.castShadow, bark.receiveShadow, grass.castShadow, grass.receiveShadow])
       .toEqual([true, true, false, true, false, true]);
-    // Every warm draw, at every preset: the slabs among the casters of their kind's draw and of the cards'; the cards in
-    // the draw that brings them in; the grass and the bark in none, so no depth program is built for either that no
-    // draw of the test would use. The scene as it was before stage 2, a kind of depth program a draw, then the cards.
-    expect(rig.casters).toHaveLength(kindsBeforeStage2(rig.scene()!) + 1);
-    expect(rig.casters.filter((c) => c.includes(slabs as THREE.Mesh))).toHaveLength(2);
+    expect([layer.castShadow, sheet.castShadow, sheet.receiveShadow]).toEqual([true, false, false]);
+    // Every warm draw, at every preset: the slabs among the casters of their kind's draw, the cards' and the card layer's;
+    // the cards in the draw that brings them in and the card layer's after it; the card layer in its own, the last; the
+    // grass, the bark and the sheet in none, so no depth program is built for one that no draw of the test would use. The
+    // scene as it was before stage 2, a kind of depth program a draw, then the cards, then the card layer.
+    expect(rig.casters).toHaveLength(kindsBeforeStage2(rig.scene()!) + 2);
+    expect(rig.casters.filter((c) => c.includes(slabs as THREE.Mesh))).toHaveLength(3);
     for (const c of rig.casters) {
       expect(c).not.toContain(grass);
       expect(c).not.toContain(bark);
+      expect(c).not.toContain(sheet);
     }
     expect(rig.casters.at(-1)).toContain(slabs);
-    expect(rig.casters.at(-1)).toContain(cards);
-    for (const c of rig.casters.slice(0, -1)) expect(c).not.toContain(cards);
+    expect(rig.casters.at(-2)).toContain(cards);
+    expect(rig.casters.at(-1)).toContain(layer);
+    for (const c of rig.casters.slice(0, -2)) expect(c).not.toContain(cards);
+    for (const c of rig.casters.slice(0, -1)) expect(c).not.toContain(layer);
     // Yet every compile still builds their own programs, and every frame draws them in their places.
     expect(compiledWithGrass).toEqual([true, true, true]);
     expect(compiledWithBark).toEqual([true, true, true]);
     expect(backForFrames.length).toBeGreaterThan(60);
     expect(backForFrames.every(Boolean)).toBe(true);
-    expect([grass.castShadow, bark.castShadow]).toEqual([false, false]); // nothing left either casting
+    expect([grass.castShadow, bark.castShadow, sheet.castShadow]).toEqual([false, false, false]); // nothing left any casting
   });
 
-  test('P9: the grass\'s and the tree\'s programs are built in the warm path, before each preset\'s first frame: none is built in a measured frame', async () => {
+  test('P9 and R6-9: the grass\'s, the tree\'s, the card layer\'s and the sheet\'s programs are built in the warm path, before each preset\'s first frame: none is built in a measured frame', async () => {
     const rig = rigProbe();
     rig.idleSlices();
     rig.setFrameMs(34, 34, 16); // High and Medium do not fit: all three presets
     const atFirst: { material: THREE.Material; version: number }[][] = [];
     rig.onFirstDraw(() => {
-      atFirst.push(grassAndTree(rig.scene()!).meshes.map((m) => ({ material: m.material as THREE.Material, version: (m.material as THREE.Material).version })));
+      atFirst.push(stagedMeshes(rig.scene()!).map((m) => ({ material: m.material as THREE.Material, version: (m.material as THREE.Material).version })));
     });
     const { out } = await probeFor(rig);
     expect(out.map((m) => m.preset)).toEqual(['high', 'medium', 'low']);
-    // Each preset's compile (compileAsync, a step of its own in an idle slice) is of a scene holding the grass and the
-    // tree's bark and cards, shown, with the materials and material versions its frames draw with: their programs, at
-    // that preset's route and shadows, are built there, not in a frame.
+    // Each preset's compile (compileAsync, a step of its own in an idle slice) is of a scene holding the grass, the tree's
+    // bark and cards, the card layer and the sheet, shown, with the materials and material versions its frames draw with:
+    // their programs, at that preset's route and shadows, are built there, not in a frame.
     expect(rig.compiled).toHaveLength(3);
-    const { meshes } = grassAndTree(rig.compiled[0].scene);
-    expect(meshes.map((m) => m.name)).toEqual(['baseGrass', 'trees:pine:bark', 'trees:pine:leaves']);
+    const meshes = stagedMeshes(rig.compiled[0].scene);
+    expect(meshes.map((m) => m.name)).toEqual(['baseGrass', 'trees:pine:bark', 'trees:pine:leaves', PROBE_CARDS, PROBE_SHEET]);
     rig.compiled.forEach((c, k) => {
       for (const mesh of meshes) {
         const seen = c.meshes.find((x) => x.mesh === mesh);
@@ -1307,32 +1476,36 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     });
     // The shadow pass's warm draws, before the first frame, each a step of its own: the scene as it was before stage 2,
     // a kind of depth program a draw, then the cards, casting, in a draw of their own, so no draw builds more than one
-    // kind's depth programs (the cards' alpha-tested one). The grass and the bark, which never cast, are in none (the
-    // next test). The later presets have nothing new to warm.
-    const [grassMesh, barkMesh, cardsMesh] = meshes;
+    // kind's depth programs (the cards' alpha-tested one), then the card layer, the cards' kind, in one of its own. The
+    // grass, the bark and the sheet, which never cast, are in none (the next test). The later presets have nothing new
+    // to warm.
+    const [grassMesh, barkMesh, cardsMesh, layerMesh, sheetMesh] = meshes;
     const before = kindsBeforeStage2(rig.scene()!);
-    expect(rig.casters).toHaveLength(before + 1);
-    for (const c of rig.casters.slice(0, -1)) for (const mesh of meshes) expect(c, mesh.name).not.toContain(mesh);
-    expect(rig.casters.at(-1), 'the staged draw: the cards').toContain(cardsMesh);
-    for (const c of rig.casters) expect(c).not.toContain(grassMesh);
-    for (const c of rig.casters) expect(c).not.toContain(barkMesh);
+    expect(rig.casters).toHaveLength(before + 2);
+    for (const c of rig.casters.slice(0, -2)) for (const mesh of meshes) expect(c, mesh.name).not.toContain(mesh);
+    expect(rig.casters.at(-2), 'the staged draw: the cards').toContain(cardsMesh);
+    expect(rig.casters.at(-2), 'the staged draw: the cards').not.toContain(layerMesh);
+    expect(rig.casters.at(-1), 'the staged draw: the card layer').toContain(layerMesh);
+    for (const c of rig.casters) for (const mesh of [grassMesh, barkMesh, sheetMesh]) expect(c, mesh.name).not.toContain(mesh);
     const shadows = rig.log.flatMap((e, i) => (e === 'shadow' ? [i] : []));
-    expect(shadows).toHaveLength(before + 1);
+    expect(shadows).toHaveLength(before + 2);
     for (const i of shadows) expect(rig.log[i - 1]).toBe('idle');
     expect(shadows.at(-1)!).toBeLessThan(rig.log.indexOf('first'));
     expect(rig.log.slice(shadows.at(-1)! - 1, shadows.at(-1)! + 2)).toEqual(['idle', 'shadow', 'ask']);
-    // And every frame finds them back in their places: the grass in the scene, the bark then the cards in the tree.
+    // And every frame finds them back in their places: the grass, the card layer and the sheet in the scene, the bark then
+    // the cards in the tree.
     const back = grassAndTree(rig.scene()!);
     expect(back.grass.parent).toBe(rig.scene());
     expect(back.tree.children.map((o) => o.name)).toEqual(['trees:pine:bark', 'trees:pine:leaves']);
-    expect(back.meshes).toEqual(meshes);
+    expect(stagedMeshes(rig.scene()!)).toEqual(meshes);
+    expect([layerMesh.parent, sheetMesh.parent]).toEqual([rig.scene(), rig.scene()]);
   });
 
-  test('P9: each preset\'s first frames bring stage 2\'s meshes in one a frame, the grass, then the bark, then the cards, so no frame holds more than one\'s first draw; every measured frame draws them all', async () => {
+  test('P9 and R6-9: each preset\'s first frames bring the staged meshes in one a frame, the grass, the bark, the cards, the card layer, then the sheet, so no frame holds more than one\'s first draw; every measured frame draws them all', async () => {
     const rig = rigProbe();
     rig.idleSlices();
     rig.setFrameMs(34, 34, 16); // High and Medium do not fit: all three presets
-    /** Per preset (a compile starts one), at each frame: whether the grass, the bark and the cards are drawn (each shown, with every ancestor). */
+    /** Per preset (a compile starts one), at each frame: whether each staged mesh is drawn (shown, with every ancestor). */
     const seen: boolean[][][] = [];
     const drawn = (m: THREE.Object3D): boolean => {
       for (let p: THREE.Object3D | null = m; p !== null; p = p.parent) if (!p.visible) return false;
@@ -1340,22 +1513,22 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     };
     rig.onDraw((scene, since) => {
       if (since === 0) seen.push([]);
-      seen.at(-1)!.push(grassAndTree(scene).meshes.map(drawn));
+      seen.at(-1)!.push(stagedMeshes(scene).map(drawn));
     });
     const { out } = await probeFor(rig);
     expect(out.map((m) => m.preset)).toEqual(['high', 'medium', 'low']);
     expect(seen).toHaveLength(3);
     seen.forEach((frames, k) => {
-      expect(frames.slice(0, 4), out[k].preset).toEqual([[false, false, false], [true, false, false], [true, true, false], [true, true, true]]);
-      // The rest, the warm-up's last frames and every measured one, draw all three.
+      expect(frames.slice(0, 6), out[k].preset).toEqual([0, 1, 2, 3, 4, 5].map((n) => [0, 1, 2, 3, 4].map((i) => i < n)));
+      // The rest, the warm-up's last frames and every measured one, draw all five.
       expect(frames.length, out[k].preset).toBeGreaterThan(20);
-      expect(frames.slice(4).every((f) => f.every(Boolean)), out[k].preset).toBe(true);
+      expect(frames.slice(6).every((f) => f.every(Boolean)), out[k].preset).toBe(true);
     });
     // Each preset's compile and the shadow pass's warm draw found them all shown: their programs are built ahead.
-    rig.compiled.forEach((c) => expect(grassAndTree(c.scene).meshes.every((m) => c.meshes.some((x) => x.mesh === m))).toBe(true));
+    rig.compiled.forEach((c) => expect(stagedMeshes(c.scene).every((m) => c.meshes.some((x) => x.mesh === m))).toBe(true));
   });
 
-  test('P9: the grass and the tree are freed on every way out (finished, aborted, a lost context, hidden, thrown), their own mask and card with them (R12b-1), and no session texture', async () => {
+  test('P9 and R6-9: the grass, the tree, the card layer and the sheet are freed on every way out (finished, aborted, a lost context, hidden, thrown), their own mask and card with them (R12b-1), each once, and no session texture', async () => {
     const s = sessionSurfaces();
     const shared: [string, THREE.Texture][] = [
       ['basemask', s.set('basemask').map], ['bark', s.set('bark').map], ['bark normals', s.set('bark').normalMap!], ['needle', s.set('needle').map],
@@ -1389,6 +1562,13 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
             expected.push(`${name} instances`);
           }
         }
+        // The card layer's own instance matrices and colours (its cards and their material are the tree's, freed once
+        // with the tree's); the sheet's quad and material (its map is the slabs' noise, freed with the slabs').
+        const { cards, sheet } = cardsAndSheet(scene);
+        cards.addEventListener('dispose', () => void freed.push('card layer instances'));
+        sheet.geometry.addEventListener('dispose', () => void freed.push('sheet geometry'));
+        (sheet.material as THREE.Material).addEventListener('dispose', () => void freed.push('sheet material'));
+        expected.push('card layer instances', 'sheet geometry', 'sheet material');
       });
       const stop = new AbortController();
       if (way !== 'finished' && way !== 'thrown') rig.setFrameMs(34);
@@ -1400,7 +1580,8 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
         : () => stop.abort();
       const { out } = await probeFor(rig, stop.signal, way === 'finished' || way === 'thrown' ? undefined : { ms: 1000, act });
       expect(out.length > 0, way).toBe(way === 'finished');
-      expect(expected, way).toHaveLength(10); // the probe's mask and card, the grass's two, the bark's three, the cards' three
+      // The probe's mask and card, the grass's two, the bark's three, the cards' three; the card layer's one, the sheet's two.
+      expect(expected, way).toHaveLength(13);
       expect([...freed].sort(), way).toEqual([...expected].sort()); // each once
       expect(texturesFreed, way).toEqual([]);
       for (const off of onTexture) off();
@@ -1432,15 +1613,78 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     rig.setFrameMs(17);
     rig.setHitch(23, 214); // the second measured frame, while no GPU result has come in yet
     const { out } = await probeFor(rig);
-    expect(out).toEqual([{ preset: 'high', ms: 5, gpu: true }]);
+    expect(out).toEqual([{ preset: 'high', ms: 5 * HIGH_PRICE, gpu: true }]); // High's chip time, priced (r69card resume 3)
   });
 
   test("R22b: with a GPU timer, a chip that is slow on its own times still stops early", async () => {
     const rig = rigProbe({ gpuMs: 30 }); // over twice the 12 ms limit
     rig.setFrameMs(17);
     const { out } = await probeFor(rig);
-    expect(out.map((m) => [m.preset, m.ms, m.gpu])).toEqual([['high', 30, true], ['medium', 30, true], ['low', 30, true]]);
+    // Each preset's chip time, priced (r69card resume 3): Low is unpriced.
+    expect(out.map((m) => [m.preset, m.ms, m.gpu])).toEqual([['high', 30 * HIGH_PRICE, true], ['medium', 30 * MEDIUM_PRICE, true], ['low', 30, true]]);
     expect(rig.log.filter((e) => e === 'draw').length).toBeLessThan(3 * (20 + 20)); // each stopped near its tenth GPU time
+  });
+
+  // r69card resume 3: the chip's time for High and Medium is priced before the fit test, by the work-rate calibration
+  // (R6-9 resume 2: uncapped, the test clears High's frames at 0.88x the game's rate and Medium's at 0.90x). Low is unpriced.
+  // A desktop starts at High; a tablet at Medium (R22a).
+  const tablet: Device = { touch: true, shortSide: 820 };
+  const onChip = async (gpuMs: number, d?: Device): Promise<{ out: Measured[]; rig: Rigged }> => {
+    vi.unstubAllGlobals();
+    const rig = rigProbe({ gpuMs });
+    rig.setFrameMs(17);
+    const { out } = await probeFor(rig, undefined, undefined, d);
+    return { out, rig };
+  };
+
+  test("r69card resume 3: Medium's chip time is priced x1.19 against the 12 ms line: 10.08 ms fits, 10.09 does not (12 / 1.19 = 10.084)", async () => {
+    expect(GPU_FIT_MS).toBe(12);
+    const fits = (await onChip(10.08, tablet)).out;
+    expect(fits.map((m) => m.preset)).toEqual(['medium']);
+    expect(fits[0].ms).toBeCloseTo(10.08 * 1.19, 9);
+    expect(fits[0].ms).toBeLessThanOrEqual(GPU_FIT_MS);
+    const over = (await onChip(10.09, tablet)).out;
+    expect(over.map((m) => m.preset)).toEqual(['medium', 'low']);
+    expect(over[0].ms).toBeCloseTo(10.09 * 1.19, 9);
+    expect(over[0].ms).toBeGreaterThan(GPU_FIT_MS);
+    expect(over[1].ms).toBeCloseTo(10.09, 9); // Low is unpriced
+  });
+
+  test("r69card resume 3: High's chip time is priced x1.22 against the 12 ms line: 9.83 ms fits, 9.84 does not (12 / 1.22 = 9.836)", async () => {
+    const fits = (await onChip(9.83)).out;
+    expect(fits.map((m) => m.preset)).toEqual(['high']);
+    expect(fits[0].ms).toBeCloseTo(9.83 * 1.22, 9);
+    expect(fits[0].ms).toBeLessThanOrEqual(GPU_FIT_MS);
+    const over = (await onChip(9.84)).out;
+    expect(over.map((m) => m.preset)).toEqual(['high', 'medium']);
+    expect(over[0].ms).toBeCloseTo(9.84 * 1.22, 9);
+    expect(over[0].ms).toBeGreaterThan(GPU_FIT_MS);
+    expect(over[1].ms).toBeCloseTo(9.84 * 1.19, 9); // Medium at its own price fits
+  });
+
+  test("r69card resume 3: Auto's pick follows the priced times: a chip reading of 10.2 ms picks Low, and 10.0 picks Medium", async () => {
+    const desk900: Device = { touch: false, shortSide: 900 }; // probeFor's device
+    const slow = (await onChip(10.2)).out; // High 12.44 and Medium 12.14, priced: neither fits
+    expect(slow.map((m) => m.preset)).toEqual(['high', 'medium', 'low']);
+    expect(pickPreset('apple', desk900, slow)).toBe('low');
+    const fast = (await onChip(10.0)).out; // High 12.2, over; Medium 11.9, under
+    expect(fast.map((m) => m.preset)).toEqual(['high', 'medium']);
+    expect(pickPreset('apple', desk900, fast)).toBe('medium');
+  });
+
+  test("r69card resume 3: the early stop sees the priced time: 21 ms on the chip stops Medium early (x1.19 is 25, over twice 12), not Low", async () => {
+    const { out, rig } = await onChip(21, tablet);
+    expect(out.map((m) => m.preset)).toEqual(['medium', 'low']);
+    expect(out[0].ms).toBeCloseTo(21 * 1.19, 9);
+    expect(out[1].ms).toBeCloseTo(21, 9);
+    const draws: number[] = [];
+    for (const e of rig.log) {
+      if (e === 'first') draws.push(0);
+      else if (e === 'draw' && draws.length > 0) draws[draws.length - 1]++;
+    }
+    expect(draws).toHaveLength(2);
+    expect(draws[0]).toBeLessThan(20 + 20); // Medium: stopped near its tenth GPU time
+    expect(draws[1]).toBeGreaterThanOrEqual(20 + 60); // Low, unpriced, under twice 12: its whole window
   });
 
   test('each preset draws through its own plan: the scene into the scene target at its smoothing, its passes, then the output on the canvas', async () => {
@@ -1478,7 +1722,7 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
   test('with a GPU timer, a measured frame is timed whole: its scene, its passes and the output pass on the canvas', async () => {
     const rig = rigProbe({ gpuMs: 5 });
     const { out } = await probeFor(rig);
-    expect(out).toEqual([{ preset: 'high', ms: 5, gpu: true }]);
+    expect(out).toEqual([{ preset: 'high', ms: 5 * HIGH_PRICE, gpu: true }]); // High's chip time, priced (r69card resume 3)
     const timed = rig.spans.join(' ').match(/q\+ [^q]*q-/g) ?? [];
     expect(timed.length).toBeGreaterThanOrEqual(60);
     for (const span of timed) expect(span).toBe('q+ S O q-');
@@ -1560,6 +1804,23 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(rig.finish.plan).toBe(plan);
   });
 
+  test('ledger 249, the card split: on the dev server, ?probecard=painted has the test\'s cards wear the session\'s painted needle card; without it, its own', async () => {
+    const session = sessionSurfaces().set('needle').map;
+    const worn: THREE.Texture[] = [];
+    for (const search of ['?probecard=painted', '']) {
+      const rig = rigProbe();
+      vi.stubGlobal('location', { search });
+      rig.onFirstDraw(() => {
+        const cards = grassAndTree(rig.scene()!).tree.getObjectByName('trees:pine:leaves') as THREE.Mesh;
+        worn.push((cards.material as THREE.MeshStandardMaterial).map!);
+      });
+      expect((await probeFor(rig)).out).toHaveLength(1);
+      vi.unstubAllGlobals();
+    }
+    expect(worn[0]).toBe(session);
+    expect(worn[1]).not.toBe(session);
+  });
+
   test('R22a: on a phone the test measures Low only, and on a tablet it starts at Medium', async () => {
     const phone = await probeFor(rigProbe(), undefined, undefined, { touch: true, shortSide: 390 });
     expect(phone.out.map((m) => m.preset)).toEqual(['low']);
@@ -1574,5 +1835,7 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
 test('autostamp: the look the test draws is stamped by a positive integer', () => {
   expect(Number.isInteger(PROBE_LOOK)).toBe(true);
   expect(PROBE_LOOK).toBeGreaterThanOrEqual(1);
-  expect(PROBE_LOOK).toBe(1); // bump with a materially costlier test scene, and say why in the commit
+  // 2: R6-9's card layer and blended sheet joined the scene (r69card). Bump with a materially costlier test scene, and
+  // say why in the commit.
+  expect(PROBE_LOOK).toBe(2);
 });
