@@ -11,7 +11,7 @@ import { DIRECT_PLAN, type FinishPlan, type Route } from './finishPlan';
 import { markInPlay } from './inPlay';
 import { MainWarm } from './mainWarm';
 import { ShadowWarm } from './shadowWarm';
-import { idleSlice } from './startup';
+import { IDLE_SLICE_WAIT_MS, WARM_STEP_MIN_IDLE_MS, idleSlice, type IdleSlice } from './startup';
 
 // The frame's finish (ruling R1): our own pass runner, not EffectComposer, which multisamples both of its buffers. One
 // per renderer, for the session (R9): its pass materials compile once, and a run's end frees only its render targets.
@@ -46,11 +46,15 @@ export function floatTargets(renderer: THREE.WebGLRenderer): boolean {
 const finishes = new WeakMap<THREE.WebGLRenderer, Finish>();
 
 /**
- * Ruling 2 (switchfix): the longest a swap waits for its warm (apply), in ms of play frames. Then the next frame's start
- * swaps anyway, its pipelines built in that frame, as the people cast without their warm after DEPTH_WAIT_S of play
- * (render/people): a warm that never ends (a compile that never settles) must not hold the plan off for good.
+ * Ruling 2 (switchfix): the longest a swap waits for its warm (apply), in ms of play frames, or SWAP_WAIT_FRAMES frames
+ * drawn, whichever comes first. Then the next frame's start swaps anyway, its pipelines built in that frame, as the
+ * people cast without their warm after DEPTH_WAIT_S of play (render/people): a warm that never ends (a compile that
+ * never settles) must not hold the plan off for good.
  */
-export const SWAP_WAIT_MS = 2000;
+export const SWAP_WAIT_MS = 5000;
+
+/** Ruling 2: frames drawn since the change, held or played, after which a swap waits no longer: a page drawing under 5 a second counts no ms of play. */
+export const SWAP_WAIT_FRAMES = 300;
 
 /**
  * A gap between two frames this long or longer is no play, and counts nothing towards SWAP_WAIT_MS: a held view's
@@ -58,6 +62,15 @@ export const SWAP_WAIT_MS = 2000;
  * faster than 5 a second.
  */
 const NO_PLAY_GAP_MS = 200;
+
+/** Ruling 4 (switchfix): kinds the warm in play draws an idle slice in play: each builds a pipeline, so a slice holds the next frame back by one at most. */
+const PLAY_KINDS_A_SLICE = 1;
+
+/** Ruling 4: kinds an idle slice draws while no frame is in play (the paused menu): a change's 97 kinds in about 25 slices, the swap done before Resume. */
+const IDLE_KINDS_A_SLICE = 4;
+
+/** Ruling 4: a slice draws no further kind once less than this is left of it (timeRemaining): one more pipeline would run past its end. */
+const SLICE_LEFT_MS = 2;
 
 /**
  * What another drawer of the Finish (the graphics test, R6-1) finds it holding, and puts back with restore: the run
@@ -168,12 +181,15 @@ export class Finish {
   private pending = false;
   /** While a swap to the passes route waits: the scene target to come, a three object only till its first bind (adopt). */
   private next: THREE.WebGLRenderTarget | null = null;
-  /**
-   * The ms of play frames drawn since the swap began to wait (ruling 2: swapOverdue), and when the last frame was drawn
-   * (performance.now), -1 for none since it began.
-   */
+  /** The ms of play frames, and the frames, drawn since the swap began to wait (ruling 2: swapOverdue). */
   private pendingMs = 0;
-  private drawnAt = -1;
+  private pendingFrames = 0;
+  /**
+   * When the last frame began (performance.now), and the gap before it: whether the frames are in play by the gap rule
+   * (NO_PLAY_GAP_MS: framesInPlay), for ruling 2's count and ruling 4's kinds a slice.
+   */
+  private drawnAt = -Infinity;
+  private frameGap = Infinity;
   /**
    * Whether the output pass's first draw to the canvas is due at the next frame's start: the first frame on the passes
    * route after a swap from the direct (adopt), as warmBuild draws it at a build's end.
@@ -366,8 +382,9 @@ export class Finish {
    * target (Smoothing's samples: a pipeline is built for them), than the frames draw waits for its warm (switchfix Fix 2,
    * ruling 1): the frames go on drawing into the target they draw into, or straight to the canvas, whose pipelines
    * stand, with the plan's other values at once (its passes on or off, the depth resolve). The warm in play warms what
-   * the plan draws, a kind an idle slice (afterInPlay), and its end swaps (adopt) in a slice, never a frame; or ruling
-   * 2's frame start, after SWAP_WAIT_MS of play frames. A change back to the kind drawn before then cancels it. Before
+   * the plan draws, a kind an idle slice in play, up to 4 out of it (afterInPlay, askSlice: ruling 4), and its end swaps
+   * (adopt) in a slice, never a frame; or ruling 2's frame start, after SWAP_WAIT_MS of play frames or SWAP_WAIT_FRAMES
+   * frames. A change back to the kind drawn before then cancels it. Before
    * the run's first frame, or lent, the swap is at once: the build's warms, or the drawer's, cover it.
    */
   apply(plan: FinishPlan): boolean {
@@ -404,7 +421,7 @@ export class Finish {
     const plan = this.current;
     if (!this.pending) {
       this.pendingMs = 0;
-      this.drawnAt = -1; // counted from the first frame after the change
+      this.pendingFrames = 0; // counted from the first frame after the change
     }
     this.pending = true;
     if (plan.route === 'direct') {
@@ -461,17 +478,29 @@ export class Finish {
   }
 
   /**
-   * Ruling 2, at a frame's start: a swap waiting for its warm comes anyway once SWAP_WAIT_MS of play frames have been
-   * drawn since it began to wait, counted from the first frame after the change, a gap of NO_PLAY_GAP_MS or more
-   * counting nothing (the paused menu's held redraws). Its pipelines then build in this frame.
+   * Ruling 2, at a frame's start: a swap waiting for its warm comes anyway once SWAP_WAIT_MS of play frames, or
+   * SWAP_WAIT_FRAMES frames, have been drawn since it began to wait, counted from the first frame after the change, a
+   * gap of NO_PLAY_GAP_MS or more counting no time (the paused menu's held redraws) but a frame. Its pipelines then
+   * build in this frame. The frame's start and the gap before it are kept (framesInPlay): before a run's first frame,
+   * none (its build's), so play starts with it.
    */
   private swapOverdue(): void {
     const now = performance.now();
-    if (this.pending) {
-      if (this.drawnAt >= 0 && now - this.drawnAt < NO_PLAY_GAP_MS) this.pendingMs += now - this.drawnAt;
-      if (this.pendingMs >= SWAP_WAIT_MS) this.adopt();
-    }
+    this.frameGap = this.runDrawn ? now - this.drawnAt : 0;
     this.drawnAt = now;
+    if (!this.pending) return;
+    if (this.pendingFrames > 0 && this.frameGap < NO_PLAY_GAP_MS) this.pendingMs += this.frameGap;
+    if (this.pendingMs >= SWAP_WAIT_MS || this.pendingFrames >= SWAP_WAIT_FRAMES) this.adopt();
+    this.pendingFrames++;
+  }
+
+  /**
+   * Whether the frames are in play by the gap rule (NO_PLAY_GAP_MS): the last began under it ago, itself under it after
+   * the one before. Not while no frame has been drawn for that long, nor after a held view's redraw (the paused menu's,
+   * HELD_REDRAW_MS apart): ruling 4's slices then draw more kinds each.
+   */
+  private framesInPlay(): boolean {
+    return performance.now() - this.drawnAt < NO_PLAY_GAP_MS && this.frameGap < NO_PLAY_GAP_MS;
   }
 
   /**
@@ -552,7 +581,7 @@ export class Finish {
    * instance matrices and skeletons once per number. FrameStats and the bench count frames as before. Nothing carries
    * over from frame to frame (story rule 1). A step of the warm in play (a depth kind or a main kind) on the direct
    * route comes first, before the count (warmAtFrameStart); before it, a swap waiting for its warm comes once
-   * SWAP_WAIT_MS of play frames have gone by (swapOverdue, ruling 2). The first frame on the passes route after a swap
+   * SWAP_WAIT_MS of play frames, or SWAP_WAIT_FRAMES frames, have gone by (swapOverdue, ruling 2). The first frame on the passes route after a swap
    * from the direct draws the output pass's pixel on the canvas first, within the frame (outputDue).
    */
   draw(drawScene: () => void): void {
@@ -1034,7 +1063,8 @@ export class Finish {
    * each kind not drawn yet, one kind a step (ShadowWarm.warm's and MainWarm.warm's `kind`), so no step builds more than
    * one kind's program and pipeline, several landing together never stack in one, and a person's first frame builds
    * none at its draw (jtidy, item 8). The depth draws go to ShadowWarm's own target. On the passes route a step is an idle slice
-   * (idleSlice, as warmShadowsStaged's), drawn into the scene target's twin. On the direct route it is the start of a
+   * (idleSlice's, as warmShadowsStaged's), drawn into the scene target's twin; out of play a slice takes up to 4 steps
+   * (askSlice, ruling 4). On the direct route it is the start of a
    * frame drawn (warmAtFrameStart), before the frame's own draw: its pixel is the canvas's, and between frames a frame
    * the frame-rate limit or a held view skips would show the canvas cleared but for that pixel; within the frame, the
    * frame then draws the canvas whole. Each step draws the first kind still new then, so a kind is drawn once, and one
@@ -1057,15 +1087,20 @@ export class Finish {
   }
 
   /**
-   * The next step of `job` in the page's next idle slice, once: on the passes route (on the direct a frame's start takes
-   * each kind, and a slice only the swap: stepPlayWarm).
+   * The next steps of `job` in the page's next idle slice, once: on the passes route (on the direct a frame's start takes
+   * each kind, and a slice only the swap: stepPlayWarm). Ruling 4 (switchfix): a slice takes PLAY_KINDS_A_SLICE kinds
+   * while the frames are in play (framesInPlay), else up to IDLE_KINDS_A_SLICE, none more once less than SLICE_LEFT_MS
+   * of it is left; then it asks for the next.
    */
   private askSlice(job: PlayWarm): void {
     if (job.sliceAsked) return;
     job.sliceAsked = true;
-    void idleSlice().then(() => {
+    void idleDeadline().then((slice) => {
       job.sliceAsked = false;
-      this.stepPlayWarm(job, true);
+      const most = this.framesInPlay() ? PLAY_KINDS_A_SLICE : IDLE_KINDS_A_SLICE;
+      for (let n = 1; this.stepPlayWarm(job, true); n++) {
+        if (n >= most || (slice !== undefined && slice.timeRemaining() < SLICE_LEFT_MS)) return this.askSlice(job);
+      }
     });
   }
 
@@ -1091,50 +1126,60 @@ export class Finish {
    * The kinds are those the plan draws: a swap waiting (apply) is warmed for, its main kinds into a twin of the target
    * to come, or the canvas. Once none is left and no compile is in flight, the swap (adopt) comes in that slice; on the
    * direct route, whose steps are a frame's start's (`inSlice` false), in a slice asked for it, never in a frame; and
-   * then the job ends. On the direct route a slice takes no kind.
+   * then the job ends. On the direct route a slice takes no kind. True when, in a slice, a kind was drawn and another is
+   * new still: the slice's caller takes the next step or asks for the next slice (askSlice, ruling 4).
    */
-  private stepPlayWarm(job: PlayWarm, inSlice: boolean): void {
-    if (this.playWarm !== job || this.lent !== null) return;
-    if (this.scene !== job.scene || this.camera !== job.camera) return this.endPlayWarm();
+  private stepPlayWarm(job: PlayWarm, inSlice: boolean): boolean {
+    if (this.playWarm !== job || this.lent !== null) return false;
+    if (this.scene !== job.scene || this.camera !== job.camera) {
+      this.endPlayWarm();
+      return false;
+    }
     const r = this.renderer, { scene, camera } = job;
     const draws = !inSlice || this.current.route === 'passes'; // a step may draw a kind here
     const depth = this.shadowWarm.kinds(r, scene);
     let more: boolean; // a kind still new after this step's
     try {
       if (depth.length > 0) {
-        if (!draws) return;
+        if (!draws) return false;
         this.shadowWarm.warm(r, scene, camera, depth[0]);
         more = depth.length > 1 || this.passesStaged(job) || this.mainWarm.kinds(scene, this.warmInto()).length > 0;
       } else if (this.passesStaged(job)) {
         if (this.compiling === 0) this.stagePasses(job);
         job.parked = true; // its stage is in flight: once it settles, the job goes on
-        return;
+        return false;
       } else {
         const into = this.warmInto();
         const kinds = this.mainWarm.kinds(scene, into);
-        if (kinds.length > 0 && !draws) return;
+        if (kinds.length > 0 && !draws) return false;
         if (kinds.length > 0 && this.compiling > 0) {
           job.parked = true; // a compile in flight may still be building them: the last to settle carries the job on
-          return;
+          return false;
         }
         if (kinds.length > 0) this.mainWarm.warm(r, scene, camera, into, kinds[0]);
         more = kinds.length > 1;
       }
     } catch (e) {
       if (import.meta.env.DEV) console.warn('[shiftwall] a warm draw in play threw: its programs build at their first draw', e);
-      return this.endPlayWarm();
+      this.endPlayWarm();
+      return false;
     }
     if (more) {
+      if (inSlice) return true;
       if (this.current.route === 'passes') this.askSlice(job);
-      return;
+      return false;
     }
     if (this.pending && this.compiling > 0) {
       job.parked = true; // the plan's frames need the programs still compiling: the last to settle carries the job on
-      return;
+      return false;
     }
-    if (this.pending && !inSlice) return this.askSlice(job); // the swap in a slice of its own, never in a frame
+    if (this.pending && !inSlice) {
+      this.askSlice(job); // the swap in a slice of its own, never in a frame
+      return false;
+    }
     this.adopt();
     this.endPlayWarm();
+    return false;
   }
 
   /** Whether `job` has a stage of the passes' warm-up still to take: on the passes route, while they are due (Fix 3). */
@@ -1301,4 +1346,24 @@ export class Finish {
     const bloom = c.bloom;
     for (const t of [bloom.renderTargetBright, ...bloom.renderTargetsHorizontal, ...bloom.renderTargetsVertical]) t.dispose();
   }
+}
+
+/**
+ * idleSlice's slice (gfx/startup), under its rules, resolved with its deadline: the page's next idle slice with
+ * WARM_STEP_MIN_IDLE_MS left, at the latest IDLE_SLICE_WAIT_MS from the asking, or the next task, with none, where the
+ * browser has no idle callbacks. The warm in play reads how much of it is left (askSlice, ruling 4).
+ */
+function idleDeadline(): Promise<IdleSlice | undefined> {
+  return new Promise((go) => {
+    if (typeof requestIdleCallback !== 'function') {
+      setTimeout(() => go(undefined), 0);
+      return;
+    }
+    const asked = performance.now();
+    const wait = (): void => {
+      const timeout = Math.max(1, IDLE_SLICE_WAIT_MS - (performance.now() - asked));
+      requestIdleCallback((d) => (d.didTimeout || d.timeRemaining() >= WARM_STEP_MIN_IDLE_MS ? go(d) : wait()), { timeout });
+    };
+    wait();
+  });
 }

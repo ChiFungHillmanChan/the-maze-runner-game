@@ -1179,14 +1179,17 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
   }
   /** The end of the task: the microtasks queued in it have run. */
   const taskEnds = (): Promise<void> => new Promise((go) => setTimeout(go, 0));
-  /** The page's idle slices given by hand (requestIdleCallback stood in): how many are asked for, and the next given, its continuation run. */
+  /**
+   * The page's idle slices given by hand (requestIdleCallback stood in): how many are asked for, and the next given, its
+   * continuation run; the slice has `left` ms of it left as it is read (timeRemaining), 50 unless said.
+   */
   function idleByHand() {
     const asked: IdleRequestCallback[] = [];
     vi.stubGlobal('requestIdleCallback', (cb: IdleRequestCallback) => asked.push(cb));
     return {
       asked: (): number => asked.length,
-      idle: async (): Promise<void> => {
-        asked.shift()?.({ didTimeout: false, timeRemaining: () => 50 });
+      idle: async (left: () => number = () => 50): Promise<void> => {
+        asked.shift()?.({ didTimeout: false, timeRemaining: left });
         await taskEnds();
       },
       restore: (): void => void vi.unstubAllGlobals(),
@@ -2411,7 +2414,7 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     }
   });
 
-  test("switchfix ruling 2: a swap whose warm never ends (a compile in flight that never settles) still comes, at the start of the first frame after 2 s of play frames counted from the first after the change; a held view's redraws (250 ms apart) count for nothing; never mid-draw", async () => {
+  test("switchfix ruling 2: a swap whose warm never ends (a compile in flight that never settles) still comes, at the start of the first frame after 5 s of play frames counted from the first after the change (30 a second: fewer than 300 frames); a held view's redraws (250 ms apart) count for no time; never mid-draw", async () => {
     const hand = idleByHand();
     let now = 1000;
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
@@ -2435,15 +2438,148 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       };
       expect(frame(16)).toEqual({ before: one, into: one, after: one }); // the first after the change: the count starts
       for (let i = 0; i < 10; i++) expect(frame(250).after).toBe(one); // the menu's held redraws: none counted
-      for (; played + 16 < 2000; played += 16) expect(frame(16), `${played} ms`).toEqual({ before: one, into: one, after: one });
-      const swapped = frame(16); // 2 s of play reached at this frame's start
+      let frames = 11;
+      for (; played + 33 < 5000; played += 33, frames++) expect(frame(33), `${played} ms`).toEqual({ before: one, into: one, after: one });
+      expect(frames).toBeLessThan(300);
+      const swapped = frame(33); // 5 s of play reached at this frame's start
       expect(swapped).toEqual({ before: one, into: four, after: four }); // swapped before its scene draw, not mid-draw
       expect(four.samples).toBe(4);
-      expect(frame(16)).toEqual({ before: four, into: four, after: four });
+      expect(frame(33)).toEqual({ before: four, into: four, after: four });
     } finally {
       clock.mockRestore();
       restore();
       hand.restore();
+    }
+  });
+
+  test("switchfix ruling 2, the frame count: a swap whose warm never ends comes at the start of the frame after the 300th drawn since the change, under 5 s of play (fast frames, 8 ms apart), a held view's redraws (250 ms apart, no time of play) counted too; never mid-draw", async () => {
+    const hand = idleByHand();
+    let now = 1000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { f, r, restore } = built(plans.medium, { perKind: true });
+    try {
+      f.compile(() => Promise.resolve());
+      await taskEnds();
+      f.draw(() => {});
+      const one = f.sceneTarget!;
+      void f.compile(() => new Promise<void>(() => {})); // in flight for good: the main kinds wait on it
+      f.apply(plans.high);
+      const four = nextOf(f)!;
+      for (let i = 0; i < 3; i++) await hand.idle();
+      const frame = (gap: number): Framed => {
+        now += gap;
+        return frameOf(f, r);
+      };
+      for (let i = 1; i <= 100; i++) expect(frame(250), `held ${i}`).toEqual({ before: one, into: one, after: one }); // the menu's
+      for (let i = 101; i <= 300; i++) expect(frame(8), `frame ${i}`).toEqual({ before: one, into: one, after: one }); // 1.6 s of play
+      expect(frame(8)).toEqual({ before: one, into: four, after: four }); // the 301st: 300 drawn since the change
+      expect(frame(8)).toEqual({ before: four, into: four, after: four });
+    } finally {
+      clock.mockRestore();
+      restore();
+      hand.restore();
+    }
+  });
+
+  /**
+   * Medium in play on `now`'s clock (performance.now stood in), built's own mesh and `more` more, each a main kind of its
+   * own: the run's build and warm, then frames of play 16 ms apart, the last at `now`. For ruling 4's tests.
+   */
+  async function playing(more: number) {
+    const hand = idleByHand();
+    const clock = { now: 1000 };
+    const spied = vi.spyOn(performance, 'now').mockImplementation(() => clock.now);
+    const run = built(plans.medium, { perKind: true });
+    for (let i = 0; i < more; i++) run.scene.add(run.mesh());
+    run.f.compile(() => Promise.resolve());
+    await taskEnds();
+    for (let i = 0; i < 5; i++, clock.now += 16) run.f.draw(() => {});
+    clock.now -= 16;
+    const kinds = (): number => run.log.filter((l) => l.startsWith('main ') && l !== 'main *').length; // the warm in play's
+    return {
+      ...run, hand, clock, kinds,
+      /** A frame `gap` ms after the last. */
+      frame: (gap: number): Framed => {
+        clock.now += gap;
+        return frameOf(run.f, run.r);
+      },
+      done: (): void => {
+        spied.mockRestore();
+        run.restore();
+        hand.restore();
+      },
+    };
+  }
+
+  test("switchfix ruling 4: with no frame drawn for 200 ms or more (the paused menu), an idle slice warms up to 4 main kinds, fewer once less than 2 ms of it is left, and asks for the next; so does one after a held view's redraw (250 ms after the frame before it); the swap comes in the last kind's slice", async () => {
+    const p = await playing(9); // 10 main kinds
+    try {
+      const one = p.f.sceneTarget!;
+      p.clock.now += 250; // the menu up: no frame since
+      p.f.apply(plans.high);
+      void p.f.warmAfterChange();
+      expect(p.hand.asked()).toBe(1);
+      await p.hand.idle();
+      expect([p.kinds(), p.hand.asked(), p.f.sceneTarget]).toEqual([4, 1, one]); // 4, then the next slice asked for
+      expect(p.frame(250)).toEqual({ before: one, into: one, after: one }); // the held view's redraw
+      let drawn = p.kinds();
+      await p.hand.idle(() => 5 - 2.5 * (p.kinds() - drawn)); // 5 ms left, then 2.5, then none
+      expect([p.kinds() - drawn, p.hand.asked(), p.f.sceneTarget]).toEqual([2, 1, one]); // fewer: 2
+      p.clock.now += 50;
+      drawn = p.kinds();
+      await p.hand.idle();
+      expect(p.kinds() - drawn).toBe(4); // the last 4
+      const four = p.f.sceneTarget!;
+      expect([four === one, four.samples, p.hand.asked()]).toEqual([false, 4, 0]); // swapped in that slice
+    } finally {
+      p.done();
+    }
+  });
+
+  test("switchfix ruling 4 (a guard: one a slice in play, as before the batching): in play, the last frame under 200 ms ago after one under 200 ms before it, an idle slice warms exactly 1 main kind, however much of it is left", async () => {
+    const p = await playing(5); // 6 main kinds
+    try {
+      const one = p.f.sceneTarget!;
+      p.f.apply(plans.high);
+      void p.f.warmAfterChange();
+      for (let i = 1; i <= 5; i++) {
+        expect(p.frame(16), `frame ${i}`).toEqual({ before: one, into: one, after: one });
+        p.clock.now += i === 3 ? 150 : 4; // a slice soon after the frame, or 150 ms after: in play still
+        await p.hand.idle(() => 50);
+        expect(p.kinds(), `slice ${i}`).toBe(i);
+      }
+      expect(p.f.sceneTarget).toBe(one);
+      p.frame(16);
+      await p.hand.idle();
+      expect([p.kinds(), p.f.sceneTarget === one, p.hand.asked()]).toEqual([6, false, 0]);
+    } finally {
+      p.done();
+    }
+  });
+
+  test("switchfix ruling 4, the game's scene shape (97 main kinds, Medium's measure): Medium to High chosen with the paused menu up (its held view redrawn every 250 ms, an idle slice 10 ms after each redraw and every 50 ms after) swaps in the 25th slice, 1.21 s after the choice, before Resume; the frames after Resume draw into the 4-sample target", async () => {
+    const p = await playing(96);
+    try {
+      const one = p.f.sceneTarget!;
+      p.frame(16); // the menu opens: the held view's first frame
+      for (let i = 0; i < 3; i++) p.frame(250); // its redraws
+      p.f.apply(plans.high); // High chosen in the menu, as a redraw comes
+      void p.f.warmAfterChange();
+      const chosen = p.clock.now;
+      let slices = 0;
+      for (let held = 0; held < 40 && p.f.sceneTarget === one; held++) { // 10 s of the menu at most
+        if (held > 0) expect(p.frame(40).into, `redraw ${held}`).toBe(one); // into the 1-sample target still
+        for (let i = 0; i < 5 && p.f.sceneTarget === one; i++, slices++) {
+          p.clock.now += i === 0 ? 10 : 50;
+          await p.hand.idle();
+        }
+      }
+      expect([slices, p.kinds(), p.clock.now - chosen]).toEqual([25, 97, 1210]); // 97 kinds, 4 a slice: 25 slices
+      const four = p.f.sceneTarget!;
+      expect(four.samples).toBe(4);
+      for (let i = 0; i < 3; i++) expect(p.frame(i === 0 ? 120 : 16)).toEqual({ before: four, into: four, after: four }); // Resume
+    } finally {
+      p.done();
     }
   });
 });

@@ -106,7 +106,7 @@ export class MainWarm {
    * is shown, unculled, on WARM_LAYER, with at least one instance and a draw range; the camera sees WARM_LAYER alone, the lights are put on it too, a light hidden stays
    * hidden, and the shadow map is not drawn. All of it is put back, the render target, the scissor and the shadow map's
    * switches too, whether the draw throws or not; one that throws warms nothing. With `kind` (mainKind), that kind alone
-   * is drawn and marked, if it is new: a stage of the warm in play, a kind a slice (gfx/finish, jtidy).
+   * is drawn and marked, if it is new: a step of the warm in play, a kind a step (gfx/finish, jtidy).
    */
   warm(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, into: THREE.WebGLRenderTarget | null, kind?: string): boolean {
     const firsts = new Map<string, Drawable>();
