@@ -812,9 +812,10 @@ function kindsBeforeStage2(scene: THREE.Object3D): number {
   const meshes = stagedMeshes(scene);
   const kinds = new Set<string>();
   scene.traverse((o) => {
-    if ((o as THREE.Mesh).isMesh && !meshes.includes(o as THREE.Mesh)) kinds.add(depthKind(o as THREE.Mesh));
+    // Of the casters alone: the warm draw builds no depth program for a mesh that casts nothing (jtidy item 9).
+    if ((o as THREE.Mesh).isMesh && o.castShadow && !meshes.includes(o as THREE.Mesh)) kinds.add(depthKind(o as THREE.Mesh));
   });
-  expect(kinds.size).toBeGreaterThan(1);
+  expect(kinds.size).toBeGreaterThan(0);
   return kinds.size;
 }
 
@@ -1296,7 +1297,11 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     const rig = rigProbe();
     rig.r.shadowMap.enabled = true; // the run's shadows are on
     const run = runOn(rig.finish);
+    const sun = new THREE.DirectionalLight(); // the run's sun, casting (jtidy item 9: the warm draw draws only under one)
+    sun.castShadow = true;
+    run.scene.add(sun);
     const figures = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+    figures.castShadow = true; // a caster: one that casts nothing is no kind (jtidy item 9)
     let into: unknown = 'none';
     const warmsOf = (s: THREE.Object3D): number => rig.warmed.filter((w) => w === s).length;
     const { out } = await probeFor(rig, undefined, {

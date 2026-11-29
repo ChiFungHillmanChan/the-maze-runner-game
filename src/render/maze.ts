@@ -14,7 +14,7 @@ import { makeAware } from './gfx/aware';
 import { sessionSurfaces } from './gfx/surfaces';
 import { LockSlabs, SLAB_LEN, SLAB_T, lockGeometry } from './locks';
 import { mazeLook, type MazeLook } from './maze/compose';
-import { placeCurtain } from './maze/farIvy';
+import { IVY_W, placeCurtain } from './maze/farIvy';
 import type { NearDetail } from './maze/nearDetail';
 import { mazeLayout, type IvyFace } from './maze/pure/layout';
 import { CAP_H, CAP_W, pieceGeo, wallGeo } from './maze/shapes';
@@ -151,7 +151,6 @@ const GLYPH_PULSE_AMP = 1.6;
 const GLYPH_PULSE_HZ = 2;
 
 const YARD_WALL = 0x9c968c;
-const YARD_MOSS = 0x4f6340;
 const GATE_COLOR = 0x5a5550;
 const VAULT_DOOR_COLOR = 0x7a6248;
 /** A lock's stone: a plain grey of no zone's, so a lock reads the same on every border. */
@@ -159,7 +158,6 @@ const LOCK_COLOR = 0x8e8c88;
 
 /** Share of wall faces that get a hanging ivy patch. */
 const IVY_SHARE = 0.3;
-const IVY_W = 2.6;
 /** Ivy stays clear of the corner squares, where other walls meet this one. */
 const IVY_REACH = (CELL - T) / 2;
 
@@ -313,9 +311,7 @@ function buildExitDoorway(look: MazeLook, world: World, at: THREE.Matrix4): THRE
     cap,
   ];
   // World-mapped static stone, in the tint of the wall it stands in for (a wall's, M11), not a piece's colour (F-7).
-  const mat = look.materials.piece(0xffffff, 0, 1, false);
-  look.materials.tint(wallColor(sectorOfCell(world.exit.cell)), mat.color);
-  const mesh = new THREE.Mesh(mergeGeometries(pieces)!, mat);
+  const mesh = new THREE.Mesh(mergeGeometries(pieces)!, look.materials.staticWall(wallColor(sectorOfCell(world.exit.cell))));
   for (const g of pieces) g.dispose();
   at.decompose(mesh.position, mesh.quaternion, mesh.scale);
   mesh.name = 'exitDoorway';

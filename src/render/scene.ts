@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
-import { awareIn, type Aware } from './gfx/aware';
+import { awareIn, type Aware, type GroundAhead } from './gfx/aware';
 import { pixelRatioForBudget } from './gfx/budget';
 import { EnvLight, envFixed, pmremBaker } from './gfx/envLight';
 import { HELD_DAY, HELD_NIGHT } from './gfx/envPolicy';
@@ -9,6 +9,7 @@ import type { LightShare } from './gfx/finishPasses';
 import { finishPlan } from './gfx/finishPlan';
 import { installFogFirst } from './gfx/fogFirst';
 import { PageGlows } from './gfx/pageGlow';
+import { placedFog } from './gfx/placedFog';
 import { watchPixelRatio } from './gfx/pixelRatio';
 import { legacyTier, presetValues, type GraphicsValues, type ShadowLevel } from './gfx/settings';
 import { SkyDome } from './gfx/skyDome';
@@ -62,9 +63,25 @@ export interface SceneKit {
   /**
    * Draws the frame: `scene` with `camera` (where placeEye or placeCamera put it), through the renderer's Finish
    * (gfx/finish), straight to the screen or into the scene target, sized to the drawing buffer, and its passes. However
-   * many draws that takes, it counts as one frame: one more in renderer.info.render.frame.
+   * many draws that takes, it counts as one frame: one more in renderer.info.render.frame. First it writes the fog's
+   * colour by where the camera stands (placedFogColor), and the sky dome's low haze with it (stage 3 Task 15).
    */
   draw(): void;
+  /**
+   * The fog's colour this frame's draw writes, into `out`, which it returns: placedFog from the Sky last applied and the
+   * camera as it stands now (where placeEye or placeCamera put it), or the Sky's own while keepSkyFog holds, times a
+   * scene's dark (dimLights). Changes nothing and makes nothing; before the first applySky, the scene's fog colour as it
+   * is. For what draws its own haze from the fog (the wall dust) after the camera is placed, so it never lags the draw by
+   * a frame (SR-5).
+   */
+  placedFogColor(out: THREE.Color): THREE.Color;
+  /**
+   * The ending's switch (stage 3 Task 15, desktop-3a's ruling (b)): on, the fog, the sky dome's low haze and
+   * placedFogColor are the Sky's own colour wherever the camera stands, times a scene's dark as ever; off, they are placed
+   * by where it stands (placedFog). It holds until it is changed. Game sets it each frame as it picks the ending's light
+   * (beyondShown), so the slope beyond the exit keeps its Sky's fog, not the exit door's corridor colour.
+   */
+  keepSkyFog(on: boolean): void;
   /**
    * Compiles every material in the scene, a hidden mesh's too, for the target it is drawn into, and the Finish's
    * passes, without waiting on each shader where the browser can (renderer.compileAsync, through the Finish). In three
@@ -99,7 +116,9 @@ export interface SceneKit {
   /**
    * Scales the sun and the hemisphere light by `level` for a scene's dark: 1 leaves them as they are, 0 leaves
    * STORY_DARK_FLOOR of them. The fog's colour, the sky dome, the light from the sky and every aware thing's `dim` go by
-   * the same share, written from the frame's Sky. Call it after applySky, which sets them all afresh each frame.
+   * the same share, written from the frame's Sky. Call it after applySky, which sets them all afresh each frame. The dark
+   * holds until the next applySky (the draw's placed fog takes the same share), so a frame that draws without applying the
+   * sky keeps it.
    */
   dimLights(level: number): void;
   /**
@@ -265,7 +284,8 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   const fog = new THREE.FogExp2(SKY, fogDensity(CONFIG.FOG_DAY));
   scene.fog = fog;
   // The physical sky (gfx/skyDome), and the scene's sky hook: applySky ends by handing the sky to it, which sets the
-  // tone mapping's exposure, the fog's colour and density, and the dome, from the Sky value alone (no allocation).
+  // tone mapping's exposure, the fog's colour and density, and the dome, from the Sky value alone (no allocation). The draw
+  // then writes the fog's colour, and the dome's low haze, by where the camera stands (placeFog, Task 15).
   const sky = new SkyDome();
   scene.add(sky.group);
   // The light from the sky (gfx/envLight): baked at the first compile, live or held; off without half-float targets
@@ -273,6 +293,10 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   const env = new EnvLight(scene, sky, pmremBaker(renderer), envFixed(renderer));
   if (import.meta.env.DEV && typeof location !== 'undefined') env.report = (line) => console.log(`ENV ${JSON.stringify(line)}`);
   let fogHex = SKY; // the Sky's fog colour this frame, which dimLights writes the fog from (R4-A3)
+  let skyNow: Sky | null = null; // the Sky last applied, by reference: the draw places the fog from it (Task 15)
+  let fogK = 1; // a scene's dark on the fog this frame (dimLights' k), written, never multiplied in; 1 with none
+  const placed = new THREE.Color(); // the placed fog's colour: made once, written each draw
+  let skyFog = false; // the ending's (keepSkyFog): the fog the Sky's own wherever the camera stands, not placed
   const pageGlows = new PageGlows(); // the pages' glows' gain on the scene target (R4-A14)
   const lightShare: LightShare = { night: 0, dim: 1, sun: 1 }; // the grade's vignette's light, this frame's (R3-17)
   /** The aware things (gfx/aware) in the scene, as they joined it: the scene hooks tell them the sky and the values. */
@@ -282,6 +306,8 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     lightShare.sun = s.sunDir.y;
     lightShare.dim = 1; // until a scene's dimLights, after applySky
     setCanyonDim(1); // the canyon's mist, bounce and sheets the same: dimLights, after this, writes their k
+    skyNow = s;
+    fogK = 1; // and the placed fog's
     renderer.toneMappingExposure = s.exposure;
     fogHex = s.fogColor;
     fog.color.setHex(fogHex);
@@ -391,6 +417,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     // The fog's colour and the sky dome by the same k (ruling R4-A3), written from this frame's Sky, never multiplied
     // in, so they cannot compound; the story's held pieces (gfx/unlit) are not dimmed, the shaft's lamps go by setLamp.
     fog.color.setHex(fogHex).multiplyScalar(k);
+    fogK = k; // the draw's placed fog, by the same k
     sky.dim(k);
     setCanyonDim(k); // the canyon's mist, bounce and sheets by the same k, written, never multiplied in
     // The light from the sky by the same k. Multiplied in, as the lights are, and as safely: the sky hook's env.update
@@ -421,17 +448,45 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   // The frame's finish: the scene is drawn straight to the canvas or into the scene target, as the values say.
   const finish = Finish.for(renderer);
   finish.bind(scene, camera, lightShare); // the grade's vignette follows the Sky's night and sun, and the scene's dimming (R3-17)
+  /** The drawing camera on the ground: forward, half-width, height (gfx/aware's GroundAhead). Made once, tellEye writes it. */
+  const ahead: GroundAhead = { x: 0, z: 0, halfTan: 1, eyeY: 0 };
   // Made once: a frame allocates nothing.
   const drawScene = (): void => renderer.render(scene, camera);
-  // Made once, as drawScene is. Task 15's placed fog colour is written in this walk's neighbour, from the camera as it stands.
+  // Made once, as drawScene is: the eye walk, and the placed fog after it, each from the camera as it stands at the draw.
   const tellEye = (): void => {
     // ---- the eye walk: by index over the aware list; nothing is made
-    const x = camera.position.x, z = camera.position.z;
-    for (let i = 0; i < aware.length; i++) aware[i].eye?.(x, z);
+    const x = camera.position.x, z = camera.position.z, y = camera.position.y;
+    // The camera's forward (its −z) on the ground, from its quaternion, its world rotation (its parent, the scene, never
+    // turns). placeEye and placeCamera both place this one camera, so it is the one that draws, a story shot's fov and all.
+    // Under the floor (the trailer's shaft) it tells none, so the herd culls by reach alone.
+    const q = camera.quaternion, fx = -2 * (q.x * q.z + q.w * q.y), fz = -(1 - 2 * (q.x * q.x + q.y * q.y));
+    const l = Math.sqrt(fx * fx + fz * fz), none = l < 1e-3 || y < 0;
+    ahead.x = none ? 0 : fx / l;
+    ahead.z = none ? 0 : fz / l;
+    ahead.halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
+    ahead.eyeY = y;
+    for (let i = 0; i < aware.length; i++) aware[i].eye?.(x, z, ahead);
     // ---- end of the eye walk
   };
+  /**
+   * The fog's colour where the eye is (stage 3 Task 15, F-1): placedFog from the Sky last applied and the camera as it
+   * stands, times the scene's dark, written over what the sky hook and dimLights wrote (the Sky's), never multiplied in,
+   * so a second draw is the same as one. The dome's low haze takes the placed colour too, under the dome's own dark
+   * (skyDim, the same k), so the fog meets the dome without a seam (SR-1(d)). Nothing is made.
+   */
+  const placeFog = (): void => {
+    if (skyNow === null) return;
+    fogHere(skyNow, placed);
+    sky.setLow(placed);
+    fog.color.copy(placed).multiplyScalar(fogK);
+  };
+  /** The fog's colour where the camera stands, undimmed, into `out`: placedFog, or the Sky's own while keepSkyFog holds. */
+  const fogHere = (s: Sky, out: THREE.Color): THREE.Color => (skyFog ? out.setHex(s.fogColor) : placedFog(s, camera.position.x, camera.position.z, out));
+  const placedFogColor = (out: THREE.Color): THREE.Color => (skyNow === null ? out.copy(fog.color) : fogHere(skyNow, out).multiplyScalar(fogK));
+  const keepSkyFog = (on: boolean): void => void (skyFog = on);
   const draw = (): void => {
     tellEye(); // after placeEye or placeCamera, before the frame: each aware thing hears where the eye is now
+    placeFog(); // and the fog is the new place's on a cut's first frame (story rule 1)
     finish.draw(drawScene);
   };
   const compileWaiting = (): Promise<unknown> => renderer.compileAsync(scene, camera);
@@ -468,6 +523,11 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     h: container?.clientHeight || window.innerHeight,
   });
   const applyGraphicsNow = (v: Readonly<GraphicsValues>, scale: number, chosen: Readonly<GraphicsValues> = v): boolean => {
+    // The very values and chosen values applied last, handed back (keep-smooth's scale step, setQuality's scale): a change
+    // of the render scale alone. It moves no tier, no shadows and no route, so nothing new may cast or be drawn, and the
+    // warm in play is not asked for it below. The GraphicsController hands the same objects back only while no value has
+    // changed (its values are never written in place).
+    const scaleAlone = v === lastValues && chosen === lastChosen;
     lastValues = v;
     lastChosen = chosen;
     lastScale = scale;
@@ -482,6 +542,10 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     sessionSurfaces().setQuality(v.textures);
     told = v;
     for (let i = 0; i < aware.length; i++) aware[i].graphics?.(v);
+    // Once they have (the people's tier, which says who may cast): in play, the warm in play, if v makes a kind new.
+    // Most changes compile nothing (Medium to High keeps the shadows and the route), so nothing else would warm the
+    // people's body depth before a frame draws it (Finish.warmAfterChange, jtidy fix round 2).
+    if (!scaleAlone) finish.warmAfterChange();
     return toggled || rerouted;
   };
   const setQuality = (tier: Tier, scale: number): boolean => {
@@ -517,6 +581,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
     scene.removeEventListener('childadded', onChildAdded);
     scene.removeEventListener('childremoved', onChildRemoved);
     aware.length = 0;
+    setCanyonDim(1); // CANYON is the session's: a scene disposed in its dark leaves no stone dimmed (ledger 173)
     env.dispose();
     sky.dispose();
     disposeObjects(scene);
@@ -524,7 +589,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
 
   return {
     renderer, scene, camera, lights: { hemi, sun }, sunDir, get quality() { return quality; }, applyGraphics: applyGraphicsNow, setQuality, resize, followShadow, setLantern,
-    draw, compile,
+    draw, placedFogColor, keepSkyFog, compile,
     fitFarToFog, setFar, placeEye, placeCamera, dimLights, dispose,
   };
 }

@@ -17,11 +17,16 @@ import { chunkyBox, plantGeo, rockGeo, tuftGeo } from './shapes';
 //
 // Weak machines (Global Constraints): the eye runs every frame and makes nothing — the matrices, the tints, the held cells
 // and the upload ranges are all made here, once. A crossing writes 2,030 instances at `far` (seven cells of 290), a jump or
-// a change of level 14,210; between them it writes none. Only the blocks written go up to the GPU: each block has its own
-// range object, pushed onto three's list once until the renderer takes the list (three merges and clears it in place). A
-// change of level marks one range over all it draws. Nothing compiles in play: every mesh is built with its colour
-// attribute, so the program it draws with is the one it is first drawn with, and a count of 0 still draws (and compiles) at
-// the warm draw.
+// a change of level 14,210; between them it writes none. A crossing's blocks go up alone: each block has its own range
+// object, pushed onto three's list once until the renderer takes the list (three merges and clears it in place). A full
+// refill (no slot keeps its cell: a jump, a change of level, the eye gone nowhere or back) marks its level's draw at once,
+// from instance 0. Where that is half its buffer or more (goesWhole: `far`'s is all of it), it pushes no range (ledger 166,
+// s3tidy 1b): it empties the list and the whole buffer goes up, in three's one-call path (updateRanges.length === 0, no
+// sort), as the herd's do, since a push onto a list three emptied makes its backing store again (V8 drops it at length 0).
+// Under half (`near`, most of `medium`), one range over the level's draw goes up, as before, so Low never sends `far`'s
+// 1.08 MB; a kind the level draws none of sends nothing. Each attribute's onUpload hook, set once here, says when the whole
+// has gone up. Nothing compiles in play: every mesh is built with its colour attribute, so the program it draws with is
+// the one it is first drawn with, and a count of 0 still draws (and compiles) at the warm draw.
 //
 // Culling: every mesh has frustumCulled false. Its instances lie in the 7 × 7 cells round the eye, a square 28 m wide with
 // the eye in its middle cell, so any bounds would hold the camera and no frustum would ever leave them out; and the bounds
@@ -88,7 +93,10 @@ const FRONDS = 6;
 /** A range of an attribute that is to go up, made once: three's list holds it until the renderer takes the list. */
 interface Range { start: number; count: number }
 
-/** One attribute's uploads: a range for each slot's block, one for all, and which of them are on three's list. */
+/**
+ * One attribute's uploads: a range for each slot's block and one over a level's draw, which of them are on three's list,
+ * and whether all of it is to go up.
+ */
 interface Uploads {
   readonly attr: THREE.InstancedBufferAttribute;
   readonly size: number;
@@ -96,12 +104,27 @@ interface Uploads {
   readonly all: Range;
   readonly onList: Uint8Array;
   allOnList: boolean;
+  /** The whole buffer goes up at the next upload: three's list is left empty, so the renderer sends all of it in one call. */
+  whole: boolean;
 }
 
 function uploads(attr: THREE.InstancedBufferAttribute): Uploads {
   const slot: Range[] = [];
   for (let i = 0; i < SLOTS; i++) slot.push({ start: 0, count: 0 });
-  return { attr, size: attr.itemSize, slot, all: { start: 0, count: 0 }, onList: new Uint8Array(SLOTS), allOnList: false };
+  const u: Uploads = { attr, size: attr.itemSize, slot, all: { start: 0, count: 0 }, onList: new Uint8Array(SLOTS), allOnList: false, whole: false };
+  attr.onUpload(() => { u.whole = false; }); // made once: the renderer has sent what was asked (WebGLAttributes, every upload)
+  return u;
+}
+
+/**
+ * Whether a full refill that writes `span` of an attribute's `length` numbers (its level's draw, from 0) sends the whole
+ * buffer, in three's one-call path with no range (nothing pushed, nothing made), rather than one range over the span: at
+ * half the buffer or more (s3tidy 1b). `far`'s span is the whole buffer; `medium`'s about a third, but its sheets' 25 of 49;
+ * `near`'s under a fifth. A crossing is never decided by its span: its seven blocks may stand one a row (slotOf), spanning
+ * 43 of the 49, and go up as their own seven.
+ */
+export function goesWhole(span: number, length: number): boolean {
+  return 2 * span >= length;
 }
 
 export class NearDetail extends THREE.Group {
@@ -181,6 +204,10 @@ export class NearDetail extends THREE.Group {
     }
     if (want !== this.level) this.apply();
     else if (cx === this.cx && cz === this.cz) return;
+    // No slot keeps its cell (a jump of a reach's width or more, a change of level, back from nowhere: this.cx NaN): a full
+    // refill, its level's draw marked at once, so no block's range is pushed as each is written.
+    const w = 2 * r + 1;
+    if (!(Math.abs(cx - this.cx) < w && Math.abs(cz - this.cz) < w)) this.markLevel();
     this.cx = cx;
     this.cz = cz;
     this.blank = false;
@@ -199,15 +226,9 @@ export class NearDetail extends THREE.Group {
     }
   }
 
-  /** Draws the level told: its counts, every slot empty, one range over all it draws. The eye then fills every slot. */
+  /** Draws the level told: its counts, every slot empty. The eye then fills every slot, a full refill (markLevel). */
   private apply(): void {
-    const l = this.want, w = 2 * l.reach + 1;
-    this.level = l;
-    for (let k = 0; k < KIT_KINDS.length; k++) {
-      const per = l.per[KIT_KINDS[k]];
-      this.markWhole(this.marks[k * 2], w * w * per);
-      this.markWhole(this.marks[k * 2 + 1], w * w * per);
-    }
+    this.level = this.want;
     this.recount();
     this.heldX.fill(NaN);
     this.heldZ.fill(NaN);
@@ -249,13 +270,14 @@ export class NearDetail extends THREE.Group {
     this.heldZ[s] = z;
   }
 
-  /** Puts slot `s`'s block (of `per` instances) on three's list, unless it, or the range over all, is on it already. */
+  /** Puts slot `s`'s block (of `per` instances) on three's list, unless it, or a range over all, is on it, or the whole goes up. */
   private mark(u: Uploads, s: number, per: number): void {
+    u.attr.needsUpdate = true;
+    if (u.whole) return; // the whole goes up: this block with it
     if (u.attr.updateRanges.length === 0) { // the renderer has taken the list (or none was made): nothing of ours is on it
       u.onList.fill(0);
       u.allOnList = false;
     }
-    u.attr.needsUpdate = true;
     if (u.allOnList || u.onList[s] === 1) return;
     const range = u.slot[s];
     range.start = s * per * u.size; // set again each time: three's merge changes a range's count in place
@@ -264,28 +286,62 @@ export class NearDetail extends THREE.Group {
     u.onList[s] = 1;
   }
 
-  /** Puts one range over the first `instances` on three's list, in place of any there. */
-  private markWhole(u: Uploads, instances: number): void {
-    u.attr.clearUpdateRanges();
+  /**
+   * Sends the whole buffer at the next upload: three's list emptied of any blocks marked since the last (the whole covers
+   * them) and left empty, so the renderer sends the array in one call. It pushes nothing, so it makes nothing (ledger 166).
+   */
+  private markWhole(u: Uploads): void {
+    if (u.attr.updateRanges.length > 0) u.attr.clearUpdateRanges();
+    u.onList.fill(0);
+    u.allOnList = false;
+    u.whole = true;
+    u.attr.needsUpdate = true;
+  }
+
+  /** A full refill's uploads: each kind's draw at the level drawn (markAll); a kind it draws none of sends nothing. */
+  private markLevel(): void {
+    const l = this.level!, w = 2 * l.reach + 1;
+    for (let k = 0; k < KIT_KINDS.length; k++) {
+      const n = w * w * l.per[KIT_KINDS[k]];
+      if (n === 0) continue; // not drawn (count 0); and a range of count 0 would send the whole array (WebGL 2's length 0)
+      this.markAll(this.marks[k * 2], n);
+      this.markAll(this.marks[k * 2 + 1], n);
+    }
+  }
+
+  /**
+   * The first `instances` to go up, for a full refill: the whole buffer (markWhole) when they are half of it or more
+   * (goesWhole), else one range over them in place of any on three's list, the range made once (as before 7a271d2).
+   */
+  private markAll(u: Uploads, instances: number): void {
+    const count = instances * u.size;
+    if (u.whole || goesWhole(count, u.attr.array.length)) {
+      this.markWhole(u);
+      return;
+    }
+    u.attr.needsUpdate = true;
+    if (u.attr.updateRanges.length === 0) u.allOnList = false; // the renderer has taken the list
+    if (u.allOnList) { // on the list already, alone: widened in place
+      if (count > u.all.count) u.all.count = count;
+      return;
+    }
+    if (u.attr.updateRanges.length > 0) u.attr.clearUpdateRanges(); // the range over all covers every block on it
     u.onList.fill(0);
     u.all.start = 0;
-    u.all.count = instances * u.size;
+    u.all.count = count;
     u.attr.updateRanges.push(u.all);
     u.allOnList = true;
-    u.attr.needsUpdate = true;
   }
 
   /** Nothing stands: every instance sixteen zeros, every slot empty. */
   private clearAll(): void {
     const l = this.level!, w = 2 * l.reach + 1;
     for (let k = 0; k < KIT_KINDS.length; k++) {
-      const per = l.per[KIT_KINDS[k]];
       this.matrices[k].fill(0);
       this.tints[k].fill(0);
-      this.markWhole(this.marks[k * 2], w * w * per);
-      this.markWhole(this.marks[k * 2 + 1], w * w * per);
-      this.wrote += w * w * per;
+      this.wrote += w * w * l.per[KIT_KINDS[k]];
     }
+    this.markLevel();
     this.heldX.fill(NaN);
     this.heldZ.fill(NaN);
     this.cx = NaN;

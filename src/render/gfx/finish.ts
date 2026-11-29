@@ -69,6 +69,43 @@ function isPromise(v: unknown): v is PromiseLike<unknown> {
   return typeof (v as { then?: unknown } | null)?.then === 'function';
 }
 
+/**
+ * What compile returns for `compiled`: when it is a promise and `warmed` is given, a promise of its value that settles
+ * only once `warmed` has too, and rejects as `compiled` does; else `compiled` itself.
+ */
+function heldFor<T>(compiled: T, warmed: PromiseLike<unknown> | undefined): T {
+  if (warmed === undefined || !isPromise(compiled)) return compiled;
+  return Promise.resolve(compiled).then((v) => Promise.resolve(warmed).then(() => v)) as T;
+}
+
+/** A promise, and the call that settles it. */
+interface Deferred {
+  readonly settle: () => void;
+  readonly settled: Promise<void>;
+}
+
+function deferred(): Deferred {
+  let settle!: () => void;
+  const settled = new Promise<void>((go) => (settle = go));
+  return { settle, settled };
+}
+
+/**
+ * The warm draws in play (Finish.afterInPlay), the shadow pass's and the main pass's, a kind a step: its run, whether
+ * an idle slice is asked for its next step, and what settles once its last kind is warm (or it is dropped).
+ */
+interface PlayWarm extends Deferred {
+  readonly scene: THREE.Scene;
+  readonly camera: THREE.PerspectiveCamera;
+  sliceAsked: boolean;
+  /**
+   * Whether it waits for the compiles in play still in flight (Finish.compiling), its depth kinds done and a main kind
+   * new: no step is asked meanwhile, and none is taken at a frame's start; the last to settle carries it on (jtidy
+   * item 10).
+   */
+  parked: boolean;
+}
+
 /** The finishing passes, made together the first time a half-float passes plan is applied, and kept for the session. */
 interface Chain {
   /** GTAO: the scene target's depth in, the denoised AO out (its gtaoMap). It never draws the scene (R3-2). */
@@ -126,6 +163,20 @@ export class Finish {
   private runDrawn = false;
   /** Whether the build's warms are asked for at the end of the task in progress (warmBuild): one ask a task. */
   private buildWarmAsked = false;
+  /** The warm draws in play under way, a kind a step (afterInPlay); null when none is. */
+  private playWarm: PlayWarm | null = null;
+  /**
+   * The compiles in play whose promise has yet to settle (compileAsync's: their programs may still be compiling), the
+   * run's while lent too. While any is, the warm in play draws no main kind: such a draw would wait on its program
+   * (jtidy item 10). One of a run that has ended counts till it settles too, so it can only hold the next run's main
+   * kinds back that long, never draw one early.
+   */
+  private compiling = 0;
+  /**
+   * What the run's compiles while lent wait on (compileLent): settled at restore once the run's warm in play is done,
+   * or at once when the lending ends otherwise (a bind, or a restore to nothing bound).
+   */
+  private lentHold: Deferred | null = null;
   /**
    * Whether compile warms the passes: at a run's first compile, the first after a restored context and the first after
    * the passes or the output pass are made. Their programs are built then, so later compiles skip the warm-up (fix 2).
@@ -176,6 +227,7 @@ export class Finish {
     this.passesDue = true;
     this.lent = null; // bound for good: no longer lent
     this.lentCompiles = [];
+    this.endLentHold();
     markInPlay(this, true); // the texture bank paints nothing on the page's thread while a scene is bound (ledger 168)
   }
 
@@ -193,6 +245,8 @@ export class Finish {
     this.light = null;
     this.lent = null;
     this.lentCompiles = [];
+    this.endPlayWarm();
+    this.endLentHold();
     markInPlay(this, false);
   }
 
@@ -231,15 +285,17 @@ export class Finish {
    * one of the run's: its shadow warm draw of the run's scene comes now, once that compile has resolved (R6-7).
    */
   restore(held: FinishHold): void {
-    const compiled = this.lentCompiles;
+    const compiled = this.lentCompiles, hold = this.lentHold;
     this.lent = null;
     this.lentCompiles = [];
+    this.lentHold = null; // settled below, once the run's warms are done
     this.apply(held.plan);
     this.setSize(held.width, held.height);
     if (held.bound === null) {
       // runCompiled and passesDue stay as the drawer left them: nothing reads them while nothing is bound, and the next
       // run's bind resets both.
       this.unbind();
+      hold?.settle();
       return;
     }
     const due = this.passesDue;
@@ -247,7 +303,8 @@ export class Finish {
     this.runCompiled = held.runCompiled || compiled.length > 0;
     this.runDrawn = held.runDrawn;
     this.passesDue = held.passesDue || due;
-    for (const c of compiled) this.warmShadowsAfter(c, false);
+    const warmed = compiled.map((c) => this.warmShadowsAfter(c, false));
+    if (hold !== null) void Promise.all(warmed).then(hold.settle); // the people's hold, through the lend (compileLent)
   }
 
   /**
@@ -334,9 +391,11 @@ export class Finish {
    * info.render.calls is the whole frame's afterwards, and every draw in it, the scene's and every pass's, is numbered
    * as the same frame, one more than the last (R3-12: each pass draws through a NumberedQuad). three updates geometry,
    * instance matrices and skeletons once per number. FrameStats and the bench count frames as before. Nothing carries
-   * over from frame to frame (story rule 1).
+   * over from frame to frame (story rule 1). A step of the warm in play (a depth kind or a main kind) on the direct
+   * route comes first, before the count (warmAtFrameStart).
    */
   draw(drawScene: () => void): void {
+    this.warmAtFrameStart();
     const info = this.renderer.info; // read each frame: a restored context makes a new one
     const autoReset = info.autoReset;
     this.frame = info.render.frame + 1;
@@ -468,10 +527,14 @@ export class Finish {
    * the programs are built, and Medium's AO buffers are neither made nor freed again (fix 2).
    *
    * The shadow pass's warm draw (gfx/shadowWarm, R3-15), on either route while the shadows are on: one offscreen draw
-   * of the meshes not warmed before, each casting, so each kind's depth program is built here, not mid-play. At a run's
-   * first compile it runs within the call, in NightFlow.warmUp's window. A later compile (the people's kit, a menu
-   * change) starts it once `plain()`'s promise resolves, so it never waits on programs still compiling; at once when
-   * `plain()` returns no promise; never when it rejects, or once the run is over (fix 2). It counts a frame.
+   * of the meshes not warmed before that may cast now (jtidy item 9), each casting, so each kind's depth program is
+   * built here, not mid-play. At a run's first compile it runs within the call, in NightFlow.warmUp's window. A later
+   * compile (the people's kit, a menu change) starts it once `plain()`'s promise resolves, so it never waits on
+   * programs still compiling; at once when `plain()` returns no promise; never when it rejects, or once the run is over
+   * (fix 2). It counts a frame. In play (after the run's first frame) it is staged, a depth kind a step, and the main
+   * pass's warm draw follows it, a kind a step too (afterInPlay); the compile's promise, the one returned, settles only
+   * once both are done, rejecting as `plain()`'s does: the people's hold waits on it, so nobody is drawn before their
+   * last kind is warm (jtidy). Before the first frame, or with no promise, `plain()`'s is returned.
    *
    * A compile before the bound run's first draw is its build's (Game's, and the people's kit's when it is in by then,
    * in a microtask of the same task): it asks for the build's warms at the end of that task (warmBuild), so the
@@ -486,8 +549,9 @@ export class Finish {
     if (this.current.route === 'direct') {
       const compiled = plain();
       this.runCompiled = true;
-      this.warmShadowsAfter(compiled, first);
-      return compiled;
+      if (this.runDrawn) this.countInFlight(compiled);
+      const warmed = this.warmShadowsAfter(compiled, first);
+      return this.runDrawn ? heldFor(compiled, warmed) : compiled;
     }
     if (this.target === null) this.make();
     const r = this.renderer;
@@ -497,12 +561,34 @@ export class Finish {
     try {
       const compiled = plain();
       this.runCompiled = true;
-      this.warmShadowsAfter(compiled, first); // it draws into a target of its own, and puts the scene target back
+      if (this.runDrawn) this.countInFlight(compiled);
+      const warmed = this.warmShadowsAfter(compiled, first); // it draws into a target of its own, and puts the scene target back
       if (this.passesDue) this.warmPasses();
-      return compiled;
+      return this.runDrawn ? heldFor(compiled, warmed) : compiled;
     } finally {
       r.setRenderTarget(before);
     }
+  }
+
+  /**
+   * A graphics change applied to the bound run in play (the scene kit's applyGraphics, once its aware things have heard
+   * the values, jtidy fix round 2): the warm in play (afterInPlay) starts, or the one under way goes on, when some kind
+   * is new for the values now. No compile is needed for it. A change that lets a caster cast (the people's bodies on a
+   * switch to High from Medium, by Custom shadows or keep-smooth's undo back up, or from Low on a device that draws every
+   * preset direct) needs no new main program, so nothing compiles after it; one that does (the shadows turned on or off,
+   * a new route) compiles too, and that compile joins this warm. Nothing when no kind is new (a same-tier change: Texture
+   * quality, say): no step, no slice asked, nothing made, undefined returned. Before the run's first frame the build's
+   * warms draw it all; while the Finish is lent the scene is the drawer's, not the run's (the graphics test sets its
+   * record once it has given the Finish back). Returns what settles once the warm is done, as afterInPlay's. A change
+   * while a compile in play is in flight (the people's kit landing late on a slow device) warms the depth kinds at
+   * once, and the main kinds only once that compile has settled (stepPlayWarm, jtidy item 10).
+   */
+  warmAfterChange(): Promise<void> | undefined {
+    const scene = this.scene, camera = this.camera;
+    if (scene === null || camera === null || !this.runDrawn || this.lent !== null) return undefined;
+    const r = this.renderer;
+    if (this.playWarm === null && this.shadowWarm.kinds(r, scene).length === 0 && this.mainWarm.kinds(scene).length === 0) return undefined;
+    return this.afterInPlay(scene, camera);
   }
 
   /**
@@ -510,7 +596,8 @@ export class Finish {
    * materials compile as the run draws them: for a render target on its passes route (any: a program's key reads only
    * whether it draws into one), for the canvas on its direct route, and with the shadow map switched as the run had it,
    * whatever the drawer has set. Nothing is drawn: the shadow warm draw is the run's scene's, at restore, never the
-   * drawer's scene's, and the passes are the drawer's to warm meanwhile.
+   * drawer's scene's, and the passes are the drawer's to warm meanwhile. A run lent in play: its promise, the one
+   * returned, settles once the run's warms after restore are done (lentHold), so the people stay held through the lend.
    */
   private compileLent<T>(plain: () => T, held: FinishHold): T {
     const r = this.renderer;
@@ -521,8 +608,9 @@ export class Finish {
     r.shadowMap.enabled = held.shadows;
     try {
       const compiled = plain();
+      if (held.runDrawn) this.countInFlight(compiled);
       this.lentCompiles.push(compiled);
-      return compiled;
+      return held.runDrawn ? heldFor(compiled, this.heldTillRestore()) : compiled; // in play: its warm after restore is staged
     } finally {
       r.shadowMap.enabled = shadows;
       r.setRenderTarget(before);
@@ -669,9 +757,11 @@ export class Finish {
    * progress (a microtask, so the rest of the build is in the scene, and no frame between), the shadow warm draw of what
    * is new since the compile's own (the systems built after it, the people's kit), then the main pass's warm draw
    * (gfx/mainWarm) of every kind not drawn yet: into a twin of the scene target on the passes route, one pixel of the
-   * canvas on the direct. compileAsync's programs still linking are waited on there, in the build. One ask a task; none
+   * canvas on the direct; on the passes route, then, the output pass's first draw to the canvas (warmOutputOnCanvas).
+   * compileAsync's programs still linking are waited on there, in the build. One ask a task; none
    * when the run has ended, another is bound or the Finish is lent by then. A throw (a context lost meanwhile) has no
-   * one to hear it: the warms only build ahead, and a restored context builds its programs again as they are drawn.
+   * one to hear it: the warms only build ahead, and a restored context builds its programs again as they are drawn. The
+   * dev server warns of it, as it could be a bug in a warm.
    * None either once the run has drawn meanwhile: its frames are play, and a later compile's shadow warm is as before.
    */
   private warmBuild(): void {
@@ -686,33 +776,203 @@ export class Finish {
       try {
         this.shadowWarm.warm(this.renderer, scene, camera);
         if (this.current.route === 'direct' || into !== null) this.mainWarm.warm(this.renderer, scene, camera, into);
-      } catch {
-        // as warmShadowsAfter's: nothing to do
+        if (into !== null) this.warmOutputOnCanvas(into);
+      } catch (e) {
+        // As warmShadowsAfter's: nothing to do. But a bug in a warm would bring the cold first frame back unseen, so
+        // the dev server says so (jank-yard review, Minor 6); a production build says nothing.
+        if (import.meta.env.DEV) console.warn('[shiftwall] the build\'s warm draw threw: its programs build at their first draw', e);
       }
     });
   }
 
   /**
+   * The output pass's draw to the canvas, at the build's end on the passes route (warmBuild; jtidy review 1, Important 3):
+   * compile's warm-up draws it into the 1 x 1 scratch, a target of another format than the canvas, so its pipeline for
+   * the canvas was built at the run's first frame. One pixel of the canvas, scissored, as the direct route's main warm
+   * draws its own (the first frame draws the canvas whole after it), of `shown`, the scene target; a round trip after,
+   * as MainWarm's; the scissor, its test, the viewport, the render target and the pass's own switch put back, whatever
+   * happens.
+   */
+  private warmOutputOnCanvas(shown: THREE.WebGLRenderTarget): void {
+    const r = this.renderer, output = this.output;
+    if (output === null) return;
+    const before = r.getRenderTarget(), toScreen = output.renderToScreen, scissorTest = r.getScissorTest();
+    const scissor = r.getScissor(new THREE.Vector4()), viewport = r.getViewport(new THREE.Vector4());
+    try {
+      r.setRenderTarget(null);
+      r.setScissor(0, 0, 1, 1);
+      r.setScissorTest(true);
+      output.renderToScreen = true;
+      output.render(r, shown, shown, 0, false);
+      r.getContext().getError(); // the GPU process has built what the draw needed
+    } finally {
+      output.renderToScreen = toScreen;
+      r.setScissor(scissor);
+      r.setScissorTest(scissorTest);
+      r.setViewport(viewport);
+      r.setRenderTarget(before);
+    }
+  }
+
+  /**
    * The shadow pass's warm draw of the bound scene, while the shadows are on (R3-15): `now` (a run's first compile) or
    * when `compiled` is no promise, within the call; else once it resolves, if the same run is still bound (fix 2), or
-   * at restore if it resolved while that run had the Finish lent (fix round 1, I-1).
+   * at restore if it resolved while that run had the Finish lent (fix round 1, I-1). In play it is not drawn here but
+   * staged with the main pass's, a kind a step (afterInPlay, jtidy item 8). Returns what settles once those are done
+   * (never rejecting), or undefined when there are none to wait on.
    */
-  private warmShadowsAfter(compiled: unknown, now: boolean): void {
+  private warmShadowsAfter(compiled: unknown, now: boolean): PromiseLike<unknown> | undefined {
     const scene = this.scene, camera = this.camera;
-    if (scene === null || camera === null) return;
-    if (now || !isPromise(compiled)) {
-      this.shadowWarm.warm(this.renderer, scene, camera);
-      return;
-    }
-    compiled
+    if (scene === null || camera === null) return undefined;
+    if (now || !isPromise(compiled)) return this.warmShadowsNow(scene, camera);
+    return compiled
       .then(() => {
-        if (this.scene === scene && this.camera === camera) this.shadowWarm.warm(this.renderer, scene, camera);
+        if (this.scene === scene && this.camera === camera) return this.warmShadowsNow(scene, camera);
         // In flight when the Finish was lent (the people's kit, as Test again begins): the run's, warmed at restore.
-        else if (this.lent?.bound?.scene === scene && this.lent.bound.camera === camera) this.lentCompiles.push(true);
+        if (this.lent?.bound?.scene === scene && this.lent.bound.camera === camera) {
+          this.lentCompiles.push(true);
+          return this.heldTillRestore();
+        }
+        return undefined;
       }, () => {}) // a rejection is the caller's to hear (its fallback compiles again, plainly): this one is handled
       // A throw from the warm draw itself (a context lost between the compile and the warm) has no one to hear it: the
       // warm only builds programs ahead, and a restored context builds its programs again as they are drawn.
       .then(undefined, () => {}); // (a PromiseLike: no catch)
+  }
+
+  /**
+   * warmShadowsAfter's warms for the bound `scene` and `camera`: before the run's first frame, the shadow pass's warm
+   * draw of every new kind, within the call; in play, the warm in play (afterInPlay), which stages it.
+   */
+  private warmShadowsNow(scene: THREE.Scene, camera: THREE.PerspectiveCamera): Promise<void> | undefined {
+    if (!this.runDrawn) this.shadowWarm.warm(this.renderer, scene, camera);
+    return this.afterInPlay(scene, camera);
+  }
+
+  /**
+   * After a compile of the bound run's in play, its programs built (the people's kit landing after the first frame, C8;
+   * a menu's change; before the first frame the build's warm draws it, warmBuild), or a graphics change that no compile
+   * follows (warmAfterChange): the shadow pass's warm draw
+   * (gfx/shadowWarm) of each depth kind not drawn yet, while the shadows are on, then the main pass's (gfx/mainWarm) of
+   * each kind not drawn yet, one kind a step (ShadowWarm.warm's and MainWarm.warm's `kind`), so no step builds more than
+   * one kind's program and pipeline, several landing together never stack in one, and a person's first frame builds
+   * none at its draw (jtidy, item 8). The depth draws go to ShadowWarm's own target. On the passes route a step is an idle slice
+   * (idleSlice, as warmShadowsStaged's), drawn into the scene target's twin. On the direct route it is the start of a
+   * frame drawn (warmAtFrameStart), before the frame's own draw: its pixel is the canvas's, and between frames a frame
+   * the frame-rate limit or a held view skips would show the canvas cleared but for that pixel; within the frame, the
+   * frame then draws the canvas whole. Each step draws the first kind still new then, so a kind is drawn once, and one
+   * new since (a second compile in play joins the warm under way) is drawn too. Returns what settles once no kind is
+   * left (compile's promise waits on it, and the people's hold on that), or the warm is dropped: a run ended or another
+   * bound, or a warm that throws (its programs then build at their first draw, as the build's). While the Finish is lent
+   * it waits; the run's first frame after restore takes it on. Undefined before the run's first frame.
+   */
+  private afterInPlay(scene: THREE.Scene, camera: THREE.PerspectiveCamera): Promise<void> | undefined {
+    if (!this.runDrawn) return undefined;
+    let job = this.playWarm;
+    if (job === null || job.scene !== scene || job.camera !== camera) {
+      this.endPlayWarm();
+      job = { scene, camera, sliceAsked: false, parked: false, ...deferred() };
+      this.playWarm = job;
+    }
+    job.parked = false; // what joins may bring a depth kind new: the next step looks again
+    if (this.current.route === 'passes') this.askSlice(job);
+    return job.settled;
+  }
+
+  /** The next step of `job` in the page's next idle slice, once: on the passes route still by then (else a frame's start takes it). */
+  private askSlice(job: PlayWarm): void {
+    if (job.sliceAsked) return;
+    job.sliceAsked = true;
+    void idleSlice().then(() => {
+      job.sliceAsked = false;
+      if (this.current.route === 'passes') this.stepPlayWarm(job);
+    });
+  }
+
+  /**
+   * A frame's start (draw): on the direct route, the warm in play's next step, within the frame; on the passes route,
+   * its next idle slice asked for, should none be (after a lend, or a route changed). Nothing when no warm is under way.
+   */
+  private warmAtFrameStart(): void {
+    const job = this.playWarm;
+    if (job === null || this.lent !== null || job.parked) return;
+    if (this.current.route === 'direct') this.stepPlayWarm(job);
+    else this.askSlice(job);
+  }
+
+  /**
+   * One step of the warm in play (afterInPlay): the first depth kind still new, else the first main kind still new,
+   * then the next step asked for, or the end once neither has one left. While a compile in play is in flight
+   * (compiling), no main kind is drawn: its draw would wait on a program still compiling. The job waits instead
+   * (parked), asking nothing, and the last compile to settle carries it on (countInFlight). Depth kinds still step: the
+   * async compile never builds them (jtidy item 10).
+   */
+  private stepPlayWarm(job: PlayWarm): void {
+    if (this.playWarm !== job || this.lent !== null) return;
+    if (this.scene !== job.scene || this.camera !== job.camera) return this.endPlayWarm();
+    const r = this.renderer, { scene, camera } = job;
+    const depth = this.shadowWarm.kinds(r, scene);
+    let more: boolean; // a kind still new after this step's
+    try {
+      if (depth.length > 0) {
+        this.shadowWarm.warm(r, scene, camera, depth[0]);
+        more = depth.length > 1 || this.mainWarm.kinds(scene).length > 0;
+      } else {
+        const kinds = this.mainWarm.kinds(scene);
+        if (kinds.length > 0 && this.compiling > 0) {
+          job.parked = true; // a compile in flight may still be building them: the last to settle carries the job on
+          return;
+        }
+        if (kinds.length > 0) {
+          if (this.current.route === 'passes' && this.target === null) this.make();
+          this.mainWarm.warm(r, scene, camera, this.current.route === 'direct' ? null : this.target, kinds[0]);
+        }
+        more = kinds.length > 1;
+      }
+    } catch (e) {
+      if (import.meta.env.DEV) console.warn('[shiftwall] a warm draw in play threw: its programs build at their first draw', e);
+      return this.endPlayWarm();
+    }
+    if (!more) return this.endPlayWarm();
+    if (this.current.route === 'passes') this.askSlice(job);
+  }
+
+  /**
+   * Counts `compiled`, a compile's in play, while it is in flight (compiling), when it is a promise. Whether it
+   * resolves or rejects, it is counted out once, and the last to settle carries on a warm in play that waits for it
+   * (parked): on the passes route at the next idle slice, on the direct route at the next frame's start.
+   */
+  private countInFlight(compiled: unknown): void {
+    if (!isPromise(compiled)) return;
+    this.compiling++;
+    const settled = (): void => {
+      if (--this.compiling > 0) return;
+      const job = this.playWarm;
+      if (job === null || !job.parked) return;
+      job.parked = false;
+      if (this.current.route === 'passes' && this.lent === null) this.askSlice(job);
+    };
+    compiled.then(settled, settled);
+  }
+
+  /** The warm in play is over, or dropped: what waits on it goes on. */
+  private endPlayWarm(): void {
+    const job = this.playWarm;
+    if (job === null) return;
+    this.playWarm = null;
+    job.settle();
+  }
+
+  /** What a compile of the run's while lent waits on (lentHold). */
+  private heldTillRestore(): Promise<void> {
+    return (this.lentHold ??= deferred()).settled;
+  }
+
+  /** The lending is over without the run's warms after restore: what waits on it goes on. */
+  private endLentHold(): void {
+    const hold = this.lentHold;
+    this.lentHold = null;
+    hold?.settle();
   }
 
   /**

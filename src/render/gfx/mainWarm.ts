@@ -1,12 +1,13 @@
 import * as THREE from 'three';
+import { targetKind, twinOf } from './finishPasses';
 import { WARM_LAYER } from './shadowWarm';
 
 // The main pass's warm draw (jank-yard). compileAsync links a program, but on Chrome's Metal backend (ANGLE) a
 // program's Metal library is compiled, and its render pipeline built, only at its first draw: on a cold driver the
 // yard's first frame waited 600-900 ms on them (task-jankyard-report). So a run's build ends with one real draw of the
 // scene (gfx/finish, at the end of the build's task) that the main pass alone sees: one mesh of each kind not yet drawn
-// (mainKind), shown and unculled, into a 1 x 1 twin of the scene target (its colour type, samples and depth: the
-// attachments a pipeline is built for), or into one pixel of the canvas on the direct route. The lights are the
+// (mainKind), shown and unculled, into a 1 x 1 twin of the scene target (its formats, samples and attachments: what a
+// pipeline is built for, finishPasses' targetKind), or into one pixel of the canvas on the direct route. The lights are the
 // frame's own, as the shadow warm has them, so every program's key is the frame's; the shadow pass does not run in it
 // (that is the shadow warm's, gfx/shadowWarm). A round trip after it (getError) waits for the GPU process to have built
 // it all, so none of it lands in the first frame. Everything it changes is put back exactly as it was. The draw is a
@@ -18,6 +19,13 @@ type Drawable = THREE.Mesh | THREE.Points | THREE.Line | THREE.Sprite;
 
 const drawable = (o: THREE.Object3D): o is Drawable =>
   (o as THREE.Mesh).isMesh === true || (o as THREE.Points).isPoints === true || (o as THREE.Line).isLine === true || (o as THREE.Sprite).isSprite === true;
+
+/**
+ * An instanced mesh with no room for an instance (capacity 0: render/base/trees sizes a shape's meshes by its trees,
+ * which can be none). It can never draw anything, so it is no draw of its kind, and is never marked warmed: given room
+ * (a new instance buffer), it is new.
+ */
+const roomless = (o: THREE.Object3D): boolean => (o as THREE.InstancedMesh).isInstancedMesh === true && (o as THREE.InstancedMesh).instanceMatrix.count === 0;
 
 /** A geometry's vertex layout: each attribute's name, size, format, normalisation, interleaving and step, and its morphs. */
 function layout(g: THREE.BufferGeometry): string {
@@ -68,13 +76,13 @@ export class MainWarm {
   private warmed = new WeakMap<THREE.Object3D, THREE.Material | THREE.Material[]>();
   /** The 1 x 1 twin of the scene target, made on the first warm draw on the passes route, and the kind it twins. */
   private twin: THREE.WebGLRenderTarget | null = null;
-  private twinOf = '';
+  private twinKind = '';
 
   /** The kinds (mainKind) of the draws new since the last warm draw, in the scene's order. */
   kinds(scene: THREE.Scene): string[] {
     const out: string[] = [];
     scene.traverse((o) => {
-      if (!drawable(o) || this.warmed.get(o) === o.material) return;
+      if (!drawable(o) || roomless(o) || this.warmed.get(o) === o.material) return;
       const kind = mainKind(o);
       if (!out.includes(kind)) out.push(kind);
     });
@@ -84,22 +92,24 @@ export class MainWarm {
   /**
    * The warm draw of `scene` seen by `camera`, when some draw is new since the last: true when it drew. `into`: the
    * scene target the frames draw into (its 1 x 1 twin is drawn into), or null on the direct route (the canvas, scissored
-   * to one pixel). Each new kind's first draw (in the scene's order) is shown, unculled, on WARM_LAYER, with at least one
-   * instance and a draw range; the camera sees WARM_LAYER alone, the lights are put on it too, a light hidden stays
+   * to one pixel). Each new kind's first draw (in the scene's order; never one with no room for an instance: roomless)
+   * is shown, unculled, on WARM_LAYER, with at least one instance and a draw range; the camera sees WARM_LAYER alone, the lights are put on it too, a light hidden stays
    * hidden, and the shadow map is not drawn. All of it is put back, the render target, the scissor and the shadow map's
-   * switches too, whether the draw throws or not; one that throws warms nothing.
+   * switches too, whether the draw throws or not; one that throws warms nothing. With `kind` (mainKind), that kind alone
+   * is drawn and marked, if it is new: a stage of the warm in play, a kind a slice (gfx/finish, jtidy).
    */
-  warm(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, into: THREE.WebGLRenderTarget | null): boolean {
+  warm(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, into: THREE.WebGLRenderTarget | null, kind?: string): boolean {
     const firsts = new Map<string, Drawable>();
     const all: Drawable[] = [];
     const lights: THREE.Light[] = [];
     const hiddenLights: THREE.Light[] = [];
     scene.traverse((o) => {
       if (drawable(o)) {
-        if (this.warmed.get(o) === o.material) return;
+        if (roomless(o) || this.warmed.get(o) === o.material) return;
+        const its = mainKind(o);
+        if (kind !== undefined && its !== kind) return;
         all.push(o);
-        const kind = mainKind(o);
-        if (!firsts.has(kind)) firsts.set(kind, o);
+        if (!firsts.has(its)) firsts.set(its, o);
       } else if ((o as THREE.Light).isLight) {
         lights.push(o as THREE.Light);
         if (!shown(o)) hiddenLights.push(o as THREE.Light); // asked before any ancestor is shown
@@ -129,26 +139,26 @@ export class MainWarm {
           keep(p);
           p.visible = true;
         }
-        // three draws nothing, so builds nothing, for an instanced mesh of none, an empty range or no instances.
+        // three draws nothing, so builds nothing, for an instanced mesh of none, an empty range or no instances. The
+        // instance is given at the draw, after the draw's own hook, as what it draws may be counted within the render:
+        // the Husk herd counts its figures in its own updateMatrixWorld (none on day 1's afternoon), the grass its
+        // reach in its hook.
         const im = o as THREE.InstancedMesh;
-        if (im.isInstancedMesh && im.count === 0 && !counts.has(im)) {
-          counts.set(im, 0);
-          im.count = 1;
-        }
+        if (im.isInstancedMesh && !counts.has(im)) counts.set(im, im.count);
         const g = o.geometry;
         if (g.drawRange.count === 0 && !ranges.has(g)) {
           ranges.set(g, 0);
           g.drawRange.count = Infinity;
         }
         const ig = g as THREE.InstancedBufferGeometry;
-        if (ig.isInstancedBufferGeometry && !hooks.has(o)) {
+        if (ig.isInstancedBufferGeometry && !instances.has(ig)) instances.set(ig, ig.instanceCount);
+        if ((im.isInstancedMesh || ig.isInstancedBufferGeometry) && !hooks.has(o)) {
           const own = o.onBeforeRender;
           hooks.set(o, own);
-          if (!instances.has(ig)) instances.set(ig, ig.instanceCount);
-          // Its own hook (the grass's reach) runs first, as it would, then at least one instance is drawn.
           o.onBeforeRender = function (...args) {
             own.apply(this, args);
-            if (ig.instanceCount === 0) ig.instanceCount = 1;
+            if (im.isInstancedMesh && im.count === 0) im.count = 1;
+            if (ig.isInstancedBufferGeometry && ig.instanceCount === 0) ig.instanceCount = 1;
           };
         }
       }
@@ -195,7 +205,7 @@ export class MainWarm {
    */
   drop(): void {
     this.twin = null;
-    this.twinOf = '';
+    this.twinKind = '';
     this.warmed = new WeakMap();
   }
 
@@ -203,19 +213,16 @@ export class MainWarm {
   free(): void {
     this.twin?.dispose();
     this.twin = null;
-    this.twinOf = '';
+    this.twinKind = '';
   }
 
-  /** The 1 x 1 twin of `of`: its colour type and space, samples and depth (a depth texture of its type, or a buffer). */
+  /** The 1 x 1 twin of `of` (finishPasses' twinOf): its kind (targetKind), its formats, samples and attachments. */
   private twinFor(of: THREE.WebGLRenderTarget): THREE.WebGLRenderTarget {
-    const kind = [of.texture.type, of.texture.colorSpace, of.samples, of.depthBuffer, of.stencilBuffer, of.depthTexture?.type ?? ''].join();
-    if (this.twin !== null && this.twinOf === kind) return this.twin;
+    const kind = targetKind(of);
+    if (this.twin !== null && this.twinKind === kind) return this.twin;
     this.twin?.dispose();
-    this.twin = new THREE.WebGLRenderTarget(1, 1, {
-      type: of.texture.type, colorSpace: of.texture.colorSpace as THREE.ColorSpace, samples: of.samples, depthBuffer: of.depthBuffer, stencilBuffer: of.stencilBuffer,
-      depthTexture: of.depthTexture ? new THREE.DepthTexture(1, 1, of.depthTexture.type) : null,
-    });
-    this.twinOf = kind;
+    this.twin = twinOf(of);
+    this.twinKind = kind;
     return this.twin;
   }
 }

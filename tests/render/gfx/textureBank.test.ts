@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CACHE_OPEN_MS, CachedPainter, type PaintCache, type Painted } from '../../../src/render/gfx/paintCache';
-import { PAINT_NAMES, paintAll, paintShape, type PaintKey, type PaintName } from '../../../src/render/gfx/painters';
+import { PAINT_SIZE, paintAll, paintShape, type PaintKey, type PaintName } from '../../../src/render/gfx/painters';
 import { SLICE_MS } from '../../../src/render/gfx/paintSlices';
 import {
   PainterError, TextureBank, UPLOAD_WAIT_DRAWS, UPLOADS_PER_DRAW, UploadPacer, WORKER_CLOSE_MS, WORKER_PAINT_MS, WORKER_PATIENCE_MAX, WORKER_TURN_MS,
@@ -11,6 +11,12 @@ import {
 import type { PaintMessage, PaintRequest } from '../../../src/render/gfx/paintWorker';
 import { markInPlay } from '../../../src/render/gfx/inPlay';
 import { PINNED, fnv } from '../texturePins';
+
+/**
+ * The bank is tested on all seven legacy painters, in their order (stone, floor, grass, groove, burrow, vine, paper). The
+ * page's warm list (PAINT_NAMES) leaves the legacy stone and floor out since s3 ledger 204; the bank does not care which.
+ */
+const LEGACY_NAMES = Object.keys(PAINT_SIZE) as PaintName[];
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -76,13 +82,13 @@ function cachingWorker(cache: Promise<PaintCache | null>) {
 }
 
 test("from the worker's cache when it is there: every key is read there, none painted, nothing put", async () => {
-  const { cache, gets, puts } = memoryCache(Object.fromEntries(PAINT_NAMES.map((n) => [n, paintAll(n)])));
+  const { cache, gets, puts } = memoryCache(Object.fromEntries(LEGACY_NAMES.map((n) => [n, paintAll(n)])));
   const { worker, n } = cachingWorker(Promise.resolve(cache));
   const { now, rest, sliceLengths } = clock();
   const bank = new TextureBank({ worker, now, rest });
-  await bank.prepare(PAINT_NAMES);
-  for (const name of PAINT_NAMES) expect(fnv(bank.ready(name)!), name).toBe(PINNED[name]);
-  expect(gets).toEqual(PAINT_NAMES);
+  await bank.prepare(LEGACY_NAMES);
+  for (const name of LEGACY_NAMES) expect(fnv(bank.ready(name)!), name).toBe(PINNED[name]);
+  expect(gets).toEqual(LEGACY_NAMES);
   expect(puts).toEqual([]);
   expect(n).toEqual({ starts: 1, paints: [], closes: 1 }); // started to read its cache, it painted nothing
   expect(sliceLengths).toEqual([]);
@@ -95,12 +101,12 @@ test('painted by the worker, then put in its cache', async () => {
   const { worker, n } = cachingWorker(Promise.resolve(cache));
   const { now, rest, sliceLengths } = clock();
   const bank = new TextureBank({ worker, now, rest });
-  await bank.prepare(PAINT_NAMES);
-  for (const name of PAINT_NAMES) expect(fnv(bank.ready(name)!), name).toBe(PINNED[name]);
-  expect(n).toEqual({ starts: 1, paints: PAINT_NAMES.slice(1), closes: 1 }); // one worker, painting the six not cached, closed when done
+  await bank.prepare(LEGACY_NAMES);
+  for (const name of LEGACY_NAMES) expect(fnv(bank.ready(name)!), name).toBe(PINNED[name]);
+  expect(n).toEqual({ starts: 1, paints: LEGACY_NAMES.slice(1), closes: 1 }); // one worker, painting the six not cached, closed when done
   await new Promise((done) => setTimeout(done, 5)); // the last write is made a task after its answer
-  expect(puts).toEqual(PAINT_NAMES.slice(1));
-  for (const name of PAINT_NAMES) expect(fnv(held.get(name)!), name).toBe(PINNED[name]);
+  expect(puts).toEqual(LEGACY_NAMES.slice(1));
+  for (const name of LEGACY_NAMES) expect(fnv(held.get(name)!), name).toBe(PINNED[name]);
   expect(sliceLengths).toEqual([]); // nothing painted on this thread
   expect(bank.from).toEqual({ cache: 1, worker: 6, slices: 0 });
   expect(bank.summary()).toMatch(/^1 cached, 6 painted in a worker \(\d+ ms\)$/);
@@ -215,9 +221,9 @@ test("the failure of 27 Nov: a page held up 47 s, the worker's answer waiting si
     let rests = 0;
     const bank = new TextureBank({ worker, now: () => Date.now(), rest: async () => void rests++ });
     const heard: PaintName[] = [];
-    for (const name of PAINT_NAMES) bank.whenReady(name, (d) => fnv(d) === PINNED[name] && heard.push(name));
+    for (const name of LEGACY_NAMES) bank.whenReady(name, (d) => fnv(d) === PINNED[name] && heard.push(name));
     let done = false;
-    void bank.prepare(PAINT_NAMES).then(() => (done = true));
+    void bank.prepare(LEGACY_NAMES).then(() => (done = true));
     await vi.advanceTimersByTimeAsync(0);
     expect(asked.length).toBe(1); // the first texture is asked of the worker
     // The page's thread is held up for 47 s (the first frame's build on a slow machine). The worker answered at 1 s;
@@ -226,17 +232,17 @@ test("the failure of 27 Nov: a page held up 47 s, the worker's answer waiting si
     vi.advanceTimersToNextTimer();
     answer(0);
     // The rest are each answered 1 s after they are asked, the page free.
-    for (let i = 1; i < PAINT_NAMES.length; i++) {
+    for (let i = 1; i < LEGACY_NAMES.length; i++) {
       await vi.advanceTimersByTimeAsync(1000);
       answer(i);
     }
     await vi.advanceTimersByTimeAsync(0);
     expect(done).toBe(true);
-    expect(bank.from).toEqual({ cache: 0, worker: PAINT_NAMES.length, slices: 0 });
-    expect(n).toEqual({ starts: 1, paints: PAINT_NAMES, closes: 1 }); // kept for every texture, closed when done
+    expect(bank.from).toEqual({ cache: 0, worker: LEGACY_NAMES.length, slices: 0 });
+    expect(n).toEqual({ starts: 1, paints: LEGACY_NAMES, closes: 1 }); // kept for every texture, closed when done
     expect(rests).toBe(0); // nothing painted on the page's thread
-    for (const name of PAINT_NAMES) expect(fnv(bank.ready(name)!), name).toBe(PINNED[name]);
-    expect(heard).toEqual(PAINT_NAMES); // each texture's pixels landed once
+    for (const name of LEGACY_NAMES) expect(fnv(bank.ready(name)!), name).toBe(PINNED[name]);
+    expect(heard).toEqual(LEGACY_NAMES); // each texture's pixels landed once
     expect(bank.summary()).toBe('7 painted in a worker (53100 ms)'); // the bank's own clock saw the 47 s
     expect(vi.getTimerCount()).toBe(0);
   } finally {
@@ -535,7 +541,7 @@ test('patience grows with each comeback: the waits are x1, x2, x4, x8, then stay
   vi.useFakeTimers();
   try {
     expect(WORKER_PATIENCE_MAX).toBe(8);
-    const keys = PAINT_NAMES.slice(0, 6);
+    const keys = LEGACY_NAMES.slice(0, 6);
     const { worker, n, asked, answer } = heldWorker();
     const r = timedRest();
     const bank = new TextureBank({ worker, now: clock().now, rest: r.rest });
@@ -561,7 +567,7 @@ test('patience grows with each comeback: the waits are x1, x2, x4, x8, then stay
     expect(n.closes).toBe(1);
     // A new run (a prepare after the last ended) has a fresh worker at x1.
     const slices = r.asked;
-    void bank.prepare([PAINT_NAMES[6]]);
+    void bank.prepare([LEGACY_NAMES[6]]);
     await vi.advanceTimersByTimeAsync(WORKER_PAINT_MS - 1);
     expect(n.paints.length).toBe(keys.length + 1);
     expect(r.asked).toBe(slices);
@@ -678,7 +684,7 @@ test('the worker gets longer for more bytes', () => {
   expect(paintWait('bigprobe@1024' as PaintKey, { w: 1024, h: 1024, maps: 3 })).toBe(WORKER_PAINT_MS * 12);
   expect(paintWait('check@512')).toBe(WORKER_PAINT_MS * 3); // three maps of 512 x 512
   expect(paintWait('check@256')).toBe(WORKER_PAINT_MS); // three of 256 x 256: under one of 512 x 512
-  for (const name of PAINT_NAMES) expect(paintWait(name), name).toBe(WORKER_PAINT_MS); // none of the seven is over 512 x 512
+  for (const name of LEGACY_NAMES) expect(paintWait(name), name).toBe(WORKER_PAINT_MS); // none of the seven is over 512 x 512
 });
 
 test("a big set's worker is waited for in proportion, in the page's free time: kept when it answers within, given up after", async () => {
@@ -748,25 +754,25 @@ test("one bank, one worker (P18): a prepare while another is at work is painted 
   };
   const bank = new TextureBank({ worker, ...clock() });
   const done: string[] = [];
-  void bank.prepare(PAINT_NAMES).then(() => done.push('legacy')); // main.ts, at the page's start
+  void bank.prepare(LEGACY_NAMES).then(() => done.push('legacy')); // main.ts, at the page's start
   await settle();
   void bank.prepare(['check@64', 'groove']).then(() => done.push('sets')); // groove is the first prepare's
   void bank.prepare(['groove']).then(() => done.push('groove'));
-  for (let i = 0; i < PAINT_NAMES.length; i++) {
+  for (let i = 0; i < LEGACY_NAMES.length; i++) {
     await settle();
     expect(held.asked.length).toBe(i + 1); // one at a time
     held.answer(i);
   }
   await settle();
   expect(done).toEqual(['groove', 'legacy']); // groove's own prepare waited for it, though another asked first
-  held.answer(PAINT_NAMES.length);
+  held.answer(LEGACY_NAMES.length);
   await settle();
   expect(done).toEqual(['groove', 'legacy', 'sets']);
-  expect(held.n).toEqual({ starts: 1, paints: [...PAINT_NAMES, 'check@64'], closes: 1 });
+  expect(held.n).toEqual({ starts: 1, paints: [...LEGACY_NAMES, 'check@64'], closes: 1 });
   expect(fnv(bank.ready('check@64')!)).toBe(fnv(paintAll('check@64')));
   const later = bank.prepare(['check@32']);
   await settle();
-  held.answer(PAINT_NAMES.length + 1);
+  held.answer(LEGACY_NAMES.length + 1);
   await later;
   expect(held.n.starts).toBe(2);
   expect(most).toBe(1);
@@ -912,7 +918,7 @@ test("a painter that throws fails its key alone (P18): its whenReady hears so, p
 test("the dev console's line counts a run's time as each key is in: the textures' prepare sees theirs while a set still paints on its worker", async () => {
   // A worker that has the seven in its cache, and holds the set until answered.
   const held = heldWorker();
-  const legacyNames: readonly PaintKey[] = PAINT_NAMES;
+  const legacyNames: readonly PaintKey[] = LEGACY_NAMES;
   const worker = (): PaintWorker => {
     const w = held.worker();
     return { ...w, paint: (key) => (legacyNames.includes(key) ? Promise.resolve({ data: paintAll(key), cached: true }) : w.paint(key)) };
@@ -922,7 +928,7 @@ test("the dev console's line counts a run's time as each key is in: the textures
   const bank = new TextureBank({ worker, now: () => (t += 5), rest: async () => {} });
   const ms = (line: string): number => Number(/\((\d+) ms\)$/.exec(line)![1]);
   let line = '';
-  const legacy = bank.prepare(PAINT_NAMES).then(() => (line = bank.summary())); // main.ts's line
+  const legacy = bank.prepare(LEGACY_NAMES).then(() => (line = bank.summary())); // main.ts's line
   const sets = bank.prepare(['check@64']); // joins the same run, held in the worker
   await legacy;
   expect(line).toMatch(/^7 cached \(\d+ ms\)$/);
@@ -1005,7 +1011,7 @@ test('the pacer spends at most UPLOADS_PER_DRAW of cost a draw; a dearer one goe
 test('uploads are paced by draws, not frames: at most two on any draw when the game draws every other frame', () => {
   for (const drawFirst of [false, true]) {
     const s = stage();
-    for (const name of PAINT_NAMES) s.add(name);
+    for (const name of LEGACY_NAMES) s.add(name);
     expect(s.released).toEqual([]); // nothing before a frame
     for (let f = 1; f <= 40; f++) {
       const draws = f % 2 === 0; // a 30 fps limit on a 60 Hz display
@@ -1013,7 +1019,7 @@ test('uploads are paced by draws, not frames: at most two on any draw when the g
       s.frame();
       if (draws && !drawFirst) s.draw();
     }
-    expect(s.released).toEqual(PAINT_NAMES);
+    expect(s.released).toEqual(LEGACY_NAMES);
     expect(Math.max(...s.uploads)).toBe(UPLOADS_PER_DRAW);
     expect(s.uploads.reduce((a, b) => a + b, 0)).toBe(7);
     expect(s.frames).toEqual([]); // no frame asked for once all are up
@@ -1023,14 +1029,14 @@ test('uploads are paced by draws, not frames: at most two on any draw when the g
 test('a texture nothing draws holds the ones after it back for UPLOAD_WAIT_DRAWS draws, no more', () => {
   const s = stage();
   s.hidden.add('paper').add('burrow'); // no page in view, no burrows
-  for (const name of PAINT_NAMES) s.add(name);
+  for (const name of LEGACY_NAMES) s.add(name);
   let f = 0;
   while (s.frames.length > 0 && f < 100) {
     s.frame();
     s.draw();
     f++;
   }
-  expect(s.released).toEqual(PAINT_NAMES);
+  expect(s.released).toEqual(LEGACY_NAMES);
   expect(Math.max(...s.uploads)).toBeLessThanOrEqual(UPLOADS_PER_DRAW);
   expect(s.uploads.reduce((a, b) => a + b, 0)).toBe(5); // the two nothing draws are still waiting for a draw to show them
   // Pairs: stone+floor, grass+groove, burrow+vine (burrow unseen: 3 draws), paper (unseen: 3 draws).
@@ -1039,14 +1045,14 @@ test('a texture nothing draws holds the ones after it back for UPLOAD_WAIT_DRAWS
 
 test('a held view that does not draw gets no more than the first pair until it draws again', () => {
   const s = stage();
-  for (const name of PAINT_NAMES) s.add(name);
+  for (const name of LEGACY_NAMES) s.add(name);
   for (let f = 0; f < 50; f++) s.frame(); // paused: frames, no draws
   expect(s.released).toEqual(['stone', 'floor']);
   for (let f = 0; f < 20; f++) {
     s.draw(); // now and then a redraw
     for (let k = 0; k < 5; k++) s.frame();
   }
-  expect(s.released).toEqual(PAINT_NAMES);
+  expect(s.released).toEqual(LEGACY_NAMES);
   expect(Math.max(...s.uploads)).toBe(UPLOADS_PER_DRAW);
   expect(s.frames).toEqual([]);
 });
@@ -1074,7 +1080,7 @@ test('while held, no texture is released however many draws go by, and the frame
   const s = stage();
   let held = true;
   s.pacer.holdWhile(() => held);
-  for (const name of PAINT_NAMES) s.add(name);
+  for (const name of LEGACY_NAMES) s.add(name);
   for (let f = 0; f < 4 * UPLOAD_WAIT_DRAWS; f++) {
     s.frame();
     s.draw();
@@ -1090,7 +1096,7 @@ test('after the hold lifts the queue goes on in order, at most UPLOADS_PER_DRAW 
   const s = stage();
   let held = true;
   s.pacer.holdWhile(() => held);
-  for (const name of PAINT_NAMES) s.add(name);
+  for (const name of LEGACY_NAMES) s.add(name);
   for (let f = 0; f < 5; f++) {
     s.frame();
     s.draw();
@@ -1100,7 +1106,7 @@ test('after the hold lifts the queue goes on in order, at most UPLOADS_PER_DRAW 
     s.frame();
     s.draw();
   }
-  expect(s.released).toEqual(PAINT_NAMES);
+  expect(s.released).toEqual(LEGACY_NAMES);
   expect(Math.max(...s.uploads)).toBe(UPLOADS_PER_DRAW);
   expect(s.uploads.reduce((a, b) => a + b, 0)).toBe(7);
   expect(s.frames).toEqual([]);
@@ -1111,7 +1117,7 @@ test('a pair released just before the hold is still waited for after it: the dra
   let held = false;
   s.pacer.holdWhile(() => held);
   s.hidden.add('stone').add('floor'); // nothing draws the first pair, so it is never uploaded
-  for (const name of PAINT_NAMES) s.add(name);
+  for (const name of LEGACY_NAMES) s.add(name);
   s.frame();
   expect(s.released).toEqual(['stone', 'floor']);
   held = true;
@@ -1136,7 +1142,7 @@ test('Test again mid-run holds uploads too: the same predicate the game gives, t
   const s = stage();
   let testing: Promise<boolean> | null = null;
   s.pacer.holdWhile(() => testing !== null);
-  for (const name of PAINT_NAMES) s.add(name);
+  for (const name of LEGACY_NAMES) s.add(name);
   s.frame();
   s.draw();
   s.frame();
@@ -1314,17 +1320,17 @@ test("the worker's cache: a key it read is counted cached, one it painted painte
   };
   const { now, rest, sliceLengths } = clock();
   const bank = new TextureBank({ worker, now, rest });
-  await bank.prepare(PAINT_NAMES);
-  for (const name of PAINT_NAMES) expect(fnv(bank.ready(name)!), name).toBe(PINNED[name]);
-  expect(n).toEqual({ starts: 1, paints: PAINT_NAMES, closes: 1 }); // every key asked of the one worker, which owns the cache
+  await bank.prepare(LEGACY_NAMES);
+  for (const name of LEGACY_NAMES) expect(fnv(bank.ready(name)!), name).toBe(PINNED[name]);
+  expect(n).toEqual({ starts: 1, paints: LEGACY_NAMES, closes: 1 }); // every key asked of the one worker, which owns the cache
   expect(sliceLengths).toEqual([]);
   expect(bank.from).toEqual({ cache: 2, worker: 5, slices: 0 });
   expect(bank.summary()).toMatch(/^2 cached, 5 painted in a worker \(\d+ ms\)$/);
   // All of them in its cache: a reload's line.
   cached.clear();
-  for (const name of PAINT_NAMES) cached.add(name);
+  for (const name of LEGACY_NAMES) cached.add(name);
   const reload = new TextureBank({ worker, ...clock() });
-  await reload.prepare(PAINT_NAMES);
+  await reload.prepare(LEGACY_NAMES);
   expect(reload.from).toEqual({ cache: 7, worker: 0, slices: 0 });
   expect(reload.summary()).toMatch(/^7 cached \(\d+ ms\)$/);
 });

@@ -105,8 +105,13 @@ function withBare(layout: MazeLayout, faces: readonly Face[]): MazeLayout {
   return { ...layout, cells, ivy };
 }
 
-/** The zone of a wall at (x, z): the larger of its two cells' (0 in the Yard and off the grid). */
-function wallZone(l: MazeLayout, x: number, z: number, alongX: boolean): number {
+/**
+ * The zone of the fixture corridor's wall at (x, z): the larger of its two cells' (0 in the Yard and off the grid, which
+ * composeCorridor tints 0xffffff). Fixture-only (ledger 156): the look page's corridor exhibits and Auto's test corridor.
+ * A run's walls follow maze.ts's sectorOfEdge instead, which differs (the first cell's sector, and YARD_WALL for any wall
+ * touching the Yard), so a run never takes its tints from this. Exported for its test.
+ */
+export function fixtureWallZone(l: MazeLayout, x: number, z: number, alongX: boolean): number {
   const h = CONFIG.CELL / 2;
   return alongX
     ? Math.max(zoneOf(l, gridIndex(x), gridIndex(z - h)), zoneOf(l, gridIndex(x), gridIndex(z + h)))
@@ -142,7 +147,7 @@ export function composeCorridor(s: Surfaces = sessionSurfaces(), opts: CorridorO
   };
   placed.at.forEach(({ chunk, index }, i) => {
     const w = walls[i];
-    placed.meshes[chunk].setColorAt(index, tintOf(wallZone(layout, w.x, w.z, w.alongX)));
+    placed.meshes[chunk].setColorAt(index, tintOf(fixtureWallZone(layout, w.x, w.z, w.alongX)));
   });
   for (const m of placed.meshes) m.customDepthMaterial = look.wallDepth;
 

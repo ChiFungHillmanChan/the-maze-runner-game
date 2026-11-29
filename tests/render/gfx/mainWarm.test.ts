@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { MainWarm, mainKind } from '../../../src/render/gfx/mainWarm';
 import { WARM_LAYER } from '../../../src/render/gfx/shadowWarm';
+import { HuskHerd } from '../../../src/render/husk/herd';
 
 /** Whether `o` and every ancestor of it are shown. */
 const shown = (o: THREE.Object3D): boolean => {
@@ -50,6 +51,7 @@ function stub() {
     getContext: () => ({ getError: () => { calls.push(`getError after ${drawn.length}`); return 0; } }),
     render(scene: THREE.Scene, camera: THREE.Camera) {
       info.render.frame++;
+      if (scene.matrixWorldAutoUpdate) scene.updateMatrixWorld(); // as three's render begins: the Husk herd counts its figures here
       const meshes: Seen[] = [];
       const lights: (typeof drawn)[number]['lights'] = [];
       scene.traverse((o) => {
@@ -209,6 +211,28 @@ describe("the main pass's warm draw (jank-yard)", () => {
     expect(drawn[1].meshes.find((m) => m.o === wall)!.seen).toBe(true);
   });
 
+  test('a warm of one kind (a stage of the warm in play, gfx/finish) draws that kind alone, one draw of it, and marks every draw of it, none other: kinds then lists the rest, and the same kind again draws nothing (jtidy)', () => {
+    const { scene, camera, wall, wall2, page, figure, crowd, grass, course, spark } = smallScene();
+    const { renderer, drawn, calls } = stub();
+    const warm = new MainWarm(), of = sceneTarget();
+    const all = warm.kinds(scene);
+    expect(warm.warm(renderer, scene, camera, of, mainKind(figure))).toBe(true);
+    const seen = (i: number): THREE.Object3D[] => drawn[i].meshes.filter((m) => m.seen).map((m) => m.o);
+    expect(seen(0)).toEqual([figure]);
+    expect(drawn[0].meshes.find((m) => m.o === page)!.shown).toBe(false); // what is not drawn is not shown either
+    expect(calls).toEqual(['getError after 1']);
+    expect(warm.kinds(scene)).toEqual(all.filter((k) => k !== mainKind(figure)));
+    expect(warm.warm(renderer, scene, camera, of, mainKind(figure))).toBe(false);
+    expect(warm.warm(renderer, scene, camera, of, 'no such kind')).toBe(false);
+    expect(drawn).toHaveLength(1);
+    expect(warm.warm(renderer, scene, camera, of, mainKind(wall))).toBe(true);
+    expect(seen(1)).toEqual([wall]); // the walls' kind, one draw of it
+    expect(warm.kinds(scene)).toEqual([page, crowd, grass, course, spark].map(mainKind)); // wall2, of its kind, is marked too
+    expect(warm.warm(renderer, scene, camera, of)).toBe(true); // the rest, all at once, as the build's
+    expect(seen(2)).toEqual([page, crowd, grass, course, spark]);
+    expect(wall2.name).toBe('wall2');
+  });
+
   test('idempotent: a second warm draws nothing; a mesh added since, or given another material, is drawn alone; drop makes all new again', () => {
     const { scene, camera, wall, wall2 } = smallScene();
     const { renderer, drawn } = stub();
@@ -231,6 +255,80 @@ describe("the main pass's warm draw (jank-yard)", () => {
     warm.drop(); // a restored context: every program went with the lost one
     expect(warm.warm(renderer, scene, camera, of)).toBe(true);
     expect(seen(3)).toContain(wall);
+  });
+
+  test('the twin is keyed on the scene target\'s whole kind (targetKind): a target of another format, more attachments, a stencil or another depth format gets a twin of its own, of its kind', () => {
+    const { scene, camera, wall } = smallScene();
+    const { renderer, drawn } = stub();
+    const warm = new MainWarm();
+    const opts = { type: THREE.HalfFloatType, samples: 4, depthBuffer: true, colorSpace: THREE.NoColorSpace } as const;
+    const targets = [
+      new THREE.WebGLRenderTarget(8, 8, { ...opts, depthTexture: new THREE.DepthTexture(8, 8) }),
+      new THREE.WebGLRenderTarget(8, 8, { ...opts, format: THREE.RGFormat, depthTexture: new THREE.DepthTexture(8, 8) }),
+      new THREE.WebGLRenderTarget(8, 8, { ...opts, count: 2, depthTexture: new THREE.DepthTexture(8, 8) }), // MRT
+      new THREE.WebGLRenderTarget(8, 8, {
+        ...opts, stencilBuffer: true,
+        depthTexture: new THREE.DepthTexture(8, 8, THREE.UnsignedInt248Type, undefined, undefined, undefined, undefined, undefined, undefined, THREE.DepthStencilFormat),
+      }),
+    ];
+    for (const t of targets) {
+      wall.material = new THREE.MeshStandardMaterial(); // something new to draw each time
+      expect(warm.warm(renderer, scene, camera, t)).toBe(true);
+    }
+    const twins = drawn.map((d) => d.target!);
+    expect(new Set(twins).size).toBe(targets.length);
+    twins.forEach((tw, i) => {
+      const t = targets[i];
+      expect([tw.width, tw.height]).toEqual([1, 1]);
+      expect([tw.texture.format, tw.textures.length, tw.samples, tw.stencilBuffer, tw.depthTexture?.format, tw.depthTexture?.type])
+        .toEqual([t.texture.format, t.textures.length, t.samples, t.stencilBuffer, t.depthTexture?.format, t.depthTexture?.type]);
+    });
+    wall.material = new THREE.MeshStandardMaterial();
+    warm.warm(renderer, scene, camera, new THREE.WebGLRenderTarget(16, 16, { ...opts, format: THREE.RGFormat, depthTexture: new THREE.DepthTexture(16, 16) }));
+    expect(drawn.at(-1)!.target!.texture.format).toBe(THREE.RGFormat); // one twin is kept: the kind of the last target
+  });
+
+  test('an instanced mesh of capacity 0 (trees.ts sizes a shape\'s meshes by its trees, which can be none) is not drawn, its count left at 0, and not marked: another of its kind is drawn for it, and it is drawn once it has room', () => {
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+    const box = new THREE.BoxGeometry(), bark = new THREE.MeshStandardMaterial();
+    const none = new THREE.InstancedMesh(box, bark, 0);
+    none.name = 'none';
+    const some = new THREE.InstancedMesh(box, bark, 3);
+    some.name = 'some';
+    some.count = 0;
+    scene.add(none, some, camera);
+    expect(mainKind(none)).toBe(mainKind(some));
+    const { renderer, drawn } = stub();
+    const warm = new MainWarm(), of = sceneTarget();
+    expect(warm.kinds(scene)).toEqual([mainKind(some)]);
+    expect(warm.warm(renderer, scene, camera, of)).toBe(true);
+    const at = (i: number, o: THREE.Object3D) => drawn[i].meshes.find((m) => m.o === o)!;
+    expect([at(0, none).seen, at(0, none).count]).toEqual([false, 0]); // never drawn over an empty instance buffer
+    expect([at(0, some).seen, at(0, some).count]).toEqual([true, 1]); // the kind's draw: one with room for an instance
+    expect(none.count).toBe(0);
+    expect(warm.warm(renderer, scene, camera, of)).toBe(false); // nothing new that can draw
+    // Not marked: given room (a new instance buffer), it is new, and drawn.
+    none.instanceMatrix = new THREE.InstancedBufferAttribute(new Float32Array(2 * 16), 16);
+    none.count = 0;
+    expect(warm.warm(renderer, scene, camera, of)).toBe(true);
+    expect([at(1, none).seen, at(1, none).count]).toEqual([true, 1]);
+  });
+
+  test("the Husk herd at none, which counts its figures in its own updateMatrixWorld within the render, is drawn all the same: each of its four meshes with one instance, given at the draw after the mesh's own hook; its count and hooks put back", () => {
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+    const herd = new HuskHerd(4, () => []); // day 1's afternoon: no Husk out
+    scene.add(herd.root, camera);
+    const meshes = herd.root.children.filter((o) => (o as THREE.InstancedMesh).isInstancedMesh) as THREE.InstancedMesh[];
+    expect(meshes.map((m) => [m.name, m.count])).toEqual(['stone', 'root', 'core', 'halo'].map((p) => [`${herd.root.name}:${p}`, 0]));
+    const { renderer, drawn } = stub();
+    const before = flags(scene);
+    expect(new MainWarm().warm(renderer, scene, camera, sceneTarget())).toBe(true);
+    for (const m of meshes) {
+      const seen = drawn[0].meshes.find((x) => x.o === m)!;
+      expect([m.name, seen.seen, seen.count]).toEqual([m.name, true, 1]); // its main-pass pipeline is built here, not at the first Husk
+    }
+    expect(flags(scene)).toEqual(before);
+    expect(herd.count).toBe(0);
   });
 
   test('the twin is made again only when the scene target\'s kind changes, or after a restored context (drop); free disposes it', () => {

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { describe, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
@@ -18,7 +19,7 @@ import { PAINT_FLAT } from '../../src/render/gfx/painters';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, openExitWall, vaultGlyphGlow, wallShade } from '../../src/render/maze';
 import { MAZE_ADDED_CALLS_HIGH } from '../../src/render/maze/compose';
-import { ivyReach } from '../../src/render/maze/farIvy';
+import { IVY_W as FAR_IVY_W, ivyReach } from '../../src/render/maze/farIvy';
 import { NEAR_MESH } from '../../src/render/maze/nearDetail';
 import { KIT_KINDS, LEAF_BOX, OPEN_CLEAR, PLANT_REACH, PLANT_TOP, ROCK_REACH, TUFT_REACH, type KitKind } from '../../src/render/maze/pure/kit';
 import { mazeLayout, type IvyFace } from '../../src/render/maze/pure/layout';
@@ -44,7 +45,7 @@ m.group.updateMatrixWorld(true);
 
 /** Today's colours of the maze's stone (maze.ts keeps them; it does not export them). */
 const YARD_WALL = 0x9c968c, GATE_COLOR = 0x5a5550, VAULT_DOOR_COLOR = 0x7a6248, LOCK_COLOR = 0x8e8c88;
-/** Today's ivy patch at scale 1 (maze.ts's IVY_W): a curtain is that times the face's scale wide (M10). */
+/** Today's ivy patch at scale 1 (farIvy's IVY_W, which maze.ts imports): a curtain is that times the face's scale wide (M10). */
 const IVY_W = 2.6;
 /** Half of a gate's or a vault door's thickness (maze.ts's DOOR_T, WALL_T - 0.1), and of the core door's (WALL_T - 6 NUDGE). */
 const DOOR_T_HALF = (CONFIG.WALL_T - 0.1) / 2, CORE_DOOR_T_HALF = (CONFIG.WALL_T - 0.03) / 2;
@@ -711,6 +712,50 @@ describe("the exit's doorway through the outer wall (Task 18)", () => {
     for (let i = 0; i < pos.count; i++) if (Math.abs(pos.getX(i)) < EXIT_DOOR.w / 2 - 1e-6) expect(pos.getY(i), `vertex ${i}`).toBeGreaterThanOrEqual(EXIT_DOOR.h - 1e-6);
     // In the tint of the wall it stands in for: its cell's zone.
     expectTint((m.exitDoorway.material as THREE.MeshStandardMaterial).color, SECTORS[sectorOfCell(w.exit.cell)].wallColor, 'exitDoorway');
+  });
+
+  test('the doorway wears the static walls\' stone in every value but its colour, which is its wall\'s tint to the last bit', () => {
+    // Pinned across the tidy that gives it a static wall's material in place of a piece's (Task 14 review M-5): not a pixel moves.
+    const door = m.exitDoorway.material as THREE.MeshStandardMaterial, wall = m.fixed[0].material as THREE.MeshStandardMaterial;
+    expect(door).not.toBe(wall); expect(door.type).toBe('MeshStandardMaterial');
+    const skip = new Set(['uuid', 'id', 'version', 'color', '_listeners', 'onBeforeCompile', 'customProgramCacheKey']);
+    for (const k of new Set([...Object.keys(door), ...Object.keys(wall)])) {
+      if (skip.has(k)) continue;
+      const a = (door as unknown as Record<string, unknown>)[k], b = (wall as unknown as Record<string, unknown>)[k];
+      if (a instanceof THREE.Texture || b instanceof THREE.Texture) expect(a, k).toBe(b);
+      else expect(a, k).toEqual(b);
+    }
+    expect(door.customProgramCacheKey()).toBe(wall.customProgramCacheKey());
+    expect([door.metalness, door.roughness, door.map]).toEqual([0, 1, wall.map]);
+    // The patch writes the same shader and hands it the same uniforms.
+    const shader = () => ({ uniforms: {} as Record<string, unknown>, defines: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader });
+    const a = shader(), b = shader();
+    door.onBeforeCompile(a as never, null as never); wall.onBeforeCompile(b as never, null as never);
+    expect(a.vertexShader).toBe(b.vertexShader); expect(a.fragmentShader).toBe(b.fragmentShader);
+    expect(Object.keys(a.uniforms)).toEqual(Object.keys(b.uniforms));
+    for (const k of Object.keys(a.uniforms)) expect((a.uniforms[k] as THREE.IUniform).value, k).toBe((b.uniforms[k] as THREE.IUniform).value); // a holder may be the patch's own (tDetail); what it holds is the same
+    // Its colour: the tint of its cell's zone's wall, exactly.
+    expect([door.color.r, door.color.g, door.color.b]).toEqual(stoneTint(SECTORS[sectorOfCell(w.exit.cell)].wallColor, [0, 0, 0]));
+  });
+
+  test('the doorway is built on a static wall\'s own material, not a piece\'s with its gain written over (Task 14 review M-5)', () => {
+    const src = readFileSync('src/render/maze.ts', 'utf8'), at = src.indexOf('function buildExitDoorway(');
+    const body = src.slice(at, src.indexOf('\n}\n', at));
+    expect(at).toBeGreaterThan(0);
+    expect(body).not.toMatch(/\.piece\(|\.tint\(/);
+    expect(body).toMatch(/look\.materials\.staticWall\(wallColor\(sectorOfCell\(world\.exit\.cell\)\)\)/);
+  });
+});
+
+describe('maze.ts keeps no copy of a constant another module owns (Task 14 review M-2, M-3)', () => {
+  const src = readFileSync('src/render/maze.ts', 'utf8');
+  test('a curtain slides by the width farIvy draws it: farIvy\'s IVY_W, imported, none of its own', () => {
+    expect(src).not.toMatch(/\bconst IVY_W\b/);
+    expect(src).toMatch(/import \{[^}]*\bIVY_W\b[^}]*\} from '\.\/maze\/farIvy';/);
+    expect(FAR_IVY_W).toBe(IVY_W); // today's 2.6 m at scale 1
+  });
+  test('the Yard\'s moss is stone.ts\'s alone: maze.ts declares none', () => {
+    expect(src).not.toMatch(/\bYARD_MOSS\b/);
   });
 });
 

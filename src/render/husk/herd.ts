@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { makeAware } from '../gfx/aware';
+import { makeAware, type GroundAhead } from '../gfx/aware';
 import { FOG_TAIL } from '../gfx/fogFirst';
 import type { Surfaces } from '../gfx/surfaces';
 import { canyonAware } from '../maze/stone';
+import type { Sky } from '../sky';
 import { HUSK_ATTRS, huskHears, huskMaterials } from './materials';
 import { HUSK_H } from './pure/frame';
 import { SPLAY, idleLayer, idlePhase, type Idle } from './pure/rig';
@@ -33,6 +34,14 @@ import { huskShape } from './shape';
 // fog of the scene the root stands in, at render time. Before any eye is heard, or with no fog, distance culls nothing.
 // A herd that keeps nothing has count 0, which draws nothing, colour or shadow. H12 and H15 hold: the meshes stay
 // unculled and visible, and the cull is in the render-time sync, so a figure come within reach is drawn on that render.
+//
+// The view cull (Part B), on every preset: when the eye comes with the drawing camera's ground forward, half-width and
+// height (GroundAhead), a figure is packed only within the margin of the eye, inside that cone, or within the margin of
+// one of its edge rays (inViewCone): one out of view whose shadow could fall into it is kept. The margin is the shadow's
+// reach under the sky's light (shadowReach, heard with each sky, never under SHADOW_REACH), the figure's room, and the
+// camera's spill (a pitched view meets the ground wider than its cone). The numbers are copied from the caller's holder,
+// never the holder kept. An eye heard without them, or with no ground forward, culls by reach alone.
+// The pool's lights are not the herd's: they still choose among every shown figure, culled or not (husk.ts).
 
 /** What the herd reads of a figure each frame (Task 9 makes HuskMesh one). */
 export interface HerdFigure {
@@ -72,6 +81,14 @@ export const VIEW_EDGE = Math.cos(THREE.MathUtils.degToRad(CULL_FOV / 2))
 export const SHADOW_REACH = HUSK_H / Math.tan(THREE.MathUtils.degToRad(10));
 /** Room round a figure's feet for its own width, the arms' swing and the sway. */
 export const FIGURE_R = 2;
+/** The tangent of half the widest vertical field of view any camera in the game takes (CULL_FOV): 1. */
+const CULL_HALF_TAN = Math.tan(THREE.MathUtils.degToRad(CULL_FOV / 2));
+/**
+ * The view cull's least shadow margin: a figure this near the eye, or this near the cone's edge, could cast into view.
+ * About 16.75 m. It covers the core light too (CORE_RANGE is under SHADOW_REACH). A lower light (shadowReach) and the
+ * camera's spill only widen it.
+ */
+export const VIEW_MARGIN = SHADOW_REACH + FIGURE_R;
 
 /**
  * The cull's radius round the eye, on the ground, under `fog`. Past the fog's reach in view depth everything is the
@@ -130,6 +147,14 @@ export class HuskHerd {
   private eyeX = 0;
   private eyeZ = 0;
   private eyeHeard = false;
+  /** The drawing camera's ground forward and half-width heard with that eye (GroundAhead's numbers); (0, 0) culls nothing. */
+  private aheadX = 0;
+  private aheadZ = 0;
+  private halfTan = 1;
+  /** That camera's spill (spill of its height and half-width), which widens the margin. */
+  private spillM = 0;
+  /** The shadow's reach under the sky last heard (shadowReach): SHADOW_REACH until one is. */
+  private shadowM = SHADOW_REACH;
 
   /**
    * figures: the source read at render time (H15), made once by the caller, never per frame. At build the root's
@@ -166,13 +191,14 @@ export class HuskHerd {
     root.name = HERD_NAME;
     root.add(...this.meshes);
     root.updateMatrixWorld = (force?: boolean): void => this.frame(force);
-    // The materials' Aware, and the eye for the cull: made once, here.
-    const eye = (x: number, z: number): void => {
-      this.eyeX = x;
-      this.eyeZ = z;
-      this.eyeHeard = true;
+    // The materials' Aware, and the eye and the sky for the cull: made once, here.
+    const hears = huskHears(m);
+    const eye = (x: number, z: number, ahead?: Readonly<GroundAhead>): void => this.hearEye(x, z, ahead);
+    const sky = (s: Sky): void => {
+      hears.sky?.(s);
+      this.hearSky(s);
     };
-    this.root = canyonAware(makeAware(root, { ...huskHears(m), eye }));
+    this.root = canyonAware(makeAware(root, { ...hears, eye, sky }));
   }
 
   /** How many figures the last sync drew: every mesh's count. */
@@ -208,19 +234,44 @@ export class HuskHerd {
   }
 
   /**
-   * The shown figures that could be seen (the cull: above the floor, within cullReach of the eye last heard), in order,
-   * packed into slots 0..n−1 (figure i's idle phase idlePhase(i)); count n on all four. It reads only the figures, the
-   * eye last heard and the scene's fog (no clock of its own), so it is idempotent. Allocates nothing (nor does three's
-   * upload of it: no range).
+   * The root's Aware.eye: where the eye is, and the drawing camera's ground forward, half-width and spill when told. The
+   * numbers are copied, the holder never kept; told none, the forward is (0, 0), so the next sync culls by reach alone.
+   */
+  private hearEye(x: number, z: number, ahead?: Readonly<GroundAhead>): void {
+    this.eyeX = x;
+    this.eyeZ = z;
+    this.eyeHeard = true;
+    if (ahead === undefined) {
+      this.aheadX = this.aheadZ = this.spillM = 0;
+      return;
+    }
+    this.aheadX = ahead.x;
+    this.aheadZ = ahead.z;
+    this.halfTan = ahead.halfTan;
+    this.spillM = spill(ahead.eyeY, ahead.halfTan);
+  }
+
+  /** The root's Aware.sky: the shadow's reach under this sky's light, within the scene's shadow camera (shadowReach). */
+  private hearSky(s: Sky): void {
+    this.shadowM = shadowReach(s.sunDir, this.boxDepth());
+  }
+
+  /**
+   * The shown figures that could be seen (the cull: above the floor, within cullReach of the eye last heard, then in the
+   * view cone or its margin: the shadow's reach, FIGURE_R and the spill), in order, packed into slots 0..n−1 (figure i's
+   * idle phase idlePhase(i)); count n on all four. It reads only the figures, the eye and sky last heard and the scene's
+   * fog (no clock of its own), so it is idempotent. Allocates nothing (nor does three's upload of it: no range).
    */
   sync(figures: readonly HerdFigure[]): void {
     const r = this.eyeHeard ? cullReach(this.fogOf()) : Infinity, r2 = r * r;
+    const ax = this.aheadX, az = this.aheadZ, t = this.halfTan, m = this.shadowM + FIGURE_R + this.spillM;
     let n = 0;
     for (let i = 0; i < figures.length && n < this.capacity; i++) {
       const f = figures[i];
       if (!f.shown || f.bodyY + HUSK_H <= 0) continue;
       const dx = f.x - this.eyeX, dz = f.z - this.eyeZ;
       if (dx * dx + dz * dz > r2) continue;
+      if (!inViewCone(dx, dz, ax, az, t, m)) continue;
       this.write(n, f, i);
       n++;
     }
@@ -230,11 +281,32 @@ export class HuskHerd {
     for (let k = 0; k < this.uploads.length; k++) this.mark(this.uploads[k]);
   }
 
-  /** The fog of the scene the root stands in: null with none, or out of any scene. */
-  private fogOf(): THREE.Fog | THREE.FogExp2 | null {
+  /** The scene the root stands in: null out of any. */
+  private sceneOf(): THREE.Scene | null {
     let o = this.root.parent;
     while (o !== null && !(o as THREE.Scene).isScene) o = o.parent;
-    return o === null ? null : (o as THREE.Scene).fog;
+    return o as THREE.Scene | null;
+  }
+
+  /** The fog of the scene the root stands in: null with none, or out of any scene. */
+  private fogOf(): THREE.Fog | THREE.FogExp2 | null {
+    const scene = this.sceneOf();
+    return scene === null ? null : scene.fog;
+  }
+
+  /**
+   * The depth (far − near) of the shadow camera of the scene's directional light, as the scene sets it: scene.ts's sun,
+   * a child of the scene, whose camera createScene fits (SHADOW_NEAR to SHADOW_FAR). Infinity with none, or out of any scene.
+   */
+  private boxDepth(): number {
+    const scene = this.sceneOf();
+    if (scene === null) return Infinity;
+    const c = scene.children;
+    for (let i = 0; i < c.length; i++) {
+      const light = c[i] as THREE.DirectionalLight;
+      if (light.isDirectionalLight === true) return light.shadow.camera.far - light.shadow.camera.near;
+    }
+    return Infinity;
   }
 
   /** Slot `n` from figure `i`: a turn of its yaw about y at its feet, today's arms plus the idle layer, its clock and core. */
@@ -255,6 +327,57 @@ export class HuskHerd {
   private mark(a: THREE.BufferAttribute): void {
     a.needsUpdate = true;
   }
-
-  // ---- end of the update path
 }
+
+/**
+ * Whether a figure at (dx, dz) from the eye could be seen, or cast into view, by a camera whose ground forward is the
+ * unit (ax, az) and whose horizontal half-width is atan(halfTan): within `margin` of the eye, inside the cone of that
+ * half-width about the forward, or within `margin` of the nearer of the cone's two edge rays. Always true with no ground
+ * forward, (0, 0). Pure arithmetic: it runs in the sync.
+ */
+export function inViewCone(dx: number, dz: number, ax: number, az: number, halfTan: number, margin: number): boolean {
+  if (ax === 0 && az === 0) return true;
+  const m2 = margin * margin;
+  if (dx * dx + dz * dz <= m2) return true;
+  // Along the forward, and across it (folded to one side: the nearer edge ray is the one on the figure's side).
+  const along = dx * ax + dz * az, across = Math.abs(dx * az - dz * ax);
+  if (across <= halfTan * along) return true;
+  // Its reach along that edge ray, and its distance off it, each times sqrt(1 + halfTan²). Behind the ray's start, the
+  // nearest of the ray is the eye, which is past the margin.
+  if (along + across * halfTan <= 0) return false;
+  const off = across - along * halfTan;
+  return off * off <= m2 * (1 + halfTan * halfTan);
+}
+
+/**
+ * How far outside its cone (inViewCone's) a camera `eyeY` m over the floor, of horizontal half-width atan(halfTan), sees
+ * anything from the floor up to HUSK_H, where a shadow lands or a Husk stands. Pitched, the view's bottom corners (its
+ * top ones, looking up) meet those heights wider than the cone, and the more so the steeper it looks; the farthest is
+ * looking straight down (or up), at the widest vertical fov a camera takes (CULL_FOV). There the view's floor is a
+ * rectangle round the point under the eye, and its corner behind the eye lies CULL_HALF_TAN drops back and halfTan drops
+ * across, the drop being the eye's height over the floor (or, looking up, under HUSK_H). The spill is that corner's
+ * distance from the cone: off the edge ray, or from the eye when it lies behind the ray's start. Pure arithmetic: it
+ * runs in the eye handler.
+ *
+ * `eyeY` is the camera's height over y = 0, not over the ground under it. Ground rising ahead overestimates the spill,
+ * which is safe; only ground falling away under y = 0 could underestimate it, and today the only such ground is the
+ * ending's slope, which has no Husks. If Husks ever share a scene with that slope, revisit this.
+ */
+export function spill(eyeY: number, halfTan: number): number {
+  const drop = Math.max(eyeY, HUSK_H - eyeY), t2 = halfTan * halfTan, T = CULL_HALF_TAN;
+  return drop * (t2 >= T ? (halfTan * (1 + T)) / Math.sqrt(1 + t2) : Math.sqrt(t2 + T * T));
+}
+
+/**
+ * How far a Husk's shadow can fall from its feet under a light toward `dir` (the sky's sunDir: the shadow-casting light
+ * stands on its bearing, followShadow): HUSK_H over the tangent of the light's height. Never under SHADOW_REACH, so the
+ * margin only widens; never past `depth`, the shadow camera's depth (far − near), since a shadow is drawn only where the
+ * caster's top and the ground it darkens are both inside that camera's depth, and they lie on one light ray. A light at
+ * or under the horizon: `depth`. Pure arithmetic: it runs in the sky handler.
+ */
+export function shadowReach(dir: Readonly<Sky['sunDir']>, depth: number): number {
+  const fall = dir.y > 0 ? (HUSK_H * Math.sqrt(dir.x * dir.x + dir.z * dir.z)) / dir.y : Infinity;
+  return Math.max(SHADOW_REACH, Math.min(fall, depth));
+}
+
+// ---- end of the update path
