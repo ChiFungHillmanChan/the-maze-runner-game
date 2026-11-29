@@ -8,8 +8,9 @@ import { sessionSurfaces, type Surfaces } from '../gfx/surfaces';
 // (storyProps) wears what `body` hands out and adds `warm` to the scene, so the run's compile and both warms build each
 // material's program and depth program at the start: a prop shown mid-scene compiles nothing.
 //
-// Not here: the core (its crystal keeps its own emissive material, PC4) and the lit trap (its flames are cones on the
-// plain parts material, Q6), for which `body` is null.
+// Not here: the core (its crystal keeps its own emissive material, PC4), for which `body` is null. The trap's logs wear
+// the bark in every state, lit too (the base's fire stands over them, not cones: the logs are the same material through
+// set, lit and burnt, and nothing new compiles).
 
 /** The kinds of story prop; the same as storyProps' own `Kind`. */
 export type PropKind = 'stone' | 'slab' | 'trap' | 'core' | 'socket' | 'timber';
@@ -19,8 +20,8 @@ export const PROP_SETS = { stone: 'mazerock', slab: 'mazerock', socket: 'mazeroc
 
 export interface PropLooks {
   /**
-   * The material a prop's body wears in that state: null for the core in every state (PC4) and for the trap lit (its
-   * flames are cones: Q6), so the body keeps the parts material or the core's. The same object every call.
+   * The material a prop's body wears in that state: null for the core in every state (PC4), so it keeps its own. The trap's
+   * logs wear the same bark in every state, lit too. The same object every call.
    */
   body(kind: PropKind, state: string): THREE.MeshStandardMaterial | null;
   /** One hidden, shadow-casting twin per material `body` hands out, for the warms to build their programs from. */
@@ -60,7 +61,7 @@ export function propLooks(s: Surfaces = sessionSurfaces()): PropLooks {
   return {
     warm,
     body(kind, state) {
-      if (kind === 'core' || (kind === 'trap' && state === 'lit')) return null;
+      if (kind === 'core') return null;
       return made.get(PROP_SETS[kind])!;
     },
     dispose() {

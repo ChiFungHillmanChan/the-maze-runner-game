@@ -9,7 +9,7 @@ import { PROP_SETS, propLooks, type PropKind } from '../../../src/render/cutscen
 
 const kinds: Array<[PropKind, string]> = [['stone', 'fallen'], ['slab', 'shut'], ['slab', 'open'], ['trap', 'set'], ['trap', 'burnt'], ['socket', 'empty'], ['socket', 'filled'], ['timber', 'jammed']];
 
-test('each prop and state wears its set, projected, its authored palette kept; the core and the lit trap keep theirs', () => {
+test('each prop and state wears its set, projected, its authored palette kept; the core keeps its own', () => {
   const looks = propLooks();
   for (const [kind, state] of kinds) {
     const m = looks.body(kind, state)!;
@@ -26,7 +26,12 @@ test('each prop and state wears its set, projected, its authored palette kept; t
     expect(looks.body(kind, state)).toBe(m); // the same object every call
   }
   for (const state of ['loose', 'carried', 'socketed']) expect(looks.body('core', state)).toBeNull(); // PC4
-  expect(looks.body('trap', 'lit')).toBeNull();
+  // The lit trap's logs keep the bark (its flames are the base's fire now, not cones): the very object the set trap wears, whose twin is in warm.
+  expect(looks.body('trap', 'lit')).toBe(looks.body('trap', 'set'));
+  expect(looks.body('trap', 'lit')).toBe(looks.body('trap', 'burnt'));
+  expect(looks.body('trap', 'lit')!.map).toBe(sessionSurfaces().set('bark').map);
+  expect(looks.warm.children.some((t) => (t as THREE.Mesh).material === looks.body('trap', 'lit'))).toBe(true);
+  expect(looks.warm.children).toHaveLength(3);
   looks.dispose();
 });
 
