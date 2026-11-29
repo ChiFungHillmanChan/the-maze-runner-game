@@ -2351,7 +2351,7 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
   test("switchfix Fix 2, edge cases: setSize while a swap waits sizes both; unbind frees both; a restored context drops both, and the next draw makes the plan's; a lend swaps at once; a change before the run's first frame swaps at once, and the build's warm draws for it (jank-yard)", async () => {
     const hand = idleByHand();
     /** The run in hand: one at a time, as built's spies are the prototypes' own. */
-    let run: { restore: () => void } | null = null;
+    let run = null as { restore: () => void } | null; // set in next: tsc reads it as null here otherwise
     const next = <T extends { restore: () => void }>(make: () => T): T => {
       run?.restore(); // before the next is built
       const r = make();
