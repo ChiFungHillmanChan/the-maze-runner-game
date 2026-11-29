@@ -34,8 +34,8 @@ const dist = (a: { x: number; z: number }, b: { x: number; z: number }): number 
  * The socket's use point on the core door's outside cell (`at`, with `spot` facing the door: where its scene is filmed
  * from), and where the socket stands on the wall, facing out (`wall`).
  */
-function socketSite(c: StoryCtx): { at: { x: number; z: number }; spot: Spot; wall: Spot } {
-  const { sealed } = c.world.base;
+export function socketSite(world: StoryCtx['world']): { at: { x: number; z: number }; spot: Spot; wall: Spot } {
+  const { sealed } = world.base;
   const side = coreDoorSide(sealed);
   const [ux, uz] = SIDE_UNIT[side];
   const mid = cellCenter(sealed.outside);
@@ -47,10 +47,13 @@ function socketSite(c: StoryCtx): { at: { x: number; z: number }; spot: Spot; wa
   };
 }
 
-/** The trap's centre, facing out of the dead end through its one open side (a scene filmed from there looks along the way out). */
-function trapSpot(c: StoryCtx, cell: number): Spot {
+/**
+ * The trap's centre, facing out of the dead end through its one open side (a scene filmed from there looks along the way out).
+ * dev/shots places its burn's trap by it too (burnEnd), so the shots and the bench film the trap where the story stands it.
+ */
+export function trapSpot(walls: StoryCtx['walls'], cell: number): Spot {
   const at = cellCenter(cell);
-  const open = DIRS.find((d) => canPass(c.walls, cell, d));
+  const open = DIRS.find((d) => canPass(walls, cell, d));
   const [ux, uz] = open ? SIDE_UNIT[open] : [0, -1];
   return { x: at.x, z: at.z, yaw: Math.atan2(ux, -uz) };
 }
@@ -71,7 +74,7 @@ function canTake(c: StoryCtx): boolean {
 }
 
 const canSocket = (c: StoryCtx): boolean =>
-  c.story.core === 'carried' && !c.run.coreDoorOpen && dist(c.player, socketSite(c).at) <= FIRE.useReach;
+  c.story.core === 'carried' && !c.run.coreDoorOpen && dist(c.player, socketSite(c.world).at) <= FIRE.useReach;
 
 /**
  * The nearest Husk within a swing's reach, inside the repel's 60 degree half arc of the player's look (or on top of the
@@ -199,7 +202,7 @@ export function makeFireBeats(): Beat[] {
             case 'socket':
               if (canSocket(c)) {
                 scene = { id: 'coreDoor' };
-                out.push({ kind: 'scene', id: 'coreDoor', site: { socket: socketSite(c).spot } });
+                out.push({ kind: 'scene', id: 'coreDoor', site: { socket: socketSite(c.world).spot } });
               }
               break;
             case 'swing':
@@ -221,7 +224,7 @@ export function makeFireBeats(): Beat[] {
           scene = { id: 'huskBurns', husk: caught.id };
           // `site` is where a core falls, passed only on the burn that drops one (the door shut, no core about). The cue
           // names the Husk, so the game hides this one while the scene plays, and the one it later removes.
-          const trap = trapSpot(c, c.story.trap!.cell);
+          const trap = trapSpot(c.walls, c.story.trap!.cell);
           const drops = c.story.core === null && !c.run.coreDoorOpen;
           out.push({ kind: 'scene', id: 'huskBurns', site: drops ? { trap, site: trap } : { trap }, husk: caught.id });
         } else if (c.tp.phase === 'night' && lureIn <= 0) {
@@ -250,7 +253,7 @@ export function makeFireBeats(): Beat[] {
       if (canSet(c)) use('trapSet', c.player, 'Set the trap here', 'set');
       if (canLight(c)) use('trapLight', trapCentre(c)!, 'Light the trap', 'light');
       if (canTake(c)) use('coreTake', cellCenter((c.story.core as { cell: number }).cell), "Take the Husk's core", 'take');
-      if (canSocket(c)) use('socket', socketSite(c).at, 'Set the core in the socket', 'set');
+      if (canSocket(c)) use('socket', socketSite(c.world).at, 'Set the core in the socket', 'set');
       const target = swingIn > 0 ? null : swingTarget(c);
       if (target) use('swing', target, 'Swing the firebrand', 'swing', SWING_PRIORITY);
       return uses;
@@ -259,7 +262,7 @@ export function makeFireBeats(): Beat[] {
     props(c): readonly PropView[] {
       const props: PropView[] = [];
       const { trap, core } = c.story;
-      const { wall } = socketSite(c);
+      const { wall } = socketSite(c.world);
       const whispered = hasFlag(c.people, mission('whisper'));
       if (trap) props.push({ id: 'trap', state: trap.lit ? 'lit' : 'set', ...cellCenter(trap.cell), yaw: 0 });
       if (c.run.coreDoorOpen) props.push({ id: 'core', state: 'socketed', ...wall });

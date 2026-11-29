@@ -17,6 +17,7 @@ import {
 import { SIDE_UNIT, edgeCells } from '../../src/core/grid';
 import { exitSites } from '../../src/story/beats/final';
 import { cacheSpot } from '../../src/story/beats/rescue';
+import { socketSite, trapSpot } from '../../src/story/beats/fire';
 import { ACT2_SCENES } from '../../src/story/scenes/act2';
 import { ACT34_SCENES } from '../../src/story/scenes/act34';
 import type { Scene } from '../../src/story/scene';
@@ -1537,6 +1538,7 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
     const socket = { socket: { x: at.x, z: at.z, yaw: Math.atan2(ux, -uz) } }; // fire.ts:37-45
     expect(partCSite('story-socket', w, walls, rescue), 'fire.ts:202').toEqual(socket); // pinned to the cue by fire.test.ts:423
     expect(partCSite('story-socket-filled', w, walls, rescue)).toEqual(socket);
+    expect(socket.socket, "the story's own socketSite").toEqual(socketSite(w).spot);
     const gate = { gate: insideGate(nearestGate(sealed.outside), CONFIG.FINAL.gateIn) }; // final.ts:72-74
     expect(partCSite('story-timber', w, walls, rescue), 'final.ts:127').toEqual(gate); // final.ts:126-127 cue the finalSave's spot, pinned by final.test.ts:197-199
     for (const v of ['ending-out', 'ending-back', 'ending-sky'] as const) expect(partCSite(v, w, walls, rescue)).toEqual(exitSites(w.exit)); // final.ts:47, :141
@@ -1551,6 +1553,7 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
     expect(cellCenter(cell)).toEqual({ x, z });
     const [ux, uz] = SIDE_UNIT[open[0]];
     expect(yaw).toBe(Math.atan2(ux, -uz));
+    expect(site.trap, "the story's own trapSpot").toEqual(trapSpot(walls, cell));
   });
 
   test("rescueCells: the rescue the game would place from the north gate's zone (rescueSite), the first day that has one; the bench seed's choice is pinned", () => {
