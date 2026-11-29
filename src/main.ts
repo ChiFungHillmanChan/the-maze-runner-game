@@ -136,6 +136,7 @@ if (chipClass === 'software') {
 followTextureQuality(graphics, sessionSurfaces(), textureBank);
 const audio = new AudioEngine();
 audio.setMaster(settings.volume);
+audio.setMusic(settings.musicOn, settings.music);
 /**
  * The people's figures load from page start, once for every run, and never hold up the click that starts one (ruling
  * C8): a run shows them once they are in. They are the baked kit (render/kitLoad), one file. A failed load is said
@@ -170,6 +171,7 @@ const settingsPanel = new SettingsPanel(
   (s) => {
     saveSettings(kv, s);
     audio.setMaster(s.volume);
+    audio.setMusic(s.musicOn, s.music);
   },
   graphics,
   // The screen's size in device pixels, read each time the tab is drawn: the window may have moved to another screen.

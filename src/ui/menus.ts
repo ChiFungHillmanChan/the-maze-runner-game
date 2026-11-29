@@ -638,6 +638,25 @@ export class SettingsPanel extends Layer {
     trailRow.append(trail);
     panes.game.append(trailRow);
     slider(panes.sound, 'Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
+    // The music: a checkbox like Invert Y, then its own volume, which is disabled while the music is off.
+    const music = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
+    const musicRow = el(doc, 'label', 'menu-setting', 'Music');
+    musicRow.append(music);
+    panes.sound.append(musicRow);
+    slider(panes.sound, 'Music volume', 0, 1, 0.05, () => settings.music, (v) => (settings.music = v), (v) => `${Math.round(v * 100)}%`);
+    const musicVolume = panes.sound.querySelector<HTMLInputElement>('.menu-setting:last-child .menu-slider');
+    const musicSync = () => {
+      if (musicVolume) musicVolume.disabled = !settings.musicOn;
+    };
+    this.sync.push(() => {
+      music.checked = settings.musicOn;
+      musicSync();
+    });
+    music.addEventListener('change', () => {
+      settings.musicOn = music.checked;
+      musicSync();
+      onChange(settings);
+    });
     this.controls = panes.controls;
     this.graphicsTab = buildGraphicsTab(doc, graphics, chipInfo, onTest);
     panes.graphics.append(this.graphicsTab.root);

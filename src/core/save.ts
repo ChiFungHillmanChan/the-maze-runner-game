@@ -103,6 +103,9 @@ export interface Settings {
   quality: QualitySetting;
   /** The guide's footprint trail on the ground (the Today card shows either way). */
   guideTrail: boolean;
+  /** The music: on or off, and its own volume, 0..1, under the master volume. */
+  musicOn: boolean;
+  music: number;
 }
 
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
@@ -331,7 +334,7 @@ export function importSave(text: string): { save: SaveData; marks: Stroke[] } | 
 
 export function defaultSettings(): Settings {
   const d = CONFIG.SETTINGS;
-  return { sensitivity: d.sensitivity, invertY: d.invertY, volume: d.volume, quality: d.quality, guideTrail: d.guideTrail };
+  return { sensitivity: d.sensitivity, invertY: d.invertY, volume: d.volume, quality: d.quality, guideTrail: d.guideTrail, musicOn: d.musicOn, music: d.music };
 }
 
 /** The stored settings; any field missing or out of range takes its default, and so does everything on bad JSON. */
@@ -346,11 +349,13 @@ export function loadSettings(kv: KV | null): Settings {
   if (inRange(s.volume, 0, 1)) out.volume = s.volume;
   if (isQuality(s.quality)) out.quality = s.quality;
   if (typeof s.guideTrail === 'boolean') out.guideTrail = s.guideTrail;
+  if (typeof s.musicOn === 'boolean') out.musicOn = s.musicOn;
+  if (inRange(s.music, 0, 1)) out.music = s.music;
   return out;
 }
 
 export function saveSettings(kv: KV | null, s: Settings): boolean {
-  return write(kv, SETTINGS_KEY, { sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume, quality: s.quality, guideTrail: s.guideTrail });
+  return write(kv, SETTINGS_KEY, { sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume, quality: s.quality, guideTrail: s.guideTrail, musicOn: s.musicOn, music: s.music });
 }
 
 /** Whether `s` is a stroke this version drew: an even count of 2..2*maxPoints numbers, all finite and on the map. */
