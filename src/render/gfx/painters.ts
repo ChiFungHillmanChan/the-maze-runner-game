@@ -9,8 +9,11 @@ import { setSpec } from './paint/sets';
 // its maps back to back. Any change to what a painter paints bumps PAINT_VERSION, which empties the browser's cache of
 // the old bytes (paintCache).
 
-/** The version of every painter's bytes: the cache keeps only this version's records. 2: the texture sets. 3: the Husk's stone and root. */
-export const PAINT_VERSION = 3;
+/**
+ * The version of every painter's bytes: the cache keeps only this version's records. 2: the texture sets. 3: the Husk's
+ * stone and root. 4: the yard's mask keeps grass off the runner test's start line.
+ */
+export const PAINT_VERSION = 4;
 
 export type PaintName = 'stone' | 'floor' | 'grass' | 'groove' | 'burrow' | 'vine' | 'paper';
 
@@ -20,8 +23,15 @@ export type PaintKey = PaintName | `${string}@${number}`;
 /** A texture's width and height, and how many maps of w × h RGBA its bytes hold, back to back. */
 export interface PaintShape { w: number; h: number; maps: number }
 
-/** Every texture, in the order makeTextures builds them. */
-export const PAINT_NAMES: readonly PaintName[] = ['stone', 'floor', 'grass', 'groove', 'burrow', 'vine', 'paper'];
+/**
+ * The textures makeTextures builds, in its order: the page's warm list (main.ts and the look pages prepare these). The
+ * legacy 'stone' and 'floor' are left out, worn by nothing since look C (s3 ledger 204): their painters stay, pinned, and
+ * paint only when asked by name.
+ */
+export const PAINT_NAMES: readonly WornPaintName[] = ['grass', 'groove', 'burrow', 'vine', 'paper'];
+
+/** A legacy texture something still wears, one makeTextures builds: every legacy name but 'stone' and 'floor'. */
+export type WornPaintName = Exclude<PaintName, 'stone' | 'floor'>;
 
 export const PAINT_SIZE: Record<PaintName, { w: number; h: number }> = {
   stone: { w: 512, h: 512 },

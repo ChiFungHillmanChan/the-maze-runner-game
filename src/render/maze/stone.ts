@@ -34,7 +34,7 @@ import { CAP_H, CAP_W, PLINTH_H, PLINTH_OUT } from './shapes';
 
 // ---- the session's canyon ------------------------------------------------------------------------------------------
 
-/** The Yard's moss: render/maze.ts's YARD_MOSS (not exported there; a test reads the two together). */
+/** The Yard's moss: today's colour, held here alone (render/maze.ts kept a copy it never read until the stage 3 tidy). */
 export const YARD_MOSS = 0x4f6340;
 
 export interface Canyon {
@@ -621,10 +621,15 @@ export interface MazeMaterials {
   /** Shift walls: the stone rides, tinted per instance. */
   readonly riding: THREE.MeshStandardMaterial;
   /**
-   * Gates, doors, locks: the stone rides, in `color` tinted as a zone's wall is (F-7). `ride` false world-maps it, for a
-   * piece that never moves (the exit's doorway).
+   * Gates, doors, plaques, locks: the stone rides, in today's `color` at today's mean (F-7: PIECE_GAIN), not a wall's tint, so
+   * a gate reads darker than the walls round it, as today. `ride` false world-maps it, for a piece that never moves (a plaque).
    */
   piece(color: number, metalness?: number, roughness?: number, ride?: boolean): THREE.MeshStandardMaterial;
+  /**
+   * A static wall's own material, for one mesh that stands in for a wall but is not one of the chunked instances (the exit's
+   * doorway): `wall`'s stone, world-mapped, in `zoneColor`'s tint (M11), as `wall` tints each instance. No piece's gain.
+   */
+  staticWall(zoneColor: number): THREE.MeshStandardMaterial;
   readonly floor: THREE.MeshStandardMaterial;
   readonly rock: THREE.MeshStandardMaterial;
   readonly stones: THREE.MeshStandardMaterial;
@@ -637,6 +642,22 @@ export interface MazeMaterials {
 
 /** Written by stoneTint, read into a colour: made once. */
 const TINT: Rgb = [0, 0, 0];
+
+/**
+ * The mean colour (sRGB, 0..255) of the stone today's pieces wear: the legacy 'stone' paint's (render/gfx/painters'
+ * PAINT_FLAT.stone), which render/maze.ts drew gates, doors, plaques and locks on before look C.
+ */
+const TODAY_STONE = [206, 200, 189] as const;
+const srgb = (rgb: readonly number[]): THREE.Color => new THREE.Color().setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
+/**
+ * A piece's restore gain (F-7), channel by channel in linear light: today's stone's mean over the wall set's, so a piece's
+ * colour on the new stone is as bright, and the same hue, as it was on today's. Pieces are not normalised to a wall's tint
+ * (M11 is the walls'): a gate keeps today's darker read against the walls round it.
+ */
+const PIECE_GAIN = (() => {
+  const today = srgb(TODAY_STONE), wall = srgb((MAZE_SETS.mazewall as TexelSet).flat);
+  return new THREE.Color(today.r / wall.r, today.g / wall.g, today.b / wall.b);
+})();
 
 /** A zone's tint (M11 as amended: a partial cast on grey stone, every zone's mean wall at 0.18 linear luma or more). */
 function tintOf(zoneColor: number, out: THREE.Color): THREE.Color {
@@ -662,8 +683,17 @@ const reliefOf = (name: string): number => {
 const LEAF_CARD = 'mazeivyleaf', PLANT_CARD = 'mazefern', STAND_IN_CARD = 'leaf';
 const cardOf = (s: Surfaces, name: string): SurfaceSet => s.set(setSpec(name) ? name : STAND_IN_CARD);
 
+/**
+ * The walls' stone options on `s`'s wall set: a static wall's, world-mapped, or with `ride` a riding piece's, on its own UVs
+ * and height (M3). mazeMaterials' wall and riding kinds are these, and so are their program keys ('mz:' + the options).
+ */
+export function wallStoneOpts(s: Surfaces, ride: boolean): StoneOpts {
+  const tile = s.set('mazewall').metres, relief = reliefOf('mazewall');
+  return ride ? { tile, ride: true, weather: 'wall', relief, rough: WALL_ROUGH } : { tile, weather: 'wall', relief, rough: WALL_ROUGH };
+}
+
 /** A relief set's material: its albedo, its normal (height in alpha) and its third map as both roughness and cavity. */
-function reliefMaterial(set: SurfaceSet, normalScale = 1): THREE.MeshStandardMaterial {
+export function reliefMaterial(set: SurfaceSet, normalScale = 1): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({
     map: set.map, normalMap: set.normalMap, normalScale: new THREE.Vector2(normalScale, normalScale),
     roughnessMap: set.roughnessMap, aoMap: set.roughnessMap, roughness: 1, metalness: 0,
@@ -681,8 +711,7 @@ function cardMaterial(set: SurfaceSet, roughness: number): THREE.MeshStandardMat
 export function mazeMaterials(s: Surfaces, layout: LayoutTexture): MazeMaterials {
   const wallSet = s.set('mazewall'), flags = s.set('mazeflags'), rockSet = s.set('mazerock'), noise = s.set('mazenoise').map;
   // Wet walls at roughness 0.5: at 0.3, dark stone under the lantern read as hammered metal (I1). The floor's puddles keep 0.12.
-  const WALL: StoneOpts = { tile: wallSet.metres, weather: 'wall', relief: reliefOf('mazewall'), rough: WALL_ROUGH };
-  const RIDING: StoneOpts = { tile: wallSet.metres, ride: true, weather: 'wall', relief: reliefOf('mazewall'), rough: WALL_ROUGH };
+  const WALL = wallStoneOpts(s, false), RIDING = wallStoneOpts(s, true);
   const FLOOR: StoneOpts = { tile: flags.metres, weather: 'floor', relief: reliefOf('mazeflags'), rough: [0.12, 0.95] };
   const patch = <M extends THREE.MeshStandardMaterial>(m: M, o: StoneOpts): M => stonePatch(m, layout, o, noise);
   return {
@@ -690,10 +719,15 @@ export function mazeMaterials(s: Surfaces, layout: LayoutTexture): MazeMaterials
     riding: patch(reliefMaterial(wallSet), RIDING),
     piece(color, metalness = 0, roughness = 1, ride = true) {
       const m = reliefMaterial(wallSet);
-      tintOf(color, m.color);
+      m.color.setHex(color).multiply(PIECE_GAIN); // today's colour at today's mean (F-7)
       m.metalness = metalness;
       m.roughness = roughness;
       return patch(m, ride ? RIDING : WALL);
+    },
+    staticWall: (zoneColor) => {
+      const m = patch(reliefMaterial(wallSet), WALL);
+      tintOf(zoneColor, m.color);
+      return m;
     },
     floor: patch(reliefMaterial(flags, 1.2), FLOOR),
     rock: patch(reliefMaterial(rockSet), { tile: rockSet.metres, scaled: ROCK_UV, weather: 'rubble' }),

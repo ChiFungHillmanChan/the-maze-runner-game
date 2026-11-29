@@ -315,8 +315,13 @@ export function buildGrass(s: Surfaces = sessionSurfaces()): THREE.Mesh {
     const e = camera.matrixWorld.elements;
     geo.instanceCount = grassInReach(e[12], e[14], d.radius) ? d.blades : 0;
   };
+  // What the last tell set the draw by: the controller re-tells the same values on a scale-only move, which changes nothing here.
+  let heardGrass: GraphicsValues['grass'] | null = null, heardDetail: GraphicsValues['detail'] | null = null;
   return makeAware(mesh, {
     graphics(v: Readonly<GraphicsValues>) {
+      if (v.grass === heardGrass && v.detail === heardDetail) return; // a re-tell: no new draw sizes made
+      heardGrass = v.grass;
+      heardDetail = v.detail;
       d = grassDraw(v.grass, NEAR_KEYS[v.detail]);
       geo.instanceCount = d.blades;
       uniforms.uRadius.value = d.radius;

@@ -335,6 +335,22 @@ describe('the houses', () => {
     expect(m.glass.emissiveIntensity).toBeGreaterThan(11);
   });
 
+  test('a story scene\'s dim takes the windows and lamps down from the sky\'s glow, never compounding (the story\'s dark)', () => {
+    const m = baseMaterials(new Surfaces('high', null)), a = glassAware(m);
+    const night = skyAt({ day: 1, phase: 'night', t: 75 }), glow = windowGlow(night);
+    expect(glow).toBeGreaterThan(11); // lit at night: there is something to dim
+    a.sky!(night);
+    a.dim!(0.3);
+    expect(m.glass.emissiveIntensity).toBeCloseTo(glow * 0.3, 12);
+    a.dim!(0.3); // twice in a frame: written from the sky's glow, so the same
+    expect(m.glass.emissiveIntensity).toBeCloseTo(glow * 0.3, 12);
+    a.dim!(1);
+    expect(m.glass.emissiveIntensity).toBe(glow);
+    a.dim!(0.05);
+    a.sky!(night); // the next frame with no scene: the sky's glow alone
+    expect(m.glass.emissiveIntensity).toBe(glow);
+  });
+
   test('a house built twice is the same, and building one sets its own frame', () => {
     const p = first('hut'), s = new Solid().at(frameOf(BASE_PROPS[0])).box('stone', 40, 0, 40, 1, 1, 1);
     addHouse(s, p);

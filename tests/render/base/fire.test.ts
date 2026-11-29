@@ -176,9 +176,29 @@ test('telling the sky makes nothing: the same uniforms are written into, again a
   for (let i = 0; i < 50; i++) tellSky(fx, skyAt({ day: 1, phase: 'dusk', t: i * 5 }));
   expect(Object.keys(mat(haze).uniforms)).toEqual(keys);
   keys.forEach((k, i) => expect(mat(haze).uniforms[k], k).toBe(values[i]));
-  // It hears the sky and the graphics only: nothing is asked of it per frame, and there is no state to carry.
+  // It hears the sky, a story scene's dim and the graphics only: nothing else is asked of it per frame.
   expect(awareIn(fx)).toHaveLength(1);
-  expect(Object.keys(awareIn(fx)[0]).sort()).toEqual(['graphics', 'sky']);
+  expect(Object.keys(awareIn(fx)[0]).sort()).toEqual(['dim', 'graphics', 'sky']);
+});
+
+test('a story scene\'s dim takes the motes down from the sky\'s level, never compounding; the haze and the fire keep theirs', () => {
+  const dusk = skyAt({ day: 1, phase: 'dusk', t: CONFIG.DUSK / 2 }), [a] = awareIn(fx);
+  const haze = mat(named(fx, 'fireHaze')).uniforms, flames = mat(named(fx, 'fireFlames')).uniforms;
+  tellSky(fx, dusk);
+  const level = moteLevel(dusk), mist = haze.uMist.value, dark = haze.uDark.value, lit = flames.uLit.value;
+  expect(level).toBeGreaterThan(0.25); // the motes are out at dusk: there is something to dim
+  expect(moteAlpha(fx)).toBe(level);
+  a.dim!(0.3);
+  expect(moteAlpha(fx)).toBeCloseTo(level * 0.3, 12);
+  a.dim!(0.3); // twice in a frame: written from the sky's level, so the same
+  expect(moteAlpha(fx)).toBeCloseTo(level * 0.3, 12);
+  a.dim!(1);
+  expect(moteAlpha(fx)).toBe(level);
+  // The smoke's and the mist's colour is the fog's, which the scene dims itself; the flames are the fire's own light.
+  expect([haze.uMist.value, haze.uDark.value, flames.uLit.value]).toEqual([mist, dark, lit]);
+  a.dim!(0.05);
+  tellSky(fx, dusk); // the next frame with no scene: the sky alone, undimmed
+  expect(moteAlpha(fx)).toBe(level);
 });
 
 test('nothing writes depth or casts; every attribute is finite; the time uniform is the session wind', () => {

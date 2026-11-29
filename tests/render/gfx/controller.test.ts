@@ -575,7 +575,7 @@ describe('keeping it smooth', () => {
     expect(notices[0]).toBe(stepNotice('ao'));
   });
 
-  test('with the settings shown now, Soft corner shadows step first and Glow & colour after shadows; the chosen values keep both, so the route never changes', () => {
+  test('with the settings shown now, Soft corner shadows step first, then shadows, grass and detail, and Glow & colour after them; the chosen values keep both, so the route never changes', () => {
     const { c, notices, view } = rig({ available: AVAILABLE }); // High: Smoothing keeps the passes route whatever steps
     const routes = new Set<string>();
     playSlow(c, () => {
@@ -583,10 +583,12 @@ describe('keeping it smooth', () => {
       routes.add(`${chosen.ao}/${chosen.glow}/${chosen.smoothing}`);
       return c.lowered().includes('glow');
     });
-    expect(c.lowered()).toEqual(['ao', 'shadows', 'glow']);
+    expect(c.lowered()).toEqual(['ao', 'shadows', 'grass', 'detail', 'glow']);
     expect(notices.slice(0, 2)).toEqual([stepNotice('ao'), stepNotice('shadows')]);
+    expect(notices).toContain(stepNotice('grass'));
+    expect(notices).toContain(stepNotice('detail'));
     expect(notices.at(-1)).toBe(stepNotice('glow'));
-    expect(c.effective()).toMatchObject({ ao: false, glow: false, shadows: 'low' });
+    expect(c.effective()).toMatchObject({ ao: false, glow: false, shadows: 'low', grass: 'short', detail: 'near' });
     expect([...routes]).toEqual(['true/true/true']); // every apply handed the saved values as chosen
     expect(c.chosen()).toBe(view.calls.at(-1)![2]); // R3-7: what a run's scene starts on (scene.setChosenSource)
     expect(c.chosen()).toMatchObject({ ao: true, glow: true, shadows: 'high' });
@@ -1282,5 +1284,101 @@ describe("the device's half-float targets (R4-A15)", () => {
     expect(off).not.toContain('ao');
     expect(off).not.toContain('glow');
     expect(off).toContain('fx');
+  });
+});
+
+describe("jtidy item 10b: a values object the controller hands out is never written into (the scene's scale-alone skip compares references)", () => {
+  /** A view that keeps every values object handed to it, with a deep copy of each as it was then. */
+  class KeepingView implements GraphicsView {
+    readonly handed: { v: GraphicsValues; scale: number; chosen: GraphicsValues; copies: [GraphicsValues, GraphicsValues] }[] = [];
+    applyGraphics(v: GraphicsValues, scale: number, chosen: GraphicsValues): boolean {
+      this.handed.push({ v, scale, chosen, copies: [structuredClone(v), structuredClone(chosen)] });
+      return false;
+    }
+  }
+  const same = (a: Readonly<GraphicsValues>, b: Readonly<GraphicsValues>): boolean =>
+    (Object.keys(a) as (keyof GraphicsValues)[]).every((k) => a[k] === b[k]) && Object.keys(a).length === Object.keys(b).length;
+
+  /**
+   * Runs `action` on `c` and checks what it did to the values in force before it, effective() and chosen(): (1) both still
+   * deep-equal a copy taken before it, so nothing was written in place; (2) each that now holds other values is a new
+   * object. Returns whether any value changed, so each path can say it was exercised.
+   */
+  function checked(c: GraphicsController, label: string, action: () => void): boolean {
+    const eff = c.effective(), chosen = c.chosen();
+    const copies = [structuredClone(eff), structuredClone(chosen)] as const;
+    action();
+    expect(eff, `${label}: effective() written in place`).toEqual(copies[0]);
+    expect(chosen, `${label}: chosen() written in place`).toEqual(copies[1]);
+    const effChanged = !same(c.effective(), copies[0]), chosenChanged = !same(c.chosen(), copies[1]);
+    if (effChanged) expect(c.effective(), `${label}: effective() changed in the same object`).not.toBe(eff);
+    if (chosenChanged) expect(c.chosen(), `${label}: chosen() changed in the same object`).not.toBe(chosen);
+    return effChanged || chosenChanged;
+  }
+
+  /** Flat frames at `fps` (a cap: no step gains anything) until `until`, at most `seconds`. */
+  const flatUntil = (c: GraphicsController, fps: number, until: () => boolean, seconds = 120): void => {
+    for (let i = 0; i < seconds * fps && !until(); i++) c.frame(1 / fps);
+  };
+
+  test('every path that changes the values hands out new objects and writes into none; a change of scale alone hands back the same', () => {
+    const kv = new FakeKV();
+    const c = new GraphicsController(kv, loadGraphics(kv, desk, 'high', 'high'), desk, () => 'high', () => {}, AVAILABLE);
+    const view = new KeepingView();
+    c.attach(view);
+    const changed: Record<string, boolean> = {};
+    changed['menu preset'] = checked(c, 'menu preset', () => c.choose('medium'));
+    changed['one setting'] = checked(c, 'one setting', () => c.set('shadows', 'low'));
+    c.choose('auto');
+    changed["Auto's pick"] = checked(c, "Auto's pick", () => c.setAuto({ renderer: CHIP, preset: 'low', measured: [{ preset: 'low', ms: 9 }] }));
+    checked(c, 'the chip read', () => c.chipRead('Another GPU')); // Auto may follow the chip, or keep its values
+    c.choose('ultra');
+    changed.lowerOne = checked(c, 'lowerOne', () => c.lowerOne(CHIP));
+    // Keep-smooth at a cap: with dynamic resolution off the scale is at its floor, a step comes, gains nothing, and is undone.
+    c.choose('high');
+    c.set('dynamicRes', false);
+    changed["keep-smooth's step down"] = checked(c, "keep-smooth's step down", () => flatUntil(c, 30, () => c.lowered().length > 0));
+    changed["keep-smooth's undo"] = checked(c, "keep-smooth's undo", () => flatUntil(c, 30, () => c.lowered().length === 0));
+    c.choose('high'); // afresh, so keep-smooth steps again; this time the player undoes it
+    c.set('dynamicRes', false);
+    flatUntil(c, 30, () => c.lowered().length > 0);
+    const [key] = c.lowered();
+    changed["the player's undo of a step"] = checked(c, "the player's undo of a step", () => c.undo(key));
+    c.choose('high');
+    changed['a context restored'] = checked(c, 'a context restored', () => c.contextRestored(CHIP, false)); // the session's preset lower
+    changed['a second context restored'] = checked(c, 'a second context restored', () => c.contextRestored(CHIP, false)); // lowerOne, saved
+    checked(c, 'a charged context restored', () => c.contextRestored(CHIP, true)); // lowers nothing
+    c.choose('high');
+    changed["a software chip's cap"] = checked(c, "a software chip's cap", () => c.capSession('low'));
+    expect(changed).toEqual(Object.fromEntries(Object.keys(changed).map((k) => [k, true]))); // each path changed values
+    expect(Object.keys(changed)).toHaveLength(10);
+
+    // The phone's cap on a setting (forDevice): Ultra shadows are High there.
+    const pkv = new FakeKV();
+    const p = new GraphicsController(pkv, loadGraphics(pkv, phone, 'high', 'high'), phone, () => 'high', () => {}, AVAILABLE);
+    const phoneView = new KeepingView();
+    p.attach(phoneView);
+    p.set('shadows', 'medium');
+    expect(checked(p, "a phone's capped setting", () => p.set('shadows', 'ultra'))).toBe(true);
+    expect(p.effective().shadows).toBe('high');
+
+    // The one reuse allowed: keep-smooth's change of scale alone hands the view the very objects applied last.
+    c.choose('high'); // dynamic resolution on: the scale comes down first
+    const from = view.handed.length;
+    const eff = c.effective(), chosen = c.chosen();
+    let frames = 0;
+    while (c.scale === 1 && frames++ < 3000) c.frame(1 / (20 / c.scale ** 2)); // slow, and faster as the scale comes down
+    expect(c.scale).toBeLessThan(1);
+    const scaled = view.handed.slice(from);
+    expect(scaled).toHaveLength(1);
+    expect(scaled[0].scale).toBe(c.scale);
+    expect([scaled[0].v === eff, scaled[0].chosen === chosen, c.effective() === eff, c.chosen() === chosen]).toEqual([true, true, true, true]);
+
+    // And nothing ever handed to a view was written into afterwards.
+    for (const h of [...view.handed, ...phoneView.handed]) {
+      expect(h.v).toEqual(h.copies[0]);
+      expect(h.chosen).toEqual(h.copies[1]);
+    }
+    expect(view.handed.length).toBeGreaterThan(15);
   });
 });

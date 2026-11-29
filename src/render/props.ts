@@ -5,6 +5,7 @@ import { SIDE_UNIT, WALL_FACE, cellCenter, type Dir } from '../core/grid';
 import type { PagePlacement } from '../core/pages';
 import type { ExitPlacement, HideSpot } from '../core/placements';
 import { chunkedInstances } from './chunks';
+import { hideRecessGeometry, hideRecessMaterial } from './gfx/hideRecess';
 import type { Textures } from './textures';
 
 /**
@@ -64,9 +65,13 @@ export function mergeParts(parts: Part[], withUv = false): THREE.BufferGeometry 
   return merged;
 }
 
-/** Flat-shaded, vertex-coloured stone, wood and metal for merged props. */
+/**
+ * Smooth-shaded, vertex-coloured stone, wood and metal for merged props: it takes the normals its geometry carries (a
+ * box's faces stay faces, a cone, a lathe or a torus roll), as the base's own materials do, so the runners' and the
+ * story's props sit in the same light as the yard.
+ */
 export function partsMaterial(): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.88, side: THREE.DoubleSide });
+  return new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, side: THREE.DoubleSide });
 }
 
 export function partsMesh(name: string, parts: Part[], material: THREE.Material, withUv = false): THREE.Mesh {
@@ -180,13 +185,15 @@ function curtainGeometry(): THREE.BufferGeometry {
 
 /**
  * Every hide spot as a dark recess on the wall face and a curtain of vines in front of it, each kind instanced per
- * chunk (render/chunks): two draws per chunk that holds any. Shared geometry and materials, no per-spot lights.
+ * chunk (render/chunks): two draws per chunk that holds any. Shared geometry and materials, no per-spot lights. The
+ * recess is the walls' own stone in deep shade (gfx/hideRecess 'shade'), lit and shadowed as the wall round it, so it
+ * reads as a hollow in every light and never as a flat black cut-out.
  */
 export function buildHideSpots(spots: readonly HideSpot[], tex: Textures): THREE.Group {
   const onWall = (i: number, o: THREE.Object3D): void => {
     placeOnWall(o, spots[i].cell, spots[i].side);
   };
-  const recess = chunkedInstances(recessGeometry(), new THREE.MeshBasicMaterial({ color: 0x070605 }), spots.length, onWall, { name: 'hideRecess' });
+  const recess = chunkedInstances(hideRecessGeometry(recessGeometry()), hideRecessMaterial('shade'), spots.length, onWall, { name: 'hideRecess', receiveShadow: true });
   const vines = chunkedInstances(
     curtainGeometry(),
     new THREE.MeshStandardMaterial({ map: tex.vine, color: HIDE_VINE_COLOR, alphaTest: 0.5, roughness: 0.85, side: THREE.DoubleSide }),

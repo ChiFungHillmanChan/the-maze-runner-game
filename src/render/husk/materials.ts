@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import type { Aware } from '../gfx/aware';
-import { STOCK_TONEMAPPING } from '../gfx/fogFirst';
+import { FOG_TAIL, STOCK_TONEMAPPING } from '../gfx/fogFirst';
 import type { HUSK_SETS } from '../gfx/paint/huskSets';
 import type { GraphicsValues } from '../gfx/settings';
 import { sessionSurfaces, type SurfaceSet, type Surfaces } from '../gfx/surfaces';
 import { CANYON } from '../maze/stone';
-import { CORE_AT, CORE_COLOR, HUSK_H, NECK_Y, SH_X, SH_Y, type V3 } from './pure/frame';
-import { CORE_I, HALO, rootGlow, stoneGlow } from './pure/glow';
+import { CORE_AT, CORE_COLOR, CORE_R, HUSK_H, NECK_Y, SH_X, SH_Y, type V3 } from './pure/frame';
+import { CORE_GONE, CORE_I, HALO, rootGlow, stoneGlow } from './pure/glow';
 
 // The Husk's materials, look C ("Cracked monolith"): the approved Husk mockup's (mockup-husks.html: HUSK_VS_*, HUSK_FS_GLOW,
 // coreMaterial, haloMaterial, huskMaterials) brought into the game. Nothing in the game draws them yet (Task 6's herd will).
@@ -47,7 +47,7 @@ export interface HuskMaterials {
 const STONE_SET: keyof typeof HUSK_SETS = 'huskstone', ROOT_SET: keyof typeof HUSK_SETS = 'huskroot';
 
 /** A GLSL float literal. */
-const glf = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(v));
+export const glf = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(v));
 const vec3Of = (a: V3): string => `vec3( ${a.map(glf).join(', ')} )`;
 
 /** `src` with its first `needle` replaced by `by`; throws, naming it, when the needle is not there. */
@@ -82,8 +82,8 @@ vec3 rigTurn( vec3 q, float ax, float az ) {
 void rigPivot( out vec3 pivot, out vec2 turn ) {
   float part = aRig.x, w = aRig.y;
   pivot = vec3( 0.0 ); turn = vec2( 0.0 );
-  if ( abs( part ) > 0.5 && abs( part ) < 1.5 ) { pivot = vec3( part * ${SH_X.toFixed(3)}, ${SH_Y.toFixed(3)}, 0.0 ); turn = vec2( ( part < 0.0 ? aLimb.x : aLimb.y ) * w, part * aLimb.z * w ); }
-  else if ( part > 1.5 ) { pivot = vec3( 0.0, ${NECK_Y.toFixed(3)}, 0.0 ); turn = vec2( aLimb.w * w, aLean.z * w ); }
+  if ( abs( part ) > 0.5 && abs( part ) < 1.5 ) { pivot = vec3( part * ${glf(SH_X)}, ${glf(SH_Y)}, 0.0 ); turn = vec2( ( part < 0.0 ? aLimb.x : aLimb.y ) * w, part * aLimb.z * w ); }
+  else if ( part > 1.5 ) { pivot = vec3( 0.0, ${glf(NECK_Y)}, 0.0 ); turn = vec2( aLimb.w * w, aLean.z * w ); }
 }`;
 
 /** After beginnormal_vertex, in the stone and the root: the normal turns with its part. Its own names (rPn, rTn). */
@@ -141,7 +141,9 @@ ${SURFACE_VARYINGS}`;
 /**
  * After emissivemap_fragment: the mockup's HUSK_FS_GLOW in shares of the core (H4). The core's light where the stone is split
  * (A = 0 in the painter's cracks), falling off from the core, and the core lighting whatever faces it from close by, summed
- * and clamped to 1 (glowShare's twin) in the core's own colour and intensity. No pow: exp and clamps only.
+ * and clamped to 1 (glowShare's twin) in the core's own colour and intensity. Under the night's FogExp2 the sum takes the
+ * core's own fade (CORE_FADE), as the core's light does, so the fog takes the cracks no later than the core (H4; Task 9 fix
+ * round 1: fog first's tail alone left them glowing round a dark core from 34 to 34.85 m). No pow: exp and clamps only.
  */
 const GLOW = `{ // the core's light through the cracks and on what faces it: a share of the core's own, never more (H4)
   float hd = distance( vObj, uCore );
@@ -149,7 +151,11 @@ const GLOW = `{ // the core's light through the cracks and on what faces it: a s
   float hg = crack * ( uGlow.x * exp( - hd / max( uGlow.y, 0.01 ) ) + uGlow.w );
   vec3 toC = ( uCore - vObj ) / max( hd, 1e-3 );
   float hw = uGlow.z * exp( - hd / 0.1 ) * clamp( dot( normalize( vObjN ), toC ) * 0.6 + 0.4, 0.0, 1.0 );
-  totalEmissiveRadiance += uGlowCol * uCoreI * max( vCore, 0.0 ) * clamp( hg + hw, 0.0, 1.0 );
+  float hs = clamp( hg + hw, 0.0, 1.0 );
+  #if defined( USE_FOG ) && defined( FOG_EXP2 )
+  hs *= coreFade( fogDensity * vFogDepth );
+  #endif
+  totalEmissiveRadiance += uGlowCol * uCoreI * max( vCore, 0.0 ) * hs;
 }`;
 
 /**
@@ -166,7 +172,7 @@ const MIST = `{ // the mist (pure/shade.ts's mistShare; the floor is y 0), towar
 `;
 
 function surfaceFragment(src: string): string {
-  let fs = swap(src, '#include <common>', `#include <common>\n${SURFACE_PARS}`);
+  let fs = swap(src, '#include <common>', `#include <common>\n${SURFACE_PARS}\n${CORE_FADE}`);
   fs = swap(fs, '#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${GLOW}`);
   // A bumped face turned from a light gets none of it, whatever its normal map says (stone.ts's line).
   fs = swap(fs, '#include <lights_fragment_begin>', chunkWith('lights_fragment_begin', 'RE_Direct( directLight,',
@@ -199,15 +205,32 @@ void main() {
   #include <fog_vertex>
 }`;
 
-/** The core: its own green, half at the rim, no white (H5); fog first then mixes the fog in its tonemapping_fragment. */
+/**
+ * The core's own fade (glow.ts's coreFade), at x = density × view depth: 1 to FOG_TAIL.from, 0 from CORE_GONE, both written
+ * in as constants (no uniform), so the core, its halo and the cracks it lights are gone by 34 m on the night, ahead of fog
+ * first's tail (Task 9 round 2 and fix round 1). The core's fragment, the halo's vertex stage and the stone's and the
+ * root's fragment (GLOW) each hold it once.
+ */
+export const CORE_FADE = `float coreFade( float x ) {
+  return 1.0 - smoothstep( ${glf(FOG_TAIL.from)}, ${glf(CORE_GONE)}, x );
+}`;
+
+/**
+ * The core: its own green, half at the rim, no white (H5), faded by coreFade under the night's FogExp2; fog first then
+ * mixes the fog in its tonemapping_fragment.
+ */
 const CORE_FS = `#include <common>
 #include <fog_pars_fragment>
 uniform vec3 uCol; uniform float uI;
 varying vec3 vN; varying vec3 vV; varying float vCore;
+${CORE_FADE}
 void main() {
   vec3 n = normalize( vN ), v = normalize( vV );
   float f = clamp( dot( n, v ), 0.0, 1.0 );
   vec3 c = mix( uCol * 0.5, uCol, f * f ) * uI * vCore;
+  #if defined( USE_FOG ) && defined( FOG_EXP2 )
+  c *= coreFade( fogDensity * vFogDepth );
+  #endif
   gl_FragColor = vec4( c, 1.0 );
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -215,25 +238,28 @@ void main() {
 }`;
 
 /**
- * The halo's fog: what three's FogExp2 leaves of it at view depth z, the core's own factor (H6).
- * THE SEAM for FOG_TAIL (stage 1b Task 8, not merged here): Task 8 multiplies the tail in here, `* ( 1.0 - smoothstep( from,
- * to, x ) )` with FOG_TAIL written in as constants (glow.ts's fogLeft), and nowhere else.
+ * The halo's fog: what three's FogExp2 leaves of it at view depth z, times fog first's tail (FOG_TAIL, written in as
+ * constants), so the halo fades out as the core does, whose fog first's chunk takes the same two numbers (H6; glow.ts's
+ * fogLeft, its twin), and times the core's own fade (CORE_FADE, glow.ts's coreFade), as the core's light is. No uniform
+ * of its own.
  */
 export const HALO_FOG = `float haloFog( float z ) {
   float x = fogDensity * z;
-  return exp( - x * x );
+  return exp( - x * x ) * ( 1.0 - smoothstep( ${glf(FOG_TAIL.from)}, ${glf(FOG_TAIL.to)}, x ) ) * coreFade( x );
 }`;
 
 /**
  * The halo's card: the mockup's, at the core's centre with the sway, pulled toward the eye so the body never cuts it. The hole
- * and the fog read the core's view-space centre c before the pull: the hole stretches by d / −c.z (off the axis the core's
- * sphere projects as an ellipse stretched outward by 1 / cos θ; glow.ts's holeStretch), and the fog by the view depth −c.z,
- * as three's fog does the core's.
+ * and the fog read the core's view-space centre c before the pull: the hole is the core's own disc on the card, vHole (glow.ts's
+ * holeAt: its silhouette, CORE_R / sqrt(d² − CORE_R²), where the card stands, d − pull out, over the card's half-size); off the
+ * axis that disc is an ellipse, stretched by vStretch = d / −c.z along vDir, the way out from the axis (glow.ts's holeStretch);
+ * and the fog is by the view depth −c.z, as three's fog is the core's.
  */
 const HALO_VS = `#include <common>
 uniform float uSize; uniform float fogDensity;
 attribute vec4 aLean; attribute float aCore;
-varying vec2 vUv; varying float vAtt; varying float vCore; varying float vStretch;
+varying vec2 vUv; varying float vAtt; varying float vCore; varying float vStretch; varying vec2 vDir; varying float vHole;
+${CORE_FADE}
 ${HALO_FOG}
 void main() {
   vec3 at = ${vec3Of(CORE_AT)};
@@ -246,6 +272,8 @@ void main() {
   c = modelViewMatrix * c;
   float d = length( c.xyz ), z = max( - c.z, 1e-3 );
   vStretch = d / z;
+  vDir = c.xy / max( length( c.xy ), 1e-4 );
+  vHole = ${glf(CORE_R)} * ( d - min( 0.4, d * 0.5 ) ) / ( sqrt( max( d * d - ${glf(CORE_R)} * ${glf(CORE_R)}, 1e-6 ) ) * uSize );
   vAtt = haloFog( z );
   vCore = aCore;
   c.xyz += normalize( - c.xyz ) * min( 0.4, d * 0.5 );
@@ -253,13 +281,19 @@ void main() {
   gl_Position = projectionMatrix * c;
 }`;
 
-/** The halo: glow.ts's haloA on the axis, its hole stretched off it (H6); additive, so three's stock tone mapping, no fog chunk. */
+/**
+ * The halo: glow.ts's haloA, round the core's disc (H6, ruling 3): none of it inside HALO_EDGE of the disc, its whole at the
+ * disc's rim. r is the card radius with its part along vDir un-stretched, so off the axis the core's ellipse is a circle of
+ * radius vHole; the halo's own fall-off reads the card's true r². Additive, so three's stock tone mapping, no fog chunk.
+ */
 const HALO_FS = `uniform vec3 uCol; uniform float uI;
-varying vec2 vUv; varying float vAtt; varying float vCore; varying float vStretch;
-const float HALO_HOLE = ${glf(HALO.hole)};
+varying vec2 vUv; varying float vAtt; varying float vCore; varying float vStretch; varying vec2 vDir; varying float vHole;
+const float HALO_EDGE = ${glf(HALO.edge)};
 void main() {
-  float r2 = dot( vUv, vUv ), r = sqrt( r2 ), hole = HALO_HOLE * vStretch;
-  float a = exp( - r2 * 6.0 ) * ( 1.0 - smoothstep( 0.55, 1.0, r2 ) ) * smoothstep( hole, hole * 1.3, r );
+  float r2 = dot( vUv, vUv );
+  vec2 q = vUv - vDir * dot( vUv, vDir ) * ( 1.0 - 1.0 / vStretch );
+  float r = length( q );
+  float a = exp( - r2 * 6.0 ) * ( 1.0 - smoothstep( 0.55, 1.0, r2 ) ) * smoothstep( vHole * HALO_EDGE, vHole, r );
   gl_FragColor = vec4( uCol * uI * vCore * a * vAtt, 1.0 );
 ${STOCK_TONEMAPPING}
   #include <colorspace_fragment>

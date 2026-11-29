@@ -58,3 +58,12 @@ test('a step longer than the stop is a slice of its own; the ivy is painted whol
   expect(fnv(data)).toBe(PINNED.vine);
   expect(Math.max(...sliceLengths)).toBe(7); // one unit per slice, never two
 });
+
+test('a job may come as what makes it: made once, after the first rest, so nothing of it is made in the task that asks (jtidy)', async () => {
+  const { job, now, rest, rests } = timed(paintJob('groove'), 1);
+  let made = 0, restsAtMaking = -1;
+  const painting = paintSliced(() => (made++, (restsAtMaking = rests()), job), now, rest);
+  expect(made).toBe(0);
+  expect(fnv(await painting)).toBe(PINNED.groove);
+  expect([made, restsAtMaking]).toEqual([1, 1]);
+});

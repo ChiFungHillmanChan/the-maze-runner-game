@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Sky as ThreeSky } from 'three/examples/jsm/objects/Sky.js';
 import { mulberry32 } from '../../core/rng';
 import type { Sky } from '../sky';
+import { HAZE_LOW_FROM, HAZE_LOW_TO } from './placedFog';
 import {
   CLOUD_COVERAGE, CLOUD_DENSITY, HAZE_FULL, HAZE_GONE, LOW_BAND, NIGHT_BELOW, NIGHT_CLOUD, NIGHT_COVER, NIGHT_HORIZON, NIGHT_TOP, SKY_MAX,
   hazeOf, skyParams, type SkyParams,
@@ -14,7 +15,8 @@ import {
 // plane never cuts it, and it writes no depth, takes no fog, and is drawn first (the dome at DOME_ORDER -3, the stars and
 // the moon at OVER_DOME_ORDER -2), behind the world and the ending's dawn sky (which draws at -1). Everything it shows is set from the Sky value alone (set), so a fixed moment of the day is a
 // still sky. envScene holds a second dome on the same uniforms with no sun disc, moon or stars, for the environment
-// light (Task 5).
+// light (Task 5). Low down, the haze takes the placed fog's colour (stage 3 Task 15: placedFog, set by the scene from the
+// eye's place), turning to the Sky's own fog colour by HAZE_LOW_TO; the env dome's haze is the Sky's at every height.
 
 export { SKY_MAX };
 
@@ -45,6 +47,7 @@ const NIGHT_GLSL = /* glsl */ `
 uniform float skyScale;
 uniform float night;
 uniform vec3 hazeColor;
+uniform vec3 hazeLow;
 uniform float haze;
 uniform float skyDim;
 uniform vec3 nightTop;
@@ -54,6 +57,8 @@ uniform vec3 nightCloud;
 uniform float nightCover;
 uniform vec2 nightDrift;
 #define SKY_MAX ${SKY_MAX.toFixed(1)}
+#define SKY_HAZE_LOW_FROM ${glslFloat(HAZE_LOW_FROM)}
+#define SKY_HAZE_LOW_TO ${glslFloat(HAZE_LOW_TO)}
 ${HAZE_GLSL}
 float nightHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
 float nightNoise( vec2 p ) {
@@ -107,7 +112,9 @@ function skyShaders(): { vertexShader: string; fragmentShader: string } {
     '// Day (scaled, none at night) and night in one sum, then the haze in the fog\'s colour, in linear light (R4-3, R4-4).',
     '\t\t\ttexColor = texColor * skyScale;',
     '\t\t\tif ( night > 0.0 ) texColor += nightSky( direction ) * night; // a uniform branch: no night sky to pay for by day',
-    '\t\t\ttexColor = mix( texColor, hazeColor, hazeMask( direction.y, haze ) );',
+    '\t\t\t// The haze\'s colour: the placed fog\'s low down, the Sky\'s from SKY_HAZE_LOW_TO up (Task 15).',
+    '\t\t\tvec3 hazeHere = mix( hazeLow, hazeColor, smoothstep( SKY_HAZE_LOW_FROM, SKY_HAZE_LOW_TO, direction.y ) );',
+    '\t\t\ttexColor = mix( texColor, hazeHere, hazeMask( direction.y, haze ) );',
     '\t\t\ttexColor *= skyDim; // a scene\'s dark (dimLights, R4-A3): sky and haze alike, so the haze stays the fog\'s',
     '\t\t\ttexColor = min( texColor, vec3( SKY_MAX ) );',
     '\t\t\tgl_FragColor = vec4( texColor, 1.0 );',
@@ -185,13 +192,15 @@ export class SkyDome {
     shared.cloudCoverage.value = CLOUD_COVERAGE;
     shared.cloudDensity.value = CLOUD_DENSITY;
     const { vertexShader, fragmentShader } = skyShaders();
-    // The env dome is never dimmed: a scene's dark dims the environment light through its own intensity (Task 5).
-    const dome = (showSunDisc: number, dim: THREE.IUniform): THREE.ShaderMaterial => new THREE.ShaderMaterial({
-      name: 'SkyDome', uniforms: { ...shared, showSunDisc: { value: showSunDisc }, skyDim: dim }, vertexShader, fragmentShader,
+    // The env dome is never dimmed: a scene's dark dims the environment light through its own intensity (Task 5). Nor is
+    // its haze placed: its low haze is its haze colour, the Sky's, so the light from the sky never hangs on the eye's place
+    // (Task 15, F-18). The day dome's low haze is its own.
+    const dome = (showSunDisc: number, dim: THREE.IUniform, low: THREE.IUniform): THREE.ShaderMaterial => new THREE.ShaderMaterial({
+      name: 'SkyDome', uniforms: { ...shared, showSunDisc: { value: showSunDisc }, skyDim: dim, hazeLow: low }, vertexShader, fragmentShader,
       side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: true, transparent: false, blending: THREE.NormalBlending,
     });
-    this.dayMaterial = dome(1, shared.skyDim);
-    this.envMaterial = dome(0, { value: 1 });
+    this.dayMaterial = dome(1, shared.skyDim, { value: new THREE.Color() });
+    this.envMaterial = dome(0, { value: 1 }, shared.hazeColor);
     const box = new THREE.BoxGeometry(1, 1, 1);
     this.dome = new THREE.Mesh(box, this.dayMaterial);
     this.dome.name = 'skyDome';
@@ -242,8 +251,11 @@ export class SkyDome {
     this.group.add(this.dome, this.stars, this.moon);
   }
 
-  /** Sets every uniform, the stars and the moon from `sky` alone: no allocation, nothing kept from the last call. */
-  set(sky: Sky): void {
+  /**
+   * Sets every uniform, the stars and the moon from `sky` alone, and the low haze from `low` (the placed fog, in linear
+   * light), or the Sky's fog colour without one: no allocation, nothing kept from the last call.
+   */
+  set(sky: Sky, low?: THREE.Color): void {
     const p = skyParams(sky, this.params);
     const u = this.dayMaterial.uniforms;
     u.turbidity.value = p.turbidity;
@@ -256,12 +268,22 @@ export class SkyDome {
     u.skyScale.value = p.scale;
     u.night.value = sky.night;
     (u.hazeColor.value as THREE.Color).setHex(sky.fogColor);
+    if (low) (u.hazeLow.value as THREE.Color).copy(low);
+    else (u.hazeLow.value as THREE.Color).setHex(sky.fogColor);
     u.haze.value = hazeOf(sky.fogFar);
     u.skyDim.value = 1;
     this.stars.material.opacity = p.stars;
     this.stars.visible = p.stars > 0;
     this.moon.visible = sky.isMoon;
     this.moon.quaternion.setFromUnitVectors(NEG_Z, this.dir.set(sky.sunDir.x, sky.sunDir.y, sky.sunDir.z).normalize());
+  }
+
+  /**
+   * The low haze alone, from `low` (the placed fog, in linear light): the scene writes it at the draw, from the final camera
+   * (F-1). Copied, not kept; set() puts the Sky's back. No allocation.
+   */
+  setLow(low: THREE.Color): void {
+    (this.dayMaterial.uniforms.hazeLow.value as THREE.Color).copy(low);
   }
 
   /**

@@ -1,25 +1,35 @@
-import { openPaintCache, type PaintCache } from './paintCache';
+import { CACHE_OPEN_MS, type Painted } from './paintCache';
 import { paintJob, paintShape, type PaintKey, type PaintShape } from './painters';
+import { inPlay } from './inPlay';
 import { paintSliced } from './paintSlices';
-import type { PaintReply, PaintRequest } from './paintWorker';
+import type { PaintMessage, PaintReply } from './paintWorker';
 
 // The session's painted textures and texture sets, each by its key, got ready from page start so a run's start never
-// paints (makeTextures and the Surfaces read them here). Each texture comes from the browser's cache if it is there; else
-// a worker paints it, and it is put in the cache for the next start; else (no worker, or one that fails) it is painted on
-// this thread in short slices, in the page's idle moments. Whatever fails, prepare() goes on to the next way, and never
-// rejects. A worker slow to answer is waited for in the page's free time, not the wall clock's, and an answer that comes
-// after it was given up is still used; a worker whose late answer fits was only slow, and is asked again from the next
-// texture on, with more patience each time (WORKER_PATIENCE_MAX). Every prepare's keys join one queue, got ready one at a time by one worker: a
-// prepare while another is at work (the Surfaces' sets while main.ts's textures paint) never starts a second.
+// paints (makeTextures and the Surfaces read them here). Each texture is asked of a worker, which reads it from the
+// browser's cache if it is there, else paints it and puts it in the cache for the next start (paintWorker); else (no
+// worker, or one that fails) it is painted on this thread in short slices, in the page's idle moments, and not cached:
+// the cache is the worker's alone, as IndexedDB clones a texture on the thread that reads or writes it (70-80 ms for
+// High's attire set at 4x CPU throttling), and the slices are there for a page that cannot spare a frame. Whatever
+// fails, prepare() goes on to the next way, and never rejects. A worker slow to answer is waited for in the page's free
+// time, not the wall clock's, and an answer that comes after it was given up is still used; a worker whose late answer
+// fits was only slow, and is asked again from the next texture on, with more patience each time (WORKER_PATIENCE_MAX).
+// Every prepare's keys join one queue, got ready one at a time by one worker: a prepare while another is at work (the
+// Surfaces' sets while main.ts's textures paint) never starts a second.
 
 export interface PaintWorker {
-  paint(key: PaintKey): Promise<Uint8Array<ArrayBuffer>>;
+  /** The key's bytes: read from the worker's cache when it holds them (`cached`), else painted there and put in it. */
+  paint(key: PaintKey): Promise<Painted>;
+  /**
+   * How much longer than its paint an answer may take: its cache's look-up first (the open, then a read, each given up
+   * after CACHE_OPEN_MS). Added to each paint's wait (paintWait); none for a worker that keeps no cache.
+   */
+  readonly lookupMs?: number;
+  /** Paints nothing more: what is asked fails at once; the worker finishes the cache writes it has begun, then ends. */
   close(): void;
 }
 
 export interface BankDeps {
-  cache: Promise<PaintCache | null>;
-  /** Starts a worker; null where there is none. Started only once a texture is not in the cache. */
+  /** Starts a worker; null where there is none. Started once a run has a key to get: the cache is the worker's. */
   worker: (() => PaintWorker) | null;
   now(): number;
   /** Resolves at the page's next idle moment: a slice painted on this thread runs after each. */
@@ -31,6 +41,11 @@ export interface BankDeps {
   draws?(): number;
   /** Runs `fn` on the next animation frame, for the uploads: requestAnimationFrame by default (a test gives its own). */
   frame?(fn: () => void): void;
+  /**
+   * Whether a run is in play (main.ts: a scene bound to the Finish, gfx/inPlay): then nothing is painted on this
+   * thread, and a worker given up on is waited for instead (ledger 168). Without it, never.
+   */
+  playing?(): boolean;
 }
 
 /**
@@ -83,13 +98,13 @@ export function paintWait(key: PaintKey, shape: PaintShape = paintShape(key)): n
 export const WORKER_PATIENCE_MAX = 8;
 
 /** A worker's answer to one paint: its bytes, or null for a failure or bytes of the wrong length. Never rejects. */
-type Answer = Promise<Uint8Array<ArrayBuffer> | null>;
+type Answer = Promise<Painted | null>;
 
 /** What within() gives once the time ran out first. */
 const NO_ANSWER = Symbol('no answer');
 
 /** The answer, or NO_ANSWER once the page has had `ms` of free time (turns of WORKER_TURN_MS) without it. */
-function within(answer: Answer, ms: number): Promise<Uint8Array<ArrayBuffer> | null | typeof NO_ANSWER> {
+function within(answer: Answer, ms: number): Promise<Painted | null | typeof NO_ANSWER> {
   return new Promise((done) => {
     let left = ms;
     const turn = (): void => {
@@ -119,6 +134,8 @@ interface Lent {
   readonly worker: PaintWorker;
   readonly close: () => void;
   back: boolean;
+  /** Settles once its answer has come, whatever it is. */
+  readonly heard: Promise<void>;
 }
 
 /** A key being got ready: `done` resolves once it is in hand, has failed, or was let go (free). */
@@ -149,7 +166,7 @@ function closeOnce(worker: PaintWorker): () => void {
 }
 
 export class TextureBank {
-  /** How many textures came from each way, for the dev console's line. */
+  /** How many textures came from each way, for the dev console's line: the worker's cache, its paints, slices here. */
   readonly from = { cache: 0, worker: 0, slices: 0 };
   /** The keys in hand. */
   private readonly bytes = new Map<PaintKey, Uint8Array<ArrayBuffer>>();
@@ -182,9 +199,9 @@ export class TextureBank {
 
   /**
    * Gets each key ready that no prepare has been given yet: they join the one queue, got ready in order by one run (the
-   * cache, then the worker, then slices on this thread), which a prepare while it is at work adds to. Resolves once every
-   * key in the list is in hand, has failed, or was let go: a key another prepare asked for is waited for, not painted
-   * again. Never rejects.
+   * worker, from its cache or painted, then slices on this thread), which a prepare while it is at work adds to.
+   * Resolves once every key in the list is in hand, has failed, or was let go: a key another prepare asked for is
+   * waited for, not painted again. Never rejects.
    */
   prepare(keys: readonly PaintKey[]): Promise<void> {
     const waits: Promise<void>[] = [];
@@ -203,14 +220,14 @@ export class TextureBank {
 
   /**
    * Gets the queue's keys ready, one at a time, until it is empty: the keys a prepare adds while it runs go on the same
-   * worker, which is started once a key is not in the cache and closed when the queue is done.
+   * worker, which is started with the run's first key and closed when the queue is done.
    */
   private async pump(): Promise<void> {
     this.pumping = true;
     let since = this.deps.now(); // the run's time is counted as each key is in, so a prepare that resolves sees its own
     try {
-      const cache = await this.deps.cache.catch(() => null);
-      let worker: PaintWorker | null | undefined; // undefined until a texture needs it; null once it cannot help
+      await undefined; // the run begins a microtask on: a prepare never hears its keys settle or fail before it returns
+      let worker: PaintWorker | null | undefined; // undefined until the first key; null once it cannot help
       let lent: Lent | null = null; // a worker given up on, with its answer still to come: it comes back, or is closed
       let patience = 1; // what the worker's waits are multiplied by: doubled by each comeback, to WORKER_PATIENCE_MAX
       for (let key = this.queue.shift(); key !== undefined; key = this.queue.shift()) {
@@ -219,57 +236,53 @@ export class TextureBank {
         let data: Uint8Array<ArrayBuffer> | null = null;
         try {
           const shape = paintShape(key); // a key no painter knows (a bug) throws here, and asks nothing of the worker
-          data = cache ? await cache.get(key).catch(() => null) : null;
-          if (data && fits(data, shape)) {
-            this.from.cache++;
-          } else {
-            data = null;
-            let late: Answer | null = null;
-            if (worker === undefined) {
-              worker = this.startWorker();
-            } else if (worker === null && lent?.back) {
-              // The worker given up on answered, in the right length: it was slow, not broken. Its one paint is over,
-              // so it is asked this key and no other is outstanding (it is asked one at a time, as ever): had its answer
-              // not come, `back` is not set, and this key goes to slices without asking.
-              worker = lent.worker;
-              lent = null;
-              patience = Math.min(WORKER_PATIENCE_MAX, patience * 2);
-              this.revivedCount++;
-            }
-            if (worker) {
-              let threw = false; // the worker is well; its painter threw
-              const answer: Answer = worker.paint(key).then(
-                (d) => (fits(d, shape) ? d : null),
-                (e: unknown) => ((threw = e instanceof PainterError), null),
-              );
-              const heard = await within(answer, paintWait(key, shape) * patience);
-              if (heard && heard !== NO_ANSWER) {
-                data = heard;
-                this.from.worker++;
-              } else if (threw) {
-                throw new Error(`${key}: its painter threw in the worker`); // painted here it would throw the same
-              } else {
-                // Not asked again for now. A failure or an answer of the wrong length closes it. With no answer in its
-                // wait it is kept open for that one, which this texture still takes if it comes while the slices
-                // paint it: if it fits, the worker was only slow and comes back for a later key (`back`); else it is
-                // closed as the answer comes. A worker that never answers is closed when the run ends.
-                if (heard === NO_ANSWER) {
-                  late = answer;
-                  const one: Lent = { worker, close: closeOnce(worker), back: false };
-                  lent = one;
-                  void answer.then((d) => {
-                    if (d) one.back = true;
-                    else one.close();
-                  });
-                } else {
-                  worker.close();
-                }
-                worker = null;
-              }
-            }
-            if (!data) data = await this.paintHere(key, late);
-            cache?.put(key, data).catch(() => undefined);
+          let late: Answer | null = null;
+          // In play, a worker given up on is waited for (its answer, or the run's end), not passed by for slices here.
+          if (worker === null && lent !== null && !lent.back && this.playing()) await this.offPlay(lent.heard);
+          if (worker === undefined) {
+            worker = this.startWorker();
+          } else if (worker === null && lent?.back) {
+            // The worker given up on answered, in the right length: it was slow, not broken. Its one paint is over, so
+            // it is asked this key and no other is outstanding (it is asked one at a time, as ever): had its answer not
+            // come, `back` is not set, and this key goes to slices without asking.
+            worker = lent.worker;
+            lent = null;
+            patience = Math.min(WORKER_PATIENCE_MAX, patience * 2);
+            this.revivedCount++;
           }
+          if (worker) {
+            let threw = false; // the worker is well; its painter threw
+            const answer: Answer = worker.paint(key).then(
+              (got) => (fits(got.data, shape) ? got : null),
+              (e: unknown) => ((threw = e instanceof PainterError), null),
+            );
+            const heard = await within(answer, paintWait(key, shape) * patience + (worker.lookupMs ?? 0));
+            if (heard && heard !== NO_ANSWER) {
+              data = heard.data;
+              this.from[heard.cached ? 'cache' : 'worker']++;
+            } else if (threw) {
+              throw new Error(`${key}: its painter threw in the worker`); // painted here it would throw the same
+            } else {
+              // Not asked again for now. A failure or an answer of the wrong length closes it. With no answer in its
+              // wait it is kept open for that one, which this texture still takes if it comes while the slices paint
+              // it: if it fits, the worker was only slow and comes back for a later key (`back`); else it is closed as
+              // the answer comes. A worker that never answers is closed when the run ends.
+              if (heard === NO_ANSWER) {
+                late = answer;
+                const heard = answer.then((got) => {
+                  if (got) one.back = true;
+                  else one.close();
+                });
+                const one: Lent = { worker, close: closeOnce(worker), back: false, heard };
+                lent = one;
+              } else {
+                worker.close();
+              }
+              worker = null;
+            }
+          }
+          // Painted here, it is not cached: a put on this thread is the clone the worker's cache keeps off it.
+          if (!data) data = await this.paintHere(key, late);
         } catch {
           data = null; // a painter that throws (a bug): that texture keeps its stand-in colour, and the rest go on
         }
@@ -326,8 +339,8 @@ export class TextureBank {
 
   /**
    * Lets a key go, the other size of a set once a Texture quality change is in: its bytes, or its failure; a paint not
-   * yet begun is not begun, and one at work is dropped as it lands (its cache record is still written). Asked for again,
-   * it is got again, from the cache if it is there. Kept while a whenReady waits for it.
+   * yet begun is not begun, and one at work is dropped as it lands (the worker still writes its cache record). Asked
+   * for again, it is got again, from the worker's cache if it is there. Kept while a whenReady waits for it.
    */
   free(key: PaintKey): void {
     if (this.waiting.has(key)) return;
@@ -342,9 +355,9 @@ export class TextureBank {
   /**
    * Takes back a prepare of `key` that is still queued, not begun, when nothing asks for it any more (no whenReady
    * waits for it): it is never begun, and the prepares waiting for it resolve, as for a key let go. True when it was
-   * withdrawn. A key at work (its cache read or its paint begun) finishes and is kept, as is one in hand, failed, or
-   * waited for. Asked for again, it is queued anew. followTextureQuality withdraws the old quality's sets when the chosen
-   * quality changes, so a weak first start that goes to Low never paints High's first.
+   * withdrawn. A key at work (asked of the worker, for its cache read or its paint) finishes and is kept, as is one in
+   * hand, failed, or waited for. Asked for again, it is queued anew. followTextureQuality withdraws the old quality's
+   * sets when the chosen quality changes, so a weak first start that goes to Low never paints High's first.
    */
   withdraw(key: PaintKey): boolean {
     const job = this.pending.get(key);
@@ -366,27 +379,44 @@ export class TextureBank {
   }
 
   /**
-   * Paints `key` in slices on this thread, counted in `from.slices`. `late` is the answer of a worker given up on for
-   * this texture: should it come first, of the right length, it is the texture's (counted in `from.worker`) and the
-   * slices stop (the one slice whose idle moment was already asked for still runs, and its work is dropped). Whichever
-   * comes first is taken and the other dropped, so the texture is settled once.
+   * Paints `key` in slices on this thread, counted in `from.slices`: its job too is made in the first slice, so no run
+   * in play pays for it (jank-yard review, Minor 5). `late` is the answer of a worker given up on for this texture:
+   * should it come first, of the right length, it is the texture's (counted in `from.worker`, or in `from.cache` when
+   * the worker read it there) and the slices stop (the one slice whose idle moment was already asked for still runs,
+   * and its work is dropped). Whichever comes first is taken and the other dropped, so the texture is settled once.
    */
   private paintHere(key: PaintKey, late: Answer | null): Promise<Uint8Array<ArrayBuffer>> {
-    const job = paintJob(key);
     return new Promise((done, fail) => {
       let over = false;
-      const take = (data: Uint8Array<ArrayBuffer>, way: 'worker' | 'slices'): void => {
+      let taken: () => void = NOTHING;
+      const answered = new Promise<void>((go) => (taken = go));
+      const take = (data: Uint8Array<ArrayBuffer>, way: keyof TextureBank['from']): void => {
         if (over) return;
         over = true;
+        taken();
         this.from[way]++;
         done(data);
       };
-      void late?.then((data) => {
-        if (data) take(data, 'worker');
+      void late?.then((got) => {
+        if (got) take(got.data, got.cached ? 'cache' : 'worker');
       });
       // Asked before each slice: once the answer is in, no more idle moments are asked for, and the slices end there.
-      const rest = (): Promise<void> => (over ? Promise.reject(new Error('painted in the worker')) : this.deps.rest());
-      paintSliced(job, this.deps.now, rest).then(
+      // No slice in play (ledger 168): while a run plays they wait for its end (or the answer), and an idle moment
+      // that comes once a run has begun (asked for on the title, given after the click) is passed by.
+      const rest = async (): Promise<void> => {
+        for (;;) {
+          if (over) throw new Error('painted in the worker');
+          if (this.playing()) {
+            await this.offPlay(answered);
+            continue;
+          }
+          await this.deps.rest();
+          if (over) throw new Error('painted in the worker');
+          if (!this.playing()) return;
+        }
+      };
+      // The job (the texture's buffer, its painter's setup) is made after the first rest, which returns off play only.
+      paintSliced(() => paintJob(key), this.deps.now, rest).then(
         (data) => take(data, 'slices'),
         (e: unknown) => {
           if (over) return; // the slices stopped for the worker's answer
@@ -394,6 +424,34 @@ export class TextureBank {
           fail(e);
         },
       );
+    });
+  }
+
+  /** Whether a run is in play (BankDeps.playing). */
+  private playing(): boolean {
+    return this.deps.playing?.() ?? false;
+  }
+
+  /**
+   * Resolves once no run is in play, looked at every WORKER_TURN_MS (at once when none is), or once `heard` settles,
+   * whichever is first; no timer outlives it.
+   */
+  private offPlay(heard: Promise<void>): Promise<void> {
+    return new Promise((done) => {
+      let over = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (): void => {
+        if (over) return;
+        over = true;
+        clearTimeout(timer);
+        done();
+      };
+      const look = (): void => {
+        if (!this.playing()) finish();
+        else if (!over) timer = setTimeout(look, WORKER_TURN_MS);
+      };
+      void heard.then(finish, finish);
+      look();
     });
   }
 
@@ -444,65 +502,88 @@ export function startSessionBank(deps: BankDeps): TextureBank {
   return session;
 }
 
-/** A module worker running paintWorker.ts. A worker that errors (a script that will not load, a crash) fails every paint from then on. */
-export function startPaintWorker(): PaintWorker {
+/**
+ * How long a closed worker (PaintWorker.close) is given to finish the cache writes it has begun, and say so, before it
+ * is ended: the last set's write, in the worker, to the disk. One that is busy (a paint given up on, still going) or
+ * stalled (its script never came) is ended then, with what it had not written lost to the cache only.
+ */
+export const WORKER_CLOSE_MS = 10_000;
+
+/**
+ * A module worker running paintWorker.ts, told first whether it keeps the browser's cache (`cache`). A worker that
+ * errors (a script that will not load, a crash) fails every paint from then on. Closed, it is told to finish its cache
+ * writes and ended once it says it has (or after WORKER_CLOSE_MS), so the last texture painted is not lost to the next
+ * start's cache; a worker that has errored, or still has a paint out (given up for slowness, so its key was painted
+ * in slices), is ended at once: what it is painting is not wanted, and it is not let finish it and write it.
+ */
+export function startPaintWorker(cache: boolean): PaintWorker {
   const worker = new Worker(new URL('./paintWorker.ts', import.meta.url), { type: 'module' });
-  const asked = new Map<number, { done: (data: Uint8Array<ArrayBuffer>) => void; fail: (e: Error) => void }>();
+  const asked = new Map<number, { done: (got: Painted) => void; fail: (e: Error) => void }>();
   let next = 0;
   let broken: Error | null = null;
+  let closed = false;
+  let endTimer: ReturnType<typeof setTimeout> | undefined;
+  const end = (): void => {
+    clearTimeout(endTimer);
+    worker.terminate();
+  };
   const failAll = (e: Error) => {
     broken = e;
     for (const { fail } of asked.values()) fail(e);
     asked.clear();
   };
+  const post = (msg: PaintMessage): void => worker.postMessage(msg);
   worker.onmessage = ({ data: reply }: MessageEvent<PaintReply>) => {
+    if ('closed' in reply) return end(); // closed, and its cache writes are in
     const one = asked.get(reply.id);
     if (!one) return;
     asked.delete(reply.id);
-    if ('data' in reply) one.done(reply.data);
+    if ('data' in reply) one.done({ data: reply.data, cached: reply.cached });
     else one.fail(new PainterError(reply.error)); // the worker's own answer: its painter threw, the worker is well
   };
   worker.onerror = (e) => {
     e.preventDefault(); // the textures are painted here instead: not an error of the page's
     failAll(new Error(`the paint worker failed${e.message ? `: ${e.message}` : ''}`));
+    if (closed) end();
   };
   worker.onmessageerror = () => failAll(new Error('a painted texture could not be read from the paint worker'));
+  post({ cache });
   return {
     paint: (key) => new Promise((done, fail) => {
       if (broken) return fail(broken);
       const id = next++;
       asked.set(id, { done, fail });
-      worker.postMessage({ id, name: key } satisfies PaintRequest);
+      post({ id, name: key });
     }),
+    lookupMs: cache ? 2 * CACHE_OPEN_MS : 0,
     close: () => {
-      worker.terminate();
+      if (closed) return;
+      closed = true;
+      const failed = broken !== null;
+      const busy = asked.size > 0; // still painting what is now given up: not let finish it and its write
       failAll(new Error('the paint worker was closed'));
+      if (failed || busy) return end();
+      post({ close: true });
+      endTimer = setTimeout(end, WORKER_CLOSE_MS);
     },
   };
 }
 
-/** IndexedDB, or undefined where there is none or the browser will not even say (storage blocked). */
-function browserIdb(): IDBFactory | undefined {
-  try {
-    return globalThis.indexedDB ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
- * The page's bank deps: the browser's IndexedDB and a module worker, where it has them, with the page's `rest` and the
- * renderer's `draws`. `devSearch`, the dev server's query string ('' in a build), can turn either off to try the ways
- * round them: ?nocache=1, ?noworker=1.
+ * The page's bank deps: a module worker where the browser has one, keeping the browser's cache, with the page's `rest`
+ * and the renderer's `draws`. `devSearch`, the dev server's query string ('' in a build), can turn either off to try
+ * the ways round them: ?nocache=1 (the worker paints every key, and keeps no cache), ?noworker=1 (every key is
+ * painted in slices here, which keep no cache). This thread never opens IndexedDB.
  */
 export function pageBankDeps(rest: () => Promise<void>, draws: () => number, devSearch: string): BankDeps {
   const q = new URLSearchParams(devSearch);
+  const cache = q.get('nocache') !== '1';
   return {
-    cache: openPaintCache(q.get('nocache') === '1' ? undefined : browserIdb()),
-    worker: typeof Worker === 'function' && q.get('noworker') !== '1' ? startPaintWorker : null,
+    worker: typeof Worker === 'function' && q.get('noworker') !== '1' ? () => startPaintWorker(cache) : null,
     now: () => performance.now(),
     rest,
     draws,
+    playing: inPlay, // no slice on this thread while a run plays (ledger 168)
   };
 }
 

@@ -1,16 +1,19 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import {
-  BASE_PATHS, BASE_PROPS, BASE_SOLIDS, BEDROLL_ANCHOR, SHELTER, TREES, footprint, hasFront, toWorld, type BaseKind, type BaseProp,
+  BASE_PATHS, BASE_PROPS, BASE_SOLIDS, footprint, hasFront, toWorld, type BaseKind, type BaseProp,
 } from '../../src/core/baseLayout';
-import { FELL_ORDER } from '../../src/people/duties';
 import { PLACE_SLOTS, placeSpot } from '../../src/people/places';
 import { WALK_GRAPH } from '../../src/people/walkGraph';
 import { CONFIG } from '../../src/config';
-import { CageView, buildBase, cagePose, propParts, propYaw } from '../../src/render/base';
-import { SEAT } from '../../src/render/characters';
+import { CageView, FIRE_INTENSITY, buildBase, cagePose, propParts, propYaw } from '../../src/render/base';
+import { BASE_CALLS_HIGH, type BaseLook } from '../../src/render/base/compose';
+import { awareIn } from '../../src/render/gfx/aware';
+import { sessionSurfaces } from '../../src/render/gfx/surfaces';
+import { WIND } from '../../src/render/gfx/wind';
 import type { Part } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
+import { drawCost } from './drawCost';
 
 const tex = makeTextures();
 const one = (kind: BaseKind): BaseProp => BASE_PROPS.find((p) => p.kind === kind)!;
@@ -111,17 +114,8 @@ describe('the base, built (spec §5.3)', () => {
     expect(braces).toHaveLength(1);
   });
 
-  test('the bedroll lies by its anchor inside the shelter; the campfire burns where it stands, its light flickering and casting no shadow', () => {
+  test('the campfire\'s light burns where it stands, flickering, and casts no shadow', () => {
     const g = buildBase(tex);
-    const bed = box(g.getObjectByName('bedroll')!);
-    expect(bed.distanceToPoint(new THREE.Vector3(BEDROLL_ANCHOR.x, bed.min.y, BEDROLL_ANCHOR.z))).toBeLessThan(0.3);
-    const s = footprint(SHELTER);
-    expect(bed.min.x).toBeGreaterThan(s.minX);
-    expect(bed.max.x).toBeLessThan(s.maxX);
-    expect(bed.min.z).toBeGreaterThan(s.minZ);
-    expect(bed.max.z).toBeLessThan(s.maxZ);
-    expect(bed.max.y).toBeLessThan(0.4); // ankle-high: walked over
-
     const fire = one('campfire');
     expect(g.fire.position.x).toBeCloseTo(fire.x);
     expect(g.fire.position.z).toBeCloseTo(fire.z);
@@ -134,96 +128,53 @@ describe('the base, built (spec §5.3)', () => {
     expect(seen.size).toBeGreaterThan(1);
   });
 
-  test('the trees: one trunk mesh and one canopy mesh, an instance per tree standing on its trunk circle', () => {
-    const g = buildBase(tex);
-    const trunks = g.getObjectByName('treeTrunks') as THREE.InstancedMesh;
-    const canopies = g.getObjectByName('treeCanopies') as THREE.InstancedMesh;
-    expect(trunks).toBeInstanceOf(THREE.InstancedMesh);
-    expect(canopies).toBeInstanceOf(THREE.InstancedMesh);
-    expect(trunks.count).toBe(TREES.length);
-    expect(canopies.count).toBe(TREES.length);
-    const m = new THREE.Matrix4(), at = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
-    TREES.forEach((t, i) => {
-      trunks.getMatrixAt(i, m);
-      m.decompose(at, q, sc);
-      expect(at.x).toBeCloseTo(t.x, 5);
-      expect(at.z).toBeCloseTo(t.z, 5);
-      expect(at.y).toBeCloseTo(0, 5);
-      expect(sc.x).toBeCloseTo(t.r, 5); // the trunk's foot is its collision circle
-    });
-    // The trunk geometry's foot is a unit circle, so the scale is the radius.
-    trunks.geometry.computeBoundingBox();
-    expect(trunks.geometry.boundingBox!.max.x).toBeCloseTo(1, 5);
-    expect(trunks.geometry.boundingBox!.min.y).toBeCloseTo(0, 5);
+  test('the base is the composed look, the bell and the fire light', () => {
+    const g = buildBase(makeTextures());
+    expect(g.getObjectByName('baseLook')).toBeTruthy();
+    for (const gone of ['baseStone', 'baseTimber', 'treeTrunks', 'treeCanopies', 'fireSeats', 'bedroll']) expect(g.getObjectByName(gone), gone).toBeUndefined();
+    const lights: THREE.Object3D[] = []; g.traverse((o) => { if ((o as THREE.Light).isLight) lights.push(o); }); expect(lights).toEqual([g.fire]);
+    const c = drawCost(g); expect(c.draws + c.casting).toBeLessThanOrEqual(BASE_CALLS_HIGH);
   });
 
-  test('a felled tree is a stump; its box stays', () => {
-    const solids = JSON.stringify(BASE_SOLIDS);
-    const g = buildBase(tex);
-    const trunks = g.getObjectByName('treeTrunks') as THREE.InstancedMesh;
-    const canopies = g.getObjectByName('treeCanopies') as THREE.InstancedMesh;
-    const m = new THREE.Matrix4(), v = new THREE.Vector3();
-    /** An instance's size along each of its axes (its matrix's columns: decompose calls a flat one 1) and where it stands. */
-    const scaleOf = (mesh: THREE.InstancedMesh, i: number) => {
-      mesh.getMatrixAt(i, m);
-      const [x, y, z] = [0, 1, 2].map((k) => v.setFromMatrixColumn(m, k).length());
-      return { x, y, z, at: new THREE.Vector3().setFromMatrixPosition(m) };
-    };
-    const tall = FELL_ORDER.slice(0, 4).map((i) => scaleOf(trunks, i).y);
-    for (const h of tall) expect(h).toBeGreaterThan(3);
-    const version = trunks.instanceMatrix.version;
-    g.setFelled(3);
-    expect(trunks.instanceMatrix.version).toBeGreaterThan(version); // sent to the GPU again
-    FELL_ORDER.slice(0, 3).forEach((i) => {
-      const trunk = scaleOf(trunks, i), canopy = scaleOf(canopies, i);
-      expect(trunk.y, `tree ${i}`).toBeCloseTo(0.4, 5);
-      expect(trunk.x).toBeCloseTo(TREES[i].r, 5); // the foot still fills its box
-      expect(trunk.at.x).toBeCloseTo(TREES[i].x, 5);
-      expect(trunk.at.z).toBeCloseTo(TREES[i].z, 5);
-      expect(Math.max(canopy.x, canopy.y, canopy.z), `tree ${i}`).toBeLessThan(1e-6);
-    });
-    // The next stands as it did; so does every tree that is never felled.
-    expect(scaleOf(trunks, FELL_ORDER[3]).y).toBeCloseTo(tall[3], 5);
-    expect(scaleOf(canopies, FELL_ORDER[3]).y).toBeGreaterThan(3);
-    // The box stays: collision never changes.
-    expect(JSON.stringify(BASE_SOLIDS)).toBe(solids);
-    // Fewer felled (another save) stands them up again, and the count is held within the trees there are to fell.
-    g.setFelled(1);
-    expect(scaleOf(trunks, FELL_ORDER[1]).y).toBeCloseTo(tall[1], 5);
-    expect(scaleOf(trunks, FELL_ORDER[0]).y).toBeCloseTo(0.4, 5);
-    g.setFelled(TREES.length + 10);
-    expect(scaleOf(trunks, FELL_ORDER.at(-1)!).y).toBeCloseTo(0.4, 5);
+  test('setFelled fells the forest; update moves the wind and flickers the fire without chance', () => {
+    const g = buildBase(makeTextures()); g.setFelled(4); expect((g.getObjectByName('baseLook') as BaseLook).forest.felled).toBe(4);
+    g.update(7.25); expect(WIND.uTime.value).toBe(7.25); const a = g.fire.intensity; g.update(7.25); expect(g.fire.intensity).toBe(a);
+    expect(a / FIRE_INTENSITY).toBeGreaterThan(0.78);
   });
 
-  test('every campfire slot has a seat under its sitter: one instanced log each, across their back, its top at SEAT.height', () => {
+  test('two runs, one after the other (Review Focus 5)', () => {
+    const a = buildBase(makeTextures()); a.setFelled(6); const b = buildBase(makeTextures());
+    expect((b.getObjectByName('baseLook') as BaseLook).forest.felled).toBe(0);
+  });
+
+  test('every aware part of the look is under the base before it joins a scene, so the scene hears them all as it joins', () => {
     const g = buildBase(tex);
-    const seats = g.getObjectByName('fireSeats') as THREE.InstancedMesh;
-    expect(seats).toBeInstanceOf(THREE.InstancedMesh);
-    expect(seats.count).toBe(PLACE_SLOTS.campfire);
-    seats.geometry.computeBoundingBox();
-    const local = seats.geometry.boundingBox!;
-    const m = new THREE.Matrix4(), inv = new THREE.Matrix4(), p = new THREE.Vector3();
-    for (let i = 0; i < PLACE_SLOTS.campfire; i++) {
-      const s = placeSpot('campfire', i);
-      // Where the sitter's seat is: SEAT.behind back from their feet, against their facing (yaw 0 faces -z).
-      const fx = Math.sin(s.yaw), fz = -Math.cos(s.yaw);
-      const under = (side: number) => new THREE.Vector3(s.x - fx * SEAT.behind + fz * side, SEAT.height - 0.01, s.z - fz * SEAT.behind - fx * side);
-      // Some log's top is under that point and 0.2 m either side of it, across their back, and no log but one.
-      const holding = [];
-      for (let k = 0; k < seats.count; k++) {
-        seats.getMatrixAt(k, m);
-        inv.copy(m).invert();
-        if ([-0.2, 0, 0.2].every((side) => local.containsPoint(p.copy(under(side)).applyMatrix4(inv)))) holding.push(k);
-      }
-      expect(holding, `slot ${i}`).toHaveLength(1);
-      // Its top is at SEAT.height there, not above it.
-      seats.getMatrixAt(holding[0], m);
-      inv.copy(m).invert();
-      expect(local.containsPoint(p.copy(under(0)).setY(SEAT.height + 0.01).applyMatrix4(inv)), `slot ${i}`).toBe(false);
-    }
-    // One draw: knee-low logs cast no shadow worth a second one. They are not solid either (BASE_SOLIDS never hears of them).
-    expect(seats.castShadow).toBe(false);
-    expect(seats.receiveShadow).toBe(true);
+    const parts = awareIn(g);
+    // The look's glass (on its root), the forest, the grass and the fire's effects, at least.
+    expect(parts.length).toBeGreaterThanOrEqual(4);
+    const scene = new THREE.Scene(), heard: unknown[] = [];
+    scene.addEventListener('childadded', (e) => heard.push(...awareIn(e.child)));
+    scene.add(g); // as Game adds it, built whole
+    expect(heard).toEqual(parts);
+  });
+
+  test('what game/ and story/ hold of the base keeps its name and place: the group, the bell and its body, the fire light', () => {
+    const g = buildBase(tex);
+    expect(g.name).toBe('base');
+    expect(g.bell.name).toBe('bell');
+    expect(g.bell.parent).toBe(g);
+    expect(g.bell.getObjectByName('bellBody')).toBeTruthy();
+    expect(g.fire.name).toBe('campfireLight');
+    expect(g.fire.parent).toBe(g);
+    expect(g.fire.position.y).toBeCloseTo(0.9);
+    expect(g.fire.distance).toBe(11);
+    expect(g.fire.decay).toBe(2);
+    expect(g.fire.color.getHex()).toBe(0xff9a4a);
+    // The look hangs straight off the base, at the origin, so everything in it stands where composeBase puts it.
+    const look = g.getObjectByName('baseLook')!;
+    expect(look.parent).toBe(g);
+    expect(look.position.toArray()).toEqual([0, 0, 0]);
+    expect(look.rotation.toArray().slice(0, 3)).toEqual([0, 0, 0]);
   });
 
   test('the board, woodpile and herb bed are drawn: a board on posts, a stack of logs, a bed of herbs low enough to walk over', () => {
@@ -407,22 +358,50 @@ describe('the base, built (spec §5.3)', () => {
     v.dispose();
   });
 
-  test('the paths lie flat just above the grass, gate to gate', () => {
-    const g = buildBase(tex);
-    const paths = box(g.getObjectByName('basePaths')!);
-    expect(paths.min.y).toBeGreaterThan(0.002);
-    expect(paths.max.y).toBeLessThan(0.02);
-    expect(paths.min.x).toBeCloseTo(BASE_PATHS[1].minX, 5);
-    expect(paths.max.z).toBeCloseTo(BASE_PATHS[0].maxZ, 5);
+  // Task 14: the cage's materials. Counted before the edit: four meshes (the leaves instanced), the leaves, the car and
+  // the crates casting and taking shadows, the rope neither.
+  test('the cage draws the same four meshes, casting as before, in smooth standard materials', () => {
+    const v = new CageView();
+    const all: THREE.Mesh[] = [];
+    v.traverse((o) => { if (o instanceof THREE.Mesh) all.push(o); });
+    expect(all.map((m) => m.name).sort()).toEqual(['cageCar', 'cageCrates', 'cageLeaves', 'cageRope']);
+    const flags = Object.fromEntries(all.map((m) => [m.name, [m.castShadow, m.receiveShadow]]));
+    expect(flags).toEqual({ cageLeaves: [true, true], cageCar: [true, true], cageCrates: [true, true], cageRope: [false, false] });
+    for (const m of all) {
+      for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+        expect(mat, m.name).toBeInstanceOf(THREE.MeshStandardMaterial);
+        expect((mat as THREE.MeshStandardMaterial).flatShading, m.name).toBe(false);
+      }
+    }
+    v.dispose();
   });
 
-  test('the whole base is a handful of draws: one mesh per material, the trees instanced', () => {
-    const g = buildBase(tex);
-    const meshes: THREE.Mesh[] = [];
-    g.traverse((o) => { if (o instanceof THREE.Mesh) meshes.push(o); });
-    expect(meshes.length).toBeLessThanOrEqual(9);
-    const lights: THREE.Light[] = [];
-    g.traverse((o) => { if (o instanceof THREE.Light) lights.push(o); });
-    expect(lights).toEqual([g.fire]); // one light, as the Yard had
+  test("the cage's timber (the crates, the car's floor) wears the timber set, with UVs in metres", () => {
+    const timber = sessionSurfaces().set('timber');
+    const v = new CageView();
+    const crates = v.getObjectByName('cageCrates') as THREE.Mesh;
+    const car = v.getObjectByName('cageCar') as THREE.Mesh;
+    const wood = crates.material as THREE.MeshStandardMaterial;
+    expect(wood.map).toBe(timber.map);
+    expect(wood.normalMap).toBe(timber.normalMap);
+    expect(wood.vertexColors).toBe(true);
+    // The car: its floor is timber, its frame iron (a plain smooth material), as two groups of one mesh.
+    expect(Array.isArray(car.material)).toBe(true);
+    const mats = car.material as THREE.MeshStandardMaterial[];
+    expect(mats[0].map).toBe(timber.map);
+    expect(mats[1].map).toBeNull();
+    expect(car.geometry.groups.map((g) => g.materialIndex)).toEqual([0, 1]);
+    // UVs in metres: the car's floor is one plain box, so along any of its edges the distance in uv is the distance in space.
+    // (The crates' slats map their short side into one plank's band, as the beams of the houses do.)
+    const pos = car.geometry.getAttribute('position'), uv = car.geometry.getAttribute('uv');
+    expect(uv).toBeDefined();
+    for (let i = 0; i + 2 < car.geometry.groups[0].count; i += 3) {
+      for (const [a, b] of [[i, i + 1], [i + 1, i + 2], [i, i + 2]]) {
+        const edge = Math.hypot(pos.getX(a) - pos.getX(b), pos.getY(a) - pos.getY(b), pos.getZ(a) - pos.getZ(b));
+        expect(Math.hypot(uv.getX(a) - uv.getX(b), uv.getY(a) - uv.getY(b)), `floor triangle ${i / 3}`).toBeCloseTo(edge, 3);
+      }
+    }
+    expect(Math.max(...Array.from({ length: crates.geometry.getAttribute('uv').count }, (_, i) => crates.geometry.getAttribute('uv').getX(i)))).toBeGreaterThan(0.5);
+    v.dispose();
   });
 });

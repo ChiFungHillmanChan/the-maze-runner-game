@@ -14,6 +14,17 @@ export interface LookRegion {
   readonly name: string;
   readonly min: readonly [number, number, number];
   readonly max: readonly [number, number, number];
+  /**
+   * Read as the ellipse inscribed in the box's rect on the screen (regions.ts's discStats), not the whole rect: a sphere's
+   * disc, such as the Husk's core (C4). None: the whole rect.
+   */
+  readonly disc?: true;
+  /**
+   * Read only where the object at this path of names under the exhibit's root draws, less a 1 px rim: one extra render of
+   * that object alone (lookMask.ts), its pixels read by regions.ts's maskStats, with its centre pixel at the object's
+   * origin. The box still bounds the read on the screen. For a shape no box's ellipse fits: the story's core crystal (C4).
+   */
+  readonly mask?: readonly string[];
 }
 
 export interface Exhibit {

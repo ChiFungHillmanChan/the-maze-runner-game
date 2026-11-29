@@ -12,6 +12,7 @@ import walltops from '../../src/dev/mazeExhibits/walltops';
 import wave, { WAVE_AT } from '../../src/dev/mazeExhibits/wave';
 import type { Exhibit } from '../../src/dev/exhibit';
 import { presetValues } from '../../src/render/gfx/settings';
+import { HERD_NAME } from '../../src/render/husk/herd';
 import { MazeCorridor } from '../../src/render/maze/compose';
 import { bareOn, wallOn, zoneOf } from '../../src/render/maze/pure/layout';
 import { stoneTint } from '../../src/render/maze/pure/shade';
@@ -107,8 +108,11 @@ test('figures: two people 8 and 18 m down, a Husk at 12 m, a hide spot and a pag
     expect((person.material as THREE.Material).customProgramCacheKey()).not.toMatch(/^mz:/); // not the maze's: no mist (M5)
   }
   expect(tintedAs(root, LOOK_ZONE)).toBe(true);
-  const husk = root.getObjectByName('husk')!;
-  expect(husk.position.z).toBeCloseTo(eyeZ - HUSK_AT.down, 6); expect(husk.position.x).toBe(HUSK_AT.x);
+  root.updateMatrixWorld(); // the Husk is a herd of one (stage 5 Task 9): it syncs as a render would
+  const husk = root.getObjectByName(`${HERD_NAME}:stone`) as THREE.InstancedMesh, at = new THREE.Matrix4();
+  expect(husk.count).toBe(1);
+  const p = new THREE.Vector3().setFromMatrixPosition(husk.getMatrixAt(0, at) ?? at);
+  expect(p.z).toBeCloseTo(eyeZ - HUSK_AT.down, 5); expect(p.x).toBeCloseTo(HUSK_AT.x, 5);
   expect(root.getObjectByName('hideSpots')).toBeDefined(); expect(root.getObjectByName(`page${PAGE.page}`)).toBeDefined();
   for (const f of [HIDE, PAGE]) {
     const [x, z] = cellXY(f.cell);
@@ -117,7 +121,7 @@ test('figures: two people 8 and 18 m down, a Husk at 12 m, a hide spot and a pag
   }
   let lights = 0;
   root.traverse((o) => { if ((o as THREE.Light).isLight) lights++; });
-  expect(lights).toBe(0); // no new lights: the Husk's core light is HuskPool's
+  expect(lights).toBe(1); // no new lights: the one is the Husk's, standing in for HuskPool's (standHusks)
   expect(drawCost(root).draws).toBeGreaterThan(0);
   disposeObjects(root);
 });

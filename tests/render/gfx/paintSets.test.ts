@@ -11,8 +11,8 @@ import { HUSK_SETS } from '../../../src/render/gfx/paint/huskSets';
 import { PEOPLE_SETS } from '../../../src/render/gfx/paint/peopleSets';
 import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
 import { setJob, setShape, standIns, type CardSet, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
-import { DRAWN_SETS, SETS, setKey, setKeys, setSide, setSpec } from '../../../src/render/gfx/paint/sets';
-import { PAINT_NAMES, PAINT_SIZE, PAINT_VERSION, paintAll, paintJob, paintShape } from '../../../src/render/gfx/painters';
+import { BASE_SETS, DRAWN_SETS, MAZE_DRAWN_SETS, SETS, setKey, setKeys, setSide, setSpec } from '../../../src/render/gfx/paint/sets';
+import { PAINT_SIZE, PAINT_VERSION, paintAll, paintJob, paintShape } from '../../../src/render/gfx/painters';
 import { fnv } from '../texturePins';
 
 const step: TexelSet = {
@@ -361,15 +361,28 @@ test('the game is never given the debug checker: setKeys is every other set, at 
   }
 });
 
-test("the sets the game draws, which page start paints, hold the people's attire, and each is a real set (ruling R12-1)", () => {
+test("the sets the game draws, which page start paints: the people's attire, then the base's, then the Husk's, each a real set (ruling R12-1)", () => {
   expect(DRAWN_SETS).toContain('attire');
-  expect(DRAWN_SETS).toEqual(Object.keys(PEOPLE_SETS)); // stage 2 Tasks 13 and 14 add the base's and the maze's
+  // Stage 2 Task 13 adds the base's (BASE_SETS, which composeBase and the fields' BedsView wear: tests/render/base/compose.test.ts).
+  // Stage 3 Task 14 the maze's (MAZE_DRAWN_SETS, which buildMazeMeshes and the grinding dust wear: tests/render/maze.test.ts).
+  // Stage 5 Task 9 the Husk's stone and root, which every run's herd wears (huskMaterials), so the first night never paints.
+  expect(DRAWN_SETS).toEqual([...Object.keys(PEOPLE_SETS), ...BASE_SETS, ...MAZE_DRAWN_SETS, 'huskstone', 'huskroot']);
+  expect(MAZE_DRAWN_SETS).toEqual(['mazewall', 'mazeflags', 'mazerock', 'mazenoise', 'mazeivycurtain', 'mazeivyleaf', 'mazefern', 'mazepuff']);
+  expect(Object.isFrozen(MAZE_DRAWN_SETS)).toBe(true);
+  expect(Object.keys(HUSK_SETS)).toEqual(['huskstone', 'huskroot']);
+  expect(BASE_SETS).toEqual(['plaster', 'timber', 'rooftile', 'thatch', 'masonry', 'basemask', 'dirt', 'pathedge', 'bark', 'needle', 'leaf', 'flame', 'softdot', 'soil']);
   for (const name of DRAWN_SETS) expect(setSpec(name), name).not.toBeNull();
   expect(DRAWN_SETS).not.toContain('check');
   expect(new Set(DRAWN_SETS).size).toBe(DRAWN_SETS.length);
   expect(Object.isFrozen(DRAWN_SETS)).toBe(true);
-  expect(DRAWN_SETS.map((n) => setKey(n, 'high'))).toEqual(['attire@512']);
-  expect(DRAWN_SETS.map((n) => setKey(n, 'low'))).toEqual(['attire@256']);
+  expect(Object.isFrozen(BASE_SETS)).toBe(true);
+  expect(DRAWN_SETS.map((n) => setKey(n, 'high'))[0]).toBe('attire@512');
+  expect(DRAWN_SETS.map((n) => setKey(n, 'low'))[0]).toBe('attire@256');
+  // The fields' soil (render/crops' BedsView), painted at page start at either quality, as the others are.
+  expect(DRAWN_SETS.map((n) => setKey(n, 'high'))).toContain('soil@512');
+  expect(DRAWN_SETS.map((n) => setKey(n, 'low'))).toContain('soil@256');
+  expect(DRAWN_SETS.map((n) => setKey(n, 'high')).slice(-2)).toEqual(['huskstone@512', 'huskroot@512']);
+  expect(DRAWN_SETS.map((n) => setKey(n, 'low')).slice(-2)).toEqual(['huskstone@256', 'huskroot@256']);
 });
 
 test('a set with a height keeps its shape at any side; a card is one map', () => {
@@ -576,7 +589,7 @@ test("a layered set's stand-ins are one a layer: a colour of three bytes and a r
 test('the seven legacy textures are untouched by the new keys', () => {
   expect(PAINT_VERSION).toBeGreaterThanOrEqual(2);
   expect(paintShape('stone')).toEqual({ ...PAINT_SIZE.stone, maps: 1 });
-  for (const n of PAINT_NAMES) {
+  for (const n of Object.keys(PAINT_SIZE) as (keyof typeof PAINT_SIZE)[]) { // all seven painters (the warm list, PAINT_NAMES, leaves stone and floor out)
     expect(paintShape(n), n).toEqual({ ...PAINT_SIZE[n], maps: 1 });
     expect(paintJob(n).out.length, n).toBe(PAINT_SIZE[n].w * PAINT_SIZE[n].h * 4);
   }

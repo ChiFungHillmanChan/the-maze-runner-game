@@ -20,8 +20,9 @@ import type { Vec3 } from './vec3';
 // Every sprite is moved in its vertex shader from the session's one time uniform (WIND.uTime) and its own phase, so
 // nothing is done per frame and nothing carries history: the picture at a time is the same however the time was reached
 // (story rule 1). Each sprite's place and phase are baked at build from a seeded sequence, so the same place builds the
-// same bytes. The sky and the graphics values are told to it through makeAware: `sky` writes into existing uniforms, and
-// `graphics` sets two instance counts, so lowering never flips visible, rebuilds or compiles.
+// same bytes. The sky and the graphics values are told to it through makeAware: `sky` writes into existing uniforms, `dim`
+// scales the motes for a story scene's dark from the level the sky wrote, and `graphics` sets two instance counts, so
+// lowering never flips visible, rebuilds or compiles.
 
 /** How many of each: sparks, embers and the rest. The motes are counted among the sparks' mesh, and the mist among the haze's. */
 export const FX = { embers: 40, sparks: 60, motes: 300, puffs: 14, mist: 24 } as const;
@@ -481,13 +482,21 @@ export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[]; mist?: 
   const g = new THREE.Group() as FireFx;
   g.name = 'fireFx';
   g.add(hazeMesh, flamesMesh, sparksMesh);
+  let mote: number = MOTE_LEVEL.day; // the motes' level the sky last wrote: what a story scene's dim scales
   return makeAware(g, {
     // Runs every frame the sky changes: it writes into numbers that are there already, and makes nothing. (The haze's colour is
     // the scene's fog colour, which three hands the shader itself.)
     sky(sky) {
       uHaze.uMist.value = mistLevel(sky);
       uHaze.uDark.value = darkness(sky);
-      uSparks.uMote.value = moteLevel(sky);
+      mote = moteLevel(sky);
+      uSparks.uMote.value = mote;
+    },
+    // A story scene's dark, after the sky on the same frame: the motes' own glow goes down with the scene's lights. Written from
+    // the sky's level, never multiplied in, so it cannot compound. The smoke and the mist need nothing: their colour is the
+    // fog's, which the scene dims itself. The fire's flames, embers and sparks are its own light, as the campfire's lamp is.
+    dim(k) {
+      uSparks.uMote.value = mote * k;
     },
     // Low draws the flames and the embers; High everything. Counts only: the same meshes and materials, always shown.
     graphics(v) {

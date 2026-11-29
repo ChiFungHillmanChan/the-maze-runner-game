@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { awareIn } from '../render/gfx/aware';
 import { PAINT_NAMES } from '../render/gfx/painters';
 import { presetValues, type GraphicsValues, type Preset } from '../render/gfx/settings';
 import { sessionSurfaces } from '../render/gfx/surfaces';
@@ -11,17 +10,21 @@ import type { Exhibit } from './exhibit';
 import { LOOK_DEVICE, LOOK_TIMES, lookWaitMs, type LookTime } from './look';
 import { OneStage, compileInSky } from './lookSky';
 import { MAZE_TIMES, mazeViewTime, mazeViews } from './mazeViews';
-import { boxCorners, rectOf, regionStats, type RegionReading } from './regions';
+import { MaskPass, maskMeshes, maskObject } from './lookMask';
+import { boxCorners, maskStats, readRegion, rectOf, type RegionReading } from './regions';
 import { lumaOf, shotPreset } from './shots';
 
-// The maze look page (mazelook.html; the build keeps only index.html): one exhibit of stage 3's maze builders at a time, in the
-// game's own light and shadows (createScene, the sky), at afternoon, dusk, night and night with the lantern lit. Reached at
-// /?look=maze on the dev server (look.ts's rewrite), so scripts/shots.mjs shoots it unchanged: with ?shots=1&preset=<p> it
-// speaks the shots protocol, one `SHOT <exhibit>-<time> {luma, calls, triangles, settled}` per view (?only=<view,view> picks
-// some; settled is whether every texture and load it waited for was in; an exhibit with regions adds regions: {name: {mean,
-// p10, rgb, px} | null}, each region's pixels at the frame's full size, regions.ts), then `SHOTS done`, or `SHOTS failed <why>`. It waits
-// ?wait=<s> seconds at most for them (30 by default). There is no ground slab: an exhibit brings its own floor. Before every draw each
-// aware thing is told where the eye is (Aware.eye). Without shots=1 it shows the first exhibit; T changes the light, E the exhibit.
+// The maze look page (mazelook.html; the build keeps only index.html): one exhibit of stage 3's maze builders at a time, in
+// the game's own light and shadows (createScene, the sky), at afternoon, dusk, night and night with the lantern lit. Reached
+// at /?look=maze on the dev server (look.ts's rewrite), so scripts/shots.mjs shoots it unchanged: with ?shots=1&preset=<p>
+// it speaks the shots protocol, one `SHOT <exhibit>-<time> {luma, calls, triangles, settled}` per view (?only=<view,view>
+// picks some; settled is whether every texture and load it waited for was in; an exhibit with regions adds regions: {name:
+// {mean, p10, rgb, px} | null}, each region's pixels at the frame's full size, a disc region's the ellipse inscribed in its
+// rect, a mask region's its object's own silhouette less a 1 px rim from one extra render of it alone (lookMask.ts), with
+// all, bounds and centre, regions.ts), then `SHOTS done`, or `SHOTS failed <why>`. It waits ?wait=<s> seconds at most for
+// them (30 by default). There is no ground slab: an exhibit brings its own floor. The scene tells every aware thing where
+// the eye is before each draw (Aware.eye), the values as it joins and the sky at each applySky. Without shots=1 it shows the
+// first exhibit; T changes the light, E the exhibit.
 
 /** Frames drawn before a view is read: the wind moves on, and late textures and shaders are in. */
 const VIEW_FRAMES = 30;
@@ -55,13 +58,14 @@ const exhibits: Exhibit[] = Object.entries(modules)
   .sort((a, b) => a.name.localeCompare(b.name));
 
 /**
- * One exhibit's scene: the kit and the exhibit's root, and the root's aware things, which the page tells where the eye
- * is; the scene tells them the values as they join it and the sky at each applySky (the scene hooks).
+ * One exhibit's scene: the kit and the exhibit's root. The scene tells the root's aware things the values as they join it,
+ * the sky at each applySky and where the eye is before each draw (the scene hooks).
  */
 interface Stage {
   exhibit: Exhibit;
   view: SceneKit;
-  aware: ReturnType<typeof awareIn>;
+  /** What the exhibit built: a mask region's path starts here. */
+  root: THREE.Object3D;
   dispose(): void;
 }
 
@@ -92,15 +96,11 @@ async function run(): Promise<void> {
     const view = createScene(renderer, values);
     const root = exhibit.build({ values });
     view.scene.add(root);
-    return { exhibit, view, aware: awareIn(root), dispose: () => view.dispose() };
+    return { exhibit, view, root, dispose: () => view.dispose() };
   });
 
-  /** Draws `stage`'s frame, its aware things first told where the eye is. */
-  const draw = (stage: Stage): void => {
-    const { x, z } = stage.view.camera.position;
-    for (const a of stage.aware) a.eye?.(x, z);
-    stage.view.draw();
-  };
+  /** Draws `stage`'s frame: the scene tells its aware things where the eye is first. */
+  const draw = (stage: Stage): void => stage.view.draw();
 
   /**
    * Puts `stage` in the light of `time` (the lantern lit or not) and the camera at its exhibit's eye; its shaders are
@@ -149,7 +149,12 @@ async function run(): Promise<void> {
   if (!ctx) throw new Error('no 2D canvas to read the luma with');
   // The regions are read at the frame's full size, from a canvas made when an exhibit first asks for one.
   let full: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null = null;
-  /** The exhibit's regions as the last frame shows them: each region's eight corners projected with the camera, and the pixels in their box read. */
+  let masks: MaskPass | null = null;
+  /**
+   * The exhibit's regions as the last frame shows them: each region's eight corners projected with the camera, and the
+   * pixels in their box read; a mask region's where its object alone draws (one extra render into a target of its own,
+   * after the frame's pixels are read), with its centre pixel at the object's origin.
+   */
   const regionsOf = (stage: Stage, regions: NonNullable<Exhibit['regions']>): Record<string, RegionReading | null> => {
     const source = renderer.domElement;
     const { width: w, height: h } = source;
@@ -171,7 +176,17 @@ async function run(): Promise<void> {
         return [v.x, v.y, v.z] as [number, number, number];
       });
       const rect = rectOf(corners, w, h);
-      out[r.name] = rect && regionStats(data, w, h, rect);
+      if (r.mask) {
+        const o = maskObject(stage.root, r.mask);
+        if (!o) throw new Error(`${stage.exhibit.name}: no ${r.mask.join(' / ')} for the region ${r.name}`);
+        masks ??= new MaskPass(renderer);
+        const mask = masks.read(stage.view.scene, camera, maskMeshes(o));
+        const c = o.getWorldPosition(new THREE.Vector3()).project(camera);
+        const at: [number, number] | null = c.z <= 1 ? [Math.floor(((c.x + 1) / 2) * w), Math.floor(((1 - c.y) / 2) * h)] : null;
+        out[r.name] = rect && maskStats(data, w, h, rect, mask, at);
+      } else {
+        out[r.name] = rect && readRegion(r, data, w, h, rect);
+      }
     }
     return out;
   };

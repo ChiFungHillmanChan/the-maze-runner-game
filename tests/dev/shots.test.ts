@@ -1,17 +1,40 @@
-import { describe, expect, test } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { describe, expect, test, vi } from 'vitest';
 import { drillRequested } from '../../src/dev/drill';
-import { pageBody } from './mainPages';
+import { pageBody, source } from './mainPages';
 import { BASE_PROPS, footprint } from '../../src/core/baseLayout';
 import { CONFIG } from '../../src/config';
-import { EDGE_COUNT, MID, cellIdx, edgeOfSide, neighbor, type Dir } from '../../src/core/grid';
+import { DIRS, EDGE_COUNT, MID, WALL_FACE, cellCenter, cellIdx, edgeOfSide, neighbor, type Dir } from '../../src/core/grid';
 import { CAST } from '../../src/people/cast';
 import { BENCH_SEED, CAMPFIRE, yawToward } from '../../src/dev/bench';
 import {
   CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES,
-  T8_PREVIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
+  T8_PREVIEWS, T13_VIEWS, T14_VIEWS, S3_T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
   openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
-  type ShotReading,
+  gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, atFirstDraw, landmarkView, longIvyView, type ShotReading,
+  S3_T15_VIEWS, GATE_DUSK_SEEN, deepView, nsCorridor, rescueCache, DEEP_LONG, DEEP_CLEAR, doorsOf, clearOfDoors,
 } from '../../src/dev/shots';
+import { SIDE_UNIT, edgeCells } from '../../src/core/grid';
+import { YARD_GATES, placedShare } from '../../src/render/gfx/placedFog';
+import { placeShare } from '../../src/render/maze/pure/shade';
+import { trapCellOk } from '../../src/story/sites';
+import { sceneFrame } from '../../src/story/scene';
+import { sceneFor } from '../../src/story/scenes';
+import { HUSK_FAR_DEPTHS, HUSK_FAR_VIEWS, huskDepths } from '../../src/dev/shots';
+import { FOLLOWS, NIGHT_TWIN_VIEWS, greenRule, twinFault, washOf, type ShotName, type TwinReading } from '../../src/dev/shots';
+import { DAWN_INFO, DUSK_TRACK, TRACK_SLACK, TRACK_VIEWS, clockOff, trackFaults, trackName } from '../../src/dev/shots';
+import { envLine, heldAt, hideHerd, jump, leaderFault, twinReading, viewTurn } from '../../src/dev/shots';
+import { allRisen } from '../../src/dev/shots';
+import { BURN_AT, burnStill, burnStillFaces, clearOfHusk } from '../../src/dev/shots';
+import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
+import { grassShare } from '../../src/render/gfx/paint/baseMask';
+import type { Game } from '../../src/game/Game';
+import type { TimePoint } from '../../src/core/clock';
+import { HERD_NAME } from '../../src/render/husk/herd';
+import { CORE_COLOR } from '../../src/render/husk/pure/frame';
+import { newRun } from '../../src/core/rules';
+import { wallsAt } from '../../src/core/timeline';
+import { createWorld } from '../../src/core/world';
 import * as THREE from 'three';
 import type { GraphicsView } from '../../src/render/gfx/controller';
 import { finishPlan } from '../../src/render/gfx/finishPlan';
@@ -86,10 +109,12 @@ test("the views Phase 4 needed after the new light come as one block after the v
   expect(shotsWanted('?shots=1&only=exit-day,shaft-night')).toEqual(['shaft-night', 'exit-day']);
 });
 
-test('shotOrder: the names as they come, the ending last (its morning light stays to the run\'s end)', () => {
+test('shotOrder: the names as they come, a follower straight after its leader, the ending last (its morning light stays to the run\'s end)', () => {
   expect(shotOrder(SHOTS).at(-1)).toBe('ending');
   expect(shotOrder(SHOTS).slice(0, 11)).toEqual(SHOTS.slice(0, 11)); // nothing before the ending moves
-  expect(shotOrder(SHOTS)).toEqual([...SHOTS.filter((n) => n !== 'ending'), 'ending']);
+  const led = (n: ShotName): boolean => FOLLOWS[n] !== undefined;
+  expect(shotOrder(SHOTS).filter((n) => !led(n))).toEqual([...SHOTS.filter((n) => n !== 'ending' && !led(n)), 'ending']);
+  expect(shotOrder(['husk-night-10-twin'])).toEqual(['husk-night-10-twin']); // a follower without its leader stays (and skips itself)
   expect([...shotOrder(SHOTS)].sort()).toEqual([...SHOTS].sort()); // none lost or added
   expect(shotOrder(['ending', 'base-dusk'])).toEqual(['base-dusk', 'ending']);
   expect(shotOrder(['base-dusk', 'exit-day'])).toEqual(['base-dusk', 'exit-day']);
@@ -282,6 +307,22 @@ describe('the Husk views\' corridor (M-7): on a maze walled everywhere but where
     expect(huskCorridor(bare, START)).toBeNull();
   });
 
+  test('huskCorridor with the far views\' depths: a straight run past 36 m and a wall level with 30, 34 and 36 m', () => {
+    const walls = shut();
+    // Nine steps east: 36 m, the Husk's cell at 36 m but not the one past it. The near views' corridor all the same.
+    const end = dig(walls, START, 'E', 9);
+    expect(huskCorridor(walls, START, HUSK_FAR_DEPTHS)).toBeNull();
+    expect(huskCorridor(walls, START)).toEqual({ cell: START, d: 'E' });
+    // The tenth: 40 m.
+    dig(walls, end, 'E', 1);
+    expect(huskCorridor(walls, START, HUSK_FAR_DEPTHS)).toEqual({ cell: START, d: 'E' });
+    // No wall level with 34 m and 36 m: open both sides of the cell 9 on (34..38 m), where their crops fall; looking back
+    // west from the run's far end the same is the cell 9 on that way, so it is opened too.
+    for (const col of [19, 11]) walls[edgeOfSide(cellIdx(col, 10), 'N')] = walls[edgeOfSide(cellIdx(col, 10), 'S')] = 0;
+    expect(huskCorridor(walls, START, HUSK_FAR_DEPTHS)).toBeNull();
+    expect(huskCorridor(walls, START)).toEqual({ cell: START, d: 'E' }); // the near views do not look there
+  });
+
   test('nearestBy: the first cell by open steps that the test takes, not the start, and the way the last step went', () => {
     const walls = shut();
     const end = dig(walls, START, 'E', 2);
@@ -297,17 +338,617 @@ describe('the Husk views\' corridor (M-7): on a maze walled everywhere but where
   });
 });
 
+test("Task 9's far views: a Husk at 30, 34 and 36 m at night with the lantern out (huskAt), down a corridor the bench's seed has", () => {
+  expect(HUSK_FAR_VIEWS).toEqual(['husk-night-30', 'husk-night-34', 'husk-night-36']);
+  expect(HUSK_FAR_DEPTHS).toEqual([30, 34, 36]);
+  // Among the views, once each. scripts/shots.mjs names each picture from its SHOT line, so the order is not pinned.
+  for (const v of HUSK_FAR_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
+  expect(shotsWanted('?shots=1&only=husk-night-36,husk-night-30')).toEqual(['husk-night-30', 'husk-night-36']);
+  // Each is huskAt(NIGHT, m), the near views' night with the lantern out (huskAt's default), and so stage 1b's crops.
+  const src = readFileSync(new URL('../../src/dev/shots.ts', import.meta.url), 'utf8');
+  HUSK_FAR_DEPTHS.forEach((m, i) => expect(src).toContain(`'${HUSK_FAR_VIEWS[i]}': huskAt(NIGHT, ${m}),`));
+  for (const m of [10, 20]) expect(src).toContain(`'husk-night-${m}': huskAt(NIGHT, ${m}),`);
+  // huskAt stands a far view's Husk down a corridor of the far depths, and the near views' down their own as before.
+  for (const m of HUSK_FAR_DEPTHS) expect(huskDepths(m)).toBe(HUSK_FAR_DEPTHS);
+  for (const m of [10, 20]) expect(huskDepths(m)).toEqual([10, 20]);
+  // The bench's seed, at the views' night (day 1, a second after the rise), has one, so no far view is skipped there.
+  const world = createWorld(BENCH_SEED), tp = { day: 1, phase: 'night' as const, t: CONFIG.NIGHTS.riseAt + 1 };
+  const walls = wallsAt(world, tp, newRun()), far = huskCorridor(walls, cellIdx(MID, CONFIG.YARD_MIN - 1), HUSK_FAR_DEPTHS);
+  expect(far).not.toBeNull();
+  expect(openSteps(walls, far!.cell, far!.d)).toBeGreaterThanOrEqual(10);
+  for (const m of HUSK_FAR_DEPTHS) expect(wallBeside(walls, far!.cell, far!.d, m)).not.toBeNull();
+});
+
+/** The views stage 5 Part B appends after S3_T15_VIEWS, block by block: every block before them counts its place from the end past these. */
+const partB = (): number => NIGHT_TWIN_VIEWS.length + TRACK_VIEWS.length + WIND_VIEWS.length;
+
 test('R8-1: the night views measured against today, appended at the end of the views', () => {
   expect(NIGHT_TODAY_VIEWS).toEqual([
     'page-night-5', 'page-night-15', 'husk-night-10', 'husk-night-20', 'husk-night-10-lantern', 'husk-night-20-lantern',
   ]);
-  expect(SHOTS.slice(-NIGHT_TODAY_VIEWS.length - T8_PREVIEWS.length, -T8_PREVIEWS.length)).toEqual(NIGHT_TODAY_VIEWS);
+  const after = T8_PREVIEWS.length + T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length + S3_T15_VIEWS.length + partB();
+  expect(SHOTS.slice(-NIGHT_TODAY_VIEWS.length - after, -after)).toEqual(NIGHT_TODAY_VIEWS);
   expect(shotsWanted('?shots=1&only=husk-night-20-lantern,page-night-5')).toEqual(['page-night-5', 'husk-night-20-lantern']);
 });
 
-test("Task 8's previews come last: the story's dark at night, the burn's Husk, and EMBER's gate and burrow", () => {
+test("Task 8's previews come next: the story's dark at night, the burn's Husk, and EMBER's gate and burrow", () => {
   expect(T8_PREVIEWS).toEqual(['story-dark-night', 'husk-burns', 'ember-gate', 'ember-burrow']);
-  expect(SHOTS.slice(-T8_PREVIEWS.length)).toEqual(T8_PREVIEWS);
+  const later = T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length + S3_T15_VIEWS.length + partB();
+  expect(SHOTS.slice(-T8_PREVIEWS.length - later, -later)).toEqual(T8_PREVIEWS);
+});
+
+test("stage 2 Task 13's story views come next: the runner test's intro from its post, on Mara and down the course", () => {
+  expect(T13_VIEWS).toEqual(['story-post', 'story-post-course']);
+  const later = T14_VIEWS.length + S3_T14_VIEWS.length + S3_T15_VIEWS.length + partB();
+  expect(SHOTS.slice(-T13_VIEWS.length - later, -later)).toEqual(T13_VIEWS);
+  expect(shotsWanted('?shots=1&only=story-post-course,story-post')).toEqual(['story-post', 'story-post-course']);
+});
+
+test("stage 2 Task 14's compile checks come next: the fields sown and ripe, and the cage's first rise", () => {
+  expect(T14_VIEWS).toEqual(['fields-sown', 'fields-ripe', 'cage-rise']);
+  const later = S3_T14_VIEWS.length + S3_T15_VIEWS.length + partB();
+  expect(SHOTS.slice(-T14_VIEWS.length - later, -later)).toEqual(T14_VIEWS);
+  expect(shotsWanted('?shots=1&only=cage-rise,fields-sown')).toEqual(['fields-sown', 'cage-rise']);
+});
+
+test("stage 3 Task 14's views come next: the maze's first minute (a compile check), a shut gate at 5 m by lantern, a landmark's foot, the longest ivy, a story prop by day", () => {
+  expect(S3_T14_VIEWS).toEqual(['maze-programs', 'gate-night-5-lantern', 'landmark-day', 'ivy-long-day', 'core-prop-day']);
+  expect(SHOTS.slice(-S3_T14_VIEWS.length - S3_T15_VIEWS.length - partB(), -S3_T15_VIEWS.length - partB())).toEqual(S3_T14_VIEWS);
+  expect(shotsWanted('?shots=1&only=maze-programs')).toEqual(['maze-programs']);
+  expect(shotsWanted('?shots=1&only=gate-night-5-lantern')).toEqual(['gate-night-5-lantern']);
+  expect(shotsWanted('?shots=1&only=ivy-long-day,landmark-day')).toEqual(['landmark-day', 'ivy-long-day']);
+});
+
+test("stage 5 Part B's no-Husk twin comes next: husk-night-10 with the herd hidden, shot straight after it", () => {
+  expect(NIGHT_TWIN_VIEWS).toEqual(['husk-night-10-twin']);
+  expect(SHOTS.slice(-partB(), -partB() + NIGHT_TWIN_VIEWS.length)).toEqual(NIGHT_TWIN_VIEWS);
+  expect(FOLLOWS['husk-night-10-twin']).toBe('husk-night-10');
+  // the same view, huskAt's at the same night, depth and lantern, with no Husk
+  const src = source('dev/shots.ts');
+  expect(src).toContain("'husk-night-10': huskAt(NIGHT, 10),");
+  expect(src).toContain('huskAt(NIGHT, 10, false, false)(game)');
+});
+
+test('washOf: the Husk\'s own share of a crop, channel by channel', () => {
+  expect(washOf([0.05, 0.09, 0.14], [0.03, 0.06, 0.13])).toEqual([0.02, 0.03, 0.01]);
+});
+test('greenRule: G ≥ 1.10 R and G ≥ 1.20 B, never dividing by a dark channel', () => {
+  expect(greenRule([0.02, 0.03, 0.01])).toEqual({ gr: 1.5, gb: 3, pass: true });
+  expect(greenRule([0.049, 0.095, 0.142]).pass).toBe(false);          // G/B 0.669
+  expect(greenRule([0.02, 0.0221, 0.0184]).pass).toBe(true);          // just over 1.10 and 1.20
+  expect(greenRule([-0.002, 0.02, 0])).toEqual({ gr: null, gb: null, pass: true });
+  expect(greenRule([0.01, 0, 0.01]).pass).toBe(false);                // no green at all
+});
+test('a twin and its pair share one page: asking for the twin shoots both, back to back', () => {
+  expect(shotOrder(shotsWanted('?only=husk-night-10-twin')!)).toEqual(['husk-night-10', 'husk-night-10-twin']);
+  const all = shotOrder([...SHOTS]);
+  expect(all.indexOf('husk-night-10-twin')).toBe(all.indexOf('husk-night-10') + 1);
+  expect(shotsWanted('?only=husk-night-10')).toEqual(['husk-night-10']); // the pair alone is as before
+});
+
+describe('twinFault: the twin\'s guard on each frame it reads, the first reading taken just after the night\'s clear()', () => {
+  const at = { day: 1, phase: 'night', t: 12 } as const;
+  const clean: TwinReading = { husks: 0, shown: 0, packed: 0, lit: 0, clock: at, bakes: 0 };
+
+  test('none on a clean twin: no Husk, no figure shown or packed, no light lit, the clock where the clear left it', () => {
+    expect(twinFault([clean, { ...clean, clock: { ...at } }, clean])).toBeNull();
+  });
+  test.each([
+    ['the night has a Husk', { husks: 1 }, 'a Husk is in the twin: the night has 1'],
+    ['a figure is shown', { shown: 1 }, 'a Husk is in the twin: 1 figure shown'],
+    ['a figure is packed', { packed: 2 }, 'a Husk is in the twin: the herd packs 2'],
+    ['a light is lit', { lit: 1 }, 'a Husk is in the twin: 1 of its lights lit'],
+    ['the clock moved since the clear', { clock: { ...at, t: 12.02 } }, 'the clock moved in the twin: day 1 night 12 to day 1 night 12.02'],
+    ['the light baked since the pair\'s jump (review 1, Important 1)', { bakes: 1 }, 'the light baked in the twin: 1 bake since its pair\'s jump'],
+  ] as const)('a fault when %s, on any frame read', (_, fault, why) => {
+    expect(twinFault([clean, clean])).toBeNull();
+    expect(twinFault([clean, { ...clean, ...fault }, clean])).toBe(why);
+  });
+  test('the first fault: by the frames in order, then the checks in order', () => {
+    expect(twinFault([clean, { ...clean, clock: { ...at, t: 13 } }, { ...clean, lit: 1 }])).toBe('the clock moved in the twin: day 1 night 12 to day 1 night 13');
+    expect(twinFault([clean, { ...clean, lit: 1, husks: 1 }])).toBe('a Husk is in the twin: the night has 1');
+    expect(twinFault([clean, { ...clean, bakes: 2, clock: { ...at, t: 13 } }])).toBe('the clock moved in the twin: day 1 night 12 to day 1 night 13');
+    expect(twinFault([{ ...clean, bakes: 2 }])).toBe('the light baked in the twin: 2 bakes since its pair\'s jump'); // the first reading too
+  });
+  test('the capture moment: the clock held, then the night cleared, then its first reading; every frame read after it checked', () => {
+    const text = source('dev/shots.ts');
+    const start = text.indexOf('function hideHerd(');
+    expect(start).toBeGreaterThan(-1);
+    const body = text.slice(start, text.indexOf('\n}\n', start));
+    const steps = ['game.timeScale = 0;', 'game.night.clear();', 'const seen = [twinReading(game, bakes())];', 'const guard = '].map((s) => body.indexOf(s));
+    for (const i of steps) expect(i).toBeGreaterThan(-1);
+    expect([...steps].sort((a, b) => a - b)).toEqual(steps);
+    const reader = text.slice(text.indexOf('function frameReader('), text.indexOf('\n}\n', text.indexOf('function frameReader(')));
+    expect(reader).toContain('viewGuard?.();');
+    expect(text).toContain('const { guard, after } = hideHerd(game);\n    viewGuard = guard;');
+  });
+});
+
+describe('the light\'s bakes, counted from the page\'s ENV lines (review 1, Important 1)', () => {
+  test('envLine: a bake\'s line counts, the build\'s does not, any other line is not one', () => {
+    expect(envLine('ENV {"mode":"live","ms":16.7}')).toEqual({ mode: 'live', bake: true });
+    expect(envLine('ENV {"build":41.2,"timed":3.1,"mode":"held"}')).toEqual({ mode: 'held', bake: false });
+    expect(envLine('ENV {"build":0,"timed":null}')).toEqual({ mode: null, bake: false });
+    expect(envLine('SHOT husk-night-10 {}')).toBeNull();
+    expect(envLine(42)).toBeNull();
+  });
+  test('the twin counts from its pair\'s jump: jump marks the count as it ends, after a night\'s frames and clear', () => {
+    const text = source('dev/shots.ts');
+    const watch = text.slice(text.indexOf('function watchEnv('), text.indexOf('\n}\n', text.indexOf('function watchEnv(')));
+    expect(watch).toContain('envLine(args[0])');
+    expect(watch).toContain('envBakes++');
+    const start = text.indexOf('async function jump(');
+    const body = text.slice(start, text.indexOf('\n}\n', start));
+    const steps = ['game.clock.jumpTo(tp);', 'game.night.clear();', 'jumpBakes = envBakes;'].map((s) => body.indexOf(s));
+    for (const i of steps) expect(i).toBeGreaterThan(-1);
+    expect([...steps].sort((a, b) => a - b)).toEqual(steps);
+    expect(body).not.toMatch(/\breturn\b/); // no way out of jump that skips the mark
+  });
+});
+
+/** A game with what hideHerd reads: the night (its Husks, clear), the scene (the herd, a pool light), the clock and its scale. */
+function twinGame(herd = true): { game: Game; husks: unknown[]; light: THREE.PointLight } {
+  const scene = new THREE.Scene(), husks: unknown[] = [];
+  if (herd) {
+    const root = new THREE.Group();
+    root.name = HERD_NAME;
+    const mesh = new THREE.InstancedMesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial(), 4);
+    mesh.count = 0;
+    root.add(mesh);
+    scene.add(root);
+  }
+  const light = new THREE.PointLight(CORE_COLOR, 0, 6, 2);
+  scene.add(light);
+  const game = {
+    timeScale: 1,
+    night: { husks, clear: () => { husks.length = 0; } },
+    view: { scene },
+    clock: { timePoint: () => ({ day: 1, phase: 'night', t: 12 }) },
+  };
+  return { game: game as unknown as Game, husks, light };
+}
+const spoilt = (e: unknown): Error => new Error(`spoilt: ${String(e)}`);
+
+describe('the held clock is put back on every path (review 1, Minor 3): hideHerd through viewTurn, shoot\'s own turn', () => {
+  test('(i) a throw inside hideHerd: no herd in the scene, or a clear that throws; the scale is back and the throw goes on', () => {
+    const none = twinGame(false);
+    expect(() => hideHerd(none.game)).toThrow('the herd is not in the scene');
+    expect(none.game.timeScale).toBe(1);
+    const bad = twinGame();
+    bad.game.night.clear = () => { throw new Error('clear failed'); };
+    expect(() => hideHerd(bad.game)).toThrow('clear failed');
+    expect(bad.game.timeScale).toBe(1);
+  });
+  test('(ii) a guard skip: a Husk back, a light lit or a bake on a frame read; the shot throws its reason and the scale is back', async () => {
+    const cases: [string, (t: ReturnType<typeof twinGame>, bake: { n: number }) => void, string][] = [
+      ['a Husk', (t) => t.husks.push({}), 'a Husk is in the twin: the night has 1'],
+      ['a light', (t) => { t.light.intensity = 2; }, 'a Husk is in the twin: 1 of its lights lit'],
+      ['a bake', (_, bake) => { bake.n = 1; }, 'the light baked in the twin: 1 bake since its pair\'s jump'],
+    ];
+    for (const [, fault, why] of cases) {
+      const t = twinGame(), bake = { n: 0 };
+      const { guard, after } = hideHerd(t.game, () => bake.n);
+      await expect(viewTurn('husk-night-10-twin', 'husk-night-10', async () => after, async () => {
+        expect(t.game.timeScale).toBe(0);
+        guard(); // a clean frame
+        fault(t, bake);
+        guard();
+      }, spoilt)).rejects.toThrow(why);
+      expect(t.game.timeScale).toBe(1);
+    }
+  });
+  test('(iii) a taken failure: the picture never taken; the scale is back', async () => {
+    const t = twinGame();
+    const { after } = hideHerd(t.game);
+    await expect(viewTurn('husk-night-10-twin', 'husk-night-10', async () => after, async () => {
+      throw new Error('the picture was not taken');
+    }, spoilt)).rejects.toThrow('the picture was not taken');
+    expect(t.game.timeScale).toBe(1);
+  });
+  test('(iv) the normal path: held at 0 through the shot, the guard quiet on every frame, back after', async () => {
+    const t = twinGame();
+    t.game.timeScale = 0.5;
+    const { guard, after } = hideHerd(t.game);
+    let frames = 0;
+    await viewTurn('husk-night-10-twin', 'husk-night-10', async () => after, async () => {
+      for (; frames < 3; frames++) {
+        expect(t.game.timeScale).toBe(0);
+        guard();
+      }
+    }, spoilt);
+    expect(frames).toBe(3);
+    expect(t.game.timeScale).toBe(0.5);
+  });
+  test('the track\'s hold (heldAt) too: back after a throw in its view, and after its undo, even one that throws', async () => {
+    const game = { timeScale: 1 } as unknown as Game, tp = { day: 1, phase: 'dusk', t: 6 } as const;
+    await expect(heldAt(tp, () => async () => { throw new Error('no corridor'); })(game)).rejects.toThrow('no corridor');
+    expect(game.timeScale).toBe(1);
+    const after = await heldAt(tp, () => async () => async () => { throw new Error('undo failed'); })(game);
+    expect(game.timeScale).toBe(0);
+    await expect(after!()).rejects.toThrow('undo failed');
+    expect(game.timeScale).toBe(1);
+  });
+  test('shoot takes each view\'s turn through viewTurn, with the view shot just before', () => {
+    const text = source('dev/shots.ts');
+    const start = text.indexOf('export async function runShots(');
+    const body = text.slice(start, text.indexOf('\n}\n', start));
+    expect(body).toContain('await viewTurn(name, before, () => all[name](game),');
+  });
+});
+
+describe('the leader check (review 1, Minor 3): a follower is skipped unless its leader\'s SHOT came just before it', () => {
+  test('leaderFault: none for a view that follows nothing, or a follower straight after its leader', () => {
+    expect(leaderFault('husk-night-10', null)).toBeNull();
+    expect(leaderFault('husk-night-20', 'husk-night-10-twin')).toBeNull();
+    expect(leaderFault('husk-night-10-twin', 'husk-night-10')).toBeNull();
+  });
+  test('leaderFault: a follower first on the page, after a skip, or after another view', () => {
+    const why = 'husk-night-10-twin must follow husk-night-10';
+    expect(leaderFault('husk-night-10-twin', null)).toBe(why);
+    expect(leaderFault('husk-night-10-twin', 'husk-night-20')).toBe(why);
+  });
+  test('viewTurn skips the twin with its reason when the view before is not its pair, and sets nothing up', async () => {
+    let set = 0, shot = 0;
+    const turn = (before: ShotName | null) => viewTurn('husk-night-10-twin', before, async () => { set++; }, async () => { shot++; }, spoilt);
+    await expect(turn('husk-night-20')).rejects.toThrow('husk-night-10-twin must follow husk-night-10');
+    await expect(turn(null)).rejects.toThrow('husk-night-10-twin must follow husk-night-10');
+    expect([set, shot]).toEqual([0, 0]);
+    await turn('husk-night-10');
+    expect([set, shot]).toEqual([1, 1]);
+  });
+});
+
+test('DUSK_TRACK is stage 1b R8-7 track, in order', () => {
+  expect(DUSK_TRACK.map((p) => `${p.phase} ${p.t}`)).toEqual([
+    'dusk 0', 'dusk 6', 'dusk 12', 'dusk 20', 'dusk 28', 'dusk 36', 'dusk 45', 'dusk 50',
+    'dusk 55.2', 'dusk 56.8', 'dusk 58.4', 'dusk 60', 'night 3', 'night 6', 'night 12',
+  ]);
+});
+test('trackName and TRACK_VIEWS: the literal names are the computed ones, in order', () => {
+  expect(trackName('corridor', { day: 1, phase: 'dusk', t: 55.2 })).toBe('track-corridor-dusk-55.2');
+  expect(trackName('base', { day: 1, phase: 'night', t: 3 })).toBe('track-base-night-3');
+  const points = [...DUSK_TRACK, DAWN_INFO];
+  expect([...TRACK_VIEWS]).toEqual([...points.map((p) => trackName('corridor', p)), ...points.map((p) => trackName('base', p))]);
+  for (const v of TRACK_VIEWS) expect(SHOTS).toContain(v);
+});
+test('trackFaults: a rise over 3 % and over 1/255 fails, against the previous and the darkest', () => {
+  expect(trackFaults([0.1, 0.1, 0.104], 0.05)).toEqual([{ at: 2, against: 'previous', by: 0.004 }, { at: 2, against: 'darkest', by: 0.004 }]);
+  expect(trackFaults([0.1, 0.1, 0.1038], 0.05)).toEqual([]); // 3.8 % but under 1/255
+  expect(trackFaults([0.01, 0.0103], 0.005)).toEqual([]);    // 3 % exactly, and under 1/255
+});
+test('trackFaults: darker than the settled night by over 3 % and over 1/255 fails', () => {
+  expect(trackFaults([0.1, 0.05], 0.06)).toEqual([{ at: 1, against: 'settled', by: -0.01 }]);
+});
+
+test("the dusk track comes next: every point on day 1, the corridor's then the base's, each at its point on a held clock", () => {
+  expect(SHOTS.slice(-TRACK_VIEWS.length - WIND_VIEWS.length, -WIND_VIEWS.length)).toEqual(TRACK_VIEWS);
+  expect(TRACK_VIEWS).toHaveLength(32);
+  expect([...DUSK_TRACK, DAWN_INFO].every((p) => p.day === 1)).toBe(true);
+  expect(DAWN_INFO).toEqual({ day: 1, phase: 'dawn', t: 3 });
+  expect(shotsWanted('?only=track-corridor-night-12,track-corridor-dusk-0')).toEqual(['track-corridor-dusk-0', 'track-corridor-night-12']);
+});
+test('clockOff: a track view\'s clock at its point within TRACK_SLACK s is none; off it, or another phase or day, says why', () => {
+  const tp = { day: 1, phase: 'dusk', t: 55.2 } as const;
+  expect(TRACK_SLACK).toBe(0.05);
+  expect(clockOff(tp, tp)).toBeNull();
+  expect(clockOff(tp, { ...tp, t: 55.25 })).toBeNull();
+  expect(clockOff(tp, { ...tp, t: 55.26 })).toBe('the clock read day 1 dusk 55.26 at the shot, not day 1 dusk 55.2');
+  expect(clockOff(tp, { ...tp, phase: 'night' })).toBe('the clock read day 1 night 55.2 at the shot, not day 1 dusk 55.2');
+  expect(clockOff(tp, { ...tp, day: 2 })).toBe('the clock read day 2 dusk 55.2 at the shot, not day 1 dusk 55.2');
+});
+
+describe('stage 3 Task 14\'s picture checks (fix round 1): on a maze walled everywhere but where opened', () => {
+  const shut = (): Uint8Array => new Uint8Array(EDGE_COUNT).fill(1);
+  const open = (walls: Uint8Array, cell: number, d: Dir): void => void (walls[edgeOfSide(cell, d)] = 0);
+  const from = cellIdx(MID, CONFIG.YARD_MIN - 1);
+  const FACE = WALL_FACE;
+
+  test('landmarkView (F-8): the nearest landmark on one wall, corners skipped, straight on at its foot from across its cell', () => {
+    const near = cellIdx(MID + 1, CONFIG.YARD_MIN - 2), far = cellIdx(MID + 6, CONFIG.YARD_MIN - 6);
+    expect(landmarkView([near], ['NE'], shut(), from)).toBeNull(); // in a corner
+    const walls = shut();
+    let v = landmarkView([near, far], ['NE', 'N'], walls, from)!;
+    expect(v.index).toBe(1);
+    // walled behind: the eye backs off to the clearance from the cell's far face, facing north, looking down at the foot
+    const c = cellCenter(far);
+    expect(v.x).toBeCloseTo(c.x, 9);
+    expect(v.z - c.z).toBeCloseTo(FACE - 0.5, 9);
+    expect(v.yaw).toBeCloseTo(0, 9);
+    expect(v.pitch).toBeLessThan(0);
+    expect(v.pitch).toBeCloseTo(Math.atan2(0.9 - CONFIG.PLAYER.eye, FACE + (FACE - 0.5)), 9);
+    // open behind it: back up to 4 m from the cell's middle
+    open(walls, far, 'S');
+    v = landmarkView([near, far], ['NE', 'N'], walls, from)!;
+    expect(v.z - c.z).toBeCloseTo(4, 9);
+    // an east wall's: facing east, backed off west
+    v = landmarkView([far], ['E'], walls, from)!;
+    expect(v.yaw).toBeCloseTo(Math.PI / 2, 9);
+    expect(c.x - v.x).toBeCloseTo(FACE - 0.5, 9);
+  });
+
+  test('longIvyView (ledger 161): the longest hanging curtain on a face along a straight corridor, from two cells down it, looking back', () => {
+    const a = cellIdx(MID + 3, CONFIG.YARD_MIN - 10), b = cellIdx(MID - 4, CONFIG.YARD_MIN - 20);
+    const faces = [{ cell: a, side: 'N' as Dir, reach: 20 }, { cell: b, side: 'E' as Dir, reach: 28 }];
+    expect(longIvyView(faces, shut())).toBeNull(); // no corridor along either face
+    const walls = shut();
+    open(walls, a, 'W');
+    open(walls, neighbor(a, 'W'), 'W'); // two cells west along a's north face
+    let v = longIvyView(faces, walls)!;
+    expect(v.face).toBe(0);
+    const e = cellCenter(neighbor(neighbor(a, 'W'), 'W'));
+    expect([v.x, v.z]).toEqual([e.x, e.z]);
+    expect(v.yaw).toBeCloseTo(Math.PI / 2, 9); // looking back east, the curtain on the left wall ahead
+    // the longer one, once its corridor runs two cells (south along its east face)
+    open(walls, b, 'S');
+    expect(longIvyView(faces, walls)!.face).toBe(0); // one cell is not enough
+    open(walls, neighbor(b, 'S'), 'S');
+    v = longIvyView(faces, walls)!;
+    expect(v.face).toBe(1);
+    const f = cellCenter(neighbor(neighbor(b, 'S'), 'S'));
+    expect([v.x, v.z]).toEqual([f.x, f.z]);
+    expect(v.yaw).toBeCloseTo(0, 9); // looking back north
+  });
+});
+
+test("maze-programs counts its before at the run's first frame, its first wait: all the build made, the warms at the end of its task too (jtidy)", () => {
+  const text = source('dev/shots.ts');
+  const start = text.indexOf("'maze-programs': async (game) => {");
+  expect(start).toBeGreaterThan(-1);
+  const view = text.slice(start, text.indexOf('\n    },\n', start));
+  const firstAwait = view.indexOf('await ');
+  expect(view.slice(firstAwait)).toMatch(/^await atFirstDraw\(game\.view, \(\) => \{/); // nothing of the view's before it
+  const counted = view.slice(firstAwait, view.indexOf('});', firstAwait));
+  for (const read of ['programsBefore = programCount(game);', 'programsSeen = programsOf(game);']) {
+    expect(counted, read).toContain(read);
+    expect(view.indexOf(read), read).toBe(view.lastIndexOf(read)); // read there alone
+  }
+});
+
+test('atFirstDraw: `fn` once, just before the kit\'s next frame is drawn, which is drawn as ever; resolved once it is; the draws after are the kit\'s own', async () => {
+  const log: string[] = [];
+  const own = (): void => void log.push('draw');
+  const kit = { draw: own };
+  let done = false;
+  const counted = atFirstDraw(kit, () => log.push('fn')).then(() => (done = true));
+  expect(log).toEqual([]); // nothing until the frame: the build's task, and its warms, are not over yet
+  await Promise.resolve();
+  expect(done).toBe(false);
+  kit.draw(); // the run's first frame
+  expect(log).toEqual(['fn', 'draw']);
+  expect(kit.draw).toBe(own); // put back as it was
+  await counted;
+  expect(done).toBe(true);
+  kit.draw();
+  expect(log).toEqual(['fn', 'draw', 'draw']);
+  // A first frame that throws is still the frame: it is resolved, its error the frame's own.
+  const failing = { draw: (): void => { throw new Error('the frame failed'); } };
+  const after = atFirstDraw(failing, () => {});
+  expect(() => failing.draw()).toThrow('the frame failed');
+  await expect(after).resolves.toBeUndefined();
+});
+
+test('addedPrograms names the programs made since `before` (by identity), each by its shader and its cache key\'s end', () => {
+  const p = (name: string, cacheKey: string): { name: string; cacheKey: string } => ({ name, cacheKey });
+  const wall = p('MeshStandardMaterial', 'a,b,c,mz:wall'), floor = p('MeshStandardMaterial', 'a,b,c,mz:floor');
+  const before = [wall, floor];
+  expect(addedPrograms(before, [wall, floor])).toEqual([]);
+  expect(addedPrograms(before, [floor])).toEqual([]); // one released: nothing made
+  const mist = p('ShaderMaterial', `${'x'.repeat(80)},mz:mist-sheet`);
+  expect(addedPrograms(before, [wall, mist, floor])).toEqual([`ShaderMaterial …${mist.cacheKey.slice(-48)}`]);
+  expect(addedPrograms(before, [wall, p('MeshStandardMaterial', 'a,b,c,mz:wall')])).toHaveLength(1); // a new program, same key
+});
+
+test("stage 3 Task 15's views come next: the dusk deep in a corridor, level and looking up, through a gate, the Yard's wall tops, a north-south corridor at noon and morning, the rescue's dawn at the scene's dark and lighter, and a long corridor's dusk clear of every door", () => {
+  expect(S3_T15_VIEWS).toEqual([
+    'maze-dusk', 'maze-dusk-up', 'gate-dusk', 'yard-dusk-tops', 'corridor-ns-noon', 'corridor-ns-morning', 'rescue-dawn-30', 'rescue-dawn-70',
+    'corridor-dusk-deep',
+  ]);
+  expect(SHOTS.slice(-S3_T15_VIEWS.length - partB(), -partB())).toEqual(S3_T15_VIEWS); // stage 5 Part B's blocks follow
+  expect(shotsWanted('?shots=1&only=gate-dusk,maze-dusk')).toEqual(['maze-dusk', 'gate-dusk']);
+  // the rescue's dawn is dawnSafe as the story plays it: its lights cue 0.3, then 0.7 (story/scenes/act2.ts)
+  const src = source('dev/shots.ts');
+  expect(src).toContain("'rescue-dawn-30': rescueDawn(0.3),");
+  expect(src).toContain("'rescue-dawn-70': rescueDawn(0.7),");
+  const act2 = source('story/scenes/act2.ts');
+  expect(act2).toContain("{ t: 0, kind: 'lights', level: 0.3, over: 0 },");
+  expect(act2).toContain("{ t: 0.4, kind: 'lights', level: 0.7, over: 10 },");
+});
+
+describe('stage 3 Task 15\'s views: on a maze walled everywhere but where opened', () => {
+  const shut = (): Uint8Array => new Uint8Array(EDGE_COUNT).fill(1);
+  const open = (walls: Uint8Array, cell: number, d: Dir): void => void (walls[edgeOfSide(cell, d)] = 0);
+  const from = cellIdx(MID, CONFIG.YARD_MIN - 1);
+  /** Opens the way from `cell` `n` steps toward `d`; the cell it ends in. */
+  const run = (walls: Uint8Array, cell: number, d: Dir, n: number): number => {
+    for (let i = 0; i < n; i++, cell = neighbor(cell, d)) open(walls, cell, d);
+    return cell;
+  };
+  const full = (cell: number): boolean => { const c = cellCenter(cell); return placeShare(c.x, c.z) === 1; };
+
+  test('deepView: the nearest cell in the corridor\'s full fog with a straight way on, not back, of `run` steps; looking down the longest', () => {
+    expect(deepView(shut(), from, 3)).toBeNull();
+    const walls = shut();
+    const a = run(walls, from, 'N', 2); // two cells in: placeShare under 1, and nothing longer than 2 on
+    expect(full(a)).toBe(false);
+    expect(deepView(walls, from, 3)).toBeNull();
+    const b = run(walls, a, 'N', 1); // 12 m in: the fog full, and the way on north is shut
+    expect(full(b)).toBe(true);
+    run(walls, b, 'E', 3);
+    run(walls, b, 'W', 4);
+    expect(deepView(walls, from, 3)).toEqual({ cell: b, d: 'W' }); // the longer way on; back south never counts
+    expect(deepView(walls, from, 5)).toBeNull();
+    run(walls, neighbor(b, 'E'), 'N', 6); // a longer way on from the next cell: still the nearer cell
+    expect(deepView(walls, from, 3)).toEqual({ cell: b, d: 'W' });
+  });
+
+  test('nsCorridor: the nearest cell in the full fog with `ahead` steps open north and `behind` south, so no wall across shades it', () => {
+    expect(nsCorridor(shut(), from, 4, 3)).toBeNull();
+    const walls = shut();
+    const top = run(walls, from, 'N', 10);
+    const at = nsCorridor(walls, from, 4, 3)!;
+    expect(full(at)).toBe(true);
+    let c = at, behind = 0, ahead = 0;
+    for (; c !== from; c = neighbor(c, 'S')) behind++;
+    for (c = at; c !== top; c = neighbor(c, 'N')) ahead++;
+    expect(behind).toBeGreaterThanOrEqual(3);
+    expect(ahead).toBeGreaterThanOrEqual(4);
+    expect(nsCorridor(walls, from, 11, 0)).toBeNull();
+  });
+
+  test('rescueCache: the nearest dead end the story could cache in, in the full fog, its way out straight for `out` steps', () => {
+    const walls = shut();
+    const end = run(walls, from, 'N', 6); // a dead end 6 cells north of the gate's outside cell
+    expect(rescueCache(walls, from, 2, () => true)).toBe(end);
+    expect(rescueCache(walls, from, 2, (c) => c !== end)).toBeNull(); // the story's barred cells are kept out
+    expect(rescueCache(walls, from, 7, () => true)).toBeNull();
+    run(walls, end, 'E', 1); // no longer a dead end: its east neighbour is one, but its way out runs a single step
+    expect(rescueCache(walls, from, 2, () => true)).toBeNull();
+  });
+
+  test('corridor-dusk-deep is Task 15\'s last view, and no view before it moves, in SHOTS or in the order they are shot (shotOrder)', () => {
+    // Stage 5 Part B's blocks follow Task 15's (merged after it): corridor-dusk-deep is the last before them.
+    expect(SHOTS.at(-1 - partB())).toBe('corridor-dusk-deep');
+    expect(SHOTS.filter((n) => n === 'corridor-dusk-deep')).toHaveLength(1);
+    const before = SHOTS.filter((n) => n !== 'corridor-dusk-deep'); // SHOTS as it was
+    const order = shotOrder(SHOTS);
+    // shot last of the views before Part B's, whose twin goes with its pair: then the track, the wind pairs, the ending
+    expect(order.slice(order.indexOf('corridor-dusk-deep') + 1)).toEqual([...TRACK_VIEWS, ...WIND_VIEWS, 'ending']);
+    expect(order.filter((n) => n !== 'corridor-dusk-deep')).toEqual(shotOrder(before));
+  });
+
+  test('deepView takes the cells it may stand in (`ok`); without one, the corridor\'s full fog as before (maze-dusk)', () => {
+    const walls = shut();
+    const a = run(walls, from, 'N', 3); // 12 m in: the full fog
+    run(walls, a, 'W', 3);
+    const b = run(walls, a, 'E', 1);
+    run(walls, b, 'N', 4);
+    expect(deepView(walls, from, 3)).toEqual({ cell: a, d: 'W' });
+    expect(deepView(walls, from, 3, (c) => c !== a)).toEqual({ cell: b, d: 'N' }); // a kept out: the next with a way on
+    expect(deepView(walls, from, 3, () => false)).toBeNull();
+  });
+
+  test('clearOfDoors: in the corridor\'s own placed fog and DEEP_CLEAR m or more from every door; doorsOf: the Yard\'s four gates, the exit and the core door', () => {
+    expect(DEEP_CLEAR).toBe(20);
+    const world = createWorld(BENCH_SEED), doors = doorsOf(world);
+    const { cell, side } = world.exit, e = cellCenter(cell), [ux, uz] = SIDE_UNIT[side];
+    const [p, q] = edgeCells(world.base.sealed.door).map(cellCenter);
+    expect(doors).toEqual([...YARD_GATES, { x: e.x + ux * (CONFIG.CELL / 2), z: e.z + uz * (CONFIG.CELL / 2) }, { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 }]);
+    const exitIn = cell, coreIn = edgeCells(world.base.sealed.door)[0];
+    expect(clearOfDoors(doors, exitIn)).toBe(false); // the exit's own cell, 2 m from its door
+    expect(clearOfDoors(doors, coreIn)).toBe(false);
+    expect(clearOfDoors(doors, from)).toBe(false); // outside the north gate
+    expect(clearOfDoors(doors, cellIdx(MID, CONFIG.YARD_MIN - 6))).toBe(true); // 22 m out: the corridor's own fog, the gate 22 m off
+    expect(clearOfDoors(doors, cellIdx(MID, CONFIG.YARD_MIN - 5))).toBe(false); // 18 m out: under 20
+  });
+
+  test('on the shots\' seed, at dusk, corridor-dusk-deep stands 20 m or more from every gate, the exit and the core door, in the corridor\'s own fog, looking down DEEP_LONG steps or more', () => {
+    expect(DEEP_LONG).toBeGreaterThanOrEqual(8); // a long corridor, as maze-dusk.jpg looks down: 32 m or more
+    const world = createWorld(BENCH_SEED), walls = wallsAt(world, { day: 1, phase: 'dusk', t: CONFIG.DUSK / 3 }, newRun());
+    const v = deepView(walls, from, DEEP_LONG, (c) => clearOfDoors(doorsOf(world), c))!;
+    expect(v).not.toBeNull();
+    const at = cellCenter(v.cell);
+    // every door, worked out here and not through doorsOf: the Yard's gates, the exit's door on its outer wall, the core door
+    const { cell, side } = world.exit, e = cellCenter(cell), [ux, uz] = SIDE_UNIT[side];
+    const [p, q] = edgeCells(world.base.sealed.door).map(cellCenter);
+    const doors = [...YARD_GATES, { x: e.x + ux * 2, z: e.z + uz * 2 }, { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 }];
+    const nearest = Math.min(...doors.map((g) => Math.hypot(at.x - g.x, at.z - g.z)));
+    expect(nearest).toBeGreaterThanOrEqual(20);
+    expect(placedShare(at.x, at.z)).toBe(1);
+    expect(openSteps(walls, v.cell, v.d)).toBeGreaterThanOrEqual(DEEP_LONG);
+  });
+
+  test('on the shots\' seed, at the views\' times, every one finds its place: so none is skipped', () => {
+    const world = createWorld(BENCH_SEED), run1 = newRun();
+    const at = (phase: 'day' | 'dusk' | 'dawn', t: number) => wallsAt(world, { day: 1, phase, t }, run1);
+    const dusk = at('dusk', CONFIG.DUSK / 3);
+    const deep = deepView(dusk, from, 3)!;
+    expect(deep).not.toBeNull();
+    expect(full(deep.cell)).toBe(true);
+    expect(gateView(world.base.gateEdges, dusk, GATE_DUSK_SEEN)).not.toBeNull();
+    for (const t of [CONFIG.DAY * 0.1, CONFIG.DAY * 0.5]) expect(nsCorridor(at('day', t), from, 4, 3)).not.toBeNull();
+    const dawn = at('dawn', 0);
+    const cache = rescueCache(dawn, from, 2, (c) => trapCellOk(world, dawn, c));
+    expect(cache).not.toBeNull();
+    expect(full(cache!)).toBe(true);
+  });
+});
+
+describe('the shut gate at 5 m (stage 3 Task 14\'s Step 8 check, desktop-3a\'s ruling): on a maze walled everywhere but where opened', () => {
+  const MIDDLE = (CONFIG.YARD_MIN + CONFIG.YARD_MAX) / 2;
+  // the gates as mazeGen places them: each in the middle of a side of the Yard
+  const gates: Record<Dir, number> = {
+    N: edgeOfSide(cellIdx(MIDDLE, CONFIG.YARD_MIN), 'N'), E: edgeOfSide(cellIdx(CONFIG.YARD_MAX, MIDDLE), 'E'),
+    S: edgeOfSide(cellIdx(MIDDLE, CONFIG.YARD_MAX), 'S'), W: edgeOfSide(cellIdx(CONFIG.YARD_MIN, MIDDLE), 'W'),
+  };
+  const northOut = cellIdx(MIDDLE, CONFIG.YARD_MIN - 1), eastOut = cellIdx(CONFIG.YARD_MAX + 1, MIDDLE);
+  const shut = (): Uint8Array => new Uint8Array(EDGE_COUNT).fill(1);
+  const open = (walls: Uint8Array, cell: number, d: Dir): void => void (walls[edgeOfSide(cell, d)] = 0);
+  const half = CONFIG.CELL / 2;
+
+  test('no gate whose way out runs straight far enough: none', () => {
+    expect(gateView(gates, shut(), 5)).toBeNull();
+  });
+
+  test('the first gate in DIRS order whose way runs on: 5 m out from its line, facing it, the eye clear of the walls', () => {
+    const walls = shut();
+    open(walls, eastOut, 'E');
+    let v = gateView(gates, walls, 5)!;
+    const e = cellCenter(eastOut);
+    expect(v.gate).toBe('E');
+    expect(v.x - (e.x - half)).toBeCloseTo(5, 9); // the gate's line is the outside cell's west side
+    expect(v.z).toBeCloseTo(e.z, 9);
+    expect(v.yaw).toBeCloseTo(DIRS.indexOf('W') * (Math.PI / 2), 9);
+    open(walls, northOut, 'N');
+    v = gateView(gates, walls, 5)!;
+    const n = cellCenter(northOut);
+    expect(v.gate).toBe('N');
+    expect([v.x, n.z + half - v.z]).toEqual([n.x, 5]);
+    expect(v.yaw).toBeCloseTo(Math.PI, 9); // facing south
+    // 8 m stands the eye 6 m out from the outside cell's middle: past one open step less the clearance, so neither will do
+    expect(gateView(gates, walls, 8)).toBeNull();
+    open(walls, neighbor(eastOut, 'E'), 'E');
+    expect(gateView(gates, walls, 8)?.gate).toBe('E');
+  });
+
+  test('the walls beside, one a side across: the outside cell\'s own wall by the gate, past its corner post, where it is shut', () => {
+    const walls = shut();
+    open(walls, northOut, 'N');
+    const n = cellCenter(northOut), v = gateView(gates, walls, 5)!;
+    expect(v.walls.map((w) => w.side)).toEqual(['E', 'W']);
+    for (const { side, points } of v.walls) {
+      for (const p of points) {
+        expect(p.x).toBeCloseTo(n.x + (side === 'E' ? WALL_FACE : -WALL_FACE), 9);
+        expect(n.z + half - p.z).toBeGreaterThan(CONFIG.WALL_T / 2 + 0.2); // clear of the post at the gate's corner
+        expect(n.z + half - p.z).toBeLessThan(2);
+        expect([0.8, 2.2]).toContain(p.y);
+      }
+    }
+  });
+
+  test('the walls beside: the Yard\'s wall on the gate\'s own face, past the post, on a side the outside cell is open on', () => {
+    const walls = shut();
+    open(walls, northOut, 'N');
+    open(walls, northOut, 'W');
+    const n = cellCenter(northOut), v = gateView(gates, walls, 5)!;
+    const west = v.walls.find((w) => w.side === 'W')!.points, east = v.walls.find((w) => w.side === 'E')!.points;
+    for (const p of west) {
+      expect(p.z).toBeCloseTo(n.z + WALL_FACE, 9); // the Yard wall's outer face, the gate's line less half a wall
+      expect(n.x - p.x).toBeGreaterThan(half + CONFIG.WALL_T / 2 + 0.2); // west, past the corner post
+      expect(n.x - p.x).toBeLessThan(CONFIG.CELL + half);
+    }
+    for (const p of east) expect(p.x).toBeCloseTo(n.x + WALL_FACE, 9); // still shut on the east: its own wall
+  });
+
+  test('leafFace: the shut leaves\' face toward the gate\'s way out, inset from each end, over the band', () => {
+    const box = { min: { x: -2.3, y: 0, z: -0.25 }, max: { x: 2.3, y: 30, z: 0.25 } };
+    const north = leafFace(box, 'N', 0.8, 2.2, 0.7);
+    expect(new Set(north.map((p) => p.z))).toEqual(new Set([-0.25]));
+    expect(north.map((p) => p.x).sort((a, b) => a - b)).toEqual([-1.6, -1.6, 1.6, 1.6].map((x) => expect.closeTo(x, 9)));
+    expect(new Set(north.map((p) => p.y))).toEqual(new Set([0.8, 2.2]));
+    const east = leafFace({ min: { x: -0.25, y: 0, z: -2.3 }, max: { x: 0.25, y: 30, z: 2.3 } }, 'E', 0.8, 2.2, 0.7);
+    expect(new Set(east.map((p) => p.x))).toEqual(new Set([0.25]));
+    expect(Math.max(...east.map((p) => p.z))).toBeCloseTo(1.6, 9);
+  });
 });
 
 describe('pixelBox: the canvas pixels a box of world points covers (R8-1\'s crops)', () => {
@@ -451,4 +1092,361 @@ test('project: straight ahead is the middle of the frame, a point behind the len
   expect(mid.nx).toBeCloseTo(0, 9); expect(mid.ny).toBeCloseTo(0, 9); expect(mid.depth).toBeCloseTo(5, 9);
   expect(project(eye, 1.6, 0, 5, 1.7)).toBeNull();
   expect(project(eye, 1.6, 3, -5, 1.7)!.nx).toBeGreaterThan(0); // east of a north-facing eye is the right
+});
+
+describe('the piece mask (stage 3 Task 14: corridor-night p10 read without the pieces, the controller\'s ruling)', () => {
+  /** A w x h RGBA frame, each pixel grey `v(x, y)` (0..255). */
+  const grey = (w: number, h: number, v: (x: number, y: number) => number): Uint8ClampedArray => {
+    const out = new Uint8ClampedArray(4 * w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out.set([v(x, y), v(x, y), v(x, y), 255], 4 * (y * w + x));
+    return out;
+  };
+
+  test('maskedLuma: a frame with no mask in reads as lumaOf does, every cell kept', () => {
+    const frame = grey(4, 2, (x) => x * 60);
+    expect(maskedLuma(frame, 4, 2, new Uint8Array(8 * 4), 8, 4)).toEqual({ ...lumaOf(frame), kept: 1 });
+  });
+
+  test('maskedLuma: the frame\'s cells a mask pixel falls in are left out, at the mask\'s own scale', () => {
+    // a 4 x 2 frame, its right column black (the dark piece); the mask is 8 x 4, one pixel in at the right column's top cell
+    // and one at its bottom cell: both cells go, and the p10 is the rest's
+    const frame = grey(4, 2, (x) => (x === 3 ? 0 : 100 + x * 50));
+    const mask = new Uint8Array(8 * 4);
+    mask[0 * 8 + 7] = 1; // top-right cell (x 6..7, y 0..1)
+    mask[3 * 8 + 6] = 1; // bottom-right cell (x 6..7, y 2..3)
+    const kept = grey(3, 2, (x) => 100 + x * 50);
+    expect(maskedLuma(frame, 4, 2, mask, 8, 4)).toEqual({ ...lumaOf(kept), kept: 0.75 });
+    expect(lumaOf(frame).p10).toBe(0);
+    expect(maskedLuma(frame, 4, 2, mask, 8, 4).p10).toBeGreaterThan(0.39);
+  });
+
+  test('maskedLuma: a mask over the whole frame keeps nothing', () => {
+    expect(maskedLuma(grey(2, 2, () => 9), 2, 2, new Uint8Array(4).fill(1), 2, 2)).toEqual({ mean: 0, p10: 0, p90: 0, kept: 0 });
+  });
+
+  test('pieceMeshes: the gate leaves, the vault doors, the core door, the lock slabs and the plaques (F-7\'s pieces), not the marks', () => {
+    const box = new THREE.BoxGeometry(), mat = new THREE.MeshBasicMaterial();
+    const mesh = (name: string): THREE.Mesh => Object.assign(new THREE.Mesh(box, mat), { name });
+    const glyph = (n: string) => {
+      const group = new THREE.Group(), inner = new THREE.Group();
+      const marks = [mesh(`${n} mark`), mesh(`${n} inner mark`)];
+      group.add(mesh(`${n} plaque`), marks[0]);
+      inner.add(mesh(`${n} inner plaque`), marks[1]);
+      return { group, inner, marks, material: new THREE.MeshStandardMaterial(), pulsing: false };
+    };
+    const lock = Object.assign(new THREE.InstancedMesh(box, mat, 2), { name: 'lockSlabs' });
+    const maze = {
+      gateLeaves: [mesh('leaf 0'), mesh('leaf 1')], vaultDoors: [mesh('door 0')], coreDoor: mesh('core door'),
+      locks: { mesh: lock }, vaultGlyphs: [glyph('vault 0')], coreGlyph: glyph('core'),
+    };
+    expect(pieceMeshes(maze).map((m) => m.name).sort()).toEqual([
+      'core door', 'core inner plaque', 'core plaque', 'door 0', 'leaf 0', 'leaf 1', 'lockSlabs', 'vault 0 inner plaque', 'vault 0 plaque',
+    ]);
+  });
+
+  test('maskOccluders: what stands in front of a piece in the frame, so the mask is the pieces as seen, not through walls', () => {
+    const box = new THREE.BoxGeometry();
+    const mesh = (name: string, mat: Partial<THREE.MeshBasicMaterial> = {}): THREE.Mesh =>
+      Object.assign(new THREE.Mesh(box, Object.assign(new THREE.MeshBasicMaterial(), mat)), { name });
+    const root = new THREE.Group(), hidden = new THREE.Group();
+    const piece = mesh('piece');
+    const otherLayer = mesh('other layer');
+    otherLayer.layers.set(5);
+    hidden.visible = false;
+    hidden.add(mesh('in a hidden group'));
+    const walls = Object.assign(new THREE.InstancedMesh(box, new THREE.MeshBasicMaterial(), 3), { name: 'walls' });
+    const husk = new THREE.SkinnedMesh(box, new THREE.MeshBasicMaterial());
+    husk.name = 'husk';
+    root.add(
+      walls, husk, piece, hidden, otherLayer,
+      mesh('mist sheet', { transparent: true }), mesh('ivy', { alphaTest: 0.5 }), mesh('sky', { depthWrite: false }),
+      mesh('no colour', { colorWrite: false }), Object.assign(mesh('off'), { visible: false }),
+      new THREE.Points(box, new THREE.PointsMaterial()),
+    );
+    expect(maskOccluders(root, [piece], new THREE.Layers()).map((m) => m.name).sort()).toEqual(['husk', 'walls']);
+  });
+});
+
+// --- Stage 5 Part B, commit 3: the wind pairs -------------------------------------------------------------------------
+
+test('windMoved: a frozen crop is the same to the last bit; any change is a move', () => {
+  const c: Rgb = [0.1, 0.2, 0.3];
+  expect(windMoved(c, [...c])).toBe(false);
+  expect(windMoved(c, [0.1, 0.2001, 0.3])).toBe(true);
+});
+test('a wind pair shares one page: asking for -b shoots -a straight before it', () => {
+  expect(shotOrder(shotsWanted('?only=wind-talk-b,wind-burn-b')!)).toEqual(['wind-talk-a', 'wind-talk-b', 'wind-burn-a', 'wind-burn-b']);
+});
+test('the wind pairs come last, each -b following its -a, and only the -a views are kept up for their -b', () => {
+  expect(WIND_VIEWS).toEqual(['wind-talk-a', 'wind-talk-b', 'wind-burn-a', 'wind-burn-b']);
+  expect(SHOTS.slice(-WIND_VIEWS.length)).toEqual(WIND_VIEWS);
+  expect(FOLLOWS).toEqual({ 'husk-night-10-twin': 'husk-night-10', 'wind-talk-b': 'wind-talk-a', 'wind-burn-b': 'wind-burn-a' });
+  expect([...KEEPS]).toEqual(['wind-talk-a', 'wind-burn-a']); // the twin's pair is undone as before: its Husk let go
+  expect(WIND_GAP_MS).toBe(1000);
+  const src = source('dev/shots.ts');
+  expect(src).toContain("'wind-talk-b': followOn('wind-talk-b'),");
+  expect(src).toContain("'wind-burn-a': huskBurns(NIGHT, true),");
+  expect(src).toContain("'wind-burn-b': followOn('wind-burn-b'),");
+  expect(src).toContain("'husk-burns': huskBurns(NIGHT),"); // husk-burns as it was
+});
+
+describe("wind-talk-a's crops, from FIRESIDE facing CAMPFIRE (the base's own layout)", () => {
+  const crops = (): ReturnType<typeof talkCrops> => talkCrops();
+  const fireRange = Number(/const FIRE_RANGE = ([\d.]+);/.exec(source('render/base.ts'))![1]);
+  test('the fire: a face across the view over the campfire, from its logs to above its flames', () => {
+    const xs = crops().fire.map((p) => p.x), zs = crops().fire.map((p) => p.z), ys = crops().fire.map((p) => p.y);
+    expect((Math.min(...xs) + Math.max(...xs)) / 2).toBeCloseTo(CAMPFIRE.x, 6);
+    expect((Math.min(...zs) + Math.max(...zs)) / 2).toBeCloseTo(CAMPFIRE.z, 6);
+    expect([Math.min(...ys), Math.max(...ys)]).toEqual([0.15, 1]);
+  });
+  test('the grass: where blades grow (grassShare), clear of the fire\'s bare ring, right of the fire in the view', () => {
+    for (const p of crops().grass) expect(grassShare(p.x, p.z)).toBeGreaterThan(0.5);
+    expect(grassShare(TALK_GRASS.x, TALK_GRASS.z)).toBeGreaterThan(0.5);
+    expect(Math.hypot(TALK_GRASS.x - CAMPFIRE.x, TALK_GRASS.z - CAMPFIRE.z)).toBeGreaterThan(5);
+    const view = yawToward(8, 8, CAMPFIRE.x, CAMPFIRE.z), at = yawToward(8, 8, TALK_GRASS.x, TALK_GRASS.z);
+    const off = Math.abs(Math.atan2(Math.sin(at - view), Math.cos(at - view))) * (180 / Math.PI);
+    expect(off).toBeGreaterThan(15); // off the fire's flames and smoke
+    expect(off).toBeLessThan(35); // well inside the view's half-width (about 48 degrees on 16:10)
+  });
+  test('still: hut1\'s front wall, every corner beyond the campfire light\'s reach, under its eave', () => {
+    const hut1 = footprint(BASE_PROPS.find((p) => p.id === 'hut1')!);
+    for (const p of crops().still) {
+      expect(Math.hypot(p.x - CAMPFIRE.x, p.y - 0.9, p.z - CAMPFIRE.z)).toBeGreaterThan(fireRange);
+      expect(Math.abs(p.x - hut1.minX)).toBeLessThan(0.15);
+      expect(p.z).toBeGreaterThan(hut1.minZ + 0.3); // clear of the corner post
+      expect(p.y).toBeLessThan(0.55 + 2.2); // the hut's plinth and wall
+    }
+    expect(TALK_STILL.y0).toBeGreaterThan(0.6); // above the grass
+  });
+});
+
+describe("wind-burn-a's `still`, from the burn scene's real camera at BURN_AT", () => {
+  // The default shot: 1512 x 945 CSS px (scripts/shots.mjs; dpr 2 doubles both, and the projection is the same).
+  const W = 1512, H = 945, BURN_EYE_BACK = 1.3, BURN_HUSK_OUT = 1.2;
+  /** The mist sheets' top: a sheet's centre is at most 0.55 + 0.5 m up, it is 1.3 + 0.6 m tall, and it drifts 0.08 m (render/maze/pure/kit's mist, render/maze/mist). */
+  const MIST_TOP = 0.55 + 0.5 + (1.3 + 0.6) / 2 + 0.08;
+  const sides = [['N', 0, -1], ['E', 1, 0], ['S', 0, 1], ['W', -1, 0]] as const;
+  /** The camera the cutscene player places for the trap at (x, z) facing out along (ux, uz), `at` s into the scene (render/scene's placeCamera). */
+  const burnView = (x: number, z: number, ux: number, uz: number, at = BURN_AT) => {
+    const trap = { x, z, yaw: Math.atan2(ux, -uz) }, spot = { x: 0, z: 0, yaw: 0 };
+    const f = sceneFrame(sceneFor('huskBurns'), at, { player: spot, npc: () => spot, place: () => spot, site: { trap } });
+    const camera = new THREE.PerspectiveCamera(f.cam.fov, W / H, 0.1, 1000);
+    camera.position.set(f.cam.x, f.cam.y, f.cam.z);
+    camera.lookAt(f.cam.lookX, f.cam.lookY, f.cam.lookZ);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+    return camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse).elements;
+  };
+  const traps = [[0, 0], [-72.5, 31.3]] as const;
+
+  test.each(sides.flatMap(([name, ux, uz]) => traps.map(([x, z]) => [name, x, z, ux, uz] as const)))(
+    'the dead end opening %s, its trap at (%d, %d): the picked face is wholly in the frame, above the mist, on a side wall inside the dead end\'s cell',
+    (_name, x, z, ux, uz) => {
+      const hx = x + ux * BURN_HUSK_OUT, hz = z + uz * BURN_HUSK_OUT;
+      for (const at of [BURN_AT, BURN_AT + 0.1]) {
+        const vp = burnView(x, z, ux, uz, at);
+        const still = burnStill({ x, z, ux, uz }, clearOfHusk({ ux, uz, hx, hz }, vp, W, H));
+        expect(still, `no face of the side walls is in the frame ${at} s in`).not.toBeNull();
+        expect(wholeIn(still!, vp, W, H)).toBe(true);
+        for (const p of still!) {
+          expect(p.y).toBeGreaterThan(MIST_TOP);
+          const along = (p.x - x) * ux + (p.z - z) * uz, across = Math.abs((p.x - x) * -uz + (p.z - z) * ux);
+          expect(across).toBeCloseTo(WALL_FACE, 6); // on a side wall's face
+          expect(Math.abs(along)).toBeLessThanOrEqual(WALL_FACE + 1e-9); // within the dead end's own cell (its walls are certain there)
+        }
+      }
+    },
+  );
+  test('every candidate face stays above the mist and inside the dead end\'s cell, both sides', () => {
+    const faces = burnStillFaces({ x: 0, z: 0, ux: 0, uz: -1 });
+    expect(new Set(faces.map((f) => Math.sign(f[0].x))).size).toBe(2);
+    for (const p of faces.flat()) {
+      expect(p.y).toBeGreaterThan(MIST_TOP);
+      expect(Math.abs(p.z)).toBeLessThanOrEqual(WALL_FACE + 1e-9);
+    }
+  });
+});
+
+describe('a leader kept up for its follower (KEEPS): viewTurn hands its undo on, and the Handover lets it go', () => {
+  const kept = (leader: ShotName, after: () => Promise<void>): Kept => ({ leader, after, crops: [], discs: [], at: 0 });
+  test('viewTurn: after a kept leader\'s SHOT its undo is handed on, not run; after a failed shot it is run, and the throw goes on', async () => {
+    let undone = 0, handed: unknown = null;
+    const after = async (): Promise<void> => { undone++; };
+    await viewTurn('wind-talk-a', null, async () => after, async () => {}, spoilt, (a) => { handed = a; });
+    expect([undone, handed === after]).toEqual([0, true]);
+    handed = null;
+    await expect(viewTurn('wind-talk-a', null, async () => after, async () => { throw new Error('no picture'); }, spoilt, (a) => { handed = a; }))
+      .rejects.toThrow('no picture');
+    expect([undone, handed]).toEqual([1, null]);
+  });
+  test('Handover: its follower takes the kept view, undo and all; nothing is let go before it', async () => {
+    const handover = new Handover();
+    let undone = 0;
+    const k = kept('wind-talk-a', async () => { undone++; });
+    handover.keep(k);
+    await handover.letGo('wind-talk-b', spoilt);
+    expect(undone).toBe(0);
+    expect(handover.take('wind-burn-b')).toBeNull(); // another's follower takes nothing
+    expect(handover.take('wind-talk-b')).toBe(k);
+    expect(handover.take('wind-talk-b')).toBeNull(); // taken once
+    await handover.letGo(null, spoilt);
+    expect(undone).toBe(0);
+  });
+  test('Handover: let go (its undo run, once) before any view but its follower, and at the run\'s end', async () => {
+    const handover = new Handover();
+    let undone = 0;
+    handover.keep(kept('wind-talk-a', async () => { undone++; }));
+    await handover.letGo('wind-burn-a', spoilt);
+    expect(undone).toBe(1);
+    await handover.letGo('wind-burn-a', spoilt);
+    expect(undone).toBe(1);
+    handover.keep(kept('wind-burn-a', async () => { undone++; }));
+    await handover.letGo(null, spoilt);
+    expect(undone).toBe(2);
+    expect(handover.take('wind-burn-b')).toBeNull();
+  });
+  test('Handover: an undo that throws spoils the run, and the view is let go all the same', async () => {
+    const handover = new Handover();
+    handover.keep(kept('wind-talk-a', async () => { throw new Error('the talk would not end'); }));
+    await expect(handover.letGo(null, spoilt)).rejects.toThrow('spoilt: Error: the talk would not end');
+    expect(handover.take('wind-talk-b')).toBeNull();
+  });
+  test('shoot lets a kept view go before each view and at the end, keeps a KEEPS leader, and a -b reads from its leader\'s SHOT reading', () => {
+    const text = source('dev/shots.ts');
+    const start = text.indexOf('export async function runShots(');
+    const body = text.slice(start, text.indexOf('\n}\n', start));
+    expect(body).toContain('await handover.letGo(name, spoilt);');
+    expect(body).toContain('KEEPS.has(name)');
+    expect(body).toContain('await handover.letGo(null, spoilt);');
+    expect(body).toContain('settle(read, viewFrom)');
+  });
+});
+
+describe('wholeIn and boxesMeet: a crop wholly on the canvas, and two boxes of it that overlap', () => {
+  const camera = new THREE.PerspectiveCamera(90, 1, 0.1, 100);
+  camera.updateMatrixWorld();
+  const vp = camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse).elements;
+  const square = (x0: number, x1: number, z: number) => [{ x: x0, y: -0.2, z }, { x: x1, y: -0.2, z }, { x: x0, y: 0.2, z }, { x: x1, y: 0.2, z }];
+  test('wholeIn: every corner inside the canvas, none behind the eye', () => {
+    expect(wholeIn(square(-0.5, 0.5, -1), vp, 200, 200)).toBe(true);
+    expect(wholeIn(square(0.5, 1.2, -1), vp, 200, 200)).toBe(false); // runs off the right
+    expect(wholeIn(square(-0.5, 0.5, 1), vp, 200, 200)).toBe(false); // behind
+    expect(wholeIn([], vp, 200, 200)).toBe(false);
+  });
+  test('boxesMeet: an overlap of any pixel, not a shared edge', () => {
+    const a = { x: 10, y: 10, w: 20, h: 20 };
+    expect(boxesMeet(a, { x: 25, y: 25, w: 10, h: 10 })).toBe(true);
+    expect(boxesMeet(a, { x: 30, y: 10, w: 10, h: 10 })).toBe(false);
+    expect(boxesMeet(a, { x: 0, y: 0, w: 5, h: 5 })).toBe(false);
+  });
+});
+
+// --- Stage 5 Part B, commit 4: the risen wait ---------------------------------------------------------------------
+
+test('untilRisen\'s check: risen when every shown HuskMesh has bodyY 0, a hidden one not counted', () => {
+  expect(allRisen([])).toBe(true);
+  expect(allRisen([{ shown: true, bodyY: 0 }, { shown: true, bodyY: -0 }])).toBe(true);
+  expect(allRisen([{ shown: true, bodyY: 0 }, { shown: true, bodyY: -0.0001 }])).toBe(false); // still coming out
+  expect(allRisen([{ shown: true, bodyY: -1.9 }])).toBe(false);
+  expect(allRisen([{ shown: true, bodyY: 0 }, { shown: false, bodyY: -1.9 }])).toBe(true); // an idle figure, hidden
+});
+test('every view that shows a Husk waits for it to stand (untilRisen), not a fixed time; a Husk still rising skips it', () => {
+  const text = source('dev/shots.ts');
+  expect(text).not.toContain('function risen(');
+  expect(text).not.toContain('RISE_SPARE_MS');
+  expect(text).toContain('const RISE_LIMIT_MS = 10_000;');
+  expect(text).toContain("throw new Error('the Husk did not finish rising')");
+  const bodyOf = (head: string): string => {
+    const start = text.indexOf(head);
+    expect(start, head).toBeGreaterThan(-1);
+    return text.slice(start, text.indexOf('\n};\n', start));
+  };
+  // huskAt: the four NIGHT_TODAY_VIEWS with a Husk and HUSK_FAR_VIEWS; huskBurns: husk-burns and wind-burn-a; EMBER's two.
+  for (const head of ['const huskAt = ', 'const huskBurns = ', 'const emberGate = ', 'const emberBurrow = ']) {
+    expect(bodyOf(head), head).toContain('await untilRisen(game, RISE_LIMIT_MS);');
+  }
+  expect(NIGHT_TODAY_VIEWS.filter((n) => n.startsWith('husk-'))).toHaveLength(4);
+  for (const n of [...NIGHT_TODAY_VIEWS.filter((v) => v.startsWith('husk-')), ...HUSK_FAR_VIEWS]) {
+    expect(text).toMatch(new RegExp(`'${n}': huskAt\\(`));
+  }
+  expect(text).toContain("'ember-gate': emberGate(EMBER),");
+  expect(text).toContain("'ember-burrow': emberBurrow(EMBER),");
+});
+
+// --- Stage 5 Part B, fix round 2 --------------------------------------------------------------------------------
+
+describe('a dawn track point is clear of the night before it, on a held light (review 2, Important 1)', () => {
+  /**
+   * A game as the track's corridor leaves it on a held light (no far jump): the clock at the time point jumped to, and
+   * a night whose debugSpawn puts a Husk out with its figure packed and its light lit, and whose clear() takes them all
+   * back, as HuskPool.release does (the twin's run read 0 shown, packed and lit just after a clear).
+   */
+  function trackGame(): Game {
+    const t = twinGame();
+    const mesh = t.game.view.scene.getObjectByName(HERD_NAME)!.children[0] as THREE.InstancedMesh;
+    let at: { day: number; phase: string; t: number } = { day: 1, phase: 'day', t: 0 };
+    Object.assign(t.game, {
+      clock: { jumpTo: (tp: typeof at) => { at = { ...tp }; }, timePoint: () => ({ ...at }) },
+      night: {
+        husks: t.husks,
+        lanternOn: false,
+        debugSpawn: () => { t.husks.push({}); mesh.count = t.husks.length; t.light.intensity = 2; },
+        clear: () => { t.husks.length = 0; mesh.count = 0; t.light.intensity = 0; },
+      },
+    });
+    return t.game;
+  }
+  /** corridor()'s way at a point: the jump, then at night its two Husks, never taken back. */
+  const corridorLike = (tp: TimePoint) => async (game: Game): Promise<void> => {
+    await jump(game, tp);
+    if (tp.phase === 'night') for (let i = 0; i < 2; i++) game.night.debugSpawn(game.player, game.clock.timePoint());
+  };
+  const night: TimePoint = { day: 1, phase: 'night', t: 12 };
+  const read = (game: Game) => {
+    const { husks, shown, packed, lit } = twinReading(game, 0);
+    return { husks, shown, packed, lit };
+  };
+  const shoot = async (game: Game, tp: TimePoint): Promise<void> => {
+    const after = await heldAt(tp, corridorLike)(game);
+    await after?.();
+  };
+
+  test('night 12, then dawn 3: no Husk shown, packed or lit at dawn, the same as dawn shot first', async () => {
+    vi.stubGlobal('requestAnimationFrame', (f: (t: number) => void) => setTimeout(() => f(performance.now()), 0));
+    try {
+      const after = trackGame();
+      await shoot(after, night);
+      expect(read(after)).toEqual({ husks: 2, shown: 0, packed: 2, lit: 1 }); // the night point's two, left behind
+      await shoot(after, DAWN_INFO);
+      const first = trackGame();
+      await shoot(first, DAWN_INFO);
+      expect(read(after)).toEqual({ husks: 0, shown: 0, packed: 0, lit: 0 });
+      expect(read(after)).toEqual(read(first));
+      expect(after.clock.timePoint()).toEqual(DAWN_INFO);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('a preset\'s time scales with the views the page plans (review 2, minor 5)', () => {
+  const script = readFileSync(new URL('../../scripts/shots.mjs', import.meta.url), 'utf8');
+  test('the page says how many views it will shoot, in the order it will shoot them, before the first', () => {
+    const text = source('dev/shots.ts');
+    const start = text.indexOf('export async function runShots(');
+    const body = text.slice(start, text.indexOf('\n}\n', start));
+    const plan = body.indexOf('console.log(`SHOTS planned ${order.length}`);'), shootAt = body.indexOf('await shootEach(order, shoot, skip)');
+    expect(plan).toBeGreaterThan(-1);
+    expect(shootAt).toBeGreaterThan(plan);
+    expect(body).toContain('const order = shotOrder(wanted);');
+  });
+  test('the script: START_S and VIEW_S a planned view (the measured ones), the old 240 s until a plan comes; --timeout fixes it', () => {
+    expect(script).toContain('const START_S = 30;');
+    expect(script).toContain('const VIEW_S = 10;');
+    expect(script).toContain('const UNPLANNED_S = 240;');
+    expect(script).toMatch(/\/\^SHOTS planned \(\\d\+\)\$\/\.exec\(text\)/);
+    expect(script).toContain('if (plan && opts.timeout === null) arm(START_S + VIEW_S * Number(plan[1]));');
+    expect(script).toContain('arm(opts.timeout ?? UNPLANNED_S);');
+    expect(script).toContain('timeout: null,');
+  });
 });

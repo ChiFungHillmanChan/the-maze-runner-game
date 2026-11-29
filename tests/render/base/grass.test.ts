@@ -95,6 +95,19 @@ test('out of reach and back at each density, with the density told while out of 
   expect(drawCost(g).triangles).toBe(48_000 * 5);
 });
 
+test('a re-tell of the same grass and detail (a scale-only move) makes no new draw sizes; a change is heard at once', () => {
+  const g = buildGrass(new Surfaces('high', null)), u = uniformsOf(g);
+  tell(g, LOW);
+  render(g, cameraAt(0, -YARD_HALF - 40)); expect(drawn(g)).toBe(0); // out in the maze: the draw hides it
+  tell(g, { ...LOW, fpsLimit: 30, showFps: true }); // the same grass and detail in a new object: nothing is redone
+  expect(drawn(g)).toBe(0);
+  tell(g, { ...LOW, detail: 'far' }); // a new detail: heard, the count put back at once (the next draw hides it again)
+  expect(drawn(g)).toBe(grassDraw('short', 'far').blades);
+  expect(u.uNear.value).toBe(grassDraw('short', 'far').near);
+  tell(g, HIGH);
+  expect(drawn(g)).toBe(48_000);
+});
+
 test('untold, it draws as High: normal grass with flowers and a Far near tier', () => {
   const g = buildGrass(new Surfaces('high', null)), u = uniformsOf(g);
   expect(drawn(g)).toBe(48_000);

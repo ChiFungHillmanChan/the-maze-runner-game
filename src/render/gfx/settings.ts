@@ -81,8 +81,9 @@ export interface Device {
 export const GRAPHICS_KEY = 'shiftwall.graphics.v1';
 
 /**
- * The settings that do something yet and so are shown: stage 0's, and since stage 1b Soft corner shadows and Glow &
- * colour (gfx/finish). The rest wait for their stages.
+ * The settings that do something yet and so are shown: stage 0's, since stage 1b Soft corner shadows and Glow & colour
+ * (gfx/finish), and since stage 2 Grass, Detail distance, Texture quality and Fog, smoke & fireflies (the base in look C:
+ * its grass, its trees' leaves, its texture sets, and the fire's smoke, mist and motes). The rest wait for their stages.
  */
 export const AVAILABLE: ReadonlySet<SettingKey> = new Set<SettingKey>([
   'dynamicRes',
@@ -90,8 +91,12 @@ export const AVAILABLE: ReadonlySet<SettingKey> = new Set<SettingKey>([
   'fpsLimit',
   'shadows',
   'ao',
+  'grass',
+  'detail',
   'glow',
+  'textures',
   'smoothing',
+  'fx',
   'autoSmooth',
   'showFps',
 ]);

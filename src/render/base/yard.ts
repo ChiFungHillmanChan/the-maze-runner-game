@@ -20,7 +20,8 @@ export const jitter = (a: number, b: number): number => {
   return s - Math.floor(s);
 };
 
-// Copied from render/base.ts, each pinned to it by a test (P15).
+// Copied from render/base.ts, each pinned to it by a test (P15); LOG_LENGTH is the old fire seats', which base.ts no longer
+// holds (Task 13), pinned to their 0.85 m.
 /** A fire seat's log is LOG_LENGTH long; its radius follows SEAT.height (seatRadius), so it is grounded whatever the seat's height. */
 const LOG_LENGTH = 0.85;
 /** How far a seat log's flat bottom sinks into the ground, so it never floats. */

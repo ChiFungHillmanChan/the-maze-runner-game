@@ -36,6 +36,7 @@ import { createGraphicsFlow } from './ui/graphicsFlow';
 import { testedLine } from './ui/graphicsMenu';
 import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName } from './ui/menus';
 import { RotateGate } from './ui/rotateGate';
+import { EnteringCover, RunEntry, afterPaint } from './ui/runEntry';
 import './ui/styles.css';
 
 // The session: the title screen, then runs, each in one of the save slots, ending on the end screen or quitting to the
@@ -181,11 +182,11 @@ const settingsPanel = new SettingsPanel(
   () => flow.settingsClosed(),
 );
 const title = new TitleScreen(ui, {
-  newGame: (s, text) => flow.firstStart(() => startRun(s, seedFromText(text) ?? randomSeed())),
+  newGame: (s, text) => flow.firstStart(() => enterRun(() => startRun(s, seedFromText(text) ?? randomSeed()))),
   continueGame: (s) =>
     flow.firstStart(() => {
       const save = loadSlot(kv, s);
-      if (save) startRun(s, save.seed, save);
+      if (save) enterRun(() => startRun(s, save.seed, save));
       else title.show(hasLegacySave(kv)); // the save went bad since the title came up
     }),
   importFile: (s, text) => {
@@ -198,6 +199,18 @@ const title = new TitleScreen(ui, {
 });
 const card = new GraphicsCard(ui);
 const overlay = new GraphicsOverlay(ui);
+/** "Entering the maze…" over the menu while a run started from it builds: see RunEntry. */
+const entry = new RunEntry(new EnteringCover(ui), afterPaint(window));
+/**
+ * A run started by a menu's click or tap: the sound and full screen in the gesture, then `build` (a startRun) a painted
+ * frame later, well inside the click's user activation for the pointer lock. A second start meanwhile is dropped.
+ */
+function enterRun(build: () => void): void {
+  entry.enter(() => {
+    audio.unlock(); // before full screen, whose request can use up the tap's user activation on iPad
+    fullscreenOnTouch();
+  }, build);
+}
 const pause = new PauseMenu(ui, {
   resume: () => {
     audio.unlock(); // first: iOS can leave the sound 'interrupted' after an app switch, and full screen may use the tap up
@@ -217,7 +230,7 @@ const pause = new PauseMenu(ui, {
   quit: () => toTitle(),
 });
 const end = new EndScreen(ui, {
-  newGame: () => startRun(slot, seedFromText(title.seedText) ?? randomSeed()), // the slot the won run cleared
+  newGame: () => enterRun(() => startRun(slot, seedFromText(title.seedText) ?? randomSeed())), // the slot the won run cleared
   title: () => toTitle(),
 });
 
@@ -313,8 +326,9 @@ function fullscreenOnTouch(): void {
  * A run in `runSlot`: Continue's `save`, or with none a New Game on `seed`, which writes its own start save there.
  * `reload`: a death's reload, which fades in from the death's black with the map's marks as drawn, and carries whether
  * the run has warned of a refused save and whether storage refused the death's own save (R18). Call from a click or
- * tap: sound, the pointer lock and full screen all need the user gesture. In touch mode the run engages, unless the
- * rotate card is up.
+ * tap, or from enterRun's build a painted frame after one: sound, the pointer lock and full screen all need the user
+ * gesture (its sound and full screen calls are then the second, and change nothing). In touch mode the run engages,
+ * unless the rotate card is up.
  */
 function startRun(runSlot: number, seed: number, save: SaveData | null = null, reload: DeathReload | null = null): void {
   // First, a test still running stops and gives the renderer back as it found it (Review Focus 3); this session tests

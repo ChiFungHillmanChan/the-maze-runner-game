@@ -571,7 +571,20 @@ export function chimneyTops(): readonly Vec3[] {
   return out;
 }
 
-/** The windows and lamps (the glass slot) lit from the sky alone: dark by day, 9 at dusk, 12 at night (windowGlow). */
+/**
+ * The windows and lamps (the glass slot) lit from the sky: dark by day, 9 at dusk, 12 at night (windowGlow); in a story
+ * scene's dark, that glow × the scene's k (dim, after the sky on the same frame), written from the sky's glow, never
+ * multiplied in, so two calls never compound and a frame with no scene is the sky's alone. Writes one number; makes nothing.
+ */
 export function glassAware(m: BaseMaterials): Aware {
-  return { sky: (sky) => { m.glass.emissiveIntensity = windowGlow(sky); } };
+  let glow = 0; // the sky's glow, as the sky last wrote it
+  return {
+    sky: (sky) => {
+      glow = windowGlow(sky);
+      m.glass.emissiveIntensity = glow;
+    },
+    dim: (k) => {
+      m.glass.emissiveIntensity = glow * k;
+    },
+  };
 }

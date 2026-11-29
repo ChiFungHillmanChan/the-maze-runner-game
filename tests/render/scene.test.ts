@@ -1,10 +1,13 @@
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Phase, TimePoint } from '../../src/core/clock';
 import { applyGraphics, createRenderer, createScene, setChosenSource, SHADOW_LEVELS, skyView, VIEW_FOV, viewFar } from '../../src/render/scene';
 import { pixelRatioForBudget } from '../../src/render/gfx/budget';
 import { Finish, denyFloatTargets, floatTargets } from '../../src/render/gfx/finish';
+import { MainWarm } from '../../src/render/gfx/mainWarm';
+import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
 import { FINISH_LOOK, vignetteFor } from '../../src/render/gfx/finishPasses';
 import { FOG_FIRST_TONEMAPPING, STOCK_TONEMAPPING } from '../../src/render/gfx/fogFirst';
 import { acesFilmic, acesFilmicInverse } from '../../src/render/gfx/tone';
@@ -18,14 +21,19 @@ import { PAGE_GLOW_KEY, pageGlowGainOf } from '../../src/render/gfx/pageGlow';
 import { buildPage } from '../../src/render/props';
 import { makeTextures } from '../../src/render/textures';
 import { createWorld } from '../../src/core/world';
+import { SIDE_UNIT, cellCenter } from '../../src/core/grid';
 import { createShaft } from '../../src/render/shaft';
 import { applySky, skyAt, type Sky } from '../../src/render/sky';
-import { makeAware } from '../../src/render/gfx/aware';
+import { makeAware, type GroundAhead } from '../../src/render/gfx/aware';
+import { HuskHerd, VIEW_MARGIN, cullReach, shadowReach, type HerdFigure } from '../../src/render/husk/herd';
+import { CANYON } from '../../src/render/maze/stone';
+import { placedFog } from '../../src/render/gfx/placedFog';
 import { Surfaces, sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { setKey } from '../../src/render/gfx/paint/sets';
 import { ATTIRE_LAYERS } from '../../src/render/gfx/paint/peopleSets';
 import { LEAF_SHARE, buildTree } from '../../src/render/base/trees';
 import { BODY_IDS } from '../../src/people/bodies';
+import { CAST } from '../../src/people/cast';
 import type { NpcPose } from '../../src/people/routine';
 import { prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
 import { PeopleView } from '../../src/render/people';
@@ -97,12 +105,11 @@ vi.mock('../../src/render/gfx/surfaces', async (orig) => {
   const { paintShape } = await import('../../src/render/gfx/painters');
   let t = 0;
   const bank = new TextureBank({
-    cache: Promise.resolve(null),
     worker: () => ({
       paint: async (key) => {
         setsBank.paints.push(key);
         const { w, h, maps } = paintShape(key);
-        return new Uint8Array(w * h * 4 * maps);
+        return { data: new Uint8Array(w * h * 4 * maps), cached: false };
       },
       close: () => {},
     }),
@@ -260,6 +267,12 @@ describe('the scene kit keeps the old Graphics row working', () => {
     const kit = createScene(renderer, start);
     return { kit, renderer, size, win, sets, ratio: fake.ratio, fake, own };
   }
+  /** A wall of the maze's, casting and taking shadows as its walls do. */
+  const aWall = (): THREE.Mesh => {
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+    wall.castShadow = wall.receiveShadow = true;
+    return wall;
+  };
   const ratioOf = (preset: 'low' | 'medium' | 'high', scale: number, w = 1920, h = 1080, dpr = 2) =>
     pixelRatioForBudget(w, h, dpr, presetValues(preset, DEVICE).pixelBudget, scale);
 
@@ -419,7 +432,10 @@ describe('the scene kit keeps the old Graphics row working', () => {
   });
 
   test('kit.compile compiles within the call, through the Finish, for the target the scene is drawn into, and resolves', async () => {
+    const main = vi.spyOn(MainWarm.prototype, 'warm').mockReturnValue(false); // the main pass's warm draw: tests/render/gfx/finish
+    onTestFinished(() => main.mockRestore());
     const { kit, fake } = rig('high');
+    kit.scene.add(aWall()); // a caster: the sky dome and the moon cast nothing, so the warm draw passes over them (jtidy item 9)
     const finish = Finish.for(fake.renderer);
     const done = kit.compile();
     // All of it before compile returns: NightFlow.warmUp shows the hidden pool and the veil only meanwhile.
@@ -483,22 +499,26 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(drawnInto()).toEqual(fake.renderer.getDrawingBufferSize(buffer).toArray());
   });
 
-  test('R12-8: every draw in a kit.draw has one frame number, the counts reset once, and each kit.draw is one frame more', () => {
+  test('R12-8: every draw in a kit.draw has one frame number, the counts reset once, and each kit.draw is one frame more', async () => {
     const { kit, fake } = rig('high');
     const info = fake.renderer.info as unknown as { autoReset: boolean; resets: number; render: { frame: number } };
     kit.applyGraphics({ ...presetValues('high', DEVICE), ao: false, glow: false }, 1, presetValues('high', DEVICE)); // Smoothing alone
-    const start = info.render.frame, resets = info.resets;
+    // The run's build first, its warms at the end of its task: in play no kind is new, so no warm draw comes before a
+    // frame's (the warm in play a graphics change starts, jtidy fix round 2, has nothing to draw).
+    await kit.compile();
+    await new Promise((go) => setTimeout(go, 0));
+    const start = info.render.frame, resets = info.resets, from = fake.draws.length;
     kit.draw();
-    expect(fake.draws.map((d) => d.frame)).toEqual([start + 1, start + 1]); // the scene, then the output pass
+    expect(fake.draws.slice(from).map((d) => d.frame)).toEqual([start + 1, start + 1]); // the scene, then the output pass
     expect(info.resets).toBe(resets + 1);
     expect(info.render.frame).toBe(start + 1);
     expect(info.autoReset).toBe(true); // as it was, between frames
     kit.draw();
-    expect(fake.draws.slice(2).map((d) => d.frame)).toEqual([start + 2, start + 2]);
+    expect(fake.draws.slice(from + 2).map((d) => d.frame)).toEqual([start + 2, start + 2]);
     expect(info.resets).toBe(resets + 2);
     kit.applyGraphics(presetValues('low', DEVICE), 1); // one draw a frame, counted the same
     kit.draw();
-    expect(fake.draws.slice(4).map((d) => d.frame)).toEqual([start + 3]);
+    expect(fake.draws.slice(from + 4).map((d) => d.frame)).toEqual([start + 3]);
     expect(info.render.frame).toBe(start + 3);
     expect(info.resets).toBe(resets + 3);
   });
@@ -586,8 +606,11 @@ describe('the scene kit keeps the old Graphics row working', () => {
   });
 
   test('R3-15: shadows turned on later ask for a compile, and that compile warms the shadow pass, offscreen, once compileAsync resolves', async () => {
+    const main = vi.spyOn(MainWarm.prototype, 'warm').mockReturnValue(false); // the main pass's warm draw: tests/render/gfx/finish
+    onTestFinished(() => main.mockRestore());
     const off = { ...presetValues('high', DEVICE), shadows: 'off' as const };
     const { kit, fake } = rig(off);
+    kit.scene.add(aWall()); // a caster (jtidy item 9: the sky alone casts nothing)
     expect(fake.renderer.shadowMap.enabled).toBe(false);
     void kit.compile();
     expect(fake.draws.some((d) => d.scene === kit.scene)).toBe(false); // shadows off: no warm draw
@@ -797,6 +820,227 @@ describe('the scene kit keeps the old Graphics row working', () => {
     frame(null);
     expect(fog.color.equals(new THREE.Color(sky.fogColor))).toBe(true);
     expect(dome.material.uniforms.skyDim.value).toBe(1);
+  });
+
+  test('stage 3 Task 12: the canyon\'s dim is the same k as the fog\'s and the dome\'s, written from the frame, never compounded', () => {
+    const { kit } = rig('high');
+    const dome = kit.scene.getObjectByName('skyDome') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    const sky = skyAt({ day: 2, phase: 'dusk', t: 30 });
+    const k = 0.05 + 0.95 * 0.4;
+    applySky(sky, kit.lights, kit.scene);
+    kit.dimLights(0.4);
+    expect(CANYON.uDim.value).toBeCloseTo(k, 12);
+    expect(CANYON.uDim.value).toBeCloseTo(dome.material.uniforms.skyDim.value, 12); // the dome's k
+    expect(CANYON.uDim.value).toBeCloseTo(kit.lights.sun.intensity / sky.sunIntensity, 12); // the lights' k
+    kit.dimLights(0.4); // a second call in the frame: unchanged
+    expect(CANYON.uDim.value).toBeCloseTo(k, 12);
+    applySky(sky, kit.lights, kit.scene); // the next frame's sky puts it back
+    expect(CANYON.uDim.value).toBe(1);
+    kit.dispose();
+  });
+
+  describe('stage 3 Task 15: the placed fog, written at the draw from the final camera (F-1, SR-1, SR-5)', () => {
+    const DUSK = skyAt({ day: 1, phase: 'dusk', t: CONFIG.DUSK / 3 });
+    const STORY_K = (level: number): number => 0.05 + 0.95 * level;
+    const dome = (kit: ReturnType<typeof createScene>): THREE.ShaderMaterial =>
+      (kit.scene.getObjectByName('skyDome') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material;
+    /** One frame in the game's order (Game.draw): applySky, a scene's dark if any, the camera placed, then the draw. */
+    const frame = (kit: ReturnType<typeof createScene>, x: number, z: number, o: { level?: number; cut?: boolean; sky?: Sky } = {}): THREE.Color => {
+      const s = o.sky ?? DUSK;
+      applySky(s, kit.lights, kit.scene, skyView(s).background);
+      if (o.level !== undefined) kit.dimLights(o.level);
+      if (o.cut) kit.placeCamera({ x, y: 1.7, z, lookX: x, lookY: 1.7, lookZ: z - 5, fov: 50 });
+      else kit.placeEye({ x, z, yaw: 0, pitch: 0 }, 0, 0, 1.7);
+      kit.draw();
+      return (kit.scene.fog as THREE.FogExp2).color.clone();
+    };
+    const near = (a: THREE.Color, b: THREE.Color): boolean => [a.r - b.r, a.g - b.g, a.b - b.b].every((d) => Math.abs(d) < 1e-12);
+
+    test('a hard cut from the Yard into the maze at dusk: the next frame\'s fog is the maze\'s, though the sky was applied before the cut (Review Focus 1)', () => {
+      const { kit } = rig('high');
+      const yard = frame(kit, 0, 0);
+      expect(yard.getHex()).toBe(DUSK.fogColor);
+      const maze = frame(kit, 0, 200, { cut: true }); // applySky with the camera still in the Yard, then the cut, then the draw
+      expect(maze.getHex()).not.toBe(yard.getHex());
+      expect(near(maze, placedFog(DUSK, 0, 200, new THREE.Color()))).toBe(true);
+      expect(frame(kit, 0, 0, { cut: true }).getHex()).toBe(yard.getHex()); // and straight back
+      kit.dispose();
+    });
+
+    test('SR-1(a): a placeCamera and a placeEye at one place give one colour, so the hand-off from a scene to the eye never pops', () => {
+      const { kit } = rig('high');
+      for (const [x, z] of [[0, -74], [0, -78], [150, -40]]) {
+        const cut = frame(kit, x, z, { cut: true }), eye = frame(kit, x, z);
+        expect(near(cut, eye), `${x}, ${z}`).toBe(true);
+      }
+      kit.dispose();
+    });
+
+    test('SR-1(b): the draw writes the placed fog times dimLights\' k; a second dimLights, a second draw, never compound', () => {
+      const { kit } = rig('high');
+      const fog = kit.scene.fog as THREE.FogExp2, placed = placedFog(DUSK, 0, 200, new THREE.Color());
+      const dimmed = frame(kit, 0, 200, { level: 0.3 });
+      const k = STORY_K(0.3);
+      expect(near(dimmed, placed.clone().multiplyScalar(k))).toBe(true);
+      kit.dimLights(0.3);
+      kit.draw();
+      kit.draw();
+      expect(near(fog.color, dimmed)).toBe(true);
+      expect(near(frame(kit, 0, 200, { level: 0.3 }), dimmed)).toBe(true); // the next frame alike
+      expect(near(frame(kit, 0, 200), placed)).toBe(true); // and with no scene, the placed fog itself
+      kit.dispose();
+    });
+
+    test('the fog\'s density is what the sky hook sets for the Sky, wherever the eye is (F-17: stage 3 never changes the fog\'s numbers)', () => {
+      const { kit } = rig('high');
+      for (const [x, z] of [[0, 0], [0, -76], [0, 200]]) {
+        frame(kit, x, z, { level: 0.5 });
+        expect((kit.scene.fog as THREE.FogExp2).density).toBe(fogDensity(DUSK.fogFar));
+      }
+      kit.dispose();
+    });
+
+    test('SR-1(d): the dome\'s low haze is the placed colour under the dome\'s own dark, so the fog meets it at the horizon without a seam', () => {
+      const { kit } = rig('high');
+      for (const level of [undefined, 0.3]) {
+        for (const [x, z] of [[0, 0], [0, -76], [0, 200]]) {
+          const fog = frame(kit, x, z, { level }), u = dome(kit).uniforms;
+          const low = (u.hazeLow.value as THREE.Color).clone().multiplyScalar(u.skyDim.value as number);
+          expect(near(low, fog), `${level} at ${x}, ${z}`).toBe(true);
+          expect((u.hazeColor.value as THREE.Color).getHex()).toBe(DUSK.fogColor); // the haze above: the Sky's
+        }
+      }
+      kit.dispose();
+    });
+
+    test('SR-5: placedFogColor(out) is the fog the draw will write, from the camera as it stands, before the draw; it writes `out` and makes nothing', () => {
+      const { kit } = rig('high');
+      applySky(DUSK, kit.lights, kit.scene);
+      kit.dimLights(0.4);
+      kit.placeCamera({ x: 0, y: 1.7, z: 200, lookX: 0, lookY: 1.7, lookZ: 190, fov: 50 });
+      const out = new THREE.Color();
+      expect(kit.placedFogColor(out)).toBe(out);
+      expect(near(out, placedFog(DUSK, 0, 200, new THREE.Color()).multiplyScalar(STORY_K(0.4)))).toBe(true);
+      const before = (kit.scene.fog as THREE.FogExp2).color.clone();
+      expect(near(before, out)).toBe(false); // the scene's fog is still the sky hook's, the Sky's, until the draw
+      kit.draw();
+      expect(near((kit.scene.fog as THREE.FogExp2).color, out)).toBe(true);
+      kit.dispose();
+    });
+
+    test('ledger 169: a scene\'s dark holds until the next applySky, the canyon\'s, the fog\'s and the lights\' alike; that applySky puts all back', () => {
+      const { kit } = rig('high');
+      const placed = placedFog(DUSK, 0, 200, new THREE.Color()), k = STORY_K(0.4);
+      frame(kit, 0, 200, { level: 0.4 });
+      kit.draw(); // a frame with no applySky: the dark holds
+      expect(CANYON.uDim.value).toBeCloseTo(k, 12);
+      expect(near((kit.scene.fog as THREE.FogExp2).color, placed.clone().multiplyScalar(k))).toBe(true);
+      expect(kit.lights.sun.intensity).toBeCloseTo(DUSK.sunIntensity * k, 12);
+      frame(kit, 0, 200);
+      expect(CANYON.uDim.value).toBe(1);
+      expect(near((kit.scene.fog as THREE.FogExp2).color, placed)).toBe(true);
+      expect(kit.lights.sun.intensity).toBe(DUSK.sunIntensity);
+      kit.dispose();
+    });
+
+    test('ledger 173: dispose puts the canyon\'s dim back to 1, so a scene disposed in the dark leaves no stone dimmed', () => {
+      const { kit } = rig('high');
+      frame(kit, 0, 200, { level: 0.2 });
+      expect(CANYON.uDim.value).toBeCloseTo(STORY_K(0.2), 12);
+      kit.dispose();
+      expect(CANYON.uDim.value).toBe(1);
+    });
+
+    test('the draw\'s fog walk makes nothing: no object, array or closure', () => {
+      const text = readFileSync('src/render/scene.ts', 'utf8');
+      const at = text.indexOf('const placeFog = (): void => {');
+      expect(at).toBeGreaterThan(-1);
+      const body = text.slice(at, text.indexOf('\n  };\n', at));
+      expect(body).not.toMatch(/new |=>.*=>|[=(,]\s*\[|[=(,]\s*\{ *\w+:/);
+      const draw = text.slice(text.indexOf('const draw = (): void => {'), text.indexOf('\n  };\n', text.indexOf('const draw = (): void => {')));
+      expect(draw.indexOf('placeFog();')).toBeGreaterThan(draw.indexOf('tellEye();'));
+      expect(draw.indexOf('placeFog();')).toBeLessThan(draw.indexOf('finish.draw(drawScene);'));
+    });
+
+    describe('the ending keeps the Sky\'s fog (keepSkyFog, desktop-3a\'s ruling (b)): the slope beyond the exit in its own light', () => {
+      const ENDING = skyAt({ day: 1, phase: 'day', t: 0 }); // Game's ENDING_LIGHT
+      /** The exit door of a run's maze, and the slope beyond it: from the exit cell's middle out through the door (its side). */
+      const exitWalk = (): [number, number][] => {
+        const { cell, side } = createWorld(7).exit, c = cellCenter(cell), [ux, uz] = SIDE_UNIT[side];
+        return [0, CONFIG.CELL / 2, CONFIG.CELL / 2 + 4, CONFIG.CELL / 2 + 8].map((m) => [c.x + ux * m, c.z + uz * m]);
+      };
+      const lowHaze = (kit: ReturnType<typeof createScene>): number => (dome(kit).uniforms.hazeLow.value as THREE.Color).getHex();
+
+      test('on: the fog is the Sky\'s wherever the camera stands, even at the exit door, and the dome\'s low haze and placedFogColor with it', () => {
+        const { kit } = rig('high');
+        const door = exitWalk()[1];
+        expect(placedFog(ENDING, door[0], door[1], new THREE.Color()).getHex()).not.toBe(ENDING.fogColor); // there is a change to keep off
+        kit.keepSkyFog(true);
+        for (const [x, z] of [...exitWalk(), [0, 0], [0, -76], [0, 200]]) {
+          for (const cut of [false, true]) {
+            expect(frame(kit, x, z, { sky: ENDING, cut }).getHex(), `${x}, ${z}`).toBe(ENDING.fogColor);
+            expect(lowHaze(kit), `${x}, ${z}`).toBe(ENDING.fogColor);
+            expect(kit.placedFogColor(new THREE.Color()).getHex(), `${x}, ${z}`).toBe(ENDING.fogColor);
+          }
+        }
+        kit.dispose();
+      });
+
+      test('the held night\'s placed fog is the Sky\'s at the exit door, so the slope\'s first frame, drawn in that light before the switch, has the Sky\'s fog too', () => {
+        for (const t of [0, CONFIG.FINAL.holdAt]) {
+          const held = skyAt({ day: 41, phase: 'night', t });
+          for (const [x, z] of exitWalk()) expect(placedFog(held, x, z, new THREE.Color()).getHex(), `${t}: ${x}, ${z}`).toBe(held.fogColor);
+        }
+      });
+
+      test('off: the fog is placed as before, at the exit door too; the switch holds from frame to frame until it is changed', () => {
+        const { kit } = rig('high');
+        const walk = exitWalk();
+        for (const [x, z] of walk) expect(near(frame(kit, x, z, { sky: ENDING }), placedFog(ENDING, x, z, new THREE.Color())), `${x}, ${z}`).toBe(true);
+        kit.keepSkyFog(true);
+        frame(kit, walk[1][0], walk[1][1], { sky: ENDING });
+        expect(frame(kit, walk[1][0], walk[1][1], { sky: ENDING }).getHex()).toBe(ENDING.fogColor); // a second frame: still on
+        kit.keepSkyFog(false);
+        for (const [x, z] of walk) expect(near(frame(kit, x, z, { sky: ENDING }), placedFog(ENDING, x, z, new THREE.Color())), `${x}, ${z}`).toBe(true);
+        for (const [x, z] of [[0, 200], [0, -76]]) expect(near(frame(kit, x, z), placedFog(DUSK, x, z, new THREE.Color()))).toBe(true);
+        kit.dispose();
+      });
+
+      test('on, in a scene\'s dark: the Sky\'s colour times k, written after dimLights, never compounding (SR-1(b)); the dome\'s haze under its own dark meets it (SR-1(d)); placedFogColor gives it before the draw, for the dust (SR-5)', () => {
+        const { kit } = rig('high');
+        const [x, z] = exitWalk()[1], k = STORY_K(0.3), sky = new THREE.Color(ENDING.fogColor);
+        kit.keepSkyFog(true);
+        applySky(ENDING, kit.lights, kit.scene, skyView(ENDING).background);
+        kit.dimLights(0.3);
+        kit.placeCamera({ x, y: 1.7, z, lookX: x + 5, lookY: 1.7, lookZ: z, fov: 50 });
+        const before = kit.placedFogColor(new THREE.Color());
+        expect(near(before, sky.clone().multiplyScalar(k))).toBe(true);
+        kit.draw();
+        const fog = (kit.scene.fog as THREE.FogExp2).color;
+        expect(near(fog, before)).toBe(true);
+        const u = dome(kit).uniforms;
+        expect(near((u.hazeLow.value as THREE.Color).clone().multiplyScalar(u.skyDim.value as number), fog)).toBe(true);
+        kit.dimLights(0.3);
+        kit.draw();
+        kit.draw();
+        expect(near(fog, before)).toBe(true); // a second dimLights, a second draw: the same
+        expect(near(frame(kit, x, z, { sky: ENDING, level: 0.3, cut: true }), before)).toBe(true); // the next frame alike
+        expect(frame(kit, x, z, { sky: ENDING, cut: true }).getHex()).toBe(ENDING.fogColor); // and with no scene, the Sky's itself
+        kit.dispose();
+      });
+
+      test('the switch and the fog it picks make nothing: no object, array or closure', () => {
+        const text = readFileSync('src/render/scene.ts', 'utf8');
+        for (const head of ['const fogHere = ', 'const keepSkyFog = ', 'const placedFogColor = ']) {
+          const at = text.indexOf(head);
+          expect(at, head).toBeGreaterThan(-1);
+          const body = text.slice(at, text.indexOf(';\n', at));
+          expect(body, head).not.toMatch(/new |=>.*=>|[=(,?:]\s*\[|[=(,?:]\s*\{ *\w+:/);
+        }
+        const place = text.slice(text.indexOf('const placeFog = (): void => {'), text.indexOf('\n  };\n', text.indexOf('const placeFog = (): void => {')));
+        expect(place).toMatch(/fogHere\(skyNow, placed\)/); // the draw's fog goes through the switch
+      });
+    });
   });
 
   test('R4-A14: the pages\' glows are gained as they join the scene; the sky hook sets the gain from the Sky', () => {
@@ -1134,6 +1378,24 @@ describe('the scene kit keeps the old Graphics row working', () => {
       b.dispose();
     });
 
+    test('dimLights tells every aware thing its share after the sky, the lights\' own k; a frame with no scene tells none', () => {
+      const { kit } = rig(presetValues('high', DESKTOP)), heard: string[] = [];
+      const thing = makeAware(new THREE.Group(), { sky: (s) => heard.push(`s:${s.night}`), dim: (k) => heard.push(`d:${k}`) });
+      const plain = makeAware(new THREE.Group(), { sky: () => heard.push('plain s') }); // no dim: dimLights passes it by
+      kit.scene.add(new THREE.Group().add(thing, plain));
+      applySky(NIGHT, kit.lights, kit.scene);
+      expect(heard.splice(0)).toEqual([`s:${NIGHT.night}`, 'plain s']); // applySky alone: no dim
+      applySky(NIGHT, kit.lights, kit.scene);
+      kit.dimLights(0.5);
+      kit.dimLights(0.5); // twice: each told the same k, which the thing writes from its sky, so nothing compounds
+      const k = 0.05 + (1 - 0.05) * 0.5; // STORY_DARK_FLOOR's share at level 0.5, the lights' own, as dimLights works it
+      expect(heard.splice(0)).toEqual([`s:${NIGHT.night}`, 'plain s', `d:${k}`, `d:${k}`]);
+      kit.dimLights(-1); // clamped as the lights are: the floor
+      kit.dimLights(2);
+      expect(heard.splice(0)).toEqual(['d:0.05', 'd:1']);
+      kit.dispose();
+    });
+
     test('the contract, pinned: a thing added under a group already in the scene is never heard, until its root joins again', () => {
       const { kit } = rig(presetValues('high', DESKTOP)), heard: string[] = [];
       const root = new THREE.Group();
@@ -1170,6 +1432,220 @@ describe('the scene kit keeps the old Graphics row working', () => {
       kit.applyGraphics(low, 1);
       expect(n).toEqual({ sky: 1, graphics: 1 });
       expect(listeners(kit.scene)).toEqual(before);
+      kit.dispose();
+    });
+
+    test('an aware thing hears the eye before each draw, from the camera as it stands then (stage 3 Task 12)', () => {
+      const { kit, fake } = rig(presetValues('high', DESKTOP)), eyes: number[][] = [], drawn: number[] = [];
+      kit.scene.add(makeAware(new THREE.Group(), { eye: (x, z) => void (eyes.push([x, z]), drawn.push(fake.draws.length)) }));
+      kit.camera.position.set(3, 1.7, -9);
+      kit.draw();
+      kit.placeCamera({ x: 40, y: 2, z: 80, lookX: 0, lookY: 0, lookZ: 0, fov: 50 });
+      kit.draw();
+      expect(eyes).toEqual([[3, -9], [40, 80]]);
+      expect(drawn[0]).toBe(0); // told before the first frame was drawn, not after
+      expect(drawn[1]).toBeGreaterThan(0);
+      kit.placeEye({ x: -7, z: 12, yaw: 0, pitch: 0 }, 0, 0, 1.7);
+      kit.draw();
+      expect(eyes.at(-1)).toEqual([-7, 12]);
+      kit.dispose();
+    });
+
+    test('the Husks\' herd hears the eye from draw(), and packs only the figures within cullReach of it at the next render (stage 5 Task 9 round 2)', () => {
+      const { kit } = rig(presetValues('low', DESKTOP));
+      applySky(NIGHT, kit.lights, kit.scene);
+      const R = cullReach(kit.scene.fog);
+      expect(R).toBeLessThan(120); // the night's fog is one the cull reads
+      const at = (x: number): HerdFigure => ({ shown: true, x, z: 0, yaw: 0, bodyY: 0, armL: 0, armR: 0, core: 0.5, clock: 0 });
+      const figs = [at(5), at(R + 10)], herd = new HuskHerd(4, () => figs);
+      kit.scene.add(herd.root);
+      kit.scene.updateMatrixWorld(); // no draw yet, so no eye heard: both
+      expect(herd.count).toBe(2);
+      kit.camera.position.set(0, 1.7, 0);
+      kit.camera.lookAt(1, 1.7, 0); // facing +x, both ahead: only the reach can drop the far one (Part B's cone keeps it)
+      kit.draw();
+      kit.scene.updateMatrixWorld(); // the render's sync, as three's render() runs it
+      expect(herd.count).toBe(1);
+      kit.camera.position.set(R / 2 + 5, 1.7, R / 2); // both within reach of it, and in its view cone facing −z (Part B)
+      kit.camera.lookAt(R / 2 + 5, 1.7, R / 2 - 1);
+      kit.draw();
+      kit.scene.updateMatrixWorld();
+      expect(herd.count).toBe(2);
+      kit.scene.remove(herd.root);
+      herd.dispose();
+      kit.dispose();
+    });
+
+    /** An aware thing that records what it hears with each eye: the ahead's numbers then, and the holder itself. */
+    const listen = (kit: ReturnType<typeof createScene>) => {
+      const heard = { x: NaN, z: NaN, halfTan: NaN, eyeY: NaN, ref: undefined as Readonly<GroundAhead> | undefined };
+      kit.scene.add(makeAware(new THREE.Group(), {
+        eye: (_x, _z, a) => {
+          heard.ref = a;
+          if (a) [heard.x, heard.z, heard.halfTan, heard.eyeY] = [a.x, a.z, a.halfTan, a.eyeY];
+        },
+      }));
+      return heard;
+    };
+
+    test('BR1: the herd hears the ground forward and half-width of the camera that draws: the player\'s eye, then a story camera (stage 5 Part B)', () => {
+      const { kit } = rig(presetValues('high', DESKTOP)), heard = listen(kit), θ = 2.2, close = (v: number) => expect.closeTo(v, 9);
+      const aspect = kit.camera.aspect;
+      expect(aspect).toBeCloseTo(1920 / 1080, 12);
+      kit.placeEye({ x: 0, z: 0, yaw: θ, pitch: 0.3 }, 0, 0, 1.7);
+      kit.draw();
+      expect([heard.x, heard.z]).toEqual([close(Math.sin(θ)), close(-Math.cos(θ))]); // rotation (pitch, −yaw, 0), order YXZ
+      expect(heard.halfTan).toBeCloseTo(Math.tan(THREE.MathUtils.degToRad(VIEW_FOV / 2)) * aspect, 6);
+      expect(heard.eyeY).toBe(1.7); // its height over the floor, which sets its spill
+      // A story camera at the burn, up and looking down the other way, at 90°: its own forward and width, not the player's.
+      const storyCam = { x: 4, y: 3.2, z: -6, lookX: -1, lookY: 0.4, lookZ: 6, fov: 90 };
+      kit.placeCamera(storyCam);
+      kit.draw();
+      const gx = storyCam.lookX - storyCam.x, gz = storyCam.lookZ - storyCam.z, gl = Math.hypot(gx, gz);
+      expect([heard.x, heard.z]).toEqual([close(gx / gl), close(gz / gl)]);
+      expect(heard.halfTan).toBeCloseTo(Math.tan(THREE.MathUtils.degToRad(90 / 2)) * aspect, 6);
+      expect(heard.eyeY).toBe(storyCam.y);
+      // The camera's quaternion is its world rotation: its parent is the scene, which never turns.
+      expect(kit.camera.parent).toBe(kit.scene);
+      const world = kit.camera.getWorldQuaternion(new THREE.Quaternion());
+      expect(world.angleTo(kit.camera.quaternion)).toBeLessThan(1e-9);
+      kit.dispose();
+    });
+
+    test('BR3: one holder, made once: the ahead the herd hears is the same object on every draw (stage 5 Part B)', () => {
+      const { kit } = rig(presetValues('high', DESKTOP)), heard = listen(kit);
+      kit.draw();
+      const first = heard.ref;
+      expect(first).toBeDefined();
+      kit.placeCamera({ x: 40, y: 2, z: 80, lookX: 0, lookY: 0, lookZ: 0, fov: 50 });
+      kit.draw();
+      expect(heard.ref).toBe(first);
+      kit.placeEye({ x: -7, z: 12, yaw: 1, pitch: 0 }, 0, 0, 1.7);
+      kit.draw();
+      expect(heard.ref).toBe(first);
+      kit.dispose();
+    });
+
+    test('BR5: a hard cut to a story camera facing a Husk: that draw\'s render packs it (stage 5 Part B)', () => {
+      const { kit } = rig(presetValues('high', DESKTOP));
+      applySky(NIGHT, kit.lights, kit.scene);
+      const figs: HerdFigure[] = [{ shown: true, x: 0, z: VIEW_MARGIN + 10, yaw: 0, bodyY: 0, armL: 0, armR: 0, core: 0.5, clock: 0 }];
+      const herd = new HuskHerd(4, () => figs);
+      kit.scene.add(herd.root);
+      kit.placeEye({ x: 0, z: 0, yaw: 0, pitch: 0 }, 0, 0, 1.7);
+      kit.draw();
+      kit.scene.updateMatrixWorld(); // the render's sync, as three's render() runs it
+      expect(herd.count).toBe(0); // behind the player's eye, past the margin
+      kit.placeCamera({ x: 0, y: 1.7, z: 0, lookX: 0, lookY: 1.7, lookZ: 1, fov: 60 });
+      kit.draw();
+      kit.scene.updateMatrixWorld();
+      expect(herd.count).toBe(1); // the cut's own draw: no frame late
+      kit.scene.remove(herd.root);
+      herd.dispose();
+      kit.dispose();
+    });
+
+    test('the camera looking straight down gives no ground forward: the herd culls by reach alone (stage 5 Part B)', () => {
+      const { kit } = rig(presetValues('high', DESKTOP)), heard = listen(kit);
+      applySky(NIGHT, kit.lights, kit.scene);
+      const figs: HerdFigure[] = [{ shown: true, x: 0, z: VIEW_MARGIN + 10, yaw: 0, bodyY: 0, armL: 0, armR: 0, core: 0.5, clock: 0 }];
+      const herd = new HuskHerd(4, () => figs);
+      kit.scene.add(herd.root);
+      kit.placeEye({ x: 0, z: 0, yaw: 0, pitch: 0 }, 0, 0, 1.7);
+      kit.draw();
+      kit.scene.updateMatrixWorld();
+      expect(herd.count).toBe(0); // level, facing −z: behind, past the margin
+      kit.placeEye({ x: 0, z: 0, yaw: 0, pitch: -Math.PI / 2 }, 0, 0, 1.7);
+      kit.draw();
+      expect([heard.x, heard.z]).toEqual([0, 0]);
+      kit.scene.updateMatrixWorld();
+      expect(herd.count).toBe(1); // within reach: kept
+      kit.scene.remove(herd.root);
+      herd.dispose();
+      kit.dispose();
+    });
+
+    test('a camera under the floor (the trailer\'s shaft) tells no ground forward: the herd culls by reach alone (stage 5 Part B)', () => {
+      const { kit } = rig(presetValues('high', DESKTOP)), heard = listen(kit);
+      applySky(NIGHT, kit.lights, kit.scene);
+      const figs: HerdFigure[] = [{ shown: true, x: 0, z: VIEW_MARGIN + 10, yaw: 0, bodyY: 0, armL: 0, armR: 0, core: 0.5, clock: 0 }];
+      const herd = new HuskHerd(4, () => figs);
+      kit.scene.add(herd.root);
+      // Looking up the shaft as the trailer does (7 m up for 0.5 m on), away from the figure: from the trailer's two key
+      // depths and from just under the floor.
+      for (const y of [-39.65, -38.3, -0.5]) {
+        kit.placeCamera({ x: 0, y, z: 0, lookX: 0, lookY: y + 7, lookZ: -0.5, fov: 70 });
+        kit.draw();
+        expect([heard.x, heard.z], `${y} m`).toEqual([0, 0]);
+        kit.scene.updateMatrixWorld();
+        expect(herd.count, `${y} m`).toBe(1);
+      }
+      // The same shot from just over the floor tells its forward, and the cone drops the figure behind it.
+      kit.placeCamera({ x: 0, y: 0.05, z: 0, lookX: 0, lookY: 7.05, lookZ: -0.5, fov: 70 });
+      kit.draw();
+      expect([heard.x, heard.z]).toEqual([expect.closeTo(0, 9), expect.closeTo(-1, 9)]);
+      kit.scene.updateMatrixWorld();
+      expect(herd.count).toBe(0);
+      kit.scene.remove(herd.root);
+      herd.dispose();
+      kit.dispose();
+    });
+
+    test('the herd\'s shadow cap is the sun\'s shadow camera as createScene fits it: the scene\'s one directional light, its own child (stage 5 Part B)', () => {
+      const { kit } = rig(presetValues('high', DESKTOP));
+      const lights = kit.scene.children.filter((c) => (c as THREE.DirectionalLight).isDirectionalLight);
+      expect(lights).toHaveLength(1);
+      expect(lights[0]).toBe(kit.lights.sun);
+      // Its depth is past the longest shadow the sky casts while Husks are out (the dawn's first light): the cap never cuts one.
+      const cam = kit.lights.sun.shadow.camera, dawn = skyAt({ day: 2, phase: 'dawn', t: 0 }).sunDir;
+      expect(cam.far - cam.near).toBeGreaterThan(shadowReach(dawn, Infinity));
+      expect(shadowReach(dawn, cam.far - cam.near)).toBe(shadowReach(dawn, Infinity));
+      kit.dispose();
+    });
+
+    test('a thing taken out of the scene hears no more eyes; 1,000 draws make 1,000 calls to each thing', () => {
+      const { kit } = rig(presetValues('low', DESKTOP)), n = { a: 0, b: 0, none: 0 };
+      const a = makeAware(new THREE.Group(), { eye: () => void n.a++ });
+      const b = makeAware(new THREE.Group(), { eye: () => void n.b++ });
+      kit.scene.add(a, b, makeAware(new THREE.Group(), { sky: () => void n.none++ })); // no eye hook: skipped, no throw
+      for (let i = 0; i < 1000; i++) kit.draw();
+      expect(n).toEqual({ a: 1000, b: 1000, none: 0 });
+      kit.scene.remove(a);
+      for (let i = 0; i < 10; i++) kit.draw();
+      expect(n).toEqual({ a: 1000, b: 1010, none: 0 });
+      kit.dispose();
+      kit.draw(); // a disposed scene tells nothing
+      expect(n.b).toBe(1010);
+    });
+
+    test('the eye walk makes no object, array or closure: it is an index loop over the scene\'s own list', () => {
+      const src = readFileSync('src/render/scene.ts', 'utf8');
+      const from = src.indexOf('// ---- the eye walk'), to = src.indexOf('// ---- end of the eye walk');
+      expect(from).toBeGreaterThan(0); expect(to).toBeGreaterThan(from);
+      const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+      expect(code).toContain('.eye?.(');
+      expect(code).toMatch(/for \(let i = 0; i < aware\.length; i\+\+\)/);
+      expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind)\(|\.\.\.|\bObject\.|`|\bof\b/);
+      expect(code).not.toMatch(/[=(,:?]\s*[[{]/);
+      expect(code).not.toMatch(/\breturn\s*[[{]/);
+    });
+
+    test('a scene\'s dark dims the canyon, and the next sky puts it back (stage 3 Task 12)', () => {
+      const { kit } = rig(presetValues('high', DESKTOP));
+      const sky = skyAt({ day: 1, phase: 'night', t: 60 });
+      applySky(sky, kit.lights, kit.scene);
+      expect(CANYON.uDim.value).toBe(1);
+      kit.dimLights(0);
+      expect(CANYON.uDim.value).toBeLessThan(0.3);
+      expect(CANYON.uDim.value).toBeCloseTo(0.05, 12);
+      kit.dimLights(0); // written, not multiplied in
+      expect(CANYON.uDim.value).toBeCloseTo(0.05, 12);
+      kit.dimLights(0.5);
+      expect(CANYON.uDim.value).toBeCloseTo(0.05 + 0.95 * 0.5, 12);
+      applySky(sky, kit.lights, kit.scene);
+      expect(CANYON.uDim.value).toBe(1);
+      kit.dimLights(1);
+      expect(CANYON.uDim.value).toBe(1);
       kit.dispose();
     });
 
@@ -1252,6 +1728,140 @@ describe('the scene kit keeps the old Graphics row working', () => {
         kit.applyGraphics(presetValues(p, DESKTOP), 1);
         expect([fadeAt(faces[i] - 0.5), fadeAt(faces[i]), fadeAt(faces[i] - 1)]).toEqual([0.5, 0, 1]);
       }
+      kit.dispose();
+    });
+
+    test("jtidy item 9: the people's kit in a run's scene: no person's body depth is built on Low or Medium, at the build; on High each is; a switch from Low to High warms them in the compile after it, in its staged steps, and a switch back down warms nothing new", async () => {
+      const main = vi.spyOn(MainWarm.prototype, 'warm').mockReturnValue(false); // the main pass's: tests/render/gfx/finish
+      const mainKinds = vi.spyOn(MainWarm.prototype, 'kinds').mockReturnValue([]); // so a warm in play is the shadow pass's alone
+      const real = ShadowWarm.prototype.warm;
+      /** Each mesh a shadow warm draw drew as new: cast and unculled for it (ShadowWarm unculls only the new). */
+      const cast: THREE.Object3D[] = [];
+      const depth = vi.spyOn(ShadowWarm.prototype, 'warm').mockImplementation(function (this: ShadowWarm, ...a) {
+        const [r] = a, render = r.render;
+        r.render = function (this: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera) {
+          scene.traverse((o) => void ((o as THREE.Mesh).isMesh && o.castShadow && !o.frustumCulled && cast.push(o)));
+          return render.call(this, scene, camera);
+        };
+        try {
+          return real.apply(this, a);
+        } finally {
+          r.render = render;
+        }
+      });
+      onTestFinished(() => {
+        main.mockRestore();
+        mainKinds.mockRestore();
+        depth.mockRestore();
+      });
+      const slices = async (n: number): Promise<void> => {
+        for (let i = 0; i < n; i++) await new Promise((go) => setTimeout(go, 0)); // idleSlice without requestIdleCallback
+      };
+      const run = async (tier: 'low' | 'medium' | 'high') => {
+        const { kit } = rig(presetValues(tier, DESKTOP));
+        const people = new PeopleView();
+        people.setKit(peopleKit());
+        kit.scene.add(people, aWall()); // the people told the values in force as they join; a wall of the maze's casting
+        const bodies = new Set<THREE.Object3D>(CAST.map((d) => people.figure(d.id)!.mesh));
+        const castPeople = (): number => cast.filter((o) => bodies.has(o)).length;
+        cast.length = 0;
+        await kit.compile(); // the build's: within the call, and at the end of its task
+        await slices(1);
+        return { kit, castPeople };
+      };
+      for (const tier of ['low', 'medium', 'high'] as const) {
+        const { kit, castPeople } = await run(tier);
+        expect(castPeople(), tier).toBe(tier === 'high' ? CAST.length : 0);
+        expect(cast.length, tier).toBeGreaterThan(0); // the build's other casters, on every tier
+        kit.dispose();
+      }
+      const { kit, castPeople } = await run('low');
+      kit.draw(); // the run's first frame: play
+      kit.applyGraphics(presetValues('high', DESKTOP), 1); // the menu's switch: the people told High at once
+      const later = kit.compile();
+      for (let i = 0; i < 5; i++) await Promise.resolve(); // the rest of the switch's task: its microtasks
+      expect(castPeople()).toBe(0); // in play the warm is staged: none within the switch's own task
+      await slices(CAST.length + 2); // a person's body depth an idle slice
+      await later; // the people's hold would settle here, after the last
+      expect(castPeople()).toBe(CAST.length);
+      cast.length = 0;
+      kit.applyGraphics(presetValues('low', DESKTOP), 1); // and back down
+      void kit.compile();
+      await slices(1);
+      kit.draw(); // Low's direct route: a step at the frame's start
+      await slices(2);
+      expect(castPeople()).toBe(0);
+      kit.dispose();
+    });
+
+    test("jtidy item 9b in a run's scene (e, f, g): on High from the build the people cast from the first frame; after a switch from Low to High, played on at once with them near, no frame lets a figure cast before the staged warm has drawn its body depth, and the frame after it has, it casts", async () => {
+      const main = vi.spyOn(MainWarm.prototype, 'warm').mockReturnValue(false); // the main pass's: tests/render/gfx/finish
+      const mainKinds = vi.spyOn(MainWarm.prototype, 'kinds').mockReturnValue([]);
+      const real = ShadowWarm.prototype.warm;
+      /** Every mesh a shadow warm draw has drawn as new, so far. */
+      const warmed = new Set<THREE.Object3D>();
+      const depth = vi.spyOn(ShadowWarm.prototype, 'warm').mockImplementation(function (this: ShadowWarm, ...a) {
+        const [r] = a, render = r.render;
+        r.render = function (this: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera) {
+          scene.traverse((o) => void ((o as THREE.Mesh).isMesh && o.castShadow && !o.frustumCulled && warmed.add(o)));
+          return render.call(this, scene, camera);
+        };
+        try {
+          return real.apply(this, a);
+        } finally {
+          r.render = render;
+        }
+      });
+      onTestFinished(() => {
+        main.mockRestore();
+        mainKinds.mockRestore();
+        depth.mockRestore();
+      });
+      const eye = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 130);
+      eye.position.set(0, CONFIG.PLAYER.eye, 0);
+      eye.updateMatrixWorld(true);
+      const near = (id: NpcPose['id'], x: number): NpcPose => ({ id, x, z: -5, yaw: 0, gait: 'still', activity: 'idle', place: 'campfire', onStage: true });
+      const poses = [near('rook', 0), near('mara', 1)];
+      const start = async (preset: 'low' | 'high') => {
+        const { kit } = rig(presetValues(preset, DESKTOP));
+        const people = new PeopleView();
+        people.setKit(peopleKit());
+        kit.scene.add(people, aWall());
+        await kit.compile(); // the build's
+        await new Promise((go) => setTimeout(go, 0));
+        return { kit, people, rook: people.figure('rook')!.mesh, mara: people.figure('mara')!.mesh };
+      };
+      { // (g)
+        const { kit, people, rook, mara } = await start('high');
+        expect([warmed.has(rook), warmed.has(mara)]).toEqual([true, true]); // the build's warm
+        people.update(poses, eye, 1 / 60, 'high'); // the first frame
+        expect([rook.castShadow, mara.castShadow]).toEqual([true, true]);
+        kit.draw();
+        kit.dispose();
+      }
+      // (e, f)
+      warmed.clear();
+      const { kit, people, rook, mara } = await start('low');
+      people.update(poses, eye, 1 / 60, 'low');
+      kit.draw(); // the run's first frame, on Low
+      expect(warmed.has(rook)).toBe(false);
+      kit.applyGraphics(presetValues('high', DESKTOP), 1); // the switch up, then play at once
+      void kit.compile();
+      /** Each frame: whether rook cast in it, and whether the warm had drawn rook before it. */
+      const frames: { casts: boolean; warm: boolean }[] = [];
+      for (let i = 0; i < 12; i++) {
+        const warm = warmed.has(rook);
+        people.update(poses, eye, 1 / 60, 'high');
+        frames.push({ casts: rook.castShadow, warm });
+        kit.draw();
+        await new Promise((go) => setTimeout(go, 0)); // an idle slice (idleSlice without requestIdleCallback)
+      }
+      expect(frames.some((f) => !f.warm)).toBe(true); // frames came before the warm's step for rook
+      expect(frames.filter((f) => f.casts && !f.warm)).toEqual([]); // and in none did rook cast: no draw built its depth
+      const first = frames.findIndex((f) => f.warm);
+      expect(first).toBeGreaterThan(0);
+      expect(frames[first].casts).toBe(true); // (f) the frame after the warm drew rook, rook casts
+      expect(mara.castShadow).toBe(warmed.has(mara));
       kit.dispose();
     });
 

@@ -1,6 +1,7 @@
 import { CONFIG } from '../../config';
 import type { TimePoint } from '../../core/clock';
 import { SIDE_UNIT, cellCenter, worldToCell } from '../../core/grid';
+import type { ExitPlacement } from '../../core/placements';
 import { isYard } from '../../core/sectors';
 import type { NpcId } from '../../people/cast';
 import { killNpc } from '../../people/lives';
@@ -39,9 +40,12 @@ const dueAt = (tp: TimePoint, day: number): boolean => tp.day >= day && (tp.phas
 
 const yawAlong = (x: number, z: number): number => Math.atan2(x, -z);
 
-/** Where the exit door is and the grass beyond it, from the world: the ending's anchors. */
-function exitSites(c: StoryCtx): SceneSite {
-  const { cell, side } = c.world.exit;
+/**
+ * Where the exit door is and the grass beyond it, from the world's exit: the ending's anchors. The one place they are
+ * worked out: the ending's cue takes them from here, and so does the shots page's ending view (dev/shots).
+ */
+export function exitSites(exit: Pick<ExitPlacement, 'cell' | 'side'>): SceneSite {
+  const { cell, side } = exit;
   const [ux, uz] = SIDE_UNIT[side];
   const centre = cellCenter(cell);
   const yaw = yawAlong(ux, uz);
@@ -134,7 +138,7 @@ export function makeFinalBeats(): Beat[] {
       if (inputs.some((i) => i.kind === 'panel' && i.result === 'win')) {
         won = true;
         const ending = endingFor(c.people, c.story);
-        out.push({ kind: 'scene', id: 'ending', site: { ...exitSites(c), crowd: ending.out } });
+        out.push({ kind: 'scene', id: 'ending', site: { ...exitSites(c.world.exit), crowd: ending.out } });
       }
       // A Husk within the catch of the last follower takes them, and goes. Not one back in the Yard: the gates are held
       // all the run and no Husk comes into the Yard, so one that reaches them reaches over the line (as for the player).

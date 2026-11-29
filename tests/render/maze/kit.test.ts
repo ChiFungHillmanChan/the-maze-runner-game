@@ -5,6 +5,7 @@ import { DIRS, MID, N, cellIdx, cellXY, type Dir } from '../../../src/core/grid'
 import { createWorld } from '../../../src/core/world';
 import { SECTORS } from '../../../src/core/sectors';
 import { IVY_LEAF_BOX, ivyLeafUV } from '../../../src/render/gfx/paint/mazeCards';
+import { IVY_W } from '../../../src/render/maze/farIvy';
 import { stoneTint } from '../../../src/render/maze/pure/shade';
 import {
   BURROW_CLEAR, burrowOn, fixtureLayout, ivyOn, ivyReach, mazeLayout, wallOn, bareOn, zoneOf, type MazeLayout,
@@ -433,11 +434,10 @@ describe('the kit\'s copies are the shapes\' and the maze\'s numbers', () => {
     // The mockup's drawn leaf covered 0.37 of its card, the five-lobed one 0.15 (tests/render/gfx/mazeCards.test.ts).
     expect(LEAF_SCALE ** 2 * 0.15).toBeCloseTo(0.37, 10);
   });
-  test('the narrowest curtain is 0.7 of today\'s IVY_W (maze.ts): the leaves keep inside it', () => {
+  test('the narrowest curtain is 0.7 of today\'s IVY_W (farIvy\'s, which maze.ts draws and slides by): the leaves keep inside it', () => {
     const src = readFileSync('src/render/maze.ts', 'utf8');
-    const w = Number(/const IVY_W = ([\d.]+);/.exec(src)![1]);
     expect(src).toContain('const s = 0.7 + rng.next() * 0.6;');
-    expect(IVY_HALF).toBeCloseTo((0.7 * w) / 2, 10);
+    expect(IVY_HALF).toBeCloseTo((0.7 * IVY_W) / 2, 10);
   });
 });
 

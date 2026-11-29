@@ -47,7 +47,13 @@ const ASH = 0x45403a;
 const EMBER = 0xff6a1e;
 const FLAME = 0xffb840;
 const CORE_COLOR = 0xbfff9a;
-const CORE_CRYSTAL = 0xd8ffc0;
+/**
+ * The core's crystal: its emissive green at 0.3 of its linear level, and its glow 0.9 (H13, the rendered story-core
+ * check on the maze look page). A paler crystal at 1.3 went white: the loose core failed C4 at 10 m, and the carried one
+ * read white under the lantern, whose warm light adds about as much red as green to a pale crystal.
+ */
+const CORE_CRYSTAL = new THREE.Color(CORE_COLOR).multiplyScalar(0.3).getHex();
+const CORE_EMISSIVE = 0.9;
 const FRAME_STONE = 0x5e5850;
 const SOCKET_DARK = 0x14110e;
 const CARVING = 0x9a8a70;
@@ -223,8 +229,13 @@ export class StoryPropsView {
    */
   private readonly burnLight = new THREE.PointLight(TRAP_LIGHT_COLOR, 0, TRAP_LIGHT_RANGE, 2);
   private readonly plain = partsMaterial();
+  /**
+   * Made as partsMaterial is (smooth, DoubleSide), so it keys the program the props shown from the start already built:
+   * the core is first drawn mid-scene (the burn's drop), past the run's compile. Its crystals carry face normals, so
+   * they stay faceted. Roughness and the emissive are uniforms.
+   */
   private readonly coreMaterial = new THREE.MeshStandardMaterial({
-    vertexColors: true, flatShading: true, roughness: 0.35, emissive: CORE_COLOR, emissiveIntensity: 1.3, side: THREE.DoubleSide,
+    vertexColors: true, roughness: 0.35, emissive: CORE_COLOR, emissiveIntensity: CORE_EMISSIVE, side: THREE.DoubleSide,
   });
   private readonly glowPlanes = crossedPlanes();
   private readonly glowMaterials = new Map<Glow, THREE.MeshBasicMaterial>();
