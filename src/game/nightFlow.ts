@@ -22,7 +22,7 @@ import type { PlayerState } from './player';
 
 /**
  * Husk figures in the scene at all times: one per burrow plus two for debug H (ruling R12). Their lights are a separate
- * pool of CONFIG.HUSKS.lights (ruling R7).
+ * pool of the run's huskLights, CONFIG.HUSKS.lights at most (ruling R7).
  */
 export const HUSK_POOL = CONFIG.HUSKS.perZone * SECTORS.length + 2;
 /** While hidden the view turns at most this far either side of straight out from the wall, and this far up or down. */
@@ -113,12 +113,16 @@ export class NightFlow {
   /** The Husk whose figure is kept hidden (hideHusk): the one burning in the trap's scene, or null. */
   private shrouded: number | null = null;
 
-  /** `run` is the run's own walls (the live RunState, read at each night's spawn), so the Husks' walls match the run's. */
+  /**
+   * `run` is the run's own walls (the live RunState, read at each night's spawn), so the Husks' walls match the run's.
+   * `huskLights` is how many pooled lights the Husks get: the graphics values' at the run's build, fixed for the run, since
+   * a change in the light count would rebuild every lit program in play.
+   */
   constructor(
     private readonly world: World, parent: Object3D, private readonly veil: Object3D,
-    private readonly run: Readonly<RunWalls>,
+    private readonly run: Readonly<RunWalls>, huskLights: number = CONFIG.HUSKS.lights,
   ) {
-    this.pool = new HuskPool(parent, HUSK_POOL);
+    this.pool = new HuskPool(parent, HUSK_POOL, huskLights);
     const walls = wallsAt(world, { day: 1, phase: 'night', t: 0 }, run);
     this.gateEdges = Object.values(world.base.gateEdges);
     this.env = { walls, hideSpots: world.hideSpots, rng: rngFor(world.seed, 'husk-ai', 0), avoid: offLimits(world.base.sealed) };

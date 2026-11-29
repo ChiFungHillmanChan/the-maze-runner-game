@@ -296,8 +296,9 @@ export function nearestLitInto(figures: readonly Spot[], player: Ground, n: numb
 // ---- end of the lights' update path
 
 /**
- * A fixed set of figures and CONFIG.HUSKS.lights point lights, all added to `parent` up front, so the scene's light
- * count never changes, whatever the pool's size (rulings R12, R7). acquire() is null once every figure is out.
+ * A fixed set of figures and `lights` point lights (the run's huskLights, read at its build; CONFIG.HUSKS.lights by
+ * default, and never more), all added to `parent` up front, so the scene's light count never changes in the run,
+ * whatever the pool's size (rulings R12, R7). acquire() is null once every figure is out.
  *
  * The figures are drawn by one herd (stage 5, H1), its root added to `parent` after the figures and the lights. The
  * herd reads the figures in its root's own updateMatrixWorld, which three's render() calls before projection uploads
@@ -321,7 +322,7 @@ export class HuskPool {
   /** Where the player stood at the last updateLights: the lights go to the figures nearest it. */
   private readonly player = { x: 0, z: 0 };
 
-  constructor(parent: THREE.Object3D, size: number) {
+  constructor(parent: THREE.Object3D, size: number, lights: number = CONFIG.HUSKS.lights) {
     this.size = size;
     this.all = Array.from({ length: size }, () => {
       const m = buildHuskMesh();
@@ -331,8 +332,9 @@ export class HuskPool {
     });
     this.free = [...this.all].reverse();
     this.spots = this.all.map(() => ({ x: 0, z: 0, lit: false }));
-    this.lights = Array.from({ length: CONFIG.HUSKS.lights }, () => {
+    this.lights = Array.from({ length: Math.min(CONFIG.HUSKS.lights, Math.max(1, Math.floor(lights))) }, () => {
       const l = new THREE.PointLight(CORE_COLOR, 0, CORE_RANGE, 2);
+      l.name = 'huskLight';
       l.castShadow = false;
       parent.add(l);
       return l;
