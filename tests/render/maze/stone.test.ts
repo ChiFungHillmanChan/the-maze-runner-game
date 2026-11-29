@@ -277,8 +277,9 @@ describe('the canyon', () => {
   test('seven moss colours: the Yard\'s, then each zone\'s', () => {
     expect(CANYON.uMossZone.value).toHaveLength(7); expect(CANYON.uMossZone.value[2].getHex()).toBe(SECTORS[1].mossColor);
     expect(CANYON.uMossZone.value[0].getHex()).toBe(YARD_MOSS);
-    // maze.ts's own Yard moss (not exported: it is a hot file), read from its source.
-    expect(readFileSync('src/render/maze.ts', 'utf8')).toContain(`const YARD_MOSS = 0x${YARD_MOSS.toString(16)};`);
+    // The Yard's moss is today's colour, held once, here: maze.ts kept a copy it never read, so no second copy can drift.
+    expect(YARD_MOSS).toBe(0x4f6340);
+    expect(readFileSync('src/render/maze.ts', 'utf8')).not.toMatch(/\bYARD_MOSS\b/);
   });
 });
 
@@ -394,7 +395,17 @@ describe('the materials', () => {
     expect(gate.metalness).toBe(0.3); expect(gate.roughness).toBe(0.6);
     expect(M.piece(0x5a5550, 0, 1, false).color.equals(gate.color)).toBe(true); // a static piece (a plaque) too
     expect(gate.customProgramCacheKey()).toBe(M.riding.customProgramCacheKey()); // the stone rides
-    expect(M.piece(0x7a6248, 0, 1, false).customProgramCacheKey()).toBe(M.wall.customProgramCacheKey()); // the doorway: world-mapped
+    expect(M.piece(0x7a6248, 0, 1, false).customProgramCacheKey()).toBe(M.wall.customProgramCacheKey()); // a plaque: world-mapped
+  });
+
+  test('a static wall\'s own material (the exit\'s doorway): the walls\' stone, world-mapped, in a zone\'s tint, with no piece\'s gain', () => {
+    const zone = SECTORS[2].wallColor, a = M.staticWall(zone), b = M.staticWall(zone);
+    expect(a).not.toBe(M.wall); expect(a).not.toBe(b); // each call its own, for one mesh
+    expect(a.customProgramCacheKey()).toBe(M.wall.customProgramCacheKey());
+    expect([a.color.r, a.color.g, a.color.b]).toEqual(stoneTint(zone, [0, 0, 0])); // a wall's tint (M11), not today's colour at today's mean (F-7)
+    expect([a.map, a.normalMap, a.roughnessMap, a.aoMap]).toEqual([M.wall.map, M.wall.normalMap, M.wall.roughnessMap, M.wall.aoMap]);
+    expect([a.metalness, a.roughness, a.normalScale.x, a.normalScale.y]).toEqual([M.wall.metalness, M.wall.roughness, M.wall.normalScale.x, M.wall.normalScale.y]);
+    expect(compiled(a).fragmentShader).toBe(compiled(M.wall).fragmentShader); expect(compiled(a).vertexShader).toBe(compiled(M.wall).vertexShader);
   });
 
   test('a fern\'s tip rows are at the drawn plant\'s tips: its card unflipped, row 0 at v 0, where plantGeo ends each frond', () => {

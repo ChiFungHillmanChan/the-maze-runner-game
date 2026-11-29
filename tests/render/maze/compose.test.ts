@@ -1,10 +1,11 @@
+import { readFileSync, readdirSync } from 'node:fs';
 import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../../src/config';
-import { DIRS, MID, cellIdx } from '../../../src/core/grid';
+import { DIRS, MID, cellIdx, gridIndex } from '../../../src/core/grid';
 import { SECTORS } from '../../../src/core/sectors';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
-import { MAZE_ADDED_CALLS_HIGH, composeCorridor, mazeLook } from '../../../src/render/maze/compose';
+import { MAZE_ADDED_CALLS_HIGH, composeCorridor, fixtureWallZone, mazeLook } from '../../../src/render/maze/compose';
 import { ivyReach } from '../../../src/render/maze/farIvy';
 import { NearDetail } from '../../../src/render/maze/nearDetail';
 import { KIT_KINDS } from '../../../src/render/maze/pure/kit';
@@ -173,4 +174,25 @@ test('a zone given puts every maze cell in it: the walls take its tint and the s
   expect(zoneOf(both.look.layout, MID, MID - 1)).toBe(1); expect(bareOn(both.look.layout, MID, MID - 1, 'W')).toBe(true);
   for (const z of [-1, 0.5, SECTORS.length]) expect(() => composeCorridor(s, { zone: z }), `${z}`).toThrow(/no zone/);
   disposeObjects(ashen); disposeObjects(both);
+});
+
+test('the corridor\'s wall zone is the fixture\'s own rule, named so, and no run reads it (ledger 156)', () => {
+  // The fixture's rule: the larger of a wall's two cells' zones, 0 (tinted 0xffffff) only when both are the Yard's or off the
+  // grid. A run's (maze.ts sectorOfEdge) differs: the first cell's sector, and YARD_WALL for any wall that touches the Yard.
+  const { layout, walls } = fixtureLayout(), h = CONFIG.CELL / 2;
+  for (const w of walls) {
+    const [a, b] = w.alongX ? [[w.x, w.z - h], [w.x, w.z + h]] : [[w.x - h, w.z], [w.x + h, w.z]];
+    expect(fixtureWallZone(layout, w.x, w.z, w.alongX)).toBe(Math.max(zoneOf(layout, gridIndex(a[0]), gridIndex(a[1])), zoneOf(layout, gridIndex(b[0]), gridIndex(b[1]))));
+  }
+  // A wall between a zone's cell and a Yard cell takes the zone (a run's would be the Yard's grey); off the grid, none.
+  const cells = layout.cells.slice(); cells[cellIdx(MID, MID) * 4 + 1] = 0;
+  const yard = { ...layout, cells };
+  expect(zoneOf(yard, MID, MID)).toBe(0); expect(zoneOf(yard, MID, MID - 1)).toBe(2);
+  expect(fixtureWallZone(yard, 0, -h, true)).toBe(2);
+  expect(fixtureWallZone(layout, 1e4, 1e4, true)).toBe(0);
+  // Fixture-only: compose.ts is the one module that names it; maze.ts builds a run's walls with its own rule.
+  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(`${dir}/${e.name}`) : /\.ts$/.test(e.name) ? [`${dir}/${e.name}`] : []));
+  const naming = files('src').filter((f) => /\b(?:fixtureWallZone|wallZone)\b/.test(readFileSync(f, 'utf8')));
+  expect(naming).toEqual(['src/render/maze/compose.ts']);
+  expect(readFileSync('src/render/maze/compose.ts', 'utf8')).toMatch(/Fixture-only[^/]*sectorOfEdge[^/]*\*\/\nexport function fixtureWallZone\(/);
 });
