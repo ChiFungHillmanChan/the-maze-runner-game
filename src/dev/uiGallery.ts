@@ -4,8 +4,9 @@ import { GALLERY_BACKGROUNDS, GALLERY_SCREENS, isTouch, type GalleryScreen } fro
 // The UI gallery (dev only, uigallery.html): one screen of the game drawn from fixtures over a still, with no WebGL.
 //   uigallery.html?screen=<id>&touch=0|1   one screen; touch=1 is touch mode, as main.ts sets it on <html>
 //   uigallery.html?screen=index            links to every screen, in both modes where it has both
-// Once the screen is up, the fonts are in and two frames have passed, it logs `UISHOT ready <id>` (an unknown id or a
-// throw logs `UISHOT failed <id> <why>`), and scripts/ui-shots.mjs takes the picture. It reads and writes no storage.
+// Once the screen is up, the fonts are in, two frames have passed and every fade has been run to its end, it logs
+// `UISHOT ready <id>` (an unknown id or a throw logs `UISHOT failed <id> <why>`), and scripts/ui-shots.mjs takes the
+// picture. It reads and writes no storage.
 
 /** What scripts/ui-shots.mjs reads off the index page: each screen's id and the modes it is shot in. */
 export interface GalleryEntry {
@@ -29,6 +30,18 @@ const ui = document.getElementById('ui')!;
 document.documentElement.classList.toggle('touch-input', params.get('touch') === '1');
 
 const frame = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => done()));
+
+/** Every CSS animation and transition at its resting look: a fade (the pause menu waits 0.12 s, then fades in) is run
+ *  to its end, and a loop (the rotate gate's phone) is held at its start, so a picture never catches one midway. */
+function settle(): void {
+  for (const a of document.getAnimations()) {
+    if (Number.isFinite(a.effect?.getComputedTiming().iterations ?? 1)) a.finish();
+    else {
+      a.pause();
+      a.currentTime = 0;
+    }
+  }
+}
 
 /** Every font face the sheet declares, loaded before anything is drawn, so no pane is fitted in a fallback face. */
 async function loadFonts(): Promise<void> {
@@ -78,6 +91,8 @@ async function main(): Promise<void> {
   }
   await document.fonts.ready;
   await frame();
+  await frame();
+  settle();
   await frame();
   console.log(`UISHOT ready ${id}`);
 }
