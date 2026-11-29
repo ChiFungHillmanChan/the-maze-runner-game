@@ -84,11 +84,11 @@ test('the story props in look C: every kind and state shown wears a material who
     expect(twins.has(body.material as THREE.Material), `${id} ${state} has a twin`).toBe(true);
     expect(mainKind(body), `${id} ${state}`).toBe(mainKind(twins.get(body.material as THREE.Material)!));
   }
-  // One entry runs set, lit, burnt: lit keeps the parts material (its embers and cones, Q6), set and burnt wear bark.
+  // One entry runs set, lit, burnt: the logs wear the one bark all through, the lit stack's flames being the fire's (Q6).
   const trap = (state: string): THREE.Mesh => (v.apply([{ id: 'trap', state, x: 0, z: 0, yaw: 0 }]), scene.getObjectByName('story-trap') as THREE.Mesh);
   const bark = trap('set').material;
   expect(twins.has(bark as THREE.Material), 'trap set').toBe(true);
-  expect(twins.has(trap('lit').material as THREE.Material), 'trap lit wears no look C twin').toBe(false);
+  expect(trap('lit').material, 'trap lit wears the same bark').toBe(bark);
   expect(trap('burnt').material, 'trap burnt wears bark again').toBe(bark);
   v.dispose();
   expect(scene.getObjectByName('storyPropWarm')).toBeUndefined();
