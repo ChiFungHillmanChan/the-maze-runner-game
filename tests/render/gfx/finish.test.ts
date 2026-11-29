@@ -3,7 +3,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { describe, expect, onTestFinished, test, vi } from 'vitest';
-import { Finish, SWAP_WAIT_FRAMES, denyFloatTargets, floatTargets } from '../../../src/render/gfx/finish';
+import { Finish, SEED, SWAP_WAIT_FRAMES, denyFloatTargets, floatTargets, seedPdNoise } from '../../../src/render/gfx/finish';
 import { FINISH_LOOK, FULL_LIGHT, NumberedQuad, compileQuads, targetKind, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
 import { finishPlan, type FinishPlan } from '../../../src/render/gfx/finishPlan';
 import { levelsOf, presetValues, type GraphicsValues, type SettingKey } from '../../../src/render/gfx/settings';
@@ -2803,4 +2803,36 @@ test('ledger 168: a scene bound to the Finish is a run in play for the texture b
   expect(inPlay()).toBe(true);
   f.restore(held);
   expect(inPlay()).toBe(false);
+});
+
+describe('the soft corner shadows\' noise is seeded (C30), so pictures repeat from load to load', () => {
+  /** A GTAO pass as the Finish makes its own (makeChain): 1 x 1, reading a depth texture, so it makes no buffers of its own. */
+  const gtaoPass = (): GTAOPass =>
+    new GTAOPass(new THREE.Scene(), new THREE.PerspectiveCamera(), 1, 1, { depthTexture: new THREE.DepthTexture(1, 1) });
+  const noiseOf = (p: GTAOPass): Uint8Array => (p.pdNoiseTexture.image as { data: Uint8Array }).data;
+
+  test('seedPdNoise: one seed gives the same denoise noise on two passes, byte for byte', () => {
+    expect(SEED).toBe(1);
+    const a = gtaoPass(), b = gtaoPass(), c = gtaoPass();
+    const versionBefore = a.pdNoiseTexture.version;
+    const dataBefore = noiseOf(a);
+    seedPdNoise(a, SEED);
+    seedPdNoise(b, SEED);
+    seedPdNoise(c, 2);
+    expect(noiseOf(a)).toBe(dataBefore); // rebuilt in place: the texture keeps its array
+    expect(noiseOf(a)).toHaveLength(64 * 64 * 4);
+    expect(Buffer.from(noiseOf(a)).equals(Buffer.from(noiseOf(b)))).toBe(true);
+    expect(Buffer.from(noiseOf(a)).equals(Buffer.from(noiseOf(c)))).toBe(false);
+    expect(a.pdNoiseTexture.version).toBeGreaterThan(versionBefore); // needsUpdate (m18): the new bytes are uploaded
+    expect(new Set(noiseOf(a)).size).toBeGreaterThan(100); // noise, not a constant
+  });
+
+  test('the Finish seeds its own GTAO with SEED: its noise is the same as any pass seeded so', () => {
+    const { f } = rig();
+    f.apply(finishPlan(high, high, true));
+    const own = f.passes!.ao as GTAOPass;
+    const ref = gtaoPass();
+    seedPdNoise(ref, SEED);
+    expect(Buffer.from(noiseOf(own)).equals(Buffer.from(noiseOf(ref)))).toBe(true);
+  });
 });

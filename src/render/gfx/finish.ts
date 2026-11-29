@@ -3,6 +3,8 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { SimplexNoise } from 'three/examples/jsm/math/SimplexNoise.js';
+import { mulberry32 } from '../../core/rng';
 import {
   FINISH_LOOK, FULL_LIGHT, aoFor, combinePass, compileQuads, gradePass, numberDraws, targetKind, vignetteFor, warmQuad, type LightShare,
   type QuadDraw, type QuadPass,
@@ -28,6 +30,29 @@ import { IDLE_SLICE_WAIT_MS, WARM_STEP_MIN_IDLE_MS, idleSlice, type IdleSlice } 
 // context, or AO's turned on), and nothing carries over from one frame to the next (story rule 1). In play, a plan of
 // another route or another kind of scene target (Smoothing's samples) waits for the warm in play to warm what it draws
 // before the frames take it, so no frame builds a pipeline (switchfix): see apply.
+
+/** C30: the seed of the soft corner shadows' denoise noise, so a picture repeats from one page load to the next. */
+export const SEED = 1;
+
+/**
+ * C30: `gtao`'s denoise noise (64 x 64, RGBA) rebuilt in place from `seed`, by GTAOPass._generateNoise's own formula
+ * but from mulberry32(seed) rather than Math.random, then uploaded again (m18). The same seed gives the same bytes.
+ */
+export function seedPdNoise(gtao: GTAOPass, seed: number): void {
+  const tex = gtao.pdNoiseTexture;
+  const { data, width: size } = tex.image as { data: Uint8Array; width: number };
+  const simplex = new SimplexNoise({ random: mulberry32(seed) });
+  for (let i = 0; i < size; i++) {
+    for (let j = 0; j < size; j++) {
+      const k = (i * size + j) * 4;
+      data[k] = (simplex.noise(i, j) * 0.5 + 0.5) * 255;
+      data[k + 1] = (simplex.noise(i + size, j) * 0.5 + 0.5) * 255;
+      data[k + 2] = (simplex.noise(i, j + size) * 0.5 + 0.5) * 255;
+      data[k + 3] = (simplex.noise(i + size, j + size) * 0.5 + 0.5) * 255;
+    }
+  }
+  tex.needsUpdate = true;
+}
 
 /** Renderers the dev override (?float=0, dev/float.ts) says have no half-float targets. */
 const floatDenied = new WeakSet<THREE.WebGLRenderer>();
@@ -1336,6 +1361,7 @@ export class Finish {
     gtao.output = GTAOPass.OUTPUT.Off; // the combine pass multiplies it in
     gtao.updateGtaoMaterial(FINISH_LOOK.ao);
     gtao.updatePdMaterial(FINISH_LOOK.denoise);
+    seedPdNoise(gtao, SEED); // C30: the same noise every load
     const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
     white.needsUpdate = true;
     const combine = combinePass(white, number);
