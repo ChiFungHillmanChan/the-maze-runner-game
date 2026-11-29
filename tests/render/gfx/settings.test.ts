@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { CONFIG } from '../../../src/config';
 import type { KV } from '../../../src/core/save';
 import {
   AVAILABLE,
@@ -7,6 +8,7 @@ import {
   choose,
   isPhone,
   legacyTier,
+  levelsOf,
   lighter,
   loadGraphics,
   lowerOne,
@@ -18,6 +20,8 @@ import {
   type Device,
   type GraphicsSettings,
   type GraphicsValues,
+  type Preset,
+  type SettingKey,
 } from '../../../src/render/gfx/settings';
 
 const desk: Device = { touch: false, shortSide: 1080 };
@@ -373,4 +377,65 @@ test('autostamp: the Auto record\'s look stamp round-trips; one missing or not a
     expect(back).toEqual(bare); // the rest of the record reads as before
     expect(back).not.toHaveProperty('look');
   }
+});
+
+const PRESETS: readonly Preset[] = ['low', 'medium', 'high', 'ultra'];
+
+test('huskLights (lightkey): the Husk pool lights a run builds, a preset value: Low 3, Medium, High and Ultra 6; a phone\'s Low 3 too; never more than the pool has', () => {
+  expect(PRESETS.map((p) => presetValues(p, desk).huskLights)).toEqual([3, 6, 6, 6]);
+  expect(PRESETS.map((p) => presetValues(p, phone).huskLights)).toEqual([3, 6, 6, 6]);
+  expect(presetValues('low', tablet).huskLights).toBe(3);
+  for (const p of PRESETS) expect(presetValues(p, desk).huskLights).toBeLessThanOrEqual(CONFIG.HUSKS.lights);
+});
+
+test('huskLights is no player setting, as the pixel budget is none: not a SettingKey, not shown; it has no levels of its own and goes by value', () => {
+  // @ts-expect-error: only a preset sets it
+  const k: SettingKey = 'huskLights';
+  expect(AVAILABLE.has(k)).toBe(false);
+  expect(levelsOf('huskLights')).toBeUndefined();
+  expect([lighter('huskLights', 3, 6), lighter('huskLights', 6, 3), lighter('huskLights', 6, 6)]).toEqual([true, false, false]);
+});
+
+test('huskLights in a Custom mix keeps the value of the preset it started from: a setting changed by hand, Custom chosen, saved and read back; the game\'s lowering by a preset brings it no higher than that preset\'s, as the pixel budget', () => {
+  const base = loadGraphics(mem(), desk, 'auto', 'medium');
+  const fromLow = setValue(choose(base, 'low', desk, 'medium'), 'grass', 'normal');
+  expect([fromLow.choice, fromLow.values.huskLights]).toEqual(['custom', 3]);
+  const fromHigh = setValue(choose(base, 'high', desk, 'medium'), 'shadows', 'low'); // stands on Low now (presetOf), its lights High's
+  expect([fromHigh.choice, fromHigh.values.huskLights]).toEqual(['custom', 6]);
+  expect(choose(fromLow, 'custom', desk, 'medium').values.huskLights).toBe(3);
+  for (const mix of [fromLow, fromHigh]) {
+    const kv = mem();
+    expect(saveGraphics(kv, mix)).toBe(true);
+    expect(loadGraphics(kv, desk, 'auto', 'medium').values.huskLights).toBe(mix.values.huskLights);
+  }
+  // A preset chosen again brings its own.
+  expect(choose(fromLow, 'medium', desk, 'medium').values.huskLights).toBe(6);
+  expect(choose(fromHigh, 'low', desk, 'medium').values.huskLights).toBe(3);
+  // lowerOne (the crash guard, a build that threw, a second lost context): never heavier than the preset below.
+  expect(lowerOne(fromHigh, desk, 'medium', 'R').values.huskLights).toBe(3);
+  expect(lowerOne(setValue(choose(base, 'ultra', desk, 'medium'), 'fpsLimit', 30), desk, 'medium', 'R').values.huskLights).toBe(6); // to Medium's
+});
+
+test('a stored record saved before huskLights loads with its preset\'s value, never undefined: a named preset and Auto from the table, a Custom mix from the preset it stands on (presetOf); a value not allowed likewise', () => {
+  const without = (v: GraphicsValues): Record<string, unknown> => {
+    const out: Record<string, unknown> = { ...v };
+    delete out.huskLights;
+    return out;
+  };
+  const load = (raw: unknown, d: Device = desk, autoPreset: Preset = 'medium'): GraphicsValues => loadGraphics(mem({ [GRAPHICS_KEY]: JSON.stringify(raw) }), d, 'auto', autoPreset).values;
+  for (const p of PRESETS) expect(load({ choice: p, values: without(presetValues(p, desk)) }).huskLights, p).toBe(presetValues(p, desk).huskLights);
+  expect(load({ choice: 'auto', values: {} }, desk, 'low').huskLights).toBe(3);
+  expect(load({ choice: 'auto', values: {} }, desk, 'high').huskLights).toBe(6);
+  // Custom: by the preset the mix stands on, its old tier by its shadows (presetOf), so a weak machine's Low mix keeps Low's 3.
+  expect(load({ choice: 'custom', values: without({ ...presetValues('low', desk), grass: 'normal' }) }).huskLights).toBe(3);
+  expect(load({ choice: 'custom', values: without({ ...presetValues('low', phone), grass: 'normal' }) }, phone).huskLights).toBe(3); // shadows off
+  expect(load({ choice: 'custom', values: without({ ...presetValues('high', desk), grass: 'short' }) }).huskLights).toBe(6);
+  expect(load({ choice: 'custom', values: {} }).huskLights).toBe(6); // nothing kept: Medium's mix, Medium's lights
+  expect(load({ choice: 'custom' }).huskLights).toBe(6);
+  expect(load({ choice: 'custom', values: 'x' }).huskLights).toBe(6);
+  for (const bad of [0, 7, 2.5, '3', null, -1]) {
+    expect(load({ choice: 'custom', values: { ...presetValues('low', desk), grass: 'normal', huskLights: bad } }).huskLights, String(bad)).toBe(3);
+  }
+  expect(load({ choice: 'custom', values: { ...presetValues('low', desk), grass: 'normal', huskLights: 6 } }).huskLights).toBe(6); // allowed: kept, field by field
+  for (const d of [desk, phone]) for (const p of PRESETS) expect(load({ choice: p }, d).huskLights).toBeTypeOf('number');
 });

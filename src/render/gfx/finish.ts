@@ -953,7 +953,7 @@ export class Finish {
     const scene = this.scene, camera = this.camera;
     if (scene === null || camera === null || !this.runDrawn || this.lent !== null) return undefined;
     const r = this.renderer;
-    if (this.playWarm === null && !this.pending && this.shadowWarm.kinds(r, scene).length === 0 && this.mainWarm.kinds(scene, this.warmInto()).length === 0) return undefined;
+    if (this.playWarm === null && !this.pending && this.shadowWarm.kinds(r, scene).length === 0 && this.mainWarm.kinds(r, scene, camera, this.warmInto()).length === 0) return undefined;
     return this.afterInPlay(scene, camera);
   }
 
@@ -1252,7 +1252,7 @@ export class Finish {
     let job = this.playWarm;
     if (job === null || job.scene !== scene || job.camera !== camera) {
       this.endPlayWarm();
-      if (this.idleOnDirect(scene)) return undefined;
+      if (this.idleOnDirect(scene, camera)) return undefined;
       job = { scene, camera, sliceAsked: false, parked: false, passes: 0, quads: [], done: deferred(), waited: false, quiet: null };
       this.playWarm = job;
     }
@@ -1266,9 +1266,9 @@ export class Finish {
    * Whether a warm in play on the direct route would have nothing to do (compilehole, the trace's fix ii): no swap
    * waits, and no depth kind nor main kind is new. Its compile then waits on no frame.
    */
-  private idleOnDirect(scene: THREE.Scene): boolean {
+  private idleOnDirect(scene: THREE.Scene, camera: THREE.Camera): boolean {
     return this.current.route === 'direct' && !this.pending && this.shadowWarm.kinds(this.renderer, scene).length === 0
-      && this.mainWarm.kinds(scene, null).length === 0;
+      && this.mainWarm.kinds(this.renderer, scene, camera, null).length === 0;
   }
 
   /**
@@ -1370,13 +1370,13 @@ export class Finish {
       if (depth.length > 0) {
         if (!draws && !idle) return false;
         this.shadowWarm.warm(r, scene, camera, depth[0]);
-        more = depth.length > 1 || this.passesStaged(job) || this.mainWarm.kinds(scene, this.warmInto()).length > 0;
+        more = depth.length > 1 || this.passesStaged(job) || this.mainWarm.kinds(r, scene, camera, this.warmInto()).length > 0;
       } else if (this.passesStaged(job) && (this.compiling > 0 || this.stagePasses(job))) {
         job.parked = true; // a compile or its stage is in flight: once it settles, the job goes on
         return false;
       } else { // the main kinds: a stage that threw at once (stagePasses false) is passed over in this step (review 1, Minor 1)
         const into = this.warmInto();
-        const kinds = this.mainWarm.kinds(scene, into);
+        const kinds = this.mainWarm.kinds(r, scene, camera, into);
         if (kinds.length > 0 && !draws) {
           if (idle) this.letGo(job); // no frame comes to draw them: what waits goes on, and the frames take them as they come
           return false;
