@@ -4,7 +4,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { describe, expect, onTestFinished, test, vi } from 'vitest';
 import { Finish, denyFloatTargets, floatTargets } from '../../../src/render/gfx/finish';
-import { FINISH_LOOK, FULL_LIGHT, NumberedQuad, compileQuads, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
+import { FINISH_LOOK, FULL_LIGHT, NumberedQuad, compileQuads, targetKind, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
 import { finishPlan, type FinishPlan } from '../../../src/render/gfx/finishPlan';
 import { presetValues } from '../../../src/render/gfx/settings';
 import { MainWarm, mainKind } from '../../../src/render/gfx/mainWarm';
@@ -1468,7 +1468,10 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       await hand.idle();
       expect([log.slice(from), heard]).toEqual([[`depth ${depthKind(rook)}`], false]); // each person's body depth its own kind
       await hand.idle();
-      expect([log.slice(from), heard]).toEqual([[`depth ${depthKind(rook)}`, `depth ${depthKind(mara)}`], true]);
+      expect([log.slice(from), heard]).toEqual([[`depth ${depthKind(rook)}`, `depth ${depthKind(mara)}`], false]);
+      // Then the passes' warm-up, made at the switch, staged a slice at a time (switchfix Fix 3): the promise after it.
+      for (let i = 0; i < 40 && !heard; i++) await hand.idle();
+      expect([log.slice(from), heard, f.hold().passesDue]).toEqual([[`depth ${depthKind(rook)}`, `depth ${depthKind(mara)}`], true, false]);
       expect(casts.slice(-2)).toEqual([['rook'], ['mara']]);
       expect([rook.castShadow, mara.castShadow]).toEqual([false, false]); // put back: the people's own
     } finally {
@@ -1864,7 +1867,8 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       expect([drawnKinds.length, kitHeard]).toEqual([1, false]); // held through the lend
       f.restore(held);
       await taskEnds();
-      for (let i = 0; i < 3 && hand.asked() > 0; i++) await hand.idle();
+      // The passes are due again (the drawer warmed none, R6-1), so their staged warm-up comes first (switchfix Fix 3).
+      for (let i = 0; i < 40 && hand.asked() > 0; i++) await hand.idle();
       expect(drawnKinds).toHaveLength(4); // the run's three, a slice each, after restore
       expect(kitHeard).toBe(true);
       scene.add(mesh());
@@ -1945,7 +1949,8 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       f.lend(new THREE.Scene(), new THREE.PerspectiveCamera(), light);
       f.restore(held);
       f.compile(noMaterials); // in play still: no build's warm, but the main pass's in play (jtidy), which throws too
-      await taskEnds();
+      // After the passes' staged warm-up: due again after the lend, the drawer having warmed none (switchfix Fix 3).
+      for (let i = 0; i < 40 && spy.mock.calls.length < 2; i++) await taskEnds();
       expect(spy).toHaveBeenCalledTimes(2);
       expect(unheard).toEqual([]);
       expect(warn).toHaveBeenCalledTimes(2);
@@ -1995,6 +2000,64 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     } finally {
       drop.mockRestore();
       free.mockRestore();
+    }
+  });
+
+  /**
+   * Notes each compileAsync of a pass's quad (compileQuads: a mesh, not `scene`) as its material, at the call, into its
+   * kind of target: the draws warmQuad stands for, once each, in their order.
+   */
+  function quadCompiles(r: THREE.WebGLRenderer, scene: THREE.Scene): string[] {
+    const keys: string[] = [];
+    const own = r.compileAsync;
+    r.compileAsync = function (this: THREE.WebGLRenderer, o: THREE.Object3D, c: THREE.Camera, ...rest: unknown[]) {
+      const t = r.getRenderTarget();
+      if (o !== scene && t !== null) {
+        const key = `${((o as THREE.Mesh).material as THREE.Material).uuid} ${targetKind(t)}`;
+        if (!keys.includes(key)) keys.push(key);
+      }
+      return (own as (...a: unknown[]) => Promise<unknown>).call(this, o, c, ...rest);
+    } as typeof r.compileAsync;
+    return keys;
+  }
+
+  test("switchfix Fix 3: a compile in play on the passes route with the passes due (Low to High) draws nothing within the call; the quads compile through compileQuads in an idle slice, each quad's first draw comes in a slice of its own after that settles, then the warm-up in a slice more; the compile's promise settles only after them (the people's hold)", async () => {
+    const hand = idleByHand();
+    const { f, fr, r, scene, restore } = built(plans.low);
+    try {
+      f.compile(() => Promise.resolve()); // the build's, on Low: no pass is made
+      await taskEnds();
+      f.draw(() => {}); // play
+      expect(f.apply(plans.high)).toBe(true); // rerouted: the passes and the output pass are made now, so they are due
+      expect(f.hold().passesDue).toBe(true);
+      const frame = r.info.render.frame, draws = fr.draws.length, asyncs = fr.compileAsyncs.length;
+      const keys = quadCompiles(r, scene);
+      let heard = false;
+      void (f.compile(() => Promise.resolve()) as Promise<void>).then(() => (heard = true));
+      expect([r.info.render.frame, fr.draws.length, f.hold().passesDue]).toEqual([frame, draws, true]); // none within the call
+      expect(fr.compileAsyncs.length).toBe(asyncs); // nor the quads' compile
+      await taskEnds();
+      expect([fr.draws.length, heard]).toEqual([draws, false]);
+      await hand.idle(); // the quads' programs, through compileAsync (compileQuads): none drawn
+      expect(keys.length).toBeGreaterThan(2);
+      expect([fr.draws.length, heard, f.hold().passesDue]).toEqual([draws, false, true]);
+      for (const key of keys) {
+        const from = fr.draws.length;
+        await hand.idle(); // a quad's first draw, alone in its slice, into a 1 x 1 target of its kind
+        const d = fr.draws.slice(from);
+        expect(d.map((x) => `${materialOf(x)!.uuid} ${targetKind(x.target!)}`)).toEqual([key]);
+        expect([d[0].target!.width, d[0].target!.height, heard]).toEqual([1, 1, false]);
+      }
+      const from = fr.draws.length;
+      await hand.idle(); // then the warm-up, in a slice more
+      expect(fr.draws.length - from).toBeGreaterThan(keys.length - 1);
+      expect(f.hold().passesDue).toBe(false);
+      for (let i = 0; i < 3 && !heard; i++) await hand.idle();
+      expect(heard).toBe(true); // only once they are all drawn
+      expect(hand.asked()).toBe(0);
+    } finally {
+      restore();
+      hand.restore();
     }
   });
 });

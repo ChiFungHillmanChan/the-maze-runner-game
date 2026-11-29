@@ -104,6 +104,14 @@ interface PlayWarm extends Deferred {
    * item 10).
    */
   parked: boolean;
+  /**
+   * How far it has got with the passes' warm-up, on the passes route while they are due (switchfix Fix 3): 0 not begun,
+   * 1 their programs' compile started (compilePasses), 2 their staged draws started (warmPassesStaged). Each is taken
+   * once a job: one that stopped (a lend) or threw leaves the passes due for the next compile, and the job goes on.
+   */
+  passes: 0 | 1 | 2;
+  /** compileQuads' draws, noted at stage 1 for stage 2 to draw. */
+  readonly quads: QuadDraw[];
 }
 
 /** The finishing passes, made together the first time a half-float passes plan is applied, and kept for the session. */
@@ -524,7 +532,8 @@ export class Finish {
    * buffers and the two swap targets, and the output pass draws once into a 1 x 1 scratch target. So each pass's
    * program is built before play, a later step turns a pass on without a stall, and nothing reaches the canvas; with
    * AO off, its buffers are freed again after (R3-18). Its draws are numbered as one frame. A later compile skips it:
-   * the programs are built, and Medium's AO buffers are neither made nor freed again (fix 2).
+   * the programs are built, and Medium's AO buffers are neither made nor freed again (fix 2). In play (after the run's
+   * first frame) it is never within the call: the warm in play stages it, as compileSteps does (switchfix Fix 3).
    *
    * The shadow pass's warm draw (gfx/shadowWarm, R3-15), on either route while the shadows are on: one offscreen draw
    * of the meshes not warmed before that may cast now (jtidy item 9), each casting, so each kind's depth program is
@@ -563,7 +572,8 @@ export class Finish {
       this.runCompiled = true;
       if (this.runDrawn) this.countInFlight(compiled);
       const warmed = this.warmShadowsAfter(compiled, first); // it draws into a target of its own, and puts the scene target back
-      if (this.passesDue) this.warmPasses();
+      // In play the warm in play stages it (stepPlayWarm): drawn here, its first draws would wait on the links just sent.
+      if (this.passesDue && !this.runDrawn) this.warmPasses();
       return this.runDrawn ? heldFor(compiled, warmed) : compiled;
     } finally {
       r.setRenderTarget(before);
@@ -700,12 +710,13 @@ export class Finish {
   /**
    * compileSteps' third step: each of `seen`'s draws alone, a material into a kind of target once, the first now and
    * each after in the next `slice`, then the warm-up in one slice more (see compileSteps). Stops, the passes still due,
-   * once the lending is not the one it began under, or the passes are no longer due; the 1 x 1 targets are freed.
+   * once the lending is not the one it began under, the passes are no longer due, or `still` says no (the warm in play's
+   * run is over); the 1 x 1 targets are freed.
    */
-  private async warmPassesStaged(seen: readonly QuadDraw[], slice: () => Promise<void>): Promise<void> {
+  private async warmPassesStaged(seen: readonly QuadDraw[], slice: () => Promise<void>, still: () => boolean = () => true): Promise<void> {
     const r = this.renderer;
     const lent = this.lent;
-    const goOn = (): boolean => this.lent === lent && this.current.route === 'passes' && this.passesDue;
+    const goOn = (): boolean => this.lent === lent && this.current.route === 'passes' && this.passesDue && still();
     const twins = new Map<string, THREE.WebGLRenderTarget>();
     const done = new Set<string>();
     let first = true;
@@ -853,7 +864,10 @@ export class Finish {
    * After a compile of the bound run's in play, its programs built (the people's kit landing after the first frame, C8;
    * a menu's change; before the first frame the build's warm draws it, warmBuild), or a graphics change that no compile
    * follows (warmAfterChange): the shadow pass's warm draw
-   * (gfx/shadowWarm) of each depth kind not drawn yet, while the shadows are on, then the main pass's (gfx/mainWarm) of
+   * (gfx/shadowWarm) of each depth kind not drawn yet, while the shadows are on, then on the passes route while the
+   * passes are due (passesDue: a new route, a restored context) their warm-up as compileSteps stages it, once no compile
+   * is in flight (their compile in a step, then each of its draws alone a slice, then the warm-up in a slice more:
+   * switchfix Fix 3), then the main pass's (gfx/mainWarm) of
    * each kind not drawn yet, one kind a step (ShadowWarm.warm's and MainWarm.warm's `kind`), so no step builds more than
    * one kind's program and pipeline, several landing together never stack in one, and a person's first frame builds
    * none at its draw (jtidy, item 8). The depth draws go to ShadowWarm's own target. On the passes route a step is an idle slice
@@ -871,7 +885,7 @@ export class Finish {
     let job = this.playWarm;
     if (job === null || job.scene !== scene || job.camera !== camera) {
       this.endPlayWarm();
-      job = { scene, camera, sliceAsked: false, parked: false, ...deferred() };
+      job = { scene, camera, sliceAsked: false, parked: false, passes: 0, quads: [], ...deferred() };
       this.playWarm = job;
     }
     job.parked = false; // what joins may bring a depth kind new: the next step looks again
@@ -901,11 +915,12 @@ export class Finish {
   }
 
   /**
-   * One step of the warm in play (afterInPlay): the first depth kind still new, else the first main kind still new,
-   * then the next step asked for, or the end once neither has one left. While a compile in play is in flight
-   * (compiling), no main kind is drawn: its draw would wait on a program still compiling. The job waits instead
-   * (parked), asking nothing, and the last compile to settle carries it on (countInFlight). Depth kinds still step: the
-   * async compile never builds them (jtidy item 10).
+   * One step of the warm in play (afterInPlay): the first depth kind still new, else a stage of the passes' warm-up
+   * while they are due (passesStaged), else the first main kind still new, then the next step asked for, or the end once
+   * none is left. While a compile in play is in flight (compiling), no pass and no main kind is drawn: its draw would
+   * wait on a program still compiling. The job waits instead (parked), asking nothing, and the last compile to settle
+   * carries it on (countInFlight). The passes' compile and their staged draws count as in flight too, so the main kinds
+   * wait for them. Depth kinds still step: the async compile never builds them (jtidy item 10).
    */
   private stepPlayWarm(job: PlayWarm): void {
     if (this.playWarm !== job || this.lent !== null) return;
@@ -916,7 +931,11 @@ export class Finish {
     try {
       if (depth.length > 0) {
         this.shadowWarm.warm(r, scene, camera, depth[0]);
-        more = depth.length > 1 || this.mainWarm.kinds(scene, this.warmInto()).length > 0;
+        more = depth.length > 1 || this.passesStaged(job) || this.mainWarm.kinds(scene, this.warmInto()).length > 0;
+      } else if (this.passesStaged(job)) {
+        if (this.compiling === 0) this.stagePasses(job);
+        job.parked = true; // its stage is in flight: once it settles, the job goes on
+        return;
       } else {
         const into = this.warmInto();
         const kinds = this.mainWarm.kinds(scene, into);
@@ -933,6 +952,32 @@ export class Finish {
     }
     if (!more) return this.endPlayWarm();
     if (this.current.route === 'passes') this.askSlice(job);
+  }
+
+  /** Whether `job` has a stage of the passes' warm-up still to take: on the passes route, while they are due (Fix 3). */
+  private passesStaged(job: PlayWarm): boolean {
+    return this.current.route === 'passes' && this.passesDue && job.passes < 2;
+  }
+
+  /**
+   * `job`'s next stage of the passes' warm-up, counted in flight (countInFlight) so the job waits on it: their programs'
+   * compile (compilePasses: compileAsync, none drawn), or once that has settled each of its draws alone, the first in
+   * this slice and one a slice after, then the warm-up in a slice more (warmPassesStaged), while `job` is the warm in
+   * play still. A throw from either is a step's: the passes stay due, and the job goes on to the main kinds.
+   */
+  private stagePasses(job: PlayWarm): void {
+    const staged = (): boolean => this.playWarm === job && this.scene === job.scene;
+    const said = (e: unknown): void => {
+      if (import.meta.env.DEV) console.warn('[shiftwall] the passes\' warm in play threw: their programs build at their first draw', e);
+    };
+    try {
+      const stage = job.passes === 0 ? this.compilePasses(job.quads) : this.warmPassesStaged(job.quads.splice(0), idleSlice, staged);
+      job.passes = job.passes === 0 ? 1 : 2;
+      this.countInFlight(Promise.resolve(stage).then(undefined, said));
+    } catch (e) {
+      job.passes = 2;
+      said(e);
+    }
   }
 
   /**
