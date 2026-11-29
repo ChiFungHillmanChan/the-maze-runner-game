@@ -4,17 +4,25 @@ import { drillRequested } from '../../src/dev/drill';
 import { pageBody, source } from './mainPages';
 import { BASE_PROPS, footprint } from '../../src/core/baseLayout';
 import { CONFIG } from '../../src/config';
-import { DIRS, EDGE_COUNT, MID, WALL_FACE, cellCenter, cellIdx, edgeOfSide, neighbor, type Dir } from '../../src/core/grid';
+import { DIRS, EDGE_COUNT, MID, WALL_FACE, cellCenter, cellIdx, cellXY, edgeOfSide, neighbor, type Dir } from '../../src/core/grid';
 import { CAST } from '../../src/people/cast';
 import { BENCH_SEED, CAMPFIRE, yawToward } from '../../src/dev/bench';
 import {
   CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES,
   T8_PREVIEWS, T13_VIEWS, T14_VIEWS, S3_T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
   openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
-  gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, atFirstDraw, landmarkView, longIvyView, type ShotReading,
+  endingSite, ENDING_VIEWS, PART_C_AT, PART_C_VIEWS, rescueCells, foundStand, slabStand, closeUpStand, closeUpClock, CLOSE_UP_SCENE, partCSite, gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, atFirstDraw, landmarkView, longIvyView, type ShotReading,
   S3_T15_VIEWS, GATE_DUSK_SEEN, deepView, nsCorridor, rescueCache, DEEP_LONG, DEEP_CLEAR, doorsOf, clearOfDoors,
 } from '../../src/dev/shots';
 import { SIDE_UNIT, edgeCells } from '../../src/core/grid';
+import { exitSites } from '../../src/story/beats/final';
+import { cacheSpot } from '../../src/story/beats/rescue';
+import { ACT2_SCENES } from '../../src/story/scenes/act2';
+import { ACT34_SCENES } from '../../src/story/scenes/act34';
+import type { Scene } from '../../src/story/scene';
+import { anchorOf, canPass, worldToCell } from '../../src/core/grid';
+import { coreDoorSide } from '../../src/core/sealed';
+import { insideGate, nearestGate, rescueSite } from '../../src/story/sites';
 import { YARD_GATES, placedShare } from '../../src/render/gfx/placedFog';
 import { placeShare } from '../../src/render/maze/pure/shade';
 import { trapCellOk } from '../../src/story/sites';
@@ -110,10 +118,10 @@ test("the views Phase 4 needed after the new light come as one block after the v
 });
 
 test('shotOrder: the names as they come, a follower straight after its leader, the ending last (its morning light stays to the run\'s end)', () => {
-  expect(shotOrder(SHOTS).at(-1)).toBe('ending');
+  expect(shotOrder(SHOTS).at(-ENDING_VIEWS.length)).toBe('ending');
   expect(shotOrder(SHOTS).slice(0, 11)).toEqual(SHOTS.slice(0, 11)); // nothing before the ending moves
   const led = (n: ShotName): boolean => FOLLOWS[n] !== undefined;
-  expect(shotOrder(SHOTS).filter((n) => !led(n))).toEqual([...SHOTS.filter((n) => n !== 'ending' && !led(n)), 'ending']);
+  expect(shotOrder(SHOTS).filter((n) => !led(n))).toEqual([...SHOTS.filter((n) => !endingViews.includes(n) && !led(n)), ...ENDING_VIEWS]);
   expect(shotOrder(['husk-night-10-twin'])).toEqual(['husk-night-10-twin']); // a follower without its leader stays (and skips itself)
   expect([...shotOrder(SHOTS)].sort()).toEqual([...SHOTS].sort()); // none lost or added
   expect(shotOrder(['ending', 'base-dusk'])).toEqual(['base-dusk', 'ending']);
@@ -361,39 +369,43 @@ test("Task 9's far views: a Husk at 30, 34 and 36 m at night with the lantern ou
 
 /** The views stage 5 Part B appends after S3_T15_VIEWS, block by block: every block before them counts its place from the end past these. */
 const partB = (): number => NIGHT_TWIN_VIEWS.length + TRACK_VIEWS.length + WIND_VIEWS.length;
+/** The views stage 5 Part C appends after Part B's blocks (PART_C_VIEWS), and what every earlier block counts from the end past (tail). */
+const partC = (): number => PART_C_VIEWS.length;
+const tail = (): number => partB() + partC();
+const endingViews = ENDING_VIEWS as readonly ShotName[];
 
 test('R8-1: the night views measured against today, appended at the end of the views', () => {
   expect(NIGHT_TODAY_VIEWS).toEqual([
     'page-night-5', 'page-night-15', 'husk-night-10', 'husk-night-20', 'husk-night-10-lantern', 'husk-night-20-lantern',
   ]);
-  const after = T8_PREVIEWS.length + T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length + S3_T15_VIEWS.length + partB();
+  const after = T8_PREVIEWS.length + T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length + S3_T15_VIEWS.length + tail();
   expect(SHOTS.slice(-NIGHT_TODAY_VIEWS.length - after, -after)).toEqual(NIGHT_TODAY_VIEWS);
   expect(shotsWanted('?shots=1&only=husk-night-20-lantern,page-night-5')).toEqual(['page-night-5', 'husk-night-20-lantern']);
 });
 
 test("Task 8's previews come next: the story's dark at night, the burn's Husk, and EMBER's gate and burrow", () => {
   expect(T8_PREVIEWS).toEqual(['story-dark-night', 'husk-burns', 'ember-gate', 'ember-burrow']);
-  const later = T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length + S3_T15_VIEWS.length + partB();
+  const later = T13_VIEWS.length + T14_VIEWS.length + S3_T14_VIEWS.length + S3_T15_VIEWS.length + tail();
   expect(SHOTS.slice(-T8_PREVIEWS.length - later, -later)).toEqual(T8_PREVIEWS);
 });
 
 test("stage 2 Task 13's story views come next: the runner test's intro from its post, on Mara and down the course", () => {
   expect(T13_VIEWS).toEqual(['story-post', 'story-post-course']);
-  const later = T14_VIEWS.length + S3_T14_VIEWS.length + S3_T15_VIEWS.length + partB();
+  const later = T14_VIEWS.length + S3_T14_VIEWS.length + S3_T15_VIEWS.length + tail();
   expect(SHOTS.slice(-T13_VIEWS.length - later, -later)).toEqual(T13_VIEWS);
   expect(shotsWanted('?shots=1&only=story-post-course,story-post')).toEqual(['story-post', 'story-post-course']);
 });
 
 test("stage 2 Task 14's compile checks come next: the fields sown and ripe, and the cage's first rise", () => {
   expect(T14_VIEWS).toEqual(['fields-sown', 'fields-ripe', 'cage-rise']);
-  const later = S3_T14_VIEWS.length + S3_T15_VIEWS.length + partB();
+  const later = S3_T14_VIEWS.length + S3_T15_VIEWS.length + tail();
   expect(SHOTS.slice(-T14_VIEWS.length - later, -later)).toEqual(T14_VIEWS);
   expect(shotsWanted('?shots=1&only=cage-rise,fields-sown')).toEqual(['fields-sown', 'cage-rise']);
 });
 
 test("stage 3 Task 14's views come next: the maze's first minute (a compile check), a shut gate at 5 m by lantern, a landmark's foot, the longest ivy, a story prop by day", () => {
   expect(S3_T14_VIEWS).toEqual(['maze-programs', 'gate-night-5-lantern', 'landmark-day', 'ivy-long-day', 'core-prop-day']);
-  expect(SHOTS.slice(-S3_T14_VIEWS.length - S3_T15_VIEWS.length - partB(), -S3_T15_VIEWS.length - partB())).toEqual(S3_T14_VIEWS);
+  expect(SHOTS.slice(-S3_T14_VIEWS.length - S3_T15_VIEWS.length - tail(), -S3_T15_VIEWS.length - tail())).toEqual(S3_T14_VIEWS);
   expect(shotsWanted('?shots=1&only=maze-programs')).toEqual(['maze-programs']);
   expect(shotsWanted('?shots=1&only=gate-night-5-lantern')).toEqual(['gate-night-5-lantern']);
   expect(shotsWanted('?shots=1&only=ivy-long-day,landmark-day')).toEqual(['landmark-day', 'ivy-long-day']);
@@ -401,7 +413,7 @@ test("stage 3 Task 14's views come next: the maze's first minute (a compile chec
 
 test("stage 5 Part B's no-Husk twin comes next: husk-night-10 with the herd hidden, shot straight after it", () => {
   expect(NIGHT_TWIN_VIEWS).toEqual(['husk-night-10-twin']);
-  expect(SHOTS.slice(-partB(), -partB() + NIGHT_TWIN_VIEWS.length)).toEqual(NIGHT_TWIN_VIEWS);
+  expect(SHOTS.slice(-tail(), -tail() + NIGHT_TWIN_VIEWS.length)).toEqual(NIGHT_TWIN_VIEWS);
   expect(FOLLOWS['husk-night-10-twin']).toBe('husk-night-10');
   // the same view, huskAt's at the same night, depth and lantern, with no Husk
   const src = source('dev/shots.ts');
@@ -621,7 +633,7 @@ test('trackFaults: darker than the settled night by over 3 % and over 1/255 fail
 });
 
 test("the dusk track comes next: every point on day 1, the corridor's then the base's, each at its point on a held clock", () => {
-  expect(SHOTS.slice(-TRACK_VIEWS.length - WIND_VIEWS.length, -WIND_VIEWS.length)).toEqual(TRACK_VIEWS);
+  expect(SHOTS.slice(-TRACK_VIEWS.length - WIND_VIEWS.length - partC(), -WIND_VIEWS.length - partC())).toEqual(TRACK_VIEWS);
   expect(TRACK_VIEWS).toHaveLength(32);
   expect([...DUSK_TRACK, DAWN_INFO].every((p) => p.day === 1)).toBe(true);
   expect(DAWN_INFO).toEqual({ day: 1, phase: 'dawn', t: 3 });
@@ -743,7 +755,7 @@ test("stage 3 Task 15's views come next: the dusk deep in a corridor, level and 
     'maze-dusk', 'maze-dusk-up', 'gate-dusk', 'yard-dusk-tops', 'corridor-ns-noon', 'corridor-ns-morning', 'rescue-dawn-30', 'rescue-dawn-70',
     'corridor-dusk-deep',
   ]);
-  expect(SHOTS.slice(-S3_T15_VIEWS.length - partB(), -partB())).toEqual(S3_T15_VIEWS); // stage 5 Part B's blocks follow
+  expect(SHOTS.slice(-S3_T15_VIEWS.length - tail(), -tail())).toEqual(S3_T15_VIEWS); // stage 5 Part B's and Part C's blocks follow
   expect(shotsWanted('?shots=1&only=gate-dusk,maze-dusk')).toEqual(['maze-dusk', 'gate-dusk']);
   // the rescue's dawn is dawnSafe as the story plays it: its lights cue 0.3, then 0.7 (story/scenes/act2.ts)
   const src = source('dev/shots.ts');
@@ -806,13 +818,13 @@ describe('stage 3 Task 15\'s views: on a maze walled everywhere but where opened
   });
 
   test('corridor-dusk-deep is Task 15\'s last view, and no view before it moves, in SHOTS or in the order they are shot (shotOrder)', () => {
-    // Stage 5 Part B's blocks follow Task 15's (merged after it): corridor-dusk-deep is the last before them.
-    expect(SHOTS.at(-1 - partB())).toBe('corridor-dusk-deep');
+    // Stage 5 Part B's and Part C's blocks follow Task 15's (merged after it): corridor-dusk-deep is the last before them.
+    expect(SHOTS.at(-1 - tail())).toBe('corridor-dusk-deep');
     expect(SHOTS.filter((n) => n === 'corridor-dusk-deep')).toHaveLength(1);
     const before = SHOTS.filter((n) => n !== 'corridor-dusk-deep'); // SHOTS as it was
     const order = shotOrder(SHOTS);
-    // shot last of the views before Part B's, whose twin goes with its pair: then the track, the wind pairs, the ending
-    expect(order.slice(order.indexOf('corridor-dusk-deep') + 1)).toEqual([...TRACK_VIEWS, ...WIND_VIEWS, 'ending']);
+    // shot last of the views before Part B's, whose twin goes with its pair: then the track, the wind pairs, Part C's close-ups, the ending's views
+    expect(order.slice(order.indexOf('corridor-dusk-deep') + 1)).toEqual([...TRACK_VIEWS, ...WIND_VIEWS, ...PART_C_VIEWS.filter((n) => !endingViews.includes(n)), ...ENDING_VIEWS]);
     expect(order.filter((n) => n !== 'corridor-dusk-deep')).toEqual(shotOrder(before));
   });
 
@@ -1013,7 +1025,7 @@ test('the people views are one block after every view before them, and the endin
   const i = SHOTS.indexOf('people-breakfast');
   expect(SHOTS.slice(i, i + PEOPLE.length)).toEqual(PEOPLE);
   expect(i).toBeGreaterThan(SHOTS.indexOf('exit-day'));   // stage 1b Task 9's block stays before it, unchanged
-  expect(SHOTS[0]).toBe('base-breakfast'); expect(shotOrder(SHOTS).at(-1)).toBe('ending');
+  expect(SHOTS[0]).toBe('base-breakfast'); expect(shotOrder(SHOTS).at(-ENDING_VIEWS.length)).toBe('ending');
 });
 
 test('lineUp puts people in rows facing the eye, centred, gap apart', () => {
@@ -1179,7 +1191,7 @@ test('a wind pair shares one page: asking for -b shoots -a straight before it', 
 });
 test('the wind pairs come last, each -b following its -a, and only the -a views are kept up for their -b', () => {
   expect(WIND_VIEWS).toEqual(['wind-talk-a', 'wind-talk-b', 'wind-burn-a', 'wind-burn-b']);
-  expect(SHOTS.slice(-WIND_VIEWS.length)).toEqual(WIND_VIEWS);
+  expect(SHOTS.slice(-WIND_VIEWS.length - partC(), -partC())).toEqual(WIND_VIEWS);
   expect(FOLLOWS).toEqual({ 'husk-night-10-twin': 'husk-night-10', 'wind-talk-b': 'wind-talk-a', 'wind-burn-b': 'wind-burn-a' });
   expect([...KEEPS]).toEqual(['wind-talk-a', 'wind-burn-a']); // the twin's pair is undone as before: its Husk let go
   expect(WIND_GAP_MS).toBe(1000);
@@ -1448,5 +1460,162 @@ describe('a preset\'s time scales with the views the page plans (review 2, minor
     expect(script).toContain('if (plan && opts.timeout === null) arm(START_S + VIEW_S * Number(plan[1]));');
     expect(script).toContain('arm(opts.timeout ?? UNPLANNED_S);');
     expect(script).toContain('timeout: null,');
+  });
+});
+
+test("the ending views' site is the story's own exitSites (Part C step 0): the shots page keeps no copy of the placer to drift from it", () => {
+  const w = createWorld(BENCH_SEED);
+  expect(endingSite(w.exit)).toEqual(exitSites(w.exit));
+  const src = source('dev/shots.ts');
+  expect(src).toContain('return exitSites(exit);');
+  expect(src).not.toContain('BEYOND_METRES');
+});
+
+describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending at four moments, the story's programs", () => {
+  const NIGHT_TP: TimePoint = { day: 1, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 };
+  const freshRun = newRun;
+  const sceneOf = (view: string): Scene => {
+    const scene = {
+      'story-stone': ACT2_SCENES.rescueFound, 'story-slab': ACT2_SCENES.cacheSettle, 'story-trap-burnt': ACT34_SCENES.huskBurns,
+      'story-socket': ACT34_SCENES.coreDoor, 'story-socket-filled': ACT34_SCENES.coreDoor, 'story-timber': ACT34_SCENES.finalStart,
+      'ending-out': ACT34_SCENES.ending, 'ending-back': ACT34_SCENES.ending, 'ending-sky': ACT34_SCENES.ending,
+    }[view];
+    if (!scene) throw new Error(`no scene for ${view}`);
+    return scene;
+  };
+
+  test("Part C: the story pieces' views come last, after Part B's blocks", () => {
+    expect(PART_C_VIEWS).toEqual([
+      'story-stone', 'story-slab', 'story-trap-burnt', 'story-socket', 'story-socket-filled', 'story-timber',
+      'ending-out', 'ending-back', 'ending-sky', 'story-programs',
+    ]);
+    expect(SHOTS.slice(-partC())).toEqual(PART_C_VIEWS);
+    expect(SHOTS.slice(-partC() - WIND_VIEWS.length, -partC())).toEqual(WIND_VIEWS); // Part B's last block just before
+  });
+
+  test("shotOrder: every ending view is shot last, the ending first among them (the morning light stays to the run's end)", () => {
+    expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length)).toEqual(ENDING_VIEWS);
+    expect(shotOrder(['ending-sky', 'corridor-night', 'ending', 'story-stone'])).toEqual(['corridor-night', 'story-stone', 'ending', 'ending-sky']);
+    expect(ENDING_VIEWS).toEqual(['ending', 'ending-out', 'ending-back', 'ending-sky', 'story-programs']);
+  });
+
+  test("Part C's moments are the scenes' own: each ending moment is a camera key, or 2 s past the cut; each lies inside its scene", () => {
+    const keys = ACT34_SCENES.ending!.camera.map((k) => k.t);
+    expect(keys).toContain(PART_C_AT['ending-out']);
+    expect(keys).toContain(PART_C_AT['ending-back']);
+    expect(PART_C_AT['ending-sky']).toBe(ACT34_SCENES.ending!.camera.find((k) => k.cut)!.t + 2);
+    for (const [view, t] of Object.entries(PART_C_AT)) {
+      expect(t, view).toBeGreaterThan(0);
+      expect(t, view).toBeLessThan(sceneOf(view).length);
+    }
+  });
+
+  test("the close-ups' moments read each scene's cues and keys: the kneel, the slab's drag, the burnt trap, the empty and the filled socket, the first beam", () => {
+    const { rescueFound, cacheSettle } = ACT2_SCENES, { huskBurns, coreDoor, finalStart } = ACT34_SCENES;
+    expect(PART_C_AT['story-stone']).toBe(rescueFound!.camera[1].t + 2);
+    expect(PART_C_AT['story-slab']).toBe(cacheSettle!.cues.find((c) => c.kind === 'sound' && c.id === 'slab')!.t + 0.4);
+    expect(PART_C_AT['story-trap-burnt']).toBe(huskBurns!.cues.find((c) => c.kind === 'prop' && c.id === 'trap' && c.state === 'burnt')!.t + 0.6);
+    expect(PART_C_AT['story-socket']).toBe(coreDoor!.cues.find((c) => c.kind === 'prop' && c.id === 'socket')!.t + 2);
+    expect(PART_C_AT['story-socket-filled']).toBe(coreDoor!.cues.find((c) => c.kind === 'prop' && c.id === 'socket' && c.state === 'filled')!.t + 1);
+    expect(PART_C_AT['story-timber']).toBe(finalStart!.cues.find((c) => c.kind === 'prop' && c.id === 'timber')!.t + 1);
+    // the socket is set empty at 0 and filled later: the two views are different moments of the one scene
+    expect(PART_C_AT['story-socket']).toBeLessThan(PART_C_AT['story-socket-filled']);
+  });
+
+  test("each close-up stands where its beat puts its scene (review S12): the beats' own formulas, which the story tests pin to the cues", () => {
+    const w = createWorld(7), walls = wallsAt(w, NIGHT_TP, freshRun()), rescue = { ivo: 1234, cache: 1240 }; // any two maze cells
+    const { sealed } = w.base, [ux, uz] = SIDE_UNIT[coreDoorSide(sealed)], at = anchorOf(sealed.outside, coreDoorSide(sealed));
+    const anchors = { site: { ...cellCenter(rescue.ivo), yaw: 0 }, cache: cacheSpot(walls, rescue.cache) }; // rescue.ts:80, :85-86
+    expect(partCSite('story-stone', w, walls, rescue), 'rescue.ts:150').toEqual(anchors); // pinned to the cue by rescue.test.ts:251-254
+    expect(partCSite('story-slab', w, walls, rescue), 'rescue.ts:266').toEqual(anchors);
+    const socket = { socket: { x: at.x, z: at.z, yaw: Math.atan2(ux, -uz) } }; // fire.ts:37-45
+    expect(partCSite('story-socket', w, walls, rescue), 'fire.ts:202').toEqual(socket); // pinned to the cue by fire.test.ts:423
+    expect(partCSite('story-socket-filled', w, walls, rescue)).toEqual(socket);
+    const gate = { gate: insideGate(nearestGate(sealed.outside), CONFIG.FINAL.gateIn) }; // final.ts:72-74
+    expect(partCSite('story-timber', w, walls, rescue), 'final.ts:127').toEqual(gate); // final.ts:126-127 cue the finalSave's spot, pinned by final.test.ts:197-199
+    for (const v of ['ending-out', 'ending-back', 'ending-sky'] as const) expect(partCSite(v, w, walls, rescue)).toEqual(exitSites(w.exit)); // final.ts:47, :141
+  });
+
+  test("the burnt trap stands where husk-burns puts it: a dead end's centre near the north gate, facing out through its one open side", () => {
+    const w = createWorld(BENCH_SEED), walls = wallsAt(w, NIGHT_TP, freshRun());
+    const site = partCSite('story-trap-burnt', w, walls, { ivo: 0, cache: 0 });
+    expect(Object.keys(site)).toEqual(['trap']);
+    const { x, z, yaw } = site.trap!, cell = worldToCell(x, z), open = DIRS.filter((d) => canPass(walls, cell, d));
+    expect(open).toHaveLength(1);
+    expect(cellCenter(cell)).toEqual({ x, z });
+    const [ux, uz] = SIDE_UNIT[open[0]];
+    expect(yaw).toBe(Math.atan2(ux, -uz));
+  });
+
+  test("rescueCells: the rescue the game would place from the north gate's zone (rescueSite), the first day that has one; the bench seed's choice is pinned", () => {
+    const w = createWorld(BENCH_SEED), walls = wallsAt(w, NIGHT_TP, freshRun()), from = cellIdx(MID, CONFIG.YARD_MIN - 1);
+    const r = rescueCells(w, walls, BENCH_SEED)!;
+    const site = rescueSite(w, walls, from, r.zone, BENCH_SEED, r.day)!;
+    expect({ ivo: r.ivo, cache: r.cache }).toEqual({ ivo: site.ivo, cache: site.cache });
+    for (let day = 1; day < r.day; day++) expect(rescueSite(w, walls, from, r.zone, BENCH_SEED, day)).toBeNull(); // the first day
+    expect(r).toEqual({ day: 1, zone: 0, ivo: 8759, cache: 9222 }); // pinned: a story change that moves it fails here, not silently in the picture
+  });
+
+  test("closeUp is wired to the story's own pieces: the rescue's cells from rescueSite's search, each view's scene its beat's, the timber at dusk and the rest at night, one set of walls for site and stand", () => {
+    const text = source('dev/shots.ts');
+    const body = text.slice(text.indexOf('async function closeUp('), text.indexOf('async function endingAt('));
+    expect(body).toContain('rescueCells(game.world, walls, game.seed)');
+    expect(body).toContain('partCSite(view, game.world, walls, rescue)');
+    expect(body).toContain('closeUpStand(view, walls, rescue, site)');
+    expect(body).toContain('await jump(game, closeUpClock(view));');
+    expect(body).toContain('{ id: CLOSE_UP_SCENE[view], site }');
+    expect(CLOSE_UP_SCENE).toEqual({
+      'story-stone': 'rescueFound', 'story-slab': 'cacheSettle', 'story-trap-burnt': 'huskBurns',
+      'story-socket': 'coreDoor', 'story-socket-filled': 'coreDoor', 'story-timber': 'finalStart',
+    });
+    expect(closeUpClock('story-timber')).toEqual({ day: 1, phase: 'dusk', t: CONFIG.DUSK / 3 }); // finalStart: "Dusk."
+    for (const v of ['story-stone', 'story-slab', 'story-trap-burnt', 'story-socket', 'story-socket-filled'] as const) expect(closeUpClock(v)).toEqual(NIGHT_TP);
+  });
+
+  test("partCSite names every view's site has no catch-all that returns a site: a view added later fails to compile, not into the ending's site", () => {
+    const text = source('dev/shots.ts');
+    const body = text.slice(text.indexOf('export function partCSite('), text.indexOf('const RESCUE_DAYS'));
+    expect(body).toContain("case 'ending-out':");
+    expect(body).toContain("case 'ending-back':");
+    expect(body).toContain("case 'ending-sky':");
+    expect(body).toContain('const unreachable: never = view;');
+    expect(body).not.toMatch(/default:\s*(\/\/[^\n]*)?\s*return /); // the one default only throws, after the never check
+  });
+
+  test("the close-ups stand the player where their scene's camera needs the maze: story-stone in Ivo's cell, story-slab at the cache where the beat leaves them, the rest at their site", () => {
+    const w = createWorld(BENCH_SEED), walls = wallsAt(w, NIGHT_TP, freshRun()), r = rescueCells(w, walls, BENCH_SEED)!;
+    const cellsApart = (a: number, b: number): number => Math.max(Math.abs(cellXY(a)[0] - cellXY(b)[0]), Math.abs(cellXY(a)[1] - cellXY(b)[1]));
+    const stone = closeUpStand('story-stone', walls, r, partCSite('story-stone', w, walls, r));
+    expect(worldToCell(stone.x, stone.z)).toBe(r.ivo);
+    const slab = closeUpStand('story-slab', walls, r, partCSite('story-slab', w, walls, r));
+    expect(cellsApart(worldToCell(slab.x, slab.z), r.cache)).toBeLessThanOrEqual(1);
+    expect(cellsApart(r.ivo, r.cache)).toBeGreaterThan(1); // the two views really stand in different places
+    // the beat's own handback: cacheSettle's endAt, PLAYER_OUT out along the mouth from the cache's spot, turned to the slab
+    expect(slab).toEqual(slabStand(walls, r.cache));
+    const spot = cacheSpot(walls, r.cache), out = Math.hypot(slab.x - spot.x, slab.z - spot.z);
+    expect(out).toBeGreaterThan(CONFIG.CELL / 2 - 1);
+    expect(out).toBeLessThan(CONFIG.CELL + 1);
+    for (const v of ['story-trap-burnt', 'story-socket', 'story-socket-filled', 'story-timber'] as const) {
+      const site = partCSite(v, w, walls, r), at = site.trap ?? site.socket ?? site.gate!;
+      expect(closeUpStand(v, walls, r, site), v).toEqual({ x: at.x, z: at.z, yaw: at.yaw });
+    }
+  });
+
+  test("foundStand: the player in Ivo's cell, within reach, facing him", () => {
+    const w = createWorld(BENCH_SEED), walls = wallsAt(w, NIGHT_TP, freshRun()), r = rescueCells(w, walls, BENCH_SEED)!;
+    const p = foundStand(walls, r.ivo), ivo = cellCenter(r.ivo), side = DIRS.find((d) => canPass(walls, r.ivo, d))!, [ux, uz] = SIDE_UNIT[side];
+    expect(worldToCell(p.x, p.z)).toBe(r.ivo);
+    expect(Math.hypot(p.x - ivo.x, p.z - ivo.z)).toBeLessThan(CONFIG.RESCUE.reach);
+    expect(p.yaw).toBeCloseTo(Math.atan2(-ux, uz));
+  });
+
+  test("story-programs: shot alone, the count read at the first frame, each close-up's scene held to its moment and let go before the next, the ending last", () => {
+    const text = source('dev/shots.ts');
+    const body = text.slice(text.indexOf("'story-programs': async (game) => {"), text.indexOf("'story-programs': async (game) => {") + 3500);
+    expect(body).toContain('await atFirstDraw(game.view, () => {');
+    expect(body).toContain('programsBefore = programCount(game);');
+    expect(body.indexOf("{ id: 'trailer' }, SHAFT_AT")).toBeGreaterThan(-1);
+    expect(body.indexOf("{ id: 'trailer' }, SHAFT_AT")).toBeLessThan(body.indexOf("PART_C_AT['ending-sky']"));
+    expect(shotsWanted('?shots=1&only=story-programs')).toEqual(['story-programs']);
   });
 });
