@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { CAST } from '../../src/people/cast';
 import { SPECIALS, TRUST_WORDS, livePeople, newPeople, setFlag } from '../../src/people/state';
-import { peopleRows } from '../../src/ui/peopleTab';
+import { peopleCards, peopleRows, personInitial } from '../../src/ui/peopleTab';
 
 // The journal's People tab: who the newcomer has met, what they do, and how far they trust the newcomer.
 
@@ -41,4 +41,39 @@ test('lists only the people met, present, in cast order, with their trust word a
   expect([by('ewan').bar, by('ewan').trust]).toEqual([1, 'Wary']);
   for (const d of CAST) setFlag(st, `met.${d.id}`, 1);
   expect(peopleRows(st, 40).map((r) => r.id)).toEqual(CAST.map((d) => d.id));
+});
+
+test("personInitial is the name's first letter, upper case", () => {
+  expect(CAST.map((d) => personInitial(d.name))).toEqual(CAST.map((d) => d.name[0].toUpperCase()));
+  expect(personInitial('bram')).toBe('B');
+  expect(personInitial('  \u00e9lan')).toBe('\u00c9');
+  expect(personInitial('')).toBe('');
+});
+
+test('a person card leads with an initial disc', () => {
+  /** A stand-in element: class name, text, attributes and children are all a card needs. */
+  interface El { className: string; textContent: string; attrs: Record<string, string>; kids: El[] }
+  const el = (): El => ({ className: '', textContent: '', attrs: {}, kids: [] });
+  const doc = {
+    createElement: () => {
+      const e = el();
+      return Object.assign(e, {
+        setAttribute: (k: string, v: string) => void (e.attrs[k] = v),
+        appendChild: (c: El) => (e.kids.push(c), c),
+        append: (...cs: El[]) => void e.kids.push(...cs),
+      });
+    },
+  } as unknown as Document;
+  const st = livePeople(newPeople());
+  setFlag(st, 'met.bram', 1);
+  setFlag(st, 'met.fen', 1);
+  const cards = peopleCards(doc, peopleRows(st, 5)) as unknown as El[];
+  expect(cards.map((c) => c.className)).toEqual(['journal-person', 'journal-person']);
+  for (const [card, letter] of [[cards[0], 'B'], [cards[1], 'F']] as const) {
+    const disc = card.kids[0];
+    expect(disc.className).toBe('journal-person-initial');
+    expect(disc.textContent).toBe(letter);
+    expect(disc.attrs['aria-hidden']).toBe('true'); // the name beside it reads it out
+    expect(card.kids[1].className).toBe('journal-person-head');
+  }
 });
