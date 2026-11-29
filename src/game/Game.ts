@@ -189,10 +189,10 @@ export class Game {
   readonly storySystem: StorySystem;
   /**
    * The guide's footprint trail (render/guideTrail) to the Today card's target, laid by GameUi. In the scene from the
-   * build's first compile, so its program never links mid-run; hidden while Settings has it off.
+   * build's first compile, so its program never links mid-run; hidden while Settings has it off, and while a scene films.
    */
   readonly trail: GuideTrail;
-  /** Whether the trail is on, as last told it from Settings. */
+  /** Whether the trail is on, as last told it: Settings has it on and no scene films. */
   private trailOn: boolean;
   /** The name entry (ui/nameEntry), built the first time the story asks for the name: after the session's pause menu. */
   private nameEntry: NameEntry | null = null;
@@ -943,8 +943,10 @@ export class Game {
     this.base.update(this.windSeconds);
     this.night.animate(dt);
     this.view.setLantern(this.night.lanternOn);
-    // The trail: on or off as Settings has it now, and its glow on the view's real seconds, as the wind's.
-    const trailOn = this.opts.settings.guideTrail;
+    // The trail: on or off as Settings has it now, and off while a scene films (its prints are the player's, not the
+    // scene's); told only on a change, and that hides or shows its root alone, so nothing is added and nothing relinks.
+    // Its glow runs on the view's real seconds, as the wind's.
+    const trailOn = this.opts.settings.guideTrail && !shot;
     if (trailOn !== this.trailOn) this.trail.setEnabled((this.trailOn = trailOn));
     this.trail.update(realDt, this.player);
 

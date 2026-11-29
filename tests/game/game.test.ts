@@ -374,14 +374,18 @@ function rig(over: { save?: SaveData; kv?: KV & { writes: number }; characters?:
   const own = {
     capabilities: { getMaxAnisotropy: () => 1 }, domElement: { ownerDocument: {} }, compile() {}, render() {},
     info: { render: { calls: 0, triangles: 0 } }, compiled: 0,
-    /** At each compile: whether the scene held the cage's car, a bed's mesh and the goats (the late meshes, jank-yard). */
-    compiledWith: [] as { cageCar: boolean; bed: boolean; goats: boolean }[],
+    /**
+     * At each compile: whether the scene held the cage's car, a bed's mesh and the goats (the late meshes, jank-yard), and
+     * the guide's trail (its root, which must be in from the first compile: guide review I2).
+     */
+    compiledWith: [] as { cageCar: boolean; bed: boolean; goats: boolean; trail: boolean }[],
     compileAsync(scene: THREE.Object3D): Promise<void> {
       this.compiled++;
       const beds = scene.getObjectByName('beds');
       this.compiledWith.push({
         cageCar: scene.getObjectByName('cageCar') !== undefined, goats: scene.getObjectByName('goats') !== undefined,
         bed: beds !== undefined && beds.children.some((o) => (o as THREE.Mesh).isMesh),
+        trail: scene.getObjectByName('guideTrail') !== undefined,
       });
       return Promise.resolve();
     },
@@ -687,6 +691,42 @@ describe('a catch', () => {
   });
 });
 
+describe("the guide's trail and the story's scenes (guide review I1)", () => {
+  test('no prints while a scene films: hidden from its first frame to its last, shown the frame after; told on a change alone, never out of the scene', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    Object.assign(g.view, { placeCamera() {}, dimLights() {} });
+    vi.spyOn(g.cutscene, 'draw').mockImplementation(() => {});
+    expect(g.trail.root.visible).toBe(true); // Settings has it on
+    const told = vi.spyOn(g.trail, 'setEnabled');
+    g.cutscene.play({ id: 'nameFlash' });
+    r.tick();
+    expect(g.cutscene.filming()).toBe(true);
+    expect(g.trail.root.visible).toBe(false); // on the scene's first frame
+    let filmed = 0;
+    for (let i = 0; i < 3000 && g.cutscene.filming(); i++, filmed++) {
+      r.tick();
+      if (g.cutscene.filming()) expect(g.trail.root.visible).toBe(false);
+    }
+    expect(filmed).toBeGreaterThan(1);
+    expect(g.cutscene.filming()).toBe(false);
+    r.tick();
+    expect(g.trail.root.visible).toBe(true); // the first frame of play after it
+    expect(told.mock.calls).toEqual([[false], [true]]); // once each way: a root's visibility, nothing re-added
+    expect(g.trail.root.parent).toBe(g.view.scene);
+    // With Settings off it stays hidden after a scene too.
+    (g as unknown as { opts: { settings: Settings } }).opts.settings = { ...SETTINGS, guideTrail: false };
+    r.tick();
+    expect(g.trail.root.visible).toBe(false);
+    g.cutscene.play({ id: 'nameFlash' });
+    for (let i = 0; i < 3000 && (i === 0 || g.cutscene.filming()); i++) r.tick();
+    r.tick();
+    expect(g.trail.root.visible).toBe(false);
+    expect(told.mock.calls).toEqual([[false], [true], [false]]);
+  });
+});
+
 describe('the figures under a pause', () => {
   test("they get the frame's real seconds in play and in a talk, and none while the view is held (the pause menu)", () => {
     const r = rig(), g = r.game;
@@ -713,7 +753,10 @@ describe("jank-yard: the run's compile takes in the meshes its build adds after 
     test(`a kit that ${kit}: before the first frame the run has asked to compile with the cage's car, a bed and the goats in the scene`, async () => {
       const r = rig({ characters: characters() });
       await Promise.resolve(); // the kit's answer, had it one, comes a microtask on: no second compile from the people
-      expect(r.renderer.compiledWith[0]).toEqual({ cageCar: false, bed: false, goats: false }); // the early one, overlapping the build
+      // The early one, overlapping the build: the guide's trail is in it already (its program built before any frame).
+      expect(r.renderer.compiledWith[0]).toEqual({ cageCar: false, bed: false, goats: false, trail: true });
+      expect(r.renderer.compiledWith[0].trail).toBe(true);
+      expect(r.renderer.compiledWith.every((c) => c.trail)).toBe(true);
       expect(r.renderer.compiledWith.some((c) => c.cageCar && c.bed && c.goats)).toBe(true);
       expect(frames).toHaveLength(1); // and no frame has run: the first is still asked for
     });
