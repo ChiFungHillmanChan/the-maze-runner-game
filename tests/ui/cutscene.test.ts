@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { CAST } from '../../src/people/cast';
 import { CutsceneOverlay, letterboxPx, skipLabel, speakerName, type OverlayFrame } from '../../src/ui/cutscene';
+import { STYLES, cssDepth, enclosingBlock, ruleHeads } from './css';
 
 // The cutscene overlay's words and sums. The overlay itself only applies a frame to the page, so what it says and how
 // tall its bars are is what can be pinned without a browser.
@@ -159,4 +160,45 @@ test('dispose removes what the constructor added', () => {
   expect(ui.kids).toEqual([root]);
   overlay.dispose();
   expect(ui.kids).toEqual([]);
+});
+
+// Look A, in the stylesheet's text: subtitles and title cards in the serif, a speaker's name in the accent, and the bars
+// and veils one true black, so a letterbox bar never shows over a full fade.
+
+/** The declarations of the top-level rules with exactly this selector, later ones over earlier. */
+function topRule(selector: string): Record<string, string> {
+  const { depth } = cssDepth(STYLES);
+  const out: Record<string, string> = {};
+  const heads = ruleHeads(STYLES, selector).filter((at) => enclosingBlock(STYLES, depth, at) === null);
+  expect(heads.length, `a top-level rule for ${selector}`).toBeGreaterThan(0);
+  for (const at of heads) {
+    for (const d of STYLES.slice(at + 1, STYLES.indexOf('}', at)).split(';')) {
+      const [k, v] = d.split(/:(.+)/).map((x) => x?.trim());
+      if (k && v) out[k] = v;
+    }
+  }
+  return out;
+}
+
+test('subtitles and title cards are in the serif, and a speaker is named in the accent', () => {
+  expect(topRule('.cutscene-row').font).toMatch(/var\(--font-serif\)$/);
+  expect(topRule('.cutscene-card').font).toMatch(/var\(--font-serif\)$/);
+  expect(topRule('.cutscene-who').color).toBe('var(--c-accent)');
+  // The skip ring fills in the accent.
+  expect(topRule('.cutscene-skip-ring').background).toContain('var(--c-accent)');
+});
+
+test('the letterbox bars and the veils are the same black, from tokens', () => {
+  expect(topRule('.cutscene-bar').background).toBe('var(--c-letterbox)');
+  expect(topRule('.cutscene-fade').background).toBe('var(--c-veil)');
+  expect(topRule('.cutscene-handback').background).toBe('var(--c-veil)');
+  expect(topRule('.fade').background).toBe('var(--c-veil)');
+  const token = (name: string): string | undefined => new RegExp(`${name}: ([^;]+);`).exec(STYLES)?.[1];
+  expect(token('--c-letterbox')).toBe('#000');
+  expect(token('--c-veil')).toBe('#000');
+});
+
+test('a long subtitle, card or caption wraps inside the screen', () => {
+  for (const sel of ['.cutscene-row', '.cutscene-card', '.fade-caption']) expect(topRule(sel)['overflow-wrap'], sel).toBe('anywhere');
+  expect(topRule('.cutscene-row')['max-width']).toBe('min(820px, 100%)');
 });
