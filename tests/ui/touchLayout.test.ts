@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
 import { ROTATE_NOTE, ROTATE_TEXT, RotateGate } from '../../src/ui/rotateGate';
 import { STYLES, cssDepth, enclosingBlock } from './css';
 
@@ -37,15 +38,20 @@ const decls = (selector: string, block: string | null = null): Record<string, st
 /** A selector as it stands in compact: its top-level declarations with the compact block's over them. */
 const compact = (selector: string): Record<string, string> => ({ ...decls(selector), ...decls(selector, COMPACT) });
 
-/** Every token on :root, from tokens.css and the lanes' tokens files. */
+/** Every token on :root, from tokens.css and the lanes' tokens files; in compact, with the compact :root over them. */
 const TOKENS = decls(':root');
+const COMPACT_TOKENS = { ...TOKENS, ...decls(':root', COMPACT) };
 
-/** A length in px: var() from the tokens (the safe areas 0), calc(), max() and min() worked out. Fails on anything else. */
-function px(value: string | undefined): number {
+/**
+ * A length in px: var() from the tokens (a token not defined takes its fallback; the safe areas are 0), calc(), max()
+ * and min() worked out. Fails on anything else.
+ */
+function px(value: string | undefined, tokens: Record<string, string> = TOKENS): number {
   expect(value, 'a length').toBeTypeOf('string');
   let js = value!;
   for (let i = 0; i < 10 && js.includes('var('); i++) {
-    js = js.replace(/var\((--[\w-]+)\)/g, (_, name: string) => (name.startsWith('--safe-') ? '0px' : `(${TOKENS[name] ?? 'NaN'})`));
+    js = js.replace(/var\((--[\w-]+)(?:,\s*([^()]*))?\)/g, (_, name: string, fallback?: string) =>
+      name.startsWith('--safe-') ? '0px' : `(${tokens[name] ?? fallback ?? 'NaN'})`);
   }
   js = js.replace(/calc\(/g, '(').replace(/max\(/g, 'M.max(').replace(/min\(/g, 'M.min(').replace(/(-?\d+(?:\.\d+)?)px/g, '$1');
   expect(js.replace(/M\.(max|min)/g, ''), value).toMatch(/^[\d\s.+\-*/(),]*$/); // nothing but numbers and sums left
@@ -88,19 +94,24 @@ test('touch top-right: Journal and Pause stand on the HUD top line from the size
     for (const selector of ['.touch-journal', '.touch-pause']) {
       const d = decls(selector, block);
       for (const k of ['top', 'right', 'width', 'height']) {
-        if (d[k]) expect(d[k], `${selector} ${k} (${block ?? 'full size'})`).not.toMatch(/\d+px/);
+        // A token's fallback (for one another lane defines) is no typed length.
+        if (d[k]) expect(d[k].replace(/var\((--[\w-]+),[^()]*\)/g, 'var($1)'), `${selector} ${k} (${block ?? 'full size'})`).not.toMatch(/\d+px/);
       }
     }
   }
+  // The HUD lane's top-right contract: the HUD's top line and edge inset, the same rule at every height (in compact the
+  // HUD's tokens close in, so the buttons follow them with no compact rule of their own).
   const j = decls('.touch-journal'), p = decls('.touch-pause');
   expect(j.top).toBe('calc(var(--hud-top) + var(--safe-top))');
   expect(p.top).toBe(j.top);
-  expect(p.right).toMatch(/^calc\(var\(--[\w-]+\) \+ var\(--safe-right\)\)$/);
-  expect(j.right).toBe(p.right.replace(' + var(--safe-right)', ' + var(--touch-small) + var(--gap) + var(--safe-right)'));
+  expect(p.right).toBe('calc(var(--hud-edge, 16px) + var(--safe-right))');
+  expect(j.right).toBe('calc(var(--hud-edge, 16px) + var(--touch-small) + var(--gap) + var(--safe-right))');
+  for (const selector of ['.touch-journal', '.touch-pause']) {
+    expect(Object.keys(decls(selector, COMPACT)), `${selector} in compact`).toEqual([]);
+  }
   // At every height Journal stands one gap left of Pause, and the two never overlap.
-  for (const [jj, pp] of [[j, p], [compact('.touch-journal'), compact('.touch-pause')]]) {
-    expect(px(jj.right) - px(pp.right)).toBe(px(pp.width) + px('var(--gap)'));
-    expect(px(jj.top)).toBe(px(pp.top));
+  for (const tokens of [TOKENS, COMPACT_TOKENS]) {
+    expect(px(j.right, tokens) - px(p.right, tokens)).toBe(px(p.width, tokens) + px('var(--gap)', tokens));
   }
 });
 
@@ -118,13 +129,19 @@ test('touch top-right: the mini map never overlaps Journal and Pause, at full si
   for (const block of [null, COMPACT]) {
     const { map, journal, pause } = at(block);
     const where = block ?? 'full size';
-    const bottom = px(pause.top) + px(pause.height); // the buttons' lower edge, px down from the top
-    const leftIn = px(journal.right) + px(journal.width); // their left edge, px in from the right
-    const below = px(map.top) >= bottom;
-    const beside = px(map.right) >= leftIn;
-    expect(below || beside, `${where}: map top ${px(map.top)} vs buttons' bottom ${bottom}; map right ${px(map.right)} vs their left ${leftIn}`).toBe(true);
-    expect(px(journal.top), where).toBe(px(pause.top));
+    const t = block ? COMPACT_TOKENS : TOKENS;
+    const bottom = px(pause.top, t) + px(pause.height, t); // the buttons' lower edge, px down from the top
+    const leftIn = px(journal.right, t) + px(journal.width, t); // their left edge, px in from the right
+    const below = px(map.top, t) >= bottom;
+    const beside = px(map.right, t) >= leftIn;
+    expect(below || beside, `${where}: map top ${px(map.top, t)} vs buttons' bottom ${bottom}; map right ${px(map.right, t)} vs their left ${leftIn}`).toBe(true);
+    expect(px(journal.top, t), where).toBe(px(pause.top, t));
   }
+  // At 640 x 360 (compact) the touch mini map, touchSize square, ends above Crouch's top.
+  const { map } = at(COMPACT);
+  const crouch = compact('.touch-crouch');
+  const crouchTop = 360 - px(crouch.bottom, COMPACT_TOKENS) - px(crouch.height, COMPACT_TOKENS);
+  expect(px(map.top, COMPACT_TOKENS) + CONFIG.MAP.mini.touchSize).toBeLessThanOrEqual(crouchTop);
 });
 
 test('Use sits bottom right with Crouch over it and Lantern beside it, all centred on it and placed from tokens', () => {
@@ -146,6 +163,7 @@ test('look A: the controls are HUD chips lettered in the UI face, Use in the acc
   const button = decls('.touch-button');
   expect(button.background).toBe('var(--c-chip)');
   expect(button['box-shadow']).toBe('inset 0 0 0 2px var(--c-touch-ring)');
+  expect(TOKENS['--c-touch-ring']).toBe('rgba(241, 231, 207, 0.55)'); // the mockup's light ring, which still reads at night
   expect(button.font).toContain('var(--font-ui)');
   const use = decls('.touch-use');
   expect([use.color, use['box-shadow']]).toEqual(['var(--c-accent)', 'inset 0 0 0 2px var(--c-accent)']);

@@ -104,8 +104,10 @@
   height: var(--touch-mid);
 }
 
-/* Journal and Pause: top right, on the HUD's top line, one gap apart. The pages chip and the mini map are placed round
-   them from the same tokens (--hud-top, --touch-small, --gap), so the corner never overlaps. */
+/* Journal and Pause: top right, on the HUD's top line, one gap apart, at every height (in compact the HUD's tokens,
+   --hud-top and --hud-edge, close in). The pages chip beside them, the mini map under them and the fps counter under
+   that are placed from the same tokens (--hud-top, --hud-edge, --touch-small, --gap), so the corner never overlaps.
+   --hud-edge is the HUD lane's (tokens-hud.css), hence the fallback. */
 .touch-journal,
 .touch-pause {
   top: calc(var(--hud-top) + var(--safe-top));
@@ -116,11 +118,11 @@
 }
 
 .touch-pause {
-  right: calc(var(--touch-side) + var(--safe-right));
+  right: calc(var(--hud-edge, 16px) + var(--safe-right));
 }
 
 .touch-journal {
-  right: calc(var(--touch-side) + var(--touch-small) + var(--gap) + var(--safe-right));
+  right: calc(var(--hud-edge, 16px) + var(--touch-small) + var(--gap) + var(--safe-right));
 }
 
 /* Touch: the mini map under Journal and Pause, and a tap on it opens the journal on the map. */
