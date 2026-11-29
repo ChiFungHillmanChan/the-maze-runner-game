@@ -5,8 +5,9 @@ import type { HUSK_SETS } from '../gfx/paint/huskSets';
 import type { GraphicsValues } from '../gfx/settings';
 import { sessionSurfaces, type SurfaceSet, type Surfaces } from '../gfx/surfaces';
 import { CANYON } from '../maze/stone';
-import { CORE_AT, CORE_COLOR, CORE_R, HUSK_H, NECK_Y, SH_X, SH_Y, type V3 } from './pure/frame';
+import { CORE_AT, CORE_COLOR, CORE_R, type V3 } from './pure/frame';
 import { CORE_GONE, CORE_I, HALO, rootGlow, stoneGlow } from './pure/glow';
+import { PART } from './pure/joints';
 
 // The Husk's materials, look C ("Cracked monolith"): the approved Husk mockup's (mockup-husks.html: HUSK_VS_*, HUSK_FS_GLOW,
 // coreMaterial, haloMaterial, huskMaterials) brought into the game. Nothing in the game draws them yet (Task 6's herd will).
@@ -14,9 +15,11 @@ import { CORE_GONE, CORE_I, HALO, rootGlow, stoneGlow } from './pure/glow';
 // - The stone and the root are three's MeshStandardMaterial on their sets (gfx/paint/huskSets), each patched by
 //   onBeforeCompile: the rig in the vertex stage, the core's light through the cracks and the canyon's mist in the fragment.
 //   The core and the halo are ShaderMaterials; the shadow's depth material carries the rig, so the moon's shadow moves with it.
-// - Each figure's numbers ride in its instance's attributes (HUSK_ATTRS), the mockup's figure uniforms made per instance:
-//   uArm → aLimb.xy, uSway → (aLean.x, aLean.y, aLimb.z), uHead → (aLimb.w, aLean.z), the creep's uTime → aLean.w,
-//   uPulse → aCore. uMove is gone (always 1).
+// - The rig (lane huskrig): the figure is 13 rigid parts (pure/joints.ts), each vertex marked with its part (aPart, the
+//   shape's). Each figure's pose is its row of the herd's joint texture (uJoints, one per herd): its parts' transforms, three
+//   RGBA texels of [R | t] rows each, fetched by the part and the instance's slot (gl_InstanceID), before three's instance
+//   matrix. The pulse rides the instance's aCore (HUSK_ATTRS). The five materials share one uJoints uniform object
+//   (HuskMaterials.joints), which each herd points at its own texture in its render-time sync.
 // - Five programs, each keyed apart (HUSK_KEYS), the same every time. A setting (huskHears) writes uniforms only: never a
 //   define, a texture, a material's visibility or anything that compiles. The textures are the sets' stand-ins until painted,
 //   so a map never goes from none to some.
@@ -31,16 +34,22 @@ export const HUSK_KEYS = { stone: 'husk:stone', root: 'husk:root', core: 'husk:c
 /** Look C's surfaces: the stone's and the root's tint, roughness and relief (the mockup's HUSK_LOOK.C and its root). */
 export const HUSK_LOOK = { stone: { tint: 0xcfc8be, rough: 1, nScale: 2.2 }, root: { tint: 0xe6dccf, rough: 1, nScale: 1.3 } } as const;
 
-/** The instance attributes every Husk program reads, a slot each: what the herd writes. */
-export const HUSK_ATTRS = { limb: 'aLimb', lean: 'aLean', core: 'aCore' } as const;
+/** The instance attributes every Husk program reads, a slot each: what the herd writes besides its joint texture. */
+export const HUSK_ATTRS = { core: 'aCore' } as const;
 
 export interface HuskMaterials {
   readonly stone: THREE.MeshStandardMaterial;
   readonly root: THREE.MeshStandardMaterial;
   readonly core: THREE.ShaderMaterial;
   readonly halo: THREE.ShaderMaterial;
-  /** The stone's and the root's customDepthMaterial: the rig, so the moon's shadow swings with the arms. */
+  /** The stone's and the root's customDepthMaterial: the rig, so the moon's shadow walks with the figure. */
   readonly depth: THREE.MeshDepthMaterial;
+  /**
+   * uJoints, the one uniform object all five read: the joint texture of the herd being drawn. Each herd sets `value` to
+   * its own in its render-time sync (exactly one herd is drawn a render: three uploads a material's uniforms at its first
+   * draw in each render()). Null until a herd syncs.
+   */
+  readonly joints: { value: THREE.Texture | null };
 }
 
 /** The Husk's two sets (Task 1's names). */
@@ -67,51 +76,45 @@ function chunkWith(name: string, needle: string, by: string): string {
 // ---- the rig, in the vertex stage -----------------------------------------------------------------------------------
 
 /**
- * The rig's vertex pars, word for word after `#include <common>` in the stone's, the root's and the depth's programs:
- * the attributes, `rigTurn` and `rigPivot()`. No statement of main() is in it.
+ * The joint fetch, word for word in every Husk program's vertex stage (after `#include <common>` in the patched three
+ * ones): uJoints and huskJoint(), huskTurn() and huskMove(). Part p's transform for this instance is texels p * 3 + k of
+ * the instance's row, gl_InstanceID: its slot in the herd's joint texture. No statement of main() is in it.
  */
-export const HUSK_RIG = `attribute vec4 aRig; attribute vec4 aLimb; attribute vec4 aLean; attribute float aCore;
-// q turned about x, then about z (the mockup's).
-vec3 rigTurn( vec3 q, float ax, float az ) {
-  float c = cos( ax ), s = sin( ax ); q = vec3( q.x, c * q.y - s * q.z, s * q.y + c * q.z );
-  c = cos( az ); s = sin( az ); return vec3( c * q.x - s * q.y, s * q.x + c * q.y, q.z );
+export const HUSK_JOINTS = `uniform highp sampler2D uJoints;
+// Part \`part\`'s transform for this instance: three rows of [R | t] (pure/joints.ts), texels part * 3 + k of row gl_InstanceID.
+void huskJoint( int part, out vec4 j0, out vec4 j1, out vec4 j2 ) {
+  int x = part * 3;
+  j0 = texelFetch( uJoints, ivec2( x, gl_InstanceID ), 0 );
+  j1 = texelFetch( uJoints, ivec2( x + 1, gl_InstanceID ), 0 );
+  j2 = texelFetch( uJoints, ivec2( x + 2, gl_InstanceID ), 0 );
 }
-// The pivot of this vertex's part and its turn (about x, about z), from aRig (part, weight) and the figure's aLimb and aLean
-// alone: an arm (part ±1) about its shoulder by its swing and the splay, the head (2) about the neck by its nod and turn.
-// The body (0) does not turn.
-void rigPivot( out vec3 pivot, out vec2 turn ) {
-  float part = aRig.x, w = aRig.y;
-  pivot = vec3( 0.0 ); turn = vec2( 0.0 );
-  if ( abs( part ) > 0.5 && abs( part ) < 1.5 ) { pivot = vec3( part * ${glf(SH_X)}, ${glf(SH_Y)}, 0.0 ); turn = vec2( ( part < 0.0 ? aLimb.x : aLimb.y ) * w, part * aLimb.z * w ); }
-  else if ( part > 1.5 ) { pivot = vec3( 0.0, ${glf(NECK_Y)}, 0.0 ); turn = vec2( aLimb.w * w, aLean.z * w ); }
-}`;
+// v turned by the part (it is rigid: its normal turns by R too), and p moved by it: R p + t.
+vec3 huskTurn( vec4 j0, vec4 j1, vec4 j2, vec3 v ) { return vec3( dot( j0.xyz, v ), dot( j1.xyz, v ), dot( j2.xyz, v ) ); }
+vec3 huskMove( vec4 j0, vec4 j1, vec4 j2, vec3 p ) { return huskTurn( j0, j1, j2, p ) + vec3( j0.w, j1.w, j2.w ); }`;
 
-/** After beginnormal_vertex, in the stone and the root: the normal turns with its part. Its own names (rPn, rTn). */
-const NORMAL_BLOCK = 'vec3 rPn; vec2 rTn; rigPivot( rPn, rTn ); objectNormal = rigTurn( objectNormal, rTn.x, rTn.y );';
+/** The stone's, the root's and the depth's attributes: the vertex's part (the shape's) and the instance's pulse (the herd's). */
+const SURFACE_ATTRS = `attribute float aPart; attribute float ${HUSK_ATTRS.core};`;
+
+/** This vertex's part's joint, for this instance: fetched once, at the normal in the stone and the root, at the position in the depth. */
+const FETCH = 'vec4 hJ0, hJ1, hJ2; huskJoint( int( aPart + 0.5 ), hJ0, hJ1, hJ2 );';
+
+/** After beginnormal_vertex, in the stone and the root: the normal turns with its part. The rest normal is kept (hRestN). */
+const NORMAL_BLOCK = `${FETCH}\nvec3 hRestN = objectNormal; objectNormal = huskTurn( hJ0, hJ1, hJ2, objectNormal );`;
 
 /**
- * After begin_vertex, in all three: the part turns about its pivot, then the whole figure sways by height and a creeping
- * root crawls on the figure's clock (the mockup's HUSK_VS_POS). The depth's is this, word for word, so the shadow sways too.
- * three's instancing applies instanceMatrix after it (project_vertex).
+ * After begin_vertex: the vertex moves with its part, in the figure's frame; three's instancing applies instanceMatrix
+ * after it (project_vertex). The depth's is this, so the shadow walks with the figure.
  */
-const POSITION_BLOCK = `vec3 rP; vec2 rT; rigPivot( rP, rT );
-transformed = rP + rigTurn( transformed - rP, rT.x, rT.y );
-{ // the sway, more toward the top; a creeping root's crawl (aRig.z its share, aRig.w its phase)
-  float hy = clamp( transformed.y / ${glf(HUSK_H)}, 0.0, 1.2 );
-  transformed.x += aLean.x * hy * hy;
-  transformed.z += aLean.y * hy * hy;
-  float cr = aRig.z;
-  if ( cr > 0.0 ) {
-    float ph = aLean.w * 1.6 - aRig.z * 6.0 + aRig.w * 6.283;
-    transformed.x += sin( ph ) * 0.03 * cr; transformed.z += cos( ph * 0.8 ) * 0.02 * cr;
-    transformed.y += max( 0.0, sin( ph * 0.5 ) ) * 0.012 * cr;
-  }
-}`;
+const MOVE = 'transformed = huskMove( hJ0, hJ1, hJ2, transformed );';
 
-/** The stone's and the root's varyings, written after the position block: object space for the glow, the world's for the mist. */
+/** The stone's and the root's varyings, written after the move: rest space for the glow, the world's for the mist. */
 const SURFACE_VARYINGS = 'varying vec3 vObj; varying vec3 vObjN; varying float vCore; varying vec3 vHW;';
 
-const SURFACE_OUT = `vObj = transformed; vObjN = objectNormal; vCore = aCore;
+/**
+ * The rest position and normal for the glow (the cracks fall off from the core's rest place, the mockup's aCore, so they
+ * ride the part instead of swimming through it); the posed one for the mist. The maps ride the part by their uv.
+ */
+const SURFACE_OUT = `vObj = hRest; vObjN = hRestN; vCore = aCore;
 { // the world position, for the mist
   mat4 hM = modelMatrix;
   #ifdef USE_INSTANCING
@@ -121,15 +124,15 @@ const SURFACE_OUT = `vObj = transformed; vObjN = objectNormal; vCore = aCore;
 }`;
 
 function surfaceVertex(src: string): string {
-  let vs = swap(src, '#include <common>', `#include <common>\n${HUSK_RIG}\n${SURFACE_VARYINGS}`);
+  let vs = swap(src, '#include <common>', `#include <common>\n${SURFACE_ATTRS}\n${HUSK_JOINTS}\n${SURFACE_VARYINGS}`);
   vs = swap(vs, '#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n${NORMAL_BLOCK}`);
-  return swap(vs, '#include <begin_vertex>', `#include <begin_vertex>\n${POSITION_BLOCK}\n${SURFACE_OUT}`);
+  return swap(vs, '#include <begin_vertex>', `#include <begin_vertex>\nvec3 hRest = transformed; ${MOVE}\n${SURFACE_OUT}`);
 }
 
-/** three's depth program, rigged: the position block only (its beginnormal_vertex sits inside `#ifdef USE_DISPLACEMENTMAP`). */
+/** three's depth program, rigged: the fetch and the move only (its beginnormal_vertex sits inside `#ifdef USE_DISPLACEMENTMAP`). */
 function depthVertex(src: string): string {
-  const vs = swap(src, '#include <common>', `#include <common>\n${HUSK_RIG}`);
-  return swap(vs, '#include <begin_vertex>', `#include <begin_vertex>\n${POSITION_BLOCK}`);
+  const vs = swap(src, '#include <common>', `#include <common>\n${SURFACE_ATTRS}\n${HUSK_JOINTS}`);
+  return swap(vs, '#include <begin_vertex>', `#include <begin_vertex>\n${FETCH}\n${MOVE}`);
 }
 
 // ---- the glow and the mist, in the fragment stage -------------------------------------------------------------------
@@ -182,18 +185,18 @@ function surfaceFragment(src: string): string {
 
 // ---- the core and the halo ------------------------------------------------------------------------------------------
 
-/** The sway at the core's own height: it moves as the chest around it does, rigidly. */
-const CORE_SWAY = `float hy = ${glf(CORE_AT[1])} / ${glf(HUSK_H)};`;
+/** The core and the halo ride the chest: the torso's joint (the waist's), for this instance. */
+const CHEST = `vec4 hJ0, hJ1, hJ2; huskJoint( ${PART.torso}, hJ0, hJ1, hJ2 );`;
 
 const CORE_VS = `#include <common>
 #include <fog_pars_vertex>
-attribute vec4 aLean; attribute float aCore;
+attribute float ${HUSK_ATTRS.core};
+${HUSK_JOINTS}
 varying vec3 vN; varying vec3 vV; varying float vCore;
 void main() {
-  vec3 transformed = vec3( position );
-  ${CORE_SWAY}
-  transformed.x += aLean.x * hy * hy; transformed.z += aLean.y * hy * hy;
-  vec3 objectNormal = vec3( normal );
+  ${CHEST}
+  vec3 transformed = huskMove( hJ0, hJ1, hJ2, position );
+  vec3 objectNormal = huskTurn( hJ0, hJ1, hJ2, normal );
   vec4 mvPosition = vec4( transformed, 1.0 );
   #ifdef USE_INSTANCING
   mvPosition = instanceMatrix * mvPosition;
@@ -249,7 +252,7 @@ export const HALO_FOG = `float haloFog( float z ) {
 }`;
 
 /**
- * The halo's card: the mockup's, at the core's centre with the sway, pulled toward the eye so the body never cuts it. The hole
+ * The halo's card: the mockup's, at the core's centre on the moving chest, pulled toward the eye so the body never cuts it. The hole
  * and the fog read the core's view-space centre c before the pull: the hole is the core's own disc on the card, vHole (glow.ts's
  * holeAt: its silhouette, CORE_R / sqrt(d² − CORE_R²), where the card stands, d − pull out, over the card's half-size); off the
  * axis that disc is an ellipse, stretched by vStretch = d / −c.z along vDir, the way out from the axis (glow.ts's holeStretch);
@@ -257,14 +260,14 @@ export const HALO_FOG = `float haloFog( float z ) {
  */
 const HALO_VS = `#include <common>
 uniform float uSize; uniform float fogDensity;
-attribute vec4 aLean; attribute float aCore;
+attribute float ${HUSK_ATTRS.core};
+${HUSK_JOINTS}
 varying vec2 vUv; varying float vAtt; varying float vCore; varying float vStretch; varying vec2 vDir; varying float vHole;
 ${CORE_FADE}
 ${HALO_FOG}
 void main() {
-  vec3 at = ${vec3Of(CORE_AT)};
-  ${CORE_SWAY}
-  at.x += aLean.x * hy * hy; at.z += aLean.y * hy * hy;
+  ${CHEST}
+  vec3 at = huskMove( hJ0, hJ1, hJ2, ${vec3Of(CORE_AT)} );
   vec4 c = vec4( at, 1.0 );
   #ifdef USE_INSTANCING
   c = instanceMatrix * c;
@@ -332,18 +335,19 @@ function make(s: Surfaces): HuskMaterials {
   // One green and one intensity for the core, its cracks and its halo: the core's own objects.
   const uCol = { value: new THREE.Color(CORE_COLOR) }, uI = { value: CORE_I };
   const uCore = { value: new THREE.Vector3(...CORE_AT) };
+  const joints: { value: THREE.Texture | null } = { value: null };
   const held: Holders = {
     stoneGlow: { value: new THREE.Vector4().fromArray(stoneGlow(false, [])) },
     rootGlow: { value: new THREE.Vector4().fromArray(rootGlow(false, [])) },
     haloI: { value: HALO.i },
   };
-  const shared = { uCore, uGlowCol: uCol, uCoreI: uI, uMist: CANYON.uMist, uMistColor: CANYON.uMistColor, uDim: CANYON.uDim };
+  const shared = { uCore, uGlowCol: uCol, uCoreI: uI, uMist: CANYON.uMist, uMistColor: CANYON.uMistColor, uDim: CANYON.uDim, uJoints: joints };
   const stone = surface(s.set(STONE_SET), HUSK_LOOK.stone, HUSK_KEYS.stone, { ...shared, uGlow: held.stoneGlow });
   const root = surface(s.set(ROOT_SET), HUSK_LOOK.root, HUSK_KEYS.root, { ...shared, uGlow: held.rootGlow });
 
   const core = new THREE.ShaderMaterial({
     fog: true,
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uCol, uI },
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uCol, uI, uJoints: joints },
     vertexShader: CORE_VS, fragmentShader: CORE_FS,
   });
   core.customProgramCacheKey = () => HUSK_KEYS.core;
@@ -351,7 +355,7 @@ function make(s: Surfaces): HuskMaterials {
   // fog: true for fogDensity; three's refreshFogUniforms writes fogColor on every such material, so all four are its own clones.
   const halo = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true,
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uCol, uI: held.haloI, uSize: { value: HALO.size } },
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uCol, uI: held.haloI, uSize: { value: HALO.size }, uJoints: joints },
     vertexShader: HALO_VS, fragmentShader: HALO_FS,
   });
   halo.customProgramCacheKey = () => HUSK_KEYS.halo;
@@ -359,10 +363,11 @@ function make(s: Surfaces): HuskMaterials {
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   depth.customProgramCacheKey = () => HUSK_KEYS.depth;
   depth.onBeforeCompile = (shader) => {
+    shader.uniforms.uJoints = joints;
     shader.vertexShader = depthVertex(shader.vertexShader);
   };
 
-  const m: HuskMaterials = { stone, root, core, halo, depth };
+  const m: HuskMaterials = { stone, root, core, halo, depth, joints };
   HOLDERS.set(m, held);
   return m;
 }

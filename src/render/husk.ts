@@ -3,11 +3,16 @@ import { CONFIG } from '../config';
 import type { Husk } from '../core/husk';
 import { HuskHerd, type HerdFigure } from './husk/herd';
 import { BURY, CORE_AT, CORE_COLOR, LIGHT_AT as FRAME_LIGHT_AT } from './husk/pure/frame';
+import { coreAt } from './husk/pure/joints';
+import { HuskMotion } from './husk/pure/motionDriver';
+import { SINK_BURIED, motionFor, newMemo, newPlay, resetMemo, type MotionCue } from './husk/pure/motionFor';
+import { idlePhase } from './husk/pure/rig';
 
 // The Husk figure: a tall, thin, faceless thing of stone and root with a dim glowing core in its chest. It is built
 // facing local -z with its feet at y = 0, so rotation.y = -heading turns it the way its Husk faces. In look C a figure
-// draws nothing itself: it is the state (where it stands, its rise, its arms, its glow) that its pool's herd draws
-// (stage 5, H1), so every Husk of a run costs the herd's four draws.
+// draws nothing itself: it is the state (where it stands, its rise, its arms, its pose, its glow) that its pool's herd
+// draws (stage 5, H1), so every Husk of a run costs the herd's four draws. Its pose is its own HuskMotion's
+// (husk/pure/motionDriver.ts), which husk/pure/motionFor.ts tells what to play each frame from the sim and the night.
 
 /** The core light: small and close, so a Husk reads in the dark without lighting up the corridor. */
 export const CORE_LIGHT = 3.0;
@@ -26,38 +31,49 @@ export function lightStep(level: number): number {
 }
 /** The light hangs above and ahead of the head: it pools on the floor and walls around the Husk, not inside it. */
 const LIGHT_AT = new THREE.Vector3(...FRAME_LIGHT_AT);
+/** coreAt's answer for lightPosition: the posed chest core, written in place (the lights' update path allocates nothing). */
+const POSED_CORE = new Float64Array(3);
 const SHOULDER_Y = 1.97;
 const SHOULDER_X = 0.26;
 
-/** Seconds to sink back into the ground at dawn. The rise at nightfall takes CONFIG.HUSK.emerge, as the Husk's own does. */
-export const SINK_SECONDS = 2;
+/**
+ * Seconds to sink back into the ground at dawn: the motion's dawn sink has buried the figure by then (SINK_BURIED), and
+ * the pool takes it back. The rise at nightfall takes CONFIG.HUSK.emerge, as the Husk's own does.
+ */
+export const SINK_SECONDS = SINK_BURIED;
 
-/** Jerky motion: the figure holds still, then lunges toward where its Husk really is. Seconds and metres. */
+/**
+ * Today's arms (the herd's armL and armR, until it draws the pose): they still swing in the old stop-start rhythm, held
+ * a while, then flung to a new angle, though the figure itself no longer lunges. Seconds.
+ */
 const HOLD_MIN = 0.12;
 const HOLD_SPREAD = 0.22;
 const BURST_MIN = 0.07;
 const BURST_SPREAD = 0.09;
-const BURST_SPEED = 13;
-/** The figure never trails its Husk by more than this: a hold ends early once the gap grows past it. */
-export const MAX_LAG = 0.6;
-/**
- * Within this many metres of the player the allowed lag shrinks, down to CATCH_LAG at the catch distance, so the
- * figure stands where its Husk does when it catches the player (it would look 1.6 m off at MAX_LAG).
- */
-export const CLOSE_RANGE = 4;
-export const CATCH_LAG = 0.1;
 /** Arm swing easing per second: about 0.3 of the way each frame at 60 fps, the same over time at any frame rate. */
 const ARM_RATE = 21;
-/** A gap this big is a jump (a wall snap-back or a respawn), not a walk: the figure goes straight there. */
-const SNAP = 4;
-const TURN_RATE = 18;
+/**
+ * The follow: each frame the figure goes toward its Husk no faster than the Husk itself went since the last frame
+ * (counted at a chase's speed at most), plus this many metres a second to close a gap. So it walks with its Husk and
+ * never bursts; a gap opens only as it gets going (FOLLOW_ACCEL) or when the sim jumps (a wall closing over it sends it
+ * to its cell's centre), and this walks it back.
+ */
+export const CATCH_UP = 1.5;
+/**
+ * How fast the figure gets going, m/s²: a chase's 5.5 m/s from a stand in 0.18 s (the chase's own fade in from the drop),
+ * trailing its Husk by 0.5 m at most as it does, which CATCH_UP then closes; a walk's 2.0 in 0.07 s. It stops when its
+ * Husk does: the sim stands still at once, and so does the figure (the motion's state change fades the pose).
+ */
+export const FOLLOW_ACCEL = 30;
+/** A gap this big is a jump (a respawn or a debug move), not a walk: the figure goes straight there, its motion cut hard. */
+export const SNAP = 4;
+/** The figure turns toward its Husk's heading this fast: about 15 % of the way a frame at 60 fps, and TURN_MAX rad/s at most. */
+export const TURN_RATE = 10;
+export const TURN_MAX = 6;
 
-const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
-
-/** How far the figure may trail its Husk when the Husk is `toPlayer` metres from the player. */
-export function lagLimit(toPlayer: number): number {
-  const u = (toPlayer - CONFIG.HUSK.catchDist) / (CLOSE_RANGE - CONFIG.HUSK.catchDist);
-  return CATCH_LAG + (MAX_LAG - CATCH_LAG) * Math.min(1, Math.max(0, u));
+/** `a` wrapped into (-pi, pi]. */
+function wrapAngle(a: number): number {
+  return Math.atan2(Math.sin(a), Math.cos(a));
 }
 
 /**
@@ -68,6 +84,10 @@ export function lagLimit(toPlayer: number): number {
  */
 export class HuskMesh extends THREE.Group implements HerdFigure {
   readonly body = new THREE.Group();
+  /** Its motion: the pose's driver, seeded with the figure's idle phase in the herd (rig.ts idlePhase of its pool index). */
+  readonly motion: HuskMotion;
+  /** The herd's pose: the motion's packed pose (motion.packed), the same array every frame, rewritten as it animates. */
+  readonly pose: Float32Array;
   /** The arms' pivots at the shoulders: their swing is the herd's armL and armR. */
   private readonly arms: THREE.Object3D[];
   /** 0 underground, 1 standing. */
@@ -75,14 +95,34 @@ export class HuskMesh extends THREE.Group implements HerdFigure {
   /** Its core light's intensity, pulsing, as the last pose left it. */
   private glow = 0;
   private sinking = false;
-  private hold = 0;
-  private burst = 0;
-  /** Where the arms are swinging to, per arm, picked anew at each lunge. */
+  /** Its Husk caught the player (seize): it plays the catch. */
+  private seized = false;
+  /** The story holds its Husk for the trap's burn (burn): it plays the burn. */
+  private burning = false;
+  /** Today's arms' rhythm: seconds still held, and still flinging. */
+  private armHold = 0;
+  private armBurst = 0;
+  /** Where the arms are swinging to, per arm, picked anew at each fling. */
   private readonly swing = [0, 0];
   private glowPhase = Math.random() * 10;
+  /** Where its Husk stood at the last frame: how far the Husk went since is how far the figure may follow. */
+  private simX = 0;
+  private simZ = 0;
+  /** How fast it is going after its Husk, m/s (FOLLOW_ACCEL, CATCH_UP). */
+  private speed = 0;
+  /** This frame's metres moved and radians turned, for the motion's stride. */
+  private moved = 0;
+  private turned = 0;
+  /** motionFor's cue, memo and answer for this figure: made once, rewritten every frame. */
+  private readonly cue: MotionCue = { mode: 'patrol', hold: 0, rising: false, sinking: false, caught: false, burning: false, jumped: false };
+  private readonly memo = newMemo();
+  private readonly next = newPlay();
 
-  constructor() {
+  /** `index`: its place in its pool, which fixes its idle phase in the herd (and so its motion's seed). */
+  constructor(index = 0) {
     super();
+    this.motion = new HuskMotion(idlePhase(index), 'game');
+    this.pose = this.motion.packed;
     this.name = 'husk';
     // Today's parts as plain pivots, in today's order (the torso, the core, the left arm and the right one): the herd
     // draws them from this state.
@@ -151,102 +191,171 @@ export class HuskMesh extends THREE.Group implements HerdFigure {
   }
 
   /**
-   * Where its core light sits, in its parent's space: LIGHT_AT above and ahead of the head, turned with the figure and
-   * sunk with it while it rises or sinks.
+   * Where its core light sits, in its parent's space: LIGHT_AT above and ahead of the head at rest, riding the posed chest
+   * (the core where its pose puts it, coreAt, moved by LIGHT_AT − CORE_AT), turned with the figure. The pose sinks it as
+   * it rises or sinks: the herd draws a posed figure's height from the pose alone, so bodyY is not added.
    */
   lightPosition(out: THREE.Vector3): THREE.Vector3 {
-    const s = Math.sin(this.rotation.y), c = Math.cos(this.rotation.y);
-    return out.set(
-      this.position.x + LIGHT_AT.x * c + LIGHT_AT.z * s,
-      this.position.y + LIGHT_AT.y + this.body.position.y,
-      this.position.z - LIGHT_AT.x * s + LIGHT_AT.z * c,
-    );
+    const s = Math.sin(this.rotation.y), c = Math.cos(this.rotation.y), k = POSED_CORE;
+    coreAt(this.pose, 0, k);
+    const x = k[0] + LIGHT_AT.x - CORE_AT[0], y = k[1] + LIGHT_AT.y - CORE_AT[1], z = k[2] + LIGHT_AT.z - CORE_AT[2];
+    return out.set(this.position.x + x * c + z * s, this.position.y + y, this.position.z - x * s + z * c);
   }
 
-  /** Puts it where `h` stands, still underground, to rise over EMERGE_SECONDS. */
+  /** Puts it where `h` stands, still underground, to rise over CONFIG.HUSK.emerge: its motion starts the rise, hard. */
   emerge(h: Husk): void {
     this.position.set(h.x, 0, h.z);
     this.rotation.y = -h.heading;
+    this.simX = h.x;
+    this.simZ = h.z;
     this.rise = 0;
-    this.sinking = false;
-    this.hold = this.burst = 0;
+    this.sinking = this.seized = this.burning = false;
+    this.armHold = this.armBurst = 0;
+    this.speed = this.moved = this.turned = 0;
     this.body.visible = true;
-    this.pose(false, 0);
+    resetMemo(this.memo, h.mode);
+    this.drive(h, 0, true, true);
+    this.dress(0);
   }
 
+  /** Sinks it at dawn over SINK_SECONDS: its motion plays the dawn sink, whatever it was held for. */
   sink(): void {
     this.sinking = true;
-    this.burst = 0;
+    this.seized = this.burning = false;
+    this.armBurst = 0;
+  }
+
+  /** Its Husk caught the player: its motion plays the catch, and nothing else until it is back in the pool. */
+  seize(): void {
+    this.seized = true;
+  }
+
+  /** The story holds its Husk for the trap's burn (on), or lets go of it: its motion plays the burn while it is held. */
+  burn(on: boolean): void {
+    this.burning = on;
   }
 
   /** Back to the pool: body hidden, glow out. */
   idle(): void {
     this.body.visible = false;
-    this.sinking = false;
+    this.sinking = this.seized = this.burning = false;
     this.rise = 0;
     this.glow = 0;
+    resetMemo(this.memo);
+  }
+
+  // ---- the figure's update path (nothing in it makes an array, object, closure or string)
+
+  /**
+   * Advances the figure by dt seconds after `h`: it follows its Husk (unless sinking), its motion plays what motionFor
+   * says and moves on by what the figure did, and today's height, arms and glow are posed. Cosmetic, so Math.random is
+   * allowed (today's arms).
+   */
+  animate(h: Husk, dt: number): void {
+    if (!this.body.visible) return;
+    const rising = !this.sinking && this.rise < 1; // as it stood at the frame's start, so a long first frame still rises
+    this.rise = this.sinking ? Math.max(0, this.rise - dt / SINK_SECONDS) : Math.min(1, this.rise + dt / CONFIG.HUSK.emerge);
+    let jumped = false;
+    if (this.sinking) this.moved = this.turned = 0;
+    else {
+      jumped = this.follow(h, dt);
+      this.swingArms(dt);
+    }
+    this.drive(h, dt, rising, jumped);
+    this.glowPhase += dt;
+    this.dress(dt);
   }
 
   /**
-   * Advances the figure by dt seconds toward `h`; given the player's position, it keeps closer as `h` closes in.
-   * Cosmetic, so Math.random is allowed.
+   * After `h`: toward it, getting going at FOLLOW_ACCEL up to as fast as `h` went since the last frame plus CATCH_UP, and
+   * turning toward its heading (TURN_RATE, TURN_MAX); straight onto it past SNAP, which is a jump (true). Sets moved
+   * and turned.
    */
-  animate(h: Husk, dt: number, player?: { x: number; z: number }): void {
-    if (!this.body.visible) return;
-    this.rise = this.sinking ? Math.max(0, this.rise - dt / SINK_SECONDS) : Math.min(1, this.rise + dt / CONFIG.HUSK.emerge);
-    if (!this.sinking) this.follow(h, dt, player ? lagLimit(Math.hypot(h.x - player.x, h.z - player.z)) : MAX_LAG);
-    this.glowPhase += dt;
-    this.pose(this.burst > 0, dt);
-  }
-
-  /** Stop-start catch-up: hold still, then lunge at BURST_SPEED toward the Husk's real position and facing. */
-  private follow(h: Husk, dt: number, maxLag: number): void {
+  private follow(h: Husk, dt: number): boolean {
     const p = this.position;
-    const dx = h.x - p.x, dz = h.z - p.z;
-    const gap = Math.hypot(dx, dz);
+    const dx = h.x - p.x, dz = h.z - p.z, gap = Math.sqrt(dx * dx + dz * dz);
+    const sx = h.x - this.simX, sz = h.z - this.simZ;
+    this.simX = h.x;
+    this.simZ = h.z;
     if (gap > SNAP) {
       p.set(h.x, 0, h.z);
       this.rotation.y = -h.heading;
-      return;
+      this.speed = this.moved = this.turned = 0;
+      return true;
     }
-    if (this.burst <= 0) {
-      this.hold -= dt;
-      if (this.hold > 0 && gap <= maxLag) return;
-      this.burst = BURST_MIN + Math.random() * BURST_SPREAD;
+    let step = 0;
+    if (dt > 0) {
+      const went = Math.min(Math.sqrt(sx * sx + sz * sz), CONFIG.HUSK.chase * dt);
+      this.speed = Math.min(this.speed + FOLLOW_ACCEL * dt, went / dt + CATCH_UP);
+      step = Math.min(gap, this.speed * dt);
+      this.speed = step / dt; // on its Husk short of its reach, it went only as fast as that
+    }
+    if (step > 0) p.set(p.x + (dx / gap) * step, 0, p.z + (dz / gap) * step);
+    const most = TURN_MAX * dt;
+    const turn = Math.min(most, Math.max(-most, wrapAngle(-h.heading - this.rotation.y) * (1 - Math.exp(-TURN_RATE * dt))));
+    this.rotation.y += turn;
+    this.moved = step;
+    this.turned = Math.abs(turn);
+    return false;
+  }
+
+  /** Today's arms' rhythm: held a while, then flung toward a new swing. */
+  private swingArms(dt: number): void {
+    if (this.armBurst <= 0) {
+      this.armHold -= dt;
+      if (this.armHold > 0) return;
+      this.armBurst = BURST_MIN + Math.random() * BURST_SPREAD;
       this.swing[0] = -0.4 + Math.random() * 0.6;
       this.swing[1] = -0.4 + Math.random() * 0.6;
     }
-    this.burst -= dt;
-    const step = Math.min(gap, BURST_SPEED * dt);
-    if (gap > 0) p.set(p.x + (dx / gap) * step, 0, p.z + (dz / gap) * step);
-    this.rotation.y += wrapAngle(-h.heading - this.rotation.y) * (1 - Math.exp(-TURN_RATE * dt));
-    if (this.burst <= 0) this.hold = HOLD_MIN + Math.random() * HOLD_SPREAD;
+    this.armBurst -= dt;
+    if (this.armBurst <= 0) this.armHold = HOLD_MIN + Math.random() * HOLD_SPREAD;
   }
 
-  /** Height out of the ground, the arms swinging (wide in a lunge, settling while it holds), and the core's pulse. */
-  private pose(lunging: boolean, dt: number): void {
+  /** The frame's motion: motionFor's word on the Husk and the figure, then the driver on by what the figure did (pose). */
+  private drive(h: Husk, dt: number, rising: boolean, jumped: boolean): void {
+    const c = this.cue, m = this.motion, next = this.next;
+    c.mode = h.mode;
+    c.hold = h.hold;
+    c.rising = rising;
+    c.sinking = this.sinking;
+    c.caught = this.seized;
+    c.burning = this.burning;
+    c.jumped = jumped;
+    const played = motionFor(c, this.memo, m.state, next);
+    if (played) m.play(next.state, next.hard, next.rate);
+    // A frame of no time (a pause, a scene's held night) leaves the pose as it stands: posed at speed 0, a stride would
+    // fold. A hard cut is posed at once (emerge's rise, in its burrow).
+    if (dt > 0 || (played && next.hard)) m.update(dt, this.moved, this.turned);
+  }
+
+  /** Today's state: height out of the ground, the arms swinging (wide in a fling, settling while held), the core's pulse. */
+  private dress(dt: number): void {
     this.body.position.y = (this.rise - 1) * BURY;
-    const ease = 1 - Math.exp(-ARM_RATE * dt);
-    this.arms.forEach((arm, i) => {
-      arm.rotation.x += ((lunging ? this.swing[i] : this.swing[i] * 0.3) - arm.rotation.x) * ease;
+    const ease = 1 - Math.exp(-ARM_RATE * dt), wide = this.armBurst > 0;
+    for (let i = 0; i < 2; i++) {
+      const arm = this.arms[i];
+      arm.rotation.x += ((wide ? this.swing[i] : this.swing[i] * 0.3) - arm.rotation.x) * ease;
       arm.rotation.z = (i === 0 ? -1 : 1) * 0.08;
-    });
+    }
     const pulse = 0.82 + 0.12 * Math.sin(this.glowPhase * 2.3) + 0.06 * Math.sin(this.glowPhase * 7.1);
     this.glow = this.rise <= 0 ? 0 : CORE_LIGHT * this.rise * pulse;
   }
+
+  // ---- end of the figure's update path
 }
 
-/** A Husk figure, standing; its glow comes up once it animates. */
-export function buildHuskMesh(): HuskMesh {
-  return new HuskMesh();
+/** A Husk figure, standing; its glow comes up once it animates. `index`: its place in its pool (its idle phase). */
+export function buildHuskMesh(index = 0): HuskMesh {
+  return new HuskMesh(index);
 }
 
 /**
- * Moves `g` after its Husk in jerky bursts, keeping closer as it nears `player`; rising out of the ground after
- * emerge(), sinking after sink().
+ * Moves `g` after its Husk, as fast as its Husk goes, its motion playing what the sim and the night say; rising out of
+ * the ground after emerge(), sinking after sink().
  */
-export function animateHusk(g: HuskMesh, h: Husk, dt: number, player?: { x: number; z: number }): void {
-  g.animate(h, dt, player);
+export function animateHusk(g: HuskMesh, h: Husk, dt: number): void {
+  g.animate(h, dt);
 }
 
 /**
@@ -324,8 +433,8 @@ export class HuskPool {
 
   constructor(parent: THREE.Object3D, size: number, lights: number = CONFIG.HUSKS.lights) {
     this.size = size;
-    this.all = Array.from({ length: size }, () => {
-      const m = buildHuskMesh();
+    this.all = Array.from({ length: size }, (_, i) => {
+      const m = buildHuskMesh(i); // its place in the herd's list, so its motion's seed is its idle phase there
       m.idle();
       parent.add(m);
       return m;

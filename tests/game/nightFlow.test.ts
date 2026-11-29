@@ -11,7 +11,7 @@ import { inSealed } from '../../src/core/sealed';
 import { isYard, ringDist, SECTORS } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
-import { HuskMesh } from '../../src/render/husk';
+import { HuskMesh, SINK_SECONDS } from '../../src/render/husk';
 import { liveBoxSource } from '../../src/game/collision';
 import { HUSK_POOL, NightFlow, sightRange, spawnHusks } from '../../src/game/nightFlow';
 import { newPlayer } from '../../src/game/player';
@@ -152,7 +152,7 @@ test('R12: the Husk lights are pooled, always in the scene, and dark when idle',
   expect(lights.every((l) => shown(l) && l.intensity === 0)).toBe(true);
 });
 
-test('dawn sinks the Husks over 2 s, and ends a night caught', () => {
+test('dawn sinks the Husks over SINK_SECONDS (the motion\'s sink, buried), and ends a night caught', () => {
   const { scene, flow } = make();
   flow.sync(night(1));
   flow.animate(3);
@@ -161,7 +161,10 @@ test('dawn sinks the Husks over 2 s, and ends a night caught', () => {
   flow.animate(1);
   scene.updateMatrixWorld(); // the render's sync places the lights
   expect(pointLights(scene).filter((l) => l.intensity > 0)).toHaveLength(CONFIG.HUSKS.lights); // the nearest sinking
-  flow.animate(1.05);
+  flow.animate(SINK_SECONDS - 1 - 0.05);
+  scene.updateMatrixWorld();
+  expect(pointLights(scene).filter((l) => l.intensity > 0)).toHaveLength(CONFIG.HUSKS.lights); // not yet buried
+  flow.animate(0.1);
   scene.updateMatrixWorld();
   expect(pointLights(scene).every((l) => l.intensity === 0)).toBe(true);
 
@@ -277,6 +280,73 @@ test('caught in the open; god mode ignores caught and flush', () => {
   let out = 'none';
   for (let i = 0; i < 20 && out === 'none'; i++) out = flow.step(0.05, false, p, boxes);
   expect(out).toBe('caught');
+});
+
+/** husks[i]'s figure: NightFlow keeps them by index. */
+const figureOf = (flow: NightFlow, h: { id: number }): HuskMesh => {
+  const i = flow.husks.findIndex((x) => x.id === h.id);
+  expect(i).toBeGreaterThanOrEqual(0);
+  return (flow as unknown as { meshes: HuskMesh[] }).meshes[i];
+};
+
+test('a Husk that spots the player is taken to scream once a hold, where it stands (takeSpotted)', () => {
+  const { flow } = make();
+  const tp = night(1);
+  flow.sync(tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp, SHUT_POSE);
+  risen(flow, p, boxes);
+  flow.god = true; // the hold ends in a chase: its catch is not what this test watches
+  expect(flow.takeSpotted()).toEqual([]);
+  const a = anchorOf(SPOT.cell, SPOT.side);
+  p.x = a.x; p.z = a.z;
+  const h = huskBeside(flow, 'chase');
+  Object.assign(h, { mode: 'patrol', lastSeen: null }); // patrolling, within its close sense of the player
+  flow.step(0.1, false, p, boxes);
+  expect(h.mode).toBe('chase');
+  expect(h.hold).toBeGreaterThan(0);
+  expect(flow.takeSpotted()).toEqual([{ x: h.x, z: h.z }]);
+  expect(flow.takeSpotted()).toEqual([]); // once each
+  for (let i = 0; i < 5; i++) flow.step(0.1, false, p, boxes); // still in its hold
+  expect(h.hold).toBeGreaterThan(0);
+  expect(flow.takeSpotted()).toEqual([]);
+  Object.assign(h, { mode: 'patrol', hold: 0 }); // it lost them, and comes on them again: a new hold, a new scream
+  flow.step(0.1, false, p, boxes);
+  expect(flow.takeSpotted()).toEqual([{ x: h.x, z: h.z }]);
+});
+
+test("the Husk that catches the player: its figure plays the catch", () => {
+  const { flow } = make();
+  const tp = night(1);
+  flow.sync(tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp, SHUT_POSE);
+  risen(flow, p, boxes);
+  flow.animate(3);
+  const a = anchorOf(SPOT.cell, SPOT.side);
+  p.x = a.x; p.z = a.z;
+  const h = huskBeside(flow, 'chase');
+  let out = 'none';
+  for (let i = 0; i < 20 && out === 'none'; i++) out = flow.step(0.05, false, p, boxes);
+  expect(out).toBe('caught');
+  flow.animate(0.016);
+  expect(figureOf(flow, h).motion.state).toBe('caught');
+});
+
+test('the Husk the story holds for the burn: its figure burns, on the scene\'s real seconds while the game\'s stand still', () => {
+  const { flow } = make();
+  flow.sync(night(1));
+  flow.animate(3); // out of the ground
+  const [held, other] = flow.husks, g = figureOf(flow, held), o = figureOf(flow, other);
+  flow.burnHusk(held.id);
+  const t0 = o.motion.t;
+  for (let i = 0; i < 30; i++) flow.animate(0, 1 / 60); // a scene: no game time, real time on
+  expect(g.motion.state).toBe('burn');
+  expect(g.motion.t).toBeCloseTo(0.5, 9);
+  expect(o.motion.t).toBe(t0); // the rest hold still, as the scene holds the night
+  flow.hideHusk(held.id); // the flash
+  flow.burnHusk(null);
+  flow.burnHusk(9999); // a Husk not out tonight is ignored
+  flow.remove(held.id);
+  expect(flow.husks).not.toContain(held);
 });
 
 test('sprinting is noisy; hiding and breathing out are silent', () => {
@@ -442,7 +512,7 @@ test('a Husk that sees the breath tears the spot open when the player slips back
   expect(flow.step(0.1, false, p, boxes)).toBe('none');
   expect(h.mode).toBe('chase'); // it sees the breath, 0.2 s before the end
   expect(flow.breathingAt).toBe(SPOT.id);
-  expect(flow.step(0.1, false, p, boxes)).toBe('none'); // closing in, but not within reach yet
+  expect(flow.step(0.1, false, p, boxes)).toBe('none'); // it stands to scream (the spot hold), out of reach
   expect(flow.airEvent).toBe('none');
   expect(flow.step(0.1, false, p, boxes)).toBe('none');
   expect(flow.airEvent).toBe('in');
@@ -607,7 +677,7 @@ test('at dawn the frozen Husks go at once, so every figure is back in the pool o
   flow.dawn();
   flow.animate(1);
   expect(shownFigures(scene)).toBe(near); // only the ones in range sink; the frozen ones are gone already
-  flow.animate(1.05);
+  flow.animate(SINK_SECONDS - 1 + 0.05);
   expect(shownFigures(scene)).toBe(0);
   for (let i = 0; i < HUSK_POOL; i++) flow.debugSpawn(p, night(1));
   expect(flow.husks).toHaveLength(HUSK_POOL);
@@ -923,5 +993,7 @@ const nightHash = (): number => {
 };
 
 test('with no story hook on, a night\'s Husk steps are what they were before Phase 4', () => {
-  expect(nightHash()).toBe(646516516);
+  // Pinned again for the 2.0 m/s patrol and the 1.2 s spot hold; with HUSK.patrol back at 2.5 and spotHold at 0 the
+  // steps give the hash from before Phase 4, 646516516.
+  expect(nightHash()).toBe(394731742);
 });

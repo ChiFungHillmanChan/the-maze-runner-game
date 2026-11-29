@@ -96,6 +96,8 @@ export class NightFlow {
   private readonly sinking: { husk: Husk; mesh: HuskMesh }[] = [];
   /** The burrow spots of the Husks risen since takeRisen() last read them: tonight's scream. */
   private risen: { x: number; z: number }[] = [];
+  /** Where the Husks stood that began a spot hold since takeSpotted() last read them: each one's scream. */
+  private spotted: { x: number; z: number }[] = [];
   private readonly pool: HuskPool;
   private readonly env: HuskEnv;
   /** The places that keep a Husk stepping: the player (centres[0], moved each step) and the watch point when set. */
@@ -112,6 +114,8 @@ export class NightFlow {
   private caught = false;
   /** The Husk whose figure is kept hidden (hideHusk): the one burning in the trap's scene, or null. */
   private shrouded: number | null = null;
+  /** The Husk the story holds for the trap's burn (burnHusk), or null: its figure plays the burn, on real seconds. */
+  private burnt: number | null = null;
 
   /**
    * `run` is the run's own walls (the live RunState, read at each night's spawn), so the Husks' walls match the run's.
@@ -163,6 +167,16 @@ export class NightFlow {
     return spots;
   }
 
+  /**
+   * Where each Husk stood that began its spot hold (it saw the player and stands to scream) since the last call, once
+   * each: Game has each one scream there.
+   */
+  takeSpotted(): readonly { x: number; z: number }[] {
+    const spots = this.spotted;
+    if (spots.length > 0) this.spotted = [];
+    return spots;
+  }
+
   /** The walls the Husks path through, as wallsAt gives them. */
   setWalls(walls: Walls): void {
     this.env.walls = walls;
@@ -189,7 +203,8 @@ export class NightFlow {
     });
     this.husks.length = this.meshes.length = this.rising.length = this.frozen.length = this.active.length = 0;
     this.risen = [];
-    this.shrouded = null;
+    this.spotted = [];
+    this.shrouded = this.burnt = null;
     this.lanternOn = false; // no lantern by day, and none lit through the fade in after sleeping
   }
 
@@ -235,11 +250,25 @@ export class NightFlow {
     if (i >= 0) this.meshes[i].body.visible = false;
   }
 
+  /**
+   * The Husk `id` is held for the trap's burn (null: none held): its figure plays the burn, animated on the scene's real
+   * seconds, until it is let go of or removed. hideHusk still hides it at the scene's first flash. A Husk not out
+   * tonight is ignored.
+   */
+  burnHusk(id: number | null): void {
+    const was = this.husks.findIndex((h) => h.id === this.burnt);
+    if (was >= 0) this.meshes[was].burn(false);
+    const i = id === null ? -1 : this.husks.findIndex((h) => h.id === id);
+    this.burnt = i >= 0 ? id : null;
+    if (i >= 0) this.meshes[i].burn(true);
+  }
+
   /** The Husk `id` is gone until dawn: burnt, its figure released at once. An id not out tonight is ignored. */
   remove(id: number): void {
     const i = this.husks.findIndex((h) => h.id === id);
     if (i < 0) return;
     if (this.shrouded === id) this.shrouded = null;
+    if (this.burnt === id) this.burnt = null;
     const [h] = this.husks.splice(i, 1);
     this.pool.release(this.meshes.splice(i, 1)[0]);
     this.rising.splice(i, 1);
@@ -296,7 +325,8 @@ export class NightFlow {
     for (const s of this.sinking) this.pool.release(s.mesh);
     this.husks.length = this.meshes.length = this.rising.length = this.frozen.length = this.active.length = this.sinking.length = 0;
     this.risen = [];
-    this.shrouded = null;
+    this.spotted = [];
+    this.shrouded = this.burnt = null;
   }
 
   toggleLantern(phase: Phase): void {
@@ -370,10 +400,15 @@ export class NightFlow {
         this.rising[i] -= dt;
         continue;
       }
-      const e = stepHusk(this.husks[i], v, this.env, dt);
+      const h = this.husks[i], held = h.hold > 0;
+      const e = stepHusk(h, v, this.env, dt);
+      if (!held && h.hold > 0) this.spotted.push({ x: h.x, z: h.z }); // it saw the player: it stands to scream
       if (e === 'none' || this.god) continue;
       if (e === 'caught' && this.run.gatesHeld === true && isYard(worldToCell(p.x, p.z))) continue;
-      if (e === 'caught') return e;
+      if (e === 'caught') {
+        this.meshes[i].seize(); // its figure plays the catch
+        return e;
+      }
       if (this.hiddenIn >= 0) this.leave(p, boxes, true);
       this.restartAir();
       this.see(p); // the Husks still to step see the player out in the open
@@ -383,11 +418,12 @@ export class NightFlow {
   }
 
   /**
-   * Moves the figures after their Husks, keeping them close as they close in on the player, and lets the sinking ones
-   * finish; then the pooled lights go to the glowing figures nearest the player. Cosmetic; once per drawn frame.
+   * Moves the figures after their Husks and lets the sinking ones finish; then the pooled lights go to the glowing
+   * figures nearest the player. Cosmetic; once per drawn frame. The one held for the burn (burnHusk) animates by `realDt`,
+   * the frame's real seconds, since its scene holds the game's time still.
    */
-  animate(dt: number): void {
-    this.husks.forEach((h, i) => animateHusk(this.meshes[i], h, dt, this.view));
+  animate(dt: number, realDt = dt): void {
+    this.husks.forEach((h, i) => animateHusk(this.meshes[i], h, h.id === this.burnt ? realDt : dt));
     for (let i = this.sinking.length - 1; i >= 0; i--) {
       const s = this.sinking[i];
       animateHusk(s.mesh, s.husk, dt);
