@@ -394,3 +394,70 @@ describe('the shadow pass keeps one program a depth material (task alloc)', () =
     expect(both.customDepthMaterial).toBeUndefined(); // three's own, a group at a time, as before
   });
 });
+
+describe('the shadow pass under a light-count change (lightkey, item 2)', () => {
+  /** The depth programs three has linked: their keys. */
+  const depthKeys = (renderer: THREE.WebGLRenderer): string[] =>
+    renderer.info.programs!.map((p) => p.cacheKey).filter((k) => k.startsWith('depth,'));
+  /** The key of the program `m` drew with last. */
+  const keyOf = (renderer: THREE.WebGLRenderer, m: THREE.Material): string =>
+    (renderer.properties.get(m) as { currentProgram: { cacheKey: string } }).currentProgram.cacheKey;
+
+  test("three, pinned: a depth program's key holds the light counts (one first drawn under 8 point lights has another key than one under 9, and one under 9 again the first's), yet a depth material drawn once is never looked up again for a new count", () => {
+    const { renderer, scene, camera } = lit();
+    const points = Array.from({ length: 9 }, () => new THREE.PointLight(0xffaa66, 4, 12));
+    scene.add(...points);
+    const box = new THREE.BoxGeometry();
+    const caster = (): THREE.Mesh => {
+      const m = new THREE.Mesh(box, new THREE.MeshStandardMaterial());
+      m.castShadow = true;
+      m.customDepthMaterial = new THREE.MeshDepthMaterial();
+      scene.add(m);
+      return m;
+    };
+    // The shadow pass runs before the frame's lights are set up (WebGLRenderer.render: shadowMap.render, then
+    // currentRenderState.setupLights), so a depth program is keyed by the lights of the frame before: one frame first.
+    renderer.render(scene, camera);
+    const first = caster();
+    renderer.render(scene, camera);
+    const nine = keyOf(renderer, first.customDepthMaterial!);
+    points[8].visible = false;
+    const seen = lookups(scene);
+    renderer.render(scene, camera);
+    renderer.render(scene, camera); // its shadow pass under 8
+    expect(seen.count()).toBe(0); // its program stands: needsLights is false for a depth material
+    expect(keyOf(renderer, first.customDepthMaterial!)).toBe(nine);
+    seen.restore();
+    const second = caster(); // a depth material first drawn under 8
+    renderer.render(scene, camera);
+    expect(keyOf(renderer, second.customDepthMaterial!)).not.toBe(nine); // the counts are in its key
+    points[8].visible = true;
+    renderer.render(scene, camera);
+    const third = caster(); // and one first drawn under 9 again
+    renderer.render(scene, camera);
+    expect(keyOf(renderer, third.customDepthMaterial!)).toBe(nine); // the first's: the counts were all that differed
+  });
+
+  test("after the shadow warm under 9 point lights (the base's 3 and the Husks' 6), frames under 8 and back at 9 look up no depth program and link none, and the shadow warm finds nothing new: its record needs no lights state", () => {
+    const { renderer, scene, camera } = mix();
+    const points = Array.from({ length: 9 }, () => new THREE.PointLight(0xffaa66, 4, 12));
+    scene.add(...points);
+    const warm = new ShadowWarm();
+    expect(warm.warm(renderer, scene, camera)).toBe(true);
+    renderer.render(scene, camera);
+    const before = depthKeys(renderer);
+    expect(before.length).toBeGreaterThan(3);
+    const seen = lookups(scene);
+    points[8].removeFromParent(); // a run with one Husk light fewer
+    renderer.render(scene, camera);
+    renderer.render(scene, camera);
+    expect(seen.count()).toBe(0);
+    expect(depthKeys(renderer)).toEqual(before);
+    expect(warm.kinds(renderer, scene)).toEqual([]);
+    expect(warm.warm(renderer, scene, camera)).toBe(false);
+    scene.add(points[8]);
+    renderer.render(scene, camera);
+    expect(seen.count()).toBe(0);
+    expect(depthKeys(renderer)).toEqual(before);
+  });
+});
