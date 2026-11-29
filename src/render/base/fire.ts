@@ -158,8 +158,8 @@ export interface FireOpts {
    * The flames' colour where there is no bloom (Glow & colour off, as on Low) is the glow (0xff5a10 times FIRE_GLOW) times
    * this; where the bloom runs, the glow as built. Without the bloom each flame card is tone-mapped in its own shader and the
    * additive cards stack, so a big fire's flames wash out to a flat yellow; a gain under 1 keeps their orange. Written into
-   * the flames' own uColor by graphics(v): uniforms only, nothing new compiled. Default 1 (the base's fire: the glow on every
-   * preset, the same bytes and values as before the option).
+   * the flames' own uColor by graphics(v): uniforms only, nothing new compiled. Clamped to 0..1; NaN or anything not finite is
+   * 1. Default 1 (the base's fire: the glow on every preset, the same bytes and values as before the option).
    */
   lowFlameGain?: number;
 }
@@ -442,6 +442,7 @@ function sprites(p: Parts): THREE.InstancedMesh {
 export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[]; mist?: readonly Vec3[] }, s: Surfaces = sessionSurfaces(), opts: FireOpts = {}): FireFx {
   const R = mulberry32(0x0f1e), { fire } = at, M = FIRE_MOTION;
   const { trimmed = false, flameScale = 1, bed = FIRE_BED.radius, lowFlameGain = 1 } = opts;
+  const lowGain = Number.isFinite(lowFlameGain) ? Math.min(1, Math.max(0, lowFlameGain)) : 1;
   const flame = s.set('flame').map, dot = s.set('softdot').map;
 
   // The flames: six cards a little round the fire's middle, each its own size and phase.
@@ -536,16 +537,16 @@ export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[]; mist?: 
       uSparks.uMote.value = mote * k;
     },
     // Low draws the flames and the embers; High everything. Counts and one colour: the same meshes and materials, always shown.
-    // The flames are the glow where the bloom runs and the glow times lowFlameGain where it does not. The bloom runs on Glow &
-    // colour: the frame's finish takes `glow: v.glow` (render/gfx/finishPlan.ts:39, applied in render/scene.ts:542, where
-    // render/gfx/finish.ts:616 sets `c.bloom.enabled = glow`). Copied from the glow each time, never multiplied in, so it
-    // cannot compound; with the default 1 it is the glow, exactly. (A device with no half-float targets draws direct, with
-    // no bloom whatever v says, finishPlan.ts:36; it keeps the glow, as it always did.)
+    // The flames are the glow where the bloom runs and the glow times lowFlameGain where it does not. The bloom is Glow &
+    // colour: gfx/finishPlan's `finishPlan` hands the plan `glow: v.glow`, and `Finish.apply` turns the bloom pass on or off
+    // by it. The scene's `applyGraphicsNow` tells the aware things the values as drawn, their glow the plan's, so a device
+    // with no half-float targets (drawn direct, no bloom, whatever was chosen) is heard with glow false and lowers them too.
+    // Copied from the glow each time, never multiplied in, so it cannot compound; with the default 1 it is the glow, exactly.
     graphics(v) {
       const high = v.fx === 'high';
       sparksMesh.count = high ? sparksTotal : FX.embers;
       if (hazeMesh) hazeMesh.count = high ? hazeTotal : 0;
-      flameColor.copy(glow).multiplyScalar(v.glow ? 1 : lowFlameGain);
+      flameColor.copy(glow).multiplyScalar(v.glow ? 1 : lowGain);
     },
   });
 }

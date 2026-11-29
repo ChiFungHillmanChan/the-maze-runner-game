@@ -680,3 +680,17 @@ test('setFireLit works alongside it: lighting or darkening leaves the flames\' c
   scaled(c, low, 'Low, lit');
   expect(flameColor(t)).toBe(c);
 });
+
+test('the gain clamps to 0..1, and NaN or anything not finite is 1: no negative, black or over-bright flames from a typo', () => {
+  const cases: readonly [number, number][] = [[-0.7, 0], [0, 0], [0.3, 0.3], [1.5, 1], [NaN, 1], [Infinity, 1], [-Infinity, 1]];
+  for (const [gain, want] of cases) {
+    const t = buildFireFx(TRAP, surfaces, { ...TRIMMED, lowFlameGain: gain }), c = flameColor(t);
+    tell(t, LOW);
+    rgb(c).forEach((x, i) => {
+      expect(Number.isFinite(x), `gain ${gain} [${i}] finite`).toBe(true);
+      expect(x, `gain ${gain} [${i}]`).toBeCloseTo(rgb(GLOW)[i] * want, 6);
+    });
+    tell(t, HIGH);
+    expect(rgb(c), `gain ${gain}, High`).toEqual(rgb(GLOW));
+  }
+});
