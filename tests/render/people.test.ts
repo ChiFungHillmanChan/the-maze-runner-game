@@ -13,7 +13,8 @@ import { FACE_KIND_LOOK, FACE_PROGRAM, PUPIL_SINK, faceAnchor } from '../../src/
 import { ATTIRE_LAYERS, PEOPLE_SETS } from '../../src/render/gfx/paint/peopleSets';
 import type { TexelSet } from '../../src/render/gfx/paint/pbr';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
-import { FACES_BY_TIER, PeopleView, SHADOW_CASTERS, animTier, motionFor } from '../../src/render/people';
+import { ShadowWarm, depthKind } from '../../src/render/gfx/shadowWarm';
+import { DEPTH_WAIT_S, FACES_BY_TIER, PeopleView, SHADOW_CASTERS, animTier, castsOn, motionFor, tierCasts } from '../../src/render/people';
 import type { Tier } from '../../src/render/quality';
 import { HIGH, LOW, drawCost, tell } from './drawCost';
 import { fakeGl } from './fakeGl';
@@ -71,6 +72,40 @@ function camera(): THREE.PerspectiveCamera {
   c.updateMatrixWorld(true);
   return c;
 }
+
+/** A renderer as the shadow warm sees one: the shadow map on, and each draw's casters. */
+function warmRenderer() {
+  const draws: THREE.Object3D[][] = [];
+  let target: THREE.WebGLRenderTarget | null = null;
+  const renderer = {
+    shadowMap: { enabled: true, needsUpdate: false },
+    getRenderTarget: () => target,
+    setRenderTarget: (t: THREE.WebGLRenderTarget | null) => void (target = t),
+    render(scene: THREE.Scene) {
+      const cast: THREE.Object3D[] = [];
+      scene.traverse((o) => void ((o as THREE.Mesh).isMesh && o.castShadow && cast.push(o)));
+      draws.push(cast);
+    },
+  } as unknown as THREE.WebGLRenderer;
+  return { renderer, draws };
+}
+
+/** `view` in a scene under a casting sun, as a run's is: what a ShadowWarm draws it in. */
+function lit(view: PeopleView): THREE.Scene {
+  const scene = new THREE.Scene(), sun = new THREE.DirectionalLight();
+  sun.castShadow = true;
+  scene.add(view, sun);
+  return scene;
+}
+
+/** `view` told High's values and its figures' body depth warmed, as a run's on High is from its build (jtidy item 9b). */
+function onHigh(view: PeopleView): PeopleView {
+  tell(view, HIGH);
+  new ShadowWarm().warm(warmRenderer().renderer, lit(view), camera());
+  return view;
+}
+
+const MEDIUM = { ...HIGH, shadows: 'medium' as const }; // Medium's shadows: the old tier Medium (legacyTier)
 
 test('animTier', () => {
   for (const tier of TIERS) {
@@ -241,6 +276,7 @@ test('the talk partner turns to the player and talks', () => {
 test('shadows: only on High, only within draw.shadow', () => {
   const view = new PeopleView();
   view.setKit(kit());
+  onHigh(view); // told High, the bodies' depth warmed (jtidy item 9b)
   const poses = [standing('rook', 0, -(DRAW.shadow - 1)), standing('pell', 0, -(DRAW.shadow + 2))];
   const mesh = (id: NpcId) => {
     let m!: THREE.Mesh;
@@ -250,11 +286,164 @@ test('shadows: only on High, only within draw.shadow', () => {
   view.update(poses, camera(), 1 / 60, 'high');
   expect(mesh('rook').castShadow).toBe(true);
   expect(mesh('pell').castShadow).toBe(false);
-  for (const tier of ['medium', 'low'] as const) {
+  for (const [tier, values] of [['medium', MEDIUM], ['low', LOW]] as const) {
+    tell(view, values); // the tier the graphics values tell is the shadows' (jtidy item 9b)
     view.update(poses, camera(), 1 / 60, tier);
     expect(mesh('rook').castShadow).toBe(false);
   }
   expect(mesh('rook').receiveShadow).toBe(true);
+});
+
+test("jtidy item 9: each figure casts in turn: the shadow warm builds the body's depth on High alone, by the tier the graphics values tell (tierCasts, the frame's casters' own rule), casting nobody this frame; a switch up makes them new kinds, a switch down none", () => {
+  expect(TIERS.map(tierCasts)).toEqual([true, false, false]); // High, Medium, Low
+  expect(tierCasts(null)).toBe(false); // untold
+  const view = new PeopleView();
+  view.setKit(kit());
+  const scene = new THREE.Scene(), sun = new THREE.DirectionalLight();
+  sun.castShadow = true;
+  scene.add(view, sun);
+  const renderer = { shadowMap: { enabled: true } } as unknown as THREE.WebGLRenderer;
+  const warm = new ShadowWarm();
+  const bodies = CAST.map((d) => view.figure(d.id)!.mesh);
+  const people = new Set(bodies.map(depthKind));
+  const peopleKinds = (): string[] => warm.kinds(renderer, scene).filter((k) => people.has(k));
+  expect(peopleKinds()).toEqual([]); // untold: the view goes by no tier, and casts nobody
+  tell(view, LOW);
+  expect(peopleKinds()).toEqual([]);
+  tell(view, MEDIUM);
+  expect(peopleKinds()).toEqual([]);
+  tell(view, HIGH);
+  expect(peopleKinds()).toEqual(bodies.map(depthKind)); // each figure, in the cast's order: a body depth each
+  expect(bodies.every((m) => !m.castShadow)).toBe(true); // nobody casts this frame: the frame's casters are update's
+  tell(view, LOW);
+  expect(peopleKinds()).toEqual([]); // a switch down: none
+});
+
+test("jtidy item 9b (e, f): a switch from Low to High, played on at once with a figure near: no frame lets the figure cast until the shadow warm has drawn its body depth, which so is built by the warm alone; on the next frame after, the nearest cast", () => {
+  const view = new PeopleView();
+  view.setKit(kit());
+  const scene = lit(view);
+  const { renderer, draws } = warmRenderer();
+  const warm = new ShadowWarm();
+  tell(view, LOW);
+  warm.warm(renderer, scene, camera()); // Low's build: no person drawn
+  const rook = view.figure('rook')!.mesh, pell = view.figure('pell')!.mesh;
+  const poses = [standing('rook', 0, -5), standing('pell', 1, -5)];
+  view.update(poses, camera(), 1 / 60, 'low');
+  tell(view, HIGH); // the switch, told at once
+  const frames: boolean[] = [];
+  for (let i = 0; i < 10; i++) { // play goes on at once: frames before the warm's steps reach the people
+    view.update(poses, camera(), 1 / 60, 'high');
+    frames.push(rook.castShadow || pell.castShadow);
+  }
+  expect(frames.every((c) => !c)).toBe(true); // nobody casts: no frame's draw builds the body depth
+  expect(draws.flat().filter((o) => o === rook || o === pell)).toEqual([]);
+  expect(warm.warm(renderer, scene, camera(), depthKind(rook))).toBe(true); // the staged warm's step for rook
+  expect(draws.at(-1)).toContain(rook); // built by the warm
+  view.update(poses, camera(), 1 / 60, 'high');
+  expect([rook.castShadow, pell.castShadow]).toEqual([true, false]); // (f) the next frame: rook casts; pell waits for its own step
+  warm.warm(renderer, scene, camera(), depthKind(pell));
+  view.update(poses, camera(), 1 / 60, 'high');
+  expect([rook.castShadow, pell.castShadow]).toEqual([true, true]);
+});
+
+test("jtidy item 9b (desktop-3a): a switch down to Low or Medium turns casting off at once, with no wait; back up, a figure warmed before casts at once, warmed again by nothing", () => {
+  for (const down of [LOW, MEDIUM]) {
+    const view = new PeopleView();
+    view.setKit(kit());
+    onHigh(view);
+    const rook = view.figure('rook')!.mesh, poses = [standing('rook', 0, -5)];
+    view.update(poses, camera(), 1 / 60, 'high');
+    expect(rook.castShadow).toBe(true);
+    tell(view, down);
+    view.update(poses, camera(), 1 / 60, 'high'); // the next frame: off, whatever the frame's own tier says
+    expect(rook.castShadow, down.shadows).toBe(false);
+    tell(view, HIGH);
+    view.update(poses, camera(), 1 / 60, 'high');
+    expect(rook.castShadow, down.shadows).toBe(true); // no wait: its depth stands
+  }
+});
+
+test(`jtidy item 9b (desktop-3a): a warm that never settles: on High a figure near casts once DEPTH_WAIT_S (${DEPTH_WAIT_S} s) of play have passed since the switch up, counted by update's dt alone (under the pause menu update runs at dt 0, so however long it is open nothing runs out); the warning is given once a run, however many cast; a switch down starts the wait again`, () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(DEPTH_WAIT_S).toBe(2);
+    const view = new PeopleView();
+    view.setKit(kit());
+    lit(view);
+    tell(view, HIGH); // up, and no warm draw ever comes
+    const rook = view.figure('rook')!.mesh, pell = view.figure('pell')!.mesh;
+    const poses = [standing('rook', 0, -5), standing('pell', 1, -5)];
+    const play = (seconds: number): void => {
+      for (let t = 0; t < seconds - 1e-9; t += 0.25) view.update(poses, camera(), 0.25, 'high');
+    };
+    play(1.75);
+    expect([rook.castShadow, pell.castShadow, warn.mock.calls.length]).toEqual([false, false, 0]);
+    // The pause menu, open for 10 s: the frames drawn under it update the view with dt 0 (the view held, Game's realDt).
+    vi.useFakeTimers();
+    try {
+      const opened = Date.now();
+      for (let i = 0; i < 40; i++) {
+        vi.advanceTimersByTime(250);
+        view.update(poses, camera(), 0, 'high');
+      }
+      expect(Date.now() - opened).toBe(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect([rook.castShadow, pell.castShadow, warn.mock.calls.length]).toEqual([false, false, 0]); // nothing ran out
+    play(0.25); // 2 s of play
+    expect([rook.castShadow, pell.castShadow]).toEqual([true, true]); // they cast without it
+    expect(warn).toHaveBeenCalledOnce(); // once, for both
+    expect(String(warn.mock.calls[0][0])).toContain('people:');
+    play(1);
+    expect(warn).toHaveBeenCalledOnce(); // and once a run
+    tell(view, LOW);
+    play(0.25);
+    expect(rook.castShadow).toBe(false); // down: off at once
+    tell(view, HIGH);
+    play(1.75);
+    expect(rook.castShadow).toBe(false); // up again: the wait starts again, its depth still not built
+    play(0.25);
+    expect(rook.castShadow).toBe(true);
+    expect(warn).toHaveBeenCalledOnce();
+    expect([castsOn('high', { warmed: true }, 0), castsOn('high', { warmed: false }, 1.99), castsOn('high', { warmed: false }, 2)])
+      .toEqual([true, false, true]);
+    expect([castsOn('medium', { warmed: true }, 9), castsOn(null, { warmed: true }, 9)]).toEqual([false, false]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test(`jtidy fix round 2 (Minor 2): the wait starts again when a kit comes, so a kit landing late on High, long after the run began, and shown before its warm (the hold's own deadline, or its fallback), casts only once DEPTH_WAIT_S of play have passed since, or once warmed`, () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const view = new PeopleView();
+    lit(view);
+    tell(view, HIGH); // on High from the run's start
+    const poses = [standing('rook', 0, -5)];
+    const play = (seconds: number): void => {
+      for (let t = 0; t < seconds - 1e-9; t += 0.25) view.update(poses, camera(), 0.25, 'high');
+    };
+    play(30); // no kit yet: the people's load takes its time
+    view.setKit(kit()); // it lands, and no warm draw has come for it
+    const rook = view.figure('rook')!.mesh;
+    play(0.25);
+    expect(rook.castShadow).toBe(false); // it waits, as after a switch up
+    play(1.5);
+    expect([rook.castShadow, warn.mock.calls.length]).toEqual([false, 0]);
+    play(0.25);
+    expect(rook.castShadow).toBe(true); // 2 s after it came
+    view.setKit(kit()); // and a kit again: its own wait
+    const next = view.figure('rook')!.mesh;
+    play(0.25);
+    expect(next.castShadow).toBe(false);
+    new ShadowWarm().warm(warmRenderer().renderer, lit(view), camera()); // its warm comes
+    play(0.25);
+    expect(next.castShadow).toBe(true);
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 test('a motion change crossfades; sit and lie play once and hold', () => {
@@ -345,6 +534,7 @@ test('the face layer is there before any kit, and setKit keeps it and its materi
 test('eighteen people near cost eighteen draws and one for their faces; far, eighteen', () => {
   const v = new PeopleView();
   v.setKit(kit([], { rig: true }));
+  onHigh(v);
   v.update(arc(3), camera(), 1 / 60, 'high');
   expect(CAST.every((d) => v.figure(d.id)!.root.visible)).toBe(true);
   expect(v.faces.mesh.count).toBe(CAST.length);
@@ -723,6 +913,7 @@ test('the shadow cap is the whole cast (stage 4 Task 11): it never binds, so nob
   expect(SHADOW_CASTERS).toBe(CAST.length);
   const v = new PeopleView();
   v.setKit(kit());
+  onHigh(v);
   const ids = CAST.map((d) => d.id);
   // Everyone on one spot 5 m out, and then the last by id a metre nearer: everyone casts both times.
   const poses = ids.map((id) => standing(id, 0, -5));
@@ -736,6 +927,7 @@ test('the shadow cap is the whole cast (stage 4 Task 11): it never binds, so nob
 test.each([12])('on High, with the cap at %i, the nearest cast a shadow, ties by id', (cap) => {
   const v = new PeopleView(cap);
   v.setKit(kit());
+  onHigh(v);
   const ids = CAST.map((d) => d.id), byId = [...ids].sort();
   const casting = () => ids.filter((id) => v.figure(id)!.mesh.castShadow).sort();
   // Everyone on one spot 5 m out: all as near, so the ids decide.
@@ -749,6 +941,7 @@ test.each([12])('on High, with the cap at %i, the nearest cast a shadow, ties by
   // Beyond draw.shadow nobody casts, nor anyone off High.
   v.update(ids.map((id) => standing(id, 0, -(DRAW.shadow + 1))), camera(), 1 / 60, 'high');
   expect(casting()).toEqual([]);
+  tell(v, MEDIUM);
   v.update(poses, camera(), 1 / 60, 'medium');
   expect(casting()).toEqual([]);
 });

@@ -11,7 +11,7 @@ import {
   CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES,
   T8_PREVIEWS, T13_VIEWS, T14_VIEWS, S3_T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
   openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
-  gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, landmarkView, longIvyView, type ShotReading,
+  gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, atFirstDraw, landmarkView, longIvyView, type ShotReading,
   S3_T15_VIEWS, GATE_DUSK_SEEN, deepView, nsCorridor, rescueCache, DEEP_LONG, DEEP_CLEAR, doorsOf, clearOfDoors,
 } from '../../src/dev/shots';
 import { SIDE_UNIT, edgeCells } from '../../src/core/grid';
@@ -687,17 +687,41 @@ describe('stage 3 Task 14\'s picture checks (fix round 1): on a maze walled ever
   });
 });
 
-test('maze-programs counts its before ahead of its first frame: shot alone on a fresh page, right after the run\'s compile', () => {
+test("maze-programs counts its before at the run's first frame, its first wait: all the build made, the warms at the end of its task too (jtidy)", () => {
   const text = source('dev/shots.ts');
   const start = text.indexOf("'maze-programs': async (game) => {");
   expect(start).toBeGreaterThan(-1);
   const view = text.slice(start, text.indexOf('\n    },\n', start));
   const firstAwait = view.indexOf('await ');
-  expect(firstAwait).toBeGreaterThan(-1);
+  expect(view.slice(firstAwait)).toMatch(/^await atFirstDraw\(game\.view, \(\) => \{/); // nothing of the view's before it
+  const counted = view.slice(firstAwait, view.indexOf('});', firstAwait));
   for (const read of ['programsBefore = programCount(game);', 'programsSeen = programsOf(game);']) {
-    expect(view.indexOf(read), read).toBeGreaterThan(-1);
-    expect(view.indexOf(read), read).toBeLessThan(firstAwait);
+    expect(counted, read).toContain(read);
+    expect(view.indexOf(read), read).toBe(view.lastIndexOf(read)); // read there alone
   }
+});
+
+test('atFirstDraw: `fn` once, just before the kit\'s next frame is drawn, which is drawn as ever; resolved once it is; the draws after are the kit\'s own', async () => {
+  const log: string[] = [];
+  const own = (): void => void log.push('draw');
+  const kit = { draw: own };
+  let done = false;
+  const counted = atFirstDraw(kit, () => log.push('fn')).then(() => (done = true));
+  expect(log).toEqual([]); // nothing until the frame: the build's task, and its warms, are not over yet
+  await Promise.resolve();
+  expect(done).toBe(false);
+  kit.draw(); // the run's first frame
+  expect(log).toEqual(['fn', 'draw']);
+  expect(kit.draw).toBe(own); // put back as it was
+  await counted;
+  expect(done).toBe(true);
+  kit.draw();
+  expect(log).toEqual(['fn', 'draw', 'draw']);
+  // A first frame that throws is still the frame: it is resolved, its error the frame's own.
+  const failing = { draw: (): void => { throw new Error('the frame failed'); } };
+  const after = atFirstDraw(failing, () => {});
+  expect(() => failing.draw()).toThrow('the frame failed');
+  await expect(after).resolves.toBeUndefined();
 });
 
 test('addedPrograms names the programs made since `before` (by identity), each by its shader and its cache key\'s end', () => {

@@ -1,3 +1,4 @@
+import { lateKitMs } from '../dev/lateKit';
 import type { BodyId } from '../people/bodies';
 import type { CharacterKit } from './characters';
 import { KitError, decodeKitSteps } from './kitFile';
@@ -52,6 +53,12 @@ async function download(url: string): Promise<ArrayBuffer> {
   }
 }
 
+/** The dev server's ?latekit=<ms> (dev/lateKit): that long, or at once without it. */
+function heldBack(): Promise<void> {
+  const ms = lateKitMs(globalThis.location?.search ?? '');
+  return ms === null ? Promise.resolve() : new Promise((done) => setTimeout(done, ms));
+}
+
 /**
  * The people's kit from the kit file at `url`, holding `bodies` and every motion: one fetch, then decodeKitSteps a step
  * at a time. `yieldNow` is awaited after a step once the steps since the last yield have taken KIT_SLICE_MS (a single
@@ -77,6 +84,7 @@ export async function loadKit(
       if (ms > longestMs) longestMs = ms;
       if (r.done) {
         timed?.({ steps: count, longestMs, totalMs });
+        if (import.meta.env.DEV) await heldBack(); // dev: ?latekit=<ms> lands it late (dev/lateKit)
         return r.value;
       }
       if (sliceMs >= KIT_SLICE_MS) {

@@ -266,125 +266,138 @@ export class Game {
     const { pages, caught, nightsOutside, coreDoorOpen } = save;
     Object.assign(this.run, { pages: [...pages], caught, nightsOutside, coreDoorOpen });
     this.view = createScene(renderer, opts.graphics.effective());
+    // From here a throw (a system that fails to build) is rethrown as it was, once two things are freed: the people,
+    // when they are made by then (ended, so their kit landing later builds and compiles nothing), then the scene kit
+    // (the Finish unbound, so nothing is in play over the title, and the warm the early compile asked for draws
+    // nothing). Nothing else built before the throw is freed: GameUi's elements stay in uiRoot, Input's listeners on
+    // the document, and the other systems as they are (jank-yard review, Minor 1; jtidy review 1, Important 2).
+    try {
+      const tex = makeTextures();
+      const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      for (const t of Object.values(tex)) t.anisotropy = anisotropy;
+      this.maze = buildMazeMeshes(this.world, tex);
+      this.view.scene.add(this.maze.group, this.dust.points);
+      this.pageProps = this.world.pages.map((pp) => buildPage(pp, tex));
+      this.exitProp = buildExit(this.world.exit);
+      this.base = buildBase(tex);
+      this.view.scene.add(
+        buildLandmarks(this.world), buildHideSpots(this.world.hideSpots, tex), buildBurrows(this.world.burrows, tex), this.exitProp, this.base, ...this.pageProps,
+      );
+      this.syncPages();
+      const veil = buildHideVeil(tex);
+      this.view.camera.add(veil);
+      this.night = new NightFlow(this.world, this.view.scene, veil, this.run);
+      this.doors = new Doors({
+        world: this.world, run: this.run, night: this.night, exitProp: this.exitProp, audio: this.audio, viewSeconds: () => this.viewSeconds,
+        timePoint: () => this.clock.timePoint(), notify: (text) => this.ui.notify(text), won: () => this.flow({ kind: 'win' }),
+      });
+      const storyProps = new StoryPropsView(this.view.scene); // the trap's light is in the scene from the first compile (Task 18)
+      // The ending's world beyond the door is seen through the open exit: its light plane makes way, and the outer wall
+      // behind it opens on the doorway (Task 18), from the frame the story shows the slope (BEYOND_SHOWN) to the run's
+      // end, as the slope itself stays (StorySystem's latch).
+      const showProps = (shown: readonly PropView[]): void => {
+        storyProps.apply(shown);
+        if (this.beyondShown || !shown.some((p) => p.id === 'beyond' && p.state === BEYOND_SHOWN)) return;
+        this.beyondShown = true;
+        this.exitProp.showBeyond(true);
+        openExitWall(this.maze, true);
+      };
+      void this.compileAll();
+      // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run (cycle 0) starts at the
+      // morning of day 1 at SPAWN, by the hatch; the final run's save (and a death in the run) at the dusk it began, at
+      // its gate (P4-PF7). A core door opened before this session stands open from the first frame.
+      // A spot inside a vault or the shut sealed block (only a hand-edited import names one) starts at SPAWN too (M6).
+      const start = continueTime(save.cycle, save.resume);
+      this.clock = new GameClock(this.world.vaults, start);
+      this.player = newPlayer(YARD_CENTRE);
+      const trapped = (cell: number): boolean => trappedAt(this.world, this.run, cell);
+      Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start, this.doors.corePose(), this.held), trapped));
+      this.soundscape = new Soundscape(this.audio, this.world.vaults.map((vault, i) => ({ vault, door: this.maze.pieces.vaultDoors[i] })));
+      this.sound = {
+        // Only the Husks in range of the player: the frozen ones far off make no sound.
+        dt: 0, tp: this.clock.timePoint(), player: this.player, hidden: false, silentSteps: false, husks: this.night.active, movers: this.maze.moving,
+      };
 
-    const tex = makeTextures();
-    const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-    for (const t of Object.values(tex)) t.anisotropy = anisotropy;
-    this.maze = buildMazeMeshes(this.world, tex);
-    this.view.scene.add(this.maze.group, this.dust.points);
-    this.pageProps = this.world.pages.map((pp) => buildPage(pp, tex));
-    this.exitProp = buildExit(this.world.exit);
-    this.base = buildBase(tex);
-    this.view.scene.add(
-      buildLandmarks(this.world), buildHideSpots(this.world.hideSpots, tex), buildBurrows(this.world.burrows, tex), this.exitProp, this.base, ...this.pageProps,
-    );
-    this.syncPages();
-    const veil = buildHideVeil(tex);
-    this.view.camera.add(veil);
-    this.night = new NightFlow(this.world, this.view.scene, veil, this.run);
-    this.doors = new Doors({
-      world: this.world, run: this.run, night: this.night, exitProp: this.exitProp, audio: this.audio, viewSeconds: () => this.viewSeconds,
-      timePoint: () => this.clock.timePoint(), notify: (text) => this.ui.notify(text), won: () => this.flow({ kind: 'win' }),
-    });
-    const storyProps = new StoryPropsView(this.view.scene); // the trap's light is in the scene from the first compile (Task 18)
-    // The ending's world beyond the door is seen through the open exit: its light plane makes way, and the outer wall
-    // behind it opens on the doorway (Task 18), from the frame the story shows the slope (BEYOND_SHOWN) to the run's
-    // end, as the slope itself stays (StorySystem's latch).
-    const showProps = (shown: readonly PropView[]): void => {
-      storyProps.apply(shown);
-      if (this.beyondShown || !shown.some((p) => p.id === 'beyond' && p.state === BEYOND_SHOWN)) return;
-      this.beyondShown = true;
-      this.exitProp.showBeyond(true);
-      openExitWall(this.maze, true);
-    };
-    void this.compileAll();
-    // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run (cycle 0) starts at the
-    // morning of day 1 at SPAWN, by the hatch; the final run's save (and a death in the run) at the dusk it began, at
-    // its gate (P4-PF7). A core door opened before this session stands open from the first frame.
-    // A spot inside a vault or the shut sealed block (only a hand-edited import names one) starts at SPAWN too (M6).
-    const start = continueTime(save.cycle, save.resume);
-    this.clock = new GameClock(this.world.vaults, start);
-    this.player = newPlayer(YARD_CENTRE);
-    const trapped = (cell: number): boolean => trappedAt(this.world, this.run, cell);
-    Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start, this.doors.corePose(), this.held), trapped));
-    this.soundscape = new Soundscape(this.audio, this.world.vaults.map((vault, i) => ({ vault, door: this.maze.pieces.vaultDoors[i] })));
-    this.sound = {
-      // Only the Husks in range of the player: the frozen ones far off make no sound.
-      dt: 0, tp: this.clock.timePoint(), player: this.player, hidden: false, silentSteps: false, husks: this.night.active, movers: this.maze.moving,
-    };
+      const run: UiRun = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night, people: this.people };
+      this.ui = new GameUi(opts.uiRoot, run, () => this.panelWon(), () => this.panelWrong());
+      const canvas = renderer.domElement;
+      this.input = new Input(canvas, canvas.ownerDocument, this.ui.touchSource);
+      this.control = new RunControl({
+        input: this.input, ui: this.ui, audio: this.audio, hooks: opts.hooks, status: () => this.run.status, escaping: () => this.doors.escaping,
+        holding: () => this.systems.some((s) => s.holding?.() ?? false),
+        drawGate: (now) => this.opts.graphics.drawDue(now), // the frame-rate limit
+        filming: () => this.systems.some((s) => s.filming?.() ?? false),
+        exitLive: () => this.storySystem.rules().exitLive,
+      }, canvas, opts.touch);
+      this.peopleSystem = new PeopleSystem({
+        seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
+        timePoint: () => this.clock.timePoint(), timeScale: () => this.timeScale, tier: () => this.graphicsTier(), player: this.player,
+        people: this.people, dialogue: this.ui.dialogue, audio: this.audio, notify: (text) => this.ui.notify(text), touch: () => this.control.touch,
+        freeLock: () => this.control.freeLock(), requestLock: () => this.control.requestLock(), journalOpen: () => this.ui.journal.isOpen,
+      });
+      const notify = (text: string): void => this.ui.notify(text), journalOpen = (): boolean => this.ui.journal.isOpen;
+      this.duties = new DutySystem({
+        seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, panel: this.ui.taskHud,
+        dutyLine: (text) => (this.ui.duty = text), notify, audio: this.audio, journalOpen,
+      });
+      // A day the player runs has no board duty. Set before the first step: the duties work a day's duty out once.
+      this.duties.runsToday = (day) => runnerStatusOn(this.runner, day) !== 'none';
+      const life = new BaseLife({
+        seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, base: this.base,
+        timePoint: () => this.clock.timePoint(), audio: this.audio, notify, journalOpen,
+      });
+      // The runner test at its post in the Yard, with the course and the Chart House board drawn (game/runner).
+      const runnerSys = (this.runnerSystem = new RunnerSystem({
+        seed: this.seed, world: this.world, memory: this.memory, run: this.run, scene: this.view.scene, runner: this.runner,
+        people: this.people, player: this.player, crowd: this.peopleSystem, notify, setRunLine: (t) => (this.ui.runLine = t),
+        timeScale: () => this.timeScale, journalOpen, audio: this.audio,
+      }));
+      // The Chart House board read where it hangs, and what the map knows at each map tick: its stage, the charted cells
+      // and the board, the same board while nothing on it changes (Journal.setBoard and boardLocks keep theirs by it).
+      runnerSys.onBoard = (v) => this.ui.openBoard(v, this.clock.timePoint());
+      run.knowledge = (tp) => runnerSys.knowledge(tp);
+      this.systems.push(this.peopleSystem, this.duties, life, runnerSys); // the people step first: the others read where they stand
+      // The cutscenes, last: a scene's pose of the cage is drawn over base life's, and it starts on a step of play.
+      this.cutscene = new CutscenePlayer({
+        kit: this.view, people: this.peopleSystem, audio: this.audio, cage: life.cage, player: this.player,
+        overlay: { show: (f) => this.showScene(f), hide: () => this.hideScene() },
+        fade: (level) => this.handBackFade(level),
+        anchors: () => ({ player: { x: this.player.x, z: this.player.z, yaw: this.player.yaw }, npc: (id) => this.npcSpot(id), place: placeSpot, site: {} }),
+        input: () => this.frameInput, gate: () => this.sceneGate(), name: () => this.story.name,
+      });
+      this.systems.push(this.cutscene);
+      // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.
+      this.storySystem = new StorySystem({
+        seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
+        runnerSys: this.runnerSystem, night: this.night, doors: this.doors, ui: this.ui, audio: this.audio, cutscene: this.cutscene, kit: this.view,
+        props: { apply: showProps, dispose: () => storyProps.dispose() },
+        names: this.namePrompt(), touch: () => this.control.touch, writeFinal: (spot) => this.writeFinal(spot),
+        endRun: (e) => this.endRun(e), rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
+      }, this.story);
+      this.systems.push(this.storySystem);
 
-    const run: UiRun = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night, people: this.people };
-    this.ui = new GameUi(opts.uiRoot, run, () => this.panelWon(), () => this.panelWrong());
-    const canvas = renderer.domElement;
-    this.input = new Input(canvas, canvas.ownerDocument, this.ui.touchSource);
-    this.control = new RunControl({
-      input: this.input, ui: this.ui, audio: this.audio, hooks: opts.hooks, status: () => this.run.status, escaping: () => this.doors.escaping,
-      holding: () => this.systems.some((s) => s.holding?.() ?? false),
-      drawGate: (now) => this.opts.graphics.drawDue(now), // the frame-rate limit
-      filming: () => this.systems.some((s) => s.filming?.() ?? false),
-      exitLive: () => this.storySystem.rules().exitLive,
-    }, canvas, opts.touch);
-    this.peopleSystem = new PeopleSystem({
-      seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
-      timePoint: () => this.clock.timePoint(), timeScale: () => this.timeScale, tier: () => this.graphicsTier(), player: this.player,
-      people: this.people, dialogue: this.ui.dialogue, audio: this.audio, notify: (text) => this.ui.notify(text), touch: () => this.control.touch,
-      freeLock: () => this.control.freeLock(), requestLock: () => this.control.requestLock(), journalOpen: () => this.ui.journal.isOpen,
-    });
-    const notify = (text: string): void => this.ui.notify(text), journalOpen = (): boolean => this.ui.journal.isOpen;
-    this.duties = new DutySystem({
-      seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, panel: this.ui.taskHud,
-      dutyLine: (text) => (this.ui.duty = text), notify, audio: this.audio, journalOpen,
-    });
-    // A day the player runs has no board duty. Set before the first step: the duties work a day's duty out once.
-    this.duties.runsToday = (day) => runnerStatusOn(this.runner, day) !== 'none';
-    const life = new BaseLife({
-      seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, base: this.base,
-      timePoint: () => this.clock.timePoint(), audio: this.audio, notify, journalOpen,
-    });
-    // The runner test at its post in the Yard, with the course and the Chart House board drawn (game/runner).
-    const runnerSys = (this.runnerSystem = new RunnerSystem({
-      seed: this.seed, world: this.world, memory: this.memory, run: this.run, scene: this.view.scene, runner: this.runner,
-      people: this.people, player: this.player, crowd: this.peopleSystem, notify, setRunLine: (t) => (this.ui.runLine = t),
-      timeScale: () => this.timeScale, journalOpen, audio: this.audio,
-    }));
-    // The Chart House board read where it hangs, and what the map knows at each map tick: its stage, the charted cells
-    // and the board, the same board while nothing on it changes (Journal.setBoard and boardLocks keep theirs by it).
-    runnerSys.onBoard = (v) => this.ui.openBoard(v, this.clock.timePoint());
-    run.knowledge = (tp) => runnerSys.knowledge(tp);
-    this.systems.push(this.peopleSystem, this.duties, life, runnerSys); // the people step first: the others read where they stand
-    // The cutscenes, last: a scene's pose of the cage is drawn over base life's, and it starts on a step of play.
-    this.cutscene = new CutscenePlayer({
-      kit: this.view, people: this.peopleSystem, audio: this.audio, cage: life.cage, player: this.player,
-      overlay: { show: (f) => this.showScene(f), hide: () => this.hideScene() },
-      fade: (level) => this.handBackFade(level),
-      anchors: () => ({ player: { x: this.player.x, z: this.player.z, yaw: this.player.yaw }, npc: (id) => this.npcSpot(id), place: placeSpot, site: {} }),
-      input: () => this.frameInput, gate: () => this.sceneGate(), name: () => this.story.name,
-    });
-    this.systems.push(this.cutscene);
-    // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.
-    this.storySystem = new StorySystem({
-      seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
-      runnerSys: this.runnerSystem, night: this.night, doors: this.doors, ui: this.ui, audio: this.audio, cutscene: this.cutscene, kit: this.view,
-      props: { apply: showProps, dispose: () => storyProps.dispose() },
-      names: this.namePrompt(), touch: () => this.control.touch, writeFinal: (spot) => this.writeFinal(spot),
-      endRun: (e) => this.endRun(e), rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
-    }, this.story);
-    this.systems.push(this.storySystem);
-
-    // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
-    // mouse back when the pen is done).
-    const journal = this.ui.journal;
-    journal.setMarks(opts.reload?.marks ?? (opts.save ? loadSlotMarks(kv, slot, this.seed) : []));
-    journal.onMarksChanged = (strokes) => {
-      saveSlotMarks(this.opts.kv, this.opts.slot, this.seed, strokes);
-    };
-    this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
-    if (opts.reload) this.ui.blackout.start(0, () => {}, DEATH_CAPTION);
-    this.warnIfRefused(stored); // blocked storage refuses even the start save: say so from the first frame
-    // Again, now every system is built: the beds, the goats and the cage came after the early compile, which overlaps
-    // the GPU's compile with the rest of the build. The programs already built are found again, so this builds only
-    // what came late, whether the people's kit is in, late or failed (its own compile comes only with the kit).
-    void this.compileAll();
+      // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
+      // mouse back when the pen is done).
+      const journal = this.ui.journal;
+      journal.setMarks(opts.reload?.marks ?? (opts.save ? loadSlotMarks(kv, slot, this.seed) : []));
+      journal.onMarksChanged = (strokes) => {
+        saveSlotMarks(this.opts.kv, this.opts.slot, this.seed, strokes);
+      };
+      this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
+      if (opts.reload) this.ui.blackout.start(0, () => {}, DEATH_CAPTION);
+      this.warnIfRefused(stored); // blocked storage refuses even the start save: say so from the first frame
+      // Again, now every system is built: the beds, the goats and the cage came after the early compile, which overlaps
+      // the GPU's compile with the rest of the build. The programs already built are found again, so this builds only
+      // what came late, whether the people's kit is in, late or failed (its own compile comes only with the kit).
+      void this.compileAll();
+    } catch (e) {
+      try {
+        freeAll([() => this.peopleSystem?.dispose(), () => this.view.dispose()]); // the people first, as dispose() orders them
+      } catch {
+        // the build's own error is the one startFailed reports
+      }
+      throw e;
+    }
   }
 
   /**

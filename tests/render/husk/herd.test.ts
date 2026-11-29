@@ -318,7 +318,7 @@ describe('the herd', () => {
     expect([freed, heard]).toEqual([[], []]);
   });
 
-  test("the shadow warm draw: stone and root drawn with husk:depth; core and halo only by the warm draw's forced cast", () => {
+  test("the shadow warm draw: stone and root drawn with husk:depth; core and halo, which never cast, cast nothing in it, so no depth program is built for them (jtidy item 9)", () => {
     // A stub renderer: the shadow map's switch, the render target in use, and each render's meshes as they were drawn.
     let target: THREE.WebGLRenderTarget | null = null;
     const drawn: { name: string; casts: boolean; depth: THREE.Material | undefined; shown: boolean }[][] = [];
@@ -335,13 +335,15 @@ describe('the herd', () => {
       },
     } as unknown as THREE.WebGLRenderer;
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), h = new HuskHerd(8, () => none), m = huskMaterials();
-    scene.add(h.root, camera);
+    const moon = new THREE.DirectionalLight(); // the night's light, casting: the warm draw draws only under one that does
+    moon.castShadow = true;
+    scene.add(h.root, camera, moon);
     expect(h.count).toBe(0);
     expect(new ShadowWarm().warm(renderer, scene, camera)).toBe(true);
     expect(drawn).toHaveLength(1);
     expect(drawn[0]).toEqual([
       { name: 'husks:stone', casts: true, depth: m.depth, shown: true }, { name: 'husks:root', casts: true, depth: m.depth, shown: true },
-      { name: 'husks:core', casts: true, depth: undefined, shown: true }, { name: 'husks:halo', casts: true, depth: undefined, shown: true },
+      { name: 'husks:core', casts: false, depth: undefined, shown: true }, { name: 'husks:halo', casts: false, depth: undefined, shown: true },
     ]);
     expect(PARTS.map((p) => meshOf(h, p).castShadow)).toEqual([true, true, false, false]); // put back after
   });

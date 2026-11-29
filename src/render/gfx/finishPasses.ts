@@ -185,7 +185,7 @@ export function targetKind(t: THREE.WebGLRenderTarget): string {
 }
 
 /** A 1 x 1 render target of `t`'s kind (targetKind): the same formats, samples and attachments. */
-function twinOf(t: THREE.WebGLRenderTarget): THREE.WebGLRenderTarget {
+export function twinOf(t: THREE.WebGLRenderTarget): THREE.WebGLRenderTarget {
   const x = t.texture, d = t.depthTexture;
   return new THREE.WebGLRenderTarget(1, 1, {
     type: x.type, format: x.format as THREE.PixelFormat, internalFormat: x.internalFormat, colorSpace: x.colorSpace as THREE.ColorSpace,

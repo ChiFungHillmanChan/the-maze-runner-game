@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
-import type * as THREE from 'three';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import * as THREE from 'three';
+import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { loadSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
 import { Game, type GameOptions } from '../../src/game/Game';
 import type { UiRun } from '../../src/game/gameUi';
 import type { InputFrame } from '../../src/game/input';
+import { PeopleSystem } from '../../src/game/people';
 import { RunnerSystem } from '../../src/game/runner';
 import { startSave, type FlowEvent } from '../../src/game/runFlow';
 import type { RunSystem, StepFrame } from '../../src/game/system';
@@ -19,7 +20,7 @@ import { hasFlag, setFlag } from '../../src/people/state';
 import type { Beat, Ending, PropView, StoryInput, StoryRules } from '../../src/story/beat';
 import { mission, type MissionId } from '../../src/story/ids';
 import { newStory } from '../../src/story/state';
-import { presetValues } from '../../src/render/gfx/settings';
+import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
 import { SIDE_UNIT, anchorOf, cellCenter } from '../../src/core/grid';
 import { BASE_PROPS, BEDROLL_ANCHOR, toWorld } from '../../src/core/baseLayout';
@@ -32,7 +33,17 @@ import { HUSK_H } from '../../src/render/husk/pure/frame';
 import { HERD_NAME } from '../../src/render/husk/herd';
 import { huskMaterials } from '../../src/render/husk/materials';
 import { huskShape } from '../../src/render/husk/shape';
-import { disposeObjects } from '../../src/render/scene';
+import { disposeObjects, setChosenSource } from '../../src/render/scene';
+import { BODY_IDS } from '../../src/people/bodies';
+import { CAST } from '../../src/people/cast';
+import { prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
+import { GraphicsController } from '../../src/render/gfx/controller';
+import { Finish } from '../../src/render/gfx/finish';
+import { MainWarm } from '../../src/render/gfx/mainWarm';
+import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
+import { DEPTH_WAIT_S, type PeopleView } from '../../src/render/people';
+import { fakeRenderer } from '../render/fakeRenderer';
+import { RIG_BONES, synthBody } from '../render/synthBody';
 
 // Game itself, on a real world, clock, night and run systems, with only what needs a browser stood in for: the UI
 // layer (GameUi), the input and the pointer lock (Input, RunControl), the WebGL scene kit and the soundscape. A frame
@@ -232,7 +243,12 @@ const fakes = vi.hoisted(() => {
    * wants (the story's own: `real`). `made` counts the sets built.
    */
   const story = { make: null as (() => unknown[]) | null, real: null as unknown as () => unknown[], made: 0 };
-  return { Ui, Input, Control, Overlay, Names, freed, story };
+  /**
+   * The scene kits made, each with how often it was disposed; with `finish` on, a kit binds the renderer's Finish as
+   * createScene does, compiles through it and unbinds it at dispose (a build that throws, jtidy).
+   */
+  const kits = { made: [] as { renderer: unknown; disposed: number }[], finish: false, throwOnDispose: false, real: false };
+  return { Ui, Input, Control, Overlay, Names, freed, story, kits };
 });
 
 vi.mock('../../src/story/beats/index', async (orig) => {
@@ -258,25 +274,44 @@ vi.mock('../../src/audio/soundscape', async (orig) => ({
 }));
 vi.mock('../../src/render/scene', async (orig) => {
   const THREE = await import('three');
+  const { Finish } = await import('../../src/render/gfx/finish');
+  const real = await orig<typeof import('../../src/render/scene')>();
   return {
-    ...(await orig<object>()),
+    ...real,
     createScene: (renderer: { render(s: unknown, c: unknown): void; compileAsync(s: unknown, c: unknown): Promise<unknown> }, start: unknown) => {
+      if (fakes.kits.real) return real.createScene(renderer as unknown as THREE.WebGLRenderer, start as Parameters<typeof real.createScene>[1]);
       const scene = new THREE.Scene();
       scene.fog = new THREE.Fog(0xffffff, 10, 100);
       scene.background = new THREE.Color();
       const camera = new THREE.PerspectiveCamera();
       scene.add(camera);
+      const made = { renderer, disposed: 0 };
+      fakes.kits.made.push(made);
+      const finish = fakes.kits.finish ? Finish.for(renderer as unknown as THREE.WebGLRenderer) : null;
+      finish?.bind(scene, camera, { night: 0, dim: 1, sun: 1 });
       return {
         keepSkyFog() {}, // the ending's switch (stage 3 Task 15): this fake's fog is the Sky's wherever it stands
         renderer, scene, camera, lights: { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() }, sunDir: new THREE.Vector3(),
         start, quality: { tier: 'low', scale: 1 }, applyGraphics: () => false, setQuality: () => false, resize() {}, followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {},
-        placeEye() {}, dispose() {},
+        placeEye() {},
         placedFogColor: (out: InstanceType<typeof THREE.Color>) => out.copy(scene.fog!.color),
+        dispose() {
+          made.disposed++;
+          finish?.unbind();
+          if (fakes.kits.throwOnDispose) throw new Error('the kit would not go');
+        },
         draw: () => renderer.render(scene, camera),
-        compile: () => renderer.compileAsync(scene, camera),
+        compile: () => (finish ? finish.compile(() => renderer.compileAsync(scene, camera)) : renderer.compileAsync(scene, camera)),
       };
     },
   };
+});
+
+/** The light from the sky's baker (gfx/envLight's pmremBaker), which the real scene kit's compile bakes with: Node has no WebGL. */
+vi.mock('../../src/render/gfx/envLight', async (orig) => {
+  const real = await orig<typeof import('../../src/render/gfx/envLight')>();
+  const THREE = await import('three');
+  return { ...real, pmremBaker: () => ({ bake: () => ({ texture: new THREE.Texture(), dispose() {} }), timeBake: () => 1 }) };
 });
 
 const SETTINGS: Settings = { sensitivity: 1, invertY: false, volume: 0, quality: 'low' };
@@ -324,12 +359,12 @@ function memoryKv(): KV & { writes: number } {
  * A New Game on seed 5 in slot 3 (or a Continue of `save`, on `kv`), driven a frame at a time; `writes` counts what went
  * into storage.
  */
-function rig(over: { save?: SaveData; kv?: KV & { writes: number }; characters?: Promise<unknown> } = {}) {
+function rig(over: { save?: SaveData; kv?: KV & { writes: number }; characters?: Promise<unknown>; renderer?: object; graphics?: object } = {}) {
   const kv = over.kv ?? memoryKv();
   /** What the session heard: each end's summary, and the save each death handed it to reload. */
   const ended: RunSummary[] = [], deaths: SaveData[] = [];
   const writes = (): number => kv.writes;
-  const renderer = {
+  const own = {
     capabilities: { getMaxAnisotropy: () => 1 }, domElement: { ownerDocument: {} }, compile() {}, render() {},
     info: { render: { calls: 0, triangles: 0 } }, compiled: 0,
     /** At each compile: whether the scene held the cage's car, a bed's mesh and the goats (the late meshes, jank-yard). */
@@ -344,7 +379,8 @@ function rig(over: { save?: SaveData; kv?: KV & { writes: number }; characters?:
       return Promise.resolve();
     },
   };
-  const graphics = fakeGraphics();
+  const renderer = (over.renderer ?? own) as typeof own; // tests/render's stand-in, for the real scene kit
+  const graphics = (over.graphics ?? fakeGraphics()) as ReturnType<typeof fakeGraphics>; // or the session's own
   const audio = new Proxy({}, { get: () => () => {} });
   const opts = {
     uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, save: over.save ?? null, settings: SETTINGS, touch: false, graphics, characters: over.characters ?? new Promise(() => {}),
@@ -371,6 +407,10 @@ afterEach(() => {
   fakes.freed.splice(0);
   fakes.story.make = null;
   fakes.Names.last = null;
+  fakes.kits.made.splice(0);
+  fakes.kits.finish = false;
+  fakes.kits.throwOnDispose = false;
+  fakes.kits.real = false;
 });
 
 /** A run system that records the frames it steps on and the dawns it hears. */
@@ -670,6 +710,99 @@ describe("jank-yard: the run's compile takes in the meshes its build adds after 
       expect(frames).toHaveLength(1); // and no frame has run: the first is still asked for
     });
   }
+});
+
+describe('a build that throws (jank-yard review, Minor 1; jtidy)', () => {
+  test('a throw after the scene kit is made (a late system, the story here) frees the kit alone and is rethrown as it was: the Finish unbound, nothing in play, and the warm the early compile asked for draws nothing over the title', async () => {
+    const { Finish } = await import('../../src/render/gfx/finish');
+    const { inPlay } = await import('../../src/render/gfx/inPlay');
+    const { MainWarm } = await import('../../src/render/gfx/mainWarm');
+    const { ShadowWarm } = await import('../../src/render/gfx/shadowWarm');
+    const main = vi.spyOn(MainWarm.prototype, 'warm').mockImplementation(() => true);
+    const shadow = vi.spyOn(ShadowWarm.prototype, 'warm').mockImplementation(() => true);
+    const unbind = vi.spyOn(Finish.prototype, 'unbind');
+    const broken = new Error('a late system threw');
+    fakes.kits.finish = true;
+    fakes.story.make = () => {
+      throw broken;
+    };
+    try {
+      expect(inPlay()).toBe(false);
+      let thrown: unknown = null;
+      try {
+        rig();
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown).toBe(broken); // unchanged
+      expect(fakes.kits.made).toHaveLength(1);
+      const [kit] = fakes.kits.made;
+      expect(kit.disposed).toBe(1);
+      expect(unbind.mock.contexts).toEqual([Finish.for(kit.renderer as THREE.WebGLRenderer)]);
+      expect(inPlay()).toBe(false); // the texture bank paints on the title again
+      expect(fakes.freed).toEqual([]); // the other systems built before the throw are not disposed: the people and the kit alone
+      const shadowsInBuild = shadow.mock.calls.length;
+      await new Promise((go) => setTimeout(go, 0)); // the build's task is over: its warm, asked by the early compile
+      expect(main).not.toHaveBeenCalled(); // nothing drawn over the title
+      expect(shadow).toHaveBeenCalledTimes(shadowsInBuild);
+      expect(frames).toEqual([]); // and no frame asked for
+    } finally {
+      main.mockRestore();
+      shadow.mockRestore();
+      unbind.mockRestore();
+    }
+  });
+});
+
+describe('a build that throws, and what it frees (jtidy review 1, Important 2)', () => {
+  const broken = new Error('a late system threw');
+  /** The build's throw, caught: what rig() threw. */
+  function failedBuild(over: Parameters<typeof rig>[0] = {}): unknown {
+    fakes.story.make = () => {
+      throw broken;
+    };
+    try {
+      rig(over);
+    } catch (e) {
+      return e;
+    }
+    return null;
+  }
+
+  test('a throw after the people are made ends them, before the kit: their kit landing later builds nothing and compiles nothing', async () => {
+    let land!: (kit: unknown) => void;
+    const characters = new Promise((go) => (land = go));
+    const people = vi.spyOn(PeopleSystem.prototype, 'dispose');
+    try {
+      expect(failedBuild({ characters })).toBe(broken);
+      expect(people).toHaveBeenCalledOnce();
+      const [kit] = fakes.kits.made;
+      expect(kit.disposed).toBe(1);
+      const renderer = kit.renderer as { compiled: number };
+      const compiles = renderer.compiled;
+      land({ bodies: new Map(), clips: new Map() }); // the kit comes in: a slow connection, a weak device (C8)
+      await new Promise((go) => setTimeout(go, 0));
+      expect(renderer.compiled).toBe(compiles); // the dead run's scene is compiled again nowhere
+    } finally {
+      people.mockRestore();
+    }
+  });
+
+  test("a dispose that throws on the way, the kit's, the people's or both, is swallowed: both are tried, and the build's own error is the one thrown", () => {
+    for (const which of ['kit', 'people', 'both'] as const) {
+      fakes.kits.made.splice(0);
+      fakes.kits.throwOnDispose = which !== 'people';
+      const people = vi.spyOn(PeopleSystem.prototype, 'dispose');
+      if (which !== 'kit') people.mockImplementation(() => { throw new Error('the people would not go'); });
+      try {
+        expect(failedBuild(), which).toBe(broken);
+        expect(people, which).toHaveBeenCalledOnce();
+        expect(fakes.kits.made.map((k) => k.disposed), which).toEqual([1]); // the kit after the people, whatever they did
+      } finally {
+        people.mockRestore();
+      }
+    }
+  });
 });
 
 describe('the run follows the GraphicsController', () => {
@@ -1482,5 +1615,197 @@ describe("the base's wind and fire", () => {
     expect(moved('talk')).toBe(0.05); // time stands still in a talk, but the yard around it does not
     for (const held of ['focus', 'menu', 'locking']) expect(moved(held), held).toBe(0); // the view holds still
     expect(moved(null)).toBe(0.05);
+  });
+});
+
+describe("jtidy fix round 2: a graphics change in play that no compile follows warms what it lets the shadow pass draw (the real scene kit, Game, and the session's GraphicsController)", () => {
+  const desk = { touch: false, shortSide: 1080 };
+  /** An idle slice (idleSlice: Node has no requestIdleCallback). */
+  const slice = (): Promise<void> => new Promise((go) => setTimeout(go, 0));
+  /** The three people the player faces in realRun, 5 to 7 m off: within draw.shadow, and the nearest. */
+  const NEAR = ['kit', 'rook', 'pell'] as const;
+
+  /** The synthetic people's kit (tests/render/scene's): every body rigged with a face, and a clip for every motion. */
+  function peopleKit(): CharacterKit {
+    const motions: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp'];
+    const clip = (name: string) => new THREE.AnimationClip(name, 1, [
+      new THREE.NumberKeyframeTrack('Hips.rotation[y]', [0, 1], [0, 1]),
+      ...RIG_BONES.map((b) => new THREE.VectorKeyframeTrack(`${b}.scale`, [0, 1], [1, 1, 1, 1.1, 1.1, 1.1])),
+    ]);
+    return {
+      bodies: new Map(BODY_IDS.map((id) => [id, prepareBody(synthBody(['Skin', 'Shirt', 'Pants', 'Face'], { rig: true }))])),
+      clips: new Map(motions.map((m) => [m, clip(m)])),
+    };
+  }
+
+  /**
+   * A New Game on the real scene kit (createScene on tests/render's stand-in renderer; `float`: its half-float targets),
+   * with the session's own GraphicsController, chosen as `legacy` (Auto guessing `auto`), attached to the run's view as
+   * main.ts attaches it. The people's kit is in at the build, or comes when `kit` settles. The player stands by the
+   * base's west fields facing Kit, Rook and Pell (NEAR). `frame(ms)` plays one frame ms after the last (60 fps), then
+   * an idle slice, and notes how many people it showed, those casting in it, and which of those no shadow warm draw
+   * had drawn by its start: a frame that draws one of them builds the body depth there.
+   */
+  async function realRun(legacy: 'auto' | 'low' | 'high', auto: Preset, opts: { float?: boolean; kit?: Promise<CharacterKit> } = {}) {
+    vi.stubGlobal('window', { devicePixelRatio: 1, innerWidth: 1280, innerHeight: 720, addEventListener() {}, removeEventListener() {} });
+    const fake = fakeRenderer({ float: opts.float ?? true });
+    const renderer = Object.assign(fake.renderer, { capabilities: { getMaxAnisotropy: () => 1 } });
+    Object.assign(renderer.domElement, { ownerDocument: {} });
+    const kv = memoryKv();
+    const graphics = new GraphicsController(kv, loadGraphics(kv, desk, legacy, auto), desk, () => auto, () => {});
+    const unsetChosen = setChosenSource(() => graphics.chosen()); // as main.ts sets it
+    const realShadow = ShadowWarm.prototype.warm;
+    /** Every mesh a shadow warm draw has drawn as new (cast and unculled for it: ShadowWarm unculls only the new). */
+    const warmed = new Set<THREE.Object3D>();
+    const shadow = vi.spyOn(ShadowWarm.prototype, 'warm').mockImplementation(function (this: ShadowWarm, ...a) {
+      const [r] = a, render = r.render;
+      r.render = function (this: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera) {
+        scene.traverse((o) => void ((o as THREE.Mesh).isMesh && o.castShadow && !o.frustumCulled && warmed.add(o)));
+        return render.call(this, scene, camera);
+      };
+      try {
+        return realShadow.apply(this, a);
+      } finally {
+        r.render = render;
+      }
+    });
+    const main = vi.spyOn(MainWarm.prototype, 'warm');
+    const afterChange = vi.spyOn(Finish.prototype, 'warmAfterChange');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fakes.kits.real = true;
+    const r = rig({ renderer, graphics, characters: opts.kit ?? Promise.resolve(peopleKit()) });
+    onTestFinished(() => {
+      r.game.dispose();
+      graphics.attach(null);
+      unsetChosen();
+      for (const spy of [shadow, main, afterChange, warn]) spy.mockRestore();
+      vi.stubGlobal('window', undefined);
+    });
+    graphics.attach(r.game.view);
+    Object.assign(r.game.player, { x: 16.5, z: 30, yaw: 0 });
+    await slice(); // the kit in at the build (unless it comes later), and the build's warms at the end of its task
+    const people = r.game.view.scene.getObjectByName('people') as PeopleView;
+    const body = (id: string): THREE.Object3D | undefined => people.figure(id as (typeof CAST)[number]['id'])?.mesh;
+    const frames: { shown: number; casting: string[]; unwarmed: string[] }[] = [];
+    const frame = async (ms = 1000 / 60): Promise<void> => {
+      const before = new Set(warmed);
+      r.tick(ms);
+      const casting = CAST.map((d) => d.id).filter((id) => body(id)?.castShadow === true);
+      const shown = CAST.filter((d) => people.figure(d.id)?.root.visible === true).length;
+      frames.push({ shown, casting, unwarmed: casting.filter((id) => !before.has(body(id)!)) });
+      await slice();
+    };
+    /** The people's "not warmed in time" warnings (render/people's deadline) given so far. */
+    const late = (): number => warn.mock.calls.filter((c) => String(c[0]).includes('was not warmed')).length;
+    return { r, graphics, fake, warmed, body, frames, frame, shadow, main, afterChange, late, compiles: () => fake.compileAsyncs.length };
+  }
+
+  /** After a switch up at frame `from` of `run`: each of NEAR first casts in a frame after the warm drew it, never before. */
+  function castAfterTheirWarm(run: Awaited<ReturnType<typeof realRun>>, from: number): void {
+    expect(run.frames.flatMap((f) => f.unwarmed)).toEqual([]); // no frame drew a body the warm had not
+    for (const id of NEAR) {
+      expect(run.warmed.has(run.body(id)!), id).toBe(true);
+      const first = run.frames.slice(from).findIndex((f) => f.casting.includes(id));
+      expect(first, id).toBeGreaterThan(0); // not in the switch's own frame
+      expect(first, id).toBeLessThan(DEPTH_WAIT_S * 60); // and well before the deadline would have let them
+    }
+    expect(run.late()).toBe(0); // so the deadline's warning never came
+  }
+
+  test('(h) Medium to High in the menu, in play with three people near: nothing compiles, the warm in play reaches their body depths, no frame draws one before it, and they cast after it', async () => {
+    const run = await realRun('auto', 'medium');
+    for (let i = 0; i < 10; i++) await run.frame();
+    expect(run.graphics.effective().shadows).toBe('medium');
+    expect(run.frames.flatMap((f) => f.casting)).toEqual([]); // on Medium nobody casts
+    expect(NEAR.map((id) => run.warmed.has(run.body(id)!))).toEqual([false, false, false]); // nor is warmed (item 9)
+    const compiles = run.compiles(), from = run.frames.length;
+    run.graphics.choose('high'); // in play, with no compile after it: the shadows stay on, the route the passes
+    for (let i = 0; i < 90; i++) await run.frame(); // 1.5 s
+    expect(run.compiles()).toBe(compiles);
+    castAfterTheirWarm(run, from);
+  });
+
+  test('(i) a same-tier change in play (Texture quality, on High): the warm runs no step and makes nothing', async () => {
+    const run = await realRun('high', 'high');
+    for (let i = 0; i < 5; i++) await run.frame();
+    expect(run.frames.at(-1)!.casting).toEqual(expect.arrayContaining([...NEAR])); // warmed at the build: cast from the start
+    const shadows = run.shadow.mock.calls.length, mains = run.main.mock.calls.length, compiles = run.compiles();
+    const asked = run.afterChange.mock.calls.length;
+    run.graphics.set('textures', 'low');
+    expect(run.afterChange.mock.results.slice(asked)).toEqual([{ type: 'return', value: undefined }]); // asked, and no kind new
+    for (let i = 0; i < 10; i++) await run.frame();
+    expect([run.shadow.mock.calls.length - shadows, run.main.mock.calls.length - mains, run.compiles() - compiles]).toEqual([0, 0, 0]);
+    expect(run.frames.flatMap((f) => f.unwarmed)).toEqual([]);
+  });
+
+  test("(k) keep-smooth's undo back up: on High a slow device steps Soft corner shadows (kept) then Shadows down to Medium, the people's kit lands during that step (its warm passes over their bodies), and the step, useless, is undone: nothing compiles, the warm reaches the bodies, and they cast after it", async () => {
+    let land!: (kit: CharacterKit) => void;
+    const run = await realRun('high', 'high', { kit: new Promise((go) => (land = go)) });
+    /** A slow device whose frame rate rises with the scale squared, and 12% with Soft corner shadows off; not with the shadows. */
+    const fps = (): number => (6 / run.graphics.scale ** 2) * (run.graphics.effective().ao ? 1 : 1.12);
+    let landedAt = -1, droppedAt = -1, compiles = 0;
+    /** Seconds of play the people counted (Game's clampDt of each frame's), from frame `i` on. */
+    const seconds: number[] = [];
+    const bodiesWarmed = (): number => CAST.filter((d) => run.body(d.id) && run.warmed.has(run.body(d.id)!)).length;
+    for (let i = 0; i < 1500 && (droppedAt < 0 || i < droppedAt + 60); i++) {
+      const ms = 1000 / fps(), warmedBefore = bodiesWarmed();
+      await run.frame(ms); // its idle slice after it: a step of a warm under way
+      seconds.push(Math.min(ms / 1000, 0.1));
+      const shadows = run.graphics.effective().shadows;
+      if (landedAt < 0 && shadows === 'medium') {
+        landedAt = i;
+        land(peopleKit()); // the slow device's kit, landing in play during the step down
+      }
+      if (landedAt >= 0 && droppedAt < 0 && shadows === 'high') {
+        droppedAt = i + 1; // KeepSmooth's undo, applied in this frame: the next is the first back on High
+        compiles = run.compiles();
+        expect(warmedBefore).toBe(0); // the kit's warm on Medium drew no body
+      }
+    }
+    expect(run.graphics.effective().ao).toBe(false); // the first step, kept
+    expect([landedAt > 0, droppedAt > landedAt]).toEqual([true, true]);
+    expect(run.frames.slice(landedAt, droppedAt).some((f) => f.shown > 0)).toBe(true); // their hold over, drawn on Medium
+    expect(run.frames.slice(0, droppedAt).flatMap((f) => f.casting)).toEqual([]); // and casting nothing
+    expect(run.compiles()).toBe(compiles); // nothing compiled after the undo
+    expect(run.frames.flatMap((f) => f.unwarmed)).toEqual([]);
+    const first = run.frames.slice(droppedAt).findIndex((f) => f.casting.length > 0);
+    expect(first).toBeGreaterThan(0);
+    const waited = seconds.slice(droppedAt, droppedAt + first + 1).reduce((a, b) => a + b, 0);
+    expect(waited).toBeLessThan(DEPTH_WAIT_S); // cast after their warm, before the deadline
+    expect(run.late()).toBe(0);
+  }, 30_000);
+
+  test("(l) a change of scale alone (keep-smooth's dynamic resolution, on High, a slow device): applied to the view, it asks for no warm: no traversal for new kinds, no step", async () => {
+    const run = await realRun('high', 'high');
+    for (let i = 0; i < 5; i++) await run.frame();
+    const kinds = [vi.spyOn(ShadowWarm.prototype, 'kinds'), vi.spyOn(MainWarm.prototype, 'kinds')];
+    const apply = vi.spyOn(run.r.game.view, 'applyGraphics');
+    onTestFinished(() => {
+      for (const spy of [...kinds, apply]) spy.mockRestore();
+    });
+    const shadows = run.shadow.mock.calls.length, mains = run.main.mock.calls.length, asked = run.afterChange.mock.calls.length;
+    const scales: number[] = [];
+    for (let i = 0; i < 400 && scales.length < 2; i++) {
+      const before = run.graphics.scale;
+      await run.frame(1000 / (20 / run.graphics.scale ** 2)); // slow at full scale, faster as the scale comes down
+      if (run.graphics.scale !== before) scales.push(run.graphics.scale);
+    }
+    expect(scales).toEqual([0.9, 0.8]); // two steps of the scale
+    expect(apply.mock.calls.map((c) => c[1])).toEqual(scales); // each applied to the view, and nothing else was
+    expect(apply.mock.calls.every((c) => c[0] === run.graphics.effective() && c[2] === run.graphics.chosen())).toBe(true);
+    expect(run.afterChange.mock.calls.length - asked).toBe(0); // no warm asked
+    expect(kinds.map((k) => k.mock.calls.length)).toEqual([0, 0]); // so no traversal for new kinds
+    expect([run.shadow.mock.calls.length - shadows, run.main.mock.calls.length - mains]).toEqual([0, 0]); // and no step
+  });
+
+  test('(j) Low to High on a device without half-float targets (every preset drawn direct): nothing compiles either, and the warm reaches them a body depth at a frame\'s start', async () => {
+    const run = await realRun('low', 'low', { float: false });
+    for (let i = 0; i < 10; i++) await run.frame();
+    expect(run.frames.flatMap((f) => f.casting)).toEqual([]);
+    const compiles = run.compiles(), from = run.frames.length;
+    run.graphics.choose('high');
+    for (let i = 0; i < 90; i++) await run.frame();
+    expect(run.compiles()).toBe(compiles);
+    castAfterTheirWarm(run, from);
   });
 });

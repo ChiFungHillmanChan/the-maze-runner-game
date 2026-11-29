@@ -47,6 +47,26 @@ test('the page fetches the kit and nothing else, and gets the kit the file holds
   expect(printKit(kit)).toEqual(printKit(decodeKit(committed(), BODY_IDS)));
 });
 
+test('the dev server\'s ?latekit=<ms> lands the kit that long after it is decoded, so a run started meanwhile gets it in play (C8, jtidy); without it, at once', async () => {
+  vi.useFakeTimers();
+  try {
+    let kit: unknown = null;
+    vi.stubGlobal('location', { search: '?latekit=3000' });
+    void loadKit('/k.bin', BODY_IDS, async () => {}).then((k) => (kit = k));
+    await vi.advanceTimersByTimeAsync(2990);
+    expect(kit).toBeNull();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(kit).not.toBeNull();
+    vi.stubGlobal('location', { search: '' });
+    kit = null;
+    void loadKit('/k.bin', BODY_IDS, async () => {}).then((k) => (kit = k));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(kit).not.toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 /** A clock that reads `ms(i)` later at the end of step i than at its start, i counting from 0 (the loop reads it twice per step). */
 function stepClock(ms: (i: number) => number): () => number {
   let reads = 0, t = 0;

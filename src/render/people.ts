@@ -11,6 +11,8 @@ import {
 import { disposeBodyMaterial, dressPerson, setFaceHidden } from './figure/bodyMaterial';
 import { FaceLayer, faceAnchor, faceLook, type FaceLook } from './figure/faceLayer';
 import { makeAware } from './gfx/aware';
+import { legacyTier } from './gfx/settings';
+import { castsInTurn, type InTurn } from './gfx/shadowWarm';
 import { sessionSurfaces } from './gfx/surfaces';
 import type { Tier } from './quality';
 
@@ -22,6 +24,34 @@ import type { Tier } from './quality';
 // draw for all of them (render/figure/faceLayer), blinking on the view's own seconds and fading in by distance alone.
 
 const { draw: DRAW } = CONFIG.PEOPLE;
+
+/**
+ * Whether the people may cast shadows on `tier` (the one the graphics values tell; null until told): on High alone. The
+ * shadow warm goes by it (castsInTurn), so no tier builds the body depth it never draws (jtidy item 9).
+ */
+export function tierCasts(tier: Tier | null): boolean {
+  return tier === 'high';
+}
+
+/**
+ * Seconds of play (update's) a figure waits on High for the shadow warm to build its body depth before it casts
+ * anyway, from the switch up or from the kit's coming (setKit), the depth then built at its first draw, as the kit's
+ * compile has its deadline (game/people's COMPILE_DEADLINE_MS): a warm that never comes must not keep the shadows off
+ * for good.
+ */
+export const DEPTH_WAIT_S = 2;
+
+/**
+ * Whether a figure may cast now (the `casters` nearest within draw.shadow do, frame by frame: update): `tier` lets the
+ * people cast, and the shadow warm has built its body depth (`depth`, castsInTurn's), or `waited`, the seconds of play
+ * since the tier went up or the kit came, has reached DEPTH_WAIT_S. So after a switch up no frame's draw builds the
+ * body depth: the people's shadows come a few frames late, never with a stall (jtidy item 9b). Off the tier, off at
+ * once.
+ */
+export function castsOn(tier: Tier | null, depth: InTurn, waited: number): boolean {
+  return tierCasts(tier) && (depth.warmed || waited >= DEPTH_WAIT_S);
+}
+
 /** Seconds a figure blends from one motion into the next. */
 const FADE = 0.25;
 
@@ -111,6 +141,8 @@ interface FaceOf {
 interface LiveFigure extends Figure {
   /** Its place in CAST, which spreads the slow figures' steps over the frames. */
   readonly index: number;
+  /** Whether the shadow warm has built its body depth (castsInTurn): it casts only then, or once the wait runs out. */
+  readonly depth: InTurn;
   /** Its own body material (dressPerson), whose model's face setFaceHidden folds away. */
   readonly material: THREE.MeshPhysicalMaterial;
   /** The bones the proportions scale; null for a body with no Head bone. */
@@ -166,6 +198,18 @@ export class PeopleView extends THREE.Group {
   private seconds = 0;
   /** The face distance the graphics values told (People detail); null until told, when the tier's (FACES_BY_TIER) holds. */
   private toldFaces: number | null = null;
+  /**
+   * The old tier of the graphics values told (legacyTier, as the game's tier is): the shadows' tier, for the frame's
+   * casters and the shadow warm alike (castsOn, tierCasts); null until told.
+   */
+  private toldTier: Tier | null = null;
+  /**
+   * Seconds of play (update's dt) since the tier told last let the people cast, or since the kit came if later; 0 while
+   * it does not (castsOn).
+   */
+  private castingFor = 0;
+  /** Whether a figure has cast before the warm built its depth (DEPTH_WAIT_S ran out): said once a view, a run. */
+  private castUnwarmed = false;
   /** True while the latest holdUntil has not settled: nobody is shown. */
   private held = false;
   private holds = 0;
@@ -179,7 +223,12 @@ export class PeopleView extends THREE.Group {
     this.name = 'people';
     this.faces = new FaceLayer(CAST.length);
     this.add(this.faces.mesh);
-    makeAware(this, { graphics: (v) => { this.toldFaces = v.faces; } });
+    makeAware(this, {
+      graphics: (v) => {
+        this.toldFaces = v.faces;
+        this.toldTier = legacyTier(v);
+      },
+    });
   }
 
   /**
@@ -193,6 +242,9 @@ export class PeopleView extends THREE.Group {
   setKit(kit: CharacterKit): void {
     this.retire();
     this.kit = kit;
+    // The new figures' wait for their warm (DEPTH_WAIT_S) starts now: a kit landing late on High waits as after a
+    // switch up, not from the run's start (jtidy fix round 2, Minor 2).
+    this.castingFor = 0;
     const attire = sessionSurfaces().layers('attire');
     CAST.forEach((def, index) => {
       const template = kit.bodies.get(def.body);
@@ -206,12 +258,15 @@ export class PeopleView extends THREE.Group {
       root.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) mesh = o as THREE.SkinnedMesh; });
       mesh.castShadow = false;
       mesh.receiveShadow = true;
+      // Its castShadow is update's, frame by frame: the shadow warm builds the body's depth while the tier told lets
+      // anyone cast, and not otherwise (jtidy item 9), and says when it has (`depth`: item 9b).
+      const depth = castsInTurn(mesh, () => tierCasts(this.toldTier));
       this.add(root);
       const bones = proportionBones(root), anchor = faceAnchor(mesh, template);
       const face = bones && anchor ? { head: bones.head, anchor, look: faceLook(palette, eyeColourFor(def.id)) } : null;
       const f: LiveFigure = {
         id: def.id, root, mesh, mixer: new THREE.AnimationMixer(root), index, clip: null, action: null, pending: 0, shown: false,
-        posedAt: -1, x: NaN, z: NaN, material, bones, face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1,
+        posedAt: -1, x: NaN, z: NaN, material, bones, face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1, depth,
       };
       this.figures.set(def.id, f);
       this.list.push(f);
@@ -269,16 +324,19 @@ export class PeopleView extends THREE.Group {
    * and playing its `motion`, if it names one, else motionFor(pose); everyone else is hidden. `dt` is the frame's seconds. A walker who has not moved since
    * the last frame (time stood still) holds its step; standing figures keep breathing. The `talk` partner stands where
    * their pose says but turns to the player and talks, on the frame's time even though time stands still for the run.
-   * Each mixer step is followed by the proportions. Then, nearest first: on High the `casters` nearest within
-   * draw.shadow cast; a face goes on each one within the face distance (the told People detail, else FACES_BY_TIER's for
-   * `tier`), at its head as posed this frame, its blink on the view's own seconds, its fade by distance alone, and the
-   * model's own features fold away while it is fully in. While held (holdUntil) nobody and no face is shown. It makes
-   * nothing: it runs every frame.
+   * Each mixer step is followed by the proportions. Then, nearest first: on High (the tier the graphics values told)
+   * the `casters` nearest within draw.shadow cast, each once the shadow warm has built its body depth (castsOn); a face
+   * goes on each one within the face distance (the told People detail, else FACES_BY_TIER's for `tier`), at its head as
+   * posed this frame, its blink on the view's own seconds, its fade by distance alone, and the model's own features
+   * fold away while it is fully in. While held (holdUntil) nobody and no face is shown. It makes nothing: it runs every
+   * frame.
    */
   update(poses: readonly ShownPose[], camera: THREE.Camera, dt: number, tier: Tier, talk: TalkPartner | null = null): void {
     this.frame++;
     this.mixersStepped = 0;
     this.seconds += dt;
+    // Under the pause menu the view holds still and dt is 0, so the wait stands; a talk's or a scene's real seconds count.
+    this.castingFor = tierCasts(this.toldTier) ? this.castingFor + dt : 0;
     if (!this.held && this.retired.length > 0 && this.frame - this.retiredAt >= 2) this.freeRetired();
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
@@ -366,7 +424,9 @@ export class PeopleView extends THREE.Group {
     this.faces.begin();
     for (let i = 0; i < n; i++) {
       const f = this.ranked[i]!;
-      f.mesh.castShadow = tier === 'high' && f.dist <= DRAW.shadow && i < this.casters;
+      const casts = f.dist <= DRAW.shadow && i < this.casters && castsOn(this.toldTier, f.depth, this.castingFor);
+      if (casts && !f.depth.warmed && !this.castUnwarmed) this.sayCastUnwarmed();
+      f.mesh.castShadow = casts;
       const fade = f.face ? faceFade(f.dist, metres) : 0;
       if (fade > 0) {
         const { head, anchor, look } = f.face!;
@@ -377,6 +437,12 @@ export class PeopleView extends THREE.Group {
       setFaceHidden(f.material, fade === 1);
     }
     this.faces.end();
+  }
+
+  /** Says, once a view (so once a run), that figures cast before the warm built their depth (castsOn's wait). */
+  private sayCastUnwarmed(): void {
+    this.castUnwarmed = true;
+    console.warn(`people: a figure's shadow depth was not warmed in ${DEPTH_WAIT_S} s of play on High; they cast without it`);
   }
 
   /** Takes the figures off for a new kit, and out of the ranking; they are freed by freeRetired. */

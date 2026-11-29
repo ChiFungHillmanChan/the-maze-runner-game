@@ -182,8 +182,8 @@ export const T14_VIEWS = ['fields-sown', 'fields-ripe', 'cage-rise'] as const sa
  * mist sheets), a night's first wave (the shift walls grinding, their dust, the locks rising) with the lantern lit and two
  * Husks out, and a jump of over 100 m (the near detail refilled round the eye), back to the corridor. It carries the
  * renderer's program count before its first frame and at the end, with the programs made between (ShotReading.programs):
- * equal means nothing compiled on the way. Shot alone on a fresh page (?only=maze-programs), the count before is the run's
- * compile's own.
+ * equal means nothing compiled on the way. Shot alone on a fresh page (?only=maze-programs), the count before is all the
+ * run's build made, read at its first frame (atFirstDraw): the build's warms at the end of its task are in it (jtidy).
  * Appended after T14_VIEWS. Then its Step 8 check (desktop-3a's ruling): a shut gate at night seen from GATE_SEEN m out with
  * the lantern lit, read in crops of its leaves (`leaf`) and the wall beside it on each side (`wall<side>`): within the
  * lantern's reach the leaf must show lit, not as a black hole, as the player tells by it that the way is shut. Then two of
@@ -1286,6 +1286,27 @@ const programsOf = (game: Game): { programs: readonly ProgramName[]; drawn: numb
   const { info } = game.view.renderer;
   return { programs: [...(info.programs ?? [])], drawn: info.render.frame };
 };
+/**
+ * Runs `fn` once, just before the scene kit's next frame is drawn, and resolves once that frame is drawn (or has thrown:
+ * its error is the frame's). For a view shot straight after startRun that is the run's first frame: the build's task is
+ * over by then, its warms with it (gfx/finish's warmBuild: the shadow warm of what came after the run's compile, the
+ * people's kit's compile, the main pass's warm), and no frame has drawn anything yet. The kit's draw is put back first.
+ */
+export function atFirstDraw(kit: { draw(): void }, fn: () => void): Promise<void> {
+  return new Promise((done) => {
+    const draw = kit.draw;
+    kit.draw = () => {
+      kit.draw = draw;
+      try {
+        fn();
+        draw.call(kit);
+      } finally {
+        done();
+      }
+    };
+  });
+}
+
 /**
  * The programs in `now` that were not in `before` (by identity: a new program with an old key is still new), each named
  * by its shader and the end of its cache key, where a patched material's customProgramCacheKey sits.
@@ -2546,9 +2567,12 @@ function views(): Record<ShotName, View> {
     // Stage 3 Task 14's: the maze's first minute, counted at the afternoon and back in the corridor after it all.
     'maze-programs': async (game) => {
       const WAVE: TimePoint = { day: DAY, phase: 'night', t: CONFIG.WAVE_TIMES[0] + CONFIG.SHIFT_DURATION / 2 };
-      // before any frame of the view: shot alone on a fresh page, what the run's compile made, its first frame not drawn
-      programsBefore = programCount(game);
-      programsSeen = programsOf(game);
+      // Shot alone on a fresh page: counted at the run's first frame, so all its build made is in it, the build's warms
+      // too (at the end of its task, after startRun has returned: gfx/finish), and whatever a frame then makes is not.
+      await atFirstDraw(game.view, () => {
+        programsBefore = programCount(game);
+        programsSeen = programsOf(game);
+      });
       await corridor(AFTERNOON)(game);
       await frames(PROGRAM_FRAMES);
       for (const step of [corridor(DUSK), corridor(WAVE, true)]) {

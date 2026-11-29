@@ -37,6 +37,13 @@ export function fakeRenderer(opts: { parent?: unknown; float?: boolean } = {}) {
   const clearColor = new THREE.Color(0x000000);
   let clearAlpha = 1;
   let scissorTest = false;
+  /** The scissor box and the viewport, in CSS px, as three's setters keep them; and at each render, the scissor box when the test is on. */
+  const scissor = new THREE.Vector4(0, 0, 300, 150), viewport = new THREE.Vector4(0, 0, 300, 150);
+  const scissors: (number[] | null)[] = [];
+  const box = (v: THREE.Vector4, x: number | THREE.Vector4, y?: number, w?: number, h?: number): void => {
+    if (typeof x === 'number') v.set(x, y!, w!, h!);
+    else v.copy(x);
+  };
   let glMade: ReturnType<typeof fakeGl> | null = null;
   const glFake = (): ReturnType<typeof fakeGl> => glMade ??= fakeGl(() => target, () => draws.length);
   const listeners = new Map<string, Set<() => void>>();
@@ -61,6 +68,10 @@ export function fakeRenderer(opts: { parent?: unknown; float?: boolean } = {}) {
     get state() { return glFake().state; },
     getScissorTest: () => scissorTest,
     setScissorTest: (on: boolean) => { scissorTest = on; glFake().state.setScissorTest(on); },
+    getScissor: (v: THREE.Vector4) => v.copy(scissor),
+    setScissor: (x: number | THREE.Vector4, y?: number, w?: number, h?: number) => box(scissor, x, y, w, h),
+    getViewport: (v: THREE.Vector4) => v.copy(viewport),
+    setViewport: (x: number | THREE.Vector4, y?: number, w?: number, h?: number) => box(viewport, x, y, w, h),
     getRenderTarget: () => target,
     setRenderTarget: (t: THREE.WebGLRenderTarget | null) => { target = t; },
     render(scene: THREE.Object3D, camera: THREE.Camera) {
@@ -71,6 +82,7 @@ export function fakeRenderer(opts: { parent?: unknown; float?: boolean } = {}) {
       const own = (material as Partial<THREE.ShaderMaterial> | undefined)?.uniforms;
       const uniforms = own && Object.fromEntries(Object.entries(own).map(([k, u]) => [k, u.value]));
       draws.push({ scene, camera, target, frame: info.render.frame, material, uniforms });
+      scissors.push(scissorTest ? scissor.toArray() : null);
     },
     compile(_scene: THREE.Object3D, _camera: THREE.Camera) {
       compiles.push(target);
@@ -99,7 +111,9 @@ export function fakeRenderer(opts: { parent?: unknown; float?: boolean } = {}) {
   return {
     renderer: renderer as unknown as THREE.WebGLRenderer,
     ratio: () => ratio,
-    sets, sizes, draws, compiles, compileAsyncs, compileAsyncOf, clears,
+    sets, sizes, draws, compiles, compileAsyncs, compileAsyncOf, clears, scissors,
+    /** The scissor test, its box and the viewport now. */
+    view: () => ({ scissorTest, scissor: scissor.toArray(), viewport: viewport.toArray() }),
     /** The fake GL context, three's state on it, and every call made on it: see fakeGl. */
     glFake,
     /** Fires the canvas's listeners for `type` (webglcontextrestored, say); how many are listening. */
