@@ -1,3 +1,69 @@
 /* Look A role tokens owned by the hud lane (one file per lane, so lanes never edit the same lines). */
 :root {
+  /* The HUD's inset from the left and right safe edges (--hud-top is the top's). The touch lane's Journal and Pause stand
+     the same distance in (its --touch-side, also --s-4), so the corner stacks and those buttons share one grid. */
+  --hud-edge: var(--s-4);
+  /* The room the prompt takes above its 22% line: the story's meter stands this far up (and a gap), and the top-left
+     stack stops short of it. */
+  --prompt-h: 36px;
+  /* The stamina and air bars' height (8 px of bar inside 2 px of padding), and the width they share. */
+  --meter-h: 8px;
+  --meter-w: 240px;
+  /* The top-left stack's widest, and the story meter's width (the stack also stops a gap short of the meter). */
+  --stack-tl-w: 320px;
+  --story-meter-w: 220px;
+
+  /* The clock dial: the hand and its hub, the sun and the moon on it. */
+  --c-hud-hand: #fff1c8;
+  --c-hud-sun: #ffe08a;
+  --c-hud-moon: #dfe8ff;
+  --c-hud-orb-edge: rgba(0, 0, 0, 0.5);
+  /* A chip's hairline, as the mockup's clock has. */
+  --c-hud-hairline: rgba(241, 231, 207, 0.1);
+  /* Quieter HUD text (the compass marks between the cardinals, a task's step), then the cardinals and the ticks. */
+  --c-hud-quiet: #d6ccb3;
+  --c-hud-cardinal: #fff6de;
+  --c-hud-tick: rgba(241, 231, 207, 0.55);
+  /* The prompt's keycap: a light key with a darker edge under it. */
+  --c-key: #efe4c6;
+  --c-key-edge: #9c8f72;
+  /* The bars: their well, the fill, a fed day's gold ring and fill, low stamina, held air, breathing out, the story's
+     meter (lilac), and the task panel's lighter well. */
+  --c-meter-well: rgba(10, 8, 6, 0.6);
+  --c-meter-fill: #f2ead6;
+  --c-fed: #d8b04a;
+  --c-fed-fill: #f0d48a;
+  --c-stamina-low: #e07a4a;
+  --c-air: #8ec8e8;
+  --c-breathing: #a8e0b0;
+  --c-story-meter: #c8b4e8;
+  --c-task-well: rgba(242, 234, 214, 0.18);
+  /* The task panel's flash on a count landed or a beat missed, and the beat dot while a press would land. */
+  --c-task-hit: rgba(168, 224, 140, 0.8);
+  --c-task-miss: rgba(224, 122, 74, 0.85);
+  --c-task-beat: #a8e08c;
+  /* The mini map's paper edge, and the shadow it casts. */
+  --c-mini-shade: rgba(120, 90, 45, 0.38);
+  --c-mini-drop: rgba(0, 0, 0, 0.4);
+  /* The crosshair. */
+  --c-crosshair: rgba(255, 248, 230, 0.8);
+  /* The text shadow every HUD line carries over the world, and the stronger one under the prompt and toast. */
+  --hud-text-shadow: 0 1px 2px var(--c-shadow);
+  --hud-text-shadow-strong: 0 1px 3px rgba(0, 0, 0, 0.95);
+}
+
+/* Compact (screens up to 500 px tall): the HUD sits closer to the edges and its chips are smaller. Every placement
+   reads these, so the corner stacks, the mini map and the frame counter follow without a rule of their own. The query
+   is written `all and`, the same screens, so the layout tests that find the compact layout by its plain
+   `(max-height: 500px)` head still find 10-compact.css's block first. */
+@media all and (max-height: 500px) {
+  :root {
+    --hud-top: 6px;
+    --hud-edge: var(--s-2);
+    --chip-h: 28px;
+    --prompt-h: 30px;
+    --meter-w: 220px;
+    --stack-tl-w: 250px;
+    --story-meter-w: 190px;
+  }
 }

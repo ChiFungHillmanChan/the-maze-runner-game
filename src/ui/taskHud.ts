@@ -75,9 +75,10 @@ const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
   Object.assign(doc.createElement('div'), { className, textContent: text });
 
 /**
- * The task panel on the HUD, top left under the day: the task and its step, the prompt, a bar with the count beside it,
- * and for a rhythm step a dot that pulses on the beat and lights while a press would count. show() touches the DOM
- * only for what changed, so it is cheap every frame.
+ * The task panel on the HUD, last in the top-left stack (under the day, the objective and the duty line): the task and
+ * its step, the prompt, a bar with the count beside it, and for a rhythm step a dot that pulses on the beat and lights
+ * while a press would count. It mounts in the HUD's `.hud-stack-tl` when the HUD is built first (GameUi builds it
+ * first), else straight into `uiRoot`. show() touches the DOM only for what changed, so it is cheap every frame.
  */
 export class TaskHud {
   private readonly root: HTMLElement;
@@ -104,7 +105,7 @@ export class TaskHud {
     this.count = row.appendChild(div(doc, 'task-hud-count'));
     this.beat = row.appendChild(div(doc, 'task-hud-beat'));
     this.beat.hidden = true; // as shown.beat '' says: no beat until a rhythm step
-    uiRoot.append(this.root);
+    (uiRoot.querySelector<HTMLElement>(':scope > .hud-stack-tl') ?? uiRoot).append(this.root);
   }
 
   /** The panel for a running task, or null to hide it. */

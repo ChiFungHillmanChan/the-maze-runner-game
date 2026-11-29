@@ -127,10 +127,17 @@
 
 /* Touch: the mini map under Journal and Pause, and a tap on it opens the journal on the map. */
 .touch-mode .mini-map {
-  top: calc(52px + 48px + 10px + var(--safe-top));
+  position: absolute;
+  top: calc(var(--hud-top) + var(--touch-small) + var(--gap) + var(--safe-top));
+  right: calc(var(--hud-edge) + var(--safe-right));
   pointer-events: auto;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Touch: the pages chip stands on Journal and Pause's row, to their left and centred on them. */
+.touch-mode .hud-pages {
+  margin: calc((var(--touch-small) - var(--chip-h)) / 2) calc(2 * (var(--touch-small) + var(--gap))) 0 0;
 }
 
 /* A page closes on a tap anywhere. */
@@ -153,9 +160,9 @@
   touch-action: pan-y;
 }
 
-/* A toast keeps clear of the mini map (104px square, 114px in from the edge) on either side of the middle. */
+/* A toast keeps clear of the mini map (104px square, 16px in from the edge: 120px) on either side of the middle. */
 .touch-mode .toast {
-  --toast-gutter: calc(114px + 8px + var(--safe-right));
+  --toast-gutter: calc(120px + 8px + var(--safe-right));
 }
 
 .touch-mode .chart-board-keys {

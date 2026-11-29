@@ -395,17 +395,18 @@
   color: var(--c-text);
 }
 
-/* Show frame rate: under the mini map (top 52px, 132px square), so it never covers the map (R22q). */
+/* Show frame rate: under the mini map, placed from the same size tokens as the HUD's top-right stack (the pages chip,
+   a gap, the map's square, a gap), so it never covers the map (R22q). It stays on its own layer, outside the HUD. */
 .fps-counter {
   position: absolute;
-  z-index: 45;
-  top: calc(52px + 132px + 8px + var(--safe-top));
-  right: calc(10px + var(--safe-right));
+  z-index: var(--z-fps);
+  top: calc(var(--hud-top) + var(--chip-h) + var(--gap) + var(--mini-size) + var(--gap) + var(--safe-top));
+  right: calc(var(--hud-edge) + var(--safe-right));
   padding: 2px 6px;
-  border-radius: 4px;
-  background: rgba(10, 8, 6, 0.6);
-  font: 12px/1.35 ui-monospace, Menlo, monospace;
-  color: #e8e0cc;
+  border-radius: var(--r-1);
+  background: var(--c-chip);
+  font: 12px/1.35 var(--font-mono);
+  color: var(--c-text);
   pointer-events: none;
 }
 
@@ -414,9 +415,9 @@
   display: none;
 }
 
-/* Touch: the map is under Journal and Pause (top 110px, 104px square); the counter goes under the map. */
+/* Touch: the map is under Journal and Pause (their row, a gap, the smaller square); the counter goes under the map. */
 html.touch-input .fps-counter {
-  top: calc(52px + 48px + 10px + 104px + 8px + var(--safe-top));
+  top: calc(var(--hud-top) + var(--touch-small) + var(--gap) + var(--mini-size-touch) + var(--gap) + var(--safe-top));
 }
 
 /* Import's file input: out of sight, but not display:none, which some mobile browsers will not open a picker for. */
