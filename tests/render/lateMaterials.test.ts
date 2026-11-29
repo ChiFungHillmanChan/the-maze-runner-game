@@ -4,6 +4,7 @@ import { CageView } from '../../src/render/base';
 import { baseMaterials } from '../../src/render/base/materials';
 import { BedsView } from '../../src/render/crops';
 import { partsMaterial } from '../../src/render/props';
+import { mainKind } from '../../src/render/gfx/mainWarm';
 import { StoryPropsView } from '../../src/render/storyProps';
 
 // The run's compile (Game.compileAll, through SceneKit.compile) walks every mesh in the scene, shown or hidden, but the
@@ -70,4 +71,25 @@ test("the story's core, first shown mid-scene (the burn's drop), wears partsMate
     expect(Math.abs(n.dot(c.clone().sub(a).normalize())), `triangle ${i / 3}`).toBeLessThan(1e-4);
   }
   v.dispose();
+});
+
+test('the story props in look C: every kind and state shown wears a material whose twin was in the scene from construction', () => {
+  const scene = new THREE.Scene(), v = new StoryPropsView(scene);
+  const warm = scene.getObjectByName('storyPropWarm')!;
+  expect(warm).toBeDefined(); // before any prop is shown: the run's compile walks it
+  const twins = new Map((warm.children as THREE.Mesh[]).map((t) => [t.material, t]));
+  for (const [id, state] of [['stone', 'fallen'], ['slab', 'shut'], ['slab', 'open'], ['trap', 'set'], ['trap', 'burnt'], ['socket', 'empty'], ['socket', 'filled'], ['timber', 'jammed']] as const) { // (desktop-3a final read, F2): propLooks' own list, socket empty too
+    v.apply([{ id, state, x: 0, z: 0, yaw: 0 }]);
+    const body = scene.getObjectByName(`story-${id}`) as THREE.Mesh;
+    expect(twins.has(body.material as THREE.Material), `${id} ${state} has a twin`).toBe(true);
+    expect(mainKind(body), `${id} ${state}`).toBe(mainKind(twins.get(body.material as THREE.Material)!));
+  }
+  // One entry runs set, lit, burnt: lit keeps the parts material (its embers and cones, Q6), set and burnt wear bark.
+  const trap = (state: string): THREE.Mesh => (v.apply([{ id: 'trap', state, x: 0, z: 0, yaw: 0 }]), scene.getObjectByName('story-trap') as THREE.Mesh);
+  const bark = trap('set').material;
+  expect(twins.has(bark as THREE.Material), 'trap set').toBe(true);
+  expect(twins.has(trap('lit').material as THREE.Material), 'trap lit wears no look C twin').toBe(false);
+  expect(trap('burnt').material, 'trap burnt wears bark again').toBe(bark);
+  v.dispose();
+  expect(scene.getObjectByName('storyPropWarm')).toBeUndefined();
 });

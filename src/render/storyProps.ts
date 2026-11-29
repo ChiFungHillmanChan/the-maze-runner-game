@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { WALL_FACE } from '../core/grid';
 import type { PropView } from '../story/beat';
+import { propLooks } from './cutscene/propLooks';
 import { glowMaterial, mergeParts, part, partsMaterial, type Part } from './props';
 
 // The props only the story puts in the world (spec §7): the stone over Ivo, the cache's slab, the fire trap, the Husk's
@@ -230,6 +231,12 @@ export class StoryPropsView {
   private readonly burnLight = new THREE.PointLight(TRAP_LIGHT_COLOR, 0, TRAP_LIGHT_RANGE, 2);
   private readonly plain = partsMaterial();
   /**
+   * Look C's materials for the props' bodies (graphics' cutscene/propLooks: the maze's dressed stone, the base's
+   * timber, the yard's bark), and their hidden twins, in the scene from construction so the run's compile and both
+   * warms build every program a prop will wear. The core and the lit trap keep their own (`body` is null for them).
+   */
+  private readonly looks = propLooks();
+  /**
    * Made as partsMaterial is (smooth, DoubleSide), so it keys the program the props shown from the start already built:
    * the core is first drawn mid-scene (the burn's drop), past the run's compile. Its crystals carry face normals, so
    * they stay faceted. Roughness and the emissive are uniforms.
@@ -243,6 +250,7 @@ export class StoryPropsView {
   constructor(private readonly scene: THREE.Scene) {
     this.burnLight.name = 'storyLight';
     scene.add(this.burnLight);
+    scene.add(this.looks.warm);
   }
 
   /**
@@ -259,7 +267,7 @@ export class StoryPropsView {
       if (!look) continue;
       const key = p.key ?? p.id;
       this.shown.add(key);
-      this.show(this.entry(key, p.id), look, p);
+      this.show(this.entry(key, p.id), look, p, p.id);
       if (look.light !== undefined) {
         burn = look.light;
         this.burnLight.position.set(p.x, TRAP_LIGHT_Y, p.z);
@@ -283,13 +291,16 @@ export class StoryPropsView {
     return e;
   }
 
-  private show(e: Entry, look: Look, p: PropView): void {
+  private show(e: Entry, look: Look, p: PropView, kind: Kind): void {
     let geo = this.geometries.get(look);
     if (!geo) {
       geo = mergeParts(look.parts());
       this.geometries.set(look, geo);
     }
     e.body.geometry = geo;
+    // Each show, from the state: one entry runs the trap set, lit, burnt (bark, its parts, bark). A swap between
+    // programs the build compiled compiles nothing.
+    e.body.material = this.looks.body(kind, p.state) ?? (kind === 'core' ? this.coreMaterial : this.plain);
     e.body.position.set(0, look.y ?? 0, look.z ?? 0);
     e.group.position.set(p.x, 0, p.z);
     e.group.rotation.y = p.yaw;
@@ -327,6 +338,8 @@ export class StoryPropsView {
     this.blank.dispose();
     this.burnLight.removeFromParent();
     this.burnLight.dispose();
+    this.looks.warm.removeFromParent();
+    this.looks.dispose();
     this.plain.dispose();
     this.coreMaterial.dispose();
     this.glowPlanes.dispose();
