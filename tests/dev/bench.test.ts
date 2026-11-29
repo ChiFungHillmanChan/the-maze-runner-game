@@ -1,22 +1,29 @@
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
+import { SPAWN } from '../../src/core/baseLayout';
 import { EDGE_COUNT, MID, N, canPass, cellCenter, cellIdx, cellXY, edgeBetween, neighbor, type Dir } from '../../src/core/grid';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 import type { Game } from '../../src/game/Game';
+import { burnHideAt } from '../../src/game/story';
 import { HUSK_POOL, NightFlow } from '../../src/game/nightFlow';
 import type { PlayerState } from '../../src/game/player';
 import { HERD_NAME } from '../../src/render/husk/herd';
 import { isPhone } from '../../src/render/gfx/settings';
+import { exitSites } from '../../src/story/beats/final';
+import type { SceneId } from '../../src/story/ids';
 import { completeMission, missionStatus } from '../../src/story/missions';
+import type { SceneCall } from '../../src/story/scene';
+import { sceneFor } from '../../src/story/scenes';
+import { burnStage, partCSite } from '../../src/dev/shots';
 import { pageBody, source } from './mainPages';
 import {
-  BENCH_SEED, JUMP_AMONG_MS, PHASES, PHASE_MS, RUN_JUMP, SETTLE_MS, SPRINT_CELLS, alongPath, asPlayed, benchDevice, benchPreset, benchRequested, callsOf,
-  benchLines, corridorYaw, herdMeshOf, huskStand, huskWavePhase, longTasksIn, mazeNight90Phase, mazeRunPhase, pathCentres, prepareBench, showResult, splitMark, sprintPath, startSettled, stepLine, summarise,
-  tallyFrame, yawToward, type BenchReport, type PhaseCheck, type PhaseReport,
+  BENCH_SEED, FILM_WAIT_MS, JUMP_AMONG_MS, PHASES, PHASE_MS, RUN_JUMP, SETTLE_MS, SPRINT_CELLS, alongPath, asPlayed, benchDevice, benchPreset, benchRequested, callsOf,
+  benchLines, corridorYaw, herdMeshOf, huskStand, huskWavePhase, longTasksIn, mazeNight90Phase, mazeRunPhase, pathCentres, prepareBench, showResult, splitMark, sprintPath, startSettled, stepLine, storyPhase, summarise, STORY_LEAVES_OUT, collectCourse,
+  tallyFrame, yawToward, type BenchReport, type Course, type Phase, type PhaseCheck, type PhaseReport,
 } from '../../src/dev/bench';
 
 // grid's cellCenter and cellXY, passed through and counted: each makes an object, so maze-run's frames must call neither.
@@ -30,6 +37,8 @@ vi.mock('../../src/story/missions', async (importOriginal) => {
   const missions = await importOriginal<typeof import('../../src/story/missions')>();
   return { ...missions, completeMission: vi.fn(missions.completeMission) };
 });
+
+afterEach(() => void vi.unstubAllGlobals()); // the story tests' stubbed requestAnimationFrame (pageFrames)
 
 /** The end time of each interval, from the first starting at 0. */
 const stamps = (intervals: readonly number[]): number[] => {
@@ -329,11 +338,258 @@ test('maze-run makes no object a frame: after set(), no frame of the sprint or a
   expect(vi.mocked(cellXY)).toHaveBeenCalledTimes(0);
 });
 
-test('the bench\'s scenes: maze-husks appended after F-14\'s four, timed only like maze-run; maze-night90 last, and not timed only', () => {
-  expect(PHASES.map((p) => p.name)).toEqual(['base-noon', 'maze-nightfall', 'base-dusk', 'maze-run', 'maze-husks', 'maze-night90']);
-  expect(PHASES.map((p) => p.timedOnly === true)).toEqual([false, false, false, true, true, false]);
+test('the bench\'s scenes: maze-husks appended after F-14\'s four, timed only like maze-run; maze-night90 after them, and not timed only; then story', () => {
+  expect(PHASES.map((p) => p.name)).toEqual(['base-noon', 'maze-nightfall', 'base-dusk', 'maze-run', 'maze-husks', 'maze-night90', 'story']);
+  expect(PHASES.map((p) => p.timedOnly === true)).toEqual([false, false, false, true, true, false, false]);
   // their path and their wave are walked once, in the timed window: the settle before them runs no `each`
   expect(source('dev/bench.ts')).toContain('await collect(SETTLE_MS, phase.timedOnly ? undefined : each);');
+});
+
+test('the story phase is last: the trailer, the burn, the socket, then the ending, each to its end (the ending\'s light stays to the run\'s end)', () => {
+  expect(PHASES.at(-1)!.name).toBe('story');
+  expect(PHASES.at(-1)!.films).toEqual(['trailer', 'huskBurns', 'coreDoor', 'ending']);
+  expect(PHASES.filter((p) => p.course !== undefined).map((p) => p.name)).toEqual(['story']); // the one scene timed over its own course
+});
+
+const FILMS = ['trailer', 'huskBurns', 'coreDoor', 'ending'] as const;
+const NIGHTFALL_AT: TimePoint = { day: 1, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 };
+const FRAME_MS = 1000 / 60;
+
+/**
+ * The page's frames, stubbed: requestAnimationFrame queues a callback, and each frame, 1/60 s on, runs the game's own
+ * part first (`step`, as Game's callback runs before the bench's), then the callbacks asked for before it, in order, each
+ * with its microtasks run out before the next, as a browser runs them. `until` runs frames until `p` settles.
+ */
+function pageFrames(step: (frame: number) => void): { until<T>(p: Promise<T>): Promise<T> } {
+  let now = 0, frame = 0, asked: ((t: number) => void)[] = [];
+  vi.stubGlobal('requestAnimationFrame', (cb: (t: number) => void) => asked.push(cb));
+  const drain = (): Promise<void> => new Promise((r) => setImmediate(r));
+  return {
+    async until<T>(p: Promise<T>): Promise<T> {
+      let settled = false;
+      p.then(() => void (settled = true), () => void (settled = true));
+      await drain();
+      while (!settled) {
+        if (++frame > 100_000) throw new Error('the frames never stopped');
+        now += FRAME_MS;
+        step(frame);
+        const due = asked;
+        asked = [];
+        for (const cb of due) {
+          cb(now);
+          await drain();
+        }
+        if (due.length === 0) await drain();
+      }
+      return p;
+    },
+  };
+}
+
+/**
+ * A stand-in run for the story phase on BENCH_SEED's world, the clock where maze-night90 leaves it, on pageFrames. Its
+ * cutscene player plays as the game's does: each frame's step starts the first scene asked for (none until frame
+ * `blockedTo`: a talk holding the gate), and its draw advances the one playing by the frame's real seconds through
+ * `advance` (which a stale film's run-out wraps), ending it at its length, drawing nothing, and telling onDone (the
+ * story's, behind it); `unplaced` ends as skipped at its first advance. With `noExit` the scene has no exit door. The
+ * renderer counts one frame a step, its calls and triangles that frame's number (and ten times it), and the herd packs
+ * the number mod 7: `drawn` is every frame a film was drawn in, with what was counted in it.
+ */
+function aStoryRun({ unplaced, blockedTo = 0, noExit = false }: { unplaced?: SceneId; blockedTo?: number; noExit?: boolean } = {}) {
+  const world = createWorld(BENCH_SEED);
+  let tp: TimePoint = { day: 2, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 }, nextId = 1;
+  const player = { x: 0, z: 6, yaw: 0, pitch: 0 };
+  const exit = { setOpen: vi.fn() };
+  const husks: { id: number; x: number; z: number; heading: number }[] = [];
+  const hides: { id: number | null; t: number | null }[] = [];
+  const night = {
+    god: false, husks,
+    clear: vi.fn(() => void husks.splice(0)),
+    debugSpawn: vi.fn(() => void husks.push({ id: nextId++, x: 0, z: 0, heading: 0 })),
+    hideHusk: vi.fn((id: number | null) => void hides.push({ id, t: cutscene.sceneTime() })),
+  };
+  const heard: SceneId[] = [];
+  const story = (id: SceneId): void => void heard.push(id);
+  const cutscene = {
+    onDone: story as ((id: SceneId, skipped: boolean, ended: []) => void) | null,
+    queue: [] as SceneCall[],
+    playing: null as { id: SceneId; t: number } | null,
+    play(c: SceneCall): void {
+      if (!this.queue.some((w) => w.id === c.id)) this.queue.push(c);
+    },
+    get playingId(): SceneId | null {
+      return this.playing?.id ?? null;
+    },
+    sceneTime(): number | null {
+      return this.playing?.t ?? null;
+    },
+    advance(realDt: number): object | null {
+      const p = this.playing;
+      if (!p) return null;
+      const t = p.t + realDt;
+      if (p.id === unplaced || t >= sceneFor(p.id).length) {
+        this.playing = null;
+        this.onDone?.(p.id, p.id === unplaced, []);
+        return null;
+      }
+      p.t = t;
+      return {};
+    },
+  };
+  const own = cutscene.advance;
+  const info = { render: { frame: 0, calls: 0, triangles: 0 } };
+  const herd = { count: 0 };
+  const scene = { getObjectByName: (name: string) => (name === 'exit' && !noExit ? exit : undefined), traverse: (): void => undefined };
+  const game = {
+    world, run: { coreDoorOpen: false }, player, night, cutscene, view: { scene },
+    clock: { jumpTo: (to: TimePoint) => void (tp = to), timePoint: () => tp },
+  } as unknown as Game;
+  type Started = { id: SceneId; site: SceneCall['site']; tp: TimePoint; player: typeof player; husks: { x: number; z: number; heading: number }[]; opened: number; frame: number };
+  const started: Started[] = [];
+  const drawn: { frame: number; id: SceneId; t: number }[] = [];
+  const frames = pageFrames((frame) => {
+    if (frame >= blockedTo && !cutscene.playing && cutscene.queue.length > 0) {
+      const call = cutscene.queue.shift()!;
+      const held = husks.map(({ x, z, heading }) => ({ x, z, heading }));
+      started.push({ id: call.id, site: call.site, tp, player: { ...player }, husks: held, opened: exit.setOpen.mock.calls.length, frame });
+      cutscene.playing = { id: call.id, t: 0 };
+    }
+    Object.assign(info.render, { calls: frame, triangles: frame * 10 });
+    herd.count = frame % 7;
+    if (cutscene.advance(1 / 60)) drawn.push({ frame, id: cutscene.playingId!, t: cutscene.sceneTime()! });
+    info.render.frame++;
+  });
+  const stats = { renderer: { info } as unknown as Game['view']['renderer'], calls: [] as number[], tris: [] as number[], packed: [] as number[], herd, drawn: 0 };
+  return { game, frames, stats, story, heard, started, drawn, hides, exit, night, own };
+}
+
+/** Sets the story phase up and times its course through collectCourse, as runBench does: the timed intervals. */
+async function timeStory(r: ReturnType<typeof aStoryRun>, phase = storyPhase()): Promise<{ phase: Phase; intervals: number[] }> {
+  await r.frames.until(Promise.resolve(phase.set(r.game)));
+  expect(phase.note!()).toBe('trailer=pending huskBurns=pending coreDoor=pending ending=pending');
+  return { phase, intervals: await r.frames.until(collectCourse(phase.course!(r.game), r.stats)) };
+}
+
+test('collectCourse times every frame a film is drawn in and none between: the story\'s four, each from 0 to its end on real seconds', async () => {
+  const r = aStoryRun();
+  const { phase, intervals } = await timeStory(r);
+  expect(r.started.map((s) => s.id)).toEqual(FILMS);
+  // Timed: exactly the frames a film was drawn in, each its own frame's interval, with what the renderer and the herd
+  // counted in it; never a set-up's, a clear frame's, a settle's or a hand-back's.
+  expect(intervals).toHaveLength(r.drawn.length);
+  for (const ms of intervals) expect(ms).toBeCloseTo(FRAME_MS, 9);
+  expect(r.stats.calls).toEqual(r.drawn.map((d) => d.frame));
+  expect(r.stats.tris).toEqual(r.drawn.map((d) => d.frame * 10));
+  expect(r.stats.packed).toEqual(r.drawn.map((d) => d.frame % 7));
+  expect(r.stats.drawn).toBe(r.drawn.length);
+  for (const [i, s] of r.started.entries()) {
+    const its = r.drawn.filter((d) => d.id === s.id);
+    // from 0 to its end, a frame's real seconds a frame: never held
+    its.forEach((d, k) => expect(d.t, s.id).toBeCloseTo((k + 1) / 60, 6));
+    expect(Math.abs(its.length - sceneFor(s.id).length * 60), s.id).toBeLessThanOrEqual(1);
+    if (i > 0) expect(s.frame - r.drawn.filter((d) => d.id === FILMS[i - 1]).at(-1)!.frame).toBeGreaterThan(SETTLE_MS / FRAME_MS); // untimed between
+  }
+  // The films' own account is the row's frames, exactly: the one count, collectCourse's.
+  expect(phase.note!()).toBe(FILMS.map((id) => `${id}=end,${r.drawn.filter((d) => d.id === id).length}f,16.67ms`).join(' '));
+  expect(phase.verdict!()).toEqual({ line: `films ${phase.note!()}; ${STORY_LEAVES_OUT}`, voided: null });
+  expect(r.heard).toEqual([]); // the story never hears them end, so it plays nothing after them (filmScene's rule)
+  expect(r.game.cutscene.onDone).toBe(r.story); // its hook put back
+  expect(r.game.cutscene.advance).toBe(r.own); // and the player's advance never wrapped: no film went stale
+});
+
+test('the story phase stages each film where its beat plays it, on dev/shots\' sites: the burn with its Husk held in the fire, hidden at the flash', async () => {
+  const r = aStoryRun();
+  await timeStory(r);
+  const { world, run } = r.game, walls = wallsAt(world, NIGHTFALL_AT, run);
+  const [trailer, burn, door, ending] = r.started;
+  expect(trailer.tp).toEqual({ day: 1, phase: 'day', t: 0 }); // a New Game's start, by the hatch
+  expect(trailer.site).toBeUndefined();
+  expect(trailer.player).toEqual({ x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw, pitch: 0 });
+  for (const s of [burn, door, ending]) expect(s.tp, s.id).toEqual(NIGHTFALL_AT);
+  const stage = burnStage(walls);
+  expect(burn.site).toEqual({ trap: stage.trap, site: stage.trap }); // husk-burns' trap, on its first burn, the one that drops a core (fire.ts)
+  expect(burn.player).toEqual({ ...stage.eye, pitch: 0 }); // at the scene's eye behind it, as husk-burns stands
+  const facing = yawToward(stage.husk.x, stage.husk.z, stage.eye.x, stage.eye.z);
+  expect(burn.husks).toEqual([{ ...stage.husk, heading: facing }]); // one Husk, held in the fire facing the eye (shots' holdHusk)
+  // Hidden at the scene's first flash (burnHideAt), a frame late at most; shown again once the film is over, then cleared.
+  const flash = burnHideAt(sceneFor('huskBurns'));
+  expect(r.hides.map((h) => h.id)).toEqual([1, null]);
+  expect(r.hides[0].t).toBeGreaterThanOrEqual(flash);
+  expect(r.hides[0].t).toBeLessThan(flash + 1 / 60 + 1e-9);
+  expect(r.hides[1].t).toBeNull();
+  expect(door.husks).toEqual([]);
+  expect(r.night.clear).toHaveBeenCalledTimes(4); // each night film's set-up, and the burnt Husk after its film
+  expect(door.site).toEqual(partCSite('story-socket', world, walls, { ivo: 0, cache: 0 })); // story-socket's site (fire.ts's socketSite)
+  expect(door.player).toEqual({ ...door.site!.socket!, pitch: 0 });
+  expect(ending.site).toEqual(exitSites(world.exit)); // final.ts's own, with no walking column (STORY_LEAVES_OUT)
+  expect(ending.player).toEqual({ ...cellCenter(world.exit.cell), yaw: exitSites(world.exit).exit!.yaw, pitch: 0 });
+  expect([burn.opened, door.opened, ending.opened]).toEqual([0, 0, 1]); // the door is down as the ending begins
+  expect(r.exit.setOpen).toHaveBeenCalledWith(1);
+  expect(r.game.night.god).toBe(true);
+});
+
+test('I2: a film that throws voids the row with the reason, and the course goes on to its end: it never throws, so the earlier rows still print', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    const r = aStoryRun({ noExit: true });
+    const { phase, intervals } = await timeStory(r); // resolves: collectCourse never hears a throw
+    expect(r.started.map((s) => s.id)).toEqual(['trailer', 'huskBurns', 'coreDoor']);
+    expect(intervals).toHaveLength(r.drawn.length);
+    expect(phase.note!()).toMatch(/^trailer=end,\d+f,16\.67ms huskBurns=end,\d+f,16\.67ms coreDoor=end,\d+f,16\.67ms ending=threw\(the exit door is not in the scene\),0f,0\.00ms$/);
+    expect(phase.verdict!().voided).toBe('ending threw: the exit door is not in the scene');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(r.game.cutscene.onDone).toBe(r.story); // never asked for, so nothing is left to play: the hooks come back
+    expect(r.game.cutscene.advance).toBe(r.own);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('collectCourse: a course that throws stops the frames and throws on, never holding the page', async () => {
+  const r = aStoryRun();
+  const course: Course = {
+    timing: () => true,
+    timed: vi.fn(),
+    run: async () => {
+      for (let i = 0; i < 5; i++) await new Promise((res) => requestAnimationFrame(res));
+      throw new Error('broken');
+    },
+  };
+  await expect(r.frames.until(collectCourse(course, r.stats))).rejects.toThrow('broken');
+  expect(vi.mocked(course.timed).mock.calls.length).toBeLessThanOrEqual(6);
+});
+
+test('a film that never starts goes stale: run out untimed in the frame it comes to play, the next plays clean behind it, and the hooks come back', async () => {
+  const r = aStoryRun({ blockedTo: Math.ceil(FILM_WAIT_MS / FRAME_MS) + 40 }); // the gate opens during the burn's settle
+  const { phase, intervals } = await timeStory(r);
+  expect(phase.note!()).toMatch(/^trailer=unstarted,0f,0\.00ms huskBurns=end,\d+f,16\.67ms coreDoor=end,\d+f,16\.67ms ending=end,\d+f,16\.67ms$/);
+  expect(r.started.map((s) => s.id)).toEqual(FILMS); // the trailer at last, ahead of the burn (the queue's order)...
+  expect(r.drawn.filter((d) => d.id === 'trailer')).toEqual([]); // ...run to its end in one advance: never drawn, never timed
+  expect(r.started[1].frame).toBeGreaterThan(r.started[0].frame); // and the burn after it, from its own start
+  expect(intervals).toHaveLength(r.drawn.length);
+  expect(phase.verdict!().voided).toBe('trailer unstarted');
+  expect(r.heard).toEqual([]);
+  expect(r.game.cutscene.onDone).toBe(r.story);
+  expect(r.game.cutscene.advance).toBe(r.own); // unwrapped once no stale film is left
+});
+
+test('a film that cannot be placed is noted skipped; with the gate never open all four go unstarted, still queued, and the hooks stay on them', async () => {
+  const r = aStoryRun({ unplaced: 'huskBurns' });
+  const { phase } = await timeStory(r);
+  expect(r.started.map((s) => s.id)).toEqual(FILMS);
+  expect(phase.note!().split(' ')[1]).toBe('huskBurns=skipped,0f,0.00ms');
+  expect(phase.verdict!().voided).toBe('huskBurns skipped');
+  expect(r.game.cutscene.advance).toBe(r.own); // over at once, so never stale
+  expect(r.heard).toEqual([]);
+
+  const stuck = aStoryRun({ blockedTo: Infinity });
+  const held = await timeStory(stuck);
+  expect(held.phase.note!()).toBe(FILMS.map((id) => `${id}=unstarted,0f,0.00ms`).join(' '));
+  expect(held.phase.verdict!().voided).toBe('trailer unstarted; huskBurns unstarted; coreDoor unstarted; ending unstarted; still queued or playing: trailer, huskBurns, coreDoor, ending');
+  // still queued, so the story must not hear them end, nor the ending end the run: the hooks stay, on these four only
+  expect(stuck.game.cutscene.onDone).not.toBe(stuck.story);
+  stuck.game.cutscene.onDone!('arrival', false, []);
+  expect(stuck.heard).toEqual(['arrival']);
 });
 
 /** A stand-in game for `stepLine`: whether a scene films, whether a talk holds, and the clock's time in the phase. */
@@ -782,6 +1038,23 @@ test('showResult: the rows go into one <pre> on the page, as text, for a device 
   expect(made[0].textContent).toBe(lines.join('\n')); // exactly the rows: the start row, the header, a row a scene, and nothing of the run's own
   expect(made[0].style.cssText).toContain('position:fixed'); // over the canvas, to be read and photographed
   expect(appended).toEqual([made[0]]);
+});
+
+test('benchLines (I1): a void scene says VOID and why on its own row, after its fps, and a verdict line goes on a row under it, page and all', () => {
+  const story = { ...aPhase('story'), line: 'films trailer=end,575f,21.30ms coreDoor=unstarted,0f,0.00ms', voided: 'coreDoor unstarted' };
+  const lines = benchLines({ ...aReport, phases: [aPhase('maze-night90'), story], checks: [aCheck, aCheck] });
+  expect(lines).toHaveLength(5);
+  expect(lines[2]).not.toContain('VOID');
+  expect(lines[3]).toMatch(/^low {5}story {12}/);
+  expect(lines[3]).toContain('    59.9   VOID (coreDoor unstarted)   drawn 480, ');
+  expect(lines[4]).toBe('low     story films trailer=end,575f,21.30ms coreDoor=unstarted,0f,0.00ms');
+  const { doc, made } = aPage();
+  showResult(doc, lines);
+  expect(made[0].textContent).toContain('VOID (coreDoor unstarted)'); // on the device's screen too
+  // runBench puts the scene's verdict on its report, before the rows are made
+  const bench = source('dev/bench.ts').slice(source('dev/bench.ts').indexOf('export async function runBench('));
+  expect(bench.indexOf('const verdict = phase.verdict?.();')).toBeGreaterThan(-1);
+  expect(bench.indexOf('const verdict = phase.verdict?.();')).toBeLessThan(bench.indexOf('const lines = benchLines(report);'));
 });
 
 test('the page writes its result once, at the run\'s end after the BENCH line, never per frame, and reads no save', () => {
