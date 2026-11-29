@@ -1,7 +1,7 @@
 import { AudioEngine } from './audio/audio';
 import { MusicDirector } from './audio/musicDirector';
 import { BASE_PIECES } from './audio/musicFiles';
-import { PieceLoader } from './audio/musicLoader';
+import { PieceLoader, armWhenReady } from './audio/musicLoader';
 import { seedFromText } from './core/rng';
 import {
   deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type SaveData,
@@ -147,20 +147,12 @@ audio.setMusic(settings.musicOn, settings.music);
 const pieces = new PieceLoader(BASE_PIECES, (bytes) => audio.decode(bytes));
 const music = new MusicDirector(audio, pieces);
 music.setEnabled(settings.musicOn);
-let musicArmed = false;
 /**
- * Lets the base pieces load, once the sound's graph is built (probe() shows its music bus only from then), and says
- * whether it has. Never in the tap's own tick: the graph is built a task after unlock(), a decode before it fails, and
- * the loader skips that piece for the session (ruling R24). A run asks from a few seconds after its first frame drawn,
- * the title at each of its ticks.
+ * Lets the base pieces load once the sound's graph is built (AudioEngine.ready), never in the tap's own tick (ruling
+ * R24), and lifts the hold a run's start puts on them (R33); says whether to stop asking (armWhenReady). The title asks
+ * at each of its ticks, a run from a few seconds after its first frame drawn.
  */
-function armMusic(): boolean {
-  if (!musicArmed && audio.probe().music) {
-    pieces.arm();
-    musicArmed = true;
-  }
-  return musicArmed;
-}
+const armMusic = (): boolean => armWhenReady(pieces, audio);
 /**
  * The people's figures load from page start, once for every run, and never hold up the click that starts one (ruling
  * C8): a run shows them once they are in. They are the baked kit (render/kitLoad), one file. A failed load is said
@@ -303,25 +295,27 @@ let titleTick = 0;
 /**
  * The title's music, on as the title comes up and off as a run starts: a tick a second that arms the loading and plays
  * the base pieces at the title's level once the sound's graph is built, so from the title's first press or key (which
- * unlocks it, below), or at once when the title comes back after a run. Never while the graphics test measures.
+ * unlocks it, below), or at once when the title comes back after a run. Never while the graphics test measures, and
+ * never without WebAudio, where no graph ever comes.
  */
 function titleMusic(on: boolean): void {
   window.clearInterval(titleTick);
-  titleTick = on ? window.setInterval(tickTitleMusic, TITLE_TICK_MS) : 0;
+  titleTick = on && audio.state !== 'unavailable' ? window.setInterval(tickTitleMusic, TITLE_TICK_MS) : 0;
 }
 function tickTitleMusic(): void {
-  if (flow.testing === null && armMusic()) music.updateTitle(audio.now());
+  if (flow.testing === null && audio.ready && armMusic()) music.updateTitle(audio.now());
 }
 /**
- * The sound needs a gesture: a press or a key on the title unlocks it, so its music can start before any run; a later
- * one resumes a context an app switch interrupted, as Resume does. Not while the graphics test measures: the graph's
- * build, tens of milliseconds, would land in a frame it times.
+ * The sound needs a gesture: a press, a key or a tap on the title unlocks it, so its music can start before any run; a
+ * later one resumes a context an app switch interrupted, as Resume does. A touch's gesture is its pointerup (and the
+ * click after it), not its pointerdown, which counts only for a mouse; unlock() is cheap once running, so every one of
+ * them calls it. Not while the graphics test measures: the graph's build, tens of milliseconds, would land in a frame it
+ * times.
  */
 function unlockOnTitle(): void {
   if (title.isOpen && flow.testing === null) audio.unlock();
 }
-document.addEventListener('pointerdown', unlockOnTitle, true);
-document.addEventListener('keydown', unlockOnTitle, true);
+for (const type of ['pointerdown', 'pointerup', 'click', 'keydown'] as const) document.addEventListener(type, unlockOnTitle, true);
 // The session's sets upload through the pacer, a few a frame, on screen or not, and again after a run's end frees
 // them (gfx/surfaces: useRenderer) — never while the graphics test measures, so no upload is timed as a frame.
 sessionSurfaces().useRenderer(renderer);
@@ -388,6 +382,10 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   flow.stopTests();
   audio.unlock(); // before full screen, whose request can use up the tap's user activation on iPad
   fullscreenOnTouch();
+  // No fetch starts through the run's build and first frames (spec §5.7), whatever the title armed: the loading holds
+  // until the run's own arm, MUSIC_ARM_AFTER s after its first frame drawn (ruling R33). Before closeRun, whose stop()
+  // lets the old run's piece go and makes room.
+  pieces.hold();
   closeRun();
   title.hide();
   titleMusic(false);

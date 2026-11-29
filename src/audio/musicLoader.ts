@@ -1,9 +1,10 @@
 // The base pieces' loader: four recorded pieces of about 2 minutes (AAC .m4a), fetched and decoded one at a time, and
 // only once the game arms it (a few seconds into a run, or on the title's first tap), so the first frames never wait on
-// a download. A decoded 2-minute stereo piece is about 46 MB, so the director holds one at a time, asking for the next
-// once it has let the last go (ruling R37); MAX_HELD is a cap above that. A piece that cannot be fetched or decoded
-// (offline, a 404, a codec the browser lacks) is marked failed and is not asked for again this session: the director
-// skips it. Free of WebAudio and the DOM beyond AudioBuffer and fetch.
+// a download. A run's start holds it again (hold) until its own arm, so its build and first frames never share the
+// network or the decoder with a piece. A decoded 2-minute stereo piece is about 46 MB, so the director holds one at a
+// time, asking for the next once it has let the last go (ruling R37); MAX_HELD is a cap above that. A piece that cannot
+// be fetched or decoded (offline, a 404, a codec the browser lacks) is marked failed and is not asked for again this
+// session: the director skips it. Free of WebAudio and the DOM beyond AudioBuffer and fetch.
 
 /**
  * The most decoded pieces held at once: a cap. The director wants one at a time (R37: the next only after the last
@@ -24,6 +25,23 @@ export interface PieceSource {
   release(i: number): void;
   /** Lets loading begin. Before it, nothing is fetched. */
   arm(): void;
+}
+
+/** What armWhenReady reads of the sound (AudioEngine): whether its graph is built, and its state ('unavailable' without WebAudio). */
+export interface SoundReady {
+  readonly ready: boolean;
+  readonly state: string;
+}
+
+/**
+ * The session's arm, asked by the title's ticks and by a run from a few seconds in: arms `loader` once the sound's graph
+ * is built, as a decode before it fails and the piece is skipped for the session (ruling R24), and again at every ask, so
+ * the run's ask lifts the hold its start put on (ruling R33). Says whether to stop asking: true once armed, or without
+ * WebAudio, where no graph ever comes.
+ */
+export function armWhenReady(loader: Pick<PieceSource, 'arm'>, sound: SoundReady): boolean {
+  if (sound.ready) loader.arm();
+  return sound.ready || sound.state === 'unavailable';
 }
 
 /** The file's bytes, or a rejection: the network failed, or the server answered with an error status. */
@@ -69,9 +87,18 @@ export class PieceLoader implements PieceSource {
     this.pump(); // a held piece let go makes room for a waiting want
   }
 
+  /** Lets loading begin, or go on after a hold(). */
   arm(): void {
     this.armed = true;
     this.pump();
+  }
+
+  /**
+   * Holds the loading until the next arm() (a run's build and first frames, ruling R33): no fetch starts meanwhile. One
+   * already in flight cannot be called off: it lands as ever, and what it brings is kept.
+   */
+  hold(): void {
+    this.armed = false;
   }
 
   private known(i: number): boolean { return Number.isInteger(i) && i >= 0 && i < this.urls.length; }

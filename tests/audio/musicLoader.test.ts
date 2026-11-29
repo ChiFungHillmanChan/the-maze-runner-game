@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { PieceLoader } from '../../src/audio/musicLoader';
+import { PieceLoader, armWhenReady } from '../../src/audio/musicLoader';
 
 /** A promise settled by hand, so a test decides when a fetch or a decode lands. */
 interface Deferred<T> { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void }
@@ -54,6 +54,60 @@ test('nothing is fetched before arm()', async () => {
   loader.arm();
   expect(fetchBytes).toHaveBeenCalledTimes(1);
   expect(fetchBytes).toHaveBeenCalledWith('a.m4a');
+});
+
+test("while held (a run's build and first frames: ruling R33), a want starts no fetch; arm() lifts the hold and starts it", async () => {
+  const { loader, fetchBytes } = rig();
+  loader.arm(); // the title armed it
+  loader.hold(); // a run starts
+  loader.want(0);
+  await settle();
+  expect(fetchBytes).not.toHaveBeenCalled();
+  loader.arm(); // the run's own arm, a few seconds in
+  expect(fetchBytes).toHaveBeenCalledTimes(1);
+  expect(fetchBytes).toHaveBeenCalledWith('a.m4a');
+});
+
+test('a fetch in flight when hold() comes still lands and is kept; nothing more starts, a release neither, until arm()', async () => {
+  const { loader, fetchBytes, land } = rig();
+  loader.arm();
+  loader.want(0);
+  loader.want(1);
+  expect(fetchBytes).toHaveBeenCalledTimes(1);
+  loader.hold();
+  const buf = await land(0); // it cannot be called off: it lands as ever
+  expect(loader.buffer(0)).toBe(buf);
+  expect(fetchBytes).toHaveBeenCalledTimes(1); // the next want waits
+  loader.release(0); // room made under the hold starts nothing
+  await settle();
+  expect(fetchBytes).toHaveBeenCalledTimes(1);
+  loader.arm();
+  expect(fetchBytes).toHaveBeenCalledTimes(2);
+  expect(fetchBytes).toHaveBeenLastCalledWith('b.m4a');
+});
+
+test("armWhenReady arms only once the sound's graph is built, again at every ask (so a run's ask lifts its start's hold), and says to stop asking once armed or where there is no WebAudio", async () => {
+  const { loader, fetchBytes, land } = rig();
+  const sound = { ready: false, state: 'locked' };
+  loader.want(0);
+  expect(armWhenReady(loader, sound)).toBe(false); // the tap's own tick: a decode now would fail (ruling R24)
+  await settle();
+  expect(fetchBytes).not.toHaveBeenCalled();
+  Object.assign(sound, { ready: true, state: 'running' });
+  expect(armWhenReady(loader, sound)).toBe(true);
+  expect(fetchBytes).toHaveBeenCalledTimes(1);
+  await land(0);
+  loader.hold(); // a run starts
+  loader.want(1);
+  expect(fetchBytes).toHaveBeenCalledTimes(1);
+  expect(armWhenReady(loader, sound)).toBe(true); // armed before: armed again, never short-cut
+  expect(fetchBytes).toHaveBeenCalledTimes(2);
+  // Without WebAudio no graph ever comes: nothing is armed, and there is nothing to wait for.
+  const bare = rig();
+  bare.loader.want(0);
+  expect(armWhenReady(bare.loader, { ready: false, state: 'unavailable' })).toBe(true);
+  await settle();
+  expect(bare.fetchBytes).not.toHaveBeenCalled();
 });
 
 test('one fetch at a time', async () => {

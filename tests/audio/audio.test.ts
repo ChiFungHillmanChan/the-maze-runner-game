@@ -292,6 +292,26 @@ test('nothing is built until unlock, which builds the graph once', () => {
   expect(() => playEverything(a)).not.toThrow();
 });
 
+test("ready: false before the graph and in the tap that unlocks, true once the build lands (rulings R24, R34); never without WebAudio", () => {
+  const bare = new AudioEngine();
+  bare.unlock();
+  expect([bare.ready, bare.state]).toEqual([false, 'unavailable']);
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  expect(a.ready).toBe(false);
+  a.prewarm();
+  expect(a.ready).toBe(false); // a context, but no graph
+  vi.useFakeTimers();
+  a.unlock();
+  expect(a.ready).toBe(false); // the build is a task away: a decode now would reject
+  vi.runOnlyPendingTimers();
+  expect(a.ready).toBe(true);
+  const b = new AudioEngine();
+  expect(b.ready).toBe(false);
+  unlockNow(b);
+  expect(b.ready).toBe(true);
+});
+
 // ---- the build, a task after the gesture ----
 
 /** A context that starts suspended, as a browser's may before a gesture resumes it. */
