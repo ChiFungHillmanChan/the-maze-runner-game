@@ -48,6 +48,13 @@ const TARGET_MOVE = 1;
 /** Between the toasts raised in one frame, shown as one. */
 const TOAST_JOIN = ' · ';
 
+/** Whether two wall sets stand alike, edge for edge. */
+function sameWalls(a: Walls, b: Walls): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 /** The Chart House board is put away once the player is this many metres past its reach (MAP.boardReach). */
 const BOARD_WALK_OFF = 1;
 
@@ -228,7 +235,10 @@ export class GameUi {
   private mapHeld = false;
   /** Set when a page opens: a movement key already held then must be let go before a press closes the page. */
   private pageMoveLatch = false;
-  /** The walls at the last map tick (stepMap's wallsAt): the trail's way through the maze. */
+  /**
+   * The walls as the last map tick had them (stepMap's wallsAt): the trail's way through the maze. A new object only when
+   * they stand otherwise than before (a wall moved, a gate shut), so a new one is what the trail's path is laid afresh for.
+   */
   private walls: Walls | null = null;
   /** The Today card's guide (game/guide), and the real seconds until it is worked out afresh. */
   private guide: Guide | null = null;
@@ -372,7 +382,7 @@ export class GameUi {
     const k = stateIndexAt(tp);
     const walls = wallsAt(world, tp, run);
     night.setWalls(walls); // one wallsAt a tick, shared with the Husks (ruling R13)
-    this.walls = walls; // and with the guide's trail
+    if (this.walls === null || !sameWalls(this.walls, walls)) this.walls = walls; // and with the guide's trail, on a change
     memory.markSeen(visibleCells(walls, player.x, player.z, viewRange(tp.phase, night.lanternOn)), k);
     const known = this.r.knowledge?.(tp) ?? this.ownSight;
     this.journal.setStage(known.stage);
@@ -463,10 +473,10 @@ export class GameUi {
 
   /**
    * The trail's path to the guide's target: laid afresh when the target changes (another place, or one that walked
-   * TARGET_MOVE m), when the player enters another cell, or when a path not found before may be found on new walls, at
-   * most every PATH_EVERY s; none, and the trail put away, without a target, or out in the maze for a Yard target
-   * (trailLeads). Returns the metres along it from the player (to its second point, then on along it), or null for none,
-   * when the where line goes as the crow flies.
+   * TARGET_MOVE m), when the player enters another cell, or when the walls stand otherwise than when it was laid (a wall
+   * moved or a gate shut across it, or a way opened), at most every PATH_EVERY s; none, and the trail put away, without
+   * a target, or out in the maze for a Yard target (trailLeads). Returns the metres along it from the player (to its
+   * second point, then on along it), or null for none, when the where line goes as the crow flies.
    */
   private stepTrail(g: Guide, dt: number): number | null {
     const { player } = this.r;
@@ -485,9 +495,12 @@ export class GameUi {
       return null;
     }
     const p = this.pathTarget;
-    const moved = p === null || p.label !== t.label || Math.hypot(p.x - t.x, p.z - t.z) > TARGET_MOVE;
-    const retry = this.path === null && this.walls !== this.pathWalls;
-    if ((moved || retry || cell !== this.pathCell) && this.pathIn <= 0) {
+    let moved = p === null || p.label !== t.label;
+    if (p !== null && !moved) {
+      const dx = p.x - t.x, dz = p.z - t.z;
+      moved = Math.sqrt(dx * dx + dz * dz) > TARGET_MOVE;
+    }
+    if ((moved || this.walls !== this.pathWalls || cell !== this.pathCell) && this.pathIn <= 0) {
       this.pathIn = PATH_EVERY;
       this.pathCell = cell;
       this.pathTarget = t;
@@ -497,7 +510,9 @@ export class GameUi {
       this.r.trail?.setPath(this.path);
     } else if (moved) return null; // the path is still the old target's
     const path = this.path;
-    return path && path.length >= 2 ? Math.hypot(path[1].x - player.x, path[1].z - player.z) + this.pathTail : null;
+    if (!path || path.length < 2) return null;
+    const dx = path[1].x - player.x, dz = path[1].z - player.z;
+    return Math.sqrt(dx * dx + dz * dz) + this.pathTail;
   }
 
   /** The where line for the guide's target (whereText), made again only when its arrow, metres or place change. */
@@ -505,7 +520,8 @@ export class GameUi {
     const t = g.target;
     if (t === null) return null;
     const { player } = this.r, w = this.whereShown;
-    const m = along ?? Math.hypot(t.x - player.x, t.z - player.z);
+    const dx = t.x - player.x, dz = t.z - player.z;
+    const m = along ?? Math.sqrt(dx * dx + dz * dz);
     const metres = whereMetres(m) ?? -1, arrow = metres < 0 ? -1 : arrowIndex(t, player, player.yaw);
     if (w.text !== null && w.label === t.label && w.arrow === arrow && w.metres === metres) return w.text;
     w.label = t.label;

@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, vi } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { MapMemory } from '../../src/core/mapMemory';
 import { newRun } from '../../src/core/rules';
-import { CELL_COUNT, cellCenter, edgeCells } from '../../src/core/grid';
+import { CELL_COUNT, cellCenter, edgeCells, edgeCenter } from '../../src/core/grid';
 import { isYard } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { nextNight } from '../../src/core/schedule';
@@ -261,6 +262,45 @@ test("out in the maze a Yard target gets the card's arrow and its distance as th
   expect((hud.state.guide as Guide).source).toBe('story');
   expect(paths).toHaveLength(3);
   expect([paths[2]![0], paths[2]!.at(-1)]).toEqual([{ x: out.x, z: out.z }, { x: inside.x, z: inside.z }]);
+});
+
+test("the trail is laid afresh when the walls change under a player standing still, and only then (guide review M4)", () => {
+  const { ui, paths, state, out, inside } = trailUi();
+  const night: TimePoint = { day: 41, phase: 'night', t: 60 };
+  ui.storyView = { hud: storyAt(inside, 'Mara'), missions: [], overheard: [] };
+  state.gatesHeld = true; // the gates held open: a way in through the north gate
+  ui.stepMap(0.3, night);
+  ui.updateHud(night, 0.6);
+  expect(paths).toHaveLength(1);
+  const open = wallsAt(WORLD, night, state);
+  expect(open[WORLD.base.gateEdges.N]).toBe(0);
+  expect(paths[0]).toEqual(guidePath({ x: out.x, z: out.z }, { x: inside.x, z: inside.z }, open));
+  expect(paths[0]![1]).toEqual(edgeCenter(WORLD.base.gateEdges.N)); // in through the gate
+  // The next map ticks work the walls out again, as they stood: the path is not laid again.
+  for (let i = 0; i < 3; i++) {
+    ui.stepMap(0.3, night);
+    ui.updateHud(night, 0.6);
+  }
+  expect(paths).toHaveLength(1);
+  // The gates let go and shut across the path, the player and the target where they were: laid afresh on the new walls.
+  state.gatesHeld = false;
+  ui.stepMap(0.01, night);
+  ui.updateHud(night, 0.6);
+  expect(paths).toHaveLength(2);
+  const shut = wallsAt(WORLD, night, state);
+  expect(shut[WORLD.base.gateEdges.N]).toBe(1);
+  expect(paths[1]).toEqual(guidePath({ x: out.x, z: out.z }, { x: inside.x, z: inside.z }, shut));
+  expect(paths[1]).not.toEqual(paths[0]);
+});
+
+test("the trail's per-frame steps do their sums without Math.hypot, which makes an array of its arguments (guide review M6)", () => {
+  const src = readFileSync('src/game/gameUi.ts', 'utf8');
+  const from = src.indexOf('  private stepTrail('), to = src.indexOf('  /** The prompt for what the player could interact with. */');
+  expect(from).toBeGreaterThan(0);
+  expect(to).toBeGreaterThan(from);
+  const body = src.slice(from, to).replace(/\/\/.*$/gm, '');
+  for (const name of ['stepTrail(', 'whereLine(']) expect(body).toContain(name);
+  expect(body).not.toMatch(/Math\.hypot\(/);
 });
 
 // The Chart House board and the journal: never both, and the board never a night stale.

@@ -69,7 +69,7 @@ The card replaces the objective card and the task panel as one block. `taskHud`'
 - **Path:**
   - Inside the Yard, along the walk graph (`people/walkGraph`).
   - In the maze, by `core/pathfind` astar over today's walls, capped by `maxNodes`.
-  - Recomputed when the target changes, or when the player moves into another cell, at most 2 times a second.
+  - Recomputed when the target changes, when the player moves into another cell, or when the walls change, at most 2 times a second.
   - No path → no trail. The card still shows the arrow.
 - **Prints:**
   - Alternating left and right (±0.12 m), every 0.7 m, up to 60 prints, about 42 m ahead.
