@@ -74,6 +74,10 @@ export class FakeAudioContext {
     const data = new Float32Array(length);
     return { length, duration: length / this.sampleRate, getChannelData: () => data };
   }
+  /** Like the real one's promise form, whatever the bytes: a second of silence, two channels. */
+  decodeAudioData(_bytes: ArrayBuffer) {
+    return Promise.resolve(this.createBuffer(2, this.sampleRate));
+  }
 }
 for (const f of ['createGain', 'createBiquadFilter', 'createOscillator', 'createBufferSource', 'createPanner', 'createDelay', 'createDynamicsCompressor', 'createChannelMerger', 'createWaveShaper']) {
   (FakeAudioContext.prototype as unknown as Record<string, () => object>)[f] = function (this: FakeAudioContext) {

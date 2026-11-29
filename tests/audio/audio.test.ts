@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { AudioEngine, TOOLS, heartbeatBpm } from '../../src/audio/audio';
+import { MUSIC } from '../../src/audio/musicCue';
 import { FakeAudioContext, FakeParam, built, lastCtx, made, nodes, resetFake, unlockNow, type FakeNode } from './fakeAudio';
 
 test('heartbeat curve', () => { expect(heartbeatBpm(25)).toBe(60); expect(heartbeatBpm(3)).toBe(140); expect(heartbeatBpm(11.5)).toBeCloseTo(100); });
@@ -1171,4 +1172,332 @@ test('a scream is placed at its spot and fades out within its length', () => {
     expect(f.at(-1)![1]).toBeCloseTo(300 * cue.pitch, -1);
     expect(f.at(-1)![2]).toBeCloseTo(end);
   }
+});
+
+// ---- the music bus: its volume, its duck and the base pieces ----
+
+/** The engine's private music bus, under its master gain. */
+interface Bus { music: FakeNode & { gain: FakeParam }; duck: FakeNode & { gain: FakeParam }; master: FakeNode & { gain: FakeParam } }
+const busOf = (a: AudioEngine): Bus => (a as unknown as { g: Bus }).g;
+
+/** A decoded piece, as the fake makes one: `seconds` long. */
+const pieceBuffer = (seconds = 120): AudioBuffer => lastCtx.createBuffer(2, seconds * lastCtx.sampleRate) as unknown as AudioBuffer;
+
+/** The source that plays `buffer`, the gain it feeds, and the times it was started and stopped at. */
+function pieceOf(buffer: AudioBuffer) {
+  const src = made.find((n) => 'buffer' in n && n.buffer === buffer)!;
+  const at = (method: string) => src.calls.filter(([m]) => m === method).map(([, args]) => args[0] as number);
+  const out = src.calls.find(([m]) => m === 'connect')![1][0] as FakeNode;
+  return { src, out, gain: out.gain as FakeParam, starts: at('start'), stops: () => at('stop'), ended: () => (src.onended as () => void)() };
+}
+
+/**
+ * From now on, any `.value` write to `p` that is not one of its own automation calls throws: the param only moves by
+ * setTargetAtTime or a ramp. (FakeParam's automation sets `value` itself, so those writes pass.)
+ */
+function forbidValueWrites(p: FakeParam): void {
+  let v = p.value, inside = false;
+  for (const m of ['setValueAtTime', 'setTargetAtTime', 'linearRampToValueAtTime', 'exponentialRampToValueAtTime'] as const) {
+    const real = (p[m] as (...args: number[]) => FakeParam).bind(p);
+    (p as unknown as Record<string, unknown>)[m] = (...args: number[]) => {
+      inside = true;
+      try {
+        return real(...args);
+      } finally {
+        inside = false;
+      }
+    };
+  }
+  Object.defineProperty(p, 'value', {
+    get: () => v,
+    set: (x: number) => {
+      if (!inside) throw new Error('a .value write mid-play');
+      v = x;
+    },
+  });
+}
+
+/** The latest event on `p` as [method, value, time, time constant?]. */
+const lastEvent = (p: FakeParam) => p.events.at(-1)!;
+
+test('music calls before the graph do nothing and keep the levels for the build', () => {
+  // No WebAudio at all: nothing throws, and the clock reads 0.
+  const none = new AudioEngine();
+  expect(() => {
+    none.setMusic(true, 0.4);
+    none.musicDuck(0.5);
+    none.basePlay({} as AudioBuffer, 1, 3);
+    none.baseLevel(0.5, 1);
+    none.baseStop(1);
+    none.unlock();
+    none.basePlay({} as AudioBuffer, 1, 3);
+  }).not.toThrow();
+  expect(none.now()).toBe(0);
+  expect(none.probe().music).toBeUndefined();
+  // Before unlock, and before the build lands: kept for the build, and nothing queued to burst out after it.
+  vi.useFakeTimers();
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  expect(() => { a.setMusic(false, 0.3); a.musicDuck(0.5); a.baseStop(1); a.baseLevel(0, 1); }).not.toThrow();
+  expect(a.now()).toBe(0);
+  a.unlock();
+  const early = {} as AudioBuffer;
+  a.basePlay(early, 1, 3); // the build is still a task away
+  expect(a.now()).toBe(0);
+  vi.runAllTimers();
+  const bus = busOf(a);
+  expect(bus.music.gain.settles()).toBe(0); // off
+  expect(bus.duck.gain.settles()).toBe(0.5);
+  expect(made.some((n) => 'buffer' in n && n.buffer === early)).toBe(false); // nothing held back to play now
+  expect(a.probe().music).toEqual({ on: false, volume: 0, duck: 0.5, base: false });
+  expect(a.now()).toBe(lastCtx.currentTime);
+  forbidValueWrites(bus.music.gain);
+  a.setMusic(true, 0.3);
+  expect(bus.music.gain.settles()).toBe(0.3);
+  expect(a.probe().music).toMatchObject({ on: true, volume: 0.3 });
+});
+
+test('the music bus sits under the master', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  const bus = busOf(a);
+  /** The one node `n` connects to. */
+  const into = (n: FakeNode) => {
+    const to = n.calls.filter(([m]) => m === 'connect').map(([, args]) => args[0]);
+    expect(to).toHaveLength(1);
+    return to[0];
+  };
+  expect(into(bus.music)).toBe(bus.duck);
+  expect(into(bus.duck)).toBe(bus.master);
+  // At its full level by default: on, volume 1, no duck.
+  expect(bus.music.gain.settles()).toBe(1);
+  expect(bus.duck.gain.settles()).toBe(1);
+  const b = pieceBuffer();
+  a.basePlay(b, 1, 3);
+  expect(into(pieceOf(b).out)).toBe(bus.music);
+});
+
+test('a new base piece fades out the one before', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  lastCtx.currentTime = 2;
+  const b1 = pieceBuffer(), b2 = pieceBuffer();
+  a.basePlay(b1, 1, 3);
+  const one = pieceOf(b1);
+  forbidValueWrites(one.gain);
+  expect(one.starts).toEqual([2]); // at now()
+  const fadeIn = lastEvent(one.gain);
+  expect(fadeIn.slice(0, 3)).toEqual(['setTargetAtTime', 1, 2]);
+  expect(fadeIn[3]! * 3).toBeLessThanOrEqual(3 + 1e-9); // about there by the fade's end
+  expect(a.probe().music!.base).toBe(true);
+  lastCtx.currentTime = 10;
+  a.basePlay(b2, 0.8, 3);
+  const two = pieceOf(b2);
+  expect(two.starts).toEqual([10]);
+  expect(one.gain.settles()).toBe(0);
+  const out = lastEvent(one.gain);
+  expect(out.slice(0, 3)).toEqual(['setTargetAtTime', 0, 10]);
+  expect(out[3]! * 3).toBeLessThanOrEqual(3 + 1e-9); // over the same time as the new one's fade-in
+  expect(one.stops()).toHaveLength(1);
+  expect(one.stops()[0]).toBeGreaterThanOrEqual(10 + 3); // after the fade
+  expect(one.stops()[0]).toBeLessThanOrEqual(10 + 3 * 3);
+  expect(two.gain.settles()).toBe(0.8);
+  expect(two.stops()).toEqual([]);
+  // The old piece's end lets it go and leaves the new one playing; the new one's end leaves none.
+  one.ended();
+  expect(a.probe().music!.base).toBe(true);
+  two.ended();
+  expect(a.probe().music!.base).toBe(false);
+  expect(two.out.calls.some(([m]) => m === 'disconnect')).toBe(true);
+});
+
+test('a base piece follows its level, and stops with a fade', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  lastCtx.currentTime = 2;
+  const b = pieceBuffer();
+  a.basePlay(b, 1, 3);
+  const p = pieceOf(b);
+  forbidValueWrites(p.gain);
+  lastCtx.currentTime = 5;
+  a.baseLevel(0.4, 3); // the fade's seconds, not a time constant
+  expect(p.gain.settles()).toBe(0.4);
+  expect(lastEvent(p.gain).slice(0, 3)).toEqual(['setTargetAtTime', 0.4, 5]);
+  expect(lastEvent(p.gain)[3]).toBeCloseTo(1, 9);
+  lastCtx.currentTime = 6;
+  a.baseStop(2);
+  expect(p.gain.settles()).toBe(0);
+  expect(p.stops()[0]).toBeGreaterThanOrEqual(6 + 2);
+  expect(a.probe().music!.base).toBe(false);
+  const events = p.gain.events.length;
+  a.baseLevel(1, 1); // nothing playing: nothing to follow
+  a.baseStop(1);
+  expect(p.gain.events.length).toBe(events);
+  expect(p.stops()).toHaveLength(1);
+  // A fade of 0, or none that is a number, still fades a little rather than clicking, and never throws.
+  const c = pieceBuffer();
+  expect(() => a.basePlay(c, Number.NaN, 0)).not.toThrow();
+  const q = pieceOf(c);
+  expect(lastEvent(q.gain)[3]).toBeGreaterThan(0);
+  expect(q.gain.settles()).toBe(0);
+  a.baseStop(Number.NaN);
+  expect(lastEvent(q.gain)[3]).toBeGreaterThan(0);
+});
+
+test('music off fades within offFade and on comes back', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  const gain = busOf(a).music.gain;
+  forbidValueWrites(gain);
+  lastCtx.currentTime = 2;
+  a.setMusic(true, 0.5);
+  expect(gain.settles()).toBe(0.5);
+  lastCtx.currentTime = 3;
+  a.setMusic(false, 0.5);
+  const off = lastEvent(gain);
+  expect(off.slice(0, 3)).toEqual(['setTargetAtTime', 0, 3]);
+  expect(off[3]! * 3).toBeLessThanOrEqual(MUSIC.offFade + 1e-9); // about silent within offFade
+  expect(a.probe().music!.on).toBe(false);
+  // The volume moved while off leaves the fade alone.
+  const events = gain.events.length;
+  a.setMusic(false, 0.7);
+  expect(gain.events.length).toBe(events);
+  lastCtx.currentTime = 4;
+  a.setMusic(true, 0.7);
+  expect(gain.settles()).toBe(0.7);
+  expect(lastEvent(gain).slice(0, 3)).toEqual(['setTargetAtTime', 0.7, 4]);
+  expect(a.probe().music).toMatchObject({ on: true, volume: 0.7 });
+  // A volume change while on follows at once, as the master does.
+  a.setMusic(true, 0.2);
+  expect(gain.settles()).toBe(0.2);
+  expect(lastEvent(gain)[3]).toBeLessThan(0.1);
+});
+
+/** The latest time a call's new nodes schedule: a param's event, or a source's stop. */
+function soundsUntil(play: () => void): number {
+  const from = made.length;
+  play();
+  let last = 0;
+  for (const n of made.slice(from)) {
+    for (const k of Object.keys(n)) if (n[k] instanceof FakeParam) for (const [, , t] of (n[k] as FakeParam).events) last = Math.max(last, t);
+    for (const [method, args] of n.calls) if (method === 'stop') last = Math.max(last, args[0] as number);
+  }
+  return last;
+}
+
+test('the horn and the bell dip the music and give it back', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  const duck = busOf(a).duck.gain;
+  forbidValueWrites(duck);
+  /** The duck's value at audio time `t`, from `from`, as its events take it there: every one a setTargetAtTime. */
+  const at = (t: number, from = 1) => {
+    let v = from, since = -Infinity, target = from, tau = 0;
+    for (const [method, value, when, constant] of [...duck.events].sort((x, y) => x[2] - y[2])) {
+      if (when > t) break;
+      expect(method).toBe('setTargetAtTime');
+      if (since > -Infinity) v = target + (v - target) * Math.exp(-(when - since) / tau);
+      since = when;
+      target = value;
+      tau = constant!;
+    }
+    return since > -Infinity ? target + (v - target) * Math.exp(-(t - since) / tau) : v;
+  };
+  lastCtx.currentTime = 2;
+  const hornEnd = soundsUntil(() => a.horn());
+  expect(at(2.5)).toBeLessThan(0.75); // clearly down under it
+  expect(at(hornEnd)).toBeGreaterThan(0.98); // and back by its end
+  expect(duck.settles()).toBe(1);
+  // The bell, the same; and under a talk's duck, a dip goes below it and comes back to it.
+  duck.events.length = 0;
+  lastCtx.currentTime = 20;
+  a.musicDuck(MUSIC.talkDuck);
+  lastCtx.currentTime = 30;
+  const bellEnd = soundsUntil(() => a.bell({ x: 59, z: -12 }));
+  expect(at(30.5)).toBeLessThan(MUSIC.talkDuck * 0.75);
+  expect(at(bellEnd)).toBeGreaterThan(MUSIC.talkDuck * 0.98);
+  expect(duck.settles()).toBe(MUSIC.talkDuck);
+  // In a suspended context the horn waits, and so does its dip.
+  lastCtx.state = 'suspended';
+  const events = duck.events.length;
+  a.horn();
+  expect(duck.events.length).toBe(events);
+});
+
+test('a grinding gate or wall dips the music while it moves', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  const duck = busOf(a).duck.gain;
+  forbidValueWrites(duck);
+  lastCtx.currentTime = 2;
+  a.grindStart(1, { x: 3, z: 4 });
+  const dipped = duck.settles();
+  expect(dipped).toBeLessThan(1);
+  expect(dipped).toBeGreaterThan(MUSIC.talkDuck); // a light dip: walls move often
+  a.grindStart(2, { x: 5, z: 4 }, true);
+  const events = duck.events.length;
+  for (let frame = 0; frame < 60; frame++) a.grindStart(2, { x: 5 + frame / 10, z: 4 }, true); // a gate closing
+  expect(duck.events.length).toBe(events); // following a piece never moves the duck
+  a.grindStop(1);
+  expect(duck.settles()).toBe(dipped); // the gate still grinds
+  a.grindStop(2);
+  expect(duck.settles()).toBe(1);
+  // silence() lets every voice go, and the music back up.
+  a.grindStart(3, { x: 0, z: 0 });
+  expect(duck.settles()).toBe(dipped);
+  a.silence();
+  expect(duck.settles()).toBe(1);
+  // A cutscene's duck holds the music out, grind or not.
+  a.musicDuck(MUSIC.cutsceneDuck);
+  a.grindStart(4, { x: 0, z: 0 });
+  expect(duck.settles()).toBe(0);
+  a.grindStop(4);
+  expect(duck.settles()).toBe(0);
+  a.musicDuck(1);
+  expect(duck.settles()).toBe(1);
+});
+
+test('silence() stops the base piece', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  lastCtx.currentTime = 2;
+  const b = pieceBuffer();
+  a.basePlay(b, 1, 3);
+  const p = pieceOf(b);
+  lastCtx.currentTime = 4;
+  a.silence();
+  expect(p.gain.settles()).toBe(0);
+  expect(lastEvent(p.gain)[3]).toBeLessThanOrEqual(0.2); // gone in a moment, as everything else is
+  expect(p.stops()[0]).toBeGreaterThan(4);
+  expect(p.stops()[0]).toBeLessThanOrEqual(4 + 2);
+  expect(a.probe().music!.base).toBe(false);
+});
+
+test('decode rejects before the graph and decodes after', async () => {
+  await expect(new AudioEngine().decode(new ArrayBuffer(8))).rejects.toThrow();
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  await expect(a.decode(new ArrayBuffer(8))).rejects.toThrow(); // locked
+  unlockNow(a);
+  const b = await a.decode(new ArrayBuffer(8));
+  expect(b.duration).toBe(1);
+  // A context whose decode throws at once (a detached buffer, an old browser) rejects instead of throwing.
+  class Throwing extends FakeAudioContext {
+    override decodeAudioData(): never {
+      throw new TypeError('detached');
+    }
+  }
+  vi.stubGlobal('AudioContext', Throwing);
+  const c = new AudioEngine();
+  unlockNow(c);
+  let p: Promise<AudioBuffer> | undefined;
+  expect(() => { p = c.decode(new ArrayBuffer(8)); }).not.toThrow();
+  await expect(p).rejects.toThrow('detached');
 });
