@@ -615,9 +615,9 @@ export class SettingsPanel extends Layer {
       const row = el(doc, 'label', 'menu-setting');
       row.append(name, input, value);
       pane.append(row);
-      return name;
+      return { name, input };
     };
-    this.sensitivityName = slider(panes.game, sensitivityLabel(false), lo, hi, 0.05, () => settings.sensitivity, (v) => (settings.sensitivity = v), (v) => `${v.toFixed(2)}×`);
+    this.sensitivityName = slider(panes.game, sensitivityLabel(false), lo, hi, 0.05, () => settings.sensitivity, (v) => (settings.sensitivity = v), (v) => `${v.toFixed(2)}×`).name;
     const invert = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
     this.sync.push(() => (invert.checked = settings.invertY));
     invert.addEventListener('change', () => {
@@ -643,10 +643,9 @@ export class SettingsPanel extends Layer {
     const musicRow = el(doc, 'label', 'menu-setting', 'Music');
     musicRow.append(music);
     panes.sound.append(musicRow);
-    slider(panes.sound, 'Music volume', 0, 1, 0.05, () => settings.music, (v) => (settings.music = v), (v) => `${Math.round(v * 100)}%`);
-    const musicVolume = panes.sound.querySelector<HTMLInputElement>('.menu-setting:last-child .menu-slider');
+    const musicVolume = slider(panes.sound, 'Music volume', 0, 1, 0.05, () => settings.music, (v) => (settings.music = v), (v) => `${Math.round(v * 100)}%`).input;
     const musicSync = () => {
-      if (musicVolume) musicVolume.disabled = !settings.musicOn;
+      musicVolume.disabled = !settings.musicOn;
     };
     this.sync.push(() => {
       music.checked = settings.musicOn;

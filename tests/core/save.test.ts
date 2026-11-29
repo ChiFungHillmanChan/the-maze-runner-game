@@ -745,7 +745,7 @@ test('settings saved before music load with music on at its default', () => {
 
 test('bad music values fall back to the defaults', () => {
   const kv = mem();
-  for (const [musicOn, music] of [['yes', 2], [1, -0.1], [null, 'loud'], [[true], null], [undefined, Number.NaN]] as const) {
+  for (const [musicOn, music] of [['yes', 2], [1, -0.1], [null, 'loud'], [[true], null], [undefined, 'NaN']] as const) {
     kv.setItem(SETTINGS_KEY, JSON.stringify({ ...DEFAULTS, musicOn, music }));
     expect(loadSettings(kv)).toEqual(DEFAULTS);
   }

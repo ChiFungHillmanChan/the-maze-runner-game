@@ -5,7 +5,7 @@ import { CELL_COUNT, MID, N, cellIdx } from '../core/grid';
 import type { Stroke } from '../core/mapMarks';
 import { MapMemory } from '../core/mapMemory';
 import { newRun, type RunState } from '../core/rules';
-import { loadSettings, type KV, type SlotState } from '../core/save';
+import { loadSettings, type KV, type Settings, type SlotState } from '../core/save';
 import { SECTORS } from '../core/sectors';
 import { stateIndexAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
@@ -384,18 +384,18 @@ function galleryGraphics(doc: Document): GraphicsController {
 }
 
 /** Settings open on `tab`, over the title, as the title's Settings button opens it. */
+export function mountSettings(root: HTMLElement, doc: Document, tab: SettingsTab, onChange: (s: Settings) => void = noop): SettingsPanel {
+  titleScreen(root, doc);
+  const graphics = galleryGraphics(doc);
+  const panel = new SettingsPanel(root, loadSettings(new MemoryKV()), onChange, graphics,
+    () => ({ name: 'Apple M5 · 3024 × 1964', line: testedLine(graphics.settings.auto) }), () => Promise.resolve(), false, noop);
+  panel.setTouch(isTouch(doc));
+  panel.open(tab);
+  return panel;
+}
+
 function settingsScreen(id: string, tab: SettingsTab): GalleryScreen {
-  return {
-    id, touchToo: true, bg: 'base',
-    mount(root, doc) {
-      titleScreen(root, doc);
-      const graphics = galleryGraphics(doc);
-      const panel = new SettingsPanel(root, loadSettings(new MemoryKV()), noop, graphics,
-        () => ({ name: 'Apple M5 · 3024 × 1964', line: testedLine(graphics.settings.auto) }), () => Promise.resolve(), false, noop);
-      panel.setTouch(isTouch(doc));
-      panel.open(tab);
-    },
-  };
+  return { id, touchToo: true, bg: 'base', mount: (root, doc) => void mountSettings(root, doc, tab) };
 }
 
 /** The pause menu over a run by day, as main.ts builds it; `confirm` asks Quit to title's question. */
@@ -432,6 +432,7 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
   settingsScreen('settings-game', 'game'),
   settingsScreen('settings-controls', 'controls'),
   settingsScreen('settings-graphics', 'graphics'),
+  settingsScreen('settings-sound', 'sound'),
   {
     id: 'card', touchToo: true, bg: 'base',
     mount(root, doc) {
