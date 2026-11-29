@@ -93,3 +93,21 @@ test('the story props in look C: every kind and state shown wears a material who
   v.dispose();
   expect(scene.getObjectByName('storyPropWarm')).toBeUndefined();
 });
+
+test('the story props\' glows: every glow a prop shows wears a material whose twin was in the scene from construction', () => {
+  const scene = new THREE.Scene(), v = new StoryPropsView(scene);
+  const warm = scene.getObjectByName('storyGlowWarm')!;
+  expect(warm).toBeDefined(); // before any prop is shown: the run's compile and the main warm reach it
+  const twins = new Map((warm.children as THREE.Mesh[]).map((t) => [t.material, t]));
+  expect([...twins.values()].every((t) => !t.visible)).toBe(true);
+  for (const [id, state] of [['trap', 'lit'], ['core', 'loose'], ['core', 'carried'], ['core', 'socketed']] as const) {
+    v.apply([{ id, state, x: 0, z: 0, yaw: 0 }]);
+    const glow = scene.getObjectByName(`storyProp-${id}`)!.getObjectByName('storyGlow') as THREE.Mesh;
+    expect(glow.visible, `${id} ${state} glows`).toBe(true);
+    const twin = twins.get(glow.material as THREE.Material);
+    expect(twin, `${id} ${state} has a twin`).toBeDefined();
+    expect(mainKind(glow), `${id} ${state}`).toBe(mainKind(twin!));
+  }
+  v.dispose();
+  expect(scene.getObjectByName('storyGlowWarm')).toBeUndefined();
+});
