@@ -6,8 +6,8 @@ import { YARD_CENTRE } from '../../src/core/grid';
 import { newHusk, type Husk } from '../../src/core/husk';
 import { HUSK_POOL } from '../../src/game/nightFlow';
 import {
-  CATCH_LAG, CLOSE_RANGE, CORE_LIGHT, CORE_RANGE, HuskMesh, HuskPool, MAX_LAG, SINK_SECONDS, animateHusk, buildHuskMesh, lagLimit,
-  nearestLit, nearestLitInto,
+  CATCH_LAG, CLOSE_RANGE, CORE_LIGHT, CORE_RANGE, HuskMesh, HuskPool, LIGHT_STEP, MAX_LAG, SINK_SECONDS, animateHusk, buildHuskMesh,
+  lagLimit, lightStep, nearestLit, nearestLitInto,
 } from '../../src/render/husk';
 import { HERD_NAME, HuskHerd, type HerdFigure } from '../../src/render/husk/herd';
 import { HUSK_ATTRS, huskMaterials } from '../../src/render/husk/materials';
@@ -202,6 +202,36 @@ test('nearestLitInto writes nearestLit\'s list into an array of its owner\'s and
   expect(nearestLitInto([], { x: 0, z: 0 }, 6, out)).toBe(0);
 });
 
+test('a pool light pulses in LIGHT_STEPs, so on most frames it is unchanged and three uploads nothing for it; never dark while its figure glows', () => {
+  expect(LIGHT_STEP).toBe(CORE_LIGHT / 48);
+  expect(lightStep(0)).toBe(0);
+  expect(lightStep(1e-9)).toBe(LIGHT_STEP); // a figure glowing at all has a light
+  expect(lightStep(CORE_LIGHT)).toBe(CORE_LIGHT);
+  for (let level = 0.001; level <= CORE_LIGHT; level += 0.0137) {
+    const s = lightStep(level);
+    expect(Number.isInteger(Math.round(s / LIGHT_STEP * 1e9) / 1e9), `${level}`).toBe(true);
+    expect(Math.abs(s - level), `${level}`).toBeLessThanOrEqual(Math.max(LIGHT_STEP / 2, LIGHT_STEP - level) + 1e-12);
+  }
+
+  const { scene, pool, figs, lights } = standingPool(10);
+  const hs = figs.map((g) => husk(g.position.x, g.position.z, -g.rotation.y));
+  let moved = 0, changed = 0;
+  let before = lights.map((l) => l.intensity);
+  for (let f = 0; f < 180; f++) {
+    figs.forEach((g, i) => animateHusk(g, hs[i], 1 / 60));
+    pool.updateLights({ x: 0, z: 0 });
+    scene.updateMatrixWorld();
+    const now = lights.map((l) => l.intensity);
+    for (let k = 0; k < lights.length; k++) {
+      if (now[k] !== before[k]) changed++;
+      if (now[k] > 0) moved++;
+    }
+    before = now;
+  }
+  expect(moved).toBe(180 * lights.length); // every light lit the whole time, its figure's pulse moving every frame
+  expect(changed / moved).toBeLessThan(0.5); // before the steps: every light, every frame
+});
+
 /** A pool of `n` figures standing in a row east of the origin, every 3 m, fully out of the ground. */
 const standingPool = (n: number) => {
   const scene = new THREE.Scene();
@@ -220,7 +250,7 @@ test('the lights go to the nearest shown figures, where each figure\'s light sat
   lit.forEach((f, i) => {
     const g = figs[f];
     expect(g.lightLevel).toBeGreaterThan(0);
-    expect(lights[i].intensity).toBe(g.lightLevel);
+    expect(lights[i].intensity).toBe(lightStep(g.lightLevel));
     expect(lights[i].position).toEqual(g.lightPosition(at));
     // Above and ahead of the head: 0.7 m out along the way it faces, 2.5 m up once standing.
     const heading = -g.rotation.y;
