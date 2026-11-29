@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { N } from '../../../src/core/grid';
 import { SECTORS } from '../../../src/core/sectors';
 import {
-  PLAIN_WEATHER, RECESS_KEY, RECESS_LOOKS, RECESS_SHADE, RECESS_VOID, hideRecessMaterial, type RecessLook,
+  PLAIN_WEATHER, RECESS_KEY, RECESS_LOOKS, RECESS_SHADE, RECESS_VOID, hideRecessGeometry, hideRecessMaterial, type RecessLook,
 } from '../../../src/render/gfx/hideRecess';
 import { MAZE_SETS } from '../../../src/render/gfx/paint/mazeSets';
 import type { TexelSet } from '../../../src/render/gfx/paint/pbr';
@@ -17,6 +17,8 @@ const std = () => ({ uniforms: {} as Record<string, THREE.IUniform>, vertexShade
 const compiled = (m: THREE.Material) => { const s = std(); m.onBeforeCompile(s as never, null as never); return s; };
 const S = new Surfaces('high', null);
 const M = mazeMaterials(S, layoutTexture(fixtureLayout().layout));
+/** The lock slabs' material (render/maze.ts's LOCK_COLOR): an instanced riding stone with no instance colour. */
+const LOCK = M.piece(0x8e8c88);
 const lit = (look: 'plain' | 'stone', s: Surfaces = S): THREE.MeshStandardMaterial => hideRecessMaterial(look, RECESS_SHADE, s) as THREE.MeshStandardMaterial;
 const linear = (srgb: readonly number[]): THREE.Color => new THREE.Color().setRGB(srgb[0] / 255, srgb[1] / 255, srgb[2] / 255, THREE.SRGBColorSpace);
 
@@ -63,19 +65,35 @@ describe('the stone', () => {
     expect(m.roughness).toBe(M.wall.roughness);
   });
 
-  test('stone is the walls\' riding stone (its own UVs, metres, in relief, weathered as a wall), on no cap or plinth', () => {
+  test('stone is the walls\' riding stone (its own UVs, metres, in relief, weathered as a wall), reading aPart as a piece does', () => {
     const { vertexShader: v, fragmentShader: f } = compiled(lit('stone'));
     expect(v).toContain('vec2 sUv = uv;'); // the recess's ShapeGeometry UVs are metres on its face
     expect(v).toContain(`const float STONE_TILE = ${S.set('mazewall').metres}.0;`);
-    expect(v).toContain('const float aPart = 0.0;');
-    expect(v).not.toContain('attribute float aPart;');
+    expect(v).toContain('attribute float aPart;'); // hideRecessGeometry's 0: no cap, no plinth
     expect(f).toContain('vec2 pomUv(');
     expect(f).toContain('float tide = 0.8 + 1.9 * dB.g + 0.5 * dC.r;'); // the walls' rising damp
   });
 
-  test('stone is the walls\' stone without a zone\'s cast: neutral grey at the walls\' gain, the luma of every zone\'s tint', () => {
+  test('stone is the lock slabs\' program word for word: their key, their shaders, their maps; uniforms alone differ', () => {
+    const r = compiled(lit('stone')), l = compiled(LOCK);
+    expect(lit('stone').customProgramCacheKey()).toBe(LOCK.customProgramCacheKey());
+    expect(lit('stone').customProgramCacheKey()).toBe(M.riding.customProgramCacheKey());
+    expect(r.vertexShader).toBe(l.vertexShader);
+    expect(r.fragmentShader).toBe(l.fragmentShader);
+    expect(r.fragmentShader).not.toContain('uRecessShade');
+    for (const k of ['map', 'normalMap', 'roughnessMap', 'aoMap'] as const) expect(lit('stone')[k], k).toBe(LOCK[k]);
+    for (const k of ['side', 'transparent', 'alphaTest', 'vertexColors', 'flatShading', 'fog', 'normalMapType'] as const) {
+      expect(lit('stone')[k], k).toBe(LOCK[k]);
+    }
+    expect(Object.keys(r.uniforms).sort()).toEqual(Object.keys(l.uniforms).sort());
+    // Its own: the canyon cell for the run's layout, and the zones' mean moss.
+    expect(r.uniforms.tLayout).not.toBe(l.uniforms.tLayout);
+    expect(r.uniforms.uMossZone).not.toBe(l.uniforms.uMossZone);
+  });
+
+  test('stone is the walls\' stone without a zone\'s cast, at the hollow\'s share: grey, RECESS_SHADE of the walls\' gain', () => {
     const c = lit('stone').color;
-    for (const ch of [c.r, c.g, c.b]) expect(ch).toBeCloseTo(STONE_GAIN, 6);
+    for (const ch of [c.r, c.g, c.b]) expect(ch).toBeCloseTo(STONE_GAIN * RECESS_SHADE, 6);
   });
 
   test('stone\'s moss is every zone\'s mean, the same in each slot, so no zone\'s moss stands in for the rest', () => {
@@ -109,26 +127,26 @@ describe('the plain', () => {
 });
 
 describe('the hollow', () => {
-  test('a lit recess gets RECESS_SHADE of the light its wall gets, diffuse and specular, before the mist and the fog', () => {
-    for (const look of ['plain', 'stone'] as const) {
-      const s = compiled(lit(look)), f = s.fragmentShader;
-      expect(s.uniforms.uRecessShade.value, look).toBe(RECESS_SHADE);
-      expect(f.match(/uniform float uRecessShade;/g), look).toHaveLength(1);
-      const at = f.indexOf('outgoingLight *= uRecessShade;');
-      expect(at, look).toBeGreaterThan(f.indexOf('vec3 outgoingLight = totalDiffuse + totalSpecular'));
-      expect(at, look).toBeLessThan(f.indexOf('#include <opaque_fragment>'));
-      expect(at, look).toBeLessThan(f.indexOf('uMistColor * uDim'));
-      expect(at, look).toBeLessThan(f.indexOf('#include <tonemapping_fragment>'));
-    }
+  test('plain gets RECESS_SHADE of the light its wall gets, diffuse and specular, before the mist and the fog', () => {
+    const s = compiled(lit('plain')), f = s.fragmentShader;
+    expect(s.uniforms.uRecessShade.value).toBe(RECESS_SHADE);
+    expect(f.match(/uniform float uRecessShade;/g)).toHaveLength(1);
+    const at = f.indexOf('outgoingLight *= uRecessShade;');
+    expect(at).toBeGreaterThan(f.indexOf('vec3 outgoingLight = totalDiffuse + totalSpecular'));
+    expect(at).toBeLessThan(f.indexOf('#include <opaque_fragment>'));
+    expect(at).toBeLessThan(f.indexOf('uMistColor * uDim'));
+    expect(at).toBeLessThan(f.indexOf('#include <tonemapping_fragment>'));
   });
 
-  test('the shade is a uniform: any shade is the same program; a shade outside (0, 1] throws', () => {
+  test('the shade is a uniform (plain\'s multiplier, stone\'s colour): any shade is the same program; outside (0, 1] throws', () => {
     for (const look of ['plain', 'stone'] as const) {
       const a = hideRecessMaterial(look, 0.2, S), b = hideRecessMaterial(look, 0.45, S);
       expect(a.customProgramCacheKey()).toBe(b.customProgramCacheKey());
-      expect(compiled(a).uniforms.uRecessShade.value).toBe(0.2);
+      expect(compiled(a).fragmentShader).toBe(compiled(b).fragmentShader);
       for (const bad of [0, -0.1, 1.2, Number.NaN]) expect(() => hideRecessMaterial(look, bad, S), `${look} ${bad}`).toThrow(/shade/);
     }
+    expect(compiled(hideRecessMaterial('plain', 0.2, S)).uniforms.uRecessShade.value).toBe(0.2);
+    expect((hideRecessMaterial('stone', 0.2, S) as THREE.MeshStandardMaterial).color.g).toBeCloseTo(STONE_GAIN * 0.2, 6);
   });
 
   test('RECESS_SHADE, through three\'s ACES and the sRGB encode, keeps a hollow by day and is no void (bounds 1 and 2\'s model)', () => {
@@ -149,20 +167,21 @@ describe('the hollow', () => {
 });
 
 describe('the programs', () => {
-  test('each lit look is one program of its own, the same on every call and at every texture quality', () => {
+  test('stone\'s key is the riding stone\'s, plain\'s one of its own; each the same on every call and at every texture quality', () => {
     const riding = `mz:${JSON.stringify(wallStoneOpts(S, true))}`;
     expect(riding).toBe(M.riding.customProgramCacheKey()); // wallStoneOpts is mazeMaterials' own
     expect(`mz:${JSON.stringify(wallStoneOpts(S, false))}`).toBe(M.wall.customProgramCacheKey());
-    expect(lit('stone').customProgramCacheKey()).toBe(`${riding}${RECESS_KEY}`);
+    expect(lit('stone').customProgramCacheKey()).toBe(riding);
     expect(lit('plain').customProgramCacheKey()).toBe(`mz:${JSON.stringify({ weather: 'none' })}${RECESS_KEY}`);
     for (const look of ['plain', 'stone'] as const) {
       expect(lit(look, new Surfaces('low', null)).customProgramCacheKey(), look).toBe(lit(look).customProgramCacheKey());
     }
   });
 
-  test('neither lit look takes a key of the maze\'s stone: the shade is not in those programs', () => {
-    const maze = [M.wall, M.riding, M.floor, M.rock, M.stones, M.tuft, M.plant, M.leaf, M.piece(0x8e8c88)].map((m) => m.customProgramCacheKey());
-    for (const look of ['plain', 'stone'] as const) expect(maze, look).not.toContain(lit(look).customProgramCacheKey());
+  test('plain takes no key of the maze\'s stone (its shade is in no maze program); stone takes the riding stone\'s alone', () => {
+    const maze = [M.wall, M.riding, M.floor, M.rock, M.stones, M.tuft, M.plant, M.leaf, LOCK].map((m) => m.customProgramCacheKey());
+    expect(maze).not.toContain(lit('plain').customProgramCacheKey());
+    expect(maze.filter((k) => k === lit('stone').customProgramCacheKey())).toHaveLength(2); // the riding walls' and the pieces'
     expect(lit('plain').customProgramCacheKey()).not.toBe(lit('stone').customProgramCacheKey());
   });
 });
@@ -184,5 +203,30 @@ describe('the canyon cell', () => {
     }
     // One map for the session, shared by every recess.
     expect(compiled(lit('plain')).uniforms.tLayout).toBe(compiled(lit('stone')).uniforms.tLayout);
+  });
+});
+
+describe('the geometry', () => {
+  const shape = (): THREE.ShapeGeometry => {
+    const sh = new THREE.Shape();
+    sh.moveTo(-0.65, 0); sh.lineTo(0.65, 0); sh.lineTo(0.65, 1.65); sh.absarc(0, 1.65, 0.65, 0, Math.PI, false); sh.lineTo(-0.65, 0);
+    return new THREE.ShapeGeometry(sh, 8);
+  };
+
+  test('hideRecessGeometry gives every vertex an aPart of 0 (as a piece\'s), in place, and keeps the UVs and the rest', () => {
+    const g = shape(), uv = Array.from(g.getAttribute('uv').array), pos = Array.from(g.getAttribute('position').array);
+    expect(hideRecessGeometry(g)).toBe(g);
+    const a = g.getAttribute('aPart');
+    expect(a.itemSize).toBe(1);
+    expect(a.count).toBe(g.getAttribute('position').count);
+    expect(Array.from(a.array).every((v) => v === 0)).toBe(true);
+    expect(Array.from(g.getAttribute('uv').array)).toEqual(uv);
+    expect(Array.from(g.getAttribute('position').array)).toEqual(pos);
+    expect(Object.keys(g.attributes).sort()).toEqual(['aPart', 'normal', 'position', 'uv']);
+  });
+
+  test('twice adds it once: the same attribute is kept', () => {
+    const g = hideRecessGeometry(shape()), a = g.getAttribute('aPart');
+    expect(hideRecessGeometry(g).getAttribute('aPart')).toBe(a);
   });
 });
