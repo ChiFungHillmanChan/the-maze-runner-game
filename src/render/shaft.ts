@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeParts, part, type Part } from './props';
+import { shaftWallMaterial } from './cutscene/shaftLook';
 
 // The lift shaft under the base's hatch, drawn for the story's cutscenes (the cage rising from the dark). It is a
 // separate group, hidden until a scene shows it, in the hatch's own frame: its middle on the cage's axis, y = 0 at the
@@ -72,7 +73,7 @@ export function createShaft(): { group: THREE.Group; setLift(lift: number): void
   const group = new THREE.Group();
   group.name = 'shaft';
   group.visible = false;
-  const wallMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const wallMat = shaftWallMaterial(); // look C: the shaft's plate, held at build (gfx/unlit's holdWith); its lamp pool reads the shaftLamps group by that name (cutscene/shaftLook), which shaft.test pins
   const cageMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   const bulbMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   const walls = new THREE.Mesh(mergeParts(wallParts()), wallMat);

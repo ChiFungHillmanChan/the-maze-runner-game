@@ -36,7 +36,7 @@ test('R4-A13: the hold attaches to exactly the five display materials of beyond 
   const pieces = ['dawnSky', 'dawnSun', 'shaftWalls', 'shaftLampCages', 'shaftBulbs'];
   const want = new Set(pieces.map((n) => named(scene, n)));
   expect(want.size).toBe(5);
-  expect(holdDisplaySets(scene)).toBe(5);
+  expect(holdDisplaySets(scene)).toBe(4); // the shaft's walls are held at their build (cutscene/shaftLook)
   const held = [...materials(scene)].filter(isHeld);
   expect(new Set(held)).toEqual(want); // no more, no fewer
   expect(isHeld(named(beyond.group, 'slope'))).toBe(false); // lit: it goes through ACES as the world does
@@ -57,7 +57,7 @@ test('a second find holds nothing new and sets no needsUpdate; a set added later
   const scene = new THREE.Scene();
   const shaft = createShaft();
   scene.add(shaft.group);
-  expect(holdDisplaySets(scene)).toBe(3);
+  expect(holdDisplaySets(scene)).toBe(2); // the cages and the bulbs: the walls are held at their build
   const versions = [...materials(scene)].map((m) => m.version);
   expect(holdDisplaySets(scene)).toBe(0);
   expect([...materials(scene)].map((m) => m.version)).toEqual(versions);
@@ -80,7 +80,7 @@ test('holding never touches the colour, the tone mapping or the fog; setLamp sti
   })).toEqual(before);
   // Held materials are recompiled once (needsUpdate), the rest are untouched.
   const after = [...materials(scene)].map((m) => m.version);
-  expect(after.filter((v, i) => v !== versions[i])).toHaveLength(5);
+  expect(after.filter((v, i) => v !== versions[i])).toHaveLength(4); // the shaft's walls were held at their build
   shaft.setLamp(0.3);
   const walls = named(scene, 'shaftWalls') as THREE.MeshBasicMaterial;
   expect(walls.color.r).toBeCloseTo(0.08 + 0.92 * 0.3, 6);
@@ -98,6 +98,7 @@ test('the shader change: the hold once, just before the tone mapping (and so bef
   const { scene } = sets();
   holdDisplaySets(scene);
   for (const m of [...materials(scene)].filter(isHeld)) {
+    if (m === named(scene, 'shaftWalls')) continue; // held at their build, on their own key (cutscene/shaftLook's test)
     expect(m.customProgramCacheKey()).toBe(DISPLAY_HOLD_KEY);
     expect(m.onBeforeCompile).toBe(holdDisplay); // one shared function: nothing made per material
   }
