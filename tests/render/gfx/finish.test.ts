@@ -1145,7 +1145,7 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       });
       return out;
     };
-    const kinds = vi.spyOn(MainWarm.prototype, 'kinds').mockImplementation((s, into) => kindsOf(s, into));
+    const kinds = vi.spyOn(MainWarm.prototype, 'kinds').mockImplementation((_r, s, _c, into) => kindsOf(s, into));
     const spy = vi.spyOn(MainWarm.prototype, 'warm').mockImplementation((_r, s, _c, into, kind) => {
       warmed.push({ into, meshes: s.children.filter((o) => (o as THREE.Mesh).isMesh).length });
       drawnKinds.push(kind ?? '*');

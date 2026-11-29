@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
-import { MainWarm, mainKind } from '../../../src/render/gfx/mainWarm';
+import { MainWarm, lightsState, mainKind } from '../../../src/render/gfx/mainWarm';
 import { WARM_LAYER } from '../../../src/render/gfx/shadowWarm';
 import { HuskHerd } from '../../../src/render/husk/herd';
+import { threeOnFakeGl } from '../fakeThree';
 
 /** Whether `o` and every ancestor of it are shown. */
 const shown = (o: THREE.Object3D): boolean => {
@@ -112,6 +113,18 @@ function smallScene() {
   return { scene, camera, wall, wall2, page, pool, figure, core, crowd, grass, blades, course, spark, sun };
 }
 
+/** smallScene at night: the base's 3 point lights and the 6 Husk pools' (9 shown, none casting), beside the sun. */
+function nightScene() {
+  const s = smallScene();
+  const points = Array.from({ length: 9 }, (_, i) => {
+    const p = new THREE.PointLight(0xffaa66, 4, 12);
+    p.name = i < 3 ? `fire${i}` : `husk${i - 3}`;
+    s.scene.add(p);
+    return p;
+  });
+  return { ...s, points };
+}
+
 /** The scene target of the passes route: half-float, multisampled, with a depth texture. */
 const sceneTarget = (): THREE.WebGLRenderTarget =>
   new THREE.WebGLRenderTarget(1920, 1080, { type: THREE.HalfFloatType, samples: 4, depthBuffer: true, depthTexture: new THREE.DepthTexture(1920, 1080), colorSpace: THREE.NoColorSpace });
@@ -147,8 +160,8 @@ describe("the main pass's warm draw (jank-yard)", () => {
   });
 
   test('kinds: each new kind once, in the scene\'s order, hidden ones too', () => {
-    const { scene, wall, page, figure, crowd, grass, course, spark } = smallScene();
-    expect(new MainWarm().kinds(scene, null)).toEqual([wall, page, figure, crowd, grass, course, spark].map(mainKind)); // the two walls are one kind
+    const { scene, camera, wall, page, figure, crowd, grass, course, spark } = smallScene();
+    expect(new MainWarm().kinds(stub().renderer, scene, camera, null)).toEqual([wall, page, figure, crowd, grass, course, spark].map(mainKind)); // the two walls are one kind
   });
 
   test('one draw into a 1 x 1 twin of the scene target: one of each kind, shown, unculled and on the layer the camera alone sees; the lights the frame\'s, the shadow pass not run; a round trip after', () => {
@@ -215,19 +228,19 @@ describe("the main pass's warm draw (jank-yard)", () => {
     const { scene, camera, wall, wall2, page, figure, crowd, grass, course, spark } = smallScene();
     const { renderer, drawn, calls } = stub();
     const warm = new MainWarm(), of = sceneTarget();
-    const all = warm.kinds(scene, of);
+    const all = warm.kinds(renderer, scene, camera, of);
     expect(warm.warm(renderer, scene, camera, of, mainKind(figure))).toBe(true);
     const seen = (i: number): THREE.Object3D[] => drawn[i].meshes.filter((m) => m.seen).map((m) => m.o);
     expect(seen(0)).toEqual([figure]);
     expect(drawn[0].meshes.find((m) => m.o === page)!.shown).toBe(false); // what is not drawn is not shown either
     expect(calls).toEqual(['getError after 1']);
-    expect(warm.kinds(scene, of)).toEqual(all.filter((k) => k !== mainKind(figure)));
+    expect(warm.kinds(renderer, scene, camera, of)).toEqual(all.filter((k) => k !== mainKind(figure)));
     expect(warm.warm(renderer, scene, camera, of, mainKind(figure))).toBe(false);
     expect(warm.warm(renderer, scene, camera, of, 'no such kind')).toBe(false);
     expect(drawn).toHaveLength(1);
     expect(warm.warm(renderer, scene, camera, of, mainKind(wall))).toBe(true);
     expect(seen(1)).toEqual([wall]); // the walls' kind, one draw of it
-    expect(warm.kinds(scene, of)).toEqual([page, crowd, grass, course, spark].map(mainKind)); // wall2, of its kind, is marked too
+    expect(warm.kinds(renderer, scene, camera, of)).toEqual([page, crowd, grass, course, spark].map(mainKind)); // wall2, of its kind, is marked too
     expect(warm.warm(renderer, scene, camera, of)).toBe(true); // the rest, all at once, as the build's
     expect(seen(2)).toEqual([page, crowd, grass, course, spark]);
     expect(wall2.name).toBe('wall2');
@@ -239,7 +252,7 @@ describe("the main pass's warm draw (jank-yard)", () => {
     const warm = new MainWarm(), of = sceneTarget();
     expect(warm.warm(renderer, scene, camera, of)).toBe(true);
     expect(warm.warm(renderer, scene, camera, of)).toBe(false);
-    expect(warm.kinds(scene, of)).toEqual([]);
+    expect(warm.kinds(renderer, scene, camera, of)).toEqual([]);
     expect(drawn).toHaveLength(1);
     const kit = new THREE.Group(); // the people's figures, arriving in a hidden group
     kit.visible = false;
@@ -300,7 +313,7 @@ describe("the main pass's warm draw (jank-yard)", () => {
     expect(mainKind(none)).toBe(mainKind(some));
     const { renderer, drawn } = stub();
     const warm = new MainWarm(), of = sceneTarget();
-    expect(warm.kinds(scene, of)).toEqual([mainKind(some)]);
+    expect(warm.kinds(renderer, scene, camera, of)).toEqual([mainKind(some)]);
     expect(warm.warm(renderer, scene, camera, of)).toBe(true);
     const at = (i: number, o: THREE.Object3D) => drawn[i].meshes.find((m) => m.o === o)!;
     expect([at(0, none).seen, at(0, none).count]).toEqual([false, 0]); // never drawn over an empty instance buffer
@@ -337,23 +350,23 @@ describe("the main pass's warm draw (jank-yard)", () => {
     const warm = new MainWarm();
     const four = sceneTarget();
     const one = new THREE.WebGLRenderTarget(1920, 1080, { type: THREE.HalfFloatType, samples: 0, depthBuffer: true, depthTexture: new THREE.DepthTexture(1920, 1080), colorSpace: THREE.NoColorSpace });
-    const all = warm.kinds(scene, one);
+    const all = warm.kinds(renderer, scene, camera, one);
     expect(warm.warm(renderer, scene, camera, one)).toBe(true); // Medium's build: every kind into a 1-sample twin
     expect(drawn[0].target!.samples).toBe(0);
-    expect(warm.kinds(scene, one)).toEqual([]);
-    expect(warm.kinds(scene, four)).toEqual(all); // High's target: another pipeline for every one of them
-    expect(warm.kinds(scene, null)).toEqual(all); // and the canvas (the direct route)
+    expect(warm.kinds(renderer, scene, camera, one)).toEqual([]);
+    expect(warm.kinds(renderer, scene, camera, four)).toEqual(all); // High's target: another pipeline for every one of them
+    expect(warm.kinds(renderer, scene, camera, null)).toEqual(all); // and the canvas (the direct route)
     expect(warm.warm(renderer, scene, camera, four, mainKind(figure))).toBe(true);
     expect(drawn[1].target!.samples).toBe(4);
     expect(drawn[1].meshes.filter((m) => m.seen).map((m) => m.o)).toEqual([figure]);
-    expect(warm.kinds(scene, four)).toEqual(all.filter((k) => k !== mainKind(figure)));
-    expect(warm.kinds(scene, null)).toEqual(all); // the canvas's record is its own
+    expect(warm.kinds(renderer, scene, camera, four)).toEqual(all.filter((k) => k !== mainKind(figure)));
+    expect(warm.kinds(renderer, scene, camera, null)).toEqual(all); // the canvas's record is its own
     expect(warm.warm(renderer, scene, camera, four)).toBe(true); // the rest
-    expect([warm.kinds(scene, one), warm.kinds(scene, four)]).toEqual([[], []]);
+    expect([warm.kinds(renderer, scene, camera, one), warm.kinds(renderer, scene, camera, four)]).toEqual([[], []]);
     expect(warm.warm(renderer, scene, camera, one)).toBe(false); // back to Medium: its pipelines stand, nothing twice
     expect(warm.warm(renderer, scene, camera, new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType, samples: 4, depthBuffer: true, depthTexture: new THREE.DepthTexture(8, 8), colorSpace: THREE.NoColorSpace }))).toBe(false); // another target of a kind warmed
     warm.drop(); // a restored context: every program and pipeline went with the lost one
-    expect([warm.kinds(scene, one), warm.kinds(scene, four), warm.kinds(scene, null)]).toEqual([all, all, all]);
+    expect([warm.kinds(renderer, scene, camera, one), warm.kinds(renderer, scene, camera, four), warm.kinds(renderer, scene, camera, null)]).toEqual([all, all, all]);
     expect(wall.name).toBe('wall');
   });
 
@@ -380,5 +393,177 @@ describe("the main pass's warm draw (jank-yard)", () => {
     drawn[3].target!.addEventListener('dispose', () => { disposed = true; });
     warm.free();
     expect(disposed).toBe(true);
+  });
+});
+
+describe('the record is per lights state too (lightkey)', () => {
+  /** How a point light can leave the frame's lights: three's projectObject takes it only when shown, on a layer the camera sees. */
+  const leaves: [string, (l: THREE.PointLight) => void][] = [
+    ['removed', (l) => void l.removeFromParent()],
+    ['hidden', (l) => void (l.visible = false)],
+    ['put in a hidden group', (l) => {
+      const g = new THREE.Group();
+      g.visible = false;
+      l.parent!.add(g);
+      g.add(l);
+    }],
+    ['put on a layer the camera does not see', (l) => void l.layers.set(2)],
+  ];
+
+  test.each(leaves)('a lit kind warmed with 9 point lights shown is drawn again once one is %s, each lit kind once and with the frame\'s lights, the unlit not (their programs keep no lights); not again on a second warm with the same lights; nothing again back at 9', (_, leave) => {
+    const s = nightScene();
+    const { renderer, drawn } = stub();
+    const warm = new MainWarm(), of = sceneTarget();
+    expect(warm.warm(renderer, s.scene, s.camera, of)).toBe(true); // the build's, with 9
+    const one = s.points[8], parent = one.parent!;
+    leave(one);
+    expect(warm.warm(renderer, s.scene, s.camera, of)).toBe(true); // 8: every lit program's key is new
+    expect(drawn).toHaveLength(2);
+    expect(drawn[1].meshes.filter((m) => m.seen).map((m) => m.o)).toEqual([s.wall, s.figure, s.crowd, s.grass]); // not the page, the course, the spark
+    expect(drawn[1].lights.filter((l) => l.shown && l.seen).map((l) => l.o)).toEqual([s.sun, ...s.points.slice(0, 8)]); // the frame's: the ninth not lit here either
+    expect(warm.warm(renderer, s.scene, s.camera, of)).toBe(false); // the same lights: nothing twice
+    expect(warm.kinds(renderer, s.scene, s.camera, of)).toEqual([]);
+    parent.add(one); // back to 9
+    one.visible = true;
+    one.layers.set(0);
+    expect(warm.kinds(renderer, s.scene, s.camera, of)).toEqual([]);
+    expect(warm.warm(renderer, s.scene, s.camera, of)).toBe(false); // a program once linked stays on its material
+    expect(drawn).toHaveLength(2);
+  });
+
+  test('a change that leaves the lights state as it is warms nothing: a light\'s colour, intensity, distance, decay or place, an ambient light, a hidden light casting', () => {
+    const s = nightScene();
+    const { renderer, drawn } = stub();
+    const warm = new MainWarm(), of = sceneTarget();
+    expect(warm.warm(renderer, s.scene, s.camera, of)).toBe(true);
+    s.points[0].color.set(0x33ff66);
+    s.points[1].intensity = 40;
+    s.points[2].distance = 3;
+    s.points[3].decay = 1;
+    s.points[4].position.set(9, 2, -4);
+    s.sun.intensity = 0.5;
+    s.scene.add(new THREE.AmbientLight(0xffffff, 2)); // a colour, summed: no count
+    s.core.castShadow = true; // in the hidden pool: not the frame's
+    expect(warm.kinds(renderer, s.scene, s.camera, of)).toEqual([]);
+    expect(warm.warm(renderer, s.scene, s.camera, of)).toBe(false);
+    expect(drawn).toHaveLength(1);
+  });
+
+  test("which draws a lights change makes new: those whose material takes the lights, by three's materialNeedsLights (Lambert, Toon, Phong, Standard, Physical, Shadow, a ShaderMaterial with lights on, one of a mesh's materials); never Basic, a ShaderMaterial without, points, a line, a sprite", () => {
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+    const box = new THREE.BoxGeometry();
+    const mesh = (m: THREE.Material | THREE.Material[], name: string): THREE.Mesh => Object.assign(new THREE.Mesh(box, m), { name });
+    const lit = [
+      mesh(new THREE.MeshLambertMaterial(), 'lambert'), mesh(new THREE.MeshToonMaterial(), 'toon'), mesh(new THREE.MeshPhongMaterial(), 'phong'),
+      mesh(new THREE.MeshStandardMaterial(), 'standard'), mesh(new THREE.MeshPhysicalMaterial(), 'physical'), mesh(new THREE.ShadowMaterial(), 'shadow'),
+      mesh(new THREE.ShaderMaterial({ lights: true, uniforms: THREE.UniformsUtils.clone(THREE.UniformsLib.lights) }), 'shader lit'),
+      mesh([new THREE.MeshBasicMaterial(), new THREE.MeshStandardMaterial()], 'groups'),
+    ];
+    const unlit = [
+      mesh(new THREE.MeshBasicMaterial(), 'basic'), mesh(new THREE.ShaderMaterial(), 'shader'),
+      Object.assign(new THREE.Points(box, new THREE.PointsMaterial()), { name: 'points' }),
+      Object.assign(new THREE.Line(box, new THREE.LineBasicMaterial()), { name: 'line' }),
+      Object.assign(new THREE.Sprite(new THREE.SpriteMaterial()), { name: 'sprite' }),
+    ];
+    const light = new THREE.PointLight();
+    scene.add(...lit, ...unlit, light, camera);
+    const { renderer } = stub();
+    const warm = new MainWarm();
+    warm.warm(renderer, scene, camera, null);
+    light.visible = false;
+    expect(warm.kinds(renderer, scene, camera, null)).toEqual(lit.map(mainKind));
+  });
+
+  test('lightsState: what three keys a lit program by, from the frame\'s lights: each type\'s count, each type\'s casters, a spot\'s map, the light probes, and whether the shadow map is on with a caster', () => {
+    const s = nightScene();
+    const { renderer, shadowMap } = stub();
+    const state = (): string => lightsState(renderer, s.scene, s.camera);
+    const nine = state();
+    const spot = new THREE.SpotLight(), mapped = new THREE.SpotLight();
+    mapped.map = new THREE.Texture();
+    const changes: [string, () => void, () => void][] = [
+      ['a point light casting', () => void (s.points[0].castShadow = true), () => void (s.points[0].castShadow = false)],
+      ['the sun casting no more (Shadows Off)', () => void (s.sun.castShadow = false), () => void (s.sun.castShadow = true)],
+      ['the shadow map off', () => void (shadowMap.enabled = false), () => void (shadowMap.enabled = true)],
+      ['the hidden pool shown (its light with it)', () => void (s.pool.visible = true), () => void (s.pool.visible = false)],
+      ['a spot light', () => void s.scene.add(spot), () => void spot.removeFromParent()],
+      ['a hemisphere light', () => void s.scene.add(new THREE.HemisphereLight()), () => void s.scene.children.at(-1)!.removeFromParent()],
+      ['a rect area light', () => void s.scene.add(new THREE.RectAreaLight()), () => void s.scene.children.at(-1)!.removeFromParent()],
+      ['a light probe', () => void s.scene.add(new THREE.LightProbe()), () => void s.scene.children.at(-1)!.removeFromParent()],
+      ['a second directional light', () => void s.scene.add(new THREE.DirectionalLight()), () => void s.scene.children.at(-1)!.removeFromParent()],
+    ];
+    for (const [what, change, undo] of changes) {
+      change();
+      expect(state(), what).not.toBe(nine);
+      undo();
+      expect(state(), `${what}, undone`).toBe(nine);
+    }
+    s.scene.add(spot);
+    const plainSpot = state();
+    spot.removeFromParent();
+    s.scene.add(mapped);
+    expect(state()).not.toBe(plainSpot); // a spot's map is a count of its own (numSpotLightMaps)
+  });
+
+  test('the record is per target kind and lights state at once: a lights change leaves another target\'s record its own; drop clears every one', () => {
+    const s = nightScene();
+    const { renderer } = stub();
+    const warm = new MainWarm(), four = sceneTarget();
+    const one = new THREE.WebGLRenderTarget(64, 64, { type: THREE.HalfFloatType, samples: 0, depthBuffer: true, depthTexture: new THREE.DepthTexture(64, 64), colorSpace: THREE.NoColorSpace });
+    const all = warm.kinds(renderer, s.scene, s.camera, one);
+    const lit = [s.wall, s.figure, s.crowd, s.grass].map(mainKind);
+    warm.warm(renderer, s.scene, s.camera, one); // Medium's run, 9 lights
+    s.points[8].visible = false;
+    warm.warm(renderer, s.scene, s.camera, four); // High's, 8 lights
+    expect(warm.kinds(renderer, s.scene, s.camera, one)).toEqual(lit); // Medium's target under 8: its lit kinds new
+    expect(warm.kinds(renderer, s.scene, s.camera, four)).toEqual([]);
+    s.points[8].visible = true;
+    expect(warm.kinds(renderer, s.scene, s.camera, one)).toEqual([]);
+    expect(warm.kinds(renderer, s.scene, s.camera, four)).toEqual(lit); // High's target under 9: its lit kinds new
+    warm.drop();
+    expect([warm.kinds(renderer, s.scene, s.camera, one), warm.kinds(renderer, s.scene, s.camera, four)]).toEqual([all, all]);
+  });
+
+  /** A wall (lit) and a page (unlit) under 9 point lights, on three's own renderer on the fake GL. */
+  function onThree() {
+    const renderer = threeOnFakeGl();
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+    const page = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial());
+    const points = Array.from({ length: 9 }, () => new THREE.PointLight(0xffaa66, 4, 12));
+    scene.add(wall, page, ...points, camera);
+    return { renderer, scene, camera, wall, page, points, programs: (): number => renderer.info.programs!.length };
+  }
+
+  test("the cause, pinned on three's own renderer: a light-count change makes the lit material's program new at the frame's draw, the unlit one's not; back at the count before, three links nothing", () => {
+    const { renderer, scene, camera, points, programs } = onThree();
+    renderer.render(scene, camera);
+    const nine = programs();
+    points[8].visible = false;
+    renderer.render(scene, camera);
+    expect(programs()).toBe(nine + 1); // the wall's, for 8: linked in the frame (on a cold driver, its pipeline too)
+    points[8].visible = true;
+    renderer.render(scene, camera);
+    expect(programs()).toBe(nine + 1);
+  });
+
+  test("on three's own renderer: after a light-count change the warm draws the lit kind, so the frame after links no program; back at 9 the warm draws nothing and the frame links nothing", () => {
+    const { renderer, scene, camera, points, programs } = onThree();
+    const warm = new MainWarm();
+    expect(warm.warm(renderer, scene, camera, null)).toBe(true); // the build's
+    const built = programs();
+    renderer.render(scene, camera);
+    expect(programs()).toBe(built); // the warm built the frame's
+    points[8].removeFromParent(); // a run with one Husk light fewer
+    expect(warm.warm(renderer, scene, camera, null)).toBe(true);
+    expect(programs()).toBe(built + 1); // the wall's for 8, in the warm; the page's stands
+    renderer.render(scene, camera);
+    expect(programs()).toBe(built + 1); // the frame links none
+    expect(warm.kinds(renderer, scene, camera, null)).toEqual([]);
+    scene.add(points[8]);
+    expect(warm.kinds(renderer, scene, camera, null)).toEqual([]);
+    expect(warm.warm(renderer, scene, camera, null)).toBe(false);
+    renderer.render(scene, camera);
+    expect(programs()).toBe(built + 1);
   });
 });
