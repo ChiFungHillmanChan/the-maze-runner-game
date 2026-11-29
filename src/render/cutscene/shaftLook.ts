@@ -24,7 +24,7 @@ export const SHAFT_SET = 'shaftplate';
  * The lamps' pool: how far up and down the shaft it reaches (m, the falloff's e-folding length) and how bright the walls
  * are far from the lamps, as a share of the walls' colour.
  */
-export const LAMP_POOL = { reach: 6, floor: 0.35 } as const;
+export const LAMP_POOL = { reach: 12, floor: 0.55 } as const;
 
 /** The walls' key in holdWith: the box projection with the lamps' pool, one program for every wall material. */
 export const SHAFT_KEY = `${PROJECT_UV_KEY}+pool`;
