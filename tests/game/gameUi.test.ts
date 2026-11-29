@@ -6,6 +6,10 @@ import { CELL_COUNT, cellCenter, edgeCells } from '../../src/core/grid';
 import { nextNight } from '../../src/core/schedule';
 import { createWorld } from '../../src/core/world';
 import { GameUi, type MapKnowledge, type UiRun } from '../../src/game/gameUi';
+import type { DutyGuideView, Guide } from '../../src/game/guide';
+import { stationSpot } from '../../src/people/duties';
+import { TASKS, type StepAt } from '../../src/people/tasks';
+import type { GuidePoint } from '../../src/render/guideTrail';
 import { boardView, type BoardView } from '../../src/people/board';
 import { movedLastNight, rotaFor } from '../../src/people/rota';
 import { livePeople, newPeople } from '../../src/people/state';
@@ -24,16 +28,31 @@ const fakes = vi.hoisted(() => {
   class Hud {
     static last: Hud;
     readonly toasts: (string | null)[] = [];
+    /** The last update's state. */
+    state: Record<string, unknown> = {};
     constructor() {
       Hud.last = this;
     }
     update(s: { toast: string | null }): void {
       this.toasts.push(s.toast);
+      this.state = s;
     }
   }
   class Touch {
     setUse(): void {}
     setCrouched(): void {}
+  }
+  /** The task panel: no task runs, and the Today card takes it or lets it go (each call recorded). */
+  class Task {
+    static last: Task;
+    readonly state = null;
+    readonly absorbed: boolean[] = [];
+    constructor() {
+      Task.last = this;
+    }
+    absorb(on: boolean): void {
+      this.absorbed.push(on);
+    }
   }
   /** The Chart House board's panel: the lines it was last opened on, and how often it was opened. */
   class Board {
@@ -92,13 +111,13 @@ const fakes = vi.hoisted(() => {
     }
     setTouch(): void {}
   }
-  return { Stub, Hud, Touch, Board, Journal, Mini };
+  return { Stub, Hud, Touch, Task, Board, Journal, Mini };
 });
 
 vi.mock('../../src/ui/hud', async (orig) => ({ ...(await orig<object>()), Hud: fakes.Hud }));
 vi.mock('../../src/ui/touchControls', async (orig) => ({ ...(await orig<object>()), TouchSource: fakes.Touch }));
 vi.mock('../../src/ui/miniMap', async (orig) => ({ ...(await orig<object>()), MiniMap: fakes.Mini }));
-vi.mock('../../src/ui/taskHud', async (orig) => ({ ...(await orig<object>()), TaskHud: fakes.Stub }));
+vi.mock('../../src/ui/taskHud', async (orig) => ({ ...(await orig<object>()), TaskHud: fakes.Task }));
 // boardLines is the real one, counted, so a test can see when the board's lines are made.
 vi.mock('../../src/ui/chartBoard', async (orig) => {
   const real = await orig<typeof import('../../src/ui/chartBoard')>();
@@ -111,13 +130,13 @@ vi.mock('../../src/ui/overlays', async (orig) => ({ ...(await orig<object>()), P
 
 const TP: TimePoint = { day: 1, phase: 'day', t: 10 };
 
-/** A GameUi on a run that is only what its HUD update reads. */
-function gameUi(): GameUi {
+/** A GameUi on a run that is only what its HUD update reads, with `extra` (the duties, the trail) over it. */
+function gameUi(extra: Partial<UiRun> = {}): GameUi {
   const el = { append() {} };
   const uiRoot = { ownerDocument: { createElement: () => ({ ...el }) }, appendChild: <T>(c: T) => c };
   const run = {
     world: { code: [] }, memory: new MapMemory(), run: newRun(), people: livePeople(newPeople()),
-    player: { yaw: 0, stamina: 1, crouched: false, sprintScale: 1 }, night: { hideMeter: () => null },
+    player: { x: 0, z: 0, yaw: 0, stamina: 1, crouched: false, sprintScale: 1 }, night: { hideMeter: () => null }, ...extra,
   } as unknown as UiRun;
   return new GameUi(uiRoot as unknown as HTMLElement, run, () => {}, () => {});
 }
@@ -137,6 +156,52 @@ test('toasts raised in one frame all show, joined in the order raised; the next 
   ui.notify('Sound off');
   ui.updateHud(TP);
   expect(hud.toasts.slice(-2)).toEqual(['Page 1/6', 'Sound off']);
+});
+
+test('the Today card: the HUD gets the guide and its where line, the trail its path; a task takes the panel and the duty line', () => {
+  const board = stationSpot('board', TP.day, 1, 0), pile = stationSpot('woodpile', TP.day, 1, 0);
+  const spot = (at: StepAt) => stationSpot(at === 'bed' ? 'bed1' : at, TP.day, 1, 0);
+  const taskRun = { stepIndex: 1, progress: 0, carrying: true };
+  let view: DutyGuideView = {
+    duty: 'woodcutter', label: 'Woodcutting with Bram', known: true, done: false, runDay: false, task: null, start: null, board,
+  };
+  const duties = { runner: { run: null as unknown }, guideView: () => view };
+  const paths: (readonly GuidePoint[] | null)[] = [];
+  const ui = gameUi({ player: { x: board.x, z: board.z, yaw: 0, stamina: 1, crouched: false, sprintScale: 1 }, duties, trail: { setPath: (p: readonly GuidePoint[] | null) => paths.push(p) } } as unknown as Partial<UiRun>);
+  const hud = fakes.Hud.last, panel = fakes.Task.last;
+  ui.duty = 'Duty: Woodcutting with Bram';
+  const guide = () => hud.state.guide as Guide;
+
+  // The duty known and nothing of it to start: the missions' turn, and the duty line stays under the card.
+  ui.updateHud(TP, 0.016);
+  expect([guide().source, hud.state.duty, panel.absorbed.at(-1)]).toEqual(['free', 'Duty: Woodcutting with Bram', false]);
+  expect([hud.state.where, paths]).toEqual([null, []]); // no place: no trail, nothing to put away
+
+  // A task: the card takes the panel and the duty line; the where line and the trail lead to where the logs go.
+  duties.runner.run = taskRun;
+  view = { ...view, task: { def: TASKS['wood.fell'], title: 'Woodcutting with Bram', ...taskRun, target: 2, spot, repair: 'the repair' } };
+  ui.updateHud(TP, 0.016);
+  expect([guide().source, guide().target?.label, hud.state.duty, panel.absorbed.at(-1)]).toEqual(['task', 'woodpile', null, true]);
+  expect(hud.state.where).toMatch(/^[↑↗→↘↓↙←↖] woodpile · \d+ m$/);
+  expect(paths).toHaveLength(1);
+  expect(paths[0]![0]).toEqual({ x: board.x, z: board.z });
+  expect(paths[0]!.at(-1)).toEqual(pile);
+  // The next frames: the same guide, no path laid again (the same target and cell).
+  const first = guide();
+  ui.updateHud(TP, 0.016);
+  ui.updateHud(TP, 0.016);
+  expect([guide(), paths.length]).toEqual([first, 1]);
+  // A count lands: the card at once, not on its next tick.
+  taskRun.progress = 1;
+  view = { ...view, task: { ...view.task!, progress: 1 } };
+  ui.updateHud(TP, 0.016);
+  expect(guide().steps[1].count).toBe('1 / 2');
+
+  // The task done and the duty with it: no place, so the trail is put away, and the panel let go.
+  duties.runner.run = null;
+  view = { ...view, task: null, done: true };
+  ui.updateHud(TP, 0.016);
+  expect([guide().source, paths.at(-1), panel.absorbed.at(-1), hud.state.duty]).toEqual(['free', null, false, 'Duty: Woodcutting with Bram']);
 });
 
 // The Chart House board and the journal: never both, and the board never a night stale.

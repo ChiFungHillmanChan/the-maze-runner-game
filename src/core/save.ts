@@ -101,6 +101,8 @@ export interface Settings {
   /** Master volume, 0..1. */
   volume: number;
   quality: QualitySetting;
+  /** The guide's footprint trail on the ground (the Today card shows either way). */
+  guideTrail: boolean;
 }
 
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
@@ -329,7 +331,7 @@ export function importSave(text: string): { save: SaveData; marks: Stroke[] } | 
 
 export function defaultSettings(): Settings {
   const d = CONFIG.SETTINGS;
-  return { sensitivity: d.sensitivity, invertY: d.invertY, volume: d.volume, quality: d.quality };
+  return { sensitivity: d.sensitivity, invertY: d.invertY, volume: d.volume, quality: d.quality, guideTrail: d.guideTrail };
 }
 
 /** The stored settings; any field missing or out of range takes its default, and so does everything on bad JSON. */
@@ -343,11 +345,12 @@ export function loadSettings(kv: KV | null): Settings {
   if (typeof s.invertY === 'boolean') out.invertY = s.invertY;
   if (inRange(s.volume, 0, 1)) out.volume = s.volume;
   if (isQuality(s.quality)) out.quality = s.quality;
+  if (typeof s.guideTrail === 'boolean') out.guideTrail = s.guideTrail;
   return out;
 }
 
 export function saveSettings(kv: KV | null, s: Settings): boolean {
-  return write(kv, SETTINGS_KEY, { sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume, quality: s.quality });
+  return write(kv, SETTINGS_KEY, { sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume, quality: s.quality, guideTrail: s.guideTrail });
 }
 
 /** Whether `s` is a stroke this version drew: an even count of 2..2*maxPoints numbers, all finite and on the map. */

@@ -21,6 +21,7 @@ import { buildBase, type BaseProps } from '../render/base';
 import type { CharacterKit } from '../render/characters';
 import type { GraphicsController } from '../render/gfx/controller';
 import { legacyTier } from '../render/gfx/settings';
+import { GuideTrail } from '../render/guideTrail';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
 import type { Tier } from '../render/quality';
 import { createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
@@ -186,6 +187,13 @@ export class Game {
   readonly cutscene: CutscenePlayer;
   /** The story (game/story): its beats, cues and staging, stepped after the cutscenes. */
   readonly storySystem: StorySystem;
+  /**
+   * The guide's footprint trail (render/guideTrail) to the Today card's target, laid by GameUi. In the scene from the
+   * build's first compile, so its program never links mid-run; hidden while Settings has it off.
+   */
+  readonly trail: GuideTrail;
+  /** Whether the trail is on, as last told it from Settings. */
+  private trailOn: boolean;
   /** The name entry (ui/nameEntry), built the first time the story asks for the name: after the session's pause menu. */
   private nameEntry: NameEntry | null = null;
   /** The cutscenes' bars, subtitles and skip ring (ui/cutscene), built when the first scene shows. */
@@ -294,6 +302,10 @@ export class Game {
         timePoint: () => this.clock.timePoint(), notify: (text) => this.ui.notify(text), won: () => this.flow({ kind: 'win' }),
       });
       const storyProps = new StoryPropsView(this.view.scene); // the trap's light is in the scene from the first compile (Task 18)
+      this.trail = new GuideTrail(); // the guide's prints: in the scene from the first compile, hidden until a path
+      this.view.scene.add(this.trail.root);
+      this.trailOn = opts.settings.guideTrail;
+      this.trail.setEnabled(this.trailOn);
       // The ending's world beyond the door is seen through the open exit: its light plane makes way, and the outer wall
       // behind it opens on the doorway (Task 18), from the frame the story shows the slope (BEYOND_SHOWN) to the run's
       // end, as the slope itself stays (StorySystem's latch).
@@ -320,7 +332,9 @@ export class Game {
         dt: 0, tp: this.clock.timePoint(), player: this.player, hidden: false, silentSteps: false, husks: this.night.active, movers: this.maze.moving,
       };
 
-      const run: UiRun = { world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night, people: this.people };
+      const run: UiRun = {
+        world: this.world, memory: this.memory, run: this.run, player: this.player, night: this.night, people: this.people, trail: this.trail,
+      };
       this.ui = new GameUi(opts.uiRoot, run, () => this.panelWon(), () => this.panelWrong());
       const canvas = renderer.domElement;
       this.input = new Input(canvas, canvas.ownerDocument, this.ui.touchSource);
@@ -344,6 +358,7 @@ export class Game {
       });
       // A day the player runs has no board duty. Set before the first step: the duties work a day's duty out once.
       this.duties.runsToday = (day) => runnerStatusOn(this.runner, day) !== 'none';
+      run.duties = this.duties; // the Today card reads the day's duty and the task running
       const life = new BaseLife({
         seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, base: this.base,
         timePoint: () => this.clock.timePoint(), audio: this.audio, notify, journalOpen,
@@ -399,6 +414,10 @@ export class Game {
           () => this.control?.dispose(),
           () => this.peopleSystem?.dispose(),
           () => this.ui?.dispose(),
+          () => {
+            this.trail?.root.removeFromParent();
+            this.trail?.dispose();
+          },
           () => this.view.dispose(),
         ]);
       } catch {
@@ -471,6 +490,11 @@ export class Game {
       () => this.debug?.dispose(),
       () => this.nameEntry?.dispose(),
       () => this.ui.dispose(),
+      () => {
+        // Out of the scene first, so the scene's own disposal never meets the trail's freed buffers.
+        this.trail.root.removeFromParent();
+        this.trail.dispose();
+      },
       () => this.view.dispose(),
       () => disposeObjects(...this.pageProps), // taken pages are no longer in the scene
     ]);
@@ -502,7 +526,7 @@ export class Game {
       this.drawDt = this.drawRealDt = 0;
     }
     const tp = this.clock.timePoint();
-    this.ui.updateHud(tp);
+    this.ui.updateHud(tp, clampDt(elapsed)); // on real seconds: the card and its trail keep up through a pause or a talk
     if (this.run.status === 'playing') { // not `paused`: read before update, it misses the frame that ends the run
       const sound = this.sound; // after draw: its applyPoses lists the pieces moving as of the last frame drawn
       sound.dt = dt;
@@ -919,6 +943,10 @@ export class Game {
     this.base.update(this.windSeconds);
     this.night.animate(dt);
     this.view.setLantern(this.night.lanternOn);
+    // The trail: on or off as Settings has it now, and its glow on the view's real seconds, as the wind's.
+    const trailOn = this.opts.settings.guideTrail;
+    if (trailOn !== this.trailOn) this.trail.setEnabled((this.trailOn = trailOn));
+    this.trail.update(realDt, this.player);
 
     const p = this.player;
     // The grind shakes only the rendered camera; the player's own position never sees it.
