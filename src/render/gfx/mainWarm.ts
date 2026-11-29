@@ -151,6 +151,22 @@ function isNew(renderer: THREE.WebGLRenderer, o: Drawable, record: Warmed): bool
   return false;
 }
 
+/**
+ * three's lookup of `o`'s programs under the lights `camera` sees in `scene` now, for the render target set: its
+ * renderer.compile, in the form that compiles an object for a scene it is in (the scene's lights, fog and environment),
+ * for `o` alone. Its children are set aside for it, so no other draw's material is pointed at another program; each
+ * is put back, whether the compile throws or not. A program three holds none of for those lights is linked here.
+ */
+function lookUpAlone(renderer: THREE.WebGLRenderer, o: Drawable, camera: THREE.Camera, scene: THREE.Scene): void {
+  const children = o.children;
+  o.children = [];
+  try {
+    renderer.compile(o, camera, scene);
+  } finally {
+    o.children = children;
+  }
+}
+
 /** The program three holds for each unlit material of `draws` now (heldBy). */
 function programsHeld(renderer: THREE.WebGLRenderer, draws: Iterable<Drawable>): Map<THREE.Material, object | undefined> {
   const out = new Map<THREE.Material, object | undefined>();
@@ -202,9 +218,15 @@ export class MainWarm {
    * unlit material's program is noted at each of its draws (an onAfterRender of the first's), with the one three held
    * before. All of it is put back, the render target, the scissor, the hooks and the shadow map's
    * switches too, whether the draw throws or not; one that throws warms nothing. With `kind` (mainKind), that kind alone
-   * is drawn and marked, if it is new: a step of the warm in play, a kind a step (gfx/finish, jtidy).
+   * is drawn and marked, if it is new: a step of the warm in play, a kind a step (gfx/finish, jtidy). With `lookUp`,
+   * each first draw with an unlit material is looked up under the draw's lights first (lookUpAlone), so three draws it
+   * with the program those lights key, not the one it held: a step while the frames draw other lights than the warm's
+   * (gfx/finish's shadow switch held, shadowswitch). Its record keeps both, the one held before and the one drawn, so a
+   * later lookup to either (a compile, or the switch back) draws a program drawn already.
    */
-  warm(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, into: THREE.WebGLRenderTarget | null, kind?: string): boolean {
+  warm(
+    renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, into: THREE.WebGLRenderTarget | null, kind?: string, lookUp = false,
+  ): boolean {
     const firsts = new Map<string, Drawable>();
     const all: Drawable[] = [];
     const lights: THREE.Light[] = [];
@@ -298,6 +320,7 @@ export class MainWarm {
         renderer.setScissorTest(true);
       }
       const heldThen = programsHeld(renderer, firsts.values()); // before the draw: the warm leaves three a variant of each for here
+      if (lookUp) for (const o of firsts.values()) if (materialsOf(o).some(unlit)) lookUpAlone(renderer, o, camera, scene);
       renderer.render(scene, camera);
       renderer.getContext().getError(); // a round trip: the GPU process has built what the draw needed
       for (const o of all) warmed(o).draws.set(o, o.material);

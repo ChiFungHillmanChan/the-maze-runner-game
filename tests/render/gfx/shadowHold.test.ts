@@ -96,11 +96,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** The rig's unlit materials: four programs, each of a key of its own. */
+const UNLIT: THREE.MeshBasicMaterialParameters[] = [{}, { alphaTest: 0.5 }, { side: THREE.DoubleSide }, { transparent: true, side: THREE.DoubleSide }];
+
 /**
  * A run on `preset` on three's renderer, as the scene kit draws it: the Finish bound with the run's sun as its caster
  * (createScene's bind), the sun casting and the shadow map on as applyGraphics sets them (`shadows`: the preset's own
  * unless said), the plan finishPlan's. Its scene: the sun, a sky light, a casting stone wall, `walls` more of their own
- * materials (each a main kind, all one program), lit ground and an unlit page, all unculled. `frame(ms)` is a frame
+ * materials (each a main kind, all one program), lit ground and four unlit things of four programs (UNLIT: as the
+ * sky, the mist and the veil are, one see-through and two-sided, so three draws it twice and looks it up at each), all
+ * unculled. `frame(ms)` is a frame
  * `ms` after the last on the Finish's clock, each recording the switch the scene was drawn with; `set(on, plan?)` is a Shadows
  * change as applyGraphics makes it, then the plan's apply where given, then the scene kit's warmAfterChange; `compile()` is Game's compileAll after it.
  */
@@ -124,7 +129,7 @@ function run(preset: Preset, opts: { float: boolean; parallel?: boolean; walls?:
   mesh(new THREE.MeshStandardMaterial(), true);
   for (let i = 0; i < (opts.walls ?? 0); i++) mesh(new THREE.MeshStandardMaterial(), true);
   mesh(new THREE.MeshLambertMaterial(), false);
-  mesh(new THREE.MeshBasicMaterial(), false);
+  for (const p of UNLIT) mesh(new THREE.MeshBasicMaterial(p), false);
   const camera = new THREE.PerspectiveCamera();
   const light: LightShare = { night: 0, dim: 1, sun: 1 };
   const v = presetValues(preset, desk);
@@ -319,6 +324,84 @@ describe('shadowswitch: a shadows change in play waits for its warm, as a target
     }
     expect(g.frames[g.frames.length - 1].shadows).toBe(false);
     expect([g.seen.linksIn, g.seen.firstIn]).toEqual([before.linksIn, before.firstIn]);
+  });
+
+  test('the round trip, Off then back On, each swap done with the menu up and Resumed after: no frame\'s scene draw links a program or draws one for the first time, the unlit ones too (three looks an unlit material up for no lights change), with and without parallel links', async () => {
+    for (const parallel of [false, true]) {
+      const hand = idleByHand();
+      const g = run('medium', { float: true, parallel });
+      await g.build();
+      g.frame(16);
+      g.frame(250);
+      const before = { ...g.seen };
+      for (const on of [false, true]) {
+        g.set(on);
+        g.compile();
+        for (let i = 0; i < 20 && g.frame(250).shadows !== on; i++) {
+          await polled();
+          await hand.idle();
+        }
+        expect(g.frames[g.frames.length - 1].shadows, `parallel ${parallel}, ${on ? 'on' : 'off'}`).toBe(on);
+        for (let i = 0; i < 3; i++) g.frame(16); // Resume
+        expect([g.seen.linksIn, g.seen.firstIn, g.seen.waited], `parallel ${parallel}, ${on ? 'on' : 'off'}`).toEqual([before.linksIn, before.firstIn, 0]);
+        g.frame(250); // the menu up again
+      }
+      for (const end of ends) end();
+      ends = [];
+    }
+  });
+
+  test('a whole-scene compile in play after the swap (the people\'s kit landing late, keep-smooth\'s Glow step rerouting): the frame after it draws no program for the first time, the unlit ones too, with and without parallel links', async () => {
+    for (const parallel of [false, true]) {
+      const hand = idleByHand();
+      const g = run('medium', { float: true, parallel });
+      await g.build();
+      g.frame(16);
+      g.frame(250);
+      g.set(false);
+      g.compile();
+      for (let i = 0; i < 20 && g.frame(250).shadows; i++) {
+        await polled();
+        await hand.idle();
+      }
+      expect(g.frames[g.frames.length - 1].shadows, `parallel ${parallel}`).toBe(false);
+      for (let i = 0; i < 3; i++) g.frame(16); // Resume
+      const before = { ...g.seen };
+      g.compile(); // Game's compileAll, in the frame's own rAF task
+      g.frame(16);
+      expect([g.seen.linksIn, g.seen.firstIn, g.seen.waited], `parallel ${parallel}`).toEqual([before.linksIn, before.firstIn, 0]);
+      for (const end of ends) end();
+      ends = [];
+    }
+  });
+
+  test('in play, a kind a slice: a step that looks an unlit draw up under the switch asked points no other draw at another program: an unlit child of its own program keeps the frames\' till its own step, so no frame between first-draws it', async () => {
+    for (const parallel of [false, true]) {
+      const hand = idleByHand();
+      const g = run('medium', { float: true, parallel });
+      const parent = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ color: 0x808080 }));
+      const child = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ side: THREE.BackSide }));
+      parent.frustumCulled = child.frustumCulled = false;
+      parent.add(child);
+      g.scene.add(parent);
+      await g.build();
+      g.frame(16);
+      const before = { ...g.seen };
+      g.set(false);
+      g.compile();
+      g.frame(16);
+      await polled();
+      for (let i = 0; i < 40 && g.frames[g.frames.length - 1].shadows; i++) {
+        g.clock.now += 4; // a slice just after a frame of play
+        await hand.idle();
+        g.frame(16);
+        await polled();
+      }
+      expect(g.frames[g.frames.length - 1].shadows, `parallel ${parallel}`).toBe(false);
+      expect([g.seen.linksIn, g.seen.firstIn, g.seen.waited], `parallel ${parallel}`).toEqual([before.linksIn, before.firstIn, 0]);
+      for (const end of ends) end();
+      ends = [];
+    }
   });
 
   test('a route change with it (Medium to Low with Custom Shadows Off: the passes to the direct): the frames draw on into the scene target with the shadows on while the canvas kinds warm under them off, a kind at each frame\'s start; both swap together in a slice; no frame\'s scene draw links or first-draws a program', async () => {

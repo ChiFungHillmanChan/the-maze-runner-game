@@ -1603,7 +1603,9 @@ export class Finish {
           job.parked = true; // a compile in flight may still be building them: the last to settle carries the job on
           return false;
         }
-        if (kinds.length > 0) this.mainWarm.warm(r, scene, camera, into, kinds[0]);
+        // While a shadow switch waits, the frames' unlit materials hold the held switch's programs (compileHeld), which
+        // three keeps for a lights change: each kind's are looked up under the switch asked and drawn (MainWarm's lookUp)
+        if (kinds.length > 0) this.mainWarm.warm(r, scene, camera, into, kinds[0], this.heldShadows !== null);
         more = kinds.length > 1;
       }
     } catch (e) {
