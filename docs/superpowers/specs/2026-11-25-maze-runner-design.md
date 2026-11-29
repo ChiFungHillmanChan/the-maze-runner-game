@@ -1,7 +1,6 @@
 # Shiftwall: 3D Moving-Maze Game (design)
 
 Date: 2026-11-25
-Folder: `~/Desktop/maze-runner`
 Working title: **Shiftwall** (my call, easy to rename)
 
 ## 1. Intent
