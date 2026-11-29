@@ -142,3 +142,9 @@ test('HUD text reads at 4.5:1 on a chip over a white frame', () => {
   const [hi, lo] = [lum(text), lum(under)].sort((x, y) => y - x);
   expect((hi + 0.05) / (lo + 0.05)).toBeGreaterThanOrEqual(4.5);
 });
+
+test('an open sheet sends the HUD story lines and bars aside, a conversation the bottom bars', () => {
+  const css = STYLES.replace(/\/\*[\s\S]*?\*\//g, '');
+  expect(css).toMatch(/\.game-ui:has\(:is\(\.journal, \.chart-board, \.page-overlay, \.exit-panel\):not\(\[hidden\]\)\) :is\(\.hud-objective, \.hud-duty, \.task-hud, \.hud-prompt-group, \.hud-bottom\) \{\s*visibility: hidden;/);
+  expect(css).toMatch(/\.game-ui:has\(\.dialogue:not\(\[hidden\]\)\) \.hud-bottom \{\s*visibility: hidden;/);
+});
