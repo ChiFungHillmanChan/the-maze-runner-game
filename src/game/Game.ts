@@ -1,5 +1,6 @@
 import { Color, type Object3D, type WebGLRenderer } from 'three';
 import type { AudioEngine } from '../audio/audio';
+import type { MusicDirector, MusicFrame } from '../audio/musicDirector';
 import { Soundscape, type SoundFrame } from '../audio/soundscape';
 import { CONFIG } from '../config';
 import { GameClock, clockJumped, type ClockEvent, type TimePoint } from '../core/clock';
@@ -8,6 +9,7 @@ import { MapMemory } from '../core/mapMemory';
 import { exitUnlocked, newRun, type RunState } from '../core/rules';
 import type { Stroke } from '../core/mapMarks';
 import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type SaveData, type Settings } from '../core/save';
+import { isYard, sectorOfCell } from '../core/sectors';
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
 import type { NpcId } from '../people/cast';
@@ -82,6 +84,11 @@ function freeAll(parts: readonly (() => void)[]): void {
 /** Real seconds to fade to black when falling asleep, and when caught; then wake (or reload) under the black. */
 const SLEEP_FADE_OUT = 1.2;
 const CAUGHT_FADE_OUT = 1.5;
+/**
+ * Real seconds from a run's first frame drawn to the base music's pieces starting to load, so the first frames never
+ * share the network or the decoder with them (spec: nothing is fetched before the run's first frames are stable).
+ */
+export const MUSIC_ARM_AFTER = 3;
 /** The light the ending is drawn in once the slope beyond the door shows: the morning's (render/beyond's dawn). */
 const ENDING_LIGHT: TimePoint = { day: 1, phase: 'day', t: 0 };
 /** A hidden player is locked in place and skips collision: no wall slides through a hide spot. */
@@ -140,6 +147,17 @@ export interface GameOptions {
    * loaded, and if the load fails the run plays on without them.
    */
   characters: Promise<CharacterKit>;
+  /**
+   * The session's music director (audio/musicDirector), one for the page: each frame of play tells it the time, the
+   * place and what holds the run, and the run's end (a win, a loss, a death's reload, a quit) stops it.
+   */
+  music: Pick<MusicDirector, 'update' | 'stop'>;
+  /**
+   * Lets the base music's pieces load (PieceLoader.arm) once the sound's graph is built, and says whether it has: false
+   * till then, as a decode before the graph fails (ruling R24). Asked from MUSIC_ARM_AFTER s after the run's first frame
+   * drawn, each frame until it answers true.
+   */
+  armMusic(): boolean;
 }
 
 /** One run, from its first frame to dispose(). */
@@ -217,6 +235,11 @@ export class Game {
   private readonly soundscape: Soundscape;
   /** The soundscape's frame: the live player, Husks and moving pieces, with the rest refreshed in place each frame. */
   private readonly sound: SoundFrame;
+  /** The music director's frame, refreshed in place each frame of play (updateMusic). */
+  private readonly musicFrame: MusicFrame = { now: 0, tp: { day: 1, phase: 'day', t: 0 }, place: 'base', zone: -1, talking: false, cutscene: false };
+  /** The rAF time (ms) of the run's first frame drawn, -1 before it; and whether the session has armed the music's loading. */
+  private firstDrawn = -1;
+  private musicArmed = false;
   private readonly dust = new WallDust();
   /** Indexed by page - 1. */
   private readonly pageProps: Object3D[];
@@ -487,6 +510,7 @@ export class Game {
       () => this.night.reset(),
       () => this.night.dispose(), // the Husks' herd out of the scene before view.dispose frees what is left in it
       () => this.soundscape.stop(),
+      () => this.opts.music.stop(),
       () => this.debug?.dispose(),
       () => this.nameEntry?.dispose(),
       () => this.ui.dispose(),
@@ -520,6 +544,7 @@ export class Game {
     this.drawDt = held ? 0 : this.drawDt + dt;
     this.drawRealDt = held ? 0 : this.drawRealDt + realDt;
     if (this.control.drawDue(now, held)) {
+      if (this.firstDrawn < 0) this.firstDrawn = now;
       this.keepQuality(this.played); // keep-smooth judges the frames drawn, not those the frame-rate limit skips
       this.played = 0;
       this.draw(clampDt(this.drawDt), clampDt(this.drawRealDt), paused !== null);
@@ -534,11 +559,38 @@ export class Game {
       sound.hidden = this.night.hiddenIn >= 0;
       sound.silentSteps = this.ui.blackout.active || this.doors.escaping;
       this.soundscape.update(sound);
+      this.updateMusic(tp);
     }
+    this.armMusicLater(now);
     this.debug?.update(now, tp, this.player, this.timeScale, this.run.pages, this.night, this.run);
 
     this.stats?.record(now, elapsed, performance.now() - workStart, this.view.renderer.info);
   };
+
+  /**
+   * The music director's frame (audio/musicDirector): the audio clock, the time, the place by the cell stood in (the Yard
+   * is the base, as the story's own test has it: storyHost's buildCtx), the zone of that cell, and whether a talk or a
+   * scene holds the run, which the director ducks the music under.
+   */
+  private updateMusic(tp: TimePoint): void {
+    const f = this.musicFrame, cell = worldToCell(this.player.x, this.player.z);
+    f.now = this.audio.now();
+    f.tp = tp;
+    f.place = cell >= 0 && isYard(cell) ? 'base' : 'maze';
+    f.zone = sectorOfCell(cell);
+    f.talking = this.peopleSystem.talkingTo !== null;
+    f.cutscene = this.cutscene.playingId !== null;
+    this.opts.music.update(f);
+  }
+
+  /**
+   * From MUSIC_ARM_AFTER s after the run's first frame drawn, asks the session to let the base music's pieces load,
+   * each frame until it says it has (it waits for the sound's graph: ruling R24), then never again.
+   */
+  private armMusicLater(now: number): void {
+    if (this.musicArmed || this.firstDrawn < 0 || now - this.firstDrawn < MUSIC_ARM_AFTER * 1000) return;
+    this.musicArmed = this.opts.armMusic();
+  }
 
   /** The old graphics tier the values in force draw like (legacyTier), for what still goes by tiers (the people's figures). */
   private graphicsTier(): Tier {
@@ -910,6 +962,7 @@ export class Game {
     this.ui.endRun();
     this.run.status = won ? 'won' : 'lost';
     this.soundscape.stop();
+    this.opts.music.stop();
     this.control.freeLock();
     const { caught, nightsOutside } = this.run;
     const summary: RunSummary = { won, day: hudDay(this.clock.timePoint()), pages: this.pagesFound(), nightsOutside, caught, seed: this.seed };

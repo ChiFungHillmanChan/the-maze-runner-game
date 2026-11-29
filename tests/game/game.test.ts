@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest';
+import type { MusicFrame } from '../../src/audio/musicDirector';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { loadSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
-import { Game, type GameOptions } from '../../src/game/Game';
+import { SECTOR_OF_CELL, isYard } from '../../src/core/sectors';
+import { Game, MUSIC_ARM_AFTER, type GameOptions } from '../../src/game/Game';
 import type { UiRun } from '../../src/game/gameUi';
 import type { InputFrame } from '../../src/game/input';
 import { PeopleSystem } from '../../src/game/people';
@@ -22,7 +24,7 @@ import { mission, type MissionId } from '../../src/story/ids';
 import { newStory } from '../../src/story/state';
 import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
-import { SIDE_UNIT, anchorOf, cellCenter } from '../../src/core/grid';
+import { SIDE_UNIT, anchorOf, cellCenter, worldToCell } from '../../src/core/grid';
 import { BASE_PROPS, BEDROLL_ANCHOR, toWorld } from '../../src/core/baseLayout';
 import type { ExitProp } from '../../src/render/props';
 import { skyAt } from '../../src/render/sky';
@@ -366,7 +368,10 @@ function memoryKv(): KV & { writes: number } {
  * A New Game on seed 5 in slot 3 (or a Continue of `save`, on `kv`), driven a frame at a time; `writes` counts what went
  * into storage.
  */
-function rig(over: { save?: SaveData; kv?: KV & { writes: number }; characters?: Promise<unknown>; renderer?: object; graphics?: object } = {}) {
+function rig(over: {
+  save?: SaveData; kv?: KV & { writes: number }; characters?: Promise<unknown>; renderer?: object; graphics?: object; audio?: object; music?: object;
+  armMusic?: () => boolean;
+} = {}) {
   const kv = over.kv ?? memoryKv();
   /** What the session heard: each end's summary, and the save each death handed it to reload. */
   const ended: RunSummary[] = [], deaths: SaveData[] = [];
@@ -392,9 +397,10 @@ function rig(over: { save?: SaveData; kv?: KV & { writes: number }; characters?:
   };
   const renderer = (over.renderer ?? own) as typeof own; // tests/render's stand-in, for the real scene kit
   const graphics = (over.graphics ?? fakeGraphics()) as ReturnType<typeof fakeGraphics>; // or the session's own
-  const audio = new Proxy({}, { get: () => () => {} });
+  const audio = over.audio ?? new Proxy({}, { get: () => () => {} });
   const opts = {
     uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, save: over.save ?? null, settings: SETTINGS, touch: false, graphics, characters: over.characters ?? new Promise(() => {}),
+    music: over.music ?? { update() {}, stop() {} }, armMusic: over.armMusic ?? (() => true),
     hooks: { menuOpen: () => false, onPause() {}, onEnd: (e: RunSummary) => void ended.push(e), onDeath: (last: SaveData) => void deaths.push(last) },
   } as unknown as GameOptions;
   const game = new Game(opts);
@@ -1928,5 +1934,119 @@ describe("jtidy fix round 2: a graphics change in play that no compile follows w
     for (let i = 0; i < 90; i++) await run.frame();
     expect(run.compiles()).toBe(compiles);
     castAfterTheirWarm(run, from);
+  });
+});
+
+describe('the music (Task 10): the run drives the session\'s director', () => {
+  /** The session's director as a run sees it: the frames it heard (copies: Game refreshes one frame in place) and its stops. */
+  function director() {
+    return {
+      frames: [] as MusicFrame[],
+      stops: 0,
+      update(f: MusicFrame): void {
+        this.frames.push({ ...f, tp: { ...f.tp } });
+      },
+      stop(): void {
+        this.stops++;
+      },
+    };
+  }
+  /** The sound with an audio clock that reads `at.now`; every other call does nothing. */
+  const clocked = (at: { now: number }) => new Proxy({}, { get: (_, k) => (k === 'now' ? () => at.now : () => {}) });
+
+  test("each frame of play: the audio clock, the time, and the place by the cell stood in, the Yard by day as the base and zone 2 as the maze's zone 2", () => {
+    const d = director(), at = { now: 12.5 };
+    const r = rig({ music: d, audio: clocked(at) }), g = r.game;
+    r.tick(0);
+    r.tick();
+    expect(isYard(worldToCell(g.player.x, g.player.z))).toBe(true); // a New Game wakes in the Yard, by day
+    expect(d.frames.at(-1)).toEqual({ now: 12.5, tp: g.clock.timePoint(), place: 'base', zone: -1, talking: false, cutscene: false });
+    expect(d.frames).toHaveLength(2); // one a frame
+    // Out in zone 2, by day.
+    const cell = SECTOR_OF_CELL.findIndex((zone, c) => zone === 2 && !isYard(c));
+    Object.assign(g.player, cellCenter(cell));
+    at.now = 13;
+    r.tick();
+    expect(worldToCell(g.player.x, g.player.z)).toBe(cell);
+    expect(g.clock.timePoint().phase).toBe('day');
+    expect(d.frames.at(-1)).toMatchObject({ now: 13, place: 'maze', zone: 2, talking: false, cutscene: false });
+  });
+
+  test('a talk open and a scene playing reach the director, which ducks the music under them', () => {
+    const d = director(), r = rig({ music: d }), g = r.game;
+    r.tick(0);
+    r.tick();
+    const pose = g.peopleSystem.sim.poses.find((p) => p.id !== 'sol' && p.activity !== 'hurt')!;
+    g.peopleSystem.use({ kind: 'talk', npc: pose.id }, { tp: g.clock.timePoint() } as StepFrame);
+    expect(g.peopleSystem.talkingTo).toBe(pose.id);
+    r.tick();
+    expect(d.frames.at(-1)).toMatchObject({ talking: true, cutscene: false });
+    g.peopleSystem.endTalk();
+    vi.spyOn(g.cutscene, 'playingId', 'get').mockReturnValue('arrival');
+    r.tick();
+    expect(d.frames.at(-1)).toMatchObject({ talking: false, cutscene: true });
+  });
+
+  test("the run's end stops the director, and no frame reaches it after; a death's reload (dispose) stops it too", () => {
+    const d = director(), r = rig({ music: d }), g = r.game;
+    r.tick(0);
+    r.tick();
+    expect(d.stops).toBe(0);
+    (g as unknown as { endRun(e: Ending): void }).endRun({ out: [], stayed: [], lost: [] }); // won: the end screen
+    expect(r.ended).toHaveLength(1);
+    expect(d.stops).toBe(1);
+    const heard = d.frames.length;
+    r.tick();
+    expect(d.frames).toHaveLength(heard);
+    // A run put away mid-play (a death's reload, a quit, a load from the title) stops it as it frees its sounds.
+    const d2 = director(), r2 = rig({ music: d2 });
+    r2.tick(0);
+    r2.tick();
+    r2.game.dispose();
+    expect(d2.stops).toBe(1);
+  });
+
+  test(`the base pieces' loading is armed ${MUSIC_ARM_AFTER} s after the run's first frame drawn, asked each frame until the session says it has (the sound's graph built: ruling R24), then never again`, () => {
+    const answers = [false, false, true];
+    const arm = vi.fn(() => answers.shift() ?? true);
+    const r = rig({ armMusic: arm });
+    r.control.due = () => false; // no frame drawn yet: the clock waits for the first
+    r.tick(0);
+    r.tick(1000);
+    r.tick(MUSIC_ARM_AFTER * 1000);
+    expect(arm).not.toHaveBeenCalled();
+    r.control.due = () => true;
+    r.tick(); // the first frame drawn
+    r.tick(MUSIC_ARM_AFTER * 1000 - 50);
+    expect(arm).not.toHaveBeenCalled();
+    r.tick(50); // MUSIC_ARM_AFTER s after it
+    expect(arm).toHaveBeenCalledTimes(1);
+    r.tick();
+    r.tick();
+    expect(arm).toHaveBeenCalledTimes(3); // the graph built on the third ask
+    for (let i = 0; i < 5; i++) r.tick();
+    expect(arm).toHaveBeenCalledTimes(3);
+  });
+
+  test('the debug B key jumps to the runners back, where the speed-up begins: today\'s, else the next day\'s through its dawn', () => {
+    vi.stubGlobal('location', { search: '?debug=1' });
+    try {
+      const r = rig(), g = r.game;
+      r.tick(0);
+      r.tick();
+      const press = (): void => fakes.Overlay.last.keys.get('B')!();
+      press();
+      expect(g.clock.timePoint()).toEqual({ day: 1, phase: 'day', t: CONFIG.RUNNERS.back });
+      r.tick();
+      press(); // already past it: the next day's, and the dawn it crosses saves as a dawn does
+      expect(g.clock.timePoint()).toEqual({ day: 2, phase: 'day', t: CONFIG.RUNNERS.back });
+      expect(g.lastSave.cycle).toBe(1);
+      g.clock.jumpTo({ day: 2, phase: 'dusk', t: 10 });
+      press();
+      expect(g.clock.timePoint()).toEqual({ day: 3, phase: 'day', t: CONFIG.RUNNERS.back });
+      expect(g.lastSave.cycle).toBe(2);
+    } finally {
+      vi.stubGlobal('location', { search: '' });
+    }
   });
 });

@@ -1,6 +1,6 @@
 import type { AudioEngine } from '../audio/audio';
 import { CONFIG } from '../config';
-import type { GameClock } from '../core/clock';
+import type { GameClock, TimePoint } from '../core/clock';
 import type { RunState } from '../core/rules';
 import type { PeopleSim } from '../people/sim';
 import { SCENE_IDS } from '../story/ids';
@@ -12,6 +12,15 @@ import type { NightFlow } from './nightFlow';
 import type { PlayerState } from './player';
 import { dawnCrossed, type FlowEvent } from './runFlow';
 import { debugScream } from './scream';
+
+/**
+ * Where the debug B key puts the clock: the runners back (CONFIG.RUNNERS.back s into a day), where the maze music's
+ * speed-up begins. Today's while the day is short of it, else the next day's, so it never steps back in time.
+ */
+export function runnersBackJump(tp: TimePoint): TimePoint {
+  const back = CONFIG.RUNNERS.back;
+  return { day: tp.phase === 'day' && tp.t < back ? tp.day : tp.day + 1, phase: 'day', t: back };
+}
 
 /** Exactly what the debug keys touch of a run (?debug=1). */
 export interface DebugHost {
@@ -66,6 +75,13 @@ export function addDebugKeys(debug: DebugOverlay, host: DebugHost): void {
     if (cycle === null) return;
     clock.wakeAtDawn(cycle);
     host.flow({ kind: 'dawn', cycle });
+  });
+  // To the music's speed-up, as N jumps: a dawn it crosses comes through the flow.
+  debug.addKey('B', DEBUG_CONTROLS['B'], () => {
+    const from = clock.timePoint(), to = runnersBackJump(from);
+    clock.jumpTo(to);
+    const crossed = dawnCrossed(from, to);
+    if (crossed !== null) host.flow({ kind: 'dawn', cycle: crossed });
   });
   debug.addKey('P', DEBUG_CONTROLS['P'], () => {
     run.pages.fill(true);
