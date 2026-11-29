@@ -41,6 +41,11 @@ export interface Husk {
   lure: { x: number; z: number } | null;
   /** A flee has picked its goal: it picks one once, then runs there, or waits where it is when it cannot. */
   fled: boolean;
+  /**
+   * Seconds left of the spot hold: a chase that starts on spotting the player first stands this long to scream
+   * (CONFIG.HUSK.spotHold), its mode already 'chase'. 0 when not holding, and always 0 outside a chase.
+   */
+  hold: number;
 }
 
 /** What a Husk can know about the player this step. `hiddenIn` is a hide spot id, -1 when not hidden. */
@@ -74,7 +79,7 @@ export interface HuskEnv {
 
 export function newHusk(id: number, cell: number): Husk {
   const c = cellCenter(cell);
-  return { id, x: c.x, z: c.z, heading: 0, mode: 'patrol', path: [], timer: 0, repath: 0, lastSeen: null, unseen: 0, checkSpots: [], spot: -1, lure: null, fled: false };
+  return { id, x: c.x, z: c.z, heading: 0, mode: 'patrol', path: [], timer: 0, repath: 0, lastSeen: null, unseen: 0, checkSpots: [], spot: -1, lure: null, fled: false, hold: 0 };
 }
 
 /** True while h is within CONFIG.HUSKS.activeRadius cells (Chebyshev) of the player at (px, pz): only then it steps. */
@@ -375,20 +380,23 @@ function startPatrol(h: Husk): void {
   h.path.length = 0;
   h.checkSpots.length = 0;
   h.spot = -1;
+  h.hold = 0;
 }
 
-/** Starts a chase that repaths at once. lastSeen is left for the caller. */
-function startChase(h: Husk): void {
+/** Starts a chase that repaths at once, after standing `hold` s (the spot hold). lastSeen is left for the caller. */
+function startChase(h: Husk, hold = 0): void {
   h.mode = 'chase';
   h.lure = null;
   h.unseen = 0;
   h.repath = 0;
   h.path.length = 0;
+  h.hold = hold;
 }
 
-function spotted(h: Husk, p: PlayerView): HuskEvent {
+/** Sees the player: a chase, first standing `hold` s to scream (none for a pursuit that never stopped). */
+function spotted(h: Husk, p: PlayerView, hold: number = H.spotHold): HuskEvent {
   setLastSeen(h, p.x, p.z);
-  startChase(h);
+  startChase(h, hold);
   return 'none';
 }
 
@@ -419,6 +427,7 @@ function startFlush(h: Husk, spot: number): void {
   h.mode = 'flush';
   h.spot = spot;
   h.path.length = 0;
+  h.hold = 0;
 }
 
 /** The player is forced out at the spot: h stands stunned there, then chases from it. */
@@ -453,11 +462,27 @@ function investigate(h: Husk, p: PlayerView, env: HuskEnv, move: number): HuskEv
   if (canSee(h, p, env.walls)) return spotted(h, p);
   if (h.lure) {
     // Walks to the lure's point itself; one it cannot reach, or has reached, is searched round where the Husk stands.
-    if (goTo(h, plan(env), H.patrol * move, h.lure.x, h.lure.z) === 'moving') return 'none';
+    if (goTo(h, plan(env), H.investigate * move, h.lure.x, h.lure.z) === 'moving') return 'none';
     h.lure = null;
     startSearch(h, env, h.x, h.z);
-  } else if (travelPath(h, plan(env), H.patrol * move)) startSearch(h, env, h.x, h.z);
+  } else if (travelPath(h, plan(env), H.investigate * move)) startSearch(h, env, h.x, h.z);
   return 'none';
+}
+
+/**
+ * The spot hold (h.hold): it stands to scream, watching for the player and turned on where it last saw them, and still
+ * catches one who walks into it. Its loseSight clock waits for the chase proper: unseen only says whether it saw them
+ * on this step, so a justHid on the next counts as seen slipping in only when it did.
+ */
+function scream(h: Husk, p: PlayerView, env: HuskEnv, dt: number): HuskEvent {
+  h.hold = Math.max(0, h.hold - dt);
+  if (canSee(h, p, env.walls)) {
+    setLastSeen(h, p.x, p.z);
+    h.unseen = 0;
+  } else h.unseen = Math.max(dt, 1e-9);
+  const last = h.lastSeen;
+  if (last && (last.x !== h.x || last.z !== h.z)) h.heading = Math.atan2(last.x - h.x, -(last.z - h.z));
+  return p.hiddenIn < 0 && Math.hypot(p.x - h.x, p.z - h.z) <= H.catchDist ? 'caught' : 'none';
 }
 
 function chase(h: Husk, p: PlayerView, env: HuskEnv, dt: number, move: number): HuskEvent {
@@ -466,6 +491,7 @@ function chase(h: Husk, p: PlayerView, env: HuskEnv, dt: number, move: number): 
     startFlush(h, p.hiddenIn);
     return 'none';
   }
+  if (h.hold > 0) return scream(h, p, env, dt);
   if (canSee(h, p, env.walls)) {
     setLastSeen(h, p.x, p.z);
     h.unseen = 0;
@@ -506,7 +532,7 @@ function search(h: Husk, p: PlayerView, env: HuskEnv, dt: number, move: number):
   }
   while (h.checkSpots.length > 0) {
     const s = spotById(env, h.checkSpots[0]);
-    const res = s ? goTo(h, plan(env), H.patrol * move, spotX(s), spotZ(s)) : 'unreachable';
+    const res = s ? goTo(h, plan(env), H.investigate * move, spotX(s), spotZ(s)) : 'unreachable';
     if (!s || res === 'unreachable') {
       h.checkSpots.shift();
       continue;
@@ -525,7 +551,7 @@ function search(h: Husk, p: PlayerView, env: HuskEnv, dt: number, move: number):
     const at = h.lastSeen ?? h;
     pickTarget(h, env, worldToCell(at.x, at.z), H.searchRadius);
   }
-  travelPath(h, plan(env), H.patrol * move);
+  travelPath(h, plan(env), H.investigate * move);
   return 'none';
 }
 
@@ -569,7 +595,7 @@ function sniff(h: Husk, p: PlayerView, env: HuskEnv, dt: number): HuskEvent {
 
 /** Saw the player hide: goes straight to the spot at chase speed and tears it open. */
 function flush(h: Husk, p: PlayerView, env: HuskEnv, move: number): HuskEvent {
-  if (canSee(h, p, env.walls)) return spotted(h, p); // they slipped back out in sight
+  if (canSee(h, p, env.walls)) return spotted(h, p, 0); // they slipped back out in sight: the pursuit goes on, no hold
   const s = spotById(env, h.spot);
   if (!s) {
     startSearch(h, env, h.x, h.z);

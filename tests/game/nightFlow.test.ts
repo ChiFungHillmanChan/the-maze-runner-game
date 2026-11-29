@@ -442,7 +442,7 @@ test('a Husk that sees the breath tears the spot open when the player slips back
   expect(flow.step(0.1, false, p, boxes)).toBe('none');
   expect(h.mode).toBe('chase'); // it sees the breath, 0.2 s before the end
   expect(flow.breathingAt).toBe(SPOT.id);
-  expect(flow.step(0.1, false, p, boxes)).toBe('none'); // closing in, but not within reach yet
+  expect(flow.step(0.1, false, p, boxes)).toBe('none'); // it stands to scream (the spot hold), out of reach
   expect(flow.airEvent).toBe('none');
   expect(flow.step(0.1, false, p, boxes)).toBe('none');
   expect(flow.airEvent).toBe('in');
@@ -923,5 +923,7 @@ const nightHash = (): number => {
 };
 
 test('with no story hook on, a night\'s Husk steps are what they were before Phase 4', () => {
-  expect(nightHash()).toBe(646516516);
+  // Pinned again for the 2.0 m/s patrol and the 1.2 s spot hold; with HUSK.patrol back at 2.5 and spotHold at 0 the
+  // steps give the hash from before Phase 4, 646516516.
+  expect(nightHash()).toBe(394731742);
 });
