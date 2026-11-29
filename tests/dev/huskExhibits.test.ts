@@ -25,6 +25,7 @@ import { loadKit } from '../../src/render/kitLoad';
 import { HERD_NAME, type HuskHerd } from '../../src/render/husk/herd';
 import { HUSK_ATTRS } from '../../src/render/husk/materials';
 import { BURY, CORE_AT, CORE_COLOR, CORE_R } from '../../src/render/husk/pure/frame';
+import { P } from '../../src/render/husk/pure/motion';
 import { EXHIBIT_CLOCK, EXHIBIT_PULSE, SPLAY, idleLayer, idlePhase, type Idle } from '../../src/render/husk/pure/rig';
 import { composeCorridor } from '../../src/render/maze/compose';
 import { buildHideSpots, buildPage } from '../../src/render/props';
@@ -79,12 +80,16 @@ const lightsIn = (root: THREE.Object3D): THREE.PointLight[] => {
   return out;
 };
 
-/** Where HuskPool would put the light of a figure standing at `s`, facing the eye: HuskMesh.lightPosition. */
+/**
+ * Where HuskPool would put the light of a figure standing at `s`, facing the eye: HuskMesh.lightPosition, its pose the
+ * rest sunk as the stand is ((1 − rise) · BURY under: the pose's sink, RIG.bury = BURY; lane huskrig's lights ride the pose).
+ */
 function poolLightAt(eye: V3, s: Stand): THREE.Vector3 {
   const m = new HuskMesh();
   m.position.set(s.x, 0, s.z);
   m.rotation.y = facing(eye, s.x, s.z, s.extra);
-  m.body.position.y = ((s.rise ?? 1) - 1) * BURY;
+  m.pose.fill(0);
+  m.pose[P.sink] = 1 - (s.rise ?? 1);
   return m.lightPosition(new THREE.Vector3());
 }
 
