@@ -22,7 +22,9 @@ import { skyLight } from '../../../src/render/gfx/skyLight';
 import { fogDensity } from '../../../src/render/gfx/skyLook';
 import { Surfaces, sessionSurfaces } from '../../../src/render/gfx/surfaces';
 import { WIND } from '../../../src/render/gfx/wind';
+import { CANYON } from '../../../src/render/maze/stone';
 import { HERD_NAME } from '../../../src/render/husk/herd';
+import { huskMaterials } from '../../../src/render/husk/materials';
 import { HUSK_H } from '../../../src/render/husk/pure/frame';
 import { huskShape } from '../../../src/render/husk/shape';
 import { skyAt } from '../../../src/render/sky';
@@ -178,7 +180,8 @@ test('R6-8 and P9: the calibrated scene stays as calibrated: its draws, its tria
   // map, the sun's shadow box, the ground, the view, the grass and the tree (P9: stage 2's main cost, told each
   // preset's values), or R6-9's card layer and sheet (gfx/probeParts), or B9's herd, moves its cost: it is calibrated again (the
   // like-for-like table in the task 6 report; for the grass and the tree, at the end of stage 2 Task 13; for the card
-  // layer and the sheet, R6-9's pairs, the r69card report) and these numbers are pinned anew.
+  // layer and the sheet, R6-9's pairs, the r69card report) and these numbers are pinned anew. The ratios above are of
+  // the scene before B9's herd: the herd's (its six Husks, 46,128 triangles) are owed to B9's calibration in W2.
   const kit = buildProbeScene(16 / 9);
   try {
     /** Each shown mesh's draws, casting draws and triangles (drawCost: instances, draw ranges and instanceCount counted). */
@@ -408,7 +411,8 @@ test('B9: the probe herd is staged with the first frames, and disposing the prob
   const herd = herdMeshes(kit.scene);
   expect(herd, 'one herd, four meshes').toHaveLength(4);
   const shape = huskShape();
-  let freed: string[] = [];
+  const freed: string[] = [];
+  const sessionFreed: string[] = [];
   try {
     // After the sheet, a mesh a frame (each has a program of its own): the stone, the root, the core, the halo. The stone and
     // the root cast, so they have their shadow warm draws; the core and the halo never cast, so they are kept out of them.
@@ -419,6 +423,10 @@ test('B9: the probe herd is staged with the first frames, and disposing the prob
     expect(kit.neverCast.map((m) => m.name)).toEqual(['baseGrass', 'trees:pine:bark', PROBE_SHEET, `${HERD_NAME}:core`, `${HERD_NAME}:halo`]);
     expect(herd.map((m) => m.castShadow)).toEqual([true, true, false, false]);
     expect(herd.map((m) => m.frustumCulled)).toEqual([false, false, false, false]); // culled off, as every probe mesh
+    // The materials are the session's, shared with a run's own herd: never freed with the probe.
+    const materials = huskMaterials();
+    for (const [name, mat] of Object.entries(materials)) mat.addEventListener('dispose', () => sessionFreed.push(name));
+    expect(Object.keys(materials)).toEqual(['stone', 'root', 'core', 'halo', 'depth']);
     herd.forEach((m, i) => {
       m.geometry.addEventListener('dispose', () => freed.push(`geometry ${i}`));
       m.addEventListener('dispose', () => freed.push(`mesh ${i}`));
@@ -427,6 +435,7 @@ test('B9: the probe herd is staged with the first frames, and disposing the prob
     kit.dispose();
   }
   expect(kit.scene.getObjectByName(HERD_NAME), 'out of the scene first').toBeUndefined();
+  expect(sessionFreed, "the session's husk materials are kept").toEqual([]);
   expect(freed.sort()).toEqual(['geometry 0', 'geometry 1', 'geometry 2', 'geometry 3', 'mesh 0', 'mesh 1', 'mesh 2', 'mesh 3']);
   // The herd's own geometries let go of the shape's index and attributes before they were freed; the shape still has them.
   expect(herd.every((m) => m.geometry.getAttribute('position') === undefined)).toBe(true);
@@ -467,7 +476,12 @@ test('B9: the probe herd packs all PROBE_HUSKS figures: no eye, all above the fl
     }
     expect(Math.min(...dists)).toBeCloseTo(4, 0);
     expect(Math.max(...dists)).toBeCloseTo(24, 0);
-    // None is under the tree (6, 15) or in a slab; the figures stand apart.
+    // Each stands in the corridor's four metres (no slab: the walls stand at x = 2 and 6, a figure's room FIGURE_R is its own
+    // margin), 3 m or more clear of the tree at (6, 15), and apart from the others.
+    for (const f of PROBE_FIGURES) {
+      expect(Math.abs(f.x - cam.position.x), 'in the corridor').toBeLessThanOrEqual(1);
+      expect(Math.hypot(f.x - 6, f.z - 15), 'clear of the tree').toBeGreaterThanOrEqual(3);
+    }
     for (let i = 0; i < PROBE_FIGURES.length; i++) for (let j = i + 1; j < PROBE_FIGURES.length; j++) {
       expect(Math.hypot(PROBE_FIGURES[i].x - PROBE_FIGURES[j].x, PROBE_FIGURES[i].z - PROBE_FIGURES[j].z)).toBeGreaterThan(2);
     }
@@ -1274,15 +1288,27 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
 
   test('frames of 250 ms still trip the 8 s of measuring: the preset in progress does not fit, with a finite time', async () => {
     const rig = rigProbe();
-    // Over twice the limit: High stops after 10 measured frames, 21 counted in all (the nine staged frames, B9's herd's four
-    // among them, do not count), 5.46 s; the 8 s run out in Medium's warm-up, before it has a measured frame.
-    rig.setFrameMs(260);
+    // Over twice the limit: High stops after 10 measured frames, 20 counted in all (its first frame, the one after it and the
+    // nine staged frames, B9's herd's four among them, do not count), 5.2 s. Medium counts from its eleventh frame, and the
+    // 8 s run out after two measured frames, fewer than MIN_EARLY, so its time is those frames' median, 250 ms.
+    rig.setFrameMs(250);
     const { out } = await probeFor(rig);
     expect(out.map((m) => m.preset)).toEqual(['high', 'medium']);
     expect(out[0].ms).toBeGreaterThan(FRAME_FIT_MS);
-    expect(out[1]).toEqual({ preset: 'medium', ms: 2 * FRAME_FIT_MS, gpu: false, cut: true }); // cut during its warm-up
+    expect(out[1]).toEqual({ preset: 'medium', ms: 250, gpu: false, cut: true }); // cut in its first measured frames
     expect(Number.isFinite(out[0].ms)).toBe(true);
     expect(pickPreset('apple', { touch: false, shortSide: 900 }, out)).toBe('low'); // as when 34 ms frames trip it
+  });
+
+  test('frames of 300 ms trip the 8 s of measuring in the next preset\'s warm-up, before it has a measured frame: its time is twice the limit', async () => {
+    const rig = rigProbe();
+    // High: 20 counted frames, 6 s. Medium's counted frames add 300 ms each: the 8 s run out at its seventh, four frames
+    // before its measuring starts (after its twentieth).
+    rig.setFrameMs(300);
+    const { out } = await probeFor(rig);
+    expect(out.map((m) => m.preset)).toEqual(['high', 'medium']);
+    expect(out[1]).toEqual({ preset: 'medium', ms: 2 * FRAME_FIT_MS, gpu: false, cut: true });
+    expect(pickPreset('apple', { touch: false, shortSide: 900 }, out)).toBe('low');
   });
 
   test('a preset draws its first frame, then 20 warm-up frames, then 60 measured ones', async () => {
@@ -1492,13 +1518,51 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
           if (k > 0) expect(h.at, `${label}: ${name} told ${presets[k]} after ${presets[k - 1]}'s frames`).toBeGreaterThan(firstFrames[k - 1]);
         });
       }
-      // And B9's herd and its canyon node hear the preset too (the herd's materials' Detail distance and Glow): once each.
-      expect(heard.log.map((h) => h.name).sort(), label).toEqual(
-        [...presets.map(() => 'baseGrass'), ...presets.map(() => 'tree:pine'), ...presets.map(() => 'husks'), ...presets.map(() => 'canyon')].sort(),
-      );
+      // Nothing else hears it: B9's herd and its canyon node share the session's husk materials and the canyon's uniforms,
+      // which the probe must not write (the test below).
+      expect(heard.log.map((h) => h.name).sort(), label).toEqual([...presets.map(() => 'baseGrass'), ...presets.map(() => 'tree:pine')].sort());
       vi.unstubAllGlobals();
     }
     expect(WIND.uTime.value).toBe(wind);
+  });
+
+  test("B9: the probe leaves the session's husk materials and the canyon's uniforms as it found them: its sky and its presets reach only what it built", async () => {
+    const m = huskMaterials();
+    /** A uniform's value as plain numbers. */
+    const plain = (v: unknown): unknown => (Array.isArray(v) ? v.map(plain) : typeof v === 'object' && v !== null ? Array.from((v as THREE.Vector4).toArray()) : v);
+    /** The material's glow uniform, as its patch would hand it to a program; `to` sets all four of its numbers first. */
+    const held = (mat: THREE.MeshStandardMaterial, to?: number): unknown => {
+      const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+      mat.onBeforeCompile(shader as unknown as Parameters<typeof mat.onBeforeCompile>[0], {} as THREE.WebGLRenderer);
+      const glow = shader.uniforms.uGlow.value as THREE.Vector4;
+      if (to !== undefined) glow.set(to, to, to, to);
+      return plain(glow);
+    };
+    const snapshot = (): unknown => ({
+      normal: [plain(m.stone.normalScale), plain(m.root.normalScale)],
+      glow: [held(m.stone), held(m.root)],
+      halo: m.halo.uniforms.uI.value,
+      canyon: Object.fromEntries(Object.entries(CANYON).map(([k, u]) => [k, plain((u as THREE.IUniform).value)])),
+    });
+    // Sentinels first, none a value any preset or sky writes, so an earlier test's leavings cannot make this one pass.
+    m.stone.normalScale.set(9, 9);
+    m.root.normalScale.set(8, 8);
+    held(m.stone, 7);
+    held(m.root, 6);
+    m.halo.uniforms.uI.value = 5;
+    CANYON.uRelief.value = 0.5;
+    CANYON.uReliefFade.value.set(1, 2);
+    CANYON.uReliefSteps.value.set(1, 2, 3);
+    CANYON.uVisMin.value = 0.123;
+    CANYON.uWet.value = 0.456;
+    CANYON.uSheets.value = 0.789;
+    CANYON.uMist.value.set(0.1, 0.2, 0.3, 0.4);
+    const before = JSON.stringify(snapshot());
+    const rig = rigProbe();
+    rig.setFrameMs(34, 34, 16); // High and Medium do not fit: the whole walk, each preset told its values, the dusk sky told
+    const { out } = await probeFor(rig);
+    expect(out.map((r) => r.preset)).toEqual(['high', 'medium', 'low']);
+    expect(JSON.stringify(snapshot())).toBe(before);
   });
 
   test('R12b-2 and R6-9: the shadow pass\'s warm draws warm the slabs, the cards and the card layer, and never the grass, the bark or the sheet, which never cast in the test: the cards cast, the bark and the grass receive only', async () => {

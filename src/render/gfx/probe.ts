@@ -286,7 +286,8 @@ const TREE_AT = new THREE.Vector3(6, 0, 15);
  *   over the slabs' noise.
  * - B9's herd: PROBE_HUSKS Husks (PROBE_FIGURES) standing in the corridor, the game's own four instanced meshes (HuskHerd),
  *   so Auto prices the herd a night draws. The herd is told no eye (nothing here calls its Aware.eye), so it culls nothing.
- *   Its materials are the session's (huskMaterials): stand-ins until the sets paint, as every material of the test is.
+ *   Its materials are the session's (huskMaterials): stand-ins until the sets paint, as every material of the test is, and
+ *   told neither the sky nor a preset's values: they are a run's too.
  * The bark wears the session's set (sessionSurfaces: a stand-in until painted, never freed here). The mask and the needle
  * card are the probe's own (R12b-1, ownTexture): at a first start the session's are still stand-ins of no grass and
  * clear cards, which would time bare ground and cards that draw nothing. They are made here, sent up as any texture of
@@ -363,10 +364,16 @@ export function buildProbeScene(aspect: number, cardOf: ProbeCard = 'own'): Prob
   herd.sync(PROBE_FIGURES);
   // The stone, the root, the core, the halo (its root holds the canyon's hearing node too, which is no mesh).
   const herdMeshes = herd.root.children.filter((o): o is THREE.InstancedMesh => (o as THREE.InstancedMesh).isInstancedMesh);
-  scene.add(grass, tree, cards, sheet, herd.root);
-  /** Every thing in the scene that hears the sky and the graphics values: the grass and the tree (look page's awareIn). */
+  scene.add(grass, tree, cards, sheet);
+  /**
+   * Every thing in the scene that hears the sky and the graphics values: the grass and the tree (look page's awareIn). Taken
+   * before the herd joins: its materials are the session's, shared with a run's own herd, and its canyon node writes the
+   * module's CANYON, so telling them the dusk and each preset would leave the last one in a live run (Test again) that
+   * never tells them again. Their programs are the same whatever they are told (uniforms only), so the price is too.
+   */
   const aware = awareIn(scene);
   for (const a of aware) a.sky?.(dusk);
+  scene.add(herd.root);
   const sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
   sun.position.set(40, 70, 10);
   sun.target.position.set(4, 0, -30);
