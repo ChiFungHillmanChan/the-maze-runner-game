@@ -30,7 +30,7 @@ import { SCENES, sceneFor } from '../story/scenes';
 import { insideGate, nearestGate, rescueSite, trapCellOk } from '../story/sites';
 import { cacheSpot } from '../story/beats/rescue';
 import { exitSites } from '../story/beats/final';
-import { coreDoorSide } from '../core/sealed';
+import { socketSite, trapSpot } from '../story/beats/fire';
 import { placeShare } from '../render/maze/pure/shade';
 import { YARD_GATES, placedShare } from '../render/gfx/placedFog';
 import type { World } from '../core/world';
@@ -2072,7 +2072,7 @@ function burnEnd(walls: ReturnType<typeof wallsAt>): { c: { x: number; z: number
   const end = nearestBy(walls, cellIdx(MID, CONFIG.YARD_MIN - 1), (cell) => DIRS.filter((d) => canPass(walls, cell, d)).length === 1);
   if (!end) throw new Error('no dead end near the north gate');
   const c = cellCenter(end.cell), open = DIRS.find((d) => canPass(walls, end.cell, d))!, [ux, uz] = SIDE_UNIT[open];
-  return { c, ux, uz, trap: { x: c.x, z: c.z, yaw: Math.atan2(ux, -uz) } };
+  return { c, ux, uz, trap: trapSpot(walls, end.cell) };
 }
 
 /** The burn's moment (huskBurns): its Husk in the fire after "It's right there", before the first flash hides it. */
@@ -2298,13 +2298,11 @@ export function partCSite(view: PartCView, world: World, walls: ReturnType<typeo
     case 'story-stone':
     case 'story-slab': // rescue.ts:85-86 (anchors): Ivo's spot (siteSpot, :80) and the cache's (cacheSpot, :73)
       return { site: { ...cellCenter(rescue.ivo), yaw: 0 }, cache: cacheSpot(walls, rescue.cache) };
-    case 'story-trap-burnt': // fire.ts:226, as husk-burns places it
+    case 'story-trap-burnt': // fire.ts's trapSpot, as husk-burns places it
       return { trap: burnEnd(walls).trap };
     case 'story-socket':
-    case 'story-socket-filled': { // fire.ts:37-45 (socketSite's `spot`): the core door's outside cell's anchor, facing the wall
-      const side = coreDoorSide(sealed), [ux, uz] = SIDE_UNIT[side], at = anchorOf(sealed.outside, side);
-      return { socket: { x: at.x, z: at.z, yaw: Math.atan2(ux, -uz) } };
-    }
+    case 'story-socket-filled': // fire.ts's socketSite `spot`: the core door's outside cell's anchor, facing the wall
+      return { socket: socketSite(world).spot };
     case 'story-timber': // final.ts:72-74 (gateSpot): the gate nearest the sealed door, FINAL.gateIn m inside, no crowd
       return { gate: insideGate(nearestGate(sealed.outside), CONFIG.FINAL.gateIn) };
     case 'ending-out':
