@@ -11,8 +11,13 @@ import { TextureBank } from '../../../src/render/gfx/textureBank';
 // it is there for: a first start that guesses Medium (High's textures) and is then lowered before any run.
 
 const desk: Device = { touch: false, shortSide: 1080 };
-/** The sets the game draws (DRAWN_SETS: the people's attire first, then the base's) at `q`: what page start prepares. */
+/**
+ * The sets the game draws (DRAWN_SETS: the shaft's plate first, then the people's attire, then the base's) at `q`: what
+ * page start prepares.
+ */
 const drawn = (q: Quality): PaintKey[] => DRAWN_SETS.map((n) => setKey(n, q));
+/** The first of them at `q`, the first page start paints: the shaft's plate (stage 5 Part C's PC10). */
+const first = (q: Quality): PaintKey => drawn(q)[0];
 const CHIP = 'Test GPU';
 
 /** A bank on a worker that answers at once with the key's size of zeros, recording what it paints and every prepare. */
@@ -60,7 +65,7 @@ test('a chosen preset changed from Medium to Low before any run makes Surfaces L
   surfaces.layers('attire');
   await flush();
   expect(prepared.at(-1)).toEqual(['attire@256']);
-  expect(paints).toEqual(drawn('low')); // every one of Low's, attire first; none of High's
+  expect(paints).toEqual(drawn('low')); // every one of Low's, the shaft's plate first; none of High's
   expect(bank.ready('attire@256')!.length).toBe(256 * 1280 * 4 * 3);
 });
 
@@ -73,7 +78,7 @@ test("the load test's Low on a first start reaches Surfaces and the bank before 
   surfaces.layers('attire');
   await flush();
   expect(prepared.at(-1)).toEqual(['attire@256']); // asked at Low, not High
-  expect(paints).toEqual(drawn('low')); // attire@256 first, then the base's at Low; none of High's
+  expect(paints).toEqual(drawn('low')); // the shaft's plate at 256 first, then attire@256 and the base's at Low; none of High's
 });
 
 /** A bank whose worker holds each paint until answered (answer(i)), recording what it paints. */
@@ -94,24 +99,28 @@ function heldRig() {
   return { bank, paints, answer: (i: number) => held[i]() };
 }
 
-test("a weak first start: Medium's queued attire@512 is withdrawn when the load test picks Low, so attire@256 is the next paint", async () => {
+test("a weak first start: Medium's queued first set at 512 is withdrawn when the load test picks Low, so Low's are the next paints", async () => {
   const { bank, paints, answer } = heldRig(), c = firstStartOnMedium(), surfaces = new Surfaces('high', bank);
   void bank.prepare(['groove']); // main.ts's painted textures, still in the worker
   await flush();
   followTextureQuality(c, surfaces, bank);
   await flush();
-  expect(paints).toEqual(['groove']); // attire@512 queued behind it
+  expect(paints).toEqual(['groove']); // the shaft's plate at 512 queued behind it
   c.setAuto({ renderer: CHIP, preset: 'low', measured: [] });
   answer(0);
   await flush();
-  expect(paints).toEqual(['groove', 'attire@256']); // High's never begun
+  expect(paints).toEqual(['groove', first('low')]); // High's never begun
   answer(1);
+  await flush();
+  expect(paints).toEqual(['groove', first('low'), 'attire@256']); // then the attire, at Low
+  answer(2);
   await flush();
   surfaces.layers('attire'); // the first run asks Low's: in hand
   await flush();
-  expect(paints.slice(0, 2)).toEqual(['groove', 'attire@256']);
+  expect(paints.slice(0, 3)).toEqual(['groove', first('low'), 'attire@256']);
   expect(paints.slice(2)).toEqual(drawn('low').slice(1, paints.length - 1)); // then the base's, at Low
   expect(paints.some((k) => k.endsWith('@512'))).toBe(false);
+  expect(bank.ready(first('high'))).toBeNull();
   expect(bank.ready('attire@512')).toBeNull();
   expect(bank.ready('attire@256')!.length).toBe(256 * 1280 * 4 * 3);
 });
@@ -120,17 +129,17 @@ test('a paint already in the worker when the quality changes finishes, and is ke
   const { bank, paints, answer } = heldRig(), c = firstStartOnMedium(), surfaces = new Surfaces('high', bank);
   followTextureQuality(c, surfaces, bank);
   await flush();
-  expect(paints).toEqual(['attire@512']); // begun
+  expect(paints).toEqual([first('high')]); // begun
   c.choose('low');
   answer(0);
   await flush();
-  expect(paints).toEqual(['attire@512', 'attire@256']);
-  expect(bank.ready('attire@512')).not.toBeNull(); // finished, not dropped: a change back to High needs no paint
+  expect(paints).toEqual([first('high'), first('low')]);
+  expect(bank.ready(first('high'))).not.toBeNull(); // finished, not dropped: a change back to High needs no paint
   c.choose('high'); // back before Low's is in: Low's is at work, so it finishes too
   answer(1);
   await flush();
-  // attire@512 is not painted again; High's first set not yet painted (the base's) is next.
-  expect(paints).toEqual(['attire@512', 'attire@256', drawn('high')[1]]);
+  // The first set at 512 is not painted again; High's first set not yet painted (the attire) is next.
+  expect(paints).toEqual([first('high'), first('low'), drawn('high')[1]]);
 });
 
 test("a run at High asking for attire@512 keeps it: the change withdraws only what nothing asks for", async () => {
