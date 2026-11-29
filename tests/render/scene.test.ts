@@ -516,11 +516,17 @@ describe('the scene kit keeps the old Graphics row working', () => {
     kit.draw();
     expect(fake.draws.slice(from + 2).map((d) => d.frame)).toEqual([start + 2, start + 2]);
     expect(info.resets).toBe(resets + 2);
-    kit.applyGraphics(presetValues('low', DEVICE), 1); // one draw a frame, counted the same
-    kit.draw();
-    expect(fake.draws.slice(from + 4).map((d) => d.frame)).toEqual([start + 3]);
-    expect(info.render.frame).toBe(start + 3);
-    expect(info.resets).toBe(resets + 3);
+    kit.applyGraphics(presetValues('low', DEVICE), 1); // the direct route, once its warm in play is done (switchfix)
+    for (let i = 0; i < 400 && Finish.for(fake.renderer).sceneTarget !== null; i++) {
+      kit.draw(); // each a main kind into the canvas at its start, on the passes route still
+      await new Promise((go) => setTimeout(go, 0)); // an idle slice: the swap's
+    }
+    expect(Finish.for(fake.renderer).sceneTarget).toBeNull();
+    const low = info.render.frame, lowResets = info.resets, lowFrom = fake.draws.length;
+    kit.draw(); // one draw a frame, counted the same
+    expect(fake.draws.slice(lowFrom).map((d) => d.frame)).toEqual([low + 1]);
+    expect(info.render.frame).toBe(low + 1);
+    expect(info.resets).toBe(lowResets + 1);
   });
 
   test('R3-12: with AO and Glow & colour on, GTAO\'s draws, the combine, bloom\'s mips and the grade share the frame\'s number too', () => {
