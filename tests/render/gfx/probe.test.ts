@@ -26,6 +26,10 @@ import { CANYON } from '../../../src/render/maze/stone';
 import { HERD_NAME } from '../../../src/render/husk/herd';
 import { huskMaterials } from '../../../src/render/husk/materials';
 import { HUSK_H } from '../../../src/render/husk/pure/frame';
+import { POSED_FLOATS, composeJoints } from '../../../src/render/husk/pure/joints';
+import { P, POSE_LEN } from '../../../src/render/husk/pure/motion';
+import { HuskMotion } from '../../../src/render/husk/pure/motionDriver';
+import { idlePhase } from '../../../src/render/husk/pure/rig';
 import { huskShape } from '../../../src/render/husk/shape';
 import { skyAt } from '../../../src/render/sky';
 import { drawCost, tell } from '../drawCost';
@@ -443,6 +447,21 @@ test('B9: the probe herd is staged with the first frames, and disposing the prob
   expect(shape.stone.getAttribute('position')).toBeDefined();
 });
 
+/** The probe's poses as its own lines make them: figure i's motion (seed idlePhase(i)) walking 30 + 7i frames at 2 m/s. */
+function probePoses(): Float32Array[] {
+  return Array.from({ length: PROBE_HUSKS }, (_, i) => {
+    const m = new HuskMotion(idlePhase(i));
+    m.play('patrol', true);
+    for (let k = 0; k < 30 + 7 * i; k++) m.update(1 / 60, 2 / 60, 0);
+    return Float32Array.from(m.packed);
+  });
+}
+
+test('B9: the probe\'s poses are the motion\'s own, the same each time they are made (deterministic: no clock, no random)', () => {
+  expect(probePoses()).toEqual(probePoses());
+  expect(POSE_LEN).toBe(20);
+});
+
 test('B9: the probe herd packs all PROBE_HUSKS figures: no eye, all above the floor', () => {
   const kit = buildProbeScene(16 / 9);
   try {
@@ -458,6 +477,22 @@ test('B9: the probe herd packs all PROBE_HUSKS figures: no eye, all above the fl
       expect(f.bodyY + HUSK_H).toBeGreaterThan(0);
     }
     expect(PROBE_FIGURES.map((f) => f.clock)).toEqual([0, 1.1, 2.2, 3.3, 4.4, 5.5]);
+    // Each mid-stride in the walk (lane huskrig: Auto pays the joint fetch the game pays), its own pose made once.
+    const want = probePoses();
+    PROBE_FIGURES.forEach((f, i) => {
+      expect(f.pose, `${i}`).toBeInstanceOf(Float32Array);
+      expect(Array.from(f.pose!), `${i}`).toEqual(Array.from(want[i]));
+      expect(f.pose![P.sink], `${i}`).toBe(0);
+      expect(Math.abs(f.pose![P.hipL] - f.pose![P.hipR]), `${i}: mid-stride, legs apart`).toBeGreaterThan(0.2);
+    });
+    expect(new Set(PROBE_FIGURES.map((f) => f.pose)).size).toBe(PROBE_HUSKS); // an array each, never the motion's own
+    // The herd draws them: its texture (the materials' uJoints since the sync above) rows are their poses' joints.
+    const joints = (huskMaterials().joints.value as THREE.DataTexture).image.data as Float32Array;
+    const row = new Float32Array(POSED_FLOATS);
+    PROBE_FIGURES.forEach((f, i) => {
+      composeJoints(f.pose!, 0, row, 0);
+      expect(Array.from(joints.subarray(i * POSED_FLOATS, (i + 1) * POSED_FLOATS)), `${i}`).toEqual(Array.from(row));
+    });
     // 4 to 24 m from the camera, inside its view (the camera's own frustum holds the figure's feet and its head), each facing it.
     const cam = kit.camera;
     cam.updateMatrixWorld();
@@ -2032,7 +2067,8 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
 test('autostamp: the look the test draws is stamped by a positive integer', () => {
   expect(Number.isInteger(PROBE_LOOK)).toBe(true);
   expect(PROBE_LOOK).toBeGreaterThanOrEqual(1);
-  // 2: R6-9's card layer and blended sheet joined the scene (r69card). 3: B9, the herd of PROBE_HUSKS Husks. Bump with a
-  // materially costlier test scene, and say why in the commit.
-  expect(PROBE_LOOK).toBe(3);
+  // 2: R6-9's card layer and blended sheet joined the scene (r69card). 3: B9, the herd of PROBE_HUSKS Husks. 4: lane
+  // huskrig, the herd posed from its joint texture (the fetch the game pays). Bump with a materially costlier test scene,
+  // and say why in the commit.
+  expect(PROBE_LOOK).toBe(4);
 });
