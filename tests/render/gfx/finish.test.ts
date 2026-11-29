@@ -3,7 +3,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { describe, expect, onTestFinished, test, vi } from 'vitest';
-import { Finish, denyFloatTargets, floatTargets } from '../../../src/render/gfx/finish';
+import { Finish, SWAP_WAIT_FRAMES, denyFloatTargets, floatTargets } from '../../../src/render/gfx/finish';
 import { FINISH_LOOK, FULL_LIGHT, NumberedQuad, compileQuads, targetKind, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
 import { finishPlan, type FinishPlan } from '../../../src/render/gfx/finishPlan';
 import { levelsOf, presetValues, type GraphicsValues, type SettingKey } from '../../../src/render/gfx/settings';
@@ -2716,6 +2716,38 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       const drawn = await playOnTill(run, hand, () => f.sceneTarget !== null);
       expect([drawn[0], drawn.at(-1)]).toEqual(['canvas', 'target']);
     } finally {
+      restore();
+      hand.restore();
+    }
+  });
+
+  test("switchfix review 1, Minor 1: a throw at once from the passes' first stage in play (their compile) parks nothing: the warm in play goes on to the main kinds, and the swap waiting (Low to High) comes in a slice, well before ruling 2's fallback", async () => {
+    const hand = idleByHand();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { f, r, restore } = built(plans.low, { perKind: true });
+    const quads = vi.spyOn(Finish.prototype as unknown as { compilePasses: () => unknown }, 'compilePasses').mockImplementation(() => {
+      throw new Error('context lost');
+    });
+    try {
+      f.compile(() => Promise.resolve()); // the build's, on Low: no pass is made
+      await taskEnds();
+      f.draw(() => {});
+      expect(f.apply(plans.high)).toBe(true);
+      void f.compile(() => Promise.resolve());
+      await taskEnds();
+      let frames = 0;
+      for (; frames < 20 && f.sceneTarget === null; frames++) {
+        expect(frameOf(f, r).into).toBeNull(); // on the canvas still
+        await hand.idle();
+      }
+      expect(quads).toHaveBeenCalledTimes(1); // once a job
+      expect(f.sceneTarget).not.toBeNull(); // swapped in a slice
+      expect(frames).toBeLessThan(SWAP_WAIT_FRAMES);
+      expect(f.hold().passesDue).toBe(true); // the passes stay due: a later compile warms them
+      expect(frameOf(f, r).into).toBe(f.sceneTarget);
+    } finally {
+      quads.mockRestore();
+      warn.mockRestore();
       restore();
       hand.restore();
     }

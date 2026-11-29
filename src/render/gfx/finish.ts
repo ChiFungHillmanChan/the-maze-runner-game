@@ -1174,11 +1174,10 @@ export class Finish {
         if (!draws) return false;
         this.shadowWarm.warm(r, scene, camera, depth[0]);
         more = depth.length > 1 || this.passesStaged(job) || this.mainWarm.kinds(scene, this.warmInto()).length > 0;
-      } else if (this.passesStaged(job)) {
-        if (this.compiling === 0) this.stagePasses(job);
-        job.parked = true; // its stage is in flight: once it settles, the job goes on
+      } else if (this.passesStaged(job) && (this.compiling > 0 || this.stagePasses(job))) {
+        job.parked = true; // a compile or its stage is in flight: once it settles, the job goes on
         return false;
-      } else {
+      } else { // the main kinds: a stage that threw at once (stagePasses false) is passed over in this step (review 1, Minor 1)
         const into = this.warmInto();
         const kinds = this.mainWarm.kinds(scene, into);
         if (kinds.length > 0 && !draws) return false;
@@ -1221,9 +1220,10 @@ export class Finish {
    * `job`'s next stage of the passes' warm-up, counted in flight (countInFlight) so the job waits on it: their programs'
    * compile (compilePasses: compileAsync, none drawn), or once that has settled each of its draws alone, the first in
    * this slice and one a slice after, then the warm-up in a slice more (warmPassesStaged), while `job` is the warm in
-   * play still. A throw from either is a step's: the passes stay due, and the job goes on to the main kinds.
+   * play still. A throw from either is a step's: the passes stay due, and the job goes on to the main kinds. True when
+   * the stage is in flight (the job then waits on it); false when it threw at once, so nothing would carry the job on.
    */
-  private stagePasses(job: PlayWarm): void {
+  private stagePasses(job: PlayWarm): boolean {
     const staged = (): boolean => this.playWarm === job && this.scene === job.scene;
     const said = (e: unknown): void => {
       if (import.meta.env.DEV) console.warn('[shiftwall] the passes\' warm in play threw: their programs build at their first draw', e);
@@ -1232,9 +1232,11 @@ export class Finish {
       const stage = job.passes === 0 ? this.compilePasses(job.quads) : this.warmPassesStaged(job.quads.splice(0), idleSlice, staged);
       job.passes = job.passes === 0 ? 1 : 2;
       this.countInFlight(Promise.resolve(stage).then(undefined, said));
+      return true;
     } catch (e) {
       job.passes = 2;
       said(e);
+      return false;
     }
   }
 
