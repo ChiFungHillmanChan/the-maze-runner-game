@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { describe, expect, test, vi } from 'vitest';
+import { TROD_TEXELS, stampTrodden } from '../../src/render/base/pure/trodden';
+import { treadPath, troddenMask } from '../../src/render/base/trodden';
 import { awareIn } from '../../src/render/gfx/aware';
 import { MainWarm, mainKind } from '../../src/render/gfx/mainWarm';
 import { GuideTrail, type GuidePoint } from '../../src/render/guideTrail';
@@ -9,6 +11,13 @@ import {
   PRINT_END_GAP, PRINT_MAX, PRINT_OFFSET, PRINT_SPACING, arcNearest, footOf, placePrints, printBuffer, type GroundPoint, type Print,
 } from '../../src/render/guideTrail/place';
 import { threeOnFakeGl } from './fakeThree';
+
+// The trodden mask's writer, watched: it still writes the session's mask (lane trodden).
+vi.mock('../../src/render/base/trodden', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../src/render/base/trodden')>();
+  return { ...real, treadPath: vi.fn(real.treadPath) };
+});
+const treads = vi.mocked(treadPath);
 
 // The guide's footprint trail (spec 2026-11-29-guide-design §5): where its prints go (pure), what setPath and update write,
 // and that its one program is built by the run's compile with the trail hidden and pathless, so no frame links another.
@@ -198,6 +207,8 @@ const meshOf = (t: GuideTrail): THREE.InstancedMesh => t.root.getObjectByName('g
 const dataOf = (t: GuideTrail): THREE.InstancedBufferAttribute => meshOf(t).geometry.getAttribute('aPrint') as THREE.InstancedBufferAttribute;
 const uniformsOf = (t: GuideTrail): Record<string, THREE.IUniform> => (meshOf(t).material as THREE.ShaderMaterial).uniforms;
 const versions = (t: GuideTrail): [number, number] => [meshOf(t).instanceMatrix.version, dataOf(t).version];
+/** The trail's own print buffer, which it lays its prints in. */
+const printsOf = (t: GuideTrail): Print[] => (t as unknown as { prints: Print[] }).prints;
 
 describe('GuideTrail', () => {
   test('one InstancedMesh with room for 60 prints and none shown; one material, no defines, no texture; no shadows', () => {
@@ -483,5 +494,82 @@ describe('the warm-up builds its one program, hidden and pathless (no program li
     t.setEnabled(true);
     frame();
     expect(renderer.info.render.calls).toBe(1);
+  });
+});
+
+describe("the trodden path: the prints the trail shows tread the yard's grass (lane trodden)", () => {
+  const mask = (): Uint8Array => troddenMask().image.data as Uint8Array;
+  /** What the mask holds for the prints `t` shows. */
+  const stampOf = (t: GuideTrail): Uint8Array => {
+    const out = new Uint8Array(TROD_TEXELS * TROD_TEXELS);
+    stampTrodden(out, printsOf(t), meshOf(t).count);
+    return out;
+  };
+  const cleared = (): boolean => mask().every((v) => v === 0);
+
+  test('a re-lay treads the prints it lays, its own buffer handed over; nothing else calls the writer: no frame, not the same path again', () => {
+    const t = new GuideTrail();
+    treads.mockClear();
+    t.setPath(path(0, 0, 0, 10));
+    expect(treads).toHaveBeenCalledTimes(1);
+    expect(treads.mock.lastCall![0]).toBe(printsOf(t)); // no copy: the buffer the prints are laid in
+    expect(treads.mock.lastCall![1]).toBe(12);
+    expect(mask()).toEqual(stampOf(t));
+    expect(cleared()).toBe(false);
+    for (let i = 0; i < 30; i++) t.update(0.016, { x: 0, z: i * 0.1 }); // frames: never
+    t.setPath(path(0, 0, 0, 10)); // the same points again, a new array: no re-lay, no tread
+    expect(treads).toHaveBeenCalledTimes(1);
+    t.setPath(path(0, 0.4, 0, 10)); // the player walked on: a re-lay
+    expect(treads).toHaveBeenCalledTimes(2);
+    expect(mask()).toEqual(stampOf(t));
+    t.dispose();
+  });
+
+  test('hidden (the setting off, a scene) or pathless, the mask is cleared once, not each frame or re-lay; shown again, its prints tread it again', () => {
+    const t = new GuideTrail();
+    t.setPath(path(0, 0, 0, 10));
+    treads.mockClear();
+    t.setEnabled(false);
+    expect(treads).toHaveBeenCalledTimes(1);
+    expect(treads.mock.lastCall![1]).toBe(0);
+    expect(cleared()).toBe(true);
+    const v = troddenMask().version;
+    t.setEnabled(false); // told again: nothing
+    for (let i = 0; i < 30; i++) t.update(0.016, { x: 0, z: i * 0.1 });
+    t.setPath(path(0, 0, 10, 0)); // a re-lay while hidden: the prints are laid, nothing is trodden
+    expect(treads).toHaveBeenCalledTimes(1);
+    expect(troddenMask().version).toBe(v); // nothing sent up
+    t.setEnabled(true); // shown again: the path laid while hidden treads the grass
+    expect(treads).toHaveBeenCalledTimes(2);
+    expect(meshOf(t).count).toBe(12);
+    expect(mask()).toEqual(stampOf(t));
+    expect(cleared()).toBe(false);
+    t.setEnabled(true);
+    expect(treads).toHaveBeenCalledTimes(2);
+    t.setPath(null); // no path: cleared, once
+    expect(treads).toHaveBeenCalledTimes(3);
+    expect(treads.mock.lastCall![1]).toBe(0);
+    expect(cleared()).toBe(true);
+    t.setPath(null);
+    t.setPath([]);
+    expect(treads).toHaveBeenCalledTimes(3);
+    t.dispose();
+  });
+
+  test("freed (the run's end), it clears the mask once, so the next run's yard starts untrodden; a path after it treads nothing", () => {
+    const t = new GuideTrail();
+    t.setPath(path(0, 0, 0, 10));
+    expect(cleared()).toBe(false);
+    treads.mockClear();
+    t.dispose();
+    t.dispose();
+    expect(treads).toHaveBeenCalledTimes(1);
+    expect(treads.mock.lastCall![1]).toBe(0);
+    expect(cleared()).toBe(true);
+    t.setPath(path(0, 0, 0, 20));
+    t.setEnabled(false);
+    t.setEnabled(true);
+    expect(treads).toHaveBeenCalledTimes(1);
+    expect(cleared()).toBe(true);
   });
 });
