@@ -572,7 +572,7 @@ describe('the record is per lights state too (lightkey)', () => {
   const passesTarget = (): THREE.WebGLRenderTarget =>
     new THREE.WebGLRenderTarget(64, 64, { type: THREE.HalfFloatType, samples: 0, depthBuffer: true, depthTexture: new THREE.DepthTexture(64, 64), colorSpace: THREE.NoColorSpace });
 
-  test("on three's own renderer, review 1's I1: a switch between the routes under counts the target was never warmed for links the unlit page's program in the warm, not the frame (three looks it up for the move: getProgramVariant, by the current program's id, colour space and tone mapping)", () => {
+  test("on three's own renderer, review 1's I1 and review 2's I2: a switch between the routes under counts the target was never warmed for links the unlit page's program in the warm, not the frame (three looks it up for the move: getProgramVariant, by the current program's id, colour space and tone mapping); and so does the switch back, though the canvas's record under those counts has the page, drawn with the program it held", () => {
     const { renderer, scene, camera, wall, page, points, programs } = onThree();
     const warm = new MainWarm(), target = passesTarget();
     const frame = (into: THREE.WebGLRenderTarget | null): void => {
@@ -592,6 +592,21 @@ describe('the record is per lights state too (lightkey)', () => {
     const warmed = programs();
     frame(target);
     expect(programs()).toBe(warmed); // the page's for 8 and the target was linked in the warm
+    // Back to Low mid-run, 8 still: at the Low run's warm three drew the page with its program for 9 (it looks an unlit
+    // material up for no count alone), so its program for 8 and the canvas was never linked.
+    expect(warm.kinds(renderer, scene, camera, null)).toEqual([mainKind(page)]); // it holds another program now
+    warm.warm(renderer, scene, camera, null);
+    const back = programs();
+    frame(null);
+    expect(programs()).toBe(back); // linked in the warm
+    expect(warm.kinds(renderer, scene, camera, null)).toEqual([]);
+    expect(warm.kinds(renderer, scene, camera, target)).toEqual([mainKind(page)]); // drawn here again, it would find its program
+    warm.warm(renderer, scene, camera, target);
+    frame(target);
+    expect(programs()).toBe(back); // and each switch after links nothing
+    frame(null);
+    frame(target);
+    expect(programs()).toBe(back);
   });
 
   test("on three's own renderer, review 1's second path: one unlit material on a mesh and an instanced mesh (looked up at each draw, for the other kind of object) has both its programs linked for the new counts in the warm, and the frame links none", () => {
@@ -610,6 +625,27 @@ describe('the record is per lights state too (lightkey)', () => {
     expect(programs()).toBe(built + 3); // the wall's, and the basic material's for each kind of object
     renderer.render(scene, camera);
     expect(programs()).toBe(built + 3);
+  });
+
+  test("on three's own renderer: an unlit transparent material shared by two kinds of object (looked up at each draw, for the other kind; drawn far to near, whatever the kind) holds after a frame the program of the kind the frame drew last, not the warm: each was held at the warm, so neither makes its draws new, and no warm draws them again", () => {
+    const { renderer, scene, camera, points, programs } = onThree();
+    scene.remove(scene.children[1]); // the page
+    const mist = new THREE.MeshBasicMaterial({ transparent: true }), box = new THREE.BoxGeometry();
+    const far = new THREE.Mesh(box, mist), mid = new THREE.InstancedMesh(box, mist, 2), near = new THREE.Mesh(box, mist);
+    far.position.z = -4;
+    mid.position.z = -3;
+    near.position.z = -2;
+    scene.add(far, mid, near); // the warm draws far and mid (each kind's first), last for the instanced; the frame, last for a plain mesh
+    const warm = new MainWarm();
+    points[8].removeFromParent();
+    warm.warm(renderer, scene, camera, null);
+    expect([far.onAfterRender, mid.onAfterRender]).toEqual([THREE.Object3D.prototype.onAfterRender, THREE.Object3D.prototype.onAfterRender]); // put back
+    const built = programs();
+    for (let i = 0; i < 3; i++) {
+      renderer.render(scene, camera);
+      expect(warm.kinds(renderer, scene, camera, null)).toEqual([]);
+    }
+    expect(programs()).toBe(built);
   });
 
   test("on three's own renderer: a raw shader material's program keeps no counts (getProgramCacheKey adds them only `if ( parameters.isRawShaderMaterial === false )`), so its draws are never new for a lights change, and the frame after one links none for it, looked up as it is at each draw", () => {
