@@ -28,6 +28,7 @@ import type { SceneCall } from '../story/scene';
 import { SCENES } from '../story/scenes';
 import { trapCellOk } from '../story/sites';
 import { cacheSpot } from '../story/beats/rescue';
+import { exitSites } from '../story/beats/final';
 import { placeShare } from '../render/maze/pure/shade';
 import { YARD_GATES, placedShare } from '../render/gfx/placedFog';
 import type { World } from '../core/world';
@@ -1001,8 +1002,6 @@ const ENDING_AT = 2.6;
 /** testIntro's seconds on Mara's face from POST_VIEW, and looking down the course from it (story/scenes/act1). */
 const POST_FACE_AT = 5;
 const POST_COURSE_AT = 9.5;
-/** How far past the exit's wall the ending's `beyond` anchor lies, as story/beats/final.ts has it (BEYOND_METRES). */
-const BEYOND_METRES = 8;
 /** The trap's burn scene (huskBurns) a second after the core drops (its 6.6 s), the camera still at the trap's back. */
 const CORE_AT = 7.6;
 /** How far out of the dead end the core lies, as its scene's site: the camera stands about 1.1 m behind the trap, so about 4 m from it. */
@@ -2197,12 +2196,9 @@ const emberBurrow = (tp: TimePoint): View => async (game) => {
   await untilRisen(game, RISE_LIMIT_MS);
 };
 
-/** The ending's anchors, placed as story/beats/final.ts's exitSites places them: the doorway, and the grass beyond it. */
-function endingSite(exit: ExitPlacement): SceneSite {
-  const [ux, uz] = SIDE_UNIT[exit.side];
-  const c = cellCenter(exit.cell), half = CONFIG.CELL / 2, yaw = Math.atan2(ux, -uz);
-  const out = (d: number) => ({ x: c.x + ux * d, z: c.z + uz * d, yaw });
-  return { exit: out(half), beyond: out(half + BEYOND_METRES) };
+/** The ending's anchors: the doorway, and the grass beyond it, as the story's own exitSites places them (story/beats/final.ts). */
+export function endingSite(exit: ExitPlacement): SceneSite {
+  return exitSites(exit);
 }
 
 /**

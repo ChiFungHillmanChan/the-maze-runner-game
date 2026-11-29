@@ -11,10 +11,11 @@ import {
   CAST_AT, PEOPLE_AT, NIGHT_FLOORS, NIGHT_TODAY_VIEWS, RunSpoilt, breakfastEye, cutBySide, facesSeen, posesTrack, project, SHOTS, STEP_FRAMES,
   T8_PREVIEWS, T13_VIEWS, T14_VIEWS, S3_T14_VIEWS, distanceToBox, lineUp, bareRequested, bareView, centreLuma, farFrom, huskCorridor, longestFrame, lumaOf, nearestBy, oneLine,
   openSteps, periodMean, pixelBox, reads, rgbOf, shootEach, discOf, inDisc, shotOrder, shotPreset, shotsRequested, shotsWanted, stepRequested, wallBeside,
-  gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, atFirstDraw, landmarkView, longIvyView, type ShotReading,
+  endingSite, gateView, leafFace, maskOccluders, maskedLuma, pieceMeshes, addedPrograms, atFirstDraw, landmarkView, longIvyView, type ShotReading,
   S3_T15_VIEWS, GATE_DUSK_SEEN, deepView, nsCorridor, rescueCache, DEEP_LONG, DEEP_CLEAR, doorsOf, clearOfDoors,
 } from '../../src/dev/shots';
 import { SIDE_UNIT, edgeCells } from '../../src/core/grid';
+import { exitSites } from '../../src/story/beats/final';
 import { YARD_GATES, placedShare } from '../../src/render/gfx/placedFog';
 import { placeShare } from '../../src/render/maze/pure/shade';
 import { trapCellOk } from '../../src/story/sites';
@@ -1449,4 +1450,12 @@ describe('a preset\'s time scales with the views the page plans (review 2, minor
     expect(script).toContain('arm(opts.timeout ?? UNPLANNED_S);');
     expect(script).toContain('timeout: null,');
   });
+});
+
+test("the ending views' site is the story's own exitSites (Part C step 0): the shots page keeps no copy of the placer to drift from it", () => {
+  const w = createWorld(BENCH_SEED);
+  expect(endingSite(w.exit)).toEqual(exitSites(w.exit));
+  const src = source('dev/shots.ts');
+  expect(src).toContain('return exitSites(exit);');
+  expect(src).not.toContain('BEYOND_METRES');
 });
