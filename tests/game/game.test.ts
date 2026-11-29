@@ -916,6 +916,27 @@ describe('the run follows the GraphicsController', () => {
     expect(drawn).toEqual([[30, 30], [70, 70], [0, 40], [100, 100], [0, 0], [50, 50]]);
   });
 
+  test("the Husk lights are the values' huskLights at the run's build: a change in the run leaves them, the next run takes it", () => {
+    const huskLights = (g: Game): number => {
+      let n = 0;
+      g.view.scene.traverse((o) => { if ((o as THREE.PointLight).isPointLight && o.name === 'huskLight') n++; });
+      return n;
+    };
+    expect(LOW.huskLights).toBe(3);
+    const r = rig();
+    expect(huskLights(r.game)).toBe(3); // Low's, from effective() at the build
+    const medium = presetValues('medium', { touch: false, shortSide: 1080 });
+    expect(medium.huskLights).toBe(6);
+    r.graphics.effective = () => medium; // a switch to Medium in the run: every lit program's key would move with the count
+    r.tick(0);
+    r.tick(50);
+    r.graphics.recompile = true;
+    r.tick(50);
+    expect(huskLights(r.game)).toBe(3); // so the count waits for the next run
+    const next = rig({ graphics: { ...fakeGraphics(), effective: () => medium } });
+    expect(huskLights(next.game)).toBe(6);
+  });
+
   test("the run's draw gate is the frame-rate limit", () => {
     const r = rig();
     const gate = r.control.host.drawGate!;
