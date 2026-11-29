@@ -287,7 +287,8 @@ export class Game {
       this.syncPages();
       const veil = buildHideVeil(tex);
       this.view.camera.add(veil);
-      this.night = new NightFlow(this.world, this.view.scene, veil, this.run);
+      // The Husks' lights are counted once, here: the values' huskLights at the build (Low's 3), fixed for the run.
+      this.night = new NightFlow(this.world, this.view.scene, veil, this.run, this.opts.graphics.effective().huskLights);
       this.doors = new Doors({
         world: this.world, run: this.run, night: this.night, exitProp: this.exitProp, audio: this.audio, viewSeconds: () => this.viewSeconds,
         timePoint: () => this.clock.timePoint(), notify: (text) => this.ui.notify(text), won: () => this.flow({ kind: 'win' }),
