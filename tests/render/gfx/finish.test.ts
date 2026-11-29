@@ -2180,7 +2180,7 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
     }
   });
 
-  test("switchfix Fix 2: Low to High in play (direct to passes): the compile that follows binds a render target; the frames draw on to the canvas, no scene target bound, until the compile has settled and the passes and the main kinds are warm; then a frame's start draws the output pass's pixel on the canvas, and that frame draws the passes route", async () => {
+  test("switchfix Fix 2: Low to High in play (direct to passes): the compile that follows compiles for the canvas the frames draw, then binds a render target (review 1, Important 1); the frames draw on to the canvas, no scene target bound, until the compile has settled and the passes and the main kinds are warm; then a frame's start draws the output pass's pixel on the canvas, and that frame draws the passes route", async () => {
     const hand = idleByHand();
     const { f, fr, r, scene, warmed, restore } = built(plans.low, { perKind: true });
     try {
