@@ -136,6 +136,26 @@ export function mistLevel(s: Sky): number {
 
 export interface FireFx extends THREE.Group {}
 
+/**
+ * How a fire differs from the base's own: every field is optional and its default is the base's fire, so a call with none
+ * (or `{}`) builds exactly the bytes it always did.
+ */
+export interface FireOpts {
+  /**
+   * Flames, embers and sparks only: no motes, no haze (so no smoke from the fire or a chimney, no mist cards, and the base's
+   * trees are never read), no chimneys. The group holds two meshes, `fireFlames` and `fireSparks`, with the full set's own
+   * programs (the same key, shader and uniforms), so it compiles nothing new. Default false.
+   */
+  trimmed?: boolean;
+  /** Multiplies each flame card's `aScale` (0.5 to 1 as built), so its height (1.15 * aScale * k) and width. Default 1. */
+  flameScale?: number;
+  /**
+   * The bed's size in metres: the embers lie within this far of the fire's middle (FIRE_BED.radius, 0.4, by default) and the
+   * flame cards a square this wide round it (so within half of it along and across: 0.2 by default).
+   */
+  bed?: number;
+}
+
 // --- The shaders ------------------------------------------------------------------------------------------------------
 
 /** A number as a GLSL float literal. */
@@ -408,22 +428,25 @@ function sprites(p: Parts): THREE.InstancedMesh {
  * a little off each, none twice while there are enough points); the base's trees (core/baseLayout) if it is left out.
  * Everything is placed in the group's own frame, so keep the group at the origin. It draws as High until told the graphics
  * values, lit, and as the sky it was last told; it hears the first two through makeAware, and `setFireLit` is the third.
+ * `opts` (FireOpts) trims and sizes it for a fire that is not the base's; the flames, embers and sparks of a trimmed set come
+ * from the same seeded sequence as the full set's, so they are the same sprites.
  */
-export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[]; mist?: readonly Vec3[] }, s: Surfaces = sessionSurfaces()): FireFx {
+export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[]; mist?: readonly Vec3[] }, s: Surfaces = sessionSurfaces(), opts: FireOpts = {}): FireFx {
   const R = mulberry32(0x0f1e), { fire } = at, M = FIRE_MOTION;
+  const { trimmed = false, flameScale = 1, bed = FIRE_BED.radius } = opts;
   const flame = s.set('flame').map, dot = s.set('softdot').map;
 
   // The flames: six cards a little round the fire's middle, each its own size and phase.
   const flames = { seed: [] as number[], scale: [] as number[] };
   for (let i = 0; i < FLAMES; i++) {
-    flames.seed.push(fire.x + (R() - 0.5) * 0.4, fire.y + 0.06, fire.z + (R() - 0.5) * 0.4, R());
-    flames.scale.push(0.5 + R() * 0.5);
+    flames.seed.push(fire.x + (R() - 0.5) * bed, fire.y + 0.06, fire.z + (R() - 0.5) * bed, R());
+    flames.scale.push((0.5 + R() * 0.5) * flameScale);
   }
 
   // The sparks' mesh: embers on the logs, then sparks off the flames, then motes round the yard.
   const sparks = { seed: [] as number[], kind: [] as number[] };
   for (let i = 0; i < FX.embers; i++) {
-    const a = R() * Math.PI * 2, r = FIRE_BED.radius * Math.sqrt(R());
+    const a = R() * Math.PI * 2, r = bed * Math.sqrt(R());
     sparks.seed.push(fire.x + Math.cos(a) * r, fire.y + FIRE_BED.low + R() * (FIRE_BED.high - FIRE_BED.low), fire.z + Math.sin(a) * r, R());
     sparks.kind.push(0);
   }
@@ -432,15 +455,16 @@ export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[]; mist?: 
     sparks.kind.push(1);
   }
   const reach = M.moteReach - M.moteWanderXZ * Math.SQRT2;
-  for (let i = 0; i < FX.motes; i++) {
+  for (let i = 0; i < (trimmed ? 0 : FX.motes); i++) {
     const a = R() * Math.PI * 2, r = reach * Math.sqrt(R());
     sparks.seed.push(fire.x + Math.cos(a) * r, fire.y + M.moteBob + R() * (M.moteTop - 2 * M.moteBob), fire.z + Math.sin(a) * r, R());
     sparks.kind.push(2);
   }
 
-  // The haze: puffs from the fire (over the flames) and each chimney, their phases spread over a life, then mist cards.
+  // The haze: puffs from the fire (over the flames) and each chimney, their phases spread over a life, then mist cards. A
+  // trimmed set has none: no puffs, no chimneys, no mist, and the places below (the base's trees) are never read.
   const haze = { seed: [] as number[], kind: [] as number[] };
-  const sources: Vec3[] = [{ x: fire.x, y: fire.y + M.smokeFoot, z: fire.z }, ...at.chimneys];
+  const sources: Vec3[] = trimmed ? [] : [{ x: fire.x, y: fire.y + M.smokeFoot, z: fire.z }, ...at.chimneys];
   sources.forEach((o, k) => {
     for (let i = 0; i < FX.puffs; i++) {
       haze.seed.push(o.x, o.y, o.z, ((i + R() * 0.3) / FX.puffs + k * 0.37) % 1);
@@ -449,16 +473,16 @@ export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[]; mist?: 
   });
   // The mist: a partial shuffle of the candidate places (the trees', or the caller's) takes FX.mist of them, a card lying a
   // little off each; with fewer places than cards the shuffle goes round again.
-  const places: readonly Vec3[] = at.mist && at.mist.length > 0 ? at.mist : TREES.length > 0 ? TREES.map((t) => ({ x: t.x, y: 0, z: t.z })) : [fire];
+  const places: readonly Vec3[] = trimmed ? [] : at.mist && at.mist.length > 0 ? at.mist : TREES.length > 0 ? TREES.map((t) => ({ x: t.x, y: 0, z: t.z })) : [fire];
   const order = places.map((_, i) => i);
-  for (let i = 0; i < FX.mist; i++) {
+  for (let i = 0; i < (trimmed ? 0 : FX.mist); i++) {
     const k = i % order.length;
     if (k === 0) for (let j = order.length - 1; j > 0; j--) { const m = Math.floor(R() * (j + 1)); [order[j], order[m]] = [order[m], order[j]]; }
     const o = places[order[k]];
     haze.seed.push(o.x + (R() * 2 - 1) * M.mistJitter, o.y + 0.25 + R() * (M.mistTop - 0.25 - 0.01), o.z + (R() * 2 - 1) * M.mistJitter, R());
     haze.kind.push(1);
   }
-  const puffTotal = sources.length * FX.puffs, hazeTotal = puffTotal + FX.mist, sparksTotal = FX.embers + FX.sparks + FX.motes;
+  const hazeTotal = haze.kind.length, sparksTotal = sparks.kind.length;
 
   // The glow: the flames' colour in linear light, 0xff5a10 times FIRE_GLOW (FIRE_GLOW's note says what the bloom makes of it).
   const glow = new THREE.Color(0xff5a10).multiplyScalar(FIRE_GLOW);
@@ -472,23 +496,26 @@ export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[]; mist?: 
     uniforms: { uTime: WIND.uTime, uMap: { value: dot }, uMote: { value: MOTE_LEVEL.day }, uLit: { value: 1 } },
     attributes: { aSeed: { itemSize: 4, data: sparks.seed }, aKind: { itemSize: 1, data: sparks.kind } },
   });
-  const hazeMesh = sprites({
+  const hazeMesh = trimmed ? null : sprites({
     name: 'fireHaze', foot: false, count: hazeTotal, vertexShader: HAZE_VERT, fragmentShader: HAZE_FRAG, additive: false, order: 1,
     uniforms: { uTime: WIND.uTime, uMap: { value: dot }, uMist: { value: 0 }, uDark: { value: 0 }, uLit: { value: 1 } },
     attributes: { aSeed: { itemSize: 4, data: haze.seed }, aKind: { itemSize: 1, data: haze.kind } },
   });
-  const uSparks = (sparksMesh.material as THREE.ShaderMaterial).uniforms, uHaze = (hazeMesh.material as THREE.ShaderMaterial).uniforms;
+  const uSparks = (sparksMesh.material as THREE.ShaderMaterial).uniforms, uHaze = hazeMesh ? (hazeMesh.material as THREE.ShaderMaterial).uniforms : null;
 
   const g = new THREE.Group() as FireFx;
   g.name = 'fireFx';
-  g.add(hazeMesh, flamesMesh, sparksMesh);
+  if (hazeMesh) g.add(hazeMesh);
+  g.add(flamesMesh, sparksMesh);
   let mote: number = MOTE_LEVEL.day; // the motes' level the sky last wrote: what a story scene's dim scales
   return makeAware(g, {
     // Runs every frame the sky changes: it writes into numbers that are there already, and makes nothing. (The haze's colour is
     // the scene's fog colour, which three hands the shader itself.)
     sky(sky) {
-      uHaze.uMist.value = mistLevel(sky);
-      uHaze.uDark.value = darkness(sky);
+      if (uHaze) {
+        uHaze.uMist.value = mistLevel(sky);
+        uHaze.uDark.value = darkness(sky);
+      }
       mote = moteLevel(sky);
       uSparks.uMote.value = mote;
     },
@@ -502,15 +529,16 @@ export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[]; mist?: 
     graphics(v) {
       const high = v.fx === 'high';
       sparksMesh.count = high ? sparksTotal : FX.embers;
-      hazeMesh.count = high ? hazeTotal : 0;
+      if (hazeMesh) hazeMesh.count = high ? hazeTotal : 0;
     },
   });
 }
 
 /**
  * Lights or darkens the fire: 1 (as built) draws it all; 0 draws no flames, embers or sparks, and the fire's smoke takes
- * no light from it. The motes, the mist and the smoke itself are the sky's. It writes into three numbers already there and
- * makes nothing, and every program holds the uniform from the start, so no program is built later. Task 13 says when.
+ * no light from it. The motes, the mist and the smoke itself are the sky's. It writes one number into each mesh the set has
+ * (three in the full set, two in a trimmed one, which has no smoke), already there, and makes nothing, and every program holds
+ * the uniform from the start, so no program is built later. Task 13 says when.
  * `graphics()` owns `fireSparks.count`, which the motes share; nothing else sets it.
  */
 export function setFireLit(fx: FireFx, lit: number): void {

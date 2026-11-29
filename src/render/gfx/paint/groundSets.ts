@@ -2,12 +2,34 @@ import { MASK_SPAN, MASK_TEXELS, grassShare } from './baseMask';
 import { fbm, mix, smooth, vnoise } from './noise';
 import type { SetSpec, TexelPainter, TexelSet } from './pbr';
 
-// The ground's texture sets, by name: dirt, soil, bark, the paths' edge and the yard's grass mask, ported from look C's
-// mockup (mockup-world.html: dirtP, barkP, pathAlpha).
+// The ground's texture sets, by name: dirt, soil, bark, the ending's turf, the paths' edge and the yard's grass mask,
+// ported from look C's mockup (mockup-world.html: groundP, dirtP, barkP, pathAlpha).
 // SETS (sets.ts) takes every family's sets. A name is a plain word, in one family only. Pure: no three.js, no DOM, no
 // clock, no Math.random.
 
 type Rgb = readonly [number, number, number];
+
+/** The mockup's groundP: soil and grass in patches, with pebbles. */
+function groundP({ soil = [0.27, 0.21, 0.14] as Rgb, green = [0.25, 0.31, 0.13] as Rgb, seed = 41 } = {}): TexelPainter {
+  return (u, v, o) => {
+    const g = fbm(u, v, 6, 6, 5, seed), d = fbm(u, v, 3, 3, 4, seed + 2), f = vnoise(u, v, 160, 160, seed + 4);
+    const gr = smooth(0.42, 0.62, d), val = 0.8 + 0.4 * g + (f - 0.5) * 0.18;
+    let r = mix(soil[0], green[0], gr) * val, gg = mix(soil[1], green[1], gr) * val, b = mix(soil[2], green[2], gr) * val, h = g * 0.5 + f * 0.12;
+    const pb = vnoise(u, v, 48, 48, seed + 6);
+    if (pb > 0.78) {
+      const t = smooth(0.78, 0.84, pb);
+      h += t * 0.5;
+      r = mix(r, 0.5, t);
+      gg = mix(gg, 0.48, t);
+      b = mix(b, 0.44, t);
+    }
+    o.r = r;
+    o.g = gg;
+    o.b = b;
+    o.h = h;
+    o.ro = 0.95;
+  };
+}
 
 /** The mockup's dirtP: brown earth with stones large and small and a few dark cracks. */
 function dirtP({ base = [0.45, 0.36, 0.26] as Rgb, stone = [0.56, 0.53, 0.48] as Rgb, seed = 51 } = {}): TexelPainter {
@@ -102,6 +124,11 @@ const maskPaint: TexelPainter = (u, v, o) => {
 const dirt: TexelSet = { kind: 'texels', maps: 2, size: 512, metres: 2, strength: 3, rough: 0.95, flat: [117, 97, 75], paint: dirtPaint };
 /** The fields' and the herb bed's furrowed soil: 4 m a copy. */
 const soil: TexelSet = { kind: 'texels', maps: 2, size: 512, metres: 4, strength: 3, rough: 1, flat: [84, 70, 54], paint: soilPaint };
+/**
+ * The ending's slope: look C's ground (the mockup's groundP at its defaults), 3 m a copy and strength 2, as the mockup
+ * lays it (its pbr(512, groundP({}), 2), at projUV's 3 for look C). The slope's own vertex colours stay under it.
+ */
+const turf: TexelSet = { kind: 'texels', maps: 2, size: 512, metres: 3, strength: 2, rough: 0.95, flat: [72, 69, 41], paint: groundP() };
 /** Trunks' and logs' bark, its grain along u: 1.5 m a copy. */
 const bark: TexelSet = { kind: 'texels', maps: 2, size: 512, metres: 1.5, strength: 4, rough: 0.9, flat: [83, 69, 55], paint: barkPaint };
 /**
@@ -119,4 +146,4 @@ const basemask: TexelSet = {
   kind: 'texels', maps: 1, size: MASK_TEXELS, fixed: true, data: true, metres: MASK_SPAN, strength: 0, rough: 1, flat: [0, 0, 0], paint: maskPaint,
 };
 
-export const GROUND_SETS: Readonly<Record<string, SetSpec>> = { dirt, soil, bark, pathedge, basemask };
+export const GROUND_SETS: Readonly<Record<string, SetSpec>> = { dirt, soil, turf, bark, pathedge, basemask };

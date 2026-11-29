@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
+import { SHAFT_SET } from '../../src/render/cutscene/shaftLook';
+import { sessionSurfaces } from '../../src/render/gfx/surfaces';
+import { holdDisplaySets, isHeld } from '../../src/render/gfx/unlit';
 import { SHAFT_DEPTH, SHAFT_SIDE, createShaft, flickerAt } from '../../src/render/shaft';
 
 /** The draw calls a group makes: one per visible-able mesh (an InstancedMesh is one too). */
@@ -59,6 +62,24 @@ describe('the lift shaft', () => {
     const off = [light(bulbs), light(walls)];
     expect(off[0]).toBeLessThan(on[0]);
     expect(off[1]).toBeLessThan(on[1]);
+    shaft.dispose();
+  });
+
+  test('look C: the walls wear the shaft\'s plate, held at build; the cages and bulbs stay as they were, held at the compile', () => {
+    const shaft = createShaft();
+    const mat = (name: string) => (shaft.group.getObjectByName(name) as THREE.Mesh).material as THREE.MeshBasicMaterial;
+    expect(isHeld(mat('shaftWalls'))).toBe(true);
+    expect(mat('shaftWalls').map).toBe(sessionSurfaces().set(SHAFT_SET).map);
+    for (const name of ['shaftLampCages', 'shaftBulbs']) {
+      expect(isHeld(mat(name)), name).toBe(false); // held by their group's name at the kit's compile, as today (unlit.ts:79)
+      expect(mat(name).map, name).toBeNull();
+    }
+    const scene = new THREE.Scene();
+    scene.add(shaft.group);
+    expect(holdDisplaySets(scene)).toBe(2); // the cages and the bulbs; the walls already are
+    let meshes = 0;
+    shaft.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes++; }); // every mesh, hidden or not: compile links each, MainWarm draws each (desktop-3a final read, F1)
+    expect(meshes).toBe(3); // no new draw (PC5)
     shaft.dispose();
   });
 });

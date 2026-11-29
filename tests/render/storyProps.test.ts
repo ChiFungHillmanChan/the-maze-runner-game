@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { MID, WALL_FACE, cellCenter, cellIdx } from '../../src/core/grid';
 import type { PropView } from '../../src/story/beat';
+import { awareIn } from '../../src/render/gfx/aware';
 import { StoryPropsView } from '../../src/render/storyProps';
 
 const at = cellCenter(cellIdx(MID, MID - 12));
@@ -76,8 +77,9 @@ describe('StoryPropsView', () => {
       v.apply([view(id, state)]);
       scene.updateMatrixWorld(true);
       const b = new THREE.Box3();
-      // The solid body: a glow is only light, and the floor hides its lower half.
-      for (const m of meshes(scene).filter((o) => o.name !== 'storyGlow')) b.union(new THREE.Box3().setFromObject(m));
+      // The solid body: a glow is only light, and the floor hides its lower half; the fire's sprites are light too, placed by
+      // their shaders, so their geometry's box (one quad at the origin) says nothing of where they burn.
+      for (const m of meshes(scene).filter((o) => o.name !== 'storyGlow' && o.parent?.name !== 'storyTrapFire')) b.union(new THREE.Box3().setFromObject(m));
       return b;
     };
     for (const p of ALL) {
@@ -141,6 +143,50 @@ describe('StoryPropsView', () => {
     const l = lights()[0];
     expect(l.color.r).toBeGreaterThan(l.color.b * 2); // orange, not white
     expect(l.position.x).toBeCloseTo(at.x + 8, 5); // over the trap
+  });
+
+  test('the lit trap burns with the base\'s fire, trimmed: made with the view, shown at the trap only while lit, and freed with it (Q6)', () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    const fire = scene.getObjectByName('storyTrapFire')!;
+    // In the scene from construction, as its own root, so the scene tells it the graphics values and the sky as it joins, and
+    // the run's compile and the main warm reach its materials before any prop is shown.
+    expect(fire).toBeDefined();
+    expect(fire.parent).toBe(scene);
+    expect(awareIn(fire).length).toBeGreaterThan(0);
+    const parts = fire.children as THREE.Mesh[];
+    expect(parts.map((m) => m.name).sort()).toEqual(['fireFlames', 'fireSparks']); // trimmed: no smoke, mist or motes
+    const lit = (): number[] => parts.map((m) => (m.material as THREE.ShaderMaterial).uniforms.uLit.value as number);
+    const shown = (): boolean => fire.visible && parts.every((m) => m.visible);
+    expect(shown()).toBe(false);
+    expect(lit()).toEqual([0, 0]);
+    for (const [state, burning] of [['set', false], ['lit', true], ['burnt', false], ['lit', true]] as const) {
+      v.apply([view('trap', state, 6)]);
+      expect(shown(), state).toBe(burning);
+      expect(lit(), state).toEqual(burning ? [1, 1] : [0, 0]);
+    }
+    expect(fire.position.x).toBeCloseTo(at.x + 6, 5); // on the trap
+    expect(fire.position.z).toBeCloseTo(at.z, 5);
+    expect(fire.position.y).toBe(0);
+    expect(fire.children).toEqual(parts); // the same meshes all through: nothing rebuilt
+    v.apply([]);
+    expect(shown()).toBe(false);
+    // The lit stack is logs alone: the fire's flames stand where the cones stood.
+    v.apply([view('trap', 'lit')]);
+    scene.updateMatrixWorld(true);
+    const body = scene.getObjectByName('story-trap') as THREE.Mesh;
+    expect(new THREE.Box3().setFromObject(body).max.y).toBeLessThan(0.6);
+    // Freed with the view: its materials, never the session's flame and dot textures.
+    let freed = 0, textures = 0;
+    for (const m of parts) {
+      const mat = m.material as THREE.ShaderMaterial;
+      mat.addEventListener('dispose', () => freed++);
+      (mat.uniforms.uMap.value as THREE.Texture).addEventListener('dispose', () => textures++);
+    }
+    v.dispose();
+    expect(fire.parent).toBeNull();
+    expect(freed).toBe(2);
+    expect(textures).toBe(0);
   });
 
   test('the core glows in every state, and sits higher carried and socketed than loose', () => {

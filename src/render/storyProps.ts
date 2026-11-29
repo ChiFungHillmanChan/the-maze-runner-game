@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { WALL_FACE } from '../core/grid';
 import type { PropView } from '../story/beat';
+import { buildFireFx, setFireLit } from './base/fire';
+import { propLooks } from './cutscene/propLooks';
 import { glowMaterial, mergeParts, part, partsMaterial, type Part } from './props';
 
 // The props only the story puts in the world (spec §7): the stone over Ivo, the cache's slab, the fire trap, the Husk's
@@ -33,6 +35,8 @@ interface Look {
   glow?: Glow;
   /** The intensity of the prop's own point light; the light is orange. */
   light?: number;
+  /** The base's fire burns on it, trimmed (the lit trap: TRAP_FIRE). */
+  fire?: true;
 }
 
 const STONE = 0x706a60;
@@ -44,8 +48,6 @@ const RESIN = 0xc59a3a;
 const LOG_EMBER = 0x8a2a14;
 const CHAR = 0x1c1814;
 const ASH = 0x45403a;
-const EMBER = 0xff6a1e;
-const FLAME = 0xffb840;
 const CORE_COLOR = 0xbfff9a;
 /**
  * The core's crystal: its emissive green at 0.3 of its linear level, and its glow 0.9 (H13, the rendered story-core
@@ -64,6 +66,13 @@ const BEAM_DARK = 0x56402a;
 const TRAP_LIGHT_COLOR = 0xff8a3a;
 const TRAP_LIGHT_RANGE = 10;
 const TRAP_LIGHT_Y = 1.0;
+/**
+ * The lit trap's fire: the base's (base/fire), trimmed to its flames, embers and sparks, so nothing drifts through the
+ * maze's walls and no mist stands round the base's trees. Its flames stand a little taller than the campfire's, over a bed
+ * spread across the 1.7 m stack, from the top of the stack's logs (TRAP_FIRE_Y).
+ */
+const TRAP_FIRE = { trimmed: true, flameScale: 1.1, bed: 0.85 } as const;
+const TRAP_FIRE_Y = 0.54;
 /** Where the core sits: on the floor, held at the chest, and in the socket (up the wall, a little proud of it). */
 const CORE_Y = { loose: 0.24, carried: 1.0, socketed: 1.35 } as const;
 const CORE_SOCKET_PROUD = 0.14;
@@ -118,13 +127,8 @@ const trapStack = (light: number, dark: number): Part[] => [
 ];
 /** The stack round a pot of resin. */
 const trapSet = (): Part[] => [...trapStack(LOG, LOG_DARK), part(new THREE.CylinderGeometry(0.2, 0.16, 0.26, 10), RESIN, [0, 0.68, 0])];
-/** The same stack lit: the logs gone red, and flames standing over it. */
-const trapLit = (): Part[] => [
-  ...trapStack(EMBER, LOG_EMBER),
-  part(new THREE.ConeGeometry(0.42, 1.2, 7), EMBER, [0, 0.95, 0]),
-  part(new THREE.ConeGeometry(0.26, 0.9, 7), FLAME, [0.12, 0.9, 0.08]),
-  part(new THREE.ConeGeometry(0.22, 0.7, 7), FLAME, [-0.18, 0.8, -0.1]),
-];
+/** The same stack burning: the logs gone dark red and black under the fire (TRAP_FIRE), which stands over them. */
+const trapLit = (): Part[] => trapStack(LOG_EMBER, CHAR);
 /** What is left: low black logs fallen in a heap on a spread of ash. */
 const trapBurnt = (): Part[] => [
   part(new THREE.CylinderGeometry(0.95, 1.0, 0.03, 12), ASH, [0, 0.015, 0]),
@@ -176,7 +180,7 @@ const LOOKS: Record<Kind, Record<string, Look>> = {
   slab: { shut: { parts: slabShut }, open: { parts: slabOpen } },
   trap: {
     set: { parts: trapSet },
-    lit: { parts: trapLit, glow: { size: 2.4, y: 0.8, color: 0xff9a3a, opacity: 0.8 }, light: 6 },
+    lit: { parts: trapLit, glow: { size: 2.4, y: 0.8, color: 0xff9a3a, opacity: 0.8 }, light: 6, fire: true },
     burnt: { parts: trapBurnt },
   },
   core: {
@@ -230,6 +234,12 @@ export class StoryPropsView {
   private readonly burnLight = new THREE.PointLight(TRAP_LIGHT_COLOR, 0, TRAP_LIGHT_RANGE, 2);
   private readonly plain = partsMaterial();
   /**
+   * Look C's materials for the props' bodies (graphics' cutscene/propLooks: the maze's dressed stone, the base's
+   * timber, the yard's bark), and their hidden twins, in the scene from construction so the run's compile and both
+   * warms build every program a prop will wear. The core and the lit trap keep their own (`body` is null for them).
+   */
+  private readonly looks = propLooks();
+  /**
    * Made as partsMaterial is (smooth, DoubleSide), so it keys the program the props shown from the start already built:
    * the core is first drawn mid-scene (the burn's drop), past the run's compile. Its crystals carry face normals, so
    * they stay faceted. Roughness and the emissive are uniforms.
@@ -238,11 +248,43 @@ export class StoryPropsView {
     vertexColors: true, roughness: 0.35, emissive: CORE_COLOR, emissiveIntensity: CORE_EMISSIVE, side: THREE.DoubleSide,
   });
   private readonly glowPlanes = crossedPlanes();
+  /** One material per glow in LOOKS, all made with the view, so setGlow never makes one mid-scene. */
   private readonly glowMaterials = new Map<Glow, THREE.MeshBasicMaterial>();
+  /**
+   * A hidden twin on the glow planes for each glow material, in the scene from construction: the core's glow first
+   * shows at a beat (the core door's socket), past the run's compile, and its program linked there (W-C1's
+   * story-programs). With its twin in, the run's compile and the main warm build it at the start.
+   */
+  private readonly glowWarm = new THREE.Group();
+  /**
+   * The lit trap's fire, made once with the view at its own origin and moved to the trap (its shaders place each sprite
+   * through the group's matrix). In the scene from construction as its own root, so the scene tells it the graphics values
+   * and the sky as it joins (gfx/aware's contract) and the run's compile and the main warm reach its materials; hidden and
+   * dark until the trap is lit. Its programs are the base fire's, compiled already. burnLight stays its light.
+   */
+  private readonly fire = buildFireFx({ fire: { x: 0, y: TRAP_FIRE_Y, z: 0 }, chimneys: [] }, undefined, TRAP_FIRE);
+  private fireOn = false;
 
   constructor(private readonly scene: THREE.Scene) {
     this.burnLight.name = 'storyLight';
     scene.add(this.burnLight);
+    scene.add(this.looks.warm);
+    this.glowWarm.name = 'storyGlowWarm';
+    for (const looks of Object.values(LOOKS)) {
+      for (const look of Object.values(looks)) {
+        if (!look.glow || this.glowMaterials.has(look.glow)) continue;
+        const mat = glowMaterial(look.glow.color, look.glow.opacity);
+        this.glowMaterials.set(look.glow, mat);
+        const twin = new THREE.Mesh(this.glowPlanes, mat);
+        twin.visible = false;
+        this.glowWarm.add(twin);
+      }
+    }
+    scene.add(this.glowWarm);
+    this.fire.name = 'storyTrapFire';
+    this.fire.visible = false;
+    setFireLit(this.fire, 0);
+    scene.add(this.fire);
   }
 
   /**
@@ -252,6 +294,7 @@ export class StoryPropsView {
   apply(props: readonly PropView[]): void {
     this.shown.clear();
     let burn = 0;
+    let fireAt: PropView | null = null;
     for (const p of props) {
       if (!isKind(p.id)) continue; // the shaft, cage and beyond are drawn elsewhere
       const looks = LOOKS[p.id];
@@ -259,13 +302,20 @@ export class StoryPropsView {
       if (!look) continue;
       const key = p.key ?? p.id;
       this.shown.add(key);
-      this.show(this.entry(key, p.id), look, p);
+      this.show(this.entry(key, p.id), look, p, p.id);
       if (look.light !== undefined) {
         burn = look.light;
         this.burnLight.position.set(p.x, TRAP_LIGHT_Y, p.z);
       }
+      if (look.fire) fireAt = p;
     }
     this.burnLight.intensity = burn;
+    if (fireAt) this.fire.position.set(fireAt.x, 0, fireAt.z);
+    if ((fireAt !== null) !== this.fireOn) {
+      this.fireOn = fireAt !== null;
+      this.fire.visible = this.fireOn;
+      setFireLit(this.fire, this.fireOn ? 1 : 0);
+    }
     for (const [key, e] of this.entries) if (!this.shown.has(key)) e.group.visible = false;
   }
 
@@ -283,13 +333,16 @@ export class StoryPropsView {
     return e;
   }
 
-  private show(e: Entry, look: Look, p: PropView): void {
+  private show(e: Entry, look: Look, p: PropView, kind: Kind): void {
     let geo = this.geometries.get(look);
     if (!geo) {
       geo = mergeParts(look.parts());
       this.geometries.set(look, geo);
     }
     e.body.geometry = geo;
+    // Each show, from the state: one entry runs the trap set, lit, burnt (bark, its parts, bark). A swap between
+    // programs the build compiled compiles nothing.
+    e.body.material = this.looks.body(kind, p.state) ?? (kind === 'core' ? this.coreMaterial : this.plain);
     e.body.position.set(0, look.y ?? 0, look.z ?? 0);
     e.group.position.set(p.x, 0, p.z);
     e.group.rotation.y = p.yaw;
@@ -302,11 +355,7 @@ export class StoryPropsView {
       if (e.glow) e.glow.visible = false;
       return;
     }
-    let mat = this.glowMaterials.get(look.glow);
-    if (!mat) {
-      mat = glowMaterial(look.glow.color, look.glow.opacity);
-      this.glowMaterials.set(look.glow, mat);
-    }
+    const mat = this.glowMaterials.get(look.glow)!; // every glow's material is made with the view
     if (!e.glow) {
       e.glow = new THREE.Mesh(this.glowPlanes, mat);
       e.glow.name = 'storyGlow';
@@ -327,6 +376,14 @@ export class StoryPropsView {
     this.blank.dispose();
     this.burnLight.removeFromParent();
     this.burnLight.dispose();
+    this.looks.warm.removeFromParent();
+    this.looks.dispose();
+    this.glowWarm.removeFromParent();
+    this.fire.removeFromParent();
+    for (const m of this.fire.children as THREE.Mesh[]) { // its own geometry and materials; the session's textures stay
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
     this.plain.dispose();
     this.coreMaterial.dispose();
     this.glowPlanes.dispose();

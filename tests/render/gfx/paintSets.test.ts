@@ -10,8 +10,9 @@ import { fbm, hash2, mulberry32, noise3, vnoise } from '../../../src/render/gfx/
 import { HUSK_SETS } from '../../../src/render/gfx/paint/huskSets';
 import { PEOPLE_SETS } from '../../../src/render/gfx/paint/peopleSets';
 import { PLANT_CARDS } from '../../../src/render/gfx/paint/plantCards';
+import { STORY_SETS } from '../../../src/render/gfx/paint/storySets';
 import { setJob, setShape, standIns, type CardSet, type TexelPainter, type TexelSet } from '../../../src/render/gfx/paint/pbr';
-import { BASE_SETS, DRAWN_SETS, MAZE_DRAWN_SETS, SETS, setKey, setKeys, setSide, setSpec } from '../../../src/render/gfx/paint/sets';
+import { BASE_SETS, DRAWN_SETS, MAZE_DRAWN_SETS, SETS, STORY_DRAWN_SETS, setKey, setKeys, setSide, setSpec } from '../../../src/render/gfx/paint/sets';
 import { PAINT_SIZE, PAINT_VERSION, paintAll, paintJob, paintShape } from '../../../src/render/gfx/painters';
 import { fnv } from '../texturePins';
 
@@ -361,12 +362,16 @@ test('the game is never given the debug checker: setKeys is every other set, at 
   }
 });
 
-test("the sets the game draws, which page start paints: the people's attire, then the base's, then the Husk's, each a real set (ruling R12-1)", () => {
+test("the sets the game draws, which page start paints: the shaft's plate, the people's attire, then the base's, then the Husk's, each a real set (ruling R12-1)", () => {
   expect(DRAWN_SETS).toContain('attire');
   // Stage 2 Task 13 adds the base's (BASE_SETS, which composeBase and the fields' BedsView wear: tests/render/base/compose.test.ts).
   // Stage 3 Task 14 the maze's (MAZE_DRAWN_SETS, which buildMazeMeshes and the grinding dust wear: tests/render/maze.test.ts).
   // Stage 5 Task 9 the Husk's stone and root, which every run's herd wears (huskMaterials), so the first night never paints.
-  expect(DRAWN_SETS).toEqual([...Object.keys(PEOPLE_SETS), ...BASE_SETS, ...MAZE_DRAWN_SETS, 'huskstone', 'huskroot']);
+  // Stage 5 Part C the shaft's plate (STORY_DRAWN_SETS), first: the trailer's shaft is a new player's first view (PC10).
+  expect(STORY_DRAWN_SETS).toEqual(['shaftplate']);
+  expect(Object.isFrozen(STORY_DRAWN_SETS)).toBe(true);
+  expect(DRAWN_SETS).toEqual(['shaftplate', ...Object.keys(PEOPLE_SETS), ...BASE_SETS, ...MAZE_DRAWN_SETS, 'huskstone', 'huskroot']); // the trailer's plate painted first (PC10)
+  expect(DRAWN_SETS).not.toContain('turf'); // asked at the run's build, long before the ending (PC10)
   expect(MAZE_DRAWN_SETS).toEqual(['mazewall', 'mazeflags', 'mazerock', 'mazenoise', 'mazeivycurtain', 'mazeivyleaf', 'mazefern', 'mazepuff']);
   expect(Object.isFrozen(MAZE_DRAWN_SETS)).toBe(true);
   expect(Object.keys(HUSK_SETS)).toEqual(['huskstone', 'huskroot']);
@@ -376,8 +381,8 @@ test("the sets the game draws, which page start paints: the people's attire, the
   expect(new Set(DRAWN_SETS).size).toBe(DRAWN_SETS.length);
   expect(Object.isFrozen(DRAWN_SETS)).toBe(true);
   expect(Object.isFrozen(BASE_SETS)).toBe(true);
-  expect(DRAWN_SETS.map((n) => setKey(n, 'high'))[0]).toBe('attire@512');
-  expect(DRAWN_SETS.map((n) => setKey(n, 'low'))[0]).toBe('attire@256');
+  expect(DRAWN_SETS.map((n) => setKey(n, 'high')).slice(0, 2)).toEqual(['shaftplate@512', 'attire@512']);
+  expect(DRAWN_SETS.map((n) => setKey(n, 'low')).slice(0, 2)).toEqual(['shaftplate@256', 'attire@256']);
   // The fields' soil (render/crops' BedsView), painted at page start at either quality, as the others are.
   expect(DRAWN_SETS.map((n) => setKey(n, 'high'))).toContain('soil@512');
   expect(DRAWN_SETS.map((n) => setKey(n, 'low'))).toContain('soil@256');
@@ -545,8 +550,8 @@ test('the checker: four squares a side, the light ones raised and smoother; its 
   expect([...check.flat]).toEqual(sum.map((s) => Math.round(s / n)));
 });
 
-test('every set has a plain name, in one family only, and SETS is the checker and the eight families', () => {
-  const families = [BUILDING_SETS, GROUND_SETS, PLANT_CARDS, FX_CARDS, MAZE_SETS, MAZE_CARDS, PEOPLE_SETS, HUSK_SETS];
+test('every set has a plain name, in one family only, and SETS is the checker and the nine families', () => {
+  const families = [BUILDING_SETS, GROUND_SETS, PLANT_CARDS, FX_CARDS, MAZE_SETS, MAZE_CARDS, PEOPLE_SETS, HUSK_SETS, STORY_SETS];
   const names = ['check', ...families.flatMap((f) => Object.keys(f))];
   expect(new Set(names).size).toBe(names.length);
   for (const n of names) expect(n, n).toMatch(/^[a-z][a-z0-9]*$/); // no '@': the side follows the last one
