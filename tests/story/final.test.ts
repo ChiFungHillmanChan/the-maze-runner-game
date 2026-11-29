@@ -12,7 +12,7 @@ import { hasFlag, newPeople, setFlag } from '../../src/people/state';
 import type { Beat, HuskView, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { FREE_RULES } from '../../src/story/beat';
 import { makeBeats, runBeats } from '../../src/story/beats';
-import { makeFinalBeats } from '../../src/story/beats/final';
+import { exitSites, makeFinalBeats } from '../../src/story/beats/final';
 import { presentIds } from '../../src/story/ending';
 import { F, mission } from '../../src/story/ids';
 import { gateLines, insideGate, nearestGate } from '../../src/story/sites';
@@ -495,6 +495,13 @@ describe('the win', () => {
       expect(Math.sin(spot.yaw)).toBeCloseTo(ux);
       expect(-Math.cos(spot.yaw)).toBeCloseTo(uz);
     }
+  });
+
+  test("the ending's site is exitSites of the world's exit: the one place it is worked out, which the shots page reads too", () => {
+    const l = live();
+    const [ending] = kinds(l.step({ kind: 'panel', result: 'win' }), 'scene') as Extract<StoryCue, { kind: 'scene' }>[];
+    const { exit, beyond } = ending.site!;
+    expect({ exit, beyond }).toEqual(exitSites(world.exit));
   });
 
   test('once the exit has opened no Husk takes anyone, in the same frame or after', () => {
