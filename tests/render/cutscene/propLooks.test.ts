@@ -13,7 +13,12 @@ test('each prop and state wears its set, projected, its authored palette kept; t
   const looks = propLooks();
   for (const [kind, state] of kinds) {
     const m = looks.body(kind, state)!;
-    expect(m.map, `${kind} ${state}`).toBe(sessionSurfaces().set(PROP_SETS[kind as keyof typeof PROP_SETS]).map);
+    const name = PROP_SETS[kind as keyof typeof PROP_SETS], set = sessionSurfaces().set(name);
+    expect(m.map, `${kind} ${state}`).toBe(set.map);
+    expect(m.normalMap, `${kind} ${state} normal`).toBe(set.normalMap);
+    expect(m.roughnessMap, `${kind} ${state} roughness map`).toBe(set.roughnessMap);
+    expect(m.roughness, `${kind} ${state} roughness`).toBe(set.roughnessMap ? 1 : set.rough);
+    expect(m.metalness).toBe(0);
     expect(m.customProgramCacheKey()).toBe(PROJECT_UV_KEY);
     expect(m.vertexColors).toBe(true);
     expect(m.side).toBe(THREE.DoubleSide);
@@ -42,12 +47,20 @@ test('PC5: every material body hands out has a hidden twin in warm, of the props
   looks.dispose();
 });
 
-test('dispose frees the materials and the twins\' geometry, never the session\'s textures', () => {
-  const looks = propLooks(), m = looks.body('stone', 'fallen')!, map = m.map!;
-  let freed = 0, textures = 0;
-  m.addEventListener('dispose', () => freed++);
-  map.addEventListener('dispose', () => textures++);
+test('dispose frees all three materials and the twins\' geometry, never the session\'s textures', () => {
+  const looks = propLooks(), mats = new Set(kinds.map(([k, s]) => looks.body(k, s)!));
+  const twins = looks.warm.children as THREE.Mesh[], geometry = twins[0].geometry;
+  expect(mats.size).toBe(3);
+  let freed = 0, geometries = 0, textures = 0;
+  for (const m of mats) {
+    m.addEventListener('dispose', () => freed++);
+    for (const t of [m.map, m.normalMap, m.roughnessMap]) t?.addEventListener('dispose', () => textures++);
+  }
+  geometry.addEventListener('dispose', () => geometries++);
+  expect(twins.every((t) => t.geometry === geometry)).toBe(true);
   looks.dispose();
-  expect(freed).toBe(1);
+  expect(freed).toBe(3);
+  expect(geometries).toBe(1);
   expect(textures).toBe(0);
+  expect(looks.warm.children.length).toBe(0);
 });
