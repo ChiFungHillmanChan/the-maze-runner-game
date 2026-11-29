@@ -520,10 +520,12 @@ describe('the scene kit keeps the old Graphics row working', () => {
     Finish.for(fake.renderer).now = () => held; // the gap rule's clock held: no time of play, so only the frames count
     kit.applyGraphics(presetValues('low', DEVICE), 1); // the direct route, once its warm in play is done (switchfix)
     // Fewer frames than ruling 2's fallback takes (SWAP_WAIT_FRAMES): the swap must be the warm's, in a slice.
-    for (let i = 0; i < SWAP_WAIT_FRAMES && Finish.for(fake.renderer).sceneTarget !== null; i++) {
+    let i = 0;
+    for (; i < SWAP_WAIT_FRAMES && Finish.for(fake.renderer).sceneTarget !== null; i++) {
       kit.draw(); // each a main kind into the canvas at its start, on the passes route still
       await new Promise((go) => setTimeout(go, 0)); // an idle slice: the swap's
     }
+    expect(i).toBeLessThan(SWAP_WAIT_FRAMES - 1); // the warm's swap, never the fallback's
     expect(Finish.for(fake.renderer).sceneTarget).toBeNull();
     const low = info.render.frame, lowResets = info.resets, lowFrom = fake.draws.length;
     kit.draw(); // one draw a frame, counted the same
