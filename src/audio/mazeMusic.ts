@@ -109,6 +109,8 @@ interface Bank {
   tickEnvs: readonly [GainNode, GainNode];
   /** Every source in it, all started at the build: stopped when it goes. */
   sources: readonly AudioScheduledSourceNode[];
+  /** How many audio nodes the build made for it, sources and all (the dev read's mazeNodes, W-MU). */
+  nodes: number;
 }
 
 /** The bank's letting go, due at audio time `at`: a silent clock on the audio thread ends then and lets it go. */
@@ -152,9 +154,11 @@ export class MazeVoice {
   private padShare = 0;
   /** When the output is about silent: Infinity while it plays, the end of its fade once stopped or resolving. */
   private silentBy = -Infinity;
+  /** wallClock's time (ms) at the bank's last build, null before the first. */
+  private lastBuild: number | null = null;
 
-  /** Builds nothing: the nodes wait for the first play. */
-  constructor(ctx: BaseAudioContext, out: AudioNode, white: AudioBuffer, brown: AudioBuffer) {
+  /** Builds nothing: the nodes wait for the first play. `wallClock` stamps each build (performance.now() ms; a test's own). */
+  constructor(ctx: BaseAudioContext, out: AudioNode, white: AudioBuffer, brown: AudioBuffer, private readonly wallClock: () => number = () => performance.now()) {
     this.ctx = ctx;
     this.out = out;
     this.white = white;
@@ -164,6 +168,16 @@ export class MazeVoice {
   /** The zone sounding, the tempo (bpm) and whether it plays (false once stopped or resolving). */
   get state(): { zone: number; tempo: number; sounding: boolean } {
     return { zone: this.zone, tempo: this.tempo, sounding: this.sounding };
+  }
+
+  /** The audio nodes its bank holds, 0 with none (before the first play, and once let go): the dev read's (W-MU). */
+  get nodes(): number {
+    return this.bank?.nodes ?? 0;
+  }
+
+  /** performance.now() (ms) at the bank's last build, null before the first; a let-go keeps it: the dev read's (W-MU). */
+  get builtAt(): number | null {
+    return this.lastBuild;
   }
 
   /**
@@ -263,6 +277,7 @@ export class MazeVoice {
       this.next = now + START;
       this.index = this.bar = this.shiftIn = this.retune = 0;
       this.bank = build(this.ctx, this.out, this.white, this.brown, this.zone);
+      this.lastBuild = this.wallClock();
     }
     const p = this.bank.output.gain;
     p.cancelScheduledValues(now); // a stop's or a resolve's fade still to come
@@ -406,7 +421,7 @@ export class MazeVoice {
 
 /** A fresh bank for `zone`, into `out`, at its pitches and silent: every source started now. */
 function build(ctx: BaseAudioContext, out: AudioNode, white: AudioBuffer, brown: AudioBuffer, zone: number): Bank {
-  const z = ZONE_MUSIC[zone], sources: AudioScheduledSourceNode[] = [];
+  const z = ZONE_MUSIC[zone], sources: AudioScheduledSourceNode[] = [], from = made;
   const started = <S extends AudioScheduledSourceNode>(s: S): S => (sources.push(s), s);
   const output = gain(ctx, 0, out), shift = gain(ctx, 1, output);
   const layers = { drone: gain(ctx, 0, output), pad: gain(ctx, 0, shift), pulse: gain(ctx, 0, shift), tick: gain(ctx, 0, output) };
@@ -441,7 +456,7 @@ function build(ctx: BaseAudioContext, out: AudioNode, white: AudioBuffer, brown:
     return env;
   };
   const tickEnvs: [GainNode, GainNode] = [band(TICK.tick), band(TICK.tock)];
-  return { output, layers, shift, drone, pad, pulseTones, pulseEnv, tickEnvs, sources };
+  return { output, layers, shift, drone, pad, pulseTones, pulseEnv, tickEnvs, sources, nodes: made - from };
 }
 
 /** The pad voice `v`'s pitch (Hz) on `chord` over MIDI `root`. */
@@ -467,7 +482,11 @@ function strike(p: AudioParam, t: number, peak: number, s: Strike): void {
 
 // ---- building blocks (the engine's own are not exported; these set values only while the voice is built) ----
 
+/** The nodes the blocks below have made, all told: build() counts its bank's from it (Bank.nodes). Never read a frame. */
+let made = 0;
+
 function gain(ctx: BaseAudioContext, v: number, to?: AudioNode): GainNode {
+  made++;
   const n = ctx.createGain();
   n.gain.value = v;
   if (to) n.connect(to);
@@ -475,6 +494,7 @@ function gain(ctx: BaseAudioContext, v: number, to?: AudioNode): GainNode {
 }
 
 function filter(ctx: BaseAudioContext, type: BiquadFilterType, freq: number, q = 0.707): BiquadFilterNode {
+  made++;
   const f = ctx.createBiquadFilter();
   f.type = type;
   f.frequency.value = freq;
@@ -484,6 +504,7 @@ function filter(ctx: BaseAudioContext, type: BiquadFilterType, freq: number, q =
 
 /** A long-lived oscillator at `hz`, `cents` off, into `to`, started now. */
 function tone(ctx: BaseAudioContext, type: OscillatorType, hz: number, to: AudioNode, cents = 0): OscillatorNode {
+  made++;
   const o = ctx.createOscillator();
   o.type = type;
   o.frequency.value = hz;
@@ -495,6 +516,7 @@ function tone(ctx: BaseAudioContext, type: OscillatorType, hz: number, to: Audio
 
 /** A long-lived loop of `buffer`, from a random point so no two voices line up, started now. */
 function loop(ctx: BaseAudioContext, buffer: AudioBuffer): AudioBufferSourceNode {
+  made++;
   const s = ctx.createBufferSource();
   s.buffer = buffer;
   s.loop = true;
@@ -504,6 +526,7 @@ function loop(ctx: BaseAudioContext, buffer: AudioBuffer): AudioBufferSourceNode
 
 /** A slow sine at `rate` Hz swaying each param by ± its depth, started now. */
 function lfo(ctx: BaseAudioContext, rate: number, targets: readonly (readonly [AudioParam, number])[]): OscillatorNode {
+  made++;
   const o = ctx.createOscillator();
   o.type = 'sine';
   o.frequency.value = rate;

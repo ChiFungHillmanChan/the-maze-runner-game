@@ -931,6 +931,115 @@ export const PHASES: readonly Phase[] = [
   storyPhase(), // last: once the ending's slope has shown, the run keeps its morning light to the run's end (Game's beyondShown)
 ];
 
+/** gate-out (W-MU): the Yard cells it walks before the gate, the first a few cells inside it, and the maze cells it walks on past the gate's outer cell. */
+export const GATE_OUT_YARD = 3;
+export const GATE_OUT_MAZE = 3;
+/** Day 1's noon, base-noon's own hour, well before the runners are back (CONFIG.RUNNERS.back): urgency 0 through the settle and the window. */
+const GATE_OUT_AT: TimePoint = { day: 1, phase: 'day', t: CONFIG.DAY / 2 };
+
+/**
+ * gate-out's walk: GATE_OUT_YARD cells of the Yard straight up the north-south cross path to the north gate, the last
+ * of them the Yard's edge row, then the gate's outer cell and GATE_OUT_MAZE more into the maze, the way maze-run's
+ * sprint sets off from there (sprintPath, never back through the gate). Shorter in the maze if it meets a dead end.
+ */
+export function gateOutPath(walls: Walls): number[] {
+  const yard = Array.from({ length: GATE_OUT_YARD }, (_, k) => cellIdx(MID, CONFIG.YARD_MIN + GATE_OUT_YARD - 1 - k));
+  return [...yard, ...sprintPath(walls, cellIdx(MID, CONFIG.YARD_MIN - 1), GATE_OUT_MAZE, 'S')];
+}
+
+/**
+ * gate-out (W-MU; rulings R35, R38): the music at a gate crossing, for the graphics session's timing of the music on
+ * weak machines, music on against music off. By day at urgency 0 the player settles in the Yard a few cells inside the
+ * north gate (gateOutPath's first cell, facing it); in the timed window they walk out through the gate at the game's
+ * walking speed (CONFIG.PLAYER.walk) and on into the maze, then stand (timedOnly). The music director counts the new
+ * place PLACE_HOLD s after the crossing (R18), and the maze music's first play builds its bank then, inside the window.
+ * - The mark (markMs) is the build's frame. The bank is built in the game's callback, before the bench's (splitMark), so
+ *   the first `each` to read a new AudioEngine.mazeBuiltAt (the dev hook's mazeBuiltAt) is in the build's own frame k,
+ *   whose interval k carries its cost. splitMark gives interval i + 1 for a mark made in callback i, so the mark is put
+ *   between the starts of callbacks k - 2 and k - 1, on neither, whatever the rounding of their sums.
+ * - Music off builds nothing: no mark, and the row stands (the off arm). Music on with no build, or with the sound not
+ *   running (a suspended context renders nothing, and its clock stands still), is void, and the verdict says why.
+ * - Run only when named (?bench=1&scene=gate-out: benchScenes), never in PHASES' run, whose scenes and numbers stay as
+ *   they were. `set` makes the path's centres; `each` reads them and the engine's two numbers, making no object a frame.
+ */
+export function gateOutPhase(): Phase {
+  let centres: Float64Array = new Float64Array(0);
+  let audio: Game['audio'] | null = null;
+  const here = { x: 0, z: 0, yaw: 0 };
+  /** Where the walk crosses the gate line, ms into the window: the Yard's cells less half of one, at a walk. */
+  const crossMs = (((GATE_OUT_YARD - 0.5) * CONFIG.CELL) / CONFIG.PLAYER.walk) * 1000;
+  /** The timed frames seen, the window times (ms) of the last two, and the build stamp at the window's first. */
+  let seen = 0, prev = 0, prev2 = 0, before: number | null = null;
+  /** The mark for splitMark (Infinity: none), and the build's frame (its window time, ms) and nodes, once seen. */
+  let markAt = Infinity, builtMs: number | null = null, nodes = 0;
+  const music = (): 'on' | 'off' => (audio?.musicEnabled ? 'on' : 'off');
+  const sound = (): string => audio?.state ?? 'none';
+  return {
+    name: 'gate-out',
+    timedOnly: true,
+    markMs: () => markAt,
+    note: () => `music=${music()} sound=${sound()} built=${seen === 0 ? 'pending' : builtMs === null ? 'none' : `${Math.round(builtMs)}ms`}`,
+    verdict() {
+      const on = music() === 'on', state = sound();
+      const head = `music ${music()}, sound ${state}: out of the gate at ${Math.round(crossMs)} ms; `;
+      const line =
+        builtMs === null
+          ? `${head}no maze bank built${on ? ' in the window' : ', as music off has it'}`
+          : `${head}the maze music's first play built its ${nodes} nodes in the frame at ${Math.round(builtMs)} ms (the jump row above is that frame, not a refill)`;
+      let voided: string | null = null;
+      if (on && builtMs === null) {
+        const why = state === 'running' ? '' : `: the sound is ${state}, so its clock stands still and the place never counts (a bench Chrome needs --autoplay-policy=no-user-gesture-required)`;
+        voided = `music on, but no maze bank built in the window${why}`;
+      } else if (on && state !== 'running') voided = `music on, but the sound is ${state}: the music's audio thread is not in these frames`;
+      return { line, voided };
+    },
+    set(game) {
+      audio = game.audio;
+      seen = prev = prev2 = nodes = 0;
+      before = builtMs = null;
+      markAt = Infinity;
+      game.clock.jumpTo(GATE_OUT_AT);
+      centres = pathCentres(gateOutPath(wallsAt(game.world, GATE_OUT_AT, game.run)));
+      alongPath(centres, 0, here);
+      at(game, here.x, here.z, here.yaw, 0);
+    },
+    each(game, progress) {
+      const ms = progress * PHASE_MS, built = game.audio.mazeBuiltAt;
+      if (seen++ === 0) before = built; // the window's first frame: a build before it is not the window's
+      else if (builtMs === null && built !== before) {
+        markAt = (prev2 + prev) / 2;
+        builtMs = ms;
+        nodes = game.audio.mazeNodes;
+      }
+      prev2 = prev;
+      prev = ms;
+      // alongPath runs at a sprint: where it is at this share of `ms` is where a walk is at `ms`.
+      alongPath(centres, (ms * CONFIG.PLAYER.walk) / CONFIG.PLAYER.sprint, here);
+      game.player.x = here.x;
+      game.player.z = here.z;
+      game.player.yaw = here.yaw;
+      game.player.pitch = 0;
+    },
+  };
+}
+
+/**
+ * The scenes run only when named, never in PHASES' run, whose scenes, order and numbers W1 and W2 compare: gate-out.
+ * A page names one with ?bench=1&scene=<name> (benchScenes), and it runs alone.
+ */
+export const NAMED_SCENES: readonly Phase[] = [gateOutPhase()];
+
+/**
+ * The scenes a bench page runs: PHASES itself when it names none (no ?scene=), or the one of NAMED_SCENES that ?scene=
+ * names, alone; null for any other name (PHASES' scenes lean on the ones before them, so none of them runs alone).
+ */
+export function benchScenes(search: string): readonly Phase[] | null {
+  const name = new URLSearchParams(search).get('scene');
+  if (name === null) return PHASES;
+  const scene = NAMED_SCENES.find((p) => p.name === name);
+  return scene ? [scene] : null;
+}
+
 /** What the page logs after `BENCH `: the start, each scene and what each was drawn with, in the order of PHASES. */
 export interface BenchReport {
   preset: string;
@@ -1041,7 +1150,9 @@ export async function runBench(game: Game, { preset, watch, effective }: BenchOp
   const phases: PhaseReport[] = [];
   const checks: PhaseCheck[] = [];
   const { renderer } = game.view;
-  for (const phase of PHASES) {
+  const scenes = benchScenes(location.search); // PHASES, unless the page names a scene run only when named (gate-out)
+  if (!scenes) console.error(`[shiftwall] bench: ?scene= must be ${NAMED_SCENES.map((p) => p.name).join(' or ')}, or left out for every scene`);
+  for (const phase of scenes ?? []) {
     await phase.set(game);
     const each = phase.each && ((p: number): void => phase.each?.(game, p));
     await collect(SETTLE_MS, phase.timedOnly ? undefined : each);

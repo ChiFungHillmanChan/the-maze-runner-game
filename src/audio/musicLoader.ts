@@ -41,6 +41,17 @@ export function armWhenReady(loader: Pick<PieceSource, 'arm'>, sound: SoundReady
   return sound.ready || sound.state === 'unavailable';
 }
 
+/**
+ * When a piece's last load got its bytes (`fetchedAt`) and when its decode resolved (`decodedAt`), as performance.now()
+ * ms; null until then, and both null again while a new load of it is in flight. The dev read's (window.__music, W-MU).
+ */
+export interface PieceStamps {
+  readonly fetchedAt: number | null;
+  readonly decodedAt: number | null;
+}
+
+const UNSTAMPED: PieceStamps = { fetchedAt: null, decodedAt: null };
+
 /** The file's bytes, or a rejection: the network failed, or the server answered with an error status. */
 const fetchWhole = (url: string): Promise<ArrayBuffer> =>
   fetch(url).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${url} answered ${r.status}`))));
@@ -54,11 +65,15 @@ export class PieceLoader implements PieceSource {
   private inFlight: number | null = null;
   private dropped = false;
   private armed = false;
+  /** Each piece's last load's stamps (stamps()): written as its bytes and its decode land, never a frame. */
+  private readonly stamped = new Map<number, { fetchedAt: number | null; decodedAt: number | null }>();
 
+  /** `now` stamps the loads (performance.now() ms; a test's own clock). */
   constructor(
     private readonly urls: readonly string[],
     private readonly decode: (bytes: ArrayBuffer) => Promise<AudioBuffer>,
     private readonly fetchBytes: (url: string) => Promise<ArrayBuffer> = fetchWhole,
+    private readonly now: () => number = () => performance.now(),
   ) {}
 
   get count(): number { return this.urls.length; }
@@ -66,6 +81,9 @@ export class PieceLoader implements PieceSource {
   buffer(i: number): AudioBuffer | null { return this.held.get(i) ?? null; }
 
   failed(i: number): boolean { return this.bad.has(i); }
+
+  /** When piece `i`'s last load got its bytes and its decode (PieceStamps), as it stands: nothing is made to read it. */
+  stamps(i: number): PieceStamps { return this.stamped.get(i) ?? UNSTAMPED; }
 
   want(i: number): void {
     if (!this.known(i) || this.bad.has(i) || this.held.has(i)) return;
@@ -114,7 +132,13 @@ export class PieceLoader implements PieceSource {
   }
 
   private async load(i: number): Promise<AudioBuffer> {
-    return this.decode(await this.fetchBytes(this.urls[i]!));
+    const at: { fetchedAt: number | null; decodedAt: number | null } = { fetchedAt: null, decodedAt: null };
+    this.stamped.set(i, at); // a new load: the last one's stamps go
+    const bytes = await this.fetchBytes(this.urls[i]!);
+    at.fetchedAt = this.now();
+    const buf = await this.decode(bytes);
+    at.decodedAt = this.now();
+    return buf;
   }
 
   private land(i: number, buf: AudioBuffer | null): void {

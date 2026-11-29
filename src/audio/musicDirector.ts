@@ -78,6 +78,11 @@ export class MusicDirector {
     private readonly random: () => number = Math.random,
   ) {}
 
+  /** The base piece playing (its index in the pieces, at 0 under the maze music too), or null for none: the dev read's (W-MU). */
+  get playingPiece(): number | null {
+    return this.playing >= 0 ? this.playing : null;
+  }
+
   /** One frame of a run. */
   update(f: MusicFrame): void {
     this.now = f.now;

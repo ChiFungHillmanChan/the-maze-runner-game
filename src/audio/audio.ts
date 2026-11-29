@@ -336,6 +336,21 @@ export class AudioEngine {
     return this.g !== null;
   }
 
+  /** The music setting's on, as the engine holds it (setMusic), graph or none: the dev read's (window.__music, W-MU). */
+  get musicEnabled(): boolean {
+    return this.musicOn;
+  }
+
+  /** The audio nodes the maze voice's bank holds: 0 with none, and before the graph. The dev read's, and the bench's. */
+  get mazeNodes(): number {
+    return this.g?.maze.nodes ?? 0;
+  }
+
+  /** performance.now() (ms) at the maze voice's last bank build; null before any. Read each frame by the bench: no allocation. */
+  get mazeBuiltAt(): number | null {
+    return this.g?.maze.builtAt ?? null;
+  }
+
   /**
    * Call once at idle after load: makes the context, which takes about 100 ms, so the tap that starts a run doesn't.
    * It is left as the browser makes it without a gesture: suspended, or running if the page has already had a gesture;
