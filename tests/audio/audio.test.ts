@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { AudioEngine, TOOLS, heartbeatBpm } from '../../src/audio/audio';
 import { MUSIC } from '../../src/audio/musicCue';
-import { FakeAudioContext, FakeParam, built, lastCtx, made, nodes, resetFake, unlockNow, type FakeNode } from './fakeAudio';
+import { FakeAudioContext, FakeParam, built, forbidValueWrites, lastCtx, made, nodes, resetFake, unlockNow, type FakeNode } from './fakeAudio';
 
 test('heartbeat curve', () => { expect(heartbeatBpm(25)).toBe(60); expect(heartbeatBpm(3)).toBe(140); expect(heartbeatBpm(11.5)).toBeCloseTo(100); });
 
@@ -1191,32 +1191,6 @@ function pieceOf(buffer: AudioBuffer) {
   return { src, out, gain: out.gain as FakeParam, starts: at('start'), stops: () => at('stop'), ended: () => (src.onended as () => void)() };
 }
 
-/**
- * From now on, any `.value` write to `p` that is not one of its own automation calls throws: the param only moves by
- * setTargetAtTime or a ramp. (FakeParam's automation sets `value` itself, so those writes pass.)
- */
-function forbidValueWrites(p: FakeParam): void {
-  let v = p.value, inside = false;
-  for (const m of ['setValueAtTime', 'setTargetAtTime', 'linearRampToValueAtTime', 'exponentialRampToValueAtTime'] as const) {
-    const real = (p[m] as (...args: number[]) => FakeParam).bind(p);
-    (p as unknown as Record<string, unknown>)[m] = (...args: number[]) => {
-      inside = true;
-      try {
-        return real(...args);
-      } finally {
-        inside = false;
-      }
-    };
-  }
-  Object.defineProperty(p, 'value', {
-    get: () => v,
-    set: (x: number) => {
-      if (!inside) throw new Error('a .value write mid-play');
-      v = x;
-    },
-  });
-}
-
 /** The latest event on `p` as [method, value, time, time constant?]. */
 const lastEvent = (p: FakeParam) => p.events.at(-1)!;
 
@@ -1249,7 +1223,7 @@ test('music calls before the graph do nothing and keep the levels for the build'
   expect(bus.music.gain.settles()).toBe(0); // off
   expect(bus.duck.gain.settles()).toBe(0.5);
   expect(made.some((n) => 'buffer' in n && n.buffer === early)).toBe(false); // nothing held back to play now
-  expect(a.probe().music).toEqual({ on: false, volume: 0, duck: 0.5, base: false });
+  expect(a.probe().music).toEqual({ on: false, volume: 0, duck: 0.5, base: false, maze: null });
   expect(a.now()).toBe(lastCtx.currentTime);
   forbidValueWrites(bus.music.gain);
   a.setMusic(true, 0.3);

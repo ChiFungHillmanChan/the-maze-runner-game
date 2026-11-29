@@ -87,6 +87,32 @@ for (const f of ['createGain', 'createBiquadFilter', 'createOscillator', 'create
 }
 
 /**
+ * From now on, any `.value` write to `p` that is not one of its own automation calls throws: the param only moves by
+ * setTargetAtTime or a ramp. (FakeParam's automation sets `value` itself, so those writes pass.)
+ */
+export function forbidValueWrites(p: FakeParam): void {
+  let v = p.value, inside = false;
+  for (const m of ['setValueAtTime', 'setTargetAtTime', 'linearRampToValueAtTime', 'exponentialRampToValueAtTime'] as const) {
+    const real = (p[m] as (...args: number[]) => FakeParam).bind(p);
+    (p as unknown as Record<string, unknown>)[m] = (...args: number[]) => {
+      inside = true;
+      try {
+        return real(...args);
+      } finally {
+        inside = false;
+      }
+    };
+  }
+  Object.defineProperty(p, 'value', {
+    get: () => v,
+    set: (x: number) => {
+      if (!inside) throw new Error('a .value write mid-play');
+      v = x;
+    },
+  });
+}
+
+/**
  * unlock(), and the graph's build it puts off to the next task, run now: for a test that wants the graph built. The
  * window in which a one-shot takes a resume still in flight as running (AudioEngine.waking) runs out with it. The
  * timers are faked only around the call, unless the test faked them itself, in which case its other timers due now
