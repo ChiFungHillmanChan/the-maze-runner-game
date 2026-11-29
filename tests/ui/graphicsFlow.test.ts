@@ -288,17 +288,17 @@ test('a run starting stops it: the signal aborts and the load test is cancelled'
   expect(early.mark()).toBeNull();
 });
 
-test('a context lost during it charges it (R18j): Auto is Low and unmeasured, the mark is cleared, the restore lowers nothing more', async () => {
+test('a context lost during it charges it (R18j): Auto is Low and unmeasured, in doubt (compilehole item 4: the next load tests again), the mark is cleared, the restore lowers nothing more', async () => {
   const r = await testing();
   r.flow.context.lost();
-  expect(r.graphics.settings.auto).toEqual({ renderer: NVIDIA, preset: 'low', measured: [] });
+  expect(r.graphics.settings.auto).toEqual({ renderer: NVIDIA, preset: 'low', measured: [], confirm: true });
   expect(r.mark()).toBeNull();
   expect(r.probes[0].signal.aborted).toBe(true);
   expect(r.overlay.calls).toEqual(['lost']);
   expect(r.page.unlocks).toBe(1);
   r.probes[0].answer([]);
   await flush();
-  expect(r.graphics.settings.auto).toEqual({ renderer: NVIDIA, preset: 'low', measured: [] });
+  expect(r.graphics.settings.auto).toEqual({ renderer: NVIDIA, preset: 'low', measured: [], confirm: true });
   // Nothing is measured while the context is lost: Test again settles with no probe.
   r.settings.isOpen = true;
   await r.flow.testAgain();
@@ -312,7 +312,7 @@ test('a context lost during it charges it (R18j): Auto is Low and unmeasured, th
   // On the old row's High, which a charged loss leaves alone: it restarts at High, and the next loss is the session's first.
   const h = await testing('high');
   h.flow.context.lost();
-  expect(h.graphics.settings.auto).toEqual({ renderer: NVIDIA, preset: 'low', measured: [] });
+  expect(h.graphics.settings.auto).toEqual({ renderer: NVIDIA, preset: 'low', measured: [], confirm: true });
   h.flow.context.restored();
   expect(h.notices).toEqual(['Graphics restarted at High.']);
   expect(h.graphics.presetInForce()).toBe('high');
@@ -320,6 +320,25 @@ test('a context lost during it charges it (R18j): Auto is Low and unmeasured, th
   h.flow.context.restored();
   expect(h.graphics.presetInForce()).toBe('medium');
   expect(h.graphics.settings.choice).toBe('high'); // the session's first loss is for this session only (R22j)
+});
+
+test('compilehole item 4: a context lost in the load test that confirms a first loss (the second in a row) is the test failing: Low, unmeasured, asking no more; another chip\'s first loss is a first', async () => {
+  const twice = async (prior: { renderer: string; preset: 'low'; measured: []; confirm: true }) => {
+    const r = rig();
+    r.graphics.setAuto(prior); // what the last load's loss saved
+    r.flow.armLoadTest(true);
+    r.settleQuiet();
+    await flush();
+    r.idle();
+    expect(r.mark()).toBe('test');
+    r.flow.context.lost();
+    return r;
+  };
+  const again = await twice({ renderer: NVIDIA, preset: 'low', measured: [], confirm: true });
+  expect(again.graphics.settings.auto).toEqual({ renderer: NVIDIA, preset: 'low', measured: [] });
+  expect(again.mark()).toBeNull();
+  const other = await twice({ renderer: 'another chip', preset: 'low', measured: [], confirm: true });
+  expect(other.graphics.settings.auto).toEqual({ renderer: NVIDIA, preset: 'low', measured: [], confirm: true });
 });
 
 test('a context lost with no test marked charges nothing: the run stops under the cover, then draws a preset lower; given up, Reload reloads', () => {

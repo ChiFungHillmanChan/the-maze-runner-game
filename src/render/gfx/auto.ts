@@ -135,11 +135,21 @@ export function pickPreset(chip: ChipClass, d: Device, measured: readonly Measur
 
 /**
  * Whether Auto has to measure again: it has not yet, the graphics chip is not the one it measured, its answer asked to be
- * confirmed (R22d), or it measured under another look of the test than `look`, today's (PROBE_LOOK), so its pick may be
- * too high for what the test draws now. That last reason is Auto's alone: with a preset or Custom chosen by hand (`choice`)
- * nothing is measured and the record's stamp is left as it is. A record that measured nothing (a software chip's Low, or
- * the test's own crash or lost context) has no look to be stale, so a test that failed is not asked for on every load.
+ * confirmed (R22d, or a first loss of the context during the test: lostOnce), or it measured under another look of the
+ * test than `look`, today's (PROBE_LOOK), so its pick may be too high for what the test draws now. That last reason is
+ * Auto's alone: with a preset or Custom chosen by hand (`choice`) nothing is measured and the record's stamp is left as
+ * it is. A record that measured nothing (a software chip's Low, or the test's own crash, or a second loss in a row) has
+ * no look to be stale and asks no confirming, so a test that failed is not asked for on every load.
  */
+/**
+ * Whether `record` is a first loss's of the context during the load test on `renderer` (startup's lostDuringTest,
+ * compilehole item 4): Low, unmeasured, asking to be confirmed. No test's answer is so (testRecord asks to confirm only
+ * what it measured), so the loss in the test that confirms it is the second in a row.
+ */
+export function lostOnce(record: Pick<ReadonlyAutoRecord, 'renderer' | 'confirm' | 'measured'>, renderer: string): boolean {
+  return record.renderer === renderer && record.confirm === true && record.measured.length === 0;
+}
+
 export function needsTest(record: Pick<ReadonlyAutoRecord, 'renderer' | 'confirm' | 'look' | 'measured'> | null, renderer: string, choice: Choice, look: number): boolean {
   if (record === null || record.renderer !== renderer || record.confirm === true) return true;
   return choice === 'auto' && record.measured.length > 0 && record.look !== look;

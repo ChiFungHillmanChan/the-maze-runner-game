@@ -452,9 +452,19 @@ test('never twice: a second call with the same steps, during the warm-up or afte
   expect(r.pending()).toBe(0);
 });
 
-test('a context lost while the load test is marked counts as the test failing: Auto is Low, unmeasured (R18j)', () => {
-  expect(lostDuringTest(true, INTEL)).toEqual({ renderer: INTEL, preset: 'low', measured: [] });
+test('a context lost while the load test is marked: Auto is Low, unmeasured (R18j); a first loss in doubt, tested again, and only a second in a row the test failing (compilehole item 4)', () => {
+  const first = lostDuringTest(true, INTEL);
+  expect(first).toEqual({ renderer: INTEL, preset: 'low', measured: [], confirm: true });
+  expect(lostDuringTest(true, INTEL, null)).toEqual(first); // no record yet: a first start's
+  expect(lostDuringTest(true, INTEL, first)).toEqual({ renderer: INTEL, preset: 'low', measured: [] }); // in the test confirming it
+  expect(lostDuringTest(true, NVIDIA, first)).toEqual({ renderer: NVIDIA, preset: 'low', measured: [], confirm: true }); // another chip's: a first
+  // A test's own answer in doubt is no loss: a loss in the test confirming it is a first.
+  const doubtful: AutoRecord = { renderer: INTEL, preset: 'low', measured: [{ preset: 'high', ms: 40 }], confirm: true, look: LOOK };
+  expect(lostDuringTest(true, INTEL, doubtful)).toEqual(first);
+  const measured: AutoRecord = { renderer: INTEL, preset: 'high', measured: [{ preset: 'high', ms: 9 }], look: LOOK };
+  expect(lostDuringTest(true, INTEL, measured)).toEqual(first);
   expect(lostDuringTest(false, INTEL)).toBeNull(); // Test again, or no test: nothing is saved
+  expect(lostDuringTest(false, INTEL, first)).toBeNull();
   expect(testRecord(INTEL, desktop, [], null, LOOK)).toBeNull(); // and the aborted test's own [] saves nothing after it
 });
 
@@ -529,10 +539,18 @@ test('autostamp: a test that crashes, loses its context or is stopped does not b
   expect(loadPlan('test', 'discrete', true)).toEqual({ lower: false, autoLow: true, test: false });
   const crashed: AutoRecord = { renderer: NVIDIA, preset: 'low', measured: [] };
   expect(needsTest(crashed, NVIDIA, 'auto', look)).toBe(false);
-  // Its context was lost: the same record.
+  // Its context was lost: in doubt, the next load tests once more (compilehole item 4); lost again in that test, the
+  // same record as the crash's, and nothing is tested after.
   const lost = lostDuringTest(true, NVIDIA);
-  expect(lost).toEqual(crashed);
-  expect(needsTest(lost, NVIDIA, 'auto', look)).toBe(false);
+  expect(needsTest(lost, NVIDIA, 'auto', look)).toBe(true);
+  expect(loadPlan(null, 'discrete', needsTest(lost, NVIDIA, 'auto', look)).test).toBe(true);
+  const lostAgain = lostDuringTest(true, NVIDIA, lost);
+  expect(lostAgain).toEqual(crashed);
+  expect(needsTest(lostAgain, NVIDIA, 'auto', look)).toBe(false);
+  // The confirming test measures instead: a fresh answer, the loss's record no confirming prior (it has no look).
+  const confirmed = testRecord(NVIDIA, desktop, [at('high', 9, { gpu: true })], lost, look);
+  expect(confirmed).toEqual({ renderer: NVIDIA, preset: 'high', measured: [{ preset: 'high', ms: 9, gpu: true }], look });
+  expect(needsTest(confirmed, NVIDIA, 'auto', look)).toBe(false);
   // Stopped (a run began, the page was hidden): nothing is saved and the stale record stands, as for a new chip: it is tried again next load.
   expect(testRecord(NVIDIA, desktop, [], stale, look)).toBeNull();
   // Finished: stamped, and done.
