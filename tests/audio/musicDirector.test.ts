@@ -79,7 +79,7 @@ class Pieces implements PieceSource {
   instant = true;
   readonly wants: { t: number; i: number }[] = [];
   readonly releases: { t: number; i: number }[] = [];
-  /** The most pieces wanted and not let go at any one time (the loader holds two). */
+  /** The most pieces wanted and not let go at any one time: one (ruling R37). */
   mostHeld = 0;
   private readonly asked = new Set<number>();
   private readonly ready = new Set<number>();
@@ -166,7 +166,7 @@ test('a day in the base: the first piece 5–20 s in, gaps of 60–180 s, never 
     // Each piece is let go the frame it ends, and no more than two are ever held.
     const ended = plays.filter((p) => p.t + LENGTH < CONFIG.DAY);
     expect(pieces.releases).toEqual(ended.map((p) => ({ t: p.t + LENGTH, i: p.args[0] })));
-    expect(pieces.mostHeld).toBeLessThanOrEqual(2);
+    expect(pieces.mostHeld).toBe(1);
   }
   // The draws' ends are the ranges' ends.
   const low = setup(() => 0);
@@ -518,28 +518,28 @@ test('flickering across the gate starts one base piece at most', () => {
 });
 
 test('off fades out and stops asking for pieces; on resumes the cue', () => {
-  // Mid-piece in the base. Ruling R21: the piece wanted next is let go too, and nothing is wanted while off.
+  // Mid-piece in the base: the piece cut off is let go, and nothing is wanted while off (R21).
   {
     const { out, pieces, director, f, run } = setup(() => 0);
-    run(30); // piece 0 from 5 s; piece 1 wanted as it started
-    expect(pieces.wants.map((w) => w.i)).toEqual([0, 1]);
+    run(30); // piece 0 from 5 s; the next is not asked for until it ends (R37)
+    expect(pieces.wants.map((w) => w.i)).toEqual([0]);
     const m = out.mark();
     director.setEnabled(false);
     expect(out.after(m)).toEqual([['baseStop', MUSIC.offFade], ['mazeStop', MUSIC.offFade]]);
     expect(MUSIC.offFade).toBeLessThanOrEqual(1);
-    expect(pieces.releases.map((r) => r.i).sort()).toEqual([0, 1]);
+    expect(pieces.releases.map((r) => r.i)).toEqual([0]);
     director.setEnabled(false); // again: nothing more
     run(300);
     expect(out.after(m)).toHaveLength(2);
-    expect(pieces.wants).toHaveLength(2);
-    // On: the next piece (never the one cut off) is asked for and plays at once.
+    expect(pieces.wants).toHaveLength(1);
+    // On: the next piece (never the one cut off) is asked for and plays at once; the one after waits for its end.
     director.setEnabled(true);
     const on = f.now;
     run(5);
-    expect(pieces.wants.slice(2).map((w) => w.i)).toEqual([1, 0]);
+    expect(pieces.wants.slice(1).map((w) => w.i)).toEqual([1]);
     expect(out.of('basePlay', on).map((c) => [c.t, c.args[0]])).toEqual([[on, 1]]);
   }
-  // Mid-speed-up in the maze. Ruling R19: one mazeStop, and no mazeMusic while off.
+  // Mid-speed-up in the maze. Ruling R19: one mazeStop, and no mazeMusic while off. R21: the piece wanted next is let go.
   {
     const { out, pieces, director, f, run } = setup(seeded(8), day(500));
     run(5, { place: 'maze', zone: 3 });
@@ -649,6 +649,38 @@ test('every piece failing: each asked for once, the base silent and the maze pla
   expect(pieces.wants).toHaveLength(4);
 });
 
+test('one decoded piece is held at a time over a day: the title, the yard, the maze, home, dusk (ruling R37)', () => {
+  const { out, pieces, run, title } = setup(seeded(13));
+  title(200); // a title piece, its gap, maybe another
+  run(150); // a run: the yard in the morning
+  run(100, { place: 'maze', zone: 2 }); // out, a piece running on unheard
+  run(150, { place: 'base' }); // home at urgency 0
+  run(100, { place: 'maze', zone: 5 }); // out into the speed-up
+  run(CONFIG.DAY - 500 + CONFIG.DUSK + CONFIG.NIGHT + CONFIG.DAWN + 60, { place: 'base' }); // home, dusk, night, a new day
+  expect(out.of('basePlay').length).toBeGreaterThanOrEqual(3);
+  expect(out.of('mazeResolve')).toHaveLength(1);
+  expect(pieces.mostHeld).toBe(1); // never the next asked for while one plays, nor before the last is let go
+});
+
+test('home at urgency 0 a minute after the last piece: the next, loaded in the silence, plays at once (ruling R37)', () => {
+  // random 0.5: piece 2 from 12.5 s; out at 20 s, so it ends unheard at 132.5 s, and piece 1 is asked for then.
+  const { out, pieces, f, run } = setup(() => 0.5);
+  pieces.instant = false;
+  run(1);
+  pieces.land(2);
+  run(19);
+  run(120, { place: 'maze', zone: 2 });
+  expect(pieces.wants.map((w) => [w.t, w.i])).toEqual([[0, 2], [12.5 + LENGTH, 1]]); // not while 2 played
+  expect(pieces.releases.map((r) => [r.t, r.i])).toEqual([[12.5 + LENGTH, 2]]);
+  pieces.land(1); // it loads in the silence
+  run(10);
+  const home = f.now;
+  run(5, { place: 'base' });
+  expect(home + PLACE_HOLD - 20.5).toBeGreaterThan(MUSIC.homeAfter);
+  expect(out.of('basePlay').map((c) => [c.t, c.args[0]])).toEqual([[12.5, 2], [home + PLACE_HOLD, 1]]);
+  expect(pieces.mostHeld).toBe(1);
+});
+
 test('a piece still loading when due starts as it lands', () => {
   const { out, pieces, f, run } = setup(() => 0);
   pieces.instant = false;
@@ -686,7 +718,7 @@ test('the title plays pieces at titleLevel with the same gaps, and a run carries
     }
     for (const p of plays) expect(p.args.slice(1)).toEqual([MUSIC.titleLevel, MUSIC.crossfade]);
     expect(out.of('baseLevel')).toEqual([]);
-    expect(pieces.mostHeld).toBeLessThanOrEqual(2);
+    expect(pieces.mostHeld).toBe(1);
   }
   // A run begun while a title piece plays: the yard by day takes it up to 1; no new piece until its gap is done.
   {
@@ -709,7 +741,7 @@ test('after a run’s end the title starts afresh, with the duck given back', ()
   const m = out.mark();
   director.stop();
   expect(out.after(m)).toEqual([['baseStop', MUSIC.offFade], ['mazeStop', MUSIC.offFade]]);
-  expect(pieces.releases.map((r) => r.i)).toEqual([0]); // the piece cut off; the next stays wanted
+  expect(pieces.releases.map((r) => r.i)).toEqual([0]); // the piece cut off; the next is asked for on the title
   const back = f.now;
   title(30);
   expect(out.of('musicDuck', back).map((c) => c.args[0])).toEqual([1]);

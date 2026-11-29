@@ -7,7 +7,9 @@ import type { PieceSource } from './musicLoader';
 // the dusk fade, the silent night, the ducks and the title. AudioEngine only makes the sounds (ruling R16); the
 // director decides when, from each frame's time and place (musicCue), as Soundscape does for the other sounds. Game
 // calls update() once a frame of a run, the title updateTitle() once a second, Settings setEnabled(), and the run's end
-// stop(). The base schedule runs on the audio clock (MusicFrame.now), which stands still while paused.
+// stop(). The base schedule runs on the audio clock (MusicFrame.now), which stands still while paused. One decoded base
+// piece (about 46 MB) is held at a time (ruling R37): the next is asked for once the last has ended or been stopped,
+// and loads in the silence between, so it is ready for a homecoming or music turned on.
 
 /** Ruling R18: a change of place counts once it has held this long (s), so the gate line itself changes nothing. */
 export const PLACE_HOLD = 0.5;
@@ -57,7 +59,7 @@ export class MusicDirector {
   private playing = -1;
   private endsAt = 0;
   private sent = 0;
-  /** The piece wanted to play next (-1 for none), and the last one played: the next is never it. */
+  /** The piece wanted to play next (-1 for none; never while one plays), and the last one played: the next is never it. */
   private next = -1;
   private last = -1;
   /** When the next piece is due: Infinity until a day (or the title) begins. */
@@ -223,7 +225,7 @@ export class MusicDirector {
     if (this.playing < 0) this.nextAt = this.now + this.draw(MUSIC.firstMin, MUSIC.firstMax);
   }
 
-  /** The piece wanted next starts, if it has loaded (else it starts once it lands); the one after is asked for. */
+  /** The piece wanted next starts, if it has loaded (else it starts once it lands). The one after waits for its end. */
   private play(level: number): void {
     const i = this.next, buffer = i >= 0 ? this.pieces.buffer(i) : null;
     if (!buffer) return;
@@ -232,7 +234,6 @@ export class MusicDirector {
     this.endsAt = this.now + buffer.duration;
     this.sent = level;
     this.next = -1;
-    this.queue(); // decoded within this piece and the gap
   }
 
   /** The piece playing fades out over `fade` s and is let go. */
@@ -249,9 +250,12 @@ export class MusicDirector {
     this.nextAt = at + this.draw(MUSIC.gapMin, MUSIC.gapMax);
   }
 
-  /** Picks the next piece, if none is wanted (or the one wanted failed): never the last played, nor a failed one. */
+  /**
+   * Picks and asks for the next piece, if none is wanted (or the one wanted failed) and none is playing (R37: the one
+   * playing is let go first): never the last played, nor a failed one.
+   */
   private queue(): void {
-    if (this.next >= 0 && !this.pieces.failed(this.next)) return;
+    if (this.playing >= 0 || (this.next >= 0 && !this.pieces.failed(this.next))) return;
     this.next = -1;
     const { count } = this.pieces;
     let options = 0;

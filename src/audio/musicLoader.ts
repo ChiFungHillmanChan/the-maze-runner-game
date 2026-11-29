@@ -1,10 +1,14 @@
 // The base pieces' loader: four recorded pieces of about 2 minutes (AAC .m4a), fetched and decoded one at a time, and
 // only once the game arms it (a few seconds into a run, or on the title's first tap), so the first frames never wait on
-// a download. A decoded 2-minute stereo piece is about 46 MB, so at most MAX_HELD are held (the one playing and the
-// next). A piece that cannot be fetched or decoded (offline, a 404, a codec the browser lacks) is marked failed and is
-// not asked for again this session: the director skips it. Free of WebAudio and the DOM beyond AudioBuffer and fetch.
+// a download. A decoded 2-minute stereo piece is about 46 MB, so the director holds one at a time, asking for the next
+// once it has let the last go (ruling R37); MAX_HELD is a cap above that. A piece that cannot be fetched or decoded
+// (offline, a 404, a codec the browser lacks) is marked failed and is not asked for again this session: the director
+// skips it. Free of WebAudio and the DOM beyond AudioBuffer and fetch.
 
-/** How many decoded pieces are held at once: the one playing, and the next. */
+/**
+ * The most decoded pieces held at once: a cap. The director wants one at a time (R37: the next only after the last
+ * is released), so this only bounds a caller that asks for more.
+ */
 export const MAX_HELD = 2;
 
 /** What the director asks for pieces: want(i) to have one ready, buffer(i) to play it, release(i) once it ends. */
