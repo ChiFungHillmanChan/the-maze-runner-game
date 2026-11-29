@@ -1,0 +1,250 @@
+import { expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import type { TimePoint } from '../../src/core/clock';
+import { EDGE_COUNT, MID, cellCenter, cellIdx, worldToCell } from '../../src/core/grid';
+import { isYard } from '../../src/core/sectors';
+import { stationSpot } from '../../src/people/duties';
+import { TASKS, type StepAt, type TaskId } from '../../src/people/tasks';
+import {
+  ARROWS, guideFor, howText, placeOf, stepText, whereText, type DutyGuideView, type GuideInput, type GuideTask,
+} from '../../src/game/guide';
+import { guidePath, pathLength } from '../../src/game/guidePath';
+import type { StoryHud } from '../../src/story/beat';
+import { mission, type MissionId } from '../../src/story/ids';
+import { MISSIONS, OBJECTIVES } from '../../src/story/missions';
+import { homeTarget } from '../../src/story/targets';
+
+// The guide (spec 2026-11-29-guide-design §4): the Today card's first source that applies, the words of every task's
+// steps, where a carry points, the call home, the maze's rule that only known places are pointed at, and the where line.
+
+/** A day by when every mission's window is open. */
+const LATE = CONFIG.STORY.windows.council + 1;
+const DAY: TimePoint = { day: LATE, phase: 'day', t: 100 };
+/** In the Yard: the duty board's use point. */
+const BOARD = stationSpot('board', DAY.day, 1, 0);
+/** Out in the maze, north of the north gate: cell (MID, 50). */
+const MAZE = cellCenter(cellIdx(MID, 50));
+
+/** The flags with every mission up to and including `last` (in MISSIONS order) done on day 1. */
+function doneThrough(last: MissionId | null): Record<string, number> {
+  const flags: Record<string, number> = {};
+  if (last === null) return flags;
+  for (const m of MISSIONS) {
+    flags[mission(m.id)] = 1;
+    if (m.id === last) break;
+  }
+  return flags;
+}
+
+/** Where each station stands for these tests: its own spot, the bed's at bed 1. */
+const spot = (at: StepAt) => stationSpot(at === 'bed' ? 'bed1' : at, DAY.day, 1, 0);
+
+function task(id: TaskId, stepIndex: number, progress = 0, carrying = false): GuideTask {
+  const def = TASKS[id];
+  return { def, title: 'Woodcutting with Bram', stepIndex, progress, target: def.steps[stepIndex].count, carrying, spot, repair: 'the pen gate' };
+}
+
+function duties(over: Partial<DutyGuideView> = {}): DutyGuideView {
+  return {
+    duty: 'woodcutter', label: 'Woodcutting with Bram', known: false, done: false, runDay: false, task: null, start: null, board: BOARD,
+    ...over,
+  };
+}
+
+function input(over: Partial<GuideInput> = {}): GuideInput {
+  return { tp: DAY, player: BOARD, story: null, held: false, duties: null, runLine: null, flags: {}, touch: false, ...over };
+}
+
+const story = (objective: string | null, target: StoryHud['target'] = null): StoryHud => ({ objective, meter: null, items: null, target });
+
+test('the first source that applies wins: story, home, task, duty, mission, free time', () => {
+  const dusk: TimePoint = { day: LATE, phase: 'dusk', t: 10 };
+  const all = input({
+    tp: dusk, player: MAZE, story: story('Find Ivo.'), flags: doneThrough('firstrun'),
+    duties: duties({ task: task('wood.fell', 0), known: true }),
+  });
+  const g = guideFor(all);
+  expect([g.source, g.label, g.title, g.steps]).toEqual(['story', 'Now', 'Late from the maze', [{ text: 'Find Ivo.', state: 'now' }]]);
+  expect(guideFor({ ...all, story: story(null) }).source).toBe('home');
+  expect(guideFor({ ...all, story: null, player: BOARD }).source).toBe('task'); // in the Yard: no call home
+  const noTask = { ...all, story: null, player: BOARD, duties: duties() };
+  expect([guideFor(noTask).source, guideFor(noTask).steps[0].text]).toEqual(['duty', 'Read the duty board']);
+  expect(guideFor({ ...noTask, duties: duties({ done: true }) }).source).toBe('mission');
+  expect(guideFor({ ...noTask, duties: null, flags: doneThrough(null) }).source).toBe('free');
+});
+
+test('free time when nothing else applies, with no key and no place', () => {
+  expect(guideFor(input())).toEqual({
+    title: 'Free time', label: 'Today', steps: [{ text: 'Talk to people, eat, or rest', state: 'now' }], how: null, target: null, source: 'free',
+  });
+  // Every mission done: free time again.
+  expect(guideFor(input({ flags: doneThrough('end') })).source).toBe('free');
+});
+
+test("every task's every step names its place, and a carry both its ends", () => {
+  for (const id of Object.keys(TASKS) as TaskId[]) {
+    const def = TASKS[id];
+    def.steps.forEach((s, k) => {
+      const text = stepText(def, k, 'the pen gate');
+      expect(text, `${id} ${k}`).not.toMatch(/[{}]/);
+      expect(text, `${id} ${k}`).toContain(placeOf(s.at, 'the pen gate'));
+      if (s.from !== undefined) expect(text, `${id} ${k}`).toContain(placeOf(s.from, 'the pen gate'));
+      if (s.gesture === 'hold') {
+        expect(text).toMatch(/^Hold E /);
+        expect(stepText(def, k, 'the pen gate', true)).toMatch(/^Hold to /); // on touch, no key
+      }
+    });
+  }
+  const fell = TASKS['wood.fell'];
+  expect(fell.steps.map((_, k) => stepText(fell, k, 'the repair'))).toEqual([
+    'Hold E to chop the trunk of the tree', 'Carry the logs from the tree to the woodpile', 'Split the logs to the beat at the woodpile',
+  ]);
+  expect(stepText(TASKS['build.repair'], 2, 'the pen gate')).toBe('Carry the planks from the workbench to the pen gate');
+  expect(stepText(TASKS['farm.plant'], 0, 'the repair')).toBe('Fetch the seed from the store to the field');
+});
+
+test("a task's card: its duty's title, the steps done, now and to come, the count, the key and the beat", () => {
+  const g = guideFor(input({ duties: duties({ task: task('wood.fell', 1, 1) }) }));
+  expect([g.title, g.label, g.source]).toEqual(['Woodcutting with Bram', 'Today', 'task']);
+  expect(g.steps.map((s) => s.state)).toEqual(['done', 'now', 'todo']);
+  expect(g.steps[1]).toEqual({ text: 'Carry the logs from the tree to the woodpile', state: 'now', count: '1 / 2' });
+  expect(g.how).toBe('E');
+  const split = guideFor(input({ duties: duties({ task: task('wood.fell', 2, 7) }) }));
+  expect(split.steps[2]).toEqual({ text: 'Split the logs to the beat at the woodpile', state: 'now', count: '7 / 20', beat: true });
+  expect(split.how).toBe('E to the beat');
+  expect([split.target?.label, split.target?.x, split.target?.z]).toEqual(['woodpile', spot('woodpile').x, spot('woodpile').z]);
+  expect(guideFor(input({ duties: duties({ task: task('wood.fell', 0) }) })).how).toBe('Hold E');
+});
+
+test('a carry points at where the load is picked up until it is in hand, then at where it goes', () => {
+  const empty = guideFor(input({ duties: duties({ task: task('wood.fell', 1, 0, false) }) }));
+  expect(empty.target).toEqual({ ...spot('fellTree'), label: 'tree' });
+  const full = guideFor(input({ duties: duties({ task: task('wood.fell', 1, 0, true) }) }));
+  expect(full.target).toEqual({ ...spot('woodpile'), label: 'woodpile' });
+  // The day's repair is named as the duties name it; a bed is the field.
+  const planks = guideFor(input({ duties: duties({ task: task('build.repair', 2, 0, true) }) }));
+  expect(planks.target?.label).toBe('pen gate');
+  const water = guideFor(input({ duties: duties({ task: task('farm.water', 0, 0, true) }) }));
+  expect(water.target).toEqual({ ...spot('bed'), label: 'field' });
+});
+
+test("how: the key on a desktop, the Use button's verb on touch, `Put down` for a load in hand", () => {
+  const [chop, logs, split] = TASKS['wood.fell'].steps;
+  expect([howText(chop, false, false), howText(logs, false, false), howText(logs, true, false), howText(split, false, false)])
+    .toEqual(['Hold E', 'E', 'E', 'E to the beat']);
+  expect([howText(chop, false, true), howText(logs, false, true), howText(logs, true, true), howText(split, false, true)])
+    .toEqual(['Chop', 'Take logs', 'Put down', 'Split']);
+  expect(howText(TASKS['farm.plant'].steps[1], false, false)).toBe('E');
+});
+
+test('the duty: the board until it is read, then the nearest work; done or with none to do, the missions', () => {
+  const board = guideFor(input({ duties: duties() }));
+  expect(board).toEqual({
+    title: 'Your duty', label: 'Today', steps: [{ text: 'Read the duty board', state: 'now' }], how: 'E',
+    target: { ...BOARD, label: 'duty board' }, source: 'duty',
+  });
+  expect(guideFor(input({ touch: true, duties: duties() })).how).toBe('Read');
+  const tree = stationSpot('fellTree', DAY.day, 1, 0);
+  const start = { x: tree.x, z: tree.z, station: 'fellTree' as const, prompt: 'Fell the tree' };
+  const work = guideFor(input({ duties: duties({ known: true, start }) }));
+  expect([work.title, work.steps[0].text, work.how, work.target]).toEqual(['Woodcutting with Bram', 'Start work: Fell the tree', 'E', { ...tree, label: 'tree' }]);
+  expect(guideFor(input({ touch: true, duties: duties({ known: true, start }) })).how).toBe('Work');
+  const flags = doneThrough('arrival');
+  expect(guideFor(input({ flags, duties: duties({ known: true }) })).title).toBe('Earn your place'); // nothing to start
+  expect(guideFor(input({ flags, duties: duties({ known: true, start, done: true }) })).title).toBe('Earn your place');
+  expect(guideFor(input({ flags, duties: duties({ duty: null }) })).title).toBe('Earn your place'); // no duty today
+});
+
+test("a run day: the run's own line, until the run is done", () => {
+  const runDay = duties({ duty: null, label: null, runDay: true });
+  const g = guideFor(input({ duties: runDay, runLine: 'Run: zone C · landmarks 1/3' }));
+  expect([g.title, g.steps, g.target, g.source]).toEqual(['Your run', [{ text: 'Run: zone C · landmarks 1/3', state: 'now' }], null, 'run']);
+  expect(guideFor(input({ duties: runDay, runLine: 'Run done' })).source).toBe('free');
+  expect(guideFor(input({ duties: runDay, runLine: null })).source).toBe('free');
+});
+
+test('the call home: out in the maze from the last minute of day through dusk, to the nearest gate; at night, the vines', () => {
+  const at = (phase: TimePoint['phase'], t: number, over: Partial<GuideInput> = {}) => guideFor(input({ tp: { day: LATE, phase, t }, player: MAZE, ...over }));
+  expect(at('day', CONFIG.DAY - 61).source).toBe('free');
+  const home = at('day', CONFIG.DAY - 60);
+  const gate = homeTarget(worldToCell(MAZE.x, MAZE.z));
+  expect(home).toEqual({
+    title: 'Get back inside', label: 'Now', steps: [{ text: 'Reach a gate before it closes', state: 'now' }], how: null,
+    target: { x: gate.x, z: gate.z, label: 'north gate' }, source: 'home',
+  });
+  expect(at('dusk', 0).target?.label).toBe('north gate');
+  expect(at('dusk', CONFIG.DUSK - 1).source).toBe('home');
+  expect(at('night', 3)).toMatchObject({ title: 'Get back inside', label: 'Now', steps: [{ text: 'Hide in the vines until dawn', state: 'now' }], target: null });
+  expect(at('dawn', 3).source).toBe('free');
+  // In the Yard there is nothing to get back to; while the story holds the gates (the final run) it is out there on purpose.
+  expect(guideFor(input({ tp: { day: LATE, phase: 'dusk', t: 10 }, player: BOARD })).source).toBe('free');
+  expect(at('dusk', 10, { held: true }).source).toBe('free');
+  // The story's objective still comes first.
+  expect(at('dusk', 10, { story: story('Carry Ivo home.') }).source).toBe('story');
+});
+
+test("in the maze the guide points only at places the player knows: a mission's own place, never one it has not shown", () => {
+  expect(isYard(worldToCell(MAZE.x, MAZE.z))).toBe(false);
+  // The six glyphs (pages not yet found) and the exit door (not yet seen): the mission, with no place.
+  for (const last of ['ready', 'kill'] as const) {
+    const g = guideFor(input({ player: MAZE, flags: doneThrough(last) }));
+    expect(g.source).toBe('mission');
+    expect(g.target).toBeNull();
+  }
+  // A story objective with no place told: the words, no place.
+  expect(guideFor(input({ player: MAZE, story: story('Look for Ivo.') })).target).toBeNull();
+  // A place the story names goes with its own mission only while that mission is open.
+  const mara = { x: 10, z: -60, label: 'Mara', mission: 'firstrun' as const };
+  const open = guideFor(input({ story: story(null, mara), flags: doneThrough('test'), tp: { day: 9, phase: 'day', t: 10 } }));
+  expect([open.title, open.steps[0].text, open.target]).toEqual(['The first run', OBJECTIVES.firstrun, { x: 10, z: -60, label: 'Mara' }]);
+  const shut = guideFor(input({ story: story(null, mara), flags: doneThrough('firstrun') }));
+  expect([shut.title, shut.target]).toEqual(['Late from the maze', null]);
+  // The open mission a place names comes before the first open one: the exit on the final run, past a forecast.
+  const exit = { x: 300, z: 0, label: 'exit door', mission: 'final' as const };
+  const flags = { ...doneThrough('council') };
+  delete flags[mission('forecast')];
+  const final = guideFor(input({ story: story(null, exit), flags }));
+  expect([final.title, final.target?.label]).toEqual(['The final run', 'exit door']);
+});
+
+test('whereText: one of eight arrows from where the player faces, metres to the nearest 5, `here` under 4 m', () => {
+  const me = { x: 0, z: 0 }, t = (x: number, z: number) => ({ x, z, label: 'woodpile' });
+  // Facing north (yaw 0): north is ahead, east to the right, and on round.
+  const around = [t(0, -50), t(50, -50), t(50, 0), t(50, 50), t(0, 50), t(-50, 50), t(-50, 0), t(-50, -50)];
+  expect(around.map((p) => whereText(p, me, 0).split(' ')[0])).toEqual([...ARROWS]);
+  // Facing east, north is to the left; facing south, behind. Any number of turns reads the same.
+  expect(whereText(t(0, -50), me, Math.PI / 2)).toBe('← woodpile · 50 m');
+  expect(whereText(t(0, -50), me, Math.PI)).toBe('↓ woodpile · 50 m');
+  expect(whereText(t(0, -50), me, -4 * Math.PI)).toBe('↑ woodpile · 50 m');
+  expect(whereText(t(-12, 50), { x: 20, z: 10 }, 0)).toBe('↙ woodpile · 50 m'); // the spec's own example, 48 m
+  // Rounding: to the nearest 5 m; a path's length when given; under 4 m, here.
+  expect(whereText(t(0, -47), me, 0)).toBe('↑ woodpile · 45 m');
+  expect(whereText(t(0, -52.4), me, 0)).toBe('↑ woodpile · 50 m');
+  expect(whereText(t(0, -4), me, 0)).toBe('↑ woodpile · 5 m');
+  expect(whereText(t(0, -3.9), me, 0)).toBe('woodpile · here');
+  expect(whereText(t(0, -20), me, 0, 118)).toBe('↑ woodpile · 120 m');
+  expect(whereText(t(0, -20), me, 0, 2)).toBe('woodpile · here');
+});
+
+test('the trail: the walk graph in the Yard; through the maze, the cells A* finds over the walls, joined to the Yard by the gate', () => {
+  const pile = stationSpot('woodpile', DAY.day, 1, 0);
+  const yard = guidePath(BOARD, pile, null)!;
+  expect(yard[0]).toEqual(BOARD);
+  expect(yard.at(-1)).toEqual(pile);
+  expect(pathLength(yard)).toBeGreaterThanOrEqual(Math.hypot(pile.x - BOARD.x, pile.z - BOARD.z) - 1e-9);
+
+  const open = new Uint8Array(EDGE_COUNT);
+  const out = guidePath(MAZE, pile, open)!;
+  expect(out[0]).toEqual(MAZE);
+  expect(out.at(-1)).toEqual(pile);
+  // Its maze points are the centres of cells along the way, every one a step from the last.
+  const maze = out.slice(1).filter((p) => !isYard(worldToCell(p.x, p.z)));
+  for (const p of maze) expect(cellCenter(worldToCell(p.x, p.z))).toEqual(p);
+  expect(pathLength(out)).toBeGreaterThanOrEqual(Math.hypot(pile.x - MAZE.x, pile.z - MAZE.z) - 1e-9);
+  expect(pathLength(out, 1)).toBeCloseTo(pathLength(out) - Math.hypot(out[1].x - MAZE.x, out[1].z - MAZE.z));
+
+  // No walls known, or no way through them: no trail.
+  expect(guidePath(MAZE, pile, null)).toBeNull();
+  expect(guidePath(MAZE, pile, new Uint8Array(EDGE_COUNT).fill(1))).toBeNull();
+  expect(guidePath({ x: 1e6, z: 0 }, pile, open)).toBeNull();
+});

@@ -1,0 +1,277 @@
+import { CONFIG } from '../config';
+import type { TimePoint } from '../core/clock';
+import { worldToCell } from '../core/grid';
+import { isYard } from '../core/sectors';
+import type { DutyId, StationId } from '../people/duties';
+import type { StepAt, TaskDef, TaskId, TaskStep } from '../people/tasks';
+import type { StoryHud, StoryTarget } from '../story/beat';
+import type { MissionId } from '../story/ids';
+import { MISSIONS, OBJECTIVES, missionStatus } from '../story/missions';
+import { homeTarget } from '../story/targets';
+import { PLACE } from '../ui/taskHud';
+
+// The guide (docs/superpowers/specs/2026-11-29-guide-design.md §4): what the HUD's Today card says to do now, how and
+// where, from the first source that applies: the story's objective, the way home at dusk, the duty task running,
+// today's duty, the first open mission, and free time. It names only places the player knows (§2): the Yard's
+// stations, the gates, and the places the story has shown or named (StoryHud.target). Pure: GameUi asks it a few times a
+// second, and draws the card and lays the trail from what it says.
+
+/** `Today` for the day's work, missions and free time; `Now` for the story's urgent objectives and the way home. */
+export type GuideLabel = 'Today' | 'Now';
+
+/** Which source the card speaks for (§4's order): GameUi hides what the card already shows (the task panel, the duty line). */
+export type GuideSource = 'story' | 'home' | 'task' | 'duty' | 'run' | 'mission' | 'free';
+
+export interface GuideStep {
+  text: string;
+  state: 'done' | 'now' | 'todo';
+  /** The now step's count, `1 / 2`. */
+  count?: string;
+  /** A rhythm step: the card shows the beat's dot. */
+  beat?: boolean;
+}
+
+/** Where the now step is done, in world metres, and what the where line calls it (`woodpile`). */
+export interface GuideTarget {
+  x: number;
+  z: number;
+  label: string;
+}
+
+export interface Guide {
+  title: string;
+  label: GuideLabel;
+  steps: GuideStep[];
+  /** The now step's key (`E`, `Hold E`, `E to the beat`; on touch the Use button's verb), or null. */
+  how: string | null;
+  target: GuideTarget | null;
+  source: GuideSource;
+}
+
+type Pt = { x: number; z: number };
+
+/** The duty task running, as the guide reads it (game/duties DutySystem.guideView). */
+export interface GuideTask {
+  def: TaskDef;
+  /** The task's duty as the HUD names it: `Woodcutting with Bram` (game/duties dutyLabel). */
+  title: string;
+  stepIndex: number;
+  /** Counts done in the step now, of `target`. */
+  progress: number;
+  target: number;
+  /** A carry step's load is in hand. */
+  carrying: boolean;
+  /** Where a step's place stands for this run: its bed, and the day's tree and repair. */
+  spot(at: StepAt): Pt;
+  /** The day's repair as the duties name it (`the pen gate`). */
+  repair: string;
+}
+
+/** Today's duty as the guide reads it (DutySystem.guideView). */
+export interface DutyGuideView {
+  /** Today's board duty: null by night and dawn, on a run day, and on a day with none. */
+  duty: DutyId | null;
+  /** That duty as the HUD names it (`Woodcutting with Bram`), null with none. */
+  label: string | null;
+  /** The player has read the board today, or begun the duty's work. */
+  known: boolean;
+  /** A task of the duty is done today. */
+  done: boolean;
+  /** The player runs today (by day and dusk): the run is the day's work. */
+  runDay: boolean;
+  task: GuideTask | null;
+  /** The station with work for today's duty nearest the player, and what E there begins (`Fell the tree`); null for none. */
+  start: { x: number; z: number; station: StationId; prompt: string } | null;
+  /** Where the duty board is read. */
+  board: Pt;
+}
+
+export interface GuideInput {
+  tp: TimePoint;
+  player: Pt;
+  /** The story's HUD lines (its objective, and the place it points at), or null. */
+  story: StoryHud | null;
+  /** The story holds the gates or the night (the final run): no call to get home. */
+  held: boolean;
+  duties: DutyGuideView | null;
+  /** The HUD's run line (`Run: zone C · landmarks 1/3`, `Run done`), read on a run day; null for none. */
+  runLine: string | null;
+  /** The story's flags (people's), which say the missions open. */
+  flags: Readonly<Record<string, number>>;
+  touch: boolean;
+}
+
+/** The home call starts this many seconds before the day ends, and runs on through dusk. */
+export const HOME_WARN = 60;
+
+const HOME_TITLE = 'Get back inside';
+const HOME_STEP = 'Reach a gate before it closes';
+const NIGHT_STEP = 'Hide in the vines until dawn';
+const DUTY_TITLE = 'Your duty';
+const BOARD_STEP = 'Read the duty board';
+const RUN_TITLE = 'Your run';
+/** game/runner's run line for a run day's run done: the day's work is then over. */
+const RUN_DONE = 'Run done';
+const FREE_TITLE = 'Free time';
+const FREE_STEP = 'Talk to people, eat, or rest';
+
+/**
+ * Each task step as the card says it, beside its own prompt (people/tasks): `{at}` is where the step is done and
+ * `{from}` where a carry is picked up (each a PLACE, or the bed's field or the day's repair), and `{E}` the key a hold is
+ * held on (` E`, or nothing on touch).
+ */
+const STEP_TEXT: Readonly<Record<TaskId, readonly string[]>> = {
+  'farm.till': ['Dig the rows in {at} to the beat'],
+  'farm.plant': ['Fetch the seed from {from} to {at}', 'Sow the seed in {at}', 'Fetch water from {from} to {at}'],
+  'farm.water': ['Carry water from {from} to {at}', 'Water the rows in {at}'],
+  'farm.harvest': ['Hold{E} to pick the crop in {at}', 'Carry the crop from {from} to {at}'],
+  'wood.fell': ['Hold{E} to chop the trunk of {at}', 'Carry the logs from {from} to {at}', 'Split the logs to the beat at {at}'],
+  'wood.resin': ['Hold{E} to tap {at} for resin', 'Carry the resin from {from} to {at}'],
+  'cook.meal': ['Fetch the crops from {from} to {at}', 'Chop the vegetables at {at}', 'Fetch water from {from} to {at}', 'Hold{E} to stir the pot at {at}'],
+  'heal.herbs': ['Hold{E} to pick the herbs in {at}', 'Carry the herbs from {from} to {at}'],
+  'heal.bandage': ['Grind the herbs to the beat at {at}', 'Bind the bandage at {at}'],
+  'build.repair': ['Fetch wood from {from} to {at}', 'Hold{E} to saw the planks at {at}', 'Carry the planks from {from} to {at}', 'Hammer to the beat at {at}'],
+  'herd.feed': ['Fetch feed from {from} to {at}', 'Feed the goats at {at}'],
+  'herd.mend': ['Fetch wood from {from} to {at}', 'Hold{E} to brace the rail at {at}', 'Hammer to the beat at {at}'],
+};
+
+/** A step's place in words (`the woodpile`): the bed is the field, the repair the day's. */
+export const placeOf = (at: StepAt, repair: string): string => (at === 'bed' ? 'the field' : at === 'repair' ? repair : PLACE[at]);
+
+/** A place as the where line names it: without its `the`. */
+const bare = (place: string): string => place.replace(/^the /, '');
+
+/** Step `index` of task `def` as the card says it, with its places; `repair` names the day's repair. */
+export function stepText(def: TaskDef, index: number, repair: string, touch = false): string {
+  const s = def.steps[index];
+  return STEP_TEXT[def.id][index]
+    .replace('{E}', touch ? '' : ' E')
+    .replace('{at}', placeOf(s.at, repair))
+    .replace('{from}', s.from === undefined ? '' : placeOf(s.from, repair));
+}
+
+/** How the step is worked: a press (`E`), a hold, a press on the beat; on touch the Use button's verb, `Put down` for a load in hand. */
+export function howText(s: TaskStep, carrying: boolean, touch: boolean): string {
+  if (touch) return s.gesture === 'carry' && carrying ? 'Put down' : s.verb;
+  return s.gesture === 'hold' ? 'Hold E' : s.gesture === 'rhythm' ? 'E to the beat' : 'E';
+}
+
+/** The eight arrows of the where line, clockwise from straight ahead. */
+export const ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'] as const;
+/** Nearer than this (m) the where line says `here`. */
+export const HERE = 4;
+/** Distances are told to the nearest this many metres. */
+const ROUND = 5;
+
+/**
+ * Which of ARROWS points from `player` to `target` for a player facing `yaw` (player.yaw: 0 faces north, -z, and it
+ * grows clockwise, as the compass reads it).
+ */
+export function arrowIndex(target: Pt, player: Pt, yaw: number): number {
+  const bearing = Math.atan2(target.x - player.x, -(target.z - player.z));
+  const k = Math.round((bearing - yaw) / (Math.PI / 4));
+  return ((k % 8) + 8) % 8;
+}
+
+/** Metres as the where line tells them, to the nearest ROUND; null under HERE. */
+export const whereMetres = (m: number): number | null => (m < HERE ? null : Math.round(m / ROUND) * ROUND);
+
+/**
+ * The where line: `↙ woodpile · 50 m`, the arrow from where the player faces and the distance along `pathLength` when
+ * given (the trail's way), else as the crow flies; `woodpile · here` under HERE.
+ */
+export function whereText(target: GuideTarget, player: Pt, yaw: number, pathLength?: number): string {
+  const m = whereMetres(pathLength ?? Math.hypot(target.x - player.x, target.z - player.z));
+  return m === null ? `${target.label} · here` : `${ARROWS[arrowIndex(target, player, yaw)]} ${target.label} · ${m} m`;
+}
+
+const plain = (t: StoryTarget | null | undefined): GuideTarget | null => (t ? { x: t.x, z: t.z, label: t.label } : null);
+const one = (text: string): GuideStep[] => [{ text, state: 'now' }];
+
+/** The first open mission the Missions tab lists (hidden ones left out), or null. */
+function firstOpen(flags: Readonly<Record<string, number>>, day: number): MissionId | null {
+  return MISSIONS.find((m) => !m.hidden && missionStatus(m.id, flags, day) === 'open')?.id ?? null;
+}
+
+const titleOf = (id: MissionId | null): string => MISSIONS.find((m) => m.id === id)?.title ?? '';
+
+/** 1. The story's objective, with the place its beat names when the player knows it. */
+function fromStory(i: GuideInput): Guide | null {
+  const s = i.story;
+  if (!s?.objective) return null;
+  const mission = s.target?.mission ?? firstOpen(i.flags, i.tp.day);
+  return { title: titleOf(mission), label: 'Now', steps: one(s.objective), how: null, target: plain(s.target), source: 'story' };
+}
+
+/**
+ * 2. Out in the maze from the day's last HOME_WARN s through dusk: the nearest gate. At night, the vines. Not while the
+ * story holds the gates or the night: the final run is out there on purpose.
+ */
+function fromHome(i: GuideInput): Guide | null {
+  const cell = worldToCell(i.player.x, i.player.z);
+  if (i.held || cell < 0 || isYard(cell)) return null;
+  const { phase, t } = i.tp;
+  if (phase === 'night') return { title: HOME_TITLE, label: 'Now', steps: one(NIGHT_STEP), how: null, target: null, source: 'home' };
+  if (phase !== 'dusk' && !(phase === 'day' && t >= CONFIG.DAY - HOME_WARN)) return null;
+  return { title: HOME_TITLE, label: 'Now', steps: one(HOME_STEP), how: null, target: plain(homeTarget(cell)), source: 'home' };
+}
+
+/** 3. The task running: its steps with their places, the now step's count and beat, and where it is done now. */
+function fromTask(i: GuideInput): Guide | null {
+  const task = i.duties?.task;
+  if (!task) return null;
+  const { def, stepIndex: now } = task, s = def.steps[now];
+  const steps = def.steps.map((st, k): GuideStep => {
+    const text = stepText(def, k, task.repair, i.touch);
+    if (k !== now) return { text, state: k < now ? 'done' : 'todo' };
+    return { text, state: 'now', count: `${task.progress} / ${task.target}`, ...(st.gesture === 'rhythm' ? { beat: true } : {}) };
+  });
+  // A carry is picked up at `from` and goes to `at`: the place it goes once it is in hand.
+  const at = s.gesture === 'carry' && !task.carrying ? s.from! : s.at;
+  const target = { ...task.spot(at), label: bare(placeOf(at, task.repair)) };
+  return { title: task.title, label: 'Today', steps, how: howText(s, task.carrying, i.touch), target, source: 'task' };
+}
+
+/** 4. Today's duty not done: the board until it is read, then the nearest station with its work; on a run day, the run. */
+function fromDuty(i: GuideInput): Guide | null {
+  const d = i.duties;
+  if (!d) return null;
+  if (d.runDay) {
+    const line = i.runLine;
+    if (line === null || line === RUN_DONE) return null;
+    return { title: RUN_TITLE, label: 'Today', steps: one(line), how: null, target: null, source: 'run' };
+  }
+  if (d.duty === null || d.done) return null;
+  if (!d.known) {
+    return {
+      title: DUTY_TITLE, label: 'Today', steps: one(BOARD_STEP), how: i.touch ? 'Read' : 'E',
+      target: { x: d.board.x, z: d.board.z, label: 'duty board' }, source: 'duty',
+    };
+  }
+  const start = d.start;
+  if (!start) return null; // nothing of it can be worked now: the rest of the day is the missions'
+  return {
+    title: d.label ?? DUTY_TITLE, label: 'Today', steps: one(`Start work: ${start.prompt}`), how: i.touch ? 'Work' : 'E',
+    target: { x: start.x, z: start.z, label: bare(PLACE[start.station]) }, source: 'duty',
+  };
+}
+
+/**
+ * 5. A mission: the one whose place the story points at now (Mara at her gate, the exit on the final run) when it is
+ * open, else the first open one, with that place only when it is that mission's.
+ */
+function fromMission(i: GuideInput): Guide | null {
+  const day = i.tp.day, t = i.story?.target;
+  const pointed = t?.mission !== undefined && missionStatus(t.mission, i.flags, day) === 'open' ? t.mission : null;
+  const id = pointed ?? firstOpen(i.flags, day);
+  if (id === null) return null;
+  return { title: titleOf(id), label: 'Today', steps: one(OBJECTIVES[id]), how: null, target: pointed === id ? plain(t) : null, source: 'mission' };
+}
+
+/** 6. Nothing to do. */
+const freeTime = (): Guide => ({ title: FREE_TITLE, label: 'Today', steps: one(FREE_STEP), how: null, target: null, source: 'free' });
+
+/** What the Today card says now: the first of §4's sources that applies. */
+export function guideFor(i: GuideInput): Guide {
+  return fromStory(i) ?? fromHome(i) ?? fromTask(i) ?? fromDuty(i) ?? fromMission(i) ?? freeTime();
+}
