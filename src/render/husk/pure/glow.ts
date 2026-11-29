@@ -193,3 +193,15 @@ export function coreDisc(route: Route, radiance: number, halo: number, metres: n
   return out;
 }
 // ---- end of per call
+
+/**
+ * The walk's crack (the motion's patrol gait, pure/motion.ts): at it or over it the pose's crack leaves the core's glow
+ * as the sim asks (the herd's aCore, HerdFigure.core), never brighter (H5's cap holds); under it the glow dims with it
+ * (lane huskrig): the spot's still beat, the stunned flicker, the burn's death and the dawn sink.
+ */
+export const CRACK_WALK = 0.3;
+
+/** The pose's crack (P.crack) as a share of the core's glow: crack / CRACK_WALK in 0..1. Pure arithmetic: it runs in the herd's sync. */
+export function crackGain(crack: number): number {
+  return crack >= CRACK_WALK ? 1 : crack > 0 ? crack / CRACK_WALK : 0;
+}

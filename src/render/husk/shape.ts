@@ -1,9 +1,14 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { CORE_AT, CORE_R, NECK_Y, SH_Y, TILE_ROOT, TILE_STONE, type V3 } from './pure/frame';
+import { CORE_AT, CORE_R, TILE_ROOT, TILE_STONE, type V3 } from './pure/frame';
+import { JOINT_LEN, PART, type Part } from './pure/joints';
 
-// The Husk's figure, look C ("Cracked monolith"): the approved mockup's geometry, ported vertex for vertex.
-// Every part ends with position, normal, uv and aRig; the stone is one merged mesh and the root another.
+// The Husk's figure, look C ("Cracked monolith"): the approved motion mockup's huskC (docs/superpowers/specs/2026-11-29-
+// husk-motion/mockup-motion.html, re-rigged from mockup-husks.html into 13 rigid parts), ported vertex for vertex.
+// Every piece goes into a named part (pure/joints.ts JOINTS) and ends with position, normal, uv and aPart, its part's index:
+// the stone is one merged mesh and the root another, authored in figure rest space, and each vertex moves with its part's
+// joint in the shader (materials.ts). The roots no longer creep: the motion mockup cut the floor-reaching ones short (the
+// feet's go with the feet, the back's tendrils hang) and split the leg and arm roots at the knee and the elbow.
 // Pure of the game: no randomness (the mockup's seeds stay, `sd` from 500), nothing here reads the clock.
 
 // ---- Small maths (the mockup's, as written) ------------------------------------------------------------------------
@@ -27,23 +32,22 @@ function noise3(x: number, y: number, z: number, s = 1): number {
 }
 
 const v3 = (a: V3 | number[]) => new THREE.Vector3(a[0], a[1], a[2]);
+const TAU = 2 * Math.PI;
 
-// ---- Geometry: every part ends with position, normal, uv and aRig (part: 0 body, ±1 arm, 2 head; weight; creep; phase)
+// ---- Geometry: every part ends with position, normal, uv and aPart (its JOINTS index: the joint it moves with)
 
 function tidy(g: THREE.BufferGeometry): THREE.BufferGeometry {
   if (g.index) g = g.toNonIndexed();
-  for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'aT'].includes(k)) g.deleteAttribute(k);
+  for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
   return g;
 }
-/** A rig's per-vertex function: (x, y, z, creep t) to the aRig vec4 [part, weight, creep, phase]. */
-type Rig = (x: number, y: number, z: number, t: number) => readonly [number, number, number, number];
+/** The mockup's Parts: each piece goes into a named part; the stone's pieces are one mesh and the root's another, each vertex marked with its part. */
 class Parts {
   stone: THREE.BufferGeometry[] = [];
   root: THREE.BufferGeometry[] = [];
-  add(kind: 'stone' | 'root', g: THREE.BufferGeometry, rig: Rig | null = null): THREE.BufferGeometry {
-    g = tidy(g); const p = g.attributes.position, t = g.attributes.aT, a = new Float32Array(p.count * 4);
-    if (rig) for (let i = 0; i < p.count; i++) { const r = rig(p.getX(i), p.getY(i), p.getZ(i), t ? t.getX(i) : 0); if (r) a.set(r, i * 4); }
-    g.setAttribute('aRig', new THREE.BufferAttribute(a, 4)); if (t) g.deleteAttribute('aT');
+  add(kind: 'stone' | 'root', part: Part, g: THREE.BufferGeometry): THREE.BufferGeometry {
+    g = tidy(g);
+    g.setAttribute('aPart', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(PART[part]), 1));
     this[kind].push(g); return g;
   }
   build(): { stone: THREE.BufferGeometry; root: THREE.BufferGeometry } {
@@ -52,10 +56,6 @@ class Parts {
     return { stone, root };
   }
 }
-const ARM = (s: number): Rig => (_x, y) => [s, clamp01((SH_Y + 0.02 - y) / 0.18), 0, 0];
-const HEAD = (): Rig => (_x, y) => [2, clamp01((y - NECK_Y + 0.02) / 0.1), 0, 0];
-const CREEP = (ph: number): Rig => (_x, _y, _z, t) => [0, 0, t, ph];
-const ARM_CREEP = (s: number, ph: number): Rig => (_x, y, _z, t) => [s, clamp01((SH_Y + 0.02 - y) / 0.18), t * 0.5, ph];
 
 interface TubeOpts { radial?: number; perM?: number; lump?: number; freq?: number; seed?: number; taper?: number; knots?: number }
 interface MassOpts {
@@ -73,7 +73,7 @@ function tube(pts: number[][], r0: number, r1: number, o: TubeOpts = {}): THREE.
   const L = curve.getLength(), segs = Math.max(2, Math.ceil(L * perM)), fr = curve.computeFrenetFrames(segs, false);
   const wrapsU = Math.max(1, Math.round((2 * Math.PI * (r0 + r1) * 0.5) / TILE_ROOT));
   const R = mulberry32(seed * 31 + 7), kn = Array.from({ length: knots }, () => [0.15 + R() * 0.7, 0.18 + R() * 0.3]);
-  const pos = [], uv = [], ts = [], idx = [], P = new THREE.Vector3(), D = new THREE.Vector3();
+  const pos = [], uv = [], idx = [], P = new THREE.Vector3(), D = new THREE.Vector3();
   for (let i = 0; i <= segs; i++) {
     const t = i / segs; curve.getPointAt(t, P);
     const N = fr.normals[i], B = fr.binormals[i];
@@ -85,13 +85,13 @@ function tube(pts: number[][], r0: number, r1: number, o: TubeOpts = {}): THREE.
       const n = noise3(P.x * freq + D.x * 1.4, P.y * freq + D.y * 1.4, P.z * freq + D.z * 1.4, seed);
       const rr = r * (1 + (n - 0.5) * 2 * lump);
       pos.push(P.x + D.x * rr, P.y + D.y * rr, P.z + D.z * rr);
-      uv.push((j / radial) * wrapsU, (t * L) / TILE_ROOT + seed * 0.37); ts.push(t);
+      uv.push((j / radial) * wrapsU, (t * L) / TILE_ROOT + seed * 0.37);
     }
   }
   for (let i = 0; i < segs; i++) for (let j = 0; j < radial; j++) { const a = i * (radial + 1) + j, b = a + radial + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setAttribute('aT', new THREE.Float32BufferAttribute(ts, 1)); g.setIndex(idx);
+  g.setIndex(idx);
   g.computeVertexNormals();
   const nr = g.attributes.normal; // weld the seam's normals
   for (let i = 0; i <= segs; i++) {
@@ -178,12 +178,13 @@ function shard(base: number[], dir: number[], len: number, wid: number, seed: nu
 }
 
 
+/** C, the cracked monolith: the motion mockup's huskC, each piece in its part (the seeds run on from 500 as its do). */
 function huskC(): { stone: THREE.BufferGeometry; root: THREE.BufferGeometry } {
   const P = new Parts(); let sd = 500;
-  const S = (g: THREE.BufferGeometry, rig?: Rig) => P.add('stone', g, rig), Rt = (g: THREE.BufferGeometry, rig?: Rig) => P.add('root', g, rig);
+  const S = (part: Part, g: THREE.BufferGeometry) => P.add('stone', part, g), Rt = (part: Part, g: THREE.BufferGeometry) => P.add('root', part, g);
   // The torso: one tall slab narrowing to the waist, hunched a little, the core sunk in a broken hollow in its chest.
   const TY = 1.555, TH = 0.93;
-  S(orient(mass({ w: 0.46, h: TH, d: 0.26, r: 0.05, seg: [8, 16, 4], lump: 0.018, freq: 7, seed: sd++, cuts: 5, cutK: [0.8, 0.95],
+  S('torso', orient(mass({ w: 0.46, h: TH, d: 0.26, r: 0.05, seg: [8, 16, 4], lump: 0.018, freq: 7, seed: sd++, cuts: 5, cutK: [0.8, 0.95],
     warp: (v) => {
       const t = clamp01((v.y + TH / 2) / TH); v.x *= 0.7 + 0.3 * smooth(0, 0.75, t); v.z *= 0.86 + 0.14 * t;
       v.z -= 0.05 * t * t;
@@ -191,40 +192,49 @@ function huskC(): { stone: THREE.BufferGeometry; root: THREE.BufferGeometry } {
       if (v.z < 0 && dc < 0.15) v.z += (0.15 - dc) * 0.85 * smooth(0, 0.1, -v.z);
     } }), [0, TY, 0.0]));
   for (const s of [-1, 1]) {
-    S(orient(blob({ rx: 0.11, ry: 0.085, rz: 0.12, seed: sd++, cuts: 3 }), [s * 0.25, 1.98, -0.01]));
-    // Arms: stone upper arm and forearm, an elbow, a wrist stone, three long stone fingers.
-    S(orient(mass({ w: 0.1, h: 0.6, d: 0.105, r: 0.03, seg: [2, 6, 2], lump: 0.008, seed: sd++, cuts: 2 }), [s * 0.29, 1.62, 0.02], [s * 0.06, 1, -0.02]), ARM(s));
-    S(orient(blob({ rx: 0.065, ry: 0.06, rz: 0.065, seed: sd++, cuts: 3 }), [s * 0.31, 1.29, 0.03]), ARM(s));
-    S(orient(mass({ w: 0.085, h: 0.62, d: 0.09, r: 0.028, seg: [2, 6, 2], lump: 0.008, seed: sd++, cuts: 2 }), [s * 0.305, 0.94, -0.01], [s * -0.03, 1, 0.1]), ARM(s));
-    S(orient(blob({ rx: 0.055, ry: 0.05, rz: 0.065, seed: sd++, cuts: 3 }), [s * 0.295, 0.6, -0.05]), ARM(s));
-    for (let k = 0; k < 3; k++) S(shard([s * 0.295, 0.58, -0.05], [s * (-0.15 + k * 0.15), -1, -0.1 + 0.08 * (k % 2)], 0.32, 0.022, sd++, { taper: 0.3, cuts: 4 }), ARM(s));
-    // Legs: stone thigh and shin, knee and foot stones.
-    S(orient(mass({ w: 0.13, h: 0.46, d: 0.14, r: 0.035, seg: [2, 5, 2], lump: 0.008, seed: sd++, cuts: 2 }), [s * 0.12, 0.8, -0.01], [s * -0.03, 1, 0.05]));
-    S(orient(blob({ rx: 0.07, ry: 0.065, rz: 0.07, seed: sd++, cuts: 3 }), [s * 0.125, 0.56, -0.04]));
-    S(orient(mass({ w: 0.11, h: 0.48, d: 0.12, r: 0.03, seg: [2, 5, 2], lump: 0.008, seed: sd++, cuts: 2 }), [s * 0.12, 0.3, 0.0]));
-    S(orient(mass({ w: 0.12, h: 0.075, d: 0.25, r: 0.03, seg: [2, 1, 3], lump: 0.006, seed: sd++, cuts: 2 }), [s * 0.115, 0.038, -0.05]));
-    // Roots climbing each leg from the floor, one spiralling down each arm, and roots spreading from the feet.
-    Rt(helix([s * 0.12, 0, -0.005], 0.085, 0.09, 0.0, 1.05, 2.4, 0.02, { seed: sd++, ph: s }));
-    Rt(helix([s * 0.12, 0, -0.005], 0.09, 0.085, 0.0, 0.7, 1.7, 0.016, { seed: sd++, ph: s + 2.6 }));
-    Rt(tube([...Array(13)].map((_, i) => { const t = i / 12, a = t * Math.PI * 4.2 + 1, y = 1.95 - t * 1.25; return [s * (0.3 + Math.sin(a) * 0.065), y, 0.01 - Math.cos(a) * 0.065]; }), 0.016, 0.012, { seed: sd++, radial: 5 }), ARM(s));
-    Rt(tube([[s * 0.31, 0.75, 0.0], [s * 0.38, 0.4, 0.15], [s * 0.45, 0.012, 0.36]], 0.013, 0.003, { seed: sd++, radial: 4 }), ARM_CREEP(s, sd * 0.11));
-    for (const [ex, ez] of [[0.36, -0.32], [0.24, 0.3], [0.05, -0.46]]) Rt(tube([[s * 0.11, 0.06, -0.02], [s * (0.1 + ex * 0.35), 0.022, ez * 0.4], [s * ex, 0.01, ez]], 0.03, 0.005, { seed: sd++, radial: 5 }), CREEP(sd * 0.23));
+    const X = s < 0 ? 'L' : 'R';
+    S('torso', orient(blob({ rx: 0.11, ry: 0.085, rz: 0.12, seed: sd++, cuts: 3 }), [s * 0.25, 1.98, -0.01]));
+    // Arms: stone upper arm and elbow; forearm, wrist stone and three long stone fingers.
+    S(`upper${X}`, orient(mass({ w: 0.1, h: 0.6, d: 0.105, r: 0.03, seg: [2, 6, 2], lump: 0.008, seed: sd++, cuts: 2 }), [s * 0.29, 1.62, 0.02], [s * 0.06, 1, -0.02]));
+    S(`upper${X}`, orient(blob({ rx: 0.065, ry: 0.06, rz: 0.065, seed: sd++, cuts: 3 }), [s * 0.31, 1.29, 0.03]));
+    S(`fore${X}`, orient(mass({ w: 0.085, h: 0.62, d: 0.09, r: 0.028, seg: [2, 6, 2], lump: 0.008, seed: sd++, cuts: 2 }), [s * 0.305, 0.94, -0.01], [s * -0.03, 1, 0.1]));
+    S(`fore${X}`, orient(blob({ rx: 0.055, ry: 0.05, rz: 0.065, seed: sd++, cuts: 3 }), [s * 0.295, 0.6, -0.05]));
+    for (let k = 0; k < 3; k++) S(`fore${X}`, shard([s * 0.295, 0.58, -0.05], [s * (-0.15 + k * 0.15), -1, -0.1 + 0.08 * (k % 2)], 0.32, 0.022, sd++, { taper: 0.3, cuts: 4 }));
+    // Legs: stone thigh with the knee stone; shin; foot stone.
+    S(`thigh${X}`, orient(mass({ w: 0.13, h: 0.46, d: 0.14, r: 0.035, seg: [2, 5, 2], lump: 0.008, seed: sd++, cuts: 2 }), [s * 0.12, 0.8, -0.01], [s * -0.03, 1, 0.05]));
+    S(`thigh${X}`, orient(blob({ rx: 0.07, ry: 0.065, rz: 0.07, seed: sd++, cuts: 3 }), [s * 0.125, 0.56, -0.04]));
+    S(`shin${X}`, orient(mass({ w: 0.11, h: 0.48, d: 0.12, r: 0.03, seg: [2, 5, 2], lump: 0.008, seed: sd++, cuts: 2 }), [s * 0.12, 0.3, 0.0]));
+    S(`foot${X}`, orient(mass({ w: 0.12, h: 0.075, d: 0.25, r: 0.03, seg: [2, 1, 3], lump: 0.006, seed: sd++, cuts: 2 }), [s * 0.115, 0.038, -0.05]));
+    // The two roots climbing each leg, cut at the knee: the shin keeps the lower turns, the thigh the upper.
+    const c = [s * 0.12, 0, -0.005], ph1 = s, ph2 = s + 2.6;
+    Rt(`shin${X}`, helix(c, 0.085, 0.09, 0.0, 0.54, 2.4 * 0.514, 0.02, { seed: sd++, ph: ph1 }));
+    Rt(`thigh${X}`, helix(c, 0.085, 0.09, 0.58, 1.05, 2.4 * 0.448, 0.02, { seed: sd++, ph: ph1 + 2.4 * 0.552 * TAU }));
+    Rt(`shin${X}`, helix(c, 0.09, 0.085, 0.0, 0.54, 1.7 * 0.771, 0.016, { seed: sd++, ph: ph2 }));
+    Rt(`thigh${X}`, helix(c, 0.09, 0.085, 0.58, 0.7, 1.7 * 0.171, 0.016, { seed: sd++, ph: ph2 + 1.7 * 0.829 * TAU }));
+    // The root spiralling down the arm, cut at the elbow.
+    const armPt = (t: number) => { const a = t * Math.PI * 4.2 + 1, y = 1.95 - t * 1.25; return [s * (0.3 + Math.sin(a) * 0.065), y, 0.01 - Math.cos(a) * 0.065]; };
+    const span = (t0: number, t1: number, n: number) => [...Array(n + 1)].map((_, i) => armPt(t0 + ((t1 - t0) * i) / n));
+    Rt(`upper${X}`, tube(span(0, 0.5, 7), 0.016, 0.014, { seed: sd++, radial: 5 }));
+    Rt(`fore${X}`, tube(span(0.555, 1, 7), 0.014, 0.012, { seed: sd++, radial: 5 }));
+    // Roots spreading from the foot, shortened so they go with it (they reached across the floor).
+    for (const [ex, ez] of [[0.36, -0.32], [0.24, 0.3], [0.05, -0.46]]) Rt(`foot${X}`, tube([[s * 0.11, 0.06, -0.03], [s * (0.11 + ex * 0.16), 0.03, -0.03 + ez * 0.2], [s * (0.11 + ex * 0.36), 0.012, -0.03 + ez * 0.42]], 0.024, 0.005, { seed: sd++, radial: 5 }));
     // Two roots gripping the chest either side of the hollow, over the shoulder and down the back.
-    Rt(tube([[s * 0.17, 1.08, -0.1], [s * 0.2, 1.4, -0.14], [s * 0.13, 1.78, -0.155], [s * 0.1, 2.0, -0.06], [s * 0.1, 2.02, 0.08], [s * 0.15, 1.6, 0.15], [s * 0.12, 1.2, 0.13]], 0.022, 0.016, { seed: sd++, radial: 6 }));
+    Rt('torso', tube([[s * 0.17, 1.08, -0.1], [s * 0.2, 1.4, -0.14], [s * 0.13, 1.78, -0.155], [s * 0.1, 2.0, -0.06], [s * 0.1, 2.02, 0.08], [s * 0.15, 1.6, 0.15], [s * 0.12, 1.2, 0.13]], 0.022, 0.016, { seed: sd++, radial: 6 }));
   }
-  S(orient(mass({ w: 0.34, h: 0.17, d: 0.22, r: 0.04, seg: [3, 2, 2], lump: 0.008, seed: sd++, cuts: 2 }), [0, 1.07, 0.0]));
-  S(orient(mass({ w: 0.1, h: 0.17, d: 0.1, r: 0.035, seg: [2, 2, 2], lump: 0.006, seed: sd++ }), [0, 2.09, 0.0]));
+  S('pelvis', orient(mass({ w: 0.34, h: 0.17, d: 0.22, r: 0.04, seg: [3, 2, 2], lump: 0.008, seed: sd++, cuts: 2 }), [0, 1.07, 0.0]));
+  S('head', orient(mass({ w: 0.1, h: 0.17, d: 0.1, r: 0.035, seg: [2, 2, 2], lump: 0.006, seed: sd++ }), [0, 2.09, 0.0]));
   // The head: a tall smooth stone, faces cleaved flat, leaning forward.
-  S(orient(blob({ rx: 0.11, ry: 0.205, rz: 0.13, detail: 3, lump: 0.05, freq: 1.3, seed: sd++, cuts: 3, cutK: [0.8, 0.93] }), [0, 2.38, -0.05], [0, 1, -0.15], [0, -0.05, -1]), HEAD());
-  Rt(helix([0, 0, 0.0], 0.2, 0.15, 1.14, 1.2, 1.05, 0.02, { seed: sd++ }));
-  for (const [x0, y0, x1, z1] of [[-0.1, 1.25, -0.35, 0.9], [0.08, 1.5, 0.3, 1.1]]) Rt(tube([[x0, y0, 0.13], [x0 + (x1 - x0) * 0.4, y0 * 0.45, 0.38], [x1, 0.012, z1]], 0.026, 0.005, { seed: sd++, radial: 5 }), CREEP(sd * 0.29));
+  S('head', orient(blob({ rx: 0.11, ry: 0.205, rz: 0.13, detail: 3, lump: 0.05, freq: 1.3, seed: sd++, cuts: 3, cutK: [0.8, 0.93] }), [0, 2.38, -0.05], [0, 1, -0.15], [0, -0.05, -1]));
+  Rt('torso', helix([0, 0, 0.0], 0.2, 0.15, 1.14, 1.2, 1.05, 0.02, { seed: sd++ }));
+  // Tendrils off the back (they ran to the floor; now they hang).
+  for (const [x0, y0, x1] of [[-0.1, 1.25, -0.35], [0.08, 1.5, 0.3]]) Rt('torso', tube([[x0, y0, 0.13], [x0 + (x1 - x0) * 0.3, y0 - 0.2, 0.26], [x0 + (x1 - x0) * 0.5, y0 - 0.42, 0.3]], 0.026, 0.006, { seed: sd++, radial: 5 }));
   return P.build();
 }
 
 // ---- The figure -----------------------------------------------------------------------------------------------------
 
 export interface HuskShape {
-  /** position, normal, uv (metres), aRig vec4: part (0 body, ±1 an arm by its side, 2 the head), weight, creep t, phase. */
+  /** position, normal (figure rest space), uv (metres), aPart float: the part each vertex moves with (pure/joints.ts PART). */
   readonly stone: THREE.BufferGeometry;
   readonly root: THREE.BufferGeometry;
   /** IcosahedronGeometry(CORE_R, 2) moved to CORE_AT: 180 triangles (the mockup's label said 320; it is wrong). */
@@ -234,6 +244,7 @@ export interface HuskShape {
 }
 
 let built: HuskShape | null = null;
+let spheres: Float32Array | null = null;
 
 /** The mockup's UVs are in tile units; ours are metres (Surfaces' sets repeat once per UV metre). */
 function toMetres(g: THREE.BufferGeometry, tile: number): THREE.BufferGeometry {
@@ -255,4 +266,37 @@ export function huskShape(): HuskShape {
   core.translate(CORE_AT[0], CORE_AT[1], CORE_AT[2]);
   built = { stone: toMetres(stone, TILE_STONE), root: toMetres(root, TILE_ROOT), core, halo: new THREE.PlaneGeometry(1, 1) };
   return built;
+}
+
+/**
+ * Each of the 13 parts' bounding sphere in figure rest space, four floats a part in JOINTS' order: its centre (the middle
+ * of its stone's and root's box) and its radius (the farthest of their vertices from it); the torso's holds the core's
+ * sphere too. What the herd's floor cull reads under a pose (a part's sphere goes where its transform puts the centre).
+ * Built on the first call from the session's shape; the same array after.
+ */
+export function huskSpheres(): Float32Array {
+  if (spheres) return spheres;
+  const shape = huskShape(), lo = new Float64Array(JOINT_LEN * 3).fill(Infinity), hi = new Float64Array(JOINT_LEN * 3).fill(-Infinity);
+  const each = (fn: (k: number, x: number, y: number, z: number) => void): void => {
+    for (const g of [shape.stone, shape.root]) {
+      const p = g.getAttribute('position'), a = g.getAttribute('aPart');
+      for (let i = 0; i < p.count; i++) fn(a.getX(i), p.getX(i), p.getY(i), p.getZ(i));
+    }
+  };
+  each((k, x, y, z) => {
+    const o = k * 3;
+    lo[o] = Math.min(lo[o], x); lo[o + 1] = Math.min(lo[o + 1], y); lo[o + 2] = Math.min(lo[o + 2], z);
+    hi[o] = Math.max(hi[o], x); hi[o + 1] = Math.max(hi[o + 1], y); hi[o + 2] = Math.max(hi[o + 2], z);
+  });
+  const out = new Float32Array(JOINT_LEN * 4), r = new Float64Array(JOINT_LEN);
+  for (let k = 0; k < JOINT_LEN; k++) for (let c = 0; c < 3; c++) out[k * 4 + c] = (lo[k * 3 + c] + hi[k * 3 + c]) / 2;
+  const far = (k: number, x: number, y: number, z: number, more: number): void => {
+    const dx = x - out[k * 4], dy = y - out[k * 4 + 1], dz = z - out[k * 4 + 2];
+    r[k] = Math.max(r[k], Math.sqrt(dx * dx + dy * dy + dz * dz) + more);
+  };
+  each((k, x, y, z) => far(k, x, y, z, 0));
+  far(PART.torso, CORE_AT[0], CORE_AT[1], CORE_AT[2], CORE_R); // the core's sphere, in the torso's
+  for (let k = 0; k < JOINT_LEN; k++) out[k * 4 + 3] = r[k] * (1 + 1e-6) + 1e-6; // float32's rounding of the centre: never short
+  spheres = out;
+  return out;
 }

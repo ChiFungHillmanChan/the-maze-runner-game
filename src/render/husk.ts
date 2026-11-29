@@ -3,6 +3,7 @@ import { CONFIG } from '../config';
 import type { Husk } from '../core/husk';
 import { HuskHerd, type HerdFigure } from './husk/herd';
 import { BURY, CORE_AT, CORE_COLOR, LIGHT_AT as FRAME_LIGHT_AT } from './husk/pure/frame';
+import { coreAt } from './husk/pure/joints';
 import { HuskMotion } from './husk/pure/motionDriver';
 import { SINK_BURIED, motionFor, newMemo, newPlay, resetMemo, type MotionCue } from './husk/pure/motionFor';
 import { idlePhase } from './husk/pure/rig';
@@ -30,6 +31,8 @@ export function lightStep(level: number): number {
 }
 /** The light hangs above and ahead of the head: it pools on the floor and walls around the Husk, not inside it. */
 const LIGHT_AT = new THREE.Vector3(...FRAME_LIGHT_AT);
+/** coreAt's answer for lightPosition: the posed chest core, written in place (the lights' update path allocates nothing). */
+const POSED_CORE = new Float64Array(3);
 const SHOULDER_Y = 1.97;
 const SHOULDER_X = 0.26;
 
@@ -188,16 +191,15 @@ export class HuskMesh extends THREE.Group implements HerdFigure {
   }
 
   /**
-   * Where its core light sits, in its parent's space: LIGHT_AT above and ahead of the head, turned with the figure and
-   * sunk with it while it rises or sinks.
+   * Where its core light sits, in its parent's space: LIGHT_AT above and ahead of the head at rest, riding the posed chest
+   * (the core where its pose puts it, coreAt, moved by LIGHT_AT − CORE_AT), turned with the figure. The pose sinks it as
+   * it rises or sinks: the herd draws a posed figure's height from the pose alone, so bodyY is not added.
    */
   lightPosition(out: THREE.Vector3): THREE.Vector3 {
-    const s = Math.sin(this.rotation.y), c = Math.cos(this.rotation.y);
-    return out.set(
-      this.position.x + LIGHT_AT.x * c + LIGHT_AT.z * s,
-      this.position.y + LIGHT_AT.y + this.body.position.y,
-      this.position.z - LIGHT_AT.x * s + LIGHT_AT.z * c,
-    );
+    const s = Math.sin(this.rotation.y), c = Math.cos(this.rotation.y), k = POSED_CORE;
+    coreAt(this.pose, 0, k);
+    const x = k[0] + LIGHT_AT.x - CORE_AT[0], y = k[1] + LIGHT_AT.y - CORE_AT[1], z = k[2] + LIGHT_AT.z - CORE_AT[2];
+    return out.set(this.position.x + x * c + z * s, this.position.y + y, this.position.z - x * s + z * c);
   }
 
   /** Puts it where `h` stands, still underground, to rise over CONFIG.HUSK.emerge: its motion starts the rise, hard. */

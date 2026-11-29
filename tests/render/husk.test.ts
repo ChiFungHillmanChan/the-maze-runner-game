@@ -12,6 +12,7 @@ import {
 import { HERD_NAME, HuskHerd, type HerdFigure } from '../../src/render/husk/herd';
 import { HUSK_ATTRS, huskMaterials } from '../../src/render/husk/materials';
 import { BURY, CORE_AT, HUSK_H, LIGHT_AT } from '../../src/render/husk/pure/frame';
+import { POSED_FLOATS, coreAt } from '../../src/render/husk/pure/joints';
 import { P, POSE_LEN } from '../../src/render/husk/pure/motion';
 import { SINK_BURIED } from '../../src/render/husk/pure/motionFor';
 import { idlePhase } from '../../src/render/husk/pure/rig';
@@ -58,21 +59,21 @@ function herdOf(parent: THREE.Object3D) {
 }
 type Herd = ReturnType<typeof herdOf>;
 
-/** The four attributes the herd writes: the one instance matrix and the rig's. */
-const uploads = (h: Herd): Record<string, THREE.BufferAttribute> => {
+/** What the herd writes: the one instance matrix, aCore, and its joint texture (lane huskrig; its root's userData.joints). */
+const uploads = (h: Herd): { instanceMatrix: THREE.BufferAttribute; aCore: THREE.BufferAttribute; joints: THREE.DataTexture } => {
   const g = h.meshes[0].geometry;
   return {
-    instanceMatrix: h.meshes[0].instanceMatrix, aLimb: g.getAttribute(HUSK_ATTRS.limb) as THREE.BufferAttribute,
-    aLean: g.getAttribute(HUSK_ATTRS.lean) as THREE.BufferAttribute, aCore: g.getAttribute(HUSK_ATTRS.core) as THREE.BufferAttribute,
+    instanceMatrix: h.meshes[0].instanceMatrix, aCore: g.getAttribute(HUSK_ATTRS.core) as THREE.BufferAttribute,
+    joints: h.root.userData.joints as THREE.DataTexture,
   };
 };
 const versions = (h: Herd): Record<string, number> =>
   Object.fromEntries(Object.entries(uploads(h)).map(([k, a]) => [k, a.version]));
 
-/** Slot `i` as the herd wrote it: its matrix, aLimb, aLean and aCore, one after the other. */
+/** Slot `i` as the herd wrote it: its matrix, its joint texture row (lane huskrig) and aCore, one after the other. */
 function slot(h: Herd, i: number): number[] {
-  const u = uploads(h), take = (a: THREE.BufferAttribute, n: number): number[] => Array.from((a.array as Float32Array).subarray(i * n, (i + 1) * n));
-  return [...take(u.instanceMatrix, 16), ...take(u.aLimb, 4), ...take(u.aLean, 4), ...take(u.aCore, 1)];
+  const u = uploads(h), take = (a: { array: ArrayLike<number> }, n: number): number[] => Array.from((a.array as Float32Array).subarray(i * n, (i + 1) * n));
+  return [...take(u.instanceMatrix, 16), ...take({ array: u.joints.image.data as Float32Array }, POSED_FLOATS), ...take(u.aCore, 1)];
 }
 
 /** What the slot of figure `f`, the `i`th of the pool's figures (which fixes its idle phase), holds: a herd of its own writes it. */
@@ -276,11 +277,14 @@ test('the lights go to the nearest shown figures, where each figure\'s light sat
     expect(g.lightLevel).toBeGreaterThan(0);
     expect(lights[i].intensity).toBe(lightStep(g.lightLevel));
     expect(lights[i].position).toEqual(g.lightPosition(at));
-    // Above and ahead of the head: 0.7 m out along the way it faces, 2.5 m up once standing.
-    const heading = -g.rotation.y;
-    expect(lights[i].position.x).toBeCloseTo(g.position.x + 0.7 * Math.sin(heading));
-    expect(lights[i].position.z).toBeCloseTo(g.position.z - 0.7 * Math.cos(heading));
-    expect(lights[i].position.y).toBeCloseTo(2.5);
+    // Above and ahead of the head: 0.7 m out along the way it faces, 2.5 m up once standing, riding its posed chest
+    // (lane huskrig: coreAt of its pose, which at rest is CORE_AT).
+    const heading = -g.rotation.y, k = new Float64Array(3);
+    coreAt(g.pose, 0, k);
+    const out = 0.7 + CORE_AT[2] - k[2], side = k[0] - CORE_AT[0];
+    expect(lights[i].position.x).toBeCloseTo(g.position.x + out * Math.sin(heading) + side * Math.cos(heading));
+    expect(lights[i].position.z).toBeCloseTo(g.position.z - out * Math.cos(heading) + side * Math.sin(heading));
+    expect(lights[i].position.y).toBeCloseTo(2.5 + k[1] - CORE_AT[1]);
   });
   expect(figs[1].lightLevel).toBe(0);
   expect(lights.every((l) => l.intensity <= CORE_LIGHT)).toBe(true);
@@ -422,7 +426,7 @@ test('revealAll(true) puts every figure in the herd for the compile; revealAll(f
   pool.dispose();
 });
 
-test('the herd\'s core stands where the pool\'s light expects: lightPosition minus the core\'s instance is LIGHT_AT − CORE_AT, turned with the figure', () => {
+test('the herd\'s core stands where the pool\'s light expects: lightPosition minus the core as the herd draws it (its instance and its torso\'s joint) is LIGHT_AT − CORE_AT, turned with the figure', () => {
   const { scene, pool, figs } = standingPool(3);
   pool.updateLights({ x: 0, z: 0 });
   scene.updateMatrixWorld();
@@ -430,9 +434,12 @@ test('the herd\'s core stands where the pool\'s light expects: lightPosition min
   core.computeBoundingSphere();
   expectClose(core.boundingSphere!.center.toArray(), [...CORE_AT], 1e-6);
   const offset = new THREE.Vector3(LIGHT_AT[0] - CORE_AT[0], LIGHT_AT[1] - CORE_AT[1], LIGHT_AT[2] - CORE_AT[2]);
+  const rows = uploads(h).joints.image.data as Float32Array, TORSO = 1; // pure/joints.ts PART.torso: the core rides it
   figs.forEach((g, i) => {
-    const m = new THREE.Matrix4().fromArray(h.meshes[2].instanceMatrix.array, i * 16);
-    const at = core.boundingSphere!.center.clone().applyMatrix4(m), light = g.lightPosition(new THREE.Vector3());
+    const m = new THREE.Matrix4().fromArray(h.meshes[2].instanceMatrix.array, i * 16), o = i * POSED_FLOATS + TORSO * 12;
+    const r = rows.subarray(o, o + 12); // its [R | t] rows
+    const torso = new THREE.Matrix4().set(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], 0, 0, 0, 1);
+    const at = core.boundingSphere!.center.clone().applyMatrix4(torso).applyMatrix4(m), light = g.lightPosition(new THREE.Vector3());
     const want = offset.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), g.rotation.y);
     expectClose(light.sub(at).toArray(), want.toArray(), 1e-5);
     if (i > 0) expect(Math.abs(g.rotation.y)).toBeGreaterThan(0.1); // turned, but the first
@@ -467,7 +474,8 @@ function sessionHusk(): (THREE.Material | THREE.Texture)[] {
   for (const x of mats) {
     for (const v of Object.values(x)) if (v instanceof THREE.Texture) maps.add(v);
     const u = (x as THREE.ShaderMaterial).uniforms;
-    if (u) for (const { value } of Object.values(u)) if (value instanceof THREE.Texture) maps.add(value);
+    // uJoints is the session's uniform, but its texture is the last herd's own (lane huskrig), freed with that herd.
+    if (u) for (const [name, { value }] of Object.entries(u)) if (value instanceof THREE.Texture && name !== 'uJoints') maps.add(value);
   }
   expect(maps.size).toBeGreaterThan(0);
   return [...mats, ...maps];
@@ -531,7 +539,7 @@ test('a second run after the first went with its scene (disposeObjects, the herd
   expect(h2.count).toBe(3);
   figs.forEach((f, i) => expect(slot(h2, i)).toEqual(slotOf(f, i)));
   tell(h2.root, HIGH);
-  expect(drawCost(h2.root)).toEqual({ draws: 4, casting: 2, triangles: 3 * 7688 });
+  expect(drawCost(h2.root)).toEqual({ draws: 4, casting: 2, triangles: 3 * 6920 }); // 7,688 before lane huskrig's 13 parts
   // The session's materials and shape, still whole: the same objects, holding the same vertices.
   expect(h2.meshes.map((x) => x.material)).toEqual([m.stone, m.root, m.core, m.halo]);
   PARTS.forEach((part, k) => {
