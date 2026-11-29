@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { KV } from '../../../src/core/save';
 import { GraphicsController } from '../../../src/render/gfx/controller';
+import { tookPlayFrame } from '../../../src/render/gfx/inPlay';
 import type { GraphicsView } from '../../../src/render/gfx/controller';
 import { PRESET_LABEL, SETTING_LABEL, buildFailedNotice, crashNotice, restoredNotice, stepNotice, streakNotice } from '../../../src/render/gfx/copy';
 import { AVAILABLE, GRAPHICS_KEY, levelsOf, loadGraphics, presetValues } from '../../../src/render/gfx/settings';
@@ -482,6 +483,18 @@ test('a frame drawDue let through counts as played, though no time was played (a
   expect(c.framesPlayed).toBe(before + 1);
   c.frame(0); // a held view: the gate was not asked
   expect(c.framesPlayed).toBe(before + 1);
+});
+
+test("heldbatch: frame() gives the Finish the word that the frame about to be drawn is one of play (markPlayFrame), by R22q's rule: time played, or drawDue let it through; a held redraw, none. The Finish's frame start takes it (tookPlayFrame), once", () => {
+  const { c } = rig();
+  tookPlayFrame(); // none from before
+  c.frame(1 / 60);
+  expect([tookPlayFrame(), tookPlayFrame()]).toEqual([true, false]); // taken once
+  c.frame(0); // a held redraw: no time, the gate not asked
+  expect(tookPlayFrame()).toBe(false);
+  expect(c.drawDue(1000)).toBe(true);
+  c.frame(0); // a conversation: no time, but the gate let it through
+  expect(tookPlayFrame()).toBe(true);
 });
 
 describe('a software chip draws Low for the session (R22k)', () => {
