@@ -100,7 +100,9 @@ void main() {
   float tail = smoothstep( ${FOG_TAIL.from.toFixed(2)}, ${FOG_TAIL.to.toFixed(2)}, fogDensity * depth );
   float behind = 1.0 - smoothstep( uPlayer, uPlayer + ${glf(FADE_BEHIND)}, toEnd ); // further from the end than the player: behind
   vAlpha = behind * aPrint.z * ( 1.0 - ${glf(FOG_SHARE)} * fogged ) * ( 1.0 - tail );
-  float wave = 0.5 + 0.5 * cos( 6.2831853 * ( toEnd / ${glf(GLOW_LENGTH)} + uTime / ${glf(GLOW_PERIOD)} ) ); // its crests run endward
+  // Its crests run endward. The phase is wrapped before the cos: on a far target toEnd / GLOW_LENGTH reaches the hundreds of
+  // radians, where some mobile GPUs' cos loses precision (banding, a frozen pulse) (guide review 2, N1).
+  float wave = 0.5 + 0.5 * cos( 6.2831853 * fract( toEnd / ${glf(GLOW_LENGTH)} + uTime / ${glf(GLOW_PERIOD)} ) );
   vGlow = wave * wave * wave;
 }
 `;

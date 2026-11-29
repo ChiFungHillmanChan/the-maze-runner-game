@@ -276,10 +276,17 @@ const freeTime = (): Guide => ({ title: FREE_TITLE, label: 'Today', steps: one(F
  * in the maze, only to the places the story has shown or named (StoryHud.target: the story's own targets, and a
  * mission's, which is only ever the story's) and to the way home: a Yard target (a duty task's station, the duty board, a
  * duty's start) gets the card's arrow and distance alone there, as the crow flies, for the true route to it would lead
- * through cells the player may never have seen.
+ * through cells the player may never have seen. So does a story or mission target that stands in the Yard (Rook, Mara,
+ * Ewan): out in the maze the trail leads only to places out there, and home to the gates (guide review 2, M5).
  */
 export const trailLeads = (g: Guide, inMaze: boolean): boolean =>
-  !inMaze || g.source === 'story' || g.source === 'home' || g.source === 'mission';
+  !inMaze || g.source === 'home' || ((g.source === 'story' || g.source === 'mission') && g.target !== null && !inYard(g.target));
+
+/** Whether a point stands in the Yard's cells (off the grid is not). */
+function inYard(p: { readonly x: number; readonly z: number }): boolean {
+  const c = worldToCell(p.x, p.z);
+  return c >= 0 && isYard(c);
+}
 
 /** What the Today card says now: the first of §4's sources that applies. */
 export function guideFor(i: GuideInput): Guide {

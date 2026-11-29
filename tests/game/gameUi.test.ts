@@ -256,26 +256,36 @@ test("out in the maze a Yard target gets the card's arrow and its distance as th
   ui.updateHud(TP, 0.6);
   expect(paths.at(-1)).toBeNull();
   expect(hud.state.where).toMatch(/^[↑↗→↘↓↙←↖] duty board · \d+ m$/);
-  // A place the story names (someone at the gate, inside it): the trail leads from the maze, through the gate.
+  // A place the story names that stands in the Yard (someone just inside the gate): from the maze, no trail either, for
+  // the route to it would show unexplored cells (guide review 2, M5); the card still points there.
   ui.storyView = { hud: storyAt(inside, 'Mara'), missions: [], overheard: [] };
   ui.updateHud(TP, 0.6);
   expect((hud.state.guide as Guide).source).toBe('story');
+  expect(paths).toHaveLength(2);
+  expect(hud.state.where).toMatch(/^[↑↗→↘↓↙←↖] Mara · (\d+ m|here)$/);
+  // A place the story names out in the maze: the trail leads there from the maze.
+  const there = { x: out.x + 1.5, z: out.z };
+  ui.storyView = { hud: storyAt(there, 'Ivo'), missions: [], overheard: [] };
+  ui.updateHud(TP, 0.6);
   expect(paths).toHaveLength(3);
-  expect([paths[2]![0], paths[2]!.at(-1)]).toEqual([{ x: out.x, z: out.z }, { x: inside.x, z: inside.z }]);
+  expect([paths[2]![0], paths[2]!.at(-1)]).toEqual([{ x: out.x, z: out.z }, there]);
 });
 
 test("the trail is laid afresh when the walls change under a player standing still, and only then (guide review M4)", () => {
-  const { ui, paths, state, out, inside } = trailUi();
+  const { ui, paths, state, out, inside, player } = trailUi();
   const night: TimePoint = { day: 41, phase: 'night', t: 60 };
-  ui.storyView = { hud: storyAt(inside, 'Mara'), missions: [], overheard: [] };
-  state.gatesHeld = true; // the gates held open: a way in through the north gate
+  // The story's place out in the maze just past the north gate, the player inside it (from the Yard the trail always
+  // leads; from the maze it would not to a Yard place: review 2, M5).
+  Object.assign(player, inside);
+  ui.storyView = { hud: storyAt(out, 'Ivo'), missions: [], overheard: [] };
+  state.gatesHeld = true; // the gates held open: a way out through the north gate
   ui.stepMap(0.3, night);
   ui.updateHud(night, 0.6);
   expect(paths).toHaveLength(1);
   const open = wallsAt(WORLD, night, state);
   expect(open[WORLD.base.gateEdges.N]).toBe(0);
-  expect(paths[0]).toEqual(guidePath({ x: out.x, z: out.z }, { x: inside.x, z: inside.z }, open));
-  expect(paths[0]![1]).toEqual(edgeCenter(WORLD.base.gateEdges.N)); // in through the gate
+  expect(paths[0]).toEqual(guidePath({ x: inside.x, z: inside.z }, { x: out.x, z: out.z }, open));
+  expect(paths[0]).toContainEqual(edgeCenter(WORLD.base.gateEdges.N)); // out through the gate
   // The next map ticks work the walls out again, as they stood: the path is not laid again.
   for (let i = 0; i < 3; i++) {
     ui.stepMap(0.3, night);
@@ -289,7 +299,7 @@ test("the trail is laid afresh when the walls change under a player standing sti
   expect(paths).toHaveLength(2);
   const shut = wallsAt(WORLD, night, state);
   expect(shut[WORLD.base.gateEdges.N]).toBe(1);
-  expect(paths[1]).toEqual(guidePath({ x: out.x, z: out.z }, { x: inside.x, z: inside.z }, shut));
+  expect(paths[1]).toEqual(guidePath({ x: inside.x, z: inside.z }, { x: out.x, z: out.z }, shut));
   expect(paths[1]).not.toEqual(paths[0]);
 });
 

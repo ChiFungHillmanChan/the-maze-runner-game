@@ -219,6 +219,8 @@ test("trailLeads: in the Yard to every target; out in the maze only to the story
     ['mission', input({ player: MAZE, story: story(null, exit), flags }), true],
     ['task', input({ player: MAZE, duties: duties({ task: task('wood.fell', 1, 0, true), known: true }) }), false],
     ['duty', input({ player: MAZE, duties: duties() }), false],
+    // A story place that stands in the Yard (Rook by the board): no route through the maze to it (review 2, M5).
+    ['story', input({ player: MAZE, story: story('Talk to Rook.', { x: BOARD.x, z: BOARD.z, label: 'Rook', mission: 'rescue' as const }) }), false],
   ] as const;
   for (const [source, i, inMaze] of cases) {
     const g = guideFor(i);
