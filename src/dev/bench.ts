@@ -3,14 +3,16 @@ import { DIRS, MID, canPass, cellCenter, cellIdx, cellXY, neighbor, type Dir, ty
 import { wallsAt } from '../core/timeline';
 import type { TimePoint } from '../core/clock';
 import type { Game } from '../game/Game';
+import { HERD_NAME } from '../render/husk/herd';
 import type { Device, GraphicsValues, Preset } from '../render/gfx/settings';
 import { completeMission } from '../story/missions';
 
 // The benchmark (dev server only: main.ts runs it for ?bench=1&preset=<p>, scripts/bench.sh drives it): one New Game on
-// a fixed seed, how long its start takes to settle, then four scenes timed frame by frame. Each scene is a spot, a time
-// of day and a view (the last, maze-run, a path: a sprint and a jump), so a later stage's cost shows as a change from
-// this baseline. It reads only what Game exposes
-// (clock, player, night, world, run) and ends by logging one `BENCH {json}` line for the script to find. The maths is
+// a fixed seed, how long its start takes to settle, then its scenes timed frame by frame. Each scene is a spot, a time
+// of day and a view (maze-run, a path: a sprint and a jump; maze-husks, a wave with six Husks; maze-night90, the night's
+// full 90), so a later stage's cost shows as a change from this baseline. It reads only what Game exposes
+// (clock, player, night, world, run) and ends by logging one `BENCH {json}` line for the script to find, and by showing
+// the same rows on the page (a `<pre>`), for a device run read without DevTools. The maths is
 // pure and tested (tests/dev/bench.test.ts); the rest needs a browser. Run it only on a throwaway browser profile
 // (scripts/bench.sh makes one): it overwrites the graphics settings and save slot 3 of the profile it runs in.
 
@@ -98,6 +100,23 @@ export function callsOf(perFrame: readonly number[]): { avg: number; max: number
     max = Math.max(max, c);
   }
   return { avg: Math.round((sum / perFrame.length) * 10) / 10, max };
+}
+
+/**
+ * One frame's draw calls and triangles, read as the renderer counted them (it counts a whole frame, every pass in it:
+ * gfx/finish), pushed on the two arrays a scene made before its timed window. Pure, and it makes nothing a frame.
+ */
+export function tallyFrame(info: { render: { calls: number; triangles: number } }, calls: number[], tris: number[]): void {
+  calls.push(info.render.calls);
+  tris.push(info.render.triangles);
+}
+
+/**
+ * The herd's stone mesh in `scene`, or null where there is no herd: its `count` is what the herd packed for the last
+ * render (the figures left after its cull). Found once a scene, then read each frame, so the lookup is not the frame's.
+ */
+export function herdMeshOf(scene: { getObjectByName(name: string): unknown }): { readonly count: number } | null {
+  return (scene.getObjectByName(`${HERD_NAME}:stone`) as { readonly count: number } | undefined) ?? null;
 }
 
 /**
@@ -195,17 +214,24 @@ const nextFrame = (): Promise<number> => new Promise((resolve) => requestAnimati
 
 /**
  * The frame intervals (ms) of the next `ms`, each frame running `each(progress 0..1)` first; the first frame only
- * starts the clock, so what came before the window is not in it. `calls`, if given, hears each frame's draw calls
- * (renderer.info counts a whole frame, every pass in it: gfx/finish).
+ * starts the clock, so what came before the window is not in it. `stats`, if given, hears each frame's draw calls and
+ * triangles (tallyFrame) and the herd's packed count: its arrays are made once a scene, before the window.
  */
-async function collect(ms: number, each?: (progress: number) => void, calls?: { renderer: Game['view']['renderer']; out: number[] }): Promise<number[]> {
+async function collect(
+  ms: number,
+  each?: (progress: number) => void,
+  stats?: { renderer: Game['view']['renderer']; calls: number[]; tris: number[]; packed: number[]; herd: { readonly count: number } | null },
+): Promise<number[]> {
   const out: number[] = [];
   const first = await nextFrame();
   let prev = first;
   for (;;) {
     const now = await nextFrame();
     out.push(now - prev);
-    calls?.out.push(calls.renderer.info.render.calls);
+    if (stats) {
+      tallyFrame(stats.renderer.info, stats.calls, stats.tris);
+      if (stats.herd) stats.packed.push(stats.herd.count);
+    }
     prev = now;
     if (now - first >= ms) return out;
     each?.((now - first) / ms);
@@ -286,6 +312,10 @@ export interface PhaseCheck extends Effective {
   megapixels: number;
   husks: number;
   calls: { avg: number; max: number };
+  /** The triangles per frame (tallyFrame), every pass in it. */
+  triangles: { avg: number; max: number };
+  /** The herd's packed count per frame: the figures it kept after its cull, and so the instances it drew. Zeros with no herd. */
+  packed: { avg: number; max: number };
 }
 
 /**
@@ -521,6 +551,41 @@ export function huskWavePhase(): Phase {
   };
 }
 
+/** The most frames maze-night90 waits for the night's own spawn to come before it times what it has. */
+const SPAWN_FRAMES = 60;
+
+/**
+ * maze-night90 (Task 9's night-90): the night's real maximum as a player meets it, the 90 Husks of BENCH_SEED's burrows
+ * standing spread across the maze, with the herd's view cull in. It uses the night's own spawn, not debugSpawn (which
+ * brings each Husk out of the burrow nearest the player: 90 of them at one burrow, a draw worst case that no night is).
+ * nightFlow spawns a night once a day (`spawnedFor`), and the scenes before this one have used day 1's, so it jumps to the
+ * same hour of day 2: the same world and the same burrows (spawnHusks takes none of the day), and the game's next update
+ * clears the figures that are out and stands one on each burrow. `set` waits for that spawn (up to SPAWN_FRAMES frames), then
+ * CONFIG.HUSK.emerge s and 500 ms more, so the timed window has the herd standing, and the player stands where maze-husks
+ * does. It waits on `next`, one frame a call and its time in ms (the page's own frames); never invents a count: the
+ * note says how many came out, whatever it is.
+ */
+export function mazeNight90Phase(next: () => Promise<number> = nextFrame): Phase {
+  const tp: TimePoint = { day: 2, phase: 'night', t: NIGHTFALL.t };
+  const wave2: TimePoint = { day: 2, phase: 'night', t: CONFIG.WAVE_TIMES[1] };
+  let out: string | null = null;
+  return {
+    name: 'maze-night90',
+    note: () => `husks=${out ?? 'pending'}`,
+    async set(game) {
+      out = null;
+      game.clock.jumpTo(tp);
+      game.night.god = true;
+      const stand = huskStand(game.world, wallsAt(game.world, tp, game.run), wallsAt(game.world, wave2, game.run));
+      at(game, stand.x, stand.z, stand.yaw, 0);
+      for (let i = 0; i < SPAWN_FRAMES && game.night.husks.length < game.world.burrows.length; i++) await next();
+      const from = await next();
+      for (let now = from; now - from < CONFIG.HUSK.emerge * 1000 + 500; ) now = await next(); // they rise (emerge), then stand a moment
+      out = `${game.night.husks.length}/${game.world.burrows.length}`;
+    },
+  };
+}
+
 export const PHASES: readonly Phase[] = [
   {
     name: 'base-noon',
@@ -551,6 +616,7 @@ export const PHASES: readonly Phase[] = [
   },
   mazeRunPhase(),
   huskWavePhase(),
+  mazeNight90Phase(),
 ];
 
 /** What the page logs after `BENCH `: the start, each scene and what each was drawn with, in the order of PHASES. */
@@ -579,11 +645,25 @@ export function benchLines(report: BenchReport): string[] {
     const worst = p.worstOtherMs ?? p.worstMs;
     lines.push(
       `${name} ${p.name.padEnd(16)} ${String(p.frames).padStart(6)} ${p.avgMs.toFixed(2).padStart(8)} ${p.p95Ms.toFixed(2).padStart(8)} ${worst.toFixed(2).padStart(8)} ${fps.padStart(7)}` +
-        `   drawn ${c.drawn}, ${c.megapixels} MP, ${c.husks} husks, calls ${c.calls ? `${c.calls.avg} avg ${c.calls.max} max` : '-'} | budget ${c.pixelBudget} MP, shadows ${c.shadows}, grass ${c.grass}, limit ${c.fpsLimit}, dynres ${c.dynamicRes}`,
+        `   drawn ${c.drawn}, ${c.megapixels} MP, ${c.husks} husks, calls ${c.calls ? `${c.calls.avg} avg ${c.calls.max} max` : '-'}, tris ${c.triangles.avg} avg ${c.triangles.max} max, packed ${c.packed.avg} avg ${c.packed.max} max | budget ${c.pixelBudget} MP, shadows ${c.shadows}, grass ${c.grass}, limit ${c.fpsLimit}, dynres ${c.dynamicRes}`,
     );
     if (p.markMs !== undefined) lines.push(`${name} ${p.name} jump ${p.markMs} ms (the near detail's full refill, by design: never a regression)`);
   });
   return lines;
+}
+
+/**
+ * Puts the result's rows on the page itself, in one `<pre>` over the canvas, so a device run (an iPad, a laptop with no
+ * DevTools open) is read, or photographed, from the screen. The rows are the run's own numbers (benchLines): text only.
+ */
+export function showResult(doc: Pick<Document, 'createElement' | 'body'>, lines: readonly string[]): void {
+  const pre = doc.createElement('pre');
+  pre.id = 'bench-result';
+  pre.textContent = lines.join('\n');
+  pre.style.cssText =
+    'position:fixed;top:0;left:0;max-width:100vw;max-height:100vh;overflow:auto;margin:0;padding:8px;box-sizing:border-box;' +
+    'z-index:2147483647;background:rgba(0,0,0,0.88);color:#fff;font:11px/1.4 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;';
+  doc.body.append(pre);
 }
 
 export interface BenchOptions {
@@ -608,7 +688,7 @@ export function prepareBench(game: Game): void {
 /**
  * Runs the benchmark on a run that has just been started (call it straight after `startRun`, whose `game.start()` is
  * the moment `afterStartMs` counts from): the start's report, then each scene after SETTLE_MS of settling, for
- * PHASE_MS. Logs `BENCH {preset, start, phases, checks, lines}` and returns the scenes.
+ * PHASE_MS. Logs `BENCH {preset, start, phases, checks, lines}`, shows the same rows on the page (showResult), and returns the scenes.
  */
 export async function runBench(game: Game, { preset, watch, effective }: BenchOptions): Promise<PhaseReport[]> {
   prepareBench(game); // before the first frame, which is when the story cues the trailer
@@ -621,9 +701,10 @@ export async function runBench(game: Game, { preset, watch, effective }: BenchOp
     const each = phase.each && ((p: number): void => phase.each?.(game, p));
     await collect(SETTLE_MS, phase.timedOnly ? undefined : each);
     const drawnBefore = renderer.info.render.frame;
-    const calls: number[] = [];
+    const calls: number[] = [], tris: number[] = [], packed: number[] = []; // once a scene, ahead of the timed window
+    const herd = herdMeshOf(game.view.scene);
     console.log(stepLine(phase.name, game, phase.note?.()));
-    const intervals = await collect(PHASE_MS, each, { renderer, out: calls });
+    const intervals = await collect(PHASE_MS, each, { renderer, calls, tris, packed, herd });
     console.log(stepLine(phase.name, game, phase.note?.()));
     const report = summarise(phase.name, intervals);
     const mark = phase.markMs?.();
@@ -639,10 +720,14 @@ export async function runBench(game: Game, { preset, watch, effective }: BenchOp
       megapixels: round2((width * height) / 1e6),
       husks: game.night.husks.length,
       calls: callsOf(calls),
+      triangles: callsOf(tris),
+      packed: callsOf(packed),
       shadows, pixelBudget, fpsLimit, dynamicRes, grass,
     });
   }
   const report: BenchReport = { preset, start, phases, checks };
-  console.log(`BENCH ${JSON.stringify({ ...report, lines: benchLines(report) })}`);
+  const lines = benchLines(report);
+  console.log(`BENCH ${JSON.stringify({ ...report, lines })}`);
+  showResult(document, lines); // once, at the run's end: the same rows, for a device run read without DevTools
   return phases;
 }

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
 import { expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
@@ -6,13 +7,16 @@ import { EDGE_COUNT, MID, N, canPass, cellCenter, cellIdx, cellXY, edgeBetween, 
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 import type { Game } from '../../src/game/Game';
+import { HUSK_POOL, NightFlow } from '../../src/game/nightFlow';
+import type { PlayerState } from '../../src/game/player';
+import { HERD_NAME } from '../../src/render/husk/herd';
 import { isPhone } from '../../src/render/gfx/settings';
 import { completeMission, missionStatus } from '../../src/story/missions';
 import { pageBody, source } from './mainPages';
 import {
   BENCH_SEED, JUMP_AMONG_MS, PHASES, PHASE_MS, RUN_JUMP, SETTLE_MS, SPRINT_CELLS, alongPath, asPlayed, benchDevice, benchPreset, benchRequested, callsOf,
-  benchLines, corridorYaw, huskStand, huskWavePhase, longTasksIn, mazeRunPhase, pathCentres, prepareBench, splitMark, sprintPath, startSettled, stepLine, summarise,
-  yawToward, type BenchReport, type PhaseCheck, type PhaseReport,
+  benchLines, corridorYaw, herdMeshOf, huskStand, huskWavePhase, longTasksIn, mazeNight90Phase, mazeRunPhase, pathCentres, prepareBench, showResult, splitMark, sprintPath, startSettled, stepLine, summarise,
+  tallyFrame, yawToward, type BenchReport, type PhaseCheck, type PhaseReport,
 } from '../../src/dev/bench';
 
 // grid's cellCenter and cellXY, passed through and counted: each makes an object, so maze-run's frames must call neither.
@@ -53,6 +57,46 @@ test('summarise: leaves the intervals as they were, and rounds to hundredths', (
 test('callsOf: the draw calls per frame of a scene, their mean to a tenth and the most; none is zeros (R3-2)', () => {
   expect(callsOf([120, 130, 125, 190])).toEqual({ avg: 141.3, max: 190 });
   expect(callsOf([])).toEqual({ avg: 0, max: 0 });
+});
+
+test('tallyFrame: each frame\'s calls and triangles, as the renderer counts them', () => {
+  const info = { render: { calls: 0, triangles: 0 } }, calls: number[] = [], tris: number[] = [];
+  for (const [c, t] of [[120, 1_000_000], [125, 1_200_000], [121, 1_100_000]]) {
+    info.render.calls = c; info.render.triangles = t;
+    tallyFrame(info, calls, tris);
+  }
+  expect(calls).toEqual([120, 125, 121]);
+  expect(callsOf(tris)).toEqual({ avg: 1_100_000, max: 1_200_000 });
+});
+
+test('tallyFrame is how collect counts a frame, and collect makes no array or object in its loop (m4)', () => {
+  const run = source('dev/bench.ts');
+  const body = run.slice(run.indexOf('async function collect('), run.indexOf('export interface StartReport'));
+  expect(body).toContain('tallyFrame(stats.renderer.info, stats.calls, stats.tris);');
+  expect(body).toContain('stats.packed.push(stats.herd.count)');
+  const loop = body.slice(body.indexOf('for (;;)'));
+  expect(loop).not.toMatch(/\[\]|\{\s*\w+\s*:/); // no literal array or object a frame
+  // runBench makes each array once a scene, ahead of the timed window
+  const bench = run.slice(run.indexOf('export async function runBench('));
+  const made = bench.indexOf('const calls: number[] = [], tris: number[] = [], packed: number[] = [];');
+  expect(made).toBeGreaterThan(-1);
+  expect(made).toBeLessThan(bench.indexOf('await collect(PHASE_MS'));
+});
+
+test('herdMeshOf: the herd\'s stone mesh in the scene, whose count is what the herd packed; none without a herd', () => {
+  const scene = new THREE.Scene();
+  expect(herdMeshOf(scene)).toBeNull();
+  const root = new THREE.Group();
+  root.name = HERD_NAME;
+  const stone = new THREE.InstancedMesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial(), 92);
+  stone.name = `${HERD_NAME}:stone`;
+  root.add(stone);
+  scene.add(root);
+  stone.count = 0;
+  const found = herdMeshOf(scene)!;
+  expect(found).toBe(stone);
+  stone.count = 41; // the herd's sync sets it each render: the same object reads the new count, no lookup a frame
+  expect(found.count).toBe(41);
 });
 
 test('startSettled: smooth from the first frame is settled at 0', () => {
@@ -285,9 +329,9 @@ test('maze-run makes no object a frame: after set(), no frame of the sprint or a
   expect(vi.mocked(cellXY)).toHaveBeenCalledTimes(0);
 });
 
-test('the bench\'s scenes: maze-husks appended after F-14\'s four, timed only like maze-run', () => {
-  expect(PHASES.map((p) => p.name)).toEqual(['base-noon', 'maze-nightfall', 'base-dusk', 'maze-run', 'maze-husks']);
-  expect(PHASES.map((p) => p.timedOnly === true)).toEqual([false, false, false, true, true]);
+test('the bench\'s scenes: maze-husks appended after F-14\'s four, timed only like maze-run; maze-night90 last, and not timed only', () => {
+  expect(PHASES.map((p) => p.name)).toEqual(['base-noon', 'maze-nightfall', 'base-dusk', 'maze-run', 'maze-husks', 'maze-night90']);
+  expect(PHASES.map((p) => p.timedOnly === true)).toEqual([false, false, false, true, true, false]);
   // their path and their wave are walked once, in the timed window: the settle before them runs no `each`
   expect(source('dev/bench.ts')).toContain('await collect(SETTLE_MS, phase.timedOnly ? undefined : each);');
 });
@@ -500,6 +544,116 @@ test('maze-husks: set clears what the last window did: the six spawn again, and 
   expect([game.player.x, game.player.z]).not.toEqual([before.x, before.z]);
 });
 
+/**
+ * A game with a real NightFlow on BENCH_SEED's world (the pool and the spawn as the game has them) and a clock that holds
+ * the time point `jumpTo` was given, with the bench's earlier scenes run behind it in PHASES' order, each as the game's
+ * update would sync it: maze-nightfall (day 1's night spawns by its own rule, 90, and two of the six debug spawns fit the
+ * pool of 92), then base-dusk and maze-run (dusk and day clear the herd: 0), then maze-husks (day 1's night again, at 72 s:
+ * already spawned for, so only its six come out: 6). `upTo: 'nightfall'` stops after the first, at 92.
+ */
+function aNightGame(upTo: 'nightfall' | 'husks' = 'husks'): Game & { night: NightFlow; player: { x: number; z: number; yaw: number; pitch: number } } {
+  const world = createWorld(BENCH_SEED);
+  const run = { coreDoorOpen: false };
+  const night = new NightFlow(world, new THREE.Group(), new THREE.Group(), run);
+  let tp: TimePoint = { day: 1, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 };
+  const player = { x: 0, z: 6, yaw: 0, pitch: 0 };
+  const game = { clock: { jumpTo: vi.fn((to: TimePoint) => void (tp = to)), timePoint: () => tp }, world, run, player, night } as unknown as Game & { night: NightFlow; player: typeof player };
+  const scene = (to: TimePoint, spawns: number): void => {
+    tp = to;
+    night.sync(tp);
+    for (let i = 0; i < spawns; i++) night.debugSpawn(player as PlayerState, tp);
+  };
+  scene({ day: 1, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 }, 6); // maze-nightfall
+  if (upTo === 'nightfall') return game;
+  scene({ day: 1, phase: 'dusk', t: CONFIG.DUSK / 3 }, 0); // base-dusk
+  scene({ day: 1, phase: 'day', t: CONFIG.DAY * 0.7 }, 0); // maze-run
+  scene({ day: 1, phase: 'night', t: CONFIG.WAVE_TIMES[1] - (SETTLE_MS + 1000) / 1000 }, 6); // maze-husks
+  return game;
+}
+/**
+ * A frame source for a scene's waits: each call is one frame 16 ms on, and the game's update (night.sync) runs on it from
+ * frame `updateFrom` (1: every frame), as Game does. `spawnedAt` is the time of the frame the Husks were first all out
+ * (null until then) and `seen` the Husks out when the first frame was asked for.
+ */
+const framesOf = (game: Game, updateFrom = 1): { next: () => Promise<number>; elapsed: () => number; spawnedAt: () => number | null; seen: () => number | null } => {
+  let now = 0, frame = 0, spawnedAt: number | null = null, seen: number | null = null;
+  return {
+    next: async () => {
+      seen ??= game.night.husks.length;
+      now += 16;
+      if (++frame >= updateFrom) game.night.sync(game.clock.timePoint());
+      if (spawnedAt === null && game.night.husks.length >= game.world.burrows.length) spawnedAt = now;
+      return now;
+    },
+    elapsed: () => now,
+    spawnedAt: () => spawnedAt,
+    seen: () => seen,
+  };
+};
+
+test('the night\'s own spawn is once a day: day 1 is spawned by maze-nightfall, so a day-1 jump brings none, and a day-2 night brings all of them, spread', () => {
+  const game = aNightGame('nightfall');
+  expect(game.world.burrows).toHaveLength(90);
+  expect(HUSK_POOL).toBe(92);
+  expect(game.night.husks).toHaveLength(92); // maze-nightfall's state: the 90 of day 1's night and two of the six debug spawns, in a pool of 92
+  game.night.sync({ day: 1, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 });
+  expect(game.night.husks).toHaveLength(92); // day 1 has spawned: a jump back to it brings nothing
+  game.night.sync({ day: 2, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 });
+  expect(game.night.husks).toHaveLength(90); // spawnNight clears the figures out and stands one on each burrow
+  expect(new Set(game.night.husks.map((h) => `${h.x},${h.z}`)).size).toBe(90); // each on its own burrow, not at one
+});
+
+test('the bench reaches maze-night90 with six Husks out: maze-nightfall\'s 92, then dusk and day clear them, then maze-husks\'s six', () => {
+  const game = aNightGame();
+  expect(game.night.husks).toHaveLength(6);
+  expect(new Set(game.night.husks.map((h) => `${h.x},${h.z}`)).size).toBe(1); // all six out of the one burrow nearest the player
+});
+
+test('maze-night90: the night\'s own spawn of a day not yet spawned (day 2), 90 Husks spread across the burrows, then the rise and a half second', async () => {
+  const game = aNightGame();
+  const phase = PHASES.find((p) => p.name === 'maze-night90')!;
+  expect(phase.timedOnly).not.toBe(true);
+  expect(phase.markMs).toBeUndefined();
+  const spy = vi.spyOn(game.night, 'debugSpawn');
+  const frames = framesOf(game, 5); // the game's update reaches the sync on the 5th frame
+  await mazeNight90Phase(frames.next).set(game);
+  expect(game.clock.jumpTo).toHaveBeenLastCalledWith({ day: 2, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 });
+  expect(game.night.god).toBe(true);
+  expect(spy).not.toHaveBeenCalled(); // never 90 debug spawns at one burrow: the night's own spawn did it
+  expect(game.night.husks).toHaveLength(90);
+  expect(new Set(game.night.husks.map((h) => `${h.x},${h.z}`)).size).toBe(90);
+  expect(frames.seen()).toBe(6); // it began with maze-husks's six out, and waited for the spawn
+  expect(frames.spawnedAt()).toBe(5 * 16); // which came on the 5th frame
+  // the rise and the half second are timed from after the spawn, not from the scene's first frame
+  expect(frames.elapsed() - frames.spawnedAt()!).toBeGreaterThanOrEqual(CONFIG.HUSK.emerge * 1000 + 500);
+  expect(frames.elapsed() - frames.spawnedAt()!).toBeLessThan(CONFIG.HUSK.emerge * 1000 + 500 + 200); // and no more than a few frames beyond it
+});
+
+test('maze-night90: stands where maze-husks does, beside the burrow nearest the north gate, and says how many came out', async () => {
+  const game = aNightGame();
+  const night90 = mazeNight90Phase(framesOf(game).next);
+  expect(night90.note?.()).toBe('husks=pending');
+  await night90.set(game);
+  const gate = cellCenter(cellIdx(MID, CONFIG.YARD_MIN - 1));
+  const dist = (c: number): number => Math.hypot(cellCenter(c).x - gate.x, cellCenter(c).z - gate.z);
+  const burrow = game.world.burrows.reduce((a, b) => (dist(b) < dist(a) ? b : a));
+  const here = Math.hypot(game.player.x - cellCenter(burrow).x, game.player.z - cellCenter(burrow).z);
+  expect(here).toBeLessThanOrEqual(CONFIG.CELL); // on the burrow's cell or its neighbour
+  expect(game.player.pitch).toBe(0);
+  expect(night90.note?.()).toBe('husks=90/90');
+});
+
+test('maze-night90: a night whose spawn did not come reports what it has, and never makes up the count with debug spawns', async () => {
+  const game = aNightGame();
+  let now = 0;
+  const spy = vi.spyOn(game.night, 'debugSpawn');
+  const phase = mazeNight90Phase(async () => (now += 16)); // frames pass, but the game's update (night.sync) does not run
+  await phase.set(game);
+  expect(spy).not.toHaveBeenCalled();
+  expect(game.night.husks).toHaveLength(6); // maze-husks's six, still out: the count is what it is
+  expect(phase.note?.()).toBe('husks=6/90'); // and the line says so, for a reader to see it is not the night's 90
+});
+
 test('splitMark: the frame after the mark on its own, the worst of the rest beside it', () => {
   expect(splitMark([17, 17, 17, 61, 17], 51)).toEqual({ markMs: 61, worstOtherMs: 17 });
 });
@@ -520,7 +674,7 @@ test('maze-run marks its jump: markMs is the sprint\'s length in the window', ()
 
 const aPhase = (name: string): PhaseReport => ({ name, frames: 480, avgMs: 16.7, p95Ms: 18.2, worstMs: 24.9 });
 const aCheck: PhaseCheck = {
-  drawn: 480, megapixels: 2.87, husks: 0, calls: { avg: 141.3, max: 190 }, shadows: 'low', pixelBudget: 2, fpsLimit: 0, dynamicRes: false, grass: 'short',
+  drawn: 480, megapixels: 2.87, husks: 0, calls: { avg: 141.3, max: 190 }, triangles: { avg: 1_690_000, max: 1_700_000 }, packed: { avg: 41.5, max: 44 }, shadows: 'low', pixelBudget: 2, fpsLimit: 0, dynamicRes: false, grass: 'short',
 };
 const aReport: BenchReport = {
   preset: 'low', start: { settledMs: 5200, afterStartMs: 4100, longTasks: 3, longTaskMs: 410.5 }, phases: [], checks: [],
@@ -539,8 +693,8 @@ test('benchLines: the start row, a scene\'s row and the jump row, character for 
   expect(lines).toEqual([
     'low     start            settled 5200 ms from before the build, 4100 ms from start(); long tasks 3 (410.5 ms)',
     'low     scene            frames   avg_ms   p95_ms worst_ms     fps',
-    'low     base-noon           480    16.70    18.20    24.90    59.9   drawn 480, 2.87 MP, 0 husks, calls 141.3 avg 190 max | budget 2 MP, shadows low, grass short, limit 0, dynres false',
-    'low     maze-run            480    16.70    18.20    21.00    59.9   drawn 480, 2.87 MP, 0 husks, calls 141.3 avg 190 max | budget 2 MP, shadows low, grass short, limit 0, dynres false',
+    'low     base-noon           480    16.70    18.20    24.90    59.9   drawn 480, 2.87 MP, 0 husks, calls 141.3 avg 190 max, tris 1690000 avg 1700000 max, packed 41.5 avg 44 max | budget 2 MP, shadows low, grass short, limit 0, dynres false',
+    'low     maze-run            480    16.70    18.20    21.00    59.9   drawn 480, 2.87 MP, 0 husks, calls 141.3 avg 190 max, tris 1690000 avg 1700000 max, packed 41.5 avg 44 max | budget 2 MP, shadows low, grass short, limit 0, dynres false',
     'low     maze-run jump 61 ms (the near detail\'s full refill, by design: never a regression)',
   ]);
 });
@@ -558,9 +712,54 @@ test('benchLines: a start that never settled says so, and a scene without frames
   expect(lines[2]).toContain('       -   drawn');
 });
 
+test('benchLines: each scene\'s row carries its triangles and its packed figures', () => {
+  const lines = benchLines({ ...aReport, phases: [aPhase('maze-night90')], checks: [{ ...aCheck, husks: 90, calls: { avg: 121, max: 125 }, triangles: { avg: 1_690_000, max: 1_700_000 }, packed: { avg: 41.5, max: 44 } }] });
+  expect(lines.at(-1)).toContain('90 husks');
+  expect(lines.at(-1)).toContain('tris 1690000 avg 1700000 max');
+  expect(lines.at(-1)).toContain('packed 41.5 avg 44 max');
+});
+
+/** A page's document as showResult uses it: the elements it made, and what was appended to the body. */
+function aPage(): { doc: Pick<Document, 'createElement' | 'body'>; made: { tagName: string; id: string; textContent: string; style: { cssText: string } }[]; appended: unknown[] } {
+  const made: { tagName: string; id: string; textContent: string; style: { cssText: string } }[] = [], appended: unknown[] = [];
+  const doc = {
+    createElement: (tagName: string) => {
+      const el = { tagName: tagName.toUpperCase(), id: '', textContent: '', style: { cssText: '' } };
+      made.push(el);
+      return el;
+    },
+    body: { append: (...nodes: unknown[]) => appended.push(...nodes) },
+  } as unknown as Pick<Document, 'createElement' | 'body'>;
+  return { doc, made, appended };
+}
+
+test('showResult: the rows go into one <pre> on the page, as text, for a device run read without DevTools', () => {
+  const { doc, made, appended } = aPage();
+  const lines = benchLines({ ...aReport, phases: [aPhase('base-noon'), aPhase('maze-night90')], checks: [aCheck, { ...aCheck, husks: 90 }] });
+  showResult(doc, lines);
+  expect(made).toHaveLength(1);
+  expect(made[0].tagName).toBe('PRE');
+  expect(made[0].id).toBe('bench-result');
+  expect(made[0].textContent).toBe(lines.join('\n')); // exactly the rows: the start row, the header, a row a scene, and nothing of the run's own
+  expect(made[0].style.cssText).toContain('position:fixed'); // over the canvas, to be read and photographed
+  expect(appended).toEqual([made[0]]);
+});
+
+test('the page writes its result once, at the run\'s end after the BENCH line, never per frame, and reads no save', () => {
+  const run = source('dev/bench.ts');
+  const body = run.slice(run.indexOf('export async function runBench('));
+  expect(body.match(/showResult\(/g)).toHaveLength(1);
+  expect(body.indexOf('showResult(document, lines)')).toBeGreaterThan(body.indexOf('console.log(`BENCH ${'));
+  expect(body.indexOf('showResult(document, lines)')).toBeGreaterThan(body.lastIndexOf('await collect(')); // after the last scene's window
+  const shown = run.slice(run.indexOf('export function showResult('), run.indexOf('export interface BenchOptions'));
+  expect(shown).toContain('.textContent ='); // text, never markup
+  expect(shown).not.toMatch(/innerHTML|localStorage|kv\b|slot|save/i); // nothing of the player's: the rows are the run's numbers only
+});
+
 test('the BENCH line carries the rows (`lines`) for bench.sh to print, which formats none itself', () => {
   const run = source('dev/bench.ts');
-  expect(run).toContain('lines: benchLines(report)');
+  expect(run).toContain('const lines = benchLines(report);'); // built once, for the log and the page
+  expect(run).toContain('JSON.stringify({ ...report, lines })');
   const sh = readFileSync(new URL('../../scripts/bench.sh', import.meta.url), 'utf8');
   expect(sh).toContain('r.lines');
   expect(sh).not.toContain('padStart');
