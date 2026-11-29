@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { describe, expect, onTestFinished, test, vi } from 'vitest';
 import { Finish, denyFloatTargets, floatTargets } from '../../../src/render/gfx/finish';
 import { FINISH_LOOK, FULL_LIGHT, NumberedQuad, compileQuads, vignetteFor, type LightShare } from '../../../src/render/gfx/finishPasses';
-import { finishPlan } from '../../../src/render/gfx/finishPlan';
+import { finishPlan, type FinishPlan } from '../../../src/render/gfx/finishPlan';
 import { presetValues } from '../../../src/render/gfx/settings';
 import { MainWarm, mainKind } from '../../../src/render/gfx/mainWarm';
 import { ShadowWarm, castsInTurn, depthKind } from '../../../src/render/gfx/shadowWarm';
@@ -1598,6 +1598,180 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
       f.restore(held);
     } finally {
       restore();
+      hand.restore();
+    }
+  });
+
+  /**
+   * A run built and drawn once, on `plan`, with Rook cast in turn (on Medium, so his depth is not warmed at the build),
+   * then the late kit's figures added (kitOf: three depth kinds and three main kinds, all new): the moment a compile of
+   * the kit in play begins. `toHigh` is the switch to High, told: Rook's depth is new then too.
+   */
+  async function kitInPlay(plan: FinishPlan) {
+    let tier = 'medium';
+    const run = built(plan, { depth: true });
+    const rook = personFor(() => tier, 'rook');
+    run.scene.add(rook);
+    run.f.compile(() => Promise.resolve());
+    await taskEnds();
+    run.f.draw(() => {});
+    const kit = kitOf();
+    run.scene.add(...kit);
+    /** A compile of compileAsync's kind: in flight until `link` (or `fail`) is called. */
+    const inFlight = () => {
+      let link!: () => void, fail!: (e: Error) => void;
+      const p = new Promise<void>((go, no) => ((link = go), (fail = no)));
+      return { p, link: () => link(), fail: (e: Error) => fail(e) };
+    };
+    const from = run.log.length;
+    const steps = (): string[] => run.log.slice(from);
+    const mains = (): string[] => steps().filter((e) => e.startsWith('main '));
+    const depths = (): string[] => steps().filter((e) => e.startsWith('depth '));
+    return { ...run, rook, kit, inFlight, steps, mains, depths, toHigh: () => (tier = 'high') };
+  }
+
+  test("item 10 (m): a real change while a compile in play is in flight: its depth kinds warm at once, a kind a slice, but no main kind is drawn while the compile's programs may still be compiling; once it settles the main kinds go on, a kind a slice, and the compile's promise settles after the last (jtidy)", async () => {
+    const hand = idleByHand();
+    const run = await kitInPlay(plans.high);
+    try {
+      const kitCompile = run.inFlight();
+      let heard = false;
+      void (run.f.compile(() => kitCompile.p) as Promise<void>).then(() => (heard = true)); // the people's kit, in flight
+      run.toHigh(); // keep-smooth's undo back up, say, told the people first
+      expect(run.f.warmAfterChange()).toBeInstanceOf(Promise); // the kit's main kinds are new, and Rook's depth
+      for (let i = 0; i < 6; i++) {
+        run.f.draw(() => {});
+        await hand.idle();
+      }
+      expect(run.depths()).toEqual([run.rook, ...run.kit].map((m) => `depth ${depthKind(m)}`)); // the async compile builds none
+      expect(run.mains()).toEqual([]); // and no main kind while the compile is in flight
+      expect(hand.asked()).toBe(0); // and it waits asking for no slice
+      run.f.draw(() => {});
+      expect(hand.asked()).toBe(0); // nor at a frame
+      kitCompile.link();
+      await taskEnds();
+      expect(hand.asked()).toBe(1);
+      const kinds = run.kit.map(mainKind);
+      for (let i = 0; i < kinds.length; i++) {
+        expect(heard).toBe(false);
+        await hand.idle();
+        expect(run.mains()).toHaveLength(i + 1); // a kind a slice
+      }
+      expect(new Set(run.mains())).toEqual(new Set(kinds.map((k) => `main ${k}`)));
+      expect([heard, hand.asked()]).toEqual([true, 0]);
+    } finally {
+      run.restore();
+      hand.restore();
+    }
+  });
+
+  test("item 10 (m), direct route (Low): while the compile is in flight a frame's start draws no main kind and goes through no kind at all (nothing made a frame); once it settles, a main kind at each frame's start (jtidy)", async () => {
+    const hand = idleByHand();
+    const run = await kitInPlay(finishPlan(low, low, false));
+    const depthKinds = vi.spyOn(ShadowWarm.prototype, 'kinds');
+    try {
+      const kitCompile = run.inFlight();
+      void run.f.compile(() => kitCompile.p);
+      run.toHigh();
+      void run.f.warmAfterChange();
+      for (let i = 0; i < 5; i++) run.f.draw(() => {}); // the four depth kinds, then the step that finds the compile in flight
+      expect(run.depths()).toHaveLength(4);
+      expect(run.mains()).toEqual([]);
+      const mainKinds = vi.mocked(MainWarm.prototype.kinds);
+      const traversals = (): number[] => [depthKinds.mock.calls.length, mainKinds.mock.calls.length];
+      const before = traversals();
+      for (let i = 0; i < 5; i++) run.f.draw(() => {});
+      expect(traversals()).toEqual(before); // the frames meanwhile go through no kind
+      expect([run.mains(), hand.asked()]).toEqual([[], 0]);
+      kitCompile.link();
+      await taskEnds();
+      for (let i = 0; i < 3; i++) {
+        const atDraw: number[] = [];
+        run.f.draw(() => void atDraw.push(run.mains().length));
+        expect(atDraw).toEqual([i + 1]); // before the frame's own draw
+      }
+    } finally {
+      depthKinds.mockRestore();
+      run.restore();
+      hand.restore();
+    }
+  });
+
+  test("item 10 (n): a compile that rejects lets the main kinds go on as one that resolves does; its own promise still rejects as compileAsync's (jtidy)", async () => {
+    const hand = idleByHand();
+    const run = await kitInPlay(plans.high);
+    try {
+      const kitCompile = run.inFlight();
+      const compiled = run.f.compile(() => kitCompile.p) as Promise<void>;
+      let rejected: unknown = null;
+      compiled.catch((e: unknown) => (rejected = e));
+      run.toHigh();
+      let done = false;
+      void run.f.warmAfterChange()!.then(() => (done = true));
+      for (let i = 0; i < 6; i++) await hand.idle();
+      expect([run.mains(), hand.asked()]).toEqual([[], 0]);
+      const lost = new Error('the context was lost mid-compile');
+      kitCompile.fail(lost);
+      await taskEnds();
+      expect(rejected).toBe(lost);
+      for (let i = 0; i < 3; i++) await hand.idle();
+      expect(run.mains()).toHaveLength(3);
+      expect([done, hand.asked()]).toEqual([true, 0]);
+    } finally {
+      run.restore();
+      hand.restore();
+    }
+  });
+
+  test("item 10 (o): two compiles in flight overlapping: the main kinds wait for both, the first settling releases nothing (jtidy)", async () => {
+    const hand = idleByHand();
+    const run = await kitInPlay(plans.high);
+    try {
+      const first = run.inFlight(), second = run.inFlight();
+      void run.f.compile(() => first.p);
+      void run.f.compile(() => second.p);
+      run.toHigh();
+      void run.f.warmAfterChange();
+      for (let i = 0; i < 6; i++) await hand.idle();
+      expect(run.mains()).toEqual([]);
+      first.link();
+      await taskEnds();
+      for (let i = 0; i < 4; i++) {
+        run.f.draw(() => {});
+        await hand.idle();
+      }
+      expect(run.mains()).toEqual([]); // the second still in flight
+      second.link();
+      await taskEnds();
+      for (let i = 0; i < 3; i++) await hand.idle();
+      expect(run.mains()).toHaveLength(3);
+      expect(hand.asked()).toBe(0);
+    } finally {
+      run.restore();
+      hand.restore();
+    }
+  });
+
+  test("item 10: with no main kind new a compile in flight holds nothing: the warm a change starts ends after its depth kinds (jtidy)", async () => {
+    const hand = idleByHand();
+    const run = await kitInPlay(plans.high);
+    try {
+      run.f.compile(() => Promise.resolve()); // the kit's compile, done
+      await taskEnds();
+      for (let i = 0; i < 8; i++) await hand.idle();
+      const before = run.steps().length;
+      const other = run.inFlight();
+      void run.f.compile(() => other.p); // another in flight, for nothing new
+      run.toHigh(); // Rook's depth alone is new now
+      let done = false;
+      void run.f.warmAfterChange()!.then(() => (done = true));
+      await hand.idle();
+      expect(run.steps().slice(before)).toEqual([`depth ${depthKind(run.rook)}`]);
+      await taskEnds();
+      expect([done, hand.asked()]).toEqual([true, 0]);
+      other.link();
+    } finally {
+      run.restore();
       hand.restore();
     }
   });

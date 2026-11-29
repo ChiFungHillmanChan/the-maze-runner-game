@@ -98,6 +98,12 @@ interface PlayWarm extends Deferred {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
   sliceAsked: boolean;
+  /**
+   * Whether it waits for the compiles in play still in flight (Finish.compiling), its depth kinds done and a main kind
+   * new: no step is asked meanwhile, and none is taken at a frame's start; the last to settle carries it on (jtidy
+   * item 10).
+   */
+  parked: boolean;
 }
 
 /** The finishing passes, made together the first time a half-float passes plan is applied, and kept for the session. */
@@ -159,6 +165,13 @@ export class Finish {
   private buildWarmAsked = false;
   /** The warm draws in play under way, a kind a step (afterInPlay); null when none is. */
   private playWarm: PlayWarm | null = null;
+  /**
+   * The compiles in play whose promise has yet to settle (compileAsync's: their programs may still be compiling), the
+   * run's while lent too. While any is, the warm in play draws no main kind: such a draw would wait on its program
+   * (jtidy item 10). One of a run that has ended counts till it settles too, so it can only hold the next run's main
+   * kinds back that long, never draw one early.
+   */
+  private compiling = 0;
   /**
    * What the run's compiles while lent wait on (compileLent): settled at restore once the run's warm in play is done,
    * or at once when the lending ends otherwise (a bind, or a restore to nothing bound).
@@ -536,6 +549,7 @@ export class Finish {
     if (this.current.route === 'direct') {
       const compiled = plain();
       this.runCompiled = true;
+      if (this.runDrawn) this.countInFlight(compiled);
       const warmed = this.warmShadowsAfter(compiled, first);
       return this.runDrawn ? heldFor(compiled, warmed) : compiled;
     }
@@ -547,6 +561,7 @@ export class Finish {
     try {
       const compiled = plain();
       this.runCompiled = true;
+      if (this.runDrawn) this.countInFlight(compiled);
       const warmed = this.warmShadowsAfter(compiled, first); // it draws into a target of its own, and puts the scene target back
       if (this.passesDue) this.warmPasses();
       return this.runDrawn ? heldFor(compiled, warmed) : compiled;
@@ -564,7 +579,9 @@ export class Finish {
    * a new route) compiles too, and that compile joins this warm. Nothing when no kind is new (a same-tier change: Texture
    * quality, say): no step, no slice asked, nothing made, undefined returned. Before the run's first frame the build's
    * warms draw it all; while the Finish is lent the scene is the drawer's, not the run's (the graphics test sets its
-   * record once it has given the Finish back). Returns what settles once the warm is done, as afterInPlay's.
+   * record once it has given the Finish back). Returns what settles once the warm is done, as afterInPlay's. A change
+   * while a compile in play is in flight (the people's kit landing late on a slow device) warms the depth kinds at
+   * once, and the main kinds only once that compile has settled (stepPlayWarm, jtidy item 10).
    */
   warmAfterChange(): Promise<void> | undefined {
     const scene = this.scene, camera = this.camera;
@@ -591,6 +608,7 @@ export class Finish {
     r.shadowMap.enabled = held.shadows;
     try {
       const compiled = plain();
+      if (held.runDrawn) this.countInFlight(compiled);
       this.lentCompiles.push(compiled);
       return held.runDrawn ? heldFor(compiled, this.heldTillRestore()) : compiled; // in play: its warm after restore is staged
     } finally {
@@ -853,9 +871,10 @@ export class Finish {
     let job = this.playWarm;
     if (job === null || job.scene !== scene || job.camera !== camera) {
       this.endPlayWarm();
-      job = { scene, camera, sliceAsked: false, ...deferred() };
+      job = { scene, camera, sliceAsked: false, parked: false, ...deferred() };
       this.playWarm = job;
     }
+    job.parked = false; // what joins may bring a depth kind new: the next step looks again
     if (this.current.route === 'passes') this.askSlice(job);
     return job.settled;
   }
@@ -876,14 +895,17 @@ export class Finish {
    */
   private warmAtFrameStart(): void {
     const job = this.playWarm;
-    if (job === null || this.lent !== null) return;
+    if (job === null || this.lent !== null || job.parked) return;
     if (this.current.route === 'direct') this.stepPlayWarm(job);
     else this.askSlice(job);
   }
 
   /**
    * One step of the warm in play (afterInPlay): the first depth kind still new, else the first main kind still new,
-   * then the next step asked for, or the end once neither has one left.
+   * then the next step asked for, or the end once neither has one left. While a compile in play is in flight
+   * (compiling), no main kind is drawn: its draw would wait on a program still compiling. The job waits instead
+   * (parked), asking nothing, and the last compile to settle carries it on (countInFlight). Depth kinds still step: the
+   * async compile never builds them (jtidy item 10).
    */
   private stepPlayWarm(job: PlayWarm): void {
     if (this.playWarm !== job || this.lent !== null) return;
@@ -897,6 +919,10 @@ export class Finish {
         more = depth.length > 1 || this.mainWarm.kinds(scene).length > 0;
       } else {
         const kinds = this.mainWarm.kinds(scene);
+        if (kinds.length > 0 && this.compiling > 0) {
+          job.parked = true; // a compile in flight may still be building them: the last to settle carries the job on
+          return;
+        }
         if (kinds.length > 0) {
           if (this.current.route === 'passes' && this.target === null) this.make();
           this.mainWarm.warm(r, scene, camera, this.current.route === 'direct' ? null : this.target, kinds[0]);
@@ -909,6 +935,24 @@ export class Finish {
     }
     if (!more) return this.endPlayWarm();
     if (this.current.route === 'passes') this.askSlice(job);
+  }
+
+  /**
+   * Counts `compiled`, a compile's in play, while it is in flight (compiling), when it is a promise. Whether it
+   * resolves or rejects, it is counted out once, and the last to settle carries on a warm in play that waits for it
+   * (parked): on the passes route at the next idle slice, on the direct route at the next frame's start.
+   */
+  private countInFlight(compiled: unknown): void {
+    if (!isPromise(compiled)) return;
+    this.compiling++;
+    const settled = (): void => {
+      if (--this.compiling > 0) return;
+      const job = this.playWarm;
+      if (job === null || !job.parked) return;
+      job.parked = false;
+      if (this.current.route === 'passes' && this.lent === null) this.askSlice(job);
+    };
+    compiled.then(settled, settled);
   }
 
   /** The warm in play is over, or dropped: what waits on it goes on. */
