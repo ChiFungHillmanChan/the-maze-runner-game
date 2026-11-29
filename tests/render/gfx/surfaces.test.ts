@@ -8,7 +8,7 @@ import { PAINT_NAMES, paintAll, type PaintKey } from '../../../src/render/gfx/pa
 import {
   SET_ANISOTROPY, Surfaces, sessionSurfaces, uploadCost, type LayeredSet, type SurfaceSet,
 } from '../../../src/render/gfx/surfaces';
-import { PainterError, TextureBank, type PaintWorker } from '../../../src/render/gfx/textureBank';
+import { PainterError, TextureBank, type BankDeps, type PaintWorker } from '../../../src/render/gfx/textureBank';
 import { disposeObjects } from '../../../src/render/scene';
 
 /** While on, testlayers' painter throws: a layered set whose paint fails at one size only. */
@@ -94,12 +94,13 @@ const arrays = (l: LayeredSet): THREE.DataArrayTexture[] => [l.map.value, l.norm
 
 /**
  * Each test's own bank (on a worker that paints at once), frame queue and the helpers that drive them, made by the test
- * itself: a test that times out and goes on running reaches only its own, never the next test's.
+ * itself: a test that times out and goes on running reaches only its own, never the next test's. `start` makes the bank
+ * from its deps: a new TextureBank, or the session's (startSessionBank), as a page starts it.
  */
-function rig() {
+function rig(start: (deps: BankDeps) => TextureBank = (deps) => new TextureBank(deps)) {
   const w = instantWorker(), n = w.n, frames: (() => void)[] = [];
   let t = 0;
-  const bank = new TextureBank({
+  const bank = start({
     worker: w.worker, now: () => (t += 1), rest: () => Promise.resolve(), frame: (fn) => frames.push(fn),
   });
   /** The bank gets the key ready (asking for it if no one has), and what waits for it hears. */
@@ -739,4 +740,75 @@ test("the session's surfaces: one for the session, on the session's bank (none i
   expect(sessionSurfaces().set('check').map.image.width).toBe(1);
   expect(sessionSurfaces().layers('attire')).toBe(sessionSurfaces().layers('attire'));
   expect(sessionSurfaces().layers('attire').map.value.image.depth).toBe(5);
+});
+
+/**
+ * The session's modules, fresh, as a page finds them as it loads: no session surfaces and no session bank yet. This
+ * file's mocks stay (vi.resetModules keeps them).
+ */
+async function freshSession() {
+  vi.resetModules();
+  return {
+    ...await import('../../../src/render/gfx/surfaces'),
+    ...await import('../../../src/render/gfx/textureBank'),
+  };
+}
+
+test("the session's surfaces made before the session's bank (an exhibit's material built at its import) take the bank at the look page's set-up: what they handed out is painted, at the page's quality", async () => {
+  const s = await freshSession();
+  // At the import of the look page's exhibits (mazelook.ts's eager glob), before its set-up: no bank yet, a stand-in.
+  const early = s.sessionSurfaces().set('check');
+  expect(early.map.image.width).toBe(1);
+  // The page's set-up, in mazelook.ts's order (baselook.ts's is the same): the session's bank, then the session's
+  // surfaces at the preset's Texture quality, and the renderer.
+  const { bank, n, paint, drawFrames } = rig(s.startSessionBank);
+  const surfaces = s.sessionSurfaces();
+  surfaces.setQuality('low');
+  surfaces.useRenderer({ initTexture: threeInit() });
+  await paint('check@32'); await drawFrames(4);
+  await expect(surfaces.settled()).resolves.toBeUndefined();
+  expect(surfaces.set('check')).toBe(early); // the same objects, now the bank's real bytes
+  for (const t of [early.map, early.normalMap!, early.roughnessMap!]) {
+    expect([t.image.width, t.image.height]).toEqual([32, 32]);
+    expect(t.image.data!.buffer).toBe(bank.ready('check@32')!.buffer);
+  }
+  expect(n.paints).toEqual(['check@32']); // High's size was never painted: the page's quality came in the same task
+});
+
+test("the session's surfaces made before the session's bank take it at the game's set-up too (main.ts: the bank, then followTextureQuality on them)", async () => {
+  const s = await freshSession();
+  const early = s.sessionSurfaces().set('check');
+  const { bank, n, paint, drawFrames } = rig(s.startSessionBank);
+  // The follower's own bulk prepare of the drawn sets goes to a stand-in for the bank: what is pinned here is the sets
+  // the session's surfaces had handed out before the bank was started.
+  const bulk: PaintKey[][] = [];
+  const graphics = { chosen: () => ({ textures: 'low' as const }), subscribe: () => () => {} };
+  s.followTextureQuality(graphics, s.sessionSurfaces(), { prepare: async (keys) => void bulk.push([...keys]), withdraw: () => false });
+  s.sessionSurfaces().useRenderer({ initTexture: threeInit() });
+  await paint('check@32'); await drawFrames(4);
+  await expect(s.sessionSurfaces().settled()).resolves.toBeUndefined();
+  expect(early.map.image.width).toBe(32);
+  expect(early.map.image.data!.buffer).toBe(bank.ready('check@32')!.buffer);
+  expect(n.paints).toEqual(['check@32']);
+  expect(bulk).toHaveLength(1);
+});
+
+test("a session's surfaces made with no bank ever started keep their stand-ins (Node, the line-up: S5), and one made on a bank keeps it", async () => {
+  const s = await freshSession();
+  const early = s.sessionSurfaces().set('check');
+  s.sessionSurfaces().setQuality('low');
+  await flush();
+  expect(early.map.image.width).toBe(1);
+  await expect(s.sessionSurfaces().settled()).resolves.toBeUndefined();
+  // Started, then started again (a test's second bank): the session's surfaces stay on the first.
+  const { bank, n, paint, drawFrames } = rig(s.startSessionBank);
+  s.sessionSurfaces().useRenderer({ initTexture: threeInit() });
+  await paint('check@32'); await drawFrames(4);
+  const again = rig(s.startSessionBank);
+  s.sessionSurfaces().setQuality('high');
+  await paint('check@64'); await drawFrames(4);
+  await again.drawFrames(4);
+  expect(early.map.image.data!.buffer).toBe(bank.ready('check@64')!.buffer);
+  expect(n.paints).toEqual(['check@32', 'check@64']);
+  expect(again.n.paints).toEqual([]);
 });

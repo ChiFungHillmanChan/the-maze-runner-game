@@ -15,7 +15,10 @@ import { sessionBank, type TextureBank } from './textureBank';
 //   dropped, and once the new size is in, the bank lets the other go (P18).
 // - A run's end frees the GPU copies only (S6). Given the renderer (useRenderer), each painted texture is uploaded again
 //   through the pacer, a few a frame, so the next run's first frame does not take every set at once (P8).
-// - With no bank (Node, the line-up) a set keeps its stand-ins and nothing is painted (S5).
+// - With no bank (Node, the line-up) a set keeps its stand-ins and nothing is painted (S5). The session's surfaces made
+//   before the session's bank is started (an import that builds a material: the look page's exhibits are imported before
+//   its set-up) take that bank at the next sessionSurfaces(), which every page's set-up calls after starting it: each set
+//   handed out so far asks it then, at the quality in force, as one handed out now would.
 // - The texture objects are never replaced, and a landing, a new size or an upload again changes only the image (and
 //   marks it for upload): what a material's builder sets on one (a clamped wrapT, a second UV set's channel) holds.
 // - A layered set (pbr.ts: its tiles, top to bottom, are one image) is handed out by layers(), not set(): each map one
@@ -123,7 +126,8 @@ const other = (q: Quality): Quality => (q === 'high' ? 'low' : 'high');
 
 export class Surfaces {
   private readonly entries = new Map<string, Entry>();
-  private readonly bank: TextureBank | null;
+  /** Null for stand-ins only, until useBank gives one (the session's surfaces, made before the session's bank). */
+  private bank: TextureBank | null;
   /** The keys asked for this tick, for the one prepare at its end. */
   private readonly asking = new Set<PaintKey>();
   private askQueued = false;
@@ -180,6 +184,18 @@ export class Surfaces {
    */
   useRenderer(uploader: TextureUploader | null): void {
     this.uploader = uploader;
+  }
+
+  /**
+   * For surfaces made with no bank (the session's, made before the session's bank was started; sessionSurfaces calls
+   * this): `bank` from now on, and every set handed out so far asks it for its key at the quality in force, in this
+   * tick's one prepare, as a set handed out now would; a quality told in the same task (a page's set-up) is the only one
+   * asked of the worker. Surfaces on a bank keep it.
+   */
+  useBank(bank: TextureBank): void {
+    if (this.bank) return;
+    this.bank = bank;
+    for (const e of this.entries.values()) this.want(e);
   }
 
   /**
@@ -389,9 +405,17 @@ export class Surfaces {
 
 let session: Surfaces | null = null;
 
-/** The session's surfaces, made at the first call on the session's bank (none in Node: stand-ins), at High until told. */
+/**
+ * The session's surfaces, made at the first call on the session's bank (none in Node: stand-ins), at High until told.
+ * Made before the bank was started (an import that builds a material), they take it at the first call once it is: each
+ * page's set-up calls this after startSessionBank (main.ts, mazelook.ts, baselook.ts), so the sets handed out early are
+ * painted as every other set is, not left on their stand-ins for good.
+ */
 export function sessionSurfaces(): Surfaces {
-  return (session ??= new Surfaces());
+  session ??= new Surfaces();
+  const bank = sessionBank();
+  if (bank) session.useBank(bank);
+  return session;
 }
 
 /** What followTextureQuality reads of the graphics controller (gfx/controller): the values chosen, and its changes. */
