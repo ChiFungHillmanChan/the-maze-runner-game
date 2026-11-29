@@ -53,6 +53,11 @@ test('the layers join in turn', () => {
   const duskStart = urgencyAt({ day: 1, phase: 'dusk', t: 0 });
   const lastGate = urgencyAt({ day: 1, phase: 'dusk', t: CONFIG.DUSK - CONFIG.GATE_CLOSE });
   expect(mazeLayers(0).tick).toBe(0);
+  // A soft pulse at the tempo and the pad's chords from the start, so each zone's version is heard all day.
+  for (const k of ['pad', 'pulse'] as const) {
+    expect(mazeLayers(0)[k]).toBeGreaterThan(0);
+    expect(mazeLayers(0)[k]).toBeLessThanOrEqual(0.5);
+  }
   expect(mazeLayers(0.01).tick).toBeGreaterThan(0); // ticking joins at 7:20
   expect(mazeLayers(duskStart).pulse).toBeGreaterThan(mazeLayers(duskStart - 0.1).pulse); // more pulse by dusk
   expect(Object.values(mazeLayers(lastGate))).toEqual([1, 1, 1, 1]); // everything by the last 15 s

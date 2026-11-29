@@ -65,13 +65,22 @@ export function mazeTempo(urgency: number): number {
   return TEMPO_MIN + (TEMPO_MAX - TEMPO_MIN) * clamp01(urgency);
 }
 
-/** 0 at urgency `from`, rising straight to 1 at `to`. */
-const ramp = (urgency: number, from: number, to: number): number => clamp01((urgency - from) / (to - from));
+/** `floor` at urgency `from` and below, rising straight to 1 at `to`. */
+const ramp = (urgency: number, from: number, to: number, floor = 0): number =>
+  floor + (1 - floor) * clamp01((urgency - from) / (to - from));
 
 /**
- * How much of each maze layer sounds at an urgency (0..1 each). The drone is always there; ticking joins from the
- * runners' return, the pad swells towards the start of dusk, the pulse builds on to its end, and every layer is full by the
- * gates' last GATE_CLOSE s. The marks come from `urgencyAt`, so they follow the speed-up's curve.
+ * The pad's and the pulse's share at urgency 0: soft, so the day's long stretch before the speed-up is slow and spare,
+ * yet each zone's chords and pulse pattern are heard from the start (ruling R14).
+ */
+const PAD_FLOOR = 0.35;
+const PULSE_FLOOR = 0.3;
+
+/**
+ * How much of each maze layer sounds at an urgency (0..1 each). The drone is always there, with a soft pad and a soft
+ * pulse; ticking joins from the runners' return, the pad swells towards the start of dusk, the pulse builds on to its
+ * end, and every layer is full by the gates' last GATE_CLOSE s. The marks come from `urgencyAt`, so they follow the
+ * speed-up's curve.
  */
 export function mazeLayers(urgency: number): { drone: number; pad: number; pulse: number; tick: number } {
   const duskStart = urgencyAt({ day: 1, phase: 'dusk', t: 0 });
@@ -79,8 +88,8 @@ export function mazeLayers(urgency: number): { drone: number; pad: number; pulse
   return {
     drone: 1,
     tick: ramp(urgency, 0, duskStart * 0.5),
-    pad: ramp(urgency, duskStart * 0.25, duskStart),
-    pulse: ramp(urgency, duskStart * 0.5, lastGate),
+    pad: ramp(urgency, duskStart * 0.25, duskStart, PAD_FLOOR),
+    pulse: ramp(urgency, duskStart * 0.5, lastGate, PULSE_FLOOR),
   };
 }
 

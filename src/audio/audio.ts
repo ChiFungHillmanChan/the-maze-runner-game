@@ -12,8 +12,8 @@ import { ENGINE_SOUNDS, STORY_ENGINE, playStorySound } from './storySounds';
 //   after load by prewarm(), or in the tap if that hasn't run), and the graph is built a task later, so the tap that
 //   starts a run doesn't carry the build. Nothing throws without WebAudio.
 // - AudioParams only move by setTargetAtTime or ramps, never by a .value write mid-play, so nothing zippers.
-// - One-shots build their nodes and let them go. Wind, the heartbeat, the grind and breath pools and the maze music's
-//   voice (mazeMusic.ts) are built once and reused.
+// - One-shots build their nodes and let them go. Wind, the heartbeat and the grind and breath pools are built once
+//   and reused; the maze music's voice (mazeMusic.ts) builds its nodes when it starts and lets them go once silent.
 // - The sound field is flat: the listener and every source sit at y = 0, so panning goes by bearing alone.
 // - Music plays on its own bus under the master: its volume, then the duck (a talk, a cutscene, and dips under the
 //   horn, the bell and the grind). The bus carries the base pieces and the maze voice.
@@ -424,6 +424,7 @@ export class AudioEngine {
    */
   dispose(): void {
     const ctx = this.ctx ?? this.warm;
+    this.g?.maze.dispose();
     this.endWaking();
     if (this.pending) clearTimeout(this.pending.timer);
     this.pending = this.g = this.warm = this.base = null;
@@ -708,8 +709,9 @@ export class AudioEngine {
 
   /**
    * The maze music of `zone` (a sector id) at `urgency` (0..1): call every frame in the maze by day. It starts fading in
-   * over MUSIC.crossfade; a new zone takes over at the next bar. Needs the graph only, like the heartbeat: its steps are
-   * scheduled a little ahead on the audio clock, which stands still while the context is paused.
+   * over MUSIC.crossfade, its nodes built then; a new zone crossfades in through a bar line. Needs the graph only, like
+   * the heartbeat: its steps are scheduled a little ahead on the audio clock, which stands still while the context is
+   * paused.
    */
   mazeMusic(zone: number, urgency: number): void {
     const g = this.g;
@@ -718,7 +720,7 @@ export class AudioEngine {
     g.maze.play(g.ctx.currentTime, zone, this.mazeUrgency);
   }
 
-  /** The maze music fades out over `fade` s (MUSIC.closeFade at the gates' close) and stops. */
+  /** The maze music fades out over `fade` s (MUSIC.closeFade at the gates' close); its nodes go once the fade has ended. */
   mazeStop(fade: number): void {
     const g = this.g;
     if (g) g.maze.stop(g.ctx.currentTime, fade);
