@@ -419,8 +419,11 @@ export function propParts(p: BaseProp): PropParts {
 // ---------------------------------------------------------------------------------------------------------------
 // The base
 
-/** The campfire light's mean intensity: fireFlicker swings it about 0.82..1.18 of this. */
-export const FIRE_INTENSITY = 9;
+/**
+ * The campfire light's mean intensity: fireFlicker swings it about 0.82..1.18 of this. 12, not 9 (B7): base-night's dark
+ * tail (the backs and the benches round the fire) clears its p10 bound on Low, and the fire's scenes look as they did.
+ */
+export const FIRE_INTENSITY = 12;
 const FIRE_RANGE = 11;
 
 /** The bronze bell and its clapper, hung from its pivot in the bell tower; turn `rotation.x` to swing it. */
