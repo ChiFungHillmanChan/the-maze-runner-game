@@ -1,4 +1,7 @@
 import { AudioEngine } from './audio/audio';
+import { MusicDirector } from './audio/musicDirector';
+import { BASE_PIECES } from './audio/musicFiles';
+import { PieceLoader } from './audio/musicLoader';
 import { seedFromText } from './core/rng';
 import {
   deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type SaveData,
@@ -138,6 +141,27 @@ const audio = new AudioEngine();
 audio.setMaster(settings.volume);
 audio.setMusic(settings.musicOn, settings.music);
 /**
+ * The music, one for the page: the base pieces, fetched and decoded one at a time once armed (armMusic), and the
+ * director that the runs and the title drive (audio/musicDirector). With Music off it asks for nothing.
+ */
+const pieces = new PieceLoader(BASE_PIECES, (bytes) => audio.decode(bytes));
+const music = new MusicDirector(audio, pieces);
+music.setEnabled(settings.musicOn);
+let musicArmed = false;
+/**
+ * Lets the base pieces load, once the sound's graph is built (probe() shows its music bus only from then), and says
+ * whether it has. Never in the tap's own tick: the graph is built a task after unlock(), a decode before it fails, and
+ * the loader skips that piece for the session (ruling R24). A run asks from a few seconds after its first frame drawn,
+ * the title at each of its ticks.
+ */
+function armMusic(): boolean {
+  if (!musicArmed && audio.probe().music) {
+    pieces.arm();
+    musicArmed = true;
+  }
+  return musicArmed;
+}
+/**
  * The people's figures load from page start, once for every run, and never hold up the click that starts one (ruling
  * C8): a run shows them once they are in. They are the baked kit (render/kitLoad), one file. A failed load is said
  * here, once; the runs play on without them.
@@ -172,6 +196,7 @@ const settingsPanel = new SettingsPanel(
     saveSettings(kv, s);
     audio.setMaster(s.volume);
     audio.setMusic(s.musicOn, s.music);
+    music.setEnabled(s.musicOn);
   },
   graphics,
   // The screen's size in device pixels, read each time the tab is drawn: the window may have moved to another screen.
@@ -272,6 +297,31 @@ const flow = createGraphicsFlow({
   log: import.meta.env.DEV ? (line) => console.info(`[shiftwall] ${line}`) : undefined,
 });
 guardContext(renderer.domElement, flow.context);
+/** The title's music tick (ms), and the interval running it while the title shows (0 while it doesn't). */
+const TITLE_TICK_MS = 1000;
+let titleTick = 0;
+/**
+ * The title's music, on as the title comes up and off as a run starts: a tick a second that arms the loading and plays
+ * the base pieces at the title's level once the sound's graph is built, so from the title's first press or key (which
+ * unlocks it, below), or at once when the title comes back after a run. Never while the graphics test measures.
+ */
+function titleMusic(on: boolean): void {
+  window.clearInterval(titleTick);
+  titleTick = on ? window.setInterval(tickTitleMusic, TITLE_TICK_MS) : 0;
+}
+function tickTitleMusic(): void {
+  if (flow.testing === null && armMusic()) music.updateTitle(audio.now());
+}
+/**
+ * The sound needs a gesture: a press or a key on the title unlocks it, so its music can start before any run; a later
+ * one resumes a context an app switch interrupted, as Resume does. Not while the graphics test measures: the graph's
+ * build, tens of milliseconds, would land in a frame it times.
+ */
+function unlockOnTitle(): void {
+  if (title.isOpen && flow.testing === null) audio.unlock();
+}
+document.addEventListener('pointerdown', unlockOnTitle, true);
+document.addEventListener('keydown', unlockOnTitle, true);
 // The session's sets upload through the pacer, a few a frame, on screen or not, and again after a run's end frees
 // them (gfx/surfaces: useRenderer) — never while the graphics test measures, so no upload is timed as a frame.
 sessionSurfaces().useRenderer(renderer);
@@ -340,6 +390,7 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   fullscreenOnTouch();
   closeRun();
   title.hide();
+  titleMusic(false);
   title.setStatus('');
   card.hide();
   end.hide();
@@ -373,7 +424,7 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
 /** Builds the run startRun describes, as `game`, with graphics applied to it; throws as its build does. */
 function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null): void {
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, kv, settings, touch: touchOn(), graphics, characters,
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, kv, settings, touch: touchOn(), graphics, characters, music, armMusic,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
@@ -422,6 +473,7 @@ function toTitle(): void {
   end.hide();
   settingsPanel.hide();
   title.show(hasLegacySave(kv));
+  titleMusic(true);
 }
 
 toTitle();
