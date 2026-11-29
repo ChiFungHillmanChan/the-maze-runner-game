@@ -5,7 +5,7 @@ import type { Device, GraphicsValues, SettingKey } from '../../../src/render/gfx
 import { KeepSmooth, STEP_ORDER, nextStep, scaleFloor } from '../../../src/render/gfx/smooth';
 
 const desk: Device = { touch: false, shortSide: 1080 };
-const ALL: ReadonlySet<SettingKey> = new Set<SettingKey>(Object.keys(presetValues('high', desk)).filter((k) => k !== 'pixelBudget') as SettingKey[]);
+const ALL: ReadonlySet<SettingKey> = new Set<SettingKey>(Object.keys(presetValues('high', desk)).filter((k) => k !== 'pixelBudget' && k !== 'huskLights') as SettingKey[]);
 const NONE: ReadonlySet<SettingKey> = new Set();
 /** The settings stage 0 showed (R3-1), declared here so the test that pins its stepping keeps pinning it as AVAILABLE grows. */
 const STAGE0: ReadonlySet<SettingKey> = new Set<SettingKey>(['dynamicRes', 'resScale', 'fpsLimit', 'shadows', 'smoothing', 'autoSmooth', 'showFps']);
@@ -39,6 +39,18 @@ function win(k: KeepSmooth, v: GraphicsValues, fps: number, ...at: number[]): No
 
 test('the stepping order is the design\'s', () => {
   expect(STEP_ORDER).toEqual(['ao', 'shadows', 'grass', 'detail', 'glow', 'fx']);
+});
+
+test('keep-smooth never steps the Husk lights (lightkey): not in its order, and every step from Ultra down to the last leaves them the preset\'s', () => {
+  expect(STEP_ORDER as readonly string[]).not.toContain('huskLights');
+  for (const p of ['ultra', 'high', 'medium', 'low'] as const) {
+    let v = presetValues(p, desk);
+    const lights = v.huskLights;
+    for (let step = nextStep(v, NONE, ALL); step !== null; step = nextStep(v, NONE, ALL)) {
+      v = { ...v, [step.key]: step.to };
+      expect(v.huskLights, `${p}, after ${step.key}`).toBe(lights);
+    }
+  }
 });
 
 test('nextStep takes the first lowerable setting in order, one level down', () => {

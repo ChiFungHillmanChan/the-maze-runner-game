@@ -21,8 +21,8 @@ import type { Vec3 } from './vec3';
 // nothing is done per frame and nothing carries history: the picture at a time is the same however the time was reached
 // (story rule 1). Each sprite's place and phase are baked at build from a seeded sequence, so the same place builds the
 // same bytes. The sky and the graphics values are told to it through makeAware: `sky` writes into existing uniforms, `dim`
-// scales the motes for a story scene's dark from the level the sky wrote, and `graphics` sets two instance counts, so
-// lowering never flips visible, rebuilds or compiles.
+// scales the motes for a story scene's dark from the level the sky wrote, and `graphics` sets two instance counts and
+// writes the flames' colour (FireOpts.lowFlameGain), so lowering never flips visible, rebuilds or compiles.
 
 /** How many of each: sparks, embers and the rest. The motes are counted among the sparks' mesh, and the mist among the haze's. */
 export const FX = { embers: 40, sparks: 60, motes: 300, puffs: 14, mist: 24 } as const;
@@ -154,6 +154,14 @@ export interface FireOpts {
    * flame cards a square this wide round it (so within half of it along and across: 0.2 by default).
    */
   bed?: number;
+  /**
+   * The flames' colour where there is no bloom (Glow & colour off, as on Low) is the glow (0xff5a10 times FIRE_GLOW) times
+   * this; where the bloom runs, the glow as built. Without the bloom each flame card is tone-mapped in its own shader and the
+   * additive cards stack, so a big fire's flames wash out to a flat yellow; a gain under 1 keeps their orange. Written into
+   * the flames' own uColor by graphics(v): uniforms only, nothing new compiled. Clamped to 0..1; NaN or anything not finite is
+   * 1. Default 1 (the base's fire: the glow on every preset, the same bytes and values as before the option).
+   */
+  lowFlameGain?: number;
 }
 
 // --- The shaders ------------------------------------------------------------------------------------------------------
@@ -433,7 +441,8 @@ function sprites(p: Parts): THREE.InstancedMesh {
  */
 export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[]; mist?: readonly Vec3[] }, s: Surfaces = sessionSurfaces(), opts: FireOpts = {}): FireFx {
   const R = mulberry32(0x0f1e), { fire } = at, M = FIRE_MOTION;
-  const { trimmed = false, flameScale = 1, bed = FIRE_BED.radius } = opts;
+  const { trimmed = false, flameScale = 1, bed = FIRE_BED.radius, lowFlameGain = 1 } = opts;
+  const lowGain = Number.isFinite(lowFlameGain) ? Math.min(1, Math.max(0, lowFlameGain)) : 1;
   const flame = s.set('flame').map, dot = s.set('softdot').map;
 
   // The flames: six cards a little round the fire's middle, each its own size and phase.
@@ -485,10 +494,11 @@ export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[]; mist?: 
   const hazeTotal = haze.kind.length, sparksTotal = sparks.kind.length;
 
   // The glow: the flames' colour in linear light, 0xff5a10 times FIRE_GLOW (FIRE_GLOW's note says what the bloom makes of it).
+  // Kept apart from the uniform's own Color, which graphics(v) writes from it (lowFlameGain).
   const glow = new THREE.Color(0xff5a10).multiplyScalar(FIRE_GLOW);
   const flamesMesh = sprites({
     name: 'fireFlames', foot: true, count: FLAMES, vertexShader: FLAMES_VERT, fragmentShader: FLAMES_FRAG, additive: true, order: 2,
-    uniforms: { uTime: WIND.uTime, uMap: { value: flame }, uColor: { value: glow }, uLit: { value: 1 } },
+    uniforms: { uTime: WIND.uTime, uMap: { value: flame }, uColor: { value: glow.clone() }, uLit: { value: 1 } },
     attributes: { aSeed: { itemSize: 4, data: flames.seed }, aScale: { itemSize: 1, data: flames.scale } },
   });
   const sparksMesh = sprites({
@@ -501,6 +511,7 @@ export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[]; mist?: 
     uniforms: { uTime: WIND.uTime, uMap: { value: dot }, uMist: { value: 0 }, uDark: { value: 0 }, uLit: { value: 1 } },
     attributes: { aSeed: { itemSize: 4, data: haze.seed }, aKind: { itemSize: 1, data: haze.kind } },
   });
+  const flameColor = (flamesMesh.material as THREE.ShaderMaterial).uniforms.uColor.value as THREE.Color;
   const uSparks = (sparksMesh.material as THREE.ShaderMaterial).uniforms, uHaze = hazeMesh ? (hazeMesh.material as THREE.ShaderMaterial).uniforms : null;
 
   const g = new THREE.Group() as FireFx;
@@ -525,11 +536,17 @@ export function buildFireFx(at: { fire: Vec3; chimneys: readonly Vec3[]; mist?: 
     dim(k) {
       uSparks.uMote.value = mote * k;
     },
-    // Low draws the flames and the embers; High everything. Counts only: the same meshes and materials, always shown.
+    // Low draws the flames and the embers; High everything. Counts and one colour: the same meshes and materials, always shown.
+    // The flames are the glow where the bloom runs and the glow times lowFlameGain where it does not. The bloom is Glow &
+    // colour: gfx/finishPlan's `finishPlan` hands the plan `glow: v.glow`, and `Finish.apply` turns the bloom pass on or off
+    // by it. The scene's `applyGraphicsNow` tells the aware things the values as drawn, their glow the plan's, so a device
+    // with no half-float targets (drawn direct, no bloom, whatever was chosen) is heard with glow false and lowers them too.
+    // Copied from the glow each time, never multiplied in, so it cannot compound; with the default 1 it is the glow, exactly.
     graphics(v) {
       const high = v.fx === 'high';
       sparksMesh.count = high ? sparksTotal : FX.embers;
       if (hazeMesh) hazeMesh.count = high ? hazeTotal : 0;
+      flameColor.copy(glow).multiplyScalar(v.glow ? 1 : lowGain);
     },
   });
 }

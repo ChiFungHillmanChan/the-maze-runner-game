@@ -1366,6 +1366,27 @@ describe('the scene kit keeps the old Graphics row working', () => {
       kit.dispose();
     });
 
+    test('an aware thing hears the values as drawn: with no half-float targets there is no bloom, so Medium\'s glow is heard false; with them, true', () => {
+      const medium = presetValues('medium', DESKTOP), high = presetValues('high', DESKTOP);
+      expect(medium.glow).toBe(true);
+      for (const [float, bloom] of [[false, false], ['denied', false], [true, true]] as const) {
+        const { kit } = rig(medium, 1920, 1080, 2, float), heard: Readonly<typeof medium>[] = [];
+        kit.scene.add(makeAware(new THREE.Group(), { graphics: (v) => void heard.push(v) }));
+        expect(heard.map((v) => v.glow), `float ${float}: on joining`).toEqual([bloom]);
+        kit.applyGraphics(high, 1);
+        expect(heard.at(-1)!.glow, `float ${float}: High applied`).toBe(bloom);
+        // Only the glow is changed; with bloom the very values applied are heard (nothing made).
+        expect({ ...heard.at(-1)!, glow: high.glow }, `float ${float}`).toEqual(high);
+        if (bloom) expect(heard.at(-1)).toBe(high);
+        kit.applyGraphics(presetValues('low', DESKTOP), 1);
+        expect(heard.at(-1)!.glow, `float ${float}: Low`).toBe(false);
+        kit.applyGraphics(medium, 1);
+        kit.scene.add(makeAware(new THREE.Group(), { graphics: (v) => void heard.push(v) })); // a late joiner hears the same
+        expect(heard.slice(-2).map((v) => v.glow), `float ${float}: Medium again, and a late joiner`).toEqual([bloom, bloom]);
+        kit.dispose();
+      }
+    });
+
     test('a thing taken out of the scene hears no more; a second scene keeps its own list', () => {
       const a = rig(presetValues('high', DESKTOP)).kit, b = rig(presetValues('low', DESKTOP)).kit;
       const heard: string[] = [], hear = (who: string) => ({

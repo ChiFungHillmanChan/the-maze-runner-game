@@ -1800,8 +1800,8 @@ const HUSK_DEPTHS = [10, 20] as const;
 export function huskDepths(metres: number): readonly number[] {
   return (HUSK_FAR_DEPTHS as readonly number[]).includes(metres) ? HUSK_FAR_DEPTHS : HUSK_DEPTHS;
 }
-/** How long, in ms of real time, a Husk view waits for its Husks to stand (untilRisen) before it is skipped. */
-const RISE_LIMIT_MS = 10_000;
+/** How long, in ms of real time, a Husk view waits for its Husks to stand (untilRisen) before it is skipped (dev/bench's burn film too). */
+export const RISE_LIMIT_MS = 10_000;
 /** Frames drawn before untilRisen first looks: the pool has given a Husk just out of its burrow a figure by then. */
 const RISE_FIRST_FRAMES = 2;
 
@@ -1858,9 +1858,9 @@ export function huskCorridor(
 
 /**
  * A Husk out of the nearest burrow (debugSpawn), held still at (x, z) facing (tx, tz) each frame until the returned stop
- * is called: stunned, so it neither walks nor lunges. Throws, holding nothing, if none came out.
+ * is called: stunned, so it neither walks nor lunges. Throws, holding nothing, if none came out. dev/bench's burn film holds its Husk so.
  */
-function holdHusk(game: Game, x: number, z: number, tx: number, tz: number): () => void {
+export function holdHusk(game: Game, x: number, z: number, tx: number, tz: number): () => void {
   game.night.debugSpawn(game.player, game.clock.timePoint());
   const h = game.night.husks.at(-1);
   if (!h) throw new Error('no Husk came out');
@@ -1889,7 +1889,7 @@ export function allRisen(figures: readonly { shown: boolean; bodyY: number }[]):
  * frame on, once the pool has given a Husk just spawned its figure; the core Husk has no rise of its own to read (I-4).
  * After `limitMs` of real time it throws, and the view is skipped with the reason.
  */
-async function untilRisen(game: Game, limitMs: number): Promise<void> {
+export async function untilRisen(game: Game, limitMs: number): Promise<void> {
   const from = performance.now();
   await frames(RISE_FIRST_FRAMES);
   for (;;) {
@@ -2083,6 +2083,18 @@ const BURN_HUSK_OUT = 1.2;
 const BURN_EYE_BACK = 1.3;
 
 /**
+ * The burn's staging, as husk-burns shoots it and dev/bench's story phase films it: the trap in burnEnd's dead end, its
+ * Husk BURN_HUSK_OUT m out from the trap's centre, in the fire, and the eye BURN_EYE_BACK m back into the dead end (where
+ * the scene's camera stands), looking at the Husk.
+ */
+export function burnStage(walls: ReturnType<typeof wallsAt>): ReturnType<typeof burnEnd> & { husk: { x: number; z: number }; eye: { x: number; z: number; yaw: number } } {
+  const end = burnEnd(walls), { c, ux, uz } = end;
+  const husk = { x: c.x + ux * BURN_HUSK_OUT, z: c.z + uz * BURN_HUSK_OUT };
+  const ex = c.x - ux * BURN_EYE_BACK, ez = c.z - uz * BURN_EYE_BACK;
+  return { ...end, husk, eye: { x: ex, z: ez, yaw: yawToward(ex, ez, husk.x, husk.z) } };
+}
+
+/**
  * The trap's burn at night with its Husk in shot (huskBurns at BURN_AT, Task 8's preview of the core): the trap in the
  * dead end nearest the north gate, placed as story/beats/fire.ts's trapSpot places it (its centre, facing out through
  * its one open side), and a Husk held in its fire facing the scene's camera. Its crops: the Husk's torso (`husk`) and
@@ -2091,9 +2103,9 @@ const BURN_EYE_BACK = 1.3;
  */
 const huskBurns = (tp: TimePoint, wind = false): View => async (game) => {
   await jump(game, tp);
-  const { c, ux, uz, trap } = burnEnd(wallsAt(game.world, tp, game.run));
-  const ex = c.x - ux * BURN_EYE_BACK, ez = c.z - uz * BURN_EYE_BACK, hx = c.x + ux * BURN_HUSK_OUT, hz = c.z + uz * BURN_HUSK_OUT;
-  stand(game, ex, ez, yawToward(ex, ez, hx, hz), 0);
+  const { c, ux, uz, trap, husk, eye } = burnStage(wallsAt(game.world, tp, game.run));
+  const { x: ex, z: ez } = eye, { x: hx, z: hz } = husk;
+  stand(game, ex, ez, eye.yaw, 0);
   const stop = holdHusk(game, hx, hz, ex, ez);
   if (!wind) {
     viewCrops.set('husk', () => face(hx, hz, -uz, ux, TORSO.half, TORSO.y0, TORSO.y1));

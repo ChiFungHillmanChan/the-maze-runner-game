@@ -4,6 +4,9 @@ import { CONFIG } from '../../src/config';
 import { SIDE_UNIT, WALL_FACE, cellCenter } from '../../src/core/grid';
 import { createWorld } from '../../src/core/world';
 import { SUN_CORE_GAIN, createBeyond } from '../../src/render/beyond';
+import { SLOPE_SET } from '../../src/render/cutscene/slopeLook';
+import { PROJECT_UV_KEY } from '../../src/render/gfx/projectUv';
+import { sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { DISPLAY_GAIN, DISPLAY_HOLD_KEY, holdDisplay, holdDisplaySets, isHeld } from '../../src/render/gfx/unlit';
 import { createShaft } from '../../src/render/shaft';
 import { WebGLPrograms } from 'three/src/renderers/webgl/WebGLPrograms.js';
@@ -113,6 +116,21 @@ describe('the world beyond the exit', () => {
     });
     b.dispose();
     expect(disposed).toBeGreaterThanOrEqual(2);
+  });
+
+  test('look C: the slope wears the meadow, compiled with the beyond at build; the sky and the sun stay as they are', () => {
+    const b = createBeyond(W.exit);
+    const slope = b.group.getObjectByName('slope') as THREE.Mesh, m = slope.material as THREE.MeshStandardMaterial;
+    expect(m.map).toBe(sessionSurfaces().set(SLOPE_SET).map);
+    expect(m.customProgramCacheKey()).toBe(PROJECT_UV_KEY);
+    expect(slope.receiveShadow).toBe(true);
+    let meshes = 0;
+    b.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) meshes++; }); // every mesh, hidden or not: compile links each, MainWarm draws each (desktop-3a final read, F1)
+    expect(meshes).toBe(3); // no new draw
+    const scene = new THREE.Scene();
+    scene.add(b.group);
+    expect(holdDisplaySets(scene)).toBe(2); // the sky and the sun, as before (the slope is lit, never held)
+    b.dispose();
   });
 });
 

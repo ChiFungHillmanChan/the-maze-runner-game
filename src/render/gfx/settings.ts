@@ -13,6 +13,13 @@ export type ShadowLevel = 'off' | 'low' | 'medium' | 'high' | 'ultra';
 export interface GraphicsValues {
   /** Millions of pixels a frame may draw at most: the resolution ceiling a preset sets. */
   pixelBudget: number;
+  /**
+   * The Husk pool's point lights a run's build makes (of CONFIG.HUSKS.lights at most): fixed for the run, so the scene's
+   * light count, and with it every lit program, never changes in play (the story's wiring reads it here at the build; a
+   * change mid-run takes effect at the next run). Every lit fragment loops every light, so Low keeps the 3 nearest
+   * Husks' (lightkey). A preset sets it, as it sets the pixel budget: no player setting.
+   */
+  huskLights: number;
   dynamicRes: boolean;
   /** The render scale the player picks, 0.5..1 in 0.05 steps. */
   resScale: number;
@@ -33,8 +40,8 @@ export interface GraphicsValues {
   showFps: boolean;
 }
 
-/** A setting the player can change: all of them but the budget, which only a preset sets. */
-export type SettingKey = Exclude<keyof GraphicsValues, 'pixelBudget'>;
+/** A setting the player can change: all of them but the budget and the Husk lights, which only a preset sets. */
+export type SettingKey = Exclude<keyof GraphicsValues, 'pixelBudget' | 'huskLights'>;
 
 /**
  * What Auto learned about this device: the renderer it saw, the preset it settled on, and what it measured. The flags
@@ -112,10 +119,10 @@ const SHADOWS: readonly ShadowLevel[] = ['off', 'low', 'medium', 'high', 'ultra'
 
 /** The design table: what each preset stands for, before the device trims it. */
 const TABLE: Record<Preset, GraphicsValues> = {
-  low: { pixelBudget: 1.0, dynamicRes: true, resScale: 1, fpsLimit: 60, shadows: 'low', ao: false, grass: 'short', detail: 'near', glow: false, textures: 'low', smoothing: false, fx: 'low', faces: 8, autoSmooth: true, showFps: false },
-  medium: { pixelBudget: 2.2, dynamicRes: true, resScale: 1, fpsLimit: 60, shadows: 'medium', ao: false, grass: 'normal', detail: 'medium', glow: true, textures: 'high', smoothing: false, fx: 'high', faces: 15, autoSmooth: true, showFps: false },
-  high: { pixelBudget: 4.0, dynamicRes: true, resScale: 1, fpsLimit: 60, shadows: 'high', ao: true, grass: 'normal', detail: 'far', glow: true, textures: 'high', smoothing: true, fx: 'high', faces: 25, autoSmooth: true, showFps: false },
-  ultra: { pixelBudget: 8.0, dynamicRes: false, resScale: 1, fpsLimit: 0, shadows: 'ultra', ao: true, grass: 'dense', detail: 'far', glow: true, textures: 'high', smoothing: true, fx: 'high', faces: 40, autoSmooth: false, showFps: false },
+  low: { pixelBudget: 1.0, huskLights: 3, dynamicRes: true, resScale: 1, fpsLimit: 60, shadows: 'low', ao: false, grass: 'short', detail: 'near', glow: false, textures: 'low', smoothing: false, fx: 'low', faces: 8, autoSmooth: true, showFps: false },
+  medium: { pixelBudget: 2.2, huskLights: 6, dynamicRes: true, resScale: 1, fpsLimit: 60, shadows: 'medium', ao: false, grass: 'normal', detail: 'medium', glow: true, textures: 'high', smoothing: false, fx: 'high', faces: 15, autoSmooth: true, showFps: false },
+  high: { pixelBudget: 4.0, huskLights: 6, dynamicRes: true, resScale: 1, fpsLimit: 60, shadows: 'high', ao: true, grass: 'normal', detail: 'far', glow: true, textures: 'high', smoothing: true, fx: 'high', faces: 25, autoSmooth: true, showFps: false },
+  ultra: { pixelBudget: 8.0, huskLights: 6, dynamicRes: false, resScale: 1, fpsLimit: 0, shadows: 'ultra', ao: true, grass: 'dense', detail: 'far', glow: true, textures: 'high', smoothing: true, fx: 'high', faces: 40, autoSmooth: false, showFps: false },
 };
 
 /**
@@ -143,10 +150,10 @@ export function presetValues(p: Preset, d: Device): GraphicsValues {
 /**
  * Each setting's levels, lightest first: what "lower" means for it (R22i), for lowering a Custom mix and for checking a
  * keep-smooth step. Dynamic resolution and Keep it smooth on are the lighter, as each lets the game lower itself; a
- * frame rate limit of 0 is none, the heaviest. The pixel budget, the scale and the faces go by value. Show frame rate is
- * a display preference and has no order: lowering never touches it.
+ * frame rate limit of 0 is none, the heaviest. The pixel budget, the Husk lights, the scale and the faces go by value.
+ * Show frame rate is a display preference and has no order: lowering never touches it.
  */
-const LIGHTEST_FIRST: { readonly [K in Exclude<keyof GraphicsValues, 'pixelBudget' | 'resScale' | 'faces' | 'showFps'>]: readonly GraphicsValues[K][] } = {
+const LIGHTEST_FIRST: { readonly [K in Exclude<keyof GraphicsValues, 'pixelBudget' | 'huskLights' | 'resScale' | 'faces' | 'showFps'>]: readonly GraphicsValues[K][] } = {
   dynamicRes: [true, false],
   fpsLimit: [30, 60, 0],
   shadows: SHADOWS,
@@ -194,6 +201,7 @@ export function capValues(v: Readonly<GraphicsValues>, cap: Readonly<GraphicsVal
 /** One check per field: whether a stored value is one the setting allows. */
 const VALID: { [K in keyof GraphicsValues]: (x: unknown) => x is GraphicsValues[K] } = {
   pixelBudget: (x): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0.5 && x <= 8,
+  huskLights: (x): x is number => typeof x === 'number' && Number.isInteger(x) && x >= 1 && x <= CONFIG.HUSKS.lights,
   dynamicRes: isBool,
   resScale: (x): x is number => typeof x === 'number' && x >= 0.5 && x <= 1 && Math.abs(x * 20 - Math.round(x * 20)) < 1e-6,
   fpsLimit: (x): x is 30 | 60 | 0 => x === 30 || x === 60 || x === 0,
@@ -258,7 +266,9 @@ function readStored(kv: KV | null): unknown {
  * The stored settings, or on a first start (nothing stored, or nothing readable) the old Graphics row's choice: High
  * and Low carry over as those presets, Auto as Auto. Auto takes the values of today's `autoPreset` and a named preset
  * those of the table, so a saved one follows later retuning; both keep the saved Show frame rate. Only Custom keeps its
- * stored values, field by field: a field that is missing or not allowed takes the Medium preset's.
+ * stored values, field by field: a field that is missing or not allowed takes the Medium preset's, but for the Husk
+ * lights, which take those of the preset the mix stands on (presetOf), as a mix keeps its preset's: a mix saved before
+ * they were a value, on Low's shadows, keeps Low's.
  */
 export function loadGraphics(kv: KV | null, d: Device, legacy: QualitySetting, autoPreset: Preset): GraphicsSettings {
   const s = readStored(kv) as Record<string, unknown> | null;
@@ -268,6 +278,9 @@ export function loadGraphics(kv: KV | null, d: Device, legacy: QualitySetting, a
   const whole = (x: unknown): number => (typeof x === 'number' && Number.isInteger(x) && x >= 0 ? x : 0);
   const values = stored ? readValues(stored.values, base, choice === 'custom' ? undefined : ['showFps']) : base;
   values.shadows = forDevice('shadows', values.shadows, d); // a mix saved on a desktop and read on a phone (R22l)
+  if (choice === 'custom' && !VALID.huskLights((stored?.values as { huskLights?: unknown } | null | undefined)?.huskLights)) {
+    values.huskLights = presetValues(legacyTier(values), d).huskLights;
+  }
   return {
     choice,
     // Only Custom keeps its stored values, so a saved preset follows the table when later stages retune it. Show frame

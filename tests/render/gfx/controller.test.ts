@@ -139,7 +139,7 @@ describe('copy', () => {
   });
 
   test('every setting has a label', () => {
-    for (const k of Object.keys(presetValues('high', desk))) if (k !== 'pixelBudget') expect(SETTING_LABEL[k as SettingKey].length).toBeGreaterThan(0);
+    for (const k of Object.keys(presetValues('high', desk))) if (k !== 'pixelBudget' && k !== 'huskLights') expect(SETTING_LABEL[k as SettingKey].length).toBeGreaterThan(0);
   });
 });
 
@@ -307,6 +307,30 @@ describe('lowerOne', () => {
     expect(kv.saved().values).toEqual(c.effective());
     expect(c.lowerOne(CHIP)).toBe('lowest');
     expect(c.effective()).toEqual({ ...low, shadows: 'off', resScale: 0.5, fpsLimit: 30 });
+  });
+});
+
+describe('the Husk lights, a preset value (lightkey)', () => {
+  test("keep-smooth never steps them: every setting shown stepped down on High, its lights High's still; nor any setting's step names them", () => {
+    const { c } = rig({ available: AVAILABLE });
+    playSlow(c, () => c.lowered().includes('glow'));
+    expect(c.lowered()).toEqual(['ao', 'shadows', 'grass', 'detail', 'glow']);
+    expect(c.effective().huskLights).toBe(6);
+    expect(c.chosen().huskLights).toBe(6);
+  });
+
+  test("the session's own lowering takes the preset's, as it takes its pixel budget: a lost context drops Medium to Low's 3, a software chip's Low is 3; a Custom mix keeps its preset's", () => {
+    const medium = rig({ legacy: 'auto', fallback: 'medium' });
+    expect(medium.c.effective().huskLights).toBe(6);
+    medium.c.contextRestored(CHIP, false);
+    expect([medium.c.presetInForce(), medium.c.effective().huskLights, medium.c.effective().pixelBudget]).toEqual(['low', 3, presetValues('low', desk).pixelBudget]);
+    expect(medium.c.settings.values.huskLights).toBe(6); // nothing saved
+    const soft = rig();
+    soft.c.capSession('low');
+    expect(soft.c.effective().huskLights).toBe(3);
+    const mix = rig({ legacy: 'low' });
+    mix.c.set('grass', 'normal');
+    expect([mix.c.settings.choice, mix.c.effective().huskLights]).toEqual(['custom', 3]);
   });
 });
 
