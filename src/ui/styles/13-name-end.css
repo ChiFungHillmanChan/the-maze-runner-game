@@ -13,12 +13,13 @@
 
 .name-entry-title {
   margin: 0;
+  font-family: var(--font-serif);
 }
 
 .name-entry-hint {
   margin: 0;
-  font: 14px system-ui, sans-serif;
-  color: #b9ae94;
+  font: italic 17px/1.35 var(--font-serif);
+  color: var(--c-muted);
 }
 
 .name-entry-row {
@@ -34,8 +35,9 @@
   min-width: 0;
   box-sizing: border-box;
   text-align: left;
-  /* 16 px or more, so iOS does not zoom the page when the field takes focus. */
-  font-size: 16px;
+  /* 16 px or more, so iOS does not zoom the page when the field takes focus. A name, so in the serif. */
+  font: 19px var(--font-serif);
+  color: var(--c-text);
 }
 
 .name-entry-ok {
@@ -48,8 +50,15 @@
 .name-entry-reason {
   margin: 0;
   min-height: 1.4em;
-  font: 14px/1.4 system-ui, sans-serif;
-  color: #e6a98a;
+  overflow-wrap: anywhere;
+  font: 15px/1.4 var(--font-ui);
+  color: var(--c-refuse);
+}
+
+/* Touch at any size: the field and its button a finger's height (the compact rules below say so again, packed tight). */
+html.touch-input .name-entry-field,
+html.touch-input .name-entry-ok {
+  min-height: 44px;
 }
 
 .menu-roll[hidden] {
@@ -65,8 +74,9 @@
 
 .menu-roll-line {
   margin: 0;
-  font: 16px/1.4 Georgia, 'Times New Roman', serif;
-  color: #f2e8cc;
+  overflow-wrap: anywhere;
+  font: 17px/1.4 var(--font-serif);
+  color: var(--c-text);
 }
 
 /* Short screens (a phone held sideways, 568 x 320 and up): the entry packs tight and sits at the top, so a soft keyboard
@@ -86,7 +96,7 @@
   }
 
   .name-entry-hint {
-    font-size: 13px;
+    font-size: 15px;
   }
 
   /* A finger's height (44 px) for the field and its button, even packed tight. */
@@ -111,7 +121,7 @@
   }
 
   .menu-roll-line {
-    font-size: 14px;
+    font-size: 15px;
     line-height: 1.3;
   }
 }

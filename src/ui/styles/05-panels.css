@@ -121,14 +121,15 @@
 .exit-panel {
   position: absolute;
   inset: 0;
-  z-index: 10;
+  z-index: var(--z-panel);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   box-sizing: border-box;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--c-scrim);
   pointer-events: auto;
+  font-family: var(--font-ui);
 }
 
 .exit-panel[hidden] {
@@ -136,18 +137,18 @@
 }
 
 .exit-panel-box {
-  padding: 20px 24px;
-  border-radius: 6px;
-  background: #2a2622;
-  box-shadow: 0 10px 50px rgba(0, 0, 0, 0.7), inset 0 0 0 2px #4a4238;
+  padding: 20px var(--s-5);
+  border-radius: var(--r-2);
+  background: var(--c-panel);
+  box-shadow: 0 10px 50px var(--c-exit-drop), inset 0 0 0 1px var(--c-line);
+  color: var(--c-text);
   text-align: center;
 }
 
 .exit-title {
   margin-bottom: 14px;
-  font-size: 14px;
-  letter-spacing: 0.08em;
-  color: #b8ae98;
+  font: italic 19px/1.25 var(--font-serif);
+  color: var(--c-muted);
 }
 
 /* The code from the player's own pages, on a strip of paper above the dials (M7). */
@@ -159,8 +160,8 @@
   padding: 6px 12px 16px;
   width: max-content;
   border-radius: 3px;
-  background: #d9c9a3;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  background: var(--c-paper-3);
+  box-shadow: 0 2px 8px var(--c-exit-strip-drop);
 }
 
 .exit-strip-cell {
@@ -180,8 +181,8 @@
 .exit-strip-n {
   position: absolute;
   bottom: -13px;
-  font-size: 10px;
-  color: #2a1d12;
+  font: 600 10px var(--font-ui);
+  color: var(--c-ink);
   opacity: 0.6;
 }
 
@@ -196,8 +197,8 @@
   width: 52px;
   height: 52px;
   border-radius: 50%;
-  background: #15130f;
-  box-shadow: inset 0 0 0 2px #5a5044, 0 0 12px rgba(138, 232, 255, 0.25);
+  background: var(--c-exit-well);
+  box-shadow: inset 0 0 0 2px var(--c-exit-rim), 0 0 12px var(--c-exit-glow);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -219,11 +220,11 @@
 .exit-key,
 .exit-action {
   border: 0;
-  border-radius: 4px;
-  background: #3e3830;
-  color: #f0e2b8;
+  border-radius: var(--r-1);
+  background: var(--c-button);
+  color: var(--c-exit-ink);
   cursor: pointer;
-  font: 14px system-ui, sans-serif;
+  font: 600 15px var(--font-ui);
 }
 
 .exit-key {
@@ -235,7 +236,13 @@
 
 .exit-key:hover,
 .exit-action:hover {
-  background: #544c40;
+  background: var(--c-button-hover);
+}
+
+.exit-key:focus-visible,
+.exit-action:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
 }
 
 .exit-actions {
@@ -246,7 +253,13 @@
 }
 
 .exit-action {
-  padding: 8px 22px;
+  min-width: 96px;
+  padding: 10px 20px;
+}
+
+/* Touch: Clear and Close a finger's height (the glyph keys are 44 px or more already), compact included. */
+html.touch-input .exit-action {
+  min-height: 44px;
 }
 
 .exit-panel.buzz .exit-panel-box {
@@ -254,11 +267,11 @@
 }
 
 .exit-panel.buzz .exit-slot {
-  box-shadow: inset 0 0 0 2px #e0483a, 0 0 16px rgba(224, 72, 58, 0.7);
+  box-shadow: inset 0 0 0 2px var(--c-danger), 0 0 16px var(--c-exit-wrong-glow);
 }
 
 .exit-panel.won .exit-slot {
-  box-shadow: inset 0 0 0 2px #ffe08a, 0 0 22px rgba(255, 224, 138, 0.9);
+  box-shadow: inset 0 0 0 2px var(--c-exit-won), 0 0 22px var(--c-exit-won-glow);
 }
 
 @keyframes buzz {
@@ -271,17 +284,22 @@
 .fade {
   position: absolute;
   inset: 0;
-  z-index: 20;
+  z-index: var(--z-fade);
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #000;
+  padding: 0 calc(var(--s-4) + var(--safe-right)) 0 calc(var(--s-4) + var(--safe-left));
+  box-sizing: border-box;
+  background: var(--c-veil);
 }
 
 .fade-caption {
-  font: italic 32px Georgia, 'Times New Roman', serif;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font: italic 30px/1.3 var(--font-serif);
   letter-spacing: 0.08em;
-  color: #c8c0b0;
+  color: var(--c-muted);
 }
 
 .fade[hidden] {

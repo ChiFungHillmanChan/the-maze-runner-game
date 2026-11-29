@@ -44,8 +44,8 @@
 .cutscene-handback {
   position: absolute;
   inset: 0;
-  z-index: 19;
-  background: #000;
+  z-index: var(--z-handback);
+  background: var(--c-veil);
   opacity: 0;
   pointer-events: none;
 }

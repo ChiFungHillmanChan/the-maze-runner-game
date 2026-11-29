@@ -385,8 +385,36 @@
     line-height: 1.3;
   }
 
+  /* The name plate runs into the head of the first line, as the name alone once did, so it costs no row of its own. */
+  .dialogue-plate {
+    display: inline;
+    margin: 0 0.5em 0 0;
+  }
+
+  .dialogue-plate + .dialogue-line {
+    display: inline;
+  }
+
   .dialogue-name {
-    font-size: 10px;
+    margin-right: 0.4em;
+    font-size: 14px;
+  }
+
+  .dialogue-job {
+    font-size: 13px;
+  }
+
+  /* A desktop's "Esc Walk away" goes up into the box's top-right corner, and the lines keep a gutter clear of it (as the
+     touch box does for its close control), so it never sits over a line. */
+  .dialogue-foot {
+    position: absolute;
+    top: 6px;
+    right: 10px;
+    font-size: 11px;
+  }
+
+  .dialogue:not(.dialogue-touch) .dialogue-lines {
+    padding-right: 100px;
   }
 
   .dialogue-replies {
@@ -394,9 +422,14 @@
   }
 
   .dialogue-reply {
+    gap: var(--s-2);
     padding: 2px 8px;
     font-size: 13px;
     line-height: 1.25;
+  }
+
+  .dialogue-reply-key {
+    font-size: 12px;
   }
 
   /* Touch, in the compact layout: the replies in two columns, and never scrolling, so a 4-reply node shows all four in
@@ -429,7 +462,7 @@
 
   .exit-title {
     margin-bottom: 8px;
-    font-size: 13px;
+    font-size: 14px;
   }
 
   .exit-strip {
