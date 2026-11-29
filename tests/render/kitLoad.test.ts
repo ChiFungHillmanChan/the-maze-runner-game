@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { KIT_PATH } from '../../scripts/bakeKit';
 import { printKit } from '../../scripts/kitPrint';
@@ -45,6 +46,50 @@ test('the page fetches the kit and nothing else, and gets the kit the file holds
   const kit = await loadKit('/k.bin', BODY_IDS, async () => {});
   expect(fetched).toEqual(['/k.bin']);
   expect(printKit(kit)).toEqual(printKit(decodeKit(committed(), BODY_IDS)));
+});
+
+// The build stores the kit gzipped (vite.config's kit-gzip plugin), so a host that does not compress .bin still sends 1.7 MB,
+// not 3.7. The loader inflates what starts with gzip's magic, natively where DecompressionStream exists and with three's
+// bundled fflate where it does not (older iPad and iPhone Safari); raw bytes (dev, tests) pass as they are.
+const gzipped = (): Uint8Array => new Uint8Array(gzipSync(file, { level: 9 }));
+const asBuffer = (u: Uint8Array): ArrayBuffer => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer;
+
+/** What a kit holds, small: its body ids, its clip names, and the printed kit (the deep-equal the raw bytes give). */
+const summary = (kit: Awaited<ReturnType<typeof loadKit>>) => ({ bodies: [...kit.bodies.keys()].sort(), clips: [...kit.clips.keys()].sort(), printed: printKit(kit) });
+
+test.each([
+  ['DecompressionStream present', true],
+  ['DecompressionStream absent (the fflate path)', false],
+])('a gzipped kit file decodes the same kit as the raw bytes: %s', async (_, native) => {
+  const Native = globalThis.DecompressionStream;
+  let made = 0;
+  if (native) {
+    expect(typeof Native).toBe('function');
+    vi.stubGlobal('DecompressionStream', class extends Native { constructor(f: CompressionFormat) { super(f); made++; } });
+  } else {
+    vi.stubGlobal('DecompressionStream', undefined);
+  }
+  answer = () => new Response(asBuffer(gzipped()));
+  const kit = await loadKit('/k.bin', BODY_IDS, async () => {});
+  expect(made).toBe(native ? 1 : 0);
+  const raw = await (async () => { answer = () => new Response(committed()); return loadKit('/k.bin', BODY_IDS, async () => {}); })();
+  expect(summary(kit)).toEqual(summary(raw));
+  expect(summary(kit).clips.length).toBeGreaterThan(0);
+  expect(summary(kit).bodies.length).toBe(BODY_IDS.length);
+});
+
+test.each([
+  ['DecompressionStream present', true],
+  ['DecompressionStream absent (the fflate path)', false],
+])('a gzipped kit cut off half way rejects with a KitError naming the URL: %s', async (_, native) => {
+  if (!native) vi.stubGlobal('DecompressionStream', undefined);
+  const g = gzipped();
+  answer = () => new Response(asBuffer(g.subarray(0, g.length >> 1)));
+  const e = await loadKit('/k.bin', BODY_IDS, async () => {}).then(() => null, (x: unknown) => x);
+  expect(e).toBeInstanceOf(KitError);
+  expect((e as KitError).url).toBe('/k.bin');
+  expect((e as KitError).reason).toMatch(/^is broken \(could not be inflated: .+\)$/);
+  expect(fetched).toEqual(['/k.bin']);
 });
 
 test('the dev server\'s ?latekit=<ms> lands the kit that long after it is decoded, so a run started meanwhile gets it in play (C8, jtidy); without it, at once', async () => {
