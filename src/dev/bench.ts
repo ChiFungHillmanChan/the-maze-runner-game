@@ -957,10 +957,13 @@ export function gateOutPath(walls: Walls): number[] {
  *   the first `each` to read a new AudioEngine.mazeBuiltAt (the dev hook's mazeBuiltAt) is in the build's own frame k,
  *   whose interval k carries its cost. splitMark gives interval i + 1 for a mark made in callback i, so the mark is put
  *   between the starts of callbacks k - 2 and k - 1, on neither, whatever the rounding of their sums.
- * - Music off builds nothing: no mark, and the row stands (the off arm). Music on with no build, or with the sound not
- *   running (a suspended context renders nothing, and its clock stands still), is void, and the verdict says why.
+ * - Music off builds nothing: no mark, and the row stands (the off arm). The sound is read at the window's first frame
+ *   and again after it: either arm is void unless both reads are running (the sounds share the context, so like for
+ *   like means both arms run it; a suspended context renders nothing, and its clock stands still), and music on with
+ *   no build is void too. The verdict says why, with no double quote in it (the BENCH line's JSON travels in a log).
  * - Run only when named (?bench=1&scene=gate-out: benchScenes), never in PHASES' run, whose scenes and numbers stay as
- *   they were. `set` makes the path's centres; `each` reads them and the engine's two numbers, making no object a frame.
+ *   they were. `set` makes the path's centres; `each` reads them, the engine's two numbers and, on the window's first
+ *   frame, the sound's state, making no object a frame.
  */
 export function gateOutPhase(): Phase {
   let centres: Float64Array = new Float64Array(0);
@@ -970,6 +973,8 @@ export function gateOutPhase(): Phase {
   const crossMs = (((GATE_OUT_YARD - 0.5) * CONFIG.CELL) / CONFIG.PLAYER.walk) * 1000;
   /** The timed frames seen, the window times (ms) of the last two, and the build stamp at the window's first. */
   let seen = 0, prev = 0, prev2 = 0, before: number | null = null;
+  /** The sound's state at the window's first frame (null before it): with the one after the window, both must be running. */
+  let startState: string | null = null;
   /** The mark for splitMark (Infinity: none), and the build's frame (its window time, ms) and nodes, once seen. */
   let markAt = Infinity, builtMs: number | null = null, nodes = 0;
   const music = (): 'on' | 'off' => (audio?.musicEnabled ? 'on' : 'off');
@@ -986,17 +991,20 @@ export function gateOutPhase(): Phase {
         builtMs === null
           ? `${head}no maze bank built${on ? ' in the window' : ', as music off has it'}`
           : `${head}the maze music's first play built its ${nodes} nodes in the frame at ${Math.round(builtMs)} ms (the jump row above is that frame, not a refill)`;
+      const from = startState ?? 'none';
       let voided: string | null = null;
-      if (on && builtMs === null) {
-        const why = state === 'running' ? '' : `: the sound is ${state}, so its clock stands still and the place never counts (a bench Chrome needs --autoplay-policy=no-user-gesture-required)`;
-        voided = `music on, but no maze bank built in the window${why}`;
-      } else if (on && state !== 'running') voided = `music on, but the sound is ${state}: the music's audio thread is not in these frames`;
+      if (from !== 'running' || state !== 'running') {
+        voided =
+          `the sound was ${from} at the window's start and ${state} after it, not running throughout: its audio thread is not in` +
+          ' all these frames, and a stopped clock never counts the place, so neither arm compares (a bench Chrome needs' +
+          ' --autoplay-policy=no-user-gesture-required)';
+      } else if (on && builtMs === null) voided = 'music on, but no maze bank built in the window';
       return { line, voided };
     },
     set(game) {
       audio = game.audio;
       seen = prev = prev2 = nodes = 0;
-      before = builtMs = null;
+      before = builtMs = startState = null;
       markAt = Infinity;
       game.clock.jumpTo(GATE_OUT_AT);
       centres = pathCentres(gateOutPath(wallsAt(game.world, GATE_OUT_AT, game.run)));
@@ -1005,8 +1013,10 @@ export function gateOutPhase(): Phase {
     },
     each(game, progress) {
       const ms = progress * PHASE_MS, built = game.audio.mazeBuiltAt;
-      if (seen++ === 0) before = built; // the window's first frame: a build before it is not the window's
-      else if (builtMs === null && built !== before) {
+      if (seen++ === 0) {
+        before = built; // the window's first frame: a build before it is not the window's
+        startState = game.audio.state;
+      } else if (builtMs === null && built !== before) {
         markAt = (prev2 + prev) / 2;
         builtMs = ms;
         nodes = game.audio.mazeNodes;
