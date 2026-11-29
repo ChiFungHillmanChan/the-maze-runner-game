@@ -16,16 +16,18 @@
 // Node built-ins only.
 
 import { execFileSync } from 'node:child_process';
-import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { integratedLoudness, samplePeak, truePeak } from './loudness.mjs';
 
 const FADE_IN_SEC = 0.01;
 
+/** A reported failure: thrown (not process.exit, which would skip main's `finally` and leak the temp folder). */
+class LevelError extends Error {}
+
 function fail(message) {
-  console.error(`level-music: ${message}`);
-  process.exit(1);
+  throw new LevelError(message);
 }
 
 /** Options and the two positional arguments. */
@@ -44,7 +46,12 @@ function parseArgs(argv) {
   }
   if (pos.length !== 2) fail('usage: node scripts/level-music.mjs <in> <out.m4a> [--lufs -20] [--tp -1.5] [--max 125] [--fade 2] [--kbps 96] [--start 0]');
   if (opts.max <= 0 || opts.fade < 0 || opts.start < 0 || opts.kbps <= 0) fail('--max and --kbps must be above 0, --fade and --start not below 0');
-  return { opts, input: resolve(pos[0]), output: resolve(pos[1]) };
+  const input = resolve(pos[0]), output = resolve(pos[1]);
+  if (extname(output).toLowerCase() !== '.m4a') fail(`the output must end in .m4a (got ${pos[1]})`);
+  if (input === output || (existsSync(output) && existsSync(input) && realpathSync(input) === realpathSync(output))) {
+    fail('the output is the input file: it would be overwritten');
+  }
+  return { opts, input, output };
 }
 
 function run(cmd, args) {
@@ -160,22 +167,34 @@ function main() {
     const wantGain = opts.lufs - preLufs;
     const capGain = opts.tp - preTp;
     const capBound = capGain < wantGain;
-    const gainDb = Math.min(wantGain, capGain);
-    const g = 10 ** (gainDb / 20);
-    for (const c of trimmed) for (let i = 0; i < n; i++) c[i] *= g;
 
-    // 5. encode, then decode the m4a and measure what a player will get
-    const leveled = join(work, 'leveled.wav');
+    // 5. encode, then decode the m4a and measure what a player will get (the encoder moves peaks)
     const encoded = join(work, 'out.m4a');
-    const redecoded = join(work, 'out.wav');
-    writeFloatWav(leveled, trimmed, rate);
-    // -s 1 is average bit rate: it lands on --kbps (-s 3, true VBR, ran about a quarter over it); -q 127 the best quality
-    run('afconvert', [leveled, encoded, '-f', 'm4af', '-d', 'aac', '-b', String(Math.round(opts.kbps * 1000)), '-s', '1', '-q', '127']);
-    run('afconvert', [encoded, redecoded, '-f', 'WAVE', '-d', `LEF32@${rate}`]);
-    const out = readFloatWav(redecoded);
-    const outLufs = integratedLoudness(out.channels, out.rate);
-    const outTp = truePeak(out.channels, out.rate);
-    const bytes = statSync(encoded).size;
+    const encodePass = (gain, tag) => {
+      const g = 10 ** (gain / 20);
+      const scaled = trimmed.map((c) => c.map((v) => v * g));
+      const leveled = join(work, `leveled-${tag}.wav`);
+      const redecoded = join(work, `out-${tag}.wav`);
+      writeFloatWav(leveled, scaled, rate);
+      // -s 1 is average bit rate: it lands on --kbps (-s 3, true VBR, ran about a quarter over it); -q 127 the best quality
+      run('afconvert', [leveled, encoded, '-f', 'm4af', '-d', 'aac', '-b', String(Math.round(opts.kbps * 1000)), '-s', '1', '-q', '127']);
+      run('afconvert', [encoded, redecoded, '-f', 'WAVE', '-d', `LEF32@${rate}`]);
+      const out = readFloatWav(redecoded);
+      const pass = { gainDb: round(gain), lufs: round(integratedLoudness(out.channels, out.rate)), tpDbtp: round(truePeak(out.channels, out.rate)), bytes: statSync(encoded).size };
+      return { pass, out };
+    };
+    let gainDb = Math.min(wantGain, capGain);
+    let { pass, out } = encodePass(gainDb, 'a');
+    const passes = [pass];
+    // Hard ceiling after the encode: if the AAC overshoots --tp, take the overshoot (and 0.1 dB) off the gain, once.
+    if (Number.isFinite(pass.tpDbtp) && pass.tpDbtp > opts.tp) {
+      gainDb -= pass.tpDbtp - opts.tp + 0.1;
+      ({ pass, out } = encodePass(gainDb, 'b'));
+      passes.push(pass);
+    }
+    const outLufs = pass.lufs;
+    const outTp = pass.tpDbtp;
+    const bytes = pass.bytes;
     const seconds = out.channels[0].length / out.rate;
 
     mkdirSync(dirname(output), { recursive: true });
@@ -188,8 +207,9 @@ function main() {
       kept: { startSec: opts.start, fadeOutSec: cutAtEnd ? opts.fade : 0, lufs: round(preLufs), tpDbtp: round(preTp) },
       gainDb: round(gainDb),
       tpCapBound: capBound,
+      passes,
       target: { lufs: opts.lufs, tpDbtp: opts.tp },
-      out: { lufs: round(outLufs), tpDbtp: round(outTp), tpOverCeiling: Number.isFinite(outTp) && outTp > opts.tp + 0.05 },
+      out: { lufs: outLufs, tpDbtp: outTp, tpOverCeiling: Number.isFinite(outTp) && outTp > opts.tp },
       seconds: round(seconds, 1),
       kbps: opts.kbps,
       actualKbps: round((bytes * 8) / seconds / 1000, 1),
@@ -201,4 +221,9 @@ function main() {
   }
 }
 
-main();
+try {
+  main();
+} catch (e) {
+  console.error(`level-music: ${e instanceof LevelError ? e.message : e?.message ?? e}`);
+  process.exitCode = 1;
+}
