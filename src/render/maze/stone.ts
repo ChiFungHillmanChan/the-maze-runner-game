@@ -683,8 +683,17 @@ const reliefOf = (name: string): number => {
 const LEAF_CARD = 'mazeivyleaf', PLANT_CARD = 'mazefern', STAND_IN_CARD = 'leaf';
 const cardOf = (s: Surfaces, name: string): SurfaceSet => s.set(setSpec(name) ? name : STAND_IN_CARD);
 
+/**
+ * The walls' stone options on `s`'s wall set: a static wall's, world-mapped, or with `ride` a riding piece's, on its own UVs
+ * and height (M3). mazeMaterials' wall and riding kinds are these, and so are their program keys ('mz:' + the options).
+ */
+export function wallStoneOpts(s: Surfaces, ride: boolean): StoneOpts {
+  const tile = s.set('mazewall').metres, relief = reliefOf('mazewall');
+  return ride ? { tile, ride: true, weather: 'wall', relief, rough: WALL_ROUGH } : { tile, weather: 'wall', relief, rough: WALL_ROUGH };
+}
+
 /** A relief set's material: its albedo, its normal (height in alpha) and its third map as both roughness and cavity. */
-function reliefMaterial(set: SurfaceSet, normalScale = 1): THREE.MeshStandardMaterial {
+export function reliefMaterial(set: SurfaceSet, normalScale = 1): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({
     map: set.map, normalMap: set.normalMap, normalScale: new THREE.Vector2(normalScale, normalScale),
     roughnessMap: set.roughnessMap, aoMap: set.roughnessMap, roughness: 1, metalness: 0,
@@ -702,8 +711,7 @@ function cardMaterial(set: SurfaceSet, roughness: number): THREE.MeshStandardMat
 export function mazeMaterials(s: Surfaces, layout: LayoutTexture): MazeMaterials {
   const wallSet = s.set('mazewall'), flags = s.set('mazeflags'), rockSet = s.set('mazerock'), noise = s.set('mazenoise').map;
   // Wet walls at roughness 0.5: at 0.3, dark stone under the lantern read as hammered metal (I1). The floor's puddles keep 0.12.
-  const WALL: StoneOpts = { tile: wallSet.metres, weather: 'wall', relief: reliefOf('mazewall'), rough: WALL_ROUGH };
-  const RIDING: StoneOpts = { tile: wallSet.metres, ride: true, weather: 'wall', relief: reliefOf('mazewall'), rough: WALL_ROUGH };
+  const WALL = wallStoneOpts(s, false), RIDING = wallStoneOpts(s, true);
   const FLOOR: StoneOpts = { tile: flags.metres, weather: 'floor', relief: reliefOf('mazeflags'), rough: [0.12, 0.95] };
   const patch = <M extends THREE.MeshStandardMaterial>(m: M, o: StoneOpts): M => stonePatch(m, layout, o, noise);
   return {
