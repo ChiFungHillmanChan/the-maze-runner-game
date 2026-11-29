@@ -22,7 +22,8 @@ code from the pack's clips. CC0 asks for no credit; it is given here anyway, wit
 https://github.com/erikdkennedy/figtree
 
 EB Garamond sets the headings, names and the journal; Figtree sets the rest of the UI. Each is the Latin subset of the
-variable font (weights 400 to 700), as Google Fonts serves it, in `src/ui/fonts/`, unmodified.
+variable font (weights 400 to 700), as Google Fonts serves it, in `src/ui/fonts/`, unmodified, with the licence and
+copyright notices beside them in `src/ui/fonts/OFL.txt`.
 
 ## Code
 
