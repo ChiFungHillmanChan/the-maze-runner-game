@@ -146,20 +146,19 @@
     font-size: 11px;
   }
 
-  /* Touch: Journal and Pause sit under the smaller pages chip. */
+  /* Touch: Journal and Pause sit under the smaller pages chip, closer to the edge, still 44 px (--touch-small). The mini
+     map stands beside them here, not under them, where on a short phone it would reach down to Crouch. */
   .touch-journal,
   .touch-pause {
-    top: calc(42px + var(--safe-top));
-    width: 44px;
-    height: 44px;
+    top: calc(var(--touch-top-compact) + var(--safe-top));
   }
 
   .touch-pause {
-    right: calc(8px + var(--safe-right));
+    right: calc(var(--s-2) + var(--safe-right));
   }
 
   .touch-journal {
-    right: calc(8px + 44px + 8px + var(--safe-right));
+    right: calc(var(--s-2) + var(--touch-small) + var(--gap) + var(--safe-right));
   }
 
   /* The mini map under the smaller pages chip. In touch mode it stands beside Journal and Pause, not under them,

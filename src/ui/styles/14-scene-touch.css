@@ -30,7 +30,7 @@
 }
 
 .touch.touch-filming > .touch-skip.down {
-  background: rgba(242, 234, 214, 0.12);
+  background: var(--c-touch-skip-down);
 }
 
 /* A scene is filmed, not aimed: no crosshair over it while it plays. A say line in play keeps it (the overlay is up for

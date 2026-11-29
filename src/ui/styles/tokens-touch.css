@@ -1,3 +1,24 @@
 /* Look A role tokens owned by the touch lane (one file per lane, so lanes never edit the same lines). */
 :root {
+  /* Where the bottom-right controls stand: Use this far in from the safe edges, Crouch over it and Lantern beside it,
+     each this gap from Use. Their sizes are tokens.css's --touch-use and --touch-mid. */
+  --touch-edge: 20px;
+  --touch-gap: var(--s-4);
+  /* The top-right pair, Journal and Pause: Pause this far in from the right safe edge, the same inset as --hud-top. */
+  --touch-side: var(--s-4);
+  /* In compact (max-height: 500px) they stand lower, under the HUD's smaller pages chip (its top 6 px, its height and a
+     gap), and 8 px in (--s-2). */
+  --touch-top-compact: 42px;
+
+  /* The controls' look: a HUD chip with a hairline ring, a little brighter while pressed. */
+  --c-touch-ring: var(--c-line);
+  --c-touch-down: rgba(241, 231, 207, 0.28);
+  --c-touch-skip-down: rgba(241, 231, 207, 0.12);
+  --c-touch-stick-ring: rgba(241, 231, 207, 0.4);
+  --c-touch-stick-bg: rgba(18, 15, 12, 0.22);
+  --c-touch-knob: rgba(241, 231, 207, 0.55);
+  --c-touch-knob-shadow: rgba(0, 0, 0, 0.5);
+
+  /* The rotate gate's backdrop, behind its card: the title's dark, opaque, so nothing of the run shows through. */
+  --c-rotate-bg: #0d0c0a;
 }

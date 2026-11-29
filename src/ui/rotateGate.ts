@@ -31,7 +31,9 @@ export class RotateGate {
     this.root.hidden = true;
     const words = div(doc, 'rotate-words');
     words.append(div(doc, 'rotate-text', ROTATE_TEXT), div(doc, 'rotate-note', ROTATE_NOTE));
-    this.root.append(div(doc, 'rotate-phone'), words);
+    // One card in the middle of the gate: the turning phone over the words.
+    const card = this.root.appendChild(div(doc, 'rotate-card'));
+    card.append(div(doc, 'rotate-phone'), words);
     this.root.addEventListener('click', this.onTap);
     uiRoot.append(this.root);
     this.win.addEventListener('resize', this.check);
