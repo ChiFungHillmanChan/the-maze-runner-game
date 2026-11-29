@@ -371,7 +371,7 @@ test("the sets the game draws, which page start paints: the shaft's plate, the p
   expect(STORY_DRAWN_SETS).toEqual(['shaftplate']);
   expect(Object.isFrozen(STORY_DRAWN_SETS)).toBe(true);
   expect(DRAWN_SETS).toEqual(['shaftplate', ...Object.keys(PEOPLE_SETS), ...BASE_SETS, ...MAZE_DRAWN_SETS, 'huskstone', 'huskroot']); // the trailer's plate painted first (PC10)
-  expect(DRAWN_SETS).not.toContain('turf'); // asked at the run's build, long before the ending (PC10)
+  expect(DRAWN_SETS).not.toContain('meadow'); // asked at the run's build, long before the ending (PC10)
   expect(MAZE_DRAWN_SETS).toEqual(['mazewall', 'mazeflags', 'mazerock', 'mazenoise', 'mazeivycurtain', 'mazeivyleaf', 'mazefern', 'mazepuff']);
   expect(Object.isFrozen(MAZE_DRAWN_SETS)).toBe(true);
   expect(Object.keys(HUSK_SETS)).toEqual(['huskstone', 'huskroot']);

@@ -31,13 +31,14 @@ test('B8: the slope lies outside the grid and every Husk stands on a grid cell a
   expect(ACT34_SCENES.ending!.cast).toEqual([]); // the ending's crowd are people, outside the herd's cull (act34.ts:255)
 });
 
-test('the slope\'s material: turf, projected from above, faces up as the slope does, its palette kept', () => {
+test('the slope\'s material: meadow, projected from above, faces up as the slope does, its palette kept', () => {
+  expect(SLOPE_SET).toBe('meadow'); // short grass without blades (turf, the mockup's soil under its blades, read as mud and flecks)
   const m = slopeMaterial();
   expect(m.map).toBe(sessionSurfaces().set(SLOPE_SET).map);
   expect(m.normalMap).toBe(sessionSurfaces().set(SLOPE_SET).normalMap);
   expect(m.customProgramCacheKey()).toBe(PROJECT_UV_KEY);
   expect(m.side).toBe(THREE.FrontSide);
-  expect(m.vertexColors).toBe(true); // Q5: the slope's own colours stay under the turf
+  expect(m.vertexColors).toBe(true); // Q5: the slope's own colours stay under the meadow
   expect(m.color.equals(flatGain(SLOPE_SET))).toBe(true);
 });
 
