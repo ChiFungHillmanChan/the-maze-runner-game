@@ -37,11 +37,12 @@ const firstClear = (px: Uint8Array): number => {
 };
 
 /** The mockup's own painters (mockup-world.html), to hold the ports to them. */
-type Mockup = Record<'dirtP' | 'barkP', (p?: object) => TexelPainter>;
+type Mockup = Record<'dirtP' | 'barkP' | 'groundP', (p?: object) => TexelPainter>;
 const html = readFileSync(new URL('../../../docs/superpowers/specs/2026-11-26-real-world-graphics/mockup-world.html', import.meta.url), 'utf8');
 const mockup = new Function(
   `${html.slice(html.indexOf('function mulberry32'), html.indexOf('const to8'))};
-   ${html.slice(html.indexOf('function dirtP'), html.indexOf('function thatchP'))}; return { dirtP, barkP };`,
+   ${html.slice(html.indexOf('function dirtP'), html.indexOf('function thatchP'))};
+   ${html.slice(html.indexOf('function groundP'), html.indexOf('function dirtP'))}; return { dirtP, barkP, groundP };`,
 )() as Mockup;
 const texel = (): Texel => ({ h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 });
 
@@ -50,9 +51,9 @@ const texel = (): Texel => ({ h: 0, r: 0, g: 0, b: 0, ro: 0.9, a: 1 });
  * keeps a set's bytes under its key and PAINT_VERSION (paintCache), so moving a pin needs a PAINT_VERSION bump, or the
  * old bytes are served from the cache.
  */
-const PINS: Record<string, number> = { dirt: 2687715962, soil: 2257427301, bark: 2373882808 };
+const PINS: Record<string, number> = { dirt: 2687715962, soil: 2257427301, bark: 2373882808, turf: 1139135443 };
 
-describe.each(['dirt', 'soil', 'bark'])('%s', (name) => {
+describe.each(['dirt', 'soil', 'bark', 'turf'])('%s', (name) => {
   const { w, h, maps } = paintShape(`${name}@64`), px = paintAll(`${name}@64`), n = w * h * 4;
 
   test('is opaque and whole, an albedo and a normal', () => {
@@ -87,7 +88,7 @@ describe.each(['dirt', 'soil', 'bark'])('%s', (name) => {
   });
 });
 
-test.each(['dirt', 'soil', 'bark', 'pathedge'])('%s wraps exactly: a copy over is the same texel', (name) => {
+test.each(['dirt', 'soil', 'bark', 'turf', 'pathedge'])('%s wraps exactly: a copy over is the same texel', (name) => {
   // The painter contract (pbr.ts): it must wrap, so the set tiles. A lattice that stops wrapping, or a count of furrows or
   // ridges that is not whole, shows here; the seam bound above lets a painter stretched by a fifth through. The path's
   // edge wraps along u only: across it, v runs from one edge to the other.
@@ -139,6 +140,19 @@ test("dirt, soil and bark are the mockup's painters: dirt as it is, soil darker 
   }
 });
 
+test("turf is the mockup's look C ground: groundP at its defaults, 512, 3 m a copy, strength 2", () => {
+  expect(GROUND_SETS.turf).toMatchObject({ kind: 'texels', size: 512, maps: 2, metres: 3, strength: 2, rough: 0.95 });
+  const ours = (GROUND_SETS.turf as TexelSet).paint, theirs = mockup.groundP();
+  for (let i = 0; i < 60; i++) {
+    const u = ((i * 37) % 101 + 0.5) / 101, v = ((i * 53) % 97 + 0.5) / 97, a = texel(), b = texel();
+    ours(u, v, a);
+    theirs(u, v, b);
+    expect([a.r, a.g, a.b, a.h]).toEqual([b.r, b.g, b.b, b.h]);
+  }
+  expect(setKey('turf', 'high')).toBe('turf@512');
+  expect(setKey('turf', 'low')).toBe('turf@256'); // Low pays half a side (Review Focus 2)
+});
+
 test("the bark's grain runs along u: its albedo changes less along u than across it", () => {
   const px = paintAll('bark@64'), at = (x: number, y: number) => px[(y * 64 + x) * 4];
   let along = 0, across = 0;
@@ -168,7 +182,7 @@ test('the colours: dirt is brown, soil darker, bark a grey-brown, and each stand
   const want: Record<string, readonly [number, number, number]> = {
     dirt: [0.459, 0.382, 0.293], soil: [0.33, 0.275, 0.211], bark: [0.324, 0.27, 0.216],
   };
-  for (const name of ['dirt', 'soil', 'bark', 'pathedge']) {
+  for (const name of ['dirt', 'soil', 'bark', 'turf', 'pathedge']) {
     const spec = SETS[name], { w, h } = paintShape(`${name}@${spec.size}`), px = paintAll(`${name}@${spec.size}`), n = w * h * 4;
     spec.flat.forEach((c, k) => expect(Math.abs(c - mean(px, n, k)), `${name} ${k}`).toBeLessThan(1));
     if (want[name]) want[name].forEach((c, k) => expect(Math.abs(mean(px, n, k) / 255 - c), `${name} ${k}`).toBeLessThan(0.03));

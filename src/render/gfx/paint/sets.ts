@@ -8,6 +8,7 @@ import { MAZE_SETS } from './mazeSets';
 import type { SetSpec, TexelSet } from './pbr';
 import { PEOPLE_SETS } from './peopleSets';
 import { PLANT_CARDS } from './plantCards';
+import { STORY_SETS } from './storySets';
 
 // Every texture set, by name, and its key at each Texture quality: `${name}@${side}`, the set's width in texels. The
 // bank paints, caches and hands out a set under its key, its maps back to back (pbr.ts). Pure: no three.js, no DOM, no
@@ -38,6 +39,7 @@ const check: TexelSet = {
 /** The checker and every family's sets. */
 export const SETS: Readonly<Record<string, SetSpec>> = Object.freeze({
   check, ...BUILDING_SETS, ...GROUND_SETS, ...PLANT_CARDS, ...FX_CARDS, ...MAZE_SETS, ...MAZE_CARDS, ...PEOPLE_SETS, ...HUSK_SETS,
+  ...STORY_SETS,
 });
 
 /** The set of that name, or null for a name no set has. */
@@ -78,11 +80,18 @@ export const MAZE_DRAWN_SETS: readonly string[] = Object.freeze([
 ]);
 
 /**
- * The sets the game draws, which page start paints: the people's attire, then the base's, then the maze's (stage 3 Task 14),
- * then the Husk's stone and root, which every run's herd wears (stage 5 Task 9).
+ * The sets the story wears that page start paints: the shaft's plate, since the trailer's shaft is a new player's first
+ * view. The ending's turf is not one: the run's build asks for it, long before the ending.
+ */
+export const STORY_DRAWN_SETS: readonly string[] = Object.freeze(['shaftplate']);
+
+/**
+ * The sets the game draws, which page start paints: the shaft's plate first (stage 5 Part C), then the people's attire,
+ * then the base's, then the maze's (stage 3 Task 14), then the Husk's stone and root, which every run's herd wears
+ * (stage 5 Task 9).
  */
 export const DRAWN_SETS: readonly string[] = Object.freeze([
-  ...Object.keys(PEOPLE_SETS), ...BASE_SETS, ...MAZE_DRAWN_SETS, ...Object.keys(HUSK_SETS),
+  ...STORY_DRAWN_SETS, ...Object.keys(PEOPLE_SETS), ...BASE_SETS, ...MAZE_DRAWN_SETS, ...Object.keys(HUSK_SETS),
 ]);
 
 /** Every set the game wears, keyed at that quality: all but the debug checker. */

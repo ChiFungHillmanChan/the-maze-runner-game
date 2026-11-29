@@ -36,12 +36,36 @@ describe('the world beyond the exit', () => {
 
   test('the slope lies outside the maze, beyond the exit side', () => {
     const { group } = createBeyond(W.exit);
-    const verts = vertices(group);
+    group.updateMatrixWorld(true);
+    // The sky is left out: a whole dome round the door, a backdrop that never writes depth (the test below).
+    const verts = [group.getObjectByName('slope')!, group.getObjectByName('dawnSun')!].flatMap(vertices);
     expect(verts.length).toBeGreaterThan(0);
     // Nothing of it stands inside the outer wall: the outer face is the grid's edge plus the wall's thickness.
     for (const v of verts) expect(outward(v)).toBeGreaterThanOrEqual(CONFIG.CELL / 2 - 1e-6);
     const reach = Math.max(...verts.map(outward));
     expect(reach).toBeGreaterThan(WALL_FACE + 40); // it runs a good way out
+  });
+
+  test('the dawn sky surrounds the door: from the ending\'s eyes every way above the horizon meets it, past the wall\'s line too', () => {
+    // ending-out's eye stands 5 m out beside the door, looking along the outer wall: a ray just past the wall's far end
+    // crosses behind the wall's line, and with a half dome the scene's own blue sky showed there (W-C1's sliver).
+    const { group } = createBeyond(W.exit);
+    group.visible = true;
+    group.updateMatrixWorld(true);
+    const sky = group.getObjectByName('dawnSky') as THREE.Mesh;
+    const ray = new THREE.Raycaster();
+    const eyes = [[5, 1.6, 5], [-5, 1.6, 5], [0, 1.6, 15], [0, 1.6, -1]]; // along, out from the door; -1 is in the doorway
+    for (const [x, y, z] of eyes) {
+      const eye = new THREE.Vector3(x, y, CONFIG.CELL / 2 + z).applyMatrix4(group.matrixWorld);
+      for (let k = 0; k < 16; k++) {
+        for (const up of [0.03, 0.5]) {
+          const a = (k / 16) * Math.PI * 2;
+          const dir = new THREE.Vector3(Math.cos(a) * Math.cos(up), Math.sin(up), Math.sin(a) * Math.cos(up)).transformDirection(group.matrixWorld);
+          ray.set(eye, dir);
+          expect(ray.intersectObject(sky).length, `eye ${x},${z} yaw ${k}/16 up ${up}`).toBeGreaterThan(0);
+        }
+      }
+    }
   });
 
   test('it holds grass and open sky, in few draws, and the slope falls away from the door', () => {
