@@ -10,6 +10,7 @@ import { hasFlag, specialNews, type PeopleState } from '../people/state';
 import { DutyRunner, START_STATIONS, TASKS, taskAt, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
 import { BedsView } from '../render/crops';
 import { taskPanel, type TaskPanelState } from '../ui/taskHud';
+import type { DutyGuideView, GuideTask } from './guide';
 import type { Interaction, UseAnchor } from './interact';
 import type { RunSystem, StepFrame } from './system';
 
@@ -299,6 +300,38 @@ export class DutySystem implements RunSystem {
     const run = this.runner.run, flash = this.flash && this.now < this.flash.until ? this.flash.kind : null;
     this.host.panel.show(run ? taskPanel(run, this.now - this.startedAt, flash, { repair: this.repair.label }) : null);
     this.host.dutyLine(this.line());
+  }
+
+  /**
+   * What the guide reads of the duties at `tp` (game/guide, for the HUD's Today card), for the player at `from`: today's
+   * duty and whether it is known and done, a run day, the running task with where its places stand, and the station
+   * with work for today's duty nearest `from`, with what E there begins. It only reads, as draw() does: the day's duty
+   * and repair are the last step's.
+   */
+  guideView(tp: TimePoint, from: Pt): DutyGuideView {
+    const day = tp.day, on = working(tp) && this.day === day;
+    const duty = on ? this.duty : null, known = this.knownOn === day, done = this.doneOn === day;
+    const run = this.runner.run;
+    let start: DutyGuideView['start'] = null;
+    if (duty && !run && known && !done) {
+      const st = this.host.people, patient = lyingHurt(this.host.crowd.sim.poses);
+      let best = Infinity;
+      for (const id of START_STATIONS) {
+        const task = taskAt(id, st, day, patient !== null);
+        if (task === null || TASKS[task].duty !== duty) continue;
+        const at = this.spot(id, tp), d = Math.hypot(at.x - from.x, at.z - from.z);
+        if (d >= best) continue;
+        best = d;
+        start = { x: at.x, z: at.z, station: id, prompt: BEGIN[task]({ patient, repair: this.repair }) };
+      }
+    }
+    const task: GuideTask | null = run && {
+      def: run.def, title: dutyLabel(run.def.duty), stepIndex: run.stepIndex, progress: run.progress, target: run.target,
+      carrying: run.carrying, spot: (at) => this.spot(this.resolve(at), tp), repair: this.repair.label,
+    };
+    return {
+      duty, label: duty && dutyLabel(duty), known, done, runDay: on && this.runsToday(day), task, start, board: this.spot('board', tp),
+    };
   }
 
   dispose(): void {

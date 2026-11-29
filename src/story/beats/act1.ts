@@ -14,6 +14,7 @@ import { cleanName, suggestName } from '../names';
 import {
   crossedGate, firstRunRoute, firstRunSeconds, gatesShutIn, insideGate, type FirstRunRoute, type GateLine,
 } from '../sites';
+import { gateTarget, personTarget } from '../targets';
 import { earlyFlash, fastPass, passScenes } from '../testHooks';
 
 // Act 1's beats (Phase 4, beats 3 to 6): the first night, finding your place among the duties, the gate blocks, the
@@ -164,6 +165,12 @@ function testBeat(memo: Memo): Beat {
         out.push({ kind: 'scene', id: 'testIntro', site: { site: COURSE.post } });
       }
     },
+    /** For the guide while the test is open: Mara, who sets it, then the start post where it is run. */
+    hud(c) {
+      if (missionStatus('test', flagsOf(c), dayOf(c)) !== 'open') return {};
+      const target = hasFlag(c.people, F.test) ? { x: COURSE.post.x, z: COURSE.post.z, label: 'start line', mission: 'test' as const } : personTarget(c, 'mara', 'test');
+      return target ? { target } : {};
+    },
   };
 }
 
@@ -307,6 +314,17 @@ function firstRunBeat(): Beat {
       const g = way.route.gate;
       const at = insideGate(g, MARA_BACK);
       return [{ id: 'mara', role: { kind: 'hold', spot: { x: at.x, z: at.z, yaw: outYaw(g) } } }];
+    },
+    /** For the guide: Mara waiting at her gate, then the landmark she leads to, then that gate again on the way back. */
+    hud(c) {
+      const way = offered(c) ? routeFor(c) : null;
+      if (!way) return {};
+      if (state === 'guiding') {
+        return { target: reached ? gateTarget(way.route.gate, 'firstrun') : { ...way.landmark, label: 'first landmark', mission: 'firstrun' } };
+      }
+      if (state !== 'idle' || c.tp.phase !== 'day' || c.tp.t >= CONFIG.FIRST_RUN.waitUntil) return {};
+      const at = insideGate(way.route.gate, MARA_BACK);
+      return { target: { x: at.x, z: at.z, label: 'Mara', mission: 'firstrun' } };
     },
   };
 }
