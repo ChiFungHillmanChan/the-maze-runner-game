@@ -220,9 +220,12 @@
   .journal-tabs {
     grid-area: 2 / 2;
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: flex-start;
     gap: 2px;
     margin: 0;
+    padding: 0;
+    box-shadow: none;
   }
 
   /* While the pen is on the map every tab but Map is shut, so the column drops them: the six of them would push the
@@ -271,6 +274,16 @@
     height: 28px;
     padding: 0 6px;
     font-size: 14px;
+  }
+
+  /* A finger's zoom buttons and ✕ here: 32 px, the compact floor (the stack has the room in its strip). */
+  .touch-mode .journal-zoom-button {
+    min-width: 32px;
+    height: 32px;
+  }
+
+  .touch-mode .journal-close {
+    height: 32px;
   }
 
   .journal-pen-bar {
@@ -420,6 +433,21 @@
 
   .journal-person-special {
     font-size: calc(11px * var(--fit));
+  }
+
+  .journal-person {
+    column-gap: calc(8px * var(--fit));
+    padding: calc(4px * var(--fit)) calc(7px * var(--fit));
+  }
+
+  .journal-person-initial {
+    width: calc(26px * var(--fit));
+    height: calc(26px * var(--fit));
+    font-size: calc(14px * var(--fit));
+  }
+
+  .journal-person-duty {
+    font-size: calc(12px * var(--fit));
   }
 
   /* The exit panel, a size smaller all through. */

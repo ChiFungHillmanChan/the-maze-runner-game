@@ -49,11 +49,19 @@
   max-width: 40em;
   margin-bottom: 0.7em;
   padding-top: 5px;
-  border-top: 1px solid rgba(42, 29, 18, 0.25);
+  border-top: 1px solid var(--c-journal-rule);
+  overflow-wrap: anywhere;
 }
 
 .journal-mission-title {
   font-size: 17px;
+  font-weight: 600;
+}
+
+/* An open mission is marked in red pencil down its left side; a done one is struck through and faint. */
+.journal-mission.open {
+  padding-left: 10px;
+  box-shadow: inset 2px 0 0 var(--c-pencil);
 }
 
 .journal-mission-objective {
@@ -71,7 +79,7 @@
 .journal-overheard {
   margin-top: 0.8em;
   padding-top: 5px;
-  border-top: 1px solid rgba(42, 29, 18, 0.25);
+  border-top: 1px solid var(--c-journal-rule);
   font-size: var(--hint-size, 13px);
 }
 

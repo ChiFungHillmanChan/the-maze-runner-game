@@ -2,7 +2,7 @@
 .page-overlay {
   position: absolute;
   inset: 0;
-  z-index: 10;
+  z-index: var(--z-panel);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -17,11 +17,12 @@
 .page-sheet {
   width: min(440px, 80vw);
   padding: 26px 32px 18px;
-  background: #e6d6b2;
-  color: #2a1d12;
-  border-radius: 3px;
-  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6), inset 0 0 40px rgba(110, 80, 40, 0.35);
-  font: italic 17px/1.5 Georgia, 'Times New Roman', serif;
+  background: var(--c-paper-2);
+  color: var(--c-ink);
+  border-radius: var(--r-1);
+  box-shadow: var(--sh-journal-sheet);
+  font: italic 17px/1.5 var(--font-serif);
+  overflow-wrap: anywhere;
   transform: rotate(-1deg);
 }
 
@@ -55,8 +56,8 @@
 .page-close {
   margin-top: 14px;
   text-align: right;
-  font: 12px system-ui, sans-serif;
-  opacity: 0.55;
+  font: 12px var(--font-ui);
+  opacity: 0.6;
 }
 
 /* The Chart House board, read where it hangs: a pinned sheet over the view, clear of the HUD's top row. It holds nobody
@@ -66,7 +67,7 @@
 .chart-board {
   position: absolute;
   inset: 0;
-  z-index: 5;
+  z-index: var(--z-journal);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -86,15 +87,18 @@
   overflow: hidden;
   box-sizing: border-box;
   padding: 18px 26px 12px;
-  background: #ddd0ac;
-  color: #2a1d12;
-  border-radius: 2px;
-  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6), inset 0 0 40px rgba(110, 80, 40, 0.35);
-  font: calc(15px * var(--fit)) / 1.4 Georgia, 'Times New Roman', serif;
+  background: var(--c-paper-3);
+  color: var(--c-ink);
+  border-radius: var(--r-1);
+  box-shadow: var(--sh-journal-sheet);
+  font: calc(15px * var(--fit)) / 1.4 var(--font-serif);
+  overflow-wrap: anywhere;
 }
 
 .chart-board-title {
   margin-bottom: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--c-journal-rule);
   font-size: 13px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -108,8 +112,8 @@
 .chart-board-foot {
   margin-top: 10px;
   text-align: right;
-  font: 12px system-ui, sans-serif;
-  opacity: 0.55;
+  font: 12px var(--font-ui);
+  opacity: 0.6;
 }
 
 /* The keys on a desktop, the tap in touch mode. */
