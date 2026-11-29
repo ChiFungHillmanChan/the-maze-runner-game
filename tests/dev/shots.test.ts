@@ -18,11 +18,14 @@ import { SIDE_UNIT, edgeCells } from '../../src/core/grid';
 import { YARD_GATES, placedShare } from '../../src/render/gfx/placedFog';
 import { placeShare } from '../../src/render/maze/pure/shade';
 import { trapCellOk } from '../../src/story/sites';
+import { sceneFrame } from '../../src/story/scene';
+import { sceneFor } from '../../src/story/scenes';
 import { HUSK_FAR_DEPTHS, HUSK_FAR_VIEWS, huskDepths } from '../../src/dev/shots';
 import { FOLLOWS, NIGHT_TWIN_VIEWS, greenRule, twinFault, washOf, type ShotName, type TwinReading } from '../../src/dev/shots';
 import { DAWN_INFO, DUSK_TRACK, TRACK_SLACK, TRACK_VIEWS, clockOff, trackFaults, trackName } from '../../src/dev/shots';
 import { envLine, heldAt, hideHerd, jump, leaderFault, twinReading, viewTurn } from '../../src/dev/shots';
 import { allRisen } from '../../src/dev/shots';
+import { BURN_AT, burnStill, burnStillFaces, clearOfHusk } from '../../src/dev/shots';
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
 import { grassShare } from '../../src/render/gfx/paint/baseMask';
 import type { Game } from '../../src/game/Game';
@@ -1214,6 +1217,53 @@ describe("wind-talk-a's crops, from FIRESIDE facing CAMPFIRE (the base's own lay
       expect(p.y).toBeLessThan(0.55 + 2.2); // the hut's plinth and wall
     }
     expect(TALK_STILL.y0).toBeGreaterThan(0.6); // above the grass
+  });
+});
+
+describe("wind-burn-a's `still`, from the burn scene's real camera at BURN_AT", () => {
+  // The default shot: 1512 x 945 CSS px (scripts/shots.mjs; dpr 2 doubles both, and the projection is the same).
+  const W = 1512, H = 945, BURN_EYE_BACK = 1.3, BURN_HUSK_OUT = 1.2;
+  /** The mist sheets' top: a sheet's centre is at most 0.55 + 0.5 m up, it is 1.3 + 0.6 m tall, and it drifts 0.08 m (render/maze/pure/kit's mist, render/maze/mist). */
+  const MIST_TOP = 0.55 + 0.5 + (1.3 + 0.6) / 2 + 0.08;
+  const sides = [['N', 0, -1], ['E', 1, 0], ['S', 0, 1], ['W', -1, 0]] as const;
+  /** The camera the cutscene player places for the trap at (x, z) facing out along (ux, uz), `at` s into the scene (render/scene's placeCamera). */
+  const burnView = (x: number, z: number, ux: number, uz: number, at = BURN_AT) => {
+    const trap = { x, z, yaw: Math.atan2(ux, -uz) }, spot = { x: 0, z: 0, yaw: 0 };
+    const f = sceneFrame(sceneFor('huskBurns'), at, { player: spot, npc: () => spot, place: () => spot, site: { trap } });
+    const camera = new THREE.PerspectiveCamera(f.cam.fov, W / H, 0.1, 1000);
+    camera.position.set(f.cam.x, f.cam.y, f.cam.z);
+    camera.lookAt(f.cam.lookX, f.cam.lookY, f.cam.lookZ);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+    return camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse).elements;
+  };
+  const traps = [[0, 0], [-72.5, 31.3]] as const;
+
+  test.each(sides.flatMap(([name, ux, uz]) => traps.map(([x, z]) => [name, x, z, ux, uz] as const)))(
+    'the dead end opening %s, its trap at (%d, %d): the picked face is wholly in the frame, above the mist, on a side wall inside the dead end\'s cell',
+    (_name, x, z, ux, uz) => {
+      const hx = x + ux * BURN_HUSK_OUT, hz = z + uz * BURN_HUSK_OUT;
+      for (const at of [BURN_AT, BURN_AT + 0.1]) {
+        const vp = burnView(x, z, ux, uz, at);
+        const still = burnStill({ x, z, ux, uz }, clearOfHusk({ ux, uz, hx, hz }, vp, W, H));
+        expect(still, `no face of the side walls is in the frame ${at} s in`).not.toBeNull();
+        expect(wholeIn(still!, vp, W, H)).toBe(true);
+        for (const p of still!) {
+          expect(p.y).toBeGreaterThan(MIST_TOP);
+          const along = (p.x - x) * ux + (p.z - z) * uz, across = Math.abs((p.x - x) * -uz + (p.z - z) * ux);
+          expect(across).toBeCloseTo(WALL_FACE, 6); // on a side wall's face
+          expect(Math.abs(along)).toBeLessThanOrEqual(WALL_FACE + 1e-9); // within the dead end's own cell (its walls are certain there)
+        }
+      }
+    },
+  );
+  test('every candidate face stays above the mist and inside the dead end\'s cell, both sides', () => {
+    const faces = burnStillFaces({ x: 0, z: 0, ux: 0, uz: -1 });
+    expect(new Set(faces.map((f) => Math.sign(f[0].x))).size).toBe(2);
+    for (const p of faces.flat()) {
+      expect(p.y).toBeGreaterThan(MIST_TOP);
+      expect(Math.abs(p.z)).toBeLessThanOrEqual(WALL_FACE + 1e-9);
+    }
   });
 });
 
