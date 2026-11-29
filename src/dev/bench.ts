@@ -1,16 +1,27 @@
 import { CONFIG } from '../config';
+import { SPAWN } from '../core/baseLayout';
 import { DIRS, MID, canPass, cellCenter, cellIdx, cellXY, neighbor, type Dir, type Walls } from '../core/grid';
 import { wallsAt } from '../core/timeline';
 import type { TimePoint } from '../core/clock';
 import type { Game } from '../game/Game';
+import { continueTime } from '../game/runFlow';
+import { burnHideAt } from '../game/story';
+import type { Spot } from '../people/places';
 import { HERD_NAME } from '../render/husk/herd';
 import type { Device, GraphicsValues, Preset } from '../render/gfx/settings';
+import type { ExitProp } from '../render/props';
+import { exitSites } from '../story/beats/final';
+import type { SceneId } from '../story/ids';
 import { completeMission } from '../story/missions';
+import type { SceneCall } from '../story/scene';
+import { sceneFor } from '../story/scenes';
+import type * as Shots from './shots';
 
 // The benchmark (dev server only: main.ts runs it for ?bench=1&preset=<p>, scripts/bench.sh drives it): one New Game on
 // a fixed seed, how long its start takes to settle, then its scenes timed frame by frame. Each scene is a spot, a time
 // of day and a view (maze-run, a path: a sprint and a jump; maze-husks, a wave with six Husks; maze-night90, the night's
-// full 90), so a later stage's cost shows as a change from this baseline. It reads only what Game exposes
+// full 90; story, four of the story's scenes filmed through the cutscene player, timed over their own length), so a
+// later stage's cost shows as a change from this baseline. It reads only what Game exposes
 // (clock, player, night, world, run) and ends by logging one `BENCH {json}` line for the script to find, and by showing
 // the same rows on the page (a `<pre>`), for a device run read without DevTools. The maths is
 // pure and tested (tests/dev/bench.test.ts); the rest needs a browser. Run it only on a throwaway browser profile
@@ -56,6 +67,10 @@ export interface PhaseReport {
   markMs?: number;
   /** Only for a scene with a `markMs`: the longest frame without that one. */
   worstOtherMs?: number;
+  /** Only for a scene with a verdict: its own row under its numbers (story: each film's end, frames and worst, and what it leaves out). */
+  line?: string;
+  /** Only for a void scene: why its numbers are not to be read, said on its row (story: a film that did not run to its end). */
+  voided?: string;
 }
 
 const round2 = (x: number): number => Math.round(x * 100) / 100;
@@ -218,17 +233,22 @@ export function benchDevice(screenShortSide: number, windowShortSide: number): D
 
 const nextFrame = (): Promise<number> => new Promise((resolve) => requestAnimationFrame(resolve));
 
+/** What a scene's timed frames are counted into: the renderer whose counts tallyFrame reads, the arrays made once a scene before its window, and the herd's mesh. */
+export interface FrameStats {
+  renderer: Game['view']['renderer'];
+  calls: number[];
+  tris: number[];
+  packed: number[];
+  herd: { readonly count: number } | null;
+}
+
 /**
  * The frame intervals (ms) of the next `ms`, each frame running `each(progress 0..1)` after the game's own callback in
  * it (splitMark); the first frame only starts the clock, so what came before the window is not in it. `stats`, if
  * given, hears each frame's draw calls and triangles (tallyFrame) and the herd's packed count: its arrays are made once
  * a scene, before the window.
  */
-async function collect(
-  ms: number,
-  each?: (progress: number) => void,
-  stats?: { renderer: Game['view']['renderer']; calls: number[]; tris: number[]; packed: number[]; herd: { readonly count: number } | null },
-): Promise<number[]> {
+async function collect(ms: number, each?: (progress: number) => void, stats?: FrameStats): Promise<number[]> {
   const out: number[] = [];
   const first = await nextFrame();
   let prev = first;
@@ -359,6 +379,28 @@ export interface Phase {
   markMs?(): number;
   /** What the scene says of itself on its BENCH-STEP lines (maze-husks: how many Husks came out, where it stands, whether it jumped). */
   note?(): string;
+  /** The story's scenes the scene films, in order (story): what its course plays. */
+  films?: readonly SceneId[];
+  /**
+   * The scene is timed over a course of its own instead of PHASE_MS (story): the timed window lasts while the course
+   * runs, and times only the frames it says are its own (a film on screen), not its set-ups between them; `each` is not run.
+   */
+  course?(game: Game): Course;
+  /**
+   * What the scene's row says of it beside its numbers, once it is timed (story): a row of its own under them, and why
+   * the numbers are void, or null when they stand. benchLines prints both, so the page's rows carry them too.
+   */
+  verdict?(): { line: string; voided: string | null };
+}
+
+/** A scene's own course (Phase.course): run through once, its set-ups between its takes included. */
+export interface Course {
+  /** Plays the course through, a frame at a time; resolves at its end. */
+  run(): Promise<void>;
+  /** Whether the frame just drawn is one of the course's takes (a film on screen): only those are timed. */
+  timing(): boolean;
+  /** A frame it timed, `ms` long: the course's own account of its takes (the story's films), on exactly the row's frames. */
+  timed(ms: number): void;
 }
 
 const at = (game: Game, x: number, z: number, yaw: number, pitch: number): void => {
@@ -597,6 +639,257 @@ export function mazeNight90Phase(next: () => Promise<number> = nextFrame): Phase
   };
 }
 
+/** The story's scenes the story phase films (C9), in order: the trailer (the shaft), the trap's burn, the core door's socket, then the ending. */
+const STORY_FILMS = ['trailer', 'huskBurns', 'coreDoor', 'ending'] as const satisfies readonly SceneId[];
+type StoryFilm = (typeof STORY_FILMS)[number];
+/** How long a film may take to start, and to run on past its own length, before the story phase notes it and goes on. */
+export const FILM_WAIT_MS = 10_000;
+/** Frames a night film's set-up runs after its clock jump before it clears the Husks: the night's own spawn comes at the first step after it (nightFlow.sync), as in dev/shots' jump. */
+const CLEAR_FRAMES = 3;
+/**
+ * How a film went, for the story phase's note and its row: to come (or playing), watched to its end, skipped (an anchor
+ * it could not place), never started, not ended in time, or thrown (its set-up or its play failed; `why` says how).
+ */
+type FilmEnd = 'pending' | 'end' | 'skipped' | 'unstarted' | 'unended' | 'threw';
+/** What the story phase leaves out of play, said on its row: the real ending's cue walks the people who got out (final.ts's `crowd`). */
+export const STORY_LEAVES_OUT = "the ending without its walking column (none staged, as in dev/shots' ending views)";
+/** Ivo's cells, which Part C's close-ups take (partCSite): the socket's site needs none. */
+const NO_RESCUE = { ivo: 0, cache: 0 };
+
+/** What the story phase stages its films with, from dev/shots: the burn's staging and its Husk's hold, and the socket's site. */
+type Staging = Pick<typeof Shots, 'RISE_LIMIT_MS' | 'burnStage' | 'holdHusk' | 'partCSite' | 'untilRisen'>;
+/**
+ * dev/shots, taken when the story phase runs, never as this module loads: shots imports this module, and reads its
+ * FIRESIDE as it loads, so a static import here would load shots first, before FIRESIDE is set. Dev only, as the bench
+ * is: a production build drops the import with the branch, so it keeps neither module.
+ */
+const staging = (): Promise<Staging> => (import.meta.env.DEV ? import('./shots') : Promise.reject(new Error('the bench is dev only')));
+
+/** Where and when the story phase films a scene (filmSet). */
+interface FilmSet {
+  tp: TimePoint;
+  call: SceneCall;
+  /** Where the player stands for it: the maze's near detail follows them. */
+  stand: Spot;
+  /** The burn's Husk (huskBurns only): held at (x, z) in the trap's fire, facing (tx, tz). */
+  husk?: { x: number; z: number; tx: number; tz: number };
+}
+
+/**
+ * Where and when the story phase films `id`, as its beat plays it, on the sites dev/shots' views shoot: the clock, the
+ * scene's call with the beat's own site, and where the player stands.
+ * - The trailer at a New Game's start (continueTime: day 1's morning), the player at SPAWN by the hatch.
+ * - The rest at nightfall. The burn staged as husk-burns stages it (shots' burnStage): the trap in the dead end nearest
+ *   the north gate, a Husk held in its fire, the player at the scene's eye behind it; its first burn, the one that drops
+ *   a core (fire.ts passes `site` then).
+ * - The core door's socket on story-socket's site (shots' partCSite, fire.ts's socketSite).
+ * - The ending on the exit's own sites (final.ts's exitSites) with no walking column (STORY_LEAVES_OUT), the player in
+ *   the exit cell facing out, in the final run's held night (Game draws it in the morning's light from the frame after
+ *   the slope first shows).
+ */
+function filmSet(world: Game['world'], run: Game['run'], id: StoryFilm, { burnStage, partCSite }: Staging): FilmSet {
+  switch (id) {
+    case 'trailer':
+      return { tp: continueTime(0), call: { id }, stand: { x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw } };
+    case 'huskBurns': {
+      const { trap, husk, eye } = burnStage(wallsAt(world, NIGHTFALL, run));
+      return { tp: NIGHTFALL, call: { id, site: { trap, site: trap } }, stand: eye, husk: { ...husk, tx: eye.x, tz: eye.z } };
+    }
+    case 'coreDoor': {
+      const site = partCSite('story-socket', world, wallsAt(world, NIGHTFALL, run), NO_RESCUE);
+      return { tp: NIGHTFALL, call: { id, site }, stand: site.socket! };
+    }
+    case 'ending': {
+      const site = exitSites(world.exit), centre = cellCenter(world.exit.cell);
+      return { tp: NIGHTFALL, call: { id, site }, stand: { x: centre.x, z: centre.z, yaw: site.exit!.yaw } };
+    }
+  }
+}
+
+/** The burn's Husk while its film is set up and played: its id, the hold's release (shots' holdHusk), and whether it is hidden yet. */
+interface HeldHusk {
+  id: number;
+  release(): void;
+  hidden: boolean;
+}
+
+/**
+ * Puts the run where `set` films: the player stood at its spot and the clock jumped to its time; after a night jump,
+ * CLEAR_FRAMES frames and the night's Husks cleared, so the films time the story's pieces and not a herd's rise
+ * (maze-night90 times that). For the ending, the exit door is down first, as the run's panel win leaves it. For the burn,
+ * its Husk is brought out and held in the fire until it stands (shots' holdHusk and untilRisen), and handed back held.
+ */
+async function setUp(game: Game, set: FilmSet, { RISE_LIMIT_MS, holdHusk, untilRisen }: Staging): Promise<HeldHusk | null> {
+  at(game, set.stand.x, set.stand.z, set.stand.yaw, 0);
+  game.clock.jumpTo(set.tp);
+  if (set.tp.phase === 'night') {
+    await frames(CLEAR_FRAMES);
+    game.night.clear();
+  }
+  if (set.call.id === 'ending') {
+    const exit = game.view.scene.getObjectByName('exit') as ExitProp | undefined;
+    if (typeof exit?.setOpen !== 'function') throw new Error('the exit door is not in the scene');
+    exit.setOpen(1);
+  }
+  if (!set.husk) return null;
+  const { x, z, tx, tz } = set.husk;
+  const release = holdHusk(game, x, z, tx, tz);
+  const held = { id: game.night.husks.at(-1)!.id, release, hidden: false };
+  try {
+    await untilRisen(game, RISE_LIMIT_MS);
+  } catch (e) {
+    release();
+    throw e;
+  }
+  return held;
+}
+
+/** One film's account: how it went (and why, if it threw), and its timed frames and worst one, as collectCourse timed them. */
+interface FilmAccount {
+  id: StoryFilm;
+  end: FilmEnd;
+  why: string;
+  frames: number;
+  worstMs: number;
+}
+
+const filmNote = (f: FilmAccount): string => `${f.id}=${f.end}${f.why ? `(${f.why})` : ''},${f.frames}f,${f.worstMs.toFixed(2)}ms`;
+
+/**
+ * story (C9): four of the story's scenes, filmed in turn through the run's own cutscene player as a player sees them,
+ * each from 0 to its end on the frames' real seconds (dev/shots' filmScene, but never held): the trailer (the shaft),
+ * the trap's burn (huskBurns: its light-up and the burn, a Husk in the fire as husk-burns has it), the core door's
+ * socket (coreDoor) and the ending (with no walking column: STORY_LEAVES_OUT).
+ * - `set` puts the run where the trailer films, and the bench's settle follows. The course then plays the films, each
+ *   one after the first set up (setUp) and settled for SETTLE_MS, untimed, first.
+ * - collectCourse times only the frames a film is on screen in (`timing`), and hands each to the film's account
+ *   (`timed`): the row's frames are the films' frames, exactly.
+ * - The burn's Husk is hidden at the scene's first flash, as the story hides the Husk its cue names (StorySystem's
+ *   hideBurnt, at burnHideAt), but a frame later: the bench hears the frame after it is drawn, under the white flash.
+ *   It is let go and cleared once its film is over.
+ * - While the course runs the story never hears one of these films end (filmScene's rule: it would follow the trailer
+ *   with the arrival, and the ending's end ends the run).
+ * - A film that throws, never starts or never ends is noted, and the course goes on to the next: it never throws
+ *   itself, so the bench's earlier rows still print. A film that will not end of itself (stale) is run to its end in the
+ *   frame it plays, as filmScene releases its held one: the player's advance is wrapped for that, and only once one has
+ *   gone stale. Its hooks are put back after, unless a stale film is still queued or playing (its row says so).
+ * - `verdict` puts each film's note on a row of its own under the story's row, and VOID on the row itself (benchLines)
+ *   for any film that did not run to its end.
+ * Last in PHASES, as once the ending's slope has shown the run is drawn in the morning's light to its end.
+ */
+export function storyPhase(): Phase {
+  const films: FilmAccount[] = STORY_FILMS.map((id) => ({ id, end: 'pending', why: '', frames: 0, worstMs: 0 }));
+  /** The film the course is on, from just before it is asked for until it is seen over: its frames on screen are its takes. */
+  let filming: FilmAccount | null = null;
+  /** The films asked for that will not end of themselves (unstarted, unended, or thrown on after asking), until they end. */
+  const stale = new Set<SceneId>();
+  const threw = (f: FilmAccount, e: unknown): void => {
+    f.end = 'threw';
+    f.why = e instanceof Error ? e.message : String(e);
+    console.warn(`[shiftwall] the bench's story phase: ${f.id} threw`, e);
+  };
+  return {
+    name: 'story',
+    films: STORY_FILMS,
+    note: () => films.map((f) => (f.end === 'pending' ? `${f.id}=pending` : filmNote(f))).join(' '),
+    verdict() {
+      const off = films.filter((f) => f.end !== 'end').map((f) => `${f.id} ${f.end}${f.why ? `: ${f.why}` : ''}`);
+      if (stale.size > 0) off.push(`still queued or playing: ${[...stale].join(', ')}`);
+      return { line: `films ${films.map(filmNote).join(' ')}; ${STORY_LEAVES_OUT}`, voided: off.length > 0 ? off.join('; ') : null };
+    },
+    async set(game) {
+      for (const f of films) Object.assign(f, { end: 'pending' satisfies FilmEnd, why: '', frames: 0, worstMs: 0 });
+      filming = null;
+      stale.clear();
+      game.night.god = true;
+      try {
+        const shots = await staging();
+        await setUp(game, filmSet(game.world, game.run, STORY_FILMS[0], shots), shots);
+      } catch (e) {
+        threw(films[0], e);
+      }
+    },
+    course: (game) => ({
+      timing: () => filming !== null && game.cutscene.playingId === filming.id,
+      timed(ms) {
+        if (!filming) return;
+        filming.frames++;
+        filming.worstMs = Math.max(filming.worstMs, ms);
+      },
+      async run() {
+        const cut = game.cutscene, { onDone } = cut;
+        let own: Game['cutscene']['advance'] | null = null; // the player's advance, once a stale film is to be run out
+        let now = 0;
+        const tick = async (): Promise<number> => (now = await nextFrame());
+        const settle = async (ms: number): Promise<void> => {
+          for (const from = await tick(); now - from < ms; ) await tick();
+        };
+        const goneStale = (f: FilmAccount): void => {
+          stale.add(f.id);
+          if (own) return;
+          const advance = (own = cut.advance);
+          cut.advance = (realDt) => advance.call(cut, cut.playingId !== null && stale.has(cut.playingId) ? Number.MAX_SAFE_INTEGER : realDt);
+        };
+        cut.onDone = (id, skipped, ended) => {
+          const f = films.find((x) => x.id === id);
+          if (!f) return onDone?.(id, skipped, ended);
+          if (f.end === 'pending') f.end = skipped ? 'skipped' : 'end';
+          stale.delete(id);
+        };
+        const film = async (f: FilmAccount, first: boolean, shots: Staging): Promise<void> => {
+          let held: HeldHusk | null = null, asked = false;
+          try {
+            const set = filmSet(game.world, game.run, f.id, shots);
+            if (!first) {
+              held = await setUp(game, set, shots);
+              await settle(SETTLE_MS);
+            }
+            const hideAt = held ? burnHideAt(sceneFor(f.id)) : Infinity, lengthMs = sceneFor(f.id).length * 1000;
+            filming = f;
+            cut.play(set.call);
+            asked = true;
+            for (let from = now, shown = false; f.end === 'pending'; ) {
+              await tick();
+              if (cut.playingId === f.id) {
+                shown = true;
+                if (held && !held.hidden && (cut.sceneTime() ?? 0) >= hideAt) {
+                  game.night.hideHusk(held.id);
+                  held.hidden = true;
+                }
+              } else if (shown || f.end !== 'pending') break; // it ended, watched or skipped: onDone said how
+              if (!shown && now - from > FILM_WAIT_MS) f.end = 'unstarted';
+              else if (now - from > lengthMs + FILM_WAIT_MS) f.end = 'unended';
+            }
+          } catch (e) {
+            threw(f, e);
+          } finally {
+            filming = null;
+            if (asked && (f.end === 'unstarted' || f.end === 'unended' || f.end === 'threw')) goneStale(f);
+            if (held) {
+              held.release();
+              game.night.hideHusk(null);
+              game.night.clear(); // the burnt Husk goes, as the beat removes it once its scene is over
+            }
+          }
+        };
+        try {
+          const shots = await staging();
+          await tick();
+          for (const [i, f] of films.entries()) if (f.end === 'pending') await film(f, i === 0, shots);
+        } catch (e) {
+          threw(films.find((f) => f.end === 'pending') ?? films[films.length - 1], e); // never thrown on: the earlier rows still print
+        } finally {
+          filming = null;
+          if (stale.size === 0) {
+            cut.onDone = onDone;
+            if (own) cut.advance = own;
+          }
+        }
+      },
+    }),
+  };
+}
+
 export const PHASES: readonly Phase[] = [
   {
     name: 'base-noon',
@@ -628,6 +921,7 @@ export const PHASES: readonly Phase[] = [
   mazeRunPhase(),
   huskWavePhase(),
   mazeNight90Phase(),
+  storyPhase(), // last: once the ending's slope has shown, the run keeps its morning light to the run's end (Game's beyondShown)
 ];
 
 /** What the page logs after `BENCH `: the start, each scene and what each was drawn with, in the order of PHASES. */
@@ -641,6 +935,7 @@ export interface BenchReport {
 /**
  * The rows scripts/bench.sh prints, one place for them: the start row, the header, and a row a scene. A scene with a
  * mark gets two: its own, whose worst_ms is the worst of the other frames, then its by-design frame on a row of its own.
+ * A void scene says VOID and why on its own row, after its fps; a scene with a verdict line gets it on a row under its own.
  */
 export function benchLines(report: BenchReport): string[] {
   const { start: s } = report;
@@ -654,11 +949,13 @@ export function benchLines(report: BenchReport): string[] {
     const c = report.checks[i];
     const fps = p.avgMs > 0 ? (1000 / p.avgMs).toFixed(1) : '-';
     const worst = p.worstOtherMs ?? p.worstMs;
+    const voided = p.voided === undefined ? '' : `   VOID (${p.voided})`;
     lines.push(
-      `${name} ${p.name.padEnd(16)} ${String(p.frames).padStart(6)} ${p.avgMs.toFixed(2).padStart(8)} ${p.p95Ms.toFixed(2).padStart(8)} ${worst.toFixed(2).padStart(8)} ${fps.padStart(7)}` +
+      `${name} ${p.name.padEnd(16)} ${String(p.frames).padStart(6)} ${p.avgMs.toFixed(2).padStart(8)} ${p.p95Ms.toFixed(2).padStart(8)} ${worst.toFixed(2).padStart(8)} ${fps.padStart(7)}${voided}` +
         `   drawn ${c.drawn}, ${c.megapixels} MP, ${c.husks} husks, calls ${c.calls ? `${c.calls.avg} avg ${c.calls.max} max` : '-'}, tris ${c.triangles.avg} avg ${c.triangles.max} max, packed ${c.packed.avg} avg ${c.packed.max} max | budget ${c.pixelBudget} MP, shadows ${c.shadows}, grass ${c.grass}, limit ${c.fpsLimit}, dynres ${c.dynamicRes}`,
     );
     if (p.markMs !== undefined) lines.push(`${name} ${p.name} jump ${p.markMs} ms (the near detail's full refill, by design: never a regression)`);
+    if (p.line !== undefined) lines.push(`${name} ${p.name} ${p.line}`);
   });
   return lines;
 }
@@ -697,9 +994,39 @@ export function prepareBench(game: Game): void {
 }
 
 /**
+ * The frame intervals (ms) of a scene's own course (Phase.course), from now until it has run: only the frames it times
+ * (Course.timing, asked as each frame ends), each told to the course (Course.timed), `stats` hearing those same frames,
+ * and `drawn` counting the renderer's frames in them. The first frame only starts the clock, as collect's does, and the
+ * course starts in it. A course that throws stops the frames, and its throw is thrown on (the story's never throws).
+ */
+export async function collectCourse(course: Course, stats: FrameStats & { drawn: number }): Promise<number[]> {
+  const out: number[] = [];
+  const { info } = stats.renderer;
+  let prev = await nextFrame(), frame = info.render.frame, over = false;
+  const done = course.run().finally(() => void (over = true));
+  done.catch(() => undefined); // a course that throws stops the frames, then throws below
+  while (!over) {
+    const now = await nextFrame(), drawn = info.render.frame;
+    if (course.timing()) {
+      const ms = now - prev;
+      out.push(ms);
+      course.timed(ms);
+      stats.drawn += drawn - frame;
+      tallyFrame(info, stats.calls, stats.tris);
+      if (stats.herd) stats.packed.push(stats.herd.count);
+    }
+    prev = now;
+    frame = drawn;
+  }
+  await done;
+  return out;
+}
+
+/**
  * Runs the benchmark on a run that has just been started (call it straight after `startRun`, whose `game.start()` is
  * the moment `afterStartMs` counts from): the start's report, then each scene after SETTLE_MS of settling, for
- * PHASE_MS. Logs `BENCH {preset, start, phases, checks, lines}`, shows the same rows on the page (showResult), and returns the scenes.
+ * PHASE_MS (story: over its own course, collectCourse). Logs `BENCH {preset, start, phases, checks, lines}`, shows the
+ * same rows on the page (showResult), and returns the scenes.
  */
 export async function runBench(game: Game, { preset, watch, effective }: BenchOptions): Promise<PhaseReport[]> {
   prepareBench(game); // before the first frame, which is when the story cues the trailer
@@ -714,8 +1041,9 @@ export async function runBench(game: Game, { preset, watch, effective }: BenchOp
     const drawnBefore = renderer.info.render.frame;
     const calls: number[] = [], tris: number[] = [], packed: number[] = []; // once a scene, ahead of the timed window
     const herd = herdMeshOf(game.view.scene);
+    const stats = { renderer, calls, tris, packed, herd, drawn: 0 };
     console.log(stepLine(phase.name, game, phase.note?.()));
-    const intervals = await collect(PHASE_MS, each, { renderer, calls, tris, packed, herd });
+    const intervals = phase.course ? await collectCourse(phase.course(game), stats) : await collect(PHASE_MS, each, stats);
     console.log(stepLine(phase.name, game, phase.note?.()));
     const report = summarise(phase.name, intervals);
     const mark = phase.markMs?.();
@@ -724,11 +1052,13 @@ export async function runBench(game: Game, { preset, watch, effective }: BenchOp
       // markMs is null when the game drew the jump in no frame of the window: then there is no jump row.
       if (markMs !== null) Object.assign(report, { markMs: round2(markMs), worstOtherMs: round2(worstOtherMs) });
     }
+    const verdict = phase.verdict?.();
+    if (verdict) Object.assign(report, { line: verdict.line }, verdict.voided === null ? {} : { voided: verdict.voided });
     phases.push(report);
     const { width, height } = renderer.domElement;
     const { shadows, pixelBudget, fpsLimit, dynamicRes, grass } = effective();
     checks.push({
-      drawn: renderer.info.render.frame - drawnBefore,
+      drawn: phase.course ? stats.drawn : renderer.info.render.frame - drawnBefore,
       megapixels: round2((width * height) / 1e6),
       husks: game.night.husks.length,
       calls: callsOf(calls),
