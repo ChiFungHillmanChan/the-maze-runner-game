@@ -24,11 +24,14 @@ import { VIEW_FOV } from '../render/scene';
 import type { SceneSite } from '../story/beat';
 import type { StagePose } from '../story/director';
 import { completeMission } from '../story/missions';
-import type { SceneCall } from '../story/scene';
-import { SCENES } from '../story/scenes';
-import { trapCellOk } from '../story/sites';
+import type { SceneCall, SceneCue } from '../story/scene';
+import type { SceneId } from '../story/ids';
+import { SCENES, sceneFor } from '../story/scenes';
+import { insideGate, nearestGate, trapCellOk } from '../story/sites';
 import { cacheSpot } from '../story/beats/rescue';
 import { exitSites } from '../story/beats/final';
+import { coreDoorSide } from '../core/sealed';
+import { newRun } from '../core/rules';
 import { placeShare } from '../render/maze/pure/shade';
 import { YARD_GATES, placedShare } from '../render/gfx/placedFog';
 import type { World } from '../core/world';
@@ -74,6 +77,8 @@ export type ShotName =
   | 'maze-dusk' | 'maze-dusk-up' | 'gate-dusk' | 'yard-dusk-tops' | 'corridor-ns-noon' | 'corridor-ns-morning' | 'rescue-dawn-30' | 'rescue-dawn-70'
   | 'corridor-dusk-deep'
   | 'husk-night-10-twin'
+  | 'story-stone' | 'story-slab' | 'story-trap-burnt' | 'story-socket' | 'story-socket-filled' | 'story-timber'
+  | 'ending-out' | 'ending-back' | 'ending-sky' | 'story-programs'
   | (typeof TRACK_VIEWS)[number]
   | (typeof WIND_VIEWS)[number];
 
@@ -146,6 +151,62 @@ export const TRACK_VIEWS = [
 export const WIND_VIEWS = ['wind-talk-a', 'wind-talk-b', 'wind-burn-a', 'wind-burn-b'] as const;
 /** The leaders whose view stays up for their follower (Handover): a wind pair's -a. The twin's pair is undone as before. */
 export const KEEPS: ReadonlySet<ShotName> = new Set<ShotName>(['wind-talk-a', 'wind-burn-a']);
+
+/**
+ * Stage 5 Part C's views (C1), appended after WIND_VIEWS: the story's pieces in close-up, each at its own beat's site and
+ * the moment its scene is at its best (PART_C_AT), then the ending at three more moments, then the story's compile check.
+ * story-stone is the fallen stone (rescueFound's kneel), story-slab the cache's slab as it is dragged (cacheSettle),
+ * story-trap-burnt the trap after the burn (huskBurns), story-socket and story-socket-filled the core door's socket empty
+ * and filled (coreDoor), story-timber the first beam jammed in a gate (finalStart); all at night but the timber, at dusk.
+ * The lit trap is husk-burns (T8_PREVIEWS, at BURN_AT), so it is not shot twice. ending-out has the door behind the camera
+ * as the column walks out, ending-back looks back at the grass, ending-sky is the sky after the cut. story-programs is the
+ * compile check: shot alone on a fresh page (?only=story-programs), it plays the trailer to SHAFT_AT, each close-up's
+ * scene to its moment, then the ending to ending-sky's, and carries the renderer's program count before its first frame
+ * and at its end, as maze-programs does (ShotReading.programs): equal means nothing compiled on the way.
+ */
+export const PART_C_VIEWS = [
+  'story-stone', 'story-slab', 'story-trap-burnt', 'story-socket', 'story-socket-filled', 'story-timber',
+  'ending-out', 'ending-back', 'ending-sky', 'story-programs',
+] as const satisfies readonly ShotName[];
+/** The views the ending's light and open wall outlast: shot last, in this order (shotOrder). */
+export const ENDING_VIEWS = ['ending', 'ending-out', 'ending-back', 'ending-sky', 'story-programs'] as const satisfies readonly ShotName[];
+
+/** A Part C view that shoots one scene: every one but the compile check. */
+type PartCView = Exclude<(typeof PART_C_VIEWS)[number], 'story-programs'>;
+
+/** The first of `id`'s cues `which` takes, by its time: a re-timed scene moves the view with it. */
+function cueTime(id: SceneId, what: string, which: (c: SceneCue) => boolean): number {
+  const cue = sceneFor(id).cues.find(which);
+  if (!cue) throw new Error(`the scene "${id}" has no cue for ${what}`);
+  return cue.t;
+}
+const propCue = (prop: string, state?: string) => (c: SceneCue): boolean => c.kind === 'prop' && c.id === prop && (state === undefined || c.state === state);
+/** The ending's camera keys: the two before its cut are the moments the ending's out and back views stand at; the cut is the sky's. */
+const endingKeys = (): { out: number; back: number; cut: number } => {
+  const keys = sceneFor('ending').camera, cut = keys.findIndex((k) => k.cut);
+  if (cut < 2) throw new Error('the ending has no cut after two camera keys');
+  return { out: keys[cut - 2].t, back: keys[cut - 1].t, cut: keys[cut].t };
+};
+
+/**
+ * Each Part C view's moment, in its scene's own seconds, read from the scene's data (never a literal), so a story re-time
+ * moves the view with it: story-stone two seconds into the kneel (rescueFound's second camera key), story-slab 0.4 s into
+ * the slab's drag (cacheSettle's `slab` sound), story-trap-burnt 0.6 s after the trap is set burnt, story-socket 2 s into
+ * coreDoor (the socket is set empty at 0) and story-socket-filled 1 s after it is set filled, story-timber 1 s after
+ * finalStart's first beam goes in; ending-out and ending-back are the ending's two camera keys before its cut, and
+ * ending-sky is 2 s past the cut.
+ */
+export const PART_C_AT: Readonly<Record<PartCView, number>> = {
+  'story-stone': sceneFor('rescueFound').camera[1].t + 2,
+  'story-slab': cueTime('cacheSettle', 'the slab sound', (c) => c.kind === 'sound' && c.id === 'slab') + 0.4,
+  'story-trap-burnt': cueTime('huskBurns', 'the trap burnt', propCue('trap', 'burnt')) + 0.6,
+  'story-socket': cueTime('coreDoor', 'the socket', propCue('socket')) + 2,
+  'story-socket-filled': cueTime('coreDoor', 'the socket filled', propCue('socket', 'filled')) + 1,
+  'story-timber': cueTime('finalStart', 'the first timber', propCue('timber')) + 1,
+  'ending-out': endingKeys().out,
+  'ending-back': endingKeys().back,
+  'ending-sky': endingKeys().cut + 2,
+};
 
 /**
  * Stage 5 Task 9's far views: a Husk at night with the lantern out, 30, 34 and 36 m down a corridor (huskAt, with stage
@@ -238,13 +299,14 @@ export const SHOTS: readonly ShotName[] = [
   ...NIGHT_TWIN_VIEWS,
   ...TRACK_VIEWS,
   ...WIND_VIEWS,
+  ...PART_C_VIEWS,
 ];
 
 /**
  * The views in the order they are shot: `names` as they come, each follower straight after its leader (FOLLOWS; one
- * whose leader is not in `names` stays where it is), the ending last. The run keeps its morning light, and the outer
- * wall open on the slope, from the ending to its end (Game's beyondShown), so a view shot after it, at night or in
- * front of the shut exit, would show the ending's light and doorway instead of its own.
+ * whose leader is not in `names` stays where it is), the ending's views last (ENDING_VIEWS, in their order). The run keeps
+ * its morning light, and the outer wall open on the slope, from the ending to its end (Game's beyondShown), so a view shot
+ * after it, at night or in front of the shut exit, would show the ending's light and doorway instead of its own.
  */
 export function shotOrder(names: readonly ShotName[]): ShotName[] {
   const led = (n: ShotName): boolean => names.some((l) => FOLLOWS[n] === l);
@@ -253,8 +315,9 @@ export function shotOrder(names: readonly ShotName[]): ShotName[] {
     out.push(n);
     for (const f of names) if (FOLLOWS[f] === n) put(f);
   };
-  for (const n of names) if (n !== 'ending' && !led(n)) put(n);
-  return [...out, ...names.filter((n) => n === 'ending')];
+  const ending = (n: ShotName): boolean => (ENDING_VIEWS as readonly ShotName[]).includes(n);
+  for (const n of names) if (!ending(n) && !led(n)) put(n);
+  return [...out, ...ENDING_VIEWS.filter((n) => names.includes(n))];
 }
 
 /**
@@ -981,6 +1044,10 @@ export async function shootEach<N extends string>(
 
 /** The day every view is on: day 1, whose opening and first night runShots marks seen. */
 const DAY = 1;
+/** The clock of day 1's afternoon, dusk and night, as every view takes them (views() and Part C's sites share them). */
+const AFTERNOON_POINT: TimePoint = { day: DAY, phase: 'day', t: CONFIG.DAY * 0.7 };
+const DUSK_POINT: TimePoint = { day: DAY, phase: 'dusk', t: CONFIG.DUSK / 3 };
+const NIGHT_POINT: TimePoint = { day: DAY, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 };
 /** A view settles for SETTLE_MS and at least this many frames, so a start or a compile that holds the page up is waited out. */
 const SETTLE_FRAMES = 20;
 /** One period of a Husk core's pulse (render/husk's 2.3 rad/s), in ms: how long a view's crops are read for their period means. */
@@ -1997,6 +2064,17 @@ const pageAt = (tp: TimePoint, metres: number): View => async (game) => {
   viewCrops.set('wall', () => face(bx, bz, -nz, nx, GLOW_HALF / 2, PAGE_Y - GLOW_HALF, PAGE_Y + GLOW_HALF));
 };
 
+/**
+ * The dead end nearest the north gate that the burn's trap stands in, placed as story/beats/fire.ts's trapSpot places it:
+ * its centre (`c`), facing out through its one open side (`ux`, `uz` the side's unit, `trap` the site).
+ */
+function burnEnd(walls: ReturnType<typeof wallsAt>): { c: { x: number; z: number }; ux: number; uz: number; trap: { x: number; z: number; yaw: number } } {
+  const end = nearestBy(walls, cellIdx(MID, CONFIG.YARD_MIN - 1), (cell) => DIRS.filter((d) => canPass(walls, cell, d)).length === 1);
+  if (!end) throw new Error('no dead end near the north gate');
+  const c = cellCenter(end.cell), open = DIRS.find((d) => canPass(walls, end.cell, d))!, [ux, uz] = SIDE_UNIT[open];
+  return { c, ux, uz, trap: { x: c.x, z: c.z, yaw: Math.atan2(ux, -uz) } };
+}
+
 /** The burn's moment (huskBurns): its Husk in the fire after "It's right there", before the first flash hides it. */
 export const BURN_AT = 2;
 /** How far out of the dead end from the trap's centre the burn's Husk stands: in the fire (FIRE.burnRadius is 1.5 m). */
@@ -2013,11 +2091,7 @@ const BURN_EYE_BACK = 1.3;
  */
 const huskBurns = (tp: TimePoint, wind = false): View => async (game) => {
   await jump(game, tp);
-  const walls = wallsAt(game.world, tp, game.run);
-  const end = nearestBy(walls, cellIdx(MID, CONFIG.YARD_MIN - 1), (cell) => DIRS.filter((d) => canPass(walls, cell, d)).length === 1);
-  if (!end) throw new Error('no dead end near the north gate');
-  const c = cellCenter(end.cell), open = DIRS.find((d) => canPass(walls, end.cell, d))!, [ux, uz] = SIDE_UNIT[open];
-  const trap = { x: c.x, z: c.z, yaw: Math.atan2(ux, -uz) };
+  const { c, ux, uz, trap } = burnEnd(wallsAt(game.world, tp, game.run));
   const ex = c.x - ux * BURN_EYE_BACK, ez = c.z - uz * BURN_EYE_BACK, hx = c.x + ux * BURN_HUSK_OUT, hz = c.z + uz * BURN_HUSK_OUT;
   stand(game, ex, ez, yawToward(ex, ez, hx, hz), 0);
   const stop = holdHusk(game, hx, hz, ex, ez);
@@ -2199,6 +2273,77 @@ const emberBurrow = (tp: TimePoint): View => async (game) => {
 /** The ending's anchors: the doorway, and the grass beyond it, as the story's own exitSites places them (story/beats/final.ts). */
 export function endingSite(exit: ExitPlacement): SceneSite {
   return exitSites(exit);
+}
+
+/**
+ * Where a Part C view puts its scene: its beat's own site, copied by the beat's source line as endingSite copies the
+ * ending's (review S12). `rescue` is Ivo's cell and the cache's, as the beat takes them from rescueSite. Walls are
+ * night's, on a fresh run: a cache's mouth and the trap's dead end are the same all night.
+ */
+export function partCSite(view: PartCView, world: World, rescue: { ivo: number; cache: number }): SceneSite {
+  const { sealed } = world.base;
+  switch (view) {
+    case 'story-stone':
+    case 'story-slab': // rescue.ts:85-86 (anchors): Ivo's spot (siteSpot, :80) and the cache's (cacheSpot, :73)
+      return { site: { ...cellCenter(rescue.ivo), yaw: 0 }, cache: cacheSpot(wallsAt(world, NIGHT_POINT, newRun()), rescue.cache) };
+    case 'story-trap-burnt': // fire.ts:226, as husk-burns places it
+      return { trap: burnEnd(wallsAt(world, NIGHT_POINT, newRun())).trap };
+    case 'story-socket':
+    case 'story-socket-filled': { // fire.ts:37-45 (socketSite's `spot`): the core door's outside cell's anchor, facing the wall
+      const side = coreDoorSide(sealed), [ux, uz] = SIDE_UNIT[side], at = anchorOf(sealed.outside, side);
+      return { socket: { x: at.x, z: at.z, yaw: Math.atan2(ux, -uz) } };
+    }
+    case 'story-timber': // final.ts:72-74 (gateSpot): the gate nearest the sealed door, FINAL.gateIn m inside, no crowd
+      return { gate: insideGate(nearestGate(sealed.outside), CONFIG.FINAL.gateIn) };
+    default: // final.ts:47, :141
+      return endingSite(world.exit);
+  }
+}
+
+/** How far out along the cache's way the player stands from Ivo's centre in the rescue's close-ups: inside his cell, within CONFIG.RESCUE.reach. */
+const FOUND_BACK = 1.5;
+/**
+ * The rescue's cells for the close-ups, at `walls`: a cache in a dead end (rescueCache, as rescue-dawn picks it), Ivo two
+ * steps out along its way (the two its way out is straight for), and the player in his cell FOUND_BACK m further out,
+ * facing him.
+ */
+export function closeUpRescue(world: World, walls: ReturnType<typeof wallsAt>): { ivo: number; cache: number; player: { x: number; z: number; yaw: number } } {
+  const cache = rescueCache(walls, cellIdx(MID, CONFIG.YARD_MIN - 1), CACHE_OUT, (c) => trapCellOk(world, walls, c));
+  if (cache === null) throw new Error('no dead end in the corridor\'s own fog for the rescue\'s cache');
+  const mouth = DIRS.find((d) => canPass(walls, cache, d))!, [ux, uz] = SIDE_UNIT[mouth];
+  const ivo = neighbor(neighbor(cache, mouth), mouth), at = cellCenter(ivo);
+  return { ivo, cache, player: { x: at.x + ux * FOUND_BACK, z: at.z + uz * FOUND_BACK, yaw: Math.atan2(-ux, uz) } };
+}
+
+/** The scene each close-up films (the six before the ending's), and the time of day its beat plays it in. */
+const CLOSE_UPS = ['story-stone', 'story-slab', 'story-trap-burnt', 'story-socket', 'story-socket-filled', 'story-timber'] as const satisfies readonly PartCView[];
+const CLOSE_UP_SCENE: Record<(typeof CLOSE_UPS)[number], SceneId> = {
+  'story-stone': 'rescueFound', 'story-slab': 'cacheSettle', 'story-trap-burnt': 'huskBurns',
+  'story-socket': 'coreDoor', 'story-socket-filled': 'coreDoor', 'story-timber': 'finalStart',
+};
+
+/**
+ * A Part C close-up: the clock jumped to its beat's time of day (night; dusk for the timber, finalStart's "Dusk."), the
+ * player stood by its site (the maze's near detail follows them), and the scene held at its moment (PART_C_AT) at the
+ * beat's own site (partCSite). The framing is the scene's own camera: the view changes none.
+ */
+async function closeUp(game: Game, view: (typeof CLOSE_UPS)[number]): Promise<() => Promise<void>> {
+  await jump(game, view === 'story-timber' ? DUSK_POINT : NIGHT_POINT);
+  const found = view === 'story-stone' || view === 'story-slab' ? closeUpRescue(game.world, wallsAt(game.world, NIGHT_POINT, game.run)) : null;
+  const site = partCSite(view, game.world, found ?? { ivo: 0, cache: 0 });
+  const spot = found?.player ?? site.trap ?? site.socket ?? site.gate;
+  if (!spot) throw new Error(`no place to stand for ${view}`);
+  stand(game, spot.x, spot.z, spot.yaw, 0);
+  return filmScene(game, { id: CLOSE_UP_SCENE[view], site }, PART_C_AT[view]);
+}
+
+/** The ending held at `at` s from its open door, the door down as the run's panel win leaves it (the ending view, and ending-out, -back and -sky). */
+async function endingAt(game: Game, at: number): Promise<() => Promise<void>> {
+  await jump(game, AFTERNOON_POINT);
+  const exit = game.view.scene.getObjectByName('exit') as ExitProp | undefined;
+  if (typeof exit?.setOpen !== 'function') throw new Error('the exit door is not in the scene');
+  exit.setOpen(1); // the door is down as the ending begins (Game's panelWon)
+  return filmScene(game, { id: 'ending', site: endingSite(game.world.exit) }, at);
 }
 
 /**
@@ -2419,9 +2564,7 @@ function views(): Record<ShotName, View> {
    * night a second after the Husks rise (NIGHTS.riseAt).
    */
   const BREAKFAST: TimePoint = { day: DAY, phase: 'day', t: 30 };
-  const AFTERNOON: TimePoint = { day: DAY, phase: 'day', t: CONFIG.DAY * 0.7 };
-  const DUSK: TimePoint = { day: DAY, phase: 'dusk', t: CONFIG.DUSK / 3 };
-  const NIGHT: TimePoint = { day: DAY, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 };
+  const AFTERNOON = AFTERNOON_POINT, DUSK = DUSK_POINT, NIGHT = NIGHT_POINT;
   const EMBER: TimePoint = { day: DAY, phase: 'dusk', t: EMBER_T };
   // Stage 5 Part B's dusk track: corridor-dusk's view and base-dusk's at each point, the clock held (TRACK_VIEWS).
   const track = Object.fromEntries((['corridor', 'base'] as const).flatMap((where) => [...DUSK_TRACK, DAWN_INFO].map((tp) => [
@@ -2453,13 +2596,7 @@ function views(): Record<ShotName, View> {
       return filmScene(game, { id: 'arrival' }, DARK_AT, 0);
     },
     // From the open exit door, out over the slope and the dawn sky beyond it.
-    ending: async (game) => {
-      await jump(game, AFTERNOON);
-      const exit = game.view.scene.getObjectByName('exit') as ExitProp | undefined;
-      if (typeof exit?.setOpen !== 'function') throw new Error('the exit door is not in the scene');
-      exit.setOpen(1); // the door is down as the ending begins (Game's panelWon)
-      return filmScene(game, { id: 'ending', site: endingSite(game.world.exit) }, ENDING_AT);
-    },
+    ending: (game) => endingAt(game, ENDING_AT),
     // The views Phase 4 needed after the new light (R9-3), all shot before the ending (shotOrder).
     // The shaft as 'shaft' frames it, at night.
     'shaft-night': async (game) => {
@@ -2650,6 +2787,44 @@ function views(): Record<ShotName, View> {
     'rescue-dawn-30': rescueDawn(0.3),
     'rescue-dawn-70': rescueDawn(0.7),
     'corridor-dusk-deep': corridorDeep(DUSK),
+    // Stage 5 Part C's (PART_C_VIEWS): the story's pieces in close-up at their beats' sites, the ending at three more moments.
+    'story-stone': (game) => closeUp(game, 'story-stone'),
+    'story-slab': (game) => closeUp(game, 'story-slab'),
+    'story-trap-burnt': (game) => closeUp(game, 'story-trap-burnt'),
+    'story-socket': (game) => closeUp(game, 'story-socket'),
+    'story-socket-filled': (game) => closeUp(game, 'story-socket-filled'),
+    'story-timber': (game) => closeUp(game, 'story-timber'),
+    'ending-out': (game) => endingAt(game, PART_C_AT['ending-out']),
+    'ending-back': (game) => endingAt(game, PART_C_AT['ending-back']),
+    'ending-sky': (game) => endingAt(game, PART_C_AT['ending-sky']),
+    // Its compile check: the trailer, each close-up's scene and the ending, each held at its moment and let go before the next.
+    'story-programs': async (game) => {
+      // Shot alone on a fresh page, counted at the run's first frame as maze-programs is (the build's warms are in it).
+      await atFirstDraw(game.view, () => {
+        programsBefore = programCount(game);
+        programsSeen = programsOf(game);
+      });
+      const held: { release: (() => Promise<void>) | null } = { release: null };
+      const play = async (film: () => Promise<() => Promise<void>>): Promise<void> => {
+        const before = held.release;
+        held.release = null;
+        await before?.();
+        held.release = await film();
+        await frames(PROGRAM_FRAMES);
+      };
+      try {
+        await play(async () => {
+          await jump(game, AFTERNOON);
+          return filmScene(game, { id: 'trailer' }, SHAFT_AT);
+        });
+        for (const view of CLOSE_UPS) await play(() => closeUp(game, view));
+        await play(() => endingAt(game, PART_C_AT['ending-sky']));
+      } catch (e) {
+        await held.release?.();
+        throw e;
+      }
+      return held.release!;
+    },
   };
 }
 
