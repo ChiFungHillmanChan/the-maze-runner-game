@@ -7,7 +7,7 @@
   width: 100%;
   text-align: left;
   font: 14px/1.4 system-ui, sans-serif;
-  color: #d8cdb2;
+  color: var(--c-text-soft);
 }
 
 .gfx p {
@@ -22,18 +22,18 @@
   gap: 8px 16px;
   padding: 10px 16px;
   border-radius: 5px;
-  background: #1b1814;
-  box-shadow: inset 0 0 0 1px #3a332b;
+  background: var(--c-panel-2);
+  box-shadow: inset 0 0 0 1px var(--c-line);
 }
 
 .gfx-device-name b {
-  color: #f0e2b8;
+  color: var(--c-text);
   font-weight: 600;
 }
 
 .gfx-device-line {
   font-size: 13px;
-  color: #b9ae94;
+  color: var(--c-muted);
 }
 
 .gfx-device .menu-button {
@@ -56,15 +56,15 @@
 }
 
 .gfx-presets .menu-button[aria-pressed='true'] {
-  background: #6b5a34;
-  color: #fff3d0;
+  background: var(--c-accent-bg);
+  color: var(--c-accent-text);
 }
 
 .gfx .gfx-preset-line {
   margin-top: -4px;
   text-align: center;
   font-size: 13px;
-  color: #b9ae94;
+  color: var(--c-muted);
 }
 
 /* Settings this session stepped down to keep the game smooth, each with its Undo. */
@@ -76,10 +76,10 @@
   gap: 6px 14px;
   padding: 8px 12px;
   border-radius: 5px;
-  background: rgba(107, 90, 52, 0.22);
-  box-shadow: inset 0 0 0 1px #6b5a34;
+  background: var(--c-accent-wash);
+  box-shadow: inset 0 0 0 1px var(--c-accent-bg);
   font-size: 13px;
-  color: #e8dcc0;
+  color: var(--c-text);
 }
 
 .gfx-lowered[hidden],
@@ -91,29 +91,29 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: #f0e2b8;
+  color: var(--c-text);
 }
 
 .gfx-undo {
   padding: 4px 12px;
   border: 0;
   border-radius: 4px;
-  background: #3e3830;
-  color: #f0e2b8;
+  background: var(--c-button);
+  color: var(--c-button-text);
   cursor: pointer;
   font: 13px system-ui, sans-serif;
 }
 
 .gfx-undo:hover,
 .gfx-undo:focus-visible {
-  background: #544c40;
+  background: var(--c-button-hover);
   outline: none;
 }
 
 /* How hard the preset works this computer, from the test: the bar's right end is where it starts to stutter. */
 .gfx-load {
   font-size: 13px;
-  color: #b9ae94;
+  color: var(--c-muted);
 }
 
 .gfx-load-row {
@@ -124,15 +124,15 @@
 }
 
 .gfx-load-row b {
-  color: #f0e2b8;
+  color: var(--c-text);
 }
 
 .gfx-estimate {
   margin-left: 2px;
   padding: 1px 6px;
   border-radius: 3px;
-  background: #332d26;
-  color: #b9ae94;
+  background: var(--c-panel-2);
+  color: var(--c-muted);
   font: 600 10.5px system-ui, sans-serif;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -144,8 +144,8 @@
   height: 10px;
   margin: 6px 0 4px;
   border-radius: 5px;
-  background: #15130f;
-  box-shadow: inset 0 0 0 1px #3a332b;
+  background: var(--c-trough);
+  box-shadow: inset 0 0 0 1px var(--c-line);
   overflow: hidden;
 }
 
@@ -156,23 +156,23 @@
   right: 0;
   bottom: 0;
   width: 2px;
-  background: #e8e0cc;
+  background: var(--c-text);
   opacity: 0.5;
 }
 
 .gfx-load-fill {
   height: 100%;
   border-radius: 5px;
-  background: #7fae6a;
+  background: var(--c-load-ok);
   transition: width 0.25s, background-color 0.25s;
 }
 
 .gfx-load-fill[data-level='tight'] {
-  background: #d6b25e;
+  background: var(--c-load-tight);
 }
 
 .gfx-load-fill[data-level='over'] {
-  background: #d9735e;
+  background: var(--c-load-over);
 }
 
 .gfx-rows {
@@ -194,7 +194,7 @@
   align-items: center;
   gap: 2px 10px;
   padding: 10px 0;
-  border-bottom: 1px solid #332d26;
+  border-bottom: 1px solid var(--c-line);
 }
 
 .gfx-name {
@@ -203,13 +203,13 @@
   align-items: center;
   gap: 4px 8px;
   font-size: 15px;
-  color: #efe4c6;
+  color: var(--c-text);
 }
 
 .gfx-hint {
   grid-column: 1 / -1;
   font-size: 12.5px;
-  color: #8f8570;
+  color: var(--c-faint);
 }
 
 /* Cost tags, coloured by what a setting costs. */
@@ -224,19 +224,19 @@
 
 .gfx-cost-light,
 .gfx-cost-power {
-  background: #2c3a26;
-  color: #9fc48a;
+  background: var(--c-cost-light-bg);
+  color: var(--c-cost-light);
 }
 
 .gfx-cost-medium,
 .gfx-cost-memory {
-  background: #3d3522;
-  color: #e0c072;
+  background: var(--c-cost-medium-bg);
+  color: var(--c-cost-medium);
 }
 
 .gfx-cost-heavy {
-  background: #432622;
-  color: #ee9a86;
+  background: var(--c-cost-heavy-bg);
+  color: var(--c-cost-heavy);
 }
 
 /* A setting's levels side by side, the one drawn now lit. */
@@ -244,34 +244,34 @@
   display: inline-flex;
   border-radius: 4px;
   overflow: hidden;
-  box-shadow: inset 0 0 0 1px #4a4236;
+  box-shadow: inset 0 0 0 1px var(--c-line);
 }
 
 .gfx-seg button {
   padding: 6px 11px;
   border: 0;
-  background: #2e2923;
-  color: #cfc3a6;
+  background: var(--c-panel-2);
+  color: var(--c-text-soft);
   cursor: pointer;
   font: 13px system-ui, sans-serif;
 }
 
 .gfx-seg button + button {
-  box-shadow: -1px 0 0 #4a4236;
+  box-shadow: -1px 0 0 var(--c-line);
 }
 
 .gfx-seg button:hover {
-  background: #3a342c;
+  background: var(--c-button);
 }
 
 .gfx-seg button:focus-visible {
-  outline: 2px solid #a8925a;
+  outline: 2px solid var(--c-accent);
   outline-offset: -2px;
 }
 
 .gfx-seg button[aria-pressed='true'] {
-  background: #6b5a34;
-  color: #fff3d0;
+  background: var(--c-accent-bg);
+  color: var(--c-accent-text);
 }
 
 /* A setting this device cannot draw: greyed out, with a line saying why. Its stored level stays lit, dimmed. */
@@ -289,18 +289,18 @@
 }
 
 .gfx-row[data-off='true'] .gfx-seg button:hover {
-  background: #2e2923;
+  background: var(--c-panel-2);
 }
 
 .gfx-row[data-off='true'] .gfx-seg button[aria-pressed='true']:hover {
-  background: #6b5a34;
+  background: var(--c-accent-bg);
 }
 
 .gfx-note {
   grid-column: 1 / -1;
   font-size: 12.5px;
   font-style: italic;
-  color: #c8a86a;
+  color: var(--c-accent);
 }
 
 .gfx-note[hidden] {
@@ -313,7 +313,7 @@
   align-items: center;
   gap: 8px;
   font-size: 13px;
-  color: #cfc3a6;
+  color: var(--c-text-soft);
 }
 
 .gfx-res label {
@@ -325,7 +325,7 @@
 
 .gfx-res input {
   margin: 0;
-  accent-color: #a8925a;
+  accent-color: var(--c-accent);
 }
 
 .gfx-res input[type='checkbox'] {
@@ -341,6 +341,6 @@
   min-width: 3.4em;
   text-align: right;
   font: 13px ui-monospace, Menlo, monospace;
-  color: #b9ae94;
+  color: var(--c-muted);
 }
 
