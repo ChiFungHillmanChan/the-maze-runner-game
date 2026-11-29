@@ -2771,6 +2771,9 @@ describe("jank-yard: the main pass's warm draw ends a run's build", () => {
         await hand.idle();
       }
       expect(quads).toHaveBeenCalledTimes(1); // once a job
+      expect(warn).toHaveBeenCalledTimes(1); // said once, the stage named: the only trace of the throw (review 2, Minor 2)
+      expect(String(warn.mock.calls[0][0])).toContain("the passes' warm in play threw");
+      expect(warn.mock.calls[0][1]).toEqual(new Error('context lost'));
       expect(f.sceneTarget).not.toBeNull(); // swapped in a slice
       expect(frames).toBeLessThan(SWAP_WAIT_FRAMES);
       expect(f.hold().passesDue).toBe(true); // the passes stay due: a later compile warms them
