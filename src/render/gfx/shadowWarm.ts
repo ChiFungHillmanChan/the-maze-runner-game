@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DepthKinds, gameDepth } from './depthKinds';
 
 // The shadow pass's warm draw (ruling R3-15). three builds a shadow-casting object's depth program (MeshDepthMaterial,
 // one per kind: plain, skinned, instanced) the first time the object casts, and compileAsync builds main-pass programs
@@ -18,6 +19,10 @@ import * as THREE from 'three';
 // A mesh once drawn by a warm draw has its depth program, so a later compile (the people's figures arriving mid-run,
 // R3-20) draws only what is new since: meshes not yet warmed, or warmed with another material. With nothing new, no
 // draw at all.
+//
+// Each mesh a warm draw draws is first given its kind's depth material (gfx/depthKinds, task alloc), so no depth
+// material is shared by casters whose programs differ and a frame in play looks no program up; the warm draw builds
+// those programs, so none is built in play.
 
 /** The layer the warm draw's camera sees: the lights are put on it as well, and no mesh is, so the main pass draws nothing. */
 export const WARM_LAYER = 30;
@@ -38,9 +43,9 @@ const CAST_SIDE: Record<THREE.Side, THREE.Side> = { [THREE.FrontSide]: THREE.Bac
 
 /**
  * What a mesh's depth program depends on, as a key (three's WebGLShadowMap.getDepthMaterial and the program's key): its
- * own depth material, instancing (and instance colours), skinning and morphs, and of each material the side it casts
- * with and what makes three give it a depth material of its own (a cut-out, alpha-to-coverage, a displacement, clipping
- * planes). Meshes of one kind share their depth program; a warm draw of one kind (ShadowWarm.warm) builds only its own.
+ * own depth material (the game's, gameDepth: the same before and after a warm draw gives it its kind's), instancing
+ * (and instance colours), skinning and morphs, and of each material the side it casts with and what makes three give it
+ * a depth material of its own (a cut-out, alpha-to-coverage, a displacement, clipping planes). Meshes of one kind share their depth program; a warm draw of one kind (ShadowWarm.warm) builds only its own.
  */
 export function depthKind(m: THREE.Mesh): string {
   const i = m as Partial<THREE.InstancedMesh>;
@@ -53,7 +58,7 @@ export function depthKind(m: THREE.Mesh): string {
     ].join();
   };
   return [
-    m.customDepthMaterial?.uuid ?? '', i.isInstancedMesh === true, !!i.instanceColor, (m as Partial<THREE.SkinnedMesh>).isSkinnedMesh === true,
+    gameDepth(m)?.uuid ?? '', i.isInstancedMesh === true, !!i.instanceColor, (m as Partial<THREE.SkinnedMesh>).isSkinnedMesh === true,
     Object.keys(m.geometry.morphAttributes).join('+'), materials.map(of).join('|'),
   ].join(' ');
 }
@@ -119,6 +124,8 @@ export class ShadowWarm {
   private target: THREE.WebGLRenderTarget | null = null;
   /** Each mesh a warm draw has drawn, with the material it drew with: its depth program stands while the context does. */
   private warmed = new WeakMap<THREE.Object3D, THREE.Material | THREE.Material[]>();
+  /** The depth materials the warm draw gives the meshes it draws, a kind each, for the session (they outlive a lost context). */
+  private readonly depths = new DepthKinds();
 
   /**
    * The kinds (depthKind) of the meshes new since the last warm draw that may cast now (mayCast), in the scene's order:
@@ -146,6 +153,7 @@ export class ShadowWarm {
    * or not.
    * `kind` (a depthKind): the draw of the new meshes of that kind alone, each new one of another kind casting nothing
    * in it and left new, for a draw of its own.
+   * Each mesh drawn is given its kind's depth material first (DepthKinds.give), and keeps it: the draw builds its program.
    */
   warm(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, kind?: string): boolean {
     if (!renderer.shadowMap.enabled) return false;
@@ -179,6 +187,7 @@ export class ShadowWarm {
     const hooks = new Map<THREE.Object3D, THREE.Object3D['onBeforeShadow']>();
     try {
       for (const m of meshes) {
+        this.depths.give(m, renderer);
         keep(m);
         m.castShadow = true;
         m.frustumCulled = false;
