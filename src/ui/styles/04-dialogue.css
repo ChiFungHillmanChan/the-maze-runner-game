@@ -1,0 +1,226 @@
+/* A conversation: the partner's lines and the replies, over the bottom of the view, never above its bottom 40%. Time
+   stands still while it is open and the pointer is free, so only the box takes the mouse: a click beside it reaches
+   the canvas, which takes no lock during a talk. The lines scroll inside when they do not fit; on a desktop the replies
+   never do. */
+.dialogue {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(14px + var(--safe-bottom));
+  z-index: var(--z-panel);
+  display: flex;
+  justify-content: center;
+  padding: 0 calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));
+}
+
+.dialogue[hidden] {
+  display: none;
+}
+
+.dialogue-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  width: min(780px, 100%);
+  max-height: calc(40 * var(--vh) - 14px - var(--safe-bottom));
+  padding: 18px var(--s-5) 14px;
+  border-radius: var(--r-2);
+  background: var(--c-talk-box);
+  box-shadow: inset 0 0 0 1px var(--c-line), 0 12px 40px var(--c-talk-drop);
+  color: var(--c-text);
+  font-family: var(--font-ui);
+  pointer-events: auto;
+}
+
+.dialogue-lines {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  overflow-wrap: anywhere;
+  font: 19px/1.45 var(--font-serif);
+}
+
+.dialogue-line {
+  margin: 0 0 4px;
+}
+
+.dialogue-line:last-child {
+  margin-bottom: 0;
+}
+
+/* The name plate: who is talking and their job (the People tab's duty), once, over their first line. It scrolls with
+   the lines; the compact layout below runs it into the head of the first line instead, so it costs no row there. A
+   long name breaks inside the box rather than widen it. */
+.dialogue-plate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s-3);
+  min-width: 0;
+  margin: 0 0 6px;
+}
+
+.dialogue-name {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font: 600 22px/1.2 var(--font-serif);
+  color: var(--c-talk-name);
+}
+
+.dialogue-job {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font: italic 17px/1.2 var(--font-serif);
+  color: var(--c-muted);
+}
+
+.dialogue-job[hidden] {
+  display: none;
+}
+
+.dialogue-replies {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* A reply: its key in the accent, then its text (no key in touch mode). The one under the pointer or the focus gets
+   the accent edge. */
+.dialogue-reply {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px var(--s-3);
+  border: 0;
+  border-radius: var(--r-1);
+  background: var(--c-talk-reply);
+  color: var(--c-text);
+  cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
+  font: 15px/1.3 var(--font-ui);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dialogue-reply:hover,
+.dialogue-reply:focus-visible,
+.dialogue-reply:active {
+  outline: none;
+  background: var(--c-talk-reply-on);
+  box-shadow: inset 2px 0 0 var(--c-accent);
+}
+
+.dialogue-reply-key {
+  flex: none;
+  min-width: 14px;
+  font: 600 13px var(--font-mono);
+  color: var(--c-accent);
+}
+
+/* The reply's own text: its two leading spaces fold away, the key's gap stands in for them. */
+.dialogue-reply-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* A desktop's way out, always in sight under the replies: "Esc Walk away" (touch mode has the close control). */
+.dialogue-foot {
+  flex: none;
+  white-space: nowrap;
+  font: 12px/16px var(--font-ui);
+  color: var(--c-muted);
+}
+
+.dialogue-foot[hidden] {
+  display: none;
+}
+
+.dialogue-key {
+  margin-right: 2px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px var(--c-line);
+  font-family: var(--font-mono);
+  color: var(--c-text);
+}
+
+/* Touch mode (ruling P2-R17): a close control in the box's top-right corner does as Esc does, and the reply rows are
+   at least 32 px tall for a thumb. The box keeps a gutter on its right for the control, so it never sits over a line or
+   a reply, however short the node. Where they do not all fit, the replies scroll inside the box as the lines do (the
+   compact layout below lays them out in two columns instead, so they all show). */
+.dialogue-close {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-1);
+  background: transparent;
+  color: var(--c-text);
+  font: 24px/1 var(--font-ui);
+  opacity: 0.7;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dialogue-close[hidden] {
+  display: none;
+}
+
+.dialogue-close:active {
+  opacity: 1;
+  background: var(--c-talk-reply-on);
+}
+
+.dialogue-close:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: -2px;
+  opacity: 1;
+}
+
+.dialogue-touch .dialogue-box {
+  padding-right: 40px; /* the close control's gutter: 36 px and its 2 px inset, and 2 px clear */
+}
+
+.dialogue-touch .dialogue-replies {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.dialogue-touch .dialogue-reply {
+  flex: none;
+  align-items: center;
+  min-height: 32px;
+}
+
+/* Touch at full size (an iPad, a large phone): a finger's 44 px for the replies and the close control, and a gutter
+   to match (44 px, its 2 px inset and 2 px clear). The compact layout keeps the 32 px rows and 36 px control above. */
+@media (min-height: 501px) {
+  .dialogue.dialogue-touch .dialogue-box {
+    padding-right: 48px;
+  }
+
+  .dialogue.dialogue-touch .dialogue-reply {
+    min-height: 44px;
+  }
+
+  .dialogue.dialogue-touch .dialogue-close {
+    width: 44px;
+    height: 44px;
+  }
+}
+

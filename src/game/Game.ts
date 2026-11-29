@@ -748,6 +748,7 @@ export class Game {
     const rules = this.storySystem.rules();
     this.run.gatesHeld = rules.gatesHeld;
     this.night.forceNoise = rules.noisy;
+    this.ui.clockHeld = rules.holdNight;
     followRules(this.player, rules);
     return rules;
   }

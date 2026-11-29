@@ -1,0 +1,582 @@
+import { CONFIG } from '../config';
+import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
+import { chartedMemory } from '../core/chartMemory';
+import { CELL_COUNT, MID, N, cellIdx } from '../core/grid';
+import type { Stroke } from '../core/mapMarks';
+import { MapMemory } from '../core/mapMemory';
+import { newRun, type RunState } from '../core/rules';
+import { loadSettings, type KV, type SlotState } from '../core/save';
+import { SECTORS } from '../core/sectors';
+import { stateIndexAt } from '../core/timeline';
+import { createWorld, type World } from '../core/world';
+import { promptText, useLabel, type UseTarget } from '../game/gameUi';
+import { newPlayer, type PlayerState } from '../game/player';
+import { DEATH_CAPTION } from '../game/runFlow';
+import { controlsShown } from '../game/touch';
+import type { PauseReason } from '../game/pause';
+import { boardView, type BoardView } from '../people/board';
+import type { NpcId } from '../people/cast';
+import { lastDusk, rotaOfDay } from '../people/rota';
+import type { MapStage } from '../people/runnerTypes';
+import { livePeople, newPeople, setFlag, type PeopleState } from '../people/state';
+import type { StationId } from '../people/duties';
+import { TASKS, TaskRun, type StepAt, type TaskId } from '../people/tasks';
+import { openTalk, type TalkView } from '../people/talk';
+import { scriptFor } from '../people/lines';
+import { GraphicsController } from '../render/gfx/controller';
+import { loadGraphics, type Device } from '../render/gfx/settings';
+import type { StoryHud } from '../story/beat';
+import { overheard } from '../story/beats/whisper';
+import { heard, mission } from '../story/ids';
+import { OBJECTIVES, missionRows } from '../story/missions';
+import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
+import { CutsceneOverlay, letterboxPx, speakerName } from '../ui/cutscene';
+import { DialoguePanel } from '../ui/dialogue';
+import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
+import { GraphicsCard, GraphicsOverlay, TESTING_LINE, cardLine } from '../ui/graphicsCard';
+import { testedLine } from '../ui/graphicsMenu';
+import { Hud, hudDay, type HudState } from '../ui/hud';
+import { Journal, type JournalTab } from '../ui/journal';
+import { MiniMap } from '../ui/miniMap';
+import { EndScreen, PauseMenu, SettingsPanel, TitleScreen, type SettingsTab } from '../ui/menus';
+import { NameEntry } from '../ui/nameEntry';
+import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
+import { peopleRows } from '../ui/peopleTab';
+import { RotateGate } from '../ui/rotateGate';
+import { EnteringCover } from '../ui/runEntry';
+import { TaskHud, taskPanel, type TaskPanelState } from '../ui/taskHud';
+import { TouchSource } from '../ui/touchControls';
+
+// The UI gallery's screens (dev only, uigallery.html): every screen of the game drawn by its own class from fixture
+// data, with no WebGL and no run, so its pictures can be taken before and after a restyle. A screen inside a run is
+// built as GameUi builds a run's layer (the same classes, in the same order, in a .game-ui box); a menu as main.ts
+// builds it. Nothing here reads or writes the browser's storage: whatever wants a store gets an in-memory one.
+// The fixtures carry the long strings (Review Focus 5 of the wave-1 plan): the longest objective, a 16-letter name, three
+// toasts joined, and a slot that can't be read.
+
+/** The still behind a screen: the base at dusk, the maze by day, or the maze at night by lantern. */
+export type GalleryBg = 'base' | 'day' | 'night';
+
+/** Where each still is, served by the dev server from the repo root. */
+export const GALLERY_BACKGROUNDS: Readonly<Record<GalleryBg, string>> = {
+  base: '/docs/superpowers/specs/2026-11-26-real-world-graphics/c-dusk.jpg',
+  day: '/docs/superpowers/specs/2026-11-26-real-world-graphics/maze-afternoon.jpg',
+  night: '/docs/superpowers/specs/2026-11-26-real-world-graphics/maze-night-lantern.jpg',
+};
+
+export interface GalleryScreen {
+  id: string;
+  /** Also shot in touch mode (?touch=1). */
+  touchToo: boolean;
+  /** Shot only in touch mode: the screen exists only there. */
+  touchOnly?: boolean;
+  /** The still drawn behind it. */
+  bg: GalleryBg;
+  /** Builds the screen into `root`. Touch mode is read from `doc`: <html> has touch-input, as main.ts keeps it. */
+  mount(root: HTMLElement, doc: Document): void;
+}
+
+/** The gallery's seed: its world, the board and the pages all come from it. */
+export const GALLERY_SEED = 20261129;
+
+/** The longest objective line in story/beats/rescue.ts (its OBJECTIVES.cached), word for word. */
+export const LONG_OBJECTIVE = "Stay close to Ivo's cache and keep the Husks from it until morning. No sleep tonight.";
+/** A name of CONFIG.NAME.max (16) letters and no space to break at: for the name plate and the name entry. */
+export const LONG_NAME = 'Maximilianwright';
+/** GameUi's join of the toasts raised in one frame (its TOAST_JOIN), and three real toasts joined by it. */
+const TOAST_JOIN = ' · ';
+export const TOASTS_JOINED = [
+  "You eat with the others. Tomorrow you'll run further before you tire.",
+  'The cage came up: seeds, cloth and herbs.',
+  'The vault door is grinding shut.',
+].join(TOAST_JOIN);
+/** The title's slots: a dusk save, an empty slot, and one that can't be read ("Slot 3 · Can't be read"). */
+export const GALLERY_SLOTS: readonly SlotState[] = [{ slot: 1, day: 14, seed: GALLERY_SEED, evening: true }, null, { slot: 3, unreadable: true }];
+
+/** A store that lives only in memory, for whatever wants one: the gallery never touches the browser's. */
+export class MemoryKV implements KV {
+  private readonly map = new Map<string, string>();
+  getItem(k: string): string | null {
+    return this.map.get(k) ?? null;
+  }
+  setItem(k: string, v: string): void {
+    this.map.set(k, v);
+  }
+  removeItem(k: string): void {
+    this.map.delete(k);
+  }
+}
+
+const noop = (): void => {};
+
+/** Touch mode, as the page set it on <html>. */
+export const isTouch = (doc: Document): boolean => doc.documentElement.classList.contains('touch-input');
+
+/** The buttons under `el` that read `text`. */
+function buttonsReading(el: HTMLElement, text: string): HTMLButtonElement[] {
+  return [...el.querySelectorAll('button')].filter((b) => b.textContent === text);
+}
+
+// --- The run's world, map and people ----------------------------------------------------------------------------
+
+let galleryWorld: World | null = null;
+/** The world of GALLERY_SEED, made once: Game makes a run's the same way (createWorld). */
+const world = (): World => (galleryWorld ??= createWorld(GALLERY_SEED));
+
+/** A time point `share` of the way through `phase` of `day`. */
+const at = (day: number, phase: Phase, share: number): TimePoint => ({ day, phase, t: PHASE_LENGTH[phase] * share });
+
+/**
+ * The days and times the run screens stand at: an afternoon of the first week, then a dusk and the night after it once
+ * the rescue's window is open (CONFIG.STORY.windows.rescue), so the Missions tab has an open mission to show.
+ */
+const TIMES = { day: at(6, 'day', 0.62), dusk: at(16, 'dusk', 0.45), night: at(16, 'night', 0.3) } as const;
+type When = keyof typeof TIMES;
+
+/** The map's stage everywhere in the gallery: the forecast's (the Schedule tab reads ahead). */
+const STAGE: MapStage = 2;
+
+/** Everything a run screen draws from at one time. */
+interface Scene {
+  world: World;
+  tp: TimePoint;
+  /** The state index at tp. */
+  k: number;
+  run: RunState;
+  player: PlayerState;
+  /** The player's own sight. */
+  own: MapMemory;
+  /** What the map holds: own sight with the runners' chart over it. */
+  memory: MapMemory;
+  board: BoardView;
+  people: PeopleState;
+}
+
+/** The pages held at each time: two by day, four by night (the exit panel's screen holds all six). */
+const PAGES_HELD: Readonly<Record<When, readonly number[]>> = { day: [1, 3], dusk: [1, 2, 3], night: [1, 2, 3, 5] };
+
+/**
+ * The scene at `when`: the player out in the maze north of the base, the base and the walk out seen (the walk a few
+ * waves ago, so some of it reads as stale), and the runners' chart over four zones, as the board's lines say.
+ */
+function scene(when: When, pages: readonly number[] = PAGES_HELD[when]): Scene {
+  const w = world();
+  const tp = TIMES[when];
+  const k = stateIndexAt(tp);
+  const run = newRun();
+  for (const p of pages) run.pages[p - 1] = true;
+  run.nightsOutside = 2;
+  const px = MID + 6, py = MID - 24;
+  const player = newPlayer(cellIdx(px, py));
+  player.yaw = 0.35;
+  player.stamina = when === 'day' ? 0.64 : 1;
+  const own = new MapMemory();
+  const base: number[] = [], walk: number[] = [];
+  for (let c = 0; c < CELL_COUNT; c++) {
+    const x = c % N, y = Math.floor(c / N);
+    if (Math.max(Math.abs(x - MID), Math.abs(y - MID)) <= 12) base.push(c);
+    else if ((Math.abs(x - px) <= 3 && y >= py && y <= MID) || Math.hypot(x - px, y - py) <= 7) walk.push(c);
+  }
+  own.markSeen(walk, Math.max(0, k - 4));
+  own.markSeen(base, k);
+  const history = { player: () => 'runs' as const, aliveOn: () => true, homeAtDusk: () => true };
+  const zones = [0, 1, 3, 5];
+  const chartedDay = lastDusk(tp);
+  const chart = Array.from({ length: SECTORS.length }, (_, z) => (zones.includes(z) ? stateIndexAt({ day: Math.max(1, chartedDay), phase: 'dusk', t: 0 }) : -1));
+  const memory = chartedMemory(w, own, chart);
+  const board = boardView(w, tp, rotaOfDay(w, history, tp.day), CONFIG.MAP.forecast.pell, chartedDay === 0 ? null : { day: chartedDay, zones });
+  return { world: w, tp, k, run, player, own, memory, board, people: galleryPeople(tp.day) };
+}
+
+/** Who the newcomer has met by `day`, and how far each trusts them: a spread of trust words and two specials reached. */
+function galleryPeople(day: number): PeopleState {
+  const s = livePeople(newPeople());
+  const met: [NpcId, number][] = [['rook', 64], ['mara', 48], ['ivo', 30], ['bram', 72], ['tamsin', 41], ['ewan', 22], ['kit', 55], ['fen', 8], ['sol', 12]];
+  for (const [id, trust] of met) {
+    setFlag(s, `met.${id}`, 1);
+    s.trust[id] = trust;
+  }
+  setFlag(s, 'special.bram', day);
+  setFlag(s, 'special.tamsin', day);
+  return s;
+}
+
+/** The story's flags behind the Missions tab and Overheard: Act 1 and the first run done (so the rescue is open), two fragments heard. */
+function storyFlags(): Record<string, number> {
+  const flags: Record<string, number> = {};
+  for (const id of ['trailer', 'arrival', 'night1', 'place', 'test'] as const) flags[mission(id)] = 3;
+  flags[mission('firstrun')] = 5;
+  flags[heard(1)] = 7;
+  flags[heard(2)] = 8;
+  return flags;
+}
+
+/** The HUD's state at a scene, with what each screen adds over it. */
+function hudState(s: Scene, extra: Partial<HudState>): HudState {
+  const { tp, player, run } = s;
+  return {
+    yaw: player.yaw,
+    stamina: player.stamina,
+    day: hudDay(tp),
+    phase: tp.phase,
+    phaseProgress: tp.t / PHASE_LENGTH[tp.phase],
+    pages: run.pages.filter(Boolean).length,
+    prompt: null,
+    toast: null,
+    crouched: false,
+    fed: false,
+    duty: null,
+    story: null,
+    ...extra,
+  };
+}
+
+/** One run's UI layer, as GameUi builds it: the same classes in the same order, in a .game-ui box. */
+interface RunLayer {
+  /** What the screen was mounted into (#ui): main.ts builds the menus and covers there, beside the run's box. */
+  ui: HTMLElement;
+  /** The run's box, .game-ui. */
+  root: HTMLElement;
+  touch: boolean;
+  touchSource: TouchSource;
+  hud: Hud;
+  miniMap: MiniMap;
+  taskHud: TaskHud;
+  board: ChartBoardPanel;
+  journal: Journal;
+  pageOverlay: PageOverlay;
+  exitPanel: ExitPanel;
+  dialogue: DialoguePanel;
+  fade: Fade;
+}
+
+function runLayer(uiRoot: HTMLElement, doc: Document, s: Scene): RunLayer {
+  const touch = isTouch(doc);
+  const root = uiRoot.appendChild(Object.assign(doc.createElement('div'), { className: 'game-ui' }));
+  root.append(Object.assign(doc.createElement('div'), { className: 'crosshair' }));
+  const touchSource = new TouchSource(root);
+  const hud = new Hud(root);
+  const miniMap = new MiniMap(root, noop);
+  const taskHud = new TaskHud(root);
+  const board = new ChartBoardPanel(root);
+  const journal = new Journal(root);
+  const pageOverlay = new PageOverlay(root);
+  const exitPanel = new ExitPanel(root, new ExitPanelModel(s.world.code), noop, noop);
+  const dialogue = new DialoguePanel(root);
+  const fade = new Fade(root);
+  // GameUi.setTouch
+  root.classList.toggle('touch-mode', touch);
+  journal.setTouch(touch);
+  miniMap.setTouch(touch);
+  return { ui: uiRoot, root, touch, touchSource, hud, miniMap, taskHud, board, journal, pageOverlay, exitPanel, dialogue, fade };
+}
+
+/**
+ * Draws a run screen as a frame of play would: the touch controls as RunControl shows them for `reason` (controlsShown),
+ * the HUD with `hud`, the Use button's verb and the crouch for `use`, and the mini map (from stage 1, while the journal,
+ * the board and any scene leave it be) as GameUi.stepMap draws it.
+ */
+function drawRun(l: RunLayer, s: Scene, o: { reason?: PauseReason | null; hud?: Partial<HudState>; use?: UseTarget | null; mapHeld?: boolean } = {}): void {
+  l.touchSource.show(controlsShown(l.touch, o.reason ?? null, l.journal.drawing));
+  const use = o.use ?? null;
+  const state = hudState(s, { prompt: use && promptText(use, s.run.pages, l.touch), ...o.hud });
+  l.hud.update(state);
+  l.touchSource.setUse(useLabel(use, s.run.pages));
+  l.touchSource.setCrouched(state.crouched);
+  l.journal.setStage(STAGE);
+  l.journal.setBoard(s.board);
+  const mini = STAGE > 0 && !(l.journal.isOpen || l.board.isOpen || o.mapHeld === true);
+  l.miniMap.show(mini);
+  if (mini) l.miniMap.render({ world: s.world, memory: s.memory, own: s.own, run: s.run, player: s.player, stateIndex: s.k, locks: boardLocks(s.board) }, false);
+}
+
+/** The modes a screen is shot in: desktop only, desktop and touch, or touch only. */
+type Modes = 'desktop' | 'both' | 'touch';
+const modes = (m: Modes): Pick<GalleryScreen, 'touchToo' | 'touchOnly'> => (m === 'touch' ? { touchToo: true, touchOnly: true } : { touchToo: m === 'both' });
+
+/** A run screen at `when`, built and drawn; `then` adds what the screen shows over it. */
+function runScreen(id: string, when: When, bg: GalleryBg, m: Modes, then: (l: RunLayer, s: Scene, doc: Document) => void): GalleryScreen {
+  return {
+    id, ...modes(m), bg,
+    mount(root, doc) {
+      const s = scene(when);
+      then(runLayer(root, doc, s), s, doc);
+    },
+  };
+}
+
+/** The day's duty line and objective, as the duty and story systems give them. */
+const DAY_DUTY = 'Duty: Farming with Bram';
+const dayStory: StoryHud = { objective: OBJECTIVES.place, meter: null, items: null };
+
+/**
+ * A task part way through: the run stepped as the duty system steps it, `presses` presses at its stations (the start's
+ * grace passed, each on the beat), then its panel as game/duties draws it.
+ */
+function taskAt(id: TaskId, presses: number): TaskPanelState {
+  const bed = 1;
+  const run = new TaskRun(TASKS[id], bed, 1, 0);
+  const station = (a: StepAt): StationId => (a === 'bed' ? 'bed1' : a); // the task's bed is bed 1
+  let now = Math.ceil((CONFIG.TALK.openGrace + 0.01) / CONFIG.DUTIES.beat) * CONFIG.DUTIES.beat;
+  for (let i = 0; i < presses && !run.done; i++, now += CONFIG.DUTIES.beat) {
+    const s = run.def.steps[run.stepIndex];
+    const where = s.gesture === 'carry' && !run.carrying ? s.from! : s.at;
+    run.step({ now, dt: CONFIG.DUTIES.beat, held: false, pressed: true, at: station(where) });
+  }
+  return taskPanel(run, now - CONFIG.DUTIES.beat);
+}
+
+/** Strokes the player drew near where they stand, in grid units: a route, a ring round a dead end, and a dot. */
+function galleryMarks(): Stroke[] {
+  const x = MID + 6, y = MID - 24;
+  return [
+    [x, y + 0.5, x, y + 4.5, x + 3, y + 4.5, x + 3, y + 8],
+    [x - 5.5, y - 2, x - 4.5, y - 3, x - 3.5, y - 2, x - 4.5, y - 1, x - 5.5, y - 2],
+    [x + 4.5, y - 3.5],
+  ];
+}
+
+/** The journal open on `tab` over a run at dusk, drawn as GameUi.stepMap draws it; `pen` opens it in draw mode on the map. */
+function journalScreen(id: string, tab: JournalTab, pen = false): GalleryScreen {
+  return runScreen(id, 'dusk', 'day', 'both', (l, s) => {
+    const flags = storyFlags();
+    l.journal.setStage(STAGE);
+    l.journal.setBoard(s.board);
+    if (pen) l.journal.setMarks(galleryMarks());
+    l.journal.render(s.world, s.memory, s.run, s.player, s.k, peopleRows(s.people, s.tp.day), s.tp, s.own, {
+      missions: missionRows(flags, s.tp.day), overheard: overheard(flags),
+    });
+    if (pen) l.journal.openPen();
+    else l.journal.open(tab);
+    drawRun(l, s, { reason: pen ? 'menu' : null, hud: { duty: 'Duty done', story: { objective: OBJECTIVES.rescue, meter: null, items: null } } });
+  });
+}
+
+// --- The menus ------------------------------------------------------------------------------------------------
+
+/** The title, as main.ts builds it over the GALLERY_SLOTS; nothing it is asked to do does anything. */
+function titleScreen(root: HTMLElement, doc: Document): TitleScreen {
+  const title = new TitleScreen(root, {
+    newGame: noop, continueGame: noop, importFile: () => null, slots: () => [...GALLERY_SLOTS], settings: noop,
+  });
+  title.setTouch(isTouch(doc));
+  title.show(false);
+  return title;
+}
+
+/** The device as graphics sees it: a laptop, or in touch mode a tablet. */
+const galleryDevice = (doc: Document): Device => (isTouch(doc) ? { touch: true, shortSide: 820 } : { touch: false, shortSide: 982 });
+
+/** A graphics controller on an in-memory store, its Auto measured on this computer, as after the load's test. */
+function galleryGraphics(doc: Document): GraphicsController {
+  const kv = new MemoryKV();
+  const device = galleryDevice(doc);
+  const g = new GraphicsController(kv, loadGraphics(kv, device, 'auto', 'high'), device, () => 'high', noop);
+  g.setAuto({ renderer: 'Apple M5', preset: 'high', measured: [{ preset: 'ultra', ms: 19.4, gpu: true }, { preset: 'high', ms: 9.8, gpu: true }] });
+  return g;
+}
+
+/** Settings open on `tab`, over the title, as the title's Settings button opens it. */
+function settingsScreen(id: string, tab: SettingsTab): GalleryScreen {
+  return {
+    id, touchToo: true, bg: 'base',
+    mount(root, doc) {
+      titleScreen(root, doc);
+      const graphics = galleryGraphics(doc);
+      const panel = new SettingsPanel(root, loadSettings(new MemoryKV()), noop, graphics,
+        () => ({ name: 'Apple M5 · 3024 × 1964', line: testedLine(graphics.settings.auto) }), () => Promise.resolve(), false, noop);
+      panel.setTouch(isTouch(doc));
+      panel.open(tab);
+    },
+  };
+}
+
+/** The pause menu over a run by day, as main.ts builds it; `confirm` asks Quit to title's question. */
+function pauseScreen(id: string, confirm: boolean): GalleryScreen {
+  return runScreen(id, 'day', 'day', 'both', (l, s, doc) => {
+    drawRun(l, s, { reason: 'focus', hud: { duty: DAY_DUTY, story: dayStory } });
+    const pause = new PauseMenu(l.ui, { resume: noop, settings: noop, exportSave: noop, quit: noop });
+    pause.setTouch(l.touch);
+    pause.show(GALLERY_SEED);
+    if (confirm) buttonsReading(pause.root, 'Quit to title')[0]?.click();
+  });
+}
+
+// --- The screens ------------------------------------------------------------------------------------------------
+
+/** Every screen, in the plan's order (Task 1's table). */
+export const GALLERY_SCREENS: readonly GalleryScreen[] = [
+  // Title and menus
+  { id: 'title', touchToo: true, bg: 'base', mount: (root, doc) => void titleScreen(root, doc) },
+  {
+    id: 'title-armed', touchToo: true, bg: 'base',
+    mount(root, doc) {
+      // A first tap on New Game over the slot with a run arms it ("Tap again to overwrite"), with the test running and
+      // the old version's save noted.
+      const title = titleScreen(root, doc);
+      title.show(true);
+      title.setStatus(TESTING_LINE);
+      const first = title.root.querySelector<HTMLElement>('.menu-slot');
+      if (first) buttonsReading(first, 'New Game')[0]?.click();
+    },
+  },
+  pauseScreen('pause', false),
+  pauseScreen('pause-confirm', true),
+  settingsScreen('settings-game', 'game'),
+  settingsScreen('settings-controls', 'controls'),
+  settingsScreen('settings-graphics', 'graphics'),
+  {
+    id: 'card', touchToo: true, bg: 'base',
+    mount(root, doc) {
+      titleScreen(root, doc);
+      const card = new GraphicsCard(root);
+      card.show(cardLine({ testing: false, measured: true, chip: 'Apple M5', preset: 'high', inForce: null, source: 'auto' }), noop, noop);
+    },
+  },
+  {
+    id: 'entering', touchToo: false, bg: 'base',
+    mount(root, doc) {
+      titleScreen(root, doc);
+      new EnteringCover(root).show();
+    },
+  },
+  runScreen('lost', 'day', 'day', 'desktop', (l, s, doc) => {
+    drawRun(l, s, { hud: { duty: DAY_DUTY, story: dayStory } });
+    const overlay = new GraphicsOverlay(l.ui);
+    overlay.lost();
+    overlay.gaveUp(noop); // the Reload button too: the cover once the guard has given up
+  }),
+  runScreen('name', 'day', 'base', 'both', (l, s, doc) => {
+    drawRun(l, s, { reason: 'menu', hud: { story: { objective: OBJECTIVES.test, meter: null, items: null } } });
+    new NameEntry(l.ui).open(LONG_NAME, noop);
+  }),
+  {
+    id: 'end-won', touchToo: true, bg: 'base',
+    mount(root) {
+      new EndScreen(root, { newGame: noop, title: noop }).show({
+        won: true, day: 41, pages: CONFIG.PAGES, nightsOutside: 9, caught: 2, seed: GALLERY_SEED,
+        ending: { out: ['rook', 'mara', 'ivo', 'bram', 'tamsin', 'kit', 'juno'], stayed: ['sol', 'fen'], lost: ['oren'] },
+      });
+    },
+  },
+
+  // HUD
+  runScreen('hud-day', 'day', 'day', 'both', (l, s) => {
+    drawRun(l, s, { use: { kind: 'talk', npc: 'bram' }, hud: { duty: DAY_DUTY, story: dayStory, fed: true, toast: TOASTS_JOINED } });
+  }),
+  runScreen('hud-dusk-task', 'dusk', 'day', 'both', (l, s) => {
+    // Review Focus 1: a task running, the longest objective and the duty line, all in the top-left stack.
+    l.taskHud.show(taskAt('farm.plant', 12));
+    drawRun(l, s, {
+      use: { kind: 'task', prompt: 'Sow the seed', verb: 'Sow' },
+      hud: { duty: DAY_DUTY, story: { objective: LONG_OBJECTIVE, meter: { label: 'Listening', value: 0.42 }, items: 'Trap · Firebrand 3' } },
+    });
+  }),
+  runScreen('hud-night-hide', 'night', 'night', 'both', (l, s) => {
+    drawRun(l, s, {
+      use: { kind: 'stepOut' },
+      hud: { hide: { breathing: false, fill: 0.55, seconds: 7 }, crouched: true, story: { objective: OBJECTIVES.kill, meter: null, items: 'Core · Trap' } },
+    });
+  }),
+
+  // Talk and scenes
+  runScreen('dialogue', 'day', 'day', 'both', (l, s) => {
+    drawRun(l, s, { reason: 'talk', hud: { duty: DAY_DUTY, story: dayStory } });
+    l.dialogue.open(LONG_NAME, galleryTalk(), l.touch);
+  }),
+  runScreen('cutscene', 'dusk', 'day', 'both', (l, s, doc) => {
+    drawRun(l, s, { reason: 'scene', mapHeld: true });
+    const overlay = new CutsceneOverlay(l.root);
+    const frame = {
+      letterbox: CONFIG.SCENES.letterbox, fade: 0, flash: 0, card: null, skip: 0.35, live: null, filming: true,
+      line: { who: speakerName('mara', null), text: "Stay still. Don't talk. Wait until it stops." },
+    };
+    overlay.show(frame);
+    sceneLengths(l.root, doc, frame.letterbox);
+  }),
+
+  // Journal
+  journalScreen('journal-map', 'map'),
+  journalScreen('journal-schedule', 'schedule'),
+  journalScreen('journal-pages', 'pages'),
+  journalScreen('journal-code', 'code'),
+  journalScreen('journal-people', 'people'),
+  journalScreen('journal-missions', 'missions'),
+  journalScreen('pen', 'map', true),
+
+  // Panels
+  runScreen('page', 'day', 'day', 'both', (l, s) => {
+    drawRun(l, s, { hud: { duty: DAY_DUTY, story: dayStory } });
+    const page = 3;
+    l.pageOverlay.open(page, s.world.code[page - 1], s.world.pages[page - 1].hint, pageCloseHint(l.touch));
+  }),
+  runScreen('board', 'day', 'base', 'both', (l, s) => {
+    l.board.open(boardLines(s.board, s.tp, s.world));
+    drawRun(l, s, { hud: { duty: DAY_DUTY, story: { objective: OBJECTIVES.forecast, meter: null, items: null } } });
+  }),
+  {
+    id: 'exit', touchToo: true, bg: 'night',
+    mount(root, doc) {
+      // Every page held (the panel is dark until then), and the first three glyphs pressed in.
+      const s = scene('night', [1, 2, 3, 4, 5, 6]);
+      const l = runLayer(root, doc, s);
+      drawRun(l, s, { reason: 'menu', hud: { story: { objective: OBJECTIVES.exit, meter: null, items: null } } });
+      l.exitPanel.open(s.run.pages);
+      const keys = [...l.root.querySelectorAll<HTMLElement>('.exit-key')];
+      for (const g of s.world.code.slice(0, 3)) keys.find((b) => b.dataset.glyph === String(g))?.click();
+    },
+  },
+  runScreen('fade-caught', 'night', 'night', 'desktop', (l, s) => {
+    drawRun(l, s, { hud: { story: { objective: OBJECTIVES.kill, meter: null, items: null } } });
+    new Blackout(l.fade).start(0, noop, DEATH_CAPTION); // black at once with the caption, as a death's reload starts
+  }),
+  {
+    id: 'rotate', ...modes('touch'), bg: 'base',
+    mount(root) {
+      const gate = new RotateGate(root, () => true, noop);
+      // The card is up only while a touch device is held upright; the gallery shoots landscape sizes too, so it is put up
+      // whichever way the window is.
+      if (!gate.isOpen) root.querySelector<HTMLElement>('.rotate-gate')!.hidden = false;
+    },
+  },
+
+  // Touch
+  runScreen('touch-play', 'day', 'day', 'touch', (l, s, d) => {
+    drawRun(l, s, { use: { kind: 'page', page: 2 }, hud: { duty: DAY_DUTY, story: dayStory } });
+    // The stick shows only while a thumb holds it: drawn here where a thumb pushing up and to the right would put it.
+    const ring = l.root.querySelector<HTMLElement>('.touch-stick');
+    const knob = l.root.querySelector<HTMLElement>('.touch-knob');
+    if (ring && knob) {
+      ring.hidden = false;
+      const vh = d.defaultView?.innerHeight ?? 820;
+      ring.style.transform = `translate(150px, ${Math.round(vh * 0.72)}px)`;
+      knob.style.transform = `translate(${Math.round(CONFIG.TOUCH.stickRadius * 0.45)}px, ${-Math.round(CONFIG.TOUCH.stickRadius * 0.6)}px)`;
+    }
+  }),
+];
+
+/**
+ * The lengths Game.showScene keeps on the run's layer beside the overlay: the bar's height, and how far up from the
+ * bottom the subtitle rows reach. The touch Skip target and the skip ring sit over the higher of the two.
+ */
+function sceneLengths(root: HTMLElement, d: Document, letterbox: number): void {
+  const height = d.defaultView?.innerHeight ?? 0;
+  root.style.setProperty('--cutscene-bar', `${letterboxPx(height, letterbox)}px`);
+  let top = height;
+  for (const row of root.querySelectorAll<HTMLElement>('.cutscene-row')) if (!row.hidden) top = Math.min(top, row.getBoundingClientRect().top);
+  root.style.setProperty('--cutscene-subs', `${Math.ceil(height - top)}px`);
+}
+
+/** Rook's first words to the newcomer, as people/talk opens them on day 1; a stand-in should the script say nothing then. */
+function galleryTalk(): TalkView {
+  const st = newPeople();
+  const opened = openTalk(scriptFor('rook'), {
+    npc: 'rook', trust: st.trust.rook, day: 1, act: 1, phase: 'day', flags: {}, carrying: null, meeting: true, dutyToday: false,
+    name: null, rescue: 'none', stores: st.stores,
+  });
+  if (opened?.kind === 'talk' && opened.view.replies.length > 0) return opened.view;
+  return {
+    npc: 'rook', node: 'gallery', lines: ['You made it up. Good. Breathe for a moment; nobody here will rush you.'],
+    replies: [{ text: 'Where am I?', index: 0 }, { text: 'Who are you?', index: 1 }, { text: 'I need to sit down.', index: 2 }],
+  };
+}

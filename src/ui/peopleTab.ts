@@ -44,11 +44,16 @@ export function peopleRows(s: PeopleState, day: number): PeopleRow[] {
 const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
   Object.assign(doc.createElement('div'), { className, textContent: text });
 
-/** The tab's contents: a card per row, or a line saying nobody is met yet. */
+/** The letter on a card's disc: the name's first letter, upper case ('' for a name with none). */
+export const personInitial = (name: string): string => name.match(/\p{L}/u)?.[0].toUpperCase() ?? '';
+
+/** The tab's contents: a card per row, led by the person's initial on a disc, or a line saying nobody is met yet. */
 export function peopleCards(doc: Document, rows: readonly PeopleRow[]): HTMLElement[] {
   if (rows.length === 0) return [div(doc, 'journal-empty', 'Nobody yet. Walk up to someone and talk to them.')];
   return rows.map((r) => {
     const card = div(doc, 'journal-person');
+    const disc = card.appendChild(div(doc, 'journal-person-initial', personInitial(r.name)));
+    disc.setAttribute('aria-hidden', 'true'); // the name beside it says it
     const head = card.appendChild(div(doc, 'journal-person-head'));
     head.append(div(doc, 'journal-person-name', r.name), div(doc, 'journal-person-duty', r.duty));
     const trust = card.appendChild(div(doc, 'journal-person-trust'));

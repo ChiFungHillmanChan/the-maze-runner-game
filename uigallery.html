@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>Shiftwall · UI gallery</title>
+    <link rel="icon" href="data:," />
+    <style>
+      /* The still in place of the game's view, under #ui as the canvas is. Each still has its own label in its top corners
+         (the top 9% of it at most): the picture is anchored at its foot and runs 12% above the window, so the labels sit
+         off screen and never pass for the HUD's chips. */
+      #app .gallery-bg { position: absolute; left: 0; bottom: 0; width: 100%; height: 112%; object-fit: cover; object-position: 50% 100%; display: block; }
+      /* The index page scrolls and takes clicks, over the game's own rules for html, body and #ui. */
+      .gallery-index { position: fixed; inset: 0; overflow: auto; padding: 24px 32px; background: #0a1428; color: #f4efe2; font: 15px/1.6 system-ui, sans-serif; }
+      .gallery-index h1 { margin: 0 0 12px; font-size: 20px; }
+      .gallery-index ul { margin: 0; padding-left: 20px; columns: 2; }
+      .gallery-index a { color: #e8c860; }
+    </style>
+  </head>
+  <body>
+    <!-- A dev-only page: every UI screen from fixtures over a still (src/dev/uiGallery.ts), for scripts/ui-shots.mjs. The build keeps only index.html. -->
+    <div id="app"></div>
+    <div id="ui"></div>
+    <script type="module" src="/src/dev/uiGallery.ts"></script>
+  </body>
+</html>

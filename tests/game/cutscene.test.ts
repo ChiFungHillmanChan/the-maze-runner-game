@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
@@ -22,7 +21,7 @@ import { ACT1_SCENES } from '../../src/story/scenes/act1';
 import { ACT2_SCENES } from '../../src/story/scenes/act2';
 import { letterboxPx, type OverlayFrame } from '../../src/ui/cutscene';
 import { synthBody } from '../render/synthBody';
-import { cssDepth } from '../ui/css';
+import { STYLES, cssDepth } from '../ui/css';
 
 // The cutscene player (Task 9): it plays a scene's frames on real seconds while time stands still, films the shaft and
 // the cage, hands the subtitles to the overlay, stages the actors, and hands the player back where the scene ends.
@@ -303,7 +302,7 @@ test("a throw from the story's onDone is the story's: the scene ends once, the p
 // --- The layout by the skip ring (styles.css; Node has no layout engine, so the rules' own lengths are worked out at
 // the sizes that matter, and the real rects were checked in headless Chromium: task report, fix round 1) ---------------
 
-const css = readFileSync(new URL('../../src/ui/styles.css', import.meta.url), 'utf8');
+const css = STYLES;
 const { depth: cssAt } = cssDepth(css);
 
 /**

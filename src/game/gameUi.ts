@@ -171,6 +171,8 @@ export class GameUi {
   use: UseTarget | null = null;
   /** What the story shows the player, set by the story system each step: the HUD's lines, the Missions tab and Overheard. */
   storyView: StoryView = { hud: null, missions: [], overheard: [] };
+  /** True while the story holds the night (the final run): the clock stands still, so the HUD shows no countdown. */
+  clockHeld = false;
   /** Today's duty line under the day, or null (DutySystem sets it). */
   duty: string | null = null;
   /**
@@ -373,6 +375,7 @@ export class GameUi {
       fed: player.sprintScale > 1,
       duty: this.runLine ?? this.duty,
       story: this.storyView.hud,
+      clockHeld: this.clockHeld,
     });
     this.toasts.length = 0;
     this.touchSource.setUse(useLabel(this.use, run.pages));

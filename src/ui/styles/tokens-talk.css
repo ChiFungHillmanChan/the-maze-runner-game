@@ -1,0 +1,33 @@
+/* Look A role tokens owned by the talk lane (one file per lane, so lanes never edit the same lines). */
+:root {
+  /* The talk panel (the mockup's "A · Talking"): its box and drop shadow, the name on the plate, and a reply's well at
+     rest and under the pointer or focus. */
+  --c-talk-box: rgba(20, 17, 13, 0.92);
+  --c-talk-drop: rgba(0, 0, 0, 0.6);
+  --c-talk-name: #e2c287;
+  --c-talk-reply: rgba(242, 234, 214, 0.07);
+  --c-talk-reply-on: rgba(242, 234, 214, 0.17);
+
+  /* Scenes and the blackout: the letterbox bars and every veil are true black, so a bar never shows over a full fade;
+     the flash is white. The shade under the subtitles, and the skip ring's empty track. */
+  --c-letterbox: #000;
+  --c-veil: #000;
+  --c-flash: #fff;
+  --c-subs-shade: rgba(0, 0, 0, 0.55);
+  --c-skip-track: rgba(242, 234, 214, 0.22);
+
+  /* The exit dial: the glyphs' ink (exitPanel.ts draws its canvases in this colour), the dark slots and their rim and
+     glow, a wrong code's glow (its rim is --c-danger), and the right code's gold. */
+  --c-exit-ink: #f0e2b8;
+  --c-exit-well: #15130f;
+  --c-exit-rim: #5a5044;
+  --c-exit-glow: rgba(138, 232, 255, 0.25);
+  --c-exit-wrong-glow: rgba(224, 72, 58, 0.7);
+  --c-exit-won: #ffe08a;
+  --c-exit-won-glow: rgba(255, 224, 138, 0.9);
+  --c-exit-drop: rgba(0, 0, 0, 0.7);
+  --c-exit-strip-drop: rgba(0, 0, 0, 0.5);
+
+  /* The name entry's refusal line: warm enough to read as "no", light enough to read on the panel. */
+  --c-refuse: #e6a98a;
+}

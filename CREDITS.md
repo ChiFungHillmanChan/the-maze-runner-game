@@ -15,6 +15,16 @@ Female, with the pack's 17 animations. Repacked to GLB by `scripts/pack-characte
 tints each figure per person and paints the eyes and brows dark; crouch-walk and other missing motions are built in
 code from the pack's clips. CC0 asks for no credit; it is given here anyway, with thanks.
 
+## Fonts
+
+**EB Garamond** by Georg Duffner and Octavio Pardo, and **Figtree** by Erik Kennedy, both released under the
+[SIL Open Font License 1.1](https://openfontlicense.org/). Sources: https://github.com/octaviopardo/EBGaramond12 and
+https://github.com/erikdkennedy/figtree
+
+EB Garamond sets the headings, names and the journal; Figtree sets the rest of the UI. Each is the Latin subset of the
+variable font (weights 400 to 700), as Google Fonts serves it, in `src/ui/fonts/`, unmodified, with the licence and
+copyright notices beside them in `src/ui/fonts/OFL.txt`.
+
 ## Code
 
 **three.js** by the three.js authors, released under the [MIT License](https://github.com/mrdoob/three.js/blob/dev/LICENSE).

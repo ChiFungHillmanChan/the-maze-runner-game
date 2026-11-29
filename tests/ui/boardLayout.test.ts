@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
+import { STYLES } from './css';
 import { CONFIG } from '../../src/config';
 
 // The Chart House board's sheet and the toasts round it, pinned in the stylesheet (Node has no layout engine; the
@@ -7,7 +7,7 @@ import { CONFIG } from '../../src/config';
 // readable floor and scrolls instead, and a toast neither covers the sheet's title nor reaches the mini map.
 
 // Comments out, so a colon in one is no declaration.
-const css = readFileSync(new URL('../../src/ui/styles.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const css = STYLES.replace(/\/\*[\s\S]*?\*\//g, '');
 const SHORT = css.indexOf('@media (max-height: 500px)');
 // The board's own, taller breakpoint: its sheet is 64 px shorter than the HUD alone would leave it (a toast's strip), so
 // it scrolls from a little higher up than the rest of the short-screen layout does.

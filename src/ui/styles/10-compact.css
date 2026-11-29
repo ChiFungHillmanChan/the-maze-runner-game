@@ -1,0 +1,648 @@
+@media (max-height: 560px) {
+  /* The board's sheet scrolls from here down, a little above the compact layout: the strip a toast stands in takes 64 px
+     of its height (.chart-board's padding), so at 1280x520 the worst board would otherwise shrink to 9 px text and clip.
+     The text stops at 12px, as it does under 500 px (which sets its own, later), and a window this short lets the
+     sheet take the pointer so its wheel reaches it. */
+  .chart-board-sheet {
+    font-size: max(12px, calc(15px * var(--fit)));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    pointer-events: auto;
+  }
+}
+
+/* Compact: screens up to 500 px tall (phones held sideways, short windows). Everything fits from 640x360 up, inside
+   the safe areas. */
+@media (max-height: 500px) {
+  /* The HUD's chips, smaller. The stacks, the compass and the mini map come closer to the edges by themselves, from the
+     compact size tokens (tokens-hud.css). */
+  .hud-day {
+    gap: 6px;
+    padding: 3px 10px 3px 4px;
+  }
+
+  .hud-dial {
+    width: 30px;
+    height: 30px;
+  }
+
+  .hud-day-text {
+    font-size: 16px;
+  }
+
+  .hud-countdown {
+    font-size: 12px;
+  }
+
+  /* The compass narrows (its strip stays centred), so on a 640 px wide screen it leaves the clock chip its room. */
+  .hud-compass {
+    max-width: 260px;
+  }
+
+  .hud-pages {
+    padding: 0 10px;
+    font-size: 15px;
+  }
+
+  /* The top-left stack closes up, so with a task running it fits over the prompt at 640x360. */
+  .hud-stack-tl {
+    gap: var(--s-1);
+  }
+
+  .hud-bottom {
+    bottom: calc(var(--s-3) + var(--safe-bottom));
+    gap: var(--s-1);
+  }
+
+  .hud-crouch {
+    padding: 0 0.6em;
+    font-size: 11px;
+  }
+
+  .hud-duty {
+    padding: 3px 8px;
+    font-size: 12px;
+  }
+
+  .task-hud {
+    width: 220px;
+    padding: 5px 9px 6px;
+  }
+
+  .task-hud-head {
+    font-size: 13px;
+  }
+
+  .task-hud-prompt {
+    font-size: 12px;
+  }
+
+  .prompt {
+    padding: 2px 12px;
+    font-size: 15px;
+  }
+
+  .prompt-key {
+    min-width: 24px;
+    height: 24px;
+    font-size: 13px;
+  }
+
+  .toast {
+    font-size: 18px;
+  }
+
+  .game-ui:has(.chart-board:not([hidden])) .toast {
+    top: calc(46px + var(--safe-top));
+  }
+
+  /* The board's sheet under the smaller HUD row and the toast's strip, a size smaller. Its text stops at 12px and the
+     sheet scrolls past that (a short desktop's sheet takes the pointer too, so its wheel and a click reach it). */
+  .chart-board {
+    padding-top: calc(108px + var(--safe-top));
+    padding-bottom: calc(6px + var(--safe-bottom));
+  }
+
+  .chart-board-sheet {
+    padding: 10px 16px 8px;
+    font-size: max(12px, calc(13px * var(--fit)));
+    line-height: 1.3;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    pointer-events: auto;
+  }
+
+  .touch-mode .chart-board-sheet {
+    font-size: max(12px, calc(13px * var(--fit)));
+  }
+
+  /* The mini map stands beside Journal and Pause here, 112px in from the edge and 104px wide. So the toast stands at the
+     left, from the edge to 8px short of it, rather than in the middle, where a phone's width leaves it a few words a line. */
+  .touch-mode .toast {
+    left: calc(8px + var(--safe-left));
+    max-width: calc(100% - 232px - var(--safe-left) - var(--safe-right));
+    transform: translateY(-50%);
+  }
+
+  .game-ui.touch-mode:has(.chart-board:not([hidden])) .toast {
+    transform: none;
+  }
+
+  .chart-board-title {
+    margin-bottom: 4px;
+    font-size: 11px;
+  }
+
+  .chart-board-foot {
+    margin-top: 4px;
+    font-size: 11px;
+  }
+
+  /* Touch: Journal and Pause sit under the smaller pages chip, closer to the edge, still 44 px (--touch-small). The mini
+     map stands beside them here, not under them, where on a short phone it would reach down to Crouch. */
+  .touch-journal,
+  .touch-pause {
+    top: calc(var(--touch-top-compact) + var(--safe-top));
+  }
+
+  .touch-pause {
+    right: calc(var(--s-2) + var(--safe-right));
+  }
+
+  .touch-journal {
+    right: calc(var(--s-2) + var(--touch-small) + var(--gap) + var(--safe-right));
+  }
+
+  /* The mini map under the smaller pages chip. In touch mode it stands beside Journal and Pause, not under them,
+     which on a 360 px screen would reach down to Crouch. */
+  .touch-mode .mini-map {
+    top: calc(var(--hud-top) + var(--chip-h) + var(--gap) + var(--safe-top));
+    right: calc(var(--hud-edge) + 2 * (var(--touch-small) + var(--gap)) + var(--safe-right));
+  }
+
+  /* Touch: the pages chip keeps the corner here, with Journal and Pause under it. */
+  .touch-mode .hud-pages {
+    margin: 0;
+  }
+
+  /* The counter under the smaller map comes from the compact tokens (06-menus.css). In touch mode the map stands
+     beside the buttons, so the counter goes under Pause, where nothing else is. */
+  html.touch-input .fps-counter {
+    top: calc(var(--hud-top) + var(--chip-h) + var(--gap) + var(--touch-small) + var(--gap) + var(--safe-top));
+  }
+
+  /* The journal fills the height under the HUD row. The tabs, the ✕, the pen's tools and the footer stand in a column
+     beside the pane, so the square map takes all the height there is. */
+  .journal {
+    --top: 46px;
+    --side: 84px;
+    /* The width the book may take, and the map's height: all that is left under the HUD row. */
+    --room: calc(100vw - 16px - var(--safe-left) - var(--safe-right));
+    --map-h: calc(100 * var(--vh) - var(--top) - 6px - 12px - var(--safe-top) - var(--safe-bottom));
+    --pane: min(900px, calc(var(--room) - var(--side) - 24px));
+    /* The zoom buttons stand in a strip at the pane's right edge, so the map, centred, always leaves one that wide on
+       either side of it. */
+    --zoom: 64px;
+    --map: min(600px, var(--map-h), calc(var(--pane) - 2 * var(--zoom) - 16px));
+    padding: calc(var(--top) + var(--safe-top)) calc(8px + var(--safe-right)) calc(6px + var(--safe-bottom)) calc(8px + var(--safe-left));
+  }
+
+  .journal-book {
+    display: grid;
+    grid-template-columns: var(--pane) var(--side);
+    grid-template-rows: auto auto auto 1fr;
+    column-gap: 10px;
+    padding: 6px 8px 6px 6px;
+  }
+
+  .journal-close {
+    position: static;
+    grid-area: 1 / 2;
+    justify-self: end;
+    width: 32px;
+    height: 30px;
+  }
+
+  .journal-tabs {
+    grid-area: 2 / 2;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+  }
+
+  /* While the pen is on the map every tab but Map is shut, so the column drops them: the six of them would push the
+     pen's tools and the foot off a 320 px screen. */
+  .journal.drawing .journal-tabs {
+    display: none;
+  }
+
+  .journal-tab {
+    font-size: 15px;
+    padding: 2px 6px;
+  }
+
+  .journal-pane {
+    grid-area: 1 / 1 / -1 / 2;
+    width: var(--pane);
+    height: var(--map);
+  }
+
+  /* The map pane's canvas and tools become the book's own grid items: the map in the pane's place, the tools in the
+     side column under the tabs, beside the map rather than over it. */
+  .journal-map-pane {
+    display: contents;
+  }
+
+  .journal-map-wrap {
+    grid-area: 1 / 1 / -1 / 2;
+    justify-self: center;
+  }
+
+  .journal-no-map {
+    grid-area: 1 / 1 / -1 / 2;
+  }
+
+  /* A stack in the pane's bottom-right corner, in the strip --map leaves beside the map. */
+  .journal-zoom {
+    grid-area: 1 / 1 / -1 / 2;
+    justify-self: end;
+    align-self: end;
+    flex-direction: column;
+    width: var(--zoom);
+  }
+
+  .journal-zoom-button {
+    min-width: 28px;
+    height: 28px;
+    padding: 0 6px;
+    font-size: 14px;
+  }
+
+  /* A finger's zoom buttons and ✕ here: 32 px, the compact floor (the stack has the room in its strip). */
+  .touch-mode .journal-zoom-button {
+    min-width: 32px;
+    height: 32px;
+  }
+
+  .touch-mode .journal-close {
+    height: 32px;
+  }
+
+  .journal-pen-bar {
+    position: static;
+    grid-area: 3 / 2;
+    align-items: flex-start;
+    gap: 2px;
+    margin-top: 10px;
+  }
+
+  .journal-foot {
+    grid-area: 4 / 2;
+    align-self: end;
+    width: 0;
+    min-width: 100%;
+    margin: 6px 0 0;
+    font-size: 11px;
+    line-height: 1.35;
+    white-space: normal;
+  }
+
+  .journal-code {
+    gap: 18px;
+  }
+
+  .journal-slots {
+    gap: 6px;
+  }
+
+  .journal-slot {
+    width: 40px;
+    height: 40px;
+  }
+
+  .journal-slot canvas {
+    width: 28px;
+    height: 28px;
+  }
+
+  .journal-slot-n {
+    bottom: -18px;
+  }
+
+  /* Touch: the book stands against the buttons' gutter, off the stick's side as far as it goes, and is no wider than
+     the map (the pages scroll). */
+  .touch-mode .journal {
+    --room: calc(100vw - 8px - var(--safe-left) - var(--gutter));
+    /* As on a desktop, the map leaves the zoom strip clear on either side of it (R16): the zoom stack never covers the
+       map's south-east corner. */
+    --map: min(600px, var(--map-h), calc(var(--room) - var(--side) - 24px - 2 * var(--zoom) - 16px));
+    --pane: calc(var(--map) + 2 * var(--zoom) + 16px);
+    justify-content: flex-end;
+  }
+
+  /* A page: its glyph beside the text, so a long hint fits the height. */
+  .page-sheet {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 18px;
+    align-items: start;
+    width: min(620px, calc(100vw - 32px - var(--safe-left) - var(--safe-right)));
+    box-sizing: border-box;
+    padding: 14px 22px 10px;
+    font-size: 15px;
+    line-height: 1.4;
+  }
+
+  .page-glyph {
+    grid-area: 1 / 1 / span 5 / 2;
+    align-self: center;
+    margin: 0;
+  }
+
+  .page-glyph canvas {
+    width: 84px;
+    height: 84px;
+  }
+
+  .page-title,
+  .page-code,
+  .page-hint,
+  .page-close {
+    grid-column: 2;
+  }
+
+  .page-title {
+    font-size: 13px;
+  }
+
+  .page-code {
+    margin-bottom: 6px;
+    text-align: left;
+  }
+
+  .page-close {
+    margin-top: 8px;
+  }
+
+  /* A conversation, a size smaller, so four full replies and a line or two fit in the bottom 40% of a 360 px screen. */
+  .dialogue {
+    bottom: calc(6px + var(--safe-bottom));
+  }
+
+  .dialogue-box {
+    gap: 4px;
+    max-height: calc(40 * var(--vh) - 6px - var(--safe-bottom));
+    padding: 6px 10px;
+  }
+
+  .dialogue-lines {
+    font-size: 13px;
+    line-height: 1.3;
+  }
+
+  /* The name plate runs into the head of the first line, as the name alone once did, so it costs no row of its own. */
+  .dialogue-plate {
+    display: inline;
+    margin: 0 0.5em 0 0;
+  }
+
+  .dialogue-plate + .dialogue-line {
+    display: inline;
+  }
+
+  .dialogue-name {
+    margin-right: 0.4em;
+    font-size: 14px;
+  }
+
+  .dialogue-job {
+    font-size: 13px;
+  }
+
+  /* A desktop's "Esc Walk away" goes up into the box's top-right corner, and the lines keep a gutter clear of it (as the
+     touch box does for its close control), so it never sits over a line. */
+  .dialogue-foot {
+    position: absolute;
+    top: 6px;
+    right: 10px;
+    font-size: 11px;
+  }
+
+  .dialogue:not(.dialogue-touch) .dialogue-lines {
+    padding-right: 100px;
+  }
+
+  .dialogue-replies {
+    gap: 2px;
+  }
+
+  .dialogue-reply {
+    gap: var(--s-2);
+    padding: 2px 8px;
+    font-size: 13px;
+    line-height: 1.25;
+  }
+
+  .dialogue-reply-key {
+    font-size: 12px;
+  }
+
+  /* Touch, in the compact layout: the replies in two columns, and never scrolling, so a 4-reply node shows all four in
+     the bottom 40% of a phone held sideways (four 32 px rows in one column would not fit with a line above them). It is
+     the lines that give way and scroll. */
+  .dialogue-touch .dialogue-replies {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    flex: none;
+    overflow: visible;
+  }
+
+  .journal-people {
+    grid-template-columns: repeat(auto-fill, minmax(calc(160px * var(--fit)), 1fr));
+    gap: calc(4px * var(--fit)) calc(10px * var(--fit));
+  }
+
+  .journal-person-name {
+    font-size: calc(14px * var(--fit));
+  }
+
+  .journal-person-special {
+    font-size: calc(11px * var(--fit));
+  }
+
+  .journal-person {
+    column-gap: calc(8px * var(--fit));
+    padding: calc(4px * var(--fit)) calc(7px * var(--fit));
+  }
+
+  .journal-person-initial {
+    width: calc(26px * var(--fit));
+    height: calc(26px * var(--fit));
+    font-size: calc(14px * var(--fit));
+  }
+
+  .journal-person-duty {
+    font-size: calc(12px * var(--fit));
+  }
+
+  /* The exit panel, a size smaller all through. */
+  .exit-panel-box {
+    padding: 10px 16px 12px;
+  }
+
+  .exit-title {
+    margin-bottom: 8px;
+    font-size: 14px;
+  }
+
+  .exit-strip {
+    margin-bottom: 8px;
+    padding: 4px 10px 12px;
+  }
+
+  .exit-strip-cell {
+    width: 32px;
+    height: 32px;
+  }
+
+  .exit-strip-cell canvas {
+    width: 24px;
+    height: 24px;
+  }
+
+  .exit-strip-n {
+    bottom: -11px;
+  }
+
+  .exit-slots {
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  .exit-slot {
+    width: 42px;
+    height: 42px;
+  }
+
+  .exit-slot canvas,
+  .exit-key canvas {
+    width: 30px;
+    height: 30px;
+  }
+
+  .exit-keys {
+    grid-template-columns: repeat(6, 44px);
+    gap: 6px;
+  }
+
+  .exit-key {
+    height: 44px;
+  }
+
+  .exit-actions {
+    margin-top: 10px;
+  }
+
+  .exit-action {
+    padding: 7px 20px;
+  }
+
+  /* Menus. */
+  .menu {
+    padding: calc(8px + var(--safe-top)) calc(8px + var(--safe-right)) calc(8px + var(--safe-bottom)) calc(8px + var(--safe-left));
+  }
+
+  .menu-box {
+    gap: 8px;
+    padding: 14px 24px 12px;
+  }
+
+  /* The box's top padding is 14px here. */
+  .menu-tabs {
+    top: -14px;
+    margin-top: -6px;
+    padding-top: 10px;
+  }
+
+  .menu-tabs ~ [role='tabpanel'] {
+    gap: 8px;
+  }
+
+  /* Never under 32 px, packed tight. */
+  .menu-tabs button {
+    min-height: 32px;
+  }
+
+  .gfx {
+    gap: 10px;
+  }
+
+  .gfx-row {
+    padding: 6px 0;
+  }
+
+  /* The title packs closer to fit three slots on a phone held sideways; should it still outgrow the screen (the
+     old-save line), it scrolls, as Settings does. */
+  .menu-title .menu-box {
+    gap: 6px;
+    max-height: calc(100% - 26px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .menu-title .menu-tag {
+    margin: 0;
+  }
+
+  .menu-title .menu-seed-field {
+    padding: 5px 10px;
+  }
+
+  .menu-foot {
+    gap: 6px 12px;
+    margin-top: 0;
+  }
+
+  .menu-seed > summary {
+    min-height: 32px;
+  }
+
+  .menu-seed-row {
+    margin-top: 2px;
+  }
+
+  .menu-slots,
+  .menu-slot-buttons {
+    gap: 6px;
+  }
+
+  .menu-slot {
+    padding: 3px 10px;
+  }
+
+  .menu-slot-label {
+    font-size: 16px;
+  }
+
+  .menu-slot-buttons .menu-button {
+    min-height: 32px;
+    padding: 5px 12px;
+  }
+
+  .menu-logo {
+    font-size: clamp(32px, 7vw, 60px);
+  }
+
+  .menu-tag {
+    margin: 0 0 4px;
+    font-size: 16px;
+  }
+
+  .menu-heading {
+    font-size: 24px;
+  }
+
+  .menu-end-title {
+    font-size: 30px;
+  }
+
+  .menu-button {
+    padding: 8px 20px;
+  }
+
+  .menu-controls {
+    margin: 2px 0 0;
+  }
+
+  .menu-stats {
+    gap: 4px 24px;
+    font-size: 15px;
+  }
+}
+

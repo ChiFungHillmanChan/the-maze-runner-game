@@ -2,11 +2,13 @@ import { expect, test } from 'vitest';
 import { PANEL_CONTROLS, PEN_CONTROLS } from '../../src/ui/controls';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
-import { slotKey, slotSummaries, type KV, type SlotSummary } from '../../src/core/save';
+import { slotKey, slotSummaries, type KV, type SlotState, type SlotSummary } from '../../src/core/save';
 import {
-  ConfirmGate, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, OVERWRITE_PROMPT, QUIT_CONFIRM, TapAgain, controlSections, endStats,
-  endTitle, exportFileName, firstEmptySlot, overwriteNeedsConfirm, resumable, rollCall, sensitivityLabel, SETTINGS_TABS, slotLabel,
+  ConfirmGate, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, OVERWRITE_PROMPT, QUIT_CONFIRM, TapAgain, TitleScreen, controlSections,
+  endStats, endTitle, exportFileName, firstEmptySlot, overwriteNeedsConfirm, recentSlot, resumable, rollCall, sensitivityLabel,
+  SETTINGS_TABS, slotLabel,
 } from '../../src/ui/menus';
+import { STYLES, cssDepth, enclosingBlock, ruleHeads } from './css';
 
 const summary = { won: true, day: 4, pages: 6, nightsOutside: 2, caught: 1, seed: 7 };
 
@@ -192,4 +194,184 @@ test('a migrated v2 slot reads as a normal slot', () => {
   expect(slotLabel(one, 1)).toBe('Slot 1 · Day 40');
   expect(resumable(one)).toBe(true);
   expect(exportFileName(one as SlotSummary)).toBe('shiftwall-slot1-day40.json');
+});
+
+test('recentSlot picks the furthest run, evening after the same day\'s dawn, ties to the lower slot', () => {
+  expect(recentSlot([{ slot: 1, day: 14, seed: 7 }, { slot: 2, day: 14, seed: 8, evening: true }, null])).toBe(2);
+  expect(recentSlot([{ slot: 1, day: 3, seed: 7 }, { slot: 2, unreadable: true }, { slot: 3, day: 3, seed: 9 }])).toBe(1);
+  expect(recentSlot([null, null, null])).toBeNull();
+  // Neither an unreadable slot nor an empty one is ever the recent row.
+  expect(recentSlot([{ slot: 1, unreadable: true }, null, null])).toBeNull();
+  expect(recentSlot([null, { slot: 2, day: 2, seed: 1 }, { slot: 3, day: 9, seed: 1 }])).toBe(3);
+});
+
+// The title on just enough of a DOM to build it and drive its form (Node has none).
+
+class El {
+  className = '';
+  textContent = '';
+  hidden = false;
+  type = '';
+  value = '';
+  open = false;
+  kids: El[] = [];
+  parent: El | null = null;
+  readonly attrs: Record<string, string> = {};
+  private readonly listeners = new Map<string, ((e: { preventDefault(): void; stopPropagation(): void }) => void)[]>();
+  constructor(readonly ownerDocument: unknown, readonly tag = 'div') {}
+  readonly classList = {
+    add: (c: string) => void (this.className = [...new Set([...this.className.split(' ').filter(Boolean), c])].join(' ')),
+    remove: (c: string) => void (this.className = this.className.split(' ').filter((k) => k && k !== c).join(' ')),
+  };
+  setAttribute(k: string, v: string): void {
+    this.attrs[k] = v;
+  }
+  appendChild(c: El): El {
+    c.parent = this;
+    this.kids.push(c);
+    return c;
+  }
+  append(...cs: El[]): void {
+    cs.forEach((c) => this.appendChild(c));
+  }
+  replaceChildren(...cs: El[]): void {
+    this.kids = [];
+    this.append(...cs);
+  }
+  addEventListener(type: string, fn: (e: { preventDefault(): void; stopPropagation(): void }) => void): void {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
+  }
+  /** Fires `type` here, then up the tree. */
+  fire(type: string): void {
+    const e = { preventDefault() {}, stopPropagation() {} };
+    for (let at: El | null = this; at; at = at.parent) for (const fn of at.listeners.get(type) ?? []) fn(e);
+  }
+  all(): El[] {
+    return this.kids.flatMap((k) => [k, ...k.all()]);
+  }
+  find(pred: (e: El) => boolean): El {
+    const hit = this.all().find(pred);
+    if (!hit) throw new Error('not found');
+    return hit;
+  }
+  has(cls: string): boolean {
+    return this.className.split(' ').includes(cls);
+  }
+  contains(o: El): boolean {
+    return o === this || this.kids.some((k) => k.contains(o));
+  }
+  click(): void {
+    this.fire('click');
+  }
+}
+
+/** The input types whose Enter submits their form in a browser when they are its only such field (HTML's implicit submission). */
+const BLOCKS_IMPLICIT = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'date', 'month', 'week', 'time', 'datetime-local', 'number']);
+
+/**
+ * Enter in `field`, as a browser does it: its form submits when that form has no submit button (a button with no type is
+ * one) and `field` is its only field that blocks implicit submission. True when the form submitted.
+ */
+function pressEnter(field: El): boolean {
+  let form = field.parent;
+  while (form && form.tag !== 'form') form = form.parent;
+  if (!form) return false;
+  const inside = form.all();
+  if (inside.some((e) => (e.tag === 'button' && (e.type === '' || e.type === 'submit')) || (e.tag === 'input' && e.type === 'submit'))) return false;
+  const blocking = inside.filter((e) => e.tag === 'input' && BLOCKS_IMPLICIT.has(e.type));
+  if (blocking.length !== 1 || blocking[0] !== field) return false;
+  form.fire('submit');
+  return true;
+}
+
+function title(slots: SlotState[]) {
+  const doc: El & { createElement(tag: string): El } = Object.assign(new El(null, 'document'), {
+    createElement: (tag: string): El => new El(doc, tag),
+  });
+  const ui = doc.appendChild(new El(doc));
+  const started: [number, string][] = [];
+  const continued: number[] = [];
+  const screen = new TitleScreen(ui as unknown as HTMLElement, {
+    newGame: (slot, seedText) => void started.push([slot, seedText]),
+    continueGame: (slot) => void continued.push(slot),
+    importFile: () => null,
+    slots: () => slots,
+    settings: () => {},
+  });
+  screen.show(false);
+  const root = ui.kids[0];
+  const rows = root.find((e) => e.has('menu-slots')).kids;
+  const button = (row: El, text: string): El => row.find((e) => e.tag === 'button' && e.textContent === text);
+  return { root, rows, button, started, continued, seed: root.find((e) => e.tag === 'input' && e.type === 'text'), options: root.find((e) => e.tag === 'details') };
+}
+
+test("the recent slot's Continue is the primary button, and its row is listed first", () => {
+  const t = title([{ slot: 1, day: 3, seed: 1 }, { slot: 2, day: 14, seed: 2, evening: true }, null]);
+  expect(t.rows.map((r) => r.className)).toEqual(['menu-slot recent', 'menu-slot', 'menu-slot empty']);
+  expect(t.rows.map((r) => r.find((e) => e.has('menu-slot-label')).textContent)).toEqual(['Slot 2 · Day 14 · evening', 'Slot 1 · Day 3', 'Slot 3 · Empty']);
+  const [recent, older, empty] = t.rows;
+  const button = t.button;
+  expect(button(recent, 'Continue').has('menu-primary')).toBe(true);
+  // The one primary button on the title: not the older run's Continue, nor an empty slot's New Game.
+  expect(button(older, 'Continue').has('menu-primary')).toBe(false);
+  expect(button(empty, 'New Game').has('menu-primary')).toBe(false);
+  expect(t.root.all().filter((e) => e.has('menu-primary')).length).toBe(1);
+  button(recent, 'Continue').click();
+  expect(t.continued).toEqual([2]);
+});
+
+test('with no run to continue there is no recent row, and an empty slot\'s New Game stays primary', () => {
+  const t = title([null, { slot: 2, unreadable: true }, null]);
+  expect(t.rows.map((r) => r.className)).toEqual(['menu-slot empty', 'menu-slot', 'menu-slot empty']);
+  expect(t.button(t.rows[0], 'New Game').has('menu-primary')).toBe(true);
+  expect(t.button(t.rows[1], 'New Game').has('menu-primary')).toBe(false); // it can't be read: a second tap, never the primary
+});
+
+test('the seed waits under "New game options", closed at first', () => {
+  const t = title([null, null, null]);
+  expect(t.options.has('menu-seed')).toBe(true);
+  expect(t.options.open).toBe(false);
+  expect(t.options.kids[0].tag).toBe('summary');
+  expect(t.options.kids[0].textContent).toBe('New game options');
+  const label = t.options.find((e) => e.tag === 'label');
+  expect([label.has('menu-seed-row'), label.contains(t.seed)]).toEqual([true, true]);
+  expect(t.seed).toMatchObject({ type: 'text', placeholder: 'random', autocomplete: 'off', spellcheck: false });
+});
+
+test('Enter in the seed field still starts a New Game in the first empty slot, with the disclosure closed or open', () => {
+  const t = title([{ slot: 1, day: 5, seed: 1 }, null, null]);
+  t.seed.value = '1234';
+  expect(pressEnter(t.seed)).toBe(true);
+  t.options.open = true;
+  t.seed.value = 'pine';
+  expect(pressEnter(t.seed)).toBe(true);
+  expect(t.started).toEqual([[2, '1234'], [2, 'pine']]);
+  // Every slot full: Enter starts nothing.
+  const full = title([{ slot: 1, day: 5, seed: 1 }, { slot: 2, day: 5, seed: 1 }, { slot: 3, day: 5, seed: 1 }]);
+  expect(pressEnter(full.seed)).toBe(true);
+  expect(full.started).toEqual([]);
+});
+
+/** The declarations of the top-level rules with exactly this selector, joined. */
+function topRule(selector: string): string {
+  const { depth } = cssDepth(STYLES);
+  return ruleHeads(STYLES, selector)
+    .filter((at) => enclosingBlock(STYLES, depth, at) === null)
+    .map((at) => STYLES.slice(at, STYLES.indexOf('}', at)))
+    .join('\n');
+}
+
+test('long strings stay inside their boxes: the slot label shrinks and ellipsises', () => {
+  const label = topRule('.menu-slot-label');
+  for (const d of ['min-width: 0;', 'overflow: hidden;', 'text-overflow: ellipsis;', 'white-space: nowrap;']) expect(label).toContain(d);
+  expect(topRule('.menu-slot')).toMatch(/grid-template-columns: minmax\(0, 1fr\) auto;/);
+});
+
+test('menu buttons and the disclosure draw a focus ring in the accent', () => {
+  expect(STYLES).toMatch(/^\.menu-button:focus-visible,\n\.menu-seed > summary:focus-visible \{\s*outline: 2px solid var\(--c-accent\);/m);
+});
+
+test('reduced motion stops the pause fade and the card fade', () => {
+  const m = /@media \(prefers-reduced-motion: reduce\) \{\s*\.menu-pause,\s*\.menu-card \{\s*animation: none;/.exec(STYLES);
+  expect(m).not.toBeNull();
 });

@@ -20,8 +20,14 @@ export const GLYPHS: readonly string[] = [
 /** Stroke width in viewBox units. */
 const STROKE = 7;
 
+/**
+ * The paper's inks for a canvas, which cannot read a CSS custom property each frame for free: the hex values of
+ * tokens.css's --c-ink, --c-pencil and --c-pen (tests/ui/mapSketch.test.ts holds them to the tokens).
+ */
+export const PAPER_INKS = { ink: '#2a1d12', pencil: '#a33a2c', pen: '#2a4d9c' } as const;
+
 /** Glyph `id` stroked onto a new size × size canvas, or null where there is no DOM (Node). */
-export function glyphCanvas(id: number, size: number, color = '#2a1d12'): HTMLCanvasElement | null {
+export function glyphCanvas(id: number, size: number, color: string = PAPER_INKS.ink): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
