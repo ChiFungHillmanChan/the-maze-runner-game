@@ -773,3 +773,19 @@ test('a homecoming’s quiet ends with its run: a title piece carries into a run
   expect(levels[0]).toMatchObject({ t: start, args: [ahead(dusk(10)), MUSIC.crossfade] });
   for (const c of levels.slice(1)) expect(c.args[0]).toBe(ahead(c.tp));
 });
+
+test('W-MU: the director says which base piece is playing, for the dev hook: null before one, through a gap and after music off', () => {
+  const { out, director, run } = setup(() => 0);
+  expect(director.playingPiece).toBeNull();
+  run(4); // before the first piece (5 s in)
+  expect(director.playingPiece).toBeNull();
+  run(2);
+  const first = out.of('basePlay')[0]!.args[0];
+  expect(director.playingPiece).toBe(first);
+  run(LENGTH); // played to its end: a gap of at least MUSIC.gapMin follows
+  expect(director.playingPiece).toBeNull();
+  run(MUSIC.gapMin + 1);
+  expect(director.playingPiece).toBe(out.of('basePlay').at(-1)!.args[0]);
+  director.setEnabled(false);
+  expect(director.playingPiece).toBeNull();
+});

@@ -9,6 +9,7 @@ import {
 import * as bench from './dev/bench'; // dev only: its uses sit behind import.meta.env.DEV, so a production build drops it
 import * as drill from './dev/drill'; // dev only, the same way
 import { floatOffRequested } from './dev/float'; // dev only, the same way
+import { musicReader } from './dev/musicHook'; // dev only, the same way
 import * as shots from './dev/shots'; // dev only, the same way
 import { Game } from './game/Game';
 import { deathReload, type DeathReload } from './game/runFlow';
@@ -153,6 +154,7 @@ music.setEnabled(settings.musicOn);
  * at each of its ticks, a run from a few seconds after its first frame drawn.
  */
 const armMusic = (): boolean => armWhenReady(pieces, audio);
+if (import.meta.env.DEV) window.__music = musicReader(audio, music, pieces); // the music's dev read (W-MU: its timing on Low)
 /**
  * The people's figures load from page start, once for every run, and never hold up the click that starts one (ruling
  * C8): a run shows them once they are in. They are the baked kit (render/kitLoad), one file. A failed load is said

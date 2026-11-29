@@ -34,12 +34,12 @@ interface Inside {
 const bankOf = (v: MazeVoice): Inside | null => (v as unknown as { bank: Inside | null }).bank;
 const bank = (v: MazeVoice): Inside => bankOf(v)!;
 
-/** A voice on a fresh fake context, into a bus of its own. */
-function newVoice() {
+/** A voice on a fresh fake context, into a bus of its own; `clock` stamps its builds (performance.now() without one). */
+function newVoice(clock?: () => number) {
   const ctx = new FakeAudioContext();
   const bus = fakeNode() as FakeNode;
   const noise = () => ctx.createBuffer(1, ctx.sampleRate) as unknown as AudioBuffer;
-  const v = new MazeVoice(ctx as unknown as BaseAudioContext, bus as unknown as AudioNode, noise(), noise());
+  const v = new MazeVoice(ctx as unknown as BaseAudioContext, bus as unknown as AudioNode, noise(), noise(), clock);
   return { v, bus, ctx };
 }
 
@@ -579,4 +579,69 @@ test('the engine plays the maze voice on the music bus; mazeStop, mazeResolve an
   expect(j.output.gain.settles()).toBe(0);
   expect(j.output.gain.events.at(-1)![3]!).toBeLessThanOrEqual(0.2);
   expect(steps(j).filter((t) => t > 8.5)).toEqual([]);
+});
+
+test('W-MU: the voice counts the nodes its bank holds, 0 with none, and stamps each build; 0 again once the bank is let go', () => {
+  let clock = 10;
+  const { v, ctx } = newVoice(() => clock);
+  expect(v.nodes).toBe(0);
+  expect(v.builtAt).toBeNull();
+  // The first play builds the bank: every node the build made is counted, and only those.
+  const before = madeBy(ctx);
+  clock = 1234.5;
+  v.play(2, 1, 0);
+  const n = madeBy(ctx) - before;
+  expect(n).toBeGreaterThanOrEqual(40);
+  expect(v.nodes).toBe(n);
+  expect(v.builtAt).toBe(1234.5);
+  // Frames of play reuse it: no new node, no new stamp.
+  clock = 2000;
+  const now = frames(v, 2, 4, 2, 0.3);
+  expect(madeBy(ctx) - before).toBe(n);
+  expect([v.nodes, v.builtAt]).toEqual([n, 1234.5]);
+  // A stop's fade still holds the bank (its release clock is not the bank's); a play during it picks it up, unbuilt.
+  v.stop(now, 1);
+  expect(v.nodes).toBe(n);
+  v.play(now + 0.3, 2, 0.3);
+  expect([v.nodes, v.builtAt]).toEqual([n, 1234.5]);
+  // Stopped again, its fade ends and it is let go: 0 nodes; the stamp is still the last build's.
+  const mark = madeBy(ctx);
+  v.stop(now + 0.5, 1);
+  const clockNode = sourcesSince(ctx, mark).find((s) => typeof s.onended === 'function')!;
+  (clockNode.onended as () => void)();
+  expect(bankOf(v)).toBeNull();
+  expect(v.nodes).toBe(0);
+  expect(v.builtAt).toBe(1234.5);
+  // The next play builds afresh, as many nodes, stamped anew; dispose() lets them go at once.
+  clock = 5000;
+  v.play(now + 10, 4, 0);
+  expect([v.nodes, v.builtAt]).toEqual([n, 5000]);
+  v.dispose();
+  expect(v.nodes).toBe(0);
+});
+
+test('W-MU: the engine reads the maze bank and the music setting for the dev hook: none before the graph, the voice\'s own after', () => {
+  const none = new AudioEngine(); // no WebAudio
+  expect([none.mazeNodes, none.mazeBuiltAt, none.musicEnabled]).toEqual([0, null, true]);
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  a.setMusic(false, 0.5);
+  expect(a.musicEnabled).toBe(false); // kept for the build, as the engine holds it
+  a.setMusic(true, 0.5);
+  expect(a.musicEnabled).toBe(true);
+  expect([a.mazeNodes, a.mazeBuiltAt]).toEqual([0, null]); // before the graph
+  unlockNow(a);
+  expect([a.mazeNodes, a.mazeBuiltAt]).toEqual([0, null]); // the graph, but no bank before the first play
+  const from = performance.now();
+  lastCtx.currentTime = 2;
+  a.mazeMusic(1, 0);
+  const g = (a as unknown as { g: { maze: MazeVoice } }).g;
+  expect(a.mazeNodes).toBe(g.maze.nodes);
+  expect(a.mazeNodes).toBeGreaterThanOrEqual(40);
+  expect(a.mazeBuiltAt).toBe(g.maze.builtAt);
+  expect(a.mazeBuiltAt).toBeGreaterThanOrEqual(from); // performance.now() ms
+  expect(a.mazeBuiltAt).toBeLessThanOrEqual(performance.now());
+  a.setMusic(false, 0.5);
+  expect(a.musicEnabled).toBe(false);
+  expect(a.probe().music!.on).toBe(false); // the probe's own field, unchanged
 });

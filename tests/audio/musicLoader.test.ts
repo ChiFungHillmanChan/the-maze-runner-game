@@ -15,8 +15,11 @@ const settle = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 
 const URLS = ['a.m4a', 'b.m4a', 'c.m4a', 'd.m4a'] as const;
 
-/** A loader whose fetches and decodes wait for the test: `fetches[n]` and `decodes[n]` are the nth calls' handles. */
-function rig() {
+/**
+ * A loader whose fetches and decodes wait for the test: `fetches[n]` and `decodes[n]` are the nth calls' handles. `now`:
+ * its clock for the stamps (performance.now() without one).
+ */
+function rig(now?: () => number) {
   const fetches: { url: string; d: Deferred<ArrayBuffer> }[] = [];
   const decodes: { bytes: ArrayBuffer; d: Deferred<AudioBuffer> }[] = [];
   const fetchBytes = vi.fn((url: string) => {
@@ -29,7 +32,7 @@ function rig() {
     decodes.push({ bytes, d });
     return d.promise;
   });
-  const loader = new PieceLoader(URLS, decode, fetchBytes);
+  const loader = new PieceLoader(URLS, decode, fetchBytes, now);
   /** Lands the oldest unanswered fetch and its decode, so the piece is held. */
   const land = async (n: number): Promise<AudioBuffer> => {
     fetches[n]!.d.resolve(new ArrayBuffer(n + 1));
@@ -307,4 +310,81 @@ test('without a fetchBytes of its own it fetches the url and fails on an error s
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test('W-MU: each piece stamps when its bytes arrived and when its decode resolved; null until then, and a step that failed stays null', async () => {
+  let clock = 100;
+  const { loader, fetches, decodes } = rig(() => clock);
+  expect(loader.stamps(0)).toEqual({ fetchedAt: null, decodedAt: null });
+  loader.arm();
+  loader.want(0);
+  clock = 250;
+  fetches[0]!.d.resolve(new ArrayBuffer(1));
+  await settle();
+  expect(loader.stamps(0)).toEqual({ fetchedAt: 250, decodedAt: null }); // decoding
+  clock = 400;
+  decodes[0]!.d.resolve({} as AudioBuffer);
+  await settle();
+  expect(loader.stamps(0)).toEqual({ fetchedAt: 250, decodedAt: 400 });
+  expect(loader.stamps(0)).toBe(loader.stamps(0)); // read as it stands: nothing made to read it
+  expect(loader.stamps(1)).toEqual({ fetchedAt: null, decodedAt: null });
+  // A decode that fails: its bytes came, its decode never did.
+  loader.want(1);
+  clock = 500;
+  fetches[1]!.d.resolve(new ArrayBuffer(2));
+  await settle();
+  clock = 600;
+  decodes[1]!.d.reject(new Error('a codec the browser lacks'));
+  await settle();
+  expect(loader.failed(1)).toBe(true);
+  expect(loader.stamps(1)).toEqual({ fetchedAt: 500, decodedAt: null });
+  // A fetch that fails: neither.
+  loader.want(2);
+  clock = 700;
+  fetches[2]!.d.reject(new Error('offline'));
+  await settle();
+  expect(loader.stamps(2)).toEqual({ fetchedAt: null, decodedAt: null });
+  // Out of range: none, never a throw.
+  expect(loader.stamps(-1)).toEqual({ fetchedAt: null, decodedAt: null });
+  expect(loader.stamps(9)).toEqual({ fetchedAt: null, decodedAt: null });
+});
+
+test('W-MU: a piece loaded again after a release is stamped afresh: its stamps are its last load\'s, cleared while it is in flight', async () => {
+  let clock = 0;
+  const { loader, fetches, decodes } = rig(() => clock);
+  loader.arm();
+  loader.want(0);
+  clock = 10;
+  fetches[0]!.d.resolve(new ArrayBuffer(1));
+  await settle();
+  clock = 20;
+  decodes[0]!.d.resolve({} as AudioBuffer);
+  await settle();
+  expect(loader.stamps(0)).toEqual({ fetchedAt: 10, decodedAt: 20 });
+  loader.release(0);
+  expect(loader.stamps(0)).toEqual({ fetchedAt: 10, decodedAt: 20 }); // let go: the last load's stamps stand
+  loader.want(0);
+  expect(loader.stamps(0)).toEqual({ fetchedAt: null, decodedAt: null }); // in flight again
+  clock = 300;
+  fetches[1]!.d.resolve(new ArrayBuffer(1));
+  await settle();
+  clock = 320;
+  decodes[1]!.d.resolve({} as AudioBuffer);
+  await settle();
+  expect(loader.stamps(0)).toEqual({ fetchedAt: 300, decodedAt: 320 });
+});
+
+test('W-MU: without a clock of its own the stamps are performance.now() ms', async () => {
+  const { loader, fetches, decodes } = rig();
+  loader.arm();
+  loader.want(0);
+  const from = performance.now();
+  fetches[0]!.d.resolve(new ArrayBuffer(1));
+  await settle();
+  decodes[0]!.d.resolve({} as AudioBuffer);
+  await settle();
+  const to = performance.now(), { fetchedAt, decodedAt } = loader.stamps(0);
+  expect(fetchedAt).toBeGreaterThanOrEqual(from);
+  expect(decodedAt).toBeGreaterThanOrEqual(fetchedAt!);
+  expect(decodedAt).toBeLessThanOrEqual(to);
 });
