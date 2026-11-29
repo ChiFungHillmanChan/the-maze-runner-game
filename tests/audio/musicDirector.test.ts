@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { baseDuskLevel, MUSIC, urgencyAt } from '../../src/audio/musicCue';
-import { LEVEL_STEP, MusicDirector, PLACE_HOLD, type MusicFrame, type MusicOut } from '../../src/audio/musicDirector';
+import { LEVEL_STEP, MusicDirector, PLACE_HOLD, STEP_FADE, type MusicFrame, type MusicOut } from '../../src/audio/musicDirector';
 import type { PieceSource } from '../../src/audio/musicLoader';
 import { PHASE_LENGTH, type Phase, type TimePoint } from '../../src/core/clock';
 
@@ -137,6 +137,9 @@ function setup(random: () => number = seeded(1), start: TimePoint = day(0), coun
   return { out, pieces, director, f, frame, run, title };
 }
 
+/** The base level a frame at `tp` aims for: the dusk's, one STEP_FADE ahead, so each step has landed by then. */
+const ahead = (tp: TimePoint): number => baseDuskLevel({ ...tp, t: tp.t + STEP_FADE });
+
 /** The piece each basePlay played, in order. */
 const played = (calls: Call[]): number[] => calls.map((c) => c.args[0] as number);
 
@@ -252,7 +255,8 @@ test('coming home during the speed-up resolves the maze music and starts no base
     const nextDay = home + (CONFIG.DAY - 500) + CONFIG.DUSK + CONFIG.NIGHT + CONFIG.DAWN;
     run(nextDay - home + 30, { place: 'base' });
     expect(out.of('mazeResolve').map((c) => c.t)).toEqual([home + PLACE_HOLD]);
-    expect(out.of('mazeStop')).toEqual([]);
+    // No stop at the homecoming; only the gates' close, which a resolve long done ignores (R25).
+    expect(out.of('mazeStop').map((c) => [c.tp, ...c.args])).toEqual([[night(0), MUSIC.closeFade]]);
     expect(out.of('mazeMusic', home + PLACE_HOLD)).toEqual([]);
     expect(out.of('basePlay', 0, nextDay)).toEqual([]);
     // The next day is a day like any other.
@@ -285,12 +289,14 @@ test('dusk takes the base piece to 0 by the gates’ last 15 s', () => {
   const levels = out.of('baseLevel');
   expect(levels.every((c) => c.tp.phase === 'dusk')).toBe(true);
   for (const c of levels) {
-    expect(c.args[0]).toBe(baseDuskLevel(c.tp)); // each target is the dusk level of its frame
-    expect(c.args[1]).toBeLessThanOrEqual(1); // and lands within a second
+    expect(c.args[0]).toBe(ahead(c.tp)); // each target is the dusk level a step's fade ahead of its frame
+    expect(c.args[1]).toBe(STEP_FADE);
   }
+  expect(STEP_FADE).toBeLessThanOrEqual(1);
+  // Ruling R25: the step to 0 is sent a whole fade early, so it is silent by the gates' last 15 s, not a second after.
   const last = levels.at(-1)!;
   expect(last.args[0]).toBe(0);
-  expect(last.tp.t).toBeLessThanOrEqual(CONFIG.DUSK - CONFIG.GATE_CLOSE);
+  expect(last.tp.t).toBeLessThanOrEqual(CONFIG.DUSK - CONFIG.GATE_CLOSE - STEP_FADE);
   // The night stops it; nothing more is sent.
   const nightCalls = out.calls.filter((c) => c.tp.phase === 'night');
   expect(nightCalls.map((c) => [c.name, c.tp.t])).toEqual([['baseStop', 0]]);
@@ -328,6 +334,18 @@ test('the gates’ close stops the maze music within a second, and the night is 
   expect(out.between(close).map((c) => [c.name, ...c.args, c.t])).toEqual([['mazeStop', MUSIC.closeFade, close]]);
   expect(out.of('basePlay')).toEqual([]);
   expect(f.tp.phase).toBe('dawn');
+});
+
+test('a resolve begun in dusk’s last second is cut by the gates’ close (ruling R25)', () => {
+  const dt = 0.125;
+  const { out, f, run } = setup(seeded(4), dusk(50));
+  run(59.375 - 50, { place: 'maze', zone: 3 }, dt); // a sprint home at dusk 59.375
+  run(2, { place: 'base' }, dt);
+  const resolve = out.of('mazeResolve');
+  expect(resolve.map((c) => c.tp)).toEqual([dusk(59.375 + PLACE_HOLD)]);
+  // Its held chord would ring on past night 1; the gates' close stops it within MUSIC.closeFade.
+  expect(out.of('mazeStop').map((c) => [c.tp, ...c.args])).toEqual([[night(0), MUSIC.closeFade]]);
+  expect(f.tp.phase).toBe('night');
 });
 
 test('dawn into day brings the base music back', () => {
@@ -402,7 +420,7 @@ test('a time jump lands on the cue for the new time', () => {
     run(FRAME, { tp: dusk(30) });
     expect(out.between(jump).map((c) => c.name)).toEqual(['baseLevel']);
     const [level, fade] = out.of('baseLevel', jump)[0]!.args as number[];
-    expect(level).toBe(baseDuskLevel(dusk(30)));
+    expect(level).toBe(ahead(dusk(30)));
     expect(fade).toBeLessThanOrEqual(1);
     const dark = f.now;
     run(30, { tp: night(20) });
@@ -431,6 +449,41 @@ test('a time jump lands on the cue for the new time', () => {
     const morning = reload + CONFIG.DAWN;
     expect(out.between(reload, morning)).toEqual([]);
     expect(out.of('mazeMusic', reload).map((c) => c.t)).toEqual(frames(morning, morning + 10));
+  }
+});
+
+test('a jump back within the same day lifts a homecoming’s quiet (ruling R25)', () => {
+  // random 0, from day 300: piece 0 from 5 s to 125 s, the next due at 185 s. Out at day 430, home at day 460.
+  const { out, f, run } = setup(() => 0, day(300));
+  run(130);
+  run(30, { place: 'maze', zone: 1 });
+  run(10, { place: 'base' });
+  expect(out.of('mazeResolve')).toHaveLength(1);
+  run(300, { tp: day(100) }); // a debug jump back to the morning of the same day
+  expect(f.tp.day).toBe(1);
+  const plays = out.of('basePlay').slice(0, 2);
+  expect(plays.map((c) => c.t)).toEqual([MUSIC.firstMin, MUSIC.firstMin + LENGTH + MUSIC.gapMin]); // the gap as ever
+  expect(plays[1]!.tp).toEqual(day(115));
+});
+
+test('a jump back across phases lands on the cue for the new time', () => {
+  // In the maze at dusk, back to the morning: the maze music at urgency 0 at once.
+  {
+    const { out, f, run } = setup(seeded(11), dusk(30));
+    run(5, { place: 'maze', zone: 4 });
+    const jump = f.now;
+    run(FRAME, { tp: day(100) });
+    expect(out.between(jump).map((c) => [c.name, ...c.args])).toEqual([['mazeMusic', 4, 0]]);
+  }
+  // In the yard with a piece fading in dusk, back to the morning: the piece back up to the day's level at once.
+  {
+    const { out, f, run } = setup(() => 0, day(580));
+    run(50); // piece 0 from day 585; now dusk 30
+    const jump = f.now;
+    run(5, { tp: day(100) });
+    expect(out.between(jump).map((c) => [c.name, ...c.args, c.t])).toEqual([['baseLevel', 1, STEP_FADE, jump]]);
+    expect(out.of('basePlay')).toHaveLength(1);
+    expect(out.of('baseStop')).toEqual([]);
   }
 });
 
@@ -583,6 +636,19 @@ test('a failed piece is skipped', () => {
   expect(pieces.wants.filter((w) => w.i === 1)).toHaveLength(1); // never asked for again
 });
 
+test('every piece failing: each asked for once, the base silent and the maze playing', () => {
+  const { out, pieces, f, run } = setup(seeded(12));
+  for (let i = 0; i < pieces.count; i++) pieces.failing.add(i);
+  run(1000); // the yard through a whole day, dusk, night and dawn, into the next day
+  expect(pieces.wants.map((w) => w.i).sort()).toEqual([0, 1, 2, 3]); // no want() storm
+  expect(out.of('basePlay')).toEqual([]);
+  const out_ = f.now;
+  run(10, { place: 'maze', zone: 2 });
+  expect(f.tp.phase).toBe('day');
+  expect(out.of('mazeMusic').map((c) => c.t)).toEqual(frames(out_ + PLACE_HOLD, f.now));
+  expect(pieces.wants).toHaveLength(4);
+});
+
 test('a piece still loading when due starts as it lands', () => {
   const { out, pieces, f, run } = setup(() => 0);
   pieces.instant = false;
@@ -672,6 +738,6 @@ test('a homecoming’s quiet ends with its run: a title piece carries into a run
   expect(out.of('basePlay', start)).toEqual([]);
   // The piece carries on, taken to the dusk's level, and follows the fade from there.
   const levels = out.of('baseLevel', start);
-  expect(levels[0]).toMatchObject({ t: start, args: [baseDuskLevel(dusk(10)), MUSIC.crossfade] });
-  for (const c of levels.slice(1)) expect(c.args[0]).toBe(baseDuskLevel(c.tp));
+  expect(levels[0]).toMatchObject({ t: start, args: [ahead(dusk(10)), MUSIC.crossfade] });
+  for (const c of levels.slice(1)) expect(c.args[0]).toBe(ahead(c.tp));
 });

@@ -1,6 +1,6 @@
 import type { Phase, TimePoint } from '../core/clock';
 import type { AudioEngine } from './audio';
-import { MUSIC, musicCue, type MusicCue, type MusicPlace } from './musicCue';
+import { baseDuskLevel, MUSIC, musicCue, type MusicCue, type MusicPlace } from './musicCue';
 import type { PieceSource } from './musicLoader';
 
 // What music plays when: the base pieces with silence between, the maze music by zone and urgency, the homecoming,
@@ -13,8 +13,11 @@ import type { PieceSource } from './musicLoader';
 export const PLACE_HOLD = 0.5;
 /** Ruling R13: the base piece's level is sent again once its target has moved this far, or when the cue changes. */
 export const LEVEL_STEP = 0.02;
-/** The fade (s) each of those steps takes: short, so the dusk fade's last step is in by the gates' last 15 s. */
-const STEP_FADE = 1;
+/**
+ * The fade (s) each of those steps takes. Each step aims at the dusk's level this far ahead (ruling R25), so the base
+ * piece is at 0 by the gates' last 15 s, not a fade after.
+ */
+export const STEP_FADE = 1;
 
 export interface MusicFrame {
   /** AudioEngine.now(): the audio clock, frozen while paused. */
@@ -48,8 +51,8 @@ export class MusicDirector {
   private place: MusicPlace = 'base';
   private pending: MusicPlace | null = null;
   private since = 0;
-  /** The maze voice was asked to play, and has not been stopped or resolved since. */
-  private mazeOn = false;
+  /** The maze voice: off, on (asked to play, not stopped since), or resolving (its held chord may still ring). */
+  private voice: 'off' | 'on' | 'resolving' = 'off';
   /** The base piece playing (-1 for none), when it ends, and the level last sent to it. */
   private playing = -1;
   private endsAt = 0;
@@ -61,8 +64,10 @@ export class MusicDirector {
   private nextAt = Infinity;
   /** When a base piece was last heard (one running on at 0 under the maze music is not), for the homecoming. */
   private heardAt = -Infinity;
-  /** Home during the speed-up: no base piece until the next day begins. */
+  /** Home during the speed-up: no base piece until the next day begins (or a jump back to urgency 0). */
   private quiet = false;
+  /** A scratch time point for the base level's look-ahead, so no frame allocates. */
+  private readonly ahead: TimePoint = { day: 1, phase: 'day', t: 0 };
   /** The duck last sent. */
   private ducked = 1;
 
@@ -85,7 +90,7 @@ export class MusicDirector {
     this.day = f.tp.day;
     const cue = musicCue(f.tp, this.settle(f.place, first), f.zone);
     this.maze(cue);
-    this.base(cue);
+    this.base(cue, f.tp);
     this.scene = cue.kind;
   }
 
@@ -137,7 +142,7 @@ export class MusicDirector {
   private halt(): void {
     this.out.baseStop(MUSIC.offFade);
     this.out.mazeStop(MUSIC.offFade);
-    this.mazeOn = false;
+    this.voice = 'off';
     if (this.playing >= 0) this.ended(this.now);
   }
 
@@ -156,33 +161,44 @@ export class MusicDirector {
     return this.place;
   }
 
-  /** The maze voice: every frame in the maze; out of it, stopped at the gates' close, resolved home in the speed-up. */
+  /**
+   * The maze voice: every frame in the maze; home in the speed-up, resolved; home by day, crossfaded out under the base;
+   * and at the gates' close (or a jump into the night), stopped within MUSIC.closeFade, cutting short a resolve still
+   * holding its chord (R25).
+   */
   private maze(cue: MusicCue): void {
     if (!this.enabled) return; // R19: setEnabled(false) stopped it once
     if (cue.kind === 'maze') {
       this.out.mazeMusic(cue.zone, cue.urgency);
-      this.mazeOn = true;
-    } else if (this.mazeOn) {
-      this.mazeOn = false;
-      if (cue.kind === 'none') this.out.mazeStop(MUSIC.closeFade); // the gates' close, or a jump into the night
-      else if (cue.urgency > 0) this.out.mazeResolve(); // home during the speed-up
-      else this.out.mazeStop(MUSIC.crossfade); // home by day: crossfaded out under the base
+      this.voice = 'on';
+    } else if (cue.kind === 'none') {
+      if (this.voice !== 'off') this.out.mazeStop(MUSIC.closeFade);
+      this.voice = 'off';
+    } else if (this.voice === 'on') {
+      if (cue.urgency > 0) {
+        this.out.mazeResolve();
+        this.voice = 'resolving';
+      } else {
+        this.out.mazeStop(MUSIC.crossfade);
+        this.voice = 'off';
+      }
     }
   }
 
   /** The base pieces: the schedule, the homecoming, and the piece's level by place and dusk. */
-  private base(cue: MusicCue): void {
+  private base(cue: MusicCue, tp: TimePoint): void {
     const changed = cue.kind !== this.scene;
     if (this.scene === 'maze' && cue.kind === 'base') {
       if (cue.urgency > 0) this.quiet = true; // the maze music resolves instead, and the horn and the bell follow
       else if (this.playing < 0 && this.now - this.heardAt > MUSIC.homeAfter) this.nextAt = this.now; // "made it home"
     }
+    if (cue.kind === 'base' && cue.urgency === 0) this.quiet = false; // set only above 0: a jump back lifts it (R25)
     if (!this.enabled) return;
     this.queue();
     if (cue.kind === 'none') this.cut(MUSIC.closeFade);
     else if (cue.kind === 'maze') this.level(0, changed); // it runs on under the maze music, for a step back in
     else if (this.quiet) this.cut(MUSIC.crossfade);
-    else if (this.playing >= 0) this.level(cue.baseLevel, changed);
+    else if (this.playing >= 0) this.level(this.aheadLevel(tp), changed);
     else if (this.now >= this.nextAt && cue.baseLevel >= 1) this.play(1); // none starts once dusk has begun its fade
   }
 
@@ -191,6 +207,15 @@ export class MusicDirector {
     if (this.playing < 0) return;
     if (this.scene === 'base' || this.scene === 'title') this.heardAt = Math.min(this.now, this.endsAt);
     if (this.now >= this.endsAt) this.ended(this.endsAt);
+  }
+
+  /** The base level STEP_FADE s after `tp`: what a step sent now should land on (R25). */
+  private aheadLevel(tp: TimePoint): number {
+    const a = this.ahead;
+    a.day = tp.day;
+    a.phase = tp.phase;
+    a.t = tp.t + STEP_FADE;
+    return baseDuskLevel(a);
   }
 
   private dayBegins(): void {
