@@ -142,6 +142,10 @@ describe('the base, built (spec §5.3)', () => {
     expect(a / FIRE_INTENSITY).toBeGreaterThan(0.78);
   });
 
+  test('B7: the campfire\'s mean is 12, so base-night\'s dark tail clears its p10 bound on Low (desktop-3a: the fire\'s scenes as they were)', () => {
+    expect(FIRE_INTENSITY).toBe(12);
+  });
+
   test('two runs, one after the other (Review Focus 5)', () => {
     const a = buildBase(makeTextures()); a.setFelled(6); const b = buildBase(makeTextures());
     expect((b.getObjectByName('baseLook') as BaseLook).forest.felled).toBe(0);

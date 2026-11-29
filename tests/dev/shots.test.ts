@@ -1177,6 +1177,12 @@ describe('the piece mask (stage 3 Task 14: corridor-night p10 read without the p
     );
     expect(maskOccluders(root, [piece], new THREE.Layers()).map((m) => m.name).sort()).toEqual(['husk', 'walls']);
   });
+
+  test('hide-night is read without the pieces too, as the corridors are: its p10 traced as corridor-night\'s was (B7)', () => {
+    const src = source('dev/shots.ts');
+    for (const v of ["'corridor-night': withoutPieces(corridor(NIGHT)),", "'hide-night': withoutPieces(hide(NIGHT)),"]) expect(src).toContain(v);
+    expect(src).not.toContain("'hide-night': hide(NIGHT),"); // the frame as seen is still read: masked is beside it, never instead
+  });
 });
 
 // --- Stage 5 Part B, commit 3: the wind pairs -------------------------------------------------------------------------
