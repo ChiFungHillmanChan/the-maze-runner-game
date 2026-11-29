@@ -38,7 +38,7 @@ interface Piece {
   /** The top line (the folder number and the title where known), and the line under it. */
   name: string;
   by: string;
-  /** The shortlist's folder number, if it is one of those (it can be ticked as a keeper). */
+  /** The shortlist's folder number, if it is one of those (it can be ticked as one to keep). */
   folder: string | null;
   button: HTMLButtonElement;
   clock: HTMLElement;
@@ -206,8 +206,8 @@ const mazeSection = el('section', {}, el('fieldset', {},
 // Base pieces.
 const pieces: Piece[] = [];
 const stopBaseBtn = button('Stop base music', () => stopBase());
-const keepersLine = el('p', { class: '' });
-keepersLine.id = 'keepers';
+const pickedLine = el('p', { class: '' });
+pickedLine.id = 'picked';
 const gameList = el('div');
 const shortList = el('div');
 const baseSection = el('section', {}, el('fieldset', {},
@@ -219,7 +219,7 @@ const baseSection = el('section', {}, el('fieldset', {},
   el('h2', { text: 'Candidates to choose from' }),
   el('p', { text: 'Listen, and tick "Keep" on the four you like best.' }),
   shortList,
-  keepersLine,
+  pickedLine,
 ));
 
 app.append(intro, status, volumes, mazeSection, baseSection);
@@ -275,7 +275,7 @@ function saveKept(s: Set<string>): void {
 function showKept(): void {
   const s = keptSet();
   const list = pieces.filter((p) => p.folder && s.has(p.folder)).map((p) => p.name);
-  keepersLine.textContent = list.length ? `You kept ${list.length} (aim for 4): ${list.join(', ')}` : '';
+  pickedLine.textContent = list.length ? `You kept ${list.length} (aim for 4): ${list.join(', ')}` : '';
 }
 
 addPieces(gameList, GAME_FILES, (_path, name) => ({ name, by: 'In the game', folder: null }), 'No pieces in the game yet.');
