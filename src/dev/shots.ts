@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import { BASE_PROPS, footprint, type BaseBox } from '../core/baseLayout';
 import type { TimePoint } from '../core/clock';
+import { GLOW } from '../core/glow';
 import {
   CELL_COUNT, DIRS, MID, SIDE_UNIT, WALL_FACE, anchorOf, canPass, cellCenter, cellIdx, cellXY, edgeCells, edgeCenter, edgeOfSide, neighbor,
   worldToCell, type Dir,
@@ -8,15 +9,19 @@ import {
 import { isYard, sectorOfCell } from '../core/sectors';
 import { landmarkSpot, type ExitPlacement } from '../core/placements';
 import { vaultWarningAt, wallsAt } from '../core/timeline';
+import { TRUCK_HOME, doorSpot, truckPoint } from '../core/truck';
 import type { Game } from '../game/Game';
 import { guideFor, type Guide, type GuideSource } from '../game/guide';
 import { guidePath } from '../game/guidePath';
+import { burntFlag } from '../people/breakables';
 import { CAST, type NpcId } from '../people/cast';
 import { stationSpot, type StationId } from '../people/duties';
 import { COURSE } from '../people/runnerPlaces';
+import { ALL_HUSKS, huskOf } from '../people/husks';
 import { absentAt } from '../people/lives';
+import { placeSpot, type Spot } from '../people/places';
 import { PeopleSim } from '../people/sim';
-import { newPeople, type PeopleState } from '../people/state';
+import { newPeople, setFlag, type PeopleState } from '../people/state';
 import { TASKS, type DutyRunner, type Frame, type TaskRun } from '../people/tasks';
 import { EYE_LINE } from '../render/characters';
 import type { GuidePoint, GuideTrail } from '../render/guideTrail';
@@ -28,16 +33,23 @@ import { HERD_NAME } from '../render/husk/herd';
 import { CORE_COLOR } from '../render/husk/pure/frame';
 import { EXIT_DOOR, type ExitProp } from '../render/props';
 import { VIEW_FOV } from '../render/scene';
-import type { SceneSite } from '../story/beat';
+import type { Ending, SceneSite } from '../story/beat';
+import { BOX_STAND, boxSite } from '../story/box';
+import { SLEEPER_OFF, burrowStart, heartSpot, isBelow, mouthAt, sleeperSpots } from '../story/burrow';
+import { GARDEN_SPOT } from '../story/deep';
+import { climbSite, sapSite } from '../story/deepSites';
 import type { StagePose } from '../story/director';
 import { completeMission } from '../story/missions';
 import { resolveAt, type SceneCall, type SceneCue } from '../story/scene';
-import type { SceneId } from '../story/ids';
+import { F, MEMORY_PEOPLE, mission, type SceneId } from '../story/ids';
+import { movieSite } from '../story/movies';
+import { rootWalls } from '../story/rootWalls';
 import { SCENES, sceneFor } from '../story/scenes';
 import { insideGate, nearestGate, rescueSite, trapCellOk } from '../story/sites';
 import { GATE_NAMES } from '../story/targets';
 import { cacheSpot } from '../story/beats/rescue';
-import { exitSites } from '../story/exitStand';
+import { exitSites, standLayout } from '../story/exitStand';
+import { partCell, type PartId } from '../story/truck';
 import { socketSite, trapSpot } from '../story/beats/fire';
 import { placeShare } from '../render/maze/pure/shade';
 import { YARD_GATES, placedShare } from '../render/gfx/placedFog';
@@ -46,7 +58,7 @@ import * as THREE from 'three';
 import type { MazeMeshes } from '../render/maze';
 import { NEAR_MESH } from '../render/maze/nearDetail';
 import { TUFT_REACH } from '../render/maze/pure/kit';
-import { CAMPFIRE, FIRESIDE, PRESETS, SETTLE_MS, corridorYaw, yawToward } from './bench';
+import { CAMPFIRE, FIRESIDE, GLOW_DAYS, PRESETS, SETTLE_MS, corridorYaw, glowNight, goBelow, heartStand, yawToward } from './bench';
 import { MASK_LAYER, maskMeshes, onMaskLayer } from './lookMask';
 
 // The screenshot tool (dev server only: main.ts runs it for ?shots=1&preset=<p>, scripts/shots.mjs drives it): one New
@@ -88,7 +100,9 @@ export type ShotName =
   | 'ending-out' | 'ending-back' | 'ending-sky' | 'story-programs'
   | 'guide-day' | 'guide-dusk' | 'guide-night'
   | (typeof TRACK_VIEWS)[number]
-  | (typeof WIND_VIEWS)[number];
+  | (typeof WIND_VIEWS)[number]
+  | (typeof SIGHT_VIEWS)[number]
+  | (typeof BEYOND_VIEWS)[number];
 
 /**
  * The night as it plays, measured against today's renderer (Task 8, R8-1): a page's glow on a dark wall from 5 m and
@@ -297,6 +311,74 @@ export const GUIDE_VIEWS = ['guide-day', 'guide-dusk', 'guide-night'] as const s
 export type GuideView = (typeof GUIDE_VIEWS)[number];
 
 /**
+ * The redesign's new sights (the forgotten names' end-to-end test), each set up through what its own beat reads (a
+ * flag, a use, the clock) or filmed from its own movie, and undone after:
+ * - husk-rag: two Husks stood close in the lantern's light, Mara's and your own, each with its rag (people/husks).
+ * - roots-grown, roots-burnt: the root wall over the sealed door, from the same eye, before and after its burn.
+ * - box-shut, box-open, box-wide: the wayfinders' box by the Chart House door from gunTaken's own first shot, shut (the
+ *   player's eye there) and open (the film), and from further back with Mara beside it.
+ * - truck-broken, truck-fixed: the truck in her bay the day after, Lio at her door; part-wheel, part-battery: each part
+ *   where it lies in the maze, Lio beside it.
+ * - sap-root: Sol's root at the forest's edge, Sol beside it.
+ * - garden-climb, garden-top: ending 14's movie at the wall's top and over the garden.
+ * - glow-night, glow-night-lantern: the first night the seed's roots glow, the clock held in the glow, the night's own
+ *   Husks out and three more held near (one down the corridor, two a cell to either side of it, behind its walls).
+ * - burrow-start, burrow-start-day, burrow-sleeper, burrow-heart: below the roots as the beat takes you down (goBelow),
+ *   the lantern lit: the first passage by night and by day (the same picture, if below is dark at any hour), a sleeper
+ *   from a crouch out of its reach, and the heart alive.
+ * - end7-alive, end7-dead, end7-fire: ending 7's movie on the heart before and after the shot, gone down for as the
+ *   run has you when it plays, and at the base's fire.
+ * Appended after GUIDE_VIEWS; shot before the ending's views, as every view before them is (shotOrder). The views that
+ * go below come last: the page's endings book keeps ending 13 from the first of them to the page's end.
+ */
+export const SIGHT_VIEWS = [
+  'husk-rag',
+  'roots-grown', 'roots-burnt',
+  'box-shut', 'box-open', 'box-wide',
+  'truck-broken', 'truck-fixed', 'part-wheel', 'part-battery',
+  'sap-root',
+  'garden-climb', 'garden-top',
+  'glow-night', 'glow-night-lantern',
+  'burrow-start', 'burrow-start-day', 'burrow-sleeper', 'burrow-heart',
+  'end7-alive', 'end7-dead', 'end7-fire',
+] as const;
+/**
+ * The sights that show the slope beyond the exit door, shot after the ending's views (shotOrder): each brings the
+ * ending's light and open wall itself, and they stay. exit-stand is the stand's own eye in the doorway on the twenty
+ * Husks stood on the landing, exit-stand-near the same from STAND_NEAR m out past the door. Then two movies, each at
+ * the moments that show the maker's house: ending 8's (your walk out past those who left, the lit window, her door
+ * shut, open with her in it, and her line) and ending 20's (the heart alive and given, Hollis at her open door, her
+ * line, and everyone walking out of the maze).
+ */
+export const BEYOND_VIEWS = [
+  'exit-stand', 'exit-stand-near',
+  'end8-walk', 'end8-window', 'end8-house', 'end8-door', 'end8-line',
+  'end20-heart', 'end20-given', 'end20-house', 'end20-line', 'end20-out',
+] as const;
+
+/** The sights that are a movie's frame: the scene each is filmed from, and the second of it the view holds (filmScene). */
+export const SIGHT_FILMS = {
+  'box-open': { id: 'gunTaken', at: 1.2 },
+  'garden-climb': { id: 'end14', at: 5.2 },
+  'garden-top': { id: 'end14', at: 12 },
+  'end7-alive': { id: 'end7', at: 2.5 },
+  'end7-dead': { id: 'end7', at: 4.4 },
+  'end7-fire': { id: 'end7', at: 12 },
+  'end8-walk': { id: 'end8', at: 3 },
+  'end8-window': { id: 'end8', at: 5.8 },
+  'end8-house': { id: 'end8', at: 7 },
+  'end8-door': { id: 'end8', at: 9 },
+  'end8-line': { id: 'end8', at: 10.8 },
+  'end20-heart': { id: 'end20', at: 3 },
+  'end20-given': { id: 'end20', at: 8.5 },
+  'end20-house': { id: 'end20', at: 12 },
+  'end20-line': { id: 'end20', at: 17 },
+  'end20-out': { id: 'end20', at: 23 },
+} as const satisfies Partial<Record<(typeof SIGHT_VIEWS)[number] | (typeof BEYOND_VIEWS)[number], { id: SceneId; at: number }>>;
+/** A sight that is a movie's frame. */
+export type SightFilm = keyof typeof SIGHT_FILMS;
+
+/**
  * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
  * keeps them). Breakfast is first: the busiest frame the README promises (everyone at the cookhouse), whose draw calls
  * the SHOT line carries (R3-2). They are not all shot in this order: see shotOrder.
@@ -322,13 +404,17 @@ export const SHOTS: readonly ShotName[] = [
   ...WIND_VIEWS,
   ...PART_C_VIEWS,
   ...GUIDE_VIEWS,
+  ...SIGHT_VIEWS,
+  ...BEYOND_VIEWS,
 ];
 
 /**
  * The views in the order they are shot: `names` as they come, each follower straight after its leader (FOLLOWS; one
- * whose leader is not in `names` stays where it is), the ending's views last (ENDING_VIEWS, in their order). The run keeps
- * its morning light, and the outer wall open on the slope, from the ending to its end (Game's beyondShown), so a view shot
- * after it, at night or in front of the shut exit, would show the ending's light and doorway instead of its own.
+ * whose leader is not in `names` stays where it is), the ending's views last but for the sights beyond the door
+ * (ENDING_VIEWS, then BEYOND_VIEWS, each in its order). The run keeps its morning light, and the outer wall open on the
+ * slope, from the ending to its end (Game's beyondShown), so a view shot after it, at night or in front of the shut
+ * exit, would show the ending's light and doorway instead of its own; BEYOND_VIEWS are in that light and at that
+ * doorway in the run too, and come after story-programs so its count stays the ending's own.
  */
 export function shotOrder(names: readonly ShotName[]): ShotName[] {
   const led = (n: ShotName): boolean => names.some((l) => FOLLOWS[n] === l);
@@ -337,9 +423,9 @@ export function shotOrder(names: readonly ShotName[]): ShotName[] {
     out.push(n);
     for (const f of names) if (FOLLOWS[f] === n) put(f);
   };
-  const ending = (n: ShotName): boolean => (ENDING_VIEWS as readonly ShotName[]).includes(n);
-  for (const n of names) if (!ending(n) && !led(n)) put(n);
-  return [...out, ...ENDING_VIEWS.filter((n) => names.includes(n))];
+  const last: readonly ShotName[] = [...ENDING_VIEWS, ...BEYOND_VIEWS];
+  for (const n of names) if (!last.includes(n) && !led(n)) put(n);
+  return [...out, ...last.filter((n) => names.includes(n))];
 }
 
 /**
@@ -1333,9 +1419,10 @@ const FAR_FRAMES = 2;
  * A live light from the sky (envSeen) bakes `tp`'s sky afresh: the clock goes to farFrom(tp) for FAR_FRAMES first, so
  * the jump to `tp` is a jump to it too, and no map of the view before is left on the scene (M-3); held, the maps are
  * the build's whatever the order. The bakes told of as it ends are marked (jumpBakes): at night, after its three
- * frames, so a live jump's own two (each told of on the frame after it) are in the mark.
+ * frames, so a live jump's own two (each told of on the frame after it) are in the mark. With `own`, the night's own
+ * Husks are left out as they rose (the glow's views: a night as a player meets it).
  */
-export async function jump(game: Game, tp: TimePoint): Promise<void> {
+export async function jump(game: Game, tp: TimePoint, own = false): Promise<void> {
   if (envSeen === 'live') {
     game.clock.jumpTo(farFrom(tp));
     await frames(FAR_FRAMES);
@@ -1344,7 +1431,7 @@ export async function jump(game: Game, tp: TimePoint): Promise<void> {
   game.night.lanternOn = false;
   if (tp.phase === 'night') {
     await frames(3);
-    game.night.clear();
+    if (!own) game.night.clear();
   }
   // A dawn is cleared too: NightFlow.sync leaves the Husks alone at dawn (the game's own dawn sends them down), and a
   // jump brings no dawn, so a night view's Husks would stand in a dawn view after it (review 2).
@@ -2837,6 +2924,351 @@ const guideHome = (tp: TimePoint): View => async (game) => {
   return async () => watch.stop();
 };
 
+// --- The redesign's sights (SIGHT_VIEWS, BEYOND_VIEWS) -----------------------------------------------------------------
+
+/** The afternoon after day 1: a mission that opens the morning after its need is open by it, and a truck fixed on day 1 runs. */
+const NEXT_AFTERNOON: TimePoint = { day: DAY + 1, phase: 'day', t: AFTERNOON_POINT.t };
+/** The final run's held night (FINAL.holdAt): the stand's hour, the view's clock standing at it. */
+const STAND_POINT: TimePoint = { day: DAY, phase: 'night', t: CONFIG.FINAL.holdAt };
+/** Seconds past the glow's fade in at which the glow's views hold the clock: its full level. */
+const GLOW_HELD = 3;
+/** The Husks the glow's views hold near, each `[m ahead, m to the right]` of the eye: down the corridor in plain sight, then a cell to either side of it. */
+const GLOW_NEAR_HUSKS: readonly (readonly [number, number])[] = [[8, 0], [6, CONFIG.CELL], [13, -CONFIG.CELL]];
+/** husk-rag: whose Husk stands, how far ahead of the eye and how far to its right, in metres; and the eye's pitch on them. */
+const RAG_HUSKS = [['mara', 2.4, -0.5], ['you', 4.4, 0.9]] as const;
+const RAG_PITCH = -0.06;
+/** Metres out past the door exit-stand-near stands: the front arc 6.6 m off, its ends still in the frame. */
+export const STAND_NEAR = 3;
+/** Everyone out: the roll ending 8's movie is filmed with (movieSite's crowd). */
+const ALL_OUT: Ending = { out: MEMORY_PEOPLE, stayed: [], lost: [] };
+
+/** An eye a sight stands at. */
+export interface SightEye {
+  x: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+}
+
+/** `m` m ahead of `from` along `yaw` and `side` m to its right: forward is (sin yaw, -cos yaw), right is (cos yaw, sin yaw). */
+const offset = (from: { x: number; z: number }, yaw: number, m: number, side = 0): { x: number; z: number } => ({
+  x: from.x + Math.sin(yaw) * m + Math.cos(yaw) * side, z: from.z - Math.cos(yaw) * m + Math.sin(yaw) * side,
+});
+/** The eye at (x, z), `eye` m up, turned to (tx, tz) and pitched to a point `up` m high there. */
+const eyeOn = (x: number, z: number, tx: number, tz: number, up: number, eye: number = CONFIG.PLAYER.eye): SightEye => ({
+  x, z, yaw: yawToward(x, z, tx, tz), pitch: Math.atan2(up - eye, Math.hypot(tx - x, tz - z)),
+});
+
+/** How far out from a root wall's face its views stand: within its own cell, or further when the cell is open behind the eye; and their pitch, up its 5 m. */
+export const ROOT_BACK = 2.9;
+export const ROOT_BACK_OPEN = 4.6;
+const ROOT_PITCH = 0.16;
+/** Where roots-grown and roots-burnt stand: square on to the root wall over the sealed door (rootWalls' first), out from its face along the way it faces. */
+export function rootEye(world: World, walls: ReturnType<typeof wallsAt>): SightEye {
+  const w = rootWalls(world)[0];
+  const at = offset(w.wall, w.wall.yaw, canPass(walls, w.cell, AWAY[w.side]) ? ROOT_BACK_OPEN : ROOT_BACK);
+  return { ...at, yaw: w.spot.yaw, pitch: ROOT_PITCH };
+}
+
+/** box-wide's eye from where you stand to use the box: metres back and to the right; Mara stands where boxSet has her (scenes/box's PLACE.mara). */
+const BOX_WIDE = { back: 3.2, right: 1.5 } as const;
+const BOX_MARA = { fwd: 1.25, right: -0.8 } as const;
+/**
+ * The box's eye. Close, it is gunTaken's own first shot (scenes/gun's ON_BOX: 0.6 m behind where you stand to use the
+ * box and 0.5 m to the right, at the standing eye, on a point 0.9 m up over the box), so box-shut and box-open are one
+ * frame before and after; `wide`, from BOX_WIDE, on the box itself.
+ */
+export function boxEye(wide = false): SightEye {
+  const { spot } = boxSite();
+  const eye = wide ? offset(spot, spot.yaw, -BOX_WIDE.back, BOX_WIDE.right) : offset(spot, spot.yaw, -0.6, 0.5);
+  const box = offset(spot, spot.yaw, BOX_STAND);
+  return eyeOn(eye.x, eye.z, box.x, box.z, wide ? 0.6 : 0.9);
+}
+
+/** Where the truck's views stand: off her front left corner, her whole length in the frame, the workshop behind her. */
+export function truckEye(): SightEye {
+  const eye = truckPoint(TRUCK_HOME, 7, -5.5), mid = truckPoint(TRUCK_HOME, 0.5);
+  return eyeOn(eye.x, eye.z, mid.x, mid.z, 1.2);
+}
+
+/** How far from a part its view stands, out through an open side of its cell, and how far to the side of it Lio stands. */
+export const PART_BACK = 3;
+export const PART_SIDE = 1;
+/** Where a part's view stands and where Lio stands beside the part: null when its cell is shut on every side at `walls`. */
+export function partEye(world: World, walls: ReturnType<typeof wallsAt>, part: PartId): { eye: SightEye; beside: { x: number; z: number } } | null {
+  const cell = partCell(world, part), at = cellCenter(cell);
+  const d = DIRS.find((x) => canPass(walls, cell, x));
+  if (!d) return null;
+  const [ux, uz] = SIDE_UNIT[d];
+  return { eye: eyeOn(at.x + ux * PART_BACK, at.z + uz * PART_BACK, at.x, at.z, 0.3), beside: { x: at.x - uz * PART_SIDE, z: at.z + ux * PART_SIDE } };
+}
+
+/** How far behind the forest edge's first spot the sap root's view stands, and how far to the side of the root Sol stands. */
+const SAP_BACK = 1;
+const SAP_SIDE = 1.1;
+/** Where sap-root stands (behind the spot the root is placed from, on the line to it) and where Sol stands beside the root. */
+export function sapEye(): { eye: SightEye; beside: { x: number; z: number } } {
+  const from = placeSpot('forestEdge', 0), root = sapSite(), eye = offset(from, from.yaw, -SAP_BACK);
+  return { eye: eyeOn(eye.x, eye.z, root.x, root.z, 0.3), beside: offset(root, from.yaw, 0, SAP_SIDE) };
+}
+
+/** The sleeper burrow-sleeper looks at: one mid-way down a straight leg, so its passage runs on along its wall both ways. */
+export const SLEEPER_SHOWN = 1;
+/** How far along its passage from the sleeper's cell the view crouches: past a crouch's reach with the lantern lit (story/burrow's STIR, 4.5 m). */
+export const SLEEPER_BACK = 4.8;
+/**
+ * The burrow's views' eyes, each with whether it crouches: where you land (burrowStart), a sleeper from along its
+ * passage, and the heart from the way in (heartStand). Every one is out of every sleeper's reach as it stands, the
+ * lantern lit, so no view wakes one (which would be ending 10).
+ */
+export function belowEyes(): Record<'start' | 'sleeper' | 'heart', SightEye & { crouched: boolean }> {
+  const start = burrowStart(), s = sleeperSpots()[SLEEPER_SHOWN], heart = heartSpot(), by = heartStand();
+  // A sleeper faces away from its wall: its cell's centre is SLEEPER_OFF m ahead of it, and its passage runs to its right.
+  const eye = offset(offset(s, s.yaw, SLEEPER_OFF), s.yaw, 0, SLEEPER_BACK);
+  return {
+    start: { x: start.x, z: start.z, yaw: start.yaw, pitch: 0, crouched: false },
+    sleeper: { ...eyeOn(eye.x, eye.z, s.x, s.z, 0.3, CONFIG.CROUCH.eye), crouched: true },
+    heart: { ...eyeOn(by.x, by.z, heart.x, heart.z, 1.2), crouched: false },
+  };
+}
+
+/**
+ * How a sight's film is set: the scene's call on its own beat's or movie's site (story/movies' movieSite, with what the
+ * beat's cue adds), the second it is held at, the clock, whether the exit door is down first, and where the player
+ * stands: where the run has them when that scene plays (at the box; at the foot of Kit's route; at the heart, below;
+ * in the exit's doorway), since the maze's and the base's near detail follow the player and not the scene's camera.
+ */
+export function sightFilm(view: SightFilm, world: World, seed: number): { call: SceneCall; at: number; tp: TimePoint; stand: Spot; door: boolean } {
+  const { id, at } = SIGHT_FILMS[view];
+  const deep = { heart: heartSpot(), burrow: burrowStart() };
+  switch (id) {
+    case 'gunTaken': { // gunLine.ts: the `box` anchor is where you stand to use it
+      const { spot } = boxSite();
+      return { call: { id, site: { box: spot } }, at, tp: AFTERNOON_POINT, stand: spot, door: false };
+    }
+    case 'end14': { // climb.ts:33
+      const site = climbSite();
+      return { call: { id, site: movieSite(14, world, { site, garden: GARDEN_SPOT }) }, at, tp: AFTERNOON_POINT, stand: site, door: false };
+    }
+    case 'end7': // burrow.ts's shootHeart
+      return { call: { id, site: movieSite(7, world, deep) }, at, tp: NIGHT_POINT, stand: heartStand(), door: false };
+    case 'end8': // the stand's end (exit.ts), everyone out
+      return { call: { id, site: movieSite(8, world, undefined, ALL_OUT) }, at, tp: AFTERNOON_POINT, stand: standLayout(world.exit, seed, ALL_HUSKS, []).you, door: true };
+    case 'end20': // burrow.ts's touchHeart
+      return { call: { id, site: movieSite(20, world, deep) }, at, tp: AFTERNOON_POINT, stand: heartStand(), door: true };
+  }
+}
+
+/** The exit door down, as the run's panel win leaves it (endingAt's). */
+function doorDown(game: Game): void {
+  const exit = game.view.scene.getObjectByName('exit') as ExitProp | undefined;
+  if (typeof exit?.setOpen !== 'function') throw new Error('the exit door is not in the scene');
+  exit.setOpen(1);
+}
+
+/** Frames until no Husk figure is shown (the stood ones have sunk and gone back to the pool), or RISE_LIMIT_MS of them: it never throws, as an undo may not. */
+async function untilSunk(game: Game): Promise<void> {
+  const from = performance.now();
+  for (;;) {
+    let shown = false;
+    game.view.scene.traverse((o) => {
+      if (o instanceof HuskMesh && o.shown) shown = true;
+    });
+    if (!shown || performance.now() - from >= RISE_LIMIT_MS) return;
+    await nextFrame();
+  }
+}
+
+type SightUndo = void | (() => void | Promise<void>);
+/**
+ * A sight: the clock at `tp` (the night's own Husks left out with `own`), then `set`. Its undo is `set`'s own, then the
+ * story's flags put back as they stood (whatever `set`, or a beat under it, set), the staged people let go, the lantern
+ * out and the player standing. A throw in `set` undoes the same first.
+ */
+const sight = (tp: TimePoint, set: (game: Game) => SightUndo | Promise<SightUndo>, own = false): View => async (game) => {
+  const flags = game.people.story.flags, before = { ...flags };
+  let after: SightUndo;
+  const undo = async (): Promise<void> => {
+    try {
+      await after?.();
+    } finally {
+      for (const k of Object.keys(flags)) if (!Object.hasOwn(before, k)) delete flags[k];
+      Object.assign(flags, before);
+      game.peopleSystem.stage('scene', null);
+      game.night.lanternOn = false;
+      game.player.crouched = false;
+    }
+  };
+  try {
+    await jump(game, tp, own);
+    after = await set(game);
+  } catch (e) {
+    await undo();
+    throw e;
+  }
+  return undo;
+};
+
+const look = (game: Game, e: SightEye): void => stand(game, e.x, e.z, e.yaw, e.pitch);
+/** `id` staged at `at`, turned to the eye: someone to read a prop's size against. */
+const beside = (game: Game, id: NpcId, at: { x: number; z: number }, eye: { x: number; z: number }): void =>
+  game.peopleSystem.stage('scene', [{ id, x: at.x, z: at.z, yaw: yawToward(at.x, at.z, eye.x, eye.z), motion: 'idle' }]);
+
+/** Up again from below: stood at the mouth, where the burrow's beat lets the cave go on its next step. */
+async function upAgain(game: Game): Promise<void> {
+  const mouth = mouthAt(game.world);
+  stand(game, mouth.x, mouth.z, mouth.yaw, 0);
+  await frames(2);
+}
+
+/**
+ * A sight that is a movie's frame (SIGHT_FILMS), set as sightFilm says and held through the run's own cutscene player
+ * (filmScene). A film the run plays with the player below (the heart's two) is gone down for first, as the beat takes
+ * you (dev/bench's goBelow), the lantern lit: the movie names the cave and the heart itself, but the sleepers are the
+ * burrow beat's own props, drawn only once you have gone down, and the beat's heart lies under the movie's as it does
+ * in the run (game/story's mergeProps: the scene's wins for each id it names).
+ */
+const filmed = (view: SightFilm): View => async (game) => {
+  const film = sightFilm(view, game.world, game.seed), below = isBelow(film.stand.x, film.stand.z);
+  await jump(game, film.tp);
+  if (film.door) doorDown(game);
+  if (below) await goBelow(game);
+  const up = async (): Promise<void> => {
+    if (!below) return;
+    game.night.lanternOn = false;
+    await upAgain(game);
+  };
+  let release: () => Promise<void>;
+  try {
+    stand(game, film.stand.x, film.stand.z, film.stand.yaw, 0);
+    if (below) game.night.lanternOn = true;
+    release = await filmScene(game, film.call, film.at);
+  } catch (e) {
+    await up();
+    throw e;
+  }
+  return async () => {
+    try {
+      await release();
+    } finally {
+      await up();
+    }
+  };
+};
+
+/** The root wall over the sealed door by day, grown or, with its `burnt.root.0` flag set as its burn sets it, burnt (beats/roots). */
+const rootsView = (burnt: boolean): View => sight(AFTERNOON_POINT, (game) => {
+  look(game, rootEye(game.world, wallsAt(game.world, AFTERNOON_POINT, game.run)));
+  if (burnt) setFlag(game.people, burntFlag(rootWalls(game.world)[0].id), DAY);
+});
+
+/** The truck in her bay the afternoon after day 1, Lio at her driver's door: broken, or running with her fix mission done on day 1 (story/truck's truckFixed). */
+const truckView = (fixed: boolean): View => sight(NEXT_AFTERNOON, (game) => {
+  const eye = truckEye();
+  look(game, eye);
+  beside(game, 'lio', doorSpot(TRUCK_HOME, 'driver'), eye);
+  if (fixed) setFlag(game.people, mission('truck'), DAY);
+});
+
+/** A truck part where it lies, the afternoon after Lio remembers (her fix mission open, beats/truck), Lio beside it. */
+const partView = (part: PartId): View => sight(NEXT_AFTERNOON, (game) => {
+  setFlag(game.people, mission('memlio'), DAY);
+  const at = partEye(game.world, wallsAt(game.world, NEXT_AFTERNOON, game.run), part);
+  if (!at) throw new Error(`the ${part}'s cell is shut on every side`);
+  look(game, at.eye);
+  beside(game, 'lio', at.beside, at.eye);
+});
+
+/**
+ * The glow (spec 7.2): the first night the seed's roots glow, the clock held GLOW_HELD s past its fade in, just outside
+ * the north gate looking down the corridor, as corridor-night does. The night's own Husks are out on their homes (far
+ * from the gate: small in the green), and GLOW_NEAR_HUSKS more are held near, so one green body lies over a Husk in
+ * plain sight and two show through the corridor's walls.
+ */
+const glowView = (lantern: boolean): View => async (game) => {
+  const glow = glowNight(game.seed);
+  if (!glow) throw new Error(`no night of the first ${GLOW_DAYS} glows on this seed`);
+  const tp: TimePoint = { day: glow.day, phase: 'night', t: glow.start + GLOW.fadeIn + GLOW_HELD };
+  const scale = game.timeScale;
+  game.timeScale = 0; // the clock stands in the glow, at its full level, however long the Husks take to stand
+  let after: (() => Promise<void>) | void;
+  try {
+    after = await sight(tp, async () => {
+      const cell = cellIdx(MID, CONFIG.YARD_MIN - 1), from = cellCenter(cell);
+      const yaw = corridorYaw(wallsAt(game.world, tp, game.run), cell, 'S');
+      stand(game, from.x, from.z, yaw, 0);
+      const stops: (() => void)[] = [];
+      const undo = (): void => {
+        for (const stop of stops) stop();
+        game.night.clear();
+      };
+      try {
+        for (const [m, side] of GLOW_NEAR_HUSKS) {
+          const at = offset(from, yaw, m, side);
+          stops.push(holdHusk(game, at.x, at.z, from.x, from.z));
+        }
+        await untilRisen(game, RISE_LIMIT_MS);
+      } catch (e) {
+        undo();
+        throw e;
+      }
+      game.night.lanternOn = lantern;
+      return undo;
+    }, true)(game);
+  } catch (e) {
+    game.timeScale = scale;
+    throw e;
+  }
+  return async () => {
+    try {
+      await after?.();
+    } finally {
+      game.timeScale = scale;
+    }
+  };
+};
+
+/** Below the roots at `tp` above, taken down as the burrow's beat takes you (dev/bench's goBelow), the lantern lit, at one of belowEyes; up again after. */
+const belowView = (tp: TimePoint, which: keyof ReturnType<typeof belowEyes>): View => sight(tp, async (game) => {
+  await goBelow(game);
+  const eye = belowEyes()[which];
+  look(game, eye);
+  game.player.crouched = eye.crouched;
+  game.night.lanternOn = true;
+  return () => upAgain(game);
+});
+
+/**
+ * The stand at the exit (spec 8.1) as the run comes to it: the ending filmed first and let run out (the door down, the
+ * slope shown, the morning's light from then on), the clock held at the final run's night, the twenty Husks stood on
+ * their arcs (standLayout, NightFlow.standAll, as the exit's beat cues them), and the player in the doorway where the
+ * beat puts them, or `out` m out past it. The people the beat stands behind the player are not staged.
+ */
+const exitStandView = (out: number): View => async (game) => {
+  const release = await endingAt(game, ENDING_AT);
+  await release();
+  const scale = game.timeScale;
+  game.timeScale = 0;
+  try {
+    await jump(game, STAND_POINT);
+    const layout = standLayout(game.world.exit, game.seed, ALL_HUSKS, []);
+    game.night.clear(); // as the game's own cue does (Game's standAll host): the pool's figures are all free for the twenty
+    game.night.standAll(layout.husks);
+    if (game.night.standingCount !== layout.husks.length) throw new Error(`only ${game.night.standingCount} of the ${layout.husks.length} Husks stood at the exit`);
+    const { you } = layout, at = offset(you, you.yaw, out);
+    stand(game, at.x, at.z, you.yaw, 0);
+  } catch (e) {
+    game.timeScale = scale;
+    game.night.standAll([]);
+    throw e;
+  }
+  return async () => {
+    game.timeScale = scale;
+    game.night.standAll([]);
+    await untilSunk(game);
+  };
+};
+
 /**
  * Each view, by name. Made when the page runs (not when the module loads), so a production build, which drops the page,
  * keeps none of its reads of CONFIG.
@@ -3112,6 +3544,51 @@ function views(): Record<ShotName, View> {
     'guide-day': guideWood(GUIDE_AT['guide-day']),
     'guide-dusk': guideHome(GUIDE_AT['guide-dusk']),
     'guide-night': guideWood(GUIDE_AT['guide-night']),
+    // The redesign's sights (SIGHT_VIEWS), then those beyond the door (BEYOND_VIEWS); the movies' frames among them last.
+    'husk-rag': sight(NIGHT, (game) => {
+      const cell = cellIdx(MID, CONFIG.YARD_MIN - 1), from = cellCenter(cell);
+      const yaw = corridorYaw(wallsAt(game.world, NIGHT, game.run), cell, 'S');
+      stand(game, from.x, from.z, yaw, RAG_PITCH);
+      const ids = RAG_HUSKS.map(([owner, m, side]) => {
+        const id = huskOf(owner), at = offset(from, yaw, m, side);
+        game.night.stand(id, { ...at, yaw: yawToward(at.x, at.z, from.x, from.z) });
+        return id;
+      });
+      game.night.lanternOn = true;
+      return async () => {
+        for (const id of ids) game.night.stand(id, null);
+        await untilSunk(game);
+      };
+    }),
+    'roots-grown': rootsView(false),
+    'roots-burnt': rootsView(true),
+    'box-shut': sight(AFTERNOON, (game) => look(game, boxEye())),
+    'box-wide': sight(AFTERNOON, (game) => {
+      const eye = boxEye(true), { spot } = boxSite();
+      look(game, eye);
+      beside(game, 'mara', offset(spot, spot.yaw, BOX_MARA.fwd, BOX_MARA.right), eye);
+    }),
+    'truck-broken': truckView(false),
+    'truck-fixed': truckView(true),
+    'part-wheel': partView('wheel'),
+    'part-battery': partView('battery'),
+    // Sol remembers, his note already read (no toast over the picture): the root weeps (beats/sap).
+    'sap-root': sight(AFTERNOON, (game) => {
+      setFlag(game.people, mission('memsol'), DAY);
+      setFlag(game.people, F.solNote, DAY);
+      const at = sapEye();
+      look(game, at.eye);
+      beside(game, 'sol', at.beside, at.eye);
+    }),
+    'glow-night': glowView(false),
+    'glow-night-lantern': glowView(true),
+    'burrow-start': belowView(NIGHT, 'start'),
+    'burrow-start-day': belowView(AFTERNOON, 'start'),
+    'burrow-sleeper': belowView(NIGHT, 'sleeper'),
+    'burrow-heart': belowView(NIGHT, 'heart'),
+    'exit-stand': exitStandView(0),
+    'exit-stand-near': exitStandView(STAND_NEAR),
+    ...(Object.fromEntries((Object.keys(SIGHT_FILMS) as SightFilm[]).map((view) => [view, filmed(view)])) as Record<SightFilm, View>),
   };
 }
 
