@@ -46,7 +46,7 @@ import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { BoxKeypad } from '../ui/boxKeypad';
 import { boardLines } from '../ui/chartBoard';
 import { debugRequested } from '../ui/controls';
-import { endingCardView } from '../ui/endingView';
+import { reloadCard } from '../ui/endingView';
 import { gunView } from '../ui/gunHud';
 import { CutsceneOverlay, letterboxPx, type OverlayFrame } from '../ui/cutscene';
 import { DebugOverlay, FrameStats } from '../ui/debug';
@@ -540,9 +540,10 @@ export class Game {
       this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
       journal.setEndings(opts.hooks.book());
       if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload));
-      // The first time an ordinary ending is reached, its full card over the black; the run is held until it goes.
-      const ending = opts.reload?.ending;
-      if (ending?.first) this.ui.endingCard.show(endingCardView(ending), () => this.control.requestLock());
+      // The first time an ordinary ending is reached, its full card over the black; the run is held until it goes, and
+      // its button takes the mouse back (the session asks for no lock under it: reloadCard).
+      const card = reloadCard(opts.reload?.ending);
+      if (card) this.ui.endingCard.show(card, () => this.control.requestLock());
       this.warnIfRefused(stored); // blocked storage refuses even the start save: say so from the first frame
       // ---- stage 9: the truck, the last system, in the scene (her posts hidden) for the last compile ----
       // She rams through the breaks, lures through the night, and her gate trap's death is a catch: ending 10 (spec 11.2).

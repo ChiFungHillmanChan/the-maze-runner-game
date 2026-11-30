@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
 import { EndingCard, endingCardView } from '../../src/ui/endingCard';
+import { reloadCard } from '../../src/ui/endingView';
 
 // The ending card: its words for each ending, then the layer itself on just enough of a DOM to drive it (Node has none).
 
@@ -27,6 +29,29 @@ test('the button follows how play goes on: from dawn, the exit again, or a new r
   expect(endingCardView({ n: 10, first: true }).button).toBe('Go on from dawn');
   expect(endingCardView({ n: 1, first: true }).button).toBe('Try the exit again');
   expect(endingCardView({ n: 5, first: false }).button).toBe('New Game');
+});
+
+test("the card over a reload: an ordinary ending's full card the first time, and none after a plain death or with no reload", () => {
+  expect(reloadCard({ n: 10, first: true })).toEqual(endingCardView({ n: 10, first: true }));
+  expect(reloadCard({ n: 10, first: false })).toBeNull();
+  expect(reloadCard(null)).toBeNull();
+  expect(reloadCard(undefined)).toBeNull();
+});
+
+test('a run that starts under that card asks for no pointer lock: its one button needs the cursor, and its close asks (UI-4)', () => {
+  // main.ts's startRun, read as text (it is the page's entry and runs nowhere else): from the run's start to the end of
+  // the function, the only lock it asks for is the one the card's rule allows.
+  const main = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8');
+  const from = main.indexOf('function startRun(');
+  const start = main.indexOf('run.start();', from);
+  expect(from).toBeGreaterThan(0);
+  expect(start).toBeGreaterThan(from);
+  const rest = main.slice(start, main.indexOf('\n}\n', start));
+  const asks = [...rest.matchAll(/^.*\brequestLock\(\).*$/gm)].map((m) => m[0].trim());
+  expect(asks).toEqual(['if (reloadCard(reload?.ending) === null) run.requestLock();']);
+  // Game puts the card up from the same rule, so the two cannot disagree; its close is what asks (game.test.ts).
+  const game = readFileSync(new URL('../../src/game/Game.ts', import.meta.url), 'utf8');
+  expect(game).toMatch(/const card = reloadCard\(opts\.reload\?\.ending\);\s+if \(card\) this\.ui\.endingCard\.show\(card, \(\) => this\.control\.requestLock\(\)\);/);
 });
 
 class El {

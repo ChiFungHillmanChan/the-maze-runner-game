@@ -23,6 +23,15 @@ export const AFTER_BUTTON: Record<EndingAfter, string> = {
 
 export const BOOK_NOTE = 'Written in your endings book.';
 
+/**
+ * The card that stands over a reload after `ending` (Game puts it up over the black): the full card the first time an
+ * ordinary ending is reached, and none after a later time, a plain death or with no reload. While it is up the run
+ * asks for no pointer lock (main's startRun): its one button needs the cursor, and its close asks for the lock itself.
+ */
+export function reloadCard(ending: ReachedEnding | null | undefined): EndingCardView | null {
+  return ending?.first ? endingCardView(ending) : null;
+}
+
 /** The card for ending `r.n`: its title and kind, and the first time, what it reveals and that the book has it now. */
 export function endingCardView(r: ReachedEnding): EndingCardView {
   const def = endingDef(r.n);
