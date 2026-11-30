@@ -3721,6 +3721,109 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       retried(c);
     });
   });
+
+  describe('GM-2 and SL-1: Ivo shot with the last bullet is ending 9 (spec 10.3), whatever black is up when it is cued', () => {
+    /**
+     * The gun line's own beats on a run with the real Blackout: the gun taken at the box by day and its scene watched, so
+     * you stand armed with Ivo in your way. `batches` keeps the kinds of every batch of cues the line's beat sent.
+     */
+    const blockRig = (book: EndingsBook) => {
+      const veil = realBlack();
+      const batches: string[][] = [];
+      fakes.story.make = () => {
+        const line = gunLineBeat();
+        const kept: Beat = {
+          ...line,
+          step(c, inputs, out) {
+            const from = out.length;
+            line.step(c, inputs, out);
+            if (out.length > from) batches.push(out.slice(from).map((cue) => cue.kind));
+          },
+        };
+        return [kept, gunBoxBeat(), ...makeBoxBeats()];
+      };
+      const r = rig({ book }), g = r.game;
+      setFlag(g.people, F.boxSet, 1);
+      r.tick(0);
+      g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
+      r.tick();
+      const screen = filmed(r);
+      Object.assign(g.player, boxSite().spot);
+      r.tick();
+      r.input.next = { interact: true };
+      r.tick();
+      fakes.Pad.last!.key(boxPassword(g.story.name));
+      r.tick();
+      expect(g.cutscene.playingId).toBe('gunTaken');
+      watch(r);
+      for (let i = 0; i < 3; i++) r.tick(100);
+      expect(g.storySystem.rules()).toMatchObject({ armed: true, pace: 0, holdNight: true, sleep: false });
+      const bullets = (): number | null => (r.ui.storyView as { hud: { gun?: { bullets: number } | null } }).hud.gun?.bullets ?? null;
+      const shoot = (): void => {
+        r.input.next = { fire: true };
+        r.tick(100);
+      };
+      /** Nineteen shots wide of him, then the look back on Ivo: one bullet left, and nothing has come of them. */
+      const emptyButOne = (): void => {
+        const { yaw, pitch } = g.player;
+        g.player.yaw = yaw + Math.PI / 2;
+        batches.length = 0;
+        for (let i = 0; i < 19; i++) shoot();
+        Object.assign(g.player, { yaw, pitch });
+        expect([bullets(), r.ui.blackout.active, r.endings, batches.every((b) => b.join() === 'sound')]).toEqual([1, false, [], true]);
+        batches.length = 0;
+      };
+      /** Frames of a tenth of a second while the black is up; the seconds it took to lift. */
+      const lift = (): number => {
+        let n = 0;
+        for (; n < 100 && r.ui.blackout.active; n++) r.tick(100);
+        expect(r.ui.blackout.active).toBe(false);
+        return n / 10;
+      };
+      return { r, g, b: r.ui.blackout as unknown as RealBlackout, veil, batches, screen, shoot, emptyButOne, lift, written: r.writes() };
+    };
+
+    test("with ending 9 in the book: the beat sends the shot, the cut and the ending in one batch; the cut plays out, and the ending's own fade follows it, on its title, to the book and the reload", () => {
+      const { r, g, b, veil, batches, shoot, emptyButOne, lift, written } = blockRig(seen(9));
+      emptyButOne();
+      const day = hudDay(g.clock.timePoint());
+      shoot(); // the twentieth, into Ivo
+      expect(batches).toEqual([['sound', 'cut', 'ending']]);
+      expect([b.active, veil.text, r.endings, r.deaths]).toEqual([true, null, [], []]); // the cut is up, and the ending waits for it
+      expect(b.start(1, () => {}, 'another')).toBe(false); // this Blackout refuses a second start, as the game's does
+      const cut = lift();
+      expect(cut).toBeGreaterThan(1.5); // 0.12 s to black, the hold, the fade back: about two seconds
+      expect(cut).toBeLessThan(2.5);
+      expect([veil.level, r.endings]).toEqual([0, []]);
+      // The first step after the cut is the ending's: its fade, on its title, before anything else of the run.
+      const at = g.clock.timePoint();
+      r.tick(100);
+      expect([b.active, veil.text]).toEqual([true, endingTitle(9)]);
+      expect(g.clock.timePoint()).toEqual(at);
+      for (let i = 0; i < 30 && r.deaths.length === 0; i++) r.tick(100);
+      expect(r.endings).toEqual([{ n: 9, day }]);
+      expect(r.deathEndings).toEqual([{ n: 9, first: true }]);
+      expect(r.deaths).toEqual([g.lastSave]); // an ordinary ending: the dawn before, with nothing written on the way
+      expect([r.writes(), r.ended]).toEqual([written, []]);
+    });
+
+    test('the first time: after the cut its movie is asked for at once, and the ending follows the movie', () => {
+      const { r, g, b, batches, shoot, emptyButOne, lift } = blockRig({});
+      emptyButOne();
+      const play = vi.spyOn(g.cutscene, 'play');
+      shoot();
+      expect(batches).toEqual([['sound', 'cut', 'ending']]);
+      expect([b.active, play.mock.calls, g.storySystem.movies.pending]).toEqual([true, [], null]);
+      lift();
+      r.tick(100); // the first step after the cut: the movie, ahead of any scene, and filming at once
+      expect(play.mock.calls.map(([c, first]) => [c.id, first])).toEqual([['end9', true]]);
+      expect([g.cutscene.playingId, g.storySystem.movies.pending, r.ui.mapHeld, r.endings]).toEqual(['end9', 9, true, []]);
+      watch(r);
+      for (let i = 0; i < 30 && r.deaths.length === 0; i++) r.tick(100);
+      expect(r.endings.map((e) => e.n)).toEqual([9]);
+      expect(r.deathEndings).toEqual([{ n: 9, first: true }]);
+    });
+  });
 });
 
 describe('stage 10, Task 9: the player walks the burrow below', () => {

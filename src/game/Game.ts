@@ -333,6 +333,17 @@ export class Game {
   private readonly saveWarning: SaveWarning;
   /** The last ending this run reached ('ending'), handed on with a death's reload ('reload'), or null. */
   private reached: ReachedEnding | null = null;
+  /**
+   * An ending has begun (GM-2): its movie or its own black is up, and the run ends with it, in a reload or the end
+   * screen. Any other black lifts again: the story's cut over a person shot, a sleep, a reload's wake.
+   */
+  private begun = false;
+  /**
+   * An ending the story cued under a black that lifts again, as the call that begins it (GM-2: the gun line's last bullet
+   * into Ivo is a `cut` and ending 9 in one batch). It begins on the first step after that black, ahead of everything
+   * else in the step: an ending is never dropped for a black that is not an ending's.
+   */
+  private owed: (() => void) | null = null;
 
   constructor(private readonly opts: GameOptions) {
     const { renderer, kv, slot } = opts;
@@ -784,6 +795,16 @@ export class Game {
       this.ui.blackout.step(dt); // time stands still under the fade
       return;
     }
+    if (this.owed) {
+      // The black an ending waited for has lifted (GM-2): the ending begins, its fade or its movie, and nothing else
+      // of the run comes before it.
+      const begin = this.owed;
+      this.owed = null;
+      begin();
+      this.cutscene.startNext();
+      if (this.cutscene.filming()) this.ui.holdMap(true);
+      return;
+    }
     const rules = this.stepRules();
     // The clock also stands still while the door opens, so nothing can end the run under the escape; the final run's
     // night holds at FINAL.holdAt, so its dawn never comes (C24). Nor while an ending waits on its movie (GM-1): the
@@ -1005,6 +1026,7 @@ export class Game {
    */
   private endRun(n: ExitEndingNo, e: Ending): void {
     if (this.storySystem.movies.pending !== null) return;
+    this.begun = true;
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     const win = (): void => this.flow({ kind: 'win', n, ending: e });
@@ -1173,6 +1195,7 @@ export class Game {
    */
   private onCaught(): void {
     if (this.ui.blackout.active || this.storySystem.movies.pending !== null) return;
+    this.begun = true;
     const site = this.catchSpot(); // before anything moves
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
@@ -1186,11 +1209,18 @@ export class Game {
    * The story reached ending `n` (its `ending` cue: 17, the newcomer): as a catch fades, a talk ends with nothing
    * applied and every overlay closes, then the screen fades to black on the ending's title. Under the black runFlow's
    * 'story' event records it; an ordinary one reloads the dawn before, with no catch counted (countsCatch). The first
-   * time (stage 10) its movie plays before the black, at `site` when the beat names one. Nothing while a fade is already
-   * up (a catch, a sleep or this very ending), or while an ending's movie is pending: a second ending is ignored.
+   * time (stage 10) its movie plays before the black, at `site` when the beat names one. Nothing while an ending's own
+   * fade is up (a catch, the last bullet or this very ending), or while an ending's movie is pending: a second ending is
+   * ignored. Under a black that lifts again (the story's cut, GM-2) it waits, and begins once that black is gone (`owed`):
+   * the beat that cued it has latched, and will never cue it again.
    */
   private reachEnding(n: EndingNo, site?: SceneSite): void {
-    if (this.ui.blackout.active || this.storySystem.movies.pending !== null) return;
+    if (this.storySystem.movies.pending !== null) return;
+    if (this.ui.blackout.active) {
+      if (!this.begun) this.owed ??= () => this.reachEnding(n, site);
+      return;
+    }
+    this.begun = true;
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     const go = (): void => this.flow({ kind: 'story', n });
@@ -1234,6 +1264,7 @@ export class Game {
    */
   private lastBullet(): void {
     if (this.storySystem.movies.pending !== null) return;
+    this.begun ||= !this.ui.blackout.active; // it starts nothing under a black already up (lastBullet)
     playLastBullet({
       blackout: this.ui.blackout,
       endTalk: () => this.peopleSystem.endTalk(),
