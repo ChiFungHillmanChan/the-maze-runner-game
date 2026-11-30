@@ -76,6 +76,7 @@ import { screamPlan, spotScreams } from './scream';
 import { BEYOND_SHOWN, StorySystem } from './story';
 import type { NamePrompt } from './storyHost';
 import type { RunSystem, StepFrame } from './system';
+import { TruckSystem } from './truck';
 
 /** Longest logic step. A tab switch or GC pause can hand one frame several seconds (Review Focus 1). */
 export const clampDt = (dt: number): number => Math.min(dt, 0.1);
@@ -235,6 +236,12 @@ export class Game {
   readonly storySystem: StorySystem;
   /** What can be broken (game/breaks, spec 11.1): strikes, the axes, the firebrand, Ewan's mend; stage 9 rams and stage 6 ignites through it. */
   readonly breaks: BreakSystem;
+  /**
+   * The old truck (game/truck, stage 9; spec 11.2 and 6.5): Lio's rides and his lesson, your own driving, the gate trap,
+   * the ram and the night lure. The last of the systems: it steps once the story has placed the player and the breaks
+   * know what still stands.
+   */
+  readonly truck: TruckSystem;
   /**
    * The guide's footprint trail (render/guideTrail) to the Today card's target, laid by GameUi. In the scene from the
    * build's first compile, so its program never links mid-run; hidden while Settings has it off, and while a scene films.
@@ -501,6 +508,20 @@ export class Game {
       const ending = opts.reload?.ending;
       if (ending?.first) this.ui.endingCard.show(endingCardView(ending), () => this.control.requestLock());
       this.warnIfRefused(stored); // blocked storage refuses even the start save: say so from the first frame
+      // ---- stage 9: the truck, the last system, in the scene (her posts hidden) for the last compile ----
+      // She rams through the breaks, lures through the night, and her gate trap's death is a catch: ending 10 (spec 11.2).
+      // Her walls are this step's own: the clock's time, the core door and the held gates, as the player's are.
+      this.truck = new TruckSystem({
+        world: this.world, scene: this.view.scene, people: this.people, player: this.player, crowd: this.peopleSystem,
+        timePoint: () => this.clock.timePoint(),
+        boxes: () => liveBoxSource(this.world, this.clock.timePoint(), this.doors.corePose(), this.held),
+        ram: (x, z, r) => this.breaks.ram(x, z, r),
+        lure: (x, z, r) => this.night.lure(x, z, r, false),
+        die: () => this.act({ kind: 'catch' }),
+        say: (who, text) => this.cutscene.say(who, text),
+        notify, touch: this.ui.touchSource, audio: this.audio, journalOpen,
+      });
+      this.systems.push(this.truck);
       // Again, now every system is built: the beds, the goats and the cage came after the early compile, which overlaps
       // the GPU's compile with the rest of the build. The programs already built are found again, so this builds only
       // what came late, whether the people's kit is in, late or failed (its own compile comes only with the kit).
@@ -632,7 +653,7 @@ export class Game {
       sound.dt = dt;
       sound.tp = tp;
       sound.hidden = this.night.hiddenIn >= 0;
-      sound.silentSteps = this.ui.blackout.active || this.doors.escaping;
+      sound.silentSteps = this.ui.blackout.active || this.doors.escaping || this.truck.seated; // stage 9: no footsteps from the seat
       this.soundscape.update(sound);
       this.updateMusic(tp);
     }
@@ -734,7 +755,13 @@ export class Game {
     // Walls are posed for the new time first, so one that closed over the player pushes them out this step.
     const boxes = liveBoxSource(this.world, tp, this.doors.corePose(), this.held);
     const hidden = night.hiddenIn >= 0;
-    const free = this.ui.overlayKeys(input) && !hidden;
+    // ---- stage 9: the seat ----
+    // The gun wins over the seat, so nobody is ever seated and armed at once: while the story holds the gun up (stage
+    // 6's `armed`) a drive ends where it is, and the truck offers no use (the anchors below). In the story the two never
+    // meet anyway: the gun goes up only at the exit, where the story has placed you, and that jump ends a drive itself.
+    if (rules.armed) this.truck.endDrive();
+    // Seated, nobody walks: the stick is hers (the move call below zeroes the walk and keeps the look).
+    const free = this.ui.overlayKeys(input) && !hidden && !this.truck.seated;
     const look = LOOK_RATE * this.opts.settings.sensitivity;
     if (rules.armed) this.stepArmed(input, free, look); // stage 6: the gun up at the exit, the look alone
     else {
@@ -750,7 +777,7 @@ export class Game {
     // The run systems' use targets (RunSystem.anchors) are weighed with the built-in ones.
     // No prompt over the Chart House board or the journal, which hide the world: nothing is offered under them.
     const covered = this.ui.board.isOpen || this.ui.missionBoard.isOpen || this.ui.journal.isOpen;
-    const anchors = this.systems.flatMap((s) => s.anchors?.(tp) ?? []);
+    const anchors = this.systems.flatMap((s) => (rules.armed && s === this.truck ? [] : s.anchors?.(tp) ?? [])); // stage 9: no truck with the gun up
     const target = hidden || busy || covered ? null : findInteraction(this.player, this.world, this.run, tp, anchors, rules);
     // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
     const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, passed), input, player: this.player, target };
@@ -1158,10 +1185,15 @@ export class Game {
     const p = this.player;
     // The grind shakes only the rendered camera; the player's own position never sees it.
     this.eye = eyeHeight(this.eye, p.crouched, dt);
+    // Stage 9: seated in the truck, the frame is filmed from behind her (TruckSystem.camera); a scene's shot wins.
+    const chase = shot ? null : this.truck.camera();
     if (shot) {
       // A scene films from its own camera, the sun's shadows following it.
       this.view.placeCamera(shot.cam);
       this.view.followShadow(shot.cam.x, shot.cam.z);
+    } else if (chase) {
+      this.view.placeCamera(chase);
+      this.view.followShadow(this.truck.pose.x, this.truck.pose.z); // the sun's shadows follow her
     } else {
       this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
       this.view.followShadow(p.x, p.z);

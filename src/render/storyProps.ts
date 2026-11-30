@@ -8,9 +8,10 @@ import { propLooks } from './cutscene/propLooks';
 import { glowMaterial, mergeParts, part, partsMaterial, type Part } from './props';
 
 // The props only the story puts in the world (spec §7): the stone over Ivo, the cache's slab, the fire trap, the Husk's
-// core and its socket, the timber wedged in a gate, Ivo's map tube, and the keepsakes (a memory lying in the maze, in one of
-// four shapes, with a warm glow; stage 5), and stage 6's root walls (grey roots grown over a wall face, or burnt to
-// stumps) and the box chained by the Chart House door. The story names them and their state each frame through
+// core and its socket, the timber wedged in a gate, Ivo's map tube, the keepsakes (a memory lying in the maze, in one of
+// four shapes, with a warm glow; stage 5), stage 6's root walls (grey roots grown over a wall face, or burnt to
+// stumps) and the box chained by the Chart House door, and the truck's wheel and battery (stage 9). The story names
+// them and their state each frame through
 // `apply`; each is built the first time it is shown, from a few merged parts (one draw), and kept. A prop the story
 // leaves out is hidden, so with no story props the world is exactly what it was. The shaft and cage (render/shaft)
 // and the world beyond the exit (render/beyond) are not drawn here.
@@ -21,7 +22,7 @@ import { glowMaterial, mergeParts, part, partsMaterial, type Part } from './prop
 // through is +z. The root walls stand as the socket does, on the face; the box has its back to the Chart House wall.
 
 /** The props drawn from LOOKS: a geometry per look, shared. */
-type LookKind = 'stone' | 'slab' | 'trap' | 'core' | 'socket' | 'timber' | 'tube' | 'keepsake';
+type LookKind = 'stone' | 'slab' | 'trap' | 'core' | 'socket' | 'timber' | 'tube' | 'keepsake' | 'part';
 /** And stage 6's two built with the view: the root walls (a geometry per wall and state) and the box (a body and a lid). */
 type Kind = LookKind | 'roots' | 'box';
 
@@ -242,6 +243,32 @@ const keepsakeBulky = (): Part[] => [
   part(box(0.06, 0.04, 0.016), BUCKLE, [0.08, 0.2, 0.142]),
 ];
 
+/**
+ * The truck's two parts (stage 9), each lying in the maze where the fix mission sends you, with a keepsake's warm glow
+ * so it reads at night. Their own colours on the plain material, as the keepsakes.
+ */
+const TYRE = 0x2b2926;
+const RIM = 0x6a6058;
+const HUB = 0x1e1c1a;
+const CASE = 0x2a2a2c;
+const LEAD = 0x9a9488;
+const ROPE = 0xa08a5a;
+/** A wheel lying flat: a tyre 0.42 m in radius and 0.24 m wide, its rim, and a dark hub. */
+const PART_WHEEL_R = 0.42;
+const PART_WHEEL_W = 0.24;
+const partWheel = (): Part[] => [
+  part(new THREE.CylinderGeometry(PART_WHEEL_R, PART_WHEEL_R, PART_WHEEL_W, 14), TYRE, [0, PART_WHEEL_W / 2, 0]),
+  part(new THREE.CylinderGeometry(0.27, 0.27, PART_WHEEL_W + 0.01, 12), RIM, [0, (PART_WHEEL_W + 0.01) / 2, 0]),
+  part(new THREE.CylinderGeometry(0.11, 0.11, PART_WHEEL_W + 0.03, 8), HUB, [0, (PART_WHEEL_W + 0.03) / 2, 0]),
+];
+/** A battery: a dark box 0.34 × 0.22 × 0.2 m, two terminals on top, and a rope handle arched across it. */
+const partBattery = (): Part[] => [
+  part(box(0.34, 0.22, 0.2), CASE, [0, 0.11, 0]),
+  part(new THREE.CylinderGeometry(0.022, 0.026, 0.04, 6), LEAD, [0.11, 0.24, 0]),
+  part(new THREE.CylinderGeometry(0.022, 0.026, 0.04, 6), LEAD, [-0.11, 0.24, 0]),
+  part(new THREE.TorusGeometry(0.075, 0.012, 4, 8, Math.PI), ROPE, [0, 0.22, 0], [0, Math.PI / 2, 0]),
+];
+
 // ---- stage 6: the root walls and the box ----
 
 /**
@@ -424,6 +451,10 @@ const LOOKS: Record<LookKind, Record<string, Look>> = {
     long: { parts: keepsakeLong, glow: KEEPSAKE_GLOW },
     flat: { parts: keepsakeFlat, glow: KEEPSAKE_GLOW },
     bulky: { parts: keepsakeBulky, glow: KEEPSAKE_GLOW },
+  },
+  part: {
+    wheel: { parts: partWheel, glow: KEEPSAKE_GLOW },
+    battery: { parts: partBattery, glow: KEEPSAKE_GLOW },
   },
 };
 
@@ -633,8 +664,9 @@ export class StoryPropsView {
     e.body.geometry = geo;
     // Each show, from the state: one entry runs the trap set, lit, burnt (bark, its parts, bark). A swap between
     // programs the build compiled compiles nothing.
-    // The tube's leather and the keepsakes are their own colours on the plain material: they wear none of look C's sets.
-    e.body.material = (kind === 'tube' || kind === 'keepsake' ? null : this.looks.body(kind, p.state)) ?? (kind === 'core' ? this.coreMaterial : this.plain);
+    // The tube's leather, the keepsakes and the truck's parts are their own colours on the plain material: they wear none
+    // of look C's sets.
+    e.body.material = (kind === 'tube' || kind === 'keepsake' || kind === 'part' ? null : this.looks.body(kind, p.state)) ?? (kind === 'core' ? this.coreMaterial : this.plain);
     e.body.position.set(0, look.y ?? 0, look.z ?? 0);
     e.group.position.set(p.x, 0, p.z);
     e.group.rotation.y = p.yaw;

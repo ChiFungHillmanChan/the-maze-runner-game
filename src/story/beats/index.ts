@@ -18,6 +18,7 @@ import { oldCampBeat } from './oldcamp';
 import { makeOpeningBeats } from './opening';
 import { makeRescueBeats } from './rescue';
 import { makeRootBeats } from './roots';
+import { truckBeat } from './truck';
 import { makeWhisperBeats } from './whisper';
 
 /**
@@ -28,7 +29,7 @@ export function makeBeats(): Beat[] {
   return [
     gunLineBeat(), gunBoxBeat(), falseNameBeat(),
     ...makeOpeningBeats(), ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(), countBeat(), twentyFirstBeat(), ...makeWhisperBeats(),
-    ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), ...makeCouncilBeats(), ...makeExitBeats(), memoriesBeat(), oldCampBeat(), ...makeFeatBeats(),
+    ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), ...makeCouncilBeats(), ...makeExitBeats(), memoriesBeat(), oldCampBeat(), truckBeat(), ...makeFeatBeats(),
   ];
 }
 

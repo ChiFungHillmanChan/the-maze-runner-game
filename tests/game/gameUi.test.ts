@@ -638,3 +638,7 @@ test("a breakable piece's use reads its own prompt and verb", () => {
   expect(useText({ kind: 'break', id: 'pen.gate', act: 'strike', prompt: 'Break the pen gate', verb: 'Break' }))
     .toEqual({ prompt: 'Break the pen gate', verb: 'Break' });
 });
+
+test("the truck's use reads its own prompt and verb", () => {
+  expect(useText({ kind: 'truck', act: 'drive', prompt: 'Drive the truck', verb: 'Drive' })).toEqual({ prompt: 'Drive the truck', verb: 'Drive' });
+});

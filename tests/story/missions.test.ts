@@ -21,14 +21,14 @@ const before = (id: MissionId, day: number): Record<string, number> =>
   done(day, ...MISSIONS.slice(0, MISSIONS.findIndex((m) => m.id === id)).filter((m) => m.kind === 'main').map((m) => m.id));
 
 describe('the table', () => {
-  test('MISSIONS lists MISSION_IDS in order: seventeen main, three requests, 19 memories, the old camp, then five hidden; trailer and night1 are scenes', () => {
+  test('MISSIONS lists MISSION_IDS in order: seventeen main, three requests, 19 memories, the old camp, the truck\'s two, then five hidden; trailer and night1 are scenes', () => {
     expect(MISSIONS.map((m) => m.id)).toEqual([...MISSION_IDS]);
-    expect(MISSION_IDS.length).toBe(45);
+    expect(MISSION_IDS.length).toBe(47);
     expect(MISSIONS.slice(0, 17).every((m) => m.kind === 'main')).toBe(true);
     expect(MISSIONS.slice(17, 20).map((m) => m.kind)).toEqual(['request', 'request', 'request']);
     expect(MISSIONS.slice(20, 39).every((m) => m.kind === 'memory')).toBe(true);
-    expect(MISSIONS[39].kind).toBe('request');
-    expect(MISSIONS.slice(40).map((m) => m.kind)).toEqual(['hidden', 'hidden', 'hidden', 'hidden', 'hidden']);
+    expect(MISSIONS.slice(39, 42).map((m) => m.kind)).toEqual(['request', 'request', 'request']);
+    expect(MISSIONS.slice(42).map((m) => m.kind)).toEqual(['hidden', 'hidden', 'hidden', 'hidden', 'hidden']);
     expect(MISSION_IDS).not.toContain('forecast');
     expect(MISSIONS.filter((m) => m.scene).map((m) => m.id)).toEqual(['trailer', 'night1']);
     expect(isMissionId('rescue')).toBe(true);
@@ -41,6 +41,8 @@ describe('the table', () => {
   const ROWS: Record<MissionId, Row> = {
     ...Object.fromEntries(MEMORIES.map((m): [MissionId, Row] => [m.id, [m.npc === 'arlo' ? 3 : 2, m.stars, 'now', ['zone', memoryWhere(m)], null]])) as Record<(typeof MEMORY_IDS)[number], Row>,
     oldcamp: [3, 4, 'morning', ['zone', 'Zone F · against the outer wall'], null],
+    truck: [2, 3, 'morning', ['zone', 'Zone E · the dead tree; zone C · the collapsed arch'], 'By day'],
+    drivelesson: [2, 2, 'now', ['base', 'The truck, by the workshop', 'workshop'], 'By day'],
     everyname: [2, 5, 'now', ['anywhere', 'The maze'], null],
     trailer: [1, 1, 'now', ['base', 'The base'], null],
     arrival: [1, 1, 'now', ['base', 'Rook, in the base'], null],

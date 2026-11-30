@@ -35,7 +35,7 @@ export const SCENE_MOTIONS = [
 export type SceneMotion = (typeof SCENE_MOTIONS)[number];
 
 /** Props only the story puts in the world. The course posts are Phase 3's `runnerProps`. */
-export const STORY_PROPS = ['shaft', 'cage', 'stone', 'slab', 'trap', 'core', 'socket', 'timber', 'beyond', 'tube', 'husk21', 'keepsake', 'roots', 'box'] as const;
+export const STORY_PROPS = ['shaft', 'cage', 'stone', 'slab', 'trap', 'core', 'socket', 'timber', 'beyond', 'tube', 'husk21', 'keepsake', 'roots', 'box', 'part'] as const;
 export type StoryPropId = (typeof STORY_PROPS)[number];
 
 /** Everyone with a memory mission (spec 6.2): the 19 others, in cast order. */
@@ -58,7 +58,7 @@ export const heldFlag = (key: MemoryNpc | 'oldcamp'): string => `held.${key}`;
 
 /**
  * The missions, in graph order: the story's seventeen, then the two newcomer requests and the false name, the nineteen
- * memories and Hollis's old camp, then the five hidden ones. A
+ * memories and Hollis's old camp, the truck's two, then the five hidden ones. A
  * mission is done when its flag, `mission(id)`, is set; a mission with outcomes also sets `outcomeFlag(id, outcome)`
  * beside it.
  */
@@ -71,6 +71,8 @@ export const MISSION_IDS = [
   'falsename',
   // The memory missions (stage 5): open once their person has asked (`flag:ask.<npc>`). Then Hollis's old camp.
   ...MEMORY_IDS, 'oldcamp',
+  // The old truck (stage 9): Lio's two requests once he remembers, the parts and then the lesson.
+  'truck', 'drivelesson',
   // The hidden missions (spec 9.6): never open, done the step their deed happens.
   'allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname',
 ] as const;

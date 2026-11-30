@@ -3,6 +3,7 @@ import type { TimePoint } from '../core/clock';
 import { anchorOf, worldToCell, type Dir } from '../core/grid';
 import { BEDROLL_ANCHOR, SHELTER, footprint } from '../core/baseLayout';
 import type { RunState } from '../core/rules';
+import type { TruckAct } from '../core/truck';
 import type { World } from '../core/world';
 import type { BreakAct } from '../people/breakables';
 import type { NpcId } from '../people/cast';
@@ -34,7 +35,9 @@ export type Interaction =
   /** Something the story offers here (StoryUse): what E does, in the story's own words, and the Use button's verb. */
   | { kind: 'story'; use: StoryUseKind; prompt: string; verb: string }
   /** A breakable piece (people/breakables) and what E does to it: strike it, ask an axe-holder, or set it alight. */
-  | { kind: 'break'; id: string; act: BreakAct; prompt: string; verb: string };
+  | { kind: 'break'; id: string; act: BreakAct; prompt: string; verb: string }
+  /** The old truck (game/truck) and what E does there: drive her, ride beside Lio, take the lesson, get out, or look. */
+  | { kind: 'truck'; act: TruckAct; prompt: string; verb: string };
 
 /** A target counts within this many metres of its anchor... */
 export const REACH = 1.6;

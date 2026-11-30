@@ -53,6 +53,7 @@ test('stage 3: the missions in graph order, flag needs, Ivo hurt and the map tub
     'box', 'council', 'final', 'end',
     'meettove', 'meetarlo', 'falsename',
     ...MEMORY_IDS, 'oldcamp',
+    'truck', 'drivelesson',
     'allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname',
   ]);
   const need: Need = 'flag:came.tove';
@@ -76,15 +77,23 @@ test('stage 5: the memory ids, their flags, remembers, and the keepsake prop', (
   expect(isFlagName(heldFlag('oldcamp'))).toBe(true);
   expect(remembers({}, 'lio')).toBe(false);
   expect(remembers({ 'm.memlio': 9 }, 'lio')).toBe(true);
-  expect(MISSION_IDS).toHaveLength(45);
   expect(MISSION_IDS.slice(20, 39)).toEqual([...MEMORY_IDS]);
   expect(MISSION_IDS[39]).toBe('oldcamp');
   expect(MISSION_IDS.slice(-5)).toEqual(['allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname']);
   expect(STORY_PROPS).toContain('keepsake');
 });
 
+test('stage 9: the truck\'s two rows right after the old camp, and the part prop', () => {
+  expect(MISSION_IDS).toHaveLength(47);
+  const camp = MISSION_IDS.indexOf('oldcamp');
+  expect(MISSION_IDS.indexOf('truck')).toBe(camp + 1);
+  expect(MISSION_IDS.indexOf('drivelesson')).toBe(MISSION_IDS.indexOf('truck') + 1);
+  expect(MISSION_IDS.slice(-5)).toEqual(['allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname']);
+  expect(STORY_PROPS).toContain('part');
+});
+
 test('stage 6: the box mission after the exit, the box scenes, the roots and box props, and the new flags', () => {
-  expect(MISSION_IDS).toHaveLength(45);
+  expect(MISSION_IDS).toHaveLength(47);
   expect(MISSION_IDS.indexOf('box')).toBe(MISSION_IDS.indexOf('exit') + 1);
   expect(SCENE_IDS).toContain('boxSet');
   expect(SCENE_IDS).toContain('boxOpen');
@@ -103,7 +112,7 @@ test("stage 6, Task 8: the exit's shot among the story's own sounds, after the g
 });
 
 test('stage 7: the false name after the newcomers, the stolen gun\'s scenes, and the clue flags', () => {
-  expect(MISSION_IDS).toHaveLength(45);
+  expect(MISSION_IDS).toHaveLength(47);
   expect(MISSION_IDS.indexOf('falsename')).toBe(MISSION_IDS.indexOf('meetarlo') + 1);
   expect(SCENE_IDS).toContain('wrongCode');
   expect(SCENE_IDS).toContain('gunTaken');
