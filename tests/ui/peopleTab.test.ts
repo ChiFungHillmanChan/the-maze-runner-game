@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CAST } from '../../src/people/cast';
-import { HUSK_HOLDS } from '../../src/people/husks';
+import { HUSK_HOLDS, HUSK_OWNERS } from '../../src/people/husks';
 import { cameFlag } from '../../src/people/lives';
 import { SPECIALS, TRUST_WORDS, livePeople, newPeople, setFlag } from '../../src/people/state';
 import { heldLine, peopleCards, peopleRows, personInitial } from '../../src/ui/peopleTab';
@@ -165,4 +165,35 @@ test("a card shows what its person's Husk held once that Husk has been shot in a
   const empty = peopleCards(doc, [], ['you', 'rook']) as unknown as El[];
   expect(empty.map((c) => c.className)).toEqual(['journal-empty', 'journal-person journal-person-you']);
   expect((peopleCards(doc, [], ['rook']) as unknown as El[]).map((c) => c.className)).toEqual(['journal-empty']);
+});
+
+// Spec 8: Mara's real name is learnt only through the wrong password and the false-name mission ("None of these appear on
+// a first play, so nobody can guess the password from the start (owner)"). The People tab is not where it is told.
+test("the People tab never gives Mara's real name: everyone met, every memory back and every Husk shot, the false-name mission not done", () => {
+  interface El { className: string; textContent: string; kids: El[] }
+  const doc = {
+    createElement: () => {
+      const e: El = { className: '', textContent: '', kids: [] };
+      return Object.assign(e, {
+        setAttribute: () => {},
+        appendChild: (c: El) => (e.kids.push(c), c),
+        append: (...cs: El[]) => void e.kids.push(...cs),
+      });
+    },
+  } as unknown as Document;
+  const texts = (e: El): string[] => [e.textContent, ...e.kids.flatMap(texts)];
+  const st = livePeople(newPeople());
+  for (const d of CAST) {
+    setFlag(st, `met.${d.id}`, 1);
+    setFlag(st, `m.mem${d.id}`, 2);
+    if (d.arrivesOn !== undefined) setFlag(st, cameFlag(d.id), 1);
+  }
+  expect(Object.hasOwn(st.story.flags, 'm.falsename')).toBe(false);
+  const rows = peopleRows(st, 45);
+  expect(rows).toHaveLength(CAST.length);
+  const cards = peopleCards(doc, rows, HUSK_OWNERS) as unknown as El[];
+  expect(cards).toHaveLength(CAST.length + 1);
+  const all = cards.flatMap(texts);
+  expect(all).toContain(heldLine('mara'));
+  for (const text of all) expect(text).not.toMatch(/lena/i);
 });

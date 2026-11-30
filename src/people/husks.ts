@@ -74,12 +74,13 @@ export const HUSK_LOOKS: Readonly<Record<HuskOwner, HuskLook>> = Object.freeze(
 /**
  * What each Husk holds (spec 6.2, 6.3 and, for Mara, 6.4): its person's most important memory, as they say it the
  * moment they get it back, when their Husk is shot at the exit. One sentence each, in their own words. Yours tells
- * nothing of who you were outside: that is ending 11's to tell.
+ * nothing of who you were outside: that is ending 11's to tell. Mara's tells the rescue and never her real name, which
+ * is learnt only through the wrong password (spec 8: none of its clues appears on a first play).
  */
 export const HUSK_HOLDS: Readonly<Record<HuskOwner, string>> = Object.freeze({
   you: 'Somebody left a light on for me, and they are still waiting.',
   rook: 'I watched them tear my school down, and I am afraid nothing I knew is left out there.',
-  mara: 'I am Lena, and on my last mountain rescue I left a teammate behind, and I never want to be that person again.',
+  mara: 'On my last mountain rescue I left a teammate behind to save myself, and I never want to be that person again.',
   ivo: 'There is one letter I never delivered, and I still know the door it was for.',
   cass: 'There was one fire I could not reach in time, and fire has frightened me ever since, and I still go in.',
   oren: 'For years I guarded an empty tower block alone at night, and nobody ever came.',

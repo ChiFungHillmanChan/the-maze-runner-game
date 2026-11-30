@@ -600,6 +600,25 @@ describe('what each Husk held, said as it goes down (SP-3)', () => {
     expect(all.at(-1)!.at).toBeLessThan(RESOLVE_SECONDS + 0.15);
   });
 
+  // Spec 8: Mara's real name is learnt only through the wrong password and the false-name mission after it ("None of
+  // these appear on a first play"). The stand is a first play's to see, so nothing of it says the name.
+  test("nothing at the stand gives Mara's real name: every line said, every toast, the HUD and the prompts, with every Husk shot", () => {
+    const r = armed();
+    expect(hasFlag(r.ctx.people, mission('falsename'))).toBe(false);
+    const shown: string[] = [];
+    const note = (out: BeatsOut): void => {
+      for (const c of out.cues) if (c.kind === 'say' || c.kind === 'toast') shown.push(c.text);
+      if (out.hud.objective) shown.push(out.hud.objective);
+      for (const u of out.uses) shown.push(u.prompt, u.verb);
+    };
+    note(r.run());
+    for (const h of r.layout.husks) note(r.run(husk(r, h.id)));
+    r.ctx.dt = 0.1;
+    for (let i = 0; i < 1200; i++) note(r.run());
+    expect(shown).toContain(HUSK_HOLDS.mara);
+    for (const text of shown) expect(text).not.toMatch(/lena/i);
+  });
+
   test("Mara's refusal is read before the first Husk's line: a shot straight after it does not cover it", () => {
     const r = armed({ mara: 60, ivo: 60, cass: 60, oren: 40 });
     expect(says(r.run({ kind: 'use', use: 'lowerGun' }).cues)).toEqual([{ kind: 'say', who: 'mara', text: REFUSED }]);

@@ -148,11 +148,18 @@ describe('what each Husk holds', () => {
     }
   });
 
+  // Spec 8: the clues to Mara's real name "appear" only "after ending 9 is in the book", and "None of these appear on a
+  // first play, so nobody can guess the password from the start (owner)". A Husk shot at the exit is a first play's to
+  // see, so no line says the name: hers tells the rescue (6.3: "the last rescue, when she left a teammate behind").
+  test("no Husk's line says Mara's real name", () => {
+    for (const [owner, line] of Object.entries(HUSK_HOLDS)) expect(line, owner).not.toMatch(/lena/i);
+    expect(HUSK_HOLDS.mara).not.toMatch(/\bname\b/i);
+  });
+
   test('the four secrets told nowhere else are in their lines (spec 6.3, 6.4)', () => {
-    // Mara is Lena, a mountain rescuer who left a teammate behind, and does not want to be that person again.
-    expect(HUSK_HOLDS.mara).toMatch(/I am Lena/);
+    // Mara was a mountain rescuer who left a teammate behind to save herself, and does not want to be that person again.
     expect(HUSK_HOLDS.mara).toMatch(/last mountain rescue/);
-    expect(HUSK_HOLDS.mara).toMatch(/left a teammate behind/);
+    expect(HUSK_HOLDS.mara).toMatch(/left a teammate behind to save myself/);
     expect(HUSK_HOLDS.mara).toMatch(/never want to be that person again/);
     // Rook's school was torn down, and he fears nothing he knew is left outside.
     expect(HUSK_HOLDS.rook).toMatch(/school/);
