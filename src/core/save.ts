@@ -289,13 +289,14 @@ export function slotSummaries(kv: KV | null): SlotState[] {
 
 /**
  * Death (spec §9): the run starts again from its own last save, the one the run holds in memory (its last dawn's, or
- * the New Game's), with one more catch; the slot is written to match as a best effort. Storage is never trusted for
+ * the New Game's), with one more catch (none when `counted` is false: an ordinary ending that was no catch, runFlow
+ * countsCatch); the slot is written to match as a best effort. Storage is never trusted for
  * it: after a refused dawn write, with a slot that no longer reads back, or with storage blocked, a death still costs
  * at most the day since that dawn, and the count carries on in the save returned, which the next run holds. `stored`
  * says whether storage took it: the next run warns of a refusal as a dawn's would (R18).
  */
-export function deathSave(kv: KV | null, slot: number, last: SaveData, strokes: Stroke[]): { save: SaveData; stored: boolean } {
-  const save: SaveData = { ...last, caught: last.caught + 1 };
+export function deathSave(kv: KV | null, slot: number, last: SaveData, strokes: Stroke[], counted = true): { save: SaveData; stored: boolean } {
+  const save: SaveData = { ...last, caught: last.caught + (counted ? 1 : 0) };
   return { save, stored: saveSlot(kv, slot, save, strokes) };
 }
 

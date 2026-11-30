@@ -33,7 +33,7 @@ import { StoryPropsView } from '../render/storyProps';
 import { makeTextures } from '../render/textures';
 import type { Ending, PropView, StoryRules } from '../story/beat';
 import type { EndingsBook, ReachedEnding } from '../story/book';
-import type { EndingNo } from '../story/endings';
+import { endingTitle, type EndingNo } from '../story/endings';
 import type { MissionId } from '../story/ids';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { boardLines } from '../ui/chartBoard';
@@ -431,7 +431,7 @@ export class Game {
         props: { apply: showProps, dispose: () => storyProps.dispose() },
         names: this.namePrompt(), touch: () => this.control.touch, writeFinal: (spot) => this.writeFinal(spot),
         endRun: (e) => this.endRun(e), rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
-        book: () => opts.hooks.book(),
+        book: () => opts.hooks.book(), reachEnding: (n) => this.reachEnding(n),
       }, this.story);
       this.systems.push(this.storySystem);
       // The mission board's pins, and the Missions tab's, go to the story block; its Close button takes the mouse back
@@ -1022,6 +1022,19 @@ export class Game {
     this.ui.closeOverlays();
     this.night.noteCaught();
     this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'caught', night: this.clock.day }), DEATH_CAPTION);
+  }
+
+  /**
+   * The story reached ordinary ending `n` (its `ending` cue: 17, the newcomer): as a catch fades, a talk ends with
+   * nothing applied and every overlay closes, then the screen fades to black on the ending's title. Under the black
+   * runFlow's 'story' event records it and reloads the dawn before, with no catch counted (countsCatch). Nothing while a
+   * fade is already up: a catch, a sleep or this very ending.
+   */
+  private reachEnding(n: EndingNo): void {
+    if (this.ui.blackout.active) return;
+    this.peopleSystem.endTalk();
+    this.ui.closeOverlays();
+    this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'story', n }), endingTitle(n));
   }
 
   /**

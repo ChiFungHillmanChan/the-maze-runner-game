@@ -15,7 +15,7 @@ import * as shots from './dev/shots'; // dev only, the same way
 import { chapterSave } from './game/chapterStart';
 import { sessionBook } from './game/endingsSession';
 import { Game } from './game/Game';
-import { deathReload, type DeathReload } from './game/runFlow';
+import { countsCatch, deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
 import { BODY_IDS } from './people/bodies';
 import { WARM_STEPS } from './people/warm';
@@ -503,11 +503,12 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
       onEnd: (summary) => end.show(summary),
-      // Death (spec §9): the run's own last save, held in memory, with one more catch; storage is only written to.
+      // Death (spec §9): the run's own last save, held in memory, with one more catch (none after an ordinary ending
+      // the story reached, which was no catch: countsCatch); storage is only written to.
       // The reload is the same run, so whether it has warned of a refused save goes with it: it warns once (M5), and
       // a refused write of the death's own save warns as a dawn's would (R18).
       onDeath: (last, marks, ending) => {
-        const { save: next, stored } = deathSave(kv, runSlot, last, marks);
+        const { save: next, stored } = deathSave(kv, runSlot, last, marks, countsCatch(ending));
         startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false, ending));
       },
       onEnding: (n, day) => book.record(n, day),

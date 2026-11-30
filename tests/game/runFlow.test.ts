@@ -9,7 +9,7 @@ import { deathSave, loadSlot, saveSlot, slotSummaries, type KV } from '../../src
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
 import {
-  DEATH_CAPTION, SAVE_REFUSED, SaveWarning, bridgeEnding, continueSpot, continueTime, dawnCrossed, dawnSave, deathReload, endingActions, finalSave, holdClock, reloadCaption,
+  DEATH_CAPTION, SAVE_REFUSED, SaveWarning, bridgeEnding, continueSpot, countsCatch, continueTime, dawnCrossed, dawnSave, deathReload, endingActions, finalSave, holdClock, reloadCaption,
   runFlow, startSave, startStored, trappedAt,
   type DeathReload, type FlowState,
 } from '../../src/game/runFlow';
@@ -243,6 +243,22 @@ describe('endings in the flow (stage 1, Task 4)', () => {
     expect(reloadCaption(deathReload(true, [], false, { n: 10, first: false }))).toBe('Ending 10 · Died in the Maze');
     expect(reloadCaption(deathReload(true, [], false, null))).toBe(DEATH_CAPTION);
     expect(reloadCaption(null)).toBe(DEATH_CAPTION);
+  });
+});
+
+describe('a story-triggered ending (stage 3, Task 6)', () => {
+  test("the story's ending 17 records it and reloads, with no countCaught", () => {
+    expect(runFlow({ kind: 'story', n: 17 }, state())).toEqual([{ kind: 'ending', n: 17 }, { kind: 'reload' }]);
+  });
+
+  test('countsCatch: a catch (ending 10) or no ending counts one; an ordinary story ending does not', () => {
+    expect(countsCatch(null)).toBe(true);
+    expect(countsCatch({ n: 10, first: true })).toBe(true);
+    expect(countsCatch({ n: 17, first: true })).toBe(false);
+  });
+
+  test("the reload's caption after ending 17 is its title", () => {
+    expect(reloadCaption(deathReload(true, [], false, { n: 17, first: true }))).toBe('Ending 17 · The Newcomer');
   });
 });
 

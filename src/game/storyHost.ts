@@ -15,6 +15,7 @@ import type { SceneKit } from '../render/scene';
 import type { StoryPropsView } from '../render/storyProps';
 import type { Ending, StoryCtx, StoryCue } from '../story/beat';
 import type { EndingsBook } from '../story/book';
+import type { EndingNo } from '../story/endings';
 import type { StorySave } from '../story/state';
 import type { CutscenePlayer } from './cutscene';
 import type { Doors } from './doors';
@@ -69,6 +70,8 @@ export interface StoryParts {
   takePage(page: number, toast: string | null): void;
   /** The browser's endings book as it stands (GameHooks.book): the missions whose needs name an ending read it. */
   book(): EndingsBook;
+  /** The story reached ordinary ending `n` (its `ending` cue): the run fades to its card and runs its endingActions. */
+  reachEnding(n: EndingNo): void;
 }
 
 /**
@@ -101,7 +104,8 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
  * stands (one that cannot is logged), a line goes up on the overlay's strip, a toast and a sound are themselves, and a
  * placing moves the player there. A page is taken (with its count's toast); the core door opens for good; Pell's board
  * opens on today's lines where it hangs; the Husks are burnt away, driven back, drawn and watched by the night; the final
- * run's save is written; and the run ends, won, on its ending. The name entry is the story system's own: it waits for a
+ * run's save is written; the run ends, won, on its ending; and an ordinary ending the story reaches fades to its card
+ * (Game.reachEnding). The name entry is the story system's own: it waits for a
  * scene or a talk to close, and answers with a `named` input.
  */
 export function runCue(p: StoryParts, cue: StoryCue): void {
@@ -151,6 +155,9 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
       return;
     case 'end':
       p.endRun(cue.ending); // the roll call is Game's (Task 35)
+      return;
+    case 'ending':
+      p.reachEnding(cue.n);
       return;
     case 'nameEntry':
       return; // StorySystem's

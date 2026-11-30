@@ -90,7 +90,9 @@ export type FlowEvent =
   /** The fade after lying down on the bedroll on night `night` is black. */
   | { kind: 'sleep'; night: number }
   /** The exit door has sunk, or the story's end has played (with its roll call, `ending`, P4-PF8). */
-  | { kind: 'win'; ending?: Ending };
+  | { kind: 'win'; ending?: Ending }
+  /** The fade after the story reached ending `n` (its `ending` cue, Game.reachEnding) is black. */
+  | { kind: 'story'; n: EndingNo };
 
 export interface FlowState {
   status: RunState['status'];
@@ -143,7 +145,17 @@ export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
       return [{ kind: 'wake', cycle: e.night }, ...dawn(e.night, s.status, false)];
     case 'win':
       return endingActions(bridgeEnding(e.ending), true, e.ending);
+    case 'story':
+      return endingActions(e.n, false); // no countCaught: only a catch counts one
   }
+}
+
+/**
+ * Whether the death a reload comes after counts a catch (deathSave's `counted`): a catch (ending 10), or a reload with
+ * no ending at all; an ordinary ending the story reached (17, the newcomer) is no death, and counts none (spec 10.1).
+ */
+export function countsCatch(ending: ReachedEnding | null): boolean {
+  return ending === null || ending.n === 10;
 }
 
 /** Every dawn the same way: a night outside counts and the fields grow, then the autosave (the run has no last dawn). */
