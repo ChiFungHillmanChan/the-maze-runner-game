@@ -19,9 +19,22 @@ test('runBeats merges rules: the slowest pace wins and any held night holds', ()
     beat('c'),
     beat('d', { rules: () => ({ noisy: true, sleep: false, exitLive: true }) }),
   ], ctx, []);
-  expect(merged.rules).toEqual({ pace: 0.5, sprint: false, holdNight: true, gatesHeld: true, noisy: true, sleep: false, exitLive: true });
+  expect(merged.rules).toEqual({ pace: 0.5, sprint: false, holdNight: true, gatesHeld: true, noisy: true, sleep: false, exitLive: true, armed: false });
   const alone = runBeats([beat('a', { rules: () => ({ sprint: true, sleep: true, holdNight: false }) })], ctx, []);
   expect(alone.rules).toEqual(FREE_RULES);
+});
+
+test("stage 6: any one beat arms the gun, and the gun's HUD is the first beat's that gives one", () => {
+  expect(FREE_RULES.armed).toBe(false);
+  const gun = { bullets: 20, targets: [{ kind: 'husk' as const, id: 3, x: 0, z: -10, size: 1 }] };
+  const out = runBeats([
+    beat('a', { rules: () => ({ armed: false }), hud: () => ({ gun: null }) }),
+    beat('b', { rules: () => ({ armed: true }), hud: () => ({ gun }) }),
+    beat('c', { hud: () => ({ gun: { bullets: 1, targets: [] } }) }),
+  ], ctx, []);
+  expect(out.rules.armed).toBe(true);
+  expect(out.hud.gun).toBe(gun);
+  expect('gun' in runBeats([beat('a')], ctx, []).hud).toBe(false);
 });
 
 test('the first stage call for an NPC wins', () => {

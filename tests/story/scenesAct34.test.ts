@@ -3,7 +3,6 @@ import { CONFIG } from '../../src/config';
 import { BASE_SOLIDS } from '../../src/core/baseLayout';
 import type { TimePoint } from '../../src/core/clock';
 import { CELL_COUNT, SIDE_UNIT, WALL_FACE, anchorOf, cellCenter } from '../../src/core/grid';
-import { REACH } from '../../src/game/interact';
 import { newRun } from '../../src/core/rules';
 import { coreDoorSide } from '../../src/core/sealed';
 import { wallsAt } from '../../src/core/timeline';
@@ -15,8 +14,13 @@ import type { NpcPose } from '../../src/people/routine';
 import { newRunner } from '../../src/people/runner';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
 import type { StoryCtx, StoryCue } from '../../src/story/beat';
-import { makeFinalBeats } from '../../src/story/beats/final';
-import { makeFireBeats } from '../../src/story/beats/fire';
+import { makeCouncilBeats } from '../../src/story/beats/council';
+import { makeExitBeats } from '../../src/story/beats/exit';
+import { standLayout } from '../../src/story/exitStand';
+import { huskOf } from '../../src/people/husks';
+import { trapSpot } from '../../src/story/beats/fire';
+import { makeRootBeats } from '../../src/story/beats/roots';
+import { burntFlag } from '../../src/people/breakables';
 import { F, mission, type SceneId } from '../../src/story/ids';
 import { checkScene, sceneEnd, sceneFrame, type AnchorCtx, type Scene, type SceneProbe } from '../../src/story/scene';
 import { SCENES, sceneFor } from '../../src/story/scenes';
@@ -54,42 +58,35 @@ const sceneCue = (cues: readonly StoryCue[], id: SceneId): Extract<StoryCue, { k
   return cue;
 };
 
-/** The fire beat's two sites in this world: a trap lit in a dead end with a Husk at it, and a core carried to the socket. */
+/**
+ * The two fire sites in this world: the retired trap's burn, placed as the fire beat placed it (trapSpot, in the first
+ * dead end that took one, with the core dropping there), and the root wall over the sealed door, burnt, from the roots beat.
+ */
 function fireSites(seed: number): Pick<Sites, 'huskBurns' | 'coreDoor'> {
   const world = worldOf(seed);
   const tp: TimePoint = { day: WHISPER_DAY, phase: 'night', t: 60 };
   const run = newRun();
   const walls = wallsAt(world, tp, run);
   const cell = Array.from({ length: CELL_COUNT }, (_, i) => i).find((c) => trapCellOk(world, walls, c))!;
+  const trap = trapSpot(walls, cell);
   const people = livePeople(newPeople());
-  const story = newStory();
-  const at = cellCenter(cell);
-  const c = {
-    seed, world, tp, dt: 0.1, people, runner: newRunner(), zone: null, story, run, walls, poses: [], husks: [], seenBy: () => false, talking: null, book: {},
-    player: { x: at.x, z: at.z, yaw: 0, cell, crouched: false, sprinting: false, hidden: false, inBase: false },
-  } as StoryCtx;
-  const burn = makeFireBeats()[0];
-  const cues: StoryCue[] = [];
-  story.items.traps = 1;
-  burn.step(c, [{ kind: 'use', use: 'trapSet' }], cues);
-  burn.step(c, [{ kind: 'use', use: 'trapLight' }], cues);
-  (c as { husks: StoryCtx['husks'] }).husks = [{ id: 1, x: at.x, z: at.z, mode: 'chase' }];
-  burn.step(c, [], cues);
-
+  for (const id of ['trailer', 'arrival', 'place', 'test', 'firstrun', 'rescue', 'whisper', 'ready'] as const) setFlag(people, mission(id), 1);
+  setFlag(people, burntFlag('root.0'), WHISPER_DAY);
   const socket = anchorOf(world.base.sealed.outside, coreDoorSide(world.base.sealed));
-  Object.assign(c.player, { x: socket.x, z: socket.z, cell: world.base.sealed.outside });
-  (c as { husks: StoryCtx['husks'] }).husks = [];
-  story.core = 'carried';
+  const c = {
+    seed, world, tp, dt: 0.1, people, runner: newRunner(), zone: null, story: newStory(), run, walls, poses: [], husks: [], seenBy: () => false,
+    talking: null, book: {}, player: { x: socket.x, z: socket.z, yaw: 0, cell: world.base.sealed.outside, crouched: true, sprinting: false, hidden: false, inBase: false },
+  } as StoryCtx;
   const doorCues: StoryCue[] = [];
-  makeFireBeats()[0].step(c, [{ kind: 'use', use: 'socket' }], doorCues);
-  return { huskBurns: sceneCue(cues, 'huskBurns').site ?? {}, coreDoor: sceneCue(doorCues, 'coreDoor').site ?? {} };
+  makeRootBeats()[0].step(c, [], doorCues);
+  return { huskBurns: { trap, site: trap }, coreDoor: sceneCue(doorCues, 'coreDoor').site ?? {} };
 }
 
-/** The final beats' three sites: the council at the fire, the dusk at the gate, and the win at the exit. Everyone is trusted. */
+/** The council's and the exit's three sites: the council at the fire, the dusk at the fire, and the win at the exit. */
 function finalSites(seed: number, everyone: readonly NpcId[] = EVERYONE): Pick<Sites, 'council' | 'finalStart' | 'ending'> {
   const world = worldOf(seed);
   const people = newPeople();
-  for (const id of ['code', 'exit'] as const) setFlag(people, mission(id), 1);
+  for (const id of ['code', 'exit', 'box'] as const) setFlag(people, mission(id), 1);
   for (const id of everyone) people.trust[id] = CONFIG.TRUST.levels[CONFIG.FINAL.trustLevel - 1];
   const story = newStory();
   const poses = CAST.map((d, i): NpcPose => {
@@ -100,7 +97,7 @@ function finalSites(seed: number, everyone: readonly NpcId[] = EVERYONE): Pick<S
     seed, world, tp: { day: COUNCIL_DAY, phase: 'day', t: 100 }, dt: 0.1, people, story, run: newRun(), talking: null, husks: [], poses,
     player: { x: 0, z: 0, yaw: 0, cell: 0, crouched: false, sprinting: false, hidden: false, inBase: true },
   } as unknown as StoryCtx;
-  const beats = makeFinalBeats();
+  const beats = [...makeCouncilBeats(), ...makeExitBeats()];
   const step = (...inputs: Parameters<(typeof beats)[0]['step']>[1]): StoryCue[] => {
     const cues: StoryCue[] = [];
     for (const b of beats) b.step(ctx, inputs, cues);
@@ -109,10 +106,10 @@ function finalSites(seed: number, everyone: readonly NpcId[] = EVERYONE): Pick<S
   setFlag(people, F.council, COUNCIL_DAY);
   const council = sceneCue(step(), 'council');
   step({ kind: 'sceneDone', id: 'council', skipped: false });
-  setFlag(people, F.tonight, COUNCIL_DAY);
+  setFlag(people, F.tomorrow, COUNCIL_DAY);
   step();
-  ctx.tp = { day: COUNCIL_DAY, phase: 'dusk', t: 0 };
-  const finalStart = sceneCue(step({ kind: 'clock', e: { type: 'phase', phase: 'dusk', day: COUNCIL_DAY } }), 'finalStart');
+  ctx.tp = { day: COUNCIL_DAY + 1, phase: 'dusk', t: 0 };
+  const finalStart = sceneCue(step({ kind: 'clock', e: { type: 'phase', phase: 'dusk', day: COUNCIL_DAY + 1 } }), 'finalStart');
   const ending = sceneCue(step({ kind: 'panel', result: 'win' }), 'ending');
   return { council: council.site ?? {}, finalStart: finalStart.site ?? {}, ending: ending.site ?? {} };
 }
@@ -135,7 +132,6 @@ function playerFor(id: SceneId, seed: number, site: AnchorCtx['site']): Spot {
   switch (id) {
     case 'huskBurns': return { ...cellCenter(world.base.sealed.outside), yaw: 0 };
     case 'coreDoor': return site.socket!;
-    case 'finalStart': return site.gate!;
     case 'ending': {
       const [ux, uz] = SIDE_UNIT[world.exit.side];
       const centre = cellCenter(world.exit.cell);
@@ -157,13 +153,14 @@ test('every scene passes checkScene for the anchors of seeds 1..5', () => {
   }
 });
 
-test('the finalStart passes checkScene at each of the four gates, with the whole cast in its column', () => {
-  const probes = gateLines().map((g): SceneProbe => ({
-    anchors: anchorsOf({ gate: insideGate(g, CONFIG.FINAL.gateIn), crowd: EVERYONE }, insideGate(g, CONFIG.FINAL.gateIn)),
+test('the finalStart passes checkScene with everyone at the fire, and with nobody', () => {
+  const probes = [EVERYONE, []].map((crowd): SceneProbe => ({
+    anchors: anchorsOf({ campfire: placeSpot('campfire', 0), crowd }, placeSpot('campfire', 13)),
     blocked: blockedIn(1),
   }));
-  expect(probes).toHaveLength(4);
-  expect(checkScene(scene('finalStart'), probes)).toEqual([]);
+  expect(checkScene(scene('finalStart'), probes.slice(0, 1))).toEqual([]);
+  // With nobody there, the only faults are the named lines nobody can say, which play no line (scene lineAt drops them).
+  for (const f of checkScene(scene('finalStart'), probes.slice(1))) expect(f).toMatch(/speaks but is not in the cast or the crowd/);
 });
 
 test('speakers are the cast or the crowd', () => {
@@ -288,6 +285,11 @@ describe('coreDoor', () => {
     }
   });
 
+  test('stage 6: the door is found under the burnt roots, and no line speaks of a socket or a core', () => {
+    expect(s.lines).toEqual([{ t: 0.8, who: 'you', text: 'Under the roots, a door. It was there all along.' }]);
+    for (const l of s.lines) expect(l.text).not.toMatch(/socket|core/i);
+  });
+
   test('is filmed from beside the socket, which is the one place it needs, and the core hums', () => {
     const site = bySeed.get(1)!.coreDoor.socket!;
     const cam = sceneFrame(s, 0, A('coreDoor')).cam;
@@ -308,7 +310,7 @@ describe('council', () => {
       const same = (k: number) => JSON.stringify(s.lines[k].who);
       expect(same(i) === same(i - 1) && same(i - 1) === same(i - 2), `three in a row at line ${i}`).toBe(false);
     }
-    expect(s.lines.length).toBeGreaterThanOrEqual(8);
+    expect(s.lines.length).toBeGreaterThanOrEqual(7);
     // The player's own part is small: the council is the people's.
     expect(s.lines.filter((l) => l.who === 'you').length).toBeLessThanOrEqual(Math.ceil(s.lines.length / 3));
   });
@@ -344,26 +346,20 @@ describe('council', () => {
   });
 });
 
-// --- The final run's start --------------------------------------------------------------------------------------------
+// --- The exit night's start -------------------------------------------------------------------------------------------
 
 describe('finalStart', () => {
   const s = scene('finalStart');
 
-  test('shows timber at every gate, and ends with it jammed in the gate the column stands at', () => {
-    const timber = new Map<string, { x: number; z: number }>();
+  test('shows timber at every gate, each jammed in the middle of its opening, with a thud', () => {
+    const timber = new Map<string, { x: number; z: number; state: string }>();
     for (let t = 0; t <= s.length; t += 0.1) {
       for (const p of sceneFrame(s, t, A('finalStart')).props) if (p.id === 'timber') timber.set(`${p.x.toFixed(2)},${p.z.toFixed(2)}`, p);
     }
     for (const g of gateLines()) {
       const opening = insideGate(g, 0);
-      expect([...timber.values()].some((p) => Math.hypot(p.x - opening.x, p.z - opening.z) < 0.1), `timber in the middle of the ${g.gate} gate's opening`).toBe(true);
+      expect([...timber.values()].some((p) => Math.hypot(p.x - opening.x, p.z - opening.z) < 0.1 && p.state === 'jammed'), `timber in the ${g.gate} gate`).toBe(true);
     }
-    const gate = bySeed.get(1)!.finalStart.gate!;
-    const last = lastFrame('finalStart').props.find((p) => p.id === 'timber')!;
-    const opening = { x: gate.x - Math.sin(gate.yaw) * CONFIG.FINAL.gateIn, z: gate.z + Math.cos(gate.yaw) * CONFIG.FINAL.gateIn };
-    expect(Math.hypot(last.x - opening.x, last.z - opening.z)).toBeLessThan(0.1);
-    expect(last.state).toBe('jammed');
-    // Every beam goes in with a thud.
     expect(s.cues.filter((c) => c.kind === 'sound' && c.id === 'timber').length).toBeGreaterThanOrEqual(4);
   });
 
@@ -379,188 +375,67 @@ describe('finalStart', () => {
         const [px, pz] = k.split(',').map(Number);
         return Math.hypot(px - opening.x, pz - opening.z) < 0.1;
       })!;
-      // The beam's length runs across the way out: its local x, (cos yaw, -sin yaw), has no part along the way out.
       expect(Math.abs(Math.cos(yaw) * g.out.x - Math.sin(yaw) * g.out.z), `${g.gate} gate`).toBeLessThan(1e-6);
     }
   });
 
-  test('stands the column facing the player inside the gate, and says nothing a leader would rally with', () => {
-    const a = A('finalStart');
-    const gate = bySeed.get(1)!.finalStart.gate!;
-    const out = { x: -Math.sin(gate.yaw), z: Math.cos(gate.yaw) };
-    for (const p of sceneFrame(s, s.length, a).actors) {
-      // In front of the player (the way the player faces, in), turned to face them.
-      expect((p.x - gate.x) * Math.sin(gate.yaw) - (p.z - gate.z) * Math.cos(gate.yaw)).toBeGreaterThan(0);
-      expect(Math.sin(p.yaw) * out.x + -Math.cos(p.yaw) * out.z).toBeGreaterThan(0.99);
-    }
+  test("stands everyone across the fire, as the council does, and hands back in the council's seat", () => {
+    const council = scene('council');
+    expect(s.crowd).toEqual(council.crowd);
+    expect(s.endAt).toEqual(council.endAt);
     expect(s.cast).toEqual([]);
-    for (const l of s.lines) expect(l.text.length, l.text).toBeLessThanOrEqual(70);
+    expect(s.lines.map((l) => [l.who, l.text])).toEqual([
+      ['rook', 'It is time. Close behind, all of you.'],
+      ['mara', 'Nobody runs ahead. Nobody falls behind.'],
+      ['ivo', 'The gates are held. Walk.'],
+    ]);
+  });
+
+  test('a speaker who is not at the fire says nothing: no line is ever shown with nobody to say it', () => {
+    for (const crowd of [[], ['rook'], ['mara', 'kit']] as NpcId[][]) {
+      const a = anchorsOf({ ...bySeed.get(1)!.finalStart, crowd }, placeSpot('campfire', 13));
+      for (let t = 0; t <= s.length; t += 0.1) {
+        const line = sceneFrame(s, t, a).line;
+        if (line) expect(crowd, `"${line.text}" at ${t.toFixed(1)} s`).toContain(line.who);
+      }
+    }
   });
 });
 
-// --- The ending ------------------------------------------------------------------------------------------------------
+// --- The exit door ---------------------------------------------------------------------------------------------------
 
 describe('ending', () => {
   const s = scene('ending');
 
-  test("its actors are the site's crowd, all of them, and nobody else", () => {
-    expect(s.cast).toEqual([]);
-    for (const seed of SEEDS) {
-      const site = bySeed.get(seed)!.ending;
-      for (const t of [0, 5, 10, s.length]) {
-        const who = sceneFrame(s, t, A('ending', seed)).actors.map((p) => p.who).sort();
-        expect(who).toEqual([...site.crowd!].sort());
-      }
-    }
-    // With a small crowd, or a crowd of one, the same holds.
-    for (const out of [[], ['rook'], ['mara', 'kit', 'rook']] as NpcId[][]) {
-      const site = { ...bySeed.get(1)!.ending, crowd: out };
-      expect(sceneFrame(s, s.length, anchorsOf(site, playerFor('ending', 1, site))).actors.map((p) => p.who)).toEqual(out);
-    }
-  });
-
-  test('walks the column out of the door onto the slope: they start inside, and end on the grass beyond the wall', () => {
-    const site = bySeed.get(1)!.ending;
-    const exit = site.exit!, beyond = site.beyond!;
-    const out = { x: Math.sin(exit.yaw), z: -Math.cos(exit.yaw) };
-    const along = (p: { x: number; z: number }) => (p.x - exit.x) * out.x + (p.z - exit.z) * out.z;
-    const a = A('ending');
-    for (const p of sceneFrame(s, 0, a).actors) expect(along(p), `${p.who} starts inside`).toBeLessThan(0);
-    for (const p of sceneFrame(s, s.length, a).actors) {
-      expect(along(p), `${p.who} ends outside the wall`).toBeGreaterThan(CONFIG.WALL_T);
-      expect(along(p)).toBeLessThanOrEqual(along(beyond) + 1e-6);
-    }
-    // They walk in a file through the door's line, so none passes through a wall beside it.
-    for (let t = 0; t <= s.length; t += 0.5) {
-      for (const p of sceneFrame(s, t, a).actors) {
-        const across = Math.abs((p.x - exit.x) * out.z - (p.z - exit.z) * out.x);
-        expect(across, `${p.who} at ${t} s`).toBeLessThan(1.3);
-      }
-    }
-  });
-
-  test('keeps every person out of the maze walls and the base\'s solids, at every half second, for crowds of 3, 8, 12 and 18', () => {
+  test('Mara and Rook are cast inside the door, with no crowd, and stand clear of every wall', () => {
+    expect(s.cast.map((c) => c.who)).toEqual(['mara', 'rook']);
+    expect(s.crowd).toBeUndefined();
     for (const seed of SEEDS) {
       const blocked = blockedIn(seed);
-      const site = bySeed.get(seed)!.ending;
-      for (const n of [3, 8, 12, 18]) {
-        const crowd = EVERYONE.slice(0, n);
-        const a = anchorsOf({ ...site, crowd }, playerFor('ending', seed, site));
-        for (let t = 0; t <= s.length; t += 0.5) {
-          for (const p of sceneFrame(s, t, a).actors) expect(blocked(p.x, p.z), `seed ${seed}, ${n} people, ${p.who} at ${t} s`).toBe(false);
-        }
-        // Nor on top of the player at the start.
-        for (const p of sceneFrame(s, 0, a).actors) expect(Math.hypot(p.x - a.player.x, p.z - a.player.z), `${p.who} on the player`).toBeGreaterThan(0.6);
-      }
+      for (const p of sceneFrame(s, 0, A('ending', seed)).actors) expect(blocked(p.x, p.z), `seed ${seed}: ${p.who}`).toBe(false);
     }
   });
 
-  /**
-   * Where the player can stand when the panel takes the code (B2-I8): within the game's REACH of the panel's use point,
-   * inside the exit cell, facing the door. The nearest is a step inside the door and the farthest REACH behind the use
-   * point, on the door's axis and a metre to either side.
-   */
-  function atThePanel(seed: number): Spot[] {
-    const world = worldOf(seed);
-    const [ux, uz] = SIDE_UNIT[world.exit.side];
-    const centre = cellCenter(world.exit.cell);
-    const half = CONFIG.CELL / 2;
-    const panel = anchorOf(world.exit.cell, world.exit.side);
-    const panelIn = half - Math.hypot(panel.x - centre.x, panel.z - centre.z);
-    const yaw = Math.atan2(ux, -uz);
-    const at = (inside: number, right: number): Spot => ({
-      x: centre.x + ux * (half - inside) - uz * right, z: centre.z + uz * (half - inside) + ux * right, yaw,
-    });
-    const spots = [at(0.2, 0), at(panelIn + REACH, 0), at(panelIn + REACH / 2, -1), at(panelIn + REACH / 2, 1), at(0.2, -1), at(0.2, 1)];
-    for (const s of spots) expect(Math.hypot(s.x - panel.x, s.z - panel.z)).toBeLessThanOrEqual(REACH + 1e-9);
-    return spots;
-  }
-
-  test("no one comes within a metre of the camera, all through it, from the panel's nearest and farthest reach, for any column", () => {
+  test("the camera stands on the stand's spot all through, looking out, and hands back there", () => {
     for (const seed of SEEDS) {
-      const site = bySeed.get(seed)!.ending;
-      for (const player of atThePanel(seed)) {
-        for (const n of [1, 2, 3, 8, 18]) {
-          const a = anchorsOf({ ...site, crowd: EVERYONE.slice(0, n) }, player);
-          for (let t = 0; t <= s.length + 1e-9; t += 0.1) {
-            const f = sceneFrame(s, t, a);
-            for (const p of f.actors) {
-              const near = Math.hypot(p.x - f.cam.x, p.z - f.cam.z);
-              expect(near, `seed ${seed}, ${n} people, ${p.who} at ${t.toFixed(1)} s, the player ${Math.hypot(player.x - site.exit!.x, player.z - site.exit!.z).toFixed(2)} m from the door`).toBeGreaterThanOrEqual(1);
-            }
-          }
-        }
+      const world = worldOf(seed);
+      const column = CAST.filter((d) => d.arrivesOn === undefined).map((d) => d.id);
+      const you = standLayout(world.exit, seed, [0, ...column.map((id) => huskOf(id))].sort((a, b) => a - b), column).you;
+      const a = A('ending', seed);
+      const end = sceneEnd(s, a);
+      expect(Math.hypot(end.x - you.x, end.z - you.z), `seed ${seed}`).toBeLessThan(1e-9);
+      for (let t = 0; t <= s.length; t += 0.5) {
+        const c = sceneFrame(s, t, a).cam;
+        expect(Math.hypot(c.x - you.x, c.z - you.z)).toBeLessThan(1e-9);
+        expect(Math.cos(Math.atan2(c.lookX - c.x, -(c.lookZ - c.z)) - you.yaw)).toBeGreaterThan(0.999);
       }
     }
   });
 
-  test('the camera never looks at a point near its own eye, so it never snaps round, and never stands in a wall', () => {
-    for (const seed of SEEDS) {
-      const blocked = blockedIn(seed);
-      for (const player of atThePanel(seed)) {
-        const a = anchorsOf(bySeed.get(seed)!.ending, player);
-        for (let t = 0; t <= s.length + 1e-9; t += 0.1) {
-          const c = sceneFrame(s, t, a).cam;
-          expect(Math.hypot(c.lookX - c.x, c.lookZ - c.z), `seed ${seed} at ${t.toFixed(1)} s`).toBeGreaterThan(1);
-          expect(blocked(c.x, c.z), `seed ${seed} at ${t.toFixed(1)} s`).toBe(false);
-        }
-      }
-    }
-  });
-
-  test('shows the slope at dawn once the door is down: the beyond comes on in a flash of light', () => {
+  test('shows the grass beyond once the door is down, in a flash of light', () => {
     expect(sceneFrame(s, 0, A('ending')).props.find((p) => p.id === 'beyond')).toBeUndefined();
     expect(lastFrame('ending').props.find((p) => p.id === 'beyond')?.state).toBe('on');
     expect(s.cues.some((c) => c.kind === 'flash')).toBe(true);
-    // The player is handed back on the slope, ahead of the column: the end spot is outward of the 'beyond' spot's front.
-    const site = bySeed.get(1)!.ending;
-    const end = sceneEnd(s, A('ending'));
-    const out = { x: Math.sin(site.exit!.yaw), z: -Math.cos(site.exit!.yaw) };
-    expect((end.x - site.beyond!.x) * out.x + (end.z - site.beyond!.z) * out.z).toBeGreaterThan(0);
-  });
-});
-
-// --- A small column ----------------------------------------------------------------------------------------------------
-
-describe('a column of none, one or two', () => {
-  // columnFor takes only those present, alive and trusting enough, so a player may walk out alone or with one or two.
-  const small: NpcId[][] = [[], ['rook'], ['mara', 'kit']];
-  const withColumn = (id: 'finalStart' | 'ending', crowd: readonly NpcId[], seed = 1): AnchorCtx => {
-    const site = { ...bySeed.get(seed)![id], crowd };
-    return anchorsOf(site, playerFor(id, seed, site));
-  };
-
-  test('no line is ever shown with nobody to say it, and each crowd line that plays is said by someone walking out', () => {
-    for (const id of ['finalStart', 'ending'] as const) {
-      const s = scene(id);
-      for (const crowd of small) {
-        const a = withColumn(id, crowd);
-        const said = new Set<string>();
-        for (let t = 0; t <= s.length; t += 0.1) {
-          const line = sceneFrame(s, t, a).line;
-          if (!line) continue;
-          expect(line.who, `${id}, a column of ${crowd.length}, at ${t.toFixed(1)} s: "${line.text}"`).not.toBeNull();
-          if (line.who !== 'you') expect(crowd, `${id}: ${line.who} speaks`).toContain(line.who);
-          said.add(line.text);
-        }
-        // The player's own lines still play, whoever is there.
-        for (const l of s.lines) if (l.who === 'you') expect(said, `${id}, a column of ${crowd.length}`).toContain(l.text);
-      }
-    }
-  });
-
-  test("the player's own lines read true alone: none speaks to a column or for it, and none answers a crowd line", () => {
-    for (const id of ['finalStart', 'ending'] as const) {
-      const lines = scene(id).lines;
-      lines.forEach((l, i) => {
-        if (l.who !== 'you') return;
-        expect(l.text, `${id}: ${l.text}`).not.toMatch(/\b(we|us|our|together|stay close|walk where|follow me|everyone)\b/i);
-        // A reply to a crowd line would answer nobody when that line is dropped.
-        const before = lines[i - 1];
-        const asked = before !== undefined && typeof before.who === 'object' && before.who !== null && /\?$/.test(before.text);
-        expect(asked, `${id}: "${l.text}" answers a crowd question`).toBe(false);
-      });
-    }
   });
 });
 

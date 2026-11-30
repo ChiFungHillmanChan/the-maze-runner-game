@@ -10,7 +10,7 @@ import { inSealed } from '../core/sealed';
 import { isYard } from '../core/sectors';
 import type { RunWalls } from '../core/shiftWalls';
 import { copyRunner, newRunner, type RunnerSave } from '../people/runner';
-import type { Ending } from '../story/beat';
+import type { Ending, ExitEndingNo } from '../story/beat';
 import type { ReachedEnding } from '../story/book';
 import { endingDef, endingTitle, type EndingNo } from '../story/endings';
 import { newPeople, snapshotPeople, type PeopleState } from '../people/state';
@@ -89,8 +89,8 @@ export type FlowEvent =
   | { kind: 'caught'; night: number }
   /** The fade after lying down on the bedroll on night `night` is black. */
   | { kind: 'sleep'; night: number }
-  /** The exit door has sunk, or the story's end has played (with its roll call, `ending`, P4-PF8). */
-  | { kind: 'win'; ending?: Ending }
+  /** The story's end has played: exit ending `n` (stage 6's arithmetic at the exit), with its roll call, `ending`. */
+  | { kind: 'win'; n: ExitEndingNo; ending: Ending }
   /** The fade after the story reached ending `n` (its `ending` cue, Game.reachEnding) is black. */
   | { kind: 'story'; n: EndingNo };
 
@@ -144,7 +144,7 @@ export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
     case 'sleep':
       return [{ kind: 'wake', cycle: e.night }, ...dawn(e.night, s.status, false)];
     case 'win':
-      return endingActions(bridgeEnding(e.ending), true, e.ending);
+      return endingActions(e.n, true, e.ending);
     case 'story':
       return endingActions(e.n, false); // no countCaught: only a catch counts one
   }
@@ -161,14 +161,6 @@ export function countsCatch(ending: ReachedEnding | null): boolean {
 /** Every dawn the same way: a night outside counts and the fields grow, then the autosave (the run has no last dawn). */
 function dawn(cycle: number, status: RunState['status'], nightOutside: boolean): FlowAction[] {
   return [{ kind: 'dawn', cycle, nightOutside }, shouldAutosave(cycle, status) ? { kind: 'save', cycle } : { kind: 'clearSave' }];
-}
-
-/**
- * Stage 1's bridge from today's win to an exit ending: everyone out is ending 1, and anyone who stayed or was lost (or
- * no roll call at all) is ending 2. Stage 6's exit arithmetic replaces it.
- */
-export function bridgeEnding(e?: Ending): EndingNo {
-  return e && e.stayed.length === 0 && e.lost.length === 0 ? 1 : 2;
 }
 
 /**
@@ -212,7 +204,8 @@ const TOUCH = 1e-6;
 
 /**
  * Continue resumes at the dawn of the saved cycle; cycle 0, the New Game's save, at the afternoon of day 1
- * (CONFIG.FIRST_DAY_START). The final run's save (`resume` 'dusk', finalSave) resumes at the dusk of day `cycle`.
+ * (CONFIG.FIRST_DAY_START). An old final run's save (`resume` 'dusk': nothing writes one any more) resumes at the dusk of
+ * day `cycle`.
  */
 export function continueTime(cycle: number, resume?: 'dusk'): TimePoint {
   if (resume === 'dusk') return { day: cycle, phase: 'dusk', t: 0 };
@@ -248,17 +241,6 @@ export function dawnSave(
   };
   if (story) save.story = copyStory(story);
   return save;
-}
-
-/**
- * The final run's save, taken at its start: the run as it stands, where the player stands (`spot`), and a copy of the
- * story, resuming at the dusk of day `day` (`cycle` is `day`, `resume` 'dusk': continueTime). A death in the final run
- * reloads it, so the column is whole again.
- */
-export function finalSave(
-  seed: number, day: number, run: RunState, spot: SavedSpot, memory: number[], people: PeopleState, runner: RunnerSave, story: StorySave,
-): SaveData {
-  return { ...dawnSave(seed, day, run, spot, memory, people, runner, story), resume: 'dusk' };
 }
 
 /**

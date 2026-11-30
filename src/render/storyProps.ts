@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { WALL_FACE } from '../core/grid';
+import { hashKey, mulberry32 } from '../core/rng';
 import type { PropView } from '../story/beat';
 import { buildFireFx, setFireLit } from './base/fire';
 import { propLooks } from './cutscene/propLooks';
@@ -8,17 +9,22 @@ import { glowMaterial, mergeParts, part, partsMaterial, type Part } from './prop
 
 // The props only the story puts in the world (spec §7): the stone over Ivo, the cache's slab, the fire trap, the Husk's
 // core and its socket, the timber wedged in a gate, Ivo's map tube, the keepsakes (a memory lying in the maze, in one of
-// four shapes, with a warm glow; stage 5), and the truck's wheel and battery (stage 9). The story names them and their
-// state each frame through `apply`; each is built the first time it is shown, from a few merged parts (one draw), and kept. A prop the story
+// four shapes, with a warm glow; stage 5), stage 6's root walls (grey roots grown over a wall face, or burnt to
+// stumps) and the box chained by the Chart House door, and the truck's wheel and battery (stage 9). The story names
+// them and their state each frame through
+// `apply`; each is built the first time it is shown, from a few merged parts (one draw), and kept. A prop the story
 // leaves out is hidden, so with no story props the world is exactly what it was. The shaft and cage (render/shaft)
 // and the world beyond the exit (render/beyond) are not drawn here.
 //
 // A prop's frame: its origin on the floor at the view's (x, z), turned by its yaw about the vertical, +z its front.
 // The wall props (the socket) stand with their back on the wall face and +z out into the corridor, as `placeOnWall`
 // does; the slab and the timber run across the corridor along +x, so their yaw is the corridor's, and the way
-// through is +z.
+// through is +z. The root walls stand as the socket does, on the face; the box has its back to the Chart House wall.
 
-type Kind = 'stone' | 'slab' | 'trap' | 'core' | 'socket' | 'timber' | 'tube' | 'keepsake' | 'part';
+/** The props drawn from LOOKS: a geometry per look, shared. */
+type LookKind = 'stone' | 'slab' | 'trap' | 'core' | 'socket' | 'timber' | 'tube' | 'keepsake' | 'part';
+/** And stage 6's two built with the view: the root walls (a geometry per wall and state) and the box (a body and a lid). */
+type Kind = LookKind | 'roots' | 'box';
 
 /** A soft glow laid over a prop: a pair of crossed light planes `size` m across, `y` up, in `color` at `opacity`. */
 interface Glow {
@@ -263,8 +269,168 @@ const partBattery = (): Part[] => [
   part(new THREE.TorusGeometry(0.075, 0.012, 4, 8, Math.PI), ROPE, [0, 0.22, 0], [0, Math.PI / 2, 0]),
 ];
 
+// ---- stage 6: the root walls and the box ----
+
+/**
+ * The four root walls' keys (story/rootWalls: the right one over the sealed door, then the three decoys). Their strands
+ * are built with the view; a key not among them is built the first time it is shown.
+ */
+const ROOT_KEYS = ['root.0', 'root.1', 'root.2', 'root.3'] as const;
+type RootState = 'grown' | 'burnt';
+const isRootState = (s: string): s is RootState => s === 'grown' || s === 'burnt';
+/** A wall's roots: twelve strands over a patch of the face 3 m along it and 5 m up, from the floor. */
+const ROOT_STRANDS = 12;
+const ROOT_PATCH = { w: 3, h: 5 } as const;
+/** A strand's thickness at its foot, as a diameter (0.06 to 0.16 m); it tapers to a quarter of that at its tip. */
+const ROOT_THICK = [0.06, 0.16] as const;
+const ROOT_TIP = 0.25;
+/** Segments along a strand, and sides round it: a three-sided tube, 30 triangles a strand, 360 a wall. */
+const ROOT_SEGMENTS = 5;
+const ROOT_SIDES = 3;
+/** Burnt, each strand is cut to its lowest 0.6 m in two segments, charcoal, over a patch of soot on the face. */
+export const ROOT_STUB = 0.6;
+const ROOT_STUB_SEGMENTS = 2;
+const ROOT_GREYS = [0xbab6ac, 0xa8a49b, 0xc9c5b9, 0x9c988e] as const;
+const ROOT_CHARS = [0x1c1814, 0x2b2521] as const;
+const SOOT = 0x221e1b;
+/** How far the soot stands off the face, so it never fights the wall's own surface. */
+const SOOT_PROUD = 0.02;
+
+/** One strand: its foot and tip along the face, how high it climbs, its foot's radius, and its sway. */
+interface Strand {
+  x0: number;
+  x1: number;
+  h: number;
+  r: number;
+  sway: number;
+  phase: number;
+}
+
+/** The strands of the wall `key`: the same twelve for the same key, every time (seeded by the key). */
+function strandsOf(key: string): Strand[] {
+  const rnd = mulberry32(hashKey('roots', key));
+  const half = ROOT_PATCH.w / 2;
+  return Array.from({ length: ROOT_STRANDS }, (_, i) => {
+    const x0 = -half + ((i + 0.5) * ROOT_PATCH.w) / ROOT_STRANDS + (rnd() - 0.5) * 0.2; // feet spread along the face
+    const across = i % 3 === 0; // every third leans across the others
+    const x1 = Math.min(half, Math.max(-half, x0 + (rnd() - 0.5) * (across ? 2.6 : 1)));
+    const h = i === 0 ? ROOT_PATCH.h : ROOT_PATCH.h * (0.5 + 0.5 * rnd()); // the tallest reaches the patch's top
+    const r = (ROOT_THICK[0] + (ROOT_THICK[1] - ROOT_THICK[0]) * rnd()) / 2;
+    return { x0, x1, h, r, sway: 0.06 + 0.14 * rnd(), phase: rnd() * Math.PI * 2 };
+  });
+}
+
+const strandRadius = (s: Strand, t: number): number => s.r * (1 - (1 - ROOT_TIP) * t);
+
+/** The strand's centre at `t` (0 its foot, just under the floor; 1 its tip): rising steadily, swaying along the face, bowed a little off it. */
+function strandAt(s: Strand, t: number, out: THREE.Vector3): THREE.Vector3 {
+  const half = ROOT_PATCH.w / 2, e = t * t * (3 - 2 * t);
+  const x = s.x0 + (s.x1 - s.x0) * e + s.sway * Math.sin(s.phase + t * Math.PI * 2) * t;
+  return out.set(Math.min(half, Math.max(-half, x)), -0.02 + (s.h + 0.02) * t, strandRadius(s, t) + 0.03 * Math.sin(Math.PI * t));
+}
+
+/** The `t` at which the strand reaches `y` (it rises steadily). */
+const strandTAt = (s: Strand, y: number): number => Math.min(1, (y + 0.02) / (s.h + 0.02));
+
+/** A tapered three-sided tube along the strand from its foot to `t1`, in `segments`, its normals out from the strand. */
+function strandGeometry(s: Strand, t1: number, segments: number): THREE.BufferGeometry {
+  const pos: number[] = [], nrm: number[] = [], idx: number[] = [];
+  const c = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
+  const tan = new THREE.Vector3(), side = new THREE.Vector3(), out = new THREE.Vector3(), n = new THREE.Vector3();
+  const face = new THREE.Vector3(0, 0, 1);
+  for (let i = 0; i <= segments; i++) {
+    const t = (t1 * i) / segments, dt = t1 / segments / 2;
+    strandAt(s, t, c);
+    tan.subVectors(strandAt(s, Math.min(1, t + dt), a), strandAt(s, Math.max(0, t - dt), b)).normalize();
+    side.crossVectors(face, tan).normalize(); // along the face, square to the strand
+    out.crossVectors(tan, side).normalize(); // off the face, square to the strand
+    const r = strandRadius(s, t);
+    for (let k = 0; k < ROOT_SIDES; k++) {
+      const ang = (k / ROOT_SIDES) * Math.PI * 2;
+      n.copy(out).multiplyScalar(Math.cos(ang)).addScaledVector(side, Math.sin(ang));
+      pos.push(c.x + n.x * r, c.y + n.y * r, c.z + n.z * r);
+      nrm.push(n.x, n.y, n.z);
+    }
+  }
+  for (let i = 0; i < segments; i++) {
+    for (let k = 0; k < ROOT_SIDES; k++) {
+      const p = i * ROOT_SIDES + k, q = i * ROOT_SIDES + ((k + 1) % ROOT_SIDES);
+      idx.push(p, q + ROOT_SIDES, q, p, p + ROOT_SIDES, q + ROOT_SIDES); // wound to face out, as its normals do
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+/** The soot a burnt wall keeps: a ragged ten-sided patch on the face over the stumps, seeded by the key. */
+function sootGeometry(key: string): THREE.BufferGeometry {
+  const rnd = mulberry32(hashKey('soot', key));
+  const sides = 10, cy = 1.5, pos: number[] = [0, cy, SOOT_PROUD], idx: number[] = [];
+  for (let k = 0; k < sides; k++) {
+    const a = (k / sides) * Math.PI * 2, f = 0.75 + 0.35 * rnd();
+    pos.push(Math.cos(a) * 1.45 * f, Math.max(0.05, cy + Math.sin(a) * 1.35 * f), SOOT_PROUD);
+  }
+  for (let k = 0; k < sides; k++) idx.push(0, 1 + k, 1 + ((k + 1) % sides)); // counter-clockwise from the corridor
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array<number>((sides + 1) * 3).fill(0).map((_, i) => (i % 3 === 2 ? 1 : 0)), 3));
+  g.setIndex(idx);
+  return g;
+}
+
+/** A root wall in `state`: its twelve strands grey-white and whole, or cut to stumps, charcoal, over soot. One geometry, one draw. */
+function rootsParts(key: string, state: RootState): Part[] {
+  const strands = strandsOf(key);
+  if (state === 'grown') return strands.map((s, i) => ({ geo: strandGeometry(s, 1, ROOT_SEGMENTS), color: ROOT_GREYS[i % ROOT_GREYS.length] }));
+  return [
+    { geo: sootGeometry(key), color: SOOT },
+    ...strands.map((s, i) => ({ geo: strandGeometry(s, strandTAt(s, ROOT_STUB), ROOT_STUB_SEGMENTS), color: ROOT_CHARS[i % ROOT_CHARS.length] })),
+  ];
+}
+
+/**
+ * The box (stage 6): a strongbox 0.8 m along the wall, 0.5 m high and 0.5 m deep, dark timber banded in iron, a brass
+ * lock plate on its front, chained by its back to a staple in the Chart House wall 0.45 m behind its centre. Its lid
+ * (the top 0.12 m) is its own mesh, hinged on its back top edge, turned back 100 degrees when open.
+ */
+const BOX = { w: 0.8, h: 0.5, d: 0.5, lid: 0.12 } as const;
+const BOX_BODY_H = BOX.h - BOX.lid;
+/** The lid open: turned back about its hinge by 100 degrees. */
+export const BOX_LID_OPEN = (100 * Math.PI) / 180;
+const BOX_WOOD = 0x4a3424;
+const BOX_IRON = 0x2e2b28;
+const BOX_BRASS = 0x9a8250;
+const BOX_WALL = 0.45;
+const boxBodyParts = (): Part[] => {
+  const parts: Part[] = [
+    part(box(BOX.w, BOX_BODY_H, BOX.d), BOX_WOOD, [0, BOX_BODY_H / 2, 0]),
+    part(box(BOX.w + 0.02, 0.06, BOX.d + 0.02), BOX_IRON, [0, BOX_BODY_H * 0.45, 0]), // the band
+    part(box(0.14, 0.14, 0.02), BOX_BRASS, [0, BOX_BODY_H - 0.09, BOX.d / 2 + 0.01]), // the lock plate
+    part(box(0.1, 0.1, 0.02), BOX_IRON, [0, 0.3, -BOX_WALL + 0.01]), // the staple's plate on the wall
+  ];
+  // The chain: three links from the box's back to the staple, each long along the way and turned square to the last
+  // (a torus rings the z axis: stretched along x, then turned so x runs along z, standing, or lying for every other).
+  const from = -BOX.d / 2, to = -BOX_WALL + 0.02;
+  for (let i = 0; i < 3; i++) {
+    const z = from + ((i + 0.5) / 3) * (to - from), y = 0.22 + ((i + 0.5) / 3) * 0.08;
+    const rot: [number, number, number] = i % 2 ? [Math.PI / 2, 0, Math.PI / 2] : [0, Math.PI / 2, 0];
+    parts.push(part(new THREE.TorusGeometry(0.035, 0.01, 3, 6), BOX_IRON, [0, y, z], rot, [1.4, 1, 1]));
+  }
+  return parts;
+};
+/** The lid, built about its hinge (the body's back top edge): forward along +z, up along +y. */
+const boxLidParts = (): Part[] => [
+  part(box(BOX.w, BOX.lid, BOX.d), BOX_WOOD, [0, BOX.lid / 2, BOX.d / 2]),
+  part(box(0.06, BOX.lid + 0.02, BOX.d + 0.02), BOX_IRON, [-0.25, BOX.lid / 2, BOX.d / 2]), // two straps over it
+  part(box(0.06, BOX.lid + 0.02, BOX.d + 0.02), BOX_IRON, [0.25, BOX.lid / 2, BOX.d / 2]),
+  part(box(0.08, 0.1, 0.02), BOX_IRON, [0, 0, BOX.d + 0.025]), // the hasp, down over the lock plate
+];
+
 /** Every look, by prop and state. A `*` serves any state the story names that has no look of its own; a prop with none shows nothing in an unknown state. */
-const LOOKS: Record<Kind, Record<string, Look>> = {
+const LOOKS: Record<LookKind, Record<string, Look>> = {
   stone: { '*': { parts: stoneParts } },
   slab: { shut: { parts: slabShut }, open: { parts: slabOpen } },
   trap: {
@@ -292,7 +458,7 @@ const LOOKS: Record<Kind, Record<string, Look>> = {
   },
 };
 
-const isKind = (id: string): id is Kind => Object.hasOwn(LOOKS, id);
+const isLookKind = (id: string): id is LookKind => Object.hasOwn(LOOKS, id);
 
 /** Two light planes crossed at right angles, so a glow reads from any side without turning to the camera. */
 function crossedPlanes(): THREE.BufferGeometry {
@@ -309,11 +475,12 @@ function crossedPlanes(): THREE.BufferGeometry {
   return merged;
 }
 
-/** One prop's meshes: kept for good once built, its body's geometry swapped per state. */
+/** One prop's meshes: kept for good once built, its body's geometry swapped per state. The box alone has a lid. */
 interface Entry {
   group: THREE.Group;
   body: THREE.Mesh;
   glow: THREE.Mesh | null;
+  lid: THREE.Mesh | null;
 }
 
 /**
@@ -364,8 +531,17 @@ export class StoryPropsView {
    */
   private readonly fire = buildFireFx({ fire: { x: 0, y: TRAP_FIRE_Y, z: 0 }, chimneys: [] }, undefined, TRAP_FIRE);
   private fireOn = false;
+  /**
+   * The root walls' geometries, by key and then state: the four walls' built with the view (stage 6), so a burn shows no
+   * build mid-scene. They wear `plain`, as the box does: a program the props shown from the start already built.
+   */
+  private readonly roots = new Map<string, Record<RootState, THREE.BufferGeometry>>();
+  /** The box's body and lid, built with the view. */
+  private readonly boxBody = mergeParts(boxBodyParts());
+  private readonly boxLid = mergeParts(boxLidParts());
 
   constructor(private readonly scene: THREE.Scene) {
+    for (const key of ROOT_KEYS) this.rootGeometry(key, 'grown');
     this.burnLight.name = 'storyLight';
     scene.add(this.burnLight);
     scene.add(this.looks.warm);
@@ -396,7 +572,11 @@ export class StoryPropsView {
     let burn = 0;
     let fireAt: PropView | null = null;
     for (const p of props) {
-      if (!isKind(p.id)) continue; // the shaft, cage and beyond are drawn elsewhere
+      if (p.id === 'roots' || p.id === 'box') {
+        this.showBuilt(p);
+        continue;
+      }
+      if (!isLookKind(p.id)) continue; // the shaft, cage and beyond are drawn elsewhere
       const looks = LOOKS[p.id];
       const look = Object.hasOwn(looks, p.state) ? looks[p.state] : looks['*'];
       if (!look) continue;
@@ -425,15 +605,57 @@ export class StoryPropsView {
     const body = new THREE.Mesh(this.blank, kind === 'core' ? this.coreMaterial : this.plain);
     body.name = `story-${kind}`;
     body.castShadow = body.receiveShadow = true;
-    e = { group: new THREE.Group(), body, glow: null };
+    if (kind === 'roots') body.castShadow = false; // flat on the face: a shadow there would cost a draw and show nothing
+    e = { group: new THREE.Group(), body, glow: null, lid: null };
     e.group.name = key === kind ? `storyProp-${kind}` : `storyProp-${kind}-${key}`;
     e.group.add(body);
+    if (kind === 'box') {
+      e.lid = new THREE.Mesh(this.boxLid, this.plain);
+      e.lid.name = 'story-box-lid';
+      e.lid.castShadow = e.lid.receiveShadow = true;
+      e.lid.position.set(0, BOX_BODY_H, -BOX.d / 2); // on its hinge
+      e.group.add(e.lid);
+    }
     this.scene.add(e.group);
     this.entries.set(key, e);
     return e;
   }
 
-  private show(e: Entry, look: Look, p: PropView, kind: Kind): void {
+  /**
+   * Stage 6's props, built with the view: a root wall (`grown` or `burnt`, one mesh per key) or the box (`shut` or
+   * `open`: its body and its lid). Another state shows nothing.
+   */
+  private showBuilt(p: PropView): void {
+    const kind = p.id as 'roots' | 'box';
+    let geo: THREE.BufferGeometry;
+    if (kind === 'roots') {
+      if (!isRootState(p.state)) return;
+      geo = this.rootGeometry(p.key ?? p.id, p.state);
+    } else {
+      if (p.state !== 'shut' && p.state !== 'open') return;
+      geo = this.boxBody;
+    }
+    const key = p.key ?? p.id;
+    this.shown.add(key);
+    const e = this.entry(key, kind);
+    e.body.geometry = geo;
+    e.body.material = this.plain;
+    e.body.position.set(0, 0, 0);
+    if (e.lid) e.lid.rotation.x = p.state === 'open' ? -BOX_LID_OPEN : 0; // the front lifts and goes back over the hinge
+    e.group.position.set(p.x, 0, p.z);
+    e.group.rotation.y = p.yaw;
+    e.group.visible = true;
+    if (e.glow) e.glow.visible = false;
+  }
+
+  /** The root wall `key`'s geometry in `state`; both states are built together, once. */
+  private rootGeometry(key: string, state: RootState): THREE.BufferGeometry {
+    let g = this.roots.get(key);
+    if (!g) this.roots.set(key, (g = { grown: mergeParts(rootsParts(key, 'grown')), burnt: mergeParts(rootsParts(key, 'burnt')) }));
+    return g[state];
+  }
+
+  private show(e: Entry, look: Look, p: PropView, kind: LookKind): void {
     let geo = this.geometries.get(look);
     if (!geo) {
       geo = mergeParts(look.parts());
@@ -475,6 +697,10 @@ export class StoryPropsView {
     this.entries.clear();
     for (const g of this.geometries.values()) g.dispose();
     this.geometries.clear();
+    for (const g of this.roots.values()) for (const geo of Object.values(g)) geo.dispose();
+    this.roots.clear();
+    this.boxBody.dispose();
+    this.boxLid.dispose();
     this.blank.dispose();
     this.burnLight.removeFromParent();
     this.burnLight.dispose();

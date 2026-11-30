@@ -8,7 +8,8 @@ import { isYard } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld, type World } from '../../src/core/world';
 import { canSleep } from '../../src/game/interact';
-import { continueTime, dawnCrossed, dawnSave, finalSave, startSave } from '../../src/game/runFlow';
+import { continueTime, dawnCrossed, dawnSave, startSave } from '../../src/game/runFlow';
+import { setBroken } from '../../src/people/breakables';
 import { npcDef, type NpcId } from '../../src/people/cast';
 import { historyOf } from '../../src/people/history';
 import { absentAt, isAlive } from '../../src/people/lives';
@@ -86,7 +87,7 @@ export class StoryRig {
   husks: HuskView[] = [];
   /** The browser's endings book the beats read (StoryCtx.book) and GameHooks.book hands the missions whose needs name an ending: empty unless a test fills it. */
   book: EndingsBook = {};
-  /** The save a death reloads: the latest dawn's, or the final run's from its start. */
+  /** The save a death reloads: the latest dawn's (stage 6 writes no dusk save). */
   latest!: SaveData;
   /** The scenes cued and the missions done, in order, over the rig's whole life (a reload drops the missions it undoes). */
   readonly scenes: SceneId[] = [];
@@ -259,6 +260,12 @@ export class StoryRig {
     return this.step([{ kind: 'panel', result: 'win' }], 0);
   }
 
+  /** A shot at the exit's stand: the look from the player's eye at (x, z), `y` m up (a Husk's chest by default). */
+  fire(x: number, z: number, y = 1.2): BeatsOut {
+    const dx = x - this.player.x, dz = z - this.player.z;
+    return this.step([{ kind: 'fire', yaw: Math.atan2(dx, -dz), pitch: Math.atan2(y - CONFIG.PLAYER.eye, Math.hypot(dx, dz)) }], 0);
+  }
+
   /**
    * A duty worked beside `npc` (people/tasks' end): their duty trust, once a day, and `duty.<npc>`; `gives` stands in
    * for what the task brought the stores.
@@ -332,7 +339,7 @@ export class StoryRig {
 
   // ---- saves ----
 
-  /** The save a death would reload now (the latest dawn's, or the final run's), copied. */
+  /** The save a death would reload now (the latest dawn's), copied. */
   snapshot(): SaveData {
     return structuredClone(this.latest);
   }
@@ -431,15 +438,16 @@ export class StoryRig {
       case 'coreDoor':
         this.run.coreDoorOpen = true;
         break;
+      case 'ignite':
+        // As BreakSystem would, a burn later: the piece is burnt, on today's day (a root wall costs nobody).
+        setBroken(this.people, cue.id, this.day, 'burnt');
+        break;
       case 'removeHusk':
         this.husks = this.husks.filter((h) => h.id !== cue.id);
         break;
       case 'place':
         this.at(cue.spot.x, cue.spot.z);
         this.player.yaw = cue.spot.yaw;
-        break;
-      case 'finalSave':
-        this.latest = finalSave(this.seed, this.day, this.run, cue.spot, this.seen0(), this.people, this.runner, this.story);
         break;
       case 'end':
         this.ending = cue.ending;

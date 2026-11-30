@@ -218,10 +218,10 @@ describe('act lines and the rescue', () => {
 
   /**
    * A game in each act after the first, on day 41, as actFor reads it: the rescue not yet done (Act 2), the rescue
-   * ended `outcome` on day 20 (Act 3), and the way out found (Act 4). Never Act 3 without an outcome: no game has one.
+   * ended `outcome` on day 20 (Act 3), and the way out found and the box opened (Act 4). Never Act 3 without an outcome: no game has one.
    */
   const actState = (act: 2 | 3 | 4, outcome: 'home' | 'lost' | 'left'): { flags: Record<string, number>; rescue: TalkCtx['rescue'] } => {
-    const flags = act === 2 ? doneTo('firstrun', 7) : { ...doneTo('firstrun', 7), ...doneTo(act === 3 ? 'rescue' : 'exit', 20) };
+    const flags = act === 2 ? doneTo('firstrun', 7) : { ...doneTo('firstrun', 7), ...doneTo(act === 3 ? 'rescue' : 'box', 20) };
     expect(actFor(flags, 41, true), `act ${act}`).toBe(act);
     return { flags, rescue: act === 2 ? 'none' : outcome };
   };
@@ -499,7 +499,7 @@ describe('the final review (lane W): the rescue, true on every path (B1 Importan
 describe('the final review (lane W): the minor lines (B1 Minor 1 to 9)', () => {
   test("Fen speaks of the kid in Act 4 only once it is born (her step 4), and five people no longer open Act 4 alike", () => {
     // The way out found on day 30: the rescue's days are long past by Act 4.
-    const flags = { ...met('fen'), ...doneTo('exit', 30) };
+    const flags = { ...met('fen'), ...doneTo('box', 30) };
     const act4 = (more: Record<string, number> = {}) =>
       [41, 42, 43, 44].map((day) => talkOf(SCRIPTS.fen, { day, act: 4, rescue: 'home', trust: 40, flags: { ...flags, ...more } }).lines[0]);
     expect(actFor(flags, 41, true)).toBe(4);

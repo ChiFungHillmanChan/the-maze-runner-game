@@ -5,7 +5,7 @@ import type { MusicFrame } from '../../src/audio/musicDirector';
 import { PieceLoader, armWhenReady } from '../../src/audio/musicLoader';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { loadSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
+import { loadSlot, saveSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
 import { SECTOR_OF_CELL, isYard } from '../../src/core/sectors';
 import { Game, MUSIC_ARM_AFTER, type GameOptions } from '../../src/game/Game';
 import type { UiRun } from '../../src/game/gameUi';
@@ -21,12 +21,18 @@ import { placeSpot, type Spot } from '../../src/people/places';
 import { becomeRunner, grantForecast } from '../../src/people/runner';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { hasFlag, setFlag } from '../../src/people/state';
-import type { Beat, Ending, PropView, StoryInput, StoryRules } from '../../src/story/beat';
+import type { Beat, Ending, ExitEndingNo, PropView, StoryCue, StoryInput, StoryRules } from '../../src/story/beat';
 import { MISSION_IDS, mission, type MissionId } from '../../src/story/ids';
 import { newStory } from '../../src/story/state';
 import type { EndingsBook, ReachedEnding } from '../../src/story/book';
 import { endingTitle, type EndingNo } from '../../src/story/endings';
-import { OWN_HUSK } from '../../src/people/husks';
+import { OWN_HUSK, huskOf } from '../../src/people/husks';
+import { burntFlag } from '../../src/people/breakables';
+import { BURN_SECONDS } from '../../src/game/breaks';
+import { LOOK_RATE } from '../../src/game/player';
+import { controlsShown } from '../../src/game/touch';
+import { GUN_RECOIL, type ShotTarget } from '../../src/story/gun';
+import { FIRE_HINT } from '../../src/ui/gunHud';
 import { GLOW_NAME } from '../../src/render/husk/glowLayer';
 import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
@@ -173,6 +179,8 @@ const fakes = vi.hoisted(() => {
       },
     };
     readonly pageOverlay = { isOpen: false };
+    /** The gun's HUD (ui/gunHud): the view it last showed, null while hidden. */
+    readonly gun = { view: null as unknown, show(v: unknown): void { this.view = v; } };
     readonly root = {};
     use: unknown = null;
     duty: string | null = null;
@@ -450,7 +458,7 @@ function rig(over: {
      * At each compile: whether the scene held the cage's car, a bed's mesh and the goats (the late meshes, jank-yard), and
      * the guide's trail (its root, which must be in from the first compile: guide review I2).
      */
-    compiledWith: [] as { cageCar: boolean; bed: boolean; goats: boolean; trail: boolean; glow: boolean }[],
+    compiledWith: [] as { cageCar: boolean; bed: boolean; goats: boolean; trail: boolean; glow: boolean; breaks: boolean }[],
     compileAsync(scene: THREE.Object3D): Promise<void> {
       this.compiled++;
       const beds = scene.getObjectByName('beds');
@@ -459,6 +467,8 @@ function rig(over: {
         bed: beds !== undefined && beds.children.some((o) => (o as THREE.Mesh).isMesh),
         trail: scene.getObjectByName('guideTrail') !== undefined,
         glow: scene.getObjectByName(GLOW_NAME) !== undefined, // stage 4: the glow layer, from the first compile
+        // stage 8: the pieces' layer, the chips and the fire, by the last compile
+        breaks: ['breakables', 'breakDebris', 'breakFire'].every((n) => scene.getObjectByName(n) !== undefined),
       });
       return Promise.resolve();
     },
@@ -626,8 +636,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the people, the duties, base life, the runner test, the cutscenes, the story and the glow
-    expect(own).toHaveLength(7);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the people, the duties, base life, the runner test, the cutscenes, the story, the glow and the breaks
+    expect(own).toHaveLength(8);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -780,7 +790,7 @@ describe('a catch', () => {
 });
 
 describe('the endings (stage 1, Task 7)', () => {
-  const asRun = (g: Game) => g as unknown as { flow(e: FlowEvent): void; act(a: FlowAction): void; endRun(e: Ending): void; sceneGate(): SceneGate };
+  const asRun = (g: Game) => g as unknown as { flow(e: FlowEvent): void; act(a: FlowAction): void; endRun(n: ExitEndingNo, e: Ending): void; sceneGate(): SceneGate };
   const reload = (ending: ReachedEnding | null): DeathReload => ({ marks: [], saveWarned: false, deathRefused: false, ending });
 
   test("the journal's Endings tab gets the browser's book from the run's start", () => {
@@ -834,7 +844,7 @@ describe('the endings (stage 1, Task 7)', () => {
     r.tick(0);
     r.tick();
     const day = hudDay(g.clock.timePoint());
-    asRun(g).endRun({ out: ['rook'], stayed: [], lost: [] });
+    asRun(g).endRun(1, { out: ['rook'], stayed: [], lost: [] });
     expect(r.endings).toEqual([{ n: 1, day }]);
     expect(r.ended).toHaveLength(1);
     expect(r.ended[0]).toMatchObject({ won: true, endingNo: 1, retry: true, first: true });
@@ -938,7 +948,7 @@ describe("jank-yard: the run's compile takes in the meshes its build adds after 
       const r = rig({ characters: characters() });
       await Promise.resolve(); // the kit's answer, had it one, comes a microtask on: no second compile from the people
       // The early one, overlapping the build: the guide's trail is in it already (its program built before any frame).
-      expect(r.renderer.compiledWith[0]).toEqual({ cageCar: false, bed: false, goats: false, trail: true, glow: true });
+      expect(r.renderer.compiledWith[0]).toEqual({ cageCar: false, bed: false, goats: false, trail: true, glow: true, breaks: false });
       expect(r.renderer.compiledWith[0].trail).toBe(true);
       expect(r.renderer.compiledWith.every((c) => c.trail)).toBe(true);
       expect(r.renderer.compiledWith.some((c) => c.cageCar && c.bed && c.goats)).toBe(true);
@@ -1309,7 +1319,7 @@ describe('Phase 3 wired in: the map, the board and the runner days', () => {
 });
 
 describe('the story wired in (Task 12)', () => {
-  const asRun = (g: Game) => g as unknown as { flow(e: FlowEvent): void; writeFinal(spot: Spot): void; endRun(e: Ending): void };
+  const asRun = (g: Game) => g as unknown as { flow(e: FlowEvent): void; endRun(n: ExitEndingNo, e: Ending): void };
 
   test("the story is a copy of the save's; every dawn's save carries a copy of it, and a Continue gets it back", () => {
     const r = rig(), g = r.game;
@@ -1426,19 +1436,17 @@ describe('the story wired in (Task 12)', () => {
     expect(c.game.cutscene.filming()).toBe(false);
   });
 
-  test("the final run's save goes to the slot and is the run's latest; the end ends the run won and keeps the slot (an exit ending's retry)", () => {
+  test("the end ends the run won and keeps the slot as it was (an exit ending's retry): no dusk save is written (stage 6)", () => {
     const r = rig(), g = r.game;
     r.tick(0);
     g.clock.jumpTo({ day: 41, phase: 'day', t: 200 });
     r.tick();
-    const spot = placeSpot('campfire', 0);
-    asRun(g).writeFinal(spot);
-    expect(g.lastSave).toMatchObject({ cycle: 41, resume: 'dusk', pos: { x: spot.x, z: spot.z, yaw: spot.yaw } });
-    expect(loadSlot(r.kv, 3)).toMatchObject({ cycle: 41, resume: 'dusk' });
-    expect(g.lastSave.story).toEqual(g.story);
-    asRun(g).endRun({ out: ['rook'], stayed: [], lost: [] });
+    const slot = loadSlot(r.kv, 3);
+    expect(slot).not.toBeNull();
+    expect(slot!.resume).toBeUndefined();
+    asRun(g).endRun(1, { out: ['rook'], stayed: [], lost: [] });
     expect(g.run.status).toBe('won');
-    expect(loadSlot(r.kv, 3)).toMatchObject({ cycle: 41, resume: 'dusk' }); // ending 1 is an exit ending: no clearSave
+    expect(loadSlot(r.kv, 3)).toEqual(slot); // ending 1 is an exit ending: no clearSave
   });
 
   test('a scene puts the board away and hides the mini map on the frame it starts, held until the first frame after it', () => {
@@ -1623,7 +1631,7 @@ describe('the story wired in (Task 12)', () => {
 });
 
 describe('the final run in play (Task 35)', () => {
-  const asRun = (g: Game) => g as unknown as { flow(e: FlowEvent): void; writeFinal(spot: Spot): void; endRun(e: Ending): void; exitProp: ExitProp };
+  const asRun = (g: Game) => g as unknown as { flow(e: FlowEvent): void; endRun(n: ExitEndingNo, e: Ending): void; exitProp: ExitProp };
   /** A beat that bends the rules (`rules.now`) and puts out props (`props.now`) as a test says, and keeps every input it hears. */
   function ruler() {
     const heard: StoryInput[] = [];
@@ -1753,23 +1761,16 @@ describe('the final run in play (Task 35)', () => {
     const r = rig(), g = r.game;
     r.tick(0);
     const ending: Ending = { out: ['rook', 'mara'], stayed: ['pell'], lost: ['kit'] };
-    asRun(g).endRun(ending);
+    asRun(g).endRun(2, ending);
     expect(r.ended).toHaveLength(1);
-    expect(r.ended[0]).toMatchObject({ won: true, ending });
+    expect(r.ended[0]).toMatchObject({ won: true, ending, endingNo: 2 });
   });
 
-  test("a death in the final run wakes on the council's evening, at the dusk and the spot the run began from (P4-PF7)", () => {
+  test("an old final run's dusk save (nothing writes one since stage 6) still wakes at its dusk and spot (P4-PF7)", () => {
     const r = rig(), g = r.game;
     r.tick(0);
-    g.clock.jumpTo({ day: 41, phase: 'dusk', t: 0.5 });
-    r.tick();
     const spot = placeSpot('campfire', 0);
-    asRun(g).writeFinal(spot);
-    g.clock.jumpTo(night(41, 90));
-    r.tick();
-    asRun(g).flow({ kind: 'caught', night: 41 }); // the fade after a catch is black
-    const last = r.deaths.at(-1)!;
-    expect(last).toMatchObject({ cycle: 41, resume: 'dusk' });
+    const last: SaveData = { ...g.lastSave, cycle: 41, resume: 'dusk', pos: { x: spot.x, z: spot.z, yaw: spot.yaw } };
     g.stop();
     const c = rig({ save: last, kv: r.kv });
     expect(c.game.clock.timePoint()).toEqual({ day: 41, phase: 'dusk', t: 0 });
@@ -2173,7 +2174,7 @@ describe('the music (Task 10): the run drives the session\'s director', () => {
     r.tick(0);
     r.tick();
     expect(d.stops).toBe(0);
-    (g as unknown as { endRun(e: Ending): void }).endRun({ out: [], stayed: [], lost: [] }); // won: the end screen
+    (g as unknown as { endRun(n: ExitEndingNo, e: Ending): void }).endRun(2, { out: [], stayed: [], lost: [] }); // won: the end screen
     expect(r.ended).toHaveLength(1);
     expect(d.stops).toBe(1);
     const heard = d.frames.length;
@@ -2363,4 +2364,169 @@ describe('stage 4, Task 8: the twenty Husks, the glow and your own Husk in the r
       expect(g.run.caught).toBe(caught + 1);
     });
   }
+});
+
+describe('stage 8, Task 7: breakables join the run', () => {
+  test('game.breaks is one of the run systems', () => {
+    const g = rig().game;
+    expect(g.systems).toContain(g.breaks);
+  });
+
+  test("the last compile's scene holds the pieces' layer, the chips and the fire", () => {
+    const r = rig();
+    expect(r.renderer.compiledWith.at(-1)!.breaks).toBe(true);
+  });
+
+  test("dispose takes 'breakables' out of the scene", () => {
+    const g = rig().game;
+    const scene = g.view.scene;
+    expect(scene.getObjectByName('breakables')).toBeDefined();
+    g.dispose();
+    expect(scene.getObjectByName('breakables')).toBeUndefined();
+  });
+
+  test('a burn through game.breaks spends one of the brand\'s swings', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.story.items.swings = 2;
+    const f = { dt: 0, tp: g.clock.timePoint(), jumped: false, input: {}, player: g.player, target: null } as unknown as StepFrame;
+    expect(g.breaks.use({ kind: 'break', id: 'pen.gate', act: 'burn', prompt: 'Set the pen gate alight', verb: 'Burn' }, f)).toBe(true);
+    expect(g.story.items.swings).toBe(1);
+  });
+
+  test("the axe gate is stage 5's: Bram once his memory mission is done, and only Bram and Cass hold axes", () => {
+    const g = rig().game;
+    expect(g.breaks.host.remembers('bram')).toBe(false);
+    g.people.story.flags['m.membram'] = 1;
+    expect(g.breaks.host.remembers('bram')).toBe(true);
+    expect(g.breaks.host.remembers('cass')).toBe(false);
+    g.people.story.flags['m.memivo'] = 1;
+    expect(g.breaks.host.remembers('ivo')).toBe(false);
+  });
+});
+
+describe('stage 6, Task 9: the root walls, the box and the stand join the run', () => {
+  /** A run whose one beat sends the cues a test pushes, on its next step. */
+  const cueRig = () => {
+    const cues: StoryCue[] = [];
+    fakes.story.make = () => [{ id: 'cues', step: (_c, _i, out) => void out.push(...cues.splice(0)) } satisfies Beat];
+    const r = rig();
+    r.tick(0);
+    r.tick();
+    return { r, g: r.game, cues };
+  };
+
+  test("the break host holds the four root walls, the right one first", () => {
+    const roots = rig().game.breaks.host.roots ?? [];
+    expect(roots).toHaveLength(4);
+    expect(roots[0].id).toBe('root.0');
+    expect(roots.map((b) => b.kind)).toEqual(['root', 'root', 'root', 'root']);
+  });
+
+  test("an ignite cue sets a root wall alight: it is burnt once BURN_SECONDS have passed", () => {
+    const { r, g, cues } = cueRig();
+    cues.push({ kind: 'ignite', id: 'root.1' });
+    r.tick(100);
+    expect(hasFlag(g.people, burntFlag('root.1'))).toBe(false); // alight, not yet burnt
+    for (let i = 0; i < Math.ceil((BURN_SECONDS + 0.1) * 10); i++) r.tick(100);
+    expect(hasFlag(g.people, burntFlag('root.1'))).toBe(true);
+    expect(hasFlag(g.people, burntFlag('root.0'))).toBe(false);
+  });
+
+  test("a husks cue clears the night's Husks and stands the twenty; huskDown sinks one", () => {
+    const { r, g, cues } = cueRig();
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
+    r.tick();
+    expect(g.night.husks.length).toBeGreaterThan(0);
+    cues.push({ kind: 'husks', stand: Array.from({ length: 20 }, (_, id) => ({ id, x: id, z: 0, yaw: 0 })) });
+    r.tick();
+    expect(g.night.husks).toEqual([]);
+    expect(g.night.standingCount).toBe(20);
+    cues.push({ kind: 'huskDown', id: 4 });
+    r.tick();
+    expect(g.night.standingCount).toBe(19);
+  });
+
+  test('a cut cue fades to black with no caption (a person shot is never shown falling)', () => {
+    const { r, cues } = cueRig();
+    cues.push({ kind: 'cut' });
+    r.tick();
+    expect(r.ui.blackout.active).toBe(true);
+    expect(r.ui.blackout.caption).toBeNull();
+  });
+
+  /** A run whose one beat holds the gun up (StoryRules.armed, and the HUD's gun) while `state.armed`. */
+  const armedRig = () => {
+    const state = { armed: true, gun: { bullets: 20, targets: [] as ShotTarget[] } };
+    fakes.story.make = () => [{
+      id: 'gun', step() {},
+      rules: (): Partial<StoryRules> => (state.armed ? { pace: 0, sprint: false, armed: true } : {}),
+      hud: () => (state.armed ? { gun: state.gun } : {}),
+    } satisfies Beat];
+    const r = rig();
+    r.tick(0);
+    r.tick();
+    return { r, g: r.game, state };
+  };
+
+  test('armed: only the look turns; a fire press is one shot along the look, the muzzle kicks up, and the HUD names the Husk', () => {
+    const { r, g, state } = armedRig();
+    expect(g.storySystem.rules().armed).toBe(true);
+    const { x, z } = g.player;
+    r.input.next = { forward: 1, strafe: 1, sprint: true };
+    r.tick();
+    expect([g.player.x, g.player.z]).toEqual([x, z]);
+    const yaw = g.player.yaw;
+    r.input.next = { lookDX: 100 };
+    r.tick();
+    expect(g.player.yaw).toBeCloseTo(yaw + 100 * LOOK_RATE * SETTINGS.sensitivity);
+    // Cass's Husk 6 m straight ahead along the look.
+    const p = g.player;
+    state.gun.targets.push({ kind: 'husk', id: huskOf('cass'), x: p.x + Math.sin(p.yaw) * 6, z: p.z - Math.cos(p.yaw) * 6, size: 1 });
+    const fire = vi.spyOn(g.storySystem, 'fire');
+    const pitch = p.pitch;
+    r.input.next = { fire: true };
+    r.tick();
+    expect(fire).toHaveBeenCalledTimes(1);
+    expect(fire).toHaveBeenCalledWith(p.yaw, pitch);
+    expect(p.pitch).toBeCloseTo(pitch + GUN_RECOIL);
+    expect(r.ui.gun.view).toEqual({ bullets: 20, label: "Cass's Husk", hint: FIRE_HINT });
+    r.tick();
+    expect(fire).toHaveBeenCalledTimes(1); // one press, one shot
+    state.armed = false;
+    r.tick();
+    r.tick();
+    expect(r.ui.gun.view).toBeNull();
+    r.input.next = { forward: 1 };
+    r.tick();
+    expect([p.x, p.z]).not.toEqual([x, z]); // walking again
+  });
+
+  test("armed, the touch controls show the 'aim' set (RunControl's host)", () => {
+    const { r, state } = armedRig();
+    const host = r.control.host as unknown as { armed(): boolean };
+    expect(host.armed()).toBe(true);
+    expect(controlsShown(true, null, false, host.armed())).toBe('aim');
+    state.armed = false;
+    r.tick();
+    expect(host.armed()).toBe(false);
+    expect(controlsShown(true, null, false, host.armed())).toBe('all');
+  });
+
+  test("an exit ending's retry: the slot keeps the exit day's dawn save, written once and never again (Review Focus 3)", () => {
+    const kv = memoryKv();
+    const dawn: SaveData = { ...startSave(5), cycle: 42, story: { ...newStory(), final: { day: 42, live: false, column: ['rook'], taken: [] } } };
+    expect(saveSlot(kv, 3, dawn, [])).toBe(true);
+    const r = rig({ save: loadSlot(kv, 3)!, kv });
+    const written = r.writes();
+    r.tick(0);
+    r.tick();
+    (r.game as unknown as { flow(e: FlowEvent): void }).flow({ kind: 'win', n: 2, ending: { out: [], stayed: ['rook'], lost: [] } });
+    const slot = loadSlot(kv, 3);
+    expect(slot?.cycle).toBe(42);
+    expect(slot?.resume).toBeUndefined();
+    expect(r.ended).toHaveLength(1);
+    expect(r.ended[0]).toMatchObject({ won: true, endingNo: 2, retry: true });
+    expect(r.writes()).toBe(written);
+  });
 });

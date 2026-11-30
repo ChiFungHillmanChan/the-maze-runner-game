@@ -3,8 +3,9 @@ import { FingerTracker, crouchLabel, touchFrame, zoneAt, type ControlsShown, typ
 
 // Touch mode's controls over the view: a floating stick in the left part of the screen, look anywhere else, and the
 // Use, Crouch, Lantern, Journal and Pause buttons; Use also counts while held (a duty's hold step). While a scene plays
-// only the Skip button is up, held to skip, under the scene's own skip hint and ring. The rules live in game/touch.ts;
-// this is their DOM.
+// only the Skip button is up, held to skip, under the scene's own skip hint and ring. While the gun is up (the 'aim'
+// set) Fire stands where Crouch was, the stick, Crouch and Lantern go, and a drag anywhere off a button looks. The rules
+// live in game/touch.ts; this is their DOM.
 
 type Tap = keyof TouchTaps;
 
@@ -25,10 +26,13 @@ export class TouchSource implements TouchInput {
   private readonly knob: HTMLElement;
   private readonly use: HTMLButtonElement;
   private readonly crouch: HTMLButtonElement;
+  private readonly lantern: HTMLButtonElement;
+  /** Fire: up only in the 'aim' set. */
+  private readonly fire: HTMLButtonElement;
   private readonly fingers = new FingerTracker();
   /** Which controls are up (show). */
   private shown: ControlsShown = 'none';
-  private readonly taps: Record<Tap, boolean> = { interact: false, crouch: false, lantern: false, journal: false, pause: false };
+  private readonly taps: Record<Tap, boolean> = { interact: false, crouch: false, lantern: false, journal: false, pause: false, fire: false };
   /** The Use button's verb; null dims it, and a tap on it does nothing. */
   private useLabel: string | null = null;
   /** Whether the Crouch button says Stand (setCrouched). */
@@ -67,9 +71,11 @@ export class TouchSource implements TouchInput {
     };
     this.use = button('touch-use dim', 'Use', 'interact');
     this.crouch = button('touch-crouch', crouchLabel(false), 'crouch');
-    button('touch-lantern', 'Lantern', 'lantern');
+    this.lantern = button('touch-lantern', 'Lantern', 'lantern');
     button('touch-journal', 'Journal', 'journal');
     button('touch-pause', 'Pause', 'pause');
+    this.fire = button('touch-fire', 'Fire', 'fire');
+    this.fire.hidden = true;
     this.skipButton(doc);
     // A tap's click comes after the finger lifts, at the same spot, and by then the pause menu, the journal or the exit
     // panel can be up there: Pause would resume at once. The controls act on the press, so their fingers make no click.
@@ -89,7 +95,7 @@ export class TouchSource implements TouchInput {
   poll(): TouchFrame {
     // Crouched, the stick creeps (P2-R20); the Use finger still down holds Use, and the Skip finger holds the skip.
     const frame = touchFrame(this.fingers.take(), this.taps, this.crouched, this.fingers.useHeld, this.fingers.skipHeld);
-    this.taps.interact = this.taps.crouch = this.taps.lantern = this.taps.journal = this.taps.pause = false;
+    this.taps.interact = this.taps.crouch = this.taps.lantern = this.taps.journal = this.taps.pause = this.taps.fire = false;
     return frame;
   }
 
@@ -124,14 +130,18 @@ export class TouchSource implements TouchInput {
   }
 
   /**
-   * Puts up all the controls, only Skip (a scene) or none. Every change lets go of every finger, so nothing walks on
-   * into a scene and a Skip finger still down never carries out of one.
+   * Puts up all the controls, only Skip (a scene), the gun's set (Fire, Use, Journal and Pause) or none. Every change
+   * lets go of every finger, so nothing walks on into a scene and a Skip finger still down never carries out of one.
    */
   show(which: ControlsShown): void {
     if (which === this.shown) return;
     this.shown = which;
     this.root.hidden = which === 'none';
     this.root.classList.toggle('touch-filming', which === 'skip');
+    const aim = which === 'aim';
+    this.root.classList.toggle('touch-aim', aim);
+    this.fire.hidden = !aim;
+    this.crouch.hidden = this.lantern.hidden = aim;
     this.release();
   }
 
@@ -164,7 +174,9 @@ export class TouchSource implements TouchInput {
     e.preventDefault();
     if (e.button !== 0 || this.shown === 'skip') return; // in a scene the stick and look are not there
     // Drawn either way: landing again under a stale pointerId lets go of what that finger held, even when refused.
-    if (this.fingers.down(e.pointerId, e.clientX, e.clientY, zoneAt(e.clientX, this.root.clientWidth))) {
+    // With the gun up there is no stick: a drag anywhere off a button looks.
+    const zone = this.shown === 'aim' ? 'look' : zoneAt(e.clientX, this.root.clientWidth);
+    if (this.fingers.down(e.pointerId, e.clientX, e.clientY, zone)) {
       try {
         this.root.setPointerCapture(e.pointerId); // its moves and lift come here wherever the finger goes
       } catch {

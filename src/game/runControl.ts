@@ -30,6 +30,8 @@ export interface ControlHost {
   filming(): boolean;
   /** The exit's panel is live (StoryRules.exitLive, the final run): open, it holds no time still (exitPanelPauses). */
   exitLive(): boolean;
+  /** The gun is up at the exit (StoryRules.armed): touch mode shows the 'aim' set. None is never armed. */
+  armed?: () => boolean;
 }
 
 /**
@@ -199,7 +201,7 @@ export class RunControl {
       if (soundOff) audio.suspend();
       else audio.resume();
     }
-    ui.touchSource.show(controlsShown(this.touch, reason, ui.journal.drawing));
+    ui.touchSource.show(controlsShown(this.touch, reason, ui.journal.drawing, this.h.armed?.() ?? false));
     return reason;
   }
 

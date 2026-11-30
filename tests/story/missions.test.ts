@@ -20,13 +20,14 @@ const before = (id: MissionId, day: number): Record<string, number> =>
   done(day, ...MISSIONS.slice(0, MISSIONS.findIndex((m) => m.id === id)).filter((m) => m.kind === 'main').map((m) => m.id));
 
 describe('the table', () => {
-  test('MISSIONS lists MISSION_IDS in order: sixteen main, two requests, 19 memories, the old camp, the truck\'s two, then five hidden; trailer and night1 are scenes', () => {
+  test('MISSIONS lists MISSION_IDS in order: seventeen main, two requests, 19 memories, the old camp, the truck\'s two, then five hidden; trailer and night1 are scenes', () => {
     expect(MISSIONS.map((m) => m.id)).toEqual([...MISSION_IDS]);
-    expect(MISSIONS.slice(0, 16).every((m) => m.kind === 'main')).toBe(true);
-    expect(MISSIONS.slice(16, 18).map((m) => m.kind)).toEqual(['request', 'request']);
-    expect(MISSIONS.slice(18, 37).every((m) => m.kind === 'memory')).toBe(true);
-    expect(MISSIONS.slice(37, 40).map((m) => m.kind)).toEqual(['request', 'request', 'request']);
-    expect(MISSIONS.slice(40).map((m) => m.kind)).toEqual(['hidden', 'hidden', 'hidden', 'hidden', 'hidden']);
+    expect(MISSION_IDS.length).toBe(46);
+    expect(MISSIONS.slice(0, 17).every((m) => m.kind === 'main')).toBe(true);
+    expect(MISSIONS.slice(17, 19).map((m) => m.kind)).toEqual(['request', 'request']);
+    expect(MISSIONS.slice(19, 38).every((m) => m.kind === 'memory')).toBe(true);
+    expect(MISSIONS.slice(38, 41).map((m) => m.kind)).toEqual(['request', 'request', 'request']);
+    expect(MISSIONS.slice(41).map((m) => m.kind)).toEqual(['hidden', 'hidden', 'hidden', 'hidden', 'hidden']);
     expect(MISSION_IDS).not.toContain('forecast');
     expect(MISSIONS.filter((m) => m.scene).map((m) => m.id)).toEqual(['trailer', 'night1']);
     expect(isMissionId('rescue')).toBe(true);
@@ -52,9 +53,10 @@ describe('the table', () => {
     maptube: [2, 3, 'morning', ['zone', 'Where Ivo fell'], 'By day'],
     whisper: [3, 3, 'morning', ['anywhere', 'Where Kit saw them'], 'By day'],
     ready: [3, 3, 'morning', ['base', 'Ewan, at the workshop', 'workshop'], null],
-    kill: [3, 4, 'now', ['zone', 'Out in the maze'], 'At night'],
+    kill: [3, 4, 'now', ['zone', 'By the sealed zone'], null],
     code: [3, 3, 'now', ['zone', 'Pinned to walls in the maze'], null],
     exit: [3, 4, 'now', ['zone', 'The sealed zone'], null],
+    box: [3, 3, 'morning', ['base', 'By the Chart House door', 'chartHouse'], 'By day'],
     council: [4, 4, 'morning', ['base', 'Rook, at the fire', 'campfire'], 'At the evening fire'],
     final: [4, 5, 'now', ['zone', 'The exit door'], 'At dusk'],
     end: [4, 5, 'now', ['zone', 'The exit door'], null],
@@ -94,8 +96,9 @@ describe('the table', () => {
     for (const [id, text] of Object.entries(TEXT)) expect([def(id as MissionId).title, def(id as MissionId).objective], id).toEqual(text);
   });
 
-  test('the rescue\'s outcomes are home and hurt; no other mission has any', () => {
-    for (const m of MISSIONS) expect(m.outcomes, m.id).toEqual(m.id === 'rescue' ? ['home', 'hurt'] : []);
+  test('the rescue\'s outcomes are home and hurt, the whisperers\' trust and confront; no other mission has any', () => {
+    const OUTCOMES: Partial<Record<MissionId, string[]>> = { rescue: ['home', 'hurt'], whisper: ['trust', 'confront'] };
+    for (const m of MISSIONS) expect(m.outcomes, m.id).toEqual(OUTCOMES[m.id] ?? []);
   });
 
   test('every need is sound: an earlier mission, one of its outcomes, an ending, or a flag', () => {
@@ -172,8 +175,12 @@ describe('pacing', () => {
     expect(missionStatus('whisper', r9, 10)).toBe('open');
 
     const c = { ...before('code', 10), ...done(12, 'code'), ...done(14, 'exit') };
-    expect(missionStatus('council', c, 14)).toBe('locked');
-    expect(missionStatus('council', c, 15)).toBe('open');
+    expect(missionStatus('box', c, 14)).toBe('locked');
+    expect(missionStatus('box', c, 15)).toBe('open');
+    expect(missionStatus('council', c, 15)).toBe('locked');
+    const b = { ...c, ...done(15, 'box') };
+    expect(missionStatus('council', b, 15)).toBe('locked');
+    expect(missionStatus('council', b, 16)).toBe('open');
   });
 
   test('now: open on the day its need was done', () => {
@@ -278,7 +285,7 @@ describe('the map tube, on both rescue outcomes (Review Focus 2)', () => {
 
 describe('the fast walk', () => {
   for (const outcome of ['home', 'hurt'] as const) {
-    test(`every need met, never a calendar wait: the council on day 7 (rescue ${outcome})`, () => {
+    test(`every need met, never a calendar wait: the council on day 8 (rescue ${outcome})`, () => {
       const st = newPeople();
       const flags = st.story.flags;
       const hidden = new Set(MISSIONS.filter((m) => m.kind === 'hidden').map((m) => m.id));
@@ -289,12 +296,14 @@ describe('the fast walk', () => {
           for (const id of open) {
             expect(hidden.has(id), `${id} open on day ${day}`).toBe(false);
             for (const need of def(id).needs) expect(needMet(need, flags, {}), `${id} needs ${need}`).toBe(true);
-            expect(completeMission(st, id, day, id === 'rescue' ? outcome : undefined), id).toBe(true);
+            expect(completeMission(st, id, day, id === 'rescue' ? outcome : id === 'whisper' ? 'trust' : undefined), id).toBe(true);
           }
         }
       }
-      expect(flags[mission('council')]).toBe(7);
-      expect(flags[mission('end')]).toBe(7);
+      // The box opens the morning after the door is found, and the council the morning after the box (stage 6).
+      expect(flags[mission('box')]).toBe(7);
+      expect(flags[mission('council')]).toBe(8);
+      expect(flags[mission('end')]).toBe(8);
       expect(missionOutcome(flags, 'rescue')).toBe(outcome);
       expect(Object.hasOwn(flags, mission('maptube'))).toBe(outcome === 'hurt');
       for (const id of hidden) expect(missionStatus(id, flags, 20), id).toBe('locked');
@@ -307,9 +316,9 @@ describe('actFor', () => {
     const r9 = { ...before('rescue', 3), ...done(9, 'rescue'), 'm.rescue.home': 9 };
     expect(actFor(r9, 9, true)).toBe(2);
     expect(actFor(r9, 10, true)).toBe(3);
-    const ce = { ...before('code', 10), ...done(14, 'code', 'exit') };
-    expect(actFor(ce, 14, true)).toBe(3);
-    expect(actFor(ce, 15, true)).toBe(4);
+    const ce = { ...before('code', 10), ...done(14, 'code', 'exit'), ...done(15, 'box') };
+    expect(actFor(ce, 15, true)).toBe(3);
+    expect(actFor(ce, 16, true)).toBe(4);
     expect(actFor({}, 1, false)).toBe(1);
   });
 });
@@ -338,5 +347,47 @@ describe('pacing by progress: the config', () => {
     expect(CONFIG.STORY.mendBelow).toBe(10);
     expect(CONFIG.STORY.mendMet).toBe(3);
     expect(OBJECTIVES.earlyout).toContain(`day ${CONFIG.STORY.earlyOut}`);
+  });
+});
+
+describe('stage 6: the rows of chapters 3 and 4, and the box', () => {
+  test('the main missions end whisper, ready, kill, code, exit, box, council, final, end', () => {
+    const main = MISSIONS.filter((m) => m.kind === 'main').map((m) => m.id);
+    expect(main.slice(-9)).toEqual(['whisper', 'ready', 'kill', 'code', 'exit', 'box', 'council', 'final', 'end']);
+    expect(MISSION_IDS.indexOf('box')).toBe(MISSION_IDS.indexOf('exit') + 1);
+  });
+
+  test("the rows' titles, objectives and needs", () => {
+    expect(def('kill').title).toBe('The root wall');
+    expect(def('kill').objective).toBe('One of the root walls by the sealed zone grows over its door. Crouch at it with a firebrand and burn it.');
+    expect(def('kill').bookHint).toEqual({ ending: 15, text: 'Wren knows every root: she says the right one grows over the sealed door itself.' });
+    expect(def('whisper').objective).toBe('Kit has seen something out of the way, by day. Find out what, and get your pages back.');
+    expect(def('ready').objective).toBe('Ask Ewan for a firebrand. Pell and Bram are working out which root wall seals the zone.');
+    expect(def('code').objective).toBe('Find all six of your pages.');
+    expect(def('box')).toMatchObject({
+      kind: 'main', chapter: 3, beat: 12, title: 'The box', objective: 'The door is found. Open the box with the other wayfinders.',
+      outcomes: [], needs: ['exit'], opens: 'morning',
+    });
+    expect(def('council').objective).toBe('Tell Rook the way out is found, at the evening fire.');
+    expect(def('council').needs).toEqual(['code', 'box']);
+    expect([def('final').title, def('final').objective]).toEqual(['The exit', 'At dusk on the night chosen, lead everyone to the exit door and open it.']);
+    expect([def('end').title, def('end').objective, def('end').when]).toEqual(['Twenty bullets', 'Twenty Husks, twenty bullets. Spend them.', null]);
+  });
+
+  test('the box opens the morning after the exit, and the council waits for it', () => {
+    const e = { ...before('exit', 20), ...done(30, 'exit') };
+    expect(missionStatus('box', e, 30)).toBe('locked');
+    expect(missionStatus('box', e, 31)).toBe('open');
+    expect(missionStatus('council', { ...e, ...done(30, 'code') }, 40)).toBe('locked');
+  });
+
+  test('the whisperers complete only with an outcome, which sets its flag', () => {
+    const st = newPeople();
+    for (const [f, day] of Object.entries(before('whisper', 20))) setFlag(st, f, day);
+    setFlag(st, outcomeFlag('rescue', 'home'), 20);
+    expect(completeMission(st, 'whisper', 22)).toBe(false);
+    expect(completeMission(st, 'whisper', 22, 'trust')).toBe(true);
+    expect(st.story.flags[outcomeFlag('whisper', 'trust')]).toBe(22);
+    expect(missionOutcome(st.story.flags, 'whisper')).toBe('trust');
   });
 });

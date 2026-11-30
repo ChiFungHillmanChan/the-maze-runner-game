@@ -114,14 +114,15 @@ const storySol: Scene = {
   marks: [facing('sol')],
   // True on every path that plays it: his story opens however the rescue ended but left (Ivo home, back alone, or lost in
   // the night), and the telling may come before any page is held or after all six, with the sealed door shut or open. So
-  // he tells where the pages went, not where they are, and credits only that the player went out for Ivo.
+  // he tells where the pages went, not where they are, and credits only that the player went out for Ivo. The pages are
+  // the player's own (spec 5.4), written on the road in.
   lines: [
     { t: 1.2, who: 'sol', text: 'Stay there. Just there. I will say it once.' },
-    { t: 4.7, who: 'sol', text: "Six pages. Not one of them was left where you'd look." },
-    { t: 8.6, who: 'sol', text: 'I watched where they went. Nobody looks at the man who never talks.' },
-    { t: 13.7, who: 'sol', text: 'Two stayed in the camp, with people who go quiet when you come near.' },
-    { t: 19.1, who: 'sol', text: 'Two were shut away, in places that open only on certain nights.' },
-    { t: 23.3, who: 'sol', text: 'And two went where no wayfinder had ever walked.' },
+    { t: 4.7, who: 'sol', text: 'Six pages, in your own hand. You wrote them on the way in.' },
+    { t: 8.6, who: 'sol', text: 'I watched what came out of your coat. Nobody looks at the man who never talks.' },
+    { t: 13.8, who: 'sol', text: 'Two stayed in the camp, with people who go quiet when you come near.' },
+    { t: 18.8, who: 'sol', text: 'Two you left shut away, in places that open only on certain nights.' },
+    { t: 23.3, who: 'sol', text: 'And two past the sealed door, on the road you came in by.' },
     { t: 27.1, who: 'you', text: 'Why tell me now?' },
     { t: 29.2, who: 'sol', text: 'You went out there for one of ours. That counts.' },
     { t: 33.9, who: 'sol', text: "Don't thank me. Use it." },

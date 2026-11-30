@@ -2,7 +2,7 @@ import { CONFIG } from '../config';
 import type { NpcId } from '../people/cast';
 import { setFlag, type PeopleSave } from '../people/state';
 import { hasEnding, type EndingsBook } from './book';
-import { isEndingNo } from './endings';
+import { isEndingNo, type EndingNo } from './endings';
 import { EVERY_NAME_DEF, MEMORY_DEFS } from './memories';
 import { TRUCK_DEFS } from './truck';
 import {
@@ -57,6 +57,8 @@ export interface MissionDef {
   who?: NpcId;
   /** What it gives. */
   reward?: string;
+  /** A line the card adds once that ending is in the book (Wren's hint after ending 15). */
+  bookHint?: { ending: EndingNo; text: string };
 }
 
 export interface MissionGraph {
@@ -193,41 +195,50 @@ export const GRAPH: MissionGraph = missionGraph([
   },
   // Chapter 3
   {
+    // Done when you hold both pages: `confront` if either was confronted out of them, else `trust` (spec 15).
     id: 'whisper', kind: 'main', chapter: 3, beat: 9, title: 'The whisperers',
-    objective: 'Kit has seen something out of the way, by day. Find out what.', stars: 3, where: anywhere('Where Kit saw them'),
-    when: 'By day', outcomes: [], needs: ['rescue'], opens: 'morning',
+    objective: 'Kit has seen something out of the way, by day. Find out what, and get your pages back.', stars: 3,
+    where: anywhere('Where Kit saw them'), when: 'By day', outcomes: ['trust', 'confront'], needs: ['rescue'], opens: 'morning',
   },
   {
-    id: 'ready', kind: 'main', chapter: 3, beat: 10, title: 'Get ready', objective: 'Ask Ewan to build what the fire needs.',
+    id: 'ready', kind: 'main', chapter: 3, beat: 10, title: 'Get ready',
+    objective: 'Ask Ewan for a firebrand. Pell and Bram are working out which root wall seals the zone.',
     stars: 3, where: base('Ewan, at the workshop', 'workshop'), when: null, outcomes: [], needs: ['whisper'], opens: 'morning',
   },
   {
-    id: 'kill', kind: 'main', chapter: 3, beat: 11, title: 'Burn a Husk',
-    objective: 'Lure a Husk into the trap at night and carry its core to the socket.', stars: 4, where: zone('Out in the maze'),
-    when: 'At night', outcomes: [], needs: ['ready'], opens: 'now',
+    id: 'kill', kind: 'main', chapter: 3, beat: 11, title: 'The root wall',
+    objective: 'One of the root walls by the sealed zone grows over its door. Crouch at it with a firebrand and burn it.', stars: 4,
+    where: zone('By the sealed zone'), when: null, outcomes: [], needs: ['ready'], opens: 'now',
+    bookHint: { ending: 15, text: 'Wren knows every root: she says the right one grows over the sealed door itself.' },
   },
   {
-    id: 'code', kind: 'main', chapter: 3, beat: 12, title: 'The six glyphs', objective: 'Find all six glyph pages.', stars: 3,
+    id: 'code', kind: 'main', chapter: 3, beat: 12, title: 'The six glyphs', objective: 'Find all six of your pages.', stars: 3,
     where: zone('Pinned to walls in the maze'), when: null, outcomes: [], needs: ['whisper'], opens: 'now',
   },
   {
     id: 'exit', kind: 'main', chapter: 3, beat: 12, title: 'The exit door', objective: 'Reach the exit door in the sealed zone.',
     stars: 4, where: zone('The sealed zone'), when: null, outcomes: [], needs: ['kill'], opens: 'now',
   },
+  {
+    // The morning after the door is found: the wayfinders open the box, and Mara tells you the rule of twenty.
+    id: 'box', kind: 'main', chapter: 3, beat: 12, title: 'The box',
+    objective: 'The door is found. Open the box with the other wayfinders.', stars: 3,
+    where: base('By the Chart House door', 'chartHouse'), when: 'By day', outcomes: [], needs: ['exit'], opens: 'morning',
+  },
   // Chapter 4
   {
-    id: 'council', kind: 'main', chapter: 4, beat: 13, title: 'The council', objective: 'Tell Rook you have the code and the way out.',
-    stars: 4, where: base('Rook, at the fire', 'campfire'), when: 'At the evening fire', outcomes: [], needs: ['code', 'exit'],
+    id: 'council', kind: 'main', chapter: 4, beat: 13, title: 'The council', objective: 'Tell Rook the way out is found, at the evening fire.',
+    stars: 4, where: base('Rook, at the fire', 'campfire'), when: 'At the evening fire', outcomes: [], needs: ['code', 'box'],
     opens: 'morning',
   },
   {
-    id: 'final', kind: 'main', chapter: 4, beat: 14, title: 'The final run',
-    objective: 'Run for the door at dusk, with everyone behind you.', stars: 5, where: zone('The exit door'), when: 'At dusk',
-    outcomes: [], needs: ['council'], opens: 'now',
+    id: 'final', kind: 'main', chapter: 4, beat: 14, title: 'The exit',
+    objective: 'At dusk on the night chosen, lead everyone to the exit door and open it.', stars: 5, where: zone('The exit door'),
+    when: 'At dusk', outcomes: [], needs: ['council'], opens: 'now',
   },
   {
-    id: 'end', kind: 'main', chapter: 4, beat: 15, title: 'The door', objective: 'Open the door.', stars: 5,
-    where: zone('The exit door'), when: null, outcomes: [], needs: ['final'], opens: 'now',
+    id: 'end', kind: 'main', chapter: 4, beat: 15, title: 'Twenty bullets', objective: 'Twenty Husks, twenty bullets. Spend them.',
+    stars: 5, where: zone('The exit door'), when: null, outcomes: [], needs: ['final'], opens: 'now',
   },
   // The newcomer requests: each opens once its newcomer has come (`came.<id>`, beats/newcomers), found at a gate at dawn.
   {

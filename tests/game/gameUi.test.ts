@@ -144,6 +144,7 @@ vi.mock('../../src/ui/hud', async (orig) => ({ ...(await orig<object>()), Hud: f
 vi.mock('../../src/ui/touchControls', async (orig) => ({ ...(await orig<object>()), TouchSource: fakes.Touch }));
 vi.mock('../../src/ui/miniMap', async (orig) => ({ ...(await orig<object>()), MiniMap: fakes.Mini }));
 vi.mock('../../src/ui/taskHud', async (orig) => ({ ...(await orig<object>()), TaskHud: fakes.Task }));
+vi.mock('../../src/ui/gunHud', async (orig) => ({ ...(await orig<object>()), GunHud: fakes.Stub }));
 // boardLines is the real one, counted, so a test can see when the board's lines are made.
 vi.mock('../../src/ui/chartBoard', async (orig) => {
   const real = await orig<typeof import('../../src/ui/chartBoard')>();

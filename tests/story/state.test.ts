@@ -172,6 +172,34 @@ describe('migrateOutcomes', () => {
     expect(stray.story.flags).toEqual({});
   });
 
+  test('stage 6: a done whisper gains its outcome on its day, confront when either page was confronted, else trust', () => {
+    const confronted = peopleWith({ 'm.whisper': 24, 'confront.wren': 23 });
+    migrateOutcomes(confronted);
+    expect(confronted.story.flags).toEqual({ 'm.whisper': 24, 'confront.wren': 23, 'm.whisper.confront': 24 });
+    const dace = peopleWith({ 'm.whisper': 24, 'confront.dace': 22 });
+    migrateOutcomes(dace);
+    expect(dace.story.flags['m.whisper.confront']).toBe(24);
+    const trusted = peopleWith({ 'm.whisper': 24 });
+    migrateOutcomes(trusted);
+    expect(trusted.story.flags).toEqual({ 'm.whisper': 24, 'm.whisper.trust': 24 });
+    // One with its outcome keeps it.
+    const kept = peopleWith({ 'm.whisper': 24, 'm.whisper.trust': 24, 'confront.dace': 22 });
+    migrateOutcomes(kept);
+    expect(kept.story.flags).toEqual({ 'm.whisper': 24, 'm.whisper.trust': 24, 'confront.dace': 22 });
+  });
+
+  test('stage 6: a passed trial gains box.set on its day, and a done council m.box on its day; a flag set keeps its day', () => {
+    const passed = peopleWith({ 'm.test': 6 });
+    migrateOutcomes(passed);
+    expect(passed.story.flags).toEqual({ 'm.test': 6, 'box.set': 6 });
+    const council = peopleWith({ 'm.council': 41 });
+    migrateOutcomes(council);
+    expect(council.story.flags).toEqual({ 'm.council': 41, 'm.box': 41 });
+    const set = peopleWith({ 'm.test': 6, 'box.set': 5, 'm.council': 41, 'm.box': 39 });
+    migrateOutcomes(set);
+    expect(set.story.flags).toEqual({ 'm.test': 6, 'box.set': 5, 'm.council': 41, 'm.box': 39 });
+  });
+
   test('a rescue that has its outcome, no done rescue, and no flags are left as they are', () => {
     const cases: Record<string, number>[] = [{ 'm.rescue': 16, 'm.rescue.hurt': 16 }, { 'rescue.lost': 16 }, {}];
     for (const flags of cases) {

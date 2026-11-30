@@ -202,7 +202,7 @@ describe('the walk (Review Focus 3): both are in before the council opens', () =
       for (let open = openMissions(flags, day); ; open = openMissions(flags, day)) {
         const ready = open.filter((id) => (hold[id] ?? 0) <= day);
         if (ready.length === 0) break;
-        for (const id of ready) completeMission(st, id, day, id === 'rescue' ? 'home' : undefined);
+        for (const id of ready) completeMission(st, id, day, id === 'rescue' ? 'home' : id === 'whisper' ? 'trust' : undefined);
       }
     }
     return { flags, council };

@@ -10,11 +10,12 @@ import type { InputFrame } from '../../src/game/input';
 import { findInteraction, type Interaction, type UseAnchor } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
 import type { StepFrame } from '../../src/game/system';
-import { breakable, burntFlag, lookOf, setBroken } from '../../src/people/breakables';
+import { breakable, burntFlag, lookOf, setBroken, type Breakable } from '../../src/people/breakables';
 import { npcDef, type NpcId } from '../../src/people/cast';
 import type { NpcPose } from '../../src/people/routine';
 import { livePeople, newPeople, type PeopleState } from '../../src/people/state';
 import type { StagePose } from '../../src/story/director';
+import { rootBreakables } from '../../src/story/rootWalls';
 import { SALVAGE_TOAST, wreckCell } from '../../src/story/wreckSite';
 
 // The run system of breaking (stage 8, Task 6): strikes, who sees, the firebrand, the axes, the ram, ignite, Ewan at
@@ -48,6 +49,7 @@ interface RigOpts {
   remembers?: NpcId[];
   swings?: number;
   seen?: NpcId[];
+  roots?: readonly Breakable[];
 }
 
 /** A BreakSystem on seed SEED from `tp`, played as Game plays it: anchors, the use target, use, step and draw. */
@@ -86,6 +88,7 @@ function rig(start: TimePoint, o: RigOpts = {}) {
     },
     notify: (text) => void toasts.push(text),
     journalOpen: () => journal,
+    roots: o.roots,
   };
   const sys = new BreakSystem(host);
   const run = newRun();
@@ -296,6 +299,53 @@ describe('ignite', () => {
     r.frames(Math.round(BURN_SECONDS / DT) + 1);
     expect(lookOf(r.people.story.flags, 'door.healer')).toBe('burnt');
     expect(r.sys.ignite('door.healer')).toBe(false);
+  });
+});
+
+describe("stage 6's root walls", () => {
+  const ROOTS = rootBreakables(WORLD);
+  const ROOT1 = ROOTS[1];
+
+  test('a root wall burns by ignite alone, for BURN_SECONDS, and costs nobody', () => {
+    const everyone = fresh();
+    const trust = { ...everyone.trust };
+    const r = rig(at(20, 'day', 150), { people: everyone, roots: ROOTS, swings: 6 });
+    expect(r.sys.ignite('root.1')).toBe(true);
+    expect(r.sys.ignite('root.1')).toBe(false); // burning
+    expect(r.stories('fire')).toBe(1);
+    r.frames(Math.round(6.1 / DT));
+    expect(BURN_SECONDS).toBe(6);
+    expect(lookOf(r.people.story.flags, 'root.1')).toBe('burnt');
+    expect(r.people.story.flags[burntFlag('root.1')]).toBe(20);
+    expect(r.people.trust).toEqual(trust);
+    expect(r.toasts).toEqual([]);
+    expect(r.swings()).toBe(6); // the story spends the brand's swing, not the system
+    expect(r.sys.ignite('root.1')).toBe(false); // burnt
+  });
+
+  test('no anchor, no ram, no mend and no use for a root wall', () => {
+    const r = rig(at(20, 'day', 150), { roots: ROOTS, swings: 6 });
+    r.player.crouched = true;
+    r.stand(ROOT1.spot.x, ROOT1.spot.z, ROOT1.spot.yaw);
+    expect(r.sys.anchors(r.tp()).some((a) => a.target.kind === 'break' && a.target.id.startsWith('root.'))).toBe(false);
+    expect(r.sys.ram(ROOT1.at.x, ROOT1.at.z, 2)).toEqual([]);
+    const f = r.frame();
+    expect(r.sys.use({ kind: 'break', id: 'root.1', act: 'burn', prompt: '', verb: '' }, f)).toBe(true);
+    expect(r.swings()).toBe(6); // Use names no root wall: nothing was lit
+    expect(r.sys.ignite('root.1')).toBe(true);
+  });
+
+  test('a root burn still going at dawn is finished then, as fire', () => {
+    const r = rig(at(20, 'night', 200), { roots: ROOTS });
+    r.sys.ignite('root.2');
+    r.sys.onDawn(20);
+    expect(lookOf(r.people.story.flags, 'root.2')).toBe('burnt');
+    expect(r.toasts.some((t) => /root/i.test(t))).toBe(false);
+  });
+
+  test('without host.roots, a root id is no piece', () => {
+    const r = rig(at(20, 'day', 150));
+    expect(r.sys.ignite('root.1')).toBe(false);
   });
 });
 

@@ -21,6 +21,7 @@ import { DialoguePanel } from '../ui/dialogue';
 import { EndingCard } from '../ui/endingCard';
 import type { GlowView } from '../ui/glowMarks';
 import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
+import { GunHud } from '../ui/gunHud';
 import { Hud, hudDay } from '../ui/hud';
 import { Journal } from '../ui/journal';
 import { penRefusal, type SketchArgs } from '../ui/mapSketch';
@@ -205,6 +206,8 @@ export class GameUi {
   readonly nameTags: NameTags;
   /** The running duty task: what it asks, and how far along it is. */
   readonly taskHud: TaskHud;
+  /** The gun's crosshair, count and label at the exit (stage 6): hidden until the gun is up. */
+  readonly gun: GunHud;
   /** Sleeping and being caught: time stands still under it. */
   readonly blackout: Blackout;
   /** An ordinary ending's card the first time (spec 10.1), over the reload's black: the run is held while it is up. */
@@ -298,6 +301,7 @@ export class GameUi {
     this.hud = new Hud(this.root);
     this.miniMap = new MiniMap(this.root, this.tapMiniMap);
     this.taskHud = new TaskHud(this.root);
+    this.gun = new GunHud(this.root);
     this.board = new ChartBoardPanel(this.root);
     this.missionBoard = new MissionBoardPanel(this.root);
     this.journal = new Journal(this.root);

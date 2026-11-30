@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { Blackout } from '../../src/ui/overlays';
+import { Blackout, PageOverlay } from '../../src/ui/overlays';
 
 const veil = () => {
   const v = { level: 0, text: null as string | null, set(l: number) { v.level = l; }, caption(t: string | null) { v.text = t; } };
@@ -65,4 +65,24 @@ test('a reload wakes under the black (R10): no fade out starts black, holds the 
   u.level = 0.4;
   new Blackout(u, 0.6, 1.2).start(1.5, () => {});
   expect(u.level).toBe(0);
+});
+
+test('a page reads as your own: its second line says it is in your hand (stage 6)', () => {
+  // A bare stand-in for the DOM: divs that keep their text and children (glyphCanvas draws nothing without a document).
+  type Node = { className: string; textContent: string; hidden: boolean; kids: unknown[]; append(...k: unknown[]): void; replaceChildren(...k: unknown[]): void; appendChild(k: Node): Node; addEventListener(): void };
+  const make = (): Node => {
+    const n: Node = {
+      className: '', textContent: '', hidden: true, kids: [],
+      append: (...k) => void n.kids.push(...k), replaceChildren: (...k) => void (n.kids = [...k]),
+      appendChild: (k) => (n.kids.push(k), k), addEventListener: () => {},
+    };
+    return n;
+  };
+  const root = make();
+  Object.assign(root, { ownerDocument: { createElement: make } });
+  const overlay = new PageOverlay(root as unknown as HTMLElement);
+  overlay.open(4, 3, 'A hint.', 'E or move to put it away');
+  const sheet = ((root.kids[0] as Node).kids[0]) as Node;
+  const code = (sheet.kids as Node[]).find((k) => k.className === 'page-code')!;
+  expect(code.textContent).toBe('In your own hand. Glyph 4 of 6 for the way out.');
 });

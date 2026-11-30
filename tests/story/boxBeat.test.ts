@@ -1,0 +1,138 @@
+import { describe, expect, test } from 'vitest';
+import type { TimePoint } from '../../src/core/clock';
+import { worldToCell } from '../../src/core/grid';
+import type { RunState } from '../../src/core/rules';
+import { createWorld } from '../../src/core/world';
+import { livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
+import type { PropView, StoryCtx, StoryCue, StoryHud, StoryInput, StoryUse } from '../../src/story/beat';
+import { makeBoxBeats } from '../../src/story/beats/box';
+import { makeBeats } from '../../src/story/beats';
+import { BOX_REACH, RULE_TOAST, boxSite } from '../../src/story/box';
+import { F, mission } from '../../src/story/ids';
+import { newStory } from '../../src/story/state';
+
+// The box's two beats (stage 6, spec 8): set by the five after the trial's welcome, and opened the morning after the
+// exit is found, which tells the rule of twenty and completes `box`.
+
+const world = createWorld(1);
+const { at, spot } = boxSite();
+const far = { x: -40, z: 30 };
+
+interface Out {
+  cues: StoryCue[];
+  uses: StoryUse[];
+  props: PropView[];
+  hud: Partial<StoryHud>;
+}
+
+function rig(flags: Record<string, number> = {}) {
+  const people: PeopleState = livePeople(newPeople());
+  for (const [k, v] of Object.entries(flags)) setFlag(people, k, v);
+  const story = newStory();
+  const beats = makeBoxBeats();
+  return {
+    people,
+    step(tp: TimePoint, inputs: StoryInput[] = [], where: { x: number; z: number } = spot): Out {
+      const c = {
+        seed: 1, world, tp, dt: 0.1, people, runner: {}, zone: null, story, run: {} as RunState, walls: {}, poses: [], husks: [],
+        seenBy: () => false, talking: null, book: {},
+        player: { x: where.x, z: where.z, yaw: 0, cell: worldToCell(where.x, where.z), crouched: false, sprinting: false, hidden: false, inBase: true },
+      } as unknown as StoryCtx;
+      const out: Out = { cues: [], uses: [], props: [], hud: {} };
+      for (const b of beats) {
+        b.step(c, inputs, out.cues);
+        out.uses.push(...(b.uses?.(c) ?? []));
+        out.props.push(...(b.props?.(c) ?? []));
+        Object.assign(out.hud, b.hud?.(c) ?? {});
+      }
+      return out;
+    },
+  };
+}
+
+const day = (d: number, phase: TimePoint['phase'] = 'day'): TimePoint => ({ day: d, phase, t: 30 });
+const done = (id: 'welcome' | 'boxSet' | 'boxOpen', skipped = false): StoryInput => ({ kind: 'sceneDone', id, skipped });
+const scenes = (o: Out) => o.cues.filter((c): c is Extract<StoryCue, { kind: 'scene' }> => c.kind === 'scene');
+
+test('the box beats are in the story', () => {
+  const ids = makeBeats().map((b) => b.id);
+  expect(ids).toContain('box.set');
+  expect(ids).toContain('box.open');
+});
+
+describe('setting the box', () => {
+  test("the welcome's end cues boxSet once, at the box; its end, skipped or not, sets box.set that day", () => {
+    const r = rig({ [mission('test')]: 6 });
+    const first = r.step(day(6, 'dusk'), [done('welcome')], far);
+    expect(scenes(first)).toEqual([{ kind: 'scene', id: 'boxSet', site: { box: spot } }]);
+    expect(r.people.story.flags[F.boxSet]).toBeUndefined();
+    expect(scenes(r.step(day(6, 'dusk'), [], far))).toEqual([]);
+    r.step(day(6, 'dusk'), [done('boxSet', true)]);
+    expect(r.people.story.flags[F.boxSet]).toBe(6);
+    // A second welcome, with the box set, cues nothing; a later boxSet end keeps the day.
+    expect(scenes(r.step(day(7), [done('welcome')]))).toEqual([]);
+    r.step(day(8), [done('boxSet')]);
+    expect(r.people.story.flags[F.boxSet]).toBe(6);
+  });
+
+  test('watched to the end sets it too', () => {
+    const r = rig();
+    r.step(day(9, 'dusk'), [done('welcome')]);
+    r.step(day(9, 'dusk'), [done('boxSet', false)]);
+    expect(r.people.story.flags[F.boxSet]).toBe(9);
+  });
+});
+
+describe('opening the box', () => {
+  const flags = { [mission('test')]: 6, [F.boxSet]: 6, [mission('exit')]: 30 };
+
+  test('the morning after the exit is found, by day, the player at the spot gets one openBox use', () => {
+    const r = rig(flags);
+    const uses = r.step(day(31)).uses;
+    expect(uses).toEqual([{ use: 'openBox', x: at.x, z: at.z, reach: BOX_REACH, priority: 3, prompt: 'Open the box with the others', verb: 'Open' }]);
+    expect(Math.hypot(spot.x - at.x, spot.z - at.z)).toBeLessThanOrEqual(BOX_REACH);
+    expect(r.step(day(31, 'dusk')).uses).toHaveLength(1);
+  });
+
+  test('none at night, none on the day the exit is found, none before it', () => {
+    expect(rig(flags).step(day(31, 'night')).uses).toEqual([]);
+    expect(rig(flags).step(day(30)).uses).toEqual([]);
+    expect(rig({ [F.boxSet]: 6 }).step(day(31)).uses).toEqual([]);
+  });
+
+  test('the use cues boxOpen with the lid up; its end completes box and tells the rule of twenty', () => {
+    const r = rig(flags);
+    expect(r.step(day(31)).props).toEqual([{ id: 'box', state: 'shut', x: at.x, z: at.z, yaw: expect.any(Number) }]);
+    const used = r.step(day(31), [{ kind: 'use', use: 'openBox' }]);
+    expect(scenes(used)).toEqual([{ kind: 'scene', id: 'boxOpen', site: { box: spot } }]);
+    expect(used.props.map((p) => p.state)).toEqual(['open']);
+    expect(used.uses).toEqual([]); // no second opening while it plays
+    const ended = r.step(day(31), [done('boxOpen', true)]);
+    expect(r.people.story.flags[mission('box')]).toBe(31);
+    expect(ended.cues.filter((c) => c.kind === 'toast')).toEqual([{ kind: 'toast', text: RULE_TOAST }]);
+    expect(ended.props.map((p) => p.state)).toEqual(['shut']);
+    expect(ended.uses).toEqual([]);
+    expect(ended.hud.target).toBeUndefined();
+    // A stray end later toasts nothing.
+    expect(r.step(day(32), [done('boxOpen')]).cues).toEqual([]);
+  });
+
+  test('the use at night does nothing', () => {
+    const r = rig(flags);
+    const o = r.step(day(31, 'night'), [{ kind: 'use', use: 'openBox' }]);
+    expect(o.cues).toEqual([]);
+    expect(o.props.map((p) => p.state)).toEqual(['shut']);
+  });
+
+  test("the guide points at the box while the mission is open, and only then", () => {
+    expect(rig(flags).step(day(31)).hud.target).toEqual({ x: at.x, z: at.z, label: 'The box', mission: 'box' });
+    expect(rig(flags).step(day(30)).hud.target).toBeUndefined();
+  });
+
+  test('the box faces out of the Chart House (its +z front, the prop frame) toward the spot', () => {
+    const p = rig(flags).step(day(31)).props[0];
+    // Three's turn about y takes +z to (sin yaw, cos yaw).
+    expect(Math.sin(p.yaw)).toBeCloseTo((spot.x - at.x) / Math.hypot(spot.x - at.x, spot.z - at.z), 9);
+    expect(Math.cos(p.yaw)).toBeCloseTo((spot.z - at.z) / Math.hypot(spot.x - at.x, spot.z - at.z), 9);
+  });
+});

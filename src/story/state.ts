@@ -136,7 +136,12 @@ const FORECAST_DONE = 'm.forecast';
  * - a done rescue with no outcome gets one on `m.rescue`'s day: `home` when Ivo came home (`rescue.home`), else `hurt`
  *   (lost, left or alone);
  * - Ivo never dies (spec 7.1): a `dead.ivo` from a rescue lost or left goes, and `ivo.hurt` takes its day;
- * - `m.forecast` gives `m.maptube` on its day after a hurt rescue (Pell had read his marks), and goes in every case.
+ * - `m.forecast` gives `m.maptube` on its day after a hurt rescue (Pell had read his marks), and goes in every case;
+ * - a done whisper with no outcome gets one on `m.whisper`'s day: `confront` when either page was confronted out of
+ *   whoever held it (`confront.dace` or `confront.wren`), else `trust` (stage 6, spec 15);
+ * - a passed trial with no `box.set` gets it on `m.test`'s day: the box was set the day you passed;
+ * - a done council with no `m.box` gets it on `m.council`'s day: the box was opened before it.
+ * A flag already set keeps its day.
  */
 export function migrateOutcomes(people: PeopleSave): void {
   const flags = people.story.flags;
@@ -153,6 +158,15 @@ export function migrateOutcomes(people: PeopleSave): void {
     delete flags[FORECAST_DONE];
     if (hasFlag(people, outcomeFlag('rescue', 'hurt')) && !hasFlag(people, mission('maptube'))) setFlag(people, mission('maptube'), read);
   }
+  const whispered = flags[mission('whisper')];
+  const trust = outcomeFlag('whisper', 'trust'), confront = outcomeFlag('whisper', 'confront');
+  if (whispered !== undefined && !hasFlag(people, trust) && !hasFlag(people, confront)) {
+    setFlag(people, hasFlag(people, F.confrontDace) || hasFlag(people, F.confrontWren) ? confront : trust, whispered);
+  }
+  const passed = flags[mission('test')];
+  if (passed !== undefined && !hasFlag(people, F.boxSet)) setFlag(people, F.boxSet, passed);
+  const council = flags[mission('council')];
+  if (council !== undefined && !hasFlag(people, mission('box'))) setFlag(people, mission('box'), council);
 }
 
 /**

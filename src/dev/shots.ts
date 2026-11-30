@@ -37,7 +37,7 @@ import { SCENES, sceneFor } from '../story/scenes';
 import { insideGate, nearestGate, rescueSite, trapCellOk } from '../story/sites';
 import { GATE_NAMES } from '../story/targets';
 import { cacheSpot } from '../story/beats/rescue';
-import { exitSites } from '../story/beats/final';
+import { exitSites } from '../story/exitStand';
 import { socketSite, trapSpot } from '../story/beats/fire';
 import { placeShare } from '../render/maze/pure/shade';
 import { YARD_GATES, placedShare } from '../render/gfx/placedFog';
@@ -2306,7 +2306,7 @@ const emberBurrow = (tp: TimePoint): View => async (game) => {
   await untilRisen(game, RISE_LIMIT_MS);
 };
 
-/** The ending's anchors: the doorway, and the grass beyond it, as the story's own exitSites places them (story/beats/final.ts). */
+/** The ending's anchors: the doorway, and the grass beyond it, as the story's own exitSites places them (story/exitStand.ts). */
 export function endingSite(exit: ExitPlacement): SceneSite {
   return exitSites(exit);
 }

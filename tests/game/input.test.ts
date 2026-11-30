@@ -5,7 +5,7 @@ import type { TouchFrame } from '../../src/game/touch';
 
 const still: TouchFrame = {
   forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
-  skipHeld: false,
+  skipHeld: false, fire: false,
 };
 
 // Node has EventTarget but no DOM: a fake document and element are enough to drive Input.
@@ -19,6 +19,7 @@ const key = (type: 'keydown' | 'keyup', code: string, repeat = false) => {
   doc.dispatchEvent(e);
   return e;
 };
+const click = (button: number) => doc.dispatchEvent(Object.assign(new Event('mousedown'), { button }));
 const move = (movementX: number, movementY: number) =>
   doc.dispatchEvent(Object.assign(new Event('mousemove'), { movementX, movementY }));
 const setLock = (locked: boolean) => {
@@ -53,7 +54,7 @@ describe('Input', () => {
     expect(frame).not.toHaveProperty('holdBreath');
     expect(frame).toEqual({
       forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
-      pen: false, skipHeld: true,
+      pen: false, skipHeld: true, fire: false,
     });
   });
 
@@ -244,7 +245,7 @@ describe('Input', () => {
     t.frames.push({ ...still, forward: 0.5, strafe: -0.25, lookDX: 16, lookDY: -8, lantern: true, pause: true });
     expect(touched.poll()).toEqual({
       forward: 1, strafe: 0.75, sprint: false, lookDX: 16, lookDY: -8, crouch: false, interact: false, useHeld: false, lantern: true, journal: false,
-      pause: true, pen: false, skipHeld: false,
+      pause: true, pen: false, skipHeld: false, fire: false,
     });
     key('keyup', 'KeyW');
     key('keyup', 'KeyD');
@@ -281,9 +282,39 @@ describe('Input', () => {
     expect(input.poll()).toMatchObject({ forward: 1 });
   });
 
+  test('the left button under the lock is one shot a press; unlocked, the right button, or a scene, none', () => {
+    click(0); // unlocked: the click that asks for the lock is no shot
+    expect(input.poll().fire).toBe(false);
+    setLock(true);
+    click(0);
+    expect(input.poll().fire).toBe(true);
+    expect(input.poll().fire).toBe(false); // once a press
+    click(2);
+    expect(input.poll().fire).toBe(false);
+    input.filming = true;
+    click(0);
+    expect(input.poll().fire).toBe(false);
+    input.filming = false;
+    click(0);
+    input.flush(); // a pause forgets it
+    expect(input.poll().fire).toBe(false);
+    click(0);
+    setLock(false); // the lock lost before the frame: no shot carries out
+    expect(input.poll().fire).toBe(false);
+    // The touch Fire button's tap is ORed in.
+    const t = { engaged: true, frames: [{ ...still, fire: true }] as TouchFrame[], poll: () => t.frames.shift() ?? still };
+    const touched = new Input(el as unknown as HTMLElement, doc as unknown as Document, t);
+    expect(touched.poll().fire).toBe(true);
+    expect(touched.poll().fire).toBe(false);
+    touched.dispose();
+  });
+
   test('dispose stops listening', () => {
     input.dispose();
     key('keydown', 'KeyW');
     expect(input.poll().forward).toBe(0);
+    setLock(true);
+    click(0);
+    expect(input.poll().fire).toBe(false);
   });
 });
