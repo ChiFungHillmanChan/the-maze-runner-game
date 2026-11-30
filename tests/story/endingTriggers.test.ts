@@ -10,6 +10,7 @@ import { setFlag } from '../../src/people/state';
 import type { StoryCue, StoryInput, StoryUseKind } from '../../src/story/beat';
 import type { BeatsOut } from '../../src/story/beats';
 import { AGREED, MISSED_TOAST, REFUSED, RESOLVE_SECONDS } from '../../src/story/beats/exit';
+import { BELOW_FLIGHT, FOLLOW_OBJECTIVE, ROAD_SHUT_AFTER } from '../../src/story/beats/gunLine';
 import { endingOpen, recordEnding, type EndingsBook } from '../../src/story/book';
 import { boxPassword, boxSite, knownPassword } from '../../src/story/box';
 import { heartSpot, isBelow, mouthAt, sleeperSpots } from '../../src/story/burrow';
@@ -140,6 +141,12 @@ class Audit extends StoryRig {
   /** A use pressed whether or not it is offered: what a stray key would send. */
   press(kind: StoryUseKind): BeatsOut {
     return this.step([use(kind)], 0);
+  }
+
+  override held(dt = 1, inputs: readonly StoryInput[] = []): BeatsOut {
+    const out = super.held(dt, inputs);
+    this.cues.push(...out.cues);
+    return out;
   }
 }
 
@@ -290,12 +297,18 @@ const TRIGGERS: Record<EndingNo, (b: EndingsBook, seed?: number) => EndingNo[]> 
     r.use('leaveAlone');
     return r.endings;
   },
-  // The gun stolen with no way out and no way down: Ivo shot, and nothing left but the last bullet.
+  // The gun stolen with no way out and no way down: Ivo shot, and nothing left but the last bullet. With 13 in the book
+  // a Husk's home is still a way on (SL-3), so there the flight's one night is waited out, with no Husk followed, first.
   6: (b, seed = SEED) => {
     const r = at(2, b, seed);
     takeGun(r);
     shootIvo(r);
     r.step([], TRAPPED_SECONDS);
+    if (r.endings.length === 0 && b[13]) {
+      r.jump({ day: r.day, phase: 'night', t: CONFIG.FINAL.holdAt });
+      r.held(ROAD_SHUT_AFTER);
+      r.held(TRAPPED_SECONDS);
+    }
     return r.endings;
   },
   // The gun stolen with the way down known (Pell's map): Ivo shot, down at the mouth, and the first root shot.
@@ -501,12 +514,71 @@ describe('each trigger on its own, with only what it needs first in the book (sp
     expect(r.endings).toEqual([6]);
   });
 
-  test('7, as the spec words it: with the stolen gun and 13 in the book, a Husk followed home leaves its hole open, and the way down it is the heart', () => {
+  test('7, as the spec words it (needs 9 and 13): in chapter 2, with the exit not found and Pell not remembering, the stolen gun, a Husk followed home, and the first root shot', () => {
+    for (const seed of SEEDS) {
+      const r = at(2, book(9, 13), seed);
+      expect([r.done('exit'), r.done('code'), r.done(memoryId('pell'))]).toEqual([false, false, false]);
+      takeGun(r);
+      shootIvo(r);
+      // No way out and no map of Pell's: the Husks' road alone is a way on, and the flight says so.
+      r.step([], TRAPPED_SECONDS + ROAD_SHUT_AFTER);
+      expect(r.endings).toEqual([]);
+      expect(r.step([], 0).hud.objective).toBe(FOLLOW_OBJECTIVE);
+      const m = mouthAt(r.world);
+      expect(r.at(m.x, m.z).offered()).not.toContain('goDown'); // the mouth is Pell's map's: not this road
+      const hole = followHome(r);
+      expect(r.endings).toEqual([]); // 13 is in the book: the hole, and no ending
+      r.at(hole.x + 1, hole.z).use('goDown');
+      expect(isBelow(r.player.x, r.player.z)).toBe(true);
+      r.step([], 0); // the burrow's beat sees you below, a frame before the flight reads it
+      expect(r.step([], 0).hud.objective).toBe(BELOW_FLIGHT);
+      atHeart(r).use('shootHeart');
+      expect(r.endings, `seed ${seed}`).toEqual([7]);
+    }
+  });
+
+  test("7, the same road at the held night's mark: the flight holds its one night, and a Husk can still be followed home in it", () => {
+    const r = at(2, book(9, 13));
+    takeGun(r);
+    shootIvo(r);
+    const home = cellCenter(huskHomes(r.world)[FOLLOWED]);
+    r.at(home.x + 8, home.z).jump({ day: r.day, phase: 'night', t: CONFIG.FINAL.holdAt });
+    expect(r.step([], 0).rules.holdNight).toBe(true);
+    // The clock stands at the mark from here (the game's holdClock): frames of no clock time, each a step for the story.
+    r.husks.push({ id: FOLLOWED, x: home.x + 1, z: home.z, mode: 'patrol' });
+    r.held(0.1);
+    expect(r.cues).toContainEqual({ kind: 'sinkHusk', id: FOLLOWED });
+    r.husks.length = 0;
+    for (let i = 0; i < 20; i++) r.held(0.1);
+    expect(r.endings).toEqual([]);
+    r.at(home.x + 1, home.z).use('goDown');
+    expect(isBelow(r.player.x, r.player.z)).toBe(true);
+    atHeart(r).use('shootHeart');
+    expect(r.endings).toEqual([7]);
+  });
+
+  test('7, the road missed: held, with every Husk gone home and none followed, there is no way on, and the one cue follows', () => {
+    const r = at(2, book(9, 13));
+    takeGun(r);
+    shootIvo(r);
+    r.atCell(0).jump({ day: r.day, phase: 'night', t: CONFIG.FINAL.holdAt });
+    r.husks.push({ id: FOLLOWED, x: r.player.x + 20, z: r.player.z, mode: 'patrol' });
+    for (let i = 0; i < 30; i++) r.held(1);
+    expect(r.endings).toEqual([]); // a Husk is still out: the road is open
+    r.husks.length = 0;
+    r.held(ROAD_SHUT_AFTER - 0.5);
+    expect(r.endings).toEqual([]);
+    r.held(0.5);
+    r.held(TRAPPED_SECONDS);
+    expect(r.endings).toEqual([6]);
+  });
+
+  test('7 by the way out too (chapter 4, the exit found): the same Husk followed home on the run for the door', () => {
     const r = at(4, book(9, 13));
     takeGun(r);
     shootIvo(r);
     const hole = followHome(r);
-    expect(r.endings).toEqual([]); // 13 is in the book: the hole, and no ending
+    expect(r.endings).toEqual([]);
     r.at(hole.x + 1, hole.z).use('goDown');
     expect(isBelow(r.player.x, r.player.z)).toBe(true);
     atHeart(r).use('shootHeart');

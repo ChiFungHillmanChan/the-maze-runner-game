@@ -1,14 +1,17 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
 import { worldToCell } from '../../src/core/grid';
+import type { TimePoint } from '../../src/core/clock';
 import type { RunState } from '../../src/core/rules';
 import { isYard } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
 import { newPeople, setFlag } from '../../src/people/state';
-import type { PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../../src/story/beat';
+import type { HuskView, PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../../src/story/beat';
 import { YOU_FREE } from '../../src/story/beats/exit';
 import {
-  BELOW_FLIGHT, BLOCK_OBJECTIVE, DOOR_OBJECTIVE, FLIGHT_OBJECTIVE, LEAVE_ALONE, OUT_OBJECTIVE, PUT_DOWN, gunLineBeat, wayDown,
+  BELOW_FLIGHT, BLOCK_OBJECTIVE, DOOR_OBJECTIVE, FLIGHT_OBJECTIVE, FOLLOW_OBJECTIVE, LEAVE_ALONE, OUT_OBJECTIVE, PUT_DOWN, ROAD_SHUT_AFTER,
+  gunLineBeat, wayDown,
 } from '../../src/story/beats/gunLine';
 import type { EndingsBook } from '../../src/story/book';
 import { mouthAt } from '../../src/story/burrow';
@@ -56,6 +59,9 @@ interface Out {
 interface Rig {
   /** Where you stand: the block's spot until the door opens. */
   at: { x: number; z: number };
+  /** The clock, and the night's Husks: a day with none out, until a test says otherwise. */
+  tp: TimePoint;
+  husks: HuskView[];
   step(...inputs: StoryInput[]): Out;
 }
 
@@ -66,12 +72,14 @@ function rig(flags: Record<string, number> = {}, book: EndingsBook = {}, deep: D
   const beat = gunLineBeat(deep);
   const r: Rig = {
     at: SPOTS.you,
+    tp: { day: 31, phase: 'day', t: 100 },
+    husks: [],
     step(...inputs) {
       const cell = worldToCell(r.at.x, r.at.z);
       const c = {
-        seed: 1, world, tp: { day: 31, phase: 'day', t: 100 }, dt: 1, people, story, run: {} as RunState, book,
+        seed: 1, world, tp: r.tp, dt: 1, people, story, run: {} as RunState, book,
         player: { x: r.at.x, z: r.at.z, yaw: 0, cell, crouched: false, sprinting: false, hidden: false, inBase: isYard(cell) },
-        poses: [], husks: [], seenBy: () => false, talking: null,
+        poses: [], husks: r.husks, seenBy: () => false, talking: null,
       } as unknown as StoryCtx;
       const cues: StoryCue[] = [];
       beat.step(c, inputs, cues);
@@ -381,15 +389,126 @@ describe('the way down is a way on (stage 10)', () => {
     expect(r.step().hud.objective).toBe(FLIGHT_OBJECTIVE);
   });
 
-  test('Pell alone, or 13 alone, is no way on', () => {
-    for (const r of [begun(PELL), begun({}, THIRTEEN)]) {
+  test('Pell alone is no way on: without 13 in the book there is nothing below to go to', () => {
+    const r = begun(PELL);
+    r.step(atIvo);
+    silent(r.step());
+  });
+
+  test('the new objectives offer nothing of ending 6', () => {
+    for (const text of [BELOW_FLIGHT, FOLLOW_OBJECTIVE]) expect(text).not.toMatch(/\b(last|bullets?|yourself|end it)\b/i);
+  });
+});
+
+// SL-3: the endings table's own road to ending 7 ("you follow a Husk home to the first root and shoot it", needs 9 and
+// 13). With 13 in the book a Husk followed home leaves its hole open (beats/home), so that is a way on before the exit is
+// found and before Pell remembers.
+describe('a Husk followed home is a way on (SL-3)', () => {
+  const THIRTEEN: EndingsBook = { 13: { firstDay: 1, times: 1 } };
+  const HELD: TimePoint = { day: 31, phase: 'night', t: CONFIG.FINAL.holdAt };
+  const aHusk: HuskView = { id: 3, x: 200, z: 200, mode: 'patrol' };
+
+  /** Ivo shot with only 13 in the book: the flight, out in the maze. */
+  function onTheRoad(deep: DeepState = newDeep()): Rig {
+    const r = begun({}, THIRTEEN, deep);
+    expect(r.step(atIvo).cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }]);
+    return r;
+  }
+
+  test('13 alone: Ivo shot is the flight, not the silence, and the objective says to follow a Husk home', () => {
+    const deep = newDeep();
+    const r = onTheRoad(deep);
+    const all: StoryCue[] = [];
+    let flight = r.step();
+    for (let i = 0; i < 12; i++) {
+      all.push(...flight.cues);
+      flight = r.step();
+    }
+    expect(all).toEqual([]);
+    expect(flight.rules).toEqual({ holdNight: true, gatesHeld: true, exitLive: true, sleep: false });
+    expect(flight.hud).toEqual({ objective: FOLLOW_OBJECTIVE, items: 'Bullets 19', gun: null });
+    expect(FOLLOW_OBJECTIVE).toBe('Follow a Husk home.');
+    noSave(flight);
+    // The home beat is told: the Husks keep walking home at this held night's mark.
+    expect(deep.followHeld).toBe(true);
+  });
+
+  test('with the way out or the way down known too, the objective and target are theirs, and the hold stops the Husks as ever', () => {
+    for (const flags of [WAY, { [mission(memoryId('pell'))]: 30 }]) {
+      const deep = newDeep();
+      const r = begun(flags, THIRTEEN, deep);
       r.step(atIvo);
-      silent(r.step());
+      const o = r.step();
+      expect(o.hud.objective).toBe(FLIGHT_OBJECTIVE);
+      expect(o.hud.target).toBeDefined();
+      expect(deep.followHeld).toBe(false);
     }
   });
 
-  test('the new objective offers nothing of ending 6', () => {
-    expect(BELOW_FLIGHT).not.toMatch(/\b(last|bullets?|yourself|end it)\b/i);
+  test('below, after the hole, the flight is for the heart', () => {
+    const deep = newDeep();
+    const r = onTheRoad(deep);
+    deep.below = true;
+    expect(r.step().hud).toEqual({ objective: BELOW_FLIGHT, items: 'Bullets 19', gun: null });
+  });
+
+  test('the road stays open through the day, the dusk, the night and its hold, while a Husk is out', () => {
+    const r = onTheRoad();
+    for (const tp of [{ day: 31, phase: 'dusk', t: 30 }, { day: 31, phase: 'night', t: 5 }, { day: 31, phase: 'night', t: 120 }] as TimePoint[]) {
+      r.tp = tp;
+      for (let i = 0; i < 12; i++) expect(r.step().hud.objective).toBe(FOLLOW_OBJECTIVE);
+    }
+    r.tp = HELD;
+    r.husks = [aHusk];
+    for (let i = 0; i < 30; i++) expect(r.step().hud.objective).toBe(FOLLOW_OBJECTIVE);
+  });
+
+  test('held, with the last Husk gone home and no hole: after ROAD_SHUT_AFTER s there is no way on, and the one cue follows the silence', () => {
+    expect(ROAD_SHUT_AFTER).toBe(5);
+    const r = onTheRoad();
+    r.tp = HELD;
+    r.husks = [aHusk];
+    r.step();
+    r.husks = [];
+    // Short of it, the flight goes on: a Husk that sank with you close takes a moment to leave its hole.
+    for (let i = 0; i < ROAD_SHUT_AFTER - 1; i++) expect(r.step().hud.objective).toBe(FOLLOW_OBJECTIVE);
+    const shut = r.step();
+    silent(shut);
+    noSave(shut);
+    silent(r.step());
+    silent(r.step(atIvo, putDown, leaveAlone, win));
+    expect(r.step().cues).toEqual([{ kind: 'lastBullet' }]);
+    expect(r.step().cues).toEqual([]);
+  });
+
+  test('a hole left open, or being below, keeps the road open with no Husk out; and the count starts again after it', () => {
+    const deep = newDeep();
+    const r = onTheRoad(deep);
+    r.tp = HELD;
+    for (let i = 0; i < ROAD_SHUT_AFTER - 1; i++) r.step();
+    deep.sunk = { x: 0, z: 0, left: 20 };
+    for (let i = 0; i < 20; i++) expect(r.step().hud.objective).toBe(FOLLOW_OBJECTIVE);
+    deep.sunk = null;
+    deep.below = true;
+    for (let i = 0; i < 20; i++) expect(r.step().hud.objective).toBe(BELOW_FLIGHT);
+    // Up again with nothing left to follow: the whole wait once more, then the silence.
+    deep.below = false;
+    for (let i = 0; i < ROAD_SHUT_AFTER - 1; i++) expect(r.step().hud.objective).toBe(FOLLOW_OBJECTIVE);
+    silent(r.step());
+  });
+
+  test('another way on never shuts: with the way out known, a held night with no Husk out is still the flight', () => {
+    const r = begun(WAY, THIRTEEN);
+    r.step(atIvo);
+    r.tp = HELD;
+    for (let i = 0; i < 30; i++) expect(r.step().hud.objective).toBe(FLIGHT_OBJECTIVE);
+  });
+
+  test('Ivo shot when the road is already shut (the block stood into a held night, and every Husk went home): no way on', () => {
+    const r = begun({}, THIRTEEN);
+    r.tp = HELD;
+    expect(r.step(atIvo).cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }]);
+    silent(r.step());
   });
 });
 
