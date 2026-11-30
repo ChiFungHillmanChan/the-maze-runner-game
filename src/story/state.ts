@@ -2,7 +2,7 @@ import { CELL_COUNT } from '../core/grid';
 import { CAST, type NpcId } from '../people/cast';
 import { hasFlag, isWhole, LAST_DAY, setFlag, type PeopleSave } from '../people/state';
 import type { RunnerSave } from '../people/runner';
-import { mission } from './ids';
+import { F, isMissionId, mission, outcomeFlag, type MissionId } from './ids';
 import { cleanName } from './names';
 
 // What the story keeps in a save: the types, the blank one, a lenient read, a copy, and the marks an older save is given.
@@ -23,11 +23,21 @@ export interface StorySave {
   core: { cell: number } | 'carried' | null;
   items: { traps: number; swings: number };
   final: { day: number; live: boolean; column: NpcId[]; taken: NpcId[] } | null;
+  /** The mission the player pinned on the board (spec 9.8), or null for the main card. */
+  pin: MissionId | null;
+  /** The nights in a row the player greeted the dawn outside the base (Rest), 0..MAX_OUT_ROW. */
+  outRow: number;
 }
 
 export function newStory(): StorySave {
-  return { name: null, gateBlocks: 0, rescue: null, trap: null, core: null, items: { traps: 0, swings: 0 }, final: null };
+  return {
+    name: null, gateBlocks: 0, rescue: null, trap: null, core: null, items: { traps: 0, swings: 0 }, final: null, pin: null,
+    outRow: 0,
+  };
 }
+
+/** The most nights out in a row a save may count. */
+export const MAX_OUT_ROW = 99;
 
 /** The most of one carried item a save may hold. */
 const MAX_ITEMS = 99;
@@ -75,7 +85,7 @@ function readFinal(raw: unknown): StorySave['final'] {
  * A saved story block, never null and never a reason to refuse a save: a field that is damaged takes its blank value on
  * its own. A bad name is null; a block with a cell off the grid, a bad day or an unknown phase is dropped (null);
  * `gateBlocks` is clamped to 0..1000 and each item to 0..99; people the cast does not know are left out of the column
- * and the taken.
+ * and the taken. A pin that is not a mission id is null, and `outRow` is clamped to 0..MAX_OUT_ROW (missing is 0).
  */
 export function readStory(raw: unknown): StorySave {
   const out = newStory();
@@ -87,6 +97,8 @@ export function readStory(raw: unknown): StorySave {
   out.core = readCore(raw.core);
   if (isObject(raw.items)) out.items = { traps: count(raw.items.traps, MAX_ITEMS), swings: count(raw.items.swings, MAX_ITEMS) };
   out.final = readFinal(raw.final);
+  out.pin = isMissionId(raw.pin) ? raw.pin : null;
+  out.outRow = count(raw.outRow, MAX_OUT_ROW);
   return out;
 }
 
@@ -100,7 +112,22 @@ export function copyStory(s: StorySave): StorySave {
     core: s.core !== null && typeof s.core === 'object' ? { ...s.core } : s.core,
     items: { ...s.items },
     final: s.final && { ...s.final, column: [...s.final.column], taken: [...s.final.taken] },
+    pin: s.pin,
+    outRow: s.outRow,
   };
+}
+
+/**
+ * The outcome flags a save from before the mission graph lacks (spec 9.3): a done rescue with no outcome gets one on
+ * `m.rescue`'s day, `home` when Ivo came home (`rescue.home`), else `hurt` (lost, left or alone). Every save read gets
+ * it (core/save readSave); a save that has an outcome, or no done rescue, is left as it is.
+ */
+export function migrateOutcomes(people: PeopleSave): void {
+  const flags = people.story.flags;
+  const done = flags[mission('rescue')];
+  if (done === undefined) return;
+  if (hasFlag(people, outcomeFlag('rescue', 'home')) || hasFlag(people, outcomeFlag('rescue', 'hurt'))) return;
+  setFlag(people, outcomeFlag('rescue', hasFlag(people, F.home) ? 'home' : 'hurt'), done);
 }
 
 /**

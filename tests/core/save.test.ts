@@ -8,6 +8,7 @@ import { continueTime } from '../../src/game/runFlow';
 import { npcDef } from '../../src/people/cast';
 import { readBook } from '../../src/story/book';
 import { mission } from '../../src/story/ids';
+import { actFor, openMissions } from '../../src/story/missions';
 import { migrateStory, newStory, type StorySave } from '../../src/story/state';
 import { presentAt } from '../../src/people/routine';
 import { becomeRunner, grantForecast, mapStage, newRunner, runnerStatusOn, type RunnerSave } from '../../src/people/runner';
@@ -831,7 +832,8 @@ test('marks over quota never throw and never stop the game save', () => {
 describe('the story block and the dusk save (Phase 4, C26)', () => {
   const story: StorySave = {
     name: 'Ada', gateBlocks: 2, rescue: { day: 15, ivo: 10, cache: 20, slab: 30, phase: 'cached' }, trap: { cell: 40, lit: false },
-    core: 'carried', items: { traps: 1, swings: 2 }, final: { day: 41, live: true, column: ['rook'], taken: [] },
+    core: 'carried', items: { traps: 1, swings: 2 }, final: { day: 41, live: true, column: ['rook'], taken: [] }, pin: 'forecast',
+    outRow: 2,
   };
 
   test('a story block and a dusk resume round-trip through a slot, still v4', () => {
@@ -909,6 +911,51 @@ describe('the story block and the dusk save (Phase 4, C26)', () => {
     const kv = mem();
     saveSlot(kv, 3, dusk, []);
     expect(slotSummaries(kv)[2]).toEqual({ slot: 3, day: 41, seed: data.seed, evening: true });
+  });
+});
+
+describe('old saves, the pin and the nights out (stage 2, Review Focus 1)', () => {
+  /** A v4 save string as the game wrote it before the mission graph: these missions done on `day`, a story block with no pin or outRow. */
+  const oldSave = (cycle: number, done: readonly string[], day: number, extra: Record<string, number> = {}): string => {
+    const people = newPeople();
+    for (const id of done) setFlag(people, `m.${id}`, day);
+    for (const [name, d] of Object.entries(extra)) setFlag(people, name, d);
+    const story = { name: 'Ada', gateBlocks: 0, rescue: null, trap: null, core: null, items: { traps: 0, swings: 0 }, final: null };
+    return JSON.stringify({ ...data, cycle, people, story, seen: encodeRuns(data.seen) });
+  };
+  const upToRescue = ['trailer', 'arrival', 'night1', 'place', 'test', 'firstrun', 'rescue'];
+
+  test('an old save past the rescue lands on the right mission', () => {
+    const kv = mem();
+    kv.setItem(slotKey(3), oldSave(16, upToRescue, 16, { 'rescue.left': 16 }));
+    const back = loadSlot(kv, 3)!;
+    const flags = back.people.story.flags;
+    expect(flags['m.rescue.hurt']).toBe(16);
+    expect(flags['m.rescue']).toBe(16);
+    expect(back.story!.pin).toBeNull();
+    expect(back.story!.outRow).toBe(0);
+    expect(openMissions(flags, 17)).toEqual(['forecast', 'whisper']);
+    expect(actFor(flags, 17, true)).toBe(3);
+  });
+
+  test('an old save waiting on the rescue\'s window has the rescue open', () => {
+    const kv = mem();
+    kv.setItem(slotKey(3), oldSave(9, ['trailer', 'arrival', 'night1', 'place', 'test', 'firstrun'], 3));
+    const back = loadSlot(kv, 3)!;
+    expect(openMissions(back.people.story.flags, 10)).toEqual(['rescue']);
+  });
+
+  test('imports get their outcome flags too', () => {
+    const file = JSON.stringify({ kind: 'shiftwall-save', v: 4, save: JSON.parse(oldSave(16, upToRescue, 16, { 'rescue.home': 16 })), marks: [] });
+    expect(importSave(file)!.save.people.story.flags['m.rescue.home']).toBe(16);
+  });
+
+  test('Export and Import keep the pin and the nights out', () => {
+    const save: SaveData = { ...data, story: { ...newStory(), pin: 'whisper', outRow: 5 } };
+    const back = importSave(exportText(save, []))!.save;
+    expect(back.story!.pin).toBe('whisper');
+    expect(back.story!.outRow).toBe(5);
+    expect(back).toEqual(save);
   });
 });
 

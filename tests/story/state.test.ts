@@ -5,7 +5,7 @@ import { CAST } from '../../src/people/cast';
 import { becomeRunner, newRunner } from '../../src/people/runner';
 import { hasFlag, newPeople, setFlag } from '../../src/people/state';
 import { mission } from '../../src/story/ids';
-import { copyStory, migrateStory, newStory, readStory, type StorySave } from '../../src/story/state';
+import { copyStory, MAX_OUT_ROW, migrateOutcomes, migrateStory, newStory, readStory, type StorySave } from '../../src/story/state';
 
 /** A story block with every field in use. */
 const full = (): StorySave => ({
@@ -16,6 +16,8 @@ const full = (): StorySave => ({
   core: { cell: 50 },
   items: { traps: 2, swings: 5 },
   final: { day: 41, live: true, column: ['rook', 'mara'], taken: ['kit'] },
+  pin: 'forecast',
+  outRow: 2,
 });
 
 describe('readStory', () => {
@@ -71,6 +73,24 @@ describe('readStory', () => {
     expect(readStory({ ...full(), final: { day: 'x', live: true, column: [], taken: [] } }).final).toBeNull();
   });
 
+  test('a pin is a mission id or null', () => {
+    expect(readStory({ ...full(), pin: 'rescue' }).pin).toBe('rescue');
+    expect(readStory({ ...full(), pin: 'nope' }).pin).toBeNull();
+    expect(readStory({ ...full(), pin: 5 }).pin).toBeNull();
+    expect(readStory({ name: 'Ada' }).pin).toBeNull();
+  });
+
+  test('outRow is a whole count clamped to 0..99; a missing one is 0', () => {
+    const outRow = (x: unknown): number => readStory({ ...full(), outRow: x }).outRow;
+    expect(outRow(2)).toBe(2);
+    expect(outRow(-1)).toBe(0);
+    expect(outRow(1e9)).toBe(MAX_OUT_ROW);
+    expect(MAX_OUT_ROW).toBe(99);
+    expect(outRow(2.6)).toBe(3);
+    expect(outRow('x')).toBe(0);
+    expect(readStory({ name: 'Ada' }).outRow).toBe(0);
+  });
+
   test('every cast member is a known person', () => {
     const ids = CAST.map((d) => d.id);
     expect(readStory({ ...full(), final: { day: 41, live: false, column: ids, taken: [] } }).final?.column).toEqual(ids);
@@ -90,6 +110,41 @@ describe('copyStory', () => {
     expect(s).toEqual(full());
     expect(copyStory({ ...s, core: { cell: 5 } }).core).not.toBe(s.core);
     expect(copyStory(newStory())).toEqual(newStory());
+  });
+
+  test('copies the pin and the nights out', () => {
+    const c = copyStory({ ...newStory(), pin: 'whisper', outRow: 4 });
+    expect(c.pin).toBe('whisper');
+    expect(c.outRow).toBe(4);
+  });
+});
+
+describe('migrateOutcomes', () => {
+  const peopleWith = (flags: Record<string, number>) => {
+    const p = newPeople();
+    for (const [name, day] of Object.entries(flags)) setFlag(p, name, day);
+    return p;
+  };
+
+  test('a rescue done without Ivo home gains m.rescue.hurt on its day', () => {
+    const p = peopleWith({ 'm.rescue': 16, 'rescue.lost': 16 });
+    migrateOutcomes(p);
+    expect(p.story.flags).toEqual({ 'm.rescue': 16, 'rescue.lost': 16, 'm.rescue.hurt': 16 });
+  });
+
+  test('a rescue done with Ivo home gains m.rescue.home on its day', () => {
+    const p = peopleWith({ 'm.rescue': 16, 'rescue.home': 16 });
+    migrateOutcomes(p);
+    expect(p.story.flags).toEqual({ 'm.rescue': 16, 'rescue.home': 16, 'm.rescue.home': 16 });
+  });
+
+  test('a rescue that has its outcome, no done rescue, and no flags are left as they are', () => {
+    const cases: Record<string, number>[] = [{ 'm.rescue': 16, 'm.rescue.hurt': 16 }, { 'rescue.lost': 16 }, {}];
+    for (const flags of cases) {
+      const p = peopleWith(flags);
+      migrateOutcomes(p);
+      expect(p.story.flags).toEqual(flags);
+    }
   });
 });
 
