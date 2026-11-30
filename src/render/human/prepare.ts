@@ -8,11 +8,17 @@ import { normaliseRig, type HumanContact, type HumanFoot, type HumanRig } from '
 // jaw morph targets, which a shader moves in bind space, become per-vertex deltas; and each eyeball vertex holds its
 // eyeball's centre, which blink and gaze turn about. The GLB is indexed with exported normals and UVs, so none is welded
 // or recomputed (ruling R5): a UV seam stays a seam. The morph targets themselves are dropped from the geometry. The
-// material here is a placeholder: the people's material (Task 6) replaces it.
+// material here is a placeholder: the people's material (lookB's dressHuman) replaces it. For the look, each vertex also
+// holds how far it is from its part's nearest open edge (aHem, ruling R23) and, on the features part, which card it is on
+// (aCard) and, on a lash card, which of its rows (aLash): MakeHuman's brows and lash lines are alpha cards, which the
+// look cuts out, and the brows' UVs and the lashes' overlap (they map two textures), so a UV alone cannot tell them apart.
 
 /** The roles a part of a human takes, in the order `part` holds them: a material's name is its role. `spare` is unused. */
 export const HUMAN_ROLES = ['skin', 'hair', 'shirt', 'trousers', 'accent', 'features', 'eyes', 'spare'] as const;
 export type HumanRole = (typeof HUMAN_ROLES)[number];
+
+/** What aCard holds, by index: off the features part, a brow, an upper lash line, a lower lash line. */
+export const HUMAN_CARDS = ['none', 'brow', 'lashUpper', 'lashLower'] as const;
 
 /** A human, prepared: its scene, its normalised rig, and its near and far LODs (one mesh each, named lod0 and lod1). */
 export interface HumanTemplate {
@@ -23,6 +29,11 @@ export interface HumanTemplate {
 
 const LOD_NAMES = ['lod0', 'lod1'] as const;
 const EYES = HUMAN_ROLES.indexOf('eyes');
+const FEATURES = HUMAN_ROLES.indexOf('features');
+/** aHem on a part with no hem edge: a metre, far from any hem (the mockup's addHem). */
+const NO_HEM = 1;
+/** Two faces whose normals' dot is below this (more than 134 degrees apart) turn the cloth back: its edge is a hem. */
+const TURNED_BACK = -0.7;
 
 type Attribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
 
@@ -70,6 +81,173 @@ function eyeballCentres(geometries: readonly THREE.BufferGeometry[]): [THREE.Vec
 }
 
 /**
+ * Each vertex's id among the vertices of its own part at its exact place: the lowest such vertex. The topology a UV seam
+ * (or a hard normal) does not split, for finding edges only: the mesh itself stays unwelded (ruling R5).
+ */
+function weldIds(g: THREE.BufferGeometry): Int32Array {
+  const p = g.getAttribute('position'), part = g.getAttribute('part'), first = new Map<string, number>(), out = new Int32Array(p.count);
+  for (let v = 0; v < p.count; v++) {
+    const key = `${part.getX(v)} ${p.getX(v)} ${p.getY(v)} ${p.getZ(v)}`;
+    let at = first.get(key);
+    if (at === undefined) first.set(key, (at = v));
+    out[v] = at;
+  }
+  return out;
+}
+
+/**
+ * aHem (ruling R23, the mockup's addHem): each vertex's distance, in the geometry's units (metres), to the nearest hem
+ * edge of its own part, or NO_HEM on a part with none. A hem edge is an open edge, one triangle alone uses once the
+ * part's positions are welded (so a UV seam is not one), or a turned-back edge, where two triangles' faces point more
+ * than TURNED_BACK apart: MakeHuman's clothes turn a cuff, a collar or a shoe's welt back inside, so the cloth's edge you
+ * see is a fold and its open edge lies inside (Bram's sleeves run out to the wrist, 72 cm from the middle, and turn
+ * back to an open edge at 54 cm). The mockup's pack had open cuffs.
+ */
+function hemDistances(g: THREE.BufferGeometry, id: Int32Array): Float32Array {
+  const p = g.getAttribute('position'), part = g.getAttribute('part'), index = g.index!, n = p.count;
+  // Each welded edge a·n + b (a < b): how many triangles use it, and whether two that do turn back on each other.
+  const uses = new Map<number, { count: number; face: number; turned: boolean }>();
+  const normals = new Float32Array(index.count); // each triangle's face normal, at its first index's slot
+  const pa = new THREE.Vector3(), pb = new THREE.Vector3(), pc = new THREE.Vector3();
+  for (let i = 0; i < index.count; i += 3) {
+    pa.fromBufferAttribute(p, index.getX(i));
+    pb.fromBufferAttribute(p, index.getX(i + 1)).sub(pa);
+    pc.fromBufferAttribute(p, index.getX(i + 2)).sub(pa);
+    pb.cross(pc).normalize().toArray(normals, i);
+    for (let e = 0; e < 3; e++) {
+      const a = id[index.getX(i + e)], b = id[index.getX(i + ((e + 1) % 3))];
+      if (a === b) continue;
+      const key = a < b ? a * n + b : b * n + a, use = uses.get(key);
+      if (!use) { uses.set(key, { count: 1, face: i, turned: false }); continue; }
+      use.count++;
+      const f = use.face;
+      use.turned = normals[f] * normals[i] + normals[f + 1] * normals[i + 1] + normals[f + 2] * normals[i + 2] < TURNED_BACK;
+    }
+  }
+  // Each part's hem edges, as segments: ax ay az bx by bz.
+  const segments = HUMAN_ROLES.map((): number[] => []);
+  for (const [key, use] of uses) {
+    if (use.count !== 1 && !(use.count === 2 && use.turned)) continue;
+    const a = Math.floor(key / n), b = key - a * n;
+    segments[part.getX(a)].push(p.getX(a), p.getY(a), p.getZ(a), p.getX(b), p.getY(b), p.getZ(b));
+  }
+  const out = new Float32Array(n).fill(NO_HEM);
+  for (let v = 0; v < n; v++) {
+    const seg = segments[part.getX(v)];
+    if (seg.length === 0) continue;
+    const x = p.getX(v), y = p.getY(v), z = p.getZ(v);
+    let best = Infinity;
+    for (let s = 0; s < seg.length && best > 0; s += 6) {
+      const ax = seg[s], ay = seg[s + 1], az = seg[s + 2], dx = seg[s + 3] - ax, dy = seg[s + 4] - ay, dz = seg[s + 5] - az;
+      const l = dx * dx + dy * dy + dz * dz;
+      const t = l > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / l)) : 0;
+      const ex = ax + dx * t - x, ey = ay + dy * t - y, ez = az + dz * t - z;
+      best = Math.min(best, ex * ex + ey * ey + ez * ez);
+    }
+    out[v] = Math.sqrt(best);
+  }
+  return out;
+}
+
+/**
+ * aCard: the features part's cards (its pieces, joined through welded places), on each side (the sign of a card's
+ * centroid's x) the highest a brow, the next the upper lash line, the next the lower; 0 off the features part. A LOD may
+ * have the brows alone (LOD1) or the brows and the upper lashes; more than three cards a side is no MakeHuman face's.
+ */
+function cardKinds(g: THREE.BufferGeometry, id: Int32Array): Uint8Array {
+  const p = g.getAttribute('position'), part = g.getAttribute('part'), index = g.index!;
+  const parent = new Int32Array(p.count).map((_, i) => i);
+  const find = (a: number): number => {
+    while (parent[a] !== a) a = parent[a] = parent[parent[a]];
+    return a;
+  };
+  for (let i = 0; i < index.count; i += 3) {
+    const a = id[index.getX(i)];
+    if (part.getX(a) !== FEATURES) continue;
+    for (let e = 1; e < 3; e++) parent[find(id[index.getX(i + e)])] = find(a);
+  }
+  const cards = new Map<number, { x: number; y: number; n: number }>();
+  for (let v = 0; v < p.count; v++) {
+    if (part.getX(v) !== FEATURES) continue;
+    const root = find(id[v]), c = cards.get(root) ?? { x: 0, y: 0, n: 0 };
+    c.x += p.getX(v); c.y += p.getY(v); c.n++;
+    cards.set(root, c);
+  }
+  const kind = new Map<number, number>();
+  for (const side of [-1, 1]) {
+    const mine = [...cards].filter(([, c]) => Math.sign(c.x) === side).sort((a, b) => b[1].y / b[1].n - a[1].y / a[1].n);
+    if (mine.length > HUMAN_CARDS.length - 1) throw new Error(`prepareHuman: ${mine.length} features cards on one side, not a brow and two lash lines`);
+    mine.forEach(([root], i) => kind.set(root, i + 1));
+  }
+  const out = new Uint8Array(p.count);
+  for (let v = 0; v < p.count; v++) if (part.getX(v) === FEATURES) out[v] = kind.get(find(id[v])) ?? 0;
+  return out;
+}
+
+/**
+ * aLash: on each lash card (aCard 2 or 3), its rows from the root (0, where it meets the lid) to the tip (1), as a
+ * normalised byte; 0 elsewhere. A card is a strip of rows. The root row is found as the strip's boundary vertices
+ * nearer the eyeball than their neighbours are; each vertex's row is its edge hops from it (a quad's diagonal joins
+ * the next row, so a hop is a row), over the tip row's. Throws on a lash card with no eyeball on its side.
+ */
+function lashRows(g: THREE.BufferGeometry, id: Int32Array, cards: Uint8Array): Uint8Array {
+  const p = g.getAttribute('position'), part = g.getAttribute('part'), centre = g.getAttribute('eyeCentre'), index = g.index!;
+  const eye = new Map<number, THREE.Vector3>();
+  for (let v = 0; v < p.count; v++) if (part.getX(v) === EYES) eye.set(Math.sign(p.getX(v)), new THREE.Vector3().fromBufferAttribute(centre, v));
+  const out = new Uint8Array(p.count);
+  const lash = (v: number): boolean => cards[v] >= 2;
+  // The lash cards' welded edges: neighbours, and the open ones (one triangle uses them).
+  const near = new Map<number, Set<number>>(), uses = new Map<string, number>();
+  for (let i = 0; i < index.count; i += 3) {
+    if (!lash(index.getX(i))) continue;
+    for (let e = 0; e < 3; e++) {
+      const a = id[index.getX(i + e)], b = id[index.getX(i + ((e + 1) % 3))];
+      if (a === b) continue;
+      for (const [x, y] of [[a, b], [b, a]]) near.set(x, (near.get(x) ?? new Set()).add(y));
+      const key = a < b ? `${a} ${b}` : `${b} ${a}`;
+      uses.set(key, (uses.get(key) ?? 0) + 1);
+    }
+  }
+  const edge = new Set<number>();
+  for (const [key, n] of uses) if (n === 1) for (const v of key.split(' ')) edge.add(Number(v));
+  const away = new Map<number, number>(); // welded vertex → its distance from its side's eyeball centre
+  for (const v of near.keys()) {
+    const centreOf = eye.get(Math.sign(p.getX(v)));
+    if (!centreOf) throw new Error('prepareHuman: a lash card with no eyeball on its side');
+    away.set(v, new THREE.Vector3().fromBufferAttribute(p, v).distanceTo(centreOf));
+  }
+  // Root: on the boundary, and nearer the eye than its neighbours on average. Then hops, breadth first, per card.
+  const hops = new Map<number, number>();
+  let front: number[] = [];
+  for (const [v, ns] of near) {
+    if (!edge.has(v)) continue;
+    let sum = 0;
+    for (const w of ns) sum += away.get(w)!;
+    if (away.get(v)! < sum / ns.size) { hops.set(v, 0); front.push(v); }
+  }
+  while (front.length > 0) {
+    const next: number[] = [];
+    for (const v of front) for (const w of near.get(v)!) if (!hops.has(w)) { hops.set(w, hops.get(v)! + 1); next.push(w); }
+    front = next;
+  }
+  // Each card's tip row: the most hops three or more of its vertices have (a corner the root test missed can lie a hop
+  // further, and is held at the tip). Cards are told apart by kind and side (one card each).
+  const count = new Map<string, number>(), cardKey = (v: number): string => `${cards[v]} ${Math.sign(p.getX(v))}`;
+  for (const [v, h] of hops) count.set(`${cardKey(v)} ${h}`, (count.get(`${cardKey(v)} ${h}`) ?? 0) + 1);
+  const tip = new Map<string, number>();
+  for (const [key, n] of count) {
+    const at = key.lastIndexOf(' '), card = key.slice(0, at), h = Number(key.slice(at + 1));
+    if (n >= 3) tip.set(card, Math.max(tip.get(card) ?? 0, h));
+  }
+  for (let v = 0; v < p.count; v++) {
+    if (!lash(v)) continue;
+    const m = tip.get(cardKey(id[v])) ?? 0;
+    out[v] = m > 0 ? Math.round(255 * Math.min(1, (hops.get(id[v]) ?? 0) / m)) : 0;
+  }
+  return out;
+}
+
+/**
  * One LOD's primitives as one SkinnedMesh on their skeleton, in the primitives' order, in place of the LOD's node. Its
  * jaw delta is zero unless `talks`: a far person does not talk.
  */
@@ -111,6 +289,11 @@ function mergeLod(scene: THREE.Object3D, name: (typeof LOD_NAMES)[number], talks
   if (!merged) throw new Error(`prepareHuman: the parts of ${name} would not merge`);
   for (const g of geometries) g.dispose();
   for (const m of prims) m.geometry.dispose();
+  const id = weldIds(merged);
+  merged.setAttribute('aHem', new THREE.BufferAttribute(hemDistances(merged, id), 1));
+  const cards = cardKinds(merged, id);
+  merged.setAttribute('aCard', new THREE.BufferAttribute(cards, 1));
+  merged.setAttribute('aLash', new THREE.BufferAttribute(lashRows(merged, id, cards), 1, true));
 
   const mesh = new THREE.SkinnedMesh(merged, new THREE.MeshStandardMaterial({ name: 'human' }));
   mesh.name = name;
@@ -129,7 +312,11 @@ function mergeLod(scene: THREE.Object3D, name: (typeof LOD_NAMES)[number], talks
  * position, normal, uv, skinIndex, skinWeight, `part` (the index of the vertex's material's name in HUMAN_ROLES, Uint8),
  * `blinkDelta` and `jawDelta` (the morph targets of those names, relative, in the geometry's own space, three floats a
  * vertex) and `eyeCentre` (an eye vertex's own eyeball's centroid, left or right by the sign of x; zero on every other
- * vertex). LOD1's jawDelta is all zero. The morph targets are not kept. The rig is normalised on the merged meshes.
+ * vertex), `aHem` (metres to the nearest hem of the vertex's part, an open or a turned-back edge of its welded
+ * positions: a float a vertex, 1 on a part with none), `aCard` (HUMAN_CARDS: which features card a vertex is on, 0
+ * off the features part; Uint8) and `aLash` (on a lash card, its row from the root, 0, to the tip, 1; a normalised
+ * Uint8, 0 elsewhere).
+ * LOD1's jawDelta is all zero. The morph targets are not kept. The rig is normalised on the merged meshes.
  */
 export function prepareHuman(gltfScene: THREE.Object3D): HumanTemplate {
   gltfScene.updateMatrixWorld(true);
