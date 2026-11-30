@@ -78,6 +78,12 @@ const CORE_X = CORE_AT[0] - PIV.waist[0], CORE_Y = CORE_AT[1] - PIV.waist[1], CO
 
 /** Each part's joint's matrixWorld in the figure's frame, rows [R | t]: the scratch, made once. */
 const W = new Float64Array(JOINT_LEN * JOINT_FLOATS);
+/**
+ * The angle the next turn takes. The turns and the limbs read their angles from here and from the pose, never as
+ * arguments: V8 boxes a double passed to a call it doesn't inline, which was about 18 short-lived objects per figure
+ * per frame. Set ANG[0], then call the turn.
+ */
+const ANG = new Float64Array(1);
 
 // ---- per call
 /** W[d] = W[p] · T(OFFSET[d]): the joint placed at its pivot less its parent's, not yet turned. */
@@ -89,17 +95,17 @@ function place(d: number, p: number): void {
     W[q + 3] = m0 * x + m1 * y + m2 * z + W[o + 3];
   }
 }
-/** W[d]'s turn times a turn of `a` about its own x (three's Euler: R = Rx · Ry · Rz for XYZ, Ry · Rx · Rz for YXZ). */
-function turnX(d: number, a: number): void {
-  const c = Math.cos(a), s = Math.sin(a);
+/** W[d]'s turn times a turn of ANG[0] about its own x (three's Euler: R = Rx · Ry · Rz for XYZ, Ry · Rx · Rz for YXZ). */
+function turnX(d: number): void {
+  const a = ANG[0], c = Math.cos(a), s = Math.sin(a);
   for (let r = 0; r < 3; r++) { const i = d * 12 + r * 4, u = W[i + 1], v = W[i + 2]; W[i + 1] = u * c + v * s; W[i + 2] = v * c - u * s; }
 }
-function turnY(d: number, a: number): void {
-  const c = Math.cos(a), s = Math.sin(a);
+function turnY(d: number): void {
+  const a = ANG[0], c = Math.cos(a), s = Math.sin(a);
   for (let r = 0; r < 3; r++) { const i = d * 12 + r * 4, u = W[i], v = W[i + 2]; W[i] = u * c - v * s; W[i + 2] = u * s + v * c; }
 }
-function turnZ(d: number, a: number): void {
-  const c = Math.cos(a), s = Math.sin(a);
+function turnZ(d: number): void {
+  const a = ANG[0], c = Math.cos(a), s = Math.sin(a);
   for (let r = 0; r < 3; r++) { const i = d * 12 + r * 4, u = W[i], v = W[i + 1]; W[i] = u * c + v * s; W[i + 1] = v * c - u * s; }
 }
 /** The pelvis under the sink, and the waist: what the torso, the head and the arms hang from. */
@@ -108,28 +114,29 @@ function body(pose: Float32Array, at: number): void {
   W[o] = 1; W[o + 1] = 0; W[o + 2] = 0; W[o + 3] = 0;
   W[o + 4] = 0; W[o + 5] = 1; W[o + 6] = 0; W[o + 7] = PIV.pelvis[1] + pose[at + P.bob] - pose[at + P.sink] * RIG.bury;
   W[o + 8] = 0; W[o + 9] = 0; W[o + 10] = 1; W[o + 11] = -pose[at + P.fwd];
-  turnX(PELVIS, -pose[at + P.bodyPitch]);
-  turnZ(PELVIS, pose[at + P.bodyRoll]);
+  ANG[0] = -pose[at + P.bodyPitch]; turnX(PELVIS);
+  ANG[0] = pose[at + P.bodyRoll]; turnZ(PELVIS);
   place(TORSO, PELVIS);
-  turnX(TORSO, -pose[at + P.waist]);
+  ANG[0] = -pose[at + P.waist]; turnX(TORSO);
 }
-/** An arm from the waist: the shoulder turned (x, 0, z), the elbow bent by e. */
-function arm(upper: number, fore: number, x: number, z: number, e: number): void {
+/** An arm from the waist: the shoulder turned (pose[ix], 0, zs · pose[iz]), the elbow bent by pose[ie]. */
+function arm(upper: number, fore: number, pose: Float32Array, at: number, ix: number, iz: number, zs: number, ie: number): void {
   place(upper, TORSO);
-  turnX(upper, x);
-  turnZ(upper, z);
+  ANG[0] = pose[at + ix]; turnX(upper);
+  ANG[0] = zs * pose[at + iz]; turnZ(upper);
   place(fore, upper);
-  turnX(fore, e);
+  ANG[0] = pose[at + ie]; turnX(fore);
 }
-/** A leg from the pelvis: the counter-roll and the hip, the knee, the ankle keeping the foot level. */
-function leg(thigh: number, shin: number, foot: number, roll: number, pitch: number, hip: number, knee: number): void {
+/** A leg from the pelvis, read from the pose: the counter-roll and the hip (ih), the knee (ik), the ankle keeping the foot level. */
+function leg(thigh: number, shin: number, foot: number, pose: Float32Array, at: number, ih: number, ik: number): void {
+  const roll = pose[at + P.bodyRoll], pitch = pose[at + P.bodyPitch], hip = pose[at + ih], knee = pose[at + ik];
   place(thigh, PELVIS);
-  turnZ(thigh, -roll);
-  turnX(thigh, hip);
+  ANG[0] = -roll; turnZ(thigh);
+  ANG[0] = hip; turnX(thigh);
   place(shin, thigh);
-  turnX(shin, -knee);
+  ANG[0] = -knee; turnX(shin);
   place(foot, shin);
-  turnX(foot, Math.min(1.0, Math.max(-1.0, -(hip - pitch - knee))));
+  ANG[0] = Math.min(1.0, Math.max(-1.0, -(hip - pitch - knee))); turnX(foot);
 }
 /** Part p's transform into out at `at`: its joint's world times the inverse of its bind, so t less R · pivot. */
 function unbind(p: number, out: Float32Array, at: number): void {
@@ -145,16 +152,15 @@ function unbind(p: number, out: Float32Array, at: number): void {
  * into out[outAt..outAt + POSED_FLOATS), JOINTS order, each three rows of [R | t]. The pose's crack is not read.
  */
 export function composeJoints(pose: Float32Array, poseAt: number, out: Float32Array, outAt: number): void {
-  const pitch = pose[poseAt + P.bodyPitch], roll = pose[poseAt + P.bodyRoll];
   body(pose, poseAt);
   place(HEAD, TORSO);
-  turnY(HEAD, pose[poseAt + P.neckY]);
-  turnX(HEAD, -pose[poseAt + P.neckX]);
-  turnZ(HEAD, pose[poseAt + P.neckZ]);
-  arm(PART.upperL, PART.foreL, pose[poseAt + P.shoulderLX], -pose[poseAt + P.shoulderLZ], pose[poseAt + P.elbowL]);
-  arm(PART.upperR, PART.foreR, pose[poseAt + P.shoulderRX], pose[poseAt + P.shoulderRZ], pose[poseAt + P.elbowR]);
-  leg(PART.thighL, PART.shinL, PART.footL, roll, pitch, pose[poseAt + P.hipL], pose[poseAt + P.kneeL]);
-  leg(PART.thighR, PART.shinR, PART.footR, roll, pitch, pose[poseAt + P.hipR], pose[poseAt + P.kneeR]);
+  ANG[0] = pose[poseAt + P.neckY]; turnY(HEAD);
+  ANG[0] = -pose[poseAt + P.neckX]; turnX(HEAD);
+  ANG[0] = pose[poseAt + P.neckZ]; turnZ(HEAD);
+  arm(PART.upperL, PART.foreL, pose, poseAt, P.shoulderLX, P.shoulderLZ, -1, P.elbowL);
+  arm(PART.upperR, PART.foreR, pose, poseAt, P.shoulderRX, P.shoulderRZ, 1, P.elbowR);
+  leg(PART.thighL, PART.shinL, PART.footL, pose, poseAt, P.hipL, P.kneeL);
+  leg(PART.thighR, PART.shinR, PART.footR, pose, poseAt, P.hipR, P.kneeR);
   for (let p = 0; p < JOINT_LEN; p++) unbind(p, out, outAt + p * 12);
 }
 
