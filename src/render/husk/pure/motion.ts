@@ -189,22 +189,83 @@ function phash(n: number, s: number): number {
   return (h >>> 0) / 4294967296;
 }
 
-/** a's 20 numbers into out. */
+/** a's 20 numbers into out, field by field (see clampPose: no computed-key writes on the per-frame path). */
 export function copyPose(a: Pose, out: Pose): Pose {
-  for (let i = 0; i < POSE_KEYS.length; i++) out[POSE_KEYS[i]] = a[POSE_KEYS[i]];
+  out.hipL = a.hipL;
+  out.hipR = a.hipR;
+  out.kneeL = a.kneeL;
+  out.kneeR = a.kneeR;
+  out.shoulderLX = a.shoulderLX;
+  out.shoulderLZ = a.shoulderLZ;
+  out.shoulderRX = a.shoulderRX;
+  out.shoulderRZ = a.shoulderRZ;
+  out.elbowL = a.elbowL;
+  out.elbowR = a.elbowR;
+  out.waist = a.waist;
+  out.neckX = a.neckX;
+  out.neckY = a.neckY;
+  out.neckZ = a.neckZ;
+  out.bodyPitch = a.bodyPitch;
+  out.bodyRoll = a.bodyRoll;
+  out.bob = a.bob;
+  out.fwd = a.fwd;
+  out.crack = a.crack;
+  out.sink = a.sink;
   return out;
 }
 /** A smooth 0..1 over a blend of `dur` s. */
 export function blendWeight(t: number, dur: number): number { return dur <= 0 ? 1 : ss(0, dur, t); }
 /** a toward b by w, channel by channel. */
 export function crossfade(a: Pose, b: Pose, w: number, out: Pose): Pose {
-  for (let i = 0; i < POSE_KEYS.length; i++) { const k = POSE_KEYS[i]; out[k] = a[k] + (b[k] - a[k]) * w; }
+  out.hipL = a.hipL + (b.hipL - a.hipL) * w;
+  out.hipR = a.hipR + (b.hipR - a.hipR) * w;
+  out.kneeL = a.kneeL + (b.kneeL - a.kneeL) * w;
+  out.kneeR = a.kneeR + (b.kneeR - a.kneeR) * w;
+  out.shoulderLX = a.shoulderLX + (b.shoulderLX - a.shoulderLX) * w;
+  out.shoulderLZ = a.shoulderLZ + (b.shoulderLZ - a.shoulderLZ) * w;
+  out.shoulderRX = a.shoulderRX + (b.shoulderRX - a.shoulderRX) * w;
+  out.shoulderRZ = a.shoulderRZ + (b.shoulderRZ - a.shoulderRZ) * w;
+  out.elbowL = a.elbowL + (b.elbowL - a.elbowL) * w;
+  out.elbowR = a.elbowR + (b.elbowR - a.elbowR) * w;
+  out.waist = a.waist + (b.waist - a.waist) * w;
+  out.neckX = a.neckX + (b.neckX - a.neckX) * w;
+  out.neckY = a.neckY + (b.neckY - a.neckY) * w;
+  out.neckZ = a.neckZ + (b.neckZ - a.neckZ) * w;
+  out.bodyPitch = a.bodyPitch + (b.bodyPitch - a.bodyPitch) * w;
+  out.bodyRoll = a.bodyRoll + (b.bodyRoll - a.bodyRoll) * w;
+  out.bob = a.bob + (b.bob - a.bob) * w;
+  out.fwd = a.fwd + (b.fwd - a.fwd) * w;
+  out.crack = a.crack + (b.crack - a.crack) * w;
+  out.sink = a.sink + (b.sink - a.sink) * w;
   return out;
 }
-function clampPose(o: Pose): Pose {
-  for (let i = 0; i < POSE_KEYS.length; i++) {
-    const k = POSE_KEYS[i], L = POSE_LIMITS[k]; const v = o[k]; o[k] = Number.isFinite(v) ? clampN(v, L[0], L[1]) : 0;
-  }
+/**
+ * Each channel into its POSE_LIMITS, 0 if not finite. Field by field, as copyPose and crossfade: a computed-key write
+ * (`o[POSE_KEYS[i]] = v`) stores each double as a new heap number in V8, about half the walking Husk's garbage.
+ */
+export function clampPose(o: Pose): Pose {
+  const L = POSE_LIMITS;
+  let v: number;
+  v = o.hipL; o.hipL = Number.isFinite(v) ? Math.min(L.hipL[1], Math.max(L.hipL[0], v)) : 0;
+  v = o.hipR; o.hipR = Number.isFinite(v) ? Math.min(L.hipR[1], Math.max(L.hipR[0], v)) : 0;
+  v = o.kneeL; o.kneeL = Number.isFinite(v) ? Math.min(L.kneeL[1], Math.max(L.kneeL[0], v)) : 0;
+  v = o.kneeR; o.kneeR = Number.isFinite(v) ? Math.min(L.kneeR[1], Math.max(L.kneeR[0], v)) : 0;
+  v = o.shoulderLX; o.shoulderLX = Number.isFinite(v) ? Math.min(L.shoulderLX[1], Math.max(L.shoulderLX[0], v)) : 0;
+  v = o.shoulderLZ; o.shoulderLZ = Number.isFinite(v) ? Math.min(L.shoulderLZ[1], Math.max(L.shoulderLZ[0], v)) : 0;
+  v = o.shoulderRX; o.shoulderRX = Number.isFinite(v) ? Math.min(L.shoulderRX[1], Math.max(L.shoulderRX[0], v)) : 0;
+  v = o.shoulderRZ; o.shoulderRZ = Number.isFinite(v) ? Math.min(L.shoulderRZ[1], Math.max(L.shoulderRZ[0], v)) : 0;
+  v = o.elbowL; o.elbowL = Number.isFinite(v) ? Math.min(L.elbowL[1], Math.max(L.elbowL[0], v)) : 0;
+  v = o.elbowR; o.elbowR = Number.isFinite(v) ? Math.min(L.elbowR[1], Math.max(L.elbowR[0], v)) : 0;
+  v = o.waist; o.waist = Number.isFinite(v) ? Math.min(L.waist[1], Math.max(L.waist[0], v)) : 0;
+  v = o.neckX; o.neckX = Number.isFinite(v) ? Math.min(L.neckX[1], Math.max(L.neckX[0], v)) : 0;
+  v = o.neckY; o.neckY = Number.isFinite(v) ? Math.min(L.neckY[1], Math.max(L.neckY[0], v)) : 0;
+  v = o.neckZ; o.neckZ = Number.isFinite(v) ? Math.min(L.neckZ[1], Math.max(L.neckZ[0], v)) : 0;
+  v = o.bodyPitch; o.bodyPitch = Number.isFinite(v) ? Math.min(L.bodyPitch[1], Math.max(L.bodyPitch[0], v)) : 0;
+  v = o.bodyRoll; o.bodyRoll = Number.isFinite(v) ? Math.min(L.bodyRoll[1], Math.max(L.bodyRoll[0], v)) : 0;
+  v = o.bob; o.bob = Number.isFinite(v) ? Math.min(L.bob[1], Math.max(L.bob[0], v)) : 0;
+  v = o.fwd; o.fwd = Number.isFinite(v) ? Math.min(L.fwd[1], Math.max(L.fwd[0], v)) : 0;
+  v = o.crack; o.crack = Number.isFinite(v) ? Math.min(L.crack[1], Math.max(L.crack[0], v)) : 0;
+  v = o.sink; o.sink = Number.isFinite(v) ? Math.min(L.sink[1], Math.max(L.sink[0], v)) : 0;
   return o;
 }
 /** The pose's 20 numbers into out from `offset`, in POSE_KEYS order (P holds each one's index). */
