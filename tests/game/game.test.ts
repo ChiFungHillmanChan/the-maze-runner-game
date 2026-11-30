@@ -1559,6 +1559,31 @@ describe('the story wired in (Task 12)', () => {
     expect(c.game.cutscene.filming()).toBe(false);
   });
 
+  test("Found, once seen, is in the start save though Rook's first talk was left by Esc: a death on day 1 reloads into play, not into the scene", () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    expect(hasFlag(loadSlot(r.kv, 3)!.people, mission('trailer'))).toBe(false);
+    // Found has played to its end (the opening beat marks it), and Rook's talk was left with nothing told: no arrival.
+    setFlag(g.people, mission('trailer'), 1);
+    const writes = r.writes();
+    r.tick();
+    expect(r.writes()).toBeGreaterThan(writes);
+    const start = loadSlot(r.kv, 3)!;
+    expect(start.cycle).toBe(0);
+    expect(hasFlag(start.people, mission('trailer'))).toBe(true);
+    expect(hasFlag(start.people, mission('arrival'))).toBe(false);
+    expect(g.lastSave).toMatchObject({ cycle: 0 });
+    // The reload a day-1 death makes, with the story's own beats: no Found, and Rook is still there to be heard.
+    g.stop();
+    fakes.story.make = fakes.story.real;
+    const c = rig({ save: start, kv: r.kv });
+    const play = vi.spyOn(c.game.cutscene, 'play');
+    for (let i = 0; i < 20; i++) c.tick();
+    expect(play.mock.calls.map(([call]) => call.id)).not.toContain('found');
+    expect(c.game.cutscene.filming()).toBe(false);
+    expect(hasFlag(c.game.people, mission('arrival'))).toBe(false);
+  });
+
   test("the end ends the run won and keeps the slot as it was (an exit ending's retry): no dusk save is written (stage 6)", () => {
     const r = rig({ book: seen(1) }), g = r.game;
     r.tick(0);

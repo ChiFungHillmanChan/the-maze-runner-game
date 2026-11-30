@@ -18,8 +18,8 @@ export const WATCHERS: readonly NpcId[] = CAST.filter((d) => d.arrivesOn === und
 /**
  * The opening: Found on a new game's first day, then Rook's talk. Only day 1 plays it, and a save that has seen it (or
  * one past it) carries the mark. `asked` is this run's memory that the scene was already cued, so a frame that finds it
- * still unseen does not cue it again; a reload starts it fresh, which is right, as no save is taken until the opening is
- * over.
+ * still unseen does not cue it again; a reload starts it fresh, which is right, as no save is taken until Found is
+ * over (the start save is written again then, and at the arrival: game/story).
  */
 function openingBeat(): Beat {
   const asked = { found: false };

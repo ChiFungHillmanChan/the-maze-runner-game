@@ -675,6 +675,31 @@ test('once the arrival is done the start save is written again, once; a run past
   expect(past.parts.rewriteStart).not.toHaveBeenCalled();
 });
 
+test("once Found is over the start save is written again, before Rook's rules are heard: a day-1 reload never plays it twice", () => {
+  // Rook's first talk can be left by Esc, with the arrival still open: the scene was seen all the same.
+  const r = rig({ beats: [] });
+  r.step();
+  expect(r.parts.rewriteStart).not.toHaveBeenCalled();
+  setFlag(r.people, mission('trailer'), 1);
+  r.step();
+  r.step();
+  expect(r.parts.rewriteStart).toHaveBeenCalledOnce();
+  // The arrival, done later, is written too, once.
+  setFlag(r.people, mission('arrival'), 1);
+  r.step();
+  r.step();
+  expect(r.parts.rewriteStart).toHaveBeenCalledTimes(2);
+  // A run that starts with Found seen writes nothing until the arrival is done.
+  const seen = newPeople();
+  setFlag(seen, mission('trailer'), 1);
+  const back = rig({ beats: [], people: livePeople(seen) });
+  back.step();
+  expect(back.parts.rewriteStart).not.toHaveBeenCalled();
+  setFlag(back.people, mission('arrival'), 1);
+  back.step();
+  expect(back.parts.rewriteStart).toHaveBeenCalledOnce();
+});
+
 test('the talks read the live story: Rook offers the council in Act 4, and his Act 2 talk knows Ivo came home', () => {
   const runner = newRunner();
   becomeRunner(runner, 3, 25);

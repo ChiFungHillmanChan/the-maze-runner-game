@@ -1,6 +1,6 @@
 import type { ClockEvent, TimePoint } from '../core/clock';
 import { runnerStatusOn } from '../people/runner';
-import { hasFlag } from '../people/state';
+import { hasFlag, type PeopleState } from '../people/state';
 import { createBeyond } from '../render/beyond';
 import { FREE_RULES, type Beat, type PropView, type StoryCtx, type StoryCue, type StoryInput, type StoryRules } from '../story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../story/beats/index';
@@ -51,6 +51,9 @@ export function mergeProps(beats: readonly PropView[], scene: readonly PropView[
   return [...beats.filter((p) => !named.has(p.id)), ...scene];
 }
 
+/** The opening's marks a save can hold: Found seen (its mission), and the arrival done. */
+const openingSeen = (p: PeopleState): number => Number(hasFlag(p, mission('trailer'))) + Number(hasFlag(p, mission('arrival')));
+
 export class StorySystem implements RunSystem {
   private readonly director = new Director();
   /** What the run raised since the last step (slams, test events, uses, signals, scenes done, the name): the next batch. */
@@ -63,8 +66,12 @@ export class StorySystem implements RunSystem {
    * `at` (burnHideAt) or its end, whichever comes first, and until it is over; null with none.
    */
   private burning: { id: number; started: boolean; at: number; hidden: boolean } | null = null;
-  /** The New Game's start save already holds the arrival (P4-PF12), or the run started past it. */
-  private arrivalSaved: boolean;
+  /**
+   * How much of the opening the New Game's start save already holds (P4-PF12), or the run started with: Found seen,
+   * and the arrival done. Each is written as it happens, since Rook's first talk can be left with nothing told, and a
+   * death on day 1 then reloads a save that must know Found was seen.
+   */
+  private openingSaved: number;
   /** The grass slope and dawn sky beyond the exit door (render/beyond), in the scene from the start and hidden until the ending. */
   private readonly beyond: ReturnType<typeof createBeyond>;
   /**
@@ -132,7 +139,7 @@ export class StorySystem implements RunSystem {
     });
     this.beyond = createBeyond(p.world.exit);
     p.kit.scene.add(this.beyond.group);
-    this.arrivalSaved = hasFlag(people.state, mission('arrival'));
+    this.openingSaved = openingSeen(people.state);
     this.nameOwed = story.name === null && hasFlag(people.state, mission('test'));
     this.setAct();
   }
@@ -339,8 +346,9 @@ export class StorySystem implements RunSystem {
     const out = (this.out = runBeats(this.beats, c, inputs));
     this.setAct();
     this.carryOut(out.cues);
-    if (!this.arrivalSaved && hasFlag(c.people, mission('arrival'))) {
-      this.arrivalSaved = true;
+    const seen = openingSeen(c.people);
+    if (seen > this.openingSaved) {
+      this.openingSaved = seen;
       this.p.rewriteStart();
     }
   }
