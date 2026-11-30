@@ -3,7 +3,9 @@ import type { PlayerBody } from '../core/save';
 import { hashKey } from '../core/rng';
 import type { BodyId, Palette } from '../people/bodies';
 import { blinkAmount } from '../people/faces';
-import { disposePerson, figureYaw, makePerson, proportionBones, type CharacterKit } from './characters';
+import {
+  applyProportions, disposePerson, figureYaw, makePerson, proportionBones, type CharacterKit, type ProportionBones,
+} from './characters';
 import { disposeBodyMaterial, dressPerson, setFaceHidden } from './figure/bodyMaterial';
 import { FaceLayer, faceAnchor, faceLook, type FaceLook } from './figure/faceLayer';
 import { makeAware } from './gfx/aware';
@@ -15,9 +17,8 @@ import type { Tier } from './quality';
 
 // The player's own figure, for the third-person view: one more person, built as PeopleView.setKit builds one of the
 // cast (render/people) and dressed the same way, on the session's attire set, with its face on a face layer of its own,
-// but in the player's palette, which nobody in the cast wears. It has the body's own proportions: the head and fists
-// keep the pack's size (no applyProportions), and the Head bone is found only to put the face on. Its clips play at
-// their own speed. Shown false (first person, or the camera inside the head), the body is not visible and its face
+// but in the player's palette, which nobody in the cast wears. It has the people's proportions: its head and fists are
+// scaled after every step of its mixer (applyProportions), as a near person's are. Its clips play at their own speed. Shown false (first person, or the camera inside the head), the body is not visible and its face
 // layer holds no face, so three passes both by in the colour pass and the shadow map alike: it costs nothing.
 
 /** The player's colours, the preview's: nobody in the cast wears them (tests/render/playerFigure). */
@@ -60,6 +61,8 @@ interface Built {
   readonly actions: Readonly<Record<PlayerMotion, THREE.AnimationAction>>;
   /** Whether the shadow warm has built its body depth (castsInTurn): it casts only then, or once the wait runs out. */
   readonly depth: InTurn;
+  /** The bones the proportions scale; null for a body with no Head bone. */
+  readonly bones: ProportionBones | null;
   /** Its face; null for a body with no Head bone or no Face part, which keeps the model's own features. */
   readonly face: FaceOf | null;
   /** The action playing, or fading in; null before the first update shows it. */
@@ -104,10 +107,10 @@ export class PlayerFigure extends THREE.Group {
 
   /**
    * The figure, from `kit`: one person of the body picked, in the player's palette, dressed in its own body material on
-   * the session's attire set, with its own mixer, an action per motion, its face anchor and colours, and its model's own
-   * face folded away for good where it has one on the face layer; hidden until an update shows it. A figure from a kit
-   * before is freed first. A kit without the body or one of the motions' clips leaves it not ready, and after dispose
-   * nothing is built.
+   * the session's attire set, with its own mixer, an action per motion, its proportion bones, its face anchor and
+   * colours, and its model's own face folded away for good where it has one on the face layer; hidden until an update
+   * shows it. A figure from a kit before is freed first. A kit without the body or one of the motions' clips leaves it
+   * not ready, and after dispose nothing is built.
    */
   setKit(kit: CharacterKit): void {
     this.freeFigure();
@@ -137,7 +140,7 @@ export class PlayerFigure extends THREE.Group {
     const actions = {
       idle: mixer.clipAction(idle), walk: mixer.clipAction(walk), jog: mixer.clipAction(jog), crouchWalk: mixer.clipAction(crouchWalk),
     };
-    this.built = { root, mesh, mixer, actions, depth, face, action: null };
+    this.built = { root, mesh, mixer, actions, depth, bones, face, action: null };
   }
 
   // ---- per call
@@ -145,8 +148,9 @@ export class PlayerFigure extends THREE.Group {
   /**
    * Poses the figure for this frame. Shown, it stands at (x, y, z) facing `yaw` (the player's convention, figureYaw),
    * playing `motion` at its own speed, crossfading FADE s from what it played, its clip held where it is while `still`
-   * (a crouch with no move); its mixer steps by `dt`; its face goes on the face layer at its head as posed this frame,
-   * blinking on the figure's own seconds; and it casts on High once the shadow warm has built its depth (castsOn).
+   * (a crouch with no move); its mixer steps by `dt`, and the proportions go on after; its face goes on the face layer
+   * at its head as posed and scaled this frame, blinking on the figure's own seconds; and it casts on High once the
+   * shadow warm has built its depth (castsOn).
    * Not shown, the body and its face are hidden and nothing is stepped. Not ready, it does nothing. It makes nothing:
    * it runs every frame.
    */
@@ -166,9 +170,11 @@ export class PlayerFigure extends THREE.Group {
     b.root.rotation.y = figureYaw(yaw);
     this.setMotion(b, motion).timeScale = still ? 0 : 1;
     b.mixer.update(dt);
+    // A step may write the bones' scale: the proportions go on after every one, as the people's do (ruling F6).
+    if (b.bones !== null) applyProportions(b.bones);
     this.faces.begin();
     if (b.face !== null) {
-      // This frame's head, posed: three brings the world matrices up to date only when it draws.
+      // This frame's head, posed and scaled: three brings the world matrices up to date only when it draws.
       b.face.head.updateWorldMatrix(true, false);
       this.faces.put(b.face.head.matrixWorld, b.face.anchor, b.face.look, blinkAmount(BLINK_SEED, this.seconds), 1);
     }

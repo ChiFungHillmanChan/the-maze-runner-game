@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { BodyId } from '../../src/people/bodies';
 import { CAST, paletteFor } from '../../src/people/cast';
-import { figureYaw, prepareBody, type CharacterKit } from '../../src/render/characters';
+import { PROPORTIONS, figureYaw, prepareBody, type CharacterKit } from '../../src/render/characters';
 import { BODY_PROGRAM } from '../../src/render/figure/bodyMaterial';
 import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
 import { DEPTH_WAIT_S, FADE, PeopleView } from '../../src/render/people';
@@ -11,7 +11,7 @@ import {
   PLAYER_BODY, PLAYER_IRIS, PLAYER_PALETTE, PlayerFigure, playerMotion, type PlayerMotion,
 } from '../../src/render/playerFigure';
 import { HIGH, LOW, drawCost, tell } from './drawCost';
-import { skinnedMeshes, synthBody } from './synthBody';
+import { RIG_BONES, skinnedMeshes, synthBody } from './synthBody';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -20,6 +20,16 @@ const MOTIONS: readonly PlayerMotion[] = ['idle', 'walk', 'jog', 'crouchWalk'];
 /** A clip of `seconds` that turns the synthetic rig's Hips about y, so a mixer's progress through it can be read. */
 const clip = (name: string, seconds = 1) =>
   new THREE.AnimationClip(name, seconds, [new THREE.NumberKeyframeTrack('Hips.rotation[y]', [0, seconds], [0, 1])]);
+
+/**
+ * The rigged clip people.test.ts uses: `clip`'s turn of the Hips, and the Head's and both Fists' scale from 1 to 1.1 over
+ * the clip, as a pack clip may set them, so a mixer step that the proportions did not follow leaves them at the clip's.
+ */
+const riggedClip = (name: string, seconds = 1) =>
+  new THREE.AnimationClip(name, seconds, [
+    new THREE.NumberKeyframeTrack('Hips.rotation[y]', [0, seconds], [0, 1]),
+    ...RIG_BONES.map((b) => new THREE.VectorKeyframeTrack(`${b}.scale`, [0, seconds], [1, 1, 1, 1.1, 1.1, 1.1])),
+  ]);
 
 /**
  * A synthetic kit of `bodies`, each synthBody(['Skin', 'Shirt', 'Pants', 'Face'], { rig: true }) (a Head bone, and a Face
@@ -264,12 +274,38 @@ test('update allocates nothing', () => {
   expect(from).toBeGreaterThan(0);
   expect(to).toBeGreaterThan(from);
   const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  for (const name of ['update(', 'setMotion(', 'figureYaw(', 'castsOn(', 'blinkAmount(', '.put(']) expect(code, name).toContain(name);
+  for (const name of ['update(', 'setMotion(', 'figureYaw(', 'applyProportions(', 'castsOn(', 'blinkAmount(', '.put(']) expect(code, name).toContain(name);
   expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind|clone|clipAction)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
   expect(code).not.toMatch(/\breturn\s*[[{]/);
   expect(code).not.toMatch(/[=(,:?]\s*\[/);
   expect(code).not.toMatch(/[=(,:?]\s*\{/);
   expect(code).not.toMatch(/\b(?:of|in)\s*[[{]/);
+});
+
+test('its head and fists take the people\'s proportions after every mixer step, as a near person\'s do', () => {
+  const kit: CharacterKit = { ...kitWith([PLAYER_BODY.man]), clips: new Map(MOTIONS.map((m) => [m, riggedClip(m)])) };
+  const fig = new PlayerFigure('man');
+  fig.setKit(kit);
+  const scales = (): number[] => RIG_BONES.map((b) => rootOf(fig).getObjectByName(b)!.scale.x);
+  expect(scales()).toEqual([1, 1, 1]); // not yet posed
+  const mixer = mixerOf(fig), stepMixer = mixer.update.bind(mixer);
+  let stepped = 0;
+  vi.spyOn(mixer, 'update').mockImplementation((dt: number) => {
+    const out = stepMixer(dt);
+    for (const x of scales()) expect(x).toBeGreaterThanOrEqual(1); // the clip has just set them, as a pack clip may
+    stepped++;
+    return out;
+  });
+  const people = new PeopleView();
+  people.setKit({ ...kit, bodies: new Map([['Casual_Male', kit.bodies.get('Casual_Male')!]]) });
+  people.update([{ id: 'ivo', x: 0, z: -3, yaw: 0, gait: 'still', activity: 'idle', place: 'campfire', onStage: true }], new THREE.PerspectiveCamera(), 1 / 60, 'high');
+  const theirs = RIG_BONES.map((b) => people.figure('ivo')!.root.getObjectByName(b)!.scale.x);
+  for (let k = 0; k < 30; k++) {
+    fig.update(0, 0, 0, 0, MOTIONS[k % MOTIONS.length], k % 5 === 0, true, 1 / 60);
+    expect(scales()).toEqual([PROPORTIONS.head, PROPORTIONS.fist, PROPORTIONS.fist]);
+  }
+  expect(stepped).toBe(30);
+  expect(scales()).toEqual(theirs); // what a near person of the same body has
 });
 
 test('dispose frees the body, its material and the face layer, and leaves the kit whole', () => {
