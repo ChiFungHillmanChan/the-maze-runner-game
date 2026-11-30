@@ -6,7 +6,8 @@ import type { PropView } from '../../src/story/beat';
 import { awareIn } from '../../src/render/gfx/aware';
 import { FIRE_GLOW } from '../../src/render/base/fire';
 import { HIGH, LOW, drawCost, tell } from './drawCost';
-import { StoryPropsView } from '../../src/render/storyProps';
+import { partsMaterial } from '../../src/render/props';
+import { BOX_LID_OPEN, ROOT_STUB, StoryPropsView } from '../../src/render/storyProps';
 
 const at = cellCenter(cellIdx(MID, MID - 12));
 
@@ -383,6 +384,163 @@ describe('StoryPropsView', () => {
         expect(col.getZ(i), `${state} b ${i}`).toBeCloseTo(mat.emissive.b * 0.3, 2);
       }
     }
+    v.dispose();
+  });
+
+  // ---- stage 6: the root walls and the box ----
+
+  const roots = (key: string, state: string, dx = 0): PropView => ({ ...view('roots', state, dx), key });
+  const FOUR_ROOTS = ['root.0', 'root.1', 'root.2', 'root.3'].map((key, i) => roots(key, i % 2 ? 'burnt' : 'grown', i * 8));
+  const body = (scene: THREE.Scene, key: string): THREE.Mesh =>
+    scene.getObjectByName(`storyProp-roots-${key}`)!.getObjectByName('story-roots') as THREE.Mesh;
+  /** The triangles of a non-indexed geometry whose centre stands above `y`. */
+  const above = (g: THREE.BufferGeometry, y: number): number => {
+    const pos = g.getAttribute('position');
+    let n = 0;
+    for (let i = 0; i < pos.count; i += 3) if ((pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3 > y) n++;
+    return n;
+  };
+
+  test('stage 6 (Low stays light): the four root walls and the box add at most 6 draws and under 2,000 triangles, in every state', () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    const before = drawCost(scene);
+    expect(before.draws).toBe(0);
+    for (const [wall, lid] of [['grown', 'shut'], ['burnt', 'open'], ['grown', 'open']] as const) {
+      v.apply([...FOUR_ROOTS.map((p) => ({ ...p, state: wall })), view('box', lid, 40)]);
+      const cost = drawCost(scene);
+      expect(cost.draws, `${wall} ${lid}`).toBeLessThanOrEqual(6);
+      expect(cost.triangles, `${wall} ${lid}`).toBeLessThan(2000);
+      expect(meshes(scene).filter((m) => m.name === 'story-roots'), wall).toHaveLength(4); // one draw a wall
+      expect(meshes(scene).filter((m) => m.name.startsWith('story-box')), lid).toHaveLength(2); // the body and the lid
+    }
+    // No new light: the scene holds the trap's one, as before.
+    const lights: THREE.Light[] = [];
+    scene.traverse((o) => { if (o instanceof THREE.Light) lights.push(o); });
+    expect(lights).toHaveLength(1);
+    v.apply([]);
+    expect(meshes(scene)).toHaveLength(0);
+    v.dispose();
+    expect(scene.children).toHaveLength(0);
+  });
+
+  test("stage 6: a root wall's strands are its key's, the same every build; another key grows other strands", () => {
+    const build = (key: string): Float32Array => {
+      const scene = new THREE.Scene();
+      const v = new StoryPropsView(scene);
+      v.apply([roots(key, 'grown')]);
+      const pos = body(scene, key).geometry.getAttribute('position').array as Float32Array;
+      v.dispose();
+      return pos;
+    };
+    const a = build('root.2'), b = build('root.2');
+    expect(a.length).toBeGreaterThan(0);
+    expect(b.length).toBe(a.length);
+    expect(Array.from(b)).toEqual(Array.from(a));
+    expect(Array.from(build('root.1'))).not.toEqual(Array.from(a));
+  });
+
+  test('stage 6: a root wall covers its face, 3 m along it and 5 m up, never into the wall; burnt, its strands are stumps under 0.6 m over soot', () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    v.apply([roots('root.0', 'grown')]);
+    scene.updateMatrixWorld(true);
+    const grown = body(scene, 'root.0');
+    const b = new THREE.Box3().setFromObject(grown);
+    expect(b.max.x - b.min.x).toBeGreaterThan(2.4);
+    expect(Math.max(Math.abs(b.min.x - at.x), Math.abs(b.max.x - at.x))).toBeLessThanOrEqual(WALL_FACE); // within the face
+    expect(b.max.y).toBeGreaterThan(4.8);
+    expect(b.max.y).toBeLessThan(5.2);
+    expect(b.min.y).toBeLessThan(0.01); // from the floor
+    expect(b.min.z - at.z).toBeGreaterThanOrEqual(-1e-3); // on the face (z = 0), out into the corridor
+    expect(b.max.z - at.z).toBeLessThan(0.3);
+    const grownGeo = grown.geometry;
+    // Grey-white: every strand's colour is pale and nearly grey.
+    const col = grownGeo.getAttribute('color');
+    for (let i = 0; i < col.count; i += 30) {
+      expect(col.getX(i)).toBeGreaterThan(0.3);
+      expect(Math.abs(col.getX(i) - col.getZ(i))).toBeLessThan(0.1);
+    }
+    v.apply([roots('root.0', 'burnt')]);
+    const burnt = body(scene, 'root.0');
+    expect(burnt).toBe(grown); // the same mesh, its geometry swapped
+    expect(above(burnt.geometry, ROOT_STUB)).toBeLessThan(above(grownGeo, ROOT_STUB));
+    expect(above(burnt.geometry, ROOT_STUB)).toBeLessThanOrEqual(10); // the soot alone stands above the stumps
+    expect(above(grownGeo, ROOT_STUB)).toBeGreaterThan(200);
+    // Charcoal: dark all through.
+    const dark = burnt.geometry.getAttribute('color');
+    for (let i = 0; i < dark.count; i++) expect(dark.getX(i) + dark.getY(i) + dark.getZ(i)).toBeLessThan(0.3);
+    // Every triangle is wound to face the way its normals point: a two-sided material lights a back face's normals turned round.
+    for (const g of [grownGeo, burnt.geometry]) {
+      const pos = g.getAttribute('position'), nrm = g.getAttribute('normal');
+      const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+      for (let i = 0; i < pos.count; i += 3) {
+        a.fromBufferAttribute(pos, i);
+        b.fromBufferAttribute(pos, i + 1).sub(a);
+        c.fromBufferAttribute(pos, i + 2).sub(a);
+        n.fromBufferAttribute(nrm, i).add(new THREE.Vector3().fromBufferAttribute(nrm, i + 1)).add(new THREE.Vector3().fromBufferAttribute(nrm, i + 2));
+        expect(b.cross(c).dot(n), `triangle ${i / 3}`).toBeGreaterThan(0);
+      }
+    }
+    v.dispose();
+  });
+
+  test("stage 6: the box is 0.8 by 0.5 by 0.5 m, two meshes, and 'open' turns its lid 100 degrees back about its hinge", () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    v.apply([view('box', 'shut')]);
+    scene.updateMatrixWorld(true);
+    const group = scene.getObjectByName('storyProp-box')!;
+    const lid = group.getObjectByName('story-box-lid') as THREE.Mesh;
+    const boxBody = group.getObjectByName('story-box') as THREE.Mesh;
+    expect(lid.rotation.x).toBe(0);
+    const shut = new THREE.Box3().setFromObject(boxBody).union(new THREE.Box3().setFromObject(lid));
+    expect(shut.max.x - shut.min.x).toBeGreaterThan(0.79);
+    expect(shut.max.x - shut.min.x).toBeLessThan(0.86);
+    expect(shut.max.y).toBeGreaterThan(0.49);
+    expect(shut.max.y).toBeLessThan(0.54);
+    expect(shut.min.y).toBeGreaterThanOrEqual(-1e-3);
+    // Chained to the wall behind it, 0.45 m back from its centre.
+    expect(at.z - shut.min.z).toBeGreaterThan(0.42);
+    expect(at.z - shut.min.z).toBeLessThan(0.47);
+    const lidShut = new THREE.Box3().setFromObject(lid);
+    v.apply([view('box', 'open')]);
+    scene.updateMatrixWorld(true);
+    expect(Math.abs(lid.rotation.x) * (180 / Math.PI)).toBeCloseTo(100, 0);
+    expect(Math.abs(Math.abs(lid.rotation.x) - (100 * Math.PI) / 180)).toBeLessThan((0.5 * Math.PI) / 180);
+    expect(BOX_LID_OPEN).toBeCloseTo((100 * Math.PI) / 180, 10);
+    const lidOpen = new THREE.Box3().setFromObject(lid);
+    expect(lidOpen.max.y).toBeGreaterThan(lidShut.max.y + 0.35); // its front has lifted up over the hinge
+    expect(lidOpen.max.z).toBeLessThan(lidShut.max.z - 0.3); // and gone back
+    v.apply([view('box', 'shut')]);
+    expect(lid.rotation.x).toBe(0);
+    v.apply([view('box', 'nope'), roots('root.1', 'nope'), view('box', 'constructor'), roots('root.1', 'toString')]);
+    expect(meshes(scene)).toHaveLength(0);
+    v.dispose();
+  });
+
+  test('stage 6, no mid-run compile: the root walls and the box are built with the view, and wear a program the props shown from the start built', () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    const built = v as unknown as { roots: Map<string, Record<'grown' | 'burnt', THREE.BufferGeometry>>; boxBody: THREE.BufferGeometry; boxLid: THREE.BufferGeometry };
+    expect([...built.roots.keys()]).toEqual(['root.0', 'root.1', 'root.2', 'root.3']); // before any is shown
+    v.apply([...FOUR_ROOTS, view('box', 'open', 40)]);
+    for (const p of FOUR_ROOTS) expect(body(scene, p.key!).geometry, p.key).toBe(built.roots.get(p.key!)![p.state as 'grown' | 'burnt']);
+    const group = scene.getObjectByName('storyProp-box')!;
+    expect((group.getObjectByName('story-box') as THREE.Mesh).geometry).toBe(built.boxBody);
+    expect((group.getObjectByName('story-box-lid') as THREE.Mesh).geometry).toBe(built.boxLid);
+    const parts = partsMaterial();
+    const shown = meshes(scene).filter((m) => m.name === 'story-roots' || m.name.startsWith('story-box'));
+    expect(shown).toHaveLength(6);
+    for (const m of shown) {
+      const mat = m.material as THREE.MeshStandardMaterial;
+      expect(mat).toBeInstanceOf(THREE.MeshStandardMaterial);
+      for (const k of ['vertexColors', 'flatShading', 'side', 'transparent', 'alphaTest', 'fog', 'map', 'normalMap', 'roughnessMap', 'emissiveMap', 'metalnessMap', 'alphaMap', 'aoMap'] as const) {
+        expect(mat[k], `${m.name} ${k}`).toBe(parts[k]);
+      }
+    }
+    // The roots lie flat on the face: they cast no shadow (no shadow draw); the box does.
+    for (const m of shown) expect(m.castShadow, m.name).toBe(m.name !== 'story-roots');
     v.dispose();
   });
 });

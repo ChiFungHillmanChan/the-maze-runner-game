@@ -96,3 +96,8 @@ test('stage 6: the box mission after the exit, the box scenes, the roots and box
   expect(TALK_SETS.rook).toEqual([F.rules, F.tour, F.council, F.tomorrow]);
   expect(TALK_SETS.ewan).toEqual([F.fire, { signal: 'makeBrand' }]);
 });
+
+test("stage 6, Task 8: the exit's shot among the story's own sounds, after the glow", () => {
+  expect(STORY_SOUNDS).toContain('shot');
+  expect(STORY_SOUNDS.indexOf('shot')).toBe(STORY_SOUNDS.indexOf('glow') + 1);
+});

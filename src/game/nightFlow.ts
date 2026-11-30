@@ -13,7 +13,7 @@ import { isYard } from '../core/sectors';
 import type { RunWalls } from '../core/shiftWalls';
 import { wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
-import type { HuskView } from '../story/beat';
+import type { HuskStand, HuskView } from '../story/beat';
 import { ALL_HUSKS, HUSK_COUNT, huskHomes, huskLook } from '../people/husks';
 import { HuskPool, animateHusk, type HuskMesh } from '../render/husk';
 import { resolveCircle, type BoxSource } from './collision';
@@ -23,8 +23,9 @@ import type { PlayerState } from './player';
 
 /**
  * Husk figures in the scene at all times: one for each of the people's twenty Husks (HUSK_COUNT), plus two for debug H
- * (ruling R12). The twenty-first's standing figure (stand) draws on the same pool. Their lights are a separate pool of
- * the run's huskLights, CONFIG.HUSKS.lights at most (ruling R7).
+ * (ruling R12). The stood figures (the twenty-first's, and the exit's twenty at once: stand, standAll) draw on the same
+ * pool, so the exit makes no Husk mesh of its own. Their lights are a separate pool of the run's huskLights,
+ * CONFIG.HUSKS.lights at most (ruling R7).
  */
 export const HUSK_POOL = HUSK_COUNT + 2;
 /**
@@ -134,10 +135,10 @@ export class NightFlow {
   /** Seconds to the hunt's next draw (HUNT): HUNT.every at each spawn, run down in step. */
   private huntIn: number = HUNT.every;
   /**
-   * The twenty-first's figure (stand): its pooled figure, the Husk it stands as (never stepped) and where it stands.
-   * Never in `husks`; clear() and dawn() leave it.
+   * The stood figures (stand, standAll), one per Husk id: the twenty-first's, or the exit's twenty at once. Each is its
+   * pooled figure, the Husk it stands as (never stepped) and where it stands. Never in `husks`; clear() and dawn() leave them.
    */
-  private standing: { mesh: HuskMesh; husk: Husk; x: number; z: number; yaw: number } | null = null;
+  private readonly stood = new Map<number, { mesh: HuskMesh; husk: Husk; x: number; z: number; yaw: number }>();
   /** Stood figures let go of (stand(id, null)), sinking until the pool takes them back. */
   private readonly unstood: { husk: Husk; mesh: HuskMesh }[] = [];
   private justHid = false;
@@ -462,34 +463,30 @@ export class NightFlow {
   animate(dt: number, realDt = dt): void {
     this.husks.forEach((h, i) => animateHusk(this.meshes[i], h, h.id === this.burnt ? realDt : dt));
     this.sinkOn(this.sinking, dt);
-    if (this.standing) animateHusk(this.standing.mesh, this.standing.husk, dt);
+    for (const s of this.stood.values()) animateHusk(s.mesh, s.husk, dt);
     this.sinkOn(this.unstood, dt);
     this.pool.updateLights(this.view);
   }
 
   /**
-   * The twenty-first (stage 4, decision 7): Husk `id`'s figure, in its look, risen and standing still at `at` facing
-   * `yaw`, or (null) sinking away, the pool taking it back once it is under. It is never one of `husks`, so it never
+   * Husk `id`'s figure (the twenty-first, stage 4 decision 7; or one of the exit's twenty, stage 6), in its look, risen
+   * and standing still at `at` facing `yaw`, or (null) sinking away, the pool taking it back once it is under. One figure
+   * per id, so many stand at once, and a stand of one id never touches another's. It is never one of `husks`, so it never
    * steps, never catches and is not in `views()` or `active`. The same `at` again changes nothing; a new one moves it.
    * clear() and dawn() leave it. Nothing happens when the pool has no figure free.
    */
   stand(id: number, at: { x: number; z: number; yaw: number } | null): void {
-    const s = this.standing;
+    const s = this.stood.get(id);
     if (!at) {
       if (!s) return;
       s.mesh.sink();
       this.unstood.push({ husk: s.husk, mesh: s.mesh });
-      this.standing = null;
+      this.stood.delete(id);
       return;
     }
-    if (s && s.husk.id === id && s.x === at.x && s.z === at.z && s.yaw === at.yaw) return;
-    let mesh = s && s.husk.id === id ? s.mesh : null;
-    if (s && !mesh) this.pool.release(s.mesh); // another Husk's stand: its figure goes back at once
-    mesh ??= this.pool.acquire();
-    if (!mesh) {
-      this.standing = null;
-      return;
-    }
+    if (s && s.x === at.x && s.z === at.z && s.yaw === at.yaw) return;
+    const mesh = s ? s.mesh : this.pool.acquire();
+    if (!mesh) return;
     const husk = newHusk(id, worldToCell(at.x, at.z));
     husk.x = at.x;
     husk.z = at.z;
@@ -497,7 +494,21 @@ export class NightFlow {
     mesh.wear(huskLook(id));
     mesh.emerge(husk);
     animateHusk(mesh, husk, CONFIG.HUSK.emerge); // already risen: its rise played through at once
-    this.standing = { mesh, husk, x: at.x, z: at.z, yaw: at.yaw };
+    this.stood.set(id, { mesh, husk, x: at.x, z: at.z, yaw: at.yaw });
+  }
+
+  /**
+   * The exit's twenty (stage 6): every Husk in `list` stood where it says (stand), and every stood one not in it sinking
+   * away. standAll([]) sinks them all. The twenty are the pool's own figures (HUSK_POOL): no new figure is made.
+   */
+  standAll(list: readonly HuskStand[]): void {
+    for (const id of [...this.stood.keys()]) if (!list.some((h) => h.id === id)) this.stand(id, null);
+    for (const h of list) this.stand(h.id, h);
+  }
+
+  /** How many figures stand still (stand, standAll), the ones sinking away not counted. */
+  get standingCount(): number {
+    return this.stood.size;
   }
 
   /** Debug H: one more Husk out of the burrow nearest the player. Returns the toast to show. */
