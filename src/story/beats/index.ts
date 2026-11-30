@@ -3,8 +3,9 @@ import { FREE_RULES } from '../beat';
 import { makeAct1Beats } from './act1';
 import { makeBoxBeats } from './box';
 import { countBeat } from './count';
+import { makeCouncilBeats } from './council';
+import { makeExitBeats } from './exit';
 import { makeFeatBeats } from './feats';
-import { makeFinalBeats } from './final';
 import { makeFireBeats } from './fire';
 import { twentyFirstBeat } from './husks';
 import { maptubeBeat } from './maptube';
@@ -20,7 +21,7 @@ import { makeWhisperBeats } from './whisper';
 export function makeBeats(): Beat[] {
   return [
     ...makeOpeningBeats(), ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(), countBeat(), twentyFirstBeat(), ...makeWhisperBeats(),
-    ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), ...makeFinalBeats(), memoriesBeat(), oldCampBeat(), ...makeFeatBeats(),
+    ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), ...makeCouncilBeats(), ...makeExitBeats(), memoriesBeat(), oldCampBeat(), ...makeFeatBeats(),
   ];
 }
 

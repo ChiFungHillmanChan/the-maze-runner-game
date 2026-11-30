@@ -5,7 +5,6 @@ import { createWorld } from '../../src/core/world';
 import { CAST, type NpcId } from '../../src/people/cast';
 import { ALL_HUSKS, huskOf } from '../../src/people/husks';
 import { newPeople } from '../../src/people/state';
-import { exitSites as finalExitSites } from '../../src/story/beats/final';
 import type { EndingsBook } from '../../src/story/book';
 import {
   STAND, allTrust, exitEnding, exitRoll, exitSites, fireAt, newTally, standLayout, standOver, standTargets, standUse, walkOutRoute,
@@ -221,8 +220,7 @@ describe('the stand at the door (Decision 16)', () => {
     }
   });
 
-  test('exitSites is unchanged, and final.ts re-exports it', () => {
-    expect(finalExitSites).toBe(exitSites);
+  test('exitSites is unchanged', () => {
     const s = exitSites(exit);
     const half = CONFIG.CELL / 2;
     expect(s.exit).toEqual({ x: o.x, z: o.z + half, yaw: Math.PI });

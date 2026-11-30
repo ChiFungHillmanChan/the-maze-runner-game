@@ -15,7 +15,7 @@ import {
   S3_T15_VIEWS, GATE_DUSK_SEEN, deepView, nsCorridor, rescueCache, DEEP_LONG, DEEP_CLEAR, doorsOf, clearOfDoors,
 } from '../../src/dev/shots';
 import { SIDE_UNIT, edgeCells } from '../../src/core/grid';
-import { exitSites } from '../../src/story/beats/final';
+import { exitSites } from '../../src/story/exitStand';
 import { cacheSpot } from '../../src/story/beats/rescue';
 import { socketSite, trapSpot } from '../../src/story/beats/fire';
 import { ACT2_SCENES } from '../../src/story/scenes/act2';

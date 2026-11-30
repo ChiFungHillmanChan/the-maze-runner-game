@@ -75,7 +75,7 @@ test('checkScript over all 19 scripts takes at most 3 s (median of 3 runs)', () 
  * today's walk finds the very same faults on every script and every kind.
  */
 const SEEDED: Record<NpcId, SeededRow> = {
-  rook: { few: [38, '09a212e6'], many: [38, 'dcdc505e'], end: [38, '7eb17070'], none: [1, '858a3cb3'] },
+  rook: { few: [36, 'dfcde972'], many: [36, '8a467c2e'], end: [36, 'ffbbfe12'], none: [1, '858a3cb3'] },
   mara: { few: [23, '44a1a8d1'], many: [23, '4033c771'], end: [23, '4feb5a10'], none: [1, '858a3cb3'] },
   ivo: { few: [38, '07bd25f3'], many: [38, 'f34102a3'], end: [38, 'e51cd595'], none: [1, '858a3cb3'] },
   cass: { few: [36, 'f9271b9d'], many: [36, 'f3e91499'], end: [36, '4b8d8f49'], none: [1, '858a3cb3'] },

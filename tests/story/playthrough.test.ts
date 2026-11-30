@@ -12,12 +12,13 @@ import { WHISPERERS } from '../../src/people/routine';
 import { runnerStatusOn } from '../../src/people/runner';
 import { SPECIALS, hasFlag, trustLevel } from '../../src/people/state';
 import { TalkSession, offers, openTalk } from '../../src/people/talk';
+import { RESOLVE_SECONDS } from '../../src/story/beats/exit';
 import { ABANDON, cacheSpot, slabPose } from '../../src/story/beats/rescue';
 import { boxSite } from '../../src/story/box';
 import { rootWalls } from '../../src/story/rootWalls';
 import { F, MISSION_IDS, heard, mission, type MissionId } from '../../src/story/ids';
 import { MISSIONS, missionOutcome, missionStatus, rescueOutcome, type Flags, type MissionDef } from '../../src/story/missions';
-import { firstRunRoute, gatesShutIn, homeMetres, insideGate, nearestGate, rescueSite, rescueWindow } from '../../src/story/sites';
+import { firstRunRoute, gatesShutIn, homeMetres, rescueSite, rescueWindow } from '../../src/story/sites';
 import { StoryRig, type Want } from './harness';
 
 // The story played through (Phase 4, Task 33): the real beats, scripts and runner life, from the cage to the door, along
@@ -461,18 +462,20 @@ function finalDusk(r: StoryRig): void {
   expect(r.latest.cycle).toBe(r.story.final!.day - 1);
 }
 
-/** Where the jamming scene hands the player back: FINAL.gateIn inside the gate nearest the sealed zone's door, facing in. */
-function toGate(r: StoryRig): void {
-  const g = insideGate(nearestGate(r.world.base.sealed.outside), CONFIG.FINAL.gateIn);
-  r.at(g.x, g.z);
-  r.player.yaw = g.yaw;
-}
-
-/** Through the door: the ending plays, and the story is over. */
+/**
+ * Through the door: the ending plays and hands you the gun on the stand's spot, every Husk standing there is hit, one
+ * bullet each, and the story is over RESOLVE_SECONDS later.
+ */
 function win(r: StoryRig): void {
   r.atCell(r.world.exit.cell).openExit();
   r.settle();
-  expect(r.done('final') && r.done('end')).toBe(true);
+  expect(r.done('final')).toBe(true);
+  const gun = r.step([], 0).hud.gun;
+  expect(gun?.bullets).toBe(20);
+  for (const t of gun!.targets) if (t.kind === 'husk') r.fire(t.x, t.z);
+  expect(r.done('end')).toBe(false);
+  r.step([], RESOLVE_SECONDS);
+  expect(r.done('end')).toBe(true);
   expect(r.ending).not.toBeNull();
 }
 
@@ -675,14 +678,18 @@ function inOrder(order: readonly MissionId[], flags: Flags): void {
   }
 }
 
-/** The ending's roll call is the cast, once each: the column's living out, the dead lost, everyone else stayed. */
+/**
+ * The ending's roll call is the column, once each, and you in none (stage 6): everyone alive who has come followed you,
+ * and with every Husk hit, every one of them walked out.
+ */
 function consistentEnding(r: StoryRig): void {
   const e = r.ending!;
-  expect([...e.out, ...e.stayed, ...e.lost].sort()).toEqual(CAST.map((d) => d.id).sort());
-  expect(e.lost).toEqual(CAST.filter((d) => !isAlive(r.people, d.id)).map((d) => d.id));
-  expect(e.out).toEqual(r.story.final!.column.filter((id) => isAlive(r.people, id)));
-  for (const id of e.out) expect(trustLevel(r.people.trust[id])).toBeGreaterThanOrEqual(CONFIG.FINAL.trustLevel);
-  expect(e.out.length).toBeGreaterThan(0);
+  const column = r.story.final!.column;
+  expect([...e.out, ...e.stayed, ...e.lost].sort()).toEqual([...column].sort());
+  expect(column).toEqual(expect.arrayContaining(CAST.filter((d) => d.arrivesOn === undefined).map((d) => d.id)));
+  for (const id of column) expect(isAlive(r.people, id), id).toBe(true);
+  expect(e.out).toEqual(column);
+  expect(e.lost).toEqual([]);
 }
 
 describe("the rescue's branches, played to the door", () => {
@@ -765,18 +772,6 @@ const SEEDS = [playSeed(2), playSeed(3)];
 /** A rig taken up from `from`'s dawn save of `cycle`, the morning of day cycle + 1. */
 const morningOf = (from: StoryRig, cycle: number): StoryRig => new StoryRig(from.seed, from.saves.get(cycle)!);
 
-/** The final run's last follower now, where they stand, and a Husk on them. */
-function takeLast(r: StoryRig): NpcId {
-  r.step();
-  r.step(); // the column stands where the escort puts it
-  const f = r.story.final!;
-  const last = f.column.filter((id) => !f.taken.includes(id)).at(-1)!;
-  const p = r.staged.find((q) => q.id === last)!;
-  r.huskAt(p.x, p.z);
-  r.step();
-  return last;
-}
-
 describe('deaths and reloads', () => {
   test("death on the rescue night reloads the morning and Ivo's choice is offered again", () => {
     const r = morningOf(home().r, RESCUE_MORNING);
@@ -800,41 +795,30 @@ describe('deaths and reloads', () => {
     settleIvo(r);
   });
 
-  test('dying in the final run reloads the dawn save of its day, and its dusk forms the column whole again', () => {
+  test("nobody is taken on the way to the door, and an exit ending's retry is the dawn save of its day (stage 6)", () => {
     const { exitDawn } = home();
     const r = new StoryRig(SEED, exitDawn);
     finalDusk(r);
-    toGate(r);
     const column = [...r.story.final!.column];
     expect(column.length).toBeGreaterThan(1);
-    const last = takeLast(r);
-    expect(r.story.final!.taken).toEqual([last]);
-    expect(isAlive(r.people, last)).toBe(false);
-    r.restore(r.snapshot()); // caught in the run
-    // No dusk save (stage 6): the death's save is the dawn save of the exit's day, one more catch on it.
-    expect(r.latest.resume).toBeUndefined();
-    expect(r.latest.story).toEqual(exitDawn.story);
-    expect(r.latest.caught).toBe(exitDawn.caught + 1);
-    expect(r.tp).toEqual({ day: exitDawn.cycle, phase: 'dawn', t: 0 });
-    expect(r.story.final).toEqual({ day: exitDawn.cycle + 1, live: false, column: [], taken: [] });
-    expect(isAlive(r.people, last)).toBe(true);
-    finalDusk(r);
-    toGate(r);
-    expect(r.story.final!.column).toEqual(column);
+    r.step();
+    r.step(); // the column stands where the escort puts it
+    const last = r.staged.find((q) => q.id === column.at(-1))!;
+    r.huskAt(last.x, last.z);
+    r.step();
+    expect(r.story.final!.taken).toEqual([]);
+    expect(CAST.filter((d) => !isAlive(r.people, d.id))).toEqual([]);
     win(r);
     expect(r.ending!.out).toEqual(column);
-  });
-
-  test('a taken follower is lost in the ending', () => {
-    const r = new StoryRig(SEED, home().exitDawn);
-    finalDusk(r);
-    toGate(r);
-    const column = [...r.story.final!.column];
-    const last = takeLast(r);
-    win(r);
-    expect(r.ending!.lost).toContain(last);
-    expect(r.ending!.out).toEqual(column.filter((id) => id !== last));
-    consistentEnding(r);
+    // No dusk save: the slot holds the dawn save of the exit's day, and the retry starts there, the night not yet live.
+    expect(r.latest.resume).toBeUndefined();
+    expect(r.latest.cycle).toBe(exitDawn.cycle);
+    expect(r.latest.story).toEqual(exitDawn.story);
+    const retry = new StoryRig(SEED, r.snapshot());
+    expect(retry.tp).toEqual({ day: exitDawn.cycle, phase: 'dawn', t: 0 });
+    expect(retry.story.final).toEqual({ day: exitDawn.cycle + 1, live: false, column: [], taken: [] });
+    finalDusk(retry);
+    expect(retry.story.final!.column).toEqual(column);
   });
 });
 
@@ -941,13 +925,12 @@ describe('the rulings the beats keep', () => {
     expect(r.story.final!.live).toBe(false);
     dayOf(r, day + 1, 300);
     expect(r.story.final!.live).toBe(false);
-    // The next night, with the base asleep: it starts, and those asleep who trust the player wake and join.
+    // The next night, with the base asleep: it starts, and those asleep wake and join (stage 6: everyone follows).
     r.jump({ day: day + 1, phase: 'night', t: 60 });
     expect(r.story.final!.live).toBe(true);
     const asleep = r.staged.filter((p) => p.activity === 'sleep').map((p) => p.id);
-    const trusted = asleep.filter((id) => trustLevel(r.people.trust[id]) >= CONFIG.FINAL.trustLevel);
-    expect(trusted.length).toBeGreaterThan(0);
-    for (const id of trusted) expect(r.story.final!.column).toContain(id);
+    expect(asleep.length).toBeGreaterThan(0);
+    for (const id of asleep) expect(r.story.final!.column).toContain(id);
     win(r);
   });
 });

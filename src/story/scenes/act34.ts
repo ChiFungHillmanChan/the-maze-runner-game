@@ -4,14 +4,14 @@ import type { PlaceId } from '../../people/places';
 import type { SceneId } from '../ids';
 import type { At, CamKey, Scene, SceneCue } from '../scene';
 
-// Acts 3 and 4 (spec §7 beats 11, 13, 14 and 15): the Husk burning in the trap, the core going into the door, the
-// council, the gates jammed open, and the column walking out into the morning. Each is placed from the site its beat
-// hands it (`trap`, `socket`, `campfire`, `gate`, `exit` and `beyond`) and from the base's own places, never from a
-// world coordinate. They never import from `./index` (the scene format is `../scene`).
+// Acts 3 and 4 (spec §7 beats 11, 13, 14 and 15): the Husk burning in the trap (retired), the door under the roots, the
+// council, the gates jammed open on the exit's night, and the exit door opening on the twenty Husks. Each is placed from
+// the site its beat hands it (`trap`, `socket`, `campfire`, `exit`) and from the base's own places, never from a world
+// coordinate. They never import from `./index` (the scene format is `../scene`).
 //
-// The council and the ending are for people, not for a leader: short exchanges, a doubt or two, no speech and no
-// charge. Rook is in the council's crowd (the beat stands everyone present there), so nobody is cast; the ending's only
-// actors are the people who got out. The crowd's voices are `{ crowd: n }`, whoever stands there.
+// The council is for people, not for a leader: short exchanges, a doubt or two, no speech and no charge. Rook is in the
+// council's crowd (the beat stands everyone present there), so nobody is cast; a named line is said from the crowd, and
+// dropped when its speaker is not there. At the exit door only Mara and Rook are cast.
 
 /** Where the player stands when a scene hands back and looks straight ahead: the end spot's own eye. */
 const player = (fwd = 0, right = 0): At => ({ ref: 'player', fwd, right });
@@ -118,7 +118,9 @@ const FAR_SEAT: At['ref'] = { place: 'campfire', slot: 4 };
 /** How far behind the far seat the people's front row stands, and the middle of the block as the camera looks at it. */
 const PEOPLE_BACK = 1.2;
 const PEOPLE_MIDDLE: At = { ref: FAR_SEAT, fwd: -PEOPLE_BACK - 1.1, up: 1.2 };
-const COUNCIL_LENGTH = 42.5;
+/** The wide shot of the people across the fire, from beside the player's seat. */
+const ACROSS: CamKey['eye'] = { ref: SEAT, fwd: -1.2, right: 2.2 };
+const COUNCIL_LENGTH = 30;
 
 const council: Scene = {
   id: 'council',
@@ -127,32 +129,28 @@ const council: Scene = {
   cast: [],
   crowd: { at: { ref: FAR_SEAT, fwd: -PEOPLE_BACK }, rows: 3, gap: 1.1, motion: 'idle' },
   camera: [
-    { t: 0, eye: { ref: SEAT, fwd: -1.2, right: 2.2 }, look: PEOPLE_MIDDLE },
-    { t: 16, eye: { ref: SEAT, fwd: -0.4, right: 1.0 }, look: { ...PEOPLE_MIDDLE, right: 0.8 } },
+    { t: 0, eye: ACROSS, look: PEOPLE_MIDDLE },
+    { t: 14, eye: { ref: SEAT, fwd: -0.4, right: 1.0 }, look: { ...PEOPLE_MIDDLE, right: 0.8 } },
     handBack(COUNCIL_LENGTH - 3, SEAT),
     handBack(COUNCIL_LENGTH, SEAT),
   ],
   marks: [],
-  // The code, the door, the gates, what rule three meant, who will not come. Rook answers the doubts; he does not rally anyone.
+  // Stage 6: the door is found and the box is open. Rook says so, Mara names the rule of twenty, and he leaves the night
+  // to his talk after it. Each speaker is in the crowd: a line nobody present can say is dropped (scene lineAt).
   lines: [
-    { t: 1.5, who: 'you', text: 'I know the code. All six. And I have seen the door.' },
-    { t: 5.5, who: 'rook', text: 'You heard. The door is real, and it opens at night.' },
-    { t: 9.5, who: { crowd: 1 }, text: 'At night. With the Husks out.' },
-    { t: 12.0, who: 'you', text: 'The door only answers after dark. So the gates stay open.' },
-    { t: 16.4, who: { crowd: 2 }, text: 'Open. All night. Rule three says never go out.' },
-    { t: 20.1, who: 'rook', text: 'Rule three kept us alive. It never said we had to stay.' },
-    { t: 24.4, who: { crowd: 3 }, text: 'And who goes? All of us?' },
-    { t: 26.6, who: 'rook', text: 'Whoever wants to. Nobody gets dragged.' },
-    // Said for some, not for the speaker: crowd 1 is whoever stands there, who may yet walk out in the column.
-    { t: 29.7, who: { crowd: 1 }, text: "Some of us won't leave the fire." },
-    { t: 33.7, who: 'rook', text: 'Then you stay. Nobody here will think less of you.' },
-    { t: 37.7, who: { crowd: 4 }, text: 'Ewan has firebrands ready. Three of them.' },
+    { t: 1.5, who: 'rook', text: 'Everyone. Sit.' },
+    { t: 4.0, who: 'rook', text: 'The door is found. Six glyphs, and the dial takes them.' },
+    { t: 8.6, who: 'mara', text: 'And the box is open. Twenty bullets. You all heard the rule.' },
+    { t: 13.4, who: 'tamsin', text: 'One for each of us.' },
+    { t: 15.8, who: 'bram', text: 'And if somebody misses?' },
+    { t: 18.4, who: 'mara', text: 'Then somebody stays. That is the rule of twenty.' },
+    { t: 22.6, who: 'rook', text: 'We go together, or we talk again. Nobody goes alone.' },
   ],
   cues: [{ t: 0.3, kind: 'sound', id: 'crowd', at: { ref: FAR_SEAT, fwd: -PEOPLE_BACK } }],
   endAt: { ref: SEAT },
 };
 
-// --- The final run's start (beat 14) -------------------------------------------------------------------------------
+// --- The exit night's start (beat 14) ------------------------------------------------------------------------------
 
 /**
  * The four gates by their places. A gate place's spots face out and stand GATE_IN m inside the opening, GATE_SIDE m to
@@ -168,8 +166,8 @@ const through = (place: PlaceId, fwd = 0, up?: number): At => ({ ref: { place, s
 const GATE_SHOT = 3.4;
 const BEAM_IN = 0.7;
 const FIRST_SHOT = 4.3;
-const BACK_AT_THE_GATE = FIRST_SHOT + GATES.length * GATE_SHOT;
-const START_LENGTH = 29.2;
+const BACK_AT_THE_FIRE = FIRST_SHOT + GATES.length * GATE_SHOT;
+const START_LENGTH = 27;
 
 /** One gate: cut to it, 3.6 m inside the opening and looking at it, and edge a little closer. */
 const gateShot = (t: number, place: PlaceId): CamKey[] => [
@@ -177,33 +175,32 @@ const gateShot = (t: number, place: PlaceId): CamKey[] => [
   { t: t + GATE_SHOT - 0.2, eye: through(place, -2.6), look: through(place, 0, 1.4) },
 ];
 
+/**
+ * Stage 6: at dusk on the chosen night everyone is at the fire (the beat's crowd: everyone present), and the four gates
+ * are jammed open in turn. Then back to the fire, where Rook sends them after you. The player is handed back in the
+ * council's seat, and everyone follows from there.
+ */
 const finalStart: Scene = {
   id: 'finalStart',
   length: START_LENGTH,
   letterbox: true,
   cast: [],
-  // The column forms up inside the gate, facing the player, with its back to the base.
-  crowd: { at: { ref: 'gate', fwd: 2.2, turn: Math.PI }, rows: 3, gap: 1.1, motion: 'idle' },
+  crowd: { at: { ref: FAR_SEAT, fwd: -PEOPLE_BACK }, rows: 3, gap: 1.1, motion: 'idle' },
   camera: [
-    // From the player's own gate, looking out at it, and then round the four of them as the beams go in.
-    { t: 0, eye: { ref: 'gate' }, look: { ref: 'gate', fwd: -CONFIG.FINAL.gateIn, up: 1.4 } },
+    { t: 0, eye: ACROSS, look: PEOPLE_MIDDLE },
     ...GATES.flatMap((place, i) => gateShot(FIRST_SHOT + i * GATE_SHOT, place)),
-    handBack(BACK_AT_THE_GATE, 'gate', true),
-    handBack(START_LENGTH, 'gate'),
+    { t: BACK_AT_THE_FIRE, cut: true, eye: ACROSS, look: PEOPLE_MIDDLE },
+    handBack(START_LENGTH - 3, SEAT),
+    handBack(START_LENGTH, SEAT),
   ],
   marks: [],
-  // The column may be none, one or two (columnFor), and a crowd line nobody stands to say is dropped: so the player's own
-  // lines read true alone and answer no one, and a question is only ever answered by someone further down the column.
   lines: [
-    { t: 1.0, who: 'you', text: 'Dusk. And nobody is shutting the gates.' },
-    { t: 8.0, who: { crowd: 0 }, text: 'Four gates, four beams. Nothing swings shut.' },
-    { t: 18.5, who: { crowd: 2 }, text: "That's all of them held, then." },
-    { t: 21.0, who: 'you', text: 'No turning back tonight.' },
-    { t: 23.6, who: { crowd: 1 }, text: "And if the door doesn't open?" },
-    { t: 26.1, who: { crowd: 2 }, text: 'Then we find out together.' },
+    { t: 1.0, who: 'rook', text: 'It is time. Close behind, all of you.' },
+    { t: 18.5, who: 'mara', text: 'Nobody runs ahead. Nobody falls behind.' },
+    { t: 21.6, who: 'ivo', text: 'The gates are held. Walk.' },
   ],
   cues: [
-    { t: 0.4, kind: 'sound', id: 'crowd', at: { ref: 'gate', fwd: 2.2 } },
+    { t: 0.4, kind: 'sound', id: 'crowd', at: { ref: FAR_SEAT, fwd: -PEOPLE_BACK } },
     // One beam, jammed into each gate in turn: the prop shows the gate the camera is at.
     ...GATES.flatMap((place, i): SceneCue[] => {
       const goes = FIRST_SHOT + i * GATE_SHOT + BEAM_IN;
@@ -212,75 +209,45 @@ const finalStart: Scene = {
         { t: goes, kind: 'sound', id: 'timber', at: through(place) },
       ];
     }),
-    // Back at the player's own gate, its beam is in.
-    { t: BACK_AT_THE_GATE, kind: 'prop', id: 'timber', state: 'jammed', at: { ref: 'gate', fwd: -CONFIG.FINAL.gateIn } },
   ],
+  endAt: { ref: SEAT },
 };
 
-// --- The ending (beat 15) ------------------------------------------------------------------------------------------
+// --- The exit door (beat 15) ---------------------------------------------------------------------------------------
 
-/** The player is handed back on the grass, this far on from the 'beyond' spot, ahead of the column. */
-const ON_THE_GRASS = 1.5;
-const END_SPOT: At['ref'] = 'beyond';
-const grass = (fwd = 0, up?: number): At => ({ ref: END_SPOT, fwd, up });
+/** A point by the exit door: `fwd` m out past its line (inside is minus), `right` m across, `up` m high. */
 const door = (fwd: number, right = 0, up?: number): At => ({ ref: 'exit', fwd, right, up });
-/**
- * The people start in a compact block inside the exit cell, 4 m deep and about 3.4 m across: its front row this far
- * inside the door, FILE_ROWS rows of FILE_GAP m, so 18 people are 5 abreast (2.2 m) and 4 deep (1.65 m) and the last row is
- * still short of the cell's back wall. They walk out through the door's line, and stop on the grass this far short of
- * the 'beyond' spot (the front row there, the rest behind it), clear of where the player is handed back.
- */
-const FILE_BEHIND_DOOR = 1.8;
-const FILE_ROWS = 4;
-const FILE_GAP = 0.55;
-const FILE_SETS_OFF = 7;
-const FILE_STOPS = -3;
-/**
- * The camera never stands where the people do (B2-I8, and the real play's head in the lens): it waits in the doorway,
- * this far inside the door's line and in front of the block, wherever the player stood at the panel (anywhere within
- * the panel's reach, which may be behind the block's front row); then it goes out and steps off to the side of the
- * people's way, ON_THE_SIDE m from the door's axis, to watch them come through; and it comes round to the hand-back on
- * the axis only once they have stopped, short of it.
- */
-const IN_THE_DOORWAY = 0.7;
-const ON_THE_SIDE = 3.3;
-const ENDING_LENGTH = 24;
+/** Where you stand for the stand: STAND.inside m inside the door's line, on its axis, facing out (story/exitStand). */
+const STAND_SPOT = -0.4;
+const ENDING_LENGTH = 10;
 
+/**
+ * Stage 6: the door opens on your twenty Husks rising on the grass beyond (the beat stands them as the scene starts), and
+ * Mara hands you the gun. Filmed from your own eye on the stand's spot, looking out; it hands back there.
+ */
 const ending: Scene = {
   id: 'ending',
   length: ENDING_LENGTH,
   letterbox: true,
-  cast: [],
-  // A block that fits the exit cell and the door's width, behind the camera and out of its view until it walks out.
-  crowd: { at: door(-FILE_BEHIND_DOOR), to: grass(FILE_STOPS), t: FILE_SETS_OFF, rows: FILE_ROWS, gap: FILE_GAP, motion: 'walk' },
-  camera: [
-    // The door is open: from the doorway the camera looks out at the light, and goes out through it.
-    { t: 0, eye: door(-IN_THE_DOORWAY), look: door(6, 0, 1.4) },
-    { t: 2.6, eye: door(-IN_THE_DOORWAY), look: door(7, 0, 1.2) },
-    // Out on the slope, off to the side of their way, it turns to see them come through the door into the light.
-    { t: FILE_SETS_OFF, eye: door(4.5, ON_THE_SIDE), look: door(-0.3, 0, 1.3) },
-    { t: 11, eye: door(5, ON_THE_SIDE + 0.2), look: door(2.5, 0, 1.3) },
-    // Round to the hand-back ahead of them once they have stopped, looking back at them, and then turns to the sky.
-    { t: 15.5, eye: grass(ON_THE_GRASS), look: grass(FILE_STOPS, 1.2) },
-    { t: 19, cut: true, eye: grass(ON_THE_GRASS), look: grass(40, 1.3) },
-    { t: ENDING_LENGTH, eye: grass(ON_THE_GRASS), look: grass(40, 1.3) },
+  cast: [
+    { who: 'mara', at: door(-1.0, 0.9) },
+    { who: 'rook', at: door(-1.0, -0.9) },
   ],
+  // One shot held throughout. Its keys mark the moments the dev views stand at (dev/shots endingKeys: the two keys
+  // before a cut, and the cut), and the cut, to the same eye and look, moves nothing.
+  camera: [0, 2, 4, 6, ENDING_LENGTH].map((t): CamKey => ({ t, cut: t === 6, eye: door(STAND_SPOT, 0, CONFIG.PLAYER.eye), look: door(10, 0, 1.4) })),
   marks: [],
   lines: [
-    { t: 2.0, who: 'you', text: 'Light. Real morning light.' },
-    { t: 5.4, who: { crowd: 0 }, text: "Don't stop in the doorway. Keep moving." },
-    { t: 9.2, who: { crowd: 1 }, text: "I didn't know it could be this wide." },
-    { t: 12.2, who: { crowd: 2 }, text: 'Is that the sun?' },
-    { t: 14.4, who: { crowd: 0 }, text: "We're out." },
-    { t: 19.4, who: 'you', text: 'Sky again. And still nobody at the edge.' },
+    { t: 1.5, who: 'mara', text: 'Here. Twenty.' },
+    { t: 3.6, who: 'rook', text: 'Every one you hit, one of us walks.' },
+    { t: 6.3, who: 'mara', text: 'Know them by what they wear. Then take your time.' },
   ],
   cues: [
-    // The door is already down as the scene begins: the light spills in, and the grass and the sky are there to be seen.
+    // The door is down as the scene begins: the light spills in, and the grass and the sky are there to be seen.
     { t: 0.2, kind: 'prop', id: 'beyond', state: 'on' },
     { t: 0.2, kind: 'flash', over: 2.2 },
-    { t: 9, kind: 'sound', id: 'crowd', at: grass() },
   ],
-  endAt: grass(ON_THE_GRASS),
+  endAt: door(STAND_SPOT),
 };
 
 export const ACT34_SCENES: Partial<Record<SceneId, Scene>> = { huskBurns, coreDoor, council, finalStart, ending };

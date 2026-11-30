@@ -260,6 +260,12 @@ export class StoryRig {
     return this.step([{ kind: 'panel', result: 'win' }], 0);
   }
 
+  /** A shot at the exit's stand: the look from the player's eye at (x, z), `y` m up (a Husk's chest by default). */
+  fire(x: number, z: number, y = 1.2): BeatsOut {
+    const dx = x - this.player.x, dz = z - this.player.z;
+    return this.step([{ kind: 'fire', yaw: Math.atan2(dx, -dz), pitch: Math.atan2(y - CONFIG.PLAYER.eye, Math.hypot(dx, dz)) }], 0);
+  }
+
   /**
    * A duty worked beside `npc` (people/tasks' end): their duty trust, once a day, and `duty.<npc>`; `gives` stands in
    * for what the task brought the stores.

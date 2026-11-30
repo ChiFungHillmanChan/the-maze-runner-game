@@ -15,7 +15,7 @@ import { HUSK_COUNT, huskIdsOut } from '../../src/people/husks';
 import { newPeople } from '../../src/people/state';
 import { HERD_NAME } from '../../src/render/husk/herd';
 import { isPhone } from '../../src/render/gfx/settings';
-import { exitSites } from '../../src/story/beats/final';
+import { exitSites } from '../../src/story/exitStand';
 import type { SceneId } from '../../src/story/ids';
 import { completeMission, missionStatus } from '../../src/story/missions';
 import type { SceneCall } from '../../src/story/scene';

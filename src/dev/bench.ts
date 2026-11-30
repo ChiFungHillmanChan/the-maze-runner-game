@@ -12,7 +12,7 @@ import type { Spot } from '../people/places';
 import { HERD_NAME } from '../render/husk/herd';
 import type { Device, GraphicsValues, Preset } from '../render/gfx/settings';
 import type { ExitProp } from '../render/props';
-import { exitSites } from '../story/beats/final';
+import { exitSites } from '../story/exitStand';
 import type { SceneId } from '../story/ids';
 import { completeMission } from '../story/missions';
 import type { SceneCall } from '../story/scene';
