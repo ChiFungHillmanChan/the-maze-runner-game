@@ -37,7 +37,7 @@ import type { Ending, PropView, StoryRules } from '../story/beat';
 import type { EndingsBook, ReachedEnding } from '../story/book';
 import { endingTitle, type EndingNo } from '../story/endings';
 import { catchEnding } from '../story/husks';
-import type { MissionId } from '../story/ids';
+import { remembers, type MissionId } from '../story/ids';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { boardLines } from '../ui/chartBoard';
 import { debugRequested } from '../ui/controls';
@@ -50,6 +50,7 @@ import { boardHeading } from '../ui/missionBoard';
 import { NameEntry } from '../ui/nameEntry';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
+import { BreakSystem } from './breaks';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
@@ -225,6 +226,8 @@ export class Game {
   readonly cutscene: CutscenePlayer;
   /** The story (game/story): its beats, cues and staging, stepped after the cutscenes. */
   readonly storySystem: StorySystem;
+  /** What can be broken (game/breaks, spec 11.1): strikes, the axes, the firebrand, Ewan's mend; stage 9 rams and stage 6 ignites through it. */
+  readonly breaks: BreakSystem;
   /**
    * The guide's footprint trail (render/guideTrail) to the Today card's target, laid by GameUi. In the scene from the
    * build's first compile, so its program never links mid-run; hidden while Settings has it off, and while a scene films.
@@ -450,6 +453,15 @@ export class Game {
         eye: () => this.view.camera.position, ui: this.ui, audio: this.audio, hasMap: () => hasMap(this.runner), seconds: () => this.viewSeconds,
         filming: () => this.cutscene.filming(),
       }));
+      // Breaking things (spec 11.1), after the story: its pieces, chips and fire are in the scene for the last compile.
+      this.breaks = new BreakSystem({
+        seed: this.seed, world: this.world, scene: this.view.scene, people: this.people, player: this.player, crowd: this.peopleSystem,
+        timePoint: () => this.clock.timePoint(),
+        brand: { count: () => this.story.items.swings, spend: () => void (this.story.items.swings = Math.max(0, this.story.items.swings - 1)) },
+        remembers: (id) => (id === 'bram' || id === 'cass') && remembers(this.people.story.flags, id),
+        audio: this.audio, notify, journalOpen,
+      });
+      this.systems.push(this.breaks);
       // The mission board's pins, and the Missions tab's, go to the story block; its Close button takes the mouse back
       // in that click (a refusal lands on "Click to resume", as a lost lock does). E and Esc are update's.
       const pin = (id: MissionId): void => this.storySystem.pin(id);
