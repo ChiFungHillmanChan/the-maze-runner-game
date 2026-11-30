@@ -1,15 +1,20 @@
 import type { Beat, PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryTarget, StoryUse } from '../beat';
 import { FREE_RULES } from '../beat';
+import { newDeep } from '../deep';
 import { makeAct1Beats } from './act1';
 import { makeBoxBeats } from './box';
+import { burrowBeat } from './burrow';
+import { climbBeat } from './climb';
 import { countBeat } from './count';
 import { makeCouncilBeats } from './council';
 import { makeExitBeats } from './exit';
 import { makeFeatBeats } from './feats';
 import { falseNameBeat } from './falseName';
 import { makeFireBeats } from './fire';
+import { giveBackBeat } from './giveBack';
 import { gunBoxBeat } from './gunBox';
 import { gunLineBeat } from './gunLine';
+import { homeBeat } from './home';
 import { twentyFirstBeat } from './husks';
 import { maptubeBeat } from './maptube';
 import { memoriesBeat } from './memories';
@@ -17,18 +22,26 @@ import { newcomersBeat } from './newcomers';
 import { oldCampBeat } from './oldcamp';
 import { makeOpeningBeats } from './opening';
 import { makeRescueBeats } from './rescue';
+import { restBeat } from './rest';
 import { makeRootBeats } from './roots';
+import { sapBeat } from './sap';
 import { makeWhisperBeats } from './whisper';
 
 /**
  * Every beat of the story, in the order they are stepped. The stolen-gun line comes first (stage 7), so its staging (Ivo
- * held, then hidden) and its HUD win over every other beat's; the feats come last, to see what every other beat did.
+ * held, then hidden) and its HUD win over every other beat's; the feats come last, to see what every other beat did, but
+ * for `rest` (stage 10), which reads the feats' `outRow`. The deep's beats (stage 10) share one DeepState, and the
+ * burrow reads the gun line as it stands.
  */
 export function makeBeats(): Beat[] {
+  const deep = newDeep();
+  const gun = gunLineBeat(deep);
   return [
-    gunLineBeat(), gunBoxBeat(), falseNameBeat(),
+    gun, gunBoxBeat(), falseNameBeat(),
     ...makeOpeningBeats(), ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(), countBeat(), twentyFirstBeat(), ...makeWhisperBeats(),
-    ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), ...makeCouncilBeats(), ...makeExitBeats(), memoriesBeat(), oldCampBeat(), ...makeFeatBeats(),
+    ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), ...makeCouncilBeats(), ...makeExitBeats(), memoriesBeat(), oldCampBeat(),
+    homeBeat(deep), burrowBeat(deep, () => gun.line()), climbBeat(), sapBeat(), giveBackBeat(deep),
+    ...makeFeatBeats(), restBeat(),
   ];
 }
 
@@ -42,8 +55,8 @@ export interface BeatsOut {
 }
 
 /**
- * Steps every beat with the same inputs and merges what they say. Rules: the slowest `pace` wins, `sprint` and `sleep`
- * need every beat's yes, and any beat can hold the night, hold the gates, make noise, arm the exit or raise the gun. Each
+ * Steps every beat with the same inputs and merges what they say. Rules: the slowest `pace` wins, `sprint`, `sleep` and
+ * `lantern` need every beat's yes, and any beat can hold the night, hold the gates, make noise, arm the exit or raise the gun. Each
  * HUD field is the first beat's that is not null (the gun's only when one gives it), but the target: it goes with the objective, the target of the beat whose
  * objective shows, and with no objective it is the first beat's that gives one (left out when none does). Each person
  * is staged by the first beat that calls them.
@@ -67,6 +80,7 @@ export function runBeats(beats: readonly Beat[], c: StoryCtx, inputs: readonly S
       if (r.pace !== undefined) rules.pace = Math.min(rules.pace, r.pace);
       if (r.sprint !== undefined) rules.sprint = rules.sprint && r.sprint;
       if (r.sleep !== undefined) rules.sleep = rules.sleep && r.sleep;
+      if (r.lantern !== undefined) rules.lantern = rules.lantern && r.lantern;
       if (r.holdNight) rules.holdNight = true;
       if (r.gatesHeld) rules.gatesHeld = true;
       if (r.noisy) rules.noisy = true;

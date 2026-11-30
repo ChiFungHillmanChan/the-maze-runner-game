@@ -798,6 +798,94 @@ test('a lure leaves a chasing Husk and one out of range alone', () => {
   expect(a.mode).toBe('chase');
   expect(far.mode).toBe('patrol');
 });
+test('stage 10: send walks one Husk to a point, as a lure does; one on the player, driven back, out of range or not out is left alone', () => {
+  const { flow, p } = storyNight();
+  const [a, b] = hasLegs(flow, p);
+  a.mode = 'patrol';
+  const P = { x: a.x + 12, z: a.z - 8 };
+  flow.send(a.id, P);
+  expect(a.mode).toBe('investigate');
+  expect(a.lure).toEqual(P);
+  for (const mode of ['chase', 'flush', 'stunned', 'flee'] as const) {
+    b.mode = mode;
+    b.lure = null;
+    flow.send(b.id, P);
+    expect(b.mode, mode).toBe(mode);
+    expect(b.lure, mode).toBeNull();
+  }
+  const far = flow.husks.find((h) => !isActive(h, p.x, p.z))!;
+  flow.send(far.id, P); // frozen out of range
+  expect(far.mode).toBe('patrol');
+  expect(far.lure).toBeNull();
+  expect(() => flow.send(9999, P)).not.toThrow();
+  // Sent again, it goes to the new point.
+  flow.send(a.id, { x: P.x + 4, z: P.z });
+  expect(a.lure).toEqual({ x: P.x + 4, z: P.z });
+});
+
+test('stage 10: sinkAway sinks one Husk where it stands, in sight, and it hunts no more; a frozen one goes at once', () => {
+  const { scene, flow } = make();
+  flow.god = true;
+  flow.sync(night(2));
+  const p = newPlayer(OUT), boxes = liveBoxSource(W, night(2), SHUT_POSE);
+  risen(flow, p, boxes);
+  flow.step(0.1, false, p, boxes);
+  flow.animate(3);
+  const sinking = (): unknown[] => (flow as unknown as { sinking: unknown[] }).sinking;
+  const [a] = hasLegs(flow, p), far = flow.husks.find((h) => !isActive(h, p.x, p.z))!;
+  const figure = figures(flow)[flow.husks.indexOf(a)];
+  expect(figure.body.visible).toBe(true);
+  flow.sinkAway(a.id);
+  expect(flow.husks).toHaveLength(ALL - 1);
+  expect(flow.husks).not.toContain(a);
+  expect(figures(flow)).not.toContain(figure);
+  expect(flow.views().some((v) => v.id === a.id)).toBe(false);
+  expect(flow.active).not.toContain(a);
+  expect(sinking()).toHaveLength(1);
+  flow.animate(1);
+  expect(figure.body.visible).toBe(true); // still in sight, going under
+  expect(figure.sunk).toBe(false);
+  flow.sinkAway(far.id); // out of range, unseen: nothing to watch
+  expect(flow.husks).toHaveLength(ALL - 2);
+  expect(sinking()).toHaveLength(1);
+  flow.sinkAway(9999); // not out tonight
+  flow.sinkAway(a.id); // gone already
+  expect(flow.husks).toHaveLength(ALL - 2);
+  expect(sinking()).toHaveLength(1);
+  // The pool takes its figure back once it is under, and the others step on.
+  flow.animate(SINK_SECONDS - 1 + 0.05);
+  expect(sinking()).toHaveLength(0);
+  expect(figure.body.visible).toBe(false);
+  expect(shownFigures(scene)).toBe(hasLegs(flow, p).length);
+  for (let i = 0; i < 5; i++) flow.step(0.1, false, p, boxes);
+  expect(flow.husks.some((h) => h.id === a.id || h.id === far.id)).toBe(false);
+  // The next night puts every Husk back.
+  flow.dawn();
+  flow.sync({ day: 3, phase: 'night', t: 20 });
+  expect(flow.husks).toHaveLength(ALL);
+});
+
+test('stage 10: at any hour (below the roots) the lantern lights by day, and the clock does not put it out', () => {
+  const { flow } = make();
+  flow.toggleLantern('day');
+  expect(flow.lanternOn).toBe(false);
+  flow.toggleLantern('day', true);
+  expect(flow.lanternOn).toBe(true);
+  flow.sync(dayTime(1), true);
+  expect(flow.lanternOn).toBe(true);
+  flow.toggleLantern('day', true);
+  expect(flow.lanternOn).toBe(false);
+  flow.toggleLantern('dawn', true);
+  flow.sync({ day: 1, phase: 'dawn', t: 1 }, true);
+  expect(flow.lanternOn).toBe(true);
+  flow.sync(dayTime(1)); // back above: the day puts it out, as ever
+  expect(flow.lanternOn).toBe(false);
+  // Hidden, it never lights, any hour or not.
+  flow.hiddenIn = SPOT.id;
+  flow.toggleLantern('night', true);
+  expect(flow.lanternOn).toBe(false);
+});
+
 test('a repelled Husk ends farther away and searches after', () => {
   const { flow, p, boxes } = storyNight();
   const [a] = hasLegs(flow, p);

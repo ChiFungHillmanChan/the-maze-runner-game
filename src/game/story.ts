@@ -16,6 +16,7 @@ import { sceneFor } from '../story/scenes/index';
 import type { StorySave } from '../story/state';
 import { offerTest } from '../story/testHooks';
 import { warningCards } from '../story/warnings';
+import { EndingMovies } from './endingMovies';
 import { storyAnchors, type Interaction, type UseAnchor } from './interact';
 import { buildCtx, runCue, type StoryParts } from './storyHost';
 import type { RunSystem, StepFrame } from './system';
@@ -25,7 +26,8 @@ import type { RunSystem, StepFrame } from './system';
 // talks read, carries out their cues, stages the people their roles name (story/director) and gives the UI the story's
 // lines and missions. A dawn runs the beats at once, so the dawn's save holds what it did. Phase 3's runner test and
 // days are heard through their hooks, set once here. It draws the story's props and owns the slope beyond the exit door,
-// and opens the name entry when it is asked for and nothing is in its way (Task 34).
+// and opens the name entry when it is asked for and nothing is in its way (Task 34). It owns the endings' movies
+// (stage 10, EndingMovies): Game holds an ending back on them, and they hear each scene end here.
 
 /** The state of the ending's `beyond` prop (scenes/act34) that shows the slope beyond the exit door. */
 export const BEYOND_SHOWN = 'on';
@@ -78,6 +80,8 @@ export class StorySystem implements RunSystem {
   private nameAsked: string | null = null;
   /** An old save that passed the test unnamed is owed one name entry, at the first safe moment (P4-X17). */
   private nameOwed: boolean;
+  /** The endings' movies (stage 10): an ending reached for the first time waits on its movie, which plays as any scene does. */
+  readonly movies: EndingMovies;
 
   /**
    * `story` is the run's live story block (Game.story). The beats are made for this run alone (makeBeats), since some keep
@@ -85,6 +89,7 @@ export class StorySystem implements RunSystem {
    */
   constructor(private readonly p: StoryParts, readonly story: StorySave, private readonly beats: readonly Beat[] = makeBeats()) {
     const { runnerSys, people, cutscene } = p;
+    this.movies = new EndingMovies((c) => cutscene.play(c), () => p.book());
     runnerSys.onSlam = (inBase) => this.queue({ kind: 'slam', inBase });
     runnerSys.onTestResult = (e) => this.queue({ kind: 'test', e });
     runnerSys.canOfferTest = () => offerTest(people.state.story.flags);
@@ -104,6 +109,7 @@ export class StorySystem implements RunSystem {
       this.hideBurnt(false);
     };
     cutscene.onDone = (id, skipped, ended) => {
+      this.movies.done(id); // an ending's movie is over: the ending goes on (its black), before the beats hear of it
       if (id === 'huskBurns') this.hideBurnt(true); // skipped before the flash: gone with the scene, not seen in the spent trap
       this.queue({ kind: 'sceneDone', id, skipped });
       this.sceneEnded(ended);

@@ -1,5 +1,6 @@
 import { OWN_HUSK } from '../../people/husks';
 import type { Beat, PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../beat';
+import { newDeep, type DeepState } from '../deep';
 import { exitSites, standLayout, type StandLayout } from '../exitStand';
 import { aimAt, aimRay } from '../gun';
 import {
@@ -33,7 +34,13 @@ const DOOR_RULES: Partial<StoryRules> = Object.freeze({ pace: 0, sprint: false, 
 const TRAPPED_RULES: Partial<StoryRules> = Object.freeze({ pace: 0, sprint: false, holdNight: true, sleep: false });
 const NO_RULES: Partial<StoryRules> = Object.freeze({});
 
-export function gunLineBeat(): Beat {
+export interface GunLineBeat extends Beat {
+  /** The line as it stands, or null before the gun is taken. */
+  line(): GunLine | null;
+}
+
+/** `deep` is what the deep's beats share (stage 10): the flight reads it once the way down is a way on. */
+export function gunLineBeat(_deep: DeepState = newDeep()): GunLineBeat {
   let line: GunLine | null = null;
   /** The door's stand, once the door is open: your own Husk alone on the landing. */
   let layout: StandLayout | null = null;
@@ -151,5 +158,5 @@ export function gunLineBeat(): Beat {
     return [{ id: 'beyond', state: 'on', x: beyond.x, z: beyond.z, yaw: beyond.yaw }];
   }
 
-  return { id: 'gun.line', step, rules, hud, uses, stage, props };
+  return { id: 'gun.line', step, rules, hud, uses, stage, props, line: () => line };
 }

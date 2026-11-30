@@ -12,7 +12,7 @@ import type { RunnerSave } from '../people/runner';
 import { CHART_BOARD } from '../people/runnerPlaces';
 import type { SceneKit } from '../render/scene';
 import type { StoryPropsView } from '../render/storyProps';
-import type { Ending, ExitEndingNo, HuskStand, StoryCtx, StoryCue } from '../story/beat';
+import type { Ending, ExitEndingNo, HuskStand, SceneSite, StoryCtx, StoryCue } from '../story/beat';
 import type { EndingsBook } from '../story/book';
 import type { EndingNo } from '../story/endings';
 import type { StorySave } from '../story/state';
@@ -74,8 +74,11 @@ export interface StoryParts {
   takePage(page: number, toast: string | null): void;
   /** The browser's endings book as it stands (GameHooks.book): the missions whose needs name an ending read it. */
   book(): EndingsBook;
-  /** The story reached ordinary ending `n` (its `ending` cue): the run fades to its card and runs its endingActions. */
-  reachEnding(n: EndingNo): void;
+  /**
+   * The story reached ending `n` (its `ending` cue): the run fades to its card and runs its endingActions. `site` is
+   * where its first-time movie is filmed (stage 10), when the beat names one.
+   */
+  reachEnding(n: EndingNo, site?: SceneSite): void;
   /** A breakable set alight by the story (BreakSystem.ignite(id, false)): a root wall. False when it cannot burn. */
   ignite?(id: string): boolean;
   /** The night's Husks cleared and these stood still at the exit (NightFlow.standAll); an empty list sinks every stood one. */
@@ -92,16 +95,18 @@ export interface StoryParts {
 
 /**
  * The beats' context now (StoryCtx), `dt` seconds into the step: the clock's time, the walls as they stand with Phase 3's
- * locks, the player's zone on today's rota (zoneOf, null on a day they do not run), the player in the base or not, the
- * people as they are drawn and met (the staged among them), tonight's Husks, and who sees whom from the whisperers'
- * cover.
+ * locks, the player's zone on today's rota (zoneOf, null on a day they do not run), the player in the base or not and
+ * their lantern lit or not, the people as they are drawn and met (the staged among them), tonight's Husks, and who
+ * sees whom from the whisperers' cover.
  */
 export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx {
   const tp = p.clock.timePoint();
   const people = p.people.state;
   const { x, z, yaw, crouched, noisy } = p.player;
   const cell = worldToCell(x, z);
-  const player = { x, z, yaw, cell, crouched, sprinting: noisy, hidden: p.night.hiddenIn >= 0, inBase: cell >= 0 && isYard(cell) };
+  const player = {
+    x, z, yaw, cell, crouched, sprinting: noisy, hidden: p.night.hiddenIn >= 0, inBase: cell >= 0 && isYard(cell), lantern: p.night.lanternOn,
+  };
   const poses = p.people.poses;
   let cover: ReturnType<typeof coverOf> | null = null;
   return {
@@ -121,7 +126,8 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
  * stands (one that cannot is logged), a line goes up on the overlay's strip, a toast and a sound are themselves, and a
  * placing moves the player there. A page is taken (with its count's toast); the core door opens for good; Pell's board
  * opens on today's lines where it hangs; the Husks are burnt away, driven back, drawn and watched by the night; the run
- * ends, won, on its exit ending; and an ordinary ending the story reaches fades to its card (Game.reachEnding). A root
+ * ends, won, on its exit ending; an ending the story reaches fades to its card, its movie first at its site
+ * (Game.reachEnding); and a Husk is sent home or sunk where it stands (NightFlow.send, sinkAway). A root
  * wall is set alight, the exit's Husks are stood and sunk, a shot person is cut away, and the last bullet falls (ending 6),
  * through the parts the host has: one it lacks does nothing. The name entry and the box's keypad are the story system's
  * own: the entry waits for a scene or a talk to close and answers with a `named` input, the keypad with a `keyed` one.
@@ -184,7 +190,13 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
       p.cut?.();
       return;
     case 'ending':
-      p.reachEnding(cue.n);
+      p.reachEnding(cue.n, cue.site);
+      return;
+    case 'home':
+      p.night.send(cue.id, cue.at);
+      return;
+    case 'sinkHusk':
+      p.night.sinkAway(cue.id);
       return;
     case 'lastBullet':
       p.lastBullet?.();

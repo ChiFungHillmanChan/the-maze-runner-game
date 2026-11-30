@@ -8,9 +8,7 @@ import {
   BURROW_ORIGIN, burrowBoxes, burrowCells, burrowStart, burrowWalls, heartSpot, isBelow, linked, mouthAt, oilStep,
   sleeperSpots, stirRadius, stirStep, upSpot, woken, type Stirrer,
 } from '../../src/story/burrow';
-
-// Task 1's GARDEN_SPOT (story/deep.ts) is not merged yet: the garden's off-grid spot, as the plan gives it.
-const GARDEN_SPOT = { x: 1000, z: 0 };
+import { GARDEN_SPOT } from '../../src/story/deep';
 
 const cells = burrowCells();
 const indexOf = (cx: number, cy: number): number => cells.findIndex((c) => c.cx === cx && c.cy === cy);

@@ -31,6 +31,8 @@ export interface StoryPlayer {
   sprinting: boolean;
   hidden: boolean;
   inBase: boolean;
+  /** The lantern is lit (NightFlow.lanternOn); missing is off. */
+  lantern?: boolean;
 }
 
 export interface HuskView {
@@ -73,7 +75,9 @@ export type StoryUseKind =
   | 'burnRoot' | 'openBox' | 'lowerGun' | 'walkOut' | 'stayBehind'
   // Stage 7: a password keyed into the box, the stolen gun put down or your own Husk left standing, and the false name's
   // jacket read and Mara called by it.
-  | 'keyBox' | 'putDown' | 'leaveAlone' | 'readJacket' | 'callLena';
+  | 'keyBox' | 'putDown' | 'leaveAlone' | 'readJacket' | 'callLena'
+  // Stage 10: the way down and up, the heart shot or given back, Hollis asked along, Kit's climb, and the sap tasted and drunk.
+  | 'goDown' | 'climbUp' | 'shootHeart' | 'touchHeart' | 'askHollis' | 'climbWall' | 'tasteSap' | 'drinkSap';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }
@@ -147,8 +151,15 @@ export type StoryCue =
   | { kind: 'huskDown'; id: number }
   /** A short cut to black: a person shot at the exit is never shown falling (spec 10.6). */
   | { kind: 'cut' }
-  /** An ordinary ending the story reaches (17, the newcomer): the game fades to its card and runs endingActions. */
-  | { kind: 'ending'; n: EndingNo }
+  /**
+   * An ending the story reaches (17, the newcomer): the game fades to its card and runs endingActions. `site` is where
+   * its first-time movie is filmed (stage 10, story/movies), laid over the ending's own defaults.
+   */
+  | { kind: 'ending'; n: EndingNo; site?: SceneSite }
+  /** Husk `id` walks to `at` (NightFlow.send): home, before dawn (stage 10). */
+  | { kind: 'home'; id: number; at: Pt }
+  /** Husk `id` sinks where it stands, seen (NightFlow.sinkAway). */
+  | { kind: 'sinkHusk'; id: number }
   /** Open the box's keypad (stage 7): the story system's own, as the name entry is. It answers with a `keyed` input. */
   | { kind: 'keypad' }
   /** Ending 6, never shown (spec 10.6): black, one shot, the end screen (Game.lastBullet). */
@@ -168,7 +179,7 @@ export interface StageCall {
   role: StageRole;
 }
 
-/** The rules of the world a beat can bend. The slowest `pace` wins; `sprint` and `sleep` need every beat's yes; the rest, any one's. */
+/** The rules of the world a beat can bend. The slowest `pace` wins; `sprint`, `sleep` and `lantern` need every beat's yes; the rest, any one's. */
 export interface StoryRules {
   pace: number;
   sprint: boolean;
@@ -179,10 +190,12 @@ export interface StoryRules {
   exitLive: boolean;
   /** The gun is up at the exit: only the look turns, and the player does not move (any one's). */
   armed: boolean;
+  /** The lantern may be lit (every beat's yes): no once its oil is gone below (stage 10). */
+  lantern: boolean;
 }
 
 export const FREE_RULES: Readonly<StoryRules> = Object.freeze({
-  pace: 1, sprint: true, holdNight: false, gatesHeld: false, noisy: false, sleep: true, exitLive: false, armed: false,
+  pace: 1, sprint: true, holdNight: false, gatesHeld: false, noisy: false, sleep: true, exitLive: false, armed: false, lantern: true,
 });
 
 /**

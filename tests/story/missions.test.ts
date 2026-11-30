@@ -2,9 +2,10 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { newPeople, setFlag } from '../../src/people/state';
 import type { EndingsBook } from '../../src/story/book';
-import { isEndingNo } from '../../src/story/endings';
+import { ENDING_NOS, isEndingNo } from '../../src/story/endings';
 import { F, isMissionId, MEMORY_IDS, MISSION_IDS, mission, outcomeFlag, type MissionId, type Need } from '../../src/story/ids';
 import { cluesFound, FALSE_NAME_DEF } from '../../src/story/falseName';
+import { GIVE_BACK_DEF } from '../../src/story/giveBack';
 import { MEMORIES, memoryWhere } from '../../src/story/memories';
 import {
   actFor, completeMission, GRAPH, MISSIONS, missionGraph, missionOutcome, missionStatus, needFlag, needMet, OBJECTIVES,
@@ -21,14 +22,14 @@ const before = (id: MissionId, day: number): Record<string, number> =>
   done(day, ...MISSIONS.slice(0, MISSIONS.findIndex((m) => m.id === id)).filter((m) => m.kind === 'main').map((m) => m.id));
 
 describe('the table', () => {
-  test('MISSIONS lists MISSION_IDS in order: seventeen main, three requests, 19 memories, the old camp, then five hidden; trailer and night1 are scenes', () => {
+  test('MISSIONS lists MISSION_IDS in order: seventeen main, four requests, 19 memories, the old camp, then five hidden; trailer and night1 are scenes', () => {
     expect(MISSIONS.map((m) => m.id)).toEqual([...MISSION_IDS]);
-    expect(MISSION_IDS.length).toBe(45);
+    expect(MISSION_IDS.length).toBe(46);
     expect(MISSIONS.slice(0, 17).every((m) => m.kind === 'main')).toBe(true);
-    expect(MISSIONS.slice(17, 20).map((m) => m.kind)).toEqual(['request', 'request', 'request']);
-    expect(MISSIONS.slice(20, 39).every((m) => m.kind === 'memory')).toBe(true);
-    expect(MISSIONS[39].kind).toBe('request');
-    expect(MISSIONS.slice(40).map((m) => m.kind)).toEqual(['hidden', 'hidden', 'hidden', 'hidden', 'hidden']);
+    expect(MISSIONS.slice(17, 21).map((m) => m.kind)).toEqual(['request', 'request', 'request', 'request']);
+    expect(MISSIONS.slice(21, 40).every((m) => m.kind === 'memory')).toBe(true);
+    expect(MISSIONS[40].kind).toBe('request');
+    expect(MISSIONS.slice(41).map((m) => m.kind)).toEqual(['hidden', 'hidden', 'hidden', 'hidden', 'hidden']);
     expect(MISSION_IDS).not.toContain('forecast');
     expect(MISSIONS.filter((m) => m.scene).map((m) => m.id)).toEqual(['trailer', 'night1']);
     expect(isMissionId('rescue')).toBe(true);
@@ -62,6 +63,7 @@ describe('the table', () => {
     meettove: [2, 1, 'now', ['base', 'The south gate'], null],
     meetarlo: [3, 1, 'now', ['base', 'The west gate'], null],
     falsename: [2, 4, 'now', ['anywhere', 'The huts, and the maze by night'], null],
+    giveback: [4, 5, 'now', ['anywhere', 'The way down, by the sealed zone'], null],
     allnight: [2, 3, 'now', ['zone', 'Out in the maze'], 'Until dawn'],
     unseen: [3, 3, 'now', ['anywhere', 'Anywhere'], null],
     quickfeet: [1, 2, 'now', ['base', 'Mara\'s course'], null],
@@ -410,5 +412,27 @@ describe('stage 7: who has the false name?', () => {
     expect(cluesFound({})).toBe(0);
     expect(cluesFound({ 'clue.husk': 9, 'clue.call': 10 })).toBe(2);
     expect(cluesFound({ 'clue.husk': 9, 'clue.jacket': 9, 'clue.call': 10, 'm.falsename': 10 })).toBe(3);
+  });
+});
+
+describe('stage 10: giving it back', () => {
+  /** A book holding endings 1 to `n`. */
+  const bookTo = (n: number): EndingsBook => Object.fromEntries(ENDING_NOS.filter((e) => e <= n).map((e) => [e, { firstDay: 3, times: 1 }]));
+
+  test("the row is the true ending's, right after the false name: a five-star request of Hollis's on the other nineteen endings", () => {
+    expect(def('giveback')).toEqual(GIVE_BACK_DEF);
+    expect(def('giveback')).toMatchObject({ kind: 'request', chapter: 4, beat: 1, stars: 5, opens: 'now', who: 'hollis', reward: 'The whole truth' });
+    expect(def('giveback').title).toBe('Giving it back');
+    expect(def('giveback').objective).toBe('Ask Hollis to come with you. Go down into the roots, to the heart, and fire nothing.');
+    expect(def('giveback').needs).toHaveLength(19);
+    expect(def('giveback').needs).toEqual(ENDING_NOS.filter((n) => n !== 20).map((n) => `ending:${n}`));
+    expect(MISSION_IDS.indexOf('giveback')).toBe(MISSION_IDS.indexOf('falsename') + 1);
+  });
+
+  test('it opens with nineteen endings in the book, whatever the flags, and not with eighteen', () => {
+    expect(missionStatus('giveback', {}, 30, bookTo(19))).toBe('open');
+    expect(missionStatus('giveback', {}, 30, bookTo(18))).not.toBe('open');
+    expect(missionStatus('giveback', {}, 30, {})).toBe('locked');
+    expect(openMissions({}, 30, bookTo(19))).toContain('giveback');
   });
 });

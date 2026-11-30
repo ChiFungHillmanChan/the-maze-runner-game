@@ -319,7 +319,9 @@ function flashAt(s: Scene, t: number): number {
 }
 
 /** The anchors some props stand at when a cue gives no `at`. The others (the shaft, stone, slab, timber and core) need an `at`. */
-const PROP_ANCHORS: Readonly<Partial<Record<StoryPropId, AnchorName>>> = { cage: 'cage', trap: 'trap', socket: 'socket', beyond: 'beyond' };
+const PROP_ANCHORS: Readonly<Partial<Record<StoryPropId, AnchorName>>> = {
+  cage: 'cage', trap: 'trap', socket: 'socket', beyond: 'beyond', burrow: 'burrow', heart: 'heart', garden: 'garden',
+};
 
 type PropCue = SceneCue & { kind: 'prop' };
 

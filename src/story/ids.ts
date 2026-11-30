@@ -18,6 +18,9 @@ export const SCENE_IDS = [
   'wrongCode', 'gunTaken',
   // The personal stories
   'storyEwan', 'storyFen', 'storySol',
+  // The endings' movies (stage 10)
+  'end1', 'end2', 'end3', 'end4', 'end5', 'end6', 'end7', 'end8', 'end9', 'end10', 'end11', 'end12', 'end13', 'end14', 'end15', 'end16', 'end17',
+  'end18', 'end19', 'end20',
 ] as const;
 export type SceneId = (typeof SCENE_IDS)[number];
 
@@ -35,7 +38,11 @@ export const SCENE_MOTIONS = [
 export type SceneMotion = (typeof SCENE_MOTIONS)[number];
 
 /** Props only the story puts in the world. The course posts are Phase 3's `runnerProps`. */
-export const STORY_PROPS = ['shaft', 'cage', 'stone', 'slab', 'trap', 'core', 'socket', 'timber', 'beyond', 'tube', 'husk21', 'keepsake', 'roots', 'box'] as const;
+export const STORY_PROPS = [
+  'shaft', 'cage', 'stone', 'slab', 'trap', 'core', 'socket', 'timber', 'beyond', 'tube', 'husk21', 'keepsake', 'roots', 'box',
+  // The deep (stage 10): the burrow and its sleepers, the heart, the maker's house, the garden from above and the sap root.
+  'burrow', 'sleeper', 'heart', 'house', 'garden', 'sap',
+] as const;
 export type StoryPropId = (typeof STORY_PROPS)[number];
 
 /** Everyone with a memory mission (spec 6.2): the 19 others, in cast order. */
@@ -57,8 +64,8 @@ export const askFlag = (npc: MemoryNpc): string => `ask.${npc}`;
 export const heldFlag = (key: MemoryNpc | 'oldcamp'): string => `held.${key}`;
 
 /**
- * The missions, in graph order: the story's seventeen, then the two newcomer requests and the false name, the nineteen
- * memories and Hollis's old camp, then the five hidden ones. A
+ * The missions, in graph order: the story's seventeen, then the two newcomer requests, the false name and giving it
+ * back, the nineteen memories and Hollis's old camp, then the five hidden ones. A
  * mission is done when its flag, `mission(id)`, is set; a mission with outcomes also sets `outcomeFlag(id, outcome)`
  * beside it.
  */
@@ -69,6 +76,8 @@ export const MISSION_IDS = [
   'meettove', 'meetarlo',
   // Who has the false name? (stage 7): open once ending 9 is in the book.
   'falsename',
+  // Giving it back (stage 10): open once the other nineteen endings are in the book.
+  'giveback',
   // The memory missions (stage 5): open once their person has asked (`flag:ask.<npc>`). Then Hollis's old camp.
   ...MEMORY_IDS, 'oldcamp',
   // The hidden missions (spec 9.6): never open, done the step their deed happens.
@@ -99,7 +108,10 @@ export type StorySignal = 'makeBrand' | 'firstRun' | 'board';
 export type RescueOutcome = 'none' | 'home' | 'lost' | 'left';
 
 /** The places a scene is filmed from, as a beat names them. */
-export type AnchorName = 'player' | 'cage' | 'campfire' | 'gate' | 'site' | 'cache' | 'trap' | 'socket' | 'exit' | 'beyond' | 'box';
+export type AnchorName =
+  | 'player' | 'cage' | 'campfire' | 'gate' | 'site' | 'cache' | 'trap' | 'socket' | 'exit' | 'beyond' | 'box'
+  // The deep (stage 10): the burrow's start, the heart at its end, and the garden's top view off the grid.
+  | 'burrow' | 'heart' | 'garden';
 
 /** The story's flags (people/state setFlag: each a FLAG_NAME). */
 export const F = {
@@ -116,6 +128,8 @@ export const F = {
   boxSet: 'box.set',
   // The false name's three clues (stage 7): Mara's Husk says it, the jacket on her step, and the pause when you call her by it
   clueHusk: 'clue.husk', clueJacket: 'clue.jacket', clueCall: 'clue.call',
+  // The deep's toasts, each given once (stage 10): Kit's chalked route, Sol's note, Fen's tip and Pell's way down
+  kitChalk: 'kit.chalk', solNote: 'sol.note', fenTrack: 'fen.track', pellWay: 'pell.way',
   // The council
   council: 'rook.council', tomorrow: 'council.tomorrow',
 } as const;

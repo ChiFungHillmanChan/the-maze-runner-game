@@ -6,6 +6,7 @@ import {
   askFlag, F, GATE_PAIRS, GATE_SCENES, heard, heldFlag, MEMORY_IDS, MEMORY_PEOPLE, memoryId, MISSION_IDS, mission, remembers,
   SCENE_IDS, SCENE_MOTIONS, STORY_PROPS, STORY_SOUNDS, TALK_SETS, type Need,
 } from '../../src/story/ids';
+import { MOVIE_IDS } from '../../src/story/movies';
 
 test('SCENE_MOTIONS equals the keys of CLIP_NAMES', () => {
   expect([...SCENE_MOTIONS].sort()).toEqual(Object.keys(CLIP_NAMES).sort());
@@ -39,7 +40,7 @@ test('the lists have no duplicates, and the gate scenes are scenes', () => {
   expect(new Set(SCENE_IDS).size).toBe(SCENE_IDS.length);
   expect(new Set(MISSION_IDS).size).toBe(MISSION_IDS.length);
   expect(new Set(Object.values(F)).size).toBe(Object.values(F).length);
-  expect(SCENE_IDS).toHaveLength(28);
+  expect(SCENE_IDS).toHaveLength(48);
   // Found replaces the trailer and the arrival: you wake in the maze, and there is no cage.
   expect(SCENE_IDS[0]).toBe('found');
   for (const gone of ['trailer', 'arrival']) expect(SCENE_IDS as readonly string[]).not.toContain(gone);
@@ -51,7 +52,7 @@ test('stage 3: the missions in graph order, flag needs, Ivo hurt and the map tub
   expect(MISSION_IDS).toEqual([
     'trailer', 'arrival', 'night1', 'place', 'test', 'firstrun', 'rescue', 'maptube', 'whisper', 'ready', 'kill', 'code', 'exit',
     'box', 'council', 'final', 'end',
-    'meettove', 'meetarlo', 'falsename',
+    'meettove', 'meetarlo', 'falsename', 'giveback',
     ...MEMORY_IDS, 'oldcamp',
     'allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname',
   ]);
@@ -76,15 +77,15 @@ test('stage 5: the memory ids, their flags, remembers, and the keepsake prop', (
   expect(isFlagName(heldFlag('oldcamp'))).toBe(true);
   expect(remembers({}, 'lio')).toBe(false);
   expect(remembers({ 'm.memlio': 9 }, 'lio')).toBe(true);
-  expect(MISSION_IDS).toHaveLength(45);
-  expect(MISSION_IDS.slice(20, 39)).toEqual([...MEMORY_IDS]);
-  expect(MISSION_IDS[39]).toBe('oldcamp');
+  expect(MISSION_IDS).toHaveLength(46);
+  expect(MISSION_IDS.slice(21, 40)).toEqual([...MEMORY_IDS]);
+  expect(MISSION_IDS[40]).toBe('oldcamp');
   expect(MISSION_IDS.slice(-5)).toEqual(['allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname']);
   expect(STORY_PROPS).toContain('keepsake');
 });
 
 test('stage 6: the box mission after the exit, the box scenes, the roots and box props, and the new flags', () => {
-  expect(MISSION_IDS).toHaveLength(45);
+  expect(MISSION_IDS).toHaveLength(46);
   expect(MISSION_IDS.indexOf('box')).toBe(MISSION_IDS.indexOf('exit') + 1);
   expect(SCENE_IDS).toContain('boxSet');
   expect(SCENE_IDS).toContain('boxOpen');
@@ -103,10 +104,21 @@ test("stage 6, Task 8: the exit's shot among the story's own sounds, after the g
 });
 
 test('stage 7: the false name after the newcomers, the stolen gun\'s scenes, and the clue flags', () => {
-  expect(MISSION_IDS).toHaveLength(45);
+  expect(MISSION_IDS).toHaveLength(46);
   expect(MISSION_IDS.indexOf('falsename')).toBe(MISSION_IDS.indexOf('meetarlo') + 1);
   expect(SCENE_IDS).toContain('wrongCode');
   expect(SCENE_IDS).toContain('gunTaken');
   expect([F.clueHusk, F.clueJacket, F.clueCall]).toEqual(['clue.husk', 'clue.jacket', 'clue.call']);
   for (const flag of [F.clueHusk, F.clueJacket, F.clueCall, 'm.falsename']) expect(isFlagName(flag), flag).toBe(true);
+});
+
+test("stage 10: giving it back after the false name, the twenty movies' scenes, the deep's props and its toast flags", () => {
+  expect(MISSION_IDS).toHaveLength(46);
+  expect(MISSION_IDS.indexOf('giveback')).toBe(MISSION_IDS.indexOf('falsename') + 1);
+  for (const id of MOVIE_IDS) expect(SCENE_IDS, id).toContain(id);
+  expect(SCENE_IDS).toContain('end6');
+  expect(SCENE_IDS.slice(-20)).toEqual([...MOVIE_IDS]);
+  for (const prop of ['burrow', 'sleeper', 'heart', 'house', 'garden', 'sap']) expect(STORY_PROPS as readonly string[], prop).toContain(prop);
+  expect([F.kitChalk, F.solNote, F.fenTrack, F.pellWay]).toEqual(['kit.chalk', 'sol.note', 'fen.track', 'pell.way']);
+  for (const flag of [F.kitChalk, F.solNote, F.fenTrack, F.pellWay, 'm.giveback']) expect(isFlagName(flag), flag).toBe(true);
 });

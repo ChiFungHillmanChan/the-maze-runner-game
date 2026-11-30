@@ -192,7 +192,7 @@ function rig(o: RigOptions = {}) {
   };
   const night = {
     hiddenIn: -1, husks: [] as HuskView[], views() { return this.husks; }, hideHusk: vi.fn(), burnHusk: vi.fn(), remove: vi.fn(), repel: vi.fn(),
-    lure: vi.fn(), watch: vi.fn(), setWalls: vi.fn(), stand: vi.fn(),
+    lure: vi.fn(), watch: vi.fn(), setWalls: vi.fn(), stand: vi.fn(), lanternOn: false, send: vi.fn(), sinkAway: vi.fn(),
   };
   const cutscene = new Cutscene();
   /** The Chart House board's panel (GameUi.board): the lines it was last opened on, and how often it was opened. */
@@ -927,13 +927,59 @@ test("a shot (fire) reaches the next step's inputs with its yaw and pitch", () =
 test("an ending cue reaches the run's reachEnding once, with its number (stage 3, Task 6)", () => {
   const reachEnding = vi.fn();
   runCue({ reachEnding } as unknown as StoryParts, { kind: 'ending', n: 17 });
-  expect(reachEnding).toHaveBeenCalledExactlyOnceWith(17);
+  expect(reachEnding).toHaveBeenCalledExactlyOnceWith(17, undefined); // no site: the ending's own defaults (stage 10)
   // Through the story system, as a beat cues it.
   const p = probe();
   const r = rig({ beats: [p.beat] });
   p.cues.push([{ kind: 'ending', n: 17 }]);
   r.step();
-  expect(r.parts.reachEnding).toHaveBeenCalledExactlyOnceWith(17);
+  expect(r.parts.reachEnding).toHaveBeenCalledExactlyOnceWith(17, undefined);
+});
+
+test("stage 10: an ending's cue carries its movie's site, and a Husk is sent home and sunk through the night", () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  const S = { site: { x: 3, z: 4, yaw: 0.5 }, crowd: ['tove' as const] };
+  const P = { x: 10, z: -6 };
+  p.cues.push([{ kind: 'ending', n: 13, site: S }, { kind: 'home', id: 3, at: P }, { kind: 'sinkHusk', id: 3 }]);
+  r.step();
+  expect(r.parts.reachEnding).toHaveBeenCalledExactlyOnceWith(13, S);
+  expect(r.night.send).toHaveBeenCalledExactlyOnceWith(3, P);
+  expect(r.night.sinkAway).toHaveBeenCalledExactlyOnceWith(3);
+  r.step();
+  expect(r.night.send).toHaveBeenCalledOnce();
+});
+
+test("stage 10: the beats see the lantern lit or not, as the night has it", () => {
+  const r = rig();
+  expect(buildCtx(r.parts, r.story, 0).player.lantern).toBe(false);
+  r.night.lanternOn = true;
+  expect(buildCtx(r.parts, r.story, 0).player.lantern).toBe(true);
+});
+
+test("stage 10: the story system owns the endings' movies: a movie's scene done lets its ending go on, and the beats still hear it", () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  r.step();
+  const S = { site: { x: 3, z: 4, yaw: 0 } };
+  const then = vi.fn();
+  expect(r.system.movies.reach(13, then, S)).toBe(true);
+  expect(r.cutscene.played).toEqual([{ id: 'end13', site: S }]);
+  expect(r.system.movies.pending).toBe(13);
+  r.cutscene.start('found'); // another scene ends first: the movie still waits
+  r.cutscene.end();
+  expect(then).not.toHaveBeenCalled();
+  r.cutscene.start('end13');
+  expect(then).not.toHaveBeenCalled();
+  r.cutscene.onDone!('end13', false, []);
+  expect(then).toHaveBeenCalledOnce();
+  expect(r.system.movies.pending).toBeNull();
+  r.step();
+  expect(p.heard.at(-1)).toContainEqual({ kind: 'sceneDone', id: 'end13', skipped: false });
+  // In the book, nothing plays: the run goes on as it did before the movies.
+  (r.parts as { book: () => EndingsBook }).book = () => ({ 13: { firstDay: 2, times: 1 } });
+  expect(r.system.movies.reach(13, then, S)).toBe(false);
+  expect(r.cutscene.played).toHaveLength(1);
 });
 
 test("the core door's cue opens it through the doors, for Phase 3's map stage: the root wall over it burnt, end to end", () => {

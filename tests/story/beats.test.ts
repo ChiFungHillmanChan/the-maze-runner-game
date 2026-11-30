@@ -2,6 +2,8 @@ import { expect, test } from 'vitest';
 import type { Beat, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { FREE_RULES } from '../../src/story/beat';
 import { makeBeats, runBeats } from '../../src/story/beats';
+import { GARDEN_SPOT, newDeep } from '../../src/story/deep';
+import { gunLineBeat } from '../../src/story/beats/gunLine';
 import { SCENES } from '../../src/story/scenes';
 import { FRAGMENTS } from '../../src/story/fragments';
 import { newStory } from '../../src/story/state';
@@ -19,7 +21,7 @@ test('runBeats merges rules: the slowest pace wins and any held night holds', ()
     beat('c'),
     beat('d', { rules: () => ({ noisy: true, sleep: false, exitLive: true }) }),
   ], ctx, []);
-  expect(merged.rules).toEqual({ pace: 0.5, sprint: false, holdNight: true, gatesHeld: true, noisy: true, sleep: false, exitLive: true, armed: false });
+  expect(merged.rules).toEqual({ pace: 0.5, sprint: false, holdNight: true, gatesHeld: true, noisy: true, sleep: false, exitLive: true, armed: false, lantern: true });
   const alone = runBeats([beat('a', { rules: () => ({ sprint: true, sleep: true, holdNight: false }) })], ctx, []);
   expect(alone.rules).toEqual(FREE_RULES);
 });
@@ -96,10 +98,45 @@ test('stage 4: the twenty-first follows the count', () => {
   expect(ids.slice(ids.indexOf('count'), ids.indexOf('count') + 2)).toEqual(['count', 'twentyfirst']);
 });
 
-test('stage 5: the memories and the old camp step just before the feats, last of all', () => {
-  expect(makeBeats().map((b) => b.id).slice(-3)).toEqual(['memories', 'oldcamp', 'feats']);
+test("stage 5: the memories and the old camp step before the deep's beats and the feats", () => {
+  const ids = makeBeats().map((b) => b.id);
+  const at = ids.indexOf('memories');
+  expect(ids.slice(at, at + 3)).toEqual(['memories', 'oldcamp', 'deep.home']);
+});
+
+test("stage 10: the lantern needs every beat's yes, and is free with none", () => {
+  expect(FREE_RULES.lantern).toBe(true);
+  expect(runBeats([], ctx, []).rules.lantern).toBe(true);
+  expect(runBeats([beat('a', { rules: () => ({ lantern: true }) }), beat('b', { rules: () => ({ lantern: false }) })], ctx, []).rules.lantern).toBe(false);
+  expect(runBeats([beat('a', { rules: () => ({ lantern: false }) }), beat('b', { rules: () => ({ lantern: true }) })], ctx, []).rules.lantern).toBe(false);
+  expect(runBeats([beat('a', { rules: () => ({ lantern: true }) }), beat('b')], ctx, []).rules.lantern).toBe(true);
+});
+
+test("stage 10: the deep's beats, each once, before the feats; rest alone after them, last of all", () => {
+  const ids = makeBeats().map((b) => b.id);
+  const deep = ['deep.home', 'deep.burrow', 'deep.climb', 'deep.sap', 'deep.giveback', 'deep.rest'];
+  for (const id of deep) expect(ids.filter((x) => x === id), id).toHaveLength(1);
+  expect(ids.slice(-7)).toEqual(['deep.home', 'deep.burrow', 'deep.climb', 'deep.sap', 'deep.giveback', 'feats', 'deep.rest']);
+  expect(ids.indexOf('deep.rest')).toBeGreaterThan(ids.lastIndexOf('feats'));
+});
+
+test("stage 10: the gun line's beat hands out its line: null before the gun is taken", () => {
+  const gun = gunLineBeat();
+  expect(gun.id).toBe('gun.line');
+  expect(gun.line()).toBeNull();
+  gun.step(ctx, [{ kind: 'sceneDone', id: 'gunTaken', skipped: false }], []);
+  expect(gun.line()).toMatchObject({ phase: 'block' });
+  expect(gunLineBeat(newDeep()).line()).toBeNull();
 });
 
 test("stage 7: the stolen-gun line's beats step first, so its staging and HUD win", () => {
   expect(makeBeats().map((b) => b.id).slice(0, 3)).toEqual(['gun.line', 'gun.box', 'false.name']);
+});
+
+test("stage 10: the deep's shared state starts empty, each call its own, and the garden lies off the grid to the east", () => {
+  expect(newDeep()).toEqual({ sunk: null, withHollis: false, below: false });
+  const a = newDeep();
+  a.withHollis = true;
+  expect(newDeep().withHollis).toBe(false);
+  expect(GARDEN_SPOT).toEqual({ x: 1000, z: 0, yaw: 0 });
 });
