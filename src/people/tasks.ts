@@ -3,6 +3,7 @@ import type { ClockEvent } from '../core/clock';
 import type { NpcId } from './cast';
 import { finishFarmTask } from './crops';
 import { DUTY_WITH, FELL_ORDER, stationSpot, type DutyId, type StationId } from './duties';
+import { perkGives } from './perks';
 import { MAX_STORE, applyTrust, setFlag, type Bed, type PeopleState, type Stores, type TrustChange } from './state';
 
 // The mini-tasks (spec §6.5; rulings C13): a duty is a few tasks, each a few steps of tactile work, counted against the
@@ -380,8 +381,9 @@ export class DutyRunner {
     if (r !== 'done') return r;
     this.run = null;
     const { def } = run;
+    const perk = perkGives(def.id, st.story.flags); // a remembered skill's extra (people/perks)
     for (const k of STORE_KEYS) {
-      st.stores[k] = Math.min(MAX_STORE, Math.max(0, st.stores[k] - (def.needs[k] ?? 0) + (def.gives[k] ?? 0)));
+      st.stores[k] = Math.min(MAX_STORE, Math.max(0, st.stores[k] - (def.needs[k] ?? 0) + (def.gives[k] ?? 0) + (perk[k] ?? 0)));
     }
     const trust: TrustChange[] = [];
     AFTER[def.id]?.({ st, def, day, bed: this.bed, patient: this.patient, trust });
