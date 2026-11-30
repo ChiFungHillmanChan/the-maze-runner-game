@@ -39,8 +39,12 @@ const fromBehind = (until: number): Scene['camera'] => [
 /** The maker's house: on the flat landing, wide of the stand's arcs, its front to the door's axis. */
 const HOUSE: At = { ref: 'exit', fwd: 13, right: 12, turn: -Math.PI / 2 };
 const house = (t: number, state: 'lit' | 'door'): SceneCue => ({ t, kind: 'prop', id: 'house', state, at: HOUSE });
-/** Her door, as a camera looks at it: the middle of the house's front, 0.8 m from its centre toward the axis (render/deepProps). */
-const HER_DOOR: At = door(13, 11.2, 1.45);
+/**
+ * Her door, as a camera looks at it: where she stands in it once it is open (render/deepProps). The door is in the
+ * house's front, 0.5 m to the maze's side of its middle. Its leaf swings out on the far side of her, and the lit window
+ * is past that. A camera stays on the maze's side of the leaf, or the leaf lies across her.
+ */
+const HER_DOOR: At = door(12.5, 11.1, 1.45);
 
 /** Two seats of the fire's ring, side by side, each facing the flames (2.6 m ahead of the first). */
 const FIRE0: AtRef = { place: 'campfire', slot: 0 };
@@ -269,7 +273,7 @@ const end8: Scene = {
     // Your own walk out: them on your left, then round to the lit window.
     { t: 0, eye: door(-0.4), look: door(12, 2, 1.5) },
     { t: 6, eye: door(8, 1.5), look: door(13, 10, 1.5) },
-    // Her door, from 4 m. She opens it, and she does not run.
+    // Her door, from 4 m off the house. She opens it, and she does not run.
     { t: 6, cut: true, eye: door(12.4, 6.6, 1.6), look: HER_DOOR },
     { t: 10, eye: door(13, 8, 1.6), look: HER_DOOR },
     { t: 20, eye: door(13, 8, 1.6), look: HER_DOOR },
@@ -293,9 +297,9 @@ const end8: Scene = {
 const TO_THE_HOUSE = 10;
 /** The house's shot ends, and everyone walks out. */
 const ALL_OUT = 20;
-/** Where Hollis stands at the heart, and where he stops before her door. */
+/** Where Hollis stands at the heart, and where he stops before her door: under a metre from her, a step to the maze's side. */
 const AT_THE_LIGHT: At = heart(-1.2, 0.6);
-const BEFORE_HER: At = door(12.5, 10.5);
+const BEFORE_HER: At = door(12.2, 10.3);
 
 /**
  * Nothing is fired. Hollis touches the light and remembers his child; he carries that out to the maker, and the roots
@@ -311,9 +315,9 @@ const end20: Scene = {
     // The heart, past his shoulder.
     { t: 0, eye: heart(-3.2, -1.2, 1.6), look: heart(0, 0, 1.2) },
     { t: TO_THE_HOUSE, eye: heart(-2.7, -1, 1.6), look: heart(0, 0, 1.2) },
-    // Her house: he walks up to the open door. From the far side of him, so he never stands between the door and the eye.
-    { t: TO_THE_HOUSE, cut: true, eye: door(15.5, 7.5, 1.65), look: HER_DOOR },
-    { t: ALL_OUT, eye: door(15.1, 8, 1.65), look: HER_DOOR },
+    // Her house: he walks up to the open door. Side by side in the frame: him, her in the door, its leaf, and the window.
+    { t: TO_THE_HOUSE, cut: true, eye: door(13.8, 7.6, 1.65), look: HER_DOOR },
+    { t: ALL_OUT, eye: door(13.6, 8, 1.65), look: HER_DOOR },
     // The door of the maze, from out on the landing: everyone.
     { t: ALL_OUT, cut: true, eye: grass(4, -4, 2), look: door(0, 0, 1.5) },
     { t: 30, eye: grass(5, -4.6, 2.2), look: door(2, 0, 1.5) },
@@ -321,7 +325,7 @@ const end20: Scene = {
   marks: [
     { who: 'hollis', t: 0, face: heart() },
     { who: 'hollis', t: TO_THE_HOUSE, to: door(11, 9), speed: 1e6, motion: 'idle' },
-    { who: 'hollis', t: TO_THE_HOUSE + 0.4, to: BEFORE_HER, speed: 1.2, face: HOUSE },
+    { who: 'hollis', t: TO_THE_HOUSE + 0.4, to: BEFORE_HER, speed: 1.2, face: HER_DOOR },
   ],
   lines: [
     { t: 1.5, who: 'hollis', text: 'Come and find me. That was always the game.' },

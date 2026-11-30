@@ -1,8 +1,11 @@
+import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { BASE_SOLIDS } from '../../src/core/baseLayout';
 import { edgeBox } from '../../src/core/wallBoxes';
 import { createWorld } from '../../src/core/world';
 import { placeSpot, type Spot } from '../../src/people/places';
+import { DEEP_LOOKS } from '../../src/render/deepProps';
+import { mergeParts } from '../../src/render/props';
 import type { Ending, SceneSite } from '../../src/story/beat';
 import { burrowBoxes, burrowStart, heartSpot } from '../../src/story/burrow';
 import type { EndingNo } from '../../src/story/endings';
@@ -276,6 +279,78 @@ describe('every movie out', () => {
   });
 });
 
+// --- The maker in her door ------------------------------------------------------------------------------------------------
+
+describe("the maker's door, as the house is built (render/deepProps)", () => {
+  // The house with its door open, stood where a movie's own cue stands it.
+  const geo = mergeParts(DEEP_LOOKS.house.door.parts());
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  // Her figure in it: the darkest points on its front, as the house's own test finds her.
+  const pos = geo.getAttribute('position'), col = geo.getAttribute('color');
+  const frontZ = new THREE.Box3().setFromBufferAttribute(mergeParts(DEEP_LOOKS.house.lit.parts()).getAttribute('position') as THREE.BufferAttribute).min.z;
+  const figure = new THREE.Box3(), v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    if (col.getX(i) + col.getY(i) + col.getZ(i) < 0.04 && v.z < frontZ + 0.5) figure.expandByPoint(v);
+  }
+  const mid = figure.getCenter(new THREE.Vector3());
+  /** Her head, her chest and her skirt, in the house's own frame. */
+  const PARTS = [figure.max.y - 0.12, 1.3, 0.6].map((y) => new THREE.Vector3(mid.x, y, mid.z));
+  const ray = new THREE.Raycaster();
+
+  /** At `t` of ending `n`'s movie: the house placed, and from the camera's eye, what each line of sight to her meets first. */
+  function sight(n: 8 | 20, t: number) {
+    const f = sceneFrame(scene(n), t, A.get(n)!);
+    const view = f.props.find((p) => p.id === 'house')!;
+    mesh.position.set(view.x, 0, view.z);
+    mesh.rotation.y = view.yaw;
+    mesh.updateMatrixWorld(true);
+    const eye = new THREE.Vector3(f.cam.x, f.cam.y, f.cam.z);
+    const her = mesh.localToWorld(mid.clone());
+    const met = PARTS.map((p) => {
+      const to = mesh.localToWorld(p.clone());
+      ray.set(eye, to.clone().sub(eye).normalize());
+      return mesh.worldToLocal(ray.intersectObject(mesh)[0].point.clone());
+    });
+    return { f, view, eye, her, met };
+  }
+
+  test('she is found: a figure a person tall, in the front of the house', () => {
+    expect(figure.isEmpty()).toBe(false);
+    expect(figure.max.y - figure.min.y).toBeGreaterThan(1.5);
+    expect(figure.max.z).toBeLessThan(frontZ + 0.5);
+  });
+
+  test.each([[8, 8], [8, 10], [8, 13], [20, 10], [20, 12.5], [20, 16], [20, 19.9]] as const)(
+    'ending %i at %f s: the camera looks at her, and nothing of the house is before her: not the open leaf',
+    (n, t) => {
+      const { f, view, her, met } = sight(n, t);
+      expect(view.state).toBe('door');
+      expect(Math.hypot(f.cam.lookX - her.x, f.cam.lookZ - her.z)).toBeLessThan(0.15);
+      const hers = figure.clone().expandByScalar(0.03);
+      for (const p of met) expect(hers.containsPoint(p), `the line of sight meets (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}) first`).toBe(true);
+    },
+  );
+
+  test('ending 20: Hollis stops within a metre of her, clear of her step, and never stands between her and the camera', () => {
+    const s = scene(20), a = A.get(20)!;
+    const stop = resolveAt(s.marks[s.marks.length - 1].to!, a);
+    for (const t of [12.5, 16, 19.9]) {
+      const { f, eye, her } = sight(20, t);
+      const h = f.actors.find((x) => x.who === 'hollis')!;
+      expect(Math.hypot(h.x - stop.x, h.z - stop.z), `at ${t} s`).toBeLessThan(0.01);
+      expect(Math.hypot(h.x - her.x, h.z - her.z), `at ${t} s`).toBeGreaterThan(0.6);
+      expect(Math.hypot(h.x - her.x, h.z - her.z), `at ${t} s`).toBeLessThan(1);
+      // He faces her.
+      expect(Math.cos(h.yaw - Math.atan2(her.x - h.x, -(her.z - h.z))), `at ${t} s`).toBeGreaterThan(0.99);
+      // On the ground plan, he is more than his own half-width and hers to one side of the line from the eye to her.
+      const along = Math.hypot(her.x - eye.x, her.z - eye.z);
+      const aside = Math.abs((h.x - eye.x) * (her.z - eye.z) - (h.z - eye.z) * (her.x - eye.x)) / along;
+      expect(aside, `at ${t} s`).toBeGreaterThan(0.5);
+    }
+  });
+});
+
 // --- Ending 20 ------------------------------------------------------------------------------------------------------------
 
 describe('giving it back', () => {
@@ -288,14 +363,9 @@ describe('giving it back', () => {
     for (const t of [0, 5, cut - 0.1]) expect(far(hollis(t), BELOW.heart!), `at ${t} s`).toBeLessThan(2);
     const house = resolveAt({ ref: 'exit', fwd: 13, right: 12 }, a);
     for (const t of [cut + 0.1, 13, 20, s.length]) expect(far(hollis(t), house), `at ${t} s`).toBeLessThan(6);
-    // He has walked up and stands still for his line there: 0.7 m before her door, which is 0.8 m out from the house's middle.
+    // He has walked up and stands still for his line there.
     expect(hollis(12.5).motion).toBe('idle');
-    expect(far(hollis(12.5), resolveAt({ ref: 'exit', fwd: 12.5, right: 10.5 }, a))).toBeLessThan(0.01);
-    // And he is never between the door and the camera: he stands well to one side of that line.
-    const cam = sceneFrame(s, 15, a).cam, h = hollis(15);
-    const along = Math.hypot(cam.lookX - cam.x, cam.lookZ - cam.z);
-    const aside = Math.abs((h.x - cam.x) * (cam.lookZ - cam.z) - (h.z - cam.z) * (cam.lookX - cam.x)) / along;
-    expect(aside).toBeGreaterThan(0.6);
+    expect(far(hollis(12.5), house)).toBeLessThan(3);
   });
 
   test('the light is given, not shot, and then everyone walks out', () => {
