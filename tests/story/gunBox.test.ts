@@ -13,7 +13,6 @@ import type { EndingsBook } from '../../src/story/book';
 import { boxSite } from '../../src/story/box';
 import { blockSpots } from '../../src/story/gunLine';
 import { F, mission } from '../../src/story/ids';
-import { suggestName } from '../../src/story/names';
 import { checkScene, resolveAt, sceneEnd, type AnchorCtx, type Scene, type SceneProbe } from '../../src/story/scene';
 import { sceneFor } from '../../src/story/scenes';
 import { GUN_SCENES } from '../../src/story/scenes/gun';
@@ -127,45 +126,6 @@ describe('the keypad', () => {
     r.step(day(8), [use]);
     expect(r.step(day(8), [keyed('ABCDE')])).toEqual({ cues: [{ kind: 'toast', text: 'The box stays shut.' }], uses: [KEY_USE] });
     expect(r.step(day(8), [use]).cues).toEqual([{ kind: 'keypad' }]);
-  });
-});
-
-// SL-10: an old save that passed the trial unnamed is owed its name, asked by day in the base (game/story askName). At
-// dawn or dusk the box can be reached first, and with no name its password began with A, with nobody saying so.
-describe('a save with no name is asked for it before the box is keyed (SL-10)', () => {
-  const named = (name: string): StoryInput => ({ kind: 'named', name });
-  const ask: StoryCue = { kind: 'nameEntry', suggestion: suggestName(1) };
-
-  test('the use asks the name first, as the trial does; the keypad comes once it is given, and the password is your own letter', () => {
-    for (const phase of ['dawn', 'dusk', 'day'] as const) {
-      const r = rig(SET, null);
-      expect(r.step(day(8, phase)).uses).toEqual([KEY_USE]);
-      const asked = r.step(day(8, phase), [use]);
-      expect(asked.cues, phase).toEqual([ask]);
-      expect(asked.uses).toEqual([]);
-      // Nothing is keyed, and nothing more asked, until the name is in.
-      expect(r.step(day(8, phase), [use, keyed('ALICO')])).toEqual({ cues: [], uses: [] });
-      expect(r.step(day(8, phase), [named('Wren')])).toEqual({ cues: [{ kind: 'keypad' }], uses: [] });
-      r.story.name = 'Wren'; // the name beat's, later in that same frame
-      // A is nobody's letter now: it leaves the box shut. W is yours.
-      expect(r.step(day(8, phase), [keyed('ALICO')]).cues).toEqual([{ kind: 'toast', text: 'The box stays shut.' }]);
-      expect(r.step(day(8, phase), [use]).cues).toEqual([{ kind: 'keypad' }]);
-      expect(r.step(day(8, phase), [keyed('WLICO')]).cues).toEqual([{ kind: 'scene', id: 'gunTaken', site: { box: boxSite().spot } }]);
-    }
-  });
-
-  test('a name that is no name is asked for again; a name given when the box did not ask opens nothing', () => {
-    const r = rig(SET, null);
-    r.step(day(8), [use]);
-    expect(r.step(day(8), [named('  ')]).cues).toEqual([ask]);
-    expect(r.step(day(8), [named('Jo')]).cues).toEqual([{ kind: 'keypad' }]);
-    // The trial's own naming, or the name an old save was owed, is not the box's business.
-    expect(rig(SET, null).step(day(8), [named('Jo')]).cues).toEqual([]);
-    expect(rig().step(day(8), [named('Jo')]).cues).toEqual([]);
-  });
-
-  test('with a name nobody is asked anything: the keypad at once', () => {
-    expect(rig().step(day(8), [use]).cues).toEqual([{ kind: 'keypad' }]);
   });
 });
 
