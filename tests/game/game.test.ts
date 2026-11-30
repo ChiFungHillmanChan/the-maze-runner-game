@@ -12,7 +12,8 @@ import type { UiRun } from '../../src/game/gameUi';
 import type { InputFrame } from '../../src/game/input';
 import { PeopleSystem } from '../../src/game/people';
 import { RunnerSystem } from '../../src/game/runner';
-import { startSave, type FlowEvent } from '../../src/game/runFlow';
+import { endingActions, startSave, type DeathReload, type FlowAction, type FlowEvent } from '../../src/game/runFlow';
+import type { SceneGate } from '../../src/game/cutscene';
 import type { RunSystem, StepFrame } from '../../src/game/system';
 import type { BoardView } from '../../src/people/board';
 import { diedOn, isAlive } from '../../src/people/lives';
@@ -23,6 +24,8 @@ import { hasFlag, setFlag } from '../../src/people/state';
 import type { Beat, Ending, PropView, StoryInput, StoryRules } from '../../src/story/beat';
 import { mission, type MissionId } from '../../src/story/ids';
 import { newStory } from '../../src/story/state';
+import type { EndingsBook, ReachedEnding } from '../../src/story/book';
+import type { EndingNo } from '../../src/story/endings';
 import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
 import { SIDE_UNIT, anchorOf, cellCenter, worldToCell } from '../../src/core/grid';
@@ -31,6 +34,8 @@ import type { ExitProp } from '../../src/render/props';
 import { skyAt } from '../../src/render/sky';
 import { WallDust } from '../../src/render/maze';
 import type { RunSummary } from '../../src/ui/menus';
+import { endingCardView } from '../../src/ui/endingView';
+import { hudDay } from '../../src/ui/hud';
 import { HUSK_POOL } from '../../src/game/nightFlow';
 import { HUSK_H } from '../../src/render/husk/pure/frame';
 import { HERD_NAME } from '../../src/render/husk/herd';
@@ -68,10 +73,13 @@ const fakes = vi.hoisted(() => {
   /** The fade: it holds its callback until a test lets the black come (finish). */
   class Blackout {
     active = false;
+    /** The caption it was last started with. */
+    caption: string | null = null;
     private done: (() => void) | null = null;
-    start(_seconds: number, done: () => void): void {
+    start(_seconds: number, done: () => void, caption: string | null = null): void {
       this.active = true;
       this.done = done;
+      this.caption = caption;
     }
     step(): void {}
     finish(): void {
@@ -95,8 +103,24 @@ const fakes = vi.hoisted(() => {
       this.isOpen = false;
     }
   }
+  /** The ending card: the view it was shown with, and a click on its button (close). */
+  class Card {
+    isOpen = false;
+    view: unknown = null;
+    private done: (() => void) | null = null;
+    show(view: unknown, onClose: () => void): void {
+      this.isOpen = true;
+      this.view = view;
+      this.done = onClose;
+    }
+    close(): void {
+      this.isOpen = false;
+      this.done?.();
+    }
+  }
   class Ui {
     static last: Ui;
+    readonly endingCard = new Card();
     readonly dialogue = new Panel();
     readonly board = new Board();
     readonly blackout = new Blackout();
@@ -104,6 +128,11 @@ const fakes = vi.hoisted(() => {
     readonly journal = {
       isOpen: false, drawing: false, marks: [] as number[][], tab: 'map', setMarks() {}, onMarksChanged: (_s: unknown) => {}, close() {},
       onPenDone: (_h: unknown) => {},
+      /** Each book the Endings tab was given. */
+      books: [] as unknown[],
+      setEndings(book: unknown): void {
+        this.books.push(book);
+      },
     };
     readonly taskHud = { show() {} };
     /** The name tags: each frame's call, whether it hid them. */
@@ -191,8 +220,10 @@ const fakes = vi.hoisted(() => {
     pause: string | null = null;
     touch = false;
     /** What Game gave it to read (ControlHost). */
-    readonly host: { drawGate?: (now: number) => boolean };
-    constructor(host: { drawGate?: (now: number) => boolean }) {
+    readonly host: { drawGate?: (now: number) => boolean; hooks: { menuOpen(): boolean } };
+    /** How often the run asked for the pointer lock. */
+    locks = 0;
+    constructor(host: { drawGate?: (now: number) => boolean; hooks: { menuOpen(): boolean } }) {
       this.host = host;
       Control.last = this;
     }
@@ -205,7 +236,9 @@ const fakes = vi.hoisted(() => {
       return this.due(now);
     }
     freeLock(): void {}
-    requestLock(): void {}
+    requestLock(): void {
+      this.locks++;
+    }
     disengage(): void {}
     setTouch(): void {}
     setUpright(): void {}
@@ -374,11 +407,14 @@ function memoryKv(): KV & { writes: number } {
  */
 function rig(over: {
   save?: SaveData; kv?: KV & { writes: number }; characters?: Promise<unknown>; renderer?: object; graphics?: object; audio?: object; music?: object;
-  armMusic?: () => boolean;
+  armMusic?: () => boolean; reload?: DeathReload; first?: boolean;
 } = {}) {
   const kv = over.kv ?? memoryKv();
   /** What the session heard: each end's summary, and the save each death handed it to reload. */
   const ended: RunSummary[] = [], deaths: SaveData[] = [];
+  /** Each ending the run told the session of (onEnding answers `over.first`, true by default), and each death's ending. */
+  const endings: { n: EndingNo; day: number }[] = [], deathEndings: (ReachedEnding | null)[] = [];
+  const book: EndingsBook = { 9: { firstDay: 5, times: 1 } };
   const writes = (): number => kv.writes;
   const own = {
     capabilities: { getMaxAnisotropy: () => 1 }, domElement: { ownerDocument: {} }, compile() {}, render() {},
@@ -403,9 +439,20 @@ function rig(over: {
   const graphics = (over.graphics ?? fakeGraphics()) as ReturnType<typeof fakeGraphics>; // or the session's own
   const audio = over.audio ?? new Proxy({}, { get: () => () => {} });
   const opts = {
-    uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, save: over.save ?? null, settings: SETTINGS, touch: false, graphics, characters: over.characters ?? new Promise(() => {}),
+    uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, save: over.save ?? null, reload: over.reload ?? null, settings: SETTINGS, touch: false, graphics, characters: over.characters ?? new Promise(() => {}),
     music: over.music ?? { update() {}, stop() {} }, armMusic: over.armMusic ?? (() => true),
-    hooks: { menuOpen: () => false, onPause() {}, onEnd: (e: RunSummary) => void ended.push(e), onDeath: (last: SaveData) => void deaths.push(last) },
+    hooks: {
+      menuOpen: () => false, onPause() {}, onEnd: (e: RunSummary) => void ended.push(e),
+      onDeath: (last: SaveData, _marks: unknown, ending: ReachedEnding | null) => {
+        deaths.push(last);
+        deathEndings.push(ending);
+      },
+      onEnding: (n: EndingNo, day: number) => {
+        endings.push({ n, day });
+        return over.first ?? true;
+      },
+      book: () => book,
+    },
   } as unknown as GameOptions;
   const game = new Game(opts);
   let now = 1000;
@@ -415,7 +462,10 @@ function rig(over: {
     frames.shift()?.(now);
   };
   game.start();
-  return { game, tick, writes, kv, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last, graphics, renderer, ended, deaths };
+  return {
+    game, tick, writes, kv, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last, graphics, renderer, ended, deaths, endings, deathEndings,
+    book,
+  };
 }
 
 const frames: FrameRequestCallback[] = [];
@@ -698,6 +748,81 @@ describe('a catch', () => {
     r.ui.blackout.finish();
     r.tick();
     expect(g.cutscene.filming()).toBe(true);
+  });
+});
+
+describe('the endings (stage 1, Task 7)', () => {
+  const asRun = (g: Game) => g as unknown as { flow(e: FlowEvent): void; act(a: FlowAction): void; endRun(e: Ending): void; sceneGate(): SceneGate };
+  const reload = (ending: ReachedEnding | null): DeathReload => ({ marks: [], saveWarned: false, deathRefused: false, ending });
+
+  test("the journal's Endings tab gets the browser's book from the run's start", () => {
+    const r = rig();
+    expect(r.ui.journal.books).toEqual([r.book]);
+  });
+
+  for (const first of [true, false]) {
+    test(`a catch is ending 10: the book hears it once, then the death hands on {n: 10, first: ${first}}`, () => {
+      const r = rig({ first }), g = r.game;
+      r.tick(0);
+      r.tick();
+      const day = hudDay(g.clock.timePoint());
+      asRun(g).flow({ kind: 'caught', night: g.clock.day });
+      expect(r.endings).toEqual([{ n: 10, day }]);
+      expect(r.deathEndings).toEqual([{ n: 10, first }]);
+      expect(r.deaths).toHaveLength(1);
+      expect(r.ui.journal.books.at(-1)).toBe(r.book); // the Endings tab redrawn from the book
+    });
+  }
+
+  test('a reload after the first time: the full card over the black, and the run held under it until its button', () => {
+    const r = rig({ save: startSave(5), reload: reload({ n: 10, first: true }) }), g = r.game;
+    expect(r.ui.blackout.caption).toBe('Ending 10 · Died in the Maze');
+    expect(r.ui.endingCard.isOpen).toBe(true);
+    expect(r.ui.endingCard.view).toEqual(endingCardView({ n: 10, first: true }));
+    expect(r.control.host.hooks.menuOpen()).toBe(true); // RunControl pauses on it: no catch and no clock under the card
+    expect(asRun(g).sceneGate().menuOpen).toBe(true);
+    const locks = r.control.locks;
+    r.ui.endingCard.close();
+    expect(r.control.host.hooks.menuOpen()).toBe(false);
+    expect(asRun(g).sceneGate().menuOpen).toBe(false);
+    expect(r.control.locks).toBe(locks + 1); // its button gives the run the mouse back
+  });
+
+  test('a reload after a later time: no card, only the ending on the black', () => {
+    const r = rig({ save: startSave(5), reload: reload({ n: 10, first: false }) });
+    expect(r.ui.endingCard.isOpen).toBe(false);
+    expect(r.ui.blackout.caption).toBe('Ending 10 · Died in the Maze');
+    expect(r.control.host.hooks.menuOpen()).toBe(false);
+  });
+
+  test('a reload with no ending keeps the old caption and shows no card', () => {
+    const r = rig({ save: startSave(5), reload: reload(null) });
+    expect(r.ui.endingCard.isOpen).toBe(false);
+    expect(r.ui.blackout.caption).toBe('The maze took you.');
+  });
+
+  test('a win is exit ending 1: in the book, on the end screen with a retry, and the slot kept', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    const day = hudDay(g.clock.timePoint());
+    asRun(g).endRun({ out: ['rook'], stayed: [], lost: [] });
+    expect(r.endings).toEqual([{ n: 1, day }]);
+    expect(r.ended).toHaveLength(1);
+    expect(r.ended[0]).toMatchObject({ won: true, endingNo: 1, retry: true, first: true });
+    expect(loadSlot(r.kv, 3)).not.toBeNull(); // no clearSave: the retry goes on from it
+    expect(r.deaths).toEqual([]);
+  });
+
+  test('a final ending clears the slot and offers no retry; a later time is no first', () => {
+    const r = rig({ first: false }), g = r.game;
+    r.tick(0);
+    r.tick();
+    expect(loadSlot(r.kv, 3)).not.toBeNull();
+    for (const a of endingActions(5, false)) asRun(g).act(a);
+    expect(r.endings.map((e) => e.n)).toEqual([5]);
+    expect(r.ended[0]).toMatchObject({ won: false, endingNo: 5, retry: false, first: false });
+    expect(loadSlot(r.kv, 3)).toBeNull();
   });
 });
 

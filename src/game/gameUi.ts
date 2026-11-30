@@ -18,6 +18,7 @@ import type { StoryHud } from '../story/beat';
 import type { MissionRow } from '../story/missions';
 import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
 import { DialoguePanel } from '../ui/dialogue';
+import { EndingCard } from '../ui/endingCard';
 import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
 import { Hud, hudDay } from '../ui/hud';
 import { Journal } from '../ui/journal';
@@ -191,6 +192,8 @@ export class GameUi {
   readonly taskHud: TaskHud;
   /** Sleeping and being caught: time stands still under it. */
   readonly blackout: Blackout;
+  /** An ordinary ending's card the first time (spec 10.1), over the reload's black: the run is held while it is up. */
+  readonly endingCard: EndingCard;
   /** The touch controls; hidden unless touch mode is on. */
   readonly touchSource: TouchSource;
   /** What E or Use would do this frame; the HUD prompt and the Use button follow it. */
@@ -279,6 +282,7 @@ export class GameUi {
     this.dialogue = new DialoguePanel(this.root);
     this.fade = new Fade(this.root);
     this.blackout = new Blackout(this.fade);
+    this.endingCard = new EndingCard(this.root); // a menu layer: over the fade
     this.ownSight = { stage: 1, memory: r.memory };
     this.miniArgs = { world: r.world, memory: r.memory, run: r.run, player: r.player, stateIndex: 0 };
   }

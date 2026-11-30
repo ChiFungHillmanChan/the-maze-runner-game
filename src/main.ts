@@ -12,6 +12,7 @@ import * as drill from './dev/drill'; // dev only, the same way
 import { floatOffRequested } from './dev/float'; // dev only, the same way
 import { musicReader } from './dev/musicHook'; // dev only, the same way
 import * as shots from './dev/shots'; // dev only, the same way
+import { sessionBook } from './game/endingsSession';
 import { Game } from './game/Game';
 import { deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
@@ -209,6 +210,8 @@ const settingsPanel = new SettingsPanel(
   () => flow.settingsClosed(),
 );
 const endingsBook = new EndingsBookLayer(ui);
+/** The browser's endings book for the page (spec 10.2): in memory, written through, so it outlives blocked storage. */
+const book = sessionBook(kv);
 const title = new TitleScreen(ui, {
   newGame: (s, text) => flow.firstStart(() => enterRun(() => startRun(s, seedFromText(text) ?? randomSeed()))),
   continueGame: (s) =>
@@ -220,11 +223,12 @@ const title = new TitleScreen(ui, {
   importFile: (s, text) => {
     const got = importSave(text); // a refused file never touches the slot (Review Focus 3)
     if (!got) return IMPORT_REFUSED;
+    if (got.book) book.merge(got.book); // an older file has none; the browser's book never loses an ending (Review Focus 3)
     return saveSlot(kv, s, got.save, got.marks) ? null : IMPORT_NOT_STORED;
   },
   slots: () => slotSummaries(kv),
   settings: () => settingsPanel.open(),
-  endings: () => endingsBook.show({}), // Task 7 gives it the session's book
+  endings: () => endingsBook.show(book.get()),
 });
 const card = new GraphicsCard(ui);
 const overlay = new GraphicsOverlay(ui);
@@ -262,7 +266,7 @@ const pause = new PauseMenu(ui, {
     // The run's last save as it holds it, so Export works even where storage refused the save or is blocked.
     if (!game) return;
     const save = game.lastSave;
-    downloadText(document, exportFileName(slotSummary(slot, save)), exportText(save, game.ui.journal.marks));
+    downloadText(document, exportFileName(slotSummary(slot, save)), exportText(save, game.ui.journal.marks, book.get()));
   },
   quit: () => toTitle(),
 });
@@ -270,7 +274,8 @@ const end = new EndScreen(ui, {
   newGame: () => enterRun(() => startRun(slot, seedFromText(title.seedText) ?? randomSeed())), // the slot the won run cleared
   title: () => toTitle(),
   retry: () => {
-    const save = loadSlot(kv, slot); // as the title's Continue: the run goes on from its slot's save
+    // As the title's Continue: the run goes on from its slot's save, or where storage is blocked from the run's own.
+    const save = loadSlot(kv, slot) ?? game?.lastSave;
     if (save) enterRun(() => startRun(slot, save.seed, save));
     else toTitle();
   },
@@ -470,10 +475,12 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
       // Death (spec §9): the run's own last save, held in memory, with one more catch; storage is only written to.
       // The reload is the same run, so whether it has warned of a refused save goes with it: it warns once (M5), and
       // a refused write of the death's own save warns as a dawn's would (R18).
-      onDeath: (last, marks) => {
+      onDeath: (last, marks, ending) => {
         const { save: next, stored } = deathSave(kv, runSlot, last, marks);
-        startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false, null));
+        startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false, ending));
       },
+      onEnding: (n, day) => book.record(n, day),
+      book: () => book.get(),
     },
   });
   graphics.attach(game.view); // Graphics changes apply to the run at once

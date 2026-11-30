@@ -32,8 +32,11 @@ import { applySky, skyAt } from '../render/sky';
 import { StoryPropsView } from '../render/storyProps';
 import { makeTextures } from '../render/textures';
 import type { Ending, PropView, StoryRules } from '../story/beat';
+import type { EndingsBook, ReachedEnding } from '../story/book';
+import type { EndingNo } from '../story/endings';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { debugRequested } from '../ui/controls';
+import { endingCardView } from '../ui/endingView';
 import { CutsceneOverlay, letterboxPx, type OverlayFrame } from '../ui/cutscene';
 import { DebugOverlay, FrameStats } from '../ui/debug';
 import { hudDay } from '../ui/hud';
@@ -55,8 +58,8 @@ import { LOOK_RATE, eyeHeight, followRules, newPlayer, stepPlayer, wakeUp, type 
 import { RunControl } from './runControl';
 import { RunnerSystem } from './runner';
 import {
-  DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, finalSave, holdClock, runFlow, startSave, startStored, trappedAt,
-  type DeathReload, type FlowAction, type FlowEvent,
+  DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, finalSave, holdClock, reloadCaption, runFlow, startSave, startStored,
+  trappedAt, type DeathReload, type FlowAction, type FlowEvent,
 } from './runFlow';
 import { screamPlan, spotScreams } from './scream';
 import { BEYOND_SHOWN, StorySystem } from './story';
@@ -106,9 +109,17 @@ export interface GameHooks {
   /**
    * The player died and the screen is black: the session starts the run again from `last`, the run's own latest save
    * (its last dawn's, or the New Game's) as held here whether or not storage took it, with the map's `marks` as drawn
-   * (spec §9; deathSave). That ends this run. Called once, mid-frame; nothing more of this frame runs after it.
+   * (spec §9; deathSave) and the ordinary `ending` the death was, for the reload's card and caption. That ends this run.
+   * Called once, mid-frame; nothing more of this frame runs after it.
    */
-  onDeath(last: SaveData, marks: Stroke[]): void;
+  onDeath(last: SaveData, marks: Stroke[], ending: ReachedEnding | null): void;
+  /**
+   * Ending `n` was reached on day `day`: the session writes it in the browser's endings book (spec 10.2) and answers
+   * whether this was the first time (the full card) or not (the short one). It answers even where storage is blocked.
+   */
+  onEnding(n: EndingNo, day: number): boolean;
+  /** The browser's endings book as it stands: the journal's Endings tab. */
+  book(): EndingsBook;
 }
 
 export interface GameOptions {
@@ -279,6 +290,8 @@ export class Game {
   private beyondShown = false;
   /** The run's one toast for a save storage refused (M5). */
   private readonly saveWarning: SaveWarning;
+  /** The last ending this run reached ('ending'), handed on with a death's reload ('reload'), or null. */
+  private reached: ReachedEnding | null = null;
 
   constructor(private readonly opts: GameOptions) {
     const { renderer, kv, slot } = opts;
@@ -364,7 +377,7 @@ export class Game {
       const canvas = renderer.domElement;
       this.input = new Input(canvas, canvas.ownerDocument, this.ui.touchSource);
       this.control = new RunControl({
-        input: this.input, ui: this.ui, audio: this.audio, hooks: opts.hooks, status: () => this.run.status, escaping: () => this.doors.escaping,
+        input: this.input, ui: this.ui, audio: this.audio, hooks: this.controlHooks(), status: () => this.run.status, escaping: () => this.doors.escaping,
         holding: () => this.systems.some((s) => s.holding?.() ?? false),
         drawGate: (now) => this.opts.graphics.drawDue(now), // the frame-rate limit
         filming: () => this.systems.some((s) => s.filming?.() ?? false),
@@ -426,7 +439,11 @@ export class Game {
         saveSlotMarks(this.opts.kv, this.opts.slot, this.seed, strokes);
       };
       this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
-      if (opts.reload) this.ui.blackout.start(0, () => {}, DEATH_CAPTION);
+      journal.setEndings(opts.hooks.book());
+      if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload));
+      // The first time an ordinary ending is reached, its full card over the black; the run is held until it goes.
+      const ending = opts.reload?.ending;
+      if (ending?.first) this.ui.endingCard.show(endingCardView(ending), () => this.control.requestLock());
       this.warnIfRefused(stored); // blocked storage refuses even the start save: say so from the first frame
       // Again, now every system is built: the beds, the goats and the cage came after the early compile, which overlaps
       // the GPU's compile with the rest of the build. The programs already built are found again, so this builds only
@@ -747,12 +764,19 @@ export class Game {
     this.handBack.style.opacity = String(Math.min(1, Math.max(0, level)));
   }
 
+  /** The session's hooks as RunControl reads them: the ending card holds the run as a session menu does (Review Focus 5). */
+  private controlHooks(): GameHooks {
+    const hooks = this.opts.hooks;
+    return { ...hooks, menuOpen: () => hooks.menuOpen() || this.ui.endingCard.isOpen };
+  }
+
   /** What a scene waits for (sceneMayStart): a talk, a menu or overlay, the blackout, a hiding spot, a hidden tab. */
   private sceneGate(): SceneGate {
     const ui = this.ui;
     return {
       talking: this.systems.some((s) => s.holding?.() ?? false),
-      menuOpen: this.opts.hooks.menuOpen() || ui.journal.isOpen || ui.pageOverlay.isOpen || ui.exitPanel.isOpen || ui.board.isOpen,
+      menuOpen: this.opts.hooks.menuOpen() || ui.endingCard.isOpen || ui.journal.isOpen || ui.pageOverlay.isOpen || ui.exitPanel.isOpen
+        || ui.board.isOpen,
       blackout: ui.blackout.active,
       hidden: this.night.hiddenIn >= 0,
       tabHidden: this.view.renderer.domElement.ownerDocument.hidden === true,
@@ -811,7 +835,10 @@ export class Game {
     this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
   }
 
-  /** The story ended the run (its `end` cue), won: the slot is cleared and the session hears it, with the roll call (P4-PF8). */
+  /**
+   * The story ended the run (its `end` cue), won: an exit ending (runFlow bridgeEnding), so the slot is kept for the
+   * retry, and the session hears it with the roll call (P4-PF8).
+   */
   private endRun(e: Ending): void {
     this.flow({ kind: 'win', ending: e });
   }
@@ -918,7 +945,7 @@ export class Game {
         this.run.caught++;
         return this.night.clear();
       case 'reload':
-        return this.opts.hooks.onDeath(this.latest, this.ui.journal.marks.map((s) => [...s]));
+        return this.opts.hooks.onDeath(this.latest, this.ui.journal.marks.map((s) => [...s]), this.reached);
       case 'wake':
         wakeUp(this.player); // standing, while the screen is black: the eye rises under it
         return this.clock.wakeAtDawn(a.cycle);
@@ -940,9 +967,11 @@ export class Game {
       case 'clearSave':
         return clearSlot(this.opts.kv, this.opts.slot);
       case 'ending':
-        return; // Task 7 records it in the book and shows its card
+        // In the book, which says whether it was the first time; the card shows with the reload or on the end screen.
+        this.reached = { n: a.n, first: this.opts.hooks.onEnding(a.n, hudDay(this.clock.timePoint())) };
+        return this.ui.journal.setEndings(this.opts.hooks.book());
       case 'end':
-        return this.end(a.won, a.ending);
+        return this.end(a);
     }
   }
 
@@ -960,17 +989,21 @@ export class Game {
   }
 
   /**
-   * Won or lost (runFlow has cleared the save): every sound stops, the pointer is freed for the end screen's buttons.
-   * `ending` is the story's roll call, for the end screen.
+   * An exit or final ending (runFlow endingActions: a final one has cleared the save): every sound stops, the pointer is
+   * freed for the end screen's buttons. `ending` is the story's roll call, for the end screen; `endingNo`, whether it was
+   * the first time and whether it offers a retry go there too.
    */
-  private end(won: boolean, ending?: Ending): void {
+  private end({ won, ending, endingNo, retry }: Extract<FlowAction, { kind: 'end' }>): void {
     this.ui.endRun();
     this.run.status = won ? 'won' : 'lost';
     this.soundscape.stop();
     this.opts.music.stop();
     this.control.freeLock();
     const { caught, nightsOutside } = this.run;
-    const summary: RunSummary = { won, day: hudDay(this.clock.timePoint()), pages: this.pagesFound(), nightsOutside, caught, seed: this.seed };
+    const summary: RunSummary = {
+      won, day: hudDay(this.clock.timePoint()), pages: this.pagesFound(), nightsOutside, caught, seed: this.seed, endingNo, retry,
+      first: this.reached?.n === endingNo && this.reached.first,
+    };
     if (ending) summary.ending = ending;
     this.opts.hooks.onEnd(summary);
   }
