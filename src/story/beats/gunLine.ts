@@ -24,6 +24,8 @@ import { YOU_FREE } from './exit';
 
 export const BLOCK_OBJECTIVE = 'Ivo is in your way.';
 export const FLIGHT_OBJECTIVE = 'Get to the exit door.';
+/** The flight with only the way down known: the objective names the way you have, as its target does. */
+export const MOUTH_FLIGHT = 'Get to the way down, by the sealed zone.';
 export const BELOW_FLIGHT = 'Find the heart of the roots.';
 export const DOOR_OBJECTIVE = 'Your own Husk is waiting beyond the door.';
 export const OUT_OBJECTIVE = 'Walk out.';
@@ -135,7 +137,7 @@ export function gunLineBeat(deep: DeepState = newDeep()): GunLineBeat {
           return { objective: FLIGHT_OBJECTIVE, items, gun: null, target: aim(doorAt, door.x, door.z, 'The exit door') };
         }
         const mouth = mouthAt(c.world);
-        return { objective: FLIGHT_OBJECTIVE, items, gun: null, target: aim(doorAt, mouth.x, mouth.z, 'The way down') };
+        return { objective: MOUTH_FLIGHT, items, gun: null, target: aim(doorAt, mouth.x, mouth.z, 'The way down') };
       }
       case 'door':
         return {

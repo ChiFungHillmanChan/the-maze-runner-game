@@ -8,7 +8,7 @@ import { newPeople, setFlag } from '../../src/people/state';
 import type { PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../../src/story/beat';
 import { YOU_FREE } from '../../src/story/beats/exit';
 import {
-  BELOW_FLIGHT, BLOCK_OBJECTIVE, DOOR_OBJECTIVE, FLIGHT_OBJECTIVE, LEAVE_ALONE, OUT_OBJECTIVE, PUT_DOWN, gunLineBeat, wayDown,
+  BELOW_FLIGHT, BLOCK_OBJECTIVE, DOOR_OBJECTIVE, FLIGHT_OBJECTIVE, LEAVE_ALONE, MOUTH_FLIGHT, OUT_OBJECTIVE, PUT_DOWN, gunLineBeat, wayDown,
 } from '../../src/story/beats/gunLine';
 import type { EndingsBook } from '../../src/story/book';
 import { mouthAt } from '../../src/story/burrow';
@@ -291,7 +291,10 @@ describe('the way down is a way on (stage 10)', () => {
     }
     expect(all).toEqual([]);
     expect(flight.rules).toEqual({ holdNight: true, gatesHeld: true, exitLive: true, sleep: false });
-    expect(flight.hud).toEqual({ objective: FLIGHT_OBJECTIVE, items: 'Bullets 19', gun: null, target: { x: MOUTH.x, z: MOUTH.z, label: 'The way down' } });
+    // The objective names the way you have, the one its target points at: not an exit door you have never found.
+    expect(flight.hud).toEqual({ objective: MOUTH_FLIGHT, items: 'Bullets 19', gun: null, target: { x: MOUTH.x, z: MOUTH.z, label: 'The way down' } });
+    expect(MOUTH_FLIGHT).toBe('Get to the way down, by the sealed zone.');
+    expect(MOUTH_FLIGHT).not.toMatch(/exit|door/i);
     noSave(flight);
   });
 
@@ -299,7 +302,10 @@ describe('the way down is a way on (stage 10)', () => {
     const r = begun({ ...WAY, ...PELL }, THIRTEEN);
     r.step(atIvo);
     const door = exitSites(world.exit).exit!;
-    expect(r.step().hud.target).toEqual({ x: door.x, z: door.z, label: 'The exit door' });
+    const hud = r.step().hud;
+    expect(hud.target).toEqual({ x: door.x, z: door.z, label: 'The exit door' });
+    expect(hud.objective).toBe(FLIGHT_OBJECTIVE);
+    expect(FLIGHT_OBJECTIVE).toBe('Get to the exit door.');
   });
 
   test('below, the flight is for the heart, with no target', () => {
@@ -309,7 +315,7 @@ describe('the way down is a way on (stage 10)', () => {
     deep.below = true;
     expect(r.step().hud).toEqual({ objective: BELOW_FLIGHT, items: 'Bullets 19', gun: null });
     deep.below = false;
-    expect(r.step().hud.objective).toBe(FLIGHT_OBJECTIVE);
+    expect(r.step().hud.objective).toBe(MOUTH_FLIGHT);
   });
 
   test('Pell alone, or 13 alone, is no way on', () => {
@@ -319,8 +325,9 @@ describe('the way down is a way on (stage 10)', () => {
     }
   });
 
-  test('the new objective offers nothing of ending 6', () => {
+  test('the new objectives offer nothing of ending 6', () => {
     expect(BELOW_FLIGHT).not.toMatch(/\b(last|bullets?|yourself|end it)\b/i);
+    expect(MOUTH_FLIGHT).not.toMatch(/\b(last|bullets?|yourself|end it)\b/i);
   });
 });
 
