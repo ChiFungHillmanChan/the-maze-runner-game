@@ -78,7 +78,15 @@ export function baseDuskLevel(tp: TimePoint): number {
 
 /** The cue by time and place: night and dawn are silent; by day and dusk the camp has the base, the maze its own music. */
 export function musicCue(tp: TimePoint, place: MusicPlace, zone: number): MusicCue {
-  if (tp.phase === 'night' || tp.phase === 'dawn') return { kind: 'none', urgency: 0, zone, baseLevel: 0 };
-  if (place === 'base') return { kind: 'base', urgency: urgencyAt(tp), zone, baseLevel: baseDuskLevel(tp) };
-  return { kind: 'maze', urgency: urgencyAt(tp), zone, baseLevel: 0 };
+  return musicCueInto({ kind: 'none', urgency: 0, zone, baseLevel: 0 }, tp, place, zone);
+}
+
+/** musicCue written into `out`, which it returns: the director's one scratch cue, so no frame makes one (review M4). */
+export function musicCueInto(out: MusicCue, tp: TimePoint, place: MusicPlace, zone: number): MusicCue {
+  const silent = tp.phase === 'night' || tp.phase === 'dawn';
+  out.kind = silent ? 'none' : place;
+  out.urgency = silent ? 0 : urgencyAt(tp);
+  out.zone = zone;
+  out.baseLevel = !silent && place === 'base' ? baseDuskLevel(tp) : 0;
+  return out;
 }

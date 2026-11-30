@@ -1,6 +1,6 @@
 import type { Phase, TimePoint } from '../core/clock';
 import type { AudioEngine } from './audio';
-import { baseDuskLevel, MUSIC, musicCue, type MusicCue, type MusicPlace } from './musicCue';
+import { baseDuskLevel, MUSIC, musicCueInto, type MusicCue, type MusicPlace } from './musicCue';
 import type { PieceSource } from './musicLoader';
 
 // What music plays when: the base pieces with silence between, the maze music by zone and urgency, the homecoming,
@@ -68,8 +68,9 @@ export class MusicDirector {
   private heardAt = -Infinity;
   /** Home during the speed-up: no base piece until the next day begins (or a jump back to urgency 0). */
   private quiet = false;
-  /** A scratch time point for the base level's look-ahead, so no frame allocates. */
+  /** A scratch time point for the base level's look-ahead, and the frame's cue (review M4), so no frame allocates. */
   private readonly ahead: TimePoint = { day: 1, phase: 'day', t: 0 };
+  private readonly cue: MusicCue = { kind: 'none', urgency: 0, zone: 0, baseLevel: 0 };
   /** The duck last sent. */
   private ducked = 1;
 
@@ -95,7 +96,7 @@ export class MusicDirector {
     if (f.tp.phase === 'day' && (first || this.phase !== 'day' || this.day !== f.tp.day)) this.dayBegins();
     this.phase = f.tp.phase;
     this.day = f.tp.day;
-    const cue = musicCue(f.tp, this.settle(f.place, first), f.zone);
+    const cue = musicCueInto(this.cue, f.tp, this.settle(f.place, first), f.zone);
     this.maze(cue);
     this.base(cue, f.tp);
     this.scene = cue.kind;

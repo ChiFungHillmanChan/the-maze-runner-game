@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { AudioEngine, TOOLS, heartbeatBpm } from '../../src/audio/audio';
@@ -1455,6 +1456,15 @@ test('a grinding gate or wall dips the music while it moves', () => {
   expect(duck.settles()).toBe(0);
   a.musicDuck(1);
   expect(duck.settles()).toBe(1);
+});
+
+test("the grind's dip reads the pool with a plain loop: no closure on each grindStart and grindStop (review M4)", () => {
+  const src = readFileSync('src/audio/audio.ts', 'utf8');
+  const from = src.indexOf('  private grinding(g: Graph): void {'), to = src.indexOf('\n  }\n', from);
+  expect(from).toBeGreaterThan(0);
+  const body = src.slice(from, to).replace(/\/\/.*$/gm, '');
+  expect(body).toContain('for (');
+  expect(body).not.toMatch(/=>|\bfunction\b|\.(?:some|find|filter|map|forEach|every)\(/);
 });
 
 test('silence() stops the base piece', () => {

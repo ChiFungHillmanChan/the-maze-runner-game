@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { baseDuskLevel, MUSIC, musicCue, urgencyAt } from '../../src/audio/musicCue';
+import { baseDuskLevel, MUSIC, musicCue, musicCueInto, type MusicCue, urgencyAt } from '../../src/audio/musicCue';
 import type { TimePoint } from '../../src/core/clock';
 
 const day = (t: number): TimePoint => ({ day: 3, phase: 'day', t });
@@ -62,6 +62,19 @@ test('the base cue carries the dusk fade, and the maze cue carries none', () => 
   expect(musicCue(mid, 'base', 1).baseLevel).toBeGreaterThan(0);
   expect(musicCue(mid, 'maze', 1).baseLevel).toBe(0);
   expect(musicCue(night(1), 'base', 1).baseLevel).toBe(0);
+});
+
+test('musicCueInto writes the cue into the one it is given and returns it: the same cue as musicCue, nothing made (review M4)', () => {
+  const out: MusicCue = { kind: 'maze', urgency: 0.7, zone: 5, baseLevel: 0.4 };
+  const points = [day(0), day(CONFIG.RUNNERS.back + 30), day(CONFIG.DAY - 1), dusk(0), dusk(CONFIG.DUSK - CONFIG.GATE_CLOSE / 2), dusk(CONFIG.DUSK - 1), night(5), dawn(5)];
+  for (const tp of points) {
+    for (const place of ['base', 'maze'] as const) {
+      for (const zone of [0, 3]) {
+        expect(musicCueInto(out, tp, place, zone)).toBe(out);
+        expect(out, `${tp.phase} ${tp.t} ${place} ${zone}`).toEqual(musicCue(tp, place, zone));
+      }
+    }
+  }
 });
 
 test('the music constants are the spec’s', () => {

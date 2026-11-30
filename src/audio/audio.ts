@@ -765,9 +765,13 @@ export class AudioEngine {
     this.moveDuck(g, before);
   }
 
-  /** The grind's dip follows the pool: on while any voice in it is taken (a gate or a wall moving). */
+  /**
+   * The grind's dip follows the pool: on while any voice in it is taken (a gate or a wall moving). A plain loop, so a
+   * grindStart or grindStop makes no closure (review M4).
+   */
   private grinding(g: Graph): void {
-    const on = g.grind.some((v) => v.id !== null);
+    let on = false;
+    for (let k = 0; k < g.grind.length && !on; k++) on = g.grind[k]!.id !== null;
     if (on === this.grindDipped) return;
     const before = this.duckTarget(g.ctx.currentTime);
     this.grindDipped = on;
