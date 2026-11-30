@@ -1297,3 +1297,19 @@ test("the exit's twenty (stage 6): standAll stands twenty pool figures at once, 
   expect(shownList()).toHaveLength(0);
   expect(pool.free).toHaveLength(HUSK_POOL);
 });
+
+test("GM-6: while the exit's figures stand, a night that reaches its rise fills no pool around them; let go, the night's Husks rise as on any night", () => {
+  const { flow } = make();
+  // The door opened before the rise (the gun line's flight reaches it by day or dusk): the story's `husks` cue clears
+  // the night and stands its figures (Game), and the clock runs on to NIGHTS.riseAt under the held night.
+  flow.sync(night(5, CONFIG.NIGHTS.riseAt - 1));
+  flow.clear();
+  flow.standAll([{ id: 3, x: 30, z: -12, yaw: 0 }]);
+  flow.sync(night(5, CONFIG.NIGHTS.riseAt));
+  flow.sync(night(5, 60));
+  expect([flow.husks.length, flow.views().length, flow.takeRisen().length, flow.standingCount]).toEqual([0, 0, 0, 1]);
+  // The twenty-first stands only at dusk, and is let go as the night begins: no night is lost to a figure that stood.
+  flow.standAll([]);
+  flow.sync(night(5, 61));
+  expect([flow.husks.length, flow.takeRisen().length, flow.standingCount]).toEqual([ALL, ALL, 0]);
+});

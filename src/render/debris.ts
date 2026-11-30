@@ -6,9 +6,10 @@ import { makeAware } from './gfx/aware';
 // taking no shadow. A strike throws a few, a break a burst, and a burn's end charcoal ones. Each chip flies on a seeded
 // throw (rngFor on a running count, so the same bursts make the same chips every run), spins, lands and lies flat, then
 // shrinks away at CHIP_LIFE. The alive chips are packed at the front of the pool, so `count` is how many are alive and a
-// dead chip swaps with the last alive one. The mesh is in the scene from the start, visible with count 0, and its colour
-// buffer exists from construction, so its one program is built with the run's and nothing compiles in play. At fx 'low'
-// a burst throws LOW_SHARE of its chips, rounded up. Nothing here makes an object per frame.
+// dead chip swaps with the last alive one. The mesh is in the scene from the start, hidden while no chip is alive (so a
+// frame binds nothing for it), and its colour buffer exists from construction, so its one program is built with the
+// run's and nothing compiles in play: the run's compile walks hidden meshes too, and the warm draw shows them
+// (gfx/mainWarm). At fx 'low' a burst throws LOW_SHARE of its chips, rounded up. Nothing here makes an object per frame.
 
 /** How many chips the pool holds: never more alive. */
 export const CHIP_POOL = 48;
@@ -93,7 +94,7 @@ export class Debris {
     for (let i = 0; i < CHIP_POOL; i++) mesh.setColorAt(i, WOOD);
     mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
     mesh.count = 0;
-    mesh.visible = true;
+    mesh.visible = false; // until a chip is alive
     this.mesh = makeAware(mesh, {
       graphics: (v) => {
         this.low = v.fx === 'low';
@@ -135,6 +136,7 @@ export class Debris {
       this.place(i);
     }
     this.mesh.count = this.live;
+    this.mesh.visible = true;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.mesh.instanceColor!.needsUpdate = true;
     return k;
@@ -159,6 +161,7 @@ export class Debris {
       i++;
     }
     this.mesh.count = this.live;
+    this.mesh.visible = this.live > 0;
     this.mesh.instanceMatrix.needsUpdate = true;
     if (recolor) this.mesh.instanceColor!.needsUpdate = true;
   }
@@ -169,6 +172,7 @@ export class Debris {
 
   dispose(): void {
     this.mesh.count = 0;
+    this.mesh.visible = false;
     this.live = 0;
     this.geometry.dispose();
     this.material.dispose();

@@ -5,9 +5,11 @@ import { Solid } from './base/solid';
 
 // The old truck by the workshop (stage 9), in two looks: broken (on blocks, a wheel off, her bonnet up, a tarp over the
 // bed, no glass) and fixed (four wheels, the bonnet shut, the bed bare, glass in). She is built with the base's solid
-// kit on the base's own materials, so she adds no light and no material program: at most three draws (wood, stone, and
-// the tarp's plaster or the windscreen's glass), under 1,500 triangles. The lesson's three posts are one more wood draw,
-// shown only while a lesson runs.
+// kit on materials of the base's kind: the set her builder hands over, which in the game is a set of her own (game/truck,
+// its glass never glowing), not the base's. The base's materials are unpatched, so her set shares the base's programs and
+// textures, and she adds no light and no material program: at most three draws (wood, stone, and the tarp's plaster or
+// the windscreen's glass), under 1,500 triangles. The lesson's three posts are one more wood draw, shown only while a
+// lesson runs.
 //
 // Her frame: her centre on the ground at the origin, her nose at local -z, x across her (+x her right). `place` turns
 // her by -yaw about the vertical, so local -z is core/truck's forward (sin yaw, -cos yaw) and local +x its right. A
@@ -221,7 +223,7 @@ export class TruckView extends THREE.Group {
     this.posts.visible = on;
   }
 
-  /** Frees its geometries only: the materials are the base's. */
+  /** Frees its geometries only: the materials are its builder's to free (game/truck frees the set it made). */
   dispose(): void {
     for (const g of [this.body, this.posts]) {
       for (const m of g.children as THREE.Mesh[]) m.geometry.dispose();

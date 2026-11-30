@@ -1,4 +1,4 @@
-import { loadBook, saveBook, type KV } from '../core/save';
+import { ENDINGS_KEY, loadBook, saveBook, type KV } from '../core/save';
 import { mergeBooks, recordEnding, type EndingsBook } from '../story/book';
 import type { EndingNo } from '../story/endings';
 
@@ -9,8 +9,16 @@ import type { EndingNo } from '../story/endings';
 export interface SessionBook {
   /** Ending `n` reached on `day`: in the book, written through, and whether it was the first time this browser reached it. */
   record(n: EndingNo, day: number): boolean;
-  /** The book as it stands, with whatever another tab has written since. */
+  /**
+   * The book as it stands in memory. It reads no storage (GM-4): a run asks for it every step, for the beats and for
+   * the mission board. What another tab wrote since comes in with `refresh`, and with every `record` and `merge`.
+   */
   get(): EndingsBook;
+  /**
+   * The book with whatever another tab has written since merged in, read from storage: at a run's start, at a menu's
+   * click that shows, weighs or exports it, and on the window's `storage` event (followStorage).
+   */
+  refresh(): EndingsBook;
   /** An imported file's book, merged in and written through. Nothing is ever lost (mergeBooks). */
   merge(b: EndingsBook): void;
 }
@@ -27,10 +35,24 @@ export function sessionBook(kv: KV | null): SessionBook {
       saveBook(kv, book);
       return got.first;
     },
-    get: fresh,
+    get: () => book,
+    refresh: fresh,
     merge(b) {
       book = mergeBooks(fresh(), b);
       saveBook(kv, book);
     },
   };
+}
+
+/**
+ * Keeps `book` up with the browser's other tabs (GM-4): `target` (the window) hears a `storage` event when another tab
+ * writes the endings book, or clears storage (key null), and the book is refreshed then. A write of this tab's own
+ * raises none, and needs none.
+ */
+export function followStorage(
+  book: Pick<SessionBook, 'refresh'>, target: { addEventListener(type: 'storage', fn: (e: { key: string | null }) => void): void },
+): void {
+  target.addEventListener('storage', (e) => {
+    if (e.key === null || e.key === ENDINGS_KEY) book.refresh();
+  });
 }
