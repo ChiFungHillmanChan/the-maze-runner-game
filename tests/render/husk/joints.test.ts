@@ -219,6 +219,19 @@ describe('nothing is allocated per call', () => {
     expect(src).not.toMatch(/from 'three'|document\.|window\./);
   });
 
+  test('joints.ts: the per-call code reads no field of an object (P, RIG, PIV, PART): their numbers are consts read at load', () => {
+    // Chrome's V8 kept no type feedback for `P.<field>` on motion.ts' frozen export: body, leg and composeJoints dropped
+    // out of optimised code about 40 times a minute, and unoptimised code boxes every double.
+    const src = readFileSync('src/render/husk/pure/joints.ts', 'utf8');
+    const from = src.indexOf('// ---- per call'), to = src.indexOf('// ---- end of per call');
+    expect(from).toBeGreaterThan(0);
+    expect(to).toBeGreaterThan(from);
+    const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    expect(code).toContain('function composeJoints(');
+    // P.x, P?.x, P['x'], and a destructure of any of them.
+    expect(code).not.toMatch(/\b(?:P|RIG|PIV|PART)\s*(?:\?\.|\.|\[)|\}\s*=\s*(?:P|RIG|PIV|PART)\b/);
+  });
+
   test('P\'s channels are the ones composeJoints reads: every one but crack', () => {
     const src = readFileSync('src/render/husk/pure/joints.ts', 'utf8');
     for (const k of POSE_KEYS) expect(src.includes(`P.${k}`), k).toBe(k !== 'crack');

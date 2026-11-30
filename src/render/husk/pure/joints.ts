@@ -73,6 +73,19 @@ for (let i = 0; i < JOINT_LEN; i++) {
 }
 
 const PELVIS = PART.pelvis, TORSO = PART.torso, HEAD = PART.head;
+const UPPER_L = PART.upperL, FORE_L = PART.foreL, UPPER_R = PART.upperR, FORE_R = PART.foreR;
+const THIGH_L = PART.thighL, SHIN_L = PART.shinL, FOOT_L = PART.footL, THIGH_R = PART.thighR, SHIN_R = PART.shinR, FOOT_R = PART.footR;
+/**
+ * The pose's channel indices (P), the parts (PART), how deep a full sink buries (RIG.bury) and the pelvis' rest height
+ * (PIV), read once here into plain numbers, so the per-call code reads no field of an object. Chrome's V8 kept no type
+ * feedback for `P.<field>` on motion.ts' frozen export: body, leg and composeJoints dropped out of optimised code about
+ * 40 times a minute, and unoptimised code boxes every double.
+ */
+const BOB = P.bob, SINK = P.sink, FWD = P.fwd, PITCH = P.bodyPitch, ROLL = P.bodyRoll, WAIST = P.waist;
+const NECK_X = P.neckX, NECK_Y = P.neckY, NECK_Z = P.neckZ;
+const SHOULDER_LX = P.shoulderLX, SHOULDER_LZ = P.shoulderLZ, SHOULDER_RX = P.shoulderRX, SHOULDER_RZ = P.shoulderRZ;
+const ELBOW_L = P.elbowL, ELBOW_R = P.elbowR, HIP_L = P.hipL, HIP_R = P.hipR, KNEE_L = P.kneeL, KNEE_R = P.kneeR;
+const BURY = RIG.bury, PELVIS_Y = PIV.pelvis[1];
 /** The core's place in the waist's frame (buildRig's core.position). */
 const CORE_X = CORE_AT[0] - PIV.waist[0], CORE_Y = CORE_AT[1] - PIV.waist[1], CORE_Z = CORE_AT[2] - PIV.waist[2];
 
@@ -112,12 +125,12 @@ function turnZ(d: number): void {
 function body(pose: Float32Array, at: number): void {
   const o = PELVIS * 12;
   W[o] = 1; W[o + 1] = 0; W[o + 2] = 0; W[o + 3] = 0;
-  W[o + 4] = 0; W[o + 5] = 1; W[o + 6] = 0; W[o + 7] = PIV.pelvis[1] + pose[at + P.bob] - pose[at + P.sink] * RIG.bury;
-  W[o + 8] = 0; W[o + 9] = 0; W[o + 10] = 1; W[o + 11] = -pose[at + P.fwd];
-  ANG[0] = -pose[at + P.bodyPitch]; turnX(PELVIS);
-  ANG[0] = pose[at + P.bodyRoll]; turnZ(PELVIS);
+  W[o + 4] = 0; W[o + 5] = 1; W[o + 6] = 0; W[o + 7] = PELVIS_Y + pose[at + BOB] - pose[at + SINK] * BURY;
+  W[o + 8] = 0; W[o + 9] = 0; W[o + 10] = 1; W[o + 11] = -pose[at + FWD];
+  ANG[0] = -pose[at + PITCH]; turnX(PELVIS);
+  ANG[0] = pose[at + ROLL]; turnZ(PELVIS);
   place(TORSO, PELVIS);
-  ANG[0] = -pose[at + P.waist]; turnX(TORSO);
+  ANG[0] = -pose[at + WAIST]; turnX(TORSO);
 }
 /** An arm from the waist: the shoulder turned (pose[ix], 0, zs · pose[iz]), the elbow bent by pose[ie]. */
 function arm(upper: number, fore: number, pose: Float32Array, at: number, ix: number, iz: number, zs: number, ie: number): void {
@@ -129,7 +142,7 @@ function arm(upper: number, fore: number, pose: Float32Array, at: number, ix: nu
 }
 /** A leg from the pelvis, read from the pose: the counter-roll and the hip (ih), the knee (ik), the ankle keeping the foot level. */
 function leg(thigh: number, shin: number, foot: number, pose: Float32Array, at: number, ih: number, ik: number): void {
-  const roll = pose[at + P.bodyRoll], pitch = pose[at + P.bodyPitch], hip = pose[at + ih], knee = pose[at + ik];
+  const roll = pose[at + ROLL], pitch = pose[at + PITCH], hip = pose[at + ih], knee = pose[at + ik];
   place(thigh, PELVIS);
   ANG[0] = -roll; turnZ(thigh);
   ANG[0] = hip; turnX(thigh);
@@ -154,13 +167,13 @@ function unbind(p: number, out: Float32Array, at: number): void {
 export function composeJoints(pose: Float32Array, poseAt: number, out: Float32Array, outAt: number): void {
   body(pose, poseAt);
   place(HEAD, TORSO);
-  ANG[0] = pose[poseAt + P.neckY]; turnY(HEAD);
-  ANG[0] = -pose[poseAt + P.neckX]; turnX(HEAD);
-  ANG[0] = pose[poseAt + P.neckZ]; turnZ(HEAD);
-  arm(PART.upperL, PART.foreL, pose, poseAt, P.shoulderLX, P.shoulderLZ, -1, P.elbowL);
-  arm(PART.upperR, PART.foreR, pose, poseAt, P.shoulderRX, P.shoulderRZ, 1, P.elbowR);
-  leg(PART.thighL, PART.shinL, PART.footL, pose, poseAt, P.hipL, P.kneeL);
-  leg(PART.thighR, PART.shinR, PART.footR, pose, poseAt, P.hipR, P.kneeR);
+  ANG[0] = pose[poseAt + NECK_Y]; turnY(HEAD);
+  ANG[0] = -pose[poseAt + NECK_X]; turnX(HEAD);
+  ANG[0] = pose[poseAt + NECK_Z]; turnZ(HEAD);
+  arm(UPPER_L, FORE_L, pose, poseAt, SHOULDER_LX, SHOULDER_LZ, -1, ELBOW_L);
+  arm(UPPER_R, FORE_R, pose, poseAt, SHOULDER_RX, SHOULDER_RZ, 1, ELBOW_R);
+  leg(THIGH_L, SHIN_L, FOOT_L, pose, poseAt, HIP_L, KNEE_L);
+  leg(THIGH_R, SHIN_R, FOOT_R, pose, poseAt, HIP_R, KNEE_R);
   for (let p = 0; p < JOINT_LEN; p++) unbind(p, out, outAt + p * 12);
 }
 
