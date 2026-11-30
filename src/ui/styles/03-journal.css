@@ -1,0 +1,471 @@
+/* The Tab journal: a notebook over the view; reading it never pauses the game. Only its tabs, tool buttons and the map
+   take the mouse, so a click anywhere else still reaches the canvas and locks the pointer. The map takes every press:
+   a drag moves it, and in draw mode draws (under pointer lock no press reaches it, so walking with the journal open
+   still looks around). */
+.journal {
+  /* The map is square; the book is wider than it when the window allows, so six full pages fit side by side. The map
+     always leaves the pane room for the pen's toolbar (--bar, and a gap) beside it. */
+  --bar: 100px;
+  --map: min(600px, calc(100 * var(--vh) - 150px - var(--safe-top) - var(--safe-bottom)), calc(var(--book) - var(--bar) - 16px));
+  --book: min(900px, calc(100vw - 80px - var(--safe-left) - var(--safe-right)));
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-journal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* Clear of the HUD's top row (day, compass, pages), which stacks above the journal. */
+  padding: calc(64px + var(--safe-top)) var(--safe-right) calc(12px + var(--safe-bottom)) var(--safe-left);
+  box-sizing: border-box;
+  background: var(--c-journal-scrim);
+}
+
+.journal[hidden] {
+  display: none;
+}
+
+/* Look A's paper: the book in --c-paper under ink, set in the serif. */
+.journal-book {
+  position: relative;
+  padding: 10px 18px 10px;
+  border-radius: var(--r-1);
+  background: var(--c-paper);
+  color: var(--c-ink);
+  box-shadow: var(--sh-journal-book);
+  font: 15px/1.45 var(--font-serif);
+}
+
+/* Closes the journal (while drawing, as Done does). It takes the pointer, as the tabs do. */
+.journal-close {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-journal-close);
+  cursor: pointer;
+  pointer-events: auto;
+  font: 18px var(--font-serif);
+}
+
+.journal-close:hover {
+  color: var(--c-ink);
+}
+
+/* The tabs, in the italic serif on a faint rule, the open one in red pencil and underlined in it. The ✕ stands at the
+   row's right end, so the row leaves it room and wraps (never under the ✕) where a narrow book cannot hold six tabs
+   and their counts. */
+.journal-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding-right: 40px;
+  box-shadow: inset 0 -1px 0 var(--c-journal-rule);
+}
+
+.journal-tab {
+  pointer-events: auto;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--c-journal-idle);
+  cursor: pointer;
+  font: italic 17px/1.15 var(--font-serif);
+  padding: 2px 10px;
+}
+
+/* Before the open, locked and armed states, which win over it at the same weight. */
+.journal-tab:hover {
+  color: var(--c-ink);
+}
+
+.journal-tab.active {
+  color: var(--c-pencil);
+  border-bottom-color: var(--c-pencil);
+}
+
+/* A tab's count (Pages 3/6, People, Missions), small and upright beside its name. */
+.journal-tab-count {
+  margin-left: 4px;
+  font: 600 12px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.65;
+}
+
+/* Keys still reach the tabs, the tools, the zoom buttons and the ✕ (a click blurs them): their ring is in red pencil,
+   which reads on paper where the accent's gold would not. */
+.journal-tab:focus-visible,
+.journal-close:focus-visible,
+.journal-zoom-button:focus-visible {
+  outline: 2px solid var(--c-pencil);
+  outline-offset: 1px;
+}
+
+/* The other tabs while the pen is on the map. */
+.journal-tab:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+/* A locked tab (the Map tab before the runner test): faint, though it still opens on the line that says why. */
+.journal-tab.locked {
+  color: var(--c-journal-locked);
+}
+
+/* The locked Map tab's line, in the map's place: the pane keeps its size, so the book does not jump. */
+.journal-no-map {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  justify-self: center;
+  display: flex;
+  align-items: center;
+  height: var(--map);
+  text-align: center;
+}
+
+.journal-no-map[hidden],
+.journal-zoom[hidden] {
+  display: none;
+}
+
+.journal-pane {
+  width: var(--book);
+  height: var(--map);
+  overflow: hidden;
+}
+
+/* The map centred in the pane, with the toolbar's column at the pane's right edge. Where the pane is too narrow to
+   centre the map with that column beside it, the map moves left; --map keeps it narrow enough to leave the column.
+   The column holds the pen's tools at the top and the zoom buttons at the foot. */
+.journal-map-pane {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(var(--bar), 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  column-gap: 8px;
+}
+
+/* Draw, or the pen's tools while drawing: a column in the pane's top-right corner, beside the square map. A label
+   wider than the column (another font) wraps rather than reach over the map. */
+.journal-pen-bar {
+  grid-column: 3;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.journal-tool.armed {
+  color: var(--c-pencil);
+  font-weight: 600;
+}
+
+.journal-pane[hidden] {
+  display: none;
+}
+
+/* The map on a sheet of the darker paper, in a faint ink line; in draw mode the line is the pen's blue. */
+.journal-map-wrap {
+  position: relative;
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  border-radius: var(--r-1);
+  background: var(--c-paper-2);
+  box-shadow: inset 0 0 0 1px var(--c-journal-rule);
+}
+
+.journal.drawing .journal-map-wrap {
+  box-shadow: inset 0 0 0 2px var(--c-pen);
+}
+
+.journal-map {
+  display: block;
+  width: var(--map);
+  height: var(--map);
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+}
+
+.journal.drawing .journal-map {
+  cursor: crosshair;
+}
+
+/* Zoom in, zoom out and Centre, at the foot of the toolbar's column beside the map: never over the map, whose every
+   cell (the grid's south-east corner too, where the sealed block may be) can be shown and drawn on at every zoom. They
+   wrap onto a second line where the column is narrow. */
+.journal-zoom {
+  grid-column: 3;
+  grid-row: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.journal-zoom-button {
+  pointer-events: auto;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--c-journal-edge);
+  border-radius: var(--r-1);
+  background: var(--c-paper-2);
+  color: var(--c-ink);
+  cursor: pointer;
+  font: 16px/1 var(--font-serif);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.journal-zoom-button:hover:not(:disabled) {
+  background: var(--c-paper-3);
+}
+
+.journal-zoom-button:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+/* A narrow window (a phone-sized one held upright, without touch mode): beside so small a map the toolbar's column
+   cannot hold the pen's tools and the zoom buttons both, so the zoom buttons go under the map instead. */
+@media (max-width: 480px) and (min-height: 501px) {
+  .journal-map-pane {
+    grid-template-rows: auto auto;
+    row-gap: 6px;
+    height: auto;
+  }
+
+  .journal-map-wrap {
+    grid-row: 1;
+  }
+
+  .journal-zoom {
+    grid-column: 2;
+  }
+}
+
+/* No scrolling: under pointer lock nothing can scroll it. Journal.fitPages shrinks the hint text until all fits.
+   Touch mode has no lock, so there the pane scrolls by finger instead (see the touch mode section). */
+.journal-pages {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-auto-rows: min-content;
+  gap: 10px 14px;
+  align-content: start;
+}
+
+.journal-page {
+  display: flex;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--c-journal-rule);
+}
+
+/* A hint's long word wraps inside its column rather than widen the grid. */
+.journal-page-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.journal-page-glyph canvas {
+  width: 34px;
+  height: 34px;
+}
+
+.journal-page-title {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  opacity: 0.65;
+}
+
+.journal-page-hint {
+  font-style: italic;
+  font-size: var(--hint-size, 13px);
+  line-height: 1.38;
+}
+
+.journal-code {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 36px;
+  text-align: center;
+}
+
+.journal-code-title {
+  font-size: 14px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+.journal-slots {
+  display: flex;
+  gap: 10px;
+}
+
+.journal-slot {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--c-journal-seg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.journal-slot canvas {
+  width: 42px;
+  height: 42px;
+}
+
+.journal-slot-n {
+  position: absolute;
+  bottom: -20px;
+  font-size: 12px;
+  opacity: 0.6;
+}
+
+.journal-empty {
+  max-width: 34em;
+  font-style: italic;
+  opacity: 0.7;
+}
+
+.journal-foot {
+  margin-top: 6px;
+  font: 12px var(--font-ui);
+  opacity: 0.6;
+  white-space: pre;
+}
+
+/* The Schedule tab: the Chart House board's lines. Under pointer lock nothing can scroll it, so Journal.fitSchedule
+   shrinks their text (--schedule-fit) until every line fits; touch mode keeps it whole and scrolls by finger. Locked,
+   it shows the Map tab's line, centred as there. */
+.journal-schedule {
+  --fit: var(--schedule-fit, 1);
+  font-size: calc(15px * var(--fit));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.journal-schedule-line {
+  max-width: 46em;
+  margin-bottom: 0.5em;
+}
+
+.journal-schedule .journal-no-map {
+  justify-content: center;
+}
+
+/* The People tab: a card for each person met, in columns. Under pointer lock nothing can scroll it, so Journal.fitPeople
+   shrinks the cards (--people-fit scales their text, gaps and column width) until everyone fits. Only past its floor
+   does the pane scroll, by the wheel with the pointer free; touch mode keeps the cards whole and scrolls by finger. */
+.journal-people {
+  --fit: var(--people-fit, 1);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(190px * var(--fit)), 1fr));
+  grid-auto-rows: min-content;
+  gap: calc(8px * var(--fit)) calc(14px * var(--fit));
+  align-content: start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* A card, as in the mockup: the initial on a disc beside the name and the duty under it, then the trust and the
+   special across the card. */
+.journal-person {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: calc(10px * var(--fit));
+  align-items: center;
+  padding: calc(7px * var(--fit)) calc(10px * var(--fit));
+  border: 1px solid var(--c-journal-card-line);
+  border-radius: var(--r-1);
+  background: var(--c-journal-card);
+}
+
+.journal-person-initial {
+  grid-column: 1;
+  grid-row: 1;
+  display: grid;
+  place-items: center;
+  width: calc(34px * var(--fit));
+  height: calc(34px * var(--fit));
+  border-radius: 50%;
+  background: var(--c-journal-disc);
+  color: var(--c-ink);
+  font: 600 calc(18px * var(--fit)) / 1 var(--font-serif);
+}
+
+.journal-person-head {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.journal-person-name,
+.journal-person-duty {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.journal-person-name {
+  font-size: calc(17px * var(--fit));
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.journal-person-duty {
+  font-size: calc(13px * var(--fit));
+  font-style: italic;
+  line-height: 1.3;
+  opacity: 0.75;
+}
+
+.journal-person-trust {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--fit));
+  margin-top: calc(5px * var(--fit));
+  font-size: calc(13px * var(--fit));
+}
+
+/* Trust in fifths: filled segments in red pencil. */
+.journal-person-bar {
+  display: flex;
+  gap: 2px;
+}
+
+.journal-person-seg {
+  width: calc(14px * var(--fit));
+  height: 6px;
+  border: 1px solid var(--c-journal-seg);
+  border-radius: 1px;
+}
+
+.journal-person-seg.on {
+  border-color: var(--c-pencil);
+  background: var(--c-pencil);
+}
+
+.journal-person-special {
+  grid-column: 1 / -1;
+  margin-top: 2px;
+  font-size: calc(13px * var(--fit));
+  font-style: italic;
+  line-height: 1.3;
+  color: var(--c-journal-special);
+}
+

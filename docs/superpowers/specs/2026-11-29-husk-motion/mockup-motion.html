@@ -1,0 +1,1847 @@
+<title>Husk Motion</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap');
+:root {
+  color-scheme: dark;
+  --bg: #0a0c0f;
+  --stage: #05070b;
+  --surface: #12151a;
+  --surface-2: #181c22;
+  --line: #252a32;
+  --line-2: #343b46;
+  --line-hi: #4b5462;
+  --ink: #ebe7de;
+  --ink-2: #d4cfc5;
+  --muted: #a59f94;
+  --faint: #757068;
+  --core: #b9f58f;
+  --core-ink: #0c1307;
+  --core-dim: rgba(185, 245, 143, 0.13);
+  --warm: #e6b06a;
+  --warm-ink: #1a1206;
+  --warm-dim: rgba(230, 176, 106, 0.14);
+  --veil: rgba(8, 10, 13, 0.66);
+  --radius: 10px;
+  --font: 'Noto Sans TC', system-ui, -apple-system, 'PingFang HK', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 var(--font); }
+.wrap {
+  max-width: 1100px; margin: 0 auto; padding-top: 20px; padding-bottom: 36px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+header h1 { font-size: 20px; line-height: 1.3; margin: 0 0 4px; font-weight: 700; }
+header p { margin: 0 0 14px; color: var(--muted); font-size: 14px; max-width: 62em; }
+.stage { position: relative; width: 100%; aspect-ratio: 16 / 9; background: var(--stage); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.stage canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.stage canvas.drag { cursor: grabbing; }
+.badge { position: absolute; left: 10px; top: 10px; padding: 4px 10px; border-radius: 8px; background: var(--veil); font-size: 13px; pointer-events: none; display: flex; gap: 8px; align-items: baseline; }
+.badge b { font-weight: 700; }
+.badge span { color: var(--muted); font-size: 12px; }
+.badge.today { box-shadow: inset 0 0 0 1px var(--warm); }
+.hint { position: absolute; right: 10px; bottom: 8px; padding: 2px 8px; border-radius: 6px; background: var(--veil); color: var(--muted); font-size: 12px; pointer-events: none; }
+.loading { position: absolute; inset: 0; display: grid; place-items: center; background: var(--stage); color: var(--muted); font-size: 14px; text-align: center; padding: 16px; }
+.loading.off { display: none; }
+.caption { margin-top: 12px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); min-height: 92px; }
+.cap-name { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.cap-zh { font-size: 19px; font-weight: 700; }
+.cap-en { color: var(--muted); font-size: 14px; }
+.cap-mode { margin-left: auto; font-size: 12px; padding: 2px 9px; border-radius: 99px; background: var(--core-dim); color: var(--core); white-space: nowrap; }
+.cap-mode.today { background: var(--warm-dim); color: var(--warm); }
+.cap-line { margin: 6px 0 0; color: var(--ink-2); }
+.controls { margin-top: 12px; display: grid; gap: 12px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.label { color: var(--muted); font-size: 13px; margin-right: 2px; }
+button {
+  font: inherit; font-size: 14px; color: var(--ink); background: var(--surface-2); border: 1px solid var(--line-2);
+  border-radius: 8px; padding: 6px 12px; min-height: 38px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+}
+button:hover { border-color: var(--line-hi); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--core); outline-offset: 2px; }
+button[aria-pressed="true"] { background: var(--core); border-color: var(--core); color: var(--core-ink); font-weight: 700; }
+button.today[aria-pressed="true"] { background: var(--warm); border-color: var(--warm); color: var(--warm-ink); }
+button svg { width: 14px; height: 14px; fill: currentColor; flex: none; }
+.states { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+.states button { flex-direction: column; align-items: flex-start; gap: 0; text-align: left; padding: 6px 10px; line-height: 1.3; }
+.states .zh { font-weight: 700; font-size: 14.5px; }
+.states .en { font-size: 11.5px; color: var(--muted); }
+.states button[aria-pressed="true"] .en { color: var(--core-ink); opacity: 0.75; }
+.speed { display: inline-flex; align-items: center; gap: 8px; }
+input[type="range"] { accent-color: var(--core); width: 140px; }
+.num { font-variant-numeric: tabular-nums; min-width: 3.4em; color: var(--muted); font-size: 13px; }
+.notes { margin: 16px 0 0; color: var(--faint); font-size: 12.5px; max-width: 70em; }
+@media (max-width: 560px) {
+  .stage { aspect-ratio: 4 / 3; }
+  header h1 { font-size: 18px; }
+  .states { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+  input[type="range"] { width: 110px; }
+  .cap-mode { margin-left: 0; }
+}
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Husk 新郁法 · 裂石巨像</h1>
+    <p>巡邏嗰陣係一座好重、慢慢行嘅石像；一見到你就企定、尖叫，跟住撲低四肢爬住追。揀一個狀態睇佢點郁，或者由佢自動示範一輪。拖動畫面可以轉鏡頭。</p>
+  </header>
+
+  <div class="stage" id="stage">
+    <div class="badge" id="badge"><b id="badgeZh">…</b><span id="badgeEn"></span></div>
+    <div class="hint">拖動轉鏡頭</div>
+    <div class="loading" id="loading">整緊石頭紋理…</div>
+  </div>
+
+  <div class="caption" aria-live="polite">
+    <div class="cap-name"><span class="cap-zh" id="capZh">…</span><span class="cap-en" id="capEn"></span><span class="cap-mode" id="capMode">新郁法</span></div>
+    <p class="cap-line" id="capLine"></p>
+  </div>
+
+  <div class="controls">
+    <div class="row">
+      <button id="play" type="button"></button>
+      <button id="auto" type="button" aria-pressed="true">自動示範</button>
+      <button id="today" class="today" type="button" aria-pressed="false">而家嘅郁法</button>
+      <label class="speed"><span class="label">速度</span><input id="speed" type="range" min="0.25" max="1" step="0.05" value="1"><span class="num" id="speedNum">1.00×</span></label>
+    </div>
+    <div class="row" role="group" aria-label="鏡頭">
+      <span class="label">鏡頭</span>
+      <button type="button" data-cam="side">側面</button>
+      <button type="button" data-cam="front">正面（玩家視角）</button>
+      <button type="button" data-cam="close">近鏡</button>
+    </div>
+    <div class="states" id="states" role="group" aria-label="狀態"></div>
+  </div>
+
+  <p class="notes">速度用遊戲數值：巡邏 2.5 m/s，追人 5.5 m/s。腳步跟住行咗幾遠計，所以踩落地嗰隻腳唔會滑。「而家嘅郁法」係遊戲現時嘅動作：成個身滑行、停一停又衝一下、對手亂擺、對腳唔郁。</p>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+} }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// ---- POSE: port target src/render/husk/pure/rig.ts -----------------------------------------------------------------
+// The Husk's motion as numbers. Pure: no three.js, no DOM, no clock of its own (the caller hands in the time), no
+// allocation per call (module scratch only), so the game can run it per figure per frame and hand the numbers to
+// instanced vertex attributes.
+//
+//   huskPose(state, t, gait, speed, seed, out)  the pose `t` s into `state` (one of STATES), written into out
+//     gait   the figure's stride clock, in cycles. Each frame the caller adds (metres moved) / cycleLength(state, speed),
+//            so stride length x phase = distance moved and a planted foot or hand stays put on the ground (no skating)
+//     speed  ground speed in m/s, plus about 0.45 m per radian when it turns on the spot (so it steps round)
+//     seed   the figure's own phase (rig.ts idlePhase), so no two figures move in step
+//   crossfade(a, b, w, out) and blendWeight(t, dur)  the blend from one state's pose into the next
+//   STATES[state] = { dur, next, blend }  one-shots end after dur s and go on to next; loops have dur 0
+//
+// The Pose: 20 numbers, radians and metres. The figure faces -z; its left is -x.
+//   hipL/R, shoulderLX/RX  + swings the limb forward       kneeL/R, elbowL/R  + bends it
+//   shoulderLZ/RZ          + spreads the arm outward        waist, bodyPitch   + tips forward (waist: above the hips)
+//   neckX + nods down   neckY + turns to its left   neckZ + tilts to its left      bodyRoll + leans to its left
+//   bob   the pelvis up from standing, m               fwd   the pelvis forward of the figure's root, m
+//   crack the glow in the cracks, 0 dark .. 1 overload  sink  0 standing .. 1 buried (RIG.bury m under)
+// Derived by the renderer, not stored: the feet stay level (ankle = -(hip - bodyPitch - knee)); the legs cancel the
+// pelvis's roll (they hang plumb, so a rocking body never slides a planted foot sideways).
+// On the joints (applyPose, below; three.js Euler XYZ unless said): pelvis (-bodyPitch, 0, bodyRoll) at (0, hipY + bob,
+// -fwd), all under a sink offset of -sink * RIG.bury; waist x -waist; neck YXZ (-neckX, neckY, neckZ); shoulders
+// (shoulderX, 0, -shoulderLZ | +shoulderRZ); elbows x +elbow; hips x +hip under a z -bodyRoll counter-roll; knees x -knee.
+// The legs' maths is in the figure's side plane (f forward, y up, from its root on the ground). The arms' is solved in
+// 3D through those same rotations, so a planted hand holds in all three axes.
+
+const POSE_KEYS = ['hipL', 'hipR', 'kneeL', 'kneeR', 'shoulderLX', 'shoulderLZ', 'shoulderRX', 'shoulderRZ', 'elbowL', 'elbowR',
+  'waist', 'neckX', 'neckY', 'neckZ', 'bodyPitch', 'bodyRoll', 'bob', 'fwd', 'crack', 'sink'];
+
+/** The figure's joints at rest (huskC's own measures): heights, lengths, and the rest lean of each bone (rad). */
+const RIG = Object.freeze({
+  hipY: 1.03, hipX: 0.12, thigh: 0.47, shin: 0.48, ankleY: 0.08, legReach: 0.91,
+  waistUp: 0.09, shoulderUp: 0.83, neckUp: 0.94, shoulderX: 0.28, shoulderBack: 0.01, armOut: 0.015,
+  upper: 0.66, fore: 1.03, upperRest: -0.03, foreRest: 0.14, headRest: 0.15,
+  bury: 2.7,
+});
+
+/** What each channel may reach. huskPose clamps to these; nothing in it should need to. */
+const POSE_LIMITS = Object.freeze({
+  hipL: [-1.3, 2.7], hipR: [-1.3, 2.7], kneeL: [-0.02, 2.6], kneeR: [-0.02, 2.6],
+  shoulderLX: [-1.4, 3.4], shoulderRX: [-1.4, 3.4], shoulderLZ: [-0.4, 1.4], shoulderRZ: [-0.4, 1.4],
+  elbowL: [-0.2, 2.6], elbowR: [-0.2, 2.6], waist: [-0.6, 1.2], neckX: [-1.4, 1.0], neckY: [-1.2, 1.2], neckZ: [-0.8, 0.8],
+  bodyPitch: [-0.6, 1.4], bodyRoll: [-0.4, 0.4], bob: [-1.0, 0.3], fwd: [-0.8, 1.0], crack: [0, 1], sink: [0, 1],
+});
+
+/** The game's HuskMode states plus the night's moments. dur 0: it loops until told otherwise. blend: s to fade in. */
+const STATES = Object.freeze({
+  rise: { dur: 2.3, next: 'patrol', blend: 0 },
+  patrol: { dur: 0, next: null, blend: 0.35 },
+  investigate: { dur: 0, next: null, blend: 0.4 },
+  spot: { dur: 2.0, next: 'drop', blend: 0.25 },
+  drop: { dur: 0.45, next: 'chase', blend: 0.05 },
+  chase: { dur: 0, next: null, blend: 0.18 },
+  search: { dur: 0, next: null, blend: 0.35 },
+  sniff: { dur: 0, next: null, blend: 0.5 },
+  flush: { dur: 1.7, next: 'stunned', blend: 0.25 },
+  stunned: { dur: 1.9, next: 'patrol', blend: 0.1 },
+  flee: { dur: 0, next: null, blend: 0.16 },
+  burn: { dur: 6.0, next: 'rise', blend: 0.2 },
+  sink: { dur: 3.6, next: 'rise', blend: 0.3 },
+  caught: { dur: 1.7, next: 'patrol', blend: 0.12 },
+});
+
+/** The walks: duty (share of a stride a foot is down), step lift, hip height cap, the dip after each footfall, the
+ *  rock over the planted foot, the lean, where the head looks (world pitch), the arms, the cracks. */
+const GAIT = Object.freeze({
+  patrol: { duty: 0.55, lift: 0.16, cap: 0.94, dip: 0.035, roll: 0.075, pitch: 0.08, waist: 0.06, head: 0.08,
+    arm: 0.13, armFwd: 0.02, elbow: 0.12, splay: 0.1, crack: 0.3, jerk: 1 },
+  investigate: { duty: 0.52, lift: 0.15, cap: 0.93, dip: 0.03, roll: 0.05, pitch: 0.17, waist: 0.12, head: -0.02,
+    arm: 0.08, armFwd: 0.15, elbow: 0.3, splay: 0.12, crack: 0.4, jerk: 0 },
+  search: { duty: 0.6, lift: 0.1, cap: 0.95, dip: 0.02, roll: 0.03, pitch: 0.06, waist: 0.04, head: 0.12,
+    arm: 0.04, armFwd: 0, elbow: 0.12, splay: 0.1, crack: 0.2, jerk: 0 },
+  flee: { duty: 0.38, lift: 0.2, cap: 0.86, dip: 0.04, roll: 0.05, pitch: 0.42, waist: 0.3, head: 0.35,
+    arm: 0.3, armFwd: 0.1, elbow: 0.5, splay: 0.15, crack: 0.32, jerk: 0 },
+});
+
+const PI = Math.PI, TAU = 2 * Math.PI;
+const clampN = (x, a, b) => Math.min(b, Math.max(a, x));
+const sat = (x) => clampN(x, 0, 1);
+const lerpN = (a, b, t) => a + (b - a) * t;
+const ss = (a, b, x) => { const t = sat((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const frac = (x) => x - Math.floor(x);
+/** A hit at x = 0 that peaks (1) at x = w and dies away: smooth from the start, so nothing snaps on the frame it lands. */
+const pulseAt = (x, w) => { if (x <= 0) return 0; const u = x / w; return u * u * Math.exp(2 - 2 * u); };
+const bump = (x, w) => (x > 0 && x < w ? Math.sin(PI * x / w) : 0);
+const easeOutBack = (x) => { const c = 1.9, u = x - 1; return 1 + (c + 1) * u * u * u + c * u * u; };
+function phash(n, s) {
+  let h = Math.imul((n | 0) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul((s | 0) + 0x632be5ab, 0xc2b2ae35);
+  h ^= h >>> 15; h = Math.imul(h, 0x27d4eb2d); h ^= h >>> 13;
+  return (h >>> 0) / 4294967296;
+}
+
+function newPose() { const o = {}; for (const k of POSE_KEYS) o[k] = 0; return o; }
+function copyPose(a, out) { for (let i = 0; i < POSE_KEYS.length; i++) out[POSE_KEYS[i]] = a[POSE_KEYS[i]]; return out; }
+/** A smooth 0..1 over a blend of `dur` s. */
+function blendWeight(t, dur) { return dur <= 0 ? 1 : ss(0, dur, t); }
+/** a toward b by w, channel by channel. */
+function crossfade(a, b, w, out) {
+  for (let i = 0; i < POSE_KEYS.length; i++) { const k = POSE_KEYS[i]; out[k] = a[k] + (b[k] - a[k]) * w; }
+  return out;
+}
+function clampPose(o) {
+  for (let i = 0; i < POSE_KEYS.length; i++) { const k = POSE_KEYS[i], L = POSE_LIMITS[k]; const v = o[k]; o[k] = Number.isFinite(v) ? clampN(v, L[0], L[1]) : 0; }
+  return o;
+}
+
+/** Metres per stride cycle (one footfall of each foot) at `v` m/s: longer strides as it goes faster. */
+function cycleLength(state, v) {
+  const a = Math.abs(v);
+  if (state === 'chase' || state === 'drop' || state === 'caught') return 1.2 + 0.24 * a;
+  if (state === 'flee') return 1.3 + 0.2 * a;
+  return 1.2 + 0.32 * a;
+}
+
+/** A keyframe track [[t, v], ...]: eased between keys, held outside them. */
+function track(t, k) {
+  if (t <= k[0][0]) return k[0][1];
+  for (let i = 1; i < k.length; i++) if (t < k[i][0]) {
+    const t0 = k[i - 1][0], v0 = k[i - 1][1], u = (t - t0) / (k[i][0] - t0);
+    return v0 + (k[i][1] - v0) * u * u * (3 - 2 * u);
+  }
+  return k[k.length - 1][1];
+}
+
+function setBody(o, B, W, bob, fwd, roll, sink) { o.bodyPitch = B; o.waist = W; o.bob = bob; o.fwd = fwd; o.bodyRoll = roll; o.sink = sink; }
+
+const IK = [0, 0];
+/** Two bones from a joint at (jf, jy) to a target: the first bone's angle from straight down (+ forward) and the bend. */
+function ik2(jf, jy, tf, ty, L1, L2, kneeFwd) {
+  const df = tf - jf, dy = ty - jy;
+  const d = clampN(Math.hypot(df, dy), Math.abs(L1 - L2) + 0.02, (L1 + L2) * 0.999);
+  let line = Math.atan2(df, -dy);
+  if (!kneeFwd && line < -2.0) line += TAU;
+  const a = Math.acos(clampN((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1));
+  const b = Math.acos(clampN((L1 * L1 + L2 * L2 - d * d) / (2 * L1 * L2), -1, 1));
+  IK[0] = kneeFwd ? line + a : line - a; IK[1] = PI - b;
+  return IK;
+}
+/** Leg s (-1 left, 1 right) with its ankle at (tf, ty), on the ground's frame (own: in the body's frame, sinking with it). */
+function legIK(o, s, tf, ty, own) {
+  const hy = RIG.hipY + o.bob + s * RIG.hipX * Math.sin(o.bodyRoll) * Math.cos(o.bodyPitch);
+  const r = ik2(o.fwd, hy, tf, ty + (own ? 0 : o.sink * RIG.bury), RIG.thigh, RIG.shin, true);
+  if (s < 0) { o.hipL = r[0] + o.bodyPitch; o.kneeL = r[1]; } else { o.hipR = r[0] + o.bodyPitch; o.kneeR = r[1]; }
+}
+// The arm is solved exactly as three.js composes the rig, so a planted hand stays put in all three axes: the target
+// goes into the waist's frame back through the body's pitch, roll and waist bend; there the elbow's bend comes from
+// the reach, the spread from the target's side offset, and the swing from what is left. Axes as three.js: x to the
+// figure's right, y up, z back (it faces -z). The chain only gets shorter as the elbow bends, so the bend is bisected.
+const AV = [0, 0, 0], AC = [0, 0, 0];
+function rotX(v, a) { const c = Math.cos(a), n = Math.sin(a), y = v[1] * c - v[2] * n; v[2] = v[1] * n + v[2] * c; v[1] = y; return v; }
+function rotZ(v, a) { const c = Math.cos(a), n = Math.sin(a), x = v[0] * c - v[1] * n; v[1] = v[0] * n + v[1] * c; v[0] = x; return v; }
+/** Arm s's chain from the shoulder to the fingertips at elbow bend e, in the shoulder's own frame. */
+function armChain(s, e, out) {
+  const a1 = RIG.upperRest, a2 = a1 + e + RIG.foreRest;
+  out[0] = s * RIG.armOut;
+  out[1] = -(RIG.upper * Math.cos(a1) + RIG.fore * Math.cos(a2));
+  out[2] = -(RIG.upper * Math.sin(a1) + RIG.fore * Math.sin(a2));
+  return out;
+}
+/** The target (tf forward, ty up, lat out to arm s's side) on the ground's frame, into AV, from the shoulder in the
+ *  waist's frame. */
+function armTarget(o, s, tf, ty, lat) {
+  const v = AV;
+  v[0] = s * lat; v[1] = ty + o.sink * RIG.bury - RIG.hipY - o.bob; v[2] = o.fwd - tf;
+  rotX(v, o.bodyPitch); rotZ(v, -o.bodyRoll);
+  v[1] -= RIG.waistUp; rotX(v, o.waist);
+  v[0] -= s * RIG.shoulderX; v[1] -= RIG.shoulderUp; v[2] -= RIG.shoulderBack;
+  return v;
+}
+/** The elbow bend that makes arm s's chain d long (the chain only shortens as it bends, so this is smooth in d). */
+function armBend(s, d) {
+  let lo = -RIG.foreRest, hi = 2.6;
+  for (let i = 0; i < 24; i++) { const m = 0.5 * (lo + hi); armChain(s, m, AC); if (Math.hypot(AC[0], AC[1], AC[2]) > d) lo = m; else hi = m; }
+  return 0.5 * (lo + hi);
+}
+/** With the bend e and spread z set, the swing that points arm s's chain at AV in the side plane. */
+function armAim(o, s, e, z) {
+  rotZ(armChain(s, e, AC), s * z);
+  let x = Math.atan2(-AV[2], -AV[1]) - Math.atan2(-AC[2], -AC[1]);
+  x = Math.atan2(Math.sin(x), Math.cos(x)); if (x < -2.0) x += TAU;
+  armSet(o, s, x, z, e);
+}
+/** Arm s with its fingertips at (tf forward, ty up, lat out to its own side) on the ground's frame, exactly: for hands
+ *  on something. The elbow bends back. Out of reach, it points straight at the target. */
+function armIK(o, s, tf, ty, lat) {
+  const v = armTarget(o, s, tf, ty, lat), e = armBend(s, Math.hypot(v[0], v[1], v[2]));
+  armChain(s, e, AC);
+  // The spread that puts the chain's side offset on the target's: k cos z + cy sin z = side; the root nearer zero.
+  // (Out of reach the target is scaled in to the chain's length, so its direction still holds.)
+  const cy = -AC[1], R = Math.hypot(RIG.armOut, cy), ph = Math.atan2(RIG.armOut, cy);
+  const sc = Math.min(1, Math.hypot(AC[0], AC[1], AC[2]) / Math.max(1e-6, Math.hypot(v[0], v[1], v[2])));
+  const w = Math.asin(clampN(s * v[0] * sc / Math.max(R, 1e-6), -1, 1));
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), z1 = wrap(w - ph), z2 = wrap(PI - w - ph);
+  // A folded arm reaches barely sideways, so its spread would flail for a few centimetres; it keeps a calm spread
+  // instead (the hand gives a little to the side).
+  const L = POSE_LIMITS.shoulderLZ, trust = ss(0.05, 0.18, R);
+  armAim(o, s, e, clampN(lerpN(0.15, Math.abs(z1) <= Math.abs(z2) ? z1 : z2, trust), L[0], L[1]));
+}
+/** Arm s's fingertips at (tf forward, ty up) with the spread held at z: for reaches through the air (the side
+ *  offset is what the spread makes it; the bend allows for it). */
+function armReach(o, s, tf, ty, z) {
+  armTarget(o, s, tf, ty, RIG.shoulderX + RIG.armOut);
+  const ds = Math.hypot(AV[1], AV[2]);
+  let e = armBend(s, ds);
+  for (let i = 0; i < 3; i++) { armChain(s, e, AC); e = armBend(s, Math.hypot(ds, RIG.armOut * Math.cos(z) - AC[1] * Math.sin(z))); }
+  armAim(o, s, e, z);
+}
+const ARM_A = [0, 0, 0], ARM_B = [0, 0, 0];
+/** Arm s's angles from a over to b by w (a, b: [x, z, e]). */
+function armMix(o, s, a, b, w) { armSet(o, s, lerpN(a[0], b[0], w), lerpN(a[1], b[1], w), lerpN(a[2], b[2], w)); }
+function armGet(o, s, out) { out[0] = s < 0 ? o.shoulderLX : o.shoulderRX; out[1] = s < 0 ? o.shoulderLZ : o.shoulderRZ; out[2] = s < 0 ? o.elbowL : o.elbowR; return out; }
+function armSet(o, s, x, z, e) {
+  if (s < 0) { o.shoulderLX = x; o.shoulderLZ = z; o.elbowL = e; } else { o.shoulderRX = x; o.shoulderRZ = z; o.elbowR = e; }
+}
+/** Arm s hanging plumb from the leaning body, swung `swing` forward. */
+function armHang(o, s, swing, splay, elbow) { armSet(o, s, o.bodyPitch + o.waist + swing, splay, elbow); }
+/** Where the pose puts arm s's fingertips on the ground's frame: [forward, up, out to its side] (armIK's inverse). */
+function fingertipAt(o, s, out) {
+  const x = s < 0 ? o.shoulderLX : o.shoulderRX, z = s < 0 ? o.shoulderLZ : o.shoulderRZ, e = s < 0 ? o.elbowL : o.elbowR, v = AV;
+  armChain(s, e, v); rotZ(v, s * z); rotX(v, x);
+  v[0] += s * RIG.shoulderX; v[1] += RIG.shoulderUp; v[2] += RIG.shoulderBack;
+  rotX(v, -o.waist); v[1] += RIG.waistUp;
+  rotZ(v, o.bodyRoll); rotX(v, -o.bodyPitch);
+  out[0] = o.fwd - v[2]; out[1] = v[1] + RIG.hipY + o.bob - o.sink * RIG.bury; out[2] = s * v[0];
+  return out;
+}
+const TIP = [0, 0, 0];
+/** neckX that holds the head at world pitch `p` (+ looking down) on the body as it leans. */
+const headAt = (o, p) => p - RIG.headRest - (o.bodyPitch + o.waist);
+
+/** One limb's place over a stride: in stance it slides back at the ground's speed; in swing it lifts and comes through. */
+function stepAt(p, duty, E, lift, out) {
+  if (p < duty) { out.f = E - 2 * E * (p / duty); out.y = 0; out.stance = true; out.s = p / duty; }
+  else {
+    // The swing leaves and meets the ground still moving back with it (most of the way), so the foot neither jerks
+    // into the swing nor slaps to a stop: a Hermite ease whose end slopes are part of the stance's.
+    const s = (p - duty) / (1 - duty), m = -0.6 * (1 - duty) / duty, e = s * s * (3 - 2 * s) + m * (2 * s * s * s - 3 * s * s + s);
+    // Picked up a little early and put down firmly, at a finite speed both ends (no snap at toe-off).
+    out.f = -E + 2 * E * e; out.y = lift * Math.sin(PI * s) * (1.35 - 0.35 * s) / 1.18; out.stance = false; out.s = s;
+  }
+  return out;
+}
+const FOOT_L = { f: 0, y: 0, stance: true, s: 0 }, FOOT_R = { f: 0, y: 0, stance: true, s: 0 };
+const HAND_L = { f: 0, y: 0, stance: true, s: 0 }, HAND_R = { f: 0, y: 0, stance: true, s: 0 };
+const SCR_A = newPose(), SCR_B = newPose();
+
+/** The head: still, then a sharp stone jerk to a new angle every `hold` s (ahead about a third of the time). */
+function headJerk(t, seed, amp, hold) {
+  const k0 = Math.floor(seed * 7.3), x = t / hold + frac(seed * 0.37), k = Math.floor(x), f = (x - k) * hold;
+  const look = (i) => (phash(i + k0, 11) < 0.35 ? 0 : (phash(i + k0, 12) - 0.5) * 2 * amp);
+  const a0 = look(k - 1), a1 = look(k);
+  return a0 + (a1 - a0) * easeOutBack(sat(f / 0.13));
+}
+
+/** Upright on two legs, its stride tied to the distance moved. Leaves the feet's targets in FOOT_L and FOOT_R. */
+function walk(o, t, gait, v, seed, g, state) {
+  const a = Math.abs(v), m = ss(0.02, 0.4, a), S = cycleLength(state, a), E = g.duty * S * 0.5 * m;
+  const pL = frac(gait), pR = frac(gait + 0.5);
+  stepAt(pL, g.duty, E, g.lift * m, FOOT_L); stepAt(pR, g.duty, E, g.lift * m, FOOT_R);
+  FOOT_L.y += RIG.ankleY; FOOT_R.y += RIG.ankleY;
+  // The pelvis rides as high as the feet let it (an inverted pendulum over the planted foot), knees never quite straight,
+  // and drops a little after each footfall: the weight landing.
+  const L2 = RIG.legReach * RIG.legReach;
+  // (A soft minimum, never above the hard one, so the hand-over from one foot's limit to the other's has no kink.)
+  const smin = (p, q) => 0.5 * (p + q - Math.sqrt((p - q) * (p - q) + 0.0016));
+  let h = smin(smin(g.cap, FOOT_L.y + Math.sqrt(Math.max(0, L2 - FOOT_L.f * FOOT_L.f))), FOOT_R.y + Math.sqrt(Math.max(0, L2 - FOOT_R.f * FOOT_R.f)));
+  const strike = Math.max(pulseAt(pL, 0.06), pulseAt(pR, 0.06)) * m;
+  h -= g.dip * strike;
+  const roll = g.roll * m * Math.sin(TAU * (gait - 0.04));
+  setBody(o, g.pitch + 0.03 * strike, g.waist, h - RIG.hipY, 0, roll, 0);
+  legIK(o, -1, FOOT_L.f, FOOT_L.y, false); legIK(o, 1, FOOT_R.f, FOOT_R.y, false);
+  // Arms: heavy pendulums against the legs, hanging plumb as the body rocks (a beat late).
+  const c = Math.cos(TAU * (gait - 0.07)), sw = g.arm * m * c, lag = g.roll * m * Math.sin(TAU * (gait - 0.12)) * 0.9;
+  armHang(o, -1, g.armFwd - sw, g.splay + lag, g.elbow + 0.08 * m * Math.max(0, -c));
+  armHang(o, 1, g.armFwd + sw, g.splay - lag, g.elbow + 0.08 * m * Math.max(0, c));
+  o.neckX = headAt(o, g.head) + 0.05 * strike;
+  o.neckY = g.jerk ? headJerk(t, seed, 0.55, 2.3) : 0;
+  o.neckZ = -0.45 * roll;
+  o.crack = g.crack + 0.12 * strike + 0.03 * Math.sin(2.3 * t + seed);
+  return o;
+}
+
+/** On all fours: a heavy gallop. The legs strike at 0 and 0.1 of the stride, the hands at 0.5 and 0.62. */
+function crawl(o, t, gait, v, seed) {
+  const a = Math.abs(v), m = ss(0.1, 1.6, a), S = cycleLength('chase', a), duty = 0.42, E = duty * S * 0.5 * m;
+  const B = 0.95 + 0.06 * m * Math.cos(TAU * (gait - 0.58)), W = 0.2 + 0.07 * m * Math.sin(TAU * (gait - 0.3));
+  const roll = 0.035 * m * Math.sin(TAU * (gait - 0.05));
+  setBody(o, B, W, -0.3 + 0.035 * m * Math.sin(TAU * (gait + 0.2)), -0.42, roll, 0);
+  stepAt(frac(gait), duty, E, 0.16 * m, FOOT_L); stepAt(frac(gait - 0.1), duty, E, 0.16 * m, FOOT_R);
+  legIK(o, -1, -0.34 + FOOT_L.f, RIG.ankleY + FOOT_L.y, false); legIK(o, 1, -0.34 + FOOT_R.f, RIG.ankleY + FOOT_R.y, false);
+  stepAt(frac(gait - 0.5), duty, E, 0.28 * m, HAND_L); stepAt(frac(gait - 0.62), duty, E, 0.28 * m, HAND_R);
+  const rL = HAND_L.stance ? 0 : 0.12 * m * Math.sin(PI * HAND_L.s), rR = HAND_R.stance ? 0 : 0.12 * m * Math.sin(PI * HAND_R.s);
+  armIK(o, -1, 0.95 + HAND_L.f + rL, HAND_L.y, 0.4); armIK(o, 1, 0.95 + HAND_R.f + rR, HAND_R.y, 0.4);
+  o.neckX = headAt(o, 0.27); o.neckY = 0.05 * Math.sin(TAU * gait); o.neckZ = -0.6 * roll;
+  const slam = Math.max(pulseAt(frac(gait - 0.5), 0.05), pulseAt(frac(gait - 0.62), 0.05)) * m;
+  o.crack = 0.84 + 0.1 * slam + 0.03 * Math.sin(3.1 * t + seed);
+  return o;
+}
+
+/** Just landed on all fours (k: the slam's squash, 0..1). */
+function crawlLand(o, k) {
+  setBody(o, 1.0 + 0.05 * k, 0.22, -0.31 - 0.06 * k, -0.42, 0, 0);
+  legIK(o, -1, -0.28, RIG.ankleY, false); legIK(o, 1, -0.42, RIG.ankleY, false);
+  armIK(o, -1, 1.12, 0, 0.42); armIK(o, 1, 1.02, 0, 0.4);
+  o.neckX = headAt(o, 0.27) + 0.1 * k; o.neckY = 0; o.neckZ = 0;
+  o.crack = 0.85 + 0.15 * k;
+  return o;
+}
+
+// The rise out of the burrow: hands first, then the haul, a knee, and up.
+const RISE_K = {
+  sink: [[0, 1], [0.92, 1], [1.6, 0.3], [1.9, 0.1], [2.3, 0]],
+  B: [[0, 0.3], [0.92, 0.35], [1.6, 0.6], [1.9, 0.45], [2.3, 0.08]],
+  W: [[0, 0.15], [1.6, 0.25], [1.9, 0.18], [2.3, 0.06]],
+  roll: [[0, 0], [0.92, 0], [1.3, 0.05], [1.8, -0.06], [2.3, 0]],
+  bob: [[0, -0.12], [1.6, -0.24], [1.9, -0.2], [2.3, -0.09]],
+  fwd: [[0, 0], [1.6, 0.18], [1.9, 0.12], [2.3, 0]],
+  head: [[0, 0.5], [1.6, 0.6], [1.9, 0.4], [2.3, 0.08]],
+  crack: [[0, 0.12], [0.3, 0.35], [0.62, 0.6], [1.0, 0.7], [1.55, 0.9], [2.0, 0.6], [2.3, 0.36]],
+};
+/** How far out to the side the hands grip the rim (m): about the shoulders' width, so the haul works straight back. */
+const RISE_GRIP_LAT = 0.34;
+/** When the hands break the ground and grip (s into the rise), for the renderer's rubble. */
+const RISE_HANDS = Object.freeze({ breakR: 0.25, gripR: 0.62, breakL: 0.55, gripL: 0.92 });
+function riseArm(o, s, t, delay, grip, release) {
+  const u = t - delay, hang = o.bodyPitch + o.waist + 0.05;
+  armSet(o, s, hang, 0.1, 0.25);
+  if (u <= 0) return;
+  if (u < 0.45) {
+    // Up from hanging (under the ground, unseen) to the punch, which breaks the surface at u 0.25: the arm swings up in
+    // its joints, then the hand drives up a straight line.
+    armGet(o, s, ARM_A);
+    armReach(o, s, 0.5, lerpN(-0.1, 0.36, ss(0.15, 0.45, u)), 0.2);
+    if (u < 0.15) { armGet(o, s, ARM_B); armMix(o, s, ARM_A, ARM_B, ss(0, 0.15, u)); }
+    return;
+  }
+  if (u < 0.62) {
+    // Over to the grip: the reach's angles hand over to the exact grip's (both on the same path) as the hand lands.
+    const k = ss(0.45, 0.62, u), tf = lerpN(0.5, grip, k), ty = lerpN(0.36, 0.02, k) + 0.16 * Math.sin(PI * k);
+    armReach(o, s, tf, ty, lerpN(0.2, 0.3, k)); armGet(o, s, ARM_A);
+    armIK(o, s, tf, ty, RISE_GRIP_LAT); armGet(o, s, ARM_B);
+    armMix(o, s, ARM_A, ARM_B, k);
+    return;
+  }
+  armIK(o, s, grip, 0.02, RISE_GRIP_LAT);
+  const r = ss(release, release + 0.35, t);
+  if (r > 0) {
+    if (s < 0) { o.shoulderLX = lerpN(o.shoulderLX, hang, r); o.shoulderLZ = lerpN(o.shoulderLZ, 0.1, r); o.elbowL = lerpN(o.elbowL, 0.12, r); }
+    else { o.shoulderRX = lerpN(o.shoulderRX, hang, r); o.shoulderRZ = lerpN(o.shoulderRZ, 0.1, r); o.elbowR = lerpN(o.elbowR, 0.12, r); }
+  }
+}
+function rise(o, t, seed) {
+  setBody(o, track(t, RISE_K.B), track(t, RISE_K.W), track(t, RISE_K.bob), track(t, RISE_K.fwd), track(t, RISE_K.roll), track(t, RISE_K.sink));
+  riseArm(o, 1, t, 0, 1.72, 1.65);
+  riseArm(o, -1, t, 0.3, 1.62, 1.8);
+  // The legs dangle in the hole; the right knee comes up onto the rim, then the left foot, then it stands on them.
+  const kR = ss(1.62, 1.92, t), kL = ss(1.88, 2.18, t);
+  legIK(o, 1, 0.38, RIG.ankleY, false); o.hipR = lerpN(0.4, o.hipR, kR); o.kneeR = lerpN(0.7, o.kneeR, kR);
+  legIK(o, -1, -0.1, RIG.ankleY, false); o.hipL = lerpN(0.3, o.hipL, kL); o.kneeL = lerpN(0.55, o.kneeL, kL);
+  o.neckX = headAt(o, track(t, RISE_K.head)); o.neckY = 0.12 * Math.sin(TAU * t * 0.7) * (1 - ss(1.9, 2.3, t)); o.neckZ = -0.3 * o.bodyRoll;
+  o.crack = track(t, RISE_K.crack) + 0.05 * Math.sin(9 * t + seed) * ss(0.9, 1.2, t) * (1 - ss(1.9, 2.3, t));
+  return o;
+}
+
+/** Stops dead; the head snaps round to the player; a beat of stillness; it rears back and screams, cracks flaring. */
+function spot(o, t, seed) {
+  const rear = ss(0.85, 1.2, t), on = ss(1.15, 1.3, t);
+  const shake = on * (Math.sin(t * 107) * 0.6 + Math.sin(t * 71 + seed) * 0.4);
+  const B = lerpN(0.12, -0.22, rear), W = lerpN(0.08, -0.18, rear);
+  setBody(o, B, W, lerpN(-0.08, -0.04, rear), lerpN(0, -0.06, rear), 0.012 * shake, 0);
+  legIK(o, -1, 0.12, RIG.ankleY, false); legIK(o, 1, -0.1, RIG.ankleY, false);
+  const ax = lerpN(B + W + 0.05, 1.25, rear) + 0.025 * shake;
+  armSet(o, -1, ax, lerpN(0.1, 0.55, rear), lerpN(0.12, 0.75, rear));
+  armSet(o, 1, ax, lerpN(0.1, 0.55, rear), lerpN(0.12, 0.75, rear));
+  const snap = sat((t - 0.27) / 0.13);
+  o.neckY = t < 0.27 ? 0.45 : 0.45 * (1 - easeOutBack(snap));
+  o.neckX = lerpN(headAt(o, 0.1) - 0.08 * bump(t - 0.27, 0.2), -0.8, rear) + 0.03 * shake;
+  o.neckZ = 0.02 * shake;
+  o.crack = t < 0.4 ? 0.36 : t < 0.85 ? lerpN(0.36, 0.22, ss(0.4, 0.6, t)) : lerpN(0.22, 1, ss(0.88, 1.15, t)) - 0.08 * on * (0.5 + 0.5 * Math.sin(t * 53));
+  return o;
+}
+
+/** Pitches forward onto all fours; the hands slam the ground at 0.28 s. */
+function drop(o, t, seed) {
+  if (t >= 0.28) return crawlLand(o, pulseAt(t - 0.28, 0.07));
+  const A = spot(SCR_A, 2.0, seed), L = crawlLand(SCR_B, 0), u = sat(t / 0.28), e = u * u;
+  crossfade(A, L, e, o);
+  legIK(o, -1, lerpN(0.12, -0.28, e), RIG.ankleY + 0.1 * Math.sin(PI * e), false);
+  legIK(o, 1, lerpN(-0.1, -0.42, e), RIG.ankleY + 0.1 * Math.sin(PI * e), false);
+  o.crack = 1;
+  return o;
+}
+
+/** Stands back up slowly off its hands, then turns on the spot (the caller turns it) with slow sweeps of the head. */
+function search(o, t, gait, v, seed) {
+  if (t < 1.5) return searchStand(o, t, seed);
+  walk(o, t, gait, v, seed, GAIT.search, 'search');
+  const u = t - 1.5;
+  o.neckY = 0.75 * Math.sin(TAU * u / 3.4); o.neckX += 0.05 * Math.sin(TAU * u / 1.7);
+  o.crack = 0.18 + 0.03 * Math.sin(1.3 * t + seed);
+  // Out of the stand-up into the shuffling turn without a step.
+  if (t < 1.8) crossfade(searchStand(SCR_A, 1.5, seed), o, ss(1.5, 1.8, t), o);
+  return o;
+}
+/** Search's first 1.5 s: up off all fours, the hands pushing off the ground, to standing. */
+function searchStand(o, t, seed) {
+  const g = GAIT.search;
+  const u1 = ss(0.45, 1.05, t), u2 = ss(1.0, 1.5, t);
+  setBody(o, lerpN(lerpN(1.0, 0.55, u1), g.pitch, u2), lerpN(lerpN(0.22, 0.15, u1), g.waist, u2),
+    lerpN(lerpN(-0.31, -0.17, u1), g.cap - RIG.hipY, u2), lerpN(lerpN(-0.42, -0.2, u1), 0, u2), 0, 0);
+  const sL = ss(0.85, 1.25, t), sR = ss(1.05, 1.45, t);
+  legIK(o, -1, lerpN(-0.28, 0, sL), RIG.ankleY + 0.1 * Math.sin(PI * sL), false);
+  legIK(o, 1, lerpN(-0.42, 0, sR), RIG.ankleY + 0.1 * Math.sin(PI * sR), false);
+  // The hands push off the ground (they come away once it is out of their reach), then hang.
+  armIK(o, -1, 1.12, 0, 0.42); armIK(o, 1, 1.02, 0, 0.4);
+  const hx = o.bodyPitch + o.waist, rel = ss(0.95, 1.45, t);
+  o.shoulderLX = lerpN(o.shoulderLX, hx, rel); o.elbowL = lerpN(o.elbowL, g.elbow, rel); o.shoulderLZ = lerpN(o.shoulderLZ, g.splay, rel);
+  o.shoulderRX = lerpN(o.shoulderRX, hx, rel); o.elbowR = lerpN(o.elbowR, g.elbow, rel); o.shoulderRZ = lerpN(o.shoulderRZ, g.splay, rel);
+  o.neckX = lerpN(headAt(o, 0.27), headAt(o, g.head), u2); o.neckY = 0; o.neckZ = 0;
+  o.crack = lerpN(lerpN(0.85, 0.5, ss(0, 0.5, t)) + 0.1 * bump(t - 0.5, 0.6), 0.2, u2);
+  return o;
+}
+
+/** Bends at the waist to the vines, head close, sniffing in short bursts; a hand comes up to feel them. */
+function sniff(o, t, seed) {
+  const inU = ss(0, 0.7, t), lean = 0.06 * ss(0.7, 4, t);
+  const B = lerpN(0.06, 0.22, inU), W = lerpN(0.04, 0.72 + lean, inU) + 0.02 * Math.sin(TAU * 0.45 * t) * inU;
+  setBody(o, B, W, lerpN(-0.08, -0.13, inU), lerpN(0, -0.12, inU), 0, 0);
+  const st = ss(0.05, 0.55, t);
+  legIK(o, -1, lerpN(0, 0.2, st), RIG.ankleY + 0.09 * Math.sin(PI * st), false); legIK(o, 1, lerpN(0, -0.04, st), RIG.ankleY, false);
+  const feel = ss(1.4, 2.2, t) * (1 - ss(3.0, 3.7, t));
+  armHang(o, -1, 0.08 * inU, 0.12, 0.2);
+  armHang(o, 1, 0.08 * inU + 1.0 * feel, 0.12 + 0.1 * feel, 0.2 + 0.5 * feel);
+  const c = frac(t / 1.3), sn = c < 0.45 ? Math.max(0, Math.sin(TAU * c / 0.15)) : 0;
+  o.neckX = lerpN(headAt(o, 0.12), headAt(o, 0.6), inU) + 0.06 * sn * inU;
+  o.neckY = 0.15 * Math.sin(TAU * t / 2.6 + 1) * inU; o.neckZ = 0.1 * Math.sin(TAU * t / 3.1) * inU;
+  o.crack = 0.28 + 0.08 * sn * inU;
+  return o;
+}
+
+const FLUSH_FOLD = 0.6;
+/** Rears back, arms cocked, drives both arms into the vines and tears them apart outward. */
+function flush(o, t, seed) {
+  const r = ss(0, 0.3, t), d = ss(0.45, 0.66, t), tear = ss(0.72, 1.15, t), back = ss(1.2, 1.7, t);
+  const up1 = ss(0.12, 0.32, t), up2 = ss(0.3, 0.45, t);
+  const B = lerpN(lerpN(lerpN(lerpN(0.22, -0.15, r), 0.06, d), 0.12, tear), 0.08, back);
+  const W = lerpN(lerpN(lerpN(lerpN(0.78, -0.1, r), 0.16, d), 0.06, tear), 0.05, back);
+  setBody(o, B, W, lerpN(-0.13 + 0.05 * r, -0.1, d), lerpN(lerpN(lerpN(-0.12, -0.2, r), -0.06, d), 0, tear), 0, 0);
+  legIK(o, -1, 0.2, RIG.ankleY, false); legIK(o, 1, -0.04, RIG.ankleY, false);
+  const T = B + W;
+  for (const s of [-1, 1]) {
+    // Cocked: the arms go up wide and straight, then fold behind the head (so the hands stay clear of the wall); then
+    // the drive swings them over and down into the vines, the elbows folding through the swing (so the hands never
+    // pass the vines) and opening onto them.
+    const cx = lerpN(lerpN(T + 0.08, T + 1.3, up1), 2.6, up2), cz = lerpN(lerpN(0.12, 1.3, up1), 0.35, up2), ce = lerpN(0.2, 1.4, up2);
+    armSet(o, s, cx, cz, ce);
+    if (d > 0) {
+      armGet(o, s, ARM_A);
+      armReach(o, s, 1.2, 1.25, 0.12); armGet(o, s, ARM_B);
+      armMix(o, s, ARM_A, ARM_B, d);
+      if (s < 0) o.elbowL += FLUSH_FOLD * Math.sin(PI * d); else o.elbowR += FLUSH_FOLD * Math.sin(PI * d);
+    }
+    // The tear: hands kept on the vines' face while they rip outward (from where the drive put them), then pulled
+    // back; then the arms drop.
+    if (tear > 0) { fingertipAt(o, s, TIP); armIK(o, s, lerpN(1.2, 0.95, tear * tear), lerpN(1.25, 1.05, tear), lerpN(TIP[2], 1.2, tear)); }
+    const dx = s < 0 ? o.shoulderLX : o.shoulderRX, de = s < 0 ? o.elbowL : o.elbowR, dz = s < 0 ? o.shoulderLZ : o.shoulderRZ;
+    armSet(o, s, lerpN(dx, T + 0.05, back), lerpN(dz, 0.12, back), lerpN(de, 0.15, back));
+  }
+  o.neckX = lerpN(lerpN(lerpN(lerpN(headAt(o, 0.6), -0.25 - T, r), headAt(o, 0.3), d), headAt(o, 0.12), tear), headAt(o, 0.08), back);
+  o.neckY = 0; o.neckZ = 0.08 * Math.sin(TAU * 2.2 * t) * tear * (1 - back);
+  o.crack = lerpN(lerpN(lerpN(lerpN(0.3, 0.7, r), 1, d), 0.85, tear), 0.4, back);
+  return o;
+}
+
+/** Staggers back a step, wobbles on buckling knees with its head lolling for a second, then snaps out of it. */
+function stunned(o, t, seed) {
+  const hit = ss(0, 0.4, t), mid = ss(0.4, 0.8, t), rec = ss(1.45, 1.75, t), wob = ss(0.35, 0.6, t) * (1 - rec);
+  const p = Math.max(0, t - 0.4), fade = Math.exp(-p * 0.6);
+  const roll = 0.11 * wob * fade * Math.sin(TAU * 1.4 * p);
+  const B = lerpN(lerpN(lerpN(0.1, -0.18, hit), 0.02 + 0.06 * Math.sin(TAU * 1.1 * p) * wob, mid), 0.08, rec);
+  const W = lerpN(lerpN(lerpN(0.06, -0.08, hit), 0.1, mid), 0.06, rec);
+  setBody(o, B, W, lerpN(lerpN(lerpN(-0.09, -0.06, hit), -0.15 + 0.03 * Math.sin(TAU * 1.1 * p) * wob, mid), -0.1, rec),
+    lerpN(lerpN(0, -0.3, hit), -0.2, mid), roll, 0);
+  const sb = ss(0.02, 0.38, t);
+  legIK(o, -1, 0.2, RIG.ankleY, false); legIK(o, 1, lerpN(-0.04, -0.42, sb), RIG.ankleY + 0.14 * Math.sin(PI * sb), false);
+  const fl = bump(t, 0.9);
+  armHang(o, -1, 0.4 * fl, 0.12 + 0.35 * fl + 1.2 * roll, 0.2 + 0.3 * fl);
+  armHang(o, 1, 0.4 * fl, 0.12 + 0.35 * fl - 1.2 * roll, 0.2 + 0.3 * fl);
+  const loll = wob, lp = Math.max(0, t - 0.45);
+  const lx = lerpN(headAt(o, 0.08), lerpN(headAt(o, -0.35), headAt(o, 0.55 + 0.15 * Math.sin(TAU * 0.7 * lp)), ss(0.25, 0.6, t)), ss(0, 0.12, t));
+  o.neckX = lerpN(lx, headAt(o, 0.08) - 0.1 * bump(t - 1.45, 0.3), rec);
+  o.neckZ = 0.5 * Math.sin(TAU * 0.62 * lp + 0.3) * loll;
+  o.neckY = 0.25 * Math.sin(TAU * 0.45 * lp) * loll;
+  o.crack = lerpN(0.12 + 0.3 * Math.pow(phash(Math.floor(t * 14), Math.floor(seed * 100)), 2), 0.35, rec);
+  return o;
+}
+
+/** Driven off by fire: flinches with an arm up, whirls round (the caller turns it), and scuttles off hunched. */
+function flee(o, t, gait, v, seed) {
+  walk(o, t, gait, v, seed, GAIT.flee, 'flee');
+  const fl = 1 - ss(0.35, 0.9, t), T = o.bodyPitch + o.waist;
+  o.shoulderRX = lerpN(T + 1.0, T + 1.7, fl); o.elbowR = lerpN(1.7, 1.9, fl); o.shoulderRZ = lerpN(0.3, 0.35, fl);
+  o.shoulderLX = lerpN(o.shoulderLX, T + 1.1, fl); o.elbowL = lerpN(o.elbowL, 1.3, fl);
+  const back = frac((t - 1.0) / 2.6) * 2.6;
+  o.neckY = t > 1.0 ? -0.85 * bump(back, 0.55) : 0;
+  o.neckX += 0.15 * fl;
+  o.crack = 0.3 + 0.12 * phash(Math.floor(t * 9), 7) + 0.15 * fl;
+  return o;
+}
+
+/** The trap's fire: it writhes and stamps, rears, the cracks overloading; freezes at 2.2 s; the glow dies from 2.75 s. */
+function burn(o, t, seed) {
+  const tc = Math.min(t, 2.2);
+  const w = ss(0.15, 0.6, tc) * (1 - ss(1.7, 2.05, tc)), rear = ss(1.7, 2.15, tc), jolt = ss(0, 0.2, tc);
+  const s1 = Math.sin(TAU * 0.9 * tc), s2 = Math.sin(TAU * 1.3 * tc + 0.5), s3 = Math.sin(TAU * 1.7 * tc + 1.0), s4 = Math.sin(TAU * 3.1 * tc);
+  const B = lerpN(lerpN(0.08, -0.06, jolt) + w * (-0.06 + 0.14 * s1), -0.38, rear);
+  const W = lerpN(w * 0.16 * s3, -0.24, rear);
+  setBody(o, B, W, lerpN(-0.1 + w * 0.04 * s1, -0.04, rear), 0, lerpN(w * (0.15 * s2 + 0.05 * s4), 0.03, rear), 0);
+  const k = w * (1 - rear);
+  legIK(o, -1, 0.12, RIG.ankleY + 0.14 * k * Math.max(0, Math.sin(TAU * 1.5 * tc)), false);
+  legIK(o, 1, -0.12, RIG.ankleY + 0.14 * k * Math.max(0, Math.sin(TAU * 1.5 * tc + PI)), false);
+  const fl = ss(0.1, 0.5, tc), hang = B + W + 0.1;
+  armSet(o, -1, lerpN(lerpN(hang, 1.35 + 0.85 * Math.sin(TAU * 1.1 * tc), fl), 2.75, rear),
+    lerpN(lerpN(0.12, 0.45 + 0.3 * Math.sin(TAU * 0.8 * tc + 1), fl), 0.62, rear), lerpN(lerpN(0.15, 0.9 + 0.6 * Math.sin(TAU * 1.4 * tc), fl), 0.45, rear));
+  armSet(o, 1, lerpN(lerpN(hang, 1.35 + 0.85 * Math.sin(TAU * 1.1 * tc + 2.2), fl), 2.75, rear),
+    lerpN(lerpN(0.12, 0.45 + 0.3 * Math.sin(TAU * 0.8 * tc + 2.7), fl), 0.62, rear), lerpN(lerpN(0.15, 0.9 + 0.6 * Math.sin(TAU * 1.4 * tc + 1.8), fl), 0.45, rear));
+  o.neckX = lerpN(lerpN(headAt(o, 0.08), -0.45 + 0.3 * Math.sin(TAU * 1.4 * tc), fl), -0.85, rear);
+  o.neckZ = lerpN(0.35 * Math.sin(TAU * 0.8 * tc) * fl, 0.05, rear);
+  o.neckY = lerpN(0.4 * Math.sin(TAU * 0.6 * tc) * fl, 0, rear);
+  o.crack = t < 2.75 ? Math.min(1, 0.55 + 0.45 * ss(0, 1.9, t) + 0.05 * Math.sin(t * 41)) : 1 - ss(2.75, 3.8, t);
+  return o;
+}
+
+/** Dawn: it slows and sags, then sinks as into mud, its arms reaching up, the last of it to go under; buried from 2.8 s. */
+function sinkPose(o, t, gait, v, seed) {
+  walk(o, t, gait, v, seed, GAIT.patrol, 'patrol');
+  const sag = ss(0, 0.8, t), settle = ss(0.4, 0.8, t);
+  const fL = lerpN(FOOT_L.f, 0, settle), yL = lerpN(FOOT_L.y, RIG.ankleY, settle), fR = lerpN(FOOT_R.f, 0, settle), yR = lerpN(FOOT_R.y, RIG.ankleY, settle);
+  const nx = o.neckX;
+  setBody(o, lerpN(o.bodyPitch, 0.28, sag), lerpN(o.waist, 0.4, sag), lerpN(o.bob, -0.22, sag), 0,
+    lerpN(o.bodyRoll, 0, sag) + 0.05 * Math.sin(TAU * 0.45 * t) * ss(0.8, 1.4, t), ss(0.8, 2.8, t));
+  legIK(o, -1, fL, yL, true); legIK(o, 1, fR, yR, true);
+  const up = 2.3 * ss(0.9, 1.9, t) - 0.9 * ss(2.55, 3.0, t), T = o.bodyPitch + o.waist;
+  armSet(o, -1, lerpN(o.shoulderLX, T + 0.06, sag) + up, lerpN(0.1, 0.12, sag) + 0.06 * up, lerpN(o.elbowL, 0.2, sag) + 0.05 * up);
+  armSet(o, 1, lerpN(o.shoulderRX, T + 0.06, sag) + up, lerpN(0.1, 0.12, sag) + 0.06 * up, lerpN(o.elbowR, 0.2, sag) + 0.05 * up);
+  o.neckX = lerpN(nx, headAt(o, 0.5), sag); o.neckY = lerpN(o.neckY, 0, sag); o.neckZ = 0.1 * Math.sin(TAU * 0.3 * t) * sag;
+  o.crack = lerpN(o.crack, 0.08, ss(0.3, 2.6, t));
+  return o;
+}
+
+/** The last lunge: up off its hands, both arms out at the player, the grip closing; then a held, trembling beat. */
+function caught(o, t, seed) {
+  const u = ss(0, 0.28, t), g = ss(0.26, 0.5, t), sh = t > 0.5 ? 0.012 * Math.sin(t * 90) : 0;
+  const B = lerpN(0.7, 0.42, u), W = 0.22, k = ss(0.22, 0.48, t);
+  // The lunge: a long step in with the left foot, then the right drags up behind as the body carries on over it.
+  setBody(o, B, W, lerpN(-0.25, -0.15, u), lerpN(-0.2, 0.12, u) + 0.24 * ss(0.25, 0.5, t), sh, 0);
+  legIK(o, -1, lerpN(-0.1, 0.42, u), RIG.ankleY + 0.12 * Math.sin(PI * u), false);
+  legIK(o, 1, lerpN(-0.32, -0.02, k), RIG.ankleY + 0.05 * Math.sin(PI * k), false);
+  const reach = B + W + 1.27 - RIG.upperRest;
+  armSet(o, -1, reach + sh, lerpN(0.3, -0.06, g), lerpN(0.08, 0.45, g));
+  armSet(o, 1, reach - sh, lerpN(0.3, -0.06, g), lerpN(0.08, 0.45, g));
+  o.neckX = headAt(o, 0.05) + sh; o.neckY = 0; o.neckZ = 0;
+  o.crack = Math.min(1, 0.85 + 0.15 * pulseAt(t - 0.26, 0.2) + 0.05 * Math.sin(t * 9));
+  return o;
+}
+
+/** The pose, unclamped (the checks read this). */
+function huskPoseRaw(state, t, gait, speed, seed, out) {
+  switch (state) {
+    case 'rise': return rise(out, t, seed);
+    case 'patrol': return walk(out, t, gait, speed, seed, GAIT.patrol, state);
+    case 'investigate': walk(out, t, gait, speed, seed, GAIT.investigate, state); out.neckY = 0.4 * Math.sin(TAU * t / 3.0 + seed); return out;
+    case 'spot': return spot(out, t, seed);
+    case 'drop': return drop(out, t, seed);
+    case 'chase': return crawl(out, t, gait, speed, seed);
+    case 'search': return search(out, t, gait, speed, seed);
+    case 'sniff': return sniff(out, t, seed);
+    case 'flush': return flush(out, t, seed);
+    case 'stunned': return stunned(out, t, seed);
+    case 'flee': return flee(out, t, gait, speed, seed);
+    case 'burn': return burn(out, t, seed);
+    case 'sink': return sinkPose(out, t, gait, speed, seed);
+    case 'caught': return caught(out, t, seed);
+    default: return walk(out, t, gait, speed, seed, GAIT.patrol, 'patrol');
+  }
+}
+/** The pose of `state`, `t` s in, clamped to POSE_LIMITS. */
+function huskPose(state, t, gait, speed, seed, out) { return clampPose(huskPoseRaw(state, t, gait, speed, seed, out)); }
+// ---- END POSE ------------------------------------------------------------------------------------------------------
+
+// ---- TODAY: the game's motion as it is now, for the toggle (src/render/husk.ts follow() and pose(), rig.ts idleLayer)
+// Not a port target: it is what the new motion replaces. The figure trails the Husk, holds, then lunges at 13 m/s; the
+// arms swing to a new random angle at each lunge; the head and arms drift on the idle layer; the legs never move.
+
+const TODAY = { HOLD_MIN: 0.12, HOLD_SPREAD: 0.22, BURST_MIN: 0.07, BURST_SPREAD: 0.09, BURST_SPEED: 13, MAX_LAG: 0.6, SNAP: 4, TURN_RATE: 18, ARM_RATE: 21, SPLAY: 0.08 };
+const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+function idleLayer(t, ph, out) {
+  out.armL = 0.05 * Math.sin(0.7 * t + ph) + 0.02 * Math.sin(2.3 * t + ph);
+  out.armR = 0.05 * Math.sin(0.7 * t + ph + 1.7) + 0.02 * Math.sin(1.9 * t + ph);
+  out.splay = 0.02 * Math.sin(0.5 * t + ph);
+  out.swayX = 0.035 * Math.sin(0.43 * t + ph);
+  out.swayZ = 0.02 * Math.sin(0.31 * t + ph + 1);
+  out.headX = 0.06 * Math.sin(0.29 * t + ph);
+  const tw = Math.sin(0.37 * t + ph);
+  out.headZ = 0.12 * Math.sign(tw) * Math.min(1, Math.abs(tw) * 3);
+  return out;
+}
+class TodayFigure {
+  constructor() { this.x = 0; this.z = 0; this.rotY = 0; this.hold = 0; this.burst = 0; this.swing = [0, 0]; this.arm = [0, 0]; this.id = {}; }
+  reset(x, z, rotY) { this.x = x; this.z = z; this.rotY = rotY; this.hold = this.burst = 0; }
+  /** follow(): hold still, then lunge toward where the Husk really is. */
+  follow(hx, hz, heading, dt) {
+    const dx = hx - this.x, dz = hz - this.z, gap = Math.hypot(dx, dz);
+    if (gap > TODAY.SNAP) { this.x = hx; this.z = hz; this.rotY = heading; return; }
+    if (this.burst <= 0) {
+      this.hold -= dt;
+      if (this.hold > 0 && gap <= TODAY.MAX_LAG) return;
+      this.burst = TODAY.BURST_MIN + Math.random() * TODAY.BURST_SPREAD;
+      this.swing[0] = -0.4 + Math.random() * 0.6; this.swing[1] = -0.4 + Math.random() * 0.6;
+    }
+    this.burst -= dt;
+    const step = Math.min(gap, TODAY.BURST_SPEED * dt);
+    if (gap > 0) { this.x += (dx / gap) * step; this.z += (dz / gap) * step; }
+    this.rotY += wrapAngle(heading - this.rotY) * (1 - Math.exp(-TODAY.TURN_RATE * dt));
+    if (this.burst <= 0) this.hold = TODAY.HOLD_MIN + Math.random() * TODAY.HOLD_SPREAD;
+  }
+  /** pose(): the arms easing to the lunge's swing, the idle layer on top; rise and sink straight up and down. */
+  pose(o, clock, dt, seed, state, st) {
+    for (const k of POSE_KEYS) o[k] = 0;
+    const lunging = this.burst > 0, ease = 1 - Math.exp(-TODAY.ARM_RATE * dt);
+    for (let i = 0; i < 2; i++) this.arm[i] += ((lunging ? this.swing[i] : this.swing[i] * 0.3) - this.arm[i]) * ease;
+    const id = idleLayer(clock, seed, this.id);
+    o.shoulderLX = this.arm[0] + id.armL; o.shoulderRX = this.arm[1] + id.armR;
+    o.shoulderLZ = o.shoulderRZ = TODAY.SPLAY + id.splay;
+    o.neckX = id.headX; o.neckZ = id.headZ;
+    o.bodyRoll = -0.5 * id.swayX; o.bodyPitch = -0.5 * id.swayZ;
+    const pulse = 0.82 + 0.12 * Math.sin(clock * 2.3) + 0.06 * Math.sin(clock * 7.1);
+    o.crack = 0.36 * pulse;
+    if (state === 'rise') o.sink = Math.max(0, 1 - st / 2);
+    if (state === 'sink') o.sink = Math.min(1, st / 2);
+    return o;
+  }
+}
+
+// ---- Small maths and noise (as the repo's mockup-husks.html) ----------------------------------------------------------
+
+function mulberry32(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function hash2(x, y, s) {
+  let h = (Math.imul(x | 0, 0x27d4eb2d) ^ Math.imul(y | 0, 0x165667b1) ^ Math.imul(s | 0, 0x9e3779b9)) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+const wrap = (i, p) => ((i % p) + p) % p;
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+const mix = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const to8 = (x) => Math.round(clamp01(x) * 255);
+function noise3(x, y, z, s = 1) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), fx = x - xi, fy = y - yi, fz = z - zi;
+  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), w = fz * fz * (3 - 2 * fz);
+  const h = (a, b, c) => hash2(xi + a + Math.imul(zi + c, 1619), yi + b + Math.imul(zi + c, 31337), s);
+  const x00 = mix(h(0, 0, 0), h(1, 0, 0), u), x10 = mix(h(0, 1, 0), h(1, 1, 0), u);
+  const x01 = mix(h(0, 0, 1), h(1, 0, 1), u), x11 = mix(h(0, 1, 1), h(1, 1, 1), u);
+  return mix(mix(x00, x10, v), mix(x01, x11, v), w);
+}
+function vnoise(u, v, px, py, s) {
+  const x = u * px, y = v * py, x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+  const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+  const xa = wrap(x0, px), xb = wrap(x0 + 1, px), ya = wrap(y0, py), yb = wrap(y0 + 1, py);
+  const a = hash2(xa, ya, s), b = hash2(xb, ya, s), c = hash2(xa, yb, s), d = hash2(xb, yb, s);
+  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+}
+function fbm(u, v, px, py, oct, s) { let sum = 0, amp = 0.5, n = 0; for (let o = 0; o < oct; o++) { sum += amp * vnoise(u, v, px << o, py << o, s + o * 17); n += amp; amp *= 0.5; } return sum / n; }
+/** Tiling Voronoi over n x n cells: f1, e (to the nearest cell border), id; in cell units. */
+function vor(u, v, n, s, out) {
+  const x = u * n, y = v * n, xi = Math.floor(x), yi = Math.floor(y);
+  let md = 8, mx = 0, my = 0, mcx = 0, mcy = 0;
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+    const cx = xi + i, cy = yi + j, wx = wrap(cx, n), wy = wrap(cy, n);
+    const dx = cx + 0.12 + 0.76 * hash2(wx, wy, s) - x, dy = cy + 0.12 + 0.76 * hash2(wx, wy, s + 1) - y, d = dx * dx + dy * dy;
+    if (d < md) { md = d; mx = dx; my = dy; mcx = wx; mcy = wy; }
+  }
+  let me = 8;
+  for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+    const cx = xi + i, cy = yi + j, wx = wrap(cx, n), wy = wrap(cy, n);
+    const dx = cx + 0.12 + 0.76 * hash2(wx, wy, s) - x, dy = cy + 0.12 + 0.76 * hash2(wx, wy, s + 1) - y;
+    const ex = dx - mx, ey = dy - my, el = ex * ex + ey * ey;
+    if (el > 1e-7) { const e = ((mx + dx) * 0.5 * ex + (my + dy) * 0.5 * ey) / Math.sqrt(el); if (e < me) me = e; }
+  }
+  out.f1 = Math.sqrt(md); out.e = me; out.id = hash2(mcx, mcy, s + 2);
+}
+
+// ---- PAINT: the stone, root, flagstone and wall textures (pure; painted once at load) --------------------------------
+
+/** Husk stone over M m: plates split by cracks (A = 0 in a crack, where the core's light shows), weathered pale at the edges. */
+function huskStonePainter(seed, P) {
+  const c1 = {}, c2 = {}, M = P.M;
+  return (u, v, o) => {
+    const wu = u + (fbm(u, v, 4, 4, 3, seed + 1) - 0.5) * 0.06, wv = v + (fbm(u, v, 4, 4, 3, seed + 2) - 0.5) * 0.06;
+    vor(wu, wv, P.big, seed + 3, c1); vor(wu, wv, P.fine, seed + 4, c2);
+    const e1 = (c1.e * M) / P.big, e2 = (c2.e * M) / P.fine;
+    const w1 = P.bigW * (0.45 + 1.1 * vnoise(u, v, 20, 20, seed + 5)), w2 = P.fineW * (0.4 + 1.2 * vnoise(u, v, 36, 36, seed + 6));
+    const crack1 = 1 - smooth(w1 * 0.35, w1, e1);
+    const crack2 = (1 - smooth(w2 * 0.3, w2, e2)) * smooth(0.35, 0.6, vnoise(u, v, 12, 12, seed + 12));
+    const surf = fbm(u, v, 6, 6, 4, seed + 7), med = fbm(u, v, 24, 24, 3, seed + 8), grain = vnoise(u, v, 256, 256, seed + 10);
+    const cell = M / P.big, dome = smooth(0, cell * 0.4, e1), lip = smooth(w1, w1 + cell * 0.08, e1);
+    let h = 0.5 + 0.22 * dome + 0.06 * lip + (surf - 0.5) * 0.3 + (med - 0.5) * 0.14 + (grain - 0.5) * 0.04 + (c1.id - 0.5) * 0.1;
+    h -= crack1 * 0.62 + crack2 * 0.16;
+    const val = (0.8 + 0.4 * surf) * (0.9 + 0.2 * med) * (0.94 + 0.12 * grain) * (0.82 + 0.36 * c1.id);
+    let r = P.pal[0] * val, g = P.pal[1] * val, b = P.pal[2] * val;
+    const edge = (1 - lip) * (1 - crack1);
+    r = mix(r, r * 1.3 + 0.03, edge * 0.5); g = mix(g, g * 1.28 + 0.03, edge * 0.5); b = mix(b, b * 1.25 + 0.03, edge * 0.5);
+    const ln = vnoise(u, v, 30, 30, seed + 14), lz = fbm(u, v, 5, 5, 3, seed + 15);
+    if (ln > 0.74 && lz > 0.5) { const t = smooth(0.74, 0.86, ln) * P.lichen * dome; r = mix(r, 0.52, t); g = mix(g, 0.54, t); b = mix(b, 0.44, t); }
+    const dirt = fbm(u, v, 8, 8, 3, seed + 16);
+    if (dirt > 0.56) { const t = smooth(0.56, 0.72, dirt) * 0.4 * (1 - dome * 0.6); r = mix(r, 0.15, t); g = mix(g, 0.12, t); b = mix(b, 0.09, t); }
+    const sc = Math.max(crack1, crack2 * 0.7);
+    r = mix(r, 0.07, sc * 0.92); g = mix(g, 0.055, sc * 0.92); b = mix(b, 0.04, sc * 0.92);
+    o.r = r; o.g = g; o.b = b; o.h = h; o.m = 1 - Math.max(crack1, crack2 * 0.55);
+  };
+}
+/** Root bark: u round the root, v along it. Ridged fibres, splits, knots, soil. */
+function rootPainter(seed) {
+  return (u, v, o) => {
+    const fib = vnoise(u, v, 110, 5, seed), fib2 = vnoise(u, v, 240, 9, seed + 1);
+    const ridge = 1 - Math.abs(2 * fbm(u, v, 9, 2, 4, seed + 2) - 1);
+    const split = Math.abs(fbm(u, v, 6, 1, 4, seed + 3) - 0.5), sw = 0.018 + 0.02 * vnoise(u, v, 8, 4, seed + 4);
+    const groove = 1 - smooth(sw * 0.3, sw, split);
+    const kn = vnoise(u, v, 3, 3, seed + 5), knot = kn > 0.8 ? smooth(0.8, 0.95, kn) : 0;
+    const surf = fbm(u, v, 4, 3, 4, seed + 6), grey = fbm(u, v, 5, 3, 3, seed + 7);
+    const h = 0.5 + ridge * 0.32 + fib * 0.12 + fib2 * 0.06 + (surf - 0.5) * 0.25 + knot * 0.25 - groove * 0.55;
+    const val = (0.78 + 0.35 * ridge) * (0.9 + 0.2 * fib) * (0.85 + 0.3 * surf);
+    let r = 0.3 * val, g = 0.225 * val, b = 0.165 * val;
+    if (grey > 0.55) { const t = smooth(0.55, 0.75, grey) * 0.5; r = mix(r, 0.32 * val, t); g = mix(g, 0.3 * val, t); b = mix(b, 0.27 * val, t); }
+    const soil = fbm(u, v, 6, 4, 3, seed + 8);
+    if (soil > 0.6) { const t = smooth(0.6, 0.75, soil) * 0.5; r = mix(r, 0.12, t); g = mix(g, 0.09, t); b = mix(b, 0.06, t); }
+    r = mix(r, 0.05, groove * 0.9); g = mix(g, 0.035, groove * 0.9); b = mix(b, 0.025, groove * 0.9);
+    o.r = r; o.g = g; o.b = b; o.h = h; o.m = 1;
+  };
+}
+/** Flagstones, 4 m a tile: rows of 1 m flags, every other row offset half a flag, worn, with soil in the joints. */
+function flagPainter(seed) {
+  return (u, v, o) => {
+    const ry = v * 4, ri = Math.floor(ry), fy = ry - ri, cx = u * 4 + (wrap(ri, 2) ? 0.5 : 0), ci = Math.floor(cx), fx = cx - ci;
+    const cid = wrap(ci, 4), rid = wrap(ri, 4), id = hash2(cid, rid, seed), id2 = hash2(cid, rid, seed + 1);
+    const wob = (fbm(u, v, 8, 8, 3, seed + 2) - 0.5) * 0.05, e = Math.min(fx, 1 - fx, fy, 1 - fy) + wob;
+    const joint = 1 - smooth(0.012, 0.03, e), dome = smooth(0, 0.3, e);
+    const surf = fbm(u, v, 16, 16, 4, seed + 3), fine = vnoise(u, v, 192, 192, seed + 4);
+    const tilt = (id2 - 0.5) * 0.08 * (fx - 0.5);
+    const h = 0.5 + 0.12 * dome + (surf - 0.5) * 0.3 + (fine - 0.5) * 0.06 + (id - 0.5) * 0.08 + tilt - joint * 0.5;
+    const val = (0.76 + 0.34 * id) * (0.84 + 0.32 * surf) * (0.94 + 0.12 * fine);
+    let r = 0.42 * val, g = 0.4 * val, b = 0.37 * val;
+    const moss = fbm(u, v, 6, 6, 3, seed + 5);
+    if (moss > 0.6) { const t = smooth(0.6, 0.76, moss) * 0.45 * (1 - dome * 0.5); r = mix(r, 0.17, t); g = mix(g, 0.19, t); b = mix(b, 0.12, t); }
+    r = mix(r, 0.06, joint * 0.9); g = mix(g, 0.055, joint * 0.9); b = mix(b, 0.045, joint * 0.9);
+    o.r = r; o.g = g; o.b = b; o.h = h; o.m = 1;
+  };
+}
+/** Maze wall, 4 m a tile: courses of 0.5 m blocks, 0.8 m long, mortar, rain streaks. */
+function wallPainter(seed) {
+  return (u, v, o) => {
+    const ry = v * 8, ri = Math.floor(ry), fy = ry - ri, rid = wrap(ri, 8), cx = u * 5 + hash2(rid, 7, seed) * 5, ci = Math.floor(cx), fx = cx - ci;
+    const id = hash2(wrap(ci, 5), rid, seed + 1), wob = (fbm(u, v, 8, 8, 3, seed + 2) - 0.5) * 0.04;
+    const e = Math.min(fx * 0.8, (1 - fx) * 0.8, fy * 0.5, (1 - fy) * 0.5) + wob;
+    const joint = 1 - smooth(0.008, 0.022, e), dome = smooth(0, 0.12, e);
+    const surf = fbm(u, v, 12, 12, 4, seed + 3), fine = vnoise(u, v, 192, 192, seed + 4), streak = fbm(u, v, 40, 2, 3, seed + 5);
+    const h = 0.5 + 0.16 * dome + (surf - 0.5) * 0.3 + (fine - 0.5) * 0.06 + (id - 0.5) * 0.12 - joint * 0.55;
+    const val = (0.74 + 0.36 * id) * (0.84 + 0.32 * surf) * (0.94 + 0.12 * fine) * (0.85 + 0.3 * streak);
+    let r = 0.4 * val, g = 0.4 * val, b = 0.4 * val;
+    const moss = fbm(u, v, 5, 5, 3, seed + 6) * (1 - v * 0.6);
+    if (moss > 0.5) { const t = smooth(0.5, 0.68, moss) * 0.5; r = mix(r, 0.15, t); g = mix(g, 0.18, t); b = mix(b, 0.11, t); }
+    r = mix(r, 0.07, joint * 0.85); g = mix(g, 0.065, joint * 0.85); b = mix(b, 0.06, joint * 0.85);
+    o.r = r; o.g = g; o.b = b; o.h = h; o.m = 1;
+  };
+}
+/** Paints size x size: albedo with the painter's mask in alpha, and a normal map from its height (`depth`: relief). */
+function paintSet(size, painter, depth) {
+  const N = size * size, H = new Float32Array(N), C = new Uint8Array(N * 4), Nm = new Uint8Array(N * 4);
+  const o = { r: 0, g: 0, b: 0, h: 0, m: 1 };
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    o.h = 0; o.m = 1; painter((x + 0.5) / size, (y + 0.5) / size, o);
+    const i = y * size + x, j = i * 4;
+    H[i] = o.h; C[j] = to8(o.r); C[j + 1] = to8(o.g); C[j + 2] = to8(o.b); C[j + 3] = to8(o.m);
+  }
+  const k = depth * (size / 512);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const l = H[y * size + wrap(x - 1, size)], r = H[y * size + wrap(x + 1, size)], d = H[wrap(y - 1, size) * size + x], u = H[wrap(y + 1, size) * size + x];
+    let nx = (l - r) * k, ny = (d - u) * k, nz = 1; const len = Math.hypot(nx, ny, nz); nx /= len; ny /= len; nz /= len;
+    const j = (y * size + x) * 4; Nm[j] = to8(nx * 0.5 + 0.5); Nm[j + 1] = to8(ny * 0.5 + 0.5); Nm[j + 2] = to8(nz * 0.5 + 0.5); Nm[j + 3] = 255;
+  }
+  return { size, albedo: C, normal: Nm };
+}
+const STONE_C = { M: 0.8, big: 4, bigW: 0.011, fine: 11, fineW: 0.003, lichen: 0.25, pal: [0.5, 0.47, 0.43] };
+// ---- END PAINT ------------------------------------------------------------------------------------------------------
+
+// ---- The figure: huskC from mockup-husks.html, re-rigged as a joint hierarchy ------------------------------------------
+// Each piece now goes into a named part; each part is one stone mesh and one root mesh under its joint. Every vertex keeps
+// its rest distance to the core (aCore), so the crack glow still falls off from the chest whatever the joints do.
+
+const CORE_AT = [0, 1.68, -0.15];
+const TILE_STONE = 0.8, TILE_ROOT = 0.3;
+const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
+/** Joint pivots at rest, in the figure's frame (it faces -z; s = -1 is its left). */
+const PIV = {
+  pelvis: [0, 1.03, 0], waist: [0, 1.12, 0], neck: [0, 2.06, 0],
+  hip: (s) => [s * 0.12, 1.03, -0.01], knee: (s) => [s * 0.12, 0.56, -0.01], ankle: (s) => [s * 0.12, 0.08, -0.01],
+  shoulder: (s) => [s * 0.28, 1.95, 0.01], elbow: (s) => [s * 0.31, 1.29, 0.03],
+};
+
+function tidy(g) {
+  if (g.index) g = g.toNonIndexed();
+  for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+  return g;
+}
+class Parts {
+  constructor() { this.stone = {}; this.root = {}; }
+  add(kind, part, g) {
+    g = tidy(g);
+    const p = g.attributes.position, a = new Float32Array(p.count);
+    for (let i = 0; i < p.count; i++) a[i] = Math.hypot(p.getX(i) - CORE_AT[0], p.getY(i) - CORE_AT[1], p.getZ(i) - CORE_AT[2]);
+    g.setAttribute('aCore', new THREE.BufferAttribute(a, 1));
+    (this[kind][part] ??= []).push(g);
+    return g;
+  }
+  build() {
+    const out = {};
+    for (const kind of ['stone', 'root']) for (const [part, list] of Object.entries(this[kind])) (out[part] ??= {})[kind] = mergeGeometries(list);
+    return out;
+  }
+}
+
+/** A root: a lumpy tube along a curve through `pts`, radius r0 to r1, with knots. UVs: round it and along it, in metres. */
+function tube(pts, r0, r1, o = {}) {
+  const { radial = 6, perM = 15, lump = 0.18, freq = 11, seed = 1, taper = 1, knots = 1 } = o;
+  const curve = new THREE.CatmullRomCurve3(pts.map(v3), false, 'centripetal');
+  const L = curve.getLength(), segs = Math.max(2, Math.ceil(L * perM)), fr = curve.computeFrenetFrames(segs, false);
+  const wrapsU = Math.max(1, Math.round((2 * Math.PI * (r0 + r1) * 0.5) / TILE_ROOT));
+  const R = mulberry32(seed * 31 + 7), kn = Array.from({ length: knots }, () => [0.15 + R() * 0.7, 0.18 + R() * 0.3]);
+  const pos = [], uv = [], idx = [], P = new THREE.Vector3(), D = new THREE.Vector3();
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs; curve.getPointAt(t, P);
+    const N = fr.normals[i], B = fr.binormals[i];
+    let r = r0 + (r1 - r0) * Math.pow(t, taper);
+    for (const [kt, ka] of kn) r *= 1 + ka * Math.exp(-((((t - kt) * L) / (r0 * 1.6 + 0.01)) ** 2));
+    for (let j = 0; j <= radial; j++) {
+      const a = (j / radial) * Math.PI * 2;
+      D.copy(N).multiplyScalar(-Math.cos(a)).addScaledVector(B, Math.sin(a));
+      const n = noise3(P.x * freq + D.x * 1.4, P.y * freq + D.y * 1.4, P.z * freq + D.z * 1.4, seed);
+      const rr = r * (1 + (n - 0.5) * 2 * lump);
+      pos.push(P.x + D.x * rr, P.y + D.y * rr, P.z + D.z * rr);
+      uv.push((j / radial) * wrapsU, (t * L) / TILE_ROOT + seed * 0.37);
+    }
+  }
+  for (let i = 0; i < segs; i++) for (let j = 0; j < radial; j++) { const a = i * (radial + 1) + j, b = a + radial + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  const nr = g.attributes.normal;
+  for (let i = 0; i <= segs; i++) {
+    const a = i * (radial + 1), b = a + radial, x = nr.getX(a) + nr.getX(b), y = nr.getY(a) + nr.getY(b), z = nr.getZ(a) + nr.getZ(b), l = Math.hypot(x, y, z) || 1;
+    nr.setXYZ(a, x / l, y / l, z / l); nr.setXYZ(b, x / l, y / l, z / l);
+  }
+  return g;
+}
+/** A loop of root round an axis: centre c, radii rx, rz, from y0 to y1 over `turns` turns. */
+function helix(c, rx, rz, y0, y1, turns, r, o = {}) {
+  const pts = [], n = Math.max(10, Math.ceil(turns * 14)), ph = o.ph || 0;
+  for (let i = 0; i <= n; i++) { const t = i / n, a = ph + t * turns * Math.PI * 2; pts.push([c[0] + Math.sin(a) * rx, y0 + (y1 - y0) * t, c[2] - Math.cos(a) * rz]); }
+  return tube(pts, r, r * 0.8, { radial: 5, lump: 0.25, ...o });
+}
+/** UVs in metres: 'cyl' wraps round local y, 'planar' looks down z. */
+function massUV(g, mode, sx, sz, tile, seed) {
+  const p = g.attributes.position, uv = new Float32Array(p.count * 2), ou = (seed * 0.137) % 1, ov = (seed * 0.291) % 1;
+  const per = 2 * Math.PI * Math.sqrt((sx * sx + sz * sz) / 2), nU = Math.max(1, Math.round(per / tile));
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    uv[2 * i] = mode === 'planar' ? x / tile + ou : (Math.atan2(x / sx, -z / sz) / (2 * Math.PI) + 0.5) * nU + ou;
+    uv[2 * i + 1] = y / tile + ov;
+  }
+  if (mode !== 'planar') for (let t = 0; t < p.count; t += 3) {
+    const a = uv[2 * t], b = uv[2 * t + 2], c = uv[2 * t + 4];
+    if (Math.max(a, b, c) - Math.min(a, b, c) > nU / 2) for (let k = 0; k < 3; k++) if (uv[2 * (t + k)] < ou + nU / 2) uv[2 * (t + k)] += nU;
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+/** A rounded, chipped, lumpy block w x h x d; `cuts` cleave flat fractures off it. */
+function mass({ w, h, d, r = 0.03, seg = [3, 6, 2], lump = 0.01, freq = 6, seed = 1, cuts = 0, cutZ = 1, cutK = [0.72, 0.92], warp = null, uv = 'cyl', tile = TILE_STONE }) {
+  let g = new THREE.BoxGeometry(1, 1, 1, ...seg); g.deleteAttribute('normal'); g.deleteAttribute('uv'); g = mergeVertices(g);
+  const p = g.attributes.position, hx = w / 2, hy = h / 2, hz = d / 2, R = mulberry32(seed * 13 + 5), planes = [];
+  r = Math.min(r, hx * 0.95, hy * 0.95, hz * 0.95);
+  for (let k = 0; k < cuts; k++) {
+    const n = new THREE.Vector3(R() - 0.5, R() - 0.5, (R() - 0.5) * cutZ).normalize();
+    planes.push([n, (Math.abs(n.x) * hx + Math.abs(n.y) * hy + Math.abs(n.z) * hz) * (cutK[0] + R() * (cutK[1] - cutK[0]))]);
+  }
+  const v = new THREE.Vector3(), q = new THREE.Vector3(), dir = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.set(p.getX(i) * w, p.getY(i) * h, p.getZ(i) * d);
+    q.set(Math.min(hx - r, Math.max(r - hx, v.x)), Math.min(hy - r, Math.max(r - hy, v.y)), Math.min(hz - r, Math.max(r - hz, v.z)));
+    dir.subVectors(v, q); const l = dir.length();
+    if (l > 1e-7) { dir.divideScalar(l); v.copy(q).addScaledVector(dir, r); }
+    const n1 = noise3(v.x * freq + seed, v.y * freq, v.z * freq, seed) - 0.5, n2 = noise3(v.x * freq * 3.1, v.y * freq * 3.1 + seed, v.z * freq * 3.1, seed + 1) - 0.5;
+    v.addScaledVector(dir, (n1 * 2 + n2 * 0.8) * lump);
+    for (const [pn, d0] of planes) { const e = v.dot(pn) - d0; if (e > 0) v.addScaledVector(pn, -e); }
+    if (warp) warp(v);
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals(); g = g.toNonIndexed(); massUV(g, uv, hx, hz, tile, seed);
+  return g;
+}
+/** A lumpy stone: an icosphere pushed about by noise, cleaved by `cuts` planes, tapering to `taper` at its top. */
+function blob({ rx, ry, rz, detail = 2, lump = 0.15, freq = 1.6, seed = 1, cuts = 0, cutK = [0.55, 0.9], taper = 1, tile = TILE_STONE }) {
+  let g = mergeVertices(new THREE.IcosahedronGeometry(1, detail).deleteAttribute('normal').deleteAttribute('uv'));
+  const p = g.attributes.position, R = mulberry32(seed * 7 + 1), planes = [], v = new THREE.Vector3();
+  for (let k = 0; k < cuts; k++) planes.push([new THREE.Vector3(R() - 0.5, (R() - 0.5) * 1.2, R() - 0.5).normalize(), cutK[0] + R() * (cutK[1] - cutK[0])]);
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const n = noise3(x * freq + seed, y * freq, z * freq, seed) * 0.7 + noise3(x * freq * 2.7 + seed, y * freq * 2.7, z * freq * 2.7, seed + 1) * 0.3;
+    const s = 1 + (n - 0.5) * 2 * lump; v.set(x * s, y * s, z * s);
+    for (const [pn, d0] of planes) { const e = v.dot(pn) - d0; if (e > 0) v.addScaledVector(pn, -e); }
+    const tp = mix(1, taper, clamp01((v.y + 1) / 2));
+    p.setXYZ(i, v.x * rx * tp, v.y * ry, v.z * rz * tp);
+  }
+  g.computeVertexNormals(); g = g.toNonIndexed(); massUV(g, 'cyl', rx, rz, tile, seed);
+  return g;
+}
+/** Places g with its local +y along `up` and its face (local -z) toward `face`, at `pos`. */
+function orient(g, pos, up = [0, 1, 0], face = [0, 0, -1]) {
+  const y = v3(up).normalize(), z = v3(face).multiplyScalar(-1);
+  z.addScaledVector(y, -z.dot(y)); if (z.lengthSq() < 1e-6) z.set(1, 0, 0).addScaledVector(y, -y.x);
+  z.normalize(); const x = new THREE.Vector3().crossVectors(y, z);
+  return g.applyMatrix4(new THREE.Matrix4().makeBasis(x, y, z).setPosition(pos[0], pos[1], pos[2]));
+}
+/** A shard of stone from `base` along `dir`, `len` long. */
+function shard(base, dir, len, wid, seed, o = {}) {
+  const d = v3(dir).normalize(), c = v3(base).addScaledVector(d, len * 0.5);
+  return orient(blob({ rx: wid, ry: len / 2, rz: wid * (o.flat ?? 0.7), detail: 1, lump: 0.12, seed, cuts: o.cuts ?? 6, cutK: [0.45, 0.85], taper: o.taper ?? 0.18 }),
+    c.toArray(), d.toArray(), o.face || [d.z * 0.3 + 0.01, 0, -1]);
+}
+
+/** C, the cracked monolith: the original's pieces, each now put in its part. */
+function huskC() {
+  const P = new Parts(); let sd = 500;
+  const S = (part, g) => P.add('stone', part, g), Rt = (part, g) => P.add('root', part, g);
+  const TY = 1.555, TH = 0.93;
+  S('torso', orient(mass({ w: 0.46, h: TH, d: 0.26, r: 0.05, seg: [8, 16, 4], lump: 0.018, freq: 7, seed: sd++, cuts: 5, cutK: [0.8, 0.95],
+    warp: (v) => {
+      const t = clamp01((v.y + TH / 2) / TH); v.x *= 0.7 + 0.3 * smooth(0, 0.75, t); v.z *= 0.86 + 0.14 * t;
+      v.z -= 0.05 * t * t;
+      const cx = v.x, cy = v.y - (CORE_AT[1] - TY), dc = Math.hypot(cx, cy);
+      if (v.z < 0 && dc < 0.15) v.z += (0.15 - dc) * 0.85 * smooth(0, 0.1, -v.z);
+    } }), [0, TY, 0.0]));
+  for (const s of [-1, 1]) {
+    const X = s < 0 ? 'L' : 'R';
+    S('torso', orient(blob({ rx: 0.11, ry: 0.085, rz: 0.12, seed: sd++, cuts: 3 }), [s * 0.25, 1.98, -0.01]));
+    // Arms: stone upper arm and elbow; forearm, wrist stone and three long stone fingers.
+    S('upper' + X, orient(mass({ w: 0.1, h: 0.6, d: 0.105, r: 0.03, seg: [2, 6, 2], lump: 0.008, seed: sd++, cuts: 2 }), [s * 0.29, 1.62, 0.02], [s * 0.06, 1, -0.02]));
+    S('upper' + X, orient(blob({ rx: 0.065, ry: 0.06, rz: 0.065, seed: sd++, cuts: 3 }), [s * 0.31, 1.29, 0.03]));
+    S('fore' + X, orient(mass({ w: 0.085, h: 0.62, d: 0.09, r: 0.028, seg: [2, 6, 2], lump: 0.008, seed: sd++, cuts: 2 }), [s * 0.305, 0.94, -0.01], [s * -0.03, 1, 0.1]));
+    S('fore' + X, orient(blob({ rx: 0.055, ry: 0.05, rz: 0.065, seed: sd++, cuts: 3 }), [s * 0.295, 0.6, -0.05]));
+    for (let k = 0; k < 3; k++) S('fore' + X, shard([s * 0.295, 0.58, -0.05], [s * (-0.15 + k * 0.15), -1, -0.1 + 0.08 * (k % 2)], 0.32, 0.022, sd++, { taper: 0.3, cuts: 4 }));
+    // Legs: stone thigh with the knee stone; shin; foot stone.
+    S('thigh' + X, orient(mass({ w: 0.13, h: 0.46, d: 0.14, r: 0.035, seg: [2, 5, 2], lump: 0.008, seed: sd++, cuts: 2 }), [s * 0.12, 0.8, -0.01], [s * -0.03, 1, 0.05]));
+    S('thigh' + X, orient(blob({ rx: 0.07, ry: 0.065, rz: 0.07, seed: sd++, cuts: 3 }), [s * 0.125, 0.56, -0.04]));
+    S('shin' + X, orient(mass({ w: 0.11, h: 0.48, d: 0.12, r: 0.03, seg: [2, 5, 2], lump: 0.008, seed: sd++, cuts: 2 }), [s * 0.12, 0.3, 0.0]));
+    S('foot' + X, orient(mass({ w: 0.12, h: 0.075, d: 0.25, r: 0.03, seg: [2, 1, 3], lump: 0.006, seed: sd++, cuts: 2 }), [s * 0.115, 0.038, -0.05]));
+    // The two roots climbing each leg, cut at the knee: the shin keeps the lower turns, the thigh the upper.
+    const c = [s * 0.12, 0, -0.005], ph1 = s, ph2 = s + 2.6;
+    Rt('shin' + X, helix(c, 0.085, 0.09, 0.0, 0.54, 2.4 * 0.514, 0.02, { seed: sd++, ph: ph1 }));
+    Rt('thigh' + X, helix(c, 0.085, 0.09, 0.58, 1.05, 2.4 * 0.448, 0.02, { seed: sd++, ph: ph1 + 2.4 * 0.552 * TAU }));
+    Rt('shin' + X, helix(c, 0.09, 0.085, 0.0, 0.54, 1.7 * 0.771, 0.016, { seed: sd++, ph: ph2 }));
+    Rt('thigh' + X, helix(c, 0.09, 0.085, 0.58, 0.7, 1.7 * 0.171, 0.016, { seed: sd++, ph: ph2 + 1.7 * 0.829 * TAU }));
+    // The root spiralling down the arm, cut at the elbow.
+    const armPt = (t) => { const a = t * Math.PI * 4.2 + 1, y = 1.95 - t * 1.25; return [s * (0.3 + Math.sin(a) * 0.065), y, 0.01 - Math.cos(a) * 0.065]; };
+    const span = (t0, t1, n) => [...Array(n + 1)].map((_, i) => armPt(t0 + ((t1 - t0) * i) / n));
+    Rt('upper' + X, tube(span(0, 0.5, 7), 0.016, 0.014, { seed: sd++, radial: 5 }));
+    Rt('fore' + X, tube(span(0.555, 1, 7), 0.014, 0.012, { seed: sd++, radial: 5 }));
+    // Roots spreading from the foot, shortened so they go with it (they reached across the floor).
+    for (const [ex, ez] of [[0.36, -0.32], [0.24, 0.3], [0.05, -0.46]]) Rt('foot' + X, tube([[s * 0.11, 0.06, -0.03], [s * (0.11 + ex * 0.16), 0.03, -0.03 + ez * 0.2], [s * (0.11 + ex * 0.36), 0.012, -0.03 + ez * 0.42]], 0.024, 0.005, { seed: sd++, radial: 5 }));
+    // Two roots gripping the chest either side of the hollow, over the shoulder and down the back.
+    Rt('torso', tube([[s * 0.17, 1.08, -0.1], [s * 0.2, 1.4, -0.14], [s * 0.13, 1.78, -0.155], [s * 0.1, 2.0, -0.06], [s * 0.1, 2.02, 0.08], [s * 0.15, 1.6, 0.15], [s * 0.12, 1.2, 0.13]], 0.022, 0.016, { seed: sd++, radial: 6 }));
+  }
+  S('pelvis', orient(mass({ w: 0.34, h: 0.17, d: 0.22, r: 0.04, seg: [3, 2, 2], lump: 0.008, seed: sd++, cuts: 2 }), [0, 1.07, 0.0]));
+  S('head', orient(mass({ w: 0.1, h: 0.17, d: 0.1, r: 0.035, seg: [2, 2, 2], lump: 0.006, seed: sd++ }), [0, 2.09, 0.0]));
+  // The head: a tall smooth stone, faces cleaved flat, leaning forward.
+  S('head', orient(blob({ rx: 0.11, ry: 0.205, rz: 0.13, detail: 3, lump: 0.05, freq: 1.3, seed: sd++, cuts: 3, cutK: [0.8, 0.93] }), [0, 2.38, -0.05], [0, 1, -0.15], [0, -0.05, -1]));
+  Rt('torso', helix([0, 0, 0.0], 0.2, 0.15, 1.14, 1.2, 1.05, 0.02, { seed: sd++ }));
+  // Tendrils off the back (they ran to the floor; now they hang).
+  for (const [x0, y0, x1] of [[-0.1, 1.25, -0.35], [0.08, 1.5, 0.3]]) Rt('torso', tube([[x0, y0, 0.13], [x0 + (x1 - x0) * 0.3, y0 - 0.2, 0.26], [x0 + (x1 - x0) * 0.5, y0 - 0.42, 0.3]], 0.026, 0.006, { seed: sd++, radial: 5 }));
+  return P.build();
+}
+
+// ---- Renderer, scene, lights ------------------------------------------------------------------------------------------
+
+const stageEl = document.getElementById('stage');
+const loadingEl = document.getElementById('loading');
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+} catch (e) {
+  loadingEl.textContent = '呢部機開唔到 WebGL，睇唔到動畫。';
+  throw e;
+}
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+stageEl.prepend(renderer.domElement);
+const ANISO = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+
+const scene = new THREE.Scene();
+const FOG = new THREE.Color(0x070a10);
+scene.background = FOG;
+scene.fog = new THREE.Fog(FOG, 9, 34);
+const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.05, 60);
+
+const hemi = new THREE.HemisphereLight(0x34425e, 0x0d0c0b, 0.9);
+scene.add(hemi);
+const MOON_DIR = new THREE.Vector3(0.35, 1.0, 0.65).normalize();
+const moon = new THREE.DirectionalLight(0xa8bde6, 1.1);
+moon.castShadow = true;
+moon.shadow.mapSize.set(1024, 1024);
+Object.assign(moon.shadow.camera, { left: -3.5, right: 3.5, top: 3.5, bottom: -3.5, near: 1, far: 40 });
+moon.shadow.bias = -0.0006; moon.shadow.normalBias = 0.02; moon.shadow.radius = 3;
+moon.shadow.camera.updateProjectionMatrix();
+scene.add(moon, moon.target);
+const lantern = new THREE.PointLight(0xffb470, 30, 18, 2);
+scene.add(lantern);
+
+const CORE_COLOR = new THREE.Color(0xbfff9a);
+const U = { crack: { value: 0.3 }, glowCol: { value: new THREE.Color(0x9dff6e) } };
+
+function dataTex(data, size, srgb) {
+  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = ANISO;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.needsUpdate = true;
+  return t;
+}
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** The stone material: the painted stone, and the core's light in its cracks (A = 0 there), driven by U.crack. */
+function stoneMaterial(map, normalMap) {
+  const m = new THREE.MeshStandardMaterial({ map, normalMap, normalScale: new THREE.Vector2(1.7, 1.7), roughness: 0.95, metalness: 0 });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uCrack = U.crack; sh.uniforms.uGlowCol = U.glowCol;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aCore;\nvarying float vCore;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCore = aCore;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uCrack;\nuniform vec3 uGlowCol;\nvarying float vCore;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      {
+        float crk = 1.0 - texture2D( map, vMapUv ).a;
+        float c = clamp( uCrack, 0.0, 1.0 );
+        float reach = mix( 0.22, 2.4, c * c );
+        float g = crk * ( exp( - vCore / reach ) * mix( 0.5, 5.0, c ) + 0.3 * c * c );
+        vec3 col = mix( uGlowCol, vec3( 0.93, 1.0, 0.88 ), smoothstep( 0.82, 1.0, c ) );
+        totalEmissiveRadiance += col * g;
+      }`);
+  };
+  return m;
+}
+
+// ---- The rig: one mesh per part under THREE.Group joints at the pivots ----------------------------------------------
+
+const JOINT_OF = { pelvis: 'pelvis', torso: 'waist', head: 'neck', upperL: 'shoulderL', upperR: 'shoulderR', foreL: 'elbowL', foreR: 'elbowR',
+  thighL: 'hipL', thighR: 'hipR', shinL: 'kneeL', shinR: 'kneeR', footL: 'ankleL', footR: 'ankleR' };
+
+function buildRig(parts, mats) {
+  const J = {}, root = new THREE.Group(), sinkG = new THREE.Group();
+  root.add(sinkG);
+  const joint = (name, parent, piv, parentPiv) => {
+    const g = new THREE.Group(); g.name = name; g.userData.piv = piv;
+    g.position.set(piv[0] - parentPiv[0], piv[1] - parentPiv[1], piv[2] - parentPiv[2]);
+    parent.add(g); J[name] = g; return g;
+  };
+  joint('pelvis', sinkG, PIV.pelvis, [0, 0, 0]);
+  joint('waist', J.pelvis, PIV.waist, PIV.pelvis);
+  joint('neck', J.waist, PIV.neck, PIV.waist).rotation.order = 'YXZ';
+  for (const s of [-1, 1]) {
+    const X = s < 0 ? 'L' : 'R';
+    joint('hipCR' + X, J.pelvis, PIV.hip(s), PIV.pelvis);
+    joint('hip' + X, J['hipCR' + X], PIV.hip(s), PIV.hip(s));
+    joint('knee' + X, J['hip' + X], PIV.knee(s), PIV.hip(s));
+    joint('ankle' + X, J['knee' + X], PIV.ankle(s), PIV.knee(s));
+    joint('shoulder' + X, J.waist, PIV.shoulder(s), PIV.waist);
+    joint('elbow' + X, J['shoulder' + X], PIV.elbow(s), PIV.shoulder(s));
+  }
+  const pieces = [];
+  for (const [part, kinds] of Object.entries(parts)) {
+    const j = J[JOINT_OF[part]], piv = j.userData.piv, pg = new THREE.Group();
+    pg.name = 'part:' + part;
+    for (const kind of ['stone', 'root']) {
+      const geo = kinds[kind]; if (!geo) continue;
+      geo.translate(-piv[0], -piv[1], -piv[2]); geo.computeBoundingSphere();
+      const m = new THREE.Mesh(geo, mats[kind]); m.castShadow = m.receiveShadow = true; pg.add(m);
+    }
+    j.add(pg); pieces.push({ obj: pg, home: j });
+  }
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.075, 2), new THREE.MeshBasicMaterial({ color: CORE_COLOR.clone() }));
+  core.position.set(CORE_AT[0] - PIV.waist[0], CORE_AT[1] - PIV.waist[1], CORE_AT[2] - PIV.waist[2]);
+  J.waist.add(core); pieces.push({ obj: core, home: J.waist });
+  for (const p of pieces) { p.pos = p.obj.position.clone(); p.quat = p.obj.quaternion.clone(); }
+  const light = new THREE.PointLight(CORE_COLOR, 2, 7, 2);
+  light.position.set(0, 1.95 - PIV.waist[1], -0.6);
+  J.waist.add(light);
+  return { root, sinkG, J, core, light, pieces };
+}
+
+/** The pose onto the joints. The ankles keep the feet level; the legs cancel the pelvis's roll. */
+function applyPose(rig, p) {
+  const J = rig.J;
+  rig.sinkG.position.y = -p.sink * RIG.bury;
+  J.pelvis.position.set(0, PIV.pelvis[1] + p.bob, -p.fwd);
+  J.pelvis.rotation.set(-p.bodyPitch, 0, p.bodyRoll);
+  J.waist.rotation.x = -p.waist;
+  J.neck.rotation.set(-p.neckX, p.neckY, p.neckZ);
+  const legs = [['L', p.hipL, p.kneeL], ['R', p.hipR, p.kneeR]];
+  for (const [X, hip, knee] of legs) {
+    J['hipCR' + X].rotation.z = -p.bodyRoll;
+    J['hip' + X].rotation.x = hip;
+    J['knee' + X].rotation.x = -knee;
+    J['ankle' + X].rotation.x = Math.min(1.0, Math.max(-1.0, -(hip - p.bodyPitch - knee)));
+  }
+  J.shoulderL.rotation.set(p.shoulderLX, 0, -p.shoulderLZ);
+  J.shoulderR.rotation.set(p.shoulderRX, 0, p.shoulderRZ);
+  J.elbowL.rotation.x = p.elbowL; J.elbowR.rotation.x = p.elbowR;
+}
+
+// ---- The maze corridor --------------------------------------------------------------------------------------------
+
+const CORR = { half: 2, len: 160, wallH: 10, thick: 0.6, gapEvery: 20, gap: 4, wrap: 60, walkX: -0.75 };
+const wallPX = new THREE.Group(), wallNX = new THREE.Group();
+scene.add(wallPX, wallNX);
+
+function buildCorridor(tx) {
+  const tile = (t, rx, ry) => { const c = t.clone(); c.repeat.set(rx, ry); c.needsUpdate = true; return c; };
+  const floorMat = (rx, ry) => new THREE.MeshStandardMaterial({ map: tile(tx.flag.map, rx, ry), normalMap: tile(tx.flag.normal, rx, ry), roughness: 0.92 });
+  const wallMat = (rx, ry) => new THREE.MeshStandardMaterial({ map: tile(tx.wall.map, rx, ry), normalMap: tile(tx.wall.normal, rx, ry), roughness: 0.95 });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(CORR.half * 2, CORR.len).rotateX(-Math.PI / 2), floorMat(1, CORR.len / 4));
+  floor.receiveShadow = true; scene.add(floor);
+  const nx = new THREE.Mesh(new THREE.BoxGeometry(CORR.thick, CORR.wallH, CORR.len), wallMat(CORR.len / 4, CORR.wallH / 4));
+  nx.position.set(-CORR.half - CORR.thick / 2, CORR.wallH / 2, 0); nx.receiveShadow = true; wallNX.add(nx);
+  // The far side: walls with an opening every 20 m onto a short side passage.
+  const segLen = CORR.gapEvery - CORR.gap, segMat = wallMat(segLen / 4, CORR.wallH / 4), segGeo = new THREE.BoxGeometry(CORR.thick, CORR.wallH, segLen);
+  const sideMat = wallMat(4.6 / 4, CORR.wallH / 4), sideGeo = new THREE.BoxGeometry(4.6, CORR.wallH, CORR.thick);
+  const backGeo = new THREE.BoxGeometry(CORR.thick, CORR.wallH, CORR.gap + 1.2), sideFloor = floorMat(1.15, 1);
+  for (let c = -CORR.len / 2 + CORR.gapEvery / 2 - CORR.gapEvery; c <= CORR.len / 2 + CORR.gapEvery; c += CORR.gapEvery) {
+    const seg = new THREE.Mesh(segGeo, segMat); seg.position.set(CORR.half + CORR.thick / 2, CORR.wallH / 2, c + CORR.gapEvery / 2); seg.receiveShadow = true; wallPX.add(seg);
+    for (const dz of [-1, 1]) { const sw = new THREE.Mesh(sideGeo, sideMat); sw.position.set(CORR.half + 2.3, CORR.wallH / 2, c + dz * (CORR.gap / 2 + CORR.thick / 2)); wallPX.add(sw); }
+    const back = new THREE.Mesh(backGeo, segMat); back.position.set(CORR.half + 4.6 + CORR.thick / 2, CORR.wallH / 2, c); wallPX.add(back);
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(4.6, CORR.gap).rotateX(-Math.PI / 2), sideFloor); f.position.set(CORR.half + 2.3, 0.001, c); f.receiveShadow = true; wallPX.add(f);
+  }
+}
+
+// ---- Effects: rubble, dust, the burrow, mud rings, fire, the firebrand, the vines, the crumble -----------------------
+
+const FX = {};
+function buildFX(tx, stoneMat) {
+  // Rubble chips.
+  const N = 90, chipMat = new THREE.MeshStandardMaterial({ color: 0x8c857a, roughness: 0.95 });
+  const chips = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), chipMat, N);
+  chips.frustumCulled = false; chips.castShadow = true; chips.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(chips);
+  const C = Array.from({ length: N }, () => ({ p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), w: new THREE.Vector3(), s: 0, life: 0 }));
+  let ci = 0;
+  FX.chips = {
+    burst(at, n, up = 1.6, out = 1.2, size = 0.035) {
+      for (let k = 0; k < n; k++) {
+        const c = C[ci]; ci = (ci + 1) % N; const a = Math.random() * TAU, sp = out * (0.3 + Math.random());
+        c.p.copy(at).add(new THREE.Vector3((Math.random() - 0.5) * 0.2, 0.02, (Math.random() - 0.5) * 0.2));
+        c.v.set(Math.cos(a) * sp, up * (0.4 + Math.random()), Math.sin(a) * sp); c.w.set(Math.random() * 8, Math.random() * 8, Math.random() * 8);
+        c.s = size * (0.4 + Math.random() * 1.2); c.life = 2.2 + Math.random() * 1.5;
+      }
+    },
+    update(dt) {
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+      for (let i = 0; i < N; i++) {
+        const c = C[i];
+        if (c.life > 0) {
+          c.life -= dt; c.v.y -= 9.8 * dt; c.p.addScaledVector(c.v, dt);
+          if (c.p.y < c.s * 0.6) { c.p.y = c.s * 0.6; c.v.y = Math.abs(c.v.y) * 0.25; c.v.x *= 0.6; c.v.z *= 0.6; c.w.multiplyScalar(0.6); }
+          c.r.x += c.w.x * dt; c.r.y += c.w.y * dt; c.r.z += c.w.z * dt;
+        }
+        const k = c.life > 0 ? c.s * Math.min(1, c.life / 0.6) : 0;
+        m.compose(c.p, q.setFromEuler(c.r), sc.set(k, k * 0.7, k)); chips.setMatrixAt(i, m);
+      }
+      chips.instanceMatrix.needsUpdate = true;
+    },
+    shift(dz) { for (const c of C) c.p.z += dz; },
+  };
+  // Dust puffs.
+  const dustTex = canvasTex(64, 64, (g) => { const gr = g.createRadialGradient(32, 32, 2, 32, 32, 31); gr.addColorStop(0, 'rgba(170,160,145,0.8)'); gr.addColorStop(0.5, 'rgba(140,130,118,0.35)'); gr.addColorStop(1, 'rgba(120,110,100,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); });
+  const D = [];
+  for (let i = 0; i < 24; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: dustTex, transparent: true, depthWrite: false, opacity: 0 })); s.visible = false; scene.add(s); D.push({ s, life: 0, max: 1, size: 0.5 }); }
+  let di = 0;
+  FX.dust = {
+    puff(at, size = 0.5) { const d = D[di]; di = (di + 1) % D.length; d.s.position.copy(at); d.s.position.y = Math.max(0.12, at.y) ; d.life = d.max = 1.1; d.size = size; d.s.visible = true; },
+    update(dt) { for (const d of D) { if (d.life <= 0) { d.s.visible = false; continue; } d.life -= dt; const u = 1 - d.life / d.max; d.s.scale.setScalar(d.size * (0.5 + 1.2 * u)); d.s.position.y += dt * 0.12; d.s.material.opacity = 0.55 * (1 - u) * Math.min(1, u * 8); } },
+    shift(dz) { for (const d of D) d.s.position.z += dz; },
+  };
+  // The burrow: dark soil thrown out round the hole.
+  const soilTex = canvasTex(256, 256, (g) => {
+    const gr = g.createRadialGradient(128, 128, 18, 128, 128, 128); gr.addColorStop(0, 'rgba(14,10,7,1)'); gr.addColorStop(0.5, 'rgba(32,24,16,0.92)'); gr.addColorStop(1, 'rgba(40,30,20,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+    const R = mulberry32(5); for (let i = 0; i < 420; i++) { const a = R() * 6.28, d = Math.sqrt(R()) * 112; g.fillStyle = `rgba(${10 + R() * 40 | 0},${8 + R() * 28 | 0},${6 + R() * 18 | 0},${0.4 + R() * 0.5})`; g.beginPath(); g.arc(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 1 + R() * 4, 0, 6.28); g.fill(); }
+  });
+  const soil = new THREE.Mesh(new THREE.CircleGeometry(1.15, 40).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: soilTex, transparent: true, depthWrite: false, roughness: 1, opacity: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  soil.position.y = 0.004; soil.receiveShadow = true; soil.renderOrder = 1; scene.add(soil);
+  let soilTarget = 0, soilHold = 0;
+  FX.burrow = {
+    show(x, z, hold) { soil.position.x = x; soil.position.z = z; soilTarget = 1; soilHold = hold; },
+    clear() { soilTarget = 0; soilHold = 0; soil.material.opacity = 0; },
+    update(dt) { if (soilHold > 0) { soilHold -= dt; if (soilHold <= 0) soilTarget = 0; } const m = soil.material; m.opacity += (soilTarget - m.opacity) * Math.min(1, dt * (soilTarget ? 6 : 0.8)); soil.visible = m.opacity > 0.01; },
+    shift(dz) { soil.position.z += dz; },
+  };
+  // Mud rings as it sinks.
+  const rings = [];
+  for (let i = 0; i < 3; i++) { const r = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x1a140e, transparent: true, opacity: 0, depthWrite: false })); r.position.y = 0.006; r.renderOrder = 2; scene.add(r); rings.push({ r, t: -1, delay: i * 0.6 }); }
+  FX.rings = {
+    start(x, z) { for (const g of rings) { g.r.position.x = x; g.r.position.z = z; g.t = -g.delay; } },
+    stop() { for (const g of rings) { g.t = -1e9; g.r.material.opacity = 0; } },
+    update(dt) { for (const g of rings) { if (g.t < -100) continue; g.t += dt; const u = frac(Math.max(0, g.t) / 1.8); g.r.scale.setScalar(0.3 + 1.1 * u); g.r.material.opacity = g.t > 0 ? 0.5 * (1 - u) : 0; } },
+    shift(dz) { for (const g of rings) g.r.position.z += dz; },
+  };
+  // Fire: flame cards round its feet, and the trap's light.
+  const flameTex = canvasTex(64, 128, (g) => {
+    const gr = g.createRadialGradient(32, 96, 2, 32, 84, 60); gr.addColorStop(0, 'rgba(255,250,220,1)'); gr.addColorStop(0.25, 'rgba(255,190,80,0.95)'); gr.addColorStop(0.6, 'rgba(230,90,20,0.55)'); gr.addColorStop(1, 'rgba(120,30,5,0)');
+    g.fillStyle = gr; g.beginPath(); g.moveTo(32, 2); g.bezierCurveTo(52, 50, 62, 80, 54, 104); g.bezierCurveTo(46, 126, 18, 126, 10, 104); g.bezierCurveTo(2, 80, 12, 50, 32, 2); g.fill();
+  });
+  const fire = new THREE.Group(); scene.add(fire);
+  const flames = [];
+  for (let i = 0; i < 14; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffffff })); s.center.set(0.5, 0.05); fire.add(s); flames.push({ s, a: (i / 14) * TAU + Math.random() * 0.3, r: 0.25 + Math.random() * 0.45, ph: Math.random() * 10, h: 0.5 + Math.random() * 0.7 }); }
+  const fireLight = new THREE.PointLight(0xff8a3a, 0, 10, 2); fireLight.position.y = 0.8; fire.add(fireLight);
+  let fireLevel = 0, fireTarget = 0, fireClock = 0;
+  FX.fire = {
+    on(x, z) { fire.position.set(x, 0, z); fireTarget = 1; },
+    off() { fireTarget = 0; },
+    clear() { fireTarget = fireLevel = 0; },
+    update(dt) {
+      fireClock += dt; fireLevel += (fireTarget - fireLevel) * Math.min(1, dt * (fireTarget ? 5 : 0.9));
+      fire.visible = fireLevel > 0.01;
+      for (const f of flames) { const k = fireLevel * (0.75 + 0.25 * Math.sin(fireClock * 11 + f.ph) + 0.15 * Math.sin(fireClock * 23 + f.ph * 2)); f.s.position.set(Math.cos(f.a) * f.r, 0, Math.sin(f.a) * f.r); f.s.scale.set(0.42 * k, f.h * 1.5 * k, 1); }
+      fireLight.intensity = 40 * fireLevel * (0.85 + 0.15 * Math.sin(fireClock * 17));
+    },
+    shift(dz) { fire.position.z += dz; },
+  };
+  // The firebrand that drives it off.
+  const brand = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); brand.center.set(0.5, 0.1);
+  const brandLight = new THREE.PointLight(0xff9a48, 0, 8, 2); scene.add(brand, brandLight); brand.visible = false;
+  let brandLife = 0;
+  FX.brand = {
+    flash(at) { brand.position.copy(at); brandLight.position.copy(at); brandLife = 1.8; },
+    update(dt) { brandLife = Math.max(0, brandLife - dt); const k = Math.min(1, brandLife / 0.6) * (0.85 + 0.15 * Math.sin(brandLife * 40)); brand.visible = k > 0.01; brand.scale.set(0.3 * k, 0.7 * k, 1); brandLight.intensity = 25 * k; },
+    shift(dz) { brand.position.z += dz; brandLight.position.z += dz; },
+  };
+  // The vines: a hiding spot on the near wall's face, torn apart by the flush.
+  const leafTex = canvasTex(64, 64, (g) => {
+    g.translate(32, 34); g.fillStyle = '#3f5a2a'; g.beginPath();
+    for (let i = 0; i <= 60; i++) { const th = (i / 60) * TAU, r = 26 * (0.62 + 0.38 * Math.abs(Math.cos(th * 1.5))) * (th > 2.6 && th < 3.7 ? 0.8 : 1); const x = Math.sin(th) * r, y = -Math.cos(th) * r; i ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.fill(); g.strokeStyle = 'rgba(150,180,110,0.5)'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(0, 22); g.lineTo(0, -20); g.moveTo(0, 2); g.lineTo(-14, -12); g.moveTo(0, 2); g.lineTo(14, -12); g.stroke();
+  });
+  const NL = 110, leafMat = new THREE.MeshStandardMaterial({ map: leafTex, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.8, color: 0xaab89a });
+  const leaves = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.2, 0.2), leafMat, NL);
+  leaves.frustumCulled = false; leaves.castShadow = true; leaves.instanceMatrix.setUsage(THREE.DynamicDrawUsage); wallNX.add(leaves);
+  const L = Array.from({ length: NL }, () => ({ home: new THREE.Vector3(), p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), w: new THREE.Vector3(), s: 1, loose: false, rest: false }));
+  let vz = 1e9, grow = 1, torn = false;
+  FX.vines = {
+    get z() { return vz; }, get torn() { return torn; },
+    place(z) {
+      vz = z; grow = 0; torn = false; const R = mulberry32(17);
+      for (const l of L) {
+        const y = 0.15 + Math.pow(R(), 0.8) * 2.1, w = 0.75 * (1 - 0.35 * (y / 2.3));
+        l.home.set(-CORR.half + 0.03 + R() * 0.12, y, z + (R() - 0.5) * 2 * w); l.p.copy(l.home); l.v.set(0, 0, 0);
+        l.r.set((R() - 0.5) * 0.8, Math.PI / 2 + (R() - 0.5) * 0.9, (R() - 0.5) * 2.4); l.w.set(0, 0, 0); l.s = 0.7 + R() * 0.6; l.loose = l.rest = false;
+      }
+    },
+    tear(sx) {
+      torn = true;
+      for (const l of L) {
+        if (Math.abs(l.home.y - 1.3) > 0.85 && Math.random() < 0.5) continue;
+        const side = Math.sign(l.home.z - vz) || 1;
+        l.loose = true; l.v.set(0.4 + Math.random() * 1.6, (Math.random() - 0.2) * 1.5, side * (1 + Math.random() * 2.2)); l.w.set((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12);
+      }
+    },
+    update(dt) {
+      grow = Math.min(1, grow + dt / 0.6);
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+      for (let i = 0; i < NL; i++) {
+        const l = L[i];
+        if (l.loose && !l.rest) {
+          l.v.y -= 4.5 * dt; l.v.multiplyScalar(1 - Math.min(1, dt * 1.8)); l.p.addScaledVector(l.v, dt);
+          l.r.x += l.w.x * dt; l.r.y += l.w.y * dt; l.r.z += l.w.z * dt;
+          if (l.p.y < 0.01) { l.p.y = 0.01; l.rest = true; l.r.set(-Math.PI / 2, 0, l.r.z); }
+        }
+        const k = vz > 1e8 ? 0 : l.s * grow;
+        m.compose(l.p, q.setFromEuler(l.r), sc.set(k, k, k)); leaves.setMatrixAt(i, m);
+      }
+      leaves.instanceMatrix.needsUpdate = true;
+    },
+    shift(dz) { if (vz < 1e8) vz += dz; for (const l of L) { l.home.z += dz; l.p.z += dz; } },
+  };
+}
+
+// ---- The figure in the scene ---------------------------------------------------------------------------------------
+
+let rig, TODAY_FIG = new TodayFigure();
+const fig = { x: CORR.walkX, z: 8, heading: 0, v: 0, w: 0, gait: 0, state: 'rise', t: 0, seed: 3.71, clock: 0 };
+const pose = newPose(), livePose = newPose(), fromPose = newPose();
+const blend = { from: null, fromT: 0, frozen: false, t: 0, dur: 0 };
+let todayMode = false, auto = true, scriptIdx = 0, playing = !reduceMotion, speedScale = 1;
+const crumble = { on: false, list: [], t: 0 };
+
+const SCRIPT = [
+  ['rise'], ['patrol', 5], ['investigate', 3.6], ['spot'], ['drop'], ['chase', 4.5], ['search', 6.2], ['sniff', 4], ['flush'], ['stunned'],
+  ['patrol', 3.5], ['flee', 3.2], ['patrol', 4.5], ['burn'], ['rise'], ['patrol', 4], ['sink'],
+];
+
+const UI_TEXT = {
+  rise: { zh: '爬出地洞', en: 'Rise', line: '佢由地底爬出嚟：一隻手先爆出地面抓實，跟住另一隻；成個身扯上嚟，打側咁爬，一隻膝頭跪上嚟，再企直。' },
+  patrol: { zh: '巡邏', en: 'Patrol', line: '好似一座石像咁行：好重，每一步都踩實；個身跟住落地嗰隻腳左右搖，雙手吊住輕輕擺，個頭間中硬繃繃咁一下扭過去。' },
+  investigate: { zh: '查聲', en: 'Investigate', line: '聽到聲，行快少少、有目的咁行過去：個身向前傾，個頭伸前，望住聲嗰邊。' },
+  spot: { zh: '發現你 → 尖叫', en: 'Spot & scream', line: '即刻企定，個頭一下扭過嚟望住你，靜咗一拍；跟住向後仰、雙手半舉、個頭向後甩，裂縫爆光，尖叫。' },
+  drop: { zh: '撲低', en: 'Drop', line: '成個向前撲落地，四肢着地，雙手「嘭」一聲拍落地面。' },
+  chase: { zh: '追人', en: 'Chase', line: '四肢爬住追，又快又重：雙手當前腳咁伸好遠，後腳發力推；個身好低、向前傾，個頭抬起鎖實前面，裂縫一直好光。' },
+  search: { zh: '搵人', en: 'Search', line: '唔見咗你：慢慢撐返起身企直，原地慢慢轉，個頭左右慢慢掃，裂縫暗返落嚟。' },
+  sniff: { zh: '嗅竇', en: 'Sniff', line: '對住牆上面啲藤（可以匿埋嘅地方），彎低腰，個頭貼近去嗅，定住成四秒，仲伸隻手去摸。' },
+  flush: { zh: '拆竇', en: 'Flush', line: '向後一仰，雙手舉起，跟住一下插入啲藤度，向兩邊撕開。' },
+  stunned: { zh: '暈咗', en: 'Stunned', line: '向後踉蹌一步，企唔穩搖下搖下，個頭軟晒咁擰咗一秒，先回返神。' },
+  flee: { zh: '逃走', en: 'Flee', line: '俾火把嚇走：擋住塊面縮埋一舊，轉身背住你，好快咁走開，間中望返轉頭。' },
+  burn: { zh: '燒死', en: 'Burn death', line: '陷阱嘅火燒住佢：佢扭來扭去、跺腳、向後仰，裂縫爆到白綠色；突然定格，然後裂開，一舊舊塌落地。' },
+  sink: { zh: '天光沉落', en: 'Dawn sink', line: '天光喇：佢慢落嚟、軟落去，好似陷入泥漿咁沉落地底，雙手最後先沉落去。' },
+  caught: { zh: '捉到你', en: 'Caught', line: '最後一撲：雙手伸前，一把捉住鏡頭（即係你）。' },
+};
+const TODAY_LINES = {
+  rise: '而家：成個直上直落咁由地底升上嚟，手腳都唔郁。',
+  sink: '而家：成個直接沉落地，冇軟落、冇手。',
+  burn: '而家：過場會收埋佢，見唔到佢點燒點死。',
+  default: '而家遊戲入面：成個身硬板板咁滑行，停一停又衝一下，對手亂咁擺，對腳完全唔郁；巡邏、追人、搵人都係一樣。',
+};
+
+const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
+const TIPS = { [-1]: new THREE.Vector3(0.015, -1.025, -0.115), [1]: new THREE.Vector3(-0.015, -1.025, -0.115) };
+const FINGER_TIP = (s) => TIPS[s];
+function worldOf(obj, local, out) { return out.copy(local).applyMatrix4(obj.matrixWorld); }
+const facing = (h) => [-Math.sin(h), -Math.cos(h)];
+
+function setState(name, hard = false) {
+  const S = STATES[name];
+  if (!hard && blend.t < blend.dur) { copyPose(pose, fromPose); blend.frozen = true; }
+  else { blend.frozen = false; blend.from = fig.state; blend.fromT = fig.t; }
+  if (hard) { blend.frozen = true; copyPose(pose, fromPose); }
+  blend.t = 0; blend.dur = hard ? 0 : S.blend;
+  fig.state = name; fig.t = 0;
+  enterState(name);
+  updateCaption();
+}
+function enterState(name) {
+  const [fx, fz] = facing(fig.heading);
+  if (name === 'rise') {
+    resetCrumble(); FX.fire.off(); FX.rings.stop();
+    fig.v = fig.w = 0; fig.heading = 0; fig.x = CORR.walkX;
+    FX.burrow.show(fig.x, fig.z - 0.5, 4.5);
+    TODAY_FIG.reset(fig.x, fig.z, fig.heading);
+    rig.root.visible = true;
+  }
+  if (name === 'search') { const stop = (fig.v * fig.v) / (2 * 10); FX.vines.place(fig.z + fz * stop); }
+  if (name === 'sniff' && (Math.abs(FX.vines.z - fig.z) > 0.8 || FX.vines.torn)) FX.vines.place(fig.z);
+  if (name === 'burn') FX.fire.on(fig.x, fig.z);
+  if (name === 'flee') FX.brand.flash(tmpV.set(fig.x + fx * 1.7, 1.35, fig.z + fz * 1.7));
+  if (name === 'caught') {
+    // It stops dead and lunges from where it stands (the feet never slide). In the player's view the camera cuts to the
+    // player's eyes, just out of its reach: in the game it is already this close when it catches you.
+    fig.v = 0; cam.freeze = true;
+    if (cam.preset === 'front') {
+      cam.eye = new THREE.Vector3(fig.x + fx * 3.0, 1.62, fig.z + fz * 3.0);
+      cam.look = new THREE.Vector3(fig.x + fx * 0.6, 1.45, fig.z + fz * 0.6);
+    }
+  }
+}
+
+/** The Husk's own movement, as the game's sim would give it: speed and heading per state. */
+function simStep(dt) {
+  const st = fig.state, t = fig.t;
+  let vT = 0, acc = 6, hT = fig.heading, wMax = 2.4;
+  switch (st) {
+    // (Coming out of a run it reins in hard: the walk's stride is not made for more than about 3 m/s.)
+    case 'patrol': hT = 0; vT = 2.5 * (1 - smooth(0.35, 1.0, Math.abs(wrapAngle(hT - fig.heading)))); acc = fig.v > 2.7 ? 9 : 3; break;
+    case 'investigate': hT = 0; vT = 2.9; acc = 4; break;
+    case 'spot': acc = 14; break;
+    case 'drop': acc = 14; break;
+    case 'chase': hT = 0; vT = 5.5; acc = 6; break;
+    case 'search': acc = 10; wMax = 1.4; hT = searchHeading(t); break;
+    case 'sniff': hT = Math.PI / 2; wMax = 1.8; acc = 6; break;
+    case 'flush': case 'stunned': acc = 10; break;
+    case 'flee': hT = Math.PI; wMax = 6.5; if (t > 0.5) { vT = 5.0; acc = 8; } else acc = 12; break;
+    case 'burn': acc = 8; break;
+    case 'sink': acc = 4; break;
+    case 'caught': acc = 40; break;
+    default: break;
+  }
+  fig.v += Math.max(-acc * dt, Math.min(acc * dt, vT - fig.v));
+  const dh = wrapAngle(hT - fig.heading);
+  // Turning speeds up and slows down too (the stride follows it, so it must not jump).
+  const wT = Math.max(-wMax, Math.min(wMax, dh * 3.2)), wAcc = st === 'flee' ? 30 : 10;
+  fig.w += Math.max(-wAcc * dt, Math.min(wAcc * dt, wT - fig.w));
+  fig.heading = wrapAngle(fig.heading + fig.w * dt);
+  const [fx, fz] = facing(fig.heading);
+  fig.x += fx * fig.v * dt; fig.z += fz * fig.v * dt;
+  fig.x += (CORR.walkX - fig.x) * Math.min(1, dt * 2);
+}
+/** Search: stands first, then turns about on the spot, ending face-on to the vines, then keeps looking about. */
+function searchHeading(t) {
+  if (t < 1.5) return fig.heading;
+  if (t < 3.0) return -0.8;
+  if (t < 4.5) return 0.5;
+  if (t < 6.2) return Math.PI / 2;
+  return Math.PI / 2 + 0.6 * Math.sign(Math.sin(((t - 6.2) / 3) * Math.PI));
+}
+
+/** Moments inside a state: rubble as the hands break the ground, the slam, the tear, the crumble. */
+function events(t0, t1) {
+  const st = fig.state, at = (x) => t0 < x && t1 >= x;
+  if (todayMode) {
+    if (st === 'rise' && (at(0.15) || at(1.0))) FX.chips.burst(tmpV.set(fig.x, 0.02, fig.z), 10, 1.4, 0.9);
+    if (st === 'burn' && at(0.6)) rig.root.visible = false;
+    if (st === 'burn' && at(4.2)) FX.fire.off();
+    return;
+  }
+  const J = rig.J;
+  if (st === 'rise') {
+    if (at(RISE_HANDS.breakR)) breakGround(J.elbowR, 1, 9);
+    if (at(RISE_HANDS.gripR)) { breakGround(J.elbowR, 1, 6); shake(0.012); }
+    if (at(RISE_HANDS.breakL)) breakGround(J.elbowL, -1, 9);
+    if (at(RISE_HANDS.gripL)) { breakGround(J.elbowL, -1, 6); shake(0.012); }
+    if (at(1.1) || at(1.3) || at(1.5)) FX.chips.burst(tmpV.set(fig.x, 0.03, fig.z - 0.3), 7, 1.8, 1.0, 0.045);
+    if (at(1.92)) FX.dust.puff(worldOf(J.ankleR, tmpV2.set(0, -0.06, 0), tmpV), 0.7);
+  }
+  if (st === 'drop' && at(0.28)) {
+    for (const [e, s] of [[J.elbowL, -1], [J.elbowR, 1]]) { worldOf(e, FINGER_TIP(s), tmpV); tmpV.y = 0.02; FX.dust.puff(tmpV, 0.9); FX.chips.burst(tmpV, 5, 1.2, 0.8, 0.03); }
+    shake(0.05);
+  }
+  if (st === 'flush' && at(0.7)) { FX.vines.tear(); shake(0.02); }
+  if (st === 'burn') {
+    if (at(2.75)) startCrumble();
+    if (at(4.2)) FX.fire.off();
+  }
+  if (st === 'sink' && at(0.8)) { FX.burrow.show(fig.x, fig.z, 3.5); FX.rings.start(fig.x, fig.z); }
+  if (st === 'sink' && at(3.0)) FX.rings.stop();
+}
+function breakGround(elbow, s, n) { worldOf(elbow, FINGER_TIP(s), tmpV); tmpV.y = 0.02; FX.chips.burst(tmpV, n, 1.6, 0.8); FX.dust.puff(tmpV, 0.6); }
+
+/** The burn's end: every part comes off its joint, keeps where it was, and falls; the pieces settle, then sink away. */
+function startCrumble() {
+  crumble.on = true; crumble.t = 0; crumble.list.length = 0;
+  rig.root.updateMatrixWorld(true);
+  const centre = new THREE.Vector3(fig.x, 1.3, fig.z), box = new THREE.Box3(), size = new THREE.Vector3();
+  for (const p of rig.pieces) {
+    box.setFromObject(p.obj); box.getCenter(tmpV); box.getSize(size);
+    const holder = new THREE.Group(); holder.position.copy(tmpV); scene.add(holder); holder.attach(p.obj);
+    const out = tmpV2.subVectors(tmpV, centre).setY(0); if (out.lengthSq() < 1e-4) out.set(Math.random() - 0.5, 0, Math.random() - 0.5); out.normalize();
+    const heavy = p.obj.name === 'part:torso';
+    const v = new THREE.Vector3(out.x * (heavy ? 0.25 : 0.4 + Math.random() * 1.0), heavy ? 0.1 : 0.3 + Math.random() * 1.1, out.z * (heavy ? 0.25 : 0.4 + Math.random() * 1.0));
+    const w = new THREE.Vector3((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 4);
+    if (heavy) w.set(-1.6, 0.2, 0.5);
+    crumble.list.push({ p, holder, v, w, r: Math.max(0.04, Math.min(size.x, size.y, size.z) * 0.5) });
+  }
+  FX.chips.burst(tmpV.set(fig.x, 1.2, fig.z), 26, 2.2, 1.6, 0.05);
+  FX.dust.puff(tmpV.set(fig.x, 0.3, fig.z), 1.6);
+  shake(0.04);
+}
+function updateCrumble(dt) {
+  if (!crumble.on) return;
+  crumble.t += dt;
+  const q = new THREE.Quaternion(), ax = new THREE.Vector3();
+  for (const c of crumble.list) {
+    const h = c.holder;
+    if (crumble.t > 1.8) { h.position.y -= dt * 0.6; continue; }
+    c.v.y -= 9.8 * dt; h.position.addScaledVector(c.v, dt);
+    const wl = c.w.length(); if (wl > 1e-4) { ax.copy(c.w).divideScalar(wl); q.setFromAxisAngle(ax, wl * dt); h.quaternion.premultiply(q); }
+    if (h.position.y < c.r) { h.position.y = c.r; c.v.y = Math.abs(c.v.y) * 0.2; c.v.x *= 0.5; c.v.z *= 0.5; c.w.multiplyScalar(0.55); if (Math.abs(c.v.y) < 0.3) c.v.y = 0; }
+  }
+}
+function resetCrumble() {
+  if (!crumble.on) return;
+  for (const c of crumble.list) { c.p.home.add(c.p.obj); c.p.obj.position.copy(c.p.pos); c.p.obj.quaternion.copy(c.p.quat); scene.remove(c.holder); }
+  crumble.on = false; crumble.list.length = 0;
+}
+
+// ---- Camera: three presets, drag to orbit; it follows the figure a little late, so speed reads ------------------------
+
+const CAMS = {
+  side: { az: Math.PI / 2, el: 0.1, dist: 5.2, fov: 42, ty: 0.15 },
+  front: { az: Math.PI, el: 0.05, dist: 6.4, fov: 62, ty: 0.3 },
+  close: { az: Math.PI - 0.8, el: 0.13, dist: 3.0, fov: 50, ty: 0.25 },
+};
+const cam = { preset: 'front', az: CAMS.front.az, el: CAMS.front.el, dist: CAMS.front.dist, target: new THREE.Vector3(CORR.walkX, 1.2, 8), freeze: false, shake: 0, dragging: false };
+function setCam(name) {
+  const c = CAMS[name]; cam.preset = name; cam.az = c.az; cam.el = c.el; cam.dist = c.dist; camera.fov = c.fov; camera.updateProjectionMatrix();
+  for (const b of document.querySelectorAll('[data-cam]')) b.setAttribute('aria-pressed', String(b.dataset.cam === name));
+  dirty = true;
+}
+function shake(a) { if (cam.preset !== 'side') cam.shake = Math.max(cam.shake, a); }
+function updateCamera(dt) {
+  if (cam.freeze && cam.eye) {
+    camera.position.copy(cam.eye);
+    if (cam.shake > 0.0005) { camera.position.x += (Math.random() - 0.5) * cam.shake; camera.position.y += (Math.random() - 0.5) * cam.shake; cam.shake *= Math.exp(-dt * 9); }
+    camera.lookAt(cam.look);
+    cameraAfter();
+    return;
+  }
+  if (!cam.freeze) {
+    rig.J.waist.getWorldPosition(tmpV);
+    const ty = Math.min(1.9, Math.max(0.75, tmpV.y)) + CAMS[cam.preset].ty;
+    const kx = 1 - Math.exp(-dt / 0.35), ky = 1 - Math.exp(-dt / 0.3);
+    cam.target.x += (tmpV.x - cam.target.x) * kx; cam.target.z += (tmpV.z - cam.target.z) * kx; cam.target.y += (ty - cam.target.y) * ky;
+  }
+  const ce = Math.cos(cam.el);
+  camera.position.set(cam.target.x + Math.sin(cam.az) * ce * cam.dist, cam.target.y + Math.sin(cam.el) * cam.dist, cam.target.z + Math.cos(cam.az) * ce * cam.dist);
+  if (camera.position.y < 0.25) camera.position.y = 0.25;
+  if (cam.shake > 0.0005) { camera.position.x += (Math.random() - 0.5) * cam.shake; camera.position.y += (Math.random() - 0.5) * cam.shake; cam.shake *= Math.exp(-dt * 9); }
+  camera.lookAt(cam.target);
+  cameraAfter();
+}
+/** What hangs off the camera: the cut-away walls, the lantern it carries, the moon's shadow box. */
+function cameraAfter() {
+  wallPX.visible = camera.position.x < CORR.half - 0.05;
+  wallNX.visible = camera.position.x > -CORR.half + 0.05;
+  // The lantern: carried just right of and below the eye.
+  tmpV.set(0.35, -0.3, -0.2).applyQuaternion(camera.quaternion); lantern.position.copy(camera.position).add(tmpV);
+  moon.target.position.set(fig.x, 0.8, fig.z); moon.position.copy(moon.target.position).addScaledVector(MOON_DIR, 15);
+}
+
+// ---- The step -------------------------------------------------------------------------------------------------------
+
+const feetY = { L: 1, R: 1, hL: 1, hR: 1 };
+function step(dt) {
+  const t0 = fig.t, s0 = fig.state;
+  fig.t += dt; fig.clock += dt;
+  const S = STATES[fig.state];
+  if (auto) { const item = SCRIPT[scriptIdx], len = item[1] ?? S.dur; if (fig.t >= len) { scriptIdx = (scriptIdx + 1) % SCRIPT.length; setState(SCRIPT[scriptIdx][0]); } }
+  else if (S.dur > 0 && fig.t >= S.dur) setState(S.next);
+  if ((fig.state === 'caught' && fig.t > 1.2) || fig.state !== 'caught') { cam.freeze = false; cam.eye = null; }
+  simStep(dt);
+  if (fig.state === s0) events(t0, fig.t);
+  const vEq = Math.abs(fig.v) + Math.abs(fig.w) * 0.45;
+  fig.gait += (vEq * dt) / cycleLength(fig.state, vEq);
+  // The pose: this state's, faded in from the last.
+  if (todayMode) {
+    TODAY_FIG.follow(fig.x, fig.z, fig.heading, dt);
+    TODAY_FIG.pose(pose, fig.clock, dt, fig.seed, fig.state, fig.t);
+    rig.root.position.set(TODAY_FIG.x, 0, TODAY_FIG.z); rig.root.rotation.y = TODAY_FIG.rotY;
+  } else {
+    huskPose(fig.state, fig.t, fig.gait, vEq, fig.seed, livePose);
+    blend.t += dt;
+    if (blend.t < blend.dur) {
+      if (!blend.frozen) huskPose(blend.from, blend.fromT + blend.t, fig.gait, vEq, fig.seed, fromPose);
+      crossfade(fromPose, livePose, blendWeight(blend.t, blend.dur), pose);
+    } else copyPose(livePose, pose);
+    rig.root.position.set(fig.x, 0, fig.z); rig.root.rotation.y = fig.heading;
+    TODAY_FIG.reset(fig.x, fig.z, fig.heading);
+  }
+  if (!crumble.on) applyPose(rig, pose);
+  const crack = pose.crack;
+  U.crack.value = crack;
+  rig.core.material.color.copy(CORE_COLOR).multiplyScalar(1.4 + 4.5 * crack);
+  rig.light.intensity = 1.2 + 6 * crack;
+  // Footfalls and hand slams raise dust.
+  rig.root.updateMatrixWorld(true);
+  if (!todayMode && !crumble.on && pose.sink < 0.05) {
+    for (const X of ['L', 'R']) {
+      const y = rig.J['ankle' + X].getWorldPosition(tmpV).y;
+      if (feetY[X] > 0.15 && y <= 0.15 && vEq > 0.8) { tmpV.y = 0.05; FX.dust.puff(tmpV, fig.state === 'chase' ? 0.55 : 0.45); if (fig.state === 'patrol') shake(0.006); }
+      feetY[X] = y;
+      const s = X === 'L' ? -1 : 1, hy = worldOf(rig.J['elbow' + X], FINGER_TIP(s), tmpV).y;
+      if (feetY['h' + X] > 0.08 && hy <= 0.08 && vEq > 1.5) { tmpV.y = 0.04; FX.dust.puff(tmpV, 0.5); }
+      feetY['h' + X] = hy;
+    }
+  }
+  updateCrumble(dt);
+  FX.chips.update(dt); FX.dust.update(dt); FX.burrow.update(dt); FX.rings.update(dt); FX.fire.update(dt); FX.brand.update(dt); FX.vines.update(dt);
+  // The corridor repeats every 60 m: past ±30 m everything moves back together.
+  if (Math.abs(fig.z) > CORR.wrap / 2) {
+    const dz = -Math.sign(fig.z) * CORR.wrap;
+    fig.z += dz; cam.target.z += dz; TODAY_FIG.z += dz; rig.root.position.z += dz;
+    for (const c of crumble.list) c.holder.position.z += dz;
+    for (const k of ['chips', 'dust', 'burrow', 'rings', 'fire', 'brand', 'vines']) FX[k].shift(dz);
+  }
+}
+
+// ---- UI ------------------------------------------------------------------------------------------------------------
+
+const $ = (id) => document.getElementById(id);
+const ICON_PLAY = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h3.2v11H3.5zM9.3 2.5h3.2v11H9.3z"/></svg>';
+const ORDER = ['rise', 'patrol', 'investigate', 'spot', 'drop', 'chase', 'search', 'sniff', 'flush', 'stunned', 'flee', 'burn', 'sink', 'caught'];
+const stateButtons = {};
+for (const k of ORDER) {
+  const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-pressed', 'false');
+  b.innerHTML = `<span class="zh">${UI_TEXT[k].zh}</span><span class="en">${UI_TEXT[k].en}</span>`;
+  b.addEventListener('click', () => { auto = false; $('auto').setAttribute('aria-pressed', 'false'); setState(k); if (!playing) setPlaying(true); });
+  $('states').append(b); stateButtons[k] = b;
+}
+function updateCaption() {
+  const k = fig.state, T = UI_TEXT[k];
+  $('capZh').textContent = T.zh; $('capEn').textContent = T.en; $('badgeZh').textContent = T.zh; $('badgeEn').textContent = T.en;
+  $('capLine').textContent = todayMode ? (TODAY_LINES[k] || TODAY_LINES.default) : T.line;
+  const mode = $('capMode'); mode.textContent = todayMode ? '而家嘅郁法' : (auto ? '新郁法 · 自動示範' : '新郁法'); mode.classList.toggle('today', todayMode);
+  $('badge').classList.toggle('today', todayMode);
+  for (const [s, b] of Object.entries(stateButtons)) b.setAttribute('aria-pressed', String(s === k));
+}
+function setPlaying(on) {
+  playing = on; dirty = true;
+  $('play').innerHTML = on ? `${ICON_PAUSE}<span>暫停</span>` : `${ICON_PLAY}<span>播放</span>`;
+  $('play').setAttribute('aria-label', on ? '暫停' : '播放');
+}
+$('play').addEventListener('click', () => setPlaying(!playing));
+$('auto').addEventListener('click', () => {
+  auto = !auto; $('auto').setAttribute('aria-pressed', String(auto));
+  if (auto) { scriptIdx = 0; fig.z -= 3; setState('rise', true); if (!playing) setPlaying(true); }
+  updateCaption();
+});
+$('today').addEventListener('click', () => {
+  todayMode = !todayMode; $('today').setAttribute('aria-pressed', String(todayMode));
+  if (!todayMode) rig.root.visible = true;
+  if (todayMode && crumble.on) resetCrumble();
+  TODAY_FIG.reset(fig.x, fig.z, fig.heading); dirty = true; updateCaption();
+});
+$('speed').addEventListener('input', (e) => { speedScale = +e.target.value; $('speedNum').textContent = speedScale.toFixed(2) + '×'; });
+for (const b of document.querySelectorAll('[data-cam]')) b.addEventListener('click', () => setCam(b.dataset.cam));
+
+// Drag to orbit (mouse, pen or touch).
+{
+  const el = renderer.domElement; let px = 0, py = 0, id = null;
+  el.addEventListener('pointerdown', (e) => { id = e.pointerId; px = e.clientX; py = e.clientY; el.setPointerCapture(id); el.classList.add('drag'); });
+  el.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== id) return;
+    cam.az -= (e.clientX - px) * 0.006; cam.el = Math.max(-0.05, Math.min(1.2, cam.el + (e.clientY - py) * 0.004)); px = e.clientX; py = e.clientY; dirty = true;
+  });
+  const end = (e) => { if (e.pointerId === id) { id = null; el.classList.remove('drag'); } };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+}
+
+// ---- Boot and the loop ------------------------------------------------------------------------------------------------
+
+let composer, bloom, dirty = true, visible = true, last = performance.now();
+function resize() {
+  const w = Math.max(1, stageEl.clientWidth), h = Math.max(1, stageEl.clientHeight);
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  if (composer) composer.setSize(w, h);
+  dirty = true;
+}
+new ResizeObserver(resize).observe(stageEl);
+new IntersectionObserver((es) => { visible = es[0].isIntersecting; }).observe(stageEl);
+
+async function boot() {
+  await tick();
+  const st = paintSet(512, huskStonePainter(37, STONE_C), 2.2); await tick();
+  const rt = paintSet(256, rootPainter(43), 1.6); await tick();
+  const fl = paintSet(512, flagPainter(11), 1.4); await tick();
+  const wl = paintSet(512, wallPainter(23), 1.6); await tick();
+  const tx = {
+    stone: { map: dataTex(st.albedo, st.size, true), normal: dataTex(st.normal, st.size, false) },
+    root: { map: dataTex(rt.albedo, rt.size, true), normal: dataTex(rt.normal, rt.size, false) },
+    flag: { map: dataTex(fl.albedo, fl.size, true), normal: dataTex(fl.normal, fl.size, false) },
+    wall: { map: dataTex(wl.albedo, wl.size, true), normal: dataTex(wl.normal, wl.size, false) },
+  };
+  const mats = {
+    stone: stoneMaterial(tx.stone.map, tx.stone.normal),
+    root: new THREE.MeshStandardMaterial({ map: tx.root.map, normalMap: tx.root.normal, normalScale: new THREE.Vector2(1.3, 1.3), color: 0xe6dccf, roughness: 0.9 }),
+  };
+  buildCorridor(tx);
+  buildFX(tx, mats.stone);
+  rig = buildRig(huskC(), mats);
+  scene.add(rig.root);
+  const w = Math.max(1, stageEl.clientWidth), h = Math.max(1, stageEl.clientHeight);
+  composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4 }));
+  composer.addPass(new RenderPass(scene, camera));
+  bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.55, 0.5, 0.92);
+  composer.addPass(bloom);
+  composer.addPass(new OutputPass());
+  resize();
+  setCam('front');
+  setPlaying(playing);
+  if (reduceMotion) { auto = true; scriptIdx = 1; setState('patrol', true); fig.t = 0.8; fig.v = 2.5; fig.gait = 0.3; }
+  else setState('rise', true);
+  step(1 / 60); updateCamera(1);
+  loadingEl.classList.add('off');
+  requestAnimationFrame(frame);
+}
+function frame(now) {
+  requestAnimationFrame(frame);
+  const rdt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!visible || document.hidden) return;
+  if (playing) { step(rdt * speedScale); dirty = true; }
+  if (!dirty) return;
+  updateCamera(playing ? rdt : 1);
+  composer.render();
+  dirty = false;
+}
+boot().catch((e) => { loadingEl.classList.remove('off'); loadingEl.textContent = '載入唔到：' + (e && e.message ? e.message : e); console.error(e); });
+</script>

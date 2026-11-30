@@ -1,11 +1,11 @@
-import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
+import { STYLES } from './css';
 
 // The talk panel's touch layout, pinned in the stylesheet (Node has no layout engine; the numbers were checked in a
 // browser at 844x390 with a 21 px bottom safe area): all four replies of a node show without scrolling, and the close
 // control never sits over a line or a reply.
 
-const css = readFileSync(new URL('../../src/ui/styles.css', import.meta.url), 'utf8');
+const css = STYLES;
 
 /** The declarations of every rule with exactly this selector, at any depth, later ones over earlier. */
 function rule(selector: string): Record<string, string> {
@@ -44,4 +44,41 @@ test('the touch box keeps a gutter for the close control, which is 36 px wide an
   const gutter = parseFloat(rule('.dialogue-touch .dialogue-box')['padding-right']);
   expect(parseFloat(close.width) + parseFloat(close.right)).toBeLessThanOrEqual(gutter);
   expect(css).not.toMatch(/\.dialogue-touch \.dialogue-lines\s*{/);
+});
+
+test('long strings stay inside their boxes: a 16-letter name, a long job, a long reply', () => {
+  for (const sel of ['.dialogue-name', '.dialogue-job']) {
+    const r = rule(sel);
+    expect(r['overflow-wrap'] === 'anywhere' || r['text-overflow'] === 'ellipsis', `${sel} breaks or ellipsises`).toBe(true);
+    expect(r['min-width'], `${sel} may shrink`).toBe('0');
+  }
+  expect(rule('.dialogue-plate')['min-width']).toBe('0');
+  expect(rule('.dialogue-plate')['flex-wrap']).toBe('wrap');
+  expect(rule('.dialogue-reply')['overflow-wrap']).toBe('anywhere');
+  expect(rule('.dialogue-reply-text')['min-width']).toBe('0');
+  expect(rule('.dialogue-lines')['overflow-wrap']).toBe('anywhere');
+});
+
+test('in touch mode at full size the replies and the close control are 44 px, and the gutter still clears the control', () => {
+  const at = css.indexOf('@media (min-height: 501px)');
+  expect(at).toBeGreaterThan(-1);
+  const block = css.slice(at, css.indexOf('\n}', at));
+  const decl = (sel: string, prop: string): number => {
+    const head = block.indexOf(`${sel} {`);
+    expect(head, sel).toBeGreaterThan(-1);
+    const m = new RegExp(`${prop}: ([\\d.]+)px`).exec(block.slice(head, block.indexOf('}', head)));
+    return Number(m?.[1]);
+  };
+  expect(decl('.dialogue.dialogue-touch .dialogue-reply', 'min-height')).toBe(44);
+  const close = decl('.dialogue.dialogue-touch .dialogue-close', 'width');
+  expect(close).toBe(44);
+  expect(decl('.dialogue.dialogue-touch .dialogue-close', 'height')).toBe(44);
+  expect(close + parseFloat(rule('.dialogue-close').right)).toBeLessThanOrEqual(decl('.dialogue.dialogue-touch .dialogue-box', 'padding-right'));
+});
+
+test("a desktop's Esc hint keeps clear of the lines in the compact layout, where it sits in the box's corner", () => {
+  const compact = css.slice(css.indexOf('@media (max-height: 500px)'));
+  const foot = compact.slice(compact.indexOf('  .dialogue-foot {'));
+  expect(foot.slice(0, foot.indexOf('}'))).toMatch(/position: absolute/);
+  expect(compact).toMatch(/\.dialogue:not\(\.dialogue-touch\) \.dialogue-lines \{\s*padding-right: 100px;/);
 });

@@ -86,6 +86,23 @@ export function firstEmptySlot(slots: readonly SlotState[]): number | null {
 }
 
 /**
+ * The title's recent row, whose Continue is the primary button: the resumable slot with the furthest run, an evening
+ * save half a day past that day's dawn. A tie goes to the lower slot; null when no slot can be continued. (Saves carry
+ * no saved-at time yet, so the furthest run stands in for the latest.)
+ */
+export function recentSlot(slots: readonly SlotState[]): number | null {
+  let best: number | null = null;
+  let furthest = -Infinity;
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i];
+    if (!resumable(s)) continue;
+    const at = s.day + (s.evening === true ? 0.5 : 0);
+    if (at > furthest) [best, furthest] = [i + 1, at];
+  }
+  return best;
+}
+
+/**
  * The overwrite confirm of New Game and Import (R9), never a browser dialog: over a filled slot a tap goes ahead only
  * as the second within CONFIG.SAVES.overwriteWindowMs, the first only arms it; over an empty slot every tap goes at
  * once. One per button. Times are ms on one clock. Pure, so it runs in Node.
@@ -255,11 +272,11 @@ interface SlotRow {
 }
 
 /**
- * SHIFTWALL, a seed field, then one row per save slot and Settings. A slot with a run offers Continue, New Game and
- * Import; an empty one, or one whose save can't be read (M4), New Game and Import. New Game and Import over any slot
- * that is not empty need a second tap within CONFIG.SAVES.overwriteWindowMs (R9). Import reads a file from a hidden
- * file input; one that is refused leaves the slot as it was and says so under its row. Enter in the seed field starts
- * in the first empty slot.
+ * SHIFTWALL, one row per save slot (the recent one first: recentSlot), then Settings and the seed under "New game
+ * options". A slot with a run offers Continue, New Game and Import; an empty one, or one whose save can't be read (M4),
+ * New Game and Import. New Game and Import over any slot that is not empty need a second tap within
+ * CONFIG.SAVES.overwriteWindowMs (R9). Import reads a file from a hidden file input; one that is refused leaves the
+ * slot as it was and says so under its row. Enter in the seed field starts in the first empty slot.
  */
 export class TitleScreen extends Layer {
   private readonly seed: HTMLInputElement;
@@ -282,9 +299,15 @@ export class TitleScreen extends Layer {
       const slot = firstEmptySlot(this.summaries);
       if (slot !== null) a.newGame(slot, this.seed.value);
     });
-    this.seed = Object.assign(el(doc, 'input', 'menu-seed'), { type: 'text', placeholder: 'random', autocomplete: 'off', spellcheck: false });
+    this.seed = Object.assign(el(doc, 'input', 'menu-seed-field'), { type: 'text', placeholder: 'random', autocomplete: 'off', spellcheck: false });
     const seedRow = el(doc, 'label', 'menu-seed-row', 'Seed');
     seedRow.append(this.seed);
+    // The seed waits under a disclosure, closed at first. Closed, it keeps what was typed for New Game; open, Enter in
+    // it starts in the first empty slot, as it is still the form's one text field.
+    const seedOptions = el(doc, 'details', 'menu-seed');
+    seedOptions.append(el(doc, 'summary', '', 'New game options'), seedRow);
+    const foot = el(doc, 'div', 'menu-foot');
+    foot.append(button(doc, 'Settings', () => a.settings(), 'menu-button menu-ghost'), seedOptions);
     this.legacy = el(doc, 'p', 'menu-legacy', LEGACY_NOTE);
     this.legacy.hidden = true;
     this.status = el(doc, 'p', 'menu-status');
@@ -295,10 +318,9 @@ export class TitleScreen extends Layer {
       el(doc, 'h1', 'menu-logo', 'SHIFTWALL'),
       el(doc, 'p', 'menu-tag', 'Six pages hold the way out. The walls move at night.'),
       this.status,
-      seedRow,
       this.legacy,
       this.slotList,
-      button(doc, 'Settings', () => a.settings()),
+      foot,
       this.hint,
     );
     // Out of sight but not display:none, which some mobile browsers will not open a picker for. Outside the form, so
@@ -344,20 +366,27 @@ export class TitleScreen extends Layer {
   private showSlots(): void {
     for (const r of this.rows) r.disarm();
     this.summaries = this.a.slots();
-    this.rows = this.summaries.map((s, i) => this.slotRow(s, i + 1));
-    this.slotList.replaceChildren(...this.rows.map((r) => r.root));
+    const recent = recentSlot(this.summaries);
+    this.rows = this.summaries.map((s, i) => this.slotRow(s, i + 1, recent));
+    // The recent row is listed first, the rest in slot order; `rows` stays in slot order for note().
+    const shown = recent === null ? this.rows : [this.rows[recent - 1], ...this.rows.filter((_, i) => i !== recent - 1)];
+    this.slotList.replaceChildren(...shown.map((r) => r.root));
   }
 
-  private slotRow(s: SlotState, slot: number): SlotRow {
+  /**
+   * One primary button on a title with a run to continue: the recent row's Continue (`recent` is its slot). With none,
+   * each empty slot's New Game is primary, as before.
+   */
+  private slotRow(s: SlotState, slot: number, recent: number | null): SlotRow {
     const doc = this.doc;
-    const root = el(doc, 'div', 'menu-slot');
+    const root = el(doc, 'div', slot === recent ? 'menu-slot recent' : s === null ? 'menu-slot empty' : 'menu-slot');
     const note = el(doc, 'p', 'menu-slot-note');
     note.hidden = true;
     const filled = overwriteNeedsConfirm(s);
-    const start = this.overwriteButton('New Game', filled, () => this.a.newGame(slot, this.seed.value), filled ? 'menu-button' : 'menu-button menu-primary');
+    const start = this.overwriteButton('New Game', filled, () => this.a.newGame(slot, this.seed.value), filled || recent !== null ? 'menu-button' : 'menu-button menu-primary');
     const load = this.overwriteButton('Import', filled, () => this.chooseFile(slot), 'menu-button');
     const buttons = el(doc, 'div', 'menu-slot-buttons');
-    if (resumable(s)) buttons.append(button(doc, 'Continue', () => this.a.continueGame(slot), 'menu-button menu-primary'));
+    if (resumable(s)) buttons.append(button(doc, 'Continue', () => this.a.continueGame(slot), slot === recent ? 'menu-button menu-primary' : 'menu-button'));
     buttons.append(start.b, load.b);
     root.append(el(doc, 'span', 'menu-slot-label', slotLabel(s, slot)), buttons, note);
     return {
@@ -532,7 +561,7 @@ export type SettingsTab = 'game' | 'controls' | 'graphics' | 'sound';
 export const SETTINGS_TABS: readonly [SettingsTab, string][] = [['game', 'Game'], ['controls', 'Controls'], ['graphics', 'Graphics'], ['sound', 'Sound']];
 
 /**
- * Settings, in tabs: Game (look sensitivity and invert Y), Controls (every control the game answers to: the keys, or in
+ * Settings, in tabs: Game (look sensitivity, invert Y and the guide trail), Controls (every control the game answers to: the keys, or in
  * touch mode the thumbs and buttons), Graphics (graphicsMenu.ts) and Sound (master volume). Changes apply at once.
  * The tabs stay in sight while a long tab scrolls.
  */
@@ -598,6 +627,16 @@ export class SettingsPanel extends Layer {
     const invertRow = el(doc, 'label', 'menu-setting', 'Invert Y');
     invertRow.append(invert);
     panes.game.append(invertRow);
+    // The guide's footprint trail, on by default; off hides only the prints, and the Today card stays.
+    const trail = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
+    this.sync.push(() => (trail.checked = settings.guideTrail));
+    trail.addEventListener('change', () => {
+      settings.guideTrail = trail.checked;
+      onChange(settings);
+    });
+    const trailRow = el(doc, 'label', 'menu-setting', 'Guide trail');
+    trailRow.append(trail);
+    panes.game.append(trailRow);
     slider(panes.sound, 'Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
     this.controls = panes.controls;
     this.graphicsTab = buildGraphicsTab(doc, graphics, chipInfo, onTest);

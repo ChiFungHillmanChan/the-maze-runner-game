@@ -10,7 +10,7 @@ import type { PlayerState } from '../game/player';
 import type { BoardView } from '../people/board';
 import type { MapStage } from '../people/runnerTypes';
 import { boardLines, boardLocks } from './chartBoard';
-import { glyphCanvas } from './glyphs';
+import { PAPER_INKS, glyphCanvas } from './glyphs';
 import { clipToWindow, sketchMap, type SketchArgs } from './mapSketch';
 import {
   MAP_SPANS, MapGestures, PenState, clampView, gridToCanvas, mapScale, penExit, type MapView, type PenDone, type PenTool,
@@ -42,6 +42,22 @@ export function nextTab(tab: JournalTab, locked: ReadonlySet<JournalTab>): Journ
     if (!locked.has(t)) return t;
   }
   return tab;
+}
+
+/** What the tabs count: the pages held of all there are, the people met, and the story's open missions. */
+export interface TabCountsOf {
+  pagesHeld: number;
+  pagesTotal: number;
+  peopleMet: number;
+  missionsOpen: number;
+}
+
+/** The small counts beside the tabs' names: Pages always ("3/6"), People and Missions only when there are any. */
+export function tabCounts(c: TabCountsOf): Partial<Record<JournalTab, string>> {
+  const out: Partial<Record<JournalTab, string>> = { pages: `${c.pagesHeld}/${c.pagesTotal}` };
+  if (c.peopleMet > 0) out.people = String(c.peopleMet);
+  if (c.missionsOpen > 0) out.missions = String(c.missionsOpen);
+  return out;
 }
 
 /** The locked Map and Schedule tabs' pane: there is no map before the runner test. */
@@ -89,8 +105,8 @@ export function fitDown(fits: (size: number) => boolean, max: number, floor: num
   return size;
 }
 
-/** The player's own marks: blue ink, apart from the map's graphite and red pencil. */
-const INK = '#2a4d9c';
+/** The player's own marks: blue ink (tokens.css --c-pen), apart from the map's graphite and red pencil. */
+const INK = PAPER_INKS.pen;
 
 /** The journal's footer: its keys while reading or drawing, or in touch mode its buttons (no M, no Tab, no Q). */
 export function journalFoot(drawing: boolean, touch: boolean): string {
@@ -130,7 +146,10 @@ const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
  * is off (with the pen on, two fingers or the right button do); MapGestures holds the rules.
  *
  * The ✕ in the corner closes it (while drawing, as Done does). Nothing scrolls under pointer lock, so the pages' hint
- * text and the people's cards shrink until they fit (fitDown); in touch mode those two panes scroll by finger instead.
+ * text and the people's cards shrink until they fit (fitDown), and are fitted again when a web font lands, since a pane
+ * fitted in the fallback font may not fit in the real one; in touch mode those two panes scroll by finger instead.
+ *
+ * The Pages, People and Missions tabs carry counts beside their names (tabCounts), from what render is given.
  *
  * The map follows its stage (setStage). Until it is told otherwise there is no map (stage 0): the Map tab is locked,
  * its pane says why, the Draw tool hides and M takes up no pen; Q passes the tab by, and opening on it opens Pages.
@@ -150,6 +169,11 @@ export class Journal {
   onPenDone: (how: PenDone) => void = () => {};
   private readonly root: HTMLElement;
   private readonly tabButtons: Record<JournalTab, HTMLButtonElement>;
+  /** Each tab's count (tabCounts), and the text it was last given: render writes one only when it changes. */
+  private readonly tabCountEls: Record<JournalTab, HTMLElement>;
+  private readonly tabCountText: Record<JournalTab, string>;
+  /** The document's font set, where it has one: panes fitted in a fallback font are fitted again once a font lands. */
+  private readonly fonts: FontFaceSet | null;
   private readonly panes: Record<JournalTab, HTMLElement>;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
@@ -214,12 +238,18 @@ export class Journal {
     book.append(close);
     const tabs = book.appendChild(div(doc, 'journal-tabs'));
     this.tabButtons = {} as Record<JournalTab, HTMLButtonElement>;
+    this.tabCountEls = {} as Record<JournalTab, HTMLElement>;
+    this.tabCountText = {} as Record<JournalTab, string>;
     for (const t of TABS) {
       const b = Object.assign(doc.createElement('button'), { className: 'journal-tab', textContent: TAB_NAMES[t], type: 'button' });
       b.addEventListener('click', () => {
         this.show(t);
         b.blur(); // a focused button would take the next Space or Enter as another click
       });
+      const count = Object.assign(doc.createElement('b'), { className: 'journal-tab-count', hidden: true });
+      b.append(count);
+      this.tabCountEls[t] = count;
+      this.tabCountText[t] = '';
       tabs.append((this.tabButtons[t] = b));
     }
     this.canvas = doc.createElement('canvas');
@@ -285,6 +315,9 @@ export class Journal {
     doc.addEventListener('keydown', this.onKeyDown);
     doc.addEventListener('wheel', this.onWheel, { passive: false });
     doc.defaultView?.addEventListener('resize', this.onResize);
+    const fonts = (doc as { fonts?: FontFaceSet }).fonts;
+    this.fonts = fonts && typeof fonts.addEventListener === 'function' ? fonts : null;
+    this.fonts?.addEventListener('loadingdone', this.onFontsLoaded);
   }
 
   /** Opens on `tab`, or on the next tab round when it is locked (nextTab): on Pages when the Map tab is. */
@@ -378,6 +411,10 @@ export class Journal {
   ): void {
     this.args = { world, memory, own, run, player, stateIndex, people, tp, story, locks: this.boardMarks };
     this.sketchStale = true;
+    let held = 0, open = 0;
+    for (const p of run.pages) if (p) held++;
+    for (const m of story.missions) if (!m.done) open++;
+    this.syncCounts(tabCounts({ pagesHeld: held, pagesTotal: CONFIG.PAGES, peopleMet: people.length, missionsOpen: open }));
     this.draw();
   }
 
@@ -385,6 +422,7 @@ export class Journal {
     this.doc.removeEventListener('keydown', this.onKeyDown);
     this.doc.removeEventListener('wheel', this.onWheel);
     this.doc.defaultView?.removeEventListener('resize', this.onResize);
+    this.fonts?.removeEventListener('loadingdone', this.onFontsLoaded);
     this.doc.defaultView?.cancelAnimationFrame(this.paintRaf);
     this.doc.defaultView?.clearTimeout(this.clearTimer);
     this.root.remove();
@@ -417,6 +455,27 @@ export class Journal {
     this.sketchStale = true;
     this.queuePaint();
   };
+
+  /**
+   * A web font landed (EB Garamond in place of Georgia): the text fitted to the panes was measured in the font before it,
+   * and under pointer lock nothing scrolls, so every pane is fitted again, the open one now and the rest when shown.
+   */
+  private readonly onFontsLoaded = (): void => {
+    this.fitKey = this.peopleFitKey = this.scheduleFitKey = '';
+    this.draw();
+  };
+
+  /** The tabs' counts, each written only when its text changes; a tab with none hides its count. */
+  private syncCounts(counts: Partial<Record<JournalTab, string>>): void {
+    for (const t of TABS) {
+      const text = counts[t] ?? '';
+      if (text === this.tabCountText[t]) continue;
+      this.tabCountText[t] = text;
+      const el = this.tabCountEls[t];
+      el.textContent = text;
+      el.hidden = text === '';
+    }
+  }
 
   /** Done and M go back to the maze, closing the journal; Esc only leaves draw mode, and the run pauses (penExit). */
   private finishPen(how: PenDone): void {

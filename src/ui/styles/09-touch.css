@@ -1,0 +1,309 @@
+/* Touch mode: the controls over the view, under the journal (z 5) and the HUD (z 6). The layer takes every finger:
+   the left 45% walks with a floating stick, the rest looks, and the buttons take their own. */
+.touch {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-touch);
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.touch[hidden] {
+  display: none;
+}
+
+/* The stick's ring, centred where the thumb landed (its transform), and the knob at the push. Its radius, --stick-r,
+   is CONFIG.TOUCH.stickRadius, set by TouchSource: the ring is full tilt, so the knob's travel ends on it. */
+.touch-stick {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(2 * var(--stick-r));
+  height: calc(2 * var(--stick-r));
+  margin: calc(-1 * var(--stick-r)) 0 0 calc(-1 * var(--stick-r));
+  border-radius: 50%;
+  box-sizing: border-box;
+  border: 2px solid var(--c-touch-stick-ring);
+  background: var(--c-touch-stick-bg);
+  pointer-events: none;
+}
+
+.touch-stick[hidden] {
+  display: none;
+}
+
+.touch-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 48px;
+  height: 48px;
+  margin: -24px 0 0 -24px;
+  border-radius: 50%;
+  background: var(--c-touch-knob);
+  box-shadow: 0 1px 6px var(--c-touch-knob-shadow);
+}
+
+.touch-button {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--c-chip);
+  box-shadow: inset 0 0 0 2px var(--c-touch-ring);
+  color: var(--c-text);
+  text-shadow: 0 1px 2px var(--c-shadow);
+  font: 600 11px/1.05 var(--font-ui);
+  letter-spacing: 0.02em;
+  text-align: center;
+  overflow-wrap: anywhere;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.touch-button.down {
+  background: var(--c-touch-down);
+}
+
+/* Use: large, bottom right, inside the safe area, labelled with what it does, ringed and lettered in the accent. Dimmed,
+   it does nothing. */
+.touch-use {
+  right: calc(var(--touch-edge) + var(--safe-right));
+  bottom: calc(var(--touch-edge) + var(--safe-bottom));
+  width: var(--touch-use);
+  height: var(--touch-use);
+  box-shadow: inset 0 0 0 2px var(--c-accent);
+  color: var(--c-accent);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.touch-use.dim {
+  opacity: 0.35;
+}
+
+/* Crouch, over Use and centred on it: Crouch or Stand, as a tap would do. */
+.touch-crouch {
+  right: calc(var(--touch-edge) + (var(--touch-use) - var(--touch-mid)) / 2 + var(--safe-right));
+  bottom: calc(var(--touch-edge) + var(--touch-use) + var(--touch-gap) + var(--safe-bottom));
+  width: var(--touch-mid);
+  height: var(--touch-mid);
+}
+
+/* Lantern, beside Use on its left and centred on it. */
+.touch-lantern {
+  right: calc(var(--touch-edge) + var(--touch-use) + var(--touch-gap) + var(--safe-right));
+  bottom: calc(var(--touch-edge) + (var(--touch-use) - var(--touch-mid)) / 2 + var(--safe-bottom));
+  width: var(--touch-mid);
+  height: var(--touch-mid);
+}
+
+/* Journal and Pause: top right, on the HUD's top line, one gap apart. The pages chip beside them, the mini map under
+   them and the fps counter under that are placed from the same tokens (--hud-top, --hud-edge, --touch-small, --gap),
+   so the corner never overlaps. --hud-edge is the HUD lane's (tokens-hud.css), hence the fallback. In compact they
+   stand under the pages chip instead (compact.css). */
+.touch-journal,
+.touch-pause {
+  top: calc(var(--hud-top) + var(--safe-top));
+  width: var(--touch-small);
+  height: var(--touch-small);
+  font-size: 10px;
+  letter-spacing: 0;
+}
+
+.touch-pause {
+  right: calc(var(--hud-edge, 16px) + var(--safe-right));
+}
+
+.touch-journal {
+  right: calc(var(--hud-edge, 16px) + var(--touch-small) + var(--gap) + var(--safe-right));
+}
+
+/* Touch: the mini map under Journal and Pause, and a tap on it opens the journal on the map. */
+.touch-mode .mini-map {
+  position: absolute;
+  top: calc(var(--hud-top) + var(--touch-small) + var(--gap) + var(--safe-top));
+  right: calc(var(--hud-edge) + var(--safe-right));
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Touch: the pages chip stands on Journal and Pause's row, to their left and centred on them. */
+.touch-mode .hud-pages {
+  margin: calc((var(--touch-small) - var(--chip-h)) / 2) calc(2 * (var(--touch-small) + var(--gap))) 0 0;
+}
+
+/* A page closes on a tap anywhere. */
+.touch-mode .page-overlay {
+  pointer-events: auto;
+}
+
+/* The board closes on a tap on its sheet, which stands clear of the buttons on the right (as the journal's book does);
+   the view round it still walks and looks. */
+.touch-mode .chart-board {
+  padding-right: calc(20px + 84px + 16px + 60px + 12px + var(--safe-right));
+}
+
+.touch-mode .chart-board-sheet {
+  pointer-events: auto;
+  /* Never smaller than 12px: what does not fit scrolls, and a drag to scroll never closes it (ChartBoardPanel). */
+  font-size: max(12px, calc(15px * var(--fit)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+/* A toast keeps clear of the mini map (104px square, 16px in from the edge: 120px) on either side of the middle. */
+.touch-mode .toast {
+  --toast-gutter: calc(120px + 8px + var(--safe-right));
+}
+
+.touch-mode .chart-board-keys {
+  display: none;
+}
+
+.touch-mode .chart-board-tap {
+  display: block;
+}
+
+/* The book clears the buttons on the right (Use and Lantern beside it, Journal and Pause above), so while it is open
+   none of them hides under it. Its tabs stand 44 px tall here (the targets' rule below), 20 px more than with a mouse,
+   so the map leaves them that much more of the height. */
+.touch-mode .journal {
+  --gutter: calc(20px + 84px + 16px + 60px + 12px + var(--safe-right));
+  --book: min(900px, calc(100vw - var(--gutter) - 22px - var(--safe-left) - 36px));
+  --map: min(600px, calc(100 * var(--vh) - 170px - var(--safe-top) - var(--safe-bottom)), calc(var(--book) - var(--bar) - 16px));
+  padding-right: var(--gutter);
+}
+
+/* The pen's journal takes every finger, so the controls under it rest until Done. */
+.touch-mode .journal.drawing {
+  pointer-events: auto;
+}
+
+/* The pages and the people scroll by finger, so the hint text and the cards keep their normal size. */
+.touch-mode .journal-people,
+.touch-mode .journal-pages,
+.touch-mode .journal-schedule {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+
+/* A finger's targets at full size: the tabs, the pen's tools, the zoom buttons and the ✕ are 44 px or more. The compact
+   layout (500 px tall and under) keeps its own smaller sizes, so this stops above it. */
+@media (min-height: 501px) {
+  .touch-mode .journal-tab {
+    min-height: 44px;
+  }
+
+  .touch-mode .journal-zoom-button {
+    min-width: 44px;
+    height: 44px;
+  }
+
+  .touch-mode .journal-close {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* Touch mode held upright: the gate is over everything, the menus too, and takes every finger. A tap on it asks for
+   full screen and the landscape lock (rotateGate.ts). An opaque dark behind a look-A card, so nothing of the run shows. */
+.rotate-gate {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--s-5) + var(--safe-top)) calc(var(--s-5) + var(--safe-right)) calc(var(--s-5) + var(--safe-bottom)) calc(var(--s-5) + var(--safe-left));
+  box-sizing: border-box;
+  background: radial-gradient(ellipse at 50% 40%, var(--c-panel-2) 0%, var(--c-rotate-bg) 70%);
+  color: var(--c-text);
+  text-align: center;
+  font: italic 22px/1.4 var(--font-serif);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.rotate-gate[hidden] {
+  display: none;
+}
+
+/* The card: the turning phone over the words, on a panel with a hairline ring. */
+.rotate-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-6);
+  width: 100%;
+  max-width: 340px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: var(--s-6) var(--s-5);
+  border-radius: var(--r-2);
+  background: var(--c-panel);
+  box-shadow: inset 0 0 0 1px var(--c-line);
+}
+
+.rotate-words {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* The smaller line under the ask, for a device whose rotation lock keeps it upright: a hint, in the UI face. */
+.rotate-note {
+  margin-top: var(--s-3);
+  color: var(--c-muted);
+  font: 15px/1.4 var(--font-ui);
+}
+
+/* A phone, drawn in CSS in the accent, that turns on its side and back. */
+.rotate-phone {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 78px;
+  border: 3px solid currentColor;
+  border-radius: 10px;
+  color: var(--c-accent);
+  animation: rotate-phone 2.6s ease-in-out infinite;
+}
+
+/* Its home bar, so it reads as a phone and not a box. */
+.rotate-phone::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 5px;
+  width: 14px;
+  height: 3px;
+  margin-left: -7px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+@keyframes rotate-phone {
+  0%, 25% { transform: rotate(0deg); }
+  55%, 85% { transform: rotate(-90deg); }
+  100% { transform: rotate(0deg); }
+}
+
+/* Reduced motion: the phone holds still, already on its side, so it still says which way to turn. */
+@media (prefers-reduced-motion: reduce) {
+  .rotate-phone {
+    animation: none;
+    transform: rotate(-90deg);
+  }
+}

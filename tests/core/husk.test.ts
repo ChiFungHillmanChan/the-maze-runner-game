@@ -197,8 +197,8 @@ test('walls shifting under a patrolling husk never leave it in a closed edge, of
   const base = generateBaseMaze(3).walls;
   const w = base.slice();
   const rng = rngFor(3, 'fuzz');
-  // Six cells in from the grid's south-east corner, so the walk meets the outer boundary.
-  const h = newHusk(0, cellIdx(N - 7, N - 7));
+  // Five cells in from the grid's south-east corner, so the walk meets the outer boundary at the 2.0 m/s patrol.
+  const h = newHusk(0, cellIdx(N - 6, N - 6));
   const e = envOn(w, [], 3);
   const slab = CONFIG.CELL / 2 - CONFIG.WALL_T / 2;
   let prev = worldToCell(h.x, h.z), crossings = 0, nearest = toEdge(prev);
@@ -351,9 +351,10 @@ test('chase that loses sight for 1.5 s searches at lastSeen, checking the neares
   expect(h.mode).toBe('chase'); expect(h.lastSeen).toEqual({ x: 0, z: -8 });
   const hidden = pv({ z: -8, hiddenIn: 2 });
   let n = 0;
-  while (h.mode === 'chase' && n < 30) { stepHusk(h, hidden, e, 0.1); n++; }
+  while (h.mode === 'chase' && n < 45) { stepHusk(h, hidden, e, 0.1); n++; }
   expect(h.mode).toBe('search');
-  expect(n).toBeGreaterThanOrEqual(Math.round(CONFIG.HUSK.loseSight / 0.1)); // 1.5 s of 0.1 s steps, give or take float
+  // The 1.2 s spot hold, then 1.5 s unseen, in 0.1 s steps, give or take float: the loseSight clock waits for the hold.
+  expect(n).toBeGreaterThanOrEqual(Math.round((CONFIG.HUSK.spotHold + CONFIG.HUSK.loseSight) / 0.1));
   expect(h.lastSeen).toEqual({ x: 0, z: -8 });
   expect(h.checkSpots).toEqual([1, 0, 3]);
 
@@ -623,4 +624,128 @@ test('a flee picks its goal once, whether it arrives, is cornered or runs out of
   expect(calls()).toBe(1);
   expect([cornered.x, cornered.z]).toEqual([x0, z0]);
   expect(cornered.mode).toBe('search');
+});
+
+// ---- the 2.0 m/s patrol and the spot hold ----
+
+test('patrol wanders at 2.0 m/s; walking to a lure or a noise, or round a search, goes at 2.5', () => {
+  expect([CONFIG.HUSK.patrol, CONFIG.HUSK.investigate]).toEqual([2.0, 2.5]);
+  /** Metres h goes in one 1 s step: each first leg runs straight to a neighbouring cell centre, 4 m off. */
+  const stride = (h: Husk, e: HuskEnv) => { const x0 = h.x, z0 = h.z; stepHusk(h, away, e, 1); return Math.hypot(h.x - x0, h.z - z0); };
+  // Patrol: its own random pick.
+  const patrolling = newHusk(0, at(0, 0));
+  expect(stride(patrolling, envOn(open))).toBeCloseTo(2.0, 9);
+  expect(patrolling.mode).toBe('patrol');
+  // Lured, and drawn by a noise.
+  const lured = newHusk(0, at(0, 0)), far = cellCenter(at(4, 0));
+  lureHusk(lured, far.x, far.z);
+  expect(stride(lured, envOn(open))).toBeCloseTo(2.5, 9);
+  expect(lured.mode).toBe('investigate');
+  const heard = newHusk(0, at(0, 0)); heard.heading = Math.PI;
+  stepHusk(heard, pv({ z: -12, noisy: true }), env(), 0.1);
+  expect(heard.mode).toBe('investigate');
+  expect(stride(heard, envOn(open))).toBeCloseTo(2.5, 9);
+  // A search: on its way to a hide spot to sniff, and wandering round its centre once the spots are done.
+  const spot: HideSpot = { id: 0, cell: at(2, 0), side: 'E' };
+  const searching = newHusk(0, at(0, 0));
+  Object.assign(searching, { mode: 'search', timer: CONFIG.HUSK.searchTime, checkSpots: [0], lastSeen: { x: 0, z: 0 } });
+  expect(stride(searching, envOn(open, [spot]))).toBeCloseTo(2.5, 9);
+  expect(searching.mode).toBe('search');
+  const wandering = newHusk(0, at(0, 0));
+  Object.assign(wandering, { mode: 'search', timer: CONFIG.HUSK.searchTime, lastSeen: { x: 0, z: 0 } });
+  expect(stride(wandering, envOn(open))).toBeCloseTo(2.5, 9);
+  expect(wandering.mode).toBe('search');
+});
+
+test('a Husk that spots the player stands 1.2 s to scream, turned on them, then chases at 5.5 m/s', () => {
+  expect(CONFIG.HUSK.spotHold).toBe(1.2);
+  // Patrolling, facing north-east; the player, lantern lit, 16 m off just west of due north, inside its field of view.
+  const h = newHusk(0, at(0, 0)); h.heading = Math.PI / 4;
+  const e = env();
+  expect(stepHusk(h, pv({ x: 1, z: -16, lanternOn: true }), e, 0.1)).toBe('none');
+  expect(h.mode).toBe('chase');
+  expect(h.hold).toBe(CONFIG.HUSK.spotHold);
+  // The player sidesteps through the scream: it stands, keeps them in view and turns with them.
+  const p = pv({ x: -1, z: -16, lanternOn: true });
+  let held = 0;
+  while (h.hold > 0 && held < 3) {
+    expect(stepHusk(h, p, e, 0.1)).toBe('none');
+    held += 0.1;
+    expect(h.mode).toBe('chase');
+    expect([h.x, h.z]).toEqual([0, 0]);
+    expect(h.lastSeen).toEqual({ x: -1, z: -16 });
+    expect(h.heading).toBeCloseTo(Math.atan2(-1, 16), 12);
+  }
+  // 1.2 s, or one step more where the float sum falls a hair short.
+  expect(held).toBeGreaterThanOrEqual(CONFIG.HUSK.spotHold - 1e-9);
+  expect(held).toBeLessThanOrEqual(CONFIG.HUSK.spotHold + 0.1 + 1e-9);
+  // Then the chase, as it always was: straight up the column at chase speed.
+  expect(stepHusk(h, p, e, 1)).toBe('none');
+  expect(h.x).toBe(0);
+  expect(h.z).toBeCloseTo(-CONFIG.HUSK.chase, 9);
+});
+
+test('a player who walks into a screaming Husk is caught', () => {
+  const h = newHusk(0, at(0, 0)); h.heading = 0;
+  stepHusk(h, pv({ z: -6 }), env(), 0.1);
+  expect(h.hold).toBe(CONFIG.HUSK.spotHold);
+  expect(stepHusk(h, pv({ z: -3 }), env(), 0.1)).toBe('none');
+  expect(stepHusk(h, pv({ z: -0.5 }), env(), 0.1)).toBe('caught');
+  expect(h.hold).toBeGreaterThan(0); // mid-scream, where it stood
+  expect([h.x, h.z]).toEqual([0, 0]);
+});
+
+test('no spot hold for a chase out of a stun, a flush that sees the player step back out, or a chase that never stopped', () => {
+  const p = pv({ z: -16, lanternOn: true });
+  /** Metres h goes in one 1 s step, the player straight north up its column. */
+  const stride = (h: Husk, e: HuskEnv) => { const x0 = h.x, z0 = h.z; stepHusk(h, p, e, 1); return Math.hypot(h.x - x0, h.z - z0); };
+  // The stun was its pause: the chase runs from the step after.
+  const stunned = newHusk(0, at(0, 0)); Object.assign(stunned, { mode: 'stunned', timer: 0.05, lastSeen: { x: 0, z: 0 } });
+  stepHusk(stunned, p, env(), 0.1);
+  expect(stunned.mode).toBe('chase');
+  expect(stunned.hold).toBe(0);
+  expect(stride(stunned, env())).toBeCloseTo(CONFIG.HUSK.chase, 9);
+  // On its way to tear a spot open, it sees them out in the open again: the pursuit goes on.
+  const spot: HideSpot = { id: 0, cell: at(0, 2), side: 'W' };
+  const flushing = newHusk(0, at(0, 0)); Object.assign(flushing, { mode: 'flush', spot: 0 });
+  stepHusk(flushing, p, env([spot]), 0.1);
+  expect(flushing.mode).toBe('chase');
+  expect(flushing.hold).toBe(0);
+  expect(stride(flushing, env([spot]))).toBeCloseTo(CONFIG.HUSK.chase, 9);
+  // A chase that lost them for a second and sees them again keeps going.
+  const chasing = newHusk(0, at(0, 0)); Object.assign(chasing, { mode: 'chase', lastSeen: { x: 0, z: -12 }, unseen: 1 });
+  expect(stride(chasing, env())).toBeCloseTo(CONFIG.HUSK.chase, 9);
+  expect(chasing.hold).toBe(0);
+  expect(chasing.unseen).toBe(0);
+});
+
+test('a Husk that spots the player again from a search, a sniff or a lure screams again', () => {
+  const spots: HideSpot[] = [{ id: 0, cell: at(0, 0), side: 'W' }, { id: 1, cell: at(5, 5), side: 'S' }];
+  const e = envOn(open, spots);
+  /** Steps h once with the player 1.5 m east of it, inside its close sense: true when that starts a spot hold. */
+  const screams = (h: Husk) => {
+    const x0 = h.x, z0 = h.z, p = pv({ x: h.x + 1.5, z: h.z });
+    stepHusk(h, p, e, 0.1);
+    if (h.mode !== 'chase' || h.hold !== CONFIG.HUSK.spotHold) return false;
+    stepHusk(h, p, e, 0.1); // it stands, and turns east to face them
+    return h.x === x0 && h.z === z0 && Math.abs(h.heading - Math.PI / 2) < 1e-12;
+  };
+  // The whole round: spotted, the player hides out of its sight, the chase loses them and searches, and they show again.
+  const h = newHusk(0, at(0, 0)); h.heading = 0;
+  stepHusk(h, pv({ z: -8 }), e, 0.1);
+  expect(h.hold).toBe(CONFIG.HUSK.spotHold);
+  const hidden = pv({ z: -8, hiddenIn: 1 });
+  for (let i = 0; i < 60 && h.mode === 'chase'; i++) stepHusk(h, hidden, e, 0.1);
+  expect(h.mode).toBe('search');
+  expect(h.hold).toBe(0);
+  steps(h, hidden, e, 3);
+  expect(h.mode).toBe('search');
+  expect(screams(h)).toBe(true);
+  // From a sniff, and from a lure.
+  expect(screams(sniffing(spots[0]))).toBe(true);
+  const lured = newHusk(0, at(0, 0)), point = cellCenter(at(4, 0));
+  lureHusk(lured, point.x, point.z);
+  steps(lured, away, e, 3);
+  expect(lured.mode).toBe('investigate');
+  expect(screams(lured)).toBe(true);
 });

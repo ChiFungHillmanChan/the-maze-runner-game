@@ -733,15 +733,22 @@ async function setUp(game: Game, set: FilmSet, { RISE_LIMIT_MS, holdHusk, untilR
   }
   if (!set.husk) return null;
   const { x, z, tx, tz } = set.husk;
-  const release = holdHusk(game, x, z, tx, tz);
-  const held = { id: game.night.husks.at(-1)!.id, release, hidden: false };
+  const hold = holdHusk(game, x, z, tx, tz);
+  const id = game.night.husks.at(-1)!.id;
   try {
     await untilRisen(game, RISE_LIMIT_MS);
   } catch (e) {
-    release();
+    hold();
     throw e;
   }
-  return held;
+  // Its figure plays the burn the player sees (nightFlow's burnHusk, as the story calls it at the scene's start). Called
+  // only if there: the timing runs this same bench on a build from before the burn motion, which has no burnHusk.
+  game.night.burnHusk?.(id);
+  const release = (): void => {
+    game.night.burnHusk?.(null);
+    hold();
+  };
+  return { id, release, hidden: false };
 }
 
 /** One film's account: how it went (and why, if it threw), and its timed frames and worst one, as collectCourse timed them. */

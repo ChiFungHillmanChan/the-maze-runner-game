@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT, N, cellCenter, cellIdx, edgeCells, toGrid, MID } from '../../src/core/grid';
@@ -8,6 +9,7 @@ import { SECTORS, ringDist, sectorOfCell } from '../../src/core/sectors';
 import { createWorld } from '../../src/core/world';
 import { newPlayer } from '../../src/game/player';
 import type { MapStage } from '../../src/people/runnerTypes';
+import { PAPER_INKS } from '../../src/ui/glyphs';
 import { lockedTabs, nextTab, type JournalTab } from '../../src/ui/journal';
 import { ZONE_LABEL_RING, miniView, penRefusal, sketchMap, zoneLabelPoint, type SketchArgs, type SketchStyle } from '../../src/ui/mapSketch';
 import { miniMapShown, miniMapTapOpens } from '../../src/ui/miniMap';
@@ -241,4 +243,12 @@ test("a vault is marked from the player's own sight, never from the runners' cha
   expect(mini.squares()).toBe(1);
   // With no own memory given, the memory stands for it, as before.
   expect(draw(a, false).squares()).toBe(a.world.vaults.length);
+});
+
+test("the canvas inks are look A's paper tokens: --c-ink, --c-pencil and --c-pen", () => {
+  const tokens = readFileSync(new URL('../../src/ui/styles/tokens.css', import.meta.url), 'utf8');
+  const token = (name: string): string | undefined => tokens.match(new RegExp(`--${name}: (#[0-9a-f]{6});`))?.[1];
+  expect(PAPER_INKS).toEqual({ ink: token('c-ink'), pencil: token('c-pencil'), pen: token('c-pen') });
+  // Today's colours, kept.
+  expect(PAPER_INKS).toEqual({ ink: '#2a1d12', pencil: '#a33a2c', pen: '#2a4d9c' });
 });

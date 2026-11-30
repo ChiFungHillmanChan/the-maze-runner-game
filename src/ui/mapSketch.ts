@@ -6,6 +6,7 @@ import { SECTORS } from '../core/sectors';
 import type { World } from '../core/world';
 import type { PlayerState } from '../game/player';
 import type { MapStage } from '../people/runnerTypes';
+import { PAPER_INKS } from './glyphs';
 import { PAD, mapScale, viewCells, type MapView } from './pen';
 
 // The pencil sketch of the maze as the player knows it, shared by the journal's map and the corner mini map, with the
@@ -31,7 +32,7 @@ const LOCK_CROSS_SIZE = 0.3;
 /** Either mark reaches at least this many CSS px each way from the passage's middle, so it reads on the whole-grid map. */
 const LOCK_MARK_MIN_PX = 3;
 const GRAPHITE = '38, 33, 28';
-const RED_PENCIL = '#a33a2c';
+const RED_PENCIL = PAPER_INKS.pencil;
 
 // The sketch's inks and dashes, made once: the mini map redraws four times a second for the whole run.
 const WASH = `rgba(${GRAPHITE}, 0.09)`;

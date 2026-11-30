@@ -1,0 +1,26 @@
+/* Look A role tokens owned by the journal lane (one file per lane, so lanes never edit the same lines). The journal, the
+   page sheet and the Chart House board are paper: --c-paper, --c-paper-2 and --c-paper-3 under --c-ink, with these
+   strengths of ink for their rules, faint labels and idle tabs. */
+:root {
+  /* The view behind the open journal. */
+  --c-journal-scrim: rgba(0, 0, 0, 0.4);
+
+  /* Ink at strengths, on paper */
+  --c-journal-rule: rgba(42, 29, 18, 0.25);
+  --c-journal-edge: rgba(42, 29, 18, 0.35);
+  --c-journal-seg: rgba(42, 29, 18, 0.45);
+  --c-journal-idle: rgba(42, 29, 18, 0.7);
+  --c-journal-close: rgba(42, 29, 18, 0.6);
+  --c-journal-locked: rgba(42, 29, 18, 0.3);
+
+  /* A person's card: a lighter wash of paper in a faint ink line, with the initial on a darker disc; a special
+     reached is written in a dark red pencil. */
+  --c-journal-card: rgba(255, 250, 235, 0.35);
+  --c-journal-card-line: rgba(42, 29, 18, 0.2);
+  --c-journal-disc: #cdb88d;
+  --c-journal-special: #6a2a20;
+
+  /* Paper's shadows: the book, and a loose sheet (a page, the board), each with its burnt edge. */
+  --sh-journal-book: 0 10px 50px rgba(0, 0, 0, 0.65), inset 0 0 60px rgba(120, 90, 45, 0.3);
+  --sh-journal-sheet: 0 8px 40px rgba(0, 0, 0, 0.6), inset 0 0 40px rgba(110, 80, 40, 0.35);
+}

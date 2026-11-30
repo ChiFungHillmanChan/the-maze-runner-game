@@ -1,0 +1,5 @@
+/* hidden always hides: a rule that gives an element display: flex or grid would otherwise beat the attribute (80 places
+   in src/ set .hidden). No rule in the game shows a hidden element on purpose. */
+[hidden] {
+  display: none !important;
+}

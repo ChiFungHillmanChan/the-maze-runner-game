@@ -3,8 +3,13 @@ import { readFileSync } from 'node:fs';
 // The stylesheet's block structure, for the layout tests that read styles.css as text (Node has no CSS engine): how
 // deep in blocks each character sits, so a test can tell a top-level rule from one inside a media query.
 
-/** The game's stylesheet, as written. */
-export const STYLES = readFileSync(new URL('../../src/ui/styles.css', import.meta.url), 'utf8');
+/** The entry stylesheet's imports, in order (`@import './styles/x.css';`), as paths relative to src/ui. */
+export const STYLE_IMPORTS: readonly string[] = [
+  ...readFileSync(new URL('../../src/ui/styles.css', import.meta.url), 'utf8').matchAll(/^@import '([^']+)';$/gm),
+].map((m) => m[1]);
+
+/** The game's stylesheet as the browser gets it: the entry with each import inlined, in order. */
+export const STYLES = STYLE_IMPORTS.map((p) => readFileSync(new URL(`../../src/ui/${p}`, import.meta.url), 'utf8')).join('');
 
 /**
  * `depth[i]` is how many blocks are open at character `i` (0 at the top level; a block's own braces count at the depth

@@ -1,0 +1,43 @@
+/* Look A role tokens owned by the menus lane (one file per lane, so lanes never edit the same lines). */
+:root {
+  /* The title's backdrop: a warm glow in the middle of the page's near-black (index.html's theme colour). */
+  --c-title-glow: #1e1a14;
+  --c-title-bg: #0d0c0a;
+  --c-title-edge: #070605;
+  /* The scrim made opaque, for while Settings' test scene draws under it. */
+  --c-scrim-solid: #060504;
+
+  /* Text a step under --c-text: Settings' rows and the key list. */
+  --c-text-soft: #d8cdb2;
+  --c-button-text: #f0e2b8;
+  --c-ghost: rgba(20, 17, 13, 0.6);
+  --c-accent-hover: #86703f;
+  --c-accent-ring: rgba(255, 230, 170, 0.28);
+  --c-accent-wash: rgba(115, 96, 58, 0.22);
+  --c-danger-hover: #c95638;
+  --c-danger-text: #fff1e6;
+  /* A trough darker than the panel: the load bar. */
+  --c-trough: #15130f;
+
+  /* The end screen's vignette, lost and won. */
+  --c-end-glow: rgba(20, 16, 12, 0.7);
+  --c-end-edge: rgba(0, 0, 0, 0.92);
+  --c-won-glow: rgba(255, 246, 220, 0.3);
+  --c-won-edge: rgba(0, 0, 0, 0.85);
+
+  /* Graphics: the load bar's levels and the cost tags, at today's values. */
+  --c-load-ok: #7fae6a;
+  --c-load-tight: #d6b25e;
+  --c-load-over: #d9735e;
+  --c-cost-light: #9fc48a;
+  --c-cost-light-bg: #2c3a26;
+  --c-cost-medium: #e0c072;
+  --c-cost-medium-bg: #3d3522;
+  --c-cost-heavy: #ee9a86;
+  --c-cost-heavy-bg: #432622;
+
+  /* Shadows */
+  --shadow-panel: 0 14px 60px rgba(0, 0, 0, 0.7);
+  --shadow-lift: 0 10px 30px rgba(0, 0, 0, 0.45);
+  --shadow-logo: 0 2px 24px rgba(0, 0, 0, 0.6);
+}

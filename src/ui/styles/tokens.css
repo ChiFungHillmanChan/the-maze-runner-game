@@ -1,0 +1,81 @@
+/* Look A, "Lantern & Paper" (docs/superpowers/specs/2026-11-29-uiux-lantern-paper-design.md §5.1): every colour, font,
+   space, radius, size and layer the UI uses, by role. Each lane adds the role tokens it needs in its own tokens-<lane>.css,
+   so parallel lanes never edit the same lines. */
+:root {
+  /* Text and chrome */
+  --c-text: #f1e7cf;
+  --c-muted: #b9ad92;
+  --c-faint: #8f8570;
+  --c-panel: #211d18;
+  --c-panel-2: #2b251e;
+  --c-line: #4a4136;
+  --c-button: #3e3830;
+  --c-button-hover: #544c40;
+  --c-accent: #d4ab5a;
+  --c-accent-bg: #73603a;
+  --c-accent-text: #fff3d0;
+  --c-danger: #b8492f;
+  --c-warn: #f0a46a;
+  --c-chip: rgba(18, 15, 12, 0.66);
+  --c-scrim: rgba(6, 5, 4, 0.62);
+  --c-cover: rgba(6, 5, 4, 0.88);
+  --c-shadow: rgba(0, 0, 0, 0.9);
+
+  /* Paper, ink and pencil */
+  --c-paper: #eadfc3;
+  --c-paper-2: #e6d6b2;
+  --c-paper-3: #ddd0ac;
+  --c-ink: #2a1d12;
+  --c-pencil: #a33a2c;
+  --c-pen: #2a4d9c;
+
+  /* The day's phases on the clock dial */
+  --c-day: #e8c860;
+  --c-dusk: #d8703a;
+  --c-night: #3a4a82;
+  --c-dawn: #c88aa0;
+
+  /* Type */
+  --font-serif: 'EB Garamond', Georgia, 'Times New Roman', serif;
+  --font-ui: 'Figtree', system-ui, sans-serif;
+  --font-mono: ui-monospace, Menlo, monospace;
+
+  /* Space, radius */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --r-1: 4px;
+  --r-2: 6px;
+
+  /* Sizes that place things across layers (no hand-typed sums) */
+  --hud-top: 16px;
+  --chip-h: 32px;
+  --mini-size: 132px;
+  --mini-size-touch: 104px;
+  --gap: var(--s-2);
+  --touch-use: 86px;
+  --touch-mid: 58px;
+  --touch-small: 44px;
+
+  /* Layers, in today's order */
+  --z-touch: 4;
+  --z-journal: 5;
+  --z-hud: 6;
+  --z-panel: 10;
+  --z-toast: 15;
+  --z-cutscene: 18;
+  --z-handback: 19;
+  --z-fade: 20;
+  --z-debug: 40;
+  --z-fps: 45;
+  --z-menu: 50;
+  --z-title: 55;
+  --z-card: 58;
+  --z-settings: 60;
+  --z-entering: 90;
+  --z-lost: 95;
+  --z-rotate: 100;
+}

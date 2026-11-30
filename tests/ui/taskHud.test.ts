@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { TASKS, TaskRun } from '../../src/people/tasks';
+import { Hud } from '../../src/ui/hud';
 import { TaskHud, taskPanel } from '../../src/ui/taskHud';
 
 const D = CONFIG.DUTIES;
@@ -37,7 +38,10 @@ test('the task panel names the task and the step, says what it asks now, counts 
   expect(taskPanel(pick, 1.4).fill).toBeCloseTo(0.5 / holds, 9);
 });
 
-/** Just enough of an element for TaskHud (Node has no DOM): its class, text, hidden, style and children. */
+/**
+ * Just enough of an element for TaskHud, and the HUD it mounts into (Node has no DOM): its class, text, hidden, style,
+ * attributes and children, and the one query TaskHud makes (`:scope > .x`, a child by class).
+ */
 class El {
   className = '';
   textContent = '';
@@ -51,13 +55,37 @@ class El {
     this.kids.push(c);
     return c;
   }
-  append(c: El): void {
-    this.kids.push(c);
+  append(...cs: El[]): void {
+    this.kids.push(...cs);
+  }
+  setAttribute(): void {}
+  querySelector(selector: string): El | null {
+    const child = /^:scope > \.([\w-]+)$/.exec(selector);
+    if (!child) throw new Error(`the stand-in answers only ':scope > .class', not ${selector}`);
+    return this.kids.find((k) => k.className.split(' ').includes(child[1])) ?? null;
   }
   find(className: string): El | undefined {
     return this.className.split(' ').includes(className) ? this : this.kids.map((k) => k.find(className)).find((k) => k);
   }
 }
+
+const fakeDoc = (): { createElement(): El; createElementNS(): El } => {
+  const doc = { createElement: () => new El(doc), createElementNS: () => new El(doc) };
+  return doc;
+};
+
+test('the task panel mounts in the top-left stack when the HUD exists, and in the root without one', () => {
+  const root = new El(fakeDoc());
+  new Hud(root as unknown as HTMLElement);
+  new TaskHud(root as unknown as HTMLElement);
+  const stack = root.find('hud-stack-tl')!;
+  expect(stack.kids.at(-1)!.className).toBe('task-hud hud-chip'); // under the clock, the objective and the duty line
+  expect(root.kids.some((k) => k.className.includes('task-hud'))).toBe(false);
+
+  const bare = new El(fakeDoc());
+  new TaskHud(bare as unknown as HTMLElement);
+  expect(bare.kids.map((k) => k.className)).toEqual(['task-hud hud-chip']);
+});
 
 test('the beat dot shows only for a rhythm step, from the first task shown', () => {
   const doc = { createElement: () => new El(doc) };

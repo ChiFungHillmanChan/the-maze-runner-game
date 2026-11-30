@@ -1,7 +1,6 @@
 # Shiftwall: the living maze (design)
 
 Date: 2026-11-26
-Folder: `~/Desktop/maze-runner`
 Builds on: `2026-11-25-maze-runner-design.md`, `2026-11-25-endless-overtime-design.md`, `2026-11-25-touch-pen-scream-design.md`.
 This design **supersedes** the 7-day week, overtime and the solo framing in those documents. Everything not changed here (hiding on a 12 s breath, the lantern, Husk senses, the journal pen, touch play, graphics tiers, seeded generation) carries over.
 

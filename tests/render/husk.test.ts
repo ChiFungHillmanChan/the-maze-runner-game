@@ -6,12 +6,16 @@ import { YARD_CENTRE } from '../../src/core/grid';
 import { newHusk, type Husk } from '../../src/core/husk';
 import { HUSK_POOL } from '../../src/game/nightFlow';
 import {
-  CATCH_LAG, CLOSE_RANGE, CORE_LIGHT, CORE_RANGE, HuskMesh, HuskPool, LIGHT_STEP, MAX_LAG, SINK_SECONDS, animateHusk, buildHuskMesh,
-  lagLimit, lightStep, nearestLit, nearestLitInto,
+  CATCH_UP, CORE_LIGHT, CORE_RANGE, FOLLOW_ACCEL, HuskMesh, HuskPool, LIGHT_STEP, SINK_SECONDS, SNAP, TURN_MAX, animateHusk, buildHuskMesh,
+  lightStep, nearestLit, nearestLitInto,
 } from '../../src/render/husk';
 import { HERD_NAME, HuskHerd, type HerdFigure } from '../../src/render/husk/herd';
 import { HUSK_ATTRS, huskMaterials } from '../../src/render/husk/materials';
 import { BURY, CORE_AT, HUSK_H, LIGHT_AT } from '../../src/render/husk/pure/frame';
+import { POSED_FLOATS, coreAt } from '../../src/render/husk/pure/joints';
+import { P, POSE_LEN } from '../../src/render/husk/pure/motion';
+import { SINK_BURIED } from '../../src/render/husk/pure/motionFor';
+import { idlePhase } from '../../src/render/husk/pure/rig';
 import { huskShape } from '../../src/render/husk/shape';
 import { disposeObjects } from '../../src/render/scene';
 import { HIGH, drawCost, tell } from './drawCost';
@@ -55,21 +59,21 @@ function herdOf(parent: THREE.Object3D) {
 }
 type Herd = ReturnType<typeof herdOf>;
 
-/** The four attributes the herd writes: the one instance matrix and the rig's. */
-const uploads = (h: Herd): Record<string, THREE.BufferAttribute> => {
+/** What the herd writes: the one instance matrix, aCore, and its joint texture (lane huskrig; its root's userData.joints). */
+const uploads = (h: Herd): { instanceMatrix: THREE.BufferAttribute; aCore: THREE.BufferAttribute; joints: THREE.DataTexture } => {
   const g = h.meshes[0].geometry;
   return {
-    instanceMatrix: h.meshes[0].instanceMatrix, aLimb: g.getAttribute(HUSK_ATTRS.limb) as THREE.BufferAttribute,
-    aLean: g.getAttribute(HUSK_ATTRS.lean) as THREE.BufferAttribute, aCore: g.getAttribute(HUSK_ATTRS.core) as THREE.BufferAttribute,
+    instanceMatrix: h.meshes[0].instanceMatrix, aCore: g.getAttribute(HUSK_ATTRS.core) as THREE.BufferAttribute,
+    joints: h.root.userData.joints as THREE.DataTexture,
   };
 };
 const versions = (h: Herd): Record<string, number> =>
   Object.fromEntries(Object.entries(uploads(h)).map(([k, a]) => [k, a.version]));
 
-/** Slot `i` as the herd wrote it: its matrix, aLimb, aLean and aCore, one after the other. */
+/** Slot `i` as the herd wrote it: its matrix, its joint texture row (lane huskrig) and aCore, one after the other. */
 function slot(h: Herd, i: number): number[] {
-  const u = uploads(h), take = (a: THREE.BufferAttribute, n: number): number[] => Array.from((a.array as Float32Array).subarray(i * n, (i + 1) * n));
-  return [...take(u.instanceMatrix, 16), ...take(u.aLimb, 4), ...take(u.aLean, 4), ...take(u.aCore, 1)];
+  const u = uploads(h), take = (a: { array: ArrayLike<number> }, n: number): number[] => Array.from((a.array as Float32Array).subarray(i * n, (i + 1) * n));
+  return [...take(u.instanceMatrix, 16), ...take({ array: u.joints.image.data as Float32Array }, POSED_FLOATS), ...take(u.aCore, 1)];
 }
 
 /** What the slot of figure `f`, the `i`th of the pool's figures (which fixes its idle phase), holds: a herd of its own writes it. */
@@ -273,11 +277,14 @@ test('the lights go to the nearest shown figures, where each figure\'s light sat
     expect(g.lightLevel).toBeGreaterThan(0);
     expect(lights[i].intensity).toBe(lightStep(g.lightLevel));
     expect(lights[i].position).toEqual(g.lightPosition(at));
-    // Above and ahead of the head: 0.7 m out along the way it faces, 2.5 m up once standing.
-    const heading = -g.rotation.y;
-    expect(lights[i].position.x).toBeCloseTo(g.position.x + 0.7 * Math.sin(heading));
-    expect(lights[i].position.z).toBeCloseTo(g.position.z - 0.7 * Math.cos(heading));
-    expect(lights[i].position.y).toBeCloseTo(2.5);
+    // Above and ahead of the head: 0.7 m out along the way it faces, 2.5 m up once standing, riding its posed chest
+    // (lane huskrig: coreAt of its pose, which at rest is CORE_AT).
+    const heading = -g.rotation.y, k = new Float64Array(3);
+    coreAt(g.pose, 0, k);
+    const out = 0.7 + CORE_AT[2] - k[2], side = k[0] - CORE_AT[0];
+    expect(lights[i].position.x).toBeCloseTo(g.position.x + out * Math.sin(heading) + side * Math.cos(heading));
+    expect(lights[i].position.z).toBeCloseTo(g.position.z - out * Math.cos(heading) + side * Math.sin(heading));
+    expect(lights[i].position.y).toBeCloseTo(2.5 + k[1] - CORE_AT[1]);
   });
   expect(figs[1].lightLevel).toBe(0);
   expect(lights.every((l) => l.intensity <= CORE_LIGHT)).toBe(true);
@@ -419,7 +426,7 @@ test('revealAll(true) puts every figure in the herd for the compile; revealAll(f
   pool.dispose();
 });
 
-test('the herd\'s core stands where the pool\'s light expects: lightPosition minus the core\'s instance is LIGHT_AT − CORE_AT, turned with the figure', () => {
+test('the herd\'s core stands where the pool\'s light expects: lightPosition minus the core as the herd draws it (its instance and its torso\'s joint) is LIGHT_AT − CORE_AT, turned with the figure', () => {
   const { scene, pool, figs } = standingPool(3);
   pool.updateLights({ x: 0, z: 0 });
   scene.updateMatrixWorld();
@@ -427,9 +434,12 @@ test('the herd\'s core stands where the pool\'s light expects: lightPosition min
   core.computeBoundingSphere();
   expectClose(core.boundingSphere!.center.toArray(), [...CORE_AT], 1e-6);
   const offset = new THREE.Vector3(LIGHT_AT[0] - CORE_AT[0], LIGHT_AT[1] - CORE_AT[1], LIGHT_AT[2] - CORE_AT[2]);
+  const rows = uploads(h).joints.image.data as Float32Array, TORSO = 1; // pure/joints.ts PART.torso: the core rides it
   figs.forEach((g, i) => {
-    const m = new THREE.Matrix4().fromArray(h.meshes[2].instanceMatrix.array, i * 16);
-    const at = core.boundingSphere!.center.clone().applyMatrix4(m), light = g.lightPosition(new THREE.Vector3());
+    const m = new THREE.Matrix4().fromArray(h.meshes[2].instanceMatrix.array, i * 16), o = i * POSED_FLOATS + TORSO * 12;
+    const r = rows.subarray(o, o + 12); // its [R | t] rows
+    const torso = new THREE.Matrix4().set(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], 0, 0, 0, 1);
+    const at = core.boundingSphere!.center.clone().applyMatrix4(torso).applyMatrix4(m), light = g.lightPosition(new THREE.Vector3());
     const want = offset.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), g.rotation.y);
     expectClose(light.sub(at).toArray(), want.toArray(), 1e-5);
     if (i > 0) expect(Math.abs(g.rotation.y)).toBeGreaterThan(0.1); // turned, but the first
@@ -464,7 +474,8 @@ function sessionHusk(): (THREE.Material | THREE.Texture)[] {
   for (const x of mats) {
     for (const v of Object.values(x)) if (v instanceof THREE.Texture) maps.add(v);
     const u = (x as THREE.ShaderMaterial).uniforms;
-    if (u) for (const { value } of Object.values(u)) if (value instanceof THREE.Texture) maps.add(value);
+    // uJoints is the session's uniform, but its texture is the last herd's own (lane huskrig), freed with that herd.
+    if (u) for (const [name, { value }] of Object.entries(u)) if (value instanceof THREE.Texture && name !== 'uJoints') maps.add(value);
   }
   expect(maps.size).toBeGreaterThan(0);
   return [...mats, ...maps];
@@ -528,7 +539,7 @@ test('a second run after the first went with its scene (disposeObjects, the herd
   expect(h2.count).toBe(3);
   figs.forEach((f, i) => expect(slot(h2, i)).toEqual(slotOf(f, i)));
   tell(h2.root, HIGH);
-  expect(drawCost(h2.root)).toEqual({ draws: 4, casting: 2, triangles: 3 * 7688 });
+  expect(drawCost(h2.root)).toEqual({ draws: 4, casting: 2, triangles: 3 * 6920 }); // 7,688 before lane huskrig's 13 parts
   // The session's materials and shape, still whole: the same objects, holding the same vertices.
   expect(h2.meshes.map((x) => x.material)).toEqual([m.stone, m.root, m.core, m.halo]);
   PARTS.forEach((part, k) => {
@@ -542,26 +553,153 @@ test('a second run after the first went with its scene (disposeObjects, the herd
 
 // ---- the figure's motion ------------------------------------------------------------------------------------------------
 
-test('the figure follows its Husk in stop-start bursts, never far behind', () => {
-  const g = buildHuskMesh(), h = newHusk(0, YARD_CENTRE);
+/** A figure risen on its own Husk at the Yard's centre (3 s standing), figure `i` of a pool. */
+const outFigure = (i = 0) => {
+  const g = buildHuskMesh(i), h = newHusk(0, YARD_CENTRE);
   g.emerge(h);
-  const dt = 1 / 60;
-  let still = 0, fast = 0;
-  for (let i = 0; i < 360; i++) {
-    h.x += 2.5 * dt; // patrol speed, due east
-    h.heading = Math.PI / 2;
+  for (let k = 0; k < 180; k++) animateHusk(g, h, 1 / 60);
+  return { g, h };
+};
+const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+
+test('the figure walks with its Husk: no hold, no burst, never faster than its Husk plus CATCH_UP, getting going smoothly', () => {
+  const { g, h } = outFigure(), dt = 1 / 60;
+  // The sim's own speeds, each from a standstill, turning between them: a patrol, a stop, a chase, a stand, a walk.
+  const legs = [[CONFIG.HUSK.patrol, 2], [0, 0.5], [CONFIG.HUSK.chase, 1.5], [0, 0.4], [CONFIG.HUSK.investigate, 1]] as const;
+  let heading = Math.PI / 2, still = 0, last = 0;
+  for (const [v, secs] of legs) {
+    for (let i = 0; i < Math.round(secs / dt); i++) {
+      const x0 = g.position.x, z0 = g.position.z, hx = h.x, hz = h.z;
+      h.x += v * dt * Math.sin(heading);
+      h.z -= v * dt * Math.cos(heading);
+      h.heading = heading;
+      animateHusk(g, h, dt);
+      const moved = Math.hypot(g.position.x - x0, g.position.z - z0), went = Math.hypot(h.x - hx, h.z - hz);
+      const lag = Math.hypot(h.x - g.position.x, h.z - g.position.z);
+      expect(moved).toBeLessThanOrEqual(went + CATCH_UP * dt + 1e-9); // never faster than its Husk, plus the catch-up
+      expect(moved - last).toBeLessThanOrEqual(FOLLOW_ACCEL * dt * dt + 1e-9); // no burst: it gets going, never leaps
+      expect(lag).toBeLessThanOrEqual((v * v) / (2 * FOLLOW_ACCEL) + v * dt + 1e-9); // trailing only as it gets going
+      if (i * dt > 0.6) expect(lag, `${v} m/s, ${i * dt} s in`).toBeLessThan(1e-9); // and back on it soon after
+      if (v > 0 && moved === 0) still++;
+      last = moved;
+    }
+    heading += 0.7;
+  }
+  expect(still).toBe(0); // no holds: it moves on every frame its Husk does
+});
+
+test('a jump under SNAP (a wall closing over its Husk sends it to its cell\'s centre) is walked back at CATCH_UP, not lunged', () => {
+  const { g, h } = outFigure(), dt = 1 / 60;
+  h.x += 1.6;
+  let frames = 0;
+  while (h.x - g.position.x > 1e-9 && frames < 600) {
     const x0 = g.position.x;
     animateHusk(g, h, dt);
     const moved = g.position.x - x0;
-    if (moved === 0) still++;
-    if (moved > 2.5 * dt * 1.5) fast++;
-    expect(h.x - g.position.x).toBeLessThanOrEqual(MAX_LAG + 2.5 * dt + 1e-9);
+    // Its Husk's jump is counted at a chase's speed at most, on the frame it jumped; then it stands, and only the catch-up is left.
+    expect(moved).toBeGreaterThan(0);
+    expect(moved).toBeLessThanOrEqual((frames === 0 ? CONFIG.HUSK.chase * dt : 0) + CATCH_UP * dt + 1e-9);
+    frames++;
   }
-  expect(still).toBeGreaterThan(60);
-  expect(fast).toBeGreaterThan(30);
+  expect(frames * dt).toBeGreaterThan(0.9); // about a second to walk the 1.6 m back
+  expect(g.motion.state).toBe('patrol');
 });
 
-test('it rises out of the ground when it emerges and sinks back over 2 s', () => {
+test('a gap over SNAP is a jump: straight onto its Husk, facing its way, its motion cut hard and its stride not counting it', () => {
+  const { g, h } = outFigure();
+  const play = vi.spyOn(g.motion, 'play'), gait = g.motion.gait;
+  h.x += SNAP + 1;
+  h.heading = 1.2;
+  animateHusk(g, h, 1 / 60);
+  expect([g.position.x, g.position.z]).toEqual([h.x, h.z]);
+  expect(g.rotation.y).toBe(-1.2);
+  expect(play).toHaveBeenCalledExactlyOnceWith('patrol', true, 1);
+  expect(g.motion.gait).toBe(gait);
+});
+
+test('it turns smoothly toward its Husk\'s heading, TURN_MAX rad/s at most, and gets there', () => {
+  const { g, h } = outFigure(), dt = 1 / 60;
+  h.heading = Math.PI / 2; // a quarter turn at once, as the sim's heading snaps round a corner
+  let last = g.rotation.y;
+  for (let i = 0; i < 60; i++) {
+    animateHusk(g, h, dt);
+    expect(Math.abs(g.rotation.y - last)).toBeLessThanOrEqual(TURN_MAX * dt + 1e-12);
+    last = g.rotation.y;
+  }
+  expect(Math.abs(wrap(-h.heading - g.rotation.y))).toBeLessThan(0.01);
+});
+
+test('figure.pose is its motion\'s packed pose: the herd\'s one array, the same every frame, rewritten as it moves', () => {
+  const { g, h } = outFigure(), f: HerdFigure = g, arr = f.pose!;
+  expect(arr).toBe(g.motion.packed);
+  expect(arr).toHaveLength(POSE_LEN);
+  const before = Array.from(arr);
+  for (let i = 0; i < 30; i++) {
+    h.x += CONFIG.HUSK.patrol / 60;
+    h.heading = Math.PI / 2;
+    animateHusk(g, h, 1 / 60);
+    expect(f.pose).toBe(arr);
+  }
+  expect(Array.from(arr)).not.toEqual(before);
+});
+
+test('a frame of no time (a pause, a scene\'s held night) leaves the pose as it stands, mid-stride', () => {
+  const { g, h } = outFigure(), dt = 1 / 60;
+  h.heading = Math.PI / 2;
+  for (let i = 0; i < 40; i++) {
+    h.x += CONFIG.HUSK.patrol * dt;
+    animateHusk(g, h, dt);
+  }
+  const mid = Array.from(g.pose);
+  for (let i = 0; i < 5; i++) animateHusk(g, h, 0);
+  expect(Array.from(g.pose)).toEqual(mid);
+});
+
+test('each of a pool\'s figures seeds its motion with its idle phase in the herd (rig.ts idlePhase of its place)', () => {
+  const pool = new HuskPool(new THREE.Group(), 5), all = (pool as unknown as { all: HuskMesh[] }).all;
+  all.forEach((m, i) => expect(m.motion.seed).toBe(idlePhase(i)));
+  expect(new Set(all.map((m) => m.motion.seed)).size).toBe(5);
+  pool.dispose();
+});
+
+test('its motion plays the night: the rise as it emerges, its Husk\'s spot hold and modes, then the catch', () => {
+  const g = buildHuskMesh(), h = newHusk(0, YARD_CENTRE), dt = 1 / 60;
+  g.emerge(h);
+  expect(g.motion.state).toBe('rise');
+  expect(g.pose[P.sink]).toBe(1); // in its burrow
+  for (let i = 0; i < Math.round(CONFIG.HUSK.emerge / dt) - 3; i++) animateHusk(g, h, dt);
+  expect(g.motion.state).toBe('rise');
+  for (let i = 0; i < 6; i++) animateHusk(g, h, dt);
+  expect(g.motion.state).toBe('patrol'); // out as its Husk starts to hunt
+  Object.assign(h, { mode: 'chase', hold: CONFIG.HUSK.spotHold });
+  animateHusk(g, h, dt);
+  expect(g.motion.state).toBe('spot');
+  Object.assign(h, { mode: 'search', hold: 0 }); // the hold cut short
+  animateHusk(g, h, dt);
+  expect(g.motion.state).toBe('search');
+  g.seize();
+  animateHusk(g, h, dt);
+  expect(g.motion.state).toBe('caught');
+  h.mode = 'patrol';
+  for (let i = 0; i < 30; i++) animateHusk(g, h, dt);
+  expect(g.motion.state).toBe('caught'); // nothing cuts the catch
+  g.emerge(h); // taken out of the pool again: a fresh rise, the catch forgotten
+  expect(g.motion.state).toBe('rise');
+});
+
+test('held for the burn it burns, and nothing cuts it, a catch included', () => {
+  const { g, h } = outFigure();
+  g.burn(true);
+  animateHusk(g, h, 1 / 60);
+  expect(g.motion.state).toBe('burn');
+  g.seize();
+  h.mode = 'chase';
+  for (let i = 0; i < 120; i++) animateHusk(g, h, 1 / 60);
+  expect(g.motion.state).toBe('burn');
+});
+
+test('it rises out of the ground when it emerges and sinks back over SINK_SECONDS, its motion\'s sink buried as it goes', () => {
+  expect(SINK_SECONDS).toBe(SINK_BURIED);
   // The figure's top as the herd draws it: HUSK_H above its body's sink.
   const g = buildHuskMesh(), h = newHusk(0, YARD_CENTRE), top = (): number => HUSK_H + g.bodyY;
   g.emerge(h);
@@ -572,36 +710,43 @@ test('it rises out of the ground when it emerges and sinks back over 2 s', () =>
   g.sink();
   for (let t = 0; t < SINK_SECONDS - 0.1; t += 0.1) animateHusk(g, h, 0.1);
   expect(g.sunk).toBe(false);
+  expect(g.motion.state).toBe('sink');
+  expect(g.pose[P.sink]).toBeLessThan(1);
   animateHusk(g, h, 0.2);
   expect(g.sunk).toBe(true);
   expect(top()).toBeLessThanOrEqual(0.01);
   expect(g.lightLevel).toBe(0);
+  expect(g.motion.state).toBe('sink'); // never on to its chain's rise
+  expect(g.pose[P.sink]).toBe(1);
 });
 
-test('the lag allowed shrinks from MAX_LAG at CLOSE_RANGE to CATCH_LAG at the catch distance', () => {
-  expect(CLOSE_RANGE).toBe(4);
-  expect(lagLimit(10)).toBe(MAX_LAG);
-  expect(lagLimit(CLOSE_RANGE)).toBeCloseTo(MAX_LAG);
-  expect(lagLimit(CONFIG.HUSK.catchDist)).toBeCloseTo(CATCH_LAG);
-  expect(lagLimit(0)).toBeCloseTo(CATCH_LAG);
-  expect(lagLimit(2.5)).toBeGreaterThan(CATCH_LAG);
-  expect(lagLimit(2.5)).toBeLessThan(MAX_LAG);
-  expect(CATCH_LAG).toBeLessThanOrEqual(0.15);
-});
-
-test('closing in at chase speed, the figure keeps up: at the catch it stands about a metre off, not 1.6', () => {
+test('closing in at chase speed, the figure keeps up: at the catch it stands where its Husk does', () => {
   const g = buildHuskMesh(), h = newHusk(0, YARD_CENTRE);
   g.emerge(h);
   const dt = 1 / 60;
   for (let i = 0; i < 180; i++) animateHusk(g, h, dt); // out of the ground
   const player = { x: h.x + 8, z: h.z };
   h.heading = Math.PI / 2;
+  h.mode = 'chase';
   while (player.x - h.x > CONFIG.HUSK.catchDist) {
     h.x += CONFIG.HUSK.chase * dt;
-    animateHusk(g, h, dt, player);
-    expect(h.x - g.position.x).toBeLessThanOrEqual(lagLimit(player.x - h.x) + CONFIG.HUSK.chase * dt + 1e-9);
+    animateHusk(g, h, dt);
+    expect(h.x - g.position.x).toBeLessThanOrEqual(CONFIG.HUSK.chase ** 2 / (2 * FOLLOW_ACCEL) + CONFIG.HUSK.chase * dt + 1e-9);
   }
-  expect(player.x - g.position.x).toBeLessThanOrEqual(CONFIG.HUSK.catchDist + CATCH_LAG + CONFIG.HUSK.chase * dt);
+  expect(player.x - g.position.x).toBeLessThanOrEqual(CONFIG.HUSK.catchDist + 1e-9); // the half metre it lost getting going, made up
+});
+
+test('the figure\'s update path allocates nothing: no array, object, closure, string or hypot between its markers', () => {
+  const src = readFileSync(new URL('../../src/render/husk.ts', import.meta.url), 'utf8');
+  const parts = [...src.matchAll(/\/\/ ---- the figure's update path([\s\S]*?)\/\/ ---- end of the figure's update path/g)].map((m) => m[1]);
+  expect(parts).toHaveLength(1);
+  const code = parts[0].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  for (const name of ['animate(', 'follow(', 'swingArms(', 'drive(', 'dress(', 'motionFor(', '.update(']) expect(code, name).toContain(name);
+  expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind|pop)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
+  expect(code).not.toMatch(/\breturn\s*[[{]/);
+  expect(code).not.toMatch(/[=(,:?]\s*\[/);
+  expect(code).not.toMatch(/[=(,:?]\s*\{/);
+  expect(code).not.toMatch(/\b(?:of|in)\s*[[{]/);
 });
 
 test('the arms swing the same over the same time at any frame rate', () => {
