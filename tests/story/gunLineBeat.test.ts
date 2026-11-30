@@ -1,0 +1,276 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { describe, expect, test } from 'vitest';
+import { worldToCell } from '../../src/core/grid';
+import type { RunState } from '../../src/core/rules';
+import { isYard } from '../../src/core/sectors';
+import { createWorld } from '../../src/core/world';
+import { newPeople, setFlag } from '../../src/people/state';
+import type { PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../../src/story/beat';
+import { YOU_FREE } from '../../src/story/beats/exit';
+import {
+  BLOCK_OBJECTIVE, DOOR_OBJECTIVE, FLIGHT_OBJECTIVE, LEAVE_ALONE, OUT_OBJECTIVE, PUT_DOWN, gunLineBeat,
+} from '../../src/story/beats/gunLine';
+import { exitSites, standLayout } from '../../src/story/exitStand';
+import { blockSpots, blockTargets, newGunLine } from '../../src/story/gunLine';
+import { mission } from '../../src/story/ids';
+import { newStory } from '../../src/story/state';
+
+// The stolen-gun line end to end (stage 7, Task 5; Review Focus 3 and 4): the block, the flight, the door, and the three
+// ways it ends. Ending 6 is only ever one cue, after a silence: nothing is said, shown or offered on the way to it.
+
+const world = createWorld(1);
+const SPOTS = blockSpots();
+const IVO = blockTargets(newGunLine())[0];
+const L = standLayout(world.exit, 1, [0], []);
+const WAY = { [mission('exit')]: 30, [mission('code')]: 28 };
+
+const taken: StoryInput = { kind: 'sceneDone', id: 'gunTaken', skipped: false };
+const putDown: StoryInput = { kind: 'use', use: 'putDown' };
+const leaveAlone: StoryInput = { kind: 'use', use: 'leaveAlone' };
+const win: StoryInput = { kind: 'panel', result: 'win' };
+const atIvo: StoryInput = { kind: 'fire', yaw: SPOTS.you.yaw, pitch: -0.1 };
+const wide: StoryInput = { kind: 'fire', yaw: SPOTS.you.yaw + 0.5, pitch: -0.1 };
+const sky: StoryInput = { kind: 'fire', yaw: L.you.yaw, pitch: 1.2 };
+const atOwn: StoryInput = { kind: 'fire', yaw: Math.atan2(L.husks[0].x - L.you.x, -(L.husks[0].z - L.you.z)), pitch: -0.05 };
+
+const shotAt = (p: { x: number; z: number }): StoryCue => ({ kind: 'sound', id: 'shot', at: { x: p.x, z: p.z } });
+const putDownUse: StoryUse = { use: 'putDown', x: SPOTS.you.x, z: SPOTS.you.z, reach: 3, priority: 10, ...PUT_DOWN };
+const leaveUse: StoryUse = { use: 'leaveAlone', x: L.you.x, z: L.you.z, reach: 3, priority: 10, ...LEAVE_ALONE };
+const hiddenIvo: StageCall = { id: 'ivo', role: { kind: 'hidden' } };
+
+interface Out {
+  cues: StoryCue[];
+  rules: Partial<StoryRules>;
+  hud: Partial<StoryHud>;
+  uses: readonly StoryUse[];
+  stage: readonly StageCall[];
+  props: readonly PropView[];
+}
+
+interface Rig {
+  /** Where you stand: the block's spot until the door opens. */
+  at: { x: number; z: number };
+  step(...inputs: StoryInput[]): Out;
+}
+
+function rig(flags: Record<string, number> = {}): Rig {
+  const people = newPeople();
+  for (const [k, v] of Object.entries(flags)) setFlag(people, k, v);
+  const story = newStory();
+  const beat = gunLineBeat();
+  const r: Rig = {
+    at: SPOTS.you,
+    step(...inputs) {
+      const cell = worldToCell(r.at.x, r.at.z);
+      const c = {
+        seed: 1, world, tp: { day: 31, phase: 'day', t: 100 }, dt: 1, people, story, run: {} as RunState, book: {},
+        player: { x: r.at.x, z: r.at.z, yaw: 0, cell, crouched: false, sprinting: false, hidden: false, inBase: isYard(cell) },
+        poses: [], husks: [], seenBy: () => false, talking: null,
+      } as unknown as StoryCtx;
+      const cues: StoryCue[] = [];
+      beat.step(c, inputs, cues);
+      return { cues, rules: beat.rules?.(c) ?? {}, hud: beat.hud?.(c) ?? {}, uses: beat.uses?.(c) ?? [], stage: beat.stage?.(c) ?? [], props: beat.props?.(c) ?? [] };
+    },
+  };
+  return r;
+}
+
+/** The line begun: `gunTaken` over, you at the block. */
+function begun(flags: Record<string, number> = {}): Rig {
+  const r = rig(flags);
+  r.step(taken);
+  return r;
+}
+
+/** At the door with 19 bullets: Ivo shot with the way known, and the panel won. */
+function atDoor(): Rig {
+  const r = begun(WAY);
+  r.step(atIvo);
+  r.step(win);
+  r.at = L.you;
+  return r;
+}
+
+/** Every live phase holds the night and refuses sleep, so no save is written on the line (Review Focus 3). */
+const noSave = (o: Out): void => {
+  expect(o.rules.sleep).toBe(false);
+  expect(o.rules.holdNight).toBe(true);
+};
+
+describe('before the gun is taken', () => {
+  test('the beat shows nothing, and no input cues anything', () => {
+    const r = rig(WAY);
+    for (const input of [putDown, leaveAlone, win, atIvo, { kind: 'sceneDone', id: 'wrongCode', skipped: false } as StoryInput]) {
+      const o = r.step(input);
+      expect(o).toEqual({ cues: [], rules: {}, hud: {}, uses: [], stage: [], props: [] });
+    }
+  });
+});
+
+describe('the block', () => {
+  test('gunTaken, skipped or not, puts you at the block, armed and still, with Ivo held in your way', () => {
+    for (const skipped of [false, true]) {
+      const r = rig();
+      const o = r.step({ kind: 'sceneDone', id: 'gunTaken', skipped });
+      expect(o.cues).toEqual([{ kind: 'place', spot: SPOTS.you }]);
+      expect(o.rules).toEqual({ pace: 0, sprint: false, armed: true, holdNight: true, sleep: false });
+      expect(o.hud).toEqual({ objective: BLOCK_OBJECTIVE, gun: { bullets: 20, targets: [IVO] }, items: null });
+      expect(o.uses).toEqual([putDownUse]);
+      expect(o.stage).toEqual([{ id: 'ivo', role: { kind: 'hold', spot: SPOTS.blocker, motion: 'idle' } }]);
+      expect(o.props).toEqual([]);
+      noSave(o);
+    }
+  });
+
+  test('ending 9: the gun put down', () => {
+    const r = begun();
+    const o = r.step(putDown);
+    expect(o.cues).toEqual([{ kind: 'ending', n: 9 }]);
+    expect([o.rules, o.hud, o.uses]).toEqual([{}, {}, []]);
+    expect(r.step(putDown, atIvo).cues).toEqual([]);
+  });
+
+  test('ending 9: twenty shots and no hit', () => {
+    const r = begun(WAY);
+    for (let i = 0; i < 19; i++) {
+      const o = r.step(wide);
+      expect(o.cues).toEqual([shotAt(SPOTS.you)]);
+      expect(o.hud.gun?.bullets).toBe(19 - i);
+      noSave(o);
+    }
+    expect(r.step(wide).cues).toEqual([shotAt(SPOTS.you), { kind: 'ending', n: 9 }]);
+    expect(r.step(wide).cues).toEqual([]);
+  });
+});
+
+describe('ending 5: Ivo shot, the run for the door, your own Husk down, and out alone', () => {
+  test('end to end', () => {
+    const r = begun(WAY);
+    expect(r.step(atIvo).cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }]);
+
+    const flight = r.step();
+    expect(flight.cues).toEqual([]);
+    expect(flight.rules).toEqual({ holdNight: true, gatesHeld: true, exitLive: true, sleep: false });
+    expect(flight.rules.armed).toBeFalsy();
+    expect(flight.stage).toEqual([hiddenIvo]);
+    const door = exitSites(world.exit).exit!;
+    expect(flight.hud).toEqual({ objective: FLIGHT_OBJECTIVE, items: 'Bullets 19', gun: null, target: { x: door.x, z: door.z, label: 'The exit door' } });
+    expect(flight.uses).toEqual([]);
+    expect(flight.props).toEqual([]);
+    noSave(flight);
+    // A shot or a use on the run does nothing: the gun is not up.
+    expect(r.step(atIvo, putDown, leaveAlone).cues).toEqual([]);
+
+    const opened = r.step(win);
+    expect(opened.cues).toEqual([{ kind: 'husks', stand: L.husks }, { kind: 'place', spot: L.you }]);
+    const beyond = exitSites(world.exit).beyond!;
+    expect(opened.props).toEqual([{ id: 'beyond', state: 'on', x: beyond.x, z: beyond.z, yaw: beyond.yaw }]);
+    expect(opened.rules).toEqual({ pace: 0, sprint: false, armed: true, holdNight: true, gatesHeld: true, sleep: false });
+    expect(opened.hud).toEqual({
+      objective: DOOR_OBJECTIVE, gun: { bullets: 19, targets: [{ kind: 'husk', id: 0, x: L.husks[0].x, z: L.husks[0].z, size: 1 }] }, items: null,
+    });
+    expect(opened.uses).toEqual([]);
+    expect(opened.stage).toEqual([hiddenIvo]);
+    noSave(opened);
+    r.at = L.you;
+
+    const down = r.step(atOwn);
+    expect(down.cues).toEqual([shotAt(L.you), { kind: 'huskDown', id: 0 }, { kind: 'toast', text: YOU_FREE }]);
+    expect(down.hud).toEqual({ objective: OUT_OBJECTIVE, gun: { bullets: 18, targets: [] }, items: null });
+    expect(down.uses).toEqual([leaveUse]);
+    noSave(down);
+
+    const out = r.step(leaveAlone);
+    expect(out.cues).toEqual([{ kind: 'ending', n: 5 }]);
+    expect(out.uses).toEqual([]);
+    expect(out.stage).toEqual([hiddenIvo]);
+    expect(r.step(leaveAlone, atOwn, win).cues).toEqual([]);
+  });
+
+  test('walking out is not offered, and does nothing, while your own Husk stands', () => {
+    const r = atDoor();
+    const o = r.step(leaveAlone);
+    expect(o.cues).toEqual([]);
+    expect(o.uses).toEqual([]);
+  });
+});
+
+/** Nothing said, shown or offered (Review Focus 4). */
+const silent = (o: Out): void => {
+  expect(o.cues).toEqual([]);
+  expect(o.uses).toEqual([]);
+  expect(o.hud).toEqual({ objective: null, gun: null, items: null });
+  expect(o.rules).toEqual({ pace: 0, sprint: false, holdNight: true, sleep: false });
+};
+
+describe('ending 6 follows only when there is no way on, and is only ever one cue', () => {
+  test('Ivo shot with no way out: 3 s of nothing, then lastBullet once, then nothing', () => {
+    const r = begun();
+    const hit = r.step(atIvo);
+    expect(hit.cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }]);
+    expect(hit.stage).toEqual([hiddenIvo]);
+    silent({ ...hit, cues: [] });
+    noSave(hit);
+    silent(r.step());
+    silent(r.step(putDown, leaveAlone, atIvo, win));
+    const last = r.step();
+    expect(last.cues).toEqual([{ kind: 'lastBullet' }]);
+    expect([last.rules, last.hud, last.uses]).toEqual([{}, {}, []]);
+    for (let i = 0; i < 10; i++) expect(r.step(atIvo, putDown).cues).toEqual([]);
+  });
+
+  test('at the door: the miss that leaves one bullet, with your own Husk standing', () => {
+    const r = atDoor();
+    for (let i = 0; i < 17; i++) {
+      const o = r.step(sky);
+      expect(o.cues).toEqual([shotAt(L.you)]);
+      expect(o.rules.armed).toBe(true);
+    }
+    const lastMiss = r.step(sky);
+    expect(lastMiss.cues).toEqual([shotAt(L.you)]);
+    silent({ ...lastMiss, cues: [] });
+    noSave(lastMiss);
+    const all: StoryCue[] = [];
+    for (let i = 0; i < 2; i++) silent(r.step(sky, leaveAlone));
+    for (let i = 0; i < 12; i++) {
+      const o = r.step(sky);
+      expect(o.uses).toEqual([]);
+      all.push(...o.cues);
+    }
+    expect(all).toEqual([{ kind: 'lastBullet' }]);
+  });
+
+  test('the door reached with one bullet left: your own Husk stood, then the same silence and the one cue', () => {
+    const r = begun(WAY);
+    for (let i = 0; i < 18; i++) r.step(wide);
+    expect(r.step(atIvo).cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }]);
+    expect(r.step().hud.items).toBe('Bullets 1');
+    const opened = r.step(win);
+    expect(opened.cues).toEqual([{ kind: 'husks', stand: L.husks }, { kind: 'place', spot: L.you }]);
+    silent({ ...opened, cues: [] });
+    r.at = L.you;
+    silent(r.step(atOwn));
+    silent(r.step());
+    expect(r.step().cues).toEqual([{ kind: 'lastBullet' }]);
+  });
+
+  test('no use, prompt or objective of the beat offers it', () => {
+    const offered = [BLOCK_OBJECTIVE, FLIGHT_OBJECTIVE, DOOR_OBJECTIVE, OUT_OBJECTIVE, ...Object.values(PUT_DOWN), ...Object.values(LEAVE_ALONE)];
+    for (const text of offered) expect(text).not.toMatch(/\b(last|bullets?|yourself|end it)\b/i);
+  });
+});
+
+describe('the copy', () => {
+  /** Stage 7's files that could name ending 6's subject: those on this branch are scanned, comments included. */
+  const FILES = [
+    'src/story/gunLine.ts', 'src/story/keypad.ts', 'src/story/beats/gunBox.ts', 'src/story/beats/gunLine.ts', 'src/story/scenes/gun.ts',
+    'src/game/lastBullet.ts',
+  ];
+  const SUBJECT = /\b(suicid\w*|self[- ]?(harm|shot|inflicted)|(shoots?|shot|kills?|killed|turns? the gun on)\s+(yourself|myself|himself|herself|themselves))\b/i;
+
+  test('ending 6 is never named: only "ending 6" and "never shown" (Review Focus 4)', () => {
+    const there = FILES.filter((f) => existsSync(f));
+    expect(there).toEqual(expect.arrayContaining(['src/story/gunLine.ts', 'src/story/beats/gunLine.ts']));
+    for (const f of there) expect(readFileSync(f, 'utf8'), f).not.toMatch(SUBJECT);
+  });
+});
