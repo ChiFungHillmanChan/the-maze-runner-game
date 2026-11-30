@@ -3,7 +3,8 @@ import { mission, outcomeFlag } from '../../src/story/ids';
 import { EMPTY_TAB, missionBoard, missionsTab, type MissionCard, type MissionsTabView } from '../../src/story/missionBoard';
 import { GRAPH } from '../../src/story/missions';
 import { lockedTabs, nextTab } from '../../src/ui/journal';
-import { missionsHtml, overheardHtml } from '../../src/ui/missionsTab';
+import { SCROLL_HINT } from '../../src/ui/endingsTab';
+import { MISSIONS_KEYS, markableIds, missionsHtml, overheardHtml } from '../../src/ui/missionsTab';
 
 const card = (id: string, over: Partial<MissionCard> = {}): MissionCard => ({
   id, kind: 'main', stars: 2, title: `Title ${id}`, what: `What ${id}`, where: `Where ${id}`, when: null, who: null, reward: null, at: null,
@@ -52,6 +53,32 @@ test('every mission card but the pinned one has a Pin button; the pinned one rea
   // The Pinned mark sits on code's card, before ready's.
   expect(html.indexOf('>Pinned<')).toBeGreaterThan(html.indexOf('Title code'));
   expect(html.indexOf('>Pinned<')).toBeLessThan(html.indexOf('Title ready'));
+});
+
+test('the tab names its keys over the cards, marks the one card asked for, and holds the Scroll for more line (UI-2)', () => {
+  // The cards a mark can stand on: every open card but a warning, in the order the tab lists them.
+  expect(markableIds(VIEW)).toEqual(['code', 'ready', 'whisper']);
+  expect(markableIds(EMPTY_TAB)).toEqual([]);
+  const top = `<div class="journal-missions-top"><span class="journal-missions-keys">${MISSIONS_KEYS}</span>` +
+    `<span class="journal-missions-more">${SCROLL_HINT}</span></div>`;
+  expect(MISSIONS_KEYS).toBe('Wheel  next card  ·  T  pin it');
+  const html = missionsHtml(VIEW, 'ready');
+  expect(html.startsWith(top)).toBe(true);
+  // One card carries the mark, and it is ready's: the pinned card and the warning are as they were.
+  const cards = html.split('<div class="journal-mission ').slice(1);
+  expect(cards.filter((c) => /^[^"]*\bcurrent\b/.test(c))).toHaveLength(1);
+  expect(cards.find((c) => /^[^"]*\bcurrent\b/.test(c))).toContain('Title ready');
+  expect(html).toContain('<div class="journal-mission open pinned">'); // code, pinned and not marked
+  expect(missionsHtml(VIEW, 'code')).toContain('<div class="journal-mission open pinned current">');
+  // No mark asked for (touch mode), a warning or a card that is not there: none is marked.
+  for (const none of [missionsHtml(VIEW), missionsHtml(VIEW, null), missionsHtml(VIEW, 'rest'), missionsHtml(VIEW, 'nope')]) {
+    expect(none).not.toMatch(/\bcurrent\b/);
+    expect(none.startsWith(top)).toBe(true);
+  }
+  // With no card to pin there are no keys to name, and the Scroll for more line is still there for a long Done list.
+  const done = missionsHtml({ ...EMPTY_TAB, done: [{ id: 'arrival', line: 'Settle in' }] });
+  expect(done.startsWith(`<div class="journal-missions-top"><span class="journal-missions-more">${SCROLL_HINT}</span></div>`)).toBe(true);
+  expect(done).not.toContain('journal-missions-keys');
 });
 
 test('the tab built from the graph shows a done rescue with its outcome', () => {

@@ -1,4 +1,5 @@
 import { starsText, type MissionCard, type MissionsTabView } from '../story/missionBoard';
+import { SCROLL_HINT } from './endingsTab';
 
 // The journal's Missions tab and the Pages tab's Overheard list, as HTML text: pure, so a test can read them. The
 // journal sets them as a pane's innerHTML, so every string that came from game data is escaped here.
@@ -8,8 +9,19 @@ const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ESCAPES[c]);
 
 const NOTHING_TO_DO = 'Nothing to do yet. Talk to people, and see what the day brings.';
 
-/** One card: its stars and title, what to do, where and when, who gives it and the reward, and its pin. */
-function cardHtml(c: MissionCard, pinned: string | null): string {
+/**
+ * The tab's keys, over its cards: under pointer lock there is no cursor for a Pin button, so the wheel moves a mark
+ * from card to card and T pins the marked one (Journal; UI-2). Hidden in touch mode, where the buttons are pressed.
+ */
+export const MISSIONS_KEYS = 'Wheel  next card  ·  T  pin it';
+
+/** The cards the mark can stand on, in the tab's order: every open card that can be pinned, so all but the warnings. */
+export function markableIds(v: MissionsTabView): string[] {
+  return [...v.cards, ...v.more].filter((c) => c.kind !== 'warning').map((c) => c.id);
+}
+
+/** One card: its stars and title, what to do, where and when, who gives it and the reward, and its pin. `current`: it carries the mark. */
+function cardHtml(c: MissionCard, pinned: string | null, current: boolean): string {
   const warning = c.kind === 'warning';
   const stars = c.stars > 0 ? `<span class="journal-mission-stars">${starsText(c.stars)}</span> ` : '';
   const place = [c.where, c.when].filter((s): s is string => !!s).map(esc).join(' · ');
@@ -18,7 +30,7 @@ function cardHtml(c: MissionCard, pinned: string | null): string {
   const pin = warning ? ''
     : c.id === pinned ? '<span class="journal-pinned">Pinned</span>'
     : `<button type="button" class="journal-pin" data-pin="${esc(c.id)}">Pin</button>`;
-  return `<div class="journal-mission open${warning ? ' warning' : ''}${c.id === pinned ? ' pinned' : ''}">` +
+  return `<div class="journal-mission open${warning ? ' warning' : ''}${c.id === pinned ? ' pinned' : ''}${current && !warning ? ' current' : ''}">` +
     `<div class="journal-mission-title">${stars}${esc(c.title)}</div>` +
     `<div class="journal-mission-objective">${esc(c.what)}</div>` +
     (place ? `<div class="journal-mission-where">${place}</div>` : '') +
@@ -30,11 +42,16 @@ function cardHtml(c: MissionCard, pinned: string | null): string {
  * The Missions tab (missionBoard missionsTab): the board's cards (warnings, the main mission, the requests) and the open
  * missions it leaves off (the other main missions, then the requests past the board's three), each with a Pin button but
  * a warning; then the done missions with their outcomes; then, once one is found, the hidden missions, `???` and a hint
- * until each is done.
+ * until each is done. Over them, a line with the tab's keys (while there is a card to pin) and the endings book's
+ * "Scroll for more", which shows only while the pane scrolls (Journal.fitMissions). The card `current` names carries
+ * the mark T pins (none for null, or for a card that is not there).
  */
-export function missionsHtml(v: MissionsTabView): string {
+export function missionsHtml(v: MissionsTabView, current: string | null = null): string {
   const open = [...v.cards, ...v.more];
-  const out = open.length === 0 ? [`<div class="journal-empty">${NOTHING_TO_DO}</div>`] : open.map((c) => cardHtml(c, v.pinned));
+  const keys = markableIds(v).length > 0 ? `<span class="journal-missions-keys">${esc(MISSIONS_KEYS)}</span>` : '';
+  const out = [`<div class="journal-missions-top">${keys}<span class="journal-missions-more">${esc(SCROLL_HINT)}</span></div>`];
+  if (open.length === 0) out.push(`<div class="journal-empty">${NOTHING_TO_DO}</div>`);
+  else for (const c of open) out.push(cardHtml(c, v.pinned, c.id === current));
   if (v.done.length > 0) {
     out.push('<div class="journal-missions-head">Done</div>');
     for (const d of v.done) out.push(`<div class="journal-mission done"><s>${esc(d.line)}</s></div>`);

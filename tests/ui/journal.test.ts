@@ -296,6 +296,194 @@ test('in touch mode the Endings tab keeps its full size and scrolls by finger', 
   expect(wheel(120, pane)).toBe(false);
 });
 
+/** Four open cards (ready pinned) and one left off: the Missions tab's view for the tests of its marks and its scroll. */
+const FIVE_CARDS = (pinned: MissionsTabView['pinned'] = 'ready'): MissionsTabView =>
+  tab([card('rest', 'warning'), card('ready'), card('memrook', 'memory'), card('story.juno', 'story')], [card('code'), card('bowl.fen', 'daily')], pinned);
+
+/**
+ * The Missions pane measured as a real one is: `client` px tall, its content `full` px tall at full size and less in
+ * step with --missions-fit, each card `cardH` px tall under a 40 px top line. Returns the pane, a wheel on the document
+ * (which says whether the journal took it; `at` is the event's time in ms) and a key press.
+ */
+function missionsPane(full: number, client = 600, cardH = 150) {
+  const { doc, root, journal } = fakeDoc(false);
+  const pane = root.find('journal-missions') as El & { scrollTop: number; querySelector: (sel: string) => unknown; getBoundingClientRect: () => object };
+  const fit = (): number => Number([...pane.props].reverse().find(([k]) => k === '--missions-fit')?.[1] ?? 1);
+  Object.defineProperty(pane, 'clientHeight', { value: client });
+  Object.defineProperty(pane, 'scrollHeight', { get: () => full * fit() });
+  pane.scrollTop = 0;
+  /** The cards as drawn, in order: each one's id (from its title) and whether it is marked. */
+  const cards = (): { id: string; marked: boolean }[] =>
+    pane.innerHTML.split('<div class="journal-mission ').slice(1)
+      .filter((c) => c.startsWith('open'))
+      .map((c) => ({ id: /journal-mission-title">(?:<span[^>]*>[^<]*<\/span> )?([^<]+)</.exec(c)![1], marked: /^[^"]*\bcurrent\b/.test(c) }));
+  const marked = (): string | null => cards().find((c) => c.marked)?.id ?? null;
+  // The marked card's box, as the browser would give it: the cards stand one under the other below the top line.
+  pane.getBoundingClientRect = () => ({ top: 0, bottom: client });
+  pane.querySelector = (sel: string) => {
+    const i = cards().findIndex((c) => c.marked);
+    if (sel !== '.journal-mission.current' || i < 0) return null;
+    return { getBoundingClientRect: () => ({ top: 40 + i * cardH - pane.scrollTop, bottom: 40 + (i + 1) * cardH - pane.scrollTop }) };
+  };
+  let now = 1000;
+  /** A wheel event `gap` ms after the last one: a gap of 200 ms or more starts a new gesture. */
+  const wheel = (deltaY: number, gap = 500, target: unknown = null): boolean => {
+    let taken = false;
+    now += gap;
+    doc.fire('wheel', { deltaY, deltaMode: 0, target, timeStamp: now, preventDefault: () => void (taken = true) });
+    return taken;
+  };
+  const key = (code: string, more: object = {}): void => doc.fire('keydown', { code, repeat: false, ...more });
+  return { doc, root, journal, pane, fit, wheel, key, marked, cards };
+}
+
+test('the Missions tab shrinks to fit while its text stays readable, and marks its first card (UI-2)', () => {
+  const { journal, pane, fit, marked } = missionsPane(700);
+  journal.open('missions');
+  render(journal, [], [], FIVE_CARDS());
+  expect(fit()).toBe(0.85); // 700 px of cards in a 600 px pane
+  expect(pane.classList.contains('scrolls')).toBe(false);
+  expect(pane.innerHTML).toContain('Scroll for more'); // there, and shown only while the pane scrolls (CSS)
+  expect(pane.innerHTML).toContain('Wheel  next card  ·  T  pin it');
+  expect(marked()).toBe('ready'); // the first card a pin can go on: the warning has no mark
+});
+
+test('a Missions tab too full to fit goes back to full size and scrolls: the wheel moves the mark a card a gesture, the pane follows it, and past the last card it scrolls on to Done and the hidden missions (UI-2)', () => {
+  const { doc, journal, pane, fit, wheel, marked } = missionsPane(2000);
+  journal.open('missions');
+  render(journal, [], [], FIVE_CARDS());
+  expect(fit()).toBe(1); // not left small and cut off
+  expect(pane.classList.contains('scrolls')).toBe(true);
+  (doc as { pointerLockElement: unknown }).pointerLockElement = {}; // no cursor: the wheel reaches no element of the journal
+  expect(marked()).toBe('ready');
+  // One gesture, one card, whatever its size; the rest of the gesture moves nothing more.
+  expect(wheel(120)).toBe(true);
+  expect(marked()).toBe('memrook');
+  expect(wheel(120, 30)).toBe(true);
+  expect(wheel(40, 30)).toBe(true);
+  expect(marked()).toBe('memrook');
+  expect(pane.scrollTop).toBe(0); // the warning, ready and memrook end 490 px down: all on the page
+  expect(wheel(3)).toBe(true); // a trackpad's small first step counts as a gesture too
+  expect(marked()).toBe('story.juno');
+  expect(pane.scrollTop).toBe(40 + 4 * 150 - 600); // scrolled just far enough to show the card whole
+  // The cards left off the board follow the board's.
+  expect(wheel(120)).toBe(true);
+  expect(marked()).toBe('code');
+  expect(pane.scrollTop).toBe(40 + 5 * 150 - 600);
+  expect(wheel(120)).toBe(true);
+  expect(marked()).toBe('bowl.fen');
+  expect(pane.scrollTop).toBe(40 + 6 * 150 - 600);
+  // Past the last card the wheel scrolls the pane, a whole gesture long: Done and the hidden missions are below.
+  expect(wheel(120)).toBe(true);
+  expect(wheel(120, 30)).toBe(true);
+  expect(marked()).toBe('bowl.fen');
+  expect(pane.scrollTop).toBe(340 + 240);
+  expect(wheel(10000)).toBe(true);
+  expect(pane.scrollTop).toBe(2000 - 600); // the foot of the hidden missions
+  // Back up: the pane scrolls while the marked card is off the page, and the mark moves once it is back on it.
+  expect(wheel(-100)).toBe(true);
+  expect(wheel(-600)).toBe(true);
+  expect(marked()).toBe('bowl.fen');
+  expect(pane.scrollTop).toBe(700); // bowl.fen's card, 790 to 940 px down, is on the page again
+  expect(wheel(-100)).toBe(true);
+  expect(marked()).toBe('code');
+  expect(pane.scrollTop).toBe(640); // and the pane goes up to show code's card whole
+  for (let i = 0; i < 3; i++) expect(wheel(-100)).toBe(true);
+  expect(marked()).toBe('ready');
+  expect(pane.scrollTop).toBe(0); // the first card brings the top of the page with it: the keys and the warning
+  // Above the first card there is no card to move to and nothing more to scroll.
+  wheel(-100);
+  expect([marked(), pane.scrollTop]).toEqual(['ready', 0]);
+  // On another tab, or with the journal shut, the wheel is not this pane's.
+  journal.open('people');
+  expect(wheel(120)).toBe(false);
+  journal.open('missions');
+  journal.close();
+  expect(wheel(120)).toBe(false);
+  expect(marked()).toBe('ready');
+});
+
+test('T pins the marked card under pointer lock, where no button can be clicked (UI-2)', () => {
+  const { doc, journal, pane, wheel, key, marked } = missionsPane(700);
+  const pinned: string[] = [];
+  journal.onPin = (id) => void pinned.push(id);
+  journal.open('missions');
+  render(journal, [], [], FIVE_CARDS());
+  (doc as { pointerLockElement: unknown }).pointerLockElement = {};
+  // The marked card is the pinned one already: nothing to do.
+  key('KeyT');
+  expect(pinned).toEqual([]);
+  // The wheel moves the mark though everything fits, and T pins a memory, a person's card and a mission left off alike.
+  wheel(120);
+  key('KeyT');
+  wheel(120);
+  key('KeyT');
+  wheel(120);
+  key('KeyT');
+  expect(pinned).toEqual(['memrook', 'story.juno', 'code']);
+  // The game says what is pinned at its next render: the card reads Pinned, and the mark stays where it was.
+  render(journal, [], [], FIVE_CARDS('code'));
+  expect(marked()).toBe('code');
+  expect(pane.innerHTML).toContain('<div class="journal-mission open pinned current">');
+  key('KeyT');
+  // A held key, a debug chord, another tab and a shut journal pin nothing.
+  wheel(120);
+  key('KeyT', { repeat: true });
+  key('KeyT', { altKey: true });
+  journal.open('people');
+  key('KeyT');
+  journal.open('missions');
+  journal.close();
+  key('KeyT');
+  expect(pinned).toEqual(['memrook', 'story.juno', 'code']);
+});
+
+test('the mark keeps to its card while the card is open, and goes to the first card when it is gone (UI-2)', () => {
+  const { journal, wheel, marked } = missionsPane(700);
+  journal.open('missions');
+  render(journal, [], [], FIVE_CARDS());
+  wheel(120);
+  wheel(120);
+  expect(marked()).toBe('story.juno');
+  // A card comes ahead of it: the mark stays on Juno's.
+  render(journal, [], [], tab([card('ready'), card('meettove', 'request'), card('memrook', 'memory'), card('story.juno', 'story')], [card('code')], 'ready'));
+  expect(marked()).toBe('story.juno');
+  // Her step is heard and the card goes: the mark goes back to the first card.
+  render(journal, [], [], tab([card('ready'), card('meettove', 'request'), card('memrook', 'memory')], [card('code')], 'ready'));
+  expect(marked()).toBe('ready');
+  // Nothing to mark: no mark, and the wheel and T do nothing.
+  render(journal, [], [], tab([card('rest', 'warning')]));
+  expect(marked()).toBeNull();
+  expect(wheel(120)).toBe(false);
+});
+
+test('in touch mode the Missions tab keeps its full size, scrolls by finger, and has its Pin buttons and no mark (UI-2)', () => {
+  const { journal, pane, fit, wheel, key, marked } = missionsPane(700);
+  const pinned: string[] = [];
+  journal.onPin = (id) => void pinned.push(id);
+  journal.setTouch(true);
+  journal.open('missions');
+  render(journal, [], [], FIVE_CARDS());
+  expect(fit()).toBe(1);
+  expect(pane.classList.contains('scrolls')).toBe(true);
+  expect(marked()).toBeNull();
+  expect(pane.innerHTML).toContain('data-pin="memrook"');
+  // The pane takes the finger, and a mouse's wheel over it, itself: the journal does not scroll it twice.
+  pane.contains = () => true;
+  expect(wheel(120, 500, pane)).toBe(false);
+  // A wheel elsewhere scrolls it, and marks nothing; a keyboard's T has no mark to pin.
+  pane.contains = () => false;
+  expect(wheel(120)).toBe(true);
+  expect(pane.scrollTop).toBe(100); // 700 px in a 600 px pane
+  expect(marked()).toBeNull();
+  key('KeyT');
+  expect(pinned).toEqual([]);
+  // Back with a mouse, the pane is fitted again and the mark is back.
+  journal.setTouch(false);
+  expect(fit()).toBe(0.85);
+  expect(marked()).toBe('ready');
+});
+
 test('a Pin button on the Missions tab calls onPin with its mission, once', () => {
   const { root, journal } = fakeDoc(false);
   const pane = root.find('journal-missions');

@@ -169,6 +169,8 @@ Export save, in the pause menu, downloads the run as a file, and Import on the t
 | M | Draw (on the Map tab) | Draw on the map, with time stopped. Needs a map |
 | Wheel | Pinch, or + and − beside the map | Zoom the map |
 | Wheel (on the Endings tab) | Drag the list | Scroll the endings book, once it holds more than the tab can show |
+| Wheel (on the Missions tab) | Drag the list | Move the mark from card to card. Past the last card it scrolls on, to the done and the hidden missions |
+| T (on the Missions tab) | Pin, on a card | Pin the marked card: it stays on screen while you play, with an arrow to its place |
 | R | Centre on the map | Centre the map on you |
 | Right-drag (while drawing) | Drag (two fingers while drawing) | Move the map |
 | Esc (any other time) | Pause | Pause. While you draw on the map, Esc also ends the pen |

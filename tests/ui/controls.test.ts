@@ -113,6 +113,25 @@ test('the journal map zooms with the wheel and R centres it, and the wheel scrol
   expect(GAME_CONTROLS).toContainEqual({ keys: 'R', action: 'Centre the map' });
 });
 
+test("the Missions tab's keys are listed: the wheel moves the mark from card to card, and T pins the marked card (UI-2)", () => {
+  expect(GAME_CONTROLS).toContainEqual({
+    keys: 'Wheel (missions)', action: 'On the Missions tab, move the mark from card to card. Past the last card it scrolls on, to the done and the hidden missions',
+  });
+  expect(GAME_CONTROLS).toContainEqual({ keys: 'T', action: 'On the Missions tab, pin the marked card: it stays on screen while you play, with an arrow to its place' });
+  const missions = keyGroups(false).find((g) => g.title === 'Missions')!;
+  expect(missions.rows).toContainEqual({
+    caps: ['Wheel'], how: 'on the Missions tab', title: 'Move the mark from card to card',
+    detail: 'Past the last card it scrolls on, to the done and the hidden missions.', of: ['Wheel (missions)'],
+  });
+  expect(missions.rows).toContainEqual({
+    caps: ['T'], how: 'on the Missions tab', title: 'Pin the marked card', detail: 'It stays on screen while you play, with an arrow to its place.', of: ['T'],
+  });
+  // T and not P: P is the debug overlay's, and no plain debug key takes a letter the game uses (ruling R12).
+  expect(GAME_CONTROLS.filter((c) => c.keys.split(/[ /]+/).includes('T'))).toHaveLength(1);
+  expect(Object.keys(DEBUG_CONTROLS)).not.toContain('T');
+  expect(Object.keys(DEBUG_CONTROLS)).toContain('P');
+});
+
 test('no plain debug key takes a letter the game uses: the debug reveal is Alt+R, so R centres the map (ruling R12)', () => {
   const letters = GAME_CONTROLS.flatMap((c) => c.keys.split(/[ /]+/)).filter((k) => /^[A-Z]$/.test(k));
   expect(letters).toEqual(expect.arrayContaining(['W', 'E', 'F', 'Q', 'M', 'R']));
