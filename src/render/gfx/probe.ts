@@ -69,7 +69,8 @@ const MIN_EARLY = 10;
 /**
  * The chip time a busy frame fills (busyDraws): two frames of a preset that just fits, bounded by BUSY_MAX, behind the
  * title, for a preset's measured frames once per install (R1 ruling). A 60 Hz value: a faster display's frame scales
- * it down (busyScale).
+ * it down (busyScale). It passes the 16.7 ms frame: a chip already at full clock at 8.35 to 12 ms a draw gets k 2, and
+ * the timer over-reads past the frame, so it reads dearer: a false Low at worst, never a pass (the safe side).
  */
 export const BUSY_TARGET_MS = 2 * GPU_FIT_MS;
 /** The most draws a busy frame holds: each is a whole frame's work on the main thread too, so a chip too fast to fill the target costs a frame at most 4 frames' submits. */
@@ -86,6 +87,12 @@ export const BUSY_MAX = 4;
 export const BUSY_BAND_MAX = 13.7;
 /** A 60 Hz display's frame (ms): what BUSY_TARGET_MS and BUSY_BAND_MAX are for. */
 const FRAME_60HZ_MS = 1000 / 60;
+/**
+ * The part in 10^9 by which busyDraws' quotient (budget / draw) may fall short of a whole number and still count as it:
+ * float noise only. A frames' median from summed stamps can read 8.333333333328 for 1000 / 120, and 12 / 4 is still 3.
+ * k x draw never passes the scaled budget by more than this part; a real frame short of the rate (8.3 ms) is not lifted.
+ */
+const QUOTIENT_SLACK = 1e-9;
 
 /**
  * What BUSY_TARGET_MS and BUSY_BAND_MAX are multiplied by for a display whose frame is `frameMs` (R15k):
@@ -112,7 +119,7 @@ export function busyDraws(perDraw: number, frameMs: number = FRAME_60HZ_MS): num
   const scale = busyScale(frameMs);
   if (perDraw >= GPU_FIT_MS && perDraw < BUSY_BAND_MAX * scale) return 2;
   if (!(perDraw >= 0 && perDraw < GPU_FIT_MS)) return 1;
-  const k = Math.floor((BUSY_TARGET_MS * scale) / perDraw);
+  const k = Math.floor(((BUSY_TARGET_MS * scale) / perDraw) * (1 + QUOTIENT_SLACK));
   return k >= 1 ? Math.min(BUSY_MAX, k) : 1;
 }
 /** The chip times a preset measured at k draws a frame ends at: MEASURE draws' worth (fix round 1, I2), so a busy preset's verdict reads as many draws as one at k 1, in a k-th of the busy frames. */
@@ -705,6 +712,17 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       const n = gpu ? gpuSamples.length : frameSamples.length;
       return n === 0 ? 0 : gpu ? gpuSum / n : medianMs(frameSamples, sorted);
     };
+    /**
+     * The preset in progress on the chip so far, unpriced, for a stop (onStop) and a cut (cutShort): a draw's times at
+     * its k once MIN_EARLY are in, counted a query each as the early stop counts them; else, k having risen with fewer
+     * busy times in, the times at one draw that chose it (k 1), as without the busy frame, so neither stands on less
+     * than it had measured; null with neither, or no timer.
+     */
+    const chipSoFar = (): { ms: number; k: number } | null => {
+      if (timer === null) return null;
+      if (gpuSamples.length >= MIN_EARLY) return { ms: soFar(true), k };
+      return oneN >= MIN_EARLY ? { ms: oneSum / oneN, k: 1 } : null;
+    };
 
     const finish = (out: Measured[]): void => {
       if (done) return;
@@ -753,27 +771,23 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       if (!signal.aborted && !document.hidden) return;
       const out = results.slice();
       const at = presets[idx];
-      if (timer === null) {
-        if (frameSamples.length >= MIN_EARLY) out.push({ preset: at, ms: soFar(false), gpu: false, cut: true });
-      } else if (gpuSamples.length >= MIN_EARLY) {
-        // A draw's times at the preset's k (busy or not), counted a query each, as the early stop counts them.
-        out.push({ preset: at, ms: soFar(true) * chipPrice(at, true), gpu: true, k, cut: true });
-      } else if (oneN >= MIN_EARLY) {
-        // k rose, and fewer than MIN_EARLY busy times are in: the times at one draw that chose it, as without the busy
-        // frame, so the stop never stands on less than it had measured (the fallback, which can be the heavier).
-        out.push({ preset: at, ms: (oneSum / oneN) * chipPrice(at, true), gpu: true, k: 1, cut: true });
-      }
+      const onChip = chipSoFar();
+      if (onChip !== null) out.push({ preset: at, ms: onChip.ms * chipPrice(at, true), gpu: true, k: onChip.k, cut: true });
+      else if (timer === null && frameSamples.length >= MIN_EARLY) out.push({ preset: at, ms: soFar(false), gpu: false, cut: true });
       finish(out);
     };
     /**
      * Time is up (R15h): the preset in progress, measuring or still being prepared, does not fit. Its time is what it
-     * measured so far, but at least twice its limit, and finite, so the record it goes into is kept.
+     * measured so far, but at least twice its limit, and finite, so the record it goes into is kept: its chip times as a
+     * stop reads them (chipSoFar, the times at one draw in the window after k rose too), else its frame times.
      */
     const cutShort = (): void => {
       if (done) return;
-      const gpu = timer !== null && gpuSamples.length >= MIN_EARLY;
-      const ms = Math.max(soFar(gpu) * chipPrice(presets[idx], gpu), 2 * limit(gpu));
-      results.push(gpu ? { preset: presets[idx], ms, gpu, k, cut: true } : { preset: presets[idx], ms, gpu, cut: true });
+      const at = presets[idx];
+      const onChip = chipSoFar();
+      results.push(onChip !== null
+        ? { preset: at, ms: Math.max(onChip.ms * chipPrice(at, true), 2 * GPU_FIT_MS), gpu: true, k: onChip.k, cut: true }
+        : { preset: at, ms: Math.max(soFar(false), 2 * FRAME_FIT_MS), gpu: false, cut: true });
       finish(results);
     };
     const wallCap = setTimeout(cutShort, WALL_CAP_MS);
@@ -932,7 +946,9 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     const chooseK = (): void => {
       chosen = true;
       // The display's frame: the median of the preset's first ten measured frames (a chip time lags its frame, so the
-      // frames are in before the chip times). A hitch among them moves nothing.
+      // frames are in before the chip times). A hitch among them moves nothing. It is the test's own pace: a 120 Hz screen
+      // whose chip cannot hold it at one draw reads about 16.7 and takes the 60 Hz rule, which may over-read: a false Low
+      // at worst, never a pass (the safe side).
       for (let i = 0; i < MIN_EARLY; i++) firstFrames[i] = frameSamples[i];
       const next = busyDraws(gpuSum / gpuSamples.length, medianMs(firstFrames, sorted));
       if (next === k) return;

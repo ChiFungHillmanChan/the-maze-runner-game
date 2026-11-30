@@ -25,7 +25,7 @@ export const PRESET_LINE: Record<Preset, string> = {
 export interface CardFacts {
   /** The load's test is still to give its answer. */
   testing: boolean;
-  /** Auto's answer is a measurement of this computer, not a guess (a software chip, a crash's fallback, a stopped test). */
+  /** Auto's answer is a measurement of this computer, not a guess (a software chip, a crash's fallback, a test stopped before it measured anything). */
   measured: boolean;
   /** That measurement is of a test stopped part-way (R22s: Play, or the page hidden): so far, and confirmed next load. */
   stopped: boolean;
