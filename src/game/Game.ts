@@ -41,6 +41,7 @@ import { aimAt, aimRay, GUN_RECOIL } from '../story/gun';
 import { remembers, type MissionId } from '../story/ids';
 import { rootBreakables } from '../story/rootWalls';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
+import { BoxKeypad } from '../ui/boxKeypad';
 import { boardLines } from '../ui/chartBoard';
 import { debugRequested } from '../ui/controls';
 import { endingCardView } from '../ui/endingView';
@@ -62,6 +63,8 @@ import { GameUi, type UiRun } from './gameUi';
 import { GlowFlow } from './glowFlow';
 import { Input, type InputFrame } from './input';
 import { findInteraction, type Interaction } from './interact';
+import { KeypadPrompt } from './keypadPrompt';
+import { lastBullet as playLastBullet } from './lastBullet';
 import { HUSK_POOL, NightFlow } from './nightFlow';
 import { pauseKeyLetsGo, viewHeld, type PauseReason } from './pause';
 import { PeopleSystem } from './people';
@@ -76,6 +79,7 @@ import { screamPlan, spotScreams } from './scream';
 import { BEYOND_SHOWN, StorySystem } from './story';
 import type { NamePrompt } from './storyHost';
 import type { RunSystem, StepFrame } from './system';
+import { TruckSystem } from './truck';
 
 /** Longest logic step. A tab switch or GC pause can hand one frame several seconds (Review Focus 1). */
 export const clampDt = (dt: number): number => Math.min(dt, 0.1);
@@ -236,6 +240,12 @@ export class Game {
   /** What can be broken (game/breaks, spec 11.1): strikes, the axes, the firebrand, Ewan's mend; stage 9 rams and stage 6 ignites through it. */
   readonly breaks: BreakSystem;
   /**
+   * The old truck (game/truck, stage 9; spec 11.2 and 6.5): Lio's rides and his lesson, your own driving, the gate trap,
+   * the ram and the night lure. The last of the systems: it steps once the story has placed the player and the breaks
+   * know what still stands.
+   */
+  readonly truck: TruckSystem;
+  /**
    * The guide's footprint trail (render/guideTrail) to the Today card's target, laid by GameUi. In the scene from the
    * build's first compile, so its program never links mid-run; hidden while Settings has it off, and while a scene films.
    */
@@ -244,6 +254,15 @@ export class Game {
   private trailOn: boolean;
   /** The name entry (ui/nameEntry), built the first time the story asks for the name: after the session's pause menu. */
   private nameEntry: NameEntry | null = null;
+  // ---- stage 7: the box's keypad and the last bullet ----
+  /** The box's keypad as the story opens it (game/keypadPrompt): its pad (ui/boxKeypad) is built the first time it opens. */
+  private readonly keypad: KeypadPrompt;
+  /**
+   * The last bullet's black is up (ending 6, never shown: spec 10.6). From its first frame to the run's end the frame
+   * tells neither the soundscape nor the music anything more, so the one shot is all that is heard: the music's director,
+   * once stopped, would start afresh on the next frame it was given.
+   */
+  private silenced = false;
   /** The cutscenes' bars, subtitles and skip ring (ui/cutscene), built when the first scene shows. */
   private sceneOverlay: CutsceneOverlay | null = null;
   /** The black a scene that ended faded leaves over the world as it clears (CutsceneHost.fade), built when first needed. */
@@ -445,6 +464,22 @@ export class Game {
         input: () => this.frameInput, gate: () => this.sceneGate(), name: () => this.story.name,
       });
       this.systems.push(this.cutscene);
+      // ---- stage 7: the box's keypad, before the story that opens it ----
+      // It takes the keyboard, so every key and touch is let go of and the mouse freed as it opens, and again as it closes,
+      // which takes the pointer back: the name entry's own steps (namePrompt). Step away is Escape too, a press the browser
+      // may refuse the lock on; the run then waits on "Click to resume", as after any lost lock, and that click takes it.
+      this.keypad = new KeypadPrompt(() => new BoxKeypad(this.opts.uiRoot), {
+        release: () => {
+          this.input.releaseAll();
+          this.ui.touchSource.release();
+          this.control.freeLock();
+        },
+        relock: () => {
+          this.input.releaseAll();
+          this.ui.touchSource.release();
+          this.control.requestLock();
+        },
+      });
       // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.
       this.storySystem = new StorySystem({
         seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
@@ -462,6 +497,9 @@ export class Game {
         },
         huskDown: (id) => this.night.stand(id, null),
         cut: () => void this.ui.blackout.start(CUT_FADE, () => {}, null),
+        // Stage 7: the box's keypad, and ending 6's black and one shot.
+        keypad: this.keypad,
+        lastBullet: () => this.lastBullet(),
       }, this.story);
       this.systems.push(this.storySystem);
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
@@ -501,6 +539,20 @@ export class Game {
       const ending = opts.reload?.ending;
       if (ending?.first) this.ui.endingCard.show(endingCardView(ending), () => this.control.requestLock());
       this.warnIfRefused(stored); // blocked storage refuses even the start save: say so from the first frame
+      // ---- stage 9: the truck, the last system, in the scene (her posts hidden) for the last compile ----
+      // She rams through the breaks, lures through the night, and her gate trap's death is a catch: ending 10 (spec 11.2).
+      // Her walls are this step's own: the clock's time, the core door and the held gates, as the player's are.
+      this.truck = new TruckSystem({
+        world: this.world, scene: this.view.scene, people: this.people, player: this.player, crowd: this.peopleSystem,
+        timePoint: () => this.clock.timePoint(),
+        boxes: () => liveBoxSource(this.world, this.clock.timePoint(), this.doors.corePose(), this.held),
+        ram: (x, z, r) => this.breaks.ram(x, z, r),
+        lure: (x, z, r) => this.night.lure(x, z, r, false),
+        die: () => this.act({ kind: 'catch' }),
+        say: (who, text) => this.cutscene.say(who, text),
+        notify, touch: this.ui.touchSource, audio: this.audio, journalOpen,
+      });
+      this.systems.push(this.truck);
       // Again, now every system is built: the beds, the goats and the cage came after the early compile, which overlaps
       // the GPU's compile with the rest of the build. The programs already built are found again, so this builds only
       // what came late, whether the people's kit is in, late or failed (its own compile comes only with the kit).
@@ -588,6 +640,7 @@ export class Game {
       () => this.opts.music.stop(),
       () => this.debug?.dispose(),
       () => this.nameEntry?.dispose(),
+      () => this.keypad.dispose(), // stage 7: the pad, if it was ever opened
       () => this.ui.dispose(),
       () => {
         // Out of the scene first, so the scene's own disposal never meets the trail's freed buffers.
@@ -627,12 +680,13 @@ export class Game {
     }
     const tp = this.clock.timePoint();
     this.ui.updateHud(tp, clampDt(elapsed)); // on real seconds: the card and its trail keep up through a pause or a talk
-    if (this.run.status === 'playing') { // not `paused`: read before update, it misses the frame that ends the run
+    // Not `paused`: read before update, it misses the frame that ends the run. Stage 7: and not under the last bullet's black.
+    if (this.run.status === 'playing' && !this.silenced) {
       const sound = this.sound; // after draw: its applyPoses lists the pieces moving as of the last frame drawn
       sound.dt = dt;
       sound.tp = tp;
       sound.hidden = this.night.hiddenIn >= 0;
-      sound.silentSteps = this.ui.blackout.active || this.doors.escaping;
+      sound.silentSteps = this.ui.blackout.active || this.doors.escaping || this.truck.seated; // stage 9: no footsteps from the seat
       this.soundscape.update(sound);
       this.updateMusic(tp);
     }
@@ -734,7 +788,13 @@ export class Game {
     // Walls are posed for the new time first, so one that closed over the player pushes them out this step.
     const boxes = liveBoxSource(this.world, tp, this.doors.corePose(), this.held);
     const hidden = night.hiddenIn >= 0;
-    const free = this.ui.overlayKeys(input) && !hidden;
+    // ---- stage 9: the seat ----
+    // The gun wins over the seat, so nobody is ever seated and armed at once: while the story holds the gun up (stage
+    // 6's `armed`) a drive ends where it is, and the truck offers no use (the anchors below). In the story the two never
+    // meet anyway: the gun goes up only at the exit, where the story has placed you, and that jump ends a drive itself.
+    if (rules.armed) this.truck.endDrive();
+    // Seated, nobody walks: the stick is hers (the move call below zeroes the walk and keeps the look).
+    const free = this.ui.overlayKeys(input) && !hidden && !this.truck.seated;
     const look = LOOK_RATE * this.opts.settings.sensitivity;
     if (rules.armed) this.stepArmed(input, free, look); // stage 6: the gun up at the exit, the look alone
     else {
@@ -750,7 +810,7 @@ export class Game {
     // The run systems' use targets (RunSystem.anchors) are weighed with the built-in ones.
     // No prompt over the Chart House board or the journal, which hide the world: nothing is offered under them.
     const covered = this.ui.board.isOpen || this.ui.missionBoard.isOpen || this.ui.journal.isOpen;
-    const anchors = this.systems.flatMap((s) => s.anchors?.(tp) ?? []);
+    const anchors = this.systems.flatMap((s) => (rules.armed && s === this.truck ? [] : s.anchors?.(tp) ?? [])); // stage 9: no truck with the gun up
     const target = hidden || busy || covered ? null : findInteraction(this.player, this.world, this.run, tp, anchors, rules);
     // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
     const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, passed), input, player: this.player, target };
@@ -1100,6 +1160,28 @@ export class Game {
     this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'story', n }), endingTitle(n));
   }
 
+  // ---- stage 7: ending 6. Stage 10 changes only `end`, the last step. ----
+  /**
+   * Ending 6, never shown (spec 10.6): game/lastBullet over the run's parts (imported as playLastBullet: no method of
+   * Game shares a name with a function it imports). A cut to black that never lifts, the talk ended and the overlays
+   * shut, every sound stopped for good (`silenced`), one shot, then the end screen over the black. It has no caption and
+   * is never a choice: only the gun line's `lastBullet` cue comes here. Nothing while a fade is already up (a catch wins).
+   */
+  private lastBullet(): void {
+    playLastBullet({
+      blackout: this.ui.blackout,
+      endTalk: () => this.peopleSystem.endTalk(),
+      closeOverlays: () => this.ui.closeOverlays(),
+      silence: () => {
+        this.silenced = true;
+        this.soundscape.stop();
+        this.opts.music.stop();
+      },
+      shot: () => this.audio.story('shot'),
+      end: () => this.flow({ kind: 'story', n: 6 }),
+    });
+  }
+
   /**
    * An exit or final ending (runFlow endingActions: a final one has cleared the save): every sound stops, the pointer is
    * freed for the end screen's buttons. `ending` is the story's roll call, for the end screen; `endingNo`, whether it was
@@ -1158,10 +1240,15 @@ export class Game {
     const p = this.player;
     // The grind shakes only the rendered camera; the player's own position never sees it.
     this.eye = eyeHeight(this.eye, p.crouched, dt);
+    // Stage 9: seated in the truck, the frame is filmed from behind her (TruckSystem.camera); a scene's shot wins.
+    const chase = shot ? null : this.truck.camera();
     if (shot) {
       // A scene films from its own camera, the sun's shadows following it.
       this.view.placeCamera(shot.cam);
       this.view.followShadow(shot.cam.x, shot.cam.z);
+    } else if (chase) {
+      this.view.placeCamera(chase);
+      this.view.followShadow(this.truck.pose.x, this.truck.pose.z); // the sun's shadows follow her
     } else {
       this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
       this.view.followShadow(p.x, p.z);

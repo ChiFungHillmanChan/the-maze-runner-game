@@ -11,6 +11,8 @@ import { aim, targetSlot } from '../targets';
 // `box.set` when that ends, skipped or not. `box.open` offers "Open the box with the others" by the Chart House door
 // while the `box` mission is open (the morning after `exit`), by day or dusk; the use plays `boxOpen`, the rule of
 // twenty, and its end completes `box`. The gun goes back in the box until the exit night. A pure step over the flags.
+// The box's prop is `box.open`'s alone, so it also draws the box the stolen-gun line leaves (stage 7): once `gunTaken`
+// ends the lid stays up on an empty box, until the line's end reloads the dawn before or ends the run.
 
 const SITE = boxSite();
 const AT = SITE.at;
@@ -41,6 +43,12 @@ const isOpen = (c: StoryCtx): boolean => missionStatus('box', c.people.story.fla
 function boxOpenBeat(): Beat {
   /** From the use until `boxOpen` ends: the lid is up. */
   let opening = false;
+  /**
+   * The gun was taken with the right password (stage 7's `gunTaken` ended, skipped or not): the lid stays up, on an empty
+   * box. The scene's own prop cue lifts it only while the scene plays. Kept here, never in the save: the line it starts
+   * writes no save, and a reload builds new beats, with the box shut.
+   */
+  let emptied = false;
   const slot = targetSlot('box');
   const canOpen = (c: StoryCtx): boolean => !opening && c.tp.phase !== 'night' && isOpen(c);
 
@@ -52,7 +60,7 @@ function boxOpenBeat(): Beat {
       } else if (input.kind === 'sceneDone' && input.id === 'boxOpen') {
         opening = false;
         if (isOpen(c) && completeMission(c.people, 'box', c.tp.day, undefined, c.book ?? {})) out.push({ kind: 'toast', text: RULE_TOAST });
-      }
+      } else if (input.kind === 'sceneDone' && input.id === 'gunTaken') emptied = true;
     }
   }
 
@@ -61,7 +69,7 @@ function boxOpenBeat(): Beat {
   }
 
   function props(): readonly PropView[] {
-    return [{ id: 'box', state: opening ? 'open' : 'shut', x: AT.x, z: AT.z, yaw: PROP_YAW }];
+    return [{ id: 'box', state: opening || emptied ? 'open' : 'shut', x: AT.x, z: AT.z, yaw: PROP_YAW }];
   }
 
   function hud(c: StoryCtx): Partial<StoryHud> {

@@ -25,6 +25,7 @@ import { makeRescueBeats } from './rescue';
 import { restBeat } from './rest';
 import { makeRootBeats } from './roots';
 import { sapBeat } from './sap';
+import { truckBeat } from './truck';
 import { makeWhisperBeats } from './whisper';
 
 /**
@@ -39,7 +40,7 @@ export function makeBeats(): Beat[] {
   return [
     gun, gunBoxBeat(), falseNameBeat(),
     ...makeOpeningBeats(), ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(), countBeat(), twentyFirstBeat(), ...makeWhisperBeats(),
-    ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), ...makeCouncilBeats(), ...makeExitBeats(), memoriesBeat(), oldCampBeat(),
+    ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), ...makeCouncilBeats(), ...makeExitBeats(), memoriesBeat(), oldCampBeat(), truckBeat(),
     homeBeat(deep), burrowBeat(deep, () => gun.line()), climbBeat(), sapBeat(), giveBackBeat(deep),
     ...makeFeatBeats(), restBeat(),
   ];

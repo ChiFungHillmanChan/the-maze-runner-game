@@ -98,10 +98,10 @@ test('stage 4: the twenty-first follows the count', () => {
   expect(ids.slice(ids.indexOf('count'), ids.indexOf('count') + 2)).toEqual(['count', 'twentyfirst']);
 });
 
-test("stage 5: the memories and the old camp step before the deep's beats and the feats", () => {
+test("stage 5: the memories and the old camp step before the truck, the deep's beats and the feats", () => {
   const ids = makeBeats().map((b) => b.id);
   const at = ids.indexOf('memories');
-  expect(ids.slice(at, at + 3)).toEqual(['memories', 'oldcamp', 'deep.home']);
+  expect(ids.slice(at, at + 4)).toEqual(['memories', 'oldcamp', 'truck', 'deep.home']);
 });
 
 test("stage 10: the lantern needs every beat's yes, and is free with none", () => {
@@ -127,6 +127,12 @@ test("stage 10: the gun line's beat hands out its line: null before the gun is t
   gun.step(ctx, [{ kind: 'sceneDone', id: 'gunTaken', skipped: false }], []);
   expect(gun.line()).toMatchObject({ phase: 'block' });
   expect(gunLineBeat(newDeep()).line()).toBeNull();
+});
+
+test('stage 9: the truck steps right after the old camp, before the feats', () => {
+  const ids = makeBeats().map((b) => b.id);
+  expect(ids[ids.indexOf('oldcamp') + 1]).toBe('truck');
+  expect(ids.indexOf('truck')).toBeLessThan(ids.indexOf('feats'));
 });
 
 test("stage 7: the stolen-gun line's beats step first, so its staging and HUD win", () => {

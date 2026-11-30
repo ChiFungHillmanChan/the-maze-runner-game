@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { worldToCell } from '../../src/core/grid';
 import type { RunState } from '../../src/core/rules';
@@ -16,7 +16,10 @@ import { newDeep, type DeepState } from '../../src/story/deep';
 import { exitSites, standLayout } from '../../src/story/exitStand';
 import { blockSpots, blockTargets, newGunLine } from '../../src/story/gunLine';
 import { memoryId, mission } from '../../src/story/ids';
+import { KEY_PROMPT, KEY_VERB, SELF_TALK, SHUT_TOAST } from '../../src/story/keypad';
+import { GUN_SCENES } from '../../src/story/scenes/gun';
 import { newStory } from '../../src/story/state';
+import { BACK, KEYPAD_HINT, KEYPAD_TITLE, KEY_IT, STEP_AWAY } from '../../src/ui/boxKeypad';
 
 // The stolen-gun line end to end (stage 7, Task 5; Review Focus 3 and 4): the block, the flight, the door, and the three
 // ways it ends. Ending 6 is only ever one cue, after a silence: nothing is said, shown or offered on the way to it.
@@ -322,16 +325,50 @@ describe('the way down is a way on (stage 10)', () => {
 });
 
 describe('the copy', () => {
-  /** Stage 7's files that could name ending 6's subject: those on this branch are scanned, comments included. */
+  /**
+   * Stage 7's files that could name ending 6's subject, comments included: the line and its beat, the keypad's rules, beat,
+   * scenes, panel and prompt, the last bullet's sequence and the fade it runs on, and the run that wires them. Every one
+   * is on the branch now, so none is skipped.
+   */
   const FILES = [
-    'src/story/gunLine.ts', 'src/story/keypad.ts', 'src/story/beats/gunBox.ts', 'src/story/beats/gunLine.ts', 'src/story/scenes/gun.ts',
-    'src/game/lastBullet.ts',
+    'src/story/gunLine.ts', 'src/story/keypad.ts', 'src/story/falseName.ts',
+    'src/story/beats/gunBox.ts', 'src/story/beats/gunLine.ts', 'src/story/beats/falseName.ts', 'src/story/beats/box.ts', 'src/story/scenes/gun.ts',
+    'src/game/lastBullet.ts', 'src/game/keypadPrompt.ts', 'src/game/story.ts', 'src/game/storyHost.ts', 'src/game/Game.ts',
+    'src/ui/boxKeypad.ts', 'src/ui/overlays.ts', 'src/ui/styles/13-name-end.css',
   ];
+  /** The one place that names it (spec 10.6): the content notice, its words and its seen key. */
+  const NOTICE = ['src/ui/contentNotice.ts', 'src/core/notice.ts'];
   const SUBJECT = /\b(suicid\w*|self[- ]?(harm|shot|inflicted)|(shoots?|shot|kills?|killed|turns? the gun on)\s+(yourself|myself|himself|herself|themselves))\b/i;
+  /** What a text could offer it with: a choice, a prompt or a line about the last bullet. */
+  const OFFER = /\b(last bullet|one bullet left|end it|for yourself|on yourself|at yourself)\b/i;
+
+  /** Every file under `dir`, by its path from the repo's root. */
+  const filesUnder = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? filesUnder(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
 
   test('ending 6 is never named: only "ending 6" and "never shown" (Review Focus 4)', () => {
-    const there = FILES.filter((f) => existsSync(f));
-    expect(there).toEqual(expect.arrayContaining(['src/story/gunLine.ts', 'src/story/beats/gunLine.ts']));
-    for (const f of there) expect(readFileSync(f, 'utf8'), f).not.toMatch(SUBJECT);
+    for (const f of [...FILES, ...NOTICE]) expect(existsSync(f), f).toBe(true);
+    for (const f of FILES) expect(readFileSync(f, 'utf8'), f).not.toMatch(SUBJECT);
+  });
+
+  test('the whole game besides: no source file names it but the content notice, which does', () => {
+    const sources = filesUnder('src').filter((f) => /\.(ts|css|html|json)$/.test(f));
+    expect(sources.length).toBeGreaterThan(200);
+    expect(sources).toEqual(expect.arrayContaining([...FILES, ...NOTICE]));
+    const naming = [...sources, 'index.html'].filter((f) => SUBJECT.test(readFileSync(f, 'utf8')));
+    expect(naming.sort()).toEqual([...NOTICE].sort());
+  });
+
+  test('no text the player reads offers it: no prompt, verb, toast, objective, subtitle or button of the line, the keypad or the box', () => {
+    const read = [
+      BLOCK_OBJECTIVE, FLIGHT_OBJECTIVE, DOOR_OBJECTIVE, OUT_OBJECTIVE, ...Object.values(PUT_DOWN), ...Object.values(LEAVE_ALONE),
+      KEY_PROMPT, KEY_VERB, SHUT_TOAST, SELF_TALK, KEYPAD_TITLE, KEYPAD_HINT, KEY_IT, STEP_AWAY, BACK,
+      ...Object.values(GUN_SCENES).flatMap((s) => s!.lines.map((l) => l.text)),
+    ];
+    expect(read.length).toBeGreaterThan(18);
+    for (const text of read) {
+      expect(text).not.toMatch(SUBJECT);
+      expect(text).not.toMatch(OFFER);
+    }
   });
 });

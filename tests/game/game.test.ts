@@ -22,14 +22,26 @@ import { becomeRunner, grantForecast } from '../../src/people/runner';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { hasFlag, setFlag } from '../../src/people/state';
 import type { Beat, Ending, ExitEndingNo, PropView, StoryCue, StoryInput, StoryRules } from '../../src/story/beat';
-import { MISSION_IDS, mission, type MissionId } from '../../src/story/ids';
+import { F, MISSION_IDS, mission, type MissionId } from '../../src/story/ids';
 import { newStory } from '../../src/story/state';
 import type { EndingsBook, ReachedEnding } from '../../src/story/book';
 import { endingTitle, type EndingNo } from '../../src/story/endings';
 import { OWN_HUSK, huskOf } from '../../src/people/husks';
 import { burntFlag } from '../../src/people/breakables';
 import { BURN_SECONDS } from '../../src/game/breaks';
+import { TRUCK_HOME, YARD_EDGE, jamPose, seatOf, shutOutSpot, type TruckPose } from '../../src/core/truck';
+import type { Interaction } from '../../src/game/interact';
+import { BARRED, CLOSING_OUT, JAMMED } from '../../src/game/truck';
 import { LOOK_RATE } from '../../src/game/player';
+import { END_AFTER, SHOT_AFTER } from '../../src/game/lastBullet';
+import { canvasClickLocks } from '../../src/game/pause';
+import type { StoryParts } from '../../src/game/storyHost';
+import { makeBoxBeats } from '../../src/story/beats/box';
+import { gunBoxBeat } from '../../src/story/beats/gunBox';
+import { gunLineBeat } from '../../src/story/beats/gunLine';
+import { boxPassword, boxSite } from '../../src/story/box';
+import { TRAPPED_SECONDS, blockSpots } from '../../src/story/gunLine';
+import { BOX_LID_OPEN } from '../../src/render/storyProps';
 import { controlsShown } from '../../src/game/touch';
 import { GUN_RECOIL, type ShotTarget } from '../../src/story/gun';
 import { FIRE_HINT } from '../../src/ui/gunHud';
@@ -79,23 +91,32 @@ const fakes = vi.hoisted(() => {
       this.isOpen = false;
     }
   }
-  /** The fade: it holds its callback until a test lets the black come (finish). */
+  /**
+   * The fade: it holds its callback until a test lets the black come (finish). With stage 7's options (BlackoutOpts) the
+   * second piece of work follows the first, and a black that stays is still up after both.
+   */
   class Blackout {
     active = false;
-    /** The caption it was last started with. */
+    /** The caption, the fade out's seconds and the options it was last started with. */
     caption: string | null = null;
+    seconds = 0;
+    opts: { cut?: boolean; stay?: boolean; then?: { after: number; work: () => void } } = {};
     private done: (() => void) | null = null;
-    start(_seconds: number, done: () => void, caption: string | null = null): void {
+    start(seconds: number, done: () => void, caption: string | null = null, opts: Blackout['opts'] = {}): boolean {
       this.active = true;
       this.done = done;
       this.caption = caption;
+      this.seconds = seconds;
+      this.opts = opts;
+      return true;
     }
     step(): void {}
     finish(): void {
-      const done = this.done;
+      const done = this.done, then = this.opts.then;
       this.done = null;
-      this.active = false;
+      this.active = this.opts.stay === true;
       done?.();
+      then?.work();
     }
   }
   /** What Game's dispose frees, in the order it frees it. */
@@ -153,7 +174,14 @@ const fakes = vi.hoisted(() => {
     readonly dialogue = new Panel();
     readonly board = new Board();
     readonly blackout = new Blackout();
-    readonly touchSource = { engaged: true, release() {}, show() {}, setUse() {}, setCrouched() {} };
+    readonly touchSource = {
+      engaged: true, release() {}, show() {}, setUse() {}, setCrouched() {},
+      /** Each call of the truck's (stage 9): seated, Crouch is hidden. */
+      driving: [] as boolean[],
+      setDriving(on: boolean): void {
+        this.driving.push(on);
+      },
+    };
     readonly journal = {
       isOpen: false, drawing: false, marks: [] as number[][], tab: 'map', setMarks() {}, onMarksChanged: (_s: unknown) => {}, close() {},
       onPenDone: (_h: unknown) => {},
@@ -315,6 +343,30 @@ const fakes = vi.hoisted(() => {
     }
     dispose(): void {}
   }
+  /** The box's keypad (ui/boxKeypad, stage 7), which needs a DOM: whether it is open, and the code a test keys (null: Step away or Escape). */
+  class Pad {
+    static last: Pad | null = null;
+    isOpen = false;
+    disposed = 0;
+    private done: ((code: string | null) => void) | null = null;
+    constructor() {
+      Pad.last = this;
+    }
+    open(onDone: (code: string | null) => void): void {
+      this.isOpen = true;
+      this.done = onDone;
+    }
+    /** Shut first, then the caller hears, as the pad does. */
+    key(code: string | null): void {
+      const done = this.done;
+      this.done = null;
+      this.isOpen = false;
+      done?.(code);
+    }
+    dispose(): void {
+      this.disposed++;
+    }
+  }
   /**
    * The run's beats: none by default, so a test of the rest never plays the opening; `make` stands in the beats a test
    * wants (the story's own: `real`). `made` counts the sets built.
@@ -328,7 +380,12 @@ const fakes = vi.hoisted(() => {
   const kits = {
     made: [] as { renderer: unknown; disposed: number; freedFirst: string[] | null }[], finish: false, throwOnDispose: false, real: false,
   };
-  return { Ui, Input, Control, Overlay, Names, freed, story, kits };
+  /**
+   * The soundscape's last frame, as it stood when given (Game refreshes one frame in place): null before the first; how
+   * many frames it was given, and how often it was stopped.
+   */
+  const sound = { last: null as { silentSteps: boolean; hidden: boolean } | null, updates: 0, stops: 0 };
+  return { Ui, Input, Control, Overlay, Names, Pad, freed, story, kits, sound };
 });
 
 vi.mock('../../src/story/beats/index', async (orig) => {
@@ -343,6 +400,7 @@ vi.mock('../../src/story/beats/index', async (orig) => {
   };
 });
 vi.mock('../../src/ui/nameEntry', async (orig) => ({ ...(await orig<object>()), NameEntry: fakes.Names }));
+vi.mock('../../src/ui/boxKeypad', async (orig) => ({ ...(await orig<object>()), BoxKeypad: fakes.Pad }));
 
 vi.mock('../../src/game/gameUi', async (orig) => ({ ...(await orig<object>()), GameUi: fakes.Ui }));
 vi.mock('../../src/game/input', async (orig) => ({ ...(await orig<object>()), Input: fakes.Input }));
@@ -350,7 +408,15 @@ vi.mock('../../src/game/runControl', () => ({ RunControl: fakes.Control }));
 vi.mock('../../src/ui/debug', async (orig) => ({ ...(await orig<object>()), DebugOverlay: fakes.Overlay }));
 vi.mock('../../src/audio/soundscape', async (orig) => ({
   ...(await orig<object>()),
-  Soundscape: class { update(): void {} stop(): void {} },
+  Soundscape: class {
+    update(f: { silentSteps: boolean; hidden: boolean }): void {
+      fakes.sound.last = { ...f };
+      fakes.sound.updates++;
+    }
+    stop(): void {
+      fakes.sound.stops++;
+    }
+  },
 }));
 vi.mock('../../src/render/scene', async (orig) => {
   const THREE = await import('three');
@@ -458,7 +524,7 @@ function rig(over: {
      * At each compile: whether the scene held the cage's car, a bed's mesh and the goats (the late meshes, jank-yard), and
      * the guide's trail (its root, which must be in from the first compile: guide review I2).
      */
-    compiledWith: [] as { cageCar: boolean; bed: boolean; goats: boolean; trail: boolean; glow: boolean; breaks: boolean }[],
+    compiledWith: [] as { cageCar: boolean; bed: boolean; goats: boolean; trail: boolean; glow: boolean; breaks: boolean; truck: boolean }[],
     compileAsync(scene: THREE.Object3D): Promise<void> {
       this.compiled++;
       const beds = scene.getObjectByName('beds');
@@ -469,6 +535,8 @@ function rig(over: {
         glow: scene.getObjectByName(GLOW_NAME) !== undefined, // stage 4: the glow layer, from the first compile
         // stage 8: the pieces' layer, the chips and the fire, by the last compile
         breaks: ['breakables', 'breakDebris', 'breakFire'].every((n) => scene.getObjectByName(n) !== undefined),
+        // stage 9: the truck, her body and her posts (hidden), by the last compile
+        truck: ['truck', 'truckBody', 'truckPosts'].every((n) => scene.getObjectByName(n) !== undefined),
       });
       return Promise.resolve();
     },
@@ -516,11 +584,14 @@ afterEach(() => {
   fakes.freed.splice(0);
   fakes.story.make = null;
   fakes.Names.last = null;
+  fakes.Pad.last = null;
   fakes.kits.made.splice(0);
   fakes.kits.finish = false;
   fakes.kits.throwOnDispose = false;
   fakes.kits.real = false;
   fakes.Input.fail = null;
+  fakes.sound.last = null;
+  fakes.sound.updates = fakes.sound.stops = 0;
 });
 
 /** A run system that records the frames it steps on and the dawns it hears. */
@@ -636,8 +707,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the people, the duties, base life, the runner test, the cutscenes, the story, the glow and the breaks
-    expect(own).toHaveLength(8);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the people, the duties, base life, the runner test, the cutscenes, the story, the glow, the breaks and the truck
+    expect(own).toHaveLength(9);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -948,7 +1019,7 @@ describe("jank-yard: the run's compile takes in the meshes its build adds after 
       const r = rig({ characters: characters() });
       await Promise.resolve(); // the kit's answer, had it one, comes a microtask on: no second compile from the people
       // The early one, overlapping the build: the guide's trail is in it already (its program built before any frame).
-      expect(r.renderer.compiledWith[0]).toEqual({ cageCar: false, bed: false, goats: false, trail: true, glow: true, breaks: false });
+      expect(r.renderer.compiledWith[0]).toEqual({ cageCar: false, bed: false, goats: false, trail: true, glow: true, breaks: false, truck: false });
       expect(r.renderer.compiledWith[0].trail).toBe(true);
       expect(r.renderer.compiledWith.every((c) => c.trail)).toBe(true);
       expect(r.renderer.compiledWith.some((c) => c.cageCar && c.bed && c.goats)).toBe(true);
@@ -2528,5 +2599,520 @@ describe('stage 6, Task 9: the root walls, the box and the stand join the run', 
     expect(r.ended).toHaveLength(1);
     expect(r.ended[0]).toMatchObject({ won: true, endingNo: 2, retry: true });
     expect(r.writes()).toBe(written);
+  });
+});
+
+describe('stage 9, Task 7: the truck joins the run', () => {
+  const DRIVE: Interaction = { kind: 'truck', act: 'drive', prompt: 'Drive the truck', verb: 'Drive' };
+  const OUT: Interaction = { kind: 'truck', act: 'out', prompt: 'Get out', verb: 'Get out' };
+  const truckUse = (r: ReturnType<typeof rig>): boolean => (r.ui.use as Interaction | null)?.kind === 'truck';
+
+  /**
+   * A run in play, on day 3 at 100 s of the day, whose player has learned to drive (m.drivelesson): `placeCamera` spies
+   * on the view's camera for a scene or the chase, and `sit` takes the driver's seat with her at `pose` (her bay by
+   * default), as a Use at her cab does.
+   */
+  const driver = (r = rig()) => {
+    const g = r.game;
+    r.tick(0);
+    g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
+    r.tick();
+    g.people.story.flags['m.drivelesson'] = 1;
+    const placeCamera = vi.fn();
+    Object.assign(g.view, { placeCamera, dimLights() {} });
+    const frame = (): StepFrame => ({ dt: 0, tp: g.clock.timePoint(), jumped: false, input: {}, player: g.player, target: null }) as unknown as StepFrame;
+    const sit = (pose: TruckPose = TRUCK_HOME): void => {
+      expect(g.truck.use(DRIVE, frame())).toBe(true);
+      Object.assign(g.truck.pose, pose);
+      Object.assign(g.player, seatOf(g.truck.pose, 'driver'), { yaw: pose.yaw });
+    };
+    /** `n` frames of play with the stick held forward. */
+    const forward = (n: number, each: () => void = () => {}): void => {
+      for (let i = 0; i < n; i++) {
+        r.input.next = { forward: 1 };
+        r.tick();
+        each();
+      }
+    };
+    return { r, g, placeCamera, frame, sit, forward };
+  };
+
+  test('game.truck is the last of the run systems, after the breaks', () => {
+    const g = rig().game;
+    expect(g.systems.at(-1)).toBe(g.truck);
+    expect(g.systems.indexOf(g.truck)).toBeGreaterThan(g.systems.indexOf(g.breaks));
+  });
+
+  test("the last compile's scene holds the truck, her body and her posts, the posts hidden; she stands in her bay", () => {
+    const r = rig();
+    expect(r.renderer.compiledWith.at(-1)!.truck).toBe(true);
+    expect(r.game.view.scene.getObjectByName('truckPosts')!.visible).toBe(false);
+    expect(r.game.truck.pose).toEqual({ ...TRUCK_HOME, speed: 0 });
+  });
+
+  test("dispose takes 'truck' out of the scene", () => {
+    const g = rig().game;
+    const scene = g.view.scene;
+    expect(scene.getObjectByName('truck')).toBeDefined();
+    g.dispose();
+    expect(scene.getObjectByName('truck')).toBeUndefined();
+  });
+
+  test("her hooks are the run's own (Review Focus 5): the ram is the breaks', the lure the night's for every Husk in reach, her words the cutscenes' strip", () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    const host = g.truck.host;
+    const ram = vi.spyOn(g.breaks, 'ram').mockReturnValue(['pen.gate']);
+    expect(host.ram(1, 2, 1.6)).toEqual(['pen.gate']);
+    expect(ram).toHaveBeenCalledWith(1, 2, 1.6);
+    const lure = vi.spyOn(g.night, 'lure').mockImplementation(() => {});
+    host.lure(0, 72, 60);
+    expect(lure).toHaveBeenCalledWith(0, 72, 60, false);
+    const say = vi.spyOn(g.cutscene, 'say').mockImplementation(() => {});
+    host.say('lio', 'Hold on.');
+    expect(say).toHaveBeenCalledWith('lio', 'Hold on.');
+    host.notify('The truck.');
+    expect(r.ui.toasts.at(-1)).toBe('The truck.');
+    expect(host.touch).toBe(r.ui.touchSource);
+    expect(host.crowd).toBe(g.peopleSystem);
+    expect(host.people).toBe(g.people);
+    expect(host.timePoint()).toEqual(g.clock.timePoint());
+  });
+
+  test("her death is a catch (Review Focus 4): the death's caption on the black, then ending 10 in the book, one catch counted and the dawn's reload", () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    const caught = g.run.caught, day = hudDay(g.clock.timePoint());
+    g.truck.host.die();
+    expect(r.ui.blackout.active).toBe(true);
+    expect(r.ui.blackout.caption).toBe(DEATH_CAPTION);
+    r.ui.blackout.finish();
+    expect(r.endings).toEqual([{ n: 10, day }]);
+    expect(g.run.caught).toBe(caught + 1);
+    expect(r.deaths).toEqual([g.lastSave]);
+  });
+
+  test("by her cab Use offers the drive, and takes the seat; seated, the stick is hers: nobody walks, no footsteps sound and the frame is filmed from behind her; out again, the eye's own view", () => {
+    const { r, g, placeCamera, forward } = driver();
+    Object.assign(g.player, { x: -34, z: 42.6, yaw: Math.PI / 2 }); // by the driver's door, facing her
+    r.tick();
+    expect(r.ui.use).toEqual(DRIVE);
+    expect(placeCamera).not.toHaveBeenCalled(); // on foot and out of a scene: the eye's own view
+    expect(fakes.sound.last?.silentSteps).toBe(false);
+    r.input.next = { interact: true };
+    r.tick();
+    expect(g.truck.seated).toBe(true);
+    expect(r.ui.touchSource.driving).toEqual([true]);
+    // Seated, nobody crouches or sprints either: the walk's keys are held off the player (the look alone is theirs).
+    r.input.next = { crouch: true };
+    r.tick();
+    r.input.next = { forward: 1, sprint: true };
+    r.tick();
+    expect([g.player.crouched, g.player.noisy, g.player.stamina]).toEqual([false, false, 1]);
+    const drawn = placeCamera.mock.calls.length;
+    forward(10);
+    const seat = seatOf(g.truck.pose, 'driver');
+    expect(g.truck.pose.z).toBeLessThan(TRUCK_HOME.z); // she pulled away
+    expect(g.truck.pose.z).toBeGreaterThan(TRUCK_HOME.z - 0.2); // at her own pace: a walk would have gone 0.6 m
+    expect([g.player.x, g.player.z]).toEqual([seat.x, seat.z]); // the player rides at the seat
+    expect(r.ui.use).toEqual(OUT);
+    expect(fakes.sound.last?.silentSteps).toBe(true);
+    expect(placeCamera).toHaveBeenCalledTimes(drawn + 10);
+    expect(placeCamera).toHaveBeenLastCalledWith(g.truck.camera());
+    r.input.next = { interact: true };
+    r.tick();
+    expect(g.truck.seated).toBe(false);
+    expect(r.ui.touchSource.driving).toEqual([true, false]);
+    const after = placeCamera.mock.calls.length;
+    r.tick();
+    expect(placeCamera).toHaveBeenCalledTimes(after);
+    expect(fakes.sound.last?.silentSteps).toBe(false);
+  });
+
+  test("the gate trap in the run (spec 11.2; Review Focus 4): she wedges in a gate with you outside, no gate lets you back in, nothing frees her, night kills you (ending 10), and the reload from the dawn before has her in her bay and every gate open", () => {
+    const { r, g, sit, forward } = driver();
+    const dawn = g.lastSave;
+    // The jam: driven forward through the north gate, she wedges there with you on the maze side.
+    sit({ x: 0, z: -66.2, yaw: 0 });
+    g.truck.pose.speed = 7;
+    for (let i = 0; i < 60 && g.truck.jammed === null; i++) forward(1);
+    expect(g.truck.jammed).toBe('N');
+    expect(g.truck.barred).toBe(true);
+    expect(g.truck.seated).toBe(false);
+    expect(g.truck.pose).toEqual({ ...jamPose('N'), speed: 0 });
+    const spot = shutOutSpot('N');
+    expect([g.player.x, g.player.z, g.player.yaw]).toEqual([spot.x, spot.z, spot.yaw]);
+    expect(r.ui.toasts).toContain(JAMMED('N'));
+    // Her own gateway is plugged, and she offers no use from out here.
+    forward(90, () => {
+      expect(g.player.z).toBeLessThan(-YARD_EDGE);
+      expect(truckUse(r)).toBe(false);
+    });
+    // No way back in: the east gate stands open by day, and a walk through it is refused.
+    Object.assign(g.player, { x: YARD_EDGE + 3, z: 0, yaw: -Math.PI / 2 });
+    r.tick();
+    expect(g.player.x).toBe(YARD_EDGE + 3); // put there, not walked: a jump is no walk
+    forward(90, () => expect(g.player.x).toBeGreaterThan(YARD_EDGE));
+    expect(g.player.x).toBeLessThan(YARD_EDGE + 0.2); // stopped at the base's edge, not short of it
+    expect(r.ui.toasts.filter((t) => t === BARRED)).toHaveLength(1);
+    // Nothing frees her from outside.
+    expect(g.truck.jammed).toBe('N');
+    expect(g.truck.pose).toEqual({ ...jamPose('N'), speed: 0 });
+    // As the gates close she is dragged in from inside; the bar holds.
+    Object.assign(g.player, { x: YARD_EDGE + 6, z: 0 });
+    g.clock.jumpTo({ day: 3, phase: 'dusk', t: 46 });
+    r.tick();
+    expect(g.truck.pose).toEqual({ ...TRUCK_HOME, speed: 0 });
+    expect(g.truck.jammed).toBeNull();
+    expect(g.truck.barred).toBe(true);
+    expect(r.ui.toasts).toContain(CLOSING_OUT);
+    // Night outside: nothing before 20 s of it, then the death's fade, once.
+    g.clock.jumpTo(night(3, 19));
+    r.tick();
+    expect(r.ui.blackout.active).toBe(false);
+    g.clock.jumpTo(night(3, 20));
+    const caught = g.run.caught, day = hudDay(g.clock.timePoint());
+    r.tick();
+    expect(r.ui.blackout.active).toBe(true);
+    expect(r.ui.blackout.caption).toBe(DEATH_CAPTION);
+    r.ui.blackout.finish();
+    expect(r.endings).toEqual([{ n: 10, day }]);
+    expect(g.run.caught).toBe(caught + 1);
+    // The way out is the reload: the dawn's save holds nothing of the jam or the bar.
+    expect(r.deaths).toEqual([dawn]);
+    expect(JSON.stringify(dawn)).not.toMatch(/barred|jammed/);
+    g.stop();
+    const again = rig({ save: dawn, kv: r.kv }), g2 = again.game;
+    expect(g2.truck.barred).toBe(false);
+    expect(g2.truck.jammed).toBeNull();
+    expect(g2.truck.pose).toEqual({ ...TRUCK_HOME, speed: 0 });
+    again.tick(0);
+    again.tick();
+    Object.assign(g2.player, { x: YARD_EDGE + 3, z: 0, yaw: -Math.PI / 2 });
+    for (let i = 0; i < 90; i++) {
+      again.input.next = { forward: 1 };
+      again.tick();
+    }
+    expect(g2.player.x).toBeLessThan(YARD_EDGE - 1); // walked in at the east gate
+  });
+
+  test('a dawn lifts the bar and has her back in her bay (Decision 25), and its save holds nothing of either', () => {
+    const { r, g } = driver();
+    Object.assign(g.truck.pose, jamPose('E'));
+    g.truck.jammed = 'E';
+    g.truck.barred = true;
+    g.clock.jumpTo(night(3, 30));
+    Object.assign(g.player, { x: 0, z: 0 }); // inside, as a scene's place would have you: nothing kills you there
+    r.tick();
+    expect(r.ui.blackout.active).toBe(false);
+    expect(g.truck.barred).toBe(true);
+    (g as unknown as { flow(e: FlowEvent): void }).flow({ kind: 'sleep', night: 3 });
+    expect(g.truck.barred).toBe(false);
+    expect(g.truck.jammed).toBeNull();
+    expect(g.truck.pose).toEqual({ ...TRUCK_HOME, speed: 0 });
+    expect(g.lastSave.cycle).toBe(3);
+    expect(JSON.stringify(g.lastSave)).not.toMatch(/barred|jammed/);
+  });
+
+  test("the gun wins over the seat: once the story holds the gun up (stage 6's armed) the drive ends where it is, and the truck offers no use until the gun is down", () => {
+    const state = { armed: false };
+    fakes.story.make = () => [{
+      id: 'gun', step() {},
+      rules: (): Partial<StoryRules> => (state.armed ? { pace: 0, sprint: false, armed: true } : {}),
+      hud: () => (state.armed ? { gun: { bullets: 20, targets: [] as ShotTarget[] } } : {}),
+    } satisfies Beat];
+    const { r, g, placeCamera, sit, forward } = driver();
+    sit();
+    forward(5);
+    expect(g.truck.seated).toBe(true);
+    state.armed = true;
+    r.tick(); // the story's step takes the rule up
+    const drawn = placeCamera.mock.calls.length;
+    r.input.next = { fire: true, forward: 1 };
+    const fire = vi.spyOn(g.storySystem, 'fire');
+    r.tick(); // the first armed step: the drive ends before the gun's step
+    expect(g.storySystem.rules().armed).toBe(true);
+    expect(g.truck.seated).toBe(false);
+    expect(g.truck.pose.speed).toBe(0);
+    expect(r.ui.touchSource.driving).toEqual([true, false]);
+    expect(fire).toHaveBeenCalledTimes(1); // the seat no longer holds the gun's hand
+    expect(placeCamera).toHaveBeenCalledTimes(drawn); // the eye's own view again
+    expect(r.ui.gun.view).not.toBeNull();
+    // Stood down by her cab, in reach of it and facing it: no truck use while the gun is up.
+    g.player.yaw = Math.PI / 2;
+    for (let i = 0; i < 5; i++) {
+      r.input.next = { interact: true };
+      r.tick();
+      expect(truckUse(r)).toBe(false);
+      expect(g.truck.seated).toBe(false);
+    }
+    state.armed = false;
+    r.tick();
+    r.tick();
+    expect(r.ui.use).toEqual(DRIVE); // the gun down: her cab offers the drive again
+  });
+});
+
+describe("stage 7, Task 7: the box's keypad and the last bullet join the run", () => {
+  const partsOf = (g: Game): StoryParts => (g.storySystem as unknown as { p: StoryParts }).p;
+  const holding = (g: Game): boolean => g.systems.some((s) => s.holding?.() ?? false);
+  /** An audio that keeps the story's sounds it was asked for, in order, and does nothing else. */
+  const listening = () => {
+    const heard: string[] = [];
+    const audio = new Proxy({}, { get: (_t, key) => (key === 'story' ? (id: string) => void heard.push(id) : () => {}) });
+    return { heard, audio };
+  };
+  /** A music director that counts its frames and its stops. */
+  const counting = () => ({
+    updates: 0, stops: 0,
+    update(): void {
+      this.updates++;
+    },
+    stop(): void {
+      this.stops++;
+    },
+  });
+
+  /** A run whose one beat asks for the keypad on its first step, and keeps every code it hears. */
+  const padRig = () => {
+    const keyed: (string | null)[] = [];
+    let asked = false;
+    fakes.story.make = () => [{
+      id: 'asker',
+      step(_c, inputs, out) {
+        if (!asked) out.push({ kind: 'keypad' });
+        asked = true;
+        for (const i of inputs) if (i.kind === 'keyed') keyed.push(i.code);
+      },
+    } satisfies Beat];
+    const r = rig();
+    const release = vi.spyOn(r.input, 'releaseAll'), touch = vi.spyOn(r.ui.touchSource, 'release');
+    r.tick(0);
+    return { r, g: r.game, keyed, release, touch, pad: fakes.Pad.last! };
+  };
+
+  test('the keypad frees the mouse and lets go of every key and touch as it opens, holds time while it is up, and takes them back as it closes; its code reaches the beats', () => {
+    const { r, g, keyed, release, touch, pad } = padRig();
+    expect(pad.isOpen).toBe(true);
+    expect(release).toHaveBeenCalledOnce();
+    expect(touch).toHaveBeenCalledOnce();
+    expect(r.control.frees).toBe(1);
+    expect(r.control.locks).toBe(0);
+    expect(holding(g)).toBe(true); // time stands still while it is open, as under the name entry
+    pad.key('SLICO');
+    expect(release).toHaveBeenCalledTimes(2);
+    expect(touch).toHaveBeenCalledTimes(2);
+    expect(r.control.locks).toBe(1);
+    expect(holding(g)).toBe(false);
+    expect(keyed).toEqual([]); // the beats hear it on their next step
+    r.tick();
+    expect(keyed).toEqual(['SLICO']);
+  });
+
+  test('the keypad left with Escape, a press the browser may refuse the lock on: the pad holds nothing more, the run waits on the lost lock, and its click takes the lock back', () => {
+    const { r, g, keyed, pad } = padRig();
+    r.control.pause = 'talk'; // as RunControl has it while the pad holds time
+    r.tick();
+    pad.key(null); // Escape, or Step away
+    expect(r.control.locks).toBe(1); // asked for in that press, as any close asks
+    // Refused, nothing of the pad stands in a click's way: it holds no time, so the pause is the lost lock's ('focus', the
+    // pause menu's "Click to resume") and no talk's, and a click on the canvas takes the lock (canvasClickLocks).
+    const host = r.control.host as unknown as { holding(): boolean };
+    expect(host.holding()).toBe(false);
+    expect(canvasClickLocks(false, host.holding())).toBe(true);
+    r.control.pause = 'focus';
+    for (let i = 0; i < 5; i++) r.tick();
+    expect(keyed).toEqual([]); // held: the beats wait with the run
+    expect(r.control.locks).toBe(1); // and the run asks for nothing on its own, with no press to ask in
+    g.requestLock(); // the click: the pause menu's Resume (main.ts), as after any lost lock
+    expect(r.control.locks).toBe(2);
+    r.control.pause = null; // granted
+    r.tick();
+    expect(keyed).toEqual([null]); // play goes on, and the beats hear the pad was left
+    expect(holding(g)).toBe(false);
+  });
+
+  test("the story's parts hold the keypad and the last bullet; dispose frees the pad once it was built, and builds none to free", () => {
+    const first = rig().game;
+    expect(partsOf(first).keypad?.isOpen).toBe(false);
+    expect(typeof partsOf(first).lastBullet).toBe('function');
+    first.dispose();
+    expect(fakes.Pad.last).toBeNull(); // never opened: never built
+    const { g, pad } = padRig();
+    expect(partsOf(g).keypad?.isOpen).toBe(true);
+    g.dispose();
+    expect(pad.disposed).toBe(1);
+  });
+
+  /** A run whose one beat sends the cues a test pushes, with an audio that listens and a music that counts. */
+  const blackRig = () => {
+    const cues: StoryCue[] = [];
+    fakes.story.make = () => [{ id: 'cues', step: (_c, _i, out) => void out.push(...cues.splice(0)) } satisfies Beat];
+    const { heard, audio } = listening(), music = counting();
+    const r = rig({ audio, music });
+    r.tick(0);
+    r.tick();
+    return { r, g: r.game, cues, heard, music };
+  };
+
+  test('ending 6 is never shown (Review Focus 4): black from the first frame with no caption, every sound stopped for good, one shot, then the end screen over a black that never lifts', () => {
+    const { r, g, cues, heard, music } = blackRig();
+    const b = r.ui.blackout;
+    const start = vi.spyOn(b, 'start'), endTalk = vi.spyOn(g.peopleSystem, 'endTalk'), closeOverlays = vi.spyOn(r.ui, 'closeOverlays');
+    const toasts = [...r.ui.toasts], day = hudDay(g.clock.timePoint());
+    expect(loadSlot(r.kv, 3)).not.toBeNull();
+    expect([fakes.sound.updates, music.updates].every((n) => n > 0)).toBe(true); // the run sounds, until now
+    const sounded = [fakes.sound.updates, music.updates];
+    cues.push({ kind: 'lastBullet' });
+    r.tick();
+    // The black, before anything is heard: a cut that stays, with no caption, the talk ended and the overlays shut.
+    expect(b.active).toBe(true);
+    expect(b.caption).toBeNull();
+    expect(b.seconds).toBe(SHOT_AFTER);
+    expect(b.opts).toEqual({ cut: true, stay: true, then: { after: END_AFTER, work: expect.any(Function) } });
+    expect([SHOT_AFTER, END_AFTER]).toEqual([1.5, 2.5]);
+    expect(endTalk).toHaveBeenCalledOnce();
+    expect(closeOverlays).toHaveBeenCalledOnce();
+    expect([fakes.sound.stops, music.stops]).toEqual([1, 1]);
+    expect(heard).toEqual([]);
+    expect(r.ui.toasts).toEqual(toasts);
+    // From that first frame on nothing is told to sound again: the music's director would start afresh on a frame.
+    for (let i = 0; i < 20; i++) r.tick(100);
+    expect([fakes.sound.updates, music.updates]).toEqual(sounded);
+    expect(r.ui.use).toBeNull();
+    // A second cue while it is up starts nothing more, and stops nothing twice.
+    partsOf(g).lastBullet!();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect([fakes.sound.stops, music.stops]).toEqual([1, 1]);
+    expect([r.ended, r.endings, heard]).toEqual([[], [], []]);
+    b.finish(); // the 1.5 s of silence, then the 2.5 s after the shot
+    expect(heard).toEqual(['shot']); // the one gunshot, and nothing else
+    expect(r.endings).toEqual([{ n: 6, day }]);
+    expect(r.ended).toHaveLength(1);
+    expect(r.ended[0]).toMatchObject({ won: false, endingNo: 6, retry: false, first: true });
+    expect(loadSlot(r.kv, 3)).toBeNull(); // a final ending: the slot is cleared
+    expect(r.deaths).toEqual([]); // and nothing reloads
+    expect(b.active).toBe(true); // the black never lifts under the end screen
+    expect(b.caption).toBeNull();
+    expect(r.ui.toasts).toEqual(toasts);
+    for (let i = 0; i < 5; i++) r.tick(100);
+    expect(heard).toEqual(['shot']);
+    expect(music.updates).toBe(sounded[1]);
+  });
+
+  test('a fade already up wins (a catch): the last bullet starts nothing, stops no sound and ends nothing', () => {
+    const { r, g, heard, music } = blackRig();
+    (g as unknown as { onCaught(): void }).onCaught();
+    expect(r.ui.blackout.caption).toBe(DEATH_CAPTION);
+    const start = vi.spyOn(r.ui.blackout, 'start');
+    partsOf(g).lastBullet!();
+    expect(start).not.toHaveBeenCalled();
+    expect([fakes.sound.stops, music.stops]).toEqual([0, 0]);
+    const frames = music.updates;
+    r.tick();
+    expect(music.updates).toBe(frames + 1); // the run still sounds under the catch's fade
+    r.ui.blackout.finish();
+    expect(heard).toEqual([]);
+    expect(r.endings.map((e) => e.n)).toEqual([10]); // the catch's own ending, and its reload
+    expect(r.deaths).toHaveLength(1);
+    expect(r.ended).toEqual([]);
+  });
+
+  test('the line end to end, on a first play: the right password hands you the gun and leaves the box open and empty; Ivo shot with no way out is 3 s of nothing, then the black, one shot and ending 6', () => {
+    fakes.story.make = () => [gunLineBeat(), gunBoxBeat(), ...makeBoxBeats()];
+    const { heard, audio } = listening(), music = counting();
+    const r = rig({ audio, music }), g = r.game, b = r.ui.blackout;
+    setFlag(g.people, F.boxSet, 1); // the five set the box; nothing else is done, and the book holds no ending 5 or 6
+    r.tick(0);
+    g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
+    r.tick();
+    // The scene's overlay (DOM) aside, its props go through as the game sends them: the box's lid among them.
+    vi.spyOn(g as unknown as { showScene(f: unknown): void }, 'showScene').mockImplementation(() => {});
+    Object.assign(g.view, { placeCamera() {}, dimLights() {} });
+    const lidUp = (): boolean => g.view.scene.getObjectByName('story-box-lid')?.rotation.x === -BOX_LID_OPEN;
+    expect(g.view.scene.getObjectByName('story-box-lid')?.rotation.x).toBe(0); // shut, and drawn
+
+    // At the box, by day: the keypad is the use, and the right password is keyed.
+    Object.assign(g.player, boxSite().spot);
+    r.tick();
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'keyBox' });
+    r.input.next = { interact: true };
+    r.tick();
+    const pad = fakes.Pad.last!;
+    expect(pad.isOpen).toBe(true);
+    pad.key(boxPassword(g.story.name));
+    r.tick();
+    expect(g.cutscene.playingId).toBe('gunTaken');
+    expect(r.ui.toasts).toEqual([]);
+
+    // The scene, watched to its end: once the lid is up it never comes down again, on any frame, to the run's end.
+    let lifted = 0, frame = 0;
+    const draws = (pause: string | null, n: number, until: () => boolean = () => false): void => {
+      r.control.pause = pause;
+      for (let i = 0; i < n && !until(); i++, frame++) {
+        r.tick(100);
+        if (lifted > 0) expect(lidUp(), `frame ${frame}`).toBe(true);
+        else if (lidUp()) lifted = frame;
+      }
+    };
+    draws('scene', 400, () => !g.cutscene.filming());
+    expect(g.cutscene.filming()).toBe(false);
+    expect(lifted).toBeGreaterThan(0); // the scene lifts it, at its chains
+    expect(heard).toEqual(['chains']);
+
+    // The block: armed and still, turned to the yard, Ivo in your way; the box behind you stays open, and empty.
+    draws(null, 3);
+    expect(g.storySystem.props().filter((p) => p.id === 'box').map((p) => p.state)).toEqual(['open']);
+    expect(g.storySystem.rules()).toMatchObject({ armed: true, pace: 0, holdNight: true, sleep: false });
+    const { you, blocker } = blockSpots();
+    expect([g.player.x, g.player.z]).toEqual([you.x, you.z]);
+    expect((r.ui.storyView as { hud: { gun: { bullets: number; targets: ShotTarget[] } } }).hud.gun).toEqual({
+      bullets: 20, targets: [{ kind: 'person', id: 'ivo', x: blocker.x, z: blocker.z }],
+    });
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'putDown' }); // the one use: the gun put down
+
+    // Ivo shot: a cut to black with no caption, and he is gone when it lifts. The way out is not known.
+    const written = r.writes();
+    r.input.next = { fire: true };
+    draws(null, 1);
+    expect(heard).toEqual(['chains', 'shot']);
+    expect(b.active).toBe(true);
+    expect([b.caption, b.opts]).toEqual([null, {}]);
+    b.finish();
+    expect(b.active).toBe(false);
+
+    // No way on: nothing is said, shown or offered, for TRAPPED_SECONDS. Then the black, and nothing was chosen.
+    let quiet = 0;
+    for (; quiet < 60 && !b.active; quiet++) {
+      draws(null, 1);
+      if (b.active) break;
+      expect(r.ui.use, `frame ${frame}`).toBeNull();
+      const hud = (r.ui.storyView as { hud: { objective: string | null; items: string | null; gun?: unknown } }).hud;
+      expect([hud.objective, hud.items, hud.gun ?? null], `frame ${frame}`).toEqual([null, null, null]);
+      expect(r.ui.gun.view).toBeNull();
+    }
+    expect(quiet * 0.1).toBeGreaterThan(TRAPPED_SECONDS - 0.25);
+    expect(quiet * 0.1).toBeLessThan(TRAPPED_SECONDS + 0.25);
+    expect(b.active).toBe(true);
+    expect([b.caption, b.seconds, b.opts]).toEqual([null, SHOT_AFTER, { cut: true, stay: true, then: { after: END_AFTER, work: expect.any(Function) } }]);
+    expect([fakes.sound.stops, music.stops]).toEqual([1, 1]);
+    expect(heard).toEqual(['chains', 'shot']); // nothing yet
+    expect(r.ui.toasts).toEqual([]);
+    const sounded = music.updates;
+    draws(null, 20); // under the black: no use, no sound, no save
+    expect(r.ui.use).toBeNull();
+    expect(music.updates).toBe(sounded);
+    const day = hudDay(g.clock.timePoint());
+    b.finish();
+    expect(heard).toEqual(['chains', 'shot', 'shot']); // the one gunshot
+    expect(r.endings).toEqual([{ n: 6, day }]);
+    expect(r.ended).toHaveLength(1);
+    expect(r.ended[0]).toMatchObject({ won: false, endingNo: 6, retry: false });
+    expect(r.deaths).toEqual([]);
+    expect(r.writes()).toBe(written); // the line wrote no save
+    expect(loadSlot(r.kv, 3)).toBeNull();
+    expect(b.active).toBe(true);
+    expect(r.ui.toasts).toEqual([]);
   });
 });

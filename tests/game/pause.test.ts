@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import {
   HELD_REDRAW_MS, HeldRedraw, LOCK_WAIT_MS, LockWait, PauseWatch, canvasClickLocks, pauseKeyLetsGo, pauseReason, runLocked, soundHeld, viewHeld,
 } from '../../src/game/pause';
@@ -332,4 +332,68 @@ test('holding Esc in a scene opens no menu: the run waits for a click once the s
   expect(pauseKeyLetsGo(true, 'scene')).toBe(false);
   expect(pauseKeyLetsGo(false, null)).toBe(false); // the desktop's lock does that itself
   expect(controlsShown(true, 'scene', false)).toBe('skip'); // and the Pause button is not up to be tapped
+});
+
+/**
+ * A RunControl on a stand-in page that keeps its listeners, with a panel that takes the keyboard and holds time while it
+ * is up (the box's keypad, as the name entry): `fire` sends the page an event, `asked` counts the lock requests, and
+ * `paused` is every reason the session was told, in order.
+ */
+function heldControl() {
+  const s = { holding: false, asked: 0 };
+  const listeners = new Map<string, () => void>();
+  const target = {
+    addEventListener: (type: string, fn: () => void) => void listeners.set(type, fn), removeEventListener() {},
+    hidden: false, exitPointerLock() {}, pointerLockElement: null, hasFocus: () => true,
+  };
+  const canvas = { ...target, ownerDocument: target } as unknown as HTMLCanvasElement;
+  const input = { locked: true, flush() {}, requestLock: () => void s.asked++ };
+  const ui = {
+    journal: { drawing: false }, exitPanel: { isOpen: false, winning: false }, setTouch() {}, touchSource: { engaged: false, show() {}, release() {} },
+    pageOverlay: { isOpen: false },
+  };
+  const paused: (string | null)[] = [];
+  const host = {
+    input, ui, audio: { suspend() {}, resume() {} }, hooks: { menuOpen: () => false, onPause: (reason: string | null) => void paused.push(reason) },
+    status: () => 'playing', escaping: () => false, holding: () => s.holding, filming: () => false, exitLive: () => false,
+  } as unknown as ControlHost;
+  const c = new RunControl(host, canvas, false);
+  return { c, s, input, paused, fire: (type: string) => listeners.get(type)!() };
+}
+
+test("the box's keypad left with Escape (stage 7): a lock the browser refuses that press lands on \"Click to resume\", and the click takes it", () => {
+  for (const answer of ['an error', 'no answer'] as const) {
+    const { c, s, input, paused, fire } = heldControl();
+    const now = vi.spyOn(performance, 'now').mockReturnValue(5000);
+    try {
+      expect(c.checkPause()).toBeNull();
+      // The pad opens: it holds time as a talk does, and frees the mouse.
+      s.holding = true;
+      input.locked = false;
+      expect(c.checkPause()).toBe('talk');
+      fire('click'); // a click beside the pad locks nothing while it is up
+      expect(s.asked).toBe(0);
+      // Escape shuts it: the pad holds no more, and its close asks for the lock in that press (Game's relock).
+      s.holding = false;
+      c.requestLock();
+      expect(s.asked).toBe(1);
+      expect(c.checkPause()).toBe('locking'); // the answer is waited for, with no pause menu
+      // Refused, since Escape is no gesture to lock on: by the page's own error, or by nothing at all for LOCK_WAIT_MS.
+      if (answer === 'an error') fire('pointerlockerror');
+      else now.mockReturnValue(5000 + LOCK_WAIT_MS);
+      expect(c.checkPause()).toBe('focus'); // the lost lock's pause: main.ts puts up the pause menu, "Click to resume"
+      expect(paused.at(-1)).toBe('focus');
+      // The click: the menu's Resume asks through the same door (Game.requestLock), as a click on the canvas does.
+      if (answer === 'an error') c.requestLock();
+      else fire('click');
+      expect(s.asked).toBe(2);
+      expect(c.checkPause()).toBe('focus'); // the menu stays up while the lock is pending
+      input.locked = true; // granted: a click is a gesture
+      fire('pointerlockchange');
+      expect(c.checkPause()).toBeNull();
+      expect(paused).toEqual(['talk', 'locking', 'focus', null]);
+    } finally {
+      now.mockRestore();
+    }
+  }
 });

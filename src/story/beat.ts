@@ -73,6 +73,8 @@ export type StoryUseKind =
   | 'memoryTake' | 'memoryGive' | 'campTake' | 'campGive'
   // Stage 6: a root wall set alight, the box opened, and the stand's three choices at the exit.
   | 'burnRoot' | 'openBox' | 'lowerGun' | 'walkOut' | 'stayBehind'
+  // Stage 9: the truck's wheel and battery picked up in the maze, and fitted at the truck.
+  | 'partTake' | 'partFit'
   // Stage 7: a password keyed into the box, the stolen gun put down or your own Husk left standing, and the false name's
   // jacket read and Mara called by it.
   | 'keyBox' | 'putDown' | 'leaveAlone' | 'readJacket' | 'callLena'
