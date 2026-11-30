@@ -24,6 +24,7 @@ import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { hasFlag, setFlag } from '../../src/people/state';
 import { type Beat, type Ending, type ExitEndingNo, type PropView, type SceneSite, type StoryCue, type StoryInput, type StoryRules } from '../../src/story/beat';
 import { F, MISSION_IDS, memoryId, mission, type MissionId } from '../../src/story/ids';
+import { suggestName } from '../../src/story/names';
 import { newStory } from '../../src/story/state';
 import type { EndingsBook, ReachedEnding } from '../../src/story/book';
 import { endingTitle, type EndingNo } from '../../src/story/endings';
@@ -1498,6 +1499,38 @@ describe('the story wired in (Task 12)', () => {
     const g = rig({ save: old }).game;
     expect(g.people.story.flags[mission('test')]).toBe(3);
     expect(g.people.story.flags[F.boxSet]).toBe(3);
+  });
+
+  // SL-10. Spec 8: "Your letter is the first letter of the name you typed. Before that day the box cannot be opened."
+  test('a Phase 3 save with the trial passed has no name: it is asked for one on its first day in the base (P4-X17), and its box is not keyed before that (SL-10)', () => {
+    const old: SaveData = { ...startSave(5), cycle: 5 };
+    delete old.story;
+    becomeRunner(old.runner, 3, 25);
+    fakes.story.make = fakes.story.real;
+    fakes.Names.last = null;
+    const r = rig({ save: old }), g = r.game;
+    const keyUse = (): boolean => (r.ui.use as { use?: string } | null)?.use === 'keyBox';
+    expect(g.story.name).toBeNull();
+    expect(g.people.story.flags[F.boxSet]).toBe(3); // an old save's box counts as set the day of the pass
+    Object.assign(g.player, boxSite().spot);
+    r.tick(0);
+    r.tick();
+    expect(fakes.Names.last).toBeNull(); // not at dawn: by day
+    expect(keyUse()).toBe(false); // at the box with no letter of your own: nothing to key
+    g.clock.jumpTo({ day: 6, phase: 'day', t: 5 });
+    r.tick();
+    r.tick();
+    const names = fakes.Names.last as { isOpen: boolean; suggestion: string | null; type(name: string): void } | null;
+    expect(names?.isOpen).toBe(true);
+    expect(names?.suggestion).toBe(suggestName(5));
+    expect(keyUse()).toBe(false);
+    names!.type('Sable');
+    r.tick();
+    expect(g.story.name).toBe('Sable');
+    expect(hasFlag(g.people, F.named)).toBe(true);
+    r.tick();
+    r.tick();
+    expect(keyUse()).toBe(true); // named: the box takes a password, S first
   });
 
   // Two runs built: 0.4 s alone, once 1.1 s cold.
@@ -3232,6 +3265,7 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     const { heard, audio } = listening(), music = counting();
     const r = rig({ audio, music }), g = r.game, b = r.ui.blackout;
     setFlag(g.people, F.boxSet, 1); // the five set the box; nothing else is done, and the book holds no ending 5 or 6
+    g.story.name = 'Sam'; // and a set box has your letter: unnamed, it is not keyed (SL-10)
     r.tick(0);
     g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
     r.tick();
@@ -3385,6 +3419,7 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     // Ending 13 is in the book and Pell remembers, so her map has the way down; the way out is not known.
     const r = rig({ audio, music, book: seen(13) }), g = r.game, b = r.ui.blackout;
     setFlag(g.people, F.boxSet, 1);
+    g.story.name = 'Sam';
     setFlag(g.people, mission(memoryId('pell')), 1);
     r.tick(0);
     g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
@@ -3969,6 +4004,7 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       };
       const r = rig({ book }), g = r.game;
       setFlag(g.people, F.boxSet, 1);
+      g.story.name = 'Sam'; // named at the trial, as anyone the box takes a password from is (SL-10)
       r.tick(0);
       g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
       r.tick();
@@ -4225,21 +4261,26 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
   });
 
   describe('GM-4: the endings book is read from memory in play', () => {
-    test("a second of play, the beats' context and the mission board built each step of it, makes no storage read: the session's book (sessionBook) answers from memory", () => {
+    test("a second of play, the beats' context built each step of it and the mission board's views checked against it, makes no storage read: the session's book (sessionBook) answers from memory", () => {
       const kv = memoryKv();
       saveBook(kv, seen(9, 13));
       const session = sessionBook(kv);
-      const r = rig({ kv, hooks: { book: () => session.get() } }), g = r.game;
+      let asked = 0;
+      const r = rig({ kv, hooks: { book: () => (asked++, session.get()) } }), g = r.game;
       r.tick(0);
       r.tick();
       const read = vi.spyOn(kv, 'getItem');
       const books: EndingsBook[] = [];
       const board = vi.spyOn(g.storySystem, 'boardView');
+      asked = 0;
       for (let i = 0; i < 60; i++) {
         r.tick();
         books.push((g.storySystem as unknown as { ctx: { book: EndingsBook } }).ctx.book);
       }
-      expect(board.mock.calls.length).toBeGreaterThanOrEqual(60); // the board is built every step, from the book
+      // The book is asked for every step, for the beats' context, which the board's views are checked against too.
+      expect(asked).toBeGreaterThanOrEqual(60);
+      // The board itself is built only when something it reads changes (GM-11): nothing does in this second.
+      expect(board.mock.calls.length).toBe(0);
       expect(books.every((b) => b === session.get())).toBe(true); // and the beats read the session's own book, not a copy a step
       expect(session.get()).toEqual(seen(9, 13));
       expect(read).not.toHaveBeenCalled();

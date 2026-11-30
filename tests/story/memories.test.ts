@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { cellXY } from '../../src/core/grid';
 import { ringDist, sectorOfCell } from '../../src/core/sectors';
 import { createWorld, type World } from '../../src/core/world';
+import { BREAK_RULES } from '../../src/people/breakables';
 import { newPeople } from '../../src/people/state';
 import { MEMORY_IDS, MEMORY_PEOPLE, mission, type MissionId } from '../../src/story/ids';
 import {
@@ -29,7 +30,7 @@ const TABLE: [string, string, string, string, number, string, keyof typeof SKILL
   ['oren', 'Oren: the night torch', 'heavy black torch', 'A', 2, 'long', 'Pr', "Oren can hear a Husk's steps before anyone else."],
   ['pell', 'Pell: the brass compass', 'brass compass', 'D', 2, 'small', 'S', "Pell's map can show a path."],
   ['juno', 'Juno: the fob watch', 'fob watch', 'C', 2, 'small', 'P', 'Healing work takes a quarter less effort.'],
-  ['bram', 'Bram: the felling wedge', 'iron felling wedge', 'E', 2, 'small', 'S', "Every tree felled gives two more logs, and Bram's axe can cut through wood."],
+  ['bram', 'Bram: the felling wedge', 'iron felling wedge', 'E', 2, 'small', 'S', "Every tree felled gives two more logs, and Bram's axe can break wooden gates and fences."],
   ['tamsin', 'Tamsin: the red sign', 'red shop sign', 'B', 2, 'flat', 'P', 'Every pot makes one more meal.'],
   ['ewan', 'Ewan: the spirit level', 'yellow spirit level', 'E', 3, 'long', 'Pr', 'Ewan can mend what breaks.'],
   ['fen', 'Fen: the hazel crook', 'hazel crook', 'B', 3, 'long', 'S', "Fen can read tracks, even a Husk's."],
@@ -221,4 +222,15 @@ describe('fragmentCell (Review Focus 4)', () => {
     expect(fragmentCell(createWorld(3), 'tamsin')).toBe(fragmentCell(createWorld(3), 'tamsin'));
     expect(fragmentCell(createWorld(3), 'oldcamp')).toBe(fragmentCell(createWorld(3), 'oldcamp'));
   });
+});
+
+test("an axe-holder's card promises only what an axe breaks: gates and fences, never wood of any kind, a root wall or a door", () => {
+  // What the cards may name, and what they may not (people/breakables): a root wall only burns, and no axe breaks into a home.
+  expect([BREAK_RULES.gate.axe, BREAK_RULES.fence.axe]).toEqual([true, true]);
+  expect([BREAK_RULES.root.axe, BREAK_RULES.house.axe]).toEqual([false, false]);
+  for (const npc of ['bram', 'cass'] as const) {
+    const { gain } = memoryDef(npc);
+    expect(gain, npc).toMatch(/wooden gates and fences\.$/);
+    expect(gain, npc).not.toMatch(/through wood|\broots?\b|\bwalls?\b|\bdoors?\b|\bhouses?\b|\banything\b/i);
+  }
 });

@@ -191,7 +191,7 @@ const PINCH_GRACE_MS = 250;
 /** A pinch zooms one step each time the spread of the two fingers grows or shrinks by this factor. */
 const PINCH_STEP = 1.35;
 /** A wheel gesture zooms one step: wheel events count as the same gesture until a pause this long between them (ms). */
-const WHEEL_QUIET_MS = 200;
+export const WHEEL_QUIET_MS = 200;
 
 interface Press {
   id: number;

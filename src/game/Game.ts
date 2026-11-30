@@ -39,7 +39,7 @@ import { isBelow } from '../story/burrow';
 import { endingTitle, type EndingNo } from '../story/endings';
 import { catchEnding } from '../story/husks';
 import { aimAt, aimRay, GUN_RECOIL } from '../story/gun';
-import { remembers, type MissionId } from '../story/ids';
+import { remembers, type PinId } from '../story/ids';
 import { catchSite, movieOf, movieSite } from '../story/movies';
 import { rootBreakables } from '../story/rootWalls';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
@@ -549,7 +549,7 @@ export class Game {
       this.systems.push(this.breaks);
       // The mission board's pins, and the Missions tab's, go to the story block; its Close button takes the mouse back
       // in that click (a refusal lands on "Click to resume", as a lost lock does). E and Esc are update's.
-      const pin = (id: MissionId): void => this.storySystem.pin(id);
+      const pin = (id: PinId): void => this.storySystem.pin(id);
       this.ui.missionBoard.onPin = pin;
       this.ui.journal.onPin = pin;
       this.ui.missionBoard.onClose = () => this.control.requestLock();

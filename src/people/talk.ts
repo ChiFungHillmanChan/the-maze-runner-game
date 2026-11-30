@@ -414,7 +414,7 @@ function readOf(c: Cond, reads: CondReads): Cond | null {
 const anyReads = (conds: readonly Cond[], reads: CondReads): boolean => conds.some((c) => readOf(c, reads) !== null);
 
 /** Every flag a script names, in its conditions and its replies' effects, sorted. */
-function flagsNamed(s: Script): string[] {
+export function flagsNamed(s: Script): string[] {
   const names = new Set<string>();
   for (const c of conditions(s)) for (const f of flagsRead(c)) names.add(f);
   for (const n of Object.values(s.nodes)) for (const r of n.replies) for (const e of r.effects ?? []) if ('flag' in e) names.add(e.flag);
