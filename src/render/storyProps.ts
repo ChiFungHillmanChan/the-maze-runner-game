@@ -7,7 +7,7 @@ import { propLooks } from './cutscene/propLooks';
 import { glowMaterial, mergeParts, part, partsMaterial, type Part } from './props';
 
 // The props only the story puts in the world (spec §7): the stone over Ivo, the cache's slab, the fire trap, the Husk's
-// core and its socket, and the timber wedged in a gate. The story names them and their state each frame through
+// core and its socket, the timber wedged in a gate, and Ivo's map tube. The story names them and their state each frame through
 // `apply`; each is built the first time it is shown, from a few merged parts (one draw), and kept. A prop the story
 // leaves out is hidden, so with no story props the world is exactly what it was. The shaft and cage (render/shaft)
 // and the world beyond the exit (render/beyond) are not drawn here.
@@ -17,7 +17,7 @@ import { glowMaterial, mergeParts, part, partsMaterial, type Part } from './prop
 // does; the slab and the timber run across the corridor along +x, so their yaw is the corridor's, and the way
 // through is +z.
 
-type Kind = 'stone' | 'slab' | 'trap' | 'core' | 'socket' | 'timber';
+type Kind = 'stone' | 'slab' | 'trap' | 'core' | 'socket' | 'timber' | 'tube';
 
 /** A soft glow laid over a prop: a pair of crossed light planes `size` m across, `y` up, in `color` at `opacity`. */
 interface Glow {
@@ -61,6 +61,9 @@ const SOCKET_DARK = 0x14110e;
 const CARVING = 0x9a8a70;
 const BEAM = 0x7a5a3a;
 const BEAM_DARK = 0x56402a;
+const LEATHER = 0x6b4426;
+const LEATHER_DARK = 0x3f2716;
+const BUCKLE = 0x9a8250;
 
 /** The trap's light: orange, and how far it reaches. */
 const TRAP_LIGHT_COLOR = 0xff8a3a;
@@ -176,6 +179,27 @@ const timberParts = (): Part[] => {
   ];
 };
 
+/** Ivo's map tube: a leather cylinder 0.6 m long and 0.07 m in radius, lying on its side along x, capped and banded, its strap loose beside it. */
+const TUBE_LEN = 0.6;
+const TUBE_R = 0.07;
+const tubeParts = (): Part[] => {
+  const along: [number, number, number] = [0, 0, Math.PI / 2];
+  const ring = (x: number, r: number, w: number, color: number): Part =>
+    part(new THREE.CylinderGeometry(r, r, w, 12), color, [x, TUBE_R, 0], along);
+  return [
+    ring(0, TUBE_R, TUBE_LEN, LEATHER),
+    ring(TUBE_LEN / 2 - 0.02, TUBE_R + 0.008, 0.05, LEATHER_DARK),
+    ring(-TUBE_LEN / 2 + 0.02, TUBE_R + 0.008, 0.05, LEATHER_DARK),
+    ring(0.16, TUBE_R + 0.004, 0.03, LEATHER_DARK),
+    ring(-0.16, TUBE_R + 0.004, 0.03, LEATHER_DARK),
+    // The strap, fallen in a loose arc on the floor beside it, with its buckle.
+    part(box(0.34, 0.008, 0.03), LEATHER_DARK, [0, 0.004, TUBE_R + 0.09]),
+    part(box(0.16, 0.008, 0.03), LEATHER_DARK, [0.24, 0.004, TUBE_R + 0.05], [0, 0.5, 0]),
+    part(box(0.16, 0.008, 0.03), LEATHER_DARK, [-0.24, 0.004, TUBE_R + 0.05], [0, -0.5, 0]),
+    part(box(0.035, 0.012, 0.04), BUCKLE, [0.08, 0.008, TUBE_R + 0.09]),
+  ];
+};
+
 /** Every look, by prop and state. A `*` serves any state the story names that has no look of its own; a prop with none shows nothing in an unknown state. */
 const LOOKS: Record<Kind, Record<string, Look>> = {
   stone: { '*': { parts: stoneParts } },
@@ -192,6 +216,7 @@ const LOOKS: Record<Kind, Record<string, Look>> = {
   },
   socket: { '*': { parts: socketParts } },
   timber: { '*': { parts: timberParts } },
+  tube: { lying: { parts: tubeParts } },
 };
 
 const isKind = (id: string): id is Kind => Object.hasOwn(LOOKS, id);
@@ -344,7 +369,8 @@ export class StoryPropsView {
     e.body.geometry = geo;
     // Each show, from the state: one entry runs the trap set, lit, burnt (bark, its parts, bark). A swap between
     // programs the build compiled compiles nothing.
-    e.body.material = this.looks.body(kind, p.state) ?? (kind === 'core' ? this.coreMaterial : this.plain);
+    // The tube's leather is its own colours on the plain material: it wears none of look C's sets.
+    e.body.material = (kind === 'tube' ? null : this.looks.body(kind, p.state)) ?? (kind === 'core' ? this.coreMaterial : this.plain);
     e.body.position.set(0, look.y ?? 0, look.z ?? 0);
     e.group.position.set(p.x, 0, p.z);
     e.group.rotation.y = p.yaw;

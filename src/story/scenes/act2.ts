@@ -120,7 +120,7 @@ const cacheSettle: Scene = {
   marks: [{ who: 'ivo', t: 0, to: cache(), speed: LEANING, then: 'sit', face: cache(PLAYER_OUT) }],
   lines: [
     { t: 0.8, who: 'you', text: 'Easy. Lean on me. Nearly there.' },
-    { t: 5.2, who: 'ivo', text: "Old runners' hole. One bed, no window, and a door heavier than I am." },
+    { t: 5.2, who: 'ivo', text: "Old wayfinders' hole. One bed, no window, and a door heavier than I am." },
     { t: 10, who: 'you', text: "I'll be right outside." },
     { t: 13.8, who: 'ivo', text: "Keep it quiet out there. They go where the noise is. And don't be noble about it." },
   ],
@@ -204,7 +204,8 @@ const dawnLost: Scene = {
   id: 'dawnLost',
   length: DAWN_LOST_CUT + FADE_BACK,
   letterbox: true,
-  // Nobody: where he spent the night is empty (the slab open, if it was his cache), and that is the whole scene.
+  // Nobody: where he spent the night is empty but for his map tube (the slab open, if it was his cache). He got away to a
+  // gate in the night, hurt (beats/rescue dawnLost); the player does not know that yet.
   cast: [],
   camera: [
     { t: 0, eye: held(OUTSIDE_FAR), look: held(SLAB_FWD, 0, 1) },
@@ -215,17 +216,19 @@ const dawnLost: Scene = {
     backToPlayer(DAWN_LOST_CUT),
   ],
   marks: [],
-  // True wherever the player is (a cut-away, not their eye) and wherever he was lost: they name no slab, no cache, no "here".
+  // True wherever the player is and wherever he was lost: they name no slab and no cache, and they hope; he is alive.
   lines: [
-    { t: 5.2, who: 'you', text: 'Nobody there.' },
-    { t: 8, who: 'you', text: "He's gone." },
-    { t: 10.6, who: 'you', text: "I wasn't close enough." },
+    { t: 5.2, who: 'you', text: "He isn't here." },
+    { t: 8, who: 'you', text: "His map tube. He'd never leave that." },
+    { t: 10.6, who: 'you', text: 'Let him have made it to a gate.' },
   ],
   cues: [
     { t: 0, kind: 'fade', to: 1, over: 0 },
     { t: 0, kind: 'lights', level: 0.25, over: 0 },
     // The slab stands only at a cache the beat gives: a loss where he lay has none.
     slab(0, 'open'),
+    // His map tube, on the bare floor where he was: the camera comes down to it.
+    { t: 0, kind: 'prop', id: 'tube', state: 'lying', at: held(-0.2, 0.25) },
     { t: 0.4, kind: 'fade', to: 0, over: DAWN_FADE_IN },
     // The light never comes fully up.
     { t: 0.4, kind: 'lights', level: 0.55, over: 12 },

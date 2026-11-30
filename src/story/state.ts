@@ -27,12 +27,14 @@ export interface StorySave {
   pin: MissionId | null;
   /** The nights in a row the player greeted the dawn outside the base (Rest), 0..MAX_OUT_ROW. */
   outRow: number;
+  /** Ivo's map tube (beats/maptube): the cell it lies in, and whether the player carries it; null when there is none. */
+  tube: { cell: number; carried: boolean } | null;
 }
 
 export function newStory(): StorySave {
   return {
     name: null, gateBlocks: 0, rescue: null, trap: null, core: null, items: { traps: 0, swings: 0 }, final: null, pin: null,
-    outRow: 0,
+    outRow: 0, tube: null,
   };
 }
 
@@ -63,6 +65,10 @@ function readTrap(raw: unknown): StorySave['trap'] {
   return isObject(raw) && isCell(raw.cell) ? { cell: raw.cell, lit: raw.lit === true } : null;
 }
 
+function readTube(raw: unknown): StorySave['tube'] {
+  return isObject(raw) && isCell(raw.cell) && typeof raw.carried === 'boolean' ? { cell: raw.cell, carried: raw.carried } : null;
+}
+
 function readCore(raw: unknown): StorySave['core'] {
   if (raw === 'carried') return 'carried';
   return isObject(raw) && isCell(raw.cell) ? { cell: raw.cell } : null;
@@ -85,7 +91,8 @@ function readFinal(raw: unknown): StorySave['final'] {
  * A saved story block, never null and never a reason to refuse a save: a field that is damaged takes its blank value on
  * its own. A bad name is null; a block with a cell off the grid, a bad day or an unknown phase is dropped (null);
  * `gateBlocks` is clamped to 0..1000 and each item to 0..99; people the cast does not know are left out of the column
- * and the taken. A pin that is not a mission id is null, and `outRow` is clamped to 0..MAX_OUT_ROW (missing is 0).
+ * and the taken. A pin that is not a mission id is null, and `outRow` is clamped to 0..MAX_OUT_ROW (missing is 0). A
+ * tube without a cell on the grid and a boolean `carried` is null.
  */
 export function readStory(raw: unknown): StorySave {
   const out = newStory();
@@ -99,6 +106,7 @@ export function readStory(raw: unknown): StorySave {
   out.final = readFinal(raw.final);
   out.pin = isMissionId(raw.pin) ? raw.pin : null;
   out.outRow = count(raw.outRow, MAX_OUT_ROW);
+  out.tube = readTube(raw.tube);
   return out;
 }
 
@@ -114,20 +122,37 @@ export function copyStory(s: StorySave): StorySave {
     final: s.final && { ...s.final, column: [...s.final.column], taken: [...s.final.taken] },
     pin: s.pin,
     outRow: s.outRow,
+    tube: s.tube && { ...s.tube },
   };
 }
 
+/** Old saves' flags: Ivo's death in a rescue, and the forecast mission the graph no longer has. */
+const DEAD_IVO = 'dead.ivo';
+const FORECAST_DONE = 'm.forecast';
+
 /**
- * The outcome flags a save from before the mission graph lacks (spec 9.3): a done rescue with no outcome gets one on
- * `m.rescue`'s day, `home` when Ivo came home (`rescue.home`), else `hurt` (lost, left or alone). Every save read gets
- * it (core/save readSave); a save that has an outcome, or no done rescue, is left as it is.
+ * What a save from before the mission graph and the new world lacks (spec 9.3, 15). Every save read gets it (core/save
+ * readSave), and nothing in it refuses a save:
+ * - a done rescue with no outcome gets one on `m.rescue`'s day: `home` when Ivo came home (`rescue.home`), else `hurt`
+ *   (lost, left or alone);
+ * - Ivo never dies (spec 7.1): a `dead.ivo` from a rescue lost or left goes, and `ivo.hurt` takes its day;
+ * - `m.forecast` gives `m.maptube` on its day after a hurt rescue (Pell had read his marks), and goes in every case.
  */
 export function migrateOutcomes(people: PeopleSave): void {
   const flags = people.story.flags;
   const done = flags[mission('rescue')];
-  if (done === undefined) return;
-  if (hasFlag(people, outcomeFlag('rescue', 'home')) || hasFlag(people, outcomeFlag('rescue', 'hurt'))) return;
-  setFlag(people, outcomeFlag('rescue', hasFlag(people, F.home) ? 'home' : 'hurt'), done);
+  const hasOutcome = hasFlag(people, outcomeFlag('rescue', 'home')) || hasFlag(people, outcomeFlag('rescue', 'hurt'));
+  if (done !== undefined && !hasOutcome) setFlag(people, outcomeFlag('rescue', hasFlag(people, F.home) ? 'home' : 'hurt'), done);
+  if (hasFlag(people, DEAD_IVO) && (hasFlag(people, F.lost) || hasFlag(people, F.left))) {
+    const died = flags[DEAD_IVO];
+    delete flags[DEAD_IVO];
+    if (!hasFlag(people, F.hurt)) setFlag(people, F.hurt, died);
+  }
+  if (hasFlag(people, FORECAST_DONE)) {
+    const read = flags[FORECAST_DONE];
+    delete flags[FORECAST_DONE];
+    if (hasFlag(people, outcomeFlag('rescue', 'hurt')) && !hasFlag(people, mission('maptube'))) setFlag(people, mission('maptube'), read);
+  }
 }
 
 /**

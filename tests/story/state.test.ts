@@ -18,6 +18,7 @@ const full = (): StorySave => ({
   final: { day: 41, live: true, column: ['rook', 'mara'], taken: ['kit'] },
   pin: 'rescue',
   outRow: 2,
+  tube: { cell: 60, carried: true },
 });
 
 describe('readStory', () => {
@@ -117,6 +118,16 @@ describe('copyStory', () => {
     expect(c.pin).toBe('whisper');
     expect(c.outRow).toBe(4);
   });
+
+  test('copies the map tube, unshared', () => {
+    const s = full();
+    const c = copyStory(s);
+    expect(c.tube).toEqual({ cell: 60, carried: true });
+    expect(c.tube).not.toBe(s.tube);
+    c.tube!.carried = false;
+    expect(s.tube!.carried).toBe(true);
+    expect(copyStory(newStory()).tube).toBeNull();
+  });
 });
 
 describe('migrateOutcomes', () => {
@@ -136,6 +147,29 @@ describe('migrateOutcomes', () => {
     const p = peopleWith({ 'm.rescue': 16, 'rescue.home': 16 });
     migrateOutcomes(p);
     expect(p.story.flags).toEqual({ 'm.rescue': 16, 'rescue.home': 16, 'm.rescue.home': 16 });
+  });
+
+  test('Ivo dead after a rescue lost or left is alive and hurt on that day; a dead Ivo with no such rescue stays dead', () => {
+    for (const how of ['rescue.lost', 'rescue.left']) {
+      const p = peopleWith({ 'm.rescue': 16, [how]: 16, 'dead.ivo': 16 });
+      migrateOutcomes(p);
+      expect(p.story.flags, how).toEqual({ 'm.rescue': 16, [how]: 16, 'm.rescue.hurt': 16, 'ivo.hurt': 16 });
+    }
+    const p = peopleWith({ 'dead.ivo': 30 });
+    migrateOutcomes(p);
+    expect(p.story.flags).toEqual({ 'dead.ivo': 30 });
+  });
+
+  test('m.forecast becomes m.maptube on its day after a hurt rescue, and goes in every case', () => {
+    const hurt = peopleWith({ 'm.rescue': 16, 'rescue.left': 16, 'dead.ivo': 16, 'm.forecast': 18 });
+    migrateOutcomes(hurt);
+    expect(hurt.story.flags).toEqual({ 'm.rescue': 16, 'rescue.left': 16, 'm.rescue.hurt': 16, 'ivo.hurt': 16, 'm.maptube': 18 });
+    const home = peopleWith({ 'm.rescue': 16, 'rescue.home': 16, 'm.forecast': 16 });
+    migrateOutcomes(home);
+    expect(home.story.flags).toEqual({ 'm.rescue': 16, 'rescue.home': 16, 'm.rescue.home': 16 });
+    const stray = peopleWith({ 'm.forecast': 9 });
+    migrateOutcomes(stray);
+    expect(stray.story.flags).toEqual({});
   });
 
   test('a rescue that has its outcome, no done rescue, and no flags are left as they are', () => {

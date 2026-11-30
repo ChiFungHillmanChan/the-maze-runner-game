@@ -267,6 +267,26 @@ function rescue(r: StoryRig, branch: Branch, also: readonly NpcId[]): void {
   expect(r.story.rescue).toBeNull();
 }
 
+/** Ivo's map tube, while its mission is open: out to where it lies, picked up, and home to Pell (beats/maptube). */
+function bringTube(r: StoryRig): void {
+  const pell = r.staged.find((p) => p.id === 'pell' && p.onStage);
+  if (!r.story.tube || !pell) return;
+  r.atCell(r.story.tube.cell).use('tubeTake');
+  expect(r.story.tube.carried).toBe(true);
+  r.at(pell.x, pell.z).use('tubeGive');
+  expect(r.done('maptube')).toBe(true);
+  expect(r.story.tube).toBeNull();
+  r.atCell(YARD_CENTRE).step([], 0);
+}
+
+/** The morning after a rescue that left Ivo hurt (lost, left or alone): his map tube, fetched and given to Pell. */
+function mapTube(r: StoryRig, also: readonly NpcId[]): void {
+  dayOf(r, r.day + 1);
+  routine(r, also);
+  expect(missionStatus('maptube', r.people.story.flags, r.day)).toBe('open');
+  bringTube(r);
+}
+
 // ---- Act 3 ----
 
 /** The middle of the whisperers at their meeting now, or null while they are not all standing at it. */
@@ -450,8 +470,8 @@ function win(r: StoryRig): void {
  * The most days a Continue plays on before the first mission not yet done is done. Forks stand only where a mission is
  * open, and missions open by progress, so no day is waited out. The longest wait left is the whisper's: its fragments
  * come one a day (OVERHEAR.needed of them), and a page by confronting needs at most them all (OVERHEAR.fragments).
- * Everything else is done sooner: Pell's forecast comes the morning after a rescue that did not bring Ivo home, and a
- * freed Ivo walks home at the second dawn.
+ * Everything else is done sooner: Ivo's map tube can be fetched the morning after a rescue that did not bring him home,
+ * and a freed Ivo walks home at the second dawn.
  */
 const PROGRESS_DAYS = CONFIG.OVERHEAR.fragments;
 
@@ -508,6 +528,7 @@ function playDay(r: StoryRig, also: readonly NpcId[]): void {
   routine(r, also);
   solSteps(r);
   if (open('firstrun') && canGive(r, 'mara', { signal: 'firstRun' })) firstRun(r);
+  if (open('maptube')) bringTube(r);
   if (open('whisper') && canGive(r, 'kit', F.tip)) r.talk('kit', F.tip);
   if (open('ready')) build(r);
   if (open('code')) pagesGo(r);
@@ -568,6 +589,7 @@ function playOn(r: StoryRig, branch: Branch, pages: Pages, also: readonly NpcId[
   const rescuedOn = r.day;
   six.after = ABANDON.map((id) => r.people.trust[id]);
   const forecastAfterRescue = r.runner.forecast;
+  if (branch !== 'home') mapTube(r, also);
   if (pages === 'sol') solSpeaks(r, also);
   liveUntil(r, DAYS.whisper - 1, also);
   const notes = { solToldBeforeHeard: null, pageLevels: { dace: -1, wren: -1 } };
@@ -654,47 +676,53 @@ describe("the rescue's branches, played to the door", () => {
     expect(r.ending!.out).toContain('ivo');
   });
 
-  test('help, lost: Ivo is not alive, Sol talks, Pell gives the forecast the morning after, the run still ends', { timeout: 15_000 }, () => {
+  test('help, lost: Ivo comes home hurt, Sol talks, his map tube is fetched the morning after, Pell\'s forecast the morning after that, the run still ends', { timeout: 15_000 }, () => {
     const { r } = lostRun();
-    expect(rescueOutcome(r.people.story.flags)).toBe('lost');
-    expect(isAlive(r.people, 'ivo')).toBe(false);
+    const flags = r.people.story.flags;
+    expect(rescueOutcome(flags)).toBe('lost');
+    expect(isAlive(r.people, 'ivo')).toBe(true);
+    expect(flags[F.hurt]).toBe(flags[F.lost]);
     expect(openTalk(scriptFor('sol'), r.talkCtx('sol'))?.kind).toBe('talk');
-    // The map reads ahead first on the morning after the rescue: Pell's grant comes in the dawn's work for day d + 1.
-    const d = r.people.story.flags[F.lost];
-    expect(r.pellGrants).toEqual([d + 1]);
+    // The map tube the morning after the loss; Pell reads it overnight, and her grant comes in that night's dawn work.
+    expect(flags[mission('maptube')]).toBe(flags[F.lost] + 1);
+    expect(r.pellGrants).toEqual([flags[mission('maptube')] + 1]);
     expect(r.runner.forecast).toBe(CONFIG.MAP.forecast.pell);
     expect(r.done('end')).toBe(true);
     consistentEnding(r);
-    expect(r.ending!.lost).toEqual(['ivo']);
+    expect(r.ending!.lost).toEqual([]);
   });
 
-  test('leave: Ivo is not alive, trust drops with the six, Sol stays silent, Pell\'s forecast the morning after, pages 1–2 by trust, the run ends', { timeout: 15_000 }, () => {
+  test('leave: Ivo comes home hurt, trust drops with the six, Sol stays silent, Pell\'s forecast after his map tube, pages 1–2 by trust, the run ends', { timeout: 15_000 }, () => {
     const { r, six, pageLevels } = leftRun();
     expect(rescueOutcome(r.people.story.flags)).toBe('left');
-    expect(isAlive(r.people, 'ivo')).toBe(false);
+    expect(isAlive(r.people, 'ivo')).toBe(true);
+    expect(r.people.story.flags[F.hurt]).toBe(r.people.story.flags[F.left]);
     expect(six.after).toEqual(six.before.map((v) => Math.max(0, v + CONFIG.TRUST.abandon)));
     expect(openTalk(scriptFor('sol'), r.talkCtx('sol'))?.kind).toBe('silent');
     expect(() => r.talk('sol', 'story.sol.2')).toThrow(/says nothing/);
     const d = r.people.story.flags[F.left];
-    expect(r.pellGrants).toEqual([d + 1]);
+    expect(r.people.story.flags[mission('maptube')]).toBe(d + 1);
+    expect(r.pellGrants).toEqual([d + 2]);
     expect(pageLevels).toEqual({ dace: HAND_OVER, wren: HAND_OVER });
     expect(hasFlag(r.people, F.confrontDace) || hasFlag(r.people, F.confrontWren)).toBe(false);
     expect(r.done('end')).toBe(true);
     consistentEnding(r);
   });
 
-  test('alone: a freed Ivo nobody fetched walks home at the second dawn, with no forecast of the rescue\'s; Pell\'s follows the morning after', { timeout: 15_000 }, () => {
+  test('alone: a freed Ivo nobody fetched walks home at the second dawn, with no forecast of the rescue\'s; his map tube is fetched, and Pell\'s follows', { timeout: 15_000 }, () => {
     const { r, rescuedOn, forecastAfterRescue } = aloneRun();
     const flags = r.people.story.flags;
     expect(rescueOutcome(flags)).toBe('home');
     expect(flags['rescue.alone']).toBe(rescuedOn);
     expect(rescuedOn - flags['rescue.freed']).toBe(OWN_WAY_DAWNS);
     expect(isAlive(r.people, 'ivo')).toBe(true);
-    // Pell's comes in the very dawn's work that brings him home, for the morning after; the rescue's own never came, or
-    // hers would not have been due (pellForecastDue).
+    // He left his map tube in the cache: fetched the morning after, Pell's forecast comes the morning after that. The
+    // rescue's own never came, or hers would not have been due (pellForecastDue).
     const d = flags['rescue.alone'];
-    expect(r.pellGrants).toEqual([d + 1]);
-    expect(forecastAfterRescue).toBe(CONFIG.MAP.forecast.pell);
+    expect(flags['ivo.hurt']).toBeUndefined();
+    expect(flags[mission('maptube')]).toBe(d + 1);
+    expect(r.pellGrants).toEqual([d + 2]);
+    expect(forecastAfterRescue).toBe(0);
     consistentEnding(r);
   });
 });
@@ -930,8 +958,7 @@ describe('every way through', () => {
     }
     for (const { label, save, also } of forks) {
       const r = StoryRig.continueFrom(SEED, save);
-      // Ivo's map tube is skipped while its beat is a stub (stage 3 Task 4 fills it in, and the harness plays it then).
-      const next = MISSIONS.find((m) => !r.done(m.id) && !offBranch(m, r.people.story.flags) && m.id !== 'maptube')!.id;
+      const next = MISSIONS.find((m) => !r.done(m.id) && !offBranch(m, r.people.story.flags))!.id;
       expect(daysTo(r, next, also), `${label}: ${next}`).not.toBeNull();
     }
     expect(forks.length).toBeGreaterThan(MISSION_IDS.length / 2);

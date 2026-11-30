@@ -102,7 +102,7 @@ describe("a runner's life, day by day", () => {
       if (day === IVO_DIES) {
         ivoZoneOnDeathDay = zoneOf(lived[day - 1].rota, 'ivo') ?? -1;
         killNpc(people, 'ivo', day);
-        setFlag(people, 'rescue.left', day); // the story's rescue ended without him: Pell's forecast may come (C15)
+        setFlag(people, 'm.maptube', day); // his map tube reached Pell: her forecast comes the morning after
       }
       if (day === PASS_DAY) becomeRunner(runner, day, PASS_SECONDS);
     }
@@ -155,7 +155,7 @@ describe("a runner's life, day by day", () => {
     }
   });
 
-  test("with Pell's trust at 50, the map reads ahead from the morning after the rescue ended without Ivo, and not before", () => {
+  test("the map reads ahead from the morning after Ivo's map tube reached Pell, and not before", () => {
     const pellFrom = IVO_DIES + 1;
     const depth = CONFIG.MAP.forecast.pell;
     expect(depth).toBe(3); // tomorrow and the two nights after

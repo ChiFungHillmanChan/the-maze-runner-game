@@ -15,14 +15,15 @@ import { mapStage, newRunner, pellForecastDue, type RunnerSave } from '../../src
 import { hasFlag, livePeople, newPeople, setFlag, SPECIALS, trustLevel, type PeopleState } from '../../src/people/state';
 import type { HuskView, StoryCtx, StoryCue, StoryInput, StoryPlayer } from '../../src/story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
-import { ABANDON, NOISE_LURE_EVERY, cacheSpot, makeRescueBeats, slabPose } from '../../src/story/beats/rescue';
+import { ABANDON, NOISE_LURE_EVERY, OWN_WAY, cacheSpot, makeRescueBeats, slabPose } from '../../src/story/beats/rescue';
 import { F, mission } from '../../src/story/ids';
 import { missionStatus } from '../../src/story/missions';
 import { gateLines, gatesShutIn, homeMetres, insideGate, rescueSite, rescueWindow, type RescueSite } from '../../src/story/sites';
 import { newStory, type RescueState, type StorySave } from '../../src/story/state';
 
 // The rescue (beat 8, C13 to C15): it starts late on a runner's day, Ivo is found and kept out, help carries him to his
-// cache, the night is guarded or lost, and the dawn and the base settle it: home, lost or left.
+// cache, the night is guarded or lost, and the dawn and the base settle it: home, lost or left. Lost or left, he comes
+// home hurt and never dies (spec 7.1), and his map tube lies where he spent the night (beats/maptube).
 
 const SEED = 3;
 const world = createWorld(SEED);
@@ -468,7 +469,8 @@ describe('the night', () => {
     expect(breach.rules.sleep).toBe(true);
     const c = r.ctx({ day: DAY, phase: 'dawn', t: 0 }, yard);
     expect(scenes(r.step(c, [{ kind: 'dawn', cycle: DAY }]).cues)).toEqual(['dawnLost']);
-    expect(isAlive(r.people, 'ivo')).toBe(false);
+    expect(isAlive(r.people, 'ivo')).toBe(true); // hurt, never dead
+    expect(r.people.story.flags[F.hurt]).toBe(DAY);
   });
 
   test('undecided, he is held as the cache holds him: the same night rules, and he stays pinned at dawn', () => {
@@ -623,8 +625,9 @@ describe('the dawn', () => {
     }
   });
 
-  test('a freed Ivo never visited makes his own way home at the second dawn: alive, alone, the rescue closed', () => {
+  test('a freed Ivo never visited makes his own way home at the second dawn: alive, alone, unhurt, the rescue closed, his map tube left in the cache', () => {
     const r = rig({ rescue: rescueIn('cached') });
+    const cache = r.story.rescue!.cache;
     const yard = cellCenter(YARD_CENTRE);
     const before = { ...r.people.trust };
     const dawnOf = (d: number) => r.ctx({ day: d, phase: 'dawn', t: 1 }, yard);
@@ -639,7 +642,10 @@ describe('the dawn', () => {
     const out = r.step(c, [{ kind: 'dawn', cycle: DAY + 2 }]);
     expect(c.story.rescue).toBeNull();
     expect(isAlive(r.people, 'ivo')).toBe(true);
-    expect(kinds(out.cues, 'toast')).toEqual([{ kind: 'toast', text: 'Ivo made his own way back at first light.' }]);
+    expect(OWN_WAY).toBe('Ivo made his own way back at first light, without his map tube.');
+    expect(kinds(out.cues, 'toast')).toEqual([{ kind: 'toast', text: OWN_WAY }]);
+    expect(c.story.tube).toEqual({ cell: cache, carried: false });
+    expect(hasFlag(r.people, F.hurt)).toBe(false);
     expect(scenes(out.cues)).toEqual([]);
     expect(r.people.trust).toEqual(before); // no +15 for anyone, Ivo and his special included
     expect(hasFlag(r.people, 'special.ivo')).toBe(false);
@@ -648,10 +654,8 @@ describe('the dawn', () => {
     expect(missionStatus('rescue', r.people.story.flags, DAY + 2)).toBe('done');
     expect(missionStatus('maptube', r.people.story.flags, DAY + 3)).toBe('open'); // his own way ends hurt: his map tube is left behind
     expect(keptOut(r.people, 'ivo', DAY + 2)).toBe(false);
-    // Nothing gates Pell's forecast or Act 3 any more: both come the morning after, hers at her trust.
-    r.people.trust.pell = CONFIG.TRUST.levels[1];
-    expect(pellForecastDue(r.runner, r.people, DAY + 2)).toBe(false);
-    expect(pellForecastDue(r.runner, r.people, DAY + 3)).toBe(true);
+    // Pell's forecast waits on his map tube now; Act 3 comes the morning after.
+    expect(pellForecastDue(r.runner, r.people, DAY + 3)).toBe(false);
     expect(missionStatus('whisper', r.people.story.flags, DAY + 2)).toBe('locked');
     expect(missionStatus('whisper', r.people.story.flags, DAY + 3)).toBe('open');
   });
@@ -673,7 +677,7 @@ describe('the dawn', () => {
     expect(hasFlag(r.people, 'rescue.alone')).toBe(false);
   });
 
-  test('lost: the open slab at dawn, Ivo dead, Sol has his flag, the rescue done and no trust moved', () => {
+  test('lost: the open slab at dawn, Ivo hurt and alive, his map tube in the cache, Sol has his flag, the rescue done and no trust moved', () => {
     const r = rig({ rescue: rescueIn('lost') });
     // Lost from the cache: he can only have been settled there once you chose to help him.
     setFlag(r.people, F.help, DAY);
@@ -685,7 +689,10 @@ describe('the dawn', () => {
     expect(scene.id).toBe('dawnLost');
     // The scene is filmed where he spent the night, the cache, and given the cache, so its slab stands open (A-M4).
     expect(scene.site).toEqual({ site: cache, cache });
-    expect(isAlive(r.people, 'ivo')).toBe(false);
+    expect(isAlive(r.people, 'ivo')).toBe(true);
+    expect(hasFlag(r.people, 'dead.ivo')).toBe(false);
+    expect(r.people.story.flags[F.hurt]).toBe(DAY); // the day of his night out
+    expect(c.story.tube).toEqual({ cell: rescueIn('lost').cache, carried: false });
     expect(hasFlag(r.people, F.lost)).toBe(true);
     expect(hasFlag(r.people, F.helped)).toBe(true); // Sol still talks: you stayed out
     expect(hasFlag(r.people, F.home)).toBe(false);
@@ -714,7 +721,10 @@ describe('the dawn', () => {
     expect(scene.site!.cache).toBeUndefined();
     // The spot is in his own cell, which is where he lay, not the cache's.
     expect(worldToCell(held.x, held.z)).toBe(worldToCell(ivo.x, ivo.z));
-    expect(isAlive(r.people, 'ivo')).toBe(false);
+    expect(isAlive(r.people, 'ivo')).toBe(true);
+    expect(r.people.story.flags[F.hurt]).toBe(DAY);
+    // Never helped, he spent the night where he lay: his map tube is there, not in the cache.
+    expect(c.story.tube).toEqual({ cell: worldToCell(ivo.x, ivo.z), carried: false });
     expect(hasFlag(r.people, F.lost)).toBe(true);
     expect(missionStatus('rescue', r.people.story.flags, DAY)).toBe('done');
   });
@@ -815,13 +825,17 @@ describe('home and leaving', () => {
     expect(hasFlag(r.people, F.home)).toBe(false);
   });
 
-  test('leave: Ivo is not alive, -10 with the six only, no forecast yet', () => {
+  test('leave: Ivo comes home hurt, never dead, his map tube where he lay, -10 with the six only, no forecast yet', () => {
     expect(ABANDON).toEqual(['mara', 'cass', 'oren', 'juno', 'kit', 'rook']);
     const r = rig({ rescue: rescueIn('pinned') });
     setFlag(r.people, F.leave, DAY);
     const c = r.ctx(nightAt(DAY, 1), cellCenter(YARD_CENTRE));
+    const ivoCell = r.story.rescue!.ivo;
     const out = r.step(c);
-    expect(isAlive(r.people, 'ivo')).toBe(false);
+    expect(isAlive(r.people, 'ivo')).toBe(true);
+    expect(hasFlag(r.people, 'dead.ivo')).toBe(false);
+    for (const flag of [F.hurt, F.left, 'm.rescue.hurt']) expect(r.people.story.flags[flag], flag).toBe(DAY);
+    expect(c.story.tube).toEqual({ cell: ivoCell, carried: false });
     expect(hasFlag(r.people, F.left)).toBe(true);
     expect(hasFlag(r.people, F.helped)).toBe(false); // Sol stays silent
     for (const id of ABANDON) expect(r.people.trust[id], id).toBe(40 + CONFIG.TRUST.abandon);
@@ -845,17 +859,17 @@ describe('home and leaving', () => {
 });
 
 describe("Pell's gate", () => {
-  test("the story's flags are the names Phase 3's gate reads, and a left or lost rescue opens it", () => {
+  test("a left or lost rescue no longer opens it on its own: Pell's forecast comes the morning after his map tube reaches her", () => {
     expect(F.left).toBe('rescue.left');
     expect(F.lost).toBe('rescue.lost');
-    for (const flag of [F.left, F.lost]) {
+    for (const flag of [F.left, F.lost, 'rescue.alone']) {
       const people = livePeople(newPeople());
-      people.trust.pell = CONFIG.TRUST.levels[1];
       const runner: RunnerSave = { passedOn: PASSED, best: 24, forecast: 0 };
-      expect(pellForecastDue(runner, people, 17), `${flag} before`).toBe(false);
       setFlag(people, flag, 16);
-      expect(pellForecastDue(runner, people, 16), `${flag} the same day`).toBe(false);
-      expect(pellForecastDue(runner, people, 17), flag).toBe(true);
+      expect(pellForecastDue(runner, people, 17), `${flag} alone`).toBe(false);
+      setFlag(people, mission('maptube'), 18);
+      expect(pellForecastDue(runner, people, 18), `${flag} the same day`).toBe(false);
+      expect(pellForecastDue(runner, people, 19), flag).toBe(true);
     }
     const home = livePeople(newPeople());
     home.trust.pell = CONFIG.TRUST.max;
