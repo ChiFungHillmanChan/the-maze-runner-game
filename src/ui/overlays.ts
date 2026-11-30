@@ -99,7 +99,7 @@ export interface BlackoutOpts {
  * Fade to black over a given time with an optional caption, run some work once under the black, hold, then fade
  * back in; the caption stays through the hold and goes as the fade back in starts. Time is real seconds passed to
  * step(). Only one runs at a time. Its options (BlackoutOpts) make it a cut, give it a second piece of work, or keep
- * it black for good.
+ * it black for good; clear() ends it at once.
  */
 export class Blackout {
   /** Seconds since start; -1 when idle. */
@@ -139,18 +139,37 @@ export class Blackout {
     return true;
   }
 
+  /**
+   * Ends the blackout at once (stage 10): the veil is gone and `active` is false, and no work, `then` or fade back runs.
+   * For a black handed to a scene that starts black (ending 6's movie, after its shot): called from the blackout's own
+   * work too, whose step then draws nothing more. Nothing on an idle blackout.
+   */
+  clear(): void {
+    if (!this.active) return;
+    this.t = -1;
+    this.work = this.next = null;
+    this.cut = this.stay = false;
+    this.captioned = false;
+    this.veil.caption(null);
+    this.veil.set(0);
+  }
+
   step(dt: number): void {
     if (!this.active) return;
     const t = (this.t += dt);
+    // A piece of work may clear this blackout (clear), and then start another: this step is then over, and the veil
+    // stays as that left it.
     if (this.work && t >= this.fadeOut) {
       const work = this.work;
       this.work = null;
       work();
+      if (this.t !== t) return;
     }
     if (this.next && t >= this.last) {
       const next = this.next;
       this.next = null;
       next();
+      if (this.t !== t) return;
     }
     const rising = t < this.fadeOut && !this.cut ? t / this.fadeOut : 1;
     if (this.stay) {

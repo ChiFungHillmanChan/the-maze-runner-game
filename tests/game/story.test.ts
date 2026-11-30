@@ -81,6 +81,8 @@ class Panel implements TalkPanel {
 /** The cutscene player as the story drives it: the scenes it was asked for, which one plays, and what the story said. */
 class Cutscene {
   readonly played: SceneCall[] = [];
+  /** Whether each was asked for ahead of the scenes waiting (CutscenePlayer.play's `first`). */
+  readonly firsts: boolean[] = [];
   readonly said: { who: NpcId | null; text: string }[] = [];
   playing: SceneId | null = null;
   /** How far into the playing scene it is (CutscenePlayer.sceneTime): a test moves it on. */
@@ -89,8 +91,9 @@ class Cutscene {
   props: { apply(scene: readonly PropView[]): void } | null = null;
   onDone: ((id: SceneId, skipped: boolean, ended: SceneFrame['actors']) => void) | null = null;
   onStart: ((id: SceneId) => void) | null = null;
-  play(c: SceneCall): void {
+  play(c: SceneCall, first = false): void {
     this.played.push(c);
+    this.firsts.push(first);
   }
   filming(): boolean {
     return this.playing !== null;
@@ -192,7 +195,7 @@ function rig(o: RigOptions = {}) {
   };
   const night = {
     hiddenIn: -1, husks: [] as HuskView[], views() { return this.husks; }, hideHusk: vi.fn(), burnHusk: vi.fn(), remove: vi.fn(), repel: vi.fn(),
-    lure: vi.fn(), watch: vi.fn(), setWalls: vi.fn(), stand: vi.fn(),
+    lure: vi.fn(), watch: vi.fn(), setWalls: vi.fn(), stand: vi.fn(), lanternOn: false, send: vi.fn(), sinkAway: vi.fn(),
   };
   const cutscene = new Cutscene();
   /** The Chart House board's panel (GameUi.board): the lines it was last opened on, and how often it was opened. */
@@ -467,7 +470,7 @@ test("the final column's live poses reach the beats: the last follower's pose mo
   expect(r.player.x - b.x).toBeCloseTo(column.length * CONFIG.ESCORT.columnSpacing, 0);
 });
 
-test('a wake clears the trail: a follower waits on a fresh one rather than walk the jump through walls', () => {
+test('a wake clears the trail: a follower starts again just behind the player rather than walk the jump through walls', () => {
   const follow = (c: StoryCtx): readonly StageCall[] => (c.dt >= 0 ? [{ id: 'ivo', role: { kind: 'follow', spacing: CONFIG.ESCORT.spacing } }] : []);
   const walk = (jumped: boolean) => {
     const r = rig({ beats: [probe(follow).beat] });
@@ -482,10 +485,13 @@ test('a wake clears the trail: a follower waits on a fresh one rather than walk 
     // The dawn's wake: the player stands where they lay (a step's walk away), the clock jumped.
     r.player.z -= 1;
     r.step(STEP, jumped);
-    return { before, after: at(r.crowd.poses, 'ivo')! };
+    return { before, after: at(r.crowd.poses, 'ivo')!, player: { x: r.player.x, z: r.player.z } };
   };
   const woke = walk(true);
-  expect(woke.after).toMatchObject({ x: woke.before.x, z: woke.before.z, motion: 'idle' });
+  // Stage 10: a jump stands him just behind the player (the player faces north), waiting on the fresh trail.
+  expect(woke.after).toMatchObject({ motion: 'idle' });
+  expect(woke.after.x).toBeCloseTo(woke.player.x, 9);
+  expect(woke.after.z).toBeCloseTo(woke.player.z + CONFIG.ESCORT.spacing, 9);
   const walked = walk(false); // the same step as a walk: he keeps up
   expect(walked.after.z).toBeLessThan(walked.before.z);
 });
@@ -503,6 +509,7 @@ test("the Husk the burn names is seen in the fire until the blaze's flash, then 
   r.step();
   r.step();
   expect(r.cutscene.played.at(-1)).toEqual({ id: 'huskBurns', site: { trap } });
+  expect(r.cutscene.firsts.at(-1)).toBe(false); // a scene's cue waits its turn: only an ending's movie goes first (stage 10)
   expect(r.night.hideHusk).not.toHaveBeenCalled(); // visible until the scene starts
   expect(r.night.burnHusk).not.toHaveBeenCalled(); // and not burning yet
   // The scene's own flash says when: the blaze, as the whole dead end goes up.
@@ -927,13 +934,60 @@ test("a shot (fire) reaches the next step's inputs with its yaw and pitch", () =
 test("an ending cue reaches the run's reachEnding once, with its number (stage 3, Task 6)", () => {
   const reachEnding = vi.fn();
   runCue({ reachEnding } as unknown as StoryParts, { kind: 'ending', n: 17 });
-  expect(reachEnding).toHaveBeenCalledExactlyOnceWith(17);
+  expect(reachEnding).toHaveBeenCalledExactlyOnceWith(17, undefined); // no site: the ending's own defaults (stage 10)
   // Through the story system, as a beat cues it.
   const p = probe();
   const r = rig({ beats: [p.beat] });
   p.cues.push([{ kind: 'ending', n: 17 }]);
   r.step();
-  expect(r.parts.reachEnding).toHaveBeenCalledExactlyOnceWith(17);
+  expect(r.parts.reachEnding).toHaveBeenCalledExactlyOnceWith(17, undefined);
+});
+
+test("stage 10: an ending's cue carries its movie's site, and a Husk is sent home and sunk through the night", () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  const S = { site: { x: 3, z: 4, yaw: 0.5 }, crowd: ['tove' as const] };
+  const P = { x: 10, z: -6 };
+  p.cues.push([{ kind: 'ending', n: 13, site: S }, { kind: 'home', id: 3, at: P }, { kind: 'sinkHusk', id: 3 }]);
+  r.step();
+  expect(r.parts.reachEnding).toHaveBeenCalledExactlyOnceWith(13, S);
+  expect(r.night.send).toHaveBeenCalledExactlyOnceWith(3, P);
+  expect(r.night.sinkAway).toHaveBeenCalledExactlyOnceWith(3);
+  r.step();
+  expect(r.night.send).toHaveBeenCalledOnce();
+});
+
+test("stage 10: the beats see the lantern lit or not, as the night has it", () => {
+  const r = rig();
+  expect(buildCtx(r.parts, r.story, 0).player.lantern).toBe(false);
+  r.night.lanternOn = true;
+  expect(buildCtx(r.parts, r.story, 0).player.lantern).toBe(true);
+});
+
+test("stage 10: the story system owns the endings' movies: a movie's scene done lets its ending go on, and the beats still hear it", () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  r.step();
+  const S = { site: { x: 3, z: 4, yaw: 0 } };
+  const then = vi.fn();
+  expect(r.system.movies.reach(13, then, S)).toBe(true);
+  expect(r.cutscene.played).toEqual([{ id: 'end13', site: S }]);
+  expect(r.cutscene.firsts).toEqual([true]); // Task 9: ahead of any scene waiting, for the ending is reached now
+  expect(r.system.movies.pending).toBe(13);
+  r.cutscene.start('found'); // another scene ends first: the movie still waits
+  r.cutscene.end();
+  expect(then).not.toHaveBeenCalled();
+  r.cutscene.start('end13');
+  expect(then).not.toHaveBeenCalled();
+  r.cutscene.onDone!('end13', false, []);
+  expect(then).toHaveBeenCalledOnce();
+  expect(r.system.movies.pending).toBeNull();
+  r.step();
+  expect(p.heard.at(-1)).toContainEqual({ kind: 'sceneDone', id: 'end13', skipped: false });
+  // In the book, nothing plays: the run goes on as it did before the movies.
+  (r.parts as { book: () => EndingsBook }).book = () => ({ 13: { firstDay: 2, times: 1 } });
+  expect(r.system.movies.reach(13, then, S)).toBe(false);
+  expect(r.cutscene.played).toHaveLength(1);
 });
 
 test("the core door's cue opens it through the doors, for Phase 3's map stage: the root wall over it burnt, end to end", () => {

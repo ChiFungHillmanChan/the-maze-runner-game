@@ -86,7 +86,9 @@ export function newcomersBeat(): Beat {
     }
     if (!night.ended && !c.player.inBase && dist(c.player, at) <= NEWCOMER_REACH) {
       night.ended = true;
-      cues.push({ kind: 'ending', n: 17 });
+      // Its movie is filmed where they lie, facing you, with the newcomer as its crowd of one (stage 10).
+      const yaw = Math.atan2(c.player.x - at.x, -(c.player.z - at.z));
+      cues.push({ kind: 'ending', n: 17, site: { site: { x: at.x, z: at.z, yaw }, crowd: [n.id] } });
     }
   }
 

@@ -156,9 +156,12 @@ export class CutscenePlayer implements RunSystem {
     host.kit.scene.add(this.shaft.group);
   }
 
-  /** Asks for a scene: it waits its turn (a scene already waiting is not asked for twice). */
-  play(c: SceneCall): void {
-    this.queue.push(c);
+  /**
+   * Asks for a scene: it waits its turn (a scene already waiting is not asked for twice). `first` puts it ahead of the
+   * scenes waiting: an ending's movie (stage 10), which nothing may play before.
+   */
+  play(c: SceneCall, first = false): void {
+    this.queue.push(c, first);
   }
 
   /** A scene is playing: time stands still (pause 'scene'). */

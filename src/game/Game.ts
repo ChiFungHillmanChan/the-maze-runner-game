@@ -33,12 +33,14 @@ import { createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } f
 import { applySky, skyAt } from '../render/sky';
 import { StoryPropsView } from '../render/storyProps';
 import { makeTextures } from '../render/textures';
-import type { Ending, ExitEndingNo, PropView, StoryRules } from '../story/beat';
+import type { Ending, ExitEndingNo, PropView, SceneSite, StoryRules } from '../story/beat';
 import type { EndingsBook, ReachedEnding } from '../story/book';
+import { isBelow } from '../story/burrow';
 import { endingTitle, type EndingNo } from '../story/endings';
 import { catchEnding } from '../story/husks';
 import { aimAt, aimRay, GUN_RECOIL } from '../story/gun';
 import { remembers, type MissionId } from '../story/ids';
+import { catchSite, movieOf, movieSite } from '../story/movies';
 import { rootBreakables } from '../story/rootWalls';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { BoxKeypad } from '../ui/boxKeypad';
@@ -54,11 +56,13 @@ import { boardHeading } from '../ui/missionBoard';
 import { NameEntry } from '../ui/nameEntry';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
+import { lightPoint, stepBoxes } from './below';
 import { BreakSystem } from './breaks';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
 import { DutySystem } from './duties';
+import { afterMovie } from './endingMovies';
 import { GameUi, type UiRun } from './gameUi';
 import { GlowFlow } from './glowFlow';
 import { Input, type InputFrame } from './input';
@@ -260,7 +264,8 @@ export class Game {
   /**
    * The last bullet's black is up (ending 6, never shown: spec 10.6). From its first frame to the run's end the frame
    * tells neither the soundscape nor the music anything more, so the one shot is all that is heard: the music's director,
-   * once stopped, would start afresh on the next frame it was given.
+   * once stopped, would start afresh on the next frame it was given. It stays so through the ending's movie (stage 10),
+   * which has its own few sounds and no music.
    */
   private silenced = false;
   /** The cutscenes' bars, subtitles and skip ring (ui/cutscene), built when the first scene shows. */
@@ -487,7 +492,7 @@ export class Game {
         props: { apply: showProps, dispose: () => storyProps.dispose() },
         names: this.namePrompt(), touch: () => this.control.touch,
         endRun: (n, e) => this.endRun(n, e), rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
-        book: () => opts.hooks.book(), reachEnding: (n) => this.reachEnding(n),
+        book: () => opts.hooks.book(), reachEnding: (n, site) => this.reachEnding(n, site),
         // Stage 6: a root wall set alight (the breaks are built below, before the first step), the exit's twenty stood
         // and sunk, and the short cut to black over a person shot.
         ignite: (id) => this.breaks.ignite(id, false),
@@ -769,7 +774,12 @@ export class Game {
       this.ui.holdMap(paused === 'scene'); // a scene puts the board away and hides the mini map at once
       return;
     }
-    this.ui.holdMap(false); // the mini map is back on the next map step
+    // ---- stage 10: below the roots ----
+    // Whether the player stands in the burrow as this step starts (story/burrow isBelow). Below, the cave's walls are
+    // theirs, the night's Husks above stand still, the lantern may burn at any hour while it has oil, nobody sits in
+    // the truck, and the guide's map stays held (Decision 12). The night held and no save are the story's rules.
+    const below = isBelow(this.player.x, this.player.z);
+    this.ui.holdMap(below); // above, the mini map is back on the next map step
     if (this.ui.blackout.active) {
       this.ui.blackout.step(dt); // time stands still under the fade
       return;
@@ -785,14 +795,17 @@ export class Game {
     if (this.run.status !== 'playing' || this.ui.blackout.active) return; // a catch, a win or a vault that sealed the run (the clock never ends it)
     const tp = this.clock.timePoint();
     const night = this.night;
-    // Walls are posed for the new time first, so one that closed over the player pushes them out this step.
-    const boxes = liveBoxSource(this.world, tp, this.doors.corePose(), this.held);
+    // Walls are posed for the new time first, so one that closed over the player pushes them out this step. Below
+    // (stage 10) the walls are the burrow's own, which never move.
+    const boxes = stepBoxes(below, liveBoxSource(this.world, tp, this.doors.corePose(), this.held));
     const hidden = night.hiddenIn >= 0;
     // ---- stage 9: the seat ----
     // The gun wins over the seat, so nobody is ever seated and armed at once: while the story holds the gun up (stage
     // 6's `armed`) a drive ends where it is, and the truck offers no use (the anchors below). In the story the two never
     // meet anyway: the gun goes up only at the exit, where the story has placed you, and that jump ends a drive itself.
-    if (rules.armed) this.truck.endDrive();
+    // Stage 10: nor is anybody seated below the roots. The way down is a jump too, and this says so outright.
+    const noTruck = rules.armed || below;
+    if (noTruck) this.truck.endDrive();
     // Seated, nobody walks: the stick is hers (the move call below zeroes the walk and keeps the look).
     const free = this.ui.overlayKeys(input) && !hidden && !this.truck.seated;
     const look = LOOK_RATE * this.opts.settings.sensitivity;
@@ -806,11 +819,13 @@ export class Game {
     if (input.journal && !busy && !hidden) this.ui.toggleJournal(); // no journal from inside the vines
     if (input.pen && !busy && !hidden) this.control.openPen();
     this.ui.stepMap(dt, tp);
-    if (input.lantern) night.toggleLantern(tp.phase);
+    // Stage 10: the lantern only while the story lets it burn (StoryRules.lantern: its oil below), and below at any hour.
+    if (input.lantern && rules.lantern) night.toggleLantern(tp.phase, below);
+    if (!rules.lantern) night.lanternOn = false;
     // The run systems' use targets (RunSystem.anchors) are weighed with the built-in ones.
     // No prompt over the Chart House board or the journal, which hide the world: nothing is offered under them.
     const covered = this.ui.board.isOpen || this.ui.missionBoard.isOpen || this.ui.journal.isOpen;
-    const anchors = this.systems.flatMap((s) => (rules.armed && s === this.truck ? [] : s.anchors?.(tp) ?? [])); // stage 9: no truck with the gun up
+    const anchors = this.systems.flatMap((s) => (noTruck && s === this.truck ? [] : s.anchors?.(tp) ?? [])); // stage 9: no truck with the gun up (stage 10: or below)
     const target = hidden || busy || covered ? null : findInteraction(this.player, this.world, this.run, tp, anchors, rules);
     // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
     const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, passed), input, player: this.player, target };
@@ -828,8 +843,10 @@ export class Game {
     }
     if (this.doors.escaping) return;
     for (const s of this.systems) s.step?.(f);
-    night.sync(tp);
-    const event = night.step(dt, input.forward !== 0 || input.strafe !== 0, this.player, boxes);
+    night.sync(tp, below);
+    // Stage 10: below, the night's Husks above don't step, so none of them catches or flushes: the sleepers are the
+    // only danger there, and they are the story's (beats/burrow).
+    const event = below ? 'none' : night.step(dt, input.forward !== 0 || input.strafe !== 0, this.player, boxes);
     // The Husks that rose this frame (once the big shift is done, or after a debug jump) scream from their burrows: the
     // nearest CONFIG.SCREAM.maxVoices of them.
     for (const c of screamPlan(night.takeRisen(), Math.random, this.player)) this.audio.scream(c.pos, c);
@@ -839,11 +856,12 @@ export class Game {
     if (event === 'flush') this.ui.journal.close();
     else if (event === 'caught' && !this.exitWon) {
       // Your own Husk's touch, let come without a sprint, is ending 11 (stage 4, Decision 6); every other catch is today's.
-      if (catchEnding(night.catcher, this.player.noisy) === 11) this.reachEnding(11);
+      if (catchEnding(night.catcher, this.player.noisy) === 11) this.reachEnding(11, this.catchSpot());
       else this.act({ kind: 'catch' });
     }
     // A waiting scene starts last, once the step has settled: a catch in this very step has started the death fade
-    // (the scene's gate waits for it), so the fade is never held under a scene.
+    // (the scene's gate waits for it), so the fade is never held under a scene. The first time (stage 10) the catch has
+    // asked for its movie instead, which goes ahead of any scene waiting and starts here.
     this.cutscene.startNext();
     if (this.cutscene.filming()) this.ui.holdMap(true); // on the frame it starts, not the next
   }
@@ -979,10 +997,15 @@ export class Game {
 
   /**
    * The story ended the run (its `end` cue) on exit ending `n`, won: the slot keeps the dawn save of the exit's day for
-   * the retry, and the session hears it with the roll call (P4-PF8).
+   * the retry, and the session hears it with the roll call (P4-PF8). The first time (stage 10) its movie plays before
+   * that, with the roll call's people as its crowd, and the end screen then sits over a black that stays. Nothing while
+   * another ending's movie is pending.
    */
   private endRun(n: ExitEndingNo, e: Ending): void {
-    this.flow({ kind: 'win', n, ending: e });
+    if (this.storySystem.movies.pending !== null) return;
+    const win = (): void => this.flow({ kind: 'win', n, ending: e });
+    if (this.playMovie(n, movieSite(n, this.world, undefined, e), () => void this.ui.blackout.start(0, win, null, afterMovie(n)))) return;
+    win();
   }
 
   /** The run's gates are held open (RunWalls.gatesHeld, from the story's rules): the walls, the map and the Husks take them. */
@@ -1135,39 +1158,75 @@ export class Game {
   }
 
   /**
-   * Caught in the open, or sealed in a vault: death. A talk open (it may have opened in this very step) ends with
-   * nothing applied, and every overlay closes, so the fade is never held under them; the screen fades to black on "The
-   * maze took you.". Under the black the run reloads its last save.
+   * Caught in the open, or sealed in a vault: death (ending 10). A talk open (it may have opened in this very step) ends
+   * with nothing applied, and every overlay closes, so the fade is never held under them; the screen fades to black on
+   * "The maze took you.". Under the black the run reloads its last save. The first time (stage 10) its movie plays
+   * before the black, at the Husk that caught you, and the black is then a cut. Nothing while a fade is already up, or
+   * an ending's movie is pending.
    */
   private onCaught(): void {
-    if (this.ui.blackout.active) return;
+    if (this.ui.blackout.active || this.storySystem.movies.pending !== null) return;
+    const site = this.catchSpot(); // before anything moves
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     this.night.noteCaught();
-    this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'caught', night: this.clock.day }), DEATH_CAPTION);
+    const caught = (): void => this.flow({ kind: 'caught', night: this.clock.day });
+    if (this.playMovie(10, site, () => void this.ui.blackout.start(0, caught, DEATH_CAPTION, afterMovie(10)))) return;
+    this.ui.blackout.start(CAUGHT_FADE_OUT, caught, DEATH_CAPTION);
   }
 
   /**
-   * The story reached ordinary ending `n` (its `ending` cue: 17, the newcomer): as a catch fades, a talk ends with
-   * nothing applied and every overlay closes, then the screen fades to black on the ending's title. Under the black
-   * runFlow's 'story' event records it and reloads the dawn before, with no catch counted (countsCatch). Nothing while a
-   * fade is already up: a catch, a sleep or this very ending.
+   * The story reached ending `n` (its `ending` cue: 17, the newcomer): as a catch fades, a talk ends with nothing
+   * applied and every overlay closes, then the screen fades to black on the ending's title. Under the black runFlow's
+   * 'story' event records it; an ordinary one reloads the dawn before, with no catch counted (countsCatch). The first
+   * time (stage 10) its movie plays before the black, at `site` when the beat names one. Nothing while a fade is already
+   * up (a catch, a sleep or this very ending), or while an ending's movie is pending: a second ending is ignored.
    */
-  private reachEnding(n: EndingNo): void {
-    if (this.ui.blackout.active) return;
+  private reachEnding(n: EndingNo, site?: SceneSite): void {
+    if (this.ui.blackout.active || this.storySystem.movies.pending !== null) return;
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
-    this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'story', n }), endingTitle(n));
+    const go = (): void => this.flow({ kind: 'story', n });
+    if (this.playMovie(n, movieSite(n, this.world, site), () => void this.ui.blackout.start(0, go, endingTitle(n), afterMovie(n)))) return;
+    this.ui.blackout.start(CAUGHT_FADE_OUT, go, endingTitle(n));
   }
 
-  // ---- stage 7: ending 6. Stage 10 changes only `end`, the last step. ----
+  // ---- stage 10: the endings' movies ----
+  /**
+   * Ending `n`'s movie, when it plays: the first time the ending is reached, with no other movie pending
+   * (EndingMovies.reach). It is filmed at `site`, ahead of any scene waiting, and the ending is held back until it is
+   * done, watched or skipped: `black` then starts the ending's own black, a cut on the movie's last frame (afterMovie),
+   * under which the ending goes on exactly as it would have. False when nothing plays, and the caller fades as it did
+   * before the movies. A scene waits while the player hides (SceneGate), and an ending must not wait on that: a hidden
+   * player steps out of the vines first.
+   */
+  private playMovie(n: EndingNo, site: SceneSite, black: () => void): boolean {
+    if (!this.storySystem.movies.reach(n, black, site)) return false;
+    if (this.night.hiddenIn >= 0) {
+      this.night.stepOut(this.player, liveBoxSource(this.world, this.clock.timePoint(), this.doors.corePose(), this.held));
+    }
+    return true;
+  }
+
+  /**
+   * Where ending 10 or 11's movie is filmed (movies catchSite): the Husk whose catch the night's last step returned, as
+   * it stands now, facing you; or your own spot when no Husk made the catch (a vault's door, the truck's gate trap).
+   */
+  private catchSpot(): SceneSite {
+    const catcher = this.night.views().find((v) => v.id === this.night.catcher) ?? null;
+    return catchSite(this.player, catcher);
+  }
+
+  // ---- stage 7: ending 6. Stage 10 changes only `end`, the last step (afterLastBullet). ----
   /**
    * Ending 6, never shown (spec 10.6): game/lastBullet over the run's parts (imported as playLastBullet: no method of
    * Game shares a name with a function it imports). A cut to black that never lifts, the talk ended and the overlays
    * shut, every sound stopped for good (`silenced`), one shot, then the end screen over the black. It has no caption and
-   * is never a choice: only the gun line's `lastBullet` cue comes here. Nothing while a fade is already up (a catch wins).
+   * is never a choice: only the gun line's `lastBullet` cue comes here. Nothing while a fade is already up (a catch wins),
+   * or (stage 10) while another ending's movie is pending.
    */
   private lastBullet(): void {
+    if (this.storySystem.movies.pending !== null) return;
     playLastBullet({
       blackout: this.ui.blackout,
       endTalk: () => this.peopleSystem.endTalk(),
@@ -1178,8 +1237,32 @@ export class Game {
         this.opts.music.stop();
       },
       shot: () => this.audio.story('shot'),
-      end: () => this.flow({ kind: 'story', n: 6 }),
+      end: () => this.afterLastBullet(),
     });
+  }
+
+  /**
+   * Ending 6 after its black and its one shot (stage 10, spec 10.6: "Then the movie tells how the maze swallows a
+   * stranger to take your place"). With ending 6 in the book this is stage 7's path, unchanged: the end screen at once,
+   * over the black that never lifts. The first time, its movie plays first, and no frame of the world shows on the way:
+   *  - the movie goes ahead of any scene waiting, and starts in this same tick, the black handed to it (Blackout.clear:
+   *    a scene never starts under a blackout);
+   *  - its first frame is black (end6 fades to 1 over 0 at t 0), and it is put up here and now, since the frame-rate
+   *    limit may draw nothing on this tick, and the canvas under the lifted black still holds the world;
+   *  - when it is done, the black is back as a cut that stays, and the end screen comes up over it.
+   * Nothing can hold the movie back under the black (no talk, menu or hiding spot is up); should anything, or should it
+   * not be placed, the black is back at once and the ending goes on with the movie unseen.
+   * The movie never lifts the black before the shot: this runs only after it (lastBullet's END_AFTER).
+   */
+  private afterLastBullet(): void {
+    const end = (): void => this.flow({ kind: 'story', n: 6 });
+    const movie = movieOf(6);
+    if (!this.playMovie(6, movieSite(6, this.world), () => void this.ui.blackout.start(0, end, null, afterMovie(6)))) return end();
+    this.ui.blackout.clear();
+    this.cutscene.startNext();
+    if (this.cutscene.playingId !== movie) return this.storySystem.movies.done(movie);
+    this.cutscene.advance(0);
+    this.cutscene.draw();
   }
 
   /**
@@ -1216,7 +1299,10 @@ export class Game {
     // From the frame after the slope first shows (BEYOND_SHOWN is set in the systems' draw, after this pick, so that first
     // frame keeps the held night's light under the ending's flash at full white) the run is drawn in a morning's light,
     // though its clock still holds the night: the held night's 25 m fog and 35 m far plane would hide the slope and its sky.
-    const sky = skyAt(this.beyondShown ? ENDING_LIGHT : tp), look = skyView(sky);
+    // Stage 10: below the roots the light is the held night's whatever the hour (below.ts lightPoint), by where the eye
+    // is: the scene's camera while one films, else the player. So the cave's fog and far plane stay short.
+    const eye = shot ? shot.cam : this.player;
+    const sky = skyAt(lightPoint(eye, this.beyondShown ? ENDING_LIGHT : tp)), look = skyView(sky);
     applySky(sky, this.view.lights, scene, look.background);
     if (shot) this.view.dimLights(shot.lights); // once, after applySky, which sets the lights afresh
     this.view.keepSkyFog(this.beyondShown); // and the ending's fog the Sky's with its light, not the exit door's placed colour

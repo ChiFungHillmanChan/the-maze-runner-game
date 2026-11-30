@@ -180,13 +180,13 @@ export class NightFlow {
   /**
    * Matches the Husks to the clock, which debug jumps move without events: a night whose Husks are not out yet
    * spawns them once it reaches NIGHTS.riseAt (after the big shift), and day or dusk clears any left. Also puts the
-   * lantern out by day.
+   * lantern out by day, unless it may burn at `anyHour` (below the roots, stage 10).
    */
-  sync(tp: TimePoint): void {
+  sync(tp: TimePoint, anyHour = false): void {
     if (tp.phase === 'night') {
       if (this.spawnedFor !== tp.day && tp.t >= CONFIG.NIGHTS.riseAt) this.spawnNight(tp);
     } else if (tp.phase !== 'dawn' && (this.husks.length > 0 || this.sinking.length > 0)) this.clear();
-    if (!lanternAllowed(tp.phase)) this.lanternOn = false;
+    if (!anyHour && !lanternAllowed(tp.phase)) this.lanternOn = false;
   }
 
   /**
@@ -308,6 +308,34 @@ export class NightFlow {
     if (!this.frozen.splice(i, 1)[0]) this.active.splice(this.active.indexOf(h), 1);
   }
 
+  /** Sends Husk `id` to `at` (lureHusk), when it is out, awake and not chasing, flushing, stunned or fleeing. */
+  send(id: number, at: { x: number; z: number }): void {
+    const i = this.husks.findIndex((h) => h.id === id);
+    if (i < 0 || !this.awake(i) || LURE_DEAF.has(this.husks[i].mode)) return;
+    lureHusk(this.husks[i], at.x, at.z);
+  }
+
+  /**
+   * Husk `id` sinks where it stands, in sight, as every Husk does at dawn: it no longer hunts, and the pool takes its
+   * figure back once it is under. A frozen one is let go at once. An id not out tonight is ignored.
+   */
+  sinkAway(id: number): void {
+    const i = this.husks.findIndex((h) => h.id === id);
+    if (i < 0) return;
+    if (this.shrouded === id) this.shrouded = null;
+    if (this.burnt === id) this.burnt = null;
+    const [husk] = this.husks.splice(i, 1);
+    const [mesh] = this.meshes.splice(i, 1);
+    this.rising.splice(i, 1);
+    if (this.frozen.splice(i, 1)[0]) {
+      this.pool.release(mesh); // hidden already: no sinking to watch
+      return;
+    }
+    this.active.splice(this.active.indexOf(husk), 1);
+    mesh.sink();
+    this.sinking.push({ husk, mesh });
+  }
+
   /** Keeps the Husks round `at` stepping while the player is far, or (null) goes back to the player alone. */
   watch(at: { x: number; z: number } | null): void {
     this.watchAt = at && { x: at.x, z: at.z };
@@ -362,8 +390,9 @@ export class NightFlow {
     this.shrouded = this.burnt = null;
   }
 
-  toggleLantern(phase: Phase): void {
-    if (this.hiddenIn < 0 && lanternAllowed(phase)) this.lanternOn = !this.lanternOn;
+  /** The lantern lit or put out: only at dusk and by night, or at `anyHour` (below the roots, stage 10); never while hidden. */
+  toggleLantern(phase: Phase, anyHour = false): void {
+    if (this.hiddenIn < 0 && (anyHour || lanternAllowed(phase))) this.lanternOn = !this.lanternOn;
   }
 
   /**

@@ -1,0 +1,245 @@
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import { describe, expect, test } from 'vitest';
+import { boxAt } from '../../src/core/wallBoxes';
+import { createWorld } from '../../src/core/world';
+import { DEEP_LOOKS, DEEP_TRIS } from '../../src/render/deepProps';
+import { mergeParts } from '../../src/render/props';
+import type { Look } from '../../src/render/storyProps';
+import { BURROW_WALL_H, burrowWalls } from '../../src/story/burrow';
+import { exitSites, standLayout } from '../../src/story/exitStand';
+import { gardenPlan } from '../../src/story/garden';
+import { propYawFromScene, resolveAt, type AnchorCtx, type At } from '../../src/story/scene';
+
+// The deep props (stage 10 Task 5, Review Focus 3): each one merged draw within its triangle cap, with no light, fire or
+// texture; the burrow on its collision boxes; the house clear of the stand, its door toward the door's axis.
+
+type DeepKind = keyof typeof DEEP_LOOKS;
+const EVERY: readonly (readonly [DeepKind, string, Look])[] = (Object.keys(DEEP_LOOKS) as DeepKind[]).flatMap((kind) =>
+  Object.entries(DEEP_LOOKS[kind]).map(([state, look]) => [kind, state, look] as const));
+
+const built = new Map<Look, THREE.BufferGeometry>();
+const geometry = (look: Look): THREE.BufferGeometry => {
+  let g = built.get(look);
+  if (!g) built.set(look, (g = mergeParts(look.parts())));
+  return g;
+};
+const bounds = (look: Look): THREE.Box3 => new THREE.Box3().setFromBufferAttribute(geometry(look).getAttribute('position') as THREE.BufferAttribute);
+const triangles = (look: Look): number => geometry(look).getAttribute('position').count / 3;
+/** `v` to the centimetre, as a key: a point a hair under zero reads as zero. */
+const cm = (v: number): string => (Math.round(v * 100) / 100 + 0).toFixed(2);
+
+describe('the deep props', () => {
+  test('the six props and their states', () => {
+    expect(EVERY.map(([kind, state]) => `${kind} ${state}`)).toEqual([
+      'burrow *', 'sleeper asleep', 'sleeper stirring', 'heart alive', 'heart given', 'heart dead', 'house dark', 'house lit', 'house door',
+      'garden *', 'sap weeping',
+    ]);
+    expect(DEEP_TRIS).toEqual({ burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300 });
+  });
+
+  test('the caps: every state of every prop is one geometry within its triangle cap', () => {
+    for (const [kind, state, look] of EVERY) {
+      const g = geometry(look);
+      expect(g.index, `${kind} ${state}`).toBeNull(); // merged, non-indexed: one draw
+      expect(Object.keys(g.attributes).sort(), `${kind} ${state}`).toEqual(['color', 'normal', 'position']); // the plain material's layout
+      expect(triangles(look), `${kind} ${state}`).toBeGreaterThan(0);
+      expect(Number.isInteger(triangles(look)), `${kind} ${state}`).toBe(true);
+      expect(triangles(look), `${kind} ${state}`).toBeLessThanOrEqual(DEEP_TRIS[kind]);
+    }
+  });
+
+  test('no light, no fire, no texture; the burrow and the garden cast no shadow', () => {
+    for (const [kind, state, look] of EVERY) {
+      expect(look.light, `${kind} ${state}`).toBeUndefined();
+      expect(look.fire, `${kind} ${state}`).toBeUndefined();
+      expect(look.shadow, `${kind} ${state}`).toBe(kind === 'burrow' || kind === 'garden' ? false : undefined);
+    }
+    const source = readFileSync(new URL('../../src/render/deepProps.ts', import.meta.url), 'utf8');
+    for (const word of ['TextureLoader', 'CanvasTexture', 'DataTexture', 'PointLight', 'SpotLight', 'Math.random']) expect(source, word).not.toContain(word);
+  });
+
+  test('every triangle is wound to face the way its normals point (the plain material is two-sided)', () => {
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), m = new THREE.Vector3();
+    for (const [kind, state, look] of EVERY) {
+      const pos = geometry(look).getAttribute('position'), nrm = geometry(look).getAttribute('normal');
+      let wrong = 0;
+      for (let i = 0; i < pos.count; i += 3) {
+        a.fromBufferAttribute(pos, i);
+        b.fromBufferAttribute(pos, i + 1).sub(a);
+        c.fromBufferAttribute(pos, i + 2).sub(a);
+        n.fromBufferAttribute(nrm, i).add(m.fromBufferAttribute(nrm, i + 1)).add(m.fromBufferAttribute(nrm, i + 2));
+        if (b.cross(c).dot(n) <= 0) wrong++;
+      }
+      expect(wrong, `${kind} ${state}`).toBe(0);
+    }
+  });
+
+  test('the same build every time: a look is fixed, never random', () => {
+    for (const [kind, state, look] of EVERY) {
+      const again = mergeParts(look.parts()).getAttribute('position').array as Float32Array;
+      const first = geometry(look).getAttribute('position').array as Float32Array;
+      expect(again.length, `${kind} ${state}`).toBe(first.length);
+      let same = true;
+      for (let i = 0; i < first.length && same; i++) same = first[i] === again[i];
+      expect(same, `${kind} ${state}`).toBe(true);
+    }
+  });
+
+  test('the burrow stands on its boxes: its bounds are the walls\' extents, floor to roof', () => {
+    const b = bounds(DEEP_LOOKS.burrow['*']);
+    const boxes = burrowWalls().map((w) => boxAt(w.x, w.z, w.line));
+    expect(boxes.length).toBeGreaterThan(40);
+    expect(Math.abs(b.min.x - Math.min(...boxes.map((w) => w.minX)))).toBeLessThan(0.6);
+    expect(Math.abs(b.max.x - Math.max(...boxes.map((w) => w.maxX)))).toBeLessThan(0.6);
+    expect(Math.abs(b.min.z - Math.min(...boxes.map((w) => w.minZ)))).toBeLessThan(0.6);
+    expect(Math.abs(b.max.z - Math.max(...boxes.map((w) => w.maxZ)))).toBeLessThan(0.6);
+    expect(b.min.y).toBeLessThan(0);
+    expect(b.min.y).toBeGreaterThan(-0.5);
+    expect(b.max.y).toBeGreaterThan(BURROW_WALL_H);
+    expect(b.max.y).toBeLessThan(BURROW_WALL_H + 0.5);
+    // Every wall is there as a box: its eight corners are among the geometry's points.
+    const pos = geometry(DEEP_LOOKS.burrow['*']).getAttribute('position');
+    const points = new Set<string>();
+    for (let i = 0; i < pos.count; i++) points.add(`${cm(pos.getX(i))},${cm(pos.getY(i))},${cm(pos.getZ(i))}`);
+    for (const w of boxes) {
+      for (const x of [w.minX, w.maxX]) for (const y of [0, BURROW_WALL_H]) for (const z of [w.minZ, w.maxZ]) {
+        expect(points.has(`${cm(x)},${cm(y)},${cm(z)}`), `${x},${y},${z}`).toBe(true);
+      }
+    }
+  });
+
+  test('a sleeper fits between its spot and the wall whichever way it is turned, lies low asleep, and lifts its head stirring', () => {
+    const asleep = bounds(DEEP_LOOKS.sleeper.asleep), stirring = bounds(DEEP_LOOKS.sleeper.stirring);
+    for (const b of [asleep, stirring]) {
+      expect(Math.max(Math.abs(b.min.x), Math.abs(b.max.x), Math.abs(b.min.z), Math.abs(b.max.z))).toBeLessThanOrEqual(0.58); // 0.6 m to the wall's face
+      expect(b.max.x - b.min.x).toBeGreaterThan(0.8);
+      expect(b.min.y).toBeGreaterThan(-0.08);
+      expect(b.min.y).toBeLessThan(0.01);
+    }
+    expect(asleep.max.y).toBeLessThan(0.45);
+    expect(stirring.max.y).toBeGreaterThan(asleep.max.y + 0.1);
+    // Root greys: every colour is nearly grey.
+    const col = geometry(DEEP_LOOKS.sleeper.asleep).getAttribute('color');
+    for (let i = 0; i < col.count; i++) expect(Math.abs(col.getX(i) - col.getZ(i))).toBeLessThan(0.1);
+  });
+
+  test('the heart: a pale core and a pale gold glow alive, no core and a dim glow given, grey with no glow dead', () => {
+    const { alive, given, dead } = DEEP_LOOKS.heart;
+    expect(alive.glow).toMatchObject({ size: 2.2 });
+    expect(given.glow!.opacity).toBeLessThan(alive.glow!.opacity / 2);
+    expect(dead.glow).toBeUndefined();
+    const glow = new THREE.Color(alive.glow!.color);
+    expect(glow.r).toBeGreaterThan(glow.b); // pale gold
+    expect(glow.b).toBeGreaterThan(0.2);
+    expect(triangles(alive) - triangles(given)).toBe(80); // the core alone
+    const b = bounds(alive);
+    expect(b.max.y).toBeGreaterThanOrEqual(BURROW_WALL_H); // up into the roof
+    expect(Math.max(Math.abs(b.min.x), Math.abs(b.max.x), Math.abs(b.min.z), Math.abs(b.max.z))).toBeLessThan(2.5); // well inside the 7.4 m chamber
+    expect(alive.glow!.y).toBeGreaterThan(1);
+    expect(alive.glow!.y).toBeLessThan(1.6);
+    const col = geometry(dead).getAttribute('color');
+    for (let i = 0; i < col.count; i++) expect(Math.abs(col.getX(i) - col.getZ(i))).toBeLessThan(0.06);
+  });
+
+  test('the sap root: a low arch with a small pale glow', () => {
+    const { weeping } = DEEP_LOOKS.sap;
+    expect(weeping.glow).toMatchObject({ size: 0.8 });
+    const b = bounds(weeping);
+    expect(b.max.y).toBeGreaterThan(0.5);
+    expect(b.max.y).toBeLessThan(0.8);
+    expect(b.max.x - b.min.x).toBeGreaterThan(1);
+    expect(b.max.x - b.min.x).toBeLessThan(2);
+  });
+
+  test('the garden is drawn from its plan: every hedge 2 m high, the tree over them, on a lawn in a meadow', () => {
+    const g = gardenPlan();
+    const pos = geometry(DEEP_LOOKS.garden['*']).getAttribute('position');
+    const tops = new Set<string>();
+    for (let i = 0; i < pos.count; i++) if (Math.abs(pos.getY(i) - 2) < 1e-6) tops.add(`${cm(pos.getX(i))},${cm(pos.getZ(i))}`);
+    for (const h of g.hedges) {
+      for (const x of [h.x0, h.x1]) for (const z of [h.z0, h.z1]) expect(tops.has(`${cm(x)},${cm(z)}`), JSON.stringify(h)).toBe(true);
+    }
+    const b = bounds(DEEP_LOOKS.garden['*']);
+    expect(b.max.y).toBeGreaterThan(4);
+    expect(b.max.y).toBeLessThan(8);
+    expect(b.max.x).toBeGreaterThanOrEqual(g.size / 2);
+    expect(Math.abs(b.max.y - b.min.y)).toBeLessThan(10);
+  });
+
+  // ---- the house, as the movies stand it ----
+
+  const world = createWorld(1);
+  const ctx: AnchorCtx = {
+    player: { x: 0, z: 0, yaw: 0 },
+    npc: () => ({ x: 0, z: 0, yaw: 0 }),
+    place: () => ({ x: 0, z: 0, yaw: 0 }),
+    site: exitSites(world.exit),
+  };
+  /** The house's own frame, stood where the movies' prop cue stands it (the plan's `at`, through the scene's yaw). */
+  const HOUSE_AT: At = { ref: 'exit', fwd: 13, right: 12, turn: -Math.PI / 2 };
+  const house = new THREE.Object3D();
+  const placed = resolveAt(HOUSE_AT, ctx);
+  house.position.set(placed.x, 0, placed.z);
+  house.rotation.y = propYawFromScene(placed.yaw);
+  house.updateMatrixWorld(true);
+  const local = (at: At): THREE.Vector3 => {
+    const p = resolveAt(at, ctx);
+    return house.worldToLocal(new THREE.Vector3(p.x, 0, p.z));
+  };
+
+  test('the house stands clear of the stand: 3 m from every Husk place to its centre, and 1 m to its walls and roof', () => {
+    const layout = standLayout(world.exit, world.seed, Array.from({ length: 20 }, (_, i) => i), []);
+    expect(layout.husks).toHaveLength(20);
+    const b = bounds(DEEP_LOOKS.house.door).union(bounds(DEEP_LOOKS.house.lit)).union(bounds(DEEP_LOOKS.house.dark));
+    expect(b.max.x - b.min.x).toBeGreaterThanOrEqual(4); // 4 m wide, and its eaves
+    expect(b.max.x - b.min.x).toBeLessThan(5);
+    for (const h of layout.husks) {
+      expect(Math.hypot(h.x - placed.x, h.z - placed.z), `husk ${h.id}`).toBeGreaterThanOrEqual(3);
+      const p = house.worldToLocal(new THREE.Vector3(h.x, 0, h.z));
+      const dx = Math.max(b.min.x - p.x, 0, p.x - b.max.x), dz = Math.max(b.min.z - p.z, 0, p.z - b.max.z);
+      expect(Math.hypot(dx, dz), `husk ${h.id}`).toBeGreaterThanOrEqual(1);
+    }
+    expect(Math.hypot(layout.you.x - placed.x, layout.you.z - placed.z)).toBeGreaterThan(10);
+  });
+
+  test("the house's door is toward the door's axis: the movie's camera faces it, and Hollis's mark is 0.7 m out from it", () => {
+    const { dark, lit, door } = DEEP_LOOKS.house;
+    const shut = bounds(lit), open = bounds(door);
+    // The camera of ending 8 (`exit` fwd 13, right 8) is 4 m out on the house's -z side, square to its middle.
+    const camera = local({ ref: 'exit', fwd: 13, right: 8 });
+    expect(camera.x).toBeCloseTo(0, 6);
+    expect(camera.z).toBeCloseTo(-4, 6);
+    // Hollis's mark (`exit` fwd 12.5, right 10.5) is outside the house, in front of its door.
+    const mark = local({ ref: 'exit', fwd: 12.5, right: 10.5 });
+    expect(mark.x).toBeCloseTo(-0.5, 6);
+    expect(mark.z).toBeCloseTo(-1.5, 6);
+    expect(mark.z).toBeLessThan(shut.min.z - 0.2);
+    // The open door's leaf swings out on that side, away from the mark; nothing else of the house moves.
+    expect(open.min.z).toBeLessThan(shut.min.z - 0.3);
+    expect(open.max.z).toBeCloseTo(shut.max.z, 6);
+    const pos = geometry(door).getAttribute('position'), col = geometry(door).getAttribute('color');
+    // The dark figure stands in the doorway at the mark's x, within 0.8 m of the mark, and no part of the door is nearer than 0.3 m.
+    const figure = new THREE.Box3(), dim = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      dim.fromBufferAttribute(pos, i);
+      if (col.getX(i) + col.getY(i) + col.getZ(i) < 0.04 && dim.z < shut.min.z + 0.5) figure.expandByPoint(dim);
+      if (dim.y < 1.9) expect(Math.hypot(dim.x - mark.x, dim.z - mark.z), `point ${i}`).toBeGreaterThan(0.3);
+    }
+    expect(figure.isEmpty()).toBe(false);
+    expect((figure.min.x + figure.max.x) / 2).toBeCloseTo(mark.x, 2);
+    expect(figure.max.y).toBeGreaterThan(1.6);
+    expect(figure.max.y).toBeLessThan(2.1);
+    expect(mark.z).toBeLessThan(figure.min.z);
+    expect(figure.min.z - mark.z).toBeLessThan(0.8);
+    // The window's glow: warm, on the front wall right of the door, lit and with the door open; dark, none.
+    expect(dark.glow).toBeUndefined();
+    expect(door.glow).toBe(lit.glow);
+    expect(lit.glow!.x).toBeGreaterThan(0.5);
+    expect(lit.glow!.z).toBeLessThan(-0.8);
+    expect(lit.glow!.z).toBeGreaterThan(-1);
+    const warm = new THREE.Color(lit.glow!.color);
+    expect(warm.r).toBeGreaterThan(warm.b * 2);
+    expect(triangles(door)).toBeGreaterThan(triangles(lit));
+  });
+});

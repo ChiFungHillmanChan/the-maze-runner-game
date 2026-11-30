@@ -1,23 +1,30 @@
 import { OWN_HUSK } from '../../people/husks';
 import type { Beat, PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../beat';
+import { hasEnding } from '../book';
+import { mouthAt } from '../burrow';
+import { newDeep, type DeepState } from '../deep';
 import { exitSites, standLayout, type StandLayout } from '../exitStand';
 import { aimAt, aimRay } from '../gun';
 import {
   BLOCKER, TRAPPED_SECONDS, blockSpots, blockTargets, doorTargets, fireLine, leaveAlone, lineEnding, newGunLine, putDown, reachDoor, wayOut,
   type GunLine,
 } from '../gunLine';
+import { remembers } from '../ids';
 import { aim, targetSlot } from '../targets';
 import { YOU_FREE } from './exit';
 
 // The stolen-gun line (stage 7, spec 6.3 and 10.3, Decisions 12 to 20). It starts when the `gunTaken` scene ends: you
 // stand armed and still with Ivo 4 m ahead. Put the gun down, or empty it, and you are caught: ending 9. A shot that
 // meets Ivo is a cut to black, and he is hidden from then on. With the way out known you run for the exit door, where
-// your own Husk stands alone; down it and walk out: ending 5. With no way on, the beat waits TRAPPED_SECONDS and cues
-// `lastBullet`: ending 6, never shown, and never a choice (no use, prompt or line of this beat offers it or names it).
+// your own Husk stands alone; down it and walk out: ending 5. With only the way down known (stage 10) you run for the
+// mouth by the sealed zone, and below for the heart, where the burrow beat takes the shot: ending 7. With no way on, the
+// beat waits TRAPPED_SECONDS and cues `lastBullet`: ending 6, never shown, and never a choice (no use, prompt or line of
+// this beat offers it or names it).
 // The line's state lives only here: every live phase holds the night and refuses sleep, so no save is written on it.
 
 export const BLOCK_OBJECTIVE = 'Ivo is in your way.';
 export const FLIGHT_OBJECTIVE = 'Get to the exit door.';
+export const BELOW_FLIGHT = 'Find the heart of the roots.';
 export const DOOR_OBJECTIVE = 'Your own Husk is waiting beyond the door.';
 export const OUT_OBJECTIVE = 'Walk out.';
 export const PUT_DOWN = { prompt: 'Put the gun down', verb: 'Lower' } as const;
@@ -33,7 +40,18 @@ const DOOR_RULES: Partial<StoryRules> = Object.freeze({ pace: 0, sprint: false, 
 const TRAPPED_RULES: Partial<StoryRules> = Object.freeze({ pace: 0, sprint: false, holdNight: true, sleep: false });
 const NO_RULES: Partial<StoryRules> = Object.freeze({});
 
-export function gunLineBeat(): Beat {
+/** The way down is known: 13 in the book and Pell remembers. */
+export function wayDown(c: Pick<StoryCtx, 'book' | 'people'>): boolean {
+  return hasEnding(c.book ?? {}, 13) && remembers(c.people.story.flags, 'pell');
+}
+
+export interface GunLineBeat extends Beat {
+  /** The line as it stands, or null before the gun is taken. */
+  line(): GunLine | null;
+}
+
+/** `deep` is what the deep's beats share (stage 10): the flight reads whether you are below, now the way down is a way on. */
+export function gunLineBeat(deep: DeepState = newDeep()): GunLineBeat {
   let line: GunLine | null = null;
   /** The door's stand, once the door is open: your own Husk alone on the landing. */
   let layout: StandLayout | null = null;
@@ -44,7 +62,7 @@ export function gunLineBeat(): Beat {
     if ((g.phase !== 'block' && g.phase !== 'door') || g.bullets <= 0) return;
     const targets = g.phase === 'block' ? blockTargets(g) : layout ? doorTargets(g, layout) : [];
     const hit = aimAt(aimRay(c.player.x, c.player.z, yaw, pitch), targets);
-    fireLine(g, hit, wayOut(c.people.story.flags));
+    fireLine(g, hit, wayOut(c.people.story.flags) || wayDown(c));
     out.push({ kind: 'sound', id: 'shot', at: { x: c.player.x, z: c.player.z } });
     if (hit === null) return;
     if (hit.kind === 'person') out.push({ kind: 'cut' });
@@ -109,8 +127,15 @@ export function gunLineBeat(): Beat {
       case 'block':
         return { objective: BLOCK_OBJECTIVE, gun: { bullets: g.bullets, targets: blockTargets(g) }, items: null };
       case 'flight': {
-        const door = exitSites(c.world.exit).exit!;
-        return { objective: FLIGHT_OBJECTIVE, items: `Bullets ${g.bullets}`, gun: null, target: aim(doorAt, door.x, door.z, 'The exit door') };
+        const items = `Bullets ${g.bullets}`;
+        // Below, the heart is yours to find: no target. Above, the exit door when the way out is known, else the mouth.
+        if (deep.below) return { objective: BELOW_FLIGHT, items, gun: null };
+        if (wayOut(c.people.story.flags)) {
+          const door = exitSites(c.world.exit).exit!;
+          return { objective: FLIGHT_OBJECTIVE, items, gun: null, target: aim(doorAt, door.x, door.z, 'The exit door') };
+        }
+        const mouth = mouthAt(c.world);
+        return { objective: FLIGHT_OBJECTIVE, items, gun: null, target: aim(doorAt, mouth.x, mouth.z, 'The way down') };
       }
       case 'door':
         return {
@@ -151,5 +176,5 @@ export function gunLineBeat(): Beat {
     return [{ id: 'beyond', state: 'on', x: beyond.x, z: beyond.z, yaw: beyond.yaw }];
   }
 
-  return { id: 'gun.line', step, rules, hud, uses, stage, props };
+  return { id: 'gun.line', step, rules, hud, uses, stage, props, line: () => line };
 }

@@ -21,8 +21,8 @@ import { placeSpot, type Spot } from '../../src/people/places';
 import { becomeRunner, grantForecast } from '../../src/people/runner';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { hasFlag, setFlag } from '../../src/people/state';
-import type { Beat, Ending, ExitEndingNo, PropView, StoryCue, StoryInput, StoryRules } from '../../src/story/beat';
-import { F, MISSION_IDS, mission, type MissionId } from '../../src/story/ids';
+import { type Beat, type Ending, type ExitEndingNo, type PropView, type SceneSite, type StoryCue, type StoryInput, type StoryRules } from '../../src/story/beat';
+import { F, MISSION_IDS, memoryId, mission, type MissionId } from '../../src/story/ids';
 import { newStory } from '../../src/story/state';
 import type { EndingsBook, ReachedEnding } from '../../src/story/book';
 import { endingTitle, type EndingNo } from '../../src/story/endings';
@@ -34,11 +34,18 @@ import type { Interaction } from '../../src/game/interact';
 import { BARRED, CLOSING_OUT, JAMMED } from '../../src/game/truck';
 import { LOOK_RATE } from '../../src/game/player';
 import { END_AFTER, SHOT_AFTER } from '../../src/game/lastBullet';
+import { BELOW_LIGHT } from '../../src/game/below';
+import { afterMovie } from '../../src/game/endingMovies';
+import { CLIMB_UP, GO_DOWN_ROOTS, OIL_OUT, SHOOT_HEART, burrowBeat } from '../../src/story/beats/burrow';
+import { OIL_SECONDS, burrowStart, heartSpot, isBelow, mouthAt, upSpot } from '../../src/story/burrow';
+import { newDeep } from '../../src/story/deep';
+import { exitSites } from '../../src/story/exitStand';
+import { catchSite, movieSite } from '../../src/story/movies';
 import { canvasClickLocks } from '../../src/game/pause';
 import type { StoryParts } from '../../src/game/storyHost';
 import { makeBoxBeats } from '../../src/story/beats/box';
 import { gunBoxBeat } from '../../src/story/beats/gunBox';
-import { gunLineBeat } from '../../src/story/beats/gunLine';
+import { BELOW_FLIGHT, gunLineBeat } from '../../src/story/beats/gunLine';
 import { boxPassword, boxSite } from '../../src/story/box';
 import { TRAPPED_SECONDS, blockSpots } from '../../src/story/gunLine';
 import { BOX_LID_OPEN } from '../../src/render/storyProps';
@@ -62,7 +69,7 @@ import { HUSK_H } from '../../src/render/husk/pure/frame';
 import { HERD_NAME } from '../../src/render/husk/herd';
 import { huskMaterials } from '../../src/render/husk/materials';
 import { huskShape } from '../../src/render/husk/shape';
-import { disposeObjects, setChosenSource } from '../../src/render/scene';
+import { disposeObjects, setChosenSource, skyView } from '../../src/render/scene';
 import { BODY_IDS } from '../../src/people/bodies';
 import { CAST } from '../../src/people/cast';
 import { prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
@@ -101,7 +108,16 @@ const fakes = vi.hoisted(() => {
     caption: string | null = null;
     seconds = 0;
     opts: { cut?: boolean; stay?: boolean; then?: { after: number; work: () => void } } = {};
+    /** How often it was cleared (stage 10: ending 6's black, handed to its movie). */
+    clears = 0;
     private done: (() => void) | null = null;
+    /** As the real one: gone at once, with none of its work left to run. */
+    clear(): void {
+      if (!this.active) return;
+      this.clears++;
+      this.active = false;
+      this.done = null;
+    }
     start(seconds: number, done: () => void, caption: string | null = null, opts: Blackout['opts'] = {}): boolean {
       this.active = true;
       this.done = done;
@@ -508,14 +524,15 @@ function memoryKv(): KV & { writes: number } {
  */
 function rig(over: {
   save?: SaveData; kv?: KV & { writes: number }; characters?: Promise<unknown>; renderer?: object; graphics?: object; audio?: object; music?: object;
-  armMusic?: () => boolean; reload?: DeathReload; first?: boolean;
+  armMusic?: () => boolean; reload?: DeathReload; first?: boolean; book?: EndingsBook;
 } = {}) {
   const kv = over.kv ?? memoryKv();
   /** What the session heard: each end's summary, and the save each death handed it to reload. */
   const ended: RunSummary[] = [], deaths: SaveData[] = [];
   /** Each ending the run told the session of (onEnding answers `over.first`, true by default), and each death's ending. */
   const endings: { n: EndingNo; day: number }[] = [], deathEndings: (ReachedEnding | null)[] = [];
-  const book: EndingsBook = { 9: { firstDay: 5, times: 1 } };
+  /** The browser's endings book: ending 9 alone, unless the test brings its own (an ending not in it plays its movie first: stage 10). */
+  const book: EndingsBook = over.book ?? { 9: { firstDay: 5, times: 1 } };
   const writes = (): number => kv.writes;
   const own = {
     capabilities: { getMaxAnisotropy: () => 1 }, domElement: { ownerDocument: {} }, compile() {}, render() {},
@@ -594,6 +611,26 @@ afterEach(() => {
   fakes.sound.updates = fakes.sound.stops = 0;
 });
 
+/**
+ * What is on the screen of a run whose scenes film (stage 10). The scene kit's camera and the overlay's DOM are stood in
+ * for, and every frame rendered is kept with what covered it then: the blackout up (`black`), the scene overlay's own
+ * black veil (`fade`: 1 is black, null with no scene on show), the scene playing, how far into it that frame is, and
+ * how far its fog reached. `fade` is the overlay as it stands now, drawn or not.
+ */
+function filmed(r: ReturnType<typeof rig>) {
+  const g = r.game;
+  const screen = { fade: null as number | null, frames: [] as { black: boolean; fade: number | null; scene: string | null; t: number; fogFar: number }[] };
+  Object.assign(g.view, { placeCamera() {}, dimLights() {} });
+  const own = g as unknown as { showScene(f: { fade: number; filming: boolean }): void; hideScene(): void; handBackFade(level: number): void };
+  vi.spyOn(own, 'showScene').mockImplementation((f) => void (screen.fade = f.filming ? f.fade : null));
+  vi.spyOn(own, 'hideScene').mockImplementation(() => void (screen.fade = null));
+  vi.spyOn(own, 'handBackFade').mockImplementation(() => {});
+  r.renderer.render = () => void screen.frames.push({
+    black: r.ui.blackout.active, fade: screen.fade, scene: g.cutscene.playingId, t: g.cutscene.sceneTime() ?? 0, fogFar: (g.view.scene.fog as THREE.Fog).far,
+  });
+  return screen;
+}
+
 /** A run system that records the frames it steps on and the dawns it hears. */
 function probe(log: string[], name: string, writes: () => number) {
   const steps: StepFrame[] = [];
@@ -606,6 +643,11 @@ function probe(log: string[], name: string, writes: () => number) {
 }
 
 const night = (day: number, t: number): TimePoint => ({ day, phase: 'night', t });
+/**
+ * An endings book that holds `ns`: an ending in the book has had its movie (stage 10), so reaching it again goes
+ * straight to its fade, as every ending did before the movies.
+ */
+const seen = (...ns: EndingNo[]): EndingsBook => Object.fromEntries(ns.map((n) => [n, { firstDay: 1, times: 1 }]));
 
 describe('the dawn (RunSystem.onDawn)', () => {
   test("each system's onDawn, in order, inside the dawn flow and before the dawn's save, which holds what they did", () => {
@@ -809,7 +851,7 @@ describe('Game.dispose', () => {
 
 describe('a catch', () => {
   test('in the frame a talk opens: the talk ends, with nothing applied, so the death fade is not held under it', () => {
-    const r = rig(), g = r.game;
+    const r = rig({ book: seen(10) }), g = r.game;
     r.tick(0);
     r.tick();
     const tp = g.clock.timePoint();
@@ -831,7 +873,7 @@ describe('a catch', () => {
   test('in the step a waiting scene would start: the catch wins, so the death fade is not held under a scene', () => {
     /** A run whose scene kit and cutscene overlay are stood in for (the fakes film nothing and have no DOM). */
     const filmable = () => {
-      const r = rig(), g = r.game;
+      const r = rig({ book: seen(10) }), g = r.game;
       r.tick(0);
       r.tick();
       Object.assign(g.view, { placeCamera() {}, dimLights() {} });
@@ -911,7 +953,7 @@ describe('the endings (stage 1, Task 7)', () => {
   });
 
   test('a win is exit ending 1: in the book, on the end screen with a retry, and the slot kept', () => {
-    const r = rig(), g = r.game;
+    const r = rig({ book: seen(1) }), g = r.game;
     r.tick(0);
     r.tick();
     const day = hudDay(g.clock.timePoint());
@@ -924,7 +966,7 @@ describe('the endings (stage 1, Task 7)', () => {
   });
 
   test("the story's ending 17 (stage 3, Task 6): a fade on its title, once, then the book and an uncounted reload", () => {
-    const r = rig(), g = r.game;
+    const r = rig({ book: seen(17) }), g = r.game;
     r.tick(0);
     r.tick();
     const day = hudDay(g.clock.timePoint());
@@ -1508,7 +1550,7 @@ describe('the story wired in (Task 12)', () => {
   });
 
   test("the end ends the run won and keeps the slot as it was (an exit ending's retry): no dusk save is written (stage 6)", () => {
-    const r = rig(), g = r.game;
+    const r = rig({ book: seen(1) }), g = r.game;
     r.tick(0);
     g.clock.jumpTo({ day: 41, phase: 'day', t: 200 });
     r.tick();
@@ -1804,7 +1846,7 @@ describe('the final run in play (Task 35)', () => {
     /** The final run's night at the live panel, its rules held. */
     const atPanel = () => {
       const s = ruler();
-      const r = rig(), g = r.game;
+      const r = rig({ book: seen(10) }), g = r.game;
       r.tick(0);
       g.clock.jumpTo(night(41, 60));
       s.rules.now = { exitLive: true, holdNight: true, gatesHeld: true, noisy: true, sleep: false };
@@ -1829,7 +1871,7 @@ describe('the final run in play (Task 35)', () => {
   });
 
   test("the roll call: the story's end carries its ending to the session's end screen (P4-PF8)", () => {
-    const r = rig(), g = r.game;
+    const r = rig({ book: seen(2) }), g = r.game;
     r.tick(0);
     const ending: Ending = { out: ['rook', 'mara'], stayed: ['pell'], lost: ['kit'] };
     asRun(g).endRun(2, ending);
@@ -2241,7 +2283,7 @@ describe('the music (Task 10): the run drives the session\'s director', () => {
   });
 
   test("the run's end stops the director, and no frame reaches it after; a death's reload (dispose) stops it too", () => {
-    const d = director(), r = rig({ music: d }), g = r.game;
+    const d = director(), r = rig({ music: d, book: seen(2) }), g = r.game;
     r.tick(0);
     r.tick();
     expect(d.stops).toBe(0);
@@ -2404,7 +2446,7 @@ describe('stage 4, Task 8: the twenty Husks, the glow and your own Husk in the r
 
   /** A run whose next night step is a catch by `catcher`, the player sprinting or not then. */
   const caughtBy = (catcher: number, noisy: boolean) => {
-    const r = rig(), g = r.game;
+    const r = rig({ book: seen(10, 11) }), g = r.game;
     r.tick(0);
     r.tick();
     vi.spyOn(g.night, 'step').mockImplementationOnce(() => {
@@ -2680,7 +2722,7 @@ describe('stage 9, Task 7: the truck joins the run', () => {
   });
 
   test("her death is a catch (Review Focus 4): the death's caption on the black, then ending 10 in the book, one catch counted and the dawn's reload", () => {
-    const r = rig(), g = r.game;
+    const r = rig({ book: seen(10) }), g = r.game;
     r.tick(0);
     r.tick();
     const caught = g.run.caught, day = hudDay(g.clock.timePoint());
@@ -2731,7 +2773,7 @@ describe('stage 9, Task 7: the truck joins the run', () => {
   });
 
   test("the gate trap in the run (spec 11.2; Review Focus 4): she wedges in a gate with you outside, no gate lets you back in, nothing frees her, night kills you (ending 10), and the reload from the dawn before has her in her bay and every gate open", () => {
-    const { r, g, sit, forward } = driver();
+    const { r, g, sit, forward } = driver(rig({ book: seen(10) }));
     const dawn = g.lastSave;
     // The jam: driven forward through the north gate, she wedges there with you on the maze side.
     sit({ x: 0, z: -66.2, yaw: 0 });
@@ -2945,20 +2987,24 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     expect(pad.disposed).toBe(1);
   });
 
-  /** A run whose one beat sends the cues a test pushes, with an audio that listens and a music that counts. */
-  const blackRig = () => {
+  /**
+   * A run whose one beat sends the cues a test pushes, with an audio that listens and a music that counts. `book` is the
+   * endings book (ending 9 alone by default), and `first` what the session answers when an ending is recorded.
+   */
+  const blackRig = (book?: EndingsBook, first?: boolean) => {
     const cues: StoryCue[] = [];
     fakes.story.make = () => [{ id: 'cues', step: (_c, _i, out) => void out.push(...cues.splice(0)) } satisfies Beat];
     const { heard, audio } = listening(), music = counting();
-    const r = rig({ audio, music });
+    const r = rig({ audio, music, book, first });
     r.tick(0);
     r.tick();
     return { r, g: r.game, cues, heard, music };
   };
 
-  test('ending 6 is never shown (Review Focus 4): black from the first frame with no caption, every sound stopped for good, one shot, then the end screen over a black that never lifts', () => {
-    const { r, g, cues, heard, music } = blackRig();
+  test('ending 6 is never shown (Review Focus 4), and with it already in the book it has no movie (stage 10): black from the first frame with no caption, every sound stopped for good, one shot, then the end screen over a black that never lifts', () => {
+    const { r, g, cues, heard, music } = blackRig(seen(6), false);
     const b = r.ui.blackout;
+    const play = vi.spyOn(g.cutscene, 'play');
     const start = vi.spyOn(b, 'start'), endTalk = vi.spyOn(g.peopleSystem, 'endTalk'), closeOverlays = vi.spyOn(r.ui, 'closeOverlays');
     const toasts = [...r.ui.toasts], day = hudDay(g.clock.timePoint());
     expect(loadSlot(r.kv, 3)).not.toBeNull();
@@ -2990,7 +3036,7 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     expect(heard).toEqual(['shot']); // the one gunshot, and nothing else
     expect(r.endings).toEqual([{ n: 6, day }]);
     expect(r.ended).toHaveLength(1);
-    expect(r.ended[0]).toMatchObject({ won: false, endingNo: 6, retry: false, first: true });
+    expect(r.ended[0]).toMatchObject({ won: false, endingNo: 6, retry: false, first: false });
     expect(loadSlot(r.kv, 3)).toBeNull(); // a final ending: the slot is cleared
     expect(r.deaths).toEqual([]); // and nothing reloads
     expect(b.active).toBe(true); // the black never lifts under the end screen
@@ -2999,10 +3045,15 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     for (let i = 0; i < 5; i++) r.tick(100);
     expect(heard).toEqual(['shot']);
     expect(music.updates).toBe(sounded[1]);
+    // No movie the second time: nothing was asked of the scenes, the black was never handed over, and none plays.
+    expect(play).not.toHaveBeenCalled();
+    expect(b.clears).toBe(0);
+    expect(g.cutscene.filming()).toBe(false);
+    expect(g.storySystem.movies.pending).toBeNull();
   });
 
   test('a fade already up wins (a catch): the last bullet starts nothing, stops no sound and ends nothing', () => {
-    const { r, g, heard, music } = blackRig();
+    const { r, g, heard, music } = blackRig(seen(10));
     (g as unknown as { onCaught(): void }).onCaught();
     expect(r.ui.blackout.caption).toBe(DEATH_CAPTION);
     const start = vi.spyOn(r.ui.blackout, 'start');
@@ -3019,7 +3070,7 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     expect(r.ended).toEqual([]);
   });
 
-  test('the line end to end, on a first play: the right password hands you the gun and leaves the box open and empty; Ivo shot with no way out is 3 s of nothing, then the black, one shot and ending 6', () => {
+  test('the line end to end, on a first play: the right password hands you the gun and leaves the box open and empty; Ivo shot with no way out is 3 s of nothing, then the black, one shot, and only then (stage 10) its movie, with no frame of the world between the two blacks, and ending 6', () => {
     fakes.story.make = () => [gunLineBeat(), gunBoxBeat(), ...makeBoxBeats()];
     const { heard, audio } = listening(), music = counting();
     const r = rig({ audio, music }), g = r.game, b = r.ui.blackout;
@@ -3028,8 +3079,7 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
     r.tick();
     // The scene's overlay (DOM) aside, its props go through as the game sends them: the box's lid among them.
-    vi.spyOn(g as unknown as { showScene(f: unknown): void }, 'showScene').mockImplementation(() => {});
-    Object.assign(g.view, { placeCamera() {}, dimLights() {} });
+    const screen = filmed(r);
     const lidUp = (): boolean => g.view.scene.getObjectByName('story-box-lid')?.rotation.x === -BOX_LID_OPEN;
     expect(g.view.scene.getObjectByName('story-box-lid')?.rotation.x).toBe(0); // shut, and drawn
 
@@ -3104,15 +3154,654 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     expect(r.ui.use).toBeNull();
     expect(music.updates).toBe(sounded);
     const day = hudDay(g.clock.timePoint());
+    const play = vi.spyOn(g.cutscene, 'play');
+    b.finish(); // the 1.5 s of silence and the shot, then the 2.5 s after it
+
+    // Stage 10, the first time (spec 10.6): only now, after the one gunshot, its movie. The black is handed to it: its
+    // first frame is up at once, black, before any frame is drawn, and the ending waits on it.
+    expect(heard).toEqual(['chains', 'shot', 'shot']);
+    expect(play.mock.calls).toEqual([[{ id: 'end6', site: movieSite(6, g.world) }, true]]);
+    expect([b.clears, b.active]).toEqual([1, false]);
+    expect(g.cutscene.playingId).toBe('end6');
+    expect(screen.fade).toBe(1);
+    expect([r.endings, r.ended]).toEqual([[], []]);
+    draws('scene', 400, () => !g.cutscene.filming()); // watched to its end
+    expect(g.cutscene.filming()).toBe(false);
+    // The movie has its own two sounds and no shot of its own; the run's sound and music never came back under it.
+    expect(heard).toEqual(['chains', 'shot', 'shot', 'fire', 'doorOpen']);
+    expect([fakes.sound.stops, music.stops, music.updates]).toEqual([1, 1, sounded]);
+    // Its last frame is black, and the black after it is a cut that stays, with no caption.
+    expect([b.active, b.seconds, b.caption, b.opts]).toEqual([true, 0, null, { cut: true, stay: true }]);
+    expect([r.endings, r.ended]).toEqual([[], []]);
+    draws(null, 3);
     b.finish();
-    expect(heard).toEqual(['chains', 'shot', 'shot']); // the one gunshot
     expect(r.endings).toEqual([{ n: 6, day }]);
     expect(r.ended).toHaveLength(1);
-    expect(r.ended[0]).toMatchObject({ won: false, endingNo: 6, retry: false });
+    expect(r.ended[0]).toMatchObject({ won: false, endingNo: 6, retry: false, first: true });
     expect(r.deaths).toEqual([]);
     expect(r.writes()).toBe(written); // the line wrote no save
     expect(loadSlot(r.kv, 3)).toBeNull();
     expect(b.active).toBe(true);
     expect(r.ui.toasts).toEqual([]);
+
+    // No frame of the world, from the black's first frame to the end screen: every frame drawn is under the blackout or
+    // the movie's own black, but for the movie's pictures, which begin half a second into it. Ivo's cut came before.
+    const first = screen.frames.findIndex((f, i) => f.black && i > 0 && !screen.frames[i - 1].black && screen.frames.slice(i).every((x) => x.black || x.scene === 'end6'));
+    const tail = screen.frames.slice(first);
+    expect(first).toBeGreaterThan(0);
+    expect(tail.filter((f) => f.scene !== 'end6').every((f) => f.black)).toBe(true);
+    const opening = tail.filter((f) => f.scene === 'end6' && f.t < 0.5);
+    expect(opening.length).toBeGreaterThan(2); // the movie's opening frames were drawn, the blackout gone,
+    expect(opening.every((f) => !f.black && f.fade === 1)).toBe(true); // and each of them is its own black
+    expect(tail.some((f) => f.scene === 'end6' && f.fade === 0)).toBe(true); // then its pictures: Hollis at the fire, and the door
+    expect(tail.filter((f) => f.scene === 'end6').at(-1)!.fade).toBeCloseTo(1, 6); // and it ends black, as it began
+  });
+
+  test("stage 10: the gun and the burrow do not fight (Decision 17). With only the way down known the flight goes below, its rules holding there too (the night held, the gates held, no sleep, no save), and the shot at the heart is ending 7, its movie first", () => {
+    fakes.story.make = () => {
+      const deep = newDeep(), gun = gunLineBeat(deep);
+      return [gun, gunBoxBeat(), ...makeBoxBeats(), burrowBeat(deep, () => gun.line())];
+    };
+    const { heard, audio } = listening(), music = counting();
+    // Ending 13 is in the book and Pell remembers, so her map has the way down; the way out is not known.
+    const r = rig({ audio, music, book: seen(13) }), g = r.game, b = r.ui.blackout;
+    setFlag(g.people, F.boxSet, 1);
+    setFlag(g.people, mission(memoryId('pell')), 1);
+    r.tick(0);
+    g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
+    r.tick();
+    const screen = filmed(r);
+    const draws = (pause: string | null, n: number, until: () => boolean = () => false): void => {
+      r.control.pause = pause;
+      for (let i = 0; i < n && !until(); i++) r.tick(100);
+    };
+    const hud = () => (r.ui.storyView as { hud: { objective: string | null; items: string | null; meter: { label: string } | null; target?: { label: string } | null } }).hud;
+    const use = (): void => {
+      r.input.next = { interact: true };
+      draws(null, 1);
+    };
+
+    // The gun, as on any first play: the right password at the box, the scene, then Ivo in your way, and shot.
+    Object.assign(g.player, boxSite().spot);
+    draws(null, 1);
+    use();
+    fakes.Pad.last!.key(boxPassword(g.story.name));
+    draws(null, 1);
+    draws('scene', 400, () => !g.cutscene.filming());
+    draws(null, 3);
+    const written = r.writes();
+    r.input.next = { fire: true };
+    draws(null, 1);
+    b.finish(); // the cut over Ivo
+    draws(null, 2);
+
+    // The flight: not trapped, for there is a way on. It points at the mouth, with the line's rules on the run.
+    const flight = { holdNight: true, gatesHeld: true, exitLive: true, sleep: false, armed: false };
+    expect(g.storySystem.rules()).toMatchObject(flight);
+    expect([hud().target?.label, hud().items]).toEqual(['The way down', 'Bullets 19']);
+    const mouth = mouthAt(g.world);
+    Object.assign(g.player, { x: mouth.x, z: mouth.z, yaw: mouth.yaw });
+    draws(null, 1);
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'goDown', prompt: GO_DOWN_ROOTS.prompt });
+    use();
+    expect([g.player.x, g.player.z]).toEqual([burrowStart().x, burrowStart().z]);
+    draws(null, 2);
+
+    // Below, on the flight: both beats' rules stand together, and the heart is yours to find.
+    expect(g.storySystem.rules()).toMatchObject({ ...flight, lantern: true });
+    expect([hud().objective, hud().items, hud().meter?.label, hud().target ?? null]).toEqual([BELOW_FLIGHT, 'Bullets 19', 'Oil', null]);
+    expect(r.ui.gun.view).toBeNull(); // the gun is not up: the shot at the heart is a use
+    // The night is held there as it is above: the clock stands at 148, no dawn comes, and nothing is saved.
+    const step = vi.spyOn(g.night, 'step');
+    g.clock.jumpTo(night(3, 147));
+    draws(null, 30);
+    expect(g.clock.timePoint()).toEqual(night(3, CONFIG.FINAL.holdAt));
+    expect(g.run.gatesHeld).toBe(true);
+    expect(g.night.husks.length).toBeGreaterThan(0); // the night's Husks are out above,
+    expect(step).not.toHaveBeenCalled(); // and none of them steps while you are below
+    expect([r.writes(), b.active]).toEqual([written, false]);
+
+    // At the heart with a bullet left: the one use is the shot. It is ending 7, and the first time its movie plays first.
+    const heart = heartSpot();
+    Object.assign(g.player, { x: heart.x, z: heart.z + 1.5, yaw: 0 });
+    draws(null, 1);
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'shootHeart', prompt: SHOOT_HEART.prompt });
+    const play = vi.spyOn(g.cutscene, 'play'), day = hudDay(g.clock.timePoint()), shots = heard.filter((id) => id === 'shot').length;
+    use();
+    expect(heard.filter((id) => id === 'shot')).toHaveLength(shots + 1); // the shot at the root, heard
+    expect(play.mock.calls).toEqual([[{ id: 'end7', site: { heart, burrow: burrowStart() } }, true]]);
+    expect([g.cutscene.playingId, b.active]).toEqual(['end7', false]);
+    draws('scene', 400, () => !g.cutscene.filming());
+    expect([b.active, b.seconds, b.caption, b.opts]).toEqual([true, 0, endingTitle(7), afterMovie(7)]);
+    expect(afterMovie(7)).toEqual({ cut: true, stay: true }); // a final ending: the end screen sits over a black that stays
+    expect(r.endings).toEqual([]);
+    b.finish();
+    expect(r.endings).toEqual([{ n: 7, day }]);
+    expect(r.ended[0]).toMatchObject({ won: false, endingNo: 7, retry: false, first: true });
+    expect([r.deaths, r.writes(), loadSlot(r.kv, 3), b.active]).toEqual([[], written, null, true]);
+    expect(screen.frames.at(-1)!.black).toBe(true);
+  });
+});
+
+describe("stage 10, Task 9: every ending's movie plays the first time, before its black", () => {
+  type Run = { reachEnding(n: EndingNo, site?: SceneSite): void; onCaught(): void; endRun(n: ExitEndingNo, e: Ending): void };
+  const asRun = (g: Game): Run => g as unknown as Run;
+  const partsOf = (g: Game): StoryParts => (g.storySystem as unknown as { p: StoryParts }).p;
+  const HOLE: SceneSite = { site: { x: 40, z: 80, yaw: 1 }, burrow: burrowStart() };
+
+  /** A run in play whose one beat sends the cues a test pushes. */
+  const cueRig = (over: Parameters<typeof rig>[0] = {}) => {
+    const cues: StoryCue[] = [];
+    fakes.story.make = () => [{ id: 'cues', step: (_c, _i, out) => void out.push(...cues.splice(0)) } satisfies Beat];
+    const r = rig(over), g = r.game;
+    r.tick(0);
+    r.tick();
+    return { r, g, b: r.ui.blackout, cues };
+  };
+  /**
+   * The same, with the scenes asked for kept and none of them played: the test ends a movie by hand, as the cutscene
+   * player does when one is over (onDone).
+   */
+  const movieRig = (over: Parameters<typeof rig>[0] = {}) => {
+    const c = cueRig(over);
+    const play = vi.spyOn(c.g.cutscene, 'play').mockImplementation(() => {});
+    const start = vi.spyOn(c.b, 'start');
+    return { ...c, play, start };
+  };
+
+  for (const skipped of [false, true]) {
+    test(`ending 13, the first time (Review Focus 1), its movie ${skipped ? 'skipped' : 'watched'}: the movie at the beat's site, then a cut to the black on its title, and under it the book and the reload, as ever`, () => {
+      const { r, g, b, cues, play, start } = movieRig();
+      const day = hudDay(g.clock.timePoint()), caught = g.run.caught;
+      cues.push({ kind: 'ending', n: 13, site: HOLE });
+      r.tick();
+      expect(play.mock.calls).toEqual([[{ id: 'end13', site: HOLE }, true]]); // ahead of any scene waiting
+      expect(g.storySystem.movies.pending).toBe(13);
+      expect(b.active).toBe(false);
+      expect(start).not.toHaveBeenCalled();
+      expect([r.endings, r.deaths]).toEqual([[], []]); // the ending waits on its movie
+      g.cutscene.onDone!('end13', skipped, []);
+      expect(g.storySystem.movies.pending).toBeNull();
+      expect(start.mock.calls).toEqual([[0, expect.any(Function), endingTitle(13), { cut: true, stay: false }]]);
+      expect(b.active).toBe(true);
+      expect(r.endings).toEqual([]);
+      b.finish();
+      expect(r.endings).toEqual([{ n: 13, day }]);
+      expect(r.deathEndings).toEqual([{ n: 13, first: true }]);
+      expect(r.deaths).toEqual([g.lastSave]);
+      expect(g.run.caught).toBe(caught); // no catch counted
+    });
+  }
+
+  test("ending 13 again, in the book: no movie, and today's fade on its title", () => {
+    const { r, g, b, cues, play, start } = movieRig({ book: seen(13), first: false });
+    const day = hudDay(g.clock.timePoint());
+    cues.push({ kind: 'ending', n: 13, site: HOLE });
+    r.tick();
+    expect(play).not.toHaveBeenCalled();
+    expect(g.storySystem.movies.pending).toBeNull();
+    expect(start.mock.calls).toEqual([[1.5, expect.any(Function), endingTitle(13)]]); // CAUGHT_FADE_OUT, and no options
+    expect([b.active, b.opts]).toEqual([true, {}]);
+    b.finish();
+    expect(r.endings).toEqual([{ n: 13, day }]);
+    expect(r.deathEndings).toEqual([{ n: 13, first: false }]);
+    expect(r.deaths).toHaveLength(1);
+  });
+
+  /** A night with its Husks out: `catchBy` makes the next night step a catch by one of them. `husk` is one that is not your own. */
+  const caughtRig = (over: Parameters<typeof rig>[0] = {}) => {
+    const c = movieRig(over), { r, g } = c;
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
+    r.tick();
+    const husk = g.night.husks.find((h) => h.id !== OWN_HUSK)!;
+    const noteCaught = vi.spyOn(g.night, 'noteCaught');
+    const catchBy = (id: number, noisy = false): void => {
+      vi.spyOn(g.night, 'step').mockImplementationOnce(() => {
+        g.night.catcher = id;
+        g.player.noisy = noisy;
+        return 'caught';
+      });
+    };
+    return { ...c, husk, noteCaught, catchBy };
+  };
+
+  test("a catch, the first time: ending 10's movie at the Husk that caught you, facing you, the catch noted once; then the death's caption on a cut to black, one catch counted and the reload", () => {
+    const { r, g, b, play, start, husk, noteCaught, catchBy } = caughtRig();
+    const site = catchSite(g.player, { x: husk.x, z: husk.z });
+    expect([site.site!.x, site.site!.z]).toEqual([husk.x, husk.z]);
+    const caught = g.run.caught, day = hudDay(g.clock.timePoint());
+    catchBy(husk.id);
+    r.tick();
+    expect(play.mock.calls).toEqual([[{ id: 'end10', site }, true]]);
+    expect(noteCaught).toHaveBeenCalledOnce();
+    expect(b.active).toBe(false);
+    for (let i = 0; i < 3; i++) r.tick(); // the Husks step on while the movie waits its start: nothing more comes of it
+    expect(play).toHaveBeenCalledOnce();
+    g.cutscene.onDone!('end10', true, []);
+    expect(start.mock.calls).toEqual([[0, expect.any(Function), DEATH_CAPTION, { cut: true, stay: false }]]);
+    b.finish();
+    expect(r.endings).toEqual([{ n: 10, day }]);
+    expect(g.run.caught).toBe(caught + 1);
+    expect(r.deaths).toEqual([g.lastSave]);
+  });
+
+  test('a catch by no Husk (the truck\'s gate trap), the first time: the movie at your own spot', () => {
+    const { g, play } = movieRig();
+    Object.assign(g.player, { x: 3, z: -90, yaw: 0.5 });
+    g.truck.host.die();
+    expect(play.mock.calls).toEqual([[{ id: 'end10', site: { site: { x: 3, z: -90, yaw: 0.5 } } }, true]]);
+  });
+
+  test("your own Husk's touch, the first time: ending 11's movie at it, then its title on the cut, and no catch counted", () => {
+    const { r, g, b, play, start, catchBy } = caughtRig();
+    const own = g.night.husks.find((h) => h.id === OWN_HUSK)!;
+    const site = catchSite(g.player, { x: own.x, z: own.z });
+    const caught = g.run.caught, day = hudDay(g.clock.timePoint());
+    catchBy(OWN_HUSK);
+    r.tick();
+    expect(play.mock.calls).toEqual([[{ id: 'end11', site }, true]]);
+    g.cutscene.onDone!('end11', false, []);
+    expect(start.mock.calls).toEqual([[0, expect.any(Function), endingTitle(11), { cut: true, stay: false }]]);
+    b.finish();
+    expect(r.endings).toEqual([{ n: 11, day }]);
+    expect(g.run.caught).toBe(caught);
+  });
+
+  test("the exit, the first time: ending 2's movie at the exit, its crowd the people who walked out; then a cut to a black that stays under the end screen, the slot kept for the retry", () => {
+    const { r, g, b, play, start } = movieRig();
+    const roll: Ending = { out: ['mara', 'rook', 'kit'], stayed: ['pell'], lost: ['ivo'] };
+    const day = hudDay(g.clock.timePoint());
+    asRun(g).endRun(2, roll);
+    expect(play.mock.calls).toEqual([[{ id: 'end2', site: { ...exitSites(g.world.exit), crowd: roll.out } }, true]]);
+    expect([g.run.status, r.ended, b.active]).toEqual(['playing', [], false]);
+    g.cutscene.onDone!('end2', false, []);
+    expect(start.mock.calls).toEqual([[0, expect.any(Function), null, { cut: true, stay: true }]]);
+    expect(r.ended).toEqual([]);
+    b.finish();
+    expect(r.endings).toEqual([{ n: 2, day }]);
+    expect(r.ended).toHaveLength(1);
+    expect(r.ended[0]).toMatchObject({ won: true, ending: roll, endingNo: 2, retry: true, first: true });
+    expect(g.run.status).toBe('won');
+    expect(b.active).toBe(true); // it never lifts under the end screen
+    expect(loadSlot(r.kv, 3)).not.toBeNull();
+  });
+
+  test('no second ending while a movie is pending: an ending cue, a catch, the exit and the last bullet all start nothing, and the first ending then goes on', () => {
+    const { r, g, b, cues, play, start } = movieRig();
+    const noteCaught = vi.spyOn(g.night, 'noteCaught');
+    cues.push({ kind: 'ending', n: 13, site: HOLE });
+    r.tick();
+    cues.push({ kind: 'ending', n: 9 }); // in the book: with nothing pending it would fade at once
+    r.tick();
+    asRun(g).onCaught();
+    vi.spyOn(g.night, 'step').mockReturnValueOnce('caught');
+    r.tick();
+    asRun(g).endRun(2, { out: [], stayed: [], lost: [] });
+    partsOf(g).lastBullet!();
+    expect(play).toHaveBeenCalledOnce();
+    expect(start).not.toHaveBeenCalled();
+    expect(noteCaught).not.toHaveBeenCalled();
+    expect([b.active, r.ended, r.endings, g.run.status, fakes.sound.stops]).toEqual([false, [], [], 'playing', 0]);
+    expect(g.storySystem.movies.pending).toBe(13);
+    g.cutscene.onDone!('end13', false, []);
+    expect(b.caption).toBe(endingTitle(13));
+    b.finish();
+    expect(r.endings.map((e) => e.n)).toEqual([13]);
+  });
+
+  test('a movie never waits on a hiding spot: reached from inside the vines, the player steps out at once; an ending with no movie leaves them be, as ever', () => {
+    const first = movieRig(), spot = first.g.world.hideSpots[0];
+    first.g.night.hide(spot.id, first.g.player);
+    expect(first.g.night.hiddenIn).toBe(spot.id);
+    asRun(first.g).reachEnding(18);
+    expect(first.play).toHaveBeenCalledOnce();
+    expect(first.g.night.hiddenIn).toBe(-1);
+    expect((first.g as unknown as { sceneGate(): SceneGate }).sceneGate().hidden).toBe(false);
+    first.g.stop(); // its frames off the shared queue
+    const again = movieRig({ book: seen(18) });
+    again.g.night.hide(spot.id, again.g.player);
+    asRun(again.g).reachEnding(18);
+    expect(again.play).not.toHaveBeenCalled();
+    expect([again.g.night.hiddenIn, again.b.active]).toEqual([spot.id, true]);
+  });
+
+  test("the movie itself, played by the run: it goes ahead of a scene that was waiting, films to its end, and its last frame hands to the black with no frame of the world between; nothing else starts under that black", () => {
+    const { r, g, b, cues } = cueRig();
+    const screen = filmed(r);
+    g.cutscene.play({ id: 'nameFlash' }); // asked for first
+    cues.push({ kind: 'ending', n: 13, site: HOLE });
+    r.tick();
+    expect(g.cutscene.playingId).toBe('end13');
+    expect(r.ui.mapHeld).toBe(true);
+    r.control.pause = 'scene';
+    for (let i = 0; i < 400 && g.cutscene.filming(); i++) r.tick(100);
+    expect(g.cutscene.filming()).toBe(false);
+    expect([b.active, b.seconds, b.caption, b.opts]).toEqual([true, 0, endingTitle(13), { cut: true, stay: false }]);
+    const movie = screen.frames.filter((f) => f.scene === 'end13');
+    expect(movie.length).toBeGreaterThan(100); // 13 s of it, at 0.1 s a frame
+    // Lit by where its eye is (Review Focus 3): above, by the day's light; from its cut below the roots, at 5.5 s, by the
+    // held night's, with the night's short fog, though the player and the clock are still above in the day.
+    expect(g.clock.timePoint().phase).toBe('day');
+    expect(isBelow(g.player.x, g.player.z)).toBe(false);
+    const dayFar = skyAt(g.clock.timePoint()).fogFar;
+    expect(dayFar).toBeGreaterThan(CONFIG.FOG_NIGHT);
+    expect(movie.filter((f) => f.t < 5.4).every((f) => f.fogFar === dayFar)).toBe(true);
+    expect(movie.filter((f) => f.t > 5.6).every((f) => f.fogFar === CONFIG.FOG_NIGHT)).toBe(true);
+    expect(movie.at(-1)!.fade).toBeGreaterThan(0.9); // its last frame is all but black, 2 s into its own fade,
+    expect(screen.frames.slice(screen.frames.indexOf(movie.at(-1)!) + 1).every((f) => f.black)).toBe(true); // and every frame after is under the blackout: a cut
+    r.control.pause = null;
+    for (let i = 0; i < 3; i++) r.tick();
+    expect(g.cutscene.filming()).toBe(false); // the scene that waited does not start under the black
+    b.finish();
+    expect(r.endings.map((e) => e.n)).toEqual([13]);
+    expect(r.deaths).toHaveLength(1);
+  });
+
+  describe('ending 6 (spec 10.6): black, one gunshot, and only then, the first time, its movie', () => {
+    /** An audio that keeps the story's sounds asked for, in order. */
+    const listening = () => {
+      const heard: string[] = [];
+      return { heard, audio: new Proxy({}, { get: (_t, key) => (key === 'story' ? (id: string) => void heard.push(id) : () => {}) }) };
+    };
+    /** A run at the last bullet's cue: the black is up, and nothing has sounded. */
+    const lastBulletRig = (over: Parameters<typeof rig>[0] = {}) => {
+      const { heard, audio } = listening();
+      const c = cueRig({ audio, ...over }), { r, g, b } = c;
+      const screen = filmed(r), play = vi.spyOn(g.cutscene, 'play');
+      c.cues.push({ kind: 'lastBullet' });
+      r.tick();
+      expect([b.active, b.caption, b.seconds]).toEqual([true, null, SHOT_AFTER]);
+      expect(b.opts).toEqual({ cut: true, stay: true, then: { after: END_AFTER, work: expect.any(Function) } });
+      expect([heard, play.mock.calls, fakes.sound.stops]).toEqual([[], [], 1]); // silence, and no movie before the shot
+      for (let i = 0; i < 20; i++) r.tick(100);
+      expect([heard, play.mock.calls, b.clears]).toEqual([[], [], 0]);
+      return { ...c, heard, screen, play };
+    };
+    /** Whether every frame drawn so far, from the black's first on, was under the blackout or a black frame of end6. */
+    const neverTheWorld = (screen: ReturnType<typeof filmed>): boolean => {
+      const from = screen.frames.findIndex((f) => f.black);
+      return from >= 0 && screen.frames.slice(from).every((f) => f.black || (f.scene === 'end6' && f.fade === 1) || (f.scene === 'end6' && f.t >= 0.5));
+    };
+
+    test('the first time (Review Focus 1): the shot, then the movie in the same tick, the black handed to its first, black frame; when it is done, a cut to a black that stays, and the end screen', () => {
+      const { r, g, b, heard, screen, play } = lastBulletRig();
+      const day = hudDay(g.clock.timePoint());
+      const start = vi.spyOn(b, 'start');
+      // The frame-rate limit draws nothing on the tick the shot's wait ends: the hand-over must not lean on a draw.
+      const drawn = screen.frames.length;
+      b.finish(); // the shot, then `end`
+      expect(heard).toEqual(['shot']); // exactly the one gunshot, and it came before the movie was asked for
+      expect(play.mock.calls).toEqual([[{ id: 'end6', site: movieSite(6, g.world) }, true]]);
+      expect(movieSite(6, g.world)).toEqual(exitSites(g.world.exit)); // filmed at the exit door: never at your spot
+      expect(b.clears).toBe(1);
+      expect([b.active, g.cutscene.filming(), g.cutscene.playingId]).toEqual([false, true, 'end6']);
+      expect([screen.frames.length, screen.fade]).toEqual([drawn, 1]); // nothing drawn yet, and the screen is the movie's black already
+      expect([r.endings, r.ended]).toEqual([[], []]);
+      expect(start).not.toHaveBeenCalled();
+      // Its opening frames are black; then its pictures, to its end.
+      r.control.pause = 'scene';
+      for (let i = 0; i < 4; i++) r.tick(100);
+      expect(screen.frames.slice(drawn).every((f) => f.scene === 'end6' && !f.black && f.fade === 1)).toBe(true);
+      for (let i = 0; i < 400 && g.cutscene.filming(); i++) r.tick(100);
+      expect(g.cutscene.filming()).toBe(false);
+      expect(neverTheWorld(screen)).toBe(true);
+      expect(heard.filter((id) => id === 'shot')).toEqual(['shot']); // the movie has no shot of its own
+      // The movie done: fade-out 0, no caption, a cut that stays.
+      expect(start.mock.calls).toEqual([[0, expect.any(Function), null, { cut: true, stay: true }]]);
+      expect([b.active, r.endings]).toEqual([true, []]);
+      r.control.pause = null;
+      for (let i = 0; i < 3; i++) r.tick();
+      b.finish();
+      expect(r.endings).toEqual([{ n: 6, day }]);
+      expect(r.ended).toHaveLength(1);
+      expect(r.ended[0]).toMatchObject({ won: false, endingNo: 6, retry: false, first: true });
+      expect(loadSlot(r.kv, 3)).toBeNull(); // a final ending: the slot is cleared
+      expect(r.deaths).toEqual([]);
+      expect(b.active).toBe(true);
+      expect(neverTheWorld(screen)).toBe(true);
+    });
+
+    test('a scene that was waiting under the black does not come before the movie: end6 starts, and the world never shows', () => {
+      const { r, g, b, screen } = lastBulletRig();
+      g.cutscene.play({ id: 'nameFlash' }); // asked for under the black, before the movie
+      b.finish();
+      expect(g.cutscene.playingId).toBe('end6');
+      expect(screen.fade).toBe(1);
+      r.control.pause = 'scene';
+      for (let i = 0; i < 400 && g.cutscene.filming(); i++) r.tick(100);
+      expect(b.active).toBe(true);
+      expect(neverTheWorld(screen)).toBe(true);
+      r.control.pause = null;
+      for (let i = 0; i < 3; i++) r.tick();
+      expect(g.cutscene.filming()).toBe(false); // nor after it: the black stays
+    });
+
+    test('should anything hold the movie back, the black is back at once and the ending goes on, the movie unseen: never a frame of the world', () => {
+      const { r, g, b, heard, screen } = lastBulletRig();
+      const gate = (g as unknown as { sceneGate(): SceneGate }).sceneGate();
+      vi.spyOn(g as unknown as { sceneGate(): SceneGate }, 'sceneGate').mockReturnValue({ ...gate, blackout: false, tabHidden: true });
+      const day = hudDay(g.clock.timePoint());
+      b.finish();
+      expect(heard).toEqual(['shot']);
+      expect([g.cutscene.filming(), g.storySystem.movies.pending]).toEqual([false, null]);
+      expect([b.active, b.seconds, b.caption, b.opts]).toEqual([true, 0, null, { cut: true, stay: true }]);
+      for (let i = 0; i < 3; i++) r.tick();
+      b.finish();
+      expect(r.endings).toEqual([{ n: 6, day }]);
+      expect(r.ended[0]).toMatchObject({ endingNo: 6, retry: false });
+      expect(screen.frames.slice(screen.frames.findIndex((f) => f.black)).every((f) => f.black)).toBe(true);
+    });
+
+    test("again, with ending 6 in the book: stage 7's path, exactly, with no movie", () => {
+      const { r, g, b, heard, screen, play } = lastBulletRig({ book: seen(6), first: false });
+      const day = hudDay(g.clock.timePoint());
+      b.finish();
+      expect(heard).toEqual(['shot']);
+      expect(r.endings).toEqual([{ n: 6, day }]);
+      expect(r.ended).toHaveLength(1);
+      expect(r.ended[0]).toMatchObject({ won: false, endingNo: 6, retry: false, first: false });
+      expect(play).not.toHaveBeenCalled();
+      expect([b.clears, b.active, b.caption]).toEqual([0, true, null]);
+      expect([g.cutscene.filming(), g.storySystem.movies.pending, screen.fade]).toEqual([false, null, null]);
+      for (let i = 0; i < 5; i++) r.tick(100);
+      expect(heard).toEqual(['shot']);
+      expect(screen.frames.slice(screen.frames.findIndex((f) => f.black)).every((f) => f.black)).toBe(true);
+    });
+  });
+});
+
+describe('stage 10, Task 9: the player walks the burrow below', () => {
+  /**
+   * The burrow's beat alone (or `make`'s beats), on a run in play by day (100 s into `day`), with ending 13 in the book
+   * and Pell's memory back, so the mouth is open. `down` goes down there with a Use, as a player does. The scene kit's
+   * camera is stood in for (filmed): the truck's chase view and any scene need it.
+   */
+  const burrowRig = (make: () => unknown[] = () => [burrowBeat(newDeep(), () => null)], save?: SaveData, day = 3) => {
+    fakes.story.make = make;
+    const r = rig({ book: seen(13), save }), g = r.game;
+    filmed(r);
+    setFlag(g.people, mission(memoryId('pell')), 1);
+    r.tick(0);
+    g.clock.jumpTo({ day, phase: 'day', t: 100 });
+    r.tick();
+    const down = (): void => {
+      const mouth = mouthAt(g.world);
+      Object.assign(g.player, { x: mouth.x, z: mouth.z, yaw: mouth.yaw });
+      r.tick(100);
+      expect(r.ui.use).toMatchObject({ kind: 'story', use: 'goDown', prompt: GO_DOWN_ROOTS.prompt });
+      r.input.next = { interact: true };
+      r.tick(100);
+      expect([g.player.x, g.player.z, g.player.yaw]).toEqual([burrowStart().x, burrowStart().z, burrowStart().yaw]);
+      r.tick(100);
+      r.tick(100); // the beat's rules are on the run from the step after
+    };
+    /** `n` steps of 0.1 s with the stick held forward, facing `yaw` (0 is north, -z). */
+    const walk = (yaw: number, n: number): void => {
+      for (let i = 0; i < n; i++) {
+        g.player.yaw = yaw;
+        r.input.next = { forward: 1 };
+        r.tick(100);
+      }
+    };
+    return { r, g, b: r.ui.blackout, down, walk };
+  };
+
+  test("the burrow's walls are the player's (Review Focus 4): the roots hold on every closed side of the first cell, the path north is open to its first corner, and it turns east there", () => {
+    const { g, down, walk } = burrowRig();
+    down();
+    const start = burrowStart(), edge = CONFIG.CELL / 2 - CONFIG.WALL_T / 2 - CONFIG.PLAYER.radius;
+    walk(Math.PI, 15); // south, 6 m of walking: a wall of roots 2 m on
+    expect(g.player.z).toBeGreaterThan(start.z + 1);
+    expect(g.player.z).toBeLessThanOrEqual(start.z + edge + 1e-6);
+    walk(Math.PI / 2, 15); // east
+    expect(g.player.x).toBeGreaterThan(start.x + 1);
+    expect(g.player.x).toBeLessThanOrEqual(start.x + edge + 1e-6);
+    walk(-Math.PI / 2, 25); // west
+    expect(g.player.x).toBeLessThan(start.x - 1);
+    expect(g.player.x).toBeGreaterThanOrEqual(start.x - edge - 1e-6);
+    // North is the path: four cells on, where the maze above has no such way, to the wall at its first corner.
+    Object.assign(g.player, { x: start.x, z: start.z });
+    walk(0, 60);
+    expect(g.player.z).toBeLessThan(start.z - 4 * CONFIG.CELL);
+    expect(g.player.z).toBeGreaterThanOrEqual(start.z - 4 * CONFIG.CELL - edge - 1e-6);
+    expect(g.player.x).toBeCloseTo(start.x, 6);
+    // And east from that corner: on into the next cell.
+    Object.assign(g.player, { z: start.z - 4 * CONFIG.CELL });
+    walk(Math.PI / 2, 7);
+    expect(g.player.x).toBeGreaterThan(start.x + CONFIG.CELL / 2);
+    expect(isBelow(g.player.x, g.player.z)).toBe(true);
+  });
+
+  test('below, none of the night\'s Husks above steps, the mini map is held (once, not afresh each frame) and the night is held; climbing back up gives all three back', () => {
+    const { r, g, b, down } = burrowRig();
+    down();
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
+    r.tick(100);
+    expect(g.night.husks.length).toBeGreaterThan(0); // the night's Husks rise above, as on any night
+    const step = vi.spyOn(g.night, 'step'), holds = r.ui.holds.length, written = r.writes();
+    for (let i = 0; i < 30; i++) r.tick(100);
+    expect(step).not.toHaveBeenCalled();
+    expect([r.ui.mapHeld, r.ui.holds.length]).toEqual([true, holds]);
+    expect(g.storySystem.rules()).toMatchObject({ holdNight: true, sleep: false, lantern: true });
+    g.clock.jumpTo(night(3, CONFIG.FINAL.holdAt - 1));
+    for (let i = 0; i < 30; i++) r.tick(100);
+    expect(g.clock.timePoint()).toEqual(night(3, CONFIG.FINAL.holdAt)); // no dawn comes below
+    expect([r.writes(), b.active, r.deaths]).toEqual([written, false, []]); // nothing saved, and nothing caught you
+
+    // The way up, at the branch's end: back at the mouth, and the run is the night's again.
+    const up = upSpot(), mouth = mouthAt(g.world);
+    Object.assign(g.player, { x: up.x, z: up.z });
+    r.tick(100);
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'climbUp', prompt: CLIMB_UP.prompt });
+    r.input.next = { interact: true };
+    r.tick(100);
+    expect([g.player.x, g.player.z]).toEqual([mouth.x, mouth.z]);
+    step.mockReturnValue('none'); // the Husks step again: what they do then is the night's own tests'
+    r.tick(100);
+    r.tick(100);
+    expect(r.ui.mapHeld).toBe(false);
+    expect(step).toHaveBeenCalled();
+    expect(g.storySystem.rules()).toMatchObject({ holdNight: false, sleep: true });
+  });
+
+  test('the lantern below: lit at any hour while there is oil, never above by day; once dry it is out and will not light', () => {
+    const { r, g, down } = burrowRig();
+    const key = (): void => {
+      r.input.next = { lantern: true };
+      r.tick(100);
+    };
+    key();
+    expect(g.night.lanternOn).toBe(false); // above, by day: the old rule
+    down();
+    expect(g.clock.timePoint().phase).toBe('day');
+    key();
+    expect(g.night.lanternOn).toBe(true);
+    for (let i = 0; i < 5; i++) r.tick(100);
+    expect(g.night.lanternOn).toBe(true); // and it stays lit: the day above does not put it out
+    key();
+    expect(g.night.lanternOn).toBe(false);
+    key();
+    expect(g.night.lanternOn).toBe(true);
+    Object.assign(g.player, { x: 0, z: 0 }); // above again, by other means: the day puts it out
+    r.tick(100);
+    expect(g.night.lanternOn).toBe(false);
+    // Down again, the oil full again, and burned dry.
+    down();
+    key();
+    expect(g.night.lanternOn).toBe(true);
+    for (let i = 0; i < OIL_SECONDS * 10 + 5; i++) r.tick(100);
+    expect(r.ui.toasts).toContain(OIL_OUT);
+    expect(g.storySystem.rules().lantern).toBe(false);
+    expect(g.night.lanternOn).toBe(false);
+    key();
+    expect(g.night.lanternOn).toBe(false);
+    expect(isBelow(g.player.x, g.player.z)).toBe(true);
+  });
+
+  test("the light below is the held night's, whatever the hour above (Review Focus 3): the night's lights, its 25 m fog and its short far plane while the player is below, and the day's again above", () => {
+    const { r, g, down } = burrowRig();
+    const setFar = vi.fn();
+    Object.assign(g.view, { setFar });
+    r.tick(100);
+    const fog = g.view.scene.fog as THREE.Fog, lights = (): number[] => [fog.far, g.view.lights.sun.intensity, g.view.lights.hemi.intensity];
+    const day = skyAt(g.clock.timePoint()), dark = skyAt(BELOW_LIGHT);
+    expect(lights()).toEqual([day.fogFar, day.sunIntensity, day.ambient]);
+    expect(setFar.mock.lastCall).toEqual([skyView(day).far]);
+    down();
+    expect(g.clock.timePoint().phase).toBe('day'); // the clock has not moved to the night: only the light has
+    expect(lights()).toEqual([dark.fogFar, dark.sunIntensity, dark.ambient]);
+    expect(fog.far).toBe(CONFIG.FOG_NIGHT);
+    expect(setFar.mock.lastCall).toEqual([skyView(dark).far]);
+    expect(skyView(dark).far).toBeLessThan(skyView(day).far);
+    Object.assign(g.player, { x: 0, z: 0 });
+    r.tick(100);
+    const again = skyAt(g.clock.timePoint());
+    expect(lights()).toEqual([again.fogFar, again.sunIntensity, again.ambient]);
+    expect(setFar.mock.lastCall).toEqual([skyView(again).far]);
+  });
+
+  test('nobody is seated below (the truck and the burrow do not fight): a driver put below is out of the seat before that very step moves them, the truck stands where it stood and offers nothing, and the way down works after it', () => {
+    const { r, g, down, walk } = burrowRig();
+    const DRIVE: Interaction = { kind: 'truck', act: 'drive', prompt: 'Drive the truck', verb: 'Drive' };
+    const frame = (): StepFrame => ({ dt: 0, tp: g.clock.timePoint(), jumped: false, input: {}, player: g.player, target: null }) as unknown as StepFrame;
+    g.people.story.flags['m.drivelesson'] = 1;
+    expect(g.truck.use(DRIVE, frame())).toBe(true);
+    Object.assign(g.player, seatOf(g.truck.pose, 'driver'));
+    r.tick(100);
+    expect(g.truck.seated).toBe(true);
+    const pose = { ...g.truck.pose }, start = burrowStart();
+    // Put below (in play the way down is a use nobody seated is offered; a reload or a scene's hand-back is the same jump).
+    Object.assign(g.player, start);
+    walk(Math.PI, 1);
+    expect(g.truck.seated).toBe(false);
+    expect(g.player.z).toBeGreaterThan(start.z); // on foot from the first step below: the stick was never the truck's
+    expect(isBelow(g.player.x, g.player.z)).toBe(true);
+    expect(g.truck.pose).toEqual({ ...pose, speed: 0 });
+    walk(Math.PI, 5);
+    expect(g.truck.pose).toEqual({ ...pose, speed: 0 });
+    expect((r.ui.use as Interaction | null)?.kind).not.toBe('truck');
+    // Above again, on foot, and down by the mouth as ever: still nobody in the seat.
+    Object.assign(g.player, { x: 0, z: 0 });
+    r.tick(100);
+    expect(g.truck.seated).toBe(false);
+    down();
+    expect(g.truck.seated).toBe(false);
+  });
+
+  test('the whole story and every system below: down at the mouth with the real beats, fifty steps by night with the stick held, and nothing throws, ends or is saved', () => {
+    // A run past its opening (a save of day 5, migrated: the opening's missions done), so none of its scenes plays.
+    const old: SaveData = { ...startSave(5), cycle: 5 };
+    delete old.story;
+    const { r, g, b, down, walk } = burrowRig(() => fakes.story.real(), old, 6);
+    expect(g.cutscene.filming()).toBe(false);
+    down();
+    g.clock.jumpTo(night(6, CONFIG.NIGHTS.riseAt + 1));
+    const written = r.writes();
+    walk(0, 25);
+    walk(Math.PI, 25);
+    expect(isBelow(g.player.x, g.player.z)).toBe(true);
+    expect([b.active, r.ended, r.endings, r.deaths, r.writes()]).toEqual([false, [], [], [], written]);
+    expect(g.storySystem.rules()).toMatchObject({ holdNight: true, sleep: false });
+    expect(r.ui.mapHeld).toBe(true);
   });
 });

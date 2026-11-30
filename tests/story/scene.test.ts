@@ -446,6 +446,21 @@ test('SkipHold.reset empties the ring, and a press still held through it must be
   expect(hold.update(true, 0.5)).toBe(true);
 });
 
+test("SceneQueue: one pushed `first` goes ahead of those waiting (stage 10, an ending's movie), and a duplicate of it is still dropped", () => {
+  const q = new SceneQueue();
+  q.push({ id: 'gate1' });
+  q.push({ id: 'gate2' });
+  q.push({ id: 'end13', site: { crowd: ['rook'] } }, true);
+  q.push({ id: 'end13' }, true); // waiting already: dropped, and the first one's site stands
+  q.push({ id: 'gate3' });
+  expect(q.size).toBe(4);
+  expect(q.next(false)).toBeNull(); // it still waits its turn behind one that is playing
+  expect(q.next(true)).toEqual({ id: 'end13', site: { crowd: ['rook'] } });
+  expect([q.next(true), q.next(true), q.next(true), q.next(true)]).toEqual([{ id: 'gate1' }, { id: 'gate2' }, { id: 'gate3' }, null]);
+  q.push({ id: 'gate1' }, true); // into an empty queue: the same as any push
+  expect(q.next(true)).toEqual({ id: 'gate1' });
+});
+
 test('SceneQueue never plays two at once and drops a duplicate', () => {
   const q = new SceneQueue();
   q.push({ id: 'gate1' });

@@ -103,7 +103,7 @@ describe('twentyFirstBeat', () => {
     const out: StoryCue[] = [];
     beat.step(ctxOf(rig({ player: near(1) })), look, out);
     beat.step(ctxOf(rig({ player: near(1), t: 31 })), look, out);
-    expect(out).toEqual([{ kind: 'ending', n: 19 }]);
+    expect(out).toEqual([{ kind: 'ending', n: 19, site: { site: twentyFirstSpot() } }]); // its movie's site (stage 10)
     const early: StoryCue[] = [];
     twentyFirstBeat().step(ctxOf(rig({ player: near(1), t: COUNT_AT - 1 })), look, early);
     expect(early).toEqual([]);

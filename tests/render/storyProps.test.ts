@@ -8,6 +8,7 @@ import { FIRE_GLOW } from '../../src/render/base/fire';
 import { HIGH, LOW, drawCost, tell } from './drawCost';
 import { partsMaterial } from '../../src/render/props';
 import { BOX_LID_OPEN, ROOT_STUB, StoryPropsView } from '../../src/render/storyProps';
+import { DEEP_TRIS } from '../../src/render/deepProps';
 
 const at = cellCenter(cellIdx(MID, MID - 12));
 
@@ -585,5 +586,141 @@ describe('StoryPropsView', () => {
     // The roots lie flat on the face: they cast no shadow (no shadow draw); the box does.
     for (const m of shown) expect(m.castShadow, m.name).toBe(m.name !== 'story-roots');
     v.dispose();
+  });
+
+  // ---- stage 10: the deep props (render/deepProps) ----
+
+  const deep = (id: PropView['id'], state: string, key?: string, dx = 0): PropView => ({ ...view(id, state, dx), ...(key === undefined ? {} : { key }) });
+  const lightsOf = (scene: THREE.Scene): THREE.Light[] => {
+    const out: THREE.Light[] = [];
+    scene.traverse((o) => { if (o instanceof THREE.Light) out.push(o); });
+    return out;
+  };
+
+  test('stage 10: the burrow in whatever state the story names is one mesh that casts no shadow; the heart alive adds a glow and no light', () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    v.apply([deep('burrow', 'on')]);
+    const shown = meshes(scene);
+    expect(shown).toHaveLength(1);
+    expect(shown[0].name).toBe('story-burrow');
+    expect(shown[0].castShadow).toBe(false);
+    expect(drawCost(scene)).toMatchObject({ draws: 1, casting: 0 });
+    expect(drawCost(scene).triangles).toBeLessThanOrEqual(DEEP_TRIS.burrow);
+    v.apply([deep('burrow', 'on'), deep('heart', 'alive', undefined, 8)]);
+    scene.updateMatrixWorld(true);
+    const heart = scene.getObjectByName('storyProp-heart')!;
+    const glow = heart.getObjectByName('storyGlow') as THREE.Mesh;
+    expect(meshes(scene).map((m) => m.name).sort()).toEqual(['story-burrow', 'story-heart', 'storyGlow']);
+    expect(glow.visible).toBe(true);
+    expect(glow.scale.x).toBe(2.2);
+    expect((glow.material as THREE.MeshBasicMaterial).blending).toBe(THREE.AdditiveBlending);
+    expect(glow.getWorldPosition(new THREE.Vector3()).x).toBeCloseTo(at.x + 8, 5); // on the heart
+    // No light of its own: the scene holds the trap's one, dark, as before.
+    expect(lightsOf(scene)).toHaveLength(1);
+    expect(lightsOf(scene)[0].intensity).toBe(0);
+    // Given, the glow dims on the same mesh; dead, it is gone.
+    v.apply([deep('heart', 'given', undefined, 8)]);
+    expect(glow.visible).toBe(true);
+    expect((glow.material as THREE.MeshBasicMaterial).opacity).toBeLessThan(0.3);
+    v.apply([deep('heart', 'dead', undefined, 8)]);
+    expect(glow.visible).toBe(false);
+    expect(meshes(scene).map((m) => m.name)).toEqual(['story-heart']);
+    expect(lightsOf(scene)).toHaveLength(1);
+    v.apply([]);
+    expect(meshes(scene)).toHaveLength(0);
+    v.dispose();
+    expect(scene.children).toHaveLength(0);
+  });
+
+  test('stage 10 (Low stays light): all of below at once, the burrow, five sleepers and the heart, is 8 draws under 6,600 triangles, one shadow caster a sleeper and the heart', () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    const below: PropView[] = [
+      deep('burrow', 'on'), deep('heart', 'alive', undefined, 40),
+      ...[0, 1, 2, 3, 4].map((k) => deep('sleeper', k % 2 ? 'stirring' : 'asleep', `s${k}`, 4 + k * 4)),
+    ];
+    v.apply(below);
+    const cost = drawCost(scene);
+    expect(cost.draws).toBe(8); // the cave, five sleepers, the heart and its glow
+    expect(cost.casting).toBe(6);
+    expect(cost.triangles).toBeLessThanOrEqual(DEEP_TRIS.burrow + 5 * DEEP_TRIS.sleeper + DEEP_TRIS.heart);
+    expect(cost.triangles).toBeLessThan(6600);
+    // The five sleepers share two geometries, asleep and stirring.
+    const sleepers = meshes(scene).filter((m) => m.name === 'story-sleeper');
+    expect(sleepers).toHaveLength(5);
+    expect(new Set(sleepers.map((m) => m.geometry)).size).toBe(2);
+    // One stirs: its own mesh takes the other look, nothing new.
+    const before = everyMesh(scene);
+    v.apply(below.map((p) => (p.key === 's0' ? { ...p, state: 'stirring' } : p)));
+    expect(everyMesh(scene)).toEqual(before);
+    expect(drawCost(scene).draws).toBe(8);
+    v.dispose();
+  });
+
+  test('stage 10: the garden casts no shadow; the house, a sleeper and the sap root do; and the house\'s glow stands at its window, lit and with the door open', () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    v.apply([deep('garden', 'on'), deep('house', 'dark', undefined, 200), deep('sap', 'weeping', undefined, 220), deep('sleeper', 'asleep', undefined, 240)]);
+    const cast = (name: string): boolean => (scene.getObjectByName(name) as THREE.Mesh).castShadow;
+    expect(cast('story-garden')).toBe(false);
+    expect(cast('story-house')).toBe(true);
+    expect(cast('story-sap')).toBe(true);
+    expect(cast('story-sleeper')).toBe(true);
+    expect(drawCost(scene).triangles).toBeLessThanOrEqual(DEEP_TRIS.garden + DEEP_TRIS.house + DEEP_TRIS.sap + DEEP_TRIS.sleeper + 4);
+    const house = scene.getObjectByName('storyProp-house')!;
+    expect(house.getObjectByName('storyGlow')).toBeUndefined(); // dark: no glow yet
+    const sap = scene.getObjectByName('storyProp-sap')!.getObjectByName('storyGlow') as THREE.Mesh;
+    expect(sap.scale.x).toBe(0.8);
+    expect(sap.position.x).toBe(0); // on its prop, as every glow but the window's
+    expect(sap.position.z).toBe(0);
+    for (const state of ['lit', 'door']) {
+      v.apply([deep('house', state, undefined, 200)]);
+      const glow = house.getObjectByName('storyGlow') as THREE.Mesh;
+      expect(glow.visible, state).toBe(true);
+      expect(glow.position.x, state).toBeCloseTo(0.95, 6); // right of the door
+      expect(glow.position.z, state).toBeLessThan(-0.8); // just off the front wall
+      expect(glow.position.z, state).toBeGreaterThan(-1);
+      expect(glow.position.y, state).toBeCloseTo(1.5, 6);
+    }
+    v.apply([deep('house', 'dark', undefined, 200)]);
+    expect((house.getObjectByName('storyGlow') as THREE.Mesh).visible).toBe(false);
+    v.dispose();
+  });
+
+  test('stage 10: a deep prop in a state it has no look for shows nothing, and a state named like an Object method is not a state', () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    v.apply([deep('sleeper', 'awake'), deep('heart', 'toString'), deep('house', 'constructor'), deep('sap', '__proto__'), deep('sap', 'dry')]);
+    expect(meshes(scene)).toHaveLength(0);
+    v.dispose();
+  });
+
+  test('stage 10, no mid-run compile: every deep prop wears the plain material, a program the props shown from the start built, and each glow\'s twin was in the scene from construction', () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    const warm = scene.getObjectByName('storyGlowWarm')!;
+    const twins = new Set((warm.children as THREE.Mesh[]).map((t) => t.material)); // before any prop is shown
+    const inside = v as unknown as { plain: THREE.MeshStandardMaterial };
+    const parts = partsMaterial();
+    const states: readonly (readonly [PropView['id'], string])[] = [
+      ['burrow', 'on'], ['sleeper', 'asleep'], ['sleeper', 'stirring'], ['heart', 'alive'], ['heart', 'given'], ['heart', 'dead'],
+      ['house', 'dark'], ['house', 'lit'], ['house', 'door'], ['garden', 'on'], ['sap', 'weeping'],
+    ];
+    for (const [id, state] of states) {
+      v.apply([deep(id, state)]);
+      const group = scene.getObjectByName(`storyProp-${id}`)!;
+      const body = group.getObjectByName(`story-${id}`) as THREE.Mesh;
+      expect(body.material, `${id} ${state}`).toBe(inside.plain);
+      const mat = body.material as THREE.MeshStandardMaterial;
+      for (const k of ['vertexColors', 'flatShading', 'side', 'transparent', 'alphaTest', 'fog', 'map', 'normalMap', 'roughnessMap', 'emissiveMap', 'metalnessMap', 'alphaMap', 'aoMap'] as const) {
+        expect(mat[k], `${id} ${state} ${k}`).toBe(parts[k]);
+      }
+      const glow = group.getObjectByName('storyGlow') as THREE.Mesh | undefined;
+      if (glow?.visible) expect(twins.has(glow.material as THREE.Material), `${id} ${state} glow`).toBe(true);
+    }
+    expect(lightsOf(scene)).toHaveLength(1); // the trap's, and no other
+    v.dispose();
+    expect(scene.children).toHaveLength(0);
   });
 });

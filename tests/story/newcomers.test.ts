@@ -172,7 +172,11 @@ describe('the night before', () => {
     };
 
     test('out of the base and within reach: exactly one ending 17 that night', () => {
-      expect(endings(reach(night(), { 'm.rescue': 9 }, false))).toEqual([{ kind: 'ending', n: 17 }]);
+      // Its movie's site (stage 10): the newcomer's cell's centre, facing the player (1 m east of it), and the newcomer as the crowd.
+      const at = cellCenter(cellsOut(WORLD, rig(night(), { 'm.rescue': 9 }).ctx.walls, 'S', NEWCOMER_STEPS, SEED, 'tove', 9)!);
+      expect(endings(reach(night(), { 'm.rescue': 9 }, false))).toEqual([
+        { kind: 'ending', n: 17, site: { site: { x: at.x, z: at.z, yaw: Math.PI / 2 }, crowd: ['tove'] } },
+      ]);
     });
 
     test('in the base at the same spot: none', () => {
