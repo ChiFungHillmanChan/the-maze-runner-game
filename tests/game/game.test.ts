@@ -28,7 +28,7 @@ import { suggestName } from '../../src/story/names';
 import { newStory } from '../../src/story/state';
 import type { EndingsBook, ReachedEnding } from '../../src/story/book';
 import { endingTitle, type EndingNo } from '../../src/story/endings';
-import { OWN_HUSK, huskOf, type HuskOwner } from '../../src/people/husks';
+import { HUSK_HOLDS, OWN_HUSK, huskOf, type HuskOwner } from '../../src/people/husks';
 import { burntFlag } from '../../src/people/breakables';
 import { BURN_SECONDS } from '../../src/game/breaks';
 import { TRUCK_HOME, YARD_EDGE, jamPose, seatOf, shutOutSpot, type TruckPose } from '../../src/core/truck';
@@ -3551,6 +3551,76 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     expect(r.ended[0]).toMatchObject({ won: false, endingNo: 7, retry: false, first: true });
     expect([r.deaths, r.writes(), loadSlot(r.kv, 3), b.active]).toEqual([[], written, null, true]);
     expect(screen.frames.at(-1)!.black).toBe(true);
+  });
+
+  test("the stolen gun's road to ending 5: your own Husk, shot at the exit door, says what it held with no speaker's name, and the session's book has you among the freed, as at the exit; Ivo and Mara, shot on the way, are not in it", () => {
+    fakes.story.make = () => [gunLineBeat(), gunBoxBeat(), ...makeBoxBeats()];
+    const kv = memoryKv(), session = sessionBook(kv);
+    const r = rig({ kv, hooks: { book: () => session.get(), onFreed: (who) => session.freed(who) } }), g = r.game, b = r.ui.blackout;
+    setFlag(g.people, F.boxSet, 1);
+    g.story.name = 'Sam';
+    // The way out is known, and the box was opened with the others: its keypad is the use there again.
+    for (const id of ['code', 'exit', 'box'] as const) setFlag(g.people, mission(id), 1);
+    r.tick(0);
+    g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
+    r.tick();
+    filmed(r);
+    const draws = (pause: string | null, n: number, until: () => boolean = () => false): void => {
+      r.control.pause = pause;
+      for (let i = 0; i < n && !until(); i++) r.tick(100);
+    };
+    /** One shot along the look, brought level again after the last one's kick; a person hit is a cut, played out. */
+    const shootPerson = (): void => {
+      g.player.pitch = 0;
+      r.input.next = { fire: true };
+      draws(null, 1);
+      expect(b.active).toBe(true);
+      b.finish();
+      draws(null, 2);
+    };
+
+    // The gun taken at the box, and Ivo shot in your way; then Mara, met in the east gate, shot as he was.
+    Object.assign(g.player, boxSite().spot);
+    draws(null, 1);
+    r.input.next = { interact: true };
+    draws(null, 1);
+    fakes.Pad.last!.key(boxPassword(g.story.name));
+    draws(null, 1);
+    draws('scene', 400, () => !g.cutscene.filming());
+    draws(null, 3);
+    const say = vi.spyOn(g.cutscene, 'say');
+    shootPerson();
+    const gate = gateSpots('E');
+    Object.assign(g.player, { x: gate.blocker.x - 3, z: gate.blocker.z });
+    draws(null, 1);
+    b.finish(); // the cut to her block
+    draws(null, 2);
+    shootPerson();
+    expect(g.storySystem.rules()).toMatchObject({ holdNight: true, gatesHeld: true, exitLive: true, armed: false }); // the flight again
+    // A shot person is not a Husk freed: nothing of theirs is said, and the book has heard of nobody.
+    expect(say.mock.calls.filter(([who]) => who !== 'mara')).toEqual([]);
+    expect([r.freed, session.get().freed]).toEqual([[], undefined]);
+
+    // The exit door, opened: your own Husk stands alone beyond it, and you in the doorway with the gun up.
+    const door = exitSites(g.world.exit).exit!;
+    Object.assign(g.player, { x: door.x, z: door.z });
+    g.storySystem.panel('win');
+    draws(null, 2);
+    const layout = standLayout(g.world.exit, g.seed, [OWN_HUSK], []);
+    expect([g.player.x, g.player.z]).toEqual([layout.you.x, layout.you.z]);
+    expect([g.night.standingCount, g.storySystem.rules().armed]).toEqual([1, true]);
+    const own = layout.husks[0], dx = own.x - g.player.x, dz = own.z - g.player.z;
+    Object.assign(g.player, { yaw: Math.atan2(dx, -dz), pitch: Math.atan2(1.2 - CONFIG.PLAYER.eye, Math.hypot(dx, dz)) });
+    r.input.next = { fire: true };
+    draws(null, 2);
+
+    // Down, and it gives back what it held: your line on the strip with no name before it, and the book has you.
+    expect(g.night.standingCount).toBe(0);
+    expect(say.mock.calls.filter(([who]) => who !== 'mara')).toEqual([[null, HUSK_HOLDS.you]]);
+    expect(session.get().freed).toEqual(['you']);
+    expect(loadBook(kv).freed).toEqual(['you']); // written through, as at the exit
+    expect(r.ui.journal.books.at(-1)).toBe(session.get()); // and the journal's People tab is handed it
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'leaveAlone' });
   });
 });
 
