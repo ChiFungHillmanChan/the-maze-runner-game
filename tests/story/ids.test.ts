@@ -37,7 +37,10 @@ test('the lists have no duplicates, and the gate scenes are scenes', () => {
   expect(new Set(SCENE_IDS).size).toBe(SCENE_IDS.length);
   expect(new Set(MISSION_IDS).size).toBe(MISSION_IDS.length);
   expect(new Set(Object.values(F)).size).toBe(Object.values(F).length);
-  expect(SCENE_IDS).toHaveLength(25);
+  expect(SCENE_IDS).toHaveLength(24);
+  // Found replaces the trailer and the arrival: you wake in the maze, and there is no cage.
+  expect(SCENE_IDS[0]).toBe('found');
+  for (const gone of ['trailer', 'arrival']) expect(SCENE_IDS as readonly string[]).not.toContain(gone);
   for (const id of GATE_SCENES) expect(SCENE_IDS).toContain(id);
   expect(GATE_PAIRS).toHaveLength(GATE_SCENES.length);
 });

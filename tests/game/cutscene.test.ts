@@ -562,7 +562,7 @@ test('the overlay gets the frame as it is: the letterbox as eased, the speakers 
 });
 
 test("storyCage reads the cage's states from the scene's cues: shut, rising to the next cage cue, open", () => {
-  const s = scene('trailer', {
+  const s = scene('found', {
     length: 9,
     cues: [
       { t: 0, kind: 'prop', id: 'cage', state: 'shut' },
@@ -579,7 +579,7 @@ test("storyCage reads the cage's states from the scene's cues: shut, rising to t
   expect(storyCage(s, 5 + CONFIG.CAGE.hatch / 2)!.hatch).toBeCloseTo(0.5, 9);
   expect(storyCage(s, 5 + CONFIG.CAGE.hatch)).toEqual({ lift: 1, hatch: 1 });
   // A scene that starts with it open has it open from the first frame; one with no cage cue leaves the cage alone.
-  const open = scene('arrival', { cues: [{ t: 0, kind: 'prop', id: 'cage', state: 'open' }] });
+  const open = scene('welcome', { cues: [{ t: 0, kind: 'prop', id: 'cage', state: 'open' }] });
   expect(storyCage(open, 0)).toEqual({ lift: 1, hatch: 1 });
   expect(storyCage(scene('firstNight'), 1)).toBeNull();
   // A rise with no cage cue after it reaches the ground at the scene's end.
@@ -588,7 +588,7 @@ test("storyCage reads the cage's states from the scene's cues: shut, rising to t
 });
 
 test('storyCage: a rising cue with `over` keeps easing the lift through an open cue that comes before its end, and the hatch slides from the open cue', () => {
-  const s = scene('trailer', {
+  const s = scene('found', {
     length: 10,
     cues: [
       { t: 0, kind: 'prop', id: 'cage', state: 'shut' },
@@ -609,7 +609,7 @@ test('storyCage: a rising cue with `over` keeps easing the lift through an open 
   expect(storyCage(s, 5 + CONFIG.CAGE.hatch / 2)!.hatch).toBeCloseTo(0.5, 9);
   expect(storyCage(s, 5 + CONFIG.CAGE.hatch)!.hatch).toBe(1);
   // An `over` that ends before the open cue is just a finished rise: the open cue finds the car up.
-  const early = scene('trailer', {
+  const early = scene('found', {
     length: 10,
     cues: [
       { t: 2, kind: 'prop', id: 'cage', state: 'rising', over: 2 },
@@ -624,7 +624,7 @@ test('storyCage: a rising cue with `over` keeps easing the lift through an open 
 
 test("the shaft shows under the cage for its cue, its lamps riding with the cage and burning at the scene's lights, and goes after", () => {
   const r = rig();
-  scene('trailer', {
+  scene('found', {
     length: 6,
     cues: [
       { t: 0, kind: 'lights', level: 0.2, over: 0 },
@@ -641,7 +641,7 @@ test("the shaft shows under the cage for its cue, its lamps riding with the cage
   expect(shaft.visible).toBe(false); // hidden until a scene shows it
   const walls = shaft.getObjectByName('shaftWalls') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   const lamps = shaft.getObjectByName('shaftLamps')!;
-  r.cut.play({ id: 'trailer' });
+  r.cut.play({ id: 'found' });
   r.run(0.5);
   expect(shaft.visible).toBe(true);
   expect(shaft.position.toArray()).toEqual(r.cage.position.toArray()); // in the hatch's own frame, as the cage is

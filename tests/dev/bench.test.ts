@@ -345,13 +345,13 @@ test('the bench\'s scenes: maze-husks appended after F-14\'s four, timed only li
   expect(source('dev/bench.ts')).toContain('await collect(SETTLE_MS, phase.timedOnly ? undefined : each);');
 });
 
-test('the story phase is last: the trailer, the burn, the socket, then the ending, each to its end (the ending\'s light stays to the run\'s end)', () => {
+test('the story phase is last: the found, the burn, the socket, then the ending, each to its end (the ending\'s light stays to the run\'s end)', () => {
   expect(PHASES.at(-1)!.name).toBe('story');
-  expect(PHASES.at(-1)!.films).toEqual(['trailer', 'huskBurns', 'coreDoor', 'ending']);
+  expect(PHASES.at(-1)!.films).toEqual(['found', 'huskBurns', 'coreDoor', 'ending']);
   expect(PHASES.filter((p) => p.course !== undefined).map((p) => p.name)).toEqual(['story']); // the one scene timed over its own course
 });
 
-const FILMS = ['trailer', 'huskBurns', 'coreDoor', 'ending'] as const;
+const FILMS = ['found', 'huskBurns', 'coreDoor', 'ending'] as const;
 const NIGHTFALL_AT: TimePoint = { day: 1, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 };
 const FRAME_MS = 1000 / 60;
 
@@ -466,7 +466,7 @@ function aStoryRun({ unplaced, blockedTo = 0, noExit = false }: { unplaced?: Sce
 /** Sets the story phase up and times its course through collectCourse, as runBench does: the timed intervals. */
 async function timeStory(r: ReturnType<typeof aStoryRun>, phase = storyPhase()): Promise<{ phase: Phase; intervals: number[] }> {
   await r.frames.until(Promise.resolve(phase.set(r.game)));
-  expect(phase.note!()).toBe('trailer=pending huskBurns=pending coreDoor=pending ending=pending');
+  expect(phase.note!()).toBe('found=pending huskBurns=pending coreDoor=pending ending=pending');
   return { phase, intervals: await r.frames.until(collectCourse(phase.course!(r.game), r.stats)) };
 }
 
@@ -501,10 +501,10 @@ test('the story phase stages each film where its beat plays it, on dev/shots\' s
   const r = aStoryRun();
   await timeStory(r);
   const { world, run } = r.game, walls = wallsAt(world, NIGHTFALL_AT, run);
-  const [trailer, burn, door, ending] = r.started;
-  expect(trailer.tp).toEqual({ day: 1, phase: 'day', t: CONFIG.FIRST_DAY_START }); // a New Game's start, by the hatch
-  expect(trailer.site).toBeUndefined();
-  expect(trailer.player).toEqual({ x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw, pitch: 0 });
+  const [found, burn, door, ending] = r.started;
+  expect(found.tp).toEqual({ day: 1, phase: 'day', t: CONFIG.FIRST_DAY_START }); // a New Game's start, by the hatch
+  expect(found.site).toBeUndefined();
+  expect(found.player).toEqual({ x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw, pitch: 0 });
   for (const s of [burn, door, ending]) expect(s.tp, s.id).toEqual(NIGHTFALL_AT);
   const stage = burnStage(walls);
   expect(burn.site).toEqual({ trap: stage.trap, site: stage.trap }); // husk-burns' trap, on its first burn, the one that drops a core (fire.ts)
@@ -533,9 +533,9 @@ test('I2: a film that throws voids the row with the reason, and the course goes 
   try {
     const r = aStoryRun({ noExit: true });
     const { phase, intervals } = await timeStory(r); // resolves: collectCourse never hears a throw
-    expect(r.started.map((s) => s.id)).toEqual(['trailer', 'huskBurns', 'coreDoor']);
+    expect(r.started.map((s) => s.id)).toEqual(['found', 'huskBurns', 'coreDoor']);
     expect(intervals).toHaveLength(r.drawn.length);
-    expect(phase.note!()).toMatch(/^trailer=end,\d+f,16\.67ms huskBurns=end,\d+f,16\.67ms coreDoor=end,\d+f,16\.67ms ending=threw\(the exit door is not in the scene\),0f,0\.00ms$/);
+    expect(phase.note!()).toMatch(/^found=end,\d+f,16\.67ms huskBurns=end,\d+f,16\.67ms coreDoor=end,\d+f,16\.67ms ending=threw\(the exit door is not in the scene\),0f,0\.00ms$/);
     expect(phase.verdict!().voided).toBe('ending threw: the exit door is not in the scene');
     expect(warn).toHaveBeenCalledTimes(1);
     expect(r.game.cutscene.onDone).toBe(r.story); // never asked for, so nothing is left to play: the hooks come back
@@ -562,12 +562,12 @@ test('collectCourse: a course that throws stops the frames and throws on, never 
 test('a film that never starts goes stale: run out untimed in the frame it comes to play, the next plays clean behind it, and the hooks come back', async () => {
   const r = aStoryRun({ blockedTo: Math.ceil(FILM_WAIT_MS / FRAME_MS) + 40 }); // the gate opens during the burn's settle
   const { phase, intervals } = await timeStory(r);
-  expect(phase.note!()).toMatch(/^trailer=unstarted,0f,0\.00ms huskBurns=end,\d+f,16\.67ms coreDoor=end,\d+f,16\.67ms ending=end,\d+f,16\.67ms$/);
-  expect(r.started.map((s) => s.id)).toEqual(FILMS); // the trailer at last, ahead of the burn (the queue's order)...
-  expect(r.drawn.filter((d) => d.id === 'trailer')).toEqual([]); // ...run to its end in one advance: never drawn, never timed
+  expect(phase.note!()).toMatch(/^found=unstarted,0f,0\.00ms huskBurns=end,\d+f,16\.67ms coreDoor=end,\d+f,16\.67ms ending=end,\d+f,16\.67ms$/);
+  expect(r.started.map((s) => s.id)).toEqual(FILMS); // the found at last, ahead of the burn (the queue's order)...
+  expect(r.drawn.filter((d) => d.id === 'found')).toEqual([]); // ...run to its end in one advance: never drawn, never timed
   expect(r.started[1].frame).toBeGreaterThan(r.started[0].frame); // and the burn after it, from its own start
   expect(intervals).toHaveLength(r.drawn.length);
-  expect(phase.verdict!().voided).toBe('trailer unstarted');
+  expect(phase.verdict!().voided).toBe('found unstarted');
   expect(r.heard).toEqual([]);
   expect(r.game.cutscene.onDone).toBe(r.story);
   expect(r.game.cutscene.advance).toBe(r.own); // unwrapped once no stale film is left
@@ -585,11 +585,11 @@ test('a film that cannot be placed is noted skipped; with the gate never open al
   const stuck = aStoryRun({ blockedTo: Infinity });
   const held = await timeStory(stuck);
   expect(held.phase.note!()).toBe(FILMS.map((id) => `${id}=unstarted,0f,0.00ms`).join(' '));
-  expect(held.phase.verdict!().voided).toBe('trailer unstarted; huskBurns unstarted; coreDoor unstarted; ending unstarted; still queued or playing: trailer, huskBurns, coreDoor, ending');
+  expect(held.phase.verdict!().voided).toBe('found unstarted; huskBurns unstarted; coreDoor unstarted; ending unstarted; still queued or playing: found, huskBurns, coreDoor, ending');
   // still queued, so the story must not hear them end, nor the ending end the run: the hooks stay, on these four only
   expect(stuck.game.cutscene.onDone).not.toBe(stuck.story);
-  stuck.game.cutscene.onDone!('arrival', false, []);
-  expect(stuck.heard).toEqual(['arrival']);
+  stuck.game.cutscene.onDone!('welcome', false, []);
+  expect(stuck.heard).toEqual(['welcome']);
 });
 
 /** A stand-in game for `stepLine`: whether a scene films, whether a talk holds, and the clock's time in the phase. */

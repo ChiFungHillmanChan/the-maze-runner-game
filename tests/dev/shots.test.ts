@@ -1639,8 +1639,8 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
     const body = text.slice(text.indexOf("'story-programs': async (game) => {"), text.indexOf("'story-programs': async (game) => {") + 3500);
     expect(body).toContain('await atFirstDraw(game.view, () => {');
     expect(body).toContain('programsBefore = programCount(game);');
-    expect(body.indexOf("{ id: 'trailer' }, SHAFT_AT")).toBeGreaterThan(-1);
-    expect(body.indexOf("{ id: 'trailer' }, SHAFT_AT")).toBeLessThan(body.indexOf("PART_C_AT['ending-sky']"));
+    expect(body.indexOf("{ id: 'found' }, WAKE_AT")).toBeGreaterThan(-1);
+    expect(body.indexOf("{ id: 'found' }, WAKE_AT")).toBeLessThan(body.indexOf("PART_C_AT['ending-sky']"));
     expect(shotsWanted('?shots=1&only=story-programs')).toEqual(['story-programs']);
   });
 });

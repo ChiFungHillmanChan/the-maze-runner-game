@@ -7,7 +7,7 @@ import type { EndingNo } from './endings';
 /** Every scene, in the order the story plays them. */
 export const SCENE_IDS = [
   // Act 1
-  'trailer', 'arrival', 'firstNight', 'gate1', 'gate2', 'gate3', 'gate4', 'testIntro', 'testPass', 'nameFlash', 'welcome', 'firstRun',
+  'found', 'firstNight', 'gate1', 'gate2', 'gate3', 'gate4', 'testIntro', 'testPass', 'nameFlash', 'welcome', 'firstRun',
   // Act 2
   'rescueFound', 'cacheSettle', 'dawnSafe', 'dawnLost', 'rescueHome',
   // Acts 3 and 4

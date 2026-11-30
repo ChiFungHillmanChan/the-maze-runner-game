@@ -1413,14 +1413,13 @@ describe('the story wired in (Task 12)', () => {
     r.tick();
     r.tick();
     expect(r.writes()).toBe(writes); // once
-    // A Continue of it, with the story's own beats: no trailer and no arrival.
+    // A Continue of it, with the story's own beats: no Found.
     g.stop();
     fakes.story.make = fakes.story.real;
     const c = rig({ save: start, kv: r.kv });
     const play = vi.spyOn(c.game.cutscene, 'play');
     for (let i = 0; i < 20; i++) c.tick();
-    expect(play.mock.calls.map(([call]) => call.id)).not.toContain('trailer');
-    expect(play.mock.calls.map(([call]) => call.id)).not.toContain('arrival');
+    expect(play.mock.calls.map(([call]) => call.id)).not.toContain('found');
     expect(c.game.cutscene.filming()).toBe(false);
   });
 
@@ -2161,7 +2160,7 @@ describe('the music (Task 10): the run drives the session\'s director', () => {
     r.tick();
     expect(d.frames.at(-1)).toMatchObject({ talking: true, cutscene: false });
     g.peopleSystem.endTalk();
-    vi.spyOn(g.cutscene, 'playingId', 'get').mockReturnValue('arrival');
+    vi.spyOn(g.cutscene, 'playingId', 'get').mockReturnValue('found');
     r.tick();
     expect(d.frames.at(-1)).toMatchObject({ talking: false, cutscene: true });
   });

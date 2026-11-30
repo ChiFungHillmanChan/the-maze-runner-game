@@ -119,11 +119,11 @@ function firstRun(r: StoryRig): void {
   r.atCell(YARD_CENTRE).step();
 }
 
-/** From the cage to the first run: the rules, a place among the duties, the first night, the test, the name, Mara's run. */
+/** From Found to the first run: the dusk count, a place among the duties, the first night, the test, the name, Mara's run. */
 function actOne(r: StoryRig, also: readonly NpcId[]): void {
   r.step();
   r.settle();
-  expect(r.scenes).toEqual(['trailer', 'arrival']);
+  expect(r.scenes).toEqual(['found']);
   expect(r.asked).toBe('rook');
   r.talk('rook', F.rules);
   r.step();
