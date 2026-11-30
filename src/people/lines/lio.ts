@@ -8,7 +8,7 @@ import type { Effect, Reply, Script } from '../talk';
 // is bad at hiding that he is hiding something. His story starts with the nights he can't sleep.
 //
 // He holds no page, so there is nothing to hand over and nothing to confront him for: his Act 3 steps (2 to 4, one a day,
-// trust level 1 and then 2) tell what was under the boards, why he holds nothing, and what he wants. He greets you by
+// trust level 1 and then 2) tell what was in your coat, why he holds nothing, and what he wants. He greets you by
 // name, once, in the days after you are named. He names nobody but himself.
 
 const met: Effect[] = [{ flag: 'met.lio' }, { trust: 'intro' }];
@@ -186,12 +186,12 @@ export const LIO: Script = {
         { text: 'Try to get some rest.', next: 'end', effects: step1 },
       ],
     },
-    // Step 2: what was under the boards.
+    // Step 2: what was in your coat.
     boards: {
       lines: [
-        "There was somebody here before Mara's time who never came home. After, we were sent to clear their hut. I'm the one who lifted the board. Sorry. I wish I hadn't.",
-        'Under it, by the bed, a bundle tied with string. Sheets, mostly written in a hurry, some torn. One of the others read the first aloud, very quietly, and then nobody said anything for a long time.',
-        'I think about the string. It was tied so carefully. Whoever tied it thought somebody would find it.',
+        "The night they carried you in, I was sent back for your coat. It was lying in the corridor where you woke. Sorry. I wish I'd left it.",
+        'In the lining, two sheets tied with string, written in a hurry, torn, both in one hand. Yours. One of the others read the first aloud, very quietly, and then nobody said anything for a long time.',
+        'I think about the string. It was tied so carefully. You thought somebody would find it. You were right.',
         "I haven't slept right since. You know that. It's why I'm up at all hours.",
       ],
       replies: [

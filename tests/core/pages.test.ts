@@ -107,23 +107,35 @@ test('the held pages send the player to the meetings at the hour they are held, 
     const [one, two] = w.pages.map((p) => p.hint);
     expect(one).toMatch(/middle of the day/);
     expect(one).not.toMatch(/dark|night|lamps?|could not/i);
-    const meeting = two.slice(0, two.indexOf('There is a sealed dead end'));
-    expect(meeting).toMatch(/^They meet while the rest of us/);
-    expect(meeting).not.toMatch(/dark|night|lamps?/i);
+    // Page 2 opens on your coat, not the meeting (stage 6), and still says no dark of its own before the vault.
+    const coat = two.slice(0, two.indexOf('passes a sealed dead end'));
+    expect(coat).toMatch(/^They found me in a corridor and kept what was in my coat\./);
+    expect(coat).not.toMatch(/dark|night|lamps?/i);
     for (const p of w.pages) expect(p.hint).not.toMatch(/\b(Dace|Wren|Lio|Rook|Sol|Pell|Kit|Ivo|Ewan|Bram)\b/);
   }
 });
 
-test('page 2 says the first vault opens every second night, word for word', () => {
-  expect(hints[1]).toBe(`They meet while the rest of us are at work, and I only ever saw them from far off. There is a sealed dead end in ${spotOf(W7, W7.vaults[0].cell)}. Its door opens every second night, between the second and third waves of the dark, and closes again before dawn. A page is waiting inside. I never dared.`);
+test('page 1 is your own hand, word for word (spec 5.4)', () => {
+  expect(createWorld(7).pages[0].hint).toBe('This is my own hand. If you are reading it, you are me, and the maze has eaten the rest. I tore these notes in two on the road in. Whoever holds the other half talks in the middle of the day, quietly, where they think nobody listens. Listen first, then ask.');
 });
 
-test('page 4 says nobody got past the sealed door, never that anyone came back from beyond it (seeds 1..30)', () => {
-  // No runner has ever been inside (spec §5.2), as the README and Sol say.
+test('page 2 says the first vault opens every second night, word for word', () => {
+  expect(hints[1]).toBe(`They found me in a corridor and kept what was in my coat. The road I came in by passes a sealed dead end in ${spotOf(W7, W7.vaults[0].cell)}. Its door opens every second night, between the second and third waves of the dark, and closes again before dawn. I left a page inside as I went by.`);
+});
+
+test('page 4 says you came in past the sealed door, grown over with root that burns, never that anyone came back (seeds 1..30)', () => {
   for (const w of WORLDS) {
-    expect(w.pages[3].hint).not.toMatch(/came back|beyond it/i);
-    expect(w.pages[3].hint).toMatch(/Nobody I knew ever got past it\./);
+    const four = w.pages[3].hint;
+    expect(four.startsWith('I came in past the sealed door in zone ')).toBe(true);
+    expect(four.split(' the sealed door')).toHaveLength(3);
+    expect(four).toMatch(/grey roots burn/i);
+    expect(four).not.toMatch(/came back|beyond it/i);
+    expect(w.pages[5].hint).toContain('The road in is the road out.');
   }
+});
+
+test('no hint keeps the old story: notes kept by others, a page never dared, a door that may never open (seeds 1..30)', () => {
+  for (const w of WORLDS) for (const p of w.pages) expect(p.hint).not.toMatch(/notes in two\. The other half is kept|I never dared|if the door ever opens/);
 });
 
 test('the public README says of the pages and the doors only what is true, and nothing past Act 1', () => {
@@ -146,7 +158,7 @@ test('the public README says of the pages and the doors only what is true, and n
 });
 
 test('page 3 says the second vault opens every third night, and keeps the groove warning', () => {
-  expect(hints[2]).toContain(`Another page of mine lies in a second sealed dead end, in ${spotOf(W7, W7.vaults[1].cell)}. Its door opens every third night.`);
+  expect(hints[2]).toContain(`I left another page in a second sealed dead end, in ${spotOf(W7, W7.vaults[1].cell)}. Its door opens every third night.`);
   expect(hints[2]).toMatch(/at night the walls move/i);
   expect(hints[2]).toMatch(/groove/i);
 });
@@ -164,9 +176,9 @@ test('the vault hints follow the vaults\' periods', () => {
 
 test('page 4 names the sealed door by the maze cell outside it, and page 6 ends the chain at the way out (seeds 1..30)', () => {
   for (const w of WORLDS) {
-    expect(w.pages[3].hint).toContain(`Past the sealed door in ${spotOf(w, w.base.sealed.outside)}`);
+    expect(w.pages[3].hint).toContain(`I came in past the sealed door in ${spotOf(w, w.base.sealed.outside)}.`);
     expect(w.pages[5].hint).toBe(
-      `The walls stop moving in here. The way out is a great carved door with a dial of six glyphs, set in the outermost wall, ${fromDoor(w, w.exit.cell)} the sealed door. All six glyphs, in order. Please get out.`,
+      `This is where I came in: a great carved door with a dial of six glyphs, set in the outermost wall, ${fromDoor(w, w.exit.cell)} the sealed door. The road in is the road out. All six glyphs, in order. Please get out.`,
     );
   }
 });

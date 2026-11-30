@@ -25,7 +25,7 @@ export class PageOverlay {
     sheet.append(
       div(doc, 'page-title', `Page ${page}`),
       mark,
-      div(doc, 'page-code', `Glyph ${page} of ${CONFIG.PAGES} for the way out`),
+      div(doc, 'page-code', `In your own hand. Glyph ${page} of ${CONFIG.PAGES} for the way out.`),
       div(doc, 'page-hint', hint),
       div(doc, 'page-close', closeHint),
     );

@@ -350,7 +350,8 @@ function actThree(r: StoryRig, pages: Pages, also: readonly NpcId[], notes: Pick
     dayOf(r, r.day + 1);
     routine(r, also);
   }
-  expect(r.done('whisper')).toBe(true);
+  // The fragments alone no longer end it (stage 6): it ends once both held pages are back in your hand.
+  expect(r.done('whisper')).toBe(false);
   if (pages === 'sol') {
     dayOf(r, r.day + 1);
     routine(r, also);
@@ -370,6 +371,8 @@ function actThree(r: StoryRig, pages: Pages, also: readonly NpcId[], notes: Pick
   }
   r.step([], 0);
   expect([r.run.pages[0], r.run.pages[1]]).toEqual([true, true]);
+  expect(r.done('whisper')).toBe(true);
+  expect(hasFlag(r.people, `m.whisper.${pages === 'trust' ? 'trust' : 'confront'}`)).toBe(true);
   // Ewan's work opens the morning after the whisperers (the graph's pacing): a branch done with them today waits a dawn.
   if (missionStatus('ready', r.people.story.flags, r.day) === 'locked') {
     dayOf(r, r.day + 1);
@@ -513,6 +516,19 @@ function pagesGo(r: StoryRig): void {
 }
 
 /**
+ * Pages 1 and 2 while the whisperers' mission is open (stage 6: it ends once both are back in your hand), each only when
+ * its whisperer's talk gives it now, handed over or taken by confronting them.
+ */
+function heldPages(r: StoryRig): void {
+  for (const [id, page] of [['dace', F.pageDace], ['wren', F.pageWren]] as const) {
+    if (hasFlag(r.people, page) || !r.canTalk(id)) continue;
+    if (!hasFlag(r.people, `met.${id}`)) r.talk(id, `met.${id}`);
+    if (canGive(r, id, page)) r.talk(id, page);
+  }
+  r.step([], 0);
+}
+
+/**
  * The rig's default policy for the day whose morning it stands at: the routine, then a go at each open mission at its
  * time of day, done as the playthroughs do it (a rescue is always helped home, the final run goes tomorrow). A go the day
  * cannot give waits for a later day.
@@ -529,9 +545,11 @@ function playDay(r: StoryRig, also: readonly NpcId[]): void {
   if (open('ready')) build(r);
   if (open('code')) pagesGo(r);
   if (open('council') && canGive(r, 'rook', F.council)) askCouncil(r);
-  // The meeting: today's fragment, while the mission wants more, or a confrontation does.
-  const pagesWant = open('code') && !(r.run.pages[0] && r.run.pages[1]) && heardCount(r) < CONFIG.OVERHEAR.fragments;
-  if ((open('whisper') || pagesWant) && hasFlag(r.people, F.tip) && !heardToday(r) && byDay(r, 300)) overhear(r);
+  // The meeting: today's fragment, while the mission wants more, or a confrontation does; then the held pages, if the
+  // day's talk gives them.
+  const pagesWant = (open('whisper') || open('code')) && !(r.run.pages[0] && r.run.pages[1]);
+  if (pagesWant && heardCount(r) < CONFIG.OVERHEAR.fragments && hasFlag(r.people, F.tip) && !heardToday(r) && byDay(r, 300)) overhear(r);
+  if (open('whisper')) heldPages(r);
   if (open('rescue') && !r.story.rescue && byDay(r, LATE) && beginRescue(r)) {
     toIvo(r);
     settleIvo(r);
@@ -822,13 +840,13 @@ describe('the pages, and what Sol knows', () => {
 
   test("a befriended whisperer's next step hides the confrontation for that talk only, and the page still comes", () => {
     // Dace and Wren for friends, Ivo lost (Sol talks, and no rescue's trust lifts anyone): by the morning after the
-    // whisper Sol has told and four fragments are heard, so either could be confronted. Each opens on the next step of
+    // fourth fragment Sol has told and four are heard, so either could be confronted. Each opens on the next step of
     // their own story instead (C17's `truth` and `sheets`), whose replies all lead to that step; once it is had, the page
     // is there on the next talk.
     const r = StoryRig.continueFrom(SEED, befriended().saves.get(RESCUE_MORNING)!);
     rescue(r, 'lost', WHISPERER_FRIENDS);
-    while (!r.done('whisper')) {
-      if (r.day >= DAYS.whisper + CONFIG.OVERHEAR.fragments) throw new Error('the whisper was never done');
+    while (heardCount(r) < CONFIG.OVERHEAR.needed) {
+      if (r.day >= DAYS.whisper + CONFIG.OVERHEAR.fragments) throw new Error('four fragments were never heard');
       dayOf(r, r.day + 1);
       playDay(r, WHISPERER_FRIENDS);
     }
@@ -843,6 +861,9 @@ describe('the pages, and what Sol knows', () => {
       r.talk(id, page);
       expect(hasFlag(r.people, page), id).toBe(true);
     }
+    // Both pages back in your hand end the whisperers (stage 6).
+    r.step([], 0);
+    expect(r.done('whisper')).toBe(true);
   });
 
   test("Sol's last step, and his scene, wait on the first fragment heard (kept for Task 12)", () => {
