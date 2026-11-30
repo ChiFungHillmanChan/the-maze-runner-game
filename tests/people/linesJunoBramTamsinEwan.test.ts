@@ -5,7 +5,7 @@ import { plannedStops, stopsFor } from '../../src/people/routine';
 import { SCRIPTS } from '../../src/people/lines';
 import { newPeople } from '../../src/people/state';
 import { TALK_LIMITS, checkScript, chooseReply, offers, openTalk, type Cond, type Script, type TalkCtx } from '../../src/people/talk';
-import { canBuildTrap } from '../../src/story/beats/fire';
+import { canMakeBrand } from '../../src/story/beats/fire';
 import { F, MISSION_IDS, TALK_SETS, mission, type MissionId } from '../../src/story/ids';
 
 // Task 30: Juno, Bram, Tamsin and Ewan, with their personal stories, the greeting by name, their lines for the acts,
@@ -171,7 +171,7 @@ describe('each TALK_SETS entry is offered under its beat context', () => {
     for (let r = 0; r <= FIRE.resin + 1; r++) {
       for (let l = 0; l <= FIRE.logs + 1; l++) {
         const stores = { ...newPeople().stores, resin: r, logs: l };
-        const can = canBuildTrap(stores);
+        const can = canMakeBrand(stores);
         expect(offers(s, { ...told, stores }, { signal: 'makeBrand' }) !== null, `told, ${r} resin ${l} logs`).toBe(can);
         expect(offers(s, { ...fire(), stores }, { signal: 'makeBrand' }) !== null, `first telling, ${r} resin ${l} logs`).toBe(can);
       }
@@ -204,6 +204,22 @@ describe('each TALK_SETS entry is offered under its beat context', () => {
     const first = nodeOf('ewan', fire()).node;
     const after = nodeOf('ewan', fire({ stores: newPeople().stores, flags: { ...known('ewan'), ...through('whisper'), [F.fire]: DAY } })).node;
     expect(after).not.toBe(first);
+  });
+
+  test("Ewan (stage 6): he makes a brand for the root wall, and nothing of his speaks of a trap, a core or a socket", () => {
+    const s = script('ewan');
+    expect(checkScript(s)).toEqual([]);
+    for (const text of [...lines(s), ...replies(s)]) expect(text, text).not.toMatch(/\btraps?\b|\bcores?\b|\bsocket/i);
+    expect(s.nodes.fire.lines).toEqual([
+      'Root burns. Hotter than any wood I have.', 'The sealed door is grown over with it, Dace says.', 'A brand will light it.',
+      `${FIRE.resin} resin. ${FIRE.logs} logs. Then I make you one.`,
+    ]);
+    expect(s.nodes.ready.lines).toEqual(["You've got what it takes.", 'Want a brand?']);
+    expect(s.nodes.built.lines).toEqual(['Done. One brand.', `${FIRE.brandSwings} swings in it. Crouch at the wall and hold it to the root.`]);
+    expect(s.nodes.works.lines).toEqual([
+      'Hold it to the root, low down, and it takes.', 'Swing it at a Husk and it backs off. It will not burn one.', `${FIRE.brandSwings} swings.`,
+    ]);
+    expect(s.nodes.core).toBeUndefined();
   });
 
   test('every script that has a TALK_SETS entry here is covered above', () => {

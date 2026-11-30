@@ -1,9 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { CELL_COUNT, YARD_CENTRE, anchorOf, cellCenter } from '../../src/core/grid';
+import { CELL_COUNT, YARD_CENTRE } from '../../src/core/grid';
 import type { SaveData } from '../../src/core/save';
-import { coreDoorSide } from '../../src/core/sealed';
 import { sectorOfCell } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { CAST, type NpcId } from '../../src/people/cast';
@@ -14,9 +13,10 @@ import { runnerStatusOn } from '../../src/people/runner';
 import { SPECIALS, hasFlag, trustLevel } from '../../src/people/state';
 import { TalkSession, offers, openTalk } from '../../src/people/talk';
 import { ABANDON, cacheSpot, slabPose } from '../../src/story/beats/rescue';
+import { rootWalls } from '../../src/story/rootWalls';
 import { F, MISSION_IDS, heard, mission, type MissionId } from '../../src/story/ids';
 import { MISSIONS, completeMission, missionOutcome, missionStatus, rescueOutcome, type Flags, type MissionDef } from '../../src/story/missions';
-import { firstRunRoute, gatesShutIn, homeMetres, insideGate, nearestGate, rescueSite, rescueWindow, trapCellOk } from '../../src/story/sites';
+import { firstRunRoute, gatesShutIn, homeMetres, insideGate, nearestGate, rescueSite, rescueWindow } from '../../src/story/sites';
 import { StoryRig, type Want } from './harness';
 
 // The story played through (Phase 4, Task 33): the real beats, scripts and runner life, from the cage to the door, along
@@ -375,10 +375,9 @@ function actThree(r: StoryRig, pages: Pages, also: readonly NpcId[], notes: Pick
     dayOf(r, r.day + 1);
     routine(r, also);
   }
-  // The fire: Ewan builds from the stores, a trap set in a dead end is lit after dark, a Husk burns, its core opens the door.
+  // The fire: Ewan makes a brand from the stores, and the root wall over the sealed door burns open (stage 6).
   build(r);
   expect(r.done('ready')).toBe(true);
-  setTrap(r);
   burn(r);
   expect(r.run.coreDoorOpen && r.done('kill')).toBe(true);
   toExit(r);
@@ -387,7 +386,7 @@ function actThree(r: StoryRig, pages: Pages, also: readonly NpcId[], notes: Pick
   expect(r.done('code')).toBe(true);
 }
 
-/** Ewan builds the trap from the stores, once the woodcutter's resin is in them. */
+/** Ewan makes the brand from the stores, once the woodcutter's resin is in them. */
 function build(r: StoryRig): void {
   if (r.people.stores.resin < CONFIG.FIRE.resin) r.duty('bram', { resin: CONFIG.FIRE.resin });
   if (!canGive(r, 'ewan', { signal: 'makeBrand' })) return;
@@ -395,28 +394,13 @@ function build(r: StoryRig): void {
   r.step([], 0);
 }
 
-/** The trap set in the first dead end that takes one. */
-function setTrap(r: StoryRig): void {
-  const walls = wallsAt(r.world, r.tp, r.run);
-  let trap = -1;
-  for (let c = 0; c < CELL_COUNT && trap < 0; c++) if (trapCellOk(r.world, walls, c)) trap = c;
-  r.atCell(trap).use('trapSet');
-}
-
-/** After dark: the trap lit, a Husk burnt in it, and its core carried to the socket by the sealed zone's door. */
+/** Crouched at the root wall over the sealed door with the brand: it burns (the harness burns it at once), and its scene opens the door. */
 function burn(r: StoryRig): void {
-  const trap = r.story.trap!.cell;
-  r.atCell(trap).jump({ day: r.day, phase: 'night', t: 20 });
-  r.use('trapLight');
-  const centre = cellCenter(trap);
-  r.huskAt(centre.x, centre.z);
-  r.step();
-  r.settle();
-  expect(r.story.core).toEqual({ cell: trap });
-  r.use('coreTake');
-  const sealed = r.world.base.sealed;
-  const socket = anchorOf(sealed.outside, coreDoorSide(sealed));
-  r.at(socket.x, socket.z).use('socket');
+  const right = rootWalls(r.world)[0];
+  r.player.crouched = true;
+  r.at(right.at.x, right.at.z).use('burnRoot');
+  r.player.crouched = false;
+  r.step([], 0); // the burn done, the next frame asks for the door's scene
   r.settle();
 }
 
@@ -554,13 +538,12 @@ function playDay(r: StoryRig, also: readonly NpcId[]): void {
     nightAtHisSide(r);
   }
   if (open('test') && byDay(r, EVENING) && canGive(r, 'mara', F.test)) takeTest(r);
-  if (open('kill') && !r.story.trap && byDay(r, EVENING)) setTrap(r);
   if (r.tp.phase === 'dawn') return; // the rescue's night is had
   if (r.story.final?.day === day && (open('final') || open('end'))) {
     finalDusk(r);
     win(r);
   }
-  if (open('kill') && r.story.trap) burn(r);
+  if (open('kill') && r.story.items.swings > 0) burn(r);
   if (open('exit')) toExit(r);
 }
 

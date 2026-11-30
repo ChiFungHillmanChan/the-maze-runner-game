@@ -9,6 +9,7 @@ import { wallsAt } from '../../src/core/timeline';
 import { createWorld, type World } from '../../src/core/world';
 import { canSleep } from '../../src/game/interact';
 import { continueTime, dawnCrossed, dawnSave, startSave } from '../../src/game/runFlow';
+import { setBroken } from '../../src/people/breakables';
 import { npcDef, type NpcId } from '../../src/people/cast';
 import { historyOf } from '../../src/people/history';
 import { absentAt, isAlive } from '../../src/people/lives';
@@ -430,6 +431,10 @@ export class StoryRig {
         break;
       case 'coreDoor':
         this.run.coreDoorOpen = true;
+        break;
+      case 'ignite':
+        // As BreakSystem would, a burn later: the piece is burnt, on today's day (a root wall costs nobody).
+        setBroken(this.people, cue.id, this.day, 'burnt');
         break;
       case 'removeHusk':
         this.husks = this.husks.filter((h) => h.id !== cue.id);

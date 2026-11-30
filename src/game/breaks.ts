@@ -26,7 +26,8 @@ import type { RunSystem, StepFrame } from './system';
 // Breaking things in the run (spec 11.1; the plan's Decisions 7-17): the player's strikes, asking Bram or Cass to swing an
 // axe, setting a piece alight with the firebrand, the truck's ram (stage 9's hook) and any other fire (stage 6's), and
 // Ewan at work on what is broken, mending it at dawn. The rules are pure (people/breakRules); this system carries them
-// out on the run's clock, poses and sounds, and keeps the pieces' layer, the chips and the fire in the scene.
+// out on the run's clock, poses and sounds, and keeps the pieces' layer, the chips and the fire in the scene. Stage 6's
+// root walls (host.roots) only burn, through ignite: no anchor, no part in the view, no ram, no mend and no charge.
 
 /** Seconds a piece burns before it is burnt. */
 export const BURN_SECONDS = 6;
@@ -79,6 +80,8 @@ export interface BreakHost {
   readonly audio: Pick<AudioEngine, 'tool' | 'story'>;
   notify(text: string): void;
   journalOpen(): boolean;
+  /** Stage 6's root walls by the sealed zone (story/rootWalls' rootBreakables): set alight only by ignite. */
+  readonly roots?: readonly Breakable[];
 }
 
 type Pt = { x: number; z: number };
@@ -146,8 +149,11 @@ export class BreakSystem implements RunSystem {
   /** Moves on whatever changes what the view shows; the view is reapplied when it differs from `applied`. */
   private changed = 1;
   private applied = 0;
+  /** The root walls as targets, by id: made once, at construction. */
+  private readonly roots: ReadonlyMap<string, Target>;
 
   constructor(readonly host: BreakHost) {
+    this.roots = new Map((host.roots ?? []).map((b) => [b.id, baseTarget(b)]));
     this.root.name = 'breakables';
     this.view = new BreakablesView();
     this.debris = new Debris();
@@ -168,10 +174,10 @@ export class BreakSystem implements RunSystem {
     return out;
   }
 
-  /** E or Use at a piece: strike it, ask an axe-holder, or set it alight. */
+  /** E or Use at a piece: strike it, ask an axe-holder, or set it alight. A root wall is never used here. */
   use(t: Interaction, f: StepFrame): boolean {
     if (t.kind !== 'break') return false;
-    const target = this.targetOf(t.id, f.tp.day);
+    const target = this.targetOf(t.id, f.tp.day, false);
     if (!target || !this.open(target)) return true;
     const day = f.tp.day;
     if (t.act === 'burn') {
@@ -219,12 +225,13 @@ export class BreakSystem implements RunSystem {
   }
 
   /**
-   * Stage 6's root walls, and any other fire: sets piece `id` alight, costing as the player's act when `blame`. False
-   * when it is broken, burning or unburnable.
+   * Stage 6's root walls, and any other fire: sets piece `id` (a base piece, the wreck, or a root wall) alight, costing
+   * as the player's act when `blame` (a root wall has no owners, so it costs nobody). False when it is broken, burning or
+   * unburnable.
    */
   ignite(id: string, blame = false): boolean {
     const day = this.host.timePoint().day;
-    const t = this.targetOf(id, day);
+    const t = this.targetOf(id, day, true);
     if (!t || !BREAK_RULES[t.kind].fire || !this.whole(t) || this.burns.has(t.id)) return false;
     this.light(t, day, this.host.player, blame);
     return true;
@@ -271,9 +278,10 @@ export class BreakSystem implements RunSystem {
     return this.wreck;
   }
 
-  private targetOf(id: string, day: number): Target | null {
+  /** The target `id`: the wreck, a base piece, or with `roots` a root wall too. */
+  private targetOf(id: string, day: number, roots: boolean): Target | null {
     if (id === WRECK_ID) return this.wreckOn(day);
-    return BASE_TARGETS.get(id) ?? null;
+    return BASE_TARGETS.get(id) ?? (roots ? this.roots.get(id) ?? null : null);
   }
 
   /** Whether `t` stands whole: intact by the flags (the wreck's for its wreck day). */
@@ -324,7 +332,7 @@ export class BreakSystem implements RunSystem {
     this.burns.set(t.id, { target: t, left: BURN_SECONDS });
     this.host.audio.story('fire', t.at);
     this.fire.show((t.at.x + t.spot.x) / 2, (t.at.z + t.spot.z) / 2);
-    if (blame && t.piece) {
+    if (blame && t.piece && t.kind !== 'root') {
       const news = chargeBreak(this.host.people, t.piece, day, this.seen(player), null);
       this.host.notify(breakToast(t.piece, 'fire', news));
     }
