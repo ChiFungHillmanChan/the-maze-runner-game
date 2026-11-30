@@ -4,7 +4,7 @@ import { CONFIG } from '../config';
 import { newRunner, readRunner, type RunnerSave } from '../people/runner';
 import { isWhole, newPeople, readPeople, type PeopleSave } from '../people/state';
 import { mergeBooks, readBook, type EndingsBook } from '../story/book';
-import { readStory, type StorySave } from '../story/state';
+import { migrateOutcomes, readStory, type StorySave } from '../story/state';
 import type { RunState } from './rules';
 import { CELL_COUNT, N, worldToCell } from './grid';
 import type { Stroke } from './mapMarks';
@@ -180,7 +180,8 @@ const storedForm = (data: SaveData): SaveData => ({ ...data, seen: encodeRuns(da
  * The run's fields are as strict in v2, v3 and v4. A v2 save gets newPeople() (any people it holds are not its own),
  * and a v2 or v3 save gets newRunner() (likewise). The blocks a save has from its own version are read leniently
  * (readPeople from v3, readRunner from v4), so a damaged one reads as safe values and never makes the save unreadable
- * (Review Focus 1). Any other version is unreadable.
+ * (Review Focus 1). Any other version is unreadable. Every save read gets the outcome flags it lacks (migrateOutcomes),
+ * so slots, imports and death reloads all land on the right mission.
  */
 function readSave(raw: unknown): SaveData | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -194,6 +195,7 @@ function readSave(raw: unknown): SaveData | null {
   const dawnState = cycle * CONFIG.WAVE_TIMES.length; // stateIndexAt the dawn of `cycle`
   if (!seen || !seen.every((k) => isWhole(k, -1, dawnState))) return null;
   const people = s.v === 2 ? newPeople() : readPeople(s.people);
+  migrateOutcomes(people); // a save from before the mission graph gets its outcome flags
   const runner = s.v === 4 ? readRunner(s.runner) : newRunner();
   const out: SaveData = { v: 4, seed, cycle, pages: [...pages], caught, nightsOutside, seen, coreDoorOpen, people, runner };
   if (s.story !== undefined) out.story = readStory(s.story);
