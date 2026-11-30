@@ -346,6 +346,8 @@ export class Game {
   private owed: (() => void) | null = null;
   /** The bedroll's fade is up and its sleep has not come yet: an ending reached now wins over the sleep (mayBegin). */
   private asleep = false;
+  /** An ending's movie is over and its black is up, the ending itself still to come (blackAfter): update's next frame does it, paused or not. */
+  private movieBlack = false;
 
   constructor(private readonly opts: GameOptions) {
     const { renderer, kv, slot } = opts;
@@ -780,6 +782,12 @@ export class Game {
     if (pauseKeyLetsGo(this.control.touch, paused) && input.pause) this.control.disengage('pause');
     this.ui.use = null;
     if (paused) {
+      if (this.movieBlack) {
+        // An ending's movie is over (GM-5): the ending goes on now, under whatever holds the run. Esc, held to skip the
+        // movie, has freed the pointer, and the pause menu's Quit must not find the ending still to come.
+        this.ui.blackout.step(0);
+        return;
+      }
       if (this.ui.exitPanel.isOpen) this.ui.overlayKeys(input); // E or Esc still closes the exit panel
       // A lost pointer lock (Esc on a desktop) or the Pause button puts the Chart House board away: the pause menu
       // never sits over it.
@@ -1034,7 +1042,7 @@ export class Game {
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     const win = (): void => this.flow({ kind: 'win', n, ending: e });
-    if (this.playMovie(n, movieSite(n, this.world, undefined, e), () => void this.ui.blackout.start(0, win, null, afterMovie(n)))) return;
+    if (this.playMovie(n, movieSite(n, this.world, undefined, e), () => this.blackAfter(n, null, win))) return;
     win();
   }
 
@@ -1233,7 +1241,7 @@ export class Game {
     this.ui.closeOverlays();
     this.night.noteCaught();
     const caught = (): void => this.flow({ kind: 'caught', night: this.clock.day });
-    if (this.playMovie(10, site, () => void this.ui.blackout.start(0, caught, DEATH_CAPTION, afterMovie(10)))) return;
+    if (this.playMovie(10, site, () => this.blackAfter(10, DEATH_CAPTION, caught))) return;
     this.ui.blackout.start(CAUGHT_FADE_OUT, caught, DEATH_CAPTION);
   }
 
@@ -1251,7 +1259,7 @@ export class Game {
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     const go = (): void => this.flow({ kind: 'story', n });
-    if (this.playMovie(n, movieSite(n, this.world, site), () => void this.ui.blackout.start(0, go, endingTitle(n), afterMovie(n)))) return;
+    if (this.playMovie(n, movieSite(n, this.world, site), () => this.blackAfter(n, endingTitle(n), go))) return;
     this.ui.blackout.start(CAUGHT_FADE_OUT, go, endingTitle(n));
   }
 
@@ -1270,6 +1278,22 @@ export class Game {
       this.night.stepOut(this.player, liveBoxSource(this.world, this.clock.timePoint(), this.doors.corePose(), this.held));
     }
     return true;
+  }
+
+  /**
+   * The black after ending `n`'s movie (afterMovie): a cut on the movie's last frame under `caption`, and under it the
+   * ending itself, `work` (the book, then the reload, or the cleared slot and the end screen). The work is done on the
+   * very next frame, paused or not (GM-5, `movieBlack`): a movie skipped with Esc leaves the pause menu over this black.
+   * No other black is up when a movie ends (a scene starts under none); were one, this takes its place, so the ending
+   * is not lost to a start refused (GM-10).
+   */
+  private blackAfter(n: EndingNo, caption: string | null, work: () => void): void {
+    const done = (): void => {
+      this.movieBlack = false;
+      work();
+    };
+    this.ui.blackout.clear();
+    this.movieBlack = this.ui.blackout.start(0, done, caption, afterMovie(n));
   }
 
   /**
@@ -1321,7 +1345,7 @@ export class Game {
   private afterLastBullet(): void {
     const end = (): void => this.flow({ kind: 'story', n: 6 });
     const movie = movieOf(6);
-    if (!this.playMovie(6, movieSite(6, this.world), () => void this.ui.blackout.start(0, end, null, afterMovie(6)))) return end();
+    if (!this.playMovie(6, movieSite(6, this.world), () => this.blackAfter(6, null, end))) return end();
     this.ui.blackout.clear();
     this.cutscene.startNext();
     if (this.cutscene.playingId !== movie) return this.storySystem.movies.done(movie);
