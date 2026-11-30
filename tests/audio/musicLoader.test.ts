@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
-import { PieceLoader, armWhenReady } from '../../src/audio/musicLoader';
+import { MusicDirector, type MusicOut } from '../../src/audio/musicDirector';
+import { FETCH_REST_MS, FETCH_RETRY_MS, FETCH_TIMEOUT_MS, PieceLoader, armWhenReady } from '../../src/audio/musicLoader';
 
 /** A promise settled by hand, so a test decides when a fetch or a decode lands. */
 interface Deferred<T> { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void }
@@ -16,15 +17,50 @@ const settle = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 const URLS = ['a.m4a', 'b.m4a', 'c.m4a', 'd.m4a'] as const;
 
 /**
- * A loader whose fetches and decodes wait for the test: `fetches[n]` and `decodes[n]` are the nth calls' handles. `now`:
- * its clock for the stamps (performance.now() without one).
+ * A clock and timers the test moves by hand, for the loader's `now` and `later`, so a cool-down takes no real time:
+ * advance(ms) lets promises settle, then fires each timer due on the way at its own time, letting them settle after each.
  */
-function rig(now?: () => number) {
-  const fetches: { url: string; d: Deferred<ArrayBuffer> }[] = [];
+function fakeTime() {
+  let t = 0;
+  const timers: { at: number; fn: () => void; live: boolean }[] = [];
+  const now = (): number => t;
+  const later = (fn: () => void, ms: number): (() => void) => {
+    const timer = { at: t + ms, fn, live: true };
+    timers.push(timer);
+    return () => void (timer.live = false);
+  };
+  const advance = async (ms: number): Promise<void> => {
+    await settle(); // what is due now runs at now
+    const to = t + ms;
+    for (;;) {
+      let next: (typeof timers)[number] | null = null;
+      for (const x of timers) if (x.live && x.at <= to && (next === null || x.at < next.at)) next = x;
+      if (next === null) break;
+      next.live = false;
+      t = next.at;
+      next.fn();
+      await settle();
+    }
+    t = to;
+    await settle();
+  };
+  /** How many timers are still set. */
+  const pending = (): number => timers.filter((x) => x.live).length;
+  return { now, later, advance, pending };
+}
+type FakeTime = ReturnType<typeof fakeTime>;
+
+/**
+ * A loader whose fetches and decodes wait for the test: `fetches[n]` and `decodes[n]` are the nth calls' handles. `now`:
+ * its clock for the stamps and the failures (performance.now() without one); `time`: its timers (they fire only as the
+ * test advances them).
+ */
+function rig(now?: () => number, time: FakeTime = fakeTime()) {
+  const fetches: { url: string; d: Deferred<ArrayBuffer>; signal: AbortSignal }[] = [];
   const decodes: { bytes: ArrayBuffer; d: Deferred<AudioBuffer> }[] = [];
-  const fetchBytes = vi.fn((url: string) => {
+  const fetchBytes = vi.fn((url: string, signal: AbortSignal) => {
     const d = deferred<ArrayBuffer>();
-    fetches.push({ url, d });
+    fetches.push({ url, d, signal });
     return d.promise;
   });
   const decode = vi.fn((bytes: ArrayBuffer) => {
@@ -32,7 +68,7 @@ function rig(now?: () => number) {
     decodes.push({ bytes, d });
     return d.promise;
   });
-  const loader = new PieceLoader(URLS, decode, fetchBytes, now);
+  const loader = new PieceLoader(URLS, decode, fetchBytes, now, time.later);
   /** Lands the oldest unanswered fetch and its decode, so the piece is held. */
   const land = async (n: number): Promise<AudioBuffer> => {
     fetches[n]!.d.resolve(new ArrayBuffer(n + 1));
@@ -42,7 +78,13 @@ function rig(now?: () => number) {
     await settle();
     return buf;
   };
-  return { loader, fetches, decodes, fetchBytes, decode, land };
+  return { loader, fetches, decodes, fetchBytes, decode, land, time };
+}
+
+/** rig() on the fake time's own clock. */
+function timed() {
+  const time = fakeTime();
+  return rig(time.now, time);
 }
 
 test('it knows how many pieces it was given', () => {
@@ -56,7 +98,7 @@ test('nothing is fetched before arm()', async () => {
   expect(fetchBytes).not.toHaveBeenCalled();
   loader.arm();
   expect(fetchBytes).toHaveBeenCalledTimes(1);
-  expect(fetchBytes).toHaveBeenCalledWith('a.m4a');
+  expect(fetchBytes).toHaveBeenCalledWith('a.m4a', expect.any(AbortSignal));
 });
 
 test("while held (a run's build and first frames: ruling R33), a want starts no fetch; arm() lifts the hold and starts it", async () => {
@@ -68,7 +110,7 @@ test("while held (a run's build and first frames: ruling R33), a want starts no 
   expect(fetchBytes).not.toHaveBeenCalled();
   loader.arm(); // the run's own arm, a few seconds in
   expect(fetchBytes).toHaveBeenCalledTimes(1);
-  expect(fetchBytes).toHaveBeenCalledWith('a.m4a');
+  expect(fetchBytes).toHaveBeenCalledWith('a.m4a', expect.any(AbortSignal));
 });
 
 test('a fetch in flight when hold() comes still lands and is kept; nothing more starts, a release neither, until arm()', async () => {
@@ -86,7 +128,7 @@ test('a fetch in flight when hold() comes still lands and is kept; nothing more 
   expect(fetchBytes).toHaveBeenCalledTimes(1);
   loader.arm();
   expect(fetchBytes).toHaveBeenCalledTimes(2);
-  expect(fetchBytes).toHaveBeenLastCalledWith('b.m4a');
+  expect(fetchBytes).toHaveBeenLastCalledWith('b.m4a', expect.any(AbortSignal));
 });
 
 test("armWhenReady arms only once the sound's graph is built, again at every ask (so a run's ask lifts its start's hold), and says to stop asking once armed or where there is no WebAudio", async () => {
@@ -127,7 +169,7 @@ test('one fetch at a time', async () => {
   decodes[0]!.d.resolve({} as AudioBuffer);
   await settle();
   expect(fetchBytes).toHaveBeenCalledTimes(2);
-  expect(fetchBytes).toHaveBeenLastCalledWith('b.m4a');
+  expect(fetchBytes).toHaveBeenLastCalledWith('b.m4a', expect.any(AbortSignal));
 });
 
 test('what the fetch returns is what gets decoded, and the decoded buffer is held', async () => {
@@ -169,8 +211,8 @@ test('release() lets a buffer go', async () => {
   expect(loader.buffer(0)).toBeNull();
 });
 
-test('a failed piece is marked failed and never fetched again this session', async () => {
-  const { loader, fetchBytes, fetches } = rig();
+test('a piece whose fetch failed is marked failed, and no want fetches it again while it is', async () => {
+  const { loader, fetchBytes, fetches, time } = timed();
   loader.arm();
   loader.want(0);
   fetches[0]!.d.reject(new Error('offline'));
@@ -180,7 +222,10 @@ test('a failed piece is marked failed and never fetched again this session', asy
   loader.want(0);
   loader.release(0);
   loader.want(0);
+  await time.advance(FETCH_RETRY_MS - 1);
+  loader.want(0);
   await settle();
+  expect(loader.failed(0)).toBe(true);
   expect(fetchBytes).toHaveBeenCalledTimes(1);
 });
 
@@ -196,24 +241,27 @@ test('a decode failure counts as a failed piece, and the queue moves on to the n
   expect(loader.failed(0)).toBe(true);
   expect(loader.buffer(0)).toBeNull();
   expect(fetchBytes).toHaveBeenCalledTimes(2);
-  expect(fetchBytes).toHaveBeenLastCalledWith('b.m4a');
+  expect(fetchBytes).toHaveBeenLastCalledWith('b.m4a', expect.any(AbortSignal));
   const got = await land(1);
   expect(loader.buffer(1)).toBe(got);
   expect(loader.failed(1)).toBe(false);
 });
 
 test('a fetch that throws at once, or answers with an error, is a failed piece too', async () => {
+  const time = fakeTime();
   const decode = vi.fn(async () => ({}) as AudioBuffer);
   const fetchBytes = vi.fn((url: string): Promise<ArrayBuffer> => {
     if (url === 'a.m4a') throw new Error('no network');
     return Promise.reject(new Error('404'));
   });
-  const loader = new PieceLoader(URLS, decode, fetchBytes);
+  const loader = new PieceLoader(URLS, decode, fetchBytes, time.now, time.later);
   loader.arm();
   loader.want(0);
   loader.want(1);
   await settle();
   expect(loader.failed(0)).toBe(true);
+  expect(fetchBytes).toHaveBeenCalledTimes(1); // b waits out the cool-down
+  await time.advance(FETCH_REST_MS);
   expect(loader.failed(1)).toBe(true);
   expect(decode).not.toHaveBeenCalled();
 });
@@ -307,6 +355,8 @@ test('without a fetchBytes of its own it fetches the url and fails on an error s
     expect(decode).toHaveBeenCalledWith(bytes);
     expect(loader.buffer(0)).not.toBeNull();
     expect(loader.failed(1)).toBe(true);
+    // Each fetch carries the signal its timeout calls it off by.
+    expect(fetchSpy).toHaveBeenCalledWith('a.m4a', { signal: expect.any(AbortSignal) });
   } finally {
     vi.unstubAllGlobals();
   }
@@ -387,4 +437,173 @@ test('W-MU: without a clock of its own the stamps are performance.now() ms', asy
   expect(fetchedAt).toBeGreaterThanOrEqual(from);
   expect(decodedAt).toBeGreaterThanOrEqual(fetchedAt!);
   expect(decodedAt).toBeLessThanOrEqual(to);
+});
+
+// ---- a fetch that fails: a cool-down, not a ban (ruling R45) ----
+
+test('offline, four pieces wanted give four fetch failures FETCH_REST_MS apart, not four in a few frames', async () => {
+  const time = fakeTime();
+  const at: number[] = [];
+  const fetchBytes = vi.fn((): Promise<ArrayBuffer> => {
+    at.push(time.now());
+    return Promise.reject(new Error('offline'));
+  });
+  const loader = new PieceLoader(URLS, vi.fn(), fetchBytes, time.now, time.later);
+  loader.arm();
+  for (let i = 0; i < URLS.length; i++) loader.want(i);
+  await time.advance(100); // a few frames: the first fails at once, and the others wait, not failed
+  expect(at).toEqual([0]);
+  expect(URLS.map((_, i) => loader.failed(i))).toEqual([true, false, false, false]);
+  await time.advance(FETCH_REST_MS - 101);
+  expect(at).toEqual([0]);
+  await time.advance(1);
+  expect(at).toEqual([0, FETCH_REST_MS]);
+  await time.advance(3 * FETCH_REST_MS);
+  expect(at).toEqual([0, 1, 2, 3].map((k) => k * FETCH_REST_MS));
+  expect(URLS.map((_, i) => loader.failed(i))).toEqual([true, true, true, true]);
+  await time.advance(FETCH_RETRY_MS); // nothing is wanted now: nothing is fetched
+  expect(at).toHaveLength(4);
+});
+
+test('a fetch-failed piece is wanted again FETCH_RETRY_MS after its failure, and is held once the network is back', async () => {
+  const { loader, fetches, decodes, fetchBytes, time } = timed();
+  loader.arm();
+  loader.want(0);
+  await time.advance(2000);
+  fetches[0]!.d.reject(new Error('offline'));
+  await settle();
+  expect(loader.failed(0)).toBe(true);
+  await time.advance(FETCH_RETRY_MS - 1); // one ms short of the failure's FETCH_RETRY_MS
+  loader.want(0);
+  await settle();
+  expect(loader.failed(0)).toBe(true);
+  expect(fetchBytes).toHaveBeenCalledTimes(1);
+  await time.advance(1);
+  expect(loader.failed(0)).toBe(false);
+  loader.want(0);
+  expect(fetchBytes).toHaveBeenCalledTimes(2);
+  expect(fetchBytes).toHaveBeenLastCalledWith('a.m4a', expect.any(AbortSignal));
+  fetches[1]!.d.resolve(new ArrayBuffer(1)); // the network is back
+  await settle();
+  const buf = { tag: 'a again' } as unknown as AudioBuffer;
+  decodes[0]!.d.resolve(buf);
+  await settle();
+  expect(loader.buffer(0)).toBe(buf);
+  expect(loader.failed(0)).toBe(false);
+});
+
+test('a decode that fails, or throws at once, is failed for the session: never fetched again, and no cool-down', async () => {
+  const time = fakeTime();
+  const fetchBytes = vi.fn(async (url: string) => new ArrayBuffer(URLS.indexOf(url as (typeof URLS)[number]) + 1));
+  const decode = vi.fn((bytes: ArrayBuffer): Promise<AudioBuffer> => {
+    if (bytes.byteLength === 1) return Promise.reject(new Error('a codec the browser lacks'));
+    if (bytes.byteLength === 2) throw new Error('a codec the browser lacks, at once');
+    return Promise.resolve({ tag: 'c' } as unknown as AudioBuffer);
+  });
+  const loader = new PieceLoader(URLS, decode, fetchBytes, time.now, time.later);
+  loader.arm();
+  loader.want(0);
+  loader.want(1);
+  loader.want(2);
+  await settle();
+  expect(fetchBytes).toHaveBeenCalledTimes(3); // a decode's failure starts no cool-down: c is fetched at once
+  expect([0, 1, 2].map((i) => loader.failed(i))).toEqual([true, true, false]);
+  expect(loader.buffer(2)).not.toBeNull();
+  await time.advance(2 * FETCH_RETRY_MS);
+  loader.want(0);
+  loader.want(1);
+  await settle();
+  expect(loader.failed(0)).toBe(true);
+  expect(loader.failed(1)).toBe(true);
+  expect(fetchBytes).toHaveBeenCalledTimes(3);
+});
+
+test('a fetch not settled after FETCH_TIMEOUT_MS is called off and counts as a fetch failure; an answer after it is dropped', async () => {
+  const { loader, fetches, decodes, fetchBytes, decode, time } = timed();
+  loader.arm();
+  loader.want(0);
+  loader.want(1);
+  await time.advance(FETCH_TIMEOUT_MS - 1);
+  expect(fetches[0]!.signal.aborted).toBe(false);
+  expect(loader.failed(0)).toBe(false);
+  await time.advance(1);
+  expect(fetches[0]!.signal.aborted).toBe(true); // the fetch itself is aborted, so its download stops
+  expect(loader.failed(0)).toBe(true);
+  expect(fetchBytes).toHaveBeenCalledTimes(1); // the next want waits out the cool-down, as after any fetch failure
+  fetches[0]!.d.resolve(new ArrayBuffer(1)); // a late answer: nothing is decoded or held
+  await settle();
+  expect(decode).not.toHaveBeenCalled();
+  expect(loader.buffer(0)).toBeNull();
+  await time.advance(FETCH_REST_MS);
+  expect(fetchBytes).toHaveBeenCalledTimes(2);
+  // A fetch that settles in time: its timer goes with it. A decode in flight is left alone, however long it takes.
+  fetches[1]!.d.resolve(new ArrayBuffer(2));
+  await settle();
+  expect(time.pending()).toBe(0);
+  await time.advance(10 * FETCH_TIMEOUT_MS);
+  expect(loader.failed(1)).toBe(false);
+  const buf = { tag: 'b' } as unknown as AudioBuffer;
+  decodes[0]!.d.resolve(buf);
+  await settle();
+  expect(loader.buffer(1)).toBe(buf);
+});
+
+test('a cool-down that ends under hold() starts nothing until arm()', async () => {
+  const { loader, fetches, fetchBytes, time } = timed();
+  loader.arm();
+  loader.want(0);
+  loader.want(1);
+  fetches[0]!.d.reject(new Error('offline'));
+  await settle();
+  loader.hold(); // a run starts
+  await time.advance(FETCH_REST_MS);
+  expect(fetchBytes).toHaveBeenCalledTimes(1);
+  loader.arm();
+  expect(fetchBytes).toHaveBeenCalledTimes(2);
+  expect(fetchBytes).toHaveBeenLastCalledWith('b.m4a', expect.any(AbortSignal));
+});
+
+test("the director's title offline, then online: fetches FETCH_REST_MS apart at least, each piece again FETCH_RETRY_MS after its failure, and once the network is back a piece plays, and the next is another", async () => {
+  const time = fakeTime();
+  let online = false;
+  const fetched: { at: number; i: number }[] = [];
+  const fetchBytes = (url: string): Promise<ArrayBuffer> => {
+    const i = URLS.indexOf(url as (typeof URLS)[number]);
+    fetched.push({ at: time.now(), i });
+    return online ? Promise.resolve(new ArrayBuffer(i + 1)) : Promise.reject(new Error('offline'));
+  };
+  const decode = async (bytes: ArrayBuffer) => ({ duration: 120, piece: bytes.byteLength - 1 }) as unknown as AudioBuffer;
+  const loader = new PieceLoader(URLS, decode, fetchBytes, time.now, time.later);
+  const plays: { at: number; i: number }[] = [];
+  const out: MusicOut = {
+    basePlay: (buffer) => void plays.push({ at: time.now(), i: (buffer as unknown as { piece: number }).piece }),
+    baseLevel() {}, baseStop() {}, mazeMusic() {}, mazeStop() {}, mazeResolve() {}, musicDuck() {},
+  };
+  let r = 0.37;
+  const director = new MusicDirector(out, loader, () => (r = (r * 7.3 + 0.11) % 1));
+  loader.arm(); // the title's tap, the graph built
+  /** The title's tick, once a second, for `seconds`. */
+  const tick = async (seconds: number): Promise<void> => {
+    for (let s = 0; s < seconds; s++) {
+      director.updateTitle(time.now() / 1000);
+      await time.advance(1000);
+    }
+  };
+  await tick(610);
+  expect(plays).toEqual([]);
+  for (let k = 1; k < fetched.length; k++) expect(fetched[k]!.at - fetched[k - 1]!.at).toBeGreaterThanOrEqual(FETCH_REST_MS);
+  for (let i = 0; i < URLS.length; i++) {
+    const own = fetched.filter((f) => f.i === i).map((f) => f.at);
+    expect(own.length).toBeGreaterThanOrEqual(2); // asked for again, not banned for the session
+    for (let k = 1; k < own.length; k++) expect(own[k]! - own[k - 1]!).toBeGreaterThanOrEqual(FETCH_RETRY_MS);
+  }
+  expect(fetched.length).toBeLessThanOrEqual(12); // ten minutes offline: no retry storm
+  online = true;
+  const back = time.now();
+  await tick(FETCH_RETRY_MS / 1000);
+  expect(plays.length).toBeGreaterThanOrEqual(1);
+  expect(plays[0]!.at - back).toBeLessThanOrEqual(FETCH_RETRY_MS);
+  const after = fetched.filter((f) => f.at > plays[0]!.at);
+  expect(after.length).toBeGreaterThanOrEqual(1); // the next is asked for once the first has ended
+  expect(after[0]!.i).not.toBe(plays[0]!.i); // never the same piece twice running
 });
