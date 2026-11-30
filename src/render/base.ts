@@ -16,8 +16,8 @@ import { TEXTURE_METRES, type Textures } from './textures';
 // houses, the yard things, the forest, the grass, the paths and the fire's flames and air; this file adds the bell and
 // the campfire's light. It still holds today's prop parts (propParts: each building in its own frame, x along its front,
 // +z out of it, y up, turned into place), which no longer reach the game's base. What grows in the fields changes with
-// their beds, so it is drawn apart (render/crops); so is what moves at the hatch, its leaves, the cage, its rope and the
-// crates it brings (CageView).
+// their beds, so it is drawn apart (render/crops); so are the crates a wreck's stores come in, by the stores' landing
+// (CageView).
 
 const TIMBER = 0x7a5a3a;
 const TIMBER_DARK = 0x4e3826;
@@ -285,27 +285,29 @@ function pen(k: Kit): void {
   for (const [x, z, turn] of [[4.8, -0.6, 0.3], [5.4, 0.7, -0.2]] as const) k.add(box(1.1, 0.6, 0.7), THATCH, [x, 0.3, z], [0, turn, 0]);
 }
 
-/** The hatch's stone curb: CURB m wide and CURB_H tall round a shaft SHAFT_HALF m either way of its middle. */
+/** The landing's stone curb: CURB m wide and CURB_H tall round a deck SHAFT_HALF m either way of its middle. */
 const CURB = 0.35;
 const CURB_H = 0.45;
 const SHAFT_HALF = 1.5 - CURB;
-/** The pulley's axle height, and the rope's line beside it (render/base CageView). */
+/** The top of the landing's deck of planks, just under the curb's. */
+const DECK_Y = 0.42;
+/** Where the old lift's rope hung from, and its line beside the middle: read only by CageView.storyPose, which no scene calls. */
 const PULLEY_Y = 4.05;
 const ROPE_X = 0.3;
 
-/** The hatch: the curb, the dark mouth of the shaft and the headframe. Its leaves, the cage and the rope move: CageView. */
+/**
+ * The stores' landing (SP-4; spec 5.2: "There is no cage."): a low stone curb round a deck of planks, where a wreck's
+ * stores are set down. No headframe, no pulley, no dark mouth. The crates beside it on a wreck day are CageView's.
+ */
 function cage(k: Kit): void {
   const half = k.w / 2;
-  // The stone curb round the shaft.
+  // The stone curb round the deck.
   for (const s of [-1, 1]) {
     k.addStone(k.w, CURB_H, CURB, 0xbdb6aa, [0, CURB_H / 2, s * (half - CURB / 2)]);
     k.addStone(CURB, CURB_H, k.d - 2 * CURB, 0xbdb6aa, [s * (half - CURB / 2), CURB_H / 2, 0]);
   }
-  k.add(box(k.w - 2 * CURB, 0.02, k.d - 2 * CURB), 0x0b0a09, [0, 0.01, 0]);
-  // The headframe: two posts on the curb, a beam and the pulley wheel.
-  for (const s of [-1, 1]) k.add(box(0.25, 4.4, 0.25), TIMBER_DARK, [s * (half - 0.18), 2.2, 0]);
-  k.add(box(k.w + 0.1, 0.3, 0.3), TIMBER_DARK, [0, 4.5, 0]);
-  k.add(new THREE.CylinderGeometry(0.3, 0.3, 0.1, 14), IRON, [0, PULLEY_Y, 0], [Math.PI / 2, 0, 0]);
+  // The deck: planks from curb to curb.
+  k.add(box(k.w - 2 * CURB, 0.08, k.d - 2 * CURB), TIMBER, [0, DECK_Y - 0.04, 0]);
 }
 
 function campfire(k: Kit): void {
@@ -447,31 +449,19 @@ function bell(): THREE.Group {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The cage
+// The stores' landing: a wreck's crates, and the old lift's parts
+//
+// SP-4 (spec 5.2: "There is no cage."): nothing comes up at the landing. Of what CageView holds, the game draws only the
+// crates, on a wreck day. The old lift's leaves, car and rope are kept, hidden, for storyPose alone, which the scene
+// player still has a line for (game/cutscene) though no scene cues it.
 
-/** Height the hatch's leaves lie at, inside the curb; the cage's floor stands there once it is up. */
+/** Height the old lift's leaves lay at, inside the curb; its car's floor stood there once it was up. */
 const LEAF_Y = 0.3;
-/** The cage: CAR_HALF m either way of the shaft's middle, CAR_H m tall from its floor. */
+/** The old lift's car: CAR_HALF m either way of the landing's middle, CAR_H m tall from its floor. */
 const CAR_HALF = 1.02;
 const CAR_H = 2.3;
 
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
-/** Eases in and out: 0 at 0, 1 at 1, 0.5 at 0.5. */
-const ease = (x: number): number => {
-  const k = clamp01(x);
-  return k * k * (3 - 2 * k);
-};
-
-/**
- * The hatch `s` s after the cage began to rise (CONFIG.CAGE.riseAt): its leaves slide apart over CAGE.hatch s (`open`
- * 0..1), then the cage comes up the shaft over CAGE.liftSeconds (`lift` 0..1). Before then, and at rest (null), it is
- * shut and the cage is down. Each eases in and out.
- */
-export function cagePose(s: number | null): { open: number; lift: number } {
-  if (s === null || !(s > 0)) return { open: 0, lift: 0 };
-  const { hatch, liftSeconds } = CONFIG.CAGE;
-  return { open: ease(s / hatch), lift: ease((s - hatch) / liftSeconds) };
-}
 
 /** One leaf, in its own frame: an iron plate running in from its outer edge at x = 0, with a lip along its inner one. */
 function leafParts(): Part[] {
@@ -484,7 +474,7 @@ function leafParts(): Part[] {
   ];
 }
 
-/** The cage's frame, from its floor at y = 0: corner posts, a top frame and bars, with a gap to step out of at -z. Iron: a plain smooth material. */
+/** The old lift's car: its frame, from its floor at y = 0: corner posts, a top frame and bars, with a gap to step out of at -z. Iron: a plain smooth material. */
 function carIron(): Part[] {
   const h = CAR_HALF, out: Part[] = [];
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) out.push(part(box(0.09, CAR_H, 0.09), IRON, [sx * (h - 0.05), CAR_H / 2, sz * (h - 0.05)]));
@@ -502,7 +492,7 @@ function carIron(): Part[] {
   return out;
 }
 
-/** The cage's plank floor, in the hatch's frame: timber with UVs in metres (the `wood` slot of the solid kit). */
+/** The old car's plank floor, in the landing's frame: timber with UVs in metres (the `wood` slot of the solid kit). */
 function carFloor(): THREE.BufferGeometry {
   const h = CAR_HALF;
   return woodGeometry(new Solid().at(new THREE.Matrix4()).box('wood', 0, 0, 0, 2 * h, 0.08, 2 * h, { color: OAK }));
@@ -515,10 +505,10 @@ function woodGeometry(s: Solid): THREE.BufferGeometry {
 }
 
 /**
- * Three crates in the yard's corner by the hatch, in its frame, on the side away from where an arrival steps out. They
- * are drawn, not solid (nothing in base life adds a box for a prop that comes and goes), so they stand off the worn
- * paths and everything people walk on, by a person's radius or more: in the quarter between the two cross paths, never
- * on them, and tucked into its corner, the grass nearest the hatch, so they read as the cage's load (ruling P2-R37).
+ * Three crates in the yard's corner by the landing, in its frame: a wreck's stores, set down. They are drawn, not solid
+ * (nothing in base life adds a box for a prop that comes and goes), so they stand off the worn paths and everything
+ * people walk on, by a person's radius or more: in the quarter between the two cross paths, never on them, and tucked
+ * into its corner, the grass nearest the landing, so they read as its load (ruling P2-R37).
  * (tests/render/base.test.ts pins both.)
  */
 function crateGeometry(): THREE.BufferGeometry {
@@ -535,9 +525,10 @@ function crateGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * What moves at the hatch, drawn in the hatch's frame: its two leaves (one instanced draw), the cage in the shaft, the
- * rope from the pulley down to it, and the crates it brings. pose() sets them for a time; base life (game/baseLife)
- * says which. A leaf slides open by drawing less of itself, from its inner edge, as if it ran in under the curb.
+ * What comes and goes at the stores' landing, drawn in its frame: the crates a wreck's stores come in, shown by pose()
+ * as base life (game/baseLife) says. It also holds the old lift's two leaves (one instanced mesh), its car and its rope,
+ * built hidden and shown by storyPose alone (SP-4): the game never draws them. A leaf slides open by drawing less of
+ * itself, from its inner edge.
  */
 export class CageView extends THREE.Group {
   private readonly leaves: THREE.InstancedMesh;
@@ -547,8 +538,6 @@ export class CageView extends THREE.Group {
   private readonly o = new THREE.Object3D();
   private readonly wood: THREE.MeshStandardMaterial;
   private readonly iron: THREE.MeshStandardMaterial;
-  /** The pose last drawn, so an unchanged one sends nothing to the GPU. */
-  private shown = { open: -1, lift: -1, crates: false };
 
   constructor() {
     super();
@@ -573,33 +562,30 @@ export class CageView extends THREE.Group {
     this.rope.position.x = ROPE_X;
     this.leaves.castShadow = this.leaves.receiveShadow = true;
     this.add(this.leaves, this.car, this.rope, this.crates);
-    this.pose(null, false);
+    this.setLeaves(0);
     this.leaves.computeBoundingSphere(); // shut, so it holds them however far they open
-  }
-
-  /** The hatch `s` s into its rise (cagePose; null at rest), and whether the crates stand by it. */
-  pose(s: number | null, crates: boolean): void {
-    const { open, lift } = cagePose(s), shown = this.shown;
-    if (open !== shown.open) this.setLeaves(open);
-    if (open !== shown.open || lift !== shown.lift) {
-      this.car.visible = lift > 0;
-      this.setCar(LEAF_Y - (LEAF_Y + CAR_H + 0.05) * (1 - lift), open < 1, 0.02);
-    }
-    this.crates.visible = crates;
-    this.shown = { open, lift, crates };
+    this.pose(null, false);
   }
 
   /**
-   * The cage as a story scene films it: `lift` 0 has its floor SHAFT_DEPTH m down the shaft and 1 has it up at the
-   * ground, rising evenly; `hatch` 0 is the leaves shut and 1 is them open. The cage is always drawn (the shaft's own
-   * walls, render/shaft, are what the camera sees it in). The crates are left as they are. The next pose() redraws.
+   * The landing on a day: whether a wreck's crates stand by it. Nothing comes up here (SP-4), so the old lift's leaves,
+   * car and rope are hidden whatever `_s` is: it was the seconds into a rise, and base life still passes it (null).
+   */
+  pose(_s: number | null, crates: boolean): void {
+    this.leaves.visible = this.car.visible = this.rope.visible = false;
+    this.crates.visible = crates;
+  }
+
+  /**
+   * The old lift as a story scene would film it (no scene does, SP-4): `lift` 0 has the car's floor SHAFT_DEPTH m down
+   * and 1 has it up at the ground, rising evenly; `hatch` 0 is the leaves shut and 1 is them open. The car and the rope
+   * are drawn. The crates are left as they are. The next pose() hides it all again.
    */
   storyPose(lift: number, hatch: number): void {
     const l = clamp01(lift), h = clamp01(hatch);
     this.setLeaves(h);
-    this.car.visible = true;
-    this.setCar(LEAF_Y - SHAFT_DEPTH * (1 - l), h < 1, -Infinity); // the rope runs down the shaft to it
-    this.shown = { open: -1, lift: -1, crates: this.shown.crates };
+    this.car.visible = this.rope.visible = true;
+    this.setCar(LEAF_Y - SHAFT_DEPTH * (1 - l), h < 1, -Infinity); // the rope runs down to it
   }
 
   /** The leaves `open` (0..1) of the way apart. */
@@ -617,8 +603,8 @@ export class CageView extends THREE.Group {
   }
 
   /**
-   * The cage's floor at `y`, and the rope from the pulley down to its top (but no lower than `ropeFloor`): with the
-   * cage out of sight, to the leaves or into the dark.
+   * The car's floor at `y`, and the rope from PULLEY_Y down to its top (but no lower than `ropeFloor`): with the car
+   * out of sight, to the leaves or to the ground.
    */
   private setCar(y: number, leavesShut: boolean, ropeFloor: number): void {
     this.car.position.y = y;
@@ -640,7 +626,7 @@ export class CageView extends THREE.Group {
 /**
  * Everything in the base: look C composed (render/base/compose: the houses, the yard things, the forest, the grass, the
  * paths and the fire's flames and air), the bell, and the campfire's light, the base's only light. update() moves the
- * wind and makes the fire flicker. What moves at the hatch (CageView), the crops and the goats are drawn apart.
+ * wind and makes the fire flicker. A wreck's crates at the landing (CageView), the crops and the goats are drawn apart.
  */
 export class BaseProps extends THREE.Group {
   readonly fire: THREE.PointLight;

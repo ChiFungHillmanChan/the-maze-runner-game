@@ -35,12 +35,15 @@ import { TWENTY_FIRST } from '../../src/story/husks';
 import type { Beat, Ending, HuskView, PropView, StageCall, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { makeAct1Beats } from '../../src/story/beats/act1';
 import { makeFireBeats } from '../../src/story/beats/fire';
+import { gunLineBeat } from '../../src/story/beats/gunLine';
 import { makeOpeningBeats } from '../../src/story/beats/opening';
 import { makeRescueBeats } from '../../src/story/beats/rescue';
 import { makeRootBeats } from '../../src/story/beats/roots';
 import { truckBeat } from '../../src/story/beats/truck';
 import { rootWalls } from '../../src/story/rootWalls';
 import type { EndingsBook } from '../../src/story/book';
+import { overheard } from '../../src/story/beats/whisper';
+import { foundToast } from '../../src/story/falseName';
 import { F, MISSION_IDS, heard, mission, type SceneId } from '../../src/story/ids';
 import { missionsTab } from '../../src/story/missionBoard';
 import { GRAPH, rescueOutcome } from '../../src/story/missions';
@@ -230,7 +233,7 @@ function rig(o: RigOptions = {}) {
   const built: { system: StorySystem | null } = { system: null }; // the story system, for the real player's gate
   const real = o.realCutscene
     ? new CutscenePlayer({
-      kit, overlay: { show: () => {}, hide: () => {} }, fade: () => {}, people: crowd, audio: { story: vi.fn(), hushStory: vi.fn() },
+      kit, overlay: { show: () => {}, hide: () => {} }, fade: () => {}, people: crowd, audio: { story: vi.fn(), hushStory: vi.fn(), filmFrom: vi.fn() },
       cage: Object.assign(new THREE.Object3D(), { storyPose: vi.fn() }), player, input: () => ({ skipHeld: false }), name: () => story.name,
       anchors: () => ({
         player: { x: player.x, z: player.z, yaw: player.yaw }, npc: (id) => { throw new Error(`${id} is not placed here`); }, place: placeSpot, site: {},
@@ -661,8 +664,9 @@ test('the talks read the live story: Rook offers the council in Act 4, and his A
   expect(r.crowd.talkTo('rook')).toBe(true);
   expect(r.panel.view?.node).toBe('ivoBack');
   r.crowd.endTalk();
-  // Act 4: the code and the way out found, and the council's day.
+  // Act 4: the code and the way out found, and the council's day, at the evening fire (SE-2: he calls it at dusk).
   r.tp.day = DAYS.council;
+  r.tp.phase = 'dusk';
   for (const id of ['trailer', 'arrival', 'place', 'test', 'firstrun', 'rescue', 'whisper', 'ready', 'kill', 'code', 'exit', 'box'] as const) {
     setFlag(r.people, mission(id), 5);
   }
@@ -1245,6 +1249,12 @@ test('a step with nothing changed builds no board, no Missions tab and no overhe
   // The book: ending 9 opens the false name.
   rebuilt('the book', () => (book = { 9: { firstDay: 6, times: 1 } }));
   expect(view().board.requests.map((c) => c.id)).toEqual(['falsename', 'memrook']);
+  // The false name found: the journal keeps the box's password (SL-9), which is made of the player's name, so a name builds too.
+  rebuilt('the false name found', () => setFlag(people, mission('falsename'), 6));
+  expect(view().overheard).toEqual([...overheard(people.story.flags), foundToast(null)]);
+  rebuilt('the name', () => (story.name = 'Sam'));
+  expect(view().overheard[1]).toBe(foundToast('Sam'));
+  expect(view().board.requests.map((c) => c.id)).toEqual(['memrook']);
   // The day: the rescue's day is past, so its card says so (or goes), whatever the graph rules; the views are new.
   rebuilt('the day', () => (r.tp.day = 7));
   // A night out: Rest goes up.
@@ -1304,6 +1314,44 @@ test("the people's cards reach the board (SP-6): a story step and the daily asks
   setFlag(people, 'ask.rook', 2);
   r.step();
   expect(view().board.requests.map((c) => c.id)).toEqual(['memrook', 'bowl.fen', 'herbs.juno']);
+});
+
+test("each step gives the journal what it keeps (SL-9): the fragments overheard, and after them the box's real password once the false name is found, never before", () => {
+  const people = livePeople(newPeople());
+  const story = newStory();
+  story.name = 'Sam';
+  const r = rig({ beats: [], people, story });
+  const kept = () => (r.ui.storyView as StoryView).overheard;
+  r.step();
+  expect(kept()).toEqual([]);
+  // Both clues held, and a fragment heard: the card is not done yet, so nothing of the password shows.
+  setFlag(people, heard(1), 3);
+  setFlag(people, F.clueHusk, 3);
+  setFlag(people, F.clueJacket, 3);
+  r.step();
+  expect(kept()).toEqual(overheard(people.story.flags));
+  expect(kept()).toHaveLength(1);
+  setFlag(people, mission('falsename'), 3);
+  r.step();
+  expect(kept()).toEqual([...overheard(people.story.flags), foundToast('Sam')]);
+  expect(kept()[1]).toContain('SLICO');
+});
+
+test('nobody talks to someone holding the stolen gun (SL-12): the people are told by the gun line itself, from the gun taken on', () => {
+  const r = rig({ beats: [gunLineBeat()] });
+  r.step();
+  expect(r.crowd.gunOut()).toBe(false);
+  expect(r.crowd.talkTo('rook')).toBe(true);
+  r.crowd.endTalk();
+  // The right password's scene ends: the line is live, and it stays so to the run's end.
+  r.cutscene.start('gunTaken');
+  r.cutscene.end();
+  r.step();
+  expect(r.crowd.gunOut()).toBe(true);
+  expect(r.crowd.talkTo('rook')).toBe(false);
+  expect(r.crowd.talkingTo).toBeNull();
+  // A story with no gun line in it (a test's own beats) never holds one.
+  expect(rig({ beats: [] }).crowd.gunOut()).toBe(false);
 });
 
 test('the ctx carries the endings book as the parts hold it (stage 4, Task 1)', () => {

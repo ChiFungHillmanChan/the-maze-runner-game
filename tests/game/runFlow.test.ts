@@ -10,7 +10,7 @@ import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
 import {
   DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, countsCatch, continueTime, dawnCrossed, dawnSave, deathReload, endingActions, holdClock, reloadCaption,
-  runFlow, startSave, startStored, trappedAt,
+  retrySave, runFlow, startSave, startStored, trappedAt,
   type DeathReload, type FlowState,
 } from '../../src/game/runFlow';
 import { newPlayer, stepPlayer, wakeUp } from '../../src/game/player';
@@ -212,6 +212,19 @@ test("the exit's win carries its ending and roll call to the end (P4-PF8), and k
       { kind: 'ending', n }, { kind: 'end', won: true, ending, endingNo: n, retry: true },
     ]);
   }
+});
+
+test("GM-8: an exit ending's Retry goes on from the run's own last save, as a death's reload does, and only with no run from the slot's", () => {
+  const own = { ...startSave(7), cycle: 43 }, older = { ...startSave(7), cycle: 41 };
+  let read = 0;
+  const slot = (save: typeof own | null) => () => (read++, save);
+  // A dawn write storage refused leaves the slot a dawn or more behind the run: the retry is still the dawn before the exit.
+  expect(retrySave(own, slot(older))).toBe(own);
+  expect(retrySave(own, slot(null))).toBe(own); // storage blocked
+  expect(read).toBe(0); // the slot is not even read
+  expect(retrySave(null, slot(older))).toBe(older);
+  expect(retrySave(undefined, slot(null))).toBeNull();
+  expect(read).toBe(2);
 });
 
 test('the dusk save and the bridge are gone (stage 6): no export writes one', async () => {

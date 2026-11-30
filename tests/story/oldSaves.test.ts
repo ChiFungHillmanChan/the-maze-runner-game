@@ -73,6 +73,25 @@ describe('old saves (stage 3)', () => {
     expect(openMissions(flags, 17)).toEqual(['whisper']);
   });
 
+  test('(SE-3) Ivo left two dawns and home alone, no forecast yet: the rescue is hurt, so his map tube opens and Pell\'s forecast can still be earned', () => {
+    const back = load(17, { ...done(10), 'm.rescue': 17, rescue: 17, 'rescue.home': 17, 'rescue.alone': 17 });
+    const flags = back.people.story.flags;
+    expect(flags['m.rescue.hurt']).toBe(17);
+    expect(flags['m.rescue.home']).toBeUndefined();
+    expect(isAlive(back.people, 'ivo')).toBe(true);
+    expect(flags['ivo.hurt']).toBeUndefined(); // he came back unhurt
+    expect(openMissions(flags, 18)).toEqual(['maptube', 'whisper']);
+  });
+
+  test('(SE-3) home alone with the old forecast read: the forecast is his map tube, done', () => {
+    const back = load(19, { ...done(10), 'm.rescue': 17, rescue: 17, 'rescue.home': 17, 'rescue.alone': 17, 'm.forecast': 18 });
+    const flags = back.people.story.flags;
+    expect(flags['m.rescue.hurt']).toBe(17);
+    expect(flags[mission('maptube')]).toBe(18);
+    expect(flags['m.forecast']).toBeUndefined();
+    expect(openMissions(flags, 20)).toEqual(['whisper']);
+  });
+
   test('a dead Ivo with no rescue lost or left stays as he was', () => {
     const back = load(30, { ...done(10), 'dead.ivo': 25 });
     expect(back.people.story.flags['dead.ivo']).toBe(25);

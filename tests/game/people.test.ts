@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { COMPILE_DEADLINE_MS, LOOK_EASE, PeopleSystem, placeAt, type PeopleHost, type TalkPanel } from '../../src/game/people';
+import { COMPILE_DEADLINE_MS, LOOK_EASE, PeopleSystem, placeAt, type PeopleHost, type TalkPanel, gunToast } from '../../src/game/people';
 import { QUIET_TIMEOUT_MS } from '../../src/render/gfx/startup';
 import { talkAnchors } from '../../src/game/interact';
 import type { StepFrame } from '../../src/game/system';
@@ -575,6 +575,38 @@ test('someone lying hurt opens no talk: a toast says Juno is seeing to them, and
   h.notify.mockClear();
   people.use({ kind: 'talk', npc: hurt }, frame(morning, 1 / 60));
   expect(h.notify).not.toHaveBeenCalledWith(`${def.name} is hurt. Juno is seeing to them.`);
+});
+
+test('with the stolen gun in your hand nobody talks (SL-12): a toast says they keep away, and no talk opens, by a press or by the story; no trust, not met', () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  expect(people.gunOut()).toBe(false); // nobody holds it until the story says so
+  let gun = true;
+  people.gunOut = () => gun;
+  const trust = h.people.trust.rook;
+  expect(gunToast('Rook')).toBe('Rook keeps away from the gun, and says nothing.');
+  expect(people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60))).toBe(true);
+  expect(h.notify.mock.calls).toEqual([[gunToast('Rook')]]);
+  expect(people.talkTo('rook')).toBe(false);
+  expect(people.holding()).toBe(false);
+  expect(h.panel.opened).toBe(0);
+  expect(h.freeLock).not.toHaveBeenCalled();
+  expect(h.people.trust.rook).toBe(trust); // no talk, no trust
+  expect(h.people.story.flags['met.rook']).toBeUndefined();
+  // Sol's silent line is a talk too: not said, and he is not met by it.
+  h.notify.mockClear();
+  people.use({ kind: 'talk', npc: 'sol' }, frame(h.tp, 1 / 60));
+  expect(h.notify.mock.calls).toEqual([[gunToast('Sol')]]);
+  expect(h.people.story.flags['met.sol']).toBeUndefined();
+  // Their anchors stay, so the prompt appears, as it does for someone lying hurt.
+  expect(talkAnchors(people.sim.poses).some((a) => a.target.kind === 'talk' && a.target.npc === 'rook')).toBe(true);
+  // With no gun out, the same person talks as ever.
+  gun = false;
+  h.notify.mockClear();
+  people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
+  expect(h.panel.opened).toBe(1);
+  expect(h.notify).not.toHaveBeenCalledWith(gunToast('Rook'));
 });
 
 test('nobody is a use target until the figures are in, nor ever after a failed load (C8)', async () => {

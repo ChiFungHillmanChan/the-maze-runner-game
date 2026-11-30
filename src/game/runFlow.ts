@@ -180,6 +180,15 @@ export function endingActions(n: EndingNo, won: boolean, roll?: Ending): FlowAct
 }
 
 /**
+ * The save an exit ending's Retry goes on from (spec 10.1: "a retry from the dawn before the exit"): the run's own last
+ * save (`own`, Game.lastSave), as a death's reload takes it (GM-8). Storage may have refused that dawn's write and still
+ * hold an older one, which would send the retry back further. Only with no run left is the slot read (`stored`).
+ */
+export function retrySave(own: SaveData | null | undefined, stored: () => SaveData | null): SaveData | null {
+  return own ?? stored();
+}
+
+/**
  * The game seconds a step of `dt` advances the clock by at `tp`: all of them, except in a night the story holds
  * (`holdAt`, StoryRules.holdNight's CONFIG.FINAL.holdAt), which runs up to `holdAt` and stands there (C24): the dawn
  * never comes while the final run is on. `holdAt` null holds nothing.

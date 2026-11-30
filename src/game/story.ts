@@ -5,9 +5,11 @@ import { createBeyond } from '../render/beyond';
 import { hasEnding, type EndingsBook } from '../story/book';
 import { ENDING_NOS } from '../story/endings';
 import { FREE_RULES, type Beat, type PropView, type StoryCtx, type StoryCue, type StoryInput, type StoryRules } from '../story/beat';
+import type { GunLineBeat } from '../story/beats/gunLine';
 import { makeBeats, runBeats, type BeatsOut } from '../story/beats/index';
 import { overheard } from '../story/beats/whisper';
 import { Director } from '../story/director';
+import { keptPassword } from '../story/falseName';
 import { TWENTY_FIRST } from '../story/husks';
 import { mission, personCard, type PinId } from '../story/ids';
 import { missionBoard, missionsTab, type MissionBoardView, type MissionCard, type MissionsTabView } from '../story/missionBoard';
@@ -52,6 +54,8 @@ interface StepViews {
   cards: readonly MissionCard[];
   pin: PinId | null;
   outRow: number;
+  /** The player's name, which the kept password is made of. */
+  name: string | null;
   /** endingsIn the book. */
   endings: number;
 }
@@ -133,6 +137,9 @@ export class StorySystem implements RunSystem {
       for (const signal of signals) this.queue({ kind: 'signal', signal, npc });
     };
     people.storyName = () => this.story.name;
+    // Nobody talks to someone holding the stolen gun (SL-12): the gun line's own beat says when it is out.
+    const gun = this.beats.find((b): b is GunLineBeat => b.id === 'gun.line');
+    people.gunOut = () => (gun?.line() ?? null) !== null;
     people.onTalkClosed = (npc) => this.queue({ kind: 'talkClosed', npc });
     cutscene.onStart = (id) => {
       if (id !== 'huskBurns' || !this.burning) return; // the Husk the burn's cue named
@@ -225,19 +232,21 @@ export class StorySystem implements RunSystem {
   }
 
   /**
-   * The step's board, Missions tab and overheard lines, built again only when something they read changes (GM-11), so
-   * a step with nothing changed builds nothing. They read the flags, the day and trust (Mend fences), which the
-   * people's cards read too, so their list is a new one exactly when any of those changed (peopleCardsMemo); the pin;
-   * the nights out in a row (Rest); and which endings the book holds, from the step's own book (buildCtx).
+   * The step's board, Missions tab and overheard lines (the fragments, then the false name's kept password, SL-9),
+   * built again only when something they read changes (GM-11), so a step with nothing changed builds nothing. They
+   * read the flags, the day and trust (Mend fences), which the people's cards read too, so their list is a new one
+   * exactly when any of those changed (peopleCardsMemo); the pin; the nights out in a row (Rest); the player's name
+   * (the password is made of it); and which endings the book holds, from the step's own book (buildCtx).
    */
   private views(): StepViews {
     const people = this.p.people.state, cards = this.peopleCards(people, this.p.clock.timePoint().day);
-    const endings = endingsIn(this.ctx!.book), { pin, outRow } = this.story, was = this.built;
-    if (was !== null && was.cards === cards && was.pin === pin && was.outRow === outRow && was.endings === endings) return was;
+    const endings = endingsIn(this.ctx!.book), { pin, outRow, name } = this.story, was = this.built;
+    if (was !== null && was.cards === cards && was.pin === pin && was.outRow === outRow && was.name === name && was.endings === endings) return was;
     const { flags } = people.story;
     const board = this.boardView(null, null);
+    const heard = [...overheard(flags), ...keptPassword(flags, name)];
     // The pin as boardView left it: one it took off (its card gone) is no change at the next step.
-    return (this.built = { board, missions: missionsTab(board, flags), overheard: overheard(flags), cards, pin: this.story.pin, outRow, endings });
+    return (this.built = { board, missions: missionsTab(board, flags), overheard: heard, cards, pin: this.story.pin, outRow, name, endings });
   }
 
   /**

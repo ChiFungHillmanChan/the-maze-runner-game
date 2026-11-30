@@ -97,10 +97,15 @@ export function newcomersBeat(): Beat {
     const flags = c.people.story.flags;
     for (const n of NEWCOMERS) {
       const came = cameFlag(n.id);
-      // The catch-up, for old saves and chapter starts: one already due came on their day, untold.
+      // The catch-up, for old saves and chapter starts: one already due came on their day, untold. One who comes this
+      // very morning waits at the gate, so the base is told as the dawn tells it: their mission was done after that
+      // dawn had its word (Ivo walked in as the gates opened).
       if (!hasFlag(c.people, came)) {
         const due = dueDay(n, flags);
-        if (due <= c.tp.day) setFlag(c.people, came, due);
+        if (due <= c.tp.day) {
+          setFlag(c.people, came, due);
+          if (greeting(c, n)) cues.push({ kind: 'toast', text: foundToast(n) });
+        }
       }
       if (newcomerOut(n, flags, c.tp)) out(c, n, cues);
       if (hasFlag(c.people, came) && flags[came] <= c.tp.day && hasFlag(c.people, metFlag(n))) {

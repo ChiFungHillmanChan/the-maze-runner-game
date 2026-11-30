@@ -9,7 +9,7 @@ import { CAST, type NpcId } from '../../src/people/cast';
 import { isAlive } from '../../src/people/lives';
 import { scriptFor } from '../../src/people/lines';
 import { WHISPERERS } from '../../src/people/routine';
-import { runnerStatusOn } from '../../src/people/runner';
+import { becomeRunner, runnerStatusOn } from '../../src/people/runner';
 import { SPECIALS, hasFlag, trustLevel } from '../../src/people/state';
 import { TalkSession, offers, openTalk } from '../../src/people/talk';
 import { RESOLVE_SECONDS } from '../../src/story/beats/exit';
@@ -18,6 +18,7 @@ import { boxSite } from '../../src/story/box';
 import { rootWalls } from '../../src/story/rootWalls';
 import { F, MISSION_IDS, heard, mission, type MissionId } from '../../src/story/ids';
 import { MISSIONS, missionOutcome, missionStatus, rescueOutcome, type Flags, type MissionDef } from '../../src/story/missions';
+import { sceneFor } from '../../src/story/scenes/index';
 import { firstRunRoute, gatesShutIn, homeMetres, rescueSite, rescueWindow } from '../../src/story/sites';
 import { StoryRig, type Want } from './harness';
 
@@ -440,8 +441,13 @@ function council(r: StoryRig, also: readonly NpcId[]): void {
   expect(r.story.final?.day).toBe(r.day + 1);
 }
 
-/** Rook hears the code and the way out, the council sits, and he asks when: tomorrow night. */
+/** The evening fire: supper is over and everyone is at the fire or on the way to it (routine AT.fire is dusk's 10 s). */
+const FIRE_T = 12;
+
+/** At the evening fire Rook hears the code and the way out, the council sits with the wayfinders home, and he asks when: tomorrow night. */
 function askCouncil(r: StoryRig): void {
+  r.atCell(YARD_CENTRE).jump({ day: r.day, phase: 'dusk', t: FIRE_T });
+  r.step([], 0);
   r.talk('rook', F.council);
   r.step([], 0);
   r.settle();
@@ -560,7 +566,6 @@ function playDay(r: StoryRig, also: readonly NpcId[]): void {
   if (open('whisper') && canGive(r, 'kit', F.tip)) r.talk('kit', F.tip);
   if (open('ready')) build(r);
   if (open('code')) pagesGo(r);
-  if (open('council') && canGive(r, 'rook', F.council)) askCouncil(r);
   // The meeting: today's fragment, while the mission wants more, or a confrontation does; then the held pages, if the
   // day's talk gives them.
   const pagesWant = (open('whisper') || open('code')) && !(r.run.pages[0] && r.run.pages[1]);
@@ -579,6 +584,8 @@ function playDay(r: StoryRig, also: readonly NpcId[]): void {
   }
   if (open('kill') && r.story.items.swings > 0) burn(r);
   if (open('exit')) toExit(r);
+  // The council is the evening fire's (SE-2), so it is the day's last go.
+  if (open('council')) askCouncil(r);
 }
 
 /** A Continue played on with the policy until `target` is done: the days it took, or null once PROGRESS_DAYS go by. */
@@ -935,8 +942,36 @@ describe('the rulings the beats keep', () => {
   });
 });
 
+describe('the council', () => {
+  test("SE-2: the council's morning strands nobody: by day Rook and the guide say to come to the evening fire, and that evening it sits with the four wayfinders and every speaker there", () => {
+    const r = morningOf(home().r, DAYS.council - 1);
+    dayOf(r, DAYS.council);
+    expect(missionStatus('council', r.people.story.flags, r.day)).toBe('open');
+    // By day the four are out past their gates: Rook calls nothing, and the guide's place is the fire, not a dead end.
+    for (const id of ['mara', 'ivo', 'cass', 'oren'] as const) expect(r.staged.find((p) => p.id === id)?.activity, id).toBe('away');
+    expect(canGive(r, 'rook', F.council)).toBe(false);
+    const byDay = openTalk(scriptFor('rook'), r.talkCtx('rook'));
+    expect(byDay?.kind === 'talk' && byDay.view.node).toBe('councilLater');
+    expect(r.step([], 0).hud.target).toMatchObject({ label: 'evening fire', mission: 'council' });
+    // That same evening at the fire he calls it, and nobody who speaks in it is missing: Mara's two lines are said.
+    r.atCell(YARD_CENTRE).jump({ day: r.day, phase: 'dusk', t: FIRE_T });
+    expect(r.step([], 0).hud.target).toMatchObject({ label: 'Rook', mission: 'council' });
+    r.talk('rook', F.council);
+    const cue = r.step([], 0).cues.find((c): c is Extract<typeof c, { kind: 'scene' }> => c.kind === 'scene' && c.id === 'council');
+    const lines = sceneFor('council').lines;
+    expect(lines.filter((l) => l.who === 'mara')).toHaveLength(2);
+    for (const l of lines) expect(cue?.site?.crowd, l.text).toContain(l.who);
+    r.settle();
+    expect(r.asked).toBe('rook');
+    r.talk('rook', F.tomorrow);
+    r.step([], 0);
+    expect(r.done('council')).toBe(true);
+    expect(r.story.final?.day).toBe(DAYS.council + 1);
+  });
+});
+
 describe('the name', () => {
-  test('a sprint slam in the base before the test brings the name early, and the pass then plays its own scene', () => {
+  test('a sprint slam in the base before the test brings the name early, and the pass then plays its own scene, then the five set the box', () => {
     const r = morningOf(home().r, CONFIG.RUNNER_TEST.day - 1);
     dayOf(r, CONFIG.RUNNER_TEST.day, EVENING);
     expect(r.story.name).toBeNull();
@@ -951,8 +986,33 @@ describe('the name', () => {
     r.settle();
     r.passTest(CONFIG.RUNNER_TEST.limit - 1);
     r.settle();
-    expect(r.scenes).toEqual(['nameFlash', 'testIntro', 'testPass']);
+    expect(r.scenes).toEqual(['nameFlash', 'testIntro', 'testPass', 'boxSet']);
     expect(hasFlag(r.people, F.fast)).toBe(false);
+    // SE-1: the box is set that day in this session, so its keypad can be tried without a reload.
+    expect(r.people.story.flags[F.boxSet]).toBe(CONFIG.RUNNER_TEST.day);
+  });
+
+  test('SE-1: a pass on the runner block alone, with no scene of its own, has the five set the box too: at once when named, else after the name', () => {
+    // Named early: the pass plays nothing of its own, and the box's scene follows it.
+    const named = morningOf(home().r, CONFIG.RUNNER_TEST.day - 1);
+    dayOf(named, CONFIG.RUNNER_TEST.day, EVENING);
+    named.slam(true);
+    named.settle();
+    becomeRunner(named.runner, named.day, CONFIG.RUNNER_TEST.limit - 1);
+    named.step();
+    named.settle();
+    expect(named.done('test')).toBe(true);
+    expect(named.scenes).toEqual(['nameFlash', 'boxSet']);
+    expect(named.people.story.flags[F.boxSet]).toBe(CONFIG.RUNNER_TEST.day);
+    // No name yet: the entry alone asks, and the box is set once the name is typed.
+    const unnamed = morningOf(home().r, CONFIG.RUNNER_TEST.day - 1);
+    dayOf(unnamed, CONFIG.RUNNER_TEST.day, EVENING);
+    becomeRunner(unnamed.runner, unnamed.day, CONFIG.RUNNER_TEST.limit - 1);
+    unnamed.step();
+    unnamed.settle();
+    expect(unnamed.story.name).not.toBeNull();
+    expect(unnamed.scenes).toEqual(['boxSet']);
+    expect(unnamed.people.story.flags[F.boxSet]).toBe(CONFIG.RUNNER_TEST.day);
   });
 });
 
@@ -965,10 +1025,19 @@ describe('every way through', () => {
     }
   });
 
-  test(`no state strands the player: from every morning a mission stands open at on the played paths, and the first after each rescue choice, a Continue plays on to the next mission within ${PROGRESS_DAYS} days`, { timeout: 15_000 }, () => {
+  test(`no state strands the player: every morning on the played paths has a main mission open (spec 9.3), and from each of the main path's, and the first after each rescue choice, a Continue plays on to the next mission within ${PROGRESS_DAYS} days`, { timeout: 15_000 }, () => {
     const main = home().r;
+    // Spec 9.3: "A main mission opens the morning after the one before it is done ... there is always one main card on
+    // the board." Every dawn of every played path is asked, none left out (SE-8): a morning with no main mission open fails here.
+    const mains = new Set(MISSIONS.filter((m) => m.kind === 'main').map((m) => m.id));
+    const played: [string, StoryRig][] = [
+      ['home', main], ['lost', lostRun().r], ['left', leftRun().r], ['alone', aloneRun().r], ...SEEDS.map((s): [string, StoryRig] => [`seed ${s().seed}`, s()]),
+    ];
+    for (const [label, r] of played) {
+      expect(r.dawns.length, label).toBeGreaterThan(0);
+      for (const d of r.dawns) expect(d.open.filter((id) => mains.has(id)), `${label}, the morning of day ${d.day}`).not.toEqual([]);
+    }
     const forks: { label: string; save: SaveData; also: readonly NpcId[] }[] = main.dawns
-      .filter((d) => d.open.length > 0)
       .map((d) => ({ label: `home, day ${d.day}`, save: main.saves.get(d.day - 1)!, also: [] }));
     // The help, home choice's first dawn is the main path's own (Ivo freed, the mission open).
     for (const [label, run, also] of [['lost', lostRun(), []], ['left', leftRun(), WHISPERER_FRIENDS], ['alone', aloneRun(), WHISPERER_FRIENDS]] as const) {

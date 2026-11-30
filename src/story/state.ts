@@ -82,9 +82,15 @@ function readPeopleIds(raw: unknown): NpcId[] {
   return out;
 }
 
+/**
+ * A saved night is never live: nothing of the exit night is saved (beats/exit), so one that reads live is an old final
+ * run's dusk save, its column picked by trust. It reads as chosen for its day and not begun, nobody picked: the exit
+ * beat begins it again at that dusk by today's rules, with everyone alive and come.
+ */
 function readFinal(raw: unknown): StorySave['final'] {
   if (!isObject(raw) || !isWhole(raw.day, 1, LAST_DAY)) return null;
-  return { day: raw.day, live: raw.live === true, column: readPeopleIds(raw.column), taken: readPeopleIds(raw.taken) };
+  if (raw.live === true) return { day: raw.day, live: false, column: [], taken: [] };
+  return { day: raw.day, live: false, column: readPeopleIds(raw.column), taken: readPeopleIds(raw.taken) };
 }
 
 /**
@@ -129,12 +135,14 @@ export function copyStory(s: StorySave): StorySave {
 /** Old saves' flags: Ivo's death in a rescue, and the forecast mission the graph no longer has. */
 const DEAD_IVO = 'dead.ivo';
 const FORECAST_DONE = 'm.forecast';
+/** Ivo made his own way back (beats/rescue ownWay): set with `rescue.home`, then and now. */
+const ALONE = 'rescue.alone';
 
 /**
  * What a save from before the mission graph and the new world lacks (spec 9.3, 15). Every save read gets it (core/save
  * readSave), and nothing in it refuses a save:
- * - a done rescue with no outcome gets one on `m.rescue`'s day: `home` when Ivo came home (`rescue.home`), else `hurt`
- *   (lost, left or alone);
+ * - a done rescue with no outcome gets one on `m.rescue`'s day: `home` when you brought Ivo home (`rescue.home` without
+ *   `rescue.alone`), else `hurt` (lost, left or alone: the old game set `rescue.home` when he came back on his own too);
  * - Ivo never dies (spec 7.1): a `dead.ivo` from a rescue lost or left goes, and `ivo.hurt` takes its day;
  * - `m.forecast` gives `m.maptube` on its day after a hurt rescue (Pell had read his marks), and goes in every case;
  * - a done whisper with no outcome gets one on `m.whisper`'s day: `confront` when either page was confronted out of
@@ -147,7 +155,8 @@ export function migrateOutcomes(people: PeopleSave): void {
   const flags = people.story.flags;
   const done = flags[mission('rescue')];
   const hasOutcome = hasFlag(people, outcomeFlag('rescue', 'home')) || hasFlag(people, outcomeFlag('rescue', 'hurt'));
-  if (done !== undefined && !hasOutcome) setFlag(people, outcomeFlag('rescue', hasFlag(people, F.home) ? 'home' : 'hurt'), done);
+  const broughtHome = hasFlag(people, F.home) && !hasFlag(people, ALONE);
+  if (done !== undefined && !hasOutcome) setFlag(people, outcomeFlag('rescue', broughtHome ? 'home' : 'hurt'), done);
   if (hasFlag(people, DEAD_IVO) && (hasFlag(people, F.lost) || hasFlag(people, F.left))) {
     const died = flags[DEAD_IVO];
     delete flags[DEAD_IVO];
@@ -172,15 +181,19 @@ export function migrateOutcomes(people: PeopleSave): void {
 /**
  * The story of a save that has no story block (a Phase 3 save): the opening is marked done for a save past cycle 0,
  * place and test for a runner who has passed, and ready and kill for a core door already open (Phase 1 could open it).
- * The marks go into `people`'s flags on the day the save stands at, and a flag already set keeps its day. It returns a
- * new story; that, and the marks, are all an older save gets.
+ * The marks go into `people`'s flags on the day the save stands at, and a flag already set keeps its day. A pass it
+ * marks sets the box that day too, as `migrateOutcomes` would have: that ran when the save was read, before this mark.
+ * It returns a new story; that, and the marks, are all an older save gets.
  */
 export function migrateStory(people: PeopleSave, cycle: number, coreDoorOpen: boolean, runner: RunnerSave): StorySave {
   const mark = (id: Parameters<typeof mission>[0], day: number): void => {
     if (!hasFlag(people, mission(id))) setFlag(people, mission(id), day);
   };
   if (cycle > 0) for (const id of ['trailer', 'arrival', 'night1'] as const) mark(id, cycle);
-  if (runner.passedOn !== null) for (const id of ['place', 'test'] as const) mark(id, runner.passedOn);
+  if (runner.passedOn !== null) {
+    for (const id of ['place', 'test'] as const) mark(id, runner.passedOn);
+    if (!hasFlag(people, F.boxSet)) setFlag(people, F.boxSet, people.story.flags[mission('test')]);
+  }
   if (coreDoorOpen) for (const id of ['ready', 'kill'] as const) mark(id, Math.max(1, cycle));
   return newStory();
 }

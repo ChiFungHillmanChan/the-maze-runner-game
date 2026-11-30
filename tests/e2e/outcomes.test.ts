@@ -239,9 +239,9 @@ describe('the newcomer the rescue brings (spec 9.3: Tove comes at the dawn chapt
     expect(come(way).said).toContain(foundToast(TOVE));
   });
 
-  // The game: `home` ends as Ivo walks in, after that dawn's own work, so the newcomers' dawn never sees it; Tove comes on
-  // the day's first frame by the beat's catch-up for old saves, which is untold: she waits at her gate with no word said.
-  test.fails('home: the base is told a wayfinder found her at her gate at dawn', () => {
+  // `home` ends as Ivo walks in, after that dawn's own work, so the newcomers' dawn never sees it: Tove comes on the day's
+  // first frame by the beat's catch-up, which tells of one who comes that very morning as the dawn does (E2E-2).
+  test('home: the base is told a wayfinder found her at her gate at dawn', () => {
     expect(come('home').said).toContain(foundToast(TOVE));
   });
 });

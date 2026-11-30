@@ -169,9 +169,9 @@ describe('an old save from day 1 and from act 1 (spec 15)', () => {
     toTheDoor(r, 'no story block');
   });
 
-  // The game: readSave's migrateOutcomes runs before Game's migrateStory marks the trial passed, so that first session
-  // has no `box.set` (the keypad is not offered, so no ending 9) until a dawn's save is read back.
-  test.fails('a save from before the story: the box was set the day the trial was passed (migrateOutcomes, spec 15)', () => {
+  // readSave's migrateOutcomes runs before Game's migrateStory marks the trial passed, so migrateStory sets the box with
+  // that mark (SE-1): the first session has its `box.set`, and the keypad (ending 9) needs no dawn's save read back.
+  test('a save from before the story: the box was set the day the trial was passed (migrateOutcomes, spec 15)', () => {
     const r = beforeStory();
     expect(flagsOf(r)[F.boxSet]).toBe(flagsOf(r)[mission('test')]);
   });
@@ -261,10 +261,9 @@ describe('an old save after the rescue, each way it ended (spec 15, 7.1)', () =>
     toTheDoor(r, 'alone');
   });
 
-  // The game: migrateOutcomes reads `rescue.home` as `home`, though he came home alone (its own note says alone is
-  // `hurt`, as a new run's is). So his map tube never opens, and the forecast the old game's Pell would have given from
-  // day 22 never comes: map stage 2 is out of reach for good.
-  test.fails('alone: the forecast the old game still owed can still be had, by his map tube (spec 9.5)', { timeout: 20_000 }, () => {
+  // He came home alone, so migrateOutcomes reads the old `rescue.home` with `rescue.alone` as `hurt`, as a new run's is
+  // (SE-3): his map tube opens, and the forecast the old game's Pell would have given from day 22 comes by it.
+  test('alone: the forecast the old game still owed can still be had, by his map tube (spec 9.5)', { timeout: 20_000 }, () => {
     const r = alone();
     expect(flagsOf(r)[outcomeFlag('rescue', 'hurt')]).toBeDefined();
     expect(mainsOpen(r)).toContain('maptube');
@@ -420,9 +419,9 @@ describe("an old save at the council and at the old final run (spec 15, 8.1)", (
     expect(r.endNo).not.toBeNull();
   });
 
-  // The game: the exit beat starts no night that is already live, so the old save's trust-picked column stands. Those it
-  // left out have no Husk at the door and are in none of the roll call's lists, and ending 1 plays without them.
-  test.fails('the final run\'s dusk save: everyone alive and come follows, and twenty Husks stand at the door (spec 5.1, 8.1)', () => {
+  // The old save's night reads as not begun, its trust-picked column dropped (readFinal), so the exit beat begins it at
+  // that dusk by today's rules: those the old game left out follow, have their Husk at the door and are in the roll call.
+  test('the final run\'s dusk save: everyone alive and come follows, and twenty Husks stand at the door (spec 5.1, 8.1)', () => {
     const r = PlayRig.fromStored(duskSave().text);
     r.step([], 0);
     r.settle();
