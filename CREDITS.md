@@ -1,7 +1,8 @@
 # Credits
 
 Third-party work used in Shiftwall, with its authors and licences. Everything not listed here (the maze, the Husks,
-the base's buildings and props, the textures, every sound, and all the writing) is made for the game, in code.
+the base's buildings and props, the textures, every sound but the base's one piece of music, and all the writing)
+is made for the game, in code.
 
 ## People
 
@@ -14,6 +15,16 @@ Female, with the pack's 17 animations. Repacked to GLB by `scripts/pack-characte
 (one file per body, about 7 MB in all); clips stored once, in `anims.glb`; OldClassy's top hats left out. The game
 tints each figure per person and paints the eyes and brows dark; crouch-walk and other missing motions are built in
 code from the pack's clips. CC0 asks for no credit; it is given here anyway, with thanks.
+
+## Music
+
+The base's music is one recording, released under
+[CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) (CC0 1.0, public domain), from OpenGameArt.
+CC0 asks for no credit; it is given here anyway, with thanks. It was levelled to one loudness and encoded as AAC by
+`scripts/level-music.mjs`, into `src/audio/music/`. Every other sound is made in code. The CC0 licence on the
+piece's own page was read on 2026-11-29.
+
+- **Etirwer** by Kistol. CC0 1.0 (public domain). Source: https://opengameart.org/content/etirwer. Levelled; kept whole.
 
 ## Fonts
 

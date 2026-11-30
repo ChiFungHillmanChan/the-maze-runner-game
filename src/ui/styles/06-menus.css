@@ -528,6 +528,11 @@ html.gfx-testing .menu-settings {
   text-align: left;
 }
 
+/* A setting whose slider is disabled (Music volume while Music is off) reads as off: its label and value dim with it. */
+.menu-setting:has(.menu-slider:disabled) {
+  opacity: 0.5;
+}
+
 .menu-slider {
   width: 200px;
   accent-color: var(--c-accent);

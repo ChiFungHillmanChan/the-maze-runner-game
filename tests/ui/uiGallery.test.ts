@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { GALLERY_SCREENS, GALLERY_SLOTS, LONG_NAME, LONG_OBJECTIVE, TOASTS_JOINED } from '../../src/dev/uiGalleryFixtures';
+import { GALLERY_SCREENS, GALLERY_SLOTS, LONG_NAME, LONG_OBJECTIVE, TOASTS_JOINED, mountSettings } from '../../src/dev/uiGalleryFixtures';
+import type { Settings } from '../../src/core/save';
 import { slotLabel } from '../../src/ui/menus';
 
 // The UI gallery's screens (src/dev/uiGalleryFixtures.ts) mount their real classes without throwing, and never touch
@@ -415,7 +416,7 @@ test('every gallery screen id is unique and mounts without throwing', () => {
 
 test('the gallery has every screen of the plan, and touch-play only in touch mode', () => {
   expect(GALLERY_SCREENS.map((s) => s.id)).toEqual([
-    'title', 'title-armed', 'pause', 'pause-confirm', 'settings-game', 'settings-controls', 'settings-graphics', 'card', 'entering', 'lost', 'name', 'end-won',
+    'title', 'title-armed', 'pause', 'pause-confirm', 'settings-game', 'settings-controls', 'settings-graphics', 'settings-sound', 'card', 'entering', 'lost', 'name', 'end-won',
     'hud-day', 'hud-dusk-task', 'hud-today-task', 'hud-night-hide',
     'dialogue', 'cutscene',
     'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'pen',
@@ -453,6 +454,7 @@ test('the screens show the long strings where they belong', () => {
   expect(text('hud-today-task')).toContain('Carry the logs from the tree to the woodpile');
   expect(text('hud-today-task')).toMatch(/[↑↗→↘↓↙←↖] woodpile · \d+ m/);
   expect(text('settings-game')).toContain('Guide trail');
+  expect(text('settings-sound')).toContain('Music volume');
   expect(text('hud-day')).toContain(TOASTS_JOINED);
   expect(text('dialogue')).toContain(LONG_NAME);
   expect(text('title')).toContain("Slot 3 · Can't be read");
@@ -461,4 +463,29 @@ test('the screens show the long strings where they belong', () => {
   expect(confirmBox('pause')?.hidden).toBe(true);
   expect(confirmBox('pause-confirm')?.hidden).toBe(false);
   expect(confirmBox('pause-confirm')?.textContent).toContain('Quit to title? Progress since dawn is lost.');
+});
+
+test('the Sound tab: Music off disables the Music volume slider and says so through onChange; on enables it again', () => {
+  const doc = new FakeDocument();
+  useDocument(doc);
+  const root = doc.createElement('div');
+  root.id = 'ui';
+  doc.body.append(root);
+  const heard: Settings[] = [];
+  mountSettings(root as unknown as HTMLElement, doc as unknown as Document, 'sound', (s) => heard.push({ ...s }));
+  const sound = root.querySelector('#settings-sound')!;
+  const music = sound.querySelector('.menu-check')!;
+  const [master, musicVolume] = sound.querySelectorAll('.menu-slider');
+  expect(sound.textContent).toMatch(/^Master volume.*Music.*Music volume/);
+  expect(music.checked).toBe(true); // on by default, and its slider live
+  expect(musicVolume.disabled).toBe(false);
+  music.checked = false;
+  music.fire(new FakeEvent('change'));
+  expect(musicVolume.disabled).toBe(true);
+  expect(master.disabled).toBe(false);
+  expect(heard.at(-1)?.musicOn).toBe(false);
+  music.checked = true;
+  music.fire(new FakeEvent('change'));
+  expect(musicVolume.disabled).toBe(false);
+  expect(heard.at(-1)?.musicOn).toBe(true);
 });

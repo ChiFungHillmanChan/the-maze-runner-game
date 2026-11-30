@@ -615,9 +615,9 @@ export class SettingsPanel extends Layer {
       const row = el(doc, 'label', 'menu-setting');
       row.append(name, input, value);
       pane.append(row);
-      return name;
+      return { name, input };
     };
-    this.sensitivityName = slider(panes.game, sensitivityLabel(false), lo, hi, 0.05, () => settings.sensitivity, (v) => (settings.sensitivity = v), (v) => `${v.toFixed(2)}×`);
+    this.sensitivityName = slider(panes.game, sensitivityLabel(false), lo, hi, 0.05, () => settings.sensitivity, (v) => (settings.sensitivity = v), (v) => `${v.toFixed(2)}×`).name;
     const invert = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
     this.sync.push(() => (invert.checked = settings.invertY));
     invert.addEventListener('change', () => {
@@ -638,6 +638,24 @@ export class SettingsPanel extends Layer {
     trailRow.append(trail);
     panes.game.append(trailRow);
     slider(panes.sound, 'Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
+    // The music: a checkbox like Invert Y, then its own volume, which is disabled while the music is off.
+    const music = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
+    const musicRow = el(doc, 'label', 'menu-setting', 'Music');
+    musicRow.append(music);
+    panes.sound.append(musicRow);
+    const musicVolume = slider(panes.sound, 'Music volume', 0, 1, 0.05, () => settings.music, (v) => (settings.music = v), (v) => `${Math.round(v * 100)}%`).input;
+    const musicSync = () => {
+      musicVolume.disabled = !settings.musicOn;
+    };
+    this.sync.push(() => {
+      music.checked = settings.musicOn;
+      musicSync();
+    });
+    music.addEventListener('change', () => {
+      settings.musicOn = music.checked;
+      musicSync();
+      onChange(settings);
+    });
     this.controls = panes.controls;
     this.graphicsTab = buildGraphicsTab(doc, graphics, chipInfo, onTest);
     panes.graphics.append(this.graphicsTab.root);

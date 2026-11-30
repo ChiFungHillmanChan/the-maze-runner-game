@@ -115,6 +115,7 @@ export const DEBUG_CONTROLS = {
   'Alt+3': 'time x60',
   N: 'next wall wave',
   'Alt+D': 'next dawn',
+  B: 'next runners back: the music speeds up',
   P: 'grant all pages',
   O: 'open the sealed door',
   'Alt+R': 'reveal pages, exit, vaults',

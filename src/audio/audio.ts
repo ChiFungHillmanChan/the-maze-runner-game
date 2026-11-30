@@ -1,17 +1,22 @@
 import { CONFIG } from '../config';
 import type { StorySound } from '../story/ids';
+import { MazeVoice } from './mazeMusic';
+import { MUSIC } from './musicCue';
 import { ENGINE_SOUNDS, STORY_ENGINE, playStorySound } from './storySounds';
 
-// Every sound in the game, synthesised with WebAudio: there are no audio files. AudioEngine only makes sounds;
-// when to make them is soundscape.ts's job (ruling R16).
+// Every sound in the game, synthesised with WebAudio: the only audio files are the base music's pieces, played once
+// decoded (decode, basePlay). AudioEngine only makes sounds; when to make them is soundscape.ts's job (ruling R16), and
+// the music's is its director's.
 //
 // - Nothing is built until unlock(), which must run inside a user gesture: it resumes the context there (made at idle
 //   after load by prewarm(), or in the tap if that hasn't run), and the graph is built a task later, so the tap that
 //   starts a run doesn't carry the build. Nothing throws without WebAudio.
 // - AudioParams only move by setTargetAtTime or ramps, never by a .value write mid-play, so nothing zippers.
 // - One-shots build their nodes and let them go. Wind, the heartbeat and the grind and breath pools are built once
-//   and reused.
+//   and reused; the maze music's voice (mazeMusic.ts) builds its nodes when it starts and lets them go once silent.
 // - The sound field is flat: the listener and every source sit at y = 0, so panning goes by bearing alone.
+// - Music plays on its own bus under the master: its volume, then the duck (a talk, a cutscene, and dips under the
+//   horn, the bell and the grind). The bus carries the base pieces and the maze voice.
 
 /** A point on the ground in world metres. */
 export interface SoundPos {
@@ -24,6 +29,8 @@ export const TOOLS = ['chop', 'till', 'hammer', 'saw', 'pour', 'stir'] as const;
 export type Tool = (typeof TOOLS)[number];
 
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
+/** clamp01, with anything not a number taken as 0: an AudioParam refuses a non-finite value with a throw. */
+const finite01 = (x: number): number => (Number.isFinite(x) ? clamp01(x) : 0);
 
 /** Beats per minute: CONFIG.AUDIO.heartbeat.slow at `far` m or more from the nearest Husk, `fast` at `near` or less. */
 export function heartbeatBpm(nearestHuskDist: number): number {
@@ -42,6 +49,12 @@ export interface AudioProbe {
   breath: { id: number | null; x: number; z: number; gain: number }[];
   /** The cookhouse murmur's level now; null before the graph is built. */
   cookhouse: number | null;
+  /**
+   * The music bus: the setting's on, the music gain (its volume) and the duck as they stand now, whether a base piece
+   * is playing, and the maze music playing (null when it isn't: stopped, resolving or never started). Absent before
+   * the graph is built.
+   */
+  music?: { on: boolean; volume: number; duck: number; base: boolean; maze: { zone: number; urgency: number; tempo: number } | null };
 }
 
 // ---- levels and timings (sound design, not spec values) ----
@@ -62,8 +75,8 @@ const WIND_PEAK = 0.3;
 const WIND_STEP = 0.01;
 const HEART_LEVEL = 0.35;
 const BREATH_LEVEL = 0.45;
-/** Heartbeats are scheduled this far ahead of the audio clock. */
-const HEART_LOOKAHEAD = 0.2;
+/** Heartbeats are scheduled this far ahead of the audio clock (and the maze music's steps: mazeMusic.ts's LOOKAHEAD). */
+export const HEART_LOOKAHEAD = 0.2;
 /** How long doorOpen() rumbles by default: as long as the exit door takes to sink (Doors). */
 const DOOR_SECONDS = 2;
 /** The longest a gesture's resume() still in flight counts as running for one-shots (AudioEngine.waking). */
@@ -136,6 +149,20 @@ const HORN_HOLD = 4.2;
 /** When each sniff of a sniff() starts, in seconds. */
 const SNIFF_TIMES = [0, 0.22, 0.44, 1.0, 1.22];
 
+// ---- the music bus: levels and timings (sound design, not spec values) ----
+
+/** The music under the horn and each toll of the bell, as a share of its level: about −8 dB, so each stands clear. */
+const DIP_DEPTH = 0.4;
+/** The music under a grinding gate or wall: about −3 dB, a lighter dip, as walls move often. */
+const GRIND_DIP = 0.7;
+/** The duck's time constants (s): down fast, so a horn's onset reads; back slowly (about 3 s), so it never pumps. */
+const DUCK_FALL = 0.15;
+const DUCK_RISE = 0.6;
+/** How long a toll of the bell holds the music down (s): its strike and the prime's ring; the hum rings on under it. */
+const BELL_DIP = 2.5;
+/** A faded-out piece's source stops this many time constants on (twice its fade), at about −52 dB, so it never clicks. */
+const FADE_STOP = 6;
+
 /**
  * A Husk's scream at pitch 1. The voice: Hz `from`, up to `peak` by `rise` s, sagging to `sag` by `sagAt` of its
  * length, falling to `to` at the end, wavering by up to `waver` cents (about ±6%) at 8-11 Hz; the two saws sit
@@ -207,9 +234,23 @@ interface Heart {
   last: number;
 }
 
+/** A base piece playing or fading out: its source, and the gain it fades and levels by. */
+interface BasePiece {
+  src: AudioBufferSourceNode;
+  out: GainNode;
+  /** The level and time constant baseLevel last gave it (NaN before any), so a call per frame adds nothing new. */
+  level: number;
+  tau: number;
+  /** When its source stops: Infinity while it plays, then the end of its fade out. */
+  stopAt: number;
+}
+
 interface Graph {
   ctx: AudioContext;
   master: GainNode;
+  /** The music bus: its volume (setMusic), feeding the duck (musicDuck and the dips), feeding the master. */
+  music: GainNode;
+  duck: GainNode;
   white: AudioBuffer;
   brown: AudioBuffer;
   wind: GainNode;
@@ -218,6 +259,8 @@ interface Graph {
   heart: Heart;
   grind: GrindVoice[];
   breath: PoolVoice[];
+  /** The maze music, into the music gain. */
+  maze: MazeVoice;
 }
 
 function audioContextClass(): typeof AudioContext | undefined {
@@ -226,7 +269,7 @@ function audioContextClass(): typeof AudioContext | undefined {
 }
 
 /**
- * The game's sound. Long-lived voices (wind, heartbeat, grind pool) follow every call once the graph exists;
+ * The game's sound. Long-lived voices (wind, heartbeat, grind pool, maze music) follow every call once the graph exists;
  * one-shots also need the context running (or the gesture's own resume in flight, for RESUME_GRACE_MS at most), so
  * sounds never pile up in a suspended context and burst out on resume.
  */
@@ -268,11 +311,44 @@ export class AudioEngine {
   private storyVoices: StoryVoice[] = [];
   /** The listener as last applied. */
   private readonly lis = { x: NaN, z: NaN, yaw: NaN };
+  /** The music setting (setMusic) and the director's duck (musicDuck), kept for the build when set before it. */
+  private musicOn = true;
+  private musicVolume = 1;
+  private duckLevel = 1;
+  /** The audio time the horn's or the bell's dip lasts to, and whether a grind voice is taken (its dip is on). */
+  private dipUntil = -Infinity;
+  private grindDipped = false;
+  /** The base piece playing, if any: the next one, baseStop() or silence() fades it out. */
+  private base: BasePiece | null = null;
+  /** The pieces still fading out until their sources end, so a shorter fade (silence(), music off) can overtake theirs. */
+  private readonly fading = new Set<BasePiece>();
+  /** The urgency mazeMusic() last played at, for the probe. */
+  private mazeUrgency = 0;
 
   get state(): AudioProbe['state'] {
     if (this.g) return this.g.ctx.state;
     if (this.disposed) return 'closed';
     return audioContextClass() ? 'locked' : 'unavailable';
+  }
+
+  /** The graph is built (a task after unlock()): decode() and the music's calls act only from then. */
+  get ready(): boolean {
+    return this.g !== null;
+  }
+
+  /** The music setting's on, as the engine holds it (setMusic), graph or none: the dev read's (window.__music, W-MU). */
+  get musicEnabled(): boolean {
+    return this.musicOn;
+  }
+
+  /** The audio nodes the maze voice's bank holds: 0 with none, and before the graph. The dev read's, and the bench's. */
+  get mazeNodes(): number {
+    return this.g?.maze.nodes ?? 0;
+  }
+
+  /** performance.now() (ms) at the maze voice's last bank build; null before any. Read each frame by the bench: no allocation. */
+  get mazeBuiltAt(): number | null {
+    return this.g?.maze.builtAt ?? null;
   }
 
   /**
@@ -337,7 +413,7 @@ export class AudioEngine {
     if (!p) return;
     clearTimeout(p.timer);
     try {
-      this.g = build(p.ctx, this.level);
+      this.g = build(p.ctx, this.level, this.musicOn ? this.musicVolume : 0, this.duckLevel);
     } catch {
       // No sound rather than a broken game.
       this.endWaking();
@@ -368,9 +444,11 @@ export class AudioEngine {
    */
   dispose(): void {
     const ctx = this.ctx ?? this.warm;
+    this.g?.maze.dispose();
     this.endWaking();
     if (this.pending) clearTimeout(this.pending.timer);
-    this.pending = this.g = this.warm = null;
+    this.pending = this.g = this.warm = this.base = null;
+    this.fading.clear();
     this.disposed = true;
     ctx?.close().catch(() => {});
   }
@@ -390,8 +468,9 @@ export class AudioEngine {
   }
 
   /**
-   * Every long-lived voice falls silent: the grind and breath pools, the wind, the cookhouse murmur, a talk's murmur and the heartbeat.
-   * Each starts on its next call.
+   * Every long-lived voice falls silent: the grind and breath pools, the wind, the cookhouse murmur, a talk's murmur, the
+   * heartbeat, the base music (the piece playing, and any still fading out) and the maze music. Each starts on its next
+   * call.
    */
   silence(): void {
     const g = this.g;
@@ -399,6 +478,8 @@ export class AudioEngine {
     for (const v of g.grind) if (v.id !== null) this.grindStop(v.id);
     for (const v of g.breath) if (v.id !== null) this.breathStop(v.id);
     const t = g.ctx.currentTime, h = g.heart;
+    this.endBase(t, GLIDE_RELEASE);
+    g.maze.stop(t, 3 * GLIDE_RELEASE); // a fade of three time constants: GLIDE_RELEASE's, as the base piece's
     // Not wind(0): its slow weather glide would blow on under the end screen for seconds.
     for (const v of [g.wind, g.cook]) {
       v.gain.cancelScheduledValues(t);
@@ -466,10 +547,14 @@ export class AudioEngine {
     movePanner(voice.panner, pos, at, 0);
     if (voice.ratchet !== ratchet) voiceCharacter(voice, ratchet, at, jump);
     glide(voice.out.gain, GRIND_LEVEL, at, GLIDE_VOICE);
+    this.grinding(g);
   }
 
   grindStop(id: number): void {
-    if (this.g) release(this.g.grind, id, this.g.ctx.currentTime);
+    const g = this.g;
+    if (!g) return;
+    release(g.grind, id, g.ctx.currentTime);
+    this.grinding(g);
   }
 
   /** A slow, rasping breath from Husk `id` at `pos` (M10); again for the same id follows it. */
@@ -529,6 +614,179 @@ export class AudioEngine {
     const [least, most] = COOK_CLINK_GAP;
     this.nextClink = t + (least + Math.random() * (most - least)) / v;
     clink(g, t + Math.random() * 0.1, 0.05 * v);
+  }
+
+  // ---- music ----
+
+  /** The audio clock (s), or 0 before the graph. It stops while the context is suspended (pause). */
+  now(): number {
+    return this.g ? this.g.ctx.currentTime : 0;
+  }
+
+  /**
+   * The music's own volume, 0..1, under the master: the music gain's target is `on ? volume : 0`. Off fades out, and
+   * on comes back, over MUSIC.offFade; a new volume while on follows at once, as setMaster does. Kept for the build when
+   * called before it lands.
+   */
+  setMusic(on: boolean, volume: number): void {
+    const flip = on !== this.musicOn;
+    this.musicOn = on;
+    this.musicVolume = finite01(volume);
+    const g = this.g;
+    if (!g || !(on || flip)) return; // off already: a new volume leaves its fade alone
+    glide(g.music.gain, on ? this.musicVolume : 0, g.ctx.currentTime, flip ? fadeTau(MUSIC.offFade) : GLIDE_FAST);
+  }
+
+  /**
+   * The director's duck, 0..1: 1 for none, MUSIC.talkDuck while someone talks, MUSIC.cutsceneDuck in a cutscene. The
+   * horn's, the bell's and the grind's dips go under it. Kept for the build when called before it lands.
+   */
+  musicDuck(level: number): void {
+    const v = finite01(level);
+    if (v === this.duckLevel) return;
+    const g = this.g, before = g ? this.duckTarget(g.ctx.currentTime) : 0;
+    this.duckLevel = v;
+    if (g) this.moveDuck(g, before);
+  }
+
+  /** A base piece's file as an AudioBuffer. Rejects before the graph, and never throws. */
+  decode(bytes: ArrayBuffer): Promise<AudioBuffer> {
+    const g = this.g;
+    if (!g) return Promise.reject(new Error('no audio graph yet'));
+    try {
+      return g.ctx.decodeAudioData(bytes);
+    } catch (e) {
+      return Promise.reject(e); // a detached buffer can throw at once in some browsers
+    }
+  }
+
+  /**
+   * Plays `buffer` once from now, fading in to `level` (0..1) over `fadeIn` s. A piece already playing fades out over
+   * the same time and stops, so one base piece at most is heard once the fade ends. Like the long-lived voices it needs
+   * the graph only: in a suspended context it starts on resume, with now() stopped meanwhile.
+   */
+  basePlay(buffer: AudioBuffer, level: number, fadeIn: number): void {
+    const g = this.g;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime, tau = fadeTau(fadeIn);
+    this.endBase(t, tau);
+    const out = gain(ctx, 0, g.music);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(out);
+    glide(out.gain, finite01(level), t, tau);
+    src.start(t);
+    const piece: BasePiece = { src, out, level: NaN, tau: NaN, stopAt: Infinity };
+    // Played through, or stopped after its fade: let it go.
+    src.onended = () => {
+      out.disconnect();
+      this.fading.delete(piece);
+      if (this.base === piece) this.base = null;
+    };
+    this.base = piece;
+  }
+
+  /**
+   * The base piece playing moves to `level` (0..1), about there `fade` s from now (Ruling R2: seconds, not a time
+   * constant). Called every frame (Ruling R5): the same level and fade again add nothing.
+   */
+  baseLevel(level: number, fade: number): void {
+    const g = this.g, piece = this.base;
+    if (!g || !piece) return;
+    const v = finite01(level), tau = fadeTau(fade);
+    if (v === piece.level && tau === piece.tau) return;
+    piece.level = v;
+    piece.tau = tau;
+    glide(piece.out.gain, v, g.ctx.currentTime, tau);
+  }
+
+  /** The base piece playing fades out over `fade` s and stops; so does any still fading slower. */
+  baseStop(fade: number): void {
+    if (this.g) this.endBase(this.g.ctx.currentTime, fadeTau(fade));
+  }
+
+  /**
+   * The base piece playing, and every one still fading out, fade from `t` with time constant `tau` and stop once
+   * silent. A piece already fading faster is left alone; a slower one is faded again, and its stop (the last one asked
+   * for is the one that holds) moves sooner.
+   */
+  private endBase(t: number, tau: number): void {
+    if (this.base) this.fading.add(this.base);
+    this.base = null;
+    const stopAt = t + FADE_STOP * tau;
+    for (const piece of this.fading) {
+      if (piece.stopAt <= stopAt) continue;
+      piece.stopAt = stopAt;
+      piece.out.gain.cancelScheduledValues(t);
+      glide(piece.out.gain, 0, t, tau);
+      try {
+        piece.src.stop(stopAt);
+      } catch {
+        // already ended
+      }
+    }
+  }
+
+  /**
+   * The maze music of `zone` (a sector id) at `urgency` (0..1): call every frame in the maze by day. It starts fading in
+   * over MUSIC.crossfade, its nodes built then; a new zone crossfades in through a bar line. Needs the graph only, like
+   * the heartbeat: its steps are scheduled a little ahead on the audio clock, which stands still while the context is
+   * paused.
+   */
+  mazeMusic(zone: number, urgency: number): void {
+    const g = this.g;
+    if (!g) return;
+    this.mazeUrgency = finite01(urgency);
+    g.maze.play(g.ctx.currentTime, zone, this.mazeUrgency);
+  }
+
+  /** The maze music fades out over `fade` s (MUSIC.closeFade at the gates' close); its nodes go once the fade has ended. */
+  mazeStop(fade: number): void {
+    const g = this.g;
+    if (g) g.maze.stop(g.ctx.currentTime, fade);
+  }
+
+  /** Home during the speed-up: the maze music's pulse and ticking drop, and it ends on a chord held about MUSIC.resolve s. */
+  mazeResolve(): void {
+    const g = this.g;
+    if (g) g.maze.resolve(g.ctx.currentTime);
+  }
+
+  /** The duck at audio time `t`: the director's level, times the deeper of the horn's or bell's dip and the grind's. */
+  private duckTarget(t: number): number {
+    return this.duckLevel * Math.min(t < this.dipUntil ? DIP_DEPTH : 1, this.grindDipped ? GRIND_DIP : 1);
+  }
+
+  /** The horn or the bell is sounding: the music dips under it until `until`, then comes back. */
+  private dip(g: Graph, until: number): void {
+    if (until <= this.dipUntil) return;
+    const before = this.duckTarget(g.ctx.currentTime);
+    this.dipUntil = until;
+    this.moveDuck(g, before);
+  }
+
+  /**
+   * The grind's dip follows the pool: on while any voice in it is taken (a gate or a wall moving). A plain loop, so a
+   * grindStart or grindStop makes no closure (review M4).
+   */
+  private grinding(g: Graph): void {
+    let on = false;
+    for (let k = 0; k < g.grind.length && !on; k++) on = g.grind[k]!.id !== null;
+    if (on === this.grindDipped) return;
+    const before = this.duckTarget(g.ctx.currentTime);
+    this.grindDipped = on;
+    this.moveDuck(g, before);
+  }
+
+  /**
+   * The duck glides to where it now stands (duckTarget), from `before`: down with DUCK_FALL, up with DUCK_RISE. A horn's
+   * or bell's dip still to end is scheduled to come back up then.
+   */
+  private moveDuck(g: Graph, before: number): void {
+    const t = g.ctx.currentTime, p = g.duck.gain, now = this.duckTarget(t);
+    p.cancelScheduledValues(t); // a dip's end still to come
+    glide(p, now, t, now < before ? DUCK_FALL : DUCK_RISE);
+    if (t < this.dipUntil) glide(p, this.duckTarget(this.dipUntil), this.dipUntil, DUCK_RISE);
   }
 
   // ---- one-shots ----
@@ -591,6 +849,7 @@ export class AudioEngine {
     env.gain.linearRampToValueAtTime(0.5, t + 0.9);
     env.gain.setValueAtTime(0.5, t + HORN_HOLD);
     env.gain.setTargetAtTime(0, t + HORN_HOLD, 0.45);
+    this.dip(g, t + HORN_HOLD); // the music, under it while it holds
   }
 
   /**
@@ -618,6 +877,7 @@ export class AudioEngine {
     src.connect(filter(ctx, 'bandpass', B.strikeBand, 2)).connect(strike);
     pulse(strike.gain, t, 0.5, 0.001, B.strike / 3);
     src.start(t, Math.random(), B.strike * 4);
+    this.dip(g, t + BELL_DIP);
   }
 
   /**
@@ -1045,7 +1305,7 @@ export class AudioEngine {
     thud.stop(end);
   }
 
-  /** DEV debug read of the listener, the grind and breath pools and the cookhouse murmur. */
+  /** DEV debug read of the listener, the grind and breath pools, the cookhouse murmur and the music bus. */
   probe(): AudioProbe {
     const g = this.g;
     if (!g) return { state: this.state, listener: null, grind: [], breath: [], cookhouse: null };
@@ -1055,7 +1315,12 @@ export class AudioEngine {
       : { x: l.x, z: l.z, forward: [Math.sin(l.yaw), 0, -Math.cos(l.yaw)], up: [0, 1, 0] };
     const read = (v: PoolVoice) => ({ id: v.id, x: v.panner.positionX?.value ?? NaN, z: v.panner.positionZ?.value ?? NaN, gain: v.out.gain.value });
     const grind = g.grind.map((v) => ({ ...read(v), ratchet: v.ratchet }));
-    return { state: g.ctx.state, listener, grind, breath: g.breath.map(read), cookhouse: g.cook.gain.value };
+    const maze = g.maze.state;
+    const music = {
+      on: this.musicOn, volume: g.music.gain.value, duck: g.duck.gain.value, base: this.base !== null,
+      maze: maze.sounding ? { zone: maze.zone, urgency: this.mazeUrgency, tempo: maze.tempo } : null,
+    };
+    return { state: g.ctx.state, listener, grind, breath: g.breath.map(read), cookhouse: g.cook.gain.value, music };
   }
 
   /** The graph, when one-shots can play now. */
@@ -1105,6 +1370,14 @@ function release(pool: PoolVoice[], id: number, t: number): void {
 
 function glide(p: AudioParam, v: number, t: number, tau: number): void {
   p.setTargetAtTime(v, t, tau);
+}
+
+/**
+ * A fade of `fade` s as a glide's time constant: about 95% of the way there by then (three time constants). Never under
+ * GLIDE_FAST, so a fade of 0, or one that is not a number, still never clicks.
+ */
+function fadeTau(fade: number): number {
+  return Math.max(GLIDE_FAST, (Number.isFinite(fade) ? fade : 0) / 3);
 }
 
 /** setValueAtTime under glide's signature, so either can be picked. */
@@ -1202,7 +1475,8 @@ function noiseBuffer(ctx: BaseAudioContext, seconds: number, brown: boolean): Au
   return buf;
 }
 
-function build(ctx: AudioContext, level: number): Graph {
+/** The graph, at master level `level`, the music gain at `music` and the duck at `duck`. */
+function build(ctx: AudioContext, level: number, music: number, duck: number): Graph {
   const limiter = ctx.createDynamicsCompressor();
   limiter.threshold.value = -10;
   limiter.knee.value = 6;
@@ -1211,6 +1485,8 @@ function build(ctx: AudioContext, level: number): Graph {
   limiter.release.value = 0.25;
   limiter.connect(ctx.destination);
   const master = gain(ctx, level * MASTER, limiter);
+  const duckGain = gain(ctx, duck, master);
+  const musicGain = gain(ctx, music, duckGain);
   const white = noiseBuffer(ctx, 2, false);
   const brown = noiseBuffer(ctx, 6, true);
   const L = ctx.listener;
@@ -1224,6 +1500,8 @@ function build(ctx: AudioContext, level: number): Graph {
   return {
     ctx,
     master,
+    music: musicGain,
+    duck: duckGain,
     white,
     brown,
     wind: windVoice(ctx, brown, master),
@@ -1231,6 +1509,7 @@ function build(ctx: AudioContext, level: number): Graph {
     heart: heartVoice(ctx, brown, master),
     grind: Array.from({ length: CONFIG.AUDIO.grindVoices }, () => grindVoice(ctx, white, brown, master)),
     breath: Array.from({ length: CONFIG.AUDIO.breathVoices }, () => breathVoice(ctx, white, master)),
+    maze: new MazeVoice(ctx, musicGain, white, brown),
   };
 }
 

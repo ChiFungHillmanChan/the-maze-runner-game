@@ -181,8 +181,9 @@ Some checks need a person and a real device. These are still open:
 
 ## How it is built
 
-- [Three.js](https://threejs.org/), TypeScript and Vite. There is no game engine. The maze, the Husks, the buildings and every prop are built in code, and every sound is synthesised with Web Audio.
-- The people are the one set of asset files: CC0 character models, repacked by `scripts/pack-characters.mjs` into `public/characters/` (about 7 MB), then baked by `npm run bake:kit` into `src/render/baked/kit.bin`, which the page loads, and tinted in the game so each person looks like themselves. See [CREDITS.md](CREDITS.md).
+- [Three.js](https://threejs.org/), TypeScript and Vite. There is no game engine. The maze, the Husks, the buildings and every prop are built in code, and every sound but the base's music is synthesised with Web Audio.
+- The base's music is one CC0 recording in `src/audio/music/` (about 1.3 MB), levelled and encoded by `scripts/level-music.mjs`; every other sound is made in code. See [CREDITS.md](CREDITS.md).
+- The people are the one set of models: CC0 character models, repacked by `scripts/pack-characters.mjs` into `public/characters/` (about 7 MB), then baked by `npm run bake:kit` into `src/render/baked/kit.bin`, which the page loads, and tinted in the game so each person looks like themselves. See [CREDITS.md](CREDITS.md).
 - Each run comes from a seed, so the same seed gives the same maze, the same wall moves, the same locks and the same days in the base, night after night.
 - Which zone each runner takes, and what the map has charted, are worked out from the seed, the day and the save rather than stored, so a sleep, a Continue or a jump of the clock gives the map that living through the days would have.
 - Where a person stands is worked out from the seed and the time, so sleeping, a reload or a jump of the clock always finds everyone where they should be.

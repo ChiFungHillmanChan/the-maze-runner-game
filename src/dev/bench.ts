@@ -3,6 +3,7 @@ import { SPAWN } from '../core/baseLayout';
 import { DIRS, MID, canPass, cellCenter, cellIdx, cellXY, neighbor, type Dir, type Walls } from '../core/grid';
 import { wallsAt } from '../core/timeline';
 import type { TimePoint } from '../core/clock';
+import type { PieceStamps } from '../audio/musicLoader';
 import type { Game } from '../game/Game';
 import { continueTime } from '../game/runFlow';
 import { burnHideAt } from '../game/story';
@@ -391,6 +392,11 @@ export interface Phase {
    * the numbers are void, or null when they stand. benchLines prints both, so the page's rows carry them too.
    */
   verdict?(): { line: string; voided: string | null };
+  /**
+   * The scene needs the run's own music arm held back until it lifts it itself (BenchMusic.arm): base-music times the
+   * base music's arm, fetch and decode inside its window. benchHoldsMusicArm reads it, for main.ts, before the run starts.
+   */
+  holdsMusicArm?: true;
 }
 
 /** A scene's own course (Phase.course): run through once, its set-ups between its takes included. */
@@ -931,6 +937,279 @@ export const PHASES: readonly Phase[] = [
   storyPhase(), // last: once the ending's slope has shown, the run keeps its morning light to the run's end (Game's beyondShown)
 ];
 
+/** gate-out (W-MU): the Yard cells it walks before the gate, the first a few cells inside it, and the maze cells it walks on past the gate's outer cell. */
+export const GATE_OUT_YARD = 3;
+export const GATE_OUT_MAZE = 3;
+/** Day 1's noon, base-noon's own hour, well before the runners are back (CONFIG.RUNNERS.back): urgency 0 through the settle and the window. */
+const GATE_OUT_AT: TimePoint = { day: 1, phase: 'day', t: CONFIG.DAY / 2 };
+
+/**
+ * gate-out's walk: GATE_OUT_YARD cells of the Yard straight up the north-south cross path to the north gate, the last
+ * of them the Yard's edge row, then the gate's outer cell and GATE_OUT_MAZE more into the maze, the way maze-run's
+ * sprint sets off from there (sprintPath, never back through the gate). Shorter in the maze if it meets a dead end.
+ */
+export function gateOutPath(walls: Walls): number[] {
+  const yard = Array.from({ length: GATE_OUT_YARD }, (_, k) => cellIdx(MID, CONFIG.YARD_MIN + GATE_OUT_YARD - 1 - k));
+  return [...yard, ...sprintPath(walls, cellIdx(MID, CONFIG.YARD_MIN - 1), GATE_OUT_MAZE, 'S')];
+}
+
+/**
+ * gate-out (W-MU; rulings R35, R38): the music at a gate crossing, for the graphics session's timing of the music on
+ * weak machines, music on against music off. By day at urgency 0 the player settles in the Yard a few cells inside the
+ * north gate (gateOutPath's first cell, facing it); in the timed window they walk out through the gate at the game's
+ * walking speed (CONFIG.PLAYER.walk) and on into the maze, then stand (timedOnly). The music director counts the new
+ * place PLACE_HOLD s after the crossing (R18), and the maze music's first play builds its bank then, inside the window.
+ * - The mark (markMs) is the build's frame. The bank is built in the game's callback, before the bench's (splitMark), so
+ *   the first `each` to read a new AudioEngine.mazeBuiltAt (the dev hook's mazeBuiltAt) is in the build's own frame k,
+ *   whose interval k carries its cost. splitMark gives interval i + 1 for a mark made in callback i, so the mark is put
+ *   between the starts of callbacks k - 2 and k - 1, on neither, whatever the rounding of their sums.
+ * - Music off builds nothing: no mark, and the row stands (the off arm). The sound is read at the window's first frame
+ *   and again after it: either arm is void unless both reads are running (the sounds share the context, so like for
+ *   like means both arms run it; a suspended context renders nothing, and its clock stands still), and music on with
+ *   no build is void too. The verdict says why, with no double quote in it (the BENCH line's JSON travels in a log).
+ * - Run only when named (?bench=1&scene=gate-out: benchScenes), never in PHASES' run, whose scenes and numbers stay as
+ *   they were. `set` makes the path's centres; `each` reads them, the engine's two numbers and, on the window's first
+ *   frame, the sound's state, making no object a frame.
+ */
+export function gateOutPhase(): Phase {
+  let centres: Float64Array = new Float64Array(0);
+  let audio: Game['audio'] | null = null;
+  const here = { x: 0, z: 0, yaw: 0 };
+  /** Where the walk crosses the gate line, ms into the window: the Yard's cells less half of one, at a walk. */
+  const crossMs = (((GATE_OUT_YARD - 0.5) * CONFIG.CELL) / CONFIG.PLAYER.walk) * 1000;
+  /** The timed frames seen, the window times (ms) of the last two, and the build stamp at the window's first. */
+  let seen = 0, prev = 0, prev2 = 0, before: number | null = null;
+  /** The sound's state at the window's first frame (null before it): with the one after the window, both must be running. */
+  let startState: string | null = null;
+  /** The mark for splitMark (Infinity: none), and the build's frame (its window time, ms) and nodes, once seen. */
+  let markAt = Infinity, builtMs: number | null = null, nodes = 0;
+  const music = (): 'on' | 'off' => (audio?.musicEnabled ? 'on' : 'off');
+  const sound = (): string => audio?.state ?? 'none';
+  return {
+    name: 'gate-out',
+    timedOnly: true,
+    markMs: () => markAt,
+    note: () => `music=${music()} sound=${sound()} built=${seen === 0 ? 'pending' : builtMs === null ? 'none' : `${Math.round(builtMs)}ms`}`,
+    verdict() {
+      const on = music() === 'on', state = sound();
+      const head = `music ${music()}, sound ${state}: out of the gate at ${Math.round(crossMs)} ms; `;
+      const line =
+        builtMs === null
+          ? `${head}no maze bank built${on ? ' in the window' : ', as music off has it'}`
+          : `${head}the maze music's first play built its ${nodes} nodes in the frame at ${Math.round(builtMs)} ms (the jump row above is that frame, not a refill)`;
+      const from = startState ?? 'none';
+      let voided: string | null = null;
+      if (from !== 'running' || state !== 'running') {
+        voided =
+          `the sound was ${from} at the window's start and ${state} after it, not running throughout: its audio thread is not in` +
+          ' all these frames, and a stopped clock never counts the place, so neither arm compares (a bench Chrome needs' +
+          ' --autoplay-policy=no-user-gesture-required)';
+      } else if (on && builtMs === null) voided = 'music on, but no maze bank built in the window';
+      return { line, voided };
+    },
+    set(game) {
+      audio = game.audio;
+      seen = prev = prev2 = nodes = 0;
+      before = builtMs = startState = null;
+      markAt = Infinity;
+      game.clock.jumpTo(GATE_OUT_AT);
+      centres = pathCentres(gateOutPath(wallsAt(game.world, GATE_OUT_AT, game.run)));
+      alongPath(centres, 0, here);
+      at(game, here.x, here.z, here.yaw, 0);
+    },
+    each(game, progress) {
+      const ms = progress * PHASE_MS, built = game.audio.mazeBuiltAt;
+      if (seen++ === 0) {
+        before = built; // the window's first frame: a build before it is not the window's
+        startState = game.audio.state;
+      } else if (builtMs === null && built !== before) {
+        markAt = (prev2 + prev) / 2;
+        builtMs = ms;
+        nodes = game.audio.mazeNodes;
+      }
+      prev2 = prev;
+      prev = ms;
+      // alongPath runs at a sprint: where it is at this share of `ms` is where a walk is at `ms`.
+      alongPath(centres, (ms * CONFIG.PLAYER.walk) / CONFIG.PLAYER.sprint, here);
+      game.player.x = here.x;
+      game.player.z = here.z;
+      game.player.yaw = here.yaw;
+      game.player.pitch = 0;
+    },
+  };
+}
+
+/**
+ * What the base-music scene reads of the page's music and does to it: main.ts hands it to runBench on the dev server only
+ * (BenchOptions.music), as the loader and the director live in main.ts, not on Game (ruling R43). Never a production build's.
+ */
+export interface BenchMusic {
+  /** Lifts the hold on the run's own arm (benchHoldsMusicArm): the game's next frame arms the loader through its own path. */
+  arm(): void;
+  /**
+   * The base piece wanted and due at once: the director's live "music on" path (setEnabled off, then on: R23). Only with
+   * music on, as with it off this would turn the director on.
+   */
+  dueNow(): void;
+  /** The base piece playing (its index), or null (MusicDirector.playingPiece). */
+  playing(): number | null;
+  /** When piece `i`'s last load got its bytes and its decode (PieceLoader.stamps), performance.now() ms. */
+  stamps(i: number): PieceStamps;
+  /** How many pieces there are (PieceLoader.count). */
+  count: number;
+}
+
+/** What runBench was given to hand the scenes, for the run: null on a page that gave none. */
+let benchMusic: BenchMusic | null = null;
+
+/** Sets the music hooks the scenes use (runBench does, from its options); null for none. */
+export function setBenchMusic(music: BenchMusic | null): void {
+  benchMusic = music;
+}
+
+/** Day 1's noon, base-noon's own hour: a base piece is wanted by day in the Yard, urgency 0 across the window and the 135 s after it (see basePhase). */
+const BASE_MUSIC_AT: TimePoint = { day: 1, phase: 'day', t: CONFIG.DAY / 2 };
+
+/**
+ * base-music (W-MU; rulings R43, R44): the base music's own cost, for the graphics session's timing on weak machines,
+ * music on against music off. The player settles at the spawn in the Yard at noon and stands there. With music on, `set`
+ * makes a piece due at once (BenchMusic.dueNow) while the loader is still held (the page holds the run's own arm for a
+ * scene flagged holdsMusicArm, benchHoldsMusicArm), so it starts as soon as it has loaded. On the timed window's first
+ * frame `each` reads the start state and lifts the hold (BenchMusic.arm), which the game's next frame answers by arming
+ * the loader: the arm, the fetch and the decode of one piece fall inside the window, then its steady play.
+ * - Each piece's stamps (PieceLoader.stamps) are read every frame: a fetchedAt or decodedAt that was null at the window's
+ *   first frame and is set now is kept as ms into the window, and so is the frame the director's playingPiece goes from
+ *   null to a piece. All three are on one clock, performance.now() (the stamps' own), counted from the window's first
+ *   frame, the one that lifts the hold: about one frame after the bench's own window start, and the play is read at the
+ *   frame that saw it, not at the director's call.
+ * - The mark (markMs) is the frame that saw the decode, at gate-out's midpoint (splitMark: see gateOutPhase), on the
+ *   bench's frame clock (rAF), not on performance.now(). The decode's own continuation task runs between frames, and
+ *   lengthens interval k - 1 (the frame before the one that saw it), so what it costs the main thread can land in
+ *   worstOtherMs, not in the jump row, which is frame k: the director's play and the voice it builds.
+ * - The off arm runs the same window and lifts the hold too (the loader arms; music off wants nothing), and never calls
+ *   dueNow. The sound is read at the window's first frame and after it: either arm is void unless both are running, and
+ *   music on with nothing decoded in the window is void too. No double quote in the verdict (the BENCH line's JSON travels in a log).
+ * - The noon start puts the 135 s the graphics session stays on after the window across CONFIG.RUNNERS.back (about 445 s):
+ *   the speed-up begins there, but a player in the Yard has the base cue throughout, and the director's `quiet` is set
+ *   only on coming home from the maze, so a base piece in the Yard plays on (pinned in benchBaseMusic.test.ts).
+ * - Run only when named (?bench=1&scene=base-music: benchScenes). `each` makes no object a frame: the stamps are read
+ *   from the loader's own, and the start flags are kept in arrays made once, in `set`.
+ */
+export function basePhase(): Phase {
+  let audio: Game['audio'] | null = null;
+  let hook: BenchMusic | null = null;
+  /** Per piece: whether its bytes (fetchedAt) and its decode (decodedAt) were stamped at the window's first frame (1) or not (0). */
+  let wasFetched = new Uint8Array(0), wasDecoded = new Uint8Array(0);
+  /** The timed frames seen, the window times (ms) of the last two, and the window's start (performance.now() ms). */
+  let seen = 0, prev = 0, prev2 = 0, startAt = 0;
+  /** The sound's state at the window's first frame (null before it): with the one after the window, both must be running. */
+  let startState: string | null = null;
+  /** Whether a piece was already playing at the window's first frame (then none starts in it). */
+  let wasPlaying = false;
+  /** The mark for splitMark (Infinity: none), the piece that loaded (-1: none) and its times (ms into the window, -1: none). */
+  let markAt = Infinity, piece = -1, fetchedMs = -1, decodedMs = -1, playMs = -1;
+  const music = (): 'on' | 'off' => (audio?.musicEnabled ? 'on' : 'off');
+  const sound = (): string => audio?.state ?? 'none';
+  const ms = (v: number): string => (v < 0 ? 'none' : `${Math.round(v)}ms`);
+  return {
+    name: 'base-music',
+    timedOnly: true,
+    holdsMusicArm: true,
+    markMs: () => markAt,
+    note: () => `music=${music()} sound=${sound()} piece=${piece < 0 ? 'none' : piece} fetched=${ms(fetchedMs)} decoded=${ms(decodedMs)} playing=${ms(playMs)}`,
+    verdict() {
+      const on = music() === 'on', state = sound();
+      const head = `music ${music()}, sound ${state}: `;
+      const line =
+        decodedMs < 0
+          ? `${head}no base piece decoded${on ? ' in the window' : ', as music off has it'}`
+          : `${head}base piece ${piece}: fetched at ${ms(fetchedMs)}, decoded at ${ms(decodedMs)}, playing at ${ms(playMs)} into the window (the jump row above is the decode's frame)`;
+      const from = startState ?? 'none';
+      let voided: string | null = null;
+      if (hook === null) voided = 'the page gave the scene no music hooks (BenchOptions.music)';
+      else if (from !== 'running' || state !== 'running') {
+        voided =
+          `the sound was ${from} at the window's start and ${state} after it, not running throughout: the piece's fetch, decode` +
+          ' and play are not on a running audio thread in all these frames, so neither arm compares (a bench Chrome needs' +
+          ' --autoplay-policy=no-user-gesture-required)';
+      } else if (on && decodedMs < 0) voided = 'music on, but no base piece decoded in the window';
+      return { line, voided };
+    },
+    set(game) {
+      audio = game.audio;
+      hook = benchMusic;
+      seen = prev = prev2 = startAt = 0;
+      startState = null;
+      wasPlaying = false;
+      markAt = Infinity;
+      piece = fetchedMs = decodedMs = playMs = -1;
+      wasFetched = new Uint8Array(hook?.count ?? 0);
+      wasDecoded = new Uint8Array(hook?.count ?? 0);
+      game.clock.jumpTo(BASE_MUSIC_AT);
+      at(game, 0, 6, 0, 0); // the spawn, in the Yard, as base-noon has it
+      if (hook && game.audio.musicEnabled) hook.dueNow(); // the piece is wanted and due while the loader is still held
+    },
+    each(game, progress) {
+      const m = hook;
+      if (m === null) return;
+      const now = progress * PHASE_MS;
+      if (seen++ === 0) {
+        startAt = performance.now();
+        startState = game.audio.state;
+        wasPlaying = m.playing() !== null;
+        for (let i = 0; i < m.count; i++) {
+          wasFetched[i] = m.stamps(i).fetchedAt === null ? 0 : 1; // a stamp from before the window is not the window's
+          wasDecoded[i] = m.stamps(i).decodedAt === null ? 0 : 1;
+        }
+        m.arm(); // last: the game's next frame arms the loader
+      } else {
+        for (let i = 0; i < m.count; i++) {
+          if (piece >= 0 && i !== piece) continue; // one piece loads at a time (R37)
+          const stamped = m.stamps(i);
+          if (fetchedMs < 0 && wasFetched[i] === 0 && stamped.fetchedAt !== null) {
+            piece = i;
+            fetchedMs = Math.max(0, stamped.fetchedAt - startAt);
+          }
+          if (decodedMs < 0 && wasDecoded[i] === 0 && stamped.decodedAt !== null) {
+            piece = i;
+            decodedMs = Math.max(0, stamped.decodedAt - startAt);
+            markAt = (prev2 + prev) / 2; // as gate-out's build: on neither of the callbacks either side, whatever the rounding
+          }
+        }
+        if (playMs < 0 && !wasPlaying && m.playing() !== null) playMs = performance.now() - startAt;
+      }
+      prev2 = prev;
+      prev = now;
+    },
+  };
+}
+
+/**
+ * The scenes run only when named, never in PHASES' run, whose scenes, order and numbers W1 and W2 compare: gate-out and
+ * base-music. A page names one with ?bench=1&scene=<name> (benchScenes), and it runs alone.
+ */
+export const NAMED_SCENES: readonly Phase[] = [/* @__PURE__ */ gateOutPhase(), /* @__PURE__ */ basePhase()]; // pure: a build that never reads NAMED_SCENES drops the scenes
+
+/**
+ * Whether the page names a scene that holds the run's own music arm back (Phase.holdsMusicArm): main.ts holds it before
+ * it starts the run, so the scene can lift it inside its timed window (BenchMusic.arm). False for no scene or any other.
+ */
+export function benchHoldsMusicArm(search: string): boolean {
+  const name = new URLSearchParams(search).get('scene');
+  return NAMED_SCENES.some((p) => p.name === name && p.holdsMusicArm === true);
+}
+
+/**
+ * The scenes a bench page runs: PHASES itself when it names none (no ?scene=), or the one of NAMED_SCENES that ?scene=
+ * names, alone; null for any other name (PHASES' scenes lean on the ones before them, so none of them runs alone).
+ */
+export function benchScenes(search: string): readonly Phase[] | null {
+  const name = new URLSearchParams(search).get('scene');
+  if (name === null) return PHASES;
+  const scene = NAMED_SCENES.find((p) => p.name === name);
+  return scene ? [scene] : null;
+}
+
 /** What the page logs after `BENCH `: the start, each scene and what each was drawn with, in the order of PHASES. */
 export interface BenchReport {
   preset: string;
@@ -988,6 +1267,8 @@ export interface BenchOptions {
   watch: StartWatch;
   /** The graphics values in force now (GraphicsController.effective). */
   effective(): Readonly<Effective>;
+  /** The page's music, for a scene that times it (base-music): given on the dev server only (main.ts). */
+  music?: BenchMusic;
 }
 
 /**
@@ -1035,13 +1316,28 @@ export async function collectCourse(course: Course, stats: FrameStats & { drawn:
  * PHASE_MS (story: over its own course, collectCourse). Logs `BENCH {preset, start, phases, checks, lines}`, shows the
  * same rows on the page (showResult), and returns the scenes.
  */
-export async function runBench(game: Game, { preset, watch, effective }: BenchOptions): Promise<PhaseReport[]> {
+export async function runBench(game: Game, options: BenchOptions): Promise<PhaseReport[]> {
+  setBenchMusic(options.music ?? null); // for the scenes that read it
+  try {
+    return await runScenes(game, options);
+  } finally {
+    // However the run ended (a throw in prepareBench, measureStart, a scene's `set`, or a scene that never reached its
+    // window's first frame), the page's music hold is lifted: the page's music is never left dead. After a run that did
+    // lift it, the hook only clears a flag that is already clear: it arms nothing itself (main.ts's hook).
+    benchMusic?.arm();
+  }
+}
+
+/** runBench's run of the scenes, apart so that runBench lifts the music hold whatever this does. */
+async function runScenes(game: Game, { preset, watch, effective }: BenchOptions): Promise<PhaseReport[]> {
   prepareBench(game); // before the first frame, which is when the story cues the trailer
   const start = await measureStart(watch, performance.now());
   const phases: PhaseReport[] = [];
   const checks: PhaseCheck[] = [];
   const { renderer } = game.view;
-  for (const phase of PHASES) {
+  const scenes = benchScenes(location.search); // PHASES, unless the page names a scene run only when named (gate-out)
+  if (!scenes) console.error(`[shiftwall] bench: ?scene= must be ${NAMED_SCENES.map((p) => p.name).join(' or ')}, or left out for every scene`);
+  for (const phase of scenes ?? []) {
     await phase.set(game);
     const each = phase.each && ((p: number): void => phase.each?.(game, p));
     await collect(SETTLE_MS, phase.timedOnly ? undefined : each);

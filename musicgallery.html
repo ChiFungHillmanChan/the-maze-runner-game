@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shiftwall · Music gallery</title>
+    <link rel="icon" href="data:," />
+    <style>
+      /* A plain page for listening, in Look A's colours and fonts (the tokens and fonts come in from src/dev/musicGallery.ts);
+         the game's own page rules are not loaded, so this page scrolls and takes clicks as any page does. */
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--c-panel); color: var(--c-text); font: 17px/1.5 var(--font-ui); }
+      main { max-width: 780px; margin: 0 auto; padding: 24px 16px 96px; }
+      fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+      h1 { font: 600 34px/1.2 var(--font-serif); margin: 0 0 4px; color: var(--c-accent); }
+      h2 { font: 600 26px/1.2 var(--font-serif); margin: 0 0 12px; color: var(--c-accent); }
+      p { margin: 0 0 12px; color: var(--c-muted); }
+      section { background: var(--c-panel-2); border: 1px solid var(--c-line); border-radius: 8px; padding: 20px; margin: 20px 0; }
+      .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0; }
+      button { font: 600 17px var(--font-ui); min-height: 52px; padding: 8px 20px; border-radius: 8px; border: 1px solid var(--c-line); background: var(--c-button); color: var(--c-text); cursor: pointer; }
+      button:hover:not(:disabled) { background: var(--c-button-hover); }
+      button:disabled { opacity: 0.45; cursor: default; }
+      button.on { background: var(--c-accent-bg); border-color: var(--c-accent); color: var(--c-accent-text); }
+      button.big { min-height: 72px; font-size: 22px; padding: 12px 28px; }
+      button.zone { min-width: 76px; }
+      button:focus-visible, input:focus-visible { outline: 3px solid var(--c-accent); outline-offset: 2px; }
+      .go { background: var(--c-accent); color: var(--c-ink); border-color: var(--c-accent); }
+      .go:hover:not(:disabled) { background: var(--c-day); }
+      label.slider { display: grid; grid-template-columns: 170px 1fr 120px; gap: 12px; align-items: center; margin: 12px 0; }
+      label.slider output { text-align: right; font-variant-numeric: tabular-nums; color: var(--c-accent-text); }
+      input[type=range] { width: 100%; height: 32px; accent-color: var(--c-accent); }
+      .hint { font-size: 15px; color: var(--c-faint); margin: 4px 0 0; }
+      #status { position: sticky; top: 0; z-index: 2; background: var(--c-cover); border: 1px solid var(--c-line); border-radius: 8px; padding: 10px 16px; margin: 16px 0; font-size: 16px; }
+      #status div { margin: 2px 0; }
+      #status b { color: var(--c-accent); font-weight: 600; }
+      .piece { display: grid; grid-template-columns: auto 1fr auto; gap: 8px 14px; align-items: center; padding: 12px 0; border-top: 1px solid var(--c-line); }
+      .piece:first-of-type { border-top: 0; }
+      .piece .name { font-weight: 600; }
+      .piece .by { color: var(--c-muted); font-size: 15px; }
+      .piece .clock { color: var(--c-accent-text); font-variant-numeric: tabular-nums; font-size: 15px; }
+      .piece .keep { display: flex; gap: 8px; align-items: center; color: var(--c-muted); font-size: 15px; }
+      .piece .keep input { width: 22px; height: 22px; accent-color: var(--c-accent); }
+      .piece.playing { background: rgba(212, 171, 90, 0.12); margin: 0 -12px; padding-left: 12px; padding-right: 12px; border-radius: 6px; }
+      #picked { margin-top: 12px; color: var(--c-accent-text); }
+      @media (max-width: 560px) { label.slider { grid-template-columns: 1fr; gap: 2px; } label.slider output { text-align: left; } }
+    </style>
+  </head>
+  <body>
+    <!-- A dev-only page for listening (src/dev/musicGallery.ts): the maze music by zone and urgency, and the base pieces.
+         No WebGL. The build keeps only index.html. -->
+    <main id="app"></main>
+    <script type="module" src="/src/dev/musicGallery.ts"></script>
+  </body>
+</html>

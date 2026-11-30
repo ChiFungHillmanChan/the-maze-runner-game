@@ -672,12 +672,12 @@ test('legacy v1 save is noticed, not loaded or removed', () => {
 
 const DEFAULTS = {
   sensitivity: CONFIG.SETTINGS.sensitivity, invertY: CONFIG.SETTINGS.invertY, volume: CONFIG.SETTINGS.volume, quality: CONFIG.SETTINGS.quality,
-  guideTrail: CONFIG.SETTINGS.guideTrail,
+  guideTrail: CONFIG.SETTINGS.guideTrail, musicOn: CONFIG.SETTINGS.musicOn, music: CONFIG.SETTINGS.music,
 };
 
 test('settings round trip under their own key', () => {
   const kv = mem();
-  const s: Settings = { sensitivity: 1.75, invertY: true, volume: 0.3, quality: 'low', guideTrail: false };
+  const s: Settings = { sensitivity: 1.75, invertY: true, volume: 0.3, quality: 'low', guideTrail: false, musicOn: false, music: 0.25 };
   expect(saveSettings(kv, s)).toBe(true);
   expect(JSON.parse(kv.getItem(SETTINGS_KEY)!)).toEqual(s);
   expect(loadSettings(kv)).toEqual(s);
@@ -714,10 +714,10 @@ test('graphics setting defaults to auto and round-trips', () => {
   }
   for (const quality of ['medium', 'HIGH', '', 1, null, true, ['low'], { tier: 'low' }]) {
     kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 2, invertY: true, volume: 0.4, quality }));
-    expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true }); // only that field defaults
+    expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music }); // only that field defaults
   }
   kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 2, invertY: true, volume: 0.4 })); // saved before the setting existed
-  expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true });
+  expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music });
 });
 
 test('the guide trail setting defaults to on and round-trips; anything not a boolean is on', () => {
@@ -733,6 +733,33 @@ test('the guide trail setting defaults to on and round-trips; anything not a boo
     kv.setItem(SETTINGS_KEY, JSON.stringify({ ...DEFAULTS, guideTrail }));
     expect(loadSettings(kv)).toEqual(DEFAULTS);
   }
+});
+
+test('settings saved before music load with music on at its default', () => {
+  const kv = mem();
+  kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 1, invertY: false, volume: 0.4, quality: 'auto' }));
+  expect(CONFIG.SETTINGS.musicOn).toBe(true);
+  expect(loadSettings(kv)).toMatchObject({ volume: 0.4, musicOn: true, music: CONFIG.SETTINGS.music });
+  expect(defaultSettings()).toMatchObject({ musicOn: true, music: CONFIG.SETTINGS.music });
+});
+
+test('bad music values fall back to the defaults', () => {
+  const kv = mem();
+  for (const [musicOn, music] of [['yes', 2], [1, -0.1], [null, 'loud'], [[true], null], [undefined, 'NaN']] as const) {
+    kv.setItem(SETTINGS_KEY, JSON.stringify({ ...DEFAULTS, musicOn, music }));
+    expect(loadSettings(kv)).toEqual(DEFAULTS);
+  }
+  kv.setItem(SETTINGS_KEY, JSON.stringify({ ...DEFAULTS, musicOn: false, music: 2 })); // each field on its own
+  expect(loadSettings(kv)).toEqual({ ...DEFAULTS, musicOn: false });
+  kv.setItem(SETTINGS_KEY, JSON.stringify({ ...DEFAULTS, musicOn: 'yes', music: 0 }));
+  expect(loadSettings(kv)).toEqual({ ...DEFAULTS, music: 0 });
+});
+
+test('the music settings round-trip', () => {
+  const kv = mem();
+  expect(saveSettings(kv, { ...DEFAULTS, musicOn: false, music: 0.25 })).toBe(true);
+  expect(JSON.parse(kv.getItem(SETTINGS_KEY)!)).toMatchObject({ musicOn: false, music: 0.25 });
+  expect(loadSettings(kv)).toEqual({ ...DEFAULTS, musicOn: false, music: 0.25 });
 });
 
 test('a dawn autosaves while the run plays, every dawn: the run has no last one', () => {
