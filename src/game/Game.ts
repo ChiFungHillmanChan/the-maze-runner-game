@@ -755,8 +755,9 @@ export class Game {
     const input = this.input.poll(); // polled while paused too, so nothing queues up for the resume
     this.frameInput = input;
     if (this.opts.settings.invertY) input.lookDY = -input.lookDY;
-    // E or Esc (Use or Pause in touch mode) puts the mission board away, as Done and M end the map pen, and takes the
-    // mouse back: the board holds the run, so this is heard paused, and the press goes no further.
+    // E or Esc puts the mission board away, as Done and M end the map pen, and takes the mouse back: the board holds the
+    // run, so this is heard paused, and the press goes no further. In touch mode Pause does it: it is the one control
+    // left up under the board (controlsShown's 'board' set; Use is away), beside its own Close and a tap off the sheet.
     if (this.ui.missionBoard.isOpen && (input.interact || input.pause)) {
       this.ui.missionBoard.close();
       this.control.requestLock();
@@ -926,15 +927,16 @@ export class Game {
   /**
    * The duty board read (DutyHost.openBoard): the mission board opens over the run on the story's board (StorySystem
    * boardView) with `today`, what the duty board says, and tonight's first two lines from the Chart House board, under
-   * the day and the gates (boardHeading). The journal and the Chart House board are put away first; the mouse is freed
-   * so Pin and Close can be clicked, and the run is held under it (controlHooks).
+   * the day and the gates (boardHeading). The journal and the Chart House board are put away first, and the mini map
+   * with them (GameUi.openMissionBoard); the mouse is freed so Pin and Close can be clicked, and the run is held under
+   * it (controlHooks).
    */
   private openMissionBoard(today: string): void {
     const tp = this.clock.timePoint();
     const tonight = boardLines(this.runnerSystem.knowledge(tp).board, tp, this.world).slice(0, 2).join(' ');
     this.ui.journal.close();
     this.ui.board.close();
-    this.ui.missionBoard.open(this.storySystem.boardView(today, tonight), boardHeading(tp));
+    this.ui.openMissionBoard(this.storySystem.boardView(today, tonight), boardHeading(tp));
     this.control.freeLock();
   }
 

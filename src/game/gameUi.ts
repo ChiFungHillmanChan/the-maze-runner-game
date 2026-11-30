@@ -347,6 +347,16 @@ export class GameUi {
   }
 
   /**
+   * The mission board (spec 9.8), open on `view` under `heading`. The mini map goes from this frame, as it does for the
+   * Chart House board: its corner covers the sheet's, and in touch mode it takes the taps meant for the sheet's Close.
+   * The board holds the run, so the next map step, once it is shut, brings the mini map back.
+   */
+  openMissionBoard(view: MissionBoardView, heading: string): void {
+    this.missionBoard.open(view, heading);
+    this.miniMap.show(false);
+  }
+
+  /**
    * A scene is filmed (on) or over: on, the board is put away and the mini map hidden at once, and the map steps keep
    * it hidden while held; off, the next map step shows it again. Only a change does anything, so Game can say it every
    * frame.
@@ -432,7 +442,7 @@ export class GameUi {
     const own = this.mapReveal ? seen : memory;
     this.journal.setGlow(this.glow);
     if (this.journal.isOpen) this.journal.render(world, seen, run, player, k, livingRows(peopleRows(people, tp.day), people), tp, own, this.storyView);
-    const mini = miniMapShown(known.stage, this.journal.isOpen || this.board.isOpen || this.mapHeld);
+    const mini = miniMapShown(known.stage, this.journal.isOpen || this.board.isOpen || this.missionBoard.isOpen || this.mapHeld);
     this.miniMap.show(mini);
     if (mini) {
       const a = this.miniArgs;

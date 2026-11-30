@@ -4,8 +4,9 @@ import { FingerTracker, crouchLabel, touchFrame, zoneAt, type ControlsShown, typ
 // Touch mode's controls over the view: a floating stick in the left part of the screen, look anywhere else, and the
 // Use, Crouch, Lantern, Journal and Pause buttons; Use also counts while held (a duty's hold step). While a scene plays
 // only the Skip button is up, held to skip, under the scene's own skip hint and ring. While the gun is up (the 'aim'
-// set) Fire stands where Crouch was, the stick, Crouch and Lantern go, and a drag anywhere off a button looks. The rules
-// live in game/touch.ts; this is their DOM.
+// set) Fire stands where Crouch was, the stick, Crouch and Lantern go, and a drag anywhere off a button looks. While the
+// mission board is read (the 'board' set) only Pause is up, over the board. The rules live in game/touch.ts; this is
+// their DOM.
 
 type Tap = keyof TouchTaps;
 
@@ -130,14 +131,17 @@ export class TouchSource implements TouchInput {
   }
 
   /**
-   * Puts up all the controls, only Skip (a scene), the gun's set (Fire, Use, Journal and Pause) or none. Every change
-   * lets go of every finger, so nothing walks on into a scene and a Skip finger still down never carries out of one.
+   * Puts up all the controls, only Skip (a scene), the gun's set (Fire, Use, Journal and Pause), only Pause (the
+   * mission board: the layer's `touch-board` class lifts it over the board and lets every other finger through to it,
+   * 09-touch.css) or none. Every change lets go of every finger, so nothing walks on into a scene and a Skip finger
+   * still down never carries out of one.
    */
   show(which: ControlsShown): void {
     if (which === this.shown) return;
     this.shown = which;
     this.root.hidden = which === 'none';
     this.root.classList.toggle('touch-filming', which === 'skip');
+    this.root.classList.toggle('touch-board', which === 'board');
     const aim = which === 'aim';
     this.root.classList.toggle('touch-aim', aim);
     this.fire.hidden = !aim;
@@ -172,7 +176,7 @@ export class TouchSource implements TouchInput {
 
   private readonly onDown = (e: PointerEvent): void => {
     e.preventDefault();
-    if (e.button !== 0 || this.shown === 'skip') return; // in a scene the stick and look are not there
+    if (e.button !== 0 || this.shown === 'skip' || this.shown === 'board') return; // in a scene, or under the mission board, the stick and look are not there
     // Drawn either way: landing again under a stale pointerId lets go of what that finger held, even when refused.
     // With the gun up there is no stick: a drag anywhere off a button looks.
     const zone = this.shown === 'aim' ? 'look' : zoneAt(e.clientX, this.root.clientWidth);

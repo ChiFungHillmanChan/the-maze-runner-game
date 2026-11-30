@@ -244,6 +244,9 @@ const fakes = vi.hoisted(() => {
     openBoard(view: BoardView, tp: TimePoint): void {
       this.board.open(boardLines(view, tp, this.run.world));
     }
+    openMissionBoard(view: MissionBoard['view'], heading: string): void {
+      this.missionBoard.open(view, heading);
+    }
     overlayKeys(): boolean {
       return true;
     }

@@ -186,6 +186,7 @@ function panelControl() {
   const input = { locked: true, flush() {}, requestLock: () => void s.asked++ };
   const ui = {
     journal: { drawing: false }, exitPanel, setTouch() {}, touchSource: { engaged: false, show() {}, release() {} }, pageOverlay: { isOpen: false },
+    missionBoard: { isOpen: false },
   };
   const host = {
     input, ui, audio: { suspend() {}, resume() {} }, hooks: { menuOpen: () => false, onPause() {} }, status: () => 'playing', escaping: () => false,
@@ -350,7 +351,7 @@ function heldControl() {
   const input = { locked: true, flush() {}, requestLock: () => void s.asked++ };
   const ui = {
     journal: { drawing: false }, exitPanel: { isOpen: false, winning: false }, setTouch() {}, touchSource: { engaged: false, show() {}, release() {} },
-    pageOverlay: { isOpen: false },
+    pageOverlay: { isOpen: false }, missionBoard: { isOpen: false },
   };
   const paused: (string | null)[] = [];
   const host = {

@@ -498,6 +498,41 @@ test("with the gun up the run plays on the 'aim' set; a pause still hides it, an
   expect(controlsShown(false, null, false, true)).toBe('none'); // desktop: the mouse fires
 });
 
+test("under the mission board only Pause is up (the 'board' set), so the board never rests on its Close button alone (UI-1)", () => {
+  // The board holds the run as a menu does (Game controlHooks): RunControl says it is the board that is open.
+  expect(controlsShown(true, 'menu', false, false, true)).toBe('board');
+  expect(controlsShown(true, 'menu', false, false, false)).toBe('none'); // settings, the exit panel, an ending's card
+  expect(controlsShown(true, 'menu', false)).toBe('none'); // board defaults to false
+  expect(controlsShown(false, 'menu', false, false, true)).toBe('none'); // desktop: Esc
+  // On the frame it opened the run still plays, and under any other pause the board's own rule does not speak.
+  expect(controlsShown(true, null, false, false, true)).toBe('all');
+  expect(controlsShown(true, 'focus', false, false, true)).toBe('none');
+  expect(controlsShown(true, 'scene', false, false, true)).toBe('skip');
+  // The layer: up, marked `touch-board` (CSS leaves only Pause, over the board), and a tap on Pause comes through once.
+  const doc = { createElement: () => new FakeEl(doc) };
+  const ui = new FakeEl(doc);
+  const touch = new TouchSource(ui as unknown as HTMLElement);
+  const root = ui.kids[0], pause = root.find('touch-pause');
+  touch.show('all');
+  expect([root.hidden, root.has('touch-board')]).toEqual([false, false]);
+  touch.show('board');
+  expect([root.hidden, root.has('touch-board'), root.has('touch-filming'), root.has('touch-aim')]).toEqual([false, true, false, false]);
+  pause.dispatchEvent(pointer('pointerdown', 5));
+  expect(touch.poll().pause).toBe(true);
+  expect(touch.poll().pause).toBe(false);
+  // A thumb elsewhere neither walks nor looks: the run is held, and the layer takes no finger of its own there.
+  root.dispatchEvent(pointer('pointerdown', 8, 50, 300));
+  root.dispatchEvent(pointer('pointermove', 8, 50, 200));
+  root.dispatchEvent(pointer('pointerdown', 9, 600, 300));
+  root.dispatchEvent(pointer('pointermove', 9, 650, 300));
+  expect(touch.poll()).toMatchObject({ forward: 0, lookDX: 0, pause: false });
+  expect(root.find('touch-stick').hidden).toBe(true);
+  touch.show('all'); // the board shut
+  expect([root.hidden, root.has('touch-board')]).toEqual([false, false]);
+  touch.show('none');
+  expect(root.hidden).toBe(true);
+});
+
 test("the 'aim' set: Fire is up and a tap on it fires once; no stick, Crouch or Lantern, and a drag anywhere looks", () => {
   const doc = { createElement: () => new FakeEl(doc) };
   const ui = new FakeEl(doc);

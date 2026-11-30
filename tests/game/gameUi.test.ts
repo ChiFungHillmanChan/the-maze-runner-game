@@ -492,6 +492,23 @@ test('the mini map hides on the frame the board opens, and comes back with the n
   expect(mini.shown.at(-1)).toBe(true);
 });
 
+test('the mini map hides as the mission board opens, stays hidden under it, and is back on a map tick once it is shut (UI-1)', () => {
+  const { ui, mini } = boardUi();
+  const board = ui.missionBoard as unknown as InstanceType<typeof fakes.MissionBoard>;
+  ui.stepMap(0.3, DUSK);
+  expect(mini.shown.at(-1)).toBe(true);
+  // E on the duty board: in touch mode the mini map takes taps and would stand over the sheet's Close.
+  ui.openMissionBoard(EMPTY_BOARD, 'Day 8 · gates closing');
+  expect(board.isOpen).toBe(true);
+  expect(mini.shown.at(-1)).toBe(false);
+  // The board holds the run, so no map step comes under it; one that did would not bring the mini map back.
+  ui.stepMap(0.3, { ...DUSK, t: 6 });
+  expect(mini.shown.at(-1)).toBe(false);
+  board.close(); // Close, E, Esc, Pause or a tap beside the sheet
+  ui.stepMap(0.3, { ...DUSK, t: 7 });
+  expect(mini.shown.at(-1)).toBe(true);
+});
+
 test('a scene hides the mini map and closes the board at once, and the mini map is back on the next tick after it (holdMap)', () => {
   const { ui, board, mini, viewAt } = boardUi();
   ui.stepMap(0.3, DUSK);

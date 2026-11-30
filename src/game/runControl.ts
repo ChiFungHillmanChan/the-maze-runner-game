@@ -201,7 +201,7 @@ export class RunControl {
       if (soundOff) audio.suspend();
       else audio.resume();
     }
-    ui.touchSource.show(controlsShown(this.touch, reason, ui.journal.drawing, this.h.armed?.() ?? false));
+    ui.touchSource.show(controlsShown(this.touch, reason, ui.journal.drawing, this.h.armed?.() ?? false, ui.missionBoard.isOpen));
     return reason;
   }
 
