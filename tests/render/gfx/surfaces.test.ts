@@ -8,7 +8,7 @@ import { PAINT_NAMES, paintAll, type PaintKey } from '../../../src/render/gfx/pa
 import {
   SET_ANISOTROPY, Surfaces, sessionSurfaces, uploadCost, type LayeredSet, type SurfaceSet,
 } from '../../../src/render/gfx/surfaces';
-import { PainterError, TextureBank, type BankDeps, type PaintWorker } from '../../../src/render/gfx/textureBank';
+import { PainterError, TextureBank, UPLOADS_PER_DRAW, type BankDeps, type PaintWorker } from '../../../src/render/gfx/textureBank';
 import { disposeObjects } from '../../../src/render/scene';
 
 /** While on, testlayers' painter throws: a layered set whose paint fails at one size only. */
@@ -239,6 +239,25 @@ test('with the renderer, a frame uploads exactly the cost it is given, whether t
   await paint('testbig@256'); await paint('check@32');
   expect(await uploadsPerFrame(3)).toEqual([6, 0, 0]); // six maps of 0.25
   expect(big.map.image.width).toBe(256);
+});
+
+test("#114: new bytes go into a fresh GPU texture, never one the queued draws use: each texture's dispose comes just before its upload; High's 1024² map goes alone in its draw", async () => {
+  // Lane kit-alloc's finding for the 357 to 410 ms texSubImage2D in the uncapped bench on High: the upload writes into a
+  // GL texture three made a moment before (dispose frees the old one; initTexture makes this size's, then fills it),
+  // so it is not an implicit sync on a texture in use. The trace has the wait in Chrome's client, under the upload:
+  // CommandBufferProxyImpl::WaitForToken, 368.5 ms (tokens 2126 to 2168): the 4 MB of bytes need room in its transfer
+  // buffer, which frees only as the deep uncapped queue ahead drains. A cure stages the bytes (row bands into a pixel
+  // buffer over frames, then one GPU-side copy); this pins what it starts from.
+  const { bank, paint, drawFrames } = rig();
+  const surfaces = new Surfaces('high', bank), s = surfaces.set('check'), log: string[] = [];
+  const maps: THREE.Texture[] = [s.map, s.normalMap!, s.roughnessMap!], name = (t: THREE.Texture) => `map ${maps.indexOf(t)}`;
+  for (const t of maps) t.addEventListener('dispose', () => log.push(`dispose ${name(t)}`));
+  surfaces.useRenderer({ initTexture: (t: THREE.Texture) => { log.push(`upload ${name(t)} ${(t.image as { width: number }).width}`); t.onUpdate?.(t); } });
+  await paint('check@64'); await drawFrames(4);
+  expect(log).toEqual(['dispose map 0', 'upload map 0 64', 'dispose map 1', 'upload map 1 64', 'dispose map 2', 'upload map 2 64']);
+  // A High maze set's map is 1024 x 1024, 4 MB: it costs 4 of a draw's 2, so it is the draw's one upload.
+  expect(uploadCost(1024, 1024)).toBe(4);
+  expect(uploadCost(1024, 1024)).toBeGreaterThan(UPLOADS_PER_DRAW);
 });
 
 test('High, Low, High in separate ticks while the first landing waits in the pacer: only the last landing is taken, each texture once', async () => {
