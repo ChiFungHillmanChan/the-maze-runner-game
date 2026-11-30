@@ -173,7 +173,7 @@ test('gate-out marks the maze music\'s first play: the frame whose game callback
       expect(builtAt - CROSS_MS).toBeLessThan(PLACE_HOLD * 1000 + 3 * (1000 / 30)); // the game sees a frame's walk in the next
     }
   }
-});
+}, 15_000); // about 2 s here and 6 s on a GitHub runner, past vitest's 5 s default
 
 test('gate-out\'s verdict: the build\'s frame and its nodes on a row of its own; music off builds none and stands; music on with none is void', () => {
   // Music on: the crossing, the build's window time and its nodes; the row stands.
@@ -232,7 +232,7 @@ test('gate-out\'s verdict: the build\'s frame and its nodes on a row of its own;
   const again = playWindow(phase, on, () => 1000 / 60);
   expect(on.audio.mazeBuiltAt).not.toBe(stale); // stamped anew
   expect(splitMark(again, phase.markMs!())).toEqual({ markMs: BUILD_MS, worstOtherMs: 1000 / 60 });
-});
+}, 15_000); // about 2 s here and 6 s on a GitHub runner, past vitest's 5 s default
 
 test('gate-out (M3): music on, the sound running throughout, but no maze bank built in the window: void, and it says so', () => {
   const g = gateGame();
