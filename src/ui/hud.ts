@@ -49,6 +49,11 @@ export interface HudState {
   task?: TaskPanelState | null;
   /** True while the story holds the night (the final run): the clock's countdown line hides. Absent means false. */
   clockHeld?: boolean;
+  /**
+   * The pinned mission's line under the Today card: `★★★ Late from the maze`, and where it is, `↗ Ivo's cache · 40 m`,
+   * or null. Absent or null hides it (GameUi gives none while the card already speaks for that mission).
+   */
+  pin?: { text: string; where: string | null } | null;
 }
 
 /**
@@ -121,7 +126,8 @@ function ringPoint(f: number): string {
  * The in-game HUD, in corner stacks (spec §5.3): each is a flex column, so a part that hides closes its stack up and
  * nothing is placed by adding up the sizes of the parts above it.
  * - Top left (`.hud-stack-tl`): the clock chip (sun dial, the day, and the countdown to the next change), the Today card
- *   (ui/guideCard: what to do now, how and where), today's duty, and then the task panel (TaskHud mounts itself there).
+ *   (ui/guideCard: what to do now, how and where), the pinned mission's one line, today's duty, and then the task panel
+ *   (TaskHud mounts itself there).
  * - Top centre: the compass strip, on its own.
  * - Top right (`.hud-stack-tr`): pages held, then the mini map (MiniMap mounts itself there).
  * - The prompt group (`.hud-prompt-group`), 22% up the screen: the story's meter above the interaction prompt, whose
@@ -146,6 +152,7 @@ export class Hud {
   private readonly hideFill: HTMLElement;
   private readonly crouchEl: HTMLElement;
   private readonly dutyEl: HTMLElement;
+  private readonly pinEl: HTMLElement;
   private readonly card: GuideCard;
   private readonly storyMeter: HTMLElement;
   private readonly storyMeterLabel: HTMLElement;
@@ -159,7 +166,7 @@ export class Hud {
   /** What is on screen now, so unchanged values skip the DOM. */
   private shown = {
     strip: '', day: -1, hand: '', moon: false, pages: -1, stamina: '', fed: false, hide: '', crouched: false, duty: null as string | null,
-    prompt: null as string | null, countdown: null as string | null, warn: false,
+    pin: null as string | null, prompt: null as string | null, countdown: null as string | null, warn: false,
     meterLabel: null as string | null, meterFill: -1, items: null as string | null,
   };
 
@@ -221,9 +228,11 @@ export class Hud {
     day.append(svg, clockText);
 
     this.card = new GuideCard(doc);
+    this.pinEl = div(doc, 'hud-pin hud-chip');
+    this.pinEl.hidden = true;
     this.dutyEl = div(doc, 'hud-duty hud-chip');
     this.dutyEl.hidden = true;
-    topLeft.append(day, this.card.root, this.dutyEl);
+    topLeft.append(day, this.card.root, this.pinEl, this.dutyEl);
 
     this.pagesText = div(doc, 'hud-pages hud-chip');
     topRight.append(this.pagesText);
@@ -311,6 +320,12 @@ export class Hud {
     }
 
     this.card.update(s.guide ?? null, s.where ?? null, s.task ?? null);
+
+    const pin = s.pin ? (s.pin.where === null ? s.pin.text : `${s.pin.text} · ${s.pin.where}`) : null;
+    if (pin !== shown.pin) {
+      this.pinEl.textContent = (shown.pin = pin) ?? '';
+      this.pinEl.hidden = pin === null;
+    }
 
     const story = s.story;
     const items = story?.items ?? null;

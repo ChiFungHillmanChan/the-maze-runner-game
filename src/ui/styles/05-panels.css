@@ -121,6 +121,142 @@
   display: none;
 }
 
+/* The mission board (spec 9.8), read at the duty board: a sheet like the Chart House board's, with the warnings, the
+   main mission, the requests, and today's and tonight's lines. It holds the run and takes the mouse (its Pin and Close
+   buttons), so it receives pointer events; its body scrolls when the cards are more than the screen. Plain for now: the
+   owner's UI pass restyles it. */
+.mission-board {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-journal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(56px + var(--safe-top)) var(--safe-right) calc(12px + var(--safe-bottom)) var(--safe-left);
+  box-sizing: border-box;
+  pointer-events: auto;
+}
+
+.mission-board[hidden] {
+  display: none;
+}
+
+.mission-board-sheet {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 92vw);
+  max-height: 100%;
+  box-sizing: border-box;
+  padding: 14px 22px 14px;
+  background: var(--c-paper-3);
+  color: var(--c-ink);
+  border-radius: var(--r-1);
+  box-shadow: var(--sh-journal-sheet);
+  font: 15px / 1.4 var(--font-serif);
+  overflow-wrap: anywhere;
+}
+
+.mission-board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--c-journal-rule);
+}
+
+.mission-board-heading {
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+.mission-board-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.mission-board-close,
+.mission-card-pin {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 4px 14px;
+  border: 0;
+  border-radius: var(--r-1);
+  background: var(--c-button);
+  color: var(--c-text);
+  cursor: pointer;
+  font: 600 13px var(--font-ui);
+}
+
+.mission-board-close:hover,
+.mission-card-pin:hover {
+  background: var(--c-button-hover);
+}
+
+.mission-board-close:focus-visible,
+.mission-card-pin:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
+}
+
+.mission-board-label {
+  margin: 8px 0 2px;
+  font: 600 11px var(--font-ui);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
+.mission-card {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--c-journal-rule);
+  border-radius: var(--r-1);
+}
+
+.mission-card.warning {
+  border-color: var(--c-danger);
+  border-left-width: 4px;
+}
+
+.mission-card-stars {
+  color: var(--c-accent-bg);
+  letter-spacing: 0.1em;
+}
+
+.mission-card-title {
+  font-weight: 600;
+}
+
+.mission-card-who,
+.mission-card-where,
+.mission-card-when,
+.mission-card-reward {
+  font: 13px / 1.35 var(--font-ui);
+  opacity: 0.75;
+}
+
+.mission-card-pin {
+  margin-top: 6px;
+}
+
+.mission-card-pinned {
+  margin-top: 6px;
+  font: 600 12px var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
+.mission-board-empty {
+  margin-bottom: 8px;
+  font-style: italic;
+  opacity: 0.7;
+}
+
 /* The exit panel takes the mouse, so it is the one overlay that receives pointer events. */
 .exit-panel {
   position: absolute;
