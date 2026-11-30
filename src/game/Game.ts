@@ -841,7 +841,10 @@ export class Game {
     // Seated, nobody walks: the stick is hers (the move call below zeroes the walk and keeps the look).
     const free = this.ui.overlayKeys(input) && !hidden && !this.truck.seated;
     const look = LOOK_RATE * this.opts.settings.sensitivity;
-    if (rules.armed) this.stepArmed(input, free, look); // stage 6: the gun up at the exit, the look alone
+    // GM-3: no shot under what hides the world, as no Use is offered there (`covered`, below). The journal keeps the
+    // pointer lock, so a click on it is Fire.
+    const sees = !(this.ui.board.isOpen || this.ui.missionBoard.isOpen || this.ui.journal.isOpen);
+    if (rules.armed) this.stepArmed(input, free && sees, look); // stage 6: the gun up at the exit, the look alone
     else {
       stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false, crouch: false }, hidden ? NO_BOXES : boxes, dt, look);
       this.ui.gun.show(null);

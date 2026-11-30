@@ -3997,6 +3997,38 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       expect(went(r)).toEqual({ book: [6], reloads: 0, end: [[6, false, true]], slot: false });
     });
   });
+
+  describe('GM-3: with the gun up, no shot under what hides the world', () => {
+    test('Fire under the open journal or the Chart House board is no shot, no bullet and no kick, as no Use is offered there; put away, the next press fires', () => {
+      const gun = { bullets: 20, targets: [] as ShotTarget[] };
+      fakes.story.make = () => [{
+        id: 'gun', step() {}, rules: (): Partial<StoryRules> => ({ pace: 0, sprint: false, armed: true }), hud: () => ({ gun }),
+      } satisfies Beat];
+      const r = rig(), g = r.game, p = g.player;
+      r.tick(0);
+      r.tick();
+      const fire = vi.spyOn(g.storySystem, 'fire');
+      const press = (): number => {
+        const pitch = p.pitch;
+        r.input.next = { fire: true };
+        r.tick();
+        return p.pitch - pitch;
+      };
+      r.ui.journal.isOpen = true; // Tab at the stand, to check a name: the pointer stays locked, so a click is Fire
+      expect([press(), fire.mock.calls.length]).toEqual([0, 0]);
+      r.ui.journal.isOpen = false;
+      r.ui.board.open([]);
+      expect([press(), fire.mock.calls.length]).toEqual([0, 0]);
+      r.ui.board.close();
+      expect(press()).toBeCloseTo(GUN_RECOIL);
+      expect(fire).toHaveBeenCalledTimes(1);
+      r.ui.journal.isOpen = true; // the look still turns under it, as the walk does on any day
+      const yaw = p.yaw;
+      r.input.next = { lookDX: 50 };
+      r.tick();
+      expect(p.yaw).toBeCloseTo(yaw + 50 * LOOK_RATE * SETTINGS.sensitivity);
+    });
+  });
 });
 
 describe('stage 10, Task 9: the player walks the burrow below', () => {
