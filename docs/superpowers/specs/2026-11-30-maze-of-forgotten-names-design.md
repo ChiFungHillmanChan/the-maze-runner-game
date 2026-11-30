@@ -1,12 +1,13 @@
 # The Maze of Forgotten Names: the whole-game redesign (design)
 
-Date: 2026-11-30. Status: draft, waiting for the owner's approval.
+Date: 2026-11-30. Status: draft, waiting for the owner's approval. Merged the same day with the parked missions and endings design of 2026-11-28.
 
-This document turns Shiftwall into **The Maze of Forgotten Names** (Chinese title 《忘名迷宮》). It replaces the parked missions and endings design of 2026-11-28 (`2026-11-28-missions-and-endings-design.md`). It leaves the UI/UX direction (Lantern & Paper, `2026-11-29-uiux-lantern-paper-design.md`) and the graphics work as they are.
+This document turns Shiftwall into **The Maze of Forgotten Names** (Chinese title 《忘名迷宮》). It takes in the parts of the parked missions and endings design of 2026-11-28 (`2026-11-28-missions-and-endings-design.md`) that still fit, such as the mission board, the mission graph and failure missions, and drops the rest. Section 16 lists what came across and what was dropped. It leaves the UI/UX direction (Lantern & Paper, `2026-11-29-uiux-lantern-paper-design.md`) and the graphics work as they are.
 
-The owner and Claude designed it together over seven rounds of questions, in Cantonese, on a private design page. Every decision below says who made it:
+The owner and Claude designed it together over eight rounds of questions, in Cantonese, on a private design page. Every decision below says who made it:
 
 - **(owner)** means the owner chose or accepted it.
+- **(owner, 2026-11-28)** means the owner decided it for the 2026-11-28 design, and it still holds here.
 - **(Claude's call)** means Claude filled a gap. The owner can change any of these; they are all listed again in section 14.
 
 ---
@@ -26,12 +27,19 @@ The owner and Claude designed it together over seven rounds of questions, in Can
 - **Every one of the 20 people has a story:** who they were outside, what they can do once they remember, and what their Husk holds (owner).
 - **The world feels "a bit GTA" (owner):** some things can be broken, and an old truck can be fixed and driven.
 - **The tone is frightening by night and warm by day, with a little sadness running through it (owner).**
+- **A mission board in the base and a pinned card on the HUD,** so a player always knows what to do next, where, and why (owner, 2026-11-28; 9.8).
+- **A failure is a mission too (owner, 2026-11-28).** A failed mission opens a mission of its own instead of a dead end (9.5).
+- **Hidden missions:** feats a player discovers, kept in the journal (owner, 2026-11-28; 9.7).
+- **Difficulty from simple to hard,** shown as stars on each mission card (owner, 2026-11-28).
 
 ### Non-goals
 
 - **No narrator (owner, round 1).** The story is carried by the people, missions, exploration and the endings, as the game plays today.
 - **No rewind and no memory wipe (owner, round 2).** After an ending you keep playing to find more.
 - **No real physics.** Breaking things is done with scripted swaps (Claude's call; see 11.1).
+- **Zones only look different (owner, 2026-11-28).** There is nothing new to learn in each zone, and the controls are the same everywhere.
+- **The forecast stays as it is (owner, 2026-11-28).** Pell and Ivo know how the walls will move and tell you; you never work it out yourself.
+- **No hunger meter and no fatigue meter.** The owner removed hunger on 2026-11-28. Dropping the fatigue meter is Claude's call (9.5).
 
 ### Anti-goals: a failure even if everything works
 
@@ -39,6 +47,11 @@ The owner and Claude designed it together over seven rounds of questions, in Can
 - **Copying The Stanley Parable.** We borrow its idea of many endings with consequences, never its scenes, lines or characters (owner).
 - **Graphic self-harm** (owner; see 10.6).
 - **A game that burns weak machines.** The phone and iPad budgets in today's README still apply.
+- **A vague mission.** A card that does not say what to do, where, and by when is a bug (2026-11-28).
+- **Waiting on the calendar.** A fast player never ends a day with nothing new on the board (2026-11-28; 9.3).
+- **An unwinnable run.** No ending, failure or choice may leave the exit or a needed fragment out of reach (2026-11-28).
+- **Endings that repeat at you.** Dying for the twentieth time must not replay a long movie (2026-11-28; 10.1).
+- **Film scenes (2026-11-28).** No ending shows Husks storming the base, and none shows someone pushed out of a gate at dusk.
 
 ## 3. Constraints
 
@@ -47,6 +60,9 @@ The owner and Claude designed it together over seven rounds of questions, in Can
 - **The repo is public.** Never commit secrets, local paths or usernames. Never push or merge to `main` unless the owner asks. Work on a branch and open a PR. Nothing ships or deploys unless the owner starts it.
 - **Steam:** the store page and the start screen must declare violence and suicide content (owner).
 - **Other work is in flight.** The graphics session is restyling how the people look (see the people mockups under `2026-11-30-people-gta/`), and some files are shared hot spots, `src/ui/menus.ts` among them. Coordinate before you touch them.
+- **The story code stays pure (2026-11-28).** `src/story/**` is scanned by `tests/purity.test.ts`, randomness goes only through `rngFor`, and the same seed gives the same game.
+- **Who owns the story code.** In the 2026-11-28 design, the story code (`src/story/**`, `src/game/story.ts`, `storyHost.ts` and the lines) belonged to the story session. Check who owns it before the plan touches it.
+- **Every new action also works by touch,** through Use (E), the journal or a tap (2026-11-28). The gun and the truck need their own touch controls (15).
 
 ## 4. Approaches
 
@@ -66,7 +82,7 @@ The owner talked about outcomes and left the how to Claude, so the pick below is
 
 - **The maze is a very old living thing (owner).** Its walls are stone wrapped round roots, and at night they grow and turn like plants. This is today's shifting walls, given a reason.
 - **The scale, the zones A to F and the day and night clock stay as they are today (Claude's call).**
-- **The maze lives on memories and wants 20 people (owner).** It keeps swallowing people until it has 20 (owner, round 8): you are the 18th, Tove the 19th on day 18, and Arlo the 20th on day 34. The exit comes after day 40, so by then there are always 20.
+- **The maze lives on memories and wants 20 people (owner).** It keeps swallowing people until it has 20 (owner, round 8): you are the 18th, Tove the 19th and Arlo the 20th. Both newcomers arrive before the exit opens (9.3), so at the exit there are always 20.
 - **When one is lost,** whether they leave, die or are shot, the maze swallows a stranger to make up the number. This only ever happens in ending movies, because nobody dies before the exit (7.1).
 - **The heart:** the first root, planted by the maker (5.5), lies under today's sealed zone (owner, round 8). The exit door stays where it is today, in the sealed block's outer wall. The Husks' burrows lead down to the heart (Claude's call), which is how ending 13 opens the way to ending 7.
 
@@ -74,14 +90,16 @@ The owner talked about outcomes and left the how to Claude, so the pick below is
 
 - **There is no cage (owner).** The maze swallows people who are lost: on a road, in a forest, anywhere. They wake up inside with their memories eaten. They are ordinary people, not figures from history (owner).
 - **You wake in the maze, and the base people find you (owner, story map).**
-- **Newcomers:** the two people who arrive later (Tove on day 18, Arlo on day 34) are strangers the maze swallows. You can be the first to reach one, which is ending 17.
+- **Newcomers:** the two people who arrive later, Tove and Arlo, are strangers the maze swallows. When they come is in 9.3. You can be the first to reach one, which is ending 17. Otherwise a wayfinder finds them at a gate at dawn, and you are the one who greets them (2026-11-28).
 - **Supplies:** the base no longer gets a cage drop every seventh day. The maze also swallows wrecks, buses, boats and planes (owner), and some of them bring stores with them (Claude's call). This keeps today's seven-day supply rhythm.
 
 ### 5.3 The base
 
 - **The base is built from wrecks the maze swallowed: buses, boats and planes (owner).** Its layout, fields, pen and buildings stay as today (Claude's call), re-dressed to match.
-- **Rook's three rules stay (Claude's call):** be friendly, everyone has a duty, never go into the maze.
-- **The wayfinders add a fourth rule:** the gun comes out only once the exit is known and it is time to leave (owner).
+- **No "three rules" (owner, 2026-11-28).** Three rules belong to the films. Rook gives one custom of this place instead: **the dusk count.** At dusk everyone comes to the fire and is counted, and a missing name is said aloud once (2026-11-28).
+  - It suits a maze of forgotten names (Claude's call). The count is always 20, the 21st figure of ending 19 appears at it, and it sets up the roll call at the exit.
+  - Why nobody goes into the maze is left to Mara on the first night (2026-11-28).
+- **The wayfinders keep one rule of their own:** the gun comes out only once the exit is known and it is time to leave (owner).
 
 ### 5.4 Memory fragments
 
@@ -99,6 +117,16 @@ The owner talked about outcomes and left the how to Claude, so the pick below is
 ### 5.6 Tone
 
 The days are warm, with work, meals, the evening fire and people slowly remembering. The nights are frightening, with walls moving and Husks hunting. Underneath both runs a quiet sadness: everyone here has lost something, and the maze exists because someone could not let go (owner).
+
+### 5.7 The burrow (2026-11-28's "roots below", re-cut; Claude's call)
+
+The 2026-11-28 design took you down in the cage to a cave of roots where Husks grow. There is no cage now, so the same place is reached the way ending 13 already says: by following a Husk home.
+
+- **What it is:** a dark cave of roots under the maze, where Husks are born. Sleeping Husks lie in the roots, and noise and light wake them (2026-11-28).
+- **How you get in:** follow a Husk back to its burrow before dawn. Doing it unseen is ending 13. Once ending 13 is in the book, the burrow leads on to the heart under the sealed zone (ending 7).
+- **What you do there:** keep your lantern's oil, keep quiet, and find your way back up (2026-11-28).
+- **How big:** one short playable stretch, about five minutes; the builder sets the length (2026-11-28). There is no save below. Dying there is ending 10.
+- **Its cost:** it is a new playable space. It must hold the phone frame-rate budgets.
 
 ## 6. People
 
@@ -147,8 +175,8 @@ Names are base names. Some are linked to the ending that reveals them.
 | 15 | Dace | woodcutter's hand | sound recordist | hears the maze (whisperer) | a recording he never played | first to notice the 21st at the dusk count | 19 |
 | 16 | Lio | builder's hand, driver | bus driver | **the only one who can drive** | his last night bus | | own mission |
 | 17 | Wren | farmer's hand | retired gardener | grows things, knows every root | a garden maze she once tended | it is the garden where the maker's child was lost | 20 |
-| 18 | Tove | cook's hand, arrives day 18 | delivery rider | runs errands, remembers addresses | her last delivery | comes from the same place as you | 17 |
-| 19 | Arlo | herder's hand, arrives day 34 | vet student | cares for and treats animals | the last exam he never finished | | own mission |
+| 18 | Tove | cook's hand, arrives later (9.3) | delivery rider | runs errands, remembers addresses | her last delivery | comes from the same place as you | 17 |
+| 19 | Arlo | herder's hand, arrives later (9.3) | vet student | cares for and treats animals | the last exam he never finished | | own mission |
 | 20 | Hollis | longest in the base (new) | the maker's partner, the child's father | repairs old things | why he brought the gun | one of the first people; owns the gun; stayed behind once | 4, 12, 20 |
 
 ### 6.4 Mara and the false name (owner)
@@ -208,7 +236,7 @@ Lio, a former bus driver, is the only person who can drive. Once the truck is fi
 
 ## 9. Story structure: four chapters (owner)
 
-The main line runs from waking up to the exit. The day ranges below come from today's acts, kept as a guide (Claude's call).
+The main line runs from waking up to the exit. The day ranges below come from today's acts and are only a guide (Claude's call). What actually moves the story on is what you do (9.3).
 
 | Chapter | Days (a guide) | Today's act | What happens |
 |---|---|---|---|
@@ -223,7 +251,7 @@ The main line runs from waking up to the exit. The day ranges below come from to
 ### 9.1 Today's story beats (owner, round 8)
 
 **Kept:**
-- The Ivo rescue, but Ivo cannot die in it (7.1).
+- The Ivo rescue, but Ivo cannot die in it (7.1). If it fails he comes home badly hurt, and his map tube is left where he fell (9.5).
 - The three whisperers holding two pages, which are now two of your memory fragments.
 - The six-glyph panel on the exit door, spelled by your six fragments.
 - Rook's council, where the base decides to leave.
@@ -231,6 +259,144 @@ The main line runs from waking up to the exit. The day ranges below come from to
 **Changed:**
 - **Opening the sealed door.** Today you burn a Husk and carry its core to the socket. Only the gun can kill a Husk now, so instead you burn the right root wall. Ending 15 is burning the wrong one.
 - **The final night run,** where everyone runs to the exit in a column while Husks pick people off, becomes the exit scene of 8.1.
+
+### 9.2 The main missions (2026-11-28's list, re-cut into the four chapters; Claude's call)
+
+Titles are working titles; the writer may rename them. ★ is difficulty.
+
+**Chapter 1, Waking (★–★★)**
+1. **Found.** You wake in a corridor, and people from the base find you and bring you in (a scene).
+2. **Settle in.** Talk to Rook and hear about the dusk count (5.3). The walk round the base stays optional.
+3. **The first night.** The scream, and Mara on why nobody goes out (a scene, not a card).
+4. **Earn your place.** Work a duty beside three different people.
+5. **The wayfinder trial.** Mara's sprint along the wall. The name flash stays (owner, 2026-11-28). Passing it ends with the box scene of 8, where the five of you key the password.
+
+**Chapter 2, Remembering (★★–★★★)**
+6. **The first run.** Out with Mara into zone A.
+7. **Today's run** (daily, every wayfinder day). Run your zone and be home by dusk.
+8. **Memory missions** (19 of them, as request cards; 6.2 and 9.6).
+9. **Late from the maze,** the Ivo rescue. It has two outcomes, `home` and `hurt`:
+   - `home`: Ivo gives his forecast (map stage 2), as today.
+   - `hurt`: this opens **Ivo's map tube** (9.5).
+10. **The newcomer** (a request, for Tove and later for Arlo; 5.2). Reaching one first is ending 17.
+11. **The old truck** (a request). Gather the parts and fix it with Ewan and Lio (11.2).
+
+**Chapter 3, The exit (★★★–★★★★)**
+12. **The whisperers.** Overhear them, as today. You get their two fragments in one of two ways, which are the two outcomes:
+    - `trust`: they give them to you, as today;
+    - `confront`: you take them by confronting them, as today.
+13. **Get ready.** Ewan makes a firebrand. Pell and Bram work out which root wall seals the zone.
+14. **The root wall.** Burn the right one, and the sealed zone opens. Burning a wrong one is ending 15.
+15. **The six glyphs** and **the exit door,** as today.
+16. **The box.** With the exit found, the wayfinders open the box, and you learn the rule of twenty.
+
+**Chapter 4, The bullets (★★★★★)**
+17. **The council.** Rook's council, where the base decides to leave.
+18. **The exit.** The 20 Husks come, and you spend the bullets (8.1).
+
+### 9.3 Pacing (2026-11-28)
+
+- **No day windows.**
+  - Today's `CONFIG.STORY.windows` go: the rescue on day 15, the whisperers on day 20 and the council on day 40.
+  - Phase 3's `MAP.pellDay` (day 22) goes too.
+- **A main mission opens the morning after the one before it is done.** Each day still has room for runs and requests, and there is always one main card on the board.
+- **Places still matter.** The rescue starts only out on your own run, and the council only in the base.
+- **The newcomers arrive by progress as well as by day (Claude's call).** This keeps the count at 20 for a fast player:
+  - Tove comes on day 18 or at the dawn chapter 3 opens, whichever is first.
+  - Arlo comes on day 34 or at the dawn after the root wall burns, whichever is first.
+
+  So both are in the base before the exit. The 2026-11-28 design let Arlo miss a fast run; with the rule of twenty he can't.
+- **Length.** The exit comes 7–9 hours into a first run (10.1). Memory missions, requests and hidden missions fill the rest.
+
+### 9.4 Missions as a graph (2026-11-28; the owner picked this approach then)
+
+Today `src/story/missions.ts` is a list: each mission is done or not, opens on a day, and needs earlier missions. It becomes a **graph of missions with outcomes**.
+
+- **Outcomes.**
+  - A mission has one or more outcomes. Each is a named result with its own flag, `m.<id>.<outcome>`; for example, the rescue has `home` and `hurt`.
+  - A mission is done when any of its outcomes is set.
+  - `m.<id>` stays set too, so code and saves that read it keep working.
+- **Needs.**
+  - A mission's needs can name a mission (any outcome), or one outcome of it, such as `rescue:hurt`.
+  - New here (Claude's call): a need can also name an ending in the book, such as `ending:9`. That is how the open story (10.5) reaches missions. For example, the hunt for Mara's real name needs `ending:9`.
+- **Labels.** Each mission has:
+  - a **kind**: `main`, `memory`, `request`, `daily`, `hidden` or `warning`;
+  - **stars** from 1 to 5;
+  - a **where**: a zone, a place in the base, or "anywhere".
+- **One source of truth.** The board, the HUD pin, the journal and the ending triggers all read the graph and the book. Nothing else decides what is open.
+
+### 9.5 Failure missions and warnings
+
+A failure opens a mission instead of a dead end (owner, 2026-11-28):
+
+| Failure | Opens | What it asks |
+|---|---|---|
+| The rescue goes wrong; Ivo is `hurt` | **Ivo's map tube** (★★★) | Go back by day to where he fell and bring his map tube home. Pell reads it with you, which gives the forecast (map stage 2) with no trust jump (2026-11-28). |
+| Ending 9: the known password is wrong | **Who has the false name?** (★★★★; it appears only once ending 9 is in the book) | Find two of the three clues of 8. |
+| Ending 15: the wrong root wall | A hint on **The root wall** card | Wren, who knows every root, points to the right one (Claude's call). |
+| A night spent out in the maze | **Rest** (warning) | Sleep in the shelter tonight. |
+| The base's trust in you is near the floor | **Mend fences** (warning) | Work beside people, bring meals, help with their memories. |
+
+**The two warnings** sit at the top of the board in a warning colour (2026-11-28).
+
+- **Rest (Claude's call; it replaces the 2026-11-28 fatigue meter).**
+  - After a night out in the maze, the board says Rest. There is no fatigue number to watch.
+  - Ignore it two more nights in a row and you reach ending 18, three nights in a row out. So the warning is also the hint.
+  - This keeps the owner's 2026-11-28 idea of an ending for spending too much time in the maze.
+- **Mend fences (2026-11-28; what it does is Claude's call).**
+  - When the base's trust in you, the average across the people, falls near the floor, Rook warns you and Mend fences goes up.
+  - While trust stays that low, nobody offers you a new memory mission, and ending 3 (which needs all four wayfinders' trust) is out of reach.
+  - There is no judgment ending: the 2026-11-28 ending 6 is dropped (16).
+
+### 9.6 Requests and memory missions on the board (2026-11-28)
+
+- **Memory missions show as request cards.** Each person's memory mission (6.2) becomes a card once you have started it. So does the next step of each person's story.
+- **Small daily asks become cards too:** a bowl for someone, herbs for Juno, resin for Ewan.
+- **There are at most three request cards at a time,** so the board stays readable.
+- **A request card names** the person, the thing, the place and the reward: trust, or the skill or perk they remember.
+- **Requests ask only for what the base already makes,** plus single story props. The memory fragments are story props you find in the maze, as Ivo's map tube is. There is no general pick-up system.
+
+### 9.7 Hidden missions (2026-11-28; the list is Claude's call)
+
+- **They don't show until you do one.** After the first, the journal lists the rest as "???", each with a one-line hint.
+- **They are feats, not endings,** and they don't count toward ending 20.
+- **The list:**
+  - **Out all night:** spend a whole night in the maze and see the dawn. It is the first step toward ending 18.
+  - **Never seen:** get both of the whisperers' fragments without being caught listening.
+  - **Quick feet:** pass the wayfinder trial well under the time limit.
+  - **Early out:** reach the exit by a set day.
+  - **Every name:** finish all 19 memory missions.
+- **Dropped from the 2026-11-28 list:**
+  - "Two in one night", because only the gun kills a Husk now;
+  - "Nobody lost", because nobody dies before the exit now;
+  - "Back from the roots", because the burrow (5.7) is ending 13's own.
+
+### 9.8 What the screens must show (2026-11-28)
+
+**How the screens reach the build (owner, 2026-11-28).** This work builds plain, working screens on pure view models, so the game can be played and tested now. Later the owner's Lantern & Paper design replaces how they look. The view models are the contract between the two: the owner's screens read them and change nothing else.
+
+- **The mission board** stands where the duty board stands today, and is read with Use. In order, it shows:
+  - the warnings, if any;
+  - the one main mission: title, stars, what to do, where, and by when;
+  - up to three requests: who, what, where, and the reward;
+  - today's duty or run;
+  - tonight: which zones move and what locks, so a player plans before going out.
+- **The HUD pin** shows one card at a time, in one line, with a direction marker to its place. The main mission is pinned unless the player pins another.
+- **The journal's Missions tab** shows the board's cards, then the done missions with their outcomes ("Late from the maze: hurt"), then the hidden missions.
+- **The endings book** (10.2) sits in the journal and on the title screen.
+- **The ending card** (10.1).
+
+A sketch of the board's content, not its look:
+
+```
+MISSION BOARD                              Day 12 · gates close in 7:20
+! Rest           You spent last night outside. Sleep in the shelter.
+★★★ Main        Bring Ivo's map tube home      Zone C · the stone arch
+★★ Memory       Tamsin: the café's last day    Zone B · a red shop sign
+★ Request        Juno needs 3 bitterleaf        Herb bed
+Today           Your run: zone D, 3 landmarks
+Tonight         Zone C moves · C–D passage locks
+```
 
 ## 10. Endings
 
@@ -246,6 +412,7 @@ The main line runs from waking up to the exit. The day ranges below come from to
    - **After your first final ending, New Game lets you pick the chapter to start in.** The endings book and what it revealed carry over (owner, round 8).
 
    Without the retry and the chapter pick, collecting all 20 endings would take about 60 hours, because the exit comes 7–9 hours into a run. Sorting the endings into ordinary, exit and other final is Claude's call.
+5. **The movie plays in full only the first time (2026-11-28).** After that, the ending is a short card: the title, one line, and how play goes on. This matters most for ending 10.
 
 ### 10.2 The endings book (Claude's call for the form)
 
@@ -341,6 +508,9 @@ The kinds are standard 5, hard 5, bad 5, hidden 4 and true 1. Unless an ending s
 | A cage brings you up into the base | The maze swallows you, you wake inside, and the base people find you |
 | The cage every 7th day with stores, and twice with a newcomer | Swallowed wrecks bring stores; newcomers are swallowed strangers (ending 17) |
 | Runners | Wayfinders |
+| Rook's three rules | The dusk count: everyone at the fire, 20 names, and a missing name said aloud once |
+| Missions open on set days (the rescue on day 15, the whisperers on 20, the council on 40) | A main mission opens the morning after the last one is done |
+| A mission list, each mission done or not | A mission graph with outcomes, a mission board, a HUD pin, failure missions, warnings and hidden missions |
 | Six pages spelling the exit code | Six memory fragments of yours, which still lead to the exit; plus 19 people's fragments |
 | 90 Husks (15 per zone) | 20 Husks, one per person |
 | The sealed zone, whose opening nobody knows | The place over the heart, the first root; the exit door stays in its outer wall |
@@ -359,7 +529,7 @@ The kinds are standard 5, hard 5, bad 5, hidden 4 and true 1. Unless an ending s
 2. The scale, zones and clock stay as today (5.1).
 3. The Husks' burrows lead down to the heart (5.1).
 4. Swallowed wrecks bring the stores (5.2).
-5. Rook's three rules stay (5.3).
+5. The dusk count replaces Rook's three rules (5.3). An earlier draft of this document kept the three rules, which went against the owner's 2026-11-28 decision, so that call is withdrawn.
 6. Your six fragments still lead to the exit (5.4).
 7. Duties, trust, talk, routines and whisperers stay (6.1).
 8. Only the gun kills a Husk (7).
@@ -380,6 +550,18 @@ The kinds are standard 5, hard 5, bad 5, hidden 4 and true 1. Unless an ending s
 23. The garden shape appears only in ending 14's movie, the maze generator is unchanged, and the climb is one short playable route (10.3).
 24. How the truck's gate trap reads (11.2). It is the owner's idea; how it plays out is Claude's reading of the answer.
 
+From merging the 2026-11-28 design:
+
+25. Its main missions re-cut into the four chapters, 18 in all (9.2).
+26. The newcomers arrive by progress or by day, whichever is first (9.3).
+27. A mission can need an ending in the book, such as `ending:9` (9.4).
+28. Ivo's map tube is the failure mission when he comes home hurt (9.5).
+29. Rest replaces the fatigue meter and leads toward ending 18 (9.5).
+30. Low trust stops new memory missions and blocks ending 3; there is no judgment ending (9.5).
+31. The list of hidden missions (9.7).
+32. The burrow is the 2026-11-28 roots below, reached by following a Husk (5.7).
+33. Dropping the false page, the three wrong codes, the cage ride and the other items in 16.
+
 ## 15. Left to the builder
 
 - **Where the work begins.** Plan in playable stages. A sensible order:
@@ -396,5 +578,71 @@ The kinds are standard 5, hard 5, bad 5, hidden 4 and true 1. Unless an ending s
 - **The writing:** each memory mission, the dialogue, and the script of each ending's movie.
 - **The feel:** the gun's aiming and recoil on mouse and on touch, and the truck's handling.
 - **The endings book's UI,** within the Lantern & Paper direction.
-- **Save migration** for runs started before the redesign.
+- **Save migration** for runs started before the redesign. The 2026-11-28 rules are a starting point:
+  - outcome flags are new flags in the same table, and `m.<id>` stays set;
+  - the rescue's `rescue.home` becomes `home`, and `rescue.lost` or `rescue.left` becomes `hurt`;
+  - the whisperers' `page.*` and `confront.*` flags pick `trust` or `confront`;
+  - an open core door counts as the root wall burned.
 - **What a chapter start gives you** (trust, missions done, stores, fields) when a New Game starts at a later chapter. Pick sensible values for each chapter.
+- **The numbers:** the star ratings, the trust floor, the time for Quick feet, and the day for Early out.
+- **The burrow's** layout, length and number of sleeping Husks, within the frame-rate budgets (5.7).
+
+## 16. What came from the 2026-11-28 design
+
+**Taken as it was:**
+- The mission graph with outcomes (9.4), the owner's pick of approach on 2026-11-28.
+- The mission board, the HUD pin and the journal's Missions tab, on pure view models (9.8).
+- Stars for difficulty.
+- Pacing by what you do, not by the day (9.3).
+- The rule that a failure is a mission too, and the two warnings (9.5).
+- Request cards, at most three at a time (9.6).
+- Hidden missions as feats, listed as "???" (9.7).
+- A full movie the first time and a short card after (10.1).
+- No "three rules", but the dusk count (5.3).
+- The non-goals: zones only look different, the forecast stays, and there is no hunger meter.
+- The anti-goals about vague missions, the calendar, unwinnable runs, repeated endings and film scenes.
+- The verification list (17).
+
+**Changed to fit:**
+- **The roots below** became the burrow, which you reach by following a Husk (5.7).
+- **The main mission list** was re-cut into four chapters (9.2).
+- **The rescue's outcomes** `lost` and `left` became `hurt`, and Ivo's map tube follows from it.
+- **The fatigue meter and ending 5, Worn out,** became the Rest warning, which leads toward ending 18.
+- **The trust floor's ending 6, Judged,** became a cost without an ending: no new memory missions and no ending 3.
+- **The hidden missions** were trimmed to five and re-aimed.
+- **Arlo's arrival** no longer depends on the day alone (9.3).
+- **"No new pick-ups in the maze"** now allows the memory fragments as single story props.
+- **The endings collection** is now included in Export (10.2).
+
+**Dropped:**
+- **The cage coming up empty, and riding it down to the roots.** There is no cage.
+- **The Husk's core as the key, the fire trap, "Two in one night" and "Try the trap again".** Only the gun kills a Husk now, and the sealed zone opens by burning the right root wall.
+- **The false page from confronting the whisperers, and ending 7, Betrayed.** The false name of 6.4 already carries "someone lied about the code", and does it better.
+- **Three wrong codes at the panel and ending 8, The maze closes in.** Ending 15 already has the walls growing into the base.
+- **The 2026-11-28 endings as a set,** nine of them, with the slot cleared on a win. They map onto the twenty:
+
+| 2026-11-28 ending | Where it went |
+|---|---|
+| 1 Everyone | 1 All Together |
+| 2 Most of us | 2 Someone Missing |
+| 3 Alone | 5 Alone (now on the stolen-gun line) |
+| 4 Taken | 10 Died in the Maze |
+| 5 Worn out | the Rest warning, leading toward 18 The Maze's Own |
+| 6 Judged | dropped; low trust costs memory missions and ending 3 |
+| 7 Betrayed | dropped; the false name and ending 9 take its place |
+| 8 The maze closes in | 15 The Wrong Wall |
+| 9 Beneath the roots | the burrow (5.7): dying there is 10, and it leads on to 7 |
+
+## 17. Verification (from 2026-11-28, extended)
+
+- **Pure tests for the graph:**
+  - every mission is reachable on every branch;
+  - every failure branch still reaches the exit;
+  - no mission is open with an unmet need;
+  - the board shows things in the right order.
+- **Each ending's trigger is tested on its own.** So are the endings book's storage, Export and Import, and the continue rule for each kind: ordinary, exit retry and New Game.
+- **The exit arithmetic is tested** for each of endings 1, 2, 3, 4 and 8.
+- **The story playthrough suite is redone against the graph,** walking each outcome of each main mission.
+- **The old-save mapping is tested** with saves from before the redesign.
+- **`tests/ip-names.test.ts` still passes** over all the new writing, plus a check that the player never reads "runner" or "cage".
+- **Frame rate:** in the burrow, and at the exit with 20 Husks, on a phone on Low.
