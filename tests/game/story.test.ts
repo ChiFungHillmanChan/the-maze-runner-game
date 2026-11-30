@@ -168,8 +168,8 @@ function rig(o: RigOptions = {}) {
     knowledge: (at: TimePoint) => ({ stage: mapStage(runner, run.coreDoorOpen), memory: new MapMemory(), board: boardAt(at) }),
   };
   const night = {
-    hiddenIn: -1, husks: [] as HuskView[], views() { return this.husks; }, hideHusk: vi.fn(), remove: vi.fn(), repel: vi.fn(), lure: vi.fn(),
-    watch: vi.fn(), setWalls: vi.fn(),
+    hiddenIn: -1, husks: [] as HuskView[], views() { return this.husks; }, hideHusk: vi.fn(), burnHusk: vi.fn(), remove: vi.fn(), repel: vi.fn(),
+    lure: vi.fn(), watch: vi.fn(), setWalls: vi.fn(),
   };
   const cutscene = new Cutscene();
   /** The Chart House board's panel (GameUi.board): the lines it was last opened on, and how often it was opened. */
@@ -463,11 +463,13 @@ test("the Husk the burn names is seen in the fire until the blaze's flash, then 
   r.step();
   expect(r.cutscene.played.at(-1)).toEqual({ id: 'huskBurns', site: { trap } });
   expect(r.night.hideHusk).not.toHaveBeenCalled(); // visible until the scene starts
+  expect(r.night.burnHusk).not.toHaveBeenCalled(); // and not burning yet
   // The scene's own flash says when: the blaze, as the whole dead end goes up.
   const flash = burnHideAt(sceneFor('huskBurns'));
   expect(flash).toBe(sceneFor('huskBurns').cues.find((c) => c.kind === 'flash')!.t);
   expect(flash).toBeGreaterThan(sceneFor('huskBurns').lines[0].t); // after "It's right there"
   r.cutscene.start('huskBurns');
+  expect(r.night.burnHusk).toHaveBeenCalledExactlyOnceWith(3); // held for the burn from the scene's start: its figure burns
   r.system.draw();
   expect(r.night.hideHusk).not.toHaveBeenCalled(); // in the fire for its first line
   r.cutscene.at = flash - 0.05;
@@ -482,6 +484,8 @@ test("the Husk the burn names is seen in the fire until the blaze's flash, then 
   r.cutscene.end();
   r.step(); // the beat's removeHusk comes with this step; the hide is let go of
   expect(r.night.hideHusk).toHaveBeenLastCalledWith(null);
+  expect(r.night.burnHusk).toHaveBeenLastCalledWith(null); // and so is the burn
+  expect(r.night.burnHusk).toHaveBeenCalledTimes(2);
 
   // Skipped before the flash: hidden as the scene ends, so no frame shows it standing in the spent trap.
   p.cues.push([{ kind: 'scene', id: 'huskBurns', site: { trap }, husk: 7 }]);

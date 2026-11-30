@@ -84,7 +84,13 @@ export const CONFIG = {
   },
 
   HUSK: {
-    patrol: 2.5,
+    /** Metres a second a patrol wanders between its random target cells: the heavy stone walk. */
+    patrol: 2.0,
+    /**
+     * Metres a second every other walk short of a chase goes: to a noise or a lure, to each hide spot a search sniffs,
+     * and round the search's centre once they are done.
+     */
+    investigate: 2.5,
     chase: 5.5,
     fovDeg: 100,
     sightLantern: 30,
@@ -95,6 +101,8 @@ export const CONFIG = {
     searchTime: 12,
     sniffTime: 4,
     flushStun: 1.0,
+    /** On spotting the player, seconds the Husk stands to scream before it chases. */
+    spotHold: 1.2,
     /** Seconds a Husk takes to rise out of its burrow (from NIGHTS.riseAt); it hunts only once it is out. */
     emerge: 2,
     /** Seconds between A* repaths while chasing. */

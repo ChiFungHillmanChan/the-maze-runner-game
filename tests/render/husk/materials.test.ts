@@ -4,10 +4,11 @@ import { LOOK_DEVICE } from '../../../src/dev/look';
 import { FOG_FIRST_TONEMAPPING, FOG_TAIL, STOCK_TONEMAPPING } from '../../../src/render/gfx/fogFirst';
 import { presetValues } from '../../../src/render/gfx/settings';
 import { Surfaces, sessionSurfaces } from '../../../src/render/gfx/surfaces';
-import { CORE_AT, CORE_COLOR, CORE_R, HUSK_H, NECK_Y, SH_X, SH_Y } from '../../../src/render/husk/pure/frame';
+import { CORE_AT, CORE_COLOR, CORE_R } from '../../../src/render/husk/pure/frame';
 import { CORE_GONE, CORE_I, CRACK, HALO, coreFade, fogLeft, glowPeak, haloA, holeAt, holeStretch, rootGlow, stoneGlow } from '../../../src/render/husk/pure/glow';
+import { PART } from '../../../src/render/husk/pure/joints';
 import {
-  CORE_FADE, HALO_FOG, HUSK_ATTRS, HUSK_KEYS, HUSK_LOOK, HUSK_RIG, glf, huskHears, huskMaterials, type HuskMaterials,
+  CORE_FADE, HALO_FOG, HUSK_ATTRS, HUSK_JOINTS, HUSK_KEYS, HUSK_LOOK, glf, huskHears, huskMaterials, type HuskMaterials,
 } from '../../../src/render/husk/materials';
 import { fixtureLayout } from '../../../src/render/maze/pure/layout';
 import { CANYON, layoutTexture, mazeMaterials } from '../../../src/render/maze/stone';
@@ -162,97 +163,103 @@ describe('the programs', () => {
   });
 });
 
-describe('the rig', () => {
-  test('the stone, the root and their shadow move by one rig: HUSK_RIG after common in each program, reading aRig, aLimb, aLean', () => {
+describe('the rig: each vertex moves with its part, by the herd\'s joint texture (lane huskrig)', () => {
+  const OLD = /\b(?:aRig|aLimb|aLean|rigTurn|rigPivot|uArm|uSway|uHead|uMove|uPulse|uTime)\b/;
+
+  test('all five programs fetch their part\'s joint the same way: HUSK_JOINTS after common, uJoints a highp sampler2D, three texelFetch rows at part * 3 + k of the instance\'s row', () => {
     const m = huskMaterials();
-    expect(HUSK_ATTRS).toEqual({ limb: 'aLimb', lean: 'aLean', core: 'aCore' });
-    for (const a of [`attribute vec4 aRig;`, `attribute vec4 ${HUSK_ATTRS.limb};`, `attribute vec4 ${HUSK_ATTRS.lean};`, `attribute float ${HUSK_ATTRS.core};`]) {
-      expect(HUSK_RIG).toContain(a);
-    }
-    expect(HUSK_RIG).toContain('vec3 rigTurn( vec3 q, float ax, float az ) {');
-    expect(HUSK_RIG).toContain('void rigPivot( out vec3 pivot, out vec2 turn ) {');
-    // The declarations only: no statement of main() is in it.
-    const code = uncomment(HUSK_RIG);
-    expect(code).not.toMatch(/\bmain\b|\btransformed\b|\bobjectNormal\b|\bv[A-Z]\w*\s*=/);
+    expect(HUSK_ATTRS).toEqual({ core: 'aCore' }); // the instance's own: the pulse. The pose rides the texture.
+    expect(HUSK_JOINTS).toContain('uniform highp sampler2D uJoints;');
+    const fetch = uncomment(HUSK_JOINTS).replace(/\s+/g, ' ');
+    expect(fetch).toContain('void huskJoint( int part, out vec4 j0, out vec4 j1, out vec4 j2 ) {');
+    expect(fetch).toContain('int x = part * 3;');
+    for (const [k, j] of [['x', 'j0'], ['x + 1', 'j1'], ['x + 2', 'j2']]) expect(fetch).toContain(`${j} = texelFetch( uJoints, ivec2( ${k}, gl_InstanceID ), 0 );`);
+    expect(fetch).toContain('vec3 huskTurn( vec4 j0, vec4 j1, vec4 j2, vec3 v ) { return vec3( dot( j0.xyz, v ), dot( j1.xyz, v ), dot( j2.xyz, v ) ); }');
+    expect(fetch).toContain('vec3 huskMove( vec4 j0, vec4 j1, vec4 j2, vec3 p ) { return huskTurn( j0, j1, j2, p ) + vec3( j0.w, j1.w, j2.w ); }');
+    expect(uncomment(HUSK_JOINTS)).not.toMatch(/\bmain\b|\btransformed\b|\bobjectNormal\b|\bv[A-Z]\w*\s*=/); // declarations only
     for (const x of [m.stone, m.root, m.depth]) {
       const vs = patched(x).vertexShader;
-      expect(vs, x.customProgramCacheKey()).toContain(`#include <common>\n${HUSK_RIG}`);
-      expect(vs.split(HUSK_RIG)).toHaveLength(2); // once
+      expect(vs, x.customProgramCacheKey()).toContain(`#include <common>\nattribute float aPart;`);
+      expect(vs.split(HUSK_JOINTS), x.customProgramCacheKey()).toHaveLength(2); // once
+      expect(vs.indexOf(HUSK_JOINTS)).toBeGreaterThan(vs.indexOf('#include <common>'));
     }
-    // The mockup's figure uniforms are gone: each figure's own numbers ride in its instance's attributes.
+    for (const x of [m.core, m.halo]) expect(x.vertexShader.split(HUSK_JOINTS), x.customProgramCacheKey()).toHaveLength(2);
+    // The old rig is gone from every program: the arms' swing, the sway, the head, the creep's clock.
     for (const x of five(m)) {
       const s = patched(x);
-      expect(s.vertexShader + s.fragmentShader, x.customProgramCacheKey()).not.toMatch(/\b(?:uArm|uSway|uHead|uMove|uPulse|uTime)\b/);
+      expect(s.vertexShader + s.fragmentShader, x.customProgramCacheKey()).not.toMatch(OLD);
     }
+    expect(HUSK_JOINTS).not.toMatch(OLD);
   });
 
-  test('the rig is the mockup\'s, read from the attributes: uArm → aLimb.xy, uSway → (aLean.x, aLean.y, aLimb.z), uHead → (aLimb.w, aLean.z), uTime → aLean.w', () => {
-    const pivot = uncomment(HUSK_RIG).replace(/\s+/g, ' ');
-    expect(pivot).toContain(`pivot = vec3( part * ${glf(SH_X)}, ${glf(SH_Y)}, 0.0 )`);
-    expect(pivot).toContain('turn = vec2( ( part < 0.0 ? aLimb.x : aLimb.y ) * w, part * aLimb.z * w )');
-    expect(pivot).toContain(`pivot = vec3( 0.0, ${glf(NECK_Y)}, 0.0 )`);
-    expect(pivot).toContain('turn = vec2( aLimb.w * w, aLean.z * w )');
-    expect(pivot).toContain('float part = aRig.x, w = aRig.y;');
-    expect(pivot).toContain('abs( part ) > 0.5 && abs( part ) < 1.5');
-    expect(pivot).toContain('else if ( part > 1.5 )');
-    const pos = after(patched(huskMaterials().depth).vertexShader, 'begin_vertex');
-    expect(pos).toContain('transformed = rP + rigTurn( transformed - rP, rT.x, rT.y );');
-    expect(pos).toContain(`float hy = clamp( transformed.y / ${HUSK_H.toFixed(1)}, 0.0, 1.2 );`);
-    expect(pos).toContain('transformed.x += aLean.x * hy * hy;');
-    expect(pos).toContain('transformed.z += aLean.y * hy * hy;');
-    expect(pos).toContain('float cr = aRig.z;');
-    expect(pos).toContain('float ph = aLean.w * 1.6 - aRig.z * 6.0 + aRig.w * 6.283;');
-    expect(pos).toContain('transformed.x += sin( ph ) * 0.03 * cr; transformed.z += cos( ph * 0.8 ) * 0.02 * cr;');
-    expect(pos).toContain('transformed.y += max( 0.0, sin( ph * 0.5 ) ) * 0.012 * cr;');
-    // The turn before the sway, as the mockup's HUSK_VS_POS has them.
-    expect(pos.indexOf('rigTurn(')).toBeLessThan(pos.indexOf('aLean.x * hy * hy'));
-  });
-
-  test('the pivot is worked out in each program\'s position block; the normal turns in stone and root only', () => {
+  test('the stone and the root: the normal turns with the part at beginnormal_vertex, the position moves with it at begin_vertex, both before three\'s instance matrix', () => {
     const m = huskMaterials();
     for (const x of [m.stone, m.root]) {
       const vs = patched(x).vertexShader, normal = after(vs, 'beginnormal_vertex'), pos = after(vs, 'begin_vertex');
-      expect(normal).toContain('vec3 rPn; vec2 rTn; rigPivot( rPn, rTn ); objectNormal = rigTurn( objectNormal, rTn.x, rTn.y );');
-      expect(pos).toContain('vec3 rP; vec2 rT; rigPivot( rP, rT );');
+      expect(normal).toContain('vec4 hJ0, hJ1, hJ2; huskJoint( int( aPart + 0.5 ), hJ0, hJ1, hJ2 );');
+      expect(normal).toContain('vec3 hRestN = objectNormal; objectNormal = huskTurn( hJ0, hJ1, hJ2, objectNormal );');
       expect(normal).not.toContain('transformed');
+      expect(pos).toContain('vec3 hRest = transformed; transformed = huskMove( hJ0, hJ1, hJ2, transformed );');
+      expect(pos).not.toContain('huskJoint('); // fetched once, at the normal
       // beginnormal_vertex comes first in three's standard vertex shader, so the normal is turned before defaultnormal_vertex reads it.
-      expect(vs.indexOf('rigPivot( rPn, rTn )')).toBeLessThan(vs.indexOf('#include <defaultnormal_vertex>'));
-      expect(vs.indexOf('rigPivot( rP, rT )')).toBeLessThan(vs.indexOf('#include <project_vertex>'));
-      expect(added(vs, THREE.ShaderLib.standard.vertexShader), x.customProgramCacheKey()).toEqual(['rPn', 'rTn', 'rP', 'rT']);
+      expect(vs.indexOf('huskTurn( hJ0, hJ1, hJ2, objectNormal )')).toBeLessThan(vs.indexOf('#include <defaultnormal_vertex>'));
+      expect(vs.indexOf('huskMove( hJ0, hJ1, hJ2, transformed )')).toBeLessThan(vs.indexOf('#include <project_vertex>'));
+      expect(added(vs, THREE.ShaderLib.standard.vertexShader), x.customProgramCacheKey()).toEqual(['hJ0', 'hRestN', 'hRest']);
     }
-    const vs = patched(m.depth).vertexShader;
-    expect(after(vs, 'begin_vertex')).toContain('vec3 rP; vec2 rT; rigPivot( rP, rT );');
-    expect(vs).not.toContain('rPn');
-    expect(vs).not.toContain('objectNormal = rigTurn');
-    // Nothing of the patch between `#ifdef USE_DISPLACEMENTMAP` and its `#endif` (three's depth program wraps beginnormal_vertex there).
-    const from = vs.indexOf('#ifdef USE_DISPLACEMENTMAP'), to = vs.indexOf('#endif', from);
-    expect(from).toBeGreaterThan(0);
-    expect(vs.slice(from, to)).toBe(THREE.ShaderLib.depth.vertexShader.slice(
-      THREE.ShaderLib.depth.vertexShader.indexOf('#ifdef USE_DISPLACEMENTMAP'),
-      THREE.ShaderLib.depth.vertexShader.indexOf('#endif', THREE.ShaderLib.depth.vertexShader.indexOf('#ifdef USE_DISPLACEMENTMAP')),
-    ));
-    expect(added(vs, THREE.ShaderLib.depth.vertexShader)).toEqual(['rP', 'rT']);
   });
 
-  test('the shadow follows the idle sway: the depth\'s position block is the stone\'s, word for word, sway and creep included', () => {
+  test('the cracks and the stone\'s grain ride the part: vObj and vObjN are the rest position and normal; the world position (the mist), the lighting and the depth read the posed', () => {
     const m = huskMaterials();
-    const depth = after(patched(m.depth).vertexShader, 'begin_vertex').trim();
-    for (const x of [m.stone, m.root]) expect(after(patched(x).vertexShader, 'begin_vertex').trim().startsWith(depth), x.customProgramCacheKey()).toBe(true);
-    expect(depth).toContain('rigTurn(');
-    expect(depth).toContain('aLean.x * hy * hy'); // the sway
-    expect(depth).toContain('aLean.w * 1.6'); // the creep's clock
-    // What the stone adds after it is its varyings only: it moves nothing the shadow does not.
-    const rest = after(patched(m.stone).vertexShader, 'begin_vertex').trim().slice(depth.length);
-    expect(uncomment(rest)).not.toMatch(/\btransformed(?:\.\w+)?\s*[-+*/]?=[^=]/);
-    expect(rest).toContain('vObj = transformed;');
-    expect(rest).toContain('vObjN = objectNormal;');
-    expect(rest).toContain('vCore = aCore;');
-    expect(rest).toContain('vHW = (');
-    // The depth is three's own, packed as RGBA, with nothing patched in its fragment.
+    for (const x of [m.stone, m.root]) {
+      const s = patched(x), out = after(s.vertexShader, 'begin_vertex');
+      expect(out).toContain('vObj = hRest; vObjN = hRestN; vCore = aCore;');
+      expect(out).toContain('vHW = ( hM * vec4( transformed, 1.0 ) ).xyz;'); // after the move: posed
+      expect(out.indexOf('transformed = huskMove(')).toBeLessThan(out.indexOf('vHW = ('));
+      // The glow reads the rest frame only, against the core's rest place (uCore = CORE_AT): the mockup's aCore, its rest distance.
+      const glow = after(s.fragmentShader, 'emissivemap_fragment');
+      expect(glow).toContain('float hd = distance( vObj, uCore );');
+      expect(glow).toContain('dot( normalize( vObjN ), toC )');
+      expect(s.uniforms.uCore.value.toArray()).toEqual([...CORE_AT]);
+      // The maps are sampled by uv, which is the vertex's own: they ride the part.
+      expect(s.vertexShader).toContain('#include <uv_vertex>');
+    }
+  });
+
+  test('the shadow walks with the figure: the depth fetches and moves the position as the stone does, word for word, and turns no normal', () => {
+    const m = huskMaterials(), vs = patched(m.depth).vertexShader, pos = after(vs, 'begin_vertex');
+    expect(pos).toContain('vec4 hJ0, hJ1, hJ2; huskJoint( int( aPart + 0.5 ), hJ0, hJ1, hJ2 );');
+    expect(pos).toContain('transformed = huskMove( hJ0, hJ1, hJ2, transformed );');
+    expect(after(patched(m.stone).vertexShader, 'begin_vertex')).toContain('transformed = huskMove( hJ0, hJ1, hJ2, transformed );');
+    expect(vs).not.toContain('objectNormal = huskTurn');
+    // Nothing of the patch between `#ifdef USE_DISPLACEMENTMAP` and its `#endif` (three's depth program wraps beginnormal_vertex there).
+    const stock = THREE.ShaderLib.depth.vertexShader, from = vs.indexOf('#ifdef USE_DISPLACEMENTMAP'), to = vs.indexOf('#endif', from);
+    expect(from).toBeGreaterThan(0);
+    expect(vs.slice(from, to)).toBe(stock.slice(stock.indexOf('#ifdef USE_DISPLACEMENTMAP'), stock.indexOf('#endif', stock.indexOf('#ifdef USE_DISPLACEMENTMAP'))));
+    expect(added(vs, stock)).toEqual(['hJ0']);
+    // The depth is three's own, packed as RGBA, with nothing patched in its fragment; its one uniform is the joints'.
     expect(m.depth).toBeInstanceOf(THREE.MeshDepthMaterial);
     expect(m.depth.depthPacking).toBe(THREE.RGBADepthPacking);
     expect(patched(m.depth).fragmentShader).toBe(THREE.ShaderLib.depth.fragmentShader);
-    expect(patched(m.depth).uniforms).toEqual({});
+    expect(Object.keys(patched(m.depth).uniforms)).toEqual(['uJoints']);
+  });
+
+  test('the core and the halo follow the torso\'s joint (the waist\'s), so the chest\'s glow moves with the chest', () => {
+    const { core, halo } = huskMaterials();
+    expect(PART.torso).toBe(1);
+    for (const x of [core, halo]) expect(x.vertexShader, x.customProgramCacheKey()).toContain(`vec4 hJ0, hJ1, hJ2; huskJoint( ${PART.torso}, hJ0, hJ1, hJ2 );`);
+    expect(core.vertexShader).toContain('vec3 transformed = huskMove( hJ0, hJ1, hJ2, position );');
+    expect(core.vertexShader).toContain('vec3 objectNormal = huskTurn( hJ0, hJ1, hJ2, normal );');
+    expect(halo.vertexShader).toContain(`vec3 at = huskMove( hJ0, hJ1, hJ2, vec3( ${CORE_AT.map(glf).join(', ')} ) );`);
+    for (const x of [core, halo]) expect(x.vertexShader).toContain('attribute float aCore;');
+  });
+
+  test('one uniform object, the same in all five programs, is what a herd points at its own joint texture (HuskMaterials.joints)', () => {
+    const m = huskMaterials();
+    expect(m.joints).toEqual({ value: null });
+    for (const x of [m.stone, m.root, m.depth]) expect(patched(x).uniforms.uJoints, x.customProgramCacheKey()).toBe(m.joints);
+    for (const x of [m.core, m.halo]) expect(x.uniforms.uJoints, x.customProgramCacheKey()).toBe(m.joints);
+    const other = huskMaterials(new Surfaces('high', null));
+    expect(other.joints).not.toBe(m.joints); // each set of materials its own
   });
 });
 
@@ -353,10 +360,9 @@ describe('the core and the halo', () => {
     expect(fs).toContain('float f = clamp( dot( n, v ), 0.0, 1.0 );');
     expect(fs).toContain('vec3 c = mix( uCol * 0.5, uCol, f * f ) * uI * vCore;');
     expect(fs).not.toMatch(/vec3\( 1\.0, 1\.0, 0\.92 \)/);
-    // The instance's matrix, and the sway at the core's own height.
+    // The torso's joint (the rig test), then the instance's matrix.
     expect(core.vertexShader).toContain('mvPosition = instanceMatrix * mvPosition;');
-    expect(core.vertexShader).toContain(`float hy = ${CORE_AT[1]} / ${HUSK_H.toFixed(1)};`);
-    expect(core.vertexShader).toContain('transformed.x += aLean.x * hy * hy; transformed.z += aLean.y * hy * hy;');
+    expect(core.vertexShader.indexOf('huskMove(')).toBeLessThan(core.vertexShader.indexOf('mvPosition = instanceMatrix * mvPosition;'));
     expect(core.vertexShader).toContain('vCore = aCore;');
   });
 
@@ -390,7 +396,7 @@ describe('the core and the halo', () => {
     expect(HALO_FOG).toContain(`* ( 1.0 - smoothstep( ${glf(FOG_TAIL.from)}, ${glf(FOG_TAIL.to)}, x ) )`);
     expect(FOG_FIRST_TONEMAPPING).toContain(`smoothstep( ${FOG_TAIL.from.toFixed(2)}, ${FOG_TAIL.to.toFixed(2)}, fogDensity * vFogDepth )`);
     expect(halo.vertexShader).toContain(HALO_FOG);
-    expect(Object.keys(halo.uniforms).sort()).toEqual(['fogColor', 'fogDensity', 'fogFar', 'fogNear', 'uCol', 'uI', 'uSize']);
+    expect(Object.keys(halo.uniforms).sort()).toEqual(['fogColor', 'fogDensity', 'fogFar', 'fogNear', 'uCol', 'uI', 'uJoints', 'uSize']);
     // The shader's own function, run: fogLeft(z, density, FOG_TAIL) times the core's own fade at every depth, through the tail and past it.
     expect(HALO_FOG).toContain('* coreFade( x );');
     expect(halo.vertexShader.indexOf(CORE_FADE)).toBeGreaterThan(0);
@@ -419,7 +425,7 @@ describe('the core and the halo', () => {
     expect(fs.indexOf(CORE_FADE)).toBeLessThan(fs.indexOf('void main()'));
     expect(fs.indexOf('#include <fog_pars_fragment>')).toBeLessThan(fs.indexOf(fade)); // fogDensity and vFogDepth declared
     // No new uniform, define or key: the same five programs (the programs' tests), the core's uniforms as they were.
-    expect(Object.keys(core.uniforms).sort()).toEqual(['fogColor', 'fogDensity', 'fogFar', 'fogNear', 'uCol', 'uI']);
+    expect(Object.keys(core.uniforms).sort()).toEqual(['fogColor', 'fogDensity', 'fogFar', 'fogNear', 'uCol', 'uI', 'uJoints']);
     expect(core.defines ?? {}).toEqual({});
     expect(core.customProgramCacheKey()).toBe(HUSK_KEYS.core);
     // The shader's own function, run, is glow.ts's coreFade at every depth.
@@ -434,7 +440,7 @@ describe('the core and the halo', () => {
     for (const [name, mat, key] of [['stone', m.stone, HUSK_KEYS.stone], ['root', m.root, HUSK_KEYS.root]] as const) {
       const s = patched(mat), fs = s.fragmentShader, glow = after(fs, 'emissivemap_fragment');
       // No new uniform, define or key: the patch's uniforms, three's own define and the key as they were.
-      expect(Object.keys(s.uniforms).sort(), name).toEqual(['uCore', 'uCoreI', 'uDim', 'uGlow', 'uGlowCol', 'uMist', 'uMistColor']);
+      expect(Object.keys(s.uniforms).sort(), name).toEqual(['uCore', 'uCoreI', 'uDim', 'uGlow', 'uGlowCol', 'uJoints', 'uMist', 'uMistColor']);
       expect(mat.defines, name).toEqual({ STANDARD: '' });
       expect(mat.customProgramCacheKey(), name).toBe(key);
       // The fade on the glow's clamped sum, once, then the sum into the emissive: the same factor the core's light takes.
@@ -516,7 +522,7 @@ describe('the core and the halo', () => {
     const pull = vs.indexOf('c.xyz += normalize( - c.xyz ) * min( 0.4, d * 0.5 );');
     for (const line of ['vStretch = d / z;', 'vDir = c.xy', 'vHole = ', 'vAtt = haloFog( z );']) expect(vs.indexOf(line), line).toBeLessThan(pull);
     expect(vs).toContain('vUv = uv * 2.0 - 1.0; c.xy += vUv * uSize;');
-    expect(vs).toContain(`vec3 at = vec3( ${CORE_AT.map((x) => (Number.isInteger(x) ? `${x}.0` : String(x))).join(', ')} );`);
+    expect(vs).toContain(`vec3 at = huskMove( hJ0, hJ1, hJ2, vec3( ${CORE_AT.map((x) => (Number.isInteger(x) ? `${x}.0` : String(x))).join(', ')} ) );`); // on the chest (the rig's test)
     expect(vs).toContain('c = instanceMatrix * c;');
     // The pure twin.
     expect(holeStretch(0, 0, -10)).toBe(1);

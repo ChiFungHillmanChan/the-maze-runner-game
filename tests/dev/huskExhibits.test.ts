@@ -25,7 +25,9 @@ import { loadKit } from '../../src/render/kitLoad';
 import { HERD_NAME, type HuskHerd } from '../../src/render/husk/herd';
 import { HUSK_ATTRS } from '../../src/render/husk/materials';
 import { BURY, CORE_AT, CORE_COLOR, CORE_R } from '../../src/render/husk/pure/frame';
-import { EXHIBIT_CLOCK, EXHIBIT_PULSE, SPLAY, idleLayer, idlePhase, type Idle } from '../../src/render/husk/pure/rig';
+import { POSED_FLOATS, restJoints } from '../../src/render/husk/pure/joints';
+import { P } from '../../src/render/husk/pure/motion';
+import { EXHIBIT_CLOCK, EXHIBIT_PULSE } from '../../src/render/husk/pure/rig';
 import { composeCorridor } from '../../src/render/maze/compose';
 import { buildHideSpots, buildPage } from '../../src/render/props';
 import { VIEW_FOV, disposeObjects, viewFar } from '../../src/render/scene';
@@ -59,8 +61,8 @@ function herdIn(root: THREE.Object3D): THREE.Group {
 }
 const stoneOf = (h: THREE.Object3D): THREE.InstancedMesh => h.getObjectByName(`${HERD_NAME}:stone`) as THREE.InstancedMesh;
 
-/** Slot `i` of the herd `h`: where it stands and turns, and its rig. */
-function slot(h: THREE.Object3D, i: number): { x: number; y: number; z: number; yaw: number; limb: number[]; lean: number[]; core: number } {
+/** Slot `i` of the herd `h`: where it stands and turns, its joint texture row (lane huskrig) and its core. */
+function slot(h: THREE.Object3D, i: number): { x: number; y: number; z: number; yaw: number; joints: number[]; core: number } {
   const stone = stoneOf(h), m = new THREE.Matrix4().fromArray(stone.instanceMatrix.array, i * 16);
   const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
   m.decompose(p, q, s);
@@ -68,7 +70,8 @@ function slot(h: THREE.Object3D, i: number): { x: number; y: number; z: number; 
     Array.from((stone.geometry.getAttribute(name).array as Float32Array).subarray(i * size, (i + 1) * size));
   return {
     x: p.x, y: p.y, z: p.z, yaw: new THREE.Euler().setFromQuaternion(q, 'YXZ').y,
-    limb: take(HUSK_ATTRS.limb, 4), lean: take(HUSK_ATTRS.lean, 4), core: take(HUSK_ATTRS.core, 1)[0],
+    joints: Array.from(((h.userData.joints as THREE.DataTexture).image.data as Float32Array).subarray(i * POSED_FLOATS, (i + 1) * POSED_FLOATS)),
+    core: take(HUSK_ATTRS.core, 1)[0],
   };
 }
 
@@ -79,12 +82,16 @@ const lightsIn = (root: THREE.Object3D): THREE.PointLight[] => {
   return out;
 };
 
-/** Where HuskPool would put the light of a figure standing at `s`, facing the eye: HuskMesh.lightPosition. */
+/**
+ * Where HuskPool would put the light of a figure standing at `s`, facing the eye: HuskMesh.lightPosition, its pose the
+ * rest sunk as the stand is ((1 − rise) · BURY under: the pose's sink, RIG.bury = BURY; lane huskrig's lights ride the pose).
+ */
 function poolLightAt(eye: V3, s: Stand): THREE.Vector3 {
   const m = new HuskMesh();
   m.position.set(s.x, 0, s.z);
   m.rotation.y = facing(eye, s.x, s.z, s.extra);
-  m.body.position.y = ((s.rise ?? 1) - 1) * BURY;
+  m.pose.fill(0);
+  m.pose[P.sink] = 1 - (s.rise ?? 1);
   return m.lightPosition(new THREE.Vector3());
 }
 
@@ -419,13 +426,14 @@ test('standHusks holds each figure still: core EXHIBIT_PULSE × rise, clock EXHI
   root.updateMatrixWorld();
   expect(herd.count).toBe(2);
   at.forEach((st, i) => {
-    const s = slot(herd.root, i), rise = st.rise ?? 1, idle = idleLayer(EXHIBIT_CLOCK, idlePhase(i), {} as Idle);
+    const s = slot(herd.root, i), rise = st.rise ?? 1, rest = new Float32Array(POSED_FLOATS);
+    restJoints(rest, 0);
     expect(s.x).toBeCloseTo(st.x, 5); expect(s.z).toBeCloseTo(st.z, 5); expect(s.y).toBeCloseTo((rise - 1) * BURY, 5);
     expect(wrap(s.yaw - facing(eye, st.x, st.z, st.extra))).toBeCloseTo(0, 6);
     expect(s.core).toBeCloseTo(EXHIBIT_PULSE * rise, 6);
-    // arms 0: the rig's swing is the idle layer's alone, at the exhibit's clock
-    expect(s.limb).toEqual(Array.from(new Float32Array([idle.armL, idle.armR, SPLAY + idle.splay, idle.headX])));
-    expect(s.lean[3]).toBeCloseTo(EXHIBIT_CLOCK, 6);
+    // no pose: the rest (lane huskrig retired the idle layer), sunk by bodyY in its matrix
+    expect(s.joints).toEqual(Array.from(rest));
+    expect(EXHIBIT_CLOCK).toBe(1.7); // still each figure's clock, though the herd no longer reads it
   });
   expectPoolLights(lightsIn(root), eye, at);
   disposeObjects(root);

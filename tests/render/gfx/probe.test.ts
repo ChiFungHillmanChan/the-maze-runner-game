@@ -26,6 +26,10 @@ import { CANYON } from '../../../src/render/maze/stone';
 import { HERD_NAME } from '../../../src/render/husk/herd';
 import { huskMaterials } from '../../../src/render/husk/materials';
 import { HUSK_H } from '../../../src/render/husk/pure/frame';
+import { POSED_FLOATS, composeJoints } from '../../../src/render/husk/pure/joints';
+import { P, POSE_LEN } from '../../../src/render/husk/pure/motion';
+import { HuskMotion } from '../../../src/render/husk/pure/motionDriver';
+import { idlePhase } from '../../../src/render/husk/pure/rig';
 import { huskShape } from '../../../src/render/husk/shape';
 import { skyAt } from '../../../src/render/sky';
 import { drawCost, tell } from '../drawCost';
@@ -211,9 +215,10 @@ test('R6-8 and P9: the calibrated scene stays as calibrated: its draws, its tria
         { name: 'trees:pine:leaves', draws: 1, casting: 1, triangles: cards * 2 },
         { name: PROBE_CARDS, draws: 1, casting: 1, triangles: cards * 2 * CARD_STAND.length },
         { name: PROBE_SHEET, draws: 1, casting: 0, triangles: 2 },
-        // B9's herd: PROBE_HUSKS Husks in four meshes, 7,688 triangles each (stone 4,168, root 3,338, core 180, halo 2).
+        // B9's herd: PROBE_HUSKS Husks in four meshes, 6,920 triangles each since lane huskrig's 13 parts (stone 4,168,
+        // root 2,570, core 180, halo 2).
         { name: `${HERD_NAME}:stone`, draws: 1, casting: 1, triangles: PROBE_HUSKS * 4168 },
-        { name: `${HERD_NAME}:root`, draws: 1, casting: 1, triangles: PROBE_HUSKS * 3338 },
+        { name: `${HERD_NAME}:root`, draws: 1, casting: 1, triangles: PROBE_HUSKS * 2570 },
         { name: `${HERD_NAME}:core`, draws: 1, casting: 0, triangles: PROBE_HUSKS * 180 },
         { name: `${HERD_NAME}:halo`, draws: 1, casting: 0, triangles: PROBE_HUSKS * 2 },
       ]);
@@ -221,9 +226,9 @@ test('R6-8 and P9: the calibrated scene stays as calibrated: its draws, its tria
       expect([whole.draws, whole.casting], p).toEqual([12, 5]);
       totals[p] = whole.triangles;
     }
-    // Written out: 331,840 triangles on High (240,000 of them grass, 20,736 the card layer's 24 crowns, 46,128 the herd's six
-    // Husks), 304,140 on Medium, 110,720 on Low.
-    expect(totals).toEqual({ high: 331_840, medium: 304_140, low: 110_720 });
+    // Written out: 327,232 triangles on High (240,000 of them grass, 20,736 the card layer's 24 crowns, 41,520 the herd's six
+    // Husks, 46,128 before lane huskrig's 13 parts), 299,532 on Medium, 106,112 on Low.
+    expect(totals).toEqual({ high: 327_232, medium: 299_532, low: 106_112 });
     // The overdraw: the camera stands in a clear corridor four metres wide, which shows the sky and the ground far
     // off down its middle; either side, wall behind wall.
     const { mean, covered, shaded } = slabLayers(kit, 128, 72);
@@ -388,18 +393,18 @@ test('R6-9 and P9: the card layer and the sheet are staged as the grass and the 
   }
 });
 
-test('B9: the probe scene draws the herd: 4 colour and 2 shadow calls, PROBE_HUSKS × 7688 colour triangles', () => {
+test('B9: the probe scene draws the herd: 4 colour and 2 shadow calls, PROBE_HUSKS × 6920 colour triangles', () => {
   const kit = buildProbeScene(16 / 9);
   try {
     expect(PROBE_HUSKS).toBe(6);
     const root = kit.scene.getObjectByName(HERD_NAME)!;
     expect(root.parent).toBe(kit.scene);
-    expect(drawCost(root)).toEqual({ draws: 4, casting: 2, triangles: PROBE_HUSKS * 7688 });
+    expect(drawCost(root)).toEqual({ draws: 4, casting: 2, triangles: PROBE_HUSKS * 6920 });
     // The same after a frame's own sync (three's render walks updateMatrixWorld), and at every preset's values.
     for (const p of ['high', 'medium', 'low'] as const) {
       kit.graphics(presetValues(p, desk));
       kit.scene.updateMatrixWorld();
-      expect(drawCost(root), p).toEqual({ draws: 4, casting: 2, triangles: PROBE_HUSKS * 7688 });
+      expect(drawCost(root), p).toEqual({ draws: 4, casting: 2, triangles: PROBE_HUSKS * 6920 });
     }
   } finally {
     kit.dispose();
@@ -424,9 +429,9 @@ test('B9: the probe herd is staged with the first frames, and disposing the prob
     expect(herd.map((m) => m.castShadow)).toEqual([true, true, false, false]);
     expect(herd.map((m) => m.frustumCulled)).toEqual([false, false, false, false]); // culled off, as every probe mesh
     // The materials are the session's, shared with a run's own herd: never freed with the probe.
-    const materials = huskMaterials();
-    for (const [name, mat] of Object.entries(materials)) mat.addEventListener('dispose', () => sessionFreed.push(name));
-    expect(Object.keys(materials)).toEqual(['stone', 'root', 'core', 'halo', 'depth']);
+    const materials = huskMaterials(), names = ['stone', 'root', 'core', 'halo', 'depth'] as const;
+    for (const name of names) materials[name].addEventListener('dispose', () => sessionFreed.push(name));
+    expect(Object.keys(materials)).toEqual([...names, 'joints']); // and the five's one uJoints (lane huskrig), which is no material
     herd.forEach((m, i) => {
       m.geometry.addEventListener('dispose', () => freed.push(`geometry ${i}`));
       m.addEventListener('dispose', () => freed.push(`mesh ${i}`));
@@ -440,6 +445,21 @@ test('B9: the probe herd is staged with the first frames, and disposing the prob
   // The herd's own geometries let go of the shape's index and attributes before they were freed; the shape still has them.
   expect(herd.every((m) => m.geometry.getAttribute('position') === undefined)).toBe(true);
   expect(shape.stone.getAttribute('position')).toBeDefined();
+});
+
+/** The probe's poses as its own lines make them: figure i's motion (seed idlePhase(i)) walking 30 + 7i frames at 2 m/s. */
+function probePoses(): Float32Array[] {
+  return Array.from({ length: PROBE_HUSKS }, (_, i) => {
+    const m = new HuskMotion(idlePhase(i));
+    m.play('patrol', true);
+    for (let k = 0; k < 30 + 7 * i; k++) m.update(1 / 60, 2 / 60, 0);
+    return Float32Array.from(m.packed);
+  });
+}
+
+test('B9: the probe\'s poses are the motion\'s own, the same each time they are made (deterministic: no clock, no random)', () => {
+  expect(probePoses()).toEqual(probePoses());
+  expect(POSE_LEN).toBe(20);
 });
 
 test('B9: the probe herd packs all PROBE_HUSKS figures: no eye, all above the floor', () => {
@@ -457,6 +477,22 @@ test('B9: the probe herd packs all PROBE_HUSKS figures: no eye, all above the fl
       expect(f.bodyY + HUSK_H).toBeGreaterThan(0);
     }
     expect(PROBE_FIGURES.map((f) => f.clock)).toEqual([0, 1.1, 2.2, 3.3, 4.4, 5.5]);
+    // Each mid-stride in the walk (lane huskrig: Auto pays the joint fetch the game pays), its own pose made once.
+    const want = probePoses();
+    PROBE_FIGURES.forEach((f, i) => {
+      expect(f.pose, `${i}`).toBeInstanceOf(Float32Array);
+      expect(Array.from(f.pose!), `${i}`).toEqual(Array.from(want[i]));
+      expect(f.pose![P.sink], `${i}`).toBe(0);
+      expect(Math.abs(f.pose![P.hipL] - f.pose![P.hipR]), `${i}: mid-stride, legs apart`).toBeGreaterThan(0.2);
+    });
+    expect(new Set(PROBE_FIGURES.map((f) => f.pose)).size).toBe(PROBE_HUSKS); // an array each, never the motion's own
+    // The herd draws them: its texture (the materials' uJoints since the sync above) rows are their poses' joints.
+    const joints = (huskMaterials().joints.value as THREE.DataTexture).image.data as Float32Array;
+    const row = new Float32Array(POSED_FLOATS);
+    PROBE_FIGURES.forEach((f, i) => {
+      composeJoints(f.pose!, 0, row, 0);
+      expect(Array.from(joints.subarray(i * POSED_FLOATS, (i + 1) * POSED_FLOATS)), `${i}`).toEqual(Array.from(row));
+    });
     // 4 to 24 m from the camera, inside its view (the camera's own frustum holds the figure's feet and its head), each facing it.
     const cam = kit.camera;
     cam.updateMatrixWorld();
@@ -749,9 +785,10 @@ test('ledger 249, the card split (dev only): asked for the painted card, the car
     expect((cards.material as THREE.MeshStandardMaterial).map).toBe(session);
     painted.dispose();
     expect(freed).not.toHaveBeenCalled();
-    // Its own textures freed: the slabs' noise and the grass's mask; no card of its own was made to free.
+    // Its own textures freed: the slabs' noise, the grass's mask and its herd's joint texture (lane huskrig: JOINT_LEN · 3
+    // by PROBE_HUSKS); no card of its own was made to free.
     const ownFreed = made.mock.instances.map((t) => [(t as THREE.DataTexture).image.width, (t as THREE.DataTexture).image.height]);
-    expect(ownFreed.sort()).toEqual([[512, 512], [64, 64]].sort());
+    expect(ownFreed.sort()).toEqual([[512, 512], [64, 64], [39, PROBE_HUSKS]].sort());
     // Asked for nothing, its own (R12b-1).
     const own = buildProbeScene(16 / 9);
     expect(((grassAndTree(own.scene).tree.getObjectByName('trees:pine:leaves') as THREE.Mesh).material as THREE.MeshStandardMaterial).map).not.toBe(session);
@@ -2030,7 +2067,8 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
 test('autostamp: the look the test draws is stamped by a positive integer', () => {
   expect(Number.isInteger(PROBE_LOOK)).toBe(true);
   expect(PROBE_LOOK).toBeGreaterThanOrEqual(1);
-  // 2: R6-9's card layer and blended sheet joined the scene (r69card). 3: B9, the herd of PROBE_HUSKS Husks. Bump with a
-  // materially costlier test scene, and say why in the commit.
-  expect(PROBE_LOOK).toBe(3);
+  // 2: R6-9's card layer and blended sheet joined the scene (r69card). 3: B9, the herd of PROBE_HUSKS Husks. 4: lane
+  // huskrig, the herd posed from its joint texture (the fetch the game pays). Bump with a materially costlier test scene,
+  // and say why in the commit.
+  expect(PROBE_LOOK).toBe(4);
 });

@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { debugScream, screamPlan } from '../../src/game/scream';
+import { SPOT_SCREAM, debugScream, screamPlan, spotScreams } from '../../src/game/scream';
+import { SPOT_REMAP } from '../../src/render/husk/pure/motionDriver';
 
 /** Where the player hears the scream from. */
 const EAR = { x: 0, z: 0 };
@@ -61,4 +62,21 @@ test('debug K: one scream 6 m straight ahead, at once, at plain pitch and 1.6 s 
     expect(c.pos.z).toBeCloseTo(-4 + dz);
     expect({ delay: c.delay, pitch: c.pitch, length: c.length }).toEqual({ delay: 0, pitch: 1, length: 1.6 });
   }
+});
+
+test('a Husk that spots the player: one scream where it stands, at once on its rear, a little higher and shorter than nightfall\'s', () => {
+  const spots = [{ x: 4, z: -3 }, { x: -9, z: 12 }];
+  const cues = spotScreams(spots, cycling([0, 0.5, 0.999]), EAR);
+  expect(cues.map((c) => c.pos)).toEqual(spots);
+  expect(cues[0]).toEqual({ pos: { x: 4, z: -3 }, delay: SPOT_SCREAM.delay, pitch: SPOT_SCREAM.pitch - SPOT_SCREAM.pitchSpread, length: SPOT_SCREAM.length });
+  expect(cues[1].pitch).toBeCloseTo(SPOT_SCREAM.pitch, 12);
+  // It starts as the figure rears in its spot (the remap's third knot), and it is over within its hold and the chase's first stride.
+  expect(SPOT_SCREAM.delay).toBe(SPOT_REMAP[2][0]);
+  expect(SPOT_SCREAM.delay + SPOT_SCREAM.length).toBeLessThan(CONFIG.HUSK.spotHold + 0.5);
+  expect(SPOT_SCREAM.pitch).toBeGreaterThan(1);
+  expect(SPOT_SCREAM.length).toBeLessThan(CONFIG.SCREAM.minLength + 0.2);
+  expect(spotScreams([], Math.random, EAR)).toEqual([]);
+  // A crowd of them: only the nearest maxVoices, as at nightfall.
+  const crowd = Array.from({ length: CONFIG.SCREAM.maxVoices + 3 }, (_, i) => ({ x: i * 5, z: 0 }));
+  expect(spotScreams(crowd, Math.random, EAR).map((c) => c.pos)).toEqual(crowd.slice(0, CONFIG.SCREAM.maxVoices));
 });
