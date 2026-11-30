@@ -54,7 +54,7 @@ export const FEN: Script = {
     },
     lateIntro: {
       lines: [
-        "You're the one from the cage. You've kept away from my pen till now. Good.",
+        "You're the one they found by the south gate. You've kept away from my pen till now. Good.",
         "Fen. I keep the goats. Don't chase them, don't feed them, and don't give them names.",
         "And don't expect me to be nice to you because we've only just met. Everyone was new once.",
       ],
@@ -185,7 +185,7 @@ export const FEN: Script = {
     storyLoss: {
       lines: [
         "Sit. Not on the fence.",
-        "Before you came up, the old brown nanny went down in the night. Nothing hurt her. She was just done. I sat with her till it got light.",
+        "Before they found you, the old brown nanny went down in the night. Nothing hurt her. She was just done. I sat with her till it got light.",
         "That's why the others have no names. Nameless ones I can hand back to the base like sacks of seed. You can't do that with one you've called something.",
         "I broke my own rule for the grey one. I'll lose her too, one day. I knew that when I said it. I said it anyway.",
       ],
@@ -218,12 +218,12 @@ export const FEN: Script = {
     // little for the rest. Then her act lines again.
     { text: "Ivo came past the pen with the dawn still on him. Thanked the goats, not me. Typical.", when: rescued('home') },
     { text: "They say you went out after him. I won't say well done. The grey one might.", when: rescued('home') },
-    { text: "They say you found him out there. More than most would. Wipe your boots before you come near the pen.", when: rescued('lost') },
-    { text: "The goats were off their feed all that morning, and I couldn't tell you why. Don't look at me like that.", when: rescued('lost') },
-    { text: "I heard you left him. I'm not going to say a thing. I'm going to feed the goats.", when: rescued('left') },
-    { text: "Whatever you did out there, the pen's been quiet since. I'd rather not stir it.", when: rescued('left') },
+    { text: "They say you found him out there, and he's laid up at Juno's now. More than most would have done. Wipe your boots.", when: rescued('lost') },
+    { text: "The goats were off their feed the morning Ivo was carried in. They know a bad leg when they smell one.", when: rescued('lost') },
+    { text: "I heard you left him, and he crawled to his gate on that leg. I'm not going to say a thing. I'm going to feed the goats.", when: rescued('left') },
+    { text: "Ivo's at Juno's, and the pen's been quiet since. Whatever you did out there, I'd rather not stir it.", when: rescued('left') },
     // The acts.
-    { text: "Runners go out past my pen every morning. I used to envy them. Now I just watch which ones come back dirty.", when: { act: [2] } },
+    { text: "Wayfinders go out past my pen every morning. I used to envy them. Now I just watch which ones come back dirty.", when: { act: [2] } },
     { text: "You've the look of someone who's been out there. Boots off, or stand at the gate.", when: { act: [2] } },
     { text: "The goats won't settle after dark lately. Something in the air, or in the people.", when: { act: [3] } },
     { text: "Whatever you're up to, keep it clear of the pen. Straw burns.", when: { act: [3] } },

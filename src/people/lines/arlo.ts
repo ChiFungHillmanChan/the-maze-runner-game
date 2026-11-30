@@ -1,19 +1,23 @@
 import { mission } from '../../story/ids';
 import type { Cond, Effect, Reply, Script } from '../talk';
 
-// Arlo, the herder's hand, who comes up in the cage on day 34 (spec §6.6, ruling C9): anxious, apologetic and
-// careful, afraid of losing what he has only just learned. The newcomer greets him, as with Tove. His day lines start
-// the day he comes up, four in place of the six. His story starts with the pebbles he moves from one pocket to the
+// Arlo, the herder's hand, a stranger the maze swallows, found at the west gate at dawn (spec 5.2; `came.arlo`, by day
+// 34 at the latest): anxious, apologetic and careful, afraid of losing what he has only just learned. The newcomer
+// greets him, as with Tove. His day lines start the day he comes, `came.arlo`, four in place of the six. His story starts with the pebbles he moves from one pocket to the
 // other each night, one for every name and face he is afraid to lose (ruling P2-R45: a keepsake, nothing written on his
 // skin, and no tally of days, which is Rook's). Steps 2 to 4 are openers, said unprompted once he trusts you and a day
 // has passed: the first name he lost (it was yours), the stone he forgot the reason for, and why he stays. His lines
-// for the acts and the rescue lead in his everyday, from the day he comes up.
+// for the acts and the rescue lead in his everyday, from the day he comes.
 
 const met: Effect[] = [{ flag: 'met.arlo' }, { trust: 'intro' }];
-/** The rescue's end in the days before he heard of it: its mission done within five days, once he is up. */
-const ended = (outcome: 'home' | 'lost' | 'left'): Cond => ({ days: [34, Infinity], rescue: [outcome], within: { flag: mission('rescue'), days: 5 } });
-/** His first days up, after a rescue that ended before he came: he hears of it then. */
-const firstDays = (outcome: 'home' | 'lost' | 'left'): Cond => ({ days: [34, 38], rescue: [outcome] });
+/** The flag of the day he comes: found at a gate at dawn (people/lives cameFlag). */
+const CAME = 'came.arlo';
+/** From the day he comes. */
+const came: Cond = { flag: CAME };
+/** The rescue's end in the days before he heard of it: its mission done within five days, once he has come. */
+const ended = (outcome: 'home' | 'lost' | 'left'): Cond => ({ flag: CAME, rescue: [outcome], within: { flag: mission('rescue'), days: 5 } });
+/** His first days here, after a rescue that ended before he came: he hears of it then. */
+const firstDays = (outcome: 'home' | 'lost' | 'left'): Cond => ({ flag: CAME, within: { flag: CAME, days: 4 }, rescue: [outcome] });
 /** A reaction, said in the days after the rescue ends or in his first days up, whichever comes later. */
 const reaction = (text: string, outcome: 'home' | 'lost' | 'left') => [{ text, when: ended(outcome) }, { text, when: firstDays(outcome) }];
 const step = (n: number): Effect[] => [{ flag: `story.arlo.${n}` }, { trust: 'storyStep' }];
@@ -31,7 +35,7 @@ export const ARLO: Script = {
   npc: 'arlo',
   openers: [
     { when: { notFlag: 'met.arlo' }, node: 'intro' },
-    // You are named by the time he comes up: he says it once, and asks to hear it again.
+    // You are named by the time he comes: he says it once, and asks to hear it again.
     { when: { flag: 'name', notFlag: 'arlo.greeted' }, node: 'greet' },
     // His story, a step a day at the soonest.
     { when: { trust: [1, 3], flag: 'story.arlo.1', notFlag: 'story.arlo.2', since: { flag: 'story.arlo.1', days: 1 } }, node: 'storyFirst' },
@@ -47,7 +51,7 @@ export const ARLO: Script = {
     intro: {
       lines: [
         'Sorry, what day is it? Someone told me, and it went straight out of my head.',
-        "I'm Arlo. They say you came up in the cage yourself, not long ago. You don't look it. You look like you know where everything is.",
+        "I'm Arlo. They say you were found out there yourself, not long ago. You don't look it. You look like you know where everything is.",
       ],
       replies: [
         { text: "You'll learn it all quickly.", next: 'end', effects: met },
@@ -159,7 +163,7 @@ export const ARLO: Script = {
     pebbles: {
       lines: [
         'These? Please don\'t laugh. One for every name and face I\'m afraid of losing. They start in my left pocket.',
-        "The day I came up, someone told me their name, and it was gone before they'd finished. So I picked a stone up off the path and said the name over it, and it stayed.",
+        "The day they found me, someone told me their name, and it was gone before they'd finished. So I picked a stone up off the path and said the name over it, and it stayed.",
         "Every night I take them out one at a time, say what each one is for, and move it to the other pocket. If I can't say, it's only a stone, and I've lost whatever it was.",
         "If I lose the names, I think I'll lose the rest of me with them. Whatever's left. It isn't much of a plan. It's the only one I've got.",
       ],
@@ -172,7 +176,7 @@ export const ARLO: Script = {
     storyFirst: {
       lines: [
         "I've worked out whose name it was. The first one I lost, I mean. The one I picked the first stone up for.",
-        "It was yours. Everyone was saying it the day I came up. I heard it a dozen times, and by supper it had gone.",
+        "It was yours. Everyone was saying it the day they found me. I heard it a dozen times, and by supper it had gone.",
         "I asked Kit at dusk. She said it back as if she'd been waiting all day to be asked. I put it on a flat stone from the pen path.",
         "I'm telling you so you know you were first. I think that's worth knowing.",
       ],
@@ -208,29 +212,31 @@ export const ARLO: Script = {
       ],
     },
   },
-  // From the day he comes up: four, in place of the six. In turn by day, day 34 takes the second of the first pair: the
-  // one that needs no night here behind it (ruling P2-R34).
+  // From the day he comes: four, in place of the six. The day itself has the one that needs no night here behind it
+  // (ruling P2-R34), whichever day that is; then the first pair, in turn by day, until his first week is out.
   everyday: [
-    // The rescue (he comes up on day 34; it may have ended before, or end after): in the five days after it ends, or in
-    // his first days up if it ended before he came, whichever act that is. Each line is said under both gates. He may or
+    // The rescue (it may have ended before he comes, or end after): in the five days after it ends, or in his first
+    // days here if it ended before he came, whichever act that is. Each line is said under both gates. He may or
     // may not have known Ivo, but he has a stone for every name he is told.
     ...reaction("Everyone says Ivo's name with a smile. That's an easy one to keep. I've a stone for it already.", 'home'),
     ...reaction("They say you went out after Ivo. I've put a stone aside for that. It's yours, not his.", 'home'),
-    ...reaction("They say Ivo's gone. I've a stone for him, so somebody keeps him. I hope that's all right.", 'lost'),
-    ...reaction('Nobody says his name now. I say it over the stone, quietly, at night. Is that all right?', 'lost'),
-    ...reaction("People stop talking when I ask about Ivo. I've a stone for him anyway. Somebody should keep it.", 'left'),
-    ...reaction("I don't know what happened out there, and I'm not going to ask. I keep his name, in case it helps.", 'left'),
+    ...reaction("They say Ivo was hurt out there, badly. I've a stone for him, so he's kept while he mends. I hope that's all right.", 'lost'),
+    ...reaction('They say Ivo lay out a whole night on that leg. I say his name over his stone at night, quietly. Is that all right?', 'lost'),
+    ...reaction("People stop talking when I ask how Ivo got hurt. I've a stone for him anyway. Somebody should keep it.", 'left'),
+    ...reaction("I don't know what happened out there, and I'm not going to ask. I keep Ivo's name while he mends, in case it helps.", 'left'),
     // The acts.
-    { text: "Everyone's gone quiet near the gate. I don't know why. I've learned not to ask twice. Mostly.", when: { days: [34, Infinity], act: [2] } },
-    { text: "Fen says the runners all look tired. She'd know, she says. I think she wants to be one.", when: { days: [34, Infinity], act: [2] } },
-    { text: "People keep their voices low now, and their eyes on the forest. I notice. Nobody expects me to.", when: { days: [34, Infinity], act: [3] } },
-    { text: "Fen says to keep the goats off the straw by the workshop. I forgot why. It stuck anyway.", when: { days: [34, Infinity], act: [3] } },
-    { text: "Everyone's saying each other's names more. I think that's a good sign. Is it?", when: { days: [34, Infinity], act: [4] } },
-    { text: "Fen says if the pen gets crowded, I'm to stay beside her. I've put a stone in my pocket for that.", when: { days: [34, Infinity], act: [4] } },
-    { text: 'The goats know me now. One does, anyway. It bit me, but I think kindly.', when: { days: [34, 40] } },
-    { text: "What day is it? Don't tell me. I had it a moment ago. It's in one of my pockets.", when: { days: [34, 40] } },
-    { text: 'Fen let me feed the goats on my own today. She watched the whole time, but still.', when: { days: [41, Infinity] } },
-    { text: "I've stopped asking the day quite so often. Every other hour now. That's progress.", when: { days: [41, Infinity] } },
+    { text: "Everyone's gone quiet near the gate. I don't know why. I've learned not to ask twice. Mostly.", when: { ...came, act: [2] } },
+    { text: "Fen says the wayfinders all look tired. She'd know, she says. I think she wants to be one.", when: { ...came, act: [2] } },
+    { text: "People keep their voices low now, and their eyes on the forest. I notice. Nobody expects me to.", when: { ...came, act: [3] } },
+    { text: "Fen says to keep the goats off the straw by the workshop. I forgot why. It stuck anyway.", when: { ...came, act: [3] } },
+    { text: "Everyone's saying each other's names more. I think that's a good sign. Is it?", when: { ...came, act: [4] } },
+    { text: "Fen says if the pen gets crowded, I'm to stay beside her. I've put a stone in my pocket for that.", when: { ...came, act: [4] } },
+    // The day he comes: the one line that needs no night here.
+    { text: "What day is it? Don't tell me. I had it a moment ago. It's in one of my pockets.", when: { ...came, within: { flag: CAME, days: 0 } } },
+    { text: 'The goats know me now. One does, anyway. It bit me, but I think kindly.', when: { ...came, within: { flag: CAME, days: 6 } } },
+    { text: "What day is it? Don't tell me. I had it a moment ago. It's in one of my pockets.", when: { ...came, within: { flag: CAME, days: 6 } } },
+    { text: 'Fen let me feed the goats on my own today. She watched the whole time, but still.', when: { since: { flag: CAME, days: 7 } } },
+    { text: "I've stopped asking the day quite so often. Every other hour now. That's progress.", when: { since: { flag: CAME, days: 7 } } },
   ],
   storyTopics: [
     { step: 2, topic: 'the first name he lost' },

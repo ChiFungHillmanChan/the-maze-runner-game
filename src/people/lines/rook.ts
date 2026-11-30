@@ -1,20 +1,22 @@
 import type { Effect, Reply, Script } from '../talk';
 
-// Rook, the leader (spec §6.2): fair, tired, and carrying the base. He meets the newcomer out of the cage and gives
-// the three rules (§7, beat 2), then offers the walk round. The common set, plus the rules, his word on the maze, the
+// Rook, the leader (spec §6.2): fair, tired, and carrying the base. He meets the newcomer once the base has found them
+// and tells of the one custom the base keeps, the dusk count (spec 5.3), then offers the walk round. Its flag keeps its
+// old name, `rook.rules`, for old saves. The common set, plus the count, his word on the maze, the
 // story's acts (how the rescue ended; the nights turning bad), the council once the way out is found, and the choice of
 // when to go. His word on how the rescue ended (Act 2) and on the nights (Act 3) is said once each, so neither stands in
 // front of his own talk for the rest of its act. His flags are at the script's cap (the chains count once), so he has
 // no greeting by name of his own.
 
 const met: Effect[] = [{ flag: 'met.rook' }, { trust: 'intro' }];
-const rules: Effect[] = [{ flag: 'rook.rules' }];
+/** The dusk count told: the flag keeps its old name (F.rules), for old saves. */
+const counted: Effect[] = [{ flag: 'rook.rules' }];
 const step1: Effect[] = [{ flag: 'story.rook.1' }, { trust: 'storyStep' }];
 const step = (n: 2 | 3 | 4): Effect[] => [{ flag: `story.rook.${n}` }, { trust: 'storyStep' }];
 const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal' as const }, next: 'fed', effects: [{ giveMeal: true as const }] };
-/** The walk round, offered again from the questions asked about the rules, while there is daylight for it. */
+/** The walk round, offered again from the questions asked about the count, while there is daylight for it. */
 const tour = { text: 'Show me round, then.', when: { phase: ['day' as const] }, next: 'end', effects: [{ flag: 'rook.tour' }] };
-const story = { text: 'What are the marks scratched on the cage rim?', when: { notFlag: 'story.rook.1' }, next: 'marks' };
+const story = { text: 'What are the marks scratched on the gatepost?', when: { notFlag: 'story.rook.1' }, next: 'marks' };
 /** A talk said once: every reply to it, the story's and the meal's too, sets `mark`. */
 const once = (mark: string, replies: Reply[]): Reply[] => replies.map((r) => ({ ...r, effects: [...(r.effects ?? []), { flag: mark }] }));
 
@@ -52,7 +54,7 @@ export const ROOK: Script = {
     intro: {
       lines: [
         'Easy. Take a breath. Nobody here is going to hurt you.',
-        "You won't remember anything from before the cage. None of us did. It doesn't get easier, but it gets quieter.",
+        "You won't remember anything from before the maze. None of us did. It doesn't get easier, but it gets quieter.",
         "I'm Rook. Most days I'm the one holding this place together.",
       ],
       replies: [
@@ -61,46 +63,39 @@ export const ROOK: Script = {
         { text: "Why can't I remember anything?", next: 'rules', effects: met },
       ],
     },
+    // The dusk count (spec 5.3): the one thing the base asks of everyone. Why nobody goes out is Mara's, the first night.
+    // The node keeps its old id, as its flag keeps its old name.
     rules: {
       lines: [
-        "I'll answer what I can. The rules first, though. Everyone hears them on their first day.",
-        'Be friendly to each other.',
-        'Everyone has a duty. Be part of the team and work.',
-        'Never go out into the maze.',
-        "That's all of them. If there's light left, I'll walk you round the place: cookhouse, fields, the healer, the Chart House, the fire.",
+        "I'll answer what I can. First, the one thing we ask of everyone here.",
+        'At dusk, when the bell goes, come to the fire. We count heads, every one of us, every night.',
+        "If a name is missing, we say it aloud, once. Then we keep a place for them.",
+        "That's all. If there's light left, I'll walk you round the place: cookhouse, fields, the healer, the Chart House, the fire.",
       ],
       replies: [
-        { text: "I'll keep them.", next: 'end', effects: rules },
-        { text: 'Why never the maze?', next: 'whyMaze', effects: rules },
-        { text: 'Who made them?', next: 'whoMade', effects: rules },
-        // The walk round, offered with the rules and only while there is daylight for it: the tour runs in the day.
-        { text: 'Yes. Show me round.', when: { phase: ['day'] }, next: 'end', effects: [...rules, { flag: 'rook.tour' }] },
+        { text: "I'll be there.", next: 'end', effects: counted },
+        { text: 'Why count?', next: 'whyCount', effects: counted },
+        { text: 'Who started it?', next: 'whoStarted', effects: counted },
+        // The walk round, offered with the count and only while there is daylight for it: the tour runs in the day.
+        { text: 'Yes. Show me round.', when: { phase: ['day'] }, next: 'end', effects: [...counted, { flag: 'rook.tour' }] },
       ],
     },
-    whyMaze: {
+    whyCount: {
       lines: [
-        "You'll hear why tonight, once the gates are shut.",
-        "When you do, remember you're on the right side of the wall. That's all the third rule is.",
+        "Because the maze takes names. A name said aloud at the fire is one it hasn't got.",
+        'Mara tells the rest better than I do. Ask her tonight, once the gates are shut.',
       ],
       replies: [
         { text: 'All right.', next: 'end' },
-        { text: "That isn't much of an answer.", next: 'end' },
+        { text: "I'll ask her.", next: 'end' },
         tour,
       ],
     },
-    whoMade: {
-      lines: ['Everyone who came up before you, a bit at a time. Each one is there because we learned it the hard way.'],
+    whoStarted: {
+      lines: ["Hollis, I think, before any of us. Ask him and he'll say he can't remember. Most days I believe him."],
       replies: [
         { text: 'Fair enough.', next: 'end' },
-        { text: 'And if someone breaks one?', next: 'broken' },
-        tour,
-      ],
-    },
-    broken: {
-      lines: ["Then we sit down and talk it through, all of us, out loud. It's happened before. We're still here."],
-      replies: [
-        { text: 'Good.', next: 'end' },
-        { text: "I'll remember that.", next: 'end' },
+        { text: "I'll ask him.", next: 'end' },
         tour,
       ],
     },
@@ -139,7 +134,7 @@ export const ROOK: Script = {
       ],
     },
     close: {
-      lines: ["Sit with me a minute. I don't say this often: I'm glad you came up when you did."],
+      lines: ["Sit with me a minute. I don't say this often: I'm glad they found you when they did."],
       replies: [
         { text: 'So am I.', next: 'end' },
         { text: "What's on your mind?", next: 'after' },
@@ -207,7 +202,7 @@ export const ROOK: Script = {
       ],
     },
     ivoLost: {
-      lines: ["We didn't get Ivo back. I've said his name at the fire, and I'll say it again tomorrow. It's all there is to do, and I do it."],
+      lines: ["They found Ivo at his gate at dawn, in a bad way. Juno has him. Last night his name went unanswered at the count. Tonight it won't."],
       replies: once('rook.ivo', [
         { text: "I'm sorry, Rook.", next: 'sorry' },
         { text: 'Could I have done more?', next: 'more' },
@@ -225,10 +220,10 @@ export const ROOK: Script = {
       ]),
     },
     sorry: {
-      lines: ["Thank you. He'd have said it was nobody's fault, and then complained about the cold for a week."],
+      lines: ["Thank you. He'll say it was nobody's fault, and then complain about the cold for a week. Let him."],
       replies: [
-        { text: 'He would have.', next: 'end' },
-        { text: 'I keep hearing him.', next: 'end' },
+        { text: 'He will.', next: 'end' },
+        { text: "I'll hold him to it.", next: 'end' },
       ],
     },
     more: {
@@ -271,7 +266,7 @@ export const ROOK: Script = {
     },
     lost: {
       lines: [
-        "Hester. She came up in the cage the week I did, and for a while she was the only other one who kept a count.",
+        "Hester. They found her the week they found me, and for a while she was the only other one who kept a count.",
         "She went to look at a wall that had moved, near dusk. She said she'd be back before the gates shut. I said fine.",
         "I heard them shut from the cookhouse, and I didn't run. I stood there with a bowl in my hands.",
         "I've told myself ten ways that running wouldn't have helped. I've never believed one of them.",
@@ -290,11 +285,11 @@ export const ROOK: Script = {
     },
     change: {
       lines: [
-        'Three rules. They keep people alive, and I would say them again tomorrow. The third is the one I never let anyone reword.',
+        "The count. It keeps people alive, and I'd ask for it again tomorrow. It's the one thing here I never let anyone skip.",
         "So: if you could change one thing about how this place is run, what would it be? Say it straight. I'd rather be told than obeyed.",
       ],
       replies: [
-        { text: 'Let the runners say what they see before you decide.', next: 'changeHeard', effects: step(3) },
+        { text: 'Let the wayfinders say what they see before you decide.', next: 'changeHeard', effects: step(3) },
         { text: 'Let people say out loud what they are afraid of.', next: 'changeHeard', effects: step(3) },
       ],
     },
@@ -369,7 +364,7 @@ export const ROOK: Script = {
     },
     marks: {
       lines: [
-        'Every morning I scratch a mark into the rim of the cage. One for each day since I came up.',
+        'Every morning I scratch a mark into the old post by the south gate. One for each day since they found me.',
         "A while back I had a fever. Two days of it, or three. I woke up at the healer's and couldn't tell you how long I'd been gone.",
         "So somewhere in there I missed a mark, and I don't know which day it was.",
         "Every mark after it might be wrong. It's a stupid thing to lose sleep over. I lose it anyway.",
@@ -381,11 +376,11 @@ export const ROOK: Script = {
     },
   },
   everyday: [
-    // His word on the maze (ruling P2-R11): the second and third days after he gave the rules, once the nights have made
+    // His word on the maze (ruling P2-R11): the second and third days after he told of the count, once the nights have made
     // the point for him, so never before day 3. A plain days-2-onward would hold for good, ahead of the bands, and leave
     // them nothing.
     {
-      text: "You've heard them now. Anyone outside when the gates shut dies. That's the third rule.",
+      text: "You've stood at the count now. Anyone outside when the gates shut dies. That's why we count before they do.",
       when: { since: { flag: 'rook.rules', days: 2 }, within: { flag: 'rook.rules', days: 3 } },
     },
     { text: 'Drink water. People forget to in the first days, and then they fall over.', when: { days: [1, 3] } },

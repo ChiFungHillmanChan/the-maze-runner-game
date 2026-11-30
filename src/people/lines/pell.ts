@@ -2,10 +2,10 @@ import { CONFIG } from '../../config';
 import { mission } from '../../story/ids';
 import { metLate, type Cond, type Effect, type Reply, type Script } from '../talk';
 
-// Pell, the chartmaker (spec §6.2): precise and anxious. She keeps the runners' map in the Chart House and hands it,
-// with its schedule, to a newcomer only once they are a runner (§8). The common set, plus her word, in Act 1, that the
+// Pell, the chartmaker (spec §6.2): precise and anxious. She keeps the wayfinders' map in the Chart House and hands it,
+// with its schedule, to a newcomer only once they are a wayfinder (§8). The common set, plus her word, in Act 1, that the
 // map waits. Her story starts with the chart she draws again from a clean sheet every evening. Then the story's own: her
-// greeting by name, the board she shows a runner after the first run (a reply that sends the `board` signal; the forecast
+// greeting by name, the board she shows a wayfinder after the first run (a reply that sends the `board` signal; the forecast
 // is Phase 3's grant, so she has no reply of her own for it), how she speaks of the rescue, and the rest of her story.
 
 const met: Effect[] = [{ flag: 'met.pell' }, { trust: 'intro' }];
@@ -68,24 +68,24 @@ export const PELL: Script = {
     intro: {
       lines: [
         "Oh. You're the new one. Sorry, I wasn't expecting anyone. I'm Pell. I keep the chart.",
-        "The runners tell me what they've seen and I put it down, so the next ones don't get lost. That's all. It isn't very interesting.",
+        "The wayfinders tell me what they've seen and I put it down, so the next ones don't get lost. That's all. It isn't very interesting.",
       ],
       replies: introReplies,
     },
     lateIntro: {
       lines: [
         "Oh. Hello. Sorry, I've been meaning to come and say so for days, and then there's always the chart. I'm Pell. I keep it.",
-        "The runners tell me what they've seen and I put it down, so the next ones don't get lost. That's all. It isn't very interesting.",
+        "The wayfinders tell me what they've seen and I put it down, so the next ones don't get lost. That's all. It isn't very interesting.",
       ],
       replies: introReplies,
     },
     // Asked for the chart at the intro, by anyone: a newcomer is not a runner yet, and a runner met late is one already, so
     // she says only who sees it, and a runner back from a first run can be shown the board.
     notYet: {
-      lines: ["Only the runners see it. It isn't me being difficult, it's just how it's done. If you run, come and find me by day."],
+      lines: ["Only the wayfinders see it. It isn't me being difficult, it's just how it's done. If you run, come and find me by day."],
       replies: [
         { text: 'All right. I understand.', next: 'end' },
-        { text: "Who decides who's a runner?", next: 'mara' },
+        { text: "Who decides who's a wayfinder?", next: 'mara' },
         askBoard,
       ],
     },
@@ -138,7 +138,7 @@ export const PELL: Script = {
       ],
     },
     close: {
-      lines: ["When you're a runner, bring me everything. Every turn. Even the ones you think don't matter. Those most of all."],
+      lines: ["When you're a wayfinder, bring me everything. Every turn. Even the ones you think don't matter. Those most of all."],
       replies: [
         { text: 'Every turn. I promise.', next: 'end' },
         { text: "Don't you trust the others?", next: 'others' },
@@ -210,7 +210,7 @@ export const PELL: Script = {
       replies: boardReplies,
     },
     boardGone: {
-      lines: ["I drew Ivo's last turn where you said it was, and left it in pencil. I couldn't rub it out. The board is current."],
+      lines: ["All Ivo's marks are in his map tube, and his map tube is out in the maze. The board is current, as far as mine goes."],
       replies: boardReplies,
     },
     boardLate: {
@@ -274,7 +274,7 @@ export const PELL: Script = {
     },
     handover: {
       lines: [
-        "Every evening I write down what the walls are likely to do: tomorrow, and the two nights after tonight. I've never given a runner the sheet. I read it out and watch their faces.",
+        "Every evening I write down what the walls are likely to do: tomorrow, and the two nights after tonight. I've never given a wayfinder the sheet. I read it out and watch their faces.",
         "That's no way to trust someone. So, here: the sheet itself, as soon as it's drawn. If it's wrong, it's my fault. I want you to know that I know that.",
       ],
       replies: [
@@ -293,7 +293,7 @@ export const PELL: Script = {
     // The board has read that far ahead since Ivo came home with you: her sheet checks it.
     handoverHome: {
       lines: [
-        "Every evening I write down what the walls are likely to do: tomorrow, and the two nights after tonight. I've never given a runner the sheet. I read it out and watch their faces.",
+        "Every evening I write down what the walls are likely to do: tomorrow, and the two nights after tonight. I've never given a wayfinder the sheet. I read it out and watch their faces.",
         "Your board already reads that far ahead, since Ivo came home. I check it against my sheet every evening, and so far they agree.",
         "So here: my sheet, to hold beside it. If the two ever disagree, believe the walls, and tell me. I want you to know that I'd want to know.",
       ],
@@ -320,12 +320,12 @@ export const PELL: Script = {
     // timed (ruling P2-R11), so it is never the day she is met and every day band below still gets its turn. Held for
     // all of Act 1 it would stand ahead of the bands for good.
     {
-      text: "You keep looking at the chart when you think I'm not watching. The map waits until you're a runner. I'm sorry. It has to.",
+      text: "You keep looking at the chart when you think I'm not watching. The map waits until you're a wayfinder. I'm sorry. It has to.",
       // Until the test is passed: a runner has the map, whatever act the story has reached.
       when: { act: [1], since: { flag: 'met.pell', days: 2 }, within: { flag: 'met.pell', days: 3 }, notFlag: 'm.test' },
     },
     { text: "Sorry. I'm not ignoring you. I'm just keeping count of something.", when: { days: [1, 3] } },
-    { text: 'If you see the runners come in, could you tell me which gate each one used? It helps.', when: { days: [1, 3] } },
+    { text: 'If you see the wayfinders come in, could you tell me which gate each one used? It helps.', when: { days: [1, 3] } },
     { text: 'I counted the bowls at supper. Everyone ate. I count that too.', when: { days: [4, 8] } },
     { text: "You've been here long enough that I've stopped saying sorry every time. Nearly.", when: { days: [4, 8] } },
     { text: 'Some nights the chart and the walls agree perfectly. Those are good nights.', when: { days: [9, Infinity] } },

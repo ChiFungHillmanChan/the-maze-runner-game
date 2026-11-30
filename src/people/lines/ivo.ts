@@ -1,13 +1,13 @@
 import { CONFIG } from '../../config';
 import { metLate, type Cond, type Effect, type Reply, type Script } from '../talk';
 
-// Ivo, a runner (spec §6.2): warm and reckless, the runner the newcomer can save (§7, beat 8). His day lines are
+// Ivo, a wayfinder (spec §6.2): warm and reckless, the wayfinder the newcomer can save (§7, beat 8). His day lines are
 // jokes, one about the cookhouse. His story starts with the names he gives every stretch of the maze he runs (ruling
 // P2-R33: no keepsake, nothing he hands you to keep). Phase 4 writes the rest: three more steps, the choice he puts to
 // you when you find him (spec §7, beat 8: a fallen stone and an old cache, never ivy), how he talks on the way home, his
 // thanks and the schedule secret he gives you for it. How the rescue ended is read from the story's flags: `rescue.home`
 // is a rescue that got him in, and `rescue.alone` one that left him two dawns in the cache until he came back on his own
-// (P4-X19). A dead Ivo (`rescue.left`, `rescue.lost`) says nothing, so he needs no lines for those.
+// (P4-X19). Left or lost, he is never dead (spec 7.1): he comes home hurt, and lies at Juno's (`hurt`) for a few days.
 //
 // A player who never spoke to him before the rescue meets him under the stone, with the choice put the same way; one who
 // meets him late hears that he is hard to catch. The walk (checkScript) allows nine free flags, a chain counting as
@@ -28,7 +28,7 @@ const introReplies: Reply[] = [
   { text: 'Good to meet you, Ivo.', next: 'end', effects: met },
 ];
 const story: Reply = { text: 'Do you really talk to the walls out there?', when: { notFlag: 'story.ivo.1' }, next: 'names' };
-/** What offers step `n`: step n-1 told, him warm enough to tell more, and you a runner (both steps speak of running). */
+/** What offers step `n`: step n-1 told, him warm enough to tell more, and you a wayfinder (both steps speak of running). */
 const asks = (n: number): Cond => ({ flag: `story.ivo.${n - 1}`, notFlag: `story.ivo.${n}`, trust: [2, 3], act: [2, 3, 4] });
 /** Step 4 waits on the rescue: past the day or two he spends thanking you, and told by how it ended. */
 const afterRescue = (flag: string): Cond => ({ allFlags: ['story.ivo.3', flag], notFlag: 'story.ivo.4', trust: [2, 3] });
@@ -37,15 +37,18 @@ export const IVO: Script = {
   npc: 'ivo',
   openers: [
     // Found before you ever spoke to him: the first talk is under the stone, and it puts the rescue's choice. It holds only
-    // while he is pinned: every way home goes through `ivo.help`, and left or lost, he is gone.
-    { when: { flag: 'rescue.found', notFlag: 'met.ivo', noFlags: ['ivo.help'] }, node: 'underStone' },
+    // while he is pinned: every way home goes through `ivo.help`, and left or lost, the rescue is over (`rescue`).
+    { when: { flag: 'rescue.found', notFlag: 'met.ivo', noFlags: ['ivo.help'], rescue: ['none'] }, node: 'underStone' },
     { when: metLate('ivo'), node: 'lateIntro' },
     { when: { notFlag: 'met.ivo' }, node: 'intro' },
     // The rescue: you find him, you choose, you get him home (flags from story/beats/rescue). He has said nothing yet
-    // while only `rescue.found` is set; a choice to leave still lets you change your mind.
-    { when: { allFlags: ['rescue.found', 'ivo.leave'], notFlag: 'ivo.help' }, node: 'stillPinned' },
-    { when: { flag: 'rescue.found', notFlag: 'ivo.help' }, node: 'pinned' },
-    { when: { flag: 'ivo.help', notFlag: 'rescue.home' }, node: 'onTheWay' },
+    // while only `rescue.found` is set; a choice to leave still lets you change your mind. All of it only while the
+    // rescue is under way: left or lost, it is over, and he is home hurt.
+    { when: { allFlags: ['rescue.found', 'ivo.leave'], notFlag: 'ivo.help', rescue: ['none'] }, node: 'stillPinned' },
+    { when: { flag: 'rescue.found', notFlag: 'ivo.help', rescue: ['none'] }, node: 'pinned' },
+    { when: { flag: 'ivo.help', notFlag: 'rescue.home', rescue: ['none'] }, node: 'onTheWay' },
+    // Left or lost: he comes home hurt (spec 7.1), and for the first days after his night out he is laid up at Juno's.
+    { when: { rescue: ['lost', 'left'], within: { flag: 'rescue.found', days: 3 } }, node: 'laidUp' },
     { when: { flag: 'rescue.alone', within: { flag: 'rescue.home', days: 1 } }, node: 'cameAlone' },
     // Told once, in the day or so after he is home (`ivo.secret`): either reply has heard it.
     { when: { flag: 'rescue.home', noFlags: ['rescue.alone', 'ivo.secret'], within: { flag: 'rescue.home', days: 1 } }, node: 'homeSecret' },
@@ -66,23 +69,23 @@ export const IVO: Script = {
   nodes: {
     intro: {
       lines: [
-        "So you're the one who came up in the cage. Everyone's been pretending not to stare. I don't pretend.",
-        "I'm Ivo. I'm a runner, which means I go out through the gates every morning and Rook worries until I'm back.",
+        "So you're the one Cass and Mara found outside the south gate. Everyone's been pretending not to stare. I don't pretend.",
+        "I'm Ivo. I'm a wayfinder, which means I go out through the gates every morning and Rook worries until I'm back.",
         "He needn't. I'm quick, I'm lucky and I'm very good-looking. Two of those are true.",
       ],
       replies: introReplies,
     },
     lateIntro: {
       lines: [
-        "So you're the one who came up in the cage. You've been here days and we've never said hello. That's my fault. I'm hard to catch.",
-        "I'm Ivo. I'm a runner, which means I go out through the gates every morning and Rook worries until I'm back.",
+        "So you're the one they found outside the south gate. You've been here days and we've never said hello. That's my fault. I'm hard to catch.",
+        "I'm Ivo. I'm a wayfinder, which means I go out through the gates every morning and Rook worries until I'm back.",
         "He needn't. I'm quick, I'm lucky and I'm very good-looking. Two of those are true.",
       ],
       replies: introReplies,
     },
     underStone: {
       lines: [
-        "You're the one from the cage. We never did get round to saying hello. I'm Ivo. This isn't how I'd have liked to do it.",
+        "You're the one they found by the south gate. We never did get round to saying hello. I'm Ivo. This isn't how I'd have liked to do it.",
         "A piece of wall came down on my leg. Don't look at it. I'm not looking at it either.",
         "The gates won't wait for the both of us. There's an old cache near here, a dead end with a slab you can drag across. I can't walk to it. I can lean.",
         "Or you go, now, while you can. You don't owe me a thing. We've only just met.",
@@ -142,7 +145,7 @@ export const IVO: Script = {
       ],
     },
     close: {
-      lines: ["You're the best thing to come up in that cage in a long while. Don't tell Bram. He thinks it was the turnip seed."],
+      lines: ["You're the best thing the maze has brought us in a long while. Don't tell Bram. He thinks it was the turnip seed."],
       replies: [
         { text: "That's the nicest thing you've ever said.", next: 'end' },
         { text: 'Just be careful out there.', next: 'careful' },
@@ -272,6 +275,18 @@ export const IVO: Script = {
         { text: "You're plenty interesting.", next: 'end' },
       ],
     },
+    // Hurt, at Juno's: never dead (spec 7.1).
+    laidUp: {
+      lines: [
+        "Juno says I'm to lie still. I'm lying still. Look at me, lying still. It's the hardest run I've ever done.",
+        "Don't look at the leg. I've stopped looking at it, and we're both happier for it.",
+      ],
+      replies: [
+        { text: 'Get well, Ivo.', next: 'end' },
+        { text: 'Does it hurt?', next: 'end' },
+        meal,
+      ],
+    },
     cameAlone: {
       lines: [
         'Back on my own two feet, and nobody had to carry me. That is the one good thing about it.',
@@ -360,7 +375,7 @@ export const IVO: Script = {
       lines: [
         "The Cache. Plain as a plate. I know how that slab sounds from the inside, and I'd rather you didn't.",
         "You put me in it, and I'm glad of that part. Then nobody came, and I walked, and I'm not complaining. It's a long way on one good leg.",
-        "Next time a runner's in a hole, you come back by morning. That's all. I'm not angry. I'm just telling you the rule.",
+        "Next time a wayfinder's in a hole, you come back by morning. That's all. I'm not angry. I'm just telling you the rule.",
       ],
       replies: [
         { text: "I'm sorry I wasn't there.", next: 'end', effects: step4 },
@@ -368,7 +383,7 @@ export const IVO: Script = {
       ],
     },
     duskTwo: {
-      lines: ["Evening, fellow runner. Now you're one of us, I'm allowed to complain to you about the stew."],
+      lines: ["Evening, fellow wayfinder. Now you're one of us, I'm allowed to complain to you about the stew."],
       replies: [
         { text: "What's wrong with the stew?", next: 'end' },
         { text: "I'll save my complaints for the walls.", next: 'end' },
@@ -406,7 +421,7 @@ export const IVO: Script = {
     },
   },
   everyday: [
-    // The acts, by day, ahead of the bands (which are Act 1's): a runner's word, the bad nights, the last days.
+    // The acts, by day, ahead of the bands (which are Act 1's): a wayfinder's word, the bad nights, the last days.
     { text: "You run now, so you get my real opinion of the maze: it's rude, and it has never once said sorry.", when: { act: [2] } },
     { text: "It's quiet out there. You'll have noticed, or you will. That's why I never stop talking.", when: { act: [2] } },
     { text: "Everyone's sleeping badly. I've moved my jokes to the mornings. Same jokes. Worse timing.", when: { act: [3] } },
@@ -414,7 +429,7 @@ export const IVO: Script = {
     { text: "Everyone's walking about like something's coming. I've decided to be cheerful about it. Somebody has to.", when: { act: [4] } },
     { text: 'I keep naming things I might not see again. Then I tell myself off, and name them anyway.', when: { act: [4] } },
     { text: "Rule nobody tells you: never get Bram started on turnips. You'll lose the whole morning.", when: { days: [1, 3] } },
-    { text: "Nobody remembers anything when they come up. I didn't know I was funny. Still don't.", when: { days: [1, 3] } },
+    { text: "Nobody remembers anything when they're found. I didn't know I was funny. Still don't.", when: { days: [1, 3] } },
     { text: "Tamsin says the cookhouse stew has a secret. I think the secret is it's yesterday's.", when: { days: [4, 8] } },
     { text: "You've stopped looking at the walls like they bite. They don't. They just move. Rudely.", when: { days: [4, 8] } },
     { text: "Oren says I'm all mouth and no legs. I say I just have both. Mouth and legs.", when: { days: [9, Infinity] } },

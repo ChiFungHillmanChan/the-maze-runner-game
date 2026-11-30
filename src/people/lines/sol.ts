@@ -50,8 +50,8 @@ export const SOL: Script = {
     },
     firstLost: {
       lines: [
-        "You went out there for him, {name}, and still couldn't keep him. I've seen it on your face since.",
-        "Nobody here says anything about it. I've had practice at saying nothing. It doesn't make it any lighter.",
+        "You went out there for him, {name}, and still couldn't keep the worst of it off him. I've seen it on your face since.",
+        "He'll mend, Juno says. Nobody here says anything about the rest of it. I've had practice at saying nothing. It isn't lighter.",
         "I'll tell you why I stopped talking, if you'll sit with me for it. Not today. But I will.",
       ],
       replies: [
