@@ -99,7 +99,7 @@ test('the role looks are the mockup\'s', () => {
   expect(constArray(f, 'ROLE_LAYERED')).toEqual([1, 1, 1, 1, 1, 0, 0]);
 });
 
-test('eighteen people share one program', () => {
+test('nineteen people share one program', () => {
   const maps = layeredStub(), [a, b] = [bodyMaterial(kitBodies().get('Chef_Female')!, maps), bodyMaterial(kitBodies().get('Worker_Male')!, maps)];
   expect(a.customProgramCacheKey()).toBe(BODY_PROGRAM); expect(b.customProgramCacheKey()).toBe(BODY_PROGRAM);
   const [sa, sb] = [compiled(a), compiled(b)]; // onBeforeCompile run on copies of three's physical shaders
@@ -109,7 +109,7 @@ test('eighteen people share one program', () => {
 
   // The whole cast: one key, one text, no defines of its own; per-person data in uniforms of its own, the maps shared.
   const people = CAST.map((d) => bodyMaterial(kitBodies().get(d.body)!, maps));
-  expect(people.length).toBe(18);
+  expect(people.length).toBe(19);
   const shaders = people.map(compiled);
   expect(new Set(people.map((m) => m.customProgramCacheKey()))).toEqual(new Set([BODY_PROGRAM]));
   expect(new Set(shaders.map((s) => s.vertexShader)).size).toBe(1);
@@ -117,7 +117,7 @@ test('eighteen people share one program', () => {
   expect(new Set(people.map((m) => m.onBeforeCompile.toString())).size).toBe(1);
   for (const m of people) expect(m.defines).toEqual(new THREE.MeshPhysicalMaterial().defines);
   for (const name of ['uRoleOfPart', 'uFaceOfPart', 'uFrame', 'uFaceHidden']) {
-    expect(new Set(shaders.map((s) => s.uniforms[name])).size, name).toBe(18);
+    expect(new Set(shaders.map((s) => s.uniforms[name])).size, name).toBe(19);
   }
   for (const [name, holder] of [['uAttireMap', maps.map], ['uAttireNormal', maps.normalMap], ['uAttireRough', maps.roughnessMap]] as const) {
     for (const s of shaders) expect(s.uniforms[name], name).toBe(holder);
@@ -355,7 +355,7 @@ test('a person\'s body material is freed with the person, once, and never the at
     const fig = view.figure(d.id)!;
     return count(dressPerson(fig.root, k.bodies.get(d.body)!, maps));
   });
-  expect(materials).toHaveLength(18);
+  expect(materials).toHaveLength(19);
   view.dispose();
   expect(materials.map((n) => n())).toEqual(materials.map(() => 1));
   view.dispose(); // again: nothing more
@@ -504,7 +504,7 @@ function depthCompiled(m: THREE.Material): Shader {
 
 const FOLD = 'transformed *= 1.0 - uFaceHidden * uFaceOfPart[ bodyPart ];';
 
-test("eighteen people's depth materials share one program, keyed apart, each folding with its own body's switch", () => {
+test("nineteen people's depth materials share one program, keyed apart, each folding with its own body's switch", () => {
   const maps = layeredStub();
   const bodies = CAST.map((d) => bodyMaterial(kitBodies().get(d.body)!, maps));
   const depths = bodies.map(bodyDepthMaterial);

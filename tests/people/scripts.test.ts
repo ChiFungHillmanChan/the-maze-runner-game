@@ -32,9 +32,9 @@ const BANDS: [number, number][] = [[1, 3], [4, 8], [9, Infinity]];
 const DUTY_LINE: readonly NpcId[] = ['bram', 'tamsin', 'juno', 'ewan', 'fen'];
 
 test('every person has their own lines', () => {
-  // All eighteen: every CAST id has its own script, scriptFor gives exactly that, and SCRIPTS holds nobody else.
+  // All nineteen: every CAST id has its own script, scriptFor gives exactly that, and SCRIPTS holds nobody else.
   const ids = CAST.map((d) => d.id);
-  expect(ids).toHaveLength(18);
+  expect(ids).toHaveLength(19);
   for (const id of ids) {
     expect(SCRIPTS[id], id).toBeDefined();
     expect(scriptFor(id), id).toBe(SCRIPTS[id]);
@@ -50,7 +50,7 @@ test('every script has no dead ends', () => {
   for (const [id, s] of scripts()) expect(checkScript(s), id).toEqual([]);
 });
 
-test('checkScript over all 18 scripts takes at most 3 s (median of 3 runs)', () => {
+test('checkScript over all 19 scripts takes at most 3 s (median of 3 runs)', () => {
   const runs = [0, 1, 2].map(() => {
     const t0 = performance.now();
     for (const [, s] of scripts()) checkScript(s);
@@ -84,6 +84,7 @@ const SEEDED: Record<NpcId, SeededRow> = {
   wren: { few: [28, 'd8045497'], many: [28, '58e90cab'], end: [28, '6e3f0fef'], none: [1, '858a3cb3'] },
   tove: { few: [18, '37cf1872'], many: [18, '4ddd0e2e'], end: [18, 'd5a8ce84'], none: [1, '858a3cb3'] },
   arlo: { few: [18, '83290784'], many: [18, '252183dc'], end: [18, '90c322c2'], none: [1, '858a3cb3'] },
+  hollis: { few: [15, 'c5d30859'], many: [15, '59bf667d'], end: [15, 'a2746c92'], none: [1, '858a3cb3'] },
 };
 
 test('a cheaper walk checks no less: every seeded fault is found, at the combination it was found at before', () => {
@@ -277,7 +278,7 @@ test("from the fourth day, nobody greets a first meeting as the newcomer's: thei
     for (const day of [1, LATE_MEETING_DAY - 1]) expect(openTalk(s, ctx(id, { day }))).toMatchObject({ view: { node: intro } });
     for (const day of [LATE_MEETING_DAY, 20, 40]) expect(openTalk(s, ctx(id, { day }))).toMatchObject({ view: { node: lateNode } });
   }
-  expect(late.sort()).toEqual(['bram', 'cass', 'fen', 'ivo', 'oren', 'pell', 'tamsin', 'wren']);
+  expect(late.sort()).toEqual(['bram', 'cass', 'fen', 'hollis', 'ivo', 'oren', 'pell', 'tamsin', 'wren']);
 });
 
 type Want = { flag: string } | { signal: StorySignal };

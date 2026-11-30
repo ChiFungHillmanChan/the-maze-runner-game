@@ -157,7 +157,7 @@ describe('trust (spec §6.5)', () => {
     }
     // Duty-only juno keeps its `on`.
     expect(SPECIALS.juno!.on).toBe('duty');
-    for (const id of ['sol', 'dace', 'lio', 'wren', 'tove', 'arlo'] as const) expect(SPECIALS[id]).toBeNull();
+    for (const id of ['sol', 'dace', 'lio', 'wren', 'tove', 'arlo', 'hollis'] as const) expect(SPECIALS[id]).toBeNull();
     // Every special is above where its NPC starts: each is earned.
     for (const def of CAST) {
       const sp = SPECIALS[def.id];

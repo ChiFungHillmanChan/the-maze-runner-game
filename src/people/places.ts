@@ -44,9 +44,9 @@ function frame(p: BaseProp): { right: Pt; out: Pt } {
 /**
  * The cookhouse's eating arc: rows ARC_RADII m out from its door step, each at ARC_DEGREES either side of straight out,
  * all facing its door. Starting 3 m out leaves the door step to the hearth, and keeping within 50° of straight out keeps
- * them off the front corners.
+ * them off the front corners. The fourth row, for twenty, goes behind the other three, so their slots stay put.
  */
-const ARC_RADII = [3, 4.5, 6];
+const ARC_RADII = [3, 4.5, 6, 7.5];
 const ARC_DEGREES = [-50, -30, -10, 10, 30, 50];
 function eatingArc(): Spot[] {
   const p = prop('cookhouse'), { right, out } = frame(p), from = doorStep(p), door = toWorld(p, 0, p.d / 2);
@@ -59,7 +59,7 @@ function eatingArc(): Spot[] {
 
 /** The ring round the campfire: FIRE_SEATS slots, every other one on the outer radius, all facing in. */
 const FIRE_RADII = [2.6, 3.2];
-const FIRE_SEATS = 18;
+const FIRE_SEATS = 20;
 function fireRing(): Spot[] {
   const f = prop('campfire');
   return Array.from({ length: FIRE_SEATS }, (_, i) => {
