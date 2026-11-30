@@ -495,8 +495,12 @@ export class TruckSystem implements RunSystem {
     this.last = { x: at.x, z: at.z };
   }
 
-  /** The drive ends where you are: she stops, the touch controls and the posts go back, Lio stands down. */
-  private endDrive(): void {
+  /**
+   * The drive ends where you are, with no set-down: she stops, the touch controls and the posts go back, Lio stands
+   * down. Nothing when parked. Game's too, each step the story holds the gun up (stage 6's `armed`): the gun wins over
+   * the seat, so nobody is ever seated and armed at once.
+   */
+  endDrive(): void {
     if (this.mode === 'parked') return;
     this.mode = 'parked';
     this.pose.speed = 0;
