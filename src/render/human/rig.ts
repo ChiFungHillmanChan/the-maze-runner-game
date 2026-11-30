@@ -6,7 +6,7 @@ import * as THREE from 'three';
 // makes off its own rest, so one clip fits every body, whatever its height and build: every body's rest points each
 // bone the way the pack's bind pose does (within 3 degrees, Task 2), so the pack's directions stand for all of them.
 // The pelvis alone moves by position, in hip heights, and applyHip gives it the body's own; groundFeet then keeps each
-// body's feet out of the ground. The rigs and the retarget run once, at load or bake time, so they allocate freely;
+// body's feet on the ground. The rigs and the retarget run once, at load or bake time, so they allocate freely;
 // applyHip and groundFeet run every frame for every person, and allocate nothing.
 
 /** Our 23 joints, as three's GLTFLoader names them (the dots dropped: Foot.L is FootL). */
@@ -343,10 +343,14 @@ export function retargetClip(clip: THREE.AnimationClip, src: SourceRig, map: Joi
 
 /**
  * Gives a body its own hip height: Body.position, which the retargeted clips and the normalised rest both hold in hip
- * heights (ruling R15), is multiplied by rig.hipHeight. It must run exactly once after each mixer update, and only
- * then: the update writes the position afresh in hip heights, and a second call would scale it twice. For the same
- * reason, start a clip on the body (its first clipAction().play()) before the frame's applyHip, never after it: the
- * mixer keeps the value Body has when the clip is first bound as the rest it blends with. Allocates nothing.
+ * heights (ruling R15), is multiplied by rig.hipHeight.
+ *
+ * A body's frame is, in this order and exactly once each: the mixer update, then applyHip, then groundFeet. The update
+ * writes Body's position afresh, in hip heights, from the frame's clips; applyHip scales that, and groundFeet's plant
+ * (ruling R16) lowers it, both on top of this frame's mixer output only, so neither leaks into the next frame. So a
+ * retargeted clip must drive Body every frame, and a second call of either would apply it twice. For the same reason,
+ * start a clip on the body (its first clipAction().play()) before the frame's applyHip, never after it: the mixer keeps
+ * the value Body has when the clip is first bound as the rest it blends with. Allocates nothing.
  */
 export function applyHip(rig: HumanRig): void {
   rig.bones.get('Body')!.position.multiplyScalar(rig.hipHeight);
@@ -362,6 +366,8 @@ const _position = new THREE.Vector3(), _scale = new THREE.Vector3();
 const _upper = new THREE.Quaternion(), _lower = new THREE.Quaternion(), _foot = new THREE.Quaternion();
 const _parent = new THREE.Quaternion(), _turn = new THREE.Quaternion();
 
+/** The most groundFeet's plant lowers Body, in the root's units (metres): a body both of whose feet float (ruling R16). */
+const PLANT_MAX = 0.06;
 /** How near a leg may come to straight, or folded shut, in metres of hip-to-ankle reach, before the IK gives up. */
 const REACH_MARGIN = 1e-5;
 /** How many times a foot out of reach is pitched, each time about its then lowest contact point. */
@@ -470,15 +476,39 @@ function groundFoot(f: HumanFoot, root: THREE.Object3D): void {
 }
 
 /**
- * Keeps a body's feet out of the ground (ruling R13): run it each frame after applyHip. For each foot whose lowest
- * contact point (HumanFoot.contacts) is below the ground, the root's y = 0, a two-bone IK on its thigh and shin lifts
- * the ankle by that much: the knee bends about its own hinge, the leg swings at the hip, and the foot keeps its world
- * turn, so it rises whole. A leg that can't reach (near straight) pitches its foot about the ankle instead, until its
- * lowest point meets the ground. A foot on or above the ground is left as it is. It brings the leg's world matrices up
- * to date itself. Allocates nothing.
+ * The plant of groundFeet: if every foot's lowest contact point is above the ground, Body is lowered along the root's
+ * up by the least of them, at most PLANT_MAX, so the lower foot meets the ground. The whole body below Body is brought
+ * up to date.
  */
-export function groundFeet(rig: HumanRig): void {
+function plantBody(rig: HumanRig): void {
+  let low = Infinity;
+  for (let i = 0; i < rig.feet.length; i++) {
+    const y = lowestContact(rig.feet[i]);
+    if (!(y > 0)) return; // a foot on or below the ground: nothing to plant, the lift pass sees to it
+    if (y < low) low = y;
+  }
+  if (!(low < Infinity)) return; // no contact points at all
+  const body = rig.bones.get('Body')!;
+  _up.setFromMatrixColumn(rig.root.matrixWorld, 1);
+  _target.setFromMatrixPosition(body.matrixWorld).addScaledVector(_up, -Math.min(low, PLANT_MAX));
+  body.position.copy(body.parent!.worldToLocal(_target));
+  body.updateWorldMatrix(false, true);
+}
+
+/**
+ * Keeps a body's feet on the ground (rulings R13 and R16): run it each frame after applyHip, as applyHip's contract
+ * says. The ground is the root's y = 0, and each foot is measured by its lowest contact point (HumanFoot.contacts).
+ *
+ * With `plant` (every motion but the airborne ones: jump, fall, roll, climb), a body whose feet both float is first
+ * lowered by the lower foot's height, at most PLANT_MAX, so that foot meets the ground. Then, always, each foot still
+ * below the ground is lifted by that much with a two-bone IK on its thigh and shin: the knee bends about its own hinge,
+ * the leg swings at the hip, and the foot keeps its world turn, so it rises whole. A leg that can't reach (near
+ * straight) pitches its foot about the ankle instead, until its lowest point meets the ground. A foot on or above the
+ * ground is left as it is. It brings the matrices it moves up to date itself. Allocates nothing.
+ */
+export function groundFeet(rig: HumanRig, plant: boolean): void {
   rig.root.updateWorldMatrix(true, false);
   _toRoot.copy(rig.root.matrixWorld).invert();
+  if (plant) plantBody(rig);
   for (let i = 0; i < rig.feet.length; i++) groundFoot(rig.feet[i], rig.root);
 }

@@ -198,10 +198,11 @@ describe('one retarget of the pack, on Bram', () => {
   /** Bram's lod0 at rest (just normalised, before any clip), and his bones' rest world positions. */
   let restAt: Float32Array, restBones: THREE.Vector3[];
   /**
-   * Poses Bram at `time` of a retargeted clip, the hip height applied (applyHip) and, if `grounded`, his feet kept out
-   * of the ground (groundFeet), as a frame of the game does it; his world matrices up to date.
+   * Poses Bram at `time` of a retargeted clip, the hip height applied (applyHip) and, if `ground` says so, his feet
+   * grounded (groundFeet: 'lift' only lifts, as for an airborne motion; 'plant' also plants), as a frame of the game
+   * does it; his world matrices up to date.
    */
-  let poseBram: (clip: THREE.AnimationClip, time: number, grounded?: boolean) => void;
+  let poseBram: (clip: THREE.AnimationClip, time: number, ground?: 'lift' | 'plant') => void;
   /** Every clip the test plays: all 17 of anims.glb, then every motion's (the code clips too). */
   const clips: { label: string; clip: THREE.AnimationClip; ours: THREE.AnimationClip }[] = [];
   let motions: Map<Motion, THREE.AnimationClip>;
@@ -230,10 +231,10 @@ describe('one retarget of the pack, on Bram', () => {
     // Back to the stored rest, in hip heights, before any mixer binds Body.position (applyHip's contract).
     rig.bones.get('Body')!.position.divideScalar(rig.hipHeight);
     const pose = poser(rig.root);
-    poseBram = (clip, time, grounded = false) => {
+    poseBram = (clip, time, ground) => {
       pose(clip, time);
       applyHip(rig);
-      if (grounded) groundFeet(rig);
+      if (ground) groundFeet(rig, ground === 'plant');
       rig.root.updateMatrixWorld(true);
     };
     src = sourceRig(pack.scene, PACK_MAP, pack.scene);
@@ -324,12 +325,12 @@ describe('one retarget of the pack, on Bram', () => {
     expect(lowest(lod0, restAt, ['Hips', 'UpperLegL', 'UpperLegR'])).toBeGreaterThan(0.3); // the thighs, above the knees
   });
 
-  /** The lowest foot vertex in every key of Walk, grounded, each with its time. */
-  const walkFeet = (): [number, number][] => {
+  /** The lowest foot vertex in every key of Walk, grounded as `ground` says, each with its time. */
+  const walkFeet = (ground: 'lift' | 'plant'): [number, number][] => {
     const at = new Float32Array(3 * lod0.count);
     const walk = packClip('Walk');
     return keyTimes(walk).map((time) => {
-      poseBram(walk, time, true);
+      poseBram(walk, time, ground);
       return [time, lowest(lod0, lod0.pose(at), ['FootL', 'FootR'])];
     });
   };
@@ -338,26 +339,28 @@ describe('one retarget of the pack, on Bram', () => {
   // the pack's foot turns swing his toes further: ungrounded, Idle at 0 has his lowest foot vertex at -0.013 m and
   // Walk's trailing toe sinks to -0.088 m at toe-off. groundFeet lifts them (ruling R13); the bands are as briefed.
   test('Bram\'s feet meet the ground', () => {
-    poseBram(packClip('Idle'), 0, true);
+    poseBram(packClip('Idle'), 0, 'lift');
     const idle = lowest(lod0, lod0.pose(new Float32Array(3 * lod0.count)), ['FootL', 'FootR']);
     expect(idle, 'Idle at 0').toBeGreaterThanOrEqual(-0.01);
     expect(idle, 'Idle at 0').toBeLessThanOrEqual(0.01);
-    for (const [time, low] of walkFeet()) expect(low, `Walk at ${time}`).toBeGreaterThanOrEqual(-0.02);
+    for (const [time, low] of walkFeet('lift')) expect(low, `Walk at ${time}`).toBeGreaterThanOrEqual(-0.02);
   });
 
-  // Known to fail on Bram, held for a ruling (Task 3 fix report): the briefed band's top, 0.03, is not loosened. At
-  // mid-stance (Walk 0.25 to 0.42 s) his stance foot floats up to 0.043 m: the pack clip's hip joints move (a hip hike)
-  // and the retarget drops their translations, and his shorter thigh and shin lose a little more under the stance bend.
-  // groundFeet only lifts a foot below the ground, so it leaves these. test.fails turns red once it passes.
-  test.fails('Bram\'s stance foot stays within 3 cm of the ground through Walk', () => {
-    for (const [time, low] of walkFeet()) expect(low, `Walk at ${time}`).toBeLessThanOrEqual(0.03);
+  // At mid-stance (Walk 0.25 to 0.42 s) his stance foot floats, up to 0.043 m: the pack clip's hip joints move (a hip
+  // hike), the retarget drops their translations, and his shorter thigh and shin lose a little more under the stance
+  // bend. groundFeet's plant lowers him onto it (ruling R16); the band is the briefed one, whole.
+  test('Bram\'s stance foot stays within 3 cm of the ground through Walk', () => {
+    for (const [time, low] of walkFeet('plant')) {
+      expect(low, `Walk at ${time}`).toBeGreaterThanOrEqual(-0.02);
+      expect(low, `Walk at ${time}`).toBeLessThanOrEqual(0.03);
+    }
   });
 
   test('Bram sits at a chair\'s height, his feet on the floor', () => {
     // Ruling R14: a realistic body sits at a real chair's height, not the pack's SEAT (re-measured in Stage 2).
     const sit = packClip('SitDown');
     const times = keyTimes(sit);
-    poseBram(sit, times[times.length - 1], true);
+    poseBram(sit, times[times.length - 1], 'plant');
     const at = lod0.pose(new Float32Array(3 * lod0.count));
     const seat = lowest(lod0, at, ['Hips', 'UpperLegL', 'UpperLegR']);
     expect(seat, 'seat').toBeGreaterThanOrEqual(0.4);
@@ -365,25 +368,43 @@ describe('one retarget of the pack, on Bram', () => {
     for (const foot of ['FootL', 'FootR']) expect(Math.abs(lowest(lod0, at, [foot])), foot).toBeLessThanOrEqual(0.03);
   });
 
-  test('groundFeet leaves a pose untouched when no contact point is below the ground', () => {
-    // Jump's highest key: both feet in the air.
+  /** Jump's key with the feet highest, by their lowest contact point, posed ungrounded; that height. */
+  const jumpTop = (): { time: number; low: number } => {
     const jump = packClip('Jump');
-    let best = -Infinity, when = 0;
+    const lowContact = () => Math.min(...rig.feet.flatMap((f) => f.contacts.map((c) => c.clone().applyMatrix4(f.foot.matrixWorld).y)));
+    let top = { time: 0, low: -Infinity };
     for (const time of keyTimes(jump)) {
       poseBram(jump, time);
-      const low = Math.min(...rig.feet.flatMap((f) => f.contacts.map((c) => c.clone().applyMatrix4(f.foot.matrixWorld).y)));
-      if (low > best) [best, when] = [low, time];
+      const low = lowContact();
+      if (low > top.low) top = { time, low };
     }
-    poseBram(jump, when);
-    expect(best, `Jump at ${when}`).toBeGreaterThan(0.05);
+    poseBram(jump, top.time);
+    return top;
+  };
+
+  test('groundFeet leaves a pose untouched when no contact point is below the ground', () => {
+    const top = jumpTop(); // both feet in the air
+    expect(top.low, `Jump at ${top.time}`).toBeGreaterThan(0.05);
     const before = [...rig.bones.values()].map((b) => [...b.quaternion.toArray(), ...b.position.toArray()]);
-    groundFeet(rig);
+    groundFeet(rig, false); // an airborne motion: no plant
     // Component by component: the mixer's float32 quaternions are a hair off unit, and angleTo's acos would turn even
     // an unchanged one into 1e-3 rad.
     [...rig.bones.values()].forEach((b, i) => {
       const after = [...b.quaternion.toArray(), ...b.position.toArray()];
       for (let c = 0; c < after.length; c++) expect(Math.abs(after[c] - before[i][c]), `${b.name} [${c}]`).toBeLessThan(1e-9);
     });
+  });
+
+  test('groundFeet\'s plant lowers a body whose feet both float by 0.06 m at most', () => {
+    const top = jumpTop();
+    expect(top.low, `Jump at ${top.time}`).toBeGreaterThan(0.06);
+    const body = rig.bones.get('Body')!;
+    const was = body.getWorldPosition(new THREE.Vector3());
+    groundFeet(rig, true);
+    rig.root.updateMatrixWorld(true);
+    const now = body.getWorldPosition(new THREE.Vector3());
+    expect(was.y - now.y, 'the drop').toBeCloseTo(0.06, 6);
+    expect(Math.hypot(was.x - now.x, was.z - now.z), 'straight down').toBeLessThan(1e-9);
   });
 
   test('no limb twists apart', () => {
@@ -400,10 +421,10 @@ describe('one retarget of the pack, on Bram', () => {
       ['SitDown', packClip('SitDown')], ['Death', packClip('Death')],
       ['crouchWalk', motionClip('crouchWalk')], ['chop', motionClip('chop')],
     ];
-    // Both as retargeted and as a frame of the game draws them, the feet kept out of the ground.
+    // Both as retargeted and as a frame of the game draws them, the feet grounded and planted.
     for (const [label, clip] of cases) for (const grounded of [false, true]) {
       for (const time of keyTimes(clip)) {
-        poseBram(clip, time, grounded);
+        poseBram(clip, time, grounded ? 'plant' : undefined);
         lod0.pose(at);
         const bonesAt = lod0.bones.map((b) => b.getWorldPosition(bone).clone());
         for (let v = 0; v < lod0.count; v++) {
