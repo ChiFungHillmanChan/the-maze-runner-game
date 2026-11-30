@@ -1,14 +1,19 @@
 import { describe, expect, test } from 'vitest';
 import { BASE_PROPS } from '../../src/core/baseLayout';
-import { newPeople } from '../../src/people/state';
-import { mission, type MissionId } from '../../src/story/ids';
+import { cameFlag } from '../../src/people/lives';
+import { newPeople, setFlag } from '../../src/people/state';
+import { ENDING_NOS } from '../../src/story/endings';
+import { askFlag, MEMORY_PEOPLE, mission, type MissionId } from '../../src/story/ids';
 import {
   EMPTY_TAB, missionBoard, missionCard, missionsTab, pinLine, pinnedCard, pinTarget, REQUESTS_SHOWN, starsText,
   type BoardInput, type MissionBoardView, type WarningCardInput,
 } from '../../src/story/missionBoard';
 import {
-  completeMission, GRAPH, missionGraph, MISSIONS, OBJECTIVES, openMissions, type Flags, type MissionDef,
+  completeMission, GRAPH, missionGraph, missionOutcome, MISSIONS, OBJECTIVES, openMissions, type Flags, type MissionDef,
 } from '../../src/story/missions';
+import { dueDay, NEWCOMERS } from '../../src/story/newcomers';
+import { RODE } from '../../src/story/truck';
+import { missionsHtml } from '../../src/ui/missionsTab';
 
 const def = (id: MissionId): MissionDef => GRAPH.def(id);
 
@@ -281,5 +286,77 @@ describe('never waiting on the calendar (Review Focus 3)', () => {
       }
       expect(flags[mission('end')]).toBe(8); // the box opens the morning after the exit, the council the morning after it
     });
+  }
+});
+
+describe('every mission is reachable on every branch (spec 17; SP-13)', () => {
+  /** A later game's book, every ending but the true one: the false name and Giving it back are both open, for good. */
+  const BOOK: BoardInput['book'] = Object.fromEntries(ENDING_NOS.filter((n) => n !== 20).map((n) => [n, { firstDay: 1, times: 1 }]));
+  const played = MISSIONS.filter((m) => m.kind !== 'hidden' && !m.scene).map((m) => m.id);
+  const isRequest = (id: MissionId): boolean => def(id).kind !== 'main';
+
+  for (const rescue of ['home', 'hurt'] as const) {
+    for (const whisper of ['trust', 'confront'] as const) {
+      test(`rescue ${rescue}, whisperers ${whisper}: each mission opens, is listed on a card or in the Missions tab, takes the pin, and is done`, () => {
+        const st = newPeople();
+        const flags = st.story.flags;
+        const has = (flag: string): boolean => Object.hasOwn(flags, flag);
+        const seen = new Set<MissionId>();
+        let mostRequests = 0, mostLeftOff = 0;
+
+        /** Every open mission is listed once, on a board card or in the tab's `more`, with a Pin button, and holds the pin. */
+        const look = (day: number): void => {
+          const open = openMissions(flags, day, BOOK).filter((id) => !def(id).scene);
+          const v = missionBoard(input(flags, day, { book: BOOK }));
+          const tab = missionsTab(v, flags);
+          expect(v.requests.length, `day ${day}`).toBeLessThanOrEqual(REQUESTS_SHOWN);
+          expect(ids([...tab.cards, ...tab.more]).sort(), `day ${day}`).toEqual([...open].sort());
+          const html = missionsHtml(tab);
+          for (const id of open) {
+            expect(html.includes(`data-pin="${id}"`) || v.pinned === id, `${id} can be pinned from the tab on day ${day}`).toBe(true);
+            const pinned = missionBoard(input(flags, day, { book: BOOK, pin: id }));
+            expect([pinned.pinned, pinnedCard(pinned)?.id], `${id} holds the pin on day ${day}`).toEqual([id, id]);
+            seen.add(id);
+          }
+          mostRequests = Math.max(mostRequests, open.filter(isRequest).length);
+          mostLeftOff = Math.max(mostLeftOff, tab.more.filter((c) => c.kind !== 'main').length);
+        };
+        const finish = (id: MissionId, day: number): void => {
+          const outcome = id === 'rescue' ? rescue : id === 'whisper' ? whisper : undefined;
+          expect(completeMission(st, id, day, outcome, BOOK), `${id} on day ${day}`).toBe(true);
+          look(day);
+        };
+
+        for (let day = 1; day <= 60 && !has(mission('end')); day++) {
+          // What the morning brings: a newcomer when due, a ride beside Lio once the truck runs, and, after the first run,
+          // everyone's ask at once. The game lets in three asks at a time; the graph and the board must hold for more.
+          for (const n of NEWCOMERS) if (day >= dueDay(n, flags) && !has(cameFlag(n.id))) setFlag(st, cameFlag(n.id), day);
+          if (has(mission('truck')) && day > flags[mission('truck')]! && !has(RODE)) setFlag(st, RODE, day);
+          if (has(mission('firstrun'))) for (const npc of MEMORY_PEOPLE) if (!has(askFlag(npc))) setFlag(st, askFlag(npc), day);
+          look(day);
+          // The day's play: every open main mission, the last night held until the requests are done; then one request, the
+          // last open in graph order, so the ones the board leaves off are done from the tab's list.
+          const requestsLeft = (): boolean => played.some((id) => isRequest(id) && !has(mission(id)));
+          for (;;) {
+            const next = openMissions(flags, day, BOOK).find((id) => !isRequest(id) && !(id === 'final' && requestsLeft()));
+            if (next === undefined) break;
+            finish(next, day);
+          }
+          const request = openMissions(flags, day, BOOK).filter(isRequest).pop();
+          if (request !== undefined) finish(request, day);
+        }
+
+        // Every mission that is not hidden was open, listed and pinnable, and is done: but the map tube when Ivo came home.
+        const reachable = played.filter((id) => id !== 'maptube' || rescue === 'hurt');
+        expect([...seen].sort()).toEqual([...reachable].sort());
+        for (const id of reachable) expect(has(mission(id)), `${id} done`).toBe(true);
+        expect(has(mission('maptube'))).toBe(rescue === 'hurt');
+        expect([missionOutcome(flags, 'rescue'), missionOutcome(flags, 'whisper')]).toEqual([rescue, whisper]);
+        expect(openMissions(flags, 61, BOOK)).toEqual([]);
+        // More than three requests were open at once, and the ones past the third were in the tab's list.
+        expect(mostRequests).toBeGreaterThan(REQUESTS_SHOWN);
+        expect(mostLeftOff).toBe(mostRequests - REQUESTS_SHOWN);
+      });
+    }
   }
 });
