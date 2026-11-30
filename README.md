@@ -193,6 +193,9 @@ Some checks need a person and a real device. These are still open:
 - **Your name on a phone keyboard.** Pass the wayfinder trial on a real phone and type a name of your own when the name entry comes up. The field and "That's me" should stay in view above the keyboard, and the scene after it should call you by that name.
 - **The swing on Use.** On a real phone or iPad, at night, holding something the story gives you to swing, face a Husk close by. The Use button should read "swing", and a tap should swing it at the Husk and drive it back.
 - **Low graphics with the story, on a phone.** With Graphics set to Low, a scene playing, and each night the story takes you out into the maze, should hold a steady 30 fps.
+- **Low graphics on a glow night, on a phone.** With Graphics set to Low, be out in the maze on a night the roots glow (the screen says "The roots are glowing."), with Husks showing green through the walls. The overlay should hold a steady 30 fps.
+- **Low graphics below the roots, on a phone.** With Graphics set to Low, go down into the roots with the lantern lit and walk as far as the heart. The overlay should hold a steady 30 fps.
+- **Low graphics at the exit, on a phone.** With Graphics set to Low, stand at the open exit with the twenty Husks beyond it, and again as people walk out past you. The overlay should hold a steady 30 fps.
 - **Draw calls with the story, on a recent Mac.** On High, at noon in the base and at nightfall on each night the story takes you out into the maze, a frame should stay under 250 draw calls at 60 fps. The headless check counted the draw calls on a software renderer, so its frame times say nothing about a real graphics card.
 
 ## How it is built

@@ -38,7 +38,7 @@ import { BURN_AT, burnStill, burnStillFaces, clearOfHusk } from '../../src/dev/s
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
 import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCarry, woodEye } from '../../src/dev/shots';
 import {
-  BEYOND_VIEWS, PART_BACK, PART_SIDE, ROOT_BACK, ROOT_BACK_OPEN, SIGHT_FILMS, SIGHT_VIEWS, SLEEPER_BACK, SLEEPER_SHOWN, STAND_NEAR, belowEyes, boxEye,
+  BEYOND_VIEWS, PART_BACK, PART_SIDE, ROOT_BACK, ROOT_BACK_OPEN, ROOT_PITCH, SAP_NEAR, SIGHT_FILMS, SIGHT_VIEWS, SLEEPER_BACK, SLEEPER_SHOWN, STAND_NEAR, belowEyes, boxEye,
   partEye, rootEye, sapEye, sightFilm, truckEye, type SightFilm,
 } from '../../src/dev/shots';
 import { heartStand } from '../../src/dev/bench';
@@ -2019,6 +2019,9 @@ describe("the redesign's sights: the new things in the world, each from its own 
     const w = rootWalls(world)[0], walls = wallsAt(world, afternoon, newRun()), root = rootEye(world, walls);
     expect(w.right).toBe(true);
     expect(root.yaw).toBe(w.spot.yaw);
+    expect(root.pitch).toBe(ROOT_PITCH.grown); // up its 5 m
+    expect(rootEye(world, walls, true)).toEqual({ ...root, pitch: 0 }); // burnt: level, on the stumps and the soot
+    expect(ROOT_PITCH.grown).toBeGreaterThan(0);
     const out = dist(root, w.wall), behind = ({ N: 'S', E: 'W', S: 'N', W: 'E' } as const)[w.side];
     expect(out).toBeCloseTo(canPass(walls, w.cell, behind) ? ROOT_BACK_OPEN : ROOT_BACK, 9);
     expect(apart(root.yaw, yawToward(root.x, root.z, w.wall.x, w.wall.z))).toBeCloseTo(0, 9);
@@ -2055,9 +2058,12 @@ describe("the redesign's sights: the new things in the world, each from its own 
       expect(p!.eye.pitch, part).toBeLessThan(0);
     }
     expect(partEye(world, new Uint8Array(EDGE_COUNT).fill(1), 'wheel')).toBeNull(); // shut on every side: no view, never a guess
-    // the sap root: from behind the spot it is placed from, on the line to it, Sol to its side
+    // the sap root: close, on the way to it from the spot it is placed from, looking down on it, Sol to its side
     const sap = sapEye(), from = placeSpot('forestEdge', 0), rootAt = sapSite();
-    expect(dist(sap.eye, rootAt)).toBeGreaterThan(dist(from, rootAt));
+    expect(dist(sap.eye, rootAt)).toBeCloseTo(SAP_NEAR, 9);
+    expect(dist(sap.eye, rootAt)).toBeLessThan(dist(from, rootAt)); // nearer than the spot: the wood's branches are behind the eye
+    expect(dist(sap.eye, from) + dist(sap.eye, rootAt)).toBeCloseTo(dist(from, rootAt), 9); // on the line between them
+    expect(sap.eye.pitch).toBeLessThan(-0.5);
     expect(apart(sap.eye.yaw, yawToward(sap.eye.x, sap.eye.z, rootAt.x, rootAt.z))).toBeCloseTo(0, 9);
     expect(dist(sap.beside, rootAt)).toBeGreaterThan(1);
     expect(dist(sap.beside, rootAt)).toBeLessThan(dist(sap.eye, rootAt));

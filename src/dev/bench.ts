@@ -10,6 +10,7 @@ import type { Game } from '../game/Game';
 import { continueTime } from '../game/runFlow';
 import { ALL_HUSKS, HUSK_COUNT } from '../people/husks';
 import type { Spot } from '../people/places';
+import { SINK_SECONDS } from '../render/husk';
 import { HERD_NAME } from '../render/husk/herd';
 import type { Device, GraphicsValues, Preset } from '../render/gfx/settings';
 import type { ExitProp } from '../render/props';
@@ -885,6 +886,11 @@ export function exitStandPhase(next: () => Promise<number> = nextFrame): Phase {
       for (let i = 0; i < CLEAR_FRAMES; i++) await next(); // the night's own rise at the first step after the jump, if they have not this day
       game.night.clear();
       game.night.standAll(layout.husks);
+      // A figure the pool has not back yet stands as soon as it has: one a film let go that is still sinking (a film
+      // that failed part-way may leave some). Asked again each frame, for no longer than a sink takes.
+      if (game.night.standingCount < HUSK_COUNT) {
+        for (let now = await next(), until = now + SUNK_MS; now < until && game.night.standingCount < HUSK_COUNT; now = await next()) game.night.standAll(layout.husks);
+      }
       stood = `${game.night.standingCount}/${HUSK_COUNT}`;
       crowd = layout.people.map((p) => ({
         way: Float64Array.from(walkOutRoute(game.world.exit, p).flatMap((q) => [q.x, q.z])),
@@ -968,10 +974,19 @@ function filmSet(world: Game['world'], seed: number, id: StoryFilm): FilmSet {
 }
 
 /**
+ * Real ms the figures a set-up lets go are given to sink: render/husk's SINK_SECONDS and a little. A stood figure sinks
+ * on the game's clock, and the pool has it back only once it is under; a film holds that clock, so one let go as a film
+ * starts stays part-way down all through it (the first run of these films drew ending 8's movie with the twenty a third
+ * up, and the stand after it found two figures free: standing 2/20).
+ */
+export const SUNK_MS = SINK_SECONDS * 1000 + 400;
+
+/**
  * Puts the run where `set` films: the player stood at its spot and the clock jumped to its time; after a night jump,
  * CLEAR_FRAMES frames and the night's Husks cleared, so the films time the story's pieces and not a herd's rise
  * (maze-night-own times that). The exit door is down first for a film that needs it, and the film's own Husks stood:
- * the ending's twenty, and none for any other (the twenty sink as the film after the ending is set up).
+ * the ending's twenty, and none for any other. The twenty are let go as the film after the ending is set up, and it
+ * waits SUNK_MS for them to be under: in play they are all down before any ending's movie.
  */
 async function setUp(game: Game, set: FilmSet): Promise<void> {
   at(game, set.stand.x, set.stand.z, set.stand.yaw, 0);
@@ -985,7 +1000,9 @@ async function setUp(game: Game, set: FilmSet): Promise<void> {
     if (typeof exit?.setOpen !== 'function') throw new Error('the exit door is not in the scene');
     exit.setOpen(1);
   }
+  const up = game.night.standingCount;
   game.night.standAll(set.husks ?? []);
+  if (game.night.standingCount < up) for (let now = await nextFrame(), until = now + SUNK_MS; now < until; ) now = await nextFrame();
 }
 
 /** One film's account: how it went (and why, if it threw), and its timed frames and worst one, as collectCourse timed them. */

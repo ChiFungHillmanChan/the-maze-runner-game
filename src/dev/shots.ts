@@ -2970,15 +2970,19 @@ const eyeOn = (x: number, z: number, tx: number, tz: number, up: number, eye: nu
   x, z, yaw: yawToward(x, z, tx, tz), pitch: Math.atan2(up - eye, Math.hypot(tx - x, tz - z)),
 });
 
-/** How far out from a root wall's face its views stand: within its own cell, or further when the cell is open behind the eye; and their pitch, up its 5 m. */
+/**
+ * How far out from a root wall's face its views stand: within its own cell, or further when the cell is open behind the
+ * eye; and their pitch: up its 5 m while it is grown, level once it is burnt, when all that is left is its stumps on
+ * the floor and the soot over them (the first pictures, pitched up, cut the stumps off at the frame's foot).
+ */
 export const ROOT_BACK = 2.9;
 export const ROOT_BACK_OPEN = 4.6;
-const ROOT_PITCH = 0.16;
+export const ROOT_PITCH = { grown: 0.16, burnt: 0 } as const;
 /** Where roots-grown and roots-burnt stand: square on to the root wall over the sealed door (rootWalls' first), out from its face along the way it faces. */
-export function rootEye(world: World, walls: ReturnType<typeof wallsAt>): SightEye {
+export function rootEye(world: World, walls: ReturnType<typeof wallsAt>, burnt = false): SightEye {
   const w = rootWalls(world)[0];
   const at = offset(w.wall, w.wall.yaw, canPass(walls, w.cell, AWAY[w.side]) ? ROOT_BACK_OPEN : ROOT_BACK);
-  return { ...at, yaw: w.spot.yaw, pitch: ROOT_PITCH };
+  return { ...at, yaw: w.spot.yaw, pitch: burnt ? ROOT_PITCH.burnt : ROOT_PITCH.grown };
 }
 
 /** box-wide's eye from where you stand to use the box: metres back and to the right; Mara stands where boxSet has her (scenes/box's PLACE.mara). */
@@ -3014,12 +3018,17 @@ export function partEye(world: World, walls: ReturnType<typeof wallsAt>, part: P
   return { eye: eyeOn(at.x + ux * PART_BACK, at.z + uz * PART_BACK, at.x, at.z, 0.3), beside: { x: at.x - uz * PART_SIDE, z: at.z + ux * PART_SIDE } };
 }
 
-/** How far behind the forest edge's first spot the sap root's view stands, and how far to the side of the root Sol stands. */
-const SAP_BACK = 1;
+/**
+ * How far short of the sap root its view stands, on the line from the forest edge's first spot (the way you come to
+ * it), and how far to the side of the root Sol stands. Close, looking down on it: from a metre behind that spot, 3 m
+ * off, the wood's own branches hung between the eye and the root (the first pictures: half the root on Low, none on
+ * Medium).
+ */
+export const SAP_NEAR = 1.5;
 const SAP_SIDE = 1.1;
-/** Where sap-root stands (behind the spot the root is placed from, on the line to it) and where Sol stands beside the root. */
+/** Where sap-root stands (SAP_NEAR m short of the root, coming from the spot it is placed from) and where Sol stands beside the root. */
 export function sapEye(): { eye: SightEye; beside: { x: number; z: number } } {
-  const from = placeSpot('forestEdge', 0), root = sapSite(), eye = offset(from, from.yaw, -SAP_BACK);
+  const from = placeSpot('forestEdge', 0), root = sapSite(), eye = offset(root, from.yaw, -SAP_NEAR);
   return { eye: eyeOn(eye.x, eye.z, root.x, root.z, 0.3), beside: offset(root, from.yaw, 0, SAP_SIDE) };
 }
 
@@ -3169,7 +3178,7 @@ const filmed = (view: SightFilm): View => async (game) => {
 
 /** The root wall over the sealed door by day, grown or, with its `burnt.root.0` flag set as its burn sets it, burnt (beats/roots). */
 const rootsView = (burnt: boolean): View => sight(AFTERNOON_POINT, (game) => {
-  look(game, rootEye(game.world, wallsAt(game.world, AFTERNOON_POINT, game.run)));
+  look(game, rootEye(game.world, wallsAt(game.world, AFTERNOON_POINT, game.run), burnt));
   if (burnt) setFlag(game.people, burntFlag(rootWalls(game.world)[0].id), DAY);
 });
 

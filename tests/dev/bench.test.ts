@@ -27,8 +27,9 @@ import {
   tallyFrame, yawToward, type BenchReport, type Course, type Phase, type PhaseCheck, type PhaseReport,
 } from '../../src/dev/bench';
 import {
-  CROWD_GAP, CROWD_SPEED, DOWN_FRAMES, GLOW_DAYS, GLOW_IN_MS, HEART_BACK, STAND_CROWD, STAND_LOOK, alongWay, burrowPhase, exitStandPhase, glowNight, goBelow, heartStand, mazeGlowPhase,
+  CROWD_GAP, CROWD_SPEED, SUNK_MS, DOWN_FRAMES, GLOW_DAYS, GLOW_IN_MS, HEART_BACK, STAND_CROWD, STAND_LOOK, alongWay, burrowPhase, exitStandPhase, glowNight, goBelow, heartStand, mazeGlowPhase,
 } from '../../src/dev/bench';
+import { SINK_SECONDS } from '../../src/render/husk';
 import { socketSite } from '../../src/story/beats/fire';
 import { WATCHERS } from '../../src/story/beats/opening';
 import { boxSite } from '../../src/story/box';
@@ -423,7 +424,19 @@ function aStoryRun({ unplaced, blockedTo = 0, noExit = false }: { unplaced?: Sce
   const exit = { setOpen: vi.fn() };
   type Stood = readonly { id: number; x: number; z: number; yaw: number }[];
   let stood: Stood = [];
-  const night = { god: false, husks: [] as { id: number }[], clear: vi.fn(), standAll: vi.fn((list: Stood) => void (stood = list)) };
+  /** The page frame each standAll was asked in, with how many it stood. */
+  const stands: { frame: number; n: number }[] = [];
+  let frameNow = 0;
+  const night = {
+    god: false, husks: [] as { id: number }[], clear: vi.fn(),
+    standAll: vi.fn((list: Stood) => {
+      stood = list;
+      stands.push({ frame: frameNow, n: list.length });
+    }),
+    get standingCount(): number {
+      return stood.length;
+    },
+  };
   const heard: SceneId[] = [];
   const story = (id: SceneId): void => void heard.push(id);
   const cutscene = {
@@ -464,6 +477,7 @@ function aStoryRun({ unplaced, blockedTo = 0, noExit = false }: { unplaced?: Sce
   const started: Started[] = [];
   const drawn: { frame: number; id: SceneId; t: number }[] = [];
   const frames = pageFrames((frame) => {
+    frameNow = frame;
     if (frame >= blockedTo && !cutscene.playing && cutscene.queue.length > 0) {
       const call = cutscene.queue.shift()!;
       started.push({ id: call.id, site: call.site, tp, player: { ...player }, stood, opened: exit.setOpen.mock.calls.length, frame });
@@ -475,7 +489,7 @@ function aStoryRun({ unplaced, blockedTo = 0, noExit = false }: { unplaced?: Sce
     info.render.frame++;
   });
   const stats = { renderer: { info } as unknown as Game['view']['renderer'], calls: [] as number[], tris: [] as number[], packed: [] as number[], herd, drawn: 0 };
-  return { game, frames, stats, story, heard, started, drawn, exit, night, own };
+  return { game, frames, stats, story, heard, started, drawn, exit, night, own, stands };
 }
 
 /** Sets the story phase up and times its course through collectCourse, as runBench does: the timed intervals. */
@@ -540,6 +554,13 @@ test("the story phase stages each film where its beat plays it: Found with its w
   expect(r.exit.setOpen).toHaveBeenCalledWith(1);
   expect(r.night.clear).toHaveBeenCalledTimes(3); // each night film's set-up
   expect(r.game.night.god).toBe(true);
+  // the twenty are let go as ending 8's movie is set up, and it waits for them to be under before it plays: a figure
+  // sinks on the game's clock, which the film holds, so one let go as it starts would stand part-way down all through it
+  expect(r.stands.map((s) => s.n)).toEqual([0, 0, 0, 20, 0]);
+  const letGo = r.stands[4].frame;
+  expect(SUNK_MS).toBeGreaterThan(SINK_SECONDS * 1000);
+  expect(maker.frame - letGo).toBeGreaterThanOrEqual(Math.ceil((SUNK_MS + SETTLE_MS) / FRAME_MS)); // the sink, then the settle every film has
+  expect(ending.frame - r.stands[3].frame).toBeLessThan(Math.ceil(SUNK_MS / FRAME_MS)); // nothing to wait for when none is let go: the settle alone
 });
 
 test('I2: a film that throws voids the row with the reason, and the course goes on to its end: it never throws, so the earlier rows still print', async () => {
@@ -1343,6 +1364,20 @@ test('exit-stand: everyone with a memory walks out on their own way, staged once
   expect(poses.filter((q) => (q.x - exit.x) * out.x + (q.z - exit.z) * out.z > 0).length).toBeGreaterThan(poses.length / 2);
 });
 
+test('exit-stand: figures the pool has not back yet (a film let them go, and they are still sinking) stand as soon as it has, asked again each frame', async () => {
+  const game = Object.assign(aNightGame(), { seed: BENCH_SEED, peopleSystem: { stage: vi.fn() }, view: { scene: { getObjectByName: () => undefined } } }) as unknown as ReturnType<typeof aNightGame>;
+  const real = game.night.standAll.bind(game.night);
+  let asked = 0;
+  const all = vi.spyOn(game.night, 'standAll').mockImplementation((list) => real(++asked < 5 ? list.slice(0, 2) : list)); // two figures free until the fifth ask
+  const frames = framesOf(game), phase = exitStandPhase(frames.next);
+  await phase.set(game);
+  expect(all).toHaveBeenCalledTimes(5);
+  expect(game.night.standingCount).toBe(20);
+  expect(phase.note?.()).toBe('standing=20/20 walking=19');
+  expect(phase.verdict?.().voided).toBeNull();
+  expect(frames.elapsed()).toBeLessThan(SUNK_MS); // it stops asking as soon as they stand
+});
+
 test('alongWay: metres along a polyline, facing along the leg it is on, held at the end; it writes the object it is given', () => {
   const way = [0, 0, 0, -4, 3, -4]; // 4 m north, then 3 m east
   const out = { x: 9, z: 9, yaw: 9 };
@@ -1366,4 +1401,5 @@ test('exit-stand: fewer than twenty stood is VOID, never read as the stand', asy
   await phase.set(game); // no door in the scene: said nowhere, the ending's film put it down or its own row says it failed
   expect(phase.note?.()).toBe('standing=0/20 walking=19');
   expect(phase.verdict?.().voided).toBe('standing 0/20');
+  expect(vi.mocked(game.night.standAll).mock.calls.length).toBeGreaterThan(SUNK_MS / 16 - 2); // asked each frame for as long as a sink takes, then given up
 });
