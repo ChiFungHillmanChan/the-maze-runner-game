@@ -279,7 +279,7 @@ test('the trailer\'s third camera is above and behind you inside the shaft, look
  * (the curb, the shaft's dark mouth and the headframe), in the world.
  */
 const hatchAsArrival = (() => {
-  let made: { car: THREE.Mesh; box: THREE.Box3; floor: THREE.Box3; parts: THREE.Box3[] } | null = null;
+  let made: { car: THREE.Mesh; box: THREE.Box3; floor: THREE.Box3; iron: THREE.Box3[]; parts: THREE.Box3[] } | null = null;
   return () => {
     if (made) return made;
     const v = new CageView();
@@ -291,12 +291,21 @@ const hatchAsArrival = (() => {
     for (let i = group.start; i < group.start + group.count; i++) {
       floor.expandByPoint(p.fromBufferAttribute(pos, geo.index ? geo.index.getX(i) : i).applyMatrix4(car.matrixWorld));
     }
+    // The iron: every part of it a box, merged unindexed, so each part is 36 vertices in a row (a box's 12 triangles).
+    const ironGroup = geo.groups[1], iron: THREE.Box3[] = [];
+    expect(geo.index).toBeNull();
+    expect(ironGroup.count % 36).toBe(0);
+    for (let at = ironGroup.start; at < ironGroup.start + ironGroup.count; at += 36) {
+      const b = new THREE.Box3();
+      for (let i = at; i < at + 36; i++) b.expandByPoint(p.fromBufferAttribute(pos, i).applyMatrix4(car.matrixWorld));
+      iron.push(b);
+    }
     const { stone, plain } = propParts(HATCH);
     const parts = [...stone, ...plain].map(({ geo: g }) => {
       g.computeBoundingBox();
       return g.boundingBox!.clone();
     });
-    made = { car, box: new THREE.Box3().setFromObject(car), floor, parts };
+    made = { car, box: new THREE.Box3().setFromObject(car), floor, iron, parts };
     return made;
   };
 })();
@@ -310,6 +319,32 @@ const groundAt = (x: number, z: number): { top: number; what: 'floor' | 'curb' |
   for (const b of parts) if (b.max.y < 1 && over(b)) top = Math.max(top, b.max.y);
   return { top, what: top === 0 ? 'grass' : top < 0.1 ? 'mouth' : 'curb' };
 };
+
+test('the arrival in third person never walks your body through the car\'s iron: its way out is open, the waist rail too (R11)', () => {
+  const A = anchorsOf({ crowd: [...crowdOf()] });
+  const { iron } = hatchAsArrival();
+  // You as a capsule standing on your feet: the player's radius round you, the chase's head top tall.
+  const R = CONFIG.PLAYER.radius, H = CONFIG.CHASE.headTop;
+  /** How far the capsule standing at (x, feet, z) is from the box `b`: under R, they meet. */
+  const gap = (x: number, feet: number, z: number, b: THREE.Box3): number => {
+    const dx = Math.max(b.min.x - x, 0, x - b.max.x), dz = Math.max(b.min.z - z, 0, z - b.max.z);
+    const lo = feet + R, hi = feet + H - R, dy = Math.max(b.min.y - hi, 0, lo - b.max.y);
+    return Math.hypot(dx, dy, dz);
+  };
+  expect(iron.length).toBeGreaterThan(20);
+  let closest = Infinity, inCar = 0;
+  for (let t = 0; t <= arrival.length + 1e-9; t += 0.02) {
+    const you = sceneFrame(arrival, t, A).you;
+    for (const b of iron) {
+      const d = gap(you.x, you.y, you.z, b);
+      expect(d, `t ${t.toFixed(2)}: your body through the iron at ${b.min.toArray().map((n) => n.toFixed(2))}`).toBeGreaterThan(R);
+      closest = Math.min(closest, d - R);
+    }
+    if (Math.abs(you.x - HATCH.x) < 1 && Math.abs(you.z - HATCH.z) < 1) inCar++;
+  }
+  expect(inCar).toBeGreaterThan(0); // you do start in the car and step out of it: not a vacuous pass
+  expect(closest).toBeLessThan(0.5);
+});
 
 test('the arrival in third person: each camera key is the chase behind you, at play\'s own angle from the hand-back spot on, and you end on that spot facing its way', () => {
   const A = anchorsOf({ crowd: [...crowdOf()] });
