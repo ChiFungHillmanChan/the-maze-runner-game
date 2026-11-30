@@ -10,6 +10,7 @@ import type { PlayerState } from '../game/player';
 import type { BoardView } from '../people/board';
 import type { MapStage } from '../people/runnerTypes';
 import { boardLines, boardLocks } from './chartBoard';
+import { drawGlowMarks, type GlowView } from './glowMarks';
 import { PAPER_INKS, glyphCanvas } from './glyphs';
 import { clipToWindow, sketchMap, type SketchArgs } from './mapSketch';
 import {
@@ -234,6 +235,8 @@ export class Journal {
   private board: BoardView | null = null;
   /** The board's lock marks for the map (chartBoard boardLocks), made when the board is set. */
   private boardMarks: SketchArgs['locks'] = undefined;
+  /** The glow as last told (setGlow): its Husks' footprints go over the map's ink. Null while there is none. */
+  private glow: GlowView | null = null;
   /** The Schedule tab's lines as last drawn, and with the pane size, as last fitted. */
   private scheduleKey = '';
   private scheduleFitKey = '';
@@ -414,6 +417,11 @@ export class Journal {
     this.boardMarks = v ? boardLocks(v) : undefined;
     if (this.args) this.args.locks = this.boardMarks;
     this.sketchStale = true;
+  }
+
+  /** The glow now, or null: the map draws its footprints at the next drawing. The journal holds time still, so they keep still. */
+  setGlow(v: GlowView | null): void {
+    this.glow = v;
   }
 
   /** The browser's endings book: the Endings tab and its count show it at the next render, or at once if it is open. */
@@ -817,7 +825,7 @@ export class Journal {
   }
 
   /**
-   * The sketch, then the marks over it, at the map's view. While drawing, time stands still, so the sketch comes from
+   * The sketch, then the marks over it, then the glow's footprints, at the map's view. While drawing, time stands still, so the sketch comes from
    * its cache until the view or the size changes.
    */
   private drawMap(args: JournalArgs): void {
@@ -849,6 +857,7 @@ export class Journal {
     g.save();
     clipToWindow(g, size);
     inkMarks(g, this.pen.strokes, size, view);
+    if (this.glow) drawGlowMarks(g, this.glow, size, view, false);
     g.restore();
     this.zoomButtons.in.disabled = view.span <= MAP_SPANS[0];
     this.zoomButtons.out.disabled = view.span >= MAP_SPANS[MAP_SPANS.length - 1];

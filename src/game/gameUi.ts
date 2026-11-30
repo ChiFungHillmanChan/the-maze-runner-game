@@ -19,6 +19,7 @@ import { EMPTY_TAB, pinLine, pinnedCard, pinTarget, type MissionBoardView, type 
 import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
 import { DialoguePanel } from '../ui/dialogue';
 import { EndingCard } from '../ui/endingCard';
+import type { GlowView } from '../ui/glowMarks';
 import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
 import { Hud, hudDay } from '../ui/hud';
 import { Journal } from '../ui/journal';
@@ -228,6 +229,11 @@ export class GameUi {
    * Journal button would); until it does, taps do nothing.
    */
   miniMapTaps: () => boolean = () => false;
+  /**
+   * The glow (spec 7.2), or null for none (GlowFlow sets it): the HUD's line while its level is above 0, and the
+   * Husks' footprints on the corner map and the journal's at each map tick.
+   */
+  glow: GlowView | null = null;
   /** Touch mode (setTouch). */
   private touch = false;
   private readonly hud: Hud;
@@ -393,8 +399,8 @@ export class GameUi {
    * Every frame, an open board is put away once the player has walked off from it. Then four times a second, and on
    * the frame a vault door or a lock starts or stops blocking (blockingKey): mark the cells in view as seen at the
    * current walls (at every stage), give the Husks those walls, then read what the map knows: its stage and board go
-   * to the journal, an open journal is redrawn from them, and with the journal shut the mini map shows them from
-   * stage 1.
+   * to the journal with the glow, an open journal is redrawn from them, and with the journal shut the mini map shows
+   * them, and the glow's footprints, from stage 1.
    */
   stepMap(dt: number, tp: TimePoint): void {
     const { world, memory, run, player, night, people } = this.r;
@@ -420,6 +426,7 @@ export class GameUi {
     const seen = this.mapReveal ? new MapMemory(new Array<number>(CELL_COUNT).fill(k)) : known.memory;
     // A vault is marked from the player's own sight alone (P3-X33): what markSeen writes, or the whole map under the reveal.
     const own = this.mapReveal ? seen : memory;
+    this.journal.setGlow(this.glow);
     if (this.journal.isOpen) this.journal.render(world, seen, run, player, k, livingRows(peopleRows(people, tp.day), people), tp, own, this.storyView);
     const mini = miniMapShown(known.stage, this.journal.isOpen || this.board.isOpen || this.mapHeld);
     this.miniMap.show(mini);
@@ -429,6 +436,7 @@ export class GameUi {
       a.own = own;
       a.stateIndex = k;
       a.locks = known.board ? boardLocks(known.board) : undefined;
+      a.glow = this.glow;
       this.miniMap.render(a, known.stage === 3);
     }
   }
@@ -465,6 +473,7 @@ export class GameUi {
       where,
       task: task ? this.taskHud.state : null,
       pin: this.hudPin(guide),
+      glow: (this.glow?.level ?? 0) > 0,
     });
     this.toasts.length = 0;
     this.touchSource.setUse(useLabel(this.use, run.pages));

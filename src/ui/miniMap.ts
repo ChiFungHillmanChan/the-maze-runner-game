@@ -1,5 +1,6 @@
 import { CONFIG } from '../config';
 import type { MapStage } from '../people/runnerTypes';
+import { drawGlowMarks } from './glowMarks';
 import { miniView, sketchMap, type SketchArgs, type SketchStyle } from './mapSketch';
 import type { MapView } from './pen';
 
@@ -71,7 +72,10 @@ export class MiniMap {
     this.fit();
   }
 
-  /** Redraws the sketch round the player. `sealedShown` (stage 3) adds the sealed block's outline. */
+  /**
+   * Redraws the sketch round the player. `sealedShown` (stage 3) adds the sealed block's outline. While the roots glow,
+   * the Husks' footprints go over it (`a.glow`), where they stand at this tick.
+   */
   render(a: SketchArgs, sealedShown = false): void {
     if (this.canvas.hidden) return;
     const style = this.style;
@@ -81,6 +85,7 @@ export class MiniMap {
     const backing = Math.round(style.size * style.dpr);
     if (this.canvas.width !== backing) this.canvas.width = this.canvas.height = backing;
     sketchMap(this.ctx, a, miniView(a.player.x, a.player.z, CONFIG.MAP.mini.span, this.view), style);
+    if (a.glow) drawGlowMarks(this.ctx, a.glow, style.size, this.view, true);
   }
 
   /** The square's size in CSS px. */

@@ -94,11 +94,17 @@ const fakes = vi.hoisted(() => {
     }
     /** The arguments of each redraw. */
     readonly renders: unknown[][] = [];
+    /** Each setGlow and render, in order: the glow it was given, or 'render'. */
+    readonly calls: unknown[] = [];
     setStage(): void {}
     setBoard(): void {}
     setTouch(): void {}
+    setGlow(v: unknown): void {
+      this.calls.push(v);
+    }
     render(...args: unknown[]): void {
       this.renders.push(args);
+      this.calls.push('render');
     }
   }
   /** The mini map, which hands its tap back to the test. */
@@ -594,4 +600,35 @@ test("the HUD pin (stage 2, Task 9): the pinned card's line and where it is, hid
   ui.updateHud(tp, 1);
   expect((hud.state.guide as Guide).mission).toBe('ready'); // the story's place for an open mission comes first
   expect(hud.state.pin).toEqual({ text: '★★★ The six glyphs', where: null }); // the glyphs have no one place
+});
+
+test("the glow (spec 7.2): the HUD's line while its level is up, and the same view to the mini map and, before it renders, the journal", () => {
+  const { ui, journal, mini } = boardUi();
+  const hud = fakes.Hud.last;
+  ui.updateHud(DUSK);
+  expect(hud.state.glow).toBe(false); // none set
+  const glow = { level: 1, marks: [], onMap: false };
+  ui.glow = glow;
+  ui.updateHud(DUSK);
+  expect(hud.state.glow).toBe(true);
+  ui.glow = { ...glow, level: 0 };
+  ui.updateHud(DUSK);
+  expect(hud.state.glow).toBe(false);
+  ui.glow = null;
+  ui.updateHud(DUSK);
+  expect(hud.state.glow).toBe(false);
+
+  // The next map tick hands the mini map the very object.
+  ui.glow = glow;
+  ui.stepMap(0.3, DUSK);
+  expect(mini.renders.at(-1)!.glow).toBe(glow);
+  // The open journal hears it before it renders.
+  journal.open('map');
+  journal.calls.length = 0;
+  ui.stepMap(0.3, { ...DUSK, t: 6 });
+  expect(journal.calls).toEqual([glow, 'render']);
+  ui.glow = null;
+  journal.calls.length = 0;
+  ui.stepMap(0.3, { ...DUSK, t: 7 });
+  expect(journal.calls).toEqual([null, 'render']);
 });
