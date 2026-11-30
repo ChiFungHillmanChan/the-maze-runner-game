@@ -282,6 +282,8 @@ export const EWAN: Script = {
     },
   },
   everyday: [
+    // The day after he mended a broken piece (stage 8's dawn mend sets ewan.mended), before anything else he says.
+    { text: "Mended another one last night. I don't ask who broke it.", when: { within: { flag: 'ewan.mended', days: 1 } } },
     { text: "With me today. Hold it steady. Don't talk.", when: { dutyToday: true } },
     // The last act, then the whisperers' act, then the wayfinders' act.
     { text: 'Cut extra planks today. Long ones. Heavy.', when: { act: [4] } },

@@ -422,3 +422,27 @@ describe('the final review (lane W): the story scenes play where they are set (B
     }
   });
 });
+
+describe("stage 8: Ewan on what he mended", () => {
+  const MENDED = "Mended another one last night. I don't ask who broke it.";
+  const lead = (day: number, flags: Record<string, number>) => nodeOf('ewan', ctx('ewan', { day, flags: { ...known('ewan'), ...flags } })).lines[0];
+
+  test('the day after a mend, his talk opens on it; the day after that, it does not', () => {
+    expect(script('ewan').everyday[0]).toEqual({ text: MENDED, when: { within: { flag: 'ewan.mended', days: 1 } } });
+    expect(lead(7, { 'ewan.mended': 6 })).toBe(MENDED);
+    expect(lead(8, { 'ewan.mended': 6 })).not.toBe(MENDED);
+  });
+
+  test('with nothing mended, it never shows', () => {
+    for (let day = 1; day <= 60; day++) {
+      for (const dutyToday of [false, true]) {
+        const t = openTalk(script('ewan'), ctx('ewan', { day, dutyToday, flags: known('ewan') }));
+        if (t?.kind === 'talk') expect(t.view.lines, `day ${day}`).not.toContain(MENDED);
+      }
+    }
+  });
+
+  test("his script stays sound with the new flag", () => {
+    expect(checkScript(script('ewan'))).toEqual([]);
+  });
+});
