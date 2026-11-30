@@ -123,8 +123,9 @@ export class TouchSource implements TouchInput {
   }
 
   /**
-   * While seated in the truck: Crouch is hidden, by an inline display since .touch-button sets display: flex (so
-   * `hidden` would not do), and the rest stay. The stick drives, the look drag turns the view and Use says Get out.
+   * While seated in the truck: Crouch is put away and the rest stay. The stick drives, the look drag turns the view
+   * and Use says Get out. Crouch goes by an inline display of its own, not by `hidden`: `hidden` hides a touch button
+   * too (00-hidden.css), but show() sets it for the gun's set, and each switch must leave the other's alone.
    */
   setDriving(on: boolean): void {
     this.crouch.style.display = on ? 'none' : '';
