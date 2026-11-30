@@ -266,6 +266,12 @@ test("the Q rows name all seven tabs in the journal's own order, and the mission
   const rows = [...KEY_GROUPS, ...TOUCH_GROUPS].flatMap((g) => g.rows);
   const q = rows.find((r) => r.title === 'Next journal tab')!;
   expect(q.detail).toBe(`${names[0]}, then ${names.slice(1, -1).join(', ')} and ${names[names.length - 1]}.`);
+  // W-2: the touch tab strip's rows name the same seven, in the same order, and so does the README's Q row.
+  const strip = `Tap a tab to turn to it: ${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}.`;
+  expect(TOUCH_CONTROLS.find((c) => c.keys === 'Journal')!.action).toBe(`Open or close the journal. ${strip} The game keeps running while it is open`);
+  expect(rows.find((r) => r.caps[0] === 'Journal' && r.title === 'Open or close the journal')!.detail).toBe(`${strip} The game keeps running while it is open.`);
+  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
+  expect(readme).toContain(`| Q | Tap a tab | Next journal tab: ${names[0]}, then ${names.slice(1, -1).join(', ')} and ${names[names.length - 1]}, then round to ${names[0]} again |`);
   // Endings is the last tab now, so "the last tab" would send a player to the wrong one.
   const missions = rows.filter((r) => r.title === 'See your missions');
   expect(missions).toHaveLength(2);

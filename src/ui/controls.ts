@@ -24,6 +24,9 @@ const COOKHOUSE =
 const TO_THE_BEAT =
   'Press in time for a duty step that asks for a beat, such as digging or hammering: press as the dot on the task panel lights. A press off the beat is a miss and counts nothing';
 
+/** The journal's tab strip in touch mode: all seven tabs, in the journal's own order (a test holds it to TABS). */
+const TAB_STRIP = 'Tap a tab to turn to it: Map, Schedule, Pages, Code, People, Missions or Endings.';
+
 /** What holding the skip does, for Space or Esc and the Skip button alike. */
 const SKIPPING = 'Skip a short movie';
 
@@ -87,7 +90,7 @@ export const TOUCH_CONTROLS: readonly Control[] = [
   { keys: '× (Leave)', action: 'Walk away from a talk with nothing said' },
   { keys: 'Use (hidden)', action: actionOf(GAME_CONTROLS, 'E (hidden)') },
   { keys: 'Lantern', action: actionOf(GAME_CONTROLS, 'F') },
-  { keys: 'Journal', action: 'Open or close the journal, and tap a tab to turn to it. The game keeps running while it is open' },
+  { keys: 'Journal', action: `Open or close the journal. ${TAB_STRIP} The game keeps running while it is open` },
   { keys: 'Tap the mini map', action: "Open the journal on the map. The mini map is the small map in the corner, once you have passed the wayfinder trial" },
   { keys: 'Pinch, drag', action: 'Zoom and move the journal map. While you draw, move it with two fingers. +, − and Centre are beside the map too' },
   { keys: 'Pause', action: 'Pause the game. Tap the screen to resume' },
@@ -306,7 +309,7 @@ export const TOUCH_GROUPS: readonly KeyGroup[] = [
   {
     title: 'Journal and map',
     rows: [
-      { caps: ['Journal'], title: 'Open or close the journal', detail: 'Tap a tab to turn to it. The game keeps running while it is open.', of: ['Journal'] },
+      { caps: ['Journal'], title: 'Open or close the journal', detail: `${TAB_STRIP} The game keeps running while it is open.`, of: ['Journal'] },
       { caps: ['Mini map'], how: 'tap', title: 'Open the journal on the map', detail: 'The small map in the corner, once you have passed the wayfinder trial.', of: ['Tap the mini map'] },
       { caps: ['Pinch', 'drag'], join: 'or', title: 'Zoom and move the map', detail: 'While you draw, move it with two fingers. +, − and Centre are beside the map too.', of: ['Pinch, drag'] },
     ],

@@ -164,7 +164,7 @@ Export save, in the pause menu, downloads the run as a file, and Import on the t
 | Esc (in a talk) | × on the talk panel | Walk away from a talk with nothing said |
 | F | Lantern | Lantern on or off (dusk and night). You see further, but Husks see you from further too |
 | Tab or J | Journal | Open or close the journal. It has seven tabs: Map, Schedule, Pages, Code, People, Missions and Endings. The game keeps running while it is open. Map and Schedule open once you have passed the wayfinder trial |
-| Q | Tap a tab | Next journal tab |
+| Q | Tap a tab | Next journal tab: Map, then Schedule, Pages, Code, People, Missions and Endings, then round to Map again |
 | none | Tap the mini map | Open the journal on the map (touch only) |
 | M | Draw (on the Map tab) | Draw on the map, with time stopped. Needs a map |
 | Wheel | Pinch, or + and − beside the map | Zoom the map |
