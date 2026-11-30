@@ -45,11 +45,13 @@
   box-shadow: none;
 }
 
+/* The game's name in two balanced lines ("THE MAZE OF" over "FORGOTTEN NAMES"), each within the slot rows' width. */
 .menu-logo {
   margin: 0;
-  font: 500 clamp(44px, 9vw, 92px)/1 var(--font-serif);
-  letter-spacing: 0.22em;
-  margin-right: -0.22em;
+  font: 500 clamp(30px, 4.6vw, 46px)/1.1 var(--font-serif);
+  letter-spacing: 0.12em;
+  margin-right: -0.12em;
+  text-wrap: balance;
   color: var(--c-text);
   text-shadow: var(--shadow-logo);
 }

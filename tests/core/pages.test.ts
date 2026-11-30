@@ -135,7 +135,7 @@ test('the public README says of the pages and the doors only what is true, and n
   // No page opens the sealed door (pages 5 and 6 lie behind it, and it opens another way), and the way out's place is the
   // story's: the README states no rule for either.
   const sealed = bullet('The sealed zone');
-  expect(sealed).toMatch(/No runner has ever been inside/);
+  expect(sealed).toMatch(/No wayfinder has ever been inside/);
   expect(sealed).not.toMatch(/pages?|way out|exit|answers|once you/i);
   const escape = bullet('Escape.');
   expect(escape).toMatch(/six pages/);

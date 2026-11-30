@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS, groupOf } from '../../src/ui/controls';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
-import { slotKey, slotSummaries, type KV, type SlotState, type SlotSummary } from '../../src/core/save';
+import { ENDINGS_KEY, EXPORT_KIND, slotKey, slotSummaries, type KV, type SlotState, type SlotSummary } from '../../src/core/save';
 import {
   ConfirmGate, EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, OVERWRITE_PROMPT, QUIT_CONFIRM, TapAgain, TitleScreen, keyGroups,
   endStats, endTitle, exportFileName, firstEmptySlot, overwriteNeedsConfirm, recentSlot, resumable, rollCall, sensitivityLabel,
@@ -71,13 +71,13 @@ test('M4: a slot that can\'t be read says so, offers no Continue, and New Game o
 });
 
 test('the title\'s other lines: an old save, and an import that was refused or not stored', () => {
-  expect(LEGACY_NOTE).toBe("A save from an older version of Shiftwall can't be continued.");
-  expect(IMPORT_REFUSED).toBe("That file isn't a Shiftwall save.");
+  expect(LEGACY_NOTE).toBe("A save from an older version of the game can't be continued.");
+  expect(IMPORT_REFUSED).toBe("That file isn't a save from The Maze of Forgotten Names.");
   expect(IMPORT_NOT_STORED).toBe("The save couldn't be stored in this browser.");
 });
 
 test('an export is named for its slot and day', () => {
-  expect(exportFileName({ slot: 2, day: 14, seed: 7 })).toBe('shiftwall-slot2-day14.json');
+  expect(exportFileName({ slot: 2, day: 14, seed: 7 })).toBe('forgotten-names-slot2-day14.json');
 });
 
 test('Enter in the seed field starts in the first empty slot, or nowhere when every slot is full', () => {
@@ -203,7 +203,7 @@ test('a migrated v2 slot reads as a normal slot', () => {
   expect(one).toEqual({ slot: 1, day: 40, seed: 9 });
   expect(slotLabel(one, 1)).toBe('Slot 1 · Day 40');
   expect(resumable(one)).toBe(true);
-  expect(exportFileName(one as SlotSummary)).toBe('shiftwall-slot1-day40.json');
+  expect(exportFileName(one as SlotSummary)).toBe('forgotten-names-slot1-day40.json');
 });
 
 test('recentSlot picks the furthest run, evening after the same day\'s dawn, ties to the lower slot', () => {
@@ -317,6 +317,18 @@ function title(slots: SlotState[]) {
   const button = (row: El, text: string): El => row.find((e) => e.tag === 'button' && e.textContent === text);
   return { root, rows, button, started, continued, endings, seed: root.find((e) => e.tag === 'input' && e.type === 'text'), options: root.find((e) => e.tag === 'details') };
 }
+
+test("the title screen's logo is the game's name", () => {
+  const t = title([null, null, null]);
+  const logo = t.root.find((e) => e.tag === 'h1' && e.has('menu-logo'));
+  expect(logo.textContent).toBe('THE MAZE OF FORGOTTEN NAMES');
+});
+
+test('the rename leaves the storage keys and the export kind as they were, so old saves still load', () => {
+  expect(slotKey(1)).toBe('shiftwall.save.v2.slot1');
+  expect(ENDINGS_KEY).toBe('shiftwall.endings.v1');
+  expect(EXPORT_KIND).toBe('shiftwall-save');
+});
 
 test("the title's Endings button opens the endings book", () => {
   const t = title([null, null, null]);

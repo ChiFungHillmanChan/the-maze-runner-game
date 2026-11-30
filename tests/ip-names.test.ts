@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { parseAst } from 'vite';
 import { expect, test } from 'vitest';
 import { CAST } from '../src/people/cast';
 
@@ -96,7 +97,67 @@ test('the dialogue files are in the scan', () => {
   const files = allFiles('src');
   const dir = join('src', 'people', 'lines');
   const lines = readdirSync(dir).filter((n) => n.endsWith('.ts'));
-  // One file for each of the eighteen, and the index.
+  // One file for each of the cast, and the index.
   expect(lines.sort()).toEqual(['index.ts', ...CAST.map((d) => `${d.id}.ts`)].sort());
   for (const n of lines) expect(files, n).toContain(join(dir, n));
+});
+
+/** What the player read before the redesign: the old jobs, the old way in, the old rules and the old name. */
+const RETIRED = /(?<![-./_\w$])(runners?|cages?|shiftwall)(?![-/_\w]|\.\w)|three rules/i;
+
+interface AstNode { type: string; [key: string]: unknown }
+const isNode = (v: unknown): v is AstNode => typeof v === 'object' && v !== null && typeof (v as AstNode).type === 'string';
+
+/** Each string a .ts file shows a reader: literals and template text with a space or a leading capital, outside console calls. */
+function playerText(file: string): string[] {
+  const source = file.endsWith('.ts') && existsSync(file) ? readFileSync(file, 'utf8') : file;
+  const out: string[] = [];
+  const walk = (n: AstNode): void => {
+    if (n.type === 'CallExpression') {
+      const callee = n.callee as AstNode;
+      const obj = callee.type === 'MemberExpression' ? (callee.object as AstNode) : null;
+      if (obj?.type === 'Identifier' && obj.name === 'console') return;
+    }
+    if (n.type === 'Literal' && typeof n.value === 'string') out.push(n.value);
+    else if (n.type === 'TemplateLiteral') {
+      out.push((n.quasis as { value: { cooked: string | null } }[]).map((q) => q.value.cooked ?? '').join(' '));
+    }
+    for (const v of Object.values(n)) {
+      if (Array.isArray(v)) for (const c of v) { if (isNode(c)) walk(c); }
+      else if (isNode(v)) walk(v);
+    }
+  };
+  walk(parseAst(source, { lang: 'ts' }) as unknown as AstNode);
+  return out.filter((t) => /\s/.test(t) || /^[A-Z]/.test(t));
+}
+
+test('the retired words: the old jobs, the old way in, the old rules and the old name, and not ids or the new words', () => {
+  for (const hit of ['Lead runner', 'Runners today', 'The cage came up', "Old runners' hole", "Then you're a runner.", 'Shiftwall', 'hear the three rules']) {
+    expect(hit, hit).toMatch(RETIRED);
+  }
+  for (const miss of ['runner.passedOn', 'people/runner', 'shiftwall.save.v2.slot1', 'runnerTest', 'cageLift', 'the wayfinder trial']) {
+    expect(miss, miss).not.toMatch(RETIRED);
+  }
+});
+
+test('playerText takes the strings a reader sees, and leaves ids and console calls', () => {
+  const got = playerText("const a = 'Lead runner'; const b = 'cageLift'; console.warn('[shiftwall] the cage'); const c = `Hi ${x} there`;");
+  expect(got).toHaveLength(2);
+  expect(got[0]).toBe('Lead runner');
+  expect(got[1].startsWith('Hi')).toBe(true);
+  expect(got[1].endsWith('there')).toBe(true);
+});
+
+test("the player never reads 'runner', 'cage', 'three rules' or the old name", () => {
+  const files = allFiles('src').filter((f) => f.endsWith('.ts') && !f.startsWith(join('src', 'dev')));
+  expect(files.length).toBeGreaterThan(0);
+  const hits: string[] = [];
+  for (const f of files) for (const t of playerText(f)) if (RETIRED.test(t)) hits.push(`${f}: ${t}`);
+  // The pages a player or a reader meets; the README's non-affiliation line names the books, so it is left out.
+  const DISCLAIMER = /^.*not affiliated with, or endorsed by, the \*Maze Runner\* books or films\..*$/m;
+  for (const f of ['README.md', 'index.html', join('public', 'manifest.webmanifest')]) {
+    const text = readFileSync(f, 'utf8').replace(DISCLAIMER, '');
+    for (const line of text.split('\n')) if (RETIRED.test(line)) hits.push(`${f}: ${line.trim()}`);
+  }
+  expect(hits).toEqual([]);
 });

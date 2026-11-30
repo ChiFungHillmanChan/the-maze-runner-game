@@ -64,9 +64,9 @@ export const QUIT_CONFIRM = 'Quit to title? Progress since dawn is lost.';
 /** New Game or Import on a slot that is not empty (a run, or one that can't be read) asks for a second tap, in the button itself. */
 export const OVERWRITE_PROMPT = 'Tap again to overwrite';
 /** On the title while the v1 save is still in the browser (spec §10: old saves don't carry over). */
-export const LEGACY_NOTE = "A save from an older version of Shiftwall can't be continued.";
+export const LEGACY_NOTE = "A save from an older version of the game can't be continued.";
 /** Under a slot's row when the file picked for Import is not an export of this version. */
-export const IMPORT_REFUSED = "That file isn't a Shiftwall save.";
+export const IMPORT_REFUSED = "That file isn't a save from The Maze of Forgotten Names.";
 /** Under a slot's row when the file was a save but storage refused it (blocked, or full). */
 export const IMPORT_NOT_STORED = "The save couldn't be stored in this browser.";
 
@@ -83,8 +83,8 @@ export const overwriteNeedsConfirm = (s: SlotState): boolean => s !== null;
 export const slotLabel = (s: SlotState, slot: number): string =>
   `Slot ${slot} · ${s === null ? 'Empty' : resumable(s) ? `Day ${s.day}${s.evening === true ? ' · evening' : ''}` : "Can't be read"}`;
 
-/** The pause menu's Export save file: `shiftwall-slot2-day14.json`. */
-export const exportFileName = (s: SlotSummary): string => `shiftwall-slot${s.slot}-day${s.day}.json`;
+/** The pause menu's Export save file: `forgotten-names-slot2-day14.json`. */
+export const exportFileName = (s: SlotSummary): string => `forgotten-names-slot${s.slot}-day${s.day}.json`;
 
 /**
  * Where Enter in the seed field starts a New Game: the first empty slot, or nowhere (null) when none is. A slot that
@@ -284,7 +284,7 @@ interface SlotRow {
 }
 
 /**
- * SHIFTWALL, one row per save slot (the recent one first: recentSlot), then Settings, Endings and the seed under "New
+ * The game's name, one row per save slot (the recent one first: recentSlot), then Settings, Endings and the seed under "New
  * game options". A slot with a run offers Continue, New Game and Import; an empty one, or one whose save can't be read (M4),
  * New Game and Import. New Game and Import over any slot that is not empty need a second tap within
  * CONFIG.SAVES.overwriteWindowMs (R9). Import reads a file from a hidden file input; one that is refused leaves the
@@ -331,7 +331,7 @@ export class TitleScreen extends Layer {
     this.slotList = el(doc, 'div', 'menu-slots');
     this.hint = el(doc, 'p', 'menu-controls', menuHint(false));
     form.append(
-      el(doc, 'h1', 'menu-logo', 'SHIFTWALL'),
+      el(doc, 'h1', 'menu-logo', 'THE MAZE OF FORGOTTEN NAMES'),
       el(doc, 'p', 'menu-tag', 'Six pages hold the way out. The walls move at night.'),
       this.status,
       this.legacy,

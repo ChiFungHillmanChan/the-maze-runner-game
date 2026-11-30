@@ -125,11 +125,11 @@ describe('copy', () => {
     expect(PRESET_LABEL).toEqual({ low: 'Low', medium: 'Medium', high: 'High', ultra: 'Ultra' });
     expect(stepNotice('shadows')).toBe('Graphics: Shadows turned down to keep the game smooth. Undo it in Settings → Graphics.');
     expect(streakNotice('medium')).toBe('The game has often needed lowering. The Medium preset may run better.');
-    expect(crashNotice('low')).toBe("Shiftwall didn't start properly last time, so graphics are now Low.");
+    expect(crashNotice('low')).toBe("The game didn't start properly last time, so graphics are now Low.");
     expect(restoredNotice('high')).toBe('Graphics restarted at High.');
     // A Custom mix has no preset to name (R22i): it came down, or could go no lower.
-    expect(crashNotice('custom')).toBe("Shiftwall didn't start properly last time, so your Custom graphics are now turned down.");
-    expect(crashNotice('lowest')).toBe("Shiftwall didn't start properly last time. Graphics are already at their lowest.");
+    expect(crashNotice('custom')).toBe("The game didn't start properly last time, so your Custom graphics are now turned down.");
+    expect(crashNotice('lowest')).toBe("The game didn't start properly last time. Graphics are already at their lowest.");
     // A run whose build threw says so, not "last time" (the player was there for it).
     expect(buildFailedNotice('medium')).toBe("The run couldn't be set up, so graphics are now Medium. Try again.");
     expect(buildFailedNotice('custom')).toBe("The run couldn't be set up, so your Custom graphics are now turned down. Try again.");
