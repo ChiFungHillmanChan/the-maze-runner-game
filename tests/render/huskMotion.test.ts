@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
 import {
   ankleAt, blendWeight, crossfade, cycleLength, fingertipAt, huskPose, huskPoseRaw, newPose, P, packPose, POSE_KEYS,
   POSE_LEN, POSE_LIMITS, RIG, RISE_HANDS, STATES, type MotionState, type Pose, type PoseKey, type Vec,
@@ -389,6 +390,51 @@ describe('the scream pause (game timing)', () => {
       expect(m.state).toBe('chase');
     }
     expect(worst, where).toBeLessThan(0.05);
+  });
+
+  test('a Husk the sim stops dead mid-stride as it spots fades out of its stride: no snap to feet together', () => {
+    // The sim stops it the frame it spots (moved 0); the walk it fades from keeps the speed it had (W-C3 saw hipR jump
+    // 0.63 rad in that first frame when the walk was posed at 0 m/s, standing).
+    const dt = 1 / 60;
+    for (const seed of SEEDS) for (const frames of [47, 53, 61, 70]) { // stops at four points of the stride
+      const m = new HuskMotion(seed);
+      let last = { ...m.pose }, walk = 0;
+      for (let f = 0; f < frames; f++) {
+        m.update(dt, CONFIG.HUSK.patrol * dt, 0);
+        if (f > 25) walk = Math.max(walk, gap(m.pose, last, RAD)); // its own most in a frame, once in its stride
+        last = { ...m.pose };
+      }
+      m.play('spot');
+      for (let f = 0; f < 50; f++) {
+        m.update(dt, 0, 0);
+        const g = gap(m.pose, last, RAD);
+        if (f === 0) expect(g, `seed ${seed} after ${frames} frames: the first frame`).toBeLessThan(0.05);
+        expect(g, `seed ${seed} after ${frames} frames, frame ${f} of the spot`).toBeLessThanOrEqual(walk);
+        last = { ...m.pose };
+      }
+    }
+  });
+
+  test('the scream trembles at the mockup\'s rate in the game, not the remap\'s 3 times that (above what 60 fps can show)', () => {
+    /** neckZ's sign changes a second over the scream, its shake full on (0.02 * shake: spot's), sampled at 1 kHz. */
+    const rate = (timing: 'game' | 'mockup', from: number, to: number): number => {
+      const m = new HuskMotion(0.3, timing), h = 1 / 1000;
+      m.play('spot', true);
+      let t = 0, prev = 0, changes = 0;
+      while (t < to - 1e-9) {
+        m.update(h, 0, 0);
+        t += h;
+        if (t < from) continue;
+        if (prev !== 0 && Math.sign(m.pose.neckZ) !== Math.sign(prev)) changes++;
+        prev = m.pose.neckZ;
+      }
+      return changes / (to - from);
+    };
+    // The scream with its shake full on: mockup 1.3 to 2.0 s, which the game's remap plays from about 0.62 to 0.85 s.
+    const game = rate('game', 0.62, SPOT_GAME), mockup = rate('mockup', 1.3, STATES.spot.dur);
+    expect(mockup).toBeGreaterThan(20); // it trembles: about 17 Hz at its strongest
+    expect(Math.abs(game - mockup) / mockup).toBeLessThan(0.25);
+    expect(game).toBeLessThan(60); // a 30 Hz tremble's sign changes: what a 60 fps screen can show at most
   });
 });
 

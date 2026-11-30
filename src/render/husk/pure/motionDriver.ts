@@ -71,6 +71,15 @@ export function stateClock(state: MotionState, t: number, timing: Timing, rate: 
   return u;
 }
 
+/**
+ * The clock `state`'s tremble runs on, t game seconds in: in the game, the mockup's seconds at the mockup's own rate from
+ * where the state's clock starts, so the scream, played about 3 times as fast, still trembles as the mockup's did; with
+ * the mockup's timing, the state's own clock.
+ */
+export function trembleClock(state: MotionState, t: number, timing: Timing, rate: number): number {
+  return timing === 'game' ? stateClock(state, 0, timing, rate) + t : stateClock(state, t, timing, rate);
+}
+
 /** A finite number or 0. */
 function finite(x: number): number { return Number.isFinite(x) ? x : 0; }
 // ---- end of the update path
@@ -90,10 +99,16 @@ export class HuskMotion {
   private time = 0;
   private rate = 1;
   private stride = 0;
-  /** The blend: the state it comes from, that state's clock and rate at the cut, whether its pose is frozen, how far in. */
+  /** The speed of the last update (m/s, turning counted as in update). */
+  private speedNow = 0;
+  /**
+   * The blend: the state it comes from, that state's clock and rate at the cut, the speed it moved at then, whether its
+   * pose is frozen, how far in.
+   */
   private from: MotionState = 'patrol';
   private fromT = 0;
   private fromRate = 1;
+  private fromSpeed = 0;
   private frozen = false;
   private blendT = 0;
   private blendDur = 0;
@@ -140,15 +155,22 @@ export class HuskMotion {
     }
     const speed = d > 0 ? travel / d : 0;
     this.stride += travel / cycleLength(this.cur, speed);
-    huskPose(this.cur, stateClock(this.cur, this.time, this.timing, this.rate), this.stride, speed, this.seed, this.live);
+    huskPose(this.cur, stateClock(this.cur, this.time, this.timing, this.rate), this.stride, speed, this.seed, this.live,
+      trembleClock(this.cur, this.time, this.timing, this.rate));
     if (this.blendT < this.blendDur) {
       if (!this.frozen) {
-        huskPose(this.from, stateClock(this.from, this.fromT + this.blendT, this.timing, this.fromRate), this.stride, speed, this.seed, this.fromPose);
+        // In the game the state it leaves keeps the speed it had at the cut: the sim stops a Husk dead as it spots, and
+        // posed at the new speed (0) the walk it fades from would stand feet together in that first frame. The mockup's
+        // own driver eased its speed and posed both at the live one, which its timing keeps.
+        const fromT = this.fromT + this.blendT;
+        huskPose(this.from, stateClock(this.from, fromT, this.timing, this.fromRate), this.stride,
+          this.timing === 'game' ? this.fromSpeed : speed, this.seed, this.fromPose, trembleClock(this.from, fromT, this.timing, this.fromRate));
       }
       // Both poses are clamped, so their blend is inside POSE_LIMITS too.
       crossfade(this.fromPose, this.live, blendWeight(this.blendT, this.blendDur), this.pose);
     } else copyPose(this.live, this.pose);
     packPose(this.pose, this.packed, 0);
+    this.speedNow = speed;
     return this.pose;
   }
 
@@ -163,6 +185,7 @@ export class HuskMotion {
       this.from = this.cur;
       this.fromT = this.time - over;
       this.fromRate = this.rate;
+      this.fromSpeed = this.speedNow;
     }
     this.blendT = over;
     this.blendDur = hard ? 0 : STATES[state].blend;

@@ -482,10 +482,14 @@ function rise(o: Pose, t: number, seed: number): Pose {
   return o;
 }
 
-/** Stops dead; the head snaps round to the player; a beat of stillness; it rears back and screams, cracks flaring. */
-function spot(o: Pose, t: number, seed: number): Pose {
+/**
+ * Stops dead; the head snaps round to the player; a beat of stillness; it rears back and screams, cracks flaring.
+ * `vt` is the clock its tremble runs on (t unless given): the game plays the scream about 3 times as fast (motionDriver's
+ * SPOT_REMAP), and on that clock the shake's 17 and 11 Hz would be 50 and 34, above what a 60 fps screen can show.
+ */
+function spot(o: Pose, t: number, seed: number, vt = t): Pose {
   const rear = ss(0.85, 1.2, t), on = ss(1.15, 1.3, t);
-  const shake = on * (Math.sin(t * 107) * 0.6 + Math.sin(t * 71 + seed) * 0.4);
+  const shake = on * (Math.sin(vt * 107) * 0.6 + Math.sin(vt * 71 + seed) * 0.4);
   const B = lerpN(0.12, -0.22, rear), W = lerpN(0.08, -0.18, rear);
   setBody(o, B, W, lerpN(-0.08, -0.04, rear), lerpN(0, -0.06, rear), 0.012 * shake, 0);
   legIK(o, -1, 0.12, RIG.ankleY, false); legIK(o, 1, -0.1, RIG.ankleY, false);
@@ -496,7 +500,7 @@ function spot(o: Pose, t: number, seed: number): Pose {
   o.neckY = t < 0.27 ? 0.45 : 0.45 * (1 - easeOutBack(snap));
   o.neckX = lerpN(headAt(o, 0.1) - 0.08 * bump(t - 0.27, 0.2), -0.8, rear) + 0.03 * shake;
   o.neckZ = 0.02 * shake;
-  o.crack = t < 0.4 ? 0.36 : t < 0.85 ? lerpN(0.36, 0.22, ss(0.4, 0.6, t)) : lerpN(0.22, 1, ss(0.88, 1.15, t)) - 0.08 * on * (0.5 + 0.5 * Math.sin(t * 53));
+  o.crack = t < 0.4 ? 0.36 : t < 0.85 ? lerpN(0.36, 0.22, ss(0.4, 0.6, t)) : lerpN(0.22, 1, ss(0.88, 1.15, t)) - 0.08 * on * (0.5 + 0.5 * Math.sin(vt * 53));
   return o;
 }
 
@@ -684,13 +688,13 @@ function caught(o: Pose, t: number, seed: number): Pose {
   return o;
 }
 
-/** The pose, unclamped (the checks read this). */
-export function huskPoseRaw(state: MotionState, t: number, gait: number, speed: number, seed: number, out: Pose): Pose {
+/** The pose, unclamped (the checks read this). `vt`: the clock the scream's tremble runs on, t unless given (see spot). */
+export function huskPoseRaw(state: MotionState, t: number, gait: number, speed: number, seed: number, out: Pose, vt = t): Pose {
   switch (state) {
     case 'rise': return rise(out, t, seed);
     case 'patrol': return walk(out, t, gait, speed, seed, GAIT.patrol, state);
     case 'investigate': walk(out, t, gait, speed, seed, GAIT.investigate, state); out.neckY = 0.4 * Math.sin(TAU * t / 3.0 + seed); return out;
-    case 'spot': return spot(out, t, seed);
+    case 'spot': return spot(out, t, seed, vt);
     case 'drop': return drop(out, t, seed);
     case 'chase': return crawl(out, t, gait, speed, seed);
     case 'search': return search(out, t, gait, speed, seed);
@@ -704,8 +708,8 @@ export function huskPoseRaw(state: MotionState, t: number, gait: number, speed: 
     default: return walk(out, t, gait, speed, seed, GAIT.patrol, 'patrol');
   }
 }
-/** The pose of `state`, `t` s in, clamped to POSE_LIMITS (a channel that is not finite comes out 0). */
-export function huskPose(state: MotionState, t: number, gait: number, speed: number, seed: number, out: Pose): Pose {
-  return clampPose(huskPoseRaw(state, t, gait, speed, seed, out));
+/** The pose of `state`, `t` s in, clamped to POSE_LIMITS (a channel that is not finite comes out 0); `vt` as huskPoseRaw's. */
+export function huskPose(state: MotionState, t: number, gait: number, speed: number, seed: number, out: Pose, vt = t): Pose {
+  return clampPose(huskPoseRaw(state, t, gait, speed, seed, out, vt));
 }
 // ---- end of per call
