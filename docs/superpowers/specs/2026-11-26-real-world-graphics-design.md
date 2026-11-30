@@ -192,7 +192,7 @@ On the very first start, and again whenever the graphics chip or the browser's r
 1. While the title screen loads, the game runs the **test** (§6.4) behind it. It takes about 3 to 5 s and shows a small "Testing your graphics…" line, not a blocking wait.
 2. Before the first New game begins, a one-time **Graphics** card appears: "We tested this computer: Intel UHD Graphics 620. We picked **Medium**." It shows a picture strip or short description of each preset, plus two buttons, **Play** and **Change settings** (which opens the full menu).
 3. The choice is saved. Later starts skip the card, but the title screen keeps a Settings button that leads to the same menu.
-4. If the test can't run (no timer support, or the tab is hidden), Auto falls back to the device rules used today, made more cautious (below).
+4. If the test can't run (no timer support, or the tab is hidden), or Play stops it before it has measured anything, Auto falls back to the device rules used today, made more cautious: one preset under the cap, never below Low (Medium for an Apple, discrete or unknown chip; Low for an integrated chip, a tablet or a phone) (ruling R22s). If Play, or the tab being hidden, stops it part-way, the run takes what it measured so far, and asks to be confirmed on the next load, as an answer in doubt (R22d): a stopped test confirms nothing.
 
 ### 6.4 The test (Auto)
 

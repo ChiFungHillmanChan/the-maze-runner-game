@@ -29,28 +29,56 @@ export function loadPlan(crash: string | null, chip: ChipClass, mustTest: boolea
   };
 }
 
-/** The record's form of a measurement: its preset and time, and the graphics chip's flag only when set (R22e). */
-const kept = ({ preset, ms, gpu }: Measured): AutoRecord['measured'][number] => (gpu ? { preset, ms, gpu: true } : { preset, ms });
+/**
+ * The record's form of a measurement: its preset and time, and the graphics chip's flag (R22e) and the cut mark (R22s)
+ * only when set.
+ */
+function kept({ preset, ms, gpu, cut }: Measured): AutoRecord['measured'][number] {
+  const m: AutoRecord['measured'][number] = gpu ? { preset, ms, gpu: true } : { preset, ms };
+  if (cut) m.cut = true;
+  return m;
+}
+
+/** `r` saved again as it is: its marks, and a copy of what it measured. */
+const asItWas = (r: ReadonlyAutoRecord): AutoRecord => ({ ...r, measured: r.measured.map((m) => ({ ...m })) });
 
 /**
- * What a finished test saves for Auto (R18b): a software chip is Low without measuring; otherwise the preset picked from
- * what was measured. Null when the test was stopped before it measured anything: nothing is saved, the run uses the
- * device's own preset, and the next load tests again.
- * - An answer two or more presets under the cap, or with a preset the deadline cut short, is in doubt: the record asks to
- *   be confirmed, and the next load tests again (R22d).
+ * What a test saves for Auto (R18b): a software chip is Low without measuring; otherwise the preset picked from what was
+ * measured. Null when the test was stopped before it measured anything: nothing is saved, the run uses the device's
+ * cautious fallback (fallbackPreset), and the next load tests again.
+ * - An answer two or more presets under the cap, or with a preset the deadline cut short, is in doubt: the record asks
+ *   to be confirmed, and the next load tests again (R22d).
  * - `prior` is the record the test started from. When it asked to be confirmed (and is this chip's, and was measured
  *   under this same `look`), this test was the confirming one: the higher of the two answers is kept, with what that
  *   answer measured, and it asks no more. An answer from another look of the test is not kept: it measured other costs.
+ * - `stopped`: the test was stopped part-way (R22s: Play, or the page hidden), and these are what it measured so far.
+ *   It confirms nothing: its record always asks to be confirmed, and is marked `stopped`. Against a prior that asked,
+ *   the lower of the two answers stands, and at a tie the prior: as it was saved, with what it measured, still asking.
+ *   So does a first loss of the context's unmeasured Low (lostOnce), so that a loss in the next test is still the second
+ *   in a row (R18j). Only a walk that finished clears a confirm.
+ * - A prior a stop made (`stopped`) is never kept by the higher of the two: its walk never finished, so it is no first
+ *   answer. The finished test's own answer stands, as if the prior had not asked, and asks to be confirmed by the rules
+ *   above (two or more under the cap, or cut).
  * - Every record carries `look`, the stamp of the test scene that measured it (PROBE_LOOK), so Auto measures again when
  *   the test changes (needsTest).
  */
-export function testRecord(renderer: string, d: Device, measured: readonly Measured[], prior: ReadonlyAutoRecord | null, look: number): AutoRecord | null {
+export function testRecord(
+  renderer: string, d: Device, measured: readonly Measured[], prior: ReadonlyAutoRecord | null, look: number, stopped = false,
+): AutoRecord | null {
   const chip = classifyRenderer(renderer);
   if (chip === 'software') return { renderer, preset: 'low', measured: [], look };
   if (measured.length === 0) return null;
   const preset = pickPreset(chip, d, measured);
   const record: AutoRecord = { renderer, preset, measured: measured.map(kept), look };
-  if (prior?.confirm && prior.renderer === renderer && prior.look === look) {
+  const confirming = prior !== null && prior.confirm === true && prior.renderer === renderer && prior.look === look;
+  if (stopped) {
+    const asked = confirming || (prior !== null && lostOnce(prior, renderer));
+    if (asked && presetRank(prior.preset) <= presetRank(preset)) return asItWas(prior);
+    record.confirm = true;
+    record.stopped = true;
+    return record;
+  }
+  if (confirming && prior.stopped !== true) {
     return presetRank(prior.preset) > presetRank(preset) ? { renderer, preset: prior.preset, measured: prior.measured.map((m) => ({ ...m })), look } : record;
   }
   if (presetRank(autoCap(chip, d)) - presetRank(preset) >= 2 || measured.some((m) => m.cut)) record.confirm = true;
@@ -74,7 +102,8 @@ export function lostDuringTest(testMarked: boolean, renderer: string, prior: Rea
 /**
  * The load's own test (R22c, R22f). go() starts it once the page is quiet (the people loaded, or QUIET_TIMEOUT_MS on,
  * then an idle moment); not the first-start card. It only starts while the page is shown (`hidden`): a hidden page waits for shown(). A test the
- * hidden page stopped is not counted: it starts again at the next shown(). cancel() (a run began) ends all of it, so a
+ * hidden page stopped before it measured anything is not counted: it starts again at the next shown() (one that had
+ * measured keeps what it measured, R22s, and has ended). cancel() (a run began) ends all of it, so a
  * run never waits on it and no test starts under a run. `pending` until it has ended or been cancelled: the card says
  * it is testing until then.
  */

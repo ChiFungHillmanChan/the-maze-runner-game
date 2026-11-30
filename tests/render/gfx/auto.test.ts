@@ -74,12 +74,20 @@ test('what each chip class means for the choice', () => {
   expect(autoCap('apple', desk)).toBe('high');
   expect(autoCap('discrete', desk)).toBe('high');
   expect(autoCap('unknown', desk)).toBe('high');
+});
+
+test('R22s: with nothing measured, Auto stands one preset under the cap, never below Low', () => {
+  // Apple, discrete or unknown on a desktop: Medium, under High.
+  expect(fallbackPreset('apple', desk)).toBe('medium');
+  expect(fallbackPreset('discrete', desk)).toBe('medium');
+  expect(fallbackPreset('unknown', desk)).toBe('medium');
+  // Integrated, or any chip on a tablet: Low, under Medium.
+  expect(fallbackPreset('integrated', desk)).toBe('low');
+  for (const chip of ['integrated', 'apple', 'discrete', 'unknown'] as const) expect(fallbackPreset(chip, tablet)).toBe('low');
+  // A phone or a software chip: Low, already the floor.
+  for (const chip of ['software', 'integrated', 'apple', 'discrete', 'unknown'] as const) expect(fallbackPreset(chip, phone)).toBe('low');
   expect(fallbackPreset('software', desk)).toBe('low');
-  expect(fallbackPreset('discrete', phone)).toBe('low');
-  expect(fallbackPreset('integrated', desk)).toBe('medium');
-  expect(fallbackPreset('discrete', tablet)).toBe('medium');
-  expect(fallbackPreset('apple', desk)).toBe('high');
-  expect(fallbackPreset('unknown', desk)).toBe('high');
+  expect(fallbackPreset('software', tablet)).toBe('low');
 });
 
 test('R22a: a phone caps Auto at Low and a tablet at Medium, whatever the chip; a desktop keeps the chip rule', () => {
@@ -91,9 +99,10 @@ test('R22a: a phone caps Auto at Low and a tablet at Medium, whatever the chip; 
   expect(autoCap('discrete', tablet)).toBe('medium');
   expect(autoCap('integrated', tablet)).toBe('medium');
   expect(autoCap('software', tablet)).toBe('low');
-  // With nothing measured, the same caps.
+  // With nothing measured, one under those caps (R22s), never below Low.
+  const under = { high: 'medium', medium: 'low', low: 'low' } as const;
   for (const chip of ['software', 'integrated', 'apple', 'discrete', 'unknown'] as const)
-    for (const d of [desk, phone, tablet]) expect(fallbackPreset(chip, d)).toBe(autoCap(chip, d));
+    for (const d of [desk, phone, tablet]) expect(fallbackPreset(chip, d)).toBe(under[autoCap(chip, d) as 'high' | 'medium' | 'low']);
 });
 
 test('R22a: an iPhone never gets above Low, and an iPad never above Medium, whatever the test measures', () => {
@@ -102,10 +111,13 @@ test('R22a: an iPhone never gets above Low, and an iPad never above Medium, what
   const chip = classifyRenderer('Apple GPU');
   const fast = (['high', 'medium', 'low'] as const).map((preset): Measured => ({ preset, ms: 4, gpu: false }));
   const fastGpu = fast.map((m): Measured => ({ ...m, gpu: true }));
-  for (const measured of [fast, fastGpu, fast.slice(0, 2), []]) {
+  for (const measured of [fast, fastGpu, fast.slice(0, 2)]) {
     expect(pickPreset(chip, iPhone, measured)).toBe('low');
     expect(pickPreset(chip, iPad, measured)).toBe('medium');
   }
+  // With nothing measured, one under the cap (R22s).
+  expect(pickPreset(chip, iPhone, [])).toBe('low');
+  expect(pickPreset(chip, iPad, [])).toBe('low');
 });
 
 test('the fit limits: 55 fps for the frame, 12 ms for the graphics chip', () => {
@@ -127,9 +139,9 @@ test('a measurement from the graphics chip is held to the tighter limit', () => 
   expect(pickPreset('discrete', desk, [g('high', 15), g('medium', 5)])).toBe('medium');
 });
 
-test('Review Focus 3: a stopped test (nothing measured) uses the device fallback', () => {
-  expect(pickPreset('unknown', desk, [])).toBe('high');
-  expect(pickPreset('integrated', desk, [])).toBe('medium');
+test('Review Focus 3: a stopped test (nothing measured) uses the device fallback, one under the cap (R22s)', () => {
+  expect(pickPreset('unknown', desk, [])).toBe('medium');
+  expect(pickPreset('integrated', desk, [])).toBe('low');
   expect(pickPreset('unknown', phone, [])).toBe('low');
 });
 

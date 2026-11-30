@@ -58,7 +58,10 @@ export function rendererString(r: THREE.WebGLRenderer): string {
 const WALK: readonly Preset[] = ['high', 'medium', 'low'];
 const WARMUP = 20;
 const MEASURE = 60;
-/** Fewest measured times before a preset whose times run over twice the limit is ended early. */
+/**
+ * Fewest measured times before a preset whose times run over twice the limit is ended early, and before the preset in
+ * progress counts when the test is stopped (R22s).
+ */
 const MIN_EARLY = 10;
 /**
  * How long the test may spend on frames that measure, summed over its presets (R15j): warm-up and measured frames count.
@@ -553,7 +556,11 @@ function makeGpuTimer(r: THREE.WebGLRenderer, onSample: (tag: number, ms: number
  * - A preset is judged by the graphics chip's own times where the context can read them (they come in a few frames
  *   late), else by the frame times (R22b). It stops early only on times of the kind it is judged by. The chip's times
  *   for High and Medium are priced (chipPrice) before anything judges them, and resolved priced.
- * - [] when stopped by an abort or a hidden page before a preset fitted: nothing was learnt, and it tests again later.
+ * - Stopped by an abort (Play) or a hidden page (R22s): the presets measured, and the one in progress when it has
+ *   MIN_EARLY times of the kind it is judged by (the chip's own where the context can read them, else the frames'), at
+ *   what it measured so far (as cutShort reads it, priced, but without cutShort's floor of twice the limit), marked
+ *   `cut` so its answer is confirmed later (R22d). [] when that is nothing: it tests again later. Whether a stop's
+ *   measurements are kept is the caller's (graphicsFlow: the load's own test's only).
  * - [] for a software chip, without drawing (Auto's answer there is Low, unmeasured).
  * - [] when the test scene could not be set up or a frame failed: no measurement is better than a wrong one.
  */
@@ -606,7 +613,14 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       }
     });
     const limit = (gpu: boolean): number => (gpu ? GPU_FIT_MS : FRAME_FIT_MS);
-    const fitted = (): boolean => results.some((m) => m.ms <= limit(m.gpu));
+    /**
+     * What the preset in progress measured so far, in times of the kind `gpu` names: the chip's mean, or the frames'
+     * median (R22b); 0 with none. Unpriced.
+     */
+    const soFar = (gpu: boolean): number => {
+      const n = gpu ? gpuSamples.length : frameSamples.length;
+      return n === 0 ? 0 : gpu ? gpuSum / n : medianMs(frameSamples, sorted);
+    };
 
     const finish = (out: Measured[]): void => {
       if (done) return;
@@ -644,8 +658,19 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
         resolve(out);
       }
     };
+    /**
+     * Stopped by an abort (Play) or the page hidden (R22s): what it measured, and the preset in progress when it has
+     * MIN_EARLY times of the kind the walk judges it by (the chip's own with a timer, else the frames'), at what it
+     * measured so far, priced, marked cut. A new array, so nothing a frame still under way adds can reach it.
+     */
     const onStop = (): void => {
-      if (signal.aborted || document.hidden) finish(fitted() ? results : []);
+      if (!signal.aborted && !document.hidden) return;
+      const out = results.slice();
+      const gpu = timer !== null;
+      if ((gpu ? gpuSamples.length : frameSamples.length) >= MIN_EARLY) {
+        out.push({ preset: presets[idx], ms: soFar(gpu) * chipPrice(presets[idx], gpu), gpu, cut: true });
+      }
+      finish(out);
     };
     /**
      * Time is up (R15h): the preset in progress, measuring or still being prepared, does not fit. Its time is what it
@@ -654,9 +679,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     const cutShort = (): void => {
       if (done) return;
       const gpu = timer !== null && gpuSamples.length >= MIN_EARLY;
-      const n = gpu ? gpuSamples.length : frameSamples.length;
-      const sofar = n === 0 ? 0 : gpu ? gpuSum / n : medianMs(frameSamples, sorted);
-      results.push({ preset: presets[idx], ms: Math.max(sofar * chipPrice(presets[idx], gpu), 2 * limit(gpu)), gpu, cut: true });
+      results.push({ preset: presets[idx], ms: Math.max(soFar(gpu) * chipPrice(presets[idx], gpu), 2 * limit(gpu)), gpu, cut: true });
       finish(results);
     };
     const wallCap = setTimeout(cutShort, WALL_CAP_MS);
@@ -806,7 +829,7 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     };
     const tick = (now: number): void => {
       if (done) return;
-      if (signal.aborted || document.hidden) return finish(fitted() ? results : []);
+      if (signal.aborted || document.hidden) return onStop();
       // A frame's time is the time since the frame before it. So the first frame's time (prepare's), the second's (the
       // first frame's compile, and the task break after it) and those of the frames that bring the staged meshes in, one
       // more each (stageFirstFrames: each one's first draw) are not spent measuring; every frame's after those is.
