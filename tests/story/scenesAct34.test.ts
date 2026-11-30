@@ -16,7 +16,9 @@ import { newRunner } from '../../src/people/runner';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
 import type { StoryCtx, StoryCue } from '../../src/story/beat';
 import { makeFinalBeats } from '../../src/story/beats/final';
-import { makeFireBeats } from '../../src/story/beats/fire';
+import { trapSpot } from '../../src/story/beats/fire';
+import { makeRootBeats } from '../../src/story/beats/roots';
+import { burntFlag } from '../../src/people/breakables';
 import { F, mission, type SceneId } from '../../src/story/ids';
 import { checkScene, sceneEnd, sceneFrame, type AnchorCtx, type Scene, type SceneProbe } from '../../src/story/scene';
 import { SCENES, sceneFor } from '../../src/story/scenes';
@@ -54,35 +56,28 @@ const sceneCue = (cues: readonly StoryCue[], id: SceneId): Extract<StoryCue, { k
   return cue;
 };
 
-/** The fire beat's two sites in this world: a trap lit in a dead end with a Husk at it, and a core carried to the socket. */
+/**
+ * The two fire sites in this world: the retired trap's burn, placed as the fire beat placed it (trapSpot, in the first
+ * dead end that took one, with the core dropping there), and the root wall over the sealed door, burnt, from the roots beat.
+ */
 function fireSites(seed: number): Pick<Sites, 'huskBurns' | 'coreDoor'> {
   const world = worldOf(seed);
   const tp: TimePoint = { day: WHISPER_DAY, phase: 'night', t: 60 };
   const run = newRun();
   const walls = wallsAt(world, tp, run);
   const cell = Array.from({ length: CELL_COUNT }, (_, i) => i).find((c) => trapCellOk(world, walls, c))!;
+  const trap = trapSpot(walls, cell);
   const people = livePeople(newPeople());
-  const story = newStory();
-  const at = cellCenter(cell);
-  const c = {
-    seed, world, tp, dt: 0.1, people, runner: newRunner(), zone: null, story, run, walls, poses: [], husks: [], seenBy: () => false, talking: null, book: {},
-    player: { x: at.x, z: at.z, yaw: 0, cell, crouched: false, sprinting: false, hidden: false, inBase: false },
-  } as StoryCtx;
-  const burn = makeFireBeats()[0];
-  const cues: StoryCue[] = [];
-  story.items.traps = 1;
-  burn.step(c, [{ kind: 'use', use: 'trapSet' }], cues);
-  burn.step(c, [{ kind: 'use', use: 'trapLight' }], cues);
-  (c as { husks: StoryCtx['husks'] }).husks = [{ id: 1, x: at.x, z: at.z, mode: 'chase' }];
-  burn.step(c, [], cues);
-
+  for (const id of ['trailer', 'arrival', 'place', 'test', 'firstrun', 'rescue', 'whisper', 'ready'] as const) setFlag(people, mission(id), 1);
+  setFlag(people, burntFlag('root.0'), WHISPER_DAY);
   const socket = anchorOf(world.base.sealed.outside, coreDoorSide(world.base.sealed));
-  Object.assign(c.player, { x: socket.x, z: socket.z, cell: world.base.sealed.outside });
-  (c as { husks: StoryCtx['husks'] }).husks = [];
-  story.core = 'carried';
+  const c = {
+    seed, world, tp, dt: 0.1, people, runner: newRunner(), zone: null, story: newStory(), run, walls, poses: [], husks: [], seenBy: () => false,
+    talking: null, book: {}, player: { x: socket.x, z: socket.z, yaw: 0, cell: world.base.sealed.outside, crouched: true, sprinting: false, hidden: false, inBase: false },
+  } as StoryCtx;
   const doorCues: StoryCue[] = [];
-  makeFireBeats()[0].step(c, [{ kind: 'use', use: 'socket' }], doorCues);
-  return { huskBurns: sceneCue(cues, 'huskBurns').site ?? {}, coreDoor: sceneCue(doorCues, 'coreDoor').site ?? {} };
+  makeRootBeats()[0].step(c, [], doorCues);
+  return { huskBurns: { trap, site: trap }, coreDoor: sceneCue(doorCues, 'coreDoor').site ?? {} };
 }
 
 /** The final beats' three sites: the council at the fire, the dusk at the gate, and the win at the exit. Everyone is trusted. */
@@ -286,6 +281,11 @@ describe('coreDoor', () => {
         expect(Math.cos(yaw), `${id} on the ${side} side`).toBeCloseTo(Math.cos(wall));
       }
     }
+  });
+
+  test('stage 6: the door is found under the burnt roots, and no line speaks of a socket or a core', () => {
+    expect(s.lines).toEqual([{ t: 0.8, who: 'you', text: 'Under the roots, a door. It was there all along.' }]);
+    for (const l of s.lines) expect(l.text).not.toMatch(/socket|core/i);
   });
 
   test('is filmed from beside the socket, which is the one place it needs, and the core hums', () => {

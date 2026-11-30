@@ -90,11 +90,9 @@ const coreDoor: Scene = {
     handBack(DOOR_LENGTH, 'player', false, 3),
   ],
   marks: [],
-  lines: [
-    { t: 1.0, who: 'you', text: "It's the right shape. It has to be." },
-    { t: 5.4, who: 'you', text: 'The whole plate is lit. The stone is humming.' },
-    { t: 9.2, who: 'you', text: 'That grinding. Something in the wall is giving way.' },
-  ],
+  // Stage 6: the right root wall has burnt away, and the door is under it. The cues below still set the retired socket and
+  // core, which the dev shots read; the master review re-cuts them with their views.
+  lines: [{ t: 0.8, who: 'you', text: 'Under the roots, a door. It was there all along.' }],
   cues: [
     { t: 0, kind: 'prop', id: 'socket', state: 'empty', at: plateAt() },
     { t: 0, kind: 'prop', id: 'core', state: 'carried', at: player(0.5) },
