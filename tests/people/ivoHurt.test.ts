@@ -203,6 +203,16 @@ describe("Ivo lies at Juno's for one day, in the world and in what people say (U
   });
 });
 
+// Brought home, Ivo is up from the first day (Rook's own word: "Up, complaining"), and Rook's talk of it is said once,
+// whenever he is first talked to in Act 2. So it does not say where Juno has him sitting now.
+test("Rook's word on an Ivo brought home says what Juno wants, not where she has him", () => {
+  const well = SCRIPTS.rook!.nodes.ivoWell.lines.join(' ');
+  expect(well).toBe('Bruised, hungry, and not to be told to rest. So: himself. Juno wants him by the fire where she can watch him.');
+  expect(well).not.toMatch(/Juno has him/);
+  // It is still what "Is he all right?" leads to, from the talk of his coming home.
+  expect(SCRIPTS.rook!.nodes.ivoBack.replies.map((r) => r.next)).toContain('ivoWell');
+});
+
 // Ivo's map tube lies where he spent the night until the player fetches it and hands it to Pell (beats/maptube: the
 // mission `maptube`, from the morning after). Nobody says it is still out there once she has it (UI-8).
 describe("Ivo's map tube is out in the maze only until it is in Pell's hands (UI-8)", () => {

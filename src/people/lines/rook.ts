@@ -187,7 +187,7 @@ export const ROOK: Script = {
       ]),
     },
     ivoWell: {
-      lines: ["Bruised, hungry, and not to be told to rest. So: himself. Juno has him by the fire where she can watch him."],
+      lines: ["Bruised, hungry, and not to be told to rest. So: himself. Juno wants him by the fire where she can watch him."],
       replies: [
         { text: "That's a relief.", next: 'end' },
         { text: "I'll look in on him.", next: 'end' },
