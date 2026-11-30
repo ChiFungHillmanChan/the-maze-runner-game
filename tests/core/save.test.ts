@@ -14,7 +14,7 @@ import { LAST_DAY, livePeople, newPeople, setFlag, snapshotPeople, sprintScaleOn
 import { hudDay } from '../../src/ui/hud';
 import {
   LEGACY_SAVE_KEY, MAX_COUNT, MAX_CYCLE, MAX_IMPORT_CHARS, SETTINGS_KEY, SLOTS, clearSlot, deathSave, decodeRuns, defaultSettings, encodeRuns, exportSlot, exportText, hasLegacySave,
-  importSave, loadSettings, loadSlot, loadSlotMarks, saveSettings, saveSlot, saveSlotMarks, shouldAutosave, slotKey, slotMarksKey, slotSummaries, slotSummary, type KV,
+  importSave, loadSettings, loadSlot, loadSlotMarks, saveBody, saveSettings, saveSlot, saveSlotMarks, shouldAutosave, slotKey, slotMarksKey, slotSummaries, slotSummary, type KV,
   type SaveData, type Settings,
 } from '../../src/core/save';
 
@@ -672,12 +672,12 @@ test('legacy v1 save is noticed, not loaded or removed', () => {
 
 const DEFAULTS = {
   sensitivity: CONFIG.SETTINGS.sensitivity, invertY: CONFIG.SETTINGS.invertY, volume: CONFIG.SETTINGS.volume, quality: CONFIG.SETTINGS.quality,
-  guideTrail: CONFIG.SETTINGS.guideTrail, musicOn: CONFIG.SETTINGS.musicOn, music: CONFIG.SETTINGS.music,
+  guideTrail: CONFIG.SETTINGS.guideTrail, musicOn: CONFIG.SETTINGS.musicOn, music: CONFIG.SETTINGS.music, view: 'third' as const,
 };
 
 test('settings round trip under their own key', () => {
   const kv = mem();
-  const s: Settings = { sensitivity: 1.75, invertY: true, volume: 0.3, quality: 'low', guideTrail: false, musicOn: false, music: 0.25 };
+  const s: Settings = { sensitivity: 1.75, invertY: true, volume: 0.3, quality: 'low', guideTrail: false, musicOn: false, music: 0.25, view: 'third' };
   expect(saveSettings(kv, s)).toBe(true);
   expect(JSON.parse(kv.getItem(SETTINGS_KEY)!)).toEqual(s);
   expect(loadSettings(kv)).toEqual(s);
@@ -714,10 +714,10 @@ test('graphics setting defaults to auto and round-trips', () => {
   }
   for (const quality of ['medium', 'HIGH', '', 1, null, true, ['low'], { tier: 'low' }]) {
     kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 2, invertY: true, volume: 0.4, quality }));
-    expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music }); // only that field defaults
+    expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music, view: 'third' }); // only that field defaults
   }
   kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 2, invertY: true, volume: 0.4 })); // saved before the setting existed
-  expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music });
+  expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music, view: 'third' });
 });
 
 test('the guide trail setting defaults to on and round-trips; anything not a boolean is on', () => {
@@ -760,6 +760,44 @@ test('the music settings round-trip', () => {
   expect(saveSettings(kv, { ...DEFAULTS, musicOn: false, music: 0.25 })).toBe(true);
   expect(JSON.parse(kv.getItem(SETTINGS_KEY)!)).toMatchObject({ musicOn: false, music: 0.25 });
   expect(loadSettings(kv)).toEqual({ ...DEFAULTS, musicOn: false, music: 0.25 });
+});
+
+/** `data` as storage holds it (seen run-length encoded), with `extra` fields on top: the raw v4 a save is read from. */
+const rawV4 = (extra: Record<string, unknown> = {}): string => JSON.stringify({ ...data, seen: rle(data.seen), ...extra });
+
+test('readSave keeps a valid body and drops anything else without refusing the save', () => {
+  const kv = mem();
+  kv.setItem(slotKey(1), rawV4({ body: 'woman' }));
+  expect(loadSlot(kv, 1)!.body).toBe('woman');
+  kv.setItem(slotKey(1), rawV4({ body: 'robot' }));
+  const odd = loadSlot(kv, 1);
+  expect(odd).not.toBeNull();
+  expect('body' in odd!).toBe(false);
+  kv.setItem(slotKey(1), rawV4());
+  expect('body' in loadSlot(kv, 1)!).toBe(false); // an old v4 save: no body, still a save
+});
+
+test('a death keeps the body', () => {
+  expect(deathSave(mem(), 3, { ...data, body: 'man' }, []).save.body).toBe('man');
+});
+
+test('saveBody writes the slot with its body and keeps its marks; a refused write still hands back the save with the body', () => {
+  const kv = mem();
+  const strokes: Stroke[] = [[1, 1, 2, 2]];
+  saveSlot(kv, 3, data, strokes);
+  expect(saveBody(kv, 3, data, 'woman').body).toBe('woman');
+  expect(loadSlot(kv, 3)!.body).toBe('woman');
+  expect(loadSlotMarks(kv, 3, data.seed)).toEqual(strokes);
+  expect(saveBody(boomKv(), 3, data, 'man').body).toBe('man');
+});
+
+test('view defaults to third, survives a round trip, and a bad stored view falls back to the default', () => {
+  expect(defaultSettings().view).toBe('third');
+  const kv = mem();
+  saveSettings(kv, { ...defaultSettings(), view: 'first' });
+  expect(loadSettings(kv).view).toBe('first');
+  kv.setItem(SETTINGS_KEY, JSON.stringify({ ...defaultSettings(), view: 'sideways' }));
+  expect(loadSettings(kv).view).toBe('third');
 });
 
 test('a dawn autosaves while the run plays, every dawn: the run has no last one', () => {

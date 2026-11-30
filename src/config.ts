@@ -387,5 +387,7 @@ export const CONFIG = {
     /** The music (Settings › Sound): on or off, and its own volume, 0..1, under the master. */
     musicOn: true,
     music: 0.5,
+    /** The view (Settings › Game): third person by default; 'first' is the first-person camera. */
+    view: 'third' as 'first' | 'third',
   },
 } as const;

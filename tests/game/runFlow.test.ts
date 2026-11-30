@@ -140,6 +140,12 @@ describe('a death with only the start save reloads the morning of day 1 (Review 
     expect(other.runner).toEqual(newRunner());
   });
 
+  test('startSave(seed, body) carries the body; without one the save has no body key', () => {
+    expect(startSave(1, 'woman').body).toBe('woman');
+    expect(startSave(1, 'man').body).toBe('man');
+    expect('body' in startSave(1)).toBe(false);
+  });
+
   test('cycle 0 resumes in the afternoon of day 1, at SPAWN, as a New Game starts', () => {
     expect(continueTime(0)).toEqual({ day: 1, phase: 'day', t: CONFIG.FIRST_DAY_START });
     // Afternoon: past halfway through the day, with time left for the opening, a duty and supper before dusk.
@@ -448,6 +454,15 @@ test('dawnSave copies the runner block', () => {
   becomeRunner(runner, 9, 22);
   grantForecast(runner, 'rescue');
   expect(data.runner).toEqual({ passedOn: 6, best: 25.1, forecast: 0 });
+});
+
+test('dawnSave and finalSave carry the body they are given, and have no body key without one', () => {
+  const args = [77, 41, newRun(), newPlayer(YARD_CENTRE), new Array<number>(CELL_COUNT).fill(-1), livePeople(newPeople()), newRunner(), newStory()] as const;
+  expect(dawnSave(...args, 'woman').body).toBe('woman');
+  expect(finalSave(args[0], args[1], args[2], { x: 1, z: 2, yaw: 0 }, args[4], args[5], args[6], args[7], 'woman').body).toBe('woman');
+  expect(finalSave(args[0], args[1], args[2], { x: 1, z: 2, yaw: 0 }, args[4], args[5], args[6], args[7], 'woman').resume).toBe('dusk');
+  expect('body' in dawnSave(...args)).toBe(false);
+  expect('body' in finalSave(args[0], args[1], args[2], { x: 1, z: 2, yaw: 0 }, args[4], args[5], args[6], args[7])).toBe(false);
 });
 
 describe('the story in the saves (Phase 4)', () => {

@@ -5,7 +5,7 @@ import type { MusicFrame } from '../../src/audio/musicDirector';
 import { PieceLoader, armWhenReady } from '../../src/audio/musicLoader';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { loadSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
+import { loadSlot, type KV, type PlayerBody, type SaveData, type Settings } from '../../src/core/save';
 import { SECTOR_OF_CELL, isYard } from '../../src/core/sectors';
 import { Game, MUSIC_ARM_AFTER, type GameOptions } from '../../src/game/Game';
 import type { UiRun } from '../../src/game/gameUi';
@@ -327,7 +327,7 @@ vi.mock('../../src/render/gfx/envLight', async (orig) => {
   return { ...real, pmremBaker: () => ({ bake: () => ({ texture: new THREE.Texture(), dispose() {} }), timeBake: () => 1 }) };
 });
 
-const SETTINGS: Settings = { sensitivity: 1, invertY: false, volume: 0, quality: 'low', guideTrail: true, musicOn: true, music: 0.5 };
+const SETTINGS: Settings = { sensitivity: 1, invertY: false, volume: 0, quality: 'low', guideTrail: true, musicOn: true, music: 0.5, view: 'first' };
 const LOW = presetValues('low', { touch: false, shortSide: 1080 });
 
 /**
@@ -374,7 +374,7 @@ function memoryKv(): KV & { writes: number } {
  */
 function rig(over: {
   save?: SaveData; kv?: KV & { writes: number }; characters?: Promise<unknown>; renderer?: object; graphics?: object; audio?: object; music?: object;
-  armMusic?: () => boolean;
+  armMusic?: () => boolean; body?: PlayerBody; settings?: Settings;
 } = {}) {
   const kv = over.kv ?? memoryKv();
   /** What the session heard: each end's summary, and the save each death handed it to reload. */
@@ -403,7 +403,7 @@ function rig(over: {
   const graphics = (over.graphics ?? fakeGraphics()) as ReturnType<typeof fakeGraphics>; // or the session's own
   const audio = over.audio ?? new Proxy({}, { get: () => () => {} });
   const opts = {
-    uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, save: over.save ?? null, settings: SETTINGS, touch: false, graphics, characters: over.characters ?? new Promise(() => {}),
+    uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, save: over.save ?? null, body: over.body, settings: over.settings ?? SETTINGS, touch: false, graphics, characters: over.characters ?? new Promise(() => {}),
     music: over.music ?? { update() {}, stop() {} }, armMusic: over.armMusic ?? (() => true),
     hooks: { menuOpen: () => false, onPause() {}, onEnd: (e: RunSummary) => void ended.push(e), onDeath: (last: SaveData) => void deaths.push(last) },
   } as unknown as GameOptions;
@@ -469,6 +469,22 @@ describe('the dawn (RunSystem.onDawn)', () => {
     // The same save carries the runner block (dawnSave's runner), a copy of the live one.
     expect(g.lastSave.runner).toEqual({ passedOn: 2, best: 25, forecast: g.runner.forecast });
     expect(g.lastSave.runner).not.toBe(g.runner);
+  });
+
+  test("a New Game's start save and its first dawn's carry the picked body, and a Continue keeps the save's", () => {
+    const r = rig({ body: 'woman' }), g = r.game;
+    expect(g.body).toBe('woman');
+    expect(g.lastSave.body).toBe('woman');
+    r.tick(0);
+    g.clock.jumpTo(night(3, CONFIG.NIGHT - 0.05));
+    r.tick();
+    r.tick(100); // the clock's own advance into the dawn of cycle 3
+    expect(g.lastSave.cycle).toBe(3);
+    expect(g.lastSave.body).toBe('woman');
+    expect(loadSlot(r.kv, 3)?.body).toBe('woman');
+    expect(rig().game.body).toBe('man'); // no body anywhere: the man
+    const old = rig({ save: { ...g.lastSave, body: 'man' }, body: 'woman' });
+    expect(old.game.body).toBe('man'); // a Continue keeps the save's body
   });
 
   test('a sleep brings the dawn too: the wake, every onDawn, then the save', () => {

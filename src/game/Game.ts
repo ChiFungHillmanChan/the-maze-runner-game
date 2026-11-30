@@ -8,7 +8,7 @@ import { YARD_CENTRE, worldToCell } from '../core/grid';
 import { MapMemory } from '../core/mapMemory';
 import { exitUnlocked, newRun, type RunState } from '../core/rules';
 import type { Stroke } from '../core/mapMarks';
-import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type SaveData, type Settings } from '../core/save';
+import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type PlayerBody, type SaveData, type Settings } from '../core/save';
 import { isYard, sectorOfCell } from '../core/sectors';
 import { wallsAt } from '../core/timeline';
 import { createWorld, type World } from '../core/world';
@@ -122,6 +122,8 @@ export interface GameOptions {
    * Its seed wins over `seed`. None is a New Game, which first writes its own start save (startSave) to `slot`.
    */
   save?: SaveData | null;
+  /** The body a New Game picked (the save's own wins on a Continue); none is the man. */
+  body?: PlayerBody;
   /** The save slot (1..SLOTS) the run's dawn autosaves and marks go to. */
   slot: number;
   /**
@@ -165,6 +167,8 @@ export interface GameOptions {
 /** One run, from its first frame to dispose(). */
 export class Game {
   readonly seed: number;
+  /** The player's body: the save's, else the one a New Game picked, else the man. */
+  readonly body: PlayerBody;
   readonly world: World;
   readonly player: PlayerState;
   readonly view: SceneKit;
@@ -284,12 +288,13 @@ export class Game {
     const { renderer, kv, slot } = opts;
     // A New Game writes its start save first, so a death before the first dawn reloads day 1 (Review Focus 2); its
     // marks go with it, empty, so none of the slot's old run's come back.
-    const save = opts.save ?? startSave(opts.seed);
+    const save = opts.save ?? startSave(opts.seed, opts.body);
     // A Continue read its save from storage; a death's reload wrote its own (deathSave), which storage may have refused.
     const stored = startStored(opts.save, opts.reload, () => saveSlot(kv, slot, save, []));
     this.saveWarning = new SaveWarning(opts.reload?.saveWarned);
     this.latest = save;
     this.seed = save.seed;
+    this.body = save.body ?? opts.body ?? 'man';
     this.audio = opts.audio;
     this.world = createWorld(this.seed);
     this.memory = new MapMemory(save.seen);
@@ -798,7 +803,7 @@ export class Game {
    */
   private rewriteStart(): void {
     if (this.latest.cycle !== 0) return;
-    const data: SaveData = { ...startSave(this.seed), people: snapshotPeople(this.people), runner: copyRunner(this.runner), story: copyStory(this.story) };
+    const data: SaveData = { ...startSave(this.seed, this.body), people: snapshotPeople(this.people), runner: copyRunner(this.runner), story: copyStory(this.story) };
     this.latest = data;
     this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
   }
@@ -806,7 +811,7 @@ export class Game {
   /** The final run's save (finalSave), resuming at today's dusk at `spot`: to the slot, and held as the latest, so a death in the run reloads it. */
   private writeFinal(spot: Spot): void {
     const day = this.clock.timePoint().day;
-    const data = finalSave(this.seed, day, this.run, spot, this.memory.toJSON(), this.people, this.runner, this.story);
+    const data = finalSave(this.seed, day, this.run, spot, this.memory.toJSON(), this.people, this.runner, this.story, this.body);
     this.latest = data;
     this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
   }
@@ -932,7 +937,7 @@ export class Game {
         return;
       case 'save': {
         // The marks follow the save: a same-seed New Game that drew nothing never brings back the old run's on Continue.
-        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON(), this.people, this.runner, this.story);
+        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON(), this.people, this.runner, this.story, this.body);
         this.latest = data; // held even if storage refuses it: a death still resumes this dawn
         this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
         return;
