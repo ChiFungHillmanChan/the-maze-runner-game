@@ -67,6 +67,8 @@ export class Director {
   /** Who stands where after the last step. */
   private shown = new Map<NpcId, StagePose>();
   private readonly released = new Map<NpcId, Release>();
+  /** The player jumped since the last step: this step, followers and the column start again just behind them. */
+  private jumped = false;
 
   /**
    * Who the story stands where this step: `actors` (the playing scene's, null with none) where the scene has them, then
@@ -83,6 +85,7 @@ export class Director {
       if (call.role.kind === 'guide') guided.add(call.id);
       now.set(call.id, this.place(c, call, dt));
     }
+    this.jumped = false;
     for (const id of this.guides.keys()) if (!guided.has(id)) this.guides.delete(id);
     // Those already let go of hold on until unseen long enough, or for long enough.
     const over = new Set<NpcId>();
@@ -109,15 +112,22 @@ export class Director {
     return [...now.values()];
   }
 
-  /** The player jumped (a wake, a Continue, a debug jump, a teleport): the trail starts again from where they are. */
+  /**
+   * The player jumped (a wake, a Continue, a debug jump, a teleport): the trail starts again from where they are, and
+   * whoever follows them starts the next step just behind them (stage 10: Hollis comes down into the roots and up again).
+   */
   jump(): void {
     this.trail.clear();
     this.lastPlayer = null;
+    this.jumped = true;
   }
 
   /** The player's position goes on the trail; a step too long to walk is a jump, which no follower walks through walls. */
   private follow(p: Pt): void {
-    if (this.lastPlayer && dist(this.lastPlayer, p) > JUMP) this.trail.clear();
+    if (this.lastPlayer && dist(this.lastPlayer, p) > JUMP) {
+      this.trail.clear();
+      this.jumped = true;
+    }
     this.trail.push(p.x, p.z);
     this.lastPlayer = { x: p.x, z: p.z };
   }
@@ -152,9 +162,10 @@ export class Director {
    * Where a follower, or one of the column, starts: as the story stood them last, else just behind the player. Never as
    * the people have them: a follower nobody has stood yet is one after a reload or a Continue (the final run's dusk),
    * where the sim has them at their routine's spot, and the chase to the trail would cut through the buildings between.
+   * After a jump of the player they start just behind them too: nobody is left where the player jumped from.
    */
   private fromFollowing(c: StoryCtx, id: NpcId): StagePose {
-    const last = this.shown.get(id);
+    const last = this.jumped ? undefined : this.shown.get(id);
     return last ? { id, x: last.x, z: last.z, yaw: last.yaw, motion: last.motion } : behind(c.player, id);
   }
 
