@@ -4123,21 +4123,26 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
   });
 
   describe('GM-4: the endings book is read from memory in play', () => {
-    test("a second of play, the beats' context and the mission board built each step of it, makes no storage read: the session's book (sessionBook) answers from memory", () => {
+    test("a second of play, the beats' context built each step of it and the mission board's views checked against it, makes no storage read: the session's book (sessionBook) answers from memory", () => {
       const kv = memoryKv();
       saveBook(kv, seen(9, 13));
       const session = sessionBook(kv);
-      const r = rig({ kv, hooks: { book: () => session.get() } }), g = r.game;
+      let asked = 0;
+      const r = rig({ kv, hooks: { book: () => (asked++, session.get()) } }), g = r.game;
       r.tick(0);
       r.tick();
       const read = vi.spyOn(kv, 'getItem');
       const books: EndingsBook[] = [];
       const board = vi.spyOn(g.storySystem, 'boardView');
+      asked = 0;
       for (let i = 0; i < 60; i++) {
         r.tick();
         books.push((g.storySystem as unknown as { ctx: { book: EndingsBook } }).ctx.book);
       }
-      expect(board.mock.calls.length).toBeGreaterThanOrEqual(60); // the board is built every step, from the book
+      // The book is asked for every step, for the beats' context, which the board's views are checked against too.
+      expect(asked).toBeGreaterThanOrEqual(60);
+      // The board itself is built only when something it reads changes (GM-11): nothing does in this second.
+      expect(board.mock.calls.length).toBe(0);
       expect(books.every((b) => b === session.get())).toBe(true); // and the beats read the session's own book, not a copy a step
       expect(session.get()).toEqual(seen(9, 13));
       expect(read).not.toHaveBeenCalled();

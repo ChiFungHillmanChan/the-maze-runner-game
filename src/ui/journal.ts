@@ -14,14 +14,14 @@ import { drawGlowMarks, type GlowView } from './glowMarks';
 import { PAPER_INKS, glyphCanvas } from './glyphs';
 import { clipToWindow, sketchMap, type SketchArgs } from './mapSketch';
 import {
-  MAP_SPANS, MapGestures, PenState, clampView, gridToCanvas, mapScale, penExit, type MapView, type PenDone, type PenTool,
+  MAP_SPANS, MapGestures, PenState, WHEEL_QUIET_MS, clampView, gridToCanvas, mapScale, penExit, type MapView, type PenDone, type PenTool,
 } from './pen';
 import { reachedCount, type EndingsBook } from '../story/book';
 import { ENDING_NOS } from '../story/endings';
-import { isMissionId, type MissionId } from '../story/ids';
-import { EMPTY_TAB, type MissionsTabView } from '../story/missionBoard';
+import { isPinId, type PinId } from '../story/ids';
+import { EMPTY_TAB, type MissionCard, type MissionsTabView } from '../story/missionBoard';
 import { bookRows, endingsHtml } from './endingsTab';
-import { missionsHtml, overheardHtml } from './missionsTab';
+import { markableIds, missionsHtml, overheardHtml } from './missionsTab';
 import { peopleCards, type PeopleRow } from './peopleTab';
 
 export type JournalTab = 'map' | 'schedule' | 'pages' | 'code' | 'people' | 'missions' | 'endings';
@@ -48,6 +48,12 @@ export function nextTab(tab: JournalTab, locked: ReadonlySet<JournalTab>): Journ
   }
   return tab;
 }
+
+/**
+ * Whether a card counts in the Missions tab's count, which is of missions: a warning is a state, and a person's card (a
+ * story step or a daily ask, SP-6) a view of what the talks and the base hold.
+ */
+const isMissionCard = (c: MissionCard): boolean => c.kind !== 'warning' && c.kind !== 'story' && c.kind !== 'daily';
 
 /**
  * What the tabs count: the pages held of all there are, the people met, the story's open missions, and the endings in
@@ -107,6 +113,18 @@ export const PEOPLE_FIT_STEP = 0.05;
 export const peopleFitFloor = (touch: boolean): number => (touch ? PEOPLE_FIT_MAX : PEOPLE_FIT_MIN);
 
 /**
+ * The Endings tab's rows shrink no further than this: a found ending is four lines or more of small text, and it has
+ * to stay readable. A book too full to fit even so keeps its full size, and the wheel scrolls it (Journal.fitEndings).
+ */
+export const ENDINGS_FIT_MIN = 0.8;
+
+/** The smallest the Endings tab's rows shrink to. In touch mode the pane scrolls by finger, so they keep their full size. */
+export const endingsFitFloor = (touch: boolean): number => (touch ? PEOPLE_FIT_MAX : ENDINGS_FIT_MIN);
+
+/** CSS px a wheel's line is worth, for a mouse that counts its wheel in lines. */
+const WHEEL_LINE_PX = 16;
+
+/**
  * Nothing in the journal can scroll under pointer lock, so a pane is fitted instead: from `max`, a size shrinks by
  * `step` until `fits` holds, and never below `floor`. `fits` sets the pane to the size it is asked about and measures
  * it, so the size returned, the one that fits or else the floor, is the last one set and stays in place.
@@ -164,8 +182,8 @@ const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
  * The Pages, People, Missions and Endings tabs carry counts beside their names (tabCounts), from what render is given
  * and the book setEndings last gave.
  *
- * The Endings tab, last, draws the browser's endings book (setEndings, endingsTab endingsHtml). It is never locked, and
- * it is fitted as the People tab is.
+ * The Endings tab, last, draws the browser's endings book (setEndings, endingsTab endingsHtml). It is never locked. It
+ * is fitted as the People tab is while its text stays readable, and past that the wheel scrolls it (fitEndings).
  *
  * The map follows its stage (setStage). Until it is told otherwise there is no map (stage 0): the Map tab is locked,
  * its pane says why, the Draw tool hides and M takes up no pen; Q passes the tab by, and opening on it opens Pages.
@@ -183,8 +201,8 @@ export class Journal {
   onMarksChanged: (strokes: Stroke[]) => void = () => {};
   /** Draw mode ended from the journal itself. The journal closes on Done and M, and stays open on Esc. */
   onPenDone: (how: PenDone) => void = () => {};
-  /** A Pin button on the Missions tab was pressed: pin that mission. */
-  onPin: (id: MissionId) => void = () => {};
+  /** A Pin button on the Missions tab was pressed: pin that mission, or that person's card. */
+  onPin: (id: PinId) => void = () => {};
   private readonly root: HTMLElement;
   private readonly tabButtons: Record<JournalTab, HTMLButtonElement>;
   /** Each tab's count (tabCounts), and the text it was last given: render writes one only when it changes. */
@@ -221,8 +239,19 @@ export class Journal {
   private pagesKey = '';
   /** The People tab's rows as last drawn. */
   private peopleKey = '';
-  /** The Missions tab's view as last drawn. */
+  /** The Missions tab's view as last drawn, with its mark; and that view, with the pane size, as last fitted. */
   private missionsKey = '';
+  private missionsFitKey = '';
+  /**
+   * The Missions tab's mark (UI-2): the card T pins, by its id, since under pointer lock no Pin button can be clicked.
+   * The wheel moves it. Null with no card to pin, and in touch mode, where the buttons are pressed.
+   */
+  private missionsAt: string | null = null;
+  /** The cards the mark can stand on, as last drawn (missionsTab markableIds). */
+  private missionsIds: readonly string[] = [];
+  /** The last wheel event over the Missions tab (its timeStamp), and whether its gesture moved the mark. */
+  private missionsWheelAt = -Infinity;
+  private missionsStepped = false;
   /** The endings book the Endings tab draws (setEndings), and that book as last drawn and, with the pane size, fitted. */
   private book: EndingsBook = {};
   private endingsKey = '';
@@ -248,7 +277,7 @@ export class Journal {
   /** The locked Map tab's line, in place of the map. */
   private readonly noMapLine: HTMLElement;
 
-  constructor(uiRoot: HTMLElement, private readonly doc: Document = uiRoot.ownerDocument) {
+  constructor(private readonly uiRoot: HTMLElement, private readonly doc: Document = uiRoot.ownerDocument) {
     this.root = div(doc, 'journal');
     this.root.hidden = true;
     const book = this.root.appendChild(div(doc, 'journal-book'));
@@ -389,7 +418,7 @@ export class Journal {
   setTouch(on: boolean): void {
     if (on === this.touch) return;
     this.touch = on;
-    this.fitKey = this.peopleFitKey = this.scheduleFitKey = this.endingsFitKey = ''; // re-fit the hint text, the cards and the lines to the new floor
+    this.fitKey = this.peopleFitKey = this.scheduleFitKey = this.endingsFitKey = this.missionsFitKey = ''; // re-fit the hint text, the cards and the lines to the new floor
     this.syncPen();
     this.draw();
   }
@@ -450,8 +479,8 @@ export class Journal {
     this.sketchStale = true;
     let held = 0, open = 0;
     for (const p of run.pages) if (p) held++;
-    for (const c of story.missions.cards) if (c.kind !== 'warning') open++; // a warning is a state, not a mission
-    open += story.missions.more.length;
+    for (const c of story.missions.cards) if (isMissionCard(c)) open++;
+    for (const c of story.missions.more) if (isMissionCard(c)) open++;
     this.syncCounts(tabCounts({
       pagesHeld: held, pagesTotal: CONFIG.PAGES, peopleMet: people.length, missionsOpen: open, endingsReached: reachedCount(this.book),
     }));
@@ -484,6 +513,7 @@ export class Journal {
       return;
     }
     if (e.code === 'KeyQ') this.show(nextTab(this.tab, this.locked));
+    else if (e.code === 'KeyT' && this.tab === 'missions' && !e.altKey && !e.ctrlKey && !e.metaKey) this.pinMarked();
   };
 
   /**
@@ -501,7 +531,7 @@ export class Journal {
    * and under pointer lock nothing scrolls, so every pane is fitted again, the open one now and the rest when shown.
    */
   private readonly onFontsLoaded = (): void => {
-    this.fitKey = this.peopleFitKey = this.scheduleFitKey = this.endingsFitKey = '';
+    this.fitKey = this.peopleFitKey = this.scheduleFitKey = this.endingsFitKey = this.missionsFitKey = '';
     this.draw();
   };
 
@@ -616,9 +646,12 @@ export class Journal {
 
   /**
    * The wheel zooms the map one step a gesture: over the map, toward the pointer; under pointer lock, where the wheel
-   * reaches no element of the journal, about the map's centre. Anywhere else it is left alone.
+   * reaches no element of the journal, about the map's centre. Anywhere else it is left alone. On the Endings tab it
+   * scrolls the book (scrollPane), and on the Missions tab it moves the mark and scrolls (wheelMissions).
    */
   private readonly onWheel = (e: WheelEvent): void => {
+    if (this.isOpen && this.tab === 'endings') return this.scrollPane(this.panes.endings, e);
+    if (this.isOpen && this.tab === 'missions') return this.wheelMissions(e);
     if (!this.isOpen || this.tab !== 'map' || this.locked.has('map')) return;
     const onMap = this.mapWrap.contains(e.target as Node | null) || this.zoomRow.contains(e.target as Node | null);
     if (!onMap && !this.doc.pointerLockElement) return;
@@ -672,6 +705,7 @@ export class Journal {
     if (this.tab === 'people') this.fitPeople();
     if (this.tab === 'schedule') this.fitSchedule();
     if (this.tab === 'endings') this.fitEndings();
+    if (this.tab === 'missions') this.fitMissions();
   }
 
   /** The Endings tab, rebuilt only when the book changes. */
@@ -682,16 +716,55 @@ export class Journal {
     this.panes.endings.innerHTML = endingsHtml(bookRows(this.book));
   }
 
-  /** All twenty rows must be on show under pointer lock, so they shrink (--endings-fit) as the People tab's cards do. */
+  /**
+   * The rows shrink (--endings-fit) as the People tab's cards do until all twenty are on show, but no smaller than
+   * stays readable (endingsFitFloor). A book too full for that goes back to full size and scrolls instead: by the wheel
+   * (onWheel), which is heard under pointer lock too, or by finger in touch mode. The pane says so (`scrolls`, which
+   * shows the head's "Scroll for more").
+   */
   private fitEndings(): void {
     const pane = this.panes.endings;
-    const key = `${this.endingsKey}|${pane.offsetWidth}x${pane.offsetHeight}`;
+    const key = `${this.endingsKey}|${pane.offsetWidth}x${pane.offsetHeight}|${this.touch}`;
     if (key === this.endingsFitKey) return;
     this.endingsFitKey = key;
-    fitDown((scale) => {
-      pane.style.setProperty('--endings-fit', String(scale));
+    this.fitOrScroll(pane, '--endings-fit');
+  }
+
+  /**
+   * Fits `pane` by its scale `prop`, or lets it scroll (the Endings and the Missions tabs): the scale shrinks in the
+   * People tab's steps while the text stays readable (endingsFitFloor), and a pane too full for that goes back to full
+   * size and is marked `scrolls`, which shows its "Scroll for more". Measured with `scrolls` off, so the words it shows
+   * never count against the fit.
+   */
+  private fitOrScroll(pane: HTMLElement, prop: string): void {
+    pane.classList.toggle('scrolls', false);
+    const fits = (scale: number): boolean => {
+      pane.style.setProperty(prop, String(scale));
       return pane.scrollHeight <= pane.clientHeight;
-    }, PEOPLE_FIT_MAX, peopleFitFloor(this.touch), PEOPLE_FIT_STEP);
+    };
+    const scrolls = !fits(fitDown(fits, PEOPLE_FIT_MAX, endingsFitFloor(this.touch), PEOPLE_FIT_STEP));
+    if (scrolls) fits(PEOPLE_FIT_MAX);
+    pane.classList.toggle('scrolls', scrolls);
+  }
+
+  /**
+   * Whether the document's wheel `e` is `pane`'s to take. Under pointer lock the wheel reaches no element of the
+   * journal, and with the pointer free the pane lets every press through to the view, so the document's wheel is
+   * taken: all but one over another layer of the UI (a menu's own list), or over the pane itself where it takes the
+   * pointer (touch mode), which the browser scrolls.
+   */
+  private takesWheel(pane: HTMLElement, e: WheelEvent): boolean {
+    const target = e.target as Node | null;
+    if (pane.contains(target)) return false;
+    return !!this.doc.pointerLockElement || !this.uiRoot.contains(target) || this.root.contains(target);
+  }
+
+  /** The wheel scrolls a pane too full to show at once (fitOrScroll): the Endings tab's book, the Missions tab's lists. */
+  private scrollPane(pane: HTMLElement, e: WheelEvent): void {
+    if (pane.scrollHeight <= pane.clientHeight || !this.takesWheel(pane, e)) return;
+    e.preventDefault();
+    const px = e.deltaMode === 1 ? e.deltaY * WHEEL_LINE_PX : e.deltaMode === 2 ? e.deltaY * pane.clientHeight : e.deltaY;
+    pane.scrollTop = Math.max(0, Math.min(pane.scrollHeight - pane.clientHeight, pane.scrollTop + px));
   }
 
   /**
@@ -766,19 +839,93 @@ export class Journal {
     }, PEOPLE_FIT_MAX, peopleFitFloor(this.touch), PEOPLE_FIT_STEP);
   }
 
-  /** The Missions tab, rebuilt only when its view changes. */
+  /**
+   * The Missions tab, rebuilt only when its view or its mark changes. The mark keeps to its card while that card is
+   * open, and goes to the first card a pin can go on when it is not; touch mode has none.
+   */
   private drawMissions(view: MissionsTabView): void {
-    const key = JSON.stringify(view);
+    const ids = (this.missionsIds = markableIds(view));
+    if (this.touch || ids.length === 0) this.missionsAt = null;
+    else if (this.missionsAt === null || !ids.includes(this.missionsAt)) this.missionsAt = ids[0];
+    const key = `${JSON.stringify(view)}|${this.missionsAt}`;
     if (key === this.missionsKey) return;
     this.missionsKey = key;
-    this.panes.missions.innerHTML = missionsHtml(view);
+    this.panes.missions.innerHTML = missionsHtml(view, this.missionsAt);
   }
 
-  /** A click on the Missions tab: a Pin button's `data-pin` names the mission to pin. */
+  /**
+   * Open missions, the ones left off the board, Done and the hidden missions must all be reached (spec 9.8), so the
+   * pane is fitted as the Endings tab is (fitOrScroll): its text shrinks while it stays readable, and past that it
+   * scrolls, by the wheel under pointer lock (wheelMissions) or by finger in touch mode. Re-fitted only when the cards
+   * or the pane's size change: the mark changes no size.
+   */
+  private fitMissions(): void {
+    const pane = this.panes.missions;
+    const key = `${this.missionsKey.slice(0, this.missionsKey.lastIndexOf('|'))}|${pane.offsetWidth}x${pane.offsetHeight}|${this.touch}`;
+    if (key === this.missionsFitKey) return;
+    this.missionsFitKey = key;
+    this.fitOrScroll(pane, '--missions-fit');
+  }
+
+  /**
+   * The wheel on the Missions tab (UI-2). A gesture (the map's rule: wheel events with no pause of WHEEL_QUIET_MS
+   * between them) moves the mark one card, and the pane follows the mark; the rest of that gesture moves nothing more.
+   * A gesture with no card to move to scrolls the pane instead (scrollPane), all of it: down past the last card to
+   * Done and the hidden missions, and back up until the marked card is on the page again. Touch mode has no mark, so
+   * there the wheel only scrolls.
+   */
+  private wheelMissions(e: WheelEvent): void {
+    const pane = this.panes.missions;
+    if (this.touch) return this.scrollPane(pane, e);
+    if (e.deltaY === 0 || !this.takesWheel(pane, e)) return;
+    const fresh = e.timeStamp - this.missionsWheelAt >= WHEEL_QUIET_MS;
+    this.missionsWheelAt = e.timeStamp;
+    if (fresh) this.missionsStepped = this.stepMark(e.deltaY > 0 ? 1 : -1);
+    if (this.missionsStepped) e.preventDefault();
+    else this.scrollPane(pane, e);
+  }
+
+  /** The marked card's box and the pane's, top and bottom on the screen; null with no mark drawn. */
+  private markBox(): { card: { top: number; bottom: number }; pane: { top: number; bottom: number } } | null {
+    const pane = this.panes.missions;
+    const el = pane.querySelector?.('.journal-mission.current');
+    return el ? { card: el.getBoundingClientRect(), pane: pane.getBoundingClientRect() } : null;
+  }
+
+  /**
+   * Moves the mark one card down (1) or up (-1) and brings its card whole onto the page; the first card brings the top
+   * of the page with it. False, and nothing moves, with no card that way, or going up while the marked card is off the
+   * page (the pane was scrolled on past the cards: it scrolls back first).
+   */
+  private stepMark(dir: 1 | -1): boolean {
+    const ids = this.missionsIds, to = (this.missionsAt === null ? -1 : ids.indexOf(this.missionsAt)) + dir;
+    if (this.missionsAt === null || to < 0 || to >= ids.length) return false;
+    const before = this.markBox();
+    if (dir < 0 && before && (before.card.bottom <= before.pane.top || before.card.top >= before.pane.bottom)) return false;
+    this.missionsAt = ids[to];
+    this.draw();
+    const pane = this.panes.missions, box = this.markBox();
+    if (to === 0) pane.scrollTop = 0;
+    else if (box && box.card.top < box.pane.top) pane.scrollTop -= box.pane.top - box.card.top;
+    else if (box && box.card.bottom > box.pane.bottom) pane.scrollTop += box.card.bottom - box.pane.bottom;
+    return true;
+  }
+
+  /**
+   * T on the Missions tab: pins the marked card, unless it is the pinned one already. T and not P, which is the debug
+   * overlay's (controls DEBUG_CONTROLS): no plain debug key takes a letter the game uses.
+   */
+  private pinMarked(): void {
+    const id = this.missionsAt;
+    if (!isPinId(id) || id === this.args?.story.missions.pinned) return;
+    this.onPin(id);
+  }
+
+  /** A click on the Missions tab: a Pin button's `data-pin` names the mission or the person's card to pin. */
   private readonly onMissionsClick = (e: Event): void => {
     const b = (e.target as Element | null)?.closest?.('[data-pin]') as HTMLElement | null | undefined;
     const id = b?.getAttribute('data-pin');
-    if (!b || !isMissionId(id)) return;
+    if (!b || !isPinId(id)) return;
     b.blur(); // a focused button would take the next Space or Enter as another click
     this.onPin(id);
   };

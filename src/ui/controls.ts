@@ -42,9 +42,10 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'F', action: 'Lantern on or off, at dusk and night only. You see further, and Husks see you from much further', short: 'lantern' },
   { keys: 'Tab', action: 'Open or close the journal. The game keeps running while it is open', short: 'journal' },
   { keys: 'J', action: 'Open or close the journal, as Tab does' },
-  { keys: 'Q', action: 'Next journal tab: Map, then Schedule, then Pages, then Code, then People, then Missions' },
+  { keys: 'Q', action: 'Next journal tab: Map, then Schedule, then Pages, then Code, then People, then Missions, then Endings' },
   { keys: 'M', action: 'Draw on the map. Time stands still while you draw', short: 'map pen' },
-  { keys: 'Wheel', action: 'Zoom the map' },
+  { keys: 'Wheel', action: 'Zoom the map. On the Endings tab, scroll the book' },
+  { keys: 'T', action: 'On the Missions tab, pin the marked card: it stays on screen while you play, with an arrow to its place. The wheel moves the mark from card to card' },
   { keys: 'R', action: 'Centre the map' },
   { keys: 'Right-drag', action: 'Move the map while you draw (+, − and Centre are beside the map too)' },
   { keys: 'E (hidden)', action: `Step out of the vines. Hidden, you hold your breath for ${CONFIG.HIDE.air} s, then step out to breathe for ${CONFIG.HIDE.breathe} s and slip back in. Move to stay out` },
@@ -138,7 +139,7 @@ const EATING = 'Eat at breakfast or supper, once a day, and tomorrow your sprint
 const HOLDING = 'For a step such as picking a crop: each one counts once held long enough, then let go and hold again.';
 const BEATING = 'For a step such as digging or hammering: press as the dot on the task panel lights. A press off the beat counts nothing.';
 const TALKING = 'Time stands still while you talk. Once you have talked with someone, their name shows over their head.';
-const MISSIONS = "Your missions are on the journal's last tab. The Today card under the clock says what to do now.";
+const MISSIONS = "Your missions are on the journal's Missions tab. The Today card under the clock says what to do now.";
 
 /** The keys, grouped as a player looks for them: moving, talking, working, the journal, the missions, the night, the game. */
 export const KEY_GROUPS: readonly KeyGroup[] = [
@@ -173,9 +174,9 @@ export const KEY_GROUPS: readonly KeyGroup[] = [
     title: 'Journal and map',
     rows: [
       { caps: ['Tab', 'J'], join: 'or', title: 'Open or close the journal', detail: 'The game keeps running while it is open.', of: ['Tab', 'J'] },
-      { caps: ['Q'], title: 'Next journal tab', detail: 'Map, then Schedule, Pages, Code, People and Missions.', of: ['Q'] },
+      { caps: ['Q'], title: 'Next journal tab', detail: 'Map, then Schedule, Pages, Code, People, Missions and Endings.', of: ['Q'] },
       { caps: ['M'], title: 'Draw on the map', detail: 'Time stands still while you draw.', of: ['M'] },
-      { caps: ['Wheel'], title: 'Zoom the map', of: ['Wheel'] },
+      { caps: ['Wheel'], title: 'Zoom the map', detail: 'On the Endings tab it scrolls the book.', of: ['Wheel'] },
       { caps: ['R'], title: 'Centre the map', of: ['R'] },
       { caps: ['Right-drag'], title: 'Move the map', detail: 'While you draw. +, − and Centre are beside the map too.', of: ['Right-drag'] },
     ],
@@ -184,6 +185,10 @@ export const KEY_GROUPS: readonly KeyGroup[] = [
     title: 'Missions',
     rows: [
       { caps: ['Tab'], how: 'then Missions', title: 'See your missions', detail: MISSIONS },
+      {
+        caps: ['T'], how: 'on the Missions tab', title: 'Pin the marked card',
+        detail: 'It stays on screen while you play, with an arrow to its place. The wheel moves the mark from card to card.', of: ['T'],
+      },
       { caps: ['E'], how: 'at the Chart House', title: 'Read the Chart House board', detail: 'Esc puts it away.' },
       { caps: ['E'], how: 'at its post', title: 'Start the wayfinder trial' },
       { caps: ['E'], how: 'at a page', title: 'Take the page' },
