@@ -12,7 +12,6 @@ import { WHISPERERS } from '../../src/people/routine';
 import { runnerStatusOn } from '../../src/people/runner';
 import { SPECIALS, hasFlag, trustLevel } from '../../src/people/state';
 import { TalkSession, offers, openTalk } from '../../src/people/talk';
-import { RESOLVE_SECONDS } from '../../src/story/beats/exit';
 import { ABANDON, cacheSpot, slabPose } from '../../src/story/beats/rescue';
 import { boxSite } from '../../src/story/box';
 import { rootWalls } from '../../src/story/rootWalls';
@@ -464,7 +463,7 @@ function finalDusk(r: StoryRig): void {
 
 /**
  * Through the door: the ending plays and hands you the gun on the stand's spot, every Husk standing there is hit, one
- * bullet each, and the story is over RESOLVE_SECONDS later.
+ * bullet each, and the story is over once each one's person has said what it held (StoryRig.resolveStand).
  */
 function win(r: StoryRig): void {
   r.atCell(r.world.exit.cell).openExit();
@@ -474,7 +473,7 @@ function win(r: StoryRig): void {
   expect(gun?.bullets).toBe(20);
   for (const t of gun!.targets) if (t.kind === 'husk') r.fire(t.x, t.z);
   expect(r.done('end')).toBe(false);
-  r.step([], RESOLVE_SECONDS);
+  r.resolveStand();
   expect(r.done('end')).toBe(true);
   expect(r.ending).not.toBeNull();
 }
@@ -732,6 +731,8 @@ describe("the rescue's branches, played to the door", () => {
     expect(r.people.story.flags[F.hurt]).toBe(r.people.story.flags[F.left]);
     expect(six.after).toEqual(six.before.map((v) => Math.max(0, v + CONFIG.TRUST.abandon)));
     expect(openTalk(scriptFor('sol'), r.talkCtx('sol'))?.kind).toBe('silent');
+    // A frame on from the end: everyone who walked out was hidden while the lines at the stand were read, and is back where the day has them.
+    r.step([], 0);
     expect(() => r.talk('sol', 'story.sol.2')).toThrow(/says nothing/);
     const d = r.people.story.flags[F.left];
     expect(r.people.story.flags[mission('maptube')]).toBe(d + 1);

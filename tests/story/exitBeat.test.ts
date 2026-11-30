@@ -4,7 +4,7 @@ import { anchorOf, cellCenter, SIDE_UNIT } from '../../src/core/grid';
 import { newRun } from '../../src/core/rules';
 import { createWorld } from '../../src/core/world';
 import { CAST, type NpcId } from '../../src/people/cast';
-import { huskOf } from '../../src/people/husks';
+import { HUSK_HOLDS, huskOf, ownerOf, type HuskOwner } from '../../src/people/husks';
 import { cameFlag, lost } from '../../src/people/lives';
 import { placeSpot } from '../../src/people/places';
 import type { NpcPose } from '../../src/people/routine';
@@ -13,13 +13,13 @@ import type { Beat, HuskView, StageCall, StoryCtx, StoryCue, StoryInput } from '
 import { FREE_RULES } from '../../src/story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
 import {
-  AGREED, MISSED_TOAST, REFUSED, RESOLVE_SECONDS, STAND_LINES, STAND_PROMPTS, WALK_OUT_SECONDS, YOU_FREE, makeExitBeats,
+  AGREED, MISSED_TOAST, REFUSED, RESOLVE_SECONDS, SAY_GAP, STAND_LINES, STAND_PROMPTS, WALK_OUT_SECONDS, YOU_FREE, makeExitBeats,
 } from '../../src/story/beats/exit';
 import { recordEnding, type EndingsBook } from '../../src/story/book';
 import { exitSites, newTally, standLayout, standTargets, type StandLayout } from '../../src/story/exitStand';
 import { aimAt, aimRay, type ShotTarget } from '../../src/story/gun';
 import { mission } from '../../src/story/ids';
-import { resolveAt, sceneEnd } from '../../src/story/scene';
+import { readFor, resolveAt, sceneEnd } from '../../src/story/scene';
 import { ACT34_SCENES } from '../../src/story/scenes/act34';
 import { gateLines, insideGate } from '../../src/story/sites';
 import { newStory, type StorySave } from '../../src/story/state';
@@ -111,6 +111,22 @@ function wait(r: Rig, seconds: number): StoryCue[] {
   return cues;
 }
 const callOf = (out: BeatsOut, id: NpcId): StageCall | undefined => out.stage.find((c) => c.id === id);
+
+/**
+ * Frames of 0.1 s until the stand's ending is cued (an `end`, or ending 10's `ending`) or `max` s have passed: every
+ * cue, with the seconds it came at. The ending waits for the last line said to be read (SP-3), so it has no one time.
+ */
+function played(r: Rig, max = 180): { at: number; cue: StoryCue }[] {
+  const got: { at: number; cue: StoryCue }[] = [];
+  r.ctx.dt = 0.1;
+  for (let i = 1; i <= max * 10; i++) {
+    const cues = r.run().cues;
+    for (const cue of cues) got.push({ at: i / 10, cue });
+    if (cues.some((c) => c.kind === 'end' || c.kind === 'ending')) break;
+  }
+  return got;
+}
+const toEnd = (r: Rig): StoryCue[] => played(r).map((p) => p.cue);
 
 describe('the start', () => {
   test('at dusk on day 42 in the base it cues finalStart at the fire, and the column is the 19 in cast order', () => {
@@ -371,7 +387,7 @@ describe('the arithmetic, end to end (Review Focus 1)', () => {
     const before = wait(r, RESOLVE_SECONDS - 0.5);
     expect(endOf(before)).toEqual([]);
     expect(hasFlag(r.ctx.people, mission('end'))).toBe(false);
-    const cues = wait(r, 1);
+    const cues = toEnd(r);
     expect(endOf(cues)).toEqual([{ kind: 'end', n: 1, ending: { out: COLUMN, stayed: [], lost: [] } }]);
     expect(hasFlag(r.ctx.people, mission('end'))).toBe(true);
     // Once: nothing more, and the world is free again.
@@ -383,7 +399,7 @@ describe('the arithmetic, end to end (Review Focus 1)', () => {
     const r = armed();
     r.run(SKY);
     for (let id = 1; id < 20; id++) r.run(husk(r, id));
-    const [end] = endOf(wait(r, RESOLVE_SECONDS + 0.2));
+    const [end] = endOf(toEnd(r));
     expect(end.n).toBe(4);
     expect(end.ending.out).toEqual(COLUMN);
   });
@@ -413,7 +429,7 @@ describe('the arithmetic, end to end (Review Focus 1)', () => {
     const r = armed();
     for (let id = 1; id < 20; id++) r.run(husk(r, id));
     r.run({ kind: 'use', use: 'stayBehind' });
-    const [end] = endOf(wait(r, RESOLVE_SECONDS + 0.2));
+    const [end] = endOf(toEnd(r));
     expect(end.n).toBe(4);
     expect(end.ending).toEqual({ out: COLUMN, stayed: [], lost: [] });
   });
@@ -422,7 +438,7 @@ describe('the arithmetic, end to end (Review Focus 1)', () => {
     const r = armed();
     r.run(SKY);
     for (let id = 0; id < 19; id++) r.run(husk(r, id));
-    const [end] = endOf(wait(r, RESOLVE_SECONDS + 0.2));
+    const [end] = endOf(toEnd(r));
     expect(end.n).toBe(2);
     expect(end.ending).toEqual({ out: COLUMN.filter((id) => id !== 'hollis'), stayed: ['hollis'], lost: [] });
   });
@@ -479,7 +495,7 @@ describe('the arithmetic, end to end (Review Focus 1)', () => {
     r.ctx.book = book;
     for (let id = 0; id < 18; id++) r.run(husk(r, id));
     r.run({ kind: 'use', use: 'walkOut' });
-    const [end] = endOf(wait(r, RESOLVE_SECONDS + 0.2));
+    const [end] = endOf(toEnd(r));
     expect(end.n).toBe(8);
     expect(end.ending.stayed).toEqual(COLUMN.filter((id) => huskOf(id) >= 18));
   });
@@ -488,7 +504,109 @@ describe('the arithmetic, end to end (Review Focus 1)', () => {
     const r = armed();
     for (let id = 0; id < 18; id++) r.run(husk(r, id));
     r.run({ kind: 'use', use: 'walkOut' });
-    expect(endOf(wait(r, RESOLVE_SECONDS + 0.2))[0].n).toBe(2);
+    expect(endOf(toEnd(r))[0].n).toBe(2);
+  });
+});
+
+// Spec 6.2: "Their most important memory stays inside their Husk. They get it back only when their Husk is shot at the
+// exit." So each person says what theirs held as it goes down (people/husks HUSK_HOLDS), and the book hears whose it was.
+describe('what each Husk held, said as it goes down (SP-3)', () => {
+  const says = (cues: readonly StoryCue[]) => kinds(cues, 'say');
+  const freed = (cues: readonly StoryCue[]): HuskOwner[] => kinds(cues, 'freed').map((c) => c.who);
+  /** The strip is free again this long after `text` is said. */
+  const read = (text: string): number => readFor(text) + SAY_GAP;
+
+  test("a hit on Husk 4: Cass says what hers held, in that frame, and the book is told it is hers", () => {
+    const r = armed();
+    const out = r.run(husk(r, 4));
+    expect(says(out.cues)).toEqual([{ kind: 'say', who: 'cass', text: HUSK_HOLDS.cass }]);
+    expect(freed(out.cues)).toEqual(['cass']);
+    // Once: nothing of it again.
+    const later = wait(r, readFor(HUSK_HOLDS.cass) + 2);
+    expect(says(later)).toEqual([]);
+    expect(freed(later)).toEqual([]);
+  });
+
+  test('your own Husk: your line has no speaker, beside the toast that says you can walk out', () => {
+    const r = armed();
+    const out = r.run(husk(r, 0));
+    expect(says(out.cues)).toEqual([{ kind: 'say', who: null, text: HUSK_HOLDS.you }]);
+    expect(freed(out.cues)).toEqual(['you']);
+    expect(kinds(out.cues, 'toast')).toEqual([{ kind: 'toast', text: YOU_FREE }]);
+  });
+
+  test('a person shot says nothing and is not in the book: their Husk only went down with them; nor does a miss', () => {
+    const r = armed();
+    const rook = r.layout.people[0];
+    const shot = r.run(fireAt(r, rook.x, rook.z));
+    expect(kinds(shot.cues, 'cut')).toHaveLength(1);
+    const miss = r.run(SKY);
+    const cues = [...shot.cues, ...miss.cues, ...wait(r, 10)];
+    expect(says(cues)).toEqual([]);
+    expect(freed(cues)).toEqual([]);
+  });
+
+  test('three Husks in three frames: the book hears each at once, and each line waits for the one before to be read', () => {
+    const r = armed();
+    const shots = [4, 2, 16].map((id) => r.run(husk(r, id)).cues);
+    expect(shots.map(freed)).toEqual([['cass'], ['mara'], ['wren']]);
+    expect(shots.map((c) => says(c).map((l) => l.who))).toEqual([['cass'], [], []]);
+    const rest = played(r, 30).filter((p) => p.cue.kind === 'say');
+    expect(rest.map((p) => p.cue)).toEqual([
+      { kind: 'say', who: 'mara', text: HUSK_HOLDS.mara }, { kind: 'say', who: 'wren', text: HUSK_HOLDS.wren },
+    ]);
+    // Cass's was said 0.2 s before these frames began (two more shots of 0.1 s each).
+    expect(rest[0].at + 0.2).toBeGreaterThanOrEqual(read(HUSK_HOLDS.cass) - 1e-6);
+    expect(rest[0].at + 0.2).toBeLessThan(read(HUSK_HOLDS.cass) + 0.2);
+    expect(rest[1].at - rest[0].at).toBeGreaterThanOrEqual(read(HUSK_HOLDS.mara) - 1e-6);
+    expect(rest[1].at - rest[0].at).toBeLessThan(read(HUSK_HOLDS.mara) + 0.2);
+  });
+
+  test('all twenty in a burst: every line is said once, in the order shot, never two in a frame, none before the last is read', () => {
+    const r = armed();
+    const order = [...r.layout.husks].reverse().map((h) => h.id);
+    const first = order.map((id) => r.run(husk(r, id)).cues);
+    expect(first.flatMap(freed)).toEqual(order.map((id) => ownerOf(id)));
+    const all = [...first.map((cues, i) => cues.map((cue) => ({ at: (i - order.length + 1) / 10, cue }))).flat(), ...played(r)];
+    const lines = all.filter((p): p is { at: number; cue: Extract<StoryCue, { kind: 'say' }> } => p.cue.kind === 'say');
+    expect(lines.map((l) => l.cue.text)).toEqual(order.map((id) => HUSK_HOLDS[ownerOf(id)!]));
+    expect(lines.map((l) => l.cue.who)).toEqual(order.map((id) => (id === 0 ? null : ownerOf(id))));
+    for (let i = 1; i < lines.length; i++) {
+      expect(lines[i].at - lines[i - 1].at, lines[i].cue.text).toBeGreaterThanOrEqual(read(lines[i - 1].cue.text) - 1e-6);
+    }
+  });
+
+  test('the ending waits for the last line to be read, and nothing is said after it', () => {
+    const r = armed();
+    for (const h of r.layout.husks) r.run(husk(r, h.id));
+    const all = played(r);
+    const lastSay = all.filter((p) => p.cue.kind === 'say').at(-1)!;
+    const end = all.find((p) => p.cue.kind === 'end')!;
+    expect(end.cue).toMatchObject({ kind: 'end', n: 1 });
+    expect(all.at(-1)).toBe(end);
+    expect(end.at).toBeGreaterThan(RESOLVE_SECONDS + 60);
+    expect(end.at - lastSay.at).toBeGreaterThanOrEqual(readFor((lastSay.cue as { text: string }).text) - 1e-6);
+    expect(end.at - lastSay.at).toBeLessThan(read((lastSay.cue as { text: string }).text) + 0.2);
+    expect(kinds(wait(r, 20), 'say')).toEqual([]);
+  });
+
+  test('one Husk and Walk out: the line is read within the wait, so the ending comes at RESOLVE_SECONDS as before', () => {
+    const r = armed();
+    r.run(husk(r, 0));
+    r.run({ kind: 'use', use: 'walkOut' });
+    const all = played(r);
+    expect(all.at(-1)).toMatchObject({ cue: { kind: 'end', n: 2 } });
+    expect(all.at(-1)!.at).toBeGreaterThanOrEqual(RESOLVE_SECONDS - 1e-6);
+    expect(all.at(-1)!.at).toBeLessThan(RESOLVE_SECONDS + 0.15);
+  });
+
+  test("Mara's refusal is read before the first Husk's line: a shot straight after it does not cover it", () => {
+    const r = armed({ mara: 60, ivo: 60, cass: 60, oren: 40 });
+    expect(says(r.run({ kind: 'use', use: 'lowerGun' }).cues)).toEqual([{ kind: 'say', who: 'mara', text: REFUSED }]);
+    expect(says(r.run(husk(r, 3)).cues)).toEqual([]);
+    const next = played(r, 10).filter((p) => p.cue.kind === 'say');
+    expect(next.map((p) => p.cue)).toEqual([{ kind: 'say', who: 'ivo', text: HUSK_HOLDS.ivo }]);
+    expect(next[0].at + 0.1).toBeGreaterThanOrEqual(read(REFUSED) - 1e-6);
   });
 });
 

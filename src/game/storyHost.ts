@@ -7,6 +7,7 @@ import { isYard } from '../core/sectors';
 import { wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
 import { coverOf, seenBy } from '../people/cover';
+import type { HuskOwner } from '../people/husks';
 import { zoneOf } from '../people/rota';
 import type { RunnerSave } from '../people/runner';
 import { CHART_BOARD } from '../people/runnerPlaces';
@@ -87,6 +88,8 @@ export interface StoryParts {
   huskDown?(id: number): void;
   /** A short cut to black: a person shot at the exit is never shown falling (spec 10.6). */
   cut?(): void;
+  /** `who`'s Husk was shot at the exit: the session keeps it in the endings book (GameHooks), for the journal's People tab. */
+  freed?(who: HuskOwner): void;
   /** The box's keypad (stage 7): the story system opens it on a `keypad` cue, and hears it close as a `keyed` input. */
   keypad?: KeypadOpener;
   /** Ending 6, never shown: black, one shot, the end screen (Game.lastBullet). */
@@ -128,9 +131,10 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
  * opens on today's lines where it hangs; the Husks are burnt away, driven back, drawn and watched by the night; the run
  * ends, won, on its exit ending; an ending the story reaches fades to its card, its movie first at its site
  * (Game.reachEnding); and a Husk is sent home or sunk where it stands (NightFlow.send, sinkAway). A root
- * wall is set alight, the exit's Husks are stood and sunk, a shot person is cut away, and the last bullet falls (ending 6),
- * through the parts the host has: one it lacks does nothing. The name entry and the box's keypad are the story system's
- * own: the entry waits for a scene or a talk to close and answers with a `named` input, the keypad with a `keyed` one.
+ * wall is set alight, the exit's Husks are stood and sunk, a shot person is cut away, the session hears whose Husk was
+ * shot at the exit, and the last bullet falls (ending 6), through the parts the host has: one it lacks does nothing.
+ * The name entry and the box's keypad are the story system's own: the entry waits for a scene or a talk to close and
+ * answers with a `named` input, the keypad with a `keyed` one.
  */
 export function runCue(p: StoryParts, cue: StoryCue): void {
   switch (cue.kind) {
@@ -188,6 +192,9 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
       return;
     case 'cut':
       p.cut?.();
+      return;
+    case 'freed':
+      p.freed?.(cue.who);
       return;
     case 'ending':
       p.reachEnding(cue.n, cue.site);

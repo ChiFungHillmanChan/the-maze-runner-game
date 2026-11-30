@@ -71,6 +71,40 @@ export const HUSK_LOOKS: Readonly<Record<HuskOwner, HuskLook>> = Object.freeze(
   Object.fromEntries(HUSK_OWNERS.map((o) => [o, Object.freeze({ rag: RAGS[o], size: sizeOf(o) })])) as Record<HuskOwner, HuskLook>,
 );
 
+/**
+ * What each Husk holds (spec 6.2, 6.3 and, for Mara, 6.4): its person's most important memory, as they say it the
+ * moment they get it back, when their Husk is shot at the exit. One sentence each, in their own words. Yours tells
+ * nothing of who you were outside: that is ending 11's to tell.
+ */
+export const HUSK_HOLDS: Readonly<Record<HuskOwner, string>> = Object.freeze({
+  you: 'Somebody left a light on for me, and they are still waiting.',
+  rook: 'I watched them tear my school down, and I am afraid nothing I knew is left out there.',
+  mara: 'I am Lena, and on my last mountain rescue I left a teammate behind, and I never want to be that person again.',
+  ivo: 'There is one letter I never delivered, and I still know the door it was for.',
+  cass: 'There was one fire I could not reach in time, and fire has frightened me ever since, and I still go in.',
+  oren: 'For years I guarded an empty tower block alone at night, and nobody ever came.',
+  pell: 'The last land I ever surveyed was one small field, and I still know every edge of it.',
+  juno: 'I sat with my last patient until morning, and I promised to remember her name.',
+  bram: 'The day my father taught me the axe, he stood behind me with his hands over mine.',
+  tamsin: "On my café's last day I cooked for everyone who came, and I let nobody pay.",
+  ewan: 'The first house I ever built is still standing, and a family I never met lives in it.',
+  fen: 'I lost my dog on the hill in the fog, and I called for her until it was dark.',
+  kit: 'The first time I stood on a summit I could see so far that I laughed out loud.',
+  sol: 'I remember now what I chose to forget, and this time I think I can carry it.',
+  dace: 'I once recorded someone I love saying my name, and I never dared to play it back.',
+  lio: 'My last night bus ran empty to the end of the line, and I said goodnight anyway.',
+  wren: 'I once tended a garden maze, and it was the one where a child was lost.',
+  tove: 'My last delivery was a hot dinner for an old man, and he had laid the table for two.',
+  arlo: 'I walked out of my last exam half done, and I never learned if I would have passed.',
+  hollis: 'I brought the gun in here to put an end to this place, and I never did.',
+});
+
+/** The owners in `raw` (anything stored or imported), each once, in Husk order: what is not an owner is dropped. */
+export function readOwners(raw: unknown): HuskOwner[] {
+  if (!Array.isArray(raw)) return [];
+  return HUSK_OWNERS.filter((o) => raw.includes(o));
+}
+
 /** The look of a Husk with no owner: a grey rag, at the herd's own height. */
 export const NO_LOOK: HuskLook = Object.freeze({ rag: 0x5e5a52, size: 1 });
 

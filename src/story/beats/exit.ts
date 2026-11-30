@@ -1,7 +1,7 @@
 import type { TimePoint } from '../../core/clock';
 import { anchorOf } from '../../core/grid';
 import { CAST, type NpcId } from '../../people/cast';
-import { OWN_HUSK, huskOf, ownerOf } from '../../people/husks';
+import { HUSK_HOLDS, OWN_HUSK, huskOf, ownerOf } from '../../people/husks';
 import { arrived, isAlive } from '../../people/lives';
 import { placeSpot } from '../../people/places';
 import { hasFlag } from '../../people/state';
@@ -15,6 +15,7 @@ import { GUN_BULLETS, aimAt, aimRay } from '../gun';
 import { mission } from '../ids';
 import { completeMission } from '../missions';
 import { catchSite } from '../movies';
+import { readFor } from '../scene';
 import { gateLines, insideGate } from '../sites';
 import type { StorySave } from '../state';
 import { aim, targetSlot } from '../targets';
@@ -27,11 +28,16 @@ import { aim, targetSlot } from '../targets';
 // Husks' own. While the gun is up the HUD says what the stand waits for (STAND_LINES), so no state of it is without a
 // word. Nothing of the stand is saved: a reload starts again from the dawn save of the exit's day, where `final.live`
 // is false.
+// A Husk that goes down gives its person their memory back (spec 6.2): they say what it held (people/husks HUSK_HOLDS),
+// one line at a time however fast the shots come, the ending waits for the last of them to be read, and the endings
+// book is told whose Husk it was (the `freed` cue), so the journal's People tab keeps the line.
 // With the gun stolen (`gunOut`, the stolen-gun line begun) the night never starts: the box is empty, the line holds the
 // run to its own endings (5, 6, 7 or 9), and the exit door then opens on your own Husk alone, never on this stand too.
 
-/** Seconds from the stand's end to the ending. */
+/** Seconds from the stand's end to the ending, at the least: it waits for the last line said to be read as well. */
 export const RESOLVE_SECONDS = 6;
+/** Seconds of quiet between one line said at the stand and the next, as between a scene's lines. */
+export const SAY_GAP = 0.25;
 /** Seconds a freed person walks before they may be hidden, once nobody can see them. */
 export const WALK_OUT_SECONDS = 12;
 export const MISSED_TOAST = 'Tonight is not the night. You are not home. Rook will keep it for the next dusk.';
@@ -112,6 +118,20 @@ export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
   const walking = new Map<NpcId, number>();
   const routes = new Map<NpcId, readonly Pt[]>();
   const gone = new Set<NpcId>();
+  /** The lines waiting to be said at the stand, in order, and the seconds until the one now up has been read. */
+  const lines: Extract<StoryCue, { kind: 'say' }>[] = [];
+  let reading = 0;
+
+  /**
+   * The next line waiting, once the one before it has been read: a `say` shows for readFor its text and a newer one
+   * replaces it, so however fast the shots come no line is lost and none covers another.
+   */
+  function speak(out: StoryCue[]): void {
+    const next = reading > 0 ? undefined : lines.shift();
+    if (!next) return;
+    out.push(next);
+    reading = readFor(next.text) + SAY_GAP;
+  }
 
   const start: Beat = {
     id: 'exit.start',
@@ -157,6 +177,11 @@ export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
       out.push({ kind: 'huskDown', id: hit.id });
       if (hit.id === OWN_HUSK) out.push({ kind: 'toast', text: YOU_FREE });
       const owner = ownerOf(hit.id);
+      if (owner !== null) {
+        // What it held, in its person's words (yours has no speaker), and the book hears of it at once.
+        lines.push({ kind: 'say', who: owner === 'you' ? null : owner, text: HUSK_HOLDS[owner] });
+        out.push({ kind: 'freed', who: owner });
+      }
       if (owner !== null && owner !== 'you' && !walking.has(owner)) walking.set(owner, 0);
     } else {
       out.push({ kind: 'cut' }, { kind: 'huskDown', id: huskOf(hit.id) });
@@ -168,7 +193,7 @@ export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
     const offer = standUse(t, huskIds);
     if (offer === 'lowerGun' && used(inputs, 'lowerGun')) {
       const agreed = allTrust(c.people);
-      out.push({ kind: 'say', who: 'mara', text: agreed ? AGREED : REFUSED });
+      lines.push({ kind: 'say', who: 'mara', text: agreed ? AGREED : REFUSED });
       t.asked = agreed ? 'agreed' : 'refused';
     } else if (offer === 'walkOut' && used(inputs, 'walkOut')) t.choice = 'walk';
     else if (offer === 'stayBehind' && used(inputs, 'stayBehind')) t.choice = 'stay';
@@ -184,6 +209,7 @@ export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
       const f = liveOf(c);
       if (!f) return;
       for (const id of walking.keys()) walking.set(id, walking.get(id)! + c.dt);
+      reading = Math.max(0, reading - c.dt);
       if (phase === 'walk' && inputs.some((i) => i.kind === 'panel' && i.result === 'win')) {
         huskIds = [OWN_HUSK, ...f.column.map((id) => huskOf(id))].sort((a, b) => a - b);
         layout = standLayout(c.world.exit, c.seed, huskIds, f.column);
@@ -191,6 +217,8 @@ export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
         walking.clear();
         routes.clear();
         gone.clear();
+        lines.length = 0;
+        reading = 0;
         phase = 'open';
         out.push(
           { kind: 'husks', stand: layout.husks.map((h) => ({ id: h.id, x: h.x, z: h.z, yaw: h.yaw })) },
@@ -205,10 +233,13 @@ export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
         phase = 'stand';
         return;
       }
-      if (phase === 'stand' && tally && layout) standStep(c, inputs, out, tally, layout);
-      else if (phase === 'resolve' && tally && layout) {
+      if (phase === 'stand' && tally && layout) {
+        standStep(c, inputs, out, tally, layout);
+        speak(out);
+      } else if (phase === 'resolve' && tally && layout) {
         resolving += c.dt;
-        if (resolving < RESOLVE_SECONDS) return;
+        // The ending waits for every line to be said and the last of them to be read.
+        if (resolving < RESOLVE_SECONDS || lines.length > 0 || reading > 0) return speak(out);
         const n = exitEnding(tally, huskIds, c.book ?? {});
         if (n === 10) {
           // Nobody was freed, so nobody leaves and the run is not won: the Husks take you, at the nearest one standing.

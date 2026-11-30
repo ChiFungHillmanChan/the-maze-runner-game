@@ -23,6 +23,7 @@ import { applyTrust, livePeople, peopleAtDawn, setFlag, type PeopleState, type S
 import { TalkSession, applyEffects, offers, openTalk, type TalkCtx } from '../../src/people/talk';
 import type { Ending, HuskView, StageCall, StoryCtx, StoryCue, StoryInput, StoryPlayer, StoryUseKind } from '../../src/story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
+import { RESOLVE_SECONDS } from '../../src/story/beats/exit';
 import type { EndingsBook } from '../../src/story/book';
 import { MISSION_IDS, mission, type MissionId, type SceneId, type StorySignal } from '../../src/story/ids';
 import { actFor, openMissions, rescueOutcome } from '../../src/story/missions';
@@ -40,6 +41,8 @@ import { offerTest } from '../../src/story/testHooks';
 const SLOT = 3;
 /** At most this many frames of scenes and entries one after another: a cue that never stops coming is a bug. */
 const SETTLE_MAX = 30;
+/** At most this many frames of RESOLVE_SECONDS from the stand's end to its ending: twenty lines, the longest two frames long, with room to spare. */
+const RESOLVE_FRAMES = 30;
 /** Real seconds after a talk opens at which its replies are pressed: past TALK.openGrace. */
 const PRESS_AT = 1;
 
@@ -119,6 +122,8 @@ export class StoryRig {
   /** Whether the story let the player sleep at the last frame (its `sleep` rule): a jump to a dawn needs it. */
   private sleepOk = true;
   private huskId = 1;
+  /** While true a frame's seconds pass for the beats alone and the clock stands (resolveStand). */
+  private clockHeld = false;
 
   /** A New Game on `seed`, or a run taken up from `from` as it stands. */
   constructor(readonly seed: number, from?: SaveData) {
@@ -188,7 +193,7 @@ export class StoryRig {
   /** One frame: the clock runs `dt` s (none for 0), then the beats step with these inputs and the answers to the last frame's cues. */
   step(inputs: readonly StoryInput[] = [], dt = 1): BeatsOut {
     const from = this.tp;
-    this.clock.advance(dt);
+    if (!this.clockHeld) this.clock.advance(dt);
     return this.frame(inputs, dt, dawnCrossed(from, this.tp));
   }
 
@@ -264,6 +269,25 @@ export class StoryRig {
   fire(x: number, z: number, y = 1.2): BeatsOut {
     const dx = x - this.player.x, dz = z - this.player.z;
     return this.step([{ kind: 'fire', yaw: Math.atan2(dx, -dz), pitch: Math.atan2(y - CONFIG.PLAYER.eye, Math.hypot(dx, dz)) }], 0);
+  }
+
+  /**
+   * The exit's stand is over: frames of RESOLVE_SECONDS until its ending is cued (an `end`, or ending 10's `ending`).
+   * The ending waits for every line said at the stand to be read (beats/exit), so it is more than one frame away when
+   * Husks went down. The clock runs for the first frame alone and stands for the rest, as the stand's night is held
+   * (rules.holdNight), so the wait for the lines moves nobody's day on. At most RESOLVE_FRAMES, where no ending comes;
+   * the last frame's answer.
+   */
+  resolveStand(): BeatsOut {
+    const over = (o: BeatsOut): boolean => o.cues.some((c) => c.kind === 'end' || c.kind === 'ending');
+    let out = this.step([], RESOLVE_SECONDS);
+    this.clockHeld = true;
+    try {
+      for (let i = 1; i < RESOLVE_FRAMES && !over(out); i++) out = this.step([], RESOLVE_SECONDS);
+    } finally {
+      this.clockHeld = false;
+    }
+    return out;
   }
 
   /**

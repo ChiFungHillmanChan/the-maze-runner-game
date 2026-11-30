@@ -250,7 +250,7 @@ function stand(b: EndingsBook, seed: number, play: (r: Audit, targets: readonly 
   const r = at(4, b, seed);
   before?.(r);
   play(r, toStand(r));
-  r.step([], RESOLVE_SECONDS);
+  r.resolveStand();
   return r.endings;
 }
 
@@ -478,7 +478,7 @@ describe('each trigger on its own, with only what it needs first in the book (sp
     const left = r.step([], 0).hud.gun!.targets.flatMap((t) => (t.kind === 'husk' ? [t.id] : []));
     expect(left).toHaveLength(19);
     hit(r, targets, left);
-    r.step([], RESOLVE_SECONDS);
+    r.resolveStand();
     expect(r.endings).toEqual([2]);
     expect(r.ending?.lost).toHaveLength(1);
   });

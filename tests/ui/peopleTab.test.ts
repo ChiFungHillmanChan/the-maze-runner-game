@@ -1,8 +1,9 @@
 import { expect, test } from 'vitest';
 import { CAST } from '../../src/people/cast';
+import { HUSK_HOLDS } from '../../src/people/husks';
 import { cameFlag } from '../../src/people/lives';
 import { SPECIALS, TRUST_WORDS, livePeople, newPeople, setFlag } from '../../src/people/state';
-import { peopleCards, peopleRows, personInitial } from '../../src/ui/peopleTab';
+import { heldLine, peopleCards, peopleRows, personInitial } from '../../src/ui/peopleTab';
 
 // The journal's People tab: who the newcomer has met, what they do, and how far they trust the newcomer.
 
@@ -110,4 +111,58 @@ test('a person card leads with an initial disc', () => {
     expect(disc.attrs['aria-hidden']).toBe('true'); // the name beside it reads it out
     expect(card.kids[1].className).toBe('journal-person-head');
   }
+});
+
+// Spec 6.2: a person's most important memory comes back when their Husk is shot at the exit. It is knowledge, so the
+// endings book keeps whose Husks have been shot in any game, and each one's card shows what theirs held (review SP-3).
+test("a card shows what its person's Husk held once that Husk has been shot in any game, and yours has a card of its own", () => {
+  interface El { className: string; textContent: string; kids: El[] }
+  const doc = {
+    createElement: () => {
+      const e: El = { className: '', textContent: '', kids: [] };
+      return Object.assign(e, {
+        setAttribute: () => {},
+        appendChild: (c: El) => (e.kids.push(c), c),
+        append: (...cs: El[]) => void e.kids.push(...cs),
+      });
+    },
+  } as unknown as Document;
+  const held = (c: El) => c.kids.filter((k) => k.className.split(' ').includes('journal-person-held')).map((k) => [k.className, k.textContent]);
+  const st = livePeople(newPeople());
+  setFlag(st, 'met.rook', 1);
+  setFlag(st, 'met.cass', 1);
+  setFlag(st, 'm.memcass', 4);
+  const rows = peopleRows(st, 5);
+  expect(rows.map((r) => r.id)).toEqual(['rook', 'cass']);
+
+  // Nobody's Husk shot yet, in this game or any: no card says anything of it, and you have no card.
+  for (const none of [peopleCards(doc, rows), peopleCards(doc, rows, [])] as unknown as El[][]) {
+    expect(none.map((c) => c.className)).toEqual(['journal-person', 'journal-person']);
+    expect(none.map(held)).toEqual([[], []]);
+  }
+
+  // Cass's shot, and Wren's (not met in this game, so she has no card yet): the line is on Cass's card, after what she remembers.
+  const cards = peopleCards(doc, rows, ['cass', 'wren']) as unknown as El[];
+  expect(cards).toHaveLength(2);
+  expect(held(cards[0])).toEqual([]);
+  expect(held(cards[1])).toEqual([['journal-person-special journal-person-held', `\u201c${HUSK_HOLDS.cass}\u201d`]]);
+  expect(cards[1].kids.map((k) => k.className).slice(-2)).toEqual([
+    'journal-person-special journal-person-memory', 'journal-person-special journal-person-held',
+  ]);
+  expect(heldLine('cass')).toBe(`\u201c${HUSK_HOLDS.cass}\u201d`);
+
+  // Your own: a card of your own, last, with the same disc and name as any other and no duty or trust.
+  const withYou = peopleCards(doc, rows, ['you', 'rook']) as unknown as El[];
+  expect(withYou.map((c) => c.className)).toEqual(['journal-person', 'journal-person', 'journal-person journal-person-you']);
+  expect(held(withYou[0])).toEqual([['journal-person-special journal-person-held', heldLine('rook')]]);
+  const you = withYou[2];
+  expect(you.kids.map((k) => k.className)).toEqual(['journal-person-initial', 'journal-person-head', 'journal-person-special journal-person-held']);
+  expect(you.kids[0].textContent).toBe('Y');
+  expect(you.kids[1].kids.map((k) => [k.className, k.textContent])).toEqual([['journal-person-name', 'You']]);
+  expect(you.kids[2].textContent).toBe(heldLine('you'));
+
+  // Before anyone is met in a new game, what you know of yourself is still there, under the line that says nobody is met.
+  const empty = peopleCards(doc, [], ['you', 'rook']) as unknown as El[];
+  expect(empty.map((c) => c.className)).toEqual(['journal-empty', 'journal-person journal-person-you']);
+  expect((peopleCards(doc, [], ['rook']) as unknown as El[]).map((c) => c.className)).toEqual(['journal-empty']);
 });

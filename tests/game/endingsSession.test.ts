@@ -54,6 +54,34 @@ describe('the session book (sessionBook)', () => {
     expect(loadBook(kv)).toEqual(s.get());
   });
 
+  test('freed: whose Husk was shot at the exit is kept with the endings, each once, and written through (SP-3)', () => {
+    const kv = mem();
+    const s = sessionBook(kv);
+    s.record(2, 40);
+    s.freed('cass');
+    s.freed('you');
+    s.freed('cass');
+    expect(s.get()).toEqual({ 2: { firstDay: 40, times: 1 }, freed: ['you', 'cass'] });
+    expect(loadBook(kv)).toEqual(s.get());
+    // An ending after it keeps them, and a New Game is the same page and the same book: a new session reads them back.
+    s.record(4, 41);
+    expect(sessionBook(kv).get()).toEqual({ 2: { firstDay: 40, times: 1 }, 4: { firstDay: 41, times: 1 }, freed: ['you', 'cass'] });
+  });
+
+  test('freed with storage refusing every write lives on in memory, and what another tab freed is kept too', () => {
+    const refusing: KV = { getItem: () => null, setItem: () => { throw new Error('blocked'); }, removeItem: () => {} };
+    const blocked = sessionBook(refusing);
+    blocked.freed('rook');
+    expect(blocked.get()).toEqual({ freed: ['rook'] });
+    const kv = mem();
+    const s = sessionBook(kv);
+    s.freed('wren');
+    saveBook(kv, { freed: ['mara'] }); // the other tab
+    s.freed('tove');
+    expect(s.get().freed).toEqual(['mara', 'wren', 'tove']);
+    expect(loadBook(kv).freed).toEqual(['mara', 'wren', 'tove']);
+  });
+
   test('merge with storage refusing every write still keeps the merged book in memory', () => {
     const refusing: KV = { getItem: () => null, setItem: () => { throw new Error('blocked'); }, removeItem: () => {} };
     const s = sessionBook(refusing);
