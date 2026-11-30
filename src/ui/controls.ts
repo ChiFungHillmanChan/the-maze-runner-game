@@ -45,8 +45,7 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'Q', action: 'Next journal tab: Map, then Schedule, then Pages, then Code, then People, then Missions, then Endings' },
   { keys: 'M', action: 'Draw on the map. Time stands still while you draw', short: 'map pen' },
   { keys: 'Wheel', action: 'Zoom the map. On the Endings tab, scroll the book' },
-  { keys: 'Wheel (missions)', action: 'On the Missions tab, move the mark from card to card. Past the last card it scrolls on, to the done and the hidden missions' },
-  { keys: 'T', action: 'On the Missions tab, pin the marked card: it stays on screen while you play, with an arrow to its place' },
+  { keys: 'T', action: 'On the Missions tab, pin the marked card: it stays on screen while you play, with an arrow to its place. The wheel moves the mark from card to card' },
   { keys: 'R', action: 'Centre the map' },
   { keys: 'Right-drag', action: 'Move the map while you draw (+, − and Centre are beside the map too)' },
   { keys: 'E (hidden)', action: `Step out of the vines. Hidden, you hold your breath for ${CONFIG.HIDE.air} s, then step out to breathe for ${CONFIG.HIDE.breathe} s and slip back in. Move to stay out` },
@@ -187,10 +186,9 @@ export const KEY_GROUPS: readonly KeyGroup[] = [
     rows: [
       { caps: ['Tab'], how: 'then Missions', title: 'See your missions', detail: MISSIONS },
       {
-        caps: ['Wheel'], how: 'on the Missions tab', title: 'Move the mark from card to card',
-        detail: 'Past the last card it scrolls on, to the done and the hidden missions.', of: ['Wheel (missions)'],
+        caps: ['T'], how: 'on the Missions tab', title: 'Pin the marked card',
+        detail: 'It stays on screen while you play, with an arrow to its place. The wheel moves the mark from card to card.', of: ['T'],
       },
-      { caps: ['T'], how: 'on the Missions tab', title: 'Pin the marked card', detail: 'It stays on screen while you play, with an arrow to its place.', of: ['T'] },
       { caps: ['E'], how: 'at the Chart House', title: 'Read the Chart House board', detail: 'Esc puts it away.' },
       { caps: ['E'], how: 'at its post', title: 'Start the wayfinder trial' },
       { caps: ['E'], how: 'at a page', title: 'Take the page' },

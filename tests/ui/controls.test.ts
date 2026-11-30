@@ -113,19 +113,18 @@ test('the journal map zooms with the wheel and R centres it, and the wheel scrol
   expect(GAME_CONTROLS).toContainEqual({ keys: 'R', action: 'Centre the map' });
 });
 
-test("the Missions tab's keys are listed: the wheel moves the mark from card to card, and T pins the marked card (UI-2)", () => {
+test("the Missions tab's Pin key is listed, in one row that names the wheel too: T pins the marked card (UI-2)", () => {
   expect(GAME_CONTROLS).toContainEqual({
-    keys: 'Wheel (missions)', action: 'On the Missions tab, move the mark from card to card. Past the last card it scrolls on, to the done and the hidden missions',
+    keys: 'T', action: 'On the Missions tab, pin the marked card: it stays on screen while you play, with an arrow to its place. The wheel moves the mark from card to card',
   });
-  expect(GAME_CONTROLS).toContainEqual({ keys: 'T', action: 'On the Missions tab, pin the marked card: it stays on screen while you play, with an arrow to its place' });
   const missions = keyGroups(false).find((g) => g.title === 'Missions')!;
   expect(missions.rows).toContainEqual({
-    caps: ['Wheel'], how: 'on the Missions tab', title: 'Move the mark from card to card',
-    detail: 'Past the last card it scrolls on, to the done and the hidden missions.', of: ['Wheel (missions)'],
+    caps: ['T'], how: 'on the Missions tab', title: 'Pin the marked card',
+    detail: 'It stays on screen while you play, with an arrow to its place. The wheel moves the mark from card to card.', of: ['T'],
   });
-  expect(missions.rows).toContainEqual({
-    caps: ['T'], how: 'on the Missions tab', title: 'Pin the marked card', detail: 'It stays on screen while you play, with an arrow to its place.', of: ['T'],
-  });
+  // One row for the tab's keys in each list, so the lists' other rows are left as they were.
+  expect(GAME_CONTROLS.filter((c) => /Missions tab/.test(c.action))).toHaveLength(1);
+  expect(GAME_CONTROLS.map((c) => c.keys)).not.toContain('Wheel (missions)');
   // T and not P: P is the debug overlay's, and no plain debug key takes a letter the game uses (ruling R12).
   expect(GAME_CONTROLS.filter((c) => c.keys.split(/[ /]+/).includes('T'))).toHaveLength(1);
   expect(Object.keys(DEBUG_CONTROLS)).not.toContain('T');
