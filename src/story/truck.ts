@@ -1,6 +1,11 @@
-import { mission } from './ids';
-import { KEEPSAKE_PRIORITY } from './memories';
+import { N, cellXY } from '../core/grid';
+import { rngFor } from '../core/rng';
+import { SECTOR_OF_CELL } from '../core/sectors';
+import type { World } from '../core/world';
+import { MEMORY_PEOPLE, mission } from './ids';
+import { KEEPSAKE_PRIORITY, fragmentCell } from './memories';
 import type { MissionDef } from './missions';
+import { barredCells } from './sites';
 
 // The old truck's story (stage 9): the two parts she needs and where they lie, the flags that keep what was found,
 // fitted, ridden and learned, whether she runs and who may drive her, and the two mission rows. Pure data: the beat
@@ -25,6 +30,57 @@ export const FIT_REACH = 3.0;
 export const PART_PRIORITY = KEEPSAKE_PRIORITY;
 
 export type Flags = Readonly<Record<string, number>>;
+
+// ---- where the parts lie ----
+
+/** How far a part lies from its landmark, in Chebyshev cells; with no cell there, PART_WIDE. */
+const PART_NEAR = [2, 4] as const;
+const PART_WIDE = [1, 8] as const;
+
+const partsByWorld = new WeakMap<World, Readonly<Record<PartId, number>>>();
+
+/** The cells of `zone` at a Chebyshev distance in [lo, hi] from `centre`, in cell order, that `ok` lets through. */
+function ringCells(centre: number, zone: number, lo: number, hi: number, ok: (c: number) => boolean): number[] {
+  const [cx, cy] = cellXY(centre);
+  const out: number[] = [];
+  for (let y = Math.max(0, cy - hi); y <= Math.min(N - 1, cy + hi); y++) {
+    for (let x = Math.max(0, cx - hi); x <= Math.min(N - 1, cx + hi); x++) {
+      const d = Math.max(Math.abs(x - cx), Math.abs(y - cy));
+      const c = y * N + x;
+      if (d >= lo && d <= hi && SECTOR_OF_CELL[c] === zone && ok(c)) out.push(c);
+    }
+  }
+  return out;
+}
+
+/** Both parts' places in `world`, worked out once: each by its own seeded draw, never barred, never a fragment's cell. */
+function partsIn(world: World): Readonly<Record<PartId, number>> {
+  const known = partsByWorld.get(world);
+  if (known) return known;
+  const barred = barredCells(world);
+  const taken = new Set<number>([...MEMORY_PEOPLE.map((npc) => fragmentCell(world, npc)), fragmentCell(world, 'oldcamp')]);
+  const ok = (c: number): boolean => !barred(c) && !taken.has(c);
+  const places = {} as Record<PartId, number>;
+  for (const p of PARTS) {
+    const { zone, slot } = PART_PLACE[p];
+    const mark = world.landmarks.find((l) => l.zone === zone && l.slot === slot);
+    if (!mark) throw new RangeError(`no landmark ${zone}/${slot} for the ${p} in world ${world.seed}`);
+    let near = ringCells(mark.cell, zone, PART_NEAR[0], PART_NEAR[1], ok);
+    if (near.length === 0) near = ringCells(mark.cell, zone, PART_WIDE[0], PART_WIDE[1], ok);
+    if (near.length === 0) throw new RangeError(`nowhere for the ${p} in world ${world.seed}`);
+    const cell = rngFor(world.seed, `part.${p}`).pick(near);
+    taken.add(cell);
+    places[p] = cell;
+  }
+  const frozen = Object.freeze(places);
+  partsByWorld.set(world, frozen);
+  return frozen;
+}
+
+/** Where part `p` lies in `world`: fixed for the world, in its zone, 2–4 cells (Chebyshev) from its landmark, never barred, never a fragment's cell. */
+export function partCell(world: World, p: PartId): number {
+  return partsIn(world)[p];
+}
 
 const TRUCK_FLAG = mission('truck');
 const LESSON_FLAG = mission('drivelesson');
