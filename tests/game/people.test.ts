@@ -745,3 +745,24 @@ test('the work layer stages people under the story, and lets them go', async () 
   expect({ x: at('ewan').x, z: at('ewan').z }).toEqual(before);
   people.dispose();
 });
+
+test("the drive layer stages people over work and under the story, hides them, and lets them go", async () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  const at = (id: string) => people.poses.find((p) => p.id === id)!;
+  const before = { x: at('lio').x, z: at('lio').z };
+  people.stage('drive', [{ id: 'lio', x: -34, z: 42.6, yaw: 0, motion: 'idle' }]);
+  expect(at('lio')).toMatchObject({ x: -34, z: 42.6, onStage: true });
+  people.stage('work', [{ id: 'lio', x: 38, z: -11.57, yaw: 0, motion: 'idle' }]);
+  expect(at('lio')).toMatchObject({ x: -34, z: 42.6 }); // the truck's wins over work's
+  people.stage('story', [{ id: 'lio', x: 5, z: 6, yaw: 0, motion: 'idle' }]);
+  expect(at('lio')).toMatchObject({ x: 5, z: 6 }); // the story's wins over the truck's
+  people.stage('story', null);
+  people.stage('work', null);
+  people.stage('drive', [{ id: 'lio', x: -32.5, z: 42.6, yaw: 0, motion: 'sit', hidden: true }]);
+  expect(at('lio')).toMatchObject({ x: -32.5, z: 42.6, onStage: false });
+  people.stage('drive', null);
+  expect({ x: at('lio').x, z: at('lio').z }).toEqual(before);
+  people.dispose();
+});

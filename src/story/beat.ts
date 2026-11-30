@@ -70,7 +70,9 @@ export type StoryUseKind =
   // Stage 5: a memory picked up and given back, and Hollis's bundle from the old camp.
   | 'memoryTake' | 'memoryGive' | 'campTake' | 'campGive'
   // Stage 6: a root wall set alight, the box opened, and the stand's three choices at the exit.
-  | 'burnRoot' | 'openBox' | 'lowerGun' | 'walkOut' | 'stayBehind';
+  | 'burnRoot' | 'openBox' | 'lowerGun' | 'walkOut' | 'stayBehind'
+  // Stage 9: the truck's wheel and battery picked up in the maze, and fitted at the truck.
+  | 'partTake' | 'partFit';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }
