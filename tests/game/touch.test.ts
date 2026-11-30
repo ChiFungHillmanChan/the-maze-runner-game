@@ -384,14 +384,19 @@ class FakeEl extends EventTarget {
   hidden = false;
   clientWidth = 800;
   readonly kids: FakeEl[] = [];
-  readonly style = { transform: '', setProperty: (): void => {} };
+  readonly style = { transform: '', display: '', setProperty: (): void => {} };
   private readonly extra = new Set<string>();
   readonly classList = {
     add: (c: string) => void this.extra.add(c),
-    remove: (c: string) => void this.extra.delete(c),
-    toggle: (c: string, on?: boolean) => void ((on ?? !this.has(c)) ? this.extra.add(c) : this.extra.delete(c)),
+    remove: (c: string) => this.drop(c),
+    toggle: (c: string, on?: boolean) => void ((on ?? !this.has(c)) ? this.extra.add(c) : this.drop(c)),
     contains: (c: string) => this.has(c),
   };
+  /** As a real class list does: a class set by className goes too. */
+  private drop(c: string): void {
+    this.extra.delete(c);
+    this.className = this.className.split(' ').filter((k) => k !== c).join(' ');
+  }
   constructor(readonly ownerDocument: unknown) {
     super();
   }
@@ -451,6 +456,36 @@ test('in a scene the touch layer is up with only its Skip button: the class hide
   expect([root.hidden, root.has('touch-filming'), skip.has('down')]).toEqual([false, false, false]);
   touch.show('none');
   expect(root.hidden).toBe(true);
+});
+
+test('seated in the truck, Crouch steps aside by an inline display; the stick, look and Use still drive', () => {
+  const doc = { createElement: () => new FakeEl(doc) };
+  const ui = new FakeEl(doc);
+  const touch = new TouchSource(ui as unknown as HTMLElement);
+  const root = ui.kids[0], crouch = root.find('touch-crouch'), lantern = root.find('touch-lantern'), use = root.find('touch-use');
+  touch.show('all');
+  touch.setDriving(true);
+  expect([crouch.style.display, lantern.style.display]).toEqual(['none', '']);
+  expect([root.find('touch-journal').style.display, root.find('touch-pause').style.display]).toEqual(['', '']);
+  touch.setDriving(true); // twice is still hidden
+  expect(crouch.style.display).toBe('none');
+  // A scene and back keeps it hidden while she is driven: show never touches the inline display.
+  touch.show('skip');
+  touch.show('all');
+  expect(crouch.style.display).toBe('none');
+  // Use says Get out, undimmed.
+  touch.setUse('Get out');
+  expect([use.textContent, use.has('dim')]).toEqual(['Get out', false]);
+  // The stick still pushes forward (her throttle), and a look drag still turns the view.
+  root.dispatchEvent(pointer('pointerdown', 8, 50, 300));
+  root.dispatchEvent(pointer('pointermove', 8, 50, 220));
+  root.dispatchEvent(pointer('pointerdown', 9, 600, 300));
+  root.dispatchEvent(pointer('pointermove', 9, 650, 300));
+  const f = touch.poll();
+  expect(f.forward).toBeGreaterThan(0);
+  expect(f.lookDX).not.toBe(0);
+  touch.setDriving(false);
+  expect(crouch.style.display).toBe('');
 });
 
 test('prompt text: touch mode drops the E key hint, and the Use button carries the verb', () => {

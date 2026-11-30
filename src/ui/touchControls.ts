@@ -116,6 +116,14 @@ export class TouchSource implements TouchInput {
   }
 
   /**
+   * While seated in the truck: Crouch is hidden, by an inline display since .touch-button sets display: flex (so
+   * `hidden` would not do), and the rest stay. The stick drives, the look drag turns the view and Use says Get out.
+   */
+  setDriving(on: boolean): void {
+    this.crouch.style.display = on ? 'none' : '';
+  }
+
+  /**
    * Puts up all the controls, only Skip (a scene) or none. Every change lets go of every finger, so nothing walks on
    * into a scene and a Skip finger still down never carries out of one.
    */
