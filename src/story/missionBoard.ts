@@ -52,16 +52,20 @@ export interface MissionBoardView {
   warnings: readonly MissionCard[];
   /** The one main mission the board shows: the first open one in graph order. */
   main: MissionCard | null;
+  /** The request cards the board shows: the first REQUESTS_SHOWN open requests and memory missions, in graph order. */
   requests: readonly MissionCard[];
-  /** The open main missions the board leaves off, for the Missions tab. */
+  /**
+   * Every open mission the board leaves off, for the Missions tab: the main missions past the first, then the requests
+   * past the third (SP-1). Spec 9.6 caps the board's request cards, and nothing open drops out of the journal.
+   */
   more: readonly MissionCard[];
   today: string | null;
   tonight: string | null;
-  /** The pin if it is still on an open card, else the main card's id. */
+  /** The pin while its mission is open, on the board or left off it, else the main card's id. */
   pinned: MissionId | null;
 }
 
-/** How many requests the board shows. */
+/** How many requests the board shows; the rest are listed in the Missions tab (`more`). */
 export const REQUESTS_SHOWN = 3;
 
 /** A mission's card. Its line adds the mission's book hint once that ending is in `book` (Wren's after ending 15). */
@@ -85,20 +89,23 @@ const warningCard = (w: WarningCardInput): MissionCard => ({
   id: w.id, kind: 'warning', stars: 0, title: w.title, what: w.what, where: w.where, when: null, who: null, reward: null, at: w.at,
 });
 
-/** The cards a pin can be on: the main mission, the ones left off, and the requests. Never a warning (Decision 6). */
+/** The cards a pin can be on: the main mission, the requests, and every open mission left off. Never a warning (Decision 6). */
 const pinnable = (v: MissionBoardView): MissionCard[] => [...(v.main ? [v.main] : []), ...v.more, ...v.requests];
 
-/** The mission board: warnings, then the one main mission, then up to three requests (spec 9.8). */
+/**
+ * The mission board: warnings, then the one main mission, then up to three requests (spec 9.8). The open missions it has
+ * no card for go to `more`, so each can still be read and pinned in the Missions tab.
+ */
 export function missionBoard(i: BoardInput, graph: MissionGraph = GRAPH): MissionBoardView {
   const open = graph.open(i.flags, i.day, i.book).map((id) => graph.def(id));
   const card = (m: MissionDef): MissionCard => missionCard(m, i.book);
   const mains = open.filter((m) => m.kind === 'main' && !m.scene).map(card);
-  const requests = open.filter((m) => m.kind === 'request' || m.kind === 'memory').slice(0, REQUESTS_SHOWN).map(card);
+  const requests = open.filter((m) => m.kind === 'request' || m.kind === 'memory').map(card);
   const view: MissionBoardView = {
     warnings: i.warnings.map(warningCard),
     main: mains[0] ?? null,
-    requests,
-    more: mains.slice(1),
+    requests: requests.slice(0, REQUESTS_SHOWN),
+    more: [...mains.slice(1), ...requests.slice(REQUESTS_SHOWN)],
     today: i.today,
     tonight: i.tonight,
     pinned: null,
@@ -137,8 +144,8 @@ export interface MissionsTabView {
 export const EMPTY_TAB: MissionsTabView = { cards: [], more: [], done: [], hidden: [], pinned: null };
 
 /**
- * The Missions tab: the board's cards (warnings, main, requests) and the main missions it leaves off; the done missions
- * in graph order, scenes and hidden ones left out; and, once one is found, every hidden mission.
+ * The Missions tab: the board's cards (warnings, main, requests) and the open missions it leaves off (`more`); the done
+ * missions in graph order, scenes and hidden ones left out; and, once one is found, every hidden mission.
  */
 export function missionsTab(v: MissionBoardView, flags: Flags, graph: MissionGraph = GRAPH): MissionsTabView {
   const isDone = (m: MissionDef): boolean => Object.hasOwn(flags, mission(m.id));

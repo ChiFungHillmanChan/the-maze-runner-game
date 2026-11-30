@@ -199,7 +199,8 @@ export class StorySystem implements RunSystem {
 
   /**
    * The mission board now (spec 9.8), from the graph, the endings book and the warnings up, with the Today card's line
-   * and tonight's passed through. A pin on a mission that is no longer on the board is taken off (Decision 14).
+   * and tonight's passed through. A pin on a mission that is no longer open is taken off (Decision 14); one the board's
+   * three request cards leave off keeps its pin (SP-1), since the Missions tab still lists it.
    */
   boardView(today: string | null, tonight: string | null): MissionBoardView {
     const people = this.p.people.state, pin = this.story.pin;

@@ -88,7 +88,7 @@ describe('missionBoard', () => {
     expect(ids(d6.more)).toEqual(['code']);
   });
 
-  test('requests, on a fixture graph: the first three open ones in graph order, with who and reward', () => {
+  test('requests, on a fixture graph: the first three open ones in graph order, with who and reward; the rest go to more', () => {
     const src: MissionId[] = ['arrival', 'place', 'test', 'firstrun', 'rescue'];
     const graph = missionGraph(src.map((id): MissionDef => {
       const { notBefore: _n, scene: _s, ...rest } = def(id);
@@ -99,7 +99,8 @@ describe('missionBoard', () => {
     expect(ids(v.requests)).toEqual(['arrival', 'place', 'test']);
     for (const c of v.requests) expect([c.kind, c.who, c.reward]).toEqual(['request', 'Juno', 'Trust']);
     expect(v.main).toBeNull();
-    expect(v.more).toEqual([]);
+    expect(ids(v.more)).toEqual(['firstrun', 'rescue']);
+    for (const c of v.more) expect([c.kind, c.who, c.reward]).toEqual(['request', 'Juno', 'Trust']);
   });
 
   test('a memory mission is a request too', () => {
@@ -153,6 +154,50 @@ describe('the pin', () => {
     const none: MissionBoardView = missionBoard(input({}, 1, { warnings: [REST] }), missionGraph([]));
     expect(none.pinned).toBeNull();
     expect(pinnedCard(none)).toBeNull();
+  });
+});
+
+describe('a request past the third (SP-1; spec 9.6 caps the cards, not the missions)', () => {
+  const NINE: BoardInput['book'] = { 9: { firstDay: 8, times: 1 } };
+  /** Ending 9 in the book, Lio's and Hollis's memories given back on day 9, and Rook's and Mara's cards carried. */
+  const FIVE: Flags = {
+    ...before('rescue', 3), 'ask.rook': 5, 'ask.mara': 5, 'ask.lio': 5, 'ask.hollis': 5, ...done(9, 'memlio', 'memhollis'),
+  };
+
+  test('five open requests: the board keeps three cards, and the old camp and the truck go to more', () => {
+    const v = missionBoard(input(FIVE, 10, { book: NINE }));
+    expect(ids(v.requests)).toEqual(['falsename', 'memrook', 'memmara']);
+    expect(v.main?.id).toBe('rescue');
+    expect(ids(v.more)).toEqual(['oldcamp', 'truck']);
+    expect(v.more[1]).toEqual(missionCard(def('truck')));
+    // Every open mission that is not a scene is on a card or in more, once.
+    const shown = [...(v.main ? [v.main] : []), ...v.requests, ...v.more];
+    expect(ids(shown).sort()).toEqual(openMissions(FIVE, 10, NINE).filter((id) => !def(id).scene).sort());
+  });
+
+  test('a pin on the truck holds, and pinnedCard gives its card', () => {
+    const v = missionBoard(input(FIVE, 10, { book: NINE, pin: 'truck' }));
+    expect(v.pinned).toBe('truck');
+    expect(pinnedCard(v)).toEqual(missionCard(def('truck')));
+    expect(missionBoard(input(FIVE, 10, { book: NINE, pin: 'oldcamp' })).pinned).toBe('oldcamp');
+  });
+
+  test('the Missions tab lists them after the main missions left off, and carries the pin', () => {
+    // Day 6 with the whisperers done: ready is the main card, and code is the main mission left off.
+    const flags: Flags = { ...W5, 'ask.rook': 5, 'ask.mara': 5, 'ask.lio': 5, 'ask.hollis': 5, ...done(5, 'memlio', 'memhollis') };
+    const tab = missionsTab(missionBoard(input(flags, 6, { book: NINE, pin: 'truck' })), flags);
+    expect(ids(tab.cards)).toEqual(['ready', 'falsename', 'memrook', 'memmara']);
+    expect(ids(tab.more)).toEqual(['code', 'oldcamp', 'truck']);
+    expect(tab.pinned).toBe('truck');
+  });
+
+  test('a third memory card pushed off by the false name keeps its pin', () => {
+    const three: Flags = { ...before('rescue', 3), 'ask.rook': 5, 'ask.mara': 5, 'ask.ivo': 5 };
+    expect(ids(missionBoard(input(three, 6, { pin: 'memivo' })).requests)).toEqual(['memrook', 'memmara', 'memivo']);
+    const v = missionBoard(input(three, 6, { book: NINE, pin: 'memivo' }));
+    expect(ids(v.requests)).toEqual(['falsename', 'memrook', 'memmara']);
+    expect(ids(v.more)).toEqual(['memivo']);
+    expect(v.pinned).toBe('memivo');
   });
 });
 

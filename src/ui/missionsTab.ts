@@ -27,9 +27,10 @@ function cardHtml(c: MissionCard, pinned: string | null): string {
 }
 
 /**
- * The Missions tab (missionBoard missionsTab): the board's cards (warnings, the main mission, the requests) and the main
- * missions it leaves off, each with a Pin button but a warning; then the done missions with their outcomes; then, once
- * one is found, the hidden missions, `???` and a hint until each is done.
+ * The Missions tab (missionBoard missionsTab): the board's cards (warnings, the main mission, the requests) and the open
+ * missions it leaves off (the other main missions, then the requests past the board's three), each with a Pin button but
+ * a warning; then the done missions with their outcomes; then, once one is found, the hidden missions, `???` and a hint
+ * until each is done.
  */
 export function missionsHtml(v: MissionsTabView): string {
   const open = [...v.cards, ...v.more];

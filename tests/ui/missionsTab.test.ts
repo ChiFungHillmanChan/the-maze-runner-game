@@ -65,6 +65,26 @@ test('the tab built from the graph shows a done rescue with its outcome', () => 
   expect(html).toContain('data-pin=');
 });
 
+test('an open request past the board\'s three is listed with its Pin button, and reads Pinned once pinned (SP-1)', () => {
+  // Ending 9 in the book, Lio's and Hollis's memories back, Rook's and Mara's asked for: five requests open on day 10.
+  const flags: Record<string, number> = { 'ask.rook': 5, 'ask.mara': 5, 'ask.lio': 5, 'ask.hollis': 5 };
+  for (const id of ['trailer', 'arrival', 'night1', 'place', 'test', 'firstrun'] as const) flags[mission(id)] = 3;
+  for (const id of ['memlio', 'memhollis'] as const) flags[mission(id)] = 9;
+  const book = { 9: { firstDay: 8, times: 1 } };
+  const tab = (pin: 'truck' | null): string =>
+    missionsHtml(missionsTab(missionBoard({ flags, day: 10, book, warnings: [], pin, today: null, tonight: null }), flags, GRAPH));
+  const html = tab(null);
+  for (const title of ['Who has the false name?', 'Hollis: the old camp', 'Lio: the old truck']) expect(html, title).toContain(title);
+  expect(html).toContain('<button type="button" class="journal-pin" data-pin="oldcamp">Pin</button>');
+  expect(html).toContain('<button type="button" class="journal-pin" data-pin="truck">Pin</button>');
+  // The truck's card says where and by when, who asks and the reward.
+  expect(html).toContain('Zone E · the dead tree; zone C · the collapsed arch · By day');
+  expect(html).toContain('Lio · Reward: Lio drives the truck');
+  const pinned = tab('truck');
+  expect(pinned).not.toContain('data-pin="truck"');
+  expect(pinned.indexOf('>Pinned<')).toBeGreaterThan(pinned.indexOf('Lio: the old truck'));
+});
+
 test('the Missions tab says so when there is nothing to do', () => {
   expect(missionsHtml(EMPTY_TAB)).toContain('journal-empty');
   expect(missionsHtml(EMPTY_TAB)).not.toContain('Done');
