@@ -75,9 +75,17 @@ const end1: Scene = {
 
 // --- 2, Someone Missing: when you leave, the maze swallows a stranger to replace you -----------------------------------
 
-/** The hatch's arrival spot stands 2.2 m south of its middle, facing away from it. */
-const HATCH: AtRef = { place: 'cage', slot: 0 };
-const HATCH_MIDDLE: At = { ref: HATCH, fwd: -2.2, up: 0.4 };
+/**
+ * Out past the south gate (spec 5.2: "There is no cage." A swallowed stranger wakes inside the maze, and is found at a
+ * gate, 9.3). A gate place's spots face out and stand GATE_IN m inside the opening, GATE_SIDE m to either side of the
+ * way through (people/places), so this runs down its middle: `fwd` m past the opening, into the maze cell outside it,
+ * which is 4 m deep.
+ */
+const GATE_IN = 2;
+const GATE_SIDE = 0.8;
+const pastGate = (fwd: number, right = 0, up?: number): At => ({ ref: { place: 'gateS', slot: 0 }, fwd: GATE_IN + fwd, right: GATE_SIDE + right, up });
+/** The gate as a camera in that cell looks at it. */
+const THE_GATE: At = pastGate(0, 0, 1.3);
 
 const end2: Scene = {
   id: 'end2',
@@ -87,16 +95,18 @@ const end2: Scene = {
   crowd: walkOut(0),
   camera: [
     ...fromBehind(6),
-    // The base, with nobody in it: the hatch from 4 m off and 2 m up.
-    { t: 6, cut: true, eye: { ref: HATCH, fwd: 1.6, right: 1.4, up: 2 }, look: HATCH_MIDDLE },
-    { t: 15, eye: { ref: HATCH, fwd: 0.9, right: 1.1, up: 1.9 }, look: HATCH_MIDDLE },
+    // Someone else's eyes: a stranger wakes on the ground in the maze, outside a gate of the base, and gets up. Nobody is
+    // in frame: the stranger is only heard, as ending 6's is.
+    { t: 6, cut: true, eye: pastGate(3.2, 0.3, 0.4), look: THE_GATE },
+    { t: 11, eye: pastGate(2.9, 0.1, 1.55), look: THE_GATE },
+    { t: 15, eye: pastGate(2.2, 0, 1.6), look: THE_GATE },
   ],
   marks: [],
   lines: [
     { t: 2, who: { crowd: 0 }, text: "Keep walking. Don't look back." },
-    { t: 9.5, who: null, text: 'Hello? Is anyone up there?' },
+    { t: 9.5, who: null, text: 'Hello? I only stepped off the path for a minute.' },
   ],
-  cues: [beyondOn(0), { t: 7.5, kind: 'sound', id: 'hatch', at: HATCH_MIDDLE }, toBlack(13, 2)],
+  cues: [beyondOn(0), { t: 7, kind: 'sound', id: 'breath', at: pastGate(3.2, 0.3) }, toBlack(13, 2)],
 };
 
 // --- 3, Not One Shot: the base's huts were built by an earlier group who stayed ------------------------------------------
@@ -184,7 +194,7 @@ const TO_THE_DOOR = 7.5;
  * Spec 10.6: ending 6 is never shown. This plays only after its black and its one shot (Game.lastBullet), so it opens
  * black and lifts that itself, and it has no shot of its own. It never films you, the gun, a shot or a body, nor the spot
  * you stood on. Hollis, alone at the fire, tells how the first people ended. Then a stranger's voice at the exit door:
- * the maze takes someone in, in your place. (Ending 2's stranger comes up the hatch after you have walked out.)
+ * the maze takes someone in, in your place. (Ending 2's stranger wakes outside a gate after you have walked out.)
  */
 const end6: Scene = {
   id: 'end6',
