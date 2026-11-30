@@ -18,6 +18,8 @@ const CAME = 'came.tove';
 const came: Cond = { flag: CAME };
 /** The days after the rescue ended this way, once she has come: its mission done within five days, in whatever act that is. */
 const rescued = (outcome: 'home' | 'lost' | 'left'): Cond => ({ flag: CAME, rescue: [outcome], within: { flag: mission('rescue'), days: 5 } });
+/** The one day Ivo lies at Juno's after a rescue that ended this way: the day after it, and no other (beats/maptube stands him there only then). */
+const abed = (outcome: 'lost' | 'left'): Cond => ({ ...rescued(outcome), since: { flag: mission('rescue'), days: 1 }, within: { flag: mission('rescue'), days: 1 } });
 const step = (n: number): Effect[] => [{ flag: `story.tove.${n}` }, { trust: 'storyStep' }];
 const step1 = step(1);
 const greeted: Effect[] = [{ flag: 'tove.greeted' }];
@@ -204,10 +206,10 @@ export const TOVE: Script = {
     // and none says she saw it: it may have ended before she came.
     { text: "Ivo's home, they say. People smile when they say it. It's like a room when somebody opens a window.", when: rescued('home') },
     { text: "I'd like to be brave enough to go out after someone. I'm not. I'm glad somebody was.", when: rescued('home') },
-    { text: "Ivo's at Juno's, they say, with his leg bound up. He sent his bowl back with a joke in it. Tamsin says that's a good sign.", when: rescued('lost') },
+    { text: "Ivo's at Juno's, they say, with his leg bound up. He sent his bowl back with a joke in it. Tamsin says that's a good sign.", when: abed('lost') },
     { text: 'Tamsin burned the bread the morning Ivo was carried in, they say, and nobody said a thing. I believe it.', when: rescued('lost') },
+    { text: "Tamsin sends Ivo's bowl over to Juno's first now. She says it'll pass. She said it without looking up.", when: abed('left') },
     { text: "Some people stop talking when you come into the cookhouse, since Ivo got hurt. I haven't. I just thought you should know.", when: rescued('left') },
-    { text: "Tamsin sends Ivo's bowl over to Juno's first now. She says it'll pass. She said it without looking up.", when: rescued('left') },
     // The acts.
     { text: 'I carry the wayfinders their bowls first. They go quiet over them. I never ask.', when: { ...came, act: [2] } },
     { text: "The wayfinders smell of dust and rope. I'd like to ask where they've been. I never do.", when: { ...came, act: [2] } },

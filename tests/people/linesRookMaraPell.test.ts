@@ -132,7 +132,8 @@ const TONIGHT = 'council.tonight';
 
 describe('Rook', () => {
   // Act 4 is exactly when the council's mission opens: the code, the exit and the box done, and the day 40 or later (actFor).
-  const council: TalkCtx = ctx('rook', { day: 40, act: 4, flags: { ...met('rook'), [F.rules]: 1, ...done('box') } });
+  // The council is called at the evening fire (the card's words), so the offer's own context stands at dusk.
+  const council: TalkCtx = ctx('rook', { day: 40, act: 4, phase: 'dusk', flags: { ...met('rook'), [F.rules]: 1, ...done('box') } });
 
   test('the tour is offered after the rules, by day, and by day only', () => {
     expect(TALK_SETS.rook).toEqual(expect.arrayContaining([F.rules, F.tour, F.council, F.tomorrow]));
@@ -183,8 +184,25 @@ describe('Rook', () => {
     expect(actFor({ ...met('rook'), ...done('kill') }, 40, true)).toBe(3);
     // Asked once: after it, the choice, never the offer again.
     expect(offers(ROOK, { ...council, flags: { ...council.flags, [F.council]: 40 } }, { flag: F.council })).toBeNull();
-    // Offered at any hour of those days: the campfire is at dusk.
-    for (const phase of ['day', 'dusk', 'night', 'dawn'] as const) expect(offers(ROOK, { ...council, phase }, { flag: F.council }), phase).not.toBeNull();
+    // SE-2: offered at the evening fire only, at dusk and into the night, when the four wayfinders are home.
+    for (const phase of ['dusk', 'night'] as const) expect(offers(ROOK, { ...council, phase }, { flag: F.council }), phase).not.toBeNull();
+    for (const phase of ['day', 'dawn'] as const) expect(offers(ROOK, { ...council, phase }, { flag: F.council }), phase).toBeNull();
+  });
+
+  test('SE-2: before the evening fire he says to come to it at dusk, and calls nothing: the pin to him is no dead end', () => {
+    for (const phase of ['day', 'dawn'] as const) {
+      const v = view(ROOK, { ...council, phase });
+      expect(v.node, phase).toBe('councilLater');
+      expect(ROOK.nodes.councilLater.lines.join(' ')).toMatch(/at the fire/);
+      expect(ROOK.nodes.councilLater.lines.join(' ')).toMatch(/at dusk/);
+      for (const r of v.replies) {
+        const step = chooseReply(ROOK, v, r.index, { ...council, phase });
+        expect(step.effects, r.text).toEqual([]);
+        expect(step.view, r.text).toBeNull();
+      }
+    }
+    // Once the council has been called, the choice stands at any hour, and this word is never said again.
+    expect(view(ROOK, { ...council, phase: 'day', flags: { ...council.flags, [F.council]: 40 } }).node).toBe('choice');
   });
 
   test("the council's offer says the door is found and the box is open, and that it is all of them or nobody", () => {
@@ -316,13 +334,17 @@ describe('Mara', () => {
   });
 
   test("her lines follow the rescue: Ivo home, Ivo gone, nothing yet", () => {
-    const lead = (rescue: TalkCtx['rescue'], act = 2) => view(MARA, { act, rescue, day: 18, trust: 30, flags: { ...met('mara'), 'mara.asked': 1, [F.test]: 1, ...done('rescue') } }).lines[0];
+    // The rescue ended yesterday: her words on a hurt Ivo are for the days just after (UI-7), not for all of Act 2.
+    const lead = (rescue: TalkCtx['rescue'], day = 18) =>
+      view(MARA, { act: 2, rescue, day, trust: 30, flags: { ...met('mara'), 'mara.asked': 1, [F.test]: 1, ...done('rescue'), [mission('rescue')]: 17 } }).lines[0];
     expect(lead('home')).toMatch(/Ivo/);
     expect(lead('lost')).toMatch(/Ivo/);
     expect(lead('left')).toMatch(/Ivo/);
     expect(new Set([lead('home'), lead('lost'), lead('left'), lead('none')]).size).toBe(4);
     // The lines that need Ivo gone do not say it before there is an outcome.
     expect(lead('none')).not.toMatch(/Ivo/);
+    // A fortnight on, still in Act 2, he is long on his feet, and she no longer speaks of his leg.
+    for (const rescue of ['lost', 'left'] as const) expect(lead(rescue, 31), rescue).not.toMatch(/Ivo/);
   });
 
   test('her act lines never name a thing the story keeps for later', () => {

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { endingOpen, mergeBooks, readBook, reachedCount, recordEnding, type EndingsBook } from '../../src/story/book';
+import { endingOpen, mergeBooks, readBook, reachedCount, recordEnding, withFreed, type EndingsBook } from '../../src/story/book';
 import { ENDING_NOS } from '../../src/story/endings';
 
 test('recordEnding, the first time', () => {
@@ -64,4 +64,35 @@ test('endingOpen', () => {
 
 test('reachedCount', () => {
   expect(reachedCount({ 10: { firstDay: 3, times: 2 }, 9: { firstDay: 5, times: 1 } })).toBe(2);
+});
+
+// What a Husk held is knowledge, as an ending's secret is (spec 6.2, 10.5): whose Husks have been shot at the exit, in
+// any game, is kept in the book, so a New Game never clears it and Export and Import carry it (review SP-3).
+test('withFreed adds whose Husk was shot, each once, in Husk order, and changes nothing it was given', () => {
+  const input: EndingsBook = { 2: { firstDay: 40, times: 1 } };
+  const one = withFreed(input, ['cass']);
+  expect(one).toEqual({ 2: { firstDay: 40, times: 1 }, freed: ['cass'] });
+  expect(input).toEqual({ 2: { firstDay: 40, times: 1 } });
+  expect(withFreed(one, ['you', 'cass', 'rook']).freed).toEqual(['you', 'rook', 'cass']);
+  expect(one.freed).toEqual(['cass']);
+  // Nobody freed: the book has no list at all.
+  expect(withFreed({}, [])).toEqual({});
+});
+
+test('readBook keeps the freed it knows and drops the rest; a book with none has no list', () => {
+  expect(readBook({ freed: ['mara', 'nobody', 7, 'you', 'mara'] })).toEqual({ freed: ['you', 'mara'] });
+  for (const freed of [[], 'mara', null, { 0: 'mara' }, ['nobody']]) expect(readBook({ freed }), JSON.stringify(freed)).toEqual({});
+  expect(readBook(JSON.parse(JSON.stringify(withFreed({ 4: { firstDay: 41, times: 2 } }, ['hollis', 'wren']))))).toEqual({
+    4: { firstDay: 41, times: 2 }, freed: ['wren', 'hollis'],
+  });
+});
+
+test('mergeBooks keeps everyone freed in either book, and recordEnding keeps them too', () => {
+  const a = withFreed({ 1: { firstDay: 42, times: 1 } }, ['rook', 'mara']);
+  const b = withFreed({}, ['mara', 'tove']);
+  expect(mergeBooks(a, b)).toEqual({ 1: { firstDay: 42, times: 1 }, freed: ['rook', 'mara', 'tove'] });
+  expect(mergeBooks(b, {})).toEqual({ freed: ['mara', 'tove'] });
+  expect(mergeBooks({}, {})).toEqual({});
+  expect(recordEnding(b, 2, 42).book).toEqual({ 2: { firstDay: 42, times: 1 }, freed: ['mara', 'tove'] });
+  expect(reachedCount(a)).toBe(1);
 });

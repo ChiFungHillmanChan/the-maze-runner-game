@@ -96,6 +96,31 @@ describe('the dawn they are found', () => {
     expect(r.people.story.flags['came.tove']).toBe(10);
   });
 
+  // E2E-2: Ivo walked in as the gates opened, after that dawn had its word. Spec 5.2: "a wayfinder finds them at a gate
+  // at dawn, and you are the one who greets them".
+  test('a rescue done in the dawn, after the dawn had its word: Tove comes as the day begins, told then, once (E2E-2)', () => {
+    const r = rig({ day: 9, phase: 'dawn', t: 5 }, { 'm.rescue': 9 });
+    expect(toasts(r.step())).toEqual([]); // the day she is due has not begun
+    expect(r.people.story.flags['came.tove']).toBeUndefined();
+    r.ctx.tp = { day: 10, phase: 'day', t: 0 };
+    expect(toasts(r.step())).toEqual([foundToast(tove)]);
+    expect(r.people.story.flags['came.tove']).toBe(10);
+    expect(roleOf(r.stage(), 'tove')).toMatchObject({ kind: 'hold', motion: 'idle' }); // and she waits inside her gate
+    expect(toasts(r.step())).toEqual([]);
+  });
+
+  test('the same for Arlo, the root wall burned in the dawn (E2E-2)', () => {
+    const r = rig({ day: 26, phase: 'day', t: 0 }, { 'm.kill': 25, 'came.tove': 18, 'met.tove': 18 });
+    expect(toasts(r.step())).toEqual([foundToast(arlo)]);
+    expect(r.people.story.flags['came.arlo']).toBe(26);
+  });
+
+  test('a newcomer who comes by the catch-up past the wait at the gate is untold: nobody stands there to be met (E2E-2)', () => {
+    const r = rig({ day: 10, phase: 'day', t: GREET_UNTIL }, { 'm.rescue': 9 });
+    expect(toasts(r.step())).toEqual([]);
+    expect(r.people.story.flags['came.tove']).toBe(10);
+  });
+
   test('the catch-up (Review Focus 1): a step on day 25 with no rescue brings Tove on her own day, untold', () => {
     const r = rig({ day: 25, phase: 'day', t: 100 });
     const cues = r.step();

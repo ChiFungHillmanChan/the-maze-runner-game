@@ -27,17 +27,35 @@ test('chipHeight: a parabola, never below CHIP_REST', () => {
   expect(chipHeight(0.5, 2, 2)).toBe(CHIP_REST);
 });
 
-test('a new Debris: visible with count 0, no shadow, its colour buffer there from the start', () => {
+test('a new Debris: hidden with count 0, no shadow, its colour buffer there from the start', () => {
   const d = new Debris();
   expect(d.mesh.name).toBe('breakDebris');
   expect(d.mesh.count).toBe(0);
-  expect(d.mesh.visible).toBe(true);
+  expect(d.mesh.visible).toBe(false);
   expect(d.mesh.castShadow).toBe(false);
   expect(d.mesh.receiveShadow).toBe(false);
   expect(d.mesh.frustumCulled).toBe(false);
   expect(d.mesh.instanceColor).not.toBeNull();
   expect(d.alive).toBe(0);
   expect(awareIn(d.mesh).length).toBeGreaterThan(0);
+});
+
+test('the mesh is drawn only while a chip is alive (RN-10): hidden with none, so a frame binds nothing for it', () => {
+  const d = new Debris();
+  d.update(0.1); // nothing alive: still hidden
+  expect(d.mesh.visible).toBe(false);
+  expect(d.burst(0, 1, 0, 0)).toBe(0); // a burst of none shows nothing
+  expect(d.mesh.visible).toBe(false);
+  d.burst(0, 1, 0, 4);
+  expect([d.mesh.visible, d.mesh.count]).toEqual([true, 4]);
+  d.update(CHIP_LIFE / 2);
+  expect(d.mesh.visible).toBe(true);
+  d.update(CHIP_LIFE); // the last chip dies
+  expect([d.mesh.visible, d.mesh.count, d.alive]).toEqual([false, 0, 0]);
+  d.burst(1, 1, 1, 2); // and it is back with the next burst
+  expect([d.mesh.visible, d.mesh.count]).toEqual([true, 2]);
+  d.dispose();
+  expect(d.mesh.visible).toBe(false);
 });
 
 test("at fx 'high' a burst throws all it asks, never past the pool", () => {

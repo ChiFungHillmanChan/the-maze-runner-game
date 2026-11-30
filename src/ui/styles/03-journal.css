@@ -472,8 +472,9 @@
 
 /* The endings book (endingsTab endingsHtml): "2 / 20 found", then a row for each ending, a found one in full and the
    rest as blanks. The journal's Endings tab draws it on paper; the title's Endings layer draws the same rows on its
-   panel. Under pointer lock nothing scrolls the tab, so Journal.fitEndings shrinks it (--endings-fit) until the twenty
-   fit; touch mode, and the title, scroll instead. */
+   panel. Journal.fitEndings shrinks the tab (--endings-fit) until the twenty fit, while the text stays readable; a
+   book too full for that keeps its full size and scrolls (`scrolls`): by the wheel, which the journal hears under
+   pointer lock too, or by finger in touch mode. The title's book scrolls as any list does. */
 .journal-endings {
   --fit: var(--endings-fit, 1);
   font-size: calc(15px * var(--fit));
@@ -490,6 +491,19 @@
   margin-bottom: 0.4em;
   font-weight: 600;
   letter-spacing: 0.04em;
+}
+
+/* "Scroll for more", beside the count: only while the journal's tab holds more than it shows. */
+.endings-more {
+  display: none;
+  font-weight: 400;
+  font-style: italic;
+  letter-spacing: 0;
+  opacity: 0.7;
+}
+
+.journal-endings.scrolls .endings-more {
+  display: inline;
 }
 
 .endings-list {
@@ -532,6 +546,7 @@
 }
 
 .endings-day,
+.endings-how,
 .endings-reveal,
 .endings-link {
   padding-left: 1.9em;

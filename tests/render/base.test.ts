@@ -6,7 +6,7 @@ import {
 import { PLACE_SLOTS, placeSpot } from '../../src/people/places';
 import { WALK_GRAPH } from '../../src/people/walkGraph';
 import { CONFIG } from '../../src/config';
-import { CageView, FIRE_INTENSITY, buildBase, cagePose, propParts, propYaw } from '../../src/render/base';
+import { CageView, FIRE_INTENSITY, buildBase, propParts, propYaw } from '../../src/render/base';
 import { BASE_CALLS_HIGH, type BaseLook } from '../../src/render/base/compose';
 import { awareIn } from '../../src/render/gfx/aware';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
@@ -210,75 +210,63 @@ describe('the base, built (spec §5.3)', () => {
     }
   });
 
-  test('the hatch opens and the cage rises over liftSeconds; at rest it is closed', () => {
+  // SP-4 (spec 5.2: "There is no cage."): the old hatch is the stores' landing. Nothing rises there, at rest or on a
+  // wreck day: of what CageView holds, only the crates are ever drawn, and they are the tallest thing at the landing.
+  test('the landing draws only a wreck\'s crates: no leaves, no car, no rope, whatever the time it is posed for (SP-4)', () => {
     const { hatch, liftSeconds } = CONFIG.CAGE;
-    const shaft = footprint(one('cage'));
+    const landing = footprint(one('cage'));
     const v = new CageView();
-    const leaves = v.getObjectByName('cageLeaves') as THREE.InstancedMesh;
-    const car = v.getObjectByName('cageCar')!;
     const crates = v.getObjectByName('cageCrates')!;
-    /** The ground the two leaves cover, along the hatch's x, and the car's top, or null while it is not drawn. */
-    const shown = (s: number | null, withCrates = false) => {
+    /** The names of what a frame would draw of the view, posed for `s` with or without the crates. */
+    const drawn = (s: number | null, withCrates: boolean): string[] => {
       v.pose(s, withCrates);
-      v.updateMatrixWorld(true); // turned to the hatch's frame, as the scene would
-      const m = new THREE.Matrix4(), b = new THREE.Box3();
-      leaves.geometry.computeBoundingBox();
-      let cover = 0;
-      if (leaves.visible) {
-        for (let i = 0; i < leaves.count; i++) {
-          leaves.getMatrixAt(i, m);
-          b.copy(leaves.geometry.boundingBox!).applyMatrix4(m);
-          cover += b.max.x - b.min.x;
-        }
-      }
-      return { cover, top: car.visible ? box(car).max.y : null, crates: crates.visible };
+      const out: string[] = [];
+      v.traverseVisible((o) => { if ((o as THREE.Mesh).isMesh) out.push(o.name); });
+      return out;
     };
-    // The opening inside the curb, which the leaves cover shut.
-    const opening = shown(null).cover;
-    expect(opening).toBeGreaterThan(shaft.maxX - shaft.minX - 1);
-    // At rest, and before the rise begins: shut, the cage down out of sight, no crates.
-    for (const s of [null, -5, 0]) expect(shown(s)).toEqual({ cover: opening, top: null, crates: false });
-    expect(cagePose(null)).toEqual({ open: 0, lift: 0 });
-    // The leaves slide apart over CAGE.hatch s, the cage still down.
-    expect(cagePose(hatch / 2).open).toBeCloseTo(0.5, 5);
-    expect(shown(hatch / 2).cover).toBeCloseTo(opening / 2, 1);
-    expect(shown(hatch / 2).top).toBeNull();
-    expect(shown(hatch).cover).toBe(0);
-    expect(cagePose(hatch)).toEqual({ open: 1, lift: 0 });
-    // Then it comes up the shaft over liftSeconds, steadily, its top above the ground once it is up.
-    let prev = -Infinity;
-    for (let k = 1; k <= 8; k++) {
-      const top = shown(hatch + (liftSeconds * k) / 8).top!;
-      expect(top, `lift ${k}/8`).toBeGreaterThan(prev);
-      prev = top;
+    // At rest, and at every time the old lift opened and rose at: nothing but the crates, on a wreck day.
+    for (const s of [null, -5, 0, hatch / 2, hatch, hatch + liftSeconds / 2, hatch + liftSeconds, hatch + liftSeconds + 100]) {
+      expect(drawn(s, false), `at ${s}`).toEqual([]);
+      expect(drawn(s, true), `at ${s}, a wreck day`).toEqual(['cageCrates']);
     }
-    expect(cagePose(hatch + liftSeconds / 2).lift).toBeCloseTo(0.5, 5);
-    const up = shown(hatch + liftSeconds, true);
-    expect(up.top).toBeGreaterThan(2);
-    expect(up.crates).toBe(true);
-    expect(shown(hatch + liftSeconds + 100, true)).toEqual(up); // and it stays up
-    // The car fits the shaft: inside the curb.
-    const carBox = box(car);
-    expect(carBox.min.x).toBeGreaterThan(shaft.minX);
-    expect(carBox.max.x).toBeLessThan(shaft.maxX);
-    expect(carBox.min.z).toBeGreaterThan(shaft.minZ);
-    expect(carBox.max.z).toBeLessThan(shaft.maxZ);
-    // The crates stand by the hatch, outside its curb, clear of the rim's slots, and are knee to waist high.
+    // Draws, against the two (the leaves, the rope) and the leaves' shadow that every frame had: none at rest, the
+    // crates and their shadow on a wreck day.
+    v.pose(null, false);
+    expect(drawCost(v)).toEqual({ draws: 0, casting: 0, triangles: 0 });
+    v.pose(null, true);
+    const day = drawCost(v);
+    expect([day.draws, day.casting]).toEqual([1, 1]);
+    // Nothing at the landing stands taller than the crates: its curb and deck (the base's own parts) stop under them.
     const c = box(crates);
+    const top = Math.max(...vertices(allParts(one('cage'))).map((q) => q.y));
+    expect(top).toBeCloseTo(0.45, 6);
+    expect(c.max.y).toBeGreaterThan(top);
+    // The crates stand by the landing, outside its curb, clear of the rim's slots, and are knee to waist high.
     expect(c.max.y).toBeLessThan(1.2);
-    expect(c.intersectsBox(new THREE.Box3(new THREE.Vector3(shaft.minX, 0, shaft.minZ), new THREE.Vector3(shaft.maxX, 2, shaft.maxZ)))).toBe(false);
+    expect(c.intersectsBox(new THREE.Box3(new THREE.Vector3(landing.minX, 0, landing.minZ), new THREE.Vector3(landing.maxX, 2, landing.maxZ)))).toBe(false);
     for (let i = 0; i < PLACE_SLOTS.cage; i++) {
       const s = placeSpot('cage', i);
       expect(c.distanceToPoint(new THREE.Vector3(s.x, 0.5, s.z)), `rim slot ${i}`).toBeGreaterThan(0.6);
     }
-    // By the hatch: tucked into the grass corner nearest it, where the two cross paths meet, so they read as the cage's
-    // load and not as something by the Chart House. Every spot nearer is path (the crates' own test keeps them off it).
-    const hatchAt = new THREE.Vector3(one('cage').x, 0, one('cage').z);
-    expect(Math.hypot(c.getCenter(new THREE.Vector3()).x - hatchAt.x, c.getCenter(new THREE.Vector3()).z - hatchAt.z)).toBeLessThan(8);
-    expect(c.distanceToPoint(hatchAt), 'nearest crate edge to the hatch').toBeLessThan(6.5);
-    // Back to rest: shut again.
-    expect(shown(null)).toEqual({ cover: opening, top: null, crates: false });
+    // By the landing: tucked into the grass corner nearest it, where the two cross paths meet, so they read as the
+    // stores set down there and not as something by the Chart House. Every spot nearer is path (the crates' own test
+    // keeps them off it).
+    const landingAt = new THREE.Vector3(one('cage').x, 0, one('cage').z);
+    expect(Math.hypot(c.getCenter(new THREE.Vector3()).x - landingAt.x, c.getCenter(new THREE.Vector3()).z - landingAt.z)).toBeLessThan(8);
+    expect(c.distanceToPoint(landingAt), 'nearest crate edge to the landing').toBeLessThan(6.5);
     v.dispose();
+  });
+
+  test('the landing\'s own parts: a stone curb and a timber deck, no post, beam, wheel or dark mouth (SP-4)', () => {
+    const { stone, plain } = propParts(one('cage'));
+    expect(stone).toHaveLength(4); // the curb's four sides
+    expect(plain).toHaveLength(1); // the deck
+    const deck = vertices(plain);
+    expect(Math.max(...deck.map((q) => q.y))).toBeLessThan(0.45);
+    expect(Math.max(...deck.map((q) => q.y))).toBeGreaterThan(0.35);
+    // Timber, not the near-black of the old shaft's mouth.
+    const col = new THREE.Color(plain[0].color);
+    expect(col.r + col.g + col.b).toBeGreaterThan(0.2);
   });
 
   test('the cage\'s storyPose at lift 0 is 40 m down with the hatch shut, and at lift 1 it is at the ground, the hatch open', () => {
@@ -297,9 +285,10 @@ describe('the base, built (spec §5.3)', () => {
     expect(box(car).min.y).toBeLessThan(0.5);
     v.storyPose(0.5, 0.5);
     expect(box(car).min.y).toBeCloseTo(-20, 0);
-    v.pose(null, false); // base life takes it back to rest
+    v.pose(null, false); // base life takes it back: nothing of the old lift is drawn
     expect(car.visible).toBe(false);
-    expect(leaves.visible).toBe(true);
+    expect(leaves.visible).toBe(false);
+    expect(v.getObjectByName('cageRope')!.visible).toBe(false);
     v.dispose();
   });
 
@@ -363,8 +352,9 @@ describe('the base, built (spec §5.3)', () => {
   });
 
   // Task 14: the cage's materials. Counted before the edit: four meshes (the leaves instanced), the leaves, the car and
-  // the crates casting and taking shadows, the rope neither.
-  test('the cage draws the same four meshes, casting as before, in smooth standard materials', () => {
+  // the crates casting and taking shadows, the rope neither. Since SP-4 only the crates are ever drawn in the game (the
+  // test above); the old lift's three stay for storyPose, hidden.
+  test('the cage holds the same four meshes, casting as before, in smooth standard materials', () => {
     const v = new CageView();
     const all: THREE.Mesh[] = [];
     v.traverse((o) => { if (o instanceof THREE.Mesh) all.push(o); });

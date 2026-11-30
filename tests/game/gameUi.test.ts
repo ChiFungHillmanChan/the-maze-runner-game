@@ -651,6 +651,32 @@ test("the HUD pin (stage 2, Task 9): the pinned card's line and where it is, hid
   expect(hud.state.pin).toEqual({ text: '★★★ The six glyphs', where: null }); // the glyphs have no one place
 });
 
+test("a pinned person's card (SP-6): the HUD pin's line points at the person, and the Today card keeps to the missions", () => {
+  const tp: TimePoint = { day: 5, phase: 'day', t: 10 };
+  const people = livePeople(newPeople());
+  const player = { x: 0, z: 0, yaw: 0, stamina: 1, crouched: false, sprintScale: 1 };
+  const view: DutyGuideView = {
+    duty: null, label: null, known: false, done: false, runDay: false, task: null, start: null, board: stationSpot('board', tp.day, 1, 0),
+  };
+  const ui = gameUi({ people, player, duties: { runner: { run: null }, guideView: () => view } } as unknown as Partial<UiRun>), hud = fakes.Hud.last;
+  for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('whisper') + 1)) setFlag(people, mission(id), 1); // ready and code open
+  const juno = {
+    id: 'story.juno', kind: 'story' as const, stars: 1, title: "Juno's story", what: 'Juno has more to tell you. Go and talk.',
+    where: 'Juno, in the base', when: 'By day', who: 'Juno', reward: 'Trust', at: null,
+  };
+  const board = missionBoard({ flags: people.story.flags, day: tp.day, book: {}, warnings: [], people: [juno], pin: 'story.juno', today: null, tonight: null });
+  expect(board.pinned).toBe('story.juno');
+  // Juno about in the Yard: the pin's where line leads to her, and the Today card speaks for the first open mission.
+  ui.storyView = { hud: null, board, missions: EMPTY_TAB, overheard: [], pinAt: { x: -40, z: 20, label: 'Juno' } };
+  ui.updateHud(tp, 0.016);
+  expect([(hud.state.guide as Guide).source, (hud.state.guide as Guide).mission]).toEqual(['mission', 'ready']);
+  expect(hud.state.pin).toEqual({ text: "★ Juno's story", where: expect.stringMatching(/^[↑↗→↘↓↙←↖] Juno · \d+ m$/) });
+  // Out of the Yard or asleep: the line alone.
+  ui.storyView = { hud: null, board, missions: EMPTY_TAB, overheard: [], pinAt: null };
+  ui.updateHud(tp, 1);
+  expect(hud.state.pin).toEqual({ text: "★ Juno's story", where: null });
+});
+
 test("the glow (spec 7.2): the HUD's line while its level is up, and the same view to the mini map and, before it renders, the journal", () => {
   const { ui, journal, mini } = boardUi();
   const hud = fakes.Hud.last;

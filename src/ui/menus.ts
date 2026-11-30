@@ -3,8 +3,8 @@ import { CAST } from '../people/cast';
 import { MAX_IMPORT_CHARS, type Settings, type SlotState, type SlotSummary } from '../core/save';
 import type { GraphicsController } from '../render/gfx/controller';
 import {
-  CONTROLS_LINE, DEBUG_CONTROLS, KEY_GROUPS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_GROUPS, TOUCH_LINE, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS,
-  capKind, groupOf, type KeyGroup,
+  CONTROLS_LINE, DEBUG_CONTROLS, GUN_CONTROLS, KEYPAD_CONTROLS, KEY_GROUPS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_GROUPS, TOUCH_GUN_CONTROLS,
+  TOUCH_KEYPAD_CONTROLS, TOUCH_LINE, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS, TOUCH_TRUCK_CONTROLS, TRUCK_CONTROLS, capKind, groupOf, type KeyGroup,
 } from './controls';
 import { buildGraphicsTab, type ChipInfo, type GraphicsTab } from './graphicsMenu';
 import { endingTitle, type EndingNo } from '../story/endings';
@@ -577,6 +577,12 @@ export function keyGroups(debug: boolean, touch = false): KeyGroup[] {
   const groups: KeyGroup[] = touch
     ? [...TOUCH_GROUPS, groupOf('Map pen', TOUCH_PEN_CONTROLS), groupOf('At the exit panel', TOUCH_PANEL_CONTROLS)]
     : [...KEY_GROUPS, groupOf('Map pen', PEN_CONTROLS), groupOf('At the exit panel', PANEL_CONTROLS)];
+  // What a player meets late, each in a table of its own as the exit panel is: the truck, the box's keypad and the gun.
+  groups.push(
+    groupOf('In the truck', touch ? TOUCH_TRUCK_CONTROLS : TRUCK_CONTROLS),
+    groupOf("At the box's keypad", touch ? TOUCH_KEYPAD_CONTROLS : KEYPAD_CONTROLS),
+    groupOf('With the gun', touch ? TOUCH_GUN_CONTROLS : GUN_CONTROLS),
+  );
   if (debug) groups.push(groupOf('Debug keys (?debug=1)', Object.entries(DEBUG_CONTROLS).map(([keys, action]) => ({ keys, action }))));
   return groups;
 }

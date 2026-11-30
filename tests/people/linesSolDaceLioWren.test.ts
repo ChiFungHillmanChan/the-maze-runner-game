@@ -5,7 +5,7 @@ import { SCRIPTS } from '../../src/people/lines';
 import { newPeople } from '../../src/people/state';
 import { TALK_LIMITS, checkScript, chooseReply, offers, openTalk, type Cond, type Script, type TalkCtx } from '../../src/people/talk';
 import { FRAGMENTS } from '../../src/story/fragments';
-import { F, TALK_SETS, heard } from '../../src/story/ids';
+import { F, TALK_SETS, heard, mission } from '../../src/story/ids';
 
 // Task 29: the writing for Sol and the three whisperers (Dace, Lio, Wren), and the six overheard fragments.
 
@@ -313,7 +313,9 @@ describe('the whisperers', () => {
     for (const id of WHISPERERS) {
       const s = script(id);
       const lead = (rescue: TalkCtx['rescue']): string => {
-        const t = openTalk(s, ctx(id, { day: 17, act: 2, trust: 30, rescue, flags: set(1, `met.${id}`) }));
+        // The rescue ended yesterday (its mission's day): Wren's words on a hurt Ivo are for the days just after (UI-7).
+        const flags = { ...set(1, `met.${id}`), ...(rescue === 'none' ? {} : { [mission('rescue')]: 16 }) };
+        const t = openTalk(s, ctx(id, { day: 17, act: 2, trust: 30, rescue, flags }));
         if (t?.kind !== 'talk') throw new Error(`${id}: no talk`);
         return t.view.lines[0];
       };

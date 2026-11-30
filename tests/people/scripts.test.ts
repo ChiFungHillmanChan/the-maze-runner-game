@@ -75,10 +75,10 @@ test('checkScript over all 19 scripts takes at most 3 s (median of 3 runs)', () 
  * today's walk finds the very same faults on every script and every kind.
  */
 const SEEDED: Record<NpcId, SeededRow> = {
-  rook: { few: [36, 'dfcde972'], many: [36, '8a467c2e'], end: [36, 'ffbbfe12'], none: [1, '858a3cb3'] },
+  rook: { few: [37, '9669c0bf'], many: [37, 'f8fe3e07'], end: [37, 'f91d26d8'], none: [1, '858a3cb3'] },
   mara: { few: [23, '44a1a8d1'], many: [23, '4033c771'], end: [23, '4feb5a10'], none: [1, '858a3cb3'] },
-  ivo: { few: [38, '07bd25f3'], many: [38, 'f34102a3'], end: [38, 'e51cd595'], none: [1, '858a3cb3'] },
-  cass: { few: [36, 'f9271b9d'], many: [36, 'f3e91499'], end: [36, '4b8d8f49'], none: [1, '858a3cb3'] },
+  ivo: { few: [38, '93f20803'], many: [38, 'a45e9493'], end: [38, '486efa61'], none: [1, '858a3cb3'] },
+  cass: { few: [38, 'fe43e5b2'], many: [38, '565f48d2'], end: [38, '00c0a46c'], none: [1, '858a3cb3'] },
   oren: { few: [36, '44d4cfce'], many: [36, 'd1ee3dde'], end: [36, '3b295b50'], none: [1, '858a3cb3'] },
   pell: { few: [53, '7ba50e5c'], many: [53, '52734cd8'], end: [53, '9c666f7b'], none: [1, '858a3cb3'] },
   juno: { few: [30, '1aac1742'], many: [30, 'd57fa432'], end: [30, '58569884'], none: [1, '858a3cb3'] },

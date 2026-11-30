@@ -1,7 +1,7 @@
 import { BASE_PROPS, toWorld } from '../core/baseLayout';
 import type { Pt } from './beat';
 import { boxPassword } from './box';
-import { F } from './ids';
+import { F, mission } from './ids';
 import type { Flags, MissionDef } from './missions';
 
 // Who has the false name? (stage 7, spec 8, 6.4 and 9.5): the failure mission that opens once ending 9 is in the book,
@@ -47,4 +47,12 @@ export const CALL_USE = { prompt: 'Call her "Lena"', verb: 'Call' } as const;
 /** The second clue's toast: who she is, and what the box opens to. */
 export function foundToast(name: string | null): string {
   return `Mara's real name is Lena. She keyed L, not M: the box opens to ${boxPassword(name)}.`;
+}
+
+/**
+ * What the journal keeps once the card is done (SL-9): the second clue's own line, so the password it told once can be
+ * read again (game/story lists it after the fragments overheard). Nothing before that, whatever clues are held.
+ */
+export function keptPassword(flags: Flags, name: string | null): string[] {
+  return Object.hasOwn(flags, mission('falsename')) ? [foundToast(name)] : [];
 }

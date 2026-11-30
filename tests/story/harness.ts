@@ -23,6 +23,7 @@ import { applyTrust, livePeople, peopleAtDawn, setFlag, type PeopleState, type S
 import { TalkSession, applyEffects, offers, openTalk, type TalkCtx } from '../../src/people/talk';
 import type { Ending, HuskView, StageCall, StoryCtx, StoryCue, StoryInput, StoryPlayer, StoryUseKind } from '../../src/story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
+import { RESOLVE_SECONDS } from '../../src/story/beats/exit';
 import type { EndingsBook } from '../../src/story/book';
 import { MISSION_IDS, mission, type MissionId, type SceneId, type StorySignal } from '../../src/story/ids';
 import { actFor, openMissions, rescueOutcome } from '../../src/story/missions';
@@ -40,6 +41,8 @@ import { offerTest } from '../../src/story/testHooks';
 const SLOT = 3;
 /** At most this many frames of scenes and entries one after another: a cue that never stops coming is a bug. */
 const SETTLE_MAX = 30;
+/** At most this many frames of RESOLVE_SECONDS from the stand's end to its ending: it comes within RESOLVE_MAX, the second frame, with room to spare. */
+const RESOLVE_FRAMES = 4;
 /** Real seconds after a talk opens at which its replies are pressed: past TALK.openGrace. */
 const PRESS_AT = 1;
 
@@ -119,6 +122,8 @@ export class StoryRig {
   /** Whether the story let the player sleep at the last frame (its `sleep` rule): a jump to a dawn needs it. */
   private sleepOk = true;
   private huskId = 1;
+  /** While true a frame's seconds pass for the beats alone and the clock stands (resolveStand). */
+  private clockHeld = false;
 
   /** A New Game on `seed`, or a run taken up from `from` as it stands. */
   constructor(readonly seed: number, from?: SaveData) {
@@ -188,8 +193,16 @@ export class StoryRig {
   /** One frame: the clock runs `dt` s (none for 0), then the beats step with these inputs and the answers to the last frame's cues. */
   step(inputs: readonly StoryInput[] = [], dt = 1): BeatsOut {
     const from = this.tp;
-    this.clock.advance(dt);
+    if (!this.clockHeld) this.clock.advance(dt);
     return this.frame(inputs, dt, dawnCrossed(from, this.tp));
+  }
+
+  /**
+   * One frame of `dt` s with the clock standing still, as the game holds a held night at its mark (runFlow holdClock):
+   * the beats step with these inputs, and the clock does not run.
+   */
+  held(dt = 1, inputs: readonly StoryInput[] = []): BeatsOut {
+    return this.frame(inputs, dt, null);
   }
 
   /**
@@ -267,6 +280,25 @@ export class StoryRig {
   }
 
   /**
+   * The exit's stand is over: frames of RESOLVE_SECONDS until its ending is cued (an `end`, or ending 10's `ending`).
+   * The ending waits for the lines said at the stand, RESOLVE_MAX at the most (beats/exit), so it is a second frame
+   * away when Husks went down. The clock runs for the first frame alone and stands for the rest, as the stand's night
+   * is held (rules.holdNight), so the wait for the lines moves nobody's day on. At most RESOLVE_FRAMES, where no
+   * ending comes; the last frame's answer.
+   */
+  resolveStand(): BeatsOut {
+    const over = (o: BeatsOut): boolean => o.cues.some((c) => c.kind === 'end' || c.kind === 'ending');
+    let out = this.step([], RESOLVE_SECONDS);
+    this.clockHeld = true;
+    try {
+      for (let i = 1; i < RESOLVE_FRAMES && !over(out); i++) out = this.step([], RESOLVE_SECONDS);
+    } finally {
+      this.clockHeld = false;
+    }
+    return out;
+  }
+
+  /**
    * A duty worked beside `npc` (people/tasks' end): their duty trust, once a day, and `duty.<npc>`; `gives` stands in
    * for what the task brought the stores.
    */
@@ -332,7 +364,7 @@ export class StoryRig {
     }
     session.close();
     if (this.asked === npc) this.asked = null;
-    this.pending.push({ kind: 'talkClosed', npc });
+    this.pending.push({ kind: 'talkClosed', npc, scene: this.queue.length > 0 }); // a scene its reply asked for waits, as in Game
     this.logMissions();
     return this;
   }

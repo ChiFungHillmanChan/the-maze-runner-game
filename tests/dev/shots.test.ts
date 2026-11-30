@@ -37,6 +37,25 @@ import { allRisen } from '../../src/dev/shots';
 import { BURN_AT, burnStill, burnStillFaces, clearOfHusk } from '../../src/dev/shots';
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
 import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCarry, woodEye } from '../../src/dev/shots';
+import {
+  BEYOND_VIEWS, PART_BACK, PART_SIDE, ROOT_BACK, ROOT_BACK_OPEN, ROOT_PITCH, SAP_NEAR, SIGHT_FILMS, SIGHT_VIEWS, SLEEPER_BACK, SLEEPER_SHOWN, STAND_NEAR, belowEyes, boxEye,
+  partEye, rootEye, sapEye, sightFilm, truckEye, type SightFilm,
+} from '../../src/dev/shots';
+import { heartStand } from '../../src/dev/bench';
+import { PROGRAM_CLOSE_UPS, PROGRAM_FOLLOWS, PROGRAM_OWN, PROGRAM_SIGHTS, PROGRAM_STEPS, breakEye, type ProgramStep } from '../../src/dev/shots';
+import { breakable } from '../../src/people/breakables';
+import { ramHits } from '../../src/people/breakRules';
+import { HALF_L, HALF_W, TRUCK_HOME } from '../../src/core/truck';
+import { placeSpot } from '../../src/people/places';
+import { BOX_STAND, boxSite } from '../../src/story/box';
+import { BURROW_ORIGIN, SLEEPER_OFF, burrowBoxes, burrowCells, burrowStart, heartSpot, isBelow, linked, sleeperSpots, stirRadius } from '../../src/story/burrow';
+import { GARDEN_SPOT } from '../../src/story/deep';
+import { climbSite, sapSite } from '../../src/story/deepSites';
+import { standLayout } from '../../src/story/exitStand';
+import { MEMORY_PEOPLE } from '../../src/story/ids';
+import { rootWalls } from '../../src/story/rootWalls';
+import { partCell } from '../../src/story/truck';
+import { ALL_HUSKS } from '../../src/people/husks';
 import { dutyLabel } from '../../src/game/duties';
 import { guideFor } from '../../src/game/guide';
 import { guidePath } from '../../src/game/guidePath';
@@ -127,11 +146,11 @@ test("the views Phase 4 needed after the new light come as one block after the v
   expect(shotsWanted('?shots=1&only=exit-day,shaft-night')).toEqual(['shaft-night', 'exit-day']);
 });
 
-test('shotOrder: the names as they come, a follower straight after its leader, the ending last (its morning light stays to the run\'s end)', () => {
-  expect(shotOrder(SHOTS).at(-ENDING_VIEWS.length)).toBe('ending');
+test('shotOrder: the names as they come, a follower straight after its leader, the ending last but for the sights beyond its door (its morning light stays to the run\'s end)', () => {
+  expect(shotOrder(SHOTS).at(-lastViews.length)).toBe('ending');
   expect(shotOrder(SHOTS).slice(0, 11)).toEqual(SHOTS.slice(0, 11)); // nothing before the ending moves
   const led = (n: ShotName): boolean => FOLLOWS[n] !== undefined;
-  expect(shotOrder(SHOTS).filter((n) => !led(n))).toEqual([...SHOTS.filter((n) => !endingViews.includes(n) && !led(n)), ...ENDING_VIEWS]);
+  expect(shotOrder(SHOTS).filter((n) => !led(n))).toEqual([...SHOTS.filter((n) => !lastViews.includes(n) && !led(n)), ...lastViews]);
   expect(shotOrder(['husk-night-10-twin'])).toEqual(['husk-night-10-twin']); // a follower without its leader stays (and skips itself)
   expect([...shotOrder(SHOTS)].sort()).toEqual([...SHOTS].sort()); // none lost or added
   expect(shotOrder(['ending', 'base-dusk'])).toEqual(['base-dusk', 'ending']);
@@ -383,11 +402,15 @@ const partB = (): number => NIGHT_TWIN_VIEWS.length + TRACK_VIEWS.length + WIND_
 const partC = (): number => PART_C_VIEWS.length;
 /** The guide's views, appended after Part C's (GUIDE_VIEWS). */
 const guide = (): number => GUIDE_VIEWS.length;
-/** What Part B's blocks count their places from the end past: Part C's views, then the guide's. */
-const afterB = (): number => partC() + guide();
+/** The redesign's sights, appended after the guide's: those shot before the ending (SIGHT_VIEWS), then those beyond the door (BEYOND_VIEWS). */
+const sights = (): number => SIGHT_VIEWS.length + BEYOND_VIEWS.length;
+/** What Part B's blocks count their places from the end past: Part C's views, then the guide's, then the sights. */
+const afterB = (): number => partC() + guide() + sights();
 /** What every block before Part B's counts its place from the end past. */
 const tail = (): number => partB() + afterB();
 const endingViews = ENDING_VIEWS as readonly ShotName[];
+/** The views shotOrder puts last: the ending's, then the sights beyond the door. */
+const lastViews: readonly ShotName[] = [...ENDING_VIEWS, ...BEYOND_VIEWS];
 
 test('R8-1: the night views measured against today, appended at the end of the views', () => {
   expect(NIGHT_TODAY_VIEWS).toEqual([
@@ -838,9 +861,9 @@ describe('stage 3 Task 15\'s views: on a maze walled everywhere but where opened
     expect(SHOTS.filter((n) => n === 'corridor-dusk-deep')).toHaveLength(1);
     const before = SHOTS.filter((n) => n !== 'corridor-dusk-deep'); // SHOTS as it was
     const order = shotOrder(SHOTS);
-    // shot last of the views before Part B's, whose twin goes with its pair: then the track, the wind pairs, Part C's close-ups, the guide's, the ending's views
+    // shot last of the views before Part B's, whose twin goes with its pair: then the track, the wind pairs, Part C's close-ups, the guide's, the sights, the ending's views, the sights beyond the door
     expect(order.slice(order.indexOf('corridor-dusk-deep') + 1)).toEqual([
-      ...TRACK_VIEWS, ...WIND_VIEWS, ...PART_C_VIEWS.filter((n) => !endingViews.includes(n)), ...GUIDE_VIEWS, ...ENDING_VIEWS,
+      ...TRACK_VIEWS, ...WIND_VIEWS, ...PART_C_VIEWS.filter((n) => !endingViews.includes(n)), ...GUIDE_VIEWS, ...SIGHT_VIEWS, ...ENDING_VIEWS, ...BEYOND_VIEWS,
     ]);
     expect(order.filter((n) => n !== 'corridor-dusk-deep')).toEqual(shotOrder(before));
   });
@@ -1042,7 +1065,7 @@ test('the people views are one block after every view before them, and the endin
   const i = SHOTS.indexOf('people-breakfast');
   expect(SHOTS.slice(i, i + PEOPLE.length)).toEqual(PEOPLE);
   expect(i).toBeGreaterThan(SHOTS.indexOf('exit-day'));   // stage 1b Task 9's block stays before it, unchanged
-  expect(SHOTS[0]).toBe('base-breakfast'); expect(shotOrder(SHOTS).at(-ENDING_VIEWS.length)).toBe('ending');
+  expect(SHOTS[0]).toBe('base-breakfast'); expect(shotOrder(SHOTS).at(-lastViews.length)).toBe('ending');
 });
 
 test('lineUp puts people in rows facing the eye, centred, gap apart', () => {
@@ -1512,12 +1535,12 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
       'story-stone', 'story-slab', 'story-trap-burnt', 'story-socket', 'story-socket-filled', 'story-timber',
       'ending-out', 'ending-back', 'ending-sky', 'story-programs',
     ]);
-    expect(SHOTS.slice(-afterB(), -guide())).toEqual(PART_C_VIEWS);
+    expect(SHOTS.slice(-afterB(), -guide() - sights())).toEqual(PART_C_VIEWS);
     expect(SHOTS.slice(-afterB() - WIND_VIEWS.length, -afterB())).toEqual(WIND_VIEWS); // Part B's last block just before
   });
 
-  test("shotOrder: every ending view is shot last, the ending first among them (the morning light stays to the run's end)", () => {
-    expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length)).toEqual(ENDING_VIEWS);
+  test("shotOrder: every ending view is shot last but for the sights beyond the door, the ending first among them (the morning light stays to the run's end)", () => {
+    expect(shotOrder(SHOTS).slice(-lastViews.length, -BEYOND_VIEWS.length)).toEqual(ENDING_VIEWS);
     expect(shotOrder(['ending-sky', 'corridor-night', 'ending', 'story-stone'])).toEqual(['corridor-night', 'story-stone', 'ending', 'ending-sky']);
     expect(ENDING_VIEWS).toEqual(['ending', 'ending-out', 'ending-back', 'ending-sky', 'story-programs']);
   });
@@ -1634,14 +1657,99 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
     expect(p.yaw).toBeCloseTo(Math.atan2(-ux, uz));
   });
 
-  test("story-programs: shot alone, the count read at the first frame, each close-up's scene held to its moment and let go before the next, the ending last", () => {
+  test("story-programs: shot alone, the count read at the first frame, then every step in PROGRAM_STEPS' order, each let go before the next and its programs noted under its name", () => {
     const text = source('dev/shots.ts');
-    const body = text.slice(text.indexOf("'story-programs': async (game) => {"), text.indexOf("'story-programs': async (game) => {") + 3500);
+    const from = text.indexOf("'story-programs': async (game) => {");
+    const body = text.slice(from, text.indexOf("    // The guide's (GUIDE_VIEWS)", from));
     expect(body).toContain('await atFirstDraw(game.view, () => {');
     expect(body).toContain('programsBefore = programCount(game);');
-    expect(body.indexOf("{ id: 'found' }, WAKE_AT")).toBeGreaterThan(-1);
-    expect(body.indexOf("{ id: 'found' }, WAKE_AT")).toBeLessThan(body.indexOf("PART_C_AT['ending-sky']"));
+    expect(body).toContain('for (const step of PROGRAM_STEPS) {');
+    // a step is marked after its frames are drawn, with what was made since the last mark
+    const mark = body.slice(body.indexOf('const mark = '), body.indexOf('const failed = '));
+    expect(mark.indexOf('await frames(PROGRAM_FRAMES);')).toBeLessThan(mark.indexOf('steps.push({ step, added: addedPrograms(seen, now) });'));
+    expect(mark).toContain('seen = now;');
+    // the step before is let go before a view is shown, but kept up under a step that follows on it; a step that throws is noted, and the rest still play
+    const loop = body.slice(body.indexOf('for (const step of PROGRAM_STEPS) {'));
+    expect(loop.indexOf('await letGo();')).toBeLessThan(loop.indexOf('const undo = await viewOf(step)(game);'));
+    expect(loop.indexOf('await follows[step as (typeof PROGRAM_FOLLOWS)[number]]();')).toBeLessThan(loop.indexOf('await letGo();'));
+    expect(loop).toContain('failed(step, e);');
+    expect(body).toContain("found: async () => {\n          await jump(game, AFTERNOON);\n          return filmScene(game, { id: 'found' }, WAKE_AT);");
+    expect(body).toContain("ending: () => endingAt(game, PART_C_AT['ending-sky']),");
+    // the root wall burns as its beat's cue burns it, and the reading carries the steps
+    expect(body).toContain("if (!game.breaks.ignite(wall.id)) throw new Error('the root wall would not light');");
+    expect(body).toContain("'roots-burnt': () => until(() => Object.hasOwn(flags, burntFlag(wall.id)), BURN_WAIT_MS, 'the root wall did not burn out'),");
+    expect(text).toContain('if (reading.programs && programSteps) reading.programs.steps = programSteps;');
+    expect(text).toContain('programSteps = null;'); // each view starts it afresh
     expect(shotsWanted('?shots=1&only=story-programs')).toEqual(['story-programs']);
+  });
+
+  test("story-programs' steps: every first show the story has, each step shown by one thing, the pieces a beat still shows kept and the trap's burn gone", () => {
+    const steps: readonly ProgramStep[] = PROGRAM_STEPS;
+    expect(new Set(steps).size).toBe(steps.length);
+    // each step is a sight's view, a Part C close-up, one of the view's own, or follows on the step before it: exactly one of them
+    const kinds = (step: ProgramStep): number =>
+      [step in PROGRAM_SIGHTS, step in PROGRAM_CLOSE_UPS, (PROGRAM_OWN as readonly string[]).includes(step), (PROGRAM_FOLLOWS as readonly string[]).includes(step)].filter(Boolean).length;
+    for (const step of steps) expect(kinds(step), step).toBe(1);
+    for (const step of [...Object.keys(PROGRAM_SIGHTS), ...Object.keys(PROGRAM_CLOSE_UPS), ...PROGRAM_OWN, ...PROGRAM_FOLLOWS]) expect(steps, step).toContain(step);
+    for (const view of Object.values(PROGRAM_SIGHTS)) expect([...SIGHT_VIEWS, ...BEYOND_VIEWS] as readonly string[], view).toContain(view);
+    // what the render review asked for (RN-2): a root wall and its burnt state, the box, a break, the truck, the glow, the gun's shot, each deep prop, an ending movie
+    for (const step of ['roots-grown', 'roots-burning', 'roots-burnt', 'break', 'box-shut', 'box-open', 'truck-broken', 'truck-fixed', 'glow', 'shot', 'burrow', 'sleeper', 'heart', 'house', 'garden', 'sap', 'movie-out'] as const) {
+      expect(steps, step).toContain(step);
+    }
+    // every state a deep prop has in a scene or a beat is shown by a step
+    const world = createWorld(BENCH_SEED);
+    const frames = Object.values(PROGRAM_SIGHTS).filter((view) => view in SIGHT_FILMS).map((view) => {
+      const film = sightFilm(view as SightFilm, world, BENCH_SEED);
+      return sceneFrame(sceneFor(film.call.id), film.at, { player: film.stand, npc: () => film.stand, place: () => film.stand, site: film.call.site ?? {} });
+    });
+    const shown = (prop: string): Set<string> => new Set(frames.flatMap((f) => f.props.filter((q) => q.id === prop).map((q) => q.state)));
+    expect(shown('house')).toEqual(new Set(['lit', 'door']));
+    expect(shown('heart')).toEqual(new Set(['dead', 'given'])); // alive is the burrow beat's own, shown by `heart` (burrow-heart)
+    expect(shown('garden')).toEqual(new Set(['on']));
+    expect(shown('box')).toEqual(new Set(['open'])); // shut is the box beat's own, shown by `box-shut`
+    // a step that follows comes straight after the step it is done to
+    expect(steps.indexOf('roots-burning')).toBe(steps.indexOf('roots-grown') + 1);
+    expect(steps.indexOf('roots-burnt')).toBe(steps.indexOf('roots-burning') + 1);
+    expect(steps.indexOf('shot')).toBe(steps.indexOf('exit-stand') + 1);
+    // the night's own light is drawn before the first story piece shown in it, and the lantern's before the first shown under it
+    expect(steps.slice(0, 2)).toEqual(['night', 'lantern']);
+    // the ending's light stays to the page's end: nothing shown in the day's or the night's light comes after it
+    const beyond = steps.slice(steps.indexOf('ending') + 1);
+    for (const step of beyond) {
+      if (step === 'shot') continue;
+      expect(BEYOND_VIEWS as readonly string[], step).toContain(PROGRAM_SIGHTS[step as keyof typeof PROGRAM_SIGHTS]);
+    }
+    for (const step of steps.slice(0, steps.indexOf('ending'))) {
+      if (step in PROGRAM_SIGHTS) expect(SIGHT_VIEWS as readonly string[], step).toContain(PROGRAM_SIGHTS[step as keyof typeof PROGRAM_SIGHTS]);
+    }
+    // the steps that go below come after every other before the ending: the page's book keeps ending 13 from the first of them on
+    const below = ['burrow', 'sleeper', 'heart', 'heart-dead'] as const;
+    expect(steps.slice(steps.indexOf('ending') - below.length, steps.indexOf('ending'))).toEqual(below);
+    // the pieces from before the redesign that a beat still shows are kept; the trap's burn, which none cues, is not played
+    expect(PROGRAM_CLOSE_UPS).toEqual({ stone: 'story-stone', slab: 'story-slab', socket: 'story-socket', 'socket-filled': 'story-socket-filled', timber: 'story-timber' });
+    const beats = ['rescue', 'roots', 'exit'].map((b) => source(`story/beats/${b}.ts`)).join('\n');
+    for (const view of Object.values(PROGRAM_CLOSE_UPS)) expect(beats, view).toContain(`kind: 'scene', id: '${CLOSE_UP_SCENE[view]}'`);
+    expect(CLOSE_UP_SCENE['story-trap-burnt']).toBe('huskBurns');
+    for (const b of ['fire', 'rescue', 'roots', 'exit', 'husks']) expect(source(`story/beats/${b}.ts`), b).not.toContain("id: 'huskBurns'");
+  });
+
+  test("the break's step stands out in front of the pen's gate looking at it, and rams the gate alone; the shot's is a Husk down and its person walking out", () => {
+    const gate = breakable('pen.gate'), { eye, at } = breakEye();
+    expect(at).toEqual(gate.at);
+    expect(Math.hypot(eye.x - gate.at.x, eye.z - gate.at.z)).toBeGreaterThan(Math.hypot(gate.spot.x - gate.at.x, gate.spot.z - gate.at.z) + 2); // back from where it is broken from
+    expect(eye.yaw).toBeCloseTo(yawToward(eye.x, eye.z, gate.at.x, gate.at.z), 9);
+    expect(eye.pitch).toBeLessThan(0);
+    // the ram's circle meets the gate's box and neither fence's
+    const text = source('dev/shots.ts');
+    const r = Number(/const RAM_RADIUS = ([\d.]+);/.exec(text)![1]);
+    expect(ramHits(at.x, at.z, r, {}).map((b) => b.id)).toEqual(['pen.gate']);
+    const view = text.slice(text.indexOf('const breakView: View = '), text.indexOf('function standShot('));
+    expect(view).toContain("if (game.breaks.ram(at.x, at.z, RAM_RADIUS).length === 0) throw new Error(");
+    expect(view.indexOf('Object.assign(flags, before);')).toBeLessThan(view.indexOf('game.breaks.onDawn(game.clock.timePoint().day);')); // the flags back first: nothing is left for Ewan to mend
+    const shot = text.slice(text.indexOf('function standShot('), text.indexOf('function views('));
+    expect(shot).toContain('game.night.stand(huskOf(who.id), null);'); // Game's huskDown
+    expect(shot).toContain('walkOutRoute(game.world.exit, who)');
+    expect(shot).toContain("motion: 'walk'");
   });
 });
 
@@ -1649,14 +1757,16 @@ describe("the guide's views: the Today card and its footprint trail by day in th
   /** The angle between two yaws, 0 to pi. */
   const apart = (a: number, b: number): number => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 
-  test("they come last in SHOTS, after Part C's, are shot before the ending's views, and --only names the three alone", () => {
+  test("they come after Part C's in SHOTS (the sights after them), are shot before the ending's views, and --only names the three alone", () => {
     expect(GUIDE_VIEWS).toEqual(['guide-day', 'guide-dusk', 'guide-night']);
-    expect(SHOTS.slice(-guide())).toEqual(GUIDE_VIEWS);
+    expect(SHOTS.slice(-guide() - sights(), -sights())).toEqual(GUIDE_VIEWS);
     for (const v of GUIDE_VIEWS) expect(SHOTS.filter((n) => n === v)).toEqual([v]);
     // scripts/shots.mjs --only guide-day,guide-dusk,guide-night: three planned (no leader, no ending view), in this order
     expect(shotOrder(shotsWanted('?shots=1&only=guide-day,guide-dusk,guide-night')!)).toEqual(GUIDE_VIEWS);
     expect(shotOrder(shotsWanted('?shots=1&only=guide-night,guide-day')!)).toEqual(['guide-day', 'guide-night']);
-    expect(shotOrder(SHOTS).slice(-ENDING_VIEWS.length - guide(), -ENDING_VIEWS.length)).toEqual(GUIDE_VIEWS); // the ending's light comes after
+    const order = shotOrder(SHOTS), firstSight = order.indexOf(SIGHT_VIEWS[0]);
+    expect(order.slice(firstSight - guide(), firstSight)).toEqual(GUIDE_VIEWS); // the sights, then the ending's light, come after
+    expect(firstSight).toBeLessThan(order.indexOf('ending'));
   });
 
   test("their clocks: noon on day 1; a third into day 2's dusk, before the gates begin to close; the views' night", () => {
@@ -1759,5 +1869,235 @@ describe("the guide's views: the Today card and its footprint trail by day in th
     expect(home).toContain('gateView(game.world.base.gateEdges, wallsAt(game.world, tp, game.run), GUIDE_GATE_OUT)');
     expect(home).toContain("await guideShown(game, watch, 'home');");
     expect(home).toContain('GATE_NAMES[v.gate]');
+  });
+});
+
+describe("the redesign's sights: the new things in the world, each from its own beat's place, and the movies' frames that show them", () => {
+  const world = createWorld(BENCH_SEED);
+  const spot = { x: 0, z: 0, yaw: 0 };
+  const dist = (a: { x: number; z: number }, b: { x: number; z: number }): number => Math.hypot(a.x - b.x, a.z - b.z);
+  /** The angle between two yaws, 0 to pi. */
+  const apart = (a: number, b: number): number => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  /** A film view's frame at its moment, on the site its view films it at. */
+  const frameOf = (view: SightFilm) => {
+    const film = sightFilm(view, world, BENCH_SEED);
+    return sceneFrame(sceneFor(film.call.id), film.at, { player: film.stand, npc: () => spot, place: () => spot, site: film.call.site ?? {} });
+  };
+  const propOf = (view: SightFilm, id: string): string | undefined => frameOf(view).props.find((p) => p.id === id)?.state;
+
+  test("they come last in SHOTS, those beyond the door after the rest: the first block is shot before the ending's views and the second after them", () => {
+    expect(SHOTS.slice(-sights())).toEqual([...SIGHT_VIEWS, ...BEYOND_VIEWS]);
+    expect(new Set(SHOTS).size).toBe(SHOTS.length);
+    const order = shotOrder(SHOTS);
+    expect(order.slice(-BEYOND_VIEWS.length)).toEqual(BEYOND_VIEWS);
+    expect(order.indexOf(SIGHT_VIEWS.at(-1)!)).toBeLessThan(order.indexOf('ending'));
+    // --only: whatever order they are asked in, a sight before the ending and one beyond the door after it
+    expect(shotOrder(shotsWanted('?shots=1&only=end8-door,ending,husk-rag')!)).toEqual(['husk-rag', 'ending', 'end8-door']);
+    expect(shotOrder(shotsWanted('?shots=1&only=exit-stand,glow-night')!)).toEqual(['glow-night', 'exit-stand']);
+    // the views that go below are the last before the ending: the page's book keeps ending 13 from the first of them on
+    expect(SIGHT_VIEWS.slice(-7)).toEqual(['burrow-start', 'burrow-start-day', 'burrow-sleeper', 'burrow-heart', 'end7-alive', 'end7-dead', 'end7-fire']);
+    const goesBelow = (view: string): boolean => {
+      if (!(view in SIGHT_FILMS)) return view.startsWith('burrow-');
+      const { stand } = sightFilm(view as SightFilm, world, BENCH_SEED);
+      return isBelow(stand.x, stand.z);
+    };
+    expect(SIGHT_VIEWS.map(goesBelow)).toEqual(SIGHT_VIEWS.map((_, i) => i >= SIGHT_VIEWS.length - 7));
+    // a movie that shows the slope is beyond the door; one that does not is not
+    for (const [view, { id }] of Object.entries(SIGHT_FILMS)) {
+      const beyond = sceneFor(id).cues.some((c) => c.kind === 'prop' && c.id === 'beyond');
+      expect((BEYOND_VIEWS as readonly string[]).includes(view), view).toBe(beyond);
+      expect((SIGHT_VIEWS as readonly string[]).includes(view), view).toBe(!beyond);
+    }
+  });
+
+  test('every film view holds its scene inside its length, clear of any fade, on the prop and the line it is named for', () => {
+    for (const view of Object.keys(SIGHT_FILMS) as SightFilm[]) {
+      const { id, at } = SIGHT_FILMS[view];
+      expect(at, view).toBeGreaterThan(0);
+      expect(at, view).toBeLessThan(sceneFor(id).length);
+      expect(frameOf(view).fade, view).toBe(0);
+      expect(frameOf(view).flash, view).toBe(0);
+    }
+    // the box: open, still on gunTaken's first shot, before Ivo sets off
+    const gun = sceneFor('gunTaken');
+    expect(propOf('box-open', 'box')).toBe('open');
+    expect(SIGHT_FILMS['box-open'].at).toBeLessThan(Math.min(gun.camera[1].t, ...gun.marks.map((m) => m.t)));
+    // the garden: the wall's top before the black, then the garden with the black gone
+    const climb = sceneFor('end14');
+    expect(SIGHT_FILMS['garden-climb'].at).toBeGreaterThanOrEqual(climb.camera[1].t);
+    expect(propOf('garden-climb', 'garden')).toBeUndefined();
+    expect(propOf('garden-top', 'garden')).toBe('on');
+    // ending 7: the heart alive, dead with the lights still up, then the base's fire with them down
+    expect(propOf('end7-alive', 'heart')).toBe('alive');
+    expect(propOf('end7-dead', 'heart')).toBe('dead');
+    expect(frameOf('end7-dead').lights).toBe(1);
+    expect(frameOf('end7-fire').lights).toBeLessThan(1);
+    // Rook and Pell: Mara stood in your way with the gun, so she is not at this fire (the stolen-gun line's second blocker).
+    expect(frameOf('end7-fire').actors.map((a) => a.who).sort()).toEqual(['pell', 'rook']);
+    expect(isBelow(frameOf('end7-dead').cam.x, frameOf('end7-dead').cam.z)).toBe(true);
+    expect(isBelow(frameOf('end7-fire').cam.x, frameOf('end7-fire').cam.z)).toBe(false);
+    // ending 8: the house lit through your walk and at her shut door, then her door open, then her line
+    for (const v of ['end8-walk', 'end8-window', 'end8-house'] as const) expect(propOf(v, 'house'), v).toBe('lit');
+    for (const v of ['end8-door', 'end8-line'] as const) expect(propOf(v, 'house'), v).toBe('door');
+    const maker = sceneFor('end8'), cut = maker.camera.find((k) => k.cut)!.t;
+    expect(SIGHT_FILMS['end8-window'].at).toBeLessThan(cut);
+    expect(SIGHT_FILMS['end8-house'].at).toBeGreaterThanOrEqual(cut);
+    expect(frameOf('end8-door').line).toBeNull();
+    expect(frameOf('end8-line').line?.text).toBe('Have you seen them?');
+    expect(frameOf('end8-walk').actors).toHaveLength(MEMORY_PEOPLE.length); // those who walked out, along your way
+    // ending 20: the heart alive, then given, below; then her open door with Hollis before it, her line, and everyone out
+    expect(propOf('end20-heart', 'heart')).toBe('alive');
+    expect(propOf('end20-given', 'heart')).toBe('given');
+    for (const v of ['end20-heart', 'end20-given'] as const) {
+      expect(isBelow(frameOf(v).cam.x, frameOf(v).cam.z), v).toBe(true);
+      expect(propOf(v, 'beyond'), v).toBeUndefined();
+    }
+    for (const v of ['end20-house', 'end20-line', 'end20-out'] as const) {
+      expect(propOf(v, 'house'), v).toBe('door');
+      expect(propOf(v, 'beyond'), v).toBe('on');
+      expect(isBelow(frameOf(v).cam.x, frameOf(v).cam.z), v).toBe(false);
+    }
+    expect(frameOf('end20-line').line?.text).toBe('…There you are.');
+    const back = sceneFor('end20').camera.filter((k) => k.cut).at(-1)!.t;
+    expect(SIGHT_FILMS['end20-line'].at).toBeLessThan(back);
+    expect(SIGHT_FILMS['end20-out'].at).toBeGreaterThan(back);
+  });
+
+  test("each film is set on its own beat's site, the player where the run has them when it plays (the near detail follows the player)", () => {
+    const you = standLayout(world.exit, BENCH_SEED, ALL_HUSKS, []).you;
+    const deep = { heart: heartSpot(), burrow: burrowStart() };
+    const box = sightFilm('box-open', world, BENCH_SEED);
+    expect(box.call).toEqual({ id: 'gunTaken', site: { box: boxSite().spot } });
+    expect(box.stand).toEqual(boxSite().spot);
+    const garden = sightFilm('garden-top', world, BENCH_SEED);
+    expect(garden.call).toEqual({ id: 'end14', site: { site: climbSite(), garden: GARDEN_SPOT } }); // climb.ts:33
+    expect(garden.stand).toEqual(climbSite());
+    const heart = sightFilm('end7-dead', world, BENCH_SEED);
+    expect(heart.call).toEqual({ id: 'end7', site: deep }); // burrow.ts's shootHeart
+    expect(heart.stand).toEqual(heartStand());
+    expect(heart.tp.phase).toBe('night');
+    const maker = sightFilm('end8-door', world, BENCH_SEED);
+    expect(maker.call).toEqual({ id: 'end8', site: { ...exitSites(world.exit), crowd: [...MEMORY_PEOPLE] } }); // everyone out
+    expect(maker.stand).toEqual(you);
+    const back = sightFilm('end20-out', world, BENCH_SEED);
+    expect(back.call).toEqual({ id: 'end20', site: { ...exitSites(world.exit), crowd: MEMORY_PEOPLE.filter((id) => id !== 'hollis'), ...deep } });
+    expect(back.stand).toEqual(heartStand()); // below, at the heart, where touching it leaves you
+    expect(isBelow(back.stand.x, back.stand.z)).toBe(true);
+    // the exit door is down for the two filmed at it, and for no other
+    for (const view of Object.keys(SIGHT_FILMS) as SightFilm[]) expect(sightFilm(view, world, BENCH_SEED).door, view).toBe(['end8', 'end20'].includes(SIGHT_FILMS[view].id));
+    expect(STAND_NEAR).toBeGreaterThan(0);
+    expect(STAND_NEAR).toBeLessThan(10); // short of the front arc
+  });
+
+  test("the burrow's eyes: where you land, a sleeper from along its own passage at a crouch, the heart from the way in; none within a sleeper's reach with the lantern lit", () => {
+    const eyes = belowEyes(), sleepers = sleeperSpots();
+    const cellOf = (p: { x: number; z: number }): number =>
+      burrowCells().findIndex((c) => c.cx === Math.round((p.x - BURROW_ORIGIN.x) / CONFIG.CELL) && c.cy === Math.round((p.z - BURROW_ORIGIN.z) / CONFIG.CELL));
+    for (const [name, eye] of Object.entries(eyes)) {
+      expect(isBelow(eye.x, eye.z), name).toBe(true);
+      expect(cellOf(eye), name).toBeGreaterThanOrEqual(0); // in a cell of the cave
+      for (const b of burrowBoxes(eye.x, eye.z)) expect(eye.x > b.minX && eye.x < b.maxX && eye.z > b.minZ && eye.z < b.maxZ, name).toBe(false); // and in none of its walls
+      const reach = stirRadius({ x: eye.x, z: eye.z, crouched: eye.crouched, sprinting: false, lantern: true });
+      for (const s of sleepers) expect(dist(eye, s), name).toBeGreaterThan(reach); // ending 10 never plays under a view
+    }
+    expect(eyes.start).toEqual({ ...burrowStart(), pitch: 0, crouched: false });
+    // the sleeper's: in the cell joined to its own, along the passage, turned to it and looking down at it from a crouch
+    const s = sleepers[SLEEPER_SHOWN];
+    expect(eyes.sleeper.crouched).toBe(true);
+    expect(linked(cellOf(eyes.sleeper), cellOf(s))).toBe(true);
+    expect(dist(eyes.sleeper, s)).toBeCloseTo(Math.hypot(SLEEPER_BACK, SLEEPER_OFF), 9);
+    expect(eyes.sleeper.yaw).toBeCloseTo(yawToward(eyes.sleeper.x, eyes.sleeper.z, s.x, s.z), 9);
+    expect(eyes.sleeper.pitch).toBeLessThan(0);
+    expect(eyes.sleeper.pitch).toBeCloseTo(Math.atan2(0.3 - CONFIG.CROUCH.eye, dist(eyes.sleeper, s)), 9);
+    // the heart's: heartStand, facing it
+    expect({ x: eyes.heart.x, z: eyes.heart.z, yaw: eyes.heart.yaw }).toEqual(heartStand());
+    expect(eyes.heart.crouched).toBe(false);
+  });
+
+  test('the root wall, the box, the truck, her parts and the sap root: each eye faces its own thing from clear ground', () => {
+    const afternoon: TimePoint = { day: 1, phase: 'day', t: CONFIG.DAY * 0.7 }, next: TimePoint = { ...afternoon, day: 2 };
+    // the root wall over the sealed door: square on, out from its face, in its own cell or (when that is open behind) the next
+    const w = rootWalls(world)[0], walls = wallsAt(world, afternoon, newRun()), root = rootEye(world, walls);
+    expect(w.right).toBe(true);
+    expect(root.yaw).toBe(w.spot.yaw);
+    expect(root.pitch).toBe(ROOT_PITCH.grown); // up its 5 m
+    expect(rootEye(world, walls, true)).toEqual({ ...root, pitch: 0 }); // burnt: level, on the stumps and the soot
+    expect(ROOT_PITCH.grown).toBeGreaterThan(0);
+    const out = dist(root, w.wall), behind = ({ N: 'S', E: 'W', S: 'N', W: 'E' } as const)[w.side];
+    expect(out).toBeCloseTo(canPass(walls, w.cell, behind) ? ROOT_BACK_OPEN : ROOT_BACK, 9);
+    expect(apart(root.yaw, yawToward(root.x, root.z, w.wall.x, w.wall.z))).toBeCloseTo(0, 9);
+    expect(ROOT_BACK).toBeLessThan(CONFIG.CELL - 2 * (CONFIG.CELL / 2 - WALL_FACE) - 0.4); // short of the cell's far wall, with room for the eye
+    expect(worldToCell(root.x, root.z)).toBe(canPass(walls, w.cell, behind) ? neighbor(w.cell, behind) : w.cell);
+    // the box: gunTaken's own first shot, eye and look, so shut and open are one frame; wide, from further back
+    const { at, spot: use } = boxSite(), close = boxEye(), wide = boxEye(true);
+    const first = sceneFrame(sceneFor('gunTaken'), 0, { player: use, npc: () => spot, place: () => spot, site: { box: use } }).cam;
+    expect(close.x).toBeCloseTo(first.x, 9);
+    expect(close.z).toBeCloseTo(first.z, 9);
+    expect(first.y).toBe(CONFIG.PLAYER.eye);
+    expect(close.yaw).toBeCloseTo(yawToward(first.x, first.z, first.lookX, first.lookZ), 9);
+    expect(close.pitch).toBeCloseTo(Math.atan2(first.lookY - first.y, Math.hypot(first.lookX - first.x, first.lookZ - first.z)), 9);
+    expect(dist(use, at)).toBeCloseTo(BOX_STAND, 9);
+    expect(dist(wide, at)).toBeGreaterThan(dist(close, at) + 1);
+    expect(apart(wide.yaw, yawToward(wide.x, wide.z, at.x, at.z))).toBeCloseTo(0, 9);
+    // the truck: off her front left, her whole length in front of the eye
+    const truck = truckEye();
+    expect(dist(truck, TRUCK_HOME)).toBeGreaterThan(HALF_L + HALF_W + 3);
+    expect(truck.x).toBeLessThan(TRUCK_HOME.x - HALF_W); // her left (she faces north: -x)
+    expect(truck.z).toBeLessThan(TRUCK_HOME.z - HALF_L); // ahead of her nose
+    for (const b of BASE_PROPS.map(footprint)) expect(truck.x > b.minX && truck.x < b.maxX && truck.z > b.minZ && truck.z < b.maxZ).toBe(false);
+    // her parts: PART_BACK out through an open side of the part's cell, Lio PART_SIDE to the side, square to the eye's line
+    const maze = wallsAt(world, next, newRun());
+    for (const part of ['wheel', 'battery'] as const) {
+      const p = partEye(world, maze, part), centre = cellCenter(partCell(world, part));
+      expect(p, part).not.toBeNull();
+      expect(dist(p!.eye, centre), part).toBeCloseTo(PART_BACK, 9);
+      expect(dist(p!.beside, centre), part).toBeCloseTo(PART_SIDE, 9);
+      expect((p!.eye.x - centre.x) * (p!.beside.x - centre.x) + (p!.eye.z - centre.z) * (p!.beside.z - centre.z), part).toBeCloseTo(0, 9);
+      const side = DIRS.find((d) => neighbor(partCell(world, part), d) === worldToCell(p!.eye.x, p!.eye.z))!;
+      expect(canPass(maze, partCell(world, part), side), part).toBe(true); // the eye's cell is open to the part's
+      expect(apart(p!.eye.yaw, yawToward(p!.eye.x, p!.eye.z, centre.x, centre.z)), part).toBeCloseTo(0, 9);
+      expect(p!.eye.pitch, part).toBeLessThan(0);
+    }
+    expect(partEye(world, new Uint8Array(EDGE_COUNT).fill(1), 'wheel')).toBeNull(); // shut on every side: no view, never a guess
+    // the sap root: close, on the way to it from the spot it is placed from, looking down on it, Sol to its side
+    const sap = sapEye(), from = placeSpot('forestEdge', 0), rootAt = sapSite();
+    expect(dist(sap.eye, rootAt)).toBeCloseTo(SAP_NEAR, 9);
+    expect(dist(sap.eye, rootAt)).toBeLessThan(dist(from, rootAt)); // nearer than the spot: the wood's branches are behind the eye
+    expect(dist(sap.eye, from) + dist(sap.eye, rootAt)).toBeCloseTo(dist(from, rootAt), 9); // on the line between them
+    expect(sap.eye.pitch).toBeLessThan(-0.5);
+    expect(apart(sap.eye.yaw, yawToward(sap.eye.x, sap.eye.z, rootAt.x, rootAt.z))).toBeCloseTo(0, 9);
+    expect(dist(sap.beside, rootAt)).toBeGreaterThan(1);
+    expect(dist(sap.beside, rootAt)).toBeLessThan(dist(sap.eye, rootAt));
+  });
+
+  test("the views are wired to them: each flag a view sets is the one its beat reads, and every sight's undo puts the story's flags back", () => {
+    const text = source('dev/shots.ts');
+    const sightSrc = text.slice(text.indexOf('const sight = '), text.indexOf('const filmed = '));
+    expect(sightSrc).toContain('const flags = game.people.story.flags, before = { ...flags };');
+    expect(sightSrc).toContain('for (const k of Object.keys(flags)) if (!Object.hasOwn(before, k)) delete flags[k];');
+    expect(sightSrc).toContain("game.peopleSystem.stage('scene', null);");
+    expect(text).toContain('if (burnt) setFlag(game.people, burntFlag(rootWalls(game.world)[0].id), DAY);'); // beats/roots' `burnt`
+    expect(text).toContain("if (fixed) setFlag(game.people, mission('truck'), DAY);"); // story/truck's truckFixed, the day after
+    expect(text).toContain("setFlag(game.people, mission('memlio'), DAY);"); // the fix mission's need, the day before
+    expect(text).toContain("setFlag(game.people, mission('memsol'), DAY);"); // beats/sap's `noted`
+    expect(text).toContain("'burrow-start-day': belowView(AFTERNOON, 'start'),"); // the same eye as burrow-start, by day above
+    const below = text.slice(text.indexOf('const belowView = '), text.indexOf('const exitStandView = '));
+    expect(below.indexOf('await goBelow(game);')).toBeGreaterThan(-1);
+    expect(below.indexOf('game.night.lanternOn = true;')).toBeGreaterThan(below.indexOf('await goBelow(game);')); // lit once below: above, by day, it may not burn
+    const stand = text.slice(text.indexOf('const exitStandView = '), text.indexOf('function views('));
+    expect(stand.indexOf('await release();')).toBeLessThan(stand.indexOf('game.night.standAll(layout.husks);')); // the ending's light and door first
+    expect(stand).toContain('if (game.night.standingCount !== layout.husks.length) throw new Error('); // fewer than twenty is no picture of the stand
+    // a movie the run plays with the player below is gone down for first: the cave is the burrow beat's, not the movie's
+    const film = text.slice(text.indexOf('const filmed = '), text.indexOf('const rootsView = '));
+    expect(film).toContain('below = isBelow(film.stand.x, film.stand.z);');
+    expect(film.indexOf('if (below) await goBelow(game);')).toBeGreaterThan(-1);
+    expect(film.indexOf('if (below) await goBelow(game);')).toBeLessThan(film.indexOf('release = await filmScene(game, film.call, film.at);'));
+    expect(film).toContain('await upAgain(game);');
+    expect(stand).toContain('standLayout(game.world.exit, game.seed, ALL_HUSKS, [])');
+    // the glow keeps the night's own Husks out (jump's `own`) and holds the clock in the glow
+    const glow = text.slice(text.indexOf('const glowView = '), text.indexOf('const belowView = '));
+    expect(glow).toContain('game.timeScale = 0;');
+    expect(glow).toContain('}, true)(game);');
+    expect(text).toContain('if (!own) game.night.clear();');
   });
 });

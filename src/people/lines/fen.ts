@@ -22,6 +22,8 @@ const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal'
 const story = { text: 'You talk to the grey goat more than the others. Why?', when: { notFlag: 'story.fen.1' }, next: 'grey' };
 /** The days just after the rescue ended this way: its mission done within five days, in whatever act that is. */
 const rescued = (outcome: 'home' | 'lost' | 'left'): Cond => ({ rescue: [outcome], within: { flag: mission('rescue'), days: 5 } });
+/** The one day Ivo lies at Juno's after a rescue that ended this way: the day after it, and no other (beats/maptube stands him there only then). */
+const abed = (outcome: 'lost' | 'left'): Cond => ({ ...rescued(outcome), since: { flag: mission('rescue'), days: 1 }, within: { flag: mission('rescue'), days: 1 } });
 
 export const FEN: Script = {
   npc: 'fen',
@@ -218,10 +220,10 @@ export const FEN: Script = {
     // little for the rest. Then her act lines again.
     { text: "Ivo came past the pen with the dawn still on him. Thanked the goats, not me. Typical.", when: rescued('home') },
     { text: "They say you went out after him. I won't say well done. The grey one might.", when: rescued('home') },
-    { text: "They say you found him out there, and he's laid up at Juno's now. More than most would have done. Wipe your boots.", when: rescued('lost') },
+    { text: "They say you found him out there, and he's laid up at Juno's now. More than most would have done. Wipe your boots.", when: abed('lost') },
     { text: "The goats were off their feed the morning Ivo was carried in. They know a bad leg when they smell one.", when: rescued('lost') },
+    { text: "Ivo's at Juno's, and the pen's been quiet since. Whatever you did out there, I'd rather not stir it.", when: abed('left') },
     { text: "I heard you left him, and he crawled to his gate on that leg. I'm not going to say a thing. I'm going to feed the goats.", when: rescued('left') },
-    { text: "Ivo's at Juno's, and the pen's been quiet since. Whatever you did out there, I'd rather not stir it.", when: rescued('left') },
     // The acts.
     { text: "Wayfinders go out past my pen every morning. I used to envy them. Now I just watch which ones come back dirty.", when: { act: [2] } },
     { text: "You've the look of someone who's been out there. Boots off, or stand at the gate.", when: { act: [2] } },

@@ -4,6 +4,7 @@ import { WALL_FACE } from '../core/grid';
 import { hashKey, mulberry32 } from '../core/rng';
 import type { PropView } from '../story/beat';
 import { buildFireFx, setFireLit } from './base/fire';
+import { PLINTH_FACE } from './base/houses';
 import { propLooks } from './cutscene/propLooks';
 import { DEEP_LOOKS } from './deepProps';
 import { glowMaterial, mergeParts, part, partsMaterial, type Part } from './props';
@@ -401,8 +402,9 @@ function rootsParts(key: string, state: RootState): Part[] {
 
 /**
  * The box (stage 6): a strongbox 0.8 m along the wall, 0.5 m high and 0.5 m deep, dark timber banded in iron, a brass
- * lock plate on its front, chained by its back to a staple in the Chart House wall 0.45 m behind its centre. Its lid
- * (the top 0.12 m) is its own mesh, hinged on its back top edge, turned back 100 degrees when open.
+ * lock plate on its front, chained by its back to a staple in the Chart House wall, whose footprint's edge is 0.45 m
+ * behind its centre (story/box's BOX_OUT). Its lid (the top 0.12 m) is its own mesh, hinged on its back top edge, turned
+ * back 100 degrees when open.
  */
 const BOX = { w: 0.8, h: 0.5, d: 0.5, lid: 0.12 } as const;
 const BOX_BODY_H = BOX.h - BOX.lid;
@@ -412,16 +414,24 @@ const BOX_WOOD = 0x4a3424;
 const BOX_IRON = 0x2e2b28;
 const BOX_BRASS = 0x9a8250;
 const BOX_WALL = 0.45;
+/** What the staple is fixed to: the face of the house's stone plinth, this far behind the box's centre (the plate is on it, 0.3 m up). */
+const BOX_STONE = BOX_WALL - PLINTH_FACE;
+/**
+ * The staple's plate: 0.04 m thick, its face 0.03 m in front of the stone's and its back let into the stone, so no face
+ * of it lies in the stone's plane (it would shimmer) and no gap shows behind it.
+ */
+const STAPLE = { t: 0.04, proud: 0.03 } as const;
 const boxBodyParts = (): Part[] => {
   const parts: Part[] = [
     part(box(BOX.w, BOX_BODY_H, BOX.d), BOX_WOOD, [0, BOX_BODY_H / 2, 0]),
     part(box(BOX.w + 0.02, 0.06, BOX.d + 0.02), BOX_IRON, [0, BOX_BODY_H * 0.45, 0]), // the band
     part(box(0.14, 0.14, 0.02), BOX_BRASS, [0, BOX_BODY_H - 0.09, BOX.d / 2 + 0.01]), // the lock plate
-    part(box(0.1, 0.1, 0.02), BOX_IRON, [0, 0.3, -BOX_WALL + 0.01]), // the staple's plate on the wall
+    part(box(0.1, 0.1, STAPLE.t), BOX_IRON, [0, 0.3, -BOX_STONE + STAPLE.proud - STAPLE.t / 2]), // the staple's plate on the stone
   ];
-  // The chain: three links from the box's back to the staple, each long along the way and turned square to the last
-  // (a torus rings the z axis: stretched along x, then turned so x runs along z, standing, or lying for every other).
-  const from = -BOX.d / 2, to = -BOX_WALL + 0.02;
+  // The chain: three links from the box's back to the plate's face, each long along the way and turned square to the
+  // last (a torus rings the z axis: stretched along x, then turned so x runs along z, standing, or lying for every
+  // other). The last link's far end is inside the plate: it never reaches the stone past it.
+  const from = -BOX.d / 2, to = -BOX_STONE + STAPLE.proud;
   for (let i = 0; i < 3; i++) {
     const z = from + ((i + 0.5) / 3) * (to - from), y = 0.22 + ((i + 0.5) / 3) * 0.08;
     const rot: [number, number, number] = i % 2 ? [Math.PI / 2, 0, Math.PI / 2] : [0, Math.PI / 2, 0];

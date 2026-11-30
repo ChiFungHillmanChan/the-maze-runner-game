@@ -41,6 +41,8 @@ function playEverything(a: AudioEngine): void {
   a.breathStop(4);
   a.scream({ x: 20, z: -8 }, { delay: 0.4, pitch: 1.1, length: 1.5 });
   a.murmur({ x: 2, z: -1 }, 0x9e3779b9);
+  a.glow(1);
+  a.glow(0);
   playBase(a);
 }
 
@@ -890,6 +892,103 @@ test('the listener faces forward = (sin yaw, 0, -cos yaw) with up = +y', () => {
     l.forward.forEach((c, i) => expect(c).toBeCloseTo(forward[i]));
     expect(l.up).toEqual([0, 1, 0]);
   }
+});
+
+test("while a scene films the listener is at its eye and the player's ears wait; the film's end puts it back on them (RN-1)", () => {
+  expect(() => new AudioEngine().filmFrom({ x: 1, z: 2, yaw: 0 })).not.toThrow(); // no AudioContext: nothing
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  a.filmFrom(null); // no ears told yet: the listener is left as it is
+  expect(Number.isFinite(a.probe().listener!.x)).toBe(true);
+  a.setListener(2, 3, 0);
+  const built = nodes;
+  a.filmFrom({ x: 300, z: -40, yaw: Math.PI / 2 }); // an ending's movie cuts to the base, facing east
+  expect(a.probe().listener).toMatchObject({ x: 300, z: -40 });
+  a.probe().listener!.forward.forEach((c, i) => expect(c).toBeCloseTo([1, 0, 0][i]));
+  a.setListener(5, 6, Math.PI); // the soundscape's frame, every frame: the film keeps the ears
+  expect(a.probe().listener).toMatchObject({ x: 300, z: -40 });
+  a.filmFrom({ x: 301, z: -40, yaw: Math.PI / 2 }); // the camera moves, and the ears with it
+  expect(a.probe().listener).toMatchObject({ x: 301, z: -40 });
+  a.filmFrom(null);
+  expect(a.probe().listener).toMatchObject({ x: 5, z: 6 }); // back on the player, where they were last told to be
+  a.probe().listener!.forward.forEach((c, i) => expect(c).toBeCloseTo([0, 0, 1][i]));
+  a.setListener(7, 8, 0);
+  expect(a.probe().listener).toMatchObject({ x: 7, z: 8 }); // and the player's again from then on
+  expect(nodes).toBe(built); // it makes no node: nothing sounds for it (ending 6's black stays as silent as it was)
+});
+
+/** The roots' drone as the engine holds it: its level and its two sources, or null while it is silent. */
+const droneOf = (a: AudioEngine) => (a as unknown as { drone: { env: { gain: FakeParam }; sources: FakeNode[] } | null }).drone;
+const callsOf = (n: FakeNode, method: string) => n.calls.filter(([m]) => m === method);
+
+test("the roots' drone lasts as long as the glow: it starts with it, rides its level, and ends when the level is back at 0 (RN-3)", () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  const quiet = nodes;
+  a.glow(0);
+  expect(nodes).toBe(quiet); // no glow: nothing is made
+  a.glow(0.25); // the glow fades in
+  const first = droneOf(a)!;
+  expect(first.sources).toHaveLength(2); // the rumble and the hum
+  for (const src of first.sources) {
+    expect(callsOf(src, 'start')).toHaveLength(1);
+    expect(callsOf(src, 'stop')).toHaveLength(0); // no end of its own: it lasts as long as the glow does
+  }
+  expect(first.env.gain.settles()).toBeCloseTo(0.125);
+  const sounding = nodes;
+  a.glow(1);
+  expect(first.env.gain.settles()).toBeCloseTo(0.5); // the story's glow sound swells to the same
+  const moves = first.env.gain.events.length;
+  for (let i = 0; i < 600; i++) a.glow(1); // a talk holds the clock for ten seconds: it holds, and nothing piles up
+  expect(first.env.gain.events).toHaveLength(moves);
+  expect(nodes).toBe(sounding);
+  a.hushStory(); // a skipped scene's cut is the story sounds': the drone is not one
+  expect(droneOf(a)).toBe(first);
+  a.glow(0.4); // the glow fades out
+  expect(first.env.gain.settles()).toBeCloseTo(0.2);
+  a.glow(0); // and is over, or was cut short (a sleep to dawn)
+  expect(droneOf(a)).toBeNull();
+  expect(first.env.gain.settles()).toBe(0);
+  for (const src of first.sources) expect(callsOf(src, 'stop')).toHaveLength(1);
+  const stopAt = callsOf(first.sources[0], 'stop')[0][1][0] as number;
+  expect(stopAt).toBeGreaterThan(lastCtx.currentTime); // after the fade, so it never clicks
+  expect(stopAt).toBeLessThan(lastCtx.currentTime + 1.5); // and soon: nothing drones on into the morning
+  a.glow(0);
+  expect(nodes).toBe(sounding);
+  a.glow(1); // the next glow: a drone of its own
+  expect(droneOf(a)).not.toBe(first);
+  expect(droneOf(a)!.env.gain.settles()).toBeCloseTo(0.5);
+});
+
+test('a scene hushes the drone and it comes back after; silence() ends it for the rest of that glow (RN-3)', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  a.glow(1);
+  const before = droneOf(a)!;
+  a.glow(1, true); // a scene films
+  expect(droneOf(a)).toBeNull();
+  expect(before.env.gain.settles()).toBe(0);
+  for (const src of before.sources) expect(callsOf(src, 'stop')).toHaveLength(1);
+  a.glow(1, false); // it ends, and the glow goes on
+  const back = droneOf(a)!;
+  expect(back.env.gain.settles()).toBeCloseTo(0.5);
+  // The run is over, or the last bullet's black is up: the drone goes with every other voice, and the frames still
+  // drawn under the black or the end screen, which tell the glow's level as before, do not bring it back.
+  a.silence();
+  expect(droneOf(a)).toBeNull();
+  expect(back.env.gain.settles()).toBe(0);
+  const silent = nodes;
+  a.glow(1);
+  a.glow(1, true); // the ending's movie
+  a.glow(1);
+  expect(droneOf(a)).toBeNull();
+  expect(nodes).toBe(silent);
+  a.glow(0); // that glow is over (or the run is put away: GlowFlow.dispose)
+  a.glow(1); // so the next one sounds
+  expect(droneOf(a)).not.toBeNull();
 });
 
 test('in a suspended context one-shots wait (no pile-up on resume), while the grind pool still follows calls', () => {

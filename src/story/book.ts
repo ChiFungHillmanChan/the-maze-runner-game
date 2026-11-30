@@ -1,9 +1,11 @@
+import { readOwners, type HuskOwner } from '../people/husks';
 import { isWhole, LAST_DAY } from '../people/state';
 import { ENDING_NOS, endingDef, type EndingNo } from './endings';
 
 // The endings book (spec 10.2): which endings this browser has reached, the day each was first reached and how many
 // times. One per browser, kept apart from the save slots, so nothing here knows a slot. Pure: every function returns a
 // new book and never changes the one it was given; reading and writing storage is src/core/save's.
+// It also keeps whose Husks have been shot at the exit (`freed`): what a Husk held is knowledge too (spec 6.2, 10.5).
 
 /** One reached ending: the day it was first reached (1..LAST_DAY) and how many times (1..MAX_TIMES). */
 export interface BookEntry {
@@ -11,8 +13,12 @@ export interface BookEntry {
   times: number;
 }
 
-/** The book: an entry for each ending reached, none for the rest. */
-export type EndingsBook = Partial<Record<EndingNo, BookEntry>>;
+/**
+ * The book: an entry for each ending reached, none for the rest. `freed` is whose Husks have been shot at the exit, in
+ * any game, in Husk order: the journal's People tab then shows what each held (people/husks HUSK_HOLDS). It is absent
+ * while there is nobody, so a book with no such knowledge is stored as it always was.
+ */
+export type EndingsBook = Partial<Record<EndingNo, BookEntry>> & { freed?: readonly HuskOwner[] };
 
 /** The most times the book counts an ending. */
 export const MAX_TIMES = 9999;
@@ -33,6 +39,7 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
  * The book in `raw`, read leniently, the way src/core/save reads a hand-edited or damaged store: anything that is not
  * an object is an empty book; a key that is not an ending's number, an entry that is not an object, or a `firstDay` that
  * is not a whole day 1..LAST_DAY is dropped; `times` is clamped to 1..MAX_TIMES, and read as 1 when missing or not a number.
+ * `freed` keeps the Husk owners it names (readOwners) and drops anything else.
  */
 export function readBook(raw: unknown): EndingsBook {
   const book: EndingsBook = {};
@@ -44,6 +51,8 @@ export function readBook(raw: unknown): EndingsBook {
     const times = typeof t === 'number' && !Number.isNaN(t) ? clamp(Math.floor(t), 1, MAX_TIMES) : 1;
     book[n] = { firstDay: entry.firstDay, times };
   }
+  const freed = readOwners(raw.freed);
+  if (freed.length > 0) book.freed = freed;
   return book;
 }
 
@@ -66,7 +75,14 @@ export function mergeBooks(a: EndingsBook, b: EndingsBook): EndingsBook {
     if (x && y) out[n] = { firstDay: Math.min(x.firstDay, y.firstDay), times: Math.max(x.times, y.times) };
     else if (x || y) out[n] = { ...(x ?? y)! };
   }
+  const freed = readOwners([...(a.freed ?? []), ...(b.freed ?? [])]);
+  if (freed.length > 0) out.freed = freed;
   return out;
+}
+
+/** `book` with `owners`' Husks shot at the exit as well: each once, in Husk order. Nothing is ever lost. */
+export function withFreed(book: EndingsBook, owners: readonly HuskOwner[]): EndingsBook {
+  return mergeBooks(book, { freed: owners });
 }
 
 /** Whether ending `n` is in the book. */
