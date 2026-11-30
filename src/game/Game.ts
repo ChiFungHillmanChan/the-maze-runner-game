@@ -37,11 +37,14 @@ import type { Ending, ExitEndingNo, PropView, StoryRules } from '../story/beat';
 import type { EndingsBook, ReachedEnding } from '../story/book';
 import { endingTitle, type EndingNo } from '../story/endings';
 import { catchEnding } from '../story/husks';
+import { aimAt, aimRay, GUN_RECOIL } from '../story/gun';
 import { remembers, type MissionId } from '../story/ids';
+import { rootBreakables } from '../story/rootWalls';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { boardLines } from '../ui/chartBoard';
 import { debugRequested } from '../ui/controls';
 import { endingCardView } from '../ui/endingView';
+import { gunView } from '../ui/gunHud';
 import { CutsceneOverlay, letterboxPx, type OverlayFrame } from '../ui/cutscene';
 import { DebugOverlay, FrameStats } from '../ui/debug';
 import { hudDay } from '../ui/hud';
@@ -62,7 +65,7 @@ import { findInteraction, type Interaction } from './interact';
 import { HUSK_POOL, NightFlow } from './nightFlow';
 import { pauseKeyLetsGo, viewHeld, type PauseReason } from './pause';
 import { PeopleSystem } from './people';
-import { LOOK_RATE, eyeHeight, followRules, newPlayer, stepPlayer, wakeUp, type PlayerState } from './player';
+import { LOOK_RATE, MAX_PITCH, eyeHeight, followRules, lookOnly, newPlayer, stepPlayer, wakeUp, type PlayerState } from './player';
 import { RunControl } from './runControl';
 import { RunnerSystem } from './runner';
 import {
@@ -107,6 +110,8 @@ const ENDING_LIGHT: TimePoint = { day: 1, phase: 'day', t: 0 };
 const NO_BOXES: BoxSource = () => [];
 /** The exit door sunk with no story behind it (Doors.won): exit ending 2, with nobody on the roll call. */
 const NO_ROLL: Ending = { out: [], stayed: [], lost: [] };
+/** Real seconds to black for the story's `cut` (stage 6): a person shot at the exit is gone when it lifts (spec 10.6). */
+const CUT_FADE = 0.12;
 
 /** What the session (main.ts) hears from a run, and the things a run asks of it. */
 export interface GameHooks {
@@ -400,6 +405,7 @@ export class Game {
         drawGate: (now) => this.opts.graphics.drawDue(now), // the frame-rate limit
         filming: () => this.systems.some((s) => s.filming?.() ?? false),
         exitLive: () => this.storySystem.rules().exitLive,
+        armed: () => this.storySystem.rules().armed, // stage 6: the touch controls' 'aim' set while the gun is up
       }, canvas, opts.touch);
       this.peopleSystem = new PeopleSystem({
         seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
@@ -447,6 +453,15 @@ export class Game {
         names: this.namePrompt(), touch: () => this.control.touch,
         endRun: (n, e) => this.endRun(n, e), rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
         book: () => opts.hooks.book(), reachEnding: (n) => this.reachEnding(n),
+        // Stage 6: a root wall set alight (the breaks are built below, before the first step), the exit's twenty stood
+        // and sunk, and the short cut to black over a person shot.
+        ignite: (id) => this.breaks.ignite(id, false),
+        husks: (list) => {
+          this.night.clear();
+          this.night.standAll(list);
+        },
+        huskDown: (id) => this.night.stand(id, null),
+        cut: () => void this.ui.blackout.start(CUT_FADE, () => {}, null),
       }, this.story);
       this.systems.push(this.storySystem);
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
@@ -462,6 +477,7 @@ export class Game {
         brand: { count: () => this.story.items.swings, spend: () => void (this.story.items.swings = Math.max(0, this.story.items.swings - 1)) },
         remembers: (id) => (id === 'bram' || id === 'cass') && remembers(this.people.story.flags, id),
         audio: this.audio, notify, journalOpen,
+        roots: rootBreakables(this.world), // stage 6: the root walls by the sealed zone, set alight only by the story
       });
       this.systems.push(this.breaks);
       // The mission board's pins, and the Missions tab's, go to the story block; its Close button takes the mouse back
@@ -720,7 +736,11 @@ export class Game {
     const hidden = night.hiddenIn >= 0;
     const free = this.ui.overlayKeys(input) && !hidden;
     const look = LOOK_RATE * this.opts.settings.sensitivity;
-    stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false, crouch: false }, hidden ? NO_BOXES : boxes, dt, look);
+    if (rules.armed) this.stepArmed(input, free, look); // stage 6: the gun up at the exit, the look alone
+    else {
+      stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false, crouch: false }, hidden ? NO_BOXES : boxes, dt, look);
+      this.ui.gun.show(null);
+    }
     night.holdView(this.player);
     const busy = this.ui.pageOverlay.isOpen || this.ui.exitPanel.isOpen || this.doors.escaping;
     if (input.journal && !busy && !hidden) this.ui.toggleJournal(); // no journal from inside the vines
@@ -922,6 +942,23 @@ export class Game {
     this.ui.clockHeld = rules.holdNight;
     followRules(this.player, rules);
     return rules;
+  }
+
+  /**
+   * A step with the gun up at the exit (StoryRules.armed, stage 6): only the look turns, and nobody walks. A press of
+   * `fire` (the left button under the lock, or the touch Fire button) while the gun is up is a shot along the look,
+   * for the story's next batch, and the muzzle kicks the pitch up by GUN_RECOIL. The gun's HUD shows the bullets left
+   * and whose Husk the crosshair is on, from the story's last step (its `hud.gun`); hidden while it has none.
+   */
+  private stepArmed(input: InputFrame, free: boolean, look: number): void {
+    const p = this.player, gun = this.ui.storyView.hud?.gun ?? null;
+    lookOnly(p, input, look);
+    p.noisy = false; // standing still: no sprint carried over into the stand
+    if (input.fire && free && gun !== null) {
+      this.storySystem.fire(p.yaw, p.pitch);
+      p.pitch = Math.min(MAX_PITCH, p.pitch + GUN_RECOIL);
+    }
+    this.ui.gun.show(gun && gunView(gun, aimAt(aimRay(p.x, p.z, p.yaw, p.pitch), gun.targets), this.control.touch));
   }
 
   /**

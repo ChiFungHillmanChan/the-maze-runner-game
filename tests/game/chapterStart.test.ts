@@ -3,11 +3,13 @@ import { CONFIG } from '../../src/config';
 import { loadSlot, saveSlot, type KV, type SaveData } from '../../src/core/save';
 import { chapterSave } from '../../src/game/chapterStart';
 import { startSave } from '../../src/game/runFlow';
+import { burntFlag } from '../../src/people/breakables';
 import { CAST } from '../../src/people/cast';
 import { mapStage } from '../../src/people/runner';
 import { F, heard, mission, outcomeFlag, type ChapterNo } from '../../src/story/ids';
 import { actFor, openMissions } from '../../src/story/missions';
 import { suggestName } from '../../src/story/names';
+import { RIGHT_ROOT } from '../../src/story/rootWalls';
 
 // The save a New Game writes for a later chapter (Decision 16): every earlier chapter done the day before its start day.
 
@@ -75,6 +77,21 @@ test('chapter 4: the code and the way out found, the council next', () => {
   expect(s.coreDoorOpen).toBe(true);
   expect(mapStage(s.runner, s.coreDoorOpen)).toBe(3);
   trustUp(s, 30);
+});
+
+test('chapter 4 (stage 6): the box set and opened, the whisper as trust, the right root wall burnt, the council open on day 40', () => {
+  const s = chapterSave(4, SEED);
+  const flags = s.people.story.flags;
+  for (const f of [F.boxSet, mission('box'), outcomeFlag('whisper', 'trust'), burntFlag(RIGHT_ROOT)]) expect(flags[f], f).toBe(39);
+  expect(s.coreDoorOpen).toBe(true);
+  expect(openMissions(flags, 40)).toContain('council');
+});
+
+test('chapter 3 (stage 6): the box set at the trial, not yet opened', () => {
+  const flags = chapterSave(3, SEED).people.story.flags;
+  expect(flags[F.boxSet]).toBe(19);
+  expect(flags[mission('box')]).toBeUndefined();
+  expect(flags[burntFlag(RIGHT_ROOT)]).toBeUndefined();
 });
 
 describe.each([1, 2, 3, 4] as ChapterNo[])('chapter %i', (ch) => {

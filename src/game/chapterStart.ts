@@ -1,5 +1,6 @@
 import { CONFIG } from '../config';
 import type { SaveData } from '../core/save';
+import { burntFlag } from '../people/breakables';
 import { CAST } from '../people/cast';
 import { cameFlag } from '../people/lives';
 import { becomeRunner, grantForecast } from '../people/runner';
@@ -8,6 +9,7 @@ import { chapterDef } from '../story/chapters';
 import { F, heard, mission, outcomeFlag, type ChapterNo } from '../story/ids';
 import { actFor, MISSIONS, needFlag, needMet } from '../story/missions';
 import { suggestName } from '../story/names';
+import { RIGHT_ROOT } from '../story/rootWalls';
 import { startSave } from './runFlow';
 
 // A New Game started at a later chapter (spec 10.1 and 15; Decision 16): the save a run in that chapter starts from, at
@@ -21,9 +23,13 @@ const TRUST_PER_CHAPTER = 10;
  */
 const CHAPTER_1_FLAGS: readonly string[] = [F.rules, F.test, F.named, F.boxSet];
 const CHAPTER_2_FLAGS: readonly string[] = [F.found, F.help, F.helped, F.home, 'special.mara', 'special.ivo'];
-/** Chapter 3's: Kit's tip, the fragments overheard, both whisperers' pages, and Ewan's fire built. */
+/**
+ * Chapter 3's: Kit's tip, the fragments overheard, both whisperers' pages, Ewan's fire built, and the right root wall
+ * burnt (stage 8's burntFlag, which the root walls' beat reads as the sealed door found).
+ */
 const CHAPTER_3_FLAGS: readonly string[] = [
   F.tip, ...Array.from({ length: CONFIG.OVERHEAR.needed }, (_, i) => heard(i + 1)), F.pageDace, F.pageWren, F.fire, F.built,
+  burntFlag(RIGHT_ROOT),
 ];
 
 /**
