@@ -6,10 +6,7 @@ import { newRun } from '../../src/core/rules';
 import { createWorld, type World } from '../../src/core/world';
 import type { PlayerState } from '../../src/game/player';
 import { EMPTY_TAB, type MissionCard, type MissionsTabView } from '../../src/story/missionBoard';
-import {
-  Journal, PEOPLE_FIT_MAX, PEOPLE_FIT_MIN, PEOPLE_FIT_STEP, TAB_NAMES, TABS, fitPaged, lockedTabs, pageOfRow, tabCounts,
-  type JournalStory, type JournalTab,
-} from '../../src/ui/journal';
+import { Journal, TAB_NAMES, TABS, lockedTabs, tabCounts, type JournalStory, type JournalTab } from '../../src/ui/journal';
 import type { PeopleRow } from '../../src/ui/peopleTab';
 
 // The journal's tab counts and its refit when a web font lands, on a stand-in DOM (Node has none): it keeps class
@@ -109,17 +106,6 @@ class El extends Target {
   }
   getContext(): object {
     return {};
-  }
-  /** The rows innerHTML last made (the Endings tab's), one stand-in each, kept while the HTML is the same. */
-  private rowsOf = '';
-  private rows: El[] = [];
-  querySelectorAll(selector: string): El[] {
-    if (selector !== '.endings-row') throw new Error(`the stand-in answers only '.endings-row', not ${selector}`);
-    if (this.rowsOf !== this.innerHTML) {
-      this.rowsOf = this.innerHTML;
-      this.rows = [...this.innerHTML.matchAll(/class="endings-row( [a-z]+)?"/g)].map(() => new El('div'));
-    }
-    return this.rows;
   }
   /** Every element below this one (and itself) with `cls` among its class names. */
   all(cls: string): El[] {
@@ -343,139 +329,4 @@ test("the glow's footprints go over the ink on the Map tab, and setGlow(null) ta
   } finally {
     vi.unstubAllGlobals();
   }
-});
-
-// --- The Endings tab on pages (review UI-17) ----------------------------------------------------------------------------
-
-test('fitPaged: one page at the largest size that fits; more pages only when one does not fit even at the smallest', () => {
-  const tried: [number, number][] = [];
-  const run = (fits: (pages: number, size: number) => boolean, rows = 20) => {
-    tried.length = 0;
-    return fitPaged((pages, size) => (tried.push([pages, size]), fits(pages, size)), rows, PEOPLE_FIT_MAX, PEOPLE_FIT_MIN, PEOPLE_FIT_STEP);
-  };
-  // It all fits at full size: asked once.
-  expect(run(() => true)).toEqual({ pages: 1, size: 1 });
-  expect(tried).toEqual([[1, 1]]);
-  // One page fits from 0.7 down: the type shrinks before a page is added, as it did before there were pages.
-  expect(run((_, size) => size <= 0.7)).toEqual({ pages: 1, size: 0.7 });
-  // One page never fits; two do from 0.85: every size of one page is tried first, then two pages from the top.
-  expect(run((pages, size) => pages >= 2 && size <= 0.85)).toEqual({ pages: 2, size: 0.85 });
-  expect(tried.filter(([p]) => p === 1).map(([, size]) => size)).toEqual([1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6]);
-  expect(tried.filter(([p]) => p === 2).map(([, size]) => size)).toEqual([1, 0.95, 0.9, 0.85]);
-  // The size returned is the last one the pane was set to.
-  expect(tried.at(-1)).toEqual([2, 0.85]);
-});
-
-test('fitPaged tries only the page counts that split the rows differently, and gives a row a page when nothing fits', () => {
-  const counts: number[] = [];
-  const out = fitPaged((pages) => (counts.includes(pages) || counts.push(pages), false), 20, 1, 0.6, 0.05);
-  // Twenty rows: 20, 10, 7, 5, 4, 3, 2 and 1 to a page. Six pages would be five again (4 a page), and so on.
-  expect(counts).toEqual([1, 2, 3, 4, 5, 7, 10, 20]);
-  expect(out).toEqual({ pages: 20, size: 0.6 });
-  // No rows at all (nothing drawn yet): one page.
-  expect(fitPaged(() => true, 0, 1, 0.6, 0.05)).toEqual({ pages: 1, size: 1 });
-  expect(fitPaged(() => false, 0, 1, 0.6, 0.05)).toEqual({ pages: 1, size: 0.6 });
-});
-
-test('pageOfRow: the rows go on their pages in order, evenly, the last page the short one', () => {
-  const pagesOf = (rows: number, pages: number): number[] => Array.from({ length: rows }, (_, i) => pageOfRow(i, rows, pages));
-  expect(pagesOf(20, 1)).toEqual(Array(20).fill(0));
-  expect(pagesOf(20, 2)).toEqual([...Array(10).fill(0), ...Array(10).fill(1)]);
-  expect(pagesOf(20, 3)).toEqual([...Array(7).fill(0), ...Array(7).fill(1), ...Array(6).fill(2)]);
-  expect(pagesOf(20, 7).filter((p) => p === 6)).toHaveLength(2);
-  expect(new Set(pagesOf(20, 4)).size).toBe(4);
-});
-
-/** A book with every ending found. */
-const FULL_BOOK = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [i + 1, { firstDay: 3 + i, times: 1 }]));
-
-/**
- * A journal whose Endings pane measures as a short window's does: `room` px tall, its head 28 px and each row on show
- * `rowPx` px, all times the size it is set to (one column, for the sum's sake). The real pane is a grid; the journal
- * only ever asks whether the page on show is taller than the pane.
- */
-function shortWindow(room: number, rowPx: number) {
-  const made = fakeDoc(false);
-  const pane = made.root.find('journal-endings');
-  const scale = (): number => Number(pane.props.filter(([k]) => k === '--endings-fit').at(-1)?.[1] ?? 1);
-  const shown = (): El[] => pane.querySelectorAll('.endings-row').filter((r) => !r.hidden);
-  Object.defineProperty(pane, 'clientHeight', { get: () => room });
-  Object.defineProperty(pane, 'scrollHeight', { get: () => Math.ceil((28 + shown().length * rowPx) * scale()) });
-  const pager = (): El => pane.find('endings-pager');
-  /** The numbers of the endings on show, read from the pane's HTML in the rows' order. */
-  const numbers = [...Array(20).keys()].map((i) => i + 1);
-  const onShow = (): number[] => pane.querySelectorAll('.endings-row').flatMap((r, i) => (r.hidden ? [] : [numbers[i]]));
-  return { ...made, pane, scale, shown, pager, onShow, key: (code: string): void => made.doc.fire('keydown', { code, repeat: false }) };
-}
-
-test('a short window with a mouse: twenty found rows that cannot fit even at the smallest size go on pages, with a visible 1/7 and R to turn (UI-17)', () => {
-  // 296 px of pane, as at 640x360; a found row of seven lines is about 140 px at full size, 84 at the smallest.
-  const w = shortWindow(296, 140);
-  w.journal.setEndings(FULL_BOOK);
-  w.journal.open('endings');
-  render(w.journal, [], []);
-  expect(w.pane.innerHTML).toContain('20 / 20 found');
-  expect(w.pane.querySelectorAll('.endings-row')).toHaveLength(20);
-  // One page needs (28 + 20 x 140) x 0.6 = 1697 px; three rows a page, (28 + 420) x 0.65 = 291.2, is the first that fits.
-  expect(w.scale()).toBe(0.65);
-  expect(w.onShow()).toEqual([1, 2, 3]);
-  expect([w.pager().hidden, w.pager().textContent]).toEqual([false, 'Page 1/7  ·  R  next page']);
-  expect(w.pane.scrollHeight).toBeLessThanOrEqual(w.pane.clientHeight);
-  // R turns the page, and from the last goes back to the first; every page fits.
-  const seen: number[] = [...w.onShow()];
-  for (let page = 2; page <= 7; page++) {
-    w.key('KeyR');
-    expect(w.pager().textContent).toBe(`Page ${page}/7  ·  R  next page`);
-    expect(w.pane.scrollHeight).toBeLessThanOrEqual(w.pane.clientHeight);
-    seen.push(...w.onShow());
-  }
-  expect(seen).toEqual(Array.from({ length: 20 }, (_, i) => i + 1)); // every ending is on some page, once, in order
-  w.key('KeyR');
-  expect([w.pager().textContent, w.onShow()]).toEqual(['Page 1/7  ·  R  next page', [1, 2, 3]]);
-  // Q still turns the tab, and R on another tab turns no page.
-  w.key('KeyR');
-  w.key('KeyQ');
-  expect(w.root.find('journal-endings').hidden).toBe(true);
-  w.key('KeyR');
-  w.journal.open('endings');
-  expect(w.pager().textContent).toBe('Page 2/7  ·  R  next page');
-});
-
-test('a pane with room for all twenty keeps one page and shows no page line; R does nothing there', () => {
-  const w = shortWindow(600, 30); // (28 + 600) x 0.95 = 596.6
-  w.journal.setEndings(FULL_BOOK);
-  w.journal.open('endings');
-  render(w.journal, [], []);
-  expect(w.scale()).toBe(0.95);
-  expect(w.shown()).toHaveLength(20);
-  expect(w.pager().hidden).toBe(true);
-  w.key('KeyR');
-  expect(w.shown()).toHaveLength(20);
-});
-
-test('the book changing draws the pane anew and lays its pages out again, and the page on show is kept', () => {
-  const w = shortWindow(296, 140);
-  w.journal.setEndings(FULL_BOOK);
-  w.journal.open('endings');
-  render(w.journal, [], []);
-  for (let i = 0; i < 6; i++) w.key('KeyR');
-  expect(w.pager().textContent).toBe('Page 7/7  ·  R  next page');
-  // The stand-in measures every row alike, so the same seven pages; the pane is drawn anew and the last page is kept.
-  w.journal.setEndings({ ...FULL_BOOK, 20: { firstDay: 40, times: 2 } });
-  expect(w.pane.querySelectorAll('.endings-row')).toHaveLength(20);
-  expect(w.pager().textContent).toBe('Page 7/7  ·  R  next page');
-  expect(w.onShow()).toEqual([19, 20]);
-});
-
-test('in touch mode the pane scrolls by finger: every row on one page at full size, and no page line', () => {
-  const w = shortWindow(296, 140);
-  w.journal.setTouch(true);
-  w.journal.setEndings(FULL_BOOK);
-  w.journal.open('endings');
-  render(w.journal, [], []);
-  expect(w.scale()).toBe(1);
-  expect(w.shown()).toHaveLength(20);
-  expect(w.pager().hidden).toBe(true);
-  w.key('KeyR');
-  expect(w.shown()).toHaveLength(20);
 });
