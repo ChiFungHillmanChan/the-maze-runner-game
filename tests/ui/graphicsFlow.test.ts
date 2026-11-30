@@ -270,6 +270,18 @@ test('when it ends, the mark and the line go, the card names the pick, and the s
   expect(f.title.status).toBe(PEOPLE_FAILED);
 });
 
+test('busyprobe: the dev log line says each chip time\'s k, the draws a frame it was measured at, so a calibration reads it from a first start; the saved record keeps none of it', async () => {
+  const r = await testing();
+  r.flow.firstStart(() => {});
+  r.probes[0].answer([
+    { preset: 'high', ms: 17.08, gpu: true, k: 1 },
+    { preset: 'medium', ms: 5.95, gpu: true, k: 2 },
+  ]);
+  await flush();
+  expect(r.logs).toEqual(['graphics test measured: high 17.08 ms (graphics chip) (k 1), medium 5.95 ms (graphics chip) (k 2)']);
+  expect(r.graphics.settings.auto?.measured).toEqual([{ preset: 'high', ms: 17.08, gpu: true }, { preset: 'medium', ms: 5.95, gpu: true }]);
+});
+
 test('a run starting stops it: the signal aborts and the load test is cancelled', async () => {
   const r = await testing();
   r.flow.stopTests();
@@ -415,6 +427,43 @@ test('R22s: Play before the test measured anything saves nothing, and the run ta
   await flush();
   expect(r.graphics.settings.auto).toBeNull(); // the next load tests again
   expect(r.graphics.presetInForce()).toBe('medium');
+});
+
+test('R22s: the first-start card up while a hidden page stops the load test part-way says it tested this computer so far, and picked for now; the next load\'s finished test says it tested it', async () => {
+  const r = await testing('auto', MAIN_GUESS);
+  r.flow.firstStart(() => {});
+  expect(r.card.text).toBe(TESTING_LINE);
+  r.page.isHidden = true;
+  r.probes[0].answer([{ preset: 'high', ms: 30, gpu: false }, { preset: 'medium', ms: 16, gpu: false, cut: true }]);
+  await flush();
+  expect(r.graphics.settings.auto).toMatchObject({ preset: 'medium', confirm: true, stopped: true });
+  expect(r.card.text).toBe(`We tested this computer so far: ${CHIP}. We picked Medium for now.`);
+  // Another chip's stopped record is not this computer's: nothing measured here.
+  const other = rig();
+  other.graphics.setAuto({ renderer: 'ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)', preset: 'low', measured: [{ preset: 'low', ms: 30, cut: true }], confirm: true, stopped: true, look: PROBE_LOOK });
+  other.flow.armLoadTest(false);
+  other.flow.firstStart(() => {});
+  expect(other.card.text).toMatch(/^We couldn't test this computer yet, so we picked \w+ for now\.$/);
+  // The next load: the card says so far until its confirming test, finished, says it tested and picked.
+  const saved = { renderer: NVIDIA, preset: 'medium' as const, measured: [{ preset: 'high' as const, ms: 30 }, { preset: 'medium' as const, ms: 16, cut: true as const }], confirm: true as const, stopped: true as const, look: PROBE_LOOK };
+  expect(r.graphics.settings.auto).toEqual(saved);
+  const before = rig('auto', MAIN_GUESS);
+  before.graphics.setAuto(saved);
+  before.flow.armLoadTest(false);
+  before.flow.firstStart(() => {});
+  expect(before.card.text).toBe(`We tested this computer so far: ${CHIP}. We picked Medium for now.`);
+  const next = rig('auto', MAIN_GUESS);
+  next.graphics.setAuto(saved);
+  next.flow.armLoadTest(true);
+  next.settleQuiet();
+  await flush();
+  next.idle();
+  next.flow.firstStart(() => {});
+  expect(next.card.text).toBe(TESTING_LINE);
+  next.probes[0].answer([{ preset: 'high', ms: 30, gpu: false }, { preset: 'medium', ms: 16, gpu: false }]);
+  await flush();
+  expect(next.graphics.settings.auto?.stopped).toBeUndefined();
+  expect(next.card.text).toBe(`We tested this computer: ${CHIP}. We picked Medium.`);
 });
 
 test('R22s: a hidden page stopping the load test keeps what it measured, and it is not run again when shown; with nothing measured it is (R22f)', async () => {
