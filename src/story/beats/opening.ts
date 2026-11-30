@@ -1,11 +1,11 @@
 import { CAST, type NpcId } from '../../people/cast';
-import { hasFlag } from '../../people/state';
+import { hasFlag, setFlag } from '../../people/state';
 import type { Beat, StoryCtx, StoryCue } from '../beat';
 import { F, mission } from '../ids';
 import { completeMission, missionStatus } from '../missions';
 import { OPENING_SCENES } from '../scenes/opening';
 import { personTarget, targetSlot } from '../targets';
-import { newTour, stepTour, tourRoute, type TourState } from '../tour';
+import { TOUR_STOPS, newTour, stepTour, tourRoute, type TourState } from '../tour';
 
 // Beats 1 and 2 (the trailer, then the arrival and Rook's tour): the scene system's proof. Trailer, arrival, then
 // Rook's talk; the rules mark the arrival done; the tour is his walk round the base once he has offered it.
@@ -52,11 +52,21 @@ function openingBeat(): Beat {
   };
 }
 
+/** Flag: the tour reached its last stop. */
+export const TOUR_DONE = 'tour.done';
+/** Flag: the day Rook last offered an unfinished tour again. */
+export const TOUR_ASKED = 'tour.asked';
+/** What Rook says as he offers an unfinished tour again, on a later day. */
+export const TOUR_AGAIN_LINE = "There's light left. Walk with me, and I'll show you the rest of the place.";
+/** Metres from Rook within which he offers an unfinished tour again. */
+export const TOUR_AGAIN_REACH = 4;
+
 /**
- * Rook's tour. It runs in the daytime of the day his talk set `rook.tour` (a flag from an earlier day is a finished tour,
- * so a reload on the next day never restarts it). He guides leg by leg: a stop's line plays once you are both there; the
- * last stop, walking off, or the end of the day ends it. Dusk ends it for good: the day phase never comes back on the same
- * day, so a dusk save's Continue finds the tour over and Rook is let go for the night.
+ * Rook's tour. It runs in the daytime of the day `rook.tour` was set (by his talk, or by his offer again). He guides leg
+ * by leg: a stop's line plays once you are both there; the last stop, walking off, or the end of the day ends it. Dusk
+ * ends it for that day: the day phase never comes back on the same day, so a dusk save's Continue finds the tour over
+ * and Rook is let go for the night. A tour that never reached its last stop is not lost: on a later day, by day, before
+ * the runner test is passed, Rook offers it again (once a day) when you come up to him, and it starts afresh.
  */
 function tourBeat(): Beat {
   let tour: { day: number; state: TourState } | null = null;
@@ -66,14 +76,28 @@ function tourBeat(): Beat {
     if (c.tp.phase !== 'day') tour.state.over = true;
     return tour.state.over ? null : tour.state;
   };
+  /** On a later day, an unfinished tour offered again as you come up to Rook: it starts now, from the first stop. */
+  const offerAgain = (c: StoryCtx, rook: { x: number; z: number } | null, out: StoryCue[]): void => {
+    const flags = c.people.story.flags, day = c.tp.day, begun = flags[F.tour];
+    if (begun === undefined || begun >= day || hasFlag(c.people, TOUR_DONE) || flags[TOUR_ASKED] === day) return;
+    if (c.tp.phase !== 'day' || c.talking !== null || c.runner.passedOn !== null || rook === null) return;
+    if (Math.hypot(rook.x - c.player.x, rook.z - c.player.z) > TOUR_AGAIN_REACH) return;
+    setFlag(c.people, TOUR_ASKED, day);
+    setFlag(c.people, F.tour, day);
+    out.push({ kind: 'say', who: 'rook', text: TOUR_AGAIN_LINE });
+  };
   return {
     id: 'tour',
     step(c, _inputs, out: StoryCue[]) {
-      const state = live(c);
-      if (!state) return;
       const rook = c.poses.find((p) => p.id === 'rook' && p.onStage) ?? null;
+      const state = live(c);
+      if (!state) {
+        offerAgain(c, rook, out);
+        return;
+      }
       const line = stepTour(state, c.player, rook, c.dt);
       if (line !== null) out.push({ kind: 'say', who: 'rook', text: line });
+      if (state.over && state.stop >= TOUR_STOPS.length) setFlag(c.people, TOUR_DONE, c.tp.day);
     },
     stage(c) {
       const state = live(c);

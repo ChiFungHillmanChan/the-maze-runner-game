@@ -131,6 +131,7 @@ vi.mock('../../src/ui/chartBoard', async (orig) => {
 vi.mock('../../src/ui/journal', async (orig) => ({ ...(await orig<object>()), Journal: fakes.Journal }));
 vi.mock('../../src/ui/exitPanel', async (orig) => ({ ...(await orig<object>()), ExitPanel: fakes.Stub }));
 vi.mock('../../src/ui/dialogue', async (orig) => ({ ...(await orig<object>()), DialoguePanel: fakes.Stub }));
+vi.mock('../../src/ui/nameTags', async (orig) => ({ ...(await orig<object>()), NameTags: fakes.Stub }));
 vi.mock('../../src/ui/overlays', async (orig) => ({ ...(await orig<object>()), PageOverlay: fakes.Stub, Fade: fakes.Stub, Blackout: fakes.Stub }));
 
 const TP: TimePoint = { day: 1, phase: 'day', t: 10 };

@@ -11,10 +11,10 @@ import { SHAFT_DEPTH } from '../../src/render/shaft';
 import { placeSpot } from '../../src/people/places';
 import type { NpcPose } from '../../src/people/routine';
 import { hasFlag, livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
-import { newRunner } from '../../src/people/runner';
+import { becomeRunner, newRunner } from '../../src/people/runner';
 import type { StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { runBeats } from '../../src/story/beats';
-import { makeOpeningBeats } from '../../src/story/beats/opening';
+import { TOUR_AGAIN_LINE, TOUR_AGAIN_REACH, TOUR_DONE, makeOpeningBeats } from '../../src/story/beats/opening';
 import { F, mission } from '../../src/story/ids';
 import { missionStatus } from '../../src/story/missions';
 import { checkScene, sceneEnd, sceneFrame, type AnchorCtx, type Scene, type SceneProbe } from '../../src/story/scene';
@@ -33,13 +33,14 @@ interface Rig {
   people: PeopleState;
   player: { x: number; z: number };
   rook: { x: number; z: number } | null;
+  runner?: ReturnType<typeof newRunner>;
 }
 const rig = (over: Partial<Rig> = {}): Rig => ({ day: 1, phase: 'day', people: livePeople(newPeople()), player: { ...SPAWN }, rook: null, ...over });
 const ctxOf = (r: Rig, dt = 1): StoryCtx =>
   ({
     tp: { day: r.day, phase: r.phase, t: 0 }, dt, people: r.people, story: newStory(),
     player: { ...r.player, yaw: 0, cell: 0, crouched: false, sprinting: false, hidden: false, inBase: true },
-    poses: r.rook ? [pose('rook', r.rook.x, r.rook.z)] : [], talking: null,
+    poses: r.rook ? [pose('rook', r.rook.x, r.rook.z)] : [], talking: null, runner: r.runner ?? newRunner(),
   }) as unknown as StoryCtx;
 const step = (beats: ReturnType<typeof makeOpeningBeats>, r: Rig, inputs: StoryInput[] = [], dt = 1) => runBeats(beats, ctxOf(r, dt), inputs);
 const kinds = (cues: readonly StoryCue[]) => cues.map((c) => (c.kind === 'scene' ? `scene:${c.id}` : c.kind === 'talk' ? `talk:${c.npc}` : c.kind));
@@ -437,6 +438,55 @@ test('the tour ends at dusk and lets Rook go; a dusk save with the tour unfinish
     expect(guide(out), phase).toBeUndefined();
     expect(out.cues.filter((c) => c.kind === 'say'), phase).toEqual([]);
   }
+});
+
+test('an unfinished tour is not lost: on a later day, by day, Rook offers it again once as you come up to him, and it runs afresh', () => {
+  const guide = (out: ReturnType<typeof step>) => out.stage.find((x) => x.id === 'rook');
+  const says = (out: ReturnType<typeof step>) => out.cues.flatMap((c) => (c.kind === 'say' ? [c.text] : []));
+  const r = toursOn(); // begun on day 1, cut off by the dusk before its last stop
+  r.day = 2;
+  r.rook = { ...placeSpot('cage', 0) };
+  r.player = { x: r.rook.x + TOUR_AGAIN_REACH + 1, z: r.rook.z };
+  const beats = makeOpeningBeats();
+  expect([guide(step(beats, r)), says(step(beats, r))]).toEqual([undefined, []]); // too far off: nothing
+  r.player = { x: r.rook.x + TOUR_AGAIN_REACH - 1, z: r.rook.z };
+  const offered = step(beats, r);
+  expect(says(offered)).toEqual([TOUR_AGAIN_LINE]);
+  expect(r.people.story.flags[F.tour]).toBe(2);
+  expect(guide(step(beats, r))?.role.kind).toBe('guide'); // he leads again, toward the first stop
+  // Walk away: it ends for today, and is not offered again today.
+  r.player = { x: r.rook.x + ESCORT.tourLeave + 2, z: r.rook.z };
+  for (let s = 0; s < 6; s++) step(beats, r);
+  r.player = { x: r.rook.x + 1, z: r.rook.z };
+  expect([guide(step(beats, r)), says(step(beats, r))]).toEqual([undefined, []]);
+  // The next day, once more; at dusk, never.
+  r.day = 3;
+  r.phase = 'dusk';
+  expect(says(step(beats, r))).toEqual([]);
+  r.phase = 'day';
+  expect(says(step(beats, r))).toEqual([TOUR_AGAIN_LINE]);
+  // A tour that reached its last stop is done for good, and a runner is past it.
+  const finished = toursOn();
+  setFlag(finished.people, TOUR_DONE, 1);
+  Object.assign(finished, { day: 2, rook: { ...placeSpot('cage', 0) }, player: { ...placeSpot('cage', 0) } });
+  expect(says(step(makeOpeningBeats(), finished))).toEqual([]);
+  const runner = newRunner();
+  becomeRunner(runner, 2, 25);
+  const past = toursOn();
+  Object.assign(past, { day: 3, rook: { ...placeSpot('cage', 0) }, player: { ...placeSpot('cage', 0) }, runner });
+  expect(says(step(makeOpeningBeats(), past))).toEqual([]);
+});
+
+test('the tour marks itself done at its last stop', () => {
+  const beats = makeOpeningBeats();
+  const r = toursOn();
+  for (let i = 0; i < TOUR_STOPS.length; i++) {
+    expect(hasFlag(r.people, TOUR_DONE), `before stop ${i}`).toBe(false);
+    r.rook = { ...stopSpot(i) };
+    r.player = { ...stopSpot(i) };
+    step(beats, r);
+  }
+  expect(hasFlag(r.people, TOUR_DONE)).toBe(true);
 });
 
 test("the guide's place while the arrival is open is Rook where he stands, in the beat's own target, rewritten each step (guide review M6)", () => {

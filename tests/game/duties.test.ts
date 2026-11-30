@@ -297,7 +297,7 @@ describe('DutySystem (game/duties)', () => {
     r.frame({ interact: true }, 'duty', 'bed4');
     r.sys.onClock({ type: 'phase', phase: 'night', day: 1 });
     expect(r.sys.runner.run).toBeNull();
-    expect(r.toasts.at(-1)).toBe('The work stops for the night.');
+    expect(r.toasts.at(-1)).toBe('The work stops for the night. You can do it again tomorrow.');
     expect(r.sys.anchors({ day: 1, phase: 'night', t: 5 })).toEqual([]); // and nothing offers work until morning
     expect(r.people.beds[3].stage).toBe('bare');
     // Planting field 3 fetches seed from the store, across the base: half way there is not walking away.

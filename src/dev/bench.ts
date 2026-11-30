@@ -684,7 +684,7 @@ interface FilmSet {
 /**
  * Where and when the story phase films `id`, as its beat plays it, on the sites dev/shots' views shoot: the clock, the
  * scene's call with the beat's own site, and where the player stands.
- * - The trailer at a New Game's start (continueTime: day 1's morning), the player at SPAWN by the hatch.
+ * - The trailer at a New Game's start (continueTime: day 1's afternoon), the player at SPAWN by the hatch.
  * - The rest at nightfall. The burn staged as husk-burns stages it (shots' burnStage): the trap in the dead end nearest
  *   the north gate, a Husk held in its fire, the player at the scene's eye behind it; its first burn, the one that drops
  *   a core (fire.ts passes `site` then).

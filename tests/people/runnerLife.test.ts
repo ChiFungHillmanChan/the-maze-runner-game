@@ -110,12 +110,12 @@ describe("a runner's life, day by day", () => {
 
   const morning = (day: number): Morning => lived[day - 1];
 
-  test('the test is offered from day 6, and passing it in 24 s is well inside its limit', () => {
-    expect(PASS_DAY).toBe(6);
+  test('the test is offered from day 2, and passing it in 24 s is well inside its limit', () => {
+    expect(PASS_DAY).toBe(2);
     expect(PASS_SECONDS).toBeLessThan(CONFIG.RUNNER_TEST.limit);
   });
 
-  test('days 1-5 are stage 0: no map, no runner, no forecast', () => {
+  test('the days before the pass are stage 0: no map, no runner, no forecast', () => {
     for (const day of days(1, PASS_DAY - 1)) {
       const m = morning(day);
       expect(m.status).toBe('none');
@@ -127,7 +127,7 @@ describe("a runner's life, day by day", () => {
     expect(mapStage(newRunner(), true)).toBe(0); // the core door open gives no map to a player who has not passed
   });
 
-  test("the player passes on day 6: the map is theirs by day 7's dawn, first run on day 7, running from day 8", () => {
+  test("the player passes on day 2: the map is theirs by day 3's dawn, first run on day 3, running from day 4", () => {
     expect(morning(PASS_DAY).status).toBe('none'); // the morning of the pass day: not passed yet
     expect(saveBy[PASS_DAY - 1].runner.passedOn).toBeNull();
     expect(saveBy[PASS_DAY].runner).toEqual({ passedOn: PASS_DAY, best: PASS_SECONDS, forecast: 0 });
@@ -135,7 +135,7 @@ describe("a runner's life, day by day", () => {
     expect(morning(PASS_DAY + 1).board.forecast).toEqual([]); // stage 1: the coming night only
   });
 
-  test('day 7 is the first run: the player and Mara, together on zone A', () => {
+  test('day 3 is the first run: the player and Mara, together on zone A', () => {
     const m = morning(PASS_DAY + 1);
     expect(m.status).toBe('first');
     expect(zoneOf(m.rota, 'player')).toBe(ZONE_A);
@@ -143,7 +143,7 @@ describe("a runner's life, day by day", () => {
     expect(m.rota.entries.filter((e) => e.zone === ZONE_A).map((e) => e.who)).toEqual(['player', 'mara']);
   });
 
-  test("from day 8 the player runs, one zone goes unrun each day until Ivo is lost, and the player's zone moved last night when any did", () => {
+  test("from day 4 the player runs, one zone goes unrun each day until Ivo is lost, and the player's zone moved last night when any did", () => {
     for (const day of days(PASS_DAY + 2, LAST)) {
       const m = morning(day);
       expect(m.status).toBe('runs');

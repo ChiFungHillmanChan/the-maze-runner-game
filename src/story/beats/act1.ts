@@ -2,7 +2,7 @@ import { CONFIG } from '../../config';
 import type { World } from '../../core/world';
 import { cellCenter, worldToCell } from '../../core/grid';
 import { isYard } from '../../core/sectors';
-import { CAST } from '../../people/cast';
+import { CAST, type NpcId } from '../../people/cast';
 import { runnerStatusOn } from '../../people/runner';
 import { CHART_BOARD, COURSE } from '../../people/runnerPlaces';
 import { SPECIALS, applyTrust, hasFlag, setFlag, specialNews, type TrustChange } from '../../people/state';
@@ -89,14 +89,51 @@ function firstNightBeat(): Beat {
   };
 }
 
-/** Beat 4: three different duty partners earn your place. */
+/** The people a duty has worked beside so far (`duty.<npc>`, a bandage's patient among them). */
+const partnersOf = (c: StoryCtx): string[] =>
+  Object.keys(flagsOf(c)).filter((f) => f.startsWith(DUTY) && CAST_IDS.has(f.slice(DUTY.length))).map((f) => f.slice(DUTY.length));
+
+/** The duty partners, each once (Bram has two duties), and what working beside each is, for the guide's step. */
+export const PLACE_WORK: readonly { npc: NpcId; work: string }[] = [
+  { npc: 'bram', work: 'farm or cut wood' },
+  { npc: 'tamsin', work: 'cook at the cookhouse' },
+  { npc: 'juno', work: 'pick herbs or bandage at the healer' },
+  { npc: 'ewan', work: 'build at the workshop' },
+  { npc: 'fen', work: 'look after the goats' },
+];
+
+/**
+ * Beat 4: three different duty partners earn your place. For the guide while it is open: the nearest partner not yet
+ * worked beside who stands in the Yard, and the step says what to do with them and how many are done.
+ */
 function placeBeat(): Beat {
+  const placeAt = targetSlot('place');
+  const shown = { x: 0, z: 0, label: '', mission: 'place' as const, step: '' };
   return {
     id: 'act1.place',
     step(c) {
       if (isDone(c, 'place')) return;
-      const partners = Object.keys(flagsOf(c)).filter((f) => f.startsWith(DUTY) && CAST_IDS.has(f.slice(DUTY.length)));
-      if (partners.length >= CONFIG.STORY.placePartners) completeMission(c.people, 'place', dayOf(c));
+      if (partnersOf(c).length >= CONFIG.STORY.placePartners) completeMission(c.people, 'place', dayOf(c));
+    },
+    hud(c) {
+      // By day only: work stops for the night, so the card keeps the plain objective then.
+      if (c.tp.phase !== 'day' || missionStatus('place', flagsOf(c), dayOf(c)) !== 'open') return {};
+      const done = partnersOf(c);
+      let work: string | null = null, nearest = Infinity;
+      for (const p of PLACE_WORK) {
+        if (done.includes(p.npc) || !personTarget(c, p.npc, placeAt)) continue;
+        const d = Math.hypot(placeAt.x - c.player.x, placeAt.z - c.player.z);
+        if (d >= nearest) continue;
+        nearest = d;
+        work = p.work;
+        shown.x = placeAt.x;
+        shown.z = placeAt.z;
+        shown.label = placeAt.label;
+      }
+      if (work === null) return {};
+      const count = Math.min(done.length, CONFIG.STORY.placePartners);
+      shown.step = `Work beside ${shown.label}: ${work} (${count} / ${CONFIG.STORY.placePartners} people)`;
+      return { target: shown };
     },
   };
 }

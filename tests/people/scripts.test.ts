@@ -67,7 +67,7 @@ test('checkScript over all 18 scripts takes at most 3 s (median of 3 runs)', () 
  */
 const SEEDED: Record<NpcId, SeededRow> = {
   rook: { few: [39, 'ebb47661'], many: [39, '3d7a59b9'], end: [39, '345d2034'], none: [1, '858a3cb3'] },
-  mara: { few: [23, '4cf5aa88'], many: [23, '0e30a43c'], end: [23, '12968d7d'], none: [1, '858a3cb3'] },
+  mara: { few: [23, '44a1a8d1'], many: [23, '4033c771'], end: [23, '4feb5a10'], none: [1, '858a3cb3'] },
   ivo: { few: [36, '77c318f4'], many: [36, '61c614bc'], end: [36, 'b5872168'], none: [1, '858a3cb3'] },
   cass: { few: [34, 'd6ffdbb8'], many: [34, '16f26f18'], end: [34, 'ba27a862'], none: [1, '858a3cb3'] },
   oren: { few: [35, 'fd64fc3d'], many: [35, '807e5d0d'], end: [35, '36128c8c'], none: [1, '858a3cb3'] },

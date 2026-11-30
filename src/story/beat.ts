@@ -148,6 +148,8 @@ export interface StoryTarget {
   z: number;
   label: string;
   mission?: MissionId;
+  /** What the guide's card says to do there, in place of the mission's objective (Earn your place: who, and what). */
+  step?: string;
 }
 
 /** What the HUD's story lines say. The test's timer is Phase 3's run line. */

@@ -3,7 +3,7 @@ import type { Effect, Script } from '../talk';
 
 // Mara, the lead runner (spec §6.2): blunt, and she respects only speed and nerve. She is out through the north gate
 // from breakfast until the runners come home. The common set, plus the one question she asks everyone new: how fast
-// are you? Her story starts with the stone she taps to keep time. Then the story's own: the test she sets from day 6,
+// are you? Her story starts with the stone she taps to keep time. Then the story's own: the test she sets from day 2,
 // the first run she offers the day after the pass, her word on your name, and how she speaks of the rescue.
 
 const met: Effect[] = [{ flag: 'met.mara' }, { trust: 'intro' }];
@@ -24,10 +24,10 @@ export const MARA: Script = {
     // The first run: the day after the pass (the signal is hers to send that day only), while it is not done.
     // By day only: she waits at the gate in the morning, and the beat turns the run down after dark.
     { when: { since: { flag: 'm.test', days: 1 }, within: { flag: 'm.test', days: 1 }, notFlag: 'm.firstrun', phase: ['day'] }, node: 'firstRun' },
-    // The test, from day 6, once you have earned a place: five days after the trailer, which a new game completes on day 1,
-    // so day 6 whenever she was first met. Said as days since the trailer, because a day range would make the script's walk
-    // ten times longer. Hers to set; the post stays bare until she has.
-    { when: { since: { flag: 'm.trailer', days: 5 }, flag: 'm.place', notFlag: 'mara.test' }, node: 'testOffer' },
+    // The test, from RUNNER_TEST.day, once you have earned a place: that many days less one after the trailer, which a new
+    // game completes on day 1, so the test's day whenever she was first met. Said as days since the trailer, because a day
+    // range would make the script's walk ten times longer. Hers to set; the post stays bare until she has.
+    { when: { since: { flag: 'm.trailer', days: CONFIG.RUNNER_TEST.day - 1 }, flag: 'm.place', notFlag: 'mara.test' }, node: 'testOffer' },
     { when: { within: { flag: 'name', days: CONFIG.STORY.greetDays }, notFlag: 'greeted.mara' }, node: 'greeting' },
     // The personal story, in turn: offered at her next talk until it is taken up.
     { when: { trust: [2, 3], flag: 'story.mara.1', notFlag: 'story.mara.2' }, node: 'trainedOffer', everyday: true },

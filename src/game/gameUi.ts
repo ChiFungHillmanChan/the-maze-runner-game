@@ -28,6 +28,7 @@ import { peopleRows, type PeopleRow } from '../ui/peopleTab';
 import { TaskHud } from '../ui/taskHud';
 import { TouchSource } from '../ui/touchControls';
 import { arrowIndex, guideFor, trailLeads, whereMetres, whereText, type DutyGuideView, type Guide, type GuideTarget } from './guide';
+import { NameTags } from '../ui/nameTags';
 import { guidePath, pathLength } from './guidePath';
 import type { InputFrame } from './input';
 import type { Interaction } from './interact';
@@ -184,6 +185,8 @@ export class GameUi {
   readonly board: ChartBoardPanel;
   /** A conversation's lines and replies. */
   readonly dialogue: DialoguePanel;
+  /** Each person's name over their head. */
+  readonly nameTags: NameTags;
   /** The running duty task: what it asks, and how far along it is. */
   readonly taskHud: TaskHud;
   /** Sleeping and being caught: time stands still under it. */
@@ -263,6 +266,7 @@ export class GameUi {
   constructor(uiRoot: HTMLElement, private readonly r: UiRun, onEscape: () => void, onWrongCode: () => void) {
     const doc = uiRoot.ownerDocument;
     this.root = uiRoot.appendChild(Object.assign(doc.createElement('div'), { className: 'game-ui' }));
+    this.nameTags = new NameTags(this.root); // first, so every panel and overlay draws over the names
     this.root.append(Object.assign(doc.createElement('div'), { className: 'crosshair' }));
     this.touchSource = new TouchSource(this.root);
     this.hud = new Hud(this.root);

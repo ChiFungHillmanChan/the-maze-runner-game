@@ -22,6 +22,11 @@ export const CONFIG = {
   DUSK: 60,
   NIGHT: 150,
   DAWN: 15,
+  /**
+   * A New Game starts day 1 this many seconds into its day phase, in the afternoon: the cage, Rook and his tour take
+   * about two and a half minutes, then there is time for one duty and supper before the first dusk (no dead first day).
+   */
+  FIRST_DAY_START: 300,
   GATE_CLOSE: 15,
   /** Night times of the three wall waves: wave 1, the big shift, at nightfall; waves 2 and 3 settle tonight's zones. */
   WAVE_TIMES: [0, 75, 135],
@@ -306,7 +311,7 @@ export const CONFIG = {
    * `armFor` s from the start post, which answers within `reach` m.
    */
   RUNNER_TEST: {
-    day: 6, limit: 27, fromWall: 3.7, startIn: 6.7, flags: [-30, 10, 30], halfWidth: 3.5, stray: 5, armFor: 20, reach: 2.2,
+    day: 2, limit: 27, fromWall: 3.7, startIn: 6.7, flags: [-30, 10, 30], halfWidth: 3.5, stray: 5, armFor: 20, reach: 2.2,
     slamShare: 0.4,
   },
 

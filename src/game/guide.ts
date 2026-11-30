@@ -84,6 +84,18 @@ export interface DutyGuideView {
   start: { x: number; z: number; station: StationId; prompt: string } | null;
   /** Where the duty board is read. */
   board: Pt;
+  /** What free time can offer now, for the card when nothing else does (freeTime); none, the card's plain line. */
+  free?: FreeView;
+}
+
+/** What free time can offer the player now (DutySystem.guideView). */
+export interface FreeView {
+  /** The next meal still to eat today: on now (`in` 0) or `in` seconds away, at the serving table; null for none. */
+  meal: { in: number; x: number; z: number } | null;
+  /** Someone lying hurt at the healer's, to bandage: their name and the healer's door; null for nobody. */
+  hurt: { name: string; x: number; z: number } | null;
+  /** People already met, about in the Yard, not yet talked to today. */
+  untalked: number;
 }
 
 export interface GuideInput {
@@ -114,6 +126,10 @@ const RUN_TITLE = 'Your run';
 const RUN_DONE = 'Run done';
 const FREE_TITLE = 'Free time';
 const FREE_STEP = 'Talk to people, eat, or rest';
+const SLEEP_STEP = 'Sleep on your bedroll in the shelter once the Husks have screamed';
+const FIRE_STEP = 'Sit by the campfire with the others';
+const MEAL_NOW = 'Eat at the cookhouse: E at the serving table';
+const REST_STEP = 'Explore the base, or rest';
 
 /**
  * Each task step as the card says it, beside its own prompt (people/tasks): `{at}` is where the step is done and
@@ -265,11 +281,37 @@ function fromMission(i: GuideInput): Guide | null {
   const pointed = t?.mission !== undefined && missionStatus(t.mission, i.flags, day) === 'open' ? t.mission : null;
   const id = pointed ?? firstOpen(i.flags, day);
   if (id === null) return null;
-  return { title: titleOf(id), label: 'Today', steps: one(OBJECTIVES[id]), how: null, target: pointed === id ? plain(t) : null, source: 'mission' };
+  const step = pointed === id && t?.step ? t.step : OBJECTIVES[id];
+  return { title: titleOf(id), label: 'Today', steps: one(step), how: null, target: pointed === id ? plain(t) : null, source: 'mission' };
 }
 
-/** 6. Nothing to do. */
-const freeTime = (): Guide => ({ title: FREE_TITLE, label: 'Today', steps: one(FREE_STEP), how: null, target: null, source: 'free' });
+/** A meal this close (s) is worth waiting for: the card names it as coming. */
+export const MEAL_SOON = 150;
+
+/**
+ * 6. Nothing the day asks: what there is to do now, from what free time can offer (FreeView), the first with its place.
+ * By night, sleep; at dusk, the fire. With no view, the plain line.
+ */
+function freeTime(i: GuideInput): Guide {
+  const f = i.duties?.free;
+  const base = { title: FREE_TITLE, label: 'Today' as const, how: null, source: 'free' as const };
+  const { phase } = i.tp;
+  if (phase === 'night' || phase === 'dawn') return { ...base, steps: one(SLEEP_STEP), target: null };
+  if (!f) return { ...base, steps: one(phase === 'dusk' ? FIRE_STEP : FREE_STEP), target: null };
+  const steps: GuideStep[] = [];
+  let target: GuideTarget | null = null;
+  const add = (text: string, at?: Pt & { label: string }): void => {
+    steps.push({ text, state: steps.length === 0 ? 'now' : 'todo' });
+    if (at && target === null) target = { x: at.x, z: at.z, label: at.label };
+  };
+  if (f.meal && f.meal.in <= 0) add(MEAL_NOW, { ...f.meal, label: 'serving table' });
+  if (f.hurt) add(`Bandage ${f.hurt.name} at the healer's`, { ...f.hurt, label: "healer's door" });
+  if (phase === 'dusk') add(FIRE_STEP);
+  if (f.untalked > 0) add(`Talk to someone you haven't today (${f.untalked} left)`);
+  if (f.meal && f.meal.in > 0 && f.meal.in <= MEAL_SOON) add(`Supper at the cookhouse in ${Math.max(1, Math.round(f.meal.in / 60))} min`);
+  if (steps.length === 0) add(REST_STEP);
+  return { ...base, steps, target };
+}
 
 /**
  * Whether the trail leads to `g`'s target (§2), for a player `inMaze` (out of the Yard) or not. In the Yard, always. Out
@@ -290,5 +332,5 @@ function inYard(p: { readonly x: number; readonly z: number }): boolean {
 
 /** What the Today card says now: the first of §4's sources that applies. */
 export function guideFor(i: GuideInput): Guide {
-  return fromStory(i) ?? fromHome(i) ?? fromTask(i) ?? fromDuty(i) ?? fromMission(i) ?? freeTime();
+  return fromStory(i) ?? fromHome(i) ?? fromTask(i) ?? fromDuty(i) ?? fromMission(i) ?? freeTime(i);
 }

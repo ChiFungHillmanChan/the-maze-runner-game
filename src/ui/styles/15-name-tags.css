@@ -1,0 +1,30 @@
+/* The name tags (ui/nameTags): each person's name over their head, a small chip that never takes a click. The layer
+   sits first in the game's UI, so every panel and overlay draws over it. */
+.name-tags {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.name-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 1px 7px 2px;
+  border-radius: var(--r-1);
+  background: var(--c-chip);
+  color: var(--c-text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-shadow: var(--hud-text-shadow);
+  will-change: transform, opacity;
+}
+
+.touch-mode .name-tag {
+  font-size: 12px;
+}

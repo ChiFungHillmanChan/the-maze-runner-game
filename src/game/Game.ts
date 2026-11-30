@@ -342,7 +342,7 @@ export class Game {
       };
       void this.compileAll();
       // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run (cycle 0) starts at the
-      // morning of day 1 at SPAWN, by the hatch; the final run's save (and a death in the run) at the dusk it began, at
+      // afternoon of day 1 (CONFIG.FIRST_DAY_START) at SPAWN, by the hatch; the final run's save (and a death in the run) at the dusk it began, at
       // its gate (P4-PF7). A core door opened before this session stands open from the first frame.
       // A spot inside a vault or the shut sealed block (only a hand-edited import names one) starts at SPAWN too (M6).
       const start = continueTime(save.cycle, save.resume);
@@ -1024,7 +1024,13 @@ export class Game {
     this.dust.update(dt, this.maze.moving, this.view.placedFogColor(this.dustFog).getHex());
     for (const s of this.systems) s.draw?.(dt, realDt); // with the camera placed: the people cull by this frame's view
     this.view.draw();
+    // The names over heads, from the camera as just rendered; none while a scene films, a pause holds the game (a talk,
+    // a menu) or the journal is open.
+    this.ui.nameTags.update(this.peopleSystem.poses, this.view.camera, paused || shot !== null || this.ui.journal.isOpen, this.figureDrawn);
   }
+
+  /** Whether `id`'s figure is drawn this frame (in, and not culled): the name tags show only over those. */
+  private readonly figureDrawn = (id: NpcId): boolean => this.peopleSystem.view.figure(id)?.root.visible === true;
 
   private createDebug(uiRoot: HTMLElement): DebugOverlay {
     const debug = new DebugOverlay(uiRoot, this.world);

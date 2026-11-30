@@ -163,12 +163,12 @@ export function dawnCrossed(from: TimePoint, to: TimePoint): number | null {
 const TOUCH = 1e-6;
 
 /**
- * Continue resumes at the dawn of the saved cycle; cycle 0, the New Game's save, at the morning of day 1. The final
- * run's save (`resume` 'dusk', finalSave) resumes at the dusk of day `cycle`.
+ * Continue resumes at the dawn of the saved cycle; cycle 0, the New Game's save, at the afternoon of day 1
+ * (CONFIG.FIRST_DAY_START). The final run's save (`resume` 'dusk', finalSave) resumes at the dusk of day `cycle`.
  */
 export function continueTime(cycle: number, resume?: 'dusk'): TimePoint {
   if (resume === 'dusk') return { day: cycle, phase: 'dusk', t: 0 };
-  return cycle === 0 ? { day: 1, phase: 'day', t: 0 } : { day: cycle, phase: 'dawn', t: 0 };
+  return cycle === 0 ? { day: 1, phase: 'day', t: CONFIG.FIRST_DAY_START } : { day: cycle, phase: 'dawn', t: 0 };
 }
 
 /**

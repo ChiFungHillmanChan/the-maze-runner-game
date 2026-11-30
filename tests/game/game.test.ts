@@ -106,6 +106,9 @@ const fakes = vi.hoisted(() => {
       onPenDone: (_h: unknown) => {},
     };
     readonly taskHud = { show() {} };
+    /** The name tags: each frame's call, whether it hid them. */
+    readonly tagCalls: boolean[] = [];
+    readonly nameTags = { update: (_poses: unknown, _camera: unknown, hidden: boolean) => void this.tagCalls.push(hidden) };
     readonly exitPanel = {
       isOpen: false, winning: false, opened: 0,
       open(): void {
@@ -1810,6 +1813,8 @@ describe("jtidy fix round 2: a graphics change in play that no compile follows w
       vi.stubGlobal('window', undefined);
     });
     graphics.attach(r.game.view);
+    // Day 1's morning, when Kit, Rook and Pell stand by the west fields (a New Game starts in the afternoon).
+    r.game.clock.jumpTo({ day: 1, phase: 'day', t: 0 });
     Object.assign(r.game.player, { x: 16.5, z: 30, yaw: 0 });
     await slice(); // the kit in at the build (unless it comes later), and the build's warms at the end of its task
     const people = r.game.view.scene.getObjectByName('people') as PeopleView;

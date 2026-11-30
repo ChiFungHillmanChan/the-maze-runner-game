@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { EDGE_COUNT, MID, cellCenter, cellIdx, worldToCell } from '../../src/core/grid';
@@ -270,4 +270,46 @@ test('the trail: the walk graph in the Yard; through the maze, the cells A* find
   expect(guidePath(MAZE, pile, null)).toBeNull();
   expect(guidePath(MAZE, pile, new Uint8Array(EDGE_COUNT).fill(1))).toBeNull();
   expect(guidePath({ x: 1e6, z: 0 }, pile, open)).toBeNull();
+});
+
+test("a mission's place can carry its own step: the card says it in place of the objective (Earn your place: who and what)", () => {
+  const tamsin = { x: 4, z: 6, label: 'Tamsin', mission: 'place' as const, step: 'Work beside Tamsin: cook at the cookhouse (1 / 3 people)' };
+  const g = guideFor(input({ story: story(null, tamsin), flags: doneThrough('arrival'), tp: { day: 1, phase: 'day', t: 400 } }));
+  expect([g.source, g.title, g.steps, g.target]).toEqual([
+    'mission', 'Earn your place', [{ text: tamsin.step, state: 'now' }], { x: 4, z: 6, label: 'Tamsin' },
+  ]);
+  // With no step of its own, the objective, as before.
+  const plainTarget = guideFor(input({ story: story(null, { ...tamsin, step: undefined }), flags: doneThrough('arrival'), tp: { day: 1, phase: 'day', t: 400 } }));
+  expect(plainTarget.steps[0].text).toBe(OBJECTIVES.place);
+});
+
+describe('free time says what there is to do now', () => {
+  const done = doneThrough('end'); // no mission open
+  const free = (over: Partial<NonNullable<DutyGuideView['free']>>, tp: TimePoint = DAY) =>
+    guideFor(input({ tp, flags: done, duties: duties({ duty: null, free: { meal: null, hurt: null, untalked: 0, ...over } }) }));
+
+  test('a meal on now comes first, with the serving table; someone hurt, the fire at dusk, talks left and supper soon follow', () => {
+    const g = free({ meal: { in: 0, x: 1, z: 2 }, hurt: { name: 'Sol', x: 5, z: 6 }, untalked: 4 });
+    expect([g.source, g.title]).toEqual(['free', 'Free time']);
+    expect(g.steps).toEqual([
+      { text: 'Eat at the cookhouse: E at the serving table', state: 'now' },
+      { text: "Bandage Sol at the healer's", state: 'todo' },
+      { text: "Talk to someone you haven't today (4 left)", state: 'todo' },
+    ]);
+    expect(g.target).toEqual({ x: 1, z: 2, label: 'serving table' });
+    const later = free({ meal: { in: 90, x: 1, z: 2 }, hurt: { name: 'Sol', x: 5, z: 6 }, untalked: 1 });
+    expect(later.steps.map((s) => s.text)).toEqual([
+      "Bandage Sol at the healer's", "Talk to someone you haven't today (1 left)", 'Supper at the cookhouse in 2 min',
+    ]);
+    expect(later.target).toEqual({ x: 5, z: 6, label: "healer's door" });
+    expect(free({ meal: { in: 400, x: 1, z: 2 } }).steps.map((s) => s.text)).toEqual(['Explore the base, or rest']); // too far off to wait for
+    const dusk = free({ untalked: 2 }, { day: LATE, phase: 'dusk', t: 10 });
+    expect(dusk.steps.map((s) => s.text)).toEqual(['Sit by the campfire with the others', "Talk to someone you haven't today (2 left)"]);
+  });
+
+  test('by night, sleep; with no view, the plain line', () => {
+    const night = free({ untalked: 3 }, { day: LATE, phase: 'night', t: 40 });
+    expect([night.steps, night.target]).toEqual([[{ text: 'Sleep on your bedroll in the shelter once the Husks have screamed', state: 'now' }], null]);
+    expect(guideFor(input({ flags: done })).steps).toEqual([{ text: 'Talk to people, eat, or rest', state: 'now' }]);
+  });
 });
