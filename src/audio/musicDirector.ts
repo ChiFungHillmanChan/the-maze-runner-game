@@ -9,7 +9,8 @@ import type { PieceSource } from './musicLoader';
 // calls update() once a frame of a run, the title updateTitle() once a second, Settings setEnabled(), and the run's end
 // stop(). The base schedule runs on the audio clock (MusicFrame.now), which stands still while paused. One decoded base
 // piece (about 46 MB) is held at a time (ruling R37): the next is asked for once the last has ended or been stopped,
-// and loads in the silence between, so it is ready for a homecoming or music turned on.
+// and loads in the silence between, so it is ready for a homecoming or music turned on. The game ships one piece
+// (ruling R52), so the same piece is asked for again (R53, R54): it is never the same twice running only while another can play.
 
 /** Ruling R18: a change of place counts once it has held this long (s), so the gate line itself changes nothing. */
 export const PLACE_HOLD = 0.5;
@@ -258,7 +259,8 @@ export class MusicDirector {
 
   /**
    * Picks and asks for the next piece, if none is wanted (or the one wanted failed) and none is playing (R37: the one
-   * playing is let go first): never the last played, nor a failed one.
+   * playing is let go first): never a failed one, and never the last played while another piece can play (R53), so a
+   * lone piece, or the one survivor, plays again after its gap.
    */
   private queue(): void {
     if (this.playing >= 0 || (this.next >= 0 && !this.pieces.failed(this.next))) return;
@@ -266,14 +268,22 @@ export class MusicDirector {
     const { count } = this.pieces;
     let options = 0;
     for (let i = 0; i < count; i++) if (this.playable(i)) options++;
-    if (options === 0) return;
+    if (options === 0) {
+      // None but the last played can play: it plays again if it hasn't failed, else nothing is wanted (and nothing spins).
+      if (this.last >= 0 && !this.pieces.failed(this.last)) this.want(this.last);
+      return;
+    }
     let k = Math.min(options - 1, Math.floor(this.random() * options));
     for (let i = 0; i < count; i++) {
       if (!this.playable(i) || k-- > 0) continue;
-      this.next = i;
-      this.pieces.want(i);
+      this.want(i);
       return;
     }
+  }
+
+  private want(i: number): void {
+    this.next = i;
+    this.pieces.want(i);
   }
 
   private playable(i: number): boolean {

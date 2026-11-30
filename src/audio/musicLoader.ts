@@ -1,4 +1,4 @@
-// The base pieces' loader: four recorded pieces of about 2 minutes (AAC .m4a), fetched and decoded one at a time, and
+// The base pieces' loader: the recorded pieces (now one, of about 2 minutes, AAC .m4a), fetched and decoded one at a time, and
 // only once the game arms it (a few seconds into a run, or on the title's first tap), so the first frames never wait on
 // a download. A run's start holds it again (hold) until its own arm, so its build and first frames never share the
 // network or the decoder with a piece; so does the graphics test (holdDuring). A decoded 2-minute stereo piece is about

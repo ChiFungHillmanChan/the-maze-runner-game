@@ -217,7 +217,7 @@ const baseSection = el('section', {}, el('fieldset', {},
   el('h2', { text: "In the game's music folder" }),
   gameList,
   el('h2', { text: 'Candidates to choose from' }),
-  el('p', { text: 'Listen, and tick "Keep" on the four you like best.' }),
+  el('p', { text: 'Listen, and tick "Keep" on the ones you like best.' }),
   shortList,
   pickedLine,
 ));
@@ -275,7 +275,7 @@ function saveKept(s: Set<string>): void {
 function showKept(): void {
   const s = keptSet();
   const list = pieces.filter((p) => p.folder && s.has(p.folder)).map((p) => p.name);
-  pickedLine.textContent = list.length ? `You kept ${list.length} (aim for 4): ${list.join(', ')}` : '';
+  pickedLine.textContent = list.length ? `You kept ${list.length}: ${list.join(', ')}` : '';
 }
 
 addPieces(gameList, GAME_FILES, (_path, name) => ({ name, by: 'In the game', folder: null }), 'No pieces in the game yet.');

@@ -98,6 +98,11 @@ class Pieces implements PieceSource {
     if (this.instant) this.land(i);
   }
   land(i: number) { if (this.asked.has(i)) this.ready.add(i); }
+  /** A failed piece's cooling-down is over (the loader's failure window ending): it is asked for again as new. */
+  recover(i: number) {
+    this.failing.delete(i);
+    this.bad.delete(i);
+  }
   release(i: number) {
     this.releases.push({ t: this.clock.now, i });
     this.asked.delete(i);
@@ -623,6 +628,92 @@ test('a frozen clock (pause) does not run the gap down', () => {
   expect(out.of('basePlay')).toHaveLength(1);
   run(100);
   expect(out.of('basePlay').map((c) => c.t)).toEqual([MUSIC.firstMin, MUSIC.firstMin + LENGTH + MUSIC.gapMin]);
+});
+
+test('one piece: it plays, rests a gap of gapMin to gapMax, and plays again, on and on (ruling R53)', () => {
+  // Deterministic draws: the gaps are exactly gapMin, exactly the middle, and exactly gapMax.
+  for (const [random, gap] of [[() => 0, MUSIC.gapMin], [() => 0.5, (MUSIC.gapMin + MUSIC.gapMax) / 2], [() => 0.999999, MUSIC.gapMax]] as const) {
+    const { out, pieces, run } = setup(random, day(0), 1);
+    run(2000); // through dusk, night and dawn into later days
+    const plays = out.of('basePlay');
+    expect(plays.length).toBeGreaterThanOrEqual(3);
+    expect(played(plays)).toEqual(plays.map(() => 0));
+    // Within one day the gap is the draw's: the piece ended at start + LENGTH, and the next is due gap s later.
+    expect(plays[1]!.t - (plays[0]!.t + LENGTH)).toBeGreaterThanOrEqual(gap);
+    expect(plays[1]!.t - (plays[0]!.t + LENGTH)).toBeLessThanOrEqual(gap + FRAME);
+    // Released at each end and asked for again in the gap: still one decoded piece at a time.
+    expect(pieces.mostHeld).toBe(1);
+    expect(pieces.wants.length).toBeGreaterThanOrEqual(plays.length);
+    for (const p of plays) expect(p.args.slice(1)).toEqual([1, MUSIC.crossfade]);
+  }
+  // Seeded draws: every gap inside a day lies in the range.
+  for (let s = 1; s <= 12; s++) {
+    const { out, run } = setup(seeded(s), day(0), 1);
+    run(CONFIG.DAY);
+    const plays = out.of('basePlay');
+    expect(plays.length).toBeGreaterThanOrEqual(2);
+    for (let k = 1; k < plays.length; k++) {
+      const gap = plays[k]!.t - (plays[k - 1]!.t + LENGTH);
+      expect(gap).toBeGreaterThanOrEqual(MUSIC.gapMin);
+      expect(gap).toBeLessThanOrEqual(MUSIC.gapMax + FRAME);
+    }
+  }
+});
+
+test('one piece on the title: it plays, rests a gap, and plays again (ruling R53)', () => {
+  const { out, pieces, title } = setup(seeded(10), day(0), 1);
+  title(1500);
+  const plays = out.of('basePlay');
+  expect(plays.length).toBeGreaterThanOrEqual(3);
+  expect(played(plays)).toEqual(plays.map(() => 0));
+  expect(plays[0]!.t).toBeGreaterThanOrEqual(MUSIC.firstMin);
+  expect(plays[0]!.t).toBeLessThanOrEqual(MUSIC.firstMax + 1);
+  for (let k = 1; k < plays.length; k++) {
+    const gap = plays[k]!.t - (plays[k - 1]!.t + LENGTH);
+    expect(gap).toBeGreaterThanOrEqual(MUSIC.gapMin);
+    expect(gap).toBeLessThanOrEqual(MUSIC.gapMax + 1);
+  }
+  for (const p of plays) expect(p.args.slice(1)).toEqual([MUSIC.titleLevel, MUSIC.crossfade]);
+  expect(pieces.mostHeld).toBe(1);
+});
+
+test('four pieces, none failed: never the same piece twice running over many draws (ruling R53)', () => {
+  for (let s = 1; s <= 8; s++) {
+    const { out, run } = setup(seeded(s * 7));
+    for (let d = 0; d < 6; d++) run(CONFIG.DAY + CONFIG.DUSK + CONFIG.NIGHT + CONFIG.DAWN);
+    const order = played(out.of('basePlay'));
+    expect(order.length).toBeGreaterThanOrEqual(12);
+    for (let k = 1; k < order.length; k++) expect(order[k]).not.toBe(order[k - 1]);
+  }
+});
+
+test('four pieces with three failed: the survivor repeats (ruling R53)', () => {
+  const { out, pieces, run } = setup(seeded(3));
+  for (const i of [0, 1, 3]) pieces.failing.add(i);
+  run(2000);
+  const order = played(out.of('basePlay'));
+  expect(order.length).toBeGreaterThanOrEqual(3);
+  expect(order).toEqual(order.map(() => 2));
+  for (const i of [0, 1, 3]) expect(pieces.wants.filter((w) => w.i === i).length).toBeLessThanOrEqual(1); // no storm
+  expect(pieces.mostHeld).toBe(1);
+});
+
+test('the one piece failed: nothing is wanted while it is failed, and it is wanted and played once eligible again (ruling R53)', () => {
+  const { out, pieces, run } = setup(seeded(4), day(0), 1);
+  pieces.failing.add(0);
+  run(300);
+  expect(pieces.wants).toHaveLength(1); // asked for once, failed; no spin
+  expect(out.of('basePlay')).toEqual([]);
+  // A mid-run moment's call count: the failed frames ask for nothing more.
+  const asked = pieces.wants.length;
+  run(120);
+  expect(pieces.wants).toHaveLength(asked);
+  // The failure's window ends (the loader's 300 s): it is wanted again, and plays.
+  pieces.recover(0);
+  const back = out.mark();
+  run(30);
+  expect(pieces.wants).toHaveLength(asked + 1);
+  expect(out.after(back).filter((c) => c[0] === 'basePlay')).toHaveLength(1);
 });
 
 test('a failed piece is skipped', () => {

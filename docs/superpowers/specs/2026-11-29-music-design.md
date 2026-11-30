@@ -1,6 +1,7 @@
 # Shiftwall: music (design)
 
 Date: 2026-11-29
+Amended 2026-11-30: the owner chose one piece (Etirwer) instead of four. Where this spec says four pieces, 4 to 6 MB or "never the same piece twice in a row", read it as amended below: one piece (about 1.3 MB), and the no-repeat rule applies only while another piece can play. With a lone piece (or a lone survivor of several that failed to load) a repeat is the only option, and silence for good would be worse, so the piece plays, rests its 60 to 180 s, and plays again.
 Builds on: the sound as it stands (`src/audio/`: `audio.ts`, `soundscape.ts`, `storySounds.ts`), the living maze's day and night, and the settings' Sound tab (`src/ui/menus.ts`).
 
 Marks used below: **(user)** is a decision the user made in the brainstorm. *(my call)* is mine and can be revisited.
@@ -24,7 +25,7 @@ Point 4 needs no new work: `Soundscape.bpm()` (`src/audio/soundscape.ts:202`) al
 - **A version of the maze music for each of the six zones, A to F** (user, option B). A runner hears 6 to 10 minutes of it every day, so one fixed piece would turn into the boring thing too. The day's rota hands out a zone, so the player hears a different version on different days, and the music belongs to the place as the zone's stone and moss do.
 - A **speed-up** that starts when the runners come home (`CONFIG.RUNNERS.back`, 440 s into the day, 7:20) and builds until the gates are shut at the end of dusk. From 7:20 to the gates closing is 2:40 of day plus 1:00 of dusk, 3:40 in all. That is longer than the roughly 3-minute walk from the outer wall to a gate, so a player who starts home when the music starts to hurry can still make it.
 - **Settings (user):** in the Sound tab the player can turn music off, set the music's own volume, and still set the whole game's volume (the existing Master volume).
-- Music that costs nothing to host: about 4 to 6 MB of files on a static host, fetched after the run has started (see §5.7).
+- Music that costs nothing to host: about 1.3 MB of files on a static host (amended 2026-11-30: one piece; it began as 4 to 6 MB), fetched after the run has started (see §5.7).
 
 **Non-goals**
 - Music at night, in any form (user).
@@ -35,7 +36,7 @@ Point 4 needs no new work: `Soundscape.bpm()` (`src/audio/soundscape.ts:202`) al
 
 **Anti-goals** (failure even if it works)
 - **Music that sounds like the *Maze Runner* films' score.** The living maze's IP rule covers music too: no theme, motif or style taken from the films.
-- **Music that becomes the boring thing.** One loop heard five times a day, every day, is what option C exists to avoid. No base piece plays twice in a row. In the maze, the six zone versions do the same job.
+- **Music that becomes the boring thing.** One loop heard five times a day, every day, is what option C exists to avoid. No base piece plays twice in a row while another piece can play (amended 2026-11-30: with one piece it repeats after its gap, so the 60 to 180 s of rest is what keeps it fresh). In the maze, the six zone versions do the same job.
 - **Music that hides danger.** It must never cover the horn, the bell, the gates' grind or anything a player listens for.
 - **Music that breaks the iPhone and iPad behaviour.** The device checklist's items 39 to 41 (`2026-11-27-graphics-device-checklist.md`) must still pass: no sound before the first touch, the player's own music in another app is not made quieter by the title, the game is silent with the silent switch on, and sound comes back after an app switch or a call.
 - **Music that makes frames stutter.** Loading or decoding music must not break the graphics gates, in particular gate 2 (no frame over 50 ms after a run's build).
@@ -60,7 +61,7 @@ Three ways were considered:
 |---|---|---|---|---|
 | A. All synthesised in code, like every other sound | code | smooth, pitch unchanged | 0 MB | Melodic music made in code is hard to make sound good, and risks sounding cheap; many rounds of tuning by ear. |
 | B. All recorded (CC0 or commissioned) | recordings | pre-made versions at a few tempos, crossfaded | about 6 MB | The speed-up jumps in steps instead of building smoothly; tempo versions need extra offline work. |
-| **C. Hybrid (picked by the user)** | 4 CC0 recordings, about 2 min each | **synthesised in code**: tempo is a number, so it builds smoothly from 7:20 to the gates closing | about 4 to 6 MB, fetched after the run starts | Two systems to build, and the two must sound like one world. |
+| **C. Hybrid (picked by the user)** | 1 CC0 recording, about 2 min (amended 2026-11-30; it began as 4) | **synthesised in code**: tempo is a number, so it builds smoothly from 7:20 to the gates closing | about 1.3 MB (it began as 4 to 6 MB), fetched after the run starts | Two systems to build, and the two must sound like one world. |
 
 **Why C:** the base music has to be pleasant and never changes speed, which recordings do best. The maze's tension is pulse, drone and rhythm, which code does well, and the maze already sounds in code (wind, grind, heartbeat), so code-made maze music sits with it. CC0 removes the licence risk. (ElevenLabs, as used for the trailer, was ruled out: see §3.)
 
@@ -90,8 +91,8 @@ musicCue(tp: TimePoint, place: 'base' | 'maze', ...) -> { kind: 'base' | 'maze' 
 
 ### 5.2 Base music: pieces and silence
 
-- **Four CC0 pieces** *(my call; the user's option C was "about 2 minutes" each)*, each about 2 minutes, warm and unhurried, in keeping with look A ("Lantern & Paper").
-- A piece plays once (no loop), then 60 to 180 s of no music, then another piece. The next piece is never the one just played. Spacing is cosmetic, so `Math.random` is allowed, as for the Husks' click spacing.
+- **One CC0 piece, Etirwer by Kistol** (amended 2026-11-30: the owner chose one piece instead of four; it began as four CC0 pieces) *(my call; the user's option C was "about 2 minutes" each)*, each about 2 minutes, warm and unhurried, in keeping with look A ("Lantern & Paper").
+- A piece plays once (no loop), then 60 to 180 s of no music, then another piece. The next piece is never the one just played while another piece can play (amended 2026-11-30: with one piece, or one left that has not failed to load, it plays again after its gap). Spacing is cosmetic, so `Math.random` is allowed, as for the Husks' click spacing.
 - The first piece of a day starts 5 to 20 s after the day begins *(my call)*, so dawn's quiet is felt.
 - **Coming home by day, before the speed-up** (urgency 0): walking in from the maze crossfades the maze music out. If no base piece has played for over 60 s, a base piece starts at once, fading in, as a "made it home" *(my call)*. Otherwise the gap runs on.
 - **Coming home during the speed-up** (from 7:20 of day to the gates' close), which is when most runners arrive: no base piece starts. Instead the maze music **resolves**: the pulse and the ticking drop out and it ends on a held chord over about 3 s. Then the horn, the bell and the gates closing are the reward *(my call)*. This is part of the synthesised maze music, so it needs no extra file. It never covers the horn, bell or gates (§2).
@@ -133,7 +134,7 @@ musicCue(tp: TimePoint, place: 'base' | 'maze', ...) -> { kind: 'base' | 'maze' 
 
 ### 5.7 Files, loading and formats
 
-- **Size:** 4 pieces × 2 min = 8 min. At 64 kbit/s that is 8 × 0.48 MB ≈ 3.8 MB; at 96 kbit/s, ≈ 5.8 MB. The builder picks the lowest bitrate that sounds clean by ear.
+- **Size:** amended 2026-11-30: one piece of about 2 min (2:10), 1.29 MB at about 77 kbit/s. It began as 4 pieces × 2 min = 8 min: at 64 kbit/s that is 8 × 0.48 MB ≈ 3.8 MB; at 96 kbit/s, ≈ 5.8 MB. The builder picks the lowest bitrate that sounds clean by ear.
 - **Loading:** no music file is fetched before the run's first frames are stable (and on the title, not before the first tap). The pieces are fetched one at a time, the next one during the current piece or the gap, so the first-load download (about 2.5 MB today) does not grow.
 - **Format:** AAC in `.m4a` first, which Safari, iPad and Chrome all play. The builder confirms it decodes in Chrome, Firefox and Safari; if one fails, an Opus twin is added and picked with `canPlayType`.
 - **Loudness:** every piece is normalised to the same loudness offline before it is committed, then set by ear against the wind and the tools.
@@ -158,7 +159,7 @@ Sound
 
 - **Unit tests (node, vitest):** `musicCue` across every phase, both sides of the gate, the 440 s threshold, urgency at 0 and 1, and debug time jumps. The base scheduler: no repeat in a row, gaps within 60 to 180 s, the "coming home" start. Settings: old saves load with defaults; bad values fall back.
 - **Unit tests for the zones:** the six versions differ in key, pulse pattern or chords from each other; crossing a zone border keeps tempo and urgency continuous.
-- **By ear, in Chrome on the computer first** (device testing never delays the plan): the user approves the 4 CC0 pieces from a shortlist; the maze music at urgency 0, at the 7:20 start and at the gates' close in one zone; then the six zone versions side by side, a short clip of each; and the homecoming resolve (§5.2).
+- **By ear, in Chrome on the computer first** (device testing never delays the plan): the user approves the CC0 piece from a shortlist (amended 2026-11-30: one piece, Etirwer); the maze music at urgency 0, at the 7:20 start and at the gates' close in one zone; then the six zone versions side by side, a short clip of each; and the homecoming resolve (§5.2).
 - **The graphics gates** still pass with music on: gate 2 (no frame over 50 ms after a run's build), and the existing drills, with music fetching and decoding during a run.
 - **Device checklist 39 to 41** on an iPhone or iPad, when one is to hand (never gating): silent before the first touch, the player's own music not made quieter by the title, silent with the silent switch on, sound back after an app switch or a call.
 - **IP check:** the user listens to the shortlist with the films' score in mind; anything close is dropped.
@@ -168,7 +169,7 @@ Sound
 - `src/audio/**` (the engine's music voices, the cue rule, the scheduler) is new work in the audio files.
 - `menus.ts` (the Sound tab), `Game.ts` (feeding the cue its inputs, the ducking hooks) and `main.ts` (applying the settings, the title's unlock) are hot: their hunks go to the story session to land, as in the UI pass.
 - Music fetching and decoding during a run is the graphics session's concern for gate 2: tell it before the timing runs, and never run GPU timing while the owner is gaming.
-- `CREDITS.md` and the README change: both say today that every sound is made in code. They should say the base music is four CC0 recordings and everything else is made in code.
+- `CREDITS.md` and the README change: both say today that every sound is made in code. They should say the base music is one CC0 recording (amended 2026-11-30; it began as four) and everything else is made in code.
 
 ## 8. Left to the builder
 
