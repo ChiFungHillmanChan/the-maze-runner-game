@@ -284,6 +284,11 @@ describe('the scene kit keeps the old Graphics row working', () => {
     expect(kit.lights.sun.shadow.radius).toBe(2);
   });
 
+  test('createScene binds the Finish with its sun as the run\'s shadow caster, so a Shadows change in play waits for its warm (shadowswitch)', () => {
+    const { kit, renderer } = rig('high');
+    expect(Finish.for(renderer).hold().bound?.caster).toBe(kit.lights.sun);
+  });
+
   test('setQuality to another tier applies that tier\'s preset', () => {
     const { kit, renderer, ratio } = rig('high');
     expect(kit.setQuality('low', 1)).toBe(true); // high -> low keeps shadows on (1024), but draws straight to the screen

@@ -450,7 +450,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
 
   // The frame's finish: the scene is drawn straight to the canvas or into the scene target, as the values say.
   const finish = Finish.for(renderer);
-  finish.bind(scene, camera, lightShare); // the grade's vignette follows the Sky's night and sun, and the scene's dimming (R3-17)
+  finish.bind(scene, camera, lightShare, sun); // the grade's vignette follows the Sky's night and sun, and the scene's dimming (R3-17)
   /** The drawing camera on the ground: forward, half-width, height (gfx/aware's GroundAhead). Made once, tellEye writes it. */
   const ahead: GroundAhead = { x: 0, z: 0, halfTan: 1, eyeY: 0 };
   // Made once: a frame allocates nothing.

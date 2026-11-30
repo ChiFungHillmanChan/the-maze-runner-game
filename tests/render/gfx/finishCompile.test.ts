@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { describe, expect, test, vi } from 'vitest';
-import { Finish } from '../../../src/render/gfx/finish';
+import { Finish, HELD_KINDS_A_FRAME } from '../../../src/render/gfx/finish';
 import { finishPlan } from '../../../src/render/gfx/finishPlan';
+import { markPlayFrame } from '../../../src/render/gfx/inPlay';
 import { MainWarm } from '../../../src/render/gfx/mainWarm';
 import { presetValues } from '../../../src/render/gfx/settings';
 import { ShadowWarm } from '../../../src/render/gfx/shadowWarm';
@@ -73,9 +74,15 @@ function built(tier: Tier, byHand = true) {
       return drew;
     }),
   ];
-  /** A frame drawn, its time on the Finish's clock `gap` ms after the last, its own draw taking `long` ms. */
-  const frame = (gap = 16, long = 0): void => {
+  /**
+   * A frame drawn, its time on the Finish's clock `gap` ms after the last, its own draw taking `long` ms. `play`: the
+   * game's word that it is a frame of play first (gfx/inPlay's markPlayFrame), as the graphics controller's frame()
+   * gives it before every frame Game draws but a held view's, whatever its gap (heldbatch); false for a drawer that
+   * never gives it (a look page).
+   */
+  const frame = (gap = 16, long = 0, play = true): void => {
     clock.now += gap;
+    if (play) markPlayFrame();
     drawing = true;
     try {
       f.draw(() => void (clock.now += long));
@@ -188,6 +195,32 @@ describe('compilehole item 1: a compile in play awaited with no frame drawn afte
       }
     });
   }
+
+  test('direct route (Low), heldbatch: a page that never gives the word of play (a look page) and draws a slow frame (250 ms after the last) takes it for a held redraw: its start warms HELD_KINDS_A_FRAME main kinds at most, each within the frame; the slice after it lets no compile go, and the compile settles only once the frames have warmed the last', async () => {
+    const run = built('low');
+    try {
+      await run.ready();
+      for (let i = 0; i < 20; i++) run.scene.add(mesh()); // a depth kind and 20 main kinds new
+      const heard = watch(run.f.compile(() => Promise.resolve()));
+      await taskEnds();
+      const mains = (): number => run.log.filter((e) => e.startsWith('frame main')).length;
+      run.frame(16, 0, false); // in play by the gap rule: one step, the depth kind
+      await run.idle();
+      expect([run.log, heard()]).toEqual([['frame depth'], 'pending']);
+      run.frame(250, 0, false); // the slow frame, no word: a batch at its start
+      await run.idle(); // the slice after it: the gap not yet seen
+      expect([mains(), heard()]).toEqual([HELD_KINDS_A_FRAME, 'pending']);
+      for (let left = 20 - HELD_KINDS_A_FRAME; left > 0; left--) {
+        expect(heard(), `${left} main kinds cold`).toBe('pending');
+        run.frame(16, 0, false); // in play by the gap rule again: one a frame
+        await run.idle();
+      }
+      expect([mains(), heard()]).toEqual([20, 'resolved']);
+      expect(run.log.filter((e) => !e.startsWith('frame '))).toEqual([]); // every warm drawn within a frame
+    } finally {
+      run.end();
+    }
+  });
 
   test('direct route (Low), review 1 M2 and I1, where the browser has no idle callbacks (Safari: a task a slice): the watch asks a slice at most once each 16 ms, and a frame that runs 250 ms lets no compile go', async () => {
     const run = built('low', false);
