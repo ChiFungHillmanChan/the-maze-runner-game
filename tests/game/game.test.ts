@@ -26,7 +26,7 @@ import { F, MISSION_IDS, memoryId, mission, type MissionId } from '../../src/sto
 import { newStory } from '../../src/story/state';
 import type { EndingsBook, ReachedEnding } from '../../src/story/book';
 import { endingTitle, type EndingNo } from '../../src/story/endings';
-import { OWN_HUSK, huskOf } from '../../src/people/husks';
+import { OWN_HUSK, huskOf, type HuskOwner } from '../../src/people/husks';
 import { burntFlag } from '../../src/people/breakables';
 import { BURN_SECONDS } from '../../src/game/breaks';
 import { TRUCK_HOME, YARD_EDGE, jamPose, seatOf, shutOutSpot, type TruckPose } from '../../src/core/truck';
@@ -533,6 +533,8 @@ function rig(over: {
   const endings: { n: EndingNo; day: number }[] = [], deathEndings: (ReachedEnding | null)[] = [];
   /** The browser's endings book: ending 9 alone, unless the test brings its own (an ending not in it plays its movie first: stage 10). */
   const book: EndingsBook = over.book ?? { 9: { firstDay: 5, times: 1 } };
+  /** Whose Husks the run told the session were shot at the exit (onFreed), in order. */
+  const freed: HuskOwner[] = [];
   const writes = (): number => kv.writes;
   const own = {
     capabilities: { getMaxAnisotropy: () => 1 }, domElement: { ownerDocument: {} }, compile() {}, render() {},
@@ -575,6 +577,7 @@ function rig(over: {
         return over.first ?? true;
       },
       book: () => book,
+      onFreed: (who: HuskOwner) => void freed.push(who),
     },
   } as unknown as GameOptions;
   const game = new Game(opts);
@@ -587,7 +590,7 @@ function rig(over: {
   game.start();
   return {
     game, tick, writes, kv, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last, graphics, renderer, ended, deaths, endings, deathEndings,
-    book,
+    book, freed,
   };
 }
 
@@ -2558,6 +2561,19 @@ describe('stage 6, Task 9: the root walls, the box and the stand join the run', 
     cues.push({ kind: 'huskDown', id: 4 });
     r.tick();
     expect(g.night.standingCount).toBe(19);
+  });
+
+  test("a freed cue tells the session whose Husk was shot at the exit, and the journal is handed the book as it then stands (SP-3)", () => {
+    const { r, cues } = cueRig();
+    const books = r.ui.journal.books.length;
+    cues.push({ kind: 'freed', who: 'cass' }, { kind: 'freed', who: 'you' });
+    r.tick();
+    expect(r.freed).toEqual(['cass', 'you']);
+    expect(r.ui.journal.books).toHaveLength(books + 2);
+    expect(r.ui.journal.books.at(-1)).toBe(r.book);
+    // Once a cue: nothing more is told on the frames after.
+    r.tick();
+    expect(r.freed).toEqual(['cass', 'you']);
   });
 
   test('a cut cue fades to black with no caption (a person shot is never shown falling)', () => {

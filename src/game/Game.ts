@@ -15,7 +15,7 @@ import { createWorld, type World } from '../core/world';
 import type { NpcId } from '../people/cast';
 import { killNpc } from '../people/lives';
 import { placeSpot, type Spot } from '../people/places';
-import { huskIdsOut } from '../people/husks';
+import { huskIdsOut, type HuskOwner } from '../people/husks';
 import { becomeRunner, copyRunner, grantForecast, hasMap, runnerStatusOn, type RunnerSave } from '../people/runner';
 import { livePeople, snapshotPeople, type PeopleState } from '../people/state';
 import { knownByName } from '../ui/nameTags';
@@ -143,6 +143,8 @@ export interface GameHooks {
   onEnding(n: EndingNo, day: number): boolean;
   /** The browser's endings book as it stands: the journal's Endings tab. */
   book(): EndingsBook;
+  /** `who`'s Husk was shot at the exit: the session keeps it in the endings book, so the People tab can show what it held. */
+  onFreed?(who: HuskOwner): void;
 }
 
 export interface GameOptions {
@@ -493,6 +495,11 @@ export class Game {
         names: this.namePrompt(), touch: () => this.control.touch,
         endRun: (n, e) => this.endRun(n, e), rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
         book: () => opts.hooks.book(), reachEnding: (n, site) => this.reachEnding(n, site),
+        // A Husk shot at the exit: the session's book hears whose it was, and the journal is handed the book as it now stands.
+        freed: (who) => {
+          opts.hooks.onFreed?.(who);
+          this.ui.journal.setEndings(opts.hooks.book());
+        },
         // Stage 6: a root wall set alight (the breaks are built below, before the first step), the exit's twenty stood
         // and sunk, and the short cut to black over a person shot.
         ignite: (id) => this.breaks.ignite(id, false),

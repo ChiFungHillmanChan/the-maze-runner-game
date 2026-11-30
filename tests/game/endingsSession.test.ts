@@ -82,6 +82,17 @@ describe('the session book (sessionBook)', () => {
     expect(loadBook(kv).freed).toEqual(['mara', 'wren', 'tove']);
   });
 
+  test('an imported book with no freed list takes none away, and one with a list adds to it', () => {
+    const kv = mem();
+    const s = sessionBook(kv);
+    s.freed('mara');
+    s.merge({ 10: { firstDay: 3, times: 1 } }); // an older Export's book
+    expect(s.get()).toEqual({ 10: { firstDay: 3, times: 1 }, freed: ['mara'] });
+    s.merge({ freed: ['you', 'mara', 'hollis'] });
+    expect(s.get().freed).toEqual(['you', 'mara', 'hollis']);
+    expect(loadBook(kv)).toEqual(s.get());
+  });
+
   test('merge with storage refusing every write still keeps the merged book in memory', () => {
     const refusing: KV = { getItem: () => null, setItem: () => { throw new Error('blocked'); }, removeItem: () => {} };
     const s = sessionBook(refusing);
