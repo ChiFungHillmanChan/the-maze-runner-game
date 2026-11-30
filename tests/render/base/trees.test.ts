@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { expect, test } from 'vitest';
-import { TREES } from '../../../src/core/baseLayout';
+import { PINE_REACH, TREES, treeKind as layoutKind } from '../../../src/core/baseLayout';
 import { FELL_ORDER } from '../../../src/people/duties';
 import { LOOK_DEVICE } from '../../../src/dev/look';
 import { CUT, LEAF_SHARE, STUMP, SWAY, TREE_SHAPES, TRUNK_R, buildForest, buildTree, treeKind, type Forest } from '../../../src/render/base/trees';
@@ -104,6 +104,29 @@ test('both kinds grow, and no tree outgrows the walls', () => {
   }
   TREES.forEach((t, i) => expect(kindOf.get(`${f32(t.x).toFixed(5)},${f32(t.z).toFixed(5)}`)!.startsWith(treeKind(i))).toBe(true));
   expect(barkMeshes(forest).map((m) => m.name.split(':')[1]).sort()).toEqual([...TREE_SHAPES].sort());
+});
+
+test("the layout's word on the crowns holds for the trees as drawn: a pine's boughs end within PINE_REACH, a broadleaf's leaves are overhead (BG-1)", () => {
+  // story/deepSites keeps the sap root out from under the pines by this reach, and counts no broadleaf: both are pinned
+  // here to the shapes as built, at every detail's card growth, with the wind's sway, for the thinnest and thickest trunk.
+  expect(layoutKind).toBe(treeKind); // one rule for a tree's kind, the layout's: the forest draws what the story reads
+  const radii = [Math.min(...TREES.map((t) => t.r)), Math.max(...TREES.map((t) => t.r))];
+  const leaves = (shape: (typeof TREE_SHAPES)[number]) => leafMeshes(buildTree(shape, new Surfaces('high', null)))[0].geometry;
+  for (const [detail, [, grow]] of Object.entries(LEAF_SHARE)) {
+    const pine = leaves('pine'), pos = pine.getAttribute('position'), mid = pine.getAttribute('aCentre');
+    let reach = 0;
+    for (let i = 0; i < pos.count; i++) {
+      reach = Math.max(reach, Math.hypot(mid.getX(i) + (pos.getX(i) - mid.getX(i)) * grow, mid.getZ(i) + (pos.getZ(i) - mid.getZ(i)) * grow));
+    }
+    expect(reach, detail).toBeGreaterThan(4); // the boughs are long: what hid the root
+    for (const r of radii) expect(reach * (r / TRUNK_R) + SWAY, `${detail} r=${r}`).toBeLessThanOrEqual(PINE_REACH * r);
+    for (const shape of ['broadleaf1', 'broadleaf2'] as const) {
+      const g = leaves(shape), p = g.getAttribute('position'), c = g.getAttribute('aCentre');
+      let low = Infinity;
+      for (let i = 0; i < p.count; i++) low = Math.min(low, c.getY(i) + (p.getY(i) - c.getY(i)) * grow);
+      expect(low * (radii[0] / TRUNK_R) - SWAY, `${shape} ${detail}`).toBeGreaterThan(2.5); // over a standing head, on the smallest tree
+    }
+  }
 });
 
 test('six draws, three of them casting, and a seventh once a tree is felled; under 200,000 triangles', () => {

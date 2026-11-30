@@ -3019,17 +3019,16 @@ export function partEye(world: World, walls: ReturnType<typeof wallsAt>, part: P
 }
 
 /**
- * How far short of the sap root its view stands, on the line from the forest edge's first spot (the way you come to
- * it), and how far to the side of the root Sol stands. Close, looking down on it: from a metre behind that spot, 3 m
- * off, the wood's own branches hung between the eye and the root (the first pictures: half the root on Low, none on
- * Medium).
+ * How far back from the sap root its view stands, on the open ground it faces away from (the way you come to it), and
+ * how far to the side of the root Sol stands. The root stands in the open on the forest's edge (story/deepSites, BG-1),
+ * so it is seen from here: in among the trunks, where it stood first, the wood's own boughs hung between it and any eye.
  */
-export const SAP_NEAR = 1.5;
+export const SAP_BACK = 3;
 const SAP_SIDE = 1.1;
-/** Where sap-root stands (SAP_NEAR m short of the root, coming from the spot it is placed from) and where Sol stands beside the root. */
+/** Where sap-root stands (SAP_BACK m behind the root, out of the trees) and where Sol stands beside the root. */
 export function sapEye(): { eye: SightEye; beside: { x: number; z: number } } {
-  const from = placeSpot('forestEdge', 0), root = sapSite(), eye = offset(root, from.yaw, -SAP_NEAR);
-  return { eye: eyeOn(eye.x, eye.z, root.x, root.z, 0.3), beside: offset(root, from.yaw, 0, SAP_SIDE) };
+  const root = sapSite(), eye = offset(root, root.yaw, -SAP_BACK);
+  return { eye: eyeOn(eye.x, eye.z, root.x, root.z, 0.3), beside: offset(root, root.yaw, 0, SAP_SIDE) };
 }
 
 /** The sleeper burrow-sleeper looks at: one mid-way down a straight leg, so its passage runs on along its wall both ways. */

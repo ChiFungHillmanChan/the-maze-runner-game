@@ -38,7 +38,7 @@ import { BURN_AT, burnStill, burnStillFaces, clearOfHusk } from '../../src/dev/s
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
 import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCarry, woodEye } from '../../src/dev/shots';
 import {
-  BEYOND_VIEWS, PART_BACK, PART_SIDE, ROOT_BACK, ROOT_BACK_OPEN, ROOT_PITCH, SAP_NEAR, SIGHT_FILMS, SIGHT_VIEWS, SLEEPER_BACK, SLEEPER_SHOWN, STAND_NEAR, belowEyes, boxEye,
+  BEYOND_VIEWS, PART_BACK, PART_SIDE, ROOT_BACK, ROOT_BACK_OPEN, ROOT_PITCH, SAP_BACK, SIGHT_FILMS, SIGHT_VIEWS, SLEEPER_BACK, SLEEPER_SHOWN, STAND_NEAR, belowEyes, boxEye,
   partEye, rootEye, sapEye, sightFilm, truckEye, type SightFilm,
 } from '../../src/dev/shots';
 import { heartStand } from '../../src/dev/bench';
@@ -2058,12 +2058,12 @@ describe("the redesign's sights: the new things in the world, each from its own 
       expect(p!.eye.pitch, part).toBeLessThan(0);
     }
     expect(partEye(world, new Uint8Array(EDGE_COUNT).fill(1), 'wheel')).toBeNull(); // shut on every side: no view, never a guess
-    // the sap root: close, on the way to it from the spot it is placed from, looking down on it, Sol to its side
-    const sap = sapEye(), from = placeSpot('forestEdge', 0), rootAt = sapSite();
-    expect(dist(sap.eye, rootAt)).toBeCloseTo(SAP_NEAR, 9);
-    expect(dist(sap.eye, rootAt)).toBeLessThan(dist(from, rootAt)); // nearer than the spot: the wood's branches are behind the eye
-    expect(dist(sap.eye, from) + dist(sap.eye, rootAt)).toBeCloseTo(dist(from, rootAt), 9); // on the line between them
-    expect(sap.eye.pitch).toBeLessThan(-0.5);
+    // the sap root: from the 3 m you come to it from, out of the trees it faces, looking down on it, Sol to its side (BG-1)
+    const sap = sapEye(), rootAt = sapSite();
+    expect(SAP_BACK).toBe(3);
+    expect(dist(sap.eye, rootAt)).toBeCloseTo(SAP_BACK, 9);
+    expect({ x: sap.eye.x, z: sap.eye.z }).toEqual({ x: rootAt.x - Math.sin(rootAt.yaw) * SAP_BACK, z: rootAt.z + Math.cos(rootAt.yaw) * SAP_BACK });
+    expect(sap.eye.pitch).toBeLessThan(-0.3);
     expect(apart(sap.eye.yaw, yawToward(sap.eye.x, sap.eye.z, rootAt.x, rootAt.z))).toBeCloseTo(0, 9);
     expect(dist(sap.beside, rootAt)).toBeGreaterThan(1);
     expect(dist(sap.beside, rootAt)).toBeLessThan(dist(sap.eye, rootAt));
