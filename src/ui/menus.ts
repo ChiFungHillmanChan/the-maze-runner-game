@@ -3,8 +3,8 @@ import { CAST } from '../people/cast';
 import { MAX_IMPORT_CHARS, type Settings, type SlotState, type SlotSummary } from '../core/save';
 import type { GraphicsController } from '../render/gfx/controller';
 import {
-  CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, TOUCH_LINE, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS,
-  type Control,
+  CONTROLS_LINE, DEBUG_CONTROLS, KEY_GROUPS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_GROUPS, TOUCH_LINE, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS,
+  capKind, groupOf, type KeyGroup,
 } from './controls';
 import { buildGraphicsTab, type ChipInfo, type GraphicsTab } from './graphicsMenu';
 
@@ -524,35 +524,49 @@ export class PauseMenu extends Layer {
 export const sensitivityLabel = (touch: boolean): string => (touch ? 'Look sensitivity' : 'Mouse sensitivity');
 
 /**
- * The control lists the Settings panel shows, as [heading, controls]: the keys, or in touch mode the thumbs and the
- * buttons on the glass. The debug keys only with ?debug=1, on either.
+ * The tables the Settings panel shows, in order: the keys grouped as a player looks for them (moving, talking, working,
+ * the journal, the missions, the night, the game), then the map pen and the exit panel. In touch mode the thumbs and the
+ * buttons on the glass instead. The debug keys only with ?debug=1, on either.
  */
-export function controlSections(debug: boolean, touch = false): [string, readonly Control[]][] {
-  const sections: [string, readonly Control[]][] = touch
-    ? [
-        ['Touch controls', TOUCH_CONTROLS],
-        ['Map pen', TOUCH_PEN_CONTROLS],
-        ['At the exit panel', TOUCH_PANEL_CONTROLS],
-      ]
-    : [
-        ['Controls', GAME_CONTROLS],
-        ['Map pen', PEN_CONTROLS],
-        ['At the exit panel', PANEL_CONTROLS],
-      ];
-  if (debug) {
-    const keys = Object.entries(DEBUG_CONTROLS).map(([keys, action]) => ({ keys, action }));
-    sections.push(['Debug keys (?debug=1)', keys]);
-  }
-  return sections;
+export function keyGroups(debug: boolean, touch = false): KeyGroup[] {
+  const groups: KeyGroup[] = touch
+    ? [...TOUCH_GROUPS, groupOf('Map pen', TOUCH_PEN_CONTROLS), groupOf('At the exit panel', TOUCH_PANEL_CONTROLS)]
+    : [...KEY_GROUPS, groupOf('Map pen', PEN_CONTROLS), groupOf('At the exit panel', PANEL_CONTROLS)];
+  if (debug) groups.push(groupOf('Debug keys (?debug=1)', Object.entries(DEBUG_CONTROLS).map(([keys, action]) => ({ keys, action }))));
+  return groups;
 }
 
-/** A heading and a two-column list: the key on the left, what it does on the right. */
-function controlsTable(doc: Document, heading: string, list: readonly Control[]): HTMLElement {
-  const section = el(doc, 'section', 'menu-controls-section');
-  section.append(el(doc, 'h3', 'menu-subheading', heading));
-  const table = el(doc, 'dl', 'menu-keys');
-  for (const c of list) table.append(el(doc, 'dt', 'menu-key', c.keys), el(doc, 'dd', 'menu-key-action', c.action));
-  section.append(table);
+/**
+ * A group as a table under its heading. Each row: the caps (a key raised, a button on the glass as a pill, a hand's
+ * movement outlined) with how or where in italics under them, then what it does in bold and the rest in a soft line.
+ */
+export function keyTable(doc: Document, group: KeyGroup): HTMLElement {
+  const section = el(doc, 'section', 'menu-keygroup');
+  const table = el(doc, 'table', 'menu-keytable');
+  const body = el(doc, 'tbody', '');
+  for (const row of group.rows) {
+    const keys = el(doc, 'th', 'menu-keytable-keys');
+    keys.setAttribute('scope', 'row');
+    const caps = el(doc, 'span', 'menu-caps');
+    row.caps.forEach((cap, i) => {
+      const kbd = el(doc, 'kbd', `menu-cap menu-cap-${capKind(cap)}`, cap);
+      if (i === 0 || !row.join) return void caps.append(kbd);
+      // The join word goes with the cap after it, so a row that wraps never ends on a bare `or`.
+      const next = el(doc, 'span', 'menu-cap-next');
+      next.append(el(doc, 'span', 'menu-cap-join', row.join), kbd);
+      caps.append(next);
+    });
+    keys.append(caps);
+    if (row.how) keys.append(el(doc, 'span', 'menu-cap-how', row.how));
+    const what = el(doc, 'td', 'menu-keytable-what');
+    what.append(el(doc, 'span', 'menu-key-title', row.title));
+    if (row.detail) what.append(el(doc, 'span', 'menu-key-detail', row.detail));
+    const tr = el(doc, 'tr', '');
+    tr.append(keys, what);
+    body.append(tr);
+  }
+  table.append(body);
+  section.append(el(doc, 'h3', 'menu-subheading', group.title), table);
   return section;
 }
 
@@ -696,7 +710,9 @@ export class SettingsPanel extends Layer {
   }
 
   private showControls(): void {
-    this.controls.replaceChildren(...controlSections(this.debug, this.touch).map(([heading, list]) => controlsTable(this.doc, heading, list)));
+    const map = el(this.doc, 'div', 'menu-keymap');
+    map.append(...keyGroups(this.debug, this.touch).map((g) => keyTable(this.doc, g)));
+    this.controls.replaceChildren(map);
   }
 
   /** Shows `tab` from its top, the others hidden. */

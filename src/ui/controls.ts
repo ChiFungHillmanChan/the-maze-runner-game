@@ -96,9 +96,9 @@ export const TOUCH_CONTROLS: readonly Control[] = [
 
 /** The map pen in touch mode: Draw on the Map tab starts it, Done ends it. */
 export const TOUCH_PEN_CONTROLS: readonly Control[] = [
-  { keys: 'Draw', action: "On the journal's Map tab: draw on the map. Time stands still while you draw" },
+  { keys: 'Draw', action: "Draw on the map. The button is on the journal's Map tab, and time stands still while you draw" },
   ...PEN_CONTROLS.filter((c) => c.keys !== 'Done / M / Esc'),
-  { keys: 'Done', action: 'Stop drawing and go straight back to the maze' },
+  { keys: 'Done', action: 'Stop drawing and go back to the maze' },
 ];
 
 /** The exit panel in touch mode. */
@@ -107,6 +107,202 @@ export const TOUCH_PANEL_CONTROLS: readonly Control[] = [
   ...PANEL_CONTROLS.filter((c) => c.keys === 'Clear'),
   { keys: 'Close', action: actionOf(PANEL_CONTROLS, 'Close, E or Esc') },
 ];
+
+/**
+ * One row of a Settings table: the keys or buttons pressed (each a cap), how or where, what it does in a few words, and
+ * the rest. `of` names the GAME_CONTROLS or TOUCH_CONTROLS rows it stands for, so a test can see no control is left out.
+ */
+export interface KeyRow {
+  /** Each key, button or gesture, in order: `['W', 'A', 'S', 'D']`, `['Tab', 'J']`. */
+  caps: readonly string[];
+  /** What goes between the caps: `or` for either, `then` for one after the other, `+` held together, none for a set. */
+  join?: 'or' | 'then' | '+';
+  /** How, or where: `hold`, `to the beat`, `at the serving table`. */
+  how?: string;
+  /** What it does, in a few words. */
+  title: string;
+  /** The rest, in a sentence or two. */
+  detail?: string;
+  of?: readonly string[];
+}
+
+/** A Settings table: a heading and its rows. */
+export interface KeyGroup {
+  title: string;
+  rows: readonly KeyRow[];
+}
+
+const HIDING = `Hidden, you hold your breath for ${CONFIG.HIDE.air} s, then step out to breathe for ${CONFIG.HIDE.breathe} s and slip back in. Move to stay out.`;
+const CROUCHED = 'You walk slowly and quietly, a Husk behind you senses you only up close, and crops, fences and the trees hide you from people in the base.';
+const EATING = 'Eat at breakfast or supper, once a day, and tomorrow your sprint lasts half as long again. Or take a bowl and talk to someone to give it to them.';
+const HOLDING = 'For a step such as picking a crop: each one counts once held long enough, then let go and hold again.';
+const BEATING = 'For a step such as digging or hammering: press as the dot on the task panel lights. A press off the beat counts nothing.';
+const TALKING = 'Time stands still while you talk. Once you have talked with someone, their name shows over their head.';
+const MISSIONS = "Your missions are on the journal's last tab. The Today card under the clock says what to do now.";
+
+/** The keys, grouped as a player looks for them: moving, talking, working, the journal, the missions, the night, the game. */
+export const KEY_GROUPS: readonly KeyGroup[] = [
+  {
+    title: 'Moving',
+    rows: [
+      { caps: ['W', 'A', 'S', 'D'], title: 'Walk', detail: 'Forward, left, back and right.', of: ['W A S D'] },
+      { caps: ['Mouse'], title: 'Look around', of: ['Mouse'] },
+      { caps: ['Shift'], how: 'hold', title: 'Sprint', detail: 'While the stamina bar lasts. Once it runs dry, let go to get your breath back.', of: ['Shift (hold)'] },
+      { caps: ['C'], title: 'Crouch or stand up', detail: `${CROUCHED} Shift stands you up and sprints.`, of: ['C'] },
+      { caps: ['Click'], title: 'Take the mouse into the game', detail: 'Also resumes the game after a pause.', of: ['Click'] },
+    ],
+  },
+  {
+    title: 'Talking',
+    rows: [
+      { caps: ['E'], how: 'facing someone', title: 'Talk', detail: TALKING, of: ['E'] },
+      { caps: ['1–4'], how: 'or click', title: 'Pick a reply', of: ['1–4 or click'] },
+      { caps: ['Esc'], how: 'in a talk', title: 'Walk away', detail: 'Leave the talk with nothing said.' },
+    ],
+  },
+  {
+    title: 'Working',
+    rows: [
+      { caps: ['E'], title: 'Use what you face', detail: 'Read the duty board and work at your duty. Also carry and set things down, and swing what you hold.', of: ['E'] },
+      { caps: ['E'], how: 'hold', title: 'Hold a step', detail: HOLDING, of: ['E (hold)'] },
+      { caps: ['E'], how: 'to the beat', title: 'Press in time', detail: BEATING, of: ['E (to the beat)'] },
+      { caps: ['E'], how: 'at the serving table', title: 'Eat, or take a bowl', detail: EATING, of: ['E (cookhouse)'] },
+    ],
+  },
+  {
+    title: 'Journal and map',
+    rows: [
+      { caps: ['Tab', 'J'], join: 'or', title: 'Open or close the journal', detail: 'The game keeps running while it is open.', of: ['Tab', 'J'] },
+      { caps: ['Q'], title: 'Next journal tab', detail: 'Map, then Schedule, Pages, Code, People and Missions.', of: ['Q'] },
+      { caps: ['M'], title: 'Draw on the map', detail: 'Time stands still while you draw.', of: ['M'] },
+      { caps: ['Wheel'], title: 'Zoom the map', of: ['Wheel'] },
+      { caps: ['R'], title: 'Centre the map', of: ['R'] },
+      { caps: ['Right-drag'], title: 'Move the map', detail: 'While you draw. +, − and Centre are beside the map too.', of: ['Right-drag'] },
+    ],
+  },
+  {
+    title: 'Missions',
+    rows: [
+      { caps: ['Tab'], how: 'then Missions', title: 'See your missions', detail: MISSIONS },
+      { caps: ['E'], how: 'at the Chart House', title: 'Read the Chart House board', detail: 'Esc puts it away.' },
+      { caps: ['E'], how: 'at its post', title: 'Start the runner test' },
+      { caps: ['E'], how: 'at a page', title: 'Take the page' },
+      { caps: ['E'], how: 'at the exit panel', title: 'Use the exit panel' },
+    ],
+  },
+  {
+    title: 'At night',
+    rows: [
+      { caps: ['F'], title: 'Lantern on or off', detail: 'At dusk and night only. You see further, and Husks see you from much further.', of: ['F'] },
+      { caps: ['E'], how: 'at the vines', title: 'Hide, or step out', detail: HIDING, of: ['E (hidden)'] },
+      { caps: ['E'], how: 'at the bedroll', title: 'Sleep', detail: 'Once the Husks have screamed.' },
+    ],
+  },
+  {
+    title: 'Game',
+    rows: [
+      { caps: ['Esc'], title: 'Pause', detail: 'Frees the mouse. Also closes the exit panel and the Chart House board.', of: ['Esc'] },
+      { caps: ['Space', 'Esc'], join: 'or', how: 'hold', title: 'Skip a short movie', of: ['Space or Esc (hold)'] },
+    ],
+  },
+];
+
+/** The thumbs and the buttons on the glass, grouped as KEY_GROUPS are. */
+export const TOUCH_GROUPS: readonly KeyGroup[] = [
+  {
+    title: 'Moving',
+    rows: [
+      {
+        caps: ['Left thumb'], title: 'Move',
+        detail: 'Put a thumb down on the left of the screen and push the way to go. Push to the edge of the ring to sprint while the stamina bar lasts; once it runs dry, ease off to get your breath back.',
+        of: ['Left thumb'],
+      },
+      { caps: ['Right thumb'], title: 'Look around', detail: 'Drag anywhere on the right of the screen.', of: ['Right thumb'] },
+      { caps: ['Crouch'], title: 'Crouch or stand up', detail: `${CROUCHED} The button then says Stand, and only a tap on it gets you up.`, of: ['Crouch'] },
+    ],
+  },
+  {
+    title: 'Talking',
+    rows: [
+      { caps: ['Use'], how: 'facing someone', title: 'Talk', detail: TALKING, of: ['Use'] },
+      { caps: ['Tap a reply'], title: 'Pick a reply', of: ['Tap a reply'] },
+      { caps: ['×'], title: 'Walk away', detail: 'Leave the talk with nothing said.', of: ['× (Leave)'] },
+    ],
+  },
+  {
+    title: 'Working',
+    rows: [
+      { caps: ['Use'], title: 'Use what you face', detail: 'Read the duty board and work at your duty. Also carry and set things down, and swing what you hold. The button names what it will do.', of: ['Use'] },
+      { caps: ['Use'], how: 'hold', title: 'Hold a step', detail: HOLDING, of: ['Use (hold)'] },
+      { caps: ['Use'], how: 'to the beat', title: 'Tap in time', detail: BEATING.replace('press as the dot', 'tap as the dot').replace('A press off', 'A tap off'), of: ['Use (to the beat)'] },
+      { caps: ['Use'], how: 'at the serving table', title: 'Eat, or take a bowl', detail: EATING, of: ['Use (cookhouse)'] },
+    ],
+  },
+  {
+    title: 'Journal and map',
+    rows: [
+      { caps: ['Journal'], title: 'Open or close the journal', detail: 'Tap a tab to turn to it. The game keeps running while it is open.', of: ['Journal'] },
+      { caps: ['Mini map'], how: 'tap', title: 'Open the journal on the map', detail: 'The small map in the corner, once you have passed the runner test.', of: ['Tap the mini map'] },
+      { caps: ['Pinch', 'drag'], join: 'or', title: 'Zoom and move the map', detail: 'While you draw, move it with two fingers. +, − and Centre are beside the map too.', of: ['Pinch, drag'] },
+    ],
+  },
+  {
+    title: 'Missions',
+    rows: [
+      { caps: ['Journal'], how: 'then Missions', title: 'See your missions', detail: MISSIONS },
+      { caps: ['Use'], how: 'at the Chart House', title: 'Read the Chart House board' },
+      { caps: ['Use'], how: 'at its post', title: 'Start the runner test' },
+      { caps: ['Use'], how: 'at a page', title: 'Take the page' },
+      { caps: ['Use'], how: 'at the exit panel', title: 'Use the exit panel' },
+    ],
+  },
+  {
+    title: 'At night',
+    rows: [
+      { caps: ['Lantern'], title: 'Lantern on or off', detail: 'At dusk and night only. You see further, and Husks see you from much further.', of: ['Lantern'] },
+      { caps: ['Use'], how: 'at the vines', title: 'Hide, or step out', detail: HIDING, of: ['Use (hidden)'] },
+      { caps: ['Use'], how: 'at the bedroll', title: 'Sleep', detail: 'Once the Husks have screamed.' },
+    ],
+  },
+  {
+    title: 'Game',
+    rows: [
+      { caps: ['Pause'], title: 'Pause', detail: 'Tap the screen to resume.', of: ['Pause'] },
+      { caps: ['Skip'], how: 'hold', title: 'Skip a short movie', of: ['Skip (hold)'] },
+    ],
+  },
+];
+
+/**
+ * A flat list as a Settings table: each control's keys split into caps (`Done / M / Esc`, `Close, E or Esc`, `Alt+1`), a
+ * bracketed word as its how (`Clear (tap twice)`), and its words cut at the first `: ` or `. ` into title and detail.
+ */
+export function groupOf(title: string, list: readonly Control[]): KeyGroup {
+  return {
+    title,
+    rows: list.map((c): KeyRow => {
+      const how = /\(([^)]+)\)\s*$/.exec(c.keys)?.[1];
+      const keys = c.keys.replace(/\s*\([^)]+\)\s*$/, '');
+      const plus = /^[A-Za-z]+\+./.test(keys);
+      const caps = plus ? keys.split('+') : keys.split(/\s*(?:\/|,|\bor\b)\s*/).filter(Boolean);
+      const cut = /[:.] /.exec(c.action);
+      const title = cut ? c.action.slice(0, cut.index) : c.action;
+      const rest = cut ? c.action.slice(cut.index + 2) : '';
+      const detail = rest && `${rest[0].toUpperCase()}${rest.slice(1)}${/[.!?]$/.test(rest) ? '' : '.'}`;
+      return {
+        caps, title: `${title[0].toUpperCase()}${title.slice(1)}`, of: [c.keys],
+        ...(caps.length > 1 ? { join: plus ? '+' : 'or' } : {}), ...(how ? { how } : {}), ...(detail ? { detail } : {}),
+      };
+    }),
+  };
+}
+
+/** How a cap is drawn: a key on the keyboard, a button on the screen, or a hand's movement (a mouse, a thumb, a tap). */
+export function capKind(cap: string): 'key' | 'button' | 'gesture' {
+  if (/^([A-Z0-9]|F\d{1,2}|1–4|Esc|Tab|Shift|Space|Alt)$/.test(cap)) return 'key';
+  if (/^(Mouse|Wheel|Click|Right-drag|Left thumb|Right thumb|Pinch|drag|Tap a reply|Click a glyph|Tap a glyph|Mini map)$/.test(cap)) return 'gesture';
+  return 'button';
+}
 
 /** The ?debug=1 keys, as the debug overlay registers them. The digits pick replies, so the time keys need Alt (C6). */
 export const DEBUG_CONTROLS = {

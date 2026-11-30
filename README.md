@@ -30,7 +30,7 @@ Once the Husks have screamed you can sleep on your bedroll in the shelter, and w
 
 Sixteen people live in the base when you arrive, and two more come up in the cage later. Each has a name, a face and a job of their own, and keeps to a daily routine on the base's worn paths: work at their place, meals at the cookhouse, the evening fire, sleep in their hut. The runners head out through the gates in the morning and are back before dusk (see [The runners and the map](#the-runners-and-the-map)).
 
-- **Names.** Each person's name floats over their head when you are near, so you can tell who is who. Names hide behind the buildings, and while a scene, a talk or the journal is up.
+- **Names.** Once you have talked with someone, their name floats over their head when you are near, so you can tell who is who. Someone you have never talked to has no name over them yet. Names hide behind the buildings, and while a scene, a talk or the journal is up.
 - **Talking.** Walk up to someone and press E (or Use). They say a few lines, and you pick one of two to four replies. Time stands still while you talk, and you can walk away with nothing said. What they say depends on how far they trust you, the day, and what you have done for them. Everyone has a first meeting, lines for each level of trust, a personal story of their own, and everyday things to say that change with the days. Not everyone wants to talk.
 - **Trust.** It grows when you talk (once a day), work their job beside them, bring them a meal, and help with their story. It falls when they catch you spying on them. Enough trust earns a promise from some people. Six keep theirs: Tamsin passes on kitchen gossip when you have cooked beside her, Ewan sharpens your tools so every job takes fewer strokes, Bram shows you the day's resin tree, Mara shows you how she runs her zone, Ivo shows you a trick or two for out in the maze, and Pell hands you her forecast, the moves for the nights ahead. Pell's comes only from day 22, once you carry a map, and only after a matter out in the maze has been settled (see [The story](#the-story)). The others, such as Juno's remedy, are promises so far.
 - **Duties.** Until you become a runner, the duty board names your job each morning: farming or woodcutting with Bram, cooking, healing, building, or herding the goats. A duty is a few short, hands-on tasks, each one to three minutes long, shown on a task panel: hold to pick a crop or chop a trunk, press in time to dig or hammer, carry seed, water, logs and herbs from one place to another. Work near the person whose job it is and they come to trust you. The fields grow over the days: till a bed, sow it, water it, and after three watered dawns it is ready to pick. Some days someone gets hurt at work and lies at the healer's until a bandage gets them up.
@@ -129,7 +129,7 @@ Export save, in the pause menu, downloads the run as a file, and Import on the t
 | Right-drag (while drawing) | Drag (two fingers while drawing) | Move the map |
 | Esc (any other time) | Pause | Pause. While you draw on the map, Esc also ends the pen |
 
-Settings lists every control, and has volume, look sensitivity, invert Y and a Graphics setting (Auto, High or Low).
+Settings lists every control in tables grouped by what you are doing (moving, talking, working, the journal and map, missions, the night), and has volume, look sensitivity, invert Y and a Graphics setting (Auto, High or Low).
 
 ## Run it yourself
 

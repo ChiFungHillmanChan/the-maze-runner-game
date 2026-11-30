@@ -1,10 +1,10 @@
 import { expect, test } from 'vitest';
-import { PANEL_CONTROLS, PEN_CONTROLS } from '../../src/ui/controls';
+import { PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS, groupOf } from '../../src/ui/controls';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
 import { slotKey, slotSummaries, type KV, type SlotState, type SlotSummary } from '../../src/core/save';
 import {
-  ConfirmGate, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, OVERWRITE_PROMPT, QUIT_CONFIRM, TapAgain, TitleScreen, controlSections,
+  ConfirmGate, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, OVERWRITE_PROMPT, QUIT_CONFIRM, TapAgain, TitleScreen, keyGroups,
   endStats, endTitle, exportFileName, firstEmptySlot, overwriteNeedsConfirm, recentSlot, resumable, rollCall, sensitivityLabel,
   SETTINGS_TABS, slotLabel,
 } from '../../src/ui/menus';
@@ -151,17 +151,17 @@ test('M8: a confirm holds the action until Yes, drops it on Cancel, and lets it 
 
 test('the tabs', () => expect(SETTINGS_TABS.map(([, t]) => t)).toEqual(['Game', 'Controls', 'Graphics', 'Sound']));
 
-test('Settings on a desktop: "Mouse sensitivity" and the key lists, as before', () => {
+test('Settings on a desktop: "Mouse sensitivity" and the key tables', () => {
   expect(sensitivityLabel(false)).toBe('Mouse sensitivity');
-  expect(controlSections(false, false)).toEqual(controlSections(false));
-  expect(controlSections(true, false)).toEqual(controlSections(true));
+  expect(keyGroups(false, false)).toEqual(keyGroups(false));
+  expect(keyGroups(true, false)).toEqual(keyGroups(true));
 });
 
 test('Settings in touch mode: "Look sensitivity", and the thumbs and buttons instead of the keys', () => {
   expect(sensitivityLabel(true)).toBe('Look sensitivity');
-  const touch = controlSections(false, true);
-  expect(touch.map(([h]) => h)).toEqual(['Touch controls', 'Map pen', 'At the exit panel']);
-  const [thumbs, pen, panel] = touch.map(([, list]) => list);
+  const touch = keyGroups(false, true);
+  expect(touch.map((g) => g.title)).toEqual(['Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'Game', 'Map pen', 'At the exit panel']);
+  const thumbs = TOUCH_CONTROLS;
   expect(thumbs.map((c) => c.keys)).toEqual(
     ['Left thumb', 'Right thumb', 'Crouch', 'Use', 'Use (hold)', 'Use (cookhouse)', 'Use (to the beat)', 'Tap a reply', '× (Leave)', 'Use (hidden)',
       'Lantern', 'Journal', 'Tap the mini map', 'Pinch, drag', 'Pause', 'Skip (hold)']);
@@ -169,18 +169,27 @@ test('Settings in touch mode: "Look sensitivity", and the thumbs and buttons ins
   expect(left).toMatch(/^Move/);
   expect(left).toMatch(/edge of the ring to sprint/);
   expect(thumbs[1].action).toMatch(/^Look around/);
+  const pen = TOUCH_PEN_CONTROLS, panel = TOUCH_PANEL_CONTROLS;
   expect(pen.map((c) => c.keys)).toEqual(['Draw', 'Pen', 'Eraser', 'Undo', 'Clear (tap twice)', 'Done']);
   expect(pen.slice(1, 5)).toEqual(PEN_CONTROLS.slice(0, 4)); // the pen tools themselves read the same
   expect(panel.map((c) => c.keys)).toEqual(['Tap a glyph', 'Clear', 'Close']);
   expect(panel[1]).toBe(PANEL_CONTROLS[1]);
+  expect(touch.find((g) => g.title === 'Map pen')).toEqual(groupOf('Map pen', pen));
+  expect(touch.find((g) => g.title === 'At the exit panel')).toEqual(groupOf('At the exit panel', panel));
   for (const list of [thumbs, pen, panel]) {
     for (const c of list) {
       expect(c.action.length).toBeGreaterThan(8);
       expect(`${c.keys}: ${c.action}`).not.toMatch(/\b(Esc|Tab|Shift|WASD|Click|click|Mouse|mouse|key|keys)\b|\b[EFMQ]\b/);
     }
   }
+  // Nor do the touch tables name a key, anywhere: not in a cap, a how, a title or a detail.
+  for (const g of touch) {
+    for (const r of g.rows) {
+      expect(`${r.caps.join(' ')} ${r.how ?? ''} ${r.title} ${r.detail ?? ''}`).not.toMatch(/\b(Esc|Tab|Shift|WASD|Click|click|Mouse|mouse|key|keys)\b|\b[EFMQ]\b/);
+    }
+  }
   // The debug keys are keys on any device: they stay with ?debug=1.
-  expect(controlSections(true, true).map(([h]) => h)).toEqual(['Touch controls', 'Map pen', 'At the exit panel', 'Debug keys (?debug=1)']);
+  expect(keyGroups(true, true).map((g) => g.title).at(-1)).toBe('Debug keys (?debug=1)');
 });
 
 test('a migrated v2 slot reads as a normal slot', () => {

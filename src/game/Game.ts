@@ -17,6 +17,7 @@ import { killNpc } from '../people/lives';
 import { placeSpot, type Spot } from '../people/places';
 import { becomeRunner, copyRunner, grantForecast, runnerStatusOn, type RunnerSave } from '../people/runner';
 import { livePeople, snapshotPeople, type PeopleState } from '../people/state';
+import { knownByName } from '../ui/nameTags';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, openExitWall, type MazeMeshes } from '../render/maze';
 import { buildBase, type BaseProps } from '../render/base';
@@ -1026,11 +1027,15 @@ export class Game {
     this.view.draw();
     // The names over heads, from the camera as just rendered; none while a scene films, a pause holds the game (a talk,
     // a menu) or the journal is open.
-    this.ui.nameTags.update(this.peopleSystem.poses, this.view.camera, paused || shot !== null || this.ui.journal.isOpen, this.figureDrawn);
+    this.ui.nameTags.update(this.peopleSystem.poses, this.view.camera, paused || shot !== null || this.ui.journal.isOpen, this.tagged);
   }
 
-  /** Whether `id`'s figure is drawn this frame (in, and not culled): the name tags show only over those. */
-  private readonly figureDrawn = (id: NpcId): boolean => this.peopleSystem.view.figure(id)?.root.visible === true;
+  /**
+   * Whether `id` gets a name tag this frame: someone you have talked with at least once (knownByName: you have heard
+   * their name), whose figure is drawn (in, and not culled). A stranger has none.
+   */
+  private readonly tagged = (id: NpcId): boolean =>
+    knownByName(this.people, id) && this.peopleSystem.view.figure(id)?.root.visible === true;
 
   private createDebug(uiRoot: HTMLElement): DebugOverlay {
     const debug = new DebugOverlay(uiRoot, this.world);
