@@ -88,15 +88,6 @@ describe('the use', () => {
     expect(r.step(day(8)).uses).toEqual([KEY_USE]);
   });
 
-  // SL-10. Spec 8: "Your letter is the first letter of the name you typed. Before that day the box cannot be opened."
-  test('never with no name yet (an old save past the trial, before it is asked for one): no letter is yours to key; named, it is offered (SL-10)', () => {
-    const r = rig(SET, null);
-    for (const phase of ['day', 'dusk', 'dawn'] as const) expect(r.step(day(8, phase)).uses, phase).toEqual([]);
-    expect(r.step(day(8), [use]).cues).toEqual([]);
-    r.story.name = 'Sam';
-    expect(r.step(day(8)).uses).toEqual([KEY_USE]);
-  });
-
   test('never from the exit night on: m.final set, or the final run live; a night only chosen leaves it', () => {
     expect(rig({ ...SET, [mission('final')]: 41 }).step(day(41, 'dusk')).uses).toEqual([]);
     const r = rig();

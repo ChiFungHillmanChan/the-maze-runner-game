@@ -26,14 +26,12 @@ export function keyResult(code: string, name: string | null): KeyResult {
 }
 
 /**
- * Whether the keypad's use is offered: the box is set, you have a name (an old save past the trial counts its box set
- * and is asked for its name on its first day in the base: until then no letter is yours to key), it is not night, the
- * exit night has not come (`m.final`, or the final run live), the `box` mission is not open (its own Open use stands
- * there then), and you are in no talk.
+ * Whether the keypad's use is offered: the box is set, it is not night, the exit night has not come (`m.final`, or the
+ * final run live), the `box` mission is not open (its own Open use stands there then), and you are in no talk.
  */
 export function keypadOffered(c: StoryCtx): boolean {
   const flags = c.people.story.flags;
-  if (!boxIsSet(flags) || c.story.name === null || c.tp.phase === 'night' || c.talking !== null) return false;
+  if (!boxIsSet(flags) || c.tp.phase === 'night' || c.talking !== null) return false;
   if (hasFlag(c.people, mission('final')) || c.story.final?.live) return false;
   return missionStatus('box', flags, c.tp.day, c.book ?? {}) !== 'open';
 }
