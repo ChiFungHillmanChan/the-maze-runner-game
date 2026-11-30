@@ -5,8 +5,9 @@ import type { MusicFrame } from '../../src/audio/musicDirector';
 import { PieceLoader, armWhenReady } from '../../src/audio/musicLoader';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { loadSlot, saveSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
+import { loadSlot, saveBook, saveSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
 import { SECTOR_OF_CELL, isYard } from '../../src/core/sectors';
+import { sessionBook } from '../../src/game/endingsSession';
 import { Game, MUSIC_ARM_AFTER, type GameOptions } from '../../src/game/Game';
 import type { UiRun } from '../../src/game/gameUi';
 import type { InputFrame } from '../../src/game/input';
@@ -530,7 +531,7 @@ function memoryKv(): KV & { writes: number } {
  */
 function rig(over: {
   save?: SaveData; kv?: KV & { writes: number }; characters?: Promise<unknown>; renderer?: object; graphics?: object; audio?: object; music?: object;
-  armMusic?: () => boolean; reload?: DeathReload; first?: boolean; book?: EndingsBook;
+  armMusic?: () => boolean; reload?: DeathReload; first?: boolean; book?: EndingsBook; hooks?: Partial<GameOptions['hooks']>;
 } = {}) {
   const kv = over.kv ?? memoryKv();
   /** What the session heard: each end's summary, and the save each death handed it to reload. */
@@ -581,6 +582,7 @@ function rig(over: {
         return over.first ?? true;
       },
       book: () => book,
+      ...over.hooks, // a test's own, in place of these (GM-4: the session's book)
     },
   } as unknown as GameOptions;
   const game = new Game(opts);
@@ -4027,6 +4029,28 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       r.input.next = { lookDX: 50 };
       r.tick();
       expect(p.yaw).toBeCloseTo(yaw + 50 * LOOK_RATE * SETTINGS.sensitivity);
+    });
+  });
+
+  describe('GM-4: the endings book is read from memory in play', () => {
+    test("a second of play, the beats' context and the mission board built each step of it, makes no storage read: the session's book (sessionBook) answers from memory", () => {
+      const kv = memoryKv();
+      saveBook(kv, seen(9, 13));
+      const session = sessionBook(kv);
+      const r = rig({ kv, hooks: { book: () => session.get() } }), g = r.game;
+      r.tick(0);
+      r.tick();
+      const read = vi.spyOn(kv, 'getItem');
+      const books: EndingsBook[] = [];
+      const board = vi.spyOn(g.storySystem, 'boardView');
+      for (let i = 0; i < 60; i++) {
+        r.tick();
+        books.push((g.storySystem as unknown as { ctx: { book: EndingsBook } }).ctx.book);
+      }
+      expect(board.mock.calls.length).toBeGreaterThanOrEqual(60); // the board is built every step, from the book
+      expect(books.every((b) => b === session.get())).toBe(true); // and the beats read the session's own book, not a copy a step
+      expect(session.get()).toEqual(seen(9, 13));
+      expect(read).not.toHaveBeenCalled();
     });
   });
 });

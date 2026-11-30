@@ -14,7 +14,7 @@ import { floatOffRequested } from './dev/float'; // dev only, the same way
 import { musicReader } from './dev/musicHook'; // dev only, the same way
 import * as shots from './dev/shots'; // dev only, the same way
 import { chapterSave } from './game/chapterStart';
-import { sessionBook } from './game/endingsSession';
+import { followStorage, sessionBook } from './game/endingsSession';
 import { Game } from './game/Game';
 import { countsCatch, deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
@@ -218,6 +218,7 @@ const settingsPanel = new SettingsPanel(
 const endingsBook = new EndingsBookLayer(ui);
 /** The browser's endings book for the page (spec 10.2): in memory, written through, so it outlives blocked storage. */
 const book = sessionBook(kv);
+followStorage(book, window); // a run reads the book from memory (GM-4): another tab's ending comes in by its storage event
 const title = new TitleScreen(ui, {
   newGame: (s, text) => startNew(s, text),
   continueGame: (s) =>
@@ -234,7 +235,7 @@ const title = new TitleScreen(ui, {
   },
   slots: () => slotSummaries(kv),
   settings: () => settingsPanel.open(),
-  endings: () => endingsBook.show(book.get()),
+  endings: () => endingsBook.show(book.refresh()),
   notice: () => contentNotice.show(() => {}),
 });
 /** The content notice (spec 10.6): before the first title once per browser, and again from the title's foot. */
@@ -250,7 +251,7 @@ const chapterPick = new ChapterPick(ui);
 function startNew(runSlot: number, seedText: string): void {
   const seed = seedFromText(seedText) ?? randomSeed();
   const start = (ch: ChapterNo): void => flow.firstStart(() => enterRun(() => startChapter(runSlot, seed, ch)));
-  if (chapterPickOpen(book.get())) chapterPick.show(start, () => {});
+  if (chapterPickOpen(book.refresh())) chapterPick.show(start, () => {});
   else start(1);
 }
 
@@ -301,7 +302,7 @@ const pause = new PauseMenu(ui, {
     // The run's last save as it holds it, so Export works even where storage refused the save or is blocked.
     if (!game) return;
     const save = game.lastSave;
-    downloadText(document, exportFileName(slotSummary(slot, save)), exportText(save, game.ui.journal.marks, book.get()));
+    downloadText(document, exportFileName(slotSummary(slot, save)), exportText(save, game.ui.journal.marks, book.refresh()));
   },
   quit: () => toTitle(),
 });
@@ -502,6 +503,7 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
 
 /** Builds the run startRun describes, as `game`, with graphics applied to it; throws as its build does. */
 function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null): void {
+  book.refresh(); // once a run, from storage: in play the book is read from memory, every step (GM-4)
   game = new Game({
     uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, kv, settings, touch: touchOn(), graphics, characters, music, armMusic,
     hooks: {
