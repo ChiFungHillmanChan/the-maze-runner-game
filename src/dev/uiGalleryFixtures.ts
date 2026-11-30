@@ -30,7 +30,8 @@ import { loadGraphics, type Device } from '../render/gfx/settings';
 import type { StoryHud } from '../story/beat';
 import { overheard } from '../story/beats/whisper';
 import { heard, mission } from '../story/ids';
-import { OBJECTIVES, missionRows } from '../story/missions';
+import { missionBoard, missionsTab } from '../story/missionBoard';
+import { OBJECTIVES } from '../story/missions';
 import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
 import { CutsceneOverlay, letterboxPx, speakerName } from '../ui/cutscene';
 import { DialoguePanel } from '../ui/dialogue';
@@ -130,7 +131,8 @@ const at = (day: number, phase: Phase, share: number): TimePoint => ({ day, phas
 
 /**
  * The days and times the run screens stand at: an afternoon of the first week, then a dusk and the night after it once
- * the rescue's window is open (CONFIG.STORY.windows.rescue), so the Missions tab has an open mission to show.
+ * the rescue is open (from the morning after the first run, story/missions.ts), so the Missions tab has an open mission
+ * to show.
  */
 const TIMES = { day: at(6, 'day', 0.62), dusk: at(16, 'dusk', 0.45), night: at(16, 'night', 0.3) } as const;
 type When = keyof typeof TIMES;
@@ -351,7 +353,8 @@ function journalScreen(id: string, tab: JournalTab, pen = false): GalleryScreen 
     l.journal.setBoard(s.board);
     if (pen) l.journal.setMarks(galleryMarks());
     l.journal.render(s.world, s.memory, s.run, s.player, s.k, peopleRows(s.people, s.tp.day), s.tp, s.own, {
-      missions: missionRows(flags, s.tp.day), overheard: overheard(flags),
+      missions: missionsTab(missionBoard({ flags, day: s.tp.day, book: {}, warnings: [], pin: null, today: null, tonight: null }), flags),
+      overheard: overheard(flags),
     });
     if (pen) l.journal.openPen();
     else l.journal.open(tab);

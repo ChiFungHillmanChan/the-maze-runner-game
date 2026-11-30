@@ -12,6 +12,7 @@ import { GameUi, type MapKnowledge, type UiRun } from '../../src/game/gameUi';
 import { whereText, type DutyGuideView, type Guide } from '../../src/game/guide';
 import { guidePath } from '../../src/game/guidePath';
 import type { StoryHud } from '../../src/story/beat';
+import { EMPTY_TAB } from '../../src/story/missionBoard';
 import { stationSpot } from '../../src/people/duties';
 import { TASKS, type StepAt } from '../../src/people/tasks';
 import type { GuidePoint } from '../../src/render/guideTrail';
@@ -260,14 +261,14 @@ test("out in the maze a Yard target gets the card's arrow and its distance as th
   expect(hud.state.where).toMatch(/^[↑↗→↘↓↙←↖] duty board · \d+ m$/);
   // A place the story names that stands in the Yard (someone just inside the gate): from the maze, no trail either, for
   // the route to it would show unexplored cells (guide review 2, M5); the card still points there.
-  ui.storyView = { hud: storyAt(inside, 'Mara'), missions: [], overheard: [] };
+  ui.storyView = { hud: storyAt(inside, 'Mara'), missions: EMPTY_TAB, overheard: [] };
   ui.updateHud(TP, 0.6);
   expect((hud.state.guide as Guide).source).toBe('story');
   expect(paths).toHaveLength(2);
   expect(hud.state.where).toMatch(/^[↑↗→↘↓↙←↖] Mara · (\d+ m|here)$/);
   // A place the story names out in the maze: the trail leads there from the maze.
   const there = { x: out.x + 1.5, z: out.z };
-  ui.storyView = { hud: storyAt(there, 'Ivo'), missions: [], overheard: [] };
+  ui.storyView = { hud: storyAt(there, 'Ivo'), missions: EMPTY_TAB, overheard: [] };
   ui.updateHud(TP, 0.6);
   expect(paths).toHaveLength(3);
   expect([paths[2]![0], paths[2]!.at(-1)]).toEqual([{ x: out.x, z: out.z }, there]);
@@ -279,7 +280,7 @@ test("the trail is laid afresh when the walls change under a player standing sti
   // The story's place out in the maze just past the north gate, the player inside it (from the Yard the trail always
   // leads; from the maze it would not to a Yard place: review 2, M5).
   Object.assign(player, inside);
-  ui.storyView = { hud: storyAt(out, 'Ivo'), missions: [], overheard: [] };
+  ui.storyView = { hud: storyAt(out, 'Ivo'), missions: EMPTY_TAB, overheard: [] };
   state.gatesHeld = true; // the gates held open: a way out through the north gate
   ui.stepMap(0.3, night);
   ui.updateHud(night, 0.6);
