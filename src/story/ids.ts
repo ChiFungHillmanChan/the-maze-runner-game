@@ -1,4 +1,5 @@
 import type { NpcId } from '../people/cast';
+import type { EndingNo } from './endings';
 
 // The story's vocabulary (Phase 4): the names every later part of it codes against. Ids, flags and what each person's
 // script must offer. Pure data: nothing here reads the game.
@@ -33,12 +34,34 @@ export type SceneMotion = (typeof SCENE_MOTIONS)[number];
 export const STORY_PROPS = ['shaft', 'cage', 'stone', 'slab', 'trap', 'core', 'socket', 'timber', 'beyond'] as const;
 export type StoryPropId = (typeof STORY_PROPS)[number];
 
-/** The missions, in order. A mission is done when its flag, `mission(id)`, is set. */
+/**
+ * The missions, in graph order: the story's sixteen, then the four hidden ones. A mission is done when its flag,
+ * `mission(id)`, is set; a mission with outcomes also sets `outcomeFlag(id, outcome)` beside it.
+ */
 export const MISSION_IDS = [
   'trailer', 'arrival', 'night1', 'place', 'test', 'firstrun', 'rescue', 'forecast', 'whisper', 'ready', 'kill', 'code', 'exit',
   'council', 'final', 'end',
+  // The hidden missions (spec 9.6): never open, done the step their deed happens.
+  'allnight', 'unseen', 'quickfeet', 'earlyout',
 ] as const;
 export type MissionId = (typeof MISSION_IDS)[number];
+
+/** What a mission is (spec 9.5): the board shows main, memory, request and daily cards; hidden ones never show. */
+export type MissionKind = 'main' | 'memory' | 'request' | 'daily' | 'hidden' | 'warning';
+
+/** The story's four chapters. */
+export type ChapterNo = 1 | 2 | 3 | 4;
+
+/** What a mission waits on: another mission done, one of its outcomes, or an ending in the endings book. */
+export type Need = MissionId | `${MissionId}:${string}` | `ending:${EndingNo}`;
+
+/** The flag a mission's outcome sets beside its done flag: `m.<id>.<outcome>`. */
+export const outcomeFlag = (id: MissionId, outcome: string): string => `${mission(id)}.${outcome}`;
+
+/** Whether `x` is one of MISSION_IDS. */
+export function isMissionId(x: unknown): x is MissionId {
+  return typeof x === 'string' && (MISSION_IDS as readonly string[]).includes(x);
+}
 
 /** What a talk can send the story: a choice that can be made again is a signal, not a flag. */
 export type StorySignal = 'buildTrap' | 'firstRun' | 'board';

@@ -346,6 +346,11 @@ function actThree(r: StoryRig, pages: Pages, also: readonly NpcId[], notes: Pick
   }
   r.step([], 0);
   expect([r.run.pages[0], r.run.pages[1]]).toEqual([true, true]);
+  // Ewan's work opens the morning after the whisperers (the graph's pacing): a branch done with them today waits a dawn.
+  if (missionStatus('ready', r.people.story.flags, r.day) === 'locked') {
+    dayOf(r, r.day + 1);
+    routine(r, also);
+  }
   // The fire: Ewan builds from the stores, a trap set in a dead end is lit after dark, a Husk burns, its core opens the door.
   build(r);
   expect(r.done('ready')).toBe(true);
@@ -598,10 +603,17 @@ const lostRun = branch('lost', 'ears', () => home().r);
 const leftRun = branch('left', 'trust', befriended);
 const aloneRun = branch('alone', 'trust', befriended);
 
-/** Every mission is done, and each after every one it needs. */
+/** Every main mission is done, and each after every mission it needs (an outcome need names its mission first). */
 function inOrder(order: readonly MissionId[]): void {
-  expect([...order].sort()).toEqual([...MISSION_IDS].sort());
-  for (const m of MISSIONS) for (const need of m.needs) expect(order.indexOf(need), `${need} before ${m.id}`).toBeLessThan(order.indexOf(m.id));
+  const main = MISSIONS.filter((m) => m.kind === 'main');
+  expect([...order].filter((id) => main.some((m) => m.id === id)).sort()).toEqual(main.map((m) => m.id).sort());
+  for (const m of main) {
+    for (const need of m.needs) {
+      if (need.startsWith('ending:')) continue;
+      const id = need.split(':')[0] as MissionId;
+      expect(order.indexOf(id), `${need} before ${m.id}`).toBeLessThan(order.indexOf(m.id));
+    }
+  }
 }
 
 /** The ending's roll call is the cast, once each: the column's living out, the dead lost, everyone else stayed. */

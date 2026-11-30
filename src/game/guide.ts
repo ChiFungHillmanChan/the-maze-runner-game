@@ -204,9 +204,9 @@ export function whereText(target: GuideTarget, player: Pt, yaw: number, pathLeng
 const plain = (t: StoryTarget | null | undefined): GuideTarget | null => (t ? { x: t.x, z: t.z, label: t.label } : null);
 const one = (text: string): GuideStep[] => [{ text, state: 'now' }];
 
-/** The first open mission the Missions tab lists (hidden ones left out), or null. */
+/** The first open mission the Missions tab lists (scenes left out), or null. */
 function firstOpen(flags: Readonly<Record<string, number>>, day: number): MissionId | null {
-  return MISSIONS.find((m) => !m.hidden && missionStatus(m.id, flags, day) === 'open')?.id ?? null;
+  return MISSIONS.find((m) => !m.scene && missionStatus(m.id, flags, day) === 'open')?.id ?? null;
 }
 
 const titleOf = (id: MissionId | null): string => MISSIONS.find((m) => m.id === id)?.title ?? '';

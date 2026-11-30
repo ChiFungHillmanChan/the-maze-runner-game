@@ -190,7 +190,7 @@ function home(c: StoryCtx, out: StoryCue[]): void {
     out.push({ kind: 'toast', text: SPECIALS.ivo!.label });
   }
   grantForecast(c.runner, 'rescue');
-  completeMission(c.people, 'rescue', c.tp.day);
+  completeMission(c.people, 'rescue', c.tp.day, 'home');
   finish(c, out);
 }
 
@@ -199,7 +199,7 @@ function leave(c: StoryCtx, out: StoryCue[]): void {
   setFlag(c.people, F.left, c.tp.day);
   killNpc(c.people, 'ivo', c.tp.day);
   trustAll(c, ABANDON.filter((id) => isAlive(c.people, id)), 'abandon', out);
-  completeMission(c.people, 'rescue', c.tp.day);
+  completeMission(c.people, 'rescue', c.tp.day, 'hurt');
   finish(c, out);
 }
 
@@ -221,7 +221,7 @@ function dawnLost(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
   killNpc(c.people, 'ivo', c.tp.day);
   setFlag(c.people, F.helped, c.tp.day);
   setFlag(c.people, F.lost, c.tp.day);
-  completeMission(c.people, 'rescue', c.tp.day);
+  completeMission(c.people, 'rescue', c.tp.day, 'hurt');
   finish(c, out);
 }
 
@@ -235,7 +235,7 @@ function ownWay(c: StoryCtx, out: StoryCue[]): void {
   setFlag(c.people, F.home, c.tp.day);
   setFlag(c.people, ALONE, c.tp.day);
   out.push({ kind: 'toast', text: 'Ivo made his own way back at first light.' });
-  completeMission(c.people, 'rescue', c.tp.day);
+  completeMission(c.people, 'rescue', c.tp.day, 'hurt');
   finish(c, out);
 }
 

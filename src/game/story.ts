@@ -7,7 +7,7 @@ import { makeBeats, runBeats, type BeatsOut } from '../story/beats/index';
 import { overheard } from '../story/beats/whisper';
 import { Director } from '../story/director';
 import { mission } from '../story/ids';
-import { actFor, completeMission, missionRows, openMissions } from '../story/missions';
+import { actFor, completeMission, GRAPH, missionRows, openMissions } from '../story/missions';
 import { suggestName } from '../story/names';
 import type { Scene, SceneFrame } from '../story/scene';
 import { sceneFor } from '../story/scenes/index';
@@ -190,7 +190,7 @@ export class StorySystem implements RunSystem {
   nextMission(): string {
     const st = this.p.people.state, day = this.p.clock.timePoint().day;
     const id = openMissions(st.story.flags, day)[0];
-    if (id === undefined || !completeMission(st, id, day)) return 'No mission open today (debug)';
+    if (id === undefined || !completeMission(st, id, day, GRAPH.def(id).outcomes[0])) return 'No mission open today (debug)';
     this.setAct();
     return `Mission done: ${id} (debug)`;
   }

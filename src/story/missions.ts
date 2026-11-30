@@ -1,120 +1,293 @@
 import { CONFIG } from '../config';
+import type { NpcId } from '../people/cast';
 import { setFlag, type PeopleSave } from '../people/state';
-import { F, mission, type MissionId, type RescueOutcome } from './ids';
+import { hasEnding, type EndingsBook } from './book';
+import { isEndingNo } from './endings';
+import {
+  F, mission, outcomeFlag, type ChapterNo, type MissionId, type MissionKind, type Need, type RescueOutcome,
+} from './ids';
 
-// The mission tracker: the story's spine as data, and what is open, done or locked on a given day. Pure: it reads the
-// story's flags (each the day it was last set) and the day, and writes only through `completeMission`.
+// The mission graph (spec 9.3–9.7): every mission's kind, chapter, stars, place and outcomes, what it needs, and how it
+// opens, paced by what the player does instead of by the calendar. Pure: it reads the story's flags (each the day it was
+// last set), the day and the endings book, and writes only through `complete`. One source of truth (spec 9.4): the
+// board, the HUD pin, the Missions tab and the Today card all read it.
+
+/** The story's flags: each name and the day it was last set. */
+export type Flags = Readonly<Record<string, number>>;
+
+export type MissionStatus = 'locked' | 'open' | 'done';
+
+/** Where a mission happens. `at` is a BASE_PROPS id a direction marker can point at. */
+export interface MissionWhere {
+  kind: 'zone' | 'base' | 'anywhere';
+  label: string;
+  at?: string;
+}
 
 export interface MissionDef {
   id: MissionId;
+  kind: MissionKind;
+  chapter: ChapterNo;
   /** The story beat it belongs to (the spec's numbered list). */
   beat: number;
-  /** What the Missions tab calls it. */
+  /** What the board and the Missions tab call it. */
   title: string;
-  /** The first day it can open, or the day after `m.test` was set (a runner's first run waits for the pass). */
-  from: number | 'dayAfterTest';
-  /** Missions that must be done first. */
-  needs: readonly MissionId[];
-  /** Kept out of the Missions tab: the trailer and the first night are scenes, not tasks. */
-  hidden?: boolean;
+  /** One plain line for the board, the Missions tab and the HUD. */
+  objective: string;
+  /** How big it is, one to five. */
+  stars: 1 | 2 | 3 | 4 | 5;
+  where: MissionWhere;
+  /** When in the day it happens, or null when any time will do. */
+  when: string | null;
+  /** The ways it can end. A mission with outcomes completes only with one of them. */
+  outcomes: readonly string[];
+  /** What must come first: missions done, their outcomes, or endings in the book. */
+  needs: readonly Need[];
+  /** `now`: open once its needs are met. `morning`: from the dawn after the latest of its mission needs was done. */
+  opens: 'now' | 'morning';
+  /** The first day it can open. */
+  notBefore?: number;
+  /** A scene, not a task: the trailer and the first night. */
+  scene?: true;
+  /** A hidden mission's hint, shown before it is done. */
+  hint?: string;
+  /** Who gives it. */
+  who?: NpcId;
+  /** What it gives. */
+  reward?: string;
 }
 
-const W = CONFIG.STORY.windows;
+export interface MissionGraph {
+  readonly defs: readonly MissionDef[];
+  def(id: MissionId): MissionDef;
+  status(id: MissionId, flags: Flags, day: number, book?: EndingsBook): MissionStatus;
+  open(flags: Flags, day: number, book?: EndingsBook): MissionId[];
+  complete(st: PeopleSave, id: MissionId, day: number, outcome?: string, book?: EndingsBook): boolean;
+}
 
-/** The missions, in story order: every need comes earlier in the list. A window never closes once it opens. */
-export const MISSIONS: readonly MissionDef[] = [
-  // Act 1
-  { id: 'trailer', beat: 1, title: 'The cage', from: 1, needs: [], hidden: true },
-  { id: 'arrival', beat: 2, title: 'Settle in', from: 1, needs: ['trailer'] },
-  { id: 'night1', beat: 3, title: 'The first night', from: 1, needs: ['trailer'], hidden: true },
-  { id: 'place', beat: 4, title: 'Earn your place', from: 1, needs: ['arrival'] },
-  { id: 'test', beat: 5, title: 'The runner test', from: CONFIG.RUNNER_TEST.day, needs: ['place'] },
-  // Act 2
-  { id: 'firstrun', beat: 6, title: 'The first run', from: 'dayAfterTest', needs: ['test'] },
-  { id: 'rescue', beat: 8, title: 'Late from the maze', from: W.rescue, needs: ['firstrun'] },
-  { id: 'forecast', beat: 8, title: 'What moves tonight', from: W.rescue, needs: ['rescue'] },
-  // Act 3
-  { id: 'whisper', beat: 9, title: 'The whisperers', from: W.whisper, needs: ['rescue'] },
-  { id: 'ready', beat: 10, title: 'Get ready', from: W.whisper, needs: ['whisper'] },
-  { id: 'kill', beat: 11, title: 'Burn a Husk', from: W.whisper, needs: ['ready'] },
-  { id: 'code', beat: 12, title: 'The six glyphs', from: W.whisper, needs: ['whisper'] },
-  { id: 'exit', beat: 12, title: 'The exit door', from: W.whisper, needs: ['kill'] },
-  // Act 4
-  { id: 'council', beat: 13, title: 'The council', from: W.council, needs: ['code', 'exit'] },
-  { id: 'final', beat: 14, title: 'The final run', from: W.council, needs: ['council'] },
-  { id: 'end', beat: 15, title: 'The door', from: W.council, needs: ['final'] },
-];
+const has = (flags: Flags, name: string): boolean => Object.hasOwn(flags, name);
 
-/** One plain line each for the Missions tab and the HUD. */
-export const OBJECTIVES: Record<MissionId, string> = {
-  trailer: 'Watch the cage come up.',
-  arrival: 'Talk to Rook and hear the three rules.',
-  night1: 'Get through the first night.',
-  place: 'Work a duty with three different people.',
-  test: 'Finish Mara\'s sprint along the wall.',
-  firstrun: 'Go out with Mara into the first zone.',
-  // It starts only out in the player's own zone, late on a day they run (rescue.ts tryStart): never at the gates.
-  rescue: "Runners don't all come back. On a day you run, stay out late in your zone, and look.",
-  forecast: 'Learn which walls will move in the next few nights.',
-  whisper: 'Kit has seen something out of the way, by day. Find out what.',
-  ready: 'Ask Ewan to build what the fire needs.',
-  kill: 'Lure a Husk into the trap at night and carry its core to the socket.',
-  code: 'Find all six glyph pages.',
-  exit: 'Reach the exit door in the sealed zone.',
-  council: 'Tell Rook you have the code and the way out.',
-  final: 'Run for the door at dusk, with everyone behind you.',
-  end: 'Open the door.',
-};
+/** The flag a mission or outcome need reads, or null for an ending need (it carries no day). */
+function needFlag(need: Need): string | null {
+  const colon = need.indexOf(':');
+  if (colon < 0) return mission(need as MissionId);
+  const head = need.slice(0, colon);
+  if (head === 'ending') return null;
+  return outcomeFlag(head as MissionId, need.slice(colon + 1));
+}
 
-const byId = new Map<MissionId, MissionDef>(MISSIONS.map((m) => [m.id, m]));
+/** Whether a need is met: its mission done, its outcome set, or its ending in the book. */
+export function needMet(need: Need, flags: Flags, book: EndingsBook): boolean {
+  if (need.startsWith('ending:')) {
+    const n = Number(need.slice('ending:'.length));
+    return isEndingNo(n) && hasEnding(book, n);
+  }
+  return has(flags, needFlag(need)!);
+}
+
+/** The latest day among a mission's mission and outcome needs (0 with none): a `morning` mission opens after it. */
+function needDay(m: MissionDef, flags: Flags): number {
+  let day = 0;
+  for (const need of m.needs) {
+    const flag = needFlag(need);
+    if (flag !== null && has(flags, flag)) day = Math.max(day, flags[flag]!);
+  }
+  return day;
+}
+
+/** A graph over `defs`, in their order: a need on a mission names an earlier one. */
+export function missionGraph(defs: readonly MissionDef[]): MissionGraph {
+  const byId = new Map<MissionId, MissionDef>(defs.map((m) => [m.id, m]));
+  const def = (id: MissionId): MissionDef => {
+    const m = byId.get(id);
+    if (!m) throw new RangeError(`not a mission in this graph: ${JSON.stringify(id)}`);
+    return m;
+  };
+  const needsMet = (m: MissionDef, flags: Flags, book: EndingsBook): boolean => m.needs.every((n) => needMet(n, flags, book));
+
+  /** Done once its flag is set; a hidden one is locked until then; else open when its needs and its day have come. */
+  const status = (id: MissionId, flags: Flags, day: number, book: EndingsBook = {}): MissionStatus => {
+    const m = def(id);
+    if (has(flags, mission(id))) return 'done';
+    if (m.kind === 'hidden') return 'locked';
+    if (!needsMet(m, flags, book)) return 'locked';
+    if (m.notBefore !== undefined && day < m.notBefore) return 'locked';
+    if (m.opens === 'morning' && day <= needDay(m, flags)) return 'locked';
+    return 'open';
+  };
+
+  return {
+    defs,
+    def,
+    status,
+    open: (flags, day, book = {}) => defs.filter((m) => status(m.id, flags, day, book) === 'open').map((m) => m.id),
+    /**
+     * Marks a mission done on `day`, with its outcome. False, and nothing changes, when it is done already, locked (a
+     * hidden one only needs its needs met), or the outcome is missing, unknown, or given to a mission without outcomes.
+     */
+    complete(st, id, day, outcome, book = {}) {
+      const m = def(id);
+      const flags = st.story.flags;
+      if (has(flags, mission(id))) return false;
+      const ready = m.kind === 'hidden' ? needsMet(m, flags, book) : status(id, flags, day, book) === 'open';
+      if (!ready) return false;
+      if (m.outcomes.length > 0 ? outcome === undefined || !m.outcomes.includes(outcome) : outcome !== undefined) return false;
+      setFlag(st, mission(id), day);
+      if (outcome !== undefined) setFlag(st, outcomeFlag(id, outcome), day);
+      return true;
+    },
+  };
+}
+
+const base = (label: string, at?: string): MissionWhere => (at === undefined ? { kind: 'base', label } : { kind: 'base', label, at });
+const zone = (label: string): MissionWhere => ({ kind: 'zone', label });
+const anywhere = (label: string): MissionWhere => ({ kind: 'anywhere', label });
+
+/** The story's missions, in graph order: every mission need comes earlier in the list. */
+export const GRAPH: MissionGraph = missionGraph([
+  // Chapter 1
+  {
+    id: 'trailer', kind: 'main', chapter: 1, beat: 1, title: 'The cage', objective: 'Watch the cage come up.', stars: 1,
+    where: base('The base'), when: null, outcomes: [], needs: [], opens: 'now', scene: true,
+  },
+  {
+    id: 'arrival', kind: 'main', chapter: 1, beat: 2, title: 'Settle in', objective: 'Talk to Rook and hear the three rules.',
+    stars: 1, where: base('Rook, in the base'), when: null, outcomes: [], needs: ['trailer'], opens: 'now',
+  },
+  {
+    id: 'night1', kind: 'main', chapter: 1, beat: 3, title: 'The first night', objective: 'Get through the first night.',
+    stars: 1, where: base('The shelter', 'shelter'), when: 'Tonight', outcomes: [], needs: ['trailer'], opens: 'now', scene: true,
+  },
+  {
+    id: 'place', kind: 'main', chapter: 1, beat: 4, title: 'Earn your place', objective: 'Work a duty with three different people.',
+    stars: 1, where: base('The duty board', 'dutyBoard'), when: null, outcomes: [], needs: ['arrival'], opens: 'now',
+  },
+  {
+    // The course post's own day (Phase 3's), not a story window: Mara's offer reads it.
+    id: 'test', kind: 'main', chapter: 1, beat: 5, title: 'The runner test', objective: 'Finish Mara\'s sprint along the wall.',
+    stars: 2, where: base('Mara\'s course, by the south wall'), when: 'By day', outcomes: [], needs: ['place'], opens: 'now',
+    notBefore: CONFIG.RUNNER_TEST.day,
+  },
+  // Chapter 2
+  {
+    id: 'firstrun', kind: 'main', chapter: 2, beat: 6, title: 'The first run', objective: 'Go out with Mara into the first zone.',
+    stars: 2, where: zone('The first zone, with Mara'), when: 'By dusk', outcomes: [], needs: ['test'], opens: 'morning',
+  },
+  {
+    // It starts only out in the player's own zone, late on a day they run (rescue.ts tryStart): never at the gates.
+    id: 'rescue', kind: 'main', chapter: 2, beat: 8, title: 'Late from the maze',
+    objective: "Runners don't all come back. On a day you run, stay out late in your zone, and look.", stars: 3,
+    where: zone('Your zone'), when: 'Late on a day you run', outcomes: ['home', 'hurt'], needs: ['firstrun'], opens: 'morning',
+  },
+  {
+    id: 'forecast', kind: 'main', chapter: 2, beat: 8, title: 'What moves tonight',
+    objective: 'Learn which walls will move in the next few nights.', stars: 2, where: base('The Chart House', 'chartHouse'),
+    when: null, outcomes: [], needs: ['rescue'], opens: 'now',
+  },
+  // Chapter 3
+  {
+    id: 'whisper', kind: 'main', chapter: 3, beat: 9, title: 'The whisperers',
+    objective: 'Kit has seen something out of the way, by day. Find out what.', stars: 3, where: anywhere('Where Kit saw them'),
+    when: 'By day', outcomes: [], needs: ['rescue'], opens: 'morning',
+  },
+  {
+    id: 'ready', kind: 'main', chapter: 3, beat: 10, title: 'Get ready', objective: 'Ask Ewan to build what the fire needs.',
+    stars: 3, where: base('Ewan, at the workshop', 'workshop'), when: null, outcomes: [], needs: ['whisper'], opens: 'morning',
+  },
+  {
+    id: 'kill', kind: 'main', chapter: 3, beat: 11, title: 'Burn a Husk',
+    objective: 'Lure a Husk into the trap at night and carry its core to the socket.', stars: 4, where: zone('Out in the maze'),
+    when: 'At night', outcomes: [], needs: ['ready'], opens: 'now',
+  },
+  {
+    id: 'code', kind: 'main', chapter: 3, beat: 12, title: 'The six glyphs', objective: 'Find all six glyph pages.', stars: 3,
+    where: zone('Pinned to walls in the maze'), when: null, outcomes: [], needs: ['whisper'], opens: 'now',
+  },
+  {
+    id: 'exit', kind: 'main', chapter: 3, beat: 12, title: 'The exit door', objective: 'Reach the exit door in the sealed zone.',
+    stars: 4, where: zone('The sealed zone'), when: null, outcomes: [], needs: ['kill'], opens: 'now',
+  },
+  // Chapter 4
+  {
+    id: 'council', kind: 'main', chapter: 4, beat: 13, title: 'The council', objective: 'Tell Rook you have the code and the way out.',
+    stars: 4, where: base('Rook, at the fire', 'campfire'), when: 'At the evening fire', outcomes: [], needs: ['code', 'exit'],
+    opens: 'morning',
+  },
+  {
+    id: 'final', kind: 'main', chapter: 4, beat: 14, title: 'The final run',
+    objective: 'Run for the door at dusk, with everyone behind you.', stars: 5, where: zone('The exit door'), when: 'At dusk',
+    outcomes: [], needs: ['council'], opens: 'now',
+  },
+  {
+    id: 'end', kind: 'main', chapter: 4, beat: 15, title: 'The door', objective: 'Open the door.', stars: 5,
+    where: zone('The exit door'), when: null, outcomes: [], needs: ['final'], opens: 'now',
+  },
+  // The hidden missions (spec 9.6): never open, done the step their deed happens (beats/feats).
+  {
+    id: 'allnight', kind: 'hidden', chapter: 2, beat: 6, title: 'Out all night',
+    objective: 'Spend a whole night in the maze and see the dawn.', stars: 3, where: zone('Out in the maze'), when: 'Until dawn',
+    outcomes: [], needs: [], opens: 'now', hint: 'Some nights are longer than others.',
+  },
+  {
+    id: 'unseen', kind: 'hidden', chapter: 3, beat: 9, title: 'Never seen',
+    objective: 'Get both whisperers\' pages without being caught listening.', stars: 3, where: anywhere('Anywhere'), when: null,
+    outcomes: [], needs: [], opens: 'now', hint: 'Some secrets are best taken quietly.',
+  },
+  {
+    id: 'quickfeet', kind: 'hidden', chapter: 1, beat: 5, title: 'Quick feet', objective: 'Pass Mara\'s trial well under the time.',
+    stars: 2, where: base('Mara\'s course'), when: null, outcomes: [], needs: [], opens: 'now',
+    hint: 'Mara\'s course rewards fast feet.',
+  },
+  {
+    id: 'earlyout', kind: 'hidden', chapter: 3, beat: 12, title: 'Early out', objective: 'Reach the exit door by day 30.', stars: 4,
+    where: zone('The sealed zone'), when: 'By day 30', outcomes: [], needs: [], opens: 'now',
+    hint: 'The sooner you find the way, the better.',
+  },
+]);
+
+/** The missions, in graph order. */
+export const MISSIONS: readonly MissionDef[] = GRAPH.defs;
+
+/** One plain line each for the Missions tab and the HUD: each mission's `objective`. */
+export const OBJECTIVES = Object.fromEntries(MISSIONS.map((m) => [m.id, m.objective])) as Record<MissionId, string>;
 
 /** The flag that says a mission is done. */
 export function missionFlag(id: MissionId): string {
   return mission(id);
 }
 
-const isDone = (flags: Record<string, number>, id: MissionId): boolean => Object.hasOwn(flags, mission(id));
-
-/** The first day a mission's window is open: `undefined` while it waits on the test's day. */
-function openFrom(m: MissionDef, flags: Record<string, number>): number | undefined {
-  if (m.from !== 'dayAfterTest') return m.from;
-  const test = flags[mission('test')];
-  return test === undefined ? undefined : test + 1;
+/** The outcome a done mission ended with, or null (not done, or a mission without outcomes). */
+export function missionOutcome(flags: Flags, id: MissionId, graph: MissionGraph = GRAPH): string | null {
+  return graph.def(id).outcomes.find((o) => has(flags, outcomeFlag(id, o))) ?? null;
 }
 
-/** Done once its flag is set; open once its day has come and its needs are done; else locked. */
-export function missionStatus(id: MissionId, flags: Record<string, number>, day: number): 'locked' | 'open' | 'done' {
-  if (isDone(flags, id)) return 'done';
-  const m = byId.get(id)!;
-  const from = openFrom(m, flags);
-  if (from === undefined || day < from) return 'locked';
-  return m.needs.every((need) => isDone(flags, need)) ? 'open' : 'locked';
+/** A mission's status in the story's graph. */
+export function missionStatus(id: MissionId, flags: Flags, day: number, book: EndingsBook = {}): MissionStatus {
+  return GRAPH.status(id, flags, day, book);
 }
 
-/** The open missions, in story order. */
-export function openMissions(flags: Record<string, number>, day: number): MissionId[] {
-  return MISSIONS.filter((m) => missionStatus(m.id, flags, day) === 'open').map((m) => m.id);
+/** The open missions, in graph order. */
+export function openMissions(flags: Flags, day: number, book: EndingsBook = {}): MissionId[] {
+  return GRAPH.open(flags, day, book);
 }
 
-/** Marks a mission done on `day`. False, and nothing changes, when it is not open (locked, or already done). */
-export function completeMission(st: PeopleSave, id: MissionId, day: number): boolean {
-  if (missionStatus(id, st.story.flags, day) !== 'open') return false;
-  setFlag(st, mission(id), day);
-  return true;
+/** Marks a mission done on `day`, with its outcome when it has outcomes (GRAPH.complete). */
+export function completeMission(st: PeopleSave, id: MissionId, day: number, outcome?: string, book: EndingsBook = {}): boolean {
+  return GRAPH.complete(st, id, day, outcome, book);
 }
 
 /** The story's act: 1 to start, 2 as a runner, 3 once the whisper mission opens, 4 once the council opens. */
-export function actFor(flags: Record<string, number>, day: number, runner: boolean): 1 | 2 | 3 | 4 {
+export function actFor(flags: Flags, day: number, runner: boolean): 1 | 2 | 3 | 4 {
   if (missionStatus('council', flags, day) !== 'locked') return 4;
   if (missionStatus('whisper', flags, day) !== 'locked') return 3;
   return runner ? 2 : 1;
 }
 
 /** How the rescue ended: home outranks lost, and lost outranks left. */
-export function rescueOutcome(flags: Record<string, number>): RescueOutcome {
-  if (Object.hasOwn(flags, F.home)) return 'home';
-  if (Object.hasOwn(flags, F.lost)) return 'lost';
-  if (Object.hasOwn(flags, F.left)) return 'left';
+export function rescueOutcome(flags: Flags): RescueOutcome {
+  if (has(flags, F.home)) return 'home';
+  if (has(flags, F.lost)) return 'lost';
+  if (has(flags, F.left)) return 'left';
   return 'none';
 }
 
@@ -125,15 +298,15 @@ export interface MissionRow {
   done: boolean;
 }
 
-/** What the Missions tab lists: the open missions, then the done ones, each in story order; hidden and locked left out. */
-export function missionRows(flags: Record<string, number>, day: number): MissionRow[] {
+/** What the Missions tab lists: the open missions, then the done ones, each in graph order; scenes, hidden and locked left out. */
+export function missionRows(flags: Flags, day: number): MissionRow[] {
   const rows: MissionRow[] = [];
   for (const wantDone of [false, true]) {
     for (const m of MISSIONS) {
-      if (m.hidden) continue;
+      if (m.scene || m.kind === 'hidden') continue;
       const status = missionStatus(m.id, flags, day);
       if (status === 'locked' || (status === 'done') !== wantDone) continue;
-      rows.push({ id: m.id, title: m.title, objective: OBJECTIVES[m.id], done: wantDone });
+      rows.push({ id: m.id, title: m.title, objective: m.objective, done: wantDone });
     }
   }
   return rows;
