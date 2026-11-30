@@ -416,7 +416,7 @@ test('every gallery screen id is unique and mounts without throwing', () => {
 
 test('the gallery has every screen of the plan, and touch-play only in touch mode', () => {
   expect(GALLERY_SCREENS.map((s) => s.id)).toEqual([
-    'title', 'title-armed', 'pause', 'pause-confirm', 'settings-game', 'settings-controls', 'settings-graphics', 'settings-sound', 'card', 'entering', 'lost', 'name', 'end-won',
+    'title', 'title-armed', 'pause', 'pause-confirm', 'settings-game', 'settings-controls', 'settings-graphics', 'settings-sound', 'card', 'pick', 'entering', 'lost', 'name', 'end-won',
     'hud-day', 'hud-dusk-task', 'hud-today-task', 'hud-night-hide',
     'dialogue', 'cutscene',
     'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'pen',
