@@ -1313,6 +1313,21 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
   }
   const abortIt = (stop: AbortController): void => stop.abort();
 
+  test('R22s: a stop answers at once, in the task that stopped it: no timer or frame runs between the abort and the answer', async () => {
+    const rig = rigProbe();
+    const stop = new AbortController();
+    let out: Measured[] | null = null;
+    void runProbe(rig.r, { touch: false, shortSide: 900 }, stop.signal).then((m) => (out = m));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(out).toBeNull();
+    const frames = rig.log.length;
+    stop.abort('a run started');
+    await Promise.resolve(); // its then, a microtask: no timer has run
+    expect(out).toEqual([{ preset: 'high', ms: 16, gpu: false, cut: true }]);
+    expect(rig.log.length).toBe(frames); // nothing drawn or asked for since
+    expect(rig.sizes.slice(-2)).toEqual(['ratio 2', 'size 300x150']); // the renderer already put back
+  });
+
   test('R22s: a stop after High was measured as not fitting keeps that result, not []', async () => {
     const rig = rigProbe();
     rig.setFrameMs(34, 16); // High measures slow (under twice the limit, so in full) and does not fit; Medium's would fit

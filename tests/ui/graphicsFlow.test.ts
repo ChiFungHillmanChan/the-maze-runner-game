@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { PieceLoader } from '../../src/audio/musicLoader';
 import type { KV } from '../../src/core/save';
 import { classifyRenderer, fallbackPreset, type Measured } from '../../src/render/gfx/auto';
 import { GraphicsController } from '../../src/render/gfx/controller';
@@ -8,6 +9,7 @@ import { PROBE_LOOK } from '../../src/render/gfx/probe';
 import { PEOPLE_FAILED } from '../../src/render/kitLoad';
 import { TESTING_LINE } from '../../src/ui/graphicsCard';
 import { createGraphicsFlow, type FlowRun, type GraphicsFlow } from '../../src/ui/graphicsFlow';
+import { RunEntry } from '../../src/ui/runEntry';
 
 // The graphics test's orchestration as stage 0 put it in main.ts, pinned in Node: a real GraphicsController on an
 // in-memory store, and by hand the rest: when the people have loaded (quiet), the page's idle moments and timers, and
@@ -116,11 +118,14 @@ class FakePage {
 /** Every promise callback due now has run. */
 const flush = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 
+/** What main.ts wraps the probe in (the music's loading held while it measures: pieces.holdDuring); none by default. */
+type ProbeWrap = (test: () => Promise<Measured[]>) => Promise<Measured[]>;
+
 /**
  * A flow as main.ts builds it, on a desktop with an NVIDIA chip; `legacy` is the old Graphics row's choice. `guess` is
  * Auto's preset while nothing is measured: High by default, as the cases below were written; MAIN_GUESS is main.ts's.
  */
-function rig(legacy: 'auto' | 'high' | 'low' = 'auto', guess: () => Preset = () => 'high') {
+function rig(legacy: 'auto' | 'high' | 'low' = 'auto', guess: () => Preset = () => 'high', wrap: ProbeWrap = (t) => t()) {
   const kv = new FakeKV();
   const notices: string[] = [];
   const graphics = new GraphicsController(kv, loadGraphics(kv, desk, legacy, guess()), desk, guess, (t) => notices.push(t));
@@ -150,7 +155,7 @@ function rig(legacy: 'auto' | 'high' | 'low' = 'auto', guess: () => Preset = () 
   };
   r.flow = createGraphicsFlow({
     kv, graphics, rendererName: NVIDIA, chip: CHIP, device: desk, legacyQuality: legacy,
-    probe: (signal) => new Promise<Measured[]>((answer) => probes.push({ signal, answer })),
+    probe: (signal) => wrap(() => new Promise<Measured[]>((answer) => probes.push({ signal, answer }))),
     quiet, title, card, overlay, settings, page,
     testCover: (on) => void covers.push(on),
     run: () => r.run,
@@ -172,8 +177,8 @@ function rig(legacy: 'auto' | 'high' | 'low' = 'auto', guess: () => Preset = () 
 const MAIN_GUESS = (): Preset => fallbackPreset(classifyRenderer(NVIDIA), desk);
 
 /** A rig whose load test is running: armed, the people loaded, and the page has had its idle moment. */
-async function testing(legacy: 'auto' | 'high' | 'low' = 'auto', guess?: () => Preset) {
-  const r = rig(legacy, guess);
+async function testing(legacy: 'auto' | 'high' | 'low' = 'auto', guess?: () => Preset, wrap?: ProbeWrap) {
+  const r = rig(legacy, guess, wrap);
   r.flow.armLoadTest(true);
   r.settleQuiet();
   await flush();
@@ -318,6 +323,88 @@ test('R22s: Play on the first start keeps what the test measured: High too slow 
   await flush();
   expect(slow.graphics.settings.auto).toMatchObject({ preset: 'low', confirm: true });
   expect(slow.graphics.presetInForce()).toBe('low');
+});
+
+/**
+ * main.ts's start of a run from a menu, with its own hops: the probe inside the music's hold (pieces.holdDuring, a
+ * `.finally` more between the stop and the save), answering at once when stopped as runProbe does, and RunEntry's
+ * build a painted frame after the click (here a task later: the browser's is a frame, then a task). The click's
+ * gesture stops the measuring (flow.stopMeasuring), and the build is startRun's first lines (stopTests, runBuilding).
+ * `seen` records, at the build, what it builds at: Auto's record, the preset in force, and the start mark.
+ */
+async function enterRig(part: Measured[], before?: (r: ReturnType<typeof rig>) => void) {
+  const pieces = new PieceLoader([], () => Promise.reject(new Error('no pieces')));
+  const r = rig('auto', MAIN_GUESS, (t) => pieces.holdDuring(t));
+  before?.(r);
+  r.flow.armLoadTest(true);
+  r.settleQuiet();
+  await flush();
+  r.idle();
+  r.probes[0].signal.addEventListener('abort', () => r.probes[0].answer(part)); // as runProbe: a stop answers at once
+  const entry = new RunEntry({ show: () => {}, hide: () => {} }, (go) => void setTimeout(go, 0));
+  const seen: { auto: unknown; preset: Preset; mark: string | null }[] = [];
+  const go = (): void =>
+    entry.enter(
+      () => r.flow.stopMeasuring(),
+      () => {
+        seen.push({ auto: r.graphics.settings.auto, preset: r.graphics.presetInForce(), mark: r.mark() });
+        r.flow.stopTests();
+        r.flow.runBuilding();
+      },
+    );
+  return { r, seen, go };
+}
+
+test('R22s (I1): Play stops the measuring at the click, so the record is saved before the run builds a painted frame later', async () => {
+  const { r, seen, go } = await enterRig([{ preset: 'high', ms: 30, gpu: false }]);
+  expect(r.mark()).toBe('test');
+  r.flow.firstStart(go);
+  r.card.play();
+  expect(r.probes[0].signal.aborted).toBe(true); // stopped in the click itself
+  expect(seen).toEqual([]); // the build waits for the cover's paint
+  await flush();
+  // The build saw the record (Low, asking to be confirmed), drew at it, and the test's mark already cleared by the
+  // test's own end, so the run's mark replaced nothing of the test's.
+  expect(seen).toEqual([{ auto: { renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }], confirm: true, look: PROBE_LOOK }, preset: 'low', mark: null }]);
+  expect(r.mark()).toBe('auto');
+  expect(r.flow.testing).toBeNull();
+  r.page.isHidden = true;
+  r.flow.visibilityChanged();
+  r.page.isHidden = false;
+  r.flow.visibilityChanged();
+  expect(r.probes.length).toBe(1); // ended and cancelled: no test starts under the run
+});
+
+test('R22s (I1): New Game or Continue past the card while a load test runs: the same, the record saved before the build', async () => {
+  // A later load: the first run done, and Auto's record of another look of the test (stale), so the load tests again.
+  const stale = { renderer: NVIDIA, preset: 'high' as const, measured: [{ preset: 'high' as const, ms: 9 }] };
+  const { r, seen, go } = await enterRig([{ preset: 'high', ms: 30, gpu: false }, { preset: 'medium', ms: 16, gpu: false, cut: true }], (x) => {
+    x.graphics.markFirstRunDone();
+    x.graphics.setAuto(stale);
+  });
+  expect(r.graphics.presetInForce()).toBe('high'); // the stale record stands meanwhile
+  r.flow.firstStart(go); // no card: it goes at once
+  expect(r.card.shows).toBe(0);
+  await flush();
+  expect(seen).toEqual([{
+    auto: { renderer: NVIDIA, preset: 'medium', measured: [{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 16, cut: true }], confirm: true, look: PROBE_LOOK },
+    preset: 'medium',
+    mark: null,
+  }]);
+});
+
+test('R22s (I2): a confirming load test stopped by Play confirms nothing: the record still asks, so the next load tests again', async () => {
+  const asked = { renderer: NVIDIA, preset: 'low' as const, measured: [{ preset: 'high' as const, ms: 30 }], confirm: true as const, look: PROBE_LOOK };
+  const r = rig('auto', MAIN_GUESS);
+  r.graphics.setAuto(asked); // last load's stopped test
+  r.flow.armLoadTest(true);
+  r.settleQuiet();
+  await flush();
+  r.idle();
+  r.flow.stopTests();
+  r.probes[0].answer([{ preset: 'high', ms: 30, gpu: false }]);
+  await flush();
+  expect(r.graphics.settings.auto).toEqual(asked);
 });
 
 test('R22s: Play before the test measured anything saves nothing, and the run takes the cautious fallback, one under the cap', async () => {

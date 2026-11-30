@@ -653,7 +653,8 @@ test('a graphics test stopped by Play: the run started holds the loading on unti
     const probe = deferred<string[]>();
     const test = loader.holdDuring(() => probe.promise);
     loader.want(0);
-    // startRun: flow.stopTests() aborts the test, which settles with what it had, and the run's start holds the loading.
+    // A run's start: the test is aborted and settles with what it had, and the loading is held, in one task, either way
+    // round: enterRun's gesture holds, then stops the measuring (R22s); startRun stops the test, then holds.
     if (order === 'abort, then hold') {
       probe.resolve([]);
       loader.hold();

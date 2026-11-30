@@ -72,6 +72,12 @@ export interface GraphicsFlow {
   /** New Game and Continue on the title: `go` starts the run. */
   firstStart(go: () => void): void;
   refreshCard(): void;
+  /**
+   * A run is about to start from a menu (main.ts enterRun's gesture, a painted frame before its build): a test still
+   * measuring stops now, with a run's start as the reason, so what the load's test measured is saved, and its mark
+   * cleared, by the test's own end before the run builds (R22s). Nothing else: stopTests, at the build, does the rest.
+   */
+  stopMeasuring(): void;
   /** A run is starting (startRun's first lines): a test still running stops, and none starts again by itself. */
   stopTests(): void;
   /** Just before the run builds: its start is marked. */
@@ -86,7 +92,7 @@ export interface GraphicsFlow {
 
 /** How long the load's test waits at most for an idle moment once the people have loaded (R22c). */
 const LOAD_TEST_IDLE_MS = 2000;
-/** The reason a run's start aborts the test with (stopTests): the one abort whose measurements are kept (R22s). */
+/** The reason a run's start aborts the test with (stopMeasuring, stopTests): the one abort whose measurements are kept (R22s). */
 const RUN_STARTED = 'a run started';
 /** A run that has drawn this many frames and then sees the page hide (a reload, a closed tab) did not hang (R22o). */
 const RUN_ALIVE_FRAMES = 30;
@@ -195,7 +201,7 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
           const each = found.map((m) => `${m.preset} ${m.ms.toFixed(2)} ms${m.gpu ? ' (graphics chip)' : ''}${m.cut ? ' (cut short)' : ''}`);
           deps.log(`graphics test measured: ${each.join(', ') || 'nothing (stopped)'}${keep ? '' : ' (stopped: not kept)'}`);
         }
-        const record = testRecord(rendererName, device, measured, prior, PROBE_LOOK);
+        const record = testRecord(rendererName, device, measured, prior, PROBE_LOOK, stopped); // a stop confirms nothing (R22s)
         if (record) graphics.setAuto(record);
         return measured.length === 0 && !signal.aborted && page.hidden();
       })
@@ -308,6 +314,9 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
     testAgain,
     firstStart,
     refreshCard,
+    stopMeasuring(): void {
+      abort.abort(RUN_STARTED);
+    },
     stopTests(): void {
       abort.abort(RUN_STARTED); // what the load's test measured so far is kept (R22s)
       loadTest.cancel();
