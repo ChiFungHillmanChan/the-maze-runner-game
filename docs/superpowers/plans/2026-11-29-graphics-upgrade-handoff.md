@@ -15,9 +15,9 @@ The real-world graphics upgrade puts the whole game in look C, the look the owne
 
 ## Terms used here
 
-**Windows:** a window is a stretch of time when the M5 (the Mac every bound is read on) is kept quiet for timing or pictures, with every other session's Chrome paused. From here they ran W-LK, then W-C2; W2 and W-C3 are still owed.
+**Windows:** a window is a stretch of time when the M5 (the Mac every bound is read on) is kept quiet for timing or pictures, with every other session's Chrome paused. From here they ran W-LK, then W-C2, and W2's heap chase (351e8ee); the rest of W2, and W-C3, are still owed.
 - **W1:** Part B's baseline timing window (Task B6), at a72f955. Done.
-- **W2:** Part B's final timing window, with the probe's calibration and the drills (Task B10). Owed.
+- **W2:** Part B's final timing window, with the probe's calibration and the drills (Task B10). Its heap chase ran at 351e8ee, two runs; the timing, the calibration and the drills are owed.
 - **W-LK:** timing, drills and a few pictures of Low's three Husk pool lights (`huskLights`) in the real game, before the story session's wiring merged. Done: passed, and the wiring merged (gfx 8758907).
 - **W-C1:** Part C's first pictures window: the befores on `C0` and each task's step 1 pictures. Done.
 - **W-C2a:** a pictures-only window for the trap's fire, the look page and the ending's slope. Done.
@@ -90,7 +90,7 @@ The real-world graphics upgrade puts the whole game in look C, the look the owne
 - **B9,** the first-start test drawing the herd, `PROBE_LOOK` 3 (f03f813, lane/gfx5-b9 at ed7c201). Its calibration rides in W2.
 - **Mini-lanes, graphics:** the chunk split along `src/people`, index 911 → 642 kB (6be3c36); the hide spot's recess in look C (2b163e7, with the story session's wiring c49b563); no compile waiting on a frame that never comes (683273f); one depth program a depth material, and no garbage at a cell crossing (6a46944); MainWarm per lights state and `huskLights` (526360f); `FireOpts.lowFlameGain`, and aware things hearing the glow as drawn (f1ca4fe).
 - **Mini-lanes, the story session's:** no garbage each frame from the people, the use prompt and the Husks' wake check (e9322cd); a Husk's pool light stepping its intensity (f06abac).
-- **Owed:** B10 (window W2), B11 (the device rows) and this file's placeholders.
+- **Owed:** B10 (window W2, but for its heap chase), B11 (the device rows) and this file's placeholders.
 
 **Stage 5 Part C:** in its own section, below.
 
@@ -122,7 +122,7 @@ The real-world graphics upgrade puts the whole game in look C, the look the owne
 | # | Ruling, as applied | Cost if wrong |
 |---|---|---|
 | PB1 | Computer first: every bound was read on the M5 in desktop Chrome. The laptop, iPad and phone rows are owed and gate nothing (B11 not yet written). | A weak-machine miss shows only when the owner runs the sheet. |
-| PB2 | Quiet-chip windows: W1 ran (B6), holding stage 2 Task 15's, stage 3 Task 16's and stage 5 Task 10's rows. W2 is owed `[W2]`. | One window per task would have blocked every other session several times. |
+| PB2 | Quiet-chip windows: W1 ran (B6), holding stage 2 Task 15's, stage 3 Task 16's and stage 5 Task 10's rows. W2's heap chase ran (351e8ee); the rest of W2 is owed `[W2]`. | One window per task would have blocked every other session several times. |
 | PB3 | §7's 1.5 M binds at `base-noon` and `maze-husks`; `maze-nightfall` keeps under 250 calls and 1.5 M; `maze-night90` is a stress row. The view cull runs on every preset. | One cull lane the M5's numbers didn't demand. It also cut `maze-night90` Low to 0.46 M. |
 | PB4 | Tuning one value a commit, from a lever list, readability first, re-shooting the whole night set. B7 committed four changes, one at a time; visMin, wet stone, A2C off and the paths' cheaper material were priced and not taken. | A lever for one view moves others. |
 | PB5 | The AO-on-indirect item was built only if B4's lantern ratio missed with AO on and passed with it off. **It did not fire; C15 closed** (B4). | High keeps the AO fade it has. |
@@ -181,7 +181,7 @@ The real-world graphics upgrade puts the whole game in look C, the look the owne
 
 ### The Global Constraints' bounds against W2
 
-The bounds of B6 step 3 (Part B plan, "Global Constraints"), with W1's reading (the head a72f955, 1512 × 945 at 2×) and the W2 column owed.
+The bounds of B6 step 3 (Part B plan, "Global Constraints"), with W1's reading (the head a72f955, 1512 × 945 at 2×) and the W2 column owed but for the heap row, read in W2's heap chase at 351e8ee.
 
 | Row | Bound | W1 | W2 |
 |---|---|---|---|
@@ -199,7 +199,7 @@ The bounds of B6 step 3 (Part B plan, "Global Constraints"), with W1's reading (
 | Every timed scene steps | `t` moves | yes | `[W2]` |
 | The run's first frame (gate 2) | < 50 ms | cited: worst 33.4 ms over 36 runs | `[W2]` |
 | `huskShape()` | > 50 ms → a `warmWhenIdle` hunk | at most 17.8 ms: Low's three samples in a row (4.4, 7.6 and 5.7 ms) counted as one call; High 14.6 ms. No hunk | `[W2]` |
-| The heap, a 60 s chase among Husks, High | no saw-tooth | **miss** at W1: 9.03 MB/s sampled, 129 drops in 60 s. After the alloc lane and the story session's heap lane, 6.0 MB/s (6a46944); after the pool light's stepping, 5.61 MB/s, 104 drops (f06abac). What remains is mostly three.js's uniform upload | `[W2]` |
+| The heap, a 60 s chase among Husks, High | no saw-tooth | **miss** at W1: 9.03 MB/s sampled, 129 drops in 60 s. After the alloc lane and the story session's heap lane, 6.0 MB/s (6a46944); after the pool light's stepping, 5.61 MB/s, 104 drops (f06abac). What remains is mostly three.js's uniform upload | **miss**, held at f06abac's level: 5.59 and 5.65 MB/s, 108 and 107 drops in 60 s (351e8ee, two runs), 38 % under W1. The heap 24.5–31.6 MB; first 5 s → last 5 s 25.5 → 27.4 and 27.5 MB (+1.9 and +2.0 MB; f06abac +2.2), so no climb. The shadow path's program-key churn 0.0 MB (getParameters and key+join). The top allocators in 60 s: three.js's `setValueV3f` 106 MB (f06abac 107; 6a46944 130–131), its `setValueM4` 19 MB, then `leaves` 9.9 and 10.4 MB |
 | The step drill (AO, Glow, undo) | ≤ 50 ms | ≤ 17.6 ms; the route change 83.3–83.4 ms, read before the switch fix (3fb0660) | `[W2]` |
 | The resolution step, the whole dusk, keep-smooth | ≤ 50 ms | the resolution step and the dusk worst 17.7 ms; keep-smooth held its scale at 1.0, with one 72.7 ms frame, likely the chase's set-up: pass | `[W2]` |
 | R6-9, Auto's probe with the herd | Medium's median ratio 1.0–1.3 × | not run (B9's calibration rides in W2) | `[W2]` |
@@ -287,7 +287,7 @@ Average ms a frame, uncapped, at the bench's size. W1 is the head a72f955. Every
 | C26 | The moonrise, level in the numbers | the owner | B11 `[B11]` |
 | C27 | M8 (recompile hidden materials after a restored context) and M13 (a loading cover) | the story session (`Game.ts`) | W2's lost-context drill `[W2]`; a fix is a held `Game.ts` hunk |
 | C28 | R6-9 with the herd in the probe | graphics | W2 `[W2]` |
-| C31 | The per-frame allocations in `BedsView.update` and `CageView.pose` (stage 2 Task 15). Nothing has closed them | graphics | open; the next heap read `[W2]` |
+| C31 | The per-frame allocations in `BedsView.update` and `CageView.pose` (stage 2 Task 15). Nothing has closed them | graphics | open: W2's heap chase (351e8ee) still samples both, `BedsView.update` 0.9 and 1.1 MB in 60 s and `CageView.pose` 0.05 and 0.20 MB (f06abac 1.2 and 0.15), together 0.3–0.4 % of the 336–339 MB sampled |
 | C32 | Stage 3's weak-machine carries still open: the full dead-POM variant for Low (needs `maze.ts` plumbing and a no-compile ruling), the relief loops' FXC compile time, Low 11–14 % over the mockup, High and Medium settling on one of two frames, and the noon corridor against the base. Closed: `markWhole`'s allocation (7a271d2, 83cd3cb), the dead stone and floor paints (c5d117d), Low's relief fade (135578e) | graphics | a tidy lane after W2 |
 | C35 | The `SEAT` re-check after stage 2 Task 13. Nothing records it done | the story session | open |
 | C36 | `base-noon`'s 517–533 ms vsync frame is `bench.sh` opening the bench as Chrome's first page. The harness fix (open `about:blank` first, then navigate) is owed before W2's vsync rows | graphics (tooling) | before W2; B11's High row on a built page `[B11]` |
@@ -475,7 +475,7 @@ W-C1 shot three candidates beside `C0`; the story session picked d20. Values are
 
 | Placeholder | What fills it |
 |---|---|
-| `[W2]` | Window W2 (B10): the Global Constraints table's W2 column; the W1 → W2 deltas; R6-9's Medium and High ratios with the herd in the probe, the idle M5's pick, and whether the sets were painted; the drills (the software renderer, the lost context with C27's M8, the crash on start); the step drill's route change after the switch fix; Low against `TODAY` (C21); the heap after the alloc and heap lanes (C31) |
+| `[W2]` | Window W2 (B10): the Global Constraints table's W2 column; the W1 → W2 deltas; R6-9's Medium and High ratios with the herd in the probe, the idle M5's pick, and whether the sets were painted; the drills (the software renderer, the lost context with C27's M8, the crash on start); the step drill's route change after the switch fix; Low against `TODAY` (C21). Filled: the heap after the alloc and heap lanes (C31), from W2's heap chase at 351e8ee |
 | `[W-C3]` | Window W-C3: the Shadows menu row repeated on the shadowswitch fix (faf8cff), `sw-cold` pages: the cold first Off's longest main-thread task and worst held redraw against W-C2's 1412 and 1416.5 ms, and 240 frames after Resume |
 | `[B11]` | The device rows (B11): the laptop, the iPad and the phone, owed and never gating |
 
