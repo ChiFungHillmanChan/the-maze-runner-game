@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
 import type { Husk } from '../core/husk';
-import { HuskHerd, type HerdFigure } from './husk/herd';
+import { HuskHerd, NO_RAG, type HerdFigure } from './husk/herd';
 import { BURY, CORE_AT, CORE_COLOR, LIGHT_AT as FRAME_LIGHT_AT } from './husk/pure/frame';
 import { coreAt } from './husk/pure/joints';
 import { HuskMotion } from './husk/pure/motionDriver';
@@ -88,6 +88,10 @@ export class HuskMesh extends THREE.Group implements HerdFigure {
   readonly motion: HuskMotion;
   /** The herd's pose: the motion's packed pose (motion.packed), the same array every frame, rewritten as it animates. */
   readonly pose: Float32Array;
+  /** Its height as a share of the figure's: its person's build (wear). 1 in the pool. */
+  size = 1;
+  /** Its rag's colour, 0xRRGGBB: its person's (wear). NO_RAG in the pool. */
+  rag = NO_RAG;
   /** The arms' pivots at the shoulders: their swing is the herd's armL and armR. */
   private readonly arms: THREE.Object3D[];
   /** 0 underground, 1 standing. */
@@ -192,14 +196,22 @@ export class HuskMesh extends THREE.Group implements HerdFigure {
 
   /**
    * Where its core light sits, in its parent's space: LIGHT_AT above and ahead of the head at rest, riding the posed chest
-   * (the core where its pose puts it, coreAt, moved by LIGHT_AT − CORE_AT), turned with the figure. The pose sinks it as
+   * (the core where its pose puts it, coreAt, moved by LIGHT_AT − CORE_AT), scaled by its size about its feet as the herd
+   * draws it, turned with the figure. The pose sinks it as
    * it rises or sinks: the herd draws a posed figure's height from the pose alone, so bodyY is not added.
    */
   lightPosition(out: THREE.Vector3): THREE.Vector3 {
     const s = Math.sin(this.rotation.y), c = Math.cos(this.rotation.y), k = POSED_CORE;
     coreAt(this.pose, 0, k);
-    const x = k[0] + LIGHT_AT.x - CORE_AT[0], y = k[1] + LIGHT_AT.y - CORE_AT[1], z = k[2] + LIGHT_AT.z - CORE_AT[2];
+    const q = this.size; // the herd scales the figure about its feet
+    const x = (k[0] + LIGHT_AT.x - CORE_AT[0]) * q, y = (k[1] + LIGHT_AT.y - CORE_AT[1]) * q, z = (k[2] + LIGHT_AT.z - CORE_AT[2]) * q;
     return out.set(this.position.x + x * c + z * s, this.position.y + y, this.position.z - x * s + z * c);
+  }
+
+  /** Dresses it as its person's Husk (people/husks.ts' look): its rag's colour and its height. idle() takes them off. */
+  wear(look: { readonly rag: number; readonly size: number }): void {
+    this.rag = look.rag;
+    this.size = look.size;
   }
 
   /** Puts it where `h` stands, still underground, to rise over CONFIG.HUSK.emerge: its motion starts the rise, hard. */
@@ -235,9 +247,11 @@ export class HuskMesh extends THREE.Group implements HerdFigure {
     this.burning = on;
   }
 
-  /** Back to the pool: body hidden, glow out. */
+  /** Back to the pool: body hidden, glow out, its person's rag and height taken off. */
   idle(): void {
     this.body.visible = false;
+    this.size = 1;
+    this.rag = NO_RAG;
     this.sinking = this.seized = this.burning = false;
     this.rise = 0;
     this.glow = 0;

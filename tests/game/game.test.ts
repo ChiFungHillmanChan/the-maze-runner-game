@@ -633,8 +633,8 @@ describe('Game.dispose', () => {
   });
 
   test("frees the Husks' herd after the systems, at the night's reset, before the scene goes; the next run draws on the session's Husk materials as they were", () => {
-    const m = huskMaterials(), shape = huskShape(), parts = ['stone', 'root', 'core', 'halo'] as const;
-    const mats: THREE.Material[] = [m.stone, m.root, m.core, m.halo, m.depth];
+    const m = huskMaterials(), shape = huskShape(), parts = ['stone', 'root', 'core', 'halo', 'rag'] as const;
+    const mats: THREE.Material[] = [m.stone, m.root, m.core, m.halo, m.depth, m.rag];
     const maps = mats.flatMap((x) => Object.values(x).filter((v): v is THREE.Texture => (v as THREE.Texture | null)?.isTexture === true));
     expect(maps.length).toBeGreaterThan(0);
     const heard: string[] = [];
@@ -694,7 +694,7 @@ describe('Game.dispose', () => {
     const next = rig(), h2 = herdIn(next.game);
     next.tick(0);
     expect(h2.root).not.toBe(herd.root);
-    expect(h2.meshes.map((x) => x.material)).toEqual([m.stone, m.root, m.core, m.halo]);
+    expect(h2.meshes.map((x) => x.material)).toEqual([m.stone, m.root, m.core, m.halo, m.rag]);
     h2.meshes.forEach((x, k) => expect(x.geometry.getAttribute('position'), parts[k]).toBe(shape[parts[k]].getAttribute('position')));
     // Its compileAll as at its start (Game's constructor runs one): every figure in the herd, on the session's materials.
     let atCompile: { count: number; materials: unknown[] } | null = null;
@@ -704,7 +704,7 @@ describe('Game.dispose', () => {
       return Promise.resolve();
     };
     void (next.game as unknown as { compileAll(): Promise<unknown> }).compileAll();
-    expect(atCompile).toEqual({ count: HUSK_POOL, materials: [m.stone, m.root, m.core, m.halo] });
+    expect(atCompile).toEqual({ count: HUSK_POOL, materials: [m.stone, m.root, m.core, m.halo, m.rag] });
     // Its Husks rise and are drawn: half a second in, the rising ones are out of the floor.
     next.game.clock.jumpTo(night(1, CONFIG.NIGHTS.riseAt + 1));
     for (let i = 0; i < 30; i++) next.tick();

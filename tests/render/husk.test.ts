@@ -9,14 +9,14 @@ import {
   CATCH_UP, CORE_LIGHT, CORE_RANGE, FOLLOW_ACCEL, HuskMesh, HuskPool, LIGHT_STEP, SINK_SECONDS, SNAP, TURN_MAX, animateHusk, buildHuskMesh,
   lightStep, nearestLit, nearestLitInto,
 } from '../../src/render/husk';
-import { HERD_NAME, HuskHerd, type HerdFigure } from '../../src/render/husk/herd';
+import { HERD_NAME, HuskHerd, NO_RAG, type HerdFigure } from '../../src/render/husk/herd';
 import { HUSK_ATTRS, huskMaterials } from '../../src/render/husk/materials';
 import { BURY, CORE_AT, HUSK_H, LIGHT_AT } from '../../src/render/husk/pure/frame';
 import { POSED_FLOATS, coreAt } from '../../src/render/husk/pure/joints';
 import { P, POSE_LEN } from '../../src/render/husk/pure/motion';
 import { SINK_BURIED } from '../../src/render/husk/pure/motionFor';
 import { idlePhase } from '../../src/render/husk/pure/rig';
-import { huskShape } from '../../src/render/husk/shape';
+import { RAG_TRIANGLES, huskShape } from '../../src/render/husk/shape';
 import { disposeObjects } from '../../src/render/scene';
 import { HIGH, drawCost, tell } from './drawCost';
 
@@ -41,9 +41,9 @@ const pointLights = (o: THREE.Object3D) => {
 
 // ---- the pool's herd, as the tests read it --------------------------------------------------------------------------
 
-const PARTS = ['stone', 'root', 'core', 'halo'] as const;
+const PARTS = ['stone', 'root', 'core', 'halo', 'rag'] as const;
 
-/** The pool's herd under `parent` (or the herd's root itself): its root, its four meshes, and its count, read off them all. */
+/** The pool's herd under `parent` (or the herd's root itself): its root, its five meshes, and its count, read off them all. */
 function herdOf(parent: THREE.Object3D) {
   const root = parent.getObjectByName(HERD_NAME);
   expect(root, 'a herd').toBeDefined();
@@ -353,6 +353,30 @@ test('placeLights allocates nothing: the nearest-lit list is one array, the same
 
 // ---- the pool's herd --------------------------------------------------------------------------------------------------
 
+test("a figure wears its person's look (stage 4): wear sets its rag and size, the herd draws them, and the pool's release takes them off", () => {
+  const parent = new THREE.Group(), pool = new HuskPool(parent, 3), [a] = outOf(pool, 1);
+  expect([a.rag, a.size]).toEqual([NO_RAG, 1]);
+  a.wear({ rag: 0xb3221c, size: 0.95 });
+  expect([a.rag, a.size]).toEqual([0xb3221c, 0.95]);
+  pool.updateLights({ x: 0, z: 0 });
+  parent.updateMatrixWorld(); // the render's sync
+  const h = herdOf(parent), rag = h.meshes[PARTS.indexOf('rag')];
+  const got = rag.getColorAt(0, new THREE.Color()).toArray(), want = new THREE.Color(0xb3221c).toArray();
+  got.forEach((v, k) => expect(Math.abs(v - want[k])).toBeLessThan(1e-6)); // float32's rounding of three's own colour
+  const scale = new THREE.Vector3();
+  new THREE.Matrix4().fromArray(h.meshes[0].instanceMatrix.array, 0).decompose(new THREE.Vector3(), new THREE.Quaternion(), scale);
+  for (const v of scale.toArray()) expect(Math.abs(v - 0.95)).toBeLessThan(1e-6);
+  // Its core light rides the smaller chest: the light at its size about its feet.
+  const small = a.lightPosition(new THREE.Vector3());
+  a.wear({ rag: 0xb3221c, size: 1 });
+  const full = a.lightPosition(new THREE.Vector3());
+  expect(small.y).toBeCloseTo(full.y * 0.95, 9);
+  a.wear({ rag: 0xb3221c, size: 0.95 });
+  pool.release(a);
+  expect([a.rag, a.size]).toEqual([NO_RAG, 1]);
+  pool.dispose();
+});
+
 test('the pool\'s herd draws exactly the shown figures after updateLights (Review Focus 1)', () => {
   const parent = new THREE.Group(), pool = new HuskPool(parent, 5), [a, b] = outOf(pool, 2);
   b.body.visible = false; // b frozen
@@ -457,7 +481,7 @@ test('two pools share the session\'s shape and materials, each with its own herd
     expect(b.geometry.getAttribute('position')).toBe(shape[part].getAttribute('position'));
     expect(a.geometry).not.toBe(b.geometry);
   });
-  expect(h1.meshes.map((x) => x.material)).toEqual([m.stone, m.root, m.core, m.halo]);
+  expect(h1.meshes.map((x) => x.material)).toEqual([m.stone, m.root, m.core, m.halo, m.rag]);
   expect(h1.meshes[0].instanceMatrix).not.toBe(h2.meshes[0].instanceMatrix);
   expect([h1.meshes[0].instanceMatrix.count, h2.meshes[0].instanceMatrix.count]).toEqual([2, 3]); // the pool's size each
   // Disposed together: neither is drawn by a renderer here (ledger 82: two herds drawn at once go together).
@@ -469,7 +493,7 @@ test('two pools share the session\'s shape and materials, each with its own herd
 
 /** The session's Husk materials, and every texture they hold, by property or by uniform. */
 function sessionHusk(): (THREE.Material | THREE.Texture)[] {
-  const m = huskMaterials(), mats = [m.stone, m.root, m.core, m.halo, m.depth];
+  const m = huskMaterials(), mats = [m.stone, m.root, m.core, m.halo, m.depth, m.rag];
   const maps = new Set<THREE.Texture>();
   for (const x of mats) {
     for (const v of Object.values(x)) if (v instanceof THREE.Texture) maps.add(v);
@@ -539,9 +563,9 @@ test('a second run after the first went with its scene (disposeObjects, the herd
   expect(h2.count).toBe(3);
   figs.forEach((f, i) => expect(slot(h2, i)).toEqual(slotOf(f, i)));
   tell(h2.root, HIGH);
-  expect(drawCost(h2.root)).toEqual({ draws: 4, casting: 2, triangles: 3 * 6920 }); // 7,688 before lane huskrig's 13 parts
+  expect(drawCost(h2.root)).toEqual({ draws: 5, casting: 2, triangles: 3 * (6920 + RAG_TRIANGLES) }); // 7,688 before lane huskrig's 13 parts; the rag's 30 since stage 4
   // The session's materials and shape, still whole: the same objects, holding the same vertices.
-  expect(h2.meshes.map((x) => x.material)).toEqual([m.stone, m.root, m.core, m.halo]);
+  expect(h2.meshes.map((x) => x.material)).toEqual([m.stone, m.root, m.core, m.halo, m.rag]);
   PARTS.forEach((part, k) => {
     expect(h2.meshes[k].geometry.getAttribute('position')).toBe(shape[part].getAttribute('position'));
     expect(shape[part].getAttribute('position').count).toBeGreaterThan(0);

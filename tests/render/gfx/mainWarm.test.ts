@@ -327,12 +327,12 @@ describe("the main pass's warm draw (jank-yard)", () => {
     expect([at(1, none).seen, at(1, none).count]).toEqual([true, 1]);
   });
 
-  test("the Husk herd at none, which counts its figures in its own updateMatrixWorld within the render, is drawn all the same: each of its four meshes with one instance, given at the draw after the mesh's own hook; its count and hooks put back", () => {
+  test("the Husk herd at none, which counts its figures in its own updateMatrixWorld within the render, is drawn all the same: each of its five meshes with one instance, given at the draw after the mesh's own hook; its count and hooks put back", () => {
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
     const herd = new HuskHerd(4, () => []); // day 1's afternoon: no Husk out
     scene.add(herd.root, camera);
     const meshes = herd.root.children.filter((o) => (o as THREE.InstancedMesh).isInstancedMesh) as THREE.InstancedMesh[];
-    expect(meshes.map((m) => [m.name, m.count])).toEqual(['stone', 'root', 'core', 'halo'].map((p) => [`${herd.root.name}:${p}`, 0]));
+    expect(meshes.map((m) => [m.name, m.count])).toEqual(['stone', 'root', 'core', 'halo', 'rag'].map((p) => [`${herd.root.name}:${p}`, 0]));
     const { renderer, drawn } = stub();
     const before = flags(scene);
     expect(new MainWarm().warm(renderer, scene, camera, sceneTarget())).toBe(true);

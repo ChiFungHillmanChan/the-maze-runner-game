@@ -8,15 +8,15 @@ import { Surfaces } from '../../../src/render/gfx/surfaces';
 import { CONFIG } from '../../../src/config';
 import { CORE_RANGE, SINK_SECONDS } from '../../../src/render/husk';
 import {
-  CULL_ASPECT, CULL_FOV, FIGURE_H, FIGURE_R, HERD_NAME, HuskHerd, SHADOW_REACH, VIEW_EDGE, VIEW_MARGIN, cullReach, inViewCone, spill,
+  CULL_ASPECT, CULL_FOV, FIGURE_H, FIGURE_R, HERD_NAME, HuskHerd, NO_RAG, SHADOW_REACH, VIEW_EDGE, VIEW_MARGIN, cullReach, inViewCone, spill,
   type HerdFigure,
 } from '../../../src/render/husk/herd';
 import { HUSK_ATTRS, HUSK_LOOK, huskMaterials } from '../../../src/render/husk/materials';
 import { BURY, HUSK_H } from '../../../src/render/husk/pure/frame';
 import { crackGain } from '../../../src/render/husk/pure/glow';
-import { JOINT_LEN, PART_PIVOT, POSED_FLOATS, composeJoints, restJoints } from '../../../src/render/husk/pure/joints';
+import { JOINT_LEN, PART, PART_PIVOT, POSED_FLOATS, composeJoints, restJoints } from '../../../src/render/husk/pure/joints';
 import { POSE_LEN, POSE_LIMITS, P, STATES, crossfade, huskPose, newPose, packPose, type MotionState } from '../../../src/render/husk/pure/motion';
-import { huskShape, huskSpheres } from '../../../src/render/husk/shape';
+import { RAG_TRIANGLES, huskShape, huskSpheres } from '../../../src/render/husk/shape';
 import { VIEW_FOV, disposeObjects } from '../../../src/render/scene';
 import { skyAt, type Sky } from '../../../src/render/sky';
 import { SCENES } from '../../../src/story/scenes';
@@ -28,7 +28,7 @@ import { HIGH, LOW, drawCost, tell } from '../drawCost';
 
 const fig = (o: Partial<HerdFigure> = {}): HerdFigure => ({ shown: true, x: 0, z: 0, yaw: 0, bodyY: 0, armL: 0, armR: 0, core: 0.82, clock: 1, ...o });
 const none: HerdFigure[] = [];
-const PARTS = ['stone', 'root', 'core', 'halo'] as const;
+const PARTS = ['stone', 'root', 'core', 'halo', 'rag'] as const;
 type Part = (typeof PARTS)[number];
 
 const meshOf = (h: HuskHerd, part: Part): THREE.InstancedMesh => {
@@ -79,11 +79,12 @@ function slotOf(f: HerdFigure): ReturnType<typeof slot> {
 
 const versions = (h: HuskHerd): Record<string, number> => ({
   instanceMatrix: meshOf(h, 'stone').instanceMatrix.version, aCore: attrOf(h, HUSK_ATTRS.core).version, joints: h.joints.version,
+  rag: meshOf(h, 'rag').instanceColor!.version,
 });
 
-/** What the herd sends each drawn sync: the instance matrix and aCore (buffer attributes), and the joint texture. */
+/** What the herd sends each drawn sync: the instance matrix, aCore and the rag's colours (buffer attributes), and the joint texture. */
 const uploads = (h: HuskHerd): (THREE.BufferAttribute | THREE.DataTexture)[] =>
-  [meshOf(h, 'stone').instanceMatrix, attrOf(h, HUSK_ATTRS.core), h.joints];
+  [meshOf(h, 'stone').instanceMatrix, attrOf(h, HUSK_ATTRS.core), meshOf(h, 'rag').instanceColor!, h.joints];
 
 /** The triangles the casting meshes under `root` draw into the shadow map: their own, times their instances. */
 function castTriangles(root: THREE.Object3D): number {
@@ -314,36 +315,42 @@ describe('the herd', () => {
     expect(h.count).toBe(3);
   });
 
-  test("the Husks' ledger: 4 draws and 2 casting, whatever the count; 6,920 triangles a Husk (7,688 before lane huskrig), 6,738 of them cast", () => {
-    for (const n of [1, 6, 92]) {
-      const f = Array.from({ length: n }, () => fig()), h = new HuskHerd(92, () => f);
+  test("the Husks' ledger (Review Focus 2): 5 draws and 2 casting, whatever the count; 6,920 triangles a Husk and the rag's 30, 6,738 of them cast", () => {
+    for (const n of [1, 6, 22]) {
+      const f = Array.from({ length: n }, () => fig()), h = new HuskHerd(22, () => f);
       tell(h.root, HIGH);
       h.sync(f);
-      expect(drawCost(h.root), `${n}`).toEqual({ draws: 4, casting: 2, triangles: 6_920 * n }); // drawCost's triangles are the colour pass's
+      expect(drawCost(h.root), `${n}`).toEqual({ draws: 5, casting: 2, triangles: (6_920 + RAG_TRIANGLES) * n }); // drawCost's triangles are the colour pass's
       expect(castTriangles(h.root), `${n}`).toBe(6_738 * n); // the casting meshes' own: stone and root
     }
   });
 
-  test('one instance matrix for the four meshes; no frustum culling; the halo drawn last', () => {
+  test('one instance matrix for the five meshes; no frustum culling; the halo drawn last; the rag casts nothing', () => {
     const h = new HuskHerd(8, () => none), m = huskMaterials();
-    const [stone, root, core, halo] = PARTS.map((p) => meshOf(h, p));
-    for (const x of [root, core, halo]) expect(x.instanceMatrix).toBe(stone.instanceMatrix);
+    const [stone, root, core, halo, rag] = PARTS.map((p) => meshOf(h, p));
+    for (const x of [root, core, halo, rag]) expect(x.instanceMatrix).toBe(stone.instanceMatrix);
     expect(stone.instanceMatrix.usage).toBe(THREE.DynamicDrawUsage);
-    expect([stone, root, core, halo].map((x) => x.frustumCulled)).toEqual([false, false, false, false]);
-    expect([stone, root, core, halo].map((x) => x.renderOrder)).toEqual([0, 0, 0, 6]);
-    expect([stone, root, core, halo].map((x) => [x.castShadow, x.receiveShadow])).toEqual([[true, true], [true, true], [false, false], [false, false]]);
+    expect([stone, root, core, halo, rag].map((x) => x.frustumCulled)).toEqual([false, false, false, false, false]);
+    expect([stone, root, core, halo, rag].map((x) => x.renderOrder)).toEqual([0, 0, 0, 6, 0]);
+    expect([stone, root, core, halo, rag].map((x) => [x.castShadow, x.receiveShadow]))
+      .toEqual([[true, true], [true, true], [false, false], [false, false], [false, false]]);
     expect([stone.customDepthMaterial, root.customDepthMaterial]).toEqual([m.depth, m.depth]);
-    expect([core.customDepthMaterial, halo.customDepthMaterial]).toEqual([undefined, undefined]);
-    expect([stone.material, root.material, core.material, halo.material]).toEqual([m.stone, m.root, m.core, m.halo]);
-    // One set of instance attributes, on all four geometries, each written as it changes.
+    expect([core.customDepthMaterial, halo.customDepthMaterial, rag.customDepthMaterial]).toEqual([undefined, undefined, undefined]);
+    expect([stone.material, root.material, core.material, halo.material, rag.material]).toEqual([m.stone, m.root, m.core, m.halo, m.rag]);
+    expect(rag.name).toBe('husks:rag');
+    // The rag's own instance colour: made at build, three floats a slot, written as it changes. No other mesh has one.
+    expect(rag.instanceColor).toBeInstanceOf(THREE.InstancedBufferAttribute);
+    expect([rag.instanceColor!.usage, rag.instanceColor!.itemSize, rag.instanceColor!.count]).toEqual([THREE.DynamicDrawUsage, 3, 8]);
+    expect([stone, root, core, halo].map((x) => x.instanceColor)).toEqual([null, null, null, null]);
+    // One set of instance attributes, on all five geometries, each written as it changes.
     for (const name of Object.values(HUSK_ATTRS)) {
       const a = attrOf(h, name);
-      for (const x of [root, core, halo]) expect(x.geometry.getAttribute(name), name).toBe(a);
+      for (const x of [root, core, halo, rag]) expect(x.geometry.getAttribute(name), name).toBe(a);
       expect(a.usage, name).toBe(THREE.DynamicDrawUsage);
       expect([a.itemSize, a.count], name).toEqual([1, 8]);
     }
     expect(Object.values(HUSK_ATTRS)).toEqual(['aCore']); // aLimb and aLean retired: the pose rides the joint texture
-    for (const x of [stone, root, core, halo]) expect(x.geometry.getAttribute('aLimb') ?? x.geometry.getAttribute('aLean')).toBeUndefined();
+    for (const x of [stone, root, core, halo, rag]) expect(x.geometry.getAttribute('aLimb') ?? x.geometry.getAttribute('aLean')).toBeUndefined();
   });
 
   test("two herds share the session's vertices and have their own instance attributes (Review Focus 5)", () => {
@@ -402,7 +409,7 @@ describe('the herd', () => {
     for (const g of own) g.addEventListener('dispose', () => void freed.push(g.index, ...Object.values(g.attributes)));
     for (const p of PARTS) meshOf(a, p).addEventListener('dispose', () => void heard.push(`mesh:${p}`)); // WebGLObjects frees instanceMatrix here
     for (const p of PARTS) shape[p].addEventListener('dispose', () => void heard.push(`shape:${p}`));
-    for (const k of ['stone', 'root', 'core', 'halo', 'depth'] as const) m[k].addEventListener('dispose', () => void heard.push(`material:${k}`));
+    for (const k of ['stone', 'root', 'core', 'halo', 'depth', 'rag'] as const) m[k].addEventListener('dispose', () => void heard.push(`material:${k}`));
     a.joints.addEventListener('dispose', () => void heard.push('joints'));
     a.sync([fig()]); // a was synced last: the materials' uJoints is its texture
     expect(m.joints.value).toBe(a.joints);
@@ -430,7 +437,7 @@ describe('the herd', () => {
     expect([freed, heard]).toEqual([[], []]);
   });
 
-  test("the shadow warm draw: stone and root drawn with husk:depth; core and halo, which never cast, cast nothing in it, so no depth program is built for them (jtidy item 9)", () => {
+  test("the shadow warm draw: stone and root drawn with husk:depth; core, halo and rag, which never cast, cast nothing in it, so no depth program is built for them (jtidy item 9)", () => {
     // A stub renderer: the shadow map's switch, the render target in use, and each render's meshes as they were drawn.
     let target: THREE.WebGLRenderTarget | null = null;
     const drawn: { name: string; casts: boolean; depth: THREE.Material | undefined; shown: boolean }[][] = [];
@@ -456,8 +463,9 @@ describe('the herd', () => {
     expect(drawn[0]).toEqual([
       { name: 'husks:stone', casts: true, depth: m.depth, shown: true }, { name: 'husks:root', casts: true, depth: m.depth, shown: true },
       { name: 'husks:core', casts: false, depth: undefined, shown: true }, { name: 'husks:halo', casts: false, depth: undefined, shown: true },
+      { name: 'husks:rag', casts: false, depth: undefined, shown: true },
     ]);
-    expect(PARTS.map((p) => meshOf(h, p).castShadow)).toEqual([true, true, false, false]); // put back after
+    expect(PARTS.map((p) => meshOf(h, p).castShadow)).toEqual([true, true, false, false, false]); // put back after
   });
 
   test("a setting heard through the herd's root reaches the materials (huskHears); the canyon's Aware is a child", () => {
@@ -509,6 +517,66 @@ function literalFovs(): number[] {
   return fovs;
 }
 
+describe("the rag (stage 4): each Husk wears its person's colour, at its person's height", () => {
+  test("the rag's shape: 30 triangles, every vertex on the torso, round the neck and down the back, inside the torso's part sphere", () => {
+    const g = huskShape().rag, part = g.getAttribute('aPart'), pos = g.getAttribute('position');
+    expect(RAG_TRIANGLES).toBe(30);
+    expect(g.index).toBeNull();
+    expect(pos.count / 3).toBe(RAG_TRIANGLES);
+    expect(Object.keys(g.attributes).sort()).toEqual(['aPart', 'normal', 'position']);
+    for (let i = 0; i < part.count; i++) expect(part.getX(i)).toBe(PART.torso);
+    g.computeBoundingBox();
+    const b = g.boundingBox!;
+    expect([b.min.y, b.max.y].every((y) => y >= 1.6 && y <= 2.1)).toBe(true);
+    expect(Math.max(Math.abs(b.min.x), Math.abs(b.max.x))).toBeLessThanOrEqual(0.2 + 1e-6);
+    expect(Math.max(Math.abs(b.min.z), Math.abs(b.max.z))).toBeLessThanOrEqual(0.25 + 1e-6);
+    // The posed floor cull reads the torso's sphere: the rag never pokes out of it.
+    const sp = huskSpheres(), k = PART.torso * 4;
+    for (let i = 0; i < pos.count; i++) {
+      expect(Math.hypot(pos.getX(i) - sp[k], pos.getY(i) - sp[k + 1], pos.getZ(i) - sp[k + 2]), `vertex ${i}`).toBeLessThanOrEqual(sp[k + 3]);
+    }
+  });
+
+  test("a sync of two figures: the first's rag colour and size, the second's NO_RAG and 1", () => {
+    const f = [fig({ x: 1, yaw: 0.7, rag: 0xb3221c, size: 1.04 }), fig({ x: 2 })], h = new HuskHerd(8, () => f);
+    h.sync(f);
+    const rag = meshOf(h, 'rag'), c = new THREE.Color();
+    expect(rag.count).toBe(h.count);
+    // The instance colour is float32: the colour three's own Color makes of the hex, to float32's rounding.
+    const near = (got: THREE.Color, hex: number): void =>
+      got.toArray().forEach((v, k) => expect(Math.abs(v - new THREE.Color(hex).toArray()[k]), `${hex.toString(16)} [${k}]`).toBeLessThan(1e-6));
+    near(rag.getColorAt(0, c), 0xb3221c);
+    near(rag.getColorAt(1, c), NO_RAG);
+    expect(NO_RAG).toBe(0x5e5a52);
+    const at = new THREE.Vector3(), turn = new THREE.Quaternion(), scale = new THREE.Vector3();
+    matrixAt(h, 0).decompose(at, turn, scale);
+    for (const v of scale.toArray()) expect(Math.abs(v - 1.04)).toBeLessThan(1e-6);
+    expect([at.x, at.y, at.z]).toEqual([1, 0, 0]); // scaled about its feet: the translation is its place
+    expect(Math.abs(turn.angleTo(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.7)))).toBeLessThan(1e-6);
+    matrixAt(h, 1).decompose(at, turn, scale);
+    for (const v of scale.toArray()) expect(Math.abs(v - 1)).toBeLessThan(1e-6);
+    // A size under the floor's reach: a figure of 0.95 whose top is under the floor by its own height is not packed.
+    h.sync([fig({ bodyY: -HUSK_H * 0.95, size: 0.95 }), fig({ bodyY: -HUSK_H * 0.95 + 0.01, size: 0.95 })]);
+    expect(h.count).toBe(1);
+  });
+
+  test("the rag's program: its own key, the stone's rig in three's standard vertex stage, tinted by three's instance colour", () => {
+    const m = huskMaterials();
+    expect(m.rag.customProgramCacheKey()).toBe('husk:rag');
+    expect(m.rag).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect([m.rag.color.getHex(), m.rag.roughness, m.rag.metalness, m.rag.map]).toEqual([0xffffff, 0.9, 0, null]);
+    const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+    m.rag.onBeforeCompile(shader as never, null as never);
+    expect(shader.vertexShader).toContain('#include <common>\nattribute float aPart;');
+    expect(shader.vertexShader).toContain('huskJoint(');
+    expect(shader.vertexShader).toContain('huskMove(');
+    expect(shader.vertexShader).toContain('objectNormal = huskTurn( hJ0, hJ1, hJ2, objectNormal );');
+    expect(shader.vertexShader).not.toMatch(/\baCore\b|\bvHW\b/); // no pulse, no mist: the rig alone
+    expect(shader.fragmentShader).toBe(THREE.ShaderLib.standard.fragmentShader);
+    expect(shader.uniforms.uJoints).toBe(m.joints);
+  });
+});
+
 describe('the cull (Task 9 round 2): a figure that could not be seen is not packed', () => {
   /** `n` figures round (x, z), each `r` m out, every way round. */
   const ring = (n: number, r: number, x = 0, z = 0): HerdFigure[] =>
@@ -520,7 +588,7 @@ describe('the cull (Task 9 round 2): a figure that could not be seen is not pack
     h.sync(f);
     expect(h.count).toBe(2);
     expect([slot(h, 0), slot(h, 1)]).toEqual([slotOf(f[1]), slotOf(f[3])]);
-    // The floor hides the whole of it: the stone, the root, the core and the halo's card all stand within HUSK_H of its feet.
+    // The floor hides the whole of it: the stone, the root, the core, the halo's card and the rag all stand within HUSK_H of its feet.
     for (const part of PARTS) {
       const g = huskShape()[part];
       g.computeBoundingBox();
@@ -725,11 +793,11 @@ describe('the cull (Task 9 round 2): a figure that could not be seen is not pack
     expect(clear.h.count).toBe(2);
   });
 
-  test('a herd that keeps nothing packs count 0 and draws nothing: its 4 draws and 2 casting go to 0, and nothing is uploaded', () => {
+  test('a herd that keeps nothing packs count 0 and draws nothing: its 5 draws and 2 casting go to 0, and nothing is uploaded', () => {
     const f = ring(6, 300), { scene, h, eye } = inScene(f);
     tell(h.root, HIGH);
     scene.updateMatrixWorld(); // no eye yet: all six
-    expect(drawCost(h.root)).toEqual({ draws: 4, casting: 2, triangles: 6_920 * 6 });
+    expect(drawCost(h.root)).toEqual({ draws: 5, casting: 2, triangles: (6_920 + RAG_TRIANGLES) * 6 });
     eye(0, 0);
     const v = versions(h);
     scene.updateMatrixWorld();
