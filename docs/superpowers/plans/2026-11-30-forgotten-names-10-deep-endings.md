@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** the last stage. Every one of the twenty endings can be reached, and each one but ending 6 has a short movie the first time.
+**Goal:** the last stage. Every one of the twenty endings can be reached, and each one has a short movie the first time. Ending 6's comes only after its black and its one gunshot.
 - **The burrow (13, then 7).**
   - Near the end of each night, the Husks walk home to their burrows. Follow one home without being seen, and it sinks into the ground: that is ending 13.
   - Once 13 is in the book, you can go down after a Husk that sinks, or take Pell's way down by the sealed zone. Below is a cave of roots, about five minutes long. Sleeping Husks lie in it, and noise and light wake them. Your lantern has 90 seconds of oil. Nothing below is saved, and a Husk that wakes is ending 10.
@@ -15,7 +15,11 @@
 - **Giving it back (20).** With the other nineteen endings in the book, the request card "Giving it back" opens.
   - Ask Hollis to come with you, and take him down to the heart. Let him touch the light, and fire nothing.
   - The movie: he carries the child's memory out to the maker, the roots let go, and everyone walks out.
-- **The movies.** Every ending but 6 gets a short in-engine movie on the existing scene system. It plays only the first time the ending is reached; after that, the short card comes up as it does today. Ending 6 stays black, with a gunshot only.
+- **The movies.** Every ending gets a short in-engine movie on the existing scene system. It plays only the first time the ending is reached; after that, the short card comes up as it does today.
+- **Ending 6** follows spec 10.6.
+  - **First, never shown:** the screen goes black from the first frame and you hear only the gunshot, exactly as stage 7's `lastBullet()` does now.
+  - **Then, the first time, its movie:** the maze swallows a stranger to take your place, and Hollis tells how the first people ended.
+  - **What the movie never shows:** you, the gun, a shot or a body.
 - **The audit.** One test walks each of the twenty triggers on its own, and the unlock chains through to ending 20.
 
 **Architecture:**
@@ -34,13 +38,14 @@
     - `beats/sap.ts`: ending 16;
     - `beats/rest.ts`: ending 18;
     - `beats/giveBack.ts`: Hollis comes with you.
-  - **The scenes:** `scenes/endingsOut.ts` holds the movies of endings 1, 2, 3, 4, 5, 7, 8 and 20. `scenes/endingsIn.ts` holds 9 to 19.
+  - **The scenes:** `scenes/endingsOut.ts` holds the movies of endings 1 to 8 and 20. `scenes/endingsIn.ts` holds 9 to 19.
 - **The run, in `src/game`:**
   - `endingMovies.ts`: `EndingMovies`, which holds an ending back while its movie plays and then lets it go on.
   - `below.ts`: what changes while you are below. It picks the light, the collision boxes and whether the lantern is allowed.
   - `StorySystem` owns the movies, and `runCue` routes the new cues.
   - `NightFlow` gains `send`, `sinkAway` and a lantern allowed at any hour.
-  - `Game.ts` routes every ending through the movies and steps the player below.
+  - `Game.ts` routes every ending through the movies, ending 6's after `lastBullet()`'s shot, and steps the player below.
+  - **`ui/overlays.ts`:** the `Blackout` gains `clear()`, so ending 6's black can hand over to its movie.
 - **The render, in `src/render/deepProps.ts`:** six new story props (burrow, sleeper, heart, house, garden and sap), registered in `storyProps` with a small hunk.
 
 **Tech Stack:** TypeScript, Vite, vitest and Three.js 0.187, with no new dependencies, textures, lights or sounds.
@@ -78,7 +83,7 @@ Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. This st
 
 **Hot files this stage touches:**
 - `src/story/missions.ts`: Task 1 only, one import and one spread line (the `giveback` row).
-- `src/game/Game.ts`: Task 9 only. It routes the endings through the movies, and adds the below step, the lantern rule and the light pick.
+- `src/game/Game.ts`: Task 9 only. It routes the endings through the movies (ending 6's after its shot), and adds the below step, the lantern rule and the light pick.
 - **Untouched:** `main.ts`, `menus.ts`, `config.ts`, `journal.ts` and `cast.ts`.
 
 **Execution method (owner, 2026-11-30; see the roadmap):**
@@ -97,6 +102,7 @@ Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. This st
   - **`story/beats/newcomers.ts` and `story/beats/husks.ts`:** Task 4 (each ending cue gains its site).
   - **`render/storyProps.ts`:** Task 5.
   - **`story/director.ts`:** Task 8.
+  - **`ui/overlays.ts`:** Task 9 (`Blackout.clear`).
   - **The stubs Task 1 makes are filled by one task each:**
     - `scenes/endingsOut.ts` by Task 3, and `scenes/endingsIn.ts` by Task 4;
     - `beats/home.ts` by Task 6, and `beats/burrow.ts` by Task 7;
@@ -106,6 +112,7 @@ Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. This st
 - **No review while building.** The stage ends with Task 10's `npm test && npm run typecheck && npm run build`.
 - **There is no manual browser step.** The master plan's end-to-end test already lists "ending 10 twice (the full card, then the short one)" and "the frame rate in the burrow on Low". It gains:
   - one first-time movie of each kind: ordinary (13), exit (2) and final (7);
+  - ending 6 the first time: the black and the one shot, then its movie;
   - the burrow walked end to end on Low.
 
 ## Global Constraints
@@ -116,13 +123,17 @@ Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. This st
   - The save version stays 4, and no `StorySave` field is added.
   - `DeepState` (who follows you, where a Husk sank) lives only in the beats.
   - Nothing is saved below. While you are below, `holdNight` holds the night, so no dawn and no dawn save come, and `sleep` is false.
-- **Ending 6 is never shown** (spec 10.6, and the lead's call over the spec's later idea of a movie after it).
-  - It has no movie. `movieOf(6)` is null, and `Game.lastBullet()` is not changed.
-  - "The maze swallows a stranger" is ending 2's movie, as its reveal says.
+- **Ending 6 is never shown** (spec 10.6: "The screen goes black and you hear only the gunshot. Then the movie tells how the maze swallows a stranger to take your place.").
+  - **Up to the shot:** `Game.lastBullet()` stays as stage 7 has it: black from the first frame, silence, then the one shot.
+  - **The movie:** only after the shot, the first time. It never lifts the black before the shot, and it has no `shot` cue of its own.
+  - **What it never shows:** you, the gun, a shot or a body.
+  - **Ending 2's movie** stays its own, per its reveal. Ending 2's stranger arrives after you walk out; ending 6's stranger is taken in your place.
 - **No narrator** (spec non-goal).
   - Every movie line is said by someone who is there: a person, `'you'`, a crowd place, or a voice heard from someone in the shot (`who: null`, such as the maker or the child).
   - No movie uses a `card` cue.
-- **Shooting a person is never graphic.** Ending 8's one shot comes after the fade to black. Ending 7's is at a root.
+- **Shooting a person is never graphic.**
+  - Ending 8's one shot comes after the fade to black. Ending 7's is at a root.
+  - Ending 6's movie comes only after its shot, and films neither you nor the gun.
 - **Never burn weak machines** (spec 5.7 and 17).
   - **The props:** each new prop is one merged draw within its triangle cap: burrow 4,000, garden 3,000, house 800, heart 600, sleeper 400 and sap 300. None has a `light`, and the burrow and the garden cast no shadow.
   - **No new textures or sounds.** The movies use the sounds the game already has.
@@ -143,8 +154,9 @@ Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. This st
      - an ordinary ending reloads under its caption;
      - an exit or final ending's end screen sits over a black that stays.
    - With the ending in the book, nothing plays, and today's fade and short caption come.
-   - Ending 6 never plays one. A second ending while a movie is pending is ignored.
-   - Test: Task 1 (`EndingMovies` and `movieOf`) and Task 9 (the run: 13, 10 by a catch, and 2 by the exit).
+   - A second ending while a movie is pending is ignored.
+   - **Ending 6's movie** starts only after `lastBullet()`'s black and shot. It begins black, has no `shot` cue, and never films you or the player's spot.
+   - Test: Task 1 (`EndingMovies` and `movieOf`), Task 3 (end6's cues), and Task 9 (the run: 13, 10 by a catch, 2 by the exit, and 6 after its shot).
 2. **Every ending's trigger fires on its own, and the chains hold through to 20.**
    - Each of the twenty is reached from its own trigger with only its needs in the book.
    - 7, 8, 19 and 20 don't fire with a need missing.
@@ -169,7 +181,14 @@ Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. This st
 
 **The movies**
 1. **A movie plays the first time an ending is reached** (not in the book), and never again. The short caption covers the rest, so a common death (10) costs a new player one 11-second movie.
-2. **Ending 6 has no movie.** The lead's call holds over spec 10.6's "the maze swallows a stranger", which becomes ending 2's movie.
+2. **Ending 6 follows spec 10.6.**
+   - **Up to the shot:** black from the first frame and the gunshot, unchanged.
+   - **Then, the first time,** its movie. `lastBullet()`'s `end` hands to it after the shot, as every ending hands to its movie.
+   - **What the movie shows:**
+     - Hollis at the empty campfire tells how the first people ended (its reveal);
+     - then a stranger at the exit door is taken in, in your place.
+   - **What it never shows:** you, the gun, a shot or a body.
+   - **Ending 2's movie stays its own:** the stranger who arrives at the base after you walk out.
 3. **Movies are scenes like any other** (`checkScene`, letterbox, Skip by holding).
    - They are short. Each is 16 s or less, except 7 and 14 (18 s), 8 (20 s) and 20 (30 s).
    - Each ends on a fade to black, so the blackout that follows is a cut, not a second fade.
@@ -255,7 +274,7 @@ Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. This st
 
 **Interfaces:**
 - **`ids.ts`:**
-  - **`SCENE_IDS`:** a new line, `// The endings' movies (stage 10)`, with `'end1', 'end2', 'end3', 'end4', 'end5', 'end7', 'end8', 'end9', 'end10', 'end11', 'end12', 'end13', 'end14', 'end15', 'end16', 'end17', 'end18', 'end19', 'end20'`, after every existing line.
+  - **`SCENE_IDS`:** a new line, `// The endings' movies (stage 10)`, with `'end1', 'end2', 'end3', 'end4', 'end5', 'end6', 'end7', 'end8', 'end9', 'end10', 'end11', 'end12', 'end13', 'end14', 'end15', 'end16', 'end17', 'end18', 'end19', 'end20'`, after every existing line.
   - **`STORY_PROPS`:** gains `'burrow', 'sleeper', 'heart', 'house', 'garden', 'sap'`.
   - **`AnchorName`:** gains `'burrow' | 'heart' | 'garden'`.
   - **`MISSION_IDS`:** `'giveback'` right after `'falsename'`, so there are 48.
@@ -308,22 +327,22 @@ Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. This st
   ```
 - **`movies.ts`:**
   ```ts
-  export const MOVIE_IDS = [/* 'end1' ... 'end20', without 'end6' */] as const satisfies readonly SceneId[];
+  export const MOVIE_IDS = [/* 'end1' ... 'end20', all twenty */] as const satisfies readonly SceneId[];
   export type MovieId = (typeof MOVIE_IDS)[number];
   /** Each movie's longest length (Decision 3). */
   export const MOVIE_CAP: Readonly<Record<MovieId, number>> = {
-    end1: 14, end2: 15, end3: 14, end4: 15, end5: 16, end7: 18, end8: 20, end9: 14, end10: 11, end11: 14, end12: 15,
-    end13: 13, end14: 18, end15: 14, end16: 13, end17: 13, end18: 14, end19: 16, end20: 30,
+    end1: 14, end2: 15, end3: 14, end4: 15, end5: 16, end6: 16, end7: 18, end8: 20, end9: 14, end10: 11, end11: 14,
+    end12: 15, end13: 13, end14: 18, end15: 14, end16: 13, end17: 13, end18: 14, end19: 16, end20: 30,
   };
-  export function movieOf(n: EndingNo): MovieId | null;            // `end${n}`; null for 6
-  export function playsMovie(n: EndingNo, book: EndingsBook): boolean; // movieOf(n) !== null && !hasEnding(book, n)
+  export function movieOf(n: EndingNo): MovieId;                   // `end${n}`
+  export function playsMovie(n: EndingNo, book: EndingsBook): boolean; // !hasEnding(book, n)
   /** `ids` with `lead` first when it is among them, the rest in order. */
   export function leadFirst(ids: readonly NpcId[], lead: NpcId): NpcId[];
   /**
    * Where ending `n`'s movie is filmed: the defaults below, then `cue` over them.
-   *  - 1, 2, 3, 4, 5, 8 and 20: exitSites(world.exit).
+   *  - 1, 2, 3, 4, 5, 6, 8 and 20: exitSites(world.exit).
    *  - The crowd: 1, leadFirst(roll.out, 'rook'); 2 and 8, roll.out; 3, leadFirst(roll.stayed, 'rook'); 4, roll.out
-   *    without 'hollis'; 20, MEMORY_PEOPLE without 'hollis'. With no roll, no crowd (5 has none).
+   *    without 'hollis'; 20, MEMORY_PEOPLE without 'hollis'. With no roll, no crowd (5 and 6 have none).
    *  - Every other n: no defaults.
    */
   export function movieSite(n: EndingNo, world: Pick<World, 'exit'>, cue?: SceneSite, roll?: Ending): SceneSite;
@@ -339,7 +358,7 @@ Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. This st
     /** The ending whose movie is playing or waiting, or null. */
     get pending(): EndingNo | null;
     /**
-     * Plays ending `n`'s movie when it has one and is not in the book, and nothing is pending: `then` runs once, when it
+     * Plays ending `n`'s movie when it is not in the book and nothing is pending: `then` runs once, when it
      * is done (skipped or not). True when it plays; false, and `then` never runs, when it does not (the caller goes on
      * as before). A `play` that throws (a site that cannot be placed) is false, with nothing pending.
      */
@@ -382,14 +401,14 @@ Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. This st
     - `homeBeat(deep)`, `burrowBeat(deep, gun)`, `climbBeat()`, `sapBeat()`, `restBeat()` and `giveBackBeat(deep)`;
     - each is `{ id, step() {} }`, with ids `'deep.home'`, `'deep.burrow'`, `'deep.climb'`, `'deep.sap'`, `'deep.rest'` and `'deep.giveback'`.
   - **The scenes:**
-    - `ENDINGS_OUT_SCENES` (end1, 2, 3, 4, 5, 7, 8 and 20) and `ENDINGS_IN_SCENES` (end9 to end19);
+    - `ENDINGS_OUT_SCENES` (end1 to end8, and end20) and `ENDINGS_IN_SCENES` (end9 to end19);
     - each is length 1, letterbox true, cast `[]`, one camera key on the player, lines `[]`, and one cue `{ t: 0, kind: 'fade', to: 1, over: 1 }`;
     - they are registered in `scenes/index.ts`.
 
 - [ ] **Step 1: Write the tests:**
   - **The ids:**
     - `MISSION_IDS.length` is 48, and `MISSION_IDS.indexOf('giveback')` is `MISSION_IDS.indexOf('falsename') + 1`;
-    - `SCENE_IDS` includes all of `MOVIE_IDS` and not `'end6'`;
+    - `SCENE_IDS` includes all of `MOVIE_IDS`, `'end6'` among them;
     - `STORY_PROPS` includes the six new props;
     - `isFlagName` holds for `F.kitChalk`, `F.solNote`, `F.fenTrack` and `F.pellWay`.
   - **The row:**
@@ -399,9 +418,10 @@ Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. This st
     - the graph's reachability test (spec 17) still passes.
   - **The rules:** `runBeats` over two beats returning `{ lantern: true }` and `{ lantern: false }` gives `lantern` false; over none, true.
   - **`movies.ts`:**
-    - `movieOf(13)` is `'end13'`, and `movieOf(6)` is null;
-    - `MOVIE_IDS.length` is 19, and every key of `MOVIE_CAP` is in `MOVIE_IDS`;
-    - `playsMovie(13, {})` is true, `playsMovie(13, { 13: { firstDay: 4, times: 1 } })` is false, and `playsMovie(6, {})` is false;
+    - `movieOf(13)` is `'end13'`, and `movieOf(6)` is `'end6'`;
+    - `MOVIE_IDS.length` is 20, and `MOVIE_CAP`'s keys are exactly `MOVIE_IDS`;
+    - `playsMovie(13, {})` is true, and `playsMovie(13, { 13: { firstDay: 4, times: 1 } })` is false;
+    - `playsMovie(6, {})` is true, and `playsMovie(6, { 6: { firstDay: 9, times: 1 } })` is false;
     - `leadFirst(['mara', 'rook', 'ivo'], 'rook')` is `['rook', 'mara', 'ivo']`, and `leadFirst(['mara'], 'rook')` is `['mara']`.
   - **`movieSite`,** with `world = createWorld(1)` and `E = { out: ['mara', 'rook', 'hollis'], stayed: ['cass', 'rook'], lost: [] }`:
     - for 2 it equals `{ ...exitSites(world.exit), crowd: E.out }`;
@@ -418,10 +438,10 @@ Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. This st
     - `done('end13')` calls `then` once, and `pending` is null;
     - a second `done('end13')` calls nothing more;
     - with B holding 13, `reach(13, …)` is false, `play` is not called, and `pending` is null;
-    - `reach(6, …)` is false;
+    - with B `{}`, `reach(6, then, S)` is true and plays `{ id: 'end6', site: S }`;
     - while 13 is pending, `reach(10, then2, S)` is false, and `then2` never runs;
     - a `play` that throws makes `reach` false, with `pending` null.
-  - **`afterMovie`:** 13 gives `{ cut: true, stay: false }`; 2, 5 and 20 give `{ cut: true, stay: true }`.
+  - **`afterMovie`:** 13 gives `{ cut: true, stay: false }`; 2, 5, 6 and 20 give `{ cut: true, stay: true }`.
   - **`StorySystem`** (the test's rig):
     - a beat pushing `{ kind: 'ending', n: 13, site: S }` calls the parts' `reachEnding(13, S)`;
     - `{ kind: 'home', id: 3, at: P }` calls `night.send(3, P)`;
@@ -537,7 +557,7 @@ export function oilStep(oil: number, lit: boolean, dt: number): number;
 - [ ] **Step 3: Run** `nice -n 19 npx vitest run tests/story/burrow.test.ts tests/purity.test.ts --maxWorkers=2 && npm run typecheck`. Expected: PASS.
 - [ ] **Step 4: Commit** with the message "feat(story): the burrow's fixed cave off the grid: its path, walls and boxes, sleepers, stir and oil".
 
-### Task 3: The movies out: endings 1, 2, 3, 4, 5, 7, 8 and 20
+### Task 3: The movies out: endings 1 to 8, and 20
 
 **Files:**
 - **Fill:** `src/story/scenes/endingsOut.ts`.
@@ -557,15 +577,26 @@ Each `At` names only the anchors its `movieSite` gives (`exit`, `beyond`, `heart
 | end3 | 14 | exit, crowd | Outside the open door, looking in: nobody comes. Cut at 6 to the huts (`hut1`, 6 m off, 2.2 m up). | 2, `{ crowd: 0 }`, 'Whoever built these huts stayed too, once.'; 8, `'you'`, 'Then we stay. All of us.' | `doorOpen` at 0; fade to 1 at 12 over 2 |
 | end4 | 15 | exit, beyond, crowd | Hollis cast at `exit` fwd 1.5, facing back in (turn π); the crowd walks past him out. His face, then at 9 he turns and walks out (a mark to fwd 20). | 3, `'hollis'`, 'I did this once. Stayed, so the rest could go.'; 7, `'hollis'`, 'Keep the fire lit. Someone always comes.' | `beyond` 'on' at 0; fade to 1 at 13 over 2 |
 | end5 | 16 | exit, beyond | Behind you as you walk the landing and the slope, alone. | 3, `'you'`, "The road's paved. There are lights where there was a field."; 8, `'you'`, 'How long was I in there?' | `beyond` 'on' at 0; fade to 1 at 14 over 2 |
+| end6 | 16 | exit, beyond | It opens black. The campfire at night, empty but for Hollis, cast at slot 0 and filmed with `atFace` from across the fire. Cut at 7.5 to the landing beyond the exit door, from `beyond`, looking back at the door, with nobody in frame. | 1.5, `'hollis'`, 'The first of us ended this way too. One by one, and then quiet.'; 5, `'hollis'`, 'And the maze never leaves a place empty.'; 9.5, null, 'Hello? The road was right here a minute ago.'; 12, null, 'Is somebody in there?' | fade to 1 over 0 at 0; fade to 0 over 1.5 at 0.5; `fire` at 0.5; `beyond` 'on' at 7.5; `lights` 0.6 over 1 at 7.5; `doorOpen` at 13; fade to 1 at 14 over 2 |
 | end7 | 18 | heart, burrow | The heart from 3 m, 1.6 m up. Cut at 9 to the campfire: Rook cast at slot 0 and Mara at slot 1, facing each other. | 1.5, null, '"Come and find me!"'; 6, `'you'`, "It's gone quiet. All of it."; 11, `'rook'`, '…Who are you?'; 13.5, `'mara'`, "I don't know. I don't know anyone." | `heart` 'alive' at 0; `shot` at 4; `heart` 'dead' at 4.2; `lights` 0.3 over 3 at 4.5; fade to 1 at 16 over 2 |
 | end8 | 20 | exit, beyond, crowd | You walk out past the crowd. Cut at 6 to the house's door from 4 m (`exit` fwd 13, right 8, 1.6 m up). | 10, null, 'Have you seen them?' | `beyond` 'on' and `house` 'lit' at 0; `house` 'door' and `doorOpen` at 8; fade to 1 at 13 over 1.5; `shot` at 17 |
 | end20 | 30 | heart, burrow, exit, beyond, crowd | The heart (0–10). Cut at 10 to the house: Hollis cast at `exit` fwd 11, right 9, walking to its door (fwd 12.5, right 10.5). Cut at 20 to the door line: the crowd walks out from t 20. | 1.5, `'hollis'`, "Come and find me. That was always the game."; 5, `'hollis'`, "I'm here. I'm sorry it took so long."; 12.5, `'hollis'`, 'I brought them back to you.'; 16, null, '…There you are.'; 22.5, `'you'`, 'Look. The roots are letting go.' | `heart` 'alive' at 0, then 'given' at 7 with `glow` at 7; `beyond` 'on' and `house` 'door' at 10; `murmur` at 16; fade to 1 at 27.5 over 2.5 |
 
 - **The house:** its prop cues have `at: { ref: 'exit', fwd: 13, right: 12, turn: -Math.PI / 2 }`, on the flat landing (16 m) and wide of the stand's arcs (8.6 m at most).
 - **end20 has no `shot` cue.** Ending 20 fires nothing.
+- **end6 follows spec 10.6.**
+  - It plays only after `lastBullet()`'s black and shot (Task 9), so it starts black and lifts it only on its own first frames.
+  - It has no `shot` cue: the shot was the black's.
+  - It never films you, the gun, a shot or a body. Hollis tells how the first people ended (its reveal), and a stranger's voice at the door is the maze taking someone in your place.
+  - Ending 2's stranger is different: one who arrives at the hatch after you walk out.
 
 - [ ] **Step 1: Write the tests:**
   - **The table:** for each id, `SCENES` holds it, and its length, `letterbox`, lines (who and text, in order) and named cues are as in the table. end20 has no `shot` cue.
+  - **end6** (Review Focus 1):
+    - `sceneFrame(end6, 0, A).fade` is 1;
+    - it has no `shot` cue and no line by `'you'`;
+    - its cast is exactly `['hollis']`, and it has no crowd;
+    - no camera key's `eye` or `look`, and no mark, has the ref `'player'`.
   - **The end:** the last `fade` cue has `to` 1 and `t + over ≤ length`, and `sceneFrame(scene, scene.length, A)` has `fade` 1.
   - **`checkScene`:** each is fault-free with a probe whose anchors come from a sample site. The site is `movieSite(n, createWorld(1), cue, E)`, with:
     - cue `{ heart: heartSpot(), burrow: burrowStart() }` for 7 and 20;
@@ -574,7 +605,7 @@ Each `At` names only the anchors its `movieSite` gives (`exit`, `beyond`, `heart
   - **No line is lost:** with the sample site, `sceneFrame` at each line's `t` shows that line.
 - [ ] **Step 2: Implement.** Copy the camera and mark style of `scenes/act34.ts`, and use `atFace` for a camera's `look` at a face.
 - [ ] **Step 3: Run** `nice -n 19 npx vitest run tests/story/scenesEndingsOut.test.ts tests/story/scene.test.ts tests/ip-names.test.ts tests/purity.test.ts --maxWorkers=2 && npm run typecheck`. Expected: PASS.
-- [ ] **Step 4: Commit** with the message "feat(story): the exit and final endings' movies: all out, a stranger takes your place, the huts, Hollis's stay, alone, the heart, the maker, and giving it back".
+- [ ] **Step 4: Commit** with the message "feat(story): the exit and final endings' movies: all out, a stranger arrives, the huts, Hollis's stay, alone, a stranger taken in your place after the last bullet, the heart, the maker, and giving it back".
 
 ### Task 4: The movies in: endings 9 to 19, and the sites of 17 and 19
 
@@ -968,8 +999,8 @@ export function giveBackBeat(deep: DeepState): Beat;   // 'deep.giveback'
 
 **Files:**
 - **Create:** `src/game/below.ts`.
-- **Modify:** `src/game/Game.ts` (hot).
-- **Test:** create `tests/game/below.test.ts`, and modify `tests/game/game.test.ts`.
+- **Modify:** `src/game/Game.ts` (hot) and `src/ui/overlays.ts` (`Blackout.clear`).
+- **Test:** create `tests/game/below.test.ts`, and modify `tests/game/game.test.ts` and `tests/ui/overlays.test.ts`.
 
 **Interfaces:**
 ```ts
@@ -980,6 +1011,9 @@ export const BELOW_LIGHT: TimePoint = { day: 1, phase: 'night', t: CONFIG.FINAL.
 export function lightPoint(eye: Pt, fallback: TimePoint): TimePoint;
 /** The player's collision: the burrow's below, the maze's elsewhere. */
 export function stepBoxes(below: boolean, live: BoxSource): BoxSource;
+// src/ui/overlays.ts, Blackout (added)
+/** Ends the blackout at once: the veil is gone and `active` is false, and no work, `then` or fade back runs. For a black handed to a scene that starts black (ending 6). */
+clear(): void;
 ```
 - **`Game.ts`** (keep the hunk to these):
   - **`reachEnding(n, site?)`:**
@@ -1003,7 +1037,17 @@ export function stepBoxes(below: boolean, live: BoxSource): BoxSource;
     - `if (!rules.lantern) night.lanternOn = false`;
     - after `stepMap`, `if (below) this.ui.holdMap(true)`.
   - **The draw:** `skyAt(lightPoint(shot ? { x: shot.cam.x, z: shot.cam.z } : this.player, this.beyondShown ? ENDING_LIGHT : tp))`.
-  - **Untouched:** `lastBullet()`, so ending 6 is still black with only its shot.
+  - **Ending 6** (spec 10.6). `lastBullet()` stays as stage 7 has it up to the shot (cut to black, `endTalk`, `closeOverlays`, silence, `shot`). Only its `end` part changes, to `() => this.afterLastBullet()`:
+    ```ts
+    /** Ending 6 after its black and its one shot: the first time, its movie, then the end screen over black; else the end screen at once, as stage 7 has it. */
+    private afterLastBullet(): void {
+      const end = () => this.flow({ kind: 'story', n: 6 });
+      if (!this.storySystem.movies.reach(6, () => this.ui.blackout.start(0, end, null, afterMovie(6)), movieSite(6, this.world))) return end();
+      this.ui.blackout.clear();     // end6's first frame is already black (fade to 1 over 0 at t 0): nothing of the world shows
+      this.cutscene.startNext();    // in this same tick, before the next draw
+    }
+    ```
+    The movie never lifts the black before the shot, since `end` runs only after it (`END_AFTER`).
 
 - [ ] **Step 1: Write the tests:**
   - **`below.ts`:**
@@ -1019,7 +1063,21 @@ export function stepBoxes(below: boolean, live: BoxSource): BoxSource;
     - **A catch, first time:** a caught step calls `play` with `'end10'` and a site at the catching Husk, and `noteCaught` ran once. `onDone('end10', true, [])` starts the black with `DEATH_CAPTION`.
     - **The exit, first time:** `endRun(2, E)` calls `play` with `'end2'` and `site.crowd` equal to `E.out`. Its `onDone` starts the black with `{ cut: true, stay: true }`, and `finish()` shows the end screen with `endingNo` 2.
     - **No second ending:** while `'end13'` is pending, a cue for 9 starts nothing.
-    - **Ending 6:** the `lastBullet` path is as stage 7's test pins it, and `play` is never called.
+    - **Ending 6, first time** (Review Focus 1). The rig's fake `Blackout` gains `clear()`, which records the call and makes `active` false. A probe beat pushes `{ kind: 'lastBullet' }` once.
+      - **Before `finish()`:** everything is as stage 7's test pins it (the cut, `stay`, no caption, silence, no story sound), and `play` was not called.
+      - **`finish()`** (the shot, then `end`):
+        - the played story sounds are exactly `['shot']`, and the shot came before `play`;
+        - `play` was called once, with `{ id: 'end6', site: movieSite(6, world) }`;
+        - `clear` was called once, and `game.cutscene.filming()` is true.
+      - **`onDone('end6', false, [])`** starts the black with fade-out 0, caption null and `{ cut: true, stay: true }`. Its `finish()`:
+        - shows the end screen with `endingNo` 6 and `retry` false;
+        - clears the slot;
+        - leaves `r.endings` ending with `{ n: 6, … }`.
+    - **Ending 6 again:** with 6 in the book, stage 7's path holds exactly: `finish()` shows the end screen, `play` and `clear` are never called, and the blackout stays active.
+  - **`overlays.test.ts`:**
+    - after `start(1.5, w, null, { cut: true, stay: true })` and stepping past it, `clear()` makes `active` false and the veil's opacity 0;
+    - nothing more runs on later steps;
+    - `clear()` on an idle blackout does nothing.
     - **Below** (Review Focus 4): place the player at `burrowStart()`.
       - Ten steps walking south keep `z ≤ 2 - 0.3 - CONFIG.PLAYER.radius + 1e-6`;
       - `night.step` is not called;
@@ -1028,8 +1086,8 @@ export function stepBoxes(below: boolean, live: BoxSource): BoxSource;
       - with the story's rules spied to `lantern: false`, a step puts it out, and `input.lantern` doesn't light it;
       - 50 steps below with every system run without a throw.
 - [ ] **Step 2: Implement.**
-- [ ] **Step 3: Run** `nice -n 19 npx vitest run tests/game/below.test.ts tests/game/game.test.ts tests/game/story.test.ts --maxWorkers=2 && npm run typecheck`. Expected: PASS.
-- [ ] **Step 4: Commit** with the message "feat(game): every ending's movie plays the first time before its black, and the player walks the burrow below".
+- [ ] **Step 3: Run** `nice -n 19 npx vitest run tests/game/below.test.ts tests/game/game.test.ts tests/game/story.test.ts tests/ui/overlays.test.ts --maxWorkers=2 && npm run typecheck`. Expected: PASS.
+- [ ] **Step 4: Commit** with the message "feat(game): every ending's movie plays the first time before its black (ending 6's after its shot), and the player walks the burrow below".
 
 ### Task 10: The audit: every trigger on its own, the chains to 20, and the stage's gate
 
@@ -1049,7 +1107,7 @@ export function stepBoxes(below: boolean, live: BoxSource): BoxSource;
     | 3 | `exitEnding`: `asked = 'agreed'` (scenario D) |
     | 4 | `exitEnding`: hits on 1..19, then stay (scenario H) |
     | 5 | the gun line: Ivo hit with the way known, the exit panel won, your Husk down, `leaveAlone` |
-    | 6 | the gun line: Ivo hit with no way out and no way down: `{ kind: 'lastBullet' }` after `TRAPPED_SECONDS` |
+    | 6 | the gun line: Ivo hit with no way out and no way down: `{ kind: 'lastBullet' }` after `TRAPPED_SECONDS`, with no `ending` cue and no scene cue from the beat (its movie comes only from `Game.afterLastBullet`, Task 9) |
     | 7 | the burrow beat: book(9, 13), a flight line with bullets, at the heart, `shootHeart` |
     | 8 | `exitEnding`: scenario E with book(7, 12) |
     | 9 | the gun box: the known password's `wrongCode` done |
@@ -1074,8 +1132,8 @@ export function stepBoxes(below: boolean, live: BoxSource): BoxSource;
       - `giveback` is not open;
       - there is no `askHollis` use and no `touchHeart`.
   - **The movies:**
-    - for each n but 6, `sceneFor(movieOf(n)!)` exists, its length is at most `MOVIE_CAP`, and its last cue is a fade to 1;
-    - `movieOf(6)` is null.
+    - for each n from 1 to 20, `sceneFor(movieOf(n))` exists, its length is at most `MOVIE_CAP`, and its last cue is a fade to 1;
+    - `movieOf(6)` is `'end6'`: it starts black (fade 1 at t 0), has no `shot` cue and no `'you'` line, and only end7 and end8 of all the movies have a `shot` cue.
   - **The chains** (spec 10.4 and 17):
     - start from book `{}`;
     - in the order 10, 11, 12, 13, 14, 15, 16, 17, 18, 9, 19, 1, 2, 3, 4, 5, 6, 7, 8, assert `endingOpen(book, n)` is true just before adding each;
@@ -1117,7 +1175,11 @@ export function stepBoxes(below: boolean, live: BoxSource): BoxSource;
     - 20: Tasks 7 and 8.
   - **"Ending 14 and the garden":** the generator is not changed, the top view is drawn for the movie (Task 5), and the route is one fixed place Kit shows you (Task 8).
   - **10.4 and 17, the chains:** Task 10.
-  - **10.6, ending 6 is never shown:** it has no movie (Tasks 1 and 9), and the lead's call is in Decision 2.
+  - **10.6, "Ending 6 is never shown. The screen goes black and you hear only the gunshot. Then the movie tells how the maze swallows a stranger to take your place.":**
+    - the black and the gunshot are unchanged from stage 7's `lastBullet()`;
+    - the movie comes after the shot (Task 9) and never shows you, the gun, a shot or a body (Task 3);
+    - its reveal, how the first people ended, is Hollis's line (Task 3).
+    - Decision 2.
 - **Stage hand-offs met:**
   - **Stage 2:** ending 18's trigger at `outRow` 3, in Task 8.
   - **Stage 3:** ending 17 checked (Task 10), with its movie and site (Task 4).
@@ -1130,11 +1192,12 @@ export function stepBoxes(below: boolean, live: BoxSource): BoxSource;
     - ending 7 on the gun line's flight (Task 7);
     - more blockers: dropped (Decision 18);
     - the movies after 5 and 9 (Tasks 3 and 4);
-    - 6 has none (Decision 2).
+    - 6's after its black and shot (Tasks 3 and 9, Decision 2).
 - **Types stay whole between waves.** Task 1 adds every shared name (the cues, `DeepState`, `GARDEN_SPOT`, the `StoryRules.lantern`, `NightFlow.send` and `sinkAway`), and Task 2 every burrow name, so each wave 2 lane compiles on its own.
 - **Left for the master plan's end-to-end test:**
   - **In the browser:**
     - a first-time movie of each kind (13, 2 and 7), then the short card on a second 13;
+    - ending 6 the first time: black from the first frame, only the shot, then its movie, with no frame of the world between the black and the movie;
     - the burrow walked end to end on Low, with its frame rate;
     - ending 14's top view;
     - whether another beat's scene queued while you are below hands you back out of the burrow (the burrow beat then counts you as above, which is safe).
