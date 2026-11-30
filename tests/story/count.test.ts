@@ -4,7 +4,10 @@ import { CAST } from '../../src/people/cast';
 import { cameFlag, keepOut } from '../../src/people/lives';
 import { livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
 import type { StoryCtx, StoryCue } from '../../src/story/beat';
-import { COUNT_AT, COUNT_GAP, COUNT_REACH, countBeat, countLines, countWord, duskCount } from '../../src/story/beats/count';
+import type { EndingsBook } from '../../src/story/book';
+import {
+  COUNT_AT, COUNT_GAP, COUNT_REACH, countBeat, countLines, countWord, duskCount, TWENTY_FIRST_SAY,
+} from '../../src/story/beats/count';
 
 // The dusk count (Task 7): Rook's number at the fire each dusk from day 2, then each missing name once.
 
@@ -66,13 +69,15 @@ interface Rig {
   t: number;
   people: PeopleState;
   player: { x: number; z: number };
+  /** The endings book (stage 4's twenty-first reads it): empty unless a test fills it. */
+  book: EndingsBook;
 }
 const rig = (over: Partial<Rig> = {}): Rig => ({
-  day: 2, phase: 'dusk', t: 0, people: livePeople(newPeople()), player: { x: FIRE.x + 5, z: FIRE.z }, ...over,
+  day: 2, phase: 'dusk', t: 0, people: livePeople(newPeople()), player: { x: FIRE.x + 5, z: FIRE.z }, book: {}, ...over,
 });
 const ctxOf = (r: Rig, dt: number): StoryCtx =>
   ({
-    tp: { day: r.day, phase: r.phase, t: r.t }, dt, people: r.people,
+    tp: { day: r.day, phase: r.phase, t: r.t }, dt, people: r.people, book: r.book,
     player: { ...r.player, yaw: 0, cell: 0, crouched: false, sprinting: false, hidden: false, inBase: true },
     poses: [], talking: null,
   }) as unknown as StoryCtx;
@@ -129,5 +134,42 @@ describe('countBeat', () => {
 
   test('outside dusk it never begins: by day, at night or at dawn', () => {
     for (const phase of ['day', 'night', 'dawn'] as const) expect(play(countBeat(), rig({ phase }), 60), phase).toEqual([]);
+  });
+});
+
+// Stage 4 Task 7: with ending 11 in the book and everyone home, the count is twenty-one, and Dace notices first.
+describe('the count with the twenty-first', () => {
+  const book11: EndingsBook = { 11: { firstDay: 3, times: 1 } };
+  const bothCame = (): PeopleState => {
+    const p = livePeople(newPeople());
+    setFlag(p, cameFlag('tove'), 18);
+    setFlag(p, cameFlag('arlo'), 34);
+    return p;
+  };
+  /** Like play, but any speaker: who said what, and when. */
+  function hear(r: Rig, until: number, dt = 0.5): { t: number; who: string | null; text: string }[] {
+    const beat = countBeat();
+    const said: { t: number; who: string | null; text: string }[] = [];
+    for (; r.t <= until; r.t += dt) {
+      const out: StoryCue[] = [];
+      beat.step(ctxOf(r, dt), [], out);
+      for (const c of out) {
+        if (c.kind !== 'say') throw new Error(`the count cued ${c.kind}`);
+        said.push({ t: r.t, who: c.who, text: c.text });
+      }
+    }
+    return said;
+  }
+
+  test('with ending 11 in the book: TWENTY_FIRST_SAY, in order, by who, COUNT_GAP apart, once', () => {
+    const said = hear(rig({ day: 40, people: bothCame(), book: book11 }), 80);
+    expect(said.map(({ who, text }) => ({ who, text }))).toEqual(TWENTY_FIRST_SAY);
+    expect(said[0].t).toBe(COUNT_AT);
+    for (let i = 1; i < said.length; i++) expect(said[i].t - said[i - 1].t).toBeGreaterThanOrEqual(COUNT_GAP);
+  });
+
+  test('with an empty book: Rook counts twenty, everyone home', () => {
+    const said = hear(rig({ day: 40, people: bothCame() }), 80);
+    expect(said.map(({ who, text }) => ({ who, text }))).toEqual(countLines(20, []).map((text) => ({ who: 'rook', text })));
   });
 });
