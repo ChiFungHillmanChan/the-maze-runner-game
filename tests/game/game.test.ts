@@ -3635,6 +3635,13 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
     fakes.black.make = () => new RealBlackout(veil);
     return veil;
   };
+  /** Frames of a tenth of a second while the black is up; the seconds it took to lift. */
+  const lift = (r: ReturnType<typeof rig>): number => {
+    let n = 0;
+    for (; n < 100 && r.ui.blackout.active; n++) r.tick(100);
+    expect(r.ui.blackout.active).toBe(false);
+    return n / 10;
+  };
   /** A movie that plays, watched to its end on the scene's own pause, a tenth of a second a frame. */
   const watch = (r: ReturnType<typeof rig>): void => {
     r.control.pause = 'scene';
@@ -3773,25 +3780,18 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
         expect([bullets(), r.ui.blackout.active, r.endings, batches.every((b) => b.join() === 'sound')]).toEqual([1, false, [], true]);
         batches.length = 0;
       };
-      /** Frames of a tenth of a second while the black is up; the seconds it took to lift. */
-      const lift = (): number => {
-        let n = 0;
-        for (; n < 100 && r.ui.blackout.active; n++) r.tick(100);
-        expect(r.ui.blackout.active).toBe(false);
-        return n / 10;
-      };
-      return { r, g, b: r.ui.blackout as unknown as RealBlackout, veil, batches, screen, shoot, emptyButOne, lift, written: r.writes() };
+      return { r, g, b: r.ui.blackout as unknown as RealBlackout, veil, batches, screen, shoot, emptyButOne, written: r.writes() };
     };
 
     test("with ending 9 in the book: the beat sends the shot, the cut and the ending in one batch; the cut plays out, and the ending's own fade follows it, on its title, to the book and the reload", () => {
-      const { r, g, b, veil, batches, shoot, emptyButOne, lift, written } = blockRig(seen(9));
+      const { r, g, b, veil, batches, shoot, emptyButOne, written } = blockRig(seen(9));
       emptyButOne();
       const day = hudDay(g.clock.timePoint());
       shoot(); // the twentieth, into Ivo
       expect(batches).toEqual([['sound', 'cut', 'ending']]);
       expect([b.active, veil.text, r.endings, r.deaths]).toEqual([true, null, [], []]); // the cut is up, and the ending waits for it
       expect(b.start(1, () => {}, 'another')).toBe(false); // this Blackout refuses a second start, as the game's does
-      const cut = lift();
+      const cut = lift(r);
       expect(cut).toBeGreaterThan(1.5); // 0.12 s to black, the hold, the fade back: about two seconds
       expect(cut).toBeLessThan(2.5);
       expect([veil.level, r.endings]).toEqual([0, []]);
@@ -3808,13 +3808,13 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
     });
 
     test('the first time: after the cut its movie is asked for at once, and the ending follows the movie', () => {
-      const { r, g, b, batches, shoot, emptyButOne, lift } = blockRig({});
+      const { r, g, b, batches, shoot, emptyButOne } = blockRig({});
       emptyButOne();
       const play = vi.spyOn(g.cutscene, 'play');
       shoot();
       expect(batches).toEqual([['sound', 'cut', 'ending']]);
       expect([b.active, play.mock.calls, g.storySystem.movies.pending]).toEqual([true, [], null]);
-      lift();
+      lift(r);
       r.tick(100); // the first step after the cut: the movie, ahead of any scene, and filming at once
       expect(play.mock.calls.map(([c, first]) => [c.id, first])).toEqual([['end9', true]]);
       expect([g.cutscene.playingId, g.storySystem.movies.pending, r.ui.mapHeld, r.endings]).toEqual(['end9', 9, true, []]);
@@ -3822,6 +3822,125 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       for (let i = 0; i < 30 && r.deaths.length === 0; i++) r.tick(100);
       expect(r.endings.map((e) => e.n)).toEqual([9]);
       expect(r.deathEndings).toEqual([{ n: 9, first: true }]);
+    });
+  });
+
+  describe('GM-10 and SL-11: every ending comes through one gate, which keeps it for a black that lifts and refuses it only for another ending, out loud', () => {
+    const ROLL: Ending = { out: [], stayed: [], lost: [] };
+    /**
+     * A run in play on the real Blackout whose one beat sends the cues a test pushes, and `atDawn`'s in the batch that
+     * hears a dawn. Every ending a test reaches is in the book unless it brings its own, so none plays a movie.
+     */
+    const cueRig = (book: EndingsBook = seen(2, 6, 9, 10, 15, 18)) => {
+      const veil = realBlack();
+      const cues: StoryCue[] = [], atDawn: StoryCue[] = [];
+      fakes.story.make = () => [{
+        id: 'cues',
+        step(_c, inputs, out) {
+          out.push(...cues.splice(0));
+          if (inputs.some((i) => i.kind === 'dawn')) out.push(...atDawn.splice(0));
+        },
+      } satisfies Beat];
+      const r = rig({ book }), g = r.game;
+      r.tick(0);
+      r.tick();
+      /** Frames of a tenth of a second until an ending is in the book (or four seconds on); the endings recorded. */
+      const reached = (): EndingNo[] => {
+        for (let i = 0; i < 80 && r.endings.length === 0; i++) r.tick(100);
+        return r.endings.map((e) => e.n);
+      };
+      return { r, g, b: r.ui.blackout as unknown as RealBlackout, veil, cues, atDawn, reached };
+    };
+    /** At the bedroll at night 4, 30 s in, which offers the sleep. */
+    const toBed = (c: ReturnType<typeof cueRig>): void => {
+      const { r, g } = c;
+      const at = toWorld(BASE_PROPS.find((p) => p.kind === 'shelter')!, 0, 0);
+      g.clock.jumpTo(night(4, 30));
+      Object.assign(g.player, { x: at.x, z: at.z, yaw: Math.atan2(BEDROLL_ANCHOR.x - at.x, -(BEDROLL_ANCHOR.z - at.z)) });
+      r.tick();
+      r.tick();
+      expect(r.ui.use).toEqual({ kind: 'bedroll' });
+    };
+
+    const UNDER_CUT: [string, EndingNo, (c: ReturnType<typeof cueRig>) => void][] = [
+      ["the exit's end cue", 2, (c) => void c.cues.push({ kind: 'end', n: 2, ending: ROLL })],
+      ['the last bullet', 6, (c) => void c.cues.push({ kind: 'lastBullet' })],
+      // The truck steps after the story: her gate trap's death in the step of a cut finds the cut's black up.
+      ["the truck's gate trap, a catch", 10, (c) => void c.g.systems.push({ step: () => c.g.truck.host.die(), dispose() {} })],
+    ];
+    for (const [what, n, cue] of UNDER_CUT) {
+      test(`${what} in the step of the story's cut waits for the cut to lift, then begins: ending ${n}`, () => {
+        const c = cueRig(), { r, g, b, veil, cues, reached } = c;
+        cues.push({ kind: 'cut' });
+        cue(c);
+        r.tick();
+        g.systems.splice(g.systems.length - (n === 10 ? 1 : 0)); // the trap kills once
+        expect([b.active, veil.text, r.endings, r.ended, g.run.status, fakes.sound.stops]).toEqual([true, null, [], [], 'playing', 0]);
+        lift(r);
+        expect(r.endings).toEqual([]);
+        expect(reached()).toEqual([n]);
+      });
+    }
+
+    test('an ending cued in the step you lie down wins over the sleep: its own fade at once, nobody wakes at a dawn, and the reload is the dawn before, with nothing saved between', () => {
+      const c = cueRig(), { r, g, b, veil, cues, reached } = c;
+      toBed(c);
+      const written = r.writes(), last = g.lastSave;
+      r.input.next = { interact: true }; // the bedroll's Use, heard before the beats step
+      cues.push({ kind: 'ending', n: 15 });
+      r.tick();
+      expect([b.active, veil.text]).toEqual([true, endingTitle(15)]);
+      expect(reached()).toEqual([15]);
+      expect(g.clock.timePoint()).toMatchObject({ day: 4, phase: 'night' });
+      expect([r.writes(), g.lastSave, r.deaths]).toEqual([written, last, [last]]);
+    });
+
+    test("an ending cued at a sleep's dawn, under the sleep's black, waits for the wake and then begins: the dawn's save stands, as at the clock's own dawn", () => {
+      const c = cueRig(), { r, g, b, veil, atDawn, reached } = c;
+      toBed(c);
+      atDawn.push({ kind: 'ending', n: 18 });
+      r.input.next = { interact: true };
+      r.tick();
+      expect([b.active, veil.text]).toEqual([true, null]); // the sleep's fade
+      lift(r);
+      expect(g.clock.timePoint()).toMatchObject({ day: 4, phase: 'dawn' });
+      expect([g.lastSave.cycle, r.endings]).toEqual([4, []]);
+      r.tick(100);
+      expect([b.active, veil.text]).toEqual([true, endingTitle(18)]);
+      expect(reached()).toEqual([18]);
+      expect(r.deaths).toEqual([g.lastSave]);
+    });
+
+    test("a second ending is refused, and the console says which and why: under an ending's movie, under an ending's own black, and while another waits on a cut", () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      onTestFinished(() => warn.mockRestore());
+      const said = (): unknown[] => warn.mock.calls.splice(0).map((call) => call[0]);
+      // Under ending 13's movie (the first time), asked for and not yet playing.
+      const first = cueRig({});
+      vi.spyOn(first.g.cutscene, 'play').mockImplementation(() => {});
+      first.cues.push({ kind: 'ending', n: 13 });
+      first.r.tick();
+      expect([first.g.storySystem.movies.pending, said()]).toEqual([13, []]);
+      first.cues.push({ kind: 'ending', n: 9 });
+      first.r.tick();
+      first.g.truck.host.die();
+      expect(said()).toEqual([
+        '[shiftwall] ending 9 was reached with ending 13 under way: it is ignored',
+        '[shiftwall] ending 10 was reached with ending 13 under way: it is ignored',
+      ]);
+      first.g.stop(); // its frames off the shared queue
+      // Under ending 15's own black, and with two endings in one batch after a cut: the first is kept, the second refused.
+      const { r, cues, reached } = cueRig();
+      cues.push({ kind: 'cut' }, { kind: 'ending', n: 9 }, { kind: 'ending', n: 15 });
+      r.tick();
+      expect(said()).toEqual(['[shiftwall] ending 15 was reached with another ending waiting on a black: it is ignored']);
+      lift(r);
+      r.tick(100);
+      cues.push({ kind: 'lastBullet' });
+      (r.game as unknown as { lastBullet(): void }).lastBullet();
+      expect(said()).toEqual(['[shiftwall] ending 6 was reached with ending 9 under way: it is ignored']);
+      expect(reached()).toEqual([9]);
+      expect([fakes.sound.stops, said()]).toEqual([0, []]);
     });
   });
 });
