@@ -10,7 +10,8 @@ import { readBook } from '../../src/story/book';
 import { mission } from '../../src/story/ids';
 import { actFor, openMissions } from '../../src/story/missions';
 import { migrateStory, newStory, type StorySave } from '../../src/story/state';
-import { presentAt } from '../../src/people/routine';
+import { absentAt, cameFlag } from '../../src/people/lives';
+import { cycleSeconds } from '../../src/people/routine';
 import { becomeRunner, grantForecast, mapStage, newRunner, runnerStatusOn, type RunnerSave } from '../../src/people/runner';
 import { LAST_DAY, livePeople, newPeople, setFlag, snapshotPeople, sprintScaleOn } from '../../src/people/state';
 import { hudDay } from '../../src/ui/hud';
@@ -447,10 +448,14 @@ describe('the people block, and v2 saves migrating (Review Focus 1)', () => {
     expect(saveSlot(kv, 2, save, [[1, 2, 3, 4]])).toBe(true);
     expect(JSON.parse(kv.getItem(slotKey(2))!).v).toBe(4);
     expect(loadSlot(kv, 2)).toEqual(save);
-    // Both arrivals came up long before day 40: they are in the base from the resumed dawn on.
+    // Both newcomers were due long before day 40: once their coming is set (came.<id>, the newcomers' catch-up), they
+    // are in the base from the resumed dawn on.
+    const people = JSON.parse(JSON.stringify(save.people));
+    const resumed = continueTime(save.cycle);
     for (const id of ['tove', 'arlo'] as const) {
-      expect(presentAt(npcDef(id), continueTime(save.cycle))).toBe(true);
-      expect(presentAt(npcDef(id), { day: 40, phase: 'day', t: 0 })).toBe(true);
+      setFlag(people, cameFlag(id), npcDef(id).arrivesOn!);
+      expect(absentAt(people, id, resumed.day, cycleSeconds(resumed))).toBe(false);
+      expect(absentAt(people, id, 40, 0)).toBe(false);
     }
     // A v2 save is read as strictly as ever, and a people or runner block it holds is not its own: it is ignored.
     expect(loadSlot(stored({ ...v2Stored(data), people: { trust: { rook: 99 } } }), 1)?.people).toEqual(newPeople());

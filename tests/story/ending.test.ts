@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { CAST, type NpcId } from '../../src/people/cast';
-import { killNpc } from '../../src/people/lives';
+import { cameFlag, killNpc } from '../../src/people/lives';
 import type { NpcPose } from '../../src/people/routine';
-import { newPeople } from '../../src/people/state';
+import { newPeople, setFlag } from '../../src/people/state';
 import type { StoryCtx } from '../../src/story/beat';
 import { columnFor, endingFor, presentIds } from '../../src/story/ending';
 import { newStory } from '../../src/story/state';
@@ -70,6 +70,7 @@ describe('endingFor', () => {
 
   test('endingFor puts each of the cast in exactly one list', () => {
     const people = newPeople();
+    for (const id of ['tove', 'arlo'] as const) setFlag(people, cameFlag(id), 20);
     killNpc(people, 'ivo', 20);
     killNpc(people, 'fen', FINAL_DAY);
     const story = finalOf(['rook', 'mara', 'fen', 'kit'], ['fen']);
@@ -93,17 +94,28 @@ describe('endingFor', () => {
     expect(e.stayed).not.toContain('rook');
   });
 
-  test('someone who has not come up in the cage by the final day is in no list', () => {
-    const arrival = CAST.find((d) => d.arrivesOn !== undefined)!;
-    const story = { ...newStory(), final: { day: arrival.arrivesOn! - 1, live: true, column: [], taken: [] } };
-    const e = endingFor(newPeople(), story);
-    expect([...e.out, ...e.stayed, ...e.lost]).not.toContain(arrival.id);
+  test('a newcomer who has not come by the final day is in no list; one who came by then stays', () => {
+    const final = (day: number) => ({ ...newStory(), final: { day, live: true, column: [], taken: [] } });
+    const people = newPeople();
+    const everywhere = (day: number) => {
+      const e = endingFor(people, final(day));
+      return [...e.out, ...e.stayed, ...e.lost];
+    };
+    expect(everywhere(40)).not.toContain('tove');
+    setFlag(people, cameFlag('tove'), 12);
+    expect(everywhere(11)).not.toContain('tove');
+    expect(endingFor(people, final(12)).stayed).toContain('tove');
+    expect(endingFor(people, final(40)).stayed).toContain('tove');
+    expect(everywhere(40)).not.toContain('arlo');
   });
 
   test('with no final run the column is empty and everyone who has arrived stays', () => {
-    const e = endingFor(newPeople(), newStory());
+    const people = newPeople();
+    const e = endingFor(people, newStory());
     expect(e.out).toEqual([]);
     expect(e.lost).toEqual([]);
-    expect(e.stayed.length).toBe(CAST.length);
+    expect(e.stayed).toEqual(CAST.filter((d) => d.arrivesOn === undefined).map((d) => d.id));
+    for (const id of ['tove', 'arlo'] as const) setFlag(people, cameFlag(id), 20);
+    expect(endingFor(people, newStory()).stayed.length).toBe(CAST.length);
   });
 });

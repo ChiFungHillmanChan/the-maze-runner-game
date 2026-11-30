@@ -11,7 +11,7 @@ import { CAST, npcDef } from '../../src/people/cast';
 import { SCRIPTS } from '../../src/people/lines';
 import { SOL } from '../../src/people/lines/sol';
 import { placeSpot } from '../../src/people/places';
-import { hurtToday, meetingPlace, poseAt, presentAt } from '../../src/people/routine';
+import { hurtToday, meetingPlace, poseAt } from '../../src/people/routine';
 import { SPECIALS, hasFlag, livePeople, newPeople } from '../../src/people/state';
 import { caughtLine, type TalkView } from '../../src/people/talk';
 import { EYE_LINE, prepareBody, type CharacterKit } from '../../src/render/characters';
@@ -204,7 +204,7 @@ test('the figures follow the clock even with no step since it moved (a wake unde
   const people = new PeopleSystem(ph);
   await new Promise((r) => setTimeout(r, 0));
   people.draw(0, 1 / 60);
-  const want = (tp: TimePoint) => CAST.filter((d) => presentAt(d, tp)).map((d) => poseAt(d, tp, 4));
+  const want = (tp: TimePoint) => CAST.map((d) => poseAt(d, tp, 4));
   expect(people.sim.poses).toEqual(want(h.tp));
   h.tp = { day: 3, phase: 'dawn', t: 0 };
   people.draw(0, 1 / 60);

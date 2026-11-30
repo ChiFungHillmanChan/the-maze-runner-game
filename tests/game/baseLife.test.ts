@@ -6,25 +6,25 @@ import { CONFIG } from '../../src/config';
 import { PHASE_LENGTH, clockJumped, type TimePoint } from '../../src/core/clock';
 import { BASE_PROPS } from '../../src/core/baseLayout';
 import { newRun } from '../../src/core/rules';
-import { BaseLife, bellSwing, cageAt, toolAt, workingNear, type BaseLifeHost } from '../../src/game/baseLife';
+import { BaseLife, WRECK_TOAST, bellSwing, storesAt, toolAt, workingNear, type BaseLifeHost } from '../../src/game/baseLife';
 import type { InputFrame } from '../../src/game/input';
 import type { Interaction } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
 import { dawnSave } from '../../src/game/runFlow';
 import type { StepFrame } from '../../src/game/system';
-import { arriveAt, cageArrive, cageRises } from '../../src/people/cage';
 import type { NpcId } from '../../src/people/cast';
 import { FELL_ORDER, stationSpot } from '../../src/people/duties';
 import { placeSpot, type PlaceId } from '../../src/people/places';
 import { cycleSeconds, type NpcPose } from '../../src/people/routine';
 import { newRunner } from '../../src/people/runner';
 import { MEAL_TIMES, livePeople, newPeople, readPeople, type PeopleState } from '../../src/people/state';
+import { WRECK_AT, wreckArrive } from '../../src/people/wrecks';
 import { GOAT_COUNT } from '../../src/render/animals';
 
-// Base life (game/baseLife): meals at the cookhouse, the cage every seventh day, the dusk bell, the goats and the
+// Base life (game/baseLife): meals at the cookhouse, a wreck's stores every seventh day, the dusk bell, the goats and the
 // stumps, and the base's tool and cookhouse sounds (ruling C9, C10).
 
-const { riseAt, hatch, liftSeconds, supplies } = CONFIG.CAGE;
+const { supplies } = CONFIG.CAGE;
 const DT = 0.1;
 const SEED = 3;
 const ORDER: readonly TimePoint['phase'][] = ['day', 'dusk', 'night', 'dawn'];
@@ -40,7 +40,7 @@ const working = (id: NpcId, place: PlaceId, slot = 0, o: Partial<NpcPose> = {}):
 
 /** A BaseLife on a run of seed SEED from `start`, played the way Game plays it: onClock, anchors, use, step and draw. */
 function rig(start: TimePoint, people: PeopleState = livePeople(newPeople()), poses: NpcPose[] = []) {
-  const sounds = { bell: [] as SoundPos[], lift: [] as [SoundPos, number][], tool: [] as [string, SoundPos][], cookhouse: [] as number[] };
+  const sounds = { bell: [] as SoundPos[], lift: [] as unknown[], tool: [] as [string, SoundPos][], cookhouse: [] as number[] };
   const toasts: string[] = [];
   const felled: number[] = [];
   const scene = new THREE.Group();
@@ -49,7 +49,9 @@ function rig(start: TimePoint, people: PeopleState = livePeople(newPeople()), po
   const host: BaseLifeHost = {
     seed: SEED, scene, people, crowd: { sim: { poses } }, base: { bell, setFelled: (n) => void felled.push(n) }, timePoint: () => tp,
     audio: {
-      bell: (pos) => void sounds.bell.push(pos), cageLift: (pos, s) => void sounds.lift.push([pos, s]),
+      bell: (pos) => void sounds.bell.push(pos),
+      // Never called: there is no lift. Kept on the stub so a call to it would be seen.
+      ...{ cageLift: (...a: unknown[]) => void sounds.lift.push(a) },
       tool: (kind, pos) => void sounds.tool.push([kind, pos]), cookhouse: (level) => void sounds.cookhouse.push(level),
     },
     notify: (text) => void toasts.push(text), journalOpen: () => journal,
@@ -91,105 +93,99 @@ function rig(start: TimePoint, people: PeopleState = livePeople(newPeople()), po
   return { sys, people, sounds, toasts, felled, scene, bell, player, frame, enter, tp: () => tp, journal: (on: boolean) => void (journal = on) };
 }
 
-describe('the cage (spec §6.6; ruling C9)', () => {
-  test('the cage rises once when the clock jumps past riseAt', () => {
-    // Review Focus 2: a step, a jump within the day and a jump over days each name every rise they pass, once.
-    expect(cageRises(at(7, 'day', 0), at(7, 'day', 100))).toEqual([7]);
-    expect(cageRises(at(7, 'day', 100), at(7, 'day', 200))).toEqual([]);
-    expect(cageRises(at(6, 'night', 10), at(8, 'day', 70))).toEqual([7, 8]);
-    expect(cageRises(at(7, 'day', riseAt - 0.05), at(7, 'day', riseAt))).toEqual([7]); // (from, to]
-    expect(cageRises(at(7, 'day', riseAt), at(7, 'day', riseAt + 0.1))).toEqual([]);
-    expect(cageRises(at(8, 'day', 70), at(7, 'day', 0))).toEqual([]); // never backwards
-    // In the game: a step over riseAt on day 7 brings the supplies once, and the jumps after it bring nothing more.
-    const r = rig(at(7, 'day', riseAt - 1));
+describe('the wrecks (spec 5.2; ruling C9)', () => {
+  test('a step over day 7\'s WRECK_AT brings the stores once, with one toast and no lift', () => {
+    const r = rig(at(7, 'day', WRECK_AT - 1));
     const before = { ...r.people.stores };
     for (let i = 0; i < 20; i++) r.frame();
-    expect(r.toasts).toEqual(['The cage came up: seeds, cloth and herbs.']);
+    expect(r.toasts).toEqual([WRECK_TOAST]);
     expect(r.people.stores).toEqual({ ...before, seeds: before.seeds + supplies.seeds, cloth: before.cloth + supplies.cloth, herbs: before.herbs + supplies.herbs });
     expect(r.people.story.flags.cage).toBe(7);
-    expect(r.sounds.lift).toHaveLength(1); // the lift is heard from the hatch, as long as it takes
-    expect(r.sounds.lift[0][1]).toBeCloseTo(hatch + liftSeconds, 0);
+    expect(r.sounds.lift).toEqual([]);
+    expect(r.scene.getObjectByName('cageCrates')!.visible).toBe(true);
+    expect(r.scene.getObjectByName('cageCar')!.visible).toBe(false);
     r.frame(at(7, 'day', 300));
     r.frame(at(7, 'dusk', 10));
     expect(r.toasts).toHaveLength(1);
-    // A jump from the night before to the day after day 14's rise: the supplies once more, but no lift to hear.
+    expect(r.scene.getObjectByName('cageCrates')!.visible).toBe(false);
+    // A jump from the night before to past day 14's WRECK_AT: the stores once more, still no lift.
     r.frame(at(13, 'night', 5));
     const mid = { ...r.people.stores };
     r.frame(at(14, 'day', 300));
     r.frame(at(14, 'day', 400));
     expect(r.people.stores.seeds).toBe(mid.seeds + supplies.seeds);
-    expect(r.sounds.lift).toHaveLength(1);
+    expect(r.toasts).toEqual([WRECK_TOAST, WRECK_TOAST]);
+    expect(r.sounds.lift).toEqual([]);
   });
 
-  test('a reload from the dawn save gets the supplies once', () => {
-    // The dawn before day 7 saves the stores; the cage's supplies come on day 7 and its flag with them, so neither is
-    // in that save, and a reload from it gets them again, once (Review Focus 2).
+  test('a reload from the dawn save gets the stores once', () => {
+    // The dawn before day 7 saves the stores; a wreck's stores come on day 7 and its flag with them, so neither is in
+    // that save, and a reload from it gets them again, once (Review Focus 2).
     const run = livePeople(newPeople());
     const save = JSON.parse(JSON.stringify(dawnSave(SEED, 6, newRun(), newPlayer(0), [], run, newRunner())));
     const st = livePeople(readPeople(save.people));
     const saved = { ...st.stores };
-    expect(cageArrive(st, 7)).toEqual({ kind: 'supplies' });
+    expect(wreckArrive(st, 7)).toBe(true);
     const got = { ...saved, seeds: saved.seeds + supplies.seeds, cloth: saved.cloth + supplies.cloth, herbs: saved.herbs + supplies.herbs };
     expect(st.stores).toEqual(got);
     const flags = { ...st.story.flags };
-    expect(cageArrive(st, 7)).toBeNull();
+    expect(wreckArrive(st, 7)).toBe(false);
     expect(st.stores).toEqual(got);
     expect(st.story.flags).toEqual(flags);
     const again = livePeople(readPeople(save.people));
     expect(again.stores).toEqual(saved);
-    expect(cageArrive(again, 7)).toEqual({ kind: 'supplies' });
+    expect(wreckArrive(again, 7)).toBe(true);
     expect(again.stores).toEqual(got);
-    // A day the cage stays down, and a day before the first, bring nothing.
-    expect(cageArrive(again, 8)).toBeNull();
-    expect(cageArrive(again, 0)).toBeNull();
+    expect(wreckArrive(again, 8)).toBe(false);
+    expect(wreckArrive(again, 0)).toBe(false);
   });
 
-  test('the cage keeps one flag, the last day it came up, however many days it comes up', () => {
+  test('the wrecks keep one flag, the last day they came, however many there are', () => {
     const st = livePeople(newPeople());
-    const days = Array.from({ length: 70 }, (_, i) => i + 1).filter((d) => cageArrive(st, d) !== null);
-    expect(days).toEqual([7, 14, 18, 21, 28, 34, 35, 42, 49, 56, 63, 70]); // supplies every CAGE.every days; Tove, Arlo
-    const cageFlags = Object.keys(st.story.flags).filter((n) => n.startsWith('cage'));
-    expect(cageFlags).toEqual(['cage']);
+    const days = Array.from({ length: 70 }, (_, i) => i + 1).filter((d) => wreckArrive(st, d));
+    expect(days).toEqual([7, 14, 21, 28, 35, 42, 49, 56, 63, 70]); // a newcomer's day brings nothing
+    expect(Object.keys(st.story.flags).filter((n) => n.startsWith('cage'))).toEqual(['cage']);
     expect(st.story.flags.cage).toBe(70);
-    // A day it came up before, or one before the last, brings nothing again.
-    for (const d of [7, 18, 63, 70]) expect(cageArrive(st, d)).toBeNull();
+    for (const d of [7, 63, 70]) expect(wreckArrive(st, d)).toBe(false);
     // A save from before kept a flag a day (cage.<day>): it reads as the one flag, the latest of them.
     const old = { ...newPeople(), story: { act: 1, flags: { 'cage.7': 7, 'met.kit': 2, 'cage.14': 14 } } };
     const back = livePeople(readPeople(JSON.parse(JSON.stringify(old))));
     expect(back.story.flags).toEqual({ cage: 14, 'met.kit': 2 });
-    expect(cageArrive(back, 14)).toBeNull();
-    expect(cageArrive(back, 18)).toEqual({ kind: 'arrival', npc: 'tove' });
+    expect(wreckArrive(back, 14)).toBe(false);
+    expect(wreckArrive(back, 21)).toBe(true);
   });
 
-  test("an arrival's day: someone new comes up, and the stores stay as they were", () => {
-    const r = rig(at(18, 'day', riseAt - 0.5));
+  test("a newcomer's old day brings no toast and leaves the stores as they were", () => {
+    const r = rig(at(18, 'day', WRECK_AT - 0.5));
     const before = { ...r.people.stores };
     for (let i = 0; i < 10; i++) r.frame();
-    expect(r.toasts).toEqual(['Someone new came up in the cage.']);
+    expect(r.toasts).toEqual([]);
     expect(r.people.stores).toEqual(before);
-    expect(r.people.story.flags.cage).toBe(18);
   });
 
-  test('the cage is drawn from the clock: up from riseAt, crates by it until dusk, then back down', () => {
-    expect(cageAt(at(6, 'day', 300))).toBeNull(); // a day it stays down
-    expect(cageAt(at(7, 'day', riseAt - 1))).toBeNull();
-    expect(cageAt(at(7, 'day', riseAt + 1))).toEqual({ s: 1, crates: false });
-    expect(cageAt(at(7, 'day', arriveAt))).toEqual({ s: hatch + liftSeconds, crates: true });
-    expect(cageAt(at(7, 'day', 500))).toEqual({ s: 500 - riseAt, crates: true });
-    // At dusk the crates are gone and it runs back down the way it came: the lift, then the hatch.
-    expect(cageAt(at(7, 'dusk', 0))).toEqual({ s: hatch + liftSeconds, crates: false });
-    expect(cageAt(at(7, 'dusk', liftSeconds))).toEqual({ s: hatch, crates: false });
-    expect(cageAt(at(7, 'dusk', liftSeconds + hatch))).toBeNull();
-    expect(cageAt(at(7, 'night', 5))).toBeNull();
-    expect(cageAt(at(18, 'day', arriveAt + 5))).toEqual({ s: hatch + liftSeconds + 5, crates: true });
-    // The run's cage follows it, even with no step since (a jump while paused).
+  test('the crates stand by the hatch on a wreck day, from WRECK_AT until dusk', () => {
+    expect(storesAt(at(7, 'day', 59))).toBe(false);
+    expect(storesAt(at(7, 'day', 60))).toBe(true);
+    expect(storesAt(at(7, 'day', 500))).toBe(true);
+    expect(storesAt(at(7, 'dusk', 0))).toBe(false);
+    expect(storesAt(at(7, 'night', 5))).toBe(false);
+    expect(storesAt(at(8, 'day', 300))).toBe(false);
+    // The run draws them from the clock, even with no step since (a jump while paused), and the car never shows.
     const r = rig(at(7, 'day', 0));
-    const car = r.scene.getObjectByName('cageCar')!;
+    const car = r.scene.getObjectByName('cageCar')!, crates = r.scene.getObjectByName('cageCrates')!;
+    const poses: [number | null, boolean][] = [];
+    const pose = r.sys.cage.pose.bind(r.sys.cage);
+    r.sys.cage.pose = (s, c) => {
+      poses.push([s, c]);
+      pose(s, c);
+    };
     r.sys.draw();
-    expect(car.visible).toBe(false);
+    expect(crates.visible).toBe(false);
     r.frame(at(7, 'day', 200));
-    expect(car.visible).toBe(true);
-    expect(r.scene.getObjectByName('cageCrates')!.visible).toBe(true);
+    expect(crates.visible).toBe(true);
+    expect(car.visible).toBe(false);
+    expect(poses).toContainEqual([null, true]);
+    expect(poses.every(([s]) => s === null)).toBe(true);
     r.sys.dispose();
     expect(r.scene.getObjectByName('cageCar')).toBeUndefined();
   });

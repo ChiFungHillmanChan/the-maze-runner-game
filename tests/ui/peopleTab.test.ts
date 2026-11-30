@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { CAST } from '../../src/people/cast';
+import { cameFlag } from '../../src/people/lives';
 import { SPECIALS, TRUST_WORDS, livePeople, newPeople, setFlag } from '../../src/people/state';
 import { peopleCards, peopleRows, personInitial } from '../../src/ui/peopleTab';
 
@@ -17,10 +18,13 @@ test('lists only the people met, present, in cast order, with their trust word a
   expect(rows[0]).toEqual({ id: 'bram', name: 'Bram', duty: 'Farmer and woodcutter', trust: 'Trusts you', bar: 3, special: null });
   expect(rows[1]).toEqual({ id: 'fen', name: 'Fen', duty: 'Herder', trust: TRUST_WORDS[0], bar: 0, special: null });
 
-  // An arrival is listed only from the day she comes up, even with her flag set (a hand-edited save).
-  setFlag(st, 'met.tove', 17);
-  expect(peopleRows(st, 17).map((r) => r.id)).toEqual(['bram', 'fen']);
-  expect(peopleRows(st, 18).map((r) => r.id)).toEqual(['bram', 'fen', 'tove']);
+  // A newcomer is listed only from the day she came (came.<id>), even with her met flag set (a hand-edited save).
+  setFlag(st, 'met.tove', 12);
+  expect(peopleRows(st, 12).map((r) => r.id)).toEqual(['bram', 'fen']);
+  expect(peopleRows(st, 40).map((r) => r.id)).toEqual(['bram', 'fen']);
+  setFlag(st, cameFlag('tove'), 12);
+  expect(peopleRows(st, 11).map((r) => r.id)).toEqual(['bram', 'fen']);
+  expect(peopleRows(st, 12).map((r) => r.id)).toEqual(['bram', 'fen', 'tove']);
 
   // A special reached shows its label; one not reached, or a person without one, shows none.
   setFlag(st, 'met.ewan', 4);
@@ -40,6 +44,7 @@ test('lists only the people met, present, in cast order, with their trust word a
   expect([by('fen').bar, by('fen').trust]).toEqual([4, 'Close']);
   expect([by('ewan').bar, by('ewan').trust]).toEqual([1, 'Wary']);
   for (const d of CAST) setFlag(st, `met.${d.id}`, 1);
+  setFlag(st, cameFlag('arlo'), 34);
   expect(peopleRows(st, 40).map((r) => r.id)).toEqual(CAST.map((d) => d.id));
 });
 

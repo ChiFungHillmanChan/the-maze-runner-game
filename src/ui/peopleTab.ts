@@ -1,4 +1,5 @@
 import { CAST, type NpcId } from '../people/cast';
+import { arrived } from '../people/lives';
 import { SPECIALS, TRUST_WORDS, hasFlag, trustLevel, type PeopleState } from '../people/state';
 
 // The journal's People tab (spec §12): everyone the newcomer has met, with their duty, how far they trust the
@@ -24,10 +25,10 @@ export const BAR_SEGMENTS = 5;
 
 /**
  * The tab's rows on `day` (the clock's tp.day), in CAST order: only people flagged `met.<id>` who are in the base by
- * then (an arrival from the day the cage brings them up).
+ * then (a newcomer from the day they were found at a gate: people/lives arrived).
  */
 export function peopleRows(s: PeopleState, day: number): PeopleRow[] {
-  return CAST.filter((d) => hasFlag(s, `met.${d.id}`) && (d.arrivesOn === undefined || day >= d.arrivesOn)).map((d) => {
+  return CAST.filter((d) => hasFlag(s, `met.${d.id}`) && arrived(s, d.id, day)).map((d) => {
     const trust = s.trust[d.id];
     const sp = SPECIALS[d.id];
     return {

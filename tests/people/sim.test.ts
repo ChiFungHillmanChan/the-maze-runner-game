@@ -7,7 +7,7 @@ import { CAST, npcDef, type NpcDef, type NpcId } from '../../src/people/cast';
 import { coverOf } from '../../src/people/cover';
 import { scriptFor } from '../../src/people/lines';
 import { MEETING_PLACES, placeSpot, type PlaceId } from '../../src/people/places';
-import { CYCLE, cycleSeconds, hurtToday, meetingPlace, poseAt, presentAt, stopsFor, type NpcPose } from '../../src/people/routine';
+import { CYCLE, cycleSeconds, hurtToday, meetingPlace, poseAt, stopsFor, type NpcPose } from '../../src/people/routine';
 import { PeopleSim, type MazePose } from '../../src/people/sim';
 import { livePeople, newPeople } from '../../src/people/state';
 import { caughtLine } from '../../src/people/talk';
@@ -34,7 +34,7 @@ function at(day: number, cs: number): TimePoint {
 }
 
 const posesAt = (tp: TimePoint, seed: number, cuts: Partial<Record<NpcId, number>> = {}, home = false): NpcPose[] =>
-  CAST.filter((d) => presentAt(d, tp)).map((d) => poseAt(d, tp, seed, cuts[d.id] ?? null, 0, home));
+  CAST.map((d) => poseAt(d, tp, seed, cuts[d.id] ?? null, 0, home));
 const poseOf = (sim: PeopleSim, id: NpcId): NpcPose => sim.poses.find((p) => p.id === id)!;
 
 /** The point `d` m along a route, and how far along it a point on it lies. */
@@ -88,7 +88,7 @@ describe('people on stage (ruling C2, Review Focus 2)', () => {
       if (JSON.stringify(sim.poses) !== JSON.stringify(posesAt(tp, SEED))) bad.push(`cs ${cs}`);
     }
     expect(bad).toEqual([]);
-    expect(sim.poses.map((p) => p.id)).toEqual(CAST.filter((d) => presentAt(d, at(DAY, CYCLE))).map((d) => d.id));
+    expect(sim.poses.map((p) => p.id)).toEqual(CAST.map((d) => d.id)); // nobody absent with no hook
   });
 
   test('a walking NPC waits for a player on its path, then walks on; the walk still ends before the next stop', () => {
@@ -428,7 +428,7 @@ describe('absence and the maze (lives.ts hooks)', () => {
     const seen: [NpcId, number, number][] = [];
     sim.absent = (id, day, cs) => { seen.push([id, day, cs]); return id === 'bram' || id === 'mara'; };
     sim.step(at(DAY, 100), 0, AWAY);
-    expect(sim.poses.map((p) => p.id)).toEqual(CAST.filter((d) => d.id !== 'bram' && d.id !== 'mara' && presentAt(d, at(DAY, 100))).map((d) => d.id));
+    expect(sim.poses.map((p) => p.id)).toEqual(CAST.filter((d) => d.id !== 'bram' && d.id !== 'mara').map((d) => d.id));
     expect(seen).toContainEqual(['bram', DAY, 100]);
     // Nobody is absent by default.
     const plain = new PeopleSim(SEED);

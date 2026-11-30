@@ -3,7 +3,7 @@ import { PHASE_LENGTH, clockJumped, type Phase, type TimePoint } from '../core/c
 import { CAST, npcDef, type NpcDef, type NpcId } from './cast';
 import { seenBy, type Cover } from './cover';
 import { scriptFor } from './lines';
-import { WHISPERERS, cycleSeconds, poseAt, presentAt, type NpcPose } from './routine';
+import { WHISPERERS, cycleSeconds, poseAt, type NpcPose } from './routine';
 import { applyTrust, setFlag, type PeopleState, type TrustChange } from './state';
 import { caughtLine } from './talk';
 
@@ -72,7 +72,7 @@ export interface MazePose {
 export class PeopleSim {
   /**
    * Whether `id` is out of the base on `day` at `cs` seconds into it (lives.ts absentAt): the dead, and a runner kept
-   * out. They are left out of `poses` as someone not yet come up is. Nobody is absent until a run system says so.
+   * out, and a newcomer who has not come yet. They are left out of `poses`. Nobody is absent until a run system says so.
    */
   absent: (id: NpcId, day: number, cs: number) => boolean = () => false;
   /**
@@ -121,7 +121,7 @@ export class PeopleSim {
    */
   cut(id: NpcId, day: number, at: number): void {
     const def = npcDef(id), tp = timeAt(day, at);
-    if (!presentAt(def, tp)) return;
+    if (this.absent(id, day, at)) return;
     const delay = this.last?.day === day ? (this.walks.get(id)?.delay ?? 0) : 0;
     const now = poseAt(def, tp, this.seed, this.cutOf(id, day), delay, this.home);
     if (now.activity === 'meet' || now.activity === 'hurt') this.cuts.set(id, { day, at: at - delay });
@@ -146,7 +146,7 @@ export class PeopleSim {
     const poses: NpcPose[] = [];
     for (let k = 0; k < CAST.length; k++) { // an index, not for-of: the cast is frozen, and its iterator allocates each step
       const def = CAST[k];
-      if (presentAt(def, tp) && !this.absent(def.id, tp.day, cs)) {
+      if (!this.absent(def.id, tp.day, cs)) {
         poses.push(this.inMaze(def, tp.day, cs, this.poseOf(def, tp, cs, Math.max(0, moved), player)));
       } else this.walks.delete(def.id);
     }
