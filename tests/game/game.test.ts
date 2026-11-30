@@ -63,6 +63,7 @@ import { skyAt } from '../../src/render/sky';
 import { WallDust } from '../../src/render/maze';
 import type { RunSummary } from '../../src/ui/menus';
 import { endingCardView } from '../../src/ui/endingView';
+import { Blackout as RealBlackout } from '../../src/ui/overlays';
 import { hudDay } from '../../src/ui/hud';
 import { HUSK_POOL } from '../../src/game/nightFlow';
 import { HUSK_H } from '../../src/render/husk/pure/frame';
@@ -135,6 +136,11 @@ const fakes = vi.hoisted(() => {
       then?.work();
     }
   }
+  /**
+   * The fade of the next runs built: the stand-in above, or what `make` builds: the real Blackout (GM-12), which refuses a
+   * start while one is up and runs on the frames' seconds, for the tests of what an ending does under another black.
+   */
+  const black = { make: null as (() => unknown) | null };
   /** What Game's dispose frees, in the order it frees it. */
   const freed: string[] = [];
   /** The Chart House board's panel: the lines it was last opened on. */
@@ -189,7 +195,7 @@ const fakes = vi.hoisted(() => {
     readonly missionBoard = new MissionBoard();
     readonly dialogue = new Panel();
     readonly board = new Board();
-    readonly blackout = new Blackout();
+    readonly blackout = (black.make?.() ?? new Blackout()) as Blackout;
     readonly touchSource = {
       engaged: true, release() {}, show() {}, setUse() {}, setCrouched() {},
       /** Each call of the truck's (stage 9): seated, Crouch is hidden. */
@@ -401,7 +407,7 @@ const fakes = vi.hoisted(() => {
    * many frames it was given, and how often it was stopped.
    */
   const sound = { last: null as { silentSteps: boolean; hidden: boolean } | null, updates: 0, stops: 0 };
-  return { Ui, Input, Control, Overlay, Names, Pad, freed, story, kits, sound };
+  return { Ui, Input, Control, Overlay, Names, Pad, freed, story, kits, sound, black };
 });
 
 vi.mock('../../src/story/beats/index', async (orig) => {
@@ -600,6 +606,7 @@ afterEach(() => {
   frames.splice(0);
   fakes.freed.splice(0);
   fakes.story.make = null;
+  fakes.black.make = null;
   fakes.Names.last = null;
   fakes.Pad.last = null;
   fakes.kits.made.splice(0);
@@ -3606,6 +3613,112 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
       for (let i = 0; i < 5; i++) r.tick(100);
       expect(heard).toEqual(['shot']);
       expect(screen.frames.slice(screen.frames.findIndex((f) => f.black)).every((f) => f.black)).toBe(true);
+    });
+  });
+});
+
+describe("the whole-branch review's fixes to the game loop: no ending is lost, and none spoils the save it goes on from", () => {
+  /**
+   * The runs built from here on have the real Blackout (GM-12): it refuses a start while one is up, and its fade, work, hold
+   * and fade back run on the frames' seconds. `veil` is what it shows: the black's level (0 clear, 1 black) and its caption.
+   */
+  const realBlack = () => {
+    const veil = {
+      level: 0, text: null as string | null,
+      set(v: number): void {
+        this.level = v;
+      },
+      caption(t: string | null): void {
+        this.text = t;
+      },
+    };
+    fakes.black.make = () => new RealBlackout(veil);
+    return veil;
+  };
+  /** A movie that plays, watched to its end on the scene's own pause, a tenth of a second a frame. */
+  const watch = (r: ReturnType<typeof rig>): void => {
+    r.control.pause = 'scene';
+    for (let i = 0; i < 600 && r.game.cutscene.filming(); i++) r.tick(100);
+    expect(r.game.cutscene.filming()).toBe(false);
+    r.control.pause = null;
+  };
+
+  describe('GM-1: a first exit ending keeps the dawn before the exit for its retry (spec 10.1)', () => {
+    const ROLL: Ending = { out: [], stayed: ['pell'], lost: [] };
+    /**
+     * The exit night as its beat ends it (beats/exit): the night held through the stand, then, in one step, the `end` cue
+     * and the beat's rules gone. The run is a Continue of the exit day's dawn save (cycle 42) with no exit ending in the
+     * book, so the ending's movie plays first, through the run's own scene gate.
+     */
+    const exitRig = () => {
+      realBlack();
+      const exit = { end: false, over: false };
+      fakes.story.make = () => [{
+        id: 'exit',
+        step(_c, _i, out) {
+          if (!exit.end || exit.over) return;
+          exit.over = true;
+          out.push({ kind: 'end', n: 2, ending: ROLL });
+        },
+        rules: (): Partial<StoryRules> => (exit.over ? {} : { holdNight: true, sleep: false }),
+      } satisfies Beat];
+      const kv = memoryKv();
+      expect(saveSlot(kv, 3, { ...startSave(5), cycle: 42 }, [])).toBe(true);
+      const r = rig({ save: loadSlot(kv, 3)!, kv, book: {} }), g = r.game;
+      r.tick(0);
+      g.clock.jumpTo(night(43, CONFIG.FINAL.holdAt));
+      r.tick();
+      r.tick();
+      expect(g.clock.timePoint()).toEqual(night(43, CONFIG.FINAL.holdAt));
+      return { r, g, exit, kv, screen: filmed(r), written: r.writes() };
+    };
+    /** The end screen's Retry (main.ts) takes the slot's save, or the run's own last: both are the exit day's dawn. */
+    const retried = (c: ReturnType<typeof exitRig>): void => {
+      expect(c.r.ended).toHaveLength(1);
+      expect(c.r.ended[0]).toMatchObject({ won: true, endingNo: 2, retry: true, first: true, ending: ROLL });
+      expect(c.r.endings.map((e) => e.n)).toEqual([2]);
+      expect([c.g.lastSave.cycle, loadSlot(c.kv, 3)?.cycle, c.r.writes()]).toEqual([42, 42, c.written]);
+      c.g.stop();
+      const again = rig({ save: loadSlot(c.kv, 3)!, kv: c.kv });
+      expect(again.game.clock.timePoint()).toEqual({ day: 42, phase: 'dawn', t: 0 });
+    };
+
+    test('the stand ends with the journal open: the end cue shuts it and ends a talk, as every ending does, so its movie starts in that very step', () => {
+      const c = exitRig(), { r, g, exit } = c;
+      const endTalk = vi.spyOn(g.peopleSystem, 'endTalk');
+      // The overlays shut as the game's own do (GameUi.closeOverlays): the journal among them.
+      const shut = vi.spyOn(r.ui, 'closeOverlays').mockImplementation(() => void (r.ui.journal.isOpen = false));
+      r.ui.journal.isOpen = true; // Tab at the stand: the journal is no pause, and a scene waits under it
+      exit.end = true;
+      r.tick();
+      expect([endTalk.mock.calls.length, shut.mock.calls.length]).toEqual([1, 1]);
+      expect([g.storySystem.movies.pending, g.cutscene.playingId]).toEqual([2, 'end2']);
+      watch(r);
+      r.tick(); // the movie's black, and under it the ending
+      retried(c);
+    });
+
+    test('should anything still hold the movie back, the night stays held and no dawn is saved under it: the retry is the dawn before the exit', () => {
+      const c = exitRig(), { r, g, exit, written } = c;
+      r.ui.journal.isOpen = true; // held open here: the stand-in's closeOverlays shuts nothing
+      exit.end = true;
+      r.tick();
+      for (let i = 0; i < 40; i++) r.tick(100); // four seconds: two past the dawn the free clock would reach
+      expect(g.clock.timePoint()).toEqual(night(43, CONFIG.FINAL.holdAt));
+      expect([g.storySystem.movies.pending, g.cutscene.filming(), g.run.status]).toEqual([2, false, 'playing']);
+      expect([r.writes(), g.lastSave.cycle, r.ended]).toEqual([written, 42, []]);
+      // Nor does a dawn brought any other way (a sleep, a debug jump) do its work or save while the ending waits.
+      const flow = (e: FlowEvent): void => (g as unknown as { flow(e: FlowEvent): void }).flow(e);
+      flow({ kind: 'sleep', night: 43 });
+      flow({ kind: 'dawn', cycle: 43 });
+      expect(g.clock.timePoint()).toEqual(night(43, CONFIG.FINAL.holdAt));
+      expect([r.writes(), g.lastSave.cycle]).toEqual([written, 42]);
+      r.ui.journal.isOpen = false; // put away: the movie plays, and the ending goes on
+      r.tick();
+      expect(g.cutscene.playingId).toBe('end2');
+      watch(r);
+      r.tick();
+      retried(c);
     });
   });
 });

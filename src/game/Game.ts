@@ -786,8 +786,9 @@ export class Game {
     }
     const rules = this.stepRules();
     // The clock also stands still while the door opens, so nothing can end the run under the escape; the final run's
-    // night holds at FINAL.holdAt, so its dawn never comes (C24).
-    const holdAt = rules.holdNight ? CONFIG.FINAL.holdAt : null;
+    // night holds at FINAL.holdAt, so its dawn never comes (C24). Nor while an ending waits on its movie (GM-1): the
+    // exit's beat lets its night go in the step it cues the end, and the dawn after it must not come.
+    const holdAt = rules.holdNight || this.storySystem.movies.pending !== null ? CONFIG.FINAL.holdAt : null;
     // The game seconds this step moves the clock: what a step that is no jump moves it by (clockJumped, below).
     const passed = this.doors.escaping ? 0 : holdClock(this.clock.timePoint(), dt * this.timeScale, holdAt);
     if (this.doors.escaping) this.doors.stepDoor(dt);
@@ -998,11 +999,14 @@ export class Game {
   /**
    * The story ended the run (its `end` cue) on exit ending `n`, won: the slot keeps the dawn save of the exit's day for
    * the retry, and the session hears it with the roll call (P4-PF8). The first time (stage 10) its movie plays before
-   * that, with the roll call's people as its crowd, and the end screen then sits over a black that stays. Nothing while
-   * another ending's movie is pending.
+   * that, with the roll call's people as its crowd, and the end screen then sits over a black that stays. As a catch or
+   * the story's ending does, a talk ends and every overlay closes first (GM-1): the journal open at the stand would hold
+   * the movie back, with the night let go. Nothing while another ending's movie is pending.
    */
   private endRun(n: ExitEndingNo, e: Ending): void {
     if (this.storySystem.movies.pending !== null) return;
+    this.peopleSystem.endTalk();
+    this.ui.closeOverlays();
     const win = (): void => this.flow({ kind: 'win', n, ending: e });
     if (this.playMovie(n, movieSite(n, this.world, undefined, e), () => void this.ui.blackout.start(0, win, null, afterMovie(n)))) return;
     win();
@@ -1112,9 +1116,12 @@ export class Game {
 
   /**
    * Every turning point of the run comes through here: every dawn (the clock's own, every wake and the debug jumps,
-   * ruling R4), a vault shutting, the end of a catch or sleep fade and the win. runFlow decides; this does.
+   * ruling R4), a vault shutting, the end of a catch or sleep fade and the win. runFlow decides; this does. No dawn
+   * comes while an ending waits on its movie (GM-1), by the clock (update holds it), a sleep or a debug jump: the save
+   * the ending goes on from is the dawn before it (spec 10.1), and a dawn's save here would take its place.
    */
   private flow(e: FlowEvent): void {
+    if ((e.kind === 'dawn' || e.kind === 'sleep') && this.storySystem.movies.pending !== null) return;
     const s = { status: this.run.status, playerCell: worldToCell(this.player.x, this.player.z), caughtTonight: this.night.caughtTonight };
     for (const a of runFlow(e, s)) this.act(a);
   }
