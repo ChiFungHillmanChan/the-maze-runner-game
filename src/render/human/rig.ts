@@ -101,6 +101,27 @@ export interface HumanRig {
   readonly hipHeight: number;
   readonly feet: readonly HumanFoot[];
   readonly body: readonly HumanContact[];
+  /** Its pose guard (ruling R26): the joints the frame's steps after the mixer edit, as savePose last kept them. */
+  readonly pose: HumanPose;
+}
+
+/**
+ * The joints the pose guard holds (ruling R26): every joint a step after the mixer edits, and the spine between them.
+ * applyHip and groundBody move Body and turn the legs and feet; applyLife turns Bone, the Hips, the shoulders, the Neck
+ * and the Head, and scales the Torso, the Neck and the shoulders.
+ */
+export const POSE_JOINTS: readonly string[] = [
+  'Bone', 'Body', 'Hips', 'Abdomen', 'Torso', 'Neck', 'Head', 'ShoulderL', 'ShoulderR',
+  'UpperLegL', 'LowerLegL', 'FootL', 'UpperLegR', 'LowerLegR', 'FootR',
+];
+
+/** The numbers the guard keeps of each joint: its position (3), quaternion (4) and scale (3). */
+const POSE_STRIDE = 10;
+
+/** A rig's pose guard: its POSE_JOINTS bones, in that order, and their locals as savePose last kept them. */
+export interface HumanPose {
+  readonly bones: readonly THREE.Bone[];
+  readonly values: Float64Array;
 }
 
 /** A source's bones' rest and how they line up with ours; made by sourceRig, read by retargetClip. */
@@ -293,7 +314,7 @@ export function normaliseRig(root: THREE.Object3D, meshes: readonly THREE.Skinne
   const hipHeight = body.getWorldPosition(new THREE.Vector3()).y;
   body.position.divideScalar(hipHeight);
   root.updateMatrixWorld(true);
-  return { root, bones, hipHeight, feet, body: contacts };
+  return { root, bones, hipHeight, feet, body: contacts, pose: makePose(bones) };
 }
 
 /**
@@ -463,22 +484,75 @@ export function retargetClip(clip: THREE.AnimationClip, src: SourceRig, map: Joi
  * Gives a body its own hip height: Body.position, which the retargeted clips and the normalised rest both hold in hip
  * heights (ruling R15), is multiplied by rig.hipHeight.
  *
- * A body's frame is, in this order and exactly once each (ruling R24): the mixer update, then applyHip, then applyLife
- * (life.ts, for a body with life on), then groundBody (skipped for a body the game places in the air: ruling R21).
- * Grounding comes last because life's sway turns the body, which moves the feet. The update writes Body's position
- * afresh, in hip heights, from the frame's clips; applyHip scales that, and groundBody's raise (ruling R20) and plant
- * (ruling R16) move it, all on top of this frame's mixer output only, so none leaks into the next frame. So a
- * retargeted clip must drive Body every frame, and a second call of either would apply it twice. For the same reason,
- * start a clip on the body (its first clipAction().play()) before the frame's applyHip, never after it: the mixer keeps
- * the value Body has when the clip is first bound as the rest it blends with.
+ * A body's frame is, in this order and exactly once each (rulings R24 and R26): restorePose, the mixer update,
+ * savePose, applyHip, applyLife (life.ts, for a body with life on), then groundBody (skipped for a body the game places
+ * in the air: ruling R21). Grounding comes last because life's sway turns the body, which moves the feet.
  *
- * But three's mixer writes a value only when it differs from its last update's (PropertyMixer.apply): an update of no
- * time, or a clip whose Body.position never moves (the library's sit), leaves last frame's Body.position in place, and
- * applyHip scales it again. applyLife keeps its own turns safe from this; this and groundBody do not yet. Allocates
- * nothing.
+ * Three's mixer writes a value only when it differs from its own last result (PropertyMixer.apply): on an update of no
+ * time, or for a joint a clip holds still (sit's Body.position, cheer's Hips), it writes nothing, and the joint would
+ * keep last frame's edits for applyHip, applyLife and groundBody to make again on top. So restorePose first puts back
+ * the clean pose savePose kept after the last update: a write the mixer skips then leaves exactly its own last result,
+ * which is this update's. So Body.position is always this frame's mixer output, in hip heights, when applyHip scales
+ * it; applyHip scales it, groundBody's raise (ruling R20) and plant (ruling R16) move it, and none of it leaks into the
+ * next frame. A second call of any step in one frame would apply it twice.
+ *
+ * Start a clip on the body (its first clipAction().play()) between restorePose and the update, never after the frame's
+ * applyHip: the mixer keeps the value Body has when the clip is first bound as the rest it blends with, and there it
+ * is the clean pose, in hip heights. Allocates nothing.
  */
 export function applyHip(rig: HumanRig): void {
   rig.bones.get('Body')!.position.multiplyScalar(rig.hipHeight);
+}
+
+/** Keeps each guarded joint's position, quaternion and scale in the pose's values. */
+function keepPose(pose: HumanPose): void {
+  const v = pose.values;
+  for (let i = 0, o = 0; i < pose.bones.length; i++, o += POSE_STRIDE) {
+    const b = pose.bones[i], p = b.position, q = b.quaternion, s = b.scale;
+    v[o] = p.x; v[o + 1] = p.y; v[o + 2] = p.z;
+    v[o + 3] = q.x; v[o + 4] = q.y; v[o + 5] = q.z; v[o + 6] = q.w;
+    v[o + 7] = s.x; v[o + 8] = s.y; v[o + 9] = s.z;
+  }
+}
+
+/**
+ * A rig's pose guard (HumanRig.pose, ruling R26): the POSE_JOINTS of `bones`, and room for their locals, keeping them
+ * as they stand now, so a restorePose before any savePose puts back what they hold. Run once per rig, at its making.
+ */
+export function makePose(bones: ReadonlyMap<string, THREE.Bone>): HumanPose {
+  const pose: HumanPose = {
+    bones: POSE_JOINTS.map((joint) => {
+      const b = bones.get(joint);
+      if (!b) throw new Error(`makePose: no bone ${joint}`);
+      return b;
+    }),
+    values: new Float64Array(POSE_JOINTS.length * POSE_STRIDE), // doubles: the mixer's own results, kept exactly
+  };
+  keepPose(pose);
+  return pose;
+}
+
+/**
+ * The frame's clean pose, kept (ruling R26): run it right after the mixer update, before applyHip, so it keeps the
+ * mixer's output for restorePose to put back before the next update. Allocates nothing.
+ */
+export function savePose(rig: HumanRig): void {
+  keepPose(rig.pose);
+}
+
+/**
+ * Puts back the pose savePose last kept (ruling R26): run it right before the mixer update, so a value the mixer does
+ * not write (it writes only what changed) is its own last result, not last frame's edits of it. A quaternion is written
+ * only where it differs, since each write also sets the bone's Euler rotation. Allocates nothing.
+ */
+export function restorePose(rig: HumanRig): void {
+  const pose = rig.pose, v = pose.values;
+  for (let i = 0, o = 0; i < pose.bones.length; i++, o += POSE_STRIDE) {
+    const b = pose.bones[i], q = b.quaternion;
+    b.position.set(v[o], v[o + 1], v[o + 2]);
+    if (q.x !== v[o + 3] || q.y !== v[o + 4] || q.z !== v[o + 5] || q.w !== v[o + 6]) q.set(v[o + 3], v[o + 4], v[o + 5], v[o + 6]);
+    b.scale.set(v[o + 7], v[o + 8], v[o + 9]);
+  }
 }
 
 // groundBody's scratch, made once: it runs every frame for every person, so it makes nothing.

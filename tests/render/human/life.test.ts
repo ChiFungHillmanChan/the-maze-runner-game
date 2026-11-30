@@ -5,7 +5,9 @@ import { blinkAmount } from '../../../src/people/faces';
 import { applyLife } from '../../../src/render/human/life';
 import type { HumanUniforms } from '../../../src/render/human/lookB';
 import { LIFE, lifeStep, type LifeOut, type LifeState } from '../../../src/render/human/pure/life';
-import { applyHip, groundBody, normaliseRig, PACK_MAP, retargetClip, sourceRig, type HumanRig } from '../../../src/render/human/rig';
+import {
+  applyHip, groundBody, makePose, normaliseRig, PACK_MAP, POSE_JOINTS, restorePose, retargetClip, savePose, sourceRig, type HumanRig,
+} from '../../../src/render/human/rig';
 import { BRAM, everyFifth, lod, lowest, parseGlb, poser, skinnedUnder, skinOf, type Skin } from './helpers';
 
 // Life after the mixer: breath, a shift of weight, the eyes and then the head to the player within 4 m, and the blink.
@@ -231,7 +233,7 @@ function synthRig(): HumanRig {
     add(`Foot${side}`, lower, 0, -0.45, 0);
   }
   root.updateMatrixWorld(true);
-  return { root, bones, hipHeight: 1, feet: [], body: [] };
+  return { root, bones, hipHeight: 1, feet: [], body: [], pose: makePose(bones) };
 }
 
 const worldPos = (b: THREE.Object3D): THREE.Vector3 => b.getWorldPosition(new THREE.Vector3());
@@ -333,24 +335,29 @@ describe('applyLife, on a synthetic rig', () => {
     }
   });
 
-  test('a frame the mixer leaves a joint alone (it writes only what changed) still gets life once, not twice', () => {
+  test('in R26\'s frame order, a frame the mixer leaves a joint alone (it writes only what changed) gets life once, not twice', () => {
     const rig = synthRig(), u = newUniforms();
     const out = newOut({ breath: 0.8, sway: 0.9, neckYaw: 0.2, neckPitch: 0.1, headYaw: 0.3, headPitch: 0.12 });
+    savePose(rig); // the mixer's pose, its update done
     applyLife(rig, out, u);
     const once = locals(rig);
-    applyLife(rig, out, u); // no mixer write between: every turned joint still holds last frame's life
+    restorePose(rig); // the next frame, the mixer writing nothing: every joint holds what the last savePose kept
+    savePose(rig);
+    applyLife(rig, out, u);
     expect(locals(rig)).toEqual(once);
     // A joint the mixer does write is turned from its new value.
+    restorePose(rig);
     const neck = rig.bones.get('Neck')!;
     neck.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.3);
     const fresh = neck.quaternion.clone();
+    savePose(rig);
     applyLife(rig, newOut(), u);
     expect(neck.quaternion.angleTo(fresh)).toBeLessThan(1e-7);
   });
 });
 
 describe('on Bram: a frame of the game (ruling R24)', () => {
-  let rig: HumanRig, lod0: Skin, idle: THREE.AnimationClip, victory: THREE.AnimationClip;
+  let rig: HumanRig, lod0: Skin, idle: THREE.AnimationClip, victory: THREE.AnimationClip, sitDown: THREE.AnimationClip;
   let pose: (clip: THREE.AnimationClip, time: number) => void;
 
   beforeAll(async () => {
@@ -365,6 +372,7 @@ describe('on Bram: a frame of the game (ruling R24)', () => {
     };
     idle = packClip('Idle');
     victory = packClip('Victory'); // the library's cheer
+    sitDown = packClip('SitDown');
     pose = poser(rig.root);
   }, 60_000);
 
@@ -429,7 +437,9 @@ describe('on Bram: a frame of the game (ruling R24)', () => {
     const action = mixer.clipAction(victory);
     action.play();
     for (let f = 0; f < 120; f++) {
+      restorePose(rig);
       mixer.update(DT);
+      savePose(rig);
       applyHip(rig);
       applyLife(rig, out, u);
       groundBody(rig, true);
@@ -446,6 +456,62 @@ describe('on Bram: a frame of the game (ruling R24)', () => {
       const q = rig.bones.get(n)!.quaternion;
       expect(Math.abs(q.dot(turns[i])), n).toBeGreaterThan(1 - 1e-10);
     });
+  });
+
+  /**
+   * Bram run through `frames` frames of R26's order (restorePose, the update, savePose, applyHip, applyLife with life
+   * on, groundBody planting) on `clip` held still: the first frame updated by `first`, the rest by `dt`, the clip
+   * played once and held at its last key if `once`. Every frame, Body's hip units (after savePose), its metres (after
+   * applyHip) and every guarded joint's locals (after the whole frame) must be the first frame's, bit for bit.
+   */
+  const hold = (clip: THREE.AnimationClip, once: boolean, first: number, dt: number, frames: number): void => {
+    const u = newUniforms();
+    const out = newOut({ breath: 0.6, sway: 0.8, neckYaw: 0.12, neckPitch: -0.05, headYaw: 0.2, headPitch: 0.1, eyeYaw: 0.1, blink: 0.3 });
+    const mixer = new THREE.AnimationMixer(rig.root);
+    const action = mixer.clipAction(clip);
+    if (once) {
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+    }
+    action.play();
+    const body = rig.bones.get('Body')!;
+    const guarded = POSE_JOINTS.map((n) => rig.bones.get(n)!);
+    const frame = (step: number): { hip: number[]; metres: number[]; pose: number[] } => {
+      restorePose(rig);
+      mixer.update(step);
+      savePose(rig);
+      const hip = body.position.toArray();
+      applyHip(rig);
+      const metres = body.position.toArray();
+      applyLife(rig, out, u);
+      groundBody(rig, true);
+      return { hip, metres, pose: guarded.flatMap((b) => [...b.position.toArray(), ...b.quaternion.toArray(), ...b.scale.toArray()]) };
+    };
+    const start = frame(first);
+    if (once) expect(action.paused, 'held at its last key').toBe(true);
+    expect(start.metres[1]).toBe(start.hip[1] * rig.hipHeight);
+    for (let f = 1; f <= frames; f++) {
+      const now = frame(dt);
+      expect(now.hip, `frame ${f}: Body in hip units`).toEqual(start.hip);
+      expect(now.metres, `frame ${f}: Body in metres`).toEqual(start.metres);
+      expect(now.pose, `frame ${f}: every guarded joint`).toEqual(start.pose);
+    }
+    mixer.stopAllAction();
+    mixer.uncacheRoot(rig.root);
+  };
+
+  test('R26: SitDown held at its last key, updated by 0 s a hundred times with life on, holds still, bit for bit', () => {
+    hold(sitDown, true, sitDown.duration + 1, 0, 100);
+  });
+
+  test('R26: SitDown held past its end (clampWhenFinished) and updated by 1/60 s, its Body channel still, holds still, bit for bit', () => {
+    hold(sitDown, true, sitDown.duration + 1, DT, 100);
+  });
+
+  test('R26: Idle paused between two keys (updates of 0 s, as a paused game makes), its values the mixer\'s own blends, holds still', () => {
+    const times = idle.tracks[0].times;
+    expect(times.includes(0.3), '0.3 s falls between keys').toBe(false);
+    hold(idle, false, 0.3, 0, 100);
   });
 });
 

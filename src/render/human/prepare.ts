@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { normaliseRig, type HumanContact, type HumanFoot, type HumanRig } from './rig';
+import { makePose, normaliseRig, type HumanContact, type HumanFoot, type HumanRig } from './rig';
 
 // A new person made ready to clone (public/humans, tools/people/make_people.py): each of the two LODs is one skinned
 // mesh, its primitives merged. A material's name is its role (HUMAN_ROLES), written per vertex as `part`; the blink and
@@ -327,7 +327,8 @@ export function prepareHuman(gltfScene: THREE.Object3D): HumanTemplate {
 
 /**
  * One person: a SkeletonUtils clone of the template with its own bones and a rig of its own (the template's hip height
- * and contact points, which need no new measuring, on the clone's bones). Every geometry is the template's, shared; the
+ * and contact points, which need no new measuring, on the clone's bones, and a pose guard of its own: makePose). Every
+ * geometry is the template's, shared; the
  * materials are shared too, until the people's material (Task 6) gives each person its own.
  */
 export function makeHuman(t: HumanTemplate): { person: THREE.Object3D; rig: HumanRig; lods: readonly [THREE.SkinnedMesh, THREE.SkinnedMesh] } {
@@ -341,7 +342,7 @@ export function makeHuman(t: HumanTemplate): { person: THREE.Object3D; rig: Huma
   const feet = t.rig.feet.map((f): HumanFoot => ({ upper: own(f.upper), lower: own(f.lower), foot: own(f.foot), contacts: f.contacts, heel: f.heel }));
   const body = t.rig.body.map((c): HumanContact => ({ bone: own(c.bone), points: c.points, radius: c.radius }));
   const lods = LOD_NAMES.map((name) => person.getObjectByName(name) as THREE.SkinnedMesh) as [THREE.SkinnedMesh, THREE.SkinnedMesh];
-  return { person, rig: { root: person, bones, hipHeight: t.rig.hipHeight, feet, body }, lods };
+  return { person, rig: { root: person, bones, hipHeight: t.rig.hipHeight, feet, body, pose: makePose(bones) }, lods };
 }
 
 /** Shows one LOD of a person and hides the other. */
