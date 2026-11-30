@@ -129,12 +129,14 @@ export function copyStory(s: StorySave): StorySave {
 /** Old saves' flags: Ivo's death in a rescue, and the forecast mission the graph no longer has. */
 const DEAD_IVO = 'dead.ivo';
 const FORECAST_DONE = 'm.forecast';
+/** Ivo made his own way back (beats/rescue ownWay): set with `rescue.home`, then and now. */
+const ALONE = 'rescue.alone';
 
 /**
  * What a save from before the mission graph and the new world lacks (spec 9.3, 15). Every save read gets it (core/save
  * readSave), and nothing in it refuses a save:
- * - a done rescue with no outcome gets one on `m.rescue`'s day: `home` when Ivo came home (`rescue.home`), else `hurt`
- *   (lost, left or alone);
+ * - a done rescue with no outcome gets one on `m.rescue`'s day: `home` when you brought Ivo home (`rescue.home` without
+ *   `rescue.alone`), else `hurt` (lost, left or alone: the old game set `rescue.home` when he came back on his own too);
  * - Ivo never dies (spec 7.1): a `dead.ivo` from a rescue lost or left goes, and `ivo.hurt` takes its day;
  * - `m.forecast` gives `m.maptube` on its day after a hurt rescue (Pell had read his marks), and goes in every case;
  * - a done whisper with no outcome gets one on `m.whisper`'s day: `confront` when either page was confronted out of
@@ -147,7 +149,8 @@ export function migrateOutcomes(people: PeopleSave): void {
   const flags = people.story.flags;
   const done = flags[mission('rescue')];
   const hasOutcome = hasFlag(people, outcomeFlag('rescue', 'home')) || hasFlag(people, outcomeFlag('rescue', 'hurt'));
-  if (done !== undefined && !hasOutcome) setFlag(people, outcomeFlag('rescue', hasFlag(people, F.home) ? 'home' : 'hurt'), done);
+  const broughtHome = hasFlag(people, F.home) && !hasFlag(people, ALONE);
+  if (done !== undefined && !hasOutcome) setFlag(people, outcomeFlag('rescue', broughtHome ? 'home' : 'hurt'), done);
   if (hasFlag(people, DEAD_IVO) && (hasFlag(people, F.lost) || hasFlag(people, F.left))) {
     const died = flags[DEAD_IVO];
     delete flags[DEAD_IVO];

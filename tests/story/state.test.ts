@@ -149,6 +149,15 @@ describe('migrateOutcomes', () => {
     expect(p.story.flags).toEqual({ 'm.rescue': 16, 'rescue.home': 16, 'm.rescue.home': 16 });
   });
 
+  test('SE-3: a rescue Ivo came back from alone (rescue.home with rescue.alone) gains m.rescue.hurt, as the new game records it; an old forecast is then his map tube', () => {
+    const p = peopleWith({ 'm.rescue': 17, rescue: 17, 'rescue.home': 17, 'rescue.alone': 17 });
+    migrateOutcomes(p);
+    expect(p.story.flags).toEqual({ 'm.rescue': 17, rescue: 17, 'rescue.home': 17, 'rescue.alone': 17, 'm.rescue.hurt': 17 });
+    const read = peopleWith({ 'm.rescue': 17, 'rescue.home': 17, 'rescue.alone': 17, 'm.forecast': 19 });
+    migrateOutcomes(read);
+    expect(read.story.flags).toEqual({ 'm.rescue': 17, 'rescue.home': 17, 'rescue.alone': 17, 'm.rescue.hurt': 17, 'm.maptube': 19 });
+  });
+
   test('Ivo dead after a rescue lost or left is alive and hurt on that day; a dead Ivo with no such rescue stays dead', () => {
     for (const how of ['rescue.lost', 'rescue.left']) {
       const p = peopleWith({ 'm.rescue': 16, [how]: 16, 'dead.ivo': 16 });
