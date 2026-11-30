@@ -82,9 +82,15 @@ function readPeopleIds(raw: unknown): NpcId[] {
   return out;
 }
 
+/**
+ * A saved night is never live: nothing of the exit night is saved (beats/exit), so one that reads live is an old final
+ * run's dusk save, its column picked by trust. It reads as chosen for its day and not begun, nobody picked: the exit
+ * beat begins it again at that dusk by today's rules, with everyone alive and come.
+ */
 function readFinal(raw: unknown): StorySave['final'] {
   if (!isObject(raw) || !isWhole(raw.day, 1, LAST_DAY)) return null;
-  return { day: raw.day, live: raw.live === true, column: readPeopleIds(raw.column), taken: readPeopleIds(raw.taken) };
+  if (raw.live === true) return { day: raw.day, live: false, column: [], taken: [] };
+  return { day: raw.day, live: false, column: readPeopleIds(raw.column), taken: readPeopleIds(raw.taken) };
 }
 
 /**

@@ -15,7 +15,7 @@ const full = (): StorySave => ({
   trap: { cell: 40, lit: true },
   core: { cell: 50 },
   items: { traps: 2, swings: 5 },
-  final: { day: 41, live: true, column: ['rook', 'mara'], taken: ['kit'] },
+  final: { day: 41, live: false, column: ['rook', 'mara'], taken: ['kit'] },
   pin: 'rescue',
   outRow: 2,
   tube: { cell: 60, carried: true },
@@ -68,10 +68,16 @@ describe('readStory', () => {
   });
 
   test('unknown people are left out of the column and the taken', () => {
-    const s = readStory({ ...full(), final: { day: 41, live: true, column: ['rook', 'nobody', 7, 'mara', 'rook'], taken: ['ghost', 'kit'] } });
-    expect(s.final).toEqual({ day: 41, live: true, column: ['rook', 'mara'], taken: ['kit'] });
-    expect(readStory({ ...full(), final: { day: 41, live: true, column: 'rook', taken: null } }).final).toEqual({ day: 41, live: true, column: [], taken: [] });
+    const s = readStory({ ...full(), final: { day: 41, live: false, column: ['rook', 'nobody', 7, 'mara', 'rook'], taken: ['ghost', 'kit'] } });
+    expect(s.final).toEqual({ day: 41, live: false, column: ['rook', 'mara'], taken: ['kit'] });
+    expect(readStory({ ...full(), final: { day: 41, live: false, column: 'rook', taken: null } }).final).toEqual({ day: 41, live: false, column: [], taken: [] });
     expect(readStory({ ...full(), final: { day: 'x', live: true, column: [], taken: [] } }).final).toBeNull();
+  });
+
+  // E2E-5. Spec 8.1: "At the exit you hold the gun and the 20 Husks come." 5.1: "at the exit there are always 20."
+  test("a night read live is an old final run's dusk save (nothing saves one now): it reads as chosen and not begun, nobody picked (E2E-5)", () => {
+    const old = { ...full(), final: { day: 41, live: true, column: ['rook', 'mara'], taken: ['kit'] } };
+    expect(readStory(JSON.parse(JSON.stringify(old))).final).toEqual({ day: 41, live: false, column: [], taken: [] });
   });
 
   test('a pin is a mission id or null', () => {

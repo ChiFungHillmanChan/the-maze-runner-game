@@ -419,9 +419,9 @@ describe("an old save at the council and at the old final run (spec 15, 8.1)", (
     expect(r.endNo).not.toBeNull();
   });
 
-  // The game: the exit beat starts no night that is already live, so the old save's trust-picked column stands. Those it
-  // left out have no Husk at the door and are in none of the roll call's lists, and ending 1 plays without them.
-  test.fails('the final run\'s dusk save: everyone alive and come follows, and twenty Husks stand at the door (spec 5.1, 8.1)', () => {
+  // The old save's night reads as not begun, its trust-picked column dropped (readFinal), so the exit beat begins it at
+  // that dusk by today's rules: those the old game left out follow, have their Husk at the door and are in the roll call.
+  test('the final run\'s dusk save: everyone alive and come follows, and twenty Husks stand at the door (spec 5.1, 8.1)', () => {
     const r = PlayRig.fromStored(duskSave().text);
     r.step([], 0);
     r.settle();
