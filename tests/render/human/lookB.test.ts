@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { beforeAll, describe, expect, test } from 'vitest';
 import type { Palette } from '../../../src/people/bodies';
 import { FEATURE_COLOUR } from '../../../src/render/characters';
+import { ATTIRE_LAYERS } from '../../../src/render/gfx/paint/peopleSets';
 import {
-  EYE_WHITE, FACE_UV, HUMAN_DEPTH_PROGRAM, HUMAN_GLINT, HUMAN_PROGRAM, IRIS_DEGREES, dressHuman, humanDepthMaterial, humanSkinColour,
-  setHumanLow, type HumanLook,
+  EYE_WHITE, FACE_UV, HUMAN_DEPTH_PROGRAM, HUMAN_GLINT, HUMAN_PROGRAM, HUMAN_ROLE_LAYERS, IRIS_DEGREES, dressHuman, humanDepthMaterial,
+  humanSkinColour, setHumanLow, type HumanLook,
 } from '../../../src/render/human/lookB';
-import { HUMAN_ROLES, makeHuman, prepareHuman, type HumanTemplate } from '../../../src/render/human/prepare';
+import { HUMAN_ROLES, makeHuman, prepareHuman, type HumanRole, type HumanTemplate } from '../../../src/render/human/prepare';
 import { layeredStub } from '../figure/layeredStub';
 import { BRAM, parseGlb } from './helpers';
 
@@ -196,6 +197,30 @@ describe('the vertex stage', () => {
 });
 
 describe('the fragment stage', () => {
+  test('each role part reads the attire layer of its name, and the part branches follow HUMAN_ROLES', () => {
+    // By name (peopleSets' ATTIRE_LAYERS): skin and hair their own layers, the three cloths the weave, twill and leather.
+    expect(HUMAN_ROLE_LAYERS).toEqual({ skin: 'skin', hair: 'hair', shirt: 'weave', trousers: 'twill', accent: 'leather' });
+    const layered = Object.keys(HUMAN_ROLE_LAYERS);
+    // The shader reads layer min(part, layered - 1): the layered roles come first in HUMAN_ROLES, in ATTIRE_LAYERS's
+    // order, so each one's part index is its layer's.
+    expect(HUMAN_ROLES.slice(0, layered.length)).toEqual(layered);
+    expect(ATTIRE_LAYERS).toHaveLength(layered.length);
+    for (const [role, layer] of Object.entries(HUMAN_ROLE_LAYERS)) {
+      expect(ATTIRE_LAYERS[HUMAN_ROLES.indexOf(role as HumanRole)], role).toBe(layer);
+    }
+    // Each branch on the part is its role's index: skin, hair (and its strands' turned UVs), the cloths after hair up to
+    // accent, the features and the eyes.
+    const part = (r: HumanRole): number => HUMAN_ROLES.indexOf(r);
+    const f = compiled(dressed().material).fragmentShader;
+    expect(f).toContain(`float( min( humanPart, ${layered.length - 1} ) )`);
+    expect(f).toContain(`( humanPart == ${part('hair')} ? vUv.yx : vUv )`);
+    expect(f).toContain(`if ( humanPart == ${part('skin')} ) {`);
+    expect(f).toContain(`} else if ( humanPart == ${part('hair')} ) {`);
+    expect(f).toContain(`} else if ( humanPart <= ${part('accent')} ) {`);
+    expect(f).toContain(`} else if ( humanPart == ${part('features')} ) {`);
+    expect(f).toContain(`} else if ( humanPart == ${part('eyes')} ) {`);
+  });
+
   test('discard is only inside the features branch', () => {
     const f = compiled(dressed().material).fragmentShader;
     const features = blocks(f, `if ( humanPart == ${FEATURES} )`);

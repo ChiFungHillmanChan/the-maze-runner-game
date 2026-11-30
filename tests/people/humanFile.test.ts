@@ -350,3 +350,11 @@ describe("Bram's recipe (tools/people/people.json)", () => {
     for (const a of locked.values()) expect(a.licence).toBe('CC0');
   });
 });
+
+test('the deploy leaves public/humans out: public/.assetsignore has a line `humans` (ruling R2)', () => {
+  // The new people's GLBs are dev-only sources until a later stage bakes them into the kit; this line keeps them off
+  // the deploy (Cloudflare's assets upload reads public/.assetsignore, which the build copies into dist).
+  expect(HUMAN.startsWith('public/humans/')).toBe(true);
+  const lines = readFileSync('public/.assetsignore', 'utf8').split(/\r?\n/).map((line) => line.trim());
+  expect(lines).toContain('humans');
+});

@@ -38,10 +38,10 @@ interface Motion<From extends 'pack' | 'code' | 'ual', Clip extends string> {
    *   - 'plant': groundBody(rig, 'plant'), which also plants the body: one standing clear of the ground is raised or
    *     lowered (6 cm at most) until its lower foot meets it, so its legs keep the clip's bend (ruling R29), and one
    *     near the ground whose feet both float is lowered onto it. Every stand, move and work motion whose feet stay on
-   *     the ground.
+   *     the ground, and hurt, the flinch done standing (ruling R33).
    *   - 'settle': groundBody(rig, 'settle'), the plant before R29: a body whose feet both float is lowered onto them, 6
-   *     cm at most, and nothing is raised; a foot under the ground is the IK's. Every hurt motion (ruling R32): they
-   *     fall to the ground and rise from it, and as a hand or a knee leaves it the body's room jumps, where 'plant'
+   *     cm at most, and nothing is raised; a foot under the ground is the IK's. Every other hurt motion (ruling R32):
+   *     they fall to the ground and rise from it, and as a hand or a knee leaves it the body's room jumps, where 'plant'
    *     would switch to its raise in one key.
    *   - 'lift': groundBody(rig, 'lift'), which keeps the body and the feet out of the ground but lowers nothing, for the
    *     motions whose feet leave it, which must stay up: jump, roll, climb, and the flights of jog, sprint and carryRun.
@@ -106,7 +106,8 @@ export const MOTION_LIBRARY = [
 
   // Hurt.
   // The pack's: a whole flinch, from standing back to standing; the library's Hit_Chest starts at the flinch's height.
-  { name: 'hurt', from: 'pack', clip: 'RecieveHit', loop: false, kind: 'hurt', ground: 'settle' },
+  // Planted, as idle is (ruling R33): it stands throughout, and its plant moves smoothly (0.22 cm a key at most).
+  { name: 'hurt', from: 'pack', clip: 'RecieveHit', loop: false, kind: 'hurt', ground: 'plant' },
   // The one fall forward, face down; the library's falls are both backwards.
   { name: 'dieForward', from: 'pack', clip: 'Death', loop: false, kind: 'hurt', ground: 'settle' },
   { name: 'dieBack', from: 'ual', clip: 'Death01', loop: false, kind: 'hurt', ground: 'settle' },

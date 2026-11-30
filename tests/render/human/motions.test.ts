@@ -82,9 +82,18 @@ test('every name is the library\'s once, each kind holds at least its motions, a
   for (const e of MOTION_LIBRARY) expect(['pack', 'code', 'ual'], e.name).toContain(e.from);
 });
 
-test('every motion is planted but the airborne and the hurt: those lift only, fall is not grounded, and the hurt settle (rulings R16, R17, R21, R32)', () => {
+/**
+ * The hurt motions done standing, which plant (ruling R33): hurt, the pack's flinch, from standing back to standing.
+ * Planted on Bram, its move of Body changes by 0.22 cm at most from key to key (R32's bound is 1.5 cm) and groundBody
+ * bends none of its legs; planted as idle is, it doesn't jump between idle's ground and its own. The other hurt motions
+ * fall to the ground or rise from it, and settle (ruling R32).
+ */
+const STANDING_HURT = ['hurt'];
+
+test('every motion is planted but the airborne, which lift only (fall is not grounded at all), and the hurt that fall or rise, which settle (rulings R16, R17, R21, R32, R33)', () => {
   for (const e of MOTION_LIBRARY) {
-    const want: GroundMode = UNGROUNDED.includes(e.name) ? 'off' : LIFT_ONLY.includes(e.name) ? 'lift' : e.kind === 'hurt' ? 'settle' : 'plant';
+    const want: GroundMode = UNGROUNDED.includes(e.name) ? 'off' : LIFT_ONLY.includes(e.name) ? 'lift'
+      : e.kind === 'hurt' && !STANDING_HURT.includes(e.name) ? 'settle' : 'plant';
     expect(e.ground, e.name).toBe(want);
   }
 });
@@ -365,7 +374,8 @@ describe('the library, on Bram', () => {
   });
 
   test('planted and upright, he stands on his feet as the clip has them: groundBody turns no leg joint more than 1° off the mixer\'s (ruling R29)', () => {
-    // Every planted motion (the stand, move and work motions on their feet; the hurt settle: ruling R32), but the crouches.
+    // Every planted motion (the stand, move and work motions on their feet, and hurt's standing flinch: ruling R33; the
+    // falls and rises settle: ruling R32), but the crouches.
     // The clips' legs are bent as authored; groundBody stands the body on its lower foot rather than bending them further
     // to reach the ground.
     const legs = ['UpperLegL', 'LowerLegL', 'UpperLegR', 'LowerLegR'].map((j) => rig.bones.get(j)!);
@@ -496,7 +506,8 @@ describe('the library, on Bram', () => {
   test('planted, groundBody moves him smoothly: its move of Body changes by 1.5 cm at most from key to key, at 30 keys a second (ruling R32)', () => {
     // Every 'plant' motion, sampled at 30 keys a second; groundBody's whole move of Body, its body pass's and its plant's.
     // Before R32 the hurt motions planted too, and getUp's plant switched to its raise as his fist left the ground:
-    // 0 to 6.0 cm in one key (1.033 to 1.067 s), dieForward's 5.4 cm to 0.
+    // 0 to 6.0 cm in one key (1.033 to 1.067 s), dieForward's 5.4 cm to 0. hurt, the flinch done standing, plants again
+    // (ruling R33): 0.22 cm at most (0.133 s).
     const planted = MOTION_LIBRARY.filter((e) => e.ground === 'plant');
     expect(planted.length).toBeGreaterThan(20);
     for (const e of planted) {

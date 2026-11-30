@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { KIT_PATH } from '../../scripts/bakeKit';
@@ -246,10 +246,12 @@ test('the browser yield resolves, with or without animation frames', async () =>
 
 /**
  * The one source file that loads GLBs: the base look page's new people (ruling R10), a dev page the build leaves out
- * (it keeps only index.html). Only that page's exhibits may import it.
+ * (it keeps only index.html). Only that page's exhibits may import it, and nothing outside the dev pages may import an
+ * exhibit. The folders end in a separator, so a sibling such as src/dev/exhibits-x is not taken for them.
  */
 const DEV_GLBS = join('src', 'dev', 'humanExhibit.ts');
-const LOOK_EXHIBITS = join('src', 'dev', 'exhibits');
+const LOOK_EXHIBITS = join('src', 'dev', 'exhibits') + sep;
+const DEV = join('src', 'dev') + sep;
 
 test('no source file loads a GLB but the look page\'s new people, which only its exhibits import', () => {
   const files = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts')).map((f) => join('src', f));
@@ -262,5 +264,6 @@ test('no source file loads a GLB but the look page\'s new people, which only its
     if (f === DEV_GLBS) continue;
     expect(code, f).not.toMatch(/GLTFLoader|FileLoader|\.glb\b/);
     if (!f.startsWith(LOOK_EXHIBITS)) expect(code, f).not.toMatch(/humanExhibit/);
+    if (!f.startsWith(DEV)) expect(code, f).not.toMatch(/\/exhibits\//);
   }
 });

@@ -3,6 +3,7 @@ import type { Palette } from '../../people/bodies';
 import { FEATURE_COLOUR } from '../characters';
 import type { LayeredMaps } from '../figure/bodyMaterial';
 import { TERMINATOR_FUNCTION, TERMINATOR_UNIFORM, TERM_K, terminatorShadowmapVertex } from '../figure/terminator';
+import type { ATTIRE_LAYERS } from '../gfx/paint/peopleSets';
 import { sessionSurfaces } from '../gfx/surfaces';
 import { HUMAN_ROLES, type HumanRole } from './prepare';
 
@@ -42,10 +43,21 @@ export interface HumanUniforms {
 
 const SLOTS = HUMAN_ROLES.length;
 const PART = (r: HumanRole): number => HUMAN_ROLES.indexOf(r);
+const SKIN = PART('skin');
+const HAIR = PART('hair');
 const EYES = PART('eyes');
 const FEATURES = PART('features');
-/** The parts that read the attire set's layer of their own index (skin, hair, weave, twill, leather): the rest read none. */
-const LAYERED = 5;
+/**
+ * The attire set's layer each layered role reads, by name (ATTIRE_LAYERS, gfx/paint/peopleSets.ts): skin and hair
+ * their own, the three cloths the weave, twill and leather. The shader reads layer min(part, LAYERED - 1), so these
+ * roles come first in HUMAN_ROLES, in ATTIRE_LAYERS's order; the parts after them read none of their own. The cloths
+ * are the parts after hair, up to LAST_CLOTH. tests/render/human/lookB.test.ts pins both orders.
+ */
+export const HUMAN_ROLE_LAYERS = Object.freeze({
+  skin: 'skin', hair: 'hair', shirt: 'weave', trousers: 'twill', accent: 'leather',
+} as const satisfies Partial<Record<HumanRole, (typeof ATTIRE_LAYERS)[number]>>);
+const LAYERED = Object.keys(HUMAN_ROLE_LAYERS).length;
+const LAST_CLOTH = PART('accent');
 
 /** The eyes' white (the mockup's B). */
 export const EYE_WHITE = 0xe2dbd0;
@@ -415,7 +427,7 @@ int humanPart = clamp( int( vPart + 0.5 ), 0, ${SLOTS - 1} );
 int humanCard = clamp( int( vCard + 0.5 ), 0, 3 );
 // The attire layer's coordinates, in tiles of the set's metres: the part's UVs. Hair's strands run along its u, the
 // layer's along its v.
-vec2 humanSt = ( humanPart == 1 ? vUv.yx : vUv ) * uTile[ humanPart ];
+vec2 humanSt = ( humanPart == ${HAIR} ? vUv.yx : vUv ) * uTile[ humanPart ];
 vec2 humanGx = dFdx( humanSt );
 vec2 humanGy = dFdy( humanSt );
 vec3 humanQ0 = dFdx( - vViewPosition );
@@ -431,13 +443,13 @@ float humanNK = PART_NORMAL[ humanPart ];
 float humanH = 0.0;
 float humanGlint = 0.0;
 float humanAniso = 0.0;
-if ( humanPart == 0 ) {
+if ( humanPart == ${SKIN} ) {
 	// Skin: the person's colour (its undertone in it), the skin layer's roughness and normal, the light wrapped.
 	humanRough *= humanMapR;
 	humanSkinW = 1.0;
 	{${FACE}
 	}
-} else if ( humanPart == 1 ) {
+} else if ( humanPart == ${HAIR} ) {
 	// Hair: the hair layer in strands, darker at its edges, sculpted into clumps, with an anisotropic sheen.
 	humanC *= humanAlbedo.rgb * mix( 0.7, 1.0, smoothstep( 0.0, 0.03, vHem ) );
 	humanRough *= humanMapR;
@@ -447,7 +459,7 @@ if ( humanPart == 0 ) {
 	humanH += ridge * ${f(HAIR_RIDGE)};
 	humanAniso = ${f(HAIR_ANISOTROPY)};
 #endif
-} else if ( humanPart <= 4 ) {${CLOTH}
+} else if ( humanPart <= ${LAST_CLOTH} ) {${CLOTH}
 } else if ( humanPart == ${FEATURES} ) {
 	// The brows and the lash lines: MakeHuman's alpha cards, cut out. The lower lash lines go (look B has none).
 	if ( humanCard == 1 ) {

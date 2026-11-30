@@ -1,6 +1,6 @@
 # New people: MakeHuman bodies in the "stylised realism" look
 
-Date: 2026-11-30. Status: design, waiting for the owner's approval.
+Date: 2026-11-30. Status: approved by the owner on 2026-11-30. Stage 1 is built; the rulings made while building it are in "Stage 1 as built" at the end, and the text below is corrected where they changed it.
 
 ## Intent
 
@@ -37,6 +37,7 @@ I told the owner that B on today's bodies still reads as a toy, because the Quat
      - the code-built clips;
      - a curated set from Quaternius' **Universal Animation Library** 1 and 2 (CC0, the free standard downloads).
        - **No payment** (owner, 2026-11-30: "no payment for now"). A motion found only in a paid part is left out and reported.
+       - *As built (R11):* strafe (left and right), crawl and hoe are only in the paid parts, so they are left out. Walk backwards, look around, wave and point are code clips, and water is added as a farm motion.
    - **What it covers:**
      - **Stand:** idle, look around, talk, wave, point, cheer, defeat, sit down, sit, stand up.
      - **Move:** walk, walk backwards, strafe, jog, sprint, crouch idle and crouch walk (hide), crawl, jump, roll, climb, fall.
@@ -80,7 +81,7 @@ I told the owner that B on today's bodies still reads as a toy, because the Quat
 | Triangles per person, far LOD (LOD1) | same | **≤ 5k** |
 | The kit, gzipped | about 2.2 MB | **≤ 6 MB** |
 | The kit, raw | 3.76 MB | **≤ 14 MB** |
-| `public/characters/` (source GLBs, not deployed) | 7.6 MB | **≤ 25 MB** |
+| `public/characters/` plus `public/humans/` (source GLBs, not deployed) | 7.6 MB | **≤ 25 MB** |
 | Low preset: `base-noon` and `story` bench scenes, mean frame | — | **within +0.1 ms of main** |
 | Medium/High: the same scenes, mean frame | — | **within +1.0 ms of main**, no new long tasks over 50 ms |
 | Draws for 18 people | 18 + 1 face draw | **18** |
@@ -107,10 +108,12 @@ Every preset draws LOD0 within the people-detail distance and LOD1 beyond it. Th
    - the `Foot.*` IK bones, recomputed from the new legs so the feet land where the new legs reach.
 
    Scale tracks are dropped too, since the new bodies need no head or fist shrink.
+   - *As built:* only the pelvis track (`Body.position`) is kept, in hip heights (R15, R19). No foot tracks are recomputed: the body is grounded each frame by `groundBody` instead (R13, R16, R20, R29, R32).
    - **Why:** one set of clips drives 18 different heights and builds, and the bake stays the single place clips are made. three.js' `SkeletonUtils.retargetClip` may be used, or the same math written directly in `clips.ts`.
    - **The new skeleton's rest:** it is normalised to translation-only bones (identity rest rotations), so one retargeted clip fits every body.
    - **Source rigs:** the retarget takes any of them (the pack's, or the Universal Animation Library's) through a joint map onto our 23 joints.
      - Where a source's rest pose differs (an A-pose against the pack's), a per-bone shortest-arc alignment from our rest direction to the source's is applied.
+       - *As built:* only the eight limb joints align this way; every other joint inherits its parent's alignment (R18). The trunk is mapped by height share, not joint for joint (R30, R31).
      - Finger bones in a source are dropped; hands keep their relaxed pose.
 3. **One body per person:** 18 in the kit today, and 19 recipes with Hollis. `BODY_IDS` become person ids.
    - **Why:** MakeHuman's point is individual faces and builds. Sharing bodies brings back the clones.
@@ -134,8 +137,9 @@ Every preset draws LOD0 within the people-detail distance and LOD1 beyond it. Th
    - **Age, build and face:** follow today's body type, the cast spec (`2026-11-26-living-maze-design.md` §6.2) and the redesign's "Outside" column (§6.3). For example: Rook is an older head teacher, Wren a retired gardener, Arlo a young vet student, Bram a lumberjack, Cass a firefighter and Hollis the oldest-serving.
    - **Face shape:** MakeHuman's race sliders are set to agree with each person's existing skin tone.
    - **Caricature:** slight. Heads at about 1.00–1.08× realistic, a touch larger hands, and expressive brows. Tuned at the Bram gate.
-9. **Heights stay in today's band.** Everyone stands 1.70–1.80 m in Idle, with their eyes within 8 cm of `EYE_LINE`. People differ instead by build, shoulders, weight, age and face.
-   - **What stays:** one `SEAT`, one `EYE_LINE` and one `FACE_UP`, so the yard's seats, the talk camera and the story cameras are unchanged.
+9. **Heights stay in today's band.** Everyone stands 1.70–1.80 m in Idle, with their eyes 1.55–1.70 m up (R1). People differ instead by build, shoulders, weight, age and face.
+   - **What stays:** one `SEAT`, one `EYE_LINE` and one `FACE_UP`, each one constant shared by everyone.
+   - **What moves:** today's `EYE_LINE` (1.49 m) and `SEAT` (0.251 m) were measured on the pack's bodies, whose heads are big. Stage 2 re-measures both on the new bodies (R1, R14), and the yard's seats, the talk camera and the story cameras follow those constants.
    - *(my call: realistic 10–15 cm spreads would push per-person eye lines and seats into the story and yard code, outside this work, for little visible gain)*
 
 ## The design
@@ -150,7 +154,7 @@ Every preset draws LOD0 within the people-detail distance and LOD1 beyond it. Th
     - the pinned Blender and MPFB versions;
     - how to fetch the packs once into `.cache/makehuman/` (gitignored), namely makehuman_system_assets (CC0, 267 MB) and faceunits01 (CC0);
     - how to rebuild one person or all of them.
-- **Output:** one GLB per person in `public/characters/`, plus the existing `anims.glb`, and both LODs in each GLB. Each GLB holds:
+- **Output:** one GLB per person in `public/humans/` (R2), and the library's motions in `public/humans/motions/ual.glb`, beside the existing `public/characters/anims.glb`. Both LODs are in each GLB. `public/.assetsignore` keeps `public/humans/` off the deploy. Each GLB holds:
   - one skinned mesh per LOD on the 23-bone skeleton;
   - per-vertex `part` ids by material role;
   - UVs;
@@ -210,7 +214,7 @@ Every preset draws LOD0 within the people-detail distance and LOD1 beyond it. Th
    - **Build:** the pipeline, Bram's recipe, his GLB, the retargeted clips and look B.
    - **Show:** a dev page in the game (a new exhibit under `src/dev/exhibits/`) that draws the new Bram with the game's own renderer, kit, body shader and yard. It covers talking distance and the group view, afternoon, dusk and night, with life on.
      - The report sets those shots beside the mockup's "1 · Today" Bram, framed the same way.
-     - The stage-1 kit may hold Bram alone, as a dev-only kit; that's the builder's call.
+     - The stage-1 kit may hold Bram alone, as a dev-only kit; that's the builder's call. *As built (R25):* no kit; the dev page loads Bram's GLB and the motions directly.
      - *(my call: the owner approves the picture the game itself makes, and the retarget and look B are built once, in the game, not twice)*
    - **Report:** Bram's triangle counts (LOD0 and LOD1) and his share of the kit size.
    - **The owner approves the look:** head size, caricature, skin, hair and clothes. Their answers set the recipe defaults for the rest.
@@ -233,14 +237,14 @@ Every preset draws LOD0 within the people-detail distance and LOD1 beyond it. Th
 - **Licence:** every entry in `assets.lock.json` is CC0 and has a sha.
 - **Budgets:** triangles per LOD per person, kit size raw and gzipped, 18 draws.
 - **Retarget:**
-  - over every frame of every clip, each bone's world direction on the new rig is within 5° of the pack rig's;
+  - over every frame of every clip, each bone's world direction on the new rig is within 5° of the pack rig's (as built, the trunk joints are held instead to the source's trunk lean, within 1.5°: R30);
   - in Idle, the feet are on the ground within 1 cm;
-  - SitDown rests on `SEAT`;
+  - SitDown rests at a chair's height, 0.40–0.50 m, with both feet on the ground (R14; `SEAT` is re-measured in Stage 2);
   - crouch-walk's IK still reaches.
 - **Uniqueness:** no two people share a recipe's macro set.
 - **The motion library:**
   - every listed motion exists, and every motion retargets onto every body;
-  - in every key, no vertex strays more than 0.35 m from its main bone;
+  - in every key, no vertex's distance to its main bone changes by more than 0.10 m from its rest distance (a fixed 0.35 m fails at rest, since a shin is 0.45 m long);
   - in standing motions, the feet are within 1 cm of the ground;
   - crouch keeps the pelvis below 0.75 of hip height;
   - jump lifts the pelvis.
@@ -254,3 +258,32 @@ Every preset draws LOD0 within the people-detail distance and LOD1 beyond it. Th
 - **Retarget method:** `SkeletonUtils.retargetClip` or hand-written math.
 - **Hair shells:** how they're made, as long as they're opaque.
 - **Tuning:** the look B constants, starting from the mockup's numbers.
+
+## Stage 1 as built
+
+The rulings made while building Stage 1 that change or fill in this design, one line each. The R numbers are the ones the code and tests cite.
+
+- **R1:** Bram's eyes are 1.55–1.70 m up, not within 8 cm of `EYE_LINE` (1.49 m, from the pack's big heads). The 1.70–1.80 m height band holds, and Stage 2 re-measures `EYE_LINE` and `FACE_UP` on the new bodies, still one constant each.
+- **R2:** the new GLBs go under `public/humans/` (`bram.glb`, `motions/ual.glb`), not `public/characters/`, and `public/.assetsignore` lists `humans`, so they are never deployed and today's character files and tests stay untouched.
+- **R11:** no paid motions. Walk backwards, look around, wave and point are code clips; strafe left and right, crawl and hoe are only in paid parts and are left out; water is added to the farm work.
+- **R13:** feet are grounded at run time, after `applyHip`: a foot below the ground is lifted by a two-bone leg IK that keeps the knee's bend plane and the foot's turn, or the foot is pitched if the leg can't reach. Each body's contact points are measured once.
+- **R14:** Bram sits at a chair's height: the lowest hip or thigh vertex is 0.40–0.50 m up at the end of the sit, with both feet within 3 cm of the ground. `SEAT` and the world's seats are re-measured in Stage 2.
+- **R15:** `Body.position` is held in hip heights, in the clips and the normalised rest alike, and `applyHip` scales it by each body's own hip height.
+- **R16:** planting: when both feet float, the body drops by the lower foot's height, at most 6 cm, so a planted foot meets the ground. Airborne motions skip it.
+- **R17:** jog, sprint and run-carrying count as airborne (their feet leave the ground); the deaths stay grounded.
+- **R18:** only the eight limb joints (upper and lower arms and legs) align a source's rest pose by direction; every other joint takes its parent's alignment, so the torso, neck, head and shoulders are untouched.
+- **R19:** the pelvis track is re-based sideways onto our rest pelvis, so clips from different sources stand in the same place; its height stays the source's, in hip heights.
+- **R20:** the body has contact points too, on every fleshed bone except the shins and feet. A body below the ground is raised first, so it lies on the ground, not in it. The step is renamed `groundBody`.
+- **R21:** each motion has a ground mode: 'off' for fall (the game places the body in the air), 'lift' for jump, roll, climb, jog, sprint and run-carrying (kept out of the ground, never lowered), 'plant' for the rest.
+- **R22:** `groundBody`'s body pass is made cheap before it reaches the game: one transform per bone, a per-bone early-out, one matrix update per call. A standing or walking body transforms no contact points.
+- **R23:** look B's cloth and hair darken towards a per-vertex hem distance, worked out once per body on a welded copy, so UV seams aren't hems. The face paint is placed in MakeHuman's UV layout, which every body shares.
+- **R24:** the per-frame order is the mixer, then `applyHip`, then life, then `groundBody`. Grounding is last because life's sway moves the feet.
+- **R25:** the Stage 1 look page loads `/humans/bram.glb`, `/humans/motions/ual.glb` and two of the pack's files, with no kit. Its smoke check requires no shader error and no exception. GPU timing, including the cost of the brows' and lashes' cutout, moves to Stage 3; Stage 1 reports only draw calls and triangles.
+- **R26:** a pose guard: `restorePose` before the mixer update and `savePose` after it. three's mixer skips a write when its value hasn't changed, so without the guard last frame's edits would build up on held poses. The frame is restorePose, mixer update, savePose, applyHip, life, groundBody.
+- **R27:** the look page's views use its own times of day (afternoon, dusk, night). Live motion runs in the R26 order. For screenshots, each person is frozen at 40% of their clip, so the shots are the same every run.
+- **R28:** the branch is pushed only after the final whole-branch review and a leak scan of the whole branch, because the repo is public. The owner's gate report is kept outside the repo.
+- **R29:** 'plant' stands an upright body on its lower foot: the body moves up or down, at most 6 cm, until that foot meets the ground. The knees keep the clip's bend instead of the IK bending them further.
+- **R30:** the trunk (hips, abdomen, torso) is retargeted by height share along the spine, not joint for joint, so a long segment isn't tipped by a short one's turn. Bram's trunk leans as the source's does, within 1.5°.
+- **R31:** each trunk joint takes its twist from the source segment at the top of its span, so Bram's chest faces as the source's does. The shoulders follow the source's chest, so the upper arms stay on Bram's chest. The neck keeps its world turn.
+- **R32:** a fourth ground mode, 'settle' (the plant before R29: lower only, never raise), for the hurt motions that fall or rise, since R29's raise switched on and off in single keys there. Every 'plant' motion's ground offset changes by at most 1.5 cm from key to key at 30 keys a second; the farm `plant` motion is the one listed exception.
+- **R33:** `hurt`, the standing flinch, moves to 'plant': its ground offset changes by 0.22 cm at most from key to key. A switch from idle to hurt and back no longer jumps between ground modes. The other hurt motions stay on 'settle'.

@@ -653,9 +653,14 @@ export function retargetClip(clip: THREE.AnimationClip, src: SourceRig, map: Joi
  * it; applyHip scales it, groundBody's raise (ruling R20) and plant (ruling R16) move it, and none of it leaks into the
  * next frame. A second call of any step in one frame would apply it twice.
  *
- * Start a clip on the body (its first clipAction().play()) between restorePose and the update, never after the frame's
- * applyHip: the mixer keeps the value Body has when the clip is first bound as the rest it blends with, and there it
- * is the clean pose, in hip heights. Allocates nothing.
+ * Start or stop a clip on the body (its first clipAction().play(), or its stop()) only between restorePose and the
+ * update, never anywhere else in the frame. The mixer keeps the value Body has when the clip is first bound as the rest
+ * it blends with, and there it is the clean pose, in hip heights. A stop puts the joints only that clip drove back to
+ * their bound values, but after savePose the guard still holds the clip's pose: the next restorePose writes it back,
+ * nothing drives those joints any more, and they freeze in it.
+ *
+ * After any pose set outside the frame's update (mixer.setTime, say), call savePose before applyHip, so the guard keeps
+ * that pose and not the last update's (as src/dev/humanExhibit.ts freezeHuman does). Allocates nothing.
  */
 export function applyHip(rig: HumanRig): void {
   rig.bones.get('Body')!.position.multiplyScalar(rig.hipHeight);
@@ -735,9 +740,9 @@ const PLANT_MAX = 0.06;
  *   - 'plant' (ruling R29): a body standing clear of the ground is moved up or down, at most PLANT_MAX, onto its lower
  *     foot; one near the ground is settled, as 'settle' does.
  *   - 'settle' (ruling R32): the plant before R29, whatever the body's room: a body both of whose feet float is lowered
- *     by the lower foot's height, at most PLANT_MAX and never into the ground; nothing is raised. For the hurt motions,
- *     whose room jumps as a hand or a knee leaves the ground: 'plant' would switch to its raise there, a pop of 5 to 6
- *     cm in one key (getUp, dieForward).
+ *     by the lower foot's height, at most PLANT_MAX and never into the ground; nothing is raised. For the hurt motions
+ *     that fall or rise, whose room jumps as a hand or a knee leaves the ground: 'plant' would switch to its raise there,
+ *     a pop of 5 to 6 cm in one key (getUp, dieForward). The standing flinch, hurt, plants (ruling R33).
  *   - 'lift': no plant, for a body whose feet leave the ground.
  */
 export type PlantMode = 'plant' | 'settle' | 'lift';
@@ -976,10 +981,10 @@ function plantBody(rig: HumanRig, room: number, stand: boolean): void {
  *
  * First, always, a body any of whose flesh but the shins and feet is below the ground (lying, fallen, rolling,
  * kneeling) is raised by the deficit, so it lies on the ground, not in it (raiseBody). Then the body is planted as
- * `plant` says (PlantMode, plantBody): with 'plant' (the motions standing, moving and working on their feet), one
- * standing clear of the ground is moved up or down, at most PLANT_MAX, until its lower foot meets it (ruling R29); with
- * 'plant' or 'settle' (the hurt motions: ruling R32), one whose feet both float, and with 'plant' only near the ground,
- * is lowered by the lower foot's height, at most PLANT_MAX and never into the ground; 'lift' plants nothing. Then, always,
+ * `plant` says (PlantMode, plantBody): with 'plant' (the motions on their feet, hurt's flinch among them: ruling R33),
+ * one standing clear of the ground is moved up or down, at most PLANT_MAX, until its lower foot meets it (ruling R29);
+ * with 'plant' or 'settle' (the falls and rises: ruling R32), one whose feet both float, and with 'plant' only near the
+ * ground, is lowered by the lower foot's height, at most PLANT_MAX and never into the ground; 'lift' plants nothing. Then, always,
  * each foot still below the ground, by its contact points or its heel points (HumanFoot.heel), is lifted by that much
  * with a two-bone IK on its thigh and shin: the knee bends about its own hinge, the leg swings at the hip, and the foot
  * keeps its world turn, so it rises whole. A leg that can't reach (near straight) pitches its foot about the ankle

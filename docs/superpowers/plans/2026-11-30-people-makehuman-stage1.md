@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **As built:** ruling R2 moved this plan's outputs to `public/humans/` and `public/humans/motions/`: `public/characters/people/bram.glb` is `public/humans/bram.glb`, and `public/characters/motions/ual.glb` is `public/humans/motions/ual.glb`. The tasks below keep the old paths; the spec's "Stage 1 as built" section lists the rulings.
+
 **Goal:** Stage 1 builds Bram as a MakeHuman body in look B, with blink, jaw, gaze and life, and gives him the whole motion library (spec goal 7). He is drawn by the game's own renderer on a dev look page, next to today's Bram, so the owner can approve the look before the other 17 people are made.
 
 **Architecture:**
