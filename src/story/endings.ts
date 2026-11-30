@@ -101,9 +101,9 @@ export const ENDINGS: readonly EndingDef[] = Object.freeze<EndingDef[]>([
     secret: 'You had a bicycle shop by the river, with your name over the door. You were riding home in the rain when the road turned the wrong way.',
   },
   {
-    n: 12, name: 'Where the Gun Came From', kind: 'standard', after: 'ordinary', reveals: 'the first people brought the gun, and it is his', needs: [],
+    n: 12, name: 'Where the Gun Came From', kind: 'standard', after: 'ordinary', reveals: "the first people brought the gun, and it is Hollis's", needs: [],
     how: 'You helped Hollis remember who he is.',
-    secret: 'The first people brought the gun in, and it is his. He came to bring someone home, and he cannot remember who.',
+    secret: "The first people brought the gun in, and it is Hollis's. He came to bring someone home, and he cannot remember who.",
   },
   {
     n: 13, name: 'Following a Husk Home', kind: 'hard', after: 'ordinary', reveals: 'Husks are born inside the roots', needs: [],

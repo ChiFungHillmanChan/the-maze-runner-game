@@ -101,3 +101,16 @@ test("ending 9's secret says someone uses a false name, and never whose or what 
     expect(`${e.how} ${e.secret}`, `ending ${e.n}`).not.toMatch(/\b(Mara|Lena)\b/);
   }
 });
+
+test("a reveal that says he, his, she or her names the person first: ending 12's gun is Hollis's (UI-14)", () => {
+  // The card shows the reveal under the ending's name alone, and the book's secret under its how line: each must say whose.
+  expect(endingDef(12).reveals).toBe("the first people brought the gun, and it is Hollis's");
+  expect(endingDef(12).secret).toMatch(/^The first people brought the gun in, and it is Hollis's\. He came/);
+  const WHO = /\b(?:Hollis|Sol|Oren|Mara|maker|mother)\b/;
+  for (const d of ENDINGS) {
+    for (const text of [d.reveals, d.secret]) {
+      const at = text.search(/\b(?:he|his|him|she|her|hers)\b/i);
+      if (at >= 0) expect(text.slice(0, at), `ending ${d.n}: ${text}`).toMatch(WHO);
+    }
+  }
+});
