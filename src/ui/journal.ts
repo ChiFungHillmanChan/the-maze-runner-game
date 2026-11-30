@@ -117,6 +117,32 @@ export function fitDown(fits: (size: number) => boolean, max: number, floor: num
   return size;
 }
 
+/**
+ * A pane of `rows` rows that cannot scroll and does not fit even at its smallest size is laid on pages: one page first,
+ * shrunk as fitDown shrinks it, and only when that fails at the floor two pages from the top size again, then three,
+ * and so on. `fits(pages, size)` sets the pane to both and measures every page. A count that would split the rows as a
+ * smaller one does is passed over (twenty rows on six pages are four a page, which is five pages). Returns the pages
+ * and the size last set: the first that fit, or a row a page at the floor.
+ */
+export function fitPaged(
+  fits: (pages: number, size: number) => boolean, rows: number, max: number, floor: number, step: number,
+): { pages: number; size: number } {
+  let out = { pages: 1, size: floor };
+  for (let pages = 1; pages <= Math.max(1, rows); pages++) {
+    if (pages > 1 && Math.ceil(rows / Math.ceil(rows / pages)) !== pages) continue;
+    let fitted = false;
+    out = { pages, size: fitDown((size) => (fitted = fits(pages, size)), max, floor, step) };
+    if (fitted) break;
+  }
+  return out;
+}
+
+/** The page row `i` of `rows` is on, of `pages`: the rows in order, evenly, the last page the short one. */
+export const pageOfRow = (i: number, rows: number, pages: number): number => Math.floor(i / Math.max(1, Math.ceil(rows / pages)));
+
+/** The Endings tab's page line, where it is on more than one page: which page, and the key that turns it. */
+export const endingsPageLine = (page: number, pages: number): string => `Page ${page + 1}/${pages}  ·  R  next page`;
+
 /** The player's own marks: blue ink (tokens.css --c-pen), apart from the map's graphite and red pencil. */
 const INK = PAPER_INKS.pen;
 
@@ -227,6 +253,11 @@ export class Journal {
   private book: EndingsBook = {};
   private endingsKey = '';
   private endingsFitKey = '';
+  /** The Endings tab's rows as drawn, the pages they are laid on (fitEndings), the page on show, and its line. */
+  private endingRows: HTMLElement[] = [];
+  private endingsPages = 1;
+  private endingsPage = 0;
+  private readonly endingsPager: HTMLElement;
   /** Pages and pane size the hint text was last fitted to. */
   private fitKey = '';
   /** People and pane size the People tab's cards were last fitted to. */
@@ -286,6 +317,8 @@ export class Journal {
     };
     // The Missions tab's Pin buttons are drawn as HTML text, so one listener on the pane hears them all.
     this.panes.missions.addEventListener('click', this.onMissionsClick);
+    this.endingsPager = div(doc, 'endings-pager');
+    this.endingsPager.hidden = true;
     this.mapWrap = this.panes.map.appendChild(div(doc, 'journal-map-wrap'));
     this.mapWrap.append(this.canvas);
     // Beside the map, not in its box: over the map it would hide the grid's south-east corner at every zoom.
@@ -470,12 +503,17 @@ export class Journal {
 
   /**
    * The game loop is paused while drawing, so M and Esc are heard here. Q turns no tab: the pen needs the map. R
-   * re-centres the map, drawing or not (the debug reveal is Alt+R, ruling R12).
+   * re-centres the map, drawing or not (the debug reveal is Alt+R, ruling R12); on the Endings tab R turns its page,
+   * where the rows are on more than one.
    */
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (!this.isOpen || e.repeat) return;
     if (e.code === 'KeyR' && this.tab === 'map') {
       this.centre();
+      return;
+    }
+    if (e.code === 'KeyR' && this.tab === 'endings') {
+      if (this.endingsPages > 1) this.showEndingsPage((this.endingsPage + 1) % this.endingsPages, this.endingsPages);
       return;
     }
     if (this.drawing) {
@@ -674,24 +712,51 @@ export class Journal {
     if (this.tab === 'endings') this.fitEndings();
   }
 
-  /** The Endings tab, rebuilt only when the book changes. */
+  /** The Endings tab, rebuilt only when the book changes; its page line stands in the pane with the rows. */
   private drawEndings(): void {
     const key = JSON.stringify(this.book);
     if (key === this.endingsKey) return;
     this.endingsKey = key;
-    this.panes.endings.innerHTML = endingsHtml(bookRows(this.book));
+    const pane = this.panes.endings;
+    pane.innerHTML = endingsHtml(bookRows(this.book));
+    this.endingRows = Array.from(pane.querySelectorAll<HTMLElement>('.endings-row'));
+    pane.append(this.endingsPager);
   }
 
-  /** All twenty rows must be on show under pointer lock, so they shrink (--endings-fit) as the People tab's cards do. */
+  /**
+   * Every row must be readable under pointer lock, where nothing scrolls, so the rows shrink (--endings-fit) as the
+   * People tab's cards do. Where all twenty do not fit even at the smallest size they go on pages (fitPaged), each
+   * fitted, with a page line and R to turn. A found row is about seven lines, 140 px at full size: at 640x360 the pane
+   * is 516 x 296 px, three columns of the smallest type, and twenty such rows would need about 620 px; at 800x600
+   * (720 x 450) about 453. In touch mode the pane scrolls by finger: one page, at full size.
+   */
   private fitEndings(): void {
     const pane = this.panes.endings;
     const key = `${this.endingsKey}|${pane.offsetWidth}x${pane.offsetHeight}`;
     if (key === this.endingsFitKey) return;
     this.endingsFitKey = key;
-    fitDown((scale) => {
+    const onShow = this.endingsPage; // measuring shows each page in turn; the reader's page comes back after
+    const fits = (pages: number, scale: number): boolean => {
       pane.style.setProperty('--endings-fit', String(scale));
-      return pane.scrollHeight <= pane.clientHeight;
-    }, PEOPLE_FIT_MAX, peopleFitFloor(this.touch), PEOPLE_FIT_STEP);
+      for (let page = 0; page < pages; page++) {
+        this.showEndingsPage(page, pages);
+        if (pane.scrollHeight > pane.clientHeight) return false;
+      }
+      return true;
+    };
+    if (this.touch) fits(1, PEOPLE_FIT_MAX);
+    const pages = this.touch ? 1 : fitPaged(fits, this.endingRows.length, PEOPLE_FIT_MAX, PEOPLE_FIT_MIN, PEOPLE_FIT_STEP).pages;
+    this.showEndingsPage(Math.min(onShow, pages - 1), pages);
+  }
+
+  /** Shows the rows of `page` of `pages`, the others hidden, and the page line when there is more than one page. */
+  private showEndingsPage(page: number, pages: number): void {
+    this.endingsPage = page;
+    this.endingsPages = pages;
+    const rows = this.endingRows;
+    rows.forEach((row, i) => (row.hidden = pageOfRow(i, rows.length, pages) !== page));
+    this.endingsPager.hidden = pages === 1;
+    this.endingsPager.textContent = endingsPageLine(page, pages);
   }
 
   /**
