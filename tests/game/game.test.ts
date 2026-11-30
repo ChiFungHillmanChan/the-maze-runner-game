@@ -1475,6 +1475,16 @@ describe('the story wired in (Task 12)', () => {
     expect(loadSlot(r.kv, 3)?.story).toEqual(g.story);
   });
 
+  test('a Phase 3 save with the trial passed has its box set from that first session, on the day of the pass (SE-1, GM-7)', () => {
+    // readSave's migrateOutcomes ran before this mark, so migrateStory sets the box itself: the keypad needs no reload.
+    const old: SaveData = { ...startSave(5), cycle: 5 };
+    delete old.story;
+    becomeRunner(old.runner, 3, 25);
+    const g = rig({ save: old }).game;
+    expect(g.people.story.flags[mission('test')]).toBe(3);
+    expect(g.people.story.flags[F.boxSet]).toBe(3);
+  });
+
   // Two runs built: 0.4 s alone, once 1.1 s cold.
   test('each run builds its own beats (makeBeats once per Game): a second run starts with fresh ones', { timeout: 15_000 }, () => {
     const made: unknown[][] = [];
