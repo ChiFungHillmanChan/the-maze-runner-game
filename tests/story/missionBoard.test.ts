@@ -5,7 +5,7 @@ import { newPeople, setFlag } from '../../src/people/state';
 import { ENDING_NOS } from '../../src/story/endings';
 import { askFlag, MEMORY_PEOPLE, mission, type MissionId } from '../../src/story/ids';
 import {
-  EMPTY_TAB, missionBoard, missionCard, missionsTab, pinLine, pinnedCard, pinTarget, REQUESTS_SHOWN, starsText,
+  ANY_TIME, EMPTY_TAB, missionBoard, missionCard, missionsTab, pinLine, pinnedCard, pinTarget, REQUESTS_SHOWN, starsText,
   type BoardInput, type MissionBoardView, type WarningCardInput,
 } from '../../src/story/missionBoard';
 import {
@@ -47,6 +47,19 @@ describe('missionCard', () => {
       id: 'rescue', kind: 'main', stars: 3, title: 'Late from the maze', what: OBJECTIVES.rescue, where: 'Your zone',
       when: 'Late on a day you run', who: null, reward: null, at: null,
     });
+  });
+
+  test("every mission's card says by when: its own limit, or Any time with none (SP-11; the anti-goal on vague missions)", () => {
+    expect(ANY_TIME).toBe('Any time');
+    for (const m of MISSIONS) expect(missionCard(m).when, m.id).toBe(m.when ?? ANY_TIME);
+    expect(missionCard(def('rescue')).when).toBe('Late on a day you run');
+    for (const id of ['arrival', 'ready', 'code', 'meettove', 'falsename', 'giveback', 'memrook', 'oldcamp'] as const) {
+      expect(missionCard(def(id)).when, id).toBe('Any time');
+    }
+    // On the board: every mission card says when; a warning is a state, with none.
+    const v = missionBoard(input({ ...W5, 'ask.rook': 5 }, 6, { warnings: [REST] }));
+    expect([v.main?.when, v.requests[0]?.when, v.more[0]?.when]).toEqual(['Any time', 'Any time', 'Any time']);
+    expect(v.warnings[0]?.when).toBeNull();
   });
 
   test('a card with a place carries its prop id', () => {
@@ -311,6 +324,8 @@ describe('every mission is reachable on every branch (spec 17; SP-13)', () => {
           const tab = missionsTab(v, flags);
           expect(v.requests.length, `day ${day}`).toBeLessThanOrEqual(REQUESTS_SHOWN);
           expect(ids([...tab.cards, ...tab.more]).sort(), `day ${day}`).toEqual([...open].sort());
+          // No vague card (the spec's anti-goal): each says what to do, where, and by when.
+          for (const c of [...tab.cards, ...tab.more]) expect([c.what, c.where, c.when].every((t) => !!t), `${c.id} on day ${day}`).toBe(true);
           const html = missionsHtml(tab);
           for (const id of open) {
             expect(html.includes(`data-pin="${id}"`) || v.pinned === id, `${id} can be pinned from the tab on day ${day}`).toBe(true);

@@ -18,6 +18,7 @@ export interface MissionCard {
   /** What to do, in one plain line. */
   what: string;
   where: string;
+  /** By when: a mission's own limit, or ANY_TIME with none (SP-11). Null only on a warning, which is a state. */
   when: string | null;
   /** Who gives it, by name. */
   who: string | null;
@@ -68,7 +69,13 @@ export interface MissionBoardView {
 /** How many requests the board shows; the rest are listed in the Missions tab (`more`). */
 export const REQUESTS_SHOWN = 3;
 
-/** A mission's card. Its line adds the mission's book hint once that ending is in `book` (Wren's after ending 15). */
+/** What a card says for a mission with no time limit: the spec's anti-goal wants every card to say by when. */
+export const ANY_TIME = 'Any time';
+
+/**
+ * A mission's card. Its line adds the mission's book hint once that ending is in `book` (Wren's after ending 15), and a
+ * mission with no time limit says ANY_TIME.
+ */
 export function missionCard(def: MissionDef, book: EndingsBook = {}): MissionCard {
   const hint = def.bookHint;
   return {
@@ -78,7 +85,7 @@ export function missionCard(def: MissionDef, book: EndingsBook = {}): MissionCar
     title: def.title,
     what: hint && hasEnding(book, hint.ending) ? `${def.objective} ${hint.text}` : def.objective,
     where: def.where.label,
-    when: def.when,
+    when: def.when ?? ANY_TIME,
     who: def.who === undefined ? null : npcDef(def.who).name,
     reward: def.reward ?? null,
     at: def.where.at ?? null,

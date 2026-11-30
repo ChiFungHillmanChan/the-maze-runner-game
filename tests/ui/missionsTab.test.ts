@@ -85,6 +85,19 @@ test('an open request past the board\'s three is listed with its Pin button, and
   expect(pinned.indexOf('>Pinned<')).toBeGreaterThan(pinned.indexOf('Lio: the old truck'));
 });
 
+test("in the tab a mission with no time limit reads Any time after its place (SP-11)", () => {
+  const flags: Record<string, number> = { 'ask.rook': 5 };
+  for (const id of ['trailer', 'arrival', 'night1', 'place', 'test', 'firstrun', 'rescue', 'whisper'] as const) flags[mission(id)] = 4;
+  const html = missionsHtml(missionsTab(missionBoard({ flags, day: 6, book: {}, warnings: [], pin: null, today: null, tonight: null }), flags, GRAPH));
+  expect(html).toContain('<div class="journal-mission-where">Ewan, at the workshop · Any time</div>'); // ready, the main card
+  expect(html).toContain('<div class="journal-mission-where">Pinned to walls in the maze · Any time</div>'); // code, left off the board
+  expect(html).toMatch(/<div class="journal-mission-where">Zone [A-F] · the [^<]+ · Any time<\/div>/); // Rook's memory
+  // Every open card's place line ends with a when.
+  const places = html.split('<div class="journal-missions-head">')[0].match(/<div class="journal-mission-where">[^<]*<\/div>/g) ?? [];
+  expect(places).toHaveLength(3);
+  for (const p of places) expect(p).toMatch(/ · [^·<]+<\/div>$/);
+});
+
 test('the Missions tab says so when there is nothing to do', () => {
   expect(missionsHtml(EMPTY_TAB)).toContain('journal-empty');
   expect(missionsHtml(EMPTY_TAB)).not.toContain('Done');

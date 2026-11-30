@@ -117,7 +117,10 @@ export class MissionBoardPanel {
     this.body.replaceChildren(...parts);
   }
 
-  /** One card: its stars, title, who gives it, what, where, when and reward, then Pin (or Pinned). A warning has no pin. */
+  /**
+   * One card: its stars, title, who gives it, what, where, when and reward, then Pin (or Pinned). A mission's card always
+   * has a when (missionCard: its limit, or "Any time"); a warning has none, and no pin.
+   */
   private card(c: MissionCard, pinned: MissionId | null): HTMLElement {
     const doc = this.root.ownerDocument;
     const warning = c.kind === 'warning';

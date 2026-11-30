@@ -133,6 +133,18 @@ test('open shows the heading, the warnings, the main card, the request, then Tod
   expect(root.shown().join('\n')).not.toContain(NOTHING_ON_BOARD);
 });
 
+test("a mission with no time limit says so: the graph's cards read When: Any time (SP-11)", () => {
+  const { panel, root } = built();
+  const ready = missionCard(GRAPH.def('ready')), rook = missionCard(GRAPH.def('memrook'));
+  panel.open({ ...VIEW, main: ready, requests: [rook], pinned: 'ready' }, 'Day 6');
+  const whens = root.all().filter((e) => e.has('mission-card-when')).map((e) => e.textContent);
+  expect(whens).toEqual(['When: Any time', 'When: Any time']);
+  inOrder(root.shown(), [ready.title, ready.what, `Where: ${ready.where}`, 'When: Any time', rook.title, `Where: ${rook.where}`, 'When: Any time']);
+  // A mission with a limit keeps its own, and a warning, a state, has no When line.
+  panel.open(VIEW, 'Day 4');
+  expect(root.all().filter((e) => e.has('mission-card-when')).map((e) => e.textContent)).toEqual(['When: Late on a day you run']);
+});
+
 test('with no main card, NOTHING_ON_BOARD stands where it would be', () => {
   const { panel, root } = built();
   panel.open({ ...VIEW, main: null, pinned: null }, 'Day 4 · gates shut');
