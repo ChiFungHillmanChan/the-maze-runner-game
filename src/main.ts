@@ -521,6 +521,7 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
       },
       onEnding: (n, day) => book.record(n, day),
       book: () => book.get(),
+      onFreed: (who) => book.freed(who),
     },
   });
   graphics.attach(game.view); // Graphics changes apply to the run at once

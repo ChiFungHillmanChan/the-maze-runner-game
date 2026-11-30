@@ -191,6 +191,14 @@
   font: 600 13px var(--font-ui);
 }
 
+/* A finger's Close and Pin: 44 px, as the game's other touch buttons are, in the compact layout too (the board's body
+   scrolls, so the cards have the room). */
+.touch-mode .mission-board-close,
+.touch-mode .mission-card-pin {
+  min-width: 44px;
+  min-height: 44px;
+}
+
 .mission-board-close:hover,
 .mission-card-pin:hover {
   background: var(--c-button-hover);

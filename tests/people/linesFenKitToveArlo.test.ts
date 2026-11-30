@@ -280,19 +280,26 @@ describe('act lines and the rescue', () => {
   };
   /** The days a rescue can end on in these games: early in its window, just before the whisperers' act, mid Act 3, after Arlo comes up. */
   const RESCUE_DAYS = [15, 19, 25, 36];
+  /** A line for the one day Ivo lies at Juno's (UI-7): the day after the rescue's mission day, and no other. */
+  const isBedDay = (w: Cond | undefined): boolean =>
+    w?.since?.flag === mission('rescue') && w.since.days === 1 && w.within?.flag === mission('rescue') && w.within.days === 1;
 
   test('the reactions to the rescue are heard in the days after it ends, in whatever act that is, and then give way', () => {
     for (const id of GROUP) {
       const arrives = npcDef(id).arrivesOn ?? 1;
       for (const outcome of ['home', 'lost', 'left'] as const) {
-        const reactions = SCRIPTS[id].everyday.filter((l) => l.when?.rescue?.includes(outcome)).map((l) => l.text);
+        const all = SCRIPTS[id].everyday.filter((l) => l.when?.rescue?.includes(outcome));
+        const reactions = all.map((l) => l.text);
         expect(reactions.length, `${id}: ${outcome}`).toBeGreaterThan(0);
         for (const rescueDay of RESCUE_DAYS) {
           const days = playthrough(id, outcome, rescueDay);
           // Every reaction is heard, in the days after the end, or after the person comes up if that is later.
           const from = Math.max(rescueDay, arrives);
-          for (const text of reactions) {
-            expect(days.some((d) => d.line === text && d.day >= rescueDay), `${id}, ${outcome} on day ${rescueDay}: ${text}`).toBe(true);
+          for (const l of all) {
+            const heardOn = days.filter((d) => d.line === l.text).map((d) => d.day);
+            // A line that has Ivo in bed at Juno's is the day's on the one day he lies there, if the person has come by then (UI-7).
+            if (isBedDay(l.when)) expect(heardOn, `${id}, ${outcome} on day ${rescueDay}: ${l.text}`).toEqual(arrives <= rescueDay + 1 ? [rescueDay + 1] : []);
+            else expect(heardOn.some((d) => d >= rescueDay), `${id}, ${outcome} on day ${rescueDay}: ${l.text}`).toBe(true);
           }
           // And only then: none is heard more than five days on.
           for (const d of days) if (reactions.includes(d.line)) expect(d.day - from, `${id}, ${outcome} on day ${rescueDay}: day ${d.day}`).toBeLessThanOrEqual(5);
@@ -347,7 +354,7 @@ describe('act lines and the rescue', () => {
         const w = l.when!;
         expect(w.act, `${id}: ${l.text}`).toBeUndefined();
         expect(w.days, `${id}: ${l.text}`).toBeUndefined();
-        const bySince = w.within?.flag === mission('rescue') && w.within.days === 5;
+        const bySince = (w.within?.flag === mission('rescue') && w.within.days === 5) || isBedDay(w);
         const byArrival = arrives !== undefined && w.flag === `came.${id}` && w.within?.flag === `came.${id}` && w.within.days <= 5;
         expect(bySince || byArrival, `${id}: ${l.text}`).toBe(true);
       }
@@ -379,7 +386,7 @@ describe('act lines and the rescue', () => {
     const kit = SCRIPTS.kit;
     for (const l of kit.everyday.filter((x) => x.when?.rescue && x.when.rescue.some((o) => o !== 'none'))) {
       // A reaction waits for the rescue's end: its mission's day, a few days back at most (it once waited on the act).
-      expect(l.when!.within, 'a reaction waits for the rescue to end').toEqual({ flag: mission('rescue'), days: 5 });
+      expect(l.when!.within, 'a reaction waits for the rescue to end').toEqual({ flag: mission('rescue'), days: isBedDay(l.when) ? 1 : 5 });
     }
     expect(talkOf(kit, { phase: 'dusk', act: 2, flags: { ...met('kit'), 'ivo.hurt': 20 } }).lines.join(' ')).not.toMatch(/\bIvo\b/);
   });

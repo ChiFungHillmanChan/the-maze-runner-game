@@ -161,7 +161,10 @@ test('Settings on a desktop: "Mouse sensitivity" and the key tables', () => {
 test('Settings in touch mode: "Look sensitivity", and the thumbs and buttons instead of the keys', () => {
   expect(sensitivityLabel(true)).toBe('Look sensitivity');
   const touch = keyGroups(false, true);
-  expect(touch.map((g) => g.title)).toEqual(['Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'Game', 'Map pen', 'At the exit panel']);
+  expect(touch.map((g) => g.title)).toEqual([
+    'Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'Game', 'Map pen', 'At the exit panel',
+    'In the truck', "At the box's keypad", 'With the gun',
+  ]);
   const thumbs = TOUCH_CONTROLS;
   expect(thumbs.map((c) => c.keys)).toEqual(
     ['Left thumb', 'Right thumb', 'Crouch', 'Use', 'Use (hold)', 'Use (cookhouse)', 'Use (to the beat)', 'Tap a reply', '× (Leave)', 'Use (hidden)',

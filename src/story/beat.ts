@@ -4,6 +4,7 @@ import type { HuskMode } from '../core/husk';
 import type { RunState } from '../core/rules';
 import type { World } from '../core/world';
 import type { NpcId } from '../people/cast';
+import type { HuskOwner } from '../people/husks';
 import type { Spot } from '../people/places';
 import type { NpcPose } from '../people/routine';
 import type { RunnerSave } from '../people/runner';
@@ -156,6 +157,8 @@ export type StoryCue =
   | { kind: 'huskDown'; id: number }
   /** A short cut to black: a person shot at the exit is never shown falling (spec 10.6). */
   | { kind: 'cut' }
+  /** `who`'s Husk was shot at the exit: the endings book keeps it, so the journal can show what it held (spec 6.2). */
+  | { kind: 'freed'; who: HuskOwner }
   /**
    * An ending the story reaches (17, the newcomer): the game fades to its card and runs endingActions. `site` is where
    * its first-time movie is filmed (stage 10, story/movies), laid over the ending's own defaults.
