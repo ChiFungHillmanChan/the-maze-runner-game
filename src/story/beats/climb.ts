@@ -1,7 +1,7 @@
 import { isAlive } from '../../people/lives';
 import { hasFlag, setFlag } from '../../people/state';
-import type { Beat, StageCall, StoryCtx, StoryCue, StoryHud, StoryRules, StoryUse } from '../beat';
-import { FOOT, aimAt, climbDown, kitWatch, reachUp, slip, startClimb, stepClimb, type Climb } from '../climbRoute';
+import type { Beat, PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryRules, StoryUse } from '../beat';
+import { FOOT, aimAt, climbDown, kitWatch, reachUp, routeMarks, slip, startClimb, stepClimb, type Climb } from '../climbRoute';
 import { GARDEN_SPOT } from '../deep';
 import { SITE_REACH, climbSite } from '../deepSites';
 import { F, remembers } from '../ids';
@@ -41,6 +41,7 @@ const NO_RULES: Partial<StoryRules> = Object.freeze({});
 const NO_HUD: Partial<StoryHud> = Object.freeze({});
 const NO_USES: readonly StoryUse[] = Object.freeze([]);
 const NO_STAGE: readonly StageCall[] = Object.freeze([]);
+const NO_PROPS: readonly PropView[] = Object.freeze([]);
 
 const chalked = (c: StoryCtx): boolean => remembers(c.people.story.flags, 'kit');
 /** The route is offered: Kit remembers, it is day, and nobody is talking. */
@@ -57,6 +58,8 @@ export function climbBeat(): Beat {
   let topped = false;
   /** Seconds of breath still owed after a fall: the route is shut until they are up. */
   let winded = 0;
+  /** The route's prop, made once it is first shown. */
+  let chalk: readonly PropView[] | null = null;
 
   const off = (): void => {
     climb = null;
@@ -129,5 +132,10 @@ export function climbBeat(): Beat {
     rules: () => onWall,
     hud: () => (climb && !topped ? { meter: { label: GRIP, value: climb.grip } } : NO_HUD),
     stage: (c) => (climb && isAlive(c.people, 'kit') ? [{ id: 'kit', role: { kind: 'hold', spot: kitWatch(), motion: 'idle' } }] : NO_STAGE),
+    // Her chalk on the wall (render/deepProps' route): the marks and the two ledges, from the step she remembers.
+    props(c): readonly PropView[] {
+      if (!hasFlag(c.people, F.kitChalk)) return NO_PROPS;
+      return (chalk ??= [{ id: 'route', state: 'chalked', x: climbSite().x, z: routeMarks()[0].z, yaw: 0 }]);
+    },
   };
 }

@@ -127,7 +127,7 @@ test("stage 10: giving it back after the false name, the twenty movies' scenes, 
   for (const id of MOVIE_IDS) expect(SCENE_IDS, id).toContain(id);
   expect(SCENE_IDS).toContain('end6');
   expect(SCENE_IDS.slice(-20)).toEqual([...MOVIE_IDS]);
-  for (const prop of ['burrow', 'sleeper', 'heart', 'house', 'garden', 'sap']) expect(STORY_PROPS as readonly string[], prop).toContain(prop);
+  for (const prop of ['burrow', 'sleeper', 'heart', 'house', 'garden', 'sap', 'route']) expect(STORY_PROPS as readonly string[], prop).toContain(prop);
   expect([F.kitChalk, F.solNote, F.fenTrack, F.pellWay]).toEqual(['kit.chalk', 'sol.note', 'fen.track', 'pell.way']);
   for (const flag of [F.kitChalk, F.solNote, F.fenTrack, F.pellWay, 'm.giveback']) expect(isFlagName(flag), flag).toBe(true);
 });

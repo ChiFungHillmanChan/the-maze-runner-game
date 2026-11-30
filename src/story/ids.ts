@@ -42,6 +42,8 @@ export const STORY_PROPS = [
   'shaft', 'cage', 'stone', 'slab', 'trap', 'core', 'socket', 'timber', 'beyond', 'tube', 'husk21', 'keepsake', 'roots', 'box', 'part',
   // The deep (stage 10): the burrow and its sleepers, the heart, the maker's house, the garden from above and the sap root.
   'burrow', 'sleeper', 'heart', 'house', 'garden', 'sap',
+  // Kit's chalked route up the north wall (ending 14's climb, spec 10.3).
+  'route',
 ] as const;
 export type StoryPropId = (typeof STORY_PROPS)[number];
 

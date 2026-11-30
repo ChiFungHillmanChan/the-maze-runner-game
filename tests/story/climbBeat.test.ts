@@ -2,11 +2,11 @@ import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { killNpc } from '../../src/people/lives';
 import { livePeople, newPeople, setFlag, snapshotPeople, type PeopleState } from '../../src/people/state';
-import type { StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../../src/story/beat';
+import type { PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../../src/story/beat';
 import {
   CLIMB, CLIMB_DOWN, GRIP, KIT_CHALK, KIT_DUSK, KIT_FALL, KIT_LEDGE, KIT_SLIP, KIT_START, REACH_FOR, WINDED, climbBeat,
 } from '../../src/story/beats/climb';
-import { FOOT, ROUTE, TOP, kitWatch, lookAt, perchOf } from '../../src/story/climbRoute';
+import { FOOT, ROUTE, TOP, kitWatch, lookAt, perchOf, routeMarks } from '../../src/story/climbRoute';
 import { GARDEN_SPOT } from '../../src/story/deep';
 import { climbSite } from '../../src/story/deepSites';
 import { F, mission } from '../../src/story/ids';
@@ -26,6 +26,7 @@ interface Out {
   rules: Partial<StoryRules>;
   hud: Partial<StoryHud>;
   stage: readonly StageCall[];
+  props: readonly PropView[];
 }
 
 /**
@@ -50,7 +51,7 @@ function rig(flags: Record<string, number> = { [mission('memkit')]: 5 }, people:
       const cues: StoryCue[] = [];
       beat.step(c, inputs, cues);
       for (const cue of cues) if (cue.kind === 'place') Object.assign(r.player, { x: cue.spot.x, z: cue.spot.z, yaw: cue.spot.yaw });
-      r.last = { cues, uses: beat.uses!(c), rules: { ...beat.rules!(c) }, hud: beat.hud!(c), stage: beat.stage!(c) };
+      r.last = { cues, uses: beat.uses!(c), rules: { ...beat.rules!(c) }, hud: beat.hud!(c), stage: beat.stage!(c), props: beat.props!(c) };
       return r.last;
     },
     /** The height the rules hold the eye above the ground now, or null off the wall. */
@@ -116,6 +117,16 @@ test('once Kit remembers, one toast names her route, and kit.chalk is set', () =
   expect(r.people.story.flags[F.kitChalk]).toBe(6);
   expect(r.step().cues).toEqual([]);
   expect(r.step('night').cues).toEqual([]);
+});
+
+test("her chalk is on the wall from the step she remembers, by day and by night, on the wall or off it: the route's prop at the foot of its line, on the wall's face", () => {
+  const r = rig();
+  const chalk: PropView = { id: 'route', state: 'chalked', x: site.x, z: routeMarks()[0].z, yaw: 0 };
+  expect(r.step().props).toEqual([chalk]);
+  expect(r.step('night').props).toEqual([chalk]);
+  r.step();
+  expect(r.step('day', [climb]).props).toEqual([chalk]);
+  expect(rig({}).step().props).toEqual([]); // before Kit remembers there is no route to see
 });
 
 test('by day the climb is offered at her spot; at dusk, at night (the exit night with them), in a talk, or before Kit remembers, it is not', () => {

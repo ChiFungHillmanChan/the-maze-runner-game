@@ -722,6 +722,25 @@ describe('StoryPropsView', () => {
     v.dispose();
   });
 
+  test("ending 14's climb: Kit's route is one draw on the plain material, with no shadow draw, no glow and no light; gone when the story stops naming it", () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    v.apply([deep('route', 'chalked')]);
+    const shown = meshes(scene);
+    expect(shown.map((m) => m.name)).toEqual(['story-route']);
+    expect([shown[0].castShadow, shown[0].material === (v as unknown as { plain: THREE.Material }).plain]).toEqual([false, true]);
+    const cost = drawCost(scene);
+    expect([cost.draws, cost.casting]).toEqual([1, 0]);
+    expect(cost.triangles).toBeLessThanOrEqual(DEEP_TRIS.route);
+    expect(scene.getObjectByName('storyProp-route')!.getObjectByName('storyGlow')).toBeUndefined();
+    expect(lightsOf(scene)).toHaveLength(1); // the trap's, and no other
+    v.apply([deep('route', 'rubbed')]); // a state it has no look for
+    expect(meshes(scene)).toHaveLength(0);
+    v.apply([]);
+    expect(meshes(scene)).toHaveLength(0);
+    v.dispose();
+  });
+
   test('stage 10: a deep prop in a state it has no look for shows nothing, and a state named like an Object method is not a state', () => {
     const scene = new THREE.Scene();
     const v = new StoryPropsView(scene);
@@ -739,7 +758,7 @@ describe('StoryPropsView', () => {
     const parts = partsMaterial();
     const states: readonly (readonly [PropView['id'], string])[] = [
       ['burrow', 'on'], ['sleeper', 'asleep'], ['sleeper', 'stirring'], ['heart', 'alive'], ['heart', 'given'], ['heart', 'dead'],
-      ['house', 'dark'], ['house', 'lit'], ['house', 'door'], ['garden', 'on'], ['sap', 'weeping'],
+      ['house', 'dark'], ['house', 'lit'], ['house', 'door'], ['garden', 'on'], ['sap', 'weeping'], ['route', 'chalked'],
     ];
     for (const [id, state] of states) {
       v.apply([deep(id, state)]);
