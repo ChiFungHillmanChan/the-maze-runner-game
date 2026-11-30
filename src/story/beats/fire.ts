@@ -3,11 +3,12 @@ import { DIRS, SIDE_UNIT, WALL_FACE, anchorOf, canPass, cellCenter } from '../..
 import { segmentClear } from '../../core/los';
 import { coreDoorSide } from '../../core/sealed';
 import { hasFlag, setFlag, type Stores } from '../../people/state';
-import { completeMission } from '../missions';
+import { completeMission, missionStatus } from '../missions';
 import type { Spot } from '../../people/places';
-import type { Beat, HuskView, PropView, StoryCtx, StoryCue, StoryUse } from '../beat';
+import type { Beat, HuskView, PropView, StoryCtx, StoryCue, StoryTarget, StoryUse } from '../beat';
 import { F, mission } from '../ids';
 import { trapCellOk } from '../sites';
+import { aim, personTarget, targetSlot } from '../targets';
 
 // The fire beat (C19-C21): Ewan builds a trap and a firebrand; at night the trap, set in a dead end and lit, lures a Husk,
 // which burns; its core is carried to the core door's socket, which opens the sealed zone. The firebrand drives Husks back.
@@ -119,7 +120,34 @@ function itemsLine(c: StoryCtx): string | null {
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 
+/**
+ * The guide's places for the fire (story/targets), kept by the beat and written afresh in place: Ewan's, and the socket's,
+ * worked out once a world (it never moves in a run).
+ */
+interface FireTargets {
+  readonly ewan: StoryTarget;
+  readonly socket: StoryTarget;
+  socketOf: StoryCtx['world'] | null;
+}
+
+/**
+ * For the guide: Ewan, to ask for the trap, while getting ready is open; then the core door's socket, once the
+ * whisperers have told of it and until the door is open. Null otherwise.
+ */
+function fireTarget(c: StoryCtx, t: FireTargets): StoryTarget | null {
+  const flags = c.people.story.flags, day = c.tp.day;
+  if (missionStatus('ready', flags, day) === 'open') return personTarget(c, 'ewan', t.ewan);
+  if (missionStatus('kill', flags, day) !== 'open' || c.run.coreDoorOpen || !hasFlag(c.people, mission('whisper'))) return null;
+  if (t.socketOf !== c.world) {
+    const at = socketSite(c.world).at;
+    aim(t.socket, at.x, at.z, 'socket');
+    t.socketOf = c.world;
+  }
+  return t.socket;
+}
+
 export function makeFireBeats(): Beat[] {
+  const targets: FireTargets = { ewan: targetSlot('ready'), socket: targetSlot('kill'), socketOf: null };
   // What the beat waits on between frames: the scene it asked for, the seconds to the next lure and to the next swing.
   // None of it is kept in a save; a scene or a swing is over before a save is made.
   let scene: { id: 'huskBurns'; husk: number } | { id: 'coreDoor' } | null = null;
@@ -274,7 +302,7 @@ export function makeFireBeats(): Beat[] {
     },
 
     hud(c) {
-      return { items: itemsLine(c) };
+      return { items: itemsLine(c), target: fireTarget(c, targets) };
     },
   };
   return [beat];

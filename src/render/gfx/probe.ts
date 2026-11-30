@@ -4,6 +4,8 @@ import { probeCardRequested, type ProbeCard } from '../../dev/probeCard';
 import { buildGrass, type GrassUniforms } from '../base/grass';
 import { buildTree, type TreeShape } from '../base/trees';
 import { HuskHerd, type HerdFigure } from '../husk/herd';
+import { HuskMotion } from '../husk/pure/motionDriver';
+import { idlePhase } from '../husk/pure/rig';
 import { applyGraphics } from '../scene';
 import { applySky, skyAt } from '../sky';
 import { FRAME_FIT_MS, GPU_FIT_MS, autoCap, classifyRenderer, frameMs, medianMs, type Measured } from './auto';
@@ -35,7 +37,9 @@ import { sessionSurfaces } from './surfaces';
  * computer the heavier one would burn. Bump this whenever what the test draws changes its cost materially (a new
  * kind of thing in the scene, a change of how much of it); leave it for a change that does not move the time.
  */
-export const PROBE_LOOK = 3; // 2: R6-9, the card layer and the blended sheet (gfx/probeParts); 3: B9, the herd of PROBE_HUSKS Husks
+// 2: R6-9, the card layer and the blended sheet (gfx/probeParts); 3: B9, the herd of PROBE_HUSKS Husks; 4: lane huskrig,
+// the herd posed from its joint texture (the fetch the game pays, a walk mid-stride).
+export const PROBE_LOOK = 4;
 
 /** The graphics chip's name: the unmasked renderer when the browser shows it, else the plain one, else ''. Never throws. */
 export function rendererString(r: THREE.WebGLRenderer): string {
@@ -267,14 +271,30 @@ export const PROBE_HUSKS = 6;
 const EYE_AT = { x: 4, y: 1.7, z: 30 } as const;
 const HUSK_AT: readonly (readonly [distance: number, side: number])[] = [[4, 0.8], [8.8, 1], [13.6, -1], [18.4, -0.6], [21.2, 0.6], [24, 0]];
 /**
- * The six standing figures of the test's herd (B9): on the corridor's floor, each facing the camera (a Husk faces local -z, so
- * its yaw is atan2(-dx, -dz) of the way to the eye), shown, bodies up (bodyY 0), cores full, arms down, and a clock apiece
- * 1.1 s on from the last so the pulses differ. Made once: the herd reads them each frame, and the probe allocates nothing.
- * The herd is told no eye (the probe never calls its Aware.eye), so it culls nothing and packs all of them.
+ * Figure i's pose (lane huskrig): a walk mid-stride, as the game's motion makes it (pure/motionDriver.ts' HuskMotion, seeded
+ * as a pool's figure i is, idlePhase(i)): the patrol played hard, then 30 + 7i frames of 1/60 s at the patrol's 2 m/s, so
+ * the six stand at different points of the stride. Copied into an array of its own; deterministic (no clock, no random).
+ */
+function walkPose(i: number): Float32Array {
+  const m = new HuskMotion(idlePhase(i));
+  m.play('patrol', true);
+  for (let k = 0; k < 30 + 7 * i; k++) m.update(1 / 60, 2 / 60, 0);
+  return Float32Array.from(m.packed);
+}
+
+/**
+ * The six figures of the test's herd (B9): on the corridor's floor, each facing the camera (a Husk faces local -z, so its
+ * yaw is atan2(-dx, -dz) of the way to the eye), shown, bodies up (bodyY 0), cores full, arms down (unread with a pose), a
+ * clock apiece 1.1 s on from the last so the pulses differ, and each walking mid-stride (walkPose), so Auto pays the
+ * joint fetch the game pays. Made once: the herd reads them each frame, and the probe allocates nothing. The herd is told
+ * no eye (the probe never calls its Aware.eye), so it culls nothing and packs all of them.
  */
 export const PROBE_FIGURES: readonly HerdFigure[] = HUSK_AT.map(([distance, side], i): HerdFigure => {
   const x = EYE_AT.x + side, z = EYE_AT.z - distance;
-  return { shown: true, x, z, yaw: Math.atan2(-(EYE_AT.x - x), -(EYE_AT.z - z)), bodyY: 0, armL: 0, armR: 0, core: 1, clock: Math.round(i * 11) / 10 };
+  return {
+    shown: true, x, z, yaw: Math.atan2(-(EYE_AT.x - x), -(EYE_AT.z - z)), bodyY: 0, armL: 0, armR: 0, core: 1, clock: Math.round(i * 11) / 10,
+    pose: walkPose(i),
+  };
 });
 
 /** The tree's shape: the forest's commonest, the one buildForest stands the most of (trees.ts's mix). */

@@ -438,3 +438,16 @@ test('the tour ends at dusk and lets Rook go; a dusk save with the tour unfinish
     expect(out.cues.filter((c) => c.kind === 'say'), phase).toEqual([]);
   }
 });
+
+test("the guide's place while the arrival is open is Rook where he stands, in the beat's own target, rewritten each step (guide review M6)", () => {
+  const beats = makeOpeningBeats();
+  const r = rig({ rook: { x: SPAWN.x + 4, z: SPAWN.z } });
+  setFlag(r.people, mission('trailer'), 1);
+  expect(missionStatus('arrival', r.people.story.flags, 1)).toBe('open');
+  const first = step(beats, r).hud.target!;
+  expect(first).toEqual({ x: SPAWN.x + 4, z: SPAWN.z, label: 'Rook', mission: 'arrival' });
+  r.rook = { x: SPAWN.x + 6, z: SPAWN.z + 1 };
+  const next = step(beats, r).hud.target!;
+  expect(next).toBe(first); // no new target a step
+  expect(next).toEqual({ x: SPAWN.x + 6, z: SPAWN.z + 1, label: 'Rook', mission: 'arrival' });
+});

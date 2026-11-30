@@ -6,16 +6,19 @@ import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferG
 import {
   BURY, CORE_AT, CORE_COLOR, CORE_R, HUSK_H, LIGHT_AT, NECK_Y, SH_X, SH_Y, TILE_ROOT, TILE_STONE,
 } from '../../../src/render/husk/pure/frame';
+import { JOINTS, PART } from '../../../src/render/husk/pure/joints';
 import { huskShape } from '../../../src/render/husk/shape';
+import { loadMotionMockup } from './motionMockup';
 
 const MOCKUP = new URL('../../../docs/superpowers/specs/2026-11-26-real-world-graphics/mockup-husks.html', import.meta.url);
 
 /**
- * The mockup's module script, run from its source with THREE, mergeGeometries, mergeVertices and RoundedBoxGeometry passed in:
- * its helpers from `function mulberry32` to the end of `function noise3`, and its geometry from `const CORE_AT` to `const HUSK_INFO`.
- * (The file's first `function mulberry32` is the painters' script's: the slices start at the module script.)
+ * The look C mockup's module script, run from its source with THREE, mergeGeometries, mergeVertices and RoundedBoxGeometry
+ * passed in: its helpers from `function mulberry32` to the end of `function noise3`, and its geometry from `const CORE_AT` to
+ * `const HUSK_INFO`. (The file's first `function mulberry32` is the painters' script's: the slices start at the module script.)
+ * Today's figure (before lane huskrig) was this one vertex for vertex, so its triangles are today's.
  */
-function loadMockup(): { huskC: () => { stone: THREE.BufferGeometry; root: THREE.BufferGeometry } } {
+function loadLookMockup(): { huskC: () => { stone: THREE.BufferGeometry; root: THREE.BufferGeometry } } {
   const html = readFileSync(MOCKUP, 'utf8');
   const mod = html.slice(html.indexOf('<script type="module">'));
   const helpers = mod.slice(mod.indexOf('function mulberry32'), mod.indexOf('const gauss'));
@@ -24,8 +27,8 @@ function loadMockup(): { huskC: () => { stone: THREE.BufferGeometry; root: THREE
   return run(THREE, mergeGeometries, mergeVertices, RoundedBoxGeometry);
 }
 
-const mockup = loadMockup();
-const theirs = mockup.huskC();
+/** The motion mockup's figure: huskC re-rigged into its 13 parts, each part's stone and root merged (its Parts.build). */
+const motion = loadMotionMockup(), theirs = motion.huskC();
 
 const expectClose = (a: ArrayLike<number>, b: ArrayLike<number>, eps: number) => {
   expect(a.length).toBe(b.length);
@@ -40,39 +43,55 @@ const bounds = (...gs: THREE.BufferGeometry[]) => {
   for (const g of gs) { g.computeBoundingBox(); b.union(g.boundingBox as THREE.Box3); }
   return b;
 };
+/** Attribute `name` of `g`'s vertices in part `p`, in order. */
+function ofPart(g: THREE.BufferGeometry, name: string, p: number): number[] {
+  const a = g.getAttribute(name), part = g.getAttribute('aPart'), out: number[] = [];
+  for (let i = 0; i < a.count; i++) if (part.getX(i) === p) for (let c = 0; c < a.itemSize; c++) out.push(a.array[i * a.itemSize + c]);
+  return out;
+}
 
-test('the stone and the root are the mockup\'s huskC(), vertex for vertex', () => {
+/** Today's figure, look C (stage 5 Task 5, unrigged into parts): its stone's and root's triangles, and the core's 180 and the halo's 2. */
+const today = loadLookMockup().huskC(), TODAY = { stone: 4168, root: 3338, core: 180, halo: 2, all: 7688 } as const;
+/** The figure in 13 parts (lane huskrig): the motion mockup's. */
+const RIGGED = { stone: 4168, root: 2570, core: 180, halo: 2, all: 6920 } as const;
+
+test('each of the 13 parts\' stone and root is the motion mockup\'s huskC part, vertex for vertex, in figure rest space', () => {
   const ours = huskShape();
-  for (const [k, tile] of [['stone', TILE_STONE], ['root', TILE_ROOT]] as const) {
-    expectClose(ours[k].getAttribute('position').array, theirs[k].getAttribute('position').array, 1e-6);
-    expectClose(ours[k].getAttribute('normal').array, theirs[k].getAttribute('normal').array, 1e-6);
-    expectClose(ours[k].getAttribute('uv').array, scaled(theirs[k].getAttribute('uv').array, tile), 1e-6);
-    expect([...ours[k].getAttribute('aRig').array]).toEqual([...theirs[k].getAttribute('aRig').array]);
-  }
-});
-
-test('it is look C\'s figure: stone 4,168 and root 3,338 triangles, core 180, halo 2 (7,688 in all)', () => {
-  const s = huskShape();
-  expect(tris(s.stone)).toBe(4168);
-  expect(tris(s.root)).toBe(3338);
-  expect(tris(s.core)).toBe(180);
-  expect(tris(s.halo)).toBe(2);
-  expect(tris(s.stone) + tris(s.root) + tris(s.core) + tris(s.halo)).toBe(7688);
-});
-
-test('every vertex carries a rig: parts 0, ±1 and 2, weights and creep in range', () => {
-  const s = huskShape();
-  const seen = new Set<number>();
-  for (const g of [s.stone, s.root]) {
-    const a = g.getAttribute('aRig');
-    expect(a.itemSize).toBe(4);
-    for (let i = 0; i < a.count; i++) {
-      seen.add(a.getX(i));
-      expect(a.getY(i)).toBeGreaterThanOrEqual(0); expect(a.getY(i)).toBeLessThanOrEqual(1);
-      expect(a.getZ(i)).toBeGreaterThanOrEqual(0); expect(a.getZ(i)).toBeLessThanOrEqual(1);
+  expect(Object.keys(theirs).sort()).toEqual([...JOINTS].sort());
+  for (const name of JOINTS) {
+    for (const [k, tile] of [['stone', TILE_STONE], ['root', TILE_ROOT]] as const) {
+      const want = theirs[name][k];
+      if (want === undefined) {
+        expect(ofPart(ours[k], 'position', PART[name]), `${name} has no ${k}`).toEqual([]);
+        continue;
+      }
+      expectClose(ofPart(ours[k], 'position', PART[name]), want.getAttribute('position').array, 1e-6);
+      expectClose(ofPart(ours[k], 'normal', PART[name]), want.getAttribute('normal').array, 1e-6);
+      expectClose(ofPart(ours[k], 'uv', PART[name]), scaled(want.getAttribute('uv').array, tile), 1e-6);
     }
   }
-  expect([...seen].sort()).toEqual([-1, 0, 1, 2]);
+  expect([theirs.pelvis.root, theirs.head.root]).toEqual([undefined, undefined]); // the pelvis and the head are bare stone
+});
+
+test('triangles a figure: today\'s, measured from the look C mockup today\'s figure was, and the rigged one\'s, at most 1.25 times it', () => {
+  const s = huskShape();
+  expect([tris(today.stone), tris(today.root)]).toEqual([TODAY.stone, TODAY.root]);
+  expect([tris(s.stone), tris(s.root), tris(s.core), tris(s.halo)]).toEqual([RIGGED.stone, RIGGED.root, RIGGED.core, RIGGED.halo]);
+  expect(TODAY.stone + TODAY.root + TODAY.core + TODAY.halo).toBe(TODAY.all);
+  expect(RIGGED.stone + RIGGED.root + RIGGED.core + RIGGED.halo).toBe(RIGGED.all);
+  expect(RIGGED.all).toBeLessThanOrEqual(TODAY.all * 1.25);
+});
+
+test('every vertex carries its part: aPart a float, one of the 13 JOINTS indices, and every part has stone', () => {
+  const s = huskShape();
+  for (const g of [s.stone, s.root]) {
+    expect(Object.keys(g.attributes).sort()).toEqual(['aPart', 'normal', 'position', 'uv']); // the rig's aRig and the creep's aT are gone
+    const a = g.getAttribute('aPart');
+    expect(a.itemSize).toBe(1);
+    expect(a.array).toBeInstanceOf(Float32Array);
+    for (let i = 0; i < a.count; i++) expect(Number.isInteger(a.getX(i)) && a.getX(i) >= 0 && a.getX(i) < 13, `${i}`).toBe(true);
+  }
+  for (const name of JOINTS) expect(ofPart(s.stone, 'aPart', PART[name]).length, name).toBeGreaterThan(0);
 });
 
 test('it stands HUSK_H tall on its feet, under 1.2 m wide (husk.test.ts\'s bounds)', () => {

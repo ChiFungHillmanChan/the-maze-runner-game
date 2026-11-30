@@ -1,11 +1,20 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, vi } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { MapMemory } from '../../src/core/mapMemory';
 import { newRun } from '../../src/core/rules';
-import { CELL_COUNT, cellCenter, edgeCells } from '../../src/core/grid';
+import { CELL_COUNT, cellCenter, edgeCells, edgeCenter } from '../../src/core/grid';
+import { isYard } from '../../src/core/sectors';
+import { wallsAt } from '../../src/core/timeline';
 import { nextNight } from '../../src/core/schedule';
 import { createWorld } from '../../src/core/world';
 import { GameUi, type MapKnowledge, type UiRun } from '../../src/game/gameUi';
+import { whereText, type DutyGuideView, type Guide } from '../../src/game/guide';
+import { guidePath } from '../../src/game/guidePath';
+import type { StoryHud } from '../../src/story/beat';
+import { stationSpot } from '../../src/people/duties';
+import { TASKS, type StepAt } from '../../src/people/tasks';
+import type { GuidePoint } from '../../src/render/guideTrail';
 import { boardView, type BoardView } from '../../src/people/board';
 import { movedLastNight, rotaFor } from '../../src/people/rota';
 import { livePeople, newPeople } from '../../src/people/state';
@@ -24,16 +33,31 @@ const fakes = vi.hoisted(() => {
   class Hud {
     static last: Hud;
     readonly toasts: (string | null)[] = [];
+    /** The last update's state. */
+    state: Record<string, unknown> = {};
     constructor() {
       Hud.last = this;
     }
     update(s: { toast: string | null }): void {
       this.toasts.push(s.toast);
+      this.state = s;
     }
   }
   class Touch {
     setUse(): void {}
     setCrouched(): void {}
+  }
+  /** The task panel: no task runs, and the Today card takes it or lets it go (each call recorded). */
+  class Task {
+    static last: Task;
+    readonly state = null;
+    readonly absorbed: boolean[] = [];
+    constructor() {
+      Task.last = this;
+    }
+    absorb(on: boolean): void {
+      this.absorbed.push(on);
+    }
   }
   /** The Chart House board's panel: the lines it was last opened on, and how often it was opened. */
   class Board {
@@ -92,13 +116,13 @@ const fakes = vi.hoisted(() => {
     }
     setTouch(): void {}
   }
-  return { Stub, Hud, Touch, Board, Journal, Mini };
+  return { Stub, Hud, Touch, Task, Board, Journal, Mini };
 });
 
 vi.mock('../../src/ui/hud', async (orig) => ({ ...(await orig<object>()), Hud: fakes.Hud }));
 vi.mock('../../src/ui/touchControls', async (orig) => ({ ...(await orig<object>()), TouchSource: fakes.Touch }));
 vi.mock('../../src/ui/miniMap', async (orig) => ({ ...(await orig<object>()), MiniMap: fakes.Mini }));
-vi.mock('../../src/ui/taskHud', async (orig) => ({ ...(await orig<object>()), TaskHud: fakes.Stub }));
+vi.mock('../../src/ui/taskHud', async (orig) => ({ ...(await orig<object>()), TaskHud: fakes.Task }));
 // boardLines is the real one, counted, so a test can see when the board's lines are made.
 vi.mock('../../src/ui/chartBoard', async (orig) => {
   const real = await orig<typeof import('../../src/ui/chartBoard')>();
@@ -111,13 +135,13 @@ vi.mock('../../src/ui/overlays', async (orig) => ({ ...(await orig<object>()), P
 
 const TP: TimePoint = { day: 1, phase: 'day', t: 10 };
 
-/** A GameUi on a run that is only what its HUD update reads. */
-function gameUi(): GameUi {
+/** A GameUi on a run that is only what its HUD update reads, with `extra` (the duties, the trail) over it. */
+function gameUi(extra: Partial<UiRun> = {}): GameUi {
   const el = { append() {} };
   const uiRoot = { ownerDocument: { createElement: () => ({ ...el }) }, appendChild: <T>(c: T) => c };
   const run = {
     world: { code: [] }, memory: new MapMemory(), run: newRun(), people: livePeople(newPeople()),
-    player: { yaw: 0, stamina: 1, crouched: false, sprintScale: 1 }, night: { hideMeter: () => null },
+    player: { x: 0, z: 0, yaw: 0, stamina: 1, crouched: false, sprintScale: 1 }, night: { hideMeter: () => null }, ...extra,
   } as unknown as UiRun;
   return new GameUi(uiRoot as unknown as HTMLElement, run, () => {}, () => {});
 }
@@ -137,6 +161,156 @@ test('toasts raised in one frame all show, joined in the order raised; the next 
   ui.notify('Sound off');
   ui.updateHud(TP);
   expect(hud.toasts.slice(-2)).toEqual(['Page 1/6', 'Sound off']);
+});
+
+test('the Today card: the HUD gets the guide and its where line, the trail its path; a task takes the panel and the duty line', () => {
+  const board = stationSpot('board', TP.day, 1, 0), pile = stationSpot('woodpile', TP.day, 1, 0);
+  const spot = (at: StepAt) => stationSpot(at === 'bed' ? 'bed1' : at, TP.day, 1, 0);
+  const taskRun = { stepIndex: 1, progress: 0, carrying: true };
+  let view: DutyGuideView = {
+    duty: 'woodcutter', label: 'Woodcutting with Bram', known: true, done: false, runDay: false, task: null, start: null, board,
+  };
+  const duties = { runner: { run: null as unknown }, guideView: () => view };
+  const paths: (readonly GuidePoint[] | null)[] = [];
+  const ui = gameUi({ player: { x: board.x, z: board.z, yaw: 0, stamina: 1, crouched: false, sprintScale: 1 }, duties, trail: { setPath: (p: readonly GuidePoint[] | null) => paths.push(p) } } as unknown as Partial<UiRun>);
+  const hud = fakes.Hud.last, panel = fakes.Task.last;
+  ui.duty = 'Duty: Woodcutting with Bram';
+  const guide = () => hud.state.guide as Guide;
+
+  // The duty known and nothing of it to start: the missions' turn, and the duty line stays under the card.
+  ui.updateHud(TP, 0.016);
+  expect([guide().source, hud.state.duty, panel.absorbed.at(-1)]).toEqual(['free', 'Duty: Woodcutting with Bram', false]);
+  expect([hud.state.where, paths]).toEqual([null, []]); // no place: no trail, nothing to put away
+
+  // A task: the card takes the panel and the duty line; the where line and the trail lead to where the logs go.
+  duties.runner.run = taskRun;
+  view = { ...view, task: { def: TASKS['wood.fell'], title: 'Woodcutting with Bram', ...taskRun, target: 2, spot, repair: 'the repair' } };
+  ui.updateHud(TP, 0.016);
+  expect([guide().source, guide().target?.label, hud.state.duty, panel.absorbed.at(-1)]).toEqual(['task', 'woodpile', null, true]);
+  expect(hud.state.where).toMatch(/^[↑↗→↘↓↙←↖] woodpile · \d+ m$/);
+  expect(paths).toHaveLength(1);
+  expect(paths[0]![0]).toEqual({ x: board.x, z: board.z });
+  expect(paths[0]!.at(-1)).toEqual(pile);
+  // The next frames: the same guide, no path laid again (the same target and cell).
+  const first = guide();
+  ui.updateHud(TP, 0.016);
+  ui.updateHud(TP, 0.016);
+  expect([guide(), paths.length]).toEqual([first, 1]);
+  // A count lands: the card at once, not on its next tick.
+  taskRun.progress = 1;
+  view = { ...view, task: { ...view.task!, progress: 1 } };
+  ui.updateHud(TP, 0.016);
+  expect(guide().steps[1].count).toBe('1 / 2');
+
+  // The task done and the duty with it: no place, so the trail is put away, and the panel let go.
+  duties.runner.run = null;
+  view = { ...view, task: null, done: true };
+  ui.updateHud(TP, 0.016);
+  expect([guide().source, paths.at(-1), panel.absorbed.at(-1), hud.state.duty]).toEqual(['free', null, false, 'Duty: Woodcutting with Bram']);
+});
+
+/**
+ * A GameUi on a real world with the trail's paths recorded, for the trail in the maze: the player in the maze cell just
+ * outside the north gate (`out`), the Yard's cell just inside it (`inside`), today's duty not yet read (its board the
+ * card's place, in the Yard), and the walls as the map ticks work them out.
+ */
+function trailUi() {
+  const el = { append() {}, classList: { toggle() {} } };
+  const uiRoot = { ownerDocument: { createElement: () => ({ ...el }) }, appendChild: <T>(c: T) => c };
+  const gate = WORLD.base.gateEdges.N, [a, b] = edgeCells(gate);
+  const out = cellCenter(isYard(a) ? b : a), inside = cellCenter(isYard(a) ? a : b);
+  const board = stationSpot('board', TP.day, 1, 0);
+  const view: DutyGuideView = { duty: 'woodcutter', label: 'Woodcutting with Bram', known: false, done: false, runDay: false, task: null, start: null, board };
+  const paths: (readonly GuidePoint[] | null)[] = [];
+  const player = { x: out.x, z: out.z, yaw: 0, stamina: 1, crouched: false, sprintScale: 1 };
+  const state = newRun();
+  const run = {
+    world: WORLD, memory: new MapMemory(), run: state, people: livePeople(newPeople()), player,
+    night: { hideMeter: () => null, setWalls() {}, lanternOn: false, hiddenIn: -1 },
+    duties: { runner: { run: null }, guideView: () => view },
+    trail: { setPath: (p: readonly GuidePoint[] | null) => void paths.push(p) },
+  } as unknown as UiRun;
+  const ui = new GameUi(uiRoot as unknown as HTMLElement, run, () => {}, () => {});
+  return { ui, hud: fakes.Hud.last, paths, player, state, gate, out, inside, board };
+}
+
+/** The story's lines with an objective and its place `at`, named `label`. */
+const storyAt = (at: { x: number; z: number }, label: string): StoryHud => ({ objective: 'Find Mara at her gate.', meter: null, items: null, target: { x: at.x, z: at.z, label } });
+
+test("out in the maze a Yard target gets the card's arrow and its distance as the crow flies, and no trail; the story's place gets one (guide review M5)", () => {
+  const { ui, hud, paths, player, out, inside, board } = trailUi();
+  ui.stepMap(0.3, TP); // the day's walls: the gates open, a way in for the trail
+  ui.updateHud(TP, 0.6);
+  const guide = hud.state.guide as Guide;
+  expect([guide.source, guide.target?.label]).toEqual(['duty', 'duty board']);
+  expect(guidePath(player, board, wallsAt(WORLD, TP, newRun()))).not.toBeNull(); // a way there there would be
+  expect(paths).toEqual([]); // but none is laid
+  expect(hud.state.where).toBe(whereText(guide.target!, player, player.yaw)); // as the crow flies
+  // Back in the Yard, the same place: the trail leads, along the walk graph.
+  Object.assign(player, inside);
+  ui.updateHud(TP, 0.6);
+  expect(paths).toHaveLength(1);
+  expect(paths[0]!.at(-1)).toEqual({ x: board.x, z: board.z });
+  // Out again: put away, the card's place still shown.
+  Object.assign(player, out);
+  ui.updateHud(TP, 0.6);
+  expect(paths.at(-1)).toBeNull();
+  expect(hud.state.where).toMatch(/^[↑↗→↘↓↙←↖] duty board · \d+ m$/);
+  // A place the story names that stands in the Yard (someone just inside the gate): from the maze, no trail either, for
+  // the route to it would show unexplored cells (guide review 2, M5); the card still points there.
+  ui.storyView = { hud: storyAt(inside, 'Mara'), missions: [], overheard: [] };
+  ui.updateHud(TP, 0.6);
+  expect((hud.state.guide as Guide).source).toBe('story');
+  expect(paths).toHaveLength(2);
+  expect(hud.state.where).toMatch(/^[↑↗→↘↓↙←↖] Mara · (\d+ m|here)$/);
+  // A place the story names out in the maze: the trail leads there from the maze.
+  const there = { x: out.x + 1.5, z: out.z };
+  ui.storyView = { hud: storyAt(there, 'Ivo'), missions: [], overheard: [] };
+  ui.updateHud(TP, 0.6);
+  expect(paths).toHaveLength(3);
+  expect([paths[2]![0], paths[2]!.at(-1)]).toEqual([{ x: out.x, z: out.z }, there]);
+});
+
+test("the trail is laid afresh when the walls change under a player standing still, and only then (guide review M4)", () => {
+  const { ui, paths, state, out, inside, player } = trailUi();
+  const night: TimePoint = { day: 41, phase: 'night', t: 60 };
+  // The story's place out in the maze just past the north gate, the player inside it (from the Yard the trail always
+  // leads; from the maze it would not to a Yard place: review 2, M5).
+  Object.assign(player, inside);
+  ui.storyView = { hud: storyAt(out, 'Ivo'), missions: [], overheard: [] };
+  state.gatesHeld = true; // the gates held open: a way out through the north gate
+  ui.stepMap(0.3, night);
+  ui.updateHud(night, 0.6);
+  expect(paths).toHaveLength(1);
+  const open = wallsAt(WORLD, night, state);
+  expect(open[WORLD.base.gateEdges.N]).toBe(0);
+  expect(paths[0]).toEqual(guidePath({ x: inside.x, z: inside.z }, { x: out.x, z: out.z }, open));
+  expect(paths[0]).toContainEqual(edgeCenter(WORLD.base.gateEdges.N)); // out through the gate
+  // The next map ticks work the walls out again, as they stood: the path is not laid again.
+  for (let i = 0; i < 3; i++) {
+    ui.stepMap(0.3, night);
+    ui.updateHud(night, 0.6);
+  }
+  expect(paths).toHaveLength(1);
+  // The gates let go and shut across the path, the player and the target where they were: laid afresh on the new walls.
+  state.gatesHeld = false;
+  ui.stepMap(0.01, night);
+  ui.updateHud(night, 0.6);
+  expect(paths).toHaveLength(2);
+  const shut = wallsAt(WORLD, night, state);
+  expect(shut[WORLD.base.gateEdges.N]).toBe(1);
+  expect(paths[1]).toEqual(guidePath({ x: inside.x, z: inside.z }, { x: out.x, z: out.z }, shut));
+  expect(paths[1]).not.toEqual(paths[0]);
+});
+
+test("the trail's per-frame steps do their sums without Math.hypot, which makes an array of its arguments (guide review M6)", () => {
+  const src = readFileSync('src/game/gameUi.ts', 'utf8');
+  const from = src.indexOf('  private stepTrail('), to = src.indexOf('  /** The prompt for what the player could interact with. */');
+  expect(from).toBeGreaterThan(0);
+  expect(to).toBeGreaterThan(from);
+  const body = src.slice(from, to).replace(/\/\/.*$/gm, '');
+  for (const name of ['stepTrail(', 'whereLine(']) expect(body).toContain(name);
+  expect(body).not.toMatch(/Math\.hypot\(/);
 });
 
 // The Chart House board and the journal: never both, and the board never a night stale.

@@ -32,8 +32,8 @@ const TITLE: Readonly<Record<TaskId, string>> = {
   'heal.bandage': 'Bandaging the hurt', 'build.repair': 'Making a repair', 'herd.feed': 'Feeding the goats', 'herd.mend': 'Mending the pen fence',
 };
 
-/** Where a step is done, as the panel names it. */
-const PLACE: Readonly<Record<StationId, string>> = {
+/** Where a step is done, as the panel (and the guide's card, game/guide) names it. */
+export const PLACE: Readonly<Record<StationId, string>> = {
   bed1: 'the field', bed2: 'the field', bed3: 'the field', bed4: 'the field', board: 'the duty board', trough: 'the trough',
   store: 'the store', hearth: 'the hearth', serve: 'the serving table', woodpile: 'the woodpile', fellTree: 'the tree',
   resin: 'the tree', herbBed: 'the herb bed', healerDoor: "the healer's door", workbench: 'the workbench', repair: 'the repair',
@@ -79,6 +79,8 @@ const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
  * its step, the prompt, a bar with the count beside it, and for a rhythm step a dot that pulses on the beat and lights
  * while a press would count. It mounts in the HUD's `.hud-stack-tl` when the HUD is built first (GameUi builds it
  * first), else straight into `uiRoot`. show() touches the DOM only for what changed, so it is cheap every frame.
+ * While the HUD's Today card shows the task (absorb), the panel stays hidden and only keeps what it was last shown
+ * (`state`), which feeds the card.
  */
 export class TaskHud {
   private readonly root: HTMLElement;
@@ -90,6 +92,10 @@ export class TaskHud {
   private readonly beat: HTMLElement;
   /** What is on screen, as text, so unchanged values skip the DOM. */
   private readonly shown = { title: '', step: '', prompt: '', count: '', fill: '', beat: '', flash: '' };
+  /** The panel's state as last shown, null while no task runs. */
+  private last: TaskPanelState | null = null;
+  /** The Today card shows the task: the panel stays hidden. */
+  private absorbed = false;
 
   constructor(uiRoot: HTMLElement) {
     const doc = uiRoot.ownerDocument;
@@ -108,10 +114,24 @@ export class TaskHud {
     (uiRoot.querySelector<HTMLElement>(':scope > .hud-stack-tl') ?? uiRoot).append(this.root);
   }
 
+  /** What the panel was last shown: the running task's state, or null for none. */
+  get state(): TaskPanelState | null {
+    return this.last;
+  }
+
+  /** The Today card shows the task (on): the panel hides, and comes back with its next show() once the card lets go. */
+  absorb(on: boolean): void {
+    if (on === this.absorbed) return;
+    this.absorbed = on;
+    this.show(this.last);
+  }
+
   /** The panel for a running task, or null to hide it. */
   show(s: TaskPanelState | null): void {
-    this.root.hidden = s === null;
-    if (!s) return;
+    this.last = s;
+    const hidden = s === null || this.absorbed;
+    if (hidden !== this.root.hidden) this.root.hidden = hidden;
+    if (!s || this.absorbed) return;
     const shown = this.shown;
     if (s.title !== shown.title) this.title.textContent = shown.title = s.title;
     const step = s.step ?? '';

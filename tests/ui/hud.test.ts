@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
+import type { Guide } from '../../src/game/guide';
 import type { StoryHud } from '../../src/story/beat';
 import {
   Hud, TOAST_MAX_MS, TOAST_MS, TOAST_MS_PER_CHAR, cycleFraction, dayLabel, headingDeg, hideMeterText, hudDay, promptParts, toastMs,
@@ -121,6 +122,14 @@ function built(): { hud: Hud; root: El } {
 
 const classes = (e: El): string[] => e.kids.map((k) => k.className);
 
+/** A guide of one step now, as the story's objective gives it. */
+const nowGuide = (text: string, title = 'The rescue'): Guide =>
+  ({ title, label: 'Now', steps: [{ text, state: 'now' }], how: null, target: null, source: 'story' });
+
+/** The text of the card's step rows that show. */
+const stepsShown = (root: El): string[] =>
+  root.find('hud-guide-steps')!.kids.filter((k) => !k.hidden).map((k) => k.find('hud-guide-step-text')!.textContent);
+
 test("the HUD's corner stacks hold their parts in order, and the task panel and mini map mount into theirs", () => {
   const { root } = built();
   // As GameUi builds them: the HUD first, then the mini map and the task panel.
@@ -134,10 +143,11 @@ test("the HUD's corner stacks hold their parts in order, and the task panel and 
   expect(classes(tr)).toEqual(['hud-pages hud-chip', 'mini-map']);
   expect(classes(promptGroup)).toEqual(['hud-meter hud-story-meter', 'prompt']);
   expect(classes(bottom)).toEqual(['hud-meter hud-hide', 'hud-crouch hud-chip', 'hud-meter hud-stamina', 'hud-items hud-chip']);
-  // The clock chip: the dial, then the day over the countdown. The objective card: "Now", then its words.
+  // The clock chip: the dial, then the day over the countdown. The Today card (ui/guideCard): its label, title, steps,
+  // the task's bar, and the foot with the key and the where line.
   expect(classes(root.find('hud-clock-text')!)).toEqual(['hud-day-text', 'hud-countdown']);
-  expect(classes(root.find('hud-objective')!)).toEqual(['hud-objective-label', 'hud-objective-text']);
-  expect(root.find('hud-objective-label')!.textContent).toBe('Now');
+  expect(classes(root.find('hud-objective')!)).toEqual(['hud-objective-label', 'hud-objective-text', 'hud-guide-steps', 'hud-guide-bar', 'hud-guide-foot']);
+  expect(classes(root.find('hud-guide-foot')!)).toEqual(['hud-guide-how', 'hud-guide-where']);
   expect(classes(root.find('prompt')!)).toEqual(['prompt-key', 'prompt-verb']);
 });
 
@@ -192,16 +202,19 @@ test('a prompt splits into keycap and verb; a touch prompt, and the dark panel, 
   expect(prompt.hidden).toBe(true);
 });
 
-test('a hidden objective hides its whole card, label and all', () => {
+test('no guide hides the whole card, label and all', () => {
   const { hud, root } = built();
   const card = root.find('hud-objective')!;
-  hud.update(state({ objective: 'Find the door.', meter: null, items: null }));
-  expect([card.hidden, root.find('hud-objective-text')!.textContent]).toEqual([false, 'Find the door.']);
-  hud.update(state({ objective: null, meter: null, items: null }));
+  hud.update({ ...state(null), guide: nowGuide('Find the door.') });
+  expect([card.hidden, root.find('hud-objective-label')!.textContent, root.find('hud-objective-text')!.textContent, stepsShown(root)])
+    .toEqual([false, 'Now', 'The rescue', ['Find the door.']]);
+  hud.update({ ...state(null), guide: null });
+  expect(card.hidden).toBe(true);
+  hud.update(state(null)); // as before the guide: no card
   expect(card.hidden).toBe(true);
 });
 
-test('the HUD draws the objective, meter and items only when given', () => {
+test('the HUD draws the card, meter and items only when given', () => {
   const { hud, root } = built();
   const objective = root.find('hud-objective')!;
   const meter = root.find('hud-story-meter')!;
@@ -213,15 +226,15 @@ test('the HUD draws the objective, meter and items only when given', () => {
   hud.update(state({ objective: null, meter: null, items: null }));
   expect([objective.hidden, meter.hidden, items.hidden]).toEqual([true, true, true]);
 
-  hud.update(state({ objective: 'Ask Ewan to build the fire.', meter: { label: 'Listening', value: 0.4 }, items: 'Core 1' }));
+  hud.update({ ...state({ objective: 'Ask Ewan to build the fire.', meter: { label: 'Listening', value: 0.4 }, items: 'Core 1' }), guide: nowGuide('Ask Ewan to build the fire.') });
   expect([objective.hidden, meter.hidden, items.hidden]).toEqual([false, false, false]);
-  expect(objective.find('hud-objective-text')!.textContent).toBe('Ask Ewan to build the fire.');
+  expect(stepsShown(root)).toEqual(['Ask Ewan to build the fire.']);
   expect(meter.find('hud-meter-label')!.textContent).toBe('Listening');
   expect(meter.find('hud-meter-fill')!.style.transform).toBe('scaleX(0.400)');
   expect(items.textContent).toBe('Core 1');
 
-  // Only the objective: the meter and items hide again; a meter value past 1 is held at the bar's end.
-  hud.update(state({ objective: 'Find the door.', meter: null, items: null }));
+  // Only the card: the meter and items hide again; a meter value past 1 is held at the bar's end.
+  hud.update({ ...state({ objective: 'Find the door.', meter: null, items: null }), guide: nowGuide('Find the door.') });
   expect([objective.hidden, meter.hidden, items.hidden]).toEqual([false, true, true]);
   hud.update(state({ objective: null, meter: { label: 'Listening', value: 7 }, items: null }));
   expect([objective.hidden, meter.hidden]).toEqual([true, false]);

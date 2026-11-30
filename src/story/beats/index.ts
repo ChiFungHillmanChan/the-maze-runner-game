@@ -1,4 +1,4 @@
-import type { Beat, PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../beat';
+import type { Beat, PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryTarget, StoryUse } from '../beat';
 import { FREE_RULES } from '../beat';
 import { makeAct1Beats } from './act1';
 import { makeFinalBeats } from './final';
@@ -26,11 +26,14 @@ export interface BeatsOut {
 /**
  * Steps every beat with the same inputs and merges what they say. Rules: the slowest `pace` wins, `sprint` and `sleep`
  * need every beat's yes, and any beat can hold the night, hold the gates, make noise or arm the exit. Each HUD field
- * is the first beat's that is not null. Each person is staged by the first beat that calls them.
+ * is the first beat's that is not null, but the target: it goes with the objective, the target of the beat whose
+ * objective shows, and with no objective it is the first beat's that gives one (left out when none does). Each person
+ * is staged by the first beat that calls them.
  */
 export function runBeats(beats: readonly Beat[], c: StoryCtx, inputs: readonly StoryInput[]): BeatsOut {
   const out: BeatsOut = { cues: [], uses: [], stage: [], rules: { ...FREE_RULES }, hud: { objective: null, meter: null, items: null }, props: [] };
   const staged = new Set<string>();
+  let objectiveTarget: StoryTarget | null = null, freeTarget: StoryTarget | null = null;
   for (const beat of beats) {
     beat.step(c, inputs, out.cues);
     if (beat.uses) out.uses.push(...beat.uses(c));
@@ -53,10 +56,15 @@ export function runBeats(beats: readonly Beat[], c: StoryCtx, inputs: readonly S
     }
     const h = beat.hud?.(c);
     if (h) {
-      out.hud.objective ??= h.objective ?? null;
+      const objective = h.objective ?? null;
+      if (out.hud.objective === null && objective !== null) objectiveTarget = h.target ?? null;
+      else if (objective === null) freeTarget ??= h.target ?? null;
+      out.hud.objective ??= objective;
       out.hud.meter ??= h.meter ?? null;
       out.hud.items ??= h.items ?? null;
     }
   }
+  const target = out.hud.objective !== null ? objectiveTarget : freeTarget;
+  if (target) out.hud.target = target;
   return out;
 }
