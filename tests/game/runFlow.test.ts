@@ -140,8 +140,11 @@ describe('a death with only the start save reloads the morning of day 1 (Review 
     expect(other.runner).toEqual(newRunner());
   });
 
-  test('cycle 0 resumes at the morning of day 1, at SPAWN, as a New Game starts', () => {
-    expect(continueTime(0)).toEqual({ day: 1, phase: 'day', t: 0 });
+  test('cycle 0 resumes in the afternoon of day 1, at SPAWN, as a New Game starts', () => {
+    expect(continueTime(0)).toEqual({ day: 1, phase: 'day', t: CONFIG.FIRST_DAY_START });
+    // Afternoon: past halfway through the day, with time left for the opening, a duty and supper before dusk.
+    expect(CONFIG.FIRST_DAY_START).toBeGreaterThanOrEqual(CONFIG.DAY / 2);
+    expect(CONFIG.DAY - CONFIG.FIRST_DAY_START).toBeGreaterThanOrEqual(240);
     expect(hudDay(continueTime(0))).toBe(1);
     expect(continueSpot(startSave(5).pos, () => [], () => false)).toEqual({ ...SPAWN });
   });
@@ -153,7 +156,7 @@ describe('a death with only the start save reloads the morning of day 1 (Review 
     expect(runFlow({ kind: 'caught', night: 1 }, state()).at(-1)).toEqual({ kind: 'reload' });
     const back = loadSlot(kv, 2)!;
     expect(back).toEqual(startSave(77));
-    expect(continueTime(back.cycle)).toEqual({ day: 1, phase: 'day', t: 0 });
+    expect(continueTime(back.cycle)).toEqual({ day: 1, phase: 'day', t: CONFIG.FIRST_DAY_START });
     expect(slotSummaries(kv)[1]).toEqual({ slot: 2, day: 1, seed: 77 });
   });
 });

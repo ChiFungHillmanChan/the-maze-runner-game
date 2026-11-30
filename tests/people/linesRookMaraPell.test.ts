@@ -230,23 +230,26 @@ describe('Rook', () => {
 });
 
 describe('Mara', () => {
-  const ready = ctx('mara', { day: 6, flags: { ...met('mara'), 'mara.asked': 1, ...done('place') } });
+  const T = CONFIG.RUNNER_TEST.day;
+  const ready = ctx('mara', { day: T, flags: { ...met('mara'), 'mara.asked': 1, ...done('place') } });
 
-  test('the test is hers to set from day 6, once you have a place, and not before or again', () => {
+  test('the test is hers to set from RUNNER_TEST.day (day 2), once you have a place, and not before or again', () => {
+    expect(T).toBe(2);
     expect(TALK_SETS.mara).toEqual(expect.arrayContaining([F.test, { signal: 'firstRun' }]));
     expect(reach(MARA, ready, { flag: F.test })).toContainEqual({ flag: F.test });
-    expect(offers(MARA, { ...ready, day: 5 }, { flag: F.test })).toBeNull();
+    expect(offers(MARA, { ...ready, day: T - 1 }, { flag: F.test })).toBeNull();
     expect(offers(MARA, { ...ready, flags: { ...met('mara'), 'mara.asked': 1 } }, { flag: F.test })).toBeNull();
-    expect(offers(MARA, { ...ready, flags: { ...ready.flags, [F.test]: 6 } }, { flag: F.test })).toBeNull();
-    for (const day of [6, 7, 12, 30]) expect(offers(MARA, { ...ready, day }, { flag: F.test }), `day ${day}`).not.toBeNull();
+    expect(offers(MARA, { ...ready, flags: { ...ready.flags, [F.test]: T } }, { flag: F.test })).toBeNull();
+    for (const day of [T, T + 1, 12, 30]) expect(offers(MARA, { ...ready, day }, { flag: F.test }), `day ${day}`).not.toBeNull();
   });
 
-  test('the test is offered on day 6 whenever she was first met: days 1, 3 and 5', () => {
-    for (const first of [1, 3, 5]) {
+  test('the test is offered from its day whenever she was first met: day 1, or on its day', () => {
+    for (const first of [1, T]) {
       const at = (day: number) => ctx('mara', { day, flags: { ...ready.flags, 'met.mara': first } });
-      expect(reach(MARA, at(6), { flag: F.test }), `met on day ${first}`).toContainEqual({ flag: F.test });
-      expect(offers(MARA, at(5), { flag: F.test }), `met on day ${first}, day 5`).toBeNull();
+      expect(reach(MARA, at(T), { flag: F.test }), `met on day ${first}`).toContainEqual({ flag: F.test });
     }
+    const dayOne = ctx('mara', { day: T - 1, flags: { ...ready.flags, 'met.mara': 1 } });
+    expect(offers(MARA, dayOne, { flag: F.test }), 'met on day 1, the day before').toBeNull();
   });
 
   test('the first run is offered the day after the pass, while it is not done, and that day only', () => {

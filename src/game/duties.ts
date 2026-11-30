@@ -3,14 +3,16 @@ import type { AudioEngine, Tool } from '../audio/audio';
 import { CONFIG } from '../config';
 import type { ClockEvent, TimePoint } from '../core/clock';
 import { BASE_PROPS, toWorld } from '../core/baseLayout';
+import { worldToCell } from '../core/grid';
+import { isYard } from '../core/sectors';
 import { npcDef, type NpcId } from '../people/cast';
 import { DUTY_WITH, boardDuty, repairToday, stationSpot, type DutyId, type Repair, type StationId } from '../people/duties';
 import { cycleSeconds, type NpcPose } from '../people/routine';
-import { hasFlag, specialNews, type PeopleState } from '../people/state';
+import { MEAL_TIMES, hasFlag, specialNews, type PeopleState } from '../people/state';
 import { DutyRunner, START_STATIONS, TASKS, taskAt, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
 import { BedsView } from '../render/crops';
 import { taskPanel, type TaskPanelState } from '../ui/taskHud';
-import type { DutyGuideView, GuideTask } from './guide';
+import type { DutyGuideView, FreeView, GuideTask } from './guide';
 import type { Interaction, UseAnchor } from './interact';
 import type { RunSystem, StepFrame } from './system';
 
@@ -288,7 +290,7 @@ export class DutySystem implements RunSystem {
     this.runner.onClock(e);
     if (this.runner.run) return;
     this.drop();
-    if (e.type === 'phase' && e.phase === 'night') this.host.notify('The work stops for the night.');
+    if (e.type === 'phase' && e.phase === 'night') this.host.notify('The work stops for the night. You can do it again tomorrow.');
   }
 
   /**
@@ -331,7 +333,39 @@ export class DutySystem implements RunSystem {
     };
     return {
       duty, label: duty && dutyLabel(duty), known, done, runDay: on && this.runsToday(day), task, start, board: this.spot('board', tp),
+      free: this.freeView(tp),
     };
+  }
+
+  /**
+   * What free time offers at `tp` (game/guide FreeView): the next meal still to eat today, someone hurt to bandage (when a
+   * bandage can be made), and how many people met and about in the Yard have not been talked to today.
+   */
+  private freeView(tp: TimePoint): FreeView {
+    const st = this.host.people, day = tp.day, ct = cycleSeconds(tp), poses = this.host.crowd.sim.poses;
+    let meal: FreeView['meal'] = null;
+    if (st.stores.meals >= 1 && st.fedFor !== day + 1) {
+      for (const [from, to] of MEAL_TIMES) {
+        if (ct > to) continue;
+        const at = this.spot('serve', tp);
+        meal = { in: Math.max(0, from - ct), x: at.x, z: at.z };
+        break;
+      }
+    }
+    const patient = lyingHurt(poses);
+    let hurt: FreeView['hurt'] = null;
+    if (patient !== null && taskAt('healerDoor', st, day, true) === 'heal.bandage') {
+      const at = this.spot('healerDoor', tp);
+      hurt = { name: nameOf(patient), x: at.x, z: at.z };
+    }
+    const got = st.today.day === day ? st.today.got : [];
+    let untalked = 0;
+    for (const p of poses) {
+      if (!p.onStage || p.id === patient || !hasFlag(st, `met.${p.id}`) || got.includes(`talk.${p.id}`)) continue;
+      const cell = worldToCell(p.x, p.z);
+      if (cell >= 0 && isYard(cell)) untalked++;
+    }
+    return { meal, hurt, untalked };
   }
 
   dispose(): void {

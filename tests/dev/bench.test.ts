@@ -502,7 +502,7 @@ test('the story phase stages each film where its beat plays it, on dev/shots\' s
   await timeStory(r);
   const { world, run } = r.game, walls = wallsAt(world, NIGHTFALL_AT, run);
   const [trailer, burn, door, ending] = r.started;
-  expect(trailer.tp).toEqual({ day: 1, phase: 'day', t: 0 }); // a New Game's start, by the hatch
+  expect(trailer.tp).toEqual({ day: 1, phase: 'day', t: CONFIG.FIRST_DAY_START }); // a New Game's start, by the hatch
   expect(trailer.site).toBeUndefined();
   expect(trailer.player).toEqual({ x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw, pitch: 0 });
   for (const s of [burn, door, ending]) expect(s.tp, s.id).toEqual(NIGHTFALL_AT);

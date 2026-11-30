@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { Phase, TimePoint } from '../../src/core/clock';
-import { CELL_COUNT, EDGE_COUNT, cellCenter, type Walls } from '../../src/core/grid';
+import { CELL_COUNT, EDGE_COUNT, YARD_CENTRE, cellCenter, type Walls } from '../../src/core/grid';
 import { newRun } from '../../src/core/rules';
 import { loadSlot, saveSlot, type KV } from '../../src/core/save';
 import { wallsAt } from '../../src/core/timeline';
@@ -9,6 +9,7 @@ import { createWorld, type World } from '../../src/core/world';
 import { dawnSave } from '../../src/game/runFlow';
 import { CAST, type NpcId } from '../../src/people/cast';
 import { becomeRunner, newRunner } from '../../src/people/runner';
+import type { NpcPose } from '../../src/people/routine';
 import { CHART_BOARD, COURSE } from '../../src/people/runnerPlaces';
 import type { TestEvent } from '../../src/people/runnerTest';
 import { SPECIALS, livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
@@ -41,6 +42,7 @@ class Rig {
   readonly runner = newRunner();
   readonly story = newStory();
   talking: NpcId | null = null;
+  poses: NpcPose[] = [];
   player: StoryPlayer = { x: COURSE.post.x, z: COURSE.post.z, yaw: 0, cell: 0, crouched: false, sprinting: false, hidden: false, inBase: true };
   tp: TimePoint = tpAt(1, 'day', 100);
   /** The walls the beats see, in place of the clock's (`wallsAt`) when set. */
@@ -71,7 +73,7 @@ class Rig {
     const c: StoryCtx = {
       seed: this.seed, world, tp: this.tp, dt: 1 / 60, people: this.people, runner: this.runner,
       zone: null, story: this.story, run: {} as StoryCtx['run'], walls: this.walls ?? wallsAt(world, this.tp, { coreDoorOpen: false }),
-      player: this.player, poses: [], husks: [], seenBy: () => false, talking: this.talking,
+      player: this.player, poses: this.poses, husks: [], seenBy: () => false, talking: this.talking,
     };
     this.last = runBeats(this.beats, c, inputs);
     return this.last.cues;
@@ -122,6 +124,28 @@ describe('earn your place', () => {
     setFlag(rig.people, `duty.${partners[2]}`, 3);
     rig.at(3, 'day', 100).step();
     expect(rig.flags[mission('place')]).toBe(3);
+  });
+
+  test('the guide points by day at the nearest partner not yet worked beside, in the Yard, saying who, what and how many', () => {
+    const mid = cellCenter(YARD_CENTRE);
+    const at = (id: NpcId, dx: number, onStage = true): NpcPose =>
+      ({ id, x: mid.x + dx, z: mid.z, yaw: 0, onStage }) as unknown as NpcPose;
+    const rig = new Rig().done('trailer', 'arrival').moveTo(mid.x, mid.z, true).at(1, 'day', 400);
+    setFlag(rig.people, 'duty.bram', 1);
+    rig.poses = [at('bram', 2), at('fen', 4, false), at('tamsin', 10), at('juno', 20)];
+    rig.step();
+    expect(rig.last!.hud.target).toMatchObject({
+      x: mid.x + 10, z: mid.z, label: 'Tamsin', mission: 'place', step: 'Work beside Tamsin: cook at the cookhouse (1 / 3 people)',
+    });
+    setFlag(rig.people, 'duty.tamsin', 1);
+    rig.step();
+    expect(rig.last!.hud.target).toMatchObject({ label: 'Juno', step: 'Work beside Juno: pick herbs or bandage at the healer (2 / 3 people)' });
+    rig.at(1, 'night', 20).step();
+    expect(rig.last!.hud.target).toBeUndefined(); // by night, no one to work beside
+    rig.at(2, 'day', 100);
+    rig.poses = [at('bram', 2)];
+    rig.step();
+    expect(rig.last!.hud.target).toBeUndefined(); // nobody left to work beside is about
   });
 
   test('the same partner twice, and a flag that is no partner, count for nothing', () => {
