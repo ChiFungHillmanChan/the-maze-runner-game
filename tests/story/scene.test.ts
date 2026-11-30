@@ -483,7 +483,7 @@ test('every SceneId has a written scene, and sceneFor refuses an id with none', 
 test('scene.ts never imports the scenes, and the table is whole whichever act file loads first', async () => {
   // The act files import `readFor` and the types from scene.ts, so a cycle through scenes/index would leave SCENES empty.
   expect(readFileSync('src/story/scene.ts', 'utf8')).not.toMatch(/from\s+['"]\.\/scenes/);
-  const files = ['opening', 'act1', 'act2', 'act34', 'npc'];
+  const files = ['opening', 'act1', 'act2', 'act34', 'npc', 'gun'];
   for (const first of files) {
     vi.resetModules();
     const act = (await import(`../../src/story/scenes/${first}.ts`)) as Record<string, object>;
