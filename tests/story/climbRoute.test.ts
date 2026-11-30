@@ -72,11 +72,12 @@ describe("the route: eleven chalked marks and the wall's rim, at Kit's one place
     expect(marks[7].y / CONFIG.WALL_H).toBeCloseTo(2 / 3, 1);
   });
 
-  test("a perch: under each mark at the foot's own distance from the wall, the eye a hand under the mark; the foot is Kit's spot on the ground; the eye never tops the wall", () => {
+  test("a perch: straight up from Kit's spot, the eye a hand under the mark's height and the mark an arm's length to one side; the foot is her spot on the ground; the eye never tops the wall", () => {
     expect(perchOf(FOOT)).toEqual({ x: site.x, z: site.z, y: 0 });
     marks.forEach((m, i) => {
       const p = perchOf(i);
-      expect([p.x, p.z], `mark ${i}`).toEqual([m.x, site.z]);
+      expect([p.x, p.z], `mark ${i}`).toEqual([site.x, site.z]);
+      expect(Math.hypot(m.x - p.x, m.y - (p.y + EYE), m.z - p.z), `mark ${i}`).toBeLessThan(1.2); // in arm's reach
       expect(p.y + EYE, `mark ${i}`).toBeCloseTo(m.y - ROUTE.eyeUnder);
       expect(isYard(worldToCell(p.x, p.z))).toBe(true);
     });
@@ -125,7 +126,9 @@ describe('the look picks a mark', () => {
       const dir = (l: { yaw: number; pitch: number }) => [Math.sin(l.yaw) * Math.cos(l.pitch), Math.sin(l.pitch), -Math.cos(l.yaw) * Math.cos(l.pitch)];
       const a = dir(up), b = dir(over);
       const apart = Math.acos(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
-      expect(apart, `from ${at}`).toBeGreaterThan(0.4); // 23 degrees and more: never both under the aim's centre
+      expect(apart, `from ${at}`).toBeGreaterThan(0.38); // 22 degrees: a look on the next mark is 11 degrees clear of the wrong one
+      // A reach turns the look from one side of the line to the other: a drag of the thumb, not a turn of the head.
+      if (at > 0) expect(Math.abs(up.yaw - lookAt(at - 1, at).yaw), `the turn at ${at}`).toBeLessThan(1.4);
     }
     expect(ROUTE.aim).toBeGreaterThanOrEqual(0.25); // 14 degrees and more: a thumb's drag finds it
   });

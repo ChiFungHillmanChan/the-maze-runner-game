@@ -17,6 +17,9 @@ import { BELOW_FLIGHT, BLOCK_OBJECTIVE, FOLLOW_OBJECTIVE, MARA_LINES, MARA_OBJEC
 import { endingOpen, recordEnding, type EndingsBook } from '../../src/story/book';
 import { boxPassword, boxSite, knownPassword } from '../../src/story/box';
 import { heartSpot, isBelow, mouthAt, sleeperSpots } from '../../src/story/burrow';
+import { GRIP, KIT_LEDGE, KIT_START } from '../../src/story/beats/climb';
+import { TOP, perchOf } from '../../src/story/climbRoute';
+import { GARDEN_SPOT } from '../../src/story/deep';
 import { climbSite, sapSite } from '../../src/story/deepSites';
 import { ENDINGS, ENDING_NOS, endingDef, opensFrom, type EndingAfter, type EndingKind, type EndingNo } from '../../src/story/endings';
 import { exitEnding, fireAt, newTally, standLayout, type ExitTally } from '../../src/story/exitStand';
@@ -379,11 +382,11 @@ const TRIGGERS: Record<EndingNo, (b: EndingsBook, seed?: number) => EndingNo[]> 
     followHome(r);
     return r.endings;
   },
-  // Kit remembers, and by day her chalked route is climbed.
+  // Kit remembers, and by day her chalked route is climbed: twelve reaches, from her spot to the rim.
   14: (b, seed = SEED) => {
     const r = at(2, b, seed).remember('kit');
     const s = climbSite();
-    r.at(s.x, s.z).use('climbWall');
+    r.at(s.x, s.z).climbRoute();
     return r.endings;
   },
   // The root wall mission open, a firebrand in hand, and a wall that is not the door's burnt through.
@@ -968,12 +971,52 @@ describe('the chains (spec 10.4 and 17)', () => {
   });
 });
 
-// ---- where the game and the spec part: the spec's rule, kept in sight for the review ----
+// ---- where the game and the spec parted, and no longer do ----
 
-describe('where the game is not the spec yet', () => {
-  test.todo(
-    "14 (spec 10.3: 'the climb itself is a short playable route that Kit shows you'): the game's climb is one Use at Kit's chalk mark, and the wall is climbed only in the movie",
-  );
+describe('where the game was not the spec, and now is', () => {
+  test("14 (spec 10.3: 'The climb itself is a short playable route that Kit shows you, at one fixed place on a wall.'): the Use at Kit's chalk mark is the first reach and no ending; the wall is climbed mark by mark, and only the rim is the ending", () => {
+    const s = climbSite();
+    const r = at(2).remember('kit').at(s.x, s.z);
+    const first = r.use('climbWall');
+    expect(first.cues).toEqual([{ kind: 'say', who: 'kit', text: KIT_START }]); // Kit shows it
+    expect(first.rules.perch).toEqual({ x: s.x, z: s.z, y: 0 });
+    expect(r.endings).toEqual([]);
+    // Most of the way up is still no ending: eleven reaches, both ledges behind you, the eye 25 m off the ground.
+    const high = at(2).remember('kit').at(s.x, s.z);
+    const out = high.climbRoute(TOP - 1);
+    expect(out.rules.perch).toEqual(perchOf(TOP - 1));
+    expect(out.rules.perch!.y).toBeGreaterThan(25);
+    expect(out.hud.meter).toMatchObject({ label: GRIP });
+    expect(high.endings).toEqual([]);
+    expect(high.said).toEqual([KIT_START, KIT_LEDGE, KIT_LEDGE]);
+    // The last reach, to the rim, is the ending, once, with the site its movie is filmed at.
+    const top = at(2).remember('kit').at(s.x, s.z);
+    top.climbRoute();
+    expect(top.cues.filter((c) => c.kind === 'ending')).toEqual([{ kind: 'ending', n: 14, site: { site: s, garden: GARDEN_SPOT } }]);
+  });
+
+  test('14 is by day and never on the exit night: at dusk and at night the route is not offered, and with the final run on (the night held, the gates held) it is not either', () => {
+    const s = climbSite();
+    const r = at(2).remember('kit').at(s.x, s.z);
+    expect(r.offered()).toContain('climbWall');
+    r.jump({ day: r.day, phase: 'dusk', t: 5 });
+    expect(r.offered()).not.toContain('climbWall');
+    r.jump({ day: r.day, phase: 'night', t: 5 });
+    expect(r.offered()).not.toContain('climbWall');
+    expect(r.press('climbWall').rules.perch).toBeUndefined(); // and a stray key starts nothing
+    // The exit night itself: the council chose tonight, the column has formed at dusk, and the night is held for the walk.
+    const run = at(4).remember('kit');
+    chooseTonight(run);
+    toDusk(run);
+    run.at(s.x, s.z);
+    const walk = run.step([], 1).rules;
+    expect([walk.exitLive, walk.holdNight, walk.gatesHeld]).toEqual([true, true, true]);
+    expect(run.offered()).not.toContain('climbWall');
+    expect(run.press('climbWall').rules.perch).toBeUndefined();
+    run.awake({ day: run.day, phase: 'night', t: 20 });
+    expect(run.offered()).not.toContain('climbWall');
+    expect(run.endings).toEqual([]);
+  });
 });
 
 // A2 (spec 10.3: 'you shoot whoever blocks you', 'you shoot people'; 6.3: Ivo is the 'first to block you'; 6.4: Mara

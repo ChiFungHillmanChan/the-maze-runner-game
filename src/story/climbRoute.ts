@@ -6,8 +6,8 @@ import { gateLines, insideGate } from './sites';
 
 // Kit's route up the north wall (ending 14, spec 10.3: "The climb itself is a short playable route that Kit shows you,
 // at one fixed place on a wall."). Eleven chalked marks zigzag up the wall's inner face beside the gate, the wall's rim
-// the twelfth reach, with two ledges to rest on. You hang under the mark you hold, look at the next one and reach for
-// it; a reach lifts you to it. A grip drains while you hang or reach, and a ledge fills it. A reach for a mark that is
+// the twelfth reach, with two ledges to rest on. You hang on the route's line by the mark you hold, look at the next
+// one and reach for it; a reach lifts you to it. A grip drains while you hang or reach, and a ledge fills it. A reach for a mark that is
 // not the next is a slip, back to the last ledge; a grip run out is a fall. Nobody dies on the wall, and nothing of it
 // is saved. Pure: the beat (beats/climb) steps it, and the game holds the player on the perch and lifts the eye.
 
@@ -19,9 +19,12 @@ export const ROUTE = Object.freeze({
   first: 2.2,
   /** The marks that are ledges: a third and two thirds of the way up. */
   ledges: Object.freeze([3, 7]) as readonly number[],
-  /** The marks stand this far west and east of the route's line, turn about: the next is never straight overhead. */
+  /**
+   * The marks stand this far west and east of the route's line, turn about, so the next is never where the last look
+   * was: each reach is a turn of the look of some 76 degrees, and the mark past the next stands 22 degrees off it.
+   */
   zig: 0.7,
-  /** The eye hangs this far under the mark held. */
+  /** The eye hangs this far under the height of the mark held. */
   eyeUnder: 0.25,
   /** A reach up, or a mark climbed down, takes this long. */
   reach: 0.9,
@@ -73,12 +76,13 @@ export function routeMarks(): readonly Mark[] {
   return marks;
 }
 
-/** Where you hang at mark `at`: under it, as far from the wall as Kit's spot is, the eye ROUTE.eyeUnder below the mark. FOOT is her spot itself. */
+/**
+ * Where you hang at mark `at`: on the route's line, straight up from Kit's spot, the eye ROUTE.eyeUnder below the
+ * mark's height and the mark an arm's length to one side. FOOT is her spot itself.
+ */
 export function perchOf(at: number): Perch {
   const site = climbSite();
-  if (at < 0) return { x: site.x, z: site.z, y: 0 };
-  const m = routeMarks()[at];
-  return { x: m.x, z: site.z, y: m.y - ROUTE.eyeUnder - EYE };
+  return { x: site.x, z: site.z, y: at < 0 ? 0 : routeMarks()[at].y - ROUTE.eyeUnder - EYE };
 }
 
 /** Where Kit stands to watch: a step east of the route and behind it, facing the wall. */

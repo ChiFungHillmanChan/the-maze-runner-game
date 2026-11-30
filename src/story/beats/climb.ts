@@ -1,24 +1,100 @@
+import { isAlive } from '../../people/lives';
 import { hasFlag, setFlag } from '../../people/state';
-import type { Beat, StoryCtx, StoryUse } from '../beat';
+import type { Beat, StageCall, StoryCtx, StoryCue, StoryHud, StoryRules, StoryUse } from '../beat';
+import { FOOT, aimAt, climbDown, kitWatch, reachUp, slip, startClimb, stepClimb, type Climb } from '../climbRoute';
 import { GARDEN_SPOT } from '../deep';
 import { SITE_REACH, climbSite } from '../deepSites';
 import { F, remembers } from '../ids';
 
 // Kit's route up the north wall (stage 10, ending 14): once Kit remembers, she has chalked a way up beside the north
-// gate. One toast names it, and from then on it can be climbed by day. From the top the maze has the shape of a garden:
-// the movie's top view is a drawn prop off the grid (GARDEN_SPOT), never the live maze. A pure step over the flags.
+// gate. One toast names it, and from then on it can be climbed by day. The climb is yours (spec 10.3: "The climb itself
+// is a short playable route that Kit shows you, at one fixed place on a wall."): the Use at her spot is the first reach,
+// and from then on you look at the next chalk mark and reach for it, with Kit calling the route from the foot
+// (story/climbRoute holds its marks, its look and its grip). A reach for the wrong mark slides you to the last ledge, a
+// grip run out is a fall to the foot, and dusk brings you down; nobody dies on the wall and nothing of it is saved. The
+// reach that gains the rim is the ending. From the top the maze has the shape of a garden: the movie's top view is a
+// drawn prop off the grid (GARDEN_SPOT), never the live maze, and the eye on the wall never tops the rim.
 
 export const CLIMB = { prompt: "Climb Kit's route", verb: 'Climb' } as const;
+export const REACH_FOR = { prompt: 'Reach for the mark', verb: 'Reach' } as const;
+export const CLIMB_DOWN = { prompt: 'Climb down', verb: 'Down' } as const;
 export const KIT_CHALK = 'Kit has chalked a way up the north wall, beside the gate.';
+/** Kit's calls from the foot: the start, a ledge gained, a wrong mark, a fall, and dusk. */
+export const KIT_START = 'Look at the next mark up, then reach for it. Rest where the stone juts out.';
+export const KIT_LEDGE = 'Good. Shake your arms out before you go on.';
+export const KIT_SLIP = 'Not that one. The next mark up.';
+export const KIT_FALL = 'You hung on too long. Get your breath, then try again.';
+export const KIT_DUSK = "Light's going. Down you come.";
+/** The HUD meter's label on the wall. */
+export const GRIP = 'Grip';
+/** Seconds the route is shut after a fall, while you get your breath. */
+export const WINDED = 20;
 
 /** Over a talk (0) and a keepsake's take beside it. */
 const PRIORITY = 2;
+/** On the wall the route's use is on your own perch, over every other use there is. */
+const ON_WALL = { reach: 0.5, priority: 9 } as const;
+/** Further than this (m) from the perch you were held on, something else has moved you: the climb is over. */
+const AWAY = 2;
+
+const NO_RULES: Partial<StoryRules> = Object.freeze({});
+const NO_HUD: Partial<StoryHud> = Object.freeze({});
+const NO_USES: readonly StoryUse[] = Object.freeze([]);
+const NO_STAGE: readonly StageCall[] = Object.freeze([]);
 
 const chalked = (c: StoryCtx): boolean => remembers(c.people.story.flags, 'kit');
 /** The route is offered: Kit remembers, it is day, and nobody is talking. */
 const open = (c: StoryCtx): boolean => chalked(c) && c.tp.phase === 'day' && c.talking === null;
+/** A line of Kit's: hers while she lives; with her gone it is nobody's. */
+const say = (c: StoryCtx, text: string): StoryCue => ({ kind: 'say', who: isAlive(c.people, 'kit') ? 'kit' : null, text });
 
 export function climbBeat(): Beat {
+  /** The climb under way, or null on the ground. The run's own memory: no save holds it, so a reload is the ground. */
+  let climb: Climb | null = null;
+  /** What the game holds the player to while `climb` is: the perch is the climb's own, written in place. */
+  let onWall: Partial<StoryRules> = NO_RULES;
+  /** The rim is gained and the ending cued: held there until the ending takes the run. */
+  let topped = false;
+  /** Seconds of breath still owed after a fall: the route is shut until they are up. */
+  let winded = 0;
+
+  const off = (): void => {
+    climb = null;
+    onWall = NO_RULES;
+  };
+  /** Put at the foot under a cut, with Kit's word for why: a fall, or dusk. */
+  const putDown = (c: StoryCtx, out: StoryCue[], text: string): void => {
+    out.push({ kind: 'cut' }, { kind: 'place', spot: climbSite() }, say(c, text));
+    off();
+  };
+
+  /** A step on the wall. */
+  const climbOn = (c: StoryCtx, cl: Climb, inputs: Parameters<Beat['step']>[1], out: StoryCue[]): void => {
+    if (Math.hypot(c.player.x - cl.perch.x, c.player.z - cl.perch.z) > AWAY) return off();
+    // Come down to the ground at the last step: the foot's perch was held that one step, so you stand on Kit's spot.
+    if (cl.at === FOOT && cl.left === 0) return off();
+    if (topped) return;
+    if (c.tp.phase !== 'day') return putDown(c, out, KIT_DUSK);
+    for (const i of inputs) {
+      if (i.kind !== 'use') continue;
+      if (i.use === 'wallReach') reachUp(cl);
+      else if (i.use === 'wallDown') climbDown(cl);
+      else if (i.use === 'wallStray') {
+        slip(cl);
+        out.push(say(c, KIT_SLIP));
+      }
+    }
+    const e = stepClimb(cl, c.dt);
+    if (e === 'ledge') out.push(say(c, KIT_LEDGE));
+    else if (e === 'fell') {
+      winded = WINDED;
+      putDown(c, out, KIT_FALL);
+    } else if (e === 'top') {
+      topped = true;
+      out.push({ kind: 'ending', n: 14, site: { site: climbSite(), garden: GARDEN_SPOT } });
+    }
+  };
+
   return {
     id: 'deep.climb',
     step(c, inputs, out) {
@@ -27,15 +103,31 @@ export function climbBeat(): Beat {
         setFlag(c.people, F.kitChalk, c.tp.day);
         out.push({ kind: 'toast', text: KIT_CHALK });
       }
-      if (!open(c) || !inputs.some((i) => i.kind === 'use' && i.use === 'climbWall')) return;
+      if (climb) return climbOn(c, climb, inputs, out);
+      const owed = winded > 0;
+      winded = Math.max(0, winded - c.dt);
+      if (owed || !open(c) || !inputs.some((i) => i.kind === 'use' && i.use === 'climbWall')) return;
       const at = climbSite();
       if (Math.hypot(c.player.x - at.x, c.player.z - at.z) > SITE_REACH) return;
-      out.push({ kind: 'ending', n: 14, site: { site: at, garden: GARDEN_SPOT } });
+      climb = startClimb(c.player);
+      onWall = { pace: 0, sprint: false, sleep: false, perch: climb.perch };
+      out.push(say(c, KIT_START));
     },
     uses(c): readonly StoryUse[] {
-      if (!open(c)) return [];
+      if (climb) {
+        if (topped || climb.left > 0 || climb.at === FOOT) return NO_USES;
+        const aim = aimAt(climb.at, c.player.yaw, c.player.pitch ?? 0);
+        if (aim === null) return NO_USES;
+        const words = aim === 'down' ? CLIMB_DOWN : REACH_FOR;
+        const use = aim === 'reach' ? 'wallReach' : aim === 'down' ? 'wallDown' : 'wallStray';
+        return [{ use, x: climb.perch.x, z: climb.perch.z, ...ON_WALL, ...words }];
+      }
+      if (winded > 0 || !open(c)) return NO_USES;
       const at = climbSite();
       return [{ use: 'climbWall', x: at.x, z: at.z, reach: SITE_REACH, priority: PRIORITY, ...CLIMB }];
     },
+    rules: () => onWall,
+    hud: () => (climb && !topped ? { meter: { label: GRIP, value: climb.grip } } : NO_HUD),
+    stage: (c) => (climb && isAlive(c.people, 'kit') ? [{ id: 'kit', role: { kind: 'hold', spot: kitWatch(), motion: 'idle' } }] : NO_STAGE),
   };
 }

@@ -102,10 +102,10 @@ export interface StoryParts {
 export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx {
   const tp = p.clock.timePoint();
   const people = p.people.state;
-  const { x, z, yaw, crouched, noisy } = p.player;
+  const { x, z, yaw, pitch, crouched, noisy } = p.player;
   const cell = worldToCell(x, z);
   const player = {
-    x, z, yaw, cell, crouched, sprinting: noisy, hidden: p.night.hiddenIn >= 0, inBase: cell >= 0 && isYard(cell), lantern: p.night.lanternOn,
+    x, z, yaw, pitch, cell, crouched, sprinting: noisy, hidden: p.night.hiddenIn >= 0, inBase: cell >= 0 && isYard(cell), lantern: p.night.lanternOn,
   };
   const poses = p.people.poses;
   let cover: ReturnType<typeof coverOf> | null = null;
