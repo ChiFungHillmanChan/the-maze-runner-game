@@ -63,10 +63,10 @@ const MEASURE = 60;
 const MIN_EARLY = 10;
 
 /**
- * The chip time a busy frame fills (busyDraws): two frames of a preset that just fits (2 x GPU_FIT_MS), bounded by
- * BUSY_MAX, behind the title, for a preset's measured frames once per install (R1 ruling).
+ * The chip time a busy frame fills (busyDraws): two frames of a preset that just fits, bounded by BUSY_MAX, behind the
+ * title, for a preset's measured frames once per install (R1 ruling).
  */
-export const BUSY_TARGET_MS = 24;
+export const BUSY_TARGET_MS = 2 * GPU_FIT_MS;
 /** The most draws a busy frame holds: each is a whole frame's work on the main thread too, so a chip too fast to fill the target costs a frame at most 4 frames' submits. */
 export const BUSY_MAX = 4;
 
@@ -75,12 +75,17 @@ export const BUSY_MAX = 4;
  * preset's chip times at one draw a frame. A chip that idles part of a frame runs at a lower clock and its timer reads
  * the same work as more time (this M5's Medium reads about 9.5 ms idle for 4 to 5 ms of work), while the prices
  * (HIGH_PRICE, MEDIUM_PRICE) are a chip's rate at work. So a draw under GPU_FIT_MS gets as many draws as fill
- * BUSY_TARGET_MS, at least 2 and at most BUSY_MAX. A chip whose one draw already misses the fit line stays at one draw
- * (as does an unread one): it cannot fit at any k, and the test asks no more of it than before.
+ * BUSY_TARGET_MS, at least 2 and at most BUSY_MAX. A draw of GPU_FIT_MS or more (or an unread one) gets 1: a chip at
+ * work that misses GPU_FIT_MS a draw cannot fit at any k, and an idle one is left at one draw (a trial of k 2 for it is
+ * a follow-up).
  */
 export function busyDraws(perDraw: number): number {
   if (!(perDraw >= 0 && perDraw < GPU_FIT_MS)) return 1;
   return Math.min(BUSY_MAX, Math.floor(BUSY_TARGET_MS / perDraw));
+}
+/** The chip times a preset measured at k draws a frame ends at: MEASURE draws' worth (fix round 1, I2), so a busy preset's verdict reads as many draws as one at k 1, in a k-th of the busy frames. */
+export function measureTimes(k: number): number {
+  return Math.ceil(MEASURE / k);
 }
 /**
  * How long the test may spend on frames that measure, summed over its presets (R15j): warm-up and measured frames count.
@@ -580,7 +585,8 @@ function makeGpuTimer(r: THREE.WebGLRenderer, onSample: (tag: number, ms: number
  * - Timed on the chip, a preset measures busy (lane busyprobe): from its first MIN_EARLY chip times on, each frame draws
  *   it k times (busyDraws, chosen once) in its one query, and every time is a draw's (the query's over k). The times at
  *   one draw, and those still in flight, are dropped when k rises, so a preset is judged at one k, and its result says
- *   which (`k`). Without a timer every frame draws it once.
+ *   which (`k`); it ends at measureTimes(k) times, the same MEASURE draws. The walk's last preset, always Low, is never
+ *   busy: the answer is Low whatever it reads. Without a timer every frame draws it once.
  * - [] when stopped by an abort or a hidden page before a preset fitted: nothing was learnt, and it tests again later.
  * - [] for a software chip, without drawing (Auto's answer there is Low, unmeasured).
  * - [] when the test scene could not be set up or a frame failed: no measurement is better than a wrong one.
@@ -891,9 +897,14 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
           const slow = timer !== null
             ? gpuSamples.length >= MIN_EARLY && (gpuSum / gpuSamples.length) * chipPrice(presets[idx], true) > 2 * GPU_FIT_MS
             : frameSamples.length >= MIN_EARLY && medianMs(frameSamples, sorted) > 2 * FRAME_FIT_MS;
-          const full = frameSamples.length >= MEASURE && (!timer || gpuSamples.length >= MEASURE || frameSamples.length >= MEASURE + 30);
+          // Measured in full: MEASURE frame times without a timer; with one, the chip times that hold MEASURE draws
+          // (measureTimes: MEASURE at k 1, the chip's times lagging its frames), or MEASURE + 30 frames if they never come.
+          const full = timer === null
+            ? frameSamples.length >= MEASURE
+            : gpuSamples.length >= measureTimes(k) || frameSamples.length >= MEASURE + 30;
           if (slow || full) endPreset(slow);
-          else if (!chosen && timer !== null && gpuSamples.length >= MIN_EARLY) chooseK(); // after the early stop has looked
+          // After the early stop has looked; never at the walk's last preset, Low, whose answer is Low whatever it reads.
+          else if (!chosen && timer !== null && idx < presets.length - 1 && gpuSamples.length >= MIN_EARLY) chooseK();
         }
         last = now;
         if (done || preparing) return;
