@@ -18,6 +18,7 @@ import { boxSite } from '../../src/story/box';
 import { rootWalls } from '../../src/story/rootWalls';
 import { F, MISSION_IDS, heard, mission, type MissionId } from '../../src/story/ids';
 import { MISSIONS, missionOutcome, missionStatus, rescueOutcome, type Flags, type MissionDef } from '../../src/story/missions';
+import { sceneFor } from '../../src/story/scenes/index';
 import { firstRunRoute, gatesShutIn, homeMetres, rescueSite, rescueWindow } from '../../src/story/sites';
 import { StoryRig, type Want } from './harness';
 
@@ -440,8 +441,13 @@ function council(r: StoryRig, also: readonly NpcId[]): void {
   expect(r.story.final?.day).toBe(r.day + 1);
 }
 
-/** Rook hears the code and the way out, the council sits, and he asks when: tomorrow night. */
+/** The evening fire: supper is over and everyone is at the fire or on the way to it (routine AT.fire is dusk's 10 s). */
+const FIRE_T = 12;
+
+/** At the evening fire Rook hears the code and the way out, the council sits with the wayfinders home, and he asks when: tomorrow night. */
 function askCouncil(r: StoryRig): void {
+  r.atCell(YARD_CENTRE).jump({ day: r.day, phase: 'dusk', t: FIRE_T });
+  r.step([], 0);
   r.talk('rook', F.council);
   r.step([], 0);
   r.settle();
@@ -560,7 +566,6 @@ function playDay(r: StoryRig, also: readonly NpcId[]): void {
   if (open('whisper') && canGive(r, 'kit', F.tip)) r.talk('kit', F.tip);
   if (open('ready')) build(r);
   if (open('code')) pagesGo(r);
-  if (open('council') && canGive(r, 'rook', F.council)) askCouncil(r);
   // The meeting: today's fragment, while the mission wants more, or a confrontation does; then the held pages, if the
   // day's talk gives them.
   const pagesWant = (open('whisper') || open('code')) && !(r.run.pages[0] && r.run.pages[1]);
@@ -579,6 +584,8 @@ function playDay(r: StoryRig, also: readonly NpcId[]): void {
   }
   if (open('kill') && r.story.items.swings > 0) burn(r);
   if (open('exit')) toExit(r);
+  // The council is the evening fire's (SE-2), so it is the day's last go.
+  if (open('council')) askCouncil(r);
 }
 
 /** A Continue played on with the policy until `target` is done: the days it took, or null once PROGRESS_DAYS go by. */
@@ -932,6 +939,34 @@ describe('the rulings the beats keep', () => {
     expect(asleep.length).toBeGreaterThan(0);
     for (const id of asleep) expect(r.story.final!.column).toContain(id);
     win(r);
+  });
+});
+
+describe('the council', () => {
+  test("SE-2: the council's morning strands nobody: by day Rook and the guide say to come to the evening fire, and that evening it sits with the four wayfinders and every speaker there", () => {
+    const r = morningOf(home().r, DAYS.council - 1);
+    dayOf(r, DAYS.council);
+    expect(missionStatus('council', r.people.story.flags, r.day)).toBe('open');
+    // By day the four are out past their gates: Rook calls nothing, and the guide's place is the fire, not a dead end.
+    for (const id of ['mara', 'ivo', 'cass', 'oren'] as const) expect(r.staged.find((p) => p.id === id)?.activity, id).toBe('away');
+    expect(canGive(r, 'rook', F.council)).toBe(false);
+    const byDay = openTalk(scriptFor('rook'), r.talkCtx('rook'));
+    expect(byDay?.kind === 'talk' && byDay.view.node).toBe('councilLater');
+    expect(r.step([], 0).hud.target).toMatchObject({ label: 'evening fire', mission: 'council' });
+    // That same evening at the fire he calls it, and nobody who speaks in it is missing: Mara's two lines are said.
+    r.atCell(YARD_CENTRE).jump({ day: r.day, phase: 'dusk', t: FIRE_T });
+    expect(r.step([], 0).hud.target).toMatchObject({ label: 'Rook', mission: 'council' });
+    r.talk('rook', F.council);
+    const cue = r.step([], 0).cues.find((c): c is Extract<typeof c, { kind: 'scene' }> => c.kind === 'scene' && c.id === 'council');
+    const lines = sceneFor('council').lines;
+    expect(lines.filter((l) => l.who === 'mara')).toHaveLength(2);
+    for (const l of lines) expect(cue?.site?.crowd, l.text).toContain(l.who);
+    r.settle();
+    expect(r.asked).toBe('rook');
+    r.talk('rook', F.tomorrow);
+    r.step([], 0);
+    expect(r.done('council')).toBe(true);
+    expect(r.story.final?.day).toBe(DAYS.council + 1);
   });
 });
 

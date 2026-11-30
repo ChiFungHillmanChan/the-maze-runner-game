@@ -658,8 +658,9 @@ test('the talks read the live story: Rook offers the council in Act 4, and his A
   expect(r.crowd.talkTo('rook')).toBe(true);
   expect(r.panel.view?.node).toBe('ivoBack');
   r.crowd.endTalk();
-  // Act 4: the code and the way out found, and the council's day.
+  // Act 4: the code and the way out found, and the council's day, at the evening fire (SE-2: he calls it at dusk).
   r.tp.day = DAYS.council;
+  r.tp.phase = 'dusk';
   for (const id of ['trailer', 'arrival', 'place', 'test', 'firstrun', 'rescue', 'whisper', 'ready', 'kill', 'code', 'exit', 'box'] as const) {
     setFlag(r.people, mission(id), 5);
   }
