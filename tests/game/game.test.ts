@@ -38,8 +38,11 @@ import { END_AFTER, SHOT_AFTER } from '../../src/game/lastBullet';
 import { BELOW_LIGHT } from '../../src/game/below';
 import { afterMovie } from '../../src/game/endingMovies';
 import { CLIMB_UP, GO_DOWN_ROOTS, OIL_OUT, SHOOT_HEART, burrowBeat } from '../../src/story/beats/burrow';
+import { CLIMB, CLIMB_DOWN, GRIP, KIT_CHALK, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
+import { FOOT, ROUTE, TOP, kitWatch, lookAt, perchOf } from '../../src/story/climbRoute';
 import { OIL_SECONDS, burrowStart, heartSpot, isBelow, mouthAt, upSpot } from '../../src/story/burrow';
-import { newDeep } from '../../src/story/deep';
+import { GARDEN_SPOT, newDeep } from '../../src/story/deep';
+import { climbSite } from '../../src/story/deepSites';
 import { exitSites } from '../../src/story/exitStand';
 import { catchSite, movieSite } from '../../src/story/movies';
 import { canvasClickLocks } from '../../src/game/pause';
@@ -4534,5 +4537,150 @@ describe('stage 10, Task 9: the player walks the burrow below', () => {
     expect([b.active, r.ended, r.endings, r.deaths, r.writes()]).toEqual([false, [], [], [], written]);
     expect(g.storySystem.rules()).toMatchObject({ holdNight: true, sleep: false });
     expect(r.ui.mapHeld).toBe(true);
+  });
+});
+
+// ---- ending 14's climb (review finding A1) ----
+
+describe("ending 14's climb (A1, spec 10.3: 'The climb itself is a short playable route that Kit shows you, at one fixed place on a wall.')", () => {
+  const site = climbSite();
+  const WALKING = CONFIG.PLAYER.eye;
+
+  /** A day of a run whose one beat is the climb's, with Kit's memory back, the player at her spot; every eye height drawn is kept. */
+  const climbRig = (over: Parameters<typeof rig>[0] = {}) => {
+    fakes.story.make = () => [climbBeat()];
+    const r = rig(over), g = r.game;
+    filmed(r);
+    setFlag(g.people, mission(memoryId('kit')), 1);
+    r.tick(0);
+    g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
+    r.tick();
+    const eyes: number[] = [];
+    Object.assign(g.view, { placeEye: (_p: unknown, _shake: number, _seconds: number, eye: number) => void eyes.push(eye) });
+    Object.assign(g.player, { x: site.x, z: site.z, yaw: 0, pitch: 0 });
+    r.tick(100);
+    const press = (): void => {
+      r.input.next = { interact: true };
+      r.tick(100);
+    };
+    const meter = (): { label: string; value: number } | null => (r.ui.storyView as { hud: { meter: { label: string; value: number } | null } }).hud.meter;
+    /**
+     * The look put on place `to` from mark `at`, and frames until the route offers a use for it (the reach before has
+     * run out). Two frames at least: the story sees the look in one step, and Use offers what it said in the next.
+     */
+    const look = (at: number, to: number): void => {
+      Object.assign(g.player, lookAt(at, to));
+      r.tick(100);
+      r.tick(100);
+      for (let i = 0; i < 30 && r.ui.use === null; i++) r.tick(100);
+    };
+    /** From mark `from`, hanging there, up to mark `to`: the look on each next mark, a rest on each ledge, and the reach. */
+    const up = (from: number, to: number): void => {
+      for (let at = from; at < to; at++) {
+        look(at, at + 1);
+        expect(r.ui.use, `at mark ${at}`).toEqual({ kind: 'story', use: 'wallReach', ...REACH_FOR });
+        if (ROUTE.ledges.includes(at)) for (let i = 0; i < 30; i++) r.tick(100); // a rest: three seconds fill the grip
+        press();
+        r.tick(100); // the reach is under way: nothing to press
+        expect(r.ui.use, `leaving mark ${at}`).toBeNull();
+      }
+    };
+    return { r, g, b: r.ui.blackout, eyes, press, meter, look, up, eye: () => eyes[eyes.length - 1] };
+  };
+
+  test('from the foot to the ending: Use at her chalk is the first reach, the eye rises mark by mark with the player held on the wall, and the reach to the rim is ending 14 with its movie at the site', () => {
+    const { r, g, b, eyes, press, meter, look, up, eye } = climbRig();
+    const play = vi.spyOn(g.cutscene, 'play').mockImplementation(() => {});
+    const day = hudDay(g.clock.timePoint()), written = r.writes();
+    expect(r.ui.use).toEqual({ kind: 'story', use: 'climbWall', ...CLIMB }); // what the prompt and the touch Use button say
+    expect([eye(), meter()]).toEqual([WALKING, null]);
+    press();
+    expect(r.endings).toEqual([]); // the first reach, and no ending
+    expect(r.ui.toasts).toEqual([KIT_CHALK]);
+    // On the wall: held on the route's line whatever the stick does, upright, and the eye lifting through the reach.
+    const from = eyes.length;
+    for (let i = 0; i < 12; i++) {
+      r.input.next = { forward: 1, strafe: 1, sprint: true, crouch: true };
+      r.tick(100);
+    }
+    expect([g.player.x, g.player.z, g.player.crouched]).toEqual([site.x, site.z, false]);
+    const lift = eyes.slice(from);
+    expect(lift.every((y, i) => i === 0 || y >= lift[i - 1])).toBe(true);
+    expect(eye()).toBeCloseTo(WALKING + perchOf(0).y, 6);
+    expect(g.storySystem.rules()).toMatchObject({ pace: 0, sleep: false, perch: perchOf(0) });
+    expect(meter()).toMatchObject({ label: GRIP });
+    expect(meter()!.value).toBeLessThan(1);
+    // Use is the route's and nothing else: the look on the wall before your face, or on Kit at the foot, offers nothing.
+    expect(r.ui.use).toBeNull();
+    Object.assign(g.player, { yaw: Math.atan2(kitWatch().x - site.x, -(kitWatch().z - site.z)), pitch: -0.2 });
+    r.tick(100);
+    expect(r.ui.use).toBeNull();
+    look(0, FOOT);
+    expect(r.ui.use).toEqual({ kind: 'story', use: 'wallDown', ...CLIMB_DOWN });
+    // Up: eleven more reaches, a rest on each ledge, to the last mark; then the rim.
+    up(0, TOP - 1);
+    for (let i = 0; i < 12; i++) r.tick(100);
+    expect(eye()).toBeCloseTo(WALKING + perchOf(TOP - 1).y, 6);
+    expect(eye()).toBeGreaterThan(25);
+    expect([r.endings, play.mock.calls, b.active]).toEqual([[], [], false]);
+    up(TOP - 1, TOP);
+    for (let i = 0; i < 12 && r.endings.length === 0; i++) r.tick(100);
+    expect(r.endings).toEqual([{ n: 14, day }]);
+    expect(play.mock.calls).toEqual([[{ id: 'end14', site: { site: climbSite(), garden: GARDEN_SPOT } }, true]]); // its movie, as the one Use had it
+    expect(g.storySystem.movies.pending).toBe(14);
+    // The eye never topped the wall (the live maze is never looked down on), and nothing was saved or lost on it.
+    expect(Math.max(...eyes)).toBeCloseTo(CONFIG.WALL_H - ROUTE.eyeUnder, 6);
+    expect(Math.max(...eyes)).toBeLessThan(CONFIG.WALL_H);
+    expect([r.writes(), r.deaths, r.ended]).toEqual([written, [], []]);
+    // The movie over: the black on the ending's title and the reload, as every ordinary ending.
+    g.cutscene.onDone!('end14', false, []);
+    expect([g.storySystem.movies.pending, b.active]).toEqual([null, true]);
+    b.finish();
+    expect([r.deathEndings, r.deaths]).toEqual([[{ n: 14, first: true }], [g.lastSave]]);
+  });
+
+  test('a grip run out is a fall, not a death: the story\'s cut, the ground at the foot with the eye a walker\'s again, and nothing saved, caught or ended', () => {
+    const { r, g, b, press, meter, up, eye } = climbRig();
+    const start = vi.spyOn(b, 'start'), written = r.writes(), caught = g.run.caught;
+    press();
+    up(0, 2);
+    for (let i = 0; i < 12; i++) r.tick(100);
+    expect(eye()).toBeCloseTo(WALKING + perchOf(2).y, 6);
+    for (let i = 0; i < 200 && !b.active; i++) r.tick(100); // hanging there until the arms give
+    expect(start.mock.calls).toEqual([[0.12, expect.any(Function), null]]); // the story's cut: CUT_FADE, no title
+    expect([g.player.x, g.player.z, g.storySystem.rules().perch]).toEqual([site.x, site.z, undefined]);
+    b.finish();
+    r.tick(100);
+    expect([eye(), meter(), r.ui.use]).toEqual([WALKING, null, null]); // on the ground, winded: the route is shut for a breath
+    expect([r.endings, r.deaths, r.ended, r.writes(), g.run.caught, g.run.status]).toEqual([[], [], [], written, caught, 'playing']);
+    // And the ground is the ground again: you walk off.
+    g.player.yaw = Math.PI;
+    for (let i = 0; i < 10; i++) {
+      r.input.next = { forward: 1 };
+      r.tick(100);
+    }
+    expect(g.player.z).toBeGreaterThan(site.z + 1);
+  });
+
+  test('dusk on the wall puts you at the foot, and from the truck\'s seat there is no way onto it', () => {
+    const { r, g, b, press, up } = climbRig();
+    // Seated at the foot: the route's start is not hers to offer.
+    expect(r.ui.use).toMatchObject({ use: 'climbWall' });
+    const seated = vi.spyOn(g.truck, 'seated', 'get').mockReturnValue(true);
+    Object.assign(g.player, { x: site.x, z: site.z, yaw: 0 });
+    r.tick(100);
+    expect((r.ui.use as Interaction | null)?.kind === 'story').toBe(false);
+    seated.mockRestore();
+    Object.assign(g.player, { x: site.x, z: site.z, yaw: 0 }); // out of the seat, at the foot again
+    r.tick(100);
+    expect(r.ui.use).toMatchObject({ use: 'climbWall' });
+    press();
+    up(0, 1);
+    g.clock.jumpTo({ day: 3, phase: 'dusk', t: 1 });
+    r.tick(100);
+    expect([b.active, g.player.x, g.player.z, g.storySystem.rules().perch]).toEqual([true, site.x, site.z, undefined]);
+    b.finish();
+    r.tick(100);
+    expect([r.ui.use, r.endings, r.deaths]).toEqual([null, [], []]); // no route at dusk
   });
 });

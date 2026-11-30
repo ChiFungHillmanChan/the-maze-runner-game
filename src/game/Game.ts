@@ -58,6 +58,7 @@ import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
 import { lightPoint, stepBoxes } from './below';
 import { BreakSystem } from './breaks';
+import { holdOnWall, wallTarget, withoutClimb } from './climb';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
@@ -845,10 +846,14 @@ export class Game {
     // Stage 10: nor is anybody seated below the roots. The way down is a jump too, and this says so outright.
     // Nor while the story holds the gates (the exit night's walk, the gun line's flight: GM-9, SL-6): nobody wedges her
     // in a gate, and is shut out to die, on the way to the door.
-    const noTruck = rules.armed || rules.gatesHeld || below;
+    // Ending 14's climb (spec 10.3): on Kit's route the story's rules hold the player on a perch (StoryRules.perch).
+    // Nobody walks or sits in the truck there: only the look turns, Use is the route's own (game/climb), and draw
+    // lifts the eye by the perch's height.
+    const perch = rules.perch ?? null;
+    const noTruck = rules.armed || rules.gatesHeld || below || perch !== null;
     if (noTruck) this.truck.endDrive();
     // Seated, nobody walks: the stick is hers (the move call below zeroes the walk and keeps the look).
-    const free = this.ui.overlayKeys(input) && !hidden && !this.truck.seated;
+    const free = this.ui.overlayKeys(input) && !hidden && !this.truck.seated && perch === null;
     const look = LOOK_RATE * this.opts.settings.sensitivity;
     // GM-3: no shot under what hides the world, as no Use is offered there (`covered`, below). The journal keeps the
     // pointer lock, so a click on it is Fire.
@@ -858,6 +863,7 @@ export class Game {
       stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false, crouch: false }, hidden ? NO_BOXES : boxes, dt, look);
       this.ui.gun.show(null);
     }
+    if (perch) holdOnWall(this.player, perch);
     night.holdView(this.player);
     const busy = this.ui.pageOverlay.isOpen || this.ui.exitPanel.isOpen || this.doors.escaping;
     if (input.journal && !busy && !hidden) this.ui.toggleJournal(); // no journal from inside the vines
@@ -870,7 +876,10 @@ export class Game {
     // No prompt over the Chart House board or the journal, which hide the world: nothing is offered under them.
     const covered = this.ui.board.isOpen || this.ui.missionBoard.isOpen || this.ui.journal.isOpen;
     const anchors = this.systems.flatMap((s) => (noTruck && s === this.truck ? [] : s.anchors?.(tp) ?? [])); // stage 9: no truck with the gun up (stage 10: or below; GM-9: or the gates held)
-    const target = hidden || busy || covered ? null : findInteraction(this.player, this.world, this.run, tp, anchors, rules);
+    // On the wall nothing but the route's own offer; and no way onto it from the seat or with the gun up.
+    const target = hidden || busy || covered ? null
+      : perch ? wallTarget(anchors)
+      : findInteraction(this.player, this.world, this.run, tp, rules.armed || this.truck.seated ? withoutClimb(anchors) : anchors, rules);
     // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
     const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, passed), input, player: this.player, target };
     this.stepTp = tp;
@@ -1451,7 +1460,8 @@ export class Game {
       this.view.placeCamera(chase);
       this.view.followShadow(this.truck.pose.x, this.truck.pose.z); // the sun's shadows follow her
     } else {
-      this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
+      // On Kit's route (ending 14) the eye is the perch's height up the wall.
+      this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye + (this.storySystem.rules().perch?.y ?? 0));
       this.view.followShadow(p.x, p.z);
     }
     // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour
