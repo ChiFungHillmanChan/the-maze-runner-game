@@ -33,10 +33,12 @@ export const SIGN_GREEN = 0x5f8a4a;
 export const FLOWERS: readonly number[] = [0xff6b8b, 0xffd84a, 0xf4f0e8, 0xff8a3a];
 
 /** The stone plinth's height, and how far it stands proud of the walls. */
-const PLINTH = 0.55;
+export const PLINTH = 0.55;
 const LEDGE = 0.12;
 /** The walls' plaster face stands this far inside the footprint, so beams and the door stay within 0.12 m of it. */
 const INSET = 0.1;
+/** How far the plinth's face stands outside the footprint: what is fixed to a house's foot is placed from it (the box's staple). */
+export const PLINTH_FACE = LEDGE - INSET;
 /** Posts, sill and head beams; studs and the rail. Every member stands PROUD of the plaster and is sunk SUNK into it. */
 const BEAM = 0.2;
 const STUD = 0.16;

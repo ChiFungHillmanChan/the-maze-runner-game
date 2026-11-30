@@ -11,7 +11,7 @@ import { BOX_REACH, RULE_TOAST, boxSite } from '../../src/story/box';
 import { F, mission } from '../../src/story/ids';
 import { newStory } from '../../src/story/state';
 
-// The box's two beats (stage 6, spec 8): set by the five after the trial's welcome, and opened the morning after the
+// The box's two beats (stage 6, spec 8): set by the five once the trial is passed, and opened the morning after the
 // exit is found, which tells the rule of twenty and completes `box`.
 
 const world = createWorld(1);
@@ -32,6 +32,7 @@ function rig(flags: Record<string, number> = {}) {
   const beats = makeBoxBeats();
   return {
     people,
+    story,
     step(tp: TimePoint, inputs: StoryInput[] = [], where: { x: number; z: number } = spot): Out {
       const c = {
         seed: 1, world, tp, dt: 0.1, people, runner: {}, zone: null, story, run: {} as RunState, walls: {}, poses: [], husks: [],
@@ -51,7 +52,7 @@ function rig(flags: Record<string, number> = {}) {
 }
 
 const day = (d: number, phase: TimePoint['phase'] = 'day'): TimePoint => ({ day: d, phase, t: 30 });
-const done = (id: 'welcome' | 'boxSet' | 'boxOpen' | 'gunTaken' | 'wrongCode', skipped = false): StoryInput => ({ kind: 'sceneDone', id, skipped });
+const done = (id: 'welcome' | 'testPass' | 'boxSet' | 'boxOpen' | 'gunTaken' | 'wrongCode', skipped = false): StoryInput => ({ kind: 'sceneDone', id, skipped });
 const scenes = (o: Out) => o.cues.filter((c): c is Extract<StoryCue, { kind: 'scene' }> => c.kind === 'scene');
 
 test('the box beats are in the story', () => {
@@ -61,25 +62,45 @@ test('the box beats are in the story', () => {
 });
 
 describe('setting the box', () => {
-  test("the welcome's end cues boxSet once, at the box; its end, skipped or not, sets box.set that day", () => {
+  test('once the trial is passed and you have a name, boxSet is cued once, at the box; its end, skipped or not, sets box.set that day', () => {
     const r = rig({ [mission('test')]: 6 });
-    const first = r.step(day(6, 'dusk'), [done('welcome')], far);
+    r.story.name = 'Robin';
+    const first = r.step(day(6, 'dusk'), [], far);
     expect(scenes(first)).toEqual([{ kind: 'scene', id: 'boxSet', site: { box: spot } }]);
     expect(r.people.story.flags[F.boxSet]).toBeUndefined();
+    // Once: not again while the pass's own scene plays ahead of it, nor at that scene's end.
     expect(scenes(r.step(day(6, 'dusk'), [], far))).toEqual([]);
+    for (const id of ['testPass', 'welcome'] as const) expect(scenes(r.step(day(6, 'dusk'), [done(id)], far))).toEqual([]);
     r.step(day(6, 'dusk'), [done('boxSet', true)]);
     expect(r.people.story.flags[F.boxSet]).toBe(6);
-    // A second welcome, with the box set, cues nothing; a later boxSet end keeps the day.
+    // With the box set nothing more is cued, and a later boxSet end keeps the day.
     expect(scenes(r.step(day(7), [done('welcome')]))).toEqual([]);
     r.step(day(8), [done('boxSet')]);
     expect(r.people.story.flags[F.boxSet]).toBe(6);
   });
 
   test('watched to the end sets it too', () => {
-    const r = rig();
-    r.step(day(9, 'dusk'), [done('welcome')]);
+    const r = rig({ [mission('test')]: 9 });
+    r.story.name = 'Robin';
+    r.step(day(9, 'dusk'));
     r.step(day(9, 'dusk'), [done('boxSet', false)]);
     expect(r.people.story.flags[F.boxSet]).toBe(9);
+  });
+
+  test('a pass with no name yet waits for the name: your letter is the first of the name you typed', () => {
+    const r = rig({ [mission('test')]: 6 });
+    expect(scenes(r.step(day(6, 'dusk')))).toEqual([]);
+    expect(scenes(r.step(day(6, 'dusk'), [{ kind: 'sceneDone', id: 'nameFlash', skipped: false }]))).toEqual([]);
+    r.story.name = 'Robin';
+    expect(scenes(r.step(day(6, 'dusk')))).toEqual([{ kind: 'scene', id: 'boxSet', site: { box: spot } }]);
+    expect(scenes(r.step(day(6, 'dusk')))).toEqual([]);
+  });
+
+  test('before the trial is passed nothing cues it, whatever scene ends', () => {
+    const r = rig();
+    r.story.name = 'Robin';
+    for (const id of ['welcome', 'testPass'] as const) expect(scenes(r.step(day(5), [done(id)]))).toEqual([]);
+    expect(r.people.story.flags[F.boxSet]).toBeUndefined();
   });
 });
 

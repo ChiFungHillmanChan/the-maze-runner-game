@@ -414,8 +414,10 @@ const swing: Voice = (r) => {
 };
 
 /**
- * The roots glowing (45 s, stage 4's glow): a low drone in the head, brown noise under a 120 Hz low-pass with a 38 Hz
- * sine beneath it, swelling to 0.5 over 2 s, holding, and gone over the last 3 s, with the glow's own fades.
+ * The roots glowing (45 s, as stage 4's glow): a low drone in the head, brown noise under a 120 Hz low-pass with a 38 Hz
+ * sine beneath it, swelling to 0.5 over 2 s, holding, and gone over the last 3 s, with the glow's own fades. This one is
+ * a scene's to cue (ending 20's movie); the run's own glow sounds the same drone for as long as it lasts
+ * (AudioEngine.glow), which may not be 45 s.
  */
 const glow: Voice = (r) => {
   const drone = swell(r, 0.5, 2, 3);

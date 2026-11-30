@@ -333,6 +333,21 @@ export class Game {
   private readonly saveWarning: SaveWarning;
   /** The last ending this run reached ('ending'), handed on with a death's reload ('reload'), or null. */
   private reached: ReachedEnding | null = null;
+  /**
+   * The ending that has begun (GM-2): its movie or its own black is up, and the run ends with it, in a reload or the end
+   * screen. Any other black lifts again: the story's cut over a person shot, a sleep, a reload's wake.
+   */
+  private begun: EndingNo | null = null;
+  /**
+   * An ending the story cued under a black that lifts again, as the call that begins it (GM-2: the gun line's last bullet
+   * into Ivo is a `cut` and ending 9 in one batch). It begins on the first step after that black, ahead of everything
+   * else in the step: an ending is never dropped for a black that is not an ending's.
+   */
+  private owed: (() => void) | null = null;
+  /** The bedroll's fade is up and its sleep has not come yet: an ending reached now wins over the sleep (mayBegin). */
+  private asleep = false;
+  /** An ending's movie is over and its black is up, the ending itself still to come (blackAfter): update's next frame does it, paused or not. */
+  private movieBlack = false;
 
   constructor(private readonly opts: GameOptions) {
     const { renderer, kv, slot } = opts;
@@ -553,7 +568,9 @@ export class Game {
         boxes: () => liveBoxSource(this.world, this.clock.timePoint(), this.doors.corePose(), this.held),
         ram: (x, z, r) => this.breaks.ram(x, z, r),
         lure: (x, z, r) => this.night.lure(x, z, r, false),
-        die: () => this.act({ kind: 'catch' }),
+        die: () => {
+          if (!this.exitWon) this.act({ kind: 'catch' }); // as a Husk's touch: a won exit is never lost to it (GM-9)
+        },
         say: (who, text) => this.cutscene.say(who, text),
         notify, touch: this.ui.touchSource, audio: this.audio, journalOpen,
       });
@@ -767,6 +784,12 @@ export class Game {
     if (pauseKeyLetsGo(this.control.touch, paused) && input.pause) this.control.disengage('pause');
     this.ui.use = null;
     if (paused) {
+      if (this.movieBlack) {
+        // An ending's movie is over (GM-5): the ending goes on now, under whatever holds the run. Esc, held to skip the
+        // movie, has freed the pointer, and the pause menu's Quit must not find the ending still to come.
+        this.ui.blackout.step(0);
+        return;
+      }
       if (this.ui.exitPanel.isOpen) this.ui.overlayKeys(input); // E or Esc still closes the exit panel
       // A lost pointer lock (Esc on a desktop) or the Pause button puts the Chart House board away: the pause menu
       // never sits over it.
@@ -784,10 +807,21 @@ export class Game {
       this.ui.blackout.step(dt); // time stands still under the fade
       return;
     }
+    if (this.owed) {
+      // The black an ending waited for has lifted (GM-2): the ending begins, its fade or its movie, and nothing else
+      // of the run comes before it.
+      const begin = this.owed;
+      this.owed = null;
+      begin();
+      if (this.run.status === 'playing') this.cutscene.startNext();
+      if (this.cutscene.filming()) this.ui.holdMap(true);
+      return;
+    }
     const rules = this.stepRules();
     // The clock also stands still while the door opens, so nothing can end the run under the escape; the final run's
-    // night holds at FINAL.holdAt, so its dawn never comes (C24).
-    const holdAt = rules.holdNight ? CONFIG.FINAL.holdAt : null;
+    // night holds at FINAL.holdAt, so its dawn never comes (C24). Nor while an ending waits on its movie (GM-1): the
+    // exit's beat lets its night go in the step it cues the end, and the dawn after it must not come.
+    const holdAt = rules.holdNight || this.storySystem.movies.pending !== null ? CONFIG.FINAL.holdAt : null;
     // The game seconds this step moves the clock: what a step that is no jump moves it by (clockJumped, below).
     const passed = this.doors.escaping ? 0 : holdClock(this.clock.timePoint(), dt * this.timeScale, holdAt);
     if (this.doors.escaping) this.doors.stepDoor(dt);
@@ -804,12 +838,17 @@ export class Game {
     // 6's `armed`) a drive ends where it is, and the truck offers no use (the anchors below). In the story the two never
     // meet anyway: the gun goes up only at the exit, where the story has placed you, and that jump ends a drive itself.
     // Stage 10: nor is anybody seated below the roots. The way down is a jump too, and this says so outright.
-    const noTruck = rules.armed || below;
+    // Nor while the story holds the gates (the exit night's walk, the gun line's flight: GM-9, SL-6): nobody wedges her
+    // in a gate, and is shut out to die, on the way to the door.
+    const noTruck = rules.armed || rules.gatesHeld || below;
     if (noTruck) this.truck.endDrive();
     // Seated, nobody walks: the stick is hers (the move call below zeroes the walk and keeps the look).
     const free = this.ui.overlayKeys(input) && !hidden && !this.truck.seated;
     const look = LOOK_RATE * this.opts.settings.sensitivity;
-    if (rules.armed) this.stepArmed(input, free, look); // stage 6: the gun up at the exit, the look alone
+    // GM-3: no shot under what hides the world, as no Use is offered there (`covered`, below). The journal keeps the
+    // pointer lock, so a click on it is Fire.
+    const sees = !(this.ui.board.isOpen || this.ui.missionBoard.isOpen || this.ui.journal.isOpen);
+    if (rules.armed) this.stepArmed(input, free && sees, look); // stage 6: the gun up at the exit, the look alone
     else {
       stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false, crouch: false }, hidden ? NO_BOXES : boxes, dt, look);
       this.ui.gun.show(null);
@@ -825,7 +864,7 @@ export class Game {
     // The run systems' use targets (RunSystem.anchors) are weighed with the built-in ones.
     // No prompt over the Chart House board or the journal, which hide the world: nothing is offered under them.
     const covered = this.ui.board.isOpen || this.ui.missionBoard.isOpen || this.ui.journal.isOpen;
-    const anchors = this.systems.flatMap((s) => (noTruck && s === this.truck ? [] : s.anchors?.(tp) ?? [])); // stage 9: no truck with the gun up (stage 10: or below)
+    const anchors = this.systems.flatMap((s) => (noTruck && s === this.truck ? [] : s.anchors?.(tp) ?? [])); // stage 9: no truck with the gun up (stage 10: or below; GM-9: or the gates held)
     const target = hidden || busy || covered ? null : findInteraction(this.player, this.world, this.run, tp, anchors, rules);
     // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
     const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, passed), input, player: this.player, target };
@@ -861,8 +900,9 @@ export class Game {
     }
     // A waiting scene starts last, once the step has settled: a catch in this very step has started the death fade
     // (the scene's gate waits for it), so the fade is never held under a scene. The first time (stage 10) the catch has
-    // asked for its movie instead, which goes ahead of any scene waiting and starts here.
-    this.cutscene.startNext();
+    // asked for its movie instead, which goes ahead of any scene waiting and starts here. In the step the run ended
+    // (an exit ending seen before: its end screen is up) none starts, and no later step comes this far.
+    if (this.run.status === 'playing') this.cutscene.startNext();
     if (this.cutscene.filming()) this.ui.holdMap(true); // on the frame it starts, not the next
   }
 
@@ -961,7 +1001,10 @@ export class Game {
     else if (t.kind === 'bedroll') {
       // Wake at this cycle's dawn while the screen is black (ruling R4). The clock jumps there, so waves 2 and 3 and
       // the vault doors are applied under the fade: the walls are read from the time.
-      this.ui.blackout.start(SLEEP_FADE_OUT, () => this.flow({ kind: 'sleep', night: this.clock.day }));
+      this.asleep = this.ui.blackout.start(SLEEP_FADE_OUT, () => {
+        this.asleep = false;
+        this.flow({ kind: 'sleep', night: this.clock.day });
+      });
       this.ui.use = null;
     }
   }
@@ -998,13 +1041,16 @@ export class Game {
   /**
    * The story ended the run (its `end` cue) on exit ending `n`, won: the slot keeps the dawn save of the exit's day for
    * the retry, and the session hears it with the roll call (P4-PF8). The first time (stage 10) its movie plays before
-   * that, with the roll call's people as its crowd, and the end screen then sits over a black that stays. Nothing while
-   * another ending's movie is pending.
+   * that, with the roll call's people as its crowd, and the end screen then sits over a black that stays. As a catch or
+   * the story's ending does, a talk ends and every overlay closes first (GM-1): the journal open at the stand would hold
+   * the movie back, with the night let go. One ending a run, and never under another black (mayBegin).
    */
   private endRun(n: ExitEndingNo, e: Ending): void {
-    if (this.storySystem.movies.pending !== null) return;
+    if (!this.mayBegin(n, () => this.endRun(n, e))) return;
+    this.peopleSystem.endTalk();
+    this.ui.closeOverlays();
     const win = (): void => this.flow({ kind: 'win', n, ending: e });
-    if (this.playMovie(n, movieSite(n, this.world, undefined, e), () => void this.ui.blackout.start(0, win, null, afterMovie(n)))) return;
+    if (this.playMovie(n, movieSite(n, this.world, undefined, e), () => this.blackAfter(n, null, win))) return;
     win();
   }
 
@@ -1112,9 +1158,12 @@ export class Game {
 
   /**
    * Every turning point of the run comes through here: every dawn (the clock's own, every wake and the debug jumps,
-   * ruling R4), a vault shutting, the end of a catch or sleep fade and the win. runFlow decides; this does.
+   * ruling R4), a vault shutting, the end of a catch or sleep fade and the win. runFlow decides; this does. No dawn
+   * comes while an ending waits on its movie (GM-1), by the clock (update holds it), a sleep or a debug jump: the save
+   * the ending goes on from is the dawn before it (spec 10.1), and a dawn's save here would take its place.
    */
   private flow(e: FlowEvent): void {
+    if ((e.kind === 'dawn' || e.kind === 'sleep') && this.storySystem.movies.pending !== null) return;
     const s = { status: this.run.status, playerCell: worldToCell(this.player.x, this.player.z), caughtTonight: this.night.caughtTonight };
     for (const a of runFlow(e, s)) this.act(a);
   }
@@ -1158,20 +1207,49 @@ export class Game {
   }
 
   /**
+   * Whether ending `n` begins now (GM-10). Every ending comes through here (a catch, the story's `ending`, `end` and
+   * `lastBullet` cues), with `begin`, the caller's own call, kept when it has to wait. The triggers latch (a beat cues its
+   * ending once, the truck's gate kills once), so an ending turned away here without a word would be gone for good.
+   *  - Another ending has begun, or waits: refused. One ending a run. This is the one place an ending is refused, and
+   *    the console says which.
+   *  - The bedroll's fade is up, its sleep not yet come (the step you lay down in): the ending wins and the sleep is off,
+   *    so no dawn is saved between the ending and the dawn it goes on from.
+   *  - Any other black lifts again (the story's cut over a person shot, a wake's fade back in): the ending waits for it
+   *    (`owed`, begun by update on the first step after), and this is false for now.
+   */
+  private mayBegin(n: EndingNo, begin: () => void): boolean {
+    if (this.begun !== null || this.owed !== null) {
+      const first = this.begun === null ? 'another ending waiting on a black' : `ending ${this.begun} under way`;
+      console.warn(`[shiftwall] ending ${n} was reached with ${first}: it is ignored`);
+      return false;
+    }
+    if (this.asleep) {
+      this.asleep = false;
+      this.ui.blackout.clear();
+    }
+    if (this.ui.blackout.active) {
+      this.owed = begin;
+      return false;
+    }
+    this.begun = n;
+    return true;
+  }
+
+  /**
    * Caught in the open, or sealed in a vault: death (ending 10). A talk open (it may have opened in this very step) ends
    * with nothing applied, and every overlay closes, so the fade is never held under them; the screen fades to black on
    * "The maze took you.". Under the black the run reloads its last save. The first time (stage 10) its movie plays
-   * before the black, at the Husk that caught you, and the black is then a cut. Nothing while a fade is already up, or
-   * an ending's movie is pending.
+   * before the black, at the Husk that caught you, and the black is then a cut. One ending a run, and never under
+   * another black (mayBegin).
    */
   private onCaught(): void {
-    if (this.ui.blackout.active || this.storySystem.movies.pending !== null) return;
+    if (!this.mayBegin(10, () => this.onCaught())) return;
     const site = this.catchSpot(); // before anything moves
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     this.night.noteCaught();
     const caught = (): void => this.flow({ kind: 'caught', night: this.clock.day });
-    if (this.playMovie(10, site, () => void this.ui.blackout.start(0, caught, DEATH_CAPTION, afterMovie(10)))) return;
+    if (this.playMovie(10, site, () => this.blackAfter(10, DEATH_CAPTION, caught))) return;
     this.ui.blackout.start(CAUGHT_FADE_OUT, caught, DEATH_CAPTION);
   }
 
@@ -1179,15 +1257,17 @@ export class Game {
    * The story reached ending `n` (its `ending` cue: 17, the newcomer): as a catch fades, a talk ends with nothing
    * applied and every overlay closes, then the screen fades to black on the ending's title. Under the black runFlow's
    * 'story' event records it; an ordinary one reloads the dawn before, with no catch counted (countsCatch). The first
-   * time (stage 10) its movie plays before the black, at `site` when the beat names one. Nothing while a fade is already
-   * up (a catch, a sleep or this very ending), or while an ending's movie is pending: a second ending is ignored.
+   * time (stage 10) its movie plays before the black, at `site` when the beat names one. Nothing while an ending's own
+   * fade is up (a catch, the last bullet or this very ending), or while an ending's movie is pending: a second ending is
+   * ignored. Under a black that lifts again (the story's cut, GM-2) it waits, and begins once that black is gone (`owed`):
+   * the beat that cued it has latched, and will never cue it again (mayBegin).
    */
   private reachEnding(n: EndingNo, site?: SceneSite): void {
-    if (this.ui.blackout.active || this.storySystem.movies.pending !== null) return;
+    if (!this.mayBegin(n, () => this.reachEnding(n, site))) return;
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     const go = (): void => this.flow({ kind: 'story', n });
-    if (this.playMovie(n, movieSite(n, this.world, site), () => void this.ui.blackout.start(0, go, endingTitle(n), afterMovie(n)))) return;
+    if (this.playMovie(n, movieSite(n, this.world, site), () => this.blackAfter(n, endingTitle(n), go))) return;
     this.ui.blackout.start(CAUGHT_FADE_OUT, go, endingTitle(n));
   }
 
@@ -1209,6 +1289,22 @@ export class Game {
   }
 
   /**
+   * The black after ending `n`'s movie (afterMovie): a cut on the movie's last frame under `caption`, and under it the
+   * ending itself, `work` (the book, then the reload, or the cleared slot and the end screen). The work is done on the
+   * very next frame, paused or not (GM-5, `movieBlack`): a movie skipped with Esc leaves the pause menu over this black.
+   * No other black is up when a movie ends (a scene starts under none); were one, this takes its place, so the ending
+   * is not lost to a start refused (GM-10).
+   */
+  private blackAfter(n: EndingNo, caption: string | null, work: () => void): void {
+    const done = (): void => {
+      this.movieBlack = false;
+      work();
+    };
+    this.ui.blackout.clear();
+    this.movieBlack = this.ui.blackout.start(0, done, caption, afterMovie(n));
+  }
+
+  /**
    * Where ending 10 or 11's movie is filmed (movies catchSite): the Husk whose catch the night's last step returned, as
    * it stands now, facing you; or your own spot when no Husk made the catch (a vault's door, the truck's gate trap).
    */
@@ -1222,11 +1318,11 @@ export class Game {
    * Ending 6, never shown (spec 10.6): game/lastBullet over the run's parts (imported as playLastBullet: no method of
    * Game shares a name with a function it imports). A cut to black that never lifts, the talk ended and the overlays
    * shut, every sound stopped for good (`silenced`), one shot, then the end screen over the black. It has no caption and
-   * is never a choice: only the gun line's `lastBullet` cue comes here. Nothing while a fade is already up (a catch wins),
-   * or (stage 10) while another ending's movie is pending.
+   * is never a choice: only the gun line's `lastBullet` cue comes here. Nothing while another ending's fade is up (a
+   * catch wins) or (stage 10) its movie is pending; under a black that lifts again it waits for it (mayBegin).
    */
   private lastBullet(): void {
-    if (this.storySystem.movies.pending !== null) return;
+    if (!this.mayBegin(6, () => this.lastBullet())) return;
     playLastBullet({
       blackout: this.ui.blackout,
       endTalk: () => this.peopleSystem.endTalk(),
@@ -1257,7 +1353,7 @@ export class Game {
   private afterLastBullet(): void {
     const end = (): void => this.flow({ kind: 'story', n: 6 });
     const movie = movieOf(6);
-    if (!this.playMovie(6, movieSite(6, this.world), () => void this.ui.blackout.start(0, end, null, afterMovie(6)))) return end();
+    if (!this.playMovie(6, movieSite(6, this.world), () => this.blackAfter(6, null, end))) return end();
     this.ui.blackout.clear();
     this.cutscene.startNext();
     if (this.cutscene.playingId !== movie) return this.storySystem.movies.done(movie);

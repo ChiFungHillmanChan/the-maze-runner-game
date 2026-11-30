@@ -272,7 +272,14 @@ export class TruckSystem implements RunSystem {
     }
     this.lioAfter();
     this.lioFresh = false;
-    this.last = { x: p.x, z: p.z };
+    // Where you stand as this step ends, written in place: no new object each step (GM-13).
+    const last = this.last;
+    if (last) {
+      last.x = p.x;
+      last.z = p.z;
+    } else {
+      this.last = { x: p.x, z: p.z };
+    }
   }
 
   /** Steps 3–8: the input, the drive, people, reversing, the jam and the ram. */

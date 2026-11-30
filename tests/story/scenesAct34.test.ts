@@ -94,7 +94,8 @@ function finalSites(seed: number, everyone: readonly NpcId[] = EVERYONE): Pick<S
     return { id: d.id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', activity: 'idle', place: 'campfire', onStage: true };
   }).filter((p) => everyone.includes(p.id));
   const ctx = {
-    seed, world, tp: { day: COUNCIL_DAY, phase: 'day', t: 100 }, dt: 0.1, people, story, run: newRun(), talking: null, husks: [], poses,
+    // The council sits at the evening fire (SE-2): at dusk, with the wayfinders home.
+    seed, world, tp: { day: COUNCIL_DAY, phase: 'dusk', t: 20 }, dt: 0.1, people, story, run: newRun(), talking: null, husks: [], poses,
     player: { x: 0, z: 0, yaw: 0, cell: 0, crouched: false, sprinting: false, hidden: false, inBase: true },
   } as unknown as StoryCtx;
   const beats = [...makeCouncilBeats(), ...makeExitBeats()];

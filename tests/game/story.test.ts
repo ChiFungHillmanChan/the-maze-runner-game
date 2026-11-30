@@ -230,7 +230,7 @@ function rig(o: RigOptions = {}) {
   const built: { system: StorySystem | null } = { system: null }; // the story system, for the real player's gate
   const real = o.realCutscene
     ? new CutscenePlayer({
-      kit, overlay: { show: () => {}, hide: () => {} }, fade: () => {}, people: crowd, audio: { story: vi.fn(), hushStory: vi.fn() },
+      kit, overlay: { show: () => {}, hide: () => {} }, fade: () => {}, people: crowd, audio: { story: vi.fn(), hushStory: vi.fn(), filmFrom: vi.fn() },
       cage: Object.assign(new THREE.Object3D(), { storyPose: vi.fn() }), player, input: () => ({ skipHeld: false }), name: () => story.name,
       anchors: () => ({
         player: { x: player.x, z: player.z, yaw: player.yaw }, npc: (id) => { throw new Error(`${id} is not placed here`); }, place: placeSpot, site: {},
@@ -661,8 +661,9 @@ test('the talks read the live story: Rook offers the council in Act 4, and his A
   expect(r.crowd.talkTo('rook')).toBe(true);
   expect(r.panel.view?.node).toBe('ivoBack');
   r.crowd.endTalk();
-  // Act 4: the code and the way out found, and the council's day.
+  // Act 4: the code and the way out found, and the council's day, at the evening fire (SE-2: he calls it at dusk).
   r.tp.day = DAYS.council;
+  r.tp.phase = 'dusk';
   for (const id of ['trailer', 'arrival', 'place', 'test', 'firstrun', 'rescue', 'whisper', 'ready', 'kill', 'code', 'exit', 'box'] as const) {
     setFlag(r.people, mission(id), 5);
   }
