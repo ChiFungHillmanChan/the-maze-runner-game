@@ -540,8 +540,9 @@ export class Game {
       this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
       journal.setEndings(opts.hooks.book());
       if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload));
-      // The first time an ordinary ending is reached, its full card over the black; the run is held until it goes, and
-      // its button takes the mouse back (the session asks for no lock under it: reloadCard).
+      // An ordinary ending's card over the black, the full one the first time and the short one after (spec 10.1: "the
+      // title, one line, and how play goes on"); the run is held until it goes, and its button takes the mouse back
+      // (the session asks for no lock under it: reloadCard).
       const card = reloadCard(opts.reload?.ending);
       if (card) this.ui.endingCard.show(card, () => this.control.requestLock());
       this.warnIfRefused(stored); // blocked storage refuses even the start save: say so from the first frame

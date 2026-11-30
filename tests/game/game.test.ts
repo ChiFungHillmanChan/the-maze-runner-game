@@ -942,11 +942,18 @@ describe('the endings (stage 1, Task 7)', () => {
     expect(r.control.locks).toBe(locks + 1); // its button gives the run the mouse back
   });
 
-  test('a reload after a later time: no card, only the ending on the black', () => {
+  test('a reload after a later time: the short card over the black (the title, one line, how play goes on), and the run held under it until its button (UI-11)', () => {
     const r = rig({ save: startSave(5), reload: reload({ n: 10, first: false }) });
-    expect(r.ui.endingCard.isOpen).toBe(false);
     expect(r.ui.blackout.caption).toBe('Ending 10 · Died in the Maze');
+    expect(r.ui.endingCard.isOpen).toBe(true);
+    expect(r.ui.endingCard.view).toEqual({
+      heading: 'Ending 10 · Died in the Maze', kind: 'Bad', reveal: 'Revealed: how Husks eat memories.', note: null, button: 'Go on from dawn',
+    });
+    expect(r.control.host.hooks.menuOpen()).toBe(true);
+    const locks = r.control.locks;
+    r.ui.endingCard.close();
     expect(r.control.host.hooks.menuOpen()).toBe(false);
+    expect(r.control.locks).toBe(locks + 1); // its button gives the run the mouse back, as the full card's does
   });
 
   test('a reload with no ending keeps the old caption and shows no card', () => {
