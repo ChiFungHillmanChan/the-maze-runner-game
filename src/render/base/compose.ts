@@ -15,7 +15,7 @@ import { YARD_KINDS, addBedroll, addSeats, addYardThing } from './yard';
 // material slot on one baseMaterials (S1), the fire's seats and the bedroll among them; the forest; the yard's grass and
 // its paths; and the fire's effects at the campfire, with smoke from every chimney. One group, 'baseLook', aware of the
 // sky through its glass (each part hears the graphics values and the sky through its own makeAware). It holds everything
-// of the base but the bell, what moves at the hatch (CageView), the crops and the goats, which base.ts keeps, and the
+// of the base but the bell, a wreck's crates at the landing (CageView), the crops and the goats, which base.ts keeps, and the
 // campfire's light, the base's only light. Built at load, never per frame. Nothing in the game uses it yet: Task 13
 // swaps it into base.ts.
 

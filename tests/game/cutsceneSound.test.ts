@@ -125,8 +125,8 @@ test('a scene filmed by the player sounds as it did from their own ears, or loud
   let placed = 0;
   for (const s of Object.values(SCENES)) {
     if (!s || (MOVIE_IDS as readonly string[]).includes(s.id) || !s.cues.some((c) => c.kind === 'sound' && c.at)) continue;
-    // Whatever site the scene names stands 2.5 m in front of the player; its crowd is nobody.
-    const site = new Proxy<SceneSite>({ crowd: [] }, { get: (t, k) => (k in t ? t[k as keyof SceneSite] : ahead(you)) });
+    // Whatever site the scene names stands 2.5 m in front of the player; its crowd is nobody, and nobody is gone.
+    const site = new Proxy<SceneSite>({ crowd: [], gone: [] }, { get: (t, k) => (k in t ? t[k as keyof SceneSite] : ahead(you)) });
     const { heard } = film(s.id, site, you, ahead(you));
     for (const h of heard) {
       placed++;
