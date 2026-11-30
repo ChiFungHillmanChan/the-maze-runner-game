@@ -698,3 +698,20 @@ test('a staged person the story hides is off stage: neither met nor talked to, a
   expect(people.talkingTo).toBeNull();
   people.dispose();
 });
+
+test('the work layer stages people under the story, and lets them go', async () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  const at = (id: string) => people.poses.find((p) => p.id === id)!;
+  const before = { x: at('ewan').x, z: at('ewan').z };
+  people.stage('work', [{ id: 'ewan', x: 38, z: -11.57, yaw: 0, motion: 'idle' }]);
+  expect(at('ewan')).toMatchObject({ x: 38, z: -11.57, onStage: true });
+  people.stage('story', [{ id: 'ewan', x: 5, z: 6, yaw: 0, motion: 'idle' }]);
+  expect(at('ewan')).toMatchObject({ x: 5, z: 6 }); // the story's wins over work's
+  people.stage('story', null);
+  expect(at('ewan')).toMatchObject({ x: 38, z: -11.57 });
+  people.stage('work', null);
+  expect({ x: at('ewan').x, z: at('ewan').z }).toEqual(before);
+  people.dispose();
+});

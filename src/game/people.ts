@@ -75,8 +75,11 @@ export interface PeopleHost {
 /** Someone stood where the story says (story/director): a scene's actor, or a beat's role, or off stage. */
 export type { StagePose } from '../story/director';
 
-/** Who stages people: a playing scene (the cutscene player), and the story's beats (their roles). The scene's wins. */
-export type StageLayer = 'scene' | 'story';
+/**
+ * Who stages people: a playing scene (the cutscene player), the story's beats (their roles), and work (game/breaks: Ewan
+ * mending, an axe-holder chopping). The scene's wins, then the story's, then work's.
+ */
+export type StageLayer = 'scene' | 'story' | 'work';
 
 /**
  * A staged person as the figures and the talk anchors see them: on stage unless `hidden`, at work (so they can be talked
@@ -152,7 +155,7 @@ export class PeopleSystem implements RunSystem {
   /** Who today's duty is worked beside, or null: the duties (DutySystem) say, and a talk with them knows it (dutyToday). */
   dutyNpc: NpcId | null = null;
   /** Who each layer stands where (stage), null for nobody. */
-  private readonly staged: Record<StageLayer, readonly StagePose[] | null> = { scene: null, story: null };
+  private readonly staged: Record<StageLayer, readonly StagePose[] | null> = { scene: null, story: null, work: null };
   /**
    * The story's part in a talk (Phase 4): a reply's scenes and signals, as the reply is picked, for the story to play and
    * hear (game/story). None until the story is wired in.
@@ -205,7 +208,8 @@ export class PeopleSystem implements RunSystem {
   /**
    * Stands `poses` on `layer` from now on (null clears it): each of them where it says, in its motion, whatever the sim
    * has them doing, and even when the sim leaves them out (PeopleSim.absent: a runner kept out). A person on
-   * both layers stands where the scene's says. A staged person can be talked to where they stand.
+   * more than one layer stands where the scene's says, else the story's, else work's. A staged person can be talked to
+   * where they stand.
    */
   stage(layer: StageLayer, poses: readonly StagePose[] | null): void {
     this.staged[layer] = poses;
@@ -213,10 +217,10 @@ export class PeopleSystem implements RunSystem {
 
   /** Everyone as they are drawn and met: the sim's poses, with the staged put where they are staged (stage). */
   get poses(): readonly ShownPose[] {
-    const { scene, story } = this.staged;
-    if (!scene && !story) return this.sim.poses;
+    const { scene, story, work } = this.staged;
+    if (!scene && !story && !work) return this.sim.poses;
     const all = new Map<NpcId, ShownPose>(this.sim.poses.map((p) => [p.id, p]));
-    for (const layer of [story, scene]) for (const s of layer ?? []) all.set(s.id, stagedPose(s, this.sim.poses.find((p) => p.id === s.id)));
+    for (const layer of [work, story, scene]) for (const s of layer ?? []) all.set(s.id, stagedPose(s, this.sim.poses.find((p) => p.id === s.id)));
     return [...all.values()];
   }
 

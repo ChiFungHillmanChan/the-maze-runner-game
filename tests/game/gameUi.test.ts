@@ -8,7 +8,7 @@ import { isYard } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { nextNight } from '../../src/core/schedule';
 import { createWorld } from '../../src/core/world';
-import { EMPTY_BOARD, GameUi, type MapKnowledge, type UiRun } from '../../src/game/gameUi';
+import { EMPTY_BOARD, GameUi, useText, type MapKnowledge, type UiRun } from '../../src/game/gameUi';
 import { whereText, type DutyGuideView, type Guide } from '../../src/game/guide';
 import { guidePath } from '../../src/game/guidePath';
 import type { StoryHud } from '../../src/story/beat';
@@ -594,4 +594,9 @@ test("the HUD pin (stage 2, Task 9): the pinned card's line and where it is, hid
   ui.updateHud(tp, 1);
   expect((hud.state.guide as Guide).mission).toBe('ready'); // the story's place for an open mission comes first
   expect(hud.state.pin).toEqual({ text: '★★★ The six glyphs', where: null }); // the glyphs have no one place
+});
+
+test("a breakable piece's use reads its own prompt and verb", () => {
+  expect(useText({ kind: 'break', id: 'pen.gate', act: 'strike', prompt: 'Break the pen gate', verb: 'Break' }))
+    .toEqual({ prompt: 'Break the pen gate', verb: 'Break' });
 });

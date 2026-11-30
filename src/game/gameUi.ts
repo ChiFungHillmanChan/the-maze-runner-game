@@ -65,7 +65,7 @@ const BOARD_WALK_OFF = 1;
 export type UseTarget = Interaction | { kind: 'stepOut' };
 
 /** The uses whose words never change. */
-const USE: Record<Exclude<UseTarget['kind'], 'talk' | 'duty' | 'task' | 'cookhouse' | 'runnerTest' | 'story'>, { prompt: string; verb: string }> = {
+const USE: Record<Exclude<UseTarget['kind'], 'talk' | 'duty' | 'task' | 'cookhouse' | 'runnerTest' | 'story' | 'break'>, { prompt: string; verb: string }> = {
   page: { prompt: 'Take the page', verb: 'Take' },
   hide: { prompt: 'Hide', verb: 'Hide' },
   stepOut: { prompt: 'Step out', verb: 'Step out' },
@@ -86,7 +86,7 @@ const SERVE = { eat: { prompt: 'Eat a meal', verb: 'Eat' }, bowl: { prompt: 'Tak
 export function useText(t: UseTarget): { prompt: string; verb: string } {
   if (t.kind === 'talk') return { prompt: `Talk to ${npcDef(t.npc).name}`, verb: 'Talk' };
   if (t.kind === 'duty') return { prompt: t.prompt, verb: 'Work' };
-  if (t.kind === 'task' || t.kind === 'story') return { prompt: t.prompt, verb: t.verb };
+  if (t.kind === 'task' || t.kind === 'story' || t.kind === 'break') return { prompt: t.prompt, verb: t.verb };
   if (t.kind === 'cookhouse') return t.eat ? SERVE.eat : SERVE.bowl;
   if (t.kind === 'runnerTest') return { prompt: t.again ? 'Run the course again' : 'Take the wayfinder trial', verb: 'Run' };
   return USE[t.kind];
