@@ -5,7 +5,9 @@ import * as THREE from 'three';
 // place with no turn and no scale. A clip retargeted here then holds, for each joint, the world turn the source bone
 // makes off its own rest, so one clip fits every body, whatever its height and build: every body's rest points each
 // bone the way the pack's bind pose does (within 3 degrees, Task 2), so the pack's directions stand for all of them. The
-// trunk's three spine joints alone take their turns by where they sit along the trunk, not bone for bone (ruling R30).
+// trunk's three spine joints alone take their swing by where they sit along the trunk, not bone for bone (ruling R30),
+// and their twist from the source's bone at the top of each one's span; the shoulders, which hang from the trunk, keep
+// their source bones' turns off the source's chest (ruling R31).
 // The pelvis alone moves by position, in hip heights, and applyHip gives it the body's own; groundBody then keeps each
 // body out of the ground and its feet on it. The rigs and the retarget run once, at load or bake time, so they allocate
 // freely; applyHip and groundBody run every frame for every person, and allocate nothing.
@@ -55,7 +57,8 @@ const LIMB_LEADS: Readonly<Record<string, string>> = {
 
 /**
  * The trunk's chain (ruling R30), from the pelvis to the neck: each joint heads the segment to the next. The middle three
- * (Hips, Abdomen, Torso) take a source's turns by where they sit along the chain, not bone for bone (SourceRig.trunk).
+ * (Hips, Abdomen, Torso) take a source's turns by where they sit along the chain, not bone for bone (SourceRig.trunk);
+ * the joints hanging from them off the chain (the shoulders) keep their turns off the source's chest (ruling R31).
  */
 const TRUNK_CHAIN: readonly string[] = ['Body', 'Hips', 'Abdomen', 'Torso', 'Neck'];
 
@@ -137,6 +140,16 @@ export interface TrunkShare {
   readonly weight: number;
 }
 
+/**
+ * How one of our trunk joints takes a source's turn (SourceRig.trunk): the source segments its swing is blended from,
+ * lowest first, each with its weight (ruling R30), and its own rest axis, the unit direction from it to the next joint of
+ * the chain at our rest, which its twist is about. Its twist is its top segment's, the last share's (ruling R31).
+ */
+export interface TrunkJoint {
+  readonly shares: readonly TrunkShare[];
+  readonly axis: THREE.Vector3;
+}
+
 /** A source's bones' rest and how they line up with ours; made by sourceRig, read by retargetClip. */
 export interface SourceRig {
   readonly root: THREE.Object3D;
@@ -159,15 +172,16 @@ export interface SourceRig {
    */
   readonly ourPelvis: Readonly<{ x: number; z: number }>;
   /**
-   * Each of our trunk joints (Hips, Abdomen, Torso) and the source segments it takes its turn from (ruling R30): the
-   * segments of the source's trunk chain (the bones TRUNK_CHAIN maps to, pelvis to neck, each heading the segment to the
-   * next, which its world turn carries) that overlap the joint's own segment, at the same shares of each chain's length,
-   * measured at each rig's rest, and each weighted by how much of the joint's segment it covers. So a source whose
-   * spine joints sit elsewhere along its trunk than ours (UAL's chest is its trunk's top third, Bram's Torso its top
-   * two thirds) leans our trunk as far as its own leans. Empty when the map lacks a joint of the chain: each trunk joint
-   * then takes its own bone's turn, as every other joint does.
+   * Each of our trunk joints (Hips, Abdomen, Torso) and how it takes the source's turn (rulings R30 and R31). Its swing is
+   * blended from the segments of the source's trunk chain (the bones TRUNK_CHAIN maps to, pelvis to neck, each heading
+   * the segment to the next, which its world turn carries) that overlap the joint's own segment, at the same shares of
+   * each chain's length, measured at each rig's rest, each weighted by how much of the joint's segment it covers. So a
+   * source whose spine joints sit elsewhere along its trunk than ours (UAL's chest is its trunk's top third, Bram's
+   * Torso its top two thirds) leans our trunk as far as its own leans. Its twist about its own rest axis is the top
+   * segment's, so our Torso faces as the source's chest does. Empty when the map lacks a joint of the chain: each trunk
+   * joint then takes its own bone's turn, as every other joint does.
    */
-  readonly trunk: ReadonlyMap<string, readonly TrunkShare[]>;
+  readonly trunk: ReadonlyMap<string, TrunkJoint>;
 }
 
 /** Our joint name to the source's bone name. The Body entry names the source's pelvis bone. */
@@ -417,11 +431,12 @@ function trunkShares(theirs: readonly number[], ours: readonly number[]): Map<st
  * limb from where ours points; every other joint takes its parent's align (ruling R18), so a torso, a shoulder or a foot
  * the source rests otherwise than the pack moves ours by its own turn off its rest alone.
  *
- * The trunk's joints take their turns by their shares of the trunk (SourceRig.trunk), measured on the source's rest and
- * on `ours`: a body's bones keep their rest offsets (only Body moves by position), so its rest trunk is its bones'
- * positions. Every body of ours is built on MPFB's game_engine rig (tools/people/make_people.py fits our Hips, Abdomen,
- * Torso and Neck to its pelvis, spine_01, spine_02 and neck_01), so its spine joints sit at about the same shares of
- * its trunk as Bram's; one whose shares differ much would want clips of its own.
+ * The trunk's joints take their swing by their shares of the trunk (SourceRig.trunk), measured on the source's rest and
+ * on `ours`, and their twist about their own rest axes, from `ours` too: a body's bones keep their rest offsets (only
+ * Body moves by position), so its rest trunk is its bones' positions. Every body of ours is built on MPFB's
+ * game_engine rig (tools/people/make_people.py fits our Hips, Abdomen, Torso and Neck to its pelvis, spine_01, spine_02
+ * and neck_01), so its spine joints sit at about the same shares of its trunk as Bram's; one whose shares differ much
+ * would want clips of its own.
  *
  * Throws on a missing bone, a joint not ours, a pack body with no skin, or a trunk of no length.
  */
@@ -448,19 +463,22 @@ export function sourceRig(root: THREE.Object3D, map: JointMap, packRoot: THREE.O
   if (!(pelvis.y > 0)) throw new Error(`sourceRig: the pelvis ${map.Body} rests at y ${pelvis.y}`);
   const packPelvis = restPlace(packRest, 'Body');
 
-  // The trunk (ruling R30): each chain's segment lengths at rest, the source's between its mapped bones, ours its bones'
-  // rest offsets. Every segment of ours must have length; the source's may not (two joints on one bone).
-  let trunk = new Map<string, TrunkShare[]>();
+  // The trunk (rulings R30 and R31): each chain's segment lengths at rest, the source's between its mapped bones, ours
+  // its bones' rest offsets, which point each of our segments along its rest axis. Every segment of ours must have
+  // length; the source's may not (two joints on one bone).
+  const trunk = new Map<string, TrunkJoint>();
   if (TRUNK_CHAIN.every((j) => map[j] !== undefined)) {
     const theirs = TRUNK_CHAIN.slice(1).map((j, i) => restPlace(rest, map[j]).distanceTo(restPlace(rest, map[TRUNK_CHAIN[i]])));
-    const own = TRUNK_CHAIN.slice(1).map((j) => {
+    const offsets = TRUNK_CHAIN.slice(1).map((j) => {
       const b = ours.bones.get(j);
       if (!b) throw new Error(`sourceRig: our body has no ${j}`);
-      return b.position.length();
+      return b.position.clone();
     });
     if (!(theirs.reduce((a, b) => a + b, 0) > 0)) throw new Error('sourceRig: the source\'s trunk has no length');
-    own.forEach((l, i) => { if (!(l > 0)) throw new Error(`sourceRig: our trunk's ${TRUNK_CHAIN[i]} has no length`); });
-    trunk = trunkShares(theirs, own);
+    offsets.forEach((o, i) => { if (!(o.length() > 0)) throw new Error(`sourceRig: our trunk's ${TRUNK_CHAIN[i]} has no length`); });
+    for (const [joint, shares] of trunkShares(theirs, offsets.map((o) => o.length()))) {
+      trunk.set(joint, { shares, axis: offsets[TRUNK_CHAIN.indexOf(joint)].normalize() });
+    }
   }
   return {
     root, worldRest, align, hipHeight: pelvis.y,
@@ -483,15 +501,42 @@ function sampleTimes(clip: THREE.AnimationClip): number[] {
 }
 
 /**
+ * `q`'s twist about the unit `axis`, into `q`: the turn about the axis alone that q = swing·twist leaves, the swing
+ * turning about a line square to the axis. Identity where q has none (a half turn about such a line).
+ */
+function twistAbout(q: THREE.Quaternion, axis: THREE.Vector3): THREE.Quaternion {
+  const d = q.x * axis.x + q.y * axis.y + q.z * axis.z;
+  const n = Math.hypot(d, q.w);
+  return n < 1e-12 ? q.identity() : q.set((axis.x * d) / n, (axis.y * d) / n, (axis.z * d) / n, q.w / n);
+}
+
+/**
  * `clip`, played on the source rig, as a clip for every body of ours. At each sample (sampleTimes), each mapped
- * joint's world rotation is the source bone's world turn off its rest, then the align: W(t)·W_rest⁻¹·align. A trunk
- * joint's (SourceRig.trunk, ruling R30) is instead the blend of the world turns off rest of the source segments it
- * covers, by their weights (a running slerp: each slerped in by its share of the weight so far), then its align, so the
- * trunk leans as far as the source's wherever each rig's spine joints sit. (Slerp, not nlerp: on UAL's Hit_Knockback,
- * whose spine curls hard, Bram's lean comes 1.4 degrees off UAL's by slerp, 1.7 by nlerp.) Its local is its parent's
- * world⁻¹·world in our hierarchy (PARENT: the feet hang from the lower legs); a joint with no mapped bone holds
- * identity. The tracks are one quaternion track per mapped joint and one position track, Body.position, in
- * hip heights (÷ src.hipHeight) and in Body's parent's frame (ruling R19): across the ground, the source pelvis' move
+ * joint's world rotation is the source bone's world turn off its rest, then the align: W(t)·W_rest⁻¹·align. Three
+ * kinds of joint differ:
+ *   - A trunk joint (SourceRig.trunk): its swing is the blend of the world turns off rest of the source segments it
+ *     covers, by their weights (a running slerp: each slerped in by its share of the weight so far), then its align, so
+ *     the trunk leans as far as the source's wherever each rig's spine joints sit (ruling R30). (Slerp, not nlerp: on
+ *     UAL's Hit_Knockback, whose spine curls hard, Bram's lean came 1.4 degrees off UAL's by slerp, 1.7 by nlerp.) Its
+ *     twist is its top segment's (ruling R31): the blend is turned about the joint's rest axis by the twist about it of
+ *     the top segment's own turn off the blend, so our Torso faces as the source's chest faces (within 0.9 degrees in
+ *     every clip of UAL and the pack), as Hips and Abdomen face as their top segments do. The twist is taken off the
+ *     blend, not as each one's world twist about the rest axis: that is undefined for a bone upside down (taken so, the
+ *     Torso spins 136 degrees in one key of UAL's Roll), and for a trunk far from upright it takes in the trunk's
+ *     heading (taken so, climb's and getUp's chests face 8 degrees off the source's). Where the blend's swing and the
+ *     top segment's agree, the two are the same.
+ *   - A joint hanging from a trunk joint off the chain (the shoulders): the source bone's turn off the source's bone
+ *     for our parent (the chest), on our parent's world (ruling R31), so the shoulders sit on our Torso as the source's
+ *     sit on its chest, and the arms hang from where they should. The Neck, the chain's end, keeps its world turn, as
+ *     the Head does: its turn off the chest, on our Torso, which leans as the whole trunk does rather than as the chest
+ *     does, would put the head elsewhere than the source's, 1.5 to 3.6 degrees off its lean in 14 of UAL's 24 clips.
+ *     Its twist sits on our Torso as the source neck's does on its chest all the same, within 0.8 degrees (the pack's
+ *     Punch: 2.6), our Torso twisting as the chest does.
+ *   - A joint with no mapped bone: identity local, its parent's world.
+ * Each joint's local is its parent's world⁻¹·world in our hierarchy (PARENT: the feet hang from the lower legs).
+ *
+ * The tracks are one quaternion track per mapped joint and one position track, Body.position, in hip heights
+ * (÷ src.hipHeight) and in Body's parent's frame (ruling R19): across the ground, the source pelvis' move
  * off its own rest (src.restPelvis) from where ours rests (src.ourPelvis), so a source that rests its pelvis elsewhere
  * than the pack moves ours by its motion alone; up, the source pelvis' height. No scale tracks, and no other position:
  * each body's bones keep their own lengths. Play it with applyHip after each mixer step.
@@ -511,7 +556,8 @@ export function retargetClip(clip: THREE.AnimationClip, src: SourceRig, map: Joi
   }));
   /** W_rest⁻¹ alone, per mapped joint: a trunk segment's world turn off its rest is W(t)·W_rest⁻¹ (ruling R30). */
   const unrest = new Map(joints.map((j) => [j, src.worldRest.get(j)!.clone().invert()]));
-  for (const [joint, shares] of src.trunk) {
+  for (const [joint, { shares }] of src.trunk) {
+    if (shares.length === 0) throw new Error(`retargetClip: ${joint} takes no source segment's turn`);
     for (const share of shares) if (!source.has(share.joint)) throw new Error(`retargetClip: ${joint} takes ${share.joint}'s turn, which the map has no bone for`);
   }
   const values = new Map(joints.map((j) => [j, new Float32Array(4 * n)]));
@@ -526,7 +572,7 @@ export function retargetClip(clip: THREE.AnimationClip, src: SourceRig, map: Joi
   const world = new Map(PARENT_FIRST.map((j) => [j, new THREE.Quaternion()]));
   /** Each mapped bone's world rotation at the sample, in the source root's space. */
   const turned = new Map(joints.map((j) => [j, new THREE.Quaternion()]));
-  const local = new THREE.Quaternion(), up = new THREE.Quaternion(), off = new THREE.Quaternion();
+  const local = new THREE.Quaternion(), up = new THREE.Quaternion(), off = new THREE.Quaternion(), rel = new THREE.Quaternion();
   const last = new Map(joints.map((j) => [j, new THREE.Quaternion()]));
 
   for (let k = 0; k < n; k++) {
@@ -543,17 +589,28 @@ export function retargetClip(clip: THREE.AnimationClip, src: SourceRig, map: Joi
       const w = world.get(joint)!;
       if (parent) up.copy(world.get(parent)!); else up.identity();
       if (!source.has(joint)) { w.copy(up); continue; } // no mapped bone: identity local, its parent's world
-      const shares = src.trunk.get(joint);
-      if (shares) {
+      const trunk = src.trunk.get(joint);
+      if (trunk) {
         // A trunk joint (ruling R30): the source segments' world turns off rest, blended by weight, then its align. A
         // running weighted mean: each segment slerped in by its share of the weight so far.
+        const { shares } = trunk, align = src.align.get(joint)!;
         let sum = 0;
         for (let i = 0; i < shares.length; i++) {
           off.multiplyQuaternions(turned.get(shares[i].joint)!, unrest.get(shares[i].joint)!).normalize();
           sum += shares[i].weight;
           if (i === 0) w.copy(off); else w.slerp(off, shares[i].weight / sum);
         }
-        w.normalize().multiply(src.align.get(joint)!).normalize();
+        w.normalize().multiply(align).normalize();
+        // Its twist (ruling R31): the top segment's world turn off rest, then the align, is the blend times rel; the
+        // blend takes rel's twist about the joint's rest axis.
+        const top = shares[shares.length - 1].joint;
+        off.multiplyQuaternions(turned.get(top)!, unrest.get(top)!).multiply(align).normalize();
+        w.multiply(twistAbout(rel.copy(w).invert().multiply(off), trunk.axis)).normalize();
+      } else if (parent !== null && src.trunk.has(parent) && !TRUNK_CHAIN.includes(joint)) {
+        // A joint hanging from the trunk off its chain, a shoulder (ruling R31): its source bone's world turn off the
+        // source's bone for our parent (each off rest, then its align), on our parent's world.
+        off.multiplyQuaternions(turned.get(parent)!, fromRest.get(parent)!).invert();
+        w.multiplyQuaternions(turned.get(joint)!, fromRest.get(joint)!).premultiply(off).premultiply(up).normalize();
       } else w.multiplyQuaternions(turned.get(joint)!, fromRest.get(joint)!).normalize();
       local.copy(up).invert().multiply(w).normalize();
       // Each key on the same side as the one before, so the track turns the short way.
@@ -669,9 +726,21 @@ const _row = new Float64Array(4);
 
 /**
  * The most groundBody's plant moves Body, in the root's units (metres): down, a body both of whose feet float (ruling
- * R16); up or down, a body standing clear of the ground, onto its lower foot (ruling R29).
+ * R16); up or down, a body standing clear of the ground, onto its lower foot ('plant' alone: ruling R29).
  */
 const PLANT_MAX = 0.06;
+
+/**
+ * How groundBody plants a body after its raise (motions.ts GroundMode, less 'off', which skips groundBody):
+ *   - 'plant' (ruling R29): a body standing clear of the ground is moved up or down, at most PLANT_MAX, onto its lower
+ *     foot; one near the ground is settled, as 'settle' does.
+ *   - 'settle' (ruling R32): the plant before R29, whatever the body's room: a body both of whose feet float is lowered
+ *     by the lower foot's height, at most PLANT_MAX and never into the ground; nothing is raised. For the hurt motions,
+ *     whose room jumps as a hand or a knee leaves the ground: 'plant' would switch to its raise there, a pop of 5 to 6
+ *     cm in one key (getUp, dieForward).
+ *   - 'lift': no plant, for a body whose feet leave the ground.
+ */
+export type PlantMode = 'plant' | 'settle' | 'lift';
 /** How near a leg may come to straight, or folded shut, in metres of hip-to-ankle reach, before the IK gives up. */
 const REACH_MARGIN = 1e-5;
 /** How many times a foot out of reach is pitched, each time about its then lowest contact point. */
@@ -855,25 +924,26 @@ function raiseBody(rig: HumanRig, body: THREE.Bone): number {
 }
 
 /**
- * The plant of groundBody (rulings R16 and R29). `room` is the body's own room above the ground (raiseBody).
+ * The plant of groundBody (rulings R16, R29 and R32). `room` is the body's own room above the ground (raiseBody).
  *
- * A body standing clear of the ground (`room` PLANT_MAX or more) is stood on its lower foot (ruling R29): Body moves
- * along the root's up by minus the lowest of both feet's contact points and heel points, so that point meets the ground,
- * by at most PLANT_MAX either way (down, never past `room`). So a clip's legs keep the bend they were made with: Bram's
- * longer rest knee bend and lower hip joints leave his soles a centimetre or two under the ground at the source's
- * pelvis height (in UAL's standing idles), which the lift pass's IK would close by bending his knees 6 to 9 degrees
- * more; raised instead, he stands as tall as the clip has him.
+ * With `stand` ('plant'), a body standing clear of the ground (`room` PLANT_MAX or more) is stood on its lower foot
+ * (ruling R29): Body moves along the root's up by minus the lowest of both feet's contact points and heel points, so
+ * that point meets the ground, by at most PLANT_MAX either way (down, never past `room`). So a clip's legs keep the bend
+ * they were made with: Bram's longer rest knee bend and lower hip joints leave his soles a centimetre or two under the
+ * ground at the source's pelvis height (in UAL's standing idles), which the lift pass's IK would close by bending his
+ * knees 6 to 9 degrees more; raised instead, he stands as tall as the clip has him.
  *
- * Any other body (near the ground: lying, kneeling, or just raised by raiseBody) is planted as before (ruling R16): if
- * every foot's lowest contact point is above the ground, Body is lowered by the least of them, at most PLANT_MAX and by
- * no more than `room`, so the plant never puts a body lying on the ground back into it.
+ * Any other body (near the ground: lying, kneeling, or just raised by raiseBody), and every body without `stand`
+ * ('settle'), is settled as before R29 (ruling R16): if every foot's lowest contact point is above the ground, Body is
+ * lowered by the least of them, at most PLANT_MAX and by no more than `room`, so the plant never puts a body lying on
+ * the ground back into it.
  *
  * Whatever is left under the ground (a foot more than PLANT_MAX under it, or a body near the ground) is the lift pass's
  * to mend, by its IK. The whole body below Body is brought up to date. Allocates nothing.
  */
-function plantBody(rig: HumanRig, room: number): void {
+function plantBody(rig: HumanRig, room: number, stand: boolean): void {
   let move: number;
-  if (room >= PLANT_MAX) {
+  if (stand && room >= PLANT_MAX) {
     let low = Infinity;
     for (let i = 0; i < rig.feet.length; i++) low = Math.min(low, lowestContact(rig.feet[i]), lowestHeel(rig.feet[i]));
     if (!(low < Infinity)) return; // no contact points at all
@@ -905,25 +975,26 @@ function plantBody(rig: HumanRig, room: number): void {
  * (HumanFoot.contacts) and heel point (HumanFoot.heel).
  *
  * First, always, a body any of whose flesh but the shins and feet is below the ground (lying, fallen, rolling,
- * kneeling) is raised by the deficit, so it lies on the ground, not in it (raiseBody). With `plant` (every motion whose ground mode is
- * 'plant', motions.ts: all but the airborne ones), the body is then planted (plantBody): one standing clear of the
- * ground is moved up or down, at most PLANT_MAX, until its lower foot meets it (ruling R29); one near the ground whose
- * feet both float is lowered by the lower foot's height, at most PLANT_MAX and never into the ground. Then, always,
+ * kneeling) is raised by the deficit, so it lies on the ground, not in it (raiseBody). Then the body is planted as
+ * `plant` says (PlantMode, plantBody): with 'plant' (the motions standing, moving and working on their feet), one
+ * standing clear of the ground is moved up or down, at most PLANT_MAX, until its lower foot meets it (ruling R29); with
+ * 'plant' or 'settle' (the hurt motions: ruling R32), one whose feet both float, and with 'plant' only near the ground,
+ * is lowered by the lower foot's height, at most PLANT_MAX and never into the ground; 'lift' plants nothing. Then, always,
  * each foot still below the ground, by its contact points or its heel points (HumanFoot.heel), is lifted by that much
  * with a two-bone IK on its thigh and shin: the knee bends about its own hinge, the leg swings at the hip, and the foot
  * keeps its world turn, so it rises whole. A leg that can't reach (near straight) pitches its foot about the ankle
  * instead, until its lowest point meets the ground. A foot on or above the ground is left as it is. The IK is the
- * fallback: for the 'lift' motions, a body near the ground, and a foot more than PLANT_MAX under it.
+ * fallback: for the 'lift' and 'settle' motions, a body near the ground, and a foot more than PLANT_MAX under it.
  *
  * It brings the root's world matrix, and every bone's from Body down, up to date once, at the start, from the frame's
  * locals (the mixer's, applyHip's and applyLife's), and each pass that moves a bone brings what it moved up to date, so
  * every pass reads matrixWorld as it stands (ruling R22). Allocates nothing.
  */
-export function groundBody(rig: HumanRig, plant: boolean): void {
+export function groundBody(rig: HumanRig, plant: PlantMode): void {
   const body = rig.bones.get('Body')!;
   body.updateWorldMatrix(true, true); // its parents up to the root and past, and every bone below it
   _toRoot.copy(rig.root.matrixWorld).invert();
   const room = raiseBody(rig, body);
-  if (plant) plantBody(rig, room);
+  if (plant !== 'lift') plantBody(rig, room, plant === 'plant');
   for (let i = 0; i < rig.feet.length; i++) groundFoot(rig.feet[i], rig.root);
 }

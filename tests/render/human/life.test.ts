@@ -381,7 +381,7 @@ describe('on Bram: a frame of the game (ruling R24)', () => {
     pose(idle, time);
     applyHip(rig);
     if (out) applyLife(rig, out, newUniforms());
-    groundBody(rig, true);
+    groundBody(rig, 'plant');
     rig.root.updateMatrixWorld(true);
   };
 
@@ -442,7 +442,7 @@ describe('on Bram: a frame of the game (ruling R24)', () => {
       savePose(rig);
       applyHip(rig);
       applyLife(rig, out, u);
-      groundBody(rig, true);
+      groundBody(rig, 'plant');
     }
     const turns = ['Bone', 'Hips', 'Neck', 'Head', 'ShoulderL', 'ShoulderR'].map((n) => rig.bones.get(n)!.quaternion.clone());
     const time = action.time;
@@ -484,7 +484,7 @@ describe('on Bram: a frame of the game (ruling R24)', () => {
       applyHip(rig);
       const metres = body.position.toArray();
       applyLife(rig, out, u);
-      groundBody(rig, true);
+      groundBody(rig, 'plant');
       return { hip, metres, pose: guarded.flatMap((b) => [...b.position.toArray(), ...b.quaternion.toArray(), ...b.scale.toArray()]) };
     };
     const start = frame(first);

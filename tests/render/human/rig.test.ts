@@ -3,7 +3,8 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { motionClips, type Motion } from '../../../src/render/characters';
 import {
-  applyHip, GROUND_BODY_POINTS, groundBody, HUMAN_JOINTS, normaliseRig, PACK_MAP, retargetClip, sourceRig, type HumanRig, type SourceRig,
+  applyHip, GROUND_BODY_POINTS, groundBody, HUMAN_JOINTS, normaliseRig, PACK_MAP, retargetClip, sourceRig, type HumanRig, type PlantMode,
+  type SourceRig,
 } from '../../../src/render/human/rig';
 import {
   along, BRAM, everyFifth, keyTimes, leanApart, leans, lod, lowest, parseGlb, poser, shareAlong, skinnedUnder, skinOf, TRUNK_CHAIN, type Skin,
@@ -154,6 +155,12 @@ function aPose(scene: THREE.Object3D): void {
 
 /** Our trunk's joints, which take a source's turns by their share of the trunk (ruling R30), not bone for bone. */
 const TRUNK: readonly string[] = TRUNK_CHAIN.slice(1, -1);
+/**
+ * The joints hanging from the trunk's top (Torso) off its chain, the shoulders: they take their source bones' turns off
+ * the source's chest, on our Torso (ruling R31), not their world turns. The Neck keeps its world turn (rig.ts
+ * retargetClip).
+ */
+const ON_CHEST: readonly string[] = ['ShoulderL', 'ShoulderR'];
 
 /** The eight limb joints, which align on their own (ruling R18), and the joints under them, which take their align. */
 const LIMBS = ['UpperArmL', 'LowerArmL', 'UpperArmR', 'LowerArmR', 'UpperLegL', 'LowerLegL', 'UpperLegR', 'LowerLegR'] as const;
@@ -243,7 +250,7 @@ describe('one retarget of the pack, on Bram', () => {
    * (groundBody: 'lift' only raises and lifts, as for an airborne motion; 'plant' also plants), as a frame of the game
    * does it; his world matrices up to date.
    */
-  let poseBram: (clip: THREE.AnimationClip, time: number, ground?: 'lift' | 'plant') => void;
+  let poseBram: (clip: THREE.AnimationClip, time: number, ground?: PlantMode) => void;
   /** Every clip the test plays: all 17 of anims.glb, then every motion's (the code clips too). */
   const clips: { label: string; clip: THREE.AnimationClip; ours: THREE.AnimationClip }[] = [];
   let motions: Map<Motion, THREE.AnimationClip>;
@@ -275,7 +282,7 @@ describe('one retarget of the pack, on Bram', () => {
     poseBram = (clip, time, ground) => {
       pose(clip, time);
       applyHip(rig);
-      if (ground) groundBody(rig, ground === 'plant');
+      if (ground) groundBody(rig, ground);
       rig.root.updateMatrixWorld(true);
     };
     src = sourceRig(pack.scene, PACK_MAP, pack.scene, rig);
@@ -336,7 +343,7 @@ describe('one retarget of the pack, on Bram', () => {
     }
   };
 
-  test('retarget matches the pack\'s motion bone for bone, and its trunk\'s lean (ruling R30)', () => {
+  test('retarget matches the pack\'s motion bone for bone, its shoulders on its chest, and its trunk\'s lean (rulings R30, R31)', () => {
     expect(anims.animations.length).toBe(17);
     expect([...motions.keys()].sort()).toEqual(
       ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp'].sort());
@@ -345,13 +352,14 @@ describe('one retarget of the pack, on Bram', () => {
     const posePack = poser(pack.scene);
     const joints = Object.keys(PACK_MAP);
     expect(joints.sort()).toEqual(HUMAN_JOINTS.filter((j) => !j.startsWith('PoleTarget')).sort());
-    const theirs = new THREE.Quaternion(), ours = new THREE.Quaternion();
+    const theirs = new THREE.Quaternion(), ours = new THREE.Quaternion(), chest = new THREE.Quaternion(), torso = new THREE.Quaternion();
     // The pelvis' rest on each side (ruling R19): the pack's bind, and the place a retargeted clip rests every body of
     // ours at (src.ourPelvis across the ground, a hip height up), in Bram's hip heights.
     const packPelvisRest = bindPlace(pack.scene, 'Body');
     const bramPelvisRest = new THREE.Vector3(src.ourPelvis.x, 1, src.ourPelvis.z).multiplyScalar(rig.hipHeight);
     // Ruling R30: the trunk's joints take the pack's turns by their share of the trunk, not bone for bone (Bram's spine
-    // joints sit at other shares of it than the pack's), so theirs is the trunk's lean (bramTrunk, sourceTrunk).
+    // joints sit at other shares of it than the pack's), so theirs is the trunk's lean (bramTrunk, sourceTrunk). Ruling
+    // R31: the shoulders take their turns off the pack's chest (Torso) on Bram's, so theirs is that turn.
     const packChain = TRUNK_CHAIN.map((j) => bindPlace(pack.scene, j));
     const packRestLean = leans(...sourceRestTrunk(pack.scene)), bramRestLean = leans(...bramRestTrunk());
     const leanWorst = new Map<string, { off: number; at: string }>();
@@ -361,13 +369,20 @@ describe('one retarget of the pack, on Bram', () => {
       for (const time of everyFifth(retargeted)) {
         posePack(clip, time);
         poseBram(retargeted, time);
+        // The pack's chest's world turn off its bind, and Bram's Torso's off his rest.
+        pack.scene.getObjectByName('Torso')!.getWorldQuaternion(chest).multiply(packRest.get('Torso')!.clone().invert()).normalize();
+        rig.bones.get('Torso')!.getWorldQuaternion(torso).normalize();
         for (const joint of joints) {
           if (TRUNK.includes(joint)) continue;
           // The world turn off the rest pose: the pack's off its bind, Bram's off his translation-only rest (identity).
           // Both made unit first: they come from float32 matrices, and angleTo's acos turns a norm a hair off 1 into
-          // a false 1e-3 rad.
+          // a false 1e-3 rad. A joint on the chest: each one's turn off its own chest's.
           pack.scene.getObjectByName(joint)!.getWorldQuaternion(theirs).multiply(packRest.get(joint)!.clone().invert()).normalize();
           rig.bones.get(joint)!.getWorldQuaternion(ours).normalize();
+          if (ON_CHEST.includes(joint)) {
+            theirs.premultiply(chest.clone().invert()).normalize();
+            ours.premultiply(torso.clone().invert()).normalize();
+          }
           const off = ours.angleTo(theirs);
           if (off > worst) [worst, at] = [off, `${label} ${joint} at ${time}`];
           checked++;
@@ -725,7 +740,7 @@ describe('one retarget of the pack, on Bram', () => {
     const top = jumpTop(); // both feet in the air
     expect(top.low, `Jump at ${top.time}`).toBeGreaterThan(0.05);
     const before = [...rig.bones.values()].map((b) => [...b.quaternion.toArray(), ...b.position.toArray()]);
-    groundBody(rig, false); // an airborne motion: no plant
+    groundBody(rig, 'lift'); // an airborne motion: no plant
     // Component by component: the mixer's float32 quaternions are a hair off unit, and angleTo's acos would turn even
     // an unchanged one into 1e-3 rad.
     [...rig.bones.values()].forEach((b, i) => {
@@ -734,16 +749,18 @@ describe('one retarget of the pack, on Bram', () => {
     });
   });
 
-  test('groundBody\'s plant lowers a body whose feet both float by 0.06 m at most', () => {
-    const top = jumpTop();
-    expect(top.low, `Jump at ${top.time}`).toBeGreaterThan(0.06);
-    const body = rig.bones.get('Body')!;
-    const was = body.getWorldPosition(new THREE.Vector3());
-    groundBody(rig, true);
-    rig.root.updateMatrixWorld(true);
-    const now = body.getWorldPosition(new THREE.Vector3());
-    expect(was.y - now.y, 'the drop').toBeCloseTo(0.06, 6);
-    expect(Math.hypot(was.x - now.x, was.z - now.z), 'straight down').toBeLessThan(1e-9);
+  test('groundBody\'s plant and its settle lower a body whose feet both float by 0.06 m at most', () => {
+    for (const mode of ['plant', 'settle'] as const) {
+      const top = jumpTop();
+      expect(top.low, `Jump at ${top.time}`).toBeGreaterThan(0.06);
+      const body = rig.bones.get('Body')!;
+      const was = body.getWorldPosition(new THREE.Vector3());
+      groundBody(rig, mode);
+      rig.root.updateMatrixWorld(true);
+      const now = body.getWorldPosition(new THREE.Vector3());
+      expect(was.y - now.y, `${mode}: the drop`).toBeCloseTo(0.06, 6);
+      expect(Math.hypot(was.x - now.x, was.z - now.z), `${mode}: straight down`).toBeLessThan(1e-9);
+    }
   });
 
   /** The lowest of both feet's contact points and heel points (HumanFoot.contacts, .heel), world y, in the pose held. */
@@ -767,7 +784,7 @@ describe('one retarget of the pack, on Bram', () => {
       expect(lowFoot(), `${deficit} m`).toBeCloseTo(-deficit, 9);
       const was = worldOf(body);
       const turns = legs.map((b) => b.quaternion.clone());
-      groundBody(rig, true);
+      groundBody(rig, 'plant');
       rig.root.updateMatrixWorld(true);
       const now = worldOf(body);
       expect(now.y - was.y, `${deficit} m: the raise`).toBeCloseTo(deficit, 9);
@@ -777,6 +794,28 @@ describe('one retarget of the pack, on Bram', () => {
         const after = b.quaternion.toArray(), before = turns[i].toArray();
         for (let c = 0; c < 4; c++) expect(Math.abs(after[c] - before[c]), `${deficit} m: ${b.name} [${c}]`).toBeLessThan(1e-9);
       });
+    }
+  });
+
+  test('groundBody\'s settle raises no standing body: one sunk into the ground stays where it is, and its knees bend to lift its feet (ruling R32)', () => {
+    // The plant before ruling R29, for the hurt motions: a body standing below the ground is the IK's to mend.
+    const body = rig.bones.get('Body')!;
+    const legs = ['UpperLegL', 'LowerLegL', 'UpperLegR', 'LowerLegR'].map((j) => rig.bones.get(j)!);
+    const a = new THREE.Quaternion(), b = new THREE.Quaternion();
+    for (const deficit of [0.01, 0.03]) {
+      poseBram(packClip('Idle'), 0);
+      const place = worldOf(body);
+      place.y -= lowFoot() + deficit;
+      body.position.copy(body.parent!.worldToLocal(place));
+      rig.root.updateMatrixWorld(true);
+      const was = worldOf(body);
+      const turns = legs.map((bone) => bone.quaternion.clone());
+      groundBody(rig, 'settle');
+      rig.root.updateMatrixWorld(true);
+      expect(worldOf(body).distanceTo(was), `${deficit} m: Body stays`).toBeLessThan(1e-9);
+      expect(lowFoot(), `${deficit} m: the lower foot, lifted onto the ground`).toBeGreaterThan(-1e-5);
+      const bent = Math.max(...legs.map((bone, i) => a.copy(bone.quaternion).normalize().angleTo(b.copy(turns[i]).normalize())));
+      expect(bent, `${deficit} m: the legs' most turn, radians`).toBeGreaterThan(0.005);
     }
   });
 
@@ -794,7 +833,7 @@ describe('one retarget of the pack, on Bram', () => {
       poseBram(idle, time);
       clear = Math.min(clear, lowBody());
       const was = body.position.clone();
-      groundBody(rig, false); // the body pass, and the feet's lift, which turns the legs but never moves Body
+      groundBody(rig, 'lift'); // the body pass, and the feet's lift, which turns the legs but never moves Body
       expect(body.position.distanceTo(was), `Idle at ${time}`).toBeLessThan(1e-9);
     }
     expect(clear, 'the body\'s lowest contact, standing').toBeGreaterThan(0.3); // metres: nowhere near the ground
@@ -807,7 +846,7 @@ describe('one retarget of the pack, on Bram', () => {
     const deficit = -lowBody();
     expect(deficit).toBeGreaterThan(0.3);
     const was = body.getWorldPosition(new THREE.Vector3());
-    groundBody(rig, false);
+    groundBody(rig, 'lift');
     const now = body.getWorldPosition(new THREE.Vector3());
     expect(now.y - was.y, 'the raise').toBeCloseTo(deficit, 6); // the feet's lift that follows turns legs, not Body
     expect(Math.hypot(was.x - now.x, was.z - now.z), 'straight up').toBeLessThan(1e-9);
@@ -824,7 +863,7 @@ describe('one retarget of the pack, on Bram', () => {
       for (const time of keyTimes(clip)) {
         poseBram(clip, time);
         GROUND_BODY_POINTS[0] = 0;
-        groundBody(rig, true);
+        groundBody(rig, 'plant');
         expect(GROUND_BODY_POINTS[0], `${name} at ${time}`).toBe(0);
       }
     }
@@ -832,7 +871,7 @@ describe('one retarget of the pack, on Bram', () => {
     poseBram(packClip('Idle'), 0);
     rig.bones.get('Body')!.position.y -= 1.2;
     GROUND_BODY_POINTS[0] = 0;
-    groundBody(rig, false);
+    groundBody(rig, 'lift');
     expect(GROUND_BODY_POINTS[0]).toBeGreaterThan(0);
   });
 

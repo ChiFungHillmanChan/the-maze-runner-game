@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { codeClip, type CodeClipName } from '../clips';
-import { PACK_MAP, retargetClip, sourceRig, type HumanRig, type JointMap } from './rig';
+import { PACK_MAP, retargetClip, sourceRig, type HumanRig, type JointMap, type PlantMode } from './rig';
 
 // The motion library: every motion a person of ours can make, each retargeted once (rig.ts) so that one clip fits every
 // body. A motion's clip comes from one of three sources:
@@ -21,8 +21,8 @@ import { PACK_MAP, retargetClip, sourceRig, type HumanRig, type JointMap } from 
 /** What kind of motion it is: done standing in place, moving about, working, or hurt. */
 export type MotionKind = 'stand' | 'move' | 'work' | 'hurt';
 
-/** How a motion's frames are grounded (Motion.ground). */
-export type GroundMode = 'plant' | 'lift' | 'off';
+/** How a motion's frames are grounded (Motion.ground): groundBody's plant (rig.ts PlantMode), or 'off'. */
+export type GroundMode = PlantMode | 'off';
 
 /** One motion: its name, where its clip comes from and which clip, whether it repeats, its kind, and its ground mode. */
 interface Motion<From extends 'pack' | 'code' | 'ual', Clip extends string> {
@@ -34,12 +34,16 @@ interface Motion<From extends 'pack' | 'code' | 'ual', Clip extends string> {
   readonly loop: boolean;
   readonly kind: MotionKind;
   /**
-   * How a frame grounds the body after applyHip (rulings R16, R17 and R21; rig.ts groundBody):
-   *   - 'plant': groundBody(rig, true), which also plants the body: one standing clear of the ground is raised or
+   * How a frame grounds the body after applyHip (rulings R16, R17, R21, R29 and R32; rig.ts groundBody and PlantMode):
+   *   - 'plant': groundBody(rig, 'plant'), which also plants the body: one standing clear of the ground is raised or
    *     lowered (6 cm at most) until its lower foot meets it, so its legs keep the clip's bend (ruling R29), and one
-   *     near the ground whose feet both float is lowered onto it. Every motion whose feet stay on it, the deaths too,
-   *     since they end on the ground.
-   *   - 'lift': groundBody(rig, false), which keeps the body and the feet out of the ground but lowers nothing, for the
+   *     near the ground whose feet both float is lowered onto it. Every stand, move and work motion whose feet stay on
+   *     the ground.
+   *   - 'settle': groundBody(rig, 'settle'), the plant before R29: a body whose feet both float is lowered onto them, 6
+   *     cm at most, and nothing is raised; a foot under the ground is the IK's. Every hurt motion (ruling R32): they
+   *     fall to the ground and rise from it, and as a hand or a knee leaves it the body's room jumps, where 'plant'
+   *     would switch to its raise in one key.
+   *   - 'lift': groundBody(rig, 'lift'), which keeps the body and the feet out of the ground but lowers nothing, for the
    *     motions whose feet leave it, which must stay up: jump, roll, climb, and the flights of jog, sprint and carryRun.
    *   - 'off': no groundBody at all, for a body the game places in the air: fall, whose legs hang below it.
    */
@@ -102,13 +106,13 @@ export const MOTION_LIBRARY = [
 
   // Hurt.
   // The pack's: a whole flinch, from standing back to standing; the library's Hit_Chest starts at the flinch's height.
-  { name: 'hurt', from: 'pack', clip: 'RecieveHit', loop: false, kind: 'hurt', ground: 'plant' },
+  { name: 'hurt', from: 'pack', clip: 'RecieveHit', loop: false, kind: 'hurt', ground: 'settle' },
   // The one fall forward, face down; the library's falls are both backwards.
-  { name: 'dieForward', from: 'pack', clip: 'Death', loop: false, kind: 'hurt', ground: 'plant' },
-  { name: 'dieBack', from: 'ual', clip: 'Death01', loop: false, kind: 'hurt', ground: 'plant' },
+  { name: 'dieForward', from: 'pack', clip: 'Death', loop: false, kind: 'hurt', ground: 'settle' },
+  { name: 'dieBack', from: 'ual', clip: 'Death01', loop: false, kind: 'hurt', ground: 'settle' },
   // Knocked down onto the back and held there: the pose getUp starts from.
-  { name: 'lie', from: 'ual', clip: 'Hit_Knockback', loop: false, kind: 'hurt', ground: 'plant' },
-  { name: 'getUp', from: 'ual', clip: 'LayToIdle', loop: false, kind: 'hurt', ground: 'plant' },
+  { name: 'lie', from: 'ual', clip: 'Hit_Knockback', loop: false, kind: 'hurt', ground: 'settle' },
+  { name: 'getUp', from: 'ual', clip: 'LayToIdle', loop: false, kind: 'hurt', ground: 'settle' },
 ] as const satisfies readonly LibraryEntry[];
 
 /** A motion of the library, by name. */
@@ -144,8 +148,8 @@ function find(clips: readonly THREE.AnimationClip[], name: string, where: string
 /**
  * Every motion of the library, retargeted for every body of ours, by name, in the library's order, each clip named for
  * its motion. `pack` is anims.glb's clips and `packRoot` a loaded pack body (Casual_Male's scene), whose bind is every
- * body's rest (rig.ts); `ual` is ual.glb, loaded; `ours` a body of ours, normalised, whose trunk's shares the trunk
- * joints are mapped by (rig.ts sourceRig, ruling R30). Each source rig is built once and each clip retargeted once; a
+ * body's rest (rig.ts); `ual` is ual.glb, loaded; `body` a body of ours, normalised, whose trunk the trunk joints
+ * are fitted to (rig.ts sourceRig, rulings R30 and R31). Each source rig is built once and each clip retargeted once; a
  * code clip is built over the pack's Walk and Idle, or (OVER_LIBRARY) the library's own walk and idle, retargeted.
  * Throws on a clip a source lacks.
  */

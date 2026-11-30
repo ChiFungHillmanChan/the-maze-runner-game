@@ -187,7 +187,7 @@ function lifeFor(h: LiveHuman, t: number, dt: number, eye: THREE.Vector3): void 
 
 /** Grounds `h` by its motion's ground mode: 'off' not at all. */
 function ground(h: LiveHuman): void {
-  if (h.ground !== 'off') groundBody(h.rig, h.ground === 'plant');
+  if (h.ground !== 'off') groundBody(h.rig, h.ground);
 }
 
 /** One frame of `h`, `dt` seconds on, at its clock's `t`: rulings R24 and R26's order. */
