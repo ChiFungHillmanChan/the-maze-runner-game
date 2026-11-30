@@ -1255,6 +1255,28 @@ test('goBelow: a book and flags already there are left as they were; with no sto
   expect(isBelow(b.game.player.x, b.game.player.z)).toBe(true);
 });
 
+test("goBelow: the page is told its stored book changed, as another tab's write would tell it, before the use is made (GM-4)", async () => {
+  // A run reads the endings book from the session's memory, never from storage in a step (GM-4, game/endingsSession):
+  // what is written to storage reaches it only by the window's `storage` event. Without it ending 13 is never in the
+  // step's book, and the way down is not taken.
+  const store = aStore();
+  vi.stubGlobal('localStorage', store.kv);
+  const heard: { type: string; key: string | null; book: string | null; uses: number }[] = [];
+  const { game, next, seen } = aBurrowGame();
+  class FakeStorageEvent { constructor(readonly type: string, readonly init: { key: string | null }) {} }
+  vi.stubGlobal('StorageEvent', FakeStorageEvent);
+  vi.stubGlobal('dispatchEvent', (e: FakeStorageEvent) => (heard.push({ type: e.type, key: e.init.key, book: store.all.get(ENDINGS_KEY) ?? null, uses: seen.uses.length }), true));
+  try {
+    await goBelow(game, next);
+  } finally {
+    vi.stubGlobal('StorageEvent', undefined);
+    vi.stubGlobal('dispatchEvent', undefined);
+  }
+  expect(heard).toHaveLength(1);
+  expect(heard[0]).toMatchObject({ type: 'storage', key: ENDINGS_KEY, uses: 0 });
+  expect(JSON.parse(heard[0].book!)).toEqual({ 13: { firstDay: 1, times: 1 } }); // the book is in storage when the page reads it
+});
+
 test('goBelow: a way down not taken throws after DOWN_FRAMES frames, the flags and the stored book put back all the same', async () => {
   const store = aStore();
   vi.stubGlobal('localStorage', store.kv);

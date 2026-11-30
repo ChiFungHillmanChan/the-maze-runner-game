@@ -728,6 +728,17 @@ function pageStorage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | nu
 }
 
 /**
+ * Tells the page that its stored endings book changed, as another tab's write would: a run reads the book from the
+ * session's memory, never from storage in a step (GM-4), and takes in what storage holds only on the window's `storage`
+ * event (game/endingsSession's followStorage). Nothing where there is no window to tell (a test's stand-in).
+ */
+function tellBook(): void {
+  const g = globalThis as { dispatchEvent?: (e: Event) => boolean; StorageEvent?: new (type: string, init: { key: string }) => Event };
+  if (typeof g.dispatchEvent !== 'function' || typeof g.StorageEvent !== 'function') return;
+  g.dispatchEvent(new g.StorageEvent('storage', { key: ENDINGS_KEY }));
+}
+
+/**
  * Takes the player below the roots as the burrow's beat does (story/beats/burrow): stood at the mouth by the sealed
  * zone with what opens it (ending 13 in the browser's book; Pell's memory, her way already told, so no toast comes),
  * then the beat's own `goDown` use, heard on the game's next step. So the cave, its sleepers and the heart are the
@@ -748,6 +759,7 @@ export async function goBelow(game: Game, next: () => Promise<number> = nextFram
     stored = null;
   }
   saveBook(kv, { 13: { firstDay: 1, times: 1 } });
+  tellBook(); // the session's book takes ending 13 in from storage, and keeps it in memory
   for (const k of keys) flags[k] ??= game.clock.timePoint().day;
   try {
     const mouth = mouthAt(game.world);
