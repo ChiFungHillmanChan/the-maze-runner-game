@@ -464,7 +464,7 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
       // a refused write of the death's own save warns as a dawn's would (R18).
       onDeath: (last, marks) => {
         const { save: next, stored } = deathSave(kv, runSlot, last, marks);
-        startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false));
+        startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false, null));
       },
     },
   });
