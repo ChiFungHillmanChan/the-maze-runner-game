@@ -109,6 +109,49 @@ describe('StoryPropsView', () => {
     v.dispose();
   });
 
+  test("the truck's two parts, a wheel and a battery: two bodies and two warm glows, each where it is put", () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    const parts: PropView[] = [
+      { id: 'part', key: 'wheel', state: 'wheel', x: 4, z: 0, yaw: 0 },
+      { id: 'part', key: 'battery', state: 'battery', x: 8, z: -3, yaw: 0.7 },
+    ];
+    v.apply(parts);
+    scene.updateMatrixWorld(true);
+    const shown = meshes(scene);
+    const bodies = shown.filter((m) => m.name === 'story-part');
+    const glows = shown.filter((m) => m.name === 'storyGlow');
+    expect(bodies).toHaveLength(2);
+    expect(glows).toHaveLength(2);
+    expect((glows[0].material as THREE.MeshBasicMaterial).color.getHex()).toBe(0xffd98a); // the keepsakes' glow
+    for (const p of parts) {
+      const body = scene.getObjectByName(`storyProp-part-${p.key}`)!.getObjectByName('story-part') as THREE.Mesh;
+      const b = new THREE.Box3().setFromObject(body);
+      const c = b.getCenter(new THREE.Vector3());
+      expect(Math.abs(c.x - p.x), p.key).toBeLessThan(0.01);
+      expect(Math.abs(c.z - p.z), p.key).toBeLessThan(0.01);
+      expect(b.min.y, p.key).toBeGreaterThanOrEqual(-0.001);
+    }
+    const size = (key: string): THREE.Vector3 =>
+      new THREE.Box3().setFromObject(scene.getObjectByName(`storyProp-part-${key}`)!.getObjectByName('story-part')!).getSize(new THREE.Vector3());
+    expect(Math.max(size('wheel').x, size('wheel').z)).toBeGreaterThan(0.8); // a tyre lying flat, r 0.42 (14 sides)
+    expect(Math.max(size('wheel').x, size('wheel').z)).toBeLessThanOrEqual(0.841);
+    expect(size('wheel').y).toBeGreaterThan(0.24);
+    expect(size('wheel').y).toBeLessThan(0.3);
+    expect(size('battery').y).toBeLessThan(0.35);
+    v.apply([]);
+    expect(meshes(scene)).toHaveLength(0);
+    v.dispose();
+  });
+
+  test('a part in a state it has no look for shows nothing', () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    v.apply([{ id: 'part', key: 'wheel', state: 'nope', x: 0, z: 0, yaw: 0 }]);
+    expect(meshes(scene)).toHaveLength(0);
+    v.dispose();
+  });
+
   test('apply twice reuses meshes', () => {
     const scene = new THREE.Scene();
     const v = new StoryPropsView(scene);
