@@ -102,6 +102,12 @@ export interface SceneKit {
   followShadow(x: number, z: number): void;
   /** Lights or darkens the hand lantern on the camera. */
   setLantern(on: boolean): void;
+  /**
+   * Where the hand lantern hangs: in third person at `hand`, a point in the world (the scene its parent), each frame;
+   * null puts it back on the camera at LANTERN_AT, low and to the right of the eye. It is re-parented only when the mount
+   * changes, so it is always in the scene and the light count never changes; a frame on the same mount makes nothing.
+   */
+  mountLantern(hand: Readonly<{ x: number; y: number; z: number }> | null): void;
   /** Draws only as far as fog ending `fogFar` m out lets anything be seen: the camera's far plane goes to viewFar(fogFar). */
   fitFarToFog(fogFar: number): void;
   /** The camera's far plane to `far` m: a run sets skyView(sky).far, which comes in only once the background is fog. */
@@ -374,6 +380,15 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   const setLantern = (on: boolean): void => {
     lantern.intensity = on ? (LANTERN_INTENSITY * nightExposure) / renderer.toneMappingExposure : 0;
   };
+  const mountLantern = (hand: Readonly<{ x: number; y: number; z: number }> | null): void => {
+    if (hand === null) {
+      if (lantern.parent !== camera) camera.add(lantern);
+      lantern.position.set(LANTERN_AT[0], LANTERN_AT[1], LANTERN_AT[2]);
+      return;
+    }
+    if (lantern.parent !== scene) scene.add(lantern);
+    lantern.position.set(hand.x, hand.y, hand.z);
+  };
 
   const setFar = (far: number): void => {
     if (camera.far === far) return;
@@ -597,7 +612,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   };
 
   return {
-    renderer, scene, camera, lights: { hemi, sun }, sunDir, get quality() { return quality; }, applyGraphics: applyGraphicsNow, setQuality, resize, followShadow, setLantern,
+    renderer, scene, camera, lights: { hemi, sun }, sunDir, get quality() { return quality; }, applyGraphics: applyGraphicsNow, setQuality, resize, followShadow, setLantern, mountLantern,
     draw, placedFogColor, keepSkyFog, compile,
     fitFarToFog, setFar, placeEye, placeCamera, dimLights, dispose,
   };

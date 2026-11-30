@@ -25,9 +25,10 @@ import type { CharacterKit } from '../render/characters';
 import type { GraphicsController } from '../render/gfx/controller';
 import { legacyTier } from '../render/gfx/settings';
 import { GuideTrail } from '../render/guideTrail';
+import { PlayerFigure, playerMotion } from '../render/playerFigure';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
 import type { Tier } from '../render/quality';
-import { createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
+import { VIEW_FOV, createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
 import { applySky, skyAt } from '../render/sky';
 import { StoryPropsView } from '../render/storyProps';
 import { makeTextures } from '../render/textures';
@@ -41,6 +42,7 @@ import type { RunSummary } from '../ui/menus';
 import { NameEntry } from '../ui/nameEntry';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
+import { ChaseRig } from './chase';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
@@ -51,7 +53,7 @@ import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
 import { pauseKeyLetsGo, viewHeld, type PauseReason } from './pause';
 import { PeopleSystem } from './people';
-import { LOOK_RATE, eyeHeight, followRules, newPlayer, stepPlayer, wakeUp, type PlayerState } from './player';
+import { LOOK_RATE, eyeHeight, followRules, newPlayer, stepPlayer, wakeUp, type MoveInput, type PlayerState } from './player';
 import { RunControl } from './runControl';
 import { RunnerSystem } from './runner';
 import {
@@ -94,6 +96,11 @@ export const MUSIC_ARM_AFTER = 3;
 const ENDING_LIGHT: TimePoint = { day: 1, phase: 'day', t: 0 };
 /** A hidden player is locked in place and skips collision: no wall slides through a hide spot. */
 const NO_BOXES: BoxSource = () => [];
+/**
+ * A step's input while right is held in third person (the orbit): you stand, a sprint ends and a crouch is kept (no
+ * Shift, no C press), and the look is not yours (the rig takes it). One frame for every such step, made once.
+ */
+const ORBIT_STILL: Readonly<MoveInput> = Object.freeze({ forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false });
 
 /** What the session (main.ts) hears from a run, and the things a run asks of it. */
 export interface GameHooks {
@@ -218,6 +225,23 @@ export class Game {
   readonly trail: GuideTrail;
   /** Whether the trail is on, as last told it: Settings has it on and no scene films. */
   private trailOn: boolean;
+  /**
+   * The third-person chase camera (game/chase): its arm, the right-button orbit and the body's facing. Placed in each
+   * frame third person draws (chaseWanted), out of a scene.
+   */
+  readonly rig = new ChaseRig(VIEW_FOV);
+  /**
+   * The player's own figure (render/playerFigure), in the body picked: in the scene from the build, untransformed at the
+   * world's origin, and shown only while third person draws with the camera out of the head (ChaseRig.bodyShown).
+   */
+  readonly you: PlayerFigure;
+  /** Whether the last step walked (a move asked for and let through), and the way: the player's yaw turned by the move's angle. */
+  private walking = false;
+  private walkYaw = 0;
+  /** Third person was wanted at the last frame drawn (chaseWanted): a frame it comes back in starts the chase as new. */
+  private chaseOn = false;
+  /** The last frame drawn was third person (the chase placed): the lantern hangs at the hand, and a talk's look is measured from the eye. */
+  private lastThird = false;
   /** The name entry (ui/nameEntry), built the first time the story asks for the name: after the session's pause menu. */
   private nameEntry: NameEntry | null = null;
   /** The cutscenes' bars, subtitles and skip ring (ui/cutscene), built when the first scene shows. */
@@ -334,6 +358,12 @@ export class Game {
       const storyProps = new StoryPropsView(this.view.scene); // the trap's light is in the scene from the first compile (Task 18)
       this.trail = new GuideTrail(); // the guide's prints: in the scene from the first compile, hidden until a path
       this.view.scene.add(this.trail.root);
+      // Your figure, from the first compile too (its face layer's program with it), untransformed at the world's origin:
+      // its face is put by the head's world matrix. Its kit is heard before the people's (below), so the compile their
+      // kit's landing asks for finds your body in the scene as well.
+      this.you = new PlayerFigure(this.body);
+      this.view.scene.add(this.you);
+      opts.characters.then((kit) => this.you.setKit(kit), () => {});
       this.trailOn = opts.settings.guideTrail;
       this.trail.setEnabled(this.trailOn);
       // The ending's world beyond the door is seen through the open exit: its light plane makes way, and the outer wall
@@ -378,6 +408,7 @@ export class Game {
       this.peopleSystem = new PeopleSystem({
         seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
         timePoint: () => this.clock.timePoint(), timeScale: () => this.timeScale, tier: () => this.graphicsTier(), player: this.player,
+        eyeY: () => (this.lastThird ? this.eye : this.view.camera.matrixWorld.elements[13]), // the eye, not the chase camera
         people: this.people, dialogue: this.ui.dialogue, audio: this.audio, notify: (text) => this.ui.notify(text), touch: () => this.control.touch,
         freeLock: () => this.control.freeLock(), requestLock: () => this.control.requestLock(), journalOpen: () => this.ui.journal.isOpen,
       });
@@ -447,6 +478,10 @@ export class Game {
           () => {
             this.trail?.root.removeFromParent();
             this.trail?.dispose();
+          },
+          () => {
+            this.you?.removeFromParent();
+            this.you?.dispose(); // done: its kit landing later builds nothing
           },
           () => this.view.dispose(),
         ]);
@@ -525,6 +560,11 @@ export class Game {
         // Out of the scene first, so the scene's own disposal never meets the trail's freed buffers.
         this.trail.root.removeFromParent();
         this.trail.dispose();
+      },
+      () => {
+        // Out of the scene first, as the people's figures: the scene's disposal would free the kit's shared buffers.
+        this.you.removeFromParent();
+        this.you.dispose();
       },
       () => this.view.dispose(),
       () => disposeObjects(...this.pageProps), // taken pages are no longer in the scene
@@ -624,6 +664,7 @@ export class Game {
   }
 
   private update(dt: number, paused: PauseReason | null): void {
+    this.walking = false; // until a step of play walks
     this.input.filming = this.cutscene.filming(); // the mouse looks nowhere in a scene
     const input = this.input.poll(); // polled while paused too, so nothing queues up for the resume
     this.frameInput = input;
@@ -661,7 +702,14 @@ export class Game {
     const hidden = night.hiddenIn >= 0;
     const free = this.ui.overlayKeys(input) && !hidden;
     const look = LOOK_RATE * this.opts.settings.sensitivity;
-    stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false, crouch: false }, hidden ? NO_BOXES : boxes, dt, look);
+    // Right held in third person (never on touch, which has no right button): you stand, and the look orbits the camera
+    // round you instead of turning you (ChaseRig.look), its pitch as first person's (invertY applied above).
+    const orbiting = input.orbitHeld === true && !this.control.touch && this.chaseWanted();
+    const move = orbiting ? ORBIT_STILL : free ? input : { ...input, forward: 0, strafe: 0, sprint: false, crouch: false };
+    stepPlayer(this.player, move, hidden ? NO_BOXES : boxes, dt, look);
+    this.walking = move.forward !== 0 || move.strafe !== 0;
+    this.walkYaw = this.player.yaw + Math.atan2(move.strafe, move.forward);
+    this.rig.look(orbiting, input.lookDX * look, -input.lookDY * look, this.player.pitch);
     night.holdView(this.player);
     const busy = this.ui.pageOverlay.isOpen || this.ui.exitPanel.isOpen || this.doors.escaping;
     if (input.journal && !busy && !hidden) this.ui.toggleJournal(); // no journal from inside the vines
@@ -1016,14 +1064,31 @@ export class Game {
     const p = this.player;
     // The grind shakes only the rendered camera; the player's own position never sees it.
     this.eye = eyeHeight(this.eye, p.crouched, dt);
+    // Third person out of a scene (chaseWanted): the chase behind you, or a talk over your shoulder. A frame the rig
+    // cannot place (its arm under minArm, against a wall) is drawn first person, the body hidden.
+    const chase = !shot && this.chaseWanted();
+    if (chase && !this.chaseOn) this.rig.reset(p.yaw); // a switch into third: the chase as new, the body facing your way
+    this.chaseOn = chase;
+    const third = chase && this.placeChase(tp, dt, realDt);
     if (shot) {
       // A scene films from its own camera, the sun's shadows following it.
       this.view.placeCamera(shot.cam);
       this.view.followShadow(shot.cam.x, shot.cam.z);
+    } else if (third) {
+      this.view.placeCamera(this.rig.cam);
+      this.view.followShadow(p.x, p.z);
     } else {
       this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
       this.view.followShadow(p.x, p.z);
     }
+    // The lantern at your hand each frame third person draws, and back on the camera once as it stops: a run that never
+    // draws third person never moves it.
+    if (third) this.view.mountLantern(this.rig.hand);
+    else if (this.lastThird) this.view.mountLantern(null);
+    this.lastThird = third;
+    // Your body, shown only then and with the camera out of your head; a crouch with no step holds its clip where it is.
+    const motion = playerMotion(this.walking, p.noisy, p.crouched);
+    this.you.update(p.x, 0, p.z, this.rig.bodyYaw, motion, p.crouched && !this.walking, third && this.rig.bodyShown, realDt);
     // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour
     // in the Yard, the corridor's in the maze, in a scene the same dimmed with the lights. Read once the camera is placed,
     // so a cut's first frame has the new place's haze (SR-5). It writes dustFog; getHex() allocates nothing.
@@ -1033,6 +1098,27 @@ export class Game {
     // The names over heads, from the camera as just rendered; none while a scene films, a pause holds the game (a talk,
     // a menu) or the journal is open.
     this.ui.nameTags.update(this.peopleSystem.poses, this.view.camera, paused || shot !== null || this.ui.journal.isOpen, this.tagged);
+  }
+
+  /**
+   * Whether third person draws this frame: Settings has it, your figure is built and the people's are in (their compile
+   * settled; before then, and with the kit failed, it is first person), and you are not hidden in the vines.
+   */
+  private chaseWanted(): boolean {
+    return this.opts.settings.view === 'third' && this.you.ready && this.peopleSystem.figuresReady && this.night.hiddenIn < 0;
+  }
+
+  /**
+   * The chase for this frame drawn: the body turns to the way you walk, or standing to the camera's facing; then a talk
+   * open frames over your shoulder, or else the chase follows behind you, both cut by the walls, doors and props of one
+   * box query at the pivot. True when it placed the camera: rig.cam and rig.hand are this frame's only then.
+   */
+  private placeChase(tp: TimePoint, dt: number, realDt: number): boolean {
+    const p = this.player, rig = this.rig;
+    rig.face(this.walking, this.walkYaw, p.yaw, dt);
+    const boxes = liveBoxSource(this.world, tp, this.doors.corePose(), this.held)(p.x, p.z);
+    const talk = this.peopleSystem.talkSpot;
+    return talk ? rig.talk(p, this.eye, talk.x, talk.z, boxes) : rig.follow(p, this.eye, boxes, realDt);
   }
 
   /**

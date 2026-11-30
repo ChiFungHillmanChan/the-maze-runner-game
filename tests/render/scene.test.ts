@@ -747,6 +747,39 @@ describe('the scene kit keeps the old Graphics row working', () => {
     kit.dispose();
   });
 
+  test('mountLantern hangs the lantern in the scene at the hand, null puts it back on the camera at LANTERN_AT, and the light count never changes', () => {
+    const { kit } = rig('high');
+    const lantern = kit.camera.getObjectByName('lantern') as THREE.PointLight;
+    const lights = (): number => {
+      let n = 0;
+      kit.scene.traverse((o) => void ((o as THREE.PointLight).isPointLight && n++));
+      return n;
+    };
+    const count = lights();
+    expect(count).toBeGreaterThan(0);
+    const at = lantern.position.toArray();
+    expect(at).toEqual([0.25, -0.35, -0.15]); // LANTERN_AT: low and to the right of the eye
+    let added = 0;
+    lantern.addEventListener('added', () => void added++);
+    kit.mountLantern({ x: 3.25, y: 1, z: -4.15 }); // third person: at your right hand
+    expect(lantern.parent).toBe(kit.scene);
+    expect(lantern.position.toArray()).toEqual([3.25, 1, -4.15]);
+    expect(lights()).toBe(count);
+    expect(added).toBe(1);
+    kit.mountLantern({ x: 3.5, y: 1, z: -4 }); // the next frame: moved, not re-parented
+    expect(lantern.parent).toBe(kit.scene);
+    expect(lantern.position.toArray()).toEqual([3.5, 1, -4]);
+    expect(added).toBe(1);
+    kit.mountLantern(null); // first person again: back on the camera
+    expect(lantern.parent).toBe(kit.camera);
+    expect(lantern.position.toArray()).toEqual(at);
+    expect(lights()).toBe(count);
+    expect(added).toBe(2);
+    kit.mountLantern(null);
+    expect(added).toBe(2);
+    kit.dispose();
+  });
+
   test('DisplayHold: a set that joins the scene is held, and one that joined deeper is held at the next compile, before the compile', () => {
     const { kit, fake } = rig('high');
     const shaft = createShaft();

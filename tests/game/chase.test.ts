@@ -126,11 +126,15 @@ test('the arm eases back out at no more than 4 m/s', () => {
 });
 
 test('a moving wall sweeping across the arm brings it in every frame it crosses', () => {
-  for (let i = 0; i <= 30; i++) {
-    const z = 4 - i * 0.1;
-    rig.follow(P0, 1.7, [{ ...wallAt(z), moving: true }], dt);
-    if (rig.arm >= 0.5) expect(rig.cam.z).toBeLessThanOrEqual(z - 0.3 + 1e-9);
+  let unplaced = 0;
+  for (let i = 0; i <= 35; i++) {
+    const z = 4 - i * 0.1; // on to 0.5 m behind the pivot: the arm drops under minArm mid-sweep
+    const placed = rig.follow(P0, 1.7, [{ ...wallAt(z), moving: true }], dt);
+    expect(placed, `z ${z}`).toBe(rig.arm >= CONFIG.CHASE.minArm);
+    if (placed) expect(rig.cam.z).toBeLessThanOrEqual(z - 0.3 + 1e-9);
+    else unplaced++;
   }
+  expect(unplaced).toBe(3); // z 0.7, 0.6 and 0.5: the frame it drops under, and each frame after while the wall is that near
 });
 
 test('under 0.5 m the frame is first person; from 0.5 to 0.7 m it is placed with the body hidden', () => {

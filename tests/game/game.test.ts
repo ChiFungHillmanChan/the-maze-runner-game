@@ -9,8 +9,11 @@ import { loadSlot, type KV, type PlayerBody, type SaveData, type Settings } from
 import { SECTOR_OF_CELL, isYard } from '../../src/core/sectors';
 import { Game, MUSIC_ARM_AFTER, type GameOptions } from '../../src/game/Game';
 import type { UiRun } from '../../src/game/gameUi';
+import { PIVOT_Y } from '../../src/game/chase';
+import { liveBoxSource } from '../../src/game/collision';
 import type { InputFrame } from '../../src/game/input';
 import { PeopleSystem } from '../../src/game/people';
+import { LOOK_RATE, MAX_PITCH } from '../../src/game/player';
 import { RunnerSystem } from '../../src/game/runner';
 import { startSave, type FlowEvent } from '../../src/game/runFlow';
 import type { RunSystem, StepFrame } from '../../src/game/system';
@@ -22,6 +25,7 @@ import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { hasFlag, setFlag } from '../../src/people/state';
 import type { Beat, Ending, PropView, StoryInput, StoryRules } from '../../src/story/beat';
 import { mission, type MissionId } from '../../src/story/ids';
+import { FACE_UP } from '../../src/story/scene';
 import { newStory } from '../../src/story/state';
 import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
@@ -36,10 +40,10 @@ import { HUSK_H } from '../../src/render/husk/pure/frame';
 import { HERD_NAME } from '../../src/render/husk/herd';
 import { huskMaterials } from '../../src/render/husk/materials';
 import { huskShape } from '../../src/render/husk/shape';
-import { disposeObjects, setChosenSource } from '../../src/render/scene';
+import { VIEW_FOV, disposeObjects, setChosenSource } from '../../src/render/scene';
 import { BODY_IDS } from '../../src/people/bodies';
 import { CAST } from '../../src/people/cast';
-import { prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
+import { EYE_LINE, prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
 import { GraphicsController } from '../../src/render/gfx/controller';
 import { Finish } from '../../src/render/gfx/finish';
 import { MainWarm } from '../../src/render/gfx/mainWarm';
@@ -447,6 +451,19 @@ function probe(log: string[], name: string, writes: () => number) {
 }
 
 const night = (day: number, t: number): TimePoint => ({ day, phase: 'night', t });
+
+/** The synthetic people's kit (tests/render/scene's): every body rigged with a face, and a clip for every motion. */
+function peopleKit(): CharacterKit {
+  const motions: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp'];
+  const clip = (name: string) => new THREE.AnimationClip(name, 1, [
+    new THREE.NumberKeyframeTrack('Hips.rotation[y]', [0, 1], [0, 1]),
+    ...RIG_BONES.map((b) => new THREE.VectorKeyframeTrack(`${b}.scale`, [0, 1], [1, 1, 1, 1.1, 1.1, 1.1])),
+  ]);
+  return {
+    bodies: new Map(BODY_IDS.map((id) => [id, prepareBody(synthBody(['Skin', 'Shirt', 'Pants', 'Face'], { rig: true }))])),
+    clips: new Map(motions.map((m) => [m, clip(m)])),
+  };
+}
 
 describe('the dawn (RunSystem.onDawn)', () => {
   test("each system's onDawn, in order, inside the dawn flow and before the dawn's save, which holds what they did", () => {
@@ -1772,19 +1789,6 @@ describe("jtidy fix round 2: a graphics change in play that no compile follows w
   /** The three people the player faces in realRun, 5 to 7 m off: within draw.shadow, and the nearest. */
   const NEAR = ['kit', 'rook', 'pell'] as const;
 
-  /** The synthetic people's kit (tests/render/scene's): every body rigged with a face, and a clip for every motion. */
-  function peopleKit(): CharacterKit {
-    const motions: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp'];
-    const clip = (name: string) => new THREE.AnimationClip(name, 1, [
-      new THREE.NumberKeyframeTrack('Hips.rotation[y]', [0, 1], [0, 1]),
-      ...RIG_BONES.map((b) => new THREE.VectorKeyframeTrack(`${b}.scale`, [0, 1], [1, 1, 1, 1.1, 1.1, 1.1])),
-    ]);
-    return {
-      bodies: new Map(BODY_IDS.map((id) => [id, prepareBody(synthBody(['Skin', 'Shirt', 'Pants', 'Face'], { rig: true }))])),
-      clips: new Map(motions.map((m) => [m, clip(m)])),
-    };
-  }
-
   /**
    * A New Game on the real scene kit (createScene on tests/render's stand-in renderer; `float`: its half-float targets),
    * with the session's own GraphicsController, chosen as `legacy` (Auto guessing `auto`), attached to the run's view as
@@ -2085,5 +2089,254 @@ describe('the music (Task 10): the run drives the session\'s director', () => {
     } finally {
       vi.stubGlobal('location', { search: '' });
     }
+  });
+});
+
+describe('third person', () => {
+  /** A camera as Game placed it: copied, since the rig writes its own in place. */
+  type Cam = { x: number; y: number; z: number; lookX: number; lookY: number; lookZ: number; fov: number };
+  type Hand = { x: number; y: number; z: number };
+  const near = (n: number, digits = 9) => expect.closeTo(n, digits);
+  /** A camera's facing, as a Player's yaw, and its down-angle, from where it is and what it looks at. */
+  const yawOf = (c: Cam): number => Math.atan2(c.lookX - c.x, -(c.lookZ - c.z));
+  const downOf = (c: Cam): number => Math.atan2(c.y - c.lookY, Math.hypot(c.x - c.lookX, c.z - c.lookZ));
+  /** Whether the player's body is drawn: its figure's root (the group's child that is not the face layer) shown. */
+  const bodyShown = (g: Game): boolean => g.you.children.some((o) => o !== g.you.faces.mesh && o.visible);
+
+  /**
+   * A New Game in `view` (third by default) with the people's kit in (or `characters`) and its figures ready (the
+   * figuresReady getter, spied: `ready`), after a task for the kit to land; the scene kit's placeCamera and mountLantern
+   * recorded (copies), placeEye spied. `settings` is the run's own: a test flips the view by writing it.
+   */
+  async function thirdRun(over: { view?: Settings['view']; characters?: Promise<unknown>; ready?: boolean } = {}) {
+    const ready = vi.spyOn(PeopleSystem.prototype, 'figuresReady', 'get').mockReturnValue(over.ready ?? true);
+    onTestFinished(() => ready.mockRestore());
+    const settings: Settings = { ...SETTINGS, view: over.view ?? 'third' };
+    const r = rig({ settings, characters: over.characters ?? Promise.resolve(peopleKit()) });
+    await new Promise((go) => setTimeout(go, 0));
+    const g = r.game, cams: Cam[] = [], hands: (Hand | null)[] = [];
+    const placeCamera = vi.fn((c: Cam) => void cams.push({ ...c }));
+    const mountLantern = vi.fn((h: Hand | null) => void hands.push(h && { ...h }));
+    Object.assign(g.view, { placeCamera, mountLantern, dimLights() {} });
+    const eyes = vi.spyOn(g.view, 'placeEye');
+    return { r, g, settings, cams, hands, eyes, ready };
+  }
+
+  /**
+   * The middle of a Yard cell whose box query (liveBoxSource, as the chase makes it) holds nothing: no wall, door or
+   * prop near enough to cut the chase's arm, or the talk's, from there whichever way it points.
+   */
+  function openSpot(g: Game): { x: number; z: number } {
+    const boxes = liveBoxSource(g.world, g.clock.timePoint(), 0);
+    const cell = SECTOR_OF_CELL.findIndex((_, c) => {
+      if (!isYard(c)) return false;
+      const m = cellCenter(c);
+      return boxes(m.x, m.z).length === 0;
+    });
+    expect(cell).toBeGreaterThanOrEqual(0);
+    const m = cellCenter(cell);
+    return { x: m.x, z: m.z };
+  }
+
+  /** A third-person run (thirdRun) with the player at an open spot (openSpot), facing `yaw`, level. */
+  async function openRun(yaw = 0, over: Parameters<typeof thirdRun>[0] = {}) {
+    const run = await thirdRun(over);
+    const at = openSpot(run.g);
+    Object.assign(run.g.player, { x: at.x, z: at.z, yaw, pitch: 0 });
+    return { ...run, at };
+  }
+
+  test('view first is as today: placeEye every frame, mountLantern never, the figure hidden', async () => {
+    const { r, g, cams, hands, eyes, at } = await openRun(0, { view: 'first' });
+    expect(g.you.ready).toBe(true); // the figure is built: first person never shows it
+    expect(g.you.parent).toBe(g.view.scene);
+    r.tick(0);
+    for (let i = 0; i < 5; i++) r.tick();
+    r.input.next = { forward: 1, orbitHeld: true, lookDX: 40 }; // right held is nothing in first person
+    r.tick();
+    expect(g.player.z).toBeLessThan(at.z);
+    expect(g.player.yaw).toBeCloseTo(40 * LOOK_RATE, 12);
+    expect(eyes).toHaveBeenCalledTimes(7);
+    expect(cams).toEqual([]);
+    expect(hands).toEqual([]);
+    expect(bodyShown(g)).toBe(false);
+    expect(g.you.faces.mesh.visible).toBe(false);
+  });
+
+  test('third person places the chase behind the player and hangs the lantern at the hand', async () => {
+    const { r, g, cams, hands, eyes, at } = await openRun();
+    r.tick(0);
+    r.tick();
+    expect(eyes).not.toHaveBeenCalled();
+    expect(cams).toHaveLength(2);
+    // Task 3's first pose, from the player's spot: 3.2 m back flat, 2.65 m up, looking at the pivot over the head.
+    expect(cams[1]).toEqual({ x: near(at.x), y: near(2.65), z: near(at.z + 3.2), lookX: near(at.x), lookY: near(PIVOT_Y), lookZ: near(at.z), fov: VIEW_FOV });
+    // The lantern at the right hand of a body facing north: 0.25 m right, 1.0 m up, 0.15 m ahead; every frame.
+    expect(hands).toHaveLength(2);
+    expect(hands[1]).toEqual({ x: near(at.x + 0.25), y: near(1), z: near(at.z - 0.15) });
+    // The body stands at the player's feet, shown.
+    expect(bodyShown(g)).toBe(true);
+    const root = g.you.children.find((o) => o !== g.you.faces.mesh)!;
+    expect(root.position.toArray()).toEqual([at.x, 0, at.z]);
+  });
+
+  test('a switch applies on the next frame, both ways', async () => {
+    const { r, g, settings, cams, hands, eyes, at } = await openRun();
+    r.tick(0);
+    r.tick();
+    expect([cams.length, eyes.mock.calls.length]).toEqual([2, 0]);
+    settings.view = 'first';
+    r.tick();
+    expect([cams.length, eyes.mock.calls.length]).toEqual([2, 1]); // the eye, on the next frame
+    expect(hands.slice(2)).toEqual([null]); // the lantern back on the camera, once
+    expect(bodyShown(g)).toBe(false);
+    r.tick();
+    r.tick();
+    expect([cams.length, eyes.mock.calls.length, hands.length]).toEqual([2, 3, 3]); // and never again
+    g.player.yaw = 1.2; // turned while in first person
+    settings.view = 'third';
+    r.tick();
+    expect([cams.length, eyes.mock.calls.length]).toEqual([3, 3]);
+    expect(g.rig.bodyYaw).toBeCloseTo(1.2, 12); // the body facing the player's yaw, the chase behind it
+    expect(cams[2]).toMatchObject({ x: near(at.x - 3.2 * Math.sin(1.2)), y: near(2.65), z: near(at.z + 3.2 * Math.cos(1.2)) });
+    expect(hands.at(-1)).not.toBeNull();
+    expect(bodyShown(g)).toBe(true);
+  });
+
+  test('until the figures are in, or with the kit failed, third person draws first person', async () => {
+    // The kit still loading: no figure to show.
+    const loading = await thirdRun({ characters: new Promise(() => {}) });
+    loading.r.tick(0);
+    loading.r.tick();
+    expect(loading.g.you.ready).toBe(false);
+    expect([loading.eyes.mock.calls.length, loading.cams.length, loading.hands.length]).toEqual([2, 0, 0]);
+    loading.g.stop(); // its frames off the shared queue
+    // In, but the people's compile not settled: their figures are held, and the chase with them.
+    const held = await thirdRun({ ready: false });
+    held.r.tick(0);
+    held.r.tick();
+    expect(held.g.you.ready).toBe(true);
+    expect([held.eyes.mock.calls.length, held.cams.length, held.hands.length]).toEqual([2, 0, 0]);
+    expect(bodyShown(held.g)).toBe(false);
+    held.ready.mockReturnValue(true); // settled
+    held.r.tick();
+    expect([held.eyes.mock.calls.length, held.cams.length]).toEqual([2, 1]);
+    held.g.stop();
+    // The kit failed: first person for the run.
+    const failed = await thirdRun({ characters: Promise.reject(new Error('the kit failed to load')) });
+    failed.r.tick(0);
+    for (let i = 0; i < 3; i++) failed.r.tick();
+    expect(failed.g.you.ready).toBe(false);
+    expect([failed.eyes.mock.calls.length, failed.cams.length, failed.hands.length]).toEqual([4, 0, 0]);
+  });
+
+  test('right held stops you: sprint off, crouch kept, movement and look ignored (Review Focus 2)', async () => {
+    const { r, g, cams } = await openRun();
+    const p = g.player;
+    r.tick(0);
+    r.input.next = { forward: 1, sprint: true };
+    r.tick();
+    expect(p.noisy).toBe(true); // sprinting
+    let was = { x: p.x, z: p.z, yaw: p.yaw, pitch: p.pitch };
+    r.input.next = { forward: 1, sprint: true, orbitHeld: true, lookDX: 100, lookDY: -30 };
+    r.tick();
+    expect(p).toMatchObject({ ...was, noisy: false }); // stood still, the sprint over, the look not the player's
+    // The look went to the orbit instead: the camera swung round you, and down-angle less (the drag up looks up).
+    expect(yawOf(cams.at(-1)!)).toBeCloseTo(100 * LOOK_RATE, 9);
+    expect(downOf(cams.at(-1)!)).toBeCloseTo((CONFIG.CHASE.down * Math.PI) / 180 - 30 * LOOK_RATE, 9);
+    r.input.next = { crouch: true };
+    r.tick();
+    expect(p.crouched).toBe(true);
+    was = { x: p.x, z: p.z, yaw: p.yaw, pitch: p.pitch };
+    r.input.next = { forward: 1, sprint: true, orbitHeld: true }; // Shift would stand you up: not while right is held
+    r.tick();
+    expect(p).toMatchObject({ ...was, crouched: true, noisy: false });
+    r.input.next = { forward: 1 }; // let go of right
+    r.tick();
+    expect(p.z).toBeLessThan(was.z);
+    expect(p.crouched).toBe(true);
+  });
+
+  test('walking right turns the body toward the right at 12 rad/s while the player\'s yaw stays the camera\'s', async () => {
+    const { r, g, cams } = await openRun(0.3);
+    r.tick(0);
+    r.tick();
+    expect(g.rig.bodyYaw).toBeCloseTo(0.3, 12);
+    r.input.next = { strafe: 1 };
+    r.tick(); // 1/60 s: 0.2 rad of the quarter turn
+    expect(g.rig.bodyYaw).toBeCloseTo(0.3 + 12 / 60, 9);
+    expect(g.player.yaw).toBe(0.3);
+    expect(yawOf(cams.at(-1)!)).toBeCloseTo(0.3, 9); // the camera stays behind the player's facing
+    for (let i = 0; i < 10; i++) {
+      r.input.next = { strafe: 1 };
+      r.tick();
+    }
+    expect(g.rig.bodyYaw).toBeCloseTo(0.3 + Math.PI / 2, 9); // there, and never past it
+    expect(g.player.yaw).toBe(0.3);
+    for (let i = 0; i < 10; i++) r.tick(); // standing: back to the camera's facing
+    expect(g.rig.bodyYaw).toBeCloseTo(0.3, 9);
+  });
+
+  test('hidden in the vines is first person with the body hidden; stepping out brings the chase back', async () => {
+    const { r, g, cams, hands, eyes } = await openRun();
+    r.tick(0);
+    r.tick();
+    expect([cams.length, eyes.mock.calls.length]).toEqual([2, 0]);
+    g.night.hide(0, g.player);
+    r.tick();
+    expect([cams.length, eyes.mock.calls.length]).toEqual([2, 1]);
+    expect(hands.at(-1)).toBeNull(); // the lantern back on the camera
+    expect(bodyShown(g)).toBe(false);
+    r.input.next = { orbitHeld: true, lookDX: 20 }; // no orbit in the vines: the look is the eye's, as today
+    const yaw = g.player.yaw;
+    r.tick();
+    expect(g.player.yaw).toBeCloseTo(yaw + 20 * LOOK_RATE, 12);
+    expect([cams.length, eyes.mock.calls.length, hands.length]).toEqual([2, 2, 3]);
+    g.night.stepOut(g.player, () => []);
+    const at = openSpot(g); // somewhere open, so nothing behind cuts the arm in
+    Object.assign(g.player, { x: at.x, z: at.z });
+    r.tick();
+    expect([cams.length, eyes.mock.calls.length]).toEqual([3, 2]);
+    expect(bodyShown(g)).toBe(true);
+    expect(g.rig.bodyYaw).toBeCloseTo(g.player.yaw, 12); // the chase as new, behind you
+    expect(hands.at(-1)).not.toBeNull();
+  });
+
+  test('in third person a talk frames over the shoulder and its look is measured from the eye (Review Focus 5)', async () => {
+    const { r, g, cams, at } = await openRun();
+    r.tick(0);
+    r.tick();
+    const arm = g.rig.arm;
+    const pose = g.peopleSystem.poses.find((p) => p.id !== 'sol' && p.activity !== 'hurt' && p.onStage)!;
+    expect(g.peopleSystem.use({ kind: 'talk', npc: pose.id }, { tp: g.clock.timePoint() } as StepFrame)).toBe(true);
+    r.control.pause = 'talk';
+    for (let i = 0; i < 4; i++) r.tick(100); // the look's ease, on real seconds
+    // From the eye (1.7 m), not the camera: the talker's eyes, their face 0.2 m nearer than their feet.
+    const along = Math.max(Math.hypot(pose.x - at.x, pose.z - at.z) - 0.2, 0.2);
+    const look = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, Math.atan2(EYE_LINE.stand - CONFIG.PLAYER.eye, along)));
+    expect(g.player.pitch).toBeCloseTo(look, 9);
+    // Over the shoulder: at the eye's height on its own 1.8 m arm, 0.55 m right, on the partner's eyes.
+    const c = cams.at(-1)!;
+    expect(c).toMatchObject({ y: CONFIG.PLAYER.eye, lookX: pose.x, lookY: FACE_UP.stand, lookZ: pose.z, fov: VIEW_FOV });
+    expect(Math.hypot(c.x - at.x, c.z - at.z)).toBeCloseTo(Math.hypot(1.8, 0.55), 6);
+    expect(g.rig.bodyYaw).toBeCloseTo(Math.atan2(pose.x - at.x, -(pose.z - at.z)), 9); // turned to them
+    expect(g.rig.arm).toBe(arm); // the chase's own arm left as it was
+    g.peopleSystem.endTalk();
+    r.control.pause = null;
+    r.tick();
+    expect(cams.at(-1)!.lookY).toBeCloseTo(PIVOT_Y, 9); // the chase again
+  });
+
+  test('touch mode: the chase is on, and nothing orbits', async () => {
+    const { r, g, cams, at } = await openRun();
+    r.control.touch = true;
+    r.tick(0);
+    r.tick();
+    expect(cams).toHaveLength(2);
+    r.input.next = { forward: 1, orbitHeld: true, lookDX: 50 };
+    r.tick();
+    expect(g.player.z).toBeLessThan(at.z); // walked: nothing stopped it
+    expect(g.player.yaw).toBeCloseTo(50 * LOOK_RATE, 12); // and the look turned you
+    expect(yawOf(cams.at(-1)!)).toBeCloseTo(g.player.yaw, 9); // the camera behind you, not round you
   });
 });

@@ -51,6 +51,11 @@ export interface PeopleHost {
   tier(): Tier;
   /** Where the player stands, and their eye's pitch (rad, up positive), which a talk turns to the talker's eyes. */
   readonly player: { readonly x: number; readonly z: number; pitch: number };
+  /**
+   * The height a talk's look is measured from (meetEyes): the player's eye, which in third person is not where the
+   * camera stands. Without it, the camera's world y.
+   */
+  eyeY?(): number;
   /** Trust, the story's flags and what the player carries (Game.people): a talk reads them and its replies change them. */
   readonly people: PeopleState;
   /** The talk panel (GameUi.dialogue). */
@@ -235,6 +240,19 @@ export class PeopleSystem implements RunSystem {
     return this.talk?.npc ?? null;
   }
 
+  /**
+   * Whether the figures are in: the kit came, and its compile settled (or its deadline passed). Until then nobody is
+   * drawn or answers; after a failed load, never.
+   */
+  get figuresReady(): boolean {
+    return this.figuresIn;
+  }
+
+  /** Where the partner of the talk open now stands, as the talk opened (the talk's own, made then), or null. */
+  get talkSpot(): Readonly<{ x: number; z: number }> | null {
+    return this.talk;
+  }
+
   /** Whether `id`'s figure was drawn in the last frame's view: false for anyone out of it, off stage, or with no figures. */
   inView(id: NpcId): boolean {
     return this.view.figure(id)?.root.visible ?? false;
@@ -309,12 +327,13 @@ export class PeopleSystem implements RunSystem {
    * Turns the player's eye to `pose`'s eyes as a talk with them opens (stage 4 Task 11), every talk, a press's or the
    * story's (talkTo): the standing eye line (EYE_LINE; a sitter stands to talk, in the talk clip) FACE_AHEAD m nearer
    * than their feet, in the middle of the view, so the talk panel along its bottom never covers the face of someone
-   * close (with the eye level, a face 0.8 m off is under it). The camera's own height is the eye's, crouched or not. The
-   * pitch eases there over LOOK_EASE (easeLook), within MAX_PITCH; the yaw stays the player's. Nothing else moves the
-   * pitch meanwhile: the talk pauses the run ('talk'), and Game steps no player while paused.
+   * close (with the eye level, a face 0.8 m off is under it). Measured from the eye: host.eyeY, else the camera's own
+   * height (in first person the eye's, crouched or not). The pitch eases there over LOOK_EASE (easeLook), within
+   * MAX_PITCH; the yaw stays the player's. Nothing else moves the pitch meanwhile: the talk pauses the run ('talk'), and
+   * Game steps no player while paused.
    */
   private meetEyes(pose: NpcPose): void {
-    const p = this.host.player, eye = this.host.camera.matrixWorld.elements[13];
+    const p = this.host.player, eye = this.host.eyeY?.() ?? this.host.camera.matrixWorld.elements[13];
     const along = Math.max(Math.hypot(pose.x - p.x, pose.z - p.z) - FACE_AHEAD, FACE_AHEAD);
     const look = this.look;
     look.from = p.pitch;

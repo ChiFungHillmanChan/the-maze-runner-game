@@ -38,7 +38,7 @@ export interface SceneYou { x: number; y: number; z: number; yaw: number }
 export class ChaseRig {
   /** The camera as placed: valid after a placing call returned true, or after film. */
   readonly cam: ChaseCam;
-  /** The lantern's point this frame. */
+  /** The lantern's point: valid after a placing call returned true, or after film. */
   readonly hand: Spot3;
   /** The way the body faces, as a yaw. */
   bodyYaw = 0;

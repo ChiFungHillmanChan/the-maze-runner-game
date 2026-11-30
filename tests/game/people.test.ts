@@ -236,6 +236,55 @@ function rookAt08(how: 'use' | 'talkTo') {
   return { h, ph, people, target: Math.atan2(EYE_LINE.stand - CONFIG.PLAYER.eye, 0.6) };
 }
 
+test("figuresReady is false until the kit's compile settles", async () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  let compiled!: () => void;
+  h.compile.mockImplementation(() => new Promise<void>((done) => (compiled = done)));
+  const people = new PeopleSystem(ph);
+  expect(people.figuresReady).toBe(false);
+  await settle();
+  expect(people.view.children).toHaveLength(CAST.length + 1); // the figures are built, but held for the compile
+  expect(people.figuresReady).toBe(false);
+  compiled();
+  await settle();
+  expect(people.figuresReady).toBe(true);
+  people.dispose();
+  // A kit that failed never brings them.
+  const failed = new PeopleSystem(host(Promise.reject(new Error('no kit'))).ph);
+  await settle();
+  expect(failed.figuresReady).toBe(false);
+  failed.dispose();
+});
+
+test('talkSpot is the partner\'s spot during a talk and null otherwise', () => {
+  const { h, people } = rookAt08('use');
+  const rook = people.sim.poses.find((p) => p.id === 'rook')!;
+  expect(people.talkSpot).toMatchObject({ x: rook.x, z: rook.z });
+  expect(people.talkSpot).toBe(people.talkSpot); // the talk's own, made once
+  h.panel.onClose(); // Esc or the ×
+  expect(people.talkSpot).toBeNull();
+  people.dispose();
+  const quiet = new PeopleSystem(host(Promise.resolve(kit())).ph); // no talk ever opened
+  expect(quiet.talkSpot).toBeNull();
+  quiet.dispose();
+});
+
+test('meetEyes measures from host.eyeY when it is given', () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  ph.eyeY = () => 1.0; // third person: the eye, not the chase camera 2.65 m up
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  const rook = people.sim.poses.find((p) => p.id === 'rook')!;
+  Object.assign(ph.player, { x: rook.x + 0.8, z: rook.z, pitch: 0 });
+  h.camera.position.set(rook.x - 3.2, 2.65, rook.z);
+  h.camera.updateMatrixWorld();
+  expect(people.talkTo('rook')).toBe(true);
+  easeFor(people, ph, LOOK_EASE);
+  expect(ph.player.pitch).toBeCloseTo(Math.atan2(EYE_LINE.stand - 1.0, 0.6), 9);
+  expect(ph.player.pitch).not.toBeCloseTo(Math.atan2(EYE_LINE.stand - 2.65, 0.6), 2); // the camera's y would aim down
+  people.dispose();
+});
+
 /** Draws frames of `dt` real seconds until `seconds` have passed in all, the pitch after each. */
 function easeFor(people: PeopleSystem, ph: PeopleHost, seconds: number, dt = 1 / 60): number[] {
   const pitches: number[] = [];
