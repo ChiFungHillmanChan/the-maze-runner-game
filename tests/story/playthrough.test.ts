@@ -1025,10 +1025,19 @@ describe('every way through', () => {
     }
   });
 
-  test(`no state strands the player: from every morning a mission stands open at on the played paths, and the first after each rescue choice, a Continue plays on to the next mission within ${PROGRESS_DAYS} days`, { timeout: 15_000 }, () => {
+  test(`no state strands the player: every morning on the played paths has a main mission open (spec 9.3), and from each of the main path's, and the first after each rescue choice, a Continue plays on to the next mission within ${PROGRESS_DAYS} days`, { timeout: 15_000 }, () => {
     const main = home().r;
+    // Spec 9.3: "A main mission opens the morning after the one before it is done ... there is always one main card on
+    // the board." Every dawn of every played path is asked, none left out (SE-8): a morning with no main mission open fails here.
+    const mains = new Set(MISSIONS.filter((m) => m.kind === 'main').map((m) => m.id));
+    const played: [string, StoryRig][] = [
+      ['home', main], ['lost', lostRun().r], ['left', leftRun().r], ['alone', aloneRun().r], ...SEEDS.map((s): [string, StoryRig] => [`seed ${s().seed}`, s()]),
+    ];
+    for (const [label, r] of played) {
+      expect(r.dawns.length, label).toBeGreaterThan(0);
+      for (const d of r.dawns) expect(d.open.filter((id) => mains.has(id)), `${label}, the morning of day ${d.day}`).not.toEqual([]);
+    }
     const forks: { label: string; save: SaveData; also: readonly NpcId[] }[] = main.dawns
-      .filter((d) => d.open.length > 0)
       .map((d) => ({ label: `home, day ${d.day}`, save: main.saves.get(d.day - 1)!, also: [] }));
     // The help, home choice's first dawn is the main path's own (Ivo freed, the mission open).
     for (const [label, run, also] of [['lost', lostRun(), []], ['left', leftRun(), WHISPERER_FRIENDS], ['alone', aloneRun(), WHISPERER_FRIENDS]] as const) {
