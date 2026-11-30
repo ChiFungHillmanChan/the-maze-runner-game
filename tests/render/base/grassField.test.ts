@@ -3,10 +3,11 @@ import { BASE_PATHS, BASE_PROPS, footprint } from '../../../src/core/baseLayout'
 import { mulberry32 } from '../../../src/core/rng';
 import { LOOK_DEVICE } from '../../../src/dev/look';
 import {
-  BLADE, FLOWER, FORWARD, GRASS, MADE, MASK_CUT, NEAR, NEAR_WIDTH, SEED_HASH, bladeAt, bladeFade, bladeHeight, bladeSpot,
-  flowerPatch, flowerShape, flowerShows, grassDraw, grassInReach, grownShare, hash12, maskShare, maskTexel, maskUv,
-  pathDistance, seedHash, tileCentre, type GrassTiers,
+  BLADE, FLOWER, FORWARD, GRASS, MADE, MASK_CUT, NEAR, NEAR_WIDTH, SEED_HASH, TROD_CUT, TROD_HEIGHT, bladeAt, bladeFade,
+  bladeHeight, bladeSpot, flowerPatch, flowerShape, flowerShows, grassDraw, grassInReach, grownShare, hash12, maskShare,
+  maskTexel, maskUv, pathDistance, seedHash, tileCentre, trodPress, troddenShare, type GrassTiers,
 } from '../../../src/render/base/pure/grassField';
+import { TROD_RADIUS, trodAt } from '../../../src/render/base/pure/trodden';
 import { MASK_SPAN, YARD_HALF } from '../../../src/render/gfx/paint/baseMask';
 import { paintAll } from '../../../src/render/gfx/painters';
 import { presetValues } from '../../../src/render/gfx/settings';
@@ -281,6 +282,42 @@ test('a blade is (0.24 + 0.4 × patch) m tall at the whole share and fade, and n
   expect(bladeHeight(0.5, 0.8, 0.5)).toBeCloseTo(0.44 * 0.8 * 0.5, 12);
   expect(bladeHeight(1, 0, 1)).toBe(0);
   expect(bladeHeight(1, 1, 0)).toBe(0);
+});
+
+test('the trodden mask\'s share is cut: none below 0.4, whole from 0.6, a half at the stamp\'s half (its disc\'s radius)', () => {
+  expect(TROD_CUT).toEqual([0.4, 0.6]);
+  expect(troddenShare(0)).toBe(0);
+  expect(troddenShare(0.4)).toBe(0);
+  expect(troddenShare(0.6)).toBe(1);
+  expect(troddenShare(1)).toBe(1);
+  expect(troddenShare(trodAt(TROD_RADIUS))).toBeCloseTo(0.5, 12); // the worn path's edge is the disc's radius
+  for (let s = 0; s < 1; s += 0.01) expect(troddenShare(s + 0.01)).toBeGreaterThanOrEqual(troddenShare(s));
+});
+
+test('a trodden texel shortens the blade: pressed to TROD_HEIGHT (25 %) of its height where trodden, the share between, none where not', () => {
+  expect(TROD_HEIGHT).toBe(0.25);
+  expect([trodPress(0), trodPress(1), trodPress(0.5)]).toEqual([1, 0.25, 0.625]);
+  for (const patch of [0, 0.3, 1]) {
+    // Untrodden: as before. A trodden texel (the stamp whole there): a quarter.
+    expect(bladeHeight(patch, 1, 1, troddenShare(0))).toBe(bladeHeight(patch, 1, 1));
+    expect(bladeHeight(patch, 1, 1, troddenShare(1))).toBeCloseTo(0.25 * bladeHeight(patch, 1, 1), 12);
+    expect(bladeHeight(patch, 0.8, 0.5, troddenShare(1))).toBeCloseTo(0.25 * (0.24 + 0.4 * patch) * 0.8 * 0.5, 12);
+  }
+  expect(bladeHeight(1, 1, 1, 1)).toBeCloseTo(0.16, 12); // the tallest blade, trodden: 0.16 m, its bend (0.16 m) kept, so it lies over
+  expect(bladeHeight(0, 1, 1, 1)).toBeCloseTo(0.06, 12);
+  expect(BLADE.bend).toBe(0.16);
+});
+
+test('no flower stands where the path is trodden at all, though it would elsewhere', () => {
+  let tried = 0;
+  for (let x = -70; x < 70 && tried < 50; x += 0.37) for (let z = -70; z < 70 && tried < 50; z += 0.41) {
+    if (!flowerShows(true, false, true, 0.8, x, z)) continue;
+    tried++;
+    expect(flowerShows(true, false, true, 0.8, x, z, 0)).toBe(true);
+    expect(flowerShows(true, false, true, 0.8, x, z, troddenShare(0.41))).toBe(false);
+    expect(flowerShows(true, false, true, 0.8, x, z, 1)).toBe(false);
+  }
+  expect(tried).toBe(50);
 });
 
 test('hash12: Dave Hoskins\' hash, no sine, evenly in [0, 1)', () => {

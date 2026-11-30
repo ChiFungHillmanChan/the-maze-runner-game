@@ -14,6 +14,7 @@ import { cleanName, suggestName } from '../names';
 import {
   crossedGate, firstRunRoute, firstRunSeconds, gatesShutIn, insideGate, type FirstRunRoute, type GateLine,
 } from '../sites';
+import { aim, gateTarget, personTarget, targetSlot } from '../targets';
 import { earlyFlash, fastPass, passScenes } from '../testHooks';
 
 // Act 1's beats (Phase 4, beats 3 to 6): the first night, finding your place among the duties, the gate blocks, the
@@ -140,6 +141,8 @@ function gateBeat(): Beat {
 
 /** Beat 5: Mara's intro at the post, the pass, and the pass Phase 3 recorded without one (Alt+T, an old save). */
 function testBeat(memo: Memo): Beat {
+  /** For the guide: Mara, then the start post, written afresh in place (story/targets). */
+  const testAt = targetSlot('test');
   return {
     id: 'act1.test',
     step(c, inputs, out) {
@@ -163,6 +166,12 @@ function testBeat(memo: Memo): Beat {
         setFlag(c.people, TEST_INTRO, day);
         out.push({ kind: 'scene', id: 'testIntro', site: { site: COURSE.post } });
       }
+    },
+    /** For the guide while the test is open: Mara, who sets it, then the start post where it is run. */
+    hud(c) {
+      if (missionStatus('test', flagsOf(c), dayOf(c)) !== 'open') return {};
+      const target = hasFlag(c.people, F.test) ? aim(testAt, COURSE.post.x, COURSE.post.z, 'start line') : personTarget(c, 'mara', testAt);
+      return target ? { target } : {};
     },
   };
 }
@@ -206,7 +215,7 @@ function nameBeat(memo: Memo): Beat {
   };
 }
 
-/** The first run's way: the route, the out-and-back points a guide walks, and the landmark. */
+/** The first run's way: the route, the out-and-back points a guide walks, the landmark, and where Mara waits for you. */
 interface FirstRunWay {
   route: FirstRunRoute;
   /** The guide's two legs: out to the landmark, then back to the gate. Each is one array for good, so the game sees no change. */
@@ -214,6 +223,8 @@ interface FirstRunWay {
   back: readonly Pt[];
   landmark: Pt;
   seconds: number;
+  /** Just inside her gate, MARA_BACK m in: the guide's place for her while she waits. */
+  maraAt: Pt;
 }
 
 /** The first run's way, worked out once a day and a world; null, kept so, when the world has none (firstRunRoute). */
@@ -225,6 +236,8 @@ interface RouteCache {
 
 /** Beat 6 (C12) and Pell's board: Mara waits at the gate, takes you out to the first landmark and back; or, a day late, your own return counts. */
 function firstRunBeat(): Beat {
+  /** For the guide: Mara at her gate, the landmark, the gate again, written afresh in place (story/targets). */
+  const runAt = targetSlot('firstrun');
   let state: RunState = 'idle';
   let stateDay = 0;
   let reached = false;
@@ -237,7 +250,7 @@ function firstRunBeat(): Beat {
     const there = route ? routePoints(route.cells) : [];
     const way = route && {
       route, out: there, back: there.slice(0, -1).reverse(),
-      landmark: cellCenter(route.cells[route.cells.length - 1]), seconds: firstRunSeconds(route),
+      landmark: cellCenter(route.cells[route.cells.length - 1]), seconds: firstRunSeconds(route), maraAt: insideGate(route.gate, MARA_BACK),
     };
     cache = { world: c.world, day: dayOf(c), way };
     return way;
@@ -307,6 +320,17 @@ function firstRunBeat(): Beat {
       const g = way.route.gate;
       const at = insideGate(g, MARA_BACK);
       return [{ id: 'mara', role: { kind: 'hold', spot: { x: at.x, z: at.z, yaw: outYaw(g) } } }];
+    },
+    /** For the guide: Mara waiting at her gate, then the landmark she leads to, then that gate again on the way back. */
+    hud(c) {
+      const way = offered(c) ? routeFor(c) : null;
+      if (!way) return {};
+      if (state === 'guiding') {
+        return { target: reached ? gateTarget(way.route.gate, runAt) : aim(runAt, way.landmark.x, way.landmark.z, 'first landmark') };
+      }
+      if (state !== 'idle' || c.tp.phase !== 'day' || c.tp.t >= CONFIG.FIRST_RUN.waitUntil) return {};
+      const at = way.maraAt;
+      return { target: aim(runAt, at.x, at.z, 'Mara') };
     },
   };
 }

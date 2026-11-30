@@ -9,7 +9,7 @@ import type { NpcPose } from '../people/routine';
 import type { RunnerSave } from '../people/runner';
 import type { TestEvent } from '../people/runnerTest';
 import type { PeopleState } from '../people/state';
-import type { AnchorName, SceneId, SceneMotion, StoryPropId, StorySignal, StorySound } from './ids';
+import type { AnchorName, MissionId, SceneId, SceneMotion, StoryPropId, StorySignal, StorySound } from './ids';
 import type { StorySave } from './state';
 
 // The beat's shapes (Phase 4): what a beat is given, what it can be told, and what it can ask for. Types only. A beat
@@ -139,11 +139,24 @@ export const FREE_RULES: Readonly<StoryRules> = Object.freeze({
   pace: 1, sprint: true, holdNight: false, gatesHeld: false, noisy: false, sleep: true, exitLive: false,
 });
 
+/**
+ * A place the story has shown or named to the player, for the guide's card and trail (game/guide): where it is and
+ * what it is called (`Ivo's cache`). With no objective it is the place of `mission`, which the guide shows it with.
+ */
+export interface StoryTarget {
+  x: number;
+  z: number;
+  label: string;
+  mission?: MissionId;
+}
+
 /** What the HUD's story lines say. The test's timer is Phase 3's run line. */
 export interface StoryHud {
   objective: string | null;
   meter: { label: string; value: number } | null;
   items: string | null;
+  /** Where the objective, or with none the open mission it names, is done, when the player knows the place. */
+  target?: StoryTarget | null;
 }
 
 export interface PropView {

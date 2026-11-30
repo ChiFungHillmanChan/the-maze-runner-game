@@ -369,5 +369,7 @@ export const CONFIG = {
     volume: 1,
     /** Graphics: 'auto' picks the tier by device; 'high' and 'low' force one. */
     quality: 'auto',
+    /** The guide's footprint trail to the Today card's place (Settings › Game): the card shows either way. */
+    guideTrail: true,
   },
 } as const;

@@ -4,14 +4,16 @@ import { BASE_PATHS } from '../../../src/core/baseLayout';
 import { LOOK_DEVICE } from '../../../src/dev/look';
 import { GRASS_KEY, buildGrass, type GrassUniforms } from '../../../src/render/base/grass';
 import {
-  BLADE, FADE_FROM, FLOWER, FLOWER_COLOURS, FOOT_SHADE, FORWARD, MADE, MASK_CUT, NEAR, NEAR_WIDTH, PALETTE, SEED_HASH, YARD_REACH,
-  grassDraw,
+  BLADE, FADE_FROM, FLOWER, FLOWER_COLOURS, FOOT_SHADE, FORWARD, MADE, MASK_CUT, NEAR, NEAR_WIDTH, PALETTE, SEED_HASH, TROD_CUT,
+  TROD_HEIGHT, YARD_REACH, grassDraw,
 } from '../../../src/render/base/pure/grassField';
+import { treadPath, troddenMask } from '../../../src/render/base/trodden';
 import { MASK_SPAN, YARD_HALF } from '../../../src/render/gfx/paint/baseMask';
 import { presetValues, type GraphicsValues } from '../../../src/render/gfx/settings';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
 import { WIND } from '../../../src/render/gfx/wind';
 import { HIGH, LOW, drawCost, tell } from '../drawCost';
+import { threeOnFakeGl } from '../fakeThree';
 
 // The yard's grass, built in Node (no bank: its mask is its stand-in), as the game will draw it.
 
@@ -191,6 +193,9 @@ test('its own program, which never changes in play (P5): a distinct key, no inst
   const u = uniformsOf(g);
   expect(u.uTime).toBe(WIND.uTime);
   expect(u.uMask.value).toBe(s.set('basemask').map);
+  // The trodden mask from the build, the session's for good (never null): a trail's path changes its texels, not the program.
+  expect(u.uTrod.value).toBe(troddenMask());
+  expect(uniformsOf(buildGrass(new Surfaces('high', null))).uTrod.value).toBe(troddenMask());
   expect(g.castShadow).toBe(false);
   // It stands at the world's origin: its place in the world is the shader's, from cameraPosition.
   g.updateMatrixWorld(true);
@@ -202,7 +207,7 @@ test('the patched shaders: every chunk it replaces is found; they read the mask,
   for (const chunk of ['#include <beginnormal_vertex>', '#include <begin_vertex>']) expect(v).not.toContain(chunk);
   expect(f).not.toContain('#include <normal_fragment_begin>');
   expect(f).toContain('float faceDirection = 1.0;'); // both faces keep the blade's normal (keepNormals)
-  for (const want of ['uniform sampler2D uMask', 'attribute vec4 aSeed', 'attribute float aFlower', 'float windAt(', 'cameraPosition.xz', 'textureLod(uMask', 'mod(', 'gl_InstanceID']) {
+  for (const want of ['uniform sampler2D uMask', 'uniform sampler2D uTrod', 'textureLod(uTrod', 'attribute vec4 aSeed', 'attribute float aFlower', 'float windAt(', 'cameraPosition.xz', 'textureLod(uMask', 'mod(', 'gl_InstanceID']) {
     expect(v).toContain(want);
   }
   expect(f).toContain('#include <color_fragment>');
@@ -212,7 +217,7 @@ test('the patched shaders: every chunk it replaces is found; they read the mask,
   const ours = v.slice(v.indexOf('uniform float uNear;'));
   expect(ours).not.toContain('instanceMatrix');
   const u = uniformsOf(g);
-  for (const k of ['uTime', 'uRadius', 'uNear', 'uNearRadius', 'uFlowers', 'uMask'] as const) expect(shader.uniforms[k]).toBe(u[k]);
+  for (const k of ['uTime', 'uRadius', 'uNear', 'uNearRadius', 'uFlowers', 'uMask', 'uTrod'] as const) expect(shader.uniforms[k]).toBe(u[k]);
 });
 
 /** The shader's lines, each trimmed. */
@@ -248,6 +253,7 @@ test('(Minor a) every constant the shaders are made with is the pure module\'s',
     ['LEAST', BLADE.least], ['MORE', BLADE.more], ['LEAN', BLADE.lean], ['NEAR_WIDTH', NEAR_WIDTH / BLADE.width],
     ['FLOWER_PATCH', FLOWER.patch], ['FLOWER_NOISE', FLOWER.noise], ['FLOWER_CLEAR', FLOWER.clear], ['FLOWER_HEAD', FLOWER.head],
     ['FLOWER_STEM', FLOWER.stem], ['FLOWER_LEAST', FLOWER.least], ['FLOWER_MORE', FLOWER.more],
+    ['TROD_CUT0', TROD_CUT[0]], ['TROD_CUT1', TROD_CUT[1]], ['TROD_HEIGHT', TROD_HEIGHT],
   ];
   for (const [name, x] of floats) expect(v, name).toContain(`const float ${name} = ${glsl(x)};`);
   expect(f).toContain(`const float FOOT_SHADE = ${glsl(FOOT_SHADE)};`);
@@ -281,7 +287,7 @@ test('(Minor d) the turn, the tilt, the dry tone and a flower\'s size are drawn 
 test('the flowers: candidates of the main tier only, in patches, clear of the paths, a stem and a head turned to the eye', () => {
   const v = linesOf(shadersOf(grass).vertexShader);
   for (const line of [
-    'if (aFlower > 0.5 && uFlowers > 0.5 && gNear < 0.5 && gShare > 0.0) {',
+    'if (aFlower > 0.5 && uFlowers > 0.5 && gNear < 0.5 && gShare > 0.0 && gTrod <= 0.0) {', // none where trodden at all
     'gFlower = step(FLOWER_PATCH, flowerPatch(gSpot)) * step(FLOWER_CLEAR, pathDistance(gSpot));',
     // Turned to the eye: its across is square to the line from the eye.
     'vec2 gToSpot = normalize(gSpot - cameraPosition.xz + vec2(1e-4, 0.0));',
@@ -294,4 +300,69 @@ test('telling it the values never flips visible, and each preset draws its own b
     expect(grass.visible).toBe(true);
     expect(drawn(grass)).toBe({ low: 10_260, medium: 43_760, high: 48_000, ultra: 89_520 }[v === LOW ? 'low' : v === HIGH ? 'high' : v === ULTRA ? 'ultra' : 'medium']);
   }
+});
+
+test('the trodden path (lane trodden): one more fetch at the foot, where uMask is sampled; a trodden blade lies down, its sway with it; no flower', () => {
+  const s = shadersOf(grass), v = linesOf(s.vertexShader);
+  for (const line of [
+    // troddenShare: the trodden mask at the blade's foot, at the very uv the yard's mask is sampled at.
+    'vec2 gUv = gSpot / MASK_SPAN + 0.5;',
+    'float gTrod = smoothstep(TROD_CUT0, TROD_CUT1, textureLod(uTrod, gUv, 0.0).r);',
+    // trodPress: pressed down to TROD_HEIGHT of its height...
+    'float gPress = mix(1.0, TROD_HEIGHT, gTrod);',
+    'float gHeight = mix((LEAST + MORE * aSeed.z) * gGrow * gPress, (FLOWER_LEAST + FLOWER_MORE * aSeed.z) * gFade, gFlower);',
+    // ...its bend kept (grow alone), so it lies over...
+    'gLocal = vec3(position.x * mix(1.0, NEAR_WIDTH, gNear), gT * gHeight, position.z * gGrow);',
+    // ...and its sway in the wind pressed with it.
+    'transformed.xz += vec2(1.0, 0.35) * (windAt(vec3(gSpot.x, 0.0, gSpot.y)) * LEAN * gT * gT * mix(gGrow * gPress, gFade, gFlower));',
+  ]) expect(v, line).toContain(line);
+  // One fetch of it, after the place it is sampled at is known; none in the fragment shader.
+  const src = s.vertexShader;
+  expect(src.match(/uTrod/g)).toHaveLength(2); // its declaration and its one textureLod
+  expect(src.indexOf('textureLod(uTrod')).toBeGreaterThan(src.indexOf('vec2 gUv = '));
+  expect(src.indexOf('textureLod(uTrod')).toBeLessThan(src.indexOf('if (aFlower > 0.5'));
+  expect(s.fragmentShader).not.toContain('uTrod');
+});
+
+test("on three's own renderer: the run's compile builds the grass's one program, and a trail's paths, cleared and laid again, link none and keep its key", () => {
+  const renderer = threeOnFakeGl();
+  renderer.capabilities.maxTextureSize = 4096; // the fake GL answers 8 for every limit; the mask is 128 px
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  const scene = new THREE.Scene(), g = buildGrass(new Surfaces('high', null));
+  scene.fog = new THREE.FogExp2(0x1e2a48, 0.06);
+  scene.add(g, new THREE.HemisphereLight(0xffffff, 0x444444, 1));
+  const camera = cameraAt(0, 6);
+  tell(g, LOW);
+  treadPath([], 0);
+  renderer.compile(scene, camera);
+  const programs = (): readonly unknown[] => [...renderer.info.programs!];
+  const built = programs();
+  expect(built).toHaveLength(1);
+  const key = (built[0] as { cacheKey: string }).cacheKey;
+  expect(key).toContain(GRASS_KEY);
+  const mask = troddenMask(), at: number[] = [];
+  const frame = (): void => {
+    renderer.render(scene, camera);
+    expect(programs()).toEqual(built); // the same program object: nothing linked, nothing dropped
+    expect(renderer.info.render.calls).toBe(1); // the grass, one draw
+    at.push(mask.version);
+  };
+  frame();
+  const prints = [{ x: 0, z: 4 }, { x: 0.12, z: 3.3 }, { x: 0, z: 2.6 }, { x: 0.12, z: 1.9 }];
+  for (let i = 0; i < 4; i++) {
+    expect(treadPath(prints, 4 - i)).toBe(true); // a re-lay: new texels sent up
+    frame();
+    frame(); // and a frame of no re-lay sends nothing
+    expect(at.at(-1)).toBe(at.at(-2));
+  }
+  treadPath(prints, 0); // hidden: cleared once
+  frame();
+  for (const v of [HIGH, LOW, presetValues('ultra', LOOK_DEVICE), LOW]) {
+    tell(g, v);
+    treadPath(prints, 3);
+    frame();
+  }
+  expect((programs()[0] as { cacheKey: string }).cacheKey).toBe(key);
+  expect(uniformsOf(g).uTrod.value).toBe(mask);
+  treadPath(prints, 0);
 });
