@@ -5,14 +5,14 @@ import { blinkAmount, blinkSeed, eyeColourFor, faceFade } from '../people/faces'
 import type { PlaceId } from '../people/places';
 import type { NpcPose } from '../people/routine';
 import {
-  FIGURE_BOUNDS, HOLD_LAST, applyProportions, disposePerson, figureYaw, makePerson, proportionBones,
-  type CharacterKit, type Motion, type ProportionBones,
+  FIGURE_BOUNDS, HOLD_LAST, applyProportions, disposePerson, figureYaw, type CharacterKit, type Motion, type ProportionBones,
 } from './characters';
-import { disposeBodyMaterial, dressPerson, setFaceHidden } from './figure/bodyMaterial';
-import { FaceLayer, faceAnchor, faceLook, type FaceLook } from './figure/faceLayer';
+import { disposeBodyMaterial, setFaceHidden } from './figure/bodyMaterial';
+import { FaceLayer } from './figure/faceLayer';
+import { buildFigure, fadeInto, putFace, type FaceOf } from './figure/person';
 import { makeAware } from './gfx/aware';
 import { legacyTier } from './gfx/settings';
-import { castsInTurn, type InTurn } from './gfx/shadowWarm';
+import type { InTurn } from './gfx/shadowWarm';
 import { sessionSurfaces } from './gfx/surfaces';
 import type { Tier } from './quality';
 
@@ -131,13 +131,6 @@ export interface Figure {
   readonly mixer: THREE.AnimationMixer;
 }
 
-/** A person's face as the face layer puts it: on their Head bone through the anchor (faceAnchor), in their colours. */
-interface FaceOf {
-  readonly head: THREE.Bone;
-  readonly anchor: THREE.Matrix4;
-  readonly look: FaceLook;
-}
-
 interface LiveFigure extends Figure {
   /** Its place in CAST, which spreads the slow figures' steps over the frames. */
   readonly index: number;
@@ -249,21 +242,12 @@ export class PeopleView extends THREE.Group {
     CAST.forEach((def, index) => {
       const template = kit.bodies.get(def.body);
       if (!template) return;
-      const palette = paletteFor(def.id);
-      const root = makePerson(template, palette);
-      root.name = def.id;
-      root.visible = false;
-      const material = dressPerson(root, template, attire);
-      let mesh!: THREE.SkinnedMesh;
-      root.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) mesh = o as THREE.SkinnedMesh; });
-      mesh.castShadow = false;
-      mesh.receiveShadow = true;
       // Its castShadow is update's, frame by frame: the shadow warm builds the body's depth while the tier told lets
       // anyone cast, and not otherwise (jtidy item 9), and says when it has (`depth`: item 9b).
-      const depth = castsInTurn(mesh, () => tierCasts(this.toldTier));
+      const { root, mesh, material, depth, bones, face } = buildFigure(
+        def.id, template, paletteFor(def.id), eyeColourFor(def.id), attire, () => tierCasts(this.toldTier),
+      );
       this.add(root);
-      const bones = proportionBones(root), anchor = faceAnchor(mesh, template);
-      const face = bones && anchor ? { head: bones.head, anchor, look: faceLook(palette, eyeColourFor(def.id)) } : null;
       const f: LiveFigure = {
         id: def.id, root, mesh, mixer: new THREE.AnimationMixer(root), index, clip: null, action: null, pending: 0, shown: false,
         posedAt: -1, x: NaN, z: NaN, material, bones, face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1, depth,
@@ -309,12 +293,7 @@ export class PeopleView extends THREE.Group {
     const clip = own ?? kit.clips.get('idle');
     if (!clip || clip === f.clip) return;
     const next = f.mixer.clipAction(clip);
-    const once = own !== undefined && HOLD_LAST.has(motion);
-    next.reset();
-    next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity);
-    next.clampWhenFinished = once;
-    next.play();
-    if (f.action) f.action.crossFadeTo(next, FADE, false);
+    fadeInto(f.action, next, FADE, own !== undefined && HOLD_LAST.has(motion));
     f.action = next;
     f.clip = clip;
   }
@@ -428,12 +407,7 @@ export class PeopleView extends THREE.Group {
       if (casts && !f.depth.warmed && !this.castUnwarmed) this.sayCastUnwarmed();
       f.mesh.castShadow = casts;
       const fade = f.face ? faceFade(f.dist, metres) : 0;
-      if (fade > 0) {
-        const { head, anchor, look } = f.face!;
-        // This frame's head, posed and scaled: three brings the world matrices up to date only when it draws.
-        head.updateWorldMatrix(true, false);
-        this.faces.put(head.matrixWorld, anchor, look, blinkAmount(f.seed, this.seconds), fade);
-      }
+      if (fade > 0) putFace(this.faces, f.face!, blinkAmount(f.seed, this.seconds), fade);
       setFaceHidden(f.material, fade === 1);
     }
     this.faces.end();

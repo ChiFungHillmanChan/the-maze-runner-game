@@ -88,6 +88,15 @@ function lit(fig: PlayerFigure): { scene: THREE.Scene; camera: THREE.Perspective
   return { scene, camera: new THREE.PerspectiveCamera() };
 }
 
+/** The code between a file's `// ---- per call` and `// ---- end of per call` markers, comments out. */
+function perCall(path: string): string {
+  const src = readFileSync(path, 'utf8');
+  const from = src.indexOf('// ---- per call'), to = src.indexOf('// ---- end of per call');
+  expect(from, path).toBeGreaterThan(0);
+  expect(to, path).toBeGreaterThan(from);
+  return src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+}
+
 /** One frame shown at the origin, facing north, playing `motion`. */
 const step = (fig: PlayerFigure, dt = 1 / 60, motion: PlayerMotion = 'idle', shown = true): void =>
   fig.update(0, 0, 0, 0, motion, false, shown, dt);
@@ -268,18 +277,34 @@ test('update allocates nothing', () => {
   expect(fig.faces.mesh.instanceMatrix.array).toBe(held[0]);
   expect(fig.faces.mesh.geometry.getAttribute('aBlinkFade').array).toBe(held[1]);
 
-  // What it does itself: nothing made between its per-call markers, by `new`, a literal, a closure or a copy.
-  const src = readFileSync('src/render/playerFigure.ts', 'utf8');
-  const from = src.indexOf('// ---- per call'), to = src.indexOf('// ---- end of per call');
-  expect(from).toBeGreaterThan(0);
-  expect(to).toBeGreaterThan(from);
-  const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  for (const name of ['update(', 'setMotion(', 'figureYaw(', 'applyProportions(', 'castsOn(', 'blinkAmount(', '.put(']) expect(code, name).toContain(name);
-  expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind|clone|clipAction)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
-  expect(code).not.toMatch(/\breturn\s*[[{]/);
-  expect(code).not.toMatch(/[=(,:?]\s*\[/);
-  expect(code).not.toMatch(/[=(,:?]\s*\{/);
-  expect(code).not.toMatch(/\b(?:of|in)\s*[[{]/);
+  // What it does itself, and the shared figure code it calls each frame (render/figure/person's fadeInto and putFace):
+  // nothing made between their per-call markers, by `new`, a literal, a closure or a copy.
+  const own = ['update(', 'setMotion(', 'figureYaw(', 'applyProportions(', 'castsOn(', 'blinkAmount(', 'fadeInto(', 'putFace('];
+  for (const [path, names] of [
+    ['src/render/playerFigure.ts', own],
+    ['src/render/figure/person.ts', ['function fadeInto(', 'function putFace(', '.crossFadeTo(', 'updateWorldMatrix(', '.put(']],
+  ] as const) {
+    const code = perCall(path);
+    for (const name of names) expect(code, `${path}: ${name}`).toContain(name);
+    expect(code, path).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind|clone|clipAction)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
+    expect(code, path).not.toMatch(/\breturn\s*[[{]/);
+    expect(code, path).not.toMatch(/[=(,:?]\s*\[/);
+    expect(code, path).not.toMatch(/[=(,:?]\s*\{/);
+    expect(code, path).not.toMatch(/\b(?:of|in)\s*[[{]/);
+  }
+});
+
+test('the player and the people are built, faded and faced by the same code (render/figure/person), so a fix to one reaches both', () => {
+  // Each source, comments out.
+  const bare = (path: string): string => readFileSync(path, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  for (const path of ['src/render/people.ts', 'src/render/playerFigure.ts']) {
+    const code = bare(path);
+    for (const shared of ['buildFigure(', 'fadeInto(', 'putFace(']) expect(code, `${path} calls ${shared}`).toContain(shared);
+    // What buildFigure, fadeInto and putFace do is done there alone.
+    for (const own of ['makePerson(', 'dressPerson(', 'castsInTurn(', 'proportionBones(', 'faceAnchor(', 'faceLook(', '.crossFadeTo(', '.put(']) {
+      expect(code, `${path} calls ${own} itself`).not.toContain(own);
+    }
+  }
 });
 
 test('its head and fists take the people\'s proportions after every mixer step, as a near person\'s do', () => {

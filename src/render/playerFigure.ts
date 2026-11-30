@@ -3,23 +3,22 @@ import type { PlayerBody } from '../core/save';
 import { hashKey } from '../core/rng';
 import type { BodyId, Palette } from '../people/bodies';
 import { blinkAmount } from '../people/faces';
-import {
-  applyProportions, disposePerson, figureYaw, makePerson, proportionBones, type CharacterKit, type ProportionBones,
-} from './characters';
-import { disposeBodyMaterial, dressPerson, setFaceHidden } from './figure/bodyMaterial';
-import { FaceLayer, faceAnchor, faceLook, type FaceLook } from './figure/faceLayer';
+import { applyProportions, disposePerson, figureYaw, type CharacterKit } from './characters';
+import { disposeBodyMaterial, setFaceHidden } from './figure/bodyMaterial';
+import { FaceLayer } from './figure/faceLayer';
+import { buildFigure, fadeInto, putFace, type DressedFigure } from './figure/person';
 import { makeAware } from './gfx/aware';
 import { legacyTier } from './gfx/settings';
-import { castsInTurn, type InTurn } from './gfx/shadowWarm';
 import { sessionSurfaces } from './gfx/surfaces';
 import { FADE, castsOn, tierCasts } from './people';
 import type { Tier } from './quality';
 
-// The player's own figure, for the third-person view: one more person, built as PeopleView.setKit builds one of the
-// cast (render/people) and dressed the same way, on the session's attire set, with its face on a face layer of its own,
-// but in the player's palette, which nobody in the cast wears. It has the people's proportions: its head and fists are
-// scaled after every step of its mixer (applyProportions), as a near person's are. Its clips play at their own speed. Shown false (first person, or the camera inside the head), the body is not visible and its face
-// layer holds no face, so three passes both by in the colour pass and the shadow map alike: it costs nothing.
+// The player's own figure, for the third-person view: one more person, built, dressed, faded and faced by the same code
+// as each of the cast (render/figure/person, as PeopleView uses it), on the session's attire set, with its face on a
+// face layer of its own, but in the player's palette, which nobody in the cast wears. It has the people's proportions:
+// its head and fists are scaled after every step of its mixer (applyProportions), as a near person's are. Its clips
+// play at their own speed. Shown false (first person, or the camera inside the head), the body is not visible and its
+// face layer holds no face, so three passes both by in the colour pass and the shadow map alike: it costs nothing.
 
 /** The player's colours, the preview's: nobody in the cast wears them (tests/render/playerFigure). */
 export const PLAYER_PALETTE: Readonly<Palette> = Object.freeze({
@@ -35,7 +34,10 @@ export const PLAYER_BODY: Readonly<Record<PlayerBody, BodyId>> = Object.freeze({
 /** What the player's figure can be doing. */
 export type PlayerMotion = 'idle' | 'walk' | 'jog' | 'crouchWalk';
 
-/** What the player's figure plays: crouchWalk while crouched (held still by update's `still` when not moving), else idle standing, jog sprinting, walk. */
+/**
+ * What the player's figure plays: crouchWalk while crouched (held still by update's `still` when not moving), else idle
+ * standing, jog sprinting, walk.
+ */
 export function playerMotion(moving: boolean, sprinting: boolean, crouched: boolean): PlayerMotion {
   if (crouched) return 'crouchWalk';
   if (!moving) return 'idle';
@@ -45,26 +47,11 @@ export function playerMotion(moving: boolean, sprinting: boolean, crouched: bool
 /** The player's blink seed, as blinkSeed makes one for a person: made once, here. */
 const BLINK_SEED = hashKey('blink', 'you');
 
-/** The face as the face layer puts it: on the Head bone through the anchor (faceAnchor), in the player's colours. */
-interface FaceOf {
-  readonly head: THREE.Bone;
-  readonly anchor: THREE.Matrix4;
-  readonly look: FaceLook;
-}
-
-/** The figure setKit built: its root (placed and turned), its one skinned draw, and the mixer and actions that move it. */
-interface Built {
-  readonly root: THREE.Object3D;
-  readonly mesh: THREE.SkinnedMesh;
+/** The figure setKit built (buildFigure's), with the mixer and actions that move it. */
+interface Built extends DressedFigure {
   readonly mixer: THREE.AnimationMixer;
   /** One action per motion, made once here, so a frame's change of motion makes none. */
   readonly actions: Readonly<Record<PlayerMotion, THREE.AnimationAction>>;
-  /** Whether the shadow warm has built its body depth (castsInTurn): it casts only then, or once the wait runs out. */
-  readonly depth: InTurn;
-  /** The bones the proportions scale; null for a body with no Head bone. */
-  readonly bones: ProportionBones | null;
-  /** Its face; null for a body with no Head bone or no Face part, which keeps the model's own features. */
-  readonly face: FaceOf | null;
   /** The action playing, or fading in; null before the first update shows it. */
   action: THREE.AnimationAction | null;
 }
@@ -116,31 +103,25 @@ export class PlayerFigure extends THREE.Group {
     this.freeFigure();
     if (this.disposed) return;
     const template = kit.bodies.get(PLAYER_BODY[this.body]);
-    const idle = kit.clips.get('idle'), walk = kit.clips.get('walk'), jog = kit.clips.get('jog'), crouchWalk = kit.clips.get('crouchWalk');
+    const idle = kit.clips.get('idle'), walk = kit.clips.get('walk'), jog = kit.clips.get('jog');
+    const crouchWalk = kit.clips.get('crouchWalk');
     if (!template || !idle || !walk || !jog || !crouchWalk) return;
     // The figure's wait for its warm (DEPTH_WAIT_S) starts now, as the people's does when their kit comes.
     this.castingFor = 0;
-    const root = makePerson(template, PLAYER_PALETTE);
-    root.name = 'you';
-    root.visible = false;
-    const material = dressPerson(root, template, sessionSurfaces().layers('attire'));
-    let mesh!: THREE.SkinnedMesh;
-    root.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) mesh = o as THREE.SkinnedMesh; });
-    mesh.castShadow = false;
-    mesh.receiveShadow = true;
     // Its castShadow is update's, frame by frame, by the people's rule: the shadow warm builds the body's depth while the
     // tier told lets the people cast, and not otherwise.
-    const depth = castsInTurn(mesh, () => tierCasts(this.toldTier));
-    this.add(root);
-    const bones = proportionBones(root), anchor = faceAnchor(mesh, template);
-    const face = bones && anchor ? { head: bones.head, anchor, look: faceLook(PLAYER_PALETTE, PLAYER_IRIS) } : null;
+    const dressed = buildFigure(
+      'you', template, PLAYER_PALETTE, PLAYER_IRIS, sessionSurfaces().layers('attire'), () => tierCasts(this.toldTier),
+    );
+    this.add(dressed.root);
     // Its face is always fully in when shown (fade 1), so the model's own features stay folded away.
-    setFaceHidden(material, face !== null);
-    const mixer = new THREE.AnimationMixer(root);
+    setFaceHidden(dressed.material, dressed.face !== null);
+    const mixer = new THREE.AnimationMixer(dressed.root);
     const actions = {
-      idle: mixer.clipAction(idle), walk: mixer.clipAction(walk), jog: mixer.clipAction(jog), crouchWalk: mixer.clipAction(crouchWalk),
+      idle: mixer.clipAction(idle), walk: mixer.clipAction(walk), jog: mixer.clipAction(jog),
+      crouchWalk: mixer.clipAction(crouchWalk),
     };
-    this.built = { root, mesh, mixer, actions, depth, bones, face, action: null };
+    this.built = { ...dressed, mixer, actions, action: null };
   }
 
   // ---- per call
@@ -173,25 +154,19 @@ export class PlayerFigure extends THREE.Group {
     // A step may write the bones' scale: the proportions go on after every one, as the people's do (ruling F6).
     if (b.bones !== null) applyProportions(b.bones);
     this.faces.begin();
-    if (b.face !== null) {
-      // This frame's head, posed and scaled: three brings the world matrices up to date only when it draws.
-      b.face.head.updateWorldMatrix(true, false);
-      this.faces.put(b.face.head.matrixWorld, b.face.anchor, b.face.look, blinkAmount(BLINK_SEED, this.seconds), 1);
-    }
+    if (b.face !== null) putFace(this.faces, b.face, blinkAmount(BLINK_SEED, this.seconds), 1);
     this.faces.end();
     b.mesh.castShadow = castsOn(this.toldTier, b.depth, this.castingFor);
   }
 
   /**
-   * Plays `motion`, crossfading FADE s from what it played, and returns its action: the people's setMotion, on the
-   * actions made at setKit.
+   * Plays `motion`, looped, crossfading FADE s from what it played (fadeInto, as the people's setMotion), and returns its
+   * action: one of those made at setKit.
    */
   private setMotion(b: Built, motion: PlayerMotion): THREE.AnimationAction {
     const next = b.actions[motion];
     if (next === b.action) return next;
-    next.reset();
-    next.play();
-    if (b.action !== null) b.action.crossFadeTo(next, FADE, false);
+    fadeInto(b.action, next, FADE, false);
     b.action = next;
     return next;
   }
