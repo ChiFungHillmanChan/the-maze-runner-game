@@ -339,7 +339,7 @@ export function makeHuman(t: HumanTemplate): { person: THREE.Object3D; rig: Huma
   };
   const bones = new Map([...t.rig.bones].map(([joint, b]) => [joint, own(b)]));
   const feet = t.rig.feet.map((f): HumanFoot => ({ upper: own(f.upper), lower: own(f.lower), foot: own(f.foot), contacts: f.contacts, heel: f.heel }));
-  const body = t.rig.body.map((c): HumanContact => ({ bone: own(c.bone), points: c.points }));
+  const body = t.rig.body.map((c): HumanContact => ({ bone: own(c.bone), points: c.points, radius: c.radius }));
   const lods = LOD_NAMES.map((name) => person.getObjectByName(name) as THREE.SkinnedMesh) as [THREE.SkinnedMesh, THREE.SkinnedMesh];
   return { person, rig: { root: person, bones, hipHeight: t.rig.hipHeight, feet, body }, lods };
 }

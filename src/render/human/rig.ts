@@ -83,6 +83,12 @@ export interface HumanContact {
    * this bone and those it moves by at least BODY_SHARE of their weight.
    */
   readonly points: readonly THREE.Vector3[];
+  /**
+   * The furthest of its points from the bone's origin, in its own space (ruling R22): no point is lower than the
+   * origin's height less this (times the bone's scale), so groundBody skips a bone whose origin stands well enough clear
+   * of the ground without moving a point.
+   */
+  readonly radius: number;
 }
 
 /**
@@ -280,7 +286,8 @@ export function normaliseRig(root: THREE.Object3D, meshes: readonly THREE.Skinne
   });
   const contacts = BODY_BONES.map((name): HumanContact => {
     const b = bones.get(name)!;
-    return { bone: b, points: lowestAlong(boneVertices(b, meshes, BODY_SHARE), BODY_TILTS) };
+    const points = lowestAlong(boneVertices(b, meshes, BODY_SHARE), BODY_TILTS);
+    return { bone: b, points, radius: Math.max(0, ...points.map((p) => p.length())) };
   }).filter((c) => c.points.length > 0); // a bone no vertex follows most (Bram's Body) has no flesh to rest on
   const body = bones.get('Body')!;
   const hipHeight = body.getWorldPosition(new THREE.Vector3()).y;
@@ -456,13 +463,19 @@ export function retargetClip(clip: THREE.AnimationClip, src: SourceRig, map: Joi
  * Gives a body its own hip height: Body.position, which the retargeted clips and the normalised rest both hold in hip
  * heights (ruling R15), is multiplied by rig.hipHeight.
  *
- * A body's frame is, in this order and exactly once each: the mixer update, then applyHip, then groundBody (skipped
- * for a body the game places in the air: ruling R21). The update writes Body's position afresh, in hip heights, from
- * the frame's clips; applyHip scales that, and groundBody's raise (ruling R20) and plant (ruling R16) move it, all on
- * top of this frame's mixer output only, so none leaks into the next frame. So a
+ * A body's frame is, in this order and exactly once each (ruling R24): the mixer update, then applyHip, then applyLife
+ * (life.ts, for a body with life on), then groundBody (skipped for a body the game places in the air: ruling R21).
+ * Grounding comes last because life's sway turns the body, which moves the feet. The update writes Body's position
+ * afresh, in hip heights, from the frame's clips; applyHip scales that, and groundBody's raise (ruling R20) and plant
+ * (ruling R16) move it, all on top of this frame's mixer output only, so none leaks into the next frame. So a
  * retargeted clip must drive Body every frame, and a second call of either would apply it twice. For the same reason,
  * start a clip on the body (its first clipAction().play()) before the frame's applyHip, never after it: the mixer keeps
- * the value Body has when the clip is first bound as the rest it blends with. Allocates nothing.
+ * the value Body has when the clip is first bound as the rest it blends with.
+ *
+ * But three's mixer writes a value only when it differs from its last update's (PropertyMixer.apply): an update of no
+ * time, or a clip whose Body.position never moves (the library's sit), leaves last frame's Body.position in place, and
+ * applyHip scales it again. applyLife keeps its own turns safe from this; this and groundBody do not yet. Allocates
+ * nothing.
  */
 export function applyHip(rig: HumanRig): void {
   rig.bones.get('Body')!.position.multiplyScalar(rig.hipHeight);
@@ -477,6 +490,8 @@ const _spin = new THREE.Vector3();
 const _position = new THREE.Vector3(), _scale = new THREE.Vector3();
 const _upper = new THREE.Quaternion(), _lower = new THREE.Quaternion(), _foot = new THREE.Quaternion();
 const _parent = new THREE.Quaternion(), _turn = new THREE.Quaternion();
+/** The y row of root⁻¹·a bone's matrixWorld (yRow): a point p of the bone's is at y = row·(p, 1) in the root's space. */
+const _row = new Float64Array(4);
 
 /** The most groundBody's plant lowers Body, in the root's units (metres): a body both of whose feet float (ruling R16). */
 const PLANT_MAX = 0.06;
@@ -485,35 +500,61 @@ const REACH_MARGIN = 1e-5;
 /** How many times a foot out of reach is pitched, each time about its then lowest contact point. */
 const PITCH_TRIES = 3;
 
-/** The lowest of a foot's contact points, as y in the root's space (_toRoot): Infinity for a foot with none. */
-function lowestContact(f: HumanFoot): number {
-  f.foot.updateWorldMatrix(true, false);
+/**
+ * Test-only: how many body contact points groundBody's body pass has moved into the root's space since load, in [0]
+ * (ruling R22). It costs one add for each bone the pass does not skip, none per point.
+ */
+export const GROUND_BODY_POINTS = new Float64Array(1);
+
+/**
+ * The y row of _toRoot·`world` (a bone's matrixWorld) into _row (ruling R22): a point p in the bone's space is at
+ * y = _row[0]·p.x + _row[1]·p.y + _row[2]·p.z + _row[3] in the root's space, so a point costs three multiply-adds, not
+ * two applyMatrix4s. Both matrices are affine (the bones' are composed, the root's inverse is of a composed one), so
+ * there is no w to divide by; with the root at identity the sums are bit for bit applyMatrix4's.
+ */
+function yRow(world: THREE.Matrix4): void {
+  const t = _toRoot.elements, w = world.elements;
+  _row[0] = t[1] * w[0] + t[5] * w[1] + t[9] * w[2] + t[13] * w[3];
+  _row[1] = t[1] * w[4] + t[5] * w[5] + t[9] * w[6] + t[13] * w[7];
+  _row[2] = t[1] * w[8] + t[5] * w[9] + t[9] * w[10] + t[13] * w[11];
+  _row[3] = t[1] * w[12] + t[5] * w[13] + t[9] * w[14] + t[13] * w[15];
+}
+
+/** The lowest of `points` (in a bone's space), as y in the root's space by _row (yRow first): Infinity for none. */
+function lowestOnRow(points: readonly THREE.Vector3[]): number {
+  const a = _row[0], b = _row[1], c = _row[2], d = _row[3];
   let low = Infinity;
-  for (let i = 0; i < f.contacts.length; i++) {
-    const y = _point.copy(f.contacts[i]).applyMatrix4(f.foot.matrixWorld).applyMatrix4(_toRoot).y;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const y = a * p.x + b * p.y + c * p.z + d;
     if (y < low) low = y;
   }
   return low;
 }
 
 /**
- * The lowest of a foot's heel points (HumanFoot.heel), as y in the root's space: Infinity for a foot with none. Its
- * shin's world matrix must be up to date (lowestContact sees to it).
+ * The lowest of a foot's contact points, as y in the root's space (_toRoot): Infinity for a foot with none. Its world
+ * matrix must be up to date: groundBody brings every bone's up to date once, and each pass that moves one updates it.
  */
+function lowestContact(f: HumanFoot): number {
+  yRow(f.foot.matrixWorld);
+  return lowestOnRow(f.contacts);
+}
+
+/** The lowest of a foot's heel points (HumanFoot.heel), as y in the root's space: Infinity for a foot with none. */
 function lowestHeel(f: HumanFoot): number {
-  let low = Infinity;
-  for (let i = 0; i < f.heel.length; i++) {
-    const y = _point.copy(f.heel[i]).applyMatrix4(f.lower.matrixWorld).applyMatrix4(_toRoot).y;
-    if (y < low) low = y;
-  }
-  return low;
+  yRow(f.lower.matrixWorld);
+  return lowestOnRow(f.heel);
 }
 
 /** The world position of a foot's lowest contact point, into _point. */
 function lowestPoint(f: HumanFoot): void {
+  yRow(f.foot.matrixWorld);
+  const a = _row[0], b = _row[1], c = _row[2], d = _row[3];
   let low = Infinity, at = 0;
   for (let i = 0; i < f.contacts.length; i++) {
-    const y = _point.copy(f.contacts[i]).applyMatrix4(f.foot.matrixWorld).applyMatrix4(_toRoot).y;
+    const p = f.contacts[i];
+    const y = a * p.x + b * p.y + c * p.z + d;
     if (y < low) {
       low = y;
       at = i;
@@ -561,7 +602,7 @@ function pitchFoot(f: HumanFoot): void {
 function groundFoot(f: HumanFoot, root: THREE.Object3D): void {
   const low = Math.min(lowestContact(f), lowestHeel(f));
   if (!(low < 0)) return; // on or above the ground, or no contact points: untouched
-  // The leg's matrices are up to date (lowestContact). The ankle's target: raised by the deficit, in the root's up.
+  // The leg's matrices are up to date (groundBody). The ankle's target: raised by the deficit, in the root's up.
   _hip.setFromMatrixPosition(f.upper.matrixWorld);
   _knee.setFromMatrixPosition(f.lower.matrixWorld);
   _ankle.setFromMatrixPosition(f.foot.matrixWorld);
@@ -606,20 +647,26 @@ function groundFoot(f: HumanFoot, root: THREE.Object3D): void {
 /**
  * The first pass of groundBody (ruling R20): if the lowest of the body's contact points (HumanRig.body) is below the
  * ground, Body is raised along the root's up by that much, so it meets the ground; the whole body below Body is brought
- * up to date. Body's world matrix, and all below it, are brought up to date first, so the mixer's are read fresh.
- * Returns the body's room above the ground after it: the lowest contact point's height, 0 if it was raised (Infinity
- * for a body with no contact points).
+ * up to date.
+ *
+ * Its cost (ruling R22): a bone whose origin stands at least PLANT_MAX plus its radius (HumanContact.radius, as the
+ * bone's y row scales it) above the ground has every point at least PLANT_MAX up, so it is skipped without moving one;
+ * a body standing skips them all. Only the y row of each bone's matrix is made (yRow).
+ *
+ * Returns the body's room above the ground after it: 0 if it was raised; else the lowest contact point's height where
+ * that is under PLANT_MAX, or, where it is not, some height of PLANT_MAX or more (Infinity for a body with no contact
+ * points, or all skipped). That is all plantBody reads of it: it never lowers Body by more than PLANT_MAX.
  */
-function raiseBody(rig: HumanRig): number {
-  const body = rig.bones.get('Body')!;
-  body.updateWorldMatrix(true, true);
+function raiseBody(rig: HumanRig, body: THREE.Bone): number {
   let low = Infinity;
   for (let i = 0; i < rig.body.length; i++) {
     const c = rig.body[i];
-    for (let k = 0; k < c.points.length; k++) {
-      const y = _point.copy(c.points[k]).applyMatrix4(c.bone.matrixWorld).applyMatrix4(_toRoot).y;
-      if (y < low) low = y;
-    }
+    yRow(c.bone.matrixWorld);
+    const stretch = Math.sqrt(_row[0] * _row[0] + _row[1] * _row[1] + _row[2] * _row[2]); // a unit of the bone's, in y
+    if (_row[3] - c.radius * stretch >= PLANT_MAX) continue; // every point PLANT_MAX up or more
+    GROUND_BODY_POINTS[0] += c.points.length;
+    const y = lowestOnRow(c.points);
+    if (y < low) low = y;
   }
   if (!(low < 0)) return low; // on or above the ground, or no contact points: untouched
   _up.setFromMatrixColumn(rig.root.matrixWorld, 1);
@@ -653,9 +700,9 @@ function plantBody(rig: HumanRig, room: number): void {
 }
 
 /**
- * Keeps a body out of the ground and its feet on it (rulings R13, R16 and R20): run it each frame after applyHip, as
- * applyHip's contract says, unless the motion's ground mode is 'off' (motions.ts, ruling R21). The ground is the root's
- * y = 0. The body is measured by its contact points (HumanRig.body), and each foot by its lowest contact point
+ * Keeps a body out of the ground and its feet on it (rulings R13, R16 and R20): run it each frame last, after applyHip
+ * and applyLife, as applyHip's contract says (ruling R24), unless the motion's ground mode is 'off' (motions.ts, ruling
+ * R21). The ground is the root's y = 0. The body is measured by its contact points (HumanRig.body), and each foot by its lowest contact point
  * (HumanFoot.contacts) and heel point (HumanFoot.heel).
  *
  * First, always, a body any of whose flesh but the shins and feet is below the ground (lying, fallen, rolling,
@@ -665,12 +712,17 @@ function plantBody(rig: HumanRig, room: number): void {
  * the ground, by its contact points or its heel points (HumanFoot.heel), is lifted by that much with a two-bone IK on
  * its thigh and shin: the knee bends about its own hinge, the leg swings at the hip, and the foot keeps its world turn,
  * so it rises whole. A leg that can't reach (near straight) pitches its foot about the ankle instead, until its lowest
- * point meets the ground. A foot on or above the ground is left as it is. It brings the matrices it moves up to date itself. Allocates nothing.
+ * point meets the ground. A foot on or above the ground is left as it is.
+ *
+ * It brings the root's world matrix, and every bone's from Body down, up to date once, at the start, from the frame's
+ * locals (the mixer's, applyHip's and applyLife's), and each pass that moves a bone brings what it moved up to date, so
+ * every pass reads matrixWorld as it stands (ruling R22). Allocates nothing.
  */
 export function groundBody(rig: HumanRig, plant: boolean): void {
-  rig.root.updateWorldMatrix(true, false);
+  const body = rig.bones.get('Body')!;
+  body.updateWorldMatrix(true, true); // its parents up to the root and past, and every bone below it
   _toRoot.copy(rig.root.matrixWorld).invert();
-  const room = raiseBody(rig);
+  const room = raiseBody(rig, body);
   if (plant) plantBody(rig, room);
   for (let i = 0; i < rig.feet.length; i++) groundFoot(rig.feet[i], rig.root);
 }

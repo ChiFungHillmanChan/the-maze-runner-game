@@ -3,7 +3,7 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { motionClips, type Motion } from '../../../src/render/characters';
 import {
-  applyHip, groundBody, HUMAN_JOINTS, normaliseRig, PACK_MAP, retargetClip, sourceRig, type HumanRig, type SourceRig,
+  applyHip, GROUND_BODY_POINTS, groundBody, HUMAN_JOINTS, normaliseRig, PACK_MAP, retargetClip, sourceRig, type HumanRig, type SourceRig,
 } from '../../../src/render/human/rig';
 import { BRAM, everyFifth, keyTimes, lod, lowest, parseGlb, poser, skinnedUnder, skinOf, type Skin } from './helpers';
 
@@ -611,6 +611,28 @@ describe('one retarget of the pack, on Bram', () => {
     expect(now.y - was.y, 'the raise').toBeCloseTo(deficit, 6); // the feet's lift that follows turns legs, not Body
     expect(Math.hypot(was.x - now.x, was.z - now.z), 'straight up').toBeLessThan(1e-9);
     expect(lowBody(), 'the lowest body contact, after').toBeGreaterThanOrEqual(-1e-6);
+  });
+
+  test('groundBody\'s body pass transforms no contact point of a body standing or walking: each bone is cleared by its radius (ruling R22)', () => {
+    for (const c of rig.body) {
+      const far = Math.max(...c.points.map((p) => p.length()));
+      expect(c.radius, c.bone.name).toBe(far); // its contact points' furthest from its origin
+    }
+    for (const name of ['Idle', 'Walk']) {
+      const clip = packClip(name);
+      for (const time of keyTimes(clip)) {
+        poseBram(clip, time);
+        GROUND_BODY_POINTS[0] = 0;
+        groundBody(rig, true);
+        expect(GROUND_BODY_POINTS[0], `${name} at ${time}`).toBe(0);
+      }
+    }
+    // The count is real: a body sunk into the ground has its points transformed, every one of the bones it must.
+    poseBram(packClip('Idle'), 0);
+    rig.bones.get('Body')!.position.y -= 1.2;
+    GROUND_BODY_POINTS[0] = 0;
+    groundBody(rig, false);
+    expect(GROUND_BODY_POINTS[0]).toBeGreaterThan(0);
   });
 
   test('no limb twists apart', () => {
