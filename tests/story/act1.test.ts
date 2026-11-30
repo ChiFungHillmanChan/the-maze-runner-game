@@ -73,7 +73,7 @@ class Rig {
     const c: StoryCtx = {
       seed: this.seed, world, tp: this.tp, dt: 1 / 60, people: this.people, runner: this.runner,
       zone: null, story: this.story, run: {} as StoryCtx['run'], walls: this.walls ?? wallsAt(world, this.tp, { coreDoorOpen: false }),
-      player: this.player, poses: this.poses, husks: [], seenBy: () => false, talking: this.talking,
+      player: this.player, poses: this.poses, husks: [], seenBy: () => false, talking: this.talking, book: {},
     };
     this.last = runBeats(this.beats, c, inputs);
     return this.last.cues;

@@ -65,7 +65,7 @@ function fireSites(seed: number): Pick<Sites, 'huskBurns' | 'coreDoor'> {
   const story = newStory();
   const at = cellCenter(cell);
   const c = {
-    seed, world, tp, dt: 0.1, people, runner: newRunner(), zone: null, story, run, walls, poses: [], husks: [], seenBy: () => false, talking: null,
+    seed, world, tp, dt: 0.1, people, runner: newRunner(), zone: null, story, run, walls, poses: [], husks: [], seenBy: () => false, talking: null, book: {},
     player: { x: at.x, z: at.z, yaw: 0, cell, crouched: false, sprinting: false, hidden: false, inBase: false },
   } as StoryCtx;
   const burn = makeFireBeats()[0];

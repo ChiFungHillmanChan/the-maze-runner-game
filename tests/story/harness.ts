@@ -23,6 +23,7 @@ import { TalkSession, applyEffects, offers, openTalk, type TalkCtx } from '../..
 import type { Ending, HuskView, StageCall, StoryCtx, StoryCue, StoryInput, StoryPlayer, StoryUseKind } from '../../src/story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
 import { MISSION_IDS, mission, type MissionId, type SceneId, type StorySignal } from '../../src/story/ids';
+import type { EndingsBook } from '../../src/story/book';
 import { actFor, openMissions, rescueOutcome } from '../../src/story/missions';
 import { copyStory, newStory, type StorySave } from '../../src/story/state';
 import { offerTest } from '../../src/story/testHooks';
@@ -83,6 +84,8 @@ export class StoryRig {
   /** The player: where they stand and how. Their cell and whether they are in the base follow from x and z. */
   readonly player = { x: 0, z: 0, yaw: 0, crouched: false, sprinting: false, hidden: false };
   husks: HuskView[] = [];
+  /** The browser's endings book the beats read (StoryCtx.book): empty unless a test fills it. */
+  book: EndingsBook = {};
   /** The save a death reloads: the latest dawn's, or the final run's from its start. */
   latest!: SaveData;
   /** The scenes cued and the missions done, in order, over the rig's whole life (a reload drops the missions it undoes). */
@@ -397,7 +400,7 @@ export class StoryRig {
       seed: this.seed, world: this.world, tp, dt, people: this.people, runner: this.runner, zone: this.zone, story: this.story, run,
       walls: wallsAt(this.world, tp, { coreDoorOpen: run.coreDoorOpen, gatesHeld: this.gatesHeld }), player: this.storyPlayer,
       // Talks are had between frames, and the player keeps out of the whisperers' sight.
-      poses: this.poses, husks: this.husks, seenBy: () => false, talking: null,
+      poses: this.poses, husks: this.husks, seenBy: () => false, talking: null, book: this.book,
     };
     const out = runBeats(this.beats, ctx, all);
     this.stageCalls = out.stage;

@@ -19,7 +19,7 @@ import { PeopleSystem, type PeopleHost, type TalkPanel } from '../../src/game/pe
 import { newPlayer } from '../../src/game/player';
 import { StorySystem, burnHideAt, mergeProps } from '../../src/game/story';
 import type { StoryView } from '../../src/game/gameUi';
-import { runCue, type StoryParts } from '../../src/game/storyHost';
+import { buildCtx, runCue, type StoryParts } from '../../src/game/storyHost';
 import type { StepFrame } from '../../src/game/system';
 import { boardView, type BoardView } from '../../src/people/board';
 import type { NpcId } from '../../src/people/cast';
@@ -30,11 +30,13 @@ import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { hasFlag, livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
 import type { TalkView } from '../../src/people/talk';
 import type { ExitProp } from '../../src/render/props';
+import { TWENTY_FIRST } from '../../src/story/husks';
 import type { Beat, Ending, HuskView, PropView, StageCall, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { makeAct1Beats } from '../../src/story/beats/act1';
 import { makeFireBeats } from '../../src/story/beats/fire';
 import { makeOpeningBeats } from '../../src/story/beats/opening';
 import { makeRescueBeats } from '../../src/story/beats/rescue';
+import type { EndingsBook } from '../../src/story/book';
 import { F, MISSION_IDS, mission, type SceneId } from '../../src/story/ids';
 import { missionsTab } from '../../src/story/missionBoard';
 import { rescueOutcome } from '../../src/story/missions';
@@ -173,7 +175,7 @@ function rig(o: RigOptions = {}) {
   };
   const night = {
     hiddenIn: -1, husks: [] as HuskView[], views() { return this.husks; }, hideHusk: vi.fn(), burnHusk: vi.fn(), remove: vi.fn(), repel: vi.fn(),
-    lure: vi.fn(), watch: vi.fn(), setWalls: vi.fn(),
+    lure: vi.fn(), watch: vi.fn(), setWalls: vi.fn(), stand: vi.fn(),
   };
   const cutscene = new Cutscene();
   /** The Chart House board's panel (GameUi.board): the lines it was last opened on, and how often it was opened. */
@@ -974,4 +976,26 @@ test('each step gives the UI the board (stage 2, Task 9): the warnings up, the p
   // boardView passes the Today and Tonight lines through.
   const board = r.system.boardView('Today: Farming with Bram.', 'Night 2 (tonight): zone A moves.');
   expect([board.today, board.tonight, board.main?.id]).toEqual(['Today: Farming with Bram.', 'Night 2 (tonight): zone A moves.', 'ready']);
+});
+
+test('the ctx carries the endings book as the parts hold it (stage 4, Task 1)', () => {
+  const r = rig({ beats: [] });
+  const book: EndingsBook = { 11: { firstDay: 3, times: 1 } };
+  (r.parts as { book: () => EndingsBook }).book = () => book;
+  expect(buildCtx(r.parts, r.story, 0).book).toBe(book);
+});
+
+test("the twenty-first (stage 4, Task 8): a beat's husk21 prop stands Sol's Husk where it says at the draw, and none sinks it", () => {
+  const spot = { x: 4, z: -3, yaw: 0.7 };
+  let shown = true;
+  const beat: Beat = { id: 'twentyfirst', step() {}, props: () => (shown ? [{ id: 'husk21', state: 'standing', ...spot }] : []) };
+  const r = rig({ beats: [beat] });
+  r.step();
+  r.system.draw();
+  expect(r.night.stand).toHaveBeenLastCalledWith(TWENTY_FIRST, spot);
+  expect(TWENTY_FIRST).toBe(13);
+  shown = false;
+  r.step();
+  r.system.draw();
+  expect(r.night.stand).toHaveBeenLastCalledWith(13, null);
 });

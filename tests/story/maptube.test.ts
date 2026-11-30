@@ -64,7 +64,7 @@ function rig(rescue: RescueState | null = null): Rig {
       const player: StoryPlayer = { x: at.x, z: at.z, yaw: 0, cell, crouched: false, sprinting: false, hidden: false, inBase: isYard(cell) };
       const c: StoryCtx = {
         seed: SEED, world, tp, dt: 1, people, runner, zone: sectorOfCell(cell), story, run: {} as RunState, walls: wallsFor(tp), player,
-        poses: [], husks: [], seenBy: () => false, talking: null, ...extra,
+        poses: [], husks: [], seenBy: () => false, talking: null, book: {}, ...extra,
       };
       return runBeats(beats, c, inputs);
     },

@@ -6,6 +6,7 @@ import { SECTORS } from '../core/sectors';
 import type { World } from '../core/world';
 import type { PlayerState } from '../game/player';
 import type { MapStage } from '../people/runnerTypes';
+import type { GlowView } from './glowMarks';
 import { PAPER_INKS } from './glyphs';
 import { PAD, mapScale, viewCells, type MapView } from './pen';
 
@@ -79,6 +80,8 @@ export interface SketchArgs {
    * passage, and the ones the `coming` nightfall newly locks, drawn as a red cross. None without a board.
    */
   locks?: { readonly now: readonly number[]; readonly coming: readonly number[] };
+  /** The glow (stage 4): the corner map draws its Husks' footprints over the sketch (glowMarks). None, or null, for none. */
+  glow?: GlowView | null;
 }
 
 /**

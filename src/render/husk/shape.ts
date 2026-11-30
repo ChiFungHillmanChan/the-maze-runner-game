@@ -231,6 +231,30 @@ function huskC(): { stone: THREE.BufferGeometry; root: THREE.BufferGeometry } {
   return P.build();
 }
 
+// ---- The rag: what each Husk wears of its person's (stage 4) ----------------------------------------------------------
+
+/** The rag's triangles: the ring's 24 and the tail's 6. */
+export const RAG_TRIANGLES = 30;
+
+/**
+ * The rag round the neck, every vertex on the torso (it moves with the chest): an open ring (radius 0.15 at the top, 0.19
+ * at the bottom, 0.12 m high, 12 segments) at (0, 2.0, −0.05), and a tail 0.07 × 0.32 m hanging down the back from y 1.98,
+ * at x 0.05, z 0.15, facing +z. Position, normal and aPart only, unindexed. The herd tints it per Husk (instance colour).
+ */
+function rag(): THREE.BufferGeometry {
+  const ring = new THREE.CylinderGeometry(0.15, 0.19, 0.12, 12, 1, true).translate(0, 2.0, -0.05);
+  const tail = new THREE.PlaneGeometry(0.07, 0.32, 1, 3).translate(0.05, 1.98 - 0.16, 0.15);
+  const pieces = [ring, tail].map((g) => {
+    const o = g.toNonIndexed();
+    o.deleteAttribute('uv');
+    o.setAttribute('aPart', new THREE.BufferAttribute(new Float32Array(o.attributes.position.count).fill(PART.torso), 1));
+    return o;
+  });
+  const g = mergeGeometries(pieces);
+  g.computeBoundingSphere();
+  return g;
+}
+
 // ---- The figure -----------------------------------------------------------------------------------------------------
 
 export interface HuskShape {
@@ -241,6 +265,8 @@ export interface HuskShape {
   readonly core: THREE.BufferGeometry;
   /** PlaneGeometry(1, 1): 2 triangles; the halo's shader places it at the core, toward the eye. */
   readonly halo: THREE.BufferGeometry;
+  /** The rag round the neck (stage 4): RAG_TRIANGLES, position, normal and aPart (all the torso's), in its person's colour. */
+  readonly rag: THREE.BufferGeometry;
 }
 
 let built: HuskShape | null = null;
@@ -264,7 +290,7 @@ export function huskShape(): HuskShape {
   const { stone, root } = huskC();
   const core = new THREE.IcosahedronGeometry(CORE_R, 2);
   core.translate(CORE_AT[0], CORE_AT[1], CORE_AT[2]);
-  built = { stone: toMetres(stone, TILE_STONE), root: toMetres(root, TILE_ROOT), core, halo: new THREE.PlaneGeometry(1, 1) };
+  built = { stone: toMetres(stone, TILE_STONE), root: toMetres(root, TILE_ROOT), core, halo: new THREE.PlaneGeometry(1, 1), rag: rag() };
   return built;
 }
 

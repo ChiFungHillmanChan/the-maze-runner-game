@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { isFlagName } from '../../src/people/state';
 import { CLIP_NAMES } from '../../src/render/characters';
 import {
-  F, GATE_PAIRS, GATE_SCENES, heard, MISSION_IDS, mission, SCENE_IDS, SCENE_MOTIONS, STORY_PROPS, TALK_SETS, type Need,
+  F, GATE_PAIRS, GATE_SCENES, heard, MISSION_IDS, mission, SCENE_IDS, SCENE_MOTIONS, STORY_PROPS, STORY_SOUNDS, TALK_SETS, type Need,
 } from '../../src/story/ids';
 
 test('SCENE_MOTIONS equals the keys of CLIP_NAMES', () => {
@@ -56,4 +56,9 @@ test('stage 3: the missions in graph order, flag needs, Ivo hurt and the map tub
   expect(need).toBe('flag:came.tove');
   expect(F.hurt).toBe('ivo.hurt');
   expect(STORY_PROPS).toContain('tube');
+});
+
+test('stage 4: the glow\'s drone among the story\'s own sounds, and the twenty-first\'s prop', () => {
+  expect(STORY_SOUNDS.indexOf('glow')).toBe(STORY_SOUNDS.indexOf('swing') + 1);
+  expect(STORY_PROPS).toContain('husk21');
 });

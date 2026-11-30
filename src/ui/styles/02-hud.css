@@ -337,6 +337,23 @@
   display: none;
 }
 
+/* The glow (spec 7.2), one line under the pin while every Husk shows in green: `The roots are glowing.`, pale green. */
+.hud-glow {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 5px 10px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  color: #b9f2a4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-glow[hidden] {
+  display: none;
+}
+
 /* The running task, last in the top-left stack: its name and step, what it asks, a bar with the count, and a beat dot. */
 .task-hud {
   box-sizing: border-box;

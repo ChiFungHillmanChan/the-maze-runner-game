@@ -15,7 +15,8 @@ import { createWorld, type World } from '../core/world';
 import type { NpcId } from '../people/cast';
 import { killNpc } from '../people/lives';
 import { placeSpot, type Spot } from '../people/places';
-import { becomeRunner, copyRunner, grantForecast, runnerStatusOn, type RunnerSave } from '../people/runner';
+import { huskIdsOut } from '../people/husks';
+import { becomeRunner, copyRunner, grantForecast, hasMap, runnerStatusOn, type RunnerSave } from '../people/runner';
 import { livePeople, snapshotPeople, type PeopleState } from '../people/state';
 import { knownByName } from '../ui/nameTags';
 import { buildLandmarks } from '../render/landmarks';
@@ -25,6 +26,7 @@ import type { CharacterKit } from '../render/characters';
 import type { GraphicsController } from '../render/gfx/controller';
 import { legacyTier } from '../render/gfx/settings';
 import { GuideTrail } from '../render/guideTrail';
+import { HuskGlowLayer } from '../render/husk/glowLayer';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
 import type { Tier } from '../render/quality';
 import { createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
@@ -34,6 +36,7 @@ import { makeTextures } from '../render/textures';
 import type { Ending, PropView, StoryRules } from '../story/beat';
 import type { EndingsBook, ReachedEnding } from '../story/book';
 import { endingTitle, type EndingNo } from '../story/endings';
+import { catchEnding } from '../story/husks';
 import type { MissionId } from '../story/ids';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { boardLines } from '../ui/chartBoard';
@@ -52,9 +55,10 @@ import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
 import { DutySystem } from './duties';
 import { GameUi, type UiRun } from './gameUi';
+import { GlowFlow } from './glowFlow';
 import { Input, type InputFrame } from './input';
 import { findInteraction, type Interaction } from './interact';
-import { NightFlow } from './nightFlow';
+import { HUSK_POOL, NightFlow } from './nightFlow';
 import { pauseKeyLetsGo, viewHeld, type PauseReason } from './pause';
 import { PeopleSystem } from './people';
 import { LOOK_RATE, eyeHeight, followRules, newPlayer, stepPlayer, wakeUp, type PlayerState } from './player';
@@ -336,8 +340,14 @@ export class Game {
       this.syncPages();
       const veil = buildHideVeil(tex);
       this.view.camera.add(veil);
-      // The Husks' lights are counted once, here: the values' huskLights at the build (Low's 3), fixed for the run.
-      this.night = new NightFlow(this.world, this.view.scene, veil, this.run, this.opts.graphics.effective().huskLights);
+      // The Husks' lights are counted once, here: the values' huskLights at the build (Low's 3), fixed for the run. A
+      // night's Husks are those whose people have come by then (stage 4: 18, then 19, then 20).
+      this.night = new NightFlow(
+        this.world, this.view.scene, veil, this.run, this.opts.graphics.effective().huskLights, (day) => huskIdsOut(this.people, day),
+      );
+      // The glow's green bodies (spec 7.2): in the scene beside the night's figures from the first compile, hidden until a glow.
+      const glowLayer = new HuskGlowLayer(HUSK_POOL);
+      this.view.scene.add(glowLayer.root);
       this.doors = new Doors({
         world: this.world, run: this.run, night: this.night, exitProp: this.exitProp, audio: this.audio, viewSeconds: () => this.viewSeconds,
         timePoint: () => this.clock.timePoint(), notify: (text) => this.ui.notify(text), won: () => this.flow({ kind: 'win' }),
@@ -434,6 +444,12 @@ export class Game {
         book: () => opts.hooks.book(), reachEnding: (n) => this.reachEnding(n),
       }, this.story);
       this.systems.push(this.storySystem);
+      // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
+      this.systems.push(new GlowFlow({
+        seed: this.seed, timePoint: () => this.clock.timePoint(), husks: () => this.night.husks, layer: glowLayer, ivy: this.maze.ivy,
+        eye: () => this.view.camera.position, ui: this.ui, audio: this.audio, hasMap: () => hasMap(this.runner), seconds: () => this.viewSeconds,
+        filming: () => this.cutscene.filming(),
+      }));
       // The mission board's pins, and the Missions tab's, go to the story block; its Close button takes the mouse back
       // in that click (a refusal lands on "Click to resume", as a lost lock does). E and Esc are update's.
       const pin = (id: MissionId): void => this.storySystem.pin(id);
@@ -727,7 +743,11 @@ export class Game {
     for (const c of spotScreams(night.takeSpotted(), Math.random, this.player)) this.audio.scream(c.pos, c);
     if (night.airEvent === 'in') this.ui.journal.close(); // no journal from inside the vines, as with a hide by hand
     if (event === 'flush') this.ui.journal.close();
-    else if (event === 'caught' && !this.exitWon) this.act({ kind: 'catch' });
+    else if (event === 'caught' && !this.exitWon) {
+      // Your own Husk's touch, let come without a sprint, is ending 11 (stage 4, Decision 6); every other catch is today's.
+      if (catchEnding(night.catcher, this.player.noisy) === 11) this.reachEnding(11);
+      else this.act({ kind: 'catch' });
+    }
     // A waiting scene starts last, once the step has settled: a catch in this very step has started the death fade
     // (the scene's gate waits for it), so the fade is never held under a scene.
     this.cutscene.startNext();

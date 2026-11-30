@@ -12,7 +12,7 @@ import type { UiRun } from '../../src/game/gameUi';
 import type { InputFrame } from '../../src/game/input';
 import { PeopleSystem } from '../../src/game/people';
 import { RunnerSystem } from '../../src/game/runner';
-import { endingActions, startSave, type DeathReload, type FlowAction, type FlowEvent } from '../../src/game/runFlow';
+import { DEATH_CAPTION, endingActions, startSave, type DeathReload, type FlowAction, type FlowEvent } from '../../src/game/runFlow';
 import type { SceneGate } from '../../src/game/cutscene';
 import type { RunSystem, StepFrame } from '../../src/game/system';
 import type { BoardView } from '../../src/people/board';
@@ -25,7 +25,9 @@ import type { Beat, Ending, PropView, StoryInput, StoryRules } from '../../src/s
 import { MISSION_IDS, mission, type MissionId } from '../../src/story/ids';
 import { newStory } from '../../src/story/state';
 import type { EndingsBook, ReachedEnding } from '../../src/story/book';
-import type { EndingNo } from '../../src/story/endings';
+import { endingTitle, type EndingNo } from '../../src/story/endings';
+import { OWN_HUSK } from '../../src/people/husks';
+import { GLOW_NAME } from '../../src/render/husk/glowLayer';
 import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
 import { boardHeading } from '../../src/ui/missionBoard';
@@ -448,7 +450,7 @@ function rig(over: {
      * At each compile: whether the scene held the cage's car, a bed's mesh and the goats (the late meshes, jank-yard), and
      * the guide's trail (its root, which must be in from the first compile: guide review I2).
      */
-    compiledWith: [] as { cageCar: boolean; bed: boolean; goats: boolean; trail: boolean }[],
+    compiledWith: [] as { cageCar: boolean; bed: boolean; goats: boolean; trail: boolean; glow: boolean }[],
     compileAsync(scene: THREE.Object3D): Promise<void> {
       this.compiled++;
       const beds = scene.getObjectByName('beds');
@@ -456,6 +458,7 @@ function rig(over: {
         cageCar: scene.getObjectByName('cageCar') !== undefined, goats: scene.getObjectByName('goats') !== undefined,
         bed: beds !== undefined && beds.children.some((o) => (o as THREE.Mesh).isMesh),
         trail: scene.getObjectByName('guideTrail') !== undefined,
+        glow: scene.getObjectByName(GLOW_NAME) !== undefined, // stage 4: the glow layer, from the first compile
       });
       return Promise.resolve();
     },
@@ -623,8 +626,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the people, the duties, base life, the runner test, the cutscenes and the story
-    expect(own).toHaveLength(6);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the people, the duties, base life, the runner test, the cutscenes, the story and the glow
+    expect(own).toHaveLength(7);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -633,8 +636,8 @@ describe('Game.dispose', () => {
   });
 
   test("frees the Husks' herd after the systems, at the night's reset, before the scene goes; the next run draws on the session's Husk materials as they were", () => {
-    const m = huskMaterials(), shape = huskShape(), parts = ['stone', 'root', 'core', 'halo'] as const;
-    const mats: THREE.Material[] = [m.stone, m.root, m.core, m.halo, m.depth];
+    const m = huskMaterials(), shape = huskShape(), parts = ['stone', 'root', 'core', 'halo', 'rag'] as const;
+    const mats: THREE.Material[] = [m.stone, m.root, m.core, m.halo, m.depth, m.rag];
     const maps = mats.flatMap((x) => Object.values(x).filter((v): v is THREE.Texture => (v as THREE.Texture | null)?.isTexture === true));
     expect(maps.length).toBeGreaterThan(0);
     const heard: string[] = [];
@@ -694,7 +697,7 @@ describe('Game.dispose', () => {
     const next = rig(), h2 = herdIn(next.game);
     next.tick(0);
     expect(h2.root).not.toBe(herd.root);
-    expect(h2.meshes.map((x) => x.material)).toEqual([m.stone, m.root, m.core, m.halo]);
+    expect(h2.meshes.map((x) => x.material)).toEqual([m.stone, m.root, m.core, m.halo, m.rag]);
     h2.meshes.forEach((x, k) => expect(x.geometry.getAttribute('position'), parts[k]).toBe(shape[parts[k]].getAttribute('position')));
     // Its compileAll as at its start (Game's constructor runs one): every figure in the herd, on the session's materials.
     let atCompile: { count: number; materials: unknown[] } | null = null;
@@ -704,7 +707,7 @@ describe('Game.dispose', () => {
       return Promise.resolve();
     };
     void (next.game as unknown as { compileAll(): Promise<unknown> }).compileAll();
-    expect(atCompile).toEqual({ count: HUSK_POOL, materials: [m.stone, m.root, m.core, m.halo] });
+    expect(atCompile).toEqual({ count: HUSK_POOL, materials: [m.stone, m.root, m.core, m.halo, m.rag] });
     // Its Husks rise and are drawn: half a second in, the rising ones are out of the floor.
     next.game.clock.jumpTo(night(1, CONFIG.NIGHTS.riseAt + 1));
     for (let i = 0; i < 30; i++) next.tick();
@@ -935,7 +938,7 @@ describe("jank-yard: the run's compile takes in the meshes its build adds after 
       const r = rig({ characters: characters() });
       await Promise.resolve(); // the kit's answer, had it one, comes a microtask on: no second compile from the people
       // The early one, overlapping the build: the guide's trail is in it already (its program built before any frame).
-      expect(r.renderer.compiledWith[0]).toEqual({ cageCar: false, bed: false, goats: false, trail: true });
+      expect(r.renderer.compiledWith[0]).toEqual({ cageCar: false, bed: false, goats: false, trail: true, glow: true });
       expect(r.renderer.compiledWith[0].trail).toBe(true);
       expect(r.renderer.compiledWith.every((c) => c.trail)).toBe(true);
       expect(r.renderer.compiledWith.some((c) => c.cageCar && c.bed && c.goats)).toBe(true);
@@ -2306,4 +2309,58 @@ describe('the mission board (stage 2, Task 9; Review Focus 5)', () => {
     expect(g.lastSave.cycle).toBe(3);
     expect(g.lastSave.story?.pin).toBe('code');
   });
+});
+
+describe('stage 4, Task 8: the twenty Husks, the glow and your own Husk in the run', () => {
+  test('the glow layer is in the scene from the build, hidden, and at the first compile (Review Focus 2)', () => {
+    const r = rig();
+    const layer = r.game.view.scene.getObjectByName(GLOW_NAME);
+    expect(layer).toBeDefined();
+    const mesh = layer!.children[0] as THREE.InstancedMesh;
+    expect(mesh.visible).toBe(false);
+    expect(mesh.count).toBe(0);
+    expect(r.renderer.compiledWith[0].glow).toBe(true);
+  });
+
+  test("a new game's night 3 has 18 Husks: yours and the people who have come", () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
+    r.tick();
+    expect(g.night.husks.map((h) => h.id)).toEqual([...Array.from({ length: 17 }, (_, i) => i), 19]);
+  });
+
+  /** A run whose next night step is a catch by `catcher`, the player sprinting or not then. */
+  const caughtBy = (catcher: number, noisy: boolean) => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    vi.spyOn(g.night, 'step').mockImplementationOnce(() => {
+      g.night.catcher = catcher;
+      g.player.noisy = noisy;
+      return 'caught';
+    });
+    const caught = g.run.caught, day = hudDay(g.clock.timePoint());
+    r.tick();
+    return { r, g, caught, day };
+  };
+
+  test('your own Husk, let come at a walk, is ending 11: its title on the black, the book once, no catch counted (Review Focus 4)', () => {
+    const { r, g, caught, day } = caughtBy(OWN_HUSK, false);
+    expect(r.ui.blackout.active).toBe(true);
+    expect(r.ui.blackout.caption).toBe(endingTitle(11));
+    r.ui.blackout.finish();
+    expect(r.endings).toEqual([{ n: 11, day }]);
+    expect(g.run.caught).toBe(caught);
+  });
+
+  for (const [what, catcher, noisy] of [['your own Husk at a sprint', OWN_HUSK, true], ["Sol's Husk", 13, false]] as const) {
+    test(`${what} is still ending 10: the death's caption, and one catch counted`, () => {
+      const { r, g, caught, day } = caughtBy(catcher, noisy);
+      expect(r.ui.blackout.caption).toBe(DEATH_CAPTION);
+      r.ui.blackout.finish();
+      expect(r.endings).toEqual([{ n: 10, day }]);
+      expect(g.run.caught).toBe(caught + 1);
+    });
+  }
 });

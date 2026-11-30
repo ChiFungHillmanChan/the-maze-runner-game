@@ -18,7 +18,7 @@ export const STORY_ENGINE = {
 export const STORY_SOUND_LENGTH: Record<StorySound, number> = {
   // The story's own.
   chains: 10, breath: 10, hatch: 3.5, flash: 1.6, cry: 3.1, slab: 3.2, fire: 3, blaze: 6, burn: 3.5, coreHum: 8, timber: 1.5,
-  crowd: 6, swing: 1,
+  crowd: 6, swing: 1, glow: 45,
   // The engine's own, at the options above.
   scream: STORY_ENGINE.scream.length, bell: 7.3, horn: 8.5, cageLift: STORY_ENGINE.cageLiftSeconds + 1, doorOpen: 3, murmur: 2,
 };
@@ -413,4 +413,14 @@ const swing: Voice = (r) => {
   wobble(r, 17, 0.4, flame.gain);
 };
 
-const SOUNDS: Record<OwnSound, Voice> = { chains, breath, hatch, flash, cry, slab, fire, blaze, burn, coreHum, timber, crowd, swing };
+/**
+ * The roots glowing (45 s, stage 4's glow): a low drone in the head, brown noise under a 120 Hz low-pass with a 38 Hz
+ * sine beneath it, swelling to 0.5 over 2 s, holding, and gone over the last 3 s, with the glow's own fades.
+ */
+const glow: Voice = (r) => {
+  const drone = swell(r, 0.5, 2, 3);
+  noise(r, r.brown, link(band(r.ctx, 'lowpass', 120), mix(r.ctx, 0.7, drone)));
+  tone(r, 'sine', 38, mix(r.ctx, 0.3, drone));
+};
+
+const SOUNDS: Record<OwnSound, Voice> = { chains, breath, hatch, flash, cry, slab, fire, blaze, burn, coreHum, timber, crowd, swing, glow };

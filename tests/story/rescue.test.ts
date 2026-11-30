@@ -90,7 +90,7 @@ function rig(over: { runner?: RunnerSave; rescue?: RescueState | null } = {}): R
       const player: StoryPlayer = { x: at.x, z: at.z, yaw: 0, cell, crouched: false, sprinting: false, hidden: false, inBase: isYard(cell) };
       return {
         seed: SEED, world, tp, dt: 1, people, runner, zone: sectorOfCell(cell), story, run: {} as RunState, walls: wallsFor(tp), player,
-        poses: [], husks: [], seenBy: () => false, talking: null, ...extra,
+        poses: [], husks: [], seenBy: () => false, talking: null, book: {}, ...extra,
       };
     },
     step: (c, inputs = []) => runBeats(beats, c, inputs),

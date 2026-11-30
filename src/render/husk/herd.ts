@@ -11,8 +11,9 @@ import { JOINT_LEN, POSED_FLOATS, composeJoints, restJoints } from './pure/joint
 import { P } from './pure/motion';
 import { huskShape, huskSpheres } from './shape';
 
-// The herd (stage 5, H1): every Husk of a run in four instanced meshes, the stone, the root, the core and the halo, so
-// the Husks cost 4 draws and 2 shadow draws however many are out. A figure is a slot: its matrix (a turn of its yaw at
+// The herd (stage 5, H1): every Husk of a run in five instanced meshes, the stone, the root, the core, the halo and the
+// rag (stage 4 of the forgotten names: each Husk's rag in its person's colour, the slot's instance colour, casting nothing),
+// so the Husks cost 5 draws and 2 shadow draws however many are out. Each slot's matrix carries its figure's size. A figure is a slot: its matrix (a turn of its yaw at
 // its feet), its pulse (aCore) and its pose (lane huskrig): row n of the herd's joint texture, the 13 parts' transforms
 // (pure/joints.ts composeJoints of the figure's packed pose; the rest pose, identity, with none), which every program
 // fetches by the vertex's part and gl_InstanceID before the instance matrix (materials.ts HUSK_JOINTS). The slots are
@@ -29,7 +30,7 @@ import { huskShape, huskSpheres } from './shape';
 // (oneHerdIn). A posed figure's height is its pose's alone (its sink and bob): its matrix stands it on the floor and
 // bodyY is not read; with no pose the matrix carries bodyY, as before.
 //
-// Ownership: the four geometries are this herd's own, holding the session's shape's index and attribute objects
+// Ownership: the five geometries are this herd's own, holding the session's shape's index and attribute objects
 // (huskShape, never disposed), so the vertices go up once a session; the instance attributes are this herd's; the
 // materials and their sets are the session's (huskMaterials). The owner takes `root` out of the scene, then calls
 // dispose(), which lets go of the shape's objects before freeing its own (the face layer's pattern, people.ts), so
@@ -84,7 +85,14 @@ export interface HerdFigure {
   readonly clock: number;
   /** The motion's packed pose (pure/motion.ts' POSE_LEN numbers, in P's order), the same array every frame; absent: the rest pose. */
   readonly pose?: Float32Array;
+  /** Its height as a share of the figure's, its person's build (people/husks.ts' look): the slot's scale about its feet. 1 when absent. */
+  readonly size?: number;
+  /** Its rag's colour, 0xRRGGBB (its person's): the rag's instance colour. NO_RAG when absent. */
+  readonly rag?: number;
 }
+
+/** The rag of a Husk with no person: plain grey cloth (people/husks.ts' NO_LOOK.rag). */
+export const NO_RAG = 0x5e5a52;
 
 export const HERD_NAME = 'husks';
 
@@ -152,7 +160,7 @@ function own(g: THREE.BufferGeometry, instanced: readonly (readonly [string, THR
 }
 
 export class HuskHerd {
-  /** Named HERD_NAME: the stone, root, core and halo meshes ('husks:stone' …), its Aware (huskHears) and the canyon's. */
+  /** Named HERD_NAME: the stone, root, core, halo and rag meshes ('husks:stone' …), its Aware (huskHears) and the canyon's. */
   readonly root: THREE.Group;
   readonly capacity: number;
   /**
@@ -168,13 +176,17 @@ export class HuskHerd {
   readonly joints: THREE.DataTexture;
 
   private readonly figures: () => readonly HerdFigure[];
-  /** The stone, the root, the core and the halo. */
+  /** The stone, the root, the core, the halo and the rag. */
   private readonly meshes: readonly THREE.InstancedMesh[];
-  /** The four meshes' one instanceMatrix, aCore and the joint texture's floats: what the slots are. */
+  /** The five meshes' one instanceMatrix, aCore and the joint texture's floats: what the slots are. */
   private readonly matrix: Float32Array;
   private readonly core: Float32Array;
   private readonly rows: Float32Array;
-  /** The attributes the herd writes: the matrix and aCore. */
+  /** The rag's instance colours, three floats a slot (linear, as three's setColorAt writes them). */
+  private readonly tints: Float32Array;
+  /** The one colour the sync converts each rag's hex through: made once. */
+  private readonly tint = new THREE.Color();
+  /** The attributes the herd writes: the matrix, aCore and the rag's instance colour. */
   private readonly uploads: readonly THREE.BufferAttribute[];
   /** The materials' one uJoints (HuskMaterials.joints), which each sync points at this herd's texture. */
   private readonly uJoints: { value: THREE.Texture | null };
@@ -227,10 +239,15 @@ export class HuskHerd {
     };
     const halo = mesh('halo', m.halo, false);
     halo.renderOrder = HALO_ORDER;
-    this.meshes = [mesh('stone', m.stone, true), mesh('root', m.root, true), mesh('core', m.core, false), halo];
+    // The rag: tinted by three's instance colour (made here, so its program is the one built at the run's first compile).
+    const rag = mesh('rag', m.rag, false);
+    const tints = dynamic(new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3));
+    rag.instanceColor = tints;
+    this.meshes = [mesh('stone', m.stone, true), mesh('root', m.root, true), mesh('core', m.core, false), halo, rag];
     this.matrix = instanceMatrix.array as Float32Array;
     this.core = core.array as Float32Array;
-    this.uploads = [instanceMatrix, core];
+    this.tints = tints.array as Float32Array;
+    this.uploads = [instanceMatrix, core, tints];
     this.joints = joints;
     this.rows = rows;
     this.uJoints = m.joints;
@@ -264,7 +281,7 @@ export class HuskHerd {
   }
 
   /**
-   * Frees what is the herd's own: its four geometries, with aCore, the instance matrix (three's InstancedMesh dispose)
+   * Frees what is the herd's own: its five geometries, with aCore, the instance matrix and the rag's colours (three's InstancedMesh dispose)
    * and the joint texture (with the stone mesh), which the materials' uJoints lets go of if it still points at it. Each geometry lets go of the
    * shape's index and attributes first: the renderer frees all a geometry still holds when it is disposed
    * (WebGLGeometries). Never the materials or their sets. The owner takes `root` out of the scene first. A second call
@@ -317,7 +334,7 @@ export class HuskHerd {
   /**
    * The shown figures that could be seen (the cull: within cullReach of the eye last heard, then in the view cone or its
    * margin: the shadow's reach, FIGURE_R and the spill, then above the floor), in order, packed into slots 0..n−1; count
-   * n on all four. A posed figure's row is composeJoints of its pose (read where it lies, the motion's own array), an
+   * n on all five. A posed figure's row is composeJoints of its pose (read where it lies, the motion's own array), an
    * unposed one's the rest. The materials' uJoints points at this herd's texture, a count of 0 too, so a warm draw binds
    * it. It reads only the figures, the eye and sky last heard and the scene's fog (no clock of its own), so it is
    * idempotent. Allocates nothing (nor does three's upload of the attributes: no range).
@@ -331,7 +348,7 @@ export class HuskHerd {
     let n = 0;
     for (let i = 0; i < figures.length && n < this.capacity; i++) {
       const f = figures[i], pose = f.pose;
-      if (!f.shown || (pose === undefined && f.bodyY + HUSK_H <= 0)) continue;
+      if (!f.shown || (pose === undefined && f.bodyY + HUSK_H * (f.size ?? 1) <= 0)) continue;
       const dx = f.x - this.eyeX, dz = f.z - this.eyeZ;
       if (dx * dx + dz * dz > r2) continue;
       if (!inViewCone(dx, dz, ax, az, t, m)) continue;
@@ -380,17 +397,19 @@ export class HuskHerd {
 
   /**
    * Slot `n` from figure `f`: a turn of its yaw about y at its feet (at bodyY with no pose; on the floor with one, whose
-   * sink and bob lower it), and its core, clamped to 0..1, times its pose's crackGain. Its row is written already.
+   * sink and bob lower it), scaled by its size about them; its core, clamped to 0..1, times its pose's crackGain; and its
+   * rag's colour. Its row is written already.
    */
   private write(n: number, f: HerdFigure): void {
-    const c = Math.cos(f.yaw), s = Math.sin(f.yaw), m = this.matrix, o = n * 16;
-    // makeRotationY(yaw)'s sixteen floats, column by column, then the translation.
+    const k = f.size ?? 1, c = Math.cos(f.yaw) * k, s = Math.sin(f.yaw) * k, m = this.matrix, o = n * 16;
+    // makeRotationY(yaw) times the size's sixteen floats, column by column, then the translation.
     m[o] = c; m[o + 1] = 0; m[o + 2] = -s; m[o + 3] = 0;
-    m[o + 4] = 0; m[o + 5] = 1; m[o + 6] = 0; m[o + 7] = 0;
+    m[o + 4] = 0; m[o + 5] = k; m[o + 6] = 0; m[o + 7] = 0;
     m[o + 8] = s; m[o + 9] = 0; m[o + 10] = c; m[o + 11] = 0;
     const pose = f.pose;
     m[o + 12] = f.x; m[o + 13] = pose === undefined ? f.bodyY : 0; m[o + 14] = f.z; m[o + 15] = 1;
     this.core[n] = Math.min(1, Math.max(0, f.core)) * (pose === undefined ? 1 : crackGain(pose[P.crack]));
+    this.tint.setHex(f.rag ?? NO_RAG).toArray(this.tints, n * 3);
   }
 
   /** The whole array goes up on the next render, whatever the count; the version up. Twice in a frame, still one upload. */
