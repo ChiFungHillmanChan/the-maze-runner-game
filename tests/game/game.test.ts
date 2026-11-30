@@ -1158,7 +1158,7 @@ describe('Phase 3 wired in: the map, the board and the runner days', () => {
     r.ui.missionBoard.close();
     return r.ui.missionBoard.view?.today;
   };
-  const RUNNER_BOARD = 'Runners run. Your zone is on the Chart House board.';
+  const RUNNER_BOARD = 'Wayfinders run. Your zone is on the Chart House board.';
 
   test('the map knows what the runners know (UiRun.knowledge), with the same board between ticks until what it shows changes', () => {
     const r = rig(), g = r.game;
@@ -1270,7 +1270,7 @@ describe('Phase 3 wired in: the map, the board and the runner days', () => {
         return r.ui.toasts.at(-1);
       };
       const day = g.clock.timePoint().day;
-      expect(press('Alt+T')).toBe('Runner test passed (debug)');
+      expect(press('Alt+T')).toBe('Wayfinder trial passed (debug)');
       expect(g.runner).toMatchObject({ passedOn: day, best: CONFIG.RUNNER_TEST.limit });
       expect(press('Alt+Y')).toBe(`The full forecast: ${CONFIG.MAP.forecast.rescue} nights ahead (debug)`);
       expect(g.runner.forecast).toBe(CONFIG.MAP.forecast.rescue);

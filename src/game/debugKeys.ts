@@ -109,7 +109,7 @@ export function addDebugKeys(debug: DebugOverlay, host: DebugHost): void {
   const { runnerDebug } = host;
   debug.addKey('Alt+T', DEBUG_CONTROLS['Alt+T'], () => {
     runnerDebug.passTest();
-    ui.notify('Runner test passed (debug)');
+    ui.notify('Wayfinder trial passed (debug)');
   });
   debug.addKey('Alt+Y', DEBUG_CONTROLS['Alt+Y'], () => {
     runnerDebug.fullForecast();

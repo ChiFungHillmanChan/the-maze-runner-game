@@ -167,9 +167,9 @@ function gameUi(extra: Partial<UiRun> = {}): GameUi {
 test('toasts raised in one frame all show, joined in the order raised; the next update has none', () => {
   const ui = gameUi(), hud = fakes.Hud.last;
   ui.notify('The vault door is grinding shut.');
-  ui.notify('Runner test passed (debug)');
+  ui.notify('Wayfinder trial passed (debug)');
   ui.updateHud(TP);
-  expect(hud.toasts).toEqual(['The vault door is grinding shut. · Runner test passed (debug)']);
+  expect(hud.toasts).toEqual(['The vault door is grinding shut. · Wayfinder trial passed (debug)']);
   ui.updateHud(TP);
   expect(hud.toasts.at(-1)).toBeNull();
   // One toast alone reads as itself, and the same words raised twice in a frame are said once.

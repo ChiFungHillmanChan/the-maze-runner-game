@@ -121,7 +121,7 @@ const storySol: Scene = {
     { t: 8.6, who: 'sol', text: 'I watched where they went. Nobody looks at the man who never talks.' },
     { t: 13.7, who: 'sol', text: 'Two stayed in the camp, with people who go quiet when you come near.' },
     { t: 19.1, who: 'sol', text: 'Two were shut away, in places that open only on certain nights.' },
-    { t: 23.3, who: 'sol', text: 'And two went where no runner had ever walked.' },
+    { t: 23.3, who: 'sol', text: 'And two went where no wayfinder had ever walked.' },
     { t: 27.1, who: 'you', text: 'Why tell me now?' },
     { t: 29.2, who: 'sol', text: 'You went out there for one of ours. That counts.' },
     { t: 33.9, who: 'sol', text: "Don't thank me. Use it." },

@@ -30,7 +30,7 @@ test('M draws on the map, and the Map pen section lists every pen tool and the w
 test('the E rows say sleep waits for the scream and give the air and breathing seconds', () => {
   const action = (keys: string) => GAME_CONTROLS.find((c) => c.keys === keys)!.action;
   expect(action('E')).toBe(
-    'Use what you face: talk to someone, read the duty board, work at your duty, read the Chart House board, start the runner test at its post, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, or use the exit panel. Also carry and set things down, and swing what you hold');
+    'Use what you face: talk to someone, read the duty board, work at your duty, read the Chart House board, start the wayfinder trial at its post, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, or use the exit panel. Also carry and set things down, and swing what you hold');
   expect(action('E (hidden)')).toBe(
     'Step out of the vines. Hidden, you hold your breath for 12 s, then step out to breathe for 1.5 s and slip back in. Move to stay out');
 });
@@ -102,7 +102,7 @@ test('every debug key the game registers is in the list the settings show, and n
   expect(game).not.toMatch(/debug\.addKey\('[^']+', '/); // no label written outside the list
   // The runners' debug keys (Phase 3): registered, and listed with these words.
   expect(registered.map((m) => m[1])).toEqual(expect.arrayContaining(['Alt+T', 'Alt+Y', 'Alt+L']));
-  expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+T': 'pass the runner test', 'Alt+Y': 'the full forecast', 'Alt+L': 'lose Ivo for good' });
+  expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+T': 'pass the wayfinder trial', 'Alt+Y': 'the full forecast', 'Alt+L': 'lose Ivo for good' });
 });
 
 test('the journal map zooms with the wheel and R centres it', () => {
@@ -155,7 +155,7 @@ test('Settings lists the Chart House board, the runner test, the mini map and Es
   for (const list of [GAME_CONTROLS, TOUCH_CONTROLS]) {
     const use = row(list, list === GAME_CONTROLS ? 'E' : 'Use');
     expect(use).toMatch(/Chart House board/);
-    expect(use).toMatch(/runner test/);
+    expect(use).toMatch(/wayfinder trial/);
   }
   // The mini map's tap is a touch row, between the Journal row and the map's pinch.
   const keys = TOUCH_CONTROLS.map((c) => c.keys);
@@ -179,7 +179,7 @@ test('every Skip control is listed in both tables', () => {
 
 test('the story\'s debug keys: Alt+C plays the next scene and Alt+X steps the missions, and Phase 3\'s stay as they were', () => {
   expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+C': 'play the next scene', 'Alt+X': 'complete the next mission' });
-  expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+T': 'pass the runner test', 'Alt+Y': 'the full forecast', 'Alt+L': 'lose Ivo for good' });
+  expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+T': 'pass the wayfinder trial', 'Alt+Y': 'the full forecast', 'Alt+L': 'lose Ivo for good' });
 });
 
 describe('the Settings tables', () => {
@@ -233,8 +233,8 @@ describe('the Settings tables', () => {
       { caps: ['Done', 'M', 'Esc'], join: 'or', title: 'Stop drawing', detail: 'Done or M goes straight back to the maze; Esc pauses.', of: ['Done / M / Esc'] },
     ]);
     expect(groupOf('At the exit panel', PANEL_CONTROLS).rows[2]).toMatchObject({ caps: ['Close', 'E', 'Esc'], join: 'or', title: 'Leave the panel' });
-    expect(groupOf('Debug', [{ keys: 'Alt+T', action: 'pass the runner test' }]).rows[0]).toEqual(
-      { caps: ['Alt', 'T'], join: '+', title: 'Pass the runner test', of: ['Alt+T'] });
+    expect(groupOf('Debug', [{ keys: 'Alt+T', action: 'pass the wayfinder trial' }]).rows[0]).toEqual(
+      { caps: ['Alt', 'T'], join: '+', title: 'Pass the wayfinder trial', of: ['Alt+T'] });
   });
 
   test('a cap is drawn as a key, a button on the glass, or a hand\'s movement', () => {

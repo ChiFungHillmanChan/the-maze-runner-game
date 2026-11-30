@@ -186,7 +186,7 @@ const INTRO_LINES = say(1.6, [
   ['mara', 'Run between each pair. Finish at a sprint, into the far wall.'],
   ['mara', `You get ${CONFIG.RUNNER_TEST.limit} seconds. Fail, and you try again. As often as you like.`],
   ['you', "And if I'm fast enough?"],
-  ['mara', "Then you're a runner. Slow doesn't last long out there."],
+  ['mara', "Then you're a wayfinder. Slow doesn't last long out there."],
   ['mara', "Stand at the post when you're ready. I'll be watching the clock."],
 ]);
 

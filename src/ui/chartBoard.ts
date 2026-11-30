@@ -44,7 +44,7 @@ function runnersLine(entries: readonly RotaEntry[], unrun: readonly number[]): s
     byZone.set(e.zone, names);
   }
   const groups = [...byZone].map(([zone, names], i) => `${listed(names)} in ${i === 0 ? 'zone ' : ''}${zoneLetter(zone)}`);
-  const runners = groups.length > 0 ? `Runners today: ${groups.join(', ')}.` : 'No runners today.';
+  const runners = groups.length > 0 ? `Wayfinders today: ${groups.join(', ')}.` : 'No wayfinders today.';
   if (unrun.length === 0) return runners;
   const letters = listed(unrun.map(zoneLetter));
   return `${runners} ${unrun.length === 1 ? `Zone ${letters} goes` : `Zones ${letters} go`} unrun.`;

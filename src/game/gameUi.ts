@@ -88,7 +88,7 @@ export function useText(t: UseTarget): { prompt: string; verb: string } {
   if (t.kind === 'duty') return { prompt: t.prompt, verb: 'Work' };
   if (t.kind === 'task' || t.kind === 'story') return { prompt: t.prompt, verb: t.verb };
   if (t.kind === 'cookhouse') return t.eat ? SERVE.eat : SERVE.bowl;
-  if (t.kind === 'runnerTest') return { prompt: t.again ? 'Run the course again' : 'Take the runner test', verb: 'Run' };
+  if (t.kind === 'runnerTest') return { prompt: t.again ? 'Run the course again' : 'Take the wayfinder trial', verb: 'Run' };
   return USE[t.kind];
 }
 
