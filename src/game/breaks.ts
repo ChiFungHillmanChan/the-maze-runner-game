@@ -160,6 +160,11 @@ export class BreakSystem implements RunSystem {
     this.fire = new BreakFire();
     this.root.add(this.view, this.debris.mesh, this.fire.root);
     host.scene.add(this.root);
+    // Shown now, not at the first step: a run that starts paused, or under a fade, steps nothing while its first frames
+    // draw, and the base no longer draws the pen's gate and front fences itself.
+    const { day } = host.timePoint();
+    this.wreckOn(day);
+    this.show(day);
   }
 
   /** A break use at each piece shown and whole, not burning and not under an axe; none while the journal is open. */

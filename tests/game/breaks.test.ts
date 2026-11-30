@@ -14,6 +14,7 @@ import { breakable, burntFlag, lookOf, setBroken, type Breakable } from '../../s
 import { npcDef, type NpcId } from '../../src/people/cast';
 import type { NpcPose } from '../../src/people/routine';
 import { livePeople, newPeople, type PeopleState } from '../../src/people/state';
+import { BreakablesView } from '../../src/render/breakables';
 import type { StagePose } from '../../src/story/director';
 import { rootBreakables } from '../../src/story/rootWalls';
 import { SALVAGE_TOAST, wreckCell } from '../../src/story/wreckSite';
@@ -435,13 +436,13 @@ describe('the journal and the view', () => {
     expect(r.sys.anchors(r.tp())).toEqual([]);
   });
 
-  test('the root is in the scene; the view is applied on the first step and not again until something changes', () => {
+  test('the root is in the scene; the view is applied as the system is made and not again until something changes', () => {
+    const apply = vi.spyOn(BreakablesView.prototype, 'apply');
     const r = rig(at(5, 'day', 150));
     expect(r.scene.getObjectByName('breakables')).toBe(r.sys.root);
-    const apply = vi.spyOn(r.sys.view, 'apply');
-    r.frame();
     expect(apply).toHaveBeenCalledTimes(1);
     expect(apply.mock.results[0].value).toBe(true);
+    r.frame();
     r.frame();
     expect(apply).toHaveBeenCalledTimes(1);
     r.sys.ram(38, -12.5, 1);
@@ -450,5 +451,26 @@ describe('the journal and the view', () => {
     expect(apply.mock.results[1].value).toBe(true);
     r.sys.dispose();
     expect(r.scene.getObjectByName('breakables')).toBeUndefined();
+    apply.mockRestore();
+  });
+
+  test("before the first step the pen's gate and fences are drawn: a run that starts paused or under a fade never shows the pen open (RN-4)", () => {
+    const drawn = (r: Rig, name: string): number => {
+      const m = r.sys.view.getObjectByName(name) as THREE.Mesh;
+      return m.visible ? (m.geometry.getAttribute('position')?.count ?? 0) : 0;
+    };
+    const r = rig(at(5, 'day', 150)); // no frame: the run is paused, or its first frames are under the dawn's fade
+    const whole = drawn(r, 'breakPieces:wood');
+    expect(whole).toBeGreaterThan(0);
+    expect(drawn(r, 'breakWreck:wood')).toBe(0); // day 5: no wreck yet
+    r.frame();
+    expect(drawn(r, 'breakPieces:wood')).toBe(whole); // the first step changes nothing: no pop
+    // A saved run comes back as it was left: the gate broken, and from day 7 the wreck in its cell.
+    const people = fresh();
+    setBroken(people, 'pen.gate', 6, 'broken');
+    const later = rig(at(7, 'day', 150), { people });
+    expect(drawn(later, 'breakPieces:wood')).toBeGreaterThan(0);
+    expect(drawn(later, 'breakPieces:wood')).not.toBe(whole);
+    expect(drawn(later, 'breakWreck:wood')).toBeGreaterThan(0);
   });
 });
