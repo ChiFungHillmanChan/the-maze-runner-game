@@ -551,8 +551,19 @@ export const toExit = (r: StoryRig): void => void r.atCell(r.world.exit.cell).st
 
 // ---- chapter 4 ----
 
-/** Rook hears the way out is found, the council sits, and he asks when: tomorrow night. */
+/** The evening fire's hour: supper is over and everyone is at the fire or on the way to it (routine AT.fire is dusk's 10 s). */
+const FIRE_T = 12;
+
+/** On to the evening fire, in the base, unless the day has already got there. */
+function toTheFire(r: StoryRig): void {
+  if (r.tp.phase !== 'day') return;
+  r.atCell(YARD_CENTRE).jump({ day: r.day, phase: 'dusk', t: FIRE_T });
+  r.step([], 0);
+}
+
+/** At the evening fire, where he calls it with the wayfinders home, Rook hears the way out is found, the council sits, and he asks when: tomorrow night. */
 export function askCouncil(r: StoryRig): void {
+  toTheFire(r);
   r.talk('rook', F.council);
   r.step([], 0);
   r.settle();
@@ -632,7 +643,6 @@ export function playDay(r: PlayRig, plan: Plan = {}): void {
   if (open('whisper') && canGive(r, 'kit', F.tip)) r.talk('kit', F.tip);
   if (open('ready')) build(r);
   if (open('kill') && r.story.items.swings < 1) build(r);
-  if (open('council') && canGive(r, 'rook', F.council)) askCouncil(r);
   // The meeting: today's fragment, while a page is still held from you; then the held pages, if the day's talk gives them.
   // (An old save can have the whisperers done and the two pages still held: then the six glyphs want them.)
   const pagesWant = (open('whisper') || open('code')) && !(r.run.pages[0] && r.run.pages[1]);
@@ -649,6 +659,12 @@ export function playDay(r: PlayRig, plan: Plan = {}): void {
   if (plan.evening?.length && byDay(r, EVENING)) eveningRound(r, plan);
   if (open('test') && byDay(r, EVENING) && canGive(r, 'mara', F.test)) takeTest(r);
   if (r.story.final && r.story.final.day <= day && (open('final') || open('end'))) return exitNight(r, plan);
+  // The council is the evening fire's, so it is the day's last go: Rook calls it at dusk, never by day.
+  if (open('council')) {
+    toTheFire(r);
+    if (canGive(r, 'rook', F.council)) askCouncil(r);
+    return;
+  }
   r.atCell(YARD_CENTRE).step([], 0);
 }
 

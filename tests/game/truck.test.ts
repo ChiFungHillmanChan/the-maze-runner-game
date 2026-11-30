@@ -537,3 +537,34 @@ describe('the camera and the look', () => {
     expect(r.host.scene.getObjectByName('truck')).toBeUndefined();
   });
 });
+
+describe('GM-13: where you stood last is kept in place', () => {
+  const lastOf = (sys: TruckSystem): { x: number; z: number } | null => (sys as unknown as { last: { x: number; z: number } | null }).last;
+
+  test('a step makes no new object for it, parked or seated: one is made at the first step, and each step after writes its two fields', () => {
+    const r = rig({ flags: { 'm.drivelesson': 2 } });
+    expect(lastOf(r.sys)).toBeNull(); // nowhere yet: the bar and the keep-out have nothing to put you back to
+    r.steps(1);
+    const kept = lastOf(r.sys)!;
+    expect(kept).toEqual({ x: -20, z: 20 });
+    const stood: ({ x: number; z: number } | null)[] = [];
+    for (const [x, z] of [[-18, 21], [-16, 22], [-14, 23]] as const) {
+      r.player.x = x;
+      r.player.z = z;
+      r.steps(1);
+      stood.push(lastOf(r.sys));
+      expect(kept).toEqual({ x, z });
+    }
+    // Seated, with her under way: the seat's place, in the same object.
+    r.use('drive');
+    const seat = lastOf(r.sys);
+    for (let i = 0; i < 30; i++) {
+      r.steps(1, keys({ forward: 1 }));
+      stood.push(lastOf(r.sys));
+    }
+    expect(r.sys.pose.speed).toBeGreaterThan(0);
+    expect(stood.slice(0, 3).every((l) => l === kept)).toBe(true);
+    expect(stood.slice(3).every((l) => l === seat)).toBe(true);
+    expect(seat).toEqual({ x: r.player.x, z: r.player.z });
+  });
+});

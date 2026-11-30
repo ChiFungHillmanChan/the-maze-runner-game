@@ -198,6 +198,14 @@ export class StoryRig {
   }
 
   /**
+   * One frame of `dt` s with the clock standing still, as the game holds a held night at its mark (runFlow holdClock):
+   * the beats step with these inputs, and the clock does not run.
+   */
+  held(dt = 1, inputs: readonly StoryInput[] = []): BeatsOut {
+    return this.frame(inputs, dt, null);
+  }
+
+  /**
    * A jump of the clock to `tp` (a sleep, a wake or a debug jump): no frame passes between. Like the game, it does the
    * work of the last dawn it crosses (runFlow dawnCrossed), then one frame stands at `tp`. A jump that reaches a dawn
    * sleeps the night away, so the story must allow sleep (its `sleep` rule at the last frame): a night it keeps the bed

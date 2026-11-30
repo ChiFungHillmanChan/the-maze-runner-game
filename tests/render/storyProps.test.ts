@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
+import { BASE_PROPS } from '../../src/core/baseLayout';
 import { MID, WALL_FACE, cellCenter, cellIdx } from '../../src/core/grid';
 import type { PropView } from '../../src/story/beat';
+import { boxSite } from '../../src/story/box';
 import { awareIn } from '../../src/render/gfx/aware';
 import { FIRE_GLOW } from '../../src/render/base/fire';
+import { PLINTH, PLINTH_FACE } from '../../src/render/base/houses';
 import { HIGH, LOW, drawCost, tell } from './drawCost';
 import { partsMaterial } from '../../src/render/props';
 import { BOX_LID_OPEN, ROOT_STUB, StoryPropsView } from '../../src/render/storyProps';
@@ -560,6 +563,37 @@ describe('StoryPropsView', () => {
     expect(lid.rotation.x).toBe(0);
     v.apply([view('box', 'nope'), roots('root.1', 'nope'), view('box', 'constructor'), roots('root.1', 'toString')]);
     expect(meshes(scene)).toHaveLength(0);
+    v.dispose();
+  });
+
+  test("the box's staple plate stands proud of the Chart House's stone, and the chain ends in it (RN-5)", () => {
+    // Where the stone's face is, in the box's own frame (-z is toward the wall): the footprint's edge behind the box's
+    // centre, from the real site, less how far the plinth stands out of the footprint.
+    const house = BASE_PROPS.find((b) => b.kind === 'chartHouse')!;
+    const { at: site } = boxSite();
+    const out = Math.sin(site.yaw) * (site.x - house.x) - Math.cos(site.yaw) * (site.z - house.z); // along the box's facing
+    const stone = -(out - house.d / 2 - PLINTH_FACE);
+    expect(stone).toBeCloseTo(-0.43, 6);
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    v.apply([view('box', 'shut')]);
+    const pos = (scene.getObjectByName('storyProp-box')!.getObjectByName('story-box') as THREE.Mesh).geometry.getAttribute('position');
+    // Behind the box's back there is only the plate (0.1 m square: its corners at x = ±0.05) and the chain (narrower).
+    const plate = new THREE.Box3(), chain = new THREE.Box3();
+    for (let i = 0; i < pos.count; i++) {
+      const p = new THREE.Vector3().fromBufferAttribute(pos, i);
+      if (p.z > -0.27) continue;
+      (Math.abs(Math.abs(p.x) - 0.05) < 1e-6 ? plate : chain).expandByPoint(p);
+    }
+    expect(plate.max.y).toBeLessThan(PLINTH); // it is on the stone, not on the plaster above
+    expect(plate.min.y).toBeGreaterThan(0);
+    // Its face 3 cm in front of the stone's (more than the soot's 2 cm), and its back let into the stone: no face of it
+    // lies in the stone's plane, and no gap shows behind it.
+    expect(plate.max.z - stone).toBeCloseTo(0.03, 5);
+    expect(plate.min.z).toBeLessThan(stone - 0.005);
+    // The chain runs into the plate and stops inside it: it never reaches the stone past the plate.
+    expect(chain.min.z).toBeLessThan(plate.max.z - 0.01);
+    expect(chain.min.z).toBeGreaterThanOrEqual(plate.min.z);
     v.dispose();
   });
 

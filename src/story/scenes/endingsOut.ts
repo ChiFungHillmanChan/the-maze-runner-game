@@ -230,7 +230,10 @@ const end6: Scene = {
 
 // --- 7, The Heart: the heart holds the memory of the maker's child -----------------------------------------------------
 
-/** Between Rook and Mara at the fire, as a camera looks at the two of them. */
+/**
+ * Between Rook and Pell at the fire, as a camera looks at the two of them. Pell, whose map has the path to the heart
+ * (spec 6.3): never Mara or Ivo, who were both in your way with the gun and shot before the heart could be reached.
+ */
 const THE_TWO: At = { ref: FIRE0, fwd: -0.2, right: -0.5, up: 1.4 };
 
 const end7: Scene = {
@@ -239,7 +242,7 @@ const end7: Scene = {
   letterbox: true,
   cast: [
     { who: 'rook', at: { ref: FIRE0 } },
-    { who: 'mara', at: { ref: FIRE1 } },
+    { who: 'pell', at: { ref: FIRE1 } },
   ],
   camera: [
     // The heart, from the way in. The shot is at a root, and only heard.
@@ -251,13 +254,13 @@ const end7: Scene = {
   ],
   marks: [
     { who: 'rook', t: 0, face: { ref: FIRE1 } },
-    { who: 'mara', t: 0, face: { ref: FIRE0 } },
+    { who: 'pell', t: 0, face: { ref: FIRE0 } },
   ],
   lines: [
     { t: 1.5, who: null, text: '"Come and find me!"' },
     { t: 6, who: 'you', text: "It's gone quiet. All of it." },
     { t: 11, who: 'rook', text: '…Who are you?' },
-    { t: 13.5, who: 'mara', text: "I don't know. I don't know anyone." },
+    { t: 13.5, who: 'pell', text: "I don't know. I don't know anyone." },
   ],
   cues: [
     BURROW_ON,

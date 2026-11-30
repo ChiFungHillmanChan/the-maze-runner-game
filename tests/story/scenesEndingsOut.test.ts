@@ -110,7 +110,7 @@ const TABLE: Record<No, Row> = {
       [1.5, null, '"Come and find me!"'],
       [6, 'you', "It's gone quiet. All of it."],
       [11, 'rook', '…Who are you?'],
-      [13.5, 'mara', "I don't know. I don't know anyone."],
+      [13.5, 'pell', "I don't know. I don't know anyone."],
     ],
     // The burrow is drawn for the heart's shot (the plan's `burrow` anchor), as ending 13's movie draws it.
     cues: ['0 prop burrow on', '0 prop heart alive', '4 sound shot', '4.2 prop heart dead', '4.5 lights 0.3 over 3', '16 fade 1 over 2'],
@@ -191,7 +191,9 @@ describe('what is fired, and what is shown of it', () => {
     expect(heart(shots(s)[0])?.state).toBe('alive');
     expect(heart(s.length)?.state).toBe('dead');
     expect(heart(0)).toMatchObject({ x: BELOW.heart!.x, z: BELOW.heart!.z });
-    expect(s.cast.map((c) => c.who)).toEqual(['rook', 'mara']);
+    // Never Mara or Ivo (A2): both were in your way with the gun, and were shot, before anyone could reach the heart.
+    expect(s.cast.map((c) => c.who)).toEqual(['rook', 'pell']);
+    for (const l of s.lines) expect(['mara', 'ivo']).not.toContain(l.who);
   });
 });
 

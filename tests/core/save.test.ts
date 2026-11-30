@@ -837,7 +837,7 @@ test('marks over quota never throw and never stop the game save', () => {
 describe('the story block and the dusk save (Phase 4, C26)', () => {
   const story: StorySave = {
     name: 'Ada', gateBlocks: 2, rescue: { day: 15, ivo: 10, cache: 20, slab: 30, phase: 'cached' }, trap: { cell: 40, lit: false },
-    core: 'carried', items: { traps: 1, swings: 2 }, final: { day: 41, live: true, column: ['rook'], taken: [] }, pin: 'rescue',
+    core: 'carried', items: { traps: 1, swings: 2 }, final: { day: 41, live: false, column: ['rook'], taken: [] }, pin: 'rescue',
     outRow: 2, tube: null,
   };
 
@@ -848,6 +848,15 @@ describe('the story block and the dusk save (Phase 4, C26)', () => {
     const back = loadSlot(kv, 1)!;
     expect(back).toEqual(save);
     expect(back.v).toBe(4);
+  });
+
+  test("an old final run's dusk save, its night live and its column picked by trust: the night reads as not begun, nobody picked (E2E-5)", () => {
+    const kv = mem();
+    const old: SaveData = { ...data, cycle: 41, story: { ...story, final: { day: 41, live: true, column: ['rook'], taken: [] } }, resume: 'dusk' };
+    expect(saveSlot(kv, 1, old, [])).toBe(true);
+    const back = loadSlot(kv, 1)!;
+    expect(back.resume).toBe('dusk'); // it still wakes at that dusk, where the exit night begins by today's rules
+    expect(back.story!.final).toEqual({ day: 41, live: false, column: [], taken: [] });
   });
 
   test('a dusk save round-trips through exportText and importSave', () => {

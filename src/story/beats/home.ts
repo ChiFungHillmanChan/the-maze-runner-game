@@ -13,7 +13,9 @@ import { aim, targetSlot } from '../targets';
 // Following a Husk home (stage 10, ending 13; Decisions 13 and 14). Near the end of each night the Husks walk back to
 // their burrows (story/homing). Keep behind one that never had you tonight, out of the base and near as it sinks, and
 // that is ending 13. With 13 in the book, the hole it left stays open a while for the burrow's beat ('Go down after it').
-// Fen, once she remembers, gives one tip and points the guide at a Husk going home; she is not needed.
+// Fen, once she remembers, gives one tip and points the guide at a Husk going home; she is not needed. A held night stops
+// the walk home at its mark, but for the stolen-gun line's flight when a Husk's home is its only way on
+// (DeepState.followHeld): there the Husks go on home, so the road to ending 7 can still be walked.
 
 export const FEN_TIP = 'Fen said they all go home before dawn. Keep behind one, out of its sight.';
 export const GOING_HOME = 'A Husk going home';
@@ -32,13 +34,13 @@ export function homeBeat(deep: DeepState): Beat {
     return homes;
   };
   /** Fen's word counts: the Husks are going home and she has her memory back. */
-  const fen = (c: StoryCtx): boolean => homeward(c.tp) && remembers(c.people.story.flags, 'fen');
+  const fen = (c: StoryCtx): boolean => homeward(c.tp, deep.followHeld) && remembers(c.people.story.flags, 'fen');
   return {
     id: 'deep.home',
     step(c: StoryCtx, _inputs: readonly StoryInput[], out: StoryCue[]) {
       const hole = deep.sunk;
       if (hole && (hole.left -= c.dt) <= 0) deep.sunk = null;
-      const spot = homeStep(watch, c, homesOf(c.world), out);
+      const spot = homeStep(watch, c, homesOf(c.world), out, deep.followHeld);
       if (spot) {
         if (hasEnding(c.book, 13)) deep.sunk = { x: spot.x, z: spot.z, left: SUNK_FOR };
         else {
