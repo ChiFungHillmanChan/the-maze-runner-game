@@ -19,7 +19,7 @@ import { PeopleSystem, type PeopleHost, type TalkPanel } from '../../src/game/pe
 import { newPlayer } from '../../src/game/player';
 import { StorySystem, burnHideAt, mergeProps } from '../../src/game/story';
 import type { StoryView } from '../../src/game/gameUi';
-import type { StoryParts } from '../../src/game/storyHost';
+import { runCue, type StoryParts } from '../../src/game/storyHost';
 import type { StepFrame } from '../../src/game/system';
 import { boardView, type BoardView } from '../../src/people/board';
 import type { NpcId } from '../../src/people/cast';
@@ -216,7 +216,7 @@ function rig(o: RigOptions = {}) {
   const parts = {
     seed: SEED, world: WORLD, clock, run, player, people: crowd, runner, runnerSys, night, doors,
     ui, audio: { story: vi.fn() }, cutscene: real ?? cutscene, kit, props, names, touch: () => false, writeFinal: vi.fn(), endRun: vi.fn(),
-    rewriteStart: vi.fn(), takePage: vi.fn(), book: () => ({}),
+    rewriteStart: vi.fn(), takePage: vi.fn(), book: () => ({}), reachEnding: vi.fn(),
   } as unknown as StoryParts;
   const system = (built.system = new StorySystem(parts, story, o.beats));
   const frame = (dt: number, jumped: boolean): StepFrame =>
@@ -797,6 +797,18 @@ test("the Husk, final save and end cues reach the night, the final run's save an
   expect(r.night.remove).toHaveBeenCalledExactlyOnceWith(9);
   expect(r.parts.writeFinal).toHaveBeenCalledExactlyOnceWith(gate);
   expect(r.parts.endRun).toHaveBeenCalledExactlyOnceWith(ending);
+});
+
+test("an ending cue reaches the run's reachEnding once, with its number (stage 3, Task 6)", () => {
+  const reachEnding = vi.fn();
+  runCue({ reachEnding } as unknown as StoryParts, { kind: 'ending', n: 17 });
+  expect(reachEnding).toHaveBeenCalledExactlyOnceWith(17);
+  // Through the story system, as a beat cues it.
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  p.cues.push([{ kind: 'ending', n: 17 }]);
+  r.step();
+  expect(r.parts.reachEnding).toHaveBeenCalledExactlyOnceWith(17);
 });
 
 test("the core door's cue opens it through the doors, for Phase 3's map stage: the fire beat's socket, end to end", () => {

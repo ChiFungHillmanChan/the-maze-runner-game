@@ -839,6 +839,27 @@ describe('the endings (stage 1, Task 7)', () => {
     expect(r.deaths).toEqual([]);
   });
 
+  test("the story's ending 17 (stage 3, Task 6): a fade on its title, once, then the book and an uncounted reload", () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    const day = hudDay(g.clock.timePoint());
+    const caught = g.run.caught;
+    const reach = (n: EndingNo): void => (g as unknown as { reachEnding(n: EndingNo): void }).reachEnding(n);
+    const start = vi.spyOn(r.ui.blackout, 'start');
+    reach(17);
+    expect(r.ui.blackout.active).toBe(true);
+    expect(r.ui.blackout.caption).toBe('Ending 17 · The Newcomer');
+    expect(r.endings).toEqual([]); // nothing until the screen is black
+    reach(17); // a second call during the fade does nothing
+    expect(start).toHaveBeenCalledTimes(1);
+    r.ui.blackout.finish();
+    expect(r.endings).toEqual([{ n: 17, day }]);
+    expect(r.deathEndings).toEqual([{ n: 17, first: true }]);
+    expect(r.deaths).toEqual([(g as unknown as { latest: SaveData }).latest]);
+    expect(g.run.caught).toBe(caught);
+  });
+
   test('a final ending clears the slot and offers no retry; a later time is no first', () => {
     const r = rig({ first: false }), g = r.game;
     r.tick(0);
