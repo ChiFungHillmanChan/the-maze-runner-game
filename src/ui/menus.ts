@@ -271,6 +271,8 @@ export interface TitleActions {
   /** The slots as stored now, 1..SLOTS in order. */
   slots(): SlotState[];
   settings(): void;
+  /** The browser's endings book, over the title (endingsTab EndingsBookLayer). */
+  endings(): void;
 }
 
 /** One slot's row on the title: its label, its buttons and the line under them. */
@@ -282,8 +284,8 @@ interface SlotRow {
 }
 
 /**
- * SHIFTWALL, one row per save slot (the recent one first: recentSlot), then Settings and the seed under "New game
- * options". A slot with a run offers Continue, New Game and Import; an empty one, or one whose save can't be read (M4),
+ * SHIFTWALL, one row per save slot (the recent one first: recentSlot), then Settings, Endings and the seed under "New
+ * game options". A slot with a run offers Continue, New Game and Import; an empty one, or one whose save can't be read (M4),
  * New Game and Import. New Game and Import over any slot that is not empty need a second tap within
  * CONFIG.SAVES.overwriteWindowMs (R9). Import reads a file from a hidden file input; one that is refused leaves the
  * slot as it was and says so under its row. Enter in the seed field starts in the first empty slot.
@@ -317,7 +319,11 @@ export class TitleScreen extends Layer {
     const seedOptions = el(doc, 'details', 'menu-seed');
     seedOptions.append(el(doc, 'summary', '', 'New game options'), seedRow);
     const foot = el(doc, 'div', 'menu-foot');
-    foot.append(button(doc, 'Settings', () => a.settings(), 'menu-button menu-ghost'), seedOptions);
+    foot.append(
+      button(doc, 'Settings', () => a.settings(), 'menu-button menu-ghost'),
+      button(doc, 'Endings', () => a.endings(), 'menu-button menu-ghost'),
+      seedOptions,
+    );
     this.legacy = el(doc, 'p', 'menu-legacy', LEGACY_NOTE);
     this.legacy.hidden = true;
     this.status = el(doc, 'p', 'menu-status');

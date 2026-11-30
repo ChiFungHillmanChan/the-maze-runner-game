@@ -45,15 +45,17 @@ test('Overheard shows only once a fragment is heard', () => {
   expect(overheardHtml(['<i>'])).toContain('&lt;i&gt;');
 });
 
-test('Q goes from People to Missions, and from Missions round to the first open tab', () => {
+test('Q goes from People to Missions to Endings, and from Endings round to the first open tab', () => {
   const open = lockedTabs(1);
   expect(nextTab('people', open)).toBe('missions');
-  expect(nextTab('missions', open)).toBe('map');
+  expect(nextTab('missions', open)).toBe('endings');
+  expect(nextTab('endings', open)).toBe('map');
   // Before the map the first open tab is Pages; Missions is never locked.
   const locked = lockedTabs(0);
   expect(locked.has('missions')).toBe(false);
   expect(nextTab('people', locked)).toBe('missions');
-  expect(nextTab('missions', locked)).toBe('pages');
+  expect(nextTab('missions', locked)).toBe('endings');
+  expect(nextTab('endings', locked)).toBe('pages');
 });
 
 test('a hostile label, objective or overheard line comes out escaped', () => {

@@ -302,19 +302,29 @@ function title(slots: SlotState[]) {
   const ui = doc.appendChild(new El(doc));
   const started: [number, string][] = [];
   const continued: number[] = [];
+  const endings: number[] = [];
   const screen = new TitleScreen(ui as unknown as HTMLElement, {
     newGame: (slot, seedText) => void started.push([slot, seedText]),
     continueGame: (slot) => void continued.push(slot),
     importFile: () => null,
     slots: () => slots,
     settings: () => {},
+    endings: () => void endings.push(1),
   });
   screen.show(false);
   const root = ui.kids[0];
   const rows = root.find((e) => e.has('menu-slots')).kids;
   const button = (row: El, text: string): El => row.find((e) => e.tag === 'button' && e.textContent === text);
-  return { root, rows, button, started, continued, seed: root.find((e) => e.tag === 'input' && e.type === 'text'), options: root.find((e) => e.tag === 'details') };
+  return { root, rows, button, started, continued, endings, seed: root.find((e) => e.tag === 'input' && e.type === 'text'), options: root.find((e) => e.tag === 'details') };
 }
+
+test("the title's Endings button opens the endings book", () => {
+  const t = title([null, null, null]);
+  const b = t.button(t.root, 'Endings');
+  expect(b.has('menu-primary')).toBe(false);
+  b.click();
+  expect(t.endings).toEqual([1]);
+});
 
 test("the recent slot's Continue is the primary button, and its row is listed first", () => {
   const t = title([{ slot: 1, day: 3, seed: 1 }, { slot: 2, day: 14, seed: 2, evening: true }, null]);
