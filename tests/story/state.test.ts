@@ -235,6 +235,23 @@ describe('migrateStory', () => {
     expect(hasFlag(people, mission('ready'))).toBe(false);
   });
 
+  test('SE-1: a pass it marks sets the box on that day too (it runs after migrateOutcomes), and a box already set keeps its day', () => {
+    const people = newPeople();
+    const runner = newRunner();
+    becomeRunner(runner, 6, 25);
+    migrateStory(people, 9, false, runner);
+    expect(people.story.flags[mission('test')]).toBe(6);
+    expect(people.story.flags['box.set']).toBe(6);
+    const set = newPeople();
+    setFlag(set, 'box.set', 4);
+    migrateStory(set, 9, false, runner);
+    expect(set.story.flags['box.set']).toBe(4);
+    // No pass, no box.
+    const none = newPeople();
+    migrateStory(none, 9, false, newRunner());
+    expect(none.story.flags['box.set']).toBeUndefined();
+  });
+
   test('an open core door marks ready and kill done', () => {
     const people = newPeople();
     migrateStory(people, 30, true, newRunner());

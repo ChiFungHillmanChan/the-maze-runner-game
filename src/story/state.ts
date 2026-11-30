@@ -172,15 +172,19 @@ export function migrateOutcomes(people: PeopleSave): void {
 /**
  * The story of a save that has no story block (a Phase 3 save): the opening is marked done for a save past cycle 0,
  * place and test for a runner who has passed, and ready and kill for a core door already open (Phase 1 could open it).
- * The marks go into `people`'s flags on the day the save stands at, and a flag already set keeps its day. It returns a
- * new story; that, and the marks, are all an older save gets.
+ * The marks go into `people`'s flags on the day the save stands at, and a flag already set keeps its day. A pass it
+ * marks sets the box that day too, as `migrateOutcomes` would have: that ran when the save was read, before this mark.
+ * It returns a new story; that, and the marks, are all an older save gets.
  */
 export function migrateStory(people: PeopleSave, cycle: number, coreDoorOpen: boolean, runner: RunnerSave): StorySave {
   const mark = (id: Parameters<typeof mission>[0], day: number): void => {
     if (!hasFlag(people, mission(id))) setFlag(people, mission(id), day);
   };
   if (cycle > 0) for (const id of ['trailer', 'arrival', 'night1'] as const) mark(id, cycle);
-  if (runner.passedOn !== null) for (const id of ['place', 'test'] as const) mark(id, runner.passedOn);
+  if (runner.passedOn !== null) {
+    for (const id of ['place', 'test'] as const) mark(id, runner.passedOn);
+    if (!hasFlag(people, F.boxSet)) setFlag(people, F.boxSet, people.story.flags[mission('test')]);
+  }
   if (coreDoorOpen) for (const id of ['ready', 'kill'] as const) mark(id, Math.max(1, cycle));
   return newStory();
 }

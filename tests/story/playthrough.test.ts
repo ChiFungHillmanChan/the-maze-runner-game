@@ -9,7 +9,7 @@ import { CAST, type NpcId } from '../../src/people/cast';
 import { isAlive } from '../../src/people/lives';
 import { scriptFor } from '../../src/people/lines';
 import { WHISPERERS } from '../../src/people/routine';
-import { runnerStatusOn } from '../../src/people/runner';
+import { becomeRunner, runnerStatusOn } from '../../src/people/runner';
 import { SPECIALS, hasFlag, trustLevel } from '../../src/people/state';
 import { TalkSession, offers, openTalk } from '../../src/people/talk';
 import { RESOLVE_SECONDS } from '../../src/story/beats/exit';
@@ -936,7 +936,7 @@ describe('the rulings the beats keep', () => {
 });
 
 describe('the name', () => {
-  test('a sprint slam in the base before the test brings the name early, and the pass then plays its own scene', () => {
+  test('a sprint slam in the base before the test brings the name early, and the pass then plays its own scene, then the five set the box', () => {
     const r = morningOf(home().r, CONFIG.RUNNER_TEST.day - 1);
     dayOf(r, CONFIG.RUNNER_TEST.day, EVENING);
     expect(r.story.name).toBeNull();
@@ -951,8 +951,33 @@ describe('the name', () => {
     r.settle();
     r.passTest(CONFIG.RUNNER_TEST.limit - 1);
     r.settle();
-    expect(r.scenes).toEqual(['nameFlash', 'testIntro', 'testPass']);
+    expect(r.scenes).toEqual(['nameFlash', 'testIntro', 'testPass', 'boxSet']);
     expect(hasFlag(r.people, F.fast)).toBe(false);
+    // SE-1: the box is set that day in this session, so its keypad can be tried without a reload.
+    expect(r.people.story.flags[F.boxSet]).toBe(CONFIG.RUNNER_TEST.day);
+  });
+
+  test('SE-1: a pass on the runner block alone, with no scene of its own, has the five set the box too: at once when named, else after the name', () => {
+    // Named early: the pass plays nothing of its own, and the box's scene follows it.
+    const named = morningOf(home().r, CONFIG.RUNNER_TEST.day - 1);
+    dayOf(named, CONFIG.RUNNER_TEST.day, EVENING);
+    named.slam(true);
+    named.settle();
+    becomeRunner(named.runner, named.day, CONFIG.RUNNER_TEST.limit - 1);
+    named.step();
+    named.settle();
+    expect(named.done('test')).toBe(true);
+    expect(named.scenes).toEqual(['nameFlash', 'boxSet']);
+    expect(named.people.story.flags[F.boxSet]).toBe(CONFIG.RUNNER_TEST.day);
+    // No name yet: the entry alone asks, and the box is set once the name is typed.
+    const unnamed = morningOf(home().r, CONFIG.RUNNER_TEST.day - 1);
+    dayOf(unnamed, CONFIG.RUNNER_TEST.day, EVENING);
+    becomeRunner(unnamed.runner, unnamed.day, CONFIG.RUNNER_TEST.limit - 1);
+    unnamed.step();
+    unnamed.settle();
+    expect(unnamed.story.name).not.toBeNull();
+    expect(unnamed.scenes).toEqual(['boxSet']);
+    expect(unnamed.people.story.flags[F.boxSet]).toBe(CONFIG.RUNNER_TEST.day);
   });
 });
 
