@@ -336,11 +336,12 @@ export const SPECIALS: Readonly<Record<NpcId, Special | null>> = Object.freeze({
   hollis: null,
 });
 
-export type TrustEvent = 'intro' | 'talk' | 'duty' | 'meal' | 'storyStep' | 'spied' | 'rescue' | 'abandon' | 'rule' | 'confront';
+export type TrustEvent =
+  | 'intro' | 'talk' | 'duty' | 'meal' | 'storyStep' | 'spied' | 'rescue' | 'abandon' | 'rule' | 'confront' | 'smash';
 
 /**
  * The events that count once per person per day (`rule`, a rule broken in sight, among them); `intro` counts once ever,
- * and a story step, a rescue, an abandoning and a confrontation every time.
+ * and a story step, a rescue, an abandoning, a confrontation and a smash (something of their place broken) every time.
  */
 const ONCE_A_DAY: ReadonlySet<TrustEvent> = new Set(['talk', 'duty', 'meal', 'spied', 'rule']);
 

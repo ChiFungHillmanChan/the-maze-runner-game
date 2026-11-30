@@ -8,7 +8,7 @@ import { isYard } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { nextNight } from '../../src/core/schedule';
 import { createWorld } from '../../src/core/world';
-import { EMPTY_BOARD, GameUi, type MapKnowledge, type UiRun } from '../../src/game/gameUi';
+import { EMPTY_BOARD, GameUi, useText, type MapKnowledge, type UiRun } from '../../src/game/gameUi';
 import { whereText, type DutyGuideView, type Guide } from '../../src/game/guide';
 import { guidePath } from '../../src/game/guidePath';
 import type { StoryHud } from '../../src/story/beat';
@@ -631,4 +631,9 @@ test("the glow (spec 7.2): the HUD's line while its level is up, and the same vi
   journal.calls.length = 0;
   ui.stepMap(0.3, { ...DUSK, t: 7 });
   expect(journal.calls).toEqual([null, 'render']);
+});
+
+test("a breakable piece's use reads its own prompt and verb", () => {
+  expect(useText({ kind: 'break', id: 'pen.gate', act: 'strike', prompt: 'Break the pen gate', verb: 'Break' }))
+    .toEqual({ prompt: 'Break the pen gate', verb: 'Break' });
 });

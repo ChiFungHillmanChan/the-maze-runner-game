@@ -247,6 +247,7 @@ export const CONFIG = {
   TRUST: {
     max: 100, levels: [25, 50, 75], intro: 5, talk: 1, duty: 8, meal: 6, storyStep: 10, spied: -10,
     rescue: 15, abandon: -10, rule: -4, confront: -5,
+    smash: -8, // something of their place broken (people/breakables), seen or not, every time
   },
 
   /**

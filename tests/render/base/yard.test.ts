@@ -6,7 +6,7 @@ import { PLACE_SLOTS, placeSpot } from '../../../src/people/places';
 import { jitter as baseJitter } from '../../../src/render/base';
 import { OAK } from '../../../src/render/base/materials';
 import { SLOTS, Solid, frameOf, type Slot } from '../../../src/render/base/solid';
-import { YARD_KINDS, addBedroll, addSeats, addYardThing, jitter } from '../../../src/render/base/yard';
+import { YARD_KINDS, addBedroll, addSeats, addYardThing, jitter, penGate } from '../../../src/render/base/yard';
 import { SEAT } from '../../../src/render/characters';
 
 // The yard's things (Task 7): the pen, the campfire ring, the board, the woodpile, the herb bed, the field frames, the
@@ -72,7 +72,11 @@ describe('the yard things', () => {
   });
 
   test("the pen's gate, in the middle of its front, is braced corner to corner", () => {
-    const pen = one('pen'), inv = frameOf(pen).invert(), wood = meshOf(thing(pen), 'wood')!;
+    // The gate is a breakable piece's (render/breakables): penGate, on a Solid of its own in the pen's frame.
+    const pen = one('pen'), inv = frameOf(pen).invert(), gate = new Solid();
+    gate.at(frameOf(pen));
+    penGate(gate, pen);
+    const wood = meshOf(gate, 'wood')!;
     const pos = wood.geometry.getAttribute('position'), nor = wood.geometry.getAttribute('normal');
     const p = new THREE.Vector3(), n = new THREE.Vector3();
     // In the pen's frame (x along its front, +z out of it): a face that slopes is the brace's, as every post, rail and slat is square.
@@ -91,11 +95,12 @@ describe('the yard things', () => {
 
   test('the pen has no post in the middle of its gate, and posts stand every 2 m or less along the rest', () => {
     const pen = one('pen'), inv = frameOf(pen).invert(), wood = meshOf(thing(pen), 'wood')!;
-    // A post: a vertex 1.2 m up (its top) in the front row; read the tops' x in the pen's frame.
+    // A post: a vertex 1.2 m up (its top) in the front row, or 1.3 m for the gate's two; read the tops' x in the pen's frame.
+    // (The gate leaf is a breakable piece's, render/breakables, so the composed pen has only the gate's posts.)
     const tops = new Set<number>(), p = new THREE.Vector3();
     for (const v of verts(wood)) {
       p.copy(v).applyMatrix4(inv);
-      if (Math.abs(p.y - 1.2) < 1e-6 && Math.abs(p.z - (pen.d / 2 - 0.07)) < 0.08) tops.add(Math.round(p.x * 10) / 10);
+      if ((Math.abs(p.y - 1.2) < 1e-6 || Math.abs(p.y - 1.3) < 1e-6) && Math.abs(p.z - (pen.d / 2 - 0.07)) < 0.08) tops.add(Math.round(p.x * 10) / 10);
     }
     const xs = [...tops].sort((a, b) => a - b);
     expect(xs.length).toBeGreaterThan(4);

@@ -91,6 +91,15 @@ describe('trust (spec §6.5)', () => {
     }
   });
 
+  test('smash costs 8 every time, not once a day (a break at their place)', () => {
+    expect(CONFIG.TRUST.smash).toBe(-8);
+    const s = fresh();
+    const ivo = s.trust.ivo;
+    expect(applyTrust(s, 'ivo', 'smash', 5)).toMatchObject({ npc: 'ivo', from: ivo, to: ivo - 8 });
+    expect(applyTrust(s, 'ivo', 'smash', 5)).toMatchObject({ from: ivo - 8, to: ivo - 16 });
+    expect(s.trust.ivo).toBe(ivo - 16);
+  });
+
   test('intro counts once ever, across a save and a reload', () => {
     const s = fresh();
     const start = s.trust.mara;

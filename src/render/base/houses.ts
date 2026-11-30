@@ -471,13 +471,16 @@ function slit(s: Solid, y: number): void {
   span(s, 'stone', -0.22, 0.22, y - 0.53, y - 0.45, -0.02, 0.09, { color: 0xd8d0c4 });
 }
 
+/** The bell tower's door. */
+const BELL_DOOR: Door = { w: 1.1 };
+
 /**
  * The bell tower (today's): a stone shaft to 9.9 m with slits up it, an open belfry of four oak posts with a rail round
  * them and the beam at BELL_PIVOT the bell hangs from, a plate on the posts and a four-sided tile spire whose point is
  * 14 m up. No lamp and no glass.
  */
 function bellTower(s: Solid, F: THREE.Matrix4, p: BaseProp): void {
-  const W = p.w / 2 - INSET, D = p.d / 2 - INSET, shaft = 9.6, floor = 9.9, tint = { color: 0xf0e8dc }, door: Door = { w: 1.1 };
+  const W = p.w / 2 - INSET, D = p.d / 2 - INSET, shaft = 9.6, floor = 9.9, tint = { color: 0xf0e8dc }, door = BELL_DOOR;
   plinth(s, W, D, doorHalf(door));
   span(s, 'stone', -W, W, PLINTH, shaft, -D, D, tint);
   span(s, 'stone', -W - 0.2, W + 0.2, shaft, floor, -D - 0.2, D + 0.2, tint);
@@ -556,6 +559,17 @@ export function addHouse(s: Solid, p: BaseProp): void {
   else if (p.kind === 'shelter') shelter(s, p);
   else if (isCottage(p.kind)) cottage(s, F, p, COTTAGES[p.kind]);
   else throw new Error(`addHouse: ${p.id} is a ${p.kind}, not a house`);
+}
+
+/**
+ * The door on p's front in its own frame (x along the front, +z out): its width (both leaves together) and height, its
+ * foot (the threshold's top), the wall face's z it stands in, and its leaf's colour. Null with no door: the open shelter
+ * and the yard's things. The breakable pieces' smashed doorways (render/breakables) are drawn over it.
+ */
+export function doorOf(p: BaseProp): { w: number; h: number; foot: number; face: number; color: number } | null {
+  const d = p.kind === 'bellTower' ? BELL_DOOR : isCottage(p.kind) ? COTTAGES[p.kind].door : null;
+  if (!d) return null;
+  return { w: d.w, h: d.h ?? DOOR_H, foot: THRESHOLD, face: p.d / 2 - INSET, color: d.color ?? DOOR };
 }
 
 /** The top of every chimney's pots in the world, one per house with a chimney: where its smoke starts. */
