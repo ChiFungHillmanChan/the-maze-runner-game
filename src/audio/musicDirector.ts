@@ -1,3 +1,4 @@
+import { CONFIG } from '../config';
 import type { Phase, TimePoint } from '../core/clock';
 import type { AudioEngine } from './audio';
 import { baseDuskLevel, MUSIC, musicCueInto, type MusicCue, type MusicPlace } from './musicCue';
@@ -10,7 +11,7 @@ import type { PieceSource } from './musicLoader';
 // stop(). The base schedule runs on the audio clock (MusicFrame.now), which stands still while paused. One decoded base
 // piece (about 46 MB) is held at a time (ruling R37), and not through the silence between plays (ruling R55): the next is
 // asked for MUSIC.preload s before it is due, not when the last has ended or been stopped, and only where a base piece
-// could start (not in the maze, at night, in dusk's fade or a homecoming's quiet). Whatever makes a piece due now (a
+// could start (not in the maze, at night, in dusk's fade or a homecoming's quiet, nor for a piece due after the day's end). Whatever makes a piece due now (a
 // homecoming, music turned on, a day's or the title's first piece, within preload) asks for it at once, and it starts as
 // soon as it has loaded. The game ships one piece (ruling R52), so the same piece is asked for again (R53, R54): it is
 // never the same twice running only while another can play.
@@ -74,6 +75,8 @@ export class MusicDirector {
   private quiet = false;
   /** A base piece could start here and now (R55): the yard by day at full level, not quiet, or the title. Only then is one asked for. */
   private open = false;
+  /** When the day ends on the audio clock (the last frame's), -Infinity from dusk on, Infinity on the title: a piece due at or after it cannot start in the day (R55). */
+  private dayEnds = Infinity;
   /** A scratch time point for the base level's look-ahead, and the frame's cue (review M4), so no frame allocates. */
   private readonly ahead: TimePoint = { day: 1, phase: 'day', t: 0 };
   private readonly cue: MusicCue = { kind: 'none', urgency: 0, zone: 0, baseLevel: 0 };
@@ -116,6 +119,7 @@ export class MusicDirector {
     const changed = this.scene !== 'title';
     if (changed && this.playing < 0) this.nextAt = now + this.draw(MUSIC.firstMin, MUSIC.firstMax);
     this.open = true;
+    this.dayEnds = Infinity;
     if (this.enabled) {
       this.queue();
       if (this.playing < 0) {
@@ -152,6 +156,7 @@ export class MusicDirector {
     this.scene = null;
     this.quiet = false;
     this.open = false;
+    this.dayEnds = Infinity;
   }
 
   /** Both voices fade out over MUSIC.offFade, and the piece playing is let go. */
@@ -210,6 +215,7 @@ export class MusicDirector {
     }
     if (cue.kind === 'base' && cue.urgency === 0) this.quiet = false; // set only above 0: a jump back lifts it (R25)
     this.open = cue.kind === 'base' && !this.quiet && cue.baseLevel >= 1;
+    this.dayEnds = tp.phase === 'day' ? this.now + CONFIG.DAY - tp.t : -Infinity;
     if (!this.enabled) return;
     this.queue();
     if (cue.kind === 'none') this.cut(MUSIC.closeFade);
@@ -268,12 +274,13 @@ export class MusicDirector {
   /**
    * Picks and asks for the next piece, if none is wanted (or the one wanted failed) and none is playing (R37: the one
    * playing is let go first): never a failed one, and never the last played while another piece can play (R53), so a
-   * lone piece, or the one survivor, plays again after its gap. Not before MUSIC.preload s ahead of its due time, and
-   * not where no base piece could start (R55): the decoded song is not held through the rest. A piece due now (nextAt
-   * now or past) is asked for at once. An ask already made stays as it is.
+   * lone piece, or the one survivor, plays again after its gap. Not before MUSIC.preload s ahead of its due time, not
+   * where no base piece could start, and not for a piece due once the day has ended (it could not start in dusk's fade,
+   * and the next day re-times it): the decoded song is not held through the rest (R55). A piece due now (nextAt now or
+   * past) is asked for at once. An ask already made stays as it is.
    */
   private queue(): void {
-    if (this.playing >= 0 || !this.open || this.now < this.nextAt - MUSIC.preload) return;
+    if (this.playing >= 0 || !this.open || this.now < this.nextAt - MUSIC.preload || this.nextAt >= this.dayEnds) return;
     if (this.next >= 0 && !this.pieces.failed(this.next)) return;
     this.next = -1;
     const { count } = this.pieces;

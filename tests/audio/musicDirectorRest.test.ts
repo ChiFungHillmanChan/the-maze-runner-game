@@ -196,6 +196,25 @@ test('a piece due in dusk, after its fade has begun, is not asked for (R55)', ()
   expect(pieces.wants).toEqual([{ t: 0, i: 0 }]);
 });
 
+test('a piece due just after the day ends is not asked for in the day, so it is not held through dusk and the night (R55)', () => {
+  // One piece, the day begun 60 s in: it plays at 5, 185 and 365 s (the audio clock), and its next is due at 545 s, which is
+  // 605 s into the day, 5 s into dusk, where it could not start. Asked for at 525 s (585 into the day) it would be held
+  // through dusk and the night.
+  const { out, pieces, f, run } = setup(day(60), 1);
+  run(539.5); // frames to 539 s: the day's last second
+  expect(f.tp.phase).toBe('day');
+  expect(pieces.wants.map((w) => w.t)).toEqual([0, 165, 345]);
+  expect(pieces.held).toBe(0);
+  run(225); // through dusk, night and dawn: frames to 764 s, the dawn's last second
+  expect(f.tp.phase).toBe('dawn');
+  expect(pieces.wants).toHaveLength(3);
+  expect(pieces.held).toBe(0);
+  run(FRAME + FRAME); // day 2 begins at 765 s: its first piece is asked for at once
+  expect(pieces.wants.map((w) => w.t)).toEqual([0, 165, 345, 765]);
+  run(10);
+  expect(out.plays.map((p) => p.t)).toEqual([5, 185, 365, 770]);
+});
+
 test('off then on in the yard by day asks at once, as before (R23, R55)', () => {
   const { out, pieces, director, f, run } = setup();
   run(30); // piece 0 from 5 s
@@ -248,4 +267,18 @@ test('the title: the first piece is asked for at once, and after it ends the nex
   expect(pieces.wants).toEqual([{ t: 0, i: 0 }, { t: 165, i: 1 }]);
   title(40);
   expect(out.plays.map((p) => [p.t, p.piece])).toEqual([[5, 0], [185, 1]]);
+});
+
+test('after stop(), on before the next title tick asks for nothing (R55)', () => {
+  const { pieces, director, run } = setup();
+  run(10);
+  run(300, { place: 'maze', zone: 1 }); // the piece ended unheard and is long due
+  pieces.instant = false;
+  run(5, { place: 'base' }); // home: asked for at once, not landed
+  expect(pieces.wants).toHaveLength(2);
+  director.stop();
+  director.setEnabled(false); // lets the wanted piece go
+  const wants = pieces.wants.length;
+  director.setEnabled(true);
+  expect(pieces.wants).toHaveLength(wants);
 });
