@@ -5,7 +5,7 @@ import type { MusicFrame } from '../../src/audio/musicDirector';
 import { PieceLoader, armWhenReady } from '../../src/audio/musicLoader';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { loadSlot, saveBook, saveSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
+import { loadBook, loadSlot, saveBook, saveSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
 import { SECTOR_OF_CELL, isYard } from '../../src/core/sectors';
 import { sessionBook } from '../../src/game/endingsSession';
 import { Game, MUSIC_ARM_AFTER, type GameOptions } from '../../src/game/Game';
@@ -974,7 +974,7 @@ describe('the endings (stage 1, Task 7)', () => {
     expect(r.deaths).toEqual([]);
   });
 
-  test("the story's ending 17 (stage 3, Task 6): a fade on its title, once, then the book and an uncounted reload", () => {
+  test("the story's ending 17 (stage 3, Task 6): in the book as it is reached, a fade on its title, once, then an uncounted reload", () => {
     const r = rig({ book: seen(17) }), g = r.game;
     r.tick(0);
     r.tick();
@@ -985,7 +985,7 @@ describe('the endings (stage 1, Task 7)', () => {
     reach(17);
     expect(r.ui.blackout.active).toBe(true);
     expect(r.ui.blackout.caption).toBe('Ending 17 · The Newcomer');
-    expect(r.endings).toEqual([]); // nothing until the screen is black
+    expect([r.endings, r.deaths]).toEqual([[{ n: 17, day }], []]); // in the book at once (a quit under the fade cannot lose it); nothing else until the screen is black
     reach(17); // a second call during the fade does nothing
     expect(start).toHaveBeenCalledTimes(1);
     r.ui.blackout.finish();
@@ -3040,7 +3040,7 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     partsOf(g).lastBullet!();
     expect(start).toHaveBeenCalledTimes(1);
     expect([fakes.sound.stops, music.stops]).toEqual([1, 1]);
-    expect([r.ended, r.endings, heard]).toEqual([[], [], []]);
+    expect([r.ended, r.endings, heard]).toEqual([[], [{ n: 6, day }], []]); // in the book from the first frame, once
     b.finish(); // the 1.5 s of silence, then the 2.5 s after the shot
     expect(heard).toEqual(['shot']); // the one gunshot, and nothing else
     expect(r.endings).toEqual([{ n: 6, day }]);
@@ -3173,7 +3173,7 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     expect([b.clears, b.active]).toEqual([1, false]);
     expect(g.cutscene.playingId).toBe('end6');
     expect(screen.fade).toBe(1);
-    expect([r.endings, r.ended]).toEqual([[], []]);
+    expect([r.endings, r.ended]).toEqual([[{ n: 6, day }], []]); // in the book since the cue; the end waits on the movie
     draws('scene', 400, () => !g.cutscene.filming()); // watched to its end
     expect(g.cutscene.filming()).toBe(false);
     // The movie has its own two sounds and no shot of its own; the run's sound and music never came back under it.
@@ -3181,7 +3181,7 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     expect([fakes.sound.stops, music.stops, music.updates]).toEqual([1, 1, sounded]);
     // Its last frame is black, and the black after it is a cut that stays, with no caption.
     expect([b.active, b.seconds, b.caption, b.opts]).toEqual([true, 0, null, { cut: true, stay: true }]);
-    expect([r.endings, r.ended]).toEqual([[], []]);
+    expect([r.endings, r.ended]).toEqual([[{ n: 6, day }], []]);
     draws(null, 3);
     b.finish();
     expect(r.endings).toEqual([{ n: 6, day }]);
@@ -3283,7 +3283,7 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     draws('scene', 400, () => !g.cutscene.filming());
     expect([b.active, b.seconds, b.caption, b.opts]).toEqual([true, 0, endingTitle(7), afterMovie(7)]);
     expect(afterMovie(7)).toEqual({ cut: true, stay: true }); // a final ending: the end screen sits over a black that stays
-    expect(r.endings).toEqual([]);
+    expect([r.endings, r.ended]).toEqual([[{ n: 7, day }], []]); // in the book since the shot; the end screen still to come
     b.finish();
     expect(r.endings).toEqual([{ n: 7, day }]);
     expect(r.ended[0]).toMatchObject({ won: false, endingNo: 7, retry: false, first: true });
@@ -3319,7 +3319,7 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
   };
 
   for (const skipped of [false, true]) {
-    test(`ending 13, the first time (Review Focus 1), its movie ${skipped ? 'skipped' : 'watched'}: the movie at the beat's site, then a cut to the black on its title, and under it the book and the reload, as ever`, () => {
+    test(`ending 13, the first time (Review Focus 1), its movie ${skipped ? 'skipped' : 'watched'}: in the book at once, the movie at the beat's site, then a cut to the black on its title, and under it the reload, as ever`, () => {
       const { r, g, b, cues, play, start } = movieRig();
       const day = hudDay(g.clock.timePoint()), caught = g.run.caught;
       cues.push({ kind: 'ending', n: 13, site: HOLE });
@@ -3328,12 +3328,12 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
       expect(g.storySystem.movies.pending).toBe(13);
       expect(b.active).toBe(false);
       expect(start).not.toHaveBeenCalled();
-      expect([r.endings, r.deaths]).toEqual([[], []]); // the ending waits on its movie
+      expect([r.endings, r.deaths]).toEqual([[{ n: 13, day }], []]); // in the book as it is reached; the reload waits on its movie
       g.cutscene.onDone!('end13', skipped, []);
       expect(g.storySystem.movies.pending).toBeNull();
       expect(start.mock.calls).toEqual([[0, expect.any(Function), endingTitle(13), { cut: true, stay: false }]]);
       expect(b.active).toBe(true);
-      expect(r.endings).toEqual([]);
+      expect(r.deaths).toEqual([]);
       b.finish();
       expect(r.endings).toEqual([{ n: 13, day }]);
       expect(r.deathEndings).toEqual([{ n: 13, first: true }]);
@@ -3450,7 +3450,8 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
     expect(play).toHaveBeenCalledOnce();
     expect(start).not.toHaveBeenCalled();
     expect(noteCaught).not.toHaveBeenCalled();
-    expect([b.active, r.ended, r.endings, g.run.status, fakes.sound.stops]).toEqual([false, [], [], 'playing', 0]);
+    // Only the first is in the book: the four refused are not.
+    expect([b.active, r.ended, r.endings.map((e) => e.n), r.deaths, g.run.status, fakes.sound.stops]).toEqual([false, [], [13], [], 'playing', 0]);
     expect(g.storySystem.movies.pending).toBe(13);
     g.cutscene.onDone!('end13', false, []);
     expect(b.caption).toBe(endingTitle(13));
@@ -3545,7 +3546,7 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
       expect(b.clears).toBe(1);
       expect([b.active, g.cutscene.filming(), g.cutscene.playingId]).toEqual([false, true, 'end6']);
       expect([screen.frames.length, screen.fade]).toEqual([drawn, 1]); // nothing drawn yet, and the screen is the movie's black already
-      expect([r.endings, r.ended]).toEqual([[], []]);
+      expect([r.endings, r.ended]).toEqual([[{ n: 6, day }], []]); // in the book since the cue, and its movie plays all the same
       expect(start).not.toHaveBeenCalled();
       // Its opening frames are black; then its pictures, to its end.
       r.control.pause = 'scene';
@@ -3557,7 +3558,7 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
       expect(heard.filter((id) => id === 'shot')).toEqual(['shot']); // the movie has no shot of its own
       // The movie done: fade-out 0, no caption, a cut that stays.
       expect(start.mock.calls).toEqual([[0, expect.any(Function), null, { cut: true, stay: true }]]);
-      expect([b.active, r.endings]).toEqual([true, []]);
+      expect([b.active, r.ended]).toEqual([true, []]);
       r.control.pause = null;
       for (let i = 0; i < 3; i++) r.tick();
       b.finish();
@@ -3661,12 +3662,17 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
     const r = rig({ book }), g = r.game;
     r.tick(0);
     r.tick();
-    /** Frames of a tenth of a second until an ending is in the book (or four seconds on); the endings recorded. */
+    /** The run played on until an ending has gone on to its reload or its end screen (toItsEnd); the endings in the book. */
     const reached = (): EndingNo[] => {
-      for (let i = 0; i < 80 && r.endings.length === 0; i++) r.tick(100);
+      toItsEnd(r);
+      expect(r.deaths.length + r.ended.length).toBe(1);
       return r.endings.map((e) => e.n);
     };
     return { r, g, b: r.ui.blackout as unknown as RealBlackout, veil, cues, atDawn, reached };
+  };
+  /** Frames of a tenth of a second until the run has reloaded or ended (or eight seconds on): an ending's own black done. */
+  const toItsEnd = (r: ReturnType<typeof rig>): void => {
+    for (let i = 0; i < 80 && r.deaths.length === 0 && r.ended.length === 0; i++) r.tick(100);
   };
   /** A movie that plays, watched to its end on the scene's own pause, a tenth of a second a frame. */
   const watch = (r: ReturnType<typeof rig>): void => {
@@ -3809,18 +3815,18 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       return { r, g, b: r.ui.blackout as unknown as RealBlackout, veil, batches, screen, shoot, emptyButOne, written: r.writes() };
     };
 
-    test("with ending 9 in the book: the beat sends the shot, the cut and the ending in one batch; the cut plays out, and the ending's own fade follows it, on its title, to the book and the reload", () => {
+    test("with ending 9 in the book: the beat sends the shot, the cut and the ending in one batch; the cut plays out, and the ending's own fade follows it, on its title, to the reload", () => {
       const { r, g, b, veil, batches, shoot, emptyButOne, written } = blockRig(seen(9));
       emptyButOne();
       const day = hudDay(g.clock.timePoint());
       shoot(); // the twentieth, into Ivo
       expect(batches).toEqual([['sound', 'cut', 'ending']]);
-      expect([b.active, veil.text, r.endings, r.deaths]).toEqual([true, null, [], []]); // the cut is up, and the ending waits for it
+      expect([b.active, veil.text, r.endings, r.deaths]).toEqual([true, null, [{ n: 9, day }], []]); // the cut is up, and the ending waits for it, in the book already
       expect(b.start(1, () => {}, 'another')).toBe(false); // this Blackout refuses a second start, as the game's does
       const cut = lift(r);
       expect(cut).toBeGreaterThan(1.5); // 0.12 s to black, the hold, the fade back: about two seconds
       expect(cut).toBeLessThan(2.5);
-      expect([veil.level, r.endings]).toEqual([0, []]);
+      expect([veil.level, r.deaths]).toEqual([0, []]);
       // The first step after the cut is the ending's: its fade, on its title, before anything else of the run.
       const at = g.clock.timePoint();
       r.tick(100);
@@ -3843,7 +3849,7 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       lift(r);
       r.tick(100); // the first step after the cut: the movie, ahead of any scene, and filming at once
       expect(play.mock.calls.map(([c, first]) => [c.id, first])).toEqual([['end9', true]]);
-      expect([g.cutscene.playingId, g.storySystem.movies.pending, r.ui.mapHeld, r.endings]).toEqual(['end9', 9, true, []]);
+      expect([g.cutscene.playingId, g.storySystem.movies.pending, r.ui.mapHeld, r.deaths]).toEqual(['end9', 9, true, []]);
       watch(r);
       for (let i = 0; i < 30 && r.deaths.length === 0; i++) r.tick(100);
       expect(r.endings.map((e) => e.n)).toEqual([9]);
@@ -3877,9 +3883,9 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
         cue(c);
         r.tick();
         g.systems.splice(g.systems.length - (n === 10 ? 1 : 0)); // the trap kills once
-        expect([b.active, veil.text, r.endings, r.ended, g.run.status, fakes.sound.stops]).toEqual([true, null, [], [], 'playing', 0]);
+        expect([b.active, veil.text, r.endings.map((e) => e.n), r.ended, r.deaths, g.run.status, fakes.sound.stops]).toEqual([true, null, [n], [], [], 'playing', 0]);
         lift(r);
-        expect(r.endings).toEqual([]);
+        expect([r.ended, r.deaths]).toEqual([[], []]); // waited for, and not yet begun
         expect(reached()).toEqual([n]);
       });
     }
@@ -3906,7 +3912,7 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       expect([b.active, veil.text]).toEqual([true, null]); // the sleep's fade
       lift(r);
       expect(g.clock.timePoint()).toMatchObject({ day: 4, phase: 'dawn' });
-      expect([g.lastSave.cycle, r.endings]).toEqual([4, []]);
+      expect([g.lastSave.cycle, r.endings.map((e) => e.n), r.deaths]).toEqual([4, [18], []]);
       r.tick(100);
       expect([b.active, veil.text]).toEqual([true, endingTitle(18)]);
       expect(reached()).toEqual([18]);
@@ -3953,7 +3959,8 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
     const went = (r: ReturnType<typeof rig>) => ({
       book: r.endings.map((e) => e.n), reloads: r.deaths.length, end: r.ended.map((e) => [e.endingNo, e.retry, e.first]), slot: loadSlot(r.kv, 3) !== null,
     });
-    const NOTHING = { book: [], reloads: 0, end: [], slot: true };
+    /** Ending `n` reached and not yet gone on: in the book at once, and nothing else of it done. */
+    const only = (n: EndingNo) => ({ book: [n], reloads: 0, end: [], slot: true });
 
     const KINDS: [string, EndingNo, (c: ReturnType<typeof cueRig>) => void, ReturnType<typeof went>][] = [
       ['an ordinary ending (13)', 13, (c) => void c.cues.push({ kind: 'ending', n: 13 }), { book: [13], reloads: 1, end: [], slot: true }],
@@ -3967,10 +3974,10 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
         vi.spyOn(g.cutscene, 'play').mockImplementation(() => {}); // the movie is ended by hand, as the player's skip ends it
         reach(c);
         r.tick();
-        expect([g.storySystem.movies.pending, went(r)]).toEqual([n, NOTHING]);
+        expect([g.storySystem.movies.pending, went(r)]).toEqual([n, only(n)]);
         g.cutscene.onDone!(`end${n}`, true, []);
         r.control.pause = 'focus'; // the lock is gone: "Click to resume", with Quit to title beside it
-        expect([b.active, went(r)]).toEqual([true, NOTHING]); // the movie's black is up, the ending still to come
+        expect([b.active, went(r)]).toEqual([true, only(n)]); // the movie's black is up, the ending still to come
         r.tick();
         expect(went(r)).toEqual(after);
         r.tick(); // and once only
@@ -3984,7 +3991,7 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       cues.push({ kind: 'lastBullet' });
       r.tick();
       for (let i = 0; i < 60 && g.cutscene.playingId !== 'end6'; i++) r.tick(100); // the black, the shot, then its movie
-      expect([g.cutscene.playingId, went(r)]).toEqual(['end6', NOTHING]);
+      expect([g.cutscene.playingId, went(r)]).toEqual(['end6', only(6)]);
       r.control.pause = 'scene';
       let held = 0;
       for (; held < 100 && g.cutscene.filming(); held++) {
@@ -3994,7 +4001,7 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       expect(g.cutscene.filming()).toBe(false);
       expect(held).toBeLessThan(30); // skipped: the movie is far longer
       r.control.pause = 'focus';
-      expect([b.active, went(r)]).toEqual([true, NOTHING]);
+      expect([b.active, went(r)]).toEqual([true, only(6)]);
       r.tick();
       expect(went(r)).toEqual({ book: [6], reloads: 0, end: [[6, false, true]], slot: false });
     });
@@ -4161,6 +4168,95 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       g.truck.host.die();
       for (let i = 0; i < 5; i++) r.tick();
       expect([r.ui.blackout.active, g.run.status, r.deaths, r.endings]).toEqual([false, 'playing', [], []]);
+    });
+  });
+
+  describe('an ending is in the book the moment it is reached, whatever the player does next (spec 10.2)', () => {
+    /** A run on the real Blackout whose endings go in the session's own book on `kv`, as main's do; `stored` reads it back from storage. */
+    const bookRig = (had: EndingsBook = {}) => {
+      const kv = memoryKv();
+      saveBook(kv, had);
+      const session = sessionBook(kv);
+      const veil = realBlack();
+      const cues: StoryCue[] = [];
+      fakes.story.make = () => [{ id: 'cues', step: (_c, _i, out) => void out.push(...cues.splice(0)) } satisfies Beat];
+      const r = rig({ kv, hooks: { onEnding: (n, day) => session.record(n, day), book: () => session.get() } }), g = r.game;
+      r.tick(0);
+      r.tick();
+      /** Quit to title, as the pause menu's button does (main closeRun): the run is stopped and disposed of where it stands. */
+      const quit = (): void => {
+        g.stop();
+        g.dispose();
+      };
+      return { r, g, b: r.ui.blackout as unknown as RealBlackout, veil, cues, quit, stored: () => loadBook(kv), slot: () => loadSlot(kv, 3) };
+    };
+
+    test('a final ending seen before (5), quit to the title half a second into its black: the book counts it', () => {
+      const { r, b, cues, quit, stored } = bookRig(seen(5));
+      cues.push({ kind: 'ending', n: 5 });
+      r.tick();
+      for (let i = 0; i < 5; i++) r.tick(100);
+      expect([b.active, r.ended]).toEqual([true, []]); // still fading: the ending's own work has not come
+      quit();
+      expect(stored()[5]?.times).toBe(2);
+    });
+
+    test("the last bullet (6) the first time, quit under its black before the shot, so before its movie: it is in the book; left to run, its movie still plays, and it is counted once", () => {
+      const gone = bookRig();
+      gone.cues.push({ kind: 'lastBullet' });
+      gone.r.tick();
+      gone.r.tick(100);
+      expect([gone.b.active, gone.g.storySystem.movies.pending]).toEqual([true, null]);
+      gone.quit();
+      expect(gone.stored()[6]).toMatchObject({ times: 1 });
+
+      const { r, g, cues, stored, slot } = bookRig();
+      filmed(r);
+      cues.push({ kind: 'lastBullet' });
+      r.tick();
+      expect(stored()[6]).toMatchObject({ times: 1 });
+      for (let i = 0; i < 60 && g.cutscene.playingId !== 'end6'; i++) r.tick(100); // the black, the shot, then its movie
+      expect(g.cutscene.playingId).toBe('end6'); // the first-time rule holds: in the book already, and its movie plays
+      watch(r);
+      for (let i = 0; i < 10 && r.ended.length === 0; i++) r.tick(100);
+      expect(r.ended.map((e) => [e.endingNo, e.first])).toEqual([[6, true]]);
+      expect([stored()[6]?.times, slot()]).toEqual([1, null]);
+    });
+
+    test("an ending the story cues the first time (ordinary 13, final 20): in the book in that step, its movie pending; a quit in the movie keeps it", () => {
+      for (const n of [13, 20] as const) {
+        const { r, g, cues, quit, stored } = bookRig();
+        vi.spyOn(g.cutscene, 'play').mockImplementation(() => {});
+        cues.push({ kind: 'ending', n, site: { heart: heartSpot(), burrow: burrowStart() } });
+        r.tick();
+        expect([g.storySystem.movies.pending, stored()[n]?.times], `ending ${n}`).toEqual([n, 1]);
+        quit();
+        expect(stored()[n], `ending ${n}`).toMatchObject({ times: 1 });
+      }
+    });
+
+    test("an ending that waits for the story's cut to lift (the gun line's last bullet into Ivo: cut, then ending 9) is in the book while it waits", () => {
+      const { r, g, b, cues, quit, stored } = bookRig(seen(9));
+      cues.push({ kind: 'cut' }, { kind: 'ending', n: 9 });
+      r.tick();
+      r.tick(100);
+      expect([b.active, g.run.status, stored()[9]?.times]).toEqual([true, 'playing', 2]);
+      quit();
+      expect(stored()[9]?.times).toBe(2);
+    });
+
+    test('the catch and an exit ending, seen before: counted when reached and once only, through the fade, the reload or the end screen', () => {
+      const died = bookRig(seen(10));
+      died.g.truck.host.die();
+      expect(died.stored()[10]?.times).toBe(2);
+      toItsEnd(died.r);
+      expect([died.stored()[10]?.times, died.r.deaths.length]).toEqual([2, 1]);
+      died.g.stop();
+      const won = bookRig(seen(2));
+      won.cues.push({ kind: 'end', n: 2, ending: { out: [], stayed: [], lost: [] } });
+      won.r.tick();
+      for (let i = 0; i < 5; i++) won.r.tick(100);
+      expect([won.stored()[2]?.times, won.r.ended.map((e) => [e.endingNo, e.first])]).toEqual([2, [[2, false]]]);
     });
   });
 

@@ -40,7 +40,7 @@ import { endingTitle, type EndingNo } from '../story/endings';
 import { catchEnding } from '../story/husks';
 import { aimAt, aimRay, GUN_RECOIL } from '../story/gun';
 import { remembers, type MissionId } from '../story/ids';
-import { catchSite, movieOf, movieSite } from '../story/movies';
+import { catchSite, movieOf, movieSite, playsMovie } from '../story/movies';
 import { rootBreakables } from '../story/rootWalls';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { BoxKeypad } from '../ui/boxKeypad';
@@ -331,8 +331,13 @@ export class Game {
   private beyondShown = false;
   /** The run's one toast for a save storage refused (M5). */
   private readonly saveWarning: SaveWarning;
-  /** The last ending this run reached ('ending'), handed on with a death's reload ('reload'), or null. */
+  /**
+   * The last ending this run reached, in the book since that moment (inBook), handed on with a death's reload
+   * ('reload'), or null.
+   */
   private reached: ReachedEnding | null = null;
+  /** Whether the book lacked `reached` just before it was written in: its movie plays (playMovie), this first time only. */
+  private unseen = false;
   /**
    * The ending that has begun (GM-2): its movie or its own black is up, and the run ends with it, in a reload or the end
    * screen. Any other black lifts again: the story's cut over a person shot, a sleep, a reload's wake.
@@ -1198,9 +1203,10 @@ export class Game {
       case 'clearSave':
         return clearSlot(this.opts.kv, this.opts.slot);
       case 'ending':
-        // In the book, which says whether it was the first time; the card shows with the reload or on the end screen.
-        this.reached = { n: a.n, first: this.opts.hooks.onEnding(a.n, hudDay(this.clock.timePoint())) };
-        return this.ui.journal.setEndings(this.opts.hooks.book());
+        // In the book since it was reached (mayBegin), which said whether it was the first time; the card shows with
+        // the reload or on the end screen. One that came by no trigger of the run's (a debug key) is written in here.
+        if (this.reached?.n !== a.n) this.inBook(a.n);
+        return;
       case 'end':
         return this.end(a);
     }
@@ -1223,6 +1229,7 @@ export class Game {
       console.warn(`[shiftwall] ending ${n} was reached with ${first}: it is ignored`);
       return false;
     }
+    if (this.reached?.n !== n) this.inBook(n); // once, as it is reached, and not again when a black it waited for has lifted
     if (this.asleep) {
       this.asleep = false;
       this.ui.blackout.clear();
@@ -1233,6 +1240,18 @@ export class Game {
     }
     this.begun = n;
     return true;
+  }
+
+  /**
+   * Ending `n` goes in the browser's book (spec 10.2) the moment it is reached, before its fade, its wait for another
+   * black or its movie: a quit to the title or a closed tab after that cannot lose it. The session answers whether it
+   * was the first time (the full card, with the reload or on the end screen), and the book as it stood just before says
+   * whether its movie plays (`unseen`).
+   */
+  private inBook(n: EndingNo): void {
+    this.unseen = playsMovie(n, this.opts.hooks.book());
+    this.reached = { n, first: this.opts.hooks.onEnding(n, hudDay(this.clock.timePoint())) };
+    this.ui.journal.setEndings(this.opts.hooks.book());
   }
 
   /**
@@ -1281,7 +1300,7 @@ export class Game {
    * player steps out of the vines first.
    */
   private playMovie(n: EndingNo, site: SceneSite, black: () => void): boolean {
-    if (!this.storySystem.movies.reach(n, black, site)) return false;
+    if (!this.storySystem.movies.reach(n, black, site, this.reached?.n === n && this.unseen)) return false;
     if (this.night.hiddenIn >= 0) {
       this.night.stepOut(this.player, liveBoxSource(this.world, this.clock.timePoint(), this.doors.corePose(), this.held));
     }
