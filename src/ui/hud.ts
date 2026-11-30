@@ -157,6 +157,8 @@ export class Hud {
   private readonly crouchEl: HTMLElement;
   private readonly dutyEl: HTMLElement;
   private readonly pinEl: HTMLElement;
+  private readonly pinText: HTMLElement;
+  private readonly pinWhere: HTMLElement;
   private readonly glowEl: HTMLElement;
   private readonly card: GuideCard;
   private readonly storyMeter: HTMLElement;
@@ -233,7 +235,10 @@ export class Hud {
     day.append(svg, clockText);
 
     this.card = new GuideCard(doc);
+    // The pin's line in two parts, so that a narrow stack cuts only the title short and the place's marker is read.
     this.pinEl = div(doc, 'hud-pin hud-chip');
+    this.pinText = this.pinEl.appendChild(div(doc, 'hud-pin-text'));
+    this.pinWhere = this.pinEl.appendChild(div(doc, 'hud-pin-where'));
     this.pinEl.hidden = true;
     this.glowEl = div(doc, 'hud-glow hud-chip', GLOW_LINE);
     this.glowEl.hidden = true;
@@ -330,8 +335,13 @@ export class Hud {
 
     const pin = s.pin ? (s.pin.where === null ? s.pin.text : `${s.pin.text} · ${s.pin.where}`) : null;
     if (pin !== shown.pin) {
-      this.pinEl.textContent = (shown.pin = pin) ?? '';
-      this.pinEl.hidden = pin === null;
+      shown.pin = pin;
+      this.pinEl.hidden = !s.pin;
+      if (s.pin) {
+        this.pinText.textContent = s.pin.text;
+        this.pinWhere.textContent = s.pin.where === null ? '' : ` · ${s.pin.where}`;
+        this.pinWhere.hidden = s.pin.where === null;
+      }
     }
 
     const glow = s.glow === true;

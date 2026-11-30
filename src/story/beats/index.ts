@@ -89,6 +89,7 @@ export function runBeats(beats: readonly Beat[], c: StoryCtx, inputs: readonly S
       if (r.noisy) rules.noisy = true;
       if (r.exitLive) rules.exitLive = true;
       if (r.armed) rules.armed = true;
+      if (r.perch) rules.perch = r.perch;
     }
     const h = beat.hud?.(c);
     if (h) {

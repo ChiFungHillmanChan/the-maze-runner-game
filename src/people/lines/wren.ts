@@ -1,4 +1,5 @@
-import { metLate, type Effect, type Reply, type Script } from '../talk';
+import { mission } from '../../story/ids';
+import { metLate, type Cond, type Effect, type Reply, type Script } from '../talk';
 
 // Wren, the farmer's hand and one of the whisperers (spec §6.2; §7, beats 9 and 12): dry, watchful, and kinder than
 // she sounds; she notices more than she says. Caught at a meeting she sends you off with one dry line (ruling P2-R19);
@@ -29,6 +30,10 @@ const taken: Effect[] = [{ flag: 'confront.wren' }, { flag: 'page.wren' }, { tru
 const withSol: Reply = {
   text: 'Sol told me who took the sheets. I have heard the rest myself.', when: { allFlags: ['heard.4', 'sol.told'], notFlag: 'page.wren' }, next: 'found', effects: taken,
 };
+/** The days just after the rescue ended with Ivo hurt, in Act 2: its mission done within five days. */
+const hurt: Cond = { act: [2], rescue: ['lost', 'left'], within: { flag: mission('rescue'), days: 5 } };
+/** The one day Ivo lies at Juno's after a rescue that ended this way: the day after it, and no other (beats/maptube stands him there only then). */
+const abed: Cond = { ...hurt, since: { flag: mission('rescue'), days: 1 }, within: { flag: mission('rescue'), days: 1 } };
 const withEars: Reply = { text: 'I heard every word out there. All of it.', when: { flag: 'heard.6', notFlag: 'page.wren' }, next: 'found', effects: taken };
 
 export const WREN: Script = {
@@ -272,8 +277,8 @@ export const WREN: Script = {
     // Act 2: how the rescue ended (the talk is told which), then the wayfinder days. Ahead of the day bands.
     { text: "Ivo's home, and you had a hand in it. That's a good week's work, {name}. Sit before you fall down.", when: { act: [2], rescue: ['home'] } },
     { text: 'You went out there for him. Not everyone would. I noticed. I always notice.', when: { act: [2], rescue: ['home'] } },
-    { text: "I've taken Ivo's button out of the jar, into my pocket, till he's on his feet. Don't tell me that's soft.", when: { act: [2], rescue: ['lost', 'left'] } },
-    { text: "I'm sorry about Ivo's leg. I won't tell you what to think of it, {name}. You'll manage that well enough yourself.", when: { act: [2], rescue: ['lost', 'left'] } },
+    { text: "I've taken Ivo's button out of the jar, into my pocket, till he's on his feet. Don't tell me that's soft.", when: abed },
+    { text: "I'm sorry about Ivo's leg. I won't tell you what to think of it, {name}. You'll manage that well enough yourself.", when: hurt },
     { text: "Wayfinder. You've got the look: sun in your eyes and the walls in your head.", when: { act: [2] } },
     { text: 'Eat something before you go out. People forget. Then they are no use to anyone.', when: { act: [2] } },
     { text: "You've been sniffing about lately. Don't think I haven't noticed. I'm not angry. Not yet.", when: { act: [3] } },

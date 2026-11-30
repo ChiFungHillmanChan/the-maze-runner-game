@@ -7,7 +7,7 @@ import { createWorld, type World } from '../../src/core/world';
 import type { PlayerState } from '../../src/game/player';
 import { EMPTY_TAB, type MissionCard, type MissionsTabView } from '../../src/story/missionBoard';
 import { Journal, TAB_NAMES, TABS, lockedTabs, tabCounts, type JournalStory, type JournalTab } from '../../src/ui/journal';
-import type { PeopleRow } from '../../src/ui/peopleTab';
+import { heldLine, type PeopleRow } from '../../src/ui/peopleTab';
 
 // The journal's tab counts and its refit when a web font lands, on a stand-in DOM (Node has none): it keeps class
 // names, text, hidden, children, style properties and listeners, and measures every box as 0, so each fit takes its
@@ -482,6 +482,21 @@ test('in touch mode the Missions tab keeps its full size, scrolls by finger, and
   journal.setTouch(false);
   expect(fit()).toBe(0.85);
   expect(marked()).toBe('ready');
+});
+
+test("the People tab shows what a Husk held as soon as the book says it was shot, with no row changed (SP-3)", () => {
+  const { root, journal } = fakeDoc(false);
+  const pane = root.find('journal-people');
+  journal.open('people');
+  render(journal, [], [person('Bram')]);
+  expect(pane.all('journal-person')).toHaveLength(1);
+  expect(pane.all('journal-person-held')).toEqual([]);
+  journal.setEndings({ freed: ['bram'] });
+  render(journal, [], [person('Bram')]);
+  expect(pane.all('journal-person-held').map((e) => e.textContent)).toEqual([heldLine('bram')]);
+  journal.setEndings({ 2: { firstDay: 40, times: 1 }, freed: ['you', 'bram'] });
+  render(journal, [], [person('Bram')]);
+  expect(pane.all('journal-person-held').map((e) => e.textContent)).toEqual([heldLine('bram'), heldLine('you')]);
 });
 
 test('a Pin button on the Missions tab calls onPin with its mission, once', () => {

@@ -187,6 +187,12 @@ test('the public README is the game as it is now: seven tabs, the endings and th
   expect(row('Type the letters, then Enter')).toMatch(/Key it.*five letters/);
   expect(row('W and S, A and D (in the truck)')).toMatch(/Thumb on the left half.*Drive the truck/);
   expect(row('Wheel (on the Endings tab)')).toMatch(/Scroll the endings book/);
+  // W-1: beside Lio the truck goes only while you push forward, and he steers by your view; the board says how it closes.
+  expect(row('W or S, with the mouse (as Lio drives)')).toMatch(/Both thumbs.*Tell Lio to go, or to back up.*He steers the way you look/);
+  expect(readme).not.toMatch(/\| Mouse \(as Lio drives\)/);
+  expect(readme).toMatch(/ask him for a ride, then push forward and look where you want to go, and he takes you there/);
+  expect(readme).toMatch(/The clock stops while you read it\. E or Esc puts it away, and so does its Close button\./);
+  expect(readme).toMatch(/and a table each for the map pen, the exit panel, the truck, the box's keypad and the gun/);
 });
 
 test("the public README gives away none of the endings' names or secrets, or the false name (SP-10)", () => {

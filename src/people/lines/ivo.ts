@@ -7,7 +7,7 @@ import { metLate, type Cond, type Effect, type Reply, type Script } from '../tal
 // you when you find him (spec §7, beat 8: a fallen stone and an old cache, never ivy), how he talks on the way home, his
 // thanks and the schedule secret he gives you for it. How the rescue ended is read from the story's flags: `rescue.home`
 // is a rescue that got him in, and `rescue.alone` one that left him two dawns in the cache until he came back on his own
-// (P4-X19). Left or lost, he is never dead (spec 7.1): he comes home hurt, and lies at Juno's (`hurt`) for a few days.
+// (P4-X19). Left or lost, he is never dead (spec 7.1): he comes home hurt, and lies at Juno's for the day after his night out.
 //
 // A player who never spoke to him before the rescue meets him under the stone, with the choice put the same way; one who
 // meets him late hears that he is hard to catch. The walk (checkScript) allows nine free flags, a chain counting as
@@ -47,8 +47,9 @@ export const IVO: Script = {
     { when: { allFlags: ['rescue.found', 'ivo.leave'], notFlag: 'ivo.help', rescue: ['none'] }, node: 'stillPinned' },
     { when: { flag: 'rescue.found', notFlag: 'ivo.help', rescue: ['none'] }, node: 'pinned' },
     { when: { flag: 'ivo.help', notFlag: 'rescue.home', rescue: ['none'] }, node: 'onTheWay' },
-    // Left or lost: he comes home hurt (spec 7.1), and for the first days after his night out he is laid up at Juno's.
-    { when: { rescue: ['lost', 'left'], within: { flag: 'rescue.found', days: 3 } }, node: 'laidUp' },
+    // Left or lost: he comes home hurt (spec 7.1), and the day after his night out he lies at Juno's, where the story
+    // stands him (beats/maptube). He says so only where he lies: from the next day he is on his feet, and says no such thing.
+    { when: { rescue: ['lost', 'left'], at: ['healer'] }, node: 'laidUp' },
     { when: { flag: 'rescue.alone', within: { flag: 'rescue.home', days: 1 } }, node: 'cameAlone' },
     // Told once, in the day or so after he is home (`ivo.secret`): either reply has heard it.
     { when: { flag: 'rescue.home', noFlags: ['rescue.alone', 'ivo.secret'], within: { flag: 'rescue.home', days: 1 } }, node: 'homeSecret' },

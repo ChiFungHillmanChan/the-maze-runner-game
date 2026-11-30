@@ -80,7 +80,7 @@ test('long strings stay inside their boxes', () => {
     expect(r['max-width'], `${s} max-width`).toBeTruthy();
     expect(r['overflow-wrap'], `${s} wraps`).toBe('anywhere');
   }
-  for (const s of ['.hud-items', '.hud-duty', '.hud-pin', '.hud-glow', '.prompt-verb']) {
+  for (const s of ['.hud-items', '.hud-duty', '.hud-pin-text', '.hud-pin-where', '.hud-glow', '.prompt-verb']) {
     const r = rule(s);
     expect(r['text-overflow'], `${s} ellipsis`).toBe('ellipsis');
     expect(r.overflow, `${s} overflow`).toBe('hidden');
@@ -91,6 +91,22 @@ test('long strings stay inside their boxes', () => {
   expect(rule('.hud-glow')['max-width']).toBe('100%');
   expect(rule('.prompt')['max-width']).toBe('100%');
   expect(rule('.prompt-verb')['min-width']).toBe('0');
+});
+
+test("the pin's line cuts only its title short, so the direction marker to its place is always read (spec 9.8, UI-9)", () => {
+  // `★★★ Late from the maze · ↗ Ivo's cache · 40 m` in a stack 173 px wide at 568x320: one ellipsis on the whole line
+  // ended it inside the title, and the marker was never seen.
+  const pin = rule('.hud-pin'), title = rule('.hud-pin-text'), where = rule('.hud-pin-where');
+  // One line, its two parts side by side, nothing outside the chip, and no ellipsis of the line's own.
+  expect([pin.display, pin['white-space'], pin.overflow, pin['max-width']]).toEqual(['flex', 'nowrap', 'hidden', '100%']);
+  expect(pin['text-overflow']).toBeUndefined();
+  // The title gives way, down to nothing, with an ellipsis.
+  expect([title.flex, title['min-width']]).toEqual(['0 1 auto', '0']);
+  // The place's part never shrinks for the title's sake. Alone wider than the chip, it is cut at its far end, so the
+  // marker at its start is the last thing to go.
+  expect([where.flex, where['max-width']]).toEqual(['none', '100%']);
+  // Its text starts ` · `: the space at the start of its own box is kept.
+  expect(where['white-space']).toBe('pre');
 });
 
 test('touch: the mini map starts below Journal and Pause, from the size tokens, never literal sums', () => {
