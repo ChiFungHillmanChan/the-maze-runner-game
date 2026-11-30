@@ -2,14 +2,15 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { beforeAll, describe, expect, test } from 'vitest';
-import { motionClips, SEAT, type Motion } from '../../../src/render/characters';
+import { motionClips, type Motion } from '../../../src/render/characters';
 import {
-  applyHip, HUMAN_JOINTS, normaliseRig, PACK_MAP, retargetClip, sourceRig, type HumanRig, type SourceRig,
+  applyHip, groundFeet, HUMAN_JOINTS, normaliseRig, PACK_MAP, retargetClip, sourceRig, type HumanRig, type SourceRig,
 } from '../../../src/render/human/rig';
 
 // The new bodies' rest is translation only, and one retarget of the old pack's clips (anims.glb, and the code clips
 // built on them) fits every body: each joint takes the pack bone's world turn off its bind pose, and the pelvis its
-// height in hip heights. Checked on Bram (public/humans/bram.glb, Task 2) against the pack's Casual_Male.
+// height in hip heights. Checked on Bram (public/humans/bram.glb, Task 2) against the pack's Casual_Male. Each body
+// then keeps its own feet out of the ground (groundFeet, ruling R13).
 
 const BRAM = 'public/humans/bram.glb';
 
@@ -157,6 +158,10 @@ test('normaliseRig keeps the rest mesh', async () => {
 
   const rig = normaliseRig(bram.scene, all);
   expect([...rig.bones.keys()].sort()).toEqual([...HUMAN_JOINTS].sort());
+  // Body's rest is stored in hip heights (ruling R15); applyHip, as after a mixer update, stands it at its rest.
+  const stored = sat.get('Body')!.clone().sub(sat.get('Bone')!).divideScalar(rig.hipHeight);
+  expect(rig.bones.get('Body')!.position.distanceTo(stored)).toBeLessThan(1e-9);
+  applyHip(rig);
   bram.scene.updateMatrixWorld(true);
   for (const [name, bone] of rig.bones) {
     expect(bone.quaternion.angleTo(IDENTITY), name).toBeLessThan(1e-9);
@@ -172,14 +177,31 @@ test('normaliseRig keeps the rest mesh', async () => {
     for (let i = 0; i < before[mi].length; i++) worst = Math.max(worst, m.getVertexPosition(i, v).distanceTo(before[mi][i]));
   });
   expect(worst, 'metres').toBeLessThan(1e-5);
+
+  // Each foot's contact points: its sole at rest, from the heel to the toe, on the ground (he stands on y = 0).
+  expect(rig.feet.map((f) => f.foot.name)).toEqual(['FootL', 'FootR']);
+  for (const f of rig.feet) {
+    expect(f.upper.name).toBe(`UpperLeg${f.foot.name.slice(-1)}`);
+    expect(f.lower.name).toBe(`LowerLeg${f.foot.name.slice(-1)}`);
+    expect(f.contacts.length, f.foot.name).toBeGreaterThanOrEqual(3);
+    expect(f.contacts.length, f.foot.name).toBeLessThanOrEqual(30);
+    const world = f.contacts.map((c) => c.clone().applyMatrix4(f.foot.matrixWorld));
+    const zs = world.map((w) => w.z);
+    expect(Math.max(...zs) - Math.min(...zs), `${f.foot.name}: heel to toe`).toBeGreaterThan(0.15);
+    // Both LODs' soles count: LOD1's lowest is a millimetre off LOD0's.
+    expect(Math.abs(Math.min(...world.map((w) => w.y))), `${f.foot.name}: on the ground`).toBeLessThan(5e-3);
+  }
 });
 
 describe('one retarget of the pack, on Bram', () => {
   let pack: GLTF, anims: GLTF, rig: HumanRig, src: SourceRig, lod0: Skin;
   /** Bram's lod0 at rest (just normalised, before any clip), and his bones' rest world positions. */
   let restAt: Float32Array, restBones: THREE.Vector3[];
-  /** Poses Bram at `time` of a retargeted clip, the hip height applied (applyHip), his world matrices up to date. */
-  let poseBram: (clip: THREE.AnimationClip, time: number) => void;
+  /**
+   * Poses Bram at `time` of a retargeted clip, the hip height applied (applyHip) and, if `grounded`, his feet kept out
+   * of the ground (groundFeet), as a frame of the game does it; his world matrices up to date.
+   */
+  let poseBram: (clip: THREE.AnimationClip, time: number, grounded?: boolean) => void;
   /** Every clip the test plays: all 17 of anims.glb, then every motion's (the code clips too). */
   const clips: { label: string; clip: THREE.AnimationClip; ours: THREE.AnimationClip }[] = [];
   let motions: Map<Motion, THREE.AnimationClip>;
@@ -201,13 +223,17 @@ describe('one retarget of the pack, on Bram', () => {
     [pack, anims, bram] = await Promise.all([parseGlb('public/characters/Casual_Male.glb'), parseGlb('public/characters/anims.glb'), parseGlb(BRAM)]);
     rig = normaliseRig(bram.scene, skinnedUnder(bram.scene));
     lod0 = skinOf(lod(bram.scene, 'lod0'));
+    applyHip(rig); // at rest, as a frame with no clip would stand him
     rig.root.updateMatrixWorld(true);
     restAt = lod0.pose(new Float32Array(3 * lod0.count));
     restBones = lod0.bones.map((b) => b.getWorldPosition(new THREE.Vector3()));
+    // Back to the stored rest, in hip heights, before any mixer binds Body.position (applyHip's contract).
+    rig.bones.get('Body')!.position.divideScalar(rig.hipHeight);
     const pose = poser(rig.root);
-    poseBram = (clip, time) => {
+    poseBram = (clip, time, grounded = false) => {
       pose(clip, time);
       applyHip(rig);
+      if (grounded) groundFeet(rig);
       rig.root.updateMatrixWorld(true);
     };
     src = sourceRig(pack.scene, PACK_MAP, pack.scene);
@@ -291,44 +317,73 @@ describe('one retarget of the pack, on Bram', () => {
   });
 
   test('every clip the body tests play is there, and every region they measure has vertices', () => {
-    // Loudly, not inside the test.fails below, where a missing clip or an empty region would pass as the known failure.
-    for (const name of ['Idle', 'Walk', 'SitDown', 'Death']) expect(() => packClip(name), name).not.toThrow();
+    for (const name of ['Idle', 'Walk', 'SitDown', 'Death', 'Jump']) expect(() => packClip(name), name).not.toThrow();
     for (const motion of ['crouchWalk', 'chop'] as const) expect(() => motionClip(motion), motion).not.toThrow();
     // At rest he stands on y = 0 (Task 2), so the foot measure reads 0 there.
     expect(Math.abs(lowest(lod0, restAt, ['FootL', 'FootR']))).toBeLessThan(1e-3);
     expect(lowest(lod0, restAt, ['Hips', 'UpperLegL', 'UpperLegR'])).toBeGreaterThan(0.3); // the thighs, above the knees
   });
 
-  // Known to fail on Bram, held for a ruling (Task 3 report); the bounds are as briefed, not loosened. The retarget hangs
-  // each foot from his real ankle, 9.7 cm up (the pack's foot pivot is 2.2 cm up, near its sole), so the pack's foot
-  // turns swing his toes further: Idle at 0 has his lowest foot vertex at -0.013 m, and at Walk's toe-off the trailing
-  // toe sinks to -0.088 m (the pack's own, in his hip heights, -0.022). test.fails turns red once it passes.
-  test.fails('Bram\'s feet meet the ground', () => {
+  /** The lowest foot vertex in every key of Walk, grounded, each with its time. */
+  const walkFeet = (): [number, number][] => {
     const at = new Float32Array(3 * lod0.count);
-    const feet = ['FootL', 'FootR'];
-    poseBram(packClip('Idle'), 0);
-    const idle = lowest(lod0, lod0.pose(at), feet);
+    const walk = packClip('Walk');
+    return keyTimes(walk).map((time) => {
+      poseBram(walk, time, true);
+      return [time, lowest(lod0, lod0.pose(at), ['FootL', 'FootR'])];
+    });
+  };
+
+  // The retarget hangs each foot from his real ankle, 9.7 cm up (the pack's foot pivot is 2.2 cm up, near its sole), so
+  // the pack's foot turns swing his toes further: ungrounded, Idle at 0 has his lowest foot vertex at -0.013 m and
+  // Walk's trailing toe sinks to -0.088 m at toe-off. groundFeet lifts them (ruling R13); the bands are as briefed.
+  test('Bram\'s feet meet the ground', () => {
+    poseBram(packClip('Idle'), 0, true);
+    const idle = lowest(lod0, lod0.pose(new Float32Array(3 * lod0.count)), ['FootL', 'FootR']);
     expect(idle, 'Idle at 0').toBeGreaterThanOrEqual(-0.01);
     expect(idle, 'Idle at 0').toBeLessThanOrEqual(0.01);
-
-    const walk = packClip('Walk');
-    for (const time of keyTimes(walk)) {
-      poseBram(walk, time);
-      const low = lowest(lod0, lod0.pose(at), feet);
-      expect(low, `Walk at ${time}`).toBeGreaterThanOrEqual(-0.02);
-      expect(low, `Walk at ${time}`).toBeLessThanOrEqual(0.03);
-    }
+    for (const [time, low] of walkFeet()) expect(low, `Walk at ${time}`).toBeGreaterThanOrEqual(-0.02);
   });
 
-  // Known to fail on Bram, held for a ruling (Task 3 report); the bound is as briefed, not loosened. SEAT was measured on
-  // the pack's bodies, whose hips stand 0.61 m up; Bram's stand 1.005 m up. SitDown's held frame seats him at 0.461 m,
-  // with his feet already at the floor (-0.026 m), so no pelvis height of this clip brings him to 0.251.
-  test.fails('Bram sits on the seat', () => {
+  // Known to fail on Bram, held for a ruling (Task 3 fix report): the briefed band's top, 0.03, is not loosened. At
+  // mid-stance (Walk 0.25 to 0.42 s) his stance foot floats up to 0.043 m: the pack clip's hip joints move (a hip hike)
+  // and the retarget drops their translations, and his shorter thigh and shin lose a little more under the stance bend.
+  // groundFeet only lifts a foot below the ground, so it leaves these. test.fails turns red once it passes.
+  test.fails('Bram\'s stance foot stays within 3 cm of the ground through Walk', () => {
+    for (const [time, low] of walkFeet()) expect(low, `Walk at ${time}`).toBeLessThanOrEqual(0.03);
+  });
+
+  test('Bram sits at a chair\'s height, his feet on the floor', () => {
+    // Ruling R14: a realistic body sits at a real chair's height, not the pack's SEAT (re-measured in Stage 2).
     const sit = packClip('SitDown');
     const times = keyTimes(sit);
-    poseBram(sit, times[times.length - 1]);
-    const seat = lowest(lod0, lod0.pose(new Float32Array(3 * lod0.count)), ['Hips', 'UpperLegL', 'UpperLegR']);
-    expect(Math.abs(seat - SEAT.height), `seat at ${seat}`).toBeLessThanOrEqual(0.03);
+    poseBram(sit, times[times.length - 1], true);
+    const at = lod0.pose(new Float32Array(3 * lod0.count));
+    const seat = lowest(lod0, at, ['Hips', 'UpperLegL', 'UpperLegR']);
+    expect(seat, 'seat').toBeGreaterThanOrEqual(0.4);
+    expect(seat, 'seat').toBeLessThanOrEqual(0.5);
+    for (const foot of ['FootL', 'FootR']) expect(Math.abs(lowest(lod0, at, [foot])), foot).toBeLessThanOrEqual(0.03);
+  });
+
+  test('groundFeet leaves a pose untouched when no contact point is below the ground', () => {
+    // Jump's highest key: both feet in the air.
+    const jump = packClip('Jump');
+    let best = -Infinity, when = 0;
+    for (const time of keyTimes(jump)) {
+      poseBram(jump, time);
+      const low = Math.min(...rig.feet.flatMap((f) => f.contacts.map((c) => c.clone().applyMatrix4(f.foot.matrixWorld).y)));
+      if (low > best) [best, when] = [low, time];
+    }
+    poseBram(jump, when);
+    expect(best, `Jump at ${when}`).toBeGreaterThan(0.05);
+    const before = [...rig.bones.values()].map((b) => [...b.quaternion.toArray(), ...b.position.toArray()]);
+    groundFeet(rig);
+    // Component by component: the mixer's float32 quaternions are a hair off unit, and angleTo's acos would turn even
+    // an unchanged one into 1e-3 rad.
+    [...rig.bones.values()].forEach((b, i) => {
+      const after = [...b.quaternion.toArray(), ...b.position.toArray()];
+      for (let c = 0; c < after.length; c++) expect(Math.abs(after[c] - before[i][c]), `${b.name} [${c}]`).toBeLessThan(1e-9);
+    });
   });
 
   test('no limb twists apart', () => {
@@ -345,15 +400,16 @@ describe('one retarget of the pack, on Bram', () => {
       ['SitDown', packClip('SitDown')], ['Death', packClip('Death')],
       ['crouchWalk', motionClip('crouchWalk')], ['chop', motionClip('chop')],
     ];
-    for (const [label, clip] of cases) {
+    // Both as retargeted and as a frame of the game draws them, the feet kept out of the ground.
+    for (const [label, clip] of cases) for (const grounded of [false, true]) {
       for (const time of keyTimes(clip)) {
-        poseBram(clip, time);
+        poseBram(clip, time, grounded);
         lod0.pose(at);
         const bonesAt = lod0.bones.map((b) => b.getWorldPosition(bone).clone());
         for (let v = 0; v < lod0.count; v++) {
           const b = bonesAt[lod0.main[v]];
           const change = Math.abs(Math.hypot(at[3 * v] - b.x, at[3 * v + 1] - b.y, at[3 * v + 2] - b.z) - rest[v]);
-          if (change > worst) [worst, where] = [change, `${label} at ${time}, vertex ${v} on ${lod0.bones[lod0.main[v]].name}`];
+          if (change > worst) [worst, where] = [change, `${label}${grounded ? ' grounded' : ''} at ${time}, vertex ${v} on ${lod0.bones[lod0.main[v]].name}`];
         }
       }
     }
