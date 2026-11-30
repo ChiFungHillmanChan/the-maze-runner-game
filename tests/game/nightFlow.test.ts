@@ -18,6 +18,8 @@ import { HUNT, HUSK_POOL, NightFlow, sightRange, spawnHusks } from '../../src/ga
 import { newPlayer } from '../../src/game/player';
 import { HUSK_COUNT, HUSK_LOOKS, NO_LOOK, huskHomes, huskIdsOut, huskLook } from '../../src/people/husks';
 import { cameFlag } from '../../src/people/lives';
+import type { StoryCue } from '../../src/story/beat';
+import { FOLLOW_AFTER, homeStep, newHomeWatch } from '../../src/story/homing';
 import { newPeople } from '../../src/people/state';
 
 /** The run's own walls (RunState) with the core door never opened. */
@@ -821,6 +823,42 @@ test('stage 10: send walks one Husk to a point, as a lure does; one on the playe
   // Sent again, it goes to the new point.
   flow.send(a.id, { x: P.x + 4, z: P.z });
   expect(a.lure).toEqual({ x: P.x + 4, z: P.z });
+});
+
+test("stage 10 Task 9: the sink wins at any frame time. One 0.5 s step carries a Husk sent home from 1.5 m out to its burrow, where the real Husk turns to 'search'; the story still sinks it unseen, and the follow counts", () => {
+  const { flow, p, boxes } = storyNight();
+  const [a] = hasLegs(flow, p);
+  const homes = huskHomes(W).map(cellCenter), home = homes[a.id];
+  // You, crouched in the dark 10 m from its burrow: out of its sight (8 m) and inside the follow's reach (14 m). The
+  // Husk stands 1.5 m from its burrow's centre on the far side of it: outside HOME_REACH (1.2 m).
+  Object.assign(p, { x: home.x + 10, z: home.z, crouched: true });
+  Object.assign(a, { x: home.x - 1.5, z: home.z, mode: 'patrol' });
+  expect(Math.hypot(p.x - a.x, p.z - a.z)).toBeGreaterThan(sightRange(false));
+  const w = newHomeWatch(), tp = night(2, CONFIG.NIGHT - 20);
+  /** The story's view of this one Husk, and of you. */
+  const ctx = (dt: number) => ({
+    tp, dt, husks: flow.views().filter((v) => v.id === a.id),
+    player: { x: p.x, z: p.z, yaw: 0, cell: 0, crouched: true, sprinting: false, hidden: false, inBase: false },
+  });
+  const out: StoryCue[] = [];
+  expect(homeStep(w, ctx(0.5), homes, out)).toBeNull();
+  expect(out).toEqual([{ kind: 'home', id: a.id, at: home }]);
+  flow.send(a.id, home); // what the run does with the cue
+  expect(a.mode).toBe('investigate');
+  flow.step(0.5, false, p, boxes); // one long step: 1.25 m at its 2.5 m/s walk
+  expect(a.mode).toBe('search'); // arrived, within CONFIG.HUSK.arrive of the point: before the story ever saw it inside 1.2 m
+  expect(Math.hypot(a.x - home.x, a.z - home.z)).toBeLessThanOrEqual(CONFIG.HUSK.arrive);
+  out.length = 0;
+  expect(homeStep(w, ctx(0.5), homes, out)).toBeNull();
+  expect(out).toEqual([{ kind: 'sinkHusk', id: a.id }]);
+  expect(w.seen.has(a.id)).toBe(false);
+  expect(w.pending).toEqual({ x: home.x, z: home.z, left: FOLLOW_AFTER });
+  flow.sinkAway(a.id);
+  expect(flow.husks).not.toContain(a);
+  // And 1.5 s on, with it gone from the night, the follow is given: ending 13's trigger.
+  let got = null;
+  for (let i = 0; i < 4 && !got; i++) got = homeStep(w, ctx(0.5), homes, []);
+  expect(got).toEqual(home);
 });
 
 test('stage 10: sinkAway sinks one Husk where it stands, in sight, and it hunts no more; a frozen one goes at once', () => {

@@ -89,7 +89,9 @@ export class StorySystem implements RunSystem {
    */
   constructor(private readonly p: StoryParts, readonly story: StorySave, private readonly beats: readonly Beat[] = makeBeats()) {
     const { runnerSys, people, cutscene } = p;
-    this.movies = new EndingMovies((c) => cutscene.play(c), () => p.book());
+    // An ending's movie goes ahead of any scene waiting: the ending is reached now, and ending 6's black is handed to
+    // its movie alone (Game.afterLastBullet).
+    this.movies = new EndingMovies((c) => cutscene.play(c, true), () => p.book());
     runnerSys.onSlam = (inBase) => this.queue({ kind: 'slam', inBase });
     runnerSys.onTestResult = (e) => this.queue({ kind: 'test', e });
     runnerSys.canOfferTest = () => offerTest(people.state.story.flags);

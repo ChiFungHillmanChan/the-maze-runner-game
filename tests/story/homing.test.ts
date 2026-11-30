@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
 import type { Phase } from '../../src/core/clock';
 import { cellCenter } from '../../src/core/grid';
 import type { HuskMode } from '../../src/core/husk';
@@ -126,6 +127,68 @@ describe('not followed', () => {
   test('you are 15 m off', () => sinks(newHomeWatch(), { player: off(15) }));
 
   test('you are in the base', () => sinks(newHomeWatch(), { inBase: true }));
+});
+
+// Stage 10 Task 9. A Husk sent home walks as to a lure, and turns to 'search' the step it gets within
+// CONFIG.HUSK.arrive (0.5 m) of the point. At a normal frame it is seen inside HOME_REACH (1.2 m) first, and sinks
+// still walking; one long step can carry it from outside 1.2 m to its arrival, and that search is not one for you.
+describe('the sink wins at any frame time', () => {
+  test("one long step from outside the reach to its arrival: 'search' at its own burrow, sent there, is the walk's end. It sinks unseen and the follow counts", () => {
+    expect(CONFIG.HUSK.arrive).toBeLessThan(HOME_REACH);
+    const w = newHomeWatch();
+    const out: StoryCue[] = [];
+    expect(homeStep(w, ctx({ husks: [husk(off(1.5))], dt: 0.5 }), homes, out)).toBeNull();
+    expect(out).toEqual([{ kind: 'home', id: 3, at: H }]); // 1.5 m out: sent, not sunk
+    // 0.5 s on, at its walk of 2.5 m/s: 0.25 m from the point, arrived, and searching.
+    out.length = 0;
+    expect(homeStep(w, ctx({ husks: [husk(off(0.25), 'search')], dt: 0.5, t: 110.5 }), homes, out)).toBeNull();
+    expect(out).toEqual([{ kind: 'sinkHusk', id: 3 }]);
+    expect(w.seen.has(3)).toBe(false);
+    expect(w.pending).toEqual({ x: H.x, z: H.z, left: FOLLOW_AFTER });
+    expect(after(w, 16)).toEqual([H]);
+  });
+
+  test('a search anywhere else counts as ever, sent or not: it has had you, and its sinking is no follow', () => {
+    const w = newHomeWatch();
+    homeStep(w, ctx({ husks: [husk(off(6))] }), homes, []); // sent
+    homeStep(w, ctx({ husks: [husk(off(3), 'search')], t: 110.1 }), homes, []); // and searching, 3 m from home
+    expect(w.seen.has(3)).toBe(true);
+    const out: StoryCue[] = [];
+    homeStep(w, ctx({ husks: [husk(off(1))], t: 110.2 }), homes, out);
+    expect(out).toEqual([{ kind: 'sinkHusk', id: 3 }]);
+    expect(w.pending).toBeNull();
+    expect(after(w, 16)).toEqual([]);
+  });
+
+  test('a search at its burrow by a Husk never sent there is a search for you: seen, and sunk with no follow', () => {
+    const w = newHomeWatch();
+    const out: StoryCue[] = [];
+    homeStep(w, ctx({ husks: [husk(off(0.3), 'search')] }), homes, out); // the last stretch begins with it searching at home
+    expect(w.seen.has(3)).toBe(true);
+    expect(out).toEqual([{ kind: 'sinkHusk', id: 3 }]);
+    expect(w.pending).toBeNull();
+  });
+
+  test('a chase or a flush at its burrow is never the arrival: seen, and not sunk while it has you', () => {
+    for (const mode of ['chase', 'flush'] as const) {
+      const w = newHomeWatch();
+      homeStep(w, ctx({ husks: [husk(off(6))] }), homes, []); // sent
+      const out: StoryCue[] = [];
+      homeStep(w, ctx({ husks: [husk(off(0.3), mode)], t: 110.1 }), homes, out);
+      expect(w.seen.has(3), mode).toBe(true);
+      expect(out, mode).toEqual([]);
+    }
+  });
+
+  test('before the last stretch, and once the night is held, a search at its burrow counts: nobody is walking home then', () => {
+    for (const t of [60, CONFIG.FINAL.holdAt]) {
+      const w = newHomeWatch();
+      w.day = 5;
+      w.sentAgo.set(3, 1); // sent earlier (a held night stops the walk home part-way)
+      homeStep(w, ctx({ husks: [husk(off(0.3), 'search')], t }), homes, []);
+      expect(w.seen.has(3), `t ${t}`).toBe(true);
+    }
+  });
 });
 
 test('a new night clears the watch, so the next follow counts', () => {

@@ -49,11 +49,13 @@ export function newHomeWatch(): HomeWatch {
 const dist = (a: Pt, b: Pt): number => Math.hypot(a.x - b.x, a.z - b.z);
 
 /**
- * One step: a new night clears the watch; every Husk in SEEN_MODES is marked seen. While homeward, each Husk not sunk
- * and not in LURE_DEAF's modes (chase, flush, stunned, flee) is sent home (`home` cue) when it was never sent, or
- * HOME_EVERY s ago; one within HOME_REACH of home is sunk (`sinkHusk` cue) instead. A sunk Husk not seen, with the
- * player out of the base within FOLLOW_NEAR of its home, sets `pending` there. Returns the pending spot once its
- * FOLLOW_AFTER is up, else null. A Husk with no home (debug H's) is left alone.
+ * One step: a new night clears the watch; every Husk in SEEN_MODES is marked seen, but for one sent home whose 'search'
+ * is only its arrival there (it turns to it within CONFIG.HUSK.arrive of the point it was sent to, which a long step
+ * can reach before this sees it inside HOME_REACH). While homeward, each Husk not sunk and not in LURE_DEAF's modes
+ * (chase, flush, stunned, flee) is sent home (`home` cue) when it was never sent, or HOME_EVERY s ago; one within
+ * HOME_REACH of home is sunk (`sinkHusk` cue) instead. A sunk Husk not seen, with the player out of the base within
+ * FOLLOW_NEAR of its home, sets `pending` there. Returns the pending spot once its FOLLOW_AFTER is up, else null. A Husk
+ * with no home (debug H's) is left alone.
  */
 export function homeStep(w: HomeWatch, c: Pick<StoryCtx, 'tp' | 'dt' | 'husks' | 'player'>, homes: readonly Pt[], out: StoryCue[]): Pt | null {
   if (w.day !== c.tp.day) {
@@ -72,10 +74,17 @@ export function homeStep(w: HomeWatch, c: Pick<StoryCtx, 'tp' | 'dt' | 'husks' |
   }
   const going = homeward(c.tp);
   for (const h of c.husks) {
-    if (SEEN_MODES.has(h.mode)) w.seen.add(h.id);
     const home = homes[h.id];
-    if (!going || !home || w.sunk.has(h.id) || DEAF.has(h.mode)) continue;
-    if (dist(h, home) <= HOME_REACH) {
+    const homing = going && home !== undefined && !w.sunk.has(h.id) && !DEAF.has(h.mode);
+    const atHome = homing && dist(h, home) <= HOME_REACH;
+    // The sink wins at any frame time. A Husk sent home turns to 'search' the step it gets there (core/husk's
+    // investigate, within CONFIG.HUSK.arrive of the point), and one long step can carry it from outside HOME_REACH
+    // all the way: at its home, that search is the walk's end and no search for you, so it sinks unseen. A search
+    // anywhere else, or by a Husk never sent, counts as ever.
+    const arrived = atHome && h.mode === 'search' && w.sentAgo.has(h.id);
+    if (SEEN_MODES.has(h.mode) && !arrived) w.seen.add(h.id);
+    if (!homing) continue;
+    if (atHome) {
       w.sunk.add(h.id);
       w.sentAgo.delete(h.id);
       out.push({ kind: 'sinkHusk', id: h.id });

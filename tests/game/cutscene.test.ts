@@ -146,6 +146,23 @@ test('a scene queued during a talk plays when the talk closes', () => {
   }
 });
 
+test("a scene played `first` (stage 10, an ending's movie) goes ahead of the scenes waiting, never over the one playing, and none is lost", () => {
+  const r = rig();
+  scene('gate1', { length: 1 });
+  scene('gate2', { length: 1 });
+  scene('gate3', { length: 1 });
+  r.cut.play({ id: 'gate1' });
+  r.frame();
+  expect(r.cut.playingId).toBe('gate1');
+  r.cut.play({ id: 'gate2' });
+  r.cut.play({ id: 'gate3' }, true); // asked for last, and first
+  r.run(0.5);
+  expect(r.cut.playingId).toBe('gate1'); // the one playing plays on
+  r.run(3.5);
+  expect(r.done).toEqual([['gate1', false], ['gate3', false], ['gate2', false]]);
+  expect(r.cut.filming()).toBe(false);
+});
+
 test('two scenes never overlap and neither is lost: the second waits for the first to end', () => {
   const r = rig();
   scene('gate1', { length: 1 });

@@ -554,12 +554,17 @@ export interface SceneCall {
   site?: SceneSite;
 }
 
-/** Scenes waiting their turn, first in first out. A scene already waiting is not queued twice. */
+/**
+ * Scenes waiting their turn, first in first out. A scene already waiting is not queued twice. One pushed `first` goes
+ * ahead of those waiting (stage 10: an ending's movie, since the ending is reached now and nothing may play before it).
+ */
 export class SceneQueue {
   private waiting: SceneCall[] = [];
 
-  push(c: SceneCall): void {
-    if (!this.waiting.some((w) => w.id === c.id)) this.waiting.push(c);
+  push(c: SceneCall, first = false): void {
+    if (this.waiting.some((w) => w.id === c.id)) return;
+    if (first) this.waiting.unshift(c);
+    else this.waiting.push(c);
   }
 
   /** The next scene when `may` (nothing is playing and the game is free), else none. */

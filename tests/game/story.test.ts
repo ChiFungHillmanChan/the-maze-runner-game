@@ -81,6 +81,8 @@ class Panel implements TalkPanel {
 /** The cutscene player as the story drives it: the scenes it was asked for, which one plays, and what the story said. */
 class Cutscene {
   readonly played: SceneCall[] = [];
+  /** Whether each was asked for ahead of the scenes waiting (CutscenePlayer.play's `first`). */
+  readonly firsts: boolean[] = [];
   readonly said: { who: NpcId | null; text: string }[] = [];
   playing: SceneId | null = null;
   /** How far into the playing scene it is (CutscenePlayer.sceneTime): a test moves it on. */
@@ -89,8 +91,9 @@ class Cutscene {
   props: { apply(scene: readonly PropView[]): void } | null = null;
   onDone: ((id: SceneId, skipped: boolean, ended: SceneFrame['actors']) => void) | null = null;
   onStart: ((id: SceneId) => void) | null = null;
-  play(c: SceneCall): void {
+  play(c: SceneCall, first = false): void {
     this.played.push(c);
+    this.firsts.push(first);
   }
   filming(): boolean {
     return this.playing !== null;
@@ -506,6 +509,7 @@ test("the Husk the burn names is seen in the fire until the blaze's flash, then 
   r.step();
   r.step();
   expect(r.cutscene.played.at(-1)).toEqual({ id: 'huskBurns', site: { trap } });
+  expect(r.cutscene.firsts.at(-1)).toBe(false); // a scene's cue waits its turn: only an ending's movie goes first (stage 10)
   expect(r.night.hideHusk).not.toHaveBeenCalled(); // visible until the scene starts
   expect(r.night.burnHusk).not.toHaveBeenCalled(); // and not burning yet
   // The scene's own flash says when: the blaze, as the whole dead end goes up.
@@ -968,6 +972,7 @@ test("stage 10: the story system owns the endings' movies: a movie's scene done 
   const then = vi.fn();
   expect(r.system.movies.reach(13, then, S)).toBe(true);
   expect(r.cutscene.played).toEqual([{ id: 'end13', site: S }]);
+  expect(r.cutscene.firsts).toEqual([true]); // Task 9: ahead of any scene waiting, for the ending is reached now
   expect(r.system.movies.pending).toBe(13);
   r.cutscene.start('found'); // another scene ends first: the movie still waits
   r.cutscene.end();

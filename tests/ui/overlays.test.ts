@@ -134,6 +134,71 @@ test('stay without a cut fades out, then holds black for good', () => {
   expect([v.level, b.active]).toEqual([1, true]);
 });
 
+test('stage 10: clear ends a black that stays, at once: the veil is gone, nothing more runs, and the next blackout starts as usual', () => {
+  const v = veil();
+  const b = new Blackout(v, 0.6, 1.2);
+  const ran: string[] = [];
+  b.start(1.5, () => ran.push('first'), 'A caption.', { cut: true, stay: true, then: { after: 2.5, work: () => ran.push('second') } });
+  b.step(2); // past the first piece of work, short of the second
+  expect([v.level, b.active, ran]).toEqual([1, true, ['first']]);
+  b.clear();
+  expect([v.level, v.text, b.active]).toEqual([0, null, false]);
+  for (let i = 0; i < 10; i++) b.step(1); // the second piece of work never runs, and nothing fades
+  expect([v.level, b.active, ran]).toEqual([0, false, ['first']]);
+  // Its options went with it: the next one fades out, holds and fades back as any other.
+  expect(b.start(1, () => ran.push('next'))).toBe(true);
+  expect(v.level).toBe(0);
+  b.step(0.5);
+  expect(v.level).toBe(0.5);
+  b.step(2.4); // 1 s out, 0.6 s held, 1.2 s back
+  expect([v.level, b.active, ran]).toEqual([0, false, ['first', 'next']]);
+});
+
+test('stage 10: cleared from its own work (ending 6 hands its black to its movie), the step that ran the work leaves the veil clear', () => {
+  for (const which of ['first', 'second'] as const) {
+    const v = veil();
+    const b = new Blackout(v, 0.6, 1.2);
+    const ran: string[] = [];
+    const work = (name: string) => (): void => {
+      ran.push(name);
+      if (name === which) b.clear();
+    };
+    b.start(1.5, work('first'), null, { cut: true, stay: true, then: { after: 2.5, work: work('second') } });
+    expect(v.level).toBe(1);
+    b.step(10); // one long step, past both
+    expect([v.level, b.active], which).toEqual([0, false]);
+    expect(ran, which).toEqual(which === 'first' ? ['first'] : ['first', 'second']); // cleared by the first, the second never runs
+    b.step(1);
+    expect([v.level, b.active], which).toEqual([0, false]);
+  }
+});
+
+test('stage 10: a blackout started from the work that cleared the last one is its own: black at once, its work on the next step', () => {
+  const v = veil();
+  const b = new Blackout(v, 0.6, 1.2);
+  const ran: string[] = [];
+  b.start(0, () => {
+    b.clear();
+    b.start(0, () => ran.push('new'), 'Next.', { cut: true, stay: true, then: { after: 1, work: () => ran.push('later') } });
+  }, null, { cut: true, stay: true });
+  b.step(5);
+  expect([v.level, v.text, b.active, ran]).toEqual([1, 'Next.', true, []]); // never clear for a step, and nothing of the new one run early
+  b.step(0.5);
+  expect(ran).toEqual(['new']);
+  b.step(0.5);
+  expect([v.level, b.active, ran]).toEqual([1, true, ['new', 'later']]);
+});
+
+test('stage 10: clear on an idle blackout does nothing', () => {
+  const v = veil();
+  const b = new Blackout(v, 0.6, 1.2);
+  const set = { level: 0, caption: 0 };
+  Object.assign(v, { set: () => void set.level++, caption: () => void set.caption++ });
+  b.clear();
+  expect([b.active, set]).toEqual([false, { level: 0, caption: 0 }]);
+  expect(b.start(1, () => {})).toBe(true);
+});
+
 test('a page reads as your own: its second line says it is in your hand (stage 6)', () => {
   // A bare stand-in for the DOM: divs that keep their text and children (glyphCanvas draws nothing without a document).
   type Node = { className: string; textContent: string; hidden: boolean; kids: unknown[]; append(...k: unknown[]): void; replaceChildren(...k: unknown[]): void; appendChild(k: Node): Node; addEventListener(): void };
