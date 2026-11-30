@@ -364,7 +364,7 @@ export class StoryRig {
     }
     session.close();
     if (this.asked === npc) this.asked = null;
-    this.pending.push({ kind: 'talkClosed', npc });
+    this.pending.push({ kind: 'talkClosed', npc, scene: this.queue.length > 0 }); // a scene its reply asked for waits, as in Game
     this.logMissions();
     return this;
   }
