@@ -4053,6 +4053,21 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       expect(read).not.toHaveBeenCalled();
     });
   });
+
+  describe("GM-6: the exit's stand before the night's rise", () => {
+    test("a husks cue before the Husks rise (a door opened by day, or early in the night): when the clock reaches the rise, none rise around the stand", () => {
+      const { r, g, cues } = cueRig();
+      g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt - 2));
+      r.tick();
+      expect(g.night.husks).toEqual([]);
+      cues.push({ kind: 'husks', stand: Array.from({ length: 20 }, (_, id) => ({ id, x: id, z: 0, yaw: 0 })) });
+      r.tick();
+      expect(g.night.standingCount).toBe(20);
+      for (let i = 0; i < 40; i++) r.tick(100); // four seconds: past the rise
+      expect(g.clock.timePoint().t).toBeGreaterThan(CONFIG.NIGHTS.riseAt);
+      expect([g.night.husks.length, g.night.standingCount]).toEqual([0, 20]);
+    });
+  });
 });
 
 describe('stage 10, Task 9: the player walks the burrow below', () => {

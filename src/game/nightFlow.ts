@@ -180,11 +180,13 @@ export class NightFlow {
   /**
    * Matches the Husks to the clock, which debug jumps move without events: a night whose Husks are not out yet
    * spawns them once it reaches NIGHTS.riseAt (after the big shift), and day or dusk clears any left. Also puts the
-   * lantern out by day, unless it may burn at `anyHour` (below the roots, stage 10).
+   * lantern out by day, unless it may burn at `anyHour` (below the roots, stage 10). No night rises while figures stand
+   * (GM-6): the exit's stand is the night's Husks, stood by the story, and a door opened before the rise would
+   * otherwise have a second set walk up to it.
    */
   sync(tp: TimePoint, anyHour = false): void {
     if (tp.phase === 'night') {
-      if (this.spawnedFor !== tp.day && tp.t >= CONFIG.NIGHTS.riseAt) this.spawnNight(tp);
+      if (this.spawnedFor !== tp.day && tp.t >= CONFIG.NIGHTS.riseAt && this.stood.size === 0) this.spawnNight(tp);
     } else if (tp.phase !== 'dawn' && (this.husks.length > 0 || this.sinking.length > 0)) this.clear();
     if (!anyHour && !lanternAllowed(tp.phase)) this.lanternOn = false;
   }
