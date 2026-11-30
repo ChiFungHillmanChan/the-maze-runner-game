@@ -152,21 +152,35 @@ const trailer: Scene = {
 const ARRIVAL_LENGTH = 25;
 /** The camera is over the rim and on the grass by here. */
 const ON_GRASS = 6.6;
-/** You stand on the rim at the climb's top, the step up out of the car: as the first-person eye climbs it, 0.5 m up. */
+/** The first-person eye stands over the rim at the climb's top. */
 const ON_RIM = 4.4;
 /** Facing the watchers on the hand-back spot: the rim faces south, so a quarter turn to its right faces west. */
 const FACING_WATCHERS: At = { ...spawnAt(), turn: Math.PI / 2 };
-/** You climb out of the car, step down onto the grass and turn to the people across the base. */
-const ARRIVAL_YOU: readonly YouKey[] = [
-  { t: 0, at: inCar(CAR_FLOOR) },
-  { t: 2.6, at: inCar(CAR_FLOOR) },
-  { t: ON_RIM, at: { ref: RIM, fwd: 0.4, up: 0.5 } },
-  { t: ON_GRASS, at: spawnAt() },
-  { t: ON_GRASS + 1.2, at: FACING_WATCHERS },
-  { t: ARRIVAL_LENGTH, at: FACING_WATCHERS },
-];
-/** In the car the chase looks down at 35°, so its line of sight clears the car's 2.3 m rails; from the rim on, as play has it. */
+/** The top of the hatch's stone curb, as render/base has it (CURB_H), round the car from the shaft's edge to the hatch's face. A test pins it against propParts. */
+const CURB_TOP = 0.45;
+/** In the car the chase looks down at 35°, so its line of sight comes in over the car's rails rather than through them. */
 const CAR_DOWN = 35;
+/**
+ * At the curb's foot the chase's own 13° would look through the car's far rails, so 20° there: the line of sight runs
+ * in at the car's way out and up out of its open top. On the curb itself, and from the hand-back spot on, it is play's.
+ */
+const CURB_FOOT_DOWN = 20;
+/**
+ * You climb out (R9: the feet always on something real): you cross the car's floor to just inside its way out, step up
+ * onto the curb at its outer edge, step down onto the grass at its foot, walk to the hand-back spot and turn to the
+ * people across the base. Each key with the chase's angle down at it (chaseBehind). Each step up or down runs between
+ * two keys of its own, short and at the edge it crosses, so the feet never glide over a level.
+ */
+const ARRIVAL_YOU: readonly (readonly [YouKey, number])[] = [
+  [{ t: 0, at: inCar(CAR_FLOOR) }, CAR_DOWN],
+  [{ t: 2.6, at: inCar(CAR_FLOOR) }, CAR_DOWN],
+  [{ t: 3.5, at: inCar(CAR_FLOOR, 0.75) }, CAR_DOWN],
+  [{ t: ON_RIM, at: { ref: RIM, fwd: -RIM_STEP - 0.02, up: CURB_TOP } }, CONFIG.CHASE.down],
+  [{ t: 5, at: { ref: RIM, fwd: 0.35 - RIM_STEP } }, CURB_FOOT_DOWN],
+  [{ t: 7.2, at: spawnAt() }, CONFIG.CHASE.down],
+  [{ t: 8.4, at: FACING_WATCHERS }, CONFIG.CHASE.down],
+  [{ t: ARRIVAL_LENGTH, at: FACING_WATCHERS }, CONFIG.CHASE.down],
+];
 
 /** Rook sets his tool down, then walks over: the walk's pace is a brisk one, so he reaches the player with the scene's last seconds to speak in. */
 const TOOL_DOWN = 9.8;
@@ -213,7 +227,7 @@ const arrival: Scene = {
     { t: 6.8, kind: 'sound', id: 'murmur', at: watcherAt() },
   ],
   endAt: FACING_WATCHERS,
-  third: { you: ARRIVAL_YOU, camera: ARRIVAL_YOU.map((k) => chaseBehind(k, k.t < ON_RIM ? CAR_DOWN : CONFIG.CHASE.down)) },
+  third: { you: ARRIVAL_YOU.map(([k]) => k), camera: ARRIVAL_YOU.map(([k, down]) => chaseBehind(k, down)) },
 };
 
 export const OPENING_SCENES: Partial<Record<SceneId, Scene>> = { trailer, arrival };

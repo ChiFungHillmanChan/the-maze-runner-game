@@ -2562,6 +2562,40 @@ describe('third person', () => {
     expect(cams.at(-1)).toEqual(closeCam(chase));
   });
 
+  test('a scene skipped mid-way hands back with a plain cut to the chase; the same scene watched to its end blends (R8)', async () => {
+    const { r, g, cams, at } = await openRun(0.4);
+    r.tick(0);
+    r.tick();
+    const far = farFrom(at);
+    filmed(g, (f) => ({ ...f, third: { ...far } }));
+    const chase = chaseOf(at.x, at.z, 0.4);
+    g.cutscene.play({ id: 'nameFlash' });
+    for (let i = 0; i < 60; i++) r.tick(); // a second in
+    expect(g.cutscene.filming()).toBe(true);
+    expect(cams.at(-1)).toEqual(far);
+    // Held to skip: the frame it ends on is the chase exactly, new behind you, with nothing of the scene's camera in it.
+    let held = 0;
+    while (g.cutscene.filming() && held < 120) {
+      r.input.next = { skipHeld: true };
+      r.tick();
+      held++;
+    }
+    expect(g.cutscene.filming()).toBe(false);
+    expect(held).toBeLessThanOrEqual(Math.ceil(CONFIG.SCENES.skipHold * 60) + 1); // skipped, not played out
+    expect(cams.at(-2)).toEqual(far); // the last frame of the scene
+    expect(g.rig.bodyYaw).toBeCloseTo(0.4, 12);
+    expect(cams.at(-1)).toEqual(closeCam(chase)); // the first frame back: a cut, not a 36th of a blend
+    r.tick();
+    expect(cams.at(-1)).toEqual(closeCam(chase));
+    // Watched to its end, the same scene still blends from its last camera over 0.6 s.
+    g.cutscene.play({ id: 'nameFlash' });
+    playOut(r, g);
+    expect(cams.at(-2)).toEqual(far);
+    expect(cams.at(-1)).toEqual(closeCam(blendCam(far, chase, 1 / 60 / CONFIG.CHASE.sceneBlend, { ...chase })));
+    for (let i = 1; i < 37; i++) r.tick();
+    expect(cams.at(-1)).toEqual(closeCam(chase));
+  });
+
   test('a view flip mid-scene applies on the next frame, and a scene ended in first person hands back with no blend (Review Focus 3)', async () => {
     const { r, g, settings, cams, hands, eyes, at } = await openRun(0.4);
     r.tick(0);

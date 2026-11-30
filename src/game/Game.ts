@@ -1075,9 +1075,11 @@ export class Game {
     const wanted = this.chaseWanted(), filming = shot !== null && wanted;
     const chase = !shot && wanted;
     if (chase && !this.chaseOn) this.rig.reset(p.yaw); // a switch into third: the chase as new, the body facing your way
-    // The hand-back from a scene filmed in third: the chase blends from the scene's last camera. After the reset, which
-    // would end the blend: a scene's frames are never the chase's, so the first frame after one always resets.
-    if (chase && this.sceneThird) this.rig.blendFrom(this.lastCam);
+    // The hand-back from a scene filmed in third and watched to its end: the chase blends from the scene's last camera.
+    // After the reset, which would end the blend: a scene's frames are never the chase's, so the first frame after one
+    // always resets. A skipped scene (or one that could not be placed) hands back with a plain cut, the reset alone: its
+    // camera was mid-scene, and the blend is not cut by walls (R8).
+    if (chase && this.sceneThird && !this.cutscene.lastSkipped) this.rig.blendFrom(this.lastCam);
     this.chaseOn = chase;
     this.sceneThird = filming;
     const third = filming ? this.filmThird(shot, tp) : chase && this.placeChase(tp, dt, realDt);

@@ -151,6 +151,8 @@ export class CutscenePlayer implements RunSystem {
   /** The black still over the world after a scene that ended faded (host.fade), and whether it is still being cleared. */
   private black = 0;
   private clearing = false;
+  /** How the last scene ended (lastSkipped). */
+  private skippedLast = false;
 
   constructor(private readonly host: CutsceneHost) {
     host.kit.scene.add(this.shaft.group);
@@ -164,6 +166,14 @@ export class CutscenePlayer implements RunSystem {
   /** A scene is playing: time stands still (pause 'scene'). */
   filming(): boolean {
     return this.playing !== null;
+  }
+
+  /**
+   * The last scene to end was skipped (held, or it could not be placed) rather than watched to its end; false before any.
+   * Game hands back from a third-person scene with a blend only after one watched to its end (R8).
+   */
+  get lastSkipped(): boolean {
+    return this.skippedLast;
   }
 
   /** The scene playing, or null. */
@@ -344,6 +354,7 @@ export class CutscenePlayer implements RunSystem {
     const black = this.shot?.fade ?? 0; // the frame on screen as it ends
     if (black > this.black) [this.black, this.clearing] = [black, true];
     this.playing = this.shot = null;
+    this.skippedLast = skipped;
     let ended: SceneFrame['actors'] = [];
     try {
       ended = sceneFrame(p.scene, p.scene.length, p.anchors).actors; // where its last frame stands them, watched or skipped
