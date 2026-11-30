@@ -3,6 +3,7 @@ import { CONFIG } from '../config';
 // people/runner (both are pure layers).
 import { newRunner, readRunner, type RunnerSave } from '../people/runner';
 import { isWhole, newPeople, readPeople, type PeopleSave } from '../people/state';
+import { mergeBooks, readBook, type EndingsBook } from '../story/book';
 import { readStory, type StorySave } from '../story/state';
 import type { RunState } from './rules';
 import { CELL_COUNT, N, worldToCell } from './grid';
@@ -21,6 +22,8 @@ export const SLOTS = 3;
 /** The one save of v1 (one slot, the 31-cell maze). It is never loaded, written or removed: the title only notes it. */
 export const LEGACY_SAVE_KEY = 'shiftwall.save.v1';
 export const SETTINGS_KEY = 'shiftwall.settings.v1';
+/** The endings book (spec 10.2): one per browser, beside the settings and never in a slot. No slot write or clear touches it. */
+export const ENDINGS_KEY = 'shiftwall.endings.v1';
 /** Where slot `slot`'s run is kept. The key keeps its v2 name whatever version the save inside says (ruling C7). */
 export const slotKey = (slot: number): string => `shiftwall.save.v2.slot${slot}`;
 /** Where slot `slot`'s map marks are kept, beside its run. */
@@ -299,23 +302,29 @@ export function hasLegacySave(kv: KV | null): boolean {
   return holds(kv, LEGACY_SAVE_KEY);
 }
 
-/** A save and its marks as an export file's text: `{ kind: 'shiftwall-save', v: 4, save, marks }`, `seen` run-length encoded. */
-export function exportText(save: SaveData, strokes: Stroke[]): string {
-  return JSON.stringify({ kind: EXPORT_KIND, v: 4, save: storedForm(save), marks: strokes });
+/**
+ * A save and its marks as an export file's text: `{ kind: 'shiftwall-save', v: 4, save, marks }`, `seen` run-length
+ * encoded, plus the browser's endings book as `book` when one is given (spec 10.2).
+ */
+export function exportText(save: SaveData, strokes: Stroke[], book?: EndingsBook): string {
+  const file: Record<string, unknown> = { kind: EXPORT_KIND, v: 4, save: storedForm(save), marks: strokes };
+  if (book) file.book = book;
+  return JSON.stringify(file);
 }
 
-/** `slot`'s save and its marks as a file's text, or null when the slot holds nothing resumable. */
+/** `slot`'s save, its marks and the endings book stored in `kv` as a file's text, or null when the slot holds nothing resumable. */
 export function exportSlot(kv: KV | null, slot: number): string | null {
   const save = loadSlot(kv, slot);
-  return save && exportText(save, loadSlotMarks(kv, slot, save.seed));
+  return save && exportText(save, loadSlotMarks(kv, slot, save.seed), loadBook(kv));
 }
 
 /**
- * An exported file's save and marks, or null for anything else (Review Focus 3): not JSON, another game's file,
- * another version, a save that would not load from a slot, or marks this version's pen could not have drawn. A file
- * says v 2, 3 or 4, and its save the same: a v2 or v3 export migrates as a slot of its version does.
+ * An exported file's save, marks and endings book, or null for anything else (Review Focus 3): not JSON, another game's
+ * file, another version, a save that would not load from a slot, or marks this version's pen could not have drawn. A
+ * file says v 2, 3 or 4, and its save the same: a v2 or v3 export migrates as a slot of its version does. `book` is null
+ * when the file has none (an older export), and is read leniently otherwise: a damaged book never refuses the save.
  */
-export function importSave(text: string): { save: SaveData; marks: Stroke[] } | null {
+export function importSave(text: string): { save: SaveData; marks: Stroke[]; book: EndingsBook | null } | null {
   if (text.length > MAX_IMPORT_CHARS) return null;
   let file: unknown;
   try {
@@ -324,12 +333,12 @@ export function importSave(text: string): { save: SaveData; marks: Stroke[] } | 
     return null;
   }
   if (typeof file !== 'object' || file === null) return null;
-  const f = file as { kind?: unknown; v?: unknown; save?: unknown; marks?: unknown };
+  const f = file as { kind?: unknown; v?: unknown; save?: unknown; marks?: unknown; book?: unknown };
   if (f.kind !== EXPORT_KIND || (f.v !== 2 && f.v !== 3 && f.v !== 4)) return null;
   if (typeof f.save !== 'object' || f.save === null || (f.save as { v?: unknown }).v !== f.v) return null;
   const save = readSave(f.save);
   const marks = readStrokes(f.marks);
-  return save && marks && { save, marks };
+  return save && marks && { save, marks, book: f.book === undefined ? null : readBook(f.book) };
 }
 
 export function defaultSettings(): Settings {
@@ -356,6 +365,19 @@ export function loadSettings(kv: KV | null): Settings {
 
 export function saveSettings(kv: KV | null, s: Settings): boolean {
   return write(kv, SETTINGS_KEY, { sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume, quality: s.quality, guideTrail: s.guideTrail, musicOn: s.musicOn, music: s.music });
+}
+
+/** The stored endings book, read leniently (readBook); empty with no storage, blocked storage or bad JSON. */
+export function loadBook(kv: KV | null): EndingsBook {
+  return readBook(read(kv, ENDINGS_KEY));
+}
+
+/**
+ * Writes `book` merged with the book already stored, so an ending another tab recorded since is never wiped (Review
+ * Focus 4). False when there is no storage or the write was refused; never throws.
+ */
+export function saveBook(kv: KV | null, book: EndingsBook): boolean {
+  return write(kv, ENDINGS_KEY, mergeBooks(loadBook(kv), book));
 }
 
 /** Whether `s` is a stroke this version drew: an even count of 2..2*maxPoints numbers, all finite and on the map. */
