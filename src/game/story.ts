@@ -6,6 +6,7 @@ import { FREE_RULES, type Beat, type PropView, type StoryCtx, type StoryCue, typ
 import { makeBeats, runBeats, type BeatsOut } from '../story/beats/index';
 import { overheard } from '../story/beats/whisper';
 import { Director } from '../story/director';
+import { TWENTY_FIRST } from '../story/husks';
 import { mission, type MissionId } from '../story/ids';
 import { missionBoard, missionsTab, type MissionBoardView } from '../story/missionBoard';
 import { actFor, completeMission, GRAPH, openMissions } from '../story/missions';
@@ -230,11 +231,14 @@ export class StorySystem implements RunSystem {
 
   /**
    * The story's props drawn (render/storyProps), and the slope beyond the exit door shown once a frame names it (the
-   * ending's `beyond` prop). The run is won out on that grass, so from then on it stays, to the run's last frame.
+   * ending's `beyond` prop). The run is won out on that grass, so from then on it stays, to the run's last frame. The
+   * twenty-first (the `husk21` prop, stage 4) is a Husk figure of the night's, stood where the prop says, or sunk with none.
    */
   private show(props: readonly PropView[]): void {
     this.p.props.apply(props);
     if (props.some((v) => v.id === 'beyond' && v.state === BEYOND_SHOWN)) this.beyond.group.visible = true;
+    const at = props.find((v) => v.id === 'husk21');
+    this.p.night.stand(TWENTY_FIRST, at ? { x: at.x, z: at.z, yaw: at.yaw } : null);
   }
 
   /**
