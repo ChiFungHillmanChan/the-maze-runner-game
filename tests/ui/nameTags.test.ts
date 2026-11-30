@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { BASE_PROPS, footprint } from '../../src/core/baseLayout';
-import { NameTags, TAG_FADE, TAG_HEIGHT, TAG_OCCLUDERS, TAG_RANGE, blocked, segmentHitsBox, tagSpot, type TagPose, type TagSpot } from '../../src/ui/nameTags';
+import { livePeople, newPeople, setFlag } from '../../src/people/state';
+import { NameTags, knownByName, TAG_FADE, TAG_HEIGHT, TAG_OCCLUDERS, TAG_RANGE, blocked, segmentHitsBox, tagSpot, type TagPose, type TagSpot } from '../../src/ui/nameTags';
 
 // The name tags over people's heads (ui/nameTags): where each goes on the view, when it fades or hides, and the layer
 // that shows them, on a stand-in DOM (Node has none).
@@ -106,4 +107,12 @@ test('the layer shows a tag for each drawn person in view, hides the rest, and e
   expect(layer.kids.every((k) => k.hidden)).toBe(true);
   tags.update(poses.slice(1), cam, false, () => true);
   expect([byName('Tamsin')?.hidden, byName('Bram')?.hidden, byName('Juno')?.hidden]).toEqual([true, false, false]);
+});
+
+test('a name is known once you have talked to them at least once (met.<id>), never before', () => {
+  const people = livePeople(newPeople());
+  expect(knownByName(people, 'tamsin')).toBe(false);
+  setFlag(people, 'met.tamsin', 1);
+  expect(knownByName(people, 'tamsin')).toBe(true);
+  expect(knownByName(people, 'bram')).toBe(false);
 });

@@ -1,11 +1,19 @@
 import * as THREE from 'three';
 import { BASE_PROPS, footprint, type BaseBox, type BaseKind } from '../core/baseLayout';
 import { npcDef, type NpcId } from '../people/cast';
+import { hasFlag, type PeopleSave } from '../people/state';
 
-// The name tags: each person's name floats over their head, so the player can tell who is who. A DOM layer over the
+// The name tags: the name of each person you have talked to floats over their head, so the player can tell who is who
+// (a stranger has none until you talk to them: knownByName). A DOM layer over the
 // canvas, so it adds no draw call: Game feeds it the people as drawn and the camera after each frame's render. A tag
 // shows within TAG_RANGE m, fading over the last TAG_FADE m, only for a figure that is drawn this frame, never through a
 // building, and none at all while a scene films, a talk or a menu holds the game, or the journal is open.
+
+/**
+ * Whether the player knows `id` by name: they have talked at least once (their first talk sets `met.<id>`). Only
+ * those get a name tag; a stranger's head stays bare until you go and talk to them.
+ */
+export const knownByName = (people: PeopleSave, id: NpcId): boolean => hasFlag(people, `met.${id}`);
 
 /** Metres from the camera within which a name shows. */
 export const TAG_RANGE = 18;

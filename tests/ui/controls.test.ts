@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs';
-import { expect, test } from 'vitest';
-import { CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, debugRequested } from '../../src/ui/controls';
+import { describe, expect, test } from 'vitest';
+import {
+  CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, KEY_GROUPS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, TOUCH_GROUPS, capKind, debugRequested, groupOf,
+  type KeyGroup,
+} from '../../src/ui/controls';
 import { skipLabel } from '../../src/ui/cutscene';
-import { controlSections } from '../../src/ui/menus';
+import { keyGroups } from '../../src/ui/menus';
 
 test('the one-line reminder under the menus is built from the full list and reads as before', () => {
   expect(CONTROLS_LINE).toBe('WASD move · Shift sprint · E use · F lantern · Tab journal · M map pen · Esc pause');
@@ -21,7 +24,7 @@ test('the full list covers every key a player can press, each with a plain descr
 test('M draws on the map, and the Map pen section lists every pen tool and the ways out', () => {
   expect(GAME_CONTROLS).toContainEqual({ keys: 'M', action: 'Draw on the map. Time stands still while you draw', short: 'map pen' });
   expect(PEN_CONTROLS.map((c) => c.keys)).toEqual(['Pen', 'Eraser', 'Undo', 'Clear (tap twice)', 'Done / M / Esc']);
-  expect(controlSections(false).find(([h]) => h === 'Map pen')![1]).toBe(PEN_CONTROLS);
+  expect(keyGroups(false).find((g) => g.title === 'Map pen')).toEqual(groupOf('Map pen', PEN_CONTROLS));
 });
 
 test('the E rows say sleep waits for the scream and give the air and breathing seconds', () => {
@@ -80,9 +83,10 @@ test('a duty step to the beat has its own row after the cookhouse: press as the 
 });
 
 test('settings shows the debug keys only with ?debug=1', () => {
-  expect(controlSections(false).map(([h]) => h)).toEqual(['Controls', 'Map pen', 'At the exit panel']);
-  expect(controlSections(true).map(([h]) => h)).toEqual(['Controls', 'Map pen', 'At the exit panel', 'Debug keys (?debug=1)']);
-  expect(controlSections(true)[3][1]).toHaveLength(Object.keys(DEBUG_CONTROLS).length);
+  const titles = ['Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'Game', 'Map pen', 'At the exit panel'];
+  expect(keyGroups(false).map((g) => g.title)).toEqual(titles);
+  expect(keyGroups(true).map((g) => g.title)).toEqual([...titles, 'Debug keys (?debug=1)']);
+  expect(keyGroups(true).at(-1)!.rows).toHaveLength(Object.keys(DEBUG_CONTROLS).length);
   expect(debugRequested('?debug=1')).toBe(true);
   expect(debugRequested('?debug=0')).toBe(false);
   expect(debugRequested('')).toBe(false);
@@ -176,4 +180,66 @@ test('every Skip control is listed in both tables', () => {
 test('the story\'s debug keys: Alt+C plays the next scene and Alt+X steps the missions, and Phase 3\'s stay as they were', () => {
   expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+C': 'play the next scene', 'Alt+X': 'complete the next mission' });
   expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+T': 'pass the runner test', 'Alt+Y': 'the full forecast', 'Alt+L': 'lose Ivo for good' });
+});
+
+describe('the Settings tables', () => {
+  const ofs = (groups: readonly KeyGroup[]) => groups.flatMap((g) => g.rows.flatMap((r) => r.of ?? []));
+  const rowsOf = (groups: readonly KeyGroup[]) => groups.flatMap((g) => g.rows);
+
+  test('every control of the flat lists is in a table, and every table row names only controls that are there', () => {
+    expect(new Set(ofs(KEY_GROUPS))).toEqual(new Set(GAME_CONTROLS.map((c) => c.keys)));
+    expect(new Set(ofs(TOUCH_GROUPS))).toEqual(new Set(TOUCH_CONTROLS.map((c) => c.keys)));
+  });
+
+  test('the groups a player looks for, in order, the same on a keyboard and on touch', () => {
+    const titles = ['Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'Game'];
+    expect(KEY_GROUPS.map((g) => g.title)).toEqual(titles);
+    expect(TOUCH_GROUPS.map((g) => g.title)).toEqual(titles);
+    for (const g of [...KEY_GROUPS, ...TOUCH_GROUPS]) expect(g.rows.length).toBeGreaterThan(1);
+  });
+
+  test('each row reads at a glance: a short title, its caps, and a full sentence for the rest', () => {
+    for (const r of [...rowsOf(KEY_GROUPS), ...rowsOf(TOUCH_GROUPS), ...rowsOf(keyGroups(true)), ...rowsOf(keyGroups(true, true))]) {
+      expect(r.caps.length).toBeGreaterThan(0);
+      expect(r.title.length).toBeLessThanOrEqual(44);
+      expect(r.title).toMatch(/^[A-Z0-9]/);
+      if (r.detail !== undefined) expect(r.detail).toMatch(/^[A-Z0-9+].*[.!?]$/);
+      if (r.caps.length > 1 && r.join === undefined) expect(r.caps).toEqual(['W', 'A', 'S', 'D']); // only WASD is a set
+    }
+  });
+
+  test('walking comes first, and talking says a name shows once you have talked', () => {
+    expect(KEY_GROUPS[0].rows[0]).toMatchObject({ caps: ['W', 'A', 'S', 'D'], title: 'Walk' });
+    expect(TOUCH_GROUPS[0].rows[0]).toMatchObject({ caps: ['Left thumb'], title: 'Move' });
+    for (const groups of [KEY_GROUPS, TOUCH_GROUPS]) {
+      const talk = groups.find((g) => g.title === 'Talking')!.rows[0];
+      expect(talk.title).toBe('Talk');
+      expect(talk.detail).toMatch(/Once you have talked with someone, their name shows over their head/);
+    }
+  });
+
+  test('the tables spoil no later act, as the E line does not', () => {
+    for (const r of [...rowsOf(KEY_GROUPS), ...rowsOf(TOUCH_GROUPS)]) {
+      expect(`${r.how ?? ''} ${r.title} ${r.detail ?? ''}`).not.toMatch(/fire|brand|trap|core|socket|sealed|light it/i);
+    }
+  });
+
+  test('a flat list becomes a table: keys split into caps, a bracketed word is how, the words cut into title and rest', () => {
+    expect(groupOf('Map pen', PEN_CONTROLS).rows).toEqual([
+      { caps: ['Pen'], title: 'Draw in blue ink', detail: 'Route notes, dead ends, arrows. Marks stay put when the walls move.', of: ['Pen'] },
+      { caps: ['Eraser'], title: 'Rub out each whole mark it touches', of: ['Eraser'] },
+      { caps: ['Undo'], title: 'Take back the last mark', of: ['Undo'] },
+      { caps: ['Clear'], how: 'tap twice', title: 'Wipe every mark', detail: 'Tap once, then again within 3 s.', of: ['Clear (tap twice)'] },
+      { caps: ['Done', 'M', 'Esc'], join: 'or', title: 'Stop drawing', detail: 'Done or M goes straight back to the maze; Esc pauses.', of: ['Done / M / Esc'] },
+    ]);
+    expect(groupOf('At the exit panel', PANEL_CONTROLS).rows[2]).toMatchObject({ caps: ['Close', 'E', 'Esc'], join: 'or', title: 'Leave the panel' });
+    expect(groupOf('Debug', [{ keys: 'Alt+T', action: 'pass the runner test' }]).rows[0]).toEqual(
+      { caps: ['Alt', 'T'], join: '+', title: 'Pass the runner test', of: ['Alt+T'] });
+  });
+
+  test('a cap is drawn as a key, a button on the glass, or a hand\'s movement', () => {
+    for (const k of ['W', 'E', 'Esc', 'Tab', 'Shift', 'Space', '1–4', 'Alt', 'F1']) expect(capKind(k)).toBe('key');
+    for (const g of ['Mouse', 'Wheel', 'Click', 'Right-drag', 'Left thumb', 'Right thumb', 'Pinch', 'drag', 'Tap a reply', 'Mini map']) expect(capKind(g)).toBe('gesture');
+    for (const b of ['Use', 'Crouch', 'Journal', 'Lantern', 'Pause', 'Skip', 'Pen', 'Done', '×']) expect(capKind(b)).toBe('button');
+  });
 });
