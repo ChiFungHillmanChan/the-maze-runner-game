@@ -3094,7 +3094,6 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     const { heard, audio } = listening(), music = counting();
     const r = rig({ audio, music }), g = r.game, b = r.ui.blackout;
     setFlag(g.people, F.boxSet, 1); // the five set the box; nothing else is done, and the book holds no ending 5 or 6
-    g.story.name = 'Sam'; // named at the trial, as anyone at the box is (unnamed, the box asks the name first: SL-10)
     r.tick(0);
     g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
     r.tick();
@@ -3248,7 +3247,6 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     // Ending 13 is in the book and Pell remembers, so her map has the way down; the way out is not known.
     const r = rig({ audio, music, book: seen(13) }), g = r.game, b = r.ui.blackout;
     setFlag(g.people, F.boxSet, 1);
-    g.story.name = 'Sam';
     setFlag(g.people, mission(memoryId('pell')), 1);
     r.tick(0);
     g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
