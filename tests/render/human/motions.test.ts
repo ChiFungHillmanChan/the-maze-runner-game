@@ -3,14 +3,14 @@ import { gzipSync } from 'node:zlib';
 import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { beforeAll, describe, expect, test } from 'vitest';
-import { humanMotions, MOTION_LIBRARY, UAL_MAP } from '../../../src/render/human/motions';
-import { applyHip, groundFeet, HUMAN_JOINTS, normaliseRig, PACK_MAP, retargetClip, sourceRig, type HumanRig } from '../../../src/render/human/rig';
+import { humanMotions, MOTION_LIBRARY, UAL_MAP, type GroundMode } from '../../../src/render/human/motions';
+import { applyHip, groundBody, HUMAN_JOINTS, normaliseRig, PACK_MAP, retargetClip, sourceRig, type HumanRig } from '../../../src/render/human/rig';
 import { BRAM, everyFifth, keyTimes, lod, lowest, parseGlb, poser, skinnedUnder, skinOf, type Skin } from './helpers';
 
 // The motion library: every motion, retargeted once, for every body of ours. Its clips come from the old pack
 // (anims.glb), from code (render/clips) and from Quaternius' Universal Animation Library (public/humans/motions/ual.glb,
 // packed by scripts/pack-motions.mjs). Checked on Bram, each motion posed as a frame of the game poses it: the mixer,
-// then applyHip, then groundFeet with the motion's own plant.
+// then applyHip, then groundBody as the motion's ground mode says.
 
 const UAL = 'public/humans/motions/ual.glb';
 
@@ -25,8 +25,14 @@ const KINDS = {
   hurt: ['hurt', 'dieForward', 'dieBack', 'lie', 'getUp'],
 } as const;
 const PAID_ONLY = ['strafeL', 'strafeR', 'crawl', 'hoe'];
-/** The motions whose feet leave the ground, which groundFeet must not plant (rulings R16 and R17). */
-const AIRBORNE = ['jump', 'fall', 'roll', 'climb', 'jog', 'sprint', 'carryRun'];
+/**
+ * The motions whose feet leave the ground, which groundBody must not plant (rulings R16 and R17), and of them fall, which
+ * the game places in the air, so it is not grounded at all (ruling R21).
+ */
+const LIFT_ONLY = ['jump', 'roll', 'climb', 'jog', 'sprint', 'carryRun'];
+const UNGROUNDED = ['fall'];
+/** The motions that lie down, or get up from lying: their body rests on the ground (ruling R20). */
+const LYING = ['dieForward', 'dieBack', 'lie', 'getUp'];
 
 /** A library entry, by name: loudly missing, never skipped. */
 function entry(name: string): (typeof MOTION_LIBRARY)[number] {
@@ -46,8 +52,11 @@ test('every name is the library\'s once, each kind holds at least its motions, a
   for (const e of MOTION_LIBRARY) expect(['pack', 'code', 'ual'], e.name).toContain(e.from);
 });
 
-test('groundFeet plants every motion but the airborne ones (rulings R16 and R17)', () => {
-  for (const e of MOTION_LIBRARY) expect(e.plant, e.name).toBe(!AIRBORNE.includes(e.name));
+test('every motion is planted but the airborne ones: those lift only, and fall is not grounded (rulings R16, R17, R21)', () => {
+  for (const e of MOTION_LIBRARY) {
+    const want: GroundMode = UNGROUNDED.includes(e.name) ? 'off' : LIFT_ONLY.includes(e.name) ? 'lift' : 'plant';
+    expect(e.ground, e.name).toBe(want);
+  }
 });
 
 test('ual.glb is the library\'s skeleton less its fingers and toes, and its clips, keyed 30 a second at most, in 6 MB', async () => {
@@ -81,8 +90,11 @@ describe('the library, on Bram', () => {
   let motions: Map<string, THREE.AnimationClip>;
   /** Bram's lod0 at rest, and his bones' rest world positions. */
   let restAt: Float32Array, restBones: THREE.Vector3[];
-  /** Poses Bram at `time` of `clip` as a frame of the game does: the mixer, applyHip, then groundFeet with `plant`. */
-  let poseBram: (clip: THREE.AnimationClip, time: number, plant: boolean) => void;
+  /**
+   * Poses Bram at `time` of `clip` as a frame of the game does: the mixer, applyHip, then groundBody as `ground` says
+   * ('plant' plants, 'lift' only raises and lifts, 'off' skips it).
+   */
+  let poseBram: (clip: THREE.AnimationClip, time: number, ground: GroundMode) => void;
 
   /** A motion's clip, by name: loudly missing. */
   const motion = (name: string): THREE.AnimationClip => {
@@ -90,8 +102,8 @@ describe('the library, on Bram', () => {
     if (!clip) throw new Error(`humanMotions gives no ${name}`);
     return clip;
   };
-  /** Poses Bram in a motion, with its own plant. */
-  const poseMotion = (name: string, time: number): void => poseBram(motion(name), time, entry(name).plant);
+  /** Poses Bram in a motion, grounded as its own mode says. */
+  const poseMotion = (name: string, time: number): void => poseBram(motion(name), time, entry(name).ground);
   const at = (name: string): THREE.Vector3 => rig.bones.get(name)!.getWorldPosition(new THREE.Vector3());
 
   beforeAll(async () => {
@@ -108,10 +120,10 @@ describe('the library, on Bram', () => {
     // Back to the stored rest, in hip heights, before any mixer binds Body.position (applyHip's contract).
     rig.bones.get('Body')!.position.divideScalar(rig.hipHeight);
     const pose = poser(rig.root);
-    poseBram = (clip, time, plant) => {
+    poseBram = (clip, time, ground) => {
       pose(clip, time);
       applyHip(rig);
-      groundFeet(rig, plant);
+      if (ground !== 'off') groundBody(rig, ground === 'plant');
       rig.root.updateMatrixWorld(true);
     };
     motions = humanMotions(anims.animations, pack.scene, { root: ual.scene, clips: ual.animations });
@@ -153,7 +165,7 @@ describe('the library, on Bram', () => {
     for (const e of MOTION_LIBRARY) {
       const clip = motion(e.name);
       for (const time of everyFifth(clip)) {
-        poseBram(clip, time, e.plant);
+        poseBram(clip, time, e.ground);
         lod0.pose(pos);
         const bones = lod0.bones.map((b) => b.getWorldPosition(new THREE.Vector3()));
         for (let v = 0; v < lod0.count; v++) {
@@ -206,6 +218,50 @@ describe('the library, on Bram', () => {
     expect(last('dieBack').z).toBeLessThan(-0.5);
   });
 
+  /** The lowest of all his lod0 vertices, whatever their bone, in the pose he holds. */
+  const lowestVertex = (pos: Float32Array): number => {
+    lod0.pose(pos);
+    let low = Infinity;
+    for (let v = 0; v < lod0.count; v++) low = Math.min(low, pos[3 * v + 1]);
+    return low;
+  };
+
+  test('lying down and getting up, he lies on the ground, not in it (ruling R20)', () => {
+    // In every key, planted: no vertex of his body more than 2 cm under the ground.
+    const pos = new Float32Array(3 * lod0.count);
+    let worst = Infinity, where = '';
+    for (const name of LYING) {
+      expect(entry(name).ground, name).toBe('plant');
+      for (const time of keyTimes(motion(name))) {
+        poseBram(motion(name), time, 'plant');
+        const low = lowestVertex(pos);
+        if (low < worst) [worst, where] = [low, `${name} at ${time}`];
+      }
+    }
+    expect(worst, `worst is ${where}`).toBeGreaterThanOrEqual(-0.02); // metres
+  });
+
+  test('the body pass never raises him standing: in every key of every stand motion, Body stays where applyHip put it', () => {
+    const body = rig.bones.get('Body')!;
+    for (const e of MOTION_LIBRARY.filter((m) => m.kind === 'stand')) {
+      for (const time of keyTimes(motion(e.name))) {
+        poseBram(motion(e.name), time, 'off');
+        const was = body.position.clone();
+        groundBody(rig, false); // the body pass, and the feet's lift, which turns legs but never moves Body
+        expect(body.position.distanceTo(was), `${e.name} at ${time}`).toBeLessThan(1e-9);
+      }
+    }
+  });
+
+  test('a fall ends with him lying on the floor, not floating over it', () => {
+    const pos = new Float32Array(3 * lod0.count);
+    for (const name of ['dieBack', 'dieForward', 'lie']) {
+      const times = keyTimes(motion(name));
+      poseBram(motion(name), times[times.length - 1], 'plant');
+      expect(lowestVertex(pos), name).toBeLessThanOrEqual(0.03);
+    }
+  });
+
   test('he sits at a chair\'s height, his feet on the floor (as ruling R14 has it for the pack\'s sit)', () => {
     const pos = new Float32Array(3 * lod0.count);
     for (const time of everyFifth(motion('sit'))) {
@@ -233,7 +289,7 @@ describe('the library, on Bram', () => {
       const clip = ualClip(name);
       let worst = 0, where = '';
       for (const time of keyTimes(clip)) {
-        poseBram(clip, time, true);
+        poseBram(clip, time, 'plant');
         for (const side of ['L', 'R']) {
           for (const [joint, frame] of [[`UpperArm${side}`, 'Torso'], [`UpperLeg${side}`, 'Hips']]) {
             const off = offRest(joint, frame);
@@ -250,9 +306,9 @@ describe('the library, on Bram', () => {
     });
     const packIdle = anims.animations.find((c) => c.name === 'Idle');
     if (!packIdle) throw new Error('anims.glb has no Idle');
-    poseBram(retargetClip(packIdle, sourceRig(pack.scene, PACK_MAP, pack.scene), PACK_MAP), 0, true);
+    poseBram(retargetClip(packIdle, sourceRig(pack.scene, PACK_MAP, pack.scene), PACK_MAP), 0, 'plant');
     const want = pitches();
-    poseBram(ualClip('Idle_Loop'), 0, true);
+    poseBram(ualClip('Idle_Loop'), 0, 'plant');
     pitches().forEach((p, i) => expect(Math.abs(p - want[i]), ['FootL', 'FootR'][i]).toBeLessThanOrEqual(5));
   });
 

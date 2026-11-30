@@ -5,9 +5,9 @@ import * as THREE from 'three';
 // place with no turn and no scale. A clip retargeted here then holds, for each joint, the world turn the source bone
 // makes off its own rest, so one clip fits every body, whatever its height and build: every body's rest points each
 // bone the way the pack's bind pose does (within 3 degrees, Task 2), so the pack's directions stand for all of them.
-// The pelvis alone moves by position, in hip heights, and applyHip gives it the body's own; groundFeet then keeps each
-// body's feet on the ground. The rigs and the retarget run once, at load or bake time, so they allocate freely;
-// applyHip and groundFeet run every frame for every person, and allocate nothing.
+// The pelvis alone moves by position, in hip heights, and applyHip gives it the body's own; groundBody then keeps each
+// body out of the ground and its feet on it. The rigs and the retarget run once, at load or bake time, so they allocate
+// freely; applyHip and groundBody run every frame for every person, and allocate nothing.
 
 /** Our 23 joints, as three's GLTFLoader names them (the dots dropped: Foot.L is FootL). */
 export const HUMAN_JOINTS: readonly string[] = [
@@ -55,7 +55,7 @@ const LIMB_LEADS: Readonly<Record<string, string>> = {
 /** The most keys a second a retargeted clip keeps: a source with more is resampled to this. */
 const KEY_RATE = 30;
 
-/** One leg of a HumanRig, for groundFeet: its three bones, and where its foot meets the ground. */
+/** One leg of a HumanRig, for groundBody: its three bones, and where its foot meets the ground. */
 export interface HumanFoot {
   readonly upper: THREE.Bone;
   readonly lower: THREE.Bone;
@@ -66,17 +66,35 @@ export interface HumanFoot {
    * at rest, from the vertices whose highest weight is this foot.
    */
   readonly contacts: readonly THREE.Vector3[];
+  /**
+   * The heel's flesh that follows the shin, in the LowerLeg bone's own space: of the vertices whose highest weight is
+   * the shin and that lie below the ankle at rest (the back of a shoe's heel, on Bram), the lowest every way the leg
+   * can lie (BODY_TILTS). A foot pitched toe-up, as a body lying or getting up has it, rests on them (ruling R20).
+   */
+  readonly heel: readonly THREE.Vector3[];
+}
+
+/** One bone of a HumanRig's body (BODY_BONES), for groundBody: where it meets the ground, lying or fallen. */
+export interface HumanContact {
+  readonly bone: THREE.Bone;
+  /**
+   * Its contact points, in the bone's own space: the lowest of its vertices as the bone lies every way (BODY_TILTS),
+   * so its back, its front, its sides and between. Measured once, at rest, from the vertices whose highest weight is
+   * this bone and those it moves by at least BODY_SHARE of their weight.
+   */
+  readonly points: readonly THREE.Vector3[];
 }
 
 /**
- * One of our bodies, normalised: its bones by joint name, its hip height (Body's rest world y, metres) and its two
- * legs (left, then right) for groundFeet.
+ * One of our bodies, normalised: its bones by joint name, its hip height (Body's rest world y, metres), its two legs
+ * (left, then right) and its body's contacts (each of BODY_BONES this body has flesh on, in that order) for groundBody.
  */
 export interface HumanRig {
   readonly root: THREE.Object3D;
   readonly bones: ReadonlyMap<string, THREE.Bone>;
   readonly hipHeight: number;
   readonly feet: readonly HumanFoot[];
+  readonly body: readonly HumanContact[];
 }
 
 /** A source's bones' rest and how they line up with ours; made by sourceRig, read by retargetClip. */
@@ -122,6 +140,37 @@ function bone(root: THREE.Object3D, name: string, what: string): THREE.Bone {
  */
 const FOOT_TILTS = { pitch: [-60, -45, -30, -15, 0, 15, 30, 45, 60, 75], roll: [-20, 0, 20] } as const;
 
+/**
+ * The bones whose contact points keep a body out of the ground (ruling R20): every joint with flesh but the legs below
+ * the knee. Not only the trunk, the head, the shoulders and the upper arms: a body lying face down rests on its thighs
+ * too (on Bram, the pack's Death puts them 9 cm under the ground), and one getting up pushes on a hand (UAL's LayToIdle
+ * puts his fist 14 cm under it). The shins and the feet are left to the feet's own contact points, heel points and IK:
+ * a shin's flesh comes down to the shoe's heel, under a centimetre over the ground as he stands, so it would lift a
+ * standing body each time a foot rolls. The root and the knee poles have no flesh. In HUMAN_JOINTS order.
+ */
+const BODY_BONES: readonly string[] = HUMAN_JOINTS.filter((j) => j !== 'Bone' && !/^(PoleTarget|Foot|LowerLeg)/.test(j));
+
+/**
+ * The least share of a vertex's weight that counts it among a body bone's vertices, as well as its highest-weight
+ * bone's (ruling R20). A skinned vertex lies between where each of its bones alone would carry it, by their weights, so
+ * it is never below the lowest of them: counting a vertex shared by two bones in both keeps their contact points under
+ * it, where a bend (the buttocks as the thigh folds, the spine as a roll curls it) pulls it below its main bone's
+ * carry. On Bram it takes getUp's worst sink from 2.0 to 1.1 cm. Below 0.3, the vertices a bone barely moves, carried
+ * by it alone, go far astray and raise a body that is clear (at 0.15, dieBack's raise grows by 3 cm).
+ */
+const BODY_SHARE = 0.3;
+
+/**
+ * The directions a body bone's contact points are measured at, in its own space: the world's down as the bone lies
+ * every way, the 26 of a cube's faces, edges and corners. A body can lie on its back, its front or either side, or be
+ * upside down in a roll, so every way counts.
+ */
+const BODY_TILTS: readonly THREE.Vector3[] = (() => {
+  const out: THREE.Vector3[] = [];
+  for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) if (x || y || z) out.push(new THREE.Vector3(x, y, z).normalize());
+  return out;
+})();
+
 /** Which of a skinned vertex's bones weighs most (the first, on a tie): its index in the skeleton. */
 function mainBone(index: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, weight: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, v: number): number {
   let best = 0;
@@ -130,38 +179,61 @@ function mainBone(index: THREE.BufferAttribute | THREE.InterleavedBufferAttribut
 }
 
 /**
- * A foot's contact points (HumanFoot.contacts), from the meshes at rest: the vertices whose highest weight is `foot`,
- * in its space, and of those the lowest at each of FOOT_TILTS. At rest a skinned vertex is its bind matrix times its
- * position, and the foot has no turn, so its space is its rest offset.
+ * The vertices whose highest weight is `bone`, and any it moves by at least `share` of their weight, from the meshes at
+ * rest, in its space. At rest a skinned vertex is its bind matrix times its position, and the bone has no turn, so its
+ * space is its rest offset.
  */
-function footContacts(foot: THREE.Bone, meshes: readonly THREE.SkinnedMesh[]): THREE.Vector3[] {
-  const toFoot = foot.matrixWorld.clone().invert();
+function boneVertices(bone: THREE.Bone, meshes: readonly THREE.SkinnedMesh[], share = Infinity): THREE.Vector3[] {
+  const toBone = bone.matrixWorld.clone().invert();
   const points: THREE.Vector3[] = [];
   for (const m of meshes) {
-    const j = m.skeleton.bones.indexOf(foot);
+    const j = m.skeleton.bones.indexOf(bone);
     if (j < 0) continue;
-    const toFootFromMesh = toFoot.clone().multiply(m.bindMatrix);
+    const toBoneFromMesh = toBone.clone().multiply(m.bindMatrix);
     const position = m.geometry.getAttribute('position'), index = m.geometry.getAttribute('skinIndex'), weight = m.geometry.getAttribute('skinWeight');
     for (let v = 0; v < position.count; v++) {
-      if (mainBone(index, weight, v) === j) points.push(new THREE.Vector3().fromBufferAttribute(position, v).applyMatrix4(toFootFromMesh));
+      let w = 0;
+      for (let c = 0; c < 4; c++) if (index.getComponent(v, c) === j) w += weight.getComponent(v, c);
+      if (mainBone(index, weight, v) === j || w >= share) points.push(new THREE.Vector3().fromBufferAttribute(position, v).applyMatrix4(toBoneFromMesh));
     }
   }
+  return points;
+}
+
+/** Of `points`, the lowest along each of `downs` (the furthest along it): each point once. */
+function lowestAlong(points: readonly THREE.Vector3[], downs: readonly THREE.Vector3[]): THREE.Vector3[] {
   const chosen = new Set<THREE.Vector3>();
-  const down = new THREE.Vector3();
+  for (const down of downs) {
+    let best: THREE.Vector3 | null = null, most = -Infinity;
+    for (const point of points) {
+      const d = point.dot(down);
+      if (d > most) [most, best] = [d, point];
+    }
+    if (best) chosen.add(best);
+  }
+  return [...chosen];
+}
+
+/**
+ * A foot's heel points (HumanFoot.heel): of the shin's vertices (boneVertices) below the ankle, the lowest at each of
+ * BODY_TILTS. At rest the shin has no turn, so its space's y is the world's, and the ankle is the foot's offset in it.
+ */
+function heelContacts(lower: THREE.Bone, foot: THREE.Bone, meshes: readonly THREE.SkinnedMesh[]): THREE.Vector3[] {
+  const ankle = lower.worldToLocal(foot.getWorldPosition(new THREE.Vector3()));
+  return lowestAlong(boneVertices(lower, meshes).filter((p) => p.y < ankle.y), BODY_TILTS);
+}
+
+/** A foot's contact points (HumanFoot.contacts): of its vertices (boneVertices), the lowest at each of FOOT_TILTS. */
+function footContacts(foot: THREE.Bone, meshes: readonly THREE.SkinnedMesh[]): THREE.Vector3[] {
+  const downs: THREE.Vector3[] = [];
   for (const pitch of FOOT_TILTS.pitch) {
     for (const roll of FOOT_TILTS.roll) {
       // The world's down, in the space of a foot pitched and rolled so: forward and down for a toe-down foot.
       const p = THREE.MathUtils.degToRad(pitch), r = THREE.MathUtils.degToRad(roll);
-      down.set(Math.sin(r), -Math.cos(r) * Math.cos(p), Math.cos(r) * Math.sin(p));
-      let best: THREE.Vector3 | null = null, most = -Infinity;
-      for (const point of points) {
-        const d = point.dot(down);
-        if (d > most) [most, best] = [d, point];
-      }
-      if (best) chosen.add(best);
+      downs.push(new THREE.Vector3(Math.sin(r), -Math.cos(r) * Math.cos(p), Math.cos(r) * Math.sin(p)));
     }
   }
-  return [...chosen];
+  return lowestAlong(boneVertices(foot, meshes), downs);
 }
 
 /**
@@ -169,9 +241,10 @@ function footContacts(foot: THREE.Bone, meshes: readonly THREE.SkinnedMesh[]): T
  * position its rest world offset from its parent, so it stays where it was; the rest is the bones' own (node) rest,
  * which for our bodies is their bind (Task 2). Each skeleton the meshes use then has its inverse bind matrices rebuilt
  * from those rest places, and each mesh is bound to it again, keeping its bind matrix, so the rest mesh is unchanged.
- * Each foot's contact points are measured from the meshes (footContacts). Last, Body's position is stored in hip
- * heights, as retargeted clips hold it (ruling R15), so a mixer blending a clip with the rest blends one unit: the
- * body stands at its rest once applyHip has run. The body's 23 joints must hang as PARENT has them (the feet from the
+ * Each foot's contact points and heel points are measured from the meshes (footContacts, heelContacts), and so are
+ * the body's, each of BODY_BONES that has flesh (ruling R20: of its vertices, BODY_SHARE's, the lowest at each of
+ * BODY_TILTS). Last, Body's position is stored in hip heights, as retargeted clips hold it (ruling R15), so a mixer
+ * blending a clip with the rest blends one unit: the body stands at its rest once applyHip has run. The body's 23 joints must hang as PARENT has them (the feet from the
  * lower legs), or it throws.
  */
 export function normaliseRig(root: THREE.Object3D, meshes: readonly THREE.SkinnedMesh[]): HumanRig {
@@ -202,14 +275,18 @@ export function normaliseRig(root: THREE.Object3D, meshes: readonly THREE.Skinne
   for (const m of meshes) m.bind(m.skeleton, m.bindMatrix);
 
   const feet = (['L', 'R'] as const).map((side): HumanFoot => {
-    const foot = bones.get(`Foot${side}`)!;
-    return { upper: bones.get(`UpperLeg${side}`)!, lower: bones.get(`LowerLeg${side}`)!, foot, contacts: footContacts(foot, meshes) };
+    const foot = bones.get(`Foot${side}`)!, lower = bones.get(`LowerLeg${side}`)!;
+    return { upper: bones.get(`UpperLeg${side}`)!, lower, foot, contacts: footContacts(foot, meshes), heel: heelContacts(lower, foot, meshes) };
   });
+  const contacts = BODY_BONES.map((name): HumanContact => {
+    const b = bones.get(name)!;
+    return { bone: b, points: lowestAlong(boneVertices(b, meshes, BODY_SHARE), BODY_TILTS) };
+  }).filter((c) => c.points.length > 0); // a bone no vertex follows most (Bram's Body) has no flesh to rest on
   const body = bones.get('Body')!;
   const hipHeight = body.getWorldPosition(new THREE.Vector3()).y;
   body.position.divideScalar(hipHeight);
   root.updateMatrixWorld(true);
-  return { root, bones, hipHeight, feet };
+  return { root, bones, hipHeight, feet, body: contacts };
 }
 
 /**
@@ -379,9 +456,10 @@ export function retargetClip(clip: THREE.AnimationClip, src: SourceRig, map: Joi
  * Gives a body its own hip height: Body.position, which the retargeted clips and the normalised rest both hold in hip
  * heights (ruling R15), is multiplied by rig.hipHeight.
  *
- * A body's frame is, in this order and exactly once each: the mixer update, then applyHip, then groundFeet. The update
- * writes Body's position afresh, in hip heights, from the frame's clips; applyHip scales that, and groundFeet's plant
- * (ruling R16) lowers it, both on top of this frame's mixer output only, so neither leaks into the next frame. So a
+ * A body's frame is, in this order and exactly once each: the mixer update, then applyHip, then groundBody (skipped
+ * for a body the game places in the air: ruling R21). The update writes Body's position afresh, in hip heights, from
+ * the frame's clips; applyHip scales that, and groundBody's raise (ruling R20) and plant (ruling R16) move it, all on
+ * top of this frame's mixer output only, so none leaks into the next frame. So a
  * retargeted clip must drive Body every frame, and a second call of either would apply it twice. For the same reason,
  * start a clip on the body (its first clipAction().play()) before the frame's applyHip, never after it: the mixer keeps
  * the value Body has when the clip is first bound as the rest it blends with. Allocates nothing.
@@ -390,7 +468,7 @@ export function applyHip(rig: HumanRig): void {
   rig.bones.get('Body')!.position.multiplyScalar(rig.hipHeight);
 }
 
-// groundFeet's scratch, made once: it runs every frame for every person, so it makes nothing.
+// groundBody's scratch, made once: it runs every frame for every person, so it makes nothing.
 const _toRoot = new THREE.Matrix4();
 const _hip = new THREE.Vector3(), _knee = new THREE.Vector3(), _ankle = new THREE.Vector3(), _target = new THREE.Vector3();
 const _up = new THREE.Vector3(), _toHip = new THREE.Vector3(), _toAnkle = new THREE.Vector3(), _axis = new THREE.Vector3();
@@ -400,7 +478,7 @@ const _position = new THREE.Vector3(), _scale = new THREE.Vector3();
 const _upper = new THREE.Quaternion(), _lower = new THREE.Quaternion(), _foot = new THREE.Quaternion();
 const _parent = new THREE.Quaternion(), _turn = new THREE.Quaternion();
 
-/** The most groundFeet's plant lowers Body, in the root's units (metres): a body both of whose feet float (ruling R16). */
+/** The most groundBody's plant lowers Body, in the root's units (metres): a body both of whose feet float (ruling R16). */
 const PLANT_MAX = 0.06;
 /** How near a leg may come to straight, or folded shut, in metres of hip-to-ankle reach, before the IK gives up. */
 const REACH_MARGIN = 1e-5;
@@ -413,6 +491,19 @@ function lowestContact(f: HumanFoot): number {
   let low = Infinity;
   for (let i = 0; i < f.contacts.length; i++) {
     const y = _point.copy(f.contacts[i]).applyMatrix4(f.foot.matrixWorld).applyMatrix4(_toRoot).y;
+    if (y < low) low = y;
+  }
+  return low;
+}
+
+/**
+ * The lowest of a foot's heel points (HumanFoot.heel), as y in the root's space: Infinity for a foot with none. Its
+ * shin's world matrix must be up to date (lowestContact sees to it).
+ */
+function lowestHeel(f: HumanFoot): number {
+  let low = Infinity;
+  for (let i = 0; i < f.heel.length; i++) {
+    const y = _point.copy(f.heel[i]).applyMatrix4(f.lower.matrixWorld).applyMatrix4(_toRoot).y;
     if (y < low) low = y;
   }
   return low;
@@ -463,9 +554,12 @@ function pitchFoot(f: HumanFoot): void {
   }
 }
 
-/** One leg of groundFeet. */
+/**
+ * One leg of groundBody's lift pass: a foot whose lowest contact point or heel point is below the ground is raised by
+ * the deficit, by a two-bone IK; one out of reach is pitched instead (pitchFoot), by its contact points alone.
+ */
 function groundFoot(f: HumanFoot, root: THREE.Object3D): void {
-  const low = lowestContact(f);
+  const low = Math.min(lowestContact(f), lowestHeel(f));
   if (!(low < 0)) return; // on or above the ground, or no contact points: untouched
   // The leg's matrices are up to date (lowestContact). The ankle's target: raised by the deficit, in the root's up.
   _hip.setFromMatrixPosition(f.upper.matrixWorld);
@@ -510,11 +604,38 @@ function groundFoot(f: HumanFoot, root: THREE.Object3D): void {
 }
 
 /**
- * The plant of groundFeet: if every foot's lowest contact point is above the ground, Body is lowered along the root's
- * up by the least of them, at most PLANT_MAX, so the lower foot meets the ground. The whole body below Body is brought
- * up to date.
+ * The first pass of groundBody (ruling R20): if the lowest of the body's contact points (HumanRig.body) is below the
+ * ground, Body is raised along the root's up by that much, so it meets the ground; the whole body below Body is brought
+ * up to date. Body's world matrix, and all below it, are brought up to date first, so the mixer's are read fresh.
+ * Returns the body's room above the ground after it: the lowest contact point's height, 0 if it was raised (Infinity
+ * for a body with no contact points).
  */
-function plantBody(rig: HumanRig): void {
+function raiseBody(rig: HumanRig): number {
+  const body = rig.bones.get('Body')!;
+  body.updateWorldMatrix(true, true);
+  let low = Infinity;
+  for (let i = 0; i < rig.body.length; i++) {
+    const c = rig.body[i];
+    for (let k = 0; k < c.points.length; k++) {
+      const y = _point.copy(c.points[k]).applyMatrix4(c.bone.matrixWorld).applyMatrix4(_toRoot).y;
+      if (y < low) low = y;
+    }
+  }
+  if (!(low < 0)) return low; // on or above the ground, or no contact points: untouched
+  _up.setFromMatrixColumn(rig.root.matrixWorld, 1);
+  _target.setFromMatrixPosition(body.matrixWorld).addScaledVector(_up, -low);
+  body.position.copy(body.parent!.worldToLocal(_target));
+  body.updateWorldMatrix(false, true);
+  return 0;
+}
+
+/**
+ * The plant of groundBody: if every foot's lowest contact point is above the ground, Body is lowered along the root's
+ * up by the least of them, at most PLANT_MAX, so the lower foot meets the ground; and by no more than `room`, the
+ * body's own room above the ground (raiseBody), so the plant never puts a body lying on the ground back into it. The
+ * whole body below Body is brought up to date.
+ */
+function plantBody(rig: HumanRig, room: number): void {
   let low = Infinity;
   for (let i = 0; i < rig.feet.length; i++) {
     const y = lowestContact(rig.feet[i]);
@@ -522,27 +643,34 @@ function plantBody(rig: HumanRig): void {
     if (y < low) low = y;
   }
   if (!(low < Infinity)) return; // no contact points at all
+  const drop = Math.min(low, PLANT_MAX, room);
+  if (!(drop > 0)) return; // the body lies on the ground: the feet float, as a body lying has them
   const body = rig.bones.get('Body')!;
   _up.setFromMatrixColumn(rig.root.matrixWorld, 1);
-  _target.setFromMatrixPosition(body.matrixWorld).addScaledVector(_up, -Math.min(low, PLANT_MAX));
+  _target.setFromMatrixPosition(body.matrixWorld).addScaledVector(_up, -drop);
   body.position.copy(body.parent!.worldToLocal(_target));
   body.updateWorldMatrix(false, true);
 }
 
 /**
- * Keeps a body's feet on the ground (rulings R13 and R16): run it each frame after applyHip, as applyHip's contract
- * says. The ground is the root's y = 0, and each foot is measured by its lowest contact point (HumanFoot.contacts).
+ * Keeps a body out of the ground and its feet on it (rulings R13, R16 and R20): run it each frame after applyHip, as
+ * applyHip's contract says, unless the motion's ground mode is 'off' (motions.ts, ruling R21). The ground is the root's
+ * y = 0. The body is measured by its contact points (HumanRig.body), and each foot by its lowest contact point
+ * (HumanFoot.contacts) and heel point (HumanFoot.heel).
  *
- * With `plant` (every motion but the airborne ones: jump, fall, roll, climb), a body whose feet both float is first
- * lowered by the lower foot's height, at most PLANT_MAX, so that foot meets the ground. Then, always, each foot still
- * below the ground is lifted by that much with a two-bone IK on its thigh and shin: the knee bends about its own hinge,
- * the leg swings at the hip, and the foot keeps its world turn, so it rises whole. A leg that can't reach (near
- * straight) pitches its foot about the ankle instead, until its lowest point meets the ground. A foot on or above the
- * ground is left as it is. It brings the matrices it moves up to date itself. Allocates nothing.
+ * First, always, a body any of whose flesh but the shins and feet is below the ground (lying, fallen, rolling,
+ * kneeling) is raised by the deficit, so it lies on the ground, not in it (raiseBody). With `plant` (every motion whose ground mode is
+ * 'plant', motions.ts: all but the airborne ones), a body whose feet both float is then lowered by the lower foot's
+ * height, at most PLANT_MAX and never into the ground, so that foot meets it. Then, always, each foot still below
+ * the ground, by its contact points or its heel points (HumanFoot.heel), is lifted by that much with a two-bone IK on
+ * its thigh and shin: the knee bends about its own hinge, the leg swings at the hip, and the foot keeps its world turn,
+ * so it rises whole. A leg that can't reach (near straight) pitches its foot about the ankle instead, until its lowest
+ * point meets the ground. A foot on or above the ground is left as it is. It brings the matrices it moves up to date itself. Allocates nothing.
  */
-export function groundFeet(rig: HumanRig, plant: boolean): void {
+export function groundBody(rig: HumanRig, plant: boolean): void {
   rig.root.updateWorldMatrix(true, false);
   _toRoot.copy(rig.root.matrixWorld).invert();
-  if (plant) plantBody(rig);
+  const room = raiseBody(rig);
+  if (plant) plantBody(rig, room);
   for (let i = 0; i < rig.feet.length; i++) groundFoot(rig.feet[i], rig.root);
 }

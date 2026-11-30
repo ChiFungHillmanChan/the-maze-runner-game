@@ -9,10 +9,11 @@ import { PACK_MAP, retargetClip, sourceRig, type JointMap } from './rig';
 //   - ual: Quaternius' Universal Animation Library 1 and 2 (CC0, the free Standard downloads), packed into
 //     public/humans/motions/ual.glb by scripts/pack-motions.mjs.
 // Where the pack and the library both have a motion, the library's is taken: its mannequin is built as a real body is,
-// as ours are (an ankle 10 cm up, a hip height of half its height), so its clips sit on Bram with little for groundFeet
+// as ours are (an ankle 10 cm up, a hip height of half its height), so its clips sit on Bram with little for groundBody
 // to mend. Measured on Bram, the worst ground mend a clip needs: the library's Walk_Loop 0.4 cm below the ground and
 // 0.8 cm above it, the pack's Walk 8.9 cm below and 4.8 cm above; its Idle_Loop 1.2 cm below, the pack's Idle 2.3 cm
-// above. The pack's is kept where the library's is another motion (noted at each), and where only it has one.
+// above. The pack's is kept where the library's is another motion (noted at each), and where only it has one: 10 of
+// its 17 clips.
 //
 // Left out, since only the library's paid parts have them (ruling R11, "no payment for now"): strafeL, strafeR, crawl
 // and hoe.
@@ -20,7 +21,10 @@ import { PACK_MAP, retargetClip, sourceRig, type JointMap } from './rig';
 /** What kind of motion it is: done standing in place, moving about, working, or hurt. */
 export type MotionKind = 'stand' | 'move' | 'work' | 'hurt';
 
-/** One motion: its name, where its clip comes from and which clip, whether it repeats, its kind, and its plant. */
+/** How a motion's frames are grounded (Motion.ground). */
+export type GroundMode = 'plant' | 'lift' | 'off';
+
+/** One motion: its name, where its clip comes from and which clip, whether it repeats, its kind, and its ground mode. */
 interface Motion<From extends 'pack' | 'code' | 'ual', Clip extends string> {
   readonly name: string;
   readonly from: From;
@@ -30,74 +34,79 @@ interface Motion<From extends 'pack' | 'code' | 'ual', Clip extends string> {
   readonly loop: boolean;
   readonly kind: MotionKind;
   /**
-   * groundFeet's plant (rulings R16 and R17): whether a body whose feet both float is lowered onto the ground. Off for
-   * the motions whose feet leave it, which must stay up: jump, fall, roll, climb, and the flights of jog, sprint and
-   * carryRun. On for every other, the deaths too, since they end on the ground.
+   * How a frame grounds the body after applyHip (rulings R16, R17 and R21; rig.ts groundBody):
+   *   - 'plant': groundBody(rig, true), which also lowers a body whose feet both float onto the ground. Every motion
+   *     whose feet stay on it, the deaths too, since they end on the ground.
+   *   - 'lift': groundBody(rig, false), which keeps the body and the feet out of the ground but lowers nothing, for the
+   *     motions whose feet leave it, which must stay up: jump, roll, climb, and the flights of jog, sprint and carryRun.
+   *   - 'off': no groundBody at all, for a body the game places in the air: fall, whose legs hang below it.
    */
-  readonly plant: boolean;
+  readonly ground: GroundMode;
 }
 
 type LibraryEntry = Motion<'pack' | 'ual', string> | Motion<'code', CodeClipName>;
 
 export const MOTION_LIBRARY = [
   // Stand.
-  { name: 'idle', from: 'ual', clip: 'Idle_Loop', loop: true, kind: 'stand', plant: true },
-  { name: 'lookAround', from: 'code', clip: 'lookAround', loop: true, kind: 'stand', plant: true },
+  { name: 'idle', from: 'ual', clip: 'Idle_Loop', loop: true, kind: 'stand', ground: 'plant' },
+  { name: 'lookAround', from: 'code', clip: 'lookAround', loop: true, kind: 'stand', ground: 'plant' },
   // The library's talk (gestures and weight shifts on its own idle), not the code clip's nods over the pack's Idle.
-  { name: 'talk', from: 'ual', clip: 'Idle_Talking_Loop', loop: true, kind: 'stand', plant: true },
-  { name: 'wave', from: 'code', clip: 'wave', loop: true, kind: 'stand', plant: true },
-  { name: 'point', from: 'code', clip: 'point', loop: true, kind: 'stand', plant: true },
-  { name: 'cheer', from: 'pack', clip: 'Victory', loop: true, kind: 'stand', plant: true },
-  { name: 'defeat', from: 'pack', clip: 'Defeat', loop: true, kind: 'stand', plant: true },
+  { name: 'talk', from: 'ual', clip: 'Idle_Talking_Loop', loop: true, kind: 'stand', ground: 'plant' },
+  { name: 'wave', from: 'code', clip: 'wave', loop: true, kind: 'stand', ground: 'plant' },
+  { name: 'point', from: 'code', clip: 'point', loop: true, kind: 'stand', ground: 'plant' },
+  { name: 'cheer', from: 'pack', clip: 'Victory', loop: true, kind: 'stand', ground: 'plant' },
+  { name: 'defeat', from: 'pack', clip: 'Defeat', loop: true, kind: 'stand', ground: 'plant' },
   // The library's three sitting clips, one sit: down (ending in its sit), sat, up (ending in its idle). The seat on
   // Bram is 0.456 m, a chair's height.
-  { name: 'sitDown', from: 'ual', clip: 'Sitting_Enter', loop: false, kind: 'stand', plant: true },
-  { name: 'sit', from: 'ual', clip: 'Sitting_Idle_Loop', loop: true, kind: 'stand', plant: true },
-  { name: 'standUp', from: 'ual', clip: 'Sitting_Exit', loop: false, kind: 'stand', plant: true },
-  // The pack's three fighting clips, which no listed motion takes, so that all 17 of the pack's clips stay at hand.
-  { name: 'punch', from: 'pack', clip: 'Punch', loop: false, kind: 'stand', plant: true },
-  { name: 'swordSlash', from: 'pack', clip: 'SwordSlash', loop: false, kind: 'stand', plant: true },
-  { name: 'shoot', from: 'pack', clip: 'Shoot_OneHanded', loop: false, kind: 'stand', plant: true },
+  { name: 'sitDown', from: 'ual', clip: 'Sitting_Enter', loop: false, kind: 'stand', ground: 'plant' },
+  { name: 'sit', from: 'ual', clip: 'Sitting_Idle_Loop', loop: true, kind: 'stand', ground: 'plant' },
+  { name: 'standUp', from: 'ual', clip: 'Sitting_Exit', loop: false, kind: 'stand', ground: 'plant' },
+  // The pack's three fighting clips, which no listed motion takes, so that every pack clip the library doesn't
+  // supersede stays at hand: the library uses 10 of the pack's 17 clips (Idle, Walk, Run, Walk_Carry, Roll, SitDown and
+  // StandUp give way to the library's).
+  { name: 'punch', from: 'pack', clip: 'Punch', loop: false, kind: 'stand', ground: 'plant' },
+  { name: 'swordSlash', from: 'pack', clip: 'SwordSlash', loop: false, kind: 'stand', ground: 'plant' },
+  { name: 'shoot', from: 'pack', clip: 'Shoot_OneHanded', loop: false, kind: 'stand', ground: 'plant' },
 
   // Move.
-  { name: 'walk', from: 'ual', clip: 'Walk_Loop', loop: true, kind: 'move', plant: true },
+  { name: 'walk', from: 'ual', clip: 'Walk_Loop', loop: true, kind: 'move', ground: 'plant' },
   // Walk played backwards: built over the library's own walk (OVER_LIBRARY), whichever source that is.
-  { name: 'walkBack', from: 'code', clip: 'walkBack', loop: true, kind: 'move', plant: true },
-  { name: 'jog', from: 'ual', clip: 'Jog_Fwd_Loop', loop: true, kind: 'move', plant: false },
-  { name: 'sprint', from: 'ual', clip: 'Sprint_Loop', loop: true, kind: 'move', plant: false },
-  { name: 'crouchIdle', from: 'ual', clip: 'Crouch_Idle_Loop', loop: true, kind: 'move', plant: true },
+  { name: 'walkBack', from: 'code', clip: 'walkBack', loop: true, kind: 'move', ground: 'plant' },
+  { name: 'jog', from: 'ual', clip: 'Jog_Fwd_Loop', loop: true, kind: 'move', ground: 'lift' },
+  { name: 'sprint', from: 'ual', clip: 'Sprint_Loop', loop: true, kind: 'move', ground: 'lift' },
+  { name: 'crouchIdle', from: 'ual', clip: 'Crouch_Idle_Loop', loop: true, kind: 'move', ground: 'plant' },
   // The library's crouched walk, not the code clip's Walk bent by IK: the code clip's feet sink 13 cm on Bram.
-  { name: 'crouchWalk', from: 'ual', clip: 'Crouch_Fwd_Loop', loop: true, kind: 'move', plant: true },
+  { name: 'crouchWalk', from: 'ual', clip: 'Crouch_Fwd_Loop', loop: true, kind: 'move', ground: 'plant' },
   // The pack's: the library's jumps without root motion leave the pelvis at standing height.
-  { name: 'jump', from: 'pack', clip: 'Jump', loop: false, kind: 'move', plant: false },
-  { name: 'roll', from: 'ual', clip: 'Roll', loop: false, kind: 'move', plant: false },
-  { name: 'climb', from: 'ual', clip: 'ClimbUp_1m', loop: false, kind: 'move', plant: false },
+  { name: 'jump', from: 'pack', clip: 'Jump', loop: false, kind: 'move', ground: 'lift' },
+  { name: 'roll', from: 'ual', clip: 'Roll', loop: false, kind: 'move', ground: 'lift' },
+  { name: 'climb', from: 'ual', clip: 'ClimbUp_1m', loop: false, kind: 'move', ground: 'lift' },
   // The library's jump, held in the air.
-  { name: 'fall', from: 'ual', clip: 'Jump_Loop', loop: true, kind: 'move', plant: false },
+  { name: 'fall', from: 'ual', clip: 'Jump_Loop', loop: true, kind: 'move', ground: 'off' },
 
   // Work.
   // The library's axe swung at a trunk, not the code clip's overhead chop.
-  { name: 'chop', from: 'ual', clip: 'TreeChopping_Loop', loop: true, kind: 'work', plant: true },
-  { name: 'dig', from: 'code', clip: 'dig', loop: true, kind: 'work', plant: true },
-  { name: 'plant', from: 'ual', clip: 'Farm_PlantSeed', loop: true, kind: 'work', plant: true },
-  { name: 'harvest', from: 'ual', clip: 'Farm_Harvest', loop: true, kind: 'work', plant: true },
-  { name: 'water', from: 'ual', clip: 'Farm_Watering', loop: true, kind: 'work', plant: true },
+  { name: 'chop', from: 'ual', clip: 'TreeChopping_Loop', loop: true, kind: 'work', ground: 'plant' },
+  { name: 'dig', from: 'code', clip: 'dig', loop: true, kind: 'work', ground: 'plant' },
+  { name: 'plant', from: 'ual', clip: 'Farm_PlantSeed', loop: true, kind: 'work', ground: 'plant' },
+  { name: 'harvest', from: 'ual', clip: 'Farm_Harvest', loop: true, kind: 'work', ground: 'plant' },
+  { name: 'water', from: 'ual', clip: 'Farm_Watering', loop: true, kind: 'work', ground: 'plant' },
   // The pack's: it reaches down to 0.65 m on Bram, the library's PickUp_Table only to a table's 0.84.
-  { name: 'pickUp', from: 'pack', clip: 'PickUp', loop: true, kind: 'work', plant: true },
-  { name: 'carry', from: 'ual', clip: 'Walk_Carry_Loop', loop: true, kind: 'work', plant: true },
-  { name: 'carryRun', from: 'pack', clip: 'Run_Carry', loop: true, kind: 'work', plant: false },
-  { name: 'push', from: 'ual', clip: 'Push_Loop', loop: true, kind: 'work', plant: true },
-  { name: 'drink', from: 'ual', clip: 'Consume', loop: true, kind: 'work', plant: true },
+  { name: 'pickUp', from: 'pack', clip: 'PickUp', loop: true, kind: 'work', ground: 'plant' },
+  { name: 'carry', from: 'ual', clip: 'Walk_Carry_Loop', loop: true, kind: 'work', ground: 'plant' },
+  { name: 'carryRun', from: 'pack', clip: 'Run_Carry', loop: true, kind: 'work', ground: 'lift' },
+  { name: 'push', from: 'ual', clip: 'Push_Loop', loop: true, kind: 'work', ground: 'plant' },
+  { name: 'drink', from: 'ual', clip: 'Consume', loop: true, kind: 'work', ground: 'plant' },
 
   // Hurt.
   // The pack's: a whole flinch, from standing back to standing; the library's Hit_Chest starts at the flinch's height.
-  { name: 'hurt', from: 'pack', clip: 'RecieveHit', loop: false, kind: 'hurt', plant: true },
+  { name: 'hurt', from: 'pack', clip: 'RecieveHit', loop: false, kind: 'hurt', ground: 'plant' },
   // The one fall forward, face down; the library's falls are both backwards.
-  { name: 'dieForward', from: 'pack', clip: 'Death', loop: false, kind: 'hurt', plant: true },
-  { name: 'dieBack', from: 'ual', clip: 'Death01', loop: false, kind: 'hurt', plant: true },
+  { name: 'dieForward', from: 'pack', clip: 'Death', loop: false, kind: 'hurt', ground: 'plant' },
+  { name: 'dieBack', from: 'ual', clip: 'Death01', loop: false, kind: 'hurt', ground: 'plant' },
   // Knocked down onto the back and held there: the pose getUp starts from.
-  { name: 'lie', from: 'ual', clip: 'Hit_Knockback', loop: false, kind: 'hurt', plant: true },
-  { name: 'getUp', from: 'ual', clip: 'LayToIdle', loop: false, kind: 'hurt', plant: true },
+  { name: 'lie', from: 'ual', clip: 'Hit_Knockback', loop: false, kind: 'hurt', ground: 'plant' },
+  { name: 'getUp', from: 'ual', clip: 'LayToIdle', loop: false, kind: 'hurt', ground: 'plant' },
 ] as const satisfies readonly LibraryEntry[];
 
 /** A motion of the library, by name. */
