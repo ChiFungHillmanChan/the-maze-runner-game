@@ -77,3 +77,8 @@ test('stage 3: no forecast beat; the map tube, the newcomers and the count follo
   expect(at).toBeGreaterThanOrEqual(0);
   expect(ids.slice(at + 1, at + 4)).toEqual(['maptube', 'newcomers', 'count']);
 });
+
+test('stage 4: the twenty-first follows the count', () => {
+  const ids = makeBeats().map((b) => b.id);
+  expect(ids.slice(ids.indexOf('count'), ids.indexOf('count') + 2)).toEqual(['count', 'twentyfirst']);
+});

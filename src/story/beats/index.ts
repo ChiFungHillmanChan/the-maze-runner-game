@@ -5,6 +5,7 @@ import { countBeat } from './count';
 import { makeFeatBeats } from './feats';
 import { makeFinalBeats } from './final';
 import { makeFireBeats } from './fire';
+import { twentyFirstBeat } from './husks';
 import { maptubeBeat } from './maptube';
 import { newcomersBeat } from './newcomers';
 import { makeOpeningBeats } from './opening';
@@ -14,7 +15,7 @@ import { makeWhisperBeats } from './whisper';
 /** Every beat of the story, in the order they are stepped. The feats come last, to see what every other beat did. */
 export function makeBeats(): Beat[] {
   return [
-    ...makeOpeningBeats(), ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(), countBeat(), ...makeWhisperBeats(),
+    ...makeOpeningBeats(), ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(), countBeat(), twentyFirstBeat(), ...makeWhisperBeats(),
     ...makeFireBeats(), ...makeFinalBeats(), ...makeFeatBeats(),
   ];
 }
