@@ -1,6 +1,6 @@
 # The Maze of Forgotten Names: the whole-game redesign (design)
 
-Date: 2026-11-30. Status: draft, waiting for the owner's approval. Merged the same day with the parked missions and endings design of 2026-11-28.
+Date: 2026-11-30. Status: approved by the owner on 2026-11-30. Merged the same day with the parked missions and endings design of 2026-11-28.
 
 This document turns Shiftwall into **The Maze of Forgotten Names** (Chinese title 《忘名迷宮》). It takes in the parts of the parked missions and endings design of 2026-11-28 (`2026-11-28-missions-and-endings-design.md`) that still fit, such as the mission board, the mission graph and failure missions, and drops the rest. Section 16 lists what came across and what was dropped. It leaves the UI/UX direction (Lantern & Paper, `2026-11-29-uiux-lantern-paper-design.md`) and the graphics work as they are.
 
