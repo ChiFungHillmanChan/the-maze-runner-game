@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config';
 import { BASE_PROPS, SPAWN } from '../../core/baseLayout';
-import type { At, CamKey, Scene, SceneCue, YouKey } from '../scene';
+import { FACE_UP, type At, type CamKey, type Scene, type SceneCue, type YouKey } from '../scene';
 import type { SceneId } from '../ids';
 
 // The opening's two scenes (beats 1 and 2): the trailer in the rising cage, and the arrival on the grass. Both are
@@ -187,6 +187,49 @@ const TOOL_DOWN = 9.8;
 const ROOK_SETS_OFF = 11.2;
 const ROOK_PACE = 1.8;
 const ROOK_SPEAKS = 22;
+/** Rook's place, this far ahead of the watchers' front row; and where he stops, this far in front of you on the hand-back spot. */
+const ROOK_AHEAD = 1.2;
+const ROOK_STOPS = 2.2;
+const ROOK_AT_YOU: At = spawnAt(ROOK_STOPS);
+/**
+ * When Rook reaches you: his walk is straight along the line through the hand-back spot (both his place and his stop
+ * are on it), WATCH_DIST from the hatch's middle less his place ahead of the row and his stop in front of you, at his
+ * pace. A test checks it against the scene's own walk.
+ */
+const ROOK_REACHES_YOU = ROOK_SETS_OFF + (WATCH_DIST - ROOK_AHEAD - ROOK_STOPS) / ROOK_PACE;
+/** The third camera eases from the chase behind you to the talk's framing over this long, ending as Rook reaches you. */
+const TO_TALK = 3;
+
+/**
+ * The talk's own framing (game/chase ChaseRig.talk, from CONFIG.CHASE as it computes it: a scene never imports the
+ * game): you at `you` turned to `partner`, the camera `talk.arm` m back from you and `talk.right` m to your right, at the
+ * standing eye, on the partner's eyes. Both are in the rim's frame, where a quarter turn clockwise of the way (fwd,
+ * right) is (−right, fwd). Rook's talk opens as the arrival ends, so its first frame is the scene's last (R12).
+ */
+function talkFraming(t: number, you: At, partner: At): CamKey {
+  const fwd = (partner.fwd ?? 0) - (you.fwd ?? 0), right = (partner.right ?? 0) - (you.right ?? 0), len = Math.hypot(fwd, right);
+  const df = fwd / len, dr = right / len, { arm, right: aside } = CONFIG.CHASE.talk;
+  return {
+    t,
+    eye: { ref: RIM, fwd: (you.fwd ?? 0) - df * arm - dr * aside, right: (you.right ?? 0) - dr * arm + df * aside, up: CONFIG.PLAYER.eye },
+    look: { ref: RIM, fwd: partner.fwd, right: partner.right, up: FACE_UP.stand },
+  };
+}
+
+/**
+ * The arrival's third camera: the chase behind each "you" key through your turn to the watchers, held there while Rook
+ * walks over, then eased round to the talk's framing of you and him as he reaches you, and held on it to the end.
+ */
+const ARRIVAL_THIRD_CAMERA: readonly CamKey[] = (() => {
+  const behind = ARRIVAL_YOU.slice(0, -1).map(([k, down]) => chaseBehind(k, down));
+  const turned = behind[behind.length - 1];
+  return [
+    ...behind,
+    { ...turned, t: ROOK_REACHES_YOU - TO_TALK },
+    talkFraming(ROOK_REACHES_YOU, FACING_WATCHERS, ROOK_AT_YOU),
+    talkFraming(ARRIVAL_LENGTH, FACING_WATCHERS, ROOK_AT_YOU),
+  ];
+})();
 
 const arrival: Scene = {
   id: 'arrival',
@@ -194,7 +237,7 @@ const arrival: Scene = {
   letterbox: true,
   // Rook stands in front of the watchers, with two more who have a word; the rest of the watchers come from the beat's site.
   cast: [
-    { who: 'rook', at: watcherAt(0, 1.2) },
+    { who: 'rook', at: watcherAt(0, ROOK_AHEAD) },
     { who: 'mara', at: watcherAt(-2.5, 1) },
     { who: 'kit', at: watcherAt(2.5, 1) },
   ],
@@ -210,7 +253,7 @@ const arrival: Scene = {
   marks: [
     // He puts his tool down, and walks over to stand an arm's length and a bit from the newcomer, facing them.
     { who: 'rook', t: TOOL_DOWN, motion: 'pickUp' },
-    { who: 'rook', t: ROOK_SETS_OFF, to: spawnAt(2.2), speed: ROOK_PACE, then: 'talk', face: spawnAt() },
+    { who: 'rook', t: ROOK_SETS_OFF, to: ROOK_AT_YOU, speed: ROOK_PACE, then: 'talk', face: spawnAt() },
   ],
   lines: [
     { t: 1.4, who: 'you', text: 'Sky. And nobody at the edge.' },
@@ -227,7 +270,7 @@ const arrival: Scene = {
     { t: 6.8, kind: 'sound', id: 'murmur', at: watcherAt() },
   ],
   endAt: FACING_WATCHERS,
-  third: { you: ARRIVAL_YOU.map(([k]) => k), camera: ARRIVAL_YOU.map(([k, down]) => chaseBehind(k, down)) },
+  third: { you: ARRIVAL_YOU.map(([k]) => k), camera: ARRIVAL_THIRD_CAMERA },
 };
 
 export const OPENING_SCENES: Partial<Record<SceneId, Scene>> = { trailer, arrival };

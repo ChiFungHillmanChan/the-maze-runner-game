@@ -1,13 +1,14 @@
 import { expect, test } from 'vitest';
 import * as THREE from 'three';
 import { CONFIG } from '../../src/config';
-import { ARM, PIVOT_Y } from '../../src/game/chase';
+import { ARM, ChaseRig, PIVOT_Y } from '../../src/game/chase';
 import { storyCage } from '../../src/game/cutscene';
 import { CageView, propParts } from '../../src/render/base';
 import { BASE_PROPS, BASE_SOLIDS, SPAWN } from '../../src/core/baseLayout';
 import { buildLayout } from '../../src/core/layout';
-import { edgeBox } from '../../src/core/wallBoxes';
+import { edgeBox, segmentEntry } from '../../src/core/wallBoxes';
 import { CAST, type NpcId } from '../../src/people/cast';
+import { VIEW_FOV } from '../../src/render/scene';
 import { SHAFT_DEPTH, SHAFT_SIDE } from '../../src/render/shaft';
 import { placeSpot } from '../../src/people/places';
 import type { NpcPose } from '../../src/people/routine';
@@ -18,7 +19,7 @@ import { runBeats } from '../../src/story/beats';
 import { TOUR_AGAIN_LINE, TOUR_AGAIN_REACH, TOUR_DONE, makeOpeningBeats } from '../../src/story/beats/opening';
 import { F, mission } from '../../src/story/ids';
 import { missionStatus } from '../../src/story/missions';
-import { checkScene, sceneEnd, sceneFrame, type AnchorCtx, type Scene, type SceneProbe } from '../../src/story/scene';
+import { FACE_UP, checkScene, sceneEnd, sceneFrame, type AnchorCtx, type Scene, type SceneFrame, type SceneProbe } from '../../src/story/scene';
 import { OPENING_SCENES } from '../../src/story/scenes/opening';
 import { migrateStory, newStory } from '../../src/story/state';
 import { TOUR_STOPS } from '../../src/story/tour';
@@ -346,13 +347,41 @@ test('the arrival in third person never walks your body through the car\'s iron:
   expect(closest).toBeLessThan(0.5);
 });
 
-test('the arrival in third person: each camera key is the chase behind you, at play\'s own angle from the hand-back spot on, and you end on that spot facing its way', () => {
+/** Rook in the arrival: where his walk ends, and the first moment he stands there (read from the scene's own walk). */
+const rookInArrival = (A: AnchorCtx): { end: SceneFrame['actors'][number]; arrives: number } => {
+  const rook = (t: number) => sceneFrame(arrival, t, A).actors.find((a) => a.who === 'rook')!;
+  const end = rook(arrival.length), there = (t: number) => Math.hypot(rook(t).x - end.x, rook(t).z - end.z) < 1e-9;
+  // The first 0.01 s step that has him there, then halved down to the moment itself.
+  let hi = 0;
+  while (hi < arrival.length && !there(hi)) hi += 0.01;
+  let lo = hi - 0.01;
+  while (hi - lo > 1e-9) {
+    const mid = (lo + hi) / 2;
+    if (there(mid)) hi = mid;
+    else lo = mid;
+  }
+  return { end, arrives: hi };
+};
+
+test('the arrival in third person: the chase behind you to the hand-back spot, then, as Rook reaches you, the talk\'s own framing to the end; you end on the spot facing its way (R12)', () => {
   const A = anchorsOf({ crowd: [...crowdOf()] });
-  const third = arrival.third!, end = sceneEnd(arrival, A);
-  let atPlay = 0;
-  for (const { t } of third.you) {
+  const third = arrival.third!, end = sceneEnd(arrival, A), { end: rook, arrives } = rookInArrival(A);
+  // He does walk up, and reaches you a few seconds before the end, with his line to come.
+  expect(arrives).toBeGreaterThan(15);
+  expect(arrives).toBeLessThan(arrival.length - 2);
+  expect(Math.hypot(rook.x - end.x, rook.z - end.z)).toBeCloseTo(2.2, 9);
+  const rig = new ChaseRig(VIEW_FOV);
+  let behind = 0, atPlay = 0, talk = 0;
+  for (const { t } of third.camera) {
     const f = sceneFrame(arrival, t, A), cam = f.third!, you = f.you;
-    // At the pivot over your feet, from the chase's arm away, straight behind you, 13° to 35° down.
+    if (t >= arrives - 1e-6) {
+      // The talk's framing, exactly as ChaseRig.talk places it for you on the spot and Rook where he stops.
+      expect(rig.talk({ x: you.x, z: you.z, yaw: you.yaw, pitch: 0 }, CONFIG.PLAYER.eye, rook.x, rook.z, [])).toBe(true);
+      for (const k of ['x', 'y', 'z', 'lookX', 'lookY', 'lookZ', 'fov'] as const) expect(cam[k], `t ${t} ${k}`).toBeCloseTo(rig.cam[k], 9);
+      talk++;
+      continue;
+    }
+    // Before he reaches you: at the pivot over your feet, from the chase's arm away, straight behind you, 13° to 35° down.
     expect([cam.lookX, cam.lookY, cam.lookZ], `t ${t}`).toEqual([expect.closeTo(you.x, 9), expect.closeTo(you.y + PIVOT_Y, 6), expect.closeTo(you.z, 9)]);
     expect(Math.hypot(cam.x - cam.lookX, cam.y - cam.lookY, cam.z - cam.lookZ), `t ${t}`).toBeCloseTo(ARM, 6);
     const ahead = (cam.x - you.x) * Math.sin(you.yaw) - (cam.z - you.z) * Math.cos(you.yaw);
@@ -362,7 +391,8 @@ test('the arrival in third person: each camera key is the chase behind you, at p
     const down = Math.asin((cam.y - cam.lookY) / ARM) / DEG;
     expect(down, `t ${t}`).toBeGreaterThanOrEqual(CONFIG.CHASE.down - 1e-6);
     expect(down, `t ${t}`).toBeLessThanOrEqual(35 + 1e-6);
-    // From the hand-back spot on it is play's own chase, which the hand-back blends to: CHASE.back behind, 2.65 m up.
+    behind++;
+    // On the hand-back spot (turned to the watchers, and waiting there for Rook) it is play's own chase.
     if (Math.hypot(you.x - end.x, you.z - end.z) <= CONFIG.SCENES.endEye) {
       expect(Math.abs(Math.hypot(cam.x - you.x, cam.z - you.z) - CONFIG.CHASE.back), `t ${t}`).toBeLessThanOrEqual(0.01);
       expect(ahead, `t ${t}`).toBeCloseTo(-CONFIG.CHASE.back, 6);
@@ -370,12 +400,52 @@ test('the arrival in third person: each camera key is the chase behind you, at p
       atPlay++;
     }
   }
+  expect(behind).toBeGreaterThanOrEqual(6);
   expect(atPlay).toBeGreaterThanOrEqual(3);
+  expect(talk).toBeGreaterThanOrEqual(2);
+  expect(third.camera.at(-1)!.t).toBe(arrival.length); // the last key is the talk's
+  expect(third.camera.filter((k) => Math.abs(k.t - arrives) < 1e-6)).toHaveLength(1); // and it is there as he arrives
+  // No wall or prop of the base stands between you and the talk's camera, so the talk is not cut short in play.
+  const last = sceneFrame(arrival, arrival.length, A);
+  for (const b of BASE_SOLIDS) {
+    expect(segmentEntry(last.you.x, last.you.z, last.third!.x, last.third!.z, b, CONFIG.CHASE.clear)).toBe(Infinity);
+  }
   // You end on the hand-back spot, facing its way.
-  const last = sceneFrame(arrival, arrival.length, A).you;
-  expect(Math.hypot(last.x - end.x, last.y, last.z - end.z)).toBeLessThanOrEqual(CONFIG.SCENES.endEye);
-  expect(last.yaw).toBeCloseTo(end.yaw, 9);
-  expect(sceneFrame(arrival, third.you.at(-1)!.t, A).you).toEqual(last);
+  expect(Math.hypot(last.you.x - end.x, last.you.y, last.you.z - end.z)).toBeLessThanOrEqual(CONFIG.SCENES.endEye);
+  expect(last.you.yaw).toBeCloseTo(end.yaw, 9);
+  expect(sceneFrame(arrival, third.you.at(-1)!.t, A).you).toEqual(last.you);
+});
+
+test('from the moment Rook reaches you to the end, his face is in the third camera\'s frame, and its sight line clears your head (R12)', () => {
+  const A = anchorsOf({ crowd: [...crowdOf()] });
+  const { arrives } = rookInArrival(A);
+  // Your head as a round column over your feet, from 1.45 m up to its top: 0.25 m in half-width (the kit's player heads
+  // measure 0.23, hair and all: tests/render/proportions), cleared by 0.1 m. His face: FACE_UP.stand up, 0.2 m ahead of his
+  // feet (where a person's face stands, game/people FACE_AHEAD).
+  const HALF = 0.25, CLEAR = 0.1, FACE_AHEAD = 0.2, ASPECT = 16 / 9;
+  let seen = 0;
+  for (let t = arrives; t <= arrival.length + 1e-9; t += 0.05) {
+    const f = sceneFrame(arrival, t, A), cam = f.third!, you = f.you, rook = f.actors.find((a) => a.who === 'rook')!;
+    const face = new THREE.Vector3(rook.x + Math.sin(rook.yaw) * FACE_AHEAD, FACE_UP.stand, rook.z - Math.cos(rook.yaw) * FACE_AHEAD);
+    const eye = new THREE.Vector3(cam.x, cam.y, cam.z);
+    // The sight line's nearest pass to your head's middle line, in plan, where it crosses the head's height.
+    const ex = face.x - eye.x, ez = face.z - eye.z, s = Math.max(0, Math.min(1, ((you.x - eye.x) * ex + (you.z - eye.z) * ez) / (ex * ex + ez * ez)));
+    const at = eye.clone().lerp(face, s);
+    expect(at.y, `t ${t.toFixed(2)}: where it passes you`).toBeGreaterThan(you.y + 1.45);
+    expect(at.y, `t ${t.toFixed(2)}`).toBeLessThan(you.y + CONFIG.CHASE.headTop + 0.1);
+    expect(Math.hypot(at.x - you.x, at.z - you.z) - HALF, `t ${t.toFixed(2)}: the sight line to his face past your head`).toBeGreaterThanOrEqual(CLEAR);
+    // His face in the picture (16:9), and your head beside it.
+    const camera = new THREE.PerspectiveCamera(cam.fov, ASPECT, 0.1, 100);
+    camera.position.copy(eye);
+    camera.lookAt(cam.lookX, cam.lookY, cam.lookZ);
+    camera.updateMatrixWorld();
+    for (const [who, p] of [['his face', face], ['your head', new THREE.Vector3(you.x, you.y + 1.6, you.z)]] as const) {
+      const ndc = p.clone().project(camera);
+      expect(Math.max(Math.abs(ndc.x), Math.abs(ndc.y)), `t ${t.toFixed(2)}: ${who} at ${ndc.x.toFixed(2)}, ${ndc.y.toFixed(2)}`).toBeLessThan(0.95);
+    }
+    seen++;
+  }
+  expect(seen).toBeGreaterThan(20); // a few seconds of it
 });
 
 test('the arrival\'s third camera never looks through the car\'s rails or the headframe at a key, and its eye is never in a solid', () => {
