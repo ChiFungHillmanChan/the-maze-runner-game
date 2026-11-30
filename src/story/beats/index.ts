@@ -6,7 +6,10 @@ import { countBeat } from './count';
 import { makeCouncilBeats } from './council';
 import { makeExitBeats } from './exit';
 import { makeFeatBeats } from './feats';
+import { falseNameBeat } from './falseName';
 import { makeFireBeats } from './fire';
+import { gunBoxBeat } from './gunBox';
+import { gunLineBeat } from './gunLine';
 import { twentyFirstBeat } from './husks';
 import { maptubeBeat } from './maptube';
 import { memoriesBeat } from './memories';
@@ -17,9 +20,13 @@ import { makeRescueBeats } from './rescue';
 import { makeRootBeats } from './roots';
 import { makeWhisperBeats } from './whisper';
 
-/** Every beat of the story, in the order they are stepped. The feats come last, to see what every other beat did. */
+/**
+ * Every beat of the story, in the order they are stepped. The stolen-gun line comes first (stage 7), so its staging (Ivo
+ * held, then hidden) and its HUD win over every other beat's; the feats come last, to see what every other beat did.
+ */
 export function makeBeats(): Beat[] {
   return [
+    gunLineBeat(), gunBoxBeat(), falseNameBeat(),
     ...makeOpeningBeats(), ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(), countBeat(), twentyFirstBeat(), ...makeWhisperBeats(),
     ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), ...makeCouncilBeats(), ...makeExitBeats(), memoriesBeat(), oldCampBeat(), ...makeFeatBeats(),
   ];

@@ -110,12 +110,12 @@ describe('the table', () => {
 });
 
 describe('the graph rows', () => {
-  test('the memory rows, in place: after the newcomer requests, then the old camp, then the hidden five', () => {
+  test('the memory rows, in place: after the newcomer requests and the false name, then the old camp, then the hidden five', () => {
     expect(MISSIONS.filter((m) => m.kind === 'memory').map((m) => m.id)).toEqual([...MEMORY_IDS]);
     expect(MISSIONS.slice(0, 17).every((m) => m.kind === 'main')).toBe(true);
-    expect(MISSIONS.slice(17, 19).map((m) => m.kind)).toEqual(['request', 'request']);
-    expect(MISSIONS.slice(19, 38).every((m) => m.kind === 'memory')).toBe(true);
-    expect(MISSIONS[38]).toMatchObject({ id: 'oldcamp', kind: 'request' });
+    expect(MISSIONS.slice(17, 20).map((m) => m.kind)).toEqual(['request', 'request', 'request']);
+    expect(MISSIONS.slice(20, 39).every((m) => m.kind === 'memory')).toBe(true);
+    expect(MISSIONS[39]).toMatchObject({ id: 'oldcamp', kind: 'request' });
     expect(MISSIONS.slice(-5).every((m) => m.kind === 'hidden')).toBe(true);
     expect(MEMORY_DEFS.map((m) => m.id)).toEqual([...MEMORY_IDS, 'oldcamp']);
     expect(MISSIONS.at(-1)).toBe(EVERY_NAME_DEF);

@@ -14,6 +14,8 @@ export const SCENE_IDS = [
   'huskBurns', 'coreDoor', 'council', 'finalStart', 'ending',
   // The box
   'boxSet', 'boxOpen',
+  // The stolen gun
+  'wrongCode', 'gunTaken',
   // The personal stories
   'storyEwan', 'storyFen', 'storySol',
 ] as const;
@@ -55,8 +57,8 @@ export const askFlag = (npc: MemoryNpc): string => `ask.${npc}`;
 export const heldFlag = (key: MemoryNpc | 'oldcamp'): string => `held.${key}`;
 
 /**
- * The missions, in graph order: the story's seventeen, then the two newcomer requests, the nineteen memories and Hollis's
- * old camp, then the five hidden ones. A
+ * The missions, in graph order: the story's seventeen, then the two newcomer requests and the false name, the nineteen
+ * memories and Hollis's old camp, then the five hidden ones. A
  * mission is done when its flag, `mission(id)`, is set; a mission with outcomes also sets `outcomeFlag(id, outcome)`
  * beside it.
  */
@@ -65,6 +67,8 @@ export const MISSION_IDS = [
   'box', 'council', 'final', 'end',
   // The newcomer requests: open once the newcomer has come (`flag:came.<id>`).
   'meettove', 'meetarlo',
+  // Who has the false name? (stage 7): open once ending 9 is in the book.
+  'falsename',
   // The memory missions (stage 5): open once their person has asked (`flag:ask.<npc>`). Then Hollis's old camp.
   ...MEMORY_IDS, 'oldcamp',
   // The hidden missions (spec 9.6): never open, done the step their deed happens.
@@ -110,6 +114,8 @@ export const F = {
   fire: 'ewan.fire', built: 'ewan.built',
   // The box: set the day you pass the trial (stage 6)
   boxSet: 'box.set',
+  // The false name's three clues (stage 7): Mara's Husk says it, the jacket on her step, and the pause when you call her by it
+  clueHusk: 'clue.husk', clueJacket: 'clue.jacket', clueCall: 'clue.call',
   // The council
   council: 'rook.council', tomorrow: 'council.tomorrow',
 } as const;

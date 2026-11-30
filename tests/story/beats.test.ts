@@ -99,3 +99,7 @@ test('stage 4: the twenty-first follows the count', () => {
 test('stage 5: the memories and the old camp step just before the feats, last of all', () => {
   expect(makeBeats().map((b) => b.id).slice(-3)).toEqual(['memories', 'oldcamp', 'feats']);
 });
+
+test("stage 7: the stolen-gun line's beats step first, so its staging and HUD win", () => {
+  expect(makeBeats().map((b) => b.id).slice(0, 3)).toEqual(['gun.line', 'gun.box', 'false.name']);
+});

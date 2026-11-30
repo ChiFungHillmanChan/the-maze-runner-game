@@ -70,7 +70,10 @@ export type StoryUseKind =
   // Stage 5: a memory picked up and given back, and Hollis's bundle from the old camp.
   | 'memoryTake' | 'memoryGive' | 'campTake' | 'campGive'
   // Stage 6: a root wall set alight, the box opened, and the stand's three choices at the exit.
-  | 'burnRoot' | 'openBox' | 'lowerGun' | 'walkOut' | 'stayBehind';
+  | 'burnRoot' | 'openBox' | 'lowerGun' | 'walkOut' | 'stayBehind'
+  // Stage 7: a password keyed into the box, the stolen gun put down or your own Husk left standing, and the false name's
+  // jacket read and Mara called by it.
+  | 'keyBox' | 'putDown' | 'leaveAlone' | 'readJacket' | 'callLena';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }
@@ -84,7 +87,9 @@ export type StoryInput =
   | { kind: 'slam'; inBase: boolean } // Phase 3's onSlam
   | { kind: 'test'; e: TestEvent } // Phase 3's onTestResult
   /** A shot at the exit (stage 6): the left button under pointer lock, or the touch Fire button, along the look. */
-  | { kind: 'fire'; yaw: number; pitch: number };
+  | { kind: 'fire'; yaw: number; pitch: number }
+  /** The box's keypad closed (stage 7): the five letters keyed, or null when the player stepped away. */
+  | { kind: 'keyed'; code: string | null };
 
 /** Something the player can do here: where, from how far, what it says and which wins when two are in reach. */
 export interface StoryUse {
@@ -144,6 +149,10 @@ export type StoryCue =
   | { kind: 'cut' }
   /** An ordinary ending the story reaches (17, the newcomer): the game fades to its card and runs endingActions. */
   | { kind: 'ending'; n: EndingNo }
+  /** Open the box's keypad (stage 7): the story system's own, as the name entry is. It answers with a `keyed` input. */
+  | { kind: 'keypad' }
+  /** Ending 6, never shown (spec 10.6): black, one shot, the end screen (Game.lastBullet). */
+  | { kind: 'lastBullet' }
   | { kind: 'board' }; // open Phase 3's Chart House board
 
 /** Where a beat puts someone while it runs. */
