@@ -95,12 +95,14 @@ export const CONFIG = {
    * is first person, and under `bodyArm` your body is hidden. The arm comes in at once and goes out at `outSpeed` m/s; a
    * let-go orbit returns in `orbitBack` s and a scene hands back over `sceneBlend` s. The body turns at `turnRate` rad/s.
    * The lantern hangs at the right hand by the body's facing; a talk frames over the shoulder from `talk.arm` m back and
-   * `talk.right` m right; a scene's "you" walks above `sceneWalk` m/s.
+   * `talk.right` m right; a scene's "you" walks above `sceneWalk` m/s. `talk.right` is the smallest multiple of 0.05 m
+   * at which the sight line to the partner's eyes clears your head (0.23 m half-width, hair and all) by 0.1 m from the
+   * nearest talk (0.8 m) to the farthest (tests/render/proportions, R13).
    */
   CHASE: {
     back: 3.2, overHead: 0.9, headTop: 1.75, down: 13, pitchMin: -10, pitchMax: 65, clear: 0.3, minArm: 0.5,
     bodyArm: 0.7, outSpeed: 4, orbitBack: 0.35, sceneBlend: 0.6, turnRate: 12,
-    lantern: { right: 0.25, up: 1.0, ahead: 0.15 }, talk: { arm: 1.8, right: 0.55 }, sceneWalk: 0.3,
+    lantern: { right: 0.25, up: 1.0, ahead: 0.15 }, talk: { arm: 1.8, right: 1.3 }, sceneWalk: 0.3,
   },
 
   HUSK: {

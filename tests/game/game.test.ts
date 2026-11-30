@@ -2315,10 +2315,10 @@ describe('third person', () => {
     const along = Math.max(Math.hypot(pose.x - at.x, pose.z - at.z) - 0.2, 0.2);
     const look = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, Math.atan2(EYE_LINE.stand - CONFIG.PLAYER.eye, along)));
     expect(g.player.pitch).toBeCloseTo(look, 9);
-    // Over the shoulder: at the eye's height on its own 1.8 m arm, 0.55 m right, on the partner's eyes.
+    // Over the shoulder: at the eye's height on its own 1.8 m arm, 1.3 m right, on the partner's eyes.
     const c = cams.at(-1)!;
     expect(c).toMatchObject({ y: CONFIG.PLAYER.eye, lookX: pose.x, lookY: FACE_UP.stand, lookZ: pose.z, fov: VIEW_FOV });
-    expect(Math.hypot(c.x - at.x, c.z - at.z)).toBeCloseTo(Math.hypot(1.8, 0.55), 6);
+    expect(Math.hypot(c.x - at.x, c.z - at.z)).toBeCloseTo(Math.hypot(1.8, 1.3), 6);
     expect(g.rig.bodyYaw).toBeCloseTo(Math.atan2(pose.x - at.x, -(pose.z - at.z)), 9); // turned to them
     expect(g.rig.arm).toBe(arm); // the chase's own arm left as it was
     g.peopleSystem.endTalk();

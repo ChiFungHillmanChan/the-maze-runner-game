@@ -223,9 +223,10 @@ test('a placed chase hangs the hand by the body\'s facing at the player\'s feet'
   expect(rig.hand).toEqual({ x: expect.closeTo(2.15, 9), y: 1, z: expect.closeTo(1.25, 9) });
 });
 
-test('the talk frames over the shoulder: 1.8 m back, 0.55 m right, at eye height, on the partner\'s eyes', () => {
+test('the talk frames over the shoulder: 1.8 m back, talk.right (1.3 m) right, at eye height, on the partner\'s eyes', () => {
+  expect(CONFIG.CHASE.talk).toEqual({ arm: 1.8, right: 1.3 });
   expect(rig.talk(P0, 1.7, 0, -2, [])).toBe(true);
-  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(0.55, 9), 1.7, expect.closeTo(1.8, 9)]);
+  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(1.3, 9), 1.7, expect.closeTo(1.8, 9)]);
   expect([rig.cam.lookX, rig.cam.lookY, rig.cam.lookZ]).toEqual([0, FACE_UP.stand, -2]);
   expect(rig.bodyYaw).toBeCloseTo(0, 9);
   expect(rig.cam.fov).toBe(70);
@@ -235,10 +236,10 @@ test('the talk frames over the shoulder: 1.8 m back, 0.55 m right, at eye height
 test('a talk turns the body to a partner off to one side, and walls cut its arm like the chase', () => {
   expect(rig.talk(P0, 1.6, 3, 0, [])).toBe(true); // partner to the east: d = (1, 0), right of it = (0, 1)
   expect(rig.bodyYaw).toBeCloseTo(Math.PI / 2, 9);
-  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(-1.8, 9), 1.6, expect.closeTo(0.55, 9)]);
+  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(-1.8, 9), 1.6, expect.closeTo(1.3, 9)]);
   const r = fresh();
   expect(r.talk(P0, 1.7, 0, -2, [wallAt(1)])).toBe(true); // the grown wall from z 0.7: 0.7 / 1.8 of the way
-  expect([r.cam.x, r.cam.z]).toEqual([expect.closeTo((0.55 * 0.7) / 1.8, 9), expect.closeTo(0.7, 9)]);
+  expect([r.cam.x, r.cam.z]).toEqual([expect.closeTo((1.3 * 0.7) / 1.8, 9), expect.closeTo(0.7, 9)]);
   expect(fresh().talk(P0, 1.7, 0, -2, [wallAt(0.4)])).toBe(false);
 });
 
