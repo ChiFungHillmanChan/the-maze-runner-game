@@ -12,6 +12,7 @@ import * as drill from './dev/drill'; // dev only, the same way
 import { floatOffRequested } from './dev/float'; // dev only, the same way
 import { musicReader } from './dev/musicHook'; // dev only, the same way
 import * as shots from './dev/shots'; // dev only, the same way
+import { chapterSave } from './game/chapterStart';
 import { sessionBook } from './game/endingsSession';
 import { Game } from './game/Game';
 import { deathReload, type DeathReload } from './game/runFlow';
@@ -34,12 +35,15 @@ import { followTextureQuality, sessionSurfaces } from './render/gfx/surfaces';
 import { pageBankDeps, startSessionBank } from './render/gfx/textureBank';
 import { PEOPLE_FAILED, loadKit, yieldToBrowser } from './render/kitLoad';
 import { createRenderer, setChosenSource } from './render/scene';
+import { chapterPickOpen } from './story/chapters';
+import type { ChapterNo } from './story/ids';
 import { debugRequested } from './ui/controls';
 import { FpsCounter } from './ui/fpsCounter';
 import { goFullscreenLandscape } from './ui/fullscreen';
 import { GraphicsCard, GraphicsOverlay, SOFTWARE_NOTICE } from './ui/graphicsCard';
 import { createGraphicsFlow } from './ui/graphicsFlow';
 import { testedLine } from './ui/graphicsMenu';
+import { ChapterPick } from './ui/chapterPick';
 import { EndingsBookLayer } from './ui/endingsTab';
 import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName } from './ui/menus';
 import { RotateGate } from './ui/rotateGate';
@@ -213,7 +217,7 @@ const endingsBook = new EndingsBookLayer(ui);
 /** The browser's endings book for the page (spec 10.2): in memory, written through, so it outlives blocked storage. */
 const book = sessionBook(kv);
 const title = new TitleScreen(ui, {
-  newGame: (s, text) => flow.firstStart(() => enterRun(() => startRun(s, seedFromText(text) ?? randomSeed()))),
+  newGame: (s, text) => startNew(s, text),
   continueGame: (s) =>
     flow.firstStart(() => {
       const save = loadSlot(kv, s);
@@ -230,6 +234,32 @@ const title = new TitleScreen(ui, {
   settings: () => settingsPanel.open(),
   endings: () => endingsBook.show(book.get()),
 });
+/** New Game's chapter pick, over the title or the end screen it came from (spec 10.1). */
+const chapterPick = new ChapterPick(ui);
+
+/**
+ * New Game in `runSlot`, from the title or the end screen, on the seed typed (empty: a random one). Once the book holds
+ * a final ending (chapterPickOpen) the chapter pick comes first, over the screen it came from, and Back just puts it
+ * away; otherwise it is chapter 1, today's New Game. The run starts in the pick's own click (firstStart, enterRun).
+ */
+function startNew(runSlot: number, seedText: string): void {
+  const seed = seedFromText(seedText) ?? randomSeed();
+  const start = (ch: ChapterNo): void => flow.firstStart(() => enterRun(() => startChapter(runSlot, seed, ch)));
+  if (chapterPickOpen(book.get())) chapterPick.show(start, () => {});
+  else start(1);
+}
+
+/**
+ * A run in chapter `ch`: chapter 1 is a New Game (startRun writes its own start save). A later chapter's start save
+ * (chapterSave) goes into the slot first, so a death or Continue comes back to it; a refused write still starts the
+ * run from it, as Continue does.
+ */
+function startChapter(runSlot: number, seed: number, ch: ChapterNo): void {
+  if (ch === 1) return startRun(runSlot, seed);
+  const save = chapterSave(ch, seed);
+  saveSlot(kv, runSlot, save, []);
+  startRun(runSlot, seed, save);
+}
 const card = new GraphicsCard(ui);
 const overlay = new GraphicsOverlay(ui);
 /** "Entering the maze…" over the menu while a run started from it builds: see RunEntry. */
@@ -271,7 +301,7 @@ const pause = new PauseMenu(ui, {
   quit: () => toTitle(),
 });
 const end = new EndScreen(ui, {
-  newGame: () => enterRun(() => startRun(slot, seedFromText(title.seedText) ?? randomSeed())), // the slot the won run cleared
+  newGame: () => startNew(slot, title.seedText), // the slot the won run cleared
   title: () => toTitle(),
   retry: () => {
     // As the title's Continue: the run goes on from its slot's save, or where storage is blocked from the run's own.
@@ -437,6 +467,7 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   title.setStatus('');
   card.hide();
   end.hide();
+  chapterPick.hide();
   settingsPanel.hide();
   slot = runSlot;
   // The start is marked before the run builds its scene, and cleared once it is built and START_OK_MS have passed: a
