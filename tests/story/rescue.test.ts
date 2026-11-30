@@ -27,7 +27,7 @@ import { newStory, type RescueState, type StorySave } from '../../src/story/stat
 const SEED = 3;
 const world = createWorld(SEED);
 const SHUT: Pick<RunState, 'coreDoorOpen'> = { coreDoorOpen: false };
-const DAY = 16; // a runner's day from the rescue's window (15)
+const DAY = 16; // a runner's day, the rescue open
 const PASSED = 6; // the test day: a runner from day 8 on
 const R = CONFIG.RESCUE;
 const LATE = 430.5; // seconds into the day, past RESCUE.minT
@@ -648,10 +648,12 @@ describe('the dawn', () => {
     expect(missionStatus('rescue', r.people.story.flags, DAY + 2)).toBe('done');
     expect(missionStatus('forecast', r.people.story.flags, DAY + 2)).toBe('open'); // so it opens, and waits for Pell's
     expect(keptOut(r.people, 'ivo', DAY + 2)).toBe(false);
-    // Nothing gates Pell's forecast or Act 3 any more: hers comes from her day at her trust.
+    // Nothing gates Pell's forecast or Act 3 any more: both come the morning after, hers at her trust.
     r.people.trust.pell = CONFIG.TRUST.levels[1];
-    expect(pellForecastDue(r.runner, r.people, CONFIG.MAP.pellDay)).toBe(true);
-    expect(missionStatus('whisper', r.people.story.flags, CONFIG.STORY.windows.whisper)).toBe('open');
+    expect(pellForecastDue(r.runner, r.people, DAY + 2)).toBe(false);
+    expect(pellForecastDue(r.runner, r.people, DAY + 3)).toBe(true);
+    expect(missionStatus('whisper', r.people.story.flags, DAY + 2)).toBe('locked');
+    expect(missionStatus('whisper', r.people.story.flags, DAY + 3)).toBe('open');
   });
 
   test('a visit before the second dawn takes the normal path', () => {
@@ -850,12 +852,13 @@ describe("the forecast mission and Pell's gate", () => {
     const early = left.ctx(day(20, 100), cellCenter(YARD_CENTRE));
     left.step(early);
     expect(missionStatus('forecast', left.people.story.flags, 20)).toBe('open');
-    // Pell's grant (Phase 3's, on day 22 at her trust) arrives; the beat sees it and completes the mission.
+    // Pell's grant (Phase 3's, from the morning after the rescue at her trust) arrives; the beat sees it and completes the mission.
     left.people.trust.pell = CONFIG.TRUST.levels[1];
-    expect(pellForecastDue(left.runner, left.people, CONFIG.MAP.pellDay)).toBe(true);
+    expect(pellForecastDue(left.runner, left.people, 16)).toBe(false);
+    expect(pellForecastDue(left.runner, left.people, 21)).toBe(true);
     left.runner.forecast = CONFIG.MAP.forecast.pell;
-    left.step(left.ctx(day(CONFIG.MAP.pellDay, 100), cellCenter(YARD_CENTRE)));
-    expect(missionStatus('forecast', left.people.story.flags, CONFIG.MAP.pellDay)).toBe('done');
+    left.step(left.ctx(day(21, 100), cellCenter(YARD_CENTRE)));
+    expect(missionStatus('forecast', left.people.story.flags, 21)).toBe('done');
     // A forecast with the rescue still undone does not open the mission.
     const waiting = rig();
     waiting.runner.forecast = 3;
@@ -870,14 +873,15 @@ describe("the forecast mission and Pell's gate", () => {
       const people = livePeople(newPeople());
       people.trust.pell = CONFIG.TRUST.levels[1];
       const runner: RunnerSave = { passedOn: PASSED, best: 24, forecast: 0 };
-      expect(pellForecastDue(runner, people, CONFIG.MAP.pellDay), `${flag} before`).toBe(false);
+      expect(pellForecastDue(runner, people, 17), `${flag} before`).toBe(false);
       setFlag(people, flag, 16);
-      expect(pellForecastDue(runner, people, CONFIG.MAP.pellDay), flag).toBe(true);
+      expect(pellForecastDue(runner, people, 16), `${flag} the same day`).toBe(false);
+      expect(pellForecastDue(runner, people, 17), flag).toBe(true);
     }
     const home = livePeople(newPeople());
     home.trust.pell = CONFIG.TRUST.max;
     setFlag(home, F.home, 16);
-    expect(pellForecastDue({ passedOn: PASSED, best: 24, forecast: 0 }, home, CONFIG.MAP.pellDay + 5)).toBe(false);
+    expect(pellForecastDue({ passedOn: PASSED, best: 24, forecast: 0 }, home, 30)).toBe(false);
   });
 
   test('the rescue beats are in the story, with their own ids', () => {

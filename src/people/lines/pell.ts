@@ -31,10 +31,10 @@ const boardReplies: Reply[] = [
 const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal' as const }, next: 'fed', effects: [{ giveMeal: true as const }] };
 const story = { text: 'Why start the chart again when nothing has changed?', when: { notFlag: 'story.pell.1' }, next: 'cleanSheet' };
 /**
- * Her last step, the sheet handed over: at her close level, once the rescue is over and from her forecast's day
- * (MAP.pellDay), since her forecast never comes before both (people/runner pellForecastDue).
+ * Her last step, the sheet handed over: at her close level, from the morning after the rescue ended, since her
+ * forecast never comes before that (people/runner pellForecastDue).
  */
-const handWhen: Cond = { trust: [3, 3], allFlags: ['story.pell.3', mission('rescue')], days: [CONFIG.MAP.pellDay, Infinity] };
+const handWhen: Cond = { trust: [3, 3], allFlags: ['story.pell.3', mission('rescue')], since: { flag: mission('rescue'), days: 1 } };
 
 export const PELL: Script = {
   npc: 'pell',

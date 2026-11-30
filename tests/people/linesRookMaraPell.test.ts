@@ -356,11 +356,11 @@ describe('Pell', () => {
   });
 
   test('a story offer left pending never shuts out the board, by day', () => {
-    // The hand-over waits for the rescue to be over and for her forecast's day (it once came on day 12, before either).
+    // The hand-over waits for the rescue to be over, from the morning after (it once came on day 12, before either).
     const pending: [string, Record<string, number>, number, number][] = [
       ['markOffer', { 'story.pell.1': 5 }, 60, 12],
       ['checkOffer', { 'story.pell.1': 5, 'story.pell.2': 6 }, 60, 12],
-      ['handOffer', { 'story.pell.1': 5, 'story.pell.2': 6, 'story.pell.3': 7, ...done('rescue'), [F.lost]: 1 }, 90, CONFIG.MAP.pellDay],
+      ['handOffer', { 'story.pell.1': 5, 'story.pell.2': 6, 'story.pell.3': 7, ...done('rescue'), [F.lost]: 1 }, 90, 2],
     ];
     for (const [node, story, trust, day] of pending) {
       const c = ctx('pell', { trust, day, act: 3, rescue: F.lost in story ? 'lost' : 'none', flags: { ...met('pell'), ...done('firstrun'), ...story } });
@@ -520,21 +520,27 @@ describe('the final review (lane W): the rescue, true on every path (B1 Importan
     return PELL.nodes[go.next].lines.join(' ');
   };
 
-  test("Pell's last step waits until her sheet can exist: the rescue over, and her forecast's day come", () => {
+  test("Pell's last step waits until her sheet can exist: from the morning after the rescue ended", () => {
     // Before the rescue ends, however long the wait and whatever her trust.
-    for (const day of [12, CONFIG.MAP.pellDay, 30]) expect(offers(PELL, pell(day, 'none'), want), `day ${day}`).toBeNull();
+    for (const day of [12, 22, 30]) expect(offers(PELL, pell(day, 'none'), want), `day ${day}`).toBeNull();
     for (const [how, rescue, flags] of ENDS) {
       const ended = { ...flags, [mission('rescue')]: 16, [mission('forecast')]: 16 };
-      // Over, but before her day.
-      expect(offers(PELL, pell(CONFIG.MAP.pellDay - 1, rescue, ended), want), `${how}, the day before`).toBeNull();
-      // From her day, whichever way it ended.
-      for (const day of [CONFIG.MAP.pellDay, 30]) expect(reach(PELL, pell(day, rescue, ended), want), `${how}, day ${day}`).not.toBeNull();
+      // Over, but on the rescue's own day.
+      expect(offers(PELL, pell(16, rescue, ended), want), `${how}, the same day`).toBeNull();
+      // From the morning after, whichever way it ended.
+      for (const day of [17, 30]) expect(reach(PELL, pell(day, rescue, ended), want), `${how}, day ${day}`).not.toBeNull();
     }
+  });
+
+  test('the hand-over is paced by the rescue, not by the calendar: the rescue done on day 9, offered from day 10', () => {
+    const ended = { [F.found]: 9, [F.helped]: 9, [F.lost]: 9, [mission('rescue')]: 9 };
+    expect(offers(PELL, pell(9, 'lost', ended), want), 'day 9').toBeNull();
+    expect(reach(PELL, pell(10, 'lost', ended), want), 'day 10').not.toBeNull();
   });
 
   test('on a brought-home Ivo, whose forecast the board already holds, her sheet is one to check it by; on the rest, it is the forecast itself', () => {
     for (const [how, rescue, flags] of ENDS) {
-      const said = handover(pell(CONFIG.MAP.pellDay, rescue, { ...flags, [mission('rescue')]: 16, [mission('forecast')]: 16 }));
+      const said = handover(pell(17, rescue, { ...flags, [mission('rescue')]: 16, [mission('forecast')]: 16 }));
       if (how === 'brought home') {
         expect(said, how).toMatch(/already/);
         expect(said, how).not.toMatch(/as soon as it's drawn/);

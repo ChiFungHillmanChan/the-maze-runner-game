@@ -239,8 +239,8 @@ export const GRAPH: MissionGraph = missionGraph([
     hint: 'Mara\'s course rewards fast feet.',
   },
   {
-    id: 'earlyout', kind: 'hidden', chapter: 3, beat: 12, title: 'Early out', objective: 'Reach the exit door by day 30.', stars: 4,
-    where: zone('The sealed zone'), when: 'By day 30', outcomes: [], needs: [], opens: 'now',
+    id: 'earlyout', kind: 'hidden', chapter: 3, beat: 12, title: 'Early out', objective: `Reach the exit door by day ${CONFIG.STORY.earlyOut}.`, stars: 4,
+    where: zone('The sealed zone'), when: `By day ${CONFIG.STORY.earlyOut}`, outcomes: [], needs: [], opens: 'now',
     hint: 'The sooner you find the way, the better.',
   },
 ]);

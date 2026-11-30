@@ -1,5 +1,4 @@
 import { expect, test } from 'vitest';
-import { CONFIG } from '../../src/config';
 import { F, mission } from '../../src/story/ids';
 import { missionRows, type MissionRow } from '../../src/story/missions';
 import { lockedTabs, nextTab } from '../../src/ui/journal';
@@ -20,7 +19,7 @@ test('the Missions tab lists open missions with their objective before done ones
 
 test('the Missions tab shows a mission from the tracker as open with its objective', () => {
   // After a left rescue the forecast waits for Pell: open, with its objective, never blank.
-  const day = CONFIG.STORY.windows.rescue;
+  const day = 15;
   const flags: Record<string, number> = {};
   for (const id of ['arrival', 'place', 'test', 'firstrun', 'rescue'] as const) flags[mission(id)] = 1;
   flags[F.left] = day;

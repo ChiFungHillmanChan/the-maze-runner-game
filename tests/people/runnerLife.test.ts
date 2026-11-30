@@ -155,15 +155,16 @@ describe("a runner's life, day by day", () => {
     }
   });
 
-  test("with Pell's trust at 50, the map reads ahead from day 22, and not before", () => {
+  test("with Pell's trust at 50, the map reads ahead from the morning after the rescue ended without Ivo, and not before", () => {
+    const pellFrom = IVO_DIES + 1;
     const depth = CONFIG.MAP.forecast.pell;
     expect(depth).toBe(3); // tomorrow and the two nights after
-    for (const day of days(PASS_DAY + 1, CONFIG.MAP.pellDay - 1)) {
+    for (const day of days(PASS_DAY + 1, pellFrom - 1)) {
       expect(morning(day).stage).toBe(1);
       expect(morning(day).forecast).toBe(0);
       expect(morning(day).board.forecast).toEqual([]);
     }
-    for (const day of days(CONFIG.MAP.pellDay, LAST - 1)) {
+    for (const day of days(pellFrom, LAST - 1)) {
       const m = morning(day);
       expect(m.stage).toBe(2);
       expect(m.forecast).toBe(depth);

@@ -18,7 +18,8 @@ import { trapCellOk } from '../../src/story/sites';
 // The fire beat: Ewan's build, the trap, the Husk's core, the core door and the firebrand.
 
 const { resin, logs, brandSwings, burnRadius, lureEvery, swingReach, repelReach, repelSeconds, swingCooldown, useReach } = CONFIG.FIRE;
-const DAY = CONFIG.STORY.windows.whisper;
+/** The day these tests play on: Act 3's, once the whisperers' mission is open. */
+const DAY = 20;
 const NIGHT: TimePoint = { day: DAY, phase: 'night', t: 60 };
 const NOON: TimePoint = { day: DAY, phase: 'day', t: 300 };
 const SHUT = { coreDoorOpen: false };

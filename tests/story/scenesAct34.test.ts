@@ -34,8 +34,9 @@ const worldOf = (seed: number) => (worlds.has(seed) ? worlds.get(seed)! : worlds
 const IDS = ['huskBurns', 'coreDoor', 'council', 'finalStart', 'ending'] as const satisfies readonly SceneId[];
 const scene = (id: (typeof IDS)[number]): Scene => ACT34_SCENES[id]!;
 const EVERYONE: readonly NpcId[] = CAST.map((d) => d.id);
-const WHISPER_DAY = CONFIG.STORY.windows.whisper;
-const COUNCIL_DAY = CONFIG.STORY.windows.council;
+/** The days these tests play Act 3 and Act 4 on. */
+const WHISPER_DAY = 20;
+const COUNCIL_DAY = 40;
 
 // --- The sites, from the beats that cue the scenes --------------------------------------------------------------------
 

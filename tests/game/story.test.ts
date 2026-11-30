@@ -51,6 +51,8 @@ import { boardLines } from '../../src/ui/chartBoard';
 const SEED = 5;
 const WORLD = createWorld(SEED);
 const STEP = 1 / 60;
+/** The days these tests play the whisper and the council on: Act 3's and Act 4's. */
+const DAYS = { whisper: 20, council: 40 } as const;
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -314,13 +316,13 @@ test('the act follows actFor after a mission completes, and turns 2 the day afte
   r.step();
   expect(r.people.story.act).toBe(2); // the day after: a runner
   // The rescue done, the whisperers' mission opens on its day: Act 3.
-  r.tp.day = CONFIG.STORY.windows.whisper;
+  r.tp.day = DAYS.whisper;
   setFlag(r.people, mission('trailer'), 1);
   for (const id of ['arrival', 'place', 'test', 'firstrun', 'rescue'] as const) setFlag(r.people, mission(id), 4);
   r.step();
   expect(r.people.story.act).toBe(3);
   // The code and the way out found, on the council's day: Act 4.
-  r.tp.day = CONFIG.STORY.windows.council;
+  r.tp.day = DAYS.council;
   for (const id of ['whisper', 'ready', 'kill', 'code', 'exit'] as const) setFlag(r.people, mission(id), 30);
   r.step();
   expect(r.people.story.act).toBe(4);
@@ -611,7 +613,7 @@ test('the talks read the live story: Rook offers the council in Act 4, and his A
   expect(r.panel.view?.node).toBe('ivoBack');
   r.crowd.endTalk();
   // Act 4: the code and the way out found, and the council's day.
-  r.tp.day = CONFIG.STORY.windows.council;
+  r.tp.day = DAYS.council;
   for (const id of ['trailer', 'arrival', 'place', 'test', 'firstrun', 'rescue', 'whisper', 'ready', 'kill', 'code', 'exit'] as const) {
     setFlag(r.people, mission(id), 5);
   }
@@ -798,7 +800,7 @@ test("the Husk, final save and end cues reach the night, the final run's save an
 test("the core door's cue opens it through the doors, for Phase 3's map stage: the fire beat's socket, end to end", () => {
   const runner = newRunner();
   becomeRunner(runner, 3, 25);
-  const r = rig({ beats: makeFireBeats(), runner, tp: { day: CONFIG.STORY.windows.whisper, phase: 'day', t: 300 } });
+  const r = rig({ beats: makeFireBeats(), runner, tp: { day: DAYS.whisper, phase: 'day', t: 300 } });
   r.story.core = 'carried';
   const { sealed } = WORLD.base;
   Object.assign(r.player, anchorOf(sealed.outside, coreDoorSide(sealed))); // at the socket
@@ -819,7 +821,7 @@ test("the core door's cue opens it through the doors, for Phase 3's map stage: t
 });
 
 test("the fire beat's lit trap lures and keeps watch, and the Husk its burn hides is the very one it removes", () => {
-  const tp: TimePoint = { day: CONFIG.STORY.windows.whisper, phase: 'night', t: 40 };
+  const tp: TimePoint = { day: DAYS.whisper, phase: 'night', t: 40 };
   const r = rig({ beats: makeFireBeats(), tp });
   const walls = wallsAt(WORLD, tp, r.run);
   const cell = Array.from({ length: CELL_COUNT }, (_, i) => i).find((i) => trapCellOk(WORLD, walls, i))!;
@@ -844,7 +846,7 @@ test("the fire beat's lit trap lures and keeps watch, and the Husk its burn hide
 
 test('the swing outranks hiding and talking only while a Husk is within reach, and its anchor sits at the nearest Husk', () => {
   const { swingReach, repelReach, repelSeconds } = CONFIG.FIRE;
-  const r = rig({ beats: makeFireBeats(), tp: { day: CONFIG.STORY.windows.whisper, phase: 'day', t: 300 } });
+  const r = rig({ beats: makeFireBeats(), tp: { day: DAYS.whisper, phase: 'day', t: 300 } });
   r.story.items.swings = 3;
   const target = (extra: ReturnType<typeof talkAnchors> = []) => findInteraction(r.player, WORLD, r.run, r.tp, [...r.system.anchors(r.tp), ...extra]);
   const swings = () => r.system.anchors(r.tp).filter((a) => a.target.kind === 'story' && a.target.use === 'swing');

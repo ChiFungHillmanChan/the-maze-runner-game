@@ -23,7 +23,8 @@ import { newStory, type StorySave } from '../../src/story/state';
 
 const { trustLevel: NEEDED, holdAt, catch: CATCH, gateIn, brands } = CONFIG.FINAL;
 const SWINGS = brands * CONFIG.FIRE.brandSwings;
-const DAY = CONFIG.STORY.windows.council;
+/** The day these tests play on: Act 4's, once the council's mission is open. */
+const DAY = 40;
 const world = createWorld(1);
 const TRUSTED = CONFIG.TRUST.levels[NEEDED - 1];
 

@@ -25,15 +25,17 @@ import { StoryRig, type Want } from './harness';
 // rig stands in for the game around the beats (tests/story/harness), the talk's act, rescue and name among it.
 
 const SEED = 1;
-const W = CONFIG.STORY.windows;
+/**
+ * The days the policy plays the rescue, the whisper and the council on. Missions open sooner now (by progress), but the
+ * policy still walks these days, so each branch keeps its shape.
+ */
+const DAYS = { rescue: 15, whisper: 20, council: 40 } as const;
 /** Breakfast: everyone is in the base and up, and nobody lies hurt yet (the hurt lie down from the first work stop). */
 const MORNING = 50;
 /** The runners are home through their gates (routine AT.home is 450) and supper has not begun. */
 const EVENING = 460;
 /** Late on a runner's day, past RESCUE.minT: the rescue can begin. */
 const LATE = CONFIG.RESCUE.minT + 10;
-/** The first day of Pell's forecast after a rescue that did not bring Ivo home: MAP.pellDay. */
-const PELL_DAY = CONFIG.MAP.pellDay;
 /** P4-X19: a freed Ivo nobody fetched walks home at the second dawn after the one that freed him. */
 const OWN_WAY_DAWNS = 2;
 
@@ -193,7 +195,7 @@ function findIvo(r: StoryRig): void {
   for (;;) {
     dayOf(r, r.tp.phase === 'day' && r.tp.t <= LATE ? r.day : r.day + 1, LATE);
     if (beginRescue(r)) break;
-    if (r.day >= W.whisper) throw new Error('the rescue never began');
+    if (r.day >= DAYS.whisper) throw new Error('the rescue never began');
   }
   toIvo(r);
 }
@@ -315,7 +317,7 @@ interface Notes {
 
 /** The whisperers, the pages, the fire and the exit: Act 3 from Kit's tip to the core door and the way out. */
 function actThree(r: StoryRig, pages: Pages, also: readonly NpcId[], notes: Pick<Notes, 'solToldBeforeHeard' | 'pageLevels'>): void {
-  dayOf(r, W.whisper);
+  dayOf(r, DAYS.whisper);
   routine(r, also);
   notes.solToldBeforeHeard = hasFlag(r.people, 'story.sol.3') ? canGive(r, 'sol', F.told) : null;
   r.talk('kit', F.tip);
@@ -409,7 +411,7 @@ function lastPages(r: StoryRig): void {
 
 /** The council on its first day, and the choice of `when`. */
 function council(r: StoryRig, also: readonly NpcId[], when: 'tonight' | 'tomorrow' = 'tonight'): void {
-  liveUntil(r, W.council, also);
+  liveUntil(r, DAYS.council, also);
   askCouncil(r, when);
   expect(r.done('council')).toBe(true);
   expect(r.story.final?.day).toBe(when === 'tonight' ? r.day : r.day + 1);
@@ -446,13 +448,12 @@ function win(r: StoryRig): void {
 
 /**
  * The most days a Continue plays on before the first mission not yet done is done. Forks stand only where a mission is
- * open, so no act turn (STORY.windows' rescue, whisper and council days) is waited out. The longest wait left is the
- * forecast's after a rescue that did not bring Ivo home: the map waits for Pell's day from the rescue's window
- * (MAP.pellDay - windows.rescue days). Everything else is done sooner: the whisper's fragments come one a day
- * (OVERHEAR.needed of them), a page by confronting needs at most them all (OVERHEAR.fragments), and a freed Ivo walks
- * home at the second dawn.
+ * open, and missions open by progress, so no day is waited out. The longest wait left is the whisper's: its fragments
+ * come one a day (OVERHEAR.needed of them), and a page by confronting needs at most them all (OVERHEAR.fragments).
+ * Everything else is done sooner: Pell's forecast comes the morning after a rescue that did not bring Ivo home, and a
+ * freed Ivo walks home at the second dawn.
  */
-const PROGRESS_DAYS = Math.max(PELL_DAY - W.rescue, CONFIG.OVERHEAR.fragments);
+const PROGRESS_DAYS = CONFIG.OVERHEAR.fragments;
 
 /** On to `t` of today's daylight, unless it has gone by: whether the clock stands there now. */
 function byDay(r: StoryRig, t: number): boolean {
@@ -552,11 +553,11 @@ const once = <T>(f: () => T): (() => T) => {
 function toRescue(seed: number, also: readonly NpcId[]): StoryRig {
   const r = new StoryRig(seed);
   actOne(r, also);
-  liveUntil(r, W.rescue, also);
+  liveUntil(r, DAYS.rescue, also);
   return r;
 }
 
-const RESCUE_MORNING = W.rescue - 1; // the cycle whose dawn save opens the rescue window's first day
+const RESCUE_MORNING = DAYS.rescue - 1; // the cycle whose dawn save opens the rescue window's first day
 /** Dace and Wren, kept company with from the first day: the run whose pages are handed over at trust. */
 const WHISPERER_FRIENDS: readonly NpcId[] = ['dace', 'wren'];
 
@@ -568,7 +569,7 @@ function playOn(r: StoryRig, branch: Branch, pages: Pages, also: readonly NpcId[
   six.after = ABANDON.map((id) => r.people.trust[id]);
   const forecastAfterRescue = r.runner.forecast;
   if (pages === 'sol') solSpeaks(r, also);
-  liveUntil(r, W.whisper - 1, also);
+  liveUntil(r, DAYS.whisper - 1, also);
   const notes = { solToldBeforeHeard: null, pageLevels: { dace: -1, wren: -1 } };
   actThree(r, pages, also, notes);
   council(r, also);
@@ -595,7 +596,7 @@ const branch = (b: Branch, pages: Pages, from: () => StoryRig): (() => { r: Stor
   once(() => {
     const also = pages === 'trust' ? WHISPERER_FRIENDS : [];
     const r = new StoryRig(SEED, from().saves.get(RESCUE_MORNING)!);
-    dayOf(r, W.rescue);
+    dayOf(r, DAYS.rescue);
     routine(r, also);
     return { r, ...playOn(r, b, pages, also) };
   });
@@ -643,45 +644,51 @@ describe("the rescue's branches, played to the door", () => {
     expect(r.ending!.out).toContain('ivo');
   });
 
-  test('help, lost: Ivo is not alive, Sol talks, Pell gives the forecast from day 22, the run still ends', { timeout: 15_000 }, () => {
+  test('help, lost: Ivo is not alive, Sol talks, Pell gives the forecast the morning after, the run still ends', { timeout: 15_000 }, () => {
     const { r } = lostRun();
     expect(rescueOutcome(r.people.story.flags)).toBe('lost');
     expect(isAlive(r.people, 'ivo')).toBe(false);
     expect(openTalk(scriptFor('sol'), r.talkCtx('sol'))?.kind).toBe('talk');
-    // The map reads ahead first on Pell's day, so the forecast mission is done then and not before.
-    expect(r.pellGrants).toEqual([PELL_DAY]);
-    expect(r.people.story.flags[mission('forecast')]).toBe(PELL_DAY);
+    // The map reads ahead first on the morning after the rescue: Pell's grant comes in the dawn's work for day d + 1.
+    // The player is out at that dawn, which still reads day d, so the forecast mission is done on its first step.
+    const d = r.people.story.flags[F.lost];
+    expect(r.pellGrants).toEqual([d + 1]);
+    expect(r.people.story.flags[mission('forecast')]).toBe(d);
     expect(r.runner.forecast).toBe(CONFIG.MAP.forecast.pell);
     expect(r.done('end')).toBe(true);
     consistentEnding(r);
     expect(r.ending!.lost).toEqual(['ivo']);
   });
 
-  test('leave: Ivo is not alive, trust drops with the six, Sol stays silent, Pell\'s forecast from day 22, pages 1–2 by trust, the run ends', { timeout: 15_000 }, () => {
+  test('leave: Ivo is not alive, trust drops with the six, Sol stays silent, Pell\'s forecast the morning after, pages 1–2 by trust, the run ends', { timeout: 15_000 }, () => {
     const { r, six, pageLevels } = leftRun();
     expect(rescueOutcome(r.people.story.flags)).toBe('left');
     expect(isAlive(r.people, 'ivo')).toBe(false);
     expect(six.after).toEqual(six.before.map((v) => Math.max(0, v + CONFIG.TRUST.abandon)));
     expect(openTalk(scriptFor('sol'), r.talkCtx('sol'))?.kind).toBe('silent');
     expect(() => r.talk('sol', 'story.sol.2')).toThrow(/says nothing/);
-    expect(r.pellGrants).toEqual([PELL_DAY]);
-    expect(r.people.story.flags[mission('forecast')]).toBe(PELL_DAY);
+    const d = r.people.story.flags[F.left];
+    expect(r.pellGrants).toEqual([d + 1]);
+    expect(r.people.story.flags[mission('forecast')]).toBe(d + 1);
     expect(pageLevels).toEqual({ dace: HAND_OVER, wren: HAND_OVER });
     expect(hasFlag(r.people, F.confrontDace) || hasFlag(r.people, F.confrontWren)).toBe(false);
     expect(r.done('end')).toBe(true);
     consistentEnding(r);
   });
 
-  test('alone: a freed Ivo nobody fetched walks home at the second dawn, with no forecast of the rescue\'s; Pell\'s follows from day 22', { timeout: 15_000 }, () => {
+  test('alone: a freed Ivo nobody fetched walks home at the second dawn, with no forecast of the rescue\'s; Pell\'s follows the morning after', { timeout: 15_000 }, () => {
     const { r, rescuedOn, forecastAfterRescue } = aloneRun();
     const flags = r.people.story.flags;
     expect(rescueOutcome(flags)).toBe('home');
     expect(flags['rescue.alone']).toBe(rescuedOn);
     expect(rescuedOn - flags['rescue.freed']).toBe(OWN_WAY_DAWNS);
     expect(isAlive(r.people, 'ivo')).toBe(true);
-    expect(forecastAfterRescue).toBe(0);
-    expect(r.pellGrants).toEqual([PELL_DAY]);
-    expect(flags[mission('forecast')]).toBe(PELL_DAY);
+    // Pell's comes in the very dawn's work that brings him home, for the morning after; the rescue's own never came, or
+    // hers would not have been due (pellForecastDue).
+    const d = flags['rescue.alone'];
+    expect(r.pellGrants).toEqual([d + 1]);
+    expect(forecastAfterRescue).toBe(CONFIG.MAP.forecast.pell);
+    expect(flags[mission('forecast')]).toBe(d + 1);
     consistentEnding(r);
   });
 });
@@ -785,7 +792,7 @@ describe('the pages, and what Sol knows', () => {
     const r = StoryRig.continueFrom(SEED, befriended().saves.get(RESCUE_MORNING)!);
     rescue(r, 'lost', WHISPERER_FRIENDS);
     while (!r.done('whisper')) {
-      if (r.day >= W.whisper + CONFIG.OVERHEAR.fragments) throw new Error('the whisper was never done');
+      if (r.day >= DAYS.whisper + CONFIG.OVERHEAR.fragments) throw new Error('the whisper was never done');
       dayOf(r, r.day + 1);
       playDay(r, WHISPERER_FRIENDS);
     }
@@ -835,8 +842,8 @@ describe('the rulings the beats keep', () => {
   });
 
   test('P4-X32: the whisperers meet by day, from t 300 to 420', () => {
-    const r = morningOf(home().r, W.whisper - 1);
-    for (let d = W.whisper; d < W.whisper + 2; d++) {
+    const r = morningOf(home().r, DAYS.whisper - 1);
+    for (let d = DAYS.whisper; d < DAYS.whisper + 2; d++) {
       dayOf(r, d, 0);
       const met: number[] = [];
       for (let t = 200; t <= 500; t += 10) {
@@ -852,7 +859,7 @@ describe('the rulings the beats keep', () => {
   });
 
   test('P4-X18 and P4-X20: the final run starts only at dusk or night, and the sleepers are in its column', () => {
-    const r = morningOf(home().r, W.council - 1);
+    const r = morningOf(home().r, DAYS.council - 1);
     council(r, [], 'tomorrow');
     const day = r.story.final!.day;
     // Tonight is not its night; nor its own day by daylight; nor its dawn, after a wake that slept the night through.

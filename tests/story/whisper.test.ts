@@ -13,7 +13,8 @@ import { missionStatus } from '../../src/story/missions';
 import { newStory } from '../../src/story/state';
 
 const { range, seconds, fragments, needed } = CONFIG.OVERHEAR;
-const DAY = CONFIG.STORY.windows.whisper;
+/** The day these tests play on: Act 3's, once the whisperers' mission is open. */
+const DAY = 20;
 const MEET = placeSpot(MEETING_PLACES[0], 0);
 
 const pose = (id: NpcId, i: number, over: Partial<NpcPose> = {}): NpcPose => {

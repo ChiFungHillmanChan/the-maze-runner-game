@@ -17,8 +17,8 @@ import { homeTarget } from '../../src/story/targets';
 // The guide (spec 2026-11-29-guide-design §4): the Today card's first source that applies, the words of every task's
 // steps, where a carry points, the call home, the maze's rule that only known places are pointed at, and the where line.
 
-/** A day by when every mission's window is open. */
-const LATE = CONFIG.STORY.windows.council + 1;
+/** A late day, by when every mission whose needs are met is open. */
+const LATE = 41;
 const DAY: TimePoint = { day: LATE, phase: 'day', t: 100 };
 /** In the Yard: the duty board's use point. */
 const BOARD = stationSpot('board', DAY.day, 1, 0);

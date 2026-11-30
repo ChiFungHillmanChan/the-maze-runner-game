@@ -14,7 +14,8 @@ const { trustLevel: NEEDED } = CONFIG.FINAL;
 const LEVELS = CONFIG.TRUST.levels;
 /** A trust that reads as exactly level `n`. */
 const trustFor = (n: number): number => (n === 0 ? 0 : LEVELS[n - 1]);
-const FINAL_DAY = CONFIG.STORY.windows.council;
+/** The day the final night is played on: Act 4's. */
+const FINAL_DAY = 40;
 
 const pose = (id: NpcId, over: Partial<NpcPose> = {}): NpcPose =>
   ({ id, x: 0, z: 0, yaw: 0, gait: 'still', activity: 'idle', place: 'campfire', onStage: true, ...over });
