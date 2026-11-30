@@ -251,11 +251,10 @@ test('the trailer in third person: you stand on the car\'s floor all the way up'
   expect(Math.min(...above)).toBeGreaterThanOrEqual(-1e-6); // never under the car's bottom (carFloor is its Box3 min)
   expect(Math.max(...above)).toBeLessThan(0.1); // on the floor plate, not floating
   expect(Math.max(...above) - Math.min(...above)).toBeLessThan(1e-3); // riding it exactly: the same smoothstep as the lift
-  // In the car's middle, standing still the whole way: no lie-and-stand, no walk.
+  // In the car's middle, standing still the whole way (never off the hatch's point, so your figure stands: R18).
   for (let t = 0; t <= trailer.length; t += 0.25) {
     const you = sceneFrame(trailer, t, A).you;
     expect(Math.hypot(you.x - HATCH.x, you.z - HATCH.z), `t ${t}`).toBeLessThan(1e-9);
-    expect(you.motion, `t ${t}`).toBe('idle');
   }
 });
 

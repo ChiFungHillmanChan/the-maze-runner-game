@@ -414,8 +414,7 @@ test('checkScene flags an actor that starts or ends inside a BASE_SOLID, and a c
 
 // --- Third person -------------------------------------------------------------------------------------------------
 
-test('with no third track, "you" stands at the camera\'s ground point facing its way, walking while that point moves faster than 0.3 m/s', () => {
-  // Two keys 3 m apart over 2 s: the eye's flat speed is 3·6u(1−u)/2, so 2.25 m/s at t = 1 and 0.045 m/s at t = 0.01.
+test('with no third track, "you" stands at the camera\'s ground point facing its way (how fast its legs go is your figure\'s own: R18)', () => {
   const k0 = { t: 0, eye: { ref: 'player' as const, up: 0.6 }, look: { ref: 'player' as const, fwd: 4 } }; // a crouched key: you still stand on the ground
   const k1 = { t: 2, eye: { ref: 'player' as const, right: 3 }, look: { ref: 'player' as const, right: 3, fwd: 4, up: 3 } };
   const s = scene({ camera: [k0, k1] });
@@ -425,16 +424,6 @@ test('with no third track, "you" stands at the camera\'s ground point facing its
     expect(f.you.yaw, `t ${t}`).toBeCloseTo(Math.atan2(f.cam.lookX - f.cam.x, -(f.cam.lookZ - f.cam.z)), 12);
     expect(f.third, `t ${t}`).toBeNull();
   }
-  const motion = (sc: Scene, t: number) => sceneFrame(sc, t, A).you.motion;
-  expect(motion(s, 1)).toBe('walk');
-  expect(motion(s, 0.01)).toBe('idle');
-  // The line is 0.3 m/s: 9u(1−u) = 0.3 at u ≈ 0.0345, t ≈ 0.069.
-  expect(motion(s, 0.06)).toBe('idle');
-  expect(motion(s, 0.08)).toBe('walk');
-  // At the last key and past it nothing moves; a cut key jumps, so no walk leads up to it.
-  expect(motion(s, 2)).toBe('idle');
-  expect(motion(s, 5)).toBe('idle');
-  expect(motion(scene({ camera: [k0, { ...k1, cut: true }] }), 1)).toBe('idle');
   // A key looking straight down has no facing of its own: you face its eye's anchor's way.
   const down = scene({ camera: [{ t: 0, eye: { ref: 'player' }, look: { ref: 'player', up: 0 } }] });
   expect(sceneFrame(down, 1, A).you.yaw).toBeCloseTo(player.yaw, 12);
@@ -457,19 +446,17 @@ test('a third track places "you" from its keys (feet at up, 0 when left out) and
   });
   const you = (t: number) => sceneFrame(s, t, A).you;
   const at0 = resolveAt({ ref: 'player' }, A), at2 = resolveAt({ ref: 'player', fwd: 3 }, A), at4 = resolveAt({ ref: 'player', fwd: 3, right: 5 }, A);
-  expect(you(0)).toEqual({ x: at0.x, y: 0.4, z: at0.z, yaw: player.yaw, motion: 'idle' });
-  expect(you(2)).toMatchObject({ x: at2.x, y: 0, z: at2.z, yaw: player.yaw + 4, motion: 'idle' });
-  // Eased as the camera is: halfway at the middle (smoothstep 0.5), the yaw turned the short way, walking 2.25 m/s.
+  expect(you(0)).toEqual({ x: at0.x, y: 0.4, z: at0.z, yaw: player.yaw });
+  expect(you(2)).toMatchObject({ x: at2.x, y: 0, z: at2.z, yaw: player.yaw + 4 });
+  // Eased as the camera is: halfway at the middle (smoothstep 0.5), the yaw turned the short way.
   const mid = you(1);
   expect(mid.x).toBeCloseTo((at0.x + at2.x) / 2, 9);
   expect(mid.z).toBeCloseTo((at0.z + at2.z) / 2, 9);
   expect(mid.y).toBeCloseTo(0.2, 9);
   expect(mid.yaw).toBeCloseTo(player.yaw - (2 * Math.PI - 4) / 2, 9);
-  expect(mid.motion).toBe('walk');
-  expect(you(0.01).motion).toBe('idle');
   // A cut key jumps at its t, with no walk up to it.
-  expect(you(3.99)).toMatchObject({ x: expect.closeTo(at2.x, 9), z: expect.closeTo(at2.z, 9), motion: 'idle' });
-  expect(you(4)).toMatchObject({ x: at4.x, y: 0, z: at4.z, motion: 'idle' });
+  expect(you(3.99)).toMatchObject({ x: expect.closeTo(at2.x, 9), z: expect.closeTo(at2.z, 9) });
+  expect(you(4)).toMatchObject({ x: at4.x, y: 0, z: at4.z });
   // Its own camera, eased as the first-person one is; the first-person camera is still the scene's own.
   const filmed = scene({ camera });
   for (const t of [0, 1, 2.5, 4, 10]) {

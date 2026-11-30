@@ -19,7 +19,7 @@ Some players don't like first person. Third person lets them see themselves: "ju
 4. **Your body.**
    - **Bodies:** Man is `Casual_Male` and Woman is `Casual_Female`. Both wear the player palette, which no one in the cast wears: skin `0xc89a72`, hair `0x2a1a10`, shirt `0x4e6070`, trousers `0x3e3a34`, accent `0x3a2a1e`, iris `0x3a2414`. *(my call: the preview's palette)*
    - **Dress:** the body is dressed as near people are, with the attire layers and the face layer.
-   - **Motions:** idle, walk, jog while sprinting, and crouchWalk while crouched (held still when not moving).
+   - **Motions:** the legs keep pace with the ground. The body's speed is how far it really moved over the ground since the last frame, over that frame's time, so walking into a wall stands, and a scene's "you" walks as fast as the scene moves it. Crouched, it plays crouchWalk, held still under 0.3 m/s. Standing, under 0.3 m/s it plays idle; otherwise it plays walk or jog, whichever needs the rate nearer 1. The two part at 1.61 m/s, the geometric mean of their natural speeds. A walk goes up to jog only past 1.69 m/s, and a jog drops back to walk only under 1.53 m/s, so a speed at the line does not flicker. A clip plays at the speed ÷ its natural speed, clamped to 0.5–2.2. The natural speeds are measured on the kit with the people's proportions on, and a test pins them: walk 1.03 m/s, jog 2.53 m/s, crouchWalk 1.02 m/s. These are the mean of the two bodies, which are within 5% of each other. So walking (4 m/s) jogs at 1.58×, a crouch (1.8 m/s) steps at 1.76×, and a slow 1.2 m/s step walks at 1.17×; the planted foot slides by under 0.1 m/s at each. A sprint (7 m/s) jogs at the 2.2× clamp, and the foot slides by 1.3–1.6 m/s. *(my call, R18)*
    - **Shadow:** it casts a shadow on High, by the same rule as people.
 5. **Facing.**
    - **Walking:** the body turns to face the way it walks, at up to 12 rad/s. *(my call)*
@@ -40,14 +40,15 @@ Some players don't like first person. Third person lets them see themselves: "ju
    - **First person:** it stays on the camera.
    - **Always lit:** it is always in the scene, so the light count never changes.
 9. **Talking in third person.**
-   - **Framing:** over the shoulder. The arm is 1.8 m, the camera is 0.55 m right of the pivot, and the pivot is at eye height. It looks at the partner's eyes. *(my call)*
+   - **Framing:** a two-shot from the side. The camera stands 2.0 m from the midpoint between you and the partner, at eye height. It is 55° off the line through you both, on the side behind you, and it looks at the midpoint 1.2 m up. 55° is the smallest multiple of 5° at which the sight line to the partner's eyes clears your real head by 0.1 m, on either side, for both bodies, at every talk distance. *(my call, revised R16)*
+   - **Side:** your right first. If walls stand in the way, your left. If both are blocked, the talk is drawn in first person. *(my call, revised R16)*
    - **Pitch:** `meetEyes` takes its pitch from the eye height, not the camera's y.
 10. **Hiding in the vines.** While you are hidden, the view goes to first person and the body is hidden. It comes back when you leave. *(my call)*
 11. **Scenes in third person** (the "video").
     - **You on screen:** story scenes draw "you".
     - **By default:**
       - the figure stands at the scene camera's ground point, since the first-person keys are your eyes;
-      - it faces the camera's facing, walking while that point moves faster than 0.3 m/s and idle otherwise;
+      - it faces the camera's facing, and its legs keep pace with how fast that point moves (goal 4) *(revised R18)*;
       - the camera is that key pushed back the way the chase does, cut by walls the same way.
     - **`trailer` (the cage coming up):** hand-made third-person keys. The camera is above and behind you in the cage, looking down at you as the cage rises to the light.
     - **`arrival`:** hand-made third-person keys. The chase camera follows behind you as you step out.

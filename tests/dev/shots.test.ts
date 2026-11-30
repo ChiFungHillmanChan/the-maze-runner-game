@@ -39,6 +39,7 @@ import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxes
 import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCarry, woodEye } from '../../src/dev/shots';
 import { THIRD_NOT_ASKED, TP_AT, TP_ORBIT_YAW, TP_VIEWS, TP_WALL_BACK, holdOrbit, skip, thirdOnly, viewRequested, wallStand } from '../../src/dev/shots';
 import { ARM, ChaseRig } from '../../src/game/chase';
+import { STILL_SPEED, playerGait } from '../../src/render/playerFigure';
 import { storyCage } from '../../src/game/cutscene';
 import { VIEW_FOV } from '../../src/render/scene';
 import { edgeBox } from '../../src/core/wallBoxes';
@@ -1945,8 +1946,7 @@ describe('the third-person views (?view=third): your body on screen, shot only w
       const at = TP_AT['tp-arrival'], f = sceneFrame(arrival, at, A), end = sceneFrame(arrival, arrival.length, A).you;
       expect(f.you).toEqual(end);
       expect(f.you.y).toBe(0);
-      expect(f.you.motion).toBe('idle');
-      // Just turned: the turn's last key is at most a fraction of a second before it, and no one walks before it ends.
+      // Just turned (so not moving: your figure, which keeps pace with how far you move, stands): the turn's last key is at most a fraction of a second before it, and no one walks before it ends.
       const turned = arrival.third!.you.filter((k) => k.t <= at).at(-1)!;
       expect(sceneFrame(arrival, turned.t, A).you).toEqual(end);
       expect(at - turned.t).toBeGreaterThan(0);
@@ -1989,8 +1989,11 @@ describe('the third-person views (?view=third): your body on screen, shot only w
       expect(at).toBeCloseTo((inCar.t + curb.t) / 2, 9);
       expect(at).toBeGreaterThan(inCar.t);
       expect(at).toBeLessThan(grass.t);
-      const you = sceneFrame(arrival, at, A).you;
-      expect(you.motion).toBe('walk');
+      const you = sceneFrame(arrival, at, A).you, before = sceneFrame(arrival, at - 1 / 60, A).you;
+      // Walking as the scene plays (R18: your figure plays the gait of how far you moved over the frame before), slowly.
+      const speed = Math.hypot(you.x - before.x, you.z - before.z) * 60;
+      expect(speed).toBeGreaterThan(STILL_SPEED);
+      expect(playerGait(speed, false, 'idle', { motion: 'idle', rate: 1 }).motion).toBe('walk');
       expect(you.y).toBeGreaterThan(floor); // stepping up, off the car's floor
       expect(you.y).toBeLessThan(curb.at.up!); // not yet on the curb's top
     });

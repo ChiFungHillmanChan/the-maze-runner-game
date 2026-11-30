@@ -26,7 +26,7 @@ import type { CharacterKit } from '../render/characters';
 import type { GraphicsController } from '../render/gfx/controller';
 import { legacyTier } from '../render/gfx/settings';
 import { GuideTrail } from '../render/guideTrail';
-import { PlayerFigure, playerMotion } from '../render/playerFigure';
+import { PlayerFigure } from '../render/playerFigure';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
 import type { Tier } from '../render/quality';
 import { VIEW_FOV, createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
@@ -1106,14 +1106,14 @@ export class Game {
     if (third) this.view.mountLantern(this.rig.hand);
     else if (this.lastThird) this.view.mountLantern(null);
     this.lastThird = third;
-    // Your body, shown only then and with the camera out of your head; a crouch with no step holds its clip where it is.
-    // In a scene filmed in third, where and how the scene has you.
+    // Your body, shown only then and with the camera out of your head. Its legs keep pace with how far it really moved
+    // since the last frame drawn (R18: the figure reads it off the places it is given), so a walk into a wall stands; a
+    // crouch with no step holds its clip where it is. In a scene filmed in third, where the scene has you.
     if (filming) {
       const you = shot.you;
-      this.you.update(you.x, you.y, you.z, you.yaw, you.motion, false, third && this.rig.bodyShown, realDt);
+      this.you.update(you.x, you.y, you.z, you.yaw, false, third && this.rig.bodyShown, realDt);
     } else {
-      const motion = playerMotion(this.walking, p.noisy, p.crouched);
-      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, motion, p.crouched && !this.walking, third && this.rig.bodyShown, realDt);
+      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown, realDt);
     }
     // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour
     // in the Yard, the corridor's in the maze, in a scene the same dimmed with the lights. Read once the camera is placed,

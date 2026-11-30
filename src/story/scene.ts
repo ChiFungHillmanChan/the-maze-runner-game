@@ -182,10 +182,10 @@ export interface Scene {
 export interface SceneFrame {
   cam: { x: number; y: number; z: number; lookX: number; lookY: number; lookZ: number; fov: number };
   /**
-   * You, for third person: your feet's point, the way you face and whether you walk. From the third track, else at the
-   * camera's ground point facing its way, walking while that point moves faster than CHASE.sceneWalk.
+   * You, for third person: your feet's point and the way you face. From the third track, else at the camera's ground
+   * point facing its way. How your legs go is your figure's own: it keeps pace with how fast this point moves (R18).
    */
-  you: { x: number; y: number; z: number; yaw: number; motion: 'idle' | 'walk' };
+  you: { x: number; y: number; z: number; yaw: number };
   /** The scene's own third-person camera (its third track's), or null: third person pushes `cam` back as the chase. */
   third: SceneFrame['cam'] | null;
   actors: { who: NpcId; x: number; z: number; yaw: number; motion: SceneMotion }[];
@@ -251,34 +251,21 @@ const feetAt = (at: At, a: AnchorCtx): Placed => resolveAt({ ...at, up: at.up ??
 const wrapPi = (x: number): number => x - 2 * Math.PI * Math.round(x / (2 * Math.PI));
 
 /**
- * Walk or stand, by the flat speed of a point easing (smoothstep) between keys at `t0` and `t1`, `dist` m apart flat:
- * the ease's own speed at `t`, |Δflat|·6u(1−u)/Δt.
- */
-function gait(dist: number, t0: number, t1: number, t: number): 'idle' | 'walk' {
-  const u = (t - t0) / (t1 - t0);
-  return (dist * 6 * u * (1 - u)) / (t1 - t0) > CONFIG.CHASE.sceneWalk ? 'walk' : 'idle';
-}
-
-/**
  * You at `t` (with `cam` the frame's camera): from the third track's keys, eased as the camera is, the facing the short
  * way round; with no third track, at the camera's ground point facing its way (a key looking straight up or down faces
- * its eye's anchor's way). You walk while that point moves faster than CHASE.sceneWalk: never across a cut, nor past the last key.
+ * its eye's anchor's way). Whether you walk, and how fast your legs go, your figure reads off how far this point moves
+ * frame to frame (render/playerFigure playerGait): a scene has no say of its own.
  */
 function youAt(s: Scene, cam: SceneFrame['cam'], t: number, a: AnchorCtx): SceneFrame['you'] {
   if (!s.third) {
-    const { k, next } = keysAt(s.camera, t);
-    let motion: SceneFrame['you']['motion'] = 'idle';
-    if (next) {
-      const e0 = resolveAt(k.eye, a), e1 = resolveAt(next.eye, a);
-      motion = gait(Math.hypot(e1.x - e0.x, e1.z - e0.z), k.t, next.t, t);
-    }
+    const { k } = keysAt(s.camera, t);
     const dx = cam.lookX - cam.x, dz = cam.lookZ - cam.z;
     const yaw = Math.sqrt(dx * dx + dz * dz) > 1e-9 ? Math.atan2(dx, -dz) : resolveAt(k.eye, a).yaw;
-    return { x: cam.x, y: 0, z: cam.z, yaw, motion };
+    return { x: cam.x, y: 0, z: cam.z, yaw };
   }
   const { k, next } = keysAt(s.third.you, t);
   const from = feetAt(k.at, a);
-  if (!next) return { x: from.x, y: from.y, z: from.z, yaw: from.yaw, motion: 'idle' };
+  if (!next) return { x: from.x, y: from.y, z: from.z, yaw: from.yaw };
   const to = feetAt(next.at, a);
   const u = smoothstep((t - k.t) / (next.t - k.t));
   return {
@@ -286,7 +273,6 @@ function youAt(s: Scene, cam: SceneFrame['cam'], t: number, a: AnchorCtx): Scene
     y: lerp(from.y, to.y, u),
     z: lerp(from.z, to.z, u),
     yaw: from.yaw + wrapPi(to.yaw - from.yaw) * u,
-    motion: gait(Math.hypot(to.x - from.x, to.z - from.z), k.t, next.t, t),
   };
 }
 
