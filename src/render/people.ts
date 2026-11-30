@@ -53,7 +53,7 @@ export function castsOn(tier: Tier | null, depth: InTurn, waited: number): boole
 }
 
 /** Seconds a figure blends from one motion into the next. */
-const FADE = 0.25;
+export const FADE = 0.25;
 
 /**
  * The face distance in metres (People detail, §6.1) on each of the old tiers, Low's, Medium's and High's presets'

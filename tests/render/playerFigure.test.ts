@@ -1,0 +1,287 @@
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import { afterEach, expect, test, vi } from 'vitest';
+import type { BodyId } from '../../src/people/bodies';
+import { CAST, paletteFor } from '../../src/people/cast';
+import { figureYaw, prepareBody, type CharacterKit } from '../../src/render/characters';
+import { BODY_PROGRAM } from '../../src/render/figure/bodyMaterial';
+import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
+import { DEPTH_WAIT_S, FADE, PeopleView } from '../../src/render/people';
+import {
+  PLAYER_BODY, PLAYER_IRIS, PLAYER_PALETTE, PlayerFigure, playerMotion, type PlayerMotion,
+} from '../../src/render/playerFigure';
+import { HIGH, LOW, drawCost, tell } from './drawCost';
+import { skinnedMeshes, synthBody } from './synthBody';
+
+afterEach(() => vi.restoreAllMocks());
+
+const MOTIONS: readonly PlayerMotion[] = ['idle', 'walk', 'jog', 'crouchWalk'];
+
+/** A clip of `seconds` that turns the synthetic rig's Hips about y, so a mixer's progress through it can be read. */
+const clip = (name: string, seconds = 1) =>
+  new THREE.AnimationClip(name, seconds, [new THREE.NumberKeyframeTrack('Hips.rotation[y]', [0, seconds], [0, 1])]);
+
+/**
+ * A synthetic kit of `bodies`, each synthBody(['Skin', 'Shirt', 'Pants', 'Face'], { rig: true }) (a Head bone, and a Face
+ * part on it, so it has a face), with a clip for each of the player's motions but those left out.
+ */
+function kitWith(bodies: readonly BodyId[], without: readonly PlayerMotion[] = []): CharacterKit {
+  return {
+    bodies: new Map(bodies.map((id) => [id, prepareBody(synthBody(['Skin', 'Shirt', 'Pants', 'Face'], { rig: true }))])),
+    clips: new Map(MOTIONS.filter((m) => !without.includes(m)).map((m) => [m, clip(m)])),
+  };
+}
+
+/** A figure of `body` built from a kit of the player's two bodies. */
+function built(body: 'man' | 'woman' = 'man'): { fig: PlayerFigure; kit: CharacterKit } {
+  const kit = kitWith([PLAYER_BODY.man, PLAYER_BODY.woman]);
+  const fig = new PlayerFigure(body);
+  fig.setKit(kit);
+  return { fig, kit };
+}
+
+/** The skinned meshes under the figure: its body, once built (the face layer's mesh is not skinned). */
+const meshCount = (fig: PlayerFigure): number => skinnedMeshes(fig).length;
+/** The person root setKit added (not the face layer's mesh). */
+const rootOf = (fig: PlayerFigure): THREE.Object3D => fig.children.find((c) => c !== fig.faces.mesh)!;
+const bodyOf = (fig: PlayerFigure): THREE.SkinnedMesh => skinnedMeshes(fig)[0];
+const materialOf = (fig: PlayerFigure) => bodyOf(fig).material as THREE.MeshPhysicalMaterial;
+const mixerOf = (fig: PlayerFigure): THREE.AnimationMixer => (fig as unknown as { built: { mixer: THREE.AnimationMixer } }).built.mixer;
+/** The figure's action for `motion` in `kit`. */
+const actionOf = (fig: PlayerFigure, kit: CharacterKit, motion: PlayerMotion): THREE.AnimationAction =>
+  mixerOf(fig).existingAction(kit.clips.get(motion)!)!;
+
+/** What three's onBeforeCompile makes of a MeshPhysicalMaterial: its shaders and the uniforms it hands the program. */
+function compiled(m: THREE.Material): { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> } {
+  const lib = THREE.ShaderLib.physical;
+  const s = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: THREE.UniformsUtils.clone(lib.uniforms) };
+  m.onBeforeCompile(s as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+  return s;
+}
+
+/** A renderer as the shadow warm sees one: the shadow map on. */
+function warmRenderer(): THREE.WebGLRenderer {
+  let target: THREE.WebGLRenderTarget | null = null;
+  return {
+    shadowMap: { enabled: true, needsUpdate: false },
+    getRenderTarget: () => target,
+    setRenderTarget: (t: THREE.WebGLRenderTarget | null) => void (target = t),
+    render() {},
+  } as unknown as THREE.WebGLRenderer;
+}
+
+/** `fig` in a scene under a casting sun, as a run's is, and a camera: what a ShadowWarm draws it in. */
+function lit(fig: PlayerFigure): { scene: THREE.Scene; camera: THREE.PerspectiveCamera } {
+  const scene = new THREE.Scene(), sun = new THREE.DirectionalLight();
+  sun.castShadow = true;
+  scene.add(fig, sun);
+  return { scene, camera: new THREE.PerspectiveCamera() };
+}
+
+/** One frame shown at the origin, facing north, playing `motion`. */
+const step = (fig: PlayerFigure, dt = 1 / 60, motion: PlayerMotion = 'idle', shown = true): void =>
+  fig.update(0, 0, 0, 0, motion, false, shown, dt);
+
+test('the player\'s palette and bodies are the spec\'s, and nobody in the cast wears that palette', () => {
+  expect(PLAYER_PALETTE).toEqual({ skin: 0xc89a72, hair: 0x2a1a10, shirt: 0x4e6070, trousers: 0x3e3a34, accent: 0x3a2a1e });
+  expect(PLAYER_IRIS).toBe(0x3a2414);
+  expect(PLAYER_BODY).toEqual({ man: 'Casual_Male', woman: 'Casual_Female' });
+  expect(CAST.some((d) => JSON.stringify(paletteFor(d.id)) === JSON.stringify(PLAYER_PALETTE))).toBe(false);
+});
+
+test('playerMotion: idle, walk, jog while sprinting, crouchWalk while crouched', () => {
+  expect([playerMotion(false, false, false), playerMotion(true, false, false), playerMotion(true, true, false), playerMotion(true, false, true), playerMotion(false, false, true)])
+    .toEqual(['idle', 'walk', 'jog', 'crouchWalk', 'crouchWalk']);
+});
+
+test('setKit builds one dressed figure, hidden until shown, sharing the people\'s body program', () => {
+  const fig = new PlayerFigure('woman');
+  expect(fig.name).toBe('you');
+  expect(fig.ready).toBe(false);
+  expect(fig.faces.mesh.parent).toBe(fig); // there from the start, as the people's is, so the kit's compile builds it
+  const kit = kitWith([PLAYER_BODY.man, PLAYER_BODY.woman]);
+  fig.setKit(kit);
+  expect(fig.ready).toBe(true);
+  expect(meshCount(fig)).toBe(1);
+  expect(rootOf(fig).visible).toBe(false);
+  expect(fig.faces.mesh.count).toBe(0);
+  expect(drawCost(fig).draws).toBe(0);
+  expect(bodyOf(fig).receiveShadow).toBe(true);
+  expect(bodyOf(fig).castShadow).toBe(false);
+
+  const people = new PeopleView();
+  people.setKit(kit);
+  const theirs = people.figure('kit')!.mesh.material as THREE.MeshPhysicalMaterial, ours = materialOf(fig);
+  expect(ours).not.toBe(theirs);
+  expect(ours.customProgramCacheKey()).toBe(theirs.customProgramCacheKey());
+  expect(ours.customProgramCacheKey()).toBe(BODY_PROGRAM);
+  const a = compiled(ours), b = compiled(theirs);
+  expect(`${a.vertexShader}\n${a.fragmentShader}`).toBe(`${b.vertexShader}\n${b.fragmentShader}`);
+  expect(a.uniforms.uAttireMap).toBe(b.uniforms.uAttireMap); // the session's attire set
+});
+
+test('a kit without the body leaves it not ready, and setKit after dispose builds nothing', () => {
+  const lacking = new PlayerFigure('woman'); lacking.setKit(kitWith(['Casual_Male']));
+  expect([lacking.ready, meshCount(lacking)]).toEqual([false, 0]);
+  const gone = new PlayerFigure('man'); gone.dispose(); gone.setKit(kitWith(['Casual_Male']));
+  expect([gone.ready, meshCount(gone)]).toEqual([false, 0]);
+  // Nor without one of its clips.
+  for (const m of MOTIONS) {
+    const clipless = new PlayerFigure('man'); clipless.setKit(kitWith(['Casual_Male'], [m]));
+    expect([clipless.ready, meshCount(clipless)], m).toEqual([false, 0]);
+  }
+  // Not ready, an update does nothing and throws nothing.
+  lacking.update(1, 0, 2, 0, 'walk', false, true, 1 / 60);
+  expect(lacking.faces.mesh.count).toBe(0);
+});
+
+test('update places it, turns it by figureYaw, crossfades its motion over FADE, and a crouch held still stops the clip', () => {
+  const { fig, kit } = built();
+  fig.update(1, 0.3, 2, Math.PI / 2, 'walk', false, true, 1 / 60);
+  const root = rootOf(fig); // the person root setKit added (not the face layer's mesh)
+  expect(root.visible).toBe(true);
+  expect(root.position.toArray()).toEqual([1, 0.3, 2]);
+  expect(root.rotation.y).toBeCloseTo(figureYaw(Math.PI / 2), 9);
+  // At its own speed.
+  const walk = actionOf(fig, kit, 'walk');
+  expect(walk.timeScale).toBe(1);
+  expect(walk.time).toBeCloseTo(1 / 60, 9);
+
+  // Into a jog: halfway through FADE both play, at half weight each; after it, the jog alone.
+  fig.update(1, 0.3, 2, 0, 'jog', false, true, 1 / 60);
+  const jog = actionOf(fig, kit, 'jog');
+  fig.update(1, 0.3, 2, 0, 'jog', false, true, FADE / 2 - 1 / 60);
+  expect(walk.isRunning()).toBe(true);
+  expect(walk.getEffectiveWeight()).toBeCloseTo(0.5, 1);
+  expect(jog.getEffectiveWeight()).toBeCloseTo(0.5, 1);
+  fig.update(1, 0.3, 2, 0, 'jog', false, true, FADE);
+  expect(walk.isRunning() && walk.getEffectiveWeight() > 0).toBe(false);
+  expect(jog.getEffectiveWeight()).toBe(1);
+
+  // A crouch held still holds its step; moving on, it steps again.
+  fig.update(1, 0.3, 2, 0, 'crouchWalk', true, true, 1 / 60);
+  const crouch = actionOf(fig, kit, 'crouchWalk');
+  expect(crouch.timeScale).toBe(0);
+  const held = crouch.time;
+  fig.update(1, 0.3, 2, 0, 'crouchWalk', true, true, 0.5);
+  expect(crouch.time).toBe(held);
+  fig.update(1, 0.3, 2, 0, 'crouchWalk', false, true, 0.1);
+  expect(crouch.timeScale).toBe(1);
+  expect(crouch.time).toBeCloseTo(held + 0.1, 9);
+});
+
+test('shown false hides the body and its face', () => {
+  const { fig, kit } = built();
+  tell(fig, HIGH);
+  for (let t = 0; t <= DEPTH_WAIT_S + 0.1; t += 0.1) step(fig, 0.1);
+  expect(drawCost(fig)).toMatchObject({ draws: 2, casting: 1 }); // shown: the body, casting, and its face
+  const time = actionOf(fig, kit, 'idle').time;
+  step(fig, 0.1, 'idle', false);
+  expect(rootOf(fig).visible).toBe(false);
+  expect(fig.faces.mesh.count).toBe(0);
+  expect(fig.faces.mesh.visible).toBe(false);
+  // First person costs nothing: three passes both the colour pass and the shadow map by, and the clip is not stepped.
+  expect(drawCost(fig)).toMatchObject({ draws: 0, casting: 0 });
+  expect(actionOf(fig, kit, 'idle').time).toBe(time);
+  step(fig, 0.1);
+  expect(rootOf(fig).visible).toBe(true);
+  expect(fig.faces.mesh.count).toBe(1);
+});
+
+test('shown, its face is drawn on its face layer and the model\'s own face is folded away', () => {
+  const { fig } = built('woman');
+  step(fig);
+  expect(fig.faces.mesh.count).toBe(1);
+  expect(fig.faces.mesh.visible).toBe(true);
+  const fade = fig.faces.mesh.geometry.getAttribute('aBlinkFade') as THREE.InstancedBufferAttribute;
+  expect(fade.getY(0)).toBe(1);
+  expect(compiled(materialOf(fig)).uniforms.uFaceHidden.value).toBe(1);
+  // At its head as posed this frame: the instance follows the figure (held still, so only the place changes).
+  const at = (x: number): number => {
+    fig.update(x, 0, 0, 0, 'idle', true, true, 1 / 60);
+    return new THREE.Matrix4().fromArray(fig.faces.mesh.instanceMatrix.array).elements[12];
+  };
+  expect(at(5) - at(0)).toBeCloseTo(5, 6);
+});
+
+test('it casts on High once its depth is warm, as people do, and never on Low', () => {
+  const { fig } = built();
+  tell(fig, HIGH);
+  step(fig);
+  expect(bodyOf(fig).castShadow).toBe(false); // not warmed, and the wait not out
+  let waited = 1 / 60;
+  while (waited < DEPTH_WAIT_S) {
+    step(fig, 0.25);
+    waited += 0.25;
+    expect(bodyOf(fig).castShadow, `${waited} s`).toBe(waited >= DEPTH_WAIT_S); // cast once the wait runs out
+  }
+  tell(fig, LOW);
+  step(fig);
+  expect(bodyOf(fig).castShadow).toBe(false);
+  for (let k = 0; k < 20; k++) step(fig, 0.25);
+  expect(bodyOf(fig).castShadow).toBe(false);
+
+  // The wait starts again when the kit comes: one landing long after the switch up waits as after it.
+  const late = new PlayerFigure('man');
+  tell(late, HIGH);
+  for (let k = 0; k < 20; k++) late.update(0, 0, 0, 0, 'idle', false, false, 0.25); // first person, no kit yet
+  late.setKit(kitWith([PLAYER_BODY.man]));
+  step(late);
+  expect(bodyOf(late).castShadow).toBe(false);
+
+  // The shadow warm builds its depth on High alone (castsInTurn by the tier told), and then it casts at once.
+  const low = built().fig, high = built().fig;
+  tell(low, LOW);
+  const a = lit(low);
+  expect(new ShadowWarm().warm(warmRenderer(), a.scene, a.camera)).toBe(false);
+  tell(high, HIGH);
+  const b = lit(high);
+  expect(new ShadowWarm().warm(warmRenderer(), b.scene, b.camera)).toBe(true);
+  step(high);
+  expect(bodyOf(high).castShadow).toBe(true);
+});
+
+test('update allocates nothing', () => {
+  const { fig } = built();
+  tell(fig, HIGH);
+  step(fig); // first sight
+  const held = [fig.faces.mesh.instanceMatrix.array, fig.faces.mesh.geometry.getAttribute('aBlinkFade').array];
+  const spies = [
+    vi.spyOn(THREE.Matrix4.prototype, 'clone'), vi.spyOn(THREE.Color.prototype, 'clone'), vi.spyOn(THREE.Vector3.prototype, 'clone'),
+    vi.spyOn(THREE.Quaternion.prototype, 'clone'), vi.spyOn(Math, 'random'),
+  ];
+  for (let k = 0; k < 100; k++) {
+    const motion = MOTIONS[Math.floor(k / 10) % MOTIONS.length];
+    fig.update(k * 0.01, 0, 0, k * 0.1, motion, motion === 'crouchWalk' && k % 2 === 0, k % 7 !== 0, 1 / 60);
+  }
+  for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  expect(fig.faces.mesh.instanceMatrix.array).toBe(held[0]);
+  expect(fig.faces.mesh.geometry.getAttribute('aBlinkFade').array).toBe(held[1]);
+
+  // What it does itself: nothing made between its per-call markers, by `new`, a literal, a closure or a copy.
+  const src = readFileSync('src/render/playerFigure.ts', 'utf8');
+  const from = src.indexOf('// ---- per call'), to = src.indexOf('// ---- end of per call');
+  expect(from).toBeGreaterThan(0);
+  expect(to).toBeGreaterThan(from);
+  const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  for (const name of ['update(', 'setMotion(', 'figureYaw(', 'castsOn(', 'blinkAmount(', '.put(']) expect(code, name).toContain(name);
+  expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind|clone|clipAction)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
+  expect(code).not.toMatch(/\breturn\s*[[{]/);
+  expect(code).not.toMatch(/[=(,:?]\s*\[/);
+  expect(code).not.toMatch(/[=(,:?]\s*\{/);
+  expect(code).not.toMatch(/\b(?:of|in)\s*[[{]/);
+});
+
+test('dispose frees the body, its material and the face layer, and leaves the kit whole', () => {
+  const { fig, kit } = built();
+  step(fig);
+  const material = materialOf(fig), template = kit.bodies.get('Casual_Male')!.mesh.geometry;
+  let freedMaterial = 0, freedFaces = 0, freedTemplate = 0;
+  material.addEventListener('dispose', () => freedMaterial++);
+  (fig.faces.mesh.material as THREE.Material).addEventListener('dispose', () => freedFaces++);
+  template.addEventListener('dispose', () => freedTemplate++);
+  fig.dispose();
+  expect([fig.ready, fig.children.length]).toEqual([false, 0]);
+  expect([freedMaterial, freedFaces, freedTemplate]).toEqual([1, 1, 0]);
+  expect(template.getAttribute('position')).toBeDefined();
+});
