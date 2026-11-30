@@ -256,8 +256,9 @@ describe('the shadow pass\'s warm draw (R3-15)', () => {
     expect(new ShadowWarm().warm(renderer, scene, camera)).toBe(true);
     const at = (o: THREE.Object3D) => drawn[0].meshes.find((x) => x.o === o)!;
     for (const m of [...meshes.filter((x) => x.castShadow), slabs]) expect([m.name, at(m).casts, at(m).count]).toEqual([m.name, true, 1]);
-    // The herd's core and halo never cast: no depth program for them, and they stay at none (jtidy item 9).
-    expect(meshes.filter((x) => !x.castShadow).map((m) => [m.name, at(m).casts, at(m).count])).toEqual([['husks:core', false, 0], ['husks:halo', false, 0]]);
+    // The herd's core, halo and rag never cast: no depth program for them, and they stay at none (jtidy item 9).
+    expect(meshes.filter((x) => !x.castShadow).map((m) => [m.name, at(m).casts, at(m).count]))
+      .toEqual([['husks:core', false, 0], ['husks:halo', false, 0], ['husks:rag', false, 0]]);
     expect(at(roomless).count).toBe(0); // never drawn over an empty instance buffer
     expect([held(), flags(scene)]).toEqual([before, was]);
     expect(herd.count).toBe(0);

@@ -101,12 +101,12 @@ function haloFogJs(): (d: number, z: number) => number {
 }
 
 describe('the programs', () => {
-  test('five programs, each keyed apart', () => {
-    const m = huskMaterials(), keys = five(m).map((x) => x.customProgramCacheKey());
+  test('six programs, each keyed apart (the rag\'s since stage 4)', () => {
+    const m = huskMaterials(), six = (): THREE.Material[] => [...five(m), m.rag], keys = six().map((x) => x.customProgramCacheKey());
     expect(keys).toEqual(Object.values(HUSK_KEYS));
-    expect(new Set(keys).size).toBe(5);
-    expect(HUSK_KEYS).toEqual({ stone: 'husk:stone', root: 'husk:root', core: 'husk:core', halo: 'husk:halo', depth: 'husk:depth' });
-    expect(five(m).map((x) => x.customProgramCacheKey())).toEqual(keys); // the same every time
+    expect(new Set(keys).size).toBe(6);
+    expect(HUSK_KEYS).toEqual({ stone: 'husk:stone', root: 'husk:root', core: 'husk:core', halo: 'husk:halo', depth: 'husk:depth', rag: 'husk:rag' });
+    expect(six().map((x) => x.customProgramCacheKey())).toEqual(keys); // the same every time
   });
 
   test('look C\'s surfaces: the stone 0xcfc8be at normalScale 2.2, the root 0xe6dccf at 1.3, each on its own set, roughness map = ao map', () => {
