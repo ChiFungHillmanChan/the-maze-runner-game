@@ -9,7 +9,8 @@ import { deathSave, loadSlot, saveSlot, slotSummaries, type KV } from '../../src
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
 import {
-  DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, continueTime, dawnCrossed, dawnSave, deathReload, finalSave, holdClock, runFlow, startSave, startStored, trappedAt,
+  DEATH_CAPTION, SAVE_REFUSED, SaveWarning, bridgeEnding, continueSpot, continueTime, dawnCrossed, dawnSave, deathReload, endingActions, finalSave, holdClock, reloadCaption,
+  runFlow, startSave, startStored, trappedAt,
   type DeathReload, type FlowState,
 } from '../../src/game/runFlow';
 import { newPlayer, stepPlayer, wakeUp } from '../../src/game/player';
@@ -95,14 +96,15 @@ describe('the dawn action carries the cycle it ends', () => {
 });
 
 describe('caught', () => {
-  test('a catch reloads', () => {
-    expect(runFlow({ kind: 'caught', night: 9 }, state())).toEqual([{ kind: 'countCaught' }, { kind: 'reload' }]);
+  test('a catch is ending 10, and reloads', () => {
+    expect(runFlow({ kind: 'caught', night: 9 }, state())).toEqual([{ kind: 'countCaught' }, { kind: 'ending', n: 10 }, { kind: 'reload' }]);
+    expect(runFlow({ kind: 'caught', night: 4 }, state())).toEqual([{ kind: 'countCaught' }, { kind: 'ending', n: 10 }, { kind: 'reload' }]);
   });
 
   test('on every night, in the Yard or out, the same: one more catch and a reload; it never ends the run or saves', () => {
     for (const night of [1, 3, 6, 7, 8, 40]) {
       for (const s of [state(), state({ playerCell: YARD_CENTRE }), state({ caughtTonight: true })]) {
-        expect(runFlow({ kind: 'caught', night }, s)).toEqual([{ kind: 'countCaught' }, { kind: 'reload' }]);
+        expect(runFlow({ kind: 'caught', night }, s)).toEqual([{ kind: 'countCaught' }, { kind: 'ending', n: 10 }, { kind: 'reload' }]);
       }
     }
   });
@@ -111,7 +113,7 @@ describe('caught', () => {
     const vaultCell = VAULT;
     expect(runFlow({ kind: 'vaultClosed', vaultCell, god: false }, state({ playerCell: vaultCell }))).toEqual([{ kind: 'catch' }]);
     const after = runFlow({ kind: 'caught', night: 8 }, state({ playerCell: vaultCell }));
-    expect(after).toEqual([{ kind: 'countCaught' }, { kind: 'reload' }]);
+    expect(after).toEqual([{ kind: 'countCaught' }, { kind: 'ending', n: 10 }, { kind: 'reload' }]);
     expect(after.some((a) => a.kind === 'end' || a.kind === 'save' || a.kind === 'clearSave')).toBe(false);
   });
 
@@ -203,13 +205,45 @@ describe('sleep', () => {
   });
 });
 
-test('a win clears the save and ends the run', () => {
-  expect(runFlow({ kind: 'win' }, state())).toEqual([{ kind: 'clearSave' }, { kind: 'end', won: true }]);
+test('a win with no roll call is ending 2, an exit ending: it keeps the save for the retry', () => {
+  expect(runFlow({ kind: 'win' }, state())).toEqual([{ kind: 'ending', n: 2 }, { kind: 'end', won: true, endingNo: 2, retry: true }]);
 });
 
 test("the final run's win carries its roll call to the end (P4-PF8)", () => {
   const ending = { out: ['rook', 'mara'], stayed: ['pell'], lost: ['kit'] } as const;
-  expect(runFlow({ kind: 'win', ending }, state())).toEqual([{ kind: 'clearSave' }, { kind: 'end', won: true, ending }]);
+  expect(runFlow({ kind: 'win', ending }, state())).toEqual([{ kind: 'ending', n: 2 }, { kind: 'end', won: true, ending, endingNo: 2, retry: true }]);
+});
+
+describe('endings in the flow (stage 1, Task 4)', () => {
+  test('bridgeEnding: everyone out is ending 1; no roll call, or anyone stayed or lost, is ending 2', () => {
+    expect(bridgeEnding(undefined)).toBe(2);
+    expect(bridgeEnding({ out: ['rook'], stayed: [], lost: [] })).toBe(1);
+    expect(bridgeEnding({ out: ['rook'], stayed: ['pell'], lost: [] })).toBe(2);
+    expect(bridgeEnding({ out: ['rook'], stayed: [], lost: ['kit'] })).toBe(2);
+  });
+
+  test('a win with everyone out is ending 1, with no clearSave: an exit ending keeps the slot for the retry', () => {
+    const roll = { out: ['rook', 'mara'], stayed: [], lost: [] } as const;
+    expect(runFlow({ kind: 'win', ending: roll }, state())).toEqual([{ kind: 'ending', n: 1 }, { kind: 'end', won: true, ending: roll, endingNo: 1, retry: true }]);
+  });
+
+  test('a final ending clears the save and ends the run with no retry', () => {
+    expect(endingActions(5, false)).toEqual([{ kind: 'ending', n: 5 }, { kind: 'clearSave' }, { kind: 'end', won: false, endingNo: 5, retry: false }]);
+  });
+
+  test('an ordinary ending reloads', () => {
+    expect(endingActions(15, false)).toEqual([{ kind: 'ending', n: 15 }, { kind: 'reload' }]);
+  });
+
+  test('deathReload carries the ending it comes after', () => {
+    expect(deathReload(true, [], false, { n: 10, first: true }).ending).toEqual({ n: 10, first: true });
+  });
+
+  test("reloadCaption: the ending's title after an ending, else DEATH_CAPTION", () => {
+    expect(reloadCaption(deathReload(true, [], false, { n: 10, first: false }))).toBe('Ending 10 · Died in the Maze');
+    expect(reloadCaption(deathReload(true, [], false, null))).toBe(DEATH_CAPTION);
+    expect(reloadCaption(null)).toBe(DEATH_CAPTION);
+  });
 });
 
 describe('the held night (C24)', () => {
@@ -340,11 +374,11 @@ describe('M5: a refused save says so, once a run', () => {
     const firstFrame = (kv: KV, saveWarned: boolean): { reload: DeathReload; toast: string | null } => {
       const { save, stored } = deathSave(kv, 1, startSave(5), [[1, 2, 3, 4]]);
       expect(save.caught).toBe(1);
-      const reload = deathReload(stored, [[1, 2, 3, 4]], saveWarned);
+      const reload = deathReload(stored, [[1, 2, 3, 4]], saveWarned, null);
       return { reload, toast: new SaveWarning(reload.saveWarned).after(startStored(save, reload, noStartSave)) };
     };
     const refused = firstFrame(refusing, false);
-    expect(refused.reload).toEqual({ marks: [[1, 2, 3, 4]], saveWarned: false, deathRefused: true });
+    expect(refused.reload).toEqual({ marks: [[1, 2, 3, 4]], saveWarned: false, deathRefused: true, ending: null });
     expect(refused.toast).toBe(SAVE_REFUSED);
     expect(firstFrame(refusing, true).toast).toBeNull(); // the run warned already, at a dawn or an earlier death
     const taken = firstFrame(taking, false);
@@ -359,8 +393,8 @@ describe('M5: a refused save says so, once a run', () => {
     expect(startStored(undefined, null, write(false))).toBe(false);
     expect(writes).toBe(2);
     expect(startStored(startSave(5), null, write(false))).toBe(true); // a Continue: storage gave it
-    expect(startStored(startSave(5), deathReload(true, [], false), write(false))).toBe(true);
-    expect(startStored(startSave(5), deathReload(false, [], false), write(true))).toBe(false);
+    expect(startStored(startSave(5), deathReload(true, [], false, null), write(false))).toBe(true);
+    expect(startStored(startSave(5), deathReload(false, [], false, null), write(true))).toBe(false);
     expect(writes).toBe(2); // neither a Continue nor a reload writes a start save
   });
 });

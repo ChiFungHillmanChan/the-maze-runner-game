@@ -939,6 +939,8 @@ export class Game {
       }
       case 'clearSave':
         return clearSlot(this.opts.kv, this.opts.slot);
+      case 'ending':
+        return; // Task 7 records it in the book and shows its card
       case 'end':
         return this.end(a.won, a.ending);
     }

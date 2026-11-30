@@ -1251,7 +1251,7 @@ describe('the story wired in (Task 12)', () => {
     expect(c.game.cutscene.filming()).toBe(false);
   });
 
-  test("the final run's save goes to the slot and is the run's latest; the end clears the slot and ends the run won", () => {
+  test("the final run's save goes to the slot and is the run's latest; the end ends the run won and keeps the slot (an exit ending's retry)", () => {
     const r = rig(), g = r.game;
     r.tick(0);
     g.clock.jumpTo({ day: 41, phase: 'day', t: 200 });
@@ -1263,7 +1263,7 @@ describe('the story wired in (Task 12)', () => {
     expect(g.lastSave.story).toEqual(g.story);
     asRun(g).endRun({ out: ['rook'], stayed: [], lost: [] });
     expect(g.run.status).toBe('won');
-    expect(loadSlot(r.kv, 3)).toBeNull();
+    expect(loadSlot(r.kv, 3)).toMatchObject({ cycle: 41, resume: 'dusk' }); // ending 1 is an exit ending: no clearSave
   });
 
   test('a scene puts the board away and hides the mini map on the frame it starts, held until the first frame after it', () => {
