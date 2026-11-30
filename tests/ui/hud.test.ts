@@ -139,7 +139,7 @@ test("the HUD's corner stacks hold their parts in order, and the task panel and 
     'hud-compass hud-chip', 'hud-stack hud-stack-tl', 'hud-stack hud-stack-tr', 'hud-stack hud-prompt-group', 'hud-stack hud-bottom', 'toast',
   ]);
   const [, tl, tr, promptGroup, bottom] = root.kids;
-  expect(classes(tl)).toEqual(['hud-day hud-chip', 'hud-objective hud-chip', 'hud-pin hud-chip', 'hud-duty hud-chip', 'task-hud hud-chip']);
+  expect(classes(tl)).toEqual(['hud-day hud-chip', 'hud-objective hud-chip', 'hud-pin hud-chip', 'hud-glow hud-chip', 'hud-duty hud-chip', 'task-hud hud-chip']);
   expect(classes(tr)).toEqual(['hud-pages hud-chip', 'mini-map']);
   expect(classes(promptGroup)).toEqual(['hud-meter hud-story-meter', 'prompt']);
   expect(classes(bottom)).toEqual(['hud-meter hud-hide', 'hud-crouch hud-chip', 'hud-meter hud-stamina', 'hud-items hud-chip']);
@@ -278,4 +278,19 @@ test('the pinned mission shows on one line under the Today card, with its where 
   hud.update({ ...state(null), pin: { text: '★ The six glyphs', where: null } });
   hud.update(state(null));
   expect(pin.hidden).toBe(true);
+});
+
+test('while the roots glow the HUD says so under the pin; false, or no glow given, hides the line (spec 7.2)', () => {
+  const { hud, root } = built();
+  const line = root.find('hud-glow')!;
+  hud.update(state(null));
+  expect(line.hidden).toBe(true);
+  hud.update({ ...state(null), glow: true });
+  expect(line.hidden).toBe(false);
+  expect(line.textContent).toBe('The roots are glowing.');
+  hud.update({ ...state(null), glow: false });
+  expect(line.hidden).toBe(true);
+  hud.update({ ...state(null), glow: true });
+  hud.update(state(null));
+  expect(line.hidden).toBe(true);
 });

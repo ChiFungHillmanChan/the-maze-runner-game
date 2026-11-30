@@ -1,9 +1,9 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { MapMemory } from '../../src/core/mapMemory';
 import { newRun } from '../../src/core/rules';
-import type { World } from '../../src/core/world';
+import { createWorld, type World } from '../../src/core/world';
 import type { PlayerState } from '../../src/game/player';
 import { EMPTY_TAB, type MissionCard, type MissionsTabView } from '../../src/story/missionBoard';
 import { Journal, TAB_NAMES, TABS, lockedTabs, tabCounts, type JournalStory, type JournalTab } from '../../src/ui/journal';
@@ -53,7 +53,7 @@ class El extends Target {
   innerHTML = '';
   width = 0;
   height = 0;
-  readonly clientWidth = 0;
+  readonly clientWidth: number = 0;
   readonly clientHeight = 0;
   readonly offsetWidth = 0;
   readonly offsetHeight = 0;
@@ -268,4 +268,58 @@ test('journal refits once fonts finish loading', () => {
   expect(fits(pages, '--hint-size')).toBe(pagesFits + 1);
   journal.dispose();
   expect(fonts.count('loadingdone')).toBe(0);
+});
+
+/** A map canvas 600 CSS px across whose context draws nothing and logs its calls: `ink` for one given a path (inkMarks's). */
+class MapCanvas extends El {
+  override readonly clientWidth = 600;
+  constructor(private readonly log: string[]) {
+    super('canvas');
+  }
+  override getContext(): object {
+    const log = this.log;
+    const target: Record<string | symbol, unknown> = { canvas: this };
+    return new Proxy(target, {
+      get: (t, k) => (k in t ? t[k] : (...args: unknown[]) => void log.push(args[0] instanceof FakePath ? 'ink' : String(k))),
+      set: (t, k, v) => ((t[k] = v), true),
+    });
+  }
+}
+
+/** Path2D, which Node has not: the ink's paths. */
+class FakePath {
+  moveTo(): void {}
+  lineTo(): void {}
+  arc(): void {}
+}
+
+test("the glow's footprints go over the ink on the Map tab, and setGlow(null) takes them off at the next drawing", () => {
+  vi.stubGlobal('Path2D', FakePath);
+  try {
+    const log: string[] = [];
+    const doc = Object.assign(new Target(), {
+      createElement: (tag: string) => (tag === 'canvas' ? new MapCanvas(log) : new El(tag)),
+      pointerLockElement: null,
+      defaultView: undefined,
+    });
+    const journal = new Journal(new El('div') as unknown as HTMLElement, doc as unknown as Document);
+    const real = createWorld(1);
+    const draw = (): void => journal.render(real, new MapMemory(), newRun(), player, 0, [], tp);
+    journal.setStage(1);
+    journal.open('map');
+    journal.setMarks([[70, 70, 72, 71]]);
+    journal.setGlow({ level: 1, marks: [{ x: 0, z: 0, heading: 0.3, size: 1 }], onMap: true });
+    draw();
+    const ellipses = log.filter((n) => n === 'ellipse').length;
+    expect(ellipses).toBe(1);
+    expect(log.lastIndexOf('ink')).toBeGreaterThan(-1);
+    expect(log.indexOf('ellipse')).toBeGreaterThan(log.lastIndexOf('ink'));
+    journal.setGlow(null);
+    log.length = 0;
+    draw();
+    expect(log).toContain('ink');
+    expect(log).not.toContain('ellipse');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
