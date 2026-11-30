@@ -227,7 +227,7 @@ function rig(o: RigOptions = {}) {
   const built: { system: StorySystem | null } = { system: null }; // the story system, for the real player's gate
   const real = o.realCutscene
     ? new CutscenePlayer({
-      kit, overlay: { show: () => {}, hide: () => {} }, fade: () => {}, people: crowd, audio: { story: vi.fn(), hushStory: vi.fn() },
+      kit, overlay: { show: () => {}, hide: () => {} }, fade: () => {}, people: crowd, audio: { story: vi.fn(), hushStory: vi.fn(), filmFrom: vi.fn() },
       cage: Object.assign(new THREE.Object3D(), { storyPose: vi.fn() }), player, input: () => ({ skipHeld: false }), name: () => story.name,
       anchors: () => ({
         player: { x: player.x, z: player.z, yaw: player.yaw }, npc: (id) => { throw new Error(`${id} is not placed here`); }, place: placeSpot, site: {},
