@@ -581,8 +581,9 @@ async function runBenchPage(): Promise<void> {
 /**
  * ?shots=1&preset=<p> (dev server only): the benchmark page's New Game (slot 3, its seed, that preset, once the people are
  * in and the page idle), put by dev/shots in each of its views in turn (?only=<a,b> for some of them), logging a SHOT line
- * as each settles for scripts/shots.mjs to take the picture; ?bare=1 draws it without the finishing passes, and ?step=1
- * runs dev/shots' step drill instead. The same throwaway-profile rule holds. Never in a production build.
+ * as each settles for scripts/shots.mjs to take the picture; ?bare=1 draws it without the finishing passes, ?step=1
+ * runs dev/shots' step drill instead, and ?view=third draws the run in third person (first person otherwise, as the
+ * bench; never saved). The same throwaway-profile rule holds. Never in a production build.
  */
 async function runShotsPage(): Promise<void> {
   const preset = shots.shotPreset(location.search), views = shots.shotsWanted(location.search);
@@ -592,7 +593,7 @@ async function runShotsPage(): Promise<void> {
   await quiet;
   await new Promise<void>((done) => onIdle(done));
   bench.fixPreset(graphics, preset);
-  settings.view = 'first'; // as the bench page: first person, never saved
+  settings.view = shots.viewRequested(location.search); // first person as the bench's unless ?view=third; never saved
   startRun(bench.BENCH_SLOT, bench.BENCH_SEED);
   if (!game) return shots.fail('the run could not be built');
   // ?bare=1: the preset's route with no finishing pass on it (R3-11); ?step=1: the step drill instead of the views.
