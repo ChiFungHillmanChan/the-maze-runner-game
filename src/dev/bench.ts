@@ -1124,8 +1124,8 @@ export function basePhase(): Phase {
       if (hook === null) voided = 'the page gave the scene no music hooks (BenchOptions.music)';
       else if (from !== 'running' || state !== 'running') {
         voided =
-          `the sound was ${from} at the window's start and ${state} after it, not running throughout: its audio thread is not in` +
-          ' all these frames, and a stopped clock never counts the place, so neither arm compares (a bench Chrome needs' +
+          `the sound was ${from} at the window's start and ${state} after it, not running throughout: the piece's fetch, decode` +
+          ' and play are not on a running audio thread in all these frames, so neither arm compares (a bench Chrome needs' +
           ' --autoplay-policy=no-user-gesture-required)';
       } else if (on && decodedMs < 0) voided = 'music on, but no base piece decoded in the window';
       return { line, voided };
@@ -1183,7 +1183,7 @@ export function basePhase(): Phase {
  * The scenes run only when named, never in PHASES' run, whose scenes, order and numbers W1 and W2 compare: gate-out and
  * base-music. A page names one with ?bench=1&scene=<name> (benchScenes), and it runs alone.
  */
-export const NAMED_SCENES: readonly Phase[] = [gateOutPhase(), basePhase()];
+export const NAMED_SCENES: readonly Phase[] = [/* @__PURE__ */ gateOutPhase(), /* @__PURE__ */ basePhase()]; // pure: a build that never reads NAMED_SCENES drops the scenes
 
 /**
  * Whether the page names a scene that holds the run's own music arm back (Phase.holdsMusicArm): main.ts holds it before

@@ -210,7 +210,7 @@ test('base-music ignores a stamp from before the window (an earlier load), and t
 
 test('base-music\'s voids: the sound not running at the start or after, on both arms; music on and nothing decoded; music off is no void', () => {
   const reason = (from: string, to: string): string =>
-    `the sound was ${from} at the window's start and ${to} after it, not running throughout: its audio thread is not in all these frames, and a stopped clock never counts the place, so neither arm compares (a bench Chrome needs --autoplay-policy=no-user-gesture-required)`;
+    `the sound was ${from} at the window's start and ${to} after it, not running throughout: the piece's fetch, decode and play are not on a running audio thread in all these frames, so neither arm compares (a bench Chrome needs --autoplay-policy=no-user-gesture-required)`;
   for (const musicEnabled of [true, false]) {
     const arm = musicEnabled ? 'music on' : 'music off';
     const loads = musicEnabled ? { piece: 0, fetchAt: 400, decodeAt: 1700, playAt: 1700 } : { piece: 0, fetchAt: null, decodeAt: null, playAt: null };
@@ -408,4 +408,14 @@ test('main.ts holds the run\'s music arm only on the dev server, before startRun
   expect(page).toContain('count: pieces.count,');
   expect(page).toContain('music: hooks');
   expect(main.match(/benchArmHeld/g)).toHaveLength(4); // the declaration, armMusic, the page's set, and the hook's lift
+});
+
+test('NAMED_SCENES\' scene calls are annotated pure, so a production build drops the scenes (no dev code in the bundle)', () => {
+  const bench = source('dev/bench.ts');
+  expect(bench).toContain('export const NAMED_SCENES: readonly Phase[] = [/* @__PURE__ */ gateOutPhase(), /* @__PURE__ */ basePhase()];');
+  // base-music's void has its own reason, not gate-out's place-counting clause; gate-out's text is untouched.
+  const base = bench.slice(bench.indexOf('export function basePhase('), bench.indexOf('export const NAMED_SCENES'));
+  expect(base).not.toContain('never counts the place');
+  expect(base).toContain("the piece's fetch, decode");
+  expect(bench.slice(0, bench.indexOf('export function basePhase(')).match(/a stopped clock never counts the place/g)).toHaveLength(1);
 });
