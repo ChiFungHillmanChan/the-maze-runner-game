@@ -16,7 +16,7 @@ import * as shots from './dev/shots'; // dev only, the same way
 import { chapterSave } from './game/chapterStart';
 import { followStorage, sessionBook } from './game/endingsSession';
 import { Game } from './game/Game';
-import { countsCatch, deathReload, type DeathReload } from './game/runFlow';
+import { countsCatch, deathReload, retrySave, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
 import { BODY_IDS } from './people/bodies';
 import { WARM_STEPS } from './people/warm';
@@ -310,8 +310,9 @@ const end = new EndScreen(ui, {
   newGame: () => startNew(slot, title.seedText), // the slot the won run cleared
   title: () => toTitle(),
   retry: () => {
-    // As the title's Continue: the run goes on from its slot's save, or where storage is blocked from the run's own.
-    const save = loadSlot(kv, slot) ?? game?.lastSave;
+    // From the run's own last save, the dawn before the exit, as a death reloads (GM-8): the slot's may be an older
+    // one, where storage refused a dawn's write.
+    const save = retrySave(game?.lastSave, () => loadSlot(kv, slot));
     if (save) enterRun(() => startRun(slot, save.seed, save));
     else toTitle();
   },

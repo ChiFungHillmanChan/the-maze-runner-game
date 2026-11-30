@@ -13,7 +13,7 @@ import type { UiRun } from '../../src/game/gameUi';
 import type { InputFrame } from '../../src/game/input';
 import { PeopleSystem } from '../../src/game/people';
 import { RunnerSystem } from '../../src/game/runner';
-import { DEATH_CAPTION, endingActions, startSave, type DeathReload, type FlowAction, type FlowEvent } from '../../src/game/runFlow';
+import { DEATH_CAPTION, endingActions, retrySave, startSave, type DeathReload, type FlowAction, type FlowEvent } from '../../src/game/runFlow';
 import type { SceneGate } from '../../src/game/cutscene';
 import type { RunSystem, StepFrame } from '../../src/game/system';
 import type { BoardView } from '../../src/people/board';
@@ -4066,6 +4066,31 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       for (let i = 0; i < 40; i++) r.tick(100); // four seconds: past the rise
       expect(g.clock.timePoint().t).toBeGreaterThan(CONFIG.NIGHTS.riseAt);
       expect([g.night.husks.length, g.night.standingCount]).toEqual([0, 20]);
+    });
+  });
+
+  describe("GM-8: an exit ending's Retry after a dawn save that storage refused", () => {
+    test("the run's own last save is the dawn before the exit, the slot's an older one: Retry (retrySave) takes the run's, and lands on that dawn", () => {
+      const kv = memoryKv();
+      let full = false;
+      const set = kv.setItem.bind(kv);
+      kv.setItem = (k, v) => {
+        if (full) throw new DOMException('full', 'QuotaExceededError');
+        set(k, v);
+      };
+      const r = rig({ kv, book: seen(2) }), g = r.game; // no beats: the run is ended by hand
+      r.tick(0);
+      full = true; // from here storage refuses every write
+      g.clock.jumpTo(night(3, CONFIG.NIGHT - 0.05));
+      r.tick();
+      r.tick(100); // the dawn of cycle 3: its save is the run's own, and storage's is still the New Game's
+      expect([g.lastSave.cycle, loadSlot(kv, 3)?.cycle]).toEqual([3, 0]);
+      (g as unknown as { endRun(n: ExitEndingNo, e: Ending): void }).endRun(2, { out: [], stayed: [], lost: [] });
+      expect(r.ended[0]).toMatchObject({ endingNo: 2, retry: true });
+      const save = retrySave(g.lastSave, () => loadSlot(kv, 3));
+      expect(save).toBe(g.lastSave);
+      g.stop();
+      expect(rig({ save: save!, kv }).game.clock.timePoint()).toEqual({ day: 3, phase: 'dawn', t: 0 });
     });
   });
 });
