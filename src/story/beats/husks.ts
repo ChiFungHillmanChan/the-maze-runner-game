@@ -24,7 +24,7 @@ export function twentyFirstBeat(): Beat {
     step(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]) {
       if (looked === c.tp.day || !inputs.some((i) => i.kind === 'use' && i.use === 'twentyfirst') || !stands(c)) return;
       looked = c.tp.day;
-      out.push({ kind: 'ending', n: 19 });
+      out.push({ kind: 'ending', n: 19, site: { site: twentyFirstSpot() } }); // its movie is filmed at the figure's spot (stage 10)
     },
     props(c: StoryCtx): readonly PropView[] {
       if (!stands(c)) return [];
