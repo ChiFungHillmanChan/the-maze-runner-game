@@ -12,6 +12,8 @@ import { wallsAt } from '../../src/core/timeline';
 import { createWorld, type World } from '../../src/core/world';
 import { CAST } from '../../src/people/cast';
 import { stopsFor } from '../../src/people/routine';
+import { ENDINGS } from '../../src/story/endings';
+import { TABS, TAB_NAMES } from '../../src/ui/journal';
 
 const W7 = createWorld(7);
 const hints = W7.pages.map((p) => p.hint);
@@ -155,6 +157,48 @@ test('the public README says of the pages and the doors only what is true, and n
   expect(readme).not.toMatch(/once you hold all six pages|all six pages/i);
   // Nothing that only a later act shows: overhearing, the Act 3 tools, the final run.
   expect(readme).not.toMatch(/overheard|firebrand|\btrap\b|final run|\bcolumn\b|Husk's core|\bsocket\b|\bcache\b|pinned/i);
+});
+
+test('the public README is the game as it is now: seven tabs, the endings and their book, the notice, the gun and the truck (SP-10)', () => {
+  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
+  // The journal's tabs, all of them, by the names the journal shows.
+  const names = TABS.map((t) => TAB_NAMES[t]);
+  expect(readme).toContain(`It has seven tabs: ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}.`);
+  expect(readme).not.toMatch(/\(Map, Schedule, Pages, Code, People, Missions\)/);
+  // What was false: Pell's day, a death with no ending, a run with no end, a slot emptied by any escape.
+  expect(readme).not.toMatch(/day 22|You wake at your last dawn save|The days never end|Escaping empties the slot/);
+  expect(readme).toMatch(/Dying is an ending too, ending 10\./);
+  expect(readme).not.toMatch(/Auto, High or Low/);
+  // What a reader looks for, each under a heading or a bullet of its own.
+  for (const head of ['## Missions', '## Endings', '### The endings book', '## Content notice', '## Saving', '## Controls']) {
+    expect(readme, head).toContain(`\n${head}\n`);
+  }
+  for (const bullet of ['The gun.', 'The truck.', 'Breaking things.', 'Memories.', 'The mission board.']) {
+    expect(readme, bullet).toContain(`\n- **${bullet}**`);
+  }
+  expect(readme).toMatch(/twenty endings: five standard, five hard, five bad, four hidden and one true ending/);
+  expect(ENDINGS.map((d) => d.kind).sort().join()).toBe([...Array(5).fill('bad'), ...Array(5).fill('hard'), ...Array(4).fill('hidden'), ...Array(5).fill('standard'), 'true'].join());
+  expect(readme).toMatch(/one book for each browser/);
+  expect(readme).toMatch(/Export save writes the book into the file/);
+  expect(readme).toMatch(/suicide, which is never shown on screen/);
+  // The controls a player meets late: the gun, the box's keypad, the truck, and the touch set while the gun is held.
+  const row = (start: string) => readme.split('\n').find((l) => l.startsWith(`| ${start}`));
+  expect(row('Mouse, then click')).toMatch(/Fire.*only Fire, Use, Journal and Pause/);
+  expect(row('Type the letters, then Enter')).toMatch(/Key it.*five letters/);
+  expect(row('W and S, A and D (in the truck)')).toMatch(/Thumb on the left half.*Drive the truck/);
+  expect(row('Wheel (on the Endings tab)')).toMatch(/Scroll the endings book/);
+});
+
+test("the public README gives away none of the endings' names or secrets, or the false name (SP-10)", () => {
+  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
+  const sentences = (text: string) => text.split(/(?<=[.!?])\s+/).filter((t) => t.length > 0);
+  for (const d of ENDINGS) {
+    expect(readme, `ending ${d.n}'s name`).not.toContain(d.name);
+    for (const line of sentences(d.secret)) expect(readme, `ending ${d.n}'s secret`).not.toContain(line);
+  }
+  expect(readme).not.toMatch(/\bLena\b|false name/i);
+  // The act the game never shows is not described here either.
+  expect(readme).not.toMatch(/sh(?:oo|o)t(?:s|ing)? (?:your|him|her|them)sel(?:f|ves)|kill(?:s|ed|ing)? (?:your|him|her|them)sel(?:f|ves)/i);
 });
 
 test('page 3 says the second vault opens every third night, and keeps the groove warning', () => {

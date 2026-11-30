@@ -83,7 +83,7 @@ const ROWS: readonly Row[] = [
   },
   {
     npc: 'bram', title: 'Bram: the felling wedge', thing: 'iron felling wedge', zone: 4, stars: 2, shape: 'small', skill: 'system',
-    gain: "Every tree felled gives two more logs, and Bram's axe can cut through wood.",
+    gain: "Every tree felled gives two more logs, and Bram's axe can break wooden gates and fences.",
     ask: "There's a wedge out there. Iron, split at the top from the hammer. I'd know it anywhere. I don't know how I know.",
     back: 'Trees. I felled them for a living, big ones. You read where a trunk wants to fall, and you let it.',
   },
