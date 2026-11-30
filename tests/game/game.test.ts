@@ -3866,6 +3866,7 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       };
       const r = rig({ book }), g = r.game;
       setFlag(g.people, F.boxSet, 1);
+      g.story.name = 'Sam'; // named at the trial, as anyone the box takes a password from is (SL-10)
       r.tick(0);
       g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
       r.tick();
