@@ -1,0 +1,109 @@
+# Third-person view and the start pick: design
+
+Date: 2026-11-30. Status: direction given by the owner in conversation, and the owner opted out of further questions ("thats it"). Lines marked *(my call)* are the builder's choices, made in the owner's place.
+
+## Intent
+
+Some players don't like first person. Third person lets them see themselves: "just a different view and see itself". The owner compared five views from the same spot in the maze and picked **view 2, behind and above**, as "the best and standard". At the start of every game the player picks **man or woman** and **first or third person**, "so that it also works on video (cage coming up)": the opening scene shows the body they picked.
+
+## Goals
+
+1. **The start pick.** New Game shows one card before the opening scene. It asks Man or Woman, and Third person or First person, with Third pre-selected. Continuing a save that has no body asks for the body once, with the view choice beside it.
+2. **Third person is the standard.** `Settings.view` defaults to `'third'`, and Settings → Game can switch it. A switch applies on the next frame. First person behaves exactly as it does today.
+3. **View 2, the chase camera.** These numbers come from the preview the owner picked:
+   - **Back:** the camera sits 3.2 m behind the player, measured flat.
+   - **Height:** it sits on a line 13° down through a pivot over the player, 0.9 m above the head top (1.75 m) at full arm. So the camera is 2.65 m up, and the pivot is 2.65 − 3.2·tan 13° ≈ 1.91 m up.
+   - **Aim:** it looks at the pivot.
+   - **Crouching:** a crouch lowers the pivot by as much as the first-person eye drops.
+   - **Pitch:** the mouse pitch swings the camera up and down around the pivot. The camera's down-angle is 13° minus the player's pitch, clamped to −10°…+65°. *(my call)*
+4. **Your body.**
+   - **Bodies:** Man is `Casual_Male` and Woman is `Casual_Female`. Both wear the player palette, which no one in the cast wears: skin `0xc89a72`, hair `0x2a1a10`, shirt `0x4e6070`, trousers `0x3e3a34`, accent `0x3a2a1e`, iris `0x3a2414`. *(my call: the preview's palette)*
+   - **Dress:** the body is dressed as near people are, with the attire layers and the face layer.
+   - **Motions:** idle, walk, jog while sprinting, and crouchWalk while crouched (held still when not moving).
+   - **Shadow:** it casts a shadow on High, by the same rule as people.
+5. **Facing.**
+   - **Walking:** the body turns to face the way it walks, at up to 12 rad/s. *(my call)*
+   - **Standing:** it eases to the camera's facing, so the mouse turns "you and the camera together".
+   - **Rules unchanged:** the player's `yaw` stays the camera's facing, so interaction, the scream, the guide arrow, the minimap and the Husks' sight are all unchanged. The body's facing is drawn only.
+6. **The mouse.**
+   - **No button, or left held:** turns you and the camera together, as today.
+   - **Right held:** you stop, and movement input is ignored. The camera orbits round the pivot (yaw unlimited, pitch within the clamp above), so you can see your face.
+   - **Right released:** the orbit eases back to behind you in 0.35 s.
+   - **Context menu:** the browser's context menu is suppressed during play.
+   - **Touch:** looks as today and has no orbit. *(my call)*
+7. **Walls.**
+   - **The cut:** the arm from the pivot to the camera is cut where it meets a wall, door or prop, including moving ones (the `WallBox` boxes along the arm), and the camera stays 0.3 m clear.
+   - **Easing:** the camera comes in at once and eases back out at no more than 4 m/s.
+   - **Shortest arm:** 0.5 m. Below 0.7 m the body is hidden, because the camera is inside your head. *(my call)*
+8. **The lantern.**
+   - **Third person:** it hangs at your right hand: 0.25 m right of the body, 1.0 m up and 0.15 m ahead, by the body's facing. *(my call)*
+   - **First person:** it stays on the camera.
+   - **Always lit:** it is always in the scene, so the light count never changes.
+9. **Talking in third person.**
+   - **Framing:** over the shoulder. The arm is 1.8 m, the camera is 0.55 m right of the pivot, and the pivot is at eye height. It looks at the partner's eyes. *(my call)*
+   - **Pitch:** `meetEyes` takes its pitch from the eye height, not the camera's y.
+10. **Hiding in the vines.** While you are hidden, the view goes to first person and the body is hidden. It comes back when you leave. *(my call)*
+11. **Scenes in third person** (the "video").
+    - **You on screen:** story scenes draw "you".
+    - **By default:**
+      - the figure stands at the scene camera's ground point, since the first-person keys are your eyes;
+      - it faces the camera's facing, walking while that point moves faster than 0.3 m/s and idle otherwise;
+      - the camera is that key pushed back the way the chase does, cut by walls the same way.
+    - **`trailer` (the cage coming up):** hand-made third-person keys. The camera is above and behind you in the cage, looking down at you as the cage rises to the light.
+    - **`arrival`:** hand-made third-person keys. The chase camera follows behind you as you step out.
+    - **Hand-back:** the chase camera blends from the scene's last camera over 0.6 s.
+    - **First person:** scenes stay exactly as today.
+
+## Non-goals
+
+- New animations: no strafe, backpedal or climb.
+- Choosing an appearance beyond man or woman.
+- Orbiting on touch.
+- The MakeHuman people. They were dropped on 2026-11-30, and the original people stay.
+
+## Constraints
+
+- **Public repo:** no local paths, usernames or keys in commits. Main auto-deploys to Cloudflare, so merge only green work, only when the owner says so. Work on `feat/third-person` and open a PR.
+- **First person unchanged:** with `view: 'first'`, every frame must be exactly as today. The existing first-person and scene tests must stay green unchanged.
+- **Frame cost:** the camera rig and the body allocate nothing per frame.
+- **Auto's graphics probe** (`src/render/gfx/probe.ts`) belongs to the graphics session. That session says the probe should draw a third-person frame, and it will make that change itself once this lands. The change is not in this plan.
+- **Coordination:** the graphics session also owns `src/main.ts` enterRun, `src/ui/graphicsFlow.ts` and the graphics card. The pick goes between `title.newGame` and `flow.firstStart`/`enterRun`, so tell that session before touching those files.
+
+## Where it lands (from a read of main at 9f11d23)
+
+- **Settings:**
+  - `src/core/save.ts:97` `Settings`, with defaults at `CONFIG.SETTINGS` (`src/config.ts:376`). New fields need no version bump: add one to the interface, `defaultSettings`, `loadSettings` and the object in `saveSettings`.
+  - The panel is `SettingsPanel`, Game pane (`src/ui/menus.ts:582`, `:634-652`).
+  - `Game` reads `opts.settings` live.
+- **Save:**
+  - `SaveData` v4 (`save.ts:46`) gets an optional `body?: 'man' | 'woman'`. The precedent is the optional `story?`, which needed no bump.
+  - Validate it in `readSave` (`save.ts:187`), and set it in `startSave` (`src/game/runFlow.ts:179`), which needs a new parameter.
+  - Copy it through `dawnSave` (`runFlow.ts:191`), `finalSave` (`:210`), `Game.ts:801` and `deathSave` (`save.ts:292`), or it is lost at the first dawn.
+- **The flow:**
+  - `TitleScreen` New Game (`menus.ts:281`) → `main.ts:211` → `flow.firstStart` (`graphicsFlow.ts:274`) → `enterRun` (`main.ts:244`) → `startRun`/`buildRun`/`new Game`.
+  - The card to imitate is `GraphicsCard` (`src/ui/graphicsCard.ts:64`), on `Layer` (`menus.ts:229`), with styles in `src/ui/styles/06-menus.css` and the look-A tokens.
+  - The opening scene plays on the first step of play (`openingBeat`).
+- **Per frame:**
+  - `Game.update` (`Game.ts:621`): `input.poll`, then `stepPlayer`, then `night.holdView`.
+  - `Game.draw` (`:975`): the cutscene `shot`, then `placeCamera` or `placeEye` (`:1013-1020`), then `followShadow(p.x, p.z)`.
+  - The mouse is pointer-lock `movementX/Y` in `src/game/input.ts`. Touch is `FingerTracker` in `src/game/touch.ts`.
+- **Collision:**
+  - `WallBox` (`src/core/wallBoxes.ts:9`) is a 2-D axis-aligned box.
+  - `BoxSource(x, z)` gives the boxes of the 3×3 cells around a point, plus props, with moving pieces at their current pose.
+  - There is no segment query yet. `segmentHitsBox` in `src/ui/nameTags.ts:32` is a slab test to reuse or share.
+- **The lantern:** a child of the camera at `LANTERN_AT` (`src/render/scene.ts:183`, `:366-374`).
+- **People:**
+  - Today's figures are built in `PeopleView.setKit` (`src/render/people.ts:242`) with `makePerson`, `dressPerson`, `AnimationMixer`, `applyProportions` and the `FaceLayer`. They are moved in `update` (`:334`), with a `setMotion` crossfade of 0.25 s.
+  - `figureYaw` is in `characters.ts:388`. Shadows follow `tierCasts`.
+  - There is no "one more figure" API yet. A `PlayerFigure` is new.
+- **Talking:** `meetEyes`/`easeLook` are at `src/game/people.ts:316-336`. They read the camera's world y. Pause reason `'talk'`.
+- **Hiding:** `holdView` (`src/game/nightFlow.ts:361`).
+- **Scenes:**
+  - `CutscenePlayer.advance` (`src/game/cutscene.ts:214`) gives a `SceneFrame` with `cam`. `finish()` (`:341`) hands the player back.
+  - Validation needs the last key within `CONFIG.SCENES.endEye` of the eye (`src/story/scene.ts:~495`).
+  - `trailer` and `arrival` are in `src/story/scenes/opening.ts:64`, `:114`.
+  - `Scene.cast` takes `NpcId`s only, so "you" is new.
+- **First-person assumptions that are fine from a chase camera:**
+  - `tellEye`, near detail, fog and people culling all key off the camera;
+  - the trail and the HUD prompts key off the player.
+  - Check the near-detail reach with the camera 3.2 m out.
