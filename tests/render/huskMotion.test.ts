@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import {
-  ankleAt, blendWeight, crossfade, cycleLength, fingertipAt, huskPose, huskPoseRaw, newPose, P, packPose, POSE_KEYS,
+  ankleAt, blendWeight, clampPose, copyPose, crossfade, cycleLength, fingertipAt, huskPose, huskPoseRaw, newPose, P, packPose, POSE_KEYS,
   POSE_LEN, POSE_LIMITS, RIG, RISE_HANDS, STATES, type MotionState, type Pose, type PoseKey, type Vec,
 } from '../../src/render/husk/pure/motion';
 import {
@@ -119,6 +119,31 @@ describe('the pose stays in bounds', () => {
       expect(o[k]).toBeGreaterThanOrEqual(lo);
       expect(o[k]).toBeLessThanOrEqual(hi);
     }
+  });
+
+  test('clampPose, copyPose and crossfade, written field by field, each cover every one of the 20 channels', () => {
+    // They name each channel rather than loop over POSE_KEYS (a computed-key write boxes each double in V8), so a channel
+    // added to the Pose and missed in one of them fails here.
+    const ramp = (base: number): Pose => {
+      const o = newPose();
+      POSE_KEYS.forEach((k, i) => (o[k] = base + i * 0.01));
+      return o;
+    };
+    for (const k of POSE_KEYS) {
+      const [lo, hi] = POSE_LIMITS[k], mid = (lo + hi) / 2;
+      for (const [v, want] of [[hi + 1, hi], [lo - 1, lo], [NaN, 0], [Infinity, 0], [-Infinity, 0], [mid, mid]] as const) {
+        const o = newPose();
+        for (const j of POSE_KEYS) o[j] = (POSE_LIMITS[j][0] + POSE_LIMITS[j][1]) / 2;
+        o[k] = v;
+        const before = { ...o };
+        clampPose(o);
+        for (const j of POSE_KEYS) expect(o[j], `${k} = ${v}: ${j}`).toBe(j === k ? want : before[j]);
+      }
+    }
+    const a = ramp(0.1), b = ramp(0.6);
+    expect(copyPose(a, newPose())).toEqual(a);
+    const mixed = crossfade(a, b, 0.25, newPose());
+    for (const k of POSE_KEYS) expect(mixed[k], k).toBeCloseTo(a[k] + (b[k] - a[k]) * 0.25, 12);
   });
 });
 
