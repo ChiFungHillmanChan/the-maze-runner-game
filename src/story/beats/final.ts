@@ -1,7 +1,6 @@
 import { CONFIG } from '../../config';
 import type { TimePoint } from '../../core/clock';
-import { SIDE_UNIT, anchorOf, cellCenter, worldToCell } from '../../core/grid';
-import type { ExitPlacement } from '../../core/placements';
+import { anchorOf, worldToCell } from '../../core/grid';
 import { isYard } from '../../core/sectors';
 import type { NpcId } from '../../people/cast';
 import { killNpc } from '../../people/lives';
@@ -9,6 +8,7 @@ import { placeSpot, type Spot } from '../../people/places';
 import { hasFlag } from '../../people/state';
 import type { Beat, PropView, SceneSite, StageCall, StoryCtx, StoryCue, StoryRules } from '../beat';
 import { columnFor, endingFor, presentIds } from '../ending';
+import { exitSites } from '../exitStand';
 import { F, mission } from '../ids';
 import { completeMission, missionStatus } from '../missions';
 import { gateLines, insideGate, nearestGate } from '../sites';
@@ -19,9 +19,6 @@ import { aim, personTarget, targetSlot } from '../targets';
 // save's `story.final`: `live` from its dusk until the door opens, the column it formed, and those a Husk has taken.
 
 const { FINAL, FIRE } = CONFIG;
-
-/** How far past the exit's wall the ending's `beyond` anchor lies: the grass the column walks out onto. */
-const BEYOND_METRES = 8;
 
 const MISSED_TOAST = 'Tonight is not the night. You are not home. Rook will keep it for the next dusk.';
 
@@ -39,23 +36,8 @@ const following = (f: Final): NpcId[] => f.column.filter((id) => !f.taken.includ
  */
 const dueAt = (tp: TimePoint, day: number): boolean => tp.day >= day && (tp.phase === 'dusk' || tp.phase === 'night');
 
-const yawAlong = (x: number, z: number): number => Math.atan2(x, -z);
-
-/**
- * Where the exit door is and the grass beyond it, from the world's exit: the ending's anchors. The one place they are
- * worked out: the ending's cue takes them from here, and so does the shots page's ending view (dev/shots).
- */
-export function exitSites(exit: Pick<ExitPlacement, 'cell' | 'side'>): SceneSite {
-  const { cell, side } = exit;
-  const [ux, uz] = SIDE_UNIT[side];
-  const centre = cellCenter(cell);
-  const yaw = yawAlong(ux, uz);
-  const half = CONFIG.CELL / 2;
-  return {
-    exit: { x: centre.x + ux * half, z: centre.z + uz * half, yaw },
-    beyond: { x: centre.x + ux * (half + BEYOND_METRES), z: centre.z + uz * (half + BEYOND_METRES), yaw },
-  };
-}
+/** Where the exit door is and the grass beyond it: worked out with the stand, in story/exitStand. */
+export { exitSites } from '../exitStand';
 
 /**
  * The run's four beams (P4-X35): one timber jammed across each held gate's opening, each with its own key, so all four

@@ -3,12 +3,13 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { SIDE_UNIT, WALL_FACE, cellCenter } from '../../src/core/grid';
 import { createWorld } from '../../src/core/world';
-import { SUN_CORE_GAIN, createBeyond } from '../../src/render/beyond';
+import { SUN_CORE_GAIN, createBeyond, slopeHeight } from '../../src/render/beyond';
 import { SLOPE_SET } from '../../src/render/cutscene/slopeLook';
 import { PROJECT_UV_KEY } from '../../src/render/gfx/projectUv';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { DISPLAY_GAIN, DISPLAY_HOLD_KEY, holdDisplay, holdDisplaySets, isHeld } from '../../src/render/gfx/unlit';
 import { createShaft } from '../../src/render/shaft';
+import { STAND } from '../../src/story/exitStand';
 import { WebGLPrograms } from 'three/src/renderers/webgl/WebGLPrograms.js';
 
 const W = createWorld(7);
@@ -204,5 +205,26 @@ describe('the ending\'s sun keeps a bright core on the scene target (Task 3b)', 
     for (const k of [key(sun), key(twin)]) expect(k.endsWith(`,${DISPLAY_HOLD_KEY}`)).toBe(true);
     gained.dispose();
     plain.dispose();
+  });
+});
+
+// Stage 6, Task 6: the stand's Husks and walkers stand beyond the door, so the first STAND.landing m are flat.
+describe('the landing beyond the door', () => {
+  test('slopeHeight is flat over the landing and falls past it', () => {
+    for (const z of [0, 8, 16]) for (const x of [-60, -7, 0, 3.3, 40]) expect(slopeHeight(z, x)).toBe(0);
+    expect(slopeHeight(40, 0)).toBeLessThan(0);
+    expect(STAND.landing).toBe(16);
+  });
+
+  test('every slope vertex on the landing lies at the floor', () => {
+    const slope = createBeyond(W.exit).group.getObjectByName('slope') as THREE.Mesh;
+    const pos = slope.geometry.getAttribute('position');
+    let on = 0;
+    for (let i = 0; i < pos.count; i++) {
+      if (pos.getZ(i) > STAND.landing + CONFIG.CELL / 2) continue;
+      on++;
+      expect(pos.getY(i)).toBe(0);
+    }
+    expect(on).toBeGreaterThan(0);
   });
 });
