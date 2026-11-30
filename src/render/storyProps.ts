@@ -5,6 +5,7 @@ import { hashKey, mulberry32 } from '../core/rng';
 import type { PropView } from '../story/beat';
 import { buildFireFx, setFireLit } from './base/fire';
 import { propLooks } from './cutscene/propLooks';
+import { DEEP_LOOKS } from './deepProps';
 import { glowMaterial, mergeParts, part, partsMaterial, type Part } from './props';
 
 // The props only the story puts in the world (spec §7): the stone over Ivo, the cache's slab, the fire trap, the Husk's
@@ -23,18 +24,23 @@ import { glowMaterial, mergeParts, part, partsMaterial, type Part } from './prop
 /** The props drawn from LOOKS: a geometry per look, shared. */
 type LookKind = 'stone' | 'slab' | 'trap' | 'core' | 'socket' | 'timber' | 'tube' | 'keepsake';
 /** And stage 6's two built with the view: the root walls (a geometry per wall and state) and the box (a body and a lid). */
-type Kind = LookKind | 'roots' | 'box';
+type Kind = LookKind | 'roots' | 'box' | DeepKind;
 
-/** A soft glow laid over a prop: a pair of crossed light planes `size` m across, `y` up, in `color` at `opacity`. */
-interface Glow {
+/**
+ * A soft glow laid over a prop: a pair of crossed light planes `size` m across, `y` up, in `color` at `opacity`. With `x`
+ * and `z` it stands that far across and forward of the body's origin (the house's window), else on it.
+ */
+export interface Glow {
   size: number;
   y: number;
+  x?: number;
+  z?: number;
   color: number;
   opacity: number;
 }
 
 /** How one state of one prop looks: its parts, how far up and forward its body sits, its glow, and its light. */
-interface Look {
+export interface Look {
   parts: () => Part[];
   y?: number;
   z?: number;
@@ -43,6 +49,8 @@ interface Look {
   light?: number;
   /** The base's fire burns on it, trimmed (the lit trap: TRAP_FIRE). */
   fire?: true;
+  /** Its body casts no shadow (stage 10's burrow and garden: whole places, with nothing to cast one on). */
+  shadow?: false;
 }
 
 const STONE = 0x706a60;
@@ -429,6 +437,16 @@ const LOOKS: Record<LookKind, Record<string, Look>> = {
 
 const isLookKind = (id: string): id is LookKind => Object.hasOwn(LOOKS, id);
 
+// ---- stage 10: the deep props ----
+
+/**
+ * Stage 10's six deep props (render/deepProps): the burrow's cave, a sleeper, the heart, the maker's house, the garden
+ * from above and the sap root. Looks as LOOKS' own are, shown by `showDeep`: a geometry per look, built the first time it
+ * is shown, in its own colours on the plain material, with a glow at most and never a light.
+ */
+type DeepKind = keyof typeof DEEP_LOOKS;
+const isDeepKind = (id: string): id is DeepKind => Object.hasOwn(DEEP_LOOKS, id);
+
 /** Two light planes crossed at right angles, so a glow reads from any side without turning to the camera. */
 function crossedPlanes(): THREE.BufferGeometry {
   const a = new THREE.PlaneGeometry(1, 1);
@@ -515,7 +533,7 @@ export class StoryPropsView {
     scene.add(this.burnLight);
     scene.add(this.looks.warm);
     this.glowWarm.name = 'storyGlowWarm';
-    for (const looks of Object.values(LOOKS)) {
+    for (const looks of [...Object.values(LOOKS), ...Object.values(DEEP_LOOKS)]) {
       for (const look of Object.values(looks)) {
         if (!look.glow || this.glowMaterials.has(look.glow)) continue;
         const mat = glowMaterial(look.glow.color, look.glow.opacity);
@@ -543,6 +561,10 @@ export class StoryPropsView {
     for (const p of props) {
       if (p.id === 'roots' || p.id === 'box') {
         this.showBuilt(p);
+        continue;
+      }
+      if (isDeepKind(p.id)) {
+        this.showDeep(p);
         continue;
       }
       if (!isLookKind(p.id)) continue; // the shaft, cage and beyond are drawn elsewhere
@@ -624,6 +646,33 @@ export class StoryPropsView {
     return g[state];
   }
 
+  /**
+   * Stage 10's deep props: a look as `show` shows one, in its own colours on the plain material (a program the props
+   * shown from the start already built), casting no shadow where its look says so. A state with no look shows nothing.
+   */
+  private showDeep(p: PropView): void {
+    const kind = p.id as DeepKind;
+    const looks = DEEP_LOOKS[kind];
+    const look = Object.hasOwn(looks, p.state) ? looks[p.state] : looks['*'];
+    if (!look) return;
+    const key = p.key ?? p.id;
+    this.shown.add(key);
+    const e = this.entry(key, kind);
+    let geo = this.geometries.get(look);
+    if (!geo) {
+      geo = mergeParts(look.parts());
+      this.geometries.set(look, geo);
+    }
+    e.body.geometry = geo;
+    e.body.material = this.plain;
+    e.body.castShadow = look.shadow !== false;
+    e.body.position.set(0, look.y ?? 0, look.z ?? 0);
+    e.group.position.set(p.x, 0, p.z);
+    e.group.rotation.y = p.yaw;
+    e.group.visible = true;
+    this.setGlow(e, look);
+  }
+
   private show(e: Entry, look: Look, p: PropView, kind: LookKind): void {
     let geo = this.geometries.get(look);
     if (!geo) {
@@ -655,7 +704,7 @@ export class StoryPropsView {
     }
     e.glow.material = mat;
     e.glow.scale.setScalar(look.glow.size);
-    e.glow.position.set(0, (look.y ?? 0) + look.glow.y, look.z ?? 0);
+    e.glow.position.set(look.glow.x ?? 0, (look.y ?? 0) + look.glow.y, (look.z ?? 0) + (look.glow.z ?? 0));
     e.glow.visible = true;
   }
 
