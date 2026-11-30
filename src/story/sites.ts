@@ -125,7 +125,7 @@ const barredByWorld = new WeakMap<World, (c: number) => boolean>();
  * The cells no site stands in: the Yard, the sealed block, a vault, a hide spot, the exit and a Husk's burrow (a Husk
  * rises in it every night: beside Ivo, or in the trap with no lure). Built once per world.
  */
-function barredCells(world: World): (c: number) => boolean {
+export function barredCells(world: World): (c: number) => boolean {
   let barred = barredByWorld.get(world);
   if (!barred) {
     const vaults = new Set(world.vaults.map((v) => v.cell));

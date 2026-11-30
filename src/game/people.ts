@@ -158,6 +158,8 @@ export class PeopleSystem implements RunSystem {
    * hear (game/story). None until the story is wired in.
    */
   onStory: ((npc: NpcId, scenes: SceneId[], signals: StorySignal[]) => void) | null = null;
+  /** A talk with `npc` has closed, however it ended (end): the story hears it as a `talkClosed` input. */
+  onTalkClosed: ((npc: NpcId) => void) | null = null;
   /** The name the player gave, for `{name}` in talks and in a whisperer's caught line: null before one (the story sets it). */
   storyName: () => string | null = () => null;
 
@@ -434,8 +436,9 @@ export class PeopleSystem implements RunSystem {
   }
 
   /**
-   * Closes the talk, if one is open: the session applies nothing more, the panel goes and the partner's murmur is
-   * hushed. Every way a talk ends comes here: × or Esc, the last reply, a catch (endTalk) and the run's end.
+   * Closes the talk, if one is open: the session applies nothing more, the panel goes, the partner's murmur is hushed,
+   * and the story hears who it was with (onTalkClosed). Every way a talk ends comes here: × or Esc, the last reply, a
+   * catch (endTalk) and the run's end.
    */
   private end(): void {
     const t = this.talk;
@@ -445,5 +448,6 @@ export class PeopleSystem implements RunSystem {
     t.session.close();
     this.host.dialogue.close();
     this.host.audio.hush();
+    this.onTalkClosed?.(t.npc);
   }
 }

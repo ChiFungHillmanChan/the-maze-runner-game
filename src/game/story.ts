@@ -90,6 +90,7 @@ export class StorySystem implements RunSystem {
       for (const signal of signals) this.queue({ kind: 'signal', signal, npc });
     };
     people.storyName = () => this.story.name;
+    people.onTalkClosed = (npc) => this.queue({ kind: 'talkClosed', npc });
     cutscene.onStart = (id) => {
       if (id !== 'huskBurns' || !this.burning) return; // the Husk the burn's cue named
       this.burning.started = true;

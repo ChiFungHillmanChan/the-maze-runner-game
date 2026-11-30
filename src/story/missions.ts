@@ -3,6 +3,7 @@ import type { NpcId } from '../people/cast';
 import { setFlag, type PeopleSave } from '../people/state';
 import { hasEnding, type EndingsBook } from './book';
 import { isEndingNo } from './endings';
+import { EVERY_NAME_DEF, MEMORY_DEFS } from './memories';
 import {
   F, mission, outcomeFlag, type ChapterNo, type MissionId, type MissionKind, type Need, type RescueOutcome,
 } from './ids';
@@ -238,6 +239,8 @@ export const GRAPH: MissionGraph = missionGraph([
     objective: 'Oren found someone at the west gate. Go and meet them.', stars: 1, where: base('The west gate'), when: null,
     outcomes: [], needs: ['flag:came.arlo'], opens: 'now', who: 'oren', reward: 'Trust',
   },
+  // The memory missions and Hollis's old camp (stage 5, story/memories).
+  ...MEMORY_DEFS,
   // The hidden missions (spec 9.6): never open, done the step their deed happens (beats/feats).
   {
     id: 'allnight', kind: 'hidden', chapter: 2, beat: 6, title: 'Out all night',
@@ -259,6 +262,7 @@ export const GRAPH: MissionGraph = missionGraph([
     where: zone('The sealed zone'), when: `By day ${CONFIG.STORY.earlyOut}`, outcomes: [], needs: [], opens: 'now',
     hint: 'The sooner you find the way, the better.',
   },
+  EVERY_NAME_DEF,
 ]);
 
 /** The missions, in graph order. */

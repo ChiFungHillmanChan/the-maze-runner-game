@@ -9,6 +9,7 @@ import type { NpcPose } from '../people/routine';
 import type { RunnerSave } from '../people/runner';
 import type { TestEvent } from '../people/runnerTest';
 import type { PeopleState } from '../people/state';
+import type { EndingsBook } from './book';
 import type { EndingNo } from './endings';
 import type { AnchorName, MissionId, SceneId, SceneMotion, StoryPropId, StorySignal, StorySound } from './ids';
 import type { StorySave } from './state';
@@ -57,9 +58,14 @@ export interface StoryCtx {
   husks: readonly HuskView[];
   seenBy(id: NpcId): boolean;
   talking: NpcId | null;
+  /** The browser's endings book (StoryParts.book): beats read `c.book ?? {}`, so a rig may leave it out. */
+  book?: EndingsBook;
 }
 
-export type StoryUseKind = 'cache' | 'trapSet' | 'trapLight' | 'coreTake' | 'socket' | 'swing' | 'tubeTake' | 'tubeGive';
+export type StoryUseKind =
+  | 'cache' | 'trapSet' | 'trapLight' | 'coreTake' | 'socket' | 'swing' | 'tubeTake' | 'tubeGive'
+  // Stage 5: a memory picked up and given back, and Hollis's bundle from the old camp.
+  | 'memoryTake' | 'memoryGive' | 'campTake' | 'campGive';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }

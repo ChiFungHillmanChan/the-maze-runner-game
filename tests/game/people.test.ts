@@ -443,6 +443,36 @@ test("every way a talk ends hushes the partner's murmur, once: ×/Esc, the last 
   }
 });
 
+test('a talk closing tells onTalkClosed once, with the partner: by its × and by its last reply (stage 5)', () => {
+  const ends: Record<string, (h: ReturnType<typeof host>['h']) => void> = {
+    'the panel closed (× or Esc)': (h) => h.panel.onClose(),
+    'the last reply': (h) => {
+      h.panel.onChoose(1); // Rook's intro: "Who are all of you?", then the rules
+      h.panel.onChoose(0); // "I'll keep them.": the last reply, which ends it
+    },
+  };
+  for (const [how, end] of Object.entries(ends)) {
+    const { h, ph } = host(Promise.resolve(kit()));
+    const people = new PeopleSystem(ph);
+    const closed = vi.fn();
+    people.onTalkClosed = closed;
+    people.step(frame(h.tp, 0));
+    let now = 100;
+    vi.spyOn(performance, 'now').mockImplementation(() => now * 1000);
+    people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
+    expect(closed, how).not.toHaveBeenCalled();
+    now += 1;
+    end(h);
+    expect(people.holding(), how).toBe(false);
+    expect(closed.mock.calls, how).toEqual([['rook']]);
+    h.panel.onClose(); // nothing open: nothing more
+    people.endTalk();
+    expect(closed, how).toHaveBeenCalledTimes(1);
+    people.dispose();
+    vi.restoreAllMocks();
+  }
+});
+
 test("a live special's unlock is a toast, once; a hook special's unlocks without a word", () => {
   const { h, ph } = host(Promise.resolve(kit()));
   const people = new PeopleSystem(ph);

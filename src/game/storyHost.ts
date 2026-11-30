@@ -96,6 +96,7 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
       return w !== undefined && seenBy(w, player, (cover ??= coverOf(people.beds)));
     },
     talking: p.people.talkingTo,
+    book: p.book(),
   };
 }
 

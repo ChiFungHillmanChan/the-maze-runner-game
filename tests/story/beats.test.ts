@@ -77,3 +77,7 @@ test('stage 3: no forecast beat; the map tube, the newcomers and the count follo
   expect(at).toBeGreaterThanOrEqual(0);
   expect(ids.slice(at + 1, at + 4)).toEqual(['maptube', 'newcomers', 'count']);
 });
+
+test('stage 5: the memories and the old camp step just before the feats, last of all', () => {
+  expect(makeBeats().map((b) => b.id).slice(-3)).toEqual(['memories', 'oldcamp', 'feats']);
+});
