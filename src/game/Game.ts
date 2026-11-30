@@ -448,6 +448,7 @@ export class Game {
         fade: (level) => this.handBackFade(level),
         anchors: () => ({ player: { x: this.player.x, z: this.player.z, yaw: this.player.yaw }, npc: (id) => this.npcSpot(id), place: placeSpot, site: {} }),
         input: () => this.frameInput, gate: () => this.sceneGate(), name: () => this.story.name,
+        opening: () => this.storySystem.opensOnScene(), // the story's, built next
       });
       this.systems.push(this.cutscene);
       // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.

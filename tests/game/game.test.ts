@@ -26,6 +26,7 @@ import { hasFlag, setFlag } from '../../src/people/state';
 import type { Beat, Ending, PropView, StoryInput, StoryRules } from '../../src/story/beat';
 import { mission, type MissionId } from '../../src/story/ids';
 import { FACE_UP, type SceneFrame } from '../../src/story/scene';
+import { sceneFor } from '../../src/story/scenes/index';
 import { newStory } from '../../src/story/state';
 import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
@@ -1282,6 +1283,78 @@ describe('the story wired in (Task 12)', () => {
     expect(play.mock.calls.map(([call]) => call.id)).not.toContain('trailer');
     expect(play.mock.calls.map(([call]) => call.id)).not.toContain('arrival');
     expect(c.game.cutscene.filming()).toBe(false);
+  });
+
+  test('a New Game opens on black: each frame drawn before the trailer starts is black, in both views; the trailer then starts and plays; a save past it, or one marked past it before its first frame (the dev pages), is never black (R15)', { timeout: 20_000 }, () => {
+    fakes.story.make = fakes.story.real; // the story as in real play
+    /** What each frame drawn shows over the world: the scene overlay's fade at 1 is black, the trailer's own frames are its. */
+    const watch = (g: Game): string[] => {
+      const seen: string[] = [];
+      let up: { fade: number; filming: boolean } | null = null;
+      const host = g as unknown as { showScene(f: { fade: number; filming: boolean }): void; hideScene(): void; handBackFade(l: number): void };
+      vi.spyOn(host, 'showScene').mockImplementation((f) => void (up = f)); // the overlay (DOM) aside: what it is told
+      vi.spyOn(host, 'hideScene').mockImplementation(() => void (up = null));
+      vi.spyOn(host, 'handBackFade').mockImplementation(() => {});
+      Object.assign(g.view, {
+        placeCamera() {}, mountLantern() {}, dimLights() {},
+        draw: () => void seen.push(up === null ? 'world' : up.fade === 1 ? (up.filming ? 'scene black' : 'black') : up.filming ? 'scene' : `fade ${up.fade}`),
+      });
+      return seen;
+    };
+    for (const view of ['first', 'third'] as const) {
+      const r = rig({ settings: { ...SETTINGS, view } }), g = r.game, seen = watch(g);
+      // The pointer lock not yet taken (a focus pause): no step of play, so the story has cued nothing yet.
+      r.control.pause = 'focus';
+      r.tick(0);
+      for (let i = 0; i < 9; i++) r.tick();
+      expect(g.cutscene.playingId, view).toBeNull();
+      expect(seen, view).toEqual(Array(10).fill('black'));
+      // Play: the trailer is cued on the first step and starts at its end, so this frame is its first, on its own black.
+      r.control.pause = null;
+      r.tick();
+      expect(g.cutscene.playingId, view).toBe('trailer');
+      expect(seen.slice(10), view).toEqual(['scene black']);
+      // It plays to its end, watched not skipped, the black lifting off the shaft as its own fade says; then the arrival.
+      const ended = vi.fn();
+      const done = g.cutscene.onDone!;
+      g.cutscene.onDone = (id, skipped, at) => {
+        if (id === 'trailer') ended(skipped);
+        done(id, skipped, at);
+      };
+      let n = 0, reached = 0;
+      while (g.cutscene.playingId === 'trailer' && n++ < 1200) {
+        reached = g.cutscene.sceneTime()!;
+        r.tick();
+      }
+      expect(ended, view).toHaveBeenCalledExactlyOnceWith(false);
+      expect(reached, view).toBeGreaterThan(sceneFor('trailer').length - 0.05);
+      const filmed = seen.slice(11, 10 + n); // the last tick is the hand-back's first frame, under the black it hands back
+      expect(filmed.every((s) => s.startsWith('scene')), view).toBe(true);
+      expect(filmed.filter((s) => s === 'scene').length, view).toBeGreaterThan(400);
+      g.stop();
+    }
+    // A save past the trailer: never black, paused or playing, and nothing films.
+    const past = startSave(5);
+    setFlag(past.people, mission('trailer'), 1);
+    const c = rig({ save: past }), seenC = watch(c.game);
+    c.control.pause = 'focus';
+    c.tick(0);
+    for (let i = 0; i < 9; i++) c.tick();
+    c.control.pause = null;
+    for (let i = 0; i < 30; i++) c.tick();
+    expect(c.game.cutscene.filming()).toBe(false);
+    expect(seenC).toEqual(Array(40).fill('world'));
+    c.game.stop();
+    // A New Game marked past the trailer before its first frame, as dev/shots' prepare and dev/bench's prepareBench do.
+    const d = rig(), seenD = watch(d.game);
+    setFlag(d.game.people, mission('trailer'), 1);
+    d.control.pause = 'focus';
+    d.tick(0);
+    for (let i = 0; i < 9; i++) d.tick();
+    d.control.pause = null;
+    for (let i = 0; i < 30; i++) d.tick();
+    expect(d.game.cutscene.playingId).toBeNull();
+    expect(seenD).toEqual(Array(40).fill('world'));
   });
 
   test("the final run's save goes to the slot and is the run's latest; the end clears the slot and ends the run won", () => {

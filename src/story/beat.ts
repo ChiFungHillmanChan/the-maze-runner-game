@@ -179,4 +179,10 @@ export interface Beat {
   rules?(c: StoryCtx): Partial<StoryRules>;
   hud?(c: StoryCtx): Partial<StoryHud>;
   props?(c: StoryCtx): readonly PropView[];
+  /**
+   * Whether the run opens on a scene this beat is about to cue (the opening's trailer, on a New Game's first day), read
+   * from the saved state alone, so it holds before the beats' first step too. Until a scene starts, the run's frames
+   * are drawn black, as the scene's own opening fade draws it (game/cutscene, R15).
+   */
+  opensOnScene?(people: PeopleState, day: number): boolean;
 }

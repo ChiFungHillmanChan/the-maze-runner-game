@@ -112,6 +112,11 @@ export interface CutsceneHost {
   gate(): SceneGate;
   /** The player's name, once they have one: the subtitles name "you" by it, and fill `{name}` with it (story/names withName). */
   name(): string | null;
+  /**
+   * Whether the run opens on a scene not yet started (StorySystem.opensOnScene: a New Game's trailer). Asked each frame
+   * drawn until a scene starts or it answers false (none: false); while it says yes, the frame is drawn black (R15).
+   */
+  opening?(): boolean;
 }
 
 /** The scene playing: its anchors, frozen as it started, how far in it is, and how far its cues have played. */
@@ -153,6 +158,12 @@ export class CutscenePlayer implements RunSystem {
   private clearing = false;
   /** How the last scene ended (lastSkipped). */
   private skippedLast = false;
+  /**
+   * Until the first scene starts, whether the run opens on one (host.opening), and whether its black is up: the frames
+   * before a New Game's trailer are drawn black (R15), as the overlay's fade at 1, which is what the trailer opens on.
+   */
+  private veiled = true;
+  private veilUp = false;
 
   constructor(private readonly host: CutsceneHost) {
     host.kit.scene.add(this.shaft.group);
@@ -261,8 +272,15 @@ export class CutscenePlayer implements RunSystem {
     const live = this.liveLine(realDt);
     const p = this.playing, f = this.shot;
     if (!p || !f) {
-      if (live) this.host.overlay.show({ letterbox: 0, line: null, fade: 0, flash: 0, card: null, skip: 0, live, filming: false });
-      else if (live === undefined) this.host.overlay.hide();
+      // Before the scene the run opens on, black (R15): not the blackout, which a scene waits for, but its own fade.
+      if (this.veiled) this.veiled = this.host.opening?.() === true;
+      if (this.veiled || live) {
+        this.host.overlay.show({ letterbox: 0, line: null, fade: this.veiled ? 1 : 0, flash: 0, card: null, skip: 0, live: live ?? null, filming: false });
+        this.veilUp = this.veiled;
+      } else if (live === undefined || this.veilUp) {
+        this.veilUp = false;
+        this.host.overlay.hide();
+      }
       return;
     }
     const cage = storyCage(p.scene, p.t);
@@ -328,6 +346,7 @@ export class CutscenePlayer implements RunSystem {
       },
     };
     this.skip.reset();
+    this.veiled = this.veilUp = false; // the scene draws its own frames from here
     this.playing = { scene: sceneFor(c.id), anchors, t: 0, cuedTo: -1 };
     this.onStart?.(c.id);
   }

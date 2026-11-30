@@ -119,6 +119,16 @@ export class StorySystem implements RunSystem {
     return this.out?.rules ?? FREE_RULES;
   }
 
+  /**
+   * Whether the run opens on a scene the beats are about to cue (Beat.opensOnScene: a New Game's trailer), from the saved
+   * state alone, so it holds before their first step too: the cutscenes draw black until a scene starts (R15).
+   */
+  opensOnScene(): boolean {
+    const st = this.p.people.state, day = this.p.clock.timePoint().day;
+    for (const b of this.beats) if (b.opensOnScene?.(st, day) === true) return true;
+    return false;
+  }
+
   /** The story's props now, as the beats place them. */
   props(): readonly PropView[] {
     return this.out?.props ?? [];

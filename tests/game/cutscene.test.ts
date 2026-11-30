@@ -56,7 +56,7 @@ const scene = (id: SceneId, over: Partial<Scene> = {}): Scene => {
 const FRAME = 1 / 60;
 
 /** A player on fakes: the overlay, the people's stage, the sounds and the cage record what they are given. */
-function rig() {
+function rig(opening?: () => boolean) {
   const kit = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(VIEW_FOV, 1.6, 0.1, 100) };
   const shown: OverlayFrame[] = [];
   const overlay = { hidden: 0, show: (f: OverlayFrame) => void shown.push(f), hide: () => void overlay.hidden++ };
@@ -84,7 +84,7 @@ function rig() {
   const fades: number[] = []; // the hand-back's black over the world, as set each frame
   const cut = new CutscenePlayer({
     kit, overlay, people, audio, cage, anchors, player, input: () => ({ skipHeld: held.skip }), gate: () => gate, name: () => name.now,
-    fade: (level) => void fades.push(level),
+    fade: (level) => void fades.push(level), opening,
   });
   const done: [SceneId, boolean][] = [];
   cut.onDone = (id, skipped) => void done.push([id, skipped]);
@@ -101,6 +101,35 @@ function rig() {
   };
   return { kit, shown, overlay, staged, audio, cage, player, held, gate, npcs, anchors, name, cut, done, frame, run, fades };
 }
+
+test('before the scene a run opens on, each frame is drawn black as a scene\'s own fade at 1, never the blackout a scene waits for; the black ends as a scene starts, or once the run no longer opens on one (R15)', () => {
+  const BLACK: OverlayFrame = { letterbox: 0, line: null, fade: 1, flash: 0, card: null, skip: 0, live: null, filming: false };
+  const due = { now: true };
+  const a = rig(() => due.now);
+  for (let i = 0; i < 3; i++) a.frame();
+  expect(a.shown).toEqual([BLACK, BLACK, BLACK]);
+  expect(a.overlay.hidden).toBe(0);
+  a.cut.play({ id: 'nameFlash' }); // nothing in its way: it starts under the black, and draws its own frames
+  a.frame();
+  expect(a.cut.playingId).toBe('nameFlash');
+  expect(a.shown.at(-1)!.filming).toBe(true);
+  while (a.cut.filming()) a.frame();
+  const after = a.shown.length;
+  for (let i = 0; i < 5; i++) a.frame();
+  expect(a.shown.length).toBe(after); // the black was the first scene's alone: never again, though the host still says yes
+  // The run no longer opens on a scene before one starts (a dev page marked the trailer seen): the black goes, once.
+  const b = rig(() => due.now);
+  b.frame();
+  due.now = false;
+  for (let i = 0; i < 4; i++) b.frame();
+  expect(b.shown).toEqual([BLACK]);
+  expect(b.overlay.hidden).toBe(1);
+  // No host answer (or no): nothing shown, nothing hidden, as before.
+  for (const c of [rig(), rig(() => false)]) {
+    for (let i = 0; i < 4; i++) c.frame();
+    expect([c.shown.length, c.overlay.hidden]).toEqual([0, 0]);
+  }
+});
 
 test('cutsceneStep runs on real seconds, stops in a hidden tab, and a skip ends at once', () => {
   expect(cutsceneStep(1, 0.25, 4, false, false)).toEqual({ t: 1.25, done: null });

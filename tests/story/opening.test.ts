@@ -111,6 +111,18 @@ test('a save past cycle 0 plays no opening', () => {
   expect(step(makeOpeningBeats(), watched).cues).toEqual([]);
 });
 
+test('the opening says the run opens on the trailer (opensOnScene) exactly where its first step cues it, from the save alone: never on a later day or past the trailer, and only one beat says it (R15)', () => {
+  const past = rig();
+  setFlag(past.people, mission('trailer'), 1);
+  const later = livePeople(newPeople());
+  migrateStory(later, 3, false, newRunner());
+  for (const [name, r, opens] of [['new game', rig(), true], ['day 2', rig({ day: 2 }), false], ['past it', past, false], ['cycle 3', rig({ day: 4, people: later }), false]] as const) {
+    const beats = makeOpeningBeats(), says = beats.filter((b) => b.opensOnScene?.(r.people, r.day) === true).map((b) => b.id);
+    expect(says, name).toEqual(opens ? ['opening'] : []);
+    expect(kinds(step(beats, r).cues).includes('scene:trailer'), name).toBe(opens);
+  }
+});
+
 // --- The scenes ------------------------------------------------------------------------------------------------------
 
 const crowdOf = (): readonly NpcId[] => {
