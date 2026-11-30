@@ -4646,7 +4646,7 @@ describe("ending 14's climb (A1, spec 10.3: 'The climb itself is a short playabl
     up(0, 2);
     for (let i = 0; i < 12; i++) r.tick(100);
     expect(eye()).toBeCloseTo(WALKING + perchOf(2).y, 6);
-    for (let i = 0; i < 200 && !b.active; i++) r.tick(100); // hanging there until the arms give
+    for (let i = 0; i < 260 && !b.active; i++) r.tick(100); // hanging there until the arms give
     expect(start.mock.calls).toEqual([[0.12, expect.any(Function), null]]); // the story's cut: CUT_FADE, no title
     expect([g.player.x, g.player.z, g.storySystem.rules().perch]).toEqual([site.x, site.z, undefined]);
     b.finish();

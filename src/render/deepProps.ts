@@ -424,7 +424,7 @@ const onFace = (w: number, h: number, out: number, color: number, x: number, y: 
 /**
  * Kit's route (story/climbRoute): a chalked hold at each mark and at the rim, and a shelf under each ledge's perch.
  * Its frame: the origin on the ground under the route's line, at the wall's face, +z out into the yard (yaw 0 on the
- * north wall). Fourteen boxes a mark or so: 336 triangles, one draw, and no shadow cast.
+ * north wall). Two boxes a mark and two a ledge: 28 boxes, 336 triangles, in one draw that casts no shadow.
  */
 function routeParts(): Part[] {
   const site = climbSite(), marks = routeMarks(), parts: Part[] = [];

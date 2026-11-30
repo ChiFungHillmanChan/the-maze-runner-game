@@ -186,7 +186,8 @@ describe('the climb', () => {
     expect(d.grip).toBeCloseTo(low + 1 / ROUTE.rest); // resting
     stepClimb(d, ROUTE.rest);
     expect(d.grip).toBe(1);
-    expect([ROUTE.grip, ROUTE.rest]).toEqual([15, 3]);
+    expect([ROUTE.grip, ROUTE.rest]).toEqual([20, 3]);
+    expect(ROUTE.grip / 4).toBeGreaterThanOrEqual(5); // five seconds a reach between two rests: time for a thumb on a phone
   });
 
   test('an empty grip is a fall, wherever you hang: on a mark, or in a reach', () => {

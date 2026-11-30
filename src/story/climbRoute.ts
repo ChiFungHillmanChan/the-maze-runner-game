@@ -30,8 +30,11 @@ export const ROUTE = Object.freeze({
   reach: 0.9,
   /** A slip's slide takes this long, however far. */
   slide: 0.8,
-  /** A full grip lasts this long off a ledge: four unhurried reaches, with a little over. */
-  grip: 15,
+  /**
+   * A full grip lasts this long off a ledge: the four reaches between two rests at five seconds each, which a thumb
+   * on a phone has time for; a climber who stops to look about the yard anywhere but on a ledge does not.
+   */
+  grip: 20,
   /** A ledge fills an empty grip in this long. */
   rest: 3,
   /** A mark is looked at when the look is within this of it: 17 degrees, a thumb's drag on a phone. */

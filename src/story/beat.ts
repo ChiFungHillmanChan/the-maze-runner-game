@@ -202,8 +202,8 @@ export interface StoryRules {
   /** The lantern may be lit (every beat's yes): no once its oil is gone below (stage 10). */
   lantern: boolean;
   /**
-   * The player is on Kit's route up the wall (ending 14's climb, any one's): held at (x, z) with the eye `y` m above
-   * where it stands on the ground, and only the look turns. Left out when nobody is on the wall.
+   * The player is on Kit's route up the wall (ending 14's climb, beats/climb): held at (x, z) with the eye `y` m above
+   * where it is on the ground, and only the look turns. Left out when nobody is on the wall.
    */
   perch?: { readonly x: number; readonly z: number; readonly y: number };
 }

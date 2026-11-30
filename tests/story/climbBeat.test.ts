@@ -209,7 +209,7 @@ describe('the climb itself is a short playable route that Kit shows you (spec 10
     r.step('day', [], 3);
     expect(r.last!.hud.meter!.value).toBeCloseTo(full - 3 / ROUTE.grip);
     let out = r.step();
-    for (let i = 0; i < 200 && out.rules.perch; i++) out = r.step();
+    for (let i = 0; i < 260 && out.rules.perch; i++) out = r.step();
     expect(out.cues).toEqual([{ kind: 'cut' }, { kind: 'place', spot: climbSite() }, says(KIT_FALL)]);
     onTheGround(out);
     expect(out.uses).toEqual([]);
