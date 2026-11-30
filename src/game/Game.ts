@@ -568,7 +568,9 @@ export class Game {
         boxes: () => liveBoxSource(this.world, this.clock.timePoint(), this.doors.corePose(), this.held),
         ram: (x, z, r) => this.breaks.ram(x, z, r),
         lure: (x, z, r) => this.night.lure(x, z, r, false),
-        die: () => this.act({ kind: 'catch' }),
+        die: () => {
+          if (!this.exitWon) this.act({ kind: 'catch' }); // as a Husk's touch: a won exit is never lost to it (GM-9)
+        },
         say: (who, text) => this.cutscene.say(who, text),
         notify, touch: this.ui.touchSource, audio: this.audio, journalOpen,
       });
@@ -836,7 +838,9 @@ export class Game {
     // 6's `armed`) a drive ends where it is, and the truck offers no use (the anchors below). In the story the two never
     // meet anyway: the gun goes up only at the exit, where the story has placed you, and that jump ends a drive itself.
     // Stage 10: nor is anybody seated below the roots. The way down is a jump too, and this says so outright.
-    const noTruck = rules.armed || below;
+    // Nor while the story holds the gates (the exit night's walk, the gun line's flight: GM-9, SL-6): nobody wedges her
+    // in a gate, and is shut out to die, on the way to the door.
+    const noTruck = rules.armed || rules.gatesHeld || below;
     if (noTruck) this.truck.endDrive();
     // Seated, nobody walks: the stick is hers (the move call below zeroes the walk and keeps the look).
     const free = this.ui.overlayKeys(input) && !hidden && !this.truck.seated;
@@ -860,7 +864,7 @@ export class Game {
     // The run systems' use targets (RunSystem.anchors) are weighed with the built-in ones.
     // No prompt over the Chart House board or the journal, which hide the world: nothing is offered under them.
     const covered = this.ui.board.isOpen || this.ui.missionBoard.isOpen || this.ui.journal.isOpen;
-    const anchors = this.systems.flatMap((s) => (noTruck && s === this.truck ? [] : s.anchors?.(tp) ?? [])); // stage 9: no truck with the gun up (stage 10: or below)
+    const anchors = this.systems.flatMap((s) => (noTruck && s === this.truck ? [] : s.anchors?.(tp) ?? [])); // stage 9: no truck with the gun up (stage 10: or below; GM-9: or the gates held)
     const target = hidden || busy || covered ? null : findInteraction(this.player, this.world, this.run, tp, anchors, rules);
     // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
     const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, passed), input, player: this.player, target };

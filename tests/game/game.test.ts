@@ -4093,6 +4093,76 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       expect(rig({ save: save!, kv }).game.clock.timePoint()).toEqual({ day: 3, phase: 'dawn', t: 0 });
     });
   });
+
+  describe('GM-9 and SL-6: the truck on the exit night and on the gun flight (spec 11.2)', () => {
+    const DRIVE: Interaction = { kind: 'truck', act: 'drive', prompt: 'Drive the truck', verb: 'Drive' };
+    /** A beat that holds the gates as the exit night's walk and the gun line's flight do, while `held.on`. */
+    const gates = () => {
+      const held = { on: false };
+      fakes.story.make = () => [{
+        id: 'gates', step() {},
+        rules: (): Partial<StoryRules> => (held.on ? { holdNight: true, gatesHeld: true, exitLive: true, sleep: false } : {}),
+      } satisfies Beat];
+      return held;
+    };
+
+    test('while the story holds the gates no truck is offered, and a drive ends where it is: nobody jams her in a gate on the way to the door; let go, her cab offers the drive again', () => {
+      const held = gates();
+      const r = rig(), g = r.game;
+      r.tick(0);
+      g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
+      r.tick();
+      g.people.story.flags['m.drivelesson'] = 1; // you can drive
+      Object.assign(g.view, { placeCamera() {}, dimLights() {} });
+      const frame = { dt: 0, tp: g.clock.timePoint(), jumped: false, input: {}, player: g.player, target: null } as unknown as StepFrame;
+      expect(g.truck.use(DRIVE, frame)).toBe(true);
+      Object.assign(g.player, seatOf(g.truck.pose, 'driver'), { yaw: TRUCK_HOME.yaw });
+      for (let i = 0; i < 5; i++) {
+        r.input.next = { forward: 1 };
+        r.tick();
+      }
+      expect([g.truck.seated, g.truck.pose.speed > 0]).toEqual([true, true]);
+      held.on = true;
+      r.tick(); // the story's step takes the rule up
+      r.input.next = { forward: 1 };
+      r.tick(); // the first step under it: the drive ends before she moves
+      expect([g.run.gatesHeld, g.truck.seated, g.truck.pose.speed]).toEqual([true, false, 0]);
+      // Stood down by her cab, in reach of it and facing it: no use of hers, press as you may.
+      g.player.yaw = Math.PI / 2;
+      for (let i = 0; i < 5; i++) {
+        r.input.next = { interact: true };
+        r.tick();
+        expect([(r.ui.use as Interaction | null)?.kind === 'truck', g.truck.seated]).toEqual([false, false]);
+      }
+      held.on = false;
+      r.tick();
+      r.tick();
+      expect(r.ui.use).toEqual(DRIVE);
+    });
+
+    test("a won exit is never lost to her gate trap's night death: from the right code at the live panel on, it kills nobody; before it, it is a catch as ever", () => {
+      const atPanel = () => {
+        const held = gates();
+        const r = rig({ book: seen(10) }), g = r.game;
+        r.tick(0);
+        g.clock.jumpTo(night(41, CONFIG.FINAL.holdAt));
+        held.on = true;
+        r.tick();
+        r.tick();
+        return { r, g };
+      };
+      const lost = atPanel();
+      lost.r.ui.panelWrong();
+      lost.g.truck.host.die();
+      expect([lost.r.ui.blackout.active, lost.r.ui.blackout.caption]).toEqual([true, DEATH_CAPTION]);
+      lost.g.stop(); // its frames off the shared queue
+      const { r, g } = atPanel();
+      r.ui.panelWon();
+      g.truck.host.die();
+      for (let i = 0; i < 5; i++) r.tick();
+      expect([r.ui.blackout.active, g.run.status, r.deaths, r.endings]).toEqual([false, 'playing', [], []]);
+    });
+  });
 });
 
 describe('stage 10, Task 9: the player walks the burrow below', () => {
