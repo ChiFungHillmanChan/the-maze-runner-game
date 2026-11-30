@@ -22,6 +22,7 @@ import { applyTrust, livePeople, peopleAtDawn, setFlag, type PeopleState, type S
 import { TalkSession, applyEffects, offers, openTalk, type TalkCtx } from '../../src/people/talk';
 import type { Ending, HuskView, StageCall, StoryCtx, StoryCue, StoryInput, StoryPlayer, StoryUseKind } from '../../src/story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
+import type { EndingsBook } from '../../src/story/book';
 import { MISSION_IDS, mission, type MissionId, type SceneId, type StorySignal } from '../../src/story/ids';
 import { actFor, openMissions, rescueOutcome } from '../../src/story/missions';
 import { copyStory, newStory, type StorySave } from '../../src/story/state';
@@ -97,6 +98,8 @@ export class StoryRig {
   ending: Ending | null = null;
   /** The days Pell's forecast was granted on, as RunnerSystem would grant it. */
   readonly pellGrants: number[] = [];
+  /** The browser's endings book, as GameHooks.book hands it to the story: the missions whose needs name an ending read it. */
+  book: EndingsBook = {};
 
   private readonly kv = memoryKv();
   private clock!: GameClock;
@@ -397,7 +400,7 @@ export class StoryRig {
       seed: this.seed, world: this.world, tp, dt, people: this.people, runner: this.runner, zone: this.zone, story: this.story, run,
       walls: wallsAt(this.world, tp, { coreDoorOpen: run.coreDoorOpen, gatesHeld: this.gatesHeld }), player: this.storyPlayer,
       // Talks are had between frames, and the player keeps out of the whisperers' sight.
-      poses: this.poses, husks: this.husks, seenBy: () => false, talking: null,
+      poses: this.poses, husks: this.husks, seenBy: () => false, talking: null, book: this.book,
     };
     const out = runBeats(this.beats, ctx, all);
     this.stageCalls = out.stage;
@@ -453,7 +456,7 @@ export class StoryRig {
     this.husks = [];
     this.latest = dawnSave(this.seed, cycle, this.run, this.player, this.seen0(), this.people, this.runner, this.story);
     this.saves.set(cycle, this.latest);
-    this.dawns.push({ day: cycle + 1, open: openMissions(this.people.story.flags, cycle + 1) });
+    this.dawns.push({ day: cycle + 1, open: openMissions(this.people.story.flags, cycle + 1, this.book) });
   }
 
   private pell(day: number): void {
