@@ -4163,6 +4163,32 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       expect([r.ui.blackout.active, g.run.status, r.deaths, r.endings]).toEqual([false, 'playing', [], []]);
     });
   });
+
+  describe("a scene and the run's end", () => {
+    test('a scene asked for in the step a run is won never starts over the end screen: not in that step, and not after it', () => {
+      const filmable = () => {
+        const c = cueRig(); // ending 2 is in the book: the exit's end is the end screen at once
+        Object.assign(c.g.view, { placeCamera() {}, dimLights() {} });
+        vi.spyOn(c.g.cutscene, 'draw').mockImplementation(() => {});
+        return c;
+      };
+      // The scene alone starts at the end of its step. (nameFlash needs only the player's anchor, which a run always has.)
+      const calm = filmable();
+      calm.cues.push({ kind: 'scene', id: 'nameFlash' });
+      calm.r.tick();
+      expect(calm.g.cutscene.filming()).toBe(true);
+      calm.g.stop(); // its frames off the shared queue
+      const { r, g, cues } = filmable();
+      const started = vi.fn();
+      g.cutscene.onStart = started;
+      cues.push({ kind: 'scene', id: 'nameFlash' }, { kind: 'end', n: 2, ending: { out: [], stayed: [], lost: [] } });
+      r.tick();
+      expect([g.run.status, r.ended.length]).toEqual(['won', 1]);
+      expect(g.cutscene.filming()).toBe(false);
+      for (let i = 0; i < 10; i++) r.tick(100);
+      expect([g.cutscene.filming(), started.mock.calls.length]).toEqual([false, 0]);
+    });
+  });
 });
 
 describe('stage 10, Task 9: the player walks the burrow below', () => {

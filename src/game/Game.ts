@@ -900,8 +900,9 @@ export class Game {
     }
     // A waiting scene starts last, once the step has settled: a catch in this very step has started the death fade
     // (the scene's gate waits for it), so the fade is never held under a scene. The first time (stage 10) the catch has
-    // asked for its movie instead, which goes ahead of any scene waiting and starts here.
-    this.cutscene.startNext();
+    // asked for its movie instead, which goes ahead of any scene waiting and starts here. In the step the run ended
+    // (an exit ending seen before: its end screen is up) none starts, and no later step comes this far.
+    if (this.run.status === 'playing') this.cutscene.startNext();
     if (this.cutscene.filming()) this.ui.holdMap(true); // on the frame it starts, not the next
   }
 
