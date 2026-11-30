@@ -320,6 +320,23 @@
   display: none;
 }
 
+/* The pinned mission, one line under the Today card: `★★★ Late from the maze · ↗ Ivo's cache · 40 m`, cut short if long.
+   It hides while the card already speaks for the same mission. */
+.hud-pin {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 5px 10px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-pin[hidden] {
+  display: none;
+}
+
 /* The running task, last in the top-left stack: its name and step, what it asks, a bar with the count, and a beat dot. */
 .task-hud {
   box-sizing: border-box;
@@ -502,11 +519,11 @@
   transition: none;
 }
 
-/* While a sheet is open over the play (the journal, the Chart House board, a page, the exit panel), the HUD's story
-   lines, task panel, prompt and bottom bars step aside: they sat on the sheet's tabs and title at every size (the
+/* While a sheet is open over the play (the journal, the Chart House board, the mission board, a page, the exit panel),
+   the HUD's story lines, task panel, prompt and bottom bars step aside: they sat on the sheet's tabs and title at every size (the
    gallery's pictures). The clock, compass, pages chip and mini map stay. In a conversation only the bottom bars step
    aside, so none shows through the panel. visibility, not display: nothing moves or reflows when a sheet opens. */
-.game-ui:has(:is(.journal, .chart-board, .page-overlay, .exit-panel):not([hidden])) :is(.hud-objective, .hud-duty, .task-hud, .hud-prompt-group, .hud-bottom) {
+.game-ui:has(:is(.journal, .chart-board, .mission-board, .page-overlay, .exit-panel):not([hidden])) :is(.hud-objective, .hud-pin, .hud-duty, .task-hud, .hud-prompt-group, .hud-bottom) {
   visibility: hidden;
 }
 

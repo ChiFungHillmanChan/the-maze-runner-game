@@ -139,7 +139,7 @@ test("the HUD's corner stacks hold their parts in order, and the task panel and 
     'hud-compass hud-chip', 'hud-stack hud-stack-tl', 'hud-stack hud-stack-tr', 'hud-stack hud-prompt-group', 'hud-stack hud-bottom', 'toast',
   ]);
   const [, tl, tr, promptGroup, bottom] = root.kids;
-  expect(classes(tl)).toEqual(['hud-day hud-chip', 'hud-objective hud-chip', 'hud-duty hud-chip', 'task-hud hud-chip']);
+  expect(classes(tl)).toEqual(['hud-day hud-chip', 'hud-objective hud-chip', 'hud-pin hud-chip', 'hud-duty hud-chip', 'task-hud hud-chip']);
   expect(classes(tr)).toEqual(['hud-pages hud-chip', 'mini-map']);
   expect(classes(promptGroup)).toEqual(['hud-meter hud-story-meter', 'prompt']);
   expect(classes(bottom)).toEqual(['hud-meter hud-hide', 'hud-crouch hud-chip', 'hud-meter hud-stamina', 'hud-items hud-chip']);
@@ -259,4 +259,23 @@ test('the story meter writes only on change, and a label holding a bar is kept w
   expect(writes).toBe(1);
   hud.update(given(0.75));
   expect([writes, transform]).toEqual([2, 'scaleX(0.750)']);
+});
+
+test('the pinned mission shows on one line under the Today card, with its where line when there is one', () => {
+  const { hud, root } = built();
+  const pin = root.find('hud-pin')!;
+  // No pin given: hidden.
+  hud.update(state(null));
+  expect(pin.hidden).toBe(true);
+  hud.update({ ...state(null), pin: { text: '★★★ Late from the maze', where: "↗ Ivo's cache · 40 m" } });
+  expect(pin.hidden).toBe(false);
+  expect(pin.textContent).toBe("★★★ Late from the maze · ↗ Ivo's cache · 40 m");
+  hud.update({ ...state(null), pin: { text: '★★★ Late from the maze', where: null } });
+  expect(pin.textContent).toBe('★★★ Late from the maze');
+  expect(pin.hidden).toBe(false);
+  hud.update({ ...state(null), pin: null });
+  expect(pin.hidden).toBe(true);
+  hud.update({ ...state(null), pin: { text: '★ The six glyphs', where: null } });
+  hud.update(state(null));
+  expect(pin.hidden).toBe(true);
 });

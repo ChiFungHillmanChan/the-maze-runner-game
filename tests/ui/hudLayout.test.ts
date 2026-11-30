@@ -80,13 +80,14 @@ test('long strings stay inside their boxes', () => {
     expect(r['max-width'], `${s} max-width`).toBeTruthy();
     expect(r['overflow-wrap'], `${s} wraps`).toBe('anywhere');
   }
-  for (const s of ['.hud-items', '.hud-duty', '.prompt-verb']) {
+  for (const s of ['.hud-items', '.hud-duty', '.hud-pin', '.prompt-verb']) {
     const r = rule(s);
     expect(r['text-overflow'], `${s} ellipsis`).toBe('ellipsis');
     expect(r.overflow, `${s} overflow`).toBe('hidden');
   }
   expect(rule('.hud-items')['max-width']).toBeTruthy();
   expect(rule('.hud-duty')['max-width']).toBe('100%');
+  expect(rule('.hud-pin')['max-width']).toBe('100%');
   expect(rule('.prompt')['max-width']).toBe('100%');
   expect(rule('.prompt-verb')['min-width']).toBe('0');
 });
@@ -121,7 +122,7 @@ test('the fps counter sits under the mini map from the tokens, at --z-fps', () =
 });
 
 test('a part given a display of its own still hides', () => {
-  for (const s of ['.prompt[hidden]', '.prompt-key[hidden]', '.mini-map[hidden]', '.hud-meter[hidden]', '.hud-crouch[hidden]', '.hud-duty[hidden]', '.task-hud[hidden]']) {
+  for (const s of ['.prompt[hidden]', '.prompt-key[hidden]', '.mini-map[hidden]', '.hud-meter[hidden]', '.hud-crouch[hidden]', '.hud-duty[hidden]', '.hud-pin[hidden]', '.task-hud[hidden]']) {
     expect(rule(s).display, s).toBe('none');
   }
 });
@@ -145,6 +146,6 @@ test('HUD text reads at 4.5:1 on a chip over a white frame', () => {
 
 test('an open sheet sends the HUD story lines and bars aside, a conversation the bottom bars', () => {
   const css = STYLES.replace(/\/\*[\s\S]*?\*\//g, '');
-  expect(css).toMatch(/\.game-ui:has\(:is\(\.journal, \.chart-board, \.page-overlay, \.exit-panel\):not\(\[hidden\]\)\) :is\(\.hud-objective, \.hud-duty, \.task-hud, \.hud-prompt-group, \.hud-bottom\) \{\s*visibility: hidden;/);
+  expect(css).toMatch(/\.game-ui:has\(:is\(\.journal, \.chart-board, \.mission-board, \.page-overlay, \.exit-panel\):not\(\[hidden\]\)\) :is\(\.hud-objective, \.hud-pin, \.hud-duty, \.task-hud, \.hud-prompt-group, \.hud-bottom\) \{\s*visibility: hidden;/);
   expect(css).toMatch(/\.game-ui:has\(\.dialogue:not\(\[hidden\]\)\) \.hud-bottom \{\s*visibility: hidden;/);
 });
