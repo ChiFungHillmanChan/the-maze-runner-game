@@ -467,7 +467,7 @@ test("the final column's live poses reach the beats: the last follower's pose mo
   expect(r.player.x - b.x).toBeCloseTo(column.length * CONFIG.ESCORT.columnSpacing, 0);
 });
 
-test('a wake clears the trail: a follower waits on a fresh one rather than walk the jump through walls', () => {
+test('a wake clears the trail: a follower starts again just behind the player rather than walk the jump through walls', () => {
   const follow = (c: StoryCtx): readonly StageCall[] => (c.dt >= 0 ? [{ id: 'ivo', role: { kind: 'follow', spacing: CONFIG.ESCORT.spacing } }] : []);
   const walk = (jumped: boolean) => {
     const r = rig({ beats: [probe(follow).beat] });
@@ -482,10 +482,13 @@ test('a wake clears the trail: a follower waits on a fresh one rather than walk 
     // The dawn's wake: the player stands where they lay (a step's walk away), the clock jumped.
     r.player.z -= 1;
     r.step(STEP, jumped);
-    return { before, after: at(r.crowd.poses, 'ivo')! };
+    return { before, after: at(r.crowd.poses, 'ivo')!, player: { x: r.player.x, z: r.player.z } };
   };
   const woke = walk(true);
-  expect(woke.after).toMatchObject({ x: woke.before.x, z: woke.before.z, motion: 'idle' });
+  // Stage 10: a jump stands him just behind the player (the player faces north), waiting on the fresh trail.
+  expect(woke.after).toMatchObject({ motion: 'idle' });
+  expect(woke.after.x).toBeCloseTo(woke.player.x, 9);
+  expect(woke.after.z).toBeCloseTo(woke.player.z + CONFIG.ESCORT.spacing, 9);
   const walked = walk(false); // the same step as a walk: he keeps up
   expect(walked.after.z).toBeLessThan(walked.before.z);
 });
