@@ -461,7 +461,7 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
   {
     id: 'end-won', touchToo: true, bg: 'base',
     mount(root) {
-      new EndScreen(root, { newGame: noop, title: noop }).show({
+      new EndScreen(root, { newGame: noop, title: noop, retry: noop }).show({
         won: true, day: 41, pages: CONFIG.PAGES, nightsOutside: 9, caught: 2, seed: GALLERY_SEED,
         ending: { out: ['rook', 'mara', 'ivo', 'bram', 'tamsin', 'kit', 'juno'], stayed: ['sol', 'fen'], lost: ['oren'] },
       });

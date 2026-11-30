@@ -266,6 +266,11 @@ const pause = new PauseMenu(ui, {
 const end = new EndScreen(ui, {
   newGame: () => enterRun(() => startRun(slot, seedFromText(title.seedText) ?? randomSeed())), // the slot the won run cleared
   title: () => toTitle(),
+  retry: () => {
+    const save = loadSlot(kv, slot); // as the title's Continue: the run goes on from its slot's save
+    if (save) enterRun(() => startRun(slot, save.seed, save));
+    else toTitle();
+  },
 });
 
 /** Touch mode is landscape only: held upright, the card is up and the run lets go of the player (so it pauses). */

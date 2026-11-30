@@ -4,7 +4,7 @@ import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
 import { slotKey, slotSummaries, type KV, type SlotState, type SlotSummary } from '../../src/core/save';
 import {
-  ConfirmGate, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, OVERWRITE_PROMPT, QUIT_CONFIRM, TapAgain, TitleScreen, keyGroups,
+  ConfirmGate, EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, OVERWRITE_PROMPT, QUIT_CONFIRM, TapAgain, TitleScreen, keyGroups,
   endStats, endTitle, exportFileName, firstEmptySlot, overwriteNeedsConfirm, recentSlot, resumable, rollCall, sensitivityLabel,
   SETTINGS_TABS, slotLabel,
 } from '../../src/ui/menus';
@@ -15,6 +15,7 @@ const summary = { won: true, day: 4, pages: 6, nightsOutside: 2, caught: 1, seed
 test('the end screen: "Escaped on day N" or "The maze kept you.", then the run in three lines', () => {
   expect(endTitle(summary)).toBe('Escaped on day 4');
   expect(endTitle({ ...summary, won: false })).toBe('The maze kept you.');
+  expect(endTitle({ won: true, day: 41, endingNo: 1 })).toBe('Ending 1 · All Together');
   expect(endStats({ ...summary, won: false, pages: 3 })).toEqual([
     ['Pages found', '3 / 6'],
     ['Nights survived outside', '2'],
@@ -231,6 +232,7 @@ class El {
   readonly classList = {
     add: (c: string) => void (this.className = [...new Set([...this.className.split(' ').filter(Boolean), c])].join(' ')),
     remove: (c: string) => void (this.className = this.className.split(' ').filter((k) => k && k !== c).join(' ')),
+    toggle: (c: string, on: boolean) => (on ? this.classList.add(c) : this.classList.remove(c)),
   };
   setAttribute(k: string, v: string): void {
     this.attrs[k] = v;
@@ -383,4 +385,45 @@ test('menu buttons and the disclosure draw a focus ring in the accent', () => {
 test('reduced motion stops the pause fade and the card fade', () => {
   const m = /@media \(prefers-reduced-motion: reduce\) \{\s*\.menu-pause,\s*\.menu-card \{\s*animation: none;/.exec(STYLES);
   expect(m).not.toBeNull();
+});
+
+function endScreen() {
+  const doc: El & { createElement(tag: string): El } = Object.assign(new El(null, 'document'), {
+    createElement: (tag: string): El => new El(doc, tag),
+  });
+  const ui = doc.appendChild(new El(doc));
+  const calls: string[] = [];
+  const screen = new EndScreen(ui as unknown as HTMLElement, {
+    newGame: () => void calls.push('newGame'),
+    title: () => void calls.push('title'),
+    retry: () => void calls.push('retry'),
+  });
+  const root = ui.kids[0];
+  const primary = (): El => root.find((e) => e.has('menu-primary'));
+  const lines = (): string[] => root.all().filter((e) => e.tag === 'p' && !e.hidden && e.textContent).map((e) => e.textContent);
+  return { screen, root, primary, lines, calls };
+}
+
+test('the end screen after an exit ending: its title, and the primary button tries the exit again', () => {
+  const e = endScreen();
+  e.screen.show({ ...summary, day: 41, endingNo: 1, first: false, retry: true });
+  expect(e.root.find((x) => x.has('menu-end-title')).textContent).toBe('Ending 1 · All Together');
+  expect(e.primary().textContent).toBe('Try the exit again');
+  e.primary().click();
+  expect(e.calls).toEqual(['retry']);
+  expect(e.lines()).not.toContain('Revealed: what lies outside the maze.'); // not the first time
+});
+
+test('the end screen without a retry offers a New Game, and the first time says what the ending reveals', () => {
+  const e = endScreen();
+  e.screen.show({ ...summary, endingNo: 1, first: true, retry: false });
+  expect(e.primary().textContent).toBe('New Game');
+  expect(e.lines()).toContain('Hard');
+  expect(e.lines()).toContain('Revealed: what lies outside the maze.');
+  e.primary().click();
+  expect(e.calls).toEqual(['newGame']);
+  // An end with no ending number keeps the old title and no ending lines.
+  e.screen.show({ ...summary, won: false });
+  expect(e.root.find((x) => x.has('menu-end-title')).textContent).toBe('The maze kept you.');
+  expect(e.lines()).toEqual(['Seed 7']);
 });
