@@ -438,7 +438,7 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
     mount(root, doc) {
       titleScreen(root, doc);
       const card = new GraphicsCard(root);
-      card.show(cardLine({ testing: false, measured: true, chip: 'Apple M5', preset: 'high', inForce: null, source: 'auto' }), noop, noop);
+      card.show(cardLine({ testing: false, measured: true, stopped: false, chip: 'Apple M5', preset: 'high', inForce: null, source: 'auto' }), noop, noop);
     },
   },
   {

@@ -117,6 +117,11 @@ export interface Measured {
   gpu: boolean;
   /** The test's time ran out while this preset was being measured: it did not fit (R15h), and the answer is confirmed later (R22d). */
   cut?: boolean;
+  /**
+   * The graphics chip's own times only: how many draws of the test scene each of the preset's timed frames held (the
+   * busy frame, gfx/probe's busyDraws), `ms` being one draw's. Absent on frame times. The saved record keeps none of it.
+   */
+  k?: number;
 }
 
 /** Whether a measured time fits: within the graphics chip's limit for its own time, else the frame's. */
