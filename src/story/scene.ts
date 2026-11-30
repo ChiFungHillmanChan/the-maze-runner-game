@@ -370,6 +370,7 @@ function lineAt(s: Scene, t: number, a: AnchorCtx): SceneFrame['line'] {
     return who === undefined ? null : { who, text: l.text };
   }
   const named = l.who;
+  if (named !== null && named !== 'you' && a.site.gone?.includes(named)) return null; // nobody gone says a line
   if (named !== null && named !== 'you' && s.crowd && !s.cast.some((c) => c.who === named) && !(a.site.crowd ?? []).includes(named)) return null;
   return { who: l.who, text: l.text };
 }
@@ -378,7 +379,7 @@ function lineAt(s: Scene, t: number, a: AnchorCtx): SceneFrame['line'] {
 export function sceneFrame(s: Scene, t: number, a: AnchorCtx): SceneFrame {
   const now = Math.min(Math.max(t, 0), s.length);
   const marks = byTime(s.marks);
-  const actors: SceneFrame['actors'] = s.cast.map((c) => {
+  const actors: SceneFrame['actors'] = s.cast.filter((c) => !a.site.gone?.includes(c.who)).map((c) => {
     const start = resolveAt(c.at, a);
     const mine = marks.filter((m) => m.who === c.who);
     return { who: c.who, ...actorAt(start, c.motion ?? 'idle', mine, now, a) };
