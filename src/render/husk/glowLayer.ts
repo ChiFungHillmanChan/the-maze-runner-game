@@ -5,7 +5,8 @@ import { huskShape } from './shape';
 
 // The glow drawn (stage 4, spec 7.2): while the roots glow, every Husk shows through the walls as green light, its own
 // body at its real size and place, so a far one looks small and a near one large. One instanced draw of the rest-pose body
-// (the stone and the root merged, the layer's own copy of the session's shape), with no depth test, no fog, no tone mapping
+// (the spec's 7.2 counts "20 extra draws": the 20 bodies are one draw here, the cheaper of the two), the stone and the
+// root merged, the layer's own copy of the session's shape, with no depth test, no fog, no tone mapping
 // and no light; hidden, so drawing nothing, while the glow is off. A figure farther than GLOW_NEAR is drawn that far along
 // the same line from the eye, shrunk by the same share: the same on screen, and inside the night's 35 m far plane. It writes
 // no depth, so the Finish's AO (which reads the scene target's depth) never sees it. The roots' pulse is the ivy's emissive,
