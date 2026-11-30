@@ -205,7 +205,7 @@ test("in the maze the guide points only at places the player knows: a mission's 
   delete flags[mission('maptube')];
   flags[outcomeFlag('rescue', 'hurt')] = 1;
   const final = guideFor(input({ story: story(null, exit), flags }));
-  expect([final.title, final.target?.label]).toEqual(['The final run', 'exit door']);
+  expect([final.title, final.target?.label]).toEqual(['The exit', 'exit door']);
 });
 
 test('the card follows the pin while it is open (Decision 12), and says which mission it speaks for', () => {
