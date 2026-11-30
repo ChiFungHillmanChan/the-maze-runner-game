@@ -228,18 +228,40 @@ describe('the yard things', () => {
     }
   });
 
-  test('the hatch keeps its curb, dark mouth, headframe and pulley (P2); its moving parts are CageView\'s', () => {
+  // SP-4 (spec 5.2: "There is no cage."): the old hatch is the stores' landing, a stone-edged deck a wreck's crates are set
+  // down by. No headframe, no pulley, no dark mouth of a shaft.
+  test('the stores\' landing is a low stone curb round a deck of planks: nothing above the curb, no dark mouth (SP-4)', () => {
     const p = one('cage'), s = thing(p), stone = meshOf(s, 'stone')!, wood = meshOf(s, 'wood')!;
     expect(s.meshes(mats).map((m) => m.name).sort()).toEqual(['base:stone', 'base:wood']);
-    const sv = verts(stone), wv = verts(wood);
-    expect(Math.max(...wv.map((v) => v.y))).toBeGreaterThan(4.4); // the beam
-    expect(Math.max(...sv.map((v) => v.y))).toBeGreaterThan(4.2); // the pulley's top, 4.05 + 0.3
-    // The curb stands 0.45 m round a mouth 2.3 m across.
-    const curb = sv.filter((v) => v.y < 1);
-    expect(Math.max(...curb.map((v) => v.y))).toBeCloseTo(0.45, 6);
-    // The mouth is the darkest thing in the stone slot.
-    const dark = colours(stone).filter((c) => c.r + c.g + c.b < 0.05);
-    expect(dark.length).toBeGreaterThanOrEqual(24);
+    const o = new THREE.Vector3(p.x, 0, p.z), sv = verts(stone).map((v) => v.sub(o)), wv = verts(wood).map((v) => v.sub(o));
+    // Nothing stands above the curb's 0.45 m: no post, no beam, no wheel. (A wreck's crates beside it stand 0.8 m.)
+    expect(Math.max(...sv.map((v) => v.y))).toBeCloseTo(0.45, 6);
+    expect(Math.max(...wv.map((v) => v.y))).toBeLessThan(0.45);
+    // The stone is the curb alone, 0.35 m wide round the footprint's edge, in the masonry's light tint: no dark mouth.
+    const half = p.w / 2;
+    for (const v of sv) expect(Math.max(Math.abs(v.x), Math.abs(v.z))).toBeGreaterThanOrEqual(half - 0.35 - 1e-6);
+    expect(colours(stone).filter((c) => c.r + c.g + c.b < 1.5)).toHaveLength(0);
+    // The timber is the deck: planks from curb to curb, 2.3 m across each way, their top just under the stone's.
+    const xs = wv.map((v) => v.x), zs = wv.map((v) => v.z), top = Math.max(...wv.map((v) => v.y));
+    for (const [lo, hi] of [[Math.min(...xs), Math.max(...xs)], [Math.min(...zs), Math.max(...zs)]]) {
+      expect(lo).toBeCloseTo(-(half - 0.35), 6);
+      expect(hi).toBeCloseTo(half - 0.35, 6);
+    }
+    expect(top).toBeGreaterThan(0.35);
+    // Its UVs are in metres, as a plank floor's are (the timber set's own planks then show at their size): along every
+    // edge of the deck's top, the distance in uv is the distance in space.
+    const pos = wood.geometry.getAttribute('position'), uv = wood.geometry.getAttribute('uv'), idx = wood.geometry.index!;
+    let tops = 0;
+    for (let i = 0; i + 2 < idx.count; i += 3) {
+      const [a, b, c] = [idx.getX(i), idx.getX(i + 1), idx.getX(i + 2)];
+      if (![a, b, c].every((k) => Math.abs(pos.getY(k) - top) < 1e-6)) continue;
+      tops++;
+      for (const [u, v] of [[a, b], [b, c], [a, c]]) {
+        const edge = Math.hypot(pos.getX(u) - pos.getX(v), pos.getY(u) - pos.getY(v), pos.getZ(u) - pos.getZ(v));
+        expect(Math.hypot(uv.getX(u) - uv.getX(v), uv.getY(u) - uv.getY(v))).toBeCloseTo(edge, 3);
+      }
+    }
+    expect(tops).toBeGreaterThanOrEqual(2);
   });
 
   test('each prop stands on the ground: its lowest vertex within 2 cm of it, so nothing floats or sinks (seats and bedroll too)', () => {
@@ -329,8 +351,9 @@ describe('the yard things', () => {
     const num = (name: string): number => Number(new RegExp(`const ${name} = ([0-9.]+);`).exec(src)![1]);
     const yard = readFileSync(new URL('../../../src/render/base/yard.ts', import.meta.url), 'utf8');
     const mine = (name: string): number => Number(new RegExp(`const ${name} = ([0-9.]+);`).exec(yard)![1]);
-    // The hatch's curb and pulley are still base.ts's (its cage parts, propParts).
-    for (const name of ['CURB', 'CURB_H', 'PULLEY_Y']) expect(mine(name), name).toBe(num(name));
+    // The landing's curb and deck are still base.ts's (its cage parts, propParts); the yard holds no pulley now (SP-4).
+    for (const name of ['CURB', 'CURB_H', 'DECK_Y']) expect(mine(name), name).toBe(num(name));
+    expect(yard).not.toMatch(/PULLEY/);
     // The seat's log is the yard's own now (Task 13 took the old fire seats out of base.ts): as long as the old one was.
     expect(src).not.toMatch(/const LOG_LENGTH = /);
     expect(mine('LOG_LENGTH')).toBe(0.85);
