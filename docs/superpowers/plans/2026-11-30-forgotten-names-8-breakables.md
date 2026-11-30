@@ -75,7 +75,14 @@ Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. It buil
 - **Shared files outside the hot list,** each edited by one task, in small hunks:
   - Task 1: `people/state.ts` (the `TrustEvent` union), `game/interact.ts`, `game/gameUi.ts` and `game/people.ts`.
   - Task 2: `render/base/yard.ts`, `render/base/houses.ts` and `tests/render/base/yard.test.ts`.
+  - Task 4: `story/sites.ts`, adding the one word `export`.
   - Task 5: `people/lines/ewan.ts`.
+- **Where stages 4 and 5 meet these files** (from their committed plans):
+  - **`config.ts`:** stage 4's Task 4 edits only the `HUSKS` doc comment, and this stage only the `TRUST` line. Stage 5 doesn't touch it.
+  - **`Game.ts`:** stage 4's Task 8 pushes `GlowFlow` onto `systems`. This stage's Task 7 is built after that and pushes `breaks` beside it. Stage 5 doesn't touch it.
+  - **`game/gameUi.ts`:** stage 4's Task 6 adds the `glow` field, and this stage's Task 1 adds `useText`'s `break` case. Different hunks.
+  - **`game/people.ts`:** stage 5's Task 1 adds `onTalkClosed`, and this stage's Task 1 adds the `work` layer. Different hunks.
+  - **`story/sites.ts`:** the identical `export barredCells`.
 - **Conflicts likely at the stage's merge, after stages 4 and 5:**
   - the `TRUST` line in `config.ts`, and the `TrustEvent` union;
   - Ewan's lines, and the `Interaction` union.
@@ -178,8 +185,9 @@ Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. It buil
    - There is no new fire source and no new light.
    - Standing with a brand in hand, the strike prompt adds "(crouch to set it alight)".
 9. **The axes: Bram and Cass, once each remembers.** That is stage 5's `remembers(flags, 'bram' | 'cass')` from `src/story/ids.ts`.
-   - `src/people` may not import `src/story`, so the pure rule takes it as a predicate, `knows`.
-   - The run system gets it from its host, and Task 7 passes stage 5's function.
+   - **A predicate, not an import.** The pure rule takes it as a predicate, `knows`, so Tasks 1–6 compile before stage 5 merges.
+   - **Where it comes from:** the run system gets it from its host, and Task 7, built after stage 5 has merged, passes stage 5's function.
+   - **What it reads:** the flags are stage 5's `m.membram` and `m.memcass`, its memory missions' done flags.
    - Before asking, the axe-holder must be:
    - on stage, and not asleep, away or hurt;
    - within 15 m of the piece's spot, with a clear straight walk to it.
@@ -489,6 +497,7 @@ Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. It buil
 
 **Files:**
 - **Create:** `src/people/breakRules.ts` and `src/story/wreckSite.ts`.
+- **Modify:** `src/story/sites.ts`. Only the word `export` is added before `function barredCells`. Stage 5's Task 1 makes the very same one-line change, so the two hunks are identical and merge cleanly.
 - **Test:** create `tests/people/breakRules.test.ts` and `tests/story/wreckSite.test.ts`.
 
 **Interfaces:**
@@ -556,9 +565,9 @@ Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. It buil
 - **How `wreckCell` picks:**
   - **The gate:** `DIRS[rngFor(seed, 'wreckGate', w).int(4)]`.
   - **The walls:** `wallsAt(world, { day: w, phase: 'day', t: 0 }, { coreDoorOpen: false, gatesHeld: false })`.
-  - **The cell:** `cellsOut(world, walls, gate, WRECK_STEPS, seed, 'wreck', w, k)` for k = 0..7, taking the first cell that is none of:
-    - a vault, a hide spot or a burrow;
-    - a page's cell, or the exit.
+  - **The cell:** `cellsOut(world, walls, gate, WRECK_STEPS, seed, 'wreck', w, k)` for k = 0..7, taking the first cell that is neither `barredCells(world)` nor a page's cell (`world.pages`).
+    - `barredCells` already covers the Yard, the sealed block, the vaults, the hide spots, the burrows and the exit.
+    - Null when all eight tries fail.
 
 - [ ] **Step 1: Write the tests:**
   - **`strike`** with `need` 3:
@@ -693,6 +702,7 @@ export class BreakSystem implements RunSystem {
   readonly view: BreakablesView;
   readonly debris: Debris;
   readonly fire: BreakFire;
+  readonly host: BreakHost;
   constructor(host: BreakHost);
   anchors(tp: TimePoint): readonly UseAnchor[];
   use(t: Interaction, f: StepFrame): boolean;
@@ -829,6 +839,10 @@ export class BreakSystem implements RunSystem {
   - **In the last compile:** the last entry of `compiledWith` has a scene holding `'breakables'`, `'breakDebris'` and `'breakFire'`. Extend the probe as it is extended for the trail.
   - **Freed:** `game.dispose()` takes `'breakables'` out of the scene.
   - **The brand:** with `story.items.swings` 2, a burn use through `game.breaks` leaves 1.
+  - **The axe gate** (stage 5's flags):
+    - on a new run, `game.breaks.host.remembers('bram')` is false;
+    - after `game.people.story.flags['m.membram'] = 1`, it is true, and `remembers('cass')` is still false;
+    - with `m.memivo` set, `remembers('ivo')` is false, because only Bram and Cass hold axes.
 - [ ] **Step 2: Implement.** Keep the `Game.ts` hunk to the import, the field, the construction and the push.
 - [ ] **Step 3: Run the stage's gate:** `npm test && npm run typecheck && npm run build`. Expected: all PASS, and the build writes `dist/`.
 - [ ] **Step 4: Commit** with the message "feat(game): breakables join the run".
