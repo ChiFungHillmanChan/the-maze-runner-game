@@ -176,8 +176,9 @@ function main() {
       const leveled = join(work, `leveled-${tag}.wav`);
       const redecoded = join(work, `out-${tag}.wav`);
       writeFloatWav(leveled, scaled, rate);
+      // `aac@rate` keeps the source's own rate: without it afconvert picks 32 kHz at this bit rate and drops what is above ~14 kHz.
       // -s 1 is average bit rate: it lands on --kbps (-s 3, true VBR, ran about a quarter over it); -q 127 the best quality
-      run('afconvert', [leveled, encoded, '-f', 'm4af', '-d', 'aac', '-b', String(Math.round(opts.kbps * 1000)), '-s', '1', '-q', '127']);
+      run('afconvert', [leveled, encoded, '-f', 'm4af', '-d', `aac@${rate}`, '-b', String(Math.round(opts.kbps * 1000)), '-s', '1', '-q', '127']);
       run('afconvert', [encoded, redecoded, '-f', 'WAVE', '-d', `LEF32@${rate}`]);
       const out = readFloatWav(redecoded);
       const pass = { gainDb: round(gain), lufs: round(integratedLoudness(out.channels, out.rate)), tpDbtp: round(truePeak(out.channels, out.rate)), bytes: statSync(encoded).size };

@@ -25,12 +25,12 @@ CC0 asks for no credit; it is given here anyway, with thanks. Each was levelled 
 
 - **Etirwer** by Kistol. CC0 1.0 (public domain). Source: https://opengameart.org/content/etirwer. Levelled; kept whole.
 - **Wooden Inn** by Indieteur. CC0 1.0 (public domain). Source: https://opengameart.org/content/wooden-inn. Trimmed to
-  its first two minutes (with a short fade-out) and levelled.
+  about two minutes (with a short fade-out) and levelled.
 - **Balance** (from the album "It's time for adventure 2") by Loyalty Freak Music (Komiku). CC0 1.0 (public domain).
-  Source: https://opengameart.org/content/balance-0. Trimmed to its first two minutes (with a short fade-out) and
+  Source: https://opengameart.org/content/balance-0. Trimmed to about two minutes (with a short fade-out) and
   levelled.
 - **Sunset Plains** by Yoiyami. CC0 1.0 (public domain). Source: https://opengameart.org/content/sunset-plains.
-  Trimmed to its first two minutes (with a short fade-out) and levelled.
+  Trimmed to about two minutes (with a short fade-out) and levelled.
 
 ## Fonts
 
