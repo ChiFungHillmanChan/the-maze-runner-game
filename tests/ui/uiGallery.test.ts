@@ -419,7 +419,7 @@ test('the gallery has every screen of the plan, and touch-play only in touch mod
     'title', 'title-armed', 'pause', 'pause-confirm', 'settings-game', 'settings-controls', 'settings-graphics', 'settings-sound', 'card', 'entering', 'lost', 'name', 'end-won',
     'hud-day', 'hud-dusk-task', 'hud-today-task', 'hud-night-hide',
     'dialogue', 'cutscene',
-    'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'pen',
+    'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'journal-endings', 'pen',
     'page', 'board', 'exit', 'fade-caught', 'rotate',
     'touch-play',
   ]);

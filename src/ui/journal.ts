@@ -107,6 +107,18 @@ export const PEOPLE_FIT_STEP = 0.05;
 export const peopleFitFloor = (touch: boolean): number => (touch ? PEOPLE_FIT_MAX : PEOPLE_FIT_MIN);
 
 /**
+ * The Endings tab's rows shrink no further than this: a found ending is four lines or more of small text, and it has
+ * to stay readable. A book too full to fit even so keeps its full size, and the wheel scrolls it (Journal.fitEndings).
+ */
+export const ENDINGS_FIT_MIN = 0.8;
+
+/** The smallest the Endings tab's rows shrink to. In touch mode the pane scrolls by finger, so they keep their full size. */
+export const endingsFitFloor = (touch: boolean): number => (touch ? PEOPLE_FIT_MAX : ENDINGS_FIT_MIN);
+
+/** CSS px a wheel's line is worth, for a mouse that counts its wheel in lines. */
+const WHEEL_LINE_PX = 16;
+
+/**
  * Nothing in the journal can scroll under pointer lock, so a pane is fitted instead: from `max`, a size shrinks by
  * `step` until `fits` holds, and never below `floor`. `fits` sets the pane to the size it is asked about and measures
  * it, so the size returned, the one that fits or else the floor, is the last one set and stays in place.
@@ -164,8 +176,8 @@ const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
  * The Pages, People, Missions and Endings tabs carry counts beside their names (tabCounts), from what render is given
  * and the book setEndings last gave.
  *
- * The Endings tab, last, draws the browser's endings book (setEndings, endingsTab endingsHtml). It is never locked, and
- * it is fitted as the People tab is.
+ * The Endings tab, last, draws the browser's endings book (setEndings, endingsTab endingsHtml). It is never locked. It
+ * is fitted as the People tab is while its text stays readable, and past that the wheel scrolls it (fitEndings).
  *
  * The map follows its stage (setStage). Until it is told otherwise there is no map (stage 0): the Map tab is locked,
  * its pane says why, the Draw tool hides and M takes up no pen; Q passes the tab by, and opening on it opens Pages.
@@ -248,7 +260,7 @@ export class Journal {
   /** The locked Map tab's line, in place of the map. */
   private readonly noMapLine: HTMLElement;
 
-  constructor(uiRoot: HTMLElement, private readonly doc: Document = uiRoot.ownerDocument) {
+  constructor(private readonly uiRoot: HTMLElement, private readonly doc: Document = uiRoot.ownerDocument) {
     this.root = div(doc, 'journal');
     this.root.hidden = true;
     const book = this.root.appendChild(div(doc, 'journal-book'));
@@ -616,9 +628,11 @@ export class Journal {
 
   /**
    * The wheel zooms the map one step a gesture: over the map, toward the pointer; under pointer lock, where the wheel
-   * reaches no element of the journal, about the map's centre. Anywhere else it is left alone.
+   * reaches no element of the journal, about the map's centre. Anywhere else it is left alone. On the Endings tab it
+   * scrolls the book (scrollEndings).
    */
   private readonly onWheel = (e: WheelEvent): void => {
+    if (this.isOpen && this.tab === 'endings') return this.scrollEndings(e);
     if (!this.isOpen || this.tab !== 'map' || this.locked.has('map')) return;
     const onMap = this.mapWrap.contains(e.target as Node | null) || this.zoomRow.contains(e.target as Node | null);
     if (!onMap && !this.doc.pointerLockElement) return;
@@ -682,16 +696,41 @@ export class Journal {
     this.panes.endings.innerHTML = endingsHtml(bookRows(this.book));
   }
 
-  /** All twenty rows must be on show under pointer lock, so they shrink (--endings-fit) as the People tab's cards do. */
+  /**
+   * The rows shrink (--endings-fit) as the People tab's cards do until all twenty are on show, but no smaller than
+   * stays readable (endingsFitFloor). A book too full for that goes back to full size and scrolls instead: by the wheel
+   * (onWheel), which is heard under pointer lock too, or by finger in touch mode. The pane says so (`scrolls`, which
+   * shows the head's "Scroll for more").
+   */
   private fitEndings(): void {
     const pane = this.panes.endings;
-    const key = `${this.endingsKey}|${pane.offsetWidth}x${pane.offsetHeight}`;
+    const key = `${this.endingsKey}|${pane.offsetWidth}x${pane.offsetHeight}|${this.touch}`;
     if (key === this.endingsFitKey) return;
     this.endingsFitKey = key;
-    fitDown((scale) => {
+    const fits = (scale: number): boolean => {
       pane.style.setProperty('--endings-fit', String(scale));
       return pane.scrollHeight <= pane.clientHeight;
-    }, PEOPLE_FIT_MAX, peopleFitFloor(this.touch), PEOPLE_FIT_STEP);
+    };
+    const scrolls = !fits(fitDown(fits, PEOPLE_FIT_MAX, endingsFitFloor(this.touch), PEOPLE_FIT_STEP));
+    if (scrolls) fits(PEOPLE_FIT_MAX);
+    pane.classList.toggle('scrolls', scrolls);
+  }
+
+  /**
+   * The wheel over the Endings tab scrolls a book too full to show at once (fitEndings). Under pointer lock the wheel
+   * reaches no element of the journal, and with the pointer free the pane lets every press through to the view, so the
+   * document's wheel is taken: all but one over another layer of the UI (a menu's own list), or over the pane itself
+   * where it takes the pointer (touch mode), which the browser scrolls.
+   */
+  private scrollEndings(e: WheelEvent): void {
+    const pane = this.panes.endings;
+    if (pane.scrollHeight <= pane.clientHeight) return;
+    const target = e.target as Node | null;
+    if (pane.contains(target)) return;
+    if (!this.doc.pointerLockElement && this.uiRoot.contains(target) && !this.root.contains(target)) return;
+    e.preventDefault();
+    const px = e.deltaMode === 1 ? e.deltaY * WHEEL_LINE_PX : e.deltaMode === 2 ? e.deltaY * pane.clientHeight : e.deltaY;
+    pane.scrollTop = Math.max(0, Math.min(pane.scrollHeight - pane.clientHeight, pane.scrollTop + px));
   }
 
   /**

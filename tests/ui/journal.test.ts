@@ -101,9 +101,7 @@ class El extends Target {
   }
   remove(): void {}
   blur(): void {}
-  contains(): boolean {
-    return false;
-  }
+  contains: (t?: unknown) => boolean = () => false;
   getContext(): object {
     return {};
   }
@@ -216,6 +214,86 @@ test('the Endings tab draws the book setEndings last gave, and counts it', () =>
   expect(pane.props.some(([k]) => k === '--endings-fit')).toBe(true);
   journal.setEndings({});
   expect(pane.innerHTML).toContain('0 / 20 found');
+});
+
+/** Every ending found: the book at its fullest. */
+const FULL_BOOK = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [i + 1, { firstDay: i + 2, times: 1 }]));
+
+/**
+ * The Endings pane measured as a real one is: `client` px tall, its rows `full` px tall at full size and less in step
+ * with --endings-fit. Returns the pane and a wheel on the document, which says whether the journal took it.
+ */
+function endingsPane(full: number, client = 600) {
+  const { doc, root, journal } = fakeDoc(false);
+  const pane = root.find('journal-endings') as El & { scrollTop: number };
+  const fit = (): number => Number([...pane.props].reverse().find(([k]) => k === '--endings-fit')?.[1] ?? 1);
+  Object.defineProperty(pane, 'clientHeight', { value: client });
+  Object.defineProperty(pane, 'scrollHeight', { get: () => full * fit() });
+  pane.scrollTop = 0;
+  const wheel = (deltaY: number, target: unknown = null, deltaMode = 0): boolean => {
+    let taken = false;
+    doc.fire('wheel', { deltaY, deltaMode, target, preventDefault: () => void (taken = true) });
+    return taken;
+  };
+  return { doc, root, journal, pane, fit, wheel };
+}
+
+test('the Endings tab shrinks to fit while its text stays readable', () => {
+  const { journal, pane, fit, wheel } = endingsPane(700);
+  journal.setEndings(FULL_BOOK);
+  journal.open('endings');
+  render(journal, [], []);
+  expect(fit()).toBe(0.85); // 700 px of rows in a 600 px pane
+  expect(pane.classList.contains('scrolls')).toBe(false);
+  expect(pane.innerHTML).toContain('Scroll for more');
+  // It all fits, so the wheel is left alone.
+  expect(wheel(120)).toBe(false);
+  expect(pane.scrollTop).toBe(0);
+});
+
+test('a book too full to fit at a readable size goes back to full size, and the wheel scrolls it', () => {
+  const { doc, root, journal, pane, fit, wheel } = endingsPane(1500);
+  journal.setEndings(FULL_BOOK);
+  journal.open('endings');
+  render(journal, [], []);
+  expect(fit()).toBe(1); // not left small and cut off
+  expect(pane.classList.contains('scrolls')).toBe(true);
+  // Under pointer lock the wheel reaches no element of the journal: it scrolls the book all the same.
+  (doc as { pointerLockElement: unknown }).pointerLockElement = {};
+  expect(wheel(120)).toBe(true);
+  expect(pane.scrollTop).toBe(120);
+  expect(wheel(3, null, 1)).toBe(true); // a wheel that counts in lines
+  expect(pane.scrollTop).toBeGreaterThan(120 + 3);
+  expect(wheel(-10000)).toBe(true);
+  expect(pane.scrollTop).toBe(0);
+  // With the pointer free, a wheel over another layer of the UI (a menu's list) is that layer's.
+  (doc as { pointerLockElement: unknown }).pointerLockElement = null;
+  const menu = {};
+  root.contains = (t?: unknown) => t === menu;
+  expect(wheel(120, menu)).toBe(false);
+  expect(pane.scrollTop).toBe(0);
+  expect(wheel(120, {})).toBe(true); // over the view, or the journal's own tabs
+  expect(pane.scrollTop).toBe(120);
+  // On another tab, or with the journal shut, the wheel is not the book's.
+  journal.open('people');
+  expect(wheel(120)).toBe(false);
+  journal.open('endings');
+  journal.close();
+  expect(wheel(120)).toBe(false);
+  expect(pane.scrollTop).toBe(120);
+});
+
+test('in touch mode the Endings tab keeps its full size and scrolls by finger', () => {
+  const { journal, pane, fit, wheel } = endingsPane(700);
+  journal.setTouch(true);
+  journal.setEndings(FULL_BOOK);
+  journal.open('endings');
+  render(journal, [], []);
+  expect(fit()).toBe(1);
+  expect(pane.classList.contains('scrolls')).toBe(true);
+  // The pane takes the finger, and a mouse's wheel over it, itself: the journal does not scroll it twice.
+  pane.contains = () => true;
+  expect(wheel(120, pane)).toBe(false);
 });
 
 test('a Pin button on the Missions tab calls onPin with its mission, once', () => {

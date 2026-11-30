@@ -105,8 +105,10 @@ test('every debug key the game registers is in the list the settings show, and n
   expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+T': 'pass the wayfinder trial', 'Alt+Y': 'the full forecast', 'Alt+L': 'lose Ivo for good' });
 });
 
-test('the journal map zooms with the wheel and R centres it', () => {
-  expect(GAME_CONTROLS).toContainEqual({ keys: 'Wheel', action: 'Zoom the map' });
+test('the journal map zooms with the wheel and R centres it, and the wheel scrolls the endings book', () => {
+  expect(GAME_CONTROLS).toContainEqual({ keys: 'Wheel', action: 'Zoom the map. On the Endings tab, scroll the book' });
+  const journal = keyGroups(false).find((g) => g.title === 'Journal and map')!;
+  expect(journal.rows).toContainEqual({ caps: ['Wheel'], title: 'Zoom the map', detail: 'On the Endings tab it scrolls the book.', of: ['Wheel'] });
   expect(GAME_CONTROLS).toContainEqual({ keys: 'R', action: 'Centre the map' });
 });
 
