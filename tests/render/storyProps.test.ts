@@ -15,7 +15,7 @@ const view = (id: PropView['id'], state: string, dx = 0): PropView => ({ id, sta
 /** Every state of every prop this view draws. */
 const ALL: readonly PropView[] = [
   view('stone', 'down', 0), view('slab', 'shut', 4), view('trap', 'lit', 8), view('core', 'loose', 12),
-  view('socket', 'empty', 16), view('timber', 'wedged', 20),
+  view('socket', 'empty', 16), view('timber', 'wedged', 20), view('tube', 'lying', 24),
 ];
 
 const meshes = (scene: THREE.Scene): THREE.Mesh[] => {
@@ -40,6 +40,23 @@ describe('StoryPropsView', () => {
     v.apply([]);
     expect(meshes(scene)).toHaveLength(0);
     expect(scene.children.some((c) => c instanceof THREE.Light && c.visible && c.intensity > 0)).toBe(false);
+  });
+
+  test("Ivo's map tube lying: one mesh, a leather cylinder about 0.6 m long and 0.14 m thick on the floor", () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    v.apply([view('tube', 'lying')]);
+    const shown = meshes(scene);
+    expect(shown).toHaveLength(1);
+    expect(shown[0].name).toBe('story-tube');
+    scene.updateMatrixWorld(true);
+    const size = new THREE.Box3().setFromObject(shown[0]).getSize(new THREE.Vector3());
+    expect(size.x).toBeGreaterThan(0.6);
+    expect(size.x).toBeLessThan(0.75);
+    expect(size.y).toBeGreaterThan(0.14);
+    expect(size.y).toBeLessThan(0.2);
+    v.apply([]);
+    expect(meshes(scene)).toHaveLength(0);
   });
 
   test('apply twice reuses meshes', () => {

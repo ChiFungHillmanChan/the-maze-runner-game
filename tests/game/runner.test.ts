@@ -959,26 +959,22 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     expect(chartOf(lived.sys.knowledge(end).memory).filter((k) => k === (RUNS + 1) * WAVES)).toHaveLength(NPC_RUNNERS.length);
   });
 
-  test("Pell's forecast comes from the morning after the rescue ended at level 2, even when that dawn was slept through", () => {
-    const level2 = CONFIG.TRUST.levels[1];
-    /** The day the rescue ended without Ivo, and Pell's first day for her forecast: the morning after. */
-    const RESCUE_DAY = 17, PELL_DAY = RESCUE_DAY + 1;
+  test("Pell's forecast comes from the morning after Ivo's map tube reached her, even when that dawn was slept through", () => {
+    /** The day Pell was given Ivo's map tube, and her first day for her forecast: the morning after. */
+    const TUBE_DAY = 17, PELL_DAY = TUBE_DAY + 1;
     const told = (r: ReturnType<typeof rig>) => r.toasts.filter((t) => t.includes(PELL_TOAST)).length;
-    // Hers comes only once the rescue has ended without Ivo (C15): the story's flag, set on the day it ended.
+    // Hers comes only once she has his map tube (stage 3): the mission's done flag, set on the day she was given it.
     const settled = (): PeopleState => {
       const p = livePeople(newPeople());
-      setFlag(p, 'rescue.left', RESCUE_DAY);
+      setFlag(p, 'm.maptube', TUBE_DAY);
       return p;
     };
-    // Her first day with Pell below level 2: nothing; at level 2 later that day, still nothing until a day begins.
-    const r = rig({ day: PELL_DAY, runner: passed(), people: settled() });
-    r.frame();
-    expect(r.runner.forecast).toBe(0);
-    r.people.trust.pell = level2;
+    // The tube's own day: nothing, however long.
+    const r = rig({ day: TUBE_DAY, runner: passed(), people: settled() });
     for (let i = 0; i < 10; i++) r.frame();
     expect(r.runner.forecast).toBe(0);
     // That dawn slept through, so no dawn work saw it: the first step of the next day gives it, once.
-    r.jumpTo({ day: PELL_DAY + 1, phase: 'day', t: 10 });
+    r.jumpTo({ day: PELL_DAY, phase: 'day', t: 10 });
     r.frame();
     expect(r.runner.forecast).toBe(M.forecast.pell);
     expect(r.runner.forecast).toBe(3); // tomorrow and the two nights after
@@ -987,38 +983,36 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     expect(told(r)).toBe(1);
 
     // At a dawn it comes in the dawn's work (before the dawn's save), for the day that dawn begins, told on the next step.
-    const people = settled();
-    people.trust.pell = level2;
-    const dawn = rig({ day: PELL_DAY - 1, runner: passed(), people });
+    const dawn = rig({ day: TUBE_DAY, runner: passed(), people: settled() });
     dawn.frame();
-    expect(dawn.runner.forecast).toBe(0); // the rescue's own day: too soon
-    dawn.sys.onDawn(PELL_DAY - 1);
+    expect(dawn.runner.forecast).toBe(0); // the tube's own day: too soon
+    dawn.sys.onDawn(TUBE_DAY);
     expect(dawn.runner.forecast).toBe(M.forecast.pell);
     dawn.frame();
     expect(told(dawn)).toBe(1);
 
-    // A load on a later day at level 2 gives it on its first step; with no map, or below level 2, nothing.
-    const later = settled();
-    later.trust.pell = level2;
-    const load = rig({ day: PELL_DAY + 8, phase: 'dawn', t: 0, runner: passed(), people: later });
+    // A load on a later day gives it on its first step, at any trust; with no map, or no map tube given, nothing.
+    const load = rig({ day: PELL_DAY + 8, phase: 'dawn', t: 0, runner: passed(), people: settled() });
     load.frame();
     expect(load.runner.forecast).toBe(M.forecast.pell);
     expect(told(load)).toBe(1);
-    const noMap = rig({ day: PELL_DAY + 8, runner: newRunner(), people: later });
+    const noMap = rig({ day: PELL_DAY + 8, runner: newRunner(), people: settled() });
     noMap.frame();
     noMap.sys.onDawn(PELL_DAY + 8);
     expect(noMap.runner.forecast).toBe(0);
-    const wary = rig({ day: PELL_DAY + 8, runner: passed(), people: settled() });
-    wary.frame();
-    wary.sys.onDawn(PELL_DAY + 8);
-    expect(wary.runner.forecast).toBe(0);
-    expect(told(noMap) + told(wary)).toBe(0);
+    const noTube = livePeople(newPeople());
+    setFlag(noTube, 'rescue.left', TUBE_DAY);
+    const waiting = rig({ day: PELL_DAY + 8, runner: passed(), people: noTube });
+    waiting.frame();
+    waiting.sys.onDawn(PELL_DAY + 8);
+    expect(waiting.runner.forecast).toBe(0);
+    expect(told(noMap) + told(waiting)).toBe(0);
 
-    // The rescue not ended without Ivo (still to come, or he came home): nothing, whatever the day and trust.
+    // The rescue still to come, or Ivo came home (no map tube then): nothing, whatever the day and trust.
     for (const rescue of [null, 'rescue.home']) {
       const waiting = livePeople(newPeople());
-      waiting.trust.pell = level2;
-      if (rescue) setFlag(waiting, rescue, RESCUE_DAY);
+      waiting.trust.pell = CONFIG.TRUST.max;
+      if (rescue) setFlag(waiting, rescue, TUBE_DAY);
       const held = rig({ day: PELL_DAY + 8, runner: passed(), people: waiting });
       held.frame();
       held.sys.onDawn(PELL_DAY + 8);

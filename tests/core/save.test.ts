@@ -833,7 +833,7 @@ describe('the story block and the dusk save (Phase 4, C26)', () => {
   const story: StorySave = {
     name: 'Ada', gateBlocks: 2, rescue: { day: 15, ivo: 10, cache: 20, slab: 30, phase: 'cached' }, trap: { cell: 40, lit: false },
     core: 'carried', items: { traps: 1, swings: 2 }, final: { day: 41, live: true, column: ['rook'], taken: [] }, pin: 'rescue',
-    outRow: 2,
+    outRow: 2, tube: null,
   };
 
   test('a story block and a dusk resume round-trip through a slot, still v4', () => {

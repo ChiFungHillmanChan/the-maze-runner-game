@@ -2,7 +2,7 @@ import { CONFIG } from '../../config';
 import { DIRS, SIDE_UNIT, WALL_FACE, canPass, cellCenter, worldToCell, type Dir, type Walls } from '../../core/grid';
 import { isYard, sectorOfCell } from '../../core/sectors';
 import type { NpcId } from '../../people/cast';
-import { isAlive, keepOut, killNpc } from '../../people/lives';
+import { isAlive, keepOut } from '../../people/lives';
 import type { Spot } from '../../people/places';
 import { grantForecast, runnerStatusOn } from '../../people/runner';
 import { SPECIALS, applyTrust, hasFlag, setFlag, specialNews, type TrustChange } from '../../people/state';
@@ -15,9 +15,10 @@ import { gatesShutIn, homeMetres, rescueSite, rescueWindow } from '../sites';
 import type { RescueState } from '../state';
 import { aim, homeTarget, targetSlot } from '../targets';
 
-// The rescue (Phase 4, beat 8): a runner, Ivo, does not come home. You find him and his cache, then help him home before
-// the gates shut, or leave him. The outcome is home, lost or left, and it gates Pell's forecast (C13, C14, C15). Its
-// state is `story.rescue` and the story's flags; every rule here is a pure step over them.
+// The rescue (Phase 4, beat 8): a wayfinder, Ivo, does not come home. You find him and his cache, then help him home
+// before the gates shut, or leave him. The mission ends `home` or `hurt`: lost or left, Ivo is found at his gate at dawn,
+// badly hurt, and never dies (spec 7.1); his map tube lies where he spent the night (beats/maptube), and it brings
+// Pell's forecast. Its state is `story.rescue`, `story.tube` and the story's flags; every rule here is a pure step over them.
 
 /** Who thinks less of you for leaving him: the six who would have gone out for him. */
 export const ABANDON: readonly NpcId[] = ['mara', 'cass', 'oren', 'juno', 'kit', 'rook'];
@@ -36,14 +37,16 @@ const WITH_YOU = 'rescue.with';
 const SPECIAL_IVO = 'special.ivo';
 /** The flag, holding the dawn's day, that he was freed from the cache: a free Ivo waits there through one more full day. */
 const FREED = 'rescue.freed';
-/** The flag, holding the day, that a free Ivo never fetched made his own way home: the rescue closed without the player (Pell's gate reads it). */
+/** The flag, holding the day, that a free Ivo never fetched made his own way home: the rescue closed without the player. */
 const ALONE = 'rescue.alone';
 /** Dawns, counted from the one that freed him, after which a free Ivo nobody came for goes home on his own. */
 const OWN_WAY_AFTER = 2;
+/** What a free Ivo nobody fetched tells, coming home by himself. */
+export const OWN_WAY = 'Ivo made his own way back at first light, without his map tube.';
 /** The escort's range (m): Ivo counts as with the player, entering the base, while he is this near. */
 const ESCORT_RANGE = CONFIG.ESCORT.guideWait;
-/** The settling use outranks a talk at the same spot. */
-const CACHE_PRIORITY = 2;
+/** The settling use outranks a talk at the same spot (so do the map tube's, beats/maptube). */
+export const CACHE_PRIORITY = 2;
 /** The cache's slab stands this far (m) inside its cell's wall face: half its thickness. */
 const SLAB_INSET = 0.15;
 /** Ivo lies this far (m) from the cache cell's centre toward its dead end, behind the slab. */
@@ -194,10 +197,19 @@ function home(c: StoryCtx, out: StoryCue[]): void {
   finish(c, out);
 }
 
-/** You walked into the base with him still pinned out there: he is left. */
-function leave(c: StoryCtx, out: StoryCue[]): void {
+/** His map tube lies in `cell` until the player picks it up (beats/maptube). */
+const dropTube = (c: StoryCtx, cell: number): void => {
+  c.story.tube = { cell, carried: false };
+};
+
+/**
+ * You walked into the base with him still pinned out there: he is left. He gets himself to a gate in the night, hurt
+ * (found at dawn: beats/maptube), and his map tube stays where he lay.
+ */
+function leave(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
   setFlag(c.people, F.left, c.tp.day);
-  killNpc(c.people, 'ivo', c.tp.day);
+  setFlag(c.people, F.hurt, c.tp.day);
+  dropTube(c, r.ivo);
   trustAll(c, ABANDON.filter((id) => isAlive(c.people, id)), 'abandon', out);
   completeMission(c.people, 'rescue', c.tp.day, 'hurt');
   finish(c, out);
@@ -215,10 +227,14 @@ function lostSite(c: StoryCtx, r: RescueState): SceneSite {
   return { site: cache, cache };
 }
 
-/** The morning he is not there to see: where he spent the night, empty. Sol still talks, because you went out for him. */
-function dawnLost(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
+/**
+ * The morning he is not there to see: where he spent the night, empty but for his map tube. He got away to a gate in
+ * the night, hurt (`ivo.hurt` is the night's day, the cycle this dawn ends). Sol still talks, because you went out for him.
+ */
+function dawnLost(c: StoryCtx, r: RescueState, cycle: number, out: StoryCue[]): void {
   out.push({ kind: 'scene', id: 'dawnLost', site: lostSite(c, r) });
-  killNpc(c.people, 'ivo', c.tp.day);
+  setFlag(c.people, F.hurt, cycle);
+  dropTube(c, hasFlag(c.people, F.help) ? r.cache : r.ivo);
   setFlag(c.people, F.helped, c.tp.day);
   setFlag(c.people, F.lost, c.tp.day);
   completeMission(c.people, 'rescue', c.tp.day, 'hurt');
@@ -226,15 +242,16 @@ function dawnLost(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
 }
 
 /**
- * Nobody came for him in two days: he makes his own way back at first light. He is alive and the rescue closes as home,
- * but alone: no trust, no forecast, no special. Pell's forecast may come, as after a rescue that ended without him.
+ * Nobody came for him in two days: he makes his own way back at first light, unhurt but without his map tube, which he
+ * left in the cache. The rescue closes `hurt`, alone: no trust, no forecast, no special. The tube brings Pell's forecast.
  */
-function ownWay(c: StoryCtx, out: StoryCue[]): void {
+function ownWay(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
   delete c.people.story.flags[`out.ivo.${c.tp.day}`];
   setFlag(c.people, F.helped, c.tp.day);
   setFlag(c.people, F.home, c.tp.day);
   setFlag(c.people, ALONE, c.tp.day);
-  out.push({ kind: 'toast', text: 'Ivo made his own way back at first light.' });
+  dropTube(c, r.cache);
+  out.push({ kind: 'toast', text: OWN_WAY });
   completeMission(c.people, 'rescue', c.tp.day, 'hurt');
   finish(c, out);
 }
@@ -252,14 +269,14 @@ function dawnSafe(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
  * never reached is forgotten, a loss is told where it happened, and a night in the cache is over. Then he waits, free, at
  * the cache until you come to him (`free`).
  */
-function dawn(c: StoryCtx, r: RescueState, out: StoryCue[]): void {
+function dawn(c: StoryCtx, r: RescueState, cycle: number, out: StoryCue[]): void {
   if (r.phase === 'calling') finish(c, out);
-  else if (r.phase === 'lost') dawnLost(c, r, out);
+  else if (r.phase === 'lost') dawnLost(c, r, cycle, out);
   else if (r.phase === 'cached') dawnSafe(c, r, out);
   else if (r.phase === 'free' && !hasFlag(c.people, WITH_YOU)) {
     const freed = c.people.story.flags[FREED];
     if (freed === undefined) setFlag(c.people, FREED, c.tp.day); // freed before the day was noted: counts from now
-    else if (c.tp.day >= freed + OWN_WAY_AFTER) ownWay(c, out);
+    else if (c.tp.day >= freed + OWN_WAY_AFTER) ownWay(c, r, out);
   }
 }
 
@@ -279,7 +296,7 @@ function step(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void
     if (!r) return;
     if (input.kind === 'use' && input.use === 'cache') settle(c, r, out);
     else if (input.kind === 'sceneDone' && input.id === 'rescueFound' && r.phase === 'pinned') out.push({ kind: 'talk', npc: 'ivo' });
-    else if (input.kind === 'dawn') dawn(c, r, out);
+    else if (input.kind === 'dawn') dawn(c, r, input.cycle, out);
   }
   const r = c.story.rescue;
   if (!r) return;
@@ -292,7 +309,7 @@ function step(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void
     case 'pinned':
       // Undecided, he is held as the cache holds him (PF18); the way to settle it is help (his talk) or home without him.
       if (hasFlag(c.people, F.help)) r.phase = 'carried';
-      else if (c.player.inBase) leave(c, out);
+      else if (c.player.inBase) leave(c, r, out);
       else {
         cry(c, r, out);
         night(c, r, out);
