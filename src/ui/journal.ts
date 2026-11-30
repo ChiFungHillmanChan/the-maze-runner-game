@@ -798,12 +798,16 @@ export class Journal {
     }, PEOPLE_FIT_MAX, peopleFitFloor(this.touch), PEOPLE_FIT_STEP);
   }
 
-  /** The People tab, rebuilt only when a row changes: someone met, trust moved, a special reached. */
+  /**
+   * The People tab, rebuilt only when a row changes (someone met, trust moved, a special reached) or the book says
+   * another Husk was shot at the exit: its person's card then shows what it held.
+   */
   private drawPeople(rows: readonly PeopleRow[]): void {
-    const key = JSON.stringify(rows);
+    const freed = this.book.freed ?? [];
+    const key = JSON.stringify([rows, freed]);
     if (key === this.peopleKey) return;
     this.peopleKey = key;
-    this.panes.people.replaceChildren(...peopleCards(this.doc, rows));
+    this.panes.people.replaceChildren(...peopleCards(this.doc, rows, freed));
   }
 
   /**

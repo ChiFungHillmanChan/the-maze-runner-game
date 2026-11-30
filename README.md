@@ -107,12 +107,12 @@ The story has four chapters: Waking, Remembering, The exit and The bullets. Ever
 - **Getting caught.** A Husk that catches you, or a vault that shuts with you inside, kills you. Dying is an ending too, ending 10. The endings book keeps it, and play goes on from your last dawn save, so you lose at most a day.
 - **Escape.** The six pages spell the code for the panel on the way out, one glyph each, in page order. How you get there is left to the story.
 - **The gun.** The wayfinders keep it in a box by the Chart House door, locked with a password of five letters. Their rule is that it comes out only once the way out is found. When you hold it, a ring in the middle of the screen is your aim, the HUD counts the bullets left, and it names whose Husk, or who, the ring is on. There are twenty bullets and no more, and every shot is a choice.
-- **The truck.** Once Lio remembers, a mission sends you for the two parts the old truck needs. With both fitted, he and Ewan have it running by the next morning. At first only Lio drives: ask him for a ride, look where you want to go, and he takes you there. Later he gives you a driving lesson, round three posts and back, and after that you can drive it yourself. The truck stays inside the base. It does not fit through a base gate: drive it into one and it wedges there with you on the maze side, and nobody opens a gate for you before dawn, so the night finds you outside. Lio won't drive at night.
+- **The truck.** Once Lio remembers, a mission sends you for the two parts the old truck needs. With both fitted, he and Ewan have it running by the next morning. At first only Lio drives: ask him for a ride, then push forward and look where you want to go, and he takes you there. Later he gives you a driving lesson, round three posts and back, and after that you can drive it yourself. The truck stays inside the base. It does not fit through a base gate: drive it into one and it wedges there with you on the maze side, and nobody opens a gate for you before dawn, so the night finds you outside. Lio won't drive at night.
 - **Breaking things.** The pen's gate and fences, the doors of the base's buildings, and a swallowed wreck out in the maze can be broken. Press E (Use) at one to strike it, a few times over. If Bram or Cass is near and remembers their axe, E asks them to break a gate or a fence for you. The truck goes through the pen's gate and fences, and through doors. Whoever's place it was trusts you less, and so does anyone else who saw. A wreck costs you nothing. Ewan mends one broken thing in the base each dawn, for a log from the stores. The big stone walls never break.
 
 ## Missions
 
-- **The mission board.** Read the duty board (E, or Use) and the mission board opens: any warnings, the one main mission, up to three requests from people, and what today and tonight ask of you. A card says what to do and where, and when it must be done if there is a time for it, with one to five stars for how hard it is. The clock stops while you read it.
+- **The mission board.** Read the duty board (E, or Use) and the mission board opens: any warnings, the one main mission, up to three requests from people, and what today and tonight ask of you. A card says what to do and where, and when it must be done if there is a time for it, with one to five stars for how hard it is. The clock stops while you read it. E or Esc puts it away, and so does its Close button.
 - **Pin.** The Pin button on a card keeps that mission on the HUD, with the way to it. The journal's Missions tab has the same cards and the same button, and lists the missions you have done.
 - **A failure is a mission too.** When a mission goes wrong, it opens a mission of its own instead of a dead end. No ending, failure or choice leaves the way out beyond reach.
 - **Hidden missions** are feats the game does not ask for. Each shows as `???` with a hint in the Missions tab until you do it.
@@ -164,22 +164,21 @@ Export save, in the pause menu, downloads the run as a file, and Import on the t
 | Esc (in a talk) | × on the talk panel | Walk away from a talk with nothing said |
 | F | Lantern | Lantern on or off (dusk and night). You see further, but Husks see you from further too |
 | Tab or J | Journal | Open or close the journal. It has seven tabs: Map, Schedule, Pages, Code, People, Missions and Endings. The game keeps running while it is open. Map and Schedule open once you have passed the wayfinder trial |
-| Q | Tap a tab | Next journal tab |
+| Q | Tap a tab | Next journal tab: Map, then Schedule, Pages, Code, People, Missions and Endings, then round to Map again |
 | none | Tap the mini map | Open the journal on the map (touch only) |
 | M | Draw (on the Map tab) | Draw on the map, with time stopped. Needs a map |
 | Wheel | Pinch, or + and − beside the map | Zoom the map |
 | Wheel (on the Endings tab) | Drag the list | Scroll the endings book, once it holds more than the tab can show |
-| Wheel (on the Missions tab) | Drag the list | Move the mark from card to card. Past the last card it scrolls on, to the done and the hidden missions |
-| T (on the Missions tab) | Pin, on a card | Pin the marked card: it stays on screen while you play, with an arrow to its place |
+| T (on the Missions tab) | Pin, on a card | Pin the marked card: it stays on screen while you play, with an arrow to its place. The wheel moves the mark from card to card, and past the last card it scrolls on to the done and the hidden missions (on touch, drag the list) |
 | R | Centre on the map | Centre the map on you |
 | Right-drag (while drawing) | Drag (two fingers while drawing) | Move the map |
 | Esc (any other time) | Pause | Pause. While you draw on the map, Esc also ends the pen |
 | Mouse, then click | Drag to aim, then Fire | The gun, while you hold it: aim with the ring in the middle of the screen, and fire one bullet. On touch, only Fire, Use, Journal and Pause are up while you hold it |
 | Type the letters, then Enter | Tap the letters, then Key it | Key five letters into the box's keypad. Backspace takes one back, and Esc (or Step away) leaves it |
 | W and S, A and D (in the truck) | Thumb on the left half | Drive the truck, once Lio has taught you: forward and brake or reverse, and steer left and right. E (Use) gets you out |
-| Mouse (as Lio drives) | Drag on the right half | Look where you want to go, and Lio takes the truck there |
+| W or S, with the mouse (as Lio drives) | Both thumbs | Tell Lio to go, or to back up: hold W or S, or push the left thumb forward or pull it back. He steers the way you look, so turn your view to turn the truck |
 
-Settings lists the everyday controls in tables grouped by what you are doing (moving, talking, working, the journal and map, missions, the night). It also has look sensitivity, invert Y, the guide trail, the master and music volume, and Graphics: Auto, or Low, Medium, High or Ultra, or your own choice of each setting. The first time it starts, the game tests your computer and picks one for you.
+Settings lists the everyday controls in tables grouped by what you are doing (moving, talking, working, the journal and map, missions, the night), and a table each for the map pen, the exit panel, the truck, the box's keypad and the gun. It also has look sensitivity, invert Y, the guide trail, the master and music volume, and Graphics: Auto, or Low, Medium, High or Ultra, or your own choice of each setting. The first time it starts, the game tests your computer and picks one for you.
 
 ## Run it yourself
 
@@ -241,6 +240,9 @@ Some checks need a person and a real device. These are still open:
 - **Your name on a phone keyboard.** Pass the wayfinder trial on a real phone and type a name of your own when the name entry comes up. The field and "That's me" should stay in view above the keyboard, and the scene after it should call you by that name.
 - **The swing on Use.** On a real phone or iPad, at night, holding something the story gives you to swing, face a Husk close by. The Use button should read "swing", and a tap should swing it at the Husk and drive it back.
 - **Low graphics with the story, on a phone.** With Graphics set to Low, a scene playing, and each night the story takes you out into the maze, should hold a steady 30 fps.
+- **Low graphics on a glow night, on a phone.** With Graphics set to Low, be out in the maze on a night the roots glow (the screen says "The roots are glowing."), with Husks showing green through the walls. The overlay should hold a steady 30 fps.
+- **Low graphics below the roots, on a phone.** With Graphics set to Low, go down into the roots with the lantern lit and walk as far as the heart. The overlay should hold a steady 30 fps.
+- **Low graphics at the exit, on a phone.** With Graphics set to Low, stand at the open exit with the twenty Husks beyond it, and again as people walk out past you. The overlay should hold a steady 30 fps.
 - **Draw calls with the story, on a recent Mac.** On High, at noon in the base and at nightfall on each night the story takes you out into the maze, a frame should stay under 250 draw calls at 60 fps. The headless check counted the draw calls on a software renderer, so its frame times say nothing about a real graphics card.
 
 ## How it is built

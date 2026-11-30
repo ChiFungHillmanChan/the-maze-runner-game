@@ -4,6 +4,7 @@ import type { HuskMode } from '../core/husk';
 import type { RunState } from '../core/rules';
 import type { World } from '../core/world';
 import type { NpcId } from '../people/cast';
+import type { HuskOwner } from '../people/husks';
 import type { Spot } from '../people/places';
 import type { NpcPose } from '../people/routine';
 import type { RunnerSave } from '../people/runner';
@@ -108,8 +109,11 @@ export interface StoryUse {
   verb: string;
 }
 
-/** The places a scene is filmed at, as a beat names them, and who stands in its crowd. */
-export type SceneSite = Partial<Record<AnchorName, Spot>> & { crowd?: readonly NpcId[] };
+/**
+ * The places a scene is filmed at, as a beat names them, and who stands in its crowd. `gone` are those of its cast who
+ * are in no frame of it: whoever the stolen gun's line shot (beats/gunLine).
+ */
+export type SceneSite = Partial<Record<AnchorName, Spot>> & { crowd?: readonly NpcId[]; gone?: readonly NpcId[] };
 
 export interface Ending {
   out: readonly NpcId[];
@@ -153,6 +157,8 @@ export type StoryCue =
   | { kind: 'huskDown'; id: number }
   /** A short cut to black: a person shot at the exit is never shown falling (spec 10.6). */
   | { kind: 'cut' }
+  /** `who`'s Husk was shot at the exit: the endings book keeps it, so the journal can show what it held (spec 6.2). */
+  | { kind: 'freed'; who: HuskOwner }
   /**
    * An ending the story reaches (17, the newcomer): the game fades to its card and runs endingActions. `site` is where
    * its first-time movie is filmed (stage 10, story/movies), laid over the ending's own defaults.

@@ -100,7 +100,8 @@ export interface CutsceneHost {
   fade(level: number): void;
   /** The people, who stand where the scene's actors are (PeopleSystem.stage, on the scene's layer). */
   readonly people: { stage(layer: StageLayer, poses: readonly StagePose[] | null): void };
-  readonly audio: Pick<AudioEngine, 'story' | 'hushStory'>;
+  /** The story's sounds, and the ears: at the scene's eye while one films, back on the player when it ends (filmFrom). */
+  readonly audio: Pick<AudioEngine, 'story' | 'hushStory' | 'filmFrom'>;
   readonly cage: SceneCage;
   /** Where the anchors stand now: the player, the people, the places. A scene reads them once, as it starts. */
   anchors(): AnchorCtx;
@@ -216,7 +217,8 @@ export class CutscenePlayer implements RunSystem {
 
   /**
    * The scene's next frame, `realDt` real seconds on, or null with none playing: Game films it. The skip hold hears
-   * every frame. The sound cues passed play once each; a scene that ends or is skipped here hands back and is done.
+   * every frame. The sound cues passed play once each, heard from the frame's own eye (the ears are put there first, so
+   * a sound on a cut's frame is heard from where the cut goes); a scene that ends or is skipped here hands back and is done.
    * A scene that cannot be placed (an anchor its beat did not pass) is ended at once as skipped, so nothing waits on it.
    */
   advance(realDt: number): SceneFrame | null {
@@ -227,13 +229,15 @@ export class CutscenePlayer implements RunSystem {
     const { t, done } = cutsceneStep(p.t, realDt, p.scene.length, skipped, this.host.gate().tabHidden);
     let f: SceneFrame | null = null;
     try {
-      // Only the placing is guarded: the sounds' spots, the frame and the actors.
-      if (done !== 'skip') this.sound(p, t);
-      p.t = t;
+      // Only the placing is guarded: the frame, the sounds' spots and the actors.
       if (!done) {
         f = sceneFrame(p.scene, t, p.anchors);
-        this.host.people.stage('scene', f.actors.map((a) => ({ id: a.who, x: a.x, z: a.z, yaw: a.yaw, motion: a.motion })));
+        const { cam } = f;
+        this.host.audio.filmFrom({ x: cam.x, z: cam.z, yaw: Math.atan2(cam.lookX - cam.x, -(cam.lookZ - cam.z)) });
       }
+      if (done !== 'skip') this.sound(p, t);
+      p.t = t;
+      if (f) this.host.people.stage('scene', f.actors.map((a) => ({ id: a.who, x: a.x, z: a.z, yaw: a.yaw, motion: a.motion })));
     } catch (e) {
       console.warn(`[shiftwall] the scene "${p.scene.id}" could not be placed, so it is skipped`, e);
       this.finish(true);
@@ -292,9 +296,12 @@ export class CutscenePlayer implements RunSystem {
     return undefined;
   }
 
-  /** The run is over: a scene still playing stops its sounds, and the shaft leaves the scene. */
+  /** The run is over: a scene still playing stops its sounds and lets go of the ears, and the shaft leaves the scene. */
   dispose(): void {
-    if (this.playing) this.host.audio.hushStory();
+    if (this.playing) {
+      this.host.audio.hushStory();
+      this.host.audio.filmFrom(null);
+    }
     this.playing = this.shot = null;
     this.host.overlay.hide();
     this.shaft.group.removeFromParent();
@@ -342,9 +349,9 @@ export class CutscenePlayer implements RunSystem {
 
   /**
    * The scene is over, watched or skipped, and it hands back the same either way: the player stands where it ends
-   * (level, if it moved them), a skip stops the story sounds still sounding, everything it put up comes down, and the
-   * camera's fov is the player's again (and Game's lights, which it dims only while it films). A scene that ended faded
-   * leaves its black over the world to clear (HANDBACK_FADE). Then the story hears it.
+   * (level, if it moved them), a skip stops the story sounds still sounding, the ears are the player's again, everything
+   * it put up comes down, and the camera's fov is the player's again (and Game's lights, which it dims only while it
+   * films). A scene that ended faded leaves its black over the world to clear (HANDBACK_FADE). Then the story hears it.
    */
   private finish(skipped: boolean): void {
     const p = this.playing;
@@ -366,6 +373,7 @@ export class CutscenePlayer implements RunSystem {
       // Its end cannot be placed: the player stays where they stood.
     }
     if (skipped) this.host.audio.hushStory();
+    this.host.audio.filmFrom(null);
     this.host.overlay.hide();
     this.host.people.stage('scene', null);
     this.shaft.group.visible = false;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { expect, test, vi } from 'vitest';
 import { CONFIG } from '../../../src/config';
-import { BASE_PROPS } from '../../../src/core/baseLayout';
+import { BASE_PROPS, footprint } from '../../../src/core/baseLayout';
 import { FELL_ORDER } from '../../../src/people/duties';
 import { BASE_CALLS_HIGH, composeBase, type BaseLook } from '../../../src/render/base/compose';
 import { HOUSE_KINDS, chimneyTops } from '../../../src/render/base/houses';
@@ -46,8 +46,8 @@ test('every prop of the base is built once: houses and yard things, and no CageV
   expect([...kinds].every((k) => (HOUSE_KINDS as readonly string[]).includes(k) || (YARD_KINDS as readonly string[]).includes(k))).toBe(true);
   expect(look.getObjectByName('base:tile')).toBeTruthy(); expect(look.getObjectByName('baseGrass')).toBeTruthy();
   expect(look.getObjectByName('basePaths')).toBeTruthy(); expect(look.getObjectByName('fireFlames')).toBeTruthy();
-  // The hatch's static half (the curb, the mouth, the headframe, the pulley) is a yard thing here; what moves at the hatch
-  // (CageView, named 'cage') stays base.ts's, as do the bell, the crops and the goats.
+  // The stores' landing (the curb and its deck of planks) is a yard thing here; a wreck's crates beside it (CageView,
+  // named 'cage') stay base.ts's, as do the bell, the crops and the goats.
   expect(look.getObjectByName('cage')).toBeUndefined();
   expect(look.name).toBe('baseLook');
   // One mesh a slot for every house and yard thing together (S1): each slot's mesh once.
@@ -56,6 +56,25 @@ test('every prop of the base is built once: houses and yard things, and no CageV
     look.traverse((o) => { if (o.name === `base:${slot}`) named.push(o); });
     expect(named, slot).toHaveLength(1);
   }
+});
+
+test('the composed base draws no lift: over the stores\' landing nothing stands above its 0.45 m curb (SP-4)', () => {
+  // Spec 5.2: "There is no cage." Every vertex of the houses' and yard things' meshes over the landing's footprint: the
+  // old headframe's posts, beam and pulley stood to 4.65 m here.
+  const landing = footprint(BASE_PROPS.find((p) => p.kind === 'cage')!);
+  let found = 0, top = 0;
+  look.traverse((o) => {
+    if (!o.name.startsWith('base:')) return;
+    const pos = (o as THREE.Mesh).geometry.getAttribute('position');
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i);
+      if (x < landing.minX - 0.2 || x > landing.maxX + 0.2 || z < landing.minZ - 0.2 || z > landing.maxZ + 0.2) continue;
+      found++;
+      top = Math.max(top, pos.getY(i));
+    }
+  });
+  expect(found).toBeGreaterThan(0);
+  expect(top).toBeCloseTo(0.45, 6);
 });
 
 test('the fire burns at the campfire, and smoke leaves every chimney', () => {

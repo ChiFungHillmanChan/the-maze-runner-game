@@ -114,3 +114,11 @@ test("a reveal that says he, his, she or her names the person first: ending 12's
     }
   }
 });
+
+test("ending 16's reveal says what was drunk: the root sap, on the card as in the book", () => {
+  // The card shows the reveal under the name "Forgetting" alone: "it" had nothing to stand for.
+  expect(endingDef(16).reveals).toBe('the happiest people in the base have drunk the root sap');
+  expect(endingDef(16).secret).toMatch(/have drunk the sap/);
+  // No reveal ends on a word that only its movie could explain.
+  for (const d of ENDINGS) expect(d.reveals, `ending ${d.n}`).not.toMatch(/\b(?:it|them|this|that|one)$/);
+});

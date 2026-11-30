@@ -120,6 +120,21 @@ describe('countBeat', () => {
     expect(next).toEqual([{ t: COUNT_AT, text: `${countWord(firstDay)}. Everyone is home.` }]);
   });
 
+  test('while the stolen gun is out there is no count (A2): Rook never calls home two who were shot; a count begun is dropped', () => {
+    let gunOut = true;
+    const beat = countBeat(() => gunOut);
+    const r = rig();
+    expect(play(beat, r, 60)).toEqual([]);
+    // Not put off to a later frame of that dusk either: nothing waits behind the gun.
+    const begun = countBeat(() => gunOut);
+    const missing = rig();
+    keepOut(missing.people, 'ivo', 2);
+    gunOut = false;
+    expect(play(begun, missing, COUNT_AT + 1).map((x) => x.text)).toEqual([`${countWord(firstDay - 1)}.`]);
+    gunOut = true;
+    expect(play(begun, Object.assign(missing, { t: COUNT_AT + 1 }), 60)).toEqual([]);
+  });
+
   test('too far from the fire, or too early in the dusk, hears nothing; arriving later still hears it', () => {
     expect(play(countBeat(), rig({ player: { x: FIRE.x + 20, z: FIRE.z } }), 60)).toEqual([]);
     expect(play(countBeat(), rig(), COUNT_AT - 1)).toEqual([]);

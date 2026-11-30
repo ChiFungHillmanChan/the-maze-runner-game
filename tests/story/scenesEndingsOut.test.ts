@@ -73,8 +73,8 @@ const TABLE: Record<No, Row> = {
   },
   2: {
     length: 15,
-    lines: [[2, { crowd: 0 }, "Keep walking. Don't look back."], [9.5, null, 'Hello? Is anyone up there?']],
-    cues: ['0 prop beyond on', '7.5 sound hatch', '13 fade 1 over 2'],
+    lines: [[2, { crowd: 0 }, "Keep walking. Don't look back."], [9.5, null, 'Hello? I only stepped off the path for a minute.']],
+    cues: ['0 prop beyond on', '7 sound breath', '13 fade 1 over 2'],
   },
   3: {
     length: 14,
@@ -110,7 +110,7 @@ const TABLE: Record<No, Row> = {
       [1.5, null, '"Come and find me!"'],
       [6, 'you', "It's gone quiet. All of it."],
       [11, 'rook', '…Who are you?'],
-      [13.5, 'mara', "I don't know. I don't know anyone."],
+      [13.5, 'pell', "I don't know. I don't know anyone."],
     ],
     // The burrow is drawn for the heart's shot (the plan's `burrow` anchor), as ending 13's movie draws it.
     cues: ['0 prop burrow on', '0 prop heart alive', '4 sound shot', '4.2 prop heart dead', '4.5 lights 0.3 over 3', '16 fade 1 over 2'],
@@ -191,7 +191,9 @@ describe('what is fired, and what is shown of it', () => {
     expect(heart(shots(s)[0])?.state).toBe('alive');
     expect(heart(s.length)?.state).toBe('dead');
     expect(heart(0)).toMatchObject({ x: BELOW.heart!.x, z: BELOW.heart!.z });
-    expect(s.cast.map((c) => c.who)).toEqual(['rook', 'mara']);
+    // Never Mara or Ivo (A2): both were in your way with the gun, and were shot, before anyone could reach the heart.
+    expect(s.cast.map((c) => c.who)).toEqual(['rook', 'pell']);
+    for (const l of s.lines) expect(['mara', 'ivo']).not.toContain(l.who);
   });
 });
 
@@ -276,6 +278,87 @@ describe('every movie out', () => {
     // Ending 4's reveal is Hollis's, and he is cast, not one of the crowd that walks past him.
     expect(A.get(4)!.site.crowd).not.toContain('hollis');
     expect(sceneFrame(scene(4), 3, A.get(4)!).actors.filter((x) => x.who === 'hollis')).toHaveLength(1);
+  });
+});
+
+// --- Nobody comes up a shaft (spec 5.2: "There is no cage.") ----------------------------------------------------------------
+
+/** Every place a scene is filmed from, stands someone at, or sounds or shows something at. */
+function refsOf(s: Scene): unknown[] {
+  const ats = [
+    ...s.camera.flatMap((k) => [k.eye, k.look]),
+    ...s.cast.map((c) => c.at),
+    ...s.marks.flatMap((m) => [m.to, m.face]),
+    ...(s.crowd ? [s.crowd.at, s.crowd.to] : []),
+    ...s.cues.map((c) => ('at' in c ? c.at : undefined)),
+  ];
+  return ats.flatMap((at) => (at ? [at.ref] : []));
+}
+const usesPlace = (s: Scene, place: string): boolean =>
+  refsOf(s).some((ref) => ref === place || (typeof ref === 'object' && ref !== null && 'place' in ref && ref.place === place));
+
+describe('the stranger who takes your place (ending 2)', () => {
+  const s = scene(2), a = A.get(2)!;
+
+  test('wakes outside a gate of the base: no hatch, no lift, and not the place the old arrivals came up at', () => {
+    expect(usesPlace(s, 'cage')).toBe(false);
+    expect(s.cues.filter((c) => c.kind === 'sound').map((c) => c.id)).not.toEqual(expect.arrayContaining(['hatch']));
+    expect(s.cues.filter((c) => c.kind === 'sound').map((c) => c.id)).not.toEqual(expect.arrayContaining(['cageLift']));
+    expect(s.cues.filter((c) => c.kind === 'prop').map((c) => c.id)).toEqual(['beyond']);
+    expect(s.lines.map((l) => l.text).join(' ')).not.toMatch(/up there|hatch|shaft|lift|cage/i);
+  });
+
+  test('the last shot is from the maze cell outside the south gate, low and then up, looking at the gate', () => {
+    const cut = s.camera.findIndex((k) => k.cut);
+    expect(s.camera[cut].t).toBe(6);
+    const gate = placeSpot('gateS', 0), out = placeSpot('outS', 0);
+    // The gate's opening: GATE_IN m on from its inside spots, on the way through between them.
+    const mid = (p: Spot, q: Spot) => ({ x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 });
+    const inside = mid(gate, placeSpot('gateS', 1)), cell = mid(out, placeSpot('outS', 1));
+    const along = (p: { x: number; z: number }) => (p.x - inside.x) * Math.sin(gate.yaw) - (p.z - inside.z) * Math.cos(gate.yaw) - 2;
+    expect(along(cell)).toBeCloseTo(2); // the cell outside is 4 m deep: its middle is 2 m past the opening
+    const keys = s.camera.slice(cut);
+    for (const k of keys) {
+      const eye = resolveAt(k.eye, a), look = resolveAt(k.look, a);
+      expect(along(eye), `the eye at ${k.t}`).toBeGreaterThan(0.5);
+      expect(along(eye), `the eye at ${k.t}`).toBeLessThan(3.5);
+      expect(along(look), `the look at ${k.t}`).toBeLessThanOrEqual(0.5);
+    }
+    // They wake on the ground and get up.
+    expect(resolveAt(keys[0].eye, a).y).toBeLessThan(0.8);
+    expect(resolveAt(keys[keys.length - 1].eye, a).y).toBeGreaterThan(1.4);
+  });
+
+  test('the stranger is only heard, after the cut, in the manner of ending 6 and in words of their own', () => {
+    const line = s.lines.find((l) => l.who === null)!;
+    expect(line.t).toBeGreaterThan(6);
+    expect(line.text).toMatch(/^Hello\?/);
+    expect(scene(6).lines.map((l) => l.text)).not.toContain(line.text);
+    expect(s.cast).toEqual([]);
+  });
+
+  test('with nobody in the column it still plays: the open door with no one walking and no line, then the stranger', () => {
+    const alone = anchorsOf(2, movieSite(2, world, undefined, { out: [], stayed: [], lost: ['rook'] }));
+    expect(checkScene(s, [{ anchors: alone, blocked: () => false }]).filter((m) => !m.includes('crowd member 0'))).toEqual([]);
+    expect(sceneFrame(s, 2, alone).line).toBeNull();
+    expect(sceneFrame(s, 2, alone).actors).toEqual([]);
+    expect(sceneFrame(s, 9.5, alone).line).toEqual({ who: null, text: 'Hello? I only stepped off the path for a minute.' });
+  });
+});
+
+describe('no ending movie brings anyone up the shaft', () => {
+  const MOVIES = Object.values(SCENES).filter((x): x is Scene => x !== undefined && /^end\d+$/.test(x.id));
+
+  test('all twenty are here', () => {
+    expect(MOVIES).toHaveLength(20);
+  });
+
+  test.each(MOVIES.map((m) => [m.id, m] as const))('%s: not the place of the old arrivals, nor its shaft, its car or its lift', (_id, m) => {
+    expect(usesPlace(m, 'cage')).toBe(false);
+    const props = m.cues.filter((c) => c.kind === 'prop').map((c) => c.id);
+    expect(props).not.toEqual(expect.arrayContaining(['cage']));
+    expect(props).not.toEqual(expect.arrayContaining(['shaft']));
+    expect(m.cues.filter((c) => c.kind === 'sound').map((c) => c.id)).not.toEqual(expect.arrayContaining(['cageLift']));
   });
 });
 

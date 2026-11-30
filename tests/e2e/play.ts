@@ -14,7 +14,6 @@ import { applyTrust, canTakeBowl, hasFlag, takeBowl } from '../../src/people/sta
 import { TalkSession, applyEffects, offers } from '../../src/people/talk';
 import type { ExitEndingNo, StoryInput } from '../../src/story/beat';
 import type { BeatsOut } from '../../src/story/beats';
-import { RESOLVE_SECONDS } from '../../src/story/beats/exit';
 import { cacheSpot, slabPose } from '../../src/story/beats/rescue';
 import { recordEnding, type EndingsBook } from '../../src/story/book';
 import { boxSite } from '../../src/story/box';
@@ -609,9 +608,9 @@ export function hitAll(r: StoryRig): void {
   for (const h of standOf(r).husks) r.fire(h.x, h.z);
 }
 
-/** The stand is over: RESOLVE_SECONDS later the story ends on its exit ending. */
+/** The stand is over: the story ends on its exit ending once the lines said there have had their time (StoryRig.resolveStand). */
 export function resolve(r: StoryRig): void {
-  r.step([], RESOLVE_SECONDS);
+  r.resolveStand();
 }
 
 /** The exit night whole: the dusk, the walk, the door, the plan's stand and the end. */

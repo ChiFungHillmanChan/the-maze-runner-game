@@ -79,9 +79,10 @@ const countLinesOf = (people: PeopleSave, day: number, cs: number): { who: NpcId
  * The dusk count: from day 2, once a day, from COUNT_AT s into dusk to its end, the first frame the player is within
  * COUNT_REACH of the fire (and not in a talk), Rook says it, a line every COUNT_GAP s. Begun, it runs to its last line,
  * into the night if it must; a new day drops what is left. Only while Rook lives. When the twenty-first comes
- * (twentyFirstComes), the count is TWENTY_FIRST_SAY, each line by its speaker, in place of countLines.
+ * (twentyFirstComes), the count is TWENTY_FIRST_SAY, each line by its speaker, in place of countLines. While the stolen
+ * gun is out (`gunOut`: its line is live) there is no count: nobody shot on that line is ever called home.
  */
-export function countBeat(): Beat {
+export function countBeat(gunOut: () => boolean = () => false): Beat {
   /** The day last counted. */
   let counted = 0;
   /** The lines still to say, and the seconds since the last one. */
@@ -89,6 +90,10 @@ export function countBeat(): Beat {
   return {
     id: 'count',
     step(c, _inputs, out: StoryCue[]) {
+      if (gunOut()) {
+        left = null;
+        return;
+      }
       const day = c.tp.day;
       if (left && left.day !== day) left = null;
       if (left) {
