@@ -225,44 +225,113 @@ describe('ending 6 follows only when there is no way on, and is only ever one cu
     for (let i = 0; i < 10; i++) expect(r.step(atIvo, putDown).cues).toEqual([]);
   });
 
-  test('at the door: the miss that leaves one bullet, with your own Husk standing', () => {
+  test('no use, prompt or objective of the beat offers it', () => {
+    const offered = [BLOCK_OBJECTIVE, FLIGHT_OBJECTIVE, DOOR_OBJECTIVE, OUT_OBJECTIVE, ...Object.values(PUT_DOWN), ...Object.values(LEAVE_ALONE)];
+    for (const text of offered) expect(text).not.toMatch(/\b(last|bullets?|yourself|end it)\b/i);
+  });
+});
+
+// The review's table "The last bullet on the stolen-gun line" (SL-2), a test a row. The gun fires while it has a bullet;
+// an emptied gun with no way on is caught (stage 7, Decision 14); and the one cue follows only with no way on at all.
+describe('the last bullet, row by row', () => {
+  /** In the block with one bullet left: nineteen shots wide of Ivo. */
+  function lastInBlock(flags: Record<string, number> = WAY): Rig {
+    const r = begun(flags);
+    for (let i = 0; i < 19; i++) r.step(wide);
+    return r;
+  }
+
+  /** At the door with `bullets` left and your own Husk standing: the rest fired at the sky. */
+  function doorWith(bullets: number): Rig {
     const r = atDoor();
-    for (let i = 0; i < 17; i++) {
-      const o = r.step(sky);
-      expect(o.cues).toEqual([shotAt(L.you)]);
-      expect(o.rules.armed).toBe(true);
-    }
-    const lastMiss = r.step(sky);
-    expect(lastMiss.cues).toEqual([shotAt(L.you)]);
-    silent({ ...lastMiss, cues: [] });
-    noSave(lastMiss);
-    const all: StoryCue[] = [];
-    for (let i = 0; i < 2; i++) silent(r.step(sky, leaveAlone));
-    for (let i = 0; i < 12; i++) {
-      const o = r.step(sky);
-      expect(o.uses).toEqual([]);
-      all.push(...o.cues);
-    }
-    expect(all).toEqual([{ kind: 'lastBullet' }]);
+    for (let i = 19; i > bullets; i--) expect(r.step(sky).cues).toEqual([shotAt(L.you)]);
+    return r;
+  }
+
+  test('block, it misses: caught, ending 9', () => {
+    const r = lastInBlock();
+    expect(r.step(wide).cues).toEqual([shotAt(SPOTS.you), { kind: 'ending', n: 9 }]);
   });
 
-  test('the door reached with one bullet left: your own Husk stood, then the same silence and the one cue', () => {
+  test('block, it hits Ivo: the cut, and caught, ending 9', () => {
+    const r = lastInBlock();
+    const o = r.step(atIvo);
+    expect(o.cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }, { kind: 'ending', n: 9 }]);
+    expect(o.stage).toEqual([hiddenIvo]);
+    expect(r.step().cues).toEqual([]);
+  });
+
+  test('block, Ivo shot with bullets left and no way on: the silence, then the one cue', () => {
+    const r = begun();
+    for (let i = 0; i < 18; i++) r.step(wide);
+    expect(r.step(atIvo).cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }]);
+    silent(r.step());
+    silent(r.step());
+    expect(r.step().cues).toEqual([{ kind: 'lastBullet' }]);
+  });
+
+  test('flight: the gun is not up, and a shot spends nothing', () => {
+    const r = begun(WAY);
+    r.step(atIvo);
+    const o = r.step(atIvo, wide, sky);
+    expect(o.cues).toEqual([]);
+    expect(o.rules.armed).toBeFalsy();
+    expect(o.hud.gun).toBeNull();
+    expect(o.hud.items).toBe('Bullets 19');
+  });
+
+  test('the door reached with one bullet: the gun is up, and that bullet frees your own Husk: ending 5', () => {
     const r = begun(WAY);
     for (let i = 0; i < 18; i++) r.step(wide);
     expect(r.step(atIvo).cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }]);
     expect(r.step().hud.items).toBe('Bullets 1');
     const opened = r.step(win);
     expect(opened.cues).toEqual([{ kind: 'husks', stand: L.husks }, { kind: 'place', spot: L.you }]);
-    silent({ ...opened, cues: [] });
+    expect(opened.rules.armed).toBe(true);
+    expect(opened.hud).toEqual({
+      objective: DOOR_OBJECTIVE, gun: { bullets: 1, targets: [{ kind: 'husk', id: 0, x: L.husks[0].x, z: L.husks[0].z, size: 1 }] }, items: null,
+    });
+    noSave(opened);
     r.at = L.you;
-    silent(r.step(atOwn));
-    silent(r.step());
-    expect(r.step().cues).toEqual([{ kind: 'lastBullet' }]);
+    const down = r.step(atOwn);
+    expect(down.cues).toEqual([shotAt(L.you), { kind: 'huskDown', id: 0 }, { kind: 'toast', text: YOU_FREE }]);
+    expect(down.hud.gun?.bullets).toBe(0);
+    expect(down.uses).toEqual([leaveUse]);
+    expect(r.step(leaveAlone).cues).toEqual([{ kind: 'ending', n: 5 }]);
   });
 
-  test('no use, prompt or objective of the beat offers it', () => {
-    const offered = [BLOCK_OBJECTIVE, FLIGHT_OBJECTIVE, DOOR_OBJECTIVE, OUT_OBJECTIVE, ...Object.values(PUT_DOWN), ...Object.values(LEAVE_ALONE)];
-    for (const text of offered) expect(text).not.toMatch(/\b(last|bullets?|yourself|end it)\b/i);
+  test('door, a miss leaves one with your own Husk standing: still the door, and the bullet fires', () => {
+    const r = doorWith(1);
+    const o = r.step();
+    expect(o.cues).toEqual([]);
+    expect(o.rules.armed).toBe(true);
+    expect(o.hud.objective).toBe(DOOR_OBJECTIVE);
+    expect(o.hud.gun?.bullets).toBe(1);
+    expect(o.hud.gun?.targets).toHaveLength(1);
+    // Nothing follows by itself, however long you stand there.
+    for (let i = 0; i < 12; i++) expect(r.step().cues).toEqual([]);
+    expect(r.step(atOwn).cues).toEqual([shotAt(L.you), { kind: 'huskDown', id: 0 }, { kind: 'toast', text: YOU_FREE }]);
+    expect(r.step(leaveAlone).cues).toEqual([{ kind: 'ending', n: 5 }]);
+  });
+
+  test('door, the last bullet misses with your own Husk standing: an empty gun and no way on is caught, ending 9, never the one cue', () => {
+    const r = doorWith(1);
+    expect(r.step(sky).cues).toEqual([shotAt(L.you), { kind: 'ending', n: 9 }]);
+    const all: StoryCue[] = [];
+    for (let i = 0; i < 12; i++) all.push(...r.step(sky, leaveAlone).cues);
+    expect(all).toEqual([]);
+  });
+
+  test('door, your own Husk down, then the gun emptied: "Walk out, alone" stays, ending 5', () => {
+    const r = atDoor();
+    r.step(atOwn);
+    for (let i = 0; i < 18; i++) expect(r.step(sky).cues).toEqual([shotAt(L.you)]);
+    const empty = r.step();
+    expect(empty.hud.gun?.bullets).toBe(0);
+    expect(empty.hud.objective).toBe(OUT_OBJECTIVE);
+    expect(empty.uses).toEqual([leaveUse]);
+    expect(r.step(sky).cues).toEqual([]);
+    expect(r.step(leaveAlone).cues).toEqual([{ kind: 'ending', n: 5 }]);
   });
 });
 

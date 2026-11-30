@@ -130,13 +130,22 @@ describe('the door', () => {
     expect(g).toMatchObject({ phase: 'door', bullets: 18, ownDown: true });
   });
 
-  test('F: misses down to two bullets stay at the door, and the miss that leaves one is trapped', () => {
+  test('F: misses down to one bullet stay at the door, and that bullet still fires: it can free your own Husk (SL-2)', () => {
     const g = at({ phase: 'door', bullets: 19, shot: ['ivo'] });
-    misses(g, 17);
-    expect(g).toMatchObject({ phase: 'door', bullets: 2, ownDown: false });
-    fireLine(g, null, true);
-    expect(g).toMatchObject({ phase: 'trapped', bullets: 1 });
+    misses(g, 18);
+    expect(g).toMatchObject({ phase: 'door', bullets: 1, ownDown: false });
     expect(lineEnding(g)).toBeNull();
+    fireLine(g, OWN, true);
+    expect(g).toMatchObject({ phase: 'door', bullets: 0, ownDown: true });
+    leaveAlone(g);
+    expect(lineEnding(g)).toBe(5);
+  });
+
+  test('F: the gun emptied at the door with your own Husk standing is caught, as an empty gun is in the block (Decision 14)', () => {
+    const g = at({ phase: 'door', bullets: 19, shot: ['ivo'] });
+    misses(g, 19);
+    expect(g).toMatchObject({ phase: 'caught', bullets: 0, ownDown: false });
+    expect(lineEnding(g)).toBe(9);
   });
 
   test('G: with your own Husk down, misses down to one bullet, and to none, stay at the door', () => {
@@ -160,13 +169,13 @@ describe('the door', () => {
     expect(block.phase).toBe('block');
   });
 
-  test('reaching the door: two bullets or more is the door, one is trapped, none is caught, and only from the flight', () => {
+  test('reaching the door: with a bullet it is the door, with none it is caught, and only from the flight (SL-2)', () => {
     const phaseAt = (bullets: number) => {
       const g = at({ phase: 'flight', bullets });
       reachDoor(g);
       return g.phase;
     };
-    expect([19, 2, 1, 0].map(phaseAt)).toEqual(['door', 'door', 'trapped', 'caught']);
+    expect([19, 2, 1, 0].map(phaseAt)).toEqual(['door', 'door', 'door', 'caught']);
     const g = newGunLine();
     reachDoor(g);
     expect(g.phase).toBe('block');

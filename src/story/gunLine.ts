@@ -61,7 +61,8 @@ export function newGunLine(): GunLine {
  * A shot, in the block or at the door with bullets left (else ignored). It spends a bullet, then:
  * - block: a person hit is shot, and the line goes to flight when `way`, else trapped; the last bullet, hit or miss,
  *   leaves an empty gun, which is caught;
- * - door: Husk OWN_HUSK hit sets ownDown; a miss leaving 1 bullet with ownDown false is trapped.
+ * - door: Husk OWN_HUSK hit sets ownDown. The gun fires while it has a bullet: one bullet with your own Husk standing
+ *   is still a way on. A miss that empties it with ownDown false is caught, as an empty gun is in the block.
  */
 export function fireLine(g: GunLine, hit: ShotTarget | null, way: boolean): void {
   if ((g.phase !== 'block' && g.phase !== 'door') || g.bullets <= 0) return;
@@ -74,16 +75,16 @@ export function fireLine(g: GunLine, hit: ShotTarget | null, way: boolean): void
     return;
   }
   if (hit?.kind === 'husk' && hit.id === OWN_HUSK) g.ownDown = true;
-  else if (g.bullets === 1 && !g.ownDown) g.phase = 'trapped';
+  else if (g.bullets === 0 && !g.ownDown) g.phase = 'caught';
 }
 
 /**
- * Flight only: the door opened. With two bullets or more it is the door. With one there is no way on (trapped), and an
- * empty gun is caught, so nobody is ever left standing at the door with nothing to do.
+ * Flight only: the door opened. With a bullet it is the door: one is enough to free your own Husk. An empty gun is
+ * caught, so nobody is ever left standing at the door with nothing to do.
  */
 export function reachDoor(g: GunLine): void {
   if (g.phase !== 'flight') return;
-  g.phase = g.bullets >= 2 ? 'door' : g.bullets === 1 ? 'trapped' : 'caught';
+  g.phase = g.bullets >= 1 ? 'door' : 'caught';
 }
 
 /** Block only: the gun put down is caught. */
