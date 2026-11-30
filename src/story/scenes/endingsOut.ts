@@ -39,8 +39,8 @@ const fromBehind = (until: number): Scene['camera'] => [
 /** The maker's house: on the flat landing, wide of the stand's arcs, its front to the door's axis. */
 const HOUSE: At = { ref: 'exit', fwd: 13, right: 12, turn: -Math.PI / 2 };
 const house = (t: number, state: 'lit' | 'door'): SceneCue => ({ t, kind: 'prop', id: 'house', state, at: HOUSE });
-/** Her door, as a camera looks at it: the middle of the house's front, which is 2 m from its centre at most. */
-const HER_DOOR: At = door(13, 10.6, 1.45);
+/** Her door, as a camera looks at it: the middle of the house's front, 0.8 m from its centre toward the axis (render/deepProps). */
+const HER_DOOR: At = door(13, 11.2, 1.45);
 
 /** Two seats of the fire's ring, side by side, each facing the flames (2.6 m ahead of the first). */
 const FIRE0: AtRef = { place: 'campfire', slot: 0 };
@@ -295,7 +295,7 @@ const TO_THE_HOUSE = 10;
 const ALL_OUT = 20;
 /** Where Hollis stands at the heart, and where he stops before her door. */
 const AT_THE_LIGHT: At = heart(-1.2, 0.6);
-const BEFORE_HER: At = door(13, 9.3);
+const BEFORE_HER: At = door(12.5, 10.5);
 
 /**
  * Nothing is fired. Hollis touches the light and remembers his child; he carries that out to the maker, and the roots
@@ -311,16 +311,16 @@ const end20: Scene = {
     // The heart, past his shoulder.
     { t: 0, eye: heart(-3.2, -1.2, 1.6), look: heart(0, 0, 1.2) },
     { t: TO_THE_HOUSE, eye: heart(-2.7, -1, 1.6), look: heart(0, 0, 1.2) },
-    // Her house: he walks up to the open door.
-    { t: TO_THE_HOUSE, cut: true, eye: door(10.2, 6, 1.65), look: HER_DOOR },
-    { t: ALL_OUT, eye: door(10.8, 6.6, 1.65), look: HER_DOOR },
+    // Her house: he walks up to the open door. From the far side of him, so he never stands between the door and the eye.
+    { t: TO_THE_HOUSE, cut: true, eye: door(15.5, 7.5, 1.65), look: HER_DOOR },
+    { t: ALL_OUT, eye: door(15.1, 8, 1.65), look: HER_DOOR },
     // The door of the maze, from out on the landing: everyone.
     { t: ALL_OUT, cut: true, eye: grass(4, -4, 2), look: door(0, 0, 1.5) },
     { t: 30, eye: grass(5, -4.6, 2.2), look: door(2, 0, 1.5) },
   ],
   marks: [
     { who: 'hollis', t: 0, face: heart() },
-    { who: 'hollis', t: TO_THE_HOUSE, to: door(11, 8), speed: 1e6, motion: 'idle' },
+    { who: 'hollis', t: TO_THE_HOUSE, to: door(11, 9), speed: 1e6, motion: 'idle' },
     { who: 'hollis', t: TO_THE_HOUSE + 0.4, to: BEFORE_HER, speed: 1.2, face: HOUSE },
   ],
   lines: [

@@ -288,9 +288,14 @@ describe('giving it back', () => {
     for (const t of [0, 5, cut - 0.1]) expect(far(hollis(t), BELOW.heart!), `at ${t} s`).toBeLessThan(2);
     const house = resolveAt({ ref: 'exit', fwd: 13, right: 12 }, a);
     for (const t of [cut + 0.1, 13, 20, s.length]) expect(far(hollis(t), house), `at ${t} s`).toBeLessThan(6);
-    // He has walked up and stands still for his line there.
+    // He has walked up and stands still for his line there: 0.7 m before her door, which is 0.8 m out from the house's middle.
     expect(hollis(12.5).motion).toBe('idle');
-    expect(far(hollis(12.5), house)).toBeLessThan(3);
+    expect(far(hollis(12.5), resolveAt({ ref: 'exit', fwd: 12.5, right: 10.5 }, a))).toBeLessThan(0.01);
+    // And he is never between the door and the camera: he stands well to one side of that line.
+    const cam = sceneFrame(s, 15, a).cam, h = hollis(15);
+    const along = Math.hypot(cam.lookX - cam.x, cam.lookZ - cam.z);
+    const aside = Math.abs((h.x - cam.x) * (cam.lookZ - cam.z) - (h.z - cam.z) * (cam.lookX - cam.x)) / along;
+    expect(aside).toBeGreaterThan(0.6);
   });
 
   test('the light is given, not shot, and then everyone walks out', () => {
