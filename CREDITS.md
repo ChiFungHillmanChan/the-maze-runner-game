@@ -21,7 +21,8 @@ code from the pack's clips. CC0 asks for no credit; it is given here anyway, wit
 The base's music is four recordings, each released under
 [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) (CC0 1.0, public domain), from OpenGameArt.
 CC0 asks for no credit; it is given here anyway, with thanks. Each was levelled to one loudness and encoded as AAC by
-`scripts/level-music.mjs`, into `src/audio/music/`. Every other sound is made in code.
+`scripts/level-music.mjs`, into `src/audio/music/`. Every other sound is made in code. The CC0 licence on each
+piece's own page was read on 2026-11-29.
 
 - **Etirwer** by Kistol. CC0 1.0 (public domain). Source: https://opengameart.org/content/etirwer. Levelled; kept whole.
 - **Wooden Inn** by Indieteur. CC0 1.0 (public domain). Source: https://opengameart.org/content/wooden-inn. Trimmed to
