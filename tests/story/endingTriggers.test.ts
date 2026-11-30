@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
+import { BASE_PROPS } from '../../src/core/baseLayout';
 import type { TimePoint } from '../../src/core/clock';
 import { YARD_CENTRE, cellCenter } from '../../src/core/grid';
+import { GATE_MOUTHS } from '../../src/core/truck';
 import { chapterSave } from '../../src/game/chapterStart';
 import { runFlow, type FlowAction } from '../../src/game/runFlow';
 import type { NpcId } from '../../src/people/cast';
@@ -9,8 +11,9 @@ import { ALL_HUSKS, OWN_HUSK, huskHomes } from '../../src/people/husks';
 import { setFlag } from '../../src/people/state';
 import type { StoryCue, StoryInput, StoryUseKind } from '../../src/story/beat';
 import type { BeatsOut } from '../../src/story/beats';
+import { COUNT_AT, COUNT_REACH } from '../../src/story/beats/count';
 import { AGREED, MISSED_TOAST, REFUSED, RESOLVE_SECONDS } from '../../src/story/beats/exit';
-import { BELOW_FLIGHT, FOLLOW_OBJECTIVE, ROAD_SHUT_AFTER } from '../../src/story/beats/gunLine';
+import { BELOW_FLIGHT, BLOCK_OBJECTIVE, FOLLOW_OBJECTIVE, MARA_LINES, MARA_OBJECTIVE, ROAD_SHUT_AFTER } from '../../src/story/beats/gunLine';
 import { endingOpen, recordEnding, type EndingsBook } from '../../src/story/book';
 import { boxPassword, boxSite, knownPassword } from '../../src/story/box';
 import { heartSpot, isBelow, mouthAt, sleeperSpots } from '../../src/story/burrow';
@@ -19,7 +22,7 @@ import { ENDINGS, ENDING_NOS, endingDef, opensFrom, type EndingAfter, type Endin
 import { exitEnding, fireAt, newTally, standLayout, type ExitTally } from '../../src/story/exitStand';
 import { CALL_PAUSE, JACKET_AT, foundToast } from '../../src/story/falseName';
 import type { ShotTarget } from '../../src/story/gun';
-import { TRAPPED_SECONDS, blockSpots } from '../../src/story/gunLine';
+import { TRAPPED_SECONDS, blockSpots, gateSpots } from '../../src/story/gunLine';
 import { catchEnding, twentyFirstSpot } from '../../src/story/husks';
 import { memoryId, mission, type ChapterNo, type MemoryNpc } from '../../src/story/ids';
 import { fragmentCell } from '../../src/story/memories';
@@ -177,6 +180,31 @@ function shootIvo(r: Audit): void {
   r.fire(blocker.x, blocker.z);
 }
 
+/** On the flight, the walk to the east gate, 6 m inside its mouth: the gate the audit leaves the base by. */
+function toGate(r: Audit): BeatsOut {
+  const m = GATE_MOUTHS.E;
+  return r.at(m.x - m.ox * 6, m.z - m.oz * 6).step([], 0);
+}
+
+/**
+ * A shot at Mara, the second in your way (A2), where the line has her: at once where Ivo stood when there is no way on,
+ * and else in the gate you leave the base by, which the flight is walked to first.
+ */
+function shootMara(r: Audit): void {
+  if (r.step([], 0).rules.pace !== 0) toGate(r);
+  const now = r.step([], 0);
+  expect(now.hud.objective).toBe(MARA_OBJECTIVE);
+  const mara = now.hud.gun!.targets[0];
+  expect(mara).toMatchObject({ kind: 'person', id: 'mara' });
+  r.fire(mara.x, mara.z);
+}
+
+/** Both who block you shot: Ivo at the box, then Mara. */
+function shootThrough(r: Audit): void {
+  shootIvo(r);
+  shootMara(r);
+}
+
 // ---- below ----
 
 /** Down at the mouth by the sealed zone. */
@@ -286,23 +314,23 @@ const TRIGGERS: Record<EndingNo, (b: EndingsBook, seed?: number) => EndingNo[]> 
     hit(r, t, range(1, 19));
     r.use('stayBehind');
   }),
-  // The gun stolen with the way out known: Ivo shot, the exit door won, your own Husk down, and out alone.
+  // The gun stolen with the way out known: Ivo shot, Mara shot in the gate, the exit door won, your own Husk down, and out alone.
   5: (b, seed = SEED) => {
     const r = at(4, b, seed);
     takeGun(r);
-    shootIvo(r);
+    shootThrough(r);
     r.atCell(r.world.exit.cell).openExit();
     const own = standLayout(r.world.exit, r.seed, [OWN_HUSK], []).husks[0];
     r.fire(own.x, own.z);
     r.use('leaveAlone');
     return r.endings;
   },
-  // The gun stolen with no way out and no way down: Ivo shot, and nothing left but the last bullet. With 13 in the book
-  // a Husk's home is still a way on (SL-3), so there the flight's one night is waited out, with no Husk followed, first.
+  // The gun stolen with no way out and no way down: Ivo shot, Mara shot, and nothing left but the last bullet. With 13 in
+  // the book a Husk's home is still a way on (SL-3), so there the flight's one night is waited out, with no Husk followed, first.
   6: (b, seed = SEED) => {
     const r = at(2, b, seed);
     takeGun(r);
-    shootIvo(r);
+    shootThrough(r);
     r.step([], TRAPPED_SECONDS);
     if (r.endings.length === 0 && b[13]) {
       r.jump({ day: r.day, phase: 'night', t: CONFIG.FINAL.holdAt });
@@ -311,11 +339,11 @@ const TRIGGERS: Record<EndingNo, (b: EndingsBook, seed?: number) => EndingNo[]> 
     }
     return r.endings;
   },
-  // The gun stolen with the way down known (Pell's map): Ivo shot, down at the mouth, and the first root shot.
+  // The gun stolen with the way down known (Pell's map): Ivo shot, Mara shot in the gate, down at the mouth, and the first root shot.
   7: (b, seed = SEED) => {
     const r = at(2, b, seed).remember('pell');
     takeGun(r);
-    shootIvo(r);
+    shootThrough(r);
     atHeart(goDown(r)).use('shootHeart');
     return r.endings;
   },
@@ -496,13 +524,22 @@ describe('each trigger on its own, with only what it needs first in the book (sp
     expect(r.ending?.lost).toHaveLength(1);
   });
 
-  test('6 is one cue after a silence: no ending cue, no scene and no word from the story (its movie is the run\'s, after the black and the shot)', () => {
+  test('6 is one cue after a silence, and only once people are shot: no ending cue, no scene and no word from the story (its movie is the run\'s, after the black and the shot)', () => {
     const r = at(2, book(9));
     takeGun(r);
-    const from = r.cues.length;
-    shootIvo(r);
     const { you } = blockSpots();
-    expect(r.cues.slice(from)).toEqual([{ kind: 'sound', id: 'shot', at: { x: you.x, z: you.z } }, { kind: 'cut' }]);
+    const shot: StoryCue[] = [{ kind: 'sound', id: 'shot', at: { x: you.x, z: you.z } }, { kind: 'cut' }];
+    let from = r.cues.length;
+    shootIvo(r);
+    expect(r.cues.slice(from)).toEqual(shot);
+    // "You shoot people" (10.3): with Ivo alone shot and no way on, nothing follows but Mara, in your way, and her words.
+    from = r.cues.length;
+    for (let i = 0; i < 40; i++) r.step([], 1);
+    expect(r.cues.slice(from)).toEqual(MARA_LINES.map((text) => ({ kind: 'say', who: 'mara', text })));
+    expect(r.endings).toEqual([]);
+    from = r.cues.length;
+    shootMara(r);
+    expect(r.cues.slice(from)).toEqual(shot);
     // Short of TRAPPED_SECONDS, nothing at all.
     r.step([], TRAPPED_SECONDS - 0.5);
     expect(r.cues.slice(from + 2)).toEqual([]);
@@ -519,7 +556,7 @@ describe('each trigger on its own, with only what it needs first in the book (sp
       const r = at(2, book(9, 13), seed);
       expect([r.done('exit'), r.done('code'), r.done(memoryId('pell'))]).toEqual([false, false, false]);
       takeGun(r);
-      shootIvo(r);
+      shootThrough(r);
       // No way out and no map of Pell's: the Husks' road alone is a way on, and the flight says so.
       r.step([], TRAPPED_SECONDS + ROAD_SHUT_AFTER);
       expect(r.endings).toEqual([]);
@@ -540,7 +577,7 @@ describe('each trigger on its own, with only what it needs first in the book (sp
   test("7, the same road at the held night's mark: the flight holds its one night, and a Husk can still be followed home in it", () => {
     const r = at(2, book(9, 13));
     takeGun(r);
-    shootIvo(r);
+    shootThrough(r);
     const home = cellCenter(huskHomes(r.world)[FOLLOWED]);
     r.at(home.x + 8, home.z).jump({ day: r.day, phase: 'night', t: CONFIG.FINAL.holdAt });
     expect(r.step([], 0).rules.holdNight).toBe(true);
@@ -560,7 +597,7 @@ describe('each trigger on its own, with only what it needs first in the book (sp
   test('7, the road missed: held, with every Husk gone home and none followed, there is no way on, and the one cue follows', () => {
     const r = at(2, book(9, 13));
     takeGun(r);
-    shootIvo(r);
+    shootThrough(r);
     r.atCell(0).jump({ day: r.day, phase: 'night', t: CONFIG.FINAL.holdAt });
     r.husks.push({ id: FOLLOWED, x: r.player.x + 20, z: r.player.z, mode: 'patrol' });
     for (let i = 0; i < 30; i++) r.held(1);
@@ -576,7 +613,7 @@ describe('each trigger on its own, with only what it needs first in the book (sp
   test('7 by the way out too (chapter 4, the exit found): the same Husk followed home on the run for the door', () => {
     const r = at(4, book(9, 13));
     takeGun(r);
-    shootIvo(r);
+    shootThrough(r);
     const hole = followHome(r);
     expect(r.endings).toEqual([]);
     r.at(hole.x + 1, hole.z).use('goDown');
@@ -590,16 +627,16 @@ describe('each trigger on its own, with only what it needs first in the book (sp
     chooseTonight(r);
     const chosen = structuredClone(r.story.final);
     takeGun(r);
-    shootIvo(r);
+    shootThrough(r);
     toDusk(r);
     expect(r.story.final).toEqual(chosen);
     r.atCell(r.world.exit.cell).openExit();
     r.settle();
     expect(r.scenes.filter((id) => id === 'finalStart' || id === 'ending')).toEqual([]);
     expect(r.done('final')).toBe(false);
-    // One stand, the gun line's: nineteen bullets, your own Husk, and none of the exit's three choices.
+    // One stand, the gun line's: eighteen bullets, your own Husk, and none of the exit's three choices.
     const door = r.step([], 0);
-    expect(door.hud.gun?.bullets).toBe(19);
+    expect(door.hud.gun?.bullets).toBe(18);
     expect(door.hud.gun?.targets).toEqual([expect.objectContaining({ kind: 'husk', id: OWN_HUSK })]);
     expect(r.offered()).toEqual([]);
     expect(r.cues.filter((c) => c.kind === 'husks')).toHaveLength(1);
@@ -613,7 +650,7 @@ describe('each trigger on its own, with only what it needs first in the book (sp
     const out = at(4, book(9));
     chooseTonight(out);
     takeGun(out);
-    shootIvo(out);
+    shootThrough(out);
     out.atCell(out.world.exit.cell).jump({ day: out.day, phase: 'dusk', t: 1 });
     expect(out.story.final).toEqual(chosen);
     expect(out.toasts).not.toContain(MISSED_TOAST);
@@ -630,6 +667,20 @@ describe('each trigger on its own, with only what it needs first in the book (sp
     takeGun(r);
     r.use('putDown');
     expect(r.endings).toEqual([9]);
+    expect(r.cues.find((c) => c.kind === 'ending')).toEqual({ kind: 'ending', n: 9 });
+  });
+
+  test("9 before Mara too (A2): the gun put down in her block, at the box or in the gate, is caught, and its fire is filmed without Ivo", () => {
+    for (const ch of [2, 4] as const) {
+      const r = at(ch, book(9));
+      takeGun(r);
+      shootIvo(r);
+      if (ch === 4) toGate(r);
+      expect(r.step([], 0).hud.objective).toBe(MARA_OBJECTIVE);
+      r.use('putDown');
+      expect(r.endings, `chapter ${ch}`).toEqual([9]);
+      expect(r.cues.find((c) => c.kind === 'ending')).toEqual({ kind: 'ending', n: 9, site: { gone: ['ivo'] } });
+    }
   });
 
   test('10: a catch by any Husk but your own, or by your own at a sprint; one catch is counted, and the dawn before reloads', () => {
@@ -669,7 +720,7 @@ describe('a need missing gives nothing', () => {
   test('5: you still need your own Husk: at the door, while it stands, there is no walking out', () => {
     const r = at(4, book(9));
     takeGun(r);
-    shootIvo(r);
+    shootThrough(r);
     r.atCell(r.world.exit.cell).openExit();
     expect(r.offered()).not.toContain('leaveAlone');
     r.press('leaveAlone');
@@ -700,7 +751,7 @@ describe('a need missing gives nothing', () => {
   test('7: with no 13 in the book there is no way down: none at the mouth, and a Husk followed home is ending 13 itself', () => {
     const r = at(4, book(9)).remember('pell');
     takeGun(r);
-    shootIvo(r);
+    shootThrough(r);
     const m = mouthAt(r.world);
     expect(r.at(m.x, m.z).offered()).not.toContain('goDown');
     r.press('goDown');
@@ -794,14 +845,14 @@ describe('ending 20 fires nothing, and ending 7 needs the gun (Review Focus 5)',
     const r = at(2, book(...NINETEEN)).remember('pell');
     r.beside('hollis').use('askHollis');
     takeGun(r);
-    shootIvo(r);
+    shootThrough(r);
     atHeart(goDown(r));
     expect(r.offered()).toEqual(['shootHeart']);
     r.press('touchHeart');
     expect(r.endings).toEqual([]);
     r.use('shootHeart');
     expect(r.endings).toEqual([7]);
-    expect(r.cues.filter((c) => c.kind === 'sound' && c.id === 'shot')).toHaveLength(2); // Ivo, then the root
+    expect(r.cues.filter((c) => c.kind === 'sound' && c.id === 'shot')).toHaveLength(3); // Ivo, Mara, then the root
   });
 });
 
@@ -906,7 +957,93 @@ describe('where the game is not the spec yet', () => {
   test.todo(
     "14 (spec 10.3: 'the climb itself is a short playable route that Kit shows you'): the game's climb is one Use at Kit's chalk mark, and the wall is climbed only in the movie",
   );
-  test.todo(
-    "5 and 6 (spec 10.3: 'you shoot whoever blocks you', 'you shoot people'; 6.3: Ivo is the 'first to block you'): the game has one blocker, Ivo, and no second (stage 10, Decision 18)",
-  );
+});
+
+// A2 (spec 10.3: 'you shoot whoever blocks you', 'you shoot people'; 6.3: Ivo is the 'first to block you'; 6.4: Mara
+// 'guards the gun so fiercely: she never wants anyone to leave others behind again'). Two block you, in that order, and
+// no ending of the stolen gun's but 9 is reached with either of them standing.
+describe('the stolen gun has two in your way: Ivo first, then Mara (A2)', () => {
+  /** The person the gun's stand has in your way now. */
+  const blocker = (r: Audit): unknown[] => (r.step([], 0).hud.gun?.targets ?? []).map((t) => (t.kind === 'person' ? t.id : t.kind));
+
+  test('5: past Ivo the way to the door is through a gate, and Mara is in it; nobody walks round her, and only her shot is a way on', () => {
+    for (const seed of SEEDS) {
+      const r = at(4, book(9), seed);
+      takeGun(r);
+      expect([r.step([], 0).hud.objective, blocker(r)]).toEqual([BLOCK_OBJECTIVE, ['ivo']]);
+      shootIvo(r);
+      expect(r.step([], 0).rules.pace).not.toBe(0); // the flight: the base is yours to cross
+      const met = toGate(r);
+      expect(met.cues).toEqual([{ kind: 'cut' }, { kind: 'place', spot: gateSpots('E').you }]);
+      expect([r.player.x, r.player.z]).toEqual([gateSpots('E').you.x, gateSpots('E').you.z]);
+      const stand = r.step([], 0);
+      expect([stand.hud.objective, blocker(r)]).toEqual([MARA_OBJECTIVE, ['mara']]);
+      expect(stand.rules).toMatchObject({ pace: 0, armed: true, gatesHeld: true, holdNight: true, sleep: false });
+      expect(r.offered()).toEqual(['putDown']);
+      // She is held in the gate, where the shot will find her; Ivo is nowhere.
+      const mara = gateSpots('E').blocker;
+      expect(r.staged.find((p) => p.id === 'mara')).toMatchObject({ x: mara.x, z: mara.z, onStage: true });
+      expect(r.staged.find((p) => p.id === 'ivo')?.onStage).toBe(false);
+      shootMara(r);
+      expect(r.step([], 0).rules.pace).not.toBe(0);
+      expect(r.endings).toEqual([]);
+      r.atCell(r.world.exit.cell).openExit();
+      const own = standLayout(r.world.exit, r.seed, [OWN_HUSK], []).husks[0];
+      r.fire(own.x, own.z);
+      r.use('leaveAlone');
+      expect(r.endings, `seed ${seed}`).toEqual([5]);
+      expect(r.cues.find((c) => c.kind === 'ending')).toEqual({ kind: 'ending', n: 5, site: { gone: ['ivo', 'mara'] } });
+    }
+  });
+
+  test('6: with no way on, Ivo shot is not the end: Mara stands where he stood, and ending 6 follows only her shot too, never while one of them stands', () => {
+    const r = at(2, book(9));
+    takeGun(r);
+    shootIvo(r);
+    expect([r.step([], 0).hud.objective, blocker(r)]).toEqual([MARA_OBJECTIVE, ['mara']]);
+    const { blocker: stood } = blockSpots();
+    expect(r.staged.find((p) => p.id === 'mara')).toMatchObject({ x: stood.x, z: stood.z, onStage: true });
+    r.step([], 60);
+    expect(r.endings).toEqual([]);
+    expect(r.offered()).toEqual(['putDown']); // the one thing offered, and it is the caught road
+    shootMara(r);
+    r.step([], TRAPPED_SECONDS);
+    expect(r.endings).toEqual([6]);
+  });
+
+  test('after the shots neither is seen, said or staged again in the run: the flight through the base, the night, and below to the heart', () => {
+    const r = at(2, book(9, 13)).remember('pell');
+    takeGun(r);
+    shootThrough(r);
+    const from = r.cues.length;
+    const seen: boolean[] = [];
+    const look = (): void => void seen.push(...(['ivo', 'mara'] as const).map((id) => r.staged.find((p) => p.id === id)?.onStage === false));
+    // Back through the base, past the fire and every gate, into the dusk and the held night.
+    for (const d of ['N', 'E', 'S', 'W'] as const) {
+      const m = GATE_MOUTHS[d];
+      r.at(m.x - m.ox * 6, m.z - m.oz * 6).step([], 1);
+      look();
+    }
+    // At the fire through the dusk: with the gun out there is no count, so Rook never calls two who were shot home.
+    toDusk(r);
+    const fire = BASE_PROPS.find((q) => q.id === 'campfire')!;
+    r.at(fire.x + 3, fire.z);
+    expect(Math.hypot(r.player.x - fire.x, r.player.z - fire.z)).toBeLessThan(COUNT_REACH);
+    for (let i = 0; i < COUNT_AT + 15; i++) r.step([], 1);
+    look();
+    r.jump({ day: r.day, phase: 'night', t: 30 });
+    look();
+    atHeart(goDown(r));
+    look();
+    r.use('shootHeart');
+    look();
+    expect(seen.every(Boolean)).toBe(true);
+    const later = r.cues.slice(from);
+    expect(later.filter((c) => c.kind === 'say' || c.kind === 'talk')).toEqual([]);
+    expect(later.filter((c) => c.kind === 'toast').map((c) => (c.kind === 'toast' ? c.text : '')).filter((t) => /\b(Ivo|Mara|Lena)\b/.test(t))).toEqual([]);
+    expect(later.filter((c) => c.kind === 'scene')).toEqual([]);
+    expect(r.endings).toEqual([7]);
+    // Ending 7's movie has neither at its fire.
+    expect(sceneFor(movieOf(7)).cast.map((c) => c.who)).toEqual(['rook', 'pell']);
+  });
 });

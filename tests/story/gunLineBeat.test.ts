@@ -1,31 +1,34 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { worldToCell } from '../../src/core/grid';
+import { DIRS, worldToCell } from '../../src/core/grid';
 import type { TimePoint } from '../../src/core/clock';
 import type { RunState } from '../../src/core/rules';
 import { isYard } from '../../src/core/sectors';
+import { GATE_MOUTHS } from '../../src/core/truck';
 import { createWorld } from '../../src/core/world';
 import { newPeople, setFlag } from '../../src/people/state';
 import type { HuskView, PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../../src/story/beat';
 import { YOU_FREE } from '../../src/story/beats/exit';
 import {
-  BELOW_FLIGHT, BLOCK_OBJECTIVE, DOOR_OBJECTIVE, FLIGHT_OBJECTIVE, FOLLOW_OBJECTIVE, LEAVE_ALONE, OUT_OBJECTIVE, PUT_DOWN, ROAD_SHUT_AFTER,
-  gunLineBeat, wayDown,
+  BELOW_FLIGHT, BLOCK_OBJECTIVE, DOOR_OBJECTIVE, FLIGHT_OBJECTIVE, FOLLOW_OBJECTIVE, LEAVE_ALONE, LINE_GAP, MARA_LINES, MARA_OBJECTIVE, OUT_OBJECTIVE,
+  PUT_DOWN, ROAD_SHUT_AFTER, gunLineBeat, wayDown,
 } from '../../src/story/beats/gunLine';
 import type { EndingsBook } from '../../src/story/book';
 import { mouthAt } from '../../src/story/burrow';
 import { newDeep, type DeepState } from '../../src/story/deep';
 import { exitSites, standLayout } from '../../src/story/exitStand';
-import { blockSpots, blockTargets, newGunLine } from '../../src/story/gunLine';
+import { blockSpots, blockTargets, gateSpots, newGunLine } from '../../src/story/gunLine';
 import { memoryId, mission } from '../../src/story/ids';
 import { KEY_PROMPT, KEY_VERB, SELF_TALK, SHUT_TOAST } from '../../src/story/keypad';
+import { readFor } from '../../src/story/scene';
 import { GUN_SCENES } from '../../src/story/scenes/gun';
 import { newStory } from '../../src/story/state';
 import { BACK, KEYPAD_HINT, KEYPAD_TITLE, KEY_IT, STEP_AWAY } from '../../src/ui/boxKeypad';
 
 // The stolen-gun line end to end (stage 7, Task 5; Review Focus 3 and 4): the block, the flight, the door, and the three
 // ways it ends. Ending 6 is only ever one cue, after a silence: nothing is said, shown or offered on the way to it.
+// Two people block you (A2): Ivo at the box, and then Mara, in the gate you leave by, or at once when there is no way on.
 
 const world = createWorld(1);
 const SPOTS = blockSpots();
@@ -46,6 +49,18 @@ const shotAt = (p: { x: number; z: number }): StoryCue => ({ kind: 'sound', id: 
 const putDownUse: StoryUse = { use: 'putDown', x: SPOTS.you.x, z: SPOTS.you.z, reach: 3, priority: 10, ...PUT_DOWN };
 const leaveUse: StoryUse = { use: 'leaveAlone', x: L.you.x, z: L.you.z, reach: 3, priority: 10, ...LEAVE_ALONE };
 const hiddenIvo: StageCall = { id: 'ivo', role: { kind: 'hidden' } };
+const hiddenMara: StageCall = { id: 'mara', role: { kind: 'hidden' } };
+
+/** The east gate, where the tests leave the base: its block's ground, and a spot 6 m inside its mouth on the way out. */
+const GATE = gateSpots('E');
+const nearGate = (d: (typeof DIRS)[number], inside = 6) => ({ x: GATE_MOUTHS[d].x - GATE_MOUTHS[d].ox * inside, z: GATE_MOUTHS[d].z - GATE_MOUTHS[d].oz * inside });
+const atMara: StoryInput = { kind: 'fire', yaw: GATE.you.yaw, pitch: -0.1 };
+const pastMara: StoryInput = { kind: 'fire', yaw: GATE.you.yaw + 0.5, pitch: -0.1 };
+const maraAt = (p: { x: number; z: number }) => ({ kind: 'person' as const, id: 'mara' as const, x: p.x, z: p.z });
+const heldMara = (p: { x: number; z: number; yaw: number }): StageCall => ({ id: 'mara', role: { kind: 'hold', spot: p, motion: 'idle' } });
+const maraSays = (i: number): StoryCue => ({ kind: 'say', who: 'mara', text: MARA_LINES[i] });
+const gateBlockRules = { pace: 0, sprint: false, armed: true, holdNight: true, gatesHeld: true, sleep: false };
+const gone = (n: 5 | 9, ...shot: string[]): StoryCue => ({ kind: 'ending', n, site: { gone: shot } } as StoryCue);
 
 interface Out {
   cues: StoryCue[];
@@ -96,10 +111,26 @@ function begun(flags: Record<string, number> = {}, book: EndingsBook = {}, deep:
   return r;
 }
 
-/** At the door with 19 bullets: Ivo shot with the way known, and the panel won. */
+/** On the flight, you make for the east gate: the cut, and you stand before it with Mara in it. */
+function toGate(r: Rig): Out {
+  r.at = nearGate('E');
+  const met = r.step();
+  expect(met.cues).toEqual([{ kind: 'cut' }, { kind: 'place', spot: GATE.you }]);
+  r.at = GATE.you;
+  return met;
+}
+
+/** The flight past Mara: met in the east gate, and shot there. */
+function shootMara(r: Rig): void {
+  toGate(r);
+  expect(r.step(atMara).cues).toEqual([maraSays(0), shotAt(GATE.you), { kind: 'cut' }]);
+}
+
+/** At the door with 18 bullets: Ivo shot with the way known, Mara shot in the gate, and the panel won. */
 function atDoor(): Rig {
   const r = begun(WAY);
   r.step(atIvo);
+  shootMara(r);
   r.step(win);
   r.at = L.you;
   return r;
@@ -157,7 +188,7 @@ describe('the block', () => {
   });
 });
 
-describe('ending 5: Ivo shot, the run for the door, your own Husk down, and out alone', () => {
+describe('ending 5: Ivo shot, Mara shot in the gate, the run for the door, your own Husk down, and out alone', () => {
   test('end to end', () => {
     const r = begun(WAY);
     expect(r.step(atIvo).cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }]);
@@ -166,7 +197,8 @@ describe('ending 5: Ivo shot, the run for the door, your own Husk down, and out 
     expect(flight.cues).toEqual([]);
     expect(flight.rules).toEqual({ holdNight: true, gatesHeld: true, exitLive: true, sleep: false });
     expect(flight.rules.armed).toBeFalsy();
-    expect(flight.stage).toEqual([hiddenIvo]);
+    // Mara has left her day to stand in your way: she is nowhere in the base until the gate.
+    expect(flight.stage).toEqual([hiddenIvo, hiddenMara]);
     const door = exitSites(world.exit).exit!;
     expect(flight.hud).toEqual({ objective: FLIGHT_OBJECTIVE, items: 'Bullets 19', gun: null, target: { x: door.x, z: door.z, label: 'The exit door' } });
     expect(flight.uses).toEqual([]);
@@ -175,29 +207,51 @@ describe('ending 5: Ivo shot, the run for the door, your own Husk down, and out 
     // A shot or a use on the run does nothing: the gun is not up.
     expect(r.step(atIvo, putDown, leaveAlone).cues).toEqual([]);
 
+    // The gate you leave by: a cut, and you stand before it with the gun up and Mara in it.
+    const met = toGate(r);
+    expect(met.rules).toEqual(gateBlockRules);
+    expect(met.hud).toEqual({ objective: MARA_OBJECTIVE, gun: { bullets: 19, targets: [maraAt(GATE.blocker)] }, items: null });
+    expect(met.uses).toEqual([{ ...putDownUse, x: GATE.you.x, z: GATE.you.z }]);
+    expect(met.stage).toEqual([hiddenIvo, heldMara(GATE.blocker)]);
+    expect(met.props).toEqual([]);
+    noSave(met);
+    // Her first line as the cut lifts; a shot wide of her spends a bullet and changes nothing.
+    expect(r.step(pastMara).cues).toEqual([maraSays(0), shotAt(GATE.you)]);
+    const shot = r.step(atMara);
+    expect(shot.cues).toEqual([shotAt(GATE.you), { kind: 'cut' }]);
+    expect(shot.stage).toEqual([hiddenIvo, hiddenMara]);
+    expect(shot.rules).toEqual({ holdNight: true, gatesHeld: true, exitLive: true, sleep: false });
+    expect(shot.hud.items).toBe('Bullets 17');
+    // Nobody is left to block you: the gate is only a gate, and so is every other.
+    for (const d of DIRS) {
+      r.at = nearGate(d);
+      expect(r.step().cues).toEqual([]);
+    }
+
     const opened = r.step(win);
     expect(opened.cues).toEqual([{ kind: 'husks', stand: L.husks }, { kind: 'place', spot: L.you }]);
     const beyond = exitSites(world.exit).beyond!;
     expect(opened.props).toEqual([{ id: 'beyond', state: 'on', x: beyond.x, z: beyond.z, yaw: beyond.yaw }]);
     expect(opened.rules).toEqual({ pace: 0, sprint: false, armed: true, holdNight: true, gatesHeld: true, sleep: false });
     expect(opened.hud).toEqual({
-      objective: DOOR_OBJECTIVE, gun: { bullets: 19, targets: [{ kind: 'husk', id: 0, x: L.husks[0].x, z: L.husks[0].z, size: 1 }] }, items: null,
+      objective: DOOR_OBJECTIVE, gun: { bullets: 17, targets: [{ kind: 'husk', id: 0, x: L.husks[0].x, z: L.husks[0].z, size: 1 }] }, items: null,
     });
     expect(opened.uses).toEqual([]);
-    expect(opened.stage).toEqual([hiddenIvo]);
+    expect(opened.stage).toEqual([hiddenIvo, hiddenMara]);
     noSave(opened);
     r.at = L.you;
 
     const down = r.step(atOwn);
     expect(down.cues).toEqual([shotAt(L.you), { kind: 'huskDown', id: 0 }, { kind: 'toast', text: YOU_FREE }]);
-    expect(down.hud).toEqual({ objective: OUT_OBJECTIVE, gun: { bullets: 18, targets: [] }, items: null });
+    expect(down.hud).toEqual({ objective: OUT_OBJECTIVE, gun: { bullets: 16, targets: [] }, items: null });
     expect(down.uses).toEqual([leaveUse]);
     noSave(down);
 
+    // The ending names the two who were shot: no movie of this run has them.
     const out = r.step(leaveAlone);
-    expect(out.cues).toEqual([{ kind: 'ending', n: 5 }]);
+    expect(out.cues).toEqual([gone(5, 'ivo', 'mara')]);
     expect(out.uses).toEqual([]);
-    expect(out.stage).toEqual([hiddenIvo]);
+    expect(out.stage).toEqual([hiddenIvo, hiddenMara]);
     expect(r.step(leaveAlone, atOwn, win).cues).toEqual([]);
   });
 
@@ -218,11 +272,20 @@ const silent = (o: Out): void => {
 };
 
 describe('ending 6 follows only when there is no way on, and is only ever one cue', () => {
-  test('Ivo shot with no way out: 3 s of nothing, then lastBullet once, then nothing', () => {
+  test('Ivo shot with no way on: Mara is in your way at once, where he stood. She shot too: 3 s of nothing, then lastBullet once, then nothing', () => {
     const r = begun();
+    const first = r.step(atIvo);
+    expect(first.cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }]);
+    expect(first.stage).toEqual([hiddenIvo, heldMara(SPOTS.blocker)]);
+    expect(first.rules).toEqual({ pace: 0, sprint: false, armed: true, holdNight: true, sleep: false });
+    expect(first.hud).toEqual({ objective: MARA_OBJECTIVE, gun: { bullets: 19, targets: [maraAt(SPOTS.blocker)] }, items: null });
+    expect(first.uses).toEqual([putDownUse]);
+    noSave(first);
+    // Nothing follows by itself while she stands there: only her own lines.
+    expect(r.step().cues).toEqual([maraSays(0)]);
     const hit = r.step(atIvo);
     expect(hit.cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }]);
-    expect(hit.stage).toEqual([hiddenIvo]);
+    expect(hit.stage).toEqual([hiddenIvo, hiddenMara]);
     silent({ ...hit, cues: [] });
     noSave(hit);
     silent(r.step());
@@ -233,8 +296,10 @@ describe('ending 6 follows only when there is no way on, and is only ever one cu
     for (let i = 0; i < 10; i++) expect(r.step(atIvo, putDown).cues).toEqual([]);
   });
 
-  test('no use, prompt or objective of the beat offers it', () => {
-    const offered = [BLOCK_OBJECTIVE, FLIGHT_OBJECTIVE, DOOR_OBJECTIVE, OUT_OBJECTIVE, ...Object.values(PUT_DOWN), ...Object.values(LEAVE_ALONE)];
+  test('no use, prompt, objective or line of the beat offers it', () => {
+    const offered = [
+      BLOCK_OBJECTIVE, MARA_OBJECTIVE, ...MARA_LINES, FLIGHT_OBJECTIVE, DOOR_OBJECTIVE, OUT_OBJECTIVE, ...Object.values(PUT_DOWN), ...Object.values(LEAVE_ALONE),
+    ];
     for (const text of offered) expect(text).not.toMatch(/\b(last|bullets?|yourself|end it)\b/i);
   });
 });
@@ -252,7 +317,7 @@ describe('the last bullet, row by row', () => {
   /** At the door with `bullets` left and your own Husk standing: the rest fired at the sky. */
   function doorWith(bullets: number): Rig {
     const r = atDoor();
-    for (let i = 19; i > bullets; i--) expect(r.step(sky).cues).toEqual([shotAt(L.you)]);
+    for (let i = 18; i > bullets; i--) expect(r.step(sky).cues).toEqual([shotAt(L.you)]);
     return r;
   }
 
@@ -261,21 +326,38 @@ describe('the last bullet, row by row', () => {
     expect(r.step(wide).cues).toEqual([shotAt(SPOTS.you), { kind: 'ending', n: 9 }]);
   });
 
-  test('block, it hits Ivo: the cut, and caught, ending 9', () => {
+  test('block, it hits Ivo: the cut, and caught, ending 9, at a fire he is not at', () => {
     const r = lastInBlock();
     const o = r.step(atIvo);
-    expect(o.cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }, { kind: 'ending', n: 9 }]);
+    expect(o.cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }, gone(9, 'ivo')]);
     expect(o.stage).toEqual([hiddenIvo]);
     expect(r.step().cues).toEqual([]);
   });
 
-  test('block, Ivo shot with bullets left and no way on: the silence, then the one cue', () => {
+  test('block, Ivo shot with bullets left and no way on: Mara is in your way; she shot with one left too, the silence, then the one cue', () => {
     const r = begun();
-    for (let i = 0; i < 18; i++) r.step(wide);
+    for (let i = 0; i < 17; i++) r.step(wide);
+    expect(r.step(atIvo).cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }]);
+    expect(r.step().hud).toEqual({ objective: MARA_OBJECTIVE, gun: { bullets: 2, targets: [maraAt(SPOTS.blocker)] }, items: null });
     expect(r.step(atIvo).cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }]);
     silent(r.step());
     silent(r.step());
     expect(r.step().cues).toEqual([{ kind: 'lastBullet' }]);
+  });
+
+  test("Mara's block, the last bullet, hit or miss: caught, ending 9, never the one cue", () => {
+    for (const [flags, last, shot] of [[{}, atIvo, ['ivo', 'mara']], [{}, wide, ['ivo']], [WAY, atMara, ['ivo', 'mara']], [WAY, pastMara, ['ivo']]] as const) {
+      const r = begun(flags);
+      for (let i = 0; i < 18; i++) r.step(wide);
+      r.step(atIvo);
+      const at = flags === WAY ? GATE.you : SPOTS.you;
+      if (flags === WAY) toGate(r);
+      r.step();
+      expect(r.step(last).cues).toEqual([shotAt(at), ...(shot.length === 2 ? [{ kind: 'cut' }] : []), gone(9, ...shot)]);
+      const all: StoryCue[] = [];
+      for (let i = 0; i < 12; i++) all.push(...r.step(last, putDown).cues);
+      expect(all).toEqual([]);
+    }
   });
 
   test('flight: the gun is not up, and a shot spends nothing', () => {
@@ -290,8 +372,9 @@ describe('the last bullet, row by row', () => {
 
   test('the door reached with one bullet: the gun is up, and that bullet frees your own Husk: ending 5', () => {
     const r = begun(WAY);
-    for (let i = 0; i < 18; i++) r.step(wide);
+    for (let i = 0; i < 17; i++) r.step(wide);
     expect(r.step(atIvo).cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }]);
+    shootMara(r);
     expect(r.step().hud.items).toBe('Bullets 1');
     const opened = r.step(win);
     expect(opened.cues).toEqual([{ kind: 'husks', stand: L.husks }, { kind: 'place', spot: L.you }]);
@@ -305,7 +388,7 @@ describe('the last bullet, row by row', () => {
     expect(down.cues).toEqual([shotAt(L.you), { kind: 'huskDown', id: 0 }, { kind: 'toast', text: YOU_FREE }]);
     expect(down.hud.gun?.bullets).toBe(0);
     expect(down.uses).toEqual([leaveUse]);
-    expect(r.step(leaveAlone).cues).toEqual([{ kind: 'ending', n: 5 }]);
+    expect(r.step(leaveAlone).cues).toEqual([gone(5, 'ivo', 'mara')]);
   });
 
   test('door, a miss leaves one with your own Husk standing: still the door, and the bullet fires', () => {
@@ -319,12 +402,12 @@ describe('the last bullet, row by row', () => {
     // Nothing follows by itself, however long you stand there.
     for (let i = 0; i < 12; i++) expect(r.step().cues).toEqual([]);
     expect(r.step(atOwn).cues).toEqual([shotAt(L.you), { kind: 'huskDown', id: 0 }, { kind: 'toast', text: YOU_FREE }]);
-    expect(r.step(leaveAlone).cues).toEqual([{ kind: 'ending', n: 5 }]);
+    expect(r.step(leaveAlone).cues).toEqual([gone(5, 'ivo', 'mara')]);
   });
 
   test('door, the last bullet misses with your own Husk standing: an empty gun and no way on is caught, ending 9, never the one cue', () => {
     const r = doorWith(1);
-    expect(r.step(sky).cues).toEqual([shotAt(L.you), { kind: 'ending', n: 9 }]);
+    expect(r.step(sky).cues).toEqual([shotAt(L.you), gone(9, 'ivo', 'mara')]);
     const all: StoryCue[] = [];
     for (let i = 0; i < 12; i++) all.push(...r.step(sky, leaveAlone).cues);
     expect(all).toEqual([]);
@@ -333,13 +416,110 @@ describe('the last bullet, row by row', () => {
   test('door, your own Husk down, then the gun emptied: "Walk out, alone" stays, ending 5', () => {
     const r = atDoor();
     r.step(atOwn);
-    for (let i = 0; i < 18; i++) expect(r.step(sky).cues).toEqual([shotAt(L.you)]);
+    for (let i = 0; i < 17; i++) expect(r.step(sky).cues).toEqual([shotAt(L.you)]);
     const empty = r.step();
     expect(empty.hud.gun?.bullets).toBe(0);
     expect(empty.hud.objective).toBe(OUT_OBJECTIVE);
     expect(empty.uses).toEqual([leaveUse]);
     expect(r.step(sky).cues).toEqual([]);
-    expect(r.step(leaveAlone).cues).toEqual([{ kind: 'ending', n: 5 }]);
+    expect(r.step(leaveAlone).cues).toEqual([gone(5, 'ivo', 'mara')]);
+  });
+});
+
+// A2: "you shoot whoever blocks you" (ending 5) and "you shoot people" (ending 6) are more than Ivo. Mara, who "guards
+// the gun so fiercely" because "she never wants anyone to leave others behind again" (spec 6.4), is the second.
+describe('Mara is the second in your way (A2)', () => {
+  /** Ivo shot with the way known: the flight, at the box still. */
+  function flight(): Rig {
+    const r = begun(WAY);
+    r.step(atIvo);
+    return r;
+  }
+
+  test('her words: three short lines, hers by 6.4', () => {
+    expect(MARA_OBJECTIVE).toBe('Mara is in your way.');
+    expect(MARA_LINES).toEqual([
+      "That's far enough.",
+      "You'd walk out alone and leave every one of us behind. Not again. Not while I'm standing.",
+      'Put it down. Come back to the fire.',
+    ]);
+  });
+
+  test.each(DIRS)('she is in whichever gate you make for: %s', (d) => {
+    const r = flight();
+    // The yard is yours to cross: nothing until a gate is near.
+    r.at = nearGate(d, 9);
+    expect(r.step().cues).toEqual([]);
+    r.at = nearGate(d);
+    const spots = gateSpots(d);
+    const met = r.step();
+    expect(met.cues).toEqual([{ kind: 'cut' }, { kind: 'place', spot: spots.you }]);
+    expect(met.stage).toEqual([hiddenIvo, heldMara(spots.blocker)]);
+    expect(met.hud.gun?.targets).toEqual([maraAt(spots.blocker)]);
+    expect(met.rules).toEqual(gateBlockRules);
+    // A shot along the way you now face meets her.
+    r.at = spots.you;
+    expect(r.step({ kind: 'fire', yaw: spots.you.yaw, pitch: -0.1 }).cues).toEqual([maraSays(0), shotAt(spots.you), { kind: 'cut' }]);
+  });
+
+  test('she says her lines one after another, each when the last has been read, and then stands silent', () => {
+    const r = flight();
+    toGate(r);
+    expect(r.step().cues).toEqual([maraSays(0)]);
+    for (let i = 1; i < MARA_LINES.length; i++) {
+      const wait = Math.ceil(readFor(MARA_LINES[i - 1]) + LINE_GAP);
+      for (let k = 1; k < wait; k++) expect(r.step().cues, `before line ${i}`).toEqual([]);
+      expect(r.step().cues).toEqual([maraSays(i)]);
+    }
+    for (let i = 0; i < 30; i++) expect(r.step().cues).toEqual([]);
+    // The block is still hers: the gun up, and the two ways it ends.
+    const o = r.step();
+    expect(o.hud.objective).toBe(MARA_OBJECTIVE);
+    expect(o.uses).toHaveLength(1);
+  });
+
+  test('ending 9: the gun put down before her, at a fire Ivo is not at; and she says no more', () => {
+    const r = flight();
+    toGate(r);
+    r.step();
+    const o = r.step(putDown);
+    expect(o.cues).toEqual([gone(9, 'ivo')]);
+    expect([o.rules, o.hud, o.uses]).toEqual([{}, {}, []]);
+    // Let go of where she stands; Ivo stays gone.
+    expect(o.stage).toEqual([hiddenIvo]);
+    for (let i = 0; i < 12; i++) expect(r.step(putDown, atMara).cues).toEqual([]);
+  });
+
+  test('ending 9: the gun put down before her at the box, with no way on', () => {
+    const r = begun();
+    r.step(atIvo);
+    expect(r.step(putDown).cues).toEqual([maraSays(0), gone(9, 'ivo')]);
+  });
+
+  test('shot, she says no more, and is in no later frame of the line: the flight, the door, and out', () => {
+    const r = flight();
+    toGate(r);
+    expect(r.step(atMara).cues).toEqual([maraSays(0), shotAt(GATE.you), { kind: 'cut' }]);
+    const stages: (readonly StageCall[])[] = [];
+    const cues: StoryCue[] = [];
+    const take = (o: Out): void => void (stages.push(o.stage), cues.push(...o.cues));
+    for (let i = 0; i < 12; i++) take(r.step());
+    take(r.step(win));
+    r.at = L.you;
+    take(r.step(atOwn));
+    take(r.step(leaveAlone));
+    for (let i = 0; i < 5; i++) take(r.step());
+    for (const stage of stages) expect(stage).toEqual([hiddenIvo, hiddenMara]);
+    expect(cues.filter((c) => c.kind === 'say')).toEqual([]);
+    expect(cues[cues.length - 1]).toEqual(gone(5, 'ivo', 'mara'));
+  });
+
+  test('Ivo shot, a later block of Ivo never comes back: the only one in your way at the gate is Mara', () => {
+    const r = flight();
+    const met = toGate(r);
+    expect(met.hud.gun?.targets.map((t) => t.kind === 'person' && t.id)).toEqual(['mara']);
+    // A shot along the box's way meets nobody here.
+    expect(r.step(atIvo).cues).toEqual([maraSays(0), shotAt(GATE.you)]);
   });
 });
 
@@ -389,8 +569,10 @@ describe('the way down is a way on (stage 10)', () => {
     expect(r.step().hud.objective).toBe(FLIGHT_OBJECTIVE);
   });
 
-  test('Pell alone is no way on: without 13 in the book there is nothing below to go to', () => {
+  test('Pell alone is no way on: without 13 in the book there is nothing below to go to, and Mara is in your way at once', () => {
     const r = begun(PELL);
+    r.step(atIvo);
+    expect(r.step().hud.objective).toBe(MARA_OBJECTIVE);
     r.step(atIvo);
     silent(r.step());
   });
@@ -504,11 +686,26 @@ describe('a Husk followed home is a way on (SL-3)', () => {
     for (let i = 0; i < 30; i++) expect(r.step().hud.objective).toBe(FLIGHT_OBJECTIVE);
   });
 
-  test('Ivo shot when the road is already shut (the block stood into a held night, and every Husk went home): no way on', () => {
+  test('Ivo shot when the road is already shut (the block stood into a held night, and every Husk went home): no way on, so Mara at once, and then the silence', () => {
     const r = begun({}, THIRTEEN);
     r.tp = HELD;
     expect(r.step(atIvo).cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }]);
+    expect(r.step().hud.objective).toBe(MARA_OBJECTIVE);
+    expect(r.step(atIvo).cues).toEqual([shotAt(SPOTS.you), { kind: 'cut' }]);
     silent(r.step());
+  });
+
+  test('the road shut while Mara stood in the gate: she shot, there is no way on, and the one cue follows the silence', () => {
+    const r = onTheRoad();
+    toGate(r);
+    r.tp = HELD;
+    for (let i = 0; i < 40; i++) expect(r.step().hud.objective).toBe(MARA_OBJECTIVE); // her block never ends by itself
+    const hit = r.step(atMara);
+    expect(hit.cues).toEqual([shotAt(GATE.you), { kind: 'cut' }]);
+    silent({ ...hit, cues: [] });
+    silent(r.step());
+    silent(r.step());
+    expect(r.step().cues).toEqual([{ kind: 'lastBullet' }]);
   });
 });
 
@@ -549,7 +746,8 @@ describe('the copy', () => {
 
   test('no text the player reads offers it: no prompt, verb, toast, objective, subtitle or button of the line, the keypad or the box', () => {
     const read = [
-      BLOCK_OBJECTIVE, FLIGHT_OBJECTIVE, DOOR_OBJECTIVE, OUT_OBJECTIVE, ...Object.values(PUT_DOWN), ...Object.values(LEAVE_ALONE),
+      BLOCK_OBJECTIVE, MARA_OBJECTIVE, ...MARA_LINES, FLIGHT_OBJECTIVE, BELOW_FLIGHT, FOLLOW_OBJECTIVE, DOOR_OBJECTIVE, OUT_OBJECTIVE,
+      ...Object.values(PUT_DOWN), ...Object.values(LEAVE_ALONE),
       KEY_PROMPT, KEY_VERB, SHUT_TOAST, SELF_TALK, KEYPAD_TITLE, KEYPAD_HINT, KEY_IT, STEP_AWAY, BACK,
       ...Object.values(GUN_SCENES).flatMap((s) => s!.lines.map((l) => l.text)),
     ];

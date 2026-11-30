@@ -108,8 +108,11 @@ export interface StoryUse {
   verb: string;
 }
 
-/** The places a scene is filmed at, as a beat names them, and who stands in its crowd. */
-export type SceneSite = Partial<Record<AnchorName, Spot>> & { crowd?: readonly NpcId[] };
+/**
+ * The places a scene is filmed at, as a beat names them, and who stands in its crowd. `gone` are those of its cast who
+ * are in no frame of it: whoever the stolen gun's line shot (beats/gunLine).
+ */
+export type SceneSite = Partial<Record<AnchorName, Spot>> & { crowd?: readonly NpcId[]; gone?: readonly NpcId[] };
 
 export interface Ending {
   out: readonly NpcId[];
