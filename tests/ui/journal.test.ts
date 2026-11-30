@@ -149,7 +149,7 @@ const world = {
 } as unknown as World;
 const player = { x: 0, z: 0, yaw: 0 } as PlayerState;
 const tp: TimePoint = { day: 3, phase: 'day', t: 10 };
-const person = (name: string): PeopleRow => ({ id: 'bram', name, duty: 'Farmer', trust: 'Wary', bar: 1, special: null });
+const person = (name: string): PeopleRow => ({ id: 'bram', name, duty: 'Farmer', trust: 'Wary', bar: 1, special: null, remembered: null });
 const card = (id: string, kind: MissionCard['kind'] = 'main'): MissionCard => ({
   id, kind, stars: kind === 'warning' ? 0 : 2, title: id, what: 'Go.', where: 'Here', when: null, who: null, reward: null, at: null,
 });

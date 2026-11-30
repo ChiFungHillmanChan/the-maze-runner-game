@@ -1,10 +1,12 @@
 import { CAST, type NpcId } from '../people/cast';
 import { arrived } from '../people/lives';
 import { SPECIALS, TRUST_WORDS, hasFlag, trustLevel, type PeopleState } from '../people/state';
+import { remembers } from '../story/ids';
+import { memoryDef } from '../story/memories';
 
 // The journal's People tab (spec §12): everyone the newcomer has met, with their duty, how far they trust the
-// newcomer, and the special that trust has unlocked. The rows are worked out here, apart from the DOM, so a test can
-// read them.
+// newcomer, the special that trust has unlocked, and what they remember once their memory is back (stage 5). The rows
+// are worked out here, apart from the DOM, so a test can read them.
 
 /** One row of the People tab. */
 export interface PeopleRow {
@@ -18,6 +20,8 @@ export interface PeopleRow {
   bar: number;
   /** The label of their special once reached (special.<id>), else null. */
   special: string | null;
+  /** What they remember once their memory is back (story/ids remembers): their memory's gain, else null. */
+  remembered: string | null;
 }
 
 /** Segments in a row's trust bar. */
@@ -38,6 +42,7 @@ export function peopleRows(s: PeopleState, day: number): PeopleRow[] {
       trust: TRUST_WORDS[trustLevel(trust)],
       bar: Math.round(trust / 20),
       special: sp && hasFlag(s, `special.${d.id}`) ? sp.label : null,
+      remembered: remembers(s.story.flags, d.id) ? memoryDef(d.id).gain : null,
     };
   });
 }
@@ -63,6 +68,7 @@ export function peopleCards(doc: Document, rows: readonly PeopleRow[]): HTMLElem
     for (let i = 0; i < BAR_SEGMENTS; i++) bar.append(div(doc, i < r.bar ? 'journal-person-seg on' : 'journal-person-seg'));
     trust.append(div(doc, 'journal-person-word', r.trust));
     if (r.special) card.append(div(doc, 'journal-person-special', r.special));
+    if (r.remembered) card.append(div(doc, 'journal-person-special journal-person-memory', r.remembered));
     return card;
   });
 }

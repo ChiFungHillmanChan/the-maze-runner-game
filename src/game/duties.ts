@@ -7,6 +7,7 @@ import { worldToCell } from '../core/grid';
 import { isYard } from '../core/sectors';
 import { npcDef, type NpcId } from '../people/cast';
 import { DUTY_WITH, boardDuty, repairToday, stationSpot, type DutyId, type Repair, type StationId } from '../people/duties';
+import { perkScale } from '../people/perks';
 import { cycleSeconds, type NpcPose } from '../people/routine';
 import { MEAL_TIMES, hasFlag, specialNews, type PeopleState } from '../people/state';
 import { DutyRunner, START_STATIONS, TASKS, taskAt, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
@@ -233,7 +234,7 @@ export class DutySystem implements RunSystem {
     const def = TASKS[id], bed = bedOf(t.station);
     // On the time this frame steps to, so the beat grid and the opening grace start with the press.
     const now = this.now + f.dt;
-    const scale = hasFlag(st, 'special.ewan') ? D.sharpTools : 1;
+    const scale = (hasFlag(st, 'special.ewan') ? D.sharpTools : 1) * perkScale(id, st.story.flags);
     const refusal = this.runner.start(def, st, now, scale, bed, id === 'heal.bandage' ? patient : null);
     if (refusal) {
       this.host.notify(refusal);
