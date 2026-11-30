@@ -270,6 +270,18 @@ test('when it ends, the mark and the line go, the card names the pick, and the s
   expect(f.title.status).toBe(PEOPLE_FAILED);
 });
 
+test('busyprobe: the dev log line says each chip time\'s k, the draws a frame it was measured at, so a calibration reads it from a first start; the saved record keeps none of it', async () => {
+  const r = await testing();
+  r.flow.firstStart(() => {});
+  r.probes[0].answer([
+    { preset: 'high', ms: 17.08, gpu: true, k: 1 },
+    { preset: 'medium', ms: 5.95, gpu: true, k: 2 },
+  ]);
+  await flush();
+  expect(r.logs).toEqual(['graphics test measured: high 17.08 ms (graphics chip) (k 1), medium 5.95 ms (graphics chip) (k 2)']);
+  expect(r.graphics.settings.auto?.measured).toEqual([{ preset: 'high', ms: 17.08, gpu: true }, { preset: 'medium', ms: 5.95, gpu: true }]);
+});
+
 test('a run starting stops it: the signal aborts and the load test is cancelled', async () => {
   const r = await testing();
   r.flow.stopTests();
