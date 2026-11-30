@@ -9,7 +9,7 @@ import { completeMission } from '../missions';
 // Act 3's whisperers beat (C16, C17): overhearing the meeting, the pages the whisperers hold, and the code those pages
 // make. The listening seconds live in the beat, not in the save: they are kept through one meeting and no longer.
 
-const { range, seconds, fragments, needed } = CONFIG.OVERHEAR;
+const { range, seconds, fragments } = CONFIG.OVERHEAR;
 
 const CAUGHT_TOAST = "You caught a few words. It's in your journal.";
 const PAGE_TOAST = "A page, handed over at last. It's in your journal.";
@@ -35,12 +35,6 @@ function nextFragment(flags: Record<string, number>): number | null {
   for (let n = 1; n <= fragments; n++) if (!Object.hasOwn(flags, heard(n))) return n;
   return null;
 }
-
-const heardCount = (flags: Record<string, number>): number => {
-  let k = 0;
-  for (let n = 1; n <= fragments; n++) if (Object.hasOwn(flags, heard(n))) k++;
-  return k;
-};
 
 /** Whether a fragment was already caught on `day`. */
 const heardOn = (flags: Record<string, number>, day: number): boolean => {
@@ -93,10 +87,11 @@ export function makeWhisperBeats(): Beat[] {
           out.push({ kind: 'toast', text: CAUGHT_TOAST });
         }
       }
-      if (heardCount(flags) >= needed) {
-        // Its outcome (stage 6): `confront` once either page was confronted out of whoever held it, else `trust`.
+      // It ends once both held pages are back in your hand (stage 6), however many fragments were heard. Confronting
+      // sets `page.<id>` too. Its outcome: `confront` once either page was confronted out of whoever held it, else `trust`.
+      if (hasFlag(c.people, F.pageDace) && hasFlag(c.people, F.pageWren)) {
         const confronted = hasFlag(c.people, F.confrontDace) || hasFlag(c.people, F.confrontWren);
-        completeMission(c.people, 'whisper', c.tp.day, confronted ? 'confront' : 'trust');
+        completeMission(c.people, 'whisper', c.tp.day, confronted ? 'confront' : 'trust', c.book);
       }
     },
     hud(c) {

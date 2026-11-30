@@ -141,10 +141,21 @@ describe('storySol', () => {
   const text = s.lines.map((l) => l.text).join(' ');
 
   test('names no one and no place from a later act: the pages are told about, the holders only hinted at', () => {
-    expect(text).not.toMatch(/\b(dace|lio|wren|kit|whisperers?|sealed|socket|core|husks?|vault|exit|door)\b/i);
+    // The sealed door is the one place he names (stage 6): page 4's road in passes it, and it is no later act's.
+    expect(text).not.toMatch(/\b(dace|lio|wren|kit|whisperers?|socket|core|husks?|vault|exit)\b/i);
+    expect(text.match(/\bdoor\b/gi)).toHaveLength(1);
     expect(text).toMatch(/pages/i);
-    // It says where they went in three parts and no more: two in the camp, two behind nights, two out of reach.
+    // It says where they went in three parts and no more: two in the camp, two behind nights, two past the sealed door.
     expect(text).toMatch(/camp/i);
+  });
+
+  test('the pages are your own: in your hand, out of your coat, written on the way in (spec 5.4)', () => {
+    const at = (t: number) => s.lines.find((l) => l.t === t)?.text;
+    expect(at(4.7)).toBe('Six pages, in your own hand. You wrote them on the way in.');
+    expect(at(8.6)).toBe('I watched what came out of your coat. Nobody looks at the man who never talks.');
+    expect(text).toContain('Two you left shut away, in places that open only on certain nights.');
+    expect(text).toContain('And two past the sealed door, on the road you came in by.');
+    expect(text).not.toMatch(/that hut|under (the|those) boards|before Mara's time|socket/i);
   });
 
   test('is true on every path that plays it: Ivo home, lost or back alone, any number of pages held, the sealed door shut or open', () => {
