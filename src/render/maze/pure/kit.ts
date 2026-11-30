@@ -2,7 +2,7 @@ import { CONFIG } from '../../../config';
 import { DIRS, MID } from '../../../core/grid';
 import { SECTORS } from '../../../core/sectors';
 import { IVY_LEAF_BOX } from '../../gfx/paint/mazeCards';
-import { hash2, mix, smooth } from '../../gfx/paint/noise';
+import { mix, smooth } from '../../gfx/paint/noise';
 import { BURROW_CLEAR, IVY_REACH, IVY_STEPS, bareOn, burrowOn, ivyReachInto, wallOn, zoneOf, type MazeLayout } from './layout';
 import { stoneTint, type Rgb } from './shade';
 
@@ -166,6 +166,14 @@ const RC = new Float64Array(16);
 /** What upright, trs and card make a matrix from, in their arguments' order; and stoneEnd's answer. */
 const ARG = new Float64Array(11);
 const END = new Float64Array(1);
+/**
+ * The cell's side and the wall's height (CONFIG) and the leaf's share of its card (LEAF_BOX), read once here into plain
+ * numbers, so the update path reads no field of an object (lane kit-alloc, the house pattern of husk/pure/joints.ts). In
+ * Chrome, joints.ts' per-frame functions fell out of optimised code at their first field read of an imported object
+ * ("Insufficient type feedback for generic named access"), about 40 times a minute, and unoptimised code boxes every
+ * double; `leaves` was the one kind that read such fields, and the one the heap chase still sampled (about 10 MB a minute).
+ */
+const CELL = CONFIG.CELL, WALL_H = CONFIG.WALL_H, LEAF_W = LEAF_BOX.w, LEAF_H = LEAF_BOX.h;
 
 /** The slot of cell (cx, cz) among the (2·reach + 1)² round the eye: toroidal, so a cell keeps its slot while it is in reach. */
 export function slotOf(cx: number, cz: number, reach: number): number {
@@ -200,8 +208,8 @@ export function fillCell(
 
 /** Reads cell (cx, cz) of `l` into the scratch above: its centre, its sides' walls and limits, its ivy, whether a Husk rises there. */
 function open(l: MazeLayout, cx: number, cz: number): void {
-  cellX = (cx - MID) * CONFIG.CELL;
-  cellZ = (cz - MID) * CONFIG.CELL;
+  cellX = (cx - MID) * CELL;
+  cellZ = (cz - MID) * CELL;
   cell = cz * l.n + cx;
   seed = l.seed;
   burrow = burrowOn(l, cx, cz);
@@ -225,7 +233,7 @@ function open(l: MazeLayout, cx: number, cz: number): void {
     const ivy = l.ivy[cell * 4 + s], hangs = (ivy & 64) !== 0;
     ivyReachInto(REACH, s, l.seed, cell, DIRS[s], hangs);
     // A hanging face whose ivy ends above where any leaf could show holds none: its budget goes to the cell's other ivy.
-    const shows = !hangs || CONFIG.WALL_H - REACH[s] <= HANG_END_MAX;
+    const shows = !hangs || WALL_H - REACH[s] <= HANG_END_MAX;
     IVIED[s] = dressed && (ivy & 128) !== 0 && shows ? 1 : 0;
     iviedCount += IVIED[s];
   }
@@ -238,7 +246,14 @@ function open(l: MazeLayout, cx: number, cz: number): void {
  */
 function draws(out: Float64Array, kind: number, side: number, i: number, n: number): void {
   const at = (i << 9) | (side << 5), salt = (seed * 8 + kind) | 0;
-  for (let k = 0; k < n; k++) out[k] = hash2(cell, at | k, salt);
+  for (let k = 0; k < n; k++) {
+    // hash2(cell, at | k, salt) (gfx/paint/noise.ts), its operations written out: hash2 hands back a double, boxed
+    // wherever V8 does not inline it into this loop (Maglev, past its inlining depth: 3.5 kB a cell of tufts).
+    let h = (Math.imul(cell | 0, 0x27d4eb2d) ^ Math.imul((at | k) | 0, 0x165667b1) ^ Math.imul(salt | 0, 0x9e3779b9)) >>> 0;
+    h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+    out[k] = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
 }
 
 /** The side of the `j`-th flagged side in `flags`. */
@@ -319,7 +334,8 @@ function rocks(per: number, m: Float32Array, at: number, t: Float32Array | null)
       draws(RI, K_ROCK, s, j, 11);
       const extra = Math.abs((RI[3] + RI[4] + RI[5] - 1.5) / 1.5) * spread * 0.75;
       const along = c + ((RI[0] + RI[1] + RI[2] - 1.5) / 1.5) * spread * 1.3;
-      const size = (0.03 + 0.3 * Math.pow(RI[6], 2.4)) * (1.2 - 0.6 * Math.min(1, Math.max(0, extra / spread)));
+      const lean = extra / spread, held = lean <= 0 ? 0 : lean >= 1 ? 1 : lean; // Math.min(1, Math.max(0, lean)), written out
+      const size = (0.03 + 0.3 * Math.pow(RI[6], 2.4)) * (1.2 - 0.6 * held);
       const sy = size < ROCK_S_MAX ? size : ROCK_S_MAX;
       const sx = sy * (0.8 + 0.5 * RI[7]), sz = sy * (0.8 + 0.5 * RI[8]);
       const r = ROCK_REACH * (sx > sz ? sx : sz);
@@ -535,7 +551,7 @@ function leaves(per: number, m: Float32Array, at: number, t: Float32Array | null
     let yBot = 0.3, yTop = LEAF_TOP, end = 0;
     if (hanging) {
       // The mockup's lengths, longer ones likelier, shorter toward the curtain's edges, mapped onto the ends a leaf can show at.
-      const lo = CONFIG.WALL_H - reach > 0.3 ? CONFIG.WALL_H - reach : 0.3;
+      const lo = WALL_H - reach > 0.3 ? WALL_H - reach : 0.3;
       const short = (1 - (0.35 + 0.65 * Math.pow(RF[2], 0.4)) * taper) / HANG_SHORTEST;
       end = lo + (HANG_END_MAX - lo) * (short < 1 ? short : 1);
       yBot = end;
@@ -549,12 +565,12 @@ function leaves(per: number, m: Float32Array, at: number, t: Float32Array | null
       // The leaf: the mockup's size for its height, times LEAF_SCALE; R is how far it reaches from its origin, however it turns.
       // Its mix(0.1, 0.24, smooth(3, 18, y0)) is written out, operation for operation, so no call takes a number.
       const y0 = yBot + ((yTop - yBot) * (q + RI[0])) / nq;
-      const up = Math.min(1, Math.max(0, (y0 - 3) / (18 - 3)));
+      const rise = (y0 - 3) / (18 - 3), up = rise <= 0 ? 0 : rise >= 1 ? 1 : rise; // clamped as clamp01 does, written out
       let size = hanging
         ? (0.1 + (0.24 - 0.1) * (up * up * (3 - 2 * up))) * (0.75 + 0.5 * RI[1]) * (y0 - yBot < 1.2 ? 0.75 : 1)
         : 0.08 + 0.07 * RI[1];
       size *= LEAF_SCALE;
-      const sx = size * (0.85 + 0.3 * RI[2]), R = (sx * LEAF_BOX.w) / 2 + size * LEAF_BOX.h;
+      const sx = size * (0.85 + 0.3 * RI[2]), R = (sx * LEAF_W) / 2 + size * LEAF_H;
       if (yTop - yBot < 2 * R) continue;
       const y = y0 < yBot + R ? yBot + R : y0 > yTop - R ? yTop - R : y0;
       const sign = RI[3] < 0.5 ? -1 : 1;
@@ -563,7 +579,7 @@ function leaves(per: number, m: Float32Array, at: number, t: Float32Array | null
         : s0 + drift * (y / end) + Math.sin(y * 1.7 + k) * 0.05) + sign * size * 0.15;
       if (along - R < cLo || along + R > cHi) continue; // past the curtain's edge: drawn again
       const sw = Math.sin(y * 0.7 + ph);
-      const foot = Math.min(1, Math.max(0, (y - 0.5) / (0.3 - 0.5))); // smooth(0.5, 0.3, y), written out
+      const fall = (y - 0.5) / (0.3 - 0.5), foot = fall <= 0 ? 0 : fall >= 1 ? 1 : fall; // smooth(0.5, 0.3, y), written out
       const out = hanging ? 0.055 + 0.04 * sw * sw + 0.03 * RI[4] : PLINTH_OUT * (foot * foot * (3 - 2 * foot)) + 0.045 + 0.03 * RI[4];
       const u = (out - FACE) * INX[s] + along * ALX[s], v = (out - FACE) * INZ[s] + along * ALZ[s];
       if (burrow && !(Math.sqrt(u * u + v * v) - R >= BURROW_CLEAR)) continue; // on a burrow's mark (F-16)
@@ -608,3 +624,5 @@ function mist(per: number, m: Float32Array, at: number, t: Float32Array | null):
     }
   }
 }
+
+// ---- end of the update path ---------------------------------------------------------------------------------------------

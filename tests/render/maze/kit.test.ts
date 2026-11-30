@@ -443,15 +443,47 @@ describe('the kit\'s copies are the shapes\' and the maze\'s numbers', () => {
 
 describe('nothing is allocated on the update path', () => {
   const src = readFileSync('src/render/maze/pure/kit.ts', 'utf8');
-  const at = src.indexOf('// ---- the update path');
-  test('fillCell and everything it calls make no array, object, closure or string', () => {
+  const at = src.indexOf('// ---- the update path'), end = src.indexOf('// ---- end of the update path');
+  /** The update path's code, its comments taken out: fillCell and every function it calls. */
+  const updatePath = (): string => src.slice(at, end).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  /** The functions the update path holds, so a pin cannot pass on a slice that lost them. */
+  const FUNCTIONS = ['fillCell', 'open', 'draws', 'nth', 'upright', 'trs', 'card', 'rocks', 'stoneEnd', 'stones', 'tufts', 'plants', 'leaves', 'mist'];
+
+  test('the update path\'s two markers stand round fillCell and everything it calls', () => {
     expect(at).toBeGreaterThan(0);
-    const code = src.slice(at).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    expect(end).toBeGreaterThan(at);
+    expect(src.slice(end).replace(/\/\/.*$/gm, '').trim()).toBe(''); // nothing after it: every kind is inside
+    for (const name of FUNCTIONS) expect(updatePath(), name).toMatch(new RegExp(`\\bfunction ${name}\\(`));
+  });
+
+  test('fillCell and everything it calls make no array, object, closure or string', () => {
+    const code = updatePath();
     expect(code).toMatch(/export function fillCell\(/);
     expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind)\(|\.\.\.|\bObject\.|`|\bivyOn\(|Math\.hypot\(/);
     expect(code).not.toMatch(/\breturn\s*[[{]/);
     // No array or object literal: a `[` that is not an index, a `{` that is not a block.
     expect(code).not.toMatch(/[=(,:?]\s*\[/);
     expect(code).not.toMatch(/[=(,:?]\s*\{/);
+  });
+
+  test('the update path reads no field of CONFIG, LEAF_BOX or IVY_LEAF_BOX: the numbers it needs are consts read at load (lane kit-alloc)', () => {
+    // The house pattern (husk/pure/joints.ts): in Chrome, per-frame code fell out of optimised code at its first field
+    // read of an imported object, and unoptimised code boxes every double. `leaves` was the one kind that read such
+    // fields (CONFIG.WALL_H, LEAF_BOX.w and .h), and the one kind the 60 s heap chase still sampled.
+    const code = updatePath();
+    expect(code).toContain('function leaves(');
+    // X.y, X?.y, X['y'], and a destructure of any of them.
+    expect(code).not.toMatch(/\b(?:CONFIG|LEAF_BOX|IVY_LEAF_BOX)\s*(?:\?\.|\.|\[)|\}\s*=\s*(?:CONFIG|LEAF_BOX|IVY_LEAF_BOX)\b/);
+  });
+
+  test('the update path calls no Math.min or Math.max, and no helper that hands back a double (hash2, mix, smooth, clamp01): each is written out', () => {
+    // Measured in Node 24 with Maglev as the top tier (--no-turbofan): Math.min and Math.max took and handed back boxed
+    // numbers (about 30 bytes a clamp), and hash2 handed its draw back boxed where Maglev did not inline it (tufts: 3.5 kB
+    // a cell). Written out, at `far`: rocks went from 2.0 kB a cell to 6 bytes, tufts from 3.6 kB to 1 byte and leaves
+    // from 3.7 kB to 0.8 kB (what is left, with card's 3.4 kB, is Math.sqrt, which has no written-out form that gives
+    // the same bits). TurboFan's code made none before and none after.
+    const code = updatePath();
+    expect(code).toContain('function draws(');
+    expect(code).not.toMatch(/\bMath\.(?:min|max)\s*\(|\b(?:hash2|mix|smooth|clamp01)\s*\(/);
   });
 });
