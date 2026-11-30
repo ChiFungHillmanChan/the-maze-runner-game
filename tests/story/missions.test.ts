@@ -3,7 +3,8 @@ import { CONFIG } from '../../src/config';
 import { newPeople, setFlag } from '../../src/people/state';
 import type { EndingsBook } from '../../src/story/book';
 import { isEndingNo } from '../../src/story/endings';
-import { F, isMissionId, MISSION_IDS, mission, outcomeFlag, type MissionId, type Need } from '../../src/story/ids';
+import { F, isMissionId, MEMORY_IDS, MISSION_IDS, mission, outcomeFlag, type MissionId, type Need } from '../../src/story/ids';
+import { MEMORIES, memoryWhere } from '../../src/story/memories';
 import {
   actFor, completeMission, GRAPH, MISSIONS, missionGraph, missionOutcome, missionStatus, needFlag, needMet, OBJECTIVES,
   openMissions, rescueOutcome, type MissionDef,
@@ -19,11 +20,13 @@ const before = (id: MissionId, day: number): Record<string, number> =>
   done(day, ...MISSIONS.slice(0, MISSIONS.findIndex((m) => m.id === id)).filter((m) => m.kind === 'main').map((m) => m.id));
 
 describe('the table', () => {
-  test('MISSIONS lists MISSION_IDS in order: sixteen main, two requests, then four hidden; trailer and night1 are scenes', () => {
+  test('MISSIONS lists MISSION_IDS in order: sixteen main, two requests, 19 memories, the old camp, then five hidden; trailer and night1 are scenes', () => {
     expect(MISSIONS.map((m) => m.id)).toEqual([...MISSION_IDS]);
     expect(MISSIONS.slice(0, 16).every((m) => m.kind === 'main')).toBe(true);
     expect(MISSIONS.slice(16, 18).map((m) => m.kind)).toEqual(['request', 'request']);
-    expect(MISSIONS.slice(18).map((m) => m.kind)).toEqual(['hidden', 'hidden', 'hidden', 'hidden']);
+    expect(MISSIONS.slice(18, 37).every((m) => m.kind === 'memory')).toBe(true);
+    expect(MISSIONS[37].kind).toBe('request');
+    expect(MISSIONS.slice(38).map((m) => m.kind)).toEqual(['hidden', 'hidden', 'hidden', 'hidden', 'hidden']);
     expect(MISSION_IDS).not.toContain('forecast');
     expect(MISSIONS.filter((m) => m.scene).map((m) => m.id)).toEqual(['trailer', 'night1']);
     expect(isMissionId('rescue')).toBe(true);
@@ -32,7 +35,11 @@ describe('the table', () => {
   });
 
   // id: chapter, stars, opens, where (kind, label, at), when
-  const ROWS: Record<MissionId, [number, number, 'now' | 'morning', [string, string, string?], string | null]> = {
+  type Row = [number, number, 'now' | 'morning', [string, string, string?], string | null];
+  const ROWS: Record<MissionId, Row> = {
+    ...Object.fromEntries(MEMORIES.map((m): [MissionId, Row] => [m.id, [m.npc === 'arlo' ? 3 : 2, m.stars, 'now', ['zone', memoryWhere(m)], null]])) as Record<(typeof MEMORY_IDS)[number], Row>,
+    oldcamp: [3, 4, 'morning', ['zone', 'Zone F · against the outer wall'], null],
+    everyname: [2, 5, 'now', ['anywhere', 'The maze'], null],
     trailer: [1, 1, 'now', ['base', 'The base'], null],
     arrival: [1, 1, 'now', ['base', 'Rook, in the base'], null],
     night1: [1, 1, 'now', ['base', 'The shelter', 'shelter'], 'Tonight'],

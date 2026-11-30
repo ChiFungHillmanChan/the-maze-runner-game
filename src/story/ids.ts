@@ -31,11 +31,30 @@ export const SCENE_MOTIONS = [
 export type SceneMotion = (typeof SCENE_MOTIONS)[number];
 
 /** Props only the story puts in the world. The course posts are Phase 3's `runnerProps`. */
-export const STORY_PROPS = ['shaft', 'cage', 'stone', 'slab', 'trap', 'core', 'socket', 'timber', 'beyond', 'tube', 'husk21'] as const;
+export const STORY_PROPS = ['shaft', 'cage', 'stone', 'slab', 'trap', 'core', 'socket', 'timber', 'beyond', 'tube', 'husk21', 'keepsake'] as const;
 export type StoryPropId = (typeof STORY_PROPS)[number];
 
+/** Everyone with a memory mission (spec 6.2): the 19 others, in cast order. */
+export const MEMORY_PEOPLE = [
+  'rook', 'mara', 'ivo', 'cass', 'oren', 'pell', 'juno', 'bram', 'tamsin', 'ewan', 'fen', 'kit', 'sol', 'dace', 'lio', 'wren', 'tove',
+  'arlo', 'hollis',
+] as const satisfies readonly NpcId[];
+export type MemoryNpc = (typeof MEMORY_PEOPLE)[number];
+/** The memory missions (stage 5), `mem<npc>`, in cast order. */
+export const MEMORY_IDS = [
+  'memrook', 'memmara', 'memivo', 'memcass', 'memoren', 'mempell', 'memjuno', 'membram', 'memtamsin', 'memewan', 'memfen', 'memkit',
+  'memsol', 'memdace', 'memlio', 'memwren', 'memtove', 'memarlo', 'memhollis',
+] as const;
+export type MemoryId = (typeof MEMORY_IDS)[number];
+export const memoryId = (npc: MemoryNpc): MemoryId => `mem${npc}`;
+/** Set the day `npc` asked for their memory. */
+export const askFlag = (npc: MemoryNpc): string => `ask.${npc}`;
+/** Set the day a fragment (or the old camp's bundle) was picked up. */
+export const heldFlag = (key: MemoryNpc | 'oldcamp'): string => `held.${key}`;
+
 /**
- * The missions, in graph order: the story's sixteen, then the two newcomer requests, then the four hidden ones. A
+ * The missions, in graph order: the story's sixteen, then the two newcomer requests, the nineteen memories and Hollis's
+ * old camp, then the five hidden ones. A
  * mission is done when its flag, `mission(id)`, is set; a mission with outcomes also sets `outcomeFlag(id, outcome)`
  * beside it.
  */
@@ -44,8 +63,10 @@ export const MISSION_IDS = [
   'council', 'final', 'end',
   // The newcomer requests: open once the newcomer has come (`flag:came.<id>`).
   'meettove', 'meetarlo',
+  // The memory missions (stage 5): open once their person has asked (`flag:ask.<npc>`). Then Hollis's old camp.
+  ...MEMORY_IDS, 'oldcamp',
   // The hidden missions (spec 9.6): never open, done the step their deed happens.
-  'allnight', 'unseen', 'quickfeet', 'earlyout',
+  'allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname',
 ] as const;
 export type MissionId = (typeof MISSION_IDS)[number];
 
@@ -93,6 +114,11 @@ export const F = {
 export const heard = (n: number): string => `heard.${n}`;
 /** A mission's done flag. */
 export const mission = (id: MissionId): string => `m.${id}`;
+
+/** Whether `npc` has their memory back: their memory mission is done. Stages 8, 9 and 10 gate their systems on it. */
+export function remembers(flags: Readonly<Record<string, number>>, npc: MemoryNpc): boolean {
+  return Object.hasOwn(flags, mission(memoryId(npc)));
+}
 
 /** What each person's script must offer: a flag the talk sets, or a signal it sends. */
 export const TALK_SETS: Partial<Record<NpcId, readonly (string | { signal: StorySignal })[]>> = {

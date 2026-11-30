@@ -7,7 +7,8 @@ import { propLooks } from './cutscene/propLooks';
 import { glowMaterial, mergeParts, part, partsMaterial, type Part } from './props';
 
 // The props only the story puts in the world (spec §7): the stone over Ivo, the cache's slab, the fire trap, the Husk's
-// core and its socket, the timber wedged in a gate, and Ivo's map tube. The story names them and their state each frame through
+// core and its socket, the timber wedged in a gate, Ivo's map tube, and the keepsakes (a memory lying in the maze, in one of
+// four shapes, with a warm glow; stage 5). The story names them and their state each frame through
 // `apply`; each is built the first time it is shown, from a few merged parts (one draw), and kept. A prop the story
 // leaves out is hidden, so with no story props the world is exactly what it was. The shaft and cage (render/shaft)
 // and the world beyond the exit (render/beyond) are not drawn here.
@@ -17,7 +18,7 @@ import { glowMaterial, mergeParts, part, partsMaterial, type Part } from './prop
 // does; the slab and the timber run across the corridor along +x, so their yaw is the corridor's, and the way
 // through is +z.
 
-type Kind = 'stone' | 'slab' | 'trap' | 'core' | 'socket' | 'timber' | 'tube';
+type Kind = 'stone' | 'slab' | 'trap' | 'core' | 'socket' | 'timber' | 'tube' | 'keepsake';
 
 /** A soft glow laid over a prop: a pair of crossed light planes `size` m across, `y` up, in `color` at `opacity`. */
 interface Glow {
@@ -200,6 +201,42 @@ const tubeParts = (): Part[] => {
   ];
 };
 
+/**
+ * A keepsake: one person's memory lying in the maze (stage 5's fragments), in one of four shapes, each built round the
+ * origin on the floor. Not twenty models: the prompt's text names the thing. Their own colours on the plain material, as
+ * the tube's; all four share one glow, warm and low, so a memory reads at night without a light of its own.
+ */
+const KEEPSAKE_GLOW: Glow = { size: 0.9, y: 0.3, color: 0xffd98a, opacity: 0.45 };
+const BRASS = 0xb08d3a;
+const CLOTH = 0x5e5446;
+const ROD = 0x8a7a5e;
+const GRIP = 0x2e2620;
+const BOARD = 0x8a3a2a;
+const CANVAS = 0x7a6a4a;
+/** Small: a brass lump 0.16 × 0.1 × 0.12 m on a folded cloth 0.36 × 0.02 × 0.3 m. */
+const keepsakeSmall = (): Part[] => [
+  part(box(0.36, 0.02, 0.3), CLOTH, [0, 0.01, 0], [0, 0.2, 0]),
+  part(new THREE.IcosahedronGeometry(0.5, 1), BRASS, [0, 0.02 + 0.05, 0], [0, 0.4, 0], [0.16, 0.1, 0.12]),
+];
+/** Long: a rod 0.8 m long and 0.03 m in radius, lying along x, with a darker grip over its last 0.22 m; the grip rests on the floor. */
+const KEEPSAKE_ROD = 0.8;
+const KEEPSAKE_ROD_R = 0.03;
+const KEEPSAKE_GRIP_R = 0.036;
+const keepsakeLong = (): Part[] => [
+  log(KEEPSAKE_ROD, KEEPSAKE_ROD_R, ROD, 0, KEEPSAKE_GRIP_R, 0),
+  log(0.22, KEEPSAKE_GRIP_R, GRIP, KEEPSAKE_ROD / 2 - 0.11, KEEPSAKE_GRIP_R, 0),
+];
+/** Flat: a board 0.6 × 0.03 × 0.4 m, red-brown, lying flat. */
+const keepsakeFlat = (): Part[] => [part(box(0.6, 0.03, 0.4), BOARD, [0, 0.015, 0])];
+/** Bulky: a canvas box 0.38 × 0.28 × 0.26 m, with a strap over it from front to back, and its buckle. */
+const keepsakeBulky = (): Part[] => [
+  part(box(0.38, 0.28, 0.26), CANVAS, [0, 0.14, 0]),
+  part(box(0.05, 0.012, 0.28), LEATHER_DARK, [0.08, 0.286, 0]),
+  part(box(0.05, 0.28, 0.012), LEATHER_DARK, [0.08, 0.14, 0.136]),
+  part(box(0.05, 0.28, 0.012), LEATHER_DARK, [0.08, 0.14, -0.136]),
+  part(box(0.06, 0.04, 0.016), BUCKLE, [0.08, 0.2, 0.142]),
+];
+
 /** Every look, by prop and state. A `*` serves any state the story names that has no look of its own; a prop with none shows nothing in an unknown state. */
 const LOOKS: Record<Kind, Record<string, Look>> = {
   stone: { '*': { parts: stoneParts } },
@@ -217,6 +254,12 @@ const LOOKS: Record<Kind, Record<string, Look>> = {
   socket: { '*': { parts: socketParts } },
   timber: { '*': { parts: timberParts } },
   tube: { lying: { parts: tubeParts } },
+  keepsake: {
+    small: { parts: keepsakeSmall, glow: KEEPSAKE_GLOW },
+    long: { parts: keepsakeLong, glow: KEEPSAKE_GLOW },
+    flat: { parts: keepsakeFlat, glow: KEEPSAKE_GLOW },
+    bulky: { parts: keepsakeBulky, glow: KEEPSAKE_GLOW },
+  },
 };
 
 const isKind = (id: string): id is Kind => Object.hasOwn(LOOKS, id);
@@ -369,8 +412,8 @@ export class StoryPropsView {
     e.body.geometry = geo;
     // Each show, from the state: one entry runs the trap set, lit, burnt (bark, its parts, bark). A swap between
     // programs the build compiled compiles nothing.
-    // The tube's leather is its own colours on the plain material: it wears none of look C's sets.
-    e.body.material = (kind === 'tube' ? null : this.looks.body(kind, p.state)) ?? (kind === 'core' ? this.coreMaterial : this.plain);
+    // The tube's leather and the keepsakes are their own colours on the plain material: they wear none of look C's sets.
+    e.body.material = (kind === 'tube' || kind === 'keepsake' ? null : this.looks.body(kind, p.state)) ?? (kind === 'core' ? this.coreMaterial : this.plain);
     e.body.position.set(0, look.y ?? 0, look.z ?? 0);
     e.group.position.set(p.x, 0, p.z);
     e.group.rotation.y = p.yaw;

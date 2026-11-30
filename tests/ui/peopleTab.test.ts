@@ -15,8 +15,8 @@ test('lists only the people met, present, in cast order, with their trust word a
   st.trust.bram = 52;
   const rows = peopleRows(st, 5);
   expect(rows.map((r) => r.id)).toEqual(['bram', 'fen']);
-  expect(rows[0]).toEqual({ id: 'bram', name: 'Bram', duty: 'Farmer and woodcutter', trust: 'Trusts you', bar: 3, special: null });
-  expect(rows[1]).toEqual({ id: 'fen', name: 'Fen', duty: 'Herder', trust: TRUST_WORDS[0], bar: 0, special: null });
+  expect(rows[0]).toEqual({ id: 'bram', name: 'Bram', duty: 'Farmer and woodcutter', trust: 'Trusts you', bar: 3, special: null, remembered: null });
+  expect(rows[1]).toEqual({ id: 'fen', name: 'Fen', duty: 'Herder', trust: TRUST_WORDS[0], bar: 0, special: null, remembered: null });
 
   // A newcomer is listed only from the day she came (came.<id>), even with her met flag set (a hand-edited save).
   setFlag(st, 'met.tove', 12);
@@ -46,6 +46,35 @@ test('lists only the people met, present, in cast order, with their trust word a
   for (const d of CAST) setFlag(st, `met.${d.id}`, 1);
   setFlag(st, cameFlag('arlo'), 34);
   expect(peopleRows(st, 40).map((r) => r.id)).toEqual(CAST.map((d) => d.id));
+});
+
+test('a person who remembers shows what came back, on the row and the card (stage 5)', () => {
+  const st = livePeople(newPeople());
+  setFlag(st, 'met.tamsin', 1);
+  setFlag(st, 'met.bram', 1);
+  expect(peopleRows(st, 5).map((r) => r.remembered)).toEqual([null, null]);
+  setFlag(st, 'm.memtamsin', 4);
+  const rows = peopleRows(st, 5);
+  expect(rows.find((r) => r.id === 'tamsin')!.remembered).toBe('Every pot makes one more meal.');
+  expect(rows.find((r) => r.id === 'bram')!.remembered).toBeNull();
+  interface El { className: string; textContent: string; kids: El[] }
+  const doc = {
+    createElement: () => {
+      const e: El = { className: '', textContent: '', kids: [] };
+      return Object.assign(e, {
+        setAttribute: () => {},
+        appendChild: (c: El) => (e.kids.push(c), c),
+        append: (...cs: El[]) => void e.kids.push(...cs),
+      });
+    },
+  } as unknown as Document;
+  const cards = peopleCards(doc, rows) as unknown as El[];
+  const memory = (c: El) => c.kids.filter((k) => k.className.split(' ').includes('journal-person-memory'));
+  const tamsin = cards[rows.findIndex((r) => r.id === 'tamsin')];
+  expect(memory(tamsin).map((k) => [k.className, k.textContent])).toEqual([
+    ['journal-person-special journal-person-memory', 'Every pot makes one more meal.'],
+  ]);
+  expect(memory(cards[rows.findIndex((r) => r.id === 'bram')])).toEqual([]);
 });
 
 test("personInitial is the name's first letter, upper case", () => {

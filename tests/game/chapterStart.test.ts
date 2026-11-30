@@ -87,6 +87,11 @@ describe.each([1, 2, 3, 4] as ChapterNo[])('chapter %i', (ch) => {
 
   test('holds no feat (Review Focus 4)', () => {
     const flags = chapterSave(ch, SEED).people.story.flags;
-    for (const id of ['allnight', 'unseen', 'quickfeet', 'earlyout'] as const) expect(flags[mission(id)], id).toBeUndefined();
+    for (const id of ['allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname'] as const) expect(flags[mission(id)], id).toBeUndefined();
+  });
+
+  test('holds no memory: nobody has asked, nothing is held, no memory mission is done (stage 5)', () => {
+    const flags = chapterSave(ch, 7).people.story.flags;
+    expect(Object.keys(flags).filter((f) => /^(ask\.|held\.|m\.mem|m\.everyname)/.test(f))).toEqual([]);
   });
 });

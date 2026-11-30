@@ -94,6 +94,13 @@ describe('missionBoard', () => {
     expect(ids(missionBoard(input({}, 1), graph).requests)).toEqual(['place']);
   });
 
+  test('memory cards are requests, in graph order, three at most (stage 5)', () => {
+    const flags = { ...before('rescue', 3), 'ask.rook': 4, 'ask.mara': 4, 'ask.ivo': 4, 'ask.cass': 4 };
+    const v = missionBoard(input(flags, 5));
+    expect(ids(v.requests)).toEqual(['memrook', 'memmara', 'memivo']);
+    expect(v.requests[0]).toMatchObject({ kind: 'memory', who: 'Rook', reward: "Rook can keep the peace when the base can't agree." });
+  });
+
   test('hidden missions are never on the board, done or not', () => {
     const hidden = new Set<string>(MISSIONS.filter((m) => m.kind === 'hidden').map((m) => m.id));
     const flags = { ...W5, ...done(5, 'allnight', 'quickfeet') };
@@ -148,7 +155,7 @@ describe('missionsTab', () => {
     expect(ids(tab.done)).not.toContain('night1');
   });
 
-  test('hidden rows: none until one is done, then all four in graph order', () => {
+  test('hidden rows: none until one is done, then all five in graph order', () => {
     expect(missionsTab(missionBoard(input(W5, 6)), W5).hidden).toEqual([]);
     const flags = { ...W5, ...done(5, 'allnight') };
     const tab = missionsTab(missionBoard(input(flags, 6)), flags);
@@ -157,6 +164,7 @@ describe('missionsTab', () => {
       { id: 'unseen', title: '???', text: def('unseen').hint, done: false },
       { id: 'quickfeet', title: '???', text: def('quickfeet').hint, done: false },
       { id: 'earlyout', title: '???', text: def('earlyout').hint, done: false },
+      { id: 'everyname', title: '???', text: 'Everyone here lost something out there.', done: false },
     ]);
     expect(ids(tab.done)).not.toContain('allnight');
   });

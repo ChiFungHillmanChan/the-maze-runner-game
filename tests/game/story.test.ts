@@ -297,6 +297,22 @@ test("story inputs from a frame, Phase 3's slams and test results among them, re
   expect(r.runnerSys.canOfferTest(r.tp)).toBe(true);
 });
 
+test("stage 5: the beats' context carries the endings book, and a talk's close reaches the beats on the next step, once", () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  const book = { 12: { firstDay: 5, times: 1 } };
+  r.parts.book = () => book;
+  expect(buildCtx(r.parts, r.story, 0).book).toBe(book);
+  r.step();
+  expect(r.crowd.talkTo('bram')).toBe(true);
+  r.crowd.endTalk();
+  expect(p.heard).toHaveLength(1); // it waits for the step
+  r.step();
+  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'bram' }]);
+  r.step();
+  expect(p.heard.at(-1)).toEqual([]); // once
+});
+
 test('a dawn runs the beats at once on what was already queued, then the dawn, in one batch: nothing is lost or put after it', () => {
   const p = probe();
   const r = rig({ beats: [p.beat] });

@@ -7,7 +7,9 @@ import { makeFinalBeats } from './final';
 import { makeFireBeats } from './fire';
 import { twentyFirstBeat } from './husks';
 import { maptubeBeat } from './maptube';
+import { memoriesBeat } from './memories';
 import { newcomersBeat } from './newcomers';
+import { oldCampBeat } from './oldcamp';
 import { makeOpeningBeats } from './opening';
 import { makeRescueBeats } from './rescue';
 import { makeWhisperBeats } from './whisper';
@@ -16,7 +18,7 @@ import { makeWhisperBeats } from './whisper';
 export function makeBeats(): Beat[] {
   return [
     ...makeOpeningBeats(), ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(), countBeat(), twentyFirstBeat(), ...makeWhisperBeats(),
-    ...makeFireBeats(), ...makeFinalBeats(), ...makeFeatBeats(),
+    ...makeFireBeats(), ...makeFinalBeats(), memoriesBeat(), oldCampBeat(), ...makeFeatBeats(),
   ];
 }
 

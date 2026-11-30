@@ -1,8 +1,10 @@
 import { expect, test } from 'vitest';
+import { CAST } from '../../src/people/cast';
 import { isFlagName } from '../../src/people/state';
 import { CLIP_NAMES } from '../../src/render/characters';
 import {
-  F, GATE_PAIRS, GATE_SCENES, heard, MISSION_IDS, mission, SCENE_IDS, SCENE_MOTIONS, STORY_PROPS, STORY_SOUNDS, TALK_SETS, type Need,
+  askFlag, F, GATE_PAIRS, GATE_SCENES, heard, heldFlag, MEMORY_IDS, MEMORY_PEOPLE, memoryId, MISSION_IDS, mission, remembers,
+  SCENE_IDS, SCENE_MOTIONS, STORY_PROPS, STORY_SOUNDS, TALK_SETS, type Need,
 } from '../../src/story/ids';
 
 test('SCENE_MOTIONS equals the keys of CLIP_NAMES', () => {
@@ -50,7 +52,8 @@ test('stage 3: the missions in graph order, flag needs, Ivo hurt and the map tub
     'trailer', 'arrival', 'night1', 'place', 'test', 'firstrun', 'rescue', 'maptube', 'whisper', 'ready', 'kill', 'code', 'exit',
     'council', 'final', 'end',
     'meettove', 'meetarlo',
-    'allnight', 'unseen', 'quickfeet', 'earlyout',
+    ...MEMORY_IDS, 'oldcamp',
+    'allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname',
   ]);
   const need: Need = 'flag:came.tove';
   expect(need).toBe('flag:came.tove');
@@ -61,4 +64,21 @@ test('stage 3: the missions in graph order, flag needs, Ivo hurt and the map tub
 test('stage 4: the glow\'s drone among the story\'s own sounds, and the twenty-first\'s prop', () => {
   expect(STORY_SOUNDS.indexOf('glow')).toBe(STORY_SOUNDS.indexOf('swing') + 1);
   expect(STORY_PROPS).toContain('husk21');
+});
+
+test('stage 5: the memory ids, their flags, remembers, and the keepsake prop', () => {
+  expect([...MEMORY_PEOPLE]).toEqual(CAST.map((d) => d.id));
+  expect([...MEMORY_IDS]).toEqual(MEMORY_PEOPLE.map(memoryId));
+  expect(memoryId('tamsin')).toBe('memtamsin');
+  expect(askFlag('tamsin')).toBe('ask.tamsin');
+  expect(heldFlag('oldcamp')).toBe('held.oldcamp');
+  for (const npc of MEMORY_PEOPLE) for (const f of [askFlag(npc), heldFlag(npc)]) expect(isFlagName(f), f).toBe(true);
+  expect(isFlagName(heldFlag('oldcamp'))).toBe(true);
+  expect(remembers({}, 'lio')).toBe(false);
+  expect(remembers({ 'm.memlio': 9 }, 'lio')).toBe(true);
+  expect(MISSION_IDS).toHaveLength(43);
+  expect(MISSION_IDS.slice(18, 37)).toEqual([...MEMORY_IDS]);
+  expect(MISSION_IDS[37]).toBe('oldcamp');
+  expect(MISSION_IDS.slice(-5)).toEqual(['allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname']);
+  expect(STORY_PROPS).toContain('keepsake');
 });

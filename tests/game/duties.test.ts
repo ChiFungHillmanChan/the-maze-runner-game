@@ -367,6 +367,21 @@ describe('the other five duties in the base (Task 11)', () => {
     expect(startAt(well, 'hearth')).toBeDefined();
   });
 
+  test("Juno remembered: the healer's tasks start at 0.75 of their counts, with Ewan's sharp tools 0.5625", () => {
+    const first = (flags: string[]) => {
+      const r = rig(2, [lying('bram')]);
+      for (const f of flags) setFlag(r.people, f, 1);
+      r.stand('healerDoor');
+      r.frame({ interact: true }, 'duty', 'healerDoor');
+      expect(r.sys.runner.run!.def.id).toBe('heal.bandage');
+      return r.sys.runner.run!.target;
+    };
+    expect(TASKS['heal.bandage'].steps[0].count).toBe(100);
+    expect(first([])).toBe(100);
+    expect(first(['m.memjuno'])).toBe(75);
+    expect(first(['m.memjuno', 'special.ewan'])).toBe(56);
+  });
+
   test('felling a tree: logs in, one more felled (base life draws its stump), and the next tree offered', () => {
     const r = rig(2);
     r.frame({}, null);

@@ -22,8 +22,8 @@ import { applyTrust, livePeople, peopleAtDawn, setFlag, type PeopleState, type S
 import { TalkSession, applyEffects, offers, openTalk, type TalkCtx } from '../../src/people/talk';
 import type { Ending, HuskView, StageCall, StoryCtx, StoryCue, StoryInput, StoryPlayer, StoryUseKind } from '../../src/story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
-import { MISSION_IDS, mission, type MissionId, type SceneId, type StorySignal } from '../../src/story/ids';
 import type { EndingsBook } from '../../src/story/book';
+import { MISSION_IDS, mission, type MissionId, type SceneId, type StorySignal } from '../../src/story/ids';
 import { actFor, openMissions, rescueOutcome } from '../../src/story/missions';
 import { copyStory, newStory, type StorySave } from '../../src/story/state';
 import { offerTest } from '../../src/story/testHooks';
@@ -84,7 +84,7 @@ export class StoryRig {
   /** The player: where they stand and how. Their cell and whether they are in the base follow from x and z. */
   readonly player = { x: 0, z: 0, yaw: 0, crouched: false, sprinting: false, hidden: false };
   husks: HuskView[] = [];
-  /** The browser's endings book the beats read (StoryCtx.book): empty unless a test fills it. */
+  /** The browser's endings book the beats read (StoryCtx.book) and GameHooks.book hands the missions whose needs name an ending: empty unless a test fills it. */
   book: EndingsBook = {};
   /** The save a death reloads: the latest dawn's, or the final run's from its start. */
   latest!: SaveData;
@@ -456,7 +456,7 @@ export class StoryRig {
     this.husks = [];
     this.latest = dawnSave(this.seed, cycle, this.run, this.player, this.seen0(), this.people, this.runner, this.story);
     this.saves.set(cycle, this.latest);
-    this.dawns.push({ day: cycle + 1, open: openMissions(this.people.story.flags, cycle + 1) });
+    this.dawns.push({ day: cycle + 1, open: openMissions(this.people.story.flags, cycle + 1, this.book) });
   }
 
   private pell(day: number): void {

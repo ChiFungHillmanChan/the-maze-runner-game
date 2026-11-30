@@ -507,3 +507,28 @@ describe('the task table', () => {
     expect(taskAt('fellTree', st, 5, false)).toBeNull();
   });
 });
+
+describe('the remembered perks at a task\'s end (stage 5)', () => {
+  /** Plays `id` through from fresh stores with `flags` set, and returns the stores' change. */
+  const done = (id: TaskId, flags: Record<string, number>): Stores => {
+    const st = fresh();
+    Object.assign(st.stores, { crops: 10, meals: 0, logs: 0, cloth: 0 });
+    for (const [k, v] of Object.entries(flags)) setFlag(st, k, v);
+    const before = { ...st.stores };
+    const r = new DutyRunner();
+    expect(r.start(TASKS[id], st, START, 1, null)).toBeNull();
+    expect(play(r, st, 2, [], START)).toBe('done');
+    return Object.fromEntries(Object.entries(st.stores).map(([k, v]) => [k, v - before[k as keyof Stores]])) as unknown as Stores;
+  };
+
+  test("Tamsin's meal, Bram's logs and Arlo's cloth, each only once they remember", () => {
+    expect(done('cook.meal', {}).meals).toBe(4);
+    expect(done('cook.meal', { 'm.memtamsin': 1 }).meals).toBe(5);
+    expect(done('wood.fell', {}).logs).toBe(4);
+    expect(done('wood.fell', { 'm.membram': 1 }).logs).toBe(6);
+    expect(done('herd.feed', {}).cloth).toBe(0);
+    expect(done('herd.feed', { 'm.memarlo': 1 }).cloth).toBe(1);
+    // Someone else's memory gives nothing here.
+    expect(done('cook.meal', { 'm.membram': 1 }).meals).toBe(4);
+  });
+});

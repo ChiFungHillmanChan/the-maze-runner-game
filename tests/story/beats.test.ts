@@ -82,3 +82,7 @@ test('stage 4: the twenty-first follows the count', () => {
   const ids = makeBeats().map((b) => b.id);
   expect(ids.slice(ids.indexOf('count'), ids.indexOf('count') + 2)).toEqual(['count', 'twentyfirst']);
 });
+
+test('stage 5: the memories and the old camp step just before the feats, last of all', () => {
+  expect(makeBeats().map((b) => b.id).slice(-3)).toEqual(['memories', 'oldcamp', 'feats']);
+});

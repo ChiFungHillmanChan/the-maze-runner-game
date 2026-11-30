@@ -62,7 +62,12 @@ export interface StoryCtx {
   book: EndingsBook;
 }
 
-export type StoryUseKind = 'cache' | 'trapSet' | 'trapLight' | 'coreTake' | 'socket' | 'swing' | 'tubeTake' | 'tubeGive' | 'twentyfirst';
+export type StoryUseKind =
+  | 'cache' | 'trapSet' | 'trapLight' | 'coreTake' | 'socket' | 'swing' | 'tubeTake' | 'tubeGive'
+  // Stage 4: looking at the twenty-first at the dusk count.
+  | 'twentyfirst'
+  // Stage 5: a memory picked up and given back, and Hollis's bundle from the old camp.
+  | 'memoryTake' | 'memoryGive' | 'campTake' | 'campGive';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }
