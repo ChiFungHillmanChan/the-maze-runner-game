@@ -5,7 +5,7 @@ import type { MusicFrame } from '../../src/audio/musicDirector';
 import { PieceLoader, armWhenReady } from '../../src/audio/musicLoader';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { loadSlot, saveBook, saveSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
+import { loadBook, loadSlot, saveBook, saveSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
 import { SECTOR_OF_CELL, isYard } from '../../src/core/sectors';
 import { sessionBook } from '../../src/game/endingsSession';
 import { Game, MUSIC_ARM_AFTER, type GameOptions } from '../../src/game/Game';
@@ -28,7 +28,7 @@ import { suggestName } from '../../src/story/names';
 import { newStory } from '../../src/story/state';
 import type { EndingsBook, ReachedEnding } from '../../src/story/book';
 import { endingTitle, type EndingNo } from '../../src/story/endings';
-import { OWN_HUSK, huskOf } from '../../src/people/husks';
+import { OWN_HUSK, huskOf, type HuskOwner } from '../../src/people/husks';
 import { burntFlag } from '../../src/people/breakables';
 import { BURN_SECONDS } from '../../src/game/breaks';
 import { TRUCK_HOME, YARD_EDGE, jamPose, seatOf, shutOutSpot, type TruckPose } from '../../src/core/truck';
@@ -41,7 +41,9 @@ import { afterMovie } from '../../src/game/endingMovies';
 import { CLIMB_UP, GO_DOWN_ROOTS, OIL_OUT, SHOOT_HEART, burrowBeat } from '../../src/story/beats/burrow';
 import { OIL_SECONDS, burrowStart, heartSpot, isBelow, mouthAt, upSpot } from '../../src/story/burrow';
 import { newDeep } from '../../src/story/deep';
-import { exitSites } from '../../src/story/exitStand';
+import { exitSites, standLayout } from '../../src/story/exitStand';
+import { makeExitBeats } from '../../src/story/beats/exit';
+import { heldLine, peopleCards, peopleRows } from '../../src/ui/peopleTab';
 import { catchSite, movieSite } from '../../src/story/movies';
 import { canvasClickLocks } from '../../src/game/pause';
 import type { StoryParts } from '../../src/game/storyHost';
@@ -55,6 +57,7 @@ import { controlsShown } from '../../src/game/touch';
 import { GUN_RECOIL, type ShotTarget } from '../../src/story/gun';
 import { FIRE_HINT } from '../../src/ui/gunHud';
 import { GLOW_NAME } from '../../src/render/husk/glowLayer';
+import { GLOW, glowStart } from '../../src/core/glow';
 import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
 import { boardHeading } from '../../src/ui/missionBoard';
@@ -541,6 +544,8 @@ function rig(over: {
   const endings: { n: EndingNo; day: number }[] = [], deathEndings: (ReachedEnding | null)[] = [];
   /** The browser's endings book: ending 9 alone, unless the test brings its own (an ending not in it plays its movie first: stage 10). */
   const book: EndingsBook = over.book ?? { 9: { firstDay: 5, times: 1 } };
+  /** Whose Husks the run told the session were shot at the exit (onFreed), in order. */
+  const freed: HuskOwner[] = [];
   const writes = (): number => kv.writes;
   const own = {
     capabilities: { getMaxAnisotropy: () => 1 }, domElement: { ownerDocument: {} }, compile() {}, render() {},
@@ -583,6 +588,7 @@ function rig(over: {
         return over.first ?? true;
       },
       book: () => book,
+      onFreed: (who: HuskOwner) => void freed.push(who),
       ...over.hooks, // a test's own, in place of these (GM-4: the session's book)
     },
   } as unknown as GameOptions;
@@ -596,7 +602,7 @@ function rig(over: {
   game.start();
   return {
     game, tick, writes, kv, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last, graphics, renderer, ended, deaths, endings, deathEndings,
-    book,
+    book, freed,
   };
 }
 
@@ -2610,6 +2616,138 @@ describe('stage 6, Task 9: the root walls, the box and the stand join the run', 
     cues.push({ kind: 'huskDown', id: 4 });
     r.tick();
     expect(g.night.standingCount).toBe(19);
+  });
+
+  test("a freed cue tells the session whose Husk was shot at the exit, and the journal is handed the book as it then stands (SP-3)", () => {
+    const { r, cues } = cueRig();
+    const books = r.ui.journal.books.length;
+    cues.push({ kind: 'freed', who: 'cass' }, { kind: 'freed', who: 'you' });
+    r.tick();
+    expect(r.freed).toEqual(['cass', 'you']);
+    expect(r.ui.journal.books).toHaveLength(books + 2);
+    expect(r.ui.journal.books.at(-1)).toBe(r.book);
+    // Once a cue: nothing more is told on the frames after.
+    r.tick();
+    expect(r.freed).toEqual(['cass', 'you']);
+  });
+
+  /**
+   * The exit's own beats in a run, brought to the stand: the night is tonight's, dusk finds you in the base, the door
+   * opens, and the ending's scene hands you the gun. The scenes are not filmed: the test ends each by hand, as the
+   * cutscene player does when one is over.
+   */
+  const standRig = (over: Parameters<typeof rig>[0] = {}, day = 1) => {
+    fakes.story.make = () => makeExitBeats();
+    const r = rig(over), g = r.game;
+    filmed(r); // the lines said at the stand go up on the scene overlay's strip, which is DOM
+    for (const id of ['code', 'exit', 'box', 'council'] as const) setFlag(g.people, mission(id), 1);
+    g.story.final = { day, live: false, column: [], taken: [] };
+    r.tick(0);
+    vi.spyOn(g.cutscene, 'play').mockImplementation(() => {});
+    g.clock.jumpTo({ day, phase: 'dusk', t: 1 });
+    r.tick();
+    expect(g.story.final.live).toBe(true);
+    g.cutscene.onDone!('finalStart', false, []);
+    r.tick();
+    g.storySystem.panel('win');
+    r.tick();
+    g.cutscene.onDone!('ending', false, []);
+    r.tick();
+    r.tick();
+    expect(g.storySystem.rules().armed).toBe(true);
+    const column = g.story.final.column;
+    const layout = standLayout(g.world.exit, g.seed, [OWN_HUSK, ...column.map((id) => huskOf(id))].sort((a, b) => a - b), column);
+    /** One shot from the stand at Husk `id`, chest high, and the step that hears it. */
+    const shoot = (id: number): void => {
+      const h = layout.husks.find((q) => q.id === id)!;
+      const dx = h.x - g.player.x, dz = h.z - g.player.z;
+      Object.assign(g.player, { yaw: Math.atan2(dx, -dz), pitch: Math.atan2(1.2 - CONFIG.PLAYER.eye, Math.hypot(dx, dz)) });
+      r.input.next = { fire: true };
+      r.tick();
+      r.tick();
+    };
+    return { r, g, layout, shoot };
+  };
+
+  test("a Husk hit at the exit's stand reaches the session's book in that step, and its person's People card then shows what it held (SP-3)", () => {
+    const kv = memoryKv();
+    const session = sessionBook(kv);
+    const { r, g, layout, shoot } = standRig({ kv, hooks: { book: () => session.get(), onFreed: (who) => session.freed(who) } });
+    expect(g.night.standingCount).toBe(layout.husks.length);
+    expect(session.get().freed).toBeUndefined();
+    interface El { className: string; textContent: string; kids: El[] }
+    const doc = {
+      createElement: () => {
+        const e: El = { className: '', textContent: '', kids: [] };
+        return Object.assign(e, { setAttribute: () => {}, appendChild: (c: El) => (e.kids.push(c), c), append: (...cs: El[]) => void e.kids.push(...cs) });
+      },
+    } as unknown as Document;
+    /** The held lines on the People tab's cards, drawn from the book the journal was last handed. */
+    const held = (): string[] => {
+      const book = r.ui.journal.books.at(-1) as EndingsBook;
+      const cards = peopleCards(doc, peopleRows(g.people, 1), book.freed) as unknown as El[];
+      return cards.flatMap((c) => c.kids.filter((k) => k.className.includes('journal-person-held')).map((k) => k.textContent));
+    };
+    for (const id of ['cass', 'rook'] as const) setFlag(g.people, `met.${id}`, 1);
+    expect(held()).toEqual([]); // never before a Husk is shot
+
+    shoot(huskOf('cass'));
+    expect(g.night.standingCount).toBe(layout.husks.length - 1);
+    expect(session.get().freed).toEqual(['cass']);
+    expect(loadBook(kv).freed).toEqual(['cass']); // written through: a quit mid-stand keeps it
+    expect(r.ui.journal.books.at(-1)).toBe(session.get());
+    expect(held()).toEqual([heldLine('cass')]); // hers, and nobody else's
+
+    shoot(OWN_HUSK);
+    expect(session.get().freed).toEqual(['you', 'cass']);
+    expect(held()).toEqual([heldLine('cass'), heldLine('you')]);
+    // A New Game on the same browser: the book is the session's, so the cards still have them.
+    expect(sessionBook(kv).get().freed).toEqual(['you', 'cass']);
+  });
+
+  // RN-6: the glow draws the night's Husks, and the exit's twenty are stood, not the night's: a glow at the stand said
+  // "The roots are glowing." and droned while the twenty in front of you stayed dark. So none starts while any stands.
+  test("no glow starts while the exit's stand is up; on the same night with no stand it shows as ever (RN-6)", () => {
+    const SEED = 5; // the rig's
+    const day = Array.from({ length: 80 }, (_, i) => i + 1).find((d) => glowStart(SEED, d) !== null)!;
+    const inGlow = night(day, glowStart(SEED, day)! + GLOW.fadeIn + 1);
+    /** An audio engine that keeps each frame's word to the glow's drone: its level, and whether it is hushed. */
+    const listen = () => {
+      const drone: [level: number, hushed: boolean][] = [];
+      const audio = new Proxy({}, { get: (_t, key) => (key === 'glow' ? (level: number, hushed: boolean) => void drone.push([level, hushed]) : () => {}) });
+      return { drone, audio };
+    };
+    const glowOf = (r: ReturnType<typeof rig>) => (r.ui as unknown as { glow: { level: number } | null }).glow;
+
+    // That night with no stand: the glow at full level, its line for the HUD, and its drone heard.
+    const free = listen();
+    fakes.story.make = () => [];
+    const plain = rig({ audio: free.audio });
+    expect(plain.game.seed).toBe(SEED);
+    plain.tick(0);
+    plain.game.clock.jumpTo(inGlow);
+    plain.tick();
+    plain.tick();
+    expect(glowOf(plain)?.level).toBe(1);
+    expect(free.drone.at(-1)).toEqual([1, false]);
+
+    // The same night at the stand, the twenty standing: no glow and no line of it, and its drone hushed, while one stands.
+    const held = listen();
+    const { r, g, layout, shoot } = standRig({ audio: held.audio }, day);
+    g.clock.jumpTo(inGlow);
+    const from = held.drone.length;
+    for (let i = 0; i < 30; i++) {
+      r.tick();
+      expect(glowOf(r)).toBeNull();
+    }
+    expect(g.night.standingCount).toBe(layout.husks.length);
+    expect(held.drone.length).toBeGreaterThan(from);
+    expect(held.drone.slice(from).every(([level, hushed]) => level === 0 || hushed)).toBe(true);
+    expect(held.drone.at(-1)).toEqual([1, true]);
+    shoot(huskOf('cass'));
+    expect(g.night.standingCount).toBe(layout.husks.length - 1);
+    expect(glowOf(r)).toBeNull();
+    expect(held.drone.at(-1)).toEqual([1, true]);
   });
 
   test('a cut cue fades to black with no caption (a person shot is never shown falling)', () => {

@@ -938,6 +938,13 @@ test("a shot (fire) reaches the next step's inputs with its yaw and pitch", () =
   expect(p.heard.at(-1)).not.toContainEqual({ kind: 'fire', yaw: 0.5, pitch: -0.1 });
 });
 
+test("a freed cue tells the host whose Husk was shot at the exit, and a host lacking the part does nothing (SP-3)", () => {
+  const freed = vi.fn();
+  runCue({ freed } as unknown as StoryParts, { kind: 'freed', who: 'cass' });
+  expect(freed).toHaveBeenCalledExactlyOnceWith('cass');
+  expect(() => runCue({} as unknown as StoryParts, { kind: 'freed', who: 'you' })).not.toThrow();
+});
+
 test("an ending cue reaches the run's reachEnding once, with its number (stage 3, Task 6)", () => {
   const reachEnding = vi.fn();
   runCue({ reachEnding } as unknown as StoryParts, { kind: 'ending', n: 17 });

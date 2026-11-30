@@ -107,6 +107,69 @@ describe('the session book (sessionBook)', () => {
     expect(loadBook(kv)).toEqual(s.get());
   });
 
+  test('freed: whose Husk was shot at the exit is kept with the endings, each once, and written through (SP-3)', () => {
+    const kv = mem();
+    const s = sessionBook(kv);
+    s.record(2, 40);
+    s.freed('cass');
+    s.freed('you');
+    s.freed('cass');
+    expect(s.get()).toEqual({ 2: { firstDay: 40, times: 1 }, freed: ['you', 'cass'] });
+    expect(loadBook(kv)).toEqual(s.get());
+    // An ending after it keeps them, and a New Game is the same page and the same book: a new session reads them back.
+    s.record(4, 41);
+    expect(sessionBook(kv).get()).toEqual({ 2: { firstDay: 40, times: 1 }, 4: { firstDay: 41, times: 1 }, freed: ['you', 'cass'] });
+  });
+
+  test('freed with storage refusing every write lives on in memory, and what another tab freed is kept too', () => {
+    const refusing: KV = { getItem: () => null, setItem: () => { throw new Error('blocked'); }, removeItem: () => {} };
+    const blocked = sessionBook(refusing);
+    blocked.freed('rook');
+    expect(blocked.get()).toEqual({ freed: ['rook'] });
+    const kv = mem();
+    const s = sessionBook(kv);
+    s.freed('wren');
+    saveBook(kv, { freed: ['mara'] }); // the other tab
+    s.freed('tove');
+    expect(s.get().freed).toEqual(['mara', 'wren', 'tove']);
+    expect(loadBook(kv).freed).toEqual(['mara', 'wren', 'tove']);
+  });
+
+  test("the freed are in memory as the endings are (GM-4): get() reads no storage for them, and another tab's come in with refresh and the storage event", () => {
+    const kv = mem();
+    let reads = 0;
+    const s = sessionBook({ ...kv, getItem: (k) => (reads++, kv.getItem(k)) });
+    s.freed('cass');
+    const after = reads;
+    for (let i = 0; i < 120; i++) s.get(); // a second of play
+    expect(reads).toBe(after);
+    expect(s.get().freed).toEqual(['cass']);
+    saveBook(kv, { freed: ['rook'] }); // the other tab
+    expect(s.get().freed).toEqual(['cass']);
+    expect(s.refresh().freed).toEqual(['rook', 'cass']);
+    const heard: ((e: { key: string | null }) => void)[] = [];
+    followStorage(s, { addEventListener: (type: string, fn: (e: { key: string | null }) => void) => void (type === 'storage' && heard.push(fn)) });
+    saveBook(kv, { freed: ['you'] });
+    heard[0]({ key: ENDINGS_KEY });
+    expect(s.get().freed).toEqual(['you', 'rook', 'cass']);
+    // A New Game: the slot cleared and started again, and the freed are as they were, in memory and in storage.
+    clearSlot(kv, 1);
+    expect(saveSlot(kv, 1, startSave(7), [])).toBe(true);
+    expect(s.refresh().freed).toEqual(['you', 'rook', 'cass']);
+    expect(sessionBook(kv).get().freed).toEqual(['you', 'rook', 'cass']);
+  });
+
+  test('an imported book with no freed list takes none away, and one with a list adds to it', () => {
+    const kv = mem();
+    const s = sessionBook(kv);
+    s.freed('mara');
+    s.merge({ 10: { firstDay: 3, times: 1 } }); // an older Export's book
+    expect(s.get()).toEqual({ 10: { firstDay: 3, times: 1 }, freed: ['mara'] });
+    s.merge({ freed: ['you', 'mara', 'hollis'] });
+    expect(s.get().freed).toEqual(['you', 'mara', 'hollis']);
+    expect(loadBook(kv)).toEqual(s.get());
+  });
+
   test('merge with storage refusing every write still keeps the merged book in memory', () => {
     const refusing: KV = { getItem: () => null, setItem: () => { throw new Error('blocked'); }, removeItem: () => {} };
     const s = sessionBook(refusing);
