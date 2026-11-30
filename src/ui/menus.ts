@@ -161,8 +161,13 @@ export function downloadText(doc: Document, name: string, text: string): void {
 /** The pause menu's heading. Touch mode has no pointer lock to take back: a tap resumes. */
 export const resumeHeading = (touch: boolean): string => `${touch ? 'Tap' : 'Click'} to resume`;
 
-/** The one-line reminder under the title and pause menus: the keys, or in touch mode the thumbs and buttons. */
-export const menuHint = (touch: boolean): string => (touch ? TOUCH_LINE : CONTROLS_LINE);
+/**
+ * The one-line reminder under the title and pause menus: the keys, or in touch mode the thumbs and buttons. Where the
+ * menu is too narrow for one line it wraps only after a dot: every other space is a no-break one, so each control stays
+ * whole (`M map pen`) with its dot after it, and no line starts with the separator.
+ */
+export const menuHint = (touch: boolean): string =>
+  (touch ? TOUCH_LINE : CONTROLS_LINE).split(' · ').map((control) => control.replace(/ /g, '\u00A0')).join('\u00A0· ');
 
 /**
  * An in-page "are you sure" (M8), never a browser dialog: ask() holds an action until yes() runs it or no() drops

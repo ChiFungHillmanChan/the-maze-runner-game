@@ -631,9 +631,27 @@ test("touch mode's words: the journal footer, the page's close hint and the paus
 });
 
 test("the title and pause menus' reminder line: keys on a desktop, the touch controls in touch mode", () => {
-  expect(menuHint(false)).toBe(CONTROLS_LINE);
-  expect(menuHint(true)).toBe('Left thumb move · right thumb look · Use · Lantern · Journal · Pause');
+  const words = (line: string): string => line.replace(/\u00A0/g, ' ');
+  expect(words(menuHint(false))).toBe(CONTROLS_LINE);
+  expect(words(menuHint(true))).toBe('Left thumb move · right thumb look · Use · Lantern · Journal · Pause');
   expect(menuHint(true)).not.toMatch(/WASD|Shift|Esc|Tab/);
+});
+
+test('BS-10: the reminder line wraps only after a dot, so no line starts with the separator or with half a control', () => {
+  for (const line of [menuHint(false), menuHint(true)]) {
+    // A plain space is the only place a browser may wrap the line (the others are no-break spaces).
+    const lines = line.split(' ');
+    expect(lines.length, line).toBeGreaterThanOrEqual(6);
+    for (const part of lines) {
+      expect(part.startsWith('·'), part).toBe(false);
+      expect(part).toMatch(/^[^·]+$|^[^·]+\u00A0·$/); // one control whole, with its dot after it or none (the last)
+    }
+    for (const part of lines.slice(0, -1)) expect(part.endsWith('\u00A0·'), part).toBe(true);
+    expect(lines.at(-1)!.includes('·')).toBe(false);
+  }
+  // A control of several words stays in one piece: `M map pen`, `Left thumb move`.
+  expect(menuHint(false).split(' ')).toContain('M\u00A0map\u00A0pen\u00A0·');
+  expect(menuHint(true).split(' ')[0]).toBe('Left\u00A0thumb\u00A0move\u00A0·');
 });
 
 test('in touch mode the pages pane scrolls, so the hint text keeps its normal size', () => {
