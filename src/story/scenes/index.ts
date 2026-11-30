@@ -4,6 +4,7 @@ import { ACT1_SCENES } from './act1';
 import { ACT2_SCENES } from './act2';
 import { ACT34_SCENES } from './act34';
 import { BOX_SCENES } from './box';
+import { GUN_SCENES } from './gun';
 import { NPC_SCENES } from './npc';
 import { OPENING_SCENES } from './opening';
 
@@ -12,7 +13,7 @@ import { OPENING_SCENES } from './opening';
  * `sceneFor` throws on it, and a test pins that every `SceneId` is written. The act files import from `../scene`, which never imports this module, so any of
  * them may be loaded first.
  */
-export const SCENES: Partial<Record<SceneId, Scene>> = { ...OPENING_SCENES, ...ACT1_SCENES, ...ACT2_SCENES, ...ACT34_SCENES, ...BOX_SCENES, ...NPC_SCENES };
+export const SCENES: Partial<Record<SceneId, Scene>> = { ...OPENING_SCENES, ...ACT1_SCENES, ...ACT2_SCENES, ...ACT34_SCENES, ...BOX_SCENES, ...GUN_SCENES, ...NPC_SCENES };
 
 /** The written scene for `id`. Every id has one; an id with none is a mistake, so it throws. */
 export function sceneFor(id: SceneId): Scene {

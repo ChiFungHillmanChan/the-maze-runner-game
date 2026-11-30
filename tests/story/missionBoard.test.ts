@@ -114,6 +114,13 @@ describe('missionBoard', () => {
     expect(v.requests[0]).toMatchObject({ kind: 'memory', who: 'Rook', reward: "Rook can keep the peace when the base can't agree." });
   });
 
+  test("stage 7: with the trial passed and ending 9 in the book, the false name leads the requests", () => {
+    const v = missionBoard(input({ 'm.test': 6 }, 20, { book: { 9: { firstDay: 8, times: 1 } } }));
+    expect(v.requests[0]?.id).toBe('falsename');
+    expect(v.requests[0]).toMatchObject({ kind: 'request', stars: 4, reward: "The box's real password", at: null });
+    expect(missionBoard(input({ 'm.test': 6 }, 20)).requests.map((c) => c.id)).not.toContain('falsename');
+  });
+
   test('hidden missions are never on the board, done or not', () => {
     const hidden = new Set<string>(MISSIONS.filter((m) => m.kind === 'hidden').map((m) => m.id));
     const flags = { ...W5, ...done(5, 'allnight', 'quickfeet') };

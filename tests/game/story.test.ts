@@ -141,6 +141,22 @@ class Names {
   }
 }
 
+/** The box's keypad (stage 7): open until a test keys a code or steps away. */
+class Keypad {
+  isOpen = false;
+  opened = 0;
+  private done: ((code: string | null) => void) | null = null;
+  open(onDone: (code: string | null) => void): void {
+    this.isOpen = true;
+    this.done = onDone;
+    this.opened++;
+  }
+  key(code: string | null): void {
+    this.isOpen = false;
+    this.done?.(code);
+  }
+}
+
 /** The Chart House board as Phase 3's runner system reads it at `at` (RunnerSystem.knowledge's board), with no forecast. */
 const boardAt = (at: TimePoint): BoardView =>
   boardView(WORLD, at, rotaFor(SEED, at.day, movedLastNight(WORLD, at.day), 'none', () => true), 0, null);
@@ -204,6 +220,7 @@ function rig(o: RigOptions = {}) {
   const kit = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(70, 1.6, 0.1, 130) };
   const props = { apply: vi.fn(), dispose: vi.fn() };
   const names = new Names();
+  const keypad = new Keypad();
   const built: { system: StorySystem | null } = { system: null }; // the story system, for the real player's gate
   const real = o.realCutscene
     ? new CutscenePlayer({
@@ -220,7 +237,7 @@ function rig(o: RigOptions = {}) {
     seed: SEED, world: WORLD, clock, run, player, people: crowd, runner, runnerSys, night, doors,
     ui, audio: { story: vi.fn() }, cutscene: real ?? cutscene, kit, props, names, touch: () => false, endRun: vi.fn(),
     rewriteStart: vi.fn(), takePage: vi.fn(), book: () => ({}), reachEnding: vi.fn(),
-    ignite: vi.fn(() => true), husks: vi.fn(), huskDown: vi.fn(), cut: vi.fn(),
+    ignite: vi.fn(() => true), husks: vi.fn(), huskDown: vi.fn(), cut: vi.fn(), keypad, lastBullet: vi.fn(),
   } as unknown as StoryParts;
   const system = (built.system = new StorySystem(parts, story, o.beats));
   const frame = (dt: number, jumped: boolean): StepFrame =>
@@ -231,7 +248,7 @@ function rig(o: RigOptions = {}) {
     crowd.step(f);
     system.step(f);
   };
-  return { tp, people, runner, story, player, panel, crowd, runnerSys, night, cutscene, real, ui, run, kit, props, names, parts, system, step };
+  return { tp, people, runner, story, player, panel, crowd, runnerSys, night, cutscene, real, ui, run, kit, props, names, keypad, parts, system, step };
 }
 
 /** A point `m` metres west of the Yard's edge, on the row through its centre: out in the maze. */
@@ -834,6 +851,66 @@ test('a host lacking the stage 6 parts does nothing on their cues', () => {
   for (const cue of [{ kind: 'ignite', id: 'root.0' }, { kind: 'husks', stand: [] }, { kind: 'huskDown', id: 1 }, { kind: 'cut' }] as const) {
     expect(() => runCue(lacking, cue)).not.toThrow();
   }
+});
+
+test("stage 7: a keypad cue opens the box's keypad once, holds time while it is up, and what is keyed reaches the beats as a keyed input", () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  p.cues.push([{ kind: 'keypad' }]);
+  r.step();
+  expect(r.keypad.opened).toBe(1);
+  expect(r.system.holding()).toBe(true);
+  r.step();
+  expect(r.keypad.opened).toBe(1);
+  r.keypad.key('SLICO');
+  expect(r.system.holding()).toBe(false);
+  r.step();
+  expect(p.heard.at(-1)).toEqual([{ kind: 'keyed', code: 'SLICO' }]);
+  r.step();
+  expect(p.heard.at(-1)).toEqual([]);
+  // Stepped away: null.
+  p.cues.push([{ kind: 'keypad' }]);
+  r.step();
+  expect(r.keypad.opened).toBe(2);
+  r.keypad.key(null);
+  r.step();
+  expect(p.heard.at(-1)).toEqual([{ kind: 'keyed', code: null }]);
+});
+
+test('stage 7: a keypad cue with one already open, or with no keypad, answers null on the next step and does not throw', () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  p.cues.push([{ kind: 'keypad' }]);
+  r.step();
+  p.cues.push([{ kind: 'keypad' }]);
+  r.step();
+  expect(r.keypad.opened).toBe(1);
+  r.step();
+  expect(p.heard.at(-1)).toEqual([{ kind: 'keyed', code: null }]);
+  r.keypad.key('SLICO');
+  r.step();
+  expect(p.heard.at(-1)).toEqual([{ kind: 'keyed', code: 'SLICO' }]);
+  // A host with no keypad.
+  const q = probe();
+  const bare = rig({ beats: [q.beat] });
+  delete (bare.parts as { keypad?: unknown }).keypad;
+  q.cues.push([{ kind: 'keypad' }]);
+  expect(() => bare.step()).not.toThrow();
+  expect(bare.system.holding()).toBe(false);
+  bare.step();
+  expect(q.heard.at(-1)).toEqual([{ kind: 'keyed', code: null }]);
+});
+
+test("stage 7: the last bullet's cue calls the run's lastBullet once, and a host lacking it does nothing", () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  p.cues.push([{ kind: 'lastBullet' }]);
+  r.step();
+  expect(r.parts.lastBullet).toHaveBeenCalledExactlyOnceWith();
+  r.step();
+  expect(r.parts.lastBullet).toHaveBeenCalledOnce();
+  expect(() => runCue({} as unknown as StoryParts, { kind: 'lastBullet' })).not.toThrow();
+  expect(() => runCue({} as unknown as StoryParts, { kind: 'keypad' })).not.toThrow();
 });
 
 test("a shot (fire) reaches the next step's inputs with its yaw and pitch", () => {

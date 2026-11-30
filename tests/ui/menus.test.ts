@@ -303,6 +303,7 @@ function title(slots: SlotState[]) {
   const started: [number, string][] = [];
   const continued: number[] = [];
   const endings: number[] = [];
+  const notices: number[] = [];
   const screen = new TitleScreen(ui as unknown as HTMLElement, {
     newGame: (slot, seedText) => void started.push([slot, seedText]),
     continueGame: (slot) => void continued.push(slot),
@@ -310,12 +311,13 @@ function title(slots: SlotState[]) {
     slots: () => slots,
     settings: () => {},
     endings: () => void endings.push(1),
+    notice: () => void notices.push(1),
   });
   screen.show(false);
   const root = ui.kids[0];
   const rows = root.find((e) => e.has('menu-slots')).kids;
   const button = (row: El, text: string): El => row.find((e) => e.tag === 'button' && e.textContent === text);
-  return { root, rows, button, started, continued, endings, seed: root.find((e) => e.tag === 'input' && e.type === 'text'), options: root.find((e) => e.tag === 'details') };
+  return { root, rows, button, started, continued, endings, notices, seed: root.find((e) => e.tag === 'input' && e.type === 'text'), options: root.find((e) => e.tag === 'details') };
 }
 
 test("the title screen's logo is the game's name", () => {
@@ -336,6 +338,17 @@ test("the title's Endings button opens the endings book", () => {
   expect(b.has('menu-primary')).toBe(false);
   b.click();
   expect(t.endings).toEqual([1]);
+});
+
+test("the title's foot: Settings, Endings, then Content notice, which shows the notice again", () => {
+  const t = title([null, null, null]);
+  const foot = t.root.find((e) => e.has('menu-foot'));
+  expect(foot.kids.filter((e) => e.tag === 'button').map((e) => e.textContent)).toEqual(['Settings', 'Endings', 'Content notice']);
+  const b = t.button(foot, 'Content notice');
+  expect(b.has('menu-ghost')).toBe(true);
+  b.click();
+  expect(t.notices).toEqual([1]);
+  expect(t.endings).toEqual([]);
 });
 
 test("the recent slot's Continue is the primary button, and its row is listed first", () => {

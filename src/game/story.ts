@@ -203,9 +203,9 @@ export class StorySystem implements RunSystem {
     return board;
   }
 
-  /** The name entry holds time still while it is open (a talk's pause), and scenes wait for it. */
+  /** The name entry or the box's keypad holds time still while it is open (a talk's pause), and scenes wait for it. */
   holding(): boolean {
-    return this.p.names.isOpen;
+    return this.p.names.isOpen || (this.p.keypad?.isOpen ?? false);
   }
 
   /** The beats' props, drawn; while a scene plays it draws them with its own laid over (setProps). */
@@ -272,6 +272,19 @@ export class StorySystem implements RunSystem {
     names.open(suggestion, (name) => this.queue({ kind: 'named', name }));
   }
 
+  /**
+   * The box's keypad, as a beat asks for it (stage 7): it answers with a `keyed` input, the five letters keyed or null
+   * when the player stepped away. With no keypad, or one already open, the answer is null, on the next step.
+   */
+  private openKeypad(): void {
+    const keypad = this.p.keypad;
+    if (!keypad || keypad.isOpen) {
+      this.queue({ kind: 'keyed', code: null });
+      return;
+    }
+    keypad.open((code) => this.queue({ kind: 'keyed', code }));
+  }
+
   /** The burn's Husk is hidden once its scene reaches the flash, or once the scene is `over`: once. */
   private hideBurnt(over: boolean): void {
     const b = this.burning, cut = this.p.cutscene;
@@ -311,7 +324,7 @@ export class StorySystem implements RunSystem {
   }
 
   /**
-   * The cues, in order (runCue). The name entry waits its moment (askName); a page handed over with the story's own toast
+   * The cues, in order (runCue). The name entry waits its moment (askName), and the box's keypad opens at once (openKeypad); a page handed over with the story's own toast
    * shows that toast alone, the count folded in (Game.takePage); a placing is a jump for the trail; and the Husk a burn's
    * cue names is the one its scene hides.
    */
@@ -320,6 +333,10 @@ export class StorySystem implements RunSystem {
       const cue = cues[i];
       if (cue.kind === 'nameEntry') {
         if (!this.p.names.isOpen) this.nameAsked = cue.suggestion;
+        continue;
+      }
+      if (cue.kind === 'keypad') {
+        this.openKeypad();
         continue;
       }
       const next = cues[i + 1];

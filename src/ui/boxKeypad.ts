@@ -1,0 +1,142 @@
+import { button, el } from './menus';
+
+// The box's keypad (stage 7): the one panel where the player keys a password into the box. Five cells, the letters A to
+// Z as buttons, and three buttons under them, so it is typed, or clicked or tapped letter by letter. The panel owns the
+// keyboard while it is open, as the name entry does. Whoever opens it (the story, through game/keypadPrompt) decides
+// when, and gets the five letters back; the panel knows nothing of the game, or of which password is right.
+
+export const KEYPAD_LENGTH = 5;
+/** Lower-case b: the name scan's phrase is the capital one. */
+export const KEYPAD_TITLE = 'The box';
+export const KEYPAD_HINT = 'Five letters. Type them, or tap them.';
+export const KEY_IT = 'Key it';
+export const STEP_AWAY = 'Step away';
+export const BACK = 'Back';
+
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+/** The named keys the pad keeps from the browser, beside every one-character key. */
+const OWN_KEYS: ReadonlySet<string> = new Set(['Backspace', 'Enter', 'Escape', 'Tab']);
+
+/**
+ * One key on the open keypad, pure. A letter A–Z (either case) adds itself, upper case, while fewer than five are in.
+ * Backspace drops the last. Enter submits a full code and does nothing on fewer. Escape cancels. Anything else
+ * changes nothing. The panel consumes every key while open.
+ */
+export function keypadKey(key: string, code: string): { code: string; submit: string | null; cancel: boolean } {
+  if (/^[a-z]$/i.test(key)) return { code: code.length < KEYPAD_LENGTH ? code + key.toUpperCase() : code, submit: null, cancel: false };
+  if (key === 'Backspace') return { code: code.slice(0, -1), submit: null, cancel: false };
+  if (key === 'Enter') return { code, submit: code.length === KEYPAD_LENGTH ? code : null, cancel: false };
+  return { code, submit: null, cancel: key === 'Escape' };
+}
+
+/**
+ * The box's keypad: a menu layer (z 50) with five cells, an A–Z grid of buttons, Back, 'Key it' (enabled at five
+ * letters) and 'Step away'. It owns the keyboard in the capture phase while open, as NameEntry does (its guardKeys).
+ */
+export class BoxKeypad {
+  private readonly root: HTMLElement;
+  private readonly cells: HTMLElement[] = [];
+  private readonly keyIt: HTMLButtonElement;
+  private readonly doc: Document;
+  private code = '';
+  private onDone: ((code: string | null) => void) | null = null;
+  /** The keys pressed down since the pad opened, by `code` (or `key` with none): only their auto-repeats count. */
+  private readonly pressed = new Set<string>();
+
+  constructor(uiRoot: HTMLElement) {
+    const doc = uiRoot.ownerDocument;
+    this.doc = doc;
+    this.root = uiRoot.appendChild(el(doc, 'div', 'menu box-keypad'));
+    this.root.hidden = true;
+    const box = el(doc, 'div', 'menu-box box-keypad-box');
+    // A modal dialog, named by its own heading.
+    const title = Object.assign(el(doc, 'h2', 'menu-heading box-keypad-title', KEYPAD_TITLE), { id: 'box-keypad-title' });
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-labelledby', title.id);
+    const cells = el(doc, 'div', 'box-keypad-cells');
+    for (let i = 0; i < KEYPAD_LENGTH; i++) this.cells.push(cells.appendChild(el(doc, 'div', 'box-keypad-cell')));
+    const letters = el(doc, 'div', 'box-keypad-letters');
+    for (const letter of LETTERS) letters.append(button(doc, letter, () => this.press(letter), 'menu-button box-keypad-letter'));
+    const foot = el(doc, 'div', 'box-keypad-foot');
+    this.keyIt = button(doc, KEY_IT, () => this.press('Enter'), 'menu-button menu-primary');
+    foot.append(button(doc, BACK, () => this.press('Backspace')), this.keyIt, button(doc, STEP_AWAY, () => this.press('Escape')));
+    box.append(title, el(doc, 'p', 'box-keypad-hint', KEYPAD_HINT), cells, letters, foot);
+    this.root.append(box);
+    this.show();
+  }
+
+  get isOpen(): boolean {
+    return !this.root.hidden;
+  }
+
+  /** Shows the pad empty; `onDone` gets the five letters (Key it, Enter) or null (Step away, Escape), once, as it closes. */
+  open(onDone: (code: string | null) => void): void {
+    this.onDone = onDone;
+    this.code = '';
+    this.pressed.clear();
+    this.show();
+    this.root.hidden = false;
+    this.guardKeys(true);
+  }
+
+  dispose(): void {
+    this.guardKeys(false);
+    this.onDone = null;
+    this.root.remove();
+  }
+
+  /** One key, typed or from a button of the pad's own: the code changes, or the pad closes with it, or with nothing. */
+  private press(key: string): void {
+    if (!this.isOpen) return;
+    const k = keypadKey(key, this.code);
+    this.code = k.code;
+    this.show();
+    if (k.submit !== null) this.close(k.submit);
+    else if (k.cancel) this.close(null);
+  }
+
+  /** Shut first, then the caller hears: it may open the pad again from inside its answer. */
+  private close(code: string | null): void {
+    const done = this.onDone;
+    this.onDone = null;
+    this.root.hidden = true;
+    this.guardKeys(false);
+    done?.(code);
+  }
+
+  private show(): void {
+    this.cells.forEach((cell, i) => (cell.textContent = this.code[i] ?? ''));
+    this.keyIt.disabled = this.code.length < KEYPAD_LENGTH;
+  }
+
+  /**
+   * The pad owns the keyboard while it is open, wherever focus is: the keys are taken on the document in the capture
+   * phase, before the game's own listeners, and go no further. A typing key is the pad's alone (a letter, Space,
+   * Enter, Tab and the rest), so a focused button never also clicks on Enter or Space, and Tab never walks focus out
+   * to the page. A key still held down from before the pad opened (the E that used the box) auto-repeats into it:
+   * those repeats key nothing, until the key has been let go of and pressed here. A key with Ctrl, Alt or the command
+   * key is the browser's, and keys nothing; so is a function key.
+   */
+  private readonly onKey = (e: KeyboardEvent): void => {
+    e.stopPropagation();
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key.length === 1 || OWN_KEYS.has(e.key)) e.preventDefault();
+    const id = e.code || e.key;
+    if (e.type === 'keyup') {
+      this.pressed.delete(id);
+      return;
+    }
+    if (e.type !== 'keydown') return;
+    if (e.repeat && !this.pressed.has(id)) return;
+    this.pressed.add(id);
+    this.press(e.key);
+  };
+
+  private guardKeys(on: boolean): void {
+    for (const type of ['keydown', 'keyup'] as const) {
+      this.doc.removeEventListener(type, this.onKey, true);
+      if (on) this.doc.addEventListener(type, this.onKey, true);
+    }
+  }
+}

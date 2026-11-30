@@ -41,6 +41,7 @@ import { aimAt, aimRay, GUN_RECOIL } from '../story/gun';
 import { remembers, type MissionId } from '../story/ids';
 import { rootBreakables } from '../story/rootWalls';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
+import { BoxKeypad } from '../ui/boxKeypad';
 import { boardLines } from '../ui/chartBoard';
 import { debugRequested } from '../ui/controls';
 import { endingCardView } from '../ui/endingView';
@@ -62,6 +63,8 @@ import { GameUi, type UiRun } from './gameUi';
 import { GlowFlow } from './glowFlow';
 import { Input, type InputFrame } from './input';
 import { findInteraction, type Interaction } from './interact';
+import { KeypadPrompt } from './keypadPrompt';
+import { lastBullet as playLastBullet } from './lastBullet';
 import { HUSK_POOL, NightFlow } from './nightFlow';
 import { pauseKeyLetsGo, viewHeld, type PauseReason } from './pause';
 import { PeopleSystem } from './people';
@@ -251,6 +254,15 @@ export class Game {
   private trailOn: boolean;
   /** The name entry (ui/nameEntry), built the first time the story asks for the name: after the session's pause menu. */
   private nameEntry: NameEntry | null = null;
+  // ---- stage 7: the box's keypad and the last bullet ----
+  /** The box's keypad as the story opens it (game/keypadPrompt): its pad (ui/boxKeypad) is built the first time it opens. */
+  private readonly keypad: KeypadPrompt;
+  /**
+   * The last bullet's black is up (ending 6, never shown: spec 10.6). From its first frame to the run's end the frame
+   * tells neither the soundscape nor the music anything more, so the one shot is all that is heard: the music's director,
+   * once stopped, would start afresh on the next frame it was given.
+   */
+  private silenced = false;
   /** The cutscenes' bars, subtitles and skip ring (ui/cutscene), built when the first scene shows. */
   private sceneOverlay: CutsceneOverlay | null = null;
   /** The black a scene that ended faded leaves over the world as it clears (CutsceneHost.fade), built when first needed. */
@@ -452,6 +464,22 @@ export class Game {
         input: () => this.frameInput, gate: () => this.sceneGate(), name: () => this.story.name,
       });
       this.systems.push(this.cutscene);
+      // ---- stage 7: the box's keypad, before the story that opens it ----
+      // It takes the keyboard, so every key and touch is let go of and the mouse freed as it opens, and again as it closes,
+      // which takes the pointer back: the name entry's own steps (namePrompt). Step away is Escape too, a press the browser
+      // may refuse the lock on; the run then waits on "Click to resume", as after any lost lock, and that click takes it.
+      this.keypad = new KeypadPrompt(() => new BoxKeypad(this.opts.uiRoot), {
+        release: () => {
+          this.input.releaseAll();
+          this.ui.touchSource.release();
+          this.control.freeLock();
+        },
+        relock: () => {
+          this.input.releaseAll();
+          this.ui.touchSource.release();
+          this.control.requestLock();
+        },
+      });
       // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.
       this.storySystem = new StorySystem({
         seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
@@ -469,6 +497,9 @@ export class Game {
         },
         huskDown: (id) => this.night.stand(id, null),
         cut: () => void this.ui.blackout.start(CUT_FADE, () => {}, null),
+        // Stage 7: the box's keypad, and ending 6's black and one shot.
+        keypad: this.keypad,
+        lastBullet: () => this.lastBullet(),
       }, this.story);
       this.systems.push(this.storySystem);
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
@@ -609,6 +640,7 @@ export class Game {
       () => this.opts.music.stop(),
       () => this.debug?.dispose(),
       () => this.nameEntry?.dispose(),
+      () => this.keypad.dispose(), // stage 7: the pad, if it was ever opened
       () => this.ui.dispose(),
       () => {
         // Out of the scene first, so the scene's own disposal never meets the trail's freed buffers.
@@ -648,7 +680,8 @@ export class Game {
     }
     const tp = this.clock.timePoint();
     this.ui.updateHud(tp, clampDt(elapsed)); // on real seconds: the card and its trail keep up through a pause or a talk
-    if (this.run.status === 'playing') { // not `paused`: read before update, it misses the frame that ends the run
+    // Not `paused`: read before update, it misses the frame that ends the run. Stage 7: and not under the last bullet's black.
+    if (this.run.status === 'playing' && !this.silenced) {
       const sound = this.sound; // after draw: its applyPoses lists the pieces moving as of the last frame drawn
       sound.dt = dt;
       sound.tp = tp;
@@ -1125,6 +1158,28 @@ export class Game {
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     this.ui.blackout.start(CAUGHT_FADE_OUT, () => this.flow({ kind: 'story', n }), endingTitle(n));
+  }
+
+  // ---- stage 7: ending 6. Stage 10 changes only `end`, the last step. ----
+  /**
+   * Ending 6, never shown (spec 10.6): game/lastBullet over the run's parts (imported as playLastBullet: no method of
+   * Game shares a name with a function it imports). A cut to black that never lifts, the talk ended and the overlays
+   * shut, every sound stopped for good (`silenced`), one shot, then the end screen over the black. It has no caption and
+   * is never a choice: only the gun line's `lastBullet` cue comes here. Nothing while a fade is already up (a catch wins).
+   */
+  private lastBullet(): void {
+    playLastBullet({
+      blackout: this.ui.blackout,
+      endTalk: () => this.peopleSystem.endTalk(),
+      closeOverlays: () => this.ui.closeOverlays(),
+      silence: () => {
+        this.silenced = true;
+        this.soundscape.stop();
+        this.opts.music.stop();
+      },
+      shot: () => this.audio.story('shot'),
+      end: () => this.flow({ kind: 'story', n: 6 }),
+    });
   }
 
   /**
