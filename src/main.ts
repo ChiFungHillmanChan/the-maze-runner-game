@@ -46,6 +46,7 @@ import { createGraphicsFlow } from './ui/graphicsFlow';
 import { testedLine } from './ui/graphicsMenu';
 import { ChapterPick } from './ui/chapterPick';
 import { EndingsBookLayer } from './ui/endingsTab';
+import { reloadCard } from './ui/endingView';
 import { ContentNotice } from './ui/contentNotice';
 import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName } from './ui/menus';
 import { RotateGate } from './ui/rotateGate';
@@ -236,7 +237,7 @@ const title = new TitleScreen(ui, {
   slots: () => slotSummaries(kv),
   settings: () => settingsPanel.open(),
   endings: () => endingsBook.show(book.refresh()),
-  notice: () => contentNotice.show(() => {}),
+  notice: () => contentNotice.again(),
 });
 /** The content notice (spec 10.6): before the first title once per browser, and again from the title's foot. */
 const contentNotice = new ContentNotice(ui);
@@ -490,7 +491,9 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   flow.runBuilt();
   run.setUpright(gate.isOpen);
   run.start();
-  run.requestLock();
+  // Under an ending's card (Game puts it up over a death's reload) the run asks for no lock: the card's one button
+  // needs the cursor, and its close asks for the lock itself, or in touch mode engages.
+  if (reloadCard(reload?.ending) === null) run.requestLock();
   if (import.meta.env.DEV) {
     console.log(`[shiftwall] seed ${seed}`);
     (window as unknown as { game: Game | null }).game = run;

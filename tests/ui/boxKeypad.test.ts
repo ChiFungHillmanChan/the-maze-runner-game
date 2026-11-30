@@ -44,11 +44,23 @@ class El {
   disabled = false;
   type = '';
   id = '';
+  tabIndex = 0;
   kids: El[] = [];
   parent: El | null = null;
   readonly attrs: Record<string, string> = {};
   private readonly listeners = new Map<string, { fn: (e: Ev) => void; capture: boolean }[]>();
-  constructor(readonly ownerDocument: unknown, readonly tag = 'div') {}
+  constructor(readonly ownerDocument: { activeElement: El | null } | null, readonly tag = 'div') {}
+  focus(): void {
+    if (this.ownerDocument) this.ownerDocument.activeElement = this;
+  }
+  /** As a browser does: with nothing focused, the body is the active element. */
+  blur(): void {
+    const doc = this.ownerDocument as { activeElement: El | null; body?: El } | null;
+    if (doc?.activeElement === this) doc.activeElement = doc.body ?? null;
+  }
+  contains(o: El | null): boolean {
+    return o === this || this.kids.some((k) => k.contains(o));
+  }
   setAttribute(k: string, v: string): void {
     this.attrs[k] = v;
   }
@@ -93,8 +105,12 @@ class El {
 }
 
 function build() {
-  const doc: El & { createElement(tag: string): El } = Object.assign(new El(null, 'document'), { createElement: (tag: string): El => new El(doc, tag) });
+  const doc: El & { createElement(tag: string): El; activeElement: El | null; body: El } = Object.assign(new El(null, 'document'), {
+    createElement: (tag: string): El => new El(doc, tag), activeElement: null as El | null, body: null as unknown as El,
+  });
   const body = doc.appendChild(new El(doc, 'body'));
+  doc.body = body;
+  doc.activeElement = body; // nothing focused, as in a run
   const ui = body.appendChild(new El(doc));
   const reached: string[] = [];
   // The game's listeners: on the document, bubbling (Input), and on the ui layer.
@@ -108,7 +124,7 @@ function build() {
   const named = (text: string): El => root.all((e) => e.tag === 'button' && e.textContent === text)[0];
   const done: (string | null)[] = [];
   return {
-    ui, body, root, pad, reached, letters, done,
+    ui, body, root, pad, reached, letters, done, doc,
     cells: () => root.all((e) => e.has('box-keypad-cell')).map((c) => c.textContent),
     letter: (l: string): El => letters.find((b) => b.textContent === l)!,
     tap: (word: string): void => [...word].forEach((l) => void letters.find((b) => b.textContent === l)!.fire('click')),
@@ -247,4 +263,44 @@ test('dispose removes the panel it added, and its caller is never called', () =>
   k.pad.dispose();
   expect(k.ui.kids).toEqual([]);
   expect(k.done).toEqual([]);
+});
+
+test('the pad takes the focus as it opens, on the dialog itself, and gives it back as it closes (UI-12)', () => {
+  const k = build();
+  const box = k.root.all((e) => e.attrs.role === 'dialog')[0];
+  expect(box.tabIndex).toBe(-1); // focused by script; Tab is the pad's own key while it is open
+  // Mid-run nothing has the focus: the pad takes it, so a screen reader is inside the dialog, and lets it go after.
+  k.open();
+  expect(k.doc.activeElement).toBe(box);
+  k.away.fire('click');
+  expect([k.pad.isOpen, k.doc.activeElement === k.body]).toEqual([false, true]);
+  // A button of the page had it (a touch button, say): it has it again, whether the pad was keyed or left.
+  const before = k.body.appendChild(new El(k.doc, 'button'));
+  before.focus();
+  k.open();
+  expect(k.doc.activeElement).toBe(box);
+  k.tap('SLICO');
+  k.keyIt.fire('click');
+  expect([k.done.at(-1), k.doc.activeElement === before]).toEqual(['SLICO', true]);
+  k.open();
+  k.body.fire('keydown', { key: 'Escape', code: 'Escape' });
+  expect([k.pad.isOpen, k.doc.activeElement === before]).toEqual([false, true]);
+});
+
+test('opened again from inside its own answer (a wrong word), the pad has the focus, and still gives it back to where it first was', () => {
+  const k = build();
+  const before = k.body.appendChild(new El(k.doc, 'button'));
+  before.focus();
+  const box = k.root.all((e) => e.attrs.role === 'dialog')[0];
+  let again = true;
+  const ask = (): void => k.pad.open(() => {
+    if (!again) return;
+    again = false;
+    ask();
+  });
+  ask();
+  k.away.fire('click'); // the answer opens it again at once
+  expect([k.pad.isOpen, k.doc.activeElement === box]).toEqual([true, true]);
+  k.away.fire('click');
+  expect([k.pad.isOpen, k.doc.activeElement === before]).toEqual([false, true]);
 });
