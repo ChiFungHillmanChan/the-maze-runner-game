@@ -202,6 +202,20 @@ Lio, a former bus driver, is the only person who can drive. Once the truck is fi
 - **Nobody else dies before the exit (owner, round 8).** Today's Ivo rescue stays, but if it fails he is badly hurt, not killed.
 - **People die only at the exit or on the stolen-gun line.** Both of those end the run, so a replacement person never has to be simulated in play.
 
+### 7.2 The glow (owner, 2026-11-30)
+
+- **Now and then, for 45 seconds, you can see every Husk (owner).** Each one shows as a green light through the walls, and as a mark on the journal's map, so you can judge where they are.
+- **It is rare, but not very rare (owner).**
+  - It comes on about one night in four, at a random moment in the night, and at most once a night (Claude's call).
+  - The chance comes from the run's seed through `rngFor`, so the same seed gives the same nights.
+- **Everything is to scale (owner).**
+  - Through the walls, the glow is each Husk's own body, at its real size and place, seen through the stone. A far Husk looks small and a near one large, so the glow gives distance as well as direction.
+  - On the map, each mark is the Husk's footprint at the map's scale, not an icon. The marks move as the Husks do, while the glow lasts.
+  - The map marks need a map, so they show only after the wayfinder trial. The glow through the walls shows from the first night.
+- **How you notice it (Claude's call).** The roots pulse green, a low sound plays, and the HUD says "The roots are glowing." for as long as it lasts. It fades in over 2 seconds and out over 3, inside the 45.
+- **Only at night,** when the Husks are out (Claude's call).
+- **Its cost (Claude's call).** The 20 Husks are drawn once more, in flat green with no depth test, over the scene: 20 extra draws for 45 seconds, and no new lights. That keeps it inside the phone budgets.
+
 ## 8. The gun, the box and the password
 
 - **The gun holds 20 bullets (owner).** The wayfinders keep it locked in a box somewhere safe (owner).
@@ -561,6 +575,7 @@ From merging the 2026-11-28 design:
 31. The list of hidden missions (9.7).
 32. The burrow is the 2026-11-28 roots below, reached by following a Husk (5.7).
 33. Dropping the false page, the three wrong codes, the cage ride and the other items in 16.
+34. The glow: about one night in four, only at night, how you notice it, the fades, and how it is drawn (7.2).
 
 ## 15. Left to the builder
 
@@ -645,4 +660,5 @@ From merging the 2026-11-28 design:
 - **The story playthrough suite is redone against the graph,** walking each outcome of each main mission.
 - **The old-save mapping is tested** with saves from before the redesign.
 - **`tests/ip-names.test.ts` still passes** over all the new writing, plus a check that the player never reads "runner" or "cage".
-- **Frame rate:** in the burrow, and at the exit with 20 Husks, on a phone on Low.
+- **Frame rate:** in the burrow, at the exit with 20 Husks, and during the glow (7.2), on a phone on Low.
+- **The glow's nights** come out the same for the same seed, and never more than once a night.
