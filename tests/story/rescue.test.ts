@@ -144,7 +144,10 @@ describe('starting', () => {
       r.step(cc);
       expect(cc.story.rescue, what).toBeNull();
     };
-    refused('before the window opens', rig(), day(CONFIG.STORY.windows.rescue - 1, LATE));
+    // The mission opens the morning after the first run (the graph's pacing), not on its day.
+    const sameDay = rig();
+    setFlag(sameDay.people, mission('firstrun'), DAY);
+    refused('the first run done only today', sameDay);
     refused('the day after the test is the first run', rig({ runner: { passedOn: DAY - 1, best: 24, forecast: 0 } }));
     refused('no pass, no runs', rig({ runner: newRunner() }));
     refused('not late', rig(), day(DAY, CONFIG.RESCUE.minT - 20));

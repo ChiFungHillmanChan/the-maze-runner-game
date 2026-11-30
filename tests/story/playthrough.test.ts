@@ -346,6 +346,11 @@ function actThree(r: StoryRig, pages: Pages, also: readonly NpcId[], notes: Pick
   }
   r.step([], 0);
   expect([r.run.pages[0], r.run.pages[1]]).toEqual([true, true]);
+  // Ewan's work opens the morning after the whisperers (the graph's pacing): a branch done with them today waits a dawn.
+  if (missionStatus('ready', r.people.story.flags, r.day) === 'locked') {
+    dayOf(r, r.day + 1);
+    routine(r, also);
+  }
   // The fire: Ewan builds from the stores, a trap set in a dead end is lit after dark, a Husk burns, its core opens the door.
   build(r);
   expect(r.done('ready')).toBe(true);

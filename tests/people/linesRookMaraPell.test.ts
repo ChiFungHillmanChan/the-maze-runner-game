@@ -171,12 +171,12 @@ describe('Rook', () => {
     for (const phase of ['dusk', 'night', 'dawn'] as const) for (const v of views(phase)) expect(v.tour, `${v.node} at ${phase}`).toBe(false);
   });
 
-  test('the council is offered in Act 4, when the code and the exit are done and the day is 40, and not before', () => {
+  test('the council is offered in Act 4, from the morning after the code and the exit are done, and not before', () => {
     expect(actFor(council.flags, 40, true)).toBe(4);
     expect(reach(ROOK, council, { flag: F.council })).toContainEqual({ flag: F.council });
-    // Not in the acts before it: day 39 and a missing code or exit are Act 3 by actFor, and Act 3 has no council.
+    // Not in the acts before it: the day the exit was done and a missing code or exit are Act 3 by actFor, and Act 3 has no council.
     for (const act of [1, 2, 3]) expect(offers(ROOK, { ...council, act }, { flag: F.council }), `act ${act}`).toBeNull();
-    expect(actFor(council.flags, 39, true)).toBe(3);
+    expect(actFor(council.flags, 1, true)).toBe(3);
     expect(actFor({ ...met('rook'), ...done('kill') }, 40, true)).toBe(3);
     // Asked once: after it, the choice, never the offer again.
     expect(offers(ROOK, { ...council, flags: { ...council.flags, [F.council]: 40 } }, { flag: F.council })).toBeNull();
