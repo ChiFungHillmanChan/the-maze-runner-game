@@ -365,6 +365,14 @@
   display: none;
 }
 
+/* A finger's Pin: 44 px, as the game's other touch buttons are, in the compact layout too (the tab scrolls by finger,
+   so its cards have the room). */
+.touch-mode .journal-pin {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+}
+
 @media (max-height: 500px) {
   /* Compact: a smaller card, and its words stop at three lines, so with a task running the top-left stack still fits
      over the prompt at 640x360. */
