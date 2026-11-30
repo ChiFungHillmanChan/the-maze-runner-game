@@ -1,0 +1,15 @@
+// The game on Cloudflare: Workers static assets serving the built dist/ folder, with no Worker code of its own.
+// Cloudflare serves every file from the data centre nearest the player (London and Manchester for the UK, dozens of
+// US cities, Hong Kong for Asia, among some 330 in all), so there is no region to choose here.
+//
+// No account ID: the repo is public. CI passes it as the CLOUDFLARE_ACCOUNT_ID secret, and a local
+// `npx wrangler deploy` takes it from the `wrangler login` session.
+{
+  "name": "shiftwall",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist"
+  },
+  "workers_dev": true,
+  "preview_urls": false
+}

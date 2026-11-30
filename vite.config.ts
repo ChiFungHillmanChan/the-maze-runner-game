@@ -61,5 +61,11 @@ export default defineConfig({
     chunkSizeWarningLimit: 1000,
   },
   // Worktrees inside the repo folder (.worktrees/) hold other branches' copies of the tests: never collect them.
-  test: { environment: 'node', exclude: [...configDefaults.exclude, '.worktrees/**'] },
+  // On CI (GitHub's runners, about 3x slower than the M-series Macs the tests are timed on) a test gets 20 s rather than
+  // vitest's 5 s default: several heavy tests take 2 s here and past 5 s there. A test that sets its own timeout keeps it.
+  test: {
+    environment: 'node',
+    exclude: [...configDefaults.exclude, '.worktrees/**'],
+    testTimeout: process.env.CI ? 20_000 : 5_000,
+  },
 });

@@ -154,6 +154,18 @@ npm run typecheck  # TypeScript, game and tests
 npm run build      # production build into dist/
 ```
 
+### Deploying
+
+The game is served by Cloudflare (Workers static assets, set in `wrangler.jsonc`), from the data centre nearest each player. The GitHub Actions workflow (`.github/workflows/deploy.yml`) typechecks, tests and builds every pull request. Every push to `main` deploys, so merging to `main` is a release. The deploy reads two secrets of the `production` environment, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, which GitHub gives only to jobs on `main`. Neither is ever written in the repo.
+
+`public/_headers` lets browsers keep the hashed files under `/assets/` for a year, while `index.html` is checked again on every load. `public/.assetsignore` leaves out of the upload the source bodies the kit is baked from, as the game never loads them.
+
+To deploy by hand from a machine logged in with `npx wrangler login`:
+
+```bash
+npm run build && npx wrangler@4.162.0 deploy
+```
+
 ### Test switches
 
 Add these to the address:
