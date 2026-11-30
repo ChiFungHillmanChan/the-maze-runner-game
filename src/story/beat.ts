@@ -11,6 +11,7 @@ import type { TestEvent } from '../people/runnerTest';
 import type { PeopleState } from '../people/state';
 import type { EndingsBook } from './book';
 import type { EndingNo } from './endings';
+import type { ShotTarget } from './gun';
 import type { AnchorName, MissionId, SceneId, SceneMotion, StoryPropId, StorySignal, StorySound } from './ids';
 import type { StorySave } from './state';
 
@@ -67,7 +68,9 @@ export type StoryUseKind =
   // Stage 4: looking at the twenty-first at the dusk count.
   | 'twentyfirst'
   // Stage 5: a memory picked up and given back, and Hollis's bundle from the old camp.
-  | 'memoryTake' | 'memoryGive' | 'campTake' | 'campGive';
+  | 'memoryTake' | 'memoryGive' | 'campTake' | 'campGive'
+  // Stage 6: a root wall set alight, the box opened, and the stand's three choices at the exit.
+  | 'burnRoot' | 'openBox' | 'lowerGun' | 'walkOut' | 'stayBehind';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }
@@ -79,7 +82,9 @@ export type StoryInput =
   | { kind: 'named'; name: string }
   | { kind: 'panel'; result: 'win' | 'wrong' | 'incomplete' }
   | { kind: 'slam'; inBase: boolean } // Phase 3's onSlam
-  | { kind: 'test'; e: TestEvent }; // Phase 3's onTestResult
+  | { kind: 'test'; e: TestEvent } // Phase 3's onTestResult
+  /** A shot at the exit (stage 6): the left button under pointer lock, or the touch Fire button, along the look. */
+  | { kind: 'fire'; yaw: number; pitch: number };
 
 /** Something the player can do here: where, from how far, what it says and which wins when two are in reach. */
 export interface StoryUse {
@@ -101,6 +106,17 @@ export interface Ending {
   lost: readonly NpcId[];
 }
 
+/** The exit endings the stand's arithmetic can give (spec 8.1). */
+export type ExitEndingNo = 1 | 2 | 3 | 4 | 8;
+
+/** A Husk stood still at the exit (NightFlow.standAll). */
+export interface HuskStand {
+  id: number;
+  x: number;
+  z: number;
+  yaw: number;
+}
+
 export type StoryCue =
   /** A scene; a `huskBurns` one names the Husk it burns (`husk`, the fire beat's pick), which the game hides while it plays (P4-X36). */
   | { kind: 'scene'; id: SceneId; site?: SceneSite; husk?: number }
@@ -116,8 +132,16 @@ export type StoryCue =
   | { kind: 'lure'; x: number; z: number; radius: number; nearest: boolean }
   | { kind: 'watch'; at: Pt | null }
   | { kind: 'nameEntry'; suggestion: string }
-  | { kind: 'finalSave'; spot: Spot }
-  | { kind: 'end'; ending: Ending }
+  /** The run ends on exit ending `n`, with its roll call: the slot is kept for the retry from the dawn before. */
+  | { kind: 'end'; n: ExitEndingNo; ending: Ending }
+  /** A breakable set alight (stage 8's BreakSystem.ignite(id, false)): a root wall, by the story's own use. */
+  | { kind: 'ignite'; id: string }
+  /** The night's Husks cleared and these stood still (NightFlow.standAll); an empty list sinks every stood one. */
+  | { kind: 'husks'; stand: readonly HuskStand[] }
+  /** One stood Husk sinks (NightFlow.stand(id, null)). */
+  | { kind: 'huskDown'; id: number }
+  /** A short cut to black: a person shot at the exit is never shown falling (spec 10.6). */
+  | { kind: 'cut' }
   /** An ordinary ending the story reaches (17, the newcomer): the game fades to its card and runs endingActions. */
   | { kind: 'ending'; n: EndingNo }
   | { kind: 'board' }; // open Phase 3's Chart House board
@@ -144,10 +168,12 @@ export interface StoryRules {
   noisy: boolean;
   sleep: boolean;
   exitLive: boolean;
+  /** The gun is up at the exit: only the look turns, and the player does not move (any one's). */
+  armed: boolean;
 }
 
 export const FREE_RULES: Readonly<StoryRules> = Object.freeze({
-  pace: 1, sprint: true, holdNight: false, gatesHeld: false, noisy: false, sleep: true, exitLive: false,
+  pace: 1, sprint: true, holdNight: false, gatesHeld: false, noisy: false, sleep: true, exitLive: false, armed: false,
 });
 
 /**
@@ -170,6 +196,8 @@ export interface StoryHud {
   items: string | null;
   /** Where the objective, or with none the open mission it names, is done, when the player knows the place. */
   target?: StoryTarget | null;
+  /** The gun at the exit: the bullets left and what is still there to hit; null or absent when it is not up. */
+  gun?: { bullets: number; targets: readonly ShotTarget[] } | null;
 }
 
 export interface PropView {

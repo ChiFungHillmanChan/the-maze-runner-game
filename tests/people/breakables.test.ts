@@ -87,6 +87,14 @@ describe('the rules', () => {
     expect(canBreak('gate', 'truck')).toBe(true);
   });
 
+  test("stage 6's root wall only burns, and no base piece is one", () => {
+    expect(canBreak('root', 'fire')).toBe(true);
+    expect(canBreak('root', 'axe')).toBe(false);
+    expect(canBreak('root', 'truck')).toBe(false);
+    expect(BREAK_RULES.root).toEqual({ strikes: 0, axe: false, fire: true, truck: false, mend: false });
+    expect(BASE_BREAKABLES.some((b) => b.kind === 'root')).toBe(false);
+  });
+
   test('the strikes by hand, and who mends', () => {
     expect([BREAK_RULES.fence.strikes, BREAK_RULES.gate.strikes, BREAK_RULES.house.strikes, BREAK_RULES.wreck.strikes]).toEqual([3, 5, 8, 6]);
     expect(BREAK_RULES.wreck.mend).toBe(false);

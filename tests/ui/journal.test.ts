@@ -196,6 +196,13 @@ test('render fills the tab counts from what it is given', () => {
   expect([c.pages.textContent, c.people.textContent]).toEqual([`1/${CONFIG.PAGES}`, '1']);
 });
 
+test('with no pages held, the Pages tab says you wrote them on the road in (stage 6)', () => {
+  const { root, journal } = fakeDoc(false);
+  journal.open('pages');
+  render(journal, [], []);
+  expect(root.find('journal-pages').find('journal-empty').textContent).toBe('No pages yet. You wrote them on the road in, and left them behind you.');
+});
+
 test('the Endings tab draws the book setEndings last gave, and counts it', () => {
   const { root, journal } = fakeDoc(false);
   const c = counts(root);

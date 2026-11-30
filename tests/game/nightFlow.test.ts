@@ -1121,3 +1121,53 @@ test("the twenty-first's figure: one more pool figure in Sol's look, never one o
   expect(pool.free).toContain(fig);
   expect(fig.rag).toBe(NO_RAG);
 });
+
+test("the exit's twenty (stage 6): standAll stands twenty pool figures at once, each in its person's rag and build; stand(id, null) sinks one; standAll([]) sinks all", () => {
+  const { scene, flow } = make();
+  flow.sync(night(2));
+  flow.animate(3);
+  flow.clear();
+  const shownList = () => scene.children.filter((o): o is HuskMesh => o instanceof HuskMesh && o.body.visible);
+  const pool = (flow as unknown as { pool: { free: HuskMesh[] } }).pool;
+  expect(shownList()).toHaveLength(0);
+  const twenty = Array.from({ length: HUSK_COUNT }, (_, id) => ({ id, x: 30 + id, z: -12 - (id % 2) * 4, yaw: 0.1 * id }));
+  flow.standAll(twenty);
+  const shown = shownList();
+  expect(shown).toHaveLength(20);
+  expect(flow.standingCount).toBe(20);
+  expect(flow.husks).toHaveLength(0);
+  expect(flow.views()).toHaveLength(0);
+  for (const h of twenty) {
+    const fig = shown.find((m) => m.x === h.x && m.z === h.z)!;
+    expect(fig, `Husk ${h.id}`).toBeDefined();
+    expect(fig.rag, `Husk ${h.id}`).toBe(huskLook(h.id).rag);
+    expect(fig.size, `Husk ${h.id}`).toBe(huskLook(h.id).size);
+    expect(fig.bodyY, `Husk ${h.id}`).toBe(0); // risen at once
+  }
+  expect(pool.free).toHaveLength(HUSK_POOL - 20);
+  // The same list again acquires nothing and moves nothing.
+  flow.standAll(twenty);
+  expect(shownList()).toEqual(shown);
+  expect(pool.free).toHaveLength(HUSK_POOL - 20);
+  // One hit: Husk 4 sinks, the pool takes its figure back once it is under, and the nineteen stand on.
+  const four = shown.find((m) => m.x === twenty[4].x)!;
+  flow.stand(4, null);
+  expect(flow.standingCount).toBe(19);
+  for (let t = 0; t < SINK_SECONDS + 0.1; t += 0.1) flow.animate(0.1);
+  expect(shownList()).toHaveLength(19);
+  expect(shownList()).not.toContain(four);
+  expect(pool.free).toHaveLength(HUSK_POOL - 19);
+  // clear() and dawn() leave them; the twenty-first's null (another id) leaves them too.
+  flow.clear();
+  flow.dawn();
+  flow.stand(99, null);
+  expect(shownList()).toHaveLength(19);
+  // A list without some sinks those only.
+  flow.standAll(twenty.filter((h) => h.id !== 4 && h.id !== 7));
+  expect(flow.standingCount).toBe(18);
+  flow.standAll([]);
+  expect(flow.standingCount).toBe(0);
+  for (let t = 0; t < SINK_SECONDS + 0.1; t += 0.1) flow.animate(0.1);
+  expect(shownList()).toHaveLength(0);
+  expect(pool.free).toHaveLength(HUSK_POOL);
+});

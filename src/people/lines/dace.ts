@@ -5,7 +5,7 @@ import type { Effect, Reply, Script } from '../talk';
 // caught creeping up, he is cold for two days. He never says what the three of them keep until Act 3. His story starts
 // with a burn on his hand, which is not what he said it was.
 //
-// Act 3 (C17): he holds page 1. At trust level 2 he hands it over when you next come to him (the `page` opener);
+// Act 3 (C17): he holds page 1, your own, kept since the base carried you in. At trust level 2 he hands it over when you next come to him (the `page` opener);
 // confronting him, with four fragments and what Sol told you or with all six, takes it at a cost of trust (a reply in
 // the branch each level's second reply leads to), and `page.dace` marks it handed over either way. His steps 2 to 4 come
 // to him, one a day, in Act 3. He names nobody but himself. With eight of the walk's nine flags taken, he has no room
@@ -21,7 +21,7 @@ const given: Effect[] = [{ flag: 'page.dace' }];
 const taken: Effect[] = [{ flag: 'confront.dace' }, { flag: 'page.dace' }, { trust: 'confront' }];
 /** Four fragments and what Sol told you, or all six: either way, the same confrontation. Both may show at once. */
 const withSol: Reply = {
-  text: 'Sol told me what you took from that hut. I have heard the rest.', when: { allFlags: ['heard.4', 'sol.told'], notFlag: 'page.dace' }, next: 'found', effects: taken,
+  text: 'Sol told me what you took out of my coat. I have heard the rest.', when: { allFlags: ['heard.4', 'sol.told'], notFlag: 'page.dace' }, next: 'found', effects: taken,
 };
 const withEars: Reply = { text: 'I heard every word you said out there.', when: { flag: 'heard.6', notFlag: 'page.dace' }, next: 'found', effects: taken };
 
@@ -176,8 +176,8 @@ export const DACE: Script = {
     handOver: {
       lines: [
         'Sit a minute. I have decided something.',
-        "I've been keeping a page for somebody I could trust. Torn at the edge, nothing on it you'd want to say out loud.",
-        "I think that's you. Don't show it round. Don't ask me what it means.",
+        'When we carried you in, there was a page in your coat. Torn at the edge, in your own hand.',
+        "I've kept it since. I think it's time it went back to you. Don't show it round.",
       ],
       replies: [
         { text: "Thank you, Dace. I'll keep it safe.", next: 'end', effects: given },
@@ -196,7 +196,7 @@ export const DACE: Script = {
       lines: [
         'So you know. Crouched in the dark, listening. I should have heard you.',
         "I'd have told you in time, if you'd waited. I'm not sure that's true.",
-        "Here. It's half of something. The other half isn't mine to give.",
+        "Here. It was yours before it was mine. The other half isn't mine to give.",
         "Don't thank me. I'd rather you'd asked.",
       ],
       replies: [

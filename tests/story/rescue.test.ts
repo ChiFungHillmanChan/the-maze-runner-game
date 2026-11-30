@@ -6,8 +6,8 @@ import { newRun, type RunState } from '../../src/core/rules';
 import { isYard, sectorOfCell } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
-import { dawnSave, finalSave } from '../../src/game/runFlow';
-import { loadSlot, saveSlot, type KV } from '../../src/core/save';
+import { dawnSave } from '../../src/game/runFlow';
+import { loadSlot, saveSlot, type KV, type SaveData } from '../../src/core/save';
 import { CAST, type NpcId } from '../../src/people/cast';
 import { absentAt, homeAtDusk, isAlive, keptOut } from '../../src/people/lives';
 import type { NpcPose } from '../../src/people/routine';
@@ -566,7 +566,9 @@ describe('the dawn', () => {
     const away = cellCenter(startFor(DAY).cell);
     for (const phase of ['carried', 'cached', 'pinned', 'calling'] as const) {
       const r = rig({ rescue: rescueIn(phase) });
-      const save = finalSave(SEED, DAY, newRun(), { x: away.x, z: away.z, yaw: 0 }, new Array<number>(CELL_COUNT).fill(-1), r.people, r.runner, r.story);
+      // An old final run's dusk save (nothing writes one since stage 6, and one is still read).
+      const seen = new Array<number>(CELL_COUNT).fill(-1);
+      const save: SaveData = { ...dawnSave(SEED, DAY, newRun(), { x: away.x, z: away.z, yaw: 0 }, seen, r.people, r.runner, r.story), resume: 'dusk' };
       expect(saveSlot(kv, 1, save, [])).toBe(true);
       const back = loadSlot(kv, 1)!;
       expect(back.resume).toBe('dusk');

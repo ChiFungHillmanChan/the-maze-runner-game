@@ -9,7 +9,7 @@ import { deathSave, loadSlot, saveSlot, slotSummaries, type KV } from '../../src
 import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
 import {
-  DEATH_CAPTION, SAVE_REFUSED, SaveWarning, bridgeEnding, continueSpot, countsCatch, continueTime, dawnCrossed, dawnSave, deathReload, endingActions, finalSave, holdClock, reloadCaption,
+  DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, countsCatch, continueTime, dawnCrossed, dawnSave, deathReload, endingActions, holdClock, reloadCaption,
   runFlow, startSave, startStored, trappedAt,
   type DeathReload, type FlowState,
 } from '../../src/game/runFlow';
@@ -205,26 +205,25 @@ describe('sleep', () => {
   });
 });
 
-test('a win with no roll call is ending 2, an exit ending: it keeps the save for the retry', () => {
-  expect(runFlow({ kind: 'win' }, state())).toEqual([{ kind: 'ending', n: 2 }, { kind: 'end', won: true, endingNo: 2, retry: true }]);
+test("the exit's win carries its ending and roll call to the end (P4-PF8), and keeps the save for the retry", () => {
+  const ending = { out: ['rook', 'mara'], stayed: ['pell'], lost: ['kit'] } as const;
+  for (const n of [1, 2, 3, 4, 8] as const) {
+    expect(runFlow({ kind: 'win', n, ending }, state()), `ending ${n}`).toEqual([
+      { kind: 'ending', n }, { kind: 'end', won: true, ending, endingNo: n, retry: true },
+    ]);
+  }
 });
 
-test("the final run's win carries its roll call to the end (P4-PF8)", () => {
-  const ending = { out: ['rook', 'mara'], stayed: ['pell'], lost: ['kit'] } as const;
-  expect(runFlow({ kind: 'win', ending }, state())).toEqual([{ kind: 'ending', n: 2 }, { kind: 'end', won: true, ending, endingNo: 2, retry: true }]);
+test('the dusk save and the bridge are gone (stage 6): no export writes one', async () => {
+  const flow = await import('../../src/game/runFlow');
+  expect('finalSave' in flow).toBe(false);
+  expect('bridgeEnding' in flow).toBe(false);
 });
 
 describe('endings in the flow (stage 1, Task 4)', () => {
-  test('bridgeEnding: everyone out is ending 1; no roll call, or anyone stayed or lost, is ending 2', () => {
-    expect(bridgeEnding(undefined)).toBe(2);
-    expect(bridgeEnding({ out: ['rook'], stayed: [], lost: [] })).toBe(1);
-    expect(bridgeEnding({ out: ['rook'], stayed: ['pell'], lost: [] })).toBe(2);
-    expect(bridgeEnding({ out: ['rook'], stayed: [], lost: ['kit'] })).toBe(2);
-  });
-
-  test('a win with everyone out is ending 1, with no clearSave: an exit ending keeps the slot for the retry', () => {
-    const roll = { out: ['rook', 'mara'], stayed: [], lost: [] } as const;
-    expect(runFlow({ kind: 'win', ending: roll }, state())).toEqual([{ kind: 'ending', n: 1 }, { kind: 'end', won: true, ending: roll, endingNo: 1, retry: true }]);
+  test('a win on ending 4 is exactly its card and its end, with no clearSave: an exit ending keeps the slot for the retry', () => {
+    const E = { out: ['rook', 'mara'], stayed: [], lost: [] } as const;
+    expect(runFlow({ kind: 'win', n: 4, ending: E }, state())).toEqual([{ kind: 'ending', n: 4 }, { kind: 'end', won: true, ending: E, endingNo: 4, retry: true }]);
   });
 
   test('a final ending clears the save and ends the run with no retry', () => {
@@ -526,17 +525,7 @@ describe('the story in the saves (Phase 4)', () => {
     expect('story' in dawnSave(77, 5, run, p, seen, livePeople(newPeople()), newRunner())).toBe(false);
   });
 
-  test('finalSave resumes at the dusk of the day: cycle is the day, with the spot and the story', () => {
-    const spot = { x: 3, z: 4, yaw: 1 };
-    const people = livePeople(newPeople());
-    const s = finalSave(77, 41, newRun(), spot, seen, people, newRunner(), story);
-    expect(s.v).toBe(4);
-    expect(s.cycle).toBe(41);
-    expect(s.resume).toBe('dusk');
-    expect(s.pos).toEqual(spot);
-    expect(s.story).toEqual(story);
-    expect(s.story).not.toBe(story);
-    expect(s.people).toEqual(snapshotPeople(people));
-    expect(continueTime(s.cycle, s.resume)).toEqual({ day: 41, phase: 'dusk', t: 0 });
+  test("an old final run's dusk save (nothing writes one now) still resumes at the dusk of its day", () => {
+    expect(continueTime(41, 'dusk')).toEqual({ day: 41, phase: 'dusk', t: 0 });
   });
 });

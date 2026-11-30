@@ -120,6 +120,25 @@ test('no story sound drives a gain above 1 at gain 1', () => {
   for (const id of OWN_SOUNDS) expect(play(id).peak, id).toBeLessThanOrEqual(1);
 });
 
+test("the exit's shot (stage 6): its own recipe, a crack and a thump, done within 0.6 s", () => {
+  expect(OWN_SOUNDS).toContain('shot');
+  expect(STORY_SOUND_LENGTH.shot).toBeLessThanOrEqual(0.6);
+  const r = play('shot');
+  expect(r.length).toBe(STORY_SOUND_LENGTH.shot);
+  expect(r.starts).toBeGreaterThanOrEqual(3); // the crack's noise, the thump, the air after
+  expect(r.unstopped).toBe(0);
+  expect(Math.max(...r.ends)).toBeLessThanOrEqual(WHEN + 0.6 + EPS);
+  expect(r.peak).toBeGreaterThan(0.5); // a shot is loud
+  expect(r.peak).toBeLessThanOrEqual(1);
+  // The crack: a noise source that has stopped within a tenth of a second.
+  const sources = r.mine.filter((n) => n.calls.some(([m]) => m === 'start'));
+  const crack = sources.find((n) => {
+    const [at, , duration] = n.calls.find(([m]) => m === 'start')![1] as number[];
+    return duration !== undefined && at === WHEN && duration <= 0.1;
+  });
+  expect(crack).toBeDefined();
+});
+
 // ---- the engine ----
 
 const engine = (): AudioEngine => {

@@ -7,13 +7,12 @@ import { isYard } from '../core/sectors';
 import { wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
 import { coverOf, seenBy } from '../people/cover';
-import type { Spot } from '../people/places';
 import { zoneOf } from '../people/rota';
 import type { RunnerSave } from '../people/runner';
 import { CHART_BOARD } from '../people/runnerPlaces';
 import type { SceneKit } from '../render/scene';
 import type { StoryPropsView } from '../render/storyProps';
-import type { Ending, StoryCtx, StoryCue } from '../story/beat';
+import type { Ending, ExitEndingNo, HuskStand, StoryCtx, StoryCue } from '../story/beat';
 import type { EndingsBook } from '../story/book';
 import type { EndingNo } from '../story/endings';
 import type { StorySave } from '../story/state';
@@ -57,10 +56,8 @@ export interface StoryParts {
   /** The name entry (Game builds it on first use, after the session's pause menu, which shares its layer). */
   names: NamePrompt;
   touch(): boolean;
-  /** The final run's save (runFlow finalSave): to the slot, and held as the run's latest, so a death in the run reloads it. */
-  writeFinal(spot: Spot): void;
-  /** The run is over, won: the slot is cleared and the session hears it (hooks.onEnd). */
-  endRun(e: Ending): void;
+  /** The run is over on exit ending `n`, with its roll call: the slot is kept for the retry, and the session hears it (hooks.onEnd). */
+  endRun(n: ExitEndingNo, e: Ending): void;
   /**
    * The New Game's start save again, with the story as it is now (P4-PF12), while it is still the run's latest save:
    * once the arrival is done, so a reload before the first dawn never plays the opening again.
@@ -72,6 +69,14 @@ export interface StoryParts {
   book(): EndingsBook;
   /** The story reached ordinary ending `n` (its `ending` cue): the run fades to its card and runs its endingActions. */
   reachEnding(n: EndingNo): void;
+  /** A breakable set alight by the story (BreakSystem.ignite(id, false)): a root wall. False when it cannot burn. */
+  ignite?(id: string): boolean;
+  /** The night's Husks cleared and these stood still at the exit (NightFlow.standAll); an empty list sinks every stood one. */
+  husks?(stand: readonly HuskStand[]): void;
+  /** One stood Husk sinks (NightFlow.stand(id, null)). */
+  huskDown?(id: number): void;
+  /** A short cut to black: a person shot at the exit is never shown falling (spec 10.6). */
+  cut?(): void;
 }
 
 /**
@@ -104,9 +109,10 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
  * Carries out one of the beats' cues: a scene waits its turn in the player's queue, a talk opens wherever its partner
  * stands (one that cannot is logged), a line goes up on the overlay's strip, a toast and a sound are themselves, and a
  * placing moves the player there. A page is taken (with its count's toast); the core door opens for good; Pell's board
- * opens on today's lines where it hangs; the Husks are burnt away, driven back, drawn and watched by the night; the final
- * run's save is written; the run ends, won, on its ending; and an ordinary ending the story reaches fades to its card
- * (Game.reachEnding). The name entry is the story system's own: it waits for a
+ * opens on today's lines where it hangs; the Husks are burnt away, driven back, drawn and watched by the night; the run
+ * ends, won, on its exit ending; and an ordinary ending the story reaches fades to its card (Game.reachEnding). A root
+ * wall is set alight, the exit's Husks are stood and sunk, and a shot person is cut away, through the parts the host
+ * has: one it lacks does nothing. The name entry is the story system's own: it waits for a
  * scene or a talk to close, and answers with a `named` input.
  */
 export function runCue(p: StoryParts, cue: StoryCue): void {
@@ -151,11 +157,20 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
     case 'watch':
       p.night.watch(cue.at);
       return;
-    case 'finalSave':
-      p.writeFinal(cue.spot);
-      return;
     case 'end':
-      p.endRun(cue.ending); // the roll call is Game's (Task 35)
+      p.endRun(cue.n, cue.ending);
+      return;
+    case 'ignite':
+      p.ignite?.(cue.id);
+      return;
+    case 'husks':
+      p.husks?.(cue.stand);
+      return;
+    case 'huskDown':
+      p.huskDown?.(cue.id);
+      return;
+    case 'cut':
+      p.cut?.();
       return;
     case 'ending':
       p.reachEnding(cue.n);

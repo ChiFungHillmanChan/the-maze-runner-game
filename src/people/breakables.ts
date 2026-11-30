@@ -6,9 +6,10 @@ import { setFlag, type PeopleSave } from './state';
 // What can be broken in the base (spec 11.1): the pen's gate, its two front fences and the door of every house, each a
 // piece with its rule, its owners, where it is used and the box a ram tests. What is broken is kept in the people block's
 // flags (`broke.<id>`, the day it broke, and `burnt.<id>` when fire broke it), so a save keeps it with no new field. The
-// big stone walls never break; the maze's wreck (story/wreckSite) uses the same flags under the id `wreck`.
+// big stone walls never break; the maze's wreck (story/wreckSite) uses the same flags under the id `wreck`, and stage 6's
+// root walls by the sealed zone (story/rootWalls) are pieces of kind 'root', which only fire takes.
 
-export type BreakKind = 'fence' | 'gate' | 'house' | 'wreck';
+export type BreakKind = 'fence' | 'gate' | 'house' | 'wreck' | 'root';
 /** What breaks a piece: you striking it, Bram's or Cass's axe, fire from the firebrand, or the truck. */
 export type Breaker = 'you' | 'axe' | 'fire' | 'truck';
 export type BreakLook = 'intact' | 'broken' | 'burnt';
@@ -26,12 +27,16 @@ export interface BreakRule {
   mend: boolean;
 }
 
-/** The rules by kind (the plan's Decision 6). No axe breaks into a home, no truck reaches the maze's wreck, and nobody mends it. */
+/**
+ * The rules by kind (the plan's Decision 6). No axe breaks into a home, no truck reaches the maze's wreck, and nobody
+ * mends it. A root wall only burns (stage 6's Decision 4).
+ */
 export const BREAK_RULES: Readonly<Record<BreakKind, BreakRule>> = Object.freeze({
   fence: Object.freeze({ strikes: 3, axe: true, fire: true, truck: true, mend: true }),
   gate: Object.freeze({ strikes: 5, axe: true, fire: true, truck: true, mend: true }),
   house: Object.freeze({ strikes: 8, axe: false, fire: true, truck: true, mend: true }),
   wreck: Object.freeze({ strikes: 6, axe: true, fire: true, truck: false, mend: false }),
+  root: Object.freeze({ strikes: 0, axe: false, fire: true, truck: false, mend: false }),
 });
 
 /** One piece of the base that can be broken. */

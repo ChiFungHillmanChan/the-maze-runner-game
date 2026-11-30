@@ -25,13 +25,12 @@ export const ROOK: Script = {
   openers: [
     { when: { notFlag: 'met.rook' }, node: 'intro' },
     { when: { notFlag: 'rook.rules' }, node: 'rules' },
-    // The council, from the morning after the code and the way out are both found: Act 4, which is exactly when the
-    // council's mission opens (actFor), at any hour, since the fire is at dusk. Read as the act rather than as the two
-    // missions and a day: a day range makes the script's walk ten times longer, and two more flags are no room it has.
+    // The council, from the morning after the code and the box are both done (stage 6): Act 4, which is exactly when the
+    // council's mission opens (actFor reads its needs, `code` and `box`), at any hour, since the fire is at dusk. Read as
+    // the act rather than as the two missions and a day: a day range makes the script's walk ten times longer, and two
+    // more flags are no room it has.
     { when: { act: [4], notFlag: 'rook.council' }, node: 'councilOffer' },
-    // Once it has been called: the choice of when, then the word that it is set. Said the same whichever night was chosen,
-    // and on whichever day, since tomorrow night is, a day later, tonight.
-    { when: { flag: 'council.tonight' }, node: 'settled' },
+    // Once it has been called: the choice of the night (tomorrow only), then the word that it is set.
     { when: { flag: 'council.tomorrow' }, node: 'settled' },
     { when: { flag: 'rook.council' }, node: 'choice' },
     // The personal story, in turn: each is offered at his next talk until it is taken up.
@@ -318,11 +317,12 @@ export const ROOK: Script = {
         { text: "If you're wrong, I'll say so.", next: 'end', effects: step(4) },
       ],
     },
-    // Act 4: the council, and when to go.
+    // Act 4: the council, and the night to go.
     councilOffer: {
       lines: [
-        "You've been carrying something, {name}. It's in how you walk. Whatever it is, I want it said at the fire, to everyone at once.",
-        "I won't decide this alone. Not this. Shall I call them?",
+        'You found the door, {name}. And the box is open.',
+        'Then we decide it here, all of us, at the fire.',
+        'Twenty bullets, and twenty of us. It has to be all of us, or it is not leaving.',
       ],
       replies: [
         { text: 'Yes. Call them.', next: 'end', effects: [{ flag: 'rook.council' }] },
@@ -340,16 +340,15 @@ export const ROOK: Script = {
     choice: {
       lines: [
         "They've heard it all, and the fire's gone quiet. So that's what we know. What's left is when.",
-        "Tonight if you can. Tomorrow night if you need the day. Not yet is allowed, too. I'll ask again.",
+        "Tomorrow night, if you're ready. Not yet is allowed, too. I'll ask again.",
       ],
       replies: [
-        { text: 'Tonight.', when: { phase: ['day'] }, next: 'end', effects: [{ flag: 'council.tonight' }] },
-        { text: 'Tomorrow night.', next: 'end', effects: [{ flag: 'council.tomorrow' }] },
+        { text: 'Tomorrow night.', next: 'settled', effects: [{ flag: 'council.tomorrow' }] },
         { text: 'Not yet.', next: 'end' },
       ],
     },
     settled: {
-      lines: ["It's settled. We go together, on the night we chose, when the light goes. Eat, rest, and keep close to the others."],
+      lines: ['Tomorrow night, then. At dusk we walk to the door together.', 'Sleep tonight. Nobody sleeps tomorrow.'],
       replies: [
         { text: "I'll be ready.", next: 'end' },
         { text: 'Is everyone coming?', next: 'everyone' },

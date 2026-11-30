@@ -1,7 +1,7 @@
 import { BASE_PROPS } from '../core/baseLayout';
 import { npcDef } from '../people/cast';
 import type { StoryTarget } from './beat';
-import type { EndingsBook } from './book';
+import { hasEnding, type EndingsBook } from './book';
 import { mission, type MissionId, type MissionKind } from './ids';
 import { GRAPH, missionOutcome, type Flags, type MissionDef, type MissionGraph } from './missions';
 
@@ -64,14 +64,15 @@ export interface MissionBoardView {
 /** How many requests the board shows. */
 export const REQUESTS_SHOWN = 3;
 
-/** A mission's card. */
-export function missionCard(def: MissionDef): MissionCard {
+/** A mission's card. Its line adds the mission's book hint once that ending is in `book` (Wren's after ending 15). */
+export function missionCard(def: MissionDef, book: EndingsBook = {}): MissionCard {
+  const hint = def.bookHint;
   return {
     id: def.id,
     kind: def.kind,
     stars: def.stars,
     title: def.title,
-    what: def.objective,
+    what: hint && hasEnding(book, hint.ending) ? `${def.objective} ${hint.text}` : def.objective,
     where: def.where.label,
     when: def.when,
     who: def.who === undefined ? null : npcDef(def.who).name,
@@ -90,8 +91,9 @@ const pinnable = (v: MissionBoardView): MissionCard[] => [...(v.main ? [v.main] 
 /** The mission board: warnings, then the one main mission, then up to three requests (spec 9.8). */
 export function missionBoard(i: BoardInput, graph: MissionGraph = GRAPH): MissionBoardView {
   const open = graph.open(i.flags, i.day, i.book).map((id) => graph.def(id));
-  const mains = open.filter((m) => m.kind === 'main' && !m.scene).map(missionCard);
-  const requests = open.filter((m) => m.kind === 'request' || m.kind === 'memory').slice(0, REQUESTS_SHOWN).map(missionCard);
+  const card = (m: MissionDef): MissionCard => missionCard(m, i.book);
+  const mains = open.filter((m) => m.kind === 'main' && !m.scene).map(card);
+  const requests = open.filter((m) => m.kind === 'request' || m.kind === 'memory').slice(0, REQUESTS_SHOWN).map(card);
   const view: MissionBoardView = {
     warnings: i.warnings.map(warningCard),
     main: mains[0] ?? null,

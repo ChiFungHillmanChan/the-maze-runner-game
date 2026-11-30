@@ -3,11 +3,10 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import type { AudioEngine } from '../../src/audio/audio';
-import { CELL_COUNT, YARD_CENTRE, anchorOf, cellCenter, worldToCell } from '../../src/core/grid';
+import { YARD_CENTRE, anchorOf, cellCenter, worldToCell } from '../../src/core/grid';
 import { segmentClear } from '../../src/core/los';
 import { MapMemory } from '../../src/core/mapMemory';
 import { newRun } from '../../src/core/rules';
-import { coreDoorSide } from '../../src/core/sealed';
 import { isYard } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
@@ -22,6 +21,7 @@ import type { StoryView } from '../../src/game/gameUi';
 import { buildCtx, runCue, type StoryParts } from '../../src/game/storyHost';
 import type { StepFrame } from '../../src/game/system';
 import { boardView, type BoardView } from '../../src/people/board';
+import { setBroken } from '../../src/people/breakables';
 import type { NpcId } from '../../src/people/cast';
 import { placeSpot } from '../../src/people/places';
 import { movedLastNight, rotaFor } from '../../src/people/rota';
@@ -36,6 +36,8 @@ import { makeAct1Beats } from '../../src/story/beats/act1';
 import { makeFireBeats } from '../../src/story/beats/fire';
 import { makeOpeningBeats } from '../../src/story/beats/opening';
 import { makeRescueBeats } from '../../src/story/beats/rescue';
+import { makeRootBeats } from '../../src/story/beats/roots';
+import { rootWalls } from '../../src/story/rootWalls';
 import type { EndingsBook } from '../../src/story/book';
 import { F, MISSION_IDS, mission, type SceneId } from '../../src/story/ids';
 import { missionsTab } from '../../src/story/missionBoard';
@@ -43,7 +45,6 @@ import { rescueOutcome } from '../../src/story/missions';
 import { suggestName } from '../../src/story/names';
 import { sceneMayStart, type SceneCall, type SceneFrame } from '../../src/story/scene';
 import { sceneFor } from '../../src/story/scenes/index';
-import { trapCellOk } from '../../src/story/sites';
 import { newStory, type StorySave } from '../../src/story/state';
 import { TOUR_STOPS } from '../../src/story/tour';
 import { boardLines } from '../../src/ui/chartBoard';
@@ -217,8 +218,9 @@ function rig(o: RigOptions = {}) {
     : null;
   const parts = {
     seed: SEED, world: WORLD, clock, run, player, people: crowd, runner, runnerSys, night, doors,
-    ui, audio: { story: vi.fn() }, cutscene: real ?? cutscene, kit, props, names, touch: () => false, writeFinal: vi.fn(), endRun: vi.fn(),
+    ui, audio: { story: vi.fn() }, cutscene: real ?? cutscene, kit, props, names, touch: () => false, endRun: vi.fn(),
     rewriteStart: vi.fn(), takePage: vi.fn(), book: () => ({}), reachEnding: vi.fn(),
+    ignite: vi.fn(() => true), husks: vi.fn(), huskDown: vi.fn(), cut: vi.fn(),
   } as unknown as StoryParts;
   const system = (built.system = new StorySystem(parts, story, o.beats));
   const frame = (dt: number, jumped: boolean): StepFrame =>
@@ -343,7 +345,7 @@ test('the act follows actFor after a mission completes, and turns 2 the day afte
   expect(r.people.story.act).toBe(3);
   // The code and the way out found, on the council's day: Act 4.
   r.tp.day = DAYS.council;
-  for (const id of ['whisper', 'ready', 'kill', 'code', 'exit'] as const) setFlag(r.people, mission(id), 30);
+  for (const id of ['whisper', 'ready', 'kill', 'code', 'exit', 'box'] as const) setFlag(r.people, mission(id), 30);
   r.step();
   expect(r.people.story.act).toBe(4);
   // On load too, before any step: a run built on these flags starts in Act 4, whatever its save said.
@@ -634,7 +636,7 @@ test('the talks read the live story: Rook offers the council in Act 4, and his A
   r.crowd.endTalk();
   // Act 4: the code and the way out found, and the council's day.
   r.tp.day = DAYS.council;
-  for (const id of ['trailer', 'arrival', 'place', 'test', 'firstrun', 'rescue', 'whisper', 'ready', 'kill', 'code', 'exit'] as const) {
+  for (const id of ['trailer', 'arrival', 'place', 'test', 'firstrun', 'rescue', 'whisper', 'ready', 'kill', 'code', 'exit', 'box'] as const) {
     setFlag(r.people, mission(id), 5);
   }
   r.step();
@@ -795,7 +797,7 @@ test('an old save that passed the test unnamed is asked for a name once, at the 
   expect(named.names.opened + fresh.names.opened).toBe(0);
 });
 
-test("the Husk, final save and end cues reach the night, the final run's save and the run's end with the cue's own values", () => {
+test("the Husk and end cues reach the night and the run's end with the cue's own values", () => {
   const p = probe();
   const r = rig({ beats: [p.beat] });
   const fire = placeSpot('campfire', 0), gate = placeSpot('gateN', 0);
@@ -805,16 +807,44 @@ test("the Husk, final save and end cues reach the night, the final run's save an
     { kind: 'lure', x: gate.x, z: gate.z, radius: CONFIG.FIRE.hear, nearest: false },
     { kind: 'watch', at: { x: gate.x, z: gate.z } },
     { kind: 'removeHusk', id: 9 },
-    { kind: 'finalSave', spot: gate },
-    { kind: 'end', ending },
+    { kind: 'end', n: 3, ending },
   ]);
   r.step();
   expect(r.night.repel).toHaveBeenCalledExactlyOnceWith(fire.x, fire.z, fire.yaw, CONFIG.FIRE.repelReach, CONFIG.FIRE.repelSeconds);
   expect(r.night.lure).toHaveBeenCalledExactlyOnceWith(gate.x, gate.z, CONFIG.FIRE.hear, false);
   expect(r.night.watch).toHaveBeenCalledExactlyOnceWith({ x: gate.x, z: gate.z });
   expect(r.night.remove).toHaveBeenCalledExactlyOnceWith(9);
-  expect(r.parts.writeFinal).toHaveBeenCalledExactlyOnceWith(gate);
-  expect(r.parts.endRun).toHaveBeenCalledExactlyOnceWith(ending);
+  expect(r.parts.endRun).toHaveBeenCalledExactlyOnceWith(3, ending);
+});
+
+test("stage 6's cues reach their parts: ignite, the stood Husks, one sunk, and the cut", () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  const stand = [{ id: 4, x: 1, z: 2, yaw: 0.5 }, { id: 7, x: -1, z: 2, yaw: -0.5 }];
+  p.cues.push([{ kind: 'ignite', id: 'root.2' }, { kind: 'husks', stand }, { kind: 'huskDown', id: 4 }, { kind: 'cut' }]);
+  r.step();
+  expect(r.parts.ignite).toHaveBeenCalledExactlyOnceWith('root.2');
+  expect(r.parts.husks).toHaveBeenCalledExactlyOnceWith(stand);
+  expect(r.parts.huskDown).toHaveBeenCalledExactlyOnceWith(4);
+  expect(r.parts.cut).toHaveBeenCalledExactlyOnceWith();
+});
+
+test('a host lacking the stage 6 parts does nothing on their cues', () => {
+  const lacking = {} as unknown as StoryParts;
+  for (const cue of [{ kind: 'ignite', id: 'root.0' }, { kind: 'husks', stand: [] }, { kind: 'huskDown', id: 1 }, { kind: 'cut' }] as const) {
+    expect(() => runCue(lacking, cue)).not.toThrow();
+  }
+});
+
+test("a shot (fire) reaches the next step's inputs with its yaw and pitch", () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  r.step();
+  r.system.fire(0.5, -0.1);
+  r.step();
+  expect(p.heard.at(-1)).toContainEqual({ kind: 'fire', yaw: 0.5, pitch: -0.1 });
+  r.step();
+  expect(p.heard.at(-1)).not.toContainEqual({ kind: 'fire', yaw: 0.5, pitch: -0.1 });
 });
 
 test("an ending cue reaches the run's reachEnding once, with its number (stage 3, Task 6)", () => {
@@ -829,17 +859,23 @@ test("an ending cue reaches the run's reachEnding once, with its number (stage 3
   expect(r.parts.reachEnding).toHaveBeenCalledExactlyOnceWith(17);
 });
 
-test("the core door's cue opens it through the doors, for Phase 3's map stage: the fire beat's socket, end to end", () => {
+test("the core door's cue opens it through the doors, for Phase 3's map stage: the root wall over it burnt, end to end", () => {
   const runner = newRunner();
   becomeRunner(runner, 3, 25);
-  const r = rig({ beats: makeFireBeats(), runner, tp: { day: DAYS.whisper, phase: 'day', t: 300 } });
-  r.story.core = 'carried';
-  const { sealed } = WORLD.base;
-  Object.assign(r.player, anchorOf(sealed.outside, coreDoorSide(sealed))); // at the socket
+  const people = livePeople(newPeople());
+  for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('ready') + 1)) setFlag(people, mission(id), 1);
+  const r = rig({ beats: makeRootBeats(), runner, people, tp: { day: DAYS.whisper, phase: 'day', t: 300 } });
+  r.story.items.swings = 6;
+  const right = rootWalls(WORLD)[0];
+  Object.assign(r.player, { x: right.at.x, z: right.at.z, crouched: true }); // crouched at the root wall over the door
   r.step();
   expect(mapStage(runner, r.run.coreDoorOpen)).toBe(1);
-  const socket = r.system.anchors(r.tp).find((a) => a.target.kind === 'story' && a.target.use === 'socket');
-  expect(r.system.use(socket!.target)).toBe(true);
+  const burn = r.system.anchors(r.tp).find((a) => a.target.kind === 'story' && a.target.use === 'burnRoot');
+  expect(r.system.use(burn!.target)).toBe(true);
+  r.step();
+  expect(r.parts.ignite).toHaveBeenCalledExactlyOnceWith('root.0');
+  expect(r.story.items.swings).toBe(5);
+  setBroken(r.people, 'root.0', DAYS.whisper, 'burnt'); // as BreakSystem does when the burn is done
   r.step();
   expect(r.cutscene.played.at(-1)?.id).toBe('coreDoor');
   expect(r.run.coreDoorOpen).toBe(false); // its scene plays first
@@ -847,33 +883,10 @@ test("the core door's cue opens it through the doors, for Phase 3's map stage: t
   r.cutscene.end();
   r.step();
   expect(r.run.coreDoorOpen).toBe(true);
+  expect(hasFlag(r.people, mission('kill'))).toBe(true);
   expect(r.night.setWalls).toHaveBeenCalledOnce(); // the Husks path through it at once
   expect(r.ui.notify).toHaveBeenCalledWith('The sealed door grinds open.');
   expect(mapStage(runner, r.run.coreDoorOpen)).toBe(3);
-});
-
-test("the fire beat's lit trap lures and keeps watch, and the Husk its burn hides is the very one it removes", () => {
-  const tp: TimePoint = { day: DAYS.whisper, phase: 'night', t: 40 };
-  const r = rig({ beats: makeFireBeats(), tp });
-  const walls = wallsAt(WORLD, tp, r.run);
-  const cell = Array.from({ length: CELL_COUNT }, (_, i) => i).find((i) => trapCellOk(WORLD, walls, i))!;
-  const at = cellCenter(cell);
-  r.story.trap = { cell, lit: true };
-  r.step();
-  expect(r.night.watch).toHaveBeenCalledExactlyOnceWith({ x: at.x, z: at.z });
-  expect(r.night.lure).toHaveBeenCalledExactlyOnceWith(at.x, at.z, CONFIG.FIRE.hear, true);
-  // Two Husks drawn in, both in the fire's reach: the nearer burns, and it is the one hidden and then removed.
-  r.night.husks = [{ id: 3, x: at.x + 1.2, z: at.z, mode: 'investigate' }, { id: 8, x: at.x, z: at.z + 0.3, mode: 'investigate' }];
-  r.step();
-  expect(r.cutscene.played.at(-1)?.id).toBe('huskBurns');
-  r.cutscene.start('huskBurns');
-  r.cutscene.end(); // hidden by the scene's end at the latest
-  const hidden = r.night.hideHusk.mock.lastCall?.[0];
-  expect(hidden).toBe(8);
-  r.step();
-  expect(r.night.remove).toHaveBeenCalledExactlyOnceWith(hidden);
-  expect(r.night.hideHusk).toHaveBeenLastCalledWith(null);
-  expect(r.night.watch).toHaveBeenLastCalledWith(null); // the trap is spent: the night watches the player alone again
 });
 
 test('the swing outranks hiding and talking only while a Husk is within reach, and its anchor sits at the nearest Husk', () => {
@@ -1014,4 +1027,9 @@ test("the twenty-first (stage 4, Task 8): a beat's husk21 prop stands Sol's Husk
   r.step();
   r.system.draw();
   expect(r.night.stand).toHaveBeenLastCalledWith(13, null);
+  // The sink is sent once: the exit's twenty (stage 6) stand Sol's Husk under the same id, and a draw with no husk21 leaves it.
+  const calls = vi.mocked(r.night.stand).mock.calls.length;
+  r.step();
+  r.system.draw();
+  expect(r.night.stand).toHaveBeenCalledTimes(calls);
 });

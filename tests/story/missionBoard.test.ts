@@ -47,6 +47,19 @@ describe('missionCard', () => {
   test('a card with a place carries its prop id', () => {
     expect(missionCard(def('ready')).at).toBe('workshop');
   });
+
+  test("the root wall's card: its objective alone, and Wren's hint once ending 15 is in the book", () => {
+    const HINT = ' Wren knows every root: she says the right one grows over the sealed door itself.';
+    expect(missionCard(def('kill')).what).toBe(def('kill').objective);
+    const book: BoardInput['book'] = { 15: { firstDay: 30, times: 1 } };
+    expect(missionCard(def('kill'), book).what).toBe(def('kill').objective + HINT);
+    expect(missionCard(def('kill'), book).what.endsWith(HINT)).toBe(true);
+    // On the board, with kill open: the main card carries it.
+    const open: Flags = { ...before('kill', 20), 'm.rescue.home': 20, 'm.whisper.trust': 20 };
+    expect(missionBoard(input(open, 21)).main?.id).toBe('kill');
+    expect(missionBoard(input(open, 21)).main?.what).toBe(def('kill').objective);
+    expect(missionBoard(input(open, 21, { book })).main?.what).toBe(def('kill').objective + HINT);
+  });
 });
 
 describe('missionBoard', () => {
@@ -205,16 +218,16 @@ describe('pinTarget', () => {
 
 describe('never waiting on the calendar (Review Focus 3)', () => {
   for (const outcome of ['home', 'hurt'] as const) {
-    test(`on the fast walk the board has a main card every morning from day 2 to 7 (rescue ${outcome})`, () => {
+    test(`on the fast walk the board has a main card every morning from day 2 to 8 (rescue ${outcome})`, () => {
       const st = newPeople();
       const flags = st.story.flags;
       for (let day = 1; day <= 20; day++) {
-        if (day >= 2 && day <= 7) expect(missionBoard(input(flags, day)).main, `day ${day}`).not.toBeNull();
+        if (day >= 2 && day <= 8) expect(missionBoard(input(flags, day)).main, `day ${day}`).not.toBeNull();
         for (let open = openMissions(flags, day); open.length > 0; open = openMissions(flags, day)) {
-          for (const id of open) expect(completeMission(st, id, day, id === 'rescue' ? outcome : undefined), id).toBe(true);
+          for (const id of open) expect(completeMission(st, id, day, id === 'rescue' ? outcome : id === 'whisper' ? 'trust' : undefined), id).toBe(true);
         }
       }
-      expect(flags[mission('end')]).toBe(7);
+      expect(flags[mission('end')]).toBe(8); // the box opens the morning after the exit, the council the morning after it
     });
   }
 });

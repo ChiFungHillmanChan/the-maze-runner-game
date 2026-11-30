@@ -37,7 +37,7 @@ const done = (id: MissionId): Record<string, number> =>
  * The effects of the reply that sets `want`, found by `offers` and followed with chooseReply, so a path that offers is a
  * path that can be walked. Null when nothing offers it.
  */
-function reach(s: Script, c: TalkCtx, want: { flag: string } | { signal: 'buildTrap' | 'firstRun' | 'board' }): Effect[] | null {
+function reach(s: Script, c: TalkCtx, want: { flag: string } | { signal: 'makeBrand' | 'firstRun' | 'board' }): Effect[] | null {
   const path = offers(s, c, want);
   if (!path) return null;
   const o = openTalk(s, c);
@@ -127,12 +127,15 @@ describe.each(THREE)('%s', (id, script) => {
   });
 });
 
+/** Rook's old 'Tonight.' reply: stage 6 takes it out of TALK_SETS and his script. */
+const TONIGHT = 'council.tonight';
+
 describe('Rook', () => {
-  // Act 4 is exactly when the council's mission opens: the code and the exit done, and the day 40 or later (actFor).
-  const council: TalkCtx = ctx('rook', { day: 40, act: 4, flags: { ...met('rook'), [F.rules]: 1, ...done('exit') } });
+  // Act 4 is exactly when the council's mission opens: the code, the exit and the box done, and the day 40 or later (actFor).
+  const council: TalkCtx = ctx('rook', { day: 40, act: 4, flags: { ...met('rook'), [F.rules]: 1, ...done('box') } });
 
   test('the tour is offered after the rules, by day, and by day only', () => {
-    expect(TALK_SETS.rook).toEqual(expect.arrayContaining([F.rules, F.tour, F.council, F.tonight, F.tomorrow]));
+    expect(TALK_SETS.rook).toEqual(expect.arrayContaining([F.rules, F.tour, F.council, F.tomorrow]));
     expect(reach(ROOK, ctx('rook', { phase: 'day', flags: met('rook') }), { flag: F.rules })).not.toBeNull();
     // With the rules, a walk round is on offer in the daytime, never at dusk or in the dark.
     const fresh = (phase: TalkCtx['phase']) => ctx('rook', { phase, flags: met('rook') });
@@ -171,7 +174,7 @@ describe('Rook', () => {
     for (const phase of ['dusk', 'night', 'dawn'] as const) for (const v of views(phase)) expect(v.tour, `${v.node} at ${phase}`).toBe(false);
   });
 
-  test('the council is offered in Act 4, from the morning after the code and the exit are done, and not before', () => {
+  test('the council is offered in Act 4, from the morning after the code, the exit and the box are done, and not before', () => {
     expect(actFor(council.flags, 40, true)).toBe(4);
     expect(reach(ROOK, council, { flag: F.council })).toContainEqual({ flag: F.council });
     // Not in the acts before it: the day the exit was done and a missing code or exit are Act 3 by actFor, and Act 3 has no council.
@@ -184,31 +187,43 @@ describe('Rook', () => {
     for (const phase of ['day', 'dusk', 'night', 'dawn'] as const) expect(offers(ROOK, { ...council, phase }, { flag: F.council }), phase).not.toBeNull();
   });
 
-  test('the evening choice: Tonight by day only, Tomorrow and Not yet always, and Not yet asks again', () => {
+  test("the council's offer says the door is found and the box is open, and that it is all of them or nobody", () => {
+    const o = openTalk(ROOK, council);
+    if (o?.kind !== 'talk') throw new Error('no council offer');
+    expect(o.view.node).toBe('councilOffer');
+    expect(ROOK.nodes.councilOffer.lines).toEqual([
+      'You found the door, {name}. And the box is open.',
+      'Then we decide it here, all of us, at the fire.',
+      'Twenty bullets, and twenty of us. It has to be all of us, or it is not leaving.',
+    ]);
+  });
+
+  test('the choice is tomorrow night or not yet, at any hour; no Tonight; Not yet asks again (stage 6)', () => {
     const asked = (phase: TalkCtx['phase']): TalkCtx => ({ ...council, phase, flags: { ...council.flags, [F.council]: 40 } });
-    expect(reach(ROOK, asked('day'), { flag: F.tonight })).toContainEqual({ flag: F.tonight });
-    for (const phase of ['dusk', 'night', 'dawn'] as const) {
-      expect(offers(ROOK, asked(phase), { flag: F.tonight }), `tonight at ${phase}`).toBeNull();
+    for (const phase of ['day', 'dusk', 'night', 'dawn'] as const) {
+      expect(offers(ROOK, asked(phase), { flag: TONIGHT }), `tonight at ${phase}`).toBeNull();
       expect(reach(ROOK, asked(phase), { flag: F.tomorrow }), `tomorrow at ${phase}`).toContainEqual({ flag: F.tomorrow });
+      expect(view(ROOK, asked(phase)).replies.map((r) => r.text), phase).toEqual(['Tomorrow night.', 'Not yet.']);
     }
-    expect(reach(ROOK, asked('day'), { flag: F.tomorrow })).toContainEqual({ flag: F.tomorrow });
-    // Every reply on show: the day shows three, the rest two; "Not yet" sets neither flag and leaves the choice standing.
     const day = view(ROOK, asked('day'));
-    const dusk = view(ROOK, asked('dusk'));
-    expect(day.replies).toHaveLength(3);
-    expect(dusk.replies).toHaveLength(2);
     const notYet = day.replies.find((r) => /not yet/i.test(r.text))!;
-    expect(notYet).toBeDefined();
     const step = chooseReply(ROOK, day, notYet.index, asked('day'));
     expect(step.effects.filter((e) => 'flag' in e)).toEqual([]);
     expect(step.view).toBeNull();
     expect(view(ROOK, asked('day')).node).toBe(day.node); // asked again at the next talk
-    // Chosen: a settled word, not the question again, and the same word a day later.
-    const chosen = (flag: string, day: number) => view(ROOK, { ...asked('day'), day, flags: { ...asked('day').flags, [flag]: 40 } });
-    for (const [flag, d] of [[F.tonight, 40], [F.tomorrow, 40], [F.tomorrow, 41]] as const) {
-      expect(chosen(flag, d).node, flag).not.toBe(day.node);
-      expect(offers(ROOK, { ...asked('day'), day: d, flags: { ...asked('day').flags, [flag]: 40 } }, { flag: F.tonight }), flag).toBeNull();
+    // Tomorrow night goes on to his settled word, in the same talk.
+    const tomorrow = day.replies.find((r) => r.text === 'Tomorrow night.')!;
+    const chosen = chooseReply(ROOK, day, tomorrow.index, asked('day'));
+    expect(chosen.effects).toContainEqual({ flag: F.tomorrow });
+    expect(chosen.view?.node).toBe('settled');
+    expect(ROOK.nodes.settled.lines).toEqual(['Tomorrow night, then. At dusk we walk to the door together.', 'Sleep tonight. Nobody sleeps tomorrow.']);
+    // Chosen: the settled word at his next talk, the same a day later, and never the question again.
+    for (const d of [40, 41]) {
+      const after = { ...asked('day'), day: d, flags: { ...asked('day').flags, [F.tomorrow]: 40 } };
+      expect(view(ROOK, after).node).toBe('settled');
     }
+    // An old save's Tonight opens nothing of its own: the choice is put again.
+    expect(view(ROOK, { ...asked('day'), flags: { ...asked('day').flags, [TONIGHT]: 40 } }).node).toBe(day.node);
   });
 
   test('before Act 4 he does not offer the council, at any trust, hour or day', () => {

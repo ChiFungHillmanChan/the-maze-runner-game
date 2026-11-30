@@ -1,9 +1,11 @@
 import type { Beat, PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryTarget, StoryUse } from '../beat';
 import { FREE_RULES } from '../beat';
 import { makeAct1Beats } from './act1';
+import { makeBoxBeats } from './box';
 import { countBeat } from './count';
+import { makeCouncilBeats } from './council';
+import { makeExitBeats } from './exit';
 import { makeFeatBeats } from './feats';
-import { makeFinalBeats } from './final';
 import { makeFireBeats } from './fire';
 import { twentyFirstBeat } from './husks';
 import { maptubeBeat } from './maptube';
@@ -12,13 +14,14 @@ import { newcomersBeat } from './newcomers';
 import { oldCampBeat } from './oldcamp';
 import { makeOpeningBeats } from './opening';
 import { makeRescueBeats } from './rescue';
+import { makeRootBeats } from './roots';
 import { makeWhisperBeats } from './whisper';
 
 /** Every beat of the story, in the order they are stepped. The feats come last, to see what every other beat did. */
 export function makeBeats(): Beat[] {
   return [
     ...makeOpeningBeats(), ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(), countBeat(), twentyFirstBeat(), ...makeWhisperBeats(),
-    ...makeFireBeats(), ...makeFinalBeats(), memoriesBeat(), oldCampBeat(), ...makeFeatBeats(),
+    ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), ...makeCouncilBeats(), ...makeExitBeats(), memoriesBeat(), oldCampBeat(), ...makeFeatBeats(),
   ];
 }
 
@@ -33,8 +36,8 @@ export interface BeatsOut {
 
 /**
  * Steps every beat with the same inputs and merges what they say. Rules: the slowest `pace` wins, `sprint` and `sleep`
- * need every beat's yes, and any beat can hold the night, hold the gates, make noise or arm the exit. Each HUD field
- * is the first beat's that is not null, but the target: it goes with the objective, the target of the beat whose
+ * need every beat's yes, and any beat can hold the night, hold the gates, make noise, arm the exit or raise the gun. Each
+ * HUD field is the first beat's that is not null (the gun's only when one gives it), but the target: it goes with the objective, the target of the beat whose
  * objective shows, and with no objective it is the first beat's that gives one (left out when none does). Each person
  * is staged by the first beat that calls them.
  */
@@ -61,6 +64,7 @@ export function runBeats(beats: readonly Beat[], c: StoryCtx, inputs: readonly S
       if (r.gatesHeld) rules.gatesHeld = true;
       if (r.noisy) rules.noisy = true;
       if (r.exitLive) rules.exitLive = true;
+      if (r.armed) rules.armed = true;
     }
     const h = beat.hud?.(c);
     if (h) {
@@ -70,6 +74,7 @@ export function runBeats(beats: readonly Beat[], c: StoryCtx, inputs: readonly S
       out.hud.objective ??= objective;
       out.hud.meter ??= h.meter ?? null;
       out.hud.items ??= h.items ?? null;
+      if (h.gun && !out.hud.gun) out.hud.gun = h.gun;
     }
   }
   const target = out.hud.objective !== null ? objectiveTarget : freeTarget;

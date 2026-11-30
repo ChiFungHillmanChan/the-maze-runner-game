@@ -792,7 +792,7 @@ export class Journal {
 
     const held = world.pages.filter((p) => run.pages[p.page - 1]);
     this.panes.pages.replaceChildren(
-      ...(held.length === 0 ? [div(doc, 'journal-empty', 'No pages yet. They are torn and pinned to the walls out there.')] : []),
+      ...(held.length === 0 ? [div(doc, 'journal-empty', 'No pages yet. You wrote them on the road in, and left them behind you.')] : []),
       ...held.map((p) => {
         const card = div(doc, 'journal-page');
         const mark = div(doc, 'journal-page-glyph');

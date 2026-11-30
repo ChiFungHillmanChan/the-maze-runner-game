@@ -2,13 +2,15 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { SIDE_UNIT, cellCenter } from '../core/grid';
 import type { ExitPlacement } from '../core/placements';
+import { STAND } from '../story/exitStand';
 import { DISPLAY_GAIN } from './gfx/unlit';
 import { glowMaterial } from './props';
 import { slopeMaterial } from './cutscene/slopeLook';
 
-// What lies beyond the exit door (spec §7 beat 15): a long grass slope falling away from the door under an open dawn
-// sky. It is drawn nowhere until the ending turns `group.visible` on. Built in a frame with its origin at the maze's
-// edge on the door's line, +z running out and away from the maze and +x along the wall, then turned to the door's side.
+// What lies beyond the exit door (spec §7 beat 15): a flat landing of grass (the stand's, story/exitStand), then a long
+// slope falling away from it under an open dawn sky. It is drawn nowhere until the ending turns `group.visible` on.
+// Built in a frame with its origin at the maze's edge on the door's line, +z running out and away from the maze and +x
+// along the wall, then turned to the door's side.
 // The slope and the sun lie outside the maze, so nothing of them can show through a wall or stand in a corridor. The sky
 // is a whole dome round the door, a backdrop drawn first that never writes depth, so every wall and floor covers it.
 
@@ -17,7 +19,7 @@ const SLOPE_WIDTH = 160;
 const SLOPE_LENGTH = 80;
 const SLOPE_COLS = 32;
 const SLOPE_ROWS = 24;
-/** How steeply it falls (m per m), the rolls laid over the fall (height and wavelengths, m), and how far from the door they build up. */
+/** How steeply it falls (m per m), the rolls laid over the fall (height and wavelengths, m), and how far past the landing they build up. */
 const FALL = 0.1;
 const ROLL_HEIGHT = 0.6;
 const ROLL_Z = 11;
@@ -61,6 +63,16 @@ const scatter = (i: number, j: number): number => {
   return s - Math.floor(s);
 };
 
+/**
+ * The slope's height `z` m out from the door's line and `x` m along the wall: flat for the landing (STAND.landing), where
+ * the stand's Husks and walkers all stand on the floor's level, then falling, with soft rolls that grow in past its edge.
+ */
+export function slopeHeight(z: number, x: number): number {
+  const d = z - STAND.landing;
+  if (d <= 0) return 0;
+  return -d * FALL + ROLL_HEIGHT * Math.min(1, d / ROLL_RAMP) * Math.sin((d / ROLL_Z) * 2 + x / ROLL_X);
+}
+
 function slopeGeometry(): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
@@ -70,10 +82,7 @@ function slopeGeometry(): THREE.BufferGeometry {
     const z = (j / SLOPE_ROWS) * SLOPE_LENGTH;
     for (let i = 0; i <= SLOPE_COLS; i++) {
       const x = (i / SLOPE_COLS - 0.5) * SLOPE_WIDTH;
-      // Flush with the floor at the door, then falling, with soft rolls that grow in over the first few metres.
-      const ramp = Math.min(1, z / ROLL_RAMP);
-      const y = -z * FALL + ROLL_HEIGHT * ramp * Math.sin(z / ROLL_Z * 2 + x / ROLL_X);
-      pos.push(x, y, z + CONFIG.CELL / 2);
+      pos.push(x, slopeHeight(z, x), z + CONFIG.CELL / 2); // flush with the floor over the landing, then falling
       c.set(GRASS_DARK).lerp(grassLight, scatter(i, j)).lerp(hazeColor, (z / SLOPE_LENGTH) ** 2 * 0.8);
       col.push(c.r, c.g, c.b);
     }

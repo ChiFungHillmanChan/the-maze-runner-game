@@ -6,7 +6,7 @@ import { metLate, type Effect, type Reply, type Script } from '../talk';
 // starts with the jar of buttons she keeps, one for everyone the base has found. It stays a jar of buttons: nothing
 // is ever written, carved or crossed out for anyone.
 //
-// Act 3 (C17): she holds page 2. At trust level 2 she hands it over when you next come to her (the `page` opener);
+// Act 3 (C17): she holds page 2, your own, kept since the base carried you in. At trust level 2 she hands it over when you next come to her (the `page` opener);
 // confronting her, with four fragments and what Sol told you or with all six, takes it at a cost of trust (a reply in the
 // branch each level's second reply leads to), and `page.wren` marks it handed over either way. Her steps 2 to 4 come to
 // her, one a day, in Act 3. She names nobody but herself. With eight of the walk's nine flags taken, she has no room
@@ -201,7 +201,7 @@ export const WREN: Script = {
     handOver: {
       lines: [
         'Come and sit. Mind the beans.',
-        "I've held a page for you a while now. It's not mine, and it's not yours, but I'd sooner it were in your pocket than in mine.",
+        "I've held a page of yours since the day they carried you in. It's in your hand, not mine, and I'd sooner it were in your pocket than in mine.",
         "Don't show it round. Don't leave it lying in the rows.",
       ],
       replies: [
@@ -221,18 +221,18 @@ export const WREN: Script = {
       lines: [
         "So that's what the crouching was. I wondered about the rows. They've been trampled lately.",
         "I'd have told you, given time. Don't look at me like that. I would.",
-        "Here. Half of something. The other half isn't mine to give. Don't make me sorry.",
+        "Here. It was yours all along. Don't make me sorry.",
       ],
       replies: [
         { text: "I'm sorry it came to this.", next: 'end' },
         { text: "I'll look after it.", next: 'end' },
       ],
     },
-    // Step 2: what was under the boards.
+    // Step 2: what was in your coat.
     sheets: {
       lines: [
-        "I'll tell you what was under those boards. Not all of it. Enough.",
-        'Sheets, torn at the edges, written in a hurry. Half a map of what has been charted, and beyond it the drawing of a door, and under that: the walls do not move past here.',
+        "I'll tell you what was in your coat the day they carried you in. Not all of it. Enough.",
+        'Sheets, torn at the edges, written in a hurry, in your hand. Half a map of the road you came in by, a door, and under that: the walls do not move past here.',
         'At the bottom, six glyphs in order, and the words please get out. I read that last part three times. Then I folded the sheet into my coat as though I had never seen it.',
         'I say it to myself when I sow. Please get out. It sounds like a prayer, and a prayer is a good thing to sow to.',
       ],

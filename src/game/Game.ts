@@ -33,15 +33,18 @@ import { createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } f
 import { applySky, skyAt } from '../render/sky';
 import { StoryPropsView } from '../render/storyProps';
 import { makeTextures } from '../render/textures';
-import type { Ending, PropView, StoryRules } from '../story/beat';
+import type { Ending, ExitEndingNo, PropView, StoryRules } from '../story/beat';
 import type { EndingsBook, ReachedEnding } from '../story/book';
 import { endingTitle, type EndingNo } from '../story/endings';
 import { catchEnding } from '../story/husks';
+import { aimAt, aimRay, GUN_RECOIL } from '../story/gun';
 import { remembers, type MissionId } from '../story/ids';
+import { rootBreakables } from '../story/rootWalls';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { boardLines } from '../ui/chartBoard';
 import { debugRequested } from '../ui/controls';
 import { endingCardView } from '../ui/endingView';
+import { gunView } from '../ui/gunHud';
 import { CutsceneOverlay, letterboxPx, type OverlayFrame } from '../ui/cutscene';
 import { DebugOverlay, FrameStats } from '../ui/debug';
 import { hudDay } from '../ui/hud';
@@ -62,11 +65,11 @@ import { findInteraction, type Interaction } from './interact';
 import { HUSK_POOL, NightFlow } from './nightFlow';
 import { pauseKeyLetsGo, viewHeld, type PauseReason } from './pause';
 import { PeopleSystem } from './people';
-import { LOOK_RATE, eyeHeight, followRules, newPlayer, stepPlayer, wakeUp, type PlayerState } from './player';
+import { LOOK_RATE, MAX_PITCH, eyeHeight, followRules, lookOnly, newPlayer, stepPlayer, wakeUp, type PlayerState } from './player';
 import { RunControl } from './runControl';
 import { RunnerSystem } from './runner';
 import {
-  DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, finalSave, holdClock, reloadCaption, runFlow, startSave, startStored,
+  DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, holdClock, reloadCaption, runFlow, startSave, startStored,
   trappedAt, type DeathReload, type FlowAction, type FlowEvent,
 } from './runFlow';
 import { screamPlan, spotScreams } from './scream';
@@ -105,6 +108,10 @@ export const MUSIC_ARM_AFTER = 3;
 const ENDING_LIGHT: TimePoint = { day: 1, phase: 'day', t: 0 };
 /** A hidden player is locked in place and skips collision: no wall slides through a hide spot. */
 const NO_BOXES: BoxSource = () => [];
+/** The exit door sunk with no story behind it (Doors.won): exit ending 2, with nobody on the roll call. */
+const NO_ROLL: Ending = { out: [], stayed: [], lost: [] };
+/** Real seconds to black for the story's `cut` (stage 6): a person shot at the exit is gone when it lifts (spec 10.6). */
+const CUT_FADE = 0.12;
 
 /** What the session (main.ts) hears from a run, and the things a run asks of it. */
 export interface GameHooks {
@@ -353,7 +360,7 @@ export class Game {
       this.view.scene.add(glowLayer.root);
       this.doors = new Doors({
         world: this.world, run: this.run, night: this.night, exitProp: this.exitProp, audio: this.audio, viewSeconds: () => this.viewSeconds,
-        timePoint: () => this.clock.timePoint(), notify: (text) => this.ui.notify(text), won: () => this.flow({ kind: 'win' }),
+        timePoint: () => this.clock.timePoint(), notify: (text) => this.ui.notify(text), won: () => this.flow({ kind: 'win', n: 2, ending: NO_ROLL }),
       });
       const storyProps = new StoryPropsView(this.view.scene); // the trap's light is in the scene from the first compile (Task 18)
       this.trail = new GuideTrail(); // the guide's prints: in the scene from the first compile, hidden until a path
@@ -398,6 +405,7 @@ export class Game {
         drawGate: (now) => this.opts.graphics.drawDue(now), // the frame-rate limit
         filming: () => this.systems.some((s) => s.filming?.() ?? false),
         exitLive: () => this.storySystem.rules().exitLive,
+        armed: () => this.storySystem.rules().armed, // stage 6: the touch controls' 'aim' set while the gun is up
       }, canvas, opts.touch);
       this.peopleSystem = new PeopleSystem({
         seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
@@ -442,9 +450,18 @@ export class Game {
         seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
         runnerSys: this.runnerSystem, night: this.night, doors: this.doors, ui: this.ui, audio: this.audio, cutscene: this.cutscene, kit: this.view,
         props: { apply: showProps, dispose: () => storyProps.dispose() },
-        names: this.namePrompt(), touch: () => this.control.touch, writeFinal: (spot) => this.writeFinal(spot),
-        endRun: (e) => this.endRun(e), rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
+        names: this.namePrompt(), touch: () => this.control.touch,
+        endRun: (n, e) => this.endRun(n, e), rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
         book: () => opts.hooks.book(), reachEnding: (n) => this.reachEnding(n),
+        // Stage 6: a root wall set alight (the breaks are built below, before the first step), the exit's twenty stood
+        // and sunk, and the short cut to black over a person shot.
+        ignite: (id) => this.breaks.ignite(id, false),
+        husks: (list) => {
+          this.night.clear();
+          this.night.standAll(list);
+        },
+        huskDown: (id) => this.night.stand(id, null),
+        cut: () => void this.ui.blackout.start(CUT_FADE, () => {}, null),
       }, this.story);
       this.systems.push(this.storySystem);
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
@@ -460,6 +477,7 @@ export class Game {
         brand: { count: () => this.story.items.swings, spend: () => void (this.story.items.swings = Math.max(0, this.story.items.swings - 1)) },
         remembers: (id) => (id === 'bram' || id === 'cass') && remembers(this.people.story.flags, id),
         audio: this.audio, notify, journalOpen,
+        roots: rootBreakables(this.world), // stage 6: the root walls by the sealed zone, set alight only by the story
       });
       this.systems.push(this.breaks);
       // The mission board's pins, and the Missions tab's, go to the story block; its Close button takes the mouse back
@@ -718,7 +736,11 @@ export class Game {
     const hidden = night.hiddenIn >= 0;
     const free = this.ui.overlayKeys(input) && !hidden;
     const look = LOOK_RATE * this.opts.settings.sensitivity;
-    stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false, crouch: false }, hidden ? NO_BOXES : boxes, dt, look);
+    if (rules.armed) this.stepArmed(input, free, look); // stage 6: the gun up at the exit, the look alone
+    else {
+      stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false, crouch: false }, hidden ? NO_BOXES : boxes, dt, look);
+      this.ui.gun.show(null);
+    }
     night.holdView(this.player);
     const busy = this.ui.pageOverlay.isOpen || this.ui.exitPanel.isOpen || this.doors.escaping;
     if (input.journal && !busy && !hidden) this.ui.toggleJournal(); // no journal from inside the vines
@@ -895,20 +917,12 @@ export class Game {
     this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
   }
 
-  /** The final run's save (finalSave), resuming at today's dusk at `spot`: to the slot, and held as the latest, so a death in the run reloads it. */
-  private writeFinal(spot: Spot): void {
-    const day = this.clock.timePoint().day;
-    const data = finalSave(this.seed, day, this.run, spot, this.memory.toJSON(), this.people, this.runner, this.story);
-    this.latest = data;
-    this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
-  }
-
   /**
-   * The story ended the run (its `end` cue), won: an exit ending (runFlow bridgeEnding), so the slot is kept for the
-   * retry, and the session hears it with the roll call (P4-PF8).
+   * The story ended the run (its `end` cue) on exit ending `n`, won: the slot keeps the dawn save of the exit's day for
+   * the retry, and the session hears it with the roll call (P4-PF8).
    */
-  private endRun(e: Ending): void {
-    this.flow({ kind: 'win', ending: e });
+  private endRun(n: ExitEndingNo, e: Ending): void {
+    this.flow({ kind: 'win', n, ending: e });
   }
 
   /** The run's gates are held open (RunWalls.gatesHeld, from the story's rules): the walls, the map and the Husks take them. */
@@ -928,6 +942,23 @@ export class Game {
     this.ui.clockHeld = rules.holdNight;
     followRules(this.player, rules);
     return rules;
+  }
+
+  /**
+   * A step with the gun up at the exit (StoryRules.armed, stage 6): only the look turns, and nobody walks. A press of
+   * `fire` (the left button under the lock, or the touch Fire button) while the gun is up is a shot along the look,
+   * for the story's next batch, and the muzzle kicks the pitch up by GUN_RECOIL. The gun's HUD shows the bullets left
+   * and whose Husk the crosshair is on, from the story's last step (its `hud.gun`); hidden while it has none.
+   */
+  private stepArmed(input: InputFrame, free: boolean, look: number): void {
+    const p = this.player, gun = this.ui.storyView.hud?.gun ?? null;
+    lookOnly(p, input, look);
+    p.noisy = false; // standing still: no sprint carried over into the stand
+    if (input.fire && free && gun !== null) {
+      this.storySystem.fire(p.yaw, p.pitch);
+      p.pitch = Math.min(MAX_PITCH, p.pitch + GUN_RECOIL);
+    }
+    this.ui.gun.show(gun && gunView(gun, aimAt(aimRay(p.x, p.z, p.yaw, p.pitch), gun.targets), this.control.touch));
   }
 
   /**

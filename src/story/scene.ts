@@ -357,7 +357,8 @@ function propsAt(s: Scene, t: number, a: AnchorCtx): PropView[] {
 
 /**
  * The line up at `t`. A crowd line is said by whoever stands at its place in `site.crowd`; when nobody does (a crowd of
- * none, one or two), it is dropped, so a small crowd never leaves a line on screen with no one to say it.
+ * none, one or two), it is dropped, so a small crowd never leaves a line on screen with no one to say it. In a scene with
+ * a crowd, a line named for someone not cast is theirs to say from the crowd: it is dropped when they are not in it.
  */
 function lineAt(s: Scene, t: number, a: AnchorCtx): SceneFrame['line'] {
   const l = byTime(s.lines).find((x) => t >= x.t && t < lineEnd(x));
@@ -366,6 +367,8 @@ function lineAt(s: Scene, t: number, a: AnchorCtx): SceneFrame['line'] {
     const who = a.site.crowd?.[l.who.crowd];
     return who === undefined ? null : { who, text: l.text };
   }
+  const named = l.who;
+  if (named !== null && named !== 'you' && s.crowd && !s.cast.some((c) => c.who === named) && !(a.site.crowd ?? []).includes(named)) return null;
   return { who: l.who, text: l.text };
 }
 

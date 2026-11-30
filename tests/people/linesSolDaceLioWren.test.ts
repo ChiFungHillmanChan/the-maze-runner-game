@@ -380,18 +380,18 @@ describe('the six overheard fragments', () => {
     expect(new Set(FRAGMENTS).size).toBe(FRAGMENTS.length);
   });
 
-  test('they point past the six zones to the sealed zone and its socket, and to root that burns', () => {
+  test('they carry your pages, the grown-over door, the root that burns, and which wall (stage 6)', () => {
     const all = FRAGMENTS.join('\n');
-    expect(all).toMatch(/\bsealed\b/i);
-    expect(all).toMatch(/\bsocket\b/i);
-    expect(all).toMatch(/\broot\b/i);
-    expect(all).toMatch(/\bburn/i);
-    // The four that finish the whisper beat carry all of it, so a player who stops there has it.
+    // The first four carry all of it, so a player who stops there has it (the confrontation still needs four and Sol).
     const four = FRAGMENTS.slice(0, CONFIG.OVERHEAR.needed).join('\n');
-    expect(four).toMatch(/\bsealed\b/i);
-    expect(four).toMatch(/\bsocket\b/i);
-    expect(four).toMatch(/\broot\b/i);
-    expect(four).toMatch(/\bburn/i);
+    for (const text of [all, four]) {
+      expect(text).toMatch(/\bsealed\b/i);
+      expect(text).toMatch(/\broot\b/i);
+      expect(text).toMatch(/\bburn/i);
+      expect(text).toMatch(/wrote it on the way in/);
+    }
+    expect(FRAGMENTS[2]).toContain('only one of them is over that door');
+    for (const f of FRAGMENTS) expect(f, f).not.toMatch(/socket|kill one|sheets that morning/i);
   });
 
   test('they name nobody, and give away no lab, organisation or test', () => {
@@ -399,6 +399,35 @@ describe('the six overheard fragments', () => {
       expect(f, f).not.toMatch(/\b(Dace|Lio|Wren|Sol|Rook|Kit|Ewan|Ivo|Mara)\b/);
       expect(f, f).not.toMatch(/\b(labs?|laborator\w+|organi[sz]ations?|experiments?|subjects?|scientists?)\b|it was (all )?(just )?a test/i);
     }
+  });
+});
+
+describe('your own pages (stage 6, spec 5.4)', () => {
+  test('the old story is gone: no hut, no boards, no writer before Mara, no socket', () => {
+    for (const id of GROUP) expect(JSON.stringify(script(id)), id).not.toMatch(/that hut|under (the|those) boards|before Mara's time|socket/i);
+  });
+
+  test('Dace and Wren hand back a page of yours, kept since the base carried you in', () => {
+    const dace = script('dace'), wren = script('wren');
+    expect(dace.nodes.handOver.lines).toEqual([
+      'Sit a minute. I have decided something.',
+      'When we carried you in, there was a page in your coat. Torn at the edge, in your own hand.',
+      "I've kept it since. I think it's time it went back to you. Don't show it round.",
+    ]);
+    expect(dace.nodes.found.lines[2]).toBe("Here. It was yours before it was mine. The other half isn't mine to give.");
+    expect(said(dace)).toContain('Sol told me what you took out of my coat. I have heard the rest.');
+    expect(wren.nodes.handOver.lines[1]).toBe("I've held a page of yours since the day they carried you in. It's in your hand, not mine, and I'd sooner it were in your pocket than in mine.");
+    expect(wren.nodes.found.lines[2]).toBe("Here. It was yours all along. Don't make me sorry.");
+    expect(wren.nodes.sheets.lines[0]).toBe("I'll tell you what was in your coat the day they carried you in. Not all of it. Enough.");
+  });
+
+  test('Lio fetched your coat, and Sol saw what came out of it', () => {
+    expect(script('lio').nodes.boards.lines[0]).toBe("The night they carried you in, I was sent back for your coat. It was lying in the corridor where you woke. Sorry. I wish I'd left it.");
+    const sol = script('sol');
+    expect(sol.nodes.saw.lines[0]).toBe('The day they carried you in, I was by the fire. I saw what came out of your coat while you slept.');
+    expect(sol.nodes.saw.lines.join(' ')).not.toMatch(/\b(Dace|Lio|Wren)\b/);
+    expect(sol.nodes.told.lines[1]).toBe('The morning after they carried you in, three people went through your coat: Dace, Lio and Wren. They came away with their pockets heavy and their faces shut.');
+    expect(sol.nodes.waiting.lines[0]).toBe("There's more I could tell you about your coat. I haven't forgotten it.");
   });
 });
 
@@ -440,7 +469,7 @@ describe('the follow-up lane (Task 27-31b)', () => {
     expect(boards).not.toMatch(/\bI am the one\b|\bI had not\b/);
   });
 
-  test('Sol speaks of the hut while waiting only once he has told you of it (his step 3)', () => {
+  test('Sol speaks of your coat while waiting only once he has told you of it (his step 3)', () => {
     // The day he tells step 2, before step 3 can come (a day later).
     const tipped = { ...set(15, 'rescue'), ...set(21, F.tip), ...set(25, 'story.sol.2') };
     expect(talk({ day: 25, act: 3, flags: tipped }).node).toBe('sitting');

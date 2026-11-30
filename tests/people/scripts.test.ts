@@ -75,7 +75,7 @@ test('checkScript over all 19 scripts takes at most 3 s (median of 3 runs)', () 
  * today's walk finds the very same faults on every script and every kind.
  */
 const SEEDED: Record<NpcId, SeededRow> = {
-  rook: { few: [38, '09a212e6'], many: [38, 'dcdc505e'], end: [38, '7eb17070'], none: [1, '858a3cb3'] },
+  rook: { few: [36, 'dfcde972'], many: [36, '8a467c2e'], end: [36, 'ffbbfe12'], none: [1, '858a3cb3'] },
   mara: { few: [23, '44a1a8d1'], many: [23, '4033c771'], end: [23, '4feb5a10'], none: [1, '858a3cb3'] },
   ivo: { few: [38, '07bd25f3'], many: [38, 'f34102a3'], end: [38, 'e51cd595'], none: [1, '858a3cb3'] },
   cass: { few: [36, 'f9271b9d'], many: [36, 'f3e91499'], end: [36, '4b8d8f49'], none: [1, '858a3cb3'] },
@@ -230,7 +230,7 @@ const actStates = (): { act: 1 | 2 | 3 | 4; from: number; flags: Record<string, 
     { act: 1, from: 1, flags: EARLY_FLAGS, rescue: 'none' },
     { act: 2, from: pass + 1, flags: { ...EARLY_FLAGS, ...doneTo('test', pass), [F.test]: pass }, rescue: 'none' },
     { act: 3, from: W.whisper, flags: { ...EARLY_FLAGS, ...doneTo('rescue', W.rescue), ...home }, rescue: 'home' },
-    { act: 4, from: W.council, flags: { ...EARLY_FLAGS, ...doneTo('exit', W.council - 1), ...home }, rescue: 'home' },
+    { act: 4, from: W.council, flags: { ...EARLY_FLAGS, ...doneTo('box', W.council - 1), ...home }, rescue: 'home' },
   ];
 };
 
@@ -329,12 +329,11 @@ const WAITS: { why: string; npc: NpcId; wants: Want[]; act: 1 | 2 | 3 | 4; day: 
   { why: "the pages: Wren's", npc: 'wren', wants: [{ flag: F.pageWren }, { flag: F.confrontWren }], act: 3, day: 26, flags: { ...LISTENING, [F.told]: 25 }, rescue: 'home' },
   { why: 'the fire: what Ewan needs', npc: 'ewan', wants: [{ flag: F.fire }], act: 3, day: 28, flags: { ...LISTENING, ...doneTo('whisper', 27) }, rescue: 'home' },
   {
-    why: 'the fire: the trap built', npc: 'ewan', wants: [{ signal: 'buildTrap' }], act: 3, day: 28, flags: { ...LISTENING, ...doneTo('whisper', 27), [F.fire]: 28 },
+    why: 'the fire: the trap built', npc: 'ewan', wants: [{ signal: 'makeBrand' }], act: 3, day: 28, flags: { ...LISTENING, ...doneTo('whisper', 27), [F.fire]: 28 },
     rescue: 'home', stores: { resin: CONFIG.FIRE.resin, logs: CONFIG.FIRE.logs },
   },
-  { why: 'the council: called', npc: 'rook', wants: [{ flag: F.council }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('exit', 39) }, rescue: 'home' },
-  { why: 'the council: tonight', npc: 'rook', wants: [{ flag: F.tonight }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('exit', 39), [F.council]: W.council }, rescue: 'home' },
-  { why: 'the council: tomorrow', npc: 'rook', wants: [{ flag: F.tomorrow }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('exit', 39), [F.council]: W.council }, rescue: 'home' },
+  { why: 'the council: called', npc: 'rook', wants: [{ flag: F.council }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('box', 39) }, rescue: 'home' },
+  { why: 'the council: tomorrow', npc: 'rook', wants: [{ flag: F.tomorrow }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('box', 39), [F.council]: W.council }, rescue: 'home' },
 ];
 
 /**
