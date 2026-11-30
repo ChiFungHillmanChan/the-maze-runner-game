@@ -5,7 +5,9 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { humanMotions, MOTION_LIBRARY, UAL_MAP, type GroundMode } from '../../../src/render/human/motions';
 import { applyHip, groundBody, HUMAN_JOINTS, normaliseRig, PACK_MAP, retargetClip, sourceRig, type HumanRig } from '../../../src/render/human/rig';
-import { BRAM, everyFifth, keyTimes, lod, lowest, parseGlb, poser, skinnedUnder, skinOf, type Skin } from './helpers';
+import {
+  along, BRAM, everyFifth, keyTimes, leanApart, leans, lod, lowest, parseGlb, poser, shareAlong, skinnedUnder, skinOf, TRUNK_CHAIN, type Skin,
+} from './helpers';
 
 // The motion library: every motion, retargeted once, for every body of ours. Its clips come from the old pack
 // (anims.glb), from code (render/clips) and from Quaternius' Universal Animation Library (public/humans/motions/ual.glb,
@@ -33,6 +35,14 @@ const LIFT_ONLY = ['jump', 'roll', 'climb', 'jog', 'sprint', 'carryRun'];
 const UNGROUNDED = ['fall'];
 /** The motions that lie down, or get up from lying: their body rests on the ground (ruling R20). */
 const LYING = ['dieForward', 'dieBack', 'lie', 'getUp'];
+
+/** The crouches: planted, but not upright, so their knees may take groundBody's IK (ruling R29). */
+const CROUCHES = ['crouchIdle', 'crouchWalk'];
+/**
+ * The upright planted motions whose legs groundBody still bends past 1° off the clip's (ruling R29), each with why. The
+ * test holds each to it, so the list can't go stale.
+ */
+const LEG_IK = new Map<string, string>([]);
 
 /** A library entry, by name: loudly missing, never skipped. */
 function entry(name: string): (typeof MOTION_LIBRARY)[number] {
@@ -126,7 +136,7 @@ describe('the library, on Bram', () => {
       if (ground !== 'off') groundBody(rig, ground === 'plant');
       rig.root.updateMatrixWorld(true);
     };
-    motions = humanMotions(anims.animations, pack.scene, { root: ual.scene, clips: ual.animations });
+    motions = humanMotions(anims.animations, pack.scene, { root: ual.scene, clips: ual.animations }, rig);
   }, 60_000);
 
   test('humanMotions gives every motion its clip, named for it, as long as its source', () => {
@@ -264,6 +274,8 @@ describe('the library, on Bram', () => {
 
   test('he sits at a chair\'s height, his feet on the floor (as ruling R14 has it for the pack\'s sit)', () => {
     const pos = new Float32Array(3 * lod0.count);
+    // The seat is 0.480 m: R29 stands him on his feet at the clip's pelvis height (it was 0.456 m while groundBody bent
+    // his knees to reach the floor).
     for (const time of everyFifth(motion('sit'))) {
       poseMotion('sit', time);
       lod0.pose(pos);
@@ -275,7 +287,7 @@ describe('the library, on Bram', () => {
   });
 
   test('UAL on Bram: his shoulders and hips keep their places, and his feet rest as the pack\'s do (ruling R18)', () => {
-    const ualSrc = sourceRig(ual.scene, UAL_MAP, pack.scene);
+    const ualSrc = sourceRig(ual.scene, UAL_MAP, pack.scene, rig);
     const ualClip = (name: string): THREE.AnimationClip => {
       const clip = ual.animations.find((c) => c.name === name);
       if (!clip) throw new Error(`ual.glb has no ${name}`);
@@ -306,10 +318,67 @@ describe('the library, on Bram', () => {
     });
     const packIdle = anims.animations.find((c) => c.name === 'Idle');
     if (!packIdle) throw new Error('anims.glb has no Idle');
-    poseBram(retargetClip(packIdle, sourceRig(pack.scene, PACK_MAP, pack.scene), PACK_MAP), 0, 'plant');
+    poseBram(retargetClip(packIdle, sourceRig(pack.scene, PACK_MAP, pack.scene, rig), PACK_MAP), 0, 'plant');
     const want = pitches();
     poseBram(ualClip('Idle_Loop'), 0, 'plant');
     pitches().forEach((p, i) => expect(Math.abs(p - want[i]), ['FootL', 'FootR'][i]).toBeLessThanOrEqual(5));
+  });
+
+  test('planted and upright, he stands on his feet as the clip has them: groundBody turns no leg joint more than 1° off the mixer\'s (ruling R29)', () => {
+    // Every stand, move and work motion planted, but the crouches (no lying motion is of those kinds). The clips' legs are
+    // bent as authored; groundBody stands the body on its lower foot rather than bending them further to reach the ground.
+    const legs = ['UpperLegL', 'LowerLegL', 'UpperLegR', 'LowerLegR'].map((j) => rig.bones.get(j)!);
+    const upright = MOTION_LIBRARY.filter((e) => e.ground === 'plant' && e.kind !== 'hurt' && !CROUCHES.includes(e.name));
+    expect(upright.length).toBeGreaterThan(20);
+    const a = new THREE.Quaternion(), b = new THREE.Quaternion();
+    for (const e of upright) {
+      const clip = motion(e.name);
+      let worst = 0, where = '';
+      for (const time of everyFifth(clip)) {
+        poseBram(clip, time, 'off'); // the mixer and applyHip
+        const was = legs.map((bone) => bone.quaternion.clone());
+        groundBody(rig, true);
+        legs.forEach((bone, i) => {
+          // Both made unit first: the mixer's float32 turns are a hair off it, which angleTo's acos would read as a turn.
+          const off = THREE.MathUtils.radToDeg(a.copy(bone.quaternion).normalize().angleTo(b.copy(was[i]).normalize()));
+          if (off > worst) [worst, where] = [off, `${bone.name} at ${time}`];
+        });
+      }
+      if (LEG_IK.has(e.name)) expect(worst, `${e.name} (an exception: ${LEG_IK.get(e.name)}): worst is ${where}`).toBeGreaterThan(1);
+      else expect(worst, `${e.name}: worst is ${where}`).toBeLessThanOrEqual(1); // degrees
+    }
+  });
+
+  test('every UAL clip leans Bram\'s trunk as it leans UAL\'s, within 1.5° (ruling R30)', () => {
+    // Bram's Head−Hips line against UAL's from the same share of its trunk, pelvis to neck (Bram's Hips sits 7% up his,
+    // so UAL's line starts 30% of the way up its pelvis bone, below spine_01 at 24%), to its Head: each off its rest
+    // (leanApart), in the side view and the front view, at every 5th key and the last. UAL's Head−pelvis line would also
+    // swing with the 7% of trunk below Bram's Hips, which his line leaves out: 4.9° apart from his in Hit_Knockback,
+    // where the lines over the same span are 1.4° apart.
+    const ualSrc = sourceRig(ual.scene, UAL_MAP, pack.scene, rig);
+    const place = (name: string): THREE.Vector3 => ual.scene.getObjectByName(name)!.getWorldPosition(new THREE.Vector3());
+    const chain = (): THREE.Vector3[] => TRUNK_CHAIN.map((j) => place(UAL_MAP[j]));
+    const restOf = (name: string): THREE.Vector3 => restBones[lod0.bones.findIndex((b) => b.name === name)];
+    const share = shareAlong(TRUNK_CHAIN.map(restOf), 1);
+    ual.scene.updateMatrixWorld(true);
+    const ualChain = chain();
+    const ualRest = leans(along(ualChain, share), place(UAL_MAP.Head)), bramRest = leans(restOf('Hips'), restOf('Head'));
+    const poseUal = poser(ual.scene);
+    expect(ual.animations.length).toBe(24);
+    let worst = 0, where = '', seen = 0;
+    for (const clip of ual.animations) {
+      const ours = retargetClip(clip, ualSrc, UAL_MAP);
+      for (const time of everyFifth(ours)) {
+        poseUal(clip, time);
+        const theirs = leans(along(chain(), share, ualChain), place(UAL_MAP.Head));
+        poseBram(ours, time, 'off');
+        const off = leanApart(leans(at('Hips'), at('Head')), bramRest, theirs, ualRest);
+        if (off === off) seen++;
+        if (off > worst) [worst, where] = [off, `${clip.name} at ${time}`];
+      }
+    }
+    expect(seen).toBeGreaterThanOrEqual(300);
+    expect(worst, `worst is ${where}`).toBeLessThanOrEqual(1.5); // degrees
   });
 
   test('the motions fit the kit\'s motion budget: under 3 MB of JSON, gzipped', () => {

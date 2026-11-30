@@ -76,7 +76,8 @@ describe('a frozen Bram', () => {
     const [pack, anims, ual, bram] = await Promise.all([
       parseGlb('public/characters/Casual_Male.glb'), parseGlb('public/characters/anims.glb'), parseGlb('public/humans/motions/ual.glb'), parseGlb(BRAM),
     ]);
-    kit = { template: prepareHuman(bram.scene), motions: humanMotions(anims.animations, pack.scene, { root: ual.scene, clips: ual.animations }) };
+    const template = prepareHuman(bram.scene);
+    kit = { template, motions: humanMotions(anims.animations, pack.scene, { root: ual.scene, clips: ual.animations }, template.rig) };
   }, 60_000);
 
   test("keeps the mixer's pose for the next frame's restorePose (ruling R26), with its eyes open", () => {

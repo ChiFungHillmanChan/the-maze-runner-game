@@ -364,7 +364,7 @@ describe('on Bram: a frame of the game (ruling R24)', () => {
     const [pack, anims, bram] = await Promise.all([parseGlb('public/characters/Casual_Male.glb'), parseGlb('public/characters/anims.glb'), parseGlb(BRAM)]);
     rig = normaliseRig(bram.scene, skinnedUnder(bram.scene));
     lod0 = skinOf(lod(bram.scene, 'lod0'));
-    const src = sourceRig(pack.scene, PACK_MAP, pack.scene);
+    const src = sourceRig(pack.scene, PACK_MAP, pack.scene, rig);
     const packClip = (name: string): THREE.AnimationClip => {
       const clip = anims.animations.find((c) => c.name === name);
       if (!clip) throw new Error(`anims.glb has no ${name}`);

@@ -20,8 +20,8 @@ export const POSES: readonly Pose[] = [
 /** Metres between them, and each one's turn past facing the eye (about 40 degrees), so it shows three-quarter front. */
 const SPACING = 1.3;
 const TURN = 0.7;
-/** The stool under the sitter: its top a little under the seat motions.ts measures on Bram (0.456 m), and its side. */
-const STOOL_TOP = 0.44;
+/** The stool under the sitter: its top a little under the seat motions.ts measures on Bram (0.480 m), and its side. */
+const STOOL_TOP = 0.465;
 const STOOL_SIDE = 0.4;
 
 const EYE = [0.6, 1.4, 5.3] as const;

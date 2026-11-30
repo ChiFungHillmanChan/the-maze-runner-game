@@ -59,7 +59,7 @@ export function loadHumans(): Promise<HumanKit> {
   const loader = new GLTFLoader();
   const loading = Promise.all(URLS.map((url) => loader.loadAsync(url))).then(([bram, ual, anims, pack]) => {
     const template = prepareHuman(bram.scene);
-    const motions = humanMotions(anims.animations, pack.scene, { root: ual.scene, clips: ual.animations });
+    const motions = humanMotions(anims.animations, pack.scene, { root: ual.scene, clips: ual.animations }, template.rig);
     const tris = template.lods.map((m) => (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3);
     console.log(`HUMANS bram: LOD0 ${tris[0]} triangles, LOD1 ${tris[1]}; ${motions.size} motions`);
     return { template, motions };

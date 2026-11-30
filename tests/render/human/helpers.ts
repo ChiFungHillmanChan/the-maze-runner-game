@@ -114,6 +114,59 @@ export function skinOf(meshes: readonly THREE.SkinnedMesh[]): Skin {
   };
 }
 
+/**
+ * A line's lean from the vertical, in degrees, as two views see it (ruling R30): the side view's (the y-z plane, + toward
+ * +z, the model's front) and the front view's (the x-y plane, + toward +x). A view that sees the line nearly end-on, its
+ * projection under half the line's length, can't read a lean (a hair's turn swings it any way), so it gives null.
+ */
+export function leans(from: THREE.Vector3, to: THREE.Vector3): [number | null, number | null] {
+  const d = to.clone().sub(from), half = 0.5 * d.length();
+  const view = (across: number): number | null =>
+    (Math.hypot(across, d.y) < half ? null : THREE.MathUtils.radToDeg(Math.atan2(across, d.y)));
+  return [view(d.z), view(d.x)];
+}
+
+/**
+ * How far apart two rigs' leans are, each off its own rest (leans), in degrees: the worst of the views that see both
+ * lines, wrapped to ±180. Each rig's lean is measured off its rest's, so what is compared is the lean a clip adds, not
+ * how each body is built (each spine rests in its own curve: UAL's trunk line, from the same share of its trunk as
+ * Bram's Hips, rests 2.1° further forward than his). NaN when no view sees both.
+ */
+export function leanApart(
+  ours: readonly (number | null)[], ourRest: readonly (number | null)[], theirs: readonly (number | null)[], theirRest: readonly (number | null)[],
+): number {
+  let worst = NaN;
+  for (let v = 0; v < 2; v++) {
+    const a = ours[v], b = theirs[v], ar = ourRest[v], br = theirRest[v];
+    if (a === null || b === null || ar === null || br === null) continue;
+    const off = Math.abs(THREE.MathUtils.euclideanModulo(a - ar - (b - br) + 180, 360) - 180);
+    if (!(off <= worst)) worst = off;
+  }
+  return worst;
+}
+
+/** The trunk's chain, from the pelvis to the neck (ruling R30), as our joints name it. */
+export const TRUNK_CHAIN: readonly string[] = ['Body', 'Hips', 'Abdomen', 'Torso', 'Neck'];
+
+/**
+ * The point `share` of the way along a chain of points, by the lengths of `rest`, the same chain at rest (by default
+ * itself): so a chain posed is read at the same place on each segment as at rest, even where a clip stretches one (the
+ * pack's Roll moves its Hips by position, up to six times its rest offset from Body).
+ */
+export function along(points: readonly THREE.Vector3[], share: number, rest: readonly THREE.Vector3[] = points): THREE.Vector3 {
+  const lengths = rest.slice(1).map((p, i) => p.distanceTo(rest[i]));
+  let left = share * lengths.reduce((a, b) => a + b, 0);
+  let i = 0;
+  while (i < lengths.length - 1 && left > lengths[i]) left -= lengths[i++];
+  return points[i].clone().lerp(points[i + 1], left / lengths[i]);
+}
+
+/** How far along a chain of points (by length) its point `index` is, as a share of the whole: Bram's Hips on his trunk. */
+export function shareAlong(points: readonly THREE.Vector3[], index: number): number {
+  const lengths = points.slice(1).map((p, i) => p.distanceTo(points[i]));
+  return lengths.slice(0, index).reduce((a, b) => a + b, 0) / lengths.reduce((a, b) => a + b, 0);
+}
+
 /** The lowest y among the vertices whose highest-weight bone is one of `names`, in the pose `at` holds. */
 export function lowest(skin: Skin, at: Float32Array, names: readonly string[]): number {
   const wanted = new Set(skin.bones.flatMap((b, i) => (names.includes(b.name) ? [i] : [])));
