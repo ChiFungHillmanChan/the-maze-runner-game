@@ -622,8 +622,9 @@ describe('a Husk followed home is a way on (SL-3)', () => {
   });
 
   test('with the way out or the way down known too, the objective and target are theirs, and the hold stops the Husks as ever', () => {
-    // The way out's objective is the exit door; the way down's names the way down (the words lane's MOUTH_FLIGHT).
-    for (const [flags, objective] of [[WAY, FLIGHT_OBJECTIVE], [{ [mission(memoryId('pell'))]: 30 }, MOUTH_FLIGHT]] as const) {
+    // Each names the way you have (s10-t7): the exit door, or the way down by the sealed zone.
+    const ways: [Record<string, number>, string][] = [[WAY, FLIGHT_OBJECTIVE], [{ [mission(memoryId('pell'))]: 30 }, MOUTH_FLIGHT]];
+    for (const [flags, objective] of ways) {
       const deep = newDeep();
       const r = begun(flags, THIRTEEN, deep);
       r.step(atIvo);

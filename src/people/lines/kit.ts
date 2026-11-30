@@ -24,6 +24,8 @@ const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal'
 const story = { text: 'Why do you say the count out loud when they come in?', when: { notFlag: 'story.kit.1' }, next: 'count' };
 /** The days just after the rescue ended this way: its mission done within five days, in whatever act that is. */
 const rescued = (outcome: 'home' | 'lost' | 'left'): Cond => ({ rescue: [outcome], within: { flag: mission('rescue'), days: 5 } });
+/** The one day Ivo lies at Juno's after a rescue that ended this way: the day after it, and no other (beats/maptube stands him there only then). */
+const abed = (outcome: 'lost' | 'left'): Cond => ({ ...rescued(outcome), since: { flag: mission('rescue'), days: 1 }, within: { flag: mission('rescue'), days: 1 } });
 
 export const KIT: Script = {
   npc: 'kit',
@@ -293,8 +295,8 @@ export const KIT: Script = {
     // before the rescue.
     { text: "He came home. I say his name at dusk with the rest again, and for once the count doesn't feel like a held breath.", when: rescued('home') },
     { text: 'I shouted down at Ivo from the tower, loudly. He grinned. I let him.', when: rescued('home') },
+    { text: "I shout Ivo's name down at Juno's door at dusk now, with the rest. He shouts it back. Badly.", when: abed('lost') },
     { text: "You found him out there. I watched the gate all that night and hoped, and at first light there he was. I'll remember that you went.", when: rescued('lost') },
-    { text: "I shout Ivo's name down at Juno's door at dusk now, with the rest. He shouts it back. Badly.", when: rescued('lost') },
     { text: "You came in without him. I saw it from the tower. I haven't said a word about it, and I'm not going to yet.", when: rescued('left') },
     { text: "His leg will mend, Juno says. I say his name at dusk with the rest all the same, louder. Stand under the tower and you'll hear.", when: rescued('left') },
     // The acts.
