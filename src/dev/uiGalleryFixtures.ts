@@ -29,6 +29,8 @@ import { GraphicsController } from '../render/gfx/controller';
 import { loadGraphics, type Device } from '../render/gfx/settings';
 import type { StoryHud } from '../story/beat';
 import { overheard } from '../story/beats/whisper';
+import type { EndingsBook } from '../story/book';
+import { ENDING_NOS } from '../story/endings';
 import { heard, mission } from '../story/ids';
 import { missionBoard, missionsTab } from '../story/missionBoard';
 import { OBJECTIVES } from '../story/missions';
@@ -345,12 +347,19 @@ function galleryMarks(): Stroke[] {
   ];
 }
 
-/** The journal open on `tab` over a run at dusk, drawn as GameUi.stepMap draws it; `pen` opens it in draw mode on the map. */
+/** The endings book at its fullest, every ending found: more rows than the Endings tab shows at once, so it scrolls. */
+const FULL_BOOK: EndingsBook = Object.fromEntries(ENDING_NOS.map((n) => [n, { firstDay: n + 1, times: 1 }]));
+
+/**
+ * The journal open on `tab` over a run at dusk, drawn as GameUi.stepMap draws it; `pen` opens it in draw mode on the
+ * map. The Endings tab is shown over the full book.
+ */
 function journalScreen(id: string, tab: JournalTab, pen = false): GalleryScreen {
   return runScreen(id, 'dusk', 'day', 'both', (l, s) => {
     const flags = storyFlags();
     l.journal.setStage(STAGE);
     l.journal.setBoard(s.board);
+    if (tab === 'endings') l.journal.setEndings(FULL_BOOK);
     if (pen) l.journal.setMarks(galleryMarks());
     l.journal.render(s.world, s.memory, s.run, s.player, s.k, peopleRows(s.people, s.tp.day), s.tp, s.own, {
       missions: missionsTab(missionBoard({ flags, day: s.tp.day, book: {}, warnings: [], pin: null, today: null, tonight: null }), flags),
@@ -531,6 +540,7 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
   journalScreen('journal-code', 'code'),
   journalScreen('journal-people', 'people'),
   journalScreen('journal-missions', 'missions'),
+  journalScreen('journal-endings', 'endings'),
   journalScreen('pen', 'map', true),
 
   // Panels

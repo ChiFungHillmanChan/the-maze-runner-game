@@ -156,6 +156,11 @@ export interface StoryView {
   board: MissionBoardView;
   missions: MissionsTabView;
   overheard: readonly string[];
+  /**
+   * Where the person a pinned person's card is for stands now (SP-6: a story step or a daily ask), while they are about
+   * in the Yard; null or left out otherwise. The HUD pin points there (pinTarget).
+   */
+  pinAt?: { x: number; z: number; label: string } | null;
 }
 
 /** A board with nothing on it: the story view's until the story's first step. */
@@ -574,14 +579,14 @@ export class GameUi {
   }
 
   /**
-   * The HUD pin (spec 9.8): the pinned card's line (pinLine) and the where line to its place (pinTarget), as the crow
-   * flies; none while the Today card already speaks for that mission, or with no card pinned. Made again only when the
-   * card, its place's arrow or its metres change.
+   * The HUD pin (spec 9.8): the pinned card's line (pinLine) and the where line to its place (pinTarget: for a person's
+   * card, the person), as the crow flies; none while the Today card already speaks for that mission, or with no card
+   * pinned. Made again only when the card, its place's arrow or its metres change.
    */
   private hudPin(g: Guide): HudPin | null {
     const card = pinnedCard(this.storyView.board);
     if (card === null || g.mission === card.id) return null;
-    const t = pinTarget(card, this.storyView.hud?.target), { player } = this.r, p = this.pinShown;
+    const t = pinTarget(card, this.storyView.hud?.target, this.storyView.pinAt), { player } = this.r, p = this.pinShown;
     const dx = t === null ? 0 : t.x - player.x, dz = t === null ? 0 : t.z - player.z;
     const metres = t === null ? -1 : whereMetres(Math.sqrt(dx * dx + dz * dz)) ?? -1;
     const arrow = t === null || metres < 0 ? -1 : arrowIndex(t, player, player.yaw);

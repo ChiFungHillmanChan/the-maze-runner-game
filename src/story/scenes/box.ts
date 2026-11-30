@@ -100,7 +100,7 @@ const boxSet: Scene = {
   ],
   lines: SET_LINES,
   cues: [
-    // The scene is the trial's evening by the Chart House: it comes up out of black, wherever the welcome ended.
+    // The scene is the trial's evening by the Chart House: it comes up out of black, wherever the pass's own scene ended.
     { t: 0, kind: 'fade', to: 1, over: 0 },
     { t: 0.2, kind: 'fade', to: 0, over: 0.9 },
     { t: SET_BACK - 0.4, kind: 'sound', id: 'chains', at: BOX },

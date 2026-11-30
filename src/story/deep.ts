@@ -10,10 +10,15 @@ export interface DeepState {
   withHollis: boolean;
   /** The player is below (isBelow), as the burrow beat saw it this step. */
   below: boolean;
+  /**
+   * The stolen-gun line's flight has only a Husk's home for a way on (the gun line's beat, each step): its one night is
+   * held, so the Husks keep walking home at the hold mark, where a held night otherwise stops them (story/homing).
+   */
+  followHeld: boolean;
 }
 
 export function newDeep(): DeepState {
-  return { sunk: null, withHollis: false, below: false };
+  return { sunk: null, withHollis: false, below: false, followHeld: false };
 }
 
 /** Where the garden's top view is drawn (ending 14's movie): off the grid, east, far from the burrow. */

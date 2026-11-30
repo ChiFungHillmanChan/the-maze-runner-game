@@ -23,9 +23,13 @@ export const SEEN_MODES: ReadonlySet<HuskMode> = new Set<HuskMode>(['chase', 'fl
 /** The modes NightFlow.send leaves alone (its LURE_DEAF): a Husk on the player, or driven back, is not going home. */
 const DEAF: ReadonlySet<HuskMode> = new Set<HuskMode>(['chase', 'flush', 'stunned', 'flee']);
 
-/** Whether the Husks are walking home: night, from CONFIG.NIGHT - HOMEWARD, until CONFIG.FINAL.holdAt (a held night stops it). */
-export function homeward(tp: TimePoint): boolean {
-  return tp.phase === 'night' && tp.t >= CONFIG.NIGHT - HOMEWARD && tp.t < CONFIG.FINAL.holdAt;
+/**
+ * Whether the Husks are walking home: night, from CONFIG.NIGHT - HOMEWARD, until CONFIG.FINAL.holdAt (a held night stops
+ * it). With `held` the hold mark does not stop it: the stolen-gun line's flight holds its one night, and with only a
+ * Husk's home for a way on, one must still be there to follow for as long as any is out (DeepState.followHeld).
+ */
+export function homeward(tp: TimePoint, held = false): boolean {
+  return tp.phase === 'night' && tp.t >= CONFIG.NIGHT - HOMEWARD && (held || tp.t < CONFIG.FINAL.holdAt);
 }
 
 /** One night's watch over the Husks going home. */
@@ -55,9 +59,11 @@ const dist = (a: Pt, b: Pt): number => Math.hypot(a.x - b.x, a.z - b.z);
  * (chase, flush, stunned, flee) is sent home (`home` cue) when it was never sent, or HOME_EVERY s ago; one within
  * HOME_REACH of home is sunk (`sinkHusk` cue) instead. A sunk Husk not seen, with the player out of the base within
  * FOLLOW_NEAR of its home, sets `pending` there. Returns the pending spot once its FOLLOW_AFTER is up, else null. A Husk
- * with no home (debug H's) is left alone.
+ * with no home (debug H's) is left alone. `held` is homeward's: the walk home goes on at a held night's mark.
  */
-export function homeStep(w: HomeWatch, c: Pick<StoryCtx, 'tp' | 'dt' | 'husks' | 'player'>, homes: readonly Pt[], out: StoryCue[]): Pt | null {
+export function homeStep(
+  w: HomeWatch, c: Pick<StoryCtx, 'tp' | 'dt' | 'husks' | 'player'>, homes: readonly Pt[], out: StoryCue[], held = false,
+): Pt | null {
   if (w.day !== c.tp.day) {
     w.day = c.tp.day;
     w.seen.clear();
@@ -72,7 +78,7 @@ export function homeStep(w: HomeWatch, c: Pick<StoryCtx, 'tp' | 'dt' | 'husks' |
     done = { x: was.x, z: was.z };
     w.pending = null;
   }
-  const going = homeward(c.tp);
+  const going = homeward(c.tp, held);
   for (const h of c.husks) {
     const home = homes[h.id];
     const homing = going && home !== undefined && !w.sunk.has(h.id) && !DEAF.has(h.mode);

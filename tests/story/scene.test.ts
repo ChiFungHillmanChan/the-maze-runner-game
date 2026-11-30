@@ -205,6 +205,27 @@ test('a line shows from its t for readFor and not after', () => {
   expect(line(14, anchors({ crowd: ['bram', 'kit'] }))).toBeNull(); // `for` overrides
 });
 
+test('someone in site.gone is in no frame of the scene: not among its cast, and their line is not said (A2)', () => {
+  const s = scene({
+    cast: [{ who: 'rook', at: { ref: 'player', fwd: 2 } }, { who: 'ivo', at: { ref: 'player', fwd: 2, right: 1 } }],
+    marks: [{ who: 'ivo', t: 1, to: { ref: 'player', fwd: 4 } }],
+    lines: [
+      { t: 0, who: 'rook', text: 'Mine.', for: 1 },
+      { t: 1, who: 'ivo', text: 'His.', for: 1 },
+      { t: 2, who: 'you', text: 'Yours.', for: 1 },
+    ],
+  });
+  const who = (a: AnchorCtx, t = 0) => sceneFrame(s, t, a).actors.map((x) => x.who);
+  expect(who(A)).toEqual(['rook', 'ivo']);
+  expect(who(anchors({ gone: [] }))).toEqual(['rook', 'ivo']);
+  expect(sceneFrame(s, 1.5, A).line).toEqual({ who: 'ivo', text: 'His.' });
+  const gone = anchors({ gone: ['ivo'] });
+  for (const t of [0, 1.5, 10]) expect(who(gone, t)).toEqual(['rook']);
+  expect(sceneFrame(s, 0.5, gone).line).toEqual({ who: 'rook', text: 'Mine.' });
+  expect(sceneFrame(s, 1.5, gone).line).toBeNull();
+  expect(sceneFrame(s, 2.5, gone).line).toEqual({ who: 'you', text: 'Yours.' });
+});
+
 test('a crowd line is said only by someone standing there: with a crowd of 0, 1 or 2, the lines past it are dropped', () => {
   const s = scene({
     crowd: { at: { ref: 'player', fwd: 6 }, rows: 1, gap: 1, motion: 'idle' },

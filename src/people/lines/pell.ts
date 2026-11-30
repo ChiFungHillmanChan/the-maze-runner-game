@@ -50,10 +50,11 @@ export const PELL: Script = {
     { when: { ...handWhen, rescue: ['home'], noFlags: ['story.pell.4', 'rescue.alone'] }, node: 'handOfferHome', everyday: true },
     { when: { ...handWhen, notFlag: 'story.pell.4' }, node: 'handOffer', everyday: true },
     // The board, by day, once you have been out and back: the first time, then how the rescue ended (Act 2), then the later
-    // acts, and otherwise the plain offer. Each leads on to her ordinary talk.
+    // acts, and otherwise the plain offer. Each leads on to her ordinary talk. Ivo's map tube is out in the maze only until
+    // it is handed to her (the mission `maptube`): after that she holds it, and gives the plain offer.
     { when: { flag: 'm.firstrun', within: { flag: 'm.firstrun', days: 1 }, phase: ['day'] }, node: 'boardFirst', everyday: true },
     { when: { flag: 'm.firstrun', act: [2], rescue: ['home'], phase: ['day'] }, node: 'boardHome', everyday: true },
-    { when: { flag: 'm.firstrun', act: [2], rescue: ['lost', 'left'], phase: ['day'] }, node: 'boardGone', everyday: true },
+    { when: { flag: 'm.firstrun', act: [2], rescue: ['lost', 'left'], phase: ['day'], notFlag: mission('maptube') }, node: 'boardGone', everyday: true },
     { when: { flag: 'm.firstrun', act: [3, 4], phase: ['day'] }, node: 'boardLate', everyday: true },
     { when: { flag: 'm.firstrun', phase: ['day'] }, node: 'board', everyday: true },
     // A runner at the close level is not told to bring her everything "when" they are one.

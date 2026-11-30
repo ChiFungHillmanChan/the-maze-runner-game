@@ -111,9 +111,10 @@ test("an ending's movie is heard where it is filmed: every placed sound, however
     resetFake();
   }
   expect(quiet).toEqual([]);
-  // The review's cases (RN-1), each at full level: the hatch closing on the empty base (the player at the exit, 380 m
-  // off), the sleeper's breath in the burrow (1 km), the two campfires and the east gate's timber and slab.
-  for (const k of ['end2 hatch', 'end13 breath', 'end6 fire', 'end16 fire', 'end15 timber', 'end15 slab']) expect(all.get(k)?.atEars, k).toBe(1);
+  // The review's cases (RN-1), each at full level: the stranger's breath outside the south gate (the player at the exit,
+  // far across the maze; the hatch that closed on the empty base before SP-4), the sleeper's breath in the burrow
+  // (1 km), the two campfires and the east gate's timber and slab.
+  for (const k of ['end2 breath', 'end13 breath', 'end6 fire', 'end16 fire', 'end15 timber', 'end15 slab']) expect(all.get(k)?.atEars, k).toBe(1);
   // Her door's murmur, from 3.4 m: half a talk's level, as a talk is heard from there in play. From the heart it was nothing.
   expect(all.get('end20 murmur')!.atEars).toBeCloseTo(0.5, 1);
   expect(all.get('end20 murmur')!.atPlayer).toBeLessThan(0.01);
@@ -124,8 +125,8 @@ test('a scene filmed by the player sounds as it did from their own ears, or loud
   let placed = 0;
   for (const s of Object.values(SCENES)) {
     if (!s || (MOVIE_IDS as readonly string[]).includes(s.id) || !s.cues.some((c) => c.kind === 'sound' && c.at)) continue;
-    // Whatever site the scene names stands 2.5 m in front of the player; its crowd is nobody.
-    const site = new Proxy<SceneSite>({ crowd: [] }, { get: (t, k) => (k in t ? t[k as keyof SceneSite] : ahead(you)) });
+    // Whatever site the scene names stands 2.5 m in front of the player; its crowd is nobody, and nobody is gone.
+    const site = new Proxy<SceneSite>({ crowd: [], gone: [] }, { get: (t, k) => (k in t ? t[k as keyof SceneSite] : ahead(you)) });
     const { heard } = film(s.id, site, you, ahead(you));
     for (const h of heard) {
       placed++;

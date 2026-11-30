@@ -2,7 +2,7 @@ import { CELL_COUNT } from '../core/grid';
 import { CAST, type NpcId } from '../people/cast';
 import { hasFlag, isWhole, LAST_DAY, setFlag, type PeopleSave } from '../people/state';
 import type { RunnerSave } from '../people/runner';
-import { F, isMissionId, mission, outcomeFlag, type MissionId } from './ids';
+import { F, isPinId, mission, outcomeFlag, type PinId } from './ids';
 import { cleanName } from './names';
 
 // What the story keeps in a save: the types, the blank one, a lenient read, a copy, and the marks an older save is given.
@@ -23,8 +23,8 @@ export interface StorySave {
   core: { cell: number } | 'carried' | null;
   items: { traps: number; swings: number };
   final: { day: number; live: boolean; column: NpcId[]; taken: NpcId[] } | null;
-  /** The mission the player pinned on the board (spec 9.8), or null for the main card. */
-  pin: MissionId | null;
+  /** The mission or the person's card (SP-6) the player pinned on the board (spec 9.8), or null for the main card. */
+  pin: PinId | null;
   /** The nights in a row the player greeted the dawn outside the base (Rest), 0..MAX_OUT_ROW. */
   outRow: number;
   /** Ivo's map tube (beats/maptube): the cell it lies in, and whether the player carries it; null when there is none. */
@@ -82,17 +82,23 @@ function readPeopleIds(raw: unknown): NpcId[] {
   return out;
 }
 
+/**
+ * A saved night is never live: nothing of the exit night is saved (beats/exit), so one that reads live is an old final
+ * run's dusk save, its column picked by trust. It reads as chosen for its day and not begun, nobody picked: the exit
+ * beat begins it again at that dusk by today's rules, with everyone alive and come.
+ */
 function readFinal(raw: unknown): StorySave['final'] {
   if (!isObject(raw) || !isWhole(raw.day, 1, LAST_DAY)) return null;
-  return { day: raw.day, live: raw.live === true, column: readPeopleIds(raw.column), taken: readPeopleIds(raw.taken) };
+  if (raw.live === true) return { day: raw.day, live: false, column: [], taken: [] };
+  return { day: raw.day, live: false, column: readPeopleIds(raw.column), taken: readPeopleIds(raw.taken) };
 }
 
 /**
  * A saved story block, never null and never a reason to refuse a save: a field that is damaged takes its blank value on
  * its own. A bad name is null; a block with a cell off the grid, a bad day or an unknown phase is dropped (null);
  * `gateBlocks` is clamped to 0..1000 and each item to 0..99; people the cast does not know are left out of the column
- * and the taken. A pin that is not a mission id is null, and `outRow` is clamped to 0..MAX_OUT_ROW (missing is 0). A
- * tube without a cell on the grid and a boolean `carried` is null.
+ * and the taken. A pin that is neither a mission id nor a person's card's is null, and `outRow` is clamped to
+ * 0..MAX_OUT_ROW (missing is 0). A tube without a cell on the grid and a boolean `carried` is null.
  */
 export function readStory(raw: unknown): StorySave {
   const out = newStory();
@@ -104,7 +110,7 @@ export function readStory(raw: unknown): StorySave {
   out.core = readCore(raw.core);
   if (isObject(raw.items)) out.items = { traps: count(raw.items.traps, MAX_ITEMS), swings: count(raw.items.swings, MAX_ITEMS) };
   out.final = readFinal(raw.final);
-  out.pin = isMissionId(raw.pin) ? raw.pin : null;
+  out.pin = isPinId(raw.pin) ? raw.pin : null;
   out.outRow = count(raw.outRow, MAX_OUT_ROW);
   out.tube = readTube(raw.tube);
   return out;
@@ -129,12 +135,14 @@ export function copyStory(s: StorySave): StorySave {
 /** Old saves' flags: Ivo's death in a rescue, and the forecast mission the graph no longer has. */
 const DEAD_IVO = 'dead.ivo';
 const FORECAST_DONE = 'm.forecast';
+/** Ivo made his own way back (beats/rescue ownWay): set with `rescue.home`, then and now. */
+const ALONE = 'rescue.alone';
 
 /**
  * What a save from before the mission graph and the new world lacks (spec 9.3, 15). Every save read gets it (core/save
  * readSave), and nothing in it refuses a save:
- * - a done rescue with no outcome gets one on `m.rescue`'s day: `home` when Ivo came home (`rescue.home`), else `hurt`
- *   (lost, left or alone);
+ * - a done rescue with no outcome gets one on `m.rescue`'s day: `home` when you brought Ivo home (`rescue.home` without
+ *   `rescue.alone`), else `hurt` (lost, left or alone: the old game set `rescue.home` when he came back on his own too);
  * - Ivo never dies (spec 7.1): a `dead.ivo` from a rescue lost or left goes, and `ivo.hurt` takes its day;
  * - `m.forecast` gives `m.maptube` on its day after a hurt rescue (Pell had read his marks), and goes in every case;
  * - a done whisper with no outcome gets one on `m.whisper`'s day: `confront` when either page was confronted out of
@@ -147,7 +155,8 @@ export function migrateOutcomes(people: PeopleSave): void {
   const flags = people.story.flags;
   const done = flags[mission('rescue')];
   const hasOutcome = hasFlag(people, outcomeFlag('rescue', 'home')) || hasFlag(people, outcomeFlag('rescue', 'hurt'));
-  if (done !== undefined && !hasOutcome) setFlag(people, outcomeFlag('rescue', hasFlag(people, F.home) ? 'home' : 'hurt'), done);
+  const broughtHome = hasFlag(people, F.home) && !hasFlag(people, ALONE);
+  if (done !== undefined && !hasOutcome) setFlag(people, outcomeFlag('rescue', broughtHome ? 'home' : 'hurt'), done);
   if (hasFlag(people, DEAD_IVO) && (hasFlag(people, F.lost) || hasFlag(people, F.left))) {
     const died = flags[DEAD_IVO];
     delete flags[DEAD_IVO];
@@ -172,15 +181,19 @@ export function migrateOutcomes(people: PeopleSave): void {
 /**
  * The story of a save that has no story block (a Phase 3 save): the opening is marked done for a save past cycle 0,
  * place and test for a runner who has passed, and ready and kill for a core door already open (Phase 1 could open it).
- * The marks go into `people`'s flags on the day the save stands at, and a flag already set keeps its day. It returns a
- * new story; that, and the marks, are all an older save gets.
+ * The marks go into `people`'s flags on the day the save stands at, and a flag already set keeps its day. A pass it
+ * marks sets the box that day too, as `migrateOutcomes` would have: that ran when the save was read, before this mark.
+ * It returns a new story; that, and the marks, are all an older save gets.
  */
 export function migrateStory(people: PeopleSave, cycle: number, coreDoorOpen: boolean, runner: RunnerSave): StorySave {
   const mark = (id: Parameters<typeof mission>[0], day: number): void => {
     if (!hasFlag(people, mission(id))) setFlag(people, mission(id), day);
   };
   if (cycle > 0) for (const id of ['trailer', 'arrival', 'night1'] as const) mark(id, cycle);
-  if (runner.passedOn !== null) for (const id of ['place', 'test'] as const) mark(id, runner.passedOn);
+  if (runner.passedOn !== null) {
+    for (const id of ['place', 'test'] as const) mark(id, runner.passedOn);
+    if (!hasFlag(people, F.boxSet)) setFlag(people, F.boxSet, people.story.flags[mission('test')]);
+  }
   if (coreDoorOpen) for (const id of ['ready', 'kill'] as const) mark(id, Math.max(1, cycle));
   return newStory();
 }

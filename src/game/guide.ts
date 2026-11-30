@@ -5,7 +5,7 @@ import { isYard } from '../core/sectors';
 import type { DutyId, StationId } from '../people/duties';
 import type { StepAt, TaskDef, TaskId, TaskStep } from '../people/tasks';
 import type { StoryHud, StoryTarget } from '../story/beat';
-import type { MissionId } from '../story/ids';
+import { isMissionId, type MissionId, type PinId } from '../story/ids';
 import { MISSIONS, OBJECTIVES, missionStatus } from '../story/missions';
 import { homeTarget } from '../story/targets';
 import { PLACE } from '../ui/taskHud';
@@ -113,8 +113,11 @@ export interface GuideInput {
   /** The story's flags (people's), which say the missions open. */
   flags: Readonly<Record<string, number>>;
   touch: boolean;
-  /** The mission pinned on the board (MissionBoardView.pinned), or null: the card's mission follows it while it is open. */
-  pin: MissionId | null;
+  /**
+   * What is pinned on the board (MissionBoardView.pinned), or null: the card's mission follows a pinned mission while it
+   * is open. A pinned person's card (SP-6) is no mission, so the card keeps to the missions and the HUD pin shows it.
+   */
+  pin: PinId | null;
 }
 
 /** The home call starts this many seconds before the day ends, and runs on through dusk. */
@@ -283,7 +286,7 @@ function fromDuty(i: GuideInput): Guide | null {
  */
 function fromMission(i: GuideInput): Guide | null {
   const day = i.tp.day, t = i.story?.target;
-  const isOpen = (id: MissionId | null | undefined): id is MissionId => id != null && missionStatus(id, i.flags, day) === 'open';
+  const isOpen = (id: PinId | null | undefined): id is MissionId => isMissionId(id) && missionStatus(id, i.flags, day) === 'open';
   const pointed = isOpen(t?.mission) ? t.mission : null;
   const id = pointed ?? (isOpen(i.pin) ? i.pin : firstOpen(i.flags, day));
   if (id === null) return null;

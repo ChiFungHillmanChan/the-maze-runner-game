@@ -3,7 +3,8 @@ import { mission, outcomeFlag } from '../../src/story/ids';
 import { EMPTY_TAB, missionBoard, missionsTab, type MissionCard, type MissionsTabView } from '../../src/story/missionBoard';
 import { GRAPH } from '../../src/story/missions';
 import { lockedTabs, nextTab } from '../../src/ui/journal';
-import { missionsHtml, overheardHtml } from '../../src/ui/missionsTab';
+import { SCROLL_HINT } from '../../src/ui/endingsTab';
+import { MISSIONS_KEYS, markableIds, missionsHtml, overheardHtml } from '../../src/ui/missionsTab';
 
 const card = (id: string, over: Partial<MissionCard> = {}): MissionCard => ({
   id, kind: 'main', stars: 2, title: `Title ${id}`, what: `What ${id}`, where: `Where ${id}`, when: null, who: null, reward: null, at: null,
@@ -54,6 +55,32 @@ test('every mission card but the pinned one has a Pin button; the pinned one rea
   expect(html.indexOf('>Pinned<')).toBeLessThan(html.indexOf('Title ready'));
 });
 
+test('the tab names its keys over the cards, marks the one card asked for, and holds the Scroll for more line (UI-2)', () => {
+  // The cards a mark can stand on: every open card but a warning, in the order the tab lists them.
+  expect(markableIds(VIEW)).toEqual(['code', 'ready', 'whisper']);
+  expect(markableIds(EMPTY_TAB)).toEqual([]);
+  const top = `<div class="journal-missions-top"><span class="journal-missions-keys">${MISSIONS_KEYS}</span>` +
+    `<span class="journal-missions-more">${SCROLL_HINT}</span></div>`;
+  expect(MISSIONS_KEYS).toBe('Wheel  next card  ·  T  pin it');
+  const html = missionsHtml(VIEW, 'ready');
+  expect(html.startsWith(top)).toBe(true);
+  // One card carries the mark, and it is ready's: the pinned card and the warning are as they were.
+  const cards = html.split('<div class="journal-mission ').slice(1);
+  expect(cards.filter((c) => /^[^"]*\bcurrent\b/.test(c))).toHaveLength(1);
+  expect(cards.find((c) => /^[^"]*\bcurrent\b/.test(c))).toContain('Title ready');
+  expect(html).toContain('<div class="journal-mission open pinned">'); // code, pinned and not marked
+  expect(missionsHtml(VIEW, 'code')).toContain('<div class="journal-mission open pinned current">');
+  // No mark asked for (touch mode), a warning or a card that is not there: none is marked.
+  for (const none of [missionsHtml(VIEW), missionsHtml(VIEW, null), missionsHtml(VIEW, 'rest'), missionsHtml(VIEW, 'nope')]) {
+    expect(none).not.toMatch(/\bcurrent\b/);
+    expect(none.startsWith(top)).toBe(true);
+  }
+  // With no card to pin there are no keys to name, and the Scroll for more line is still there for a long Done list.
+  const done = missionsHtml({ ...EMPTY_TAB, done: [{ id: 'arrival', line: 'Settle in' }] });
+  expect(done.startsWith(`<div class="journal-missions-top"><span class="journal-missions-more">${SCROLL_HINT}</span></div>`)).toBe(true);
+  expect(done).not.toContain('journal-missions-keys');
+});
+
 test('the tab built from the graph shows a done rescue with its outcome', () => {
   const flags: Record<string, number> = {};
   for (const id of ['trailer', 'arrival', 'night1', 'place', 'test', 'firstrun', 'rescue'] as const) flags[mission(id)] = 3;
@@ -63,6 +90,39 @@ test('the tab built from the graph shows a done rescue with its outcome', () => 
   expect(html).toContain('<s>Late from the maze: hurt</s>');
   expect(html).toContain('<s>Settle in</s>');
   expect(html).toContain('data-pin=');
+});
+
+test('an open request past the board\'s three is listed with its Pin button, and reads Pinned once pinned (SP-1)', () => {
+  // Ending 9 in the book, Lio's and Hollis's memories back, Rook's and Mara's asked for: five requests open on day 10.
+  const flags: Record<string, number> = { 'ask.rook': 5, 'ask.mara': 5, 'ask.lio': 5, 'ask.hollis': 5 };
+  for (const id of ['trailer', 'arrival', 'night1', 'place', 'test', 'firstrun'] as const) flags[mission(id)] = 3;
+  for (const id of ['memlio', 'memhollis'] as const) flags[mission(id)] = 9;
+  const book = { 9: { firstDay: 8, times: 1 } };
+  const tab = (pin: 'truck' | null): string =>
+    missionsHtml(missionsTab(missionBoard({ flags, day: 10, book, warnings: [], pin, today: null, tonight: null }), flags, GRAPH));
+  const html = tab(null);
+  for (const title of ['Who has the false name?', 'Hollis: the old camp', 'Lio: the old truck']) expect(html, title).toContain(title);
+  expect(html).toContain('<button type="button" class="journal-pin" data-pin="oldcamp">Pin</button>');
+  expect(html).toContain('<button type="button" class="journal-pin" data-pin="truck">Pin</button>');
+  // The truck's card says where and by when, who asks and the reward.
+  expect(html).toContain('Zone E · the dead tree; zone C · the collapsed arch · By day');
+  expect(html).toContain('Lio · Reward: Lio drives the truck');
+  const pinned = tab('truck');
+  expect(pinned).not.toContain('data-pin="truck"');
+  expect(pinned.indexOf('>Pinned<')).toBeGreaterThan(pinned.indexOf('Lio: the old truck'));
+});
+
+test("in the tab a mission with no time limit reads Any time after its place (SP-11)", () => {
+  const flags: Record<string, number> = { 'ask.rook': 5 };
+  for (const id of ['trailer', 'arrival', 'night1', 'place', 'test', 'firstrun', 'rescue', 'whisper'] as const) flags[mission(id)] = 4;
+  const html = missionsHtml(missionsTab(missionBoard({ flags, day: 6, book: {}, warnings: [], pin: null, today: null, tonight: null }), flags, GRAPH));
+  expect(html).toContain('<div class="journal-mission-where">Ewan, at the workshop · Any time</div>'); // ready, the main card
+  expect(html).toContain('<div class="journal-mission-where">Pinned to walls in the maze · Any time</div>'); // code, left off the board
+  expect(html).toMatch(/<div class="journal-mission-where">Zone [A-F] · the [^<]+ · Any time<\/div>/); // Rook's memory
+  // Every open card's place line ends with a when.
+  const places = html.split('<div class="journal-missions-head">')[0].match(/<div class="journal-mission-where">[^<]*<\/div>/g) ?? [];
+  expect(places).toHaveLength(3);
+  for (const p of places) expect(p).toMatch(/ · [^·<]+<\/div>$/);
 });
 
 test('the Missions tab says so when there is nothing to do', () => {
