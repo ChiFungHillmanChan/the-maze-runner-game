@@ -148,12 +148,15 @@ audio.setMusic(settings.musicOn, settings.music);
 const pieces = new PieceLoader(BASE_PIECES, (bytes) => audio.decode(bytes));
 const music = new MusicDirector(audio, pieces);
 music.setEnabled(settings.musicOn);
+// Dev only (W-MU's base-music bench scene, ruling R43): while a bench page holds the run's own arm, armMusic says "keep
+// asking" and the scene lifts it inside its timed window. Folded away in a production build, where it is never set.
+let benchArmHeld = false;
 /**
  * Lets the base pieces load once the sound's graph is built (AudioEngine.ready), never in the tap's own tick (ruling
  * R24), and lifts the hold a run's start puts on them (R33); says whether to stop asking (armWhenReady). The title asks
  * at each of its ticks, a run from a few seconds after its first frame drawn.
  */
-const armMusic = (): boolean => armWhenReady(pieces, audio);
+const armMusic = (): boolean => !(import.meta.env.DEV && benchArmHeld) && armWhenReady(pieces, audio);
 if (import.meta.env.DEV) window.__music = musicReader(audio, music, pieces); // the music's dev read (W-MU: its timing on Low)
 /**
  * The people's figures load from page start, once for every run, and never hold up the click that starts one (ruling
@@ -515,8 +518,22 @@ async function runBenchPage(): Promise<void> {
   await new Promise<void>((done) => onIdle(done));
   bench.fixPreset(graphics, preset);
   const watch = bench.beginStart(); // before the run is built: its build and compile are part of the start
+  benchArmHeld = bench.benchHoldsMusicArm(location.search); // before startRun: a scene that times the base music's arm lifts it itself
   startRun(bench.BENCH_SLOT, bench.BENCH_SEED);
-  if (game) await bench.runBench(game, { preset, watch, effective: () => graphics.effective() });
+  if (game) {
+    // The base-music scene's hooks (ruling R43): the director's live "music on" path for "due at once", the loader's stamps.
+    const hooks: bench.BenchMusic = {
+      arm: () => void (benchArmHeld = false),
+      dueNow: () => {
+        music.setEnabled(false);
+        music.setEnabled(true);
+      },
+      playing: () => music.playingPiece,
+      stamps: (i) => pieces.stamps(i),
+      count: pieces.count,
+    };
+    await bench.runBench(game, { preset, watch, effective: () => graphics.effective(), music: hooks });
+  }
 }
 
 /**
