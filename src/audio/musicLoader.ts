@@ -1,12 +1,12 @@
 // The base pieces' loader: four recorded pieces of about 2 minutes (AAC .m4a), fetched and decoded one at a time, and
 // only once the game arms it (a few seconds into a run, or on the title's first tap), so the first frames never wait on
 // a download. A run's start holds it again (hold) until its own arm, so its build and first frames never share the
-// network or the decoder with a piece. A decoded 2-minute stereo piece is about 46 MB, so the director holds one at a
-// time, asking for the next once it has let the last go (ruling R37); MAX_HELD is a cap above that. A piece that fails
-// is marked failed, and the director skips it (ruling R45): one that cannot be decoded (a codec the browser lacks) for
-// the session, one that cannot be fetched (offline, a 404, no answer in FETCH_TIMEOUT_MS) for FETCH_RETRY_MS, as a
-// network comes back; and after a failed fetch none starts for FETCH_REST_MS, so an offline session asks seldom. Free
-// of WebAudio and the DOM beyond AudioBuffer, fetch and AbortController.
+// network or the decoder with a piece; so does the graphics test (holdDuring). A decoded 2-minute stereo piece is about
+// 46 MB, so the director holds one at a time, asking for the next once it has let the last go (ruling R37); MAX_HELD is
+// a cap above that. A piece that fails is marked failed, and the director skips it (ruling R45): one that cannot be
+// decoded (a codec the browser lacks) for the session, one that cannot be fetched (offline, a 404, no answer in
+// FETCH_TIMEOUT_MS) for FETCH_RETRY_MS, as a network comes back; and after a failed fetch none starts for FETCH_REST_MS,
+// so an offline session asks seldom. Free of WebAudio and the DOM beyond AudioBuffer, fetch and AbortController.
 
 /**
  * The most decoded pieces held at once: a cap. The director wants one at a time (R37: the next only after the last
@@ -85,6 +85,8 @@ export class PieceLoader implements PieceSource {
   private readonly lostAt = new Map<number, number>();
   /** A fetch failed less than FETCH_REST_MS ago: none starts. */
   private resting = false;
+  /** How many holds there have been, so a graphics test's end re-arms only if none came after its own (holdDuring). */
+  private holds = 0;
   /** Wanted pieces not started yet, oldest first. */
   private queue: number[] = [];
   /** The piece being fetched or decoded, if any, and whether it was released meanwhile (its result is then dropped). */
@@ -144,6 +146,30 @@ export class PieceLoader implements PieceSource {
    */
   hold(): void {
     this.armed = false;
+    this.holds++;
+  }
+
+  /**
+   * Holds the loading while `test` runs (the graphics test, whose frames are timed: ruling R49), and puts it back as it
+   * was however the test ends (done, cut short, stopped by Play or a hidden page, or failed): armed again if it was
+   * armed, unless a hold() came meanwhile (a run's start, whose own arm lifts it: R33). As with hold(), a load already
+   * in flight lands as ever. Settles as `test` does.
+   */
+  holdDuring<T>(test: () => Promise<T>): Promise<T> {
+    const wasArmed = this.armed;
+    this.hold();
+    const mine = this.holds;
+    const back = (): void => {
+      if (wasArmed && this.holds === mine) this.arm();
+    };
+    let running: Promise<T>;
+    try {
+      running = test();
+    } catch (e) {
+      back();
+      return Promise.reject(e);
+    }
+    return running.finally(back);
   }
 
   private known(i: number): boolean { return Number.isInteger(i) && i >= 0 && i < this.urls.length; }

@@ -280,7 +280,8 @@ function notify(text: string): void {
  */
 const flow = createGraphicsFlow({
   kv, graphics, rendererName, chip, device, legacyQuality: settings.quality,
-  probe: (signal) => runProbe(renderer, device, signal),
+  // The base music's loading holds while the test times frames, however it ends (ruling R49), as the uploads do below.
+  probe: (signal) => pieces.holdDuring(() => runProbe(renderer, device, signal)),
   quiet, title, card, overlay, settings: settingsPanel,
   testCover: (on) => document.documentElement.classList.toggle('gfx-testing', on),
   run: () => game,

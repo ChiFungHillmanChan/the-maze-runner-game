@@ -607,3 +607,79 @@ test("the director's title offline, then online: fetches FETCH_REST_MS apart at 
   expect(after.length).toBeGreaterThanOrEqual(1); // the next is asked for once the first has ended
   expect(after[0]!.i).not.toBe(plays[0]!.i); // never the same piece twice running
 });
+
+// ---- the graphics test holds the loading (ruling R49) ----
+
+/**
+ * How a graphics test ends, as its probe's promise settles (render/gfx/probe: finish): measured, cut short at its time
+ * cap, stopped by a hidden page or by Settings closing on its Test again (an abort), or failed.
+ */
+const ENDS: readonly [string, (p: Deferred<string[]>) => void][] = [
+  ['done', (p) => p.resolve(['high 9.1 ms'])],
+  ['cut short', (p) => p.resolve(['ultra 40 ms (cut short)'])],
+  ['stopped by a hidden page', (p) => p.resolve([])],
+  ['stopped by Settings closing', (p) => p.resolve(['high 9.1 ms'])],
+  ['failed', (p) => p.reject(new Error('the test scene could not be built'))],
+];
+
+test.each(ENDS)('a graphics test holds the loading from its start; %s, the loading is armed again as it was before', async (_, end) => {
+  const { loader, fetchBytes } = rig();
+  loader.arm(); // the title armed it after a tap
+  const probe = deferred<string[]>();
+  const test = loader.holdDuring(() => probe.promise);
+  loader.want(0); // the director's want meanwhile waits
+  await settle();
+  expect(fetchBytes).not.toHaveBeenCalled();
+  end(probe);
+  await test.catch(() => {});
+  expect(fetchBytes).toHaveBeenCalledTimes(1);
+  expect(fetchBytes).toHaveBeenCalledWith('a.m4a', expect.any(AbortSignal));
+});
+
+test('what the graphics test measured, or its failure, passes through the hold', async () => {
+  const { loader } = rig();
+  await expect(loader.holdDuring(async () => ['high 9.1 ms'])).resolves.toEqual(['high 9.1 ms']);
+  await expect(loader.holdDuring(async () => Promise.reject(new Error('lost')))).rejects.toThrow('lost');
+  const sync = loader.holdDuring((): Promise<string[]> => {
+    throw new Error('no renderer');
+  });
+  await expect(sync).rejects.toThrow('no renderer');
+});
+
+test('a graphics test stopped by Play: the run started holds the loading on until its own arm (ruling R33), whichever comes first', async () => {
+  for (const order of ['abort, then hold', 'hold, then abort'] as const) {
+    const { loader, fetchBytes } = rig();
+    loader.arm();
+    const probe = deferred<string[]>();
+    const test = loader.holdDuring(() => probe.promise);
+    loader.want(0);
+    // startRun: flow.stopTests() aborts the test, which settles with what it had, and the run's start holds the loading.
+    if (order === 'abort, then hold') {
+      probe.resolve([]);
+      loader.hold();
+    } else {
+      loader.hold();
+      probe.resolve([]);
+    }
+    await test;
+    await settle();
+    expect(fetchBytes, order).not.toHaveBeenCalled();
+    loader.arm(); // the run's own arm, a few seconds in
+    expect(fetchBytes, order).toHaveBeenCalledTimes(1);
+  }
+});
+
+test('a graphics test before the title armed the loading (no tap yet) leaves it unarmed at its end, however it ends', async () => {
+  for (const [how, end] of ENDS) {
+    const { loader, fetchBytes } = rig();
+    loader.want(0);
+    const probe = deferred<string[]>();
+    const test = loader.holdDuring(() => probe.promise);
+    end(probe);
+    await test.catch(() => {});
+    await settle();
+    expect(fetchBytes, how).not.toHaveBeenCalled();
+    loader.arm(); // the first tap
+    expect(fetchBytes, how).toHaveBeenCalledTimes(1);
+  }
+});
