@@ -139,3 +139,58 @@ test('with the pen on the map the tabs are away and the tools and the foot fit, 
   expect(touch.total, JSON.stringify(touch)).toBeLessThanOrEqual(room(320));
   expect(mouse.total, JSON.stringify(mouse)).toBeLessThanOrEqual(room(360));
 });
+
+// BS-5: the panes beside that column. In the compact layout every pane was as tall as the square map, and in touch mode
+// the map's side is what the width leaves beside the zoom strips: 116 px at 568 wide, so every text tab was read through
+// a 116 px window on a sheet about 270 px tall.
+
+/** The touch book's lengths at `w` x `h`, in px, as the compact rules give them (no safe-area insets). */
+function touchBook(w: number, h: number) {
+  const touch = decls('.touch-mode .journal', null), compactTouch = decls('.touch-mode .journal', COMPACT), journal = compact('.journal');
+  expect(touch['--gutter']).toBe('calc(20px + 84px + 16px + 60px + 12px + var(--safe-right))');
+  const gutter = 20 + 84 + 16 + 60 + 12;
+  expect(compactTouch['--room']).toBe('calc(100vw - 8px - var(--safe-left) - var(--gutter))');
+  const roomW = w - 8 - gutter;
+  expect(journal['--map-h']).toBe('calc(100 * var(--vh) - var(--top) - 6px - 12px - var(--safe-top) - var(--safe-bottom))');
+  const mapH = h - num(journal['--top'], 'the top') - 6 - 12;
+  expect(mapH).toBe(room(h)); // the height the book's panes may take
+  const side = num(journal['--side'], 'the side column'), zoom = num(journal['--zoom'], 'the zoom strip');
+  expect(compactTouch['--map']).toBe('min(600px, var(--map-h), calc(var(--room) - var(--side) - 24px - 2 * var(--zoom) - 16px))');
+  const map = Math.min(600, mapH, roomW - side - 24 - 2 * zoom - 16);
+  expect(compactTouch['--pane']).toBe('calc(var(--map) + 2 * var(--zoom) + 16px)');
+  return { mapH, map, pane: map + 2 * zoom + 16 };
+}
+
+test("BS-5: a text tab's pane is as tall as the room under the HUD row, not as the square map", () => {
+  const pane = compact('.journal-pane');
+  expect([pane['grid-area'], pane.width, pane.height]).toEqual(['1 / 1 / -1 / 2', 'var(--pane)', 'var(--map-h)']);
+  // What that gives a phone: the map is the narrow square it was, and the text has the sheet's height.
+  expect(touchBook(568, 320)).toEqual({ mapH: 256, map: 116, pane: 260 });
+  expect(touchBook(640, 360)).toEqual({ mapH: 296, map: 188, pane: 332 });
+  // The map keeps its square: its sheet is sized by --map, and its pane makes no box of its own here.
+  expect([decls('.journal-map', null).width, decls('.journal-map', null).height]).toEqual(['var(--map)', 'var(--map)']);
+  expect(compact('.journal-map-pane').display).toBe('contents');
+  // The column still fits beside the taller pane: the room is the same room (the tests above).
+  expect(column(true, false).total).toBeLessThanOrEqual(touchBook(568, 320).mapH);
+});
+
+test("BS-5: the Code tab fits that pane at 568 x 320 in touch mode: its six glyphs are held to the pane's width, and it is no taller than the pane", () => {
+  const { pane, mapH } = touchBook(568, 320);
+  const slots = compact('.journal-slots'), slot = compact('.journal-slot');
+  const gap = num(slots.gap, "the slots' gap");
+  // Each slot is 40 px at most and shrinks with the others when the row is held to less; it stays round.
+  expect([slots.display, slots['max-width']]).toEqual(['flex', '100%']);
+  expect([slot.width, slot.height, slot['aspect-ratio'], slot['border-radius']]).toEqual(['40px', 'auto', '1', '50%']);
+  expect([slot.flex, slot['flex-shrink'], slot['min-width']], 'nothing stops a slot shrinking').toEqual([undefined, undefined, undefined]);
+  const natural = 6 * 40 + 5 * gap;
+  expect(natural).toBeGreaterThan(pane); // why it must shrink there: 270 in 260
+  const each = (Math.min(natural, pane) - 5 * gap) / 6;
+  expect(each).toBeGreaterThanOrEqual(num(compact('.journal-slot canvas').width, "a glyph's canvas") + 8); // the ring stays clear of its glyph
+  // Its height: the title, the glyphs and the hint's lines, with the two gaps between. The hint is 88 letters; at 15 px
+  // italic a line of 260 px holds about 34, so three lines, and four are counted.
+  const code = compact('.journal-code'), book = compact('.journal-book');
+  const line = lineOf(book, 'the book');
+  const title = num(decls('.journal-code-title', null)['font-size'], 'the title') * 1.45;
+  const tall = title + num(code.gap, "the code's gap") * 2 + 40 + 4 * line;
+  expect(tall, String(tall)).toBeLessThanOrEqual(mapH);
+});

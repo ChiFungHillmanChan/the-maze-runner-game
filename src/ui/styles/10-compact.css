@@ -237,10 +237,14 @@
     padding: 2px 6px;
   }
 
+  /* A pane is as tall as the room under the HUD row (--map-h), which is the sheet's height, not as the square map: in
+     touch mode the map's side is what the width leaves beside the zoom strips (116 px at 568x320), and every text tab
+     was read through a window that tall on a sheet of 270 px. The map keeps its square (its canvas is --map, and its
+     pane makes no box here), and the side column fits the same room (tests/ui/journalColumn.test.ts). */
   .journal-pane {
     grid-area: 1 / 1 / -1 / 2;
     width: var(--pane);
-    height: var(--map);
+    height: var(--map-h);
   }
 
   /* The map pane's canvas and tools become the book's own grid items: the map in the pane's place, the tools in the
@@ -319,13 +323,18 @@
     gap: 18px;
   }
 
+  /* Six 40 px glyphs and their gaps are 270 px, and the touch book's pane is 260 px at 568x320, where the sixth was
+     cut: the row is held to the pane's width, and the slots shrink alike (38 px there; a flex item shrinks unless told
+     not to), each still round, as its height follows its width. */
   .journal-slots {
     gap: 6px;
+    max-width: 100%;
   }
 
   .journal-slot {
     width: 40px;
-    height: 40px;
+    height: auto;
+    aspect-ratio: 1;
   }
 
   .journal-slot canvas {
