@@ -91,6 +91,14 @@ GLTF_FROM_BLENDER = Matrix(((1, 0, 0, 0), (0, 0, 1, 0), (0, -1, 0, 0), (0, 0, 0,
 BLENDER_FROM_GLTF = GLTF_FROM_BLENDER.inverted()
 
 JAW_DEGREES = 20.0            # the jaw morph opens the jaw this far
+# Where the morphs may move anything (controller ruling R8): the jaw only below the eyes and within JAW_REACH of the
+# Head joint, the blink only within BLINK_REACH of an eye's centre, the hair never. Deltas fade to nothing over
+# MORPH_FADE, ending MORPH_MARGIN inside those bounds, and any delta under MORPH_FLOOR is dropped.
+JAW_REACH = 0.18
+BLINK_REACH = 0.08
+MORPH_FADE = 0.005
+MORPH_MARGIN = 0.002
+MORPH_FLOOR = 0.0005
 BLINK_KEYS = ("eyeBlinkLeft", "eyeBlinkRight")
 FACE_UNITS = BLINK_KEYS + ("jawOpen",)
 
@@ -304,6 +312,53 @@ def jaw_scale(body):
     log("jawOpen opens the jaw %.1f degrees (fitted on %d vertices); scaled by %.3f to %.0f"
         % (angle, int(sel.sum()), JAW_DEGREES / angle, JAW_DEGREES))
     return JAW_DEGREES / angle
+
+
+def eye_centres(eyes):
+    """Each eyeball's centre (x > 0 first): the sphere fitted, least squares, to that eye's vertices."""
+    co = coords(eyes.data.vertices, len(eyes.data.vertices))
+    out = []
+    for side in (co[:, 0] > 0, co[:, 0] < 0):
+        p = co[side]
+        # |p|^2 = 2 p.c + (r^2 - |c|^2): linear in c and the constant.
+        sol = np.linalg.lstsq(np.c_[2 * p, np.ones(len(p))], (p * p).sum(1), rcond=None)[0]
+        out.append(sol[:3])
+    return np.array(out)
+
+
+def localise_keys(obj, centres, head, still=False, hard=False):
+    """
+    Keeps each morph where it belongs (R8, see JAW_REACH): the jaw's deltas only below the eyes' centres and near the
+    Head joint, the blink's only near an eye, both faded to nothing at the bounds; `still` vertices (True for all, or a
+    per-vertex mask: the hair) never move. `hard` keeps or drops each delta whole, for a check after decimation, which
+    can carry a small delta just past a bound. Returns how many vertices it changed.
+    """
+    t = key_table(obj)
+    if len(t) == 1:
+        return 0
+    base = t["Basis"]
+    r_eye = np.linalg.norm(base[:, None, :] - centres[None, :, :], axis=2).min(axis=1)
+    r_head = np.linalg.norm(base - np.asarray(head), axis=1)
+
+    def room(r):
+        w = np.clip((r - MORPH_MARGIN) / MORPH_FADE, 0.0, 1.0)
+        return (w > 0).astype(float) if hard else w
+
+    weight = {"blink": room(BLINK_REACH - r_eye),
+              "jaw": room(centres[:, 2].mean() - base[:, 2]) * room(JAW_REACH - r_head)}
+    still = np.full(len(base), still) if isinstance(still, bool) else np.asarray(still, dtype=bool)
+    changed = np.zeros(len(base), dtype=bool)
+    for k in t:
+        if k == "Basis":
+            continue
+        d = t[k] - base
+        kept = d * weight.get(k, np.ones(len(base)))[:, None]
+        kept[np.linalg.norm(kept, axis=1) < MORPH_FLOOR] = 0.0
+        kept[still] = 0.0
+        changed |= np.linalg.norm(kept - d, axis=1) > 0
+        t[k] = base + kept
+    write_keys(obj, t)
+    return int(changed.sum())
 
 
 # --- building the human with MPFB -----------------------------------------------------------------------------------------
@@ -629,6 +684,8 @@ def hair_shell(body, source, params):
         ring = nxt
     relax_edge(body, faces, params.get("relax", 3))
     hair = shell(body, faces, t, "hair", rim=True)
+    keys = key_table(hair)
+    write_keys(hair, {k: keys["Basis"] for k in keys})  # the hair is still: no scalp delta rides on it
     scalp = BVHTree.FromPolygons([v.co.copy() for v in me.vertices], [me.polygons[f].vertices[:] for f in faces])
     remove_faces(body, faces)
     log("hair shell from %s: %d faces of scalp, %d triangles with its rim" % (params["from"], len(faces), tris(hair)))
@@ -1076,19 +1133,27 @@ def set_role(obj, mats, role, faces=None, others=None):
         me.polygons.foreach_set("material_index", [0] * len(me.polygons))
 
 
-def paint_iris(obj, mats, degrees):
+def preview_iris(obj, degrees, colour):
     """
-    The irises, with no texture: each eye's faces within `degrees` of straight ahead (from the eye's middle) take the
-    features colour, so the eyes do not read as blank white.
+    For the preview renders only, after the export: each eye's faces within `degrees` of straight ahead (from the
+    eye's middle) take a dark preview material, so the renders do not show blank white eyes. The GLB keeps each whole
+    eyeball in the eyes part (the game turns it, and draws its iris itself).
     """
     me = obj.data
-    co = coords(me.vertices, len(me.vertices))
+    eyes = me.materials.find("eyes")
+    faces = [p for p in me.polygons if p.material_index == eyes]
+    if not faces:
+        return
+    ids = sorted({i for p in faces for i in p.vertices})
+    co = np.array([tuple(me.vertices[i].co) for i in ids])
     left = co[:, 0] > 0
     middle = {True: Vector(co[left].mean(0)), False: Vector(co[~left].mean(0))}
     ahead = Vector((0, -1, 0))
+    mat = bpy.data.materials.new("iris (preview only)")
+    mat.diffuse_color = hex_rgba(colour)[0]
     slot = len(me.materials)
-    me.materials.append(mats["features"])
-    for p in me.polygons:
+    me.materials.append(mat)
+    for p in faces:
         c = Vector(p.center)
         if (c - middle[c.x > 0]).angle(ahead, math.pi) < math.radians(degrees):
             p.material_index = slot
@@ -1204,7 +1269,6 @@ def make_person(recipe, lock, args):
         set_role(proxy, mats, "skin")
     set_role(hair, mats, "hair")
     set_role(parts["eyes"], mats, "eyes")
-    paint_iris(parts["eyes"], mats, recipe.get("iris", 26))
     set_role(parts["eyebrows"], mats, "features")
     set_role(parts["eyelashes"], mats, "features")
     lod0 = [body, hair, parts["eyes"], parts["eyebrows"], parts["eyelashes"]] + parts["clothes"] + garments
@@ -1241,6 +1305,14 @@ def make_person(recipe, lock, args):
             o.modifiers.remove(mod)
         merge_weights(o, arm)
     bpy.data.objects.remove(rig, do_unlink=True)
+
+    # The morphs only where they belong (R8), in the bind pose: from the eyeballs' centres and the Head joint.
+    centres = eye_centres(parts["eyes"])
+    head = np.array(J["Head"])
+    for o in every:
+        n = localise_keys(o, centres, head, still=o is hair)
+        if n:
+            log("%s: %d vertices' morphs kept to their bounds" % (o.name, n))
 
     # LOD0: the hands, ears and boots lighter, the face untouched.
     budget = recipe.get("lod", {})
@@ -1292,6 +1364,14 @@ def make_person(recipe, lock, args):
     lod0_obj = join(lod0, "lod0", ["blink", "jaw"])
     lod1_obj = join(lod1, "lod1", ["blink"])
     for o in (lod0_obj, lod1_obj):
+        hair_slot = o.data.materials.find("hair")
+        still = np.zeros(len(o.data.vertices), dtype=bool)
+        for p in o.data.polygons:
+            if p.material_index == hair_slot:
+                still[list(p.vertices)] = True
+        log("%s: the morph check after decimation trimmed %d vertices" % (o.name, localise_keys(o, centres, head, still,
+                                                                                               hard=True)))
+    for o in (lod0_obj, lod1_obj):
         o.parent = arm
         o.modifiers.new("Armature", "ARMATURE").object = arm
 
@@ -1325,7 +1405,7 @@ def make_person(recipe, lock, args):
     if args.blend:
         bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(args.blend))
     if args.renders:
-        render_previews(arm, lod0_obj, lod1_obj, args.renders, pid, float(eye_z))
+        render_previews(arm, lod0_obj, lod1_obj, args.renders, pid, float(eye_z), recipe.get("iris", 30))
     return stats
 
 
@@ -1344,9 +1424,11 @@ def report_directions(arm, J, dirs):
     return {"degrees": round(worst, 4), "bone": at}
 
 
-def render_previews(arm, lod0, lod1, out, pid, eye_z):
-    """Workbench previews: LOD0 front, three-quarter and face, and LOD1 front."""
+def render_previews(arm, lod0, lod1, out, pid, eye_z, iris):
+    """Workbench previews: LOD0 front, three-quarter and face, and LOD1 front (after the export: irises painted)."""
     os.makedirs(out, exist_ok=True)
+    for o in (lod0, lod1):
+        preview_iris(o, iris, "#1e1612")
     sc = bpy.context.scene
     sc.render.engine = "BLENDER_WORKBENCH"
     sc.display.shading.light = "STUDIO"

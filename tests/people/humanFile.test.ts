@@ -95,6 +95,52 @@ function materialName(m: THREE.SkinnedMesh): string {
   return (m.material as THREE.Material).name;
 }
 
+/** A part's vertices at rest, in the skeleton's bind space. */
+function bindPositions(m: THREE.SkinnedMesh): THREE.Vector3[] {
+  const a = m.geometry.getAttribute('position');
+  return Array.from({ length: a.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(a, i).applyMatrix4(m.bindMatrix));
+}
+
+/** Where a part's vertices are at rest, for those a morph moves (by more than 1e-4 m). None if it has no such morph. */
+function movers(m: THREE.SkinnedMesh, key: string): THREE.Vector3[] {
+  const k = m.morphTargetDictionary?.[key];
+  if (k === undefined) return [];
+  const d = m.geometry.morphAttributes.position![k];
+  const at = bindPositions(m);
+  return at.filter((_, i) => Math.hypot(d.getX(i), d.getY(i), d.getZ(i)) > 1e-4);
+}
+
+/** A part's triangles at rest, in bind space. */
+function faces(m: THREE.SkinnedMesh): THREE.Triangle[] {
+  const at = bindPositions(m), index = m.geometry.index!;
+  return Array.from({ length: index.count / 3 }, (_, i) =>
+    new THREE.Triangle(at[index.getX(3 * i)], at[index.getX(3 * i + 1)], at[index.getX(3 * i + 2)]));
+}
+
+/** The sphere through a set of points, least squares (centre and radius): an eyeball, from its part's vertices. */
+function sphere(points: THREE.Vector3[]): { centre: THREE.Vector3; radius: number } {
+  // |p|^2 = 2 p.c + (r^2 - |c|^2), linear in (c, r^2 - |c|^2): solve the 4x4 normal equations.
+  const a = [0, 1, 2, 3].map(() => [0, 0, 0, 0]), b = [0, 0, 0, 0];
+  for (const p of points) {
+    const row = [2 * p.x, 2 * p.y, 2 * p.z, 1];
+    for (let i = 0; i < 4; i++) {
+      b[i] += row[i] * p.lengthSq();
+      for (let j = 0; j < 4; j++) a[i][j] += row[i] * row[j];
+    }
+  }
+  for (let i = 0; i < 4; i++) {
+    for (let j = i + 1; j < 4; j++) {
+      const f = a[j][i] / a[i][i];
+      for (let k = i; k < 4; k++) a[j][k] -= f * a[i][k];
+      b[j] -= f * b[i];
+    }
+  }
+  const x = [0, 0, 0, 0];
+  for (let i = 3; i >= 0; i--) x[i] = (b[i] - [0, 1, 2, 3].reduce((s, j) => (j > i ? s + a[i][j] * x[j] : s), 0)) / a[i][i];
+  const centre = new THREE.Vector3(x[0], x[1], x[2]);
+  return { centre, radius: Math.sqrt(x[3] + centre.lengthSq()) };
+}
+
 interface Recipe {
   id: string;
   sex: string;
@@ -106,6 +152,7 @@ interface Recipe {
   eyebrows: string;
   eyelashes: string;
   skin?: string;
+  lod?: { lod1?: { proxy?: string } };
   look: { stubble: number; ageLines: number; dirt: number };
 }
 
@@ -201,6 +248,56 @@ describe("Bram's body (public/humans/bram.glb)", () => {
     expect(moved(skin1, 'blink')).toBeGreaterThan(0.004);
   });
 
+  /** Each eyeball (left, right), fitted to LOD0's eyes part: the eyes are one part, so the game can turn them. */
+  const eyeballs = () => {
+    const at = bindPositions(lod0.find((m) => materialName(m) === 'eyes')!);
+    return [at.filter((p) => p.x > 0), at.filter((p) => p.x < 0)].map(sphere);
+  };
+
+  test('keeps each whole eyeball in the eyes part: no features vertex lies on either eyeball', () => {
+    const balls = eyeballs();
+    for (const b of balls) expect(b.radius).toBeGreaterThan(0.008), expect(b.radius).toBeLessThan(0.025);
+    for (const lod of [lod0, lod1]) {
+      const eyes = faces(lod.find((m) => materialName(m) === 'eyes')!);
+      const features = lod.find((m) => materialName(m) === 'features')!;
+      // A face of the eyeball given to features (an iris painted in) leaves its vertices on the eyeball's surface. The
+      // lashes' roots come near it (0.05 mm at the closest) but are not of it.
+      const q = new THREE.Vector3();
+      const on = bindPositions(features).filter((p) => eyes.some((t) => t.closestPointToPoint(p, q).distanceTo(p) < 2e-5));
+      expect(on.length, `${features.name}: features vertices on an eyeball`).toBe(0);
+      // Straight ahead into each eyeball, the first thing met is the eyes part: its front (the iris) turns with it.
+      for (const { centre } of balls) {
+        const ray = new THREE.Ray(centre.clone().setZ(centre.z + 1), new THREE.Vector3(0, 0, -1));
+        const first = (m: THREE.SkinnedMesh) => Math.min(...faces(m).map((t) => {
+          const hit = ray.intersectTriangle(t.a, t.b, t.c, false, new THREE.Vector3());
+          return hit ? hit.distanceTo(ray.origin) : Infinity;
+        }));
+        const eyesPart = lod.find((m) => materialName(m) === 'eyes')!;
+        expect(first(eyesPart)).toBeLessThan(first(features));
+      }
+    }
+  });
+
+  test('moves the jaw only below the eyes and near the head, the lids only near the eyes, and never the hair', () => {
+    const [left, right] = eyeballs().map((b) => b.centre);
+    const eyeLevel = (left.y + right.y) / 2;
+    const head = position(bindPose(human), 'Head');
+    for (const lod of [lod0, lod1]) {
+      for (const m of lod) {
+        const jaw = movers(m, 'jaw'), blink = movers(m, 'blink');
+        expect(jaw.filter((p) => p.y >= eyeLevel).length, `${m.name} (${materialName(m)}): jaw above the eyes`).toBe(0);
+        expect(jaw.filter((p) => p.distanceTo(head) > 0.18).length, `${m.name} (${materialName(m)}): jaw far from Head`).toBe(0);
+        const far = blink.filter((p) => Math.min(p.distanceTo(left), p.distanceTo(right)) > 0.08);
+        expect(far.length, `${m.name} (${materialName(m)}): blink far from the eyes`).toBe(0);
+        if (materialName(m) === 'hair') expect(jaw.length + blink.length, `${m.name}: the hair moves`).toBe(0);
+      }
+      // Both morphs still do their work: the lids and the chin move.
+      const skin = lod.find((m) => materialName(m) === 'skin')!;
+      expect(movers(skin, 'blink').length).toBeGreaterThan(0);
+      if (lod === lod0) expect(movers(skin, 'jaw').length).toBeGreaterThan(0);
+    }
+  });
+
   test('stands 1.70-1.80 m in metres, feet on y = 0, facing +z, his eyes 1.55-1.70 m up', () => {
     const box = new THREE.Box3();
     for (const m of lod0) box.union(new THREE.Box3().setFromBufferAttribute(m.geometry.getAttribute('position') as THREE.BufferAttribute));
@@ -246,7 +343,8 @@ describe("Bram's recipe (tools/people/people.json)", () => {
   test('names only assets the lock holds, every one of them CC0', () => {
     const locked = new Map(readLock().map((a) => [a.id, a]));
     const hair = typeof bram.hair === 'string' ? [bram.hair] : bram.hair.shell.from ? [bram.hair.shell.from] : [];
-    const ids = [...bram.clothes, ...hair, bram.eyes, bram.eyebrows, bram.eyelashes, ...(bram.skin ? [bram.skin] : [])];
+    const ids = [...bram.clothes, ...hair, bram.eyes, bram.eyebrows, bram.eyelashes, ...(bram.skin ? [bram.skin] : []),
+      ...(bram.lod?.lod1?.proxy ? [bram.lod.lod1.proxy] : [])];
     for (const id of ids) expect(locked.has(id), id).toBe(true);
     for (const t of bram.targets) expect(locked.has(`target:${t.path}`), t.path).toBe(true);
     for (const a of locked.values()) expect(a.licence).toBe('CC0');
