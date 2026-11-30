@@ -128,6 +128,10 @@ const yawToward = (from: Pt, to: Pt): number => Math.atan2(to.x - from.x, -(to.z
 const nameOf = (id: NpcId): string => npcDef(id).name;
 const baseTarget = (b: Breakable): Target => ({ id: b.id, kind: b.kind, name: b.name, at: b.at, spot: b.spot, piece: b });
 const BASE_TARGETS: ReadonlyMap<string, Target> = new Map(BASE_BREAKABLES.map((b) => [b.id, baseTarget(b)]));
+/** The base's pieces as a list, for the every-step walk over them (no iterator made). */
+const BASE_LIST: readonly Target[] = [...BASE_TARGETS.values()];
+/** What anchors() hands back with nothing in reach: the one empty list, never a new one. */
+const NO_ANCHORS: readonly UseAnchor[] = Object.freeze([]);
 const isAxeHolder = (id: NpcId): id is 'bram' | 'cass' => id === 'bram' || id === 'cass';
 
 export class BreakSystem implements RunSystem {
@@ -151,6 +155,8 @@ export class BreakSystem implements RunSystem {
   private applied = 0;
   /** The root walls as targets, by id: made once, at construction. */
   private readonly roots: ReadonlyMap<string, Target>;
+  /** The people staged at work, handed to the crowd while there are any: one list, refilled each step. */
+  private readonly staged: StagePose[] = [];
 
   constructor(readonly host: BreakHost) {
     this.roots = new Map((host.roots ?? []).map((b) => [b.id, baseTarget(b)]));
@@ -167,16 +173,22 @@ export class BreakSystem implements RunSystem {
     this.show(day);
   }
 
-  /** A break use at each piece shown and whole, not burning and not under an axe; none while the journal is open. */
+  /**
+   * A break use at each piece in the player's reach that is shown and whole, not burning and not under an axe; none while
+   * the journal is open. Called every step, so a piece out of reach is passed over before anything is built for it (its
+   * anchor, its prompt, the search for an axe-holder): findInteraction would drop it by the same test. Out of reach of
+   * them all, which is nearly always, it hands back the one empty list.
+   */
   anchors(tp: TimePoint): readonly UseAnchor[] {
-    if (this.host.journalOpen()) return [];
-    const out: UseAnchor[] = [];
-    for (const t of BASE_TARGETS.values()) {
-      if (this.open(t)) out.push(this.anchor(t, t.piece!.reach, tp.day));
+    if (this.host.journalOpen()) return NO_ANCHORS;
+    let out: UseAnchor[] | null = null;
+    for (let i = 0; i < BASE_LIST.length; i++) {
+      const t = BASE_LIST[i], reach = t.piece!.reach;
+      if (this.inReach(t, reach) && this.open(t)) (out ??= []).push(this.anchor(t, reach, tp.day));
     }
     const w = this.wreckOn(tp.day);
-    if (w && this.open(w)) out.push(this.anchor(w, WRECK_REACH, tp.day));
-    return out;
+    if (w && this.inReach(w, WRECK_REACH) && this.open(w)) (out ??= []).push(this.anchor(w, WRECK_REACH, tp.day));
+    return out ?? NO_ANCHORS;
   }
 
   /** E or Use at a piece: strike it, ask an axe-holder, or set it alight. A root wall is never used here. */
@@ -210,9 +222,10 @@ export class BreakSystem implements RunSystem {
     }
     this.axes(dt, day, f.player);
     this.ewan(dt, f.tp, f.player);
-    const staged: StagePose[] = [];
+    const staged = this.staged;
+    staged.length = 0;
     if (this.mending) staged.push(this.mending.pose);
-    for (const j of this.jobs) staged.push(j.pose);
+    for (let i = 0; i < this.jobs.length; i++) staged.push(this.jobs[i].pose);
     this.host.crowd.stage('work', staged.length > 0 ? staged : null);
     this.show(day);
   }
@@ -293,6 +306,12 @@ export class BreakSystem implements RunSystem {
   private whole(t: Target): boolean {
     const flags = this.host.people.story.flags;
     return t.piece ? lookOf(flags, t.id) === 'intact' : this.wreckDay != null && wreckLook(flags, this.wreckDay) === 'intact';
+  }
+
+  /** Whether the player stands within `reach` of `t`: findInteraction's own test of an anchor's reach. */
+  private inReach(t: Target, reach: number): boolean {
+    const p = this.host.player;
+    return !(Math.hypot(t.at.x - p.x, t.at.z - p.z) > reach);
   }
 
   /** Whether `t` can be used: whole, not burning and not under an axe. */

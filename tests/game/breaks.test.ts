@@ -10,7 +10,7 @@ import type { InputFrame } from '../../src/game/input';
 import { findInteraction, type Interaction, type UseAnchor } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
 import type { StepFrame } from '../../src/game/system';
-import { breakable, burntFlag, lookOf, setBroken, type Breakable } from '../../src/people/breakables';
+import { BASE_BREAKABLES, breakable, burntFlag, lookOf, setBroken, type Breakable } from '../../src/people/breakables';
 import { npcDef, type NpcId } from '../../src/people/cast';
 import type { NpcPose } from '../../src/people/routine';
 import { livePeople, newPeople, type PeopleState } from '../../src/people/state';
@@ -63,13 +63,14 @@ function rig(start: TimePoint, o: RigOpts = {}) {
   const seen = new Set<NpcId>(o.seen ?? []);
   const scene = new THREE.Group();
   const player = newPlayer(0);
-  let tp = start, journal = false, swings = o.swings ?? 0, staged: readonly StagePose[] | null = null;
+  let tp = start, journal = false, swings = o.swings ?? 0, staged: readonly StagePose[] | null = null, poseReads = 0;
   const host: BreakHost = {
     seed: SEED, world: WORLD, scene, people, player,
     crowd: {
       sim: { poses: sim },
       // As PeopleSystem.poses: the sim's, with the staged where they are staged.
       get poses() {
+        poseReads++;
         const all = new Map<NpcId, NpcPose>(sim.map((p) => [p.id, p]));
         for (const s of staged ?? []) all.set(s.id, pose(s.id, s.x, s.z, { yaw: s.yaw }));
         return [...all.values()];
@@ -126,6 +127,8 @@ function rig(start: TimePoint, o: RigOpts = {}) {
     sys, host, people, sounds, toasts, stages, scene, player, frame, frames, stand, strikes, target,
     tp: () => tp, swings: () => swings, journal: (on: boolean) => void (journal = on), seen,
     lastStage: () => stages[stages.length - 1] ?? null,
+    /** How often everyone's poses as shown were asked for (each asking builds a map and a list in PeopleSystem). */
+    poseReads: () => poseReads,
     tools: (kind: string) => sounds.tool.filter(([k]) => k === kind).length,
     stories: (id: string) => sounds.story.filter(([k]) => k === id).length,
   };
@@ -426,6 +429,47 @@ describe('the wreck', () => {
   test('on day 6 there is none', () => {
     const r = rig(at(6, 'day', 150));
     expect(r.sys.anchors(r.tp()).some((a) => a.target.kind === 'break' && a.target.id === 'wreck')).toBe(false);
+  });
+});
+
+describe('what a step costs (RN-9)', () => {
+  test('out of reach of every piece, nothing is offered and nothing is built for it: no search of the people, the one empty list', () => {
+    const r = rig(at(7, 'day', 150), { poses: [pose('bram', 38, -5.57)], remembers: ['bram'], swings: 2 });
+    r.stand(300, 300, 0); // out in the maze, on a wreck day, with an axe-holder who remembers and a brand in hand
+    const reads = r.poseReads();
+    const none = r.sys.anchors(r.tp());
+    expect(none).toEqual([]);
+    expect(r.sys.anchors(r.tp())).toBe(none); // the same list every step: no new one
+    expect(r.poseReads()).toBe(reads); // nobody was looked for
+    r.frames(5);
+    expect(r.poseReads()).toBe(reads);
+  });
+
+  test('in reach, only the pieces in reach are offered, and the one Use finds is the one it found before', () => {
+    const r = rig(at(5, 'day', 150), { poses: [pose('bram', 38, -5.57)], remembers: ['bram'] });
+    atGate(r);
+    const offered = r.sys.anchors(r.tp());
+    expect(offered.length).toBeGreaterThan(0);
+    expect(offered.length).toBeLessThan(BASE_BREAKABLES.length);
+    for (const a of offered) expect(Math.hypot(a.x - r.player.x, a.z - r.player.z)).toBeLessThanOrEqual(a.reach);
+    expect(breakTarget(r)).toEqual({ kind: 'break', id: 'pen.gate', act: 'ask', prompt: 'Ask Bram to break the pen gate', verb: 'Ask' });
+    // On the very edge of its reach it is still offered, as findInteraction would take it: the same test, not a tighter one.
+    r.stand(GATE.at.x, GATE.at.z + GATE.reach, Math.PI);
+    expect(r.sys.anchors(r.tp()).some((a) => a.target.kind === 'break' && a.target.id === 'pen.gate')).toBe(true);
+    r.stand(GATE.at.x, GATE.at.z + GATE.reach + 0.01, Math.PI);
+    expect(r.sys.anchors(r.tp()).some((a) => a.target.kind === 'break' && a.target.id === 'pen.gate')).toBe(false);
+  });
+
+  test('the people staged at work are handed over in one list, refilled each step, and null when there are none', () => {
+    const r = rig(at(5, 'day', 150), { poses: [pose('bram', 38, -5.57)], remembers: ['bram'] });
+    r.frames(3);
+    expect(r.stages.every((s) => s === null)).toBe(true);
+    atGate(r);
+    r.frame(true); // Bram is asked
+    r.frames(20);
+    const lists = new Set(r.stages.filter((s) => s !== null));
+    expect(lists.size).toBe(1); // twenty-one steps, one list
+    expect(r.lastStage()).toMatchObject([{ id: 'bram' }]);
   });
 });
 
