@@ -450,7 +450,7 @@ function rig(over: {
      * At each compile: whether the scene held the cage's car, a bed's mesh and the goats (the late meshes, jank-yard), and
      * the guide's trail (its root, which must be in from the first compile: guide review I2).
      */
-    compiledWith: [] as { cageCar: boolean; bed: boolean; goats: boolean; trail: boolean; glow: boolean }[],
+    compiledWith: [] as { cageCar: boolean; bed: boolean; goats: boolean; trail: boolean; glow: boolean; breaks: boolean }[],
     compileAsync(scene: THREE.Object3D): Promise<void> {
       this.compiled++;
       const beds = scene.getObjectByName('beds');
@@ -459,6 +459,8 @@ function rig(over: {
         bed: beds !== undefined && beds.children.some((o) => (o as THREE.Mesh).isMesh),
         trail: scene.getObjectByName('guideTrail') !== undefined,
         glow: scene.getObjectByName(GLOW_NAME) !== undefined, // stage 4: the glow layer, from the first compile
+        // stage 8: the pieces' layer, the chips and the fire, by the last compile
+        breaks: ['breakables', 'breakDebris', 'breakFire'].every((n) => scene.getObjectByName(n) !== undefined),
       });
       return Promise.resolve();
     },
@@ -626,8 +628,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the people, the duties, base life, the runner test, the cutscenes, the story and the glow
-    expect(own).toHaveLength(7);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the people, the duties, base life, the runner test, the cutscenes, the story, the glow and the breaks
+    expect(own).toHaveLength(8);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -938,7 +940,7 @@ describe("jank-yard: the run's compile takes in the meshes its build adds after 
       const r = rig({ characters: characters() });
       await Promise.resolve(); // the kit's answer, had it one, comes a microtask on: no second compile from the people
       // The early one, overlapping the build: the guide's trail is in it already (its program built before any frame).
-      expect(r.renderer.compiledWith[0]).toEqual({ cageCar: false, bed: false, goats: false, trail: true, glow: true });
+      expect(r.renderer.compiledWith[0]).toEqual({ cageCar: false, bed: false, goats: false, trail: true, glow: true, breaks: false });
       expect(r.renderer.compiledWith[0].trail).toBe(true);
       expect(r.renderer.compiledWith.every((c) => c.trail)).toBe(true);
       expect(r.renderer.compiledWith.some((c) => c.cageCar && c.bed && c.goats)).toBe(true);
@@ -2354,4 +2356,43 @@ describe('stage 4, Task 8: the twenty Husks, the glow and your own Husk in the r
       expect(g.run.caught).toBe(caught + 1);
     });
   }
+});
+
+describe('stage 8, Task 7: breakables join the run', () => {
+  test('game.breaks is one of the run systems', () => {
+    const g = rig().game;
+    expect(g.systems).toContain(g.breaks);
+  });
+
+  test("the last compile's scene holds the pieces' layer, the chips and the fire", () => {
+    const r = rig();
+    expect(r.renderer.compiledWith.at(-1)!.breaks).toBe(true);
+  });
+
+  test("dispose takes 'breakables' out of the scene", () => {
+    const g = rig().game;
+    const scene = g.view.scene;
+    expect(scene.getObjectByName('breakables')).toBeDefined();
+    g.dispose();
+    expect(scene.getObjectByName('breakables')).toBeUndefined();
+  });
+
+  test('a burn through game.breaks spends one of the brand\'s swings', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.story.items.swings = 2;
+    const f = { dt: 0, tp: g.clock.timePoint(), jumped: false, input: {}, player: g.player, target: null } as unknown as StepFrame;
+    expect(g.breaks.use({ kind: 'break', id: 'pen.gate', act: 'burn', prompt: 'Set the pen gate alight', verb: 'Burn' }, f)).toBe(true);
+    expect(g.story.items.swings).toBe(1);
+  });
+
+  test("the axe gate is stage 5's: Bram once his memory mission is done, and only Bram and Cass hold axes", () => {
+    const g = rig().game;
+    expect(g.breaks.host.remembers('bram')).toBe(false);
+    g.people.story.flags['m.membram'] = 1;
+    expect(g.breaks.host.remembers('bram')).toBe(true);
+    expect(g.breaks.host.remembers('cass')).toBe(false);
+    g.people.story.flags['m.memivo'] = 1;
+    expect(g.breaks.host.remembers('ivo')).toBe(false);
+  });
 });
