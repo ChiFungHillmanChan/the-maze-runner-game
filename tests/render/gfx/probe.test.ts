@@ -1269,11 +1269,12 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(ms).toBeLessThan(20_200);
   });
 
-  test('an abort, or the page hidden, still ends with nothing measured, and the renderer as it was found (M12)', async () => {
+  test('an abort, or the page hidden, ends with the renderer as it was found (M12), keeping what it measured (R22s)', async () => {
     const stop = new AbortController();
     const first = rigProbe();
     const aborted = await probeFor(first, stop.signal, { ms: 1000, act: () => stop.abort() });
-    expect(aborted.out).toEqual([]);
+    // 16 ms frames: High had measured enough of them to count, in part.
+    expect(aborted.out).toEqual([{ preset: 'high', ms: 16, gpu: false, cut: true }]);
     // The test drew at the window's size (1280 x 720, at the preset's ratio); it puts back the ratio of 2 and the
     // 300 x 150 it found, last of all.
     expect(first.sizes).toContain('size 1280x720');
@@ -1282,14 +1283,92 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     const rig = rigProbe();
     rig.setFrameMs(34);
     const hidden = await probeFor(rig, undefined, {
-      ms: 4000, // High measured, Medium under way
+      ms: 4000, // High measured, Medium under way with more than MIN_EARLY frame times
       act: () => {
         rig.doc.hidden = true;
         rig.doc.dispatchEvent(new Event('visibilitychange'));
       },
     });
-    expect(hidden.out).toEqual([]);
+    expect(hidden.out).toEqual([{ preset: 'high', ms: 34, gpu: false }, { preset: 'medium', ms: 34, gpu: false, cut: true }]);
     expect(rig.sizes.slice(-2)).toEqual(['ratio 2', 'size 300x150']);
+  });
+
+  /**
+   * Stops the test with `act` (an abort, or the page hidden) in a task of its own just after the frame `since` (0: its
+   * first) of its `preset`-th preset (1: the first) is drawn: between two frames, as a click on Play or a hidden page does.
+   * The frame after the twentieth warm-up frame is the first measured one, so after frame 20 + n it has n frame times.
+   */
+  function stopAfter(rig: Rigged, preset: number, since: number, act: () => void): void {
+    let compiles = 0;
+    rig.onCompile(() => compiles++);
+    rig.onDraw((_s, n) => {
+      if (compiles === preset && n === since) setTimeout(act, 0);
+    });
+  }
+  /** A probe on `rig` stopped by `act` after frame `since` of its `preset`-th preset, run to its end. */
+  async function stoppedProbe(rig: Rigged, preset: number, since: number, act: (stop: AbortController) => void): Promise<Measured[]> {
+    const stop = new AbortController();
+    stopAfter(rig, preset, since, () => act(stop));
+    return (await probeFor(rig, stop.signal)).out;
+  }
+  const abortIt = (stop: AbortController): void => stop.abort();
+
+  test('R22s: a stop after High was measured as not fitting keeps that result, not []', async () => {
+    const rig = rigProbe();
+    rig.setFrameMs(34, 16); // High measures slow (under twice the limit, so in full) and does not fit; Medium's would fit
+    const out = await stoppedProbe(rig, 2, 25, abortIt); // Medium has 5 frame times: too few to count
+    expect(out).toEqual([{ preset: 'high', ms: 34, gpu: false }]);
+    expect(pickPreset('apple', { touch: false, shortSide: 900 }, out)).toBe('low');
+    expect(rig.sizes.slice(-2)).toEqual(['ratio 2', 'size 300x150']); // the renderer put back as found (M12)
+  });
+
+  test('R22s: a stop mid-Medium with MIN_EARLY or more frame times counts Medium at what it measured so far, cut', async () => {
+    const rig = rigProbe();
+    rig.setFrameMs(34, 16);
+    const out = await stoppedProbe(rig, 2, 30, abortIt); // Medium has 10 frame times
+    expect(out).toEqual([{ preset: 'high', ms: 34, gpu: false }, { preset: 'medium', ms: 16, gpu: false, cut: true }]);
+    expect(pickPreset('apple', { touch: false, shortSide: 900 }, out)).toBe('medium');
+    // Its median, as the walk judges frame times: not cutShort's floor of twice the limit, so a slow one does not fit
+    // either. The page hidden stops it the same way.
+    const slow = rigProbe();
+    slow.setFrameMs(34, 30);
+    const hidden = await stoppedProbe(slow, 2, 33, () => {
+      slow.doc.hidden = true;
+      slow.doc.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(hidden).toEqual([{ preset: 'high', ms: 34, gpu: false }, { preset: 'medium', ms: 30, gpu: false, cut: true }]);
+    expect(pickPreset('apple', { touch: false, shortSide: 900 }, hidden)).toBe('low');
+  });
+
+  test('R22s: a stop mid-Medium with fewer than MIN_EARLY frame times does not count Medium', async () => {
+    const rig = rigProbe();
+    rig.setFrameMs(34, 16);
+    const out = await stoppedProbe(rig, 2, 29, abortIt); // 9 frame times
+    expect(out).toEqual([{ preset: 'high', ms: 34, gpu: false }]);
+  });
+
+  test('R22s: a stop before anything was measured resolves []', async () => {
+    const early = rigProbe();
+    expect(await stoppedProbe(early, 1, 5, abortIt)).toEqual([]); // High still warming up
+    vi.unstubAllGlobals();
+    const few = rigProbe();
+    expect(await stoppedProbe(few, 1, 29, abortIt)).toEqual([]); // High with 9 frame times: too few to count
+  });
+
+  test("R22s: with the chip's timer, the preset in progress counts on its chip times alone, priced as the walk prices them", async () => {
+    // 10 ms a frame on the chip: High priced (12.2 ms) does not fit, Medium priced (11.9 ms) does.
+    const rig = rigProbe({ gpuMs: 10 });
+    const out = await stoppedProbe(rig, 2, 40, abortIt);
+    expect(out.map((m) => [m.preset, m.gpu, m.cut])).toEqual([['high', true, undefined], ['medium', true, true]]);
+    expect(out[0].ms).toBeCloseTo(10 * HIGH_PRICE, 5);
+    expect(out[1].ms).toBeCloseTo(10 * MEDIUM_PRICE, 5);
+    expect(pickPreset('apple', { touch: false, shortSide: 900 }, out)).toBe('medium');
+    // Ten frame times but fewer than MIN_EARLY chip times (they come in a few frames late): Medium is not counted, though
+    // its frame times alone would have been enough without a timer.
+    vi.unstubAllGlobals();
+    const lagging = rigProbe({ gpuMs: 10 });
+    const few = await stoppedProbe(lagging, 2, 31, abortIt);
+    expect(few.map((m) => m.preset)).toEqual(['high']);
   });
 
   test('a slow compile of the second preset is not counted: it still measures, and fits', async () => {

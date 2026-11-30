@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
 import type { KV } from '../../src/core/save';
-import type { Measured } from '../../src/render/gfx/auto';
+import { classifyRenderer, fallbackPreset, type Measured } from '../../src/render/gfx/auto';
 import { GraphicsController } from '../../src/render/gfx/controller';
 import { START_KEY } from '../../src/render/gfx/crashGuard';
-import { GRAPHICS_KEY, loadGraphics, type Device } from '../../src/render/gfx/settings';
+import { GRAPHICS_KEY, loadGraphics, type Device, type Preset } from '../../src/render/gfx/settings';
 import { PROBE_LOOK } from '../../src/render/gfx/probe';
 import { PEOPLE_FAILED } from '../../src/render/kitLoad';
 import { TESTING_LINE } from '../../src/ui/graphicsCard';
@@ -116,11 +116,14 @@ class FakePage {
 /** Every promise callback due now has run. */
 const flush = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 
-/** A flow as main.ts builds it, on a desktop with an NVIDIA chip; `legacy` is the old Graphics row's choice. */
-function rig(legacy: 'auto' | 'high' | 'low' = 'auto') {
+/**
+ * A flow as main.ts builds it, on a desktop with an NVIDIA chip; `legacy` is the old Graphics row's choice. `guess` is
+ * Auto's preset while nothing is measured: High by default, as the cases below were written; MAIN_GUESS is main.ts's.
+ */
+function rig(legacy: 'auto' | 'high' | 'low' = 'auto', guess: () => Preset = () => 'high') {
   const kv = new FakeKV();
   const notices: string[] = [];
-  const graphics = new GraphicsController(kv, loadGraphics(kv, desk, legacy, 'high'), desk, () => 'high', (t) => notices.push(t));
+  const graphics = new GraphicsController(kv, loadGraphics(kv, desk, legacy, guess()), desk, guess, (t) => notices.push(t));
   let settle!: () => void;
   const quiet = new Promise<void>((done) => (settle = done));
   const probes: { signal: AbortSignal; answer(m: Measured[]): void }[] = [];
@@ -165,9 +168,12 @@ function rig(legacy: 'auto' | 'high' | 'low' = 'auto') {
   return r;
 }
 
+/** main.ts's guess for this chip on this desktop: the cautious fallback (R22s). */
+const MAIN_GUESS = (): Preset => fallbackPreset(classifyRenderer(NVIDIA), desk);
+
 /** A rig whose load test is running: armed, the people loaded, and the page has had its idle moment. */
-async function testing(legacy: 'auto' | 'high' | 'low' = 'auto') {
-  const r = rig(legacy);
+async function testing(legacy: 'auto' | 'high' | 'low' = 'auto', guess?: () => Preset) {
+  const r = rig(legacy, guess);
   r.flow.armLoadTest(true);
   r.settleQuiet();
   await flush();
@@ -286,6 +292,104 @@ test('a run starting stops it: the signal aborts and the load test is cancelled'
   early.idle();
   expect(early.probes.length).toBe(0);
   expect(early.mark()).toBeNull();
+});
+
+/** The first-start card's Play, its run starting as main.ts's startRun does: the test still running stops first. */
+function playOnCard(r: ReturnType<typeof rig>): void {
+  r.flow.firstStart(() => r.flow.stopTests());
+  r.card.play();
+}
+
+test('R22s: Play on the first start keeps what the test measured: High too slow and Medium part measured but fitting runs Medium, confirmed next load', async () => {
+  const r = await testing('auto', MAIN_GUESS);
+  playOnCard(r);
+  expect(r.probes[0].signal.aborted).toBe(true);
+  r.probes[0].answer([{ preset: 'high', ms: 30, gpu: false }, { preset: 'medium', ms: 16, gpu: false, cut: true }]);
+  await flush();
+  expect(r.graphics.settings.auto).toEqual({
+    renderer: NVIDIA, preset: 'medium', measured: [{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 16, cut: true }], confirm: true, look: PROBE_LOOK,
+  });
+  expect(r.graphics.presetInForce()).toBe('medium');
+
+  // Medium not yet measurable: High alone, too slow. The run is Low, not the device's guess, and the next load tests again.
+  const slow = await testing('auto', MAIN_GUESS);
+  playOnCard(slow);
+  slow.probes[0].answer([{ preset: 'high', ms: 30, gpu: false }]);
+  await flush();
+  expect(slow.graphics.settings.auto).toMatchObject({ preset: 'low', confirm: true });
+  expect(slow.graphics.presetInForce()).toBe('low');
+});
+
+test('R22s: Play before the test measured anything saves nothing, and the run takes the cautious fallback, one under the cap', async () => {
+  const r = await testing('auto', MAIN_GUESS);
+  expect(r.graphics.presetInForce()).toBe('medium'); // the title, before any test has answered: under the discrete cap, High
+  playOnCard(r);
+  r.probes[0].answer([]);
+  await flush();
+  expect(r.graphics.settings.auto).toBeNull(); // the next load tests again
+  expect(r.graphics.presetInForce()).toBe('medium');
+});
+
+test('R22s: a hidden page stopping the load test keeps what it measured, and it is not run again when shown; with nothing measured it is (R22f)', async () => {
+  const r = await testing('auto', MAIN_GUESS);
+  r.page.isHidden = true;
+  r.probes[0].answer([{ preset: 'high', ms: 30, gpu: false }]);
+  await flush();
+  expect(r.graphics.settings.auto).toMatchObject({ preset: 'low', confirm: true });
+  expect(r.title.status).toBe('');
+  r.page.isHidden = false;
+  r.flow.visibilityChanged();
+  expect(r.probes.length).toBe(1);
+});
+
+test('R22s: only the load test keeps a stop\'s measurements: Test again stopped part-way, or a test a lost context stopped, saves nothing', async () => {
+  const part: Measured[] = [{ preset: 'high', ms: 30, gpu: false }, { preset: 'medium', ms: 9, gpu: true, cut: true }];
+  // Test again, Settings closed while it measures (R18d): the record it started from stands, never a worse one.
+  const r = rig();
+  r.flow.armLoadTest(false);
+  r.run = new FakeRun();
+  r.settings.isOpen = true;
+  const first = r.flow.testAgain();
+  r.settleQuiet();
+  await flush();
+  r.probes[0].answer([{ preset: 'high', ms: 8, gpu: true }]);
+  await first;
+  const high = r.graphics.settings.auto;
+  expect(high?.preset).toBe('high');
+  const closed = r.flow.testAgain();
+  await flush();
+  r.settings.isOpen = false;
+  r.flow.settingsClosed();
+  r.probes[1].answer(part);
+  await closed;
+  expect(r.graphics.settings.auto).toEqual(high);
+  // Test again with the page hidden part-way: the same.
+  r.settings.isOpen = true;
+  const hidden = r.flow.testAgain();
+  await flush();
+  r.page.isHidden = true;
+  r.probes[2].answer(part);
+  await hidden;
+  expect(r.graphics.settings.auto).toEqual(high);
+
+  // The load test that Test again joined, stopped by closing Settings: nothing saved, as before.
+  const j = await testing('auto', MAIN_GUESS);
+  j.settings.isOpen = true;
+  const joined = j.flow.testAgain();
+  await flush();
+  j.settings.isOpen = false;
+  j.flow.settingsClosed();
+  expect(j.probes[0].signal.aborted).toBe(true);
+  j.probes[0].answer(part);
+  await joined;
+  expect(j.graphics.settings.auto).toBeNull();
+
+  // The load test stopped by a lost context (R18c): its Low, unmeasured, stands (R18j).
+  const l = await testing('auto', MAIN_GUESS);
+  l.flow.context.lost();
+  l.probes[0].answer(part);
+  await flush();
+  expect(l.graphics.settings.auto).toEqual({ renderer: NVIDIA, preset: 'low', measured: [], confirm: true });
 });
 
 test('a context lost during it charges it (R18j): Auto is Low and unmeasured, in doubt (compilehole item 4: the next load tests again), the mark is cleared, the restore lowers nothing more', async () => {

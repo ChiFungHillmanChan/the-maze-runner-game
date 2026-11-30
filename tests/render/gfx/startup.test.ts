@@ -70,7 +70,7 @@ test('R22d: a preset the deadline cut short asks to be confirmed on the next loa
   const rec = testRecord(NVIDIA, desktop, [at('high', 30), cut], null, LOOK);
   expect(rec?.preset).toBe('low');
   expect(rec?.confirm).toBe(true);
-  expect(rec?.measured).toEqual([{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 2 * FRAME_FIT_MS }]);
+  expect(rec?.measured).toEqual([{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 2 * FRAME_FIT_MS, cut: true }]); // the mark saved (R22s)
   expect(testRecord(INTEL, desktop, [at('medium', 2 * FRAME_FIT_MS, { cut: true })], null, LOOK)?.confirm).toBe(true);
 });
 
@@ -98,6 +98,42 @@ test('R22d: the confirming test keeps the higher of the two answers, and clears 
   // A record that did not ask (or was another chip's) is replaced as before.
   expect(testRecord(NVIDIA, desktop, [at('high', 40), at('medium', 15)], { ...medium, confirm: undefined }, LOOK)?.preset).toBe('medium');
   expect(testRecord(INTEL, desktop, [at('medium', 30), at('low', 15)], { ...medium, renderer: 'other' }, LOOK)?.preset).toBe('low');
+});
+
+test('R22s: a test stopped part-way picks from what it kept: the highest that fits at or under the cap, else Low, and asks to be confirmed', () => {
+  // High measured as too slow, then Play with Medium only part measured but fitting: Medium, confirmed next load.
+  const kept = testRecord(NVIDIA, desktop, [at('high', 30), at('medium', 16, { cut: true })], null, LOOK);
+  expect(kept).toEqual({
+    renderer: NVIDIA, preset: 'medium', measured: [{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 16, cut: true }], confirm: true, look: LOOK,
+  });
+  // The same with Medium not yet measurable: High alone, too slow. Low, confirmed next load.
+  expect(testRecord(NVIDIA, desktop, [at('high', 30)], null, LOOK)).toEqual({
+    renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }], confirm: true, look: LOOK,
+  });
+  // A part-measured High that fits is the pick, still to be confirmed.
+  expect(testRecord(NVIDIA, desktop, [at('high', 11, { gpu: true, cut: true })], null, LOOK)).toMatchObject({ preset: 'high', confirm: true });
+});
+
+test('R22s: an answer that rests on a part-measured preset is never kept over a confirming test, and never confirms one', () => {
+  // Last load's Play stopped the test in High, which fitted so far: High, asking to be confirmed.
+  const partHigh: AutoRecord = { renderer: NVIDIA, preset: 'high', measured: [{ preset: 'high', ms: 11, gpu: true, cut: true }], confirm: true, look: LOOK };
+  // The test in full finds High too slow and Medium fits: Medium stands, not the part-measured High (R22d's "higher").
+  expect(testRecord(NVIDIA, desktop, [at('high', 13, { gpu: true }), at('medium', 9, { gpu: true })], partHigh, LOOK)).toEqual({
+    renderer: NVIDIA, preset: 'medium', measured: [{ preset: 'high', ms: 13, gpu: true }, { preset: 'medium', ms: 9, gpu: true }], look: LOOK,
+  });
+  // As a first answer would: two under the cap asks again.
+  expect(testRecord(NVIDIA, desktop, [at('high', 30), at('medium', 25), at('low', 15)], partHigh, LOOK)?.confirm).toBe(true);
+  // A confirming test (of a full answer) stopped with its own answer resting on a part-measured preset confirms nothing:
+  // the answer it was confirming stands, still asking.
+  const low: AutoRecord = { renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 25 }, { preset: 'low', ms: 15 }], confirm: true, look: LOOK };
+  expect(testRecord(NVIDIA, desktop, [at('high', 16, { cut: true })], low, LOOK)).toBeNull();
+  // Stopped with nothing that fits, it answers as a full one would: R22d's rule.
+  expect(testRecord(NVIDIA, desktop, [at('high', 30)], low, LOOK)).toEqual({ renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }], look: LOOK });
+  // A Low the deadline cut is Low by default, not resting on its cut: a computer too slow to finish is confirmed once,
+  // not tested on every load (R15h).
+  const slowest = testRecord(NVIDIA, desktop, [at('high', 40), at('medium', 30), at('low', 2 * FRAME_FIT_MS, { cut: true })], low, LOOK);
+  expect(slowest?.preset).toBe('low');
+  expect(slowest).not.toHaveProperty('confirm');
 });
 
 test('a test stopped before it measured anything saves nothing: it tests again next load (R18b)', () => {

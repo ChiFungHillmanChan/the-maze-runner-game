@@ -88,7 +88,8 @@ const device: Device = harnessPage
   : { touch: touchOn(), shortSide: Math.min(screen.width, screen.height) };
 /**
  * Auto's preset until the test has measured this computer: by the device alone until the renderer exists, then by the
- * graphics chip too (R18i).
+ * graphics chip too (R18i); one under the cap either way (R22s), so nothing unmeasured draws at what the test may find
+ * too heavy.
  */
 let fallback = fallbackPreset(classifyRenderer(''), device);
 let game: Game | null = null;
@@ -120,7 +121,7 @@ const rendererName = rendererString(renderer);
 const chipClass = classifyRenderer(rendererName);
 const chip = chipName(rendererName);
 fallback = fallbackPreset(chipClass, device);
-graphics.chipRead(rendererName); // Auto follows the better guess (an integrated chip: Medium, not High), and a record from another chip stands no higher
+graphics.chipRead(rendererName); // Auto follows the better guess (an integrated chip: Low, not Medium), and a record from another chip stands no higher
 const plan = loadPlan(crashLabel, chipClass, needsTest(graphics.settings.auto, rendererName, graphics.settings.choice, PROBE_LOOK));
 /** What the title says first: why the graphics went down, or how to give the game the graphics card. */
 let loadNotice = '';
@@ -399,7 +400,8 @@ function fullscreenOnTouch(): void {
  */
 function startRun(runSlot: number, seed: number, save: SaveData | null = null, reload: DeathReload | null = null): void {
   // First, a test still running stops and gives the renderer back as it found it (Review Focus 3); this session tests
-  // no more by itself, and Auto stays on the device's preset until the next load.
+  // no more by itself. What the load's test measured so far is kept (R22s); with nothing measured, Auto stays on the
+  // device's cautious fallback until the next load.
   flow.stopTests();
   audio.unlock(); // before full screen, whose request can use up the tap's user activation on iPad
   fullscreenOnTouch();

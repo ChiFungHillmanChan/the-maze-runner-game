@@ -1,4 +1,4 @@
-import { autoCap, classifyRenderer, lostOnce, pickPreset, presetRank, type ChipClass, type Measured } from './auto';
+import { autoCap, classifyRenderer, fits, lostOnce, pickPreset, presetRank, type ChipClass, type Measured } from './auto';
 import type { AutoRecord, Device, ReadonlyAutoRecord } from './settings';
 
 // What the game does about graphics as the page loads, and what it keeps of a test: decided here so it is tested in
@@ -29,18 +29,35 @@ export function loadPlan(crash: string | null, chip: ChipClass, mustTest: boolea
   };
 }
 
-/** The record's form of a measurement: its preset and time, and the graphics chip's flag only when set (R22e). */
-const kept = ({ preset, ms, gpu }: Measured): AutoRecord['measured'][number] => (gpu ? { preset, ms, gpu: true } : { preset, ms });
+/**
+ * The record's form of a measurement: its preset and time, and the graphics chip's flag (R22e) and the cut mark (R22s)
+ * only when set.
+ */
+function kept({ preset, ms, gpu, cut }: Measured): AutoRecord['measured'][number] {
+  const m: AutoRecord['measured'][number] = gpu ? { preset, ms, gpu: true } : { preset, ms };
+  if (cut) m.cut = true;
+  return m;
+}
+
+/**
+ * Whether `r`'s answer rests on a preset the test was stopped part-way through (R22s): its own preset's measurement is
+ * cut and fits. Only a stop can make such an answer, as a deadline's cut never fits (a Low it cut is Low by default).
+ */
+const restsOnCut = (r: Pick<ReadonlyAutoRecord, 'preset' | 'measured'>): boolean =>
+  r.measured.some((m) => m.preset === r.preset && m.cut === true && fits(m));
 
 /**
  * What a finished test saves for Auto (R18b): a software chip is Low without measuring; otherwise the preset picked from
- * what was measured. Null when the test was stopped before it measured anything: nothing is saved, the run uses the
- * device's own preset, and the next load tests again.
- * - An answer two or more presets under the cap, or with a preset the deadline cut short, is in doubt: the record asks to
- *   be confirmed, and the next load tests again (R22d).
+ * what was measured, by a test run to its end or one stopped part-way (R22s: Play, or the page hidden). Null when the
+ * test was stopped before it measured anything: nothing is saved, the run uses the device's cautious fallback
+ * (fallbackPreset), and the next load tests again.
+ * - An answer two or more presets under the cap, or with a preset cut short (the deadline's, or a stop's), is in doubt:
+ *   the record asks to be confirmed, and the next load tests again (R22d).
  * - `prior` is the record the test started from. When it asked to be confirmed (and is this chip's, and was measured
  *   under this same `look`), this test was the confirming one: the higher of the two answers is kept, with what that
  *   answer measured, and it asks no more. An answer from another look of the test is not kept: it measured other costs.
+ * - An answer resting on a preset a stop cut part-way through (R22s) is never one of those two: a prior's is replaced as
+ *   if it had not asked, and a confirming test's confirms nothing (null: the answer it was confirming stands, still asking).
  * - Every record carries `look`, the stamp of the test scene that measured it (PROBE_LOOK), so Auto measures again when
  *   the test changes (needsTest).
  */
@@ -50,7 +67,8 @@ export function testRecord(renderer: string, d: Device, measured: readonly Measu
   if (measured.length === 0) return null;
   const preset = pickPreset(chip, d, measured);
   const record: AutoRecord = { renderer, preset, measured: measured.map(kept), look };
-  if (prior?.confirm && prior.renderer === renderer && prior.look === look) {
+  if (prior?.confirm && prior.renderer === renderer && prior.look === look && !restsOnCut(prior)) {
+    if (restsOnCut(record)) return null;
     return presetRank(prior.preset) > presetRank(preset) ? { renderer, preset: prior.preset, measured: prior.measured.map((m) => ({ ...m })), look } : record;
   }
   if (presetRank(autoCap(chip, d)) - presetRank(preset) >= 2 || measured.some((m) => m.cut)) record.confirm = true;
@@ -74,7 +92,8 @@ export function lostDuringTest(testMarked: boolean, renderer: string, prior: Rea
 /**
  * The load's own test (R22c, R22f). go() starts it once the page is quiet (the people loaded, or QUIET_TIMEOUT_MS on,
  * then an idle moment); not the first-start card. It only starts while the page is shown (`hidden`): a hidden page waits for shown(). A test the
- * hidden page stopped is not counted: it starts again at the next shown(). cancel() (a run began) ends all of it, so a
+ * hidden page stopped before it measured anything is not counted: it starts again at the next shown() (one that had
+ * measured keeps what it measured, R22s, and has ended). cancel() (a run began) ends all of it, so a
  * run never waits on it and no test starts under a run. `pending` until it has ended or been cancelled: the card says
  * it is testing until then.
  */

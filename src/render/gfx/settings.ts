@@ -50,8 +50,11 @@ export type SettingKey = Exclude<keyof GraphicsValues, 'pixelBudget' | 'huskLigh
 export interface AutoRecord {
   renderer: string;
   preset: Preset;
-  /** Each preset's time; `gpu` when it is the graphics chip's own time rather than the whole frame's (R22e), saved only when true. */
-  measured: { preset: Preset; ms: number; gpu?: boolean }[];
+  /**
+   * Each preset's time; `gpu` when it is the graphics chip's own time rather than the whole frame's (R22e), and `cut` when
+   * the test ended while that preset was being measured (its deadline, or a stop: R22s), each saved only when true.
+   */
+  measured: { preset: Preset; ms: number; gpu?: boolean; cut?: true }[];
   /** The answer is in doubt (far under the cap, or cut short): the next load tests once more (R22d). */
   confirm?: true;
   /**
@@ -243,9 +246,11 @@ function readAuto(raw: unknown): AutoRecord | null {
   if (typeof a.renderer !== 'string' || !isPreset(a.preset) || !Array.isArray(a.measured)) return null;
   const measured: AutoRecord['measured'] = [];
   for (const m of a.measured) {
-    const e = m as { preset?: unknown; ms?: unknown; gpu?: unknown } | null;
+    const e = m as { preset?: unknown; ms?: unknown; gpu?: unknown; cut?: unknown } | null;
     if (typeof e !== 'object' || e === null || !isPreset(e.preset) || typeof e.ms !== 'number' || !Number.isFinite(e.ms)) return null;
-    measured.push(e.gpu === true ? { preset: e.preset, ms: e.ms, gpu: true } : { preset: e.preset, ms: e.ms });
+    const one: AutoRecord['measured'][number] = e.gpu === true ? { preset: e.preset, ms: e.ms, gpu: true } : { preset: e.preset, ms: e.ms };
+    if (e.cut === true) one.cut = true;
+    measured.push(one);
   }
   const record: AutoRecord = { renderer: a.renderer, preset: a.preset, measured };
   if (a.confirm === true) record.confirm = true;

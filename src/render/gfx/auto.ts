@@ -1,4 +1,4 @@
-import { isPhone, type AutoRecord, type Choice, type Device, type Preset, type ReadonlyAutoRecord } from './settings';
+import { isPhone, presetBelow, type AutoRecord, type Choice, type Device, type Preset, type ReadonlyAutoRecord } from './settings';
 
 // Auto: read the graphics chip's name, then choose a preset from what a short test measured. Pure, so it runs in Node:
 // no three.js, no DOM. The part that does the measuring in the browser builds on these.
@@ -69,9 +69,15 @@ export function cappedRecord(r: AutoRecord, d: Device): AutoRecord {
   return presetRank(r.preset) > presetRank(cap) ? { ...r, preset: cap } : r;
 }
 
-/** The preset to use when nothing was measured: the cap itself (spec §6.3.4: today's device rules, made more cautious). */
+/**
+ * The preset to use when nothing was measured (R22s, spec §6.3.4: today's device rules, made more cautious): one under
+ * the cap, never below Low. Medium for an Apple, discrete or unknown chip on a desktop, Low for an integrated chip, a
+ * tablet, a phone or a software chip. The title before any test, a run started before the test measured anything, and
+ * a record from another chip all stand no higher, so a weak computer the test has not yet measured is never drawn at
+ * what it may have found too heavy.
+ */
 export function fallbackPreset(chip: ChipClass, d: Device): Preset {
-  return autoCap(chip, d);
+  return presetBelow(autoCap(chip, d));
 }
 
 /** A frame time that holds 55 fps. */
@@ -113,6 +119,9 @@ export interface Measured {
   cut?: boolean;
 }
 
+/** Whether a measured time fits: within the graphics chip's limit for its own time, else the frame's. */
+export const fits = (m: { ms: number; gpu?: boolean }): boolean => m.ms <= (m.gpu ? GPU_FIT_MS : FRAME_FIT_MS);
+
 const ORDER: readonly Preset[] = ['low', 'medium', 'high', 'ultra'];
 /** A preset's place, Low first. */
 export const presetRank = (p: Preset): number => ORDER.indexOf(p);
@@ -120,7 +129,7 @@ const rank = presetRank;
 
 /**
  * The highest measured preset, at or below the cap for the chip and the device, that fits; Low if none does. With
- * nothing measured (the test was stopped or never ran) the device fallback.
+ * nothing measured (the test was stopped or never ran) the device fallback, one under the cap (R22s).
  */
 export function pickPreset(chip: ChipClass, d: Device, measured: readonly Measured[]): Preset {
   if (measured.length === 0) return fallbackPreset(chip, d);
@@ -128,7 +137,7 @@ export function pickPreset(chip: ChipClass, d: Device, measured: readonly Measur
   for (const p of ['high', 'medium', 'low'] as const) {
     if (rank(p) > cap) continue;
     const m = measured.find((x) => x.preset === p);
-    if (m && m.ms <= (m.gpu ? GPU_FIT_MS : FRAME_FIT_MS)) return p;
+    if (m && fits(m)) return p;
   }
   return 'low';
 }

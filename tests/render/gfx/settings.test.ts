@@ -135,6 +135,19 @@ test("R22d, R22e: the record's confirm and each measurement's graphics-chip flag
   expect(loadGraphics(mem({ [GRAPHICS_KEY]: odd }), desk, 'auto', 'medium').auto).toEqual({ renderer: 'R', preset: 'medium', measured: [{ preset: 'high', ms: 21 }] });
 });
 
+test("R22s: a measurement's cut mark round-trips, so the next load knows an answer rested on a part-measured preset", () => {
+  const kv = mem();
+  const s = loadGraphics(kv, desk, 'auto', 'medium');
+  const rec = {
+    renderer: 'R', preset: 'medium' as const, measured: [{ preset: 'high' as const, ms: 30 }, { preset: 'medium' as const, ms: 11, gpu: true, cut: true as const }], confirm: true as const, look: 4,
+  };
+  expect(saveGraphics(kv, { ...s, auto: rec })).toBe(true);
+  expect(loadGraphics(kv, desk, 'auto', 'medium').auto).toEqual(rec);
+  // A mark of the wrong shape reads as absent; the record is kept.
+  const odd = JSON.stringify({ choice: 'auto', auto: { renderer: 'R', preset: 'medium', measured: [{ preset: 'medium', ms: 11, cut: 'yes' }] } });
+  expect(loadGraphics(mem({ [GRAPHICS_KEY]: odd }), desk, 'auto', 'medium').auto).toEqual({ renderer: 'R', preset: 'medium', measured: [{ preset: 'medium', ms: 11 }] });
+});
+
 test('Review Focus 1: corrupt, partial or foreign JSON never throws', () => {
   for (const raw of ['{', 'null', '[]', '"x"', '{"choice":"turbo"}', '{"choice":"custom","values":{"shadows":"giant","resScale":7}}'])
     expect(() => loadGraphics(mem({ [GRAPHICS_KEY]: raw }), desk, 'auto', 'medium')).not.toThrow();
