@@ -2306,12 +2306,16 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(drawsBy(rig)).toEqual([[...each(34, 1), ...each(18, 4)]]);
   });
 
-  test('busyprobe: cut short while busy (208 ms frames run out the 8 s with 12 busy times in), the preset in progress says its k, at twice the limit', async () => {
+  // The two cuts below: a preset's first twelve frames do not count against the 8 s (its first, the one after it and the
+  // ten that bring the staged meshes in, the herd's rag among them since stage 4). So with n counted frames in before the
+  // one that trips it, 12 + n frames are drawn: 34 at one draw (above), the rest busy.
+
+  test('busyprobe: cut short while busy (208 ms frames run out the 8 s with 13 busy times in), the preset in progress says its k, at twice the limit', async () => {
     const rig = rigProbe({ gpuMs: 4 });
-    rig.setFrameMs(208); // 38 counted frames are 7,904 ms; the 39th, the 29th measured, trips the 8 s
+    rig.setFrameMs(208); // 38 counted frames are 7,904 ms; the 39th, the 30th measured, trips the 8 s
     const { out } = await probeFor(rig);
     expect(out).toEqual([{ preset: 'high', ms: 2 * GPU_FIT_MS, gpu: true, k: 4, cut: true }]);
-    expect(drawsBy(rig)).toEqual([[...each(34, 1), ...each(15, 4), 0]]); // the frame that trips it draws nothing
+    expect(drawsBy(rig)).toEqual([[...each(34, 1), ...each(12 + 38 - 34, 4), 0]]); // 16 busy frames; the one that trips it draws nothing
   });
 
   test('fix round 1, I2: the early stop still reads within the shorter busy count: busy at 4 and 25 ms a draw (priced over 24), High and Medium stop at their 10th busy time, before their 15th', async () => {
@@ -2328,9 +2332,9 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
 
   test('fix round 1, M5 (busyfix fix round 1): cut a few busy frames after the rise, before MIN_EARLY busy times are in, the preset reads the ten times at one draw that chose k, as a stop does: the chip\'s, k 1, at twice the limit', async () => {
     const rig = rigProbe({ gpuMs: 4 });
-    rig.setFrameMs(290); // 27 counted frames are 7,830 ms; the 28th, the 18th measured, trips the 8 s
+    rig.setFrameMs(290); // 27 counted frames are 7,830 ms; the 28th, the 19th measured, trips the 8 s
     const { out } = await probeFor(rig);
-    expect(drawsBy(rig)).toEqual([[...each(34, 1), ...each(4, 4), 0]]); // 4 busy frames after the rise, 1 busy time in
+    expect(drawsBy(rig)).toEqual([[...each(34, 1), ...each(12 + 27 - 34, 4), 0]]); // 5 busy frames after the rise, 2 busy times in
     // Not the frame times' 290 ms, gpu false: a chip with a timer keeps a chip's record (4 x 1.22, under the floor).
     expect(out).toEqual([{ preset: 'high', ms: 2 * GPU_FIT_MS, gpu: true, k: 1, cut: true }]);
   });
