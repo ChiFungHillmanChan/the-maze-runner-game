@@ -41,8 +41,8 @@ import { offerTest } from '../../src/story/testHooks';
 const SLOT = 3;
 /** At most this many frames of scenes and entries one after another: a cue that never stops coming is a bug. */
 const SETTLE_MAX = 30;
-/** At most this many frames of RESOLVE_SECONDS from the stand's end to its ending: twenty lines, the longest two frames long, with room to spare. */
-const RESOLVE_FRAMES = 30;
+/** At most this many frames of RESOLVE_SECONDS from the stand's end to its ending: it comes within RESOLVE_MAX, the second frame, with room to spare. */
+const RESOLVE_FRAMES = 4;
 /** Real seconds after a talk opens at which its replies are pressed: past TALK.openGrace. */
 const PRESS_AT = 1;
 
@@ -281,10 +281,10 @@ export class StoryRig {
 
   /**
    * The exit's stand is over: frames of RESOLVE_SECONDS until its ending is cued (an `end`, or ending 10's `ending`).
-   * The ending waits for every line said at the stand to be read (beats/exit), so it is more than one frame away when
-   * Husks went down. The clock runs for the first frame alone and stands for the rest, as the stand's night is held
-   * (rules.holdNight), so the wait for the lines moves nobody's day on. At most RESOLVE_FRAMES, where no ending comes;
-   * the last frame's answer.
+   * The ending waits for the lines said at the stand, RESOLVE_MAX at the most (beats/exit), so it is a second frame
+   * away when Husks went down. The clock runs for the first frame alone and stands for the rest, as the stand's night
+   * is held (rules.holdNight), so the wait for the lines moves nobody's day on. At most RESOLVE_FRAMES, where no
+   * ending comes; the last frame's answer.
    */
   resolveStand(): BeatsOut {
     const over = (o: BeatsOut): boolean => o.cues.some((c) => c.kind === 'end' || c.kind === 'ending');

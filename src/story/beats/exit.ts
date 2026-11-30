@@ -29,15 +29,25 @@ import { aim, targetSlot } from '../targets';
 // word. Nothing of the stand is saved: a reload starts again from the dawn save of the exit's day, where `final.live`
 // is false.
 // A Husk that goes down gives its person their memory back (spec 6.2): they say what it held (people/husks HUSK_HOLDS),
-// one line at a time however fast the shots come, the ending waits for the last of them to be read, and the endings
-// book is told whose Husk it was (the `freed` cue), so the journal's People tab keeps the line.
+// one line at a time. A line with none waiting stays up until it is read; with others waiting it gives way sooner
+// (sayFor), so the lines keep pace with the shots. The ending waits for the line that is up, RESOLVE_MAX at the most:
+// lines still waiting then are not said. The endings book is told whose Husk it was as it goes down (the `freed` cue),
+// said or not, so the journal's People tab keeps every line.
 // With the gun stolen (`gunOut`, the stolen-gun line begun) the night never starts: the box is empty, the line holds the
 // run to its own endings (5, 6, 7 or 9), and the exit door then opens on your own Husk alone, never on this stand too.
 
-/** Seconds from the stand's end to the ending, at the least: it waits for the last line said to be read as well. */
+/** Seconds from the stand's end to the ending, at the least: it waits for the line that is up to be read as well. */
 export const RESOLVE_SECONDS = 6;
-/** Seconds of quiet between one line said at the stand and the next, as between a scene's lines. */
-export const SAY_GAP = 0.25;
+/** Seconds from the stand's end to the ending, at the most: the lines still waiting then are not said. */
+export const RESOLVE_MAX = 8;
+/** Seconds a line said at the stand keeps the strip with one line waiting on it, and with many. */
+export const SAY_SECONDS = 3.5;
+export const SAY_MIN = 1.5;
+/** Seconds less for each line more that waits. */
+const SAY_STEP = 0.5;
+
+/** Seconds the line that is up keeps the strip with `waiting` lines behind it (1 or more): less as they grow, never under SAY_MIN. */
+export const sayFor = (waiting: number): number => Math.max(SAY_MIN, SAY_SECONDS - SAY_STEP * (waiting - 1));
 /** Seconds a freed person walks before they may be hidden, once nobody can see them. */
 export const WALK_OUT_SECONDS = 12;
 export const MISSED_TOAST = 'Tonight is not the night. You are not home. Rook will keep it for the next dusk.';
@@ -118,19 +128,23 @@ export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
   const walking = new Map<NpcId, number>();
   const routes = new Map<NpcId, readonly Pt[]>();
   const gone = new Set<NpcId>();
-  /** The lines waiting to be said at the stand, in order, and the seconds until the one now up has been read. */
+  /**
+   * The lines waiting to be said at the stand, in order; the seconds the line now on the strip has been up, and the
+   * seconds it stays up by itself (readFor its text: the strip takes it down then). Nothing is up before the first.
+   */
   const lines: Extract<StoryCue, { kind: 'say' }>[] = [];
-  let reading = 0;
+  let up = 0, upFor = 0;
 
   /**
-   * The next line waiting, once the one before it has been read: a `say` shows for readFor its text and a newer one
-   * replaces it, so however fast the shots come no line is lost and none covers another.
+   * The next line waiting takes the strip (a newer `say` replaces the one up) once the line up has been read, or has
+   * had sayFor the lines waiting, whichever is sooner: no line covers another before its time, and they keep pace.
    */
   function speak(out: StoryCue[]): void {
-    const next = reading > 0 ? undefined : lines.shift();
-    if (!next) return;
+    if (lines.length === 0 || up < Math.min(upFor, sayFor(lines.length))) return;
+    const next = lines.shift()!;
     out.push(next);
-    reading = readFor(next.text) + SAY_GAP;
+    up = 0;
+    upFor = readFor(next.text);
   }
 
   const start: Beat = {
@@ -209,7 +223,7 @@ export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
       const f = liveOf(c);
       if (!f) return;
       for (const id of walking.keys()) walking.set(id, walking.get(id)! + c.dt);
-      reading = Math.max(0, reading - c.dt);
+      up += c.dt;
       if (phase === 'walk' && inputs.some((i) => i.kind === 'panel' && i.result === 'win')) {
         huskIds = [OWN_HUSK, ...f.column.map((id) => huskOf(id))].sort((a, b) => a - b);
         layout = standLayout(c.world.exit, c.seed, huskIds, f.column);
@@ -218,7 +232,7 @@ export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
         routes.clear();
         gone.clear();
         lines.length = 0;
-        reading = 0;
+        up = upFor = 0;
         phase = 'open';
         out.push(
           { kind: 'husks', stand: layout.husks.map((h) => ({ id: h.id, x: h.x, z: h.z, yaw: h.yaw })) },
@@ -238,8 +252,13 @@ export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
         speak(out);
       } else if (phase === 'resolve' && tally && layout) {
         resolving += c.dt;
-        // The ending waits for every line to be said and the last of them to be read.
-        if (resolving < RESOLVE_SECONDS || lines.length > 0 || reading > 0) return speak(out);
+        // The ending waits for the line that is up to be read, and for those waiting while one can still have its
+        // least time, but RESOLVE_MAX at the most: what waits then is never said (the People tab has every line).
+        if (resolving < RESOLVE_MAX && (resolving < RESOLVE_SECONDS || lines.length > 0 || up < upFor)) {
+          if (resolving + SAY_MIN <= RESOLVE_MAX) speak(out);
+          return;
+        }
+        lines.length = 0;
         const n = exitEnding(tally, huskIds, c.book ?? {});
         if (n === 10) {
           // Nobody was freed, so nobody leaves and the run is not won: the Husks take you, at the nearest one standing.

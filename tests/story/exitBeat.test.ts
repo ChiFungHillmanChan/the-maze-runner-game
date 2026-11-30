@@ -13,15 +13,17 @@ import type { Beat, HuskView, StageCall, StoryCtx, StoryCue, StoryInput } from '
 import { FREE_RULES } from '../../src/story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
 import {
-  AGREED, MISSED_TOAST, REFUSED, RESOLVE_SECONDS, SAY_GAP, STAND_LINES, STAND_PROMPTS, WALK_OUT_SECONDS, YOU_FREE, makeExitBeats,
+  AGREED, MISSED_TOAST, REFUSED, RESOLVE_MAX, RESOLVE_SECONDS, SAY_MIN, SAY_SECONDS, STAND_LINES, STAND_PROMPTS, WALK_OUT_SECONDS, YOU_FREE,
+  makeExitBeats, sayFor,
 } from '../../src/story/beats/exit';
-import { recordEnding, type EndingsBook } from '../../src/story/book';
+import { recordEnding, withFreed, type EndingsBook } from '../../src/story/book';
 import { exitSites, newTally, standLayout, standTargets, type StandLayout } from '../../src/story/exitStand';
 import { aimAt, aimRay, type ShotTarget } from '../../src/story/gun';
 import { mission } from '../../src/story/ids';
 import { readFor, resolveAt, sceneEnd } from '../../src/story/scene';
 import { ACT34_SCENES } from '../../src/story/scenes/act34';
 import { gateLines, insideGate } from '../../src/story/sites';
+import { heldLine, peopleCards, peopleRows } from '../../src/ui/peopleTab';
 import { newStory, type StorySave } from '../../src/story/state';
 
 // The exit night (stage 6, Decisions 15 to 23): the start at dusk, the walk with everyone, the door, the stand with
@@ -513,8 +515,26 @@ describe('the arithmetic, end to end (Review Focus 1)', () => {
 describe('what each Husk held, said as it goes down (SP-3)', () => {
   const says = (cues: readonly StoryCue[]) => kinds(cues, 'say');
   const freed = (cues: readonly StoryCue[]): HuskOwner[] => kinds(cues, 'freed').map((c) => c.who);
-  /** The strip is free again this long after `text` is said. */
-  const read = (text: string): number => readFor(text) + SAY_GAP;
+  type Said = { at: number; cue: Extract<StoryCue, { kind: 'say' }> };
+  const saidIn = (all: readonly { at: number; cue: StoryCue }[]): Said[] => all.filter((p): p is Said => p.cue.kind === 'say');
+  /**
+   * A stand shot at `gap` s a Husk, in the layout's order, in frames of 0.1 s, and played on to its ending: every cue
+   * with the seconds it came at, and when the last shot was fired.
+   */
+  function shotEvery(r: Rig & { layout: StandLayout }, gap: number): { all: { at: number; cue: StoryCue }[]; lastShot: number } {
+    const all: { at: number; cue: StoryCue }[] = [];
+    const every = Math.round(gap * 10), ids = r.layout.husks.map((h) => h.id);
+    r.ctx.dt = 0.1;
+    let frame = 0;
+    for (let i = 0; i < ids.length; i++) {
+      for (const cue of r.run(husk(r, ids[i])).cues) all.push({ at: frame / 10, cue });
+      frame++;
+      for (let k = 1; k < every && i < ids.length - 1; k++, frame++) for (const cue of r.run().cues) all.push({ at: frame / 10, cue });
+    }
+    const lastShot = (frame - 1) / 10;
+    for (const p of played(r, 60)) all.push({ at: lastShot + p.at, cue: p.cue });
+    return { all, lastShot };
+  }
 
   test("a hit on Husk 4: Cass says what hers held, in that frame, and the book is told it is hers", () => {
     const r = armed();
@@ -546,48 +566,104 @@ describe('what each Husk held, said as it goes down (SP-3)', () => {
     expect(freed(cues)).toEqual([]);
   });
 
-  test('three Husks in three frames: the book hears each at once, and each line waits for the one before to be read', () => {
+  test('sayFor: a line holds the strip about 3.5 s with one waiting, less for each more, and never under 1.5 s', () => {
+    expect([1, 2, 3, 4, 5, 6, 19].map(sayFor)).toEqual([3.5, 3, 2.5, 2, 1.5, 1.5, 1.5]);
+    expect([SAY_SECONDS, SAY_MIN]).toEqual([3.5, 1.5]);
+    expect(RESOLVE_MAX).toBe(8);
+    expect(RESOLVE_MAX).toBeGreaterThan(RESOLVE_SECONDS);
+  });
+
+  test('three Husks in three frames: the book hears each at once, and each line takes the strip only when the one before has had its time', () => {
     const r = armed();
     const shots = [4, 2, 16].map((id) => r.run(husk(r, id)).cues);
     expect(shots.map(freed)).toEqual([['cass'], ['mara'], ['wren']]);
     expect(shots.map((c) => says(c).map((l) => l.who))).toEqual([['cass'], [], []]);
-    const rest = played(r, 30).filter((p) => p.cue.kind === 'say');
+    const rest = saidIn(played(r, 30));
     expect(rest.map((p) => p.cue)).toEqual([
       { kind: 'say', who: 'mara', text: HUSK_HOLDS.mara }, { kind: 'say', who: 'wren', text: HUSK_HOLDS.wren },
     ]);
-    // Cass's was said 0.2 s before these frames began (two more shots of 0.1 s each).
-    expect(rest[0].at + 0.2).toBeGreaterThanOrEqual(read(HUSK_HOLDS.cass) - 1e-6);
-    expect(rest[0].at + 0.2).toBeLessThan(read(HUSK_HOLDS.cass) + 0.2);
-    expect(rest[1].at - rest[0].at).toBeGreaterThanOrEqual(read(HUSK_HOLDS.mara) - 1e-6);
-    expect(rest[1].at - rest[0].at).toBeLessThan(read(HUSK_HOLDS.mara) + 0.2);
+    // Cass's was said 0.2 s before these frames began (two more shots of 0.1 s each). Two waited on it, then one on Mara's.
+    expect(rest[0].at + 0.2).toBeGreaterThanOrEqual(sayFor(2) - 1e-6);
+    expect(rest[0].at + 0.2).toBeLessThan(sayFor(2) + 0.2);
+    expect(rest[1].at - rest[0].at).toBeGreaterThanOrEqual(sayFor(1) - 1e-6);
+    expect(rest[1].at - rest[0].at).toBeLessThan(sayFor(1) + 0.2);
   });
 
-  test('all twenty in a burst: every line is said once, in the order shot, never two in a frame, none before the last is read', () => {
+  test('slow shooting, a Husk every 8 s: every line is said as its Husk goes down and stays up its whole reading time', () => {
     const r = armed();
-    const order = [...r.layout.husks].reverse().map((h) => h.id);
-    const first = order.map((id) => r.run(husk(r, id)).cues);
-    expect(first.flatMap(freed)).toEqual(order.map((id) => ownerOf(id)));
-    const all = [...first.map((cues, i) => cues.map((cue) => ({ at: (i - order.length + 1) / 10, cue }))).flat(), ...played(r)];
-    const lines = all.filter((p): p is { at: number; cue: Extract<StoryCue, { kind: 'say' }> } => p.cue.kind === 'say');
+    const { all, lastShot } = shotEvery(r, 8);
+    const lines = saidIn(all), order = r.layout.husks.map((h) => h.id);
     expect(lines.map((l) => l.cue.text)).toEqual(order.map((id) => HUSK_HOLDS[ownerOf(id)!]));
-    expect(lines.map((l) => l.cue.who)).toEqual(order.map((id) => (id === 0 ? null : ownerOf(id))));
-    for (let i = 1; i < lines.length; i++) {
-      expect(lines[i].at - lines[i - 1].at, lines[i].cue.text).toBeGreaterThanOrEqual(read(lines[i - 1].cue.text) - 1e-6);
-    }
+    expect(lines.map((l) => l.at)).toEqual(order.map((_, i) => i * 8)); // each in its shot's own frame: nothing waits
+    for (let i = 1; i < lines.length; i++) expect(lines[i].at - lines[i - 1].at).toBeGreaterThanOrEqual(readFor(lines[i - 1].cue.text));
+    // The ending waits for the last of them to be read through, which is within the cap.
+    const end = all.at(-1)!;
+    expect(end.cue).toMatchObject({ kind: 'end', n: 1 });
+    const last = lines.at(-1)!;
+    expect(end.at - lastShot).toBeGreaterThanOrEqual(Math.max(RESOLVE_SECONDS, readFor(last.cue.text)) - 1e-6);
+    expect(end.at - lastShot).toBeLessThan(Math.max(RESOLVE_SECONDS, readFor(last.cue.text)) + 0.2);
+    expect(end.at - lastShot).toBeLessThanOrEqual(RESOLVE_MAX + 1e-6);
   });
 
-  test('the ending waits for the last line to be read, and nothing is said after it', () => {
+  test('a Husk every 4 s: still every line, each as its Husk goes down, with about 3.5 s or more on the strip', () => {
     const r = armed();
-    for (const h of r.layout.husks) r.run(husk(r, h.id));
-    const all = played(r);
-    const lastSay = all.filter((p) => p.cue.kind === 'say').at(-1)!;
-    const end = all.find((p) => p.cue.kind === 'end')!;
+    const lines = saidIn(shotEvery(r, 4).all), order = r.layout.husks.map((h) => h.id);
+    expect(lines.map((l) => l.cue.text)).toEqual(order.map((id) => HUSK_HOLDS[ownerOf(id)!]));
+    for (let i = 1; i < lines.length; i++) expect(lines[i].at - lines[i - 1].at).toBeGreaterThanOrEqual(SAY_SECONDS - 1e-6);
+    // None waits more than the half second the line before it is still owed.
+    expect(lines.map((l, i) => l.at - i * 4).every((late) => late >= 0 && late <= 0.5 + 1e-6)).toBe(true);
+  });
+
+  test('twenty shots in forty seconds: the lines keep pace, none is up under 1.5 s, and the ending starts within the cap', () => {
+    const r = armed();
+    const { all, lastShot } = shotEvery(r, 2);
+    expect(freed(all.map((p) => p.cue))).toEqual(r.layout.husks.map((h) => ownerOf(h.id)));
+    expect(lastShot).toBeCloseTo(38, 5);
+    const lines = saidIn(all), order = r.layout.husks.map((h) => h.id);
+    // In the order shot, with no line twice; most are said, and no line lags its shot by more than a few lines' time.
+    expect(lines.map((l) => l.cue.text)).toEqual(order.slice(0, lines.length).map((id) => HUSK_HOLDS[ownerOf(id)!]));
+    expect(lines.length).toBeGreaterThanOrEqual(17);
+    for (let i = 0; i < lines.length; i++) expect(lines[i].at - i * 2, `line ${i}`).toBeLessThanOrEqual(10);
+    for (let i = 1; i < lines.length; i++) expect(lines[i].at - lines[i - 1].at, `line ${i}`).toBeGreaterThanOrEqual(SAY_MIN - 1e-6);
+    const end = all.at(-1)!;
+    expect(end.cue).toMatchObject({ kind: 'end', n: 1, ending: { out: COLUMN, stayed: [], lost: [] } });
+    expect(end.at - lastShot).toBeGreaterThanOrEqual(RESOLVE_SECONDS - 1e-6);
+    expect(end.at - lastShot).toBeLessThanOrEqual(RESOLVE_MAX + 0.1 + 1e-6);
+    // The last line said had its least time before the ending, and nothing is said after it.
+    expect(end.at - lines.at(-1)!.at).toBeGreaterThanOrEqual(SAY_MIN - 1e-6);
+    expect(says(wait(r, 20))).toEqual([]);
+  });
+
+  test('all twenty in two seconds: the ending still starts within the cap, and a line never shown is on its People card all the same', () => {
+    const r = armed();
+    const first = r.layout.husks.map((h) => r.run(husk(r, h.id)).cues);
+    const all = [...first.flat().map((cue) => ({ at: 0, cue })), ...played(r, 60)];
+    const end = all.at(-1)!;
     expect(end.cue).toMatchObject({ kind: 'end', n: 1 });
-    expect(all.at(-1)).toBe(end);
-    expect(end.at).toBeGreaterThan(RESOLVE_SECONDS + 60);
-    expect(end.at - lastSay.at).toBeGreaterThanOrEqual(readFor((lastSay.cue as { text: string }).text) - 1e-6);
-    expect(end.at - lastSay.at).toBeLessThan(read((lastSay.cue as { text: string }).text) + 0.2);
-    expect(kinds(wait(r, 20), 'say')).toEqual([]);
+    expect(end.at).toBeGreaterThanOrEqual(RESOLVE_SECONDS - 1e-6);
+    expect(end.at).toBeLessThanOrEqual(RESOLVE_MAX + 0.1 + 1e-6);
+    const shown = saidIn(all).map((l) => l.cue.text);
+    expect(shown.length).toBeGreaterThanOrEqual(4);
+    expect(shown.length).toBeLessThan(20);
+    expect(new Set(shown).size).toBe(shown.length);
+    expect(says(wait(r, 20))).toEqual([]);
+    // Every freed person was told to the book as their Husk went down, shown or not: the book is what the People tab reads.
+    const book = withFreed({}, freed(all.map((p) => p.cue)));
+    expect(book.freed).toHaveLength(20);
+    const unshown = r.layout.husks.map((h) => ownerOf(h.id)!).filter((o) => !shown.includes(HUSK_HOLDS[o]));
+    expect(unshown.length).toBeGreaterThan(0);
+    interface El { className: string; textContent: string; kids: El[] }
+    const doc = {
+      createElement: () => {
+        const e: El = { className: '', textContent: '', kids: [] };
+        return Object.assign(e, { setAttribute: () => {}, appendChild: (c: El) => (e.kids.push(c), c), append: (...cs: El[]) => void e.kids.push(...cs) });
+      },
+    } as unknown as Document;
+    for (const d of CAST) setFlag(r.ctx.people, `met.${d.id}`, 1);
+    const cards = peopleCards(doc, peopleRows(r.ctx.people, DAY), book.freed) as unknown as El[];
+    const held = cards.flatMap((c) => c.kids.filter((k) => k.className.includes('journal-person-held')).map((k) => k.textContent));
+    for (const o of unshown) expect(held, o).toContain(heldLine(o));
+    expect(held).toHaveLength(20);
   });
 
   test('one Husk and Walk out: the line is read within the wait, so the ending comes at RESOLVE_SECONDS as before', () => {
@@ -625,7 +701,8 @@ describe('what each Husk held, said as it goes down (SP-3)', () => {
     expect(says(r.run(husk(r, 3)).cues)).toEqual([]);
     const next = played(r, 10).filter((p) => p.cue.kind === 'say');
     expect(next.map((p) => p.cue)).toEqual([{ kind: 'say', who: 'ivo', text: HUSK_HOLDS.ivo }]);
-    expect(next[0].at + 0.1).toBeGreaterThanOrEqual(read(REFUSED) - 1e-6);
+    expect(next[0].at + 0.1).toBeGreaterThanOrEqual(readFor(REFUSED) - 1e-6);
+    expect(next[0].at + 0.1).toBeLessThan(readFor(REFUSED) + 0.2);
   });
 });
 

@@ -608,7 +608,7 @@ export function hitAll(r: StoryRig): void {
   for (const h of standOf(r).husks) r.fire(h.x, h.z);
 }
 
-/** The stand is over: the story ends on its exit ending once the last line said there has been read (StoryRig.resolveStand). */
+/** The stand is over: the story ends on its exit ending once the lines said there have had their time (StoryRig.resolveStand). */
 export function resolve(r: StoryRig): void {
   r.resolveStand();
 }
