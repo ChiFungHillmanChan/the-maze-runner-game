@@ -51,7 +51,7 @@ function rig(flags: Record<string, number> = {}) {
 }
 
 const day = (d: number, phase: TimePoint['phase'] = 'day'): TimePoint => ({ day: d, phase, t: 30 });
-const done = (id: 'welcome' | 'boxSet' | 'boxOpen', skipped = false): StoryInput => ({ kind: 'sceneDone', id, skipped });
+const done = (id: 'welcome' | 'boxSet' | 'boxOpen' | 'gunTaken' | 'wrongCode', skipped = false): StoryInput => ({ kind: 'sceneDone', id, skipped });
 const scenes = (o: Out) => o.cues.filter((c): c is Extract<StoryCue, { kind: 'scene' }> => c.kind === 'scene');
 
 test('the box beats are in the story', () => {
@@ -134,5 +134,38 @@ describe('opening the box', () => {
     // Three's turn about y takes +z to (sin yaw, cos yaw).
     expect(Math.sin(p.yaw)).toBeCloseTo((spot.x - at.x) / Math.hypot(spot.x - at.x, spot.z - at.z), 9);
     expect(Math.cos(p.yaw)).toBeCloseTo((spot.z - at.z) / Math.hypot(spot.x - at.x, spot.z - at.z), 9);
+  });
+});
+
+describe('the gun taken with the right password (stage 7): the box stays open, and empty', () => {
+  const states = (o: Out) => o.props.filter((p) => p.id === 'box').map((p) => p.state);
+
+  test("gunTaken's end, skipped or not, leaves the lid up from that step on: the scene's own prop cue lifts it only while it plays", () => {
+    for (const skipped of [false, true]) {
+      const r = rig({ [F.boxSet]: 6 });
+      expect(states(r.step(day(8)))).toEqual(['shut']);
+      expect(states(r.step(day(8), [done('gunTaken', skipped)]))).toEqual(['open']); // the very step that hears it: no frame shut between
+      // For good: on the line's flight, into the night, and whatever else ends.
+      expect(states(r.step(day(8)))).toEqual(['open']);
+      expect(states(r.step(day(8, 'night'), [], far))).toEqual(['open']);
+      expect(states(r.step(day(8, 'night'), [done('boxOpen'), done('welcome')]))).toEqual(['open']);
+    }
+  });
+
+  test('it is still the one box, where it stands, and nothing else of the beat changes: no use, no cue, no flag', () => {
+    const r = rig({ [F.boxSet]: 6 });
+    const shut = r.step(day(8)).props;
+    const flags = { ...r.people.story.flags };
+    const o = r.step(day(8), [done('gunTaken')]);
+    expect(o.props).toEqual([{ ...shut[0], state: 'open' }]);
+    expect([o.cues, o.uses, o.hud]).toEqual([[], [], {}]);
+    expect(r.people.story.flags).toEqual(flags); // nothing saved: the line's end reloads the dawn before, or ends the run
+  });
+
+  test('the known password opens nothing, and a reload (new beats) draws the box shut again', () => {
+    const r = rig({ [F.boxSet]: 6 });
+    expect(states(r.step(day(8), [done('wrongCode')]))).toEqual(['shut']);
+    r.step(day(8), [done('gunTaken')]);
+    expect(states(rig({ [F.boxSet]: 6 }).step(day(8)))).toEqual(['shut']);
   });
 });
