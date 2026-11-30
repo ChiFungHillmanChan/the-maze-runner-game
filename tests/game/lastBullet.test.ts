@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { END_AFTER, SHOT_AFTER, lastBullet, type LastBulletParts } from '../../src/game/lastBullet';
 import { Blackout, type BlackoutOpts } from '../../src/ui/overlays';
 
@@ -42,10 +42,19 @@ test('the talk ends, the overlays shut and the sound stops, then the blackout cu
   expect(log).toEqual(['shot', 'end']);
 });
 
-test('a blackout already running wins (a catch): nothing is done', () => {
+/** The console's warnings, kept off the test's output: each call's first word. */
+function warnings(): () => unknown[] {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(() => warn.mockRestore());
+  return () => warn.mock.calls.map((c) => c[0]);
+}
+
+test("a blackout already running: nothing is done, so no sound stops for good under a black that would refuse this one, and the console says so. The run never comes here under one (Game's gate keeps the ending for a black that lifts)", () => {
+  const said = warnings();
   const { p, log } = parts(true);
   expect(lastBullet(p)).toBe(false);
   expect(log).toEqual([]);
+  expect(said()).toEqual(['[shiftwall] ending 6 was begun under a black: it is ignored']);
 });
 
 test('on the real blackout: black from the first frame, the shot at 1.5 s, the end at 4 s, and the black never lifts', () => {
@@ -71,6 +80,8 @@ test('on the real blackout: black from the first frame, the shot at 1.5 s, the e
   expect(blackout.active).toBe(true);
   expect(new Set(levels)).toEqual(new Set([1])); // never anything but black
   expect(captions.every((c) => c === null)).toBe(true); // and never a word on it
+  const said = warnings();
   expect(lastBullet(p)).toBe(false); // it cannot run twice
+  expect(said()).toHaveLength(1);
   expect(log.slice(3)).toEqual(['shot', 'end']);
 });

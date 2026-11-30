@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
 import { cellCenter } from '../../src/core/grid';
 import { createWorld } from '../../src/core/world';
 import { huskHomes } from '../../src/people/husks';
@@ -83,6 +84,41 @@ describe('with 13 in the book', () => {
     for (let k = 0; k < 11; k++, i++) beat.step(ctx({ book: book13, t: 110 + i * 0.1 }), [], out);
     expect(deep.sunk).toBeNull();
     expect(out).toEqual([{ kind: 'sinkHusk', id: 3 }]);
+  });
+});
+
+describe("at a held night's mark (SL-3)", () => {
+  const HOLD = CONFIG.FINAL.holdAt;
+  /** Husk 3 a step from home at the hold mark, with you close behind; then steps of 0.1 s with the clock standing still. */
+  function atTheMark(deep: ReturnType<typeof newDeep>): StoryCue[] {
+    const beat = homeBeat(deep);
+    const out: StoryCue[] = [];
+    beat.step(ctx({ book: book13, t: HOLD, husks: [husk3(1)] }), [], out);
+    for (let i = 0; i < 16; i++) beat.step(ctx({ book: book13, t: HOLD }), [], out);
+    return out;
+  }
+
+  test('a held night stops the Husks going home, as ever: nothing sinks, and no hole opens', () => {
+    const deep = newDeep();
+    expect(atTheMark(deep)).toEqual([]);
+    expect(deep.sunk).toBeNull();
+  });
+
+  test("on the stolen-gun line's flight with only a Husk's home for a way on, they still go: it sinks, and its hole is left open", () => {
+    const deep = { ...newDeep(), followHeld: true };
+    expect(atTheMark(deep)).toEqual([{ kind: 'sinkHusk', id: 3 }]);
+    expect(deep.sunk).toMatchObject({ x: H.x, z: H.z });
+  });
+
+  test("and Fen's tip and pointer go on with them", () => {
+    const people = fenBack();
+    const deep = { ...newDeep(), followHeld: true };
+    const beat = homeBeat(deep);
+    const c = ctx({ people, t: HOLD, husks: [husk3(10)] });
+    const out: StoryCue[] = [];
+    beat.step(c, [], out);
+    expect(out).toContainEqual({ kind: 'toast', text: FEN_TIP });
+    expect(beat.hud!(c)).toEqual({ target: { x: H.x + 10, z: H.z, label: GOING_HOME } });
   });
 });
 

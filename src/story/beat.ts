@@ -4,6 +4,7 @@ import type { HuskMode } from '../core/husk';
 import type { RunState } from '../core/rules';
 import type { World } from '../core/world';
 import type { NpcId } from '../people/cast';
+import type { HuskOwner } from '../people/husks';
 import type { Spot } from '../people/places';
 import type { NpcPose } from '../people/routine';
 import type { RunnerSave } from '../people/runner';
@@ -33,6 +34,8 @@ export interface StoryPlayer {
   inBase: boolean;
   /** The lantern is lit (NightFlow.lanternOn); missing is off. */
   lantern?: boolean;
+  /** The look's pitch, radians up from level (Kit's route picks a mark by it: story/climbRoute); missing is level. */
+  pitch?: number;
 }
 
 export interface HuskView {
@@ -79,7 +82,9 @@ export type StoryUseKind =
   // jacket read and Mara called by it.
   | 'keyBox' | 'putDown' | 'leaveAlone' | 'readJacket' | 'callLena'
   // Stage 10: the way down and up, the heart shot or given back, Hollis asked along, Kit's climb, and the sap tasted and drunk.
-  | 'goDown' | 'climbUp' | 'shootHeart' | 'touchHeart' | 'askHollis' | 'climbWall' | 'tasteSap' | 'drinkSap';
+  | 'goDown' | 'climbUp' | 'shootHeart' | 'touchHeart' | 'askHollis' | 'climbWall' | 'tasteSap' | 'drinkSap'
+  // Ending 14's climb (spec 10.3), on the wall: a reach for the next mark, for a mark that is not the next, and the way down.
+  | 'wallReach' | 'wallStray' | 'wallDown';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }
@@ -87,7 +92,7 @@ export type StoryInput =
   | { kind: 'clock'; e: ClockEvent }
   | { kind: 'dawn'; cycle: number }
   | { kind: 'signal'; signal: StorySignal; npc: NpcId }
-  | { kind: 'talkClosed'; npc: NpcId }
+  | { kind: 'talkClosed'; npc: NpcId; scene: boolean } // `scene`: one was filming or waiting as it closed (a reply's own plays next)
   | { kind: 'named'; name: string }
   | { kind: 'panel'; result: 'win' | 'wrong' | 'incomplete' }
   | { kind: 'slam'; inBase: boolean } // Phase 3's onSlam
@@ -108,8 +113,11 @@ export interface StoryUse {
   verb: string;
 }
 
-/** The places a scene is filmed at, as a beat names them, and who stands in its crowd. */
-export type SceneSite = Partial<Record<AnchorName, Spot>> & { crowd?: readonly NpcId[] };
+/**
+ * The places a scene is filmed at, as a beat names them, and who stands in its crowd. `gone` are those of its cast who
+ * are in no frame of it: whoever the stolen gun's line shot (beats/gunLine).
+ */
+export type SceneSite = Partial<Record<AnchorName, Spot>> & { crowd?: readonly NpcId[]; gone?: readonly NpcId[] };
 
 export interface Ending {
   out: readonly NpcId[];
@@ -153,6 +161,8 @@ export type StoryCue =
   | { kind: 'huskDown'; id: number }
   /** A short cut to black: a person shot at the exit is never shown falling (spec 10.6). */
   | { kind: 'cut' }
+  /** `who`'s Husk was shot at the exit: the endings book keeps it, so the journal can show what it held (spec 6.2). */
+  | { kind: 'freed'; who: HuskOwner }
   /**
    * An ending the story reaches (17, the newcomer): the game fades to its card and runs endingActions. `site` is where
    * its first-time movie is filmed (stage 10, story/movies), laid over the ending's own defaults.
@@ -194,6 +204,11 @@ export interface StoryRules {
   armed: boolean;
   /** The lantern may be lit (every beat's yes): no once its oil is gone below (stage 10). */
   lantern: boolean;
+  /**
+   * The player is on Kit's route up the wall (ending 14's climb, beats/climb): held at (x, z) with the eye `y` m above
+   * where it is on the ground, and only the look turns. Left out when nobody is on the wall.
+   */
+  perch?: { readonly x: number; readonly z: number; readonly y: number };
 }
 
 export const FREE_RULES: Readonly<StoryRules> = Object.freeze({

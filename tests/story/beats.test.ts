@@ -140,7 +140,7 @@ test("stage 7: the stolen-gun line's beats step first, so its staging and HUD wi
 });
 
 test("stage 10: the deep's shared state starts empty, each call its own, and the garden lies off the grid to the east", () => {
-  expect(newDeep()).toEqual({ sunk: null, withHollis: false, below: false });
+  expect(newDeep()).toEqual({ sunk: null, withHollis: false, below: false, followHeld: false });
   const a = newDeep();
   a.withHollis = true;
   expect(newDeep().withHollis).toBe(false);

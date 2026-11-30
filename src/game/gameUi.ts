@@ -156,6 +156,11 @@ export interface StoryView {
   board: MissionBoardView;
   missions: MissionsTabView;
   overheard: readonly string[];
+  /**
+   * Where the person a pinned person's card is for stands now (SP-6: a story step or a daily ask), while they are about
+   * in the Yard; null or left out otherwise. The HUD pin points there (pinTarget).
+   */
+  pinAt?: { x: number; z: number; label: string } | null;
 }
 
 /** A board with nothing on it: the story view's until the story's first step. */
@@ -347,6 +352,16 @@ export class GameUi {
   }
 
   /**
+   * The mission board (spec 9.8), open on `view` under `heading`. The mini map goes from this frame, as it does for the
+   * Chart House board: its corner covers the sheet's, and in touch mode it takes the taps meant for the sheet's Close.
+   * The board holds the run, so the next map step, once it is shut, brings the mini map back.
+   */
+  openMissionBoard(view: MissionBoardView, heading: string): void {
+    this.missionBoard.open(view, heading);
+    this.miniMap.show(false);
+  }
+
+  /**
    * A scene is filmed (on) or over: on, the board is put away and the mini map hidden at once, and the map steps keep
    * it hidden while held; off, the next map step shows it again. Only a change does anything, so Game can say it every
    * frame.
@@ -432,7 +447,7 @@ export class GameUi {
     const own = this.mapReveal ? seen : memory;
     this.journal.setGlow(this.glow);
     if (this.journal.isOpen) this.journal.render(world, seen, run, player, k, livingRows(peopleRows(people, tp.day), people), tp, own, this.storyView);
-    const mini = miniMapShown(known.stage, this.journal.isOpen || this.board.isOpen || this.mapHeld);
+    const mini = miniMapShown(known.stage, this.journal.isOpen || this.board.isOpen || this.missionBoard.isOpen || this.mapHeld);
     this.miniMap.show(mini);
     if (mini) {
       const a = this.miniArgs;
@@ -449,7 +464,8 @@ export class GameUi {
    * The HUD, every frame, `dt` real seconds after the last: the Today card's guide (worked out a few times a second, or
    * at once when a task's count or the story's lines change), its where line and the trail's path (stepTrail). While the
    * card shows a task the task panel hides, and while it shows the duty or the run the line under it does: nothing is
-   * shown twice.
+   * shown twice. While the story holds the gates or the night (storyHolds) the duty's and the run's line is not shown at
+   * all, as the card offers neither (guideFor), and a guide with nothing to say (`none`) puts the card away.
    */
   updateHud(tp: TimePoint, dt = 0): void {
     const { player, run, night } = this.r;
@@ -470,10 +486,10 @@ export class GameUi {
       hide: night.hideMeter(),
       crouched: player.crouched,
       fed: player.sprintScale > 1,
-      duty: lineInCard ? null : this.runLine ?? this.duty,
+      duty: lineInCard || this.storyHolds() ? null : this.runLine ?? this.duty,
       story: this.storyView.hud,
       clockHeld: this.clockHeld,
-      guide,
+      guide: guide.source === 'none' ? null : guide,
       where,
       task: task ? this.taskHud.state : null,
       pin: this.hudPin(guide),
@@ -490,7 +506,7 @@ export class GameUi {
    * board's pin, and on a run day the run line it shows. Else the last one, so nothing is made on most frames.
    */
   private stepGuide(tp: TimePoint, dt: number): Guide {
-    const { player, people, run } = this.r, story = this.storyView.hud, k = this.guideKey;
+    const { player, people } = this.r, story = this.storyView.hud, k = this.guideKey;
     const task = this.r.duties?.runner.run ?? null, objective = story?.objective ?? null, target = story?.target?.label ?? null;
     const pin = this.storyView.board.pinned;
     this.guideIn -= dt;
@@ -509,9 +525,14 @@ export class GameUi {
     k.touch = this.touch;
     k.pin = pin;
     return (this.guide = guideFor({
-      tp, player, story, held: this.clockHeld || run.gatesHeld === true, duties: this.r.duties?.guideView(tp, player) ?? null,
+      tp, player, story, held: this.storyHolds(), duties: this.r.duties?.guideView(tp, player) ?? null,
       runLine: this.runLine, flags: people.story.flags, touch: this.touch, pin,
     }));
+  }
+
+  /** The story holds the night or the gates: the exit night from its dusk, the stolen gun's line, below the roots. The day's routine is over. */
+  private storyHolds(): boolean {
+    return this.clockHeld || this.r.run.gatesHeld === true;
   }
 
   /**
@@ -574,14 +595,14 @@ export class GameUi {
   }
 
   /**
-   * The HUD pin (spec 9.8): the pinned card's line (pinLine) and the where line to its place (pinTarget), as the crow
-   * flies; none while the Today card already speaks for that mission, or with no card pinned. Made again only when the
-   * card, its place's arrow or its metres change.
+   * The HUD pin (spec 9.8): the pinned card's line (pinLine) and the where line to its place (pinTarget: for a person's
+   * card, the person), as the crow flies; none while the Today card already speaks for that mission, or with no card
+   * pinned. Made again only when the card, its place's arrow or its metres change.
    */
   private hudPin(g: Guide): HudPin | null {
     const card = pinnedCard(this.storyView.board);
     if (card === null || g.mission === card.id) return null;
-    const t = pinTarget(card, this.storyView.hud?.target), { player } = this.r, p = this.pinShown;
+    const t = pinTarget(card, this.storyView.hud?.target, this.storyView.pinAt), { player } = this.r, p = this.pinShown;
     const dx = t === null ? 0 : t.x - player.x, dz = t === null ? 0 : t.z - player.z;
     const metres = t === null ? -1 : whereMetres(Math.sqrt(dx * dx + dz * dz)) ?? -1;
     const arrow = t === null || metres < 0 ? -1 : arrowIndex(t, player, player.yaw);

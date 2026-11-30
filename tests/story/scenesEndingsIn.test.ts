@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { BASE_PROPS, BASE_SOLIDS } from '../../src/core/baseLayout';
 import { createWorld } from '../../src/core/world';
+import type { NpcId } from '../../src/people/cast';
 import { placeSpot, type Spot } from '../../src/people/places';
 import type { SceneSite } from '../../src/story/beat';
 import { burrowStart } from '../../src/story/burrow';
@@ -264,4 +265,24 @@ test('the fire the movies film is the campfire, and the east gate is looked at f
   expect(roots.x).toBeCloseTo(gate.x + 2, 6); // on the opening's line, 2 m out from the gate's spots
   expect(roots.z).toBeCloseTo(0, 6);
   expect(cam.x).toBeLessThan(roots.x - 3);
+});
+
+// A2: whoever the stolen gun's line shot is in no later scene of that run. Ending 9's movie is filmed at the fire Mara
+// and Ivo sit at, and a line that ends caught after a shot names the shot on its ending's site (`gone`).
+describe("ending 9's fire, after the stolen gun's line", () => {
+  const s = scene(9);
+  const at = (gone?: readonly NpcId[]): AnchorCtx => A(9, movieSite(9, world, gone ? { gone } : {}));
+  const cast = (a: AnchorCtx, t = 0) => sceneFrame(s, t, a).actors.map((x) => x.who);
+
+  test('caught with nobody shot, all three sit at it', () => {
+    expect(cast(at())).toEqual(['rook', 'mara', 'ivo']);
+  });
+
+  test('whoever was shot is in no frame of it, and Rook still says it', () => {
+    for (const [gone, left] of [[['ivo'], ['rook', 'mara']], [['ivo', 'mara'], ['rook']]] as [NpcId[], NpcId[]][]) {
+      const a = at(gone);
+      for (let t = 0; t <= s.length; t += 0.5) expect(cast(a, t), `${gone} at ${t}`).toEqual(left);
+      expect(s.lines.map((l) => sceneFrame(s, l.t + 0.1, a).line)).toEqual(s.lines.map((l) => ({ who: 'rook', text: l.text })));
+    }
+  });
 });

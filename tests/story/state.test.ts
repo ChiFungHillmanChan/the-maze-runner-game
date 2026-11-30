@@ -15,7 +15,7 @@ const full = (): StorySave => ({
   trap: { cell: 40, lit: true },
   core: { cell: 50 },
   items: { traps: 2, swings: 5 },
-  final: { day: 41, live: true, column: ['rook', 'mara'], taken: ['kit'] },
+  final: { day: 41, live: false, column: ['rook', 'mara'], taken: ['kit'] },
   pin: 'rescue',
   outRow: 2,
   tube: { cell: 60, carried: true },
@@ -68,14 +68,22 @@ describe('readStory', () => {
   });
 
   test('unknown people are left out of the column and the taken', () => {
-    const s = readStory({ ...full(), final: { day: 41, live: true, column: ['rook', 'nobody', 7, 'mara', 'rook'], taken: ['ghost', 'kit'] } });
-    expect(s.final).toEqual({ day: 41, live: true, column: ['rook', 'mara'], taken: ['kit'] });
-    expect(readStory({ ...full(), final: { day: 41, live: true, column: 'rook', taken: null } }).final).toEqual({ day: 41, live: true, column: [], taken: [] });
+    const s = readStory({ ...full(), final: { day: 41, live: false, column: ['rook', 'nobody', 7, 'mara', 'rook'], taken: ['ghost', 'kit'] } });
+    expect(s.final).toEqual({ day: 41, live: false, column: ['rook', 'mara'], taken: ['kit'] });
+    expect(readStory({ ...full(), final: { day: 41, live: false, column: 'rook', taken: null } }).final).toEqual({ day: 41, live: false, column: [], taken: [] });
     expect(readStory({ ...full(), final: { day: 'x', live: true, column: [], taken: [] } }).final).toBeNull();
   });
 
-  test('a pin is a mission id or null', () => {
+  // E2E-5. Spec 8.1: "At the exit you hold the gun and the 20 Husks come." 5.1: "at the exit there are always 20."
+  test("a night read live is an old final run's dusk save (nothing saves one now): it reads as chosen and not begun, nobody picked (E2E-5)", () => {
+    const old = { ...full(), final: { day: 41, live: true, column: ['rook', 'mara'], taken: ['kit'] } };
+    expect(readStory(JSON.parse(JSON.stringify(old))).final).toEqual({ day: 41, live: false, column: [], taken: [] });
+  });
+
+  test("a pin is a mission id, a person's card (SP-6) or null", () => {
     expect(readStory({ ...full(), pin: 'rescue' }).pin).toBe('rescue');
+    for (const pin of ['story.juno', 'bowl.fen', 'herbs.juno', 'resin.ewan']) expect(readStory({ ...full(), pin }).pin, pin).toBe(pin);
+    for (const pin of ['story.nobody', 'story.', '.juno', 'truck.lio', 'rest']) expect(readStory({ ...full(), pin }).pin, pin).toBeNull();
     expect(readStory({ ...full(), pin: 'nope' }).pin).toBeNull();
     expect(readStory({ ...full(), pin: 5 }).pin).toBeNull();
     expect(readStory({ name: 'Ada' }).pin).toBeNull();
@@ -147,6 +155,15 @@ describe('migrateOutcomes', () => {
     const p = peopleWith({ 'm.rescue': 16, 'rescue.home': 16 });
     migrateOutcomes(p);
     expect(p.story.flags).toEqual({ 'm.rescue': 16, 'rescue.home': 16, 'm.rescue.home': 16 });
+  });
+
+  test('SE-3: a rescue Ivo came back from alone (rescue.home with rescue.alone) gains m.rescue.hurt, as the new game records it; an old forecast is then his map tube', () => {
+    const p = peopleWith({ 'm.rescue': 17, rescue: 17, 'rescue.home': 17, 'rescue.alone': 17 });
+    migrateOutcomes(p);
+    expect(p.story.flags).toEqual({ 'm.rescue': 17, rescue: 17, 'rescue.home': 17, 'rescue.alone': 17, 'm.rescue.hurt': 17 });
+    const read = peopleWith({ 'm.rescue': 17, 'rescue.home': 17, 'rescue.alone': 17, 'm.forecast': 19 });
+    migrateOutcomes(read);
+    expect(read.story.flags).toEqual({ 'm.rescue': 17, 'rescue.home': 17, 'rescue.alone': 17, 'm.rescue.hurt': 17, 'm.maptube': 19 });
   });
 
   test('Ivo dead after a rescue lost or left is alive and hurt on that day; a dead Ivo with no such rescue stays dead', () => {
@@ -233,6 +250,23 @@ describe('migrateStory', () => {
     expect(hasFlag(people, mission('place'))).toBe(true);
     expect(hasFlag(people, mission('test'))).toBe(true);
     expect(hasFlag(people, mission('ready'))).toBe(false);
+  });
+
+  test('SE-1: a pass it marks sets the box on that day too (it runs after migrateOutcomes), and a box already set keeps its day', () => {
+    const people = newPeople();
+    const runner = newRunner();
+    becomeRunner(runner, 6, 25);
+    migrateStory(people, 9, false, runner);
+    expect(people.story.flags[mission('test')]).toBe(6);
+    expect(people.story.flags['box.set']).toBe(6);
+    const set = newPeople();
+    setFlag(set, 'box.set', 4);
+    migrateStory(set, 9, false, runner);
+    expect(set.story.flags['box.set']).toBe(4);
+    // No pass, no box.
+    const none = newPeople();
+    migrateStory(none, 9, false, newRunner());
+    expect(none.story.flags['box.set']).toBeUndefined();
   });
 
   test('an open core door marks ready and kill done', () => {

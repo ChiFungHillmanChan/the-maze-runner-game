@@ -1,21 +1,23 @@
 # The Maze of Forgotten Names
 
-An original first-person maze game that runs in the browser. You wake on your back in a corridor of a huge stone maze, with no name and no memory, and the people of the base find you and bring you in: a walled clearing in the middle of the maze, where seventeen people already live. None of them remembers how they got there either. By day you work beside them and explore. At dusk the base gates close, the walls grind along their rails into new routes, and the Husks come out of their burrows to hunt.
+An original first-person maze game that runs in the browser. A huge living maze has swallowed you. You wake on your back in one of its corridors, with no name and no memory, and the people of the base find you and bring you in: a walled clearing in the middle of the maze, where seventeen people already live. None of them remembers how they got there either. By day you work beside them, help them remember who they were, and explore. At dusk the base gates close, the walls grind along their rails into new routes, and the Husks come out of their burrows to hunt.
+
+With you and the two who come later, there are twenty people in the maze. Twenty Husks hunt in it, one for each of them, and the wayfinders keep a gun with twenty bullets locked in a box. How those bullets are spent decides how the story ends. There are twenty endings to find, and each one gives up one of the maze's secrets.
 
 Find the six pages. Together they spell the code for the way out.
 
-The Maze of Forgotten Names plays on a desktop with keyboard and mouse, and on phones and iPads with touch, held sideways.
+The Maze of Forgotten Names plays on a desktop with keyboard and mouse, and on phones and iPads with touch, held sideways. It contains violence and deals with suicide: see the [content notice](#content-notice).
 
 ## The world
 
-- **The maze** is 155 cells across, 620 m from side to side, and its walls stand 30 m high. Sunlight reaches the corridor floors only around midday, so mornings and evenings out there are dim. From a base gate to the outer wall is about three minutes at a walk.
-- **The base** sits in the middle, 140 m across, with a gate in each of its four walls. It holds four fields, an animal pen with goats, a forest in one corner, the cookhouse, the healer's house, the workshop, the Chart House, sleeping huts, a bell tower, a campfire, the duty board, and the shelter where your bedroll lies. Husks never come into the base.
+- **The maze** is alive: its walls are stone wrapped round roots. It is 155 cells across, 620 m from side to side, and its walls stand 30 m high. Sunlight reaches the corridor floors only around midday, so mornings and evenings out there are dim. From a base gate to the outer wall is about three minutes at a walk.
+- **The base** sits in the middle, 140 m across, with a gate in each of its four walls. It holds four fields, an animal pen with goats, a forest in one corner, the cookhouse, the healer's house, the workshop, the Chart House, sleeping huts, a bell tower, a campfire, the duty board, the shelter where your bedroll lies, and an old truck by the workshop that does not run. Husks never come into the base.
 - **Six zones, A to F,** divide the maze around the base. Each is a wedge of the compass, clockwise from zone A in the north, with its own stone colour, its own moss and three landmarks. The pages use the zones and landmarks to say where things are.
 - **The sealed zone** is a block of 20 × 20 cells in one corner of the maze, behind a single door, the sealed door. No wayfinder has ever been inside, and nobody knows what opens its door.
 
 ## Days and nights
 
-The days never end. There is no last night: the gates close every dusk, for as long as you last.
+There is no last night and no deadline: the gates close every dusk, for as long as the run goes on. The story moves when you do: the next main mission opens as soon as the one before it is done, or the morning after.
 
 | Phase | Length | What happens |
 |---|---|---|
@@ -26,13 +28,16 @@ The days never end. There is no last night: the gates close every dusk, for as l
 
 Once the Husks have screamed you can sleep on your bedroll in the shelter, and wake at dawn.
 
+About one night in four, the roots glow green for 45 seconds. While they glow you can see every Husk through the walls, each at its real size and place, so you can tell how far off it is. Once you carry a map, the Husks show on the journal's map too. The HUD says "The roots are glowing." for as long as it lasts.
+
 ## The people
 
 Seventeen people live in the base when you arrive, the last of them Hollis, the mender, who sleeps at his bench in the workshop. Two more come later, and with you that makes twenty. Each has a name, a face and a job of their own, and keeps to a daily routine on the base's worn paths: work at their place, meals at the cookhouse, the evening fire, sleep in their hut. The wayfinders head out through the gates in the morning and are back before dusk (see [The wayfinders and the map](#the-wayfinders-and-the-map)).
 
 - **Names.** Once you have talked with someone, their name floats over their head when you are near, so you can tell who is who. Someone you have never talked to has no name over them yet. Names hide behind the buildings, and while a scene, a talk or the journal is up.
 - **Talking.** Walk up to someone and press E (or Use). They say a few lines, and you pick one of two to four replies. Time stands still while you talk, and you can walk away with nothing said. What they say depends on how far they trust you, the day, and what you have done for them. Everyone has a first meeting, lines for each level of trust, a personal story of their own, and everyday things to say that change with the days. Not everyone wants to talk.
-- **Trust.** It grows when you talk (once a day), work their job beside them, bring them a meal, and help with their story. It falls when they catch you spying on them. Enough trust earns a promise from some people. Six keep theirs: Tamsin passes on kitchen gossip when you have cooked beside her, Ewan sharpens your tools so every job takes fewer strokes, Bram shows you the day's resin tree, Mara shows you how she runs her zone, Ivo shows you a trick or two for out in the maze, and Pell hands you her forecast, the moves for the nights ahead. Pell's comes only from day 22, once you carry a map, and only after a matter out in the maze has been settled (see [The story](#the-story)). The others, such as Juno's remedy, are promises so far.
+- **Trust.** It grows when you talk (once a day), work their job beside them, bring them a meal, and help with their story. It falls when they catch you spying on them, or when you break something of theirs. Enough trust earns a promise from some people. Six keep theirs: Tamsin passes on kitchen gossip when you have cooked beside her, Ewan sharpens your tools so every job takes fewer strokes, Bram shows you the day's resin tree, Mara shows you how she runs her zone, Ivo shows you a trick or two for out in the maze, and Pell shares her forecast, the moves for the nights ahead, once the story brings it (see [The map's stages](#the-maps-stages)). The others, such as Juno's remedy, are promises so far.
+- **Memories.** Everyone but you has lost something of theirs out in the maze: a whistle, a helmet, a compass. Once you have made your first run and someone knows you, they ask you to look for theirs, and a mission card says what it is and which landmark it lies near. Bring it back and they remember what they did outside, and can do it again: Lio can drive, Kit can climb, Fen can read tracks, and Bram's and Cass's axes break wooden gates and fences. They trust you more for it, too.
 - **Duties.** Until you become a wayfinder, the duty board names your job each morning: farming or woodcutting with Bram, cooking, healing, building, or herding the goats. A duty is a few short, hands-on tasks, each one to three minutes long, shown on a task panel: hold to pick a crop or chop a trunk, press in time to dig or hammer, carry seed, water, logs and herbs from one place to another. Work near the person whose job it is and they come to trust you. The fields grow over the days: till a bed, sow it, water it, and after three watered dawns it is ready to pick. Some days someone gets hurt at work and lies at the healer's until a bandage gets them up.
 - **The Today card** says what to do now. For Earn your place it points at the nearest person you have not yet worked beside, and says what their work is. When the day asks nothing more, it lists what there is to do: a meal that is on, someone hurt at the healer's, the people you have not talked to today, the fire at dusk, sleep at night. Work cut off by nightfall can be done again the next day.
 - **Meals.** Cooking at the cookhouse turns crops into meals. Eat at the serving table at breakfast or supper, once a day, and tomorrow your sprint lasts half as long again. Or take a bowl and give it to someone.
@@ -40,8 +45,8 @@ Seventeen people live in the base when you arrive, the last of them Hollis, the 
 - **The whisperers.** Three people meet in secret each day, somewhere with cover nearby. If they see you near, they break it up and walk off. If they catch you creeping up on them, they trust you less.
 - **The dusk count.** From day 2, everyone comes to the fire at dusk and Rook counts them: you and everyone who has come, eighteen at first, then nineteen, then twenty. A missing name is said aloud once.
 - **Wrecks.** The maze swallows wrecks as well as people: buses, boats and planes. Every seventh day one comes down in the maze overnight, and Rook and Ewan bring in seeds, cloth and herbs for the stores.
-- **The newcomers.** Twice in a long game the maze swallows someone new: Tove on day 18 and Arlo on day 34, or each sooner if the story moves faster. The night before, they lie out in the maze beyond a gate and cry out. At dawn a wayfinder finds them at the gate, and you are the one who greets them. Reach one yourself first, out in the maze, and that is an ending of its own, ending 17: its card plays, the endings book keeps it, and the game goes back to the dawn before, with no catch counted.
-- **The People tab** in the journal lists everyone you have met: what they do, how far they trust you, and what that trust has unlocked.
+- **The newcomers.** Twice in a long game the maze swallows someone new: Tove on day 18 and Arlo on day 34, or each sooner if the story moves faster. The night before, they lie out in the maze beyond a gate and cry out. At dawn a wayfinder finds them at the gate, and you are the one who greets them. Reach one yourself first, out in the maze, and that is an ending of its own, ending 17: the endings book keeps it, and the game goes on from the dawn before, with no catch counted (see [Endings](#endings)).
+- **The People tab** in the journal lists everyone you have met: what they do, how far they trust you, what that trust has unlocked, and what they have remembered.
 
 The story that runs through the base is told in [The story](#the-story).
 
@@ -61,7 +66,7 @@ Four of the people are wayfinders: Mara, Ivo, Cass and Oren. Each has a gate of 
 |---|---|---|
 | 0 | Before you pass the trial | No map. The journal's Map and Schedule tabs are locked, the pen is refused and there is no mini map. The Chart House board can still be read. |
 | 1 | After you pass the trial | The journal's Map tab with the wayfinders' chart, the Schedule tab, the mini map, and the locks drawn on the map. The pen works. |
-| 2 | Once you hold a forecast | The board and the Schedule tab read ahead: the coming night and three more after it. Pell gives it from day 22, once you carry a map, she trusts you enough and a matter out in the maze has been settled; the story can also hand you one earlier. |
+| 2 | Once you hold a forecast | The board and the Schedule tab read ahead: the coming night and three more after it. The story brings it. Bring Ivo home from the maze and you hold it at once. If he comes home hurt, take his map tube to Pell, and she gives you hers the next morning. |
 | 3 | Once the sealed door is open | The map outlines the sealed block. Nothing inside it is charted. |
 
 ### The schedule and its locks
@@ -89,7 +94,9 @@ From stage 1, with the journal shut, a small map sits in the top-right corner un
 
 You wake on your back in a corridor of the maze, outside the south gate, with no name and no memory. Cass finds you, as it is her gate, and calls Mara, who gets you up and walks you in. People stand watching from across the base, tools in their hands, until Rook puts his down and walks over to show you round and tell you the one custom of this place: the dusk count. At the first nightfall you hear the Husks scream, and Mara tells you why nobody goes out into the maze. If Rook's walk round the base is cut short, by dusk or by walking off, he offers it again on a later day when you go up to him. The days that follow are work and trust. Try to walk out of a gate and two of the people step in front of you and turn you back, in words that change each time.
 
-Then comes Mara's course, the wayfinder trial, and with it a name: at full sprint you hit a wall, a memory flashes, and your own name comes back. You type it yourself, with a suggestion filled in, and everyone in the base welcomes you by it. From there on the story goes further, out into the maze and into the secrets the base keeps. One day Ivo is late back from the maze and you go out for him. He never dies out there: if it goes wrong he comes home badly hurt, and his map tube lies where he fell, for you to bring home by day. This page leaves the rest there. Every short movie can be skipped by holding Space or Esc (or the Skip button on touch). The journal's Missions tab, beside People, lists what to do next, and its Pages tab keeps each page you collect.
+Then comes Mara's course, the wayfinder trial, and with it a name: at full sprint you hit a wall, a memory flashes, and your own name comes back. You type it yourself, with a suggestion filled in, and everyone in the base welcomes you by it. From there on the story goes further, out into the maze and into the secrets the base keeps. One day Ivo is late back from the maze and you go out for him. He never dies out there: if it goes wrong he comes home badly hurt, and his map tube lies where he fell, for you to bring home by day. This page leaves the rest there.
+
+The story has four chapters: Waking, Remembering, The exit and The bullets. Every short movie can be skipped by holding Space or Esc (or the Skip button on touch). The mission board and the journal's Missions tab list what to do next (see [Missions](#missions)), and the journal's Pages tab keeps each page you collect.
 
 ## How to play
 
@@ -97,14 +104,48 @@ Then comes Mara's course, the wayfinder trial, and with it a name: at full sprin
 - **Get back before dark, or hide.** You can stay out at night and hide behind the vines set into the walls, but you can only hold your breath for 12 seconds at a time. A Husk that sees you slip back in drags you out.
 - **Vaults.** Two vaults, dead ends behind doors, each hold a page. Each one opens only on certain nights, so going in means staying out after dark.
 - **Mark your map.** Once you have a map, press M, or tap Draw on the map, to draw on the journal map. Time stands still while you draw. Your marks stay where you put them when the walls move.
-- **Getting caught.** A Husk that catches you, or a vault that shuts with you inside, kills you. You wake at your last dawn save, so you lose at most a day.
+- **Getting caught.** A Husk that catches you, or a vault that shuts with you inside, kills you. Dying is an ending too, ending 10. The endings book keeps it, and play goes on from your last dawn save, so you lose at most a day.
 - **Escape.** The six pages spell the code for the panel on the way out, one glyph each, in page order. How you get there is left to the story.
+- **The gun.** The wayfinders keep it in a box by the Chart House door, locked with a password of five letters. Their rule is that it comes out only once the way out is found. When you hold it, a ring in the middle of the screen is your aim, the HUD counts the bullets left, and it names whose Husk, or who, the ring is on. There are twenty bullets and no more, and every shot is a choice.
+- **The truck.** Once Lio remembers, a mission sends you for the two parts the old truck needs. With both fitted, he and Ewan have it running by the next morning. At first only Lio drives: ask him for a ride, then push forward and look where you want to go, and he takes you there. Later he gives you a driving lesson, round three posts and back, and after that you can drive it yourself. The truck stays inside the base. It does not fit through a base gate: drive it into one and it wedges there with you on the maze side, and nobody opens a gate for you before dawn, so the night finds you outside. Lio won't drive at night.
+- **Breaking things.** The pen's gate and fences, the doors of the base's buildings, and a swallowed wreck out in the maze can be broken. Press E (Use) at one to strike it, a few times over. If Bram or Cass is near and remembers their axe, E asks them to break a gate or a fence for you. The truck goes through the pen's gate and fences, and through doors. Whoever's place it was trusts you less, and so does anyone else who saw. A wreck costs you nothing. Ewan mends one broken thing in the base each dawn, for a log from the stores. The big stone walls never break.
+
+## Missions
+
+- **The mission board.** Read the duty board (E, or Use) and the mission board opens: any warnings, the one main mission, up to three requests from people, and what today and tonight ask of you. A card says what to do and where, and when it must be done if there is a time for it, with one to five stars for how hard it is. The clock stops while you read it. E or Esc puts it away, and so does its Close button.
+- **Pin.** The Pin button on a card keeps that mission on the HUD, with the way to it. The journal's Missions tab has the same cards and the same button, and lists the missions you have done.
+- **A failure is a mission too.** When a mission goes wrong, it opens a mission of its own instead of a dead end. No ending, failure or choice leaves the way out beyond reach.
+- **Hidden missions** are feats the game does not ask for. Each shows as `???` with a hint in the Missions tab until you do it.
+
+## Endings
+
+There are twenty endings: five standard, five hard, five bad, four hidden and one true ending. Each has its own trigger, and each reveals one secret. The first time you reach an ending, its short movie plays. After that it is a short card.
+
+What happens next depends on the ending:
+
+- **Most endings**, dying among them, go on from the dawn before, so you keep playing and can look for more.
+- **The endings at the exit** keep your save and offer Try the exit again, so one run can find more than one of them.
+- **A few endings** end the run. After your first ending at the exit or of this kind, New Game lets you pick which of the four chapters to start in.
+
+Some endings need others first. The book says which, and what each one opens.
+
+### The endings book
+
+The book lists all twenty. An ending you have found shows its name, its kind, the day you first found it, how you reached it, the secret it revealed, which endings it needed first and which it opens. One you have not found is a blank, with only its number and kind.
+
+- It is the journal's Endings tab, and Endings on the title screen.
+- There is one book for each browser, kept apart from the three save slots, so a New Game never clears it.
+- Export save writes the book into the file, and Import adds the file's endings to the book. Nothing in the book is ever lost that way.
+
+## Content notice
+
+The game contains violence, including people being shot. It also deals with suicide, which is never shown on screen. A notice says so before the title screen, the first time the game is opened in a browser, and Content notice at the foot of the title screen shows it again.
 
 ## Saving
 
-There are three save slots. A New Game saves its start in the slot you pick, and the game saves again at every dawn. A save keeps the people too: how far each one trusts you, what you have done, the stores and the fields, and it keeps the story: your name and which missions are done. Continue picks up from that slot's last save, and a death reloads it. New Game or Import over a filled slot needs a second tap, so a long game is never replaced by accident. A slot whose save can't be read says so, and is never emptied on its own: it too needs the second tap.
+There are three save slots. A New Game saves its start in the slot you pick, and the game saves again at every dawn. A save keeps the people too: how far each one trusts you, what you have done, the stores and the fields, and it keeps the story: your name and which missions are done. Continue picks up from that slot's last save, and a death, or any ending that goes on from the dawn before, reloads it. New Game or Import over a filled slot needs a second tap, so a long game is never replaced by accident. A slot whose save can't be read says so, and is never emptied on its own: it too needs the second tap.
 
-Export save, in the pause menu, downloads the run as a file, and Import on the title screen brings it back, so a browser clearing its storage can't wipe a long game. If the browser refuses to save (a private window, or full storage), the game says so once, so you can export the run instead. Escaping empties the slot. A save or export from before the people came still loads at its own day, with everyone's trust, the stores and the fields as they are at the start of a new game. A save keeps your pass on the wayfinder trial, your best time and your forecast; the wayfinders' chart is worked out again from the seed and the days, never stored. A save from before the wayfinders still loads, with no map until you pass the trial. A save from before the game took its new name loads too: an Ivo lost in it comes home alive and hurt, and a newcomer already due is in the base. Saves from before the bigger maze can't be continued.
+Export save, in the pause menu, downloads the run as a file, and Import on the title screen brings it back, so a browser clearing its storage can't wipe a long game. If the browser refuses to save (a private window, or full storage), the game says so once, so you can export the run instead. An ending at the exit keeps the slot, so you can try the exit again. An ending that ends the run empties it. The endings book is not in any slot (see [The endings book](#the-endings-book)). A save or export from before the people came still loads at its own day, with everyone's trust, the stores and the fields as they are at the start of a new game. A save keeps your pass on the wayfinder trial, your best time and your forecast; the wayfinders' chart is worked out again from the seed and the days, never stored. A save from before the wayfinders still loads, with no map until you pass the trial. A save from before the game took its new name loads too: an Ivo lost in it comes home alive and hurt, and a newcomer already due is in the base. Saves from before the bigger maze can't be continued.
 
 ## Controls
 
@@ -115,23 +156,29 @@ Export save, in the pause menu, downloads the run as a file, and Import on the t
 | W A S D | Thumb on the left half | Move |
 | Shift (hold) | Push the stick to the edge | Sprint while the stamina bar lasts. Shift also stands you up from a crouch. On touch a crouched player stays crouched at full tilt, and only Stand stands you up |
 | C | Crouch (then Stand) | Crouch or stand up |
-| E | Use | Use what you face: talk, read a board, work at your duty, eat or take a bowl, start the wayfinder trial, take a page, hide or step out, sleep, open a door or the exit panel. Also carry and set things down, and swing what you hold |
+| E | Use | Use what you face: talk, read a board, work at your duty, eat or take a bowl, start the wayfinder trial, take a page, hide or step out, sleep, open a door or the exit panel. Also carry and set things down, swing what you hold, break a gate, a fence or a door, and get into or out of the truck |
 | Space or Esc (hold) | Hold the Skip button | Skip a short movie. Hold for half a second, so a stray press does not skip it |
 | E (hold) | Use (hold) | A duty step that asks you to hold, such as picking a crop |
 | E (to the beat) | Use (to the beat) | A duty step that asks for a beat, such as digging: press as the dot on the task panel lights |
 | 1–4 or click | Tap a reply | Pick a reply in a talk |
 | Esc (in a talk) | × on the talk panel | Walk away from a talk with nothing said |
 | F | Lantern | Lantern on or off (dusk and night). You see further, but Husks see you from further too |
-| Tab or J | Journal | Open or close the journal (Map, Schedule, Pages, Code, People, Missions). The game keeps running while it is open. Map and Schedule open once you have passed the wayfinder trial |
-| Q | Tap a tab | Next journal tab |
+| Tab or J | Journal | Open or close the journal. It has seven tabs: Map, Schedule, Pages, Code, People, Missions and Endings. The game keeps running while it is open. Map and Schedule open once you have passed the wayfinder trial |
+| Q | Tap a tab | Next journal tab: Map, then Schedule, Pages, Code, People, Missions and Endings, then round to Map again |
 | none | Tap the mini map | Open the journal on the map (touch only) |
 | M | Draw (on the Map tab) | Draw on the map, with time stopped. Needs a map |
 | Wheel | Pinch, or + and − beside the map | Zoom the map |
+| Wheel (on the Endings tab) | Drag the list | Scroll the endings book, once it holds more than the tab can show |
+| T (on the Missions tab) | Pin, on a card | Pin the marked card: it stays on screen while you play, with an arrow to its place. The wheel moves the mark from card to card, and past the last card it scrolls on to the done and the hidden missions (on touch, drag the list) |
 | R | Centre on the map | Centre the map on you |
 | Right-drag (while drawing) | Drag (two fingers while drawing) | Move the map |
 | Esc (any other time) | Pause | Pause. While you draw on the map, Esc also ends the pen |
+| Mouse, then click | Drag to aim, then Fire | The gun, while you hold it: aim with the ring in the middle of the screen, and fire one bullet. On touch, only Fire, Use, Journal and Pause are up while you hold it |
+| Type the letters, then Enter | Tap the letters, then Key it | Key five letters into the box's keypad. Backspace takes one back, and Esc (or Step away) leaves it |
+| W and S, A and D (in the truck) | Thumb on the left half | Drive the truck, once Lio has taught you: forward and brake or reverse, and steer left and right. E (Use) gets you out |
+| W or S, with the mouse (as Lio drives) | Both thumbs | Tell Lio to go, or to back up: hold W or S, or push the left thumb forward or pull it back. He steers the way you look, so turn your view to turn the truck |
 
-Settings lists every control in tables grouped by what you are doing (moving, talking, working, the journal and map, missions, the night), and has volume, look sensitivity, invert Y and a Graphics setting (Auto, High or Low).
+Settings lists the everyday controls in tables grouped by what you are doing (moving, talking, working, the journal and map, missions, the night), and a table each for the map pen, the exit panel, the truck, the box's keypad and the gun. It also has look sensitivity, invert Y, the guide trail, the master and music volume, and Graphics: Auto, or Low, Medium, High or Ultra, or your own choice of each setting. The first time it starts, the game tests your computer and picks one for you.
 
 ## Run it yourself
 
@@ -174,7 +221,7 @@ npm run build && npx wrangler@4.162.0 deploy
 
 Add these to the address:
 
-- `?debug=1` turns on the debug overlay and its keys: Alt+1, Alt+2 and Alt+3 set time to ×1, ×10 or ×60 (the plain digits pick replies), N jumps to the next wall wave, Alt+D to the next dawn, P grants every page, O opens the sealed door, Alt+R shows the pages, the exit and the vaults on the overlay, Alt+M reveals the journal map, G is god mode, Alt+P keeps everyone in the base all day, H brings a Husk out of the nearest burrow, K plays a Husk scream, and Alt+V mutes the sound. For the wayfinders: Alt+T passes the wayfinder trial today (the map now, a wayfinder from tomorrow), Alt+Y gives the full forecast, and Alt+L takes one wayfinder out for good (Ivo; off the rota from tomorrow). For the story: Alt+C plays the next scene and Alt+X marks the next open mission done, which steps the story along. Settings lists them too.
+- `?debug=1` turns on the debug overlay and its keys: Alt+1, Alt+2 and Alt+3 set time to ×1, ×10 or ×60 (the plain digits pick replies), N jumps to the next wall wave, Alt+D to the next dawn, B jumps to the time the wayfinders next come back (the music speeds up), P grants every page, O opens the sealed door, Alt+R shows the pages, the exit and the vaults on the overlay, Alt+M reveals the journal map, G is god mode, Alt+P keeps everyone in the base all day, H brings a Husk out of the nearest burrow, K plays a Husk scream, and Alt+V mutes the sound. For the wayfinders: Alt+T passes the wayfinder trial today (the map now, a wayfinder from tomorrow), Alt+Y gives the full forecast, and Alt+L takes one wayfinder out for good (Ivo; off the rota from tomorrow). For the story: Alt+C plays the next scene and Alt+X marks the next open mission done, which steps the story along. Settings lists them too.
 - `?touch=1` uses the touch controls on a desktop.
 
 ### Testing notes

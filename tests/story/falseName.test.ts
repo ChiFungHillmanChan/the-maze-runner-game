@@ -13,7 +13,7 @@ import type { HuskView, PropView, StageCall, StoryCtx, StoryCue, StoryInput, Sto
 import type { EndingsBook } from '../../src/story/book';
 import { falseNameBeat } from '../../src/story/beats/falseName';
 import {
-  CALL_PAUSE, FIRST_CLUE, HUSK_HEAR, HUSK_WORDS, JACKET_AT, JACKET_REACH, JACKET_TEXT, foundToast,
+  CALL_PAUSE, FIRST_CLUE, HUSK_HEAR, HUSK_WORDS, JACKET_AT, JACKET_REACH, JACKET_TEXT, cluesFound, foundToast, keptPassword,
 } from '../../src/story/falseName';
 import { newStory, type StorySave } from '../../src/story/state';
 
@@ -282,6 +282,32 @@ describe('any two clues (Review Focus 2)', () => {
     expect(out.stage).toEqual([]);
     for (let i = 0; i < 4; i++) expect(r.step(byMara).cues).toEqual([]);
     expect(flagsOf(r)['clue.call']).toBeUndefined();
+  });
+});
+
+// SL-9: the password was told once, in a toast, and kept nowhere. Once the card is done the journal keeps the same
+// line (game/story hands it over with the fragments overheard), so it can be read again; never before that.
+describe('the password can be read again (SL-9)', () => {
+  test('kept once the card is done, word for word as it was told; with no clue or one clue, nothing', () => {
+    const r = rig();
+    const kept = () => keptPassword(flagsOf(r), r.story.name);
+    expect(kept()).toEqual([]);
+    r.step(byMara, { phase: 'night', husks: nearHusk(2) });
+    expect(cluesFound(flagsOf(r))).toBe(1);
+    expect(kept()).toEqual([]);
+    const told = r.step(JACKET_AT, { inputs: [readJacket] }).cues.find((q) => q.kind === 'toast');
+    expect(told).toEqual({ kind: 'toast', text: FOUND_SAM });
+    expect(kept()).toEqual([FOUND_SAM]);
+    // It stays: no later step takes it away.
+    for (let i = 0; i < 5; i++) r.step(byMara);
+    expect(kept()).toEqual([FOUND_SAM]);
+  });
+
+  test("the card's own flag decides: clue flags alone keep nothing, and the line is the player's own password", () => {
+    expect(keptPassword({ 'clue.husk': 3, 'clue.jacket': 3, 'clue.call': 3 }, 'Sam')).toEqual([]);
+    expect(keptPassword({}, 'Sam')).toEqual([]);
+    expect(keptPassword({ 'm.falsename': 3 }, 'Sam')).toEqual([FOUND_SAM]);
+    expect(keptPassword({ 'm.falsename': 3 }, 'Wren')).toEqual([foundToast('Wren')]);
   });
 });
 

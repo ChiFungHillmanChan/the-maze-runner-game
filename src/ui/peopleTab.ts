@@ -1,4 +1,5 @@
 import { CAST, type NpcId } from '../people/cast';
+import { HUSK_HOLDS, type HuskOwner } from '../people/husks';
 import { arrived } from '../people/lives';
 import { SPECIALS, TRUST_WORDS, hasFlag, trustLevel, type PeopleState } from '../people/state';
 import { remembers } from '../story/ids';
@@ -7,6 +8,9 @@ import { memoryDef } from '../story/memories';
 // The journal's People tab (spec §12): everyone the newcomer has met, with their duty, how far they trust the
 // newcomer, the special that trust has unlocked, and what they remember once their memory is back (stage 5). The rows
 // are worked out here, apart from the DOM, so a test can read them.
+// A card also shows what its person's Husk held (spec 6.2, people/husks HUSK_HOLDS) once that Husk has been shot at the
+// exit in any game: the endings book keeps whose were (`freed`), so a New Game does not forget it. Your own has a card
+// of its own, last.
 
 /** One row of the People tab. */
 export interface PeopleRow {
@@ -53,10 +57,28 @@ const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
 /** The letter on a card's disc: the name's first letter, upper case ('' for a name with none). */
 export const personInitial = (name: string): string => name.match(/\p{L}/u)?.[0].toUpperCase() ?? '';
 
-/** The tab's contents: a card per row, led by the person's initial on a disc, or a line saying nobody is met yet. */
-export function peopleCards(doc: Document, rows: readonly PeopleRow[]): HTMLElement[] {
-  if (rows.length === 0) return [div(doc, 'journal-empty', 'Nobody yet. Walk up to someone and talk to them.')];
-  return rows.map((r) => {
+/** What `who`'s Husk held, as a card shows it: their own words, in quotation marks. */
+export const heldLine = (who: HuskOwner): string => `“${HUSK_HOLDS[who]}”`;
+
+/** Your own card: a disc and a name as any other's, and what your own Husk held. */
+function ownCard(doc: Document): HTMLElement {
+  const card = div(doc, 'journal-person journal-person-you');
+  const disc = card.appendChild(div(doc, 'journal-person-initial', personInitial('You')));
+  disc.setAttribute('aria-hidden', 'true');
+  card.appendChild(div(doc, 'journal-person-head')).append(div(doc, 'journal-person-name', 'You'));
+  card.append(div(doc, 'journal-person-special journal-person-held', heldLine('you')));
+  return card;
+}
+
+/**
+ * The tab's contents: a card per row, led by the person's initial on a disc, or a line saying nobody is met yet.
+ * `freed` is whose Husks have been shot at the exit in any game (the endings book's): each of their cards ends with
+ * what theirs held, and yours, once it is among them, has a card of its own after everyone's.
+ */
+export function peopleCards(doc: Document, rows: readonly PeopleRow[], freed: readonly HuskOwner[] = []): HTMLElement[] {
+  const own = freed.includes('you') ? [ownCard(doc)] : [];
+  if (rows.length === 0) return [div(doc, 'journal-empty', 'Nobody yet. Walk up to someone and talk to them.'), ...own];
+  const cards = rows.map((r) => {
     const card = div(doc, 'journal-person');
     const disc = card.appendChild(div(doc, 'journal-person-initial', personInitial(r.name)));
     disc.setAttribute('aria-hidden', 'true'); // the name beside it says it
@@ -69,6 +91,8 @@ export function peopleCards(doc: Document, rows: readonly PeopleRow[]): HTMLElem
     trust.append(div(doc, 'journal-person-word', r.trust));
     if (r.special) card.append(div(doc, 'journal-person-special', r.special));
     if (r.remembered) card.append(div(doc, 'journal-person-special journal-person-memory', r.remembered));
+    if (freed.includes(r.id)) card.append(div(doc, 'journal-person-special journal-person-held', heldLine(r.id)));
     return card;
   });
+  return [...cards, ...own];
 }

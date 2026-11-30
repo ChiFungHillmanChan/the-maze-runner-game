@@ -26,10 +26,12 @@ export const ROOK: Script = {
     { when: { notFlag: 'met.rook' }, node: 'intro' },
     { when: { notFlag: 'rook.rules' }, node: 'rules' },
     // The council, from the morning after the code and the box are both done (stage 6): Act 4, which is exactly when the
-    // council's mission opens (actFor reads its needs, `code` and `box`), at any hour, since the fire is at dusk. Read as
-    // the act rather than as the two missions and a day: a day range makes the script's walk ten times longer, and two
-    // more flags are no room it has.
-    { when: { act: [4], notFlag: 'rook.council' }, node: 'councilOffer' },
+    // council's mission opens (actFor reads its needs, `code` and `box`). He calls it at the evening fire, as its card
+    // says: at dusk and into the night, when the four wayfinders are home to say their part. Before then he says to come
+    // to the fire at dusk, and calls nothing. Read as the act rather than as the two missions and a day: a day range
+    // makes the script's walk ten times longer, and two more flags are no room it has.
+    { when: { act: [4], notFlag: 'rook.council', phase: ['dusk', 'night'] }, node: 'councilOffer' },
+    { when: { act: [4], notFlag: 'rook.council' }, node: 'councilLater' },
     // Once it has been called: the choice of the night (tomorrow only), then the word that it is set.
     { when: { flag: 'council.tomorrow' }, node: 'settled' },
     { when: { flag: 'rook.council' }, node: 'choice' },
@@ -187,7 +189,7 @@ export const ROOK: Script = {
       ]),
     },
     ivoWell: {
-      lines: ["Bruised, hungry, and not to be told to rest. So: himself. Juno has him by the fire where she can watch him."],
+      lines: ["Bruised, hungry, and not to be told to rest. So: himself. Juno wants him by the fire where she can watch him."],
       replies: [
         { text: "That's a relief.", next: 'end' },
         { text: "I'll look in on him.", next: 'end' },
@@ -201,7 +203,7 @@ export const ROOK: Script = {
       ],
     },
     ivoLost: {
-      lines: ["They found Ivo at his gate at dawn, in a bad way. Juno has him. Last night his name went unanswered at the count. Tonight it won't."],
+      lines: ["They found Ivo at his gate at dawn, in a bad way. Juno took him in. For one night his name went unanswered at the count. Only the one."],
       replies: once('rook.ivo', [
         { text: "I'm sorry, Rook.", next: 'sorry' },
         { text: 'Could I have done more?', next: 'more' },
@@ -328,6 +330,18 @@ export const ROOK: Script = {
         { text: 'Yes. Call them.', next: 'end', effects: [{ flag: 'rook.council' }] },
         { text: 'Why everyone?', next: 'whyAll' },
         { text: 'Not yet.', next: 'end' },
+      ],
+    },
+    // By day, and at dawn: the wayfinders are out past the gates, or not yet up. The council waits for the evening fire.
+    councilLater: {
+      lines: [
+        'You found the door, {name}. And the box is open.',
+        'Then we decide it at the fire, all of us, with the four wayfinders home.',
+        'Come to the fire at dusk, when the bell goes. I will call them then.',
+      ],
+      replies: [
+        { text: "I'll be there.", next: 'end' },
+        { text: 'At dusk, then.', next: 'end' },
       ],
     },
     whyAll: {

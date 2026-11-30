@@ -261,17 +261,21 @@ test('the story meter writes only on change, and a label holding a bar is kept w
   expect([writes, transform]).toEqual([2, 'scaleX(0.750)']);
 });
 
-test('the pinned mission shows on one line under the Today card, with its where line when there is one', () => {
+test('the pinned mission shows on one line under the Today card: its title, then where it is when there is a where, each in its own part (UI-9)', () => {
   const { hud, root } = built();
   const pin = root.find('hud-pin')!;
+  const title = root.find('hud-pin-text')!, where = root.find('hud-pin-where')!;
+  expect(pin.kids).toEqual([title, where]);
   // No pin given: hidden.
   hud.update(state(null));
   expect(pin.hidden).toBe(true);
   hud.update({ ...state(null), pin: { text: '★★★ Late from the maze', where: "↗ Ivo's cache · 40 m" } });
   expect(pin.hidden).toBe(false);
-  expect(pin.textContent).toBe("★★★ Late from the maze · ↗ Ivo's cache · 40 m");
+  // Read together they are the one line, `★★★ Late from the maze · ↗ Ivo's cache · 40 m`; apart, so that the stylesheet
+  // cuts only the title short and the direction marker is always read (hudLayout.test.ts).
+  expect([pin.textContent, title.textContent, where.textContent, where.hidden]).toEqual(['', '★★★ Late from the maze', " · ↗ Ivo's cache · 40 m", false]);
   hud.update({ ...state(null), pin: { text: '★★★ Late from the maze', where: null } });
-  expect(pin.textContent).toBe('★★★ Late from the maze');
+  expect([title.textContent, where.textContent, where.hidden]).toEqual(['★★★ Late from the maze', '', true]);
   expect(pin.hidden).toBe(false);
   hud.update({ ...state(null), pin: null });
   expect(pin.hidden).toBe(true);

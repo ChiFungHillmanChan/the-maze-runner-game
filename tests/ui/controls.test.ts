@@ -1,10 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
+import { controlsShown } from '../../src/game/touch';
+import { nextSpeed } from '../../src/game/truckDrive';
+import { BACK, KEYPAD_LENGTH, KEY_IT, STEP_AWAY, keypadKey } from '../../src/ui/boxKeypad';
 import {
-  CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, KEY_GROUPS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, TOUCH_GROUPS, capKind, debugRequested, groupOf,
+  CONTROLS_LINE, DEBUG_CONTROLS, GAME_CONTROLS, GUN_CONTROLS, KEYPAD_CONTROLS, KEY_GROUPS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, TOUCH_GROUPS,
+  TOUCH_GUN_CONTROLS, TOUCH_KEYPAD_CONTROLS, TOUCH_TRUCK_CONTROLS, TRUCK_CONTROLS, capKind, debugRequested, groupOf,
   type KeyGroup,
 } from '../../src/ui/controls';
+import { FIRE_HINT } from '../../src/ui/gunHud';
 import { skipLabel } from '../../src/ui/cutscene';
+import { TABS, TAB_NAMES } from '../../src/ui/journal';
 import { keyGroups } from '../../src/ui/menus';
 
 test('the one-line reminder under the menus is built from the full list and reads as before', () => {
@@ -83,7 +89,10 @@ test('a duty step to the beat has its own row after the cookhouse: press as the 
 });
 
 test('settings shows the debug keys only with ?debug=1', () => {
-  const titles = ['Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'Game', 'Map pen', 'At the exit panel'];
+  const titles = [
+    'Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'Game', 'Map pen', 'At the exit panel',
+    'In the truck', "At the box's keypad", 'With the gun',
+  ];
   expect(keyGroups(false).map((g) => g.title)).toEqual(titles);
   expect(keyGroups(true).map((g) => g.title)).toEqual([...titles, 'Debug keys (?debug=1)']);
   expect(keyGroups(true).at(-1)!.rows).toHaveLength(Object.keys(DEBUG_CONTROLS).length);
@@ -105,9 +114,29 @@ test('every debug key the game registers is in the list the settings show, and n
   expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+T': 'pass the wayfinder trial', 'Alt+Y': 'the full forecast', 'Alt+L': 'lose Ivo for good' });
 });
 
-test('the journal map zooms with the wheel and R centres it', () => {
-  expect(GAME_CONTROLS).toContainEqual({ keys: 'Wheel', action: 'Zoom the map' });
+test('the journal map zooms with the wheel and R centres it, and the wheel scrolls the endings book', () => {
+  expect(GAME_CONTROLS).toContainEqual({ keys: 'Wheel', action: 'Zoom the map. On the Endings tab, scroll the book' });
+  const journal = keyGroups(false).find((g) => g.title === 'Journal and map')!;
+  expect(journal.rows).toContainEqual({ caps: ['Wheel'], title: 'Zoom the map', detail: 'On the Endings tab it scrolls the book.', of: ['Wheel'] });
   expect(GAME_CONTROLS).toContainEqual({ keys: 'R', action: 'Centre the map' });
+});
+
+test("the Missions tab's Pin key is listed, in one row that names the wheel too: T pins the marked card (UI-2)", () => {
+  expect(GAME_CONTROLS).toContainEqual({
+    keys: 'T', action: 'On the Missions tab, pin the marked card: it stays on screen while you play, with an arrow to its place. The wheel moves the mark from card to card',
+  });
+  const missions = keyGroups(false).find((g) => g.title === 'Missions')!;
+  expect(missions.rows).toContainEqual({
+    caps: ['T'], how: 'on the Missions tab', title: 'Pin the marked card',
+    detail: 'It stays on screen while you play, with an arrow to its place. The wheel moves the mark from card to card.', of: ['T'],
+  });
+  // One row for the tab's keys in each list, so the lists' other rows are left as they were.
+  expect(GAME_CONTROLS.filter((c) => /Missions tab/.test(c.action))).toHaveLength(1);
+  expect(GAME_CONTROLS.map((c) => c.keys)).not.toContain('Wheel (missions)');
+  // T and not P: P is the debug overlay's, and no plain debug key takes a letter the game uses (ruling R12).
+  expect(GAME_CONTROLS.filter((c) => c.keys.split(/[ /]+/).includes('T'))).toHaveLength(1);
+  expect(Object.keys(DEBUG_CONTROLS)).not.toContain('T');
+  expect(Object.keys(DEBUG_CONTROLS)).toContain('P');
 });
 
 test('no plain debug key takes a letter the game uses: the debug reveal is Alt+R, so R centres the map (ruling R12)', () => {
@@ -126,7 +155,7 @@ test('digits are free for replies: the debug time keys are Alt+1..3', () => {
   expect(row('J')!.action).toMatch(/journal/i);
   expect(row('1–4 or click')!.action).toMatch(/reply/i);
   expect(row('E')!.action).toMatch(/talk to someone/);
-  expect(row('Q')!.action).toBe('Next journal tab: Map, then Schedule, then Pages, then Code, then People, then Missions');
+  expect(row('Q')!.action).toBe('Next journal tab: Map, then Schedule, then Pages, then Code, then People, then Missions, then Endings');
   expect(TOUCH_CONTROLS.find((c) => c.keys === 'Tap a reply')!.action).toMatch(/reply/i);
   expect(TOUCH_CONTROLS.find((c) => c.keys === 'Use')!.action).toMatch(/talk to someone/);
 });
@@ -241,5 +270,137 @@ describe('the Settings tables', () => {
     for (const k of ['W', 'E', 'Esc', 'Tab', 'Shift', 'Space', '1–4', 'Alt', 'F1']) expect(capKind(k)).toBe('key');
     for (const g of ['Mouse', 'Wheel', 'Click', 'Right-drag', 'Left thumb', 'Right thumb', 'Pinch', 'drag', 'Tap a reply', 'Mini map']) expect(capKind(g)).toBe('gesture');
     for (const b of ['Use', 'Crouch', 'Journal', 'Lantern', 'Pause', 'Skip', 'Pen', 'Done', '×']) expect(capKind(b)).toBe('button');
+    // The late tables' caps (W-1): the keypad's keys, a drag and a tap, and the buttons a panel or the glass shows.
+    for (const k of ['A–Z', 'Enter', 'Backspace']) expect(capKind(k)).toBe('key');
+    for (const g of ['Drag', 'Tap a letter']) expect(capKind(g)).toBe('gesture');
+    for (const b of ['Fire', 'Pin', BACK, KEY_IT, STEP_AWAY]) expect(capKind(b)).toBe('button');
+  });
+});
+
+test("the Q rows name all seven tabs in the journal's own order, and the missions' help names their tab (SP-10)", () => {
+  const names = TABS.map((t) => TAB_NAMES[t]);
+  expect(names).toHaveLength(7);
+  expect(GAME_CONTROLS.find((c) => c.keys === 'Q')!.action).toBe(`Next journal tab: ${names.join(', then ')}`);
+  const rows = [...KEY_GROUPS, ...TOUCH_GROUPS].flatMap((g) => g.rows);
+  const q = rows.find((r) => r.title === 'Next journal tab')!;
+  expect(q.detail).toBe(`${names[0]}, then ${names.slice(1, -1).join(', ')} and ${names[names.length - 1]}.`);
+  // W-2: the touch tab strip's rows name the same seven, in the same order, and so does the README's Q row.
+  const strip = `Tap a tab to turn to it: ${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}.`;
+  expect(TOUCH_CONTROLS.find((c) => c.keys === 'Journal')!.action).toBe(`Open or close the journal. ${strip} The game keeps running while it is open`);
+  expect(rows.find((r) => r.caps[0] === 'Journal' && r.title === 'Open or close the journal')!.detail).toBe(`${strip} The game keeps running while it is open.`);
+  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
+  expect(readme).toContain(`| Q | Tap a tab | Next journal tab: ${names[0]}, then ${names.slice(1, -1).join(', ')} and ${names[names.length - 1]}, then round to ${names[0]} again |`);
+  // Endings is the last tab now, so "the last tab" would send a player to the wrong one.
+  const missions = rows.filter((r) => r.title === 'See your missions');
+  expect(missions).toHaveLength(2);
+  for (const r of missions) {
+    expect(r.detail).toMatch(/^Your missions are on the journal's Missions tab\./);
+    expect(r.detail).not.toMatch(/last tab/);
+  }
+});
+
+describe('the controls a player meets late: the gun, the truck, the box keypad and the mission board (W-1)', () => {
+  const src = (path: string) => readFileSync(new URL(`../../src/${path}`, import.meta.url), 'utf8');
+  const action = (list: readonly { keys: string; action: string }[], keys: string) => list.find((c) => c.keys === keys)!.action;
+  const table = (touch: boolean, title: string) => keyGroups(false, touch).find((g) => g.title === title);
+
+  test('Settings has a table for each of the three, on a keyboard and on touch, after the exit panel and before the debug keys', () => {
+    const late = ['In the truck', "At the box's keypad", 'With the gun'];
+    expect(keyGroups(false).map((g) => g.title).slice(-3)).toEqual(late);
+    expect(keyGroups(false, true).map((g) => g.title).slice(-3)).toEqual(late);
+    expect(keyGroups(true).map((g) => g.title).slice(-4, -1)).toEqual(late);
+    expect(table(false, 'In the truck')).toEqual(groupOf('In the truck', TRUCK_CONTROLS));
+    expect(table(true, 'In the truck')).toEqual(groupOf('In the truck', TOUCH_TRUCK_CONTROLS));
+    expect(table(false, "At the box's keypad")).toEqual(groupOf("At the box's keypad", KEYPAD_CONTROLS));
+    expect(table(true, "At the box's keypad")).toEqual(groupOf("At the box's keypad", TOUCH_KEYPAD_CONTROLS));
+    expect(table(false, 'With the gun')).toEqual(groupOf('With the gun', GUN_CONTROLS));
+    expect(table(true, 'With the gun')).toEqual(groupOf('With the gun', TOUCH_GUN_CONTROLS));
+    for (const list of [TRUCK_CONTROLS, TOUCH_TRUCK_CONTROLS, KEYPAD_CONTROLS, TOUCH_KEYPAD_CONTROLS, GUN_CONTROLS, TOUCH_GUN_CONTROLS]) {
+      expect(new Set(list.map((c) => c.keys)).size).toBe(list.length);
+      for (const c of list) expect(c.action.length).toBeGreaterThan(8);
+    }
+  });
+
+  test('the gun: the mouse aims and a click fires one bullet; on touch a drag aims and the Fire button fires', () => {
+    expect(GUN_CONTROLS.map((c) => c.keys)).toEqual(['Mouse', 'Click']);
+    expect(TOUCH_GUN_CONTROLS.map((c) => c.keys)).toEqual(['Drag', 'Fire']);
+    for (const aim of [action(GUN_CONTROLS, 'Mouse'), action(TOUCH_GUN_CONTROLS, 'Drag')]) {
+      expect(aim).toMatch(/^Aim\. /);
+      expect(aim).toMatch(/The ring in the middle of the screen is where the shot goes, and the screen names whose Husk, or who, it is on/);
+      expect(aim).toMatch(/You stand still while you hold the gun$/); // the armed step turns the look and walks nobody
+    }
+    for (const fire of [action(GUN_CONTROLS, 'Click'), action(TOUCH_GUN_CONTROLS, 'Fire')]) expect(fire).toMatch(/^Fire one bullet\. The screen counts the bullets left/);
+    // The click is the gun HUD's own hint; the button is the one the glass shows, with the three that stay up beside it.
+    expect(FIRE_HINT).toBe('Click to fire');
+    expect(src('ui/touchControls.ts')).toContain("button('touch-fire', 'Fire', 'fire')");
+    expect(controlsShown(true, null, false, true)).toBe('aim');
+    expect(action(TOUCH_GUN_CONTROLS, 'Drag')).toMatch(/Drag anywhere off a button/);
+    expect(action(TOUCH_GUN_CONTROLS, 'Fire')).toMatch(/Only Fire, Use, Journal and Pause are up while you hold the gun$/);
+  });
+
+  test('the truck: E gets you in and out, W drives, S brakes and then backs up, A and D steer, and Lio goes where you look', () => {
+    expect(TRUCK_CONTROLS.map((c) => c.keys)).toEqual(['E (at the truck)', 'W', 'S', 'A or D', 'W or S (as Lio drives)', 'E (in the seat)']);
+    expect(TOUCH_TRUCK_CONTROLS.map((c) => c.keys)).toEqual(['Use (at the truck)', 'Left thumb', 'Left thumb (as Lio drives)', 'Use (in the seat)']);
+    // The drive's own rule: forward goes; back brakes a truck that rolls, to a stop, and from a stop it backs up.
+    expect(nextSpeed(0, 1, 1)).toBeGreaterThan(0);
+    expect(nextSpeed(5, -1, 0.1)).toBeLessThan(5);
+    expect(nextSpeed(5, -1, 10)).toBe(0);
+    expect(nextSpeed(0, -1, 1)).toBeLessThan(0);
+    expect(action(TRUCK_CONTROLS, 'W')).toBe('Drive forward');
+    expect(action(TRUCK_CONTROLS, 'S')).toBe('Brake. Held on once the truck has stopped, it backs up');
+    expect(action(TRUCK_CONTROLS, 'A or D')).toBe('Steer left or right');
+    expect(action(TOUCH_TRUCK_CONTROLS, 'Left thumb')).toBe('Drive. Push forward to go, and to the left or right to steer. Pull back to brake, and keep it back to back up');
+    // Getting in is the truck's own use, and until the lesson is passed it is Lio who drives, by day and near her.
+    for (const list of [TRUCK_CONTROLS, TOUCH_TRUCK_CONTROLS]) {
+      const [into, out] = [list[0].action, list[list.length - 1].action];
+      expect(into).toMatch(/^Get in\. Before Lio has taught you to drive, only he drives it: ask by day, while he is near the truck$/);
+      expect(out).toMatch(/^Get out\. /);
+      // Lio drives while you push forward, backs up while you pull back, and steers by your view.
+      expect(list[list.length - 2].action).toMatch(/^Tell Lio to go, or to back up.*He steers the way you look/);
+    }
+    for (const prompt of ['Get out', 'Ask Lio to drive', 'Ask Lio for a driving lesson', 'Drive the truck']) expect(src('game/truck.ts')).toContain(`prompt: '${prompt}'`);
+    expect(src('game/truck.ts')).toContain('fwd > LIO_STICK');
+    // The Crouch button is put away in the seat, and the Use button says Get out.
+    expect(action(TOUCH_TRUCK_CONTROLS, 'Use (in the seat)')).toMatch(/The button says Get out, and Crouch is put away while you sit in the truck$/);
+  });
+
+  test("the box's keypad: the letters, Backspace, Enter and Esc, each beside the pad's own button", () => {
+    expect(KEYPAD_LENGTH).toBe(5);
+    expect(KEYPAD_CONTROLS.map((c) => c.keys)).toEqual(['A–Z', `Backspace or ${BACK}`, `Enter or ${KEY_IT}`, `Esc or ${STEP_AWAY}`]);
+    expect(TOUCH_KEYPAD_CONTROLS.map((c) => c.keys)).toEqual(['Tap a letter', BACK, KEY_IT, STEP_AWAY]);
+    // What each key does on the open pad (keypadKey), and the row that says so.
+    expect(keypadKey('a', 'AB')).toMatchObject({ code: 'ABA', submit: null, cancel: false });
+    expect(action(KEYPAD_CONTROLS, 'A–Z')).toBe('Type a letter, five in all. You can click the letters on the pad instead');
+    expect(keypadKey('Backspace', 'AB').code).toBe('A');
+    expect(keypadKey('Enter', 'ABCDE').submit).toBe('ABCDE');
+    expect(keypadKey('Enter', 'ABCD').submit).toBeNull();
+    expect(keypadKey('Escape', 'AB').cancel).toBe(true);
+    const rows: [string, string, string][] = [
+      [`Backspace or ${BACK}`, BACK, 'Take the last letter back'],
+      [`Enter or ${KEY_IT}`, KEY_IT, 'Try the five letters. Nothing happens until all five are in'],
+      [`Esc or ${STEP_AWAY}`, STEP_AWAY, 'Leave the box as it is'],
+    ];
+    for (const [keys, tap, says] of rows) {
+      expect(action(KEYPAD_CONTROLS, keys)).toBe(says);
+      expect(action(TOUCH_KEYPAD_CONTROLS, tap)).toBe(says);
+    }
+    expect(action(TOUCH_KEYPAD_CONTROLS, 'Tap a letter')).toBe('Put it in the next cell, five in all');
+  });
+
+  test('the mission board leads the Missions table: read at the duty board, a card pinned, and put away', () => {
+    const missions = (groups: readonly KeyGroup[]) => groups.find((g) => g.title === 'Missions')!.rows;
+    const pin = { caps: ['Pin'], how: 'on a card', title: 'Pin a mission', detail: 'It stays on screen while you play, with an arrow to its place.' };
+    expect(missions(KEY_GROUPS).slice(0, 2)).toEqual([
+      { caps: ['E'], how: 'at the duty board', title: 'Read the mission board', detail: 'The clock stops while you read. E, Esc or its Close button puts it away.' },
+      pin,
+    ]);
+    expect(missions(TOUCH_GROUPS).slice(0, 2)).toEqual([
+      { caps: ['Use'], how: 'at the duty board', title: 'Read the mission board', detail: 'The clock stops while you read. Its Close button puts it away.' },
+      pin,
+    ]);
+    // The board's own two buttons; and in touch mode it holds the run as a menu does, with no button of the glass up.
+    expect(src('ui/missionBoard.ts')).toContain("'mission-board-close', 'Close'");
+    expect(src('ui/missionBoard.ts')).toContain("'mission-card-pin', 'Pin'");
+    expect(controlsShown(true, 'menu', false)).toBe('none');
   });
 });

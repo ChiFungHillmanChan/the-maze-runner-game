@@ -39,6 +39,15 @@
   display: none;
 }
 
+/* Nor is a scene told what to do next: the top-left stack (the clock chip, the Today card, the pin and the chips and
+   task panel under them) is put away while one plays, and is back when it ends. Left up, the bar covered the stack's
+   top and cut the card in half below it (the overlay draws over the HUD, and its bars are 12% of the height: on a
+   320px phone that is 38px, 8px short of the clock chip's foot). The compass and the pages chip lie wholly under the
+   bar. A say line in play keeps the stack, as it keeps the crosshair. */
+.game-ui:has(> .cutscene.filming:not([hidden])) > .hud-stack-tl {
+  display: none;
+}
+
 /* The black a scene that ended faded leaves over the world as it clears (game/cutscene HANDBACK_FADE): over the
    cutscene overlay (z 18), so a scene starting under it fades up too, and under the blackout's veil (z 20). */
 .cutscene-handback {

@@ -1,5 +1,6 @@
 import { CONFIG } from '../../config';
-import type { Effect, Script } from '../talk';
+import { mission } from '../../story/ids';
+import type { Cond, Effect, Script } from '../talk';
 
 // Mara, the lead wayfinder (spec §6.2): blunt, and she respects only speed and nerve. She is out through the north gate
 // from breakfast until the wayfinders come home. The common set, plus the one question she asks everyone new: how fast
@@ -15,6 +16,10 @@ const step = (n: 2 | 3 | 4): Effect[] => [{ flag: `story.mara.${n}` }, { trust: 
 const step1: Effect[] = [{ flag: 'story.mara.1' }, { trust: 'storyStep' }];
 const meal = { text: 'I brought you a bowl.', when: { carrying: 'meal' as const }, next: 'fed', effects: [{ giveMeal: true as const }] };
 const story = { text: 'Why do you keep tapping that stone?', when: { notFlag: 'story.mara.1' }, next: 'stone' };
+/** The days just after the rescue ended with Ivo hurt, in Act 2: its mission done within five days. */
+const hurt = (outcome: 'lost' | 'left'): Cond => ({ act: [2], rescue: [outcome], within: { flag: mission('rescue'), days: 5 } });
+/** The one day Ivo lies at Juno's after a rescue that ended this way: the day after it, and no other (beats/maptube stands him there only then). */
+const abed = (outcome: 'lost' | 'left'): Cond => ({ ...hurt(outcome), since: { flag: mission('rescue'), days: 1 }, within: { flag: mission('rescue'), days: 1 } });
 
 export const MARA: Script = {
   npc: 'mara',
@@ -322,13 +327,14 @@ export const MARA: Script = {
   },
   everyday: [
     // The story's acts. After the rescue she speaks of it, in Act 2; Acts 3 and 4 have their own words. These stand ahead of
-    // the day bands, so a run through the acts hears them in turn.
+    // the day bands, so a run through the acts hears them in turn. A hurt Ivo is spoken of in the days just after, and as
+    // lying at Juno's only on the day he does.
     { text: "Ivo's back, and you had a hand in it. I'll say it once, because I won't say it twice: I'd have gone out for him too.", when: { act: [2], rescue: ['home'] } },
     { text: "Ivo's complaining about the cookhouse again. Whoever kept him alive did me a kindness I can't repay.", when: { act: [2], rescue: ['home'] } },
-    { text: "Ivo's at Juno's with a leg like a broken gate. I run his zone till he's up. I look at every turn he'd look at. It doesn't help.", when: { act: [2], rescue: ['lost'] } },
-    { text: "Ivo's hurt, and the maze did it, not you. Say that to yourself. I'll say it to you.", when: { act: [2], rescue: ['lost'] } },
-    { text: "You made a call out there, and Ivo pays for it tonight, on that leg. I'd have made it too. I'd never say that out loud twice.", when: { act: [2], rescue: ['left'] } },
-    { text: "Nobody's blaming you for Ivo's leg. If they do, send them to me, and I'll ask them where they were.", when: { act: [2], rescue: ['left'] } },
+    { text: "Ivo's at Juno's with a leg like a broken gate. I run his zone till he's up. I look at every turn he'd look at. It doesn't help.", when: abed('lost') },
+    { text: "Ivo's hurt, and the maze did it, not you. Say that to yourself. I'll say it to you.", when: hurt('lost') },
+    { text: "You made a call out there, and Ivo pays for it tonight, on that leg. I'd have made it too. I'd never say that out loud twice.", when: hurt('left') },
+    { text: "Nobody's blaming you for Ivo's leg. If they do, send them to me, and I'll ask them where they were.", when: hurt('left') },
     { text: "You run on your own now. Wall on your left, eyes up, turn when you have to. That's all the teaching I've got.", when: { act: [2], rescue: ['none'] } },
     { text: "Learn a route, then change it. A route nobody changes is how people get found.", when: { act: [2], rescue: ['none'] } },
     // The rescue's hint, before it: it names nobody, and says nobody will go missing.

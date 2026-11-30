@@ -5,7 +5,7 @@ import { isYard } from '../core/sectors';
 import type { DutyId, StationId } from '../people/duties';
 import type { StepAt, TaskDef, TaskId, TaskStep } from '../people/tasks';
 import type { StoryHud, StoryTarget } from '../story/beat';
-import type { MissionId } from '../story/ids';
+import { isMissionId, type MissionId, type PinId } from '../story/ids';
 import { MISSIONS, OBJECTIVES, missionStatus } from '../story/missions';
 import { homeTarget } from '../story/targets';
 import { PLACE } from '../ui/taskHud';
@@ -19,8 +19,11 @@ import { PLACE } from '../ui/taskHud';
 /** `Today` for the day's work, missions and free time; `Now` for the story's urgent objectives and the way home. */
 export type GuideLabel = 'Today' | 'Now';
 
-/** Which source the card speaks for (§4's order): GameUi hides what the card already shows (the task panel, the duty line). */
-export type GuideSource = 'story' | 'home' | 'task' | 'duty' | 'run' | 'mission' | 'free';
+/**
+ * Which source the card speaks for (§4's order): GameUi hides what the card already shows (the task panel, the duty line).
+ * `none` is no card at all (NO_CARD): GameUi puts the card away.
+ */
+export type GuideSource = 'story' | 'home' | 'task' | 'duty' | 'run' | 'mission' | 'free' | 'none';
 
 export interface GuideStep {
   text: string;
@@ -105,7 +108,10 @@ export interface GuideInput {
   player: Pt;
   /** The story's HUD lines (its objective, and the place it points at), or null. */
   story: StoryHud | null;
-  /** The story holds the gates or the night (the final run): no call to get home. */
+  /**
+   * The story holds the gates or the night (the exit night from its dusk, the stolen gun's line, below the roots): no
+   * call to get home, and the day's routine is over (guideFor).
+   */
   held: boolean;
   duties: DutyGuideView | null;
   /** The HUD's run line (`Run: zone C · landmarks 1/3`, `Run done`), read on a run day; null for none. */
@@ -113,8 +119,11 @@ export interface GuideInput {
   /** The story's flags (people's), which say the missions open. */
   flags: Readonly<Record<string, number>>;
   touch: boolean;
-  /** The mission pinned on the board (MissionBoardView.pinned), or null: the card's mission follows it while it is open. */
-  pin: MissionId | null;
+  /**
+   * What is pinned on the board (MissionBoardView.pinned), or null: the card's mission follows a pinned mission while it
+   * is open. A pinned person's card (SP-6) is no mission, so the card keeps to the missions and the HUD pin shows it.
+   */
+  pin: PinId | null;
 }
 
 /** The home call starts this many seconds before the day ends, and runs on through dusk. */
@@ -131,6 +140,8 @@ const RUN_DONE = 'Run done';
 const FREE_TITLE = 'Free time';
 const FREE_STEP = 'Talk to people, eat, or rest';
 const SLEEP_STEP = 'Sleep on your bedroll in the shelter once the Husks have screamed';
+/** Dawn's own line, as the clock chip says it (ui/clockText): too late to sleep, too early for the day's work. */
+const DAWN_STEP = 'The gates are opening: the day starts soon';
 const FIRE_STEP = 'Sit by the campfire with the others';
 const MEAL_NOW = 'Eat at the cookhouse: E at the serving table';
 const REST_STEP = 'Explore the base, or rest';
@@ -283,7 +294,7 @@ function fromDuty(i: GuideInput): Guide | null {
  */
 function fromMission(i: GuideInput): Guide | null {
   const day = i.tp.day, t = i.story?.target;
-  const isOpen = (id: MissionId | null | undefined): id is MissionId => id != null && missionStatus(id, i.flags, day) === 'open';
+  const isOpen = (id: PinId | null | undefined): id is MissionId => isMissionId(id) && missionStatus(id, i.flags, day) === 'open';
   const pointed = isOpen(t?.mission) ? t.mission : null;
   const id = pointed ?? (isOpen(i.pin) ? i.pin : firstOpen(i.flags, day));
   if (id === null) return null;
@@ -298,13 +309,15 @@ export const MEAL_SOON = 150;
 
 /**
  * 6. Nothing the day asks: what there is to do now, from what free time can offer (FreeView), the first with its place.
- * By night, sleep; at dusk, the fire. With no view, the plain line.
+ * By night, sleep; at dawn, the gates opening (the bedroll takes nobody then: interact canSleep, and a chapter starts
+ * at dawn, so the card's first line there was last night's); at dusk, the fire. With no view, the plain line.
  */
 function freeTime(i: GuideInput): Guide {
   const f = i.duties?.free;
   const base = { title: FREE_TITLE, label: 'Today' as const, how: null, source: 'free' as const, mission: null };
   const { phase } = i.tp;
-  if (phase === 'night' || phase === 'dawn') return { ...base, steps: one(SLEEP_STEP), target: null };
+  if (phase === 'night') return { ...base, steps: one(SLEEP_STEP), target: null };
+  if (phase === 'dawn') return { ...base, steps: one(DAWN_STEP), target: null };
   if (!f) return { ...base, steps: one(phase === 'dusk' ? FIRE_STEP : FREE_STEP), target: null };
   const steps: GuideStep[] = [];
   let target: GuideTarget | null = null;
@@ -338,7 +351,19 @@ function inYard(p: { readonly x: number; readonly z: number }): boolean {
   return c >= 0 && isYard(c);
 }
 
-/** What the Today card says now: the first of §4's sources that applies. */
+/** No card: nothing to say (guideFor, a held night with no objective and no mission open). The one object, so no frame makes one. */
+const NO_CARD: Guide = Object.freeze({ title: '', label: 'Now', steps: [], how: null, target: null, source: 'none', mission: null });
+
+/**
+ * What the Today card says now: the first of §4's sources that applies. While the story holds the gates or the night
+ * (GuideInput.held: the exit night from its dusk through the walk and the stand, the stolen gun's line, below the
+ * roots) the day's routine is over, whatever the clock still says: no task, duty or run and no free time (no meal, no
+ * fire, no bedroll, which takes nobody then). The card is the story's objective, else the mission in hand (The exit on
+ * the walk, Twenty bullets at the stand), else none, and the HUD's pin speaks alone.
+ */
 export function guideFor(i: GuideInput): Guide {
-  return fromStory(i) ?? fromHome(i) ?? fromTask(i) ?? fromDuty(i) ?? fromMission(i) ?? freeTime(i);
+  const urgent = fromStory(i) ?? fromHome(i);
+  if (urgent) return urgent;
+  if (i.held) return fromMission(i) ?? NO_CARD;
+  return fromTask(i) ?? fromDuty(i) ?? fromMission(i) ?? freeTime(i);
 }

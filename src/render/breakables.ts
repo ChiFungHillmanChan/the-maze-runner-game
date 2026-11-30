@@ -9,9 +9,11 @@ import type { Vec3 } from './base/vec3';
 import { PEN_GATE, PEN_WOOD, jitter, penFrontPosts, penGate, penRails, tinted } from './base/yard';
 
 // The breakable pieces' looks (spec 11.1; the plan's Decisions 1-4): the pen's gate and its two front fences, each house's
-// door, and the maze's latest wreck, each intact, broken or burnt. They are a layer of their own on the base's own
-// materials, so the composed base is never rebuilt and no new program is compiled: two meshes for the base's pieces (wood
-// and plaster) and two for the wreck, rebuilt only when what is shown changes. There is no physics: a piece swaps its look.
+// door, and the maze's latest wreck, each intact, broken or burnt. They are a layer of their own, on the base's materials
+// when its builder hands them over and else on a set of its own (baseMaterials(): the game's break layer makes one,
+// game/breaks). The base's materials are unpatched, so a second set shares the base's programs and textures: the composed
+// base is never rebuilt and no new program is compiled. Two meshes for the base's pieces (wood and plaster) and two for
+// the wreck, rebuilt only when what is shown changes. There is no physics: a piece swaps its look.
 
 /** What a burnt piece's colours are mixed toward (by yard's TINT_MIX, 70%). */
 export const CHAR = 0x2a2420;
@@ -275,9 +277,10 @@ type ViewSlot = (typeof VIEW_SLOTS)[number];
 type Pair = Record<ViewSlot, THREE.Mesh>;
 
 /**
- * The breakable pieces' layer, 'breakPieces': two meshes for the base's pieces and two for the wreck, each on the base's
- * wood or plaster material, casting and taking shadows as the base's do. A mesh with nothing to draw is hidden. Every mesh
- * is made here with its final material, so adding the view to the scene compiles nothing the base has not.
+ * The breakable pieces' layer, 'breakPieces': two meshes for the base's pieces and two for the wreck, each on a wood or
+ * plaster material of the base's kind (the set it is given, or its own, which it then frees), casting and taking shadows
+ * as the base's do. A mesh with nothing to draw is hidden. Every mesh is made here with its final material, so adding the
+ * view to the scene compiles nothing the base has not.
  */
 export class BreakablesView extends THREE.Group {
   private readonly materials: BaseMaterials;

@@ -6,7 +6,7 @@ import type { Stroke } from '../../src/core/mapMarks';
 import { mulberry32 } from '../../src/core/rng';
 import { continueTime } from '../../src/game/runFlow';
 import { npcDef } from '../../src/people/cast';
-import { readBook } from '../../src/story/book';
+import { mergeBooks, readBook } from '../../src/story/book';
 import { mission } from '../../src/story/ids';
 import { actFor, openMissions } from '../../src/story/missions';
 import { migrateStory, newStory, type StorySave } from '../../src/story/state';
@@ -837,7 +837,7 @@ test('marks over quota never throw and never stop the game save', () => {
 describe('the story block and the dusk save (Phase 4, C26)', () => {
   const story: StorySave = {
     name: 'Ada', gateBlocks: 2, rescue: { day: 15, ivo: 10, cache: 20, slab: 30, phase: 'cached' }, trap: { cell: 40, lit: false },
-    core: 'carried', items: { traps: 1, swings: 2 }, final: { day: 41, live: true, column: ['rook'], taken: [] }, pin: 'rescue',
+    core: 'carried', items: { traps: 1, swings: 2 }, final: { day: 41, live: false, column: ['rook'], taken: [] }, pin: 'rescue',
     outRow: 2, tube: null,
   };
 
@@ -848,6 +848,15 @@ describe('the story block and the dusk save (Phase 4, C26)', () => {
     const back = loadSlot(kv, 1)!;
     expect(back).toEqual(save);
     expect(back.v).toBe(4);
+  });
+
+  test("an old final run's dusk save, its night live and its column picked by trust: the night reads as not begun, nobody picked (E2E-5)", () => {
+    const kv = mem();
+    const old: SaveData = { ...data, cycle: 41, story: { ...story, final: { day: 41, live: true, column: ['rook'], taken: [] } }, resume: 'dusk' };
+    expect(saveSlot(kv, 1, old, [])).toBe(true);
+    const back = loadSlot(kv, 1)!;
+    expect(back.resume).toBe('dusk'); // it still wakes at that dusk, where the exit night begins by today's rules
+    expect(back.story!.final).toEqual({ day: 41, live: false, column: [], taken: [] });
   });
 
   test('a dusk save round-trips through exportText and importSave', () => {
@@ -1024,5 +1033,61 @@ describe('the endings book in storage, Export and Import (spec 10.2)', () => {
     saveBook(kv, book);
     expect(JSON.parse(exportSlot(kv, 3)!).book).toEqual(book);
     expect(importSave(exportSlot(kv, 3)!)).toEqual({ save: data, marks: [], book });
+  });
+
+  // Whose Husks were shot at the exit (`freed`, review SP-3) is kept in the same book, under the same key. It is
+  // optional: a book from before it reads, merges and is written back exactly as it was.
+  test('a stored book with no freed list reads and is written back as before; one with a list keeps it', () => {
+    const kv = mem();
+    const old = { 10: { firstDay: 3, times: 1 } };
+    kv.setItem(ENDINGS_KEY, JSON.stringify(old));
+    expect(loadBook(kv)).toEqual(old);
+    expect('freed' in loadBook(kv)).toBe(false);
+    expect(saveBook(kv, { 9: { firstDay: 5, times: 1 } })).toBe(true);
+    // No freed key is written where nobody was freed.
+    expect(JSON.parse(kv.getItem(ENDINGS_KEY)!)).toEqual({ 9: { firstDay: 5, times: 1 }, 10: { firstDay: 3, times: 1 } });
+    expect(saveBook(kv, { freed: ['cass'] })).toBe(true);
+    expect(saveBook(kv, { freed: ['you', 'cass'] })).toBe(true);
+    expect(loadBook(kv)).toEqual({ 9: { firstDay: 5, times: 1 }, 10: { firstDay: 3, times: 1 }, freed: ['you', 'cass'] });
+    // A later write without the list never drops it, and a list damaged by hand never refuses the book.
+    expect(saveBook(kv, { 2: { firstDay: 40, times: 1 } })).toBe(true);
+    expect(loadBook(kv).freed).toEqual(['you', 'cass']);
+    kv.setItem(ENDINGS_KEY, JSON.stringify({ ...old, freed: 'everyone' }));
+    expect(loadBook(kv)).toEqual(old);
+  });
+
+  test('New Game keeps the freed: a slot cleared and started again leaves the book as it was', () => {
+    const kv = mem();
+    saveBook(kv, { 2: { firstDay: 40, times: 1 }, freed: ['rook', 'hollis'] });
+    const before = kv.getItem(ENDINGS_KEY);
+    for (const slot of [1, 2, 3]) {
+      clearSlot(kv, slot);
+      saveSlot(kv, slot, data, []); // the New Game's own start save
+    }
+    expect(kv.getItem(ENDINGS_KEY)).toBe(before);
+    expect(loadBook(kv)).toEqual({ 2: { firstDay: 40, times: 1 }, freed: ['rook', 'hollis'] });
+  });
+
+  test('an Export from before the freed list imports cleanly and takes nothing away; a new Export carries the list', () => {
+    const book = { 10: { firstDay: 3, times: 2 } };
+    const file = JSON.parse(exportText(data, [], book)) as Record<string, unknown>;
+    // The old file: its book has no list, and it reads as it always did.
+    const old = importSave(JSON.stringify(file))!;
+    expect(old).toEqual({ save: data, marks: [], book });
+    // Merged into a browser's book that has a list (main's importFile: the session book's merge), the list is kept.
+    expect(mergeBooks({ 9: { firstDay: 5, times: 1 }, freed: ['mara'] }, old.book!)).toEqual({
+      9: { firstDay: 5, times: 1 }, 10: { firstDay: 3, times: 2 }, freed: ['mara'],
+    });
+    // A new Export carries the list, and it reads back in Husk order.
+    const kv = mem();
+    saveSlot(kv, 3, data, []);
+    saveBook(kv, { ...book, freed: ['wren', 'you'] });
+    expect(JSON.parse(exportSlot(kv, 3)!).book).toEqual({ ...book, freed: ['you', 'wren'] });
+    expect(importSave(exportSlot(kv, 3)!)).toEqual({ save: data, marks: [], book: { ...book, freed: ['you', 'wren'] } });
+    // A list damaged in the file never refuses the save: the names that can be read are kept.
+    expect(importSave(JSON.stringify({ ...file, book: { ...book, freed: ['cass', 'nobody', 4] } }))).toEqual({
+      save: data, marks: [], book: { ...book, freed: ['cass'] },
+    });
+    expect(importSave(JSON.stringify({ ...file, book: { ...book, freed: 7 } }))?.book).toEqual(book);
   });
 });

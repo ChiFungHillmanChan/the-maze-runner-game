@@ -56,3 +56,15 @@ test("the crosshair goes only while a scene plays, not under a play-time say lin
   expect(enclosingBlock(STYLES, depth, heads[0])).toBeNull();
   expect(STYLES.slice(heads[0], STYLES.indexOf('}', heads[0]))).toMatch(/display: none/);
 });
+
+test("while a scene films the top-left stack is put away, so the bar cuts no Today card or pin in half; a say line in play keeps it (BS-2)", () => {
+  // The clock chip, the Today card, the pin and the chips under them are that stack's children (hud.test.ts), and the
+  // stack and the overlay are both the run UI's own children (Hud and CutsceneOverlay build into GameUi's root). Only a
+  // scene's frame sets `filming` (cutscene.test.ts), and the overlay hides when the scene is over: the stack is back.
+  const heads = ruleHeads(STYLES, '.game-ui:has(> .cutscene.filming:not([hidden])) > .hud-stack-tl');
+  expect(heads).toHaveLength(1);
+  expect(enclosingBlock(STYLES, depth, heads[0])).toBeNull(); // at every size, not only a phone's
+  expect(STYLES.slice(heads[0], STYLES.indexOf('}', heads[0]))).toMatch(/display: none/);
+  // Not the looser `.cutscene:not([hidden])`: a line said in play must not take the card away.
+  expect(STYLES).not.toMatch(/\.cutscene:not\(\[hidden\]\)\) > \.hud-stack/);
+});

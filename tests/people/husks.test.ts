@@ -3,7 +3,8 @@ import { CONFIG } from '../../src/config';
 import { createWorld, type World } from '../../src/core/world';
 import { CAST } from '../../src/people/cast';
 import {
-  ALL_HUSKS, HUSK_COUNT, HUSK_LOOKS, HUSK_OWNERS, NO_LOOK, OWN_HUSK, huskHomes, huskIdsOut, huskLook, huskOf, ownerOf, type HuskOwner,
+  ALL_HUSKS, HUSK_COUNT, HUSK_HOLDS, HUSK_LOOKS, HUSK_OWNERS, NO_LOOK, OWN_HUSK, huskHomes, huskIdsOut, huskLook, huskOf, ownerOf, readOwners,
+  type HuskOwner,
 } from '../../src/people/husks';
 import { cameFlag } from '../../src/people/lives';
 import { newPeople, setFlag } from '../../src/people/state';
@@ -118,5 +119,81 @@ describe('who walks (Review Focus 3)', () => {
     expect(huskIdsOut(p, 36)).toEqual(range(20));
     expect(huskIdsOut(p, 40)).toEqual(range(20));
     expect(huskIdsOut(p, 35)).toEqual(range(19).filter((i) => i !== 18).concat(19));
+  });
+});
+
+// Spec 6.2: "Their most important memory stays inside their Husk. They get it back only when their Husk is shot at the
+// exit." And 2: every one of the twenty has a story, and what their Husk holds is a part of it (review SP-3).
+describe('what each Husk holds', () => {
+  test('one line for each of the twenty, and for nobody else', () => {
+    expect(Object.keys(HUSK_HOLDS).sort()).toEqual([...HUSK_OWNERS].sort());
+    expect(new Set(Object.values(HUSK_HOLDS)).size).toBe(HUSK_COUNT);
+  });
+
+  test.each(HUSK_OWNERS.map((o) => [o, HUSK_HOLDS[o]] as const))("%s's is one sentence in their own words, short enough to read", (_owner, line) => {
+    expect(line).toMatch(/^[A-Z]/);
+    expect(line).toMatch(/\b(I|my|me)\b/i);
+    // One sentence: its only full stop, question mark or exclamation mark is its last character.
+    expect(line.match(/[.?!]/g)).toEqual(['.']);
+    expect(line.endsWith('.')).toBe(true);
+    expect(line).not.toMatch(/[;:\u2014\u2013]/);
+    expect(line.length).toBeGreaterThanOrEqual(40);
+    expect(line.length).toBeLessThanOrEqual(110);
+  });
+
+  test('none says a word the player never reads, and none is spelt the American way', () => {
+    for (const line of Object.values(HUSK_HOLDS)) {
+      expect(line).not.toMatch(/runner|cage|glade|maker|husk/i);
+      expect(line).not.toMatch(/\b(color|favorite|neighbor|gray|honor|center|theater|traveled|mom)\b/i);
+    }
+  });
+
+  // Spec 8: the clues to Mara's real name "appear" only "after ending 9 is in the book", and "None of these appear on a
+  // first play, so nobody can guess the password from the start (owner)". A Husk shot at the exit is a first play's to
+  // see, so no line says the name: hers tells the rescue (6.3: "the last rescue, when she left a teammate behind").
+  test("no Husk's line says Mara's real name", () => {
+    for (const [owner, line] of Object.entries(HUSK_HOLDS)) expect(line, owner).not.toMatch(/lena/i);
+    expect(HUSK_HOLDS.mara).not.toMatch(/\bname\b/i);
+  });
+
+  test('the four secrets told nowhere else are in their lines (spec 6.3, 6.4)', () => {
+    // Mara was a mountain rescuer who left a teammate behind to save herself, and does not want to be that person again.
+    expect(HUSK_HOLDS.mara).toMatch(/last mountain rescue/);
+    expect(HUSK_HOLDS.mara).toMatch(/left a teammate behind to save myself/);
+    expect(HUSK_HOLDS.mara).toMatch(/never want to be that person again/);
+    // Rook's school was torn down, and he fears nothing he knew is left outside.
+    expect(HUSK_HOLDS.rook).toMatch(/school/);
+    expect(HUSK_HOLDS.rook).toMatch(/tear|torn/);
+    expect(HUSK_HOLDS.rook).toMatch(/afraid/);
+    expect(HUSK_HOLDS.rook).toMatch(/nothing I knew is left/);
+    // Wren tended a garden maze: the one where a child was lost.
+    expect(HUSK_HOLDS.wren).toMatch(/garden maze/);
+    expect(HUSK_HOLDS.wren).toMatch(/child was lost/);
+    // Cass could not reach a fire in time; she fears fire and goes in anyway.
+    expect(HUSK_HOLDS.cass).toMatch(/fire/);
+    expect(HUSK_HOLDS.cass).toMatch(/in time/);
+    expect(HUSK_HOLDS.cass).toMatch(/frighten|afraid/);
+    expect(HUSK_HOLDS.cass).toMatch(/still go in/);
+  });
+
+  test('each of the others says what the table says its Husk holds', () => {
+    const KEY: Record<Exclude<HuskOwner, 'you' | 'mara' | 'rook' | 'wren' | 'cass'>, RegExp> = {
+      ivo: /letter.*never delivered/, oren: /empty tower block/, pell: /last land I ever surveyed/, juno: /last patient/,
+      bram: /father taught me the axe/, tamsin: /café's last day/, ewan: /first house I ever built/, fen: /lost my dog/,
+      kit: /summit/, sol: /chose to forget/, dace: /recorded.*never.*play/, lio: /last night bus/, tove: /last delivery/,
+      arlo: /last exam/, hollis: /brought the gun/,
+    };
+    for (const [owner, re] of Object.entries(KEY)) expect(HUSK_HOLDS[owner as HuskOwner], owner).toMatch(re);
+  });
+
+  test("your own line keeps ending 11's secret: nothing of who you were, your work or your name", () => {
+    expect(HUSK_HOLDS.you).not.toMatch(/shop|bicycle|bike|river|rain|road|name|work|job/i);
+  });
+
+  test('readOwners keeps the owners there are, each once, in Husk order, from anything stored', () => {
+    expect(readOwners(['cass', 'you', 'cass', 'nobody', 3, null, 'rook'])).toEqual(['you', 'rook', 'cass']);
+    expect(readOwners(undefined)).toEqual([]);
+    expect(readOwners('cass')).toEqual([]);
+    expect(readOwners({ 0: 'cass' })).toEqual([]);
   });
 });

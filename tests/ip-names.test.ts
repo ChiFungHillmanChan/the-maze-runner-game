@@ -161,3 +161,17 @@ test("the player never reads 'runner', 'cage', 'three rules' or the old name", (
   }
   expect(hits).toEqual([]);
 });
+
+test("the old name is on no page a reader opens: the credits, every page's title, and the dev pages' own headings (SP-10)", () => {
+  const OLD = /(?<![-./_\w$[])shiftwall(?![-/_\w\]]|\.\w)/i;
+  const pages = ['CREDITS.md', ...readdirSync('.').filter((n) => n.endsWith('.html')).sort()];
+  expect(pages).toEqual(['CREDITS.md', 'baselook.html', 'index.html', 'lineup.html', 'mazelook.html', 'musicgallery.html', 'uigallery.html']);
+  const hits: string[] = [];
+  for (const f of pages) for (const line of readFileSync(f, 'utf8').split('\n')) if (OLD.test(line)) hits.push(`${f}: ${line.trim()}`);
+  // The dev pages build their headings in code. A console call's [shiftwall] tag is on no page, and playerText leaves it out.
+  const dev = allFiles(join('src', 'dev')).filter((f) => f.endsWith('.ts'));
+  expect(dev.length).toBeGreaterThan(0);
+  for (const f of dev) for (const t of playerText(f)) if (OLD.test(t)) hits.push(`${f}: ${t}`);
+  expect(hits).toEqual([]);
+  for (const f of pages.slice(1)) expect(readFileSync(f, 'utf8'), f).toMatch(/<title>The Maze of Forgotten Names(?: · [^<]+)?<\/title>/);
+});

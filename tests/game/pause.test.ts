@@ -186,6 +186,7 @@ function panelControl() {
   const input = { locked: true, flush() {}, requestLock: () => void s.asked++ };
   const ui = {
     journal: { drawing: false }, exitPanel, setTouch() {}, touchSource: { engaged: false, show() {}, release() {} }, pageOverlay: { isOpen: false },
+    missionBoard: { isOpen: false },
   };
   const host = {
     input, ui, audio: { suspend() {}, resume() {} }, hooks: { menuOpen: () => false, onPause() {} }, status: () => 'playing', escaping: () => false,
@@ -244,6 +245,47 @@ test("with the final run's panel open, a window that loses the focus pauses the 
   c.checkPause();
   exitPanel.isOpen = false;
   expect(c.checkPause()).toBe('focus');
+});
+
+test("BS-12: a mouse press after a touch, with the final run's panel up, asks for no lock: the cursor stays for the glyphs, and the panel's close takes the mouse", () => {
+  const { c, s, exitPanel, input } = panelControl();
+  /** A first touch on a machine with both: the run plays on engaged, and the lock is handed back. */
+  const touch = (): void => {
+    c.setTouch(true);
+    input.locked = false;
+  };
+  // In plain play the press that ends touch mode asks for the lock, in that press.
+  touch();
+  expect(c.checkPause()).toBeNull();
+  c.setTouch(false);
+  expect(s.asked).toBe(1);
+  input.locked = true;
+  expect(c.checkPause()).toBeNull();
+  // At the live panel (opened by the Use button, a finger on a glyph), then the mouse: the run counts as playing under
+  // it, but a lock taken now would hold the cursor under the panel, and its glyphs could not be clicked until Esc.
+  touch();
+  s.live = true;
+  exitPanel.isOpen = true;
+  expect(c.checkPause()).toBeNull();
+  c.setTouch(false);
+  expect(s.asked).toBe(1); // nothing asked
+  expect(c.checkPause()).toBeNull(); // and the night goes on round the dial, the mouse free, as on a desktop
+  // The panel shut in play: the mouse is asked for then, as ever.
+  exitPanel.isOpen = false;
+  expect(c.checkPause()).toBe('locking');
+  expect(s.asked).toBe(2);
+});
+
+test("BS-12: the box's keypad has no such hole: it holds the run as a talk does, so the press that ends touch mode asks for no lock under it", () => {
+  const { c, s, input } = heldControl();
+  c.setTouch(true);
+  input.locked = false;
+  expect(c.checkPause()).toBeNull();
+  s.holding = true; // the pad opens (the name entry likewise)
+  expect(c.checkPause()).toBe('talk');
+  c.setTouch(false); // a mouse press on one of its keys
+  expect(s.asked).toBe(0);
+  expect(c.checkPause()).toBe('talk');
 });
 
 test('drawDue: a frame of play draws when the draw gate (the frame-rate limit) lets it, and every frame with no gate', () => {
@@ -350,7 +392,7 @@ function heldControl() {
   const input = { locked: true, flush() {}, requestLock: () => void s.asked++ };
   const ui = {
     journal: { drawing: false }, exitPanel: { isOpen: false, winning: false }, setTouch() {}, touchSource: { engaged: false, show() {}, release() {} },
-    pageOverlay: { isOpen: false },
+    pageOverlay: { isOpen: false }, missionBoard: { isOpen: false },
   };
   const paused: (string | null)[] = [];
   const host = {

@@ -32,14 +32,15 @@ import { makeWhisperBeats } from './whisper';
  * Every beat of the story, in the order they are stepped. The stolen-gun line comes first (stage 7), so its staging (Ivo
  * held, then hidden) and its HUD win over every other beat's; the feats come last, to see what every other beat did, but
  * for `rest` (stage 10), which reads the feats' `outRow`. The deep's beats (stage 10) share one DeepState, and the
- * burrow reads the gun line as it stands. So does the exit night, which never starts once the gun is stolen.
+ * burrow reads the gun line as it stands. So does the exit night, which never starts once the gun is stolen, and the dusk
+ * count, which is not said then.
  */
 export function makeBeats(): Beat[] {
   const deep = newDeep();
   const gun = gunLineBeat(deep);
   return [
     gun, gunBoxBeat(), falseNameBeat(),
-    ...makeOpeningBeats(), ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(), countBeat(), twentyFirstBeat(), ...makeWhisperBeats(),
+    ...makeOpeningBeats(), ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(), countBeat(() => gun.line() !== null), twentyFirstBeat(), ...makeWhisperBeats(),
     ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), ...makeCouncilBeats(), ...makeExitBeats(() => gun.line() !== null),
     memoriesBeat(), oldCampBeat(), truckBeat(),
     homeBeat(deep), burrowBeat(deep, () => gun.line()), climbBeat(), sapBeat(), giveBackBeat(deep),
@@ -88,6 +89,7 @@ export function runBeats(beats: readonly Beat[], c: StoryCtx, inputs: readonly S
       if (r.noisy) rules.noisy = true;
       if (r.exitLive) rules.exitLive = true;
       if (r.armed) rules.armed = true;
+      if (r.perch) rules.perch = r.perch;
     }
     const h = beat.hud?.(c);
     if (h) {
