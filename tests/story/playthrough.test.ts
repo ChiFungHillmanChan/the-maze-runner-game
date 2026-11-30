@@ -142,13 +142,14 @@ function actOne(r: StoryRig, also: readonly NpcId[]): void {
   expect(r.done('night1')).toBe(true);
 
   liveUntil(r, CONFIG.RUNNER_TEST.day - 1, also);
-  // The test's day: Mara sets it, and the pass brings back the name, then the welcome.
+  // The test's day: Mara sets it, and the pass brings back the name, then the welcome, then the five set the box.
   dayOf(r, CONFIG.RUNNER_TEST.day, EVENING);
   routine(r, also);
   takeTest(r);
   expect(r.story.name).not.toBeNull();
-  expect(r.scenes.slice(-3)).toEqual(['testIntro', 'nameFlash', 'welcome']);
+  expect(r.scenes.slice(-4)).toEqual(['testIntro', 'nameFlash', 'welcome', 'boxSet']);
   expect(r.done('test') && hasFlag(r.people, F.fast)).toBe(true);
+  expect(r.people.story.flags[F.boxSet]).toBe(r.people.story.flags['m.test']);
 
   // The day after: Mara waits at the gate in the morning, and takes the player out to the first landmark and back.
   dayOf(r, CONFIG.RUNNER_TEST.day + 1);
