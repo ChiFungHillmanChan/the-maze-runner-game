@@ -23,6 +23,11 @@ export const MUSIC = {
   /** The first base piece of a day starts this long after the day begins, drawn from this range. */
   firstMin: 5,
   firstMax: 20,
+  /**
+   * The next base piece is asked for (fetched and decoded) this long before it is due (ruling R55), so the song is not held
+   * through the silence between plays. It covers a slow fetch and decode on a weak phone. A piece due now is asked for now.
+   */
+  preload: 20,
   /** Coming home at urgency 0 starts a base piece at once if none has played for longer than this. */
   homeAfter: 60,
   /** The crossfade at the gates, between the base music and the maze music. */

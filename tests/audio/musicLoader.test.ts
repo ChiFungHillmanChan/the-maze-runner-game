@@ -603,8 +603,10 @@ test("the director's title offline, then online: fetches FETCH_REST_MS apart at 
   await tick(FETCH_RETRY_MS / 1000);
   expect(plays.length).toBeGreaterThanOrEqual(1);
   expect(plays[0]!.at - back).toBeLessThanOrEqual(FETCH_RETRY_MS);
+  // The next is asked for 20 s (MUSIC.preload) before it is due, after the first has ended and rested (R55): not yet at its end.
+  await tick(300); // past the first's end (120 s) and its longest gap (180 s) from where it began
   const after = fetched.filter((f) => f.at > plays[0]!.at);
-  expect(after.length).toBeGreaterThanOrEqual(1); // the next is asked for once the first has ended
+  expect(after.length).toBeGreaterThanOrEqual(1);
   expect(after[0]!.i).not.toBe(plays[0]!.i); // never the same piece twice running
 });
 

@@ -753,22 +753,25 @@ test('one decoded piece is held at a time over a day: the title, the yard, the m
   expect(pieces.mostHeld).toBe(1); // never the next asked for while one plays, nor before the last is let go
 });
 
-test('home at urgency 0 a minute after the last piece: the next, loaded in the silence, plays at once (ruling R37)', () => {
-  // random 0.5: piece 2 from 12.5 s; out at 20 s, so it ends unheard at 132.5 s, and piece 1 is asked for then.
+test('home at urgency 0 a minute after the last piece: the next is asked for at once, and plays as it lands (ruling R55)', () => {
+  // random 0.5: piece 2 from 12.5 s; out at 20 s, so it ends unheard at 132.5 s. Nothing is asked for in the maze (R55).
   const { out, pieces, f, run } = setup(() => 0.5);
   pieces.instant = false;
   run(1);
   pieces.land(2);
   run(19);
-  run(120, { place: 'maze', zone: 2 });
-  expect(pieces.wants.map((w) => [w.t, w.i])).toEqual([[0, 2], [12.5 + LENGTH, 1]]); // not while 2 played
+  run(130, { place: 'maze', zone: 2 });
+  expect(pieces.wants.map((w) => [w.t, w.i])).toEqual([[0, 2]]); // not while 2 played, nor in the silence after it
   expect(pieces.releases.map((r) => [r.t, r.i])).toEqual([[12.5 + LENGTH, 2]]);
-  pieces.land(1); // it loads in the silence
-  run(10);
   const home = f.now;
   run(5, { place: 'base' });
   expect(home + PLACE_HOLD - 20.5).toBeGreaterThan(MUSIC.homeAfter);
-  expect(out.of('basePlay').map((c) => [c.t, c.args[0]])).toEqual([[12.5, 2], [home + PLACE_HOLD, 1]]);
+  expect(pieces.wants.map((w) => [w.t, w.i])).toEqual([[0, 2], [home + PLACE_HOLD, 1]]); // the homecoming asks at once
+  expect(out.of('basePlay').map((c) => [c.t, c.args[0]])).toEqual([[12.5, 2]]); // not loaded yet
+  pieces.land(1);
+  const landed = f.now;
+  run(2);
+  expect(out.of('basePlay').map((c) => [c.t, c.args[0]])).toEqual([[12.5, 2], [landed, 1]]);
   expect(pieces.mostHeld).toBe(1);
 });
 

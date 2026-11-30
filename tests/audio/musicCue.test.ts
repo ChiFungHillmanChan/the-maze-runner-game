@@ -80,6 +80,6 @@ test('musicCueInto writes the cue into the one it is given and returns it: the s
 test('the music constants are the spec’s', () => {
   expect(MUSIC).toEqual({
     gapMin: 60, gapMax: 180, firstMin: 5, firstMax: 20, homeAfter: 60, crossfade: 3, closeFade: 1, resolve: 3,
-    offFade: 1, talkDuck: 0.5, cutsceneDuck: 0, titleLevel: 0.6,
+    offFade: 1, talkDuck: 0.5, cutsceneDuck: 0, titleLevel: 0.6, preload: 20,
   });
 });
