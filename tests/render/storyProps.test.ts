@@ -5,7 +5,7 @@ import { MID, WALL_FACE, cellCenter, cellIdx } from '../../src/core/grid';
 import type { PropView } from '../../src/story/beat';
 import { awareIn } from '../../src/render/gfx/aware';
 import { FIRE_GLOW } from '../../src/render/base/fire';
-import { HIGH, LOW, tell } from './drawCost';
+import { HIGH, LOW, drawCost, tell } from './drawCost';
 import { StoryPropsView } from '../../src/render/storyProps';
 
 const at = cellCenter(cellIdx(MID, MID - 12));
@@ -57,6 +57,56 @@ describe('StoryPropsView', () => {
     expect(size.y).toBeLessThan(0.2);
     v.apply([]);
     expect(meshes(scene)).toHaveLength(0);
+  });
+
+  test('four keepsakes, one of each shape, 3 m apart: four bodies and four warm glows, each where it is put, in 8 draws or fewer', () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    const shapes = ['small', 'long', 'flat', 'bulky'] as const;
+    const four: PropView[] = shapes.map((shape, i) => ({ ...view('keepsake', shape, i * 3), key: 'abcd'[i] }));
+    v.apply(four);
+    scene.updateMatrixWorld(true);
+    const shown = meshes(scene);
+    const bodies = shown.filter((m) => m.name === 'story-keepsake');
+    const glows = shown.filter((m) => m.name === 'storyGlow');
+    expect(bodies).toHaveLength(4);
+    expect(glows).toHaveLength(4);
+    expect(shown).toHaveLength(8);
+    // One glow for all four: warm, the same material.
+    expect(new Set(glows.map((g) => g.material)).size).toBe(1);
+    const glow = glows[0].material as THREE.MeshBasicMaterial;
+    expect(glow.color.getHex()).toBe(0xffd98a);
+    expect(glow.opacity).toBe(0.45);
+    four.forEach((p, i) => {
+      const group = scene.getObjectByName(`storyProp-keepsake-${'abcd'[i]}`)!;
+      const body = group.getObjectByName('story-keepsake') as THREE.Mesh;
+      const b = new THREE.Box3().setFromObject(body);
+      const c = b.getCenter(new THREE.Vector3());
+      expect(Math.abs(c.x - p.x), shapes[i]).toBeLessThan(0.01);
+      expect(Math.abs(c.z - p.z), shapes[i]).toBeLessThan(0.01);
+      expect(b.min.y, shapes[i]).toBeGreaterThanOrEqual(-0.001); // on the floor, not in it
+      expect(b.min.y, shapes[i]).toBeLessThan(0.01);
+      expect(b.max.y, shapes[i]).toBeLessThan(0.35); // a thing lying on the floor, under knee height
+    });
+    // Four shapes, four geometries; the long one is a rod 0.8 m along x, the flat one a board 0.6 × 0.4 m.
+    expect(new Set(bodies.map((m) => m.geometry)).size).toBe(4);
+    const size = (key: string): THREE.Vector3 =>
+      new THREE.Box3().setFromObject(scene.getObjectByName(`storyProp-keepsake-${key}`)!.getObjectByName('story-keepsake')!).getSize(new THREE.Vector3());
+    expect(size('b').x).toBeCloseTo(0.8, 2);
+    expect(size('c').x).toBeCloseTo(0.6, 2);
+    expect(size('c').z).toBeCloseTo(0.4, 2);
+    expect(drawCost(scene).draws).toBeLessThanOrEqual(8);
+    v.apply([]);
+    expect(meshes(scene)).toHaveLength(0);
+    v.dispose();
+  });
+
+  test('a keepsake in a state it has no shape for shows nothing', () => {
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    v.apply([{ ...view('keepsake', 'nope'), key: 'a' }]);
+    expect(meshes(scene)).toHaveLength(0);
+    v.dispose();
   });
 
   test('apply twice reuses meshes', () => {
