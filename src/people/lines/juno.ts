@@ -273,10 +273,11 @@ export const JUNO: Script = {
     // Her remedy, which only a duty with her unlocks: said on the day her special does and the two after.
     { text: "I've put a remedy by for you, in case. You'll most likely never need it. That's the best kind.", when: { flag: 'special.juno', within: { flag: 'special.juno', days: 2 } } },
     // Ivo's wound, in the days after the rescue: his leg, whoever brought him home. Gated on the rescue's mission day.
+    // His map tube is out where he fell only until it is handed to Pell (the mission `maptube`).
     { text: "Ivo's leg is clean, set and bound. It was stone that pinned him, and it could have been far worse. He'll limp for a while, no more.", when: rescued('home') },
     { text: "Ivo is asleep at last. He may sleep all day, I've said so, and I'll argue with anyone who says different.", when: rescued('home') },
     { text: "Ivo spent a night out there on that leg. I've set it, and I sit with him. He'll mend, slowly, if he lets himself.", when: abed },
-    { text: "Ivo asks every morning for his map tube. I tell him it's out where he fell, and he goes quiet. That's how I know it hurts.", when: rescued('left', 'lost') },
+    { text: "Ivo asks every morning for his map tube. I tell him it's out where he fell, and he goes quiet. That's how I know it hurts.", when: { ...rescued('left', 'lost'), notFlag: mission('maptube') } },
     // Help her first: until you have worked a healer's duty beside her, she asks, whatever your trust.
     { text: "I'm low on herbs. Pick the ones in the bed behind my house and bring them to me, and I'll have more time for you.", when: { notFlag: 'duty.juno' } },
     { text: 'Help me first. A basket of herbs, a bandage bound. Then ask me anything you like.', when: { notFlag: 'duty.juno' } },

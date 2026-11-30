@@ -98,25 +98,27 @@ describe('Ivo hurt, never dead (spec 7.1)', () => {
 
 // Ivo lies at Juno's for one day (UI-7): story/beats/maptube stages him at the healer's on the day after his night out,
 // and from the next day he is on his feet and out through his gate. So a line that has him in bed is said on that day only.
+/** The day of his night out: left that day, or lost in its night. Play sets `ivo.hurt` and the rescue's mission to it. */
+const D = 16;
+/** The one day he lies at the healer's. His map tube can be fetched from this morning on. */
+const BED_DAY = D + 1;
+/** The flags as play leaves them (beats/rescue leave and dawnLost), with `id` long met and the newcomer long named. */
+const playFlags = (id: NpcId, way: 'left' | 'lost'): Record<string, number> => ({
+  [`met.${id}`]: 1, [`came.${id}`]: 1, name: 2, [mission('firstrun')]: 10, [F.found]: D, [F.hurt]: D, [mission('rescue')]: D,
+  ...(way === 'left' ? { [F.left]: D } : { [F.help]: D, [F.helped]: D, [F.lost]: D }),
+});
+/** A talk with `id` on `day`. Ivo himself is at the healer's on the bed day, as the story stages him, and nowhere near it after. */
+const ctx = (id: NpcId, way: 'left' | 'lost', day: number, o: Partial<TalkCtx> = {}): TalkCtx => ({
+  npc: id, trust: 55, day, act: 2, phase: 'day', flags: playFlags(id, way), carrying: null, meeting: false, dutyToday: false,
+  name: 'Sam', rescue: way, stores: newPeople().stores, at: id === 'ivo' && day === BED_DAY ? 'healer' : undefined, ...o,
+});
+const PHASES = ['day', 'dusk', 'night', 'dawn'] as const;
+
 describe("Ivo lies at Juno's for one day, in the world and in what people say (UI-7)", () => {
-  /** The day of his night out: left that day, or lost in its night. Play sets `ivo.hurt` and the rescue's mission to it. */
-  const D = 16;
-  const BED_DAY = D + 1;
-  /** The flags as play leaves them (beats/rescue leave and dawnLost), with `id` long met and the newcomer long named. */
-  const flagsOf = (id: NpcId, way: 'left' | 'lost'): Record<string, number> => ({
-    [`met.${id}`]: 1, [`came.${id}`]: 1, name: 2, [F.found]: D, [F.hurt]: D, [mission('rescue')]: D,
-    ...(way === 'left' ? { [F.left]: D } : { [F.help]: D, [F.helped]: D, [F.lost]: D }),
-  });
-  /** A talk with `id` on `day`. Ivo himself is at the healer's on the bed day, as the story stages him, and nowhere near it after. */
-  const ctx = (id: NpcId, way: 'left' | 'lost', day: number, o: Partial<TalkCtx> = {}): TalkCtx => ({
-    npc: id, trust: 55, day, act: 2, phase: 'day', flags: flagsOf(id, way), carrying: null, meeting: false, dutyToday: false,
-    name: 'Sam', rescue: way, stores: newPeople().stores, at: id === 'ivo' && day === BED_DAY ? 'healer' : undefined, ...o,
-  });
   /** Words that have him in bed, at Juno's, or not yet up. */
   const ABED = /at Juno's|over to Juno's|Juno's (?:door|back room)|my back room|Juno has him|laid up|l(?:ie|ying) still|till he's (?:up|on his feet)|sit with him/i;
 
   test('nobody says he is in bed on a day he is on his feet, or on the evening he is still out there', () => {
-    const PHASES = ['day', 'dusk', 'night', 'dawn'] as const;
     let abed = 0;
     for (const [id, s] of scripts()) {
       for (const way of ['left', 'lost'] as const) {
@@ -198,5 +200,67 @@ describe("Ivo lies at Juno's for one day, in the world and in what people say (U
     for (const [id, node] of [['cass', 'lost'], ['cass', 'leftHurt'], ['rook', 'ivoLost']] as const) expect(said(id, node), `${id}.${node}`).not.toMatch(ABED);
     expect(said('cass', 'leftHurt')).toMatch(/We found him there at dawn/);
     expect(said('rook', 'ivoLost')).toMatch(/found Ivo at his gate at dawn/);
+  });
+});
+
+// Ivo's map tube lies where he spent the night until the player fetches it and hands it to Pell (beats/maptube: the
+// mission `maptube`, from the morning after). Nobody says it is still out there once she has it (UI-8).
+describe("Ivo's map tube is out in the maze only until it is in Pell's hands (UI-8)", () => {
+  /** Words that have the tube still lying out there. */
+  const OUT = /map tube is out in the maze|out where he fell/i;
+  /** The tube handed to Pell on `day`: its mission done. */
+  const handed = (id: NpcId, way: 'left' | 'lost', day: number): Record<string, number> => ({ ...playFlags(id, way), [mission('maptube')]: day });
+  const said = (id: NpcId, c: TalkCtx): string => {
+    const t = openTalk(SCRIPTS[id]!, c);
+    return t?.kind === 'talk' ? t.view.lines.join(' ') : '';
+  };
+
+  test('while it lies out there, Pell, Juno and Cass say so', () => {
+    for (const way of ['left', 'lost'] as const) {
+      expect(said('pell', ctx('pell', way, BED_DAY)), `pell, ${way}`).toMatch(/his map tube is out in the maze/);
+      expect(SCRIPTS.juno!.everyday.some((l) => OUT.test(l.text) && holds(l.when, ctx('juno', way, BED_DAY + 1))), `juno, ${way}`).toBe(true);
+    }
+    expect(said('cass', ctx('cass', 'lost', BED_DAY))).toMatch(/He left his map tube out where he fell/);
+  });
+
+  test('once Pell has it, nobody says it is still out, on that day or any after', () => {
+    let talks = 0;
+    for (const [id, s] of scripts()) {
+      for (const way of ['left', 'lost'] as const) {
+        for (let day = BED_DAY; day <= D + 30; day++) {
+          for (const phase of PHASES) {
+            for (const act of [2, 3]) {
+              for (const trust of [10, 30, 55, 80]) {
+                const c = ctx(id, way, day, { phase, act, trust, flags: handed(id, way, BED_DAY) });
+                const lines = said(id, c);
+                if (lines !== '') talks++;
+                expect(lines, `${id}, ${way}, day ${day}, ${phase}, act ${act}, trust ${trust}`).not.toMatch(OUT);
+                // An everyday line the day did not pick is no truer for it.
+                for (const l of s.everyday) if (OUT.test(l.text)) expect(holds(l.when, c), `${id}: ${l.text}`).toBe(false);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(talks).toBeGreaterThan(1000);
+  });
+
+  test("Pell goes back to her plain word on the board, and Cass's talk of the loss goes on without the tube", () => {
+    for (const way of ['left', 'lost'] as const) {
+      const board = said('pell', ctx('pell', way, BED_DAY, { flags: handed('pell', way, BED_DAY) }));
+      expect(board, way).toMatch(/The board is current/);
+      expect(board, way).not.toMatch(/map tube/);
+    }
+    const flags = { ...handed('cass', 'lost', BED_DAY), [F.leave]: D };
+    const t = openTalk(SCRIPTS.cass!, ctx('cass', 'lost', BED_DAY, { flags }));
+    expect(t?.kind).toBe('talk');
+    if (t?.kind !== 'talk') return;
+    expect(t.view.lines.join(' ')).toMatch(/Somebody found him\..*One day I'll want to hear all he said to you out there/);
+    expect(t.view.lines.join(' ')).not.toMatch(/map tube/);
+    // Ivo's word for her can still be passed on, as it can while the tube lies out.
+    const withTube = openTalk(SCRIPTS.cass!, ctx('cass', 'lost', BED_DAY, { flags: { ...playFlags('cass', 'lost'), [F.leave]: D } }));
+    expect(withTube?.kind === 'talk' && withTube.view.replies.map((r) => r.text)).toEqual(t.view.replies.map((r) => r.text));
+    expect(t.view.replies.map((r) => r.text)).toContain('Ivo asked me to tell you something.');
   });
 });
