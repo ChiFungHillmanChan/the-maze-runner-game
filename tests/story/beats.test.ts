@@ -84,5 +84,11 @@ test('stage 4: the twenty-first follows the count', () => {
 });
 
 test('stage 5: the memories and the old camp step just before the feats, last of all', () => {
-  expect(makeBeats().map((b) => b.id).slice(-3)).toEqual(['memories', 'oldcamp', 'feats']);
+  const ids = makeBeats().map((b) => b.id);
+  expect(ids.slice(ids.indexOf('memories'), ids.indexOf('memories') + 2)).toEqual(['memories', 'oldcamp']);
+  expect(ids.at(-1)).toBe('feats');
+});
+
+test('stage 9: the truck steps after the old camp, before the feats', () => {
+  expect(makeBeats().map((b) => b.id).slice(-4)).toEqual(['memories', 'oldcamp', 'truck', 'feats']);
 });

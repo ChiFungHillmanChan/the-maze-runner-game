@@ -53,6 +53,7 @@ test('stage 3: the missions in graph order, flag needs, Ivo hurt and the map tub
     'council', 'final', 'end',
     'meettove', 'meetarlo',
     ...MEMORY_IDS, 'oldcamp',
+    'truck', 'drivelesson',
     'allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname',
   ]);
   const need: Need = 'flag:came.tove';
@@ -76,9 +77,17 @@ test('stage 5: the memory ids, their flags, remembers, and the keepsake prop', (
   expect(isFlagName(heldFlag('oldcamp'))).toBe(true);
   expect(remembers({}, 'lio')).toBe(false);
   expect(remembers({ 'm.memlio': 9 }, 'lio')).toBe(true);
-  expect(MISSION_IDS).toHaveLength(43);
   expect(MISSION_IDS.slice(18, 37)).toEqual([...MEMORY_IDS]);
   expect(MISSION_IDS[37]).toBe('oldcamp');
   expect(MISSION_IDS.slice(-5)).toEqual(['allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname']);
   expect(STORY_PROPS).toContain('keepsake');
+});
+
+test('stage 9: the truck\'s two rows right after the old camp, and the part prop', () => {
+  expect(MISSION_IDS).toHaveLength(45);
+  const camp = MISSION_IDS.indexOf('oldcamp');
+  expect(MISSION_IDS.indexOf('truck')).toBe(camp + 1);
+  expect(MISSION_IDS.indexOf('drivelesson')).toBe(MISSION_IDS.indexOf('truck') + 1);
+  expect(MISSION_IDS.slice(-5)).toEqual(['allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname']);
+  expect(STORY_PROPS).toContain('part');
 });

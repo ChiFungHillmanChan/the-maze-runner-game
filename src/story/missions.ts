@@ -4,6 +4,7 @@ import { setFlag, type PeopleSave } from '../people/state';
 import { hasEnding, type EndingsBook } from './book';
 import { isEndingNo } from './endings';
 import { EVERY_NAME_DEF, MEMORY_DEFS } from './memories';
+import { TRUCK_DEFS } from './truck';
 import {
   F, mission, outcomeFlag, type ChapterNo, type MissionId, type MissionKind, type Need, type RescueOutcome,
 } from './ids';
@@ -241,6 +242,8 @@ export const GRAPH: MissionGraph = missionGraph([
   },
   // The memory missions and Hollis's old camp (stage 5, story/memories).
   ...MEMORY_DEFS,
+  // The old truck's two requests from Lio (stage 9, story/truck).
+  ...TRUCK_DEFS,
   // The hidden missions (spec 9.6): never open, done the step their deed happens (beats/feats).
   {
     id: 'allnight', kind: 'hidden', chapter: 2, beat: 6, title: 'Out all night',

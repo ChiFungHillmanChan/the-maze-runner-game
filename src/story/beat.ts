@@ -67,7 +67,9 @@ export type StoryUseKind =
   // Stage 4: looking at the twenty-first at the dusk count.
   | 'twentyfirst'
   // Stage 5: a memory picked up and given back, and Hollis's bundle from the old camp.
-  | 'memoryTake' | 'memoryGive' | 'campTake' | 'campGive';
+  | 'memoryTake' | 'memoryGive' | 'campTake' | 'campGive'
+  // Stage 9: the truck's wheel and battery picked up in the maze, and fitted at the truck.
+  | 'partTake' | 'partFit';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }

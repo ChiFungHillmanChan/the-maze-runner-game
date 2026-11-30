@@ -12,13 +12,14 @@ import { newcomersBeat } from './newcomers';
 import { oldCampBeat } from './oldcamp';
 import { makeOpeningBeats } from './opening';
 import { makeRescueBeats } from './rescue';
+import { truckBeat } from './truck';
 import { makeWhisperBeats } from './whisper';
 
 /** Every beat of the story, in the order they are stepped. The feats come last, to see what every other beat did. */
 export function makeBeats(): Beat[] {
   return [
     ...makeOpeningBeats(), ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(), countBeat(), twentyFirstBeat(), ...makeWhisperBeats(),
-    ...makeFireBeats(), ...makeFinalBeats(), memoriesBeat(), oldCampBeat(), ...makeFeatBeats(),
+    ...makeFireBeats(), ...makeFinalBeats(), memoriesBeat(), oldCampBeat(), truckBeat(), ...makeFeatBeats(),
   ];
 }
 
