@@ -109,6 +109,21 @@ const rescueIn = (phase: RescueState['phase'], d = DAY): RescueState => {
   return { day: d, ivo: site.ivo, cache: site.cache, slab: site.slab, phase };
 };
 
+describe("the guide's place (guide review M6)", () => {
+  test("each phase writes its place into the beat's own target: the same one every step, the places as before", () => {
+    const tp = day(DAY, LATE);
+    const r = rig({ rescue: rescueIn('pinned') }), far = cellCenter(startFor(DAY).cell); // out in the maze: home would leave him
+    const ivo = cellCenter(r.story.rescue!.ivo);
+    const first = r.step(r.ctx(tp, far)).hud.target!;
+    expect(first).toEqual({ x: ivo.x, z: ivo.z, label: 'Ivo', mission: 'rescue' });
+    expect(r.step(r.ctx(tp, far)).hud.target).toBe(first);
+    r.story.rescue!.phase = 'cached';
+    const spot = cacheSpot(wallsFor(tp), r.story.rescue!.cache);
+    expect(r.step(r.ctx(tp, far)).hud.target).toBe(first);
+    expect(first).toEqual({ x: spot.x, z: spot.z, label: "Ivo's cache", mission: 'rescue' });
+  });
+});
+
 describe('starting', () => {
   test("it starts only on a 'runs' day from the window, in the rota's zone, late, inside the window", () => {
     const { cell, zone, site } = startFor(DAY);

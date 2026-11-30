@@ -9,10 +9,16 @@ import { isYard, sectorOfCell } from '../core/sectors';
 import { landmarkSpot, type ExitPlacement } from '../core/placements';
 import { vaultWarningAt, wallsAt } from '../core/timeline';
 import type { Game } from '../game/Game';
+import { guideFor, type Guide, type GuideSource } from '../game/guide';
+import { guidePath } from '../game/guidePath';
 import { CAST, type NpcId } from '../people/cast';
+import { stationSpot, type StationId } from '../people/duties';
 import { COURSE } from '../people/runnerPlaces';
 import { PeopleSim } from '../people/sim';
+import type { PeopleState } from '../people/state';
+import { TASKS, type DutyRunner, type Frame, type TaskRun } from '../people/tasks';
 import { EYE_LINE } from '../render/characters';
+import type { GuidePoint, GuideTrail } from '../render/guideTrail';
 import type { GraphicsView } from '../render/gfx/controller';
 import type { Preset } from '../render/gfx/settings';
 import { sessionSurfaces } from '../render/gfx/surfaces';
@@ -28,6 +34,7 @@ import { resolveAt, type SceneCall, type SceneCue } from '../story/scene';
 import type { SceneId } from '../story/ids';
 import { SCENES, sceneFor } from '../story/scenes';
 import { insideGate, nearestGate, rescueSite, trapCellOk } from '../story/sites';
+import { GATE_NAMES } from '../story/targets';
 import { cacheSpot } from '../story/beats/rescue';
 import { exitSites } from '../story/beats/final';
 import { socketSite, trapSpot } from '../story/beats/fire';
@@ -78,6 +85,7 @@ export type ShotName =
   | 'husk-night-10-twin'
   | 'story-stone' | 'story-slab' | 'story-trap-burnt' | 'story-socket' | 'story-socket-filled' | 'story-timber'
   | 'ending-out' | 'ending-back' | 'ending-sky' | 'story-programs'
+  | 'guide-day' | 'guide-dusk' | 'guide-night'
   | (typeof TRACK_VIEWS)[number]
   | (typeof WIND_VIEWS)[number];
 
@@ -276,6 +284,18 @@ export const S3_T15_VIEWS = [
 ] as const satisfies readonly ShotName[];
 
 /**
+ * The guide's views (docs/superpowers/specs/2026-11-29-guide-design.md): the HUD's Today card and its footprint trail
+ * (render/guideTrail) as the game's own guide lays them, each held until both have caught up with its set-up
+ * (guideShown). guide-day stands by the woodcutting's tree in the NW forest at noon, the task at its carry with the logs
+ * in hand, the trail on the walk graph to the woodpile; guide-dusk stands three cells out from a gate at dusk, the card's
+ * way home leading back through it; guide-night is guide-day's trail by night, its glow in the dark. Appended after
+ * PART_C_VIEWS; shot before the ending's views, as every view is (shotOrder).
+ */
+export const GUIDE_VIEWS = ['guide-day', 'guide-dusk', 'guide-night'] as const satisfies readonly ShotName[];
+/** A guide view. */
+export type GuideView = (typeof GUIDE_VIEWS)[number];
+
+/**
  * Every view: by the time of day, then Phase 4's sets, then the views added since (each block at the end, so a merge
  * keeps them). Breakfast is first: the busiest frame the README promises (everyone at the cookhouse), whose draw calls
  * the SHOT line carries (R3-2). They are not all shot in this order: see shotOrder.
@@ -300,6 +320,7 @@ export const SHOTS: readonly ShotName[] = [
   ...TRACK_VIEWS,
   ...WIND_VIEWS,
   ...PART_C_VIEWS,
+  ...GUIDE_VIEWS,
 ];
 
 /**
@@ -2613,6 +2634,207 @@ async function duskRun(game: Game): Promise<void> {
   console.log(`DUSK ${JSON.stringify({ frames: ms.length, worstMs, over25: over(25), over50: over(50), from, to: game.clock.timePoint() })}`);
 }
 
+// --- The guide's views (GUIDE_VIEWS): the Today card and its footprint trail -----------------------------------------
+
+/**
+ * Each guide view's clock: guide-day at noon on day 1; guide-dusk a third into day 2's dusk, the gates still open and the
+ * way home called (game/guide's home rule: out in the maze from the day's last minute through dusk); guide-night at the
+ * views' night (NIGHT_POINT).
+ */
+export const GUIDE_AT: Readonly<Record<GuideView, TimePoint>> = {
+  'guide-day': { day: DAY, phase: 'day', t: CONFIG.DAY / 2 },
+  'guide-dusk': { day: DAY + 1, phase: 'dusk', t: CONFIG.DUSK / 3 },
+  'guide-night': NIGHT_POINT,
+};
+/** How far out from a gate's line guide-dusk stands (gateView), in metres: three cells into the maze. */
+export const GUIDE_GATE_OUT = 3 * CONFIG.CELL;
+/** How far down the trail a guide view looks, in metres along its path, at the ground there: the prints run up the frame to it. */
+export const GUIDE_LOOK = 10;
+/** How long a guide view waits for the card and the trail to catch up (the guide's 0.25 s tick, the trail's 0.5 s path), in ms. */
+const GUIDE_WAIT_MS = 10_000;
+/** Frames drawn once they have, so the prints just written are on the canvas; and after a jump, so its step is over. */
+const GUIDE_FRAMES = 2;
+/** How near the trail's ends must lie to the player and to the guide's target, in metres. */
+const GUIDE_NEAR = 0.25;
+/** Two of GameUi's map ticks (0.25 s of frame time each, a frame counted to 0.1 s at most): its walls, the trail's way through the maze, are the clock's. */
+const MAP_WAIT = { ms: 600, frames: 8 } as const;
+
+/** The point `metres` along `path` from its first point, or its last for a path shorter than that. Pure. */
+export function alongPath(path: readonly GuidePoint[], metres: number): GuidePoint {
+  if (path.length === 0) throw new RangeError('an empty path has no points along it');
+  let left = metres;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i], d = Math.hypot(b.x - a.x, b.z - a.z);
+    if (d > 0 && d >= left) return { x: a.x + ((b.x - a.x) * left) / d, z: a.z + ((b.z - a.z) * left) / d };
+    left -= d;
+  }
+  const end = path[path.length - 1];
+  return { x: end.x, z: end.z };
+}
+
+/**
+ * guide-day's and guide-night's eye, with the woodpile it is led to: where the woodcutting's chop is done (stationSpot's
+ * fellTree, by the next tree to fell once `felled` are down, in the NW forest), looking GUIDE_LOOK m down the trail's way
+ * to the woodpile (guidePath from there, as GameUi lays it: the walk graph's, both ends in the Yard), at the ground there.
+ * Pure.
+ */
+export function woodEye(day: number, seed: number, felled: number): { eye: Eye; target: GuidePoint; path: GuidePoint[] } {
+  const at = stationSpot('fellTree', day, seed, felled), target = stationSpot('woodpile', day, seed, felled);
+  const path = guidePath(at, target, null);
+  if (!path) throw new Error('the trail has no way through the Yard from the tree to the woodpile');
+  const look = alongPath(path, GUIDE_LOOK), d = Math.hypot(look.x - at.x, look.z - at.z);
+  return { eye: { x: at.x, z: at.z, yaw: yawToward(at.x, at.z, look.x, look.z), pitch: pitchTo(0, d) }, target, path };
+}
+
+/**
+ * guide-day's task, worked through the duties' own runner (people/tasks DutyRunner) as far as the view shows it: the
+ * woodcutting (wood.fell) begun at `now`, then fed the frames the player's own work gives it, each one it counts (past
+ * TALK.openGrace, at the step's station): its chop held DUTIES.hold s at the tree a count and let go between, its carry's
+ * first load taken up at the tree and put down at the woodpile, and the second taken up. So the carry is the step now,
+ * 1 of its 2 loads in, the logs in hand. The stores are untouched: a task takes and gives only at its end. Pure; throws
+ * when the task is refused or does not come to stand there (a task re-tuned).
+ */
+export function woodAtCarry(runner: DutyRunner, people: PeopleState, day: number, now = 0): TaskRun {
+  const def = TASKS['wood.fell'], tree: StationId = 'fellTree', pile: StationId = 'woodpile';
+  const refused = runner.start(def, people, now, 1, null);
+  if (refused) throw new Error(`the woodcutting would not start: ${refused}`);
+  const run = runner.run!;
+  let t = now + CONFIG.TALK.openGrace;
+  const feed = (f: Omit<Frame, 'now'>): void => {
+    t += f.dt;
+    runner.step({ ...f, now: t }, people, day, []);
+  };
+  for (let n = 0; run.stepIndex === 0 && n <= def.steps[0].count; n++) {
+    feed({ dt: 0, held: false, pressed: false, at: tree }); // let go: a hold counts only from a fresh one
+    feed({ dt: CONFIG.DUTIES.hold, held: true, pressed: false, at: tree });
+  }
+  for (const at of [tree, pile, tree]) feed({ dt: 1, held: false, pressed: true, at }); // up at the tree, down at the pile, up again
+  if (runner.run !== run || run.stepIndex !== 1 || run.progress !== 1 || !run.carrying) {
+    throw new Error(`the woodcutting stands at step ${run.stepIndex + 1}, ${run.progress} / ${run.target}${run.carrying ? ', carrying' : ''}, not at its carry's second load in hand`);
+  }
+  return run;
+}
+
+/** The paths GameUi has laid on the run's trail since watchTrail began (GuideTrail.setPath, each passed on as it came). */
+interface TrailWatch {
+  /** The latest, copied: null before the first, or for the trail put away. */
+  last(): readonly GuidePoint[] | null;
+  /** Puts setPath back. */
+  stop(): void;
+}
+
+/** Watches `trail`'s paths (TrailWatch), from now until its stop. */
+function watchTrail(trail: GuideTrail): TrailWatch {
+  const setPath = trail.setPath;
+  let last: GuidePoint[] | null = null;
+  trail.setPath = (points) => {
+    last = points ? points.map((p) => ({ x: p.x, z: p.z })) : null;
+    setPath.call(trail, points);
+  };
+  return {
+    last: () => last,
+    stop: () => {
+      trail.setPath = setPath;
+    },
+  };
+}
+
+/** What the Today card shows (ui/guideCard), read off the page: its title, its now step's count and its where line; null while hidden. */
+function cardShown(game: Game): { title: string; count: string; where: string } | null {
+  const card = game.ui.root.querySelector<HTMLElement>('.hud-objective');
+  if (!card || card.hidden) return null;
+  const text = (selector: string): string => {
+    const el = card.querySelector<HTMLElement>(selector);
+    return el && !el.hidden ? (el.textContent ?? '') : '';
+  };
+  return { title: text('.hud-objective-text'), count: text('.hud-guide-step.now .hud-guide-step-count'), where: text('.hud-guide-where') };
+}
+
+/** The guide as GameUi works it out now (game/guide guideFor, from the run's parts as its stepGuide reads them): what the card is to show. */
+function guideNow(game: Game): Guide {
+  const tp = game.clock.timePoint(), { player, ui } = game;
+  return guideFor({
+    tp, player, story: ui.storyView.hud, held: ui.clockHeld || game.run.gatesHeld === true, duties: game.duties.guideView(tp, player),
+    runLine: ui.runLine, flags: game.people.story.flags, touch: ui.root.classList.contains('touch-mode'),
+  });
+}
+
+/**
+ * Waits until the Today card shows the guide the view set up (guideNow, which must come from `source` and have a place):
+ * its title, its now step's count and a where line on its place; and the latest path GameUi has laid on the trail since
+ * `watch` began runs from the player to that place. Then GUIDE_FRAMES frames more. Throws after GUIDE_WAIT_MS, with what
+ * the card and the trail showed.
+ */
+async function guideShown(game: Game, watch: TrailWatch, source: GuideSource): Promise<Guide> {
+  const g = guideNow(game), t = g.target;
+  if (g.source !== source || t === null) throw new Error(`the guide speaks for its ${g.source} (${g.title || g.steps[0]?.text}), not its ${source} with a place`);
+  const count = g.steps.find((s) => s.state === 'now')?.count ?? '';
+  const near = (p: GuidePoint | undefined, q: GuidePoint): boolean => p !== undefined && Math.hypot(p.x - q.x, p.z - q.z) <= GUIDE_NEAR;
+  const ready = (): boolean => {
+    const card = cardShown(game), path = watch.last();
+    return card !== null && card.title === g.title && card.count === count && card.where.includes(t.label)
+      && path !== null && near(path[0], game.player) && near(path[path.length - 1], t);
+  };
+  try {
+    await until(ready, GUIDE_WAIT_MS, 'the guide did not catch up');
+  } catch {
+    const path = watch.last(), end = path?.[path.length - 1];
+    const trail = path && end ? `${path.length} points to (${end.x.toFixed(1)}, ${end.z.toFixed(1)})` : 'none';
+    throw new Error(`the Today card and its trail did not come to ${g.title} at the ${t.label} in ${GUIDE_WAIT_MS} ms: the card shows ${JSON.stringify(cardShown(game))}, the trail ${trail}`);
+  }
+  await frames(GUIDE_FRAMES);
+  return g;
+}
+
+/**
+ * guide-day and guide-night: at `tp`, the player by the woodcutting's tree, looking down the trail (woodEye), and, once
+ * the jump's step is over (a jump drops a task: StepFrame.jumped), the woodcutting begun and worked to its carry with the
+ * logs in hand (woodAtCarry), so the Today card shows its steps and the trail runs on the walk graph to the woodpile. The
+ * game drops a task at nightfall; begun after it, this one stands by night too, so the night's card and trail are the
+ * day's, in the dark. Undone, the task is dropped, consuming nothing.
+ */
+const guideWood = (tp: TimePoint): View => async (game) => {
+  const watch = watchTrail(game.trail);
+  const after = async (): Promise<void> => {
+    watch.stop();
+    game.duties.runner.abandon();
+  };
+  try {
+    await jump(game, tp);
+    const { eye } = woodEye(tp.day, game.seed, game.people.felled);
+    stand(game, eye.x, eye.z, eye.yaw, eye.pitch);
+    await frames(GUIDE_FRAMES); // the jump's step over, and the card seen with no task, so the task's is a new guide and a new path
+    woodAtCarry(game.duties.runner, game.people, tp.day);
+    await guideShown(game, watch, 'task');
+  } catch (e) {
+    await after();
+    throw e;
+  }
+  return after;
+};
+
+/**
+ * guide-dusk: at `tp` (a dusk), GUIDE_GATE_OUT m out from a gate (gateView), looking back at it and down at the trail,
+ * stood there once GameUi's map tick has the dusk's walls (MAP_WAIT), on which the trail's way through the maze is found.
+ * The card's way home (game/guide's home rule: the gate nearest the player) must be that gate.
+ */
+const guideHome = (tp: TimePoint): View => async (game) => {
+  const watch = watchTrail(game.trail);
+  try {
+    await jump(game, tp);
+    const v = gateView(game.world.base.gateEdges, wallsAt(game.world, tp, game.run), GUIDE_GATE_OUT);
+    if (!v) throw new Error(`no gate's way out runs straight on for ${GUIDE_GATE_OUT} m`);
+    for (let n = 0, from = performance.now(); n < MAP_WAIT.frames || performance.now() - from < MAP_WAIT.ms; n++) await nextFrame();
+    stand(game, v.x, v.z, v.yaw, pitchTo(0, GUIDE_LOOK));
+    const g = await guideShown(game, watch, 'home');
+    if (g.target?.label !== GATE_NAMES[v.gate]) throw new Error(`the way home is the ${g.target?.label}, not the ${GATE_NAMES[v.gate]} the view looks at`);
+  } catch (e) {
+    watch.stop();
+    throw e;
+  }
+  return async () => watch.stop();
+};
+
 /**
  * Each view, by name. Made when the page runs (not when the module loads), so a production build, which drops the page,
  * keeps none of its reads of CONFIG.
@@ -2884,6 +3106,10 @@ function views(): Record<ShotName, View> {
       }
       return held.release!;
     },
+    // The guide's (GUIDE_VIEWS): the Today card and its trail by day in the Yard, at dusk out in the maze, and by night.
+    'guide-day': guideWood(GUIDE_AT['guide-day']),
+    'guide-dusk': guideHome(GUIDE_AT['guide-dusk']),
+    'guide-night': guideWood(GUIDE_AT['guide-night']),
   };
 }
 

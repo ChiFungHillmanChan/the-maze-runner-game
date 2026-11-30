@@ -302,6 +302,23 @@ function routeOf(points: readonly Pt[]): Route {
   return Object.freeze({ points: Object.freeze(points.map((p) => Object.freeze({ x: p.x, z: p.z }))), length });
 }
 
+/**
+ * The way from point `from` to point `to` in the base, as people walk it: from `from` to its nearest way node, along the
+ * walk graph to the way node nearest `to`, then to `to`, pulled taut. Each end is in the base or in a maze cell just
+ * outside a gate (nodeNear). Null when either end has no walkable line to the graph, or the graph does not join them.
+ * Not memoised, but the search from `to`'s node is (shortestFrom), so asking again on the way to one place is cheap.
+ */
+export function wayBetween(from: Pt, to: Pt): readonly Pt[] | null {
+  const a = nodeNear(from.x, from.z), b = nodeNear(to.x, to.z);
+  if (a < 0 || b < 0) return null;
+  const { dist, prev } = shortestFrom(b);
+  if (dist[a] === Infinity) return null;
+  const path: Pt[] = [{ x: from.x, z: from.z }];
+  for (let i = a; i >= 0; i = i === b ? -1 : prev[i]) path.push(WALK_GRAPH.nodes[i]);
+  path.push({ x: to.x, z: to.z });
+  return taut(path);
+}
+
 /** The routes from each slot (by its key, `place:slot`) to each other: two lookups, nothing built, on every frame's call. */
 const ROUTES = new Map<string, Map<string, Route>>();
 /** Each place's slot keys, made once: a frame asks for the same few routes again and again. */

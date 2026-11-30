@@ -1,0 +1,72 @@
+import { cellCenter, edgeBetween, edgeCenter, worldToCell, type Walls } from '../core/grid';
+import { astar } from '../core/pathfind';
+import { isYard } from '../core/sectors';
+import { wayBetween } from '../people/walkGraph';
+import type { GuidePoint } from '../render/guideTrail';
+
+// The guide trail's path (docs/superpowers/specs/2026-11-29-guide-design.md §5): from the player to the guide's target,
+// along the walk graph inside the Yard and through the maze's cells by A* over the walls as they stand. The guide only
+// ever has a target the player knows (game/guide), and from the maze GameUi asks for a way only to the story's places and
+// the way home (guide trailLeads): A* finds the true route, through cells the player may never have seen, so it is never
+// asked for one to a Yard target from out there. Pure; ask it at most twice a second.
+
+/** The search through the maze gives up after this many cells (pathfind astar's maxNodes): no path, no trail. */
+export const GUIDE_MAX_NODES = 6000;
+
+/** The way through the base from `a` to `b`: the walk graph's, or a straight line when either end has no line to it. */
+function yardWay(a: GuidePoint, b: GuidePoint): readonly GuidePoint[] {
+  return wayBetween(a, b) ?? [a, b];
+}
+
+/** Appends `pts` to `out`, less a first point that is where `out` already ends. */
+function extend(out: GuidePoint[], pts: readonly GuidePoint[]): void {
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], last = out[out.length - 1];
+    if (i === 0 && last && last.x === p.x && last.z === p.z) continue;
+    out.push({ x: p.x, z: p.z });
+  }
+}
+
+/**
+ * The path from `from` to `to` on the ground, or null for none. Both in the Yard: the walk graph's way. Otherwise A*
+ * over `walls` from `from`'s cell to `to`'s (null without walls, off the grid, or with no way within GUIDE_MAX_NODES):
+ * each run of maze cells is their centres, and each run through the Yard is the walk graph's way from the gate it comes
+ * in by to the gate it leaves by (or the ends themselves), so the trail never cuts through a building. It starts at
+ * `from` and ends at `to`.
+ */
+export function guidePath(from: GuidePoint, to: GuidePoint, walls: Walls | null): GuidePoint[] | null {
+  const a = worldToCell(from.x, from.z), b = worldToCell(to.x, to.z);
+  if (a < 0 || b < 0) return null;
+  const out: GuidePoint[] = [{ x: from.x, z: from.z }];
+  if (isYard(a) && isYard(b)) {
+    extend(out, yardWay(from, to));
+    return out;
+  }
+  if (!walls) return null;
+  const cells = astar(walls, a, b, GUIDE_MAX_NODES);
+  if (!cells) return null;
+  const last = cells.length - 1;
+  for (let i = 0; i <= last;) {
+    if (isYard(cells[i])) {
+      let j = i;
+      while (j < last && isYard(cells[j + 1])) j++;
+      const enter = i === 0 ? from : edgeCenter(edgeBetween(cells[i - 1], cells[i]));
+      const leave = j === last ? to : edgeCenter(edgeBetween(cells[j], cells[j + 1]));
+      extend(out, yardWay(enter, leave));
+      i = j + 1;
+      continue;
+    }
+    // A maze cell: its centre, but the player's own (they stand in it) and the target's (the target itself).
+    if (i === last) extend(out, [to]);
+    else if (i > 0) extend(out, [cellCenter(cells[i])]);
+    i++;
+  }
+  return out;
+}
+
+/** Metres along `path` from its point `from` to its end. */
+export function pathLength(path: readonly GuidePoint[], from = 0): number {
+  let m = 0;
+  for (let i = Math.max(1, from + 1); i < path.length; i++) m += Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z);
+  return m;
+}

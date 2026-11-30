@@ -91,6 +91,7 @@ export class StorySystem implements RunSystem {
     cutscene.onStart = (id) => {
       if (id !== 'huskBurns' || !this.burning) return; // the Husk the burn's cue named
       this.burning.started = true;
+      this.p.night.burnHusk(this.burning.id); // its figure burns in the fire until the flash hides it
       this.hideBurnt(false);
     };
     cutscene.onDone = (id, skipped, ended) => {
@@ -163,6 +164,7 @@ export class StorySystem implements RunSystem {
     // The burnt Husk is gone once its scene is over (the beat's removeHusk); one still about shows again.
     if (this.burning?.started && this.p.cutscene.playingId !== 'huskBurns') {
       this.p.night.hideHusk(null);
+      this.p.night.burnHusk(null);
       this.burning = null;
     }
   }

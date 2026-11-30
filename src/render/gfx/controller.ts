@@ -1,6 +1,7 @@
 import type { KV } from '../../core/save';
 import { cappedRecord, presetRank } from './auto';
 import { restoredNotice, stepNotice, streakNotice, type LoweredTo } from './copy';
+import { markPlayFrame } from './inPlay';
 import { FramePace } from './pace';
 import { KeepSmooth } from './smooth';
 import { AVAILABLE, capValues, choose, forDevice, lighter, lowerOne, presetBelow, presetOf, presetValues, saveGraphics, setValue } from './settings';
@@ -363,10 +364,15 @@ export class GraphicsController {
   /**
    * Counts one played frame of `played` seconds, and applies what keeping-it-smooth decides. True when shadows were
    * turned on or off since the last call, so the shaders must be recompiled. Allocates nothing unless something changes.
+   * A frame of play gives the Finish the word (gfx/inPlay: markPlayFrame), which its frame's start takes: one warm kind
+   * there, never a held redraw's batch (heldbatch), whatever the gap since the last frame drawn.
    */
   frame(played: number): boolean {
     this.drawnCount++;
-    if (played > 0 || this.gated) this.playedCount++;
+    if (played > 0 || this.gated) {
+      this.playedCount++;
+      markPlayFrame();
+    }
     this.gated = false;
     const r = this.smooth.frame(played, this.eff, this.blocked, this.steppable);
     const watched = this.watching;

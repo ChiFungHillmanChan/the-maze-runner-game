@@ -670,11 +670,14 @@ test('legacy v1 save is noticed, not loaded or removed', () => {
   expect(hasLegacySave(boomKv())).toBe(false);
 });
 
-const DEFAULTS = { sensitivity: CONFIG.SETTINGS.sensitivity, invertY: CONFIG.SETTINGS.invertY, volume: CONFIG.SETTINGS.volume, quality: CONFIG.SETTINGS.quality };
+const DEFAULTS = {
+  sensitivity: CONFIG.SETTINGS.sensitivity, invertY: CONFIG.SETTINGS.invertY, volume: CONFIG.SETTINGS.volume, quality: CONFIG.SETTINGS.quality,
+  guideTrail: CONFIG.SETTINGS.guideTrail,
+};
 
 test('settings round trip under their own key', () => {
   const kv = mem();
-  const s: Settings = { sensitivity: 1.75, invertY: true, volume: 0.3, quality: 'low' };
+  const s: Settings = { sensitivity: 1.75, invertY: true, volume: 0.3, quality: 'low', guideTrail: false };
   expect(saveSettings(kv, s)).toBe(true);
   expect(JSON.parse(kv.getItem(SETTINGS_KEY)!)).toEqual(s);
   expect(loadSettings(kv)).toEqual(s);
@@ -711,10 +714,25 @@ test('graphics setting defaults to auto and round-trips', () => {
   }
   for (const quality of ['medium', 'HIGH', '', 1, null, true, ['low'], { tier: 'low' }]) {
     kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 2, invertY: true, volume: 0.4, quality }));
-    expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto' }); // only that field defaults
+    expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true }); // only that field defaults
   }
   kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 2, invertY: true, volume: 0.4 })); // saved before the setting existed
-  expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto' });
+  expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true });
+});
+
+test('the guide trail setting defaults to on and round-trips; anything not a boolean is on', () => {
+  expect(CONFIG.SETTINGS.guideTrail).toBe(true);
+  expect(defaultSettings().guideTrail).toBe(true);
+  const kv = mem();
+  for (const guideTrail of [false, true]) {
+    expect(saveSettings(kv, { ...DEFAULTS, guideTrail })).toBe(true);
+    expect(JSON.parse(kv.getItem(SETTINGS_KEY)!).guideTrail).toBe(guideTrail);
+    expect(loadSettings(kv).guideTrail).toBe(guideTrail);
+  }
+  for (const guideTrail of ['off', 0, null, [false]]) {
+    kv.setItem(SETTINGS_KEY, JSON.stringify({ ...DEFAULTS, guideTrail }));
+    expect(loadSettings(kv)).toEqual(DEFAULTS);
+  }
 });
 
 test('a dawn autosaves while the run plays, every dawn: the run has no last one', () => {
