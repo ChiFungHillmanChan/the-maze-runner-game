@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
 import { EndingCard, endingCardView } from '../../src/ui/endingCard';
+import { reloadCard } from '../../src/ui/endingView';
 
 // The ending card: its words for each ending, then the layer itself on just enough of a DOM to drive it (Node has none).
 
@@ -27,6 +29,41 @@ test('the button follows how play goes on: from dawn, the exit again, or a new r
   expect(endingCardView({ n: 10, first: true }).button).toBe('Go on from dawn');
   expect(endingCardView({ n: 1, first: true }).button).toBe('Try the exit again');
   expect(endingCardView({ n: 5, first: false }).button).toBe('New Game');
+});
+
+test("the card over a reload: an ordinary ending's full card the first time, and none after a plain death or with no reload", () => {
+  expect(reloadCard({ n: 10, first: true })).toEqual(endingCardView({ n: 10, first: true }));
+  expect(reloadCard(null)).toBeNull();
+  expect(reloadCard(undefined)).toBeNull();
+});
+
+test('after the first time the reload has the short card: the title, one line, and how play goes on (spec 10.1 step 5, UI-11)', () => {
+  // "After that, the ending is a short card: the title, one line, and how play goes on. This matters most for ending 10."
+  // The one line is what the ending's definition says it reveals, as the book's row has it; the button says how play goes on.
+  expect(reloadCard({ n: 10, first: false })).toEqual({
+    heading: 'Ending 10 · Died in the Maze',
+    kind: 'Bad',
+    reveal: 'Revealed: how Husks eat memories.',
+    note: null,
+    button: 'Go on from dawn',
+  });
+  expect(reloadCard({ n: 17, first: false })).toMatchObject({ heading: 'Ending 17 · The Newcomer', reveal: 'Revealed: they come from the same place as you.', note: null, button: 'Go on from dawn' });
+});
+
+test('a run that starts under that card asks for no pointer lock: its one button needs the cursor, and its close asks (UI-4)', () => {
+  // main.ts's startRun, read as text (it is the page's entry and runs nowhere else): from the run's start to the end of
+  // the function, the only lock it asks for is the one the card's rule allows.
+  const main = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8');
+  const from = main.indexOf('function startRun(');
+  const start = main.indexOf('run.start();', from);
+  expect(from).toBeGreaterThan(0);
+  expect(start).toBeGreaterThan(from);
+  const rest = main.slice(start, main.indexOf('\n}\n', start));
+  const asks = [...rest.matchAll(/^.*\brequestLock\(\).*$/gm)].map((m) => m[0].trim());
+  expect(asks).toEqual(['if (reloadCard(reload?.ending) === null) run.requestLock();']);
+  // Game puts the card up from the same rule, so the two cannot disagree; its close is what asks (game.test.ts).
+  const game = readFileSync(new URL('../../src/game/Game.ts', import.meta.url), 'utf8');
+  expect(game).toMatch(/const card = reloadCard\(opts\.reload\?\.ending\);\s+if \(card\) this\.ui\.endingCard\.show\(card, \(\) => this\.control\.requestLock\(\)\);/);
 });
 
 class El {
@@ -105,4 +142,15 @@ test('the short card hides the reveal and the note', () => {
   const { card, root } = build();
   card.show(endingCardView({ n: 10, first: false }), () => {});
   expect(root.all().filter((e) => e.tag === 'p' && !e.hidden).map((e) => e.textContent)).toEqual(['Bad']);
+});
+
+test("the reload's short card on the layer: the title, the kind, its one line and the button; no note about the book", () => {
+  const { card, root, go } = build();
+  let closed = 0;
+  card.show(reloadCard({ n: 10, first: false })!, () => void closed++);
+  expect(root.all().find((e) => e.tag === 'h2')!.textContent).toBe('Ending 10 · Died in the Maze');
+  expect(root.all().filter((e) => e.tag === 'p' && !e.hidden).map((e) => e.textContent)).toEqual(['Bad', 'Revealed: how Husks eat memories.']);
+  expect(go.textContent).toBe('Go on from dawn');
+  go.click();
+  expect([closed, card.isOpen]).toEqual([1, false]);
 });

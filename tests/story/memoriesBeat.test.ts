@@ -77,7 +77,7 @@ function rig(people: PeopleState = livePeople(newPeople()), fresh = true): Rig {
   return r;
 }
 
-const talked = (npc: NpcId): StoryInput[] => [{ kind: 'talkClosed', npc }];
+const talked = (npc: NpcId, scene = false): StoryInput[] => [{ kind: 'talkClosed', npc, scene }];
 const TAKE: StoryInput[] = [{ kind: 'use', use: 'memoryTake' }];
 const GIVE: StoryInput[] = [{ kind: 'use', use: 'memoryGive' }];
 
@@ -119,8 +119,49 @@ describe('asking', () => {
   test('a talk with someone who has no memory to find asks nothing', () => {
     const r = rig();
     const before = { ...r.flags };
-    r.step([{ kind: 'talkClosed', npc: 'nobody' as NpcId }]);
+    r.step([{ kind: 'talkClosed', npc: 'nobody' as NpcId, scene: false }]);
     expect(r.flags).toEqual(before);
+  });
+
+  // BS-3: Rook's keepsake line stood over the council's first words, and its toast showed inside the scene.
+  const ASKS: StoryCue[] = [
+    { kind: 'say', who: 'tamsin', text: memoryDef('tamsin').ask },
+    { kind: 'toast', text: "Tamsin asked for your help. It's on the board." },
+  ];
+
+  test('a talk that closes into a scene asks nothing; the next talk that closes in ordinary play asks (BS-3)', () => {
+    const r = rig();
+    // A scene was filming or waiting as the talk closed: one its own reply asked for plays next.
+    expect(r.step(talked('tamsin', true)).cues).toEqual([]);
+    expect(r.flags['ask.tamsin']).toBeUndefined();
+    expect(r.step(talked('tamsin')).cues).toEqual(ASKS);
+    expect(r.flags['ask.tamsin']).toBe(DAY);
+  });
+
+  test('nor does a talk whose close an earlier beat answered with a scene in this very step, as the council is (BS-3)', () => {
+    const r = rig();
+    const council: StoryCue = { kind: 'scene', id: 'council' };
+    const cues: StoryCue[] = [council];
+    r.beat.step(r.ctx(), talked('tamsin'), cues);
+    expect(cues).toEqual([council]);
+    expect(r.flags['ask.tamsin']).toBeUndefined();
+    expect(r.step(talked('tamsin')).cues).toEqual(ASKS);
+  });
+
+  test('nor does a talk the story itself opened, a scene\'s own; the one after it asks (BS-3)', () => {
+    const r = rig();
+    // An earlier beat opens the talk as its scene ends (Rook's answer after the council, Ivo under the stone).
+    const opened: StoryCue[] = [{ kind: 'talk', npc: 'tamsin' }];
+    r.beat.step(r.ctx(), [], opened);
+    expect(opened).toHaveLength(1);
+    expect(r.step().cues).toEqual([]); // the talk is open: frames go by
+    expect(r.step(talked('tamsin')).cues).toEqual([]);
+    expect(r.flags['ask.tamsin']).toBeUndefined();
+    expect(r.step(talked('tamsin')).cues).toEqual(ASKS);
+    // A talk the story opens with one person holds nobody else's ask back.
+    const other = rig();
+    other.beat.step(other.ctx(), [], [{ kind: 'talk', npc: 'rook' }]);
+    expect(other.step(talked('tamsin')).cues).toEqual(ASKS);
   });
 });
 

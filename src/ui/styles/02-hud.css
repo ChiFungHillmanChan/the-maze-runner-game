@@ -320,9 +320,13 @@
   display: none;
 }
 
-/* The pinned mission, one line under the Today card: `★★★ Late from the maze · ↗ Ivo's cache · 40 m`, cut short if long.
+/* The pinned mission, one line under the Today card: `★★★ Late from the maze · ↗ Ivo's cache · 40 m`, in two parts
+   (Hud). Where the stack is too narrow for the line only the title is cut short: the place's part, which starts with
+   the direction marker, keeps its width (one ellipsis on the whole line ended it inside the title at 568x320, where
+   the stack is 173 px wide). Alone wider than the chip, the place's part is cut at its far end.
    It hides while the card already speaks for the same mission. */
 .hud-pin {
+  display: flex;
   box-sizing: border-box;
   max-width: 100%;
   padding: 5px 10px;
@@ -330,7 +334,22 @@
   letter-spacing: 0.02em;
   white-space: nowrap;
   overflow: hidden;
+}
+
+.hud-pin-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Its text starts ` · `, and `pre` keeps that space at the start of its own box. */
+.hud-pin-where {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
 }
 
 .hud-pin[hidden] {

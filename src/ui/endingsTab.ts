@@ -91,6 +91,7 @@ export class EndingsBookLayer extends Layer {
     this.body = el(doc, 'div', 'endings-book');
     box.append(el(doc, 'h2', 'endings-title', 'Endings'), this.body, button(doc, 'Close', () => this.hide(), 'menu-button menu-primary'));
     this.root.append(box);
+    this.onEscape = () => this.hide(); // Escape closes it, as Close does (Layer hears it while the book is up)
   }
 
   show(book: EndingsBook): void {
