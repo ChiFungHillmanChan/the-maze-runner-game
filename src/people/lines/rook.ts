@@ -201,7 +201,7 @@ export const ROOK: Script = {
       ],
     },
     ivoLost: {
-      lines: ["They found Ivo at his gate at dawn, in a bad way. Juno has him. Last night his name went unanswered at the count. Tonight it won't."],
+      lines: ["They found Ivo at his gate at dawn, in a bad way. Juno took him in. For one night his name went unanswered at the count. Only the one."],
       replies: once('rook.ivo', [
         { text: "I'm sorry, Rook.", next: 'sorry' },
         { text: 'Could I have done more?', next: 'more' },

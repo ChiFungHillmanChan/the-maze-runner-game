@@ -316,13 +316,17 @@ describe('Mara', () => {
   });
 
   test("her lines follow the rescue: Ivo home, Ivo gone, nothing yet", () => {
-    const lead = (rescue: TalkCtx['rescue'], act = 2) => view(MARA, { act, rescue, day: 18, trust: 30, flags: { ...met('mara'), 'mara.asked': 1, [F.test]: 1, ...done('rescue') } }).lines[0];
+    // The rescue ended yesterday: her words on a hurt Ivo are for the days just after (UI-7), not for all of Act 2.
+    const lead = (rescue: TalkCtx['rescue'], day = 18) =>
+      view(MARA, { act: 2, rescue, day, trust: 30, flags: { ...met('mara'), 'mara.asked': 1, [F.test]: 1, ...done('rescue'), [mission('rescue')]: 17 } }).lines[0];
     expect(lead('home')).toMatch(/Ivo/);
     expect(lead('lost')).toMatch(/Ivo/);
     expect(lead('left')).toMatch(/Ivo/);
     expect(new Set([lead('home'), lead('lost'), lead('left'), lead('none')]).size).toBe(4);
     // The lines that need Ivo gone do not say it before there is an outcome.
     expect(lead('none')).not.toMatch(/Ivo/);
+    // A fortnight on, still in Act 2, he is long on his feet, and she no longer speaks of his leg.
+    for (const rescue of ['lost', 'left'] as const) expect(lead(rescue, 31), rescue).not.toMatch(/Ivo/);
   });
 
   test('her act lines never name a thing the story keeps for later', () => {

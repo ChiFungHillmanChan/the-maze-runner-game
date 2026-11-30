@@ -19,6 +19,8 @@ const step = (n: 1 | 2 | 3 | 4): Effect[] => [{ flag: `story.juno.${n}` }, { tru
 const after = (n: 2 | 3 | 4): Cond => ({ trust: [n - 1 as 1 | 2 | 3, 3], flag: `story.juno.${n - 1}`, notFlag: `story.juno.${n}` });
 /** The days just after the rescue, for the outcomes named: its mission done within five days (the rescue's end, whichever it was). */
 const rescued = (...outcomes: ('home' | 'left' | 'lost')[]): Cond => ({ rescue: outcomes, within: { flag: mission('rescue'), days: 5 } });
+/** The one day Ivo lies in her back room after a rescue that left him hurt: the day after it, and no other (beats/maptube stands him there only then). */
+const abed: Cond = { ...rescued('left', 'lost'), since: { flag: mission('rescue'), days: 1 }, within: { flag: mission('rescue'), days: 1 } };
 const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal' as const }, next: 'fed', effects: [{ giveMeal: true as const }] };
 const story = { text: 'What are the ink marks on your wrist?', when: { notFlag: 'story.juno.1' }, next: 'wrist' };
 
@@ -273,7 +275,7 @@ export const JUNO: Script = {
     // Ivo's wound, in the days after the rescue: his leg, whoever brought him home. Gated on the rescue's mission day.
     { text: "Ivo's leg is clean, set and bound. It was stone that pinned him, and it could have been far worse. He'll limp for a while, no more.", when: rescued('home') },
     { text: "Ivo is asleep at last. He may sleep all day, I've said so, and I'll argue with anyone who says different.", when: rescued('home') },
-    { text: "Ivo spent a night out there on that leg. I've set it, and I sit with him. He'll mend, slowly, if he lets himself.", when: rescued('left', 'lost') },
+    { text: "Ivo spent a night out there on that leg. I've set it, and I sit with him. He'll mend, slowly, if he lets himself.", when: abed },
     { text: "Ivo asks every morning for his map tube. I tell him it's out where he fell, and he goes quiet. That's how I know it hurts.", when: rescued('left', 'lost') },
     // Help her first: until you have worked a healer's duty beside her, she asks, whatever your trust.
     { text: "I'm low on herbs. Pick the ones in the bed behind my house and bring them to me, and I'll have more time for you.", when: { notFlag: 'duty.juno' } },
