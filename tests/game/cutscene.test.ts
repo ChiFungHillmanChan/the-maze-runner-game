@@ -106,13 +106,16 @@ test('before the scene a run opens on, each frame is drawn black as a scene\'s o
   const BLACK: OverlayFrame = { letterbox: 0, line: null, fade: 1, flash: 0, card: null, skip: 0, live: null, filming: false };
   const due = { now: true };
   const a = rig(() => due.now);
+  expect(a.cut.openingBlack).toBe(true); // asked afresh: true before any frame has drawn it (R17)
   for (let i = 0; i < 3; i++) a.frame();
+  expect(a.cut.openingBlack).toBe(true);
   expect(a.shown).toEqual([BLACK, BLACK, BLACK]);
   expect(a.overlay.hidden).toBe(0);
   a.cut.play({ id: 'nameFlash' }); // nothing in its way: it starts under the black, and draws its own frames
   a.frame();
   expect(a.cut.playingId).toBe('nameFlash');
   expect(a.shown.at(-1)!.filming).toBe(true);
+  expect(a.cut.openingBlack).toBe(false); // a scene has started: never again, though the host still says yes
   while (a.cut.filming()) a.frame();
   const after = a.shown.length;
   for (let i = 0; i < 5; i++) a.frame();
@@ -124,8 +127,9 @@ test('before the scene a run opens on, each frame is drawn black as a scene\'s o
   for (let i = 0; i < 4; i++) b.frame();
   expect(b.shown).toEqual([BLACK]);
   expect(b.overlay.hidden).toBe(1);
-  // No host answer (or no): nothing shown, nothing hidden, as before.
+  // No host answer (or no): nothing shown, nothing hidden, as before, and no black to open panels under.
   for (const c of [rig(), rig(() => false)]) {
+    expect(c.cut.openingBlack).toBe(false);
     for (let i = 0; i < 4; i++) c.frame();
     expect([c.shown.length, c.overlay.hidden]).toEqual([0, 0]);
   }

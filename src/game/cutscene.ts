@@ -187,6 +187,15 @@ export class CutscenePlayer implements RunSystem {
     return this.skippedLast;
   }
 
+  /**
+   * Whether the black before the scene the run opens on is up (R15): a New Game's trailer is due and has not started.
+   * Asked afresh (host.opening), so it holds on a run's first step too, before any frame has drawn it. Under it Game opens
+   * no panel that would hold that scene, unseen under the black, and offers nothing to use (R17).
+   */
+  get openingBlack(): boolean {
+    return this.veiled && this.host.opening?.() === true;
+  }
+
   /** The scene playing, or null. */
   get playingId(): SceneId | null {
     return this.playing?.scene.id ?? null;

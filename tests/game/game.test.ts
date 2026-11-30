@@ -1357,6 +1357,55 @@ describe('the story wired in (Task 12)', () => {
     expect(seenD).toEqual(Array(40).fill('world'));
   });
 
+  test('under the opening\'s black no panel opens and nothing is used: Tab, the pen and E at the Chart House board on the first step of a New Game leave the journal, the pen and the board shut, and the trailer starts; past the trailer the same presses open them (R17)', { timeout: 20_000 }, () => {
+    fakes.story.make = fakes.story.real; // the story as in real play
+    /** A run standing at the Chart House board (E there reads it), the overlay and the scene kit's camera aside. */
+    const atBoard = (save?: SaveData) => {
+      const r = rig(save ? { save } : {});
+      vi.spyOn(r.game as unknown as { showScene(f: unknown): void }, 'showScene').mockImplementation(() => {});
+      Object.assign(r.game.view, { placeCamera() {}, mountLantern() {}, dimLights() {} });
+      Object.assign(r.game.player, { x: CHART_BOARD.x, z: CHART_BOARD.z });
+      const toggle = vi.spyOn(r.ui, 'toggleJournal').mockImplementation(() => void (r.ui.journal.isOpen = !r.ui.journal.isOpen));
+      return { r, toggle, pen: vi.spyOn(r.control, 'openPen') };
+    };
+    /** Frames under a focus pause (the pointer lock not yet taken: nothing steps), then the first step of play with `keys`. */
+    const firstStep = (r: ReturnType<typeof rig>, keys: Parameters<typeof Object.assign>[1]) => {
+      r.control.pause = 'focus';
+      r.tick(0);
+      r.tick();
+      r.control.pause = null;
+      r.input.next = keys;
+      r.tick();
+    };
+    // Tab and the pen on the first step of play: the black is up, so neither opens, and the trailer starts at its end.
+    const a = atBoard();
+    firstStep(a.r, { journal: true, pen: true });
+    expect(a.toggle).not.toHaveBeenCalled();
+    expect(a.r.ui.journal.isOpen).toBe(false);
+    expect(a.pen).not.toHaveBeenCalled();
+    expect(a.r.game.cutscene.playingId).toBe('trailer');
+    a.r.game.stop();
+    // E at the board on the first step: nothing is offered under the black, so the board stays shut.
+    const b = atBoard();
+    firstStep(b.r, { interact: true });
+    expect(b.r.ui.board.isOpen).toBe(false);
+    expect(b.r.ui.use).toBeNull();
+    expect(b.r.game.cutscene.playingId).toBe('trailer');
+    b.r.game.stop();
+    // Past the trailer there is no black: the same presses open the journal and the pen, and E reads the board.
+    const past = startSave(5);
+    setFlag(past.people, mission('trailer'), 1);
+    const c = atBoard(past);
+    firstStep(c.r, { journal: true, pen: true });
+    expect(c.toggle).toHaveBeenCalledOnce();
+    expect(c.pen).toHaveBeenCalledOnce();
+    c.r.ui.journal.isOpen = false;
+    c.r.input.next = { interact: true };
+    c.r.tick();
+    expect(c.r.ui.board.isOpen).toBe(true);
+    expect(c.r.game.cutscene.filming()).toBe(false);
+  });
+
   test("the final run's save goes to the slot and is the run's latest; the end clears the slot and ends the run won", () => {
     const r = rig(), g = r.game;
     r.tick(0);

@@ -718,7 +718,9 @@ export class Game {
     this.walkYaw = this.player.yaw + Math.atan2(move.strafe, move.forward);
     this.rig.look(orbiting, input.lookDX * look, -input.lookDY * look, this.player.pitch);
     night.holdView(this.player);
-    const busy = this.ui.pageOverlay.isOpen || this.ui.exitPanel.isOpen || this.doors.escaping;
+    // Under the opening's black (a New Game's trailer due, not yet started) no panel opens and nothing is offered: the
+    // journal, the pen, a page, the exit panel, the board or a talk would hold the trailer, unseen under the black (R17).
+    const busy = this.ui.pageOverlay.isOpen || this.ui.exitPanel.isOpen || this.doors.escaping || this.cutscene.openingBlack;
     if (input.journal && !busy && !hidden) this.ui.toggleJournal(); // no journal from inside the vines
     if (input.pen && !busy && !hidden) this.control.openPen();
     this.ui.stepMap(dt, tp);
