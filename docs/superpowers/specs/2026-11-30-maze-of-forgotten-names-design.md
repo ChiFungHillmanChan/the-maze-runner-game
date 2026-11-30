@@ -162,7 +162,7 @@ Names are base names. Some are linked to the ending that reveals them.
 | 2 | Mara (real name Lena) | lead wayfinder | mountain rescuer | reads paths, ropework, leads the team | the last rescue, when she left a teammate behind | the false name (6.4) | 9 |
 | 3 | Ivo | wayfinder | postman | knows routes, runs fast | a letter he never delivered | first to block you on the stolen-gun line | 5 |
 | 4 | Cass | wayfinder | firefighter | fights fire, axes wooden gates and fences | a fire she couldn't reach in time | fears fire, goes in anyway | 15 |
-| 5 | Oren | wayfinder, trusts you least | night security guard | stays awake at night, hears Husk footsteps | guarding an empty tower block alone for years | the maze wants him as its new keeper | 18 |
+| 5 | Oren | wayfinder, trusts you least | night security guard | stays awake at night, hears Husk footsteps | guarding an empty tower block alone for years | the maze wants him as its new caretaker | 18 |
 | 6 | Rook | leader | head teacher | organises, makes peace | the day his school was torn down | fears nothing he knew is left outside, so secretly doesn't want to leave | 3 |
 | 7 | Pell | chartmaker | surveyor | draws maps, remembers how the walls turn | the last land she surveyed | her map has a path to the heart | 7 |
 | 8 | Juno | healer | A&E nurse | treats wounds | her last patient | has seen how a Husk's touch makes people forget | 10 |
@@ -443,7 +443,7 @@ The kinds are standard 5, hard 5, bad 5, hidden 4 and true 1. Unless an ending s
 | 15 | The Wrong Wall (燒錯牆) | bad | You burn the root wall outside the sealed zone, and overnight the walls grow into the base. | the maze feels pain | |
 | 16 | Forgetting (忘記) | standard | You drink the root sap and choose to forget everything. | the happiest people in the base have drunk it | |
 | 17 | The Newcomer (新人) | standard | You are the first to reach a newly swallowed stranger. | they come from the same place as you | |
-| 18 | The Maze's Own (迷宮嘅人) | hard | You survive three nights in a row out in the maze. | the maze is looking for a new keeper | |
+| 18 | The Maze's Own (迷宮嘅人) | hard | You survive three nights in a row out in the maze. | the maze is looking for a new caretaker | |
 | 19 | The Twenty-First (第 21 個人) | hidden | At the dusk count there is one too many, and you find out who. | a Husk that remembers being human | 11 |
 | 20 | Giving It Back (還返) | true | The true ending of 5.5, step 5. | the whole truth | all other 19 |
 
