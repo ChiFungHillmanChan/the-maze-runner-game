@@ -7,6 +7,7 @@ import { seedFromText } from './core/rng';
 import {
   deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type SaveData,
 } from './core/save';
+import { markNoticeSeen, noticeFirst, noticeSeen } from './core/notice';
 import * as bench from './dev/bench'; // dev only: its uses sit behind import.meta.env.DEV, so a production build drops it
 import * as drill from './dev/drill'; // dev only, the same way
 import { floatOffRequested } from './dev/float'; // dev only, the same way
@@ -45,6 +46,7 @@ import { createGraphicsFlow } from './ui/graphicsFlow';
 import { testedLine } from './ui/graphicsMenu';
 import { ChapterPick } from './ui/chapterPick';
 import { EndingsBookLayer } from './ui/endingsTab';
+import { ContentNotice } from './ui/contentNotice';
 import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName } from './ui/menus';
 import { RotateGate } from './ui/rotateGate';
 import { EnteringCover, RunEntry, afterPaint } from './ui/runEntry';
@@ -233,7 +235,10 @@ const title = new TitleScreen(ui, {
   slots: () => slotSummaries(kv),
   settings: () => settingsPanel.open(),
   endings: () => endingsBook.show(book.get()),
+  notice: () => contentNotice.show(() => {}),
 });
+/** The content notice (spec 10.6): before the first title once per browser, and again from the title's foot. */
+const contentNotice = new ContentNotice(ui);
 /** New Game's chapter pick, over the title or the end screen it came from (spec 10.1). */
 const chapterPick = new ChapterPick(ui);
 
@@ -554,8 +559,19 @@ function toTitle(): void {
   titleMusic(true);
 }
 
-toTitle();
-if (loadNotice) notify(loadNotice);
+function firstScreen(): void {
+  toTitle();
+  if (loadNotice) notify(loadNotice);
+}
+// The notice comes first, once per browser (blocked storage: every load), and never on a harness page. Continue is a
+// press, so the title's music starts only after it, and that press is the title's first gesture (unlockOnTitle).
+if (noticeFirst(noticeSeen(kv), harnessPage)) {
+  contentNotice.show(() => {
+    markNoticeSeen(kv);
+    firstScreen();
+    unlockOnTitle();
+  });
+} else firstScreen();
 
 /**
  * The page's next idle moment, or the next task where the browser has no idle callback (Safari). `timeout`: at the

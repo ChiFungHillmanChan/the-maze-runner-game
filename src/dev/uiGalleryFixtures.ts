@@ -367,7 +367,7 @@ function journalScreen(id: string, tab: JournalTab, pen = false): GalleryScreen 
 /** The title, as main.ts builds it over the GALLERY_SLOTS; nothing it is asked to do does anything. */
 function titleScreen(root: HTMLElement, doc: Document): TitleScreen {
   const title = new TitleScreen(root, {
-    newGame: noop, continueGame: noop, importFile: () => null, slots: () => [...GALLERY_SLOTS], settings: noop, endings: noop,
+    newGame: noop, continueGame: noop, importFile: () => null, slots: () => [...GALLERY_SLOTS], settings: noop, endings: noop, notice: noop,
   });
   title.setTouch(isTouch(doc));
   title.show(false);
