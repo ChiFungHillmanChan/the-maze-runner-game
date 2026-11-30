@@ -2,7 +2,7 @@ import { CELL_COUNT } from '../core/grid';
 import { CAST, type NpcId } from '../people/cast';
 import { hasFlag, isWhole, LAST_DAY, setFlag, type PeopleSave } from '../people/state';
 import type { RunnerSave } from '../people/runner';
-import { F, isMissionId, mission, outcomeFlag, type MissionId } from './ids';
+import { F, isPinId, mission, outcomeFlag, type PinId } from './ids';
 import { cleanName } from './names';
 
 // What the story keeps in a save: the types, the blank one, a lenient read, a copy, and the marks an older save is given.
@@ -23,8 +23,8 @@ export interface StorySave {
   core: { cell: number } | 'carried' | null;
   items: { traps: number; swings: number };
   final: { day: number; live: boolean; column: NpcId[]; taken: NpcId[] } | null;
-  /** The mission the player pinned on the board (spec 9.8), or null for the main card. */
-  pin: MissionId | null;
+  /** The mission or the person's card (SP-6) the player pinned on the board (spec 9.8), or null for the main card. */
+  pin: PinId | null;
   /** The nights in a row the player greeted the dawn outside the base (Rest), 0..MAX_OUT_ROW. */
   outRow: number;
   /** Ivo's map tube (beats/maptube): the cell it lies in, and whether the player carries it; null when there is none. */
@@ -91,8 +91,8 @@ function readFinal(raw: unknown): StorySave['final'] {
  * A saved story block, never null and never a reason to refuse a save: a field that is damaged takes its blank value on
  * its own. A bad name is null; a block with a cell off the grid, a bad day or an unknown phase is dropped (null);
  * `gateBlocks` is clamped to 0..1000 and each item to 0..99; people the cast does not know are left out of the column
- * and the taken. A pin that is not a mission id is null, and `outRow` is clamped to 0..MAX_OUT_ROW (missing is 0). A
- * tube without a cell on the grid and a boolean `carried` is null.
+ * and the taken. A pin that is neither a mission id nor a person's card's is null, and `outRow` is clamped to
+ * 0..MAX_OUT_ROW (missing is 0). A tube without a cell on the grid and a boolean `carried` is null.
  */
 export function readStory(raw: unknown): StorySave {
   const out = newStory();
@@ -104,7 +104,7 @@ export function readStory(raw: unknown): StorySave {
   out.core = readCore(raw.core);
   if (isObject(raw.items)) out.items = { traps: count(raw.items.traps, MAX_ITEMS), swings: count(raw.items.swings, MAX_ITEMS) };
   out.final = readFinal(raw.final);
-  out.pin = isMissionId(raw.pin) ? raw.pin : null;
+  out.pin = isPinId(raw.pin) ? raw.pin : null;
   out.outRow = count(raw.outRow, MAX_OUT_ROW);
   out.tube = readTube(raw.tube);
   return out;

@@ -6,7 +6,7 @@ import { ENDING_NOS } from '../../src/story/endings';
 import { askFlag, MEMORY_PEOPLE, mission, type MissionId } from '../../src/story/ids';
 import {
   ANY_TIME, EMPTY_TAB, missionBoard, missionCard, missionsTab, pinLine, pinnedCard, pinTarget, REQUESTS_SHOWN, starsText,
-  type BoardInput, type MissionBoardView, type WarningCardInput,
+  type BoardInput, type MissionBoardView, type MissionCard, type WarningCardInput,
 } from '../../src/story/missionBoard';
 import {
   completeMission, GRAPH, missionGraph, missionOutcome, MISSIONS, OBJECTIVES, openMissions, type Flags, type MissionDef,
@@ -216,6 +216,67 @@ describe('a request past the third (SP-1; spec 9.6 caps the cards, not the missi
     expect(ids(v.requests)).toEqual(['falsename', 'memrook', 'memmara']);
     expect(ids(v.more)).toEqual(['memivo']);
     expect(v.pinned).toBe('memivo');
+  });
+});
+
+describe("the people's cards: story steps and daily asks (SP-6; spec 9.6)", () => {
+  const person = (id: string, kind: 'story' | 'daily', who: string): MissionCard => ({
+    id, kind, stars: 1, title: `${who}: ${id}`, what: `Go to ${who}.`, where: `${who}, in the base`, when: 'By day', who, reward: 'Trust', at: null,
+  });
+  const JUNO = person('story.juno', 'story', 'Juno'), BRAM = person('story.bram', 'story', 'Bram');
+  const BOWL = person('bowl.fen', 'daily', 'Fen'), HERBS = { ...person('herbs.juno', 'daily', 'Juno'), at: 'herbBed' };
+  const PEOPLE = [JUNO, BRAM, BOWL, HERBS];
+
+  test('with no request open, the first three are the board\'s request cards and the rest go to more', () => {
+    const v = missionBoard(input(W5, 6, { people: PEOPLE }));
+    expect(v.requests).toEqual([JUNO, BRAM, BOWL]);
+    expect(ids(v.more)).toEqual(['code', 'herbs.juno']);
+    expect(v.main?.id).toBe('ready');
+    expect(v.pinned).toBe('ready');
+  });
+
+  test('memory missions and the main line\'s requests come first; three request cards on the board in all', () => {
+    const one: Flags = { ...W5, 'ask.rook': 5, 'came.tove': 5 };
+    const v = missionBoard(input(one, 6, { people: PEOPLE }));
+    expect(ids(v.requests)).toEqual(['meettove', 'memrook', 'story.juno']);
+    expect(ids(v.more)).toEqual(['code', 'story.bram', 'bowl.fen', 'herbs.juno']);
+    // With three requests of the graph's open, every one of the people's is in the tab's list.
+    const three: Flags = { ...one, 'ask.mara': 5 };
+    const full = missionBoard(input(three, 6, { people: PEOPLE }));
+    expect(ids(full.requests)).toEqual(['meettove', 'memrook', 'memmara']);
+    expect(full.requests).toHaveLength(REQUESTS_SHOWN);
+    expect(ids(full.more)).toEqual(['code', 'story.juno', 'story.bram', 'bowl.fen', 'herbs.juno']);
+    const tab = missionsTab(full, three);
+    expect(ids([...tab.cards, ...tab.more])).toEqual(['ready', 'meettove', 'memrook', 'memmara', 'code', 'story.juno', 'story.bram', 'bowl.fen', 'herbs.juno']);
+  });
+
+  test('each can be pinned, on the board or left off it; the pin comes off when the card is gone', () => {
+    const three: Flags = { ...W5, 'ask.rook': 5, 'ask.mara': 5, 'came.tove': 5 };
+    for (const c of PEOPLE) {
+      const v = missionBoard(input(three, 6, { people: PEOPLE, pin: c.id as BoardInput['pin'] }));
+      expect(v.pinned, c.id).toBe(c.id);
+      expect(pinnedCard(v), c.id).toEqual(c);
+      expect(missionsTab(v, three).pinned, c.id).toBe(c.id);
+    }
+    // Heard, or done for the day: the card is not made, and the pin falls back to the main card.
+    const gone = missionBoard(input(three, 6, { people: [BRAM], pin: 'story.juno' }));
+    expect(gone.pinned).toBe('ready');
+    expect(missionBoard(input(three, 6, { pin: 'story.juno' })).pinned).toBe('ready');
+  });
+
+  test("a pinned person's card points at the person when their place is known, else at its own place in the base", () => {
+    const at = { x: 3, z: -4, label: 'Juno' };
+    expect(pinTarget(JUNO, null, at)).toEqual(at);
+    expect(pinTarget(JUNO, null, null)).toBeNull();
+    const bed = BASE_PROPS.find((p) => p.id === 'herbBed')!;
+    expect(pinTarget(HERBS, undefined, at)).toEqual(at);
+    expect(pinTarget(HERBS, undefined, null)).toEqual({ x: bed.x, z: bed.z, label: HERBS.where });
+    // The story's own target for a mission still wins for that mission's card.
+    expect(pinTarget(missionCard(def('ready')), { x: 1, z: 2, label: 'Ewan', mission: 'ready' }, null)).toEqual({ x: 1, z: 2, label: 'Ewan' });
+  });
+
+  test('the HUD pin\'s line for a person\'s card: its star and title', () => {
+    expect(pinLine(JUNO)).toBe('★ Juno: story.juno');
   });
 });
 

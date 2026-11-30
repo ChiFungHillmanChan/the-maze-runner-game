@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
-import type { MissionId } from '../../src/story/ids';
+import type { PinId } from '../../src/story/ids';
 import { missionCard, type MissionBoardView, type MissionCard } from '../../src/story/missionBoard';
 import { GRAPH } from '../../src/story/missions';
 import { MissionBoardPanel, NOTHING_ON_BOARD, boardHeading } from '../../src/ui/missionBoard';
@@ -171,7 +171,7 @@ test('the pinned card reads Pinned with no button; the others have a Pin button;
 
 test('a Pin button calls onPin with its id once, and its card then reads Pinned', () => {
   const { panel, root } = built();
-  const pinned: MissionId[] = [];
+  const pinned: PinId[] = [];
   panel.onPin = (id) => pinned.push(id);
   panel.open(VIEW, 'Day 4');
   buttons(root).find((b) => b.getAttribute('data-pin') === 'code')!.click();
@@ -180,6 +180,32 @@ test('a Pin button calls onPin with its id once, and its card then reads Pinned'
   const pins = buttons(root).filter((b) => b.getAttribute('data-pin') !== null);
   expect(pins.map((b) => b.getAttribute('data-pin'))).toEqual(['rescue']);
   expect(panel.isOpen).toBe(true);
+});
+
+test("a person's card on the board shows who, what, where, when and the reward, and its Pin button pins it by its own id (SP-6)", () => {
+  const { panel, root } = built();
+  const story: MissionCard = {
+    id: 'story.juno', kind: 'story', stars: 1, title: "Juno's story", what: 'Juno has more to tell you. Go and talk.', where: 'Juno, in the base',
+    when: 'By day', who: 'Juno', reward: 'Trust', at: null,
+  };
+  const ask: MissionCard = {
+    id: 'herbs.juno', kind: 'daily', stars: 1, title: 'Herbs for Juno', what: 'Pick the herbs.', where: 'The herb bed', when: 'Today', who: 'Juno',
+    reward: 'Trust', at: 'herbBed',
+  };
+  const pinned: string[] = [];
+  panel.onPin = (id) => pinned.push(id);
+  panel.open({ ...VIEW, requests: [story, ask] }, 'Day 6');
+  inOrder(root.shown(), [
+    '★', "Juno's story", 'From Juno', story.what, 'Where: Juno, in the base', 'When: By day', 'Reward: Trust',
+    'Herbs for Juno', 'From Juno', ask.what, 'Where: The herb bed', 'When: Today', 'Reward: Trust',
+  ]);
+  const pins = (): (string | null)[] => buttons(root).map((b) => b.getAttribute('data-pin')).filter((id) => id !== null);
+  expect(pins()).toEqual(['story.juno', 'herbs.juno']);
+  buttons(root).find((b) => b.getAttribute('data-pin') === 'story.juno')!.click();
+  expect(pinned).toEqual(['story.juno']);
+  // Juno's card reads Pinned now, and the main card has its button back.
+  expect(pins()).toEqual(['rescue', 'herbs.juno']);
+  expect(root.all().filter((e) => e.has('mission-card-story') || e.has('mission-card-daily')).length).toBe(2);
 });
 
 test('the Close button calls onClose once, hides the panel and makes isOpen false', () => {

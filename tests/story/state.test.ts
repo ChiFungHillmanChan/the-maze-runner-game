@@ -74,8 +74,10 @@ describe('readStory', () => {
     expect(readStory({ ...full(), final: { day: 'x', live: true, column: [], taken: [] } }).final).toBeNull();
   });
 
-  test('a pin is a mission id or null', () => {
+  test("a pin is a mission id, a person's card (SP-6) or null", () => {
     expect(readStory({ ...full(), pin: 'rescue' }).pin).toBe('rescue');
+    for (const pin of ['story.juno', 'bowl.fen', 'herbs.juno', 'resin.ewan']) expect(readStory({ ...full(), pin }).pin, pin).toBe(pin);
+    for (const pin of ['story.nobody', 'story.', '.juno', 'truck.lio', 'rest']) expect(readStory({ ...full(), pin }).pin, pin).toBeNull();
     expect(readStory({ ...full(), pin: 'nope' }).pin).toBeNull();
     expect(readStory({ ...full(), pin: 5 }).pin).toBeNull();
     expect(readStory({ name: 'Ada' }).pin).toBeNull();

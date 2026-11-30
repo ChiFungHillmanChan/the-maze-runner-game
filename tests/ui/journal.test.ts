@@ -242,6 +242,33 @@ test('a Pin button on the Missions tab calls onPin with its mission, once', () =
   expect(pinned).toEqual(['code']);
 });
 
+test("a person's card on the Missions tab pins by its own id, and the tab's count is of missions only (SP-6)", () => {
+  const { root, journal } = fakeDoc(false);
+  const pane = root.find('journal-missions');
+  const c = counts(root);
+  const pinned: string[] = [];
+  journal.onPin = (id) => void pinned.push(id);
+  journal.open('missions');
+  // A main card, a memory card, a story step and a daily ask on the board's list; a main mission and a story step left off.
+  render(journal, [], [], tab(
+    [card('ready'), card('memrook', 'memory'), card('story.juno', 'story'), card('bowl.fen', 'daily')], [card('code'), card('story.bram', 'story')], 'ready'));
+  for (const id of ['memrook', 'story.juno', 'bowl.fen', 'code', 'story.bram']) expect(pane.innerHTML, id).toContain(`data-pin="${id}"`);
+  // The count is the open missions: ready, Rook's memory and code. A person's card is not a mission.
+  expect(c.missions.textContent).toBe('3');
+  const press = (id: string): void => {
+    const button = Object.assign(new El('button'), { blur: () => {} });
+    pane.fire('click', { target: { closest: (sel: string) => (sel === '[data-pin]' ? Object.assign(button, { getAttribute: () => id }) : null) } });
+  };
+  press('story.juno');
+  press('bowl.fen');
+  press('story.nobody');
+  press('rest');
+  expect(pinned).toEqual(['story.juno', 'bowl.fen']);
+  // With only people's cards open, the tab carries no count.
+  render(journal, [], [], tab([card('story.juno', 'story')], [card('herbs.juno', 'daily')]));
+  expect([c.missions.textContent, c.missions.hidden]).toEqual(['', true]);
+});
+
 test('journal refits once fonts finish loading', () => {
   const { root, fonts, journal } = fakeDoc(true);
   expect(fonts.count('loadingdone')).toBe(1);

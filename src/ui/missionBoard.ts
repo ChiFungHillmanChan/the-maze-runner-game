@@ -1,5 +1,5 @@
 import type { TimePoint } from '../core/clock';
-import { isMissionId, type MissionId } from '../story/ids';
+import { isPinId, type PinId } from '../story/ids';
 import { starsText, type MissionBoardView, type MissionCard } from '../story/missionBoard';
 import { gatesShutIn } from '../story/sites';
 import { dayLabel, hudDay } from './hud';
@@ -49,7 +49,7 @@ function button(doc: Document, className: string, text: string, onClick: () => v
  * `onClose`; `close()` itself only hides it, for GameUi's E and Esc, which do their own resuming.
  */
 export class MissionBoardPanel {
-  onPin: (id: MissionId) => void = () => {};
+  onPin: (id: PinId) => void = () => {};
   onClose: () => void = () => {};
   private readonly root: HTMLElement;
   private readonly headingEl: HTMLElement;
@@ -119,9 +119,10 @@ export class MissionBoardPanel {
 
   /**
    * One card: its stars, title, who gives it, what, where, when and reward, then Pin (or Pinned). A mission's card always
-   * has a when (missionCard: its limit, or "Any time"); a warning has none, and no pin.
+   * has a when (missionCard: its limit, or "Any time"), and so has a person's (a story step or a daily ask, SP-6), which
+   * pins by its own id; a warning has none, and no pin.
    */
-  private card(c: MissionCard, pinned: MissionId | null): HTMLElement {
+  private card(c: MissionCard, pinned: PinId | null): HTMLElement {
     const doc = this.root.ownerDocument;
     const warning = c.kind === 'warning';
     const el = div(doc, `mission-card mission-card-${c.kind}${warning ? ' warning' : ''}`);
@@ -132,7 +133,7 @@ export class MissionBoardPanel {
     if (c.when !== null) el.append(div(doc, 'mission-card-when', `When: ${c.when}`));
     if (c.reward !== null) el.append(div(doc, 'mission-card-reward', `Reward: ${c.reward}`));
     const id = c.id;
-    if (warning || !isMissionId(id)) return el;
+    if (warning || !isPinId(id)) return el;
     if (pinned === id) {
       el.append(div(doc, 'mission-card-pinned', 'Pinned'));
     } else {

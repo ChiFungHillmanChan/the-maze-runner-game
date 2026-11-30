@@ -1164,6 +1164,46 @@ test("a request past the board's three keeps its pin, and its guide arrow works 
   expect(story.pin).toBeNull();
 });
 
+test("the people's cards reach the board (SP-6): a story step and the daily asks, pinned by their own ids, the pin's place the person's, and nothing of the talks changed", () => {
+  const people = livePeople(newPeople());
+  for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('firstrun') + 1)) setFlag(people, mission(id), 1);
+  for (const npc of ['juno', 'fen'] as const) setFlag(people, `met.${npc}`, 1);
+  people.trust.juno = 25;
+  const story = newStory();
+  const r = rig({ beats: [], people, story });
+  const view = () => r.ui.storyView as StoryView;
+  const before = JSON.stringify(people.story.flags);
+  r.step();
+  // Juno's story, a bowl for Fen (who trusts you least) and herbs for Juno: view-only cards after the graph's requests (none here).
+  expect(view().board.requests.map((c) => [c.id, c.kind, c.who])).toEqual([
+    ['story.juno', 'story', 'Juno'], ['bowl.fen', 'daily', 'Fen'], ['herbs.juno', 'daily', 'Juno'],
+  ]);
+  expect(view().board.pinned).toBe('rescue');
+  expect(view().pinAt ?? null).toBeNull();
+  // Pinned: the pin holds, and its place is where Juno stands in the Yard now.
+  r.system.pin('story.juno');
+  for (let i = 0; i < 3; i++) r.step();
+  expect(story.pin).toBe('story.juno');
+  expect([view().board.pinned, view().missions.pinned]).toEqual(['story.juno', 'story.juno']);
+  const juno = at(buildCtx(r.parts, r.story, 0).poses, 'juno')!;
+  expect(isYard(worldToCell(juno.x, juno.z))).toBe(true);
+  expect(view().pinAt).toEqual({ x: juno.x, z: juno.z, label: 'Juno' });
+  // Reading the cards changed nothing: no flag set, nobody's trust moved.
+  expect(JSON.stringify(people.story.flags)).toBe(before);
+  expect(people.trust.juno).toBe(25);
+  // Her step heard (the talk's own flag): the card is gone, and the pin with it.
+  setFlag(people, 'story.juno.1', 2);
+  setFlag(people, 'story.juno.2', 2);
+  r.step();
+  expect(view().board.requests.map((c) => c.id)).toEqual(['bowl.fen', 'herbs.juno']);
+  expect(story.pin).toBeNull();
+  expect(view().pinAt ?? null).toBeNull();
+  // A memory mission asked for goes ahead of them on the board.
+  setFlag(people, 'ask.rook', 2);
+  r.step();
+  expect(view().board.requests.map((c) => c.id)).toEqual(['memrook', 'bowl.fen', 'herbs.juno']);
+});
+
 test('the ctx carries the endings book as the parts hold it (stage 4, Task 1)', () => {
   const r = rig({ beats: [] });
   const book: EndingsBook = { 11: { firstDay: 3, times: 1 } };

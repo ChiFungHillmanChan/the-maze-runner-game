@@ -18,8 +18,8 @@ import {
 } from './pen';
 import { reachedCount, type EndingsBook } from '../story/book';
 import { ENDING_NOS } from '../story/endings';
-import { isMissionId, type MissionId } from '../story/ids';
-import { EMPTY_TAB, type MissionsTabView } from '../story/missionBoard';
+import { isPinId, type PinId } from '../story/ids';
+import { EMPTY_TAB, type MissionCard, type MissionsTabView } from '../story/missionBoard';
 import { bookRows, endingsHtml } from './endingsTab';
 import { missionsHtml, overheardHtml } from './missionsTab';
 import { peopleCards, type PeopleRow } from './peopleTab';
@@ -48,6 +48,12 @@ export function nextTab(tab: JournalTab, locked: ReadonlySet<JournalTab>): Journ
   }
   return tab;
 }
+
+/**
+ * Whether a card counts in the Missions tab's count, which is of missions: a warning is a state, and a person's card (a
+ * story step or a daily ask, SP-6) a view of what the talks and the base hold.
+ */
+const isMissionCard = (c: MissionCard): boolean => c.kind !== 'warning' && c.kind !== 'story' && c.kind !== 'daily';
 
 /**
  * What the tabs count: the pages held of all there are, the people met, the story's open missions, and the endings in
@@ -183,8 +189,8 @@ export class Journal {
   onMarksChanged: (strokes: Stroke[]) => void = () => {};
   /** Draw mode ended from the journal itself. The journal closes on Done and M, and stays open on Esc. */
   onPenDone: (how: PenDone) => void = () => {};
-  /** A Pin button on the Missions tab was pressed: pin that mission. */
-  onPin: (id: MissionId) => void = () => {};
+  /** A Pin button on the Missions tab was pressed: pin that mission, or that person's card. */
+  onPin: (id: PinId) => void = () => {};
   private readonly root: HTMLElement;
   private readonly tabButtons: Record<JournalTab, HTMLButtonElement>;
   /** Each tab's count (tabCounts), and the text it was last given: render writes one only when it changes. */
@@ -450,8 +456,8 @@ export class Journal {
     this.sketchStale = true;
     let held = 0, open = 0;
     for (const p of run.pages) if (p) held++;
-    for (const c of story.missions.cards) if (c.kind !== 'warning') open++; // a warning is a state, not a mission
-    open += story.missions.more.length;
+    for (const c of story.missions.cards) if (isMissionCard(c)) open++;
+    for (const c of story.missions.more) if (isMissionCard(c)) open++;
     this.syncCounts(tabCounts({
       pagesHeld: held, pagesTotal: CONFIG.PAGES, peopleMet: people.length, missionsOpen: open, endingsReached: reachedCount(this.book),
     }));
@@ -774,11 +780,11 @@ export class Journal {
     this.panes.missions.innerHTML = missionsHtml(view);
   }
 
-  /** A click on the Missions tab: a Pin button's `data-pin` names the mission to pin. */
+  /** A click on the Missions tab: a Pin button's `data-pin` names the mission or the person's card to pin. */
   private readonly onMissionsClick = (e: Event): void => {
     const b = (e.target as Element | null)?.closest?.('[data-pin]') as HTMLElement | null | undefined;
     const id = b?.getAttribute('data-pin');
-    if (!b || !isMissionId(id)) return;
+    if (!b || !isPinId(id)) return;
     b.blur(); // a focused button would take the next Space or Enter as another click
     this.onPin(id);
   };
