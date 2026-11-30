@@ -7,6 +7,7 @@ import type { PieceStamps } from '../audio/musicLoader';
 import type { Game } from '../game/Game';
 import { continueTime } from '../game/runFlow';
 import { burnHideAt } from '../game/story';
+import { HUSK_COUNT } from '../people/husks';
 import type { Spot } from '../people/places';
 import { HERD_NAME } from '../render/husk/herd';
 import type { Device, GraphicsValues, Preset } from '../render/gfx/settings';
@@ -21,7 +22,7 @@ import type * as Shots from './shots';
 // The benchmark (dev server only: main.ts runs it for ?bench=1&preset=<p>, scripts/bench.sh drives it): one New Game on
 // a fixed seed, how long its start takes to settle, then its scenes timed frame by frame. Each scene is a spot, a time
 // of day and a view (maze-run, a path: a sprint and a jump; maze-husks, a wave with six Husks; maze-night90, the night's
-// full 90; story, four of the story's scenes filmed through the cutscene player, timed over their own length), so a
+// own Husks; story, four of the story's scenes filmed through the cutscene player, timed over their own length), so a
 // later stage's cost shows as a change from this baseline. It reads only what Game exposes
 // (clock, player, night, world, run) and ends by logging one `BENCH {json}` line for the script to find, and by showing
 // the same rows on the page (a `<pre>`), for a device run read without DevTools. The maths is
@@ -564,7 +565,7 @@ export function huskStand(world: Pick<Game['world'], 'burrows'>, walls: Walls, w
  * The six are the Husks that appeared across the spawn, kept by `id` (NightFlow.kill and remove splice the list, so an
  * index would slip). It stands on nothing else: the night's own Husks are out or not by the scenes before it (nightFlow's
  * `spawnedFor` is set once: after maze-nightfall, at 72 s the night does not spawn again, so the scene holds just its six;
- * alone, the night would spawn all 90 of BENCH_SEED's into a pool of 92, and only 2 of the six would fit). With fewer than
+ * alone, the night would spawn its own (18 on a new game's first nights) into a pool of 22, and only 4 of the six would fit). With fewer than
  * six out the note says so, and the jump goes to one of those, or none; never to a Husk that is not its own.
  */
 export function huskWavePhase(): Phase {
@@ -612,14 +613,18 @@ export function huskWavePhase(): Phase {
 
 /** The most frames maze-night90 waits for the night's own spawn to come before it times what it has. */
 const SPAWN_FRAMES = 60;
+/** One of the people's Husks (the night's own spawn), not a debug Husk (whose ids start at HUSK_COUNT). */
+const owned = (h: { id: number }): boolean => h.id < HUSK_COUNT;
 
 /**
- * maze-night90 (Task 9's night-90): the night's real maximum as a player meets it, the 90 Husks of BENCH_SEED's burrows
- * standing spread across the maze, with the herd's view cull in. It uses the night's own spawn, not debugSpawn (which
- * brings each Husk out of the burrow nearest the player: 90 of them at one burrow, a draw worst case that no night is).
+ * maze-night90 (Task 9's night-90; the name stays, since its history is keyed by it): the night as a player meets it,
+ * the people's Husks who have come (18 of the twenty on day 2 of a new game) standing on their home burrows spread across
+ * the maze, with the herd's view cull in. It uses the night's own spawn, not debugSpawn (which brings each Husk out of
+ * the burrow nearest the player, a draw worst case that no night is).
  * nightFlow spawns a night once a day (`spawnedFor`), and the scenes before this one have used day 1's, so it jumps to the
- * same hour of day 2: the same world and the same burrows (spawnHusks takes none of the day), and the game's next update
- * clears the figures that are out and stands one on each burrow. `set` waits for that spawn (up to SPAWN_FRAMES frames), then
+ * same hour of day 2: the same world and the same homes, and the game's next update clears the figures that are out and
+ * stands tonight's Husks on their homes. `set` waits for that spawn (up to SPAWN_FRAMES frames: until one of the people's
+ * Husks is out, since maze-husks leaves its six debug Husks out before it), then
  * CONFIG.HUSK.emerge s and 500 ms more, so the timed window has the herd standing, and the player stands where maze-husks
  * does. It waits on `next`, one frame a call and its time in ms (the page's own frames); never invents a count: the
  * note says how many came out, whatever it is.
@@ -637,10 +642,10 @@ export function mazeNight90Phase(next: () => Promise<number> = nextFrame): Phase
       game.night.god = true;
       const stand = huskStand(game.world, wallsAt(game.world, tp, game.run), wallsAt(game.world, wave2, game.run));
       at(game, stand.x, stand.z, stand.yaw, 0);
-      for (let i = 0; i < SPAWN_FRAMES && game.night.husks.length < game.world.burrows.length; i++) await next();
+      for (let i = 0; i < SPAWN_FRAMES && !game.night.husks.some(owned); i++) await next();
       const from = await next();
       for (let now = from; now - from < CONFIG.HUSK.emerge * 1000 + 500; ) now = await next(); // they rise (emerge), then stand a moment
-      out = `${game.night.husks.length}/${game.world.burrows.length}`;
+      out = `${game.night.husks.length}/${HUSK_COUNT}`;
     },
   };
 }
