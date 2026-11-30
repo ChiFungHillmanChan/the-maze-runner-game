@@ -96,6 +96,15 @@ test('chains and breath last the trailer\'s 10 s', () => {
   }
 });
 
+test('the glow drones for its 45 s, heard to its last seconds (stage 4)', () => {
+  expect(STORY_SOUND_LENGTH.glow).toBe(45);
+  const r = play('glow');
+  expect(r.length).toBe(45);
+  expect(Math.max(...r.ends)).toBeGreaterThan(WHEN + 44);
+  expect(r.silentAt, 'it fades out over the last 3 s').toBeGreaterThan(WHEN + 44.9);
+  expect(r.peak).toBeLessThanOrEqual(1);
+});
+
 test('the gain argument sets the level the sound reaches `out` at', () => {
   for (const id of OWN_SOUNDS) {
     for (const g of [1, 0.4]) {

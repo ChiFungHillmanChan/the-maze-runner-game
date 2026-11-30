@@ -19,7 +19,7 @@ export type SceneId = (typeof SCENE_IDS)[number];
 
 /** Sounds a scene or a beat can ask for: the story's own, then the engine's. */
 export const STORY_SOUNDS = [
-  'chains', 'breath', 'hatch', 'flash', 'cry', 'slab', 'fire', 'blaze', 'burn', 'coreHum', 'timber', 'crowd', 'swing',
+  'chains', 'breath', 'hatch', 'flash', 'cry', 'slab', 'fire', 'blaze', 'burn', 'coreHum', 'timber', 'crowd', 'swing', 'glow',
   'scream', 'bell', 'horn', 'cageLift', 'doorOpen', 'murmur',
 ] as const;
 export type StorySound = (typeof STORY_SOUNDS)[number];
@@ -31,7 +31,7 @@ export const SCENE_MOTIONS = [
 export type SceneMotion = (typeof SCENE_MOTIONS)[number];
 
 /** Props only the story puts in the world. The course posts are Phase 3's `runnerProps`. */
-export const STORY_PROPS = ['shaft', 'cage', 'stone', 'slab', 'trap', 'core', 'socket', 'timber', 'beyond', 'tube'] as const;
+export const STORY_PROPS = ['shaft', 'cage', 'stone', 'slab', 'trap', 'core', 'socket', 'timber', 'beyond', 'tube', 'husk21'] as const;
 export type StoryPropId = (typeof STORY_PROPS)[number];
 
 /**

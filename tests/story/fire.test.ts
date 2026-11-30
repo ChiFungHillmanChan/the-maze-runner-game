@@ -65,7 +65,7 @@ function rig(tp: TimePoint = NIGHT): Rig {
   const c: StoryCtx = {
     seed: 7, world, tp, dt: 0.1, people, runner: newRunner(), zone: null, story, run, walls,
     player: { x: here.x, z: here.z, yaw: 0, cell: OK_CELL, crouched: false, sprinting: false, hidden: false, inBase: false },
-    poses: [], husks: [], seenBy: () => false, talking: null,
+    poses: [], husks: [], seenBy: () => false, talking: null, book: {},
   };
   const beat = makeFireBeats()[0];
   const r: Rig = {

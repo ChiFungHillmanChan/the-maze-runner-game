@@ -9,6 +9,7 @@ import type { NpcPose } from '../people/routine';
 import type { RunnerSave } from '../people/runner';
 import type { TestEvent } from '../people/runnerTest';
 import type { PeopleState } from '../people/state';
+import type { EndingsBook } from './book';
 import type { EndingNo } from './endings';
 import type { AnchorName, MissionId, SceneId, SceneMotion, StoryPropId, StorySignal, StorySound } from './ids';
 import type { StorySave } from './state';
@@ -57,9 +58,11 @@ export interface StoryCtx {
   husks: readonly HuskView[];
   seenBy(id: NpcId): boolean;
   talking: NpcId | null;
+  /** The browser's endings book as it stands: what a beat that waits on an ending reads. */
+  book: EndingsBook;
 }
 
-export type StoryUseKind = 'cache' | 'trapSet' | 'trapLight' | 'coreTake' | 'socket' | 'swing' | 'tubeTake' | 'tubeGive';
+export type StoryUseKind = 'cache' | 'trapSet' | 'trapLight' | 'coreTake' | 'socket' | 'swing' | 'tubeTake' | 'tubeGive' | 'twentyfirst';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }

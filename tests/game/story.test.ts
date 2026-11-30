@@ -19,7 +19,7 @@ import { PeopleSystem, type PeopleHost, type TalkPanel } from '../../src/game/pe
 import { newPlayer } from '../../src/game/player';
 import { StorySystem, burnHideAt, mergeProps } from '../../src/game/story';
 import type { StoryView } from '../../src/game/gameUi';
-import { runCue, type StoryParts } from '../../src/game/storyHost';
+import { buildCtx, runCue, type StoryParts } from '../../src/game/storyHost';
 import type { StepFrame } from '../../src/game/system';
 import { boardView, type BoardView } from '../../src/people/board';
 import type { NpcId } from '../../src/people/cast';
@@ -35,6 +35,7 @@ import { makeAct1Beats } from '../../src/story/beats/act1';
 import { makeFireBeats } from '../../src/story/beats/fire';
 import { makeOpeningBeats } from '../../src/story/beats/opening';
 import { makeRescueBeats } from '../../src/story/beats/rescue';
+import type { EndingsBook } from '../../src/story/book';
 import { F, MISSION_IDS, mission, type SceneId } from '../../src/story/ids';
 import { missionsTab } from '../../src/story/missionBoard';
 import { rescueOutcome } from '../../src/story/missions';
@@ -974,4 +975,11 @@ test('each step gives the UI the board (stage 2, Task 9): the warnings up, the p
   // boardView passes the Today and Tonight lines through.
   const board = r.system.boardView('Today: Farming with Bram.', 'Night 2 (tonight): zone A moves.');
   expect([board.today, board.tonight, board.main?.id]).toEqual(['Today: Farming with Bram.', 'Night 2 (tonight): zone A moves.', 'ready']);
+});
+
+test('the ctx carries the endings book as the parts hold it (stage 4, Task 1)', () => {
+  const r = rig({ beats: [] });
+  const book: EndingsBook = { 11: { firstDay: 3, times: 1 } };
+  (r.parts as { book: () => EndingsBook }).book = () => book;
+  expect(buildCtx(r.parts, r.story, 0).book).toBe(book);
 });
