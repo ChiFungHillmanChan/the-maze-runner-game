@@ -142,13 +142,13 @@ describe('Rook', () => {
     expect(offers(ROOK, ctx('rook', { day: 2, flags: met('rook', 1, { [F.rules]: 1 }) }), { flag: F.tour })).toBeNull();
   });
 
-  test('the tour stays on offer by day from every path the rules talk can take, until it starts', () => {
+  test('the tour stays on offer by day from every path the count talk can take, until it starts', () => {
     const start = (phase: TalkCtx['phase']) => ctx('rook', { phase, flags: met('rook') });
     const sets = (n: string, i: number, tourOf: Script = ROOK) => tourOf.nodes[n].replies[i].effects?.some((e) => 'flag' in e && e.flag === F.tour) ?? false;
-    /** Every view reachable from the rules talk by replies that go on (no end), each with whether a reply on show starts the tour. */
+    /** Every view reachable from the count talk by replies that go on (no end), each with whether a reply on show starts the tour. */
     const views = (phase: TalkCtx['phase']): { node: string; tour: boolean }[] => {
       const o = openTalk(ROOK, start(phase));
-      if (o?.kind !== 'talk') throw new Error('no rules talk');
+      if (o?.kind !== 'talk') throw new Error('no count talk');
       const out: { node: string; tour: boolean }[] = [];
       const seen = new Set<string>();
       const queue = [{ v: o.view, c: start(phase) }];
@@ -165,8 +165,8 @@ describe('Rook', () => {
       return out;
     };
     const day = views('day');
-    // The rules node and the three nodes its questions lead to: every one of them offers the walk by day.
-    expect(day.map((v) => v.node).sort()).toEqual(['broken', 'rules', 'whoMade', 'whyMaze']);
+    // The count node and the two nodes its questions lead to: every one of them offers the walk by day.
+    expect(day.map((v) => v.node).sort()).toEqual(['rules', 'whoStarted', 'whyCount']);
     for (const v of day) expect(v.tour, `${v.node} by day`).toBe(true);
     for (const phase of ['dusk', 'night', 'dawn'] as const) for (const v of views(phase)) expect(v.tour, `${v.node} at ${phase}`).toBe(false);
   });
@@ -326,7 +326,7 @@ describe('Pell', () => {
     expect(pell.everyday[0]).toBe(extra[0]); // ahead of the bands
     expect(extra[0].when?.act).toEqual([1]);
     expect(extra[0].text).toMatch(/map/i);
-    expect(extra[0].text).toMatch(/runner/i);
+    expect(extra[0].text).toMatch(/wayfinder/i);
     // Met on day 1 and talked to every day after: the word comes, never on the day she is met, and every band is heard.
     const leads = Array.from({ length: 12 }, (_, i) => view(pell, { day: i + 1, flags: met('pell') }).lines[0]);
     expect(leads[0]).not.toBe(extra[0].text);
@@ -370,10 +370,10 @@ describe('Pell', () => {
     }
   });
 
-  test('"when you\'re a runner" is not said to a runner, and the board does not shut out her ordinary talk', () => {
+  test('"when you\'re a wayfinder" is not said to a wayfinder, and the board does not shut out her ordinary talk', () => {
     const texts = (flags: Record<string, number>, trust: number) => textsOf(PELL, ctx('pell', { trust, day: 12, act: 2, flags: { ...met('pell'), ...flags } })).join(' ');
-    expect(texts({}, 90)).toMatch(/when you're a runner/i);
-    expect(texts({ ...done('firstrun') }, 90)).not.toMatch(/when you're a runner|until you're a runner/i);
+    expect(texts({}, 90)).toMatch(/when you're a wayfinder/i);
+    expect(texts({ ...done('firstrun') }, 90)).not.toMatch(/when you're a wayfinder|until you're a wayfinder/i);
     // After the first run her ordinary talk is still reached: the board's node leads on to her words at every trust.
     for (const trust of [0, 25, 50, 75]) {
       const c = ctx('pell', { trust, day: 12, act: 2, flags: { ...met('pell'), ...done('firstrun') } });
@@ -553,7 +553,7 @@ describe('the final review (lane W): the rescue, true on every path (B1 Importan
 });
 
 describe('the final review (lane W): the minor lines (B1 Minor 1 to 9)', () => {
-  test("a runner met late who asks to see the chart is not told no: only the runners see it, and they are one", () => {
+  test("a wayfinder met late who asks to see the chart is not told no: only the wayfinders see it, and they are one", () => {
     for (const [who, flags, runner] of [['a runner', done('firstrun'), true], ['a newcomer', {}, false]] as const) {
       const c = ctx('pell', { day: LATE_MEETING_DAY + 6, act: runner ? 2 : 1, trust: 30, flags });
       const v = view(PELL, c);
@@ -561,7 +561,7 @@ describe('the final review (lane W): the minor lines (B1 Minor 1 to 9)', () => {
       const ask = PELL.nodes[v.node].replies.find((r) => r.text === 'Can I see the chart?')!;
       const answer = PELL.nodes[ask.next];
       const said = answer.lines.join(' ');
-      expect(said, who).toMatch(/runners/);
+      expect(said, who).toMatch(/wayfinders/);
       expect(said, who).not.toMatch(/\bNo\b|Not yet/);
       const after = { ...c, flags: { ...flags, 'met.pell': c.day } };
       const board = answer.replies.filter((r) => holds(r.when, after) && (r.effects ?? []).some((e) => 'signal' in e && e.signal === 'board'));

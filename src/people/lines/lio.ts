@@ -227,12 +227,12 @@ export const LIO: Script = {
     },
   },
   everyday: [
-    // Act 2: how the rescue ended (the talk is told which), then the runner days. Ahead of the day bands.
+    // Act 2: how the rescue ended (the talk is told which), then the wayfinder days. Ahead of the day bands.
     { text: "Ivo's home! I mean, you know that. I sat up half the night listening for the gate. Thank you for going. Sorry. Thank you.", when: { act: [2], rescue: ['home'] } },
     { text: "I keep saying thank you. I'll stop. I'll try. No, I'm not going to.", when: { act: [2], rescue: ['home'] } },
-    { text: "I'm sorry about Ivo. I'm sorry for you, I mean. I don't know what to say, so I keep saying sorry.", when: { act: [2], rescue: ['lost', 'left'] } },
-    { text: 'I mended his boot buckle once. He said I had saved his life. He was joking. I keep thinking about it.', when: { act: [2], rescue: ['lost', 'left'] } },
-    { text: "They say you're a runner now. I couldn't. I'd get as far as the gate and sit down in it.", when: { act: [2] } },
+    { text: "I'm sorry about Ivo. His leg, I mean, and for you too. I don't know what to say, so I keep saying sorry.", when: { act: [2], rescue: ['lost', 'left'] } },
+    { text: "I mended his boot buckle once. He said I'd saved his life. He was joking. I'll mend whatever he needs now, if he lets me.", when: { act: [2], rescue: ['lost', 'left'] } },
+    { text: "They say you're a wayfinder now. I couldn't. I'd get as far as the gate and sit down in it.", when: { act: [2] } },
     { text: 'Ewan says I hold things better than I did. From Ewan, that is a speech.', when: { act: [2] } },
     { text: "I'm not sleeping again, and it's worse than before. Don't ask. Please ask. No, don't.", when: { act: [3] } },
     { text: "If you ever think I'm hiding something, I am. Sorry. I'm very bad at it.", when: { act: [3] } },

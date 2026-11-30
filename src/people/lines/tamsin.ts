@@ -58,7 +58,7 @@ export const TAMSIN: Script = {
     },
     lateIntro: {
       lines: [
-        "Don't touch the pot. Who are you? Oh, the one from the cage. You've eaten my cooking for days and never once said hello.",
+        "Don't touch the pot. Who are you? Oh, the one they found by the south gate. You've eaten my cooking for days and never once said hello.",
         "I'm Tamsin. I cook. Everyone eats what I make, and everyone talks while they eat, so I hear everything.",
         'Everything. Remember that.',
       ],
@@ -169,7 +169,7 @@ export const TAMSIN: Script = {
       lines: [
         "So somebody told you. It's a stew. Roots and beans and a bitter leaf, cooked down slow, with something sweet at the end.",
         'I made it my first week here without thinking. My hands just knew it. Nobody had ever tasted anything like it.',
-        'We all came up with nothing. No names, no faces, nothing. But I had that.',
+        'We all came in with nothing. No names, no faces, nothing. But I had that.',
         "And some nights I lie awake and think: what if it isn't mine? What if I'm remembering someone else's kitchen?",
       ],
       replies: [
@@ -240,12 +240,12 @@ export const TAMSIN: Script = {
     { text: "Sol eats without a word, and nobody tries to get one out of him any more. Nobody was ever told not to. They just stopped.", when: gossip },
     // A cook's day with her, before her gossip is earned.
     { text: "You're mine today. Wash your hands, then chop. Small pieces. Smaller than that.", when: { dutyToday: true } },
-    // The last act, then the whisperers' act, then the runners' act.
+    // The last act, then the whisperers' act, then the wayfinders' act.
     { text: "I'm cooking as if nothing has changed. It's the only thing I know how to do.", when: { act: [4] } },
     { text: "Eat before you go anywhere. Anywhere at all. Don't argue.", when: { act: [4] } },
     { text: "Everyone is eating faster these days, as if the food might be taken away. It won't. I've told them.", when: { act: [3, 4] } },
     { text: "I'm hearing less. That's the part I don't like. A quiet kitchen is a kitchen somebody has told to be quiet.", when: { act: [3, 4] } },
-    { text: "Runners eat twice what the rest of us do. I've doubled the pot and I'm still scraping it clean.", when: { act: [2] } },
+    { text: "Wayfinders eat twice what the rest of us do. I've doubled the pot and I'm still scraping it clean.", when: { act: [2] } },
     { text: "Come in at dusk with your hands clean and your boots off. It isn't a rule. It's a cook's wish.", when: { act: [2] } },
     { text: "You eat like you've never seen food. Slow down. It isn't going anywhere.", when: { days: [1, 3] } },
     { text: 'Everyone here has an opinion on my cooking. Have one too. Keep it to yourself.', when: { days: [1, 3] } },

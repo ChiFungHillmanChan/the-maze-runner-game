@@ -233,7 +233,7 @@ export const DACE: Script = {
     // Step 4: what he wants.
     wants: {
       lines: [
-        "What do I want? Nobody's asked me that since I came up.",
+        "What do I want? Nobody's asked me that since they found me.",
         "I want to stop looking at that grey root every time I fell a tree. I want to know it's real before I let myself hope.",
         "And if it is, I want it done properly. Fire, at night, on our terms. If you can get Ewan talking, he'd know how to build for it.",
         "When you're ready to try, I'll cut the timber and carry the resin. That's a promise. They're rare, from me.",
@@ -245,12 +245,12 @@ export const DACE: Script = {
     },
   },
   everyday: [
-    // Act 2: how the rescue ended (the talk is told which), then the runner days. Ahead of the day bands.
+    // Act 2: how the rescue ended (the talk is told which), then the wayfinder days. Ahead of the day bands.
     { text: "Ivo's home. You had a hand in that, I hear. Good. Try not to make a habit of being out there.", when: { act: [2], rescue: ['home'] } },
     { text: "Ivo's back, then. I'd have said you were mad to go out for him. I'm glad you were.", when: { act: [2], rescue: ['home'] } },
-    { text: "Ivo's gone. Not the first. I won't say it helps to know that.", when: { act: [2], rescue: ['lost', 'left'] } },
-    { text: "Nobody's saying much about Ivo. That's how we do it, here. Doesn't make it right.", when: { act: [2], rescue: ['lost', 'left'] } },
-    { text: "Runner now. They'll talk to you differently. Don't let it make you reckless.", when: { act: [2] } },
+    { text: "Ivo got hurt out there. Not the first. I won't say it helps to know that.", when: { act: [2], rescue: ['lost', 'left'] } },
+    { text: "Nobody's saying much about Ivo's leg. That's how we do it, here. Doesn't make it right.", when: { act: [2], rescue: ['lost', 'left'] } },
+    { text: "Wayfinder now. They'll talk to you differently. Don't let it make you reckless.", when: { act: [2] } },
     { text: 'Mind where you put your feet out there. The trees are the least of what falls.', when: { act: [2] } },
     { text: "You've got quiet on your feet lately. I notice. Hm.", when: { act: [3] } },
     { text: "Sleeping badly? Everyone is, lately. Don't take it as a sign.", when: { act: [3] } },

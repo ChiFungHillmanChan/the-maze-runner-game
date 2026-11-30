@@ -283,12 +283,12 @@ export const EWAN: Script = {
   },
   everyday: [
     { text: "With me today. Hold it steady. Don't talk.", when: { dutyToday: true } },
-    // The last act, then the whisperers' act, then the runners' act.
+    // The last act, then the whisperers' act, then the wayfinders' act.
     { text: 'Cut extra planks today. Long ones. Heavy.', when: { act: [4] } },
     { text: "Your tools are sharp. Don't thank me. Just come back.", when: { act: [4] } },
     { text: "Quiet round here lately. I don't like quiet.", when: { act: [3, 4] } },
     { text: 'Keep your tools clean. You may want them soon.', when: { act: [3, 4] } },
-    { text: 'Runners wear through boots fast. Bring me yours.', when: { act: [2] } },
+    { text: 'Wayfinders wear through boots fast. Bring me yours.', when: { act: [2] } },
     { text: 'Straps wear. Check them before you go out.', when: { act: [2] } },
     { text: 'Mind the door. It sticks.', when: { days: [1, 3] } },
     { text: "New hands. Soft. That'll change.", when: { days: [1, 3] } },

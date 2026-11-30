@@ -1,8 +1,8 @@
 import { CONFIG } from '../../config';
 import type { Effect, Script } from '../talk';
 
-// Mara, the lead runner (spec §6.2): blunt, and she respects only speed and nerve. She is out through the north gate
-// from breakfast until the runners come home. The common set, plus the one question she asks everyone new: how fast
+// Mara, the lead wayfinder (spec §6.2): blunt, and she respects only speed and nerve. She is out through the north gate
+// from breakfast until the wayfinders come home. The common set, plus the one question she asks everyone new: how fast
 // are you? Her story starts with the stone she taps to keep time. Then the story's own: the test she sets from day 2,
 // the first run she offers the day after the pass, her word on your name, and how she speaks of the rescue.
 
@@ -44,11 +44,11 @@ export const MARA: Script = {
   nodes: {
     intro: {
       lines: [
-        "You're the one who came up in the cage. I'm Mara. I lead the runners.",
+        "You're the one Cass and I found outside the south gate. I'm Mara. I lead the wayfinders.",
         "I don't do welcomes. Rook does those. Ask what you want to ask, and keep it short.",
       ],
       replies: [
-        { text: 'What do runners do?', next: 'runners', effects: met },
+        { text: 'What do wayfinders do?', next: 'runners', effects: met },
         { text: 'Why so short with me?', next: 'short', effects: met },
         { text: "I'll keep out of your way.", next: 'end', effects: met },
       ],
@@ -74,7 +74,7 @@ export const MARA: Script = {
     fast: {
       lines: [
         'How fast are you? Over a long way, I mean. Not a dash to the cookhouse.',
-        'Think before you answer. Everyone who comes up says fast. Most of them are wrong.',
+        'Think before you answer. Everyone who gets found says fast. Most of them are wrong.',
       ],
       replies: [
         { text: 'Fast. Faster than you think.', next: 'prove', effects: asked },
@@ -122,7 +122,7 @@ export const MARA: Script = {
     known: {
       lines: ["You haven't fallen apart yet. That puts you ahead of most."],
       replies: [
-        { text: 'What does it take to be a runner?', next: 'takes' },
+        { text: 'What does it take to be a wayfinder?', next: 'takes' },
         { text: 'See you around.', next: 'end' },
         story,
         meal,
@@ -175,7 +175,7 @@ export const MARA: Script = {
       ],
     },
     fed: {
-      lines: ['Food. Good. Runners eat twice what anyone else does and still go to bed hungry.'],
+      lines: ['Food. Good. Wayfinders eat twice what anyone else does and still go to bed hungry.'],
       replies: [
         { text: 'Eat, then.', next: 'end' },
         { text: "There's more where that came from.", next: 'end' },
@@ -194,7 +194,7 @@ export const MARA: Script = {
     },
     testPass: {
       lines: [
-        "Then you're a runner. You go out with me, and what you see goes on the chart. That's all it is.",
+        "Then you're a wayfinder. You go out with me, and what you see goes on the chart. That's all it is.",
         "It's also the day you can't say you didn't know what it was.",
       ],
       replies: [
@@ -325,16 +325,16 @@ export const MARA: Script = {
     // the day bands, so a run through the acts hears them in turn.
     { text: "Ivo's back, and you had a hand in it. I'll say it once, because I won't say it twice: I'd have gone out for him too.", when: { act: [2], rescue: ['home'] } },
     { text: "Ivo's complaining about the cookhouse again. Whoever kept him alive did me a kindness I can't repay.", when: { act: [2], rescue: ['home'] } },
-    { text: "We lost Ivo. I run his zone now, and I look at every turn he'd have looked at. It doesn't help.", when: { act: [2], rescue: ['lost'] } },
-    { text: "Ivo's gone, and the maze did it, not you. Say that to yourself. I'll say it to you.", when: { act: [2], rescue: ['lost'] } },
-    { text: "You made a call out there, and Ivo paid for it. I'd have made it too. I'd never say that out loud twice.", when: { act: [2], rescue: ['left'] } },
-    { text: "Nobody's blaming you for Ivo. If they do, send them to me, and I'll ask them where they were.", when: { act: [2], rescue: ['left'] } },
+    { text: "Ivo's at Juno's with a leg like a broken gate. I run his zone till he's up. I look at every turn he'd look at. It doesn't help.", when: { act: [2], rescue: ['lost'] } },
+    { text: "Ivo's hurt, and the maze did it, not you. Say that to yourself. I'll say it to you.", when: { act: [2], rescue: ['lost'] } },
+    { text: "You made a call out there, and Ivo pays for it tonight, on that leg. I'd have made it too. I'd never say that out loud twice.", when: { act: [2], rescue: ['left'] } },
+    { text: "Nobody's blaming you for Ivo's leg. If they do, send them to me, and I'll ask them where they were.", when: { act: [2], rescue: ['left'] } },
     { text: "You run on your own now. Wall on your left, eyes up, turn when you have to. That's all the teaching I've got.", when: { act: [2], rescue: ['none'] } },
     { text: "Learn a route, then change it. A route nobody changes is how people get found.", when: { act: [2], rescue: ['none'] } },
     // The rescue's hint, before it: it names nobody, and says nobody will go missing.
     { text: "Don't always come in with the others. Stay out in your own zone till late, now and then. The morning runs miss things.", when: { act: [2], rescue: ['none'] } },
     { text: "Nobody's sleeping. I can tell by who's slow at the gate in the morning.", when: { act: [3] } },
-    { text: 'The runners are jumpy. Jumpy is fine. Sloppy is what gets people hurt.', when: { act: [3] } },
+    { text: 'The wayfinders are jumpy. Jumpy is fine. Sloppy is what gets people hurt.', when: { act: [3] } },
     { text: "The last runs are never the hard ones. It's the ones you've stopped being afraid on.", when: { act: [4] } },
     { text: "I run better knowing who's behind me. These days I know who's behind me.", when: { act: [4] } },
     { text: "You walk like someone who's never been tired. That'll change.", when: { days: [1, 3] } },
@@ -345,7 +345,7 @@ export const MARA: Script = {
     { text: "Some mornings I'm out the gate before I'm properly awake. That's when mistakes happen.", when: { days: [9, Infinity] } },
   ],
   storyTopics: [
-    { step: 2, topic: 'the runner she trained who stopped' },
+    { step: 2, topic: 'the wayfinder she trained who stopped' },
     { step: 3, topic: 'timing her' },
     { step: 4, topic: 'a race' },
   ],
