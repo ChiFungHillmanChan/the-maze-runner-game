@@ -15,7 +15,7 @@ import type { PeopleSave, PeopleState } from '../people/state';
 import type { TaskRun } from '../people/tasks';
 import type { GuidePoint, GuideTrail } from '../render/guideTrail';
 import type { StoryHud } from '../story/beat';
-import type { MissionRow } from '../story/missions';
+import { EMPTY_TAB, type MissionsTabView } from '../story/missionBoard';
 import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
 import { DialoguePanel } from '../ui/dialogue';
 import { EndingCard } from '../ui/endingCard';
@@ -149,7 +149,7 @@ export function livingRows(rows: readonly PeopleRow[], people: PeopleSave): Peop
 /** What the story gives the UI each step: see GameUi.storyView. */
 export interface StoryView {
   hud: StoryHud | null;
-  missions: readonly MissionRow[];
+  missions: MissionsTabView;
   overheard: readonly string[];
 }
 
@@ -199,7 +199,7 @@ export class GameUi {
   /** What E or Use would do this frame; the HUD prompt and the Use button follow it. */
   use: UseTarget | null = null;
   /** What the story shows the player, set by the story system each step: the HUD's lines, the Missions tab and Overheard. */
-  storyView: StoryView = { hud: null, missions: [], overheard: [] };
+  storyView: StoryView = { hud: null, missions: EMPTY_TAB, overheard: [] };
   /** True while the story holds the night (the final run): the clock stands still, so the HUD shows no countdown. */
   clockHeld = false;
   /** Today's duty line under the day, or null (DutySystem sets it). */

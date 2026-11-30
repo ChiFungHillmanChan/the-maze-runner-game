@@ -1,39 +1,76 @@
 import { expect, test } from 'vitest';
-import { F, mission } from '../../src/story/ids';
-import { missionRows, type MissionRow } from '../../src/story/missions';
+import { mission, outcomeFlag } from '../../src/story/ids';
+import { EMPTY_TAB, missionBoard, missionsTab, type MissionCard, type MissionsTabView } from '../../src/story/missionBoard';
+import { GRAPH } from '../../src/story/missions';
 import { lockedTabs, nextTab } from '../../src/ui/journal';
 import { missionsHtml, overheardHtml } from '../../src/ui/missionsTab';
 
-const row = (id: MissionRow['id'], title: string, objective: string, done: boolean): MissionRow => ({ id, title, objective, done });
-
-test('the Missions tab lists open missions with their objective before done ones', () => {
-  // Handed done rows first: the tab still puts the open one on top.
-  const html = missionsHtml([row('arrival', 'Settle in', 'Talk to Rook.', true), row('place', 'Earn your place', 'Work three duties.', false)]);
-  expect(html.indexOf('Earn your place')).toBeGreaterThan(-1);
-  expect(html.indexOf('Earn your place')).toBeLessThan(html.indexOf('Settle in'));
-  expect(html).toContain('Work three duties.');
-  // A done mission is struck through, and an open one is not.
-  expect(html).toMatch(/mission done[^]*<s>Settle in<\/s>/);
-  expect(html).not.toMatch(/<s>Earn your place/);
+const card = (id: string, over: Partial<MissionCard> = {}): MissionCard => ({
+  id, kind: 'main', stars: 2, title: `Title ${id}`, what: `What ${id}`, where: `Where ${id}`, when: null, who: null, reward: null, at: null,
+  ...over,
 });
 
-test('the Missions tab shows a mission from the tracker as open with its objective', () => {
-  // After a left rescue the forecast waits for Pell: open, with its objective, never blank.
-  const day = 15;
+const warning = card('rest', { kind: 'warning', stars: 0, title: 'Rest', what: 'Sleep in the base.', where: 'The base' });
+
+/** A tab of a warning, two mission cards (code pinned), one left off, a done row and the hidden missions. */
+const VIEW: MissionsTabView = {
+  cards: [warning, card('code', { stars: 3 }), card('ready', { who: 'Juno', reward: 'Trust' })],
+  more: [card('whisper')],
+  done: [{ id: 'rescue', line: 'Late from the maze: hurt' }],
+  hidden: [{ id: 'allnight', title: 'Out all night', text: 'Stay out.', done: true }, { id: 'quickfeet', title: '???', text: 'Be quick.', done: false }],
+  pinned: 'code',
+};
+
+test('the Missions tab lists the cards, then the ones left off, then Done, then Hidden missions', () => {
+  const html = missionsHtml(VIEW);
+  const at = (s: string): number => {
+    const i = html.indexOf(s);
+    expect(i, s).toBeGreaterThan(-1);
+    return i;
+  };
+  const order = ['Rest', 'Title code', 'Title ready', 'Title whisper', '>Done<', 'Late from the maze: hurt', '>Hidden missions<', 'Out all night', '???'];
+  const places = order.map(at);
+  expect(places).toEqual([...places].sort((a, b) => a - b));
+  // Each card shows its stars, title, what and where; who and reward when it has them.
+  expect(html).toContain('★★★</span> Title code');
+  expect(html).toContain('★★</span> Title ready');
+  for (const id of ['code', 'ready', 'whisper']) for (const s of [`What ${id}`, `Where ${id}`]) expect(html).toContain(s);
+  expect(html).toContain('Juno');
+  expect(html).toContain('Trust');
+  // An unknown hidden mission shows ??? and its hint.
+  expect(html).toMatch(/\?\?\?<\/div><div class="journal-mission-objective">Be quick\./);
+});
+
+test('every mission card but the pinned one has a Pin button; the pinned one reads Pinned, and a warning has neither', () => {
+  const html = missionsHtml(VIEW);
+  expect(html).toContain('<button type="button" class="journal-pin" data-pin="ready">Pin</button>');
+  expect(html).toContain('<button type="button" class="journal-pin" data-pin="whisper">Pin</button>');
+  expect(html).not.toContain('data-pin="code"');
+  expect(html).not.toContain('data-pin="rest"');
+  expect(html.match(/data-pin=/g)).toHaveLength(2);
+  expect(html.match(/>Pinned</g)).toHaveLength(1);
+  // The Pinned mark sits on code's card, before ready's.
+  expect(html.indexOf('>Pinned<')).toBeGreaterThan(html.indexOf('Title code'));
+  expect(html.indexOf('>Pinned<')).toBeLessThan(html.indexOf('Title ready'));
+});
+
+test('the tab built from the graph shows a done rescue with its outcome', () => {
   const flags: Record<string, number> = {};
-  for (const id of ['arrival', 'place', 'test', 'firstrun', 'rescue'] as const) flags[mission(id)] = 1;
-  flags[F.left] = day;
-  const rows = missionRows(flags, day);
-  const forecast = rows.find((r) => r.id === 'forecast')!;
-  expect(forecast.done).toBe(false);
-  expect(forecast.objective.length).toBeGreaterThan(0);
-  expect(missionsHtml(rows)).toContain(forecast.objective);
+  for (const id of ['trailer', 'arrival', 'night1', 'place', 'test', 'firstrun', 'rescue'] as const) flags[mission(id)] = 3;
+  flags[outcomeFlag('rescue', 'hurt')] = 6;
+  const view = missionsTab(missionBoard({ flags, day: 7, book: {}, warnings: [], pin: null, today: null, tonight: null }), flags, GRAPH);
+  const html = missionsHtml(view);
+  expect(html).toContain('<s>Late from the maze: hurt</s>');
+  expect(html).toContain('<s>Settle in</s>');
+  expect(html).toContain('data-pin=');
 });
 
-test('the Missions tab escapes what it prints, and says so when there is nothing to do', () => {
-  expect(missionsHtml([row('arrival', '<b>x</b>', 'a & b', false)])).toContain('&lt;b&gt;x&lt;/b&gt;');
-  expect(missionsHtml([row('arrival', 'x', 'a & b', false)])).toContain('a &amp; b');
-  expect(missionsHtml([])).toContain('journal-empty');
+test('the Missions tab says so when there is nothing to do', () => {
+  expect(missionsHtml(EMPTY_TAB)).toContain('journal-empty');
+  expect(missionsHtml(EMPTY_TAB)).not.toContain('Done');
+  // Nothing open but something done: the line, then the Done list.
+  const html = missionsHtml({ ...EMPTY_TAB, done: [{ id: 'arrival', line: 'Settle in' }] });
+  expect(html.indexOf('journal-empty')).toBeLessThan(html.indexOf('Settle in'));
 });
 
 test('Overheard shows only once a fragment is heard', () => {
@@ -57,10 +94,18 @@ test('Q goes from People to Missions to Endings, and from Endings round to the f
   expect(nextTab('endings', locked)).toBe('pages');
 });
 
-test('a hostile label, objective or overheard line comes out escaped', () => {
+test('a hostile title, what, where, who, reward, done line, hint or overheard line comes out escaped', () => {
   const evil = '<img src=x onerror=alert(1)> & co';
-  for (const html of [missionsHtml([row('place', evil, evil, false), row('arrival', evil, evil, true)]), overheardHtml([evil])]) {
-    expect(html).not.toContain('<img');
-    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt; &amp; co');
-  }
+  const view: MissionsTabView = {
+    cards: [card('code', { title: evil, what: evil, where: evil, when: evil, who: evil, reward: evil })],
+    more: [],
+    done: [{ id: 'rescue', line: evil }],
+    hidden: [{ id: 'quickfeet', title: evil, text: evil, done: false }],
+    pinned: null,
+  };
+  const html = missionsHtml(view);
+  expect(html).not.toContain('<img');
+  expect(html.split('&lt;img src=x onerror=alert(1)&gt; &amp; co').length - 1).toBe(9);
+  expect(overheardHtml([evil])).not.toContain('<img');
+  expect(overheardHtml([evil])).toContain('&lt;img src=x onerror=alert(1)&gt; &amp; co');
 });

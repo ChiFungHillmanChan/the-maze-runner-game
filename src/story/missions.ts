@@ -290,24 +290,3 @@ export function rescueOutcome(flags: Flags): RescueOutcome {
   if (has(flags, F.left)) return 'left';
   return 'none';
 }
-
-export interface MissionRow {
-  id: MissionId;
-  title: string;
-  objective: string;
-  done: boolean;
-}
-
-/** What the Missions tab lists: the open missions, then the done ones, each in graph order; scenes, hidden and locked left out. */
-export function missionRows(flags: Flags, day: number): MissionRow[] {
-  const rows: MissionRow[] = [];
-  for (const wantDone of [false, true]) {
-    for (const m of MISSIONS) {
-      if (m.scene || m.kind === 'hidden') continue;
-      const status = missionStatus(m.id, flags, day);
-      if (status === 'locked' || (status === 'done') !== wantDone) continue;
-      rows.push({ id: m.id, title: m.title, objective: m.objective, done: wantDone });
-    }
-  }
-  return rows;
-}

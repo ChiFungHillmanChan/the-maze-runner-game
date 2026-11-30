@@ -17,7 +17,8 @@ import {
 } from './pen';
 import { reachedCount, type EndingsBook } from '../story/book';
 import { ENDING_NOS } from '../story/endings';
-import type { MissionRow } from '../story/missions';
+import { isMissionId, type MissionId } from '../story/ids';
+import { EMPTY_TAB, type MissionsTabView } from '../story/missionBoard';
 import { bookRows, endingsHtml } from './endingsTab';
 import { missionsHtml, overheardHtml } from './missionsTab';
 import { peopleCards, type PeopleRow } from './peopleTab';
@@ -124,13 +125,13 @@ export function journalFoot(drawing: boolean, touch: boolean): string {
   return touch ? 'Journal button  close  ·  tap a tab to turn' : 'Tab  close  ·  Q  next tab  ·  the walls keep moving while you read';
 }
 
-/** What the story gives the journal: the Missions tab's rows (missions missionRows) and the Pages tab's Overheard lines. */
+/** What the story gives the journal: the Missions tab's view (missionBoard missionsTab) and the Pages tab's Overheard lines. */
 export interface JournalStory {
-  missions: readonly MissionRow[];
+  missions: MissionsTabView;
   overheard: readonly string[];
 }
 
-const NO_STORY: JournalStory = { missions: [], overheard: [] };
+const NO_STORY: JournalStory = { missions: EMPTY_TAB, overheard: [] };
 
 /** What the journal draws from: the map's sketch, the People tab's rows (peopleTab peopleRows), and the time. */
 interface JournalArgs extends SketchArgs {
@@ -181,6 +182,8 @@ export class Journal {
   onMarksChanged: (strokes: Stroke[]) => void = () => {};
   /** Draw mode ended from the journal itself. The journal closes on Done and M, and stays open on Esc. */
   onPenDone: (how: PenDone) => void = () => {};
+  /** A Pin button on the Missions tab was pressed: pin that mission. */
+  onPin: (id: MissionId) => void = () => {};
   private readonly root: HTMLElement;
   private readonly tabButtons: Record<JournalTab, HTMLButtonElement>;
   /** Each tab's count (tabCounts), and the text it was last given: render writes one only when it changes. */
@@ -217,7 +220,7 @@ export class Journal {
   private pagesKey = '';
   /** The People tab's rows as last drawn. */
   private peopleKey = '';
-  /** The Missions tab's rows as last drawn. */
+  /** The Missions tab's view as last drawn. */
   private missionsKey = '';
   /** The endings book the Endings tab draws (setEndings), and that book as last drawn and, with the pane size, fitted. */
   private book: EndingsBook = {};
@@ -278,6 +281,8 @@ export class Journal {
       pages: div(doc, 'journal-pane journal-pages'), code: div(doc, 'journal-pane journal-code'), people: div(doc, 'journal-pane journal-people'),
       missions: div(doc, 'journal-pane journal-missions'), endings: div(doc, 'journal-pane journal-endings'),
     };
+    // The Missions tab's Pin buttons are drawn as HTML text, so one listener on the pane hears them all.
+    this.panes.missions.addEventListener('click', this.onMissionsClick);
     this.mapWrap = this.panes.map.appendChild(div(doc, 'journal-map-wrap'));
     this.mapWrap.append(this.canvas);
     // Beside the map, not in its box: over the map it would hide the grid's south-east corner at every zoom.
@@ -437,7 +442,8 @@ export class Journal {
     this.sketchStale = true;
     let held = 0, open = 0;
     for (const p of run.pages) if (p) held++;
-    for (const m of story.missions) if (!m.done) open++;
+    for (const c of story.missions.cards) if (c.kind !== 'warning') open++; // a warning is a state, not a mission
+    open += story.missions.more.length;
     this.syncCounts(tabCounts({
       pagesHeld: held, pagesTotal: CONFIG.PAGES, peopleMet: people.length, missionsOpen: open, endingsReached: reachedCount(this.book),
     }));
@@ -752,13 +758,22 @@ export class Journal {
     }, PEOPLE_FIT_MAX, peopleFitFloor(this.touch), PEOPLE_FIT_STEP);
   }
 
-  /** The Missions tab, rebuilt only when its rows change. */
-  private drawMissions(rows: readonly MissionRow[]): void {
-    const key = JSON.stringify(rows);
+  /** The Missions tab, rebuilt only when its view changes. */
+  private drawMissions(view: MissionsTabView): void {
+    const key = JSON.stringify(view);
     if (key === this.missionsKey) return;
     this.missionsKey = key;
-    this.panes.missions.innerHTML = missionsHtml(rows);
+    this.panes.missions.innerHTML = missionsHtml(view);
   }
+
+  /** A click on the Missions tab: a Pin button's `data-pin` names the mission to pin. */
+  private readonly onMissionsClick = (e: Event): void => {
+    const b = (e.target as Element | null)?.closest?.('[data-pin]') as HTMLElement | null | undefined;
+    const id = b?.getAttribute('data-pin');
+    if (!b || !isMissionId(id)) return;
+    b.blur(); // a focused button would take the next Space or Enter as another click
+    this.onPin(id);
+  };
 
   /** Pages and code change only when a page is taken or a fragment heard, so they are rebuilt only then. */
   private drawPages({ world, run, story }: JournalArgs): void {

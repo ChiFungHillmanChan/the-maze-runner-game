@@ -7,7 +7,8 @@ import { makeBeats, runBeats, type BeatsOut } from '../story/beats/index';
 import { overheard } from '../story/beats/whisper';
 import { Director } from '../story/director';
 import { mission } from '../story/ids';
-import { actFor, completeMission, GRAPH, missionRows, openMissions } from '../story/missions';
+import { missionBoard, missionsTab } from '../story/missionBoard';
+import { actFor, completeMission, GRAPH, openMissions } from '../story/missions';
 import { suggestName } from '../story/names';
 import type { Scene, SceneFrame } from '../story/scene';
 import { sceneFor } from '../story/scenes/index';
@@ -160,7 +161,9 @@ export class StorySystem implements RunSystem {
     this.stage(this.p.cutscene.actors(), f.dt);
     this.askName(this.ctx!);
     const { flags } = this.p.people.state.story, out = this.out!;
-    this.p.ui.storyView = { hud: out.hud, missions: missionRows(flags, this.ctx!.tp.day), overheard: overheard(flags) };
+    // Until the board is wired in (stage 2's Task 9), the tab's view has no warnings, no book and no Today lines.
+    const board = missionBoard({ flags, day: this.ctx!.tp.day, book: {}, warnings: [], pin: this.story.pin, today: null, tonight: null });
+    this.p.ui.storyView = { hud: out.hud, missions: missionsTab(board, flags), overheard: overheard(flags) };
     // The burnt Husk is gone once its scene is over (the beat's removeHusk); one still about shows again.
     if (this.burning?.started && this.p.cutscene.playingId !== 'huskBurns') {
       this.p.night.hideHusk(null);

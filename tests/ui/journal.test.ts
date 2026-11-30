@@ -5,7 +5,7 @@ import { MapMemory } from '../../src/core/mapMemory';
 import { newRun } from '../../src/core/rules';
 import type { World } from '../../src/core/world';
 import type { PlayerState } from '../../src/game/player';
-import type { MissionRow } from '../../src/story/missions';
+import { EMPTY_TAB, type MissionCard, type MissionsTabView } from '../../src/story/missionBoard';
 import { Journal, TAB_NAMES, TABS, lockedTabs, tabCounts, type JournalStory, type JournalTab } from '../../src/ui/journal';
 import type { PeopleRow } from '../../src/ui/peopleTab';
 
@@ -37,8 +37,8 @@ class Target {
   removeEventListener(type: string, fn: Listener): void {
     this.listeners.get(type)?.delete(fn);
   }
-  fire(type: string): void {
-    for (const fn of [...(this.listeners.get(type) ?? [])]) fn();
+  fire(type: string, e?: unknown): void {
+    for (const fn of [...(this.listeners.get(type) ?? [])]) fn(e);
   }
   count(type: string): number {
     return this.listeners.get(type)?.size ?? 0;
@@ -150,9 +150,15 @@ const world = {
 const player = { x: 0, z: 0, yaw: 0 } as PlayerState;
 const tp: TimePoint = { day: 3, phase: 'day', t: 10 };
 const person = (name: string): PeopleRow => ({ id: 'bram', name, duty: 'Farmer', trust: 'Wary', bar: 1, special: null });
-const mission = (title: string, done: boolean): MissionRow => ({ id: 'fire' as MissionRow['id'], title, objective: 'Go.', done });
+const card = (id: string, kind: MissionCard['kind'] = 'main'): MissionCard => ({
+  id, kind, stars: kind === 'warning' ? 0 : 2, title: id, what: 'Go.', where: 'Here', when: null, who: null, reward: null, at: null,
+});
+/** A Missions tab view of `cards` and `more`, nothing done. */
+const tab = (cards: MissionCard[], more: MissionCard[] = [], pinned: MissionsTabView['pinned'] = null): MissionsTabView => ({
+  ...EMPTY_TAB, cards, more, pinned,
+});
 
-function render(j: Journal, held: number[], people: PeopleRow[], missions: MissionRow[]): void {
+function render(j: Journal, held: number[], people: PeopleRow[], missions: MissionsTabView = EMPTY_TAB): void {
   const run = newRun();
   for (const i of held) run.pages[i] = true;
   const story: JournalStory = { missions, overheard: [] };
@@ -166,26 +172,27 @@ test('render fills the tab counts from what it is given', () => {
   for (const t of TAB_ORDER) expect([t, c[t].textContent, c[t].hidden]).toEqual([t, '', true]);
 
   journal.open('pages');
-  render(journal, [0, 2, 3], [person('Bram'), person('Fen')], [mission('A', false), mission('B', true), mission('C', false)]);
+  // A warning, a main card and one left off: the warning is a state, not a mission, so two are counted.
+  render(journal, [0, 2, 3], [person('Bram'), person('Fen')], tab([card('rest', 'warning'), card('ready')], [card('code')]));
   expect(c.pages.textContent).toBe(`3/${CONFIG.PAGES}`);
   expect(c.people.textContent).toBe('2');
-  expect(c.missions.textContent).toBe('2'); // the open ones only
+  expect(c.missions.textContent).toBe('2');
   expect(c.endings.textContent).toBe('0/20'); // no book given yet
   for (const t of ['pages', 'people', 'missions', 'endings'] as const) expect(c[t].hidden).toBe(false);
   for (const t of ['map', 'schedule', 'code'] as const) expect([c[t].textContent, c[t].hidden]).toEqual(['', true]);
 
   // The same again writes nothing; a count gone hides.
   const writes = c.pages.writes;
-  render(journal, [0, 2, 3], [person('Bram'), person('Fen')], [mission('A', false), mission('B', true), mission('C', false)]);
+  render(journal, [0, 2, 3], [person('Bram'), person('Fen')], tab([card('rest', 'warning'), card('ready')], [card('code')]));
   expect(c.pages.writes).toBe(writes);
-  render(journal, [], [], [mission('B', true)]);
+  render(journal, [], [], tab([card('rest', 'warning')]));
   expect([c.pages.textContent, c.pages.hidden]).toEqual([`0/${CONFIG.PAGES}`, false]);
   expect([c.people.textContent, c.people.hidden]).toEqual(['', true]);
   expect([c.missions.textContent, c.missions.hidden]).toEqual(['', true]);
 
   // A closed journal still keeps its counts true for the next open.
   journal.close();
-  render(journal, [1], [person('Bram')], []);
+  render(journal, [1], [person('Bram')]);
   expect([c.pages.textContent, c.people.textContent]).toEqual([`1/${CONFIG.PAGES}`, '1']);
 });
 
@@ -195,13 +202,37 @@ test('the Endings tab draws the book setEndings last gave, and counts it', () =>
   const pane = root.find('journal-endings');
   journal.setEndings({ 10: { firstDay: 3, times: 2 }, 9: { firstDay: 5, times: 1 } });
   journal.open('endings');
-  render(journal, [], [], []);
+  render(journal, [], []);
   expect(c.endings.textContent).toBe('2/20');
   expect(pane.innerHTML).toContain('2 / 20 found');
   expect(pane.innerHTML).toContain('Died in the Maze');
   expect(pane.props.some(([k]) => k === '--endings-fit')).toBe(true);
   journal.setEndings({});
   expect(pane.innerHTML).toContain('0 / 20 found');
+});
+
+test('a Pin button on the Missions tab calls onPin with its mission, once', () => {
+  const { root, journal } = fakeDoc(false);
+  const pane = root.find('journal-missions');
+  const pinned: string[] = [];
+  journal.onPin = (id) => void pinned.push(id);
+  journal.open('missions');
+  render(journal, [], [], tab([card('rest', 'warning'), card('ready')], [card('code')], 'ready'));
+  expect(pane.innerHTML).toContain('data-pin="code"');
+  // A click lands on the button's text or the button: closest finds the button, whose data-pin names the mission.
+  const button = Object.assign(new El('button'), { blurred: 0 });
+  button.setAttribute('data-pin', 'code');
+  button.blur = () => void button.blurred++;
+  const getAttribute = (k: string): string | null => button.attrs[k] ?? null;
+  pane.fire('click', { target: { closest: (sel: string) => (sel === '[data-pin]' ? Object.assign(button, { getAttribute }) : null) } });
+  expect(pinned).toEqual(['code']);
+  expect(button.blurred).toBe(1);
+  // A click on the card's text, or on a button naming no mission, pins nothing.
+  pane.fire('click', { target: { closest: () => null } });
+  pane.fire('click', { target: null });
+  const odd = Object.assign(new El('button'), { getAttribute: () => 'nowhere' });
+  pane.fire('click', { target: { closest: () => odd } });
+  expect(pinned).toEqual(['code']);
 });
 
 test('journal refits once fonts finish loading', () => {
@@ -212,7 +243,7 @@ test('journal refits once fonts finish loading', () => {
   const fits = (pane: El, prop: string): number => pane.props.filter(([k]) => k === prop).length;
 
   journal.open('people');
-  render(journal, [0], [person('Bram')], []);
+  render(journal, [0], [person('Bram')]);
   expect(fits(people, '--people-fit')).toBe(1);
   journal.render(world, new MapMemory(), newRun(), player, 0, [person('Bram')], tp); // nothing changed: no refit
   expect(fits(people, '--people-fit')).toBe(1);
@@ -223,12 +254,12 @@ test('journal refits once fonts finish loading', () => {
 
   // The Pages tab was fitted in the old font too: it is fitted again when next shown, and only once.
   journal.open('pages');
-  render(journal, [0], [person('Bram')], []);
+  render(journal, [0], [person('Bram')]);
   const pagesFits = fits(pages, '--hint-size');
   expect(pagesFits).toBeGreaterThan(0);
   fonts.fire('loadingdone');
   expect(fits(pages, '--hint-size')).toBe(pagesFits + 1);
-  render(journal, [0], [person('Bram')], []);
+  render(journal, [0], [person('Bram')]);
   expect(fits(pages, '--hint-size')).toBe(pagesFits + 1);
 
   // A closed journal fits nothing; dispose lets go of the font set.

@@ -227,6 +227,74 @@
   opacity: 0.55;
 }
 
+/* A card's stars, its where and when, and who gives it and for what: small, under its objective. */
+.journal-mission-stars {
+  color: var(--c-pencil);
+  letter-spacing: 1px;
+}
+
+.journal-mission-where,
+.journal-mission-who {
+  font-size: 13px;
+  opacity: 0.7;
+}
+
+/* A warning is a state, not a mission: drawn in red pencil all round, with no stars and no pin. */
+.journal-mission.warning {
+  box-shadow: inset 2px 0 0 var(--c-pencil), inset 0 0 0 1px var(--c-pencil);
+  padding: 5px 10px;
+}
+
+/* The pinned card's mark is drawn thicker. */
+.journal-mission.pinned {
+  box-shadow: inset 4px 0 0 var(--c-pencil);
+}
+
+/* Pin, a small pencilled button at a card's foot (the panes take no clicks, so it takes its own); Pinned in its place. */
+.journal-pin,
+.journal-pinned {
+  display: inline-block;
+  margin-top: 3px;
+  font: italic 13px var(--font-serif);
+}
+
+.journal-pin {
+  pointer-events: auto;
+  padding: 1px 10px;
+  border: 1px solid var(--c-journal-rule);
+  border-radius: 3px;
+  background: none;
+  color: var(--c-journal-idle);
+  cursor: pointer;
+}
+
+.journal-pin:hover {
+  color: var(--c-ink);
+  border-color: var(--c-pencil);
+}
+
+.journal-pinned {
+  color: var(--c-pencil);
+}
+
+/* Done and Hidden missions: the headings of the tab's last two lists. */
+.journal-missions-head {
+  margin: 1em 0 0.4em;
+  font-size: 13px;
+  font-style: italic;
+  letter-spacing: 0.06em;
+  opacity: 0.7;
+}
+
+/* A hidden mission not yet found is faint: `???` and its hint. */
+.journal-mission.journal-secret {
+  font-size: 14px;
+}
+
+.journal-mission.journal-secret:not(.found) {
+  opacity: 0.55;
+}
+
 /* Overheard, at the foot of the Pages tab: the fragments heard, in the hints' size so they shrink with them. */
 .journal-overheard {
   margin-top: 0.8em;
