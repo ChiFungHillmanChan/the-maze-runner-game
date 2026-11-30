@@ -1043,4 +1043,9 @@ test("the twenty-first (stage 4, Task 8): a beat's husk21 prop stands Sol's Husk
   r.step();
   r.system.draw();
   expect(r.night.stand).toHaveBeenLastCalledWith(13, null);
+  // The sink is sent once: the exit's twenty (stage 6) stand Sol's Husk under the same id, and a draw with no husk21 leaves it.
+  const calls = vi.mocked(r.night.stand).mock.calls.length;
+  r.step();
+  r.system.draw();
+  expect(r.night.stand).toHaveBeenCalledTimes(calls);
 });

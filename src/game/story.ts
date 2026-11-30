@@ -69,6 +69,11 @@ export class StorySystem implements RunSystem {
    * beam, Task 35) would blink out for a frame.
    */
   private sceneLast: readonly PropView[] = [];
+  /**
+   * The twenty-first was stood by the last draw's props. Its sink is sent once, the draw it goes: the exit's twenty
+   * (NightFlow.standAll, stage 6) stand Sol's Husk under the same id, and a sink sent every draw would take it down.
+   */
+  private stood21 = false;
   /** The name entry a beat asked for (its suggestion), waiting while a scene or a talk is up (P4-X17); null with none. */
   private nameAsked: string | null = null;
   /** An old save that passed the test unnamed is owed one name entry, at the first safe moment (P4-X17). */
@@ -244,7 +249,9 @@ export class StorySystem implements RunSystem {
     this.p.props.apply(props);
     if (props.some((v) => v.id === 'beyond' && v.state === BEYOND_SHOWN)) this.beyond.group.visible = true;
     const at = props.find((v) => v.id === 'husk21');
-    this.p.night.stand(TWENTY_FIRST, at ? { x: at.x, z: at.z, yaw: at.yaw } : null);
+    if (at) this.p.night.stand(TWENTY_FIRST, { x: at.x, z: at.z, yaw: at.yaw });
+    else if (this.stood21) this.p.night.stand(TWENTY_FIRST, null);
+    this.stood21 = at !== undefined;
   }
 
   /**
