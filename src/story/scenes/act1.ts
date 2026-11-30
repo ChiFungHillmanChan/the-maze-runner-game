@@ -290,8 +290,14 @@ const WELCOME_LENGTH = 22;
 const CROWD_FROM = -16;
 const CROWD_TO = -3.2;
 const CROWD_STARTS = 0.3;
-/** The middle of the crowd where it stands: its three rows run from `CROWD_TO` back. */
-const CROWD_MIDDLE = -4.3;
+/**
+ * Four rows, so the crowd of the Yard's sixteen (Hollis makes twenty in all) is four abreast, and its front row's speakers
+ * stand in frame on a 4:3 screen; three rows put six abreast and the first of them out of the frame.
+ */
+const CROWD_ROWS = 4;
+const CROWD_GAP = 1.1;
+/** The middle of the crowd where it stands: its rows run from `CROWD_TO` back. */
+const CROWD_MIDDLE = CROWD_TO - ((CROWD_ROWS - 1) * CROWD_GAP) / 2;
 /**
  * Mara comes up from further back and stops a step in front of the crowd's front row, a little to its side away from the
  * wall (north): near the camera's line from the finish to the crowd, so she is in frame on a 4:3 screen while she speaks,
@@ -324,7 +330,7 @@ const welcome: Scene = {
   length: WELCOME_LENGTH,
   letterbox: true,
   cast: [{ who: 'mara', at: MARA_WELCOME_FROM }],
-  crowd: { at: behind(CROWD_FROM), to: behind(CROWD_TO), t: CROWD_STARTS, rows: 3, gap: 1.1, motion: 'walk' },
+  crowd: { at: behind(CROWD_FROM), to: behind(CROWD_TO), t: CROWD_STARTS, rows: CROWD_ROWS, gap: CROWD_GAP, motion: 'walk' },
   // Alone at the wall, then a turn (by way of the side, so the look never passes through the eye) to the people coming up.
   camera: [
     { t: 0, eye: player(), look: player({ fwd: 5 }) },

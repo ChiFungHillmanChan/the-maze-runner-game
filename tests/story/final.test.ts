@@ -5,7 +5,7 @@ import { isYard } from '../../src/core/sectors';
 import { newRun } from '../../src/core/rules';
 import { createWorld } from '../../src/core/world';
 import { CAST, type NpcId } from '../../src/people/cast';
-import { isAlive } from '../../src/people/lives';
+import { arrived, isAlive } from '../../src/people/lives';
 import { placeSpot } from '../../src/people/places';
 import type { NpcPose } from '../../src/people/routine';
 import { hasFlag, newPeople, setFlag } from '../../src/people/state';
@@ -468,7 +468,11 @@ describe('the win', () => {
     const done = l.step({ kind: 'sceneDone', id: 'ending', skipped: false });
     expect(hasFlag(l.ctx.people, mission('final'))).toBe(true);
     expect(hasFlag(l.ctx.people, mission('end'))).toBe(true);
-    expect(kinds(done, 'end')).toEqual([{ kind: 'end', ending: { out: column, stayed: CAST.map((d) => d.id).filter((id) => !column.includes(id)), lost: [] } }]);
+    // Stayed is everyone else who has come by the final's day: a newcomer not yet come (no came.* flag) is in no list.
+    const stayed = CAST.map((d) => d.id).filter((id) => !column.includes(id) && arrived(l.ctx.people, id, DAY));
+    expect(stayed).toContain('hollis');
+    expect(stayed).not.toContain('tove');
+    expect(kinds(done, 'end')).toEqual([{ kind: 'end', ending: { out: column, stayed, lost: [] } }]);
     expect(rules(l)).toEqual(FREE_RULES);
     // Nothing is ended twice, and the finished run's past dusk does not start it again.
     expect(scenes(l.step())).toEqual([]);
