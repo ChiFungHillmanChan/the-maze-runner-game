@@ -13,7 +13,7 @@ import { TRUCK_HOME, doorSpot, truckPoint } from '../core/truck';
 import type { Game } from '../game/Game';
 import { guideFor, type Guide, type GuideSource } from '../game/guide';
 import { guidePath } from '../game/guidePath';
-import { burntFlag } from '../people/breakables';
+import { breakable, burntFlag } from '../people/breakables';
 import { CAST, type NpcId } from '../people/cast';
 import { stationSpot, type StationId } from '../people/duties';
 import { COURSE } from '../people/runnerPlaces';
@@ -48,7 +48,7 @@ import { SCENES, sceneFor } from '../story/scenes';
 import { insideGate, nearestGate, rescueSite, trapCellOk } from '../story/sites';
 import { GATE_NAMES } from '../story/targets';
 import { cacheSpot } from '../story/beats/rescue';
-import { exitSites, standLayout } from '../story/exitStand';
+import { exitSites, standLayout, walkOutRoute } from '../story/exitStand';
 import { partCell, type PartId } from '../story/truck';
 import { socketSite, trapSpot } from '../story/beats/fire';
 import { placeShare } from '../render/maze/pure/shade';
@@ -182,9 +182,10 @@ export const KEEPS: ReadonlySet<ShotName> = new Set<ShotName>(['wind-talk-a', 'w
  * and filled (coreDoor), story-timber the first beam jammed in a gate (finalStart); all at night but the timber, at dusk.
  * The lit trap is husk-burns (T8_PREVIEWS, at BURN_AT), so it is not shot twice. ending-out has the door behind the camera
  * as the column walks out, ending-back looks back at the grass, ending-sky is the sky after the cut. story-programs is the
- * compile check: shot alone on a fresh page (?only=story-programs), it plays Found to WAKE_AT, each close-up's
- * scene to its moment, then the ending to ending-sky's, and carries the renderer's program count before its first frame
- * and at its end, as maze-programs does (ShotReading.programs): equal means nothing compiled on the way.
+ * compile check: shot alone on a fresh page (?only=story-programs), it plays every first show the story has, one step
+ * each (PROGRAM_STEPS), and carries the renderer's program count before its first frame and at its end, as
+ * maze-programs does (ShotReading.programs): equal means nothing compiled on the way, and what each step made is named
+ * under it (`steps`).
  */
 export const PART_C_VIEWS = [
   'story-stone', 'story-slab', 'story-trap-burnt', 'story-socket', 'story-socket-filled', 'story-timber',
@@ -718,6 +719,8 @@ export interface ShotReading extends Luma {
     /** maze-programs: the frames the renderer had drawn when `before` was read, and the programs made since (addedPrograms). */
     drawn?: number;
     added?: string[];
+    /** story-programs: each step it played, in order, with the programs made while that step showed, or why it did not play. */
+    steps?: ProgramStepReading[];
   };
   /** Whether the frame reads as a night frame should (reads, NIGHT_FLOORS); false for a day's, which is too light. */
   reads: boolean;
@@ -1453,6 +1456,14 @@ const programCount = (game: Game): number => game.view.renderer.info.programs?.l
 let programsBefore: number | null = null;
 /** maze-programs: the renderer's programs, and the frames it had drawn, as they stood when it read its count before. */
 let programsSeen: { programs: readonly ProgramName[]; drawn: number } | null = null;
+/** story-programs: what each of its steps made, as it plays; the reading takes it. Each view starts it afresh. */
+let programSteps: ProgramStepReading[] | null = null;
+/** What a step of story-programs made (ShotReading.programs.steps): the programs first seen while it showed, or why it did not play. */
+export interface ProgramStepReading {
+  step: string;
+  added: string[];
+  failed?: string;
+}
 /** What addedPrograms reads of a program: three's WebGLProgram's shader name and cache key. */
 export interface ProgramName {
   name: string;
@@ -3042,7 +3053,7 @@ export function sightFilm(view: SightFilm, world: World, seed: number): { call: 
   const { id, at } = SIGHT_FILMS[view];
   const deep = { heart: heartSpot(), burrow: burrowStart() };
   switch (id) {
-    case 'gunTaken': { // gunLine.ts: the `box` anchor is where you stand to use it
+    case 'gunTaken': { // gunBox.ts's cue: the `box` anchor is where you stand to use it
       const { spot } = boxSite();
       return { call: { id, site: { box: spot } }, at, tp: AFTERNOON_POINT, stand: spot, door: false };
     }
@@ -3268,6 +3279,95 @@ const exitStandView = (out: number): View => async (game) => {
     await untilSunk(game);
   };
 };
+
+// --- story-programs: the story's first shows, one step each (RN-2) ------------------------------------------------------
+
+/**
+ * story-programs' steps, in the order it plays them: every first show the story has, on a real GL context, each by the
+ * name a finding takes. A program made after the run's first frame is a compile in the middle of play, and the reading
+ * names it under the step that was showing when it was made (ShotReading.programs.steps).
+ * - night, lantern: the corridor by night, and with the lantern lit. Nothing of the story's shows, so what the night's
+ *   own light makes is not laid at the first story piece shown in it.
+ * - found: the opening at WAKE_AT. stone, slab, socket, socket-filled, timber: the pieces from before the redesign that
+ *   a beat still shows (rescue.ts; roots.ts's coreDoor; exit.ts's finalStart), each its Part C close-up (PROGRAM_CLOSE_UPS).
+ *   The trap's burn is not played: no beat cues huskBurns now.
+ * - roots-grown, then roots-burning and roots-burnt on the same wall: the root wall over the sealed door, set alight
+ *   as its beat's cue does (BreakSystem.ignite: the breaks' fire), and burnt out (its stumps, and the charcoal chips).
+ * - break: the pen's gate rammed as the truck rams it (BreakSystem.ram): its broken look and the chips thrown.
+ * - box-shut to heart-dead, and exit-stand to movie-out: the sight of that step (PROGRAM_SIGHTS). house and house-door
+ *   are ending 8's movie at her shut door and her open one; heart-given, movie-house and movie-out are ending 20's, the
+ *   one movie played through every prop it has (the heart given, her door with Hollis before it, everyone out).
+ * - ending: the exit door open on the slope; the run is drawn in the ending's light from here on.
+ * - shot, on exit-stand's twenty: the gun's hit as the stand plays it (standShot).
+ * A sleeper stirring is not played: it stirs only within its reach, a second and a half from waking, which is ending 10.
+ */
+export const PROGRAM_STEPS = [
+  'night', 'lantern', 'found', 'stone', 'slab', 'socket', 'socket-filled', 'timber',
+  'roots-grown', 'roots-burning', 'roots-burnt', 'break',
+  'box-shut', 'box-open', 'truck-broken', 'truck-fixed', 'part-wheel', 'part-battery', 'sap', 'garden',
+  'husk-rag', 'glow', 'burrow', 'sleeper', 'heart', 'heart-dead',
+  'ending', 'exit-stand', 'shot', 'house', 'house-door', 'heart-given', 'movie-house', 'movie-out',
+] as const;
+export type ProgramStep = (typeof PROGRAM_STEPS)[number];
+/** The steps that are one of the sights' views (SIGHT_VIEWS, BEYOND_VIEWS), as that view shows it. */
+export const PROGRAM_SIGHTS = {
+  'roots-grown': 'roots-grown', 'box-shut': 'box-shut', 'box-open': 'box-open', 'truck-broken': 'truck-broken', 'truck-fixed': 'truck-fixed',
+  'part-wheel': 'part-wheel', 'part-battery': 'part-battery', sap: 'sap-root', garden: 'garden-top', 'husk-rag': 'husk-rag', glow: 'glow-night',
+  burrow: 'burrow-start', sleeper: 'burrow-sleeper', heart: 'burrow-heart', 'heart-dead': 'end7-dead',
+  'exit-stand': 'exit-stand', house: 'end8-house', 'house-door': 'end8-door',
+  'heart-given': 'end20-given', 'movie-house': 'end20-house', 'movie-out': 'end20-out',
+} as const satisfies Partial<Record<ProgramStep, ShotName>>;
+/** The steps that are a Part C close-up: the pieces from before the redesign that a beat still shows. */
+export const PROGRAM_CLOSE_UPS = {
+  stone: 'story-stone', slab: 'story-slab', socket: 'story-socket', 'socket-filled': 'story-socket-filled', timber: 'story-timber',
+} as const satisfies Partial<Record<ProgramStep, (typeof CLOSE_UPS)[number]>>;
+/** The steps that are something done to the step shown before them, which stays up: the root wall's burn, and the gun's hit. */
+export const PROGRAM_FOLLOWS = ['roots-burning', 'roots-burnt', 'shot'] as const satisfies readonly ProgramStep[];
+/** The steps story-programs shows itself (its own views in the page's code). */
+export const PROGRAM_OWN = ['night', 'lantern', 'found', 'break', 'ending'] as const satisfies readonly ProgramStep[];
+
+/** How long the root wall's burn may take to end (the breaks' BURN_SECONDS is 6 s), in ms of frames. */
+const BURN_WAIT_MS = 20_000;
+/** How far back from where the pen's gate is broken from the break's step stands, how high on the gate it looks, and the ram's radius: the gate alone. */
+const BREAK_BACK = 3;
+const BREAK_LOOK = 0.8;
+const RAM_RADIUS = 0.5;
+
+/** Where the break's step stands and what it rams: the pen's gate, from out in front of it. */
+export function breakEye(): { eye: SightEye; at: { x: number; z: number } } {
+  const gate = breakable('pen.gate'), eye = offset(gate.spot, gate.spot.yaw, -BREAK_BACK);
+  return { eye: eyeOn(eye.x, eye.z, gate.at.x, gate.at.z, BREAK_LOOK), at: gate.at };
+}
+
+/**
+ * The pen's gate rammed as the truck rams it (BreakSystem.ram), in the afternoon: its broken look, and the chips its
+ * break throws. Its undo puts the story's flags back and has the breaks draw them again (their view is re-applied only
+ * on a change of their own: a dawn's, with nothing left broken for Ewan to mend). The trust the break cost stays lost.
+ */
+const breakView: View = async (game) => {
+  const flags = game.people.story.flags, before = { ...flags };
+  await jump(game, AFTERNOON_POINT);
+  const { eye, at } = breakEye();
+  look(game, eye);
+  await frames(2);
+  if (game.breaks.ram(at.x, at.z, RAM_RADIUS).length === 0) throw new Error("the ram broke nothing at the pen's gate");
+  return async () => {
+    for (const k of Object.keys(flags)) if (!Object.hasOwn(before, k)) delete flags[k];
+    Object.assign(flags, before);
+    game.breaks.onDawn(game.clock.timePoint().day);
+  };
+};
+
+/**
+ * The gun's hit as the stand plays it (exit.ts's fire), on exit-stand's twenty: the Husk of the first of the block goes
+ * down (Game's huskDown), and its person walks out on their own way (walkOutRoute), a metre out past the door.
+ */
+function standShot(game: Game): void {
+  const who = standLayout(game.world.exit, game.seed, ALL_HUSKS, MEMORY_PEOPLE).people[0];
+  game.night.stand(huskOf(who.id), null);
+  const way = walkOutRoute(game.world.exit, who), from = way[1], to = way[2];
+  game.peopleSystem.stage('scene', [{ id: who.id, x: to.x, z: to.z, yaw: yawToward(from.x, from.z, to.x, to.z), motion: 'walk' }]);
+}
 
 /**
  * Each view, by name. Made when the page runs (not when the module loads), so a production build, which drops the page,
@@ -3512,33 +3612,74 @@ function views(): Record<ShotName, View> {
     'ending-out': (game) => endingAt(game, PART_C_AT['ending-out']),
     'ending-back': (game) => endingAt(game, PART_C_AT['ending-back']),
     'ending-sky': (game) => endingAt(game, PART_C_AT['ending-sky']),
-    // Its compile check: Found, each close-up's scene and the ending, each held at its moment and let go before the next.
+    // Its compile check (RN-2): every first show the story has, one step each (PROGRAM_STEPS), the programs each made noted under it.
     'story-programs': async (game) => {
       // Shot alone on a fresh page, counted at the run's first frame as maze-programs is (the build's warms are in it).
       await atFirstDraw(game.view, () => {
         programsBefore = programCount(game);
         programsSeen = programsOf(game);
       });
-      const held: { release: (() => Promise<void>) | null } = { release: null };
-      const play = async (film: () => Promise<() => Promise<void>>): Promise<void> => {
-        const before = held.release;
-        held.release = null;
-        await before?.();
-        held.release = await film();
+      const steps: ProgramStepReading[] = (programSteps = []);
+      let seen = programsSeen!.programs;
+      /** The step's frames drawn, and the programs made since the last mark put under its name. */
+      const mark = async (step: ProgramStep): Promise<void> => {
         await frames(PROGRAM_FRAMES);
+        const now = programsOf(game).programs;
+        steps.push({ step, added: addedPrograms(seen, now) });
+        seen = now;
       };
-      try {
-        await play(async () => {
+      const failed = (step: ProgramStep, e: unknown): void => {
+        steps.push({ step, added: [], failed: e instanceof Error ? e.message : String(e) });
+        console.warn(`[shiftwall] story-programs: the step "${step}" did not play`, e);
+      };
+      const all = views();
+      const wall = rootWalls(game.world)[0], flags = game.people.story.flags;
+      const own: Record<(typeof PROGRAM_OWN)[number], View> = {
+        night: corridor(NIGHT),
+        lantern: corridor(NIGHT, true),
+        found: async () => {
           await jump(game, AFTERNOON);
           return filmScene(game, { id: 'found' }, WAKE_AT);
-        });
-        for (const view of CLOSE_UPS) await play(() => closeUp(game, view));
-        await play(() => endingAt(game, PART_C_AT['ending-sky']));
-      } catch (e) {
-        await held.release?.();
-        throw e;
+        },
+        break: breakView,
+        ending: () => endingAt(game, PART_C_AT['ending-sky']),
+      };
+      const follows: Record<(typeof PROGRAM_FOLLOWS)[number], () => void | Promise<void>> = {
+        'roots-burning': () => {
+          if (!game.breaks.ignite(wall.id)) throw new Error('the root wall would not light');
+        },
+        'roots-burnt': () => until(() => Object.hasOwn(flags, burntFlag(wall.id)), BURN_WAIT_MS, 'the root wall did not burn out'),
+        shot: () => standShot(game),
+      };
+      const viewOf = (step: ProgramStep): View => {
+        if (step in PROGRAM_SIGHTS) return all[PROGRAM_SIGHTS[step as keyof typeof PROGRAM_SIGHTS]];
+        if (step in PROGRAM_CLOSE_UPS) return () => closeUp(game, PROGRAM_CLOSE_UPS[step as keyof typeof PROGRAM_CLOSE_UPS]);
+        return own[step as (typeof PROGRAM_OWN)[number]];
+      };
+      /** The step shown now, kept up for a step that follows on it and for the picture; let go before the next is shown. */
+      let held: (() => Promise<void>) | null = null;
+      const letGo = async (): Promise<void> => {
+        const undo = held;
+        held = null;
+        game.peopleSystem.stage('scene', null); // the shot's walker, if one was staged
+        await undo?.();
+      };
+      for (const step of PROGRAM_STEPS) {
+        try {
+          if ((PROGRAM_FOLLOWS as readonly ProgramStep[]).includes(step)) {
+            if (!held) throw new Error('the step it follows on is not up'); // nothing is done to a step that did not play: its undo is not there to take it back
+            await follows[step as (typeof PROGRAM_FOLLOWS)[number]]();
+          } else {
+            await letGo();
+            const undo = await viewOf(step)(game);
+            held = async () => void (await undo?.());
+          }
+          await mark(step);
+        } catch (e) {
+          failed(step, e);
+        }
       }
-      return held.release!;
+      return letGo;
     },
     // The guide's (GUIDE_VIEWS): the Today card and its trail by day in the Yard, at dusk out in the maze, and by night.
     'guide-day': guideWood(GUIDE_AT['guide-day']),
@@ -3634,6 +3775,7 @@ function frameReader(game: Game, canvas: HTMLCanvasElement): () => ShotReading {
       reading.programs.drawn = programsSeen.drawn;
       reading.programs.added = addedPrograms(programsSeen.programs, programsOf(game).programs);
     }
+    if (reading.programs && programSteps) reading.programs.steps = programSteps;
     if (viewAt) {
       const clock = game.clock.timePoint(), why = clockOff(viewAt, clock);
       if (why) throw new Error(why);
@@ -3730,6 +3872,7 @@ export async function runShots(game: Game, canvas: HTMLCanvasElement, wanted: re
       discCrops.clear();
       programsBefore = null;
       programsSeen = null;
+      programSteps = null;
       viewMask = null;
       viewGuard = null;
       viewAt = null;

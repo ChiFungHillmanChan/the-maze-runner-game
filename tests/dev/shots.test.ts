@@ -42,6 +42,9 @@ import {
   partEye, rootEye, sapEye, sightFilm, truckEye, type SightFilm,
 } from '../../src/dev/shots';
 import { heartStand } from '../../src/dev/bench';
+import { PROGRAM_CLOSE_UPS, PROGRAM_FOLLOWS, PROGRAM_OWN, PROGRAM_SIGHTS, PROGRAM_STEPS, breakEye, type ProgramStep } from '../../src/dev/shots';
+import { breakable } from '../../src/people/breakables';
+import { ramHits } from '../../src/people/breakRules';
 import { HALF_L, HALF_W, TRUCK_HOME } from '../../src/core/truck';
 import { placeSpot } from '../../src/people/places';
 import { BOX_STAND, boxSite } from '../../src/story/box';
@@ -1654,14 +1657,99 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
     expect(p.yaw).toBeCloseTo(Math.atan2(-ux, uz));
   });
 
-  test("story-programs: shot alone, the count read at the first frame, each close-up's scene held to its moment and let go before the next, the ending last", () => {
+  test("story-programs: shot alone, the count read at the first frame, then every step in PROGRAM_STEPS' order, each let go before the next and its programs noted under its name", () => {
     const text = source('dev/shots.ts');
-    const body = text.slice(text.indexOf("'story-programs': async (game) => {"), text.indexOf("'story-programs': async (game) => {") + 3500);
+    const from = text.indexOf("'story-programs': async (game) => {");
+    const body = text.slice(from, text.indexOf("    // The guide's (GUIDE_VIEWS)", from));
     expect(body).toContain('await atFirstDraw(game.view, () => {');
     expect(body).toContain('programsBefore = programCount(game);');
-    expect(body.indexOf("{ id: 'found' }, WAKE_AT")).toBeGreaterThan(-1);
-    expect(body.indexOf("{ id: 'found' }, WAKE_AT")).toBeLessThan(body.indexOf("PART_C_AT['ending-sky']"));
+    expect(body).toContain('for (const step of PROGRAM_STEPS) {');
+    // a step is marked after its frames are drawn, with what was made since the last mark
+    const mark = body.slice(body.indexOf('const mark = '), body.indexOf('const failed = '));
+    expect(mark.indexOf('await frames(PROGRAM_FRAMES);')).toBeLessThan(mark.indexOf('steps.push({ step, added: addedPrograms(seen, now) });'));
+    expect(mark).toContain('seen = now;');
+    // the step before is let go before a view is shown, but kept up under a step that follows on it; a step that throws is noted, and the rest still play
+    const loop = body.slice(body.indexOf('for (const step of PROGRAM_STEPS) {'));
+    expect(loop.indexOf('await letGo();')).toBeLessThan(loop.indexOf('const undo = await viewOf(step)(game);'));
+    expect(loop.indexOf('await follows[step as (typeof PROGRAM_FOLLOWS)[number]]();')).toBeLessThan(loop.indexOf('await letGo();'));
+    expect(loop).toContain('failed(step, e);');
+    expect(body).toContain("found: async () => {\n          await jump(game, AFTERNOON);\n          return filmScene(game, { id: 'found' }, WAKE_AT);");
+    expect(body).toContain("ending: () => endingAt(game, PART_C_AT['ending-sky']),");
+    // the root wall burns as its beat's cue burns it, and the reading carries the steps
+    expect(body).toContain("if (!game.breaks.ignite(wall.id)) throw new Error('the root wall would not light');");
+    expect(body).toContain("'roots-burnt': () => until(() => Object.hasOwn(flags, burntFlag(wall.id)), BURN_WAIT_MS, 'the root wall did not burn out'),");
+    expect(text).toContain('if (reading.programs && programSteps) reading.programs.steps = programSteps;');
+    expect(text).toContain('programSteps = null;'); // each view starts it afresh
     expect(shotsWanted('?shots=1&only=story-programs')).toEqual(['story-programs']);
+  });
+
+  test("story-programs' steps: every first show the story has, each step shown by one thing, the pieces a beat still shows kept and the trap's burn gone", () => {
+    const steps: readonly ProgramStep[] = PROGRAM_STEPS;
+    expect(new Set(steps).size).toBe(steps.length);
+    // each step is a sight's view, a Part C close-up, one of the view's own, or follows on the step before it: exactly one of them
+    const kinds = (step: ProgramStep): number =>
+      [step in PROGRAM_SIGHTS, step in PROGRAM_CLOSE_UPS, (PROGRAM_OWN as readonly string[]).includes(step), (PROGRAM_FOLLOWS as readonly string[]).includes(step)].filter(Boolean).length;
+    for (const step of steps) expect(kinds(step), step).toBe(1);
+    for (const step of [...Object.keys(PROGRAM_SIGHTS), ...Object.keys(PROGRAM_CLOSE_UPS), ...PROGRAM_OWN, ...PROGRAM_FOLLOWS]) expect(steps, step).toContain(step);
+    for (const view of Object.values(PROGRAM_SIGHTS)) expect([...SIGHT_VIEWS, ...BEYOND_VIEWS] as readonly string[], view).toContain(view);
+    // what the render review asked for (RN-2): a root wall and its burnt state, the box, a break, the truck, the glow, the gun's shot, each deep prop, an ending movie
+    for (const step of ['roots-grown', 'roots-burning', 'roots-burnt', 'break', 'box-shut', 'box-open', 'truck-broken', 'truck-fixed', 'glow', 'shot', 'burrow', 'sleeper', 'heart', 'house', 'garden', 'sap', 'movie-out'] as const) {
+      expect(steps, step).toContain(step);
+    }
+    // every state a deep prop has in a scene or a beat is shown by a step
+    const world = createWorld(BENCH_SEED);
+    const frames = Object.values(PROGRAM_SIGHTS).filter((view) => view in SIGHT_FILMS).map((view) => {
+      const film = sightFilm(view as SightFilm, world, BENCH_SEED);
+      return sceneFrame(sceneFor(film.call.id), film.at, { player: film.stand, npc: () => film.stand, place: () => film.stand, site: film.call.site ?? {} });
+    });
+    const shown = (prop: string): Set<string> => new Set(frames.flatMap((f) => f.props.filter((q) => q.id === prop).map((q) => q.state)));
+    expect(shown('house')).toEqual(new Set(['lit', 'door']));
+    expect(shown('heart')).toEqual(new Set(['dead', 'given'])); // alive is the burrow beat's own, shown by `heart` (burrow-heart)
+    expect(shown('garden')).toEqual(new Set(['on']));
+    expect(shown('box')).toEqual(new Set(['open'])); // shut is the box beat's own, shown by `box-shut`
+    // a step that follows comes straight after the step it is done to
+    expect(steps.indexOf('roots-burning')).toBe(steps.indexOf('roots-grown') + 1);
+    expect(steps.indexOf('roots-burnt')).toBe(steps.indexOf('roots-burning') + 1);
+    expect(steps.indexOf('shot')).toBe(steps.indexOf('exit-stand') + 1);
+    // the night's own light is drawn before the first story piece shown in it, and the lantern's before the first shown under it
+    expect(steps.slice(0, 2)).toEqual(['night', 'lantern']);
+    // the ending's light stays to the page's end: nothing shown in the day's or the night's light comes after it
+    const beyond = steps.slice(steps.indexOf('ending') + 1);
+    for (const step of beyond) {
+      if (step === 'shot') continue;
+      expect(BEYOND_VIEWS as readonly string[], step).toContain(PROGRAM_SIGHTS[step as keyof typeof PROGRAM_SIGHTS]);
+    }
+    for (const step of steps.slice(0, steps.indexOf('ending'))) {
+      if (step in PROGRAM_SIGHTS) expect(SIGHT_VIEWS as readonly string[], step).toContain(PROGRAM_SIGHTS[step as keyof typeof PROGRAM_SIGHTS]);
+    }
+    // the steps that go below come after every other before the ending: the page's book keeps ending 13 from the first of them on
+    const below = ['burrow', 'sleeper', 'heart', 'heart-dead'] as const;
+    expect(steps.slice(steps.indexOf('ending') - below.length, steps.indexOf('ending'))).toEqual(below);
+    // the pieces from before the redesign that a beat still shows are kept; the trap's burn, which none cues, is not played
+    expect(PROGRAM_CLOSE_UPS).toEqual({ stone: 'story-stone', slab: 'story-slab', socket: 'story-socket', 'socket-filled': 'story-socket-filled', timber: 'story-timber' });
+    const beats = ['rescue', 'roots', 'exit'].map((b) => source(`story/beats/${b}.ts`)).join('\n');
+    for (const view of Object.values(PROGRAM_CLOSE_UPS)) expect(beats, view).toContain(`kind: 'scene', id: '${CLOSE_UP_SCENE[view]}'`);
+    expect(CLOSE_UP_SCENE['story-trap-burnt']).toBe('huskBurns');
+    for (const b of ['fire', 'rescue', 'roots', 'exit', 'husks']) expect(source(`story/beats/${b}.ts`), b).not.toContain("id: 'huskBurns'");
+  });
+
+  test("the break's step stands out in front of the pen's gate looking at it, and rams the gate alone; the shot's is a Husk down and its person walking out", () => {
+    const gate = breakable('pen.gate'), { eye, at } = breakEye();
+    expect(at).toEqual(gate.at);
+    expect(Math.hypot(eye.x - gate.at.x, eye.z - gate.at.z)).toBeGreaterThan(Math.hypot(gate.spot.x - gate.at.x, gate.spot.z - gate.at.z) + 2); // back from where it is broken from
+    expect(eye.yaw).toBeCloseTo(yawToward(eye.x, eye.z, gate.at.x, gate.at.z), 9);
+    expect(eye.pitch).toBeLessThan(0);
+    // the ram's circle meets the gate's box and neither fence's
+    const text = source('dev/shots.ts');
+    const r = Number(/const RAM_RADIUS = ([\d.]+);/.exec(text)![1]);
+    expect(ramHits(at.x, at.z, r, {}).map((b) => b.id)).toEqual(['pen.gate']);
+    const view = text.slice(text.indexOf('const breakView: View = '), text.indexOf('function standShot('));
+    expect(view).toContain("if (game.breaks.ram(at.x, at.z, RAM_RADIUS).length === 0) throw new Error(");
+    expect(view.indexOf('Object.assign(flags, before);')).toBeLessThan(view.indexOf('game.breaks.onDawn(game.clock.timePoint().day);')); // the flags back first: nothing is left for Ewan to mend
+    const shot = text.slice(text.indexOf('function standShot('), text.indexOf('function views('));
+    expect(shot).toContain('game.night.stand(huskOf(who.id), null);'); // Game's huskDown
+    expect(shot).toContain('walkOutRoute(game.world.exit, who)');
+    expect(shot).toContain("motion: 'walk'");
   });
 });
 

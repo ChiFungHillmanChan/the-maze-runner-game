@@ -120,7 +120,7 @@ function playWindow(
 }
 
 test('base-music runs only when named (?bench=1&scene=base-music), alone, after gate-out; PHASES and its order are unchanged', () => {
-  expect(PHASES.map((p) => p.name)).toEqual(['base-noon', 'maze-nightfall', 'base-dusk', 'maze-run', 'maze-husks', 'maze-night90', 'maze-glow', 'burrow', 'story', 'exit-stand']);
+  expect(PHASES.map((p) => p.name)).toEqual(['base-noon', 'maze-nightfall', 'base-dusk', 'maze-run', 'maze-husks', 'maze-night-own', 'maze-glow', 'burrow', 'story', 'exit-stand']);
   expect(NAMED_SCENES.map((p) => p.name)).toEqual(['gate-out', 'base-music']);
   expect(benchScenes('?bench=1&preset=low')).toBe(PHASES);
   const named = benchScenes('?bench=1&preset=low&scene=base-music');

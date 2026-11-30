@@ -275,7 +275,7 @@ test('gate-out\'s rows, as benchLines prints them: its row, the jump row (the bu
 });
 
 test('gate-out runs only when named (?bench=1&scene=gate-out), alone; the default run is W1/W2\'s scenes, in their order, and no other', () => {
-  expect(PHASES.map((p) => p.name)).toEqual(['base-noon', 'maze-nightfall', 'base-dusk', 'maze-run', 'maze-husks', 'maze-night90', 'maze-glow', 'burrow', 'story', 'exit-stand']);
+  expect(PHASES.map((p) => p.name)).toEqual(['base-noon', 'maze-nightfall', 'base-dusk', 'maze-run', 'maze-husks', 'maze-night-own', 'maze-glow', 'burrow', 'story', 'exit-stand']);
   expect(PHASES.filter((p) => p.markMs !== undefined).map((p) => p.name)).toEqual(['maze-run']);
   expect(NAMED_SCENES.map((p) => p.name)).toEqual(['gate-out', 'base-music']); // base-music follows (benchBaseMusic.test.ts)
   // No ?scene=: PHASES itself, the very list.
