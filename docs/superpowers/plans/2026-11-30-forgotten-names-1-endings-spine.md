@@ -20,7 +20,17 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-30-maze-of-forgotten-names-design.md`, sections 7.1, 10.1–10.5. Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`.
 
-**Branch:** `feat/endings-spine`, cut from `design/maze-of-forgotten-names` in a worktree, with a PR to `main`. Never push to `main`.
+**Branch:** `feat/forgotten-names`, the master plan's one branch, cut from `design/maze-of-forgotten-names`. Nothing is pushed until the master plan's end; never push to `main`.
+
+**Execution method (owner, 2026-11-30; see the master plan, `2026-11-30-forgotten-names-roadmap.md`):**
+- **Subagents, as fast as possible.**
+  - Task 1 runs first, then Task 2.
+  - Then Tasks 3, 4, 5 and 6 run in parallel. Tasks 5 and 6 both touch `menus.ts` and `styles.css`, so they merge in order: 5, then 6.
+  - Task 7 runs last.
+- **No review while building.**
+- **Each task runs only its own unit tests and `npm run typecheck`.** The "watch it fail" step may be skipped for speed.
+- **The stage ends with one `npm test`.**
+- **The browser check moves to the master plan's end-to-end test,** along with the review and its fixes.
 
 ## Global Constraints
 
@@ -38,6 +48,7 @@
 - **Hot files:** `src/game/Game.ts`, `src/main.ts`, `src/ui/menus.ts` and `src/styles.css`. Before editing one, run `git log -3 --oneline origin/main -- <file>`. Rebase if it has moved, and keep each hunk small.
 - **The repo is public.** No secrets, local paths or usernames in commits.
 - **Manual checks use a throwaway Chrome profile and save slot 3 only.** Never slots 1–2.
+- **The review comes after the whole master plan, not after each task** (owner, 2026-11-30).
 
 ## Review Focus
 
@@ -66,7 +77,8 @@
   - `endingDef(n: EndingNo): EndingDef`;
   - `isEndingNo(x: unknown): x is EndingNo`;
   - `opensFrom(n: EndingNo): EndingNo[]`;
-  - `endingTitle(n: EndingNo): string`.
+  - `endingTitle(n: EndingNo): string`;
+  - `KIND_LABELS: Record<EndingKind, string>`.
 
 - [ ] **Step 1: Write the failing tests** in `tests/story/endings.test.ts`:
   - `numbers 1 to 20 in order`: `ENDINGS.map(e => e.n)` equals `[1, 2, …, 20]`, and `ENDING_NOS` is the same list.
@@ -95,6 +107,7 @@
     - `opensFrom(20)` → `[]`.
   - `isEndingNo`: true for `1` and `20`; false for `0`, `21`, `2.5`, `'3'` and `null`.
   - `endingTitle(10)` is `'Ending 10 · Died in the Maze'`.
+  - `KIND_LABELS` maps standard to `'Standard'`, hard to `'Hard'`, bad to `'Bad'`, hidden to `'Hidden'` and true to `'True ending'`.
 
 - [ ] **Step 2: Run `npx vitest run tests/story/endings.test.ts`.** Expected: it fails, because the module isn't found.
 
@@ -285,12 +298,11 @@
 **Interfaces:**
 - Consumes:
   - `ReachedEnding` (Task 2);
-  - `endingDef` and `endingTitle` (Task 1);
+  - `endingDef`, `endingTitle` and `KIND_LABELS` (Task 1);
   - `Layer`, `el` and `button` from `menus.ts`.
 - Produces:
   - `interface EndingCardView { heading: string; kind: string; reveal: string | null; note: string | null; button: string }`;
   - `endingCardView(r: ReachedEnding): EndingCardView`;
-  - `KIND_LABELS: Record<EndingKind, string>`;
   - `class EndingCard extends Layer { show(view: EndingCardView, onClose: () => void): void; get isOpen(): boolean }`;
   - `RunSummary` gains `endingNo?: EndingNo; first?: boolean; retry?: boolean`;
   - `EndActions` gains `retry(): void`.
@@ -303,7 +315,6 @@
     - `note: 'Written in your endings book.'`;
     - `button: 'Go on from dawn'`.
   - With `first: false`, `reveal` and `note` are null and the rest is the same.
-  - `KIND_LABELS` maps standard to `'Standard'`, hard to `'Hard'`, bad to `'Bad'`, hidden to `'Hidden'` and true to `'True ending'`.
   - The button follows `after`: `'Go on from dawn'` for 10, `'Try the exit again'` for 1, and `'New Game'` for 5.
   - `EndingCard`, using the DOM setup the other `tests/ui` files use:
     - `show` makes `isOpen` true;
@@ -340,8 +351,7 @@
 **Interfaces:**
 - Consumes:
   - `EndingsBook` and `reachedCount` (Task 2);
-  - `ENDINGS` and `opensFrom` (Task 1);
-  - `KIND_LABELS` (Task 5).
+  - `ENDINGS`, `opensFrom` and `KIND_LABELS` (Task 1).
 - Produces:
   - `interface BookRow { n: EndingNo; kind: string; name: string | null; firstDay: number | null; reveal: string | null; needs: string | null; opens: string | null }`;
   - `bookRows(book: EndingsBook): BookRow[]`;
@@ -421,7 +431,7 @@
 
 - [ ] **Step 4: Run the full gate.** Run `npm test && npm run typecheck && npm run build`. Expected: all pass, including `tests/ip-names.test.ts` and `tests/purity.test.ts`.
 
-- [ ] **Step 5: Manual check.**
+- [ ] **Step 5: Manual check, deferred.** Done in the master plan's end-to-end test, not here.
   - Run `npm run dev`. Use a throwaway Chrome profile and New Game on **slot 3**.
   - Get caught once: the full card shows "Ending 10 · Died in the Maze", Bad, "Revealed: how Husks eat memories.", and the run is held under it.
   - Get caught again: only the short caption shows.
