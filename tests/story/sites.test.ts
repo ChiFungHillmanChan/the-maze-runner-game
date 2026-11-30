@@ -8,7 +8,7 @@ import { SECTORS, isYard, sectorOfCell } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld, type World } from '../../src/core/world';
 import {
-  cellsOut, crossedGate, firstRunRoute, firstRunSeconds, gateLines, gatesShutIn, homeMetres, insideGate, nearestGate, rescueSite,
+  barredCells, cellsOut, crossedGate, firstRunRoute, firstRunSeconds, gateLines, gatesShutIn, homeMetres, insideGate, nearestGate, rescueSite,
   rescueWindow, trapCellOk,
 } from '../../src/story/sites';
 
@@ -127,6 +127,31 @@ describe('cellsOut: a cell some steps out from a gate', () => {
   test('null when no cell lies that far', () => {
     const { world, walls } = built(1);
     expect(cellsOut(world, walls, 'S', [500, 600], 1, 'tove', 10)).toBeNull();
+  });
+
+  test("SE-6: it never picks a cell no site stands in: a Husk's burrow, a vault, a hide spot or the exit (barredCells)", () => {
+    // The three bands the story asks for: a newcomer's, the fallback map tube's and the wreck's.
+    const bands = [[8, 16], [10, 14], [6, 12]] as const;
+    let picks = 0, barredInBand = 0;
+    for (const seed of SEEDS) {
+      const { world, walls } = built(seed);
+      const barred = barredCells(world);
+      for (const gate of ['N', 'E', 'S', 'W'] as const) {
+        for (const band of bands) {
+          const away = bfsDistances(walls, [outsideCell(gate)], band[1]);
+          barredInBand += away.filter((d, c) => d >= band[0] && d <= band[1] && !isYard(c) && barred(c)).length;
+          for (let k = 0; k < 40; k++) {
+            const cell = cellsOut(world, walls, gate, band, seed, 'probe', k);
+            if (cell === null) continue;
+            picks++;
+            expect(barred(cell), `seed ${seed}, gate ${gate}, ${band[0]}–${band[1]} steps, pick ${k}: cell ${cell}`).toBe(false);
+          }
+        }
+      }
+    }
+    // The sweep is a real one: picks were made, and barred cells did lie in the bands they were made from.
+    expect(picks).toBeGreaterThan(1000);
+    expect(barredInBand).toBeGreaterThan(0);
   });
 });
 

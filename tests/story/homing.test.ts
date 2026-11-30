@@ -51,6 +51,35 @@ describe('homeward', () => {
     expect(homeward({ day: 5, phase: 'night', t: 148 })).toBe(false);
     for (const phase of ['day', 'dusk', 'dawn'] as const) expect(homeward({ day: 5, phase, t: 110 })).toBe(false);
   });
+
+  test("held (the stolen-gun line's flight on the Husks' road): the hold mark does not stop it, and nothing else changes (SL-3)", () => {
+    expect(homeward({ day: 5, phase: 'night', t: 104.9 }, true)).toBe(false);
+    expect(homeward({ day: 5, phase: 'night', t: 105 }, true)).toBe(true);
+    expect(homeward({ day: 5, phase: 'night', t: 148 }, true)).toBe(true);
+    for (const phase of ['day', 'dusk', 'dawn'] as const) expect(homeward({ day: 5, phase, t: 148 }, true)).toBe(false);
+  });
+
+  test('at the hold mark a Husk is sent home, sinks there and is followed only when held', () => {
+    const at = { t: CONFIG.FINAL.holdAt };
+    const stopped: StoryCue[] = [];
+    const w0 = newHomeWatch();
+    homeStep(w0, ctx({ ...at, husks: [husk(off(10))] }), homes, stopped);
+    homeStep(w0, ctx({ ...at, husks: [husk(off(1))] }), homes, stopped);
+    expect(stopped).toEqual([]);
+    expect(w0.pending).toBeNull();
+
+    const held: StoryCue[] = [];
+    const w = newHomeWatch();
+    homeStep(w, ctx({ ...at, husks: [husk(off(10))] }), homes, held, true);
+    expect(held).toEqual([{ kind: 'home', id: 3, at: H }]);
+    homeStep(w, ctx({ ...at, husks: [husk(off(1))] }), homes, held, true);
+    expect(held.at(-1)).toEqual({ kind: 'sinkHusk', id: 3 });
+    expect(w.pending).toEqual({ x: H.x, z: H.z, left: FOLLOW_AFTER });
+    // The clock stands still at the mark, and the wait still runs down on the step's own seconds.
+    let got: Pt | null = null;
+    for (let i = 0; i < 16 && !got; i++) got = homeStep(w, ctx({ ...at }), homes, [], true);
+    expect(got).toEqual({ x: H.x, z: H.z });
+  });
 });
 
 describe('sent home', () => {

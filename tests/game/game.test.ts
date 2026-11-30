@@ -46,9 +46,9 @@ import { canvasClickLocks } from '../../src/game/pause';
 import type { StoryParts } from '../../src/game/storyHost';
 import { makeBoxBeats } from '../../src/story/beats/box';
 import { gunBoxBeat } from '../../src/story/beats/gunBox';
-import { BELOW_FLIGHT, gunLineBeat } from '../../src/story/beats/gunLine';
+import { BELOW_FLIGHT, MARA_OBJECTIVE, gunLineBeat } from '../../src/story/beats/gunLine';
 import { boxPassword, boxSite } from '../../src/story/box';
-import { TRAPPED_SECONDS, blockSpots } from '../../src/story/gunLine';
+import { TRAPPED_SECONDS, blockSpots, gateSpots } from '../../src/story/gunLine';
 import { BOX_LID_OPEN } from '../../src/render/storyProps';
 import { controlsShown } from '../../src/game/touch';
 import { GUN_RECOIL, type ShotTarget } from '../../src/story/gun';
@@ -1482,6 +1482,16 @@ describe('the story wired in (Task 12)', () => {
     r.tick(100); // its next dawn saves, the migrated story with it
     expect(r.writes()).toBeGreaterThan(writes);
     expect(loadSlot(r.kv, 3)?.story).toEqual(g.story);
+  });
+
+  test('a Phase 3 save with the trial passed has its box set from that first session, on the day of the pass (SE-1, GM-7)', () => {
+    // readSave's migrateOutcomes ran before this mark, so migrateStory sets the box itself: the keypad needs no reload.
+    const old: SaveData = { ...startSave(5), cycle: 5 };
+    delete old.story;
+    becomeRunner(old.runner, 3, 25);
+    const g = rig({ save: old }).game;
+    expect(g.people.story.flags[mission('test')]).toBe(3);
+    expect(g.people.story.flags[F.boxSet]).toBe(3);
   });
 
   // Two runs built: 0.4 s alone, once 1.1 s cold.
@@ -3141,6 +3151,28 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     b.finish();
     expect(b.active).toBe(false);
 
+    // A2: with no way on that is not the end of it. Mara is in your way where he stood, with the same one use; and he is
+    // nowhere. She is shot as he was: the same cut, with no caption.
+    draws(null, 2);
+    const shown = (id: string) => g.peopleSystem.poses.find((q) => q.id === id);
+    expect(shown('mara')).toMatchObject({ x: blocker.x, z: blocker.z, onStage: true });
+    expect(shown('ivo')?.onStage).toBe(false);
+    expect((r.ui.storyView as { hud: { objective: string; gun: { bullets: number; targets: ShotTarget[] } } }).hud).toMatchObject({
+      objective: MARA_OBJECTIVE, gun: { bullets: 19, targets: [{ kind: 'person', id: 'mara', x: blocker.x, z: blocker.z }] },
+    });
+    expect(g.storySystem.rules()).toMatchObject({ armed: true, pace: 0, holdNight: true, sleep: false });
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'putDown' });
+    g.player.pitch = 0; // the look brought down again after the first shot's kick
+    r.input.next = { fire: true };
+    draws(null, 1);
+    expect(heard).toEqual(['chains', 'shot', 'shot']);
+    expect(b.active).toBe(true);
+    expect([b.caption, b.opts]).toEqual([null, {}]);
+    b.finish();
+    expect(b.active).toBe(false);
+    draws(null, 1);
+    expect([shown('mara')?.onStage, shown('ivo')?.onStage]).toEqual([false, false]);
+
     // No way on: nothing is said, shown or offered, for TRAPPED_SECONDS. Then the black, and nothing was chosen.
     let quiet = 0;
     for (; quiet < 60 && !b.active; quiet++) {
@@ -3156,7 +3188,7 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     expect(b.active).toBe(true);
     expect([b.caption, b.seconds, b.opts]).toEqual([null, SHOT_AFTER, { cut: true, stay: true, then: { after: END_AFTER, work: expect.any(Function) } }]);
     expect([fakes.sound.stops, music.stops]).toEqual([1, 1]);
-    expect(heard).toEqual(['chains', 'shot']); // nothing yet
+    expect(heard).toEqual(['chains', 'shot', 'shot']); // nothing yet
     expect(r.ui.toasts).toEqual([]);
     const sounded = music.updates;
     draws(null, 20); // under the black: no use, no sound, no save
@@ -3168,7 +3200,7 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
 
     // Stage 10, the first time (spec 10.6): only now, after the one gunshot, its movie. The black is handed to it: its
     // first frame is up at once, black, before any frame is drawn, and the ending waits on it.
-    expect(heard).toEqual(['chains', 'shot', 'shot']);
+    expect(heard).toEqual(['chains', 'shot', 'shot', 'shot']);
     expect(play.mock.calls).toEqual([[{ id: 'end6', site: movieSite(6, g.world) }, true]]);
     expect([b.clears, b.active]).toEqual([1, false]);
     expect(g.cutscene.playingId).toBe('end6');
@@ -3177,7 +3209,7 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     draws('scene', 400, () => !g.cutscene.filming()); // watched to its end
     expect(g.cutscene.filming()).toBe(false);
     // The movie has its own two sounds and no shot of its own; the run's sound and music never came back under it.
-    expect(heard).toEqual(['chains', 'shot', 'shot', 'fire', 'doorOpen']);
+    expect(heard).toEqual(['chains', 'shot', 'shot', 'shot', 'fire', 'doorOpen']);
     expect([fakes.sound.stops, music.stops, music.updates]).toEqual([1, 1, sounded]);
     // Its last frame is black, and the black after it is a cut that stays, with no caption.
     expect([b.active, b.seconds, b.caption, b.opts]).toEqual([true, 0, null, { cut: true, stay: true }]);
@@ -3248,6 +3280,28 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     const flight = { holdNight: true, gatesHeld: true, exitLive: true, sleep: false, armed: false };
     expect(g.storySystem.rules()).toMatchObject(flight);
     expect([hud().target?.label, hud().items]).toEqual(['The way down', 'Bullets 19']);
+
+    // A2: the way to the mouth is through a gate, and Mara is in it. A cut, and you stand before her with the gun up;
+    // she is shot as Ivo was, and the flight goes on.
+    const gate = gateSpots('E');
+    Object.assign(g.player, { x: gate.blocker.x - 3, z: gate.blocker.z });
+    draws(null, 1);
+    expect(b.active).toBe(true);
+    b.finish();
+    draws(null, 2);
+    expect([g.player.x, g.player.z, g.player.yaw]).toEqual([gate.you.x, gate.you.z, gate.you.yaw]);
+    expect(g.storySystem.rules()).toMatchObject({ armed: true, pace: 0, holdNight: true, gatesHeld: true, sleep: false });
+    expect(hud().objective).toBe(MARA_OBJECTIVE);
+    expect(g.peopleSystem.poses.find((q) => q.id === 'mara')).toMatchObject({ x: gate.blocker.x, z: gate.blocker.z, onStage: true });
+    g.player.pitch = 0; // the look brought down again after the first shot's kick
+    r.input.next = { fire: true };
+    draws(null, 1);
+    expect(b.active).toBe(true);
+    b.finish(); // the cut over Mara
+    draws(null, 2);
+    expect(g.storySystem.rules()).toMatchObject(flight);
+    expect([hud().target?.label, hud().items]).toEqual(['The way down', 'Bullets 18']);
+    expect(g.peopleSystem.poses.filter((q) => q.id === 'mara' || q.id === 'ivo').map((q) => q.onStage)).toEqual([false, false]);
     const mouth = mouthAt(g.world);
     Object.assign(g.player, { x: mouth.x, z: mouth.z, yaw: mouth.yaw });
     draws(null, 1);
@@ -3258,7 +3312,7 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
 
     // Below, on the flight: both beats' rules stand together, and the heart is yours to find.
     expect(g.storySystem.rules()).toMatchObject({ ...flight, lantern: true });
-    expect([hud().objective, hud().items, hud().meter?.label, hud().target ?? null]).toEqual([BELOW_FLIGHT, 'Bullets 19', 'Oil', null]);
+    expect([hud().objective, hud().items, hud().meter?.label, hud().target ?? null]).toEqual([BELOW_FLIGHT, 'Bullets 18', 'Oil', null]);
     expect(r.ui.gun.view).toBeNull(); // the gun is not up: the shot at the heart is a use
     // The night is held there as it is above: the clock stands at 148, no dawn comes, and nothing is saved.
     const step = vi.spyOn(g.night, 'step');

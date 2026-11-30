@@ -6,12 +6,12 @@ import { OAK, PLANK_BAND } from './materials';
 import { Solid, frameOf } from './solid';
 
 // The yard's things in look C (the mockup's `props` and `campfire`), built with the solid kit: the pen, the campfire's ring and
-// logs, the duty board, the woodpile, the herb bed, the fields' edging, what stays still of the hatch, the fire's seats and
+// logs, the duty board, the woodpile, the herb bed, the fields' edging, the stores' landing, the fire's seats and
 // the bedroll. Wood, stone and plaster only (cloth, paper, straw and soil take the plaster slot with a colour; iron and water
 // the stone's). Everything is drawn where today's base draws it, on the same footprints (the grass leaves them 0.25 m clear,
 // 0.3 m round the pen: baseMask). Nothing here is added to the game yet; Task 13 swaps it in.
 
-/** The props this file draws. `cage` is the hatch's static half (the curb, the mouth, the headframe, the pulley): CageView holds the moving parts (P2). */
+/** The props this file draws. `cage` is the stores' landing (its curb and its deck of planks): CageView holds the crates a wreck's stores come in (P2). */
 export const YARD_KINDS = ['pen', 'campfire', 'board', 'woodpile', 'herbBed', 'field', 'cage'] as const;
 
 /** A cheap hash in 0..1 for cosmetic jitter: the same numbers as render/base.ts's `jitter`, so the rows and turns are as they were. */
@@ -26,17 +26,17 @@ export const jitter = (a: number, b: number): number => {
 const LOG_LENGTH = 0.85;
 /** How far a seat log's flat bottom sinks into the ground, so it never floats. */
 const SEAT_SINK = 0.01;
-/** The hatch's stone curb: CURB m wide and CURB_H tall round the shaft. */
+/** The landing's stone curb: CURB m wide and CURB_H tall round its deck. */
 const CURB = 0.35;
 const CURB_H = 0.45;
-/** The pulley's axle height. */
-const PULLEY_Y = 4.05;
+/** The top of the landing's deck of planks, just under the curb's, and the planks' thickness. */
+const DECK_Y = 0.42;
+const DECK_T = 0.08;
 
 // Colours, 0xRRGGBB as written, as tints over the sets (their own colours are darker: the timber set's base is the oak's).
 const SOIL = 0x4e3a28;
 const SOIL_RIDGE = 0x644a32;
 const ASH = 0x1a1410;
-const IRON = 0x3a3c3e;
 const STRAW = 0xb39457;
 const PAPER = 0xe9dfc2;
 /** The sawn ends of a woodpile's logs. */
@@ -226,17 +226,19 @@ function field(s: Solid, p: BaseProp): void {
   }
 }
 
-/** The hatch's static half: the stone curb round the shaft, its dark mouth, the headframe's two posts and beam, and the pulley. */
+/**
+ * The stores' landing (SP-4; spec 5.2: "There is no cage.", 13: "Swallowed wrecks bring stores"): a low stone curb round
+ * a deck of planks, where a wreck's stores are set down. Nothing stands on it, and nothing here says lift: no headframe,
+ * no pulley, no dark mouth. The deck is timber from curb to curb, its UVs in metres, so the timber set's own planks show
+ * at their size. The crates beside it on a wreck day are CageView's.
+ */
 function cage(s: Solid, p: BaseProp): void {
   const half = p.w / 2;
   for (const sg of [-1, 1]) {
     s.box('stone', 0, 0, sg * (half - CURB / 2), p.w, CURB_H, CURB, { color: 0xd8d1c5 });
     s.box('stone', sg * (half - CURB / 2), 0, 0, CURB, CURB_H, p.d - 2 * CURB, { color: 0xd8d1c5 });
   }
-  s.box('stone', 0, 0, 0, p.w - 2 * CURB, 0.02, p.d - 2 * CURB, { color: 0x0b0a09 });
-  for (const sg of [-1, 1]) s.box('wood', sg * (half - 0.18), 0, 0, 0.25, 4.4, 0.25, { color: OAK, band: PLANK_BAND });
-  s.box('wood', 0, 4.5 - 0.15, 0, p.w + 0.1, 0.3, 0.3, { color: OAK, band: PLANK_BAND });
-  s.cyl('stone', 0, PULLEY_Y - 0.05, 0, 0.3, 0.1, 14, { rot: [Math.PI / 2, 0, 0], color: IRON });
+  s.box('wood', 0, DECK_Y - DECK_T, 0, p.w - 2 * CURB, DECK_T, p.d - 2 * CURB, { color: OAK });
 }
 
 const BUILDERS: Readonly<Record<(typeof YARD_KINDS)[number], (s: Solid, p: BaseProp) => void>> = {

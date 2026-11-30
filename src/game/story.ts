@@ -3,9 +3,11 @@ import { runnerStatusOn } from '../people/runner';
 import { hasFlag } from '../people/state';
 import { createBeyond } from '../render/beyond';
 import { FREE_RULES, type Beat, type PropView, type StoryCtx, type StoryCue, type StoryInput, type StoryRules } from '../story/beat';
+import type { GunLineBeat } from '../story/beats/gunLine';
 import { makeBeats, runBeats, type BeatsOut } from '../story/beats/index';
 import { overheard } from '../story/beats/whisper';
 import { Director } from '../story/director';
+import { keptPassword } from '../story/falseName';
 import { TWENTY_FIRST } from '../story/husks';
 import { mission, type MissionId } from '../story/ids';
 import { missionBoard, missionsTab, type MissionBoardView } from '../story/missionBoard';
@@ -103,6 +105,9 @@ export class StorySystem implements RunSystem {
       for (const signal of signals) this.queue({ kind: 'signal', signal, npc });
     };
     people.storyName = () => this.story.name;
+    // Nobody talks to someone holding the stolen gun (SL-12): the gun line's own beat says when it is out.
+    const gun = this.beats.find((b): b is GunLineBeat => b.id === 'gun.line');
+    people.gunOut = () => (gun?.line() ?? null) !== null;
     people.onTalkClosed = (npc) => this.queue({ kind: 'talkClosed', npc });
     cutscene.onStart = (id) => {
       if (id !== 'huskBurns' || !this.burning) return; // the Husk the burn's cue named
@@ -183,7 +188,7 @@ export class StorySystem implements RunSystem {
     this.askName(this.ctx!);
     const { flags } = this.p.people.state.story, out = this.out!;
     const board = this.boardView(null, null);
-    this.p.ui.storyView = { hud: out.hud, board, missions: missionsTab(board, flags), overheard: overheard(flags) };
+    this.p.ui.storyView = { hud: out.hud, board, missions: missionsTab(board, flags), overheard: [...overheard(flags), ...keptPassword(flags, this.story.name)] };
     // The burnt Husk is gone once its scene is over (the beat's removeHusk); one still about shows again.
     if (this.burning?.started && this.p.cutscene.playingId !== 'huskBurns') {
       this.p.night.hideHusk(null);
