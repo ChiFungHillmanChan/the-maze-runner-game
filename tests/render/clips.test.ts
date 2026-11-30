@@ -142,6 +142,71 @@ test('dig and chop loop', () => {
   expect(codeClip('dig', { walk: synthWalk(), idle: synthIdle() })!.tracks.map((t) => t.name)).toEqual(['Hips.position']);
 });
 
+test('walkBack is Walk played backwards in time', () => {
+  const walk = synthWalk();
+  const back = codeClip('walkBack', { walk, idle: synthIdle() });
+  expect(back.name).toBe('walkBack');
+  expect(back.duration).toBe(walk.duration);
+  expect(back.tracks.map((t) => t.name)).toEqual(walk.tracks.map((t) => t.name));
+  const at = (clip: THREE.AnimationClip, name: string, time: number): number[] =>
+    Array.from((clip.tracks.find((t) => t.name === name) as unknown as { createInterpolant(): THREE.Interpolant }).createInterpolant().evaluate(time));
+  for (const t of back.tracks) {
+    expect(t.times[0], t.name).toBe(0);
+    expect(t.times[t.times.length - 1], t.name).toBeCloseTo(walk.duration, 6);
+    for (let k = 0; k <= 20; k++) {
+      const time = (k / 20) * walk.duration;
+      const want = at(walk, t.name, walk.duration - time);
+      at(back, t.name, time).forEach((v, i) => expect(v, `${t.name} at ${time}`).toBeCloseTo(want[i], 6));
+    }
+  }
+  // Walk itself is left as it was.
+  expect(walk.tracks.find((t) => t.name === 'Hips.position')!.values[1]).toBe(1);
+});
+
+test('lookAround, wave and point loop on the idle pose', () => {
+  const idle = synthIdleRig();
+  /** How far a bone turns off Idle's pose over the clip, at most, in degrees. */
+  const turned = (clip: THREE.AnimationClip, name: string): number => {
+    const at = (c: THREE.AnimationClip, time: number) =>
+      new THREE.Quaternion().fromArray((c.tracks.find((t) => t.name === name) as unknown as { createInterpolant(): THREE.Interpolant })
+        .createInterpolant().evaluate(time));
+    let most = 0;
+    for (let k = 0; k <= 60; k++) {
+      const time = (k / 60) * clip.duration;
+      most = Math.max(most, at(clip, time).angleTo(at(idle, (time / clip.duration) * idle.duration)));
+    }
+    return THREE.MathUtils.radToDeg(most);
+  };
+  const seconds = { lookAround: 6, wave: 2, point: 3 } as const;
+  for (const name of ['lookAround', 'wave', 'point'] as const) {
+    const clip = codeClip(name, { walk: synthWalk(), idle });
+    expect(clip.name).toBe(name);
+    expect(clip.duration).toBe(seconds[name]);
+    // Every Idle track, and nothing else.
+    expect(clip.tracks.map((t) => t.name).sort()).toEqual(idle.tracks.map((t) => t.name).sort());
+    // It loops: every track ends where it starts.
+    for (const t of clip.tracks) {
+      const n = t.getValueSize();
+      const first = Array.from(t.values.slice(0, n)), last = Array.from(t.values.slice(t.values.length - n));
+      for (let i = 0; i < n; i++) expect(last[i], `${name} ${t.name}`).toBeCloseTo(first[i], 6);
+      expect(t.times[0]).toBe(0);
+      expect(t.times[t.times.length - 1]).toBeCloseTo(seconds[name], 6);
+    }
+    // A rig without those bones still plays: Idle, stretched.
+    expect(codeClip(name, { walk: synthWalk(), idle: synthIdle() }).tracks.map((t) => t.name)).toEqual(['Hips.position']);
+  }
+  const look = codeClip('lookAround', { walk: synthWalk(), idle });
+  expect(turned(look, 'Head.quaternion')).toBeGreaterThan(30);
+  const wave = codeClip('wave', { walk: synthWalk(), idle }), point = codeClip('point', { walk: synthWalk(), idle });
+  for (const clip of [wave, point]) {
+    expect(turned(clip, 'UpperArmR.quaternion'), clip.name).toBeGreaterThan(60);
+    // The right arm alone: the left hangs as Idle has it.
+    expect(turned(clip, 'UpperArmL.quaternion'), clip.name).toBeLessThan(1e-3);
+    expect(turned(clip, 'LowerArmL.quaternion'), clip.name).toBeLessThan(1e-3);
+  }
+  expect(turned(wave, 'LowerArmR.quaternion')).toBeGreaterThan(40);
+});
+
 function parseGlb(file: string): Promise<GLTF> {
   const buf = readFileSync(`public/characters/${file}`);
   return new GLTFLoader().parseAsync(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '');
@@ -267,6 +332,86 @@ test("on the pack's rig, chop lifts both fists over the head and strikes down in
   expect(d.front).toBeGreaterThan(0.05); // both hands always in front, on the spade
   expect(d.below).toBeLessThan(0); // and always below the chest
   expect(d.head).toBeGreaterThan(0.08); // bending over it
+});
+
+/** The pack's Casual_Male, grown as the game grows it, and a poser for its clips. */
+async function packFigure() {
+  const [body, anims] = await Promise.all([parseGlb('Casual_Male.glb'), parseGlb('anims.glb')]);
+  const t = prepareBody(body.scene);
+  const mixer = new THREE.AnimationMixer(t.root);
+  const world = (name: string) => t.root.getObjectByName(name)!.getWorldPosition(new THREE.Vector3());
+  const pose = (clip: THREE.AnimationClip, time: number) => {
+    mixer.stopAllAction();
+    mixer.clipAction(clip).play();
+    mixer.setTime(time);
+    t.root.updateMatrixWorld(true);
+  };
+  const rig = { walk: anims.animations.find((c) => c.name === 'Walk')!, idle: anims.animations.find((c) => c.name === 'Idle')! };
+  return { t, world, pose, rig };
+}
+
+test('on the pack\'s rig, lookAround turns the face to its left, then to its right, and back', async () => {
+  const { t, pose, rig } = await packFigure();
+  const look = codeClip('lookAround', rig);
+  const head = t.root.getObjectByName('Head')!;
+  /** The face's heading off Idle's, in degrees about the up axis: + to the figure's left (+x; it faces +z). */
+  const heading = (time: number): { yaw: number; upright: number } => {
+    pose(rig.idle, (time / look.duration) * rig.idle.duration);
+    const q0 = head.getWorldQuaternion(new THREE.Quaternion());
+    pose(look, time);
+    const q = head.getWorldQuaternion(new THREE.Quaternion());
+    const turn = q.clone().multiply(q0.clone().invert());
+    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(turn), up = new THREE.Vector3(0, 1, 0).applyQuaternion(turn);
+    return { yaw: THREE.MathUtils.radToDeg(Math.atan2(fwd.x, fwd.z)), upright: THREE.MathUtils.radToDeg(up.angleTo(new THREE.Vector3(0, 1, 0))) };
+  };
+  let left = { yaw: 0, time: 0 }, right = { yaw: 0, time: 0 }, tilt = 0;
+  for (let k = 0; k <= 60; k++) {
+    const time = (k / 60) * look.duration, h = heading(time);
+    if (h.yaw > left.yaw) left = { yaw: h.yaw, time };
+    if (h.yaw < right.yaw) right = { yaw: h.yaw, time };
+    tilt = Math.max(tilt, h.upright);
+  }
+  expect(left.yaw).toBeGreaterThan(45);
+  expect(right.yaw).toBeLessThan(-45);
+  expect(left.time).toBeLessThan(right.time); // left, then right
+  expect(tilt).toBeLessThan(15); // a turn of the head, not a roll of it
+  expect(Math.abs(heading(0).yaw)).toBeLessThan(1); // it starts, and so loops, facing ahead
+});
+
+test('on the pack\'s rig, wave raises the right hand over the head and swings it side to side', async () => {
+  const { world, pose, rig } = await packFigure();
+  const wave = codeClip('wave', rig);
+  let low = Infinity, xs: number[] = [], leftMoved = 0;
+  for (let k = 0; k <= 40; k++) {
+    const time = (k / 40) * wave.duration;
+    pose(rig.idle, (time / wave.duration) * rig.idle.duration);
+    const idleLeft = world('FistL');
+    pose(wave, time);
+    const fist = world('FistR');
+    low = Math.min(low, fist.y - world('Head').y);
+    xs.push(fist.x);
+    expect(fist.x, `at ${time}`).toBeLessThan(world('UpperArmR').x); // the model faces +z: out on its own (right, -x) side
+    leftMoved = Math.max(leftMoved, world('FistL').distanceTo(idleLeft));
+  }
+  expect(low).toBeGreaterThan(0); // the hand above the head bone all through
+  expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(0.1); // metres: side to side
+  expect(leftMoved).toBeLessThan(1e-3); // the left hand hangs as Idle has it
+});
+
+test('on the pack\'s rig, point holds the right arm straight out in front at shoulder height', async () => {
+  const { world, pose, rig } = await packFigure();
+  const point = codeClip('point', rig);
+  pose(rig.idle, 0);
+  const reach = world('UpperArmR').distanceTo(world('LowerArmR')) + world('LowerArmR').distanceTo(world('FistR'));
+  for (let k = 0; k <= 30; k++) {
+    const time = (k / 30) * point.duration;
+    pose(point, time);
+    const shoulder = world('UpperArmR'), elbow = world('LowerArmR'), fist = world('FistR');
+    const bend = THREE.MathUtils.radToDeg(elbow.clone().sub(shoulder).angleTo(fist.clone().sub(elbow)));
+    expect(bend, `elbow at ${time}`).toBeLessThan(20); // near straight
+    expect(fist.z - shoulder.z, `at ${time}`).toBeGreaterThan(0.8 * reach); // out in front (the model faces +z)
+    expect(Math.abs(fist.y - shoulder.y), `at ${time}`).toBeLessThan(0.15 * reach); // at shoulder height
+  }
 });
 
 // The code clips are pinned: every track's name, times and values, hashed (FNV-1a over the bytes) from the code before

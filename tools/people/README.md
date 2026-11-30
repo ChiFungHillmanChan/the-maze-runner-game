@@ -130,3 +130,27 @@ september 2020" and `weights.game_engine.json` says `"license": "CC0"`. The targ
 licence line of their own; they are MakeHuman core assets, which the licence page cited above says are CC0. MPFB's code
 is GPL-3.0, but none of it goes into the GLB. Every pack asset used (`.mhclo`, `.proxy`, `.mhmat`) carries the same
 "released as CC0" header.
+
+## The motions: the Universal Animation Library
+
+The people's motions (`src/render/human/motions.ts`) take some clips from Quaternius' Universal Animation Library 1 and 2:
+the free **Standard** downloads, CC0 1.0 (each zip's `License.txt`). Their pages:
+<https://quaternius.itch.io/universal-animation-library> and <https://quaternius.itch.io/universal-animation-library-2>.
+Only the free parts are used ("no payment for now"); a motion only a paid part has is left out.
+
+As with MakeHuman's packs, download each zip **once**, by hand, never in CI or a test, and keep it under `.cache/`:
+
+```sh
+# Each zip from its page's free Standard download, saved as .cache/ual/UAL1_Standard.zip and UAL2_Standard.zip.
+shasum -a 256 .cache/ual/*.zip      # must match tools/people/assets.lock.json
+mkdir -p .cache/ual/x-UAL1 .cache/ual/x-UAL2
+unzip -q .cache/ual/UAL1_Standard.zip -d .cache/ual/x-UAL1
+unzip -q .cache/ual/UAL2_Standard.zip -d .cache/ual/x-UAL2
+
+node scripts/pack-motions.mjs       # writes public/humans/motions/ual.glb
+```
+
+`pack-motions.mjs` reads each pack's GLB without root motion (`Unreal-Godot/UAL*_Standard.glb`, not the `_RM` one),
+checks its sha256 against its lock entry (`UAL1_Standard:glb`, `UAL2_Standard:glb`), checks the two are on one skeleton,
+and writes the chosen clips on that skeleton less its fingers and toes, at 30 keys a second at most. The zips are locked
+as `UAL1_Standard` and `UAL2_Standard`, source `quaternius`. The tests read only the committed `ual.glb`.

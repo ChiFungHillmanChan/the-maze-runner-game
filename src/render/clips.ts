@@ -4,7 +4,7 @@ import * as THREE from 'three';
 // found by case-insensitive parts of their names, read from the tracks, never by full names: the loader sanitises
 // them (the pack's UpperArm.L is UpperArmL).
 
-export type CodeClipName = 'crouchWalk' | 'talk' | 'chop' | 'dig';
+export type CodeClipName = 'crouchWalk' | 'talk' | 'chop' | 'dig' | 'walkBack' | 'lookAround' | 'wave' | 'point';
 
 /** The rig's own clips a code clip is built from. */
 export interface RigClips {
@@ -46,6 +46,8 @@ const UPPER_L: [number, number, number] = [1, 0, -1.7];
 const FORE_R: [number, number, number] = [1, 0, 0.59];
 const FORE_L: [number, number, number] = [1, 0, -0.625];
 const BOW: [number, number, number] = [1, 0, 0];
+/** About a head's or a neck's own +y, on the pack's rig its up (within 2 degrees, in Idle): it turns to its left. */
+const YAW: [number, number, number] = [0, 1, 0];
 
 /** talk: seconds it lasts. */
 const TALK_SECONDS = 3;
@@ -61,6 +63,67 @@ const TALK_GESTURES: readonly Gesture[] = [
   { part: 'upperarm', side: 'r', axis: UPPER_R, degrees: (p) => 14 + 5 * Math.sin(2 * Math.PI * p) },
   { part: 'lowerarm', side: 'l', axis: FORE_L, degrees: (p) => 25 + 10 * Math.sin(2 * Math.PI * p + Math.PI) },
   { part: 'upperarm', side: 'l', axis: UPPER_L, degrees: (p) => 6 + 3 * Math.sin(2 * Math.PI * p + Math.PI) },
+];
+
+/** lookAround: seconds it lasts, and the most each of the neck and the head turns, in degrees (60 between them). */
+const LOOK_SECONDS = 6;
+const LOOK_NECK = 25;
+const LOOK_HEAD = 35;
+
+/**
+ * A look's sweep: 0 facing ahead, 1 turned to the left, -1 to the right. A slow turn to the left, a hold, across to the
+ * right, a hold, and back ahead for the last moment, so the loop starts and ends facing ahead.
+ */
+function sweep(p: number): number {
+  if (p < 0.2) return smooth(p / 0.2);
+  if (p < 0.35) return 1;
+  if (p < 0.6) return 1 - 2 * smooth((p - 0.35) / 0.25);
+  if (p < 0.75) return -1;
+  if (p < 0.95) return -1 + smooth((p - 0.75) / 0.2);
+  return 0;
+}
+
+/** lookAround: Idle, with the neck and the head turned slowly to the left, then to the right, and back. */
+const LOOK_GESTURES: readonly Gesture[] = [
+  { part: 'neck', axis: YAW, degrees: (p) => LOOK_NECK * sweep(p) },
+  { part: 'head', axis: YAW, degrees: (p) => LOOK_HEAD * sweep(p) },
+];
+
+/**
+ * The right arm's axes for a wave, solved on the pack's rig at Idle's first key (and checked in tests/render/clips): the
+ * upper arm, turned 98 degrees about RAISE_R, points out to the side and up; the forearm on it, 66 about ELBOW_UP_R,
+ * points up, the hand over the head; and about WAVE_R the raised forearm swings side to side.
+ */
+const RAISE_R: [number, number, number] = [0.945, 0, -0.328];
+const ELBOW_UP_R: [number, number, number] = [0.634, 0, -0.774];
+const WAVE_R: [number, number, number] = [-0.859, 0.146, 0.491];
+
+/** wave: seconds it lasts; the hand swings to and fro four times in it, this many degrees each way. */
+const WAVE_SECONDS = 2;
+const WAVE_SWINGS = 4;
+const WAVE_SWING = 20;
+
+/** wave: the right hand up over the head, waving side to side, the rest of the body in Idle. */
+const WAVE_GESTURES: readonly Gesture[] = [
+  { part: 'upperarm', side: 'r', axis: RAISE_R, degrees: () => 98 },
+  { part: 'lowerarm', side: 'r', axis: ELBOW_UP_R, degrees: () => 66 },
+  { part: 'lowerarm', side: 'r', axis: WAVE_R, degrees: (p) => WAVE_SWING * Math.sin(2 * Math.PI * WAVE_SWINGS * p) },
+];
+
+/**
+ * The right arm's axes for a point, measured as RAISE_R is: the upper arm, turned 87 degrees about POINT_R, points
+ * straight ahead at shoulder height, a little out to its side; the forearm, 13 about POINT_FORE_R, straightens on it.
+ */
+const POINT_R: [number, number, number] = [0.706, 0, 0.708];
+const POINT_FORE_R: [number, number, number] = [0.238, 0, -0.971];
+
+/** point: seconds it lasts. */
+const POINT_SECONDS = 3;
+
+/** point: the right arm held straight out in front, rising and falling a degree or two with Idle's breath. */
+const POINT_GESTURES: readonly Gesture[] = [
+  { part: 'upperarm', side: 'r', axis: POINT_R, degrees: (p) => 87 + 2 * Math.sin(2 * Math.PI * p) },
+  { part: 'lowerarm', side: 'r', axis: POINT_FORE_R, degrees: () => 13 },
 ];
 
 /** dig and chop: seconds a stroke takes, and so the loop. */
@@ -140,10 +203,21 @@ function* codeClipSteps(name: CodeClipName, rig: RigClips): Steps<THREE.Animatio
       return yield* overIdle(rig.idle, 'dig', WORK_SECONDS, DIG_GESTURES);
     case 'chop':
       return yield* overIdle(rig.idle, 'chop', WORK_SECONDS, CHOP_GESTURES);
+    case 'walkBack':
+      return yield* walkBack(rig.walk);
+    case 'lookAround':
+      return yield* overIdle(rig.idle, 'lookAround', LOOK_SECONDS, LOOK_GESTURES);
+    case 'wave':
+      return yield* overIdle(rig.idle, 'wave', WAVE_SECONDS, WAVE_GESTURES);
+    case 'point':
+      return yield* overIdle(rig.idle, 'point', POINT_SECONDS, POINT_GESTURES);
   }
 }
 
-/** A clip built in code from the rig's own: crouchWalk on Walk; talk, dig and chop over Idle. */
+/**
+ * A clip built in code from the rig's own: crouchWalk and walkBack on Walk; talk, dig, chop, lookAround, wave and point
+ * over Idle. walkBack alone reads no bone's name or axes, so it fits any rig's Walk; the others need the pack's.
+ */
 export function codeClip(name: CodeClipName, rig: RigClips): THREE.AnimationClip {
   return finish(codeClipSteps(name, rig));
 }
@@ -245,6 +319,29 @@ function* overIdle(idle: THREE.AnimationClip, name: string, seconds: number, ges
     tracks.push(new Kind(track.name, times, values));
   }
   return new THREE.AnimationClip(name, seconds, tracks);
+}
+
+/**
+ * Walk played backwards in time: every Walk track, each key at the time as far from the end as it was from the start,
+ * so a key at t is at the clip's length less t. The same length as Walk, and it loops as Walk does.
+ */
+function* walkBack(walk: THREE.AnimationClip): Steps<THREE.AnimationClip> {
+  yield;
+  const tracks: Track[] = [];
+  for (let n = 0; n < walk.tracks.length; n++) {
+    if (n > 0 && n % TRACK_BATCH === 0) yield;
+    const track = walk.tracks[n];
+    const size = track.getValueSize(), keys = track.times.length;
+    const times = new Float32Array(keys), values = new Float32Array(track.values.length);
+    for (let k = 0; k < keys; k++) {
+      const from = keys - 1 - k;
+      times[k] = walk.duration - track.times[from];
+      values.set(track.values.subarray(from * size, (from + 1) * size), k * size);
+    }
+    const Kind = track.constructor as new (name: string, times: Float32Array, values: Float32Array) => Track;
+    tracks.push(new Kind(track.name, times, values));
+  }
+  return new THREE.AnimationClip('walkBack', walk.duration, tracks);
 }
 
 /**
