@@ -174,7 +174,7 @@ describe('DutySystem (game/duties)', () => {
     r.stand('board');
     r.frame({ interact: true }, 'board');
     expect(asked).toContain(1);
-    expect(r.boards).toEqual(['Runners run. Your zone is on the Chart House board.']);
+    expect(r.boards).toEqual(['Wayfinders run. Your zone is on the Chart House board.']);
     expect(r.line()).toBeNull();
     expect(r.crowd.dutyNpc).toBeNull(); // nobody's duty is worked with the player today
     // The stations still offer work, and a task done still says so, but the HUD names no duty.
@@ -209,7 +209,7 @@ describe('DutySystem (game/duties)', () => {
     run.sys.runsToday = () => true;
     run.stand('board');
     run.frame({ interact: true }, 'board');
-    expect(run.boards).toEqual(['Runners run. Your zone is on the Chart House board.']);
+    expect(run.boards).toEqual(['Wayfinders run. Your zone is on the Chart House board.']);
     expect(run.toasts).toEqual([]);
   });
 

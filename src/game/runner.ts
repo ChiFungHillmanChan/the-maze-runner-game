@@ -131,7 +131,7 @@ const RULES =
 const DROPPED = 'The course will keep.';
 const NEVER_STARTED = 'You never crossed the start line. The clock starts there.';
 /** The rule in short, on the run line while the test is armed and the line not yet crossed. */
-const ARMED_LINE = 'Runner test · between the posts, then into the east wall at a sprint';
+const ARMED_LINE = 'Wayfinder trial · between the posts, then sprint into the east wall';
 /**
  * How far (m) from the course (the stretch of its line from the start post's x to the east wall) the player walks before
  * the run line stops holding the reason a test failed.
@@ -150,7 +150,7 @@ const hundredths = (s: number, up: boolean): string => ((up ? Math.ceil(s * 100 
 
 /** What the run line says while a test runs, once the clock is going. */
 const runLine = (tenthsRun: number, flags: number): string =>
-  `Runner test ${(tenthsRun / 10).toFixed(1)} s · posts ${flags}/${COURSE.flags.length}`;
+  `Wayfinder trial ${(tenthsRun / 10).toFixed(1)} s · posts ${flags}/${COURSE.flags.length}`;
 
 /** What a run was, for the words its fail is told in: whether it started, and whether the player sprinted in it. */
 interface RunFacts {
@@ -189,21 +189,21 @@ function eventText(e: Exclude<TestEvent, { kind: 'pass' }>, winded: boolean, ran
 }
 
 /**
- * A failed test's reason in short, for the run line, which holds it after the toast has gone: 'Runner test · too slow.
+ * A failed test's reason in short, for the run line, which holds it after the toast has gone: 'Wayfinder trial · too slow.
  * Save a sprint for the end'. Null for a pass or a pair passed, which leave nothing to hold.
  */
 function failLine(e: TestEvent, winded: boolean, ran: RunFacts): string | null {
   if (e.kind !== 'fail') return null;
   switch (e.reason) {
     case 'slow':
-      if (!ran.sprinted) return 'Runner test · too slow. Sprint, and save a burst for the end';
-      return `Runner test · too slow${winded ? ', out of breath' : ''}. Save a sprint for the end`;
+      if (!ran.sprinted) return 'Wayfinder trial · too slow. Sprint, and save a burst for the end';
+      return `Wayfinder trial · too slow${winded ? ', out of breath' : ''}. Save a sprint for the end`;
     case 'flag':
-      return `Runner test · you missed the ${NTH[(e.flag ?? 1) - 1]} pair of posts`;
+      return `Wayfinder trial · you missed the ${NTH[(e.flag ?? 1) - 1]} pair of posts`;
     case 'strayed':
-      return 'Runner test · you left the course';
+      return 'Wayfinder trial · you left the course';
     case 'dropped':
-      return ran.started ? 'Runner test · the course will keep' : 'Runner test · never crossed the start line; the clock starts there';
+      return ran.started ? 'Wayfinder trial · the course will keep' : 'Wayfinder trial · never crossed the start line; the clock starts there';
   }
 }
 
@@ -612,7 +612,7 @@ export class RunnerSystem implements RunSystem {
     const r = this.host.runner, first = r.passedOn === null, best = r.best !== null && seconds < r.best;
     becomeRunner(r, day, seconds);
     const time = `${hundredths(seconds, false)} s.`;
-    if (first) this.say(`${time} You're a runner from tomorrow. The runners' map is yours.`);
+    if (first) this.say(`${time} You're a wayfinder from tomorrow. The wayfinders' map is yours.`);
     else this.say(best ? `${time} Your best yet.` : time);
   }
 }

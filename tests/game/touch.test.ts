@@ -502,7 +502,7 @@ test('prompt text: the serving table says Eat at a meal, else Take a bowl', () =
 });
 
 test('the runner test and the Chart House board have their words', () => {
-  expect(useText({ kind: 'runnerTest', again: false })).toEqual({ prompt: 'Take the runner test', verb: 'Run' });
+  expect(useText({ kind: 'runnerTest', again: false })).toEqual({ prompt: 'Take the wayfinder trial', verb: 'Run' });
   expect(useText({ kind: 'runnerTest', again: true })).toEqual({ prompt: 'Run the course again', verb: 'Run' });
   expect(useText({ kind: 'chartBoard' })).toEqual({ prompt: 'Read the Chart House board', verb: 'Read' });
 });

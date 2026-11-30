@@ -72,7 +72,7 @@ export function tabCounts(c: TabCountsOf): Partial<Record<JournalTab, string>> {
 }
 
 /** The locked Map and Schedule tabs' pane: there is no map before the runner test. */
-const NO_MAP_YET = 'No map yet. Only runners carry one.';
+const NO_MAP_YET = 'No map yet. Only wayfinders carry one.';
 
 /** The Schedule tab at a stage with a map while no board has been given to read (setBoard). */
 const NO_BOARD_YET = 'Nothing from the Chart House board yet.';

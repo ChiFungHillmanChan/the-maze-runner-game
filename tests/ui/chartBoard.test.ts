@@ -63,7 +63,7 @@ test("the board's lines read as pinned", () => {
     `Unlocks at nightfall: ${L3}.`,
     `Locked now: ${L3}.`,
     "Vaults: zone C's opens on nights 8 and 10; zone E's on nights 9 and 12.",
-    'Runners today: you in zone B, Mara in A, Ivo in C, Cass in D, Oren in F. Zone E goes unrun.',
+    'Wayfinders today: you in zone B, Mara in A, Ivo in C, Cass in D, Oren in F. Zone E goes unrun.',
     'Charted at dusk on day 6: zones A, C, D and F.',
     `Night 8: zones A and C move. Locks: ${L3}. Still locked: ${L2}. Unlocks: ${L1}.`,
   ]);
@@ -89,12 +89,12 @@ test('a night with nothing to lock, let go or stand locked reads so, and the gap
     'No new locks.',
     'Nothing is locked now.',
     "Vaults: zone C's opens on nights 8 and 10.",
-    'Runners today: you and Mara in zone A, Ivo in C, Cass in D, Oren in F. Zones B and E go unrun.',
+    'Wayfinders today: you and Mara in zone A, Ivo in C, Cass in D, Oren in F. Zones B and E go unrun.',
     'Night 8: zones B and E move. No new locks.',
   ]);
   // With no player on the rota the line drops "you".
   const npcsOnly = { ...BOARD, rota: rota(7, RUNNERS.slice(1), 'BE') };
-  expect(boardLines(npcsOnly, tp(7), W)).toContain('Runners today: Mara in zone A, Ivo in C, Cass in D, Oren in F. Zones B and E go unrun.');
+  expect(boardLines(npcsOnly, tp(7), W)).toContain('Wayfinders today: Mara in zone A, Ivo in C, Cass in D, Oren in F. Zones B and E go unrun.');
 });
 
 /** The names a line lists after its `prefix`, or null when no line starts so. */
@@ -220,11 +220,11 @@ test('a forecast adds one line per night after the coming one', () => {
 
 test("two unrun zones read 'Zones C and E go unrun.'", () => {
   const two = { ...BOARD, rota: rota(7, [['player', 'B'], ['mara', 'A'], ['cass', 'D'], ['oren', 'F']], 'CE') };
-  expect(boardLines(two, tp(7), W)).toContain('Runners today: you in zone B, Mara in A, Cass in D, Oren in F. Zones C and E go unrun.');
+  expect(boardLines(two, tp(7), W)).toContain('Wayfinders today: you in zone B, Mara in A, Cass in D, Oren in F. Zones C and E go unrun.');
   // A runner lost: the day's rota leaves two zones unrun, and the line names both.
   const r = rotaOn(9, (id) => id !== 'ivo');
   expect(r.unrun).toHaveLength(2);
-  const line = boardLines(boardView(W, tp(9), r, 0, null), tp(9), W).find((l) => l.startsWith('Runners today: '))!;
+  const line = boardLines(boardView(W, tp(9), r, 0, null), tp(9), W).find((l) => l.startsWith('Wayfinders today: '))!;
   expect(line).not.toMatch(/Ivo/);
   expect(line.endsWith(` Zones ${SECTORS[r.unrun[0]].letter} and ${SECTORS[r.unrun[1]].letter} go unrun.`)).toBe(true);
 });
@@ -276,7 +276,7 @@ test('the board is put away once the player is more than its reach and a metre o
 });
 
 test("the Schedule tab: locked with the map before the test, a line while there is no board, else the board's lines", () => {
-  expect(schedulePane(0, BOARD, tp(7), W)).toEqual({ kind: 'locked', line: 'No map yet. Only runners carry one.' });
+  expect(schedulePane(0, BOARD, tp(7), W)).toEqual({ kind: 'locked', line: 'No map yet. Only wayfinders carry one.' });
   expect(schedulePane(0, null, tp(7), W).kind).toBe('locked');
   for (const stage of [1, 2, 3] as const) {
     expect(schedulePane(stage, null, tp(7), W)).toEqual({ kind: 'noBoard', line: 'Nothing from the Chart House board yet.' });

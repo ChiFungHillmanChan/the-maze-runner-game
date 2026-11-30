@@ -54,11 +54,11 @@ const RULES = "Mara's course: along the south wall, between each pair of posts, 
   `Under ${T.limit} seconds. The clock starts at the line.`;
 const DROPPED = 'The course will keep.';
 const NEVER_STARTED = 'You never crossed the start line. The clock starts there.';
-const ARMED_LINE = 'Runner test · between the posts, then into the east wall at a sprint';
+const ARMED_LINE = 'Wayfinder trial · between the posts, then sprint into the east wall';
 const NEVER_SPRINTED = 'You never sprinted. Sprint, and save a burst for the end.';
 const SLOW_TAIL = 'Save a sprint for the end; let go of Shift to get your breath back.';
 const WINDED = 'You ran out of breath before the finish.';
-const LINE = /^Runner test (\d+\.\d) s · posts (\d)\/(\d)$/;
+const LINE = /^Wayfinder trial (\d+\.\d) s · posts (\d)\/(\d)$/;
 
 const keys = (o: Partial<InputFrame> = {}): InputFrame => ({
   forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false,
@@ -318,7 +318,7 @@ describe('RunnerSystem (game/runner)', () => {
     const seconds = pass.kind === 'pass' ? pass.seconds : NaN;
     expect(seconds).toBeLessThan(T.limit);
     // The time to hundredths, cut down: a pass never reads as the limit.
-    const shown = secondsIn(r.toasts.at(-1), /^(\d+\.\d\d) s\. You're a runner from tomorrow\. The runners' map is yours\.$/);
+    const shown = secondsIn(r.toasts.at(-1), /^(\d+\.\d\d) s\. You're a wayfinder from tomorrow\. The wayfinders' map is yours\.$/);
     expect(shown).toBeLessThanOrEqual(seconds + 1e-9);
     expect(shown).toBeGreaterThan(seconds - 0.01);
     expect(r.runner).toEqual({ passedOn: T.day, best: seconds, forecast: 0 });
@@ -373,7 +373,7 @@ describe('RunnerSystem (game/runner)', () => {
     r.steer({ ...BEYOND, sprint: false });
     expect(r.events.at(-1)).toMatchObject({ kind: 'fail', reason: 'dropped' });
     expect(r.toasts.at(-1)).toBe(DROPPED);
-    expect(r.line()).toBe('Runner test · the course will keep'); // held, a jump having ended a run that was under way
+    expect(r.line()).toBe('Wayfinder trial · the course will keep'); // held, a jump having ended a run that was under way
     for (let i = 0; i < 60; i++) r.steer({ ...BEYOND, sprint: false });
     expect(r.events).toHaveLength(2); // dropped, and over: the run walks on as nobody's
     r.place(COURSE.post.x, COURSE.post.z);
@@ -444,7 +444,7 @@ describe('RunnerSystem (game/runner)', () => {
       r.fly((p) => ({ x: BEYOND.x, z: p.x > from ? COURSE.line - off : COURSE.line, sprint: false }));
       expect(r.events.at(-1)).toMatchObject({ kind: 'fail', reason: 'flag', flag: i + 1 });
       expect(r.toasts.at(-1)).toBe(`You missed the ${nth} pair of posts.`);
-      expect(r.line()).toBe(`Runner test · you missed the ${nth} pair of posts`);
+      expect(r.line()).toBe(`Wayfinder trial · you missed the ${nth} pair of posts`);
     });
 
     // Off the course altogether.
@@ -453,7 +453,7 @@ describe('RunnerSystem (game/runner)', () => {
     strayed.fly((p) => (p.x > COURSE.flags[0] ? { x: p.x, z: COURSE.line - T.stray - 2, sprint: false } : { ...BEYOND, sprint: false }));
     expect(strayed.events.at(-1)).toMatchObject({ kind: 'fail', reason: 'strayed' });
     expect(strayed.toasts.at(-1)).toBe('You left the course.');
-    expect(strayed.line()).toBe('Runner test · you left the course');
+    expect(strayed.line()).toBe('Wayfinder trial · you left the course');
 
     // Walked all the way: the time, over the limit, to hundredths cut up, and how to make it.
     const walked = rig();
@@ -466,7 +466,7 @@ describe('RunnerSystem (game/runner)', () => {
     expect(shown).toBeGreaterThanOrEqual((slow.kind === 'fail' ? slow.seconds : NaN) - 1e-9);
     expect(shown).toBeLessThan((slow.kind === 'fail' ? slow.seconds : NaN) + 0.01);
     expect(walked.player.winded).toBe(false);
-    expect(walked.line()).toBe('Runner test · too slow. Sprint, and save a burst for the end');
+    expect(walked.line()).toBe('Wayfinder trial · too slow. Sprint, and save a burst for the end');
 
     // Shift held all the way: winded before the wall, and told so (Review Focus 4).
     const held = rig();
@@ -478,7 +478,7 @@ describe('RunnerSystem (game/runner)', () => {
     const heldText = held.toasts.at(-1)!;
     expect(secondsIn(heldText, /^Too slow: (\d+\.\d\d) s\. /)).toBeGreaterThan(T.limit);
     expect(heldText.endsWith(` s. ${WINDED} ${SLOW_TAIL}`)).toBe(true);
-    expect(held.line()).toBe('Runner test · too slow, out of breath. Save a sprint for the end');
+    expect(held.line()).toBe('Wayfinder trial · too slow, out of breath. Save a sprint for the end');
 
     // A burst early, then walked: sprinted, so not told to start sprinting, nor winded, so the breath clause stays out.
     const burst = rig();
@@ -487,7 +487,7 @@ describe('RunnerSystem (game/runner)', () => {
     expect(burst.events.at(-1)).toMatchObject({ kind: 'fail', reason: 'slow' });
     expect(burst.player.winded).toBe(false);
     expect(burst.toasts.at(-1)).toMatch(new RegExp(`^Too slow: \\d+\\.\\d\\d s\\. ${SLOW_TAIL.replace(/[.;]/g, '\\$&')}$`));
-    expect(burst.line()).toBe('Runner test · too slow. Save a sprint for the end');
+    expect(burst.line()).toBe('Wayfinder trial · too slow. Save a sprint for the end');
 
     // A second burst gone too early runs dry: at the wall without a sprint, said at once, then winded and slow.
     const early = rig();
@@ -505,7 +505,7 @@ describe('RunnerSystem (game/runner)', () => {
     for (let i = 0; i < Math.round((T.armFor + 1) / DT); i++) idle.frame();
     expect(idle.events).toEqual([{ kind: 'fail', reason: 'dropped', seconds: 0 }]);
     expect(idle.toasts).toEqual([RULES, NEVER_STARTED]);
-    expect(idle.line()).toBe('Runner test · never crossed the start line; the clock starts there');
+    expect(idle.line()).toBe('Wayfinder trial · never crossed the start line; the clock starts there');
     expect(idle.offered()).toHaveLength(1);
   });
 });
@@ -523,25 +523,25 @@ describe('the run line teaches the test (game/runner)', () => {
       ready(r);
       r.fly(walk);
       return r;
-    }, 'Runner test · too slow. Sprint, and save a burst for the end'],
+    }, 'Wayfinder trial · too slow. Sprint, and save a burst for the end'],
     ['slow, winded', () => {
       const r = rig();
       ready(r);
       r.fly(holdShift);
       return r;
-    }, 'Runner test · too slow, out of breath. Save a sprint for the end'],
+    }, 'Wayfinder trial · too slow, out of breath. Save a sprint for the end'],
     ['a pair of posts missed', () => {
       const r = rig();
       ready(r);
       r.fly((p) => ({ x: BEYOND.x, z: p.x > COURSE.startX ? COURSE.line - T.halfWidth - 1 : COURSE.line, sprint: false }));
       return r;
-    }, 'Runner test · you missed the first pair of posts'],
+    }, 'Wayfinder trial · you missed the first pair of posts'],
     ['strayed', () => {
       const r = rig();
       ready(r);
       r.fly((p) => (p.x > COURSE.flags[0] ? { x: p.x, z: COURSE.line - T.stray - 2, sprint: false } : { ...BEYOND, sprint: false }));
       return r;
-    }, 'Runner test · you left the course'],
+    }, 'Wayfinder trial · you left the course'],
     ['dropped on a jump', () => {
       const r = rig();
       ready(r);
@@ -549,14 +549,14 @@ describe('the run line teaches the test (game/runner)', () => {
       r.jumpTo({ ...r.tp(), t: r.tp().t + 90 });
       r.steer({ ...BEYOND, sprint: false });
       return r;
-    }, 'Runner test · the course will keep'],
+    }, 'Wayfinder trial · the course will keep'],
     ['armed and never started', () => {
       const r = rig();
       r.frame();
       r.press();
       for (let i = 0; i < Math.round((T.armFor + 1) / DT); i++) r.frame();
       return r;
-    }, 'Runner test · never crossed the start line; the clock starts there'],
+    }, 'Wayfinder trial · never crossed the start line; the clock starts there'],
   ];
 
   test('while armed the line holds the rule in short, until the clock starts', () => {

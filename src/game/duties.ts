@@ -41,7 +41,7 @@ export const dutyLabel = (d: DutyId): string => `${DUTY_WORK[d]} with ${npcDef(D
 export const boardText = (d: DutyId | null): string => (d ? `Today: ${dutyLabel(d)}.` : 'No duty today.');
 
 /** What the duty board says on a day the player runs: the day's work is the run. */
-const RUNNER_BOARD = 'Runners run. Your zone is on the Chart House board.';
+const RUNNER_BOARD = 'Wayfinders run. Your zone is on the Chart House board.';
 
 /** Who a task is for and the day's repair: what the words for a bandage and a repair name. */
 interface Named {
