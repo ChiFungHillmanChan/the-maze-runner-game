@@ -536,7 +536,11 @@ async function runBenchPage(): Promise<void> {
   bench.fixPreset(graphics, preset);
   const watch = bench.beginStart(); // before the run is built: its build and compile are part of the start
   benchArmHeld = bench.benchHoldsMusicArm(location.search); // before startRun: a scene that times the base music's arm lifts it itself
-  startRun(bench.BENCH_SLOT, bench.BENCH_SEED);
+  try {
+    startRun(bench.BENCH_SLOT, bench.BENCH_SEED);
+  } finally {
+    if (!game) benchArmHeld = false; // a build that failed (startFailed) or a throw: no runBench to lift it, and the page's music is not left dead
+  }
   if (game) {
     // The base-music scene's hooks (ruling R43): the director's live "music on" path for "due at once", the loader's stamps.
     const hooks: bench.BenchMusic = {

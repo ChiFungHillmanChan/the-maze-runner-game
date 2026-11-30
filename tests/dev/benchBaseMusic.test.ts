@@ -8,12 +8,16 @@ import { worldToCell } from '../../src/core/grid';
 import { isYard } from '../../src/core/sectors';
 import type { Game } from '../../src/game/Game';
 import {
-  NAMED_SCENES, PHASES, PHASE_MS, SETTLE_MS, basePhase, benchHoldsMusicArm, benchLines, benchScenes, setBenchMusic, splitMark,
-  type BenchMusic, type BenchReport, type Phase, type PhaseCheck,
+  NAMED_SCENES, PHASES, PHASE_MS, SETTLE_MS, basePhase, benchHoldsMusicArm, benchLines, benchScenes, runBench, setBenchMusic, splitMark,
+  type BenchMusic, type BenchOptions, type BenchReport, type Phase, type PhaseCheck,
 } from '../../src/dev/bench';
+import { completeMission } from '../../src/story/missions';
 import { source } from './mainPages';
 
 // base-music (W-MU, rulings R43 and R44): the scene the graphics session times the base music's arm, fetch and decode with, run only when named.
+
+// runBench's own run of a scene is driven below with a stand-in for the run; its two opening missions need no real people.
+vi.mock('../../src/story/missions', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/story/missions')>()), completeMission: vi.fn() }));
 
 /** What base-music reads of the engine: the music setting and the sound's state. */
 interface Sound { musicEnabled: boolean; state: string }
@@ -80,29 +84,34 @@ function setBase(game: Game, music: BenchMusic | null): Phase {
 afterEach(() => {
   setBenchMusic(null);
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 /**
  * collect's frames, stood in for, as gate-out's test has them: interval k is callback k's cost. In each frame the
  * game's callback runs first: the loader's stamps land (hooks().land), and the callback that plays the decoded piece
  * costs DECODE_FRAME_MS. Then the bench's `each` (never in callback 0, which only starts the clock), told the window time
- * give or take `jitter` ms, with performance.now() at the window's start plus that time.
+ * give or take `jitter` ms (the bench's frame clock, `rafSkew` ms off the performance clock, to show the loader's times
+ * do not lean on it). performance.now() reads 0 (WINDOW_AT) at the first `each`, the frame that lifts the hold, and the
+ * stamps land on that clock: `fetchAt` and the rest are ms after it.
  */
 function playWindow(
   phase: Phase, { game }: ReturnType<typeof baseGame>, h: ReturnType<typeof hooks>, frame: (k: number) => number,
-  { jitter = 0, during = (_k: number): void => undefined } = {},
+  { jitter = 0, rafSkew = 0, during = (_k: number): void => undefined } = {},
 ) {
   const intervals: number[] = [];
   const now = vi.spyOn(performance, 'now');
+  let origin = 0;
   for (let k = 0, t = 0; t < PHASE_MS; k++) {
     during(k);
     h.state.at = k;
     let cost = frame(k);
-    if (h.land(t).decoded) cost = DECODE_FRAME_MS;
+    if (k === 1) origin = t + jitter;
+    if (h.land(k === 0 ? -1 : t - origin).decoded) cost = DECODE_FRAME_MS;
     if (k > 0) {
       const ms = t + (k % 2 ? jitter : -jitter);
-      now.mockReturnValue(WINDOW_AT + ms);
-      phase.each!(game, ms / PHASE_MS);
+      now.mockReturnValue(WINDOW_AT + ms - origin);
+      phase.each!(game, (ms + rafSkew) / PHASE_MS);
     }
     intervals.push(cost);
     t += cost;
@@ -176,9 +185,12 @@ test('base-music: the fetch, the decode and the play, in ms into the window; the
       const k = intervals.indexOf(DECODE_FRAME_MS);
       const others = Math.max(...intervals.filter((_, i) => i !== k));
       expect(splitMark(intervals, phase.markMs!()), `${name}, jitter ${jitter}`).toEqual({ markMs: DECODE_FRAME_MS, worstOtherMs: others });
-      // The note and the line carry the stamps' own window ms; the play is the first frame (a callback with an `each`) at or after 1900.
+      // The note and the line carry the stamps' own ms after the first frame; the play is the first frame (a callback with an `each`) at or after 1900.
       let playFrom = 0, t = 0;
-      for (let i = 0; i < intervals.length && playFrom === 0; i++, t += intervals[i - 1]!) if (i > 0 && t >= 1900) playFrom = t;
+      for (let i = 0; i < intervals.length; i++) {
+        if (i > 0 && playFrom === 0 && t - intervals[0]! >= 1900) playFrom = t - intervals[0]!;
+        t += intervals[i]!;
+      }
       const note = phase.note!();
       expect(note).toMatch(/^music=on sound=running piece=2 fetched=400ms decoded=1700ms playing=\d+ms$/);
       const playing = Number(/playing=(\d+)ms/.exec(note)![1]);
@@ -407,7 +419,9 @@ test('main.ts holds the run\'s music arm only on the dev server, before startRun
   expect(page).toContain('stamps: (i) => pieces.stamps(i),');
   expect(page).toContain('count: pieces.count,');
   expect(page).toContain('music: hooks');
-  expect(main.match(/benchArmHeld/g)).toHaveLength(4); // the declaration, armMusic, the page's set, and the hook's lift
+  // I1: a start that throws or fails to build leaves no run for runBench to lift the hold, so the page lifts it itself.
+  expect(page).toContain('startRun(bench.BENCH_SLOT, bench.BENCH_SEED);\n  } finally {\n    if (!game) benchArmHeld = false;');
+  expect(main.match(/benchArmHeld/g)).toHaveLength(5); // the declaration, armMusic, the page's set, the hook's lift, and the failed start's release
 });
 
 test('NAMED_SCENES\' scene calls are annotated pure, so a production build drops the scenes (no dev code in the bundle)', () => {
@@ -418,4 +432,113 @@ test('NAMED_SCENES\' scene calls are annotated pure, so a production build drops
   expect(base).not.toContain('never counts the place');
   expect(base).toContain("the piece's fetch, decode");
   expect(bench.slice(0, bench.indexOf('export function basePhase(')).match(/a stopped clock never counts the place/g)).toHaveLength(1);
+});
+
+test('base-music: fetched, decoded and playing are on performance.now() alone, whatever the bench\'s frame clock says', () => {
+  const run = (rafSkew: number) => {
+    const g = baseGame();
+    const h = hooks({ piece: 2, fetchAt: 400, decodeAt: 1700, playAt: 1900 });
+    const phase = setBase(g.game, h.music);
+    playWindow(phase, g, h, () => 1000 / 60, { rafSkew });
+    return phase.note!();
+  };
+  expect(run(0)).toMatch(/^music=on sound=running piece=2 fetched=400ms decoded=1700ms playing=\d+ms$/);
+  // The rAF-based window time off by 750 ms (and by -50): the three times do not move.
+  expect(run(750)).toBe(run(0));
+  expect(run(-50)).toBe(run(0));
+  // The play is read off performance.now() too, not the frame's rAF ms: in the source, `playMs` is set from it.
+  expect(source('dev/bench.ts')).toContain('playMs = performance.now() - startAt;');
+  expect(source('dev/bench.ts')).toContain('startAt = performance.now();');
+});
+
+/**
+ * A run for runBench to run a scene on, with the frame loop stood in for as the game's is: each frame the game's callback
+ * runs first, and asks main.ts's armMusic once the hold is lifted (Game.armMusicLater: until it says it is armed), then
+ * the bench's. `held` is main.ts's benchArmHeld; `loaderArms` counts the loader's own arm, the fetch's start.
+ */
+function benchRun(search: string, loading: Loading, sound: Partial<Sound> = {}) {
+  const h = hooks(loading);
+  const rig = { held: true, loaderArms: 0, settled: false };
+  h.music.arm = () => {
+    h.calls.arm.push(h.state.at);
+    rig.held = false; // main.ts's hook: it clears the flag and does nothing else
+  };
+  let frameMs = 0;
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+    queueMicrotask(() => {
+      frameMs += 1000 / 60;
+      if (!rig.held && !rig.settled) {
+        rig.loaderArms++; // the game's next frame: armMusic -> armWhenReady -> the loader arms
+        rig.settled = true;
+      }
+      cb(frameMs);
+    });
+    return 0;
+  });
+  vi.stubGlobal('location', { search });
+  vi.stubGlobal('document', { createElement: () => ({ style: {} }), body: { append: () => undefined } });
+  const g = baseGame(sound);
+  const game = {
+    ...(g.game as unknown as object),
+    clock: { jumpTo: () => undefined, timePoint: () => ({ day: 1, phase: 'day', t: NOON }) },
+    view: { renderer: { info: { render: { frame: 0, calls: 1, triangles: 1 } }, domElement: { width: 100, height: 100 } }, scene: { getObjectByName: () => undefined } },
+    systems: [], cutscene: { filming: () => false }, night: { husks: [] },
+  } as unknown as Game;
+  const options = {
+    preset: 'low', watch: { t0: 0, tasks: [], observer: null }, music: h.music,
+    effective: () => ({ shadows: 'low', pixelBudget: 2, fpsLimit: 0, dynamicRes: false, grass: 'short' }),
+  } as unknown as BenchOptions;
+  const frames = async (n: number): Promise<void> => {
+    for (let i = 0; i < n; i++) await new Promise((done) => requestAnimationFrame(done));
+  };
+  vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  return { h, rig, game, options, frames };
+}
+const NONE: Loading = { piece: 0, fetchAt: null, decodeAt: null, playAt: null };
+
+test('runBench lifts the music hold however the run ends (I1): a throw in prepareBench, in a scene\'s `set`, or none at all', async () => {
+  // A throw in prepareBench: no scene ever ran, and the hold is lifted once; the game's next frame arms the loader.
+  const a = benchRun('?bench=1&preset=low&scene=base-music', NONE);
+  vi.mocked(completeMission).mockImplementationOnce(() => {
+    throw new Error('prepare failed');
+  });
+  await expect(runBench(a.game, a.options)).rejects.toThrow('prepare failed');
+  expect(a.h.calls.arm).toHaveLength(1);
+  expect(a.rig.held).toBe(false);
+  await a.frames(3);
+  expect(a.rig.loaderArms).toBe(1);
+  // A throw in the scene's `set` (dueNow, with music on), after the start's measure: the same.
+  const b = benchRun('?bench=1&preset=low&scene=base-music', NONE);
+  b.h.music.dueNow = () => {
+    throw new Error('dueNow failed');
+  };
+  await expect(runBench(b.game, b.options)).rejects.toThrow('dueNow failed');
+  expect(b.h.calls.arm).toHaveLength(1); // the finally's: the scene's `each` never ran
+  expect(b.rig.held).toBe(false);
+  await b.frames(3);
+  expect(b.rig.loaderArms).toBe(1);
+});
+
+test('runBench\'s finally after a normal run is harmless: the hold is already lifted, and nothing is armed or fetched twice', async () => {
+  for (const musicEnabled of [true, false]) {
+    const r = benchRun('?bench=1&preset=low&scene=base-music', NONE, { musicEnabled });
+    const phases = await runBench(r.game, r.options);
+    expect(phases.map((p) => p.name)).toEqual(['base-music']);
+    // The scene's `each` lifted the hold in the window's first frame; the finally's arm() lifts it again, a flag already clear.
+    expect(r.h.calls.arm).toHaveLength(2);
+    expect(r.h.calls.dueNow).toHaveLength(musicEnabled ? 1 : 0);
+    expect(r.rig.held).toBe(false);
+    const armsInRun = r.rig.loaderArms;
+    expect(armsInRun).toBe(1); // armed by the game's own next frame after the window's first, once
+    await r.frames(10);
+    expect(r.rig.loaderArms).toBe(1); // and not again after the finally: the game has settled, and asks no more
+  }
+});
+
+test('runBench keeps its checks: it hands the scenes their hooks, then runs them in a function of its own, in a try that always arms', () => {
+  const bench = source('dev/bench.ts');
+  const wrapper = bench.slice(bench.indexOf('export async function runBench('), bench.indexOf('async function runScenes('));
+  expect(wrapper).toContain('setBenchMusic(options.music ?? null);');
+  expect(wrapper).toContain('return await runScenes(game, options);');
+  expect(wrapper).toMatch(/\} finally \{[\s\S]*benchMusic\?\.arm\(\);[\s\S]*\}/);
 });

@@ -1078,9 +1078,14 @@ const BASE_MUSIC_AT: TimePoint = { day: 1, phase: 'day', t: CONFIG.DAY / 2 };
  * frame `each` reads the start state and lifts the hold (BenchMusic.arm), which the game's next frame answers by arming
  * the loader: the arm, the fetch and the decode of one piece fall inside the window, then its steady play.
  * - Each piece's stamps (PieceLoader.stamps) are read every frame: a fetchedAt or decodedAt that was null at the window's
- *   first frame and is set now is kept as ms into the window, converted with the window's start (performance.now() at
- *   that first frame less its own ms), and so is the frame the director's playingPiece goes from null to a piece.
- * - The mark (markMs) is the frame that saw the decode, at gate-out's midpoint (splitMark: see gateOutPhase).
+ *   first frame and is set now is kept as ms into the window, and so is the frame the director's playingPiece goes from
+ *   null to a piece. All three are on one clock, performance.now() (the stamps' own), counted from the window's first
+ *   frame, the one that lifts the hold: about one frame after the bench's own window start, and the play is read at the
+ *   frame that saw it, not at the director's call.
+ * - The mark (markMs) is the frame that saw the decode, at gate-out's midpoint (splitMark: see gateOutPhase), on the
+ *   bench's frame clock (rAF), not on performance.now(). The decode's own continuation task runs between frames, and
+ *   lengthens interval k - 1 (the frame before the one that saw it), so what it costs the main thread can land in
+ *   worstOtherMs, not in the jump row, which is frame k: the director's play and the voice it builds.
  * - The off arm runs the same window and lifts the hold too (the loader arms; music off wants nothing), and never calls
  *   dueNow. The sound is read at the window's first frame and after it: either arm is void unless both are running, and
  *   music on with nothing decoded in the window is void too. No double quote in the verdict (the BENCH line's JSON travels in a log).
@@ -1149,7 +1154,7 @@ export function basePhase(): Phase {
       if (m === null) return;
       const now = progress * PHASE_MS;
       if (seen++ === 0) {
-        startAt = performance.now() - now;
+        startAt = performance.now();
         startState = game.audio.state;
         wasPlaying = m.playing() !== null;
         for (let i = 0; i < m.count; i++) {
@@ -1171,7 +1176,7 @@ export function basePhase(): Phase {
             markAt = (prev2 + prev) / 2; // as gate-out's build: on neither of the callbacks either side, whatever the rounding
           }
         }
-        if (playMs < 0 && !wasPlaying && m.playing() !== null) playMs = now;
+        if (playMs < 0 && !wasPlaying && m.playing() !== null) playMs = performance.now() - startAt;
       }
       prev2 = prev;
       prev = now;
@@ -1311,8 +1316,20 @@ export async function collectCourse(course: Course, stats: FrameStats & { drawn:
  * PHASE_MS (story: over its own course, collectCourse). Logs `BENCH {preset, start, phases, checks, lines}`, shows the
  * same rows on the page (showResult), and returns the scenes.
  */
-export async function runBench(game: Game, { preset, watch, effective, music }: BenchOptions): Promise<PhaseReport[]> {
-  setBenchMusic(music ?? null); // for the scenes that read it
+export async function runBench(game: Game, options: BenchOptions): Promise<PhaseReport[]> {
+  setBenchMusic(options.music ?? null); // for the scenes that read it
+  try {
+    return await runScenes(game, options);
+  } finally {
+    // However the run ended (a throw in prepareBench, measureStart, a scene's `set`, or a scene that never reached its
+    // window's first frame), the page's music hold is lifted: the page's music is never left dead. After a run that did
+    // lift it, the hook only clears a flag that is already clear: it arms nothing itself (main.ts's hook).
+    benchMusic?.arm();
+  }
+}
+
+/** runBench's run of the scenes, apart so that runBench lifts the music hold whatever this does. */
+async function runScenes(game: Game, { preset, watch, effective }: BenchOptions): Promise<PhaseReport[]> {
   prepareBench(game); // before the first frame, which is when the story cues the trailer
   const start = await measureStart(watch, performance.now());
   const phases: PhaseReport[] = [];
