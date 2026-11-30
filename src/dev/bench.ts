@@ -645,8 +645,8 @@ export function mazeNight90Phase(next: () => Promise<number> = nextFrame): Phase
   };
 }
 
-/** The story's scenes the story phase films (C9), in order: the trailer (the shaft), the trap's burn, the core door's socket, then the ending. */
-const STORY_FILMS = ['trailer', 'huskBurns', 'coreDoor', 'ending'] as const satisfies readonly SceneId[];
+/** The story's scenes the story phase films (C9), in order: Found (the opening), the trap's burn, the core door's socket, then the ending. */
+const STORY_FILMS = ['found', 'huskBurns', 'coreDoor', 'ending'] as const satisfies readonly SceneId[];
 type StoryFilm = (typeof STORY_FILMS)[number];
 /** How long a film may take to start, and to run on past its own length, before the story phase notes it and goes on. */
 export const FILM_WAIT_MS = 10_000;
@@ -684,7 +684,7 @@ interface FilmSet {
 /**
  * Where and when the story phase films `id`, as its beat plays it, on the sites dev/shots' views shoot: the clock, the
  * scene's call with the beat's own site, and where the player stands.
- * - The trailer at a New Game's start (continueTime: day 1's afternoon), the player at SPAWN by the hatch.
+ * - Found at a New Game's start (continueTime: day 1's afternoon), the player at SPAWN by the hatch.
  * - The rest at nightfall. The burn staged as husk-burns stages it (shots' burnStage): the trap in the dead end nearest
  *   the north gate, a Husk held in its fire, the player at the scene's eye behind it; its first burn, the one that drops
  *   a core (fire.ts passes `site` then).
@@ -695,7 +695,7 @@ interface FilmSet {
  */
 function filmSet(world: Game['world'], run: Game['run'], id: StoryFilm, { burnStage, partCSite }: Staging): FilmSet {
   switch (id) {
-    case 'trailer':
+    case 'found':
       return { tp: continueTime(0), call: { id }, stand: { x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw } };
     case 'huskBurns': {
       const { trap, husk, eye } = burnStage(wallsAt(world, NIGHTFALL, run));
@@ -770,18 +770,18 @@ const filmNote = (f: FilmAccount): string => `${f.id}=${f.end}${f.why ? `(${f.wh
 
 /**
  * story (C9): four of the story's scenes, filmed in turn through the run's own cutscene player as a player sees them,
- * each from 0 to its end on the frames' real seconds (dev/shots' filmScene, but never held): the trailer (the shaft),
+ * each from 0 to its end on the frames' real seconds (dev/shots' filmScene, but never held): Found (the opening),
  * the trap's burn (huskBurns: its light-up and the burn, a Husk in the fire as husk-burns has it), the core door's
  * socket (coreDoor) and the ending (with no walking column: STORY_LEAVES_OUT).
- * - `set` puts the run where the trailer films, and the bench's settle follows. The course then plays the films, each
+ * - `set` puts the run where Found films, and the bench's settle follows. The course then plays the films, each
  *   one after the first set up (setUp) and settled for SETTLE_MS, untimed, first.
  * - collectCourse times only the frames a film is on screen in (`timing`), and hands each to the film's account
  *   (`timed`): the row's frames are the films' frames, exactly.
  * - The burn's Husk is hidden at the scene's first flash, as the story hides the Husk its cue names (StorySystem's
  *   hideBurnt, at burnHideAt), but a frame later: the bench hears the frame after it is drawn, under the white flash.
  *   It is let go and cleared once its film is over.
- * - While the course runs the story never hears one of these films end (filmScene's rule: it would follow the trailer
- *   with the arrival, and the ending's end ends the run).
+ * - While the course runs the story never hears one of these films end (filmScene's rule: it would follow Found
+ *   with Rook's talk, and the ending's end ends the run).
  * - A film that throws, never starts or never ends is noted, and the course goes on to the next: it never throws
  *   itself, so the bench's earlier rows still print. A film that will not end of itself (stale) is run to its end in the
  *   frame it plays, as filmScene releases its held one: the player's advance is wrapped for that, and only once one has
@@ -1274,7 +1274,7 @@ export interface BenchOptions {
 /**
  * Readies a run that has just been started, before its first frame: the opening and the first night's scene are marked
  * seen, as dev/shots' prepare does, so no story scene films (and no talk holds) over a scene the bench times. The story
- * cues the trailer on the run's first frame, then the arrival and Rook's talk after it, and the first night's scene at
+ * cues Found on the run's first frame, then Rook's talk after it, and the first night's scene at
  * its first night; a mission marked here is never cued. The run is the bench's alone, so there is no undoing it.
  */
 export function prepareBench(game: Game): void {
@@ -1330,7 +1330,7 @@ export async function runBench(game: Game, options: BenchOptions): Promise<Phase
 
 /** runBench's run of the scenes, apart so that runBench lifts the music hold whatever this does. */
 async function runScenes(game: Game, { preset, watch, effective }: BenchOptions): Promise<PhaseReport[]> {
-  prepareBench(game); // before the first frame, which is when the story cues the trailer
+  prepareBench(game); // before the first frame, which is when the story cues Found
   const start = await measureStart(watch, performance.now());
   const phases: PhaseReport[] = [];
   const checks: PhaseCheck[] = [];

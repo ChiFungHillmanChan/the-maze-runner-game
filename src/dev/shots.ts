@@ -167,7 +167,7 @@ export const KEEPS: ReadonlySet<ShotName> = new Set<ShotName>(['wind-talk-a', 'w
  * and filled (coreDoor), story-timber the first beam jammed in a gate (finalStart); all at night but the timber, at dusk.
  * The lit trap is husk-burns (T8_PREVIEWS, at BURN_AT), so it is not shot twice. ending-out has the door behind the camera
  * as the column walks out, ending-back looks back at the grass, ending-sky is the sky after the cut. story-programs is the
- * compile check: shot alone on a fresh page (?only=story-programs), it plays the trailer to SHAFT_AT, each close-up's
+ * compile check: shot alone on a fresh page (?only=story-programs), it plays Found to WAKE_AT, each close-up's
  * scene to its moment, then the ending to ending-sky's, and carries the renderer's program count before its first frame
  * and at its end, as maze-programs does (ShotReading.programs): equal means nothing compiled on the way.
  */
@@ -226,7 +226,7 @@ export const HUSK_FAR_DEPTHS = [30, 34, 36] as const;
 export const HUSK_FAR_VIEWS = ['husk-night-30', 'husk-night-34', 'husk-night-36'] as const satisfies readonly ShotName[];
 
 /**
- * Task 8's previews, before and after its light: the story's dark at night (the arrival's watchers with its lights all
+ * Task 8's previews, before and after its light: the story's dark at night (Found's watchers with its lights all
  * the way down, as story-dark is by day), the trap's burn with its Husk in shot (huskBurns), and EMBER's light as the
  * gates close, on a gate and on a burrow (two frames: no straight run near the Yard sees both on the shots' seed).
  * Appended after NIGHT_TODAY_VIEWS.
@@ -1083,9 +1083,9 @@ const LUMA_H = 54;
 const CROP_MAX = 256;
 /** How long a story scene may take to start and reach its moment before the run is given up on. */
 const SCENE_WAIT_MS = 60_000;
-/** The moment of each story scene shot: the trailer's car halfway up the shaft, the arrival's watchers, the ending's doorway. */
-const SHAFT_AT = 4;
-const DARK_AT = 8;
+/** The moment of each story scene shot: Found's corridor as you wake, its yard and watchers, the ending's doorway. */
+const WAKE_AT = 4;
+const DARK_AT = 14;
 const ENDING_AT = 2.6;
 /** testIntro's seconds on Mara's face from POST_VIEW, and looking down the course from it (story/scenes/act1). */
 const POST_FACE_AT = 5;
@@ -2430,8 +2430,7 @@ async function endingAt(game: Game, at: number): Promise<() => Promise<void>> {
  * A story scene, held still at `at` s (and its lights at `lights`, if given) for its picture, through the run's own
  * cutscene player. While it plays, its frames are asked for at `at` and no further (the frame is a pure function of the
  * scene's time, so it jumps straight there); once the picture is taken it runs to its end in one frame. The story never
- * hears that it ended, so it plays nothing after it (the opening beat would follow the trailer with the arrival, and the
- * arrival with Rook's talk). The player's hooks are put back once it is over.
+ * hears that it ended, so it plays nothing after it (the opening beat would follow Found with Rook's talk). The player's hooks are put back once it is over.
  */
 async function filmScene(game: Game, call: SceneCall, at: number, lights: number | null = null): Promise<() => Promise<void>> {
   const cut = game.cutscene;
@@ -2866,23 +2865,23 @@ function views(): Record<ShotName, View> {
     'corridor-night': withoutPieces(corridor(NIGHT)),
     'corridor-night-lantern': withoutPieces(corridor(NIGHT, true)),
     'hide-night': withoutPieces(hide(NIGHT)),
-    // Inside the lift shaft: the trailer, the car on its way up.
+    // Found's corridor outside the south gate, as you wake (the name kept from the old opening's shaft).
     shaft: async (game) => {
       await jump(game, AFTERNOON);
-      return filmScene(game, { id: 'trailer' }, SHAFT_AT);
+      return filmScene(game, { id: 'found' }, WAKE_AT);
     },
     // A scene in the base by day, its lights all the way down: the story's dark.
     'story-dark': async (game) => {
       await jump(game, AFTERNOON);
-      return filmScene(game, { id: 'arrival' }, DARK_AT, 0);
+      return filmScene(game, { id: 'found' }, DARK_AT, 0);
     },
     // From the open exit door, out over the slope and the dawn sky beyond it.
     ending: (game) => endingAt(game, ENDING_AT),
     // The views Phase 4 needed after the new light (R9-3), all shot before the ending (shotOrder).
-    // The shaft as 'shaft' frames it, at night.
+    // Found's corridor as 'shaft' frames it, at night.
     'shaft-night': async (game) => {
       await jump(game, NIGHT);
-      return filmScene(game, { id: 'trailer' }, SHAFT_AT);
+      return filmScene(game, { id: 'found' }, WAKE_AT);
     },
     // The core loose in a dead end at night, about 4 m ahead.
     'core-prop-night': async (game) => {
@@ -2990,7 +2989,7 @@ function views(): Record<ShotName, View> {
     // Task 8's previews: the story's dark at night, the burn's Husk, EMBER's gate and burrow.
     'story-dark-night': async (game) => {
       await jump(game, NIGHT);
-      return filmScene(game, { id: 'arrival' }, DARK_AT, 0);
+      return filmScene(game, { id: 'found' }, DARK_AT, 0);
     },
     'husk-burns': huskBurns(NIGHT),
     'ember-gate': emberGate(EMBER),
@@ -3078,7 +3077,7 @@ function views(): Record<ShotName, View> {
     'ending-out': (game) => endingAt(game, PART_C_AT['ending-out']),
     'ending-back': (game) => endingAt(game, PART_C_AT['ending-back']),
     'ending-sky': (game) => endingAt(game, PART_C_AT['ending-sky']),
-    // Its compile check: the trailer, each close-up's scene and the ending, each held at its moment and let go before the next.
+    // Its compile check: Found, each close-up's scene and the ending, each held at its moment and let go before the next.
     'story-programs': async (game) => {
       // Shot alone on a fresh page, counted at the run's first frame as maze-programs is (the build's warms are in it).
       await atFirstDraw(game.view, () => {
@@ -3096,7 +3095,7 @@ function views(): Record<ShotName, View> {
       try {
         await play(async () => {
           await jump(game, AFTERNOON);
-          return filmScene(game, { id: 'trailer' }, SHAFT_AT);
+          return filmScene(game, { id: 'found' }, WAKE_AT);
         });
         for (const view of CLOSE_UPS) await play(() => closeUp(game, view));
         await play(() => endingAt(game, PART_C_AT['ending-sky']));

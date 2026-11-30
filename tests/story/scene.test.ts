@@ -26,7 +26,7 @@ const A = anchors();
 const eyeKey = (t: number) => ({ t, eye: { ref: 'player' as const }, look: { ref: 'player' as const, fwd: 4 } });
 
 const scene = (over: Partial<Scene> = {}): Scene => ({
-  id: 'arrival', length: 10, letterbox: false, cast: [], camera: [eyeKey(0)], marks: [], lines: [], cues: [], ...over,
+  id: 'found', length: 10, letterbox: false, cast: [], camera: [eyeKey(0)], marks: [], lines: [], cues: [], ...over,
 });
 
 const inside = (b: { minX: number; maxX: number; minZ: number; maxZ: number }, x: number, z: number) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
@@ -356,8 +356,8 @@ test('checkScene flags: too long, a 201-character line, overlapping lines, an un
   const msgs = (s: Scene, ps: readonly SceneProbe[] = [probe()]) => checkScene(s, ps).join('\n');
   expect(msgs(scene({ length: CONFIG.SCENES.sceneMax + 1 }))).toMatch(/limit/);
   expect(msgs(scene({ length: CONFIG.SCENES.sceneMax }))).toBe('');
-  expect(msgs(scene({ id: 'trailer', length: CONFIG.SCENES.trailerMax + 0.5 }))).toMatch(/limit/);
-  expect(msgs(scene({ id: 'trailer', length: CONFIG.SCENES.trailerMax }))).toBe('');
+  // Found has no limit of its own now (the trailer's went with it): the scenes' one.
+  expect(msgs(scene({ id: 'found', length: CONFIG.SCENES.trailerMax + 0.5 }))).toBe('');
   expect(msgs(scene({ id: 'gate3', length: CONFIG.SCENES.gateMax + 0.5 }))).toMatch(/limit/);
   expect(msgs(scene({ id: 'gate3', length: CONFIG.SCENES.gateMax }))).toBe('');
 
@@ -492,7 +492,7 @@ test('scene.ts never imports the scenes, and the table is whole whichever act fi
     const owned = Object.values(act).flatMap((table) => Object.keys(table));
     expect(owned.every((id) => id in index.SCENES), first).toBe(true);
     for (const id of Object.keys(index.SCENES)) expect(index.sceneFor(id as never), `${first}: ${id}`).toBe(index.SCENES[id as keyof typeof index.SCENES]);
-    expect(index.sceneFor('arrival').id).toBe('arrival');
-    expect(format.checkScene(index.sceneFor('arrival'), [probe()]), first).toEqual([]);
+    expect(index.sceneFor('found').id).toBe('found');
+    expect(format.checkScene(index.sceneFor('found'), [probe()]), first).toEqual([]);
   }
 });

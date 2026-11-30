@@ -417,7 +417,7 @@ export interface SceneProbe {
 }
 
 const lengthLimit = (s: Scene): number =>
-  s.id === 'trailer' ? CONFIG.SCENES.trailerMax : (GATE_SCENES as readonly SceneId[]).includes(s.id) ? CONFIG.SCENES.gateMax : CONFIG.SCENES.sceneMax;
+  (GATE_SCENES as readonly SceneId[]).includes(s.id) ? CONFIG.SCENES.gateMax : CONFIG.SCENES.sceneMax;
 
 const clip = (text: string): string => (text.length > 40 ? `${text.slice(0, 40)}...` : text);
 

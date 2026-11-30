@@ -269,7 +269,7 @@ test("story inputs from a frame, Phase 3's slams and test results among them, re
   expect(r.system.use({ kind: 'story', use: 'cache', prompt: 'Settle Ivo in the cache', verb: 'Settle' })).toBe(true);
   expect(r.system.use({ kind: 'talk', npc: 'rook' })).toBe(false); // not the story's
   r.crowd.onStory!('pell', [], ['board']);
-  r.cutscene.start('arrival');
+  r.cutscene.start('found');
   r.cutscene.end();
   r.system.onClock({ type: 'phase', phase: 'dusk', day: 2 });
   expect(p.heard).toHaveLength(1); // nothing ran in between: they wait for the step
@@ -281,7 +281,7 @@ test("story inputs from a frame, Phase 3's slams and test results among them, re
     { kind: 'test', e: { kind: 'fail', reason: 'dropped', seconds: 9 } },
     { kind: 'use', use: 'cache' },
     { kind: 'signal', signal: 'board', npc: 'pell' },
-    { kind: 'sceneDone', id: 'arrival', skipped: false },
+    { kind: 'sceneDone', id: 'found', skipped: false },
     { kind: 'clock', e: { type: 'phase', phase: 'dusk', day: 2 } },
   ]);
   r.step();
@@ -716,7 +716,7 @@ test('a name entry asked for during a talk or a scene waits, and opens once neit
   expect(r.names.suggestion).toBe('Robin');
   r.names.type('Sable');
   // A scene up.
-  r.cutscene.playing = 'arrival';
+  r.cutscene.playing = 'found';
   p.cues.push([{ kind: 'nameEntry', suggestion: 'Sam' }]);
   r.step();
   expect(r.names.opened).toBe(2);
@@ -753,7 +753,7 @@ test('an old save that passed the test unnamed is asked for a name once, at the 
   r.step();
   r.ui.blackout.active = false;
   expect(r.names.opened).toBe(0); // a menu or a fade up
-  r.cutscene.playing = 'arrival';
+  r.cutscene.playing = 'found';
   r.step();
   r.cutscene.end();
   expect(r.crowd.talkTo('rook')).toBe(true);

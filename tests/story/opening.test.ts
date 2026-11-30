@@ -1,29 +1,26 @@
 import { expect, test } from 'vitest';
-import * as THREE from 'three';
 import { CONFIG } from '../../src/config';
-import { storyCage } from '../../src/game/cutscene';
-import { CageView } from '../../src/render/base';
-import { BASE_PROPS, BASE_SOLIDS, SPAWN } from '../../src/core/baseLayout';
+import { BASE_SOLIDS, SPAWN } from '../../src/core/baseLayout';
+import { worldToCell } from '../../src/core/grid';
 import { buildLayout } from '../../src/core/layout';
+import { isYard } from '../../src/core/sectors';
 import { edgeBox } from '../../src/core/wallBoxes';
 import { CAST, type NpcId } from '../../src/people/cast';
-import { SHAFT_DEPTH } from '../../src/render/shaft';
 import { placeSpot } from '../../src/people/places';
 import type { NpcPose } from '../../src/people/routine';
 import { hasFlag, livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
 import { becomeRunner, newRunner } from '../../src/people/runner';
 import type { StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { runBeats } from '../../src/story/beats';
-import { TOUR_AGAIN_LINE, TOUR_AGAIN_REACH, TOUR_DONE, makeOpeningBeats } from '../../src/story/beats/opening';
+import { TOUR_AGAIN_LINE, TOUR_AGAIN_REACH, TOUR_DONE, WATCHERS, makeOpeningBeats } from '../../src/story/beats/opening';
 import { F, mission } from '../../src/story/ids';
 import { missionStatus } from '../../src/story/missions';
-import { checkScene, sceneEnd, sceneFrame, type AnchorCtx, type Scene, type SceneProbe } from '../../src/story/scene';
+import { checkScene, sceneEnd, sceneFrame, type AnchorCtx, type SceneProbe } from '../../src/story/scene';
 import { OPENING_SCENES } from '../../src/story/scenes/opening';
 import { migrateStory, newStory } from '../../src/story/state';
 import { TOUR_STOPS } from '../../src/story/tour';
 
 const { ESCORT } = CONFIG;
-const HATCH = BASE_PROPS.find((p) => p.id === 'cage')!;
 
 // The opening's beats read the day, the people block, the player and Rook's pose, so that is all the context holds.
 const pose = (id: NpcId, x: number, z: number): NpcPose => ({ id, x, z, yaw: 0, gait: 'still', activity: 'idle', place: 'cage', onStage: true });
@@ -44,18 +41,18 @@ const ctxOf = (r: Rig, dt = 1): StoryCtx =>
   }) as unknown as StoryCtx;
 const step = (beats: ReturnType<typeof makeOpeningBeats>, r: Rig, inputs: StoryInput[] = [], dt = 1) => runBeats(beats, ctxOf(r, dt), inputs);
 const kinds = (cues: readonly StoryCue[]) => cues.map((c) => (c.kind === 'scene' ? `scene:${c.id}` : c.kind === 'talk' ? `talk:${c.npc}` : c.kind));
-const sceneDone = (id: 'trailer' | 'arrival', skipped = false): StoryInput => ({ kind: 'sceneDone', id, skipped });
+const sceneDone = (skipped = false): StoryInput => ({ kind: 'sceneDone', id: 'found', skipped });
 
-test('a New Game plays the trailer, then arrival, then opens Rook\'s talk', () => {
+test("a New Game plays Found, then opens Rook's talk; the dusk count he tells of marks the arrival done", () => {
   const beats = makeOpeningBeats();
   const r = rig();
-  expect(kinds(step(beats, r).cues)).toEqual(['scene:trailer']);
+  const first = step(beats, r).cues;
+  expect(first).toEqual([{ kind: 'scene', id: 'found', site: { crowd: WATCHERS } }]);
   expect(kinds(step(beats, r).cues)).toEqual([]); // asked once, not every frame
   expect(hasFlag(r.people, mission('trailer'))).toBe(false);
-  expect(kinds(step(beats, r, [sceneDone('trailer')]).cues)).toEqual(['scene:arrival']);
+  expect(kinds(step(beats, r, [sceneDone()]).cues)).toEqual(['talk:rook']);
   expect(hasFlag(r.people, mission('trailer'))).toBe(true);
-  expect(kinds(step(beats, r, [sceneDone('arrival')]).cues)).toEqual(['talk:rook']);
-  // The arrival is done once Rook has given the rules, and not before.
+  // The arrival is done once Rook has told of the dusk count (the flag keeps its old name), and not before.
   expect(hasFlag(r.people, mission('arrival'))).toBe(false);
   setFlag(r.people, F.rules, 1);
   step(beats, r);
@@ -63,33 +60,27 @@ test('a New Game plays the trailer, then arrival, then opens Rook\'s talk', () =
   expect(missionStatus('place', r.people.story.flags, 1)).toBe('open');
 });
 
-test('the arrival names the people who watch: everyone who is in the base on day 1, and not Rook or the arrivals to come', () => {
-  const r = rig();
-  const arrival = step(makeOpeningBeats(), r, [sceneDone('trailer')]).cues[0];
-  if (arrival.kind !== 'scene' || !arrival.site?.crowd) throw new Error('the arrival cue names no crowd');
-  const crowd = arrival.site.crowd;
-  expect(crowd.length).toBeGreaterThanOrEqual(8);
-  expect(new Set(crowd).size).toBe(crowd.length);
-  expect(crowd).not.toContain('rook');
-  for (const d of CAST) if (d.arrivesOn !== undefined) expect(crowd, d.id).not.toContain(d.id);
-  const scene = OPENING_SCENES.arrival!;
-  for (const c of scene.cast) expect(crowd, `${c.who} is in the cast and the crowd`).not.toContain(c.who);
+test("Found's crowd is the watchers: everyone in the base on day 1, not in its cast, and no newcomer", () => {
+  expect(WATCHERS.length).toBeGreaterThanOrEqual(8);
+  expect(new Set(WATCHERS).size).toBe(WATCHERS.length);
+  for (const id of ['rook', 'kit', 'mara', 'cass', 'tove', 'arlo'] as const) expect(WATCHERS, id).not.toContain(id);
+  for (const d of CAST) if (d.arrivesOn !== undefined) expect(WATCHERS, d.id).not.toContain(d.id);
+  for (const c of found.cast) expect(WATCHERS, `${c.who} is in the cast and the crowd`).not.toContain(c.who);
+  // Everyone else who is there on day 1 watches.
+  const cast = found.cast.map((c) => c.who);
+  expect([...WATCHERS].sort()).toEqual(CAST.filter((d) => d.arrivesOn === undefined && !cast.includes(d.id)).map((d) => d.id).sort());
 });
 
-test('skipping the trailer gives the same state as watching it', () => {
-  const run = (skipTrailer: boolean, skipArrival: boolean) => {
+test('skipping Found gives the same state as watching it', () => {
+  const run = (skip: boolean) => {
     const beats = makeOpeningBeats();
     const r = rig();
-    const cues = [
-      step(beats, r).cues, step(beats, r, [sceneDone('trailer', skipTrailer)]).cues, step(beats, r, [sceneDone('arrival', skipArrival)]).cues,
-    ];
+    const cues = [step(beats, r).cues, step(beats, r, [sceneDone(skip)]).cues];
     return { flags: { ...r.people.story.flags }, cues: cues.map(kinds) };
   };
-  // Watching it does the whole opening: the trailer is marked, the arrival follows, then Rook's talk.
-  const watched = run(false, false);
-  expect(watched).toEqual({ flags: { [mission('trailer')]: 1 }, cues: [['scene:trailer'], ['scene:arrival'], ['talk:rook']] });
-  // And skipping either scene, or both, gives exactly that.
-  for (const [skipTrailer, skipArrival] of [[true, false], [false, true], [true, true]]) expect(run(skipTrailer, skipArrival), `${skipTrailer} ${skipArrival}`).toEqual(watched);
+  const watched = run(false);
+  expect(watched).toEqual({ flags: { [mission('trailer')]: 1 }, cues: [['scene:found'], ['talk:rook']] });
+  expect(run(true)).toEqual(watched);
 });
 
 test('a save past cycle 0 plays no opening', () => {
@@ -101,223 +92,109 @@ test('a save past cycle 0 plays no opening', () => {
   expect(step(beats, r, [{ kind: 'dawn', cycle: 3 }]).cues).toEqual([]);
   // Nor does a later day with no marks at all: only day 1 opens the story.
   expect(step(makeOpeningBeats(), rig({ day: 2 })).cues).toEqual([]);
-  // A day-1 save taken after the trailer (no trailer flag lost) does not replay it either.
+  // A day-1 save taken after Found does not replay it either.
   const watched = rig();
   setFlag(watched.people, mission('trailer'), 1);
   setFlag(watched.people, mission('arrival'), 1);
   expect(step(makeOpeningBeats(), watched).cues).toEqual([]);
 });
 
-// --- The scenes ------------------------------------------------------------------------------------------------------
+// --- The scene -------------------------------------------------------------------------------------------------------
 
-const crowdOf = (): readonly NpcId[] => {
-  const cue = step(makeOpeningBeats(), rig(), [sceneDone('trailer')]).cues[0];
-  if (cue.kind !== 'scene' || !cue.site?.crowd) throw new Error('no crowd');
-  return cue.site.crowd;
-};
+const found = OPENING_SCENES.found!;
 const anchorsOf = (site: AnchorCtx['site'] = {}): AnchorCtx => ({
   player: { ...SPAWN }, npc: () => ({ ...SPAWN }), place: (p, slot) => placeSpot(p, slot), site,
 });
 const inside = (b: { minX: number; maxX: number; minZ: number; maxZ: number }, x: number, z: number) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
+/** A seed's walls as boxes: its fixed ones, or with `all` every wall the maze starts with, the shifting ones up too. */
+const wallBoxes = (seed: number, all = false) => {
+  const layout = buildLayout(seed);
+  return Array.from(all ? layout.base.walls : layout.fixed).flatMap((w, e) => (w ? [edgeBox(e)] : []));
+};
 const probeFor = (seed: number, site: AnchorCtx['site']): SceneProbe => {
-  const walls = Array.from(buildLayout(seed).fixed).flatMap((w, e) => (w ? [edgeBox(e)] : []));
+  const walls = wallBoxes(seed);
   return { anchors: anchorsOf(site), blocked: (x, z) => BASE_SOLIDS.some((b) => inside(b, x, z)) || walls.some((b) => inside(b, x, z)) };
 };
-const trailer = OPENING_SCENES.trailer!, arrival = OPENING_SCENES.arrival!;
+const A = anchorsOf({ crowd: [...WATCHERS] });
+/** When Found cuts from the corridor to the yard: its one cut key. */
+const CUT = found.camera.find((k) => k.cut)!.t;
 
-test('both scenes pass checkScene for the anchors of seeds 1..5', () => {
-  const site = { crowd: [...crowdOf()] };
-  for (const s of [trailer, arrival]) {
-    expect(s.id === 'trailer' || s.id === 'arrival').toBe(true);
-    expect(checkScene(s, [1, 2, 3, 4, 5].map((seed) => probeFor(seed, s.id === 'arrival' ? site : {})))).toEqual([]);
-  }
+test("Found's lines, in order: you wake, Cass and Mara find you, the watchers, and Rook", () => {
+  expect(found.lines.map((l) => [l.who, l.text])).toEqual([
+    ['you', 'Stone. Roots in the stone.'],
+    ['you', 'Where is this? How did I get here?'],
+    ['cass', 'Mara! Here, by the wall!'],
+    ['mara', 'Another one. Can you stand? Slowly.'],
+    ['mara', "Don't look back at it. The gate's just there."],
+    ['you', 'So many of them. All watching.'],
+    ['kit', 'Found in the maze, like the rest of us.'],
+    ['rook', "Easy. You're all right. I'm Rook."],
+  ]);
+  expect(found.cast.map((c) => c.who)).toEqual(['cass', 'mara', 'rook', 'kit']);
 });
 
-test('the trailer is at most 10 s and its cage hatch is open at its end', () => {
-  expect(trailer.length).toBeLessThanOrEqual(CONFIG.SCENES.trailerMax);
-  expect(trailer.letterbox).toBe(true);
-  const A = anchorsOf();
-  const hatch = (t: number) => sceneFrame(trailer, t, A).props.find((p) => p.id === 'cage')?.state;
-  expect(hatch(0)).toBe('shut');
-  expect(hatch(trailer.length)).toBe('open');
-  // It starts black, with the breathing and the chains heard on the way, and ends on black: the hand-back is under it.
-  expect(sceneFrame(trailer, 0, A).fade).toBe(1);
-  expect(sceneFrame(trailer, trailer.length, A).fade).toBe(1);
-  const sounds = trailer.cues.flatMap((c) => (c.kind === 'sound' ? [c.id] : []));
-  expect(sounds).toEqual(expect.arrayContaining(['chains', 'breath', 'cageLift']));
-  // The camera's last frame is at the standing eye in the cage, in the light, before the black comes down.
-  const cam = sceneFrame(trailer, trailer.length, A).cam;
-  expect(cam.y).toBeCloseTo(CONFIG.PLAYER.eye);
-  expect(Math.abs(cam.x - HATCH.x)).toBeLessThan(HATCH.w / 2);
-  expect(Math.abs(cam.z - HATCH.z)).toBeLessThan(HATCH.d / 2);
-  const dark = trailer.cues.filter((c) => c.kind === 'fade' && c.to === 1 && c.t > 0).map((c) => c.t);
-  expect(dark.length).toBeGreaterThan(0);
-  expect(sceneFrame(trailer, Math.min(...dark) - 0.1, A).fade).toBe(0);
-  // The camera looks up from the cage floor, at the bottom of the shaft (render's depth), and the light flickers as it rises.
-  const start = sceneFrame(trailer, 0, A).cam.y;
-  expect(start).toBeGreaterThan(-SHAFT_DEPTH);
-  expect(start).toBeLessThan(-SHAFT_DEPTH + CONFIG.PLAYER.eye);
-  const levels = Array.from({ length: 80 }, (_, i) => sceneFrame(trailer, 1.8 + i * 0.07, A).lights);
-  expect(Math.max(...levels) - Math.min(...levels)).toBeGreaterThan(0.3);
+test('Found is letterboxed, at most 26 s, and has no shaft, cage, chains, hatch or lift', () => {
+  expect(found.letterbox).toBe(true);
+  expect(found.length).toBeLessThanOrEqual(26);
+  expect(found.cues.filter((c) => c.kind === 'prop' && (c.id === 'shaft' || c.id === 'cage'))).toEqual([]);
+  expect(found.cues.filter((c) => c.kind === 'sound' && ['chains', 'hatch', 'cageLift'].includes(c.id))).toEqual([]);
 });
 
-test('the trailer hands the player back outside every solid, the hatch\'s own box included', () => {
-  const end = sceneEnd(trailer, anchorsOf());
-  expect(BASE_SOLIDS.filter((b) => inside(b, end.x, end.z))).toEqual([]);
-  // And not inside a wall of any of the first seeds' mazes either.
-  for (const seed of [1, 2, 3, 4, 5]) expect(probeFor(seed, {}).blocked(end.x, end.z), `seed ${seed}`).toBe(false);
+test('Found passes checkScene for the anchors of seeds 1..5', () => {
+  expect(checkScene(found, [1, 2, 3, 4, 5].map((seed) => probeFor(seed, { crowd: [...WATCHERS] })))).toEqual([]);
 });
 
-/** The height of the cage's floor at lift `lift`, from CageView itself (the hatch shut, as the trailer has it while the car rises). */
-const carFloor = (() => {
-  const v = new CageView();
-  const car = v.getObjectByName('cageCar')!;
-  return (lift: number): number => {
-    v.storyPose(lift, 0);
-    v.updateMatrixWorld(true);
-    return new THREE.Box3().setFromObject(car).min.y;
-  };
-})();
-
-test('the trailer\'s eye rides up with the car: from the moment it starts to rise it stays at least 1 m above the car\'s floor', () => {
-  const A = anchorsOf();
-  const rise = trailer.cues.find((c) => c.kind === 'prop' && c.id === 'cage' && c.state === 'rising')!.t;
-  let lowest = Infinity;
-  for (let t = rise; t <= trailer.length; t += 0.05) {
-    const lift = storyCage(trailer, t)!.lift;
-    lowest = Math.min(lowest, sceneFrame(trailer, t, A).cam.y - carFloor(lift));
-  }
-  expect(lowest).toBeGreaterThanOrEqual(1);
-  // And the car is still while the eye stands up from the floor before it, so the eye never sinks under it.
-  for (let t = 0; t < rise; t += 0.05) expect(storyCage(trailer, t)!.lift).toBe(0);
-});
-
-test('the trailer\'s car never rises into leaves that are not fully open: its top stays under them until the hatch has finished sliding', () => {
-  const v = new CageView();
-  const car = v.getObjectByName('cageCar')!, leaves = v.getObjectByName('cageLeaves')!;
-  // The leaves' underside, read with them shut.
-  v.storyPose(1, 0);
-  v.updateMatrixWorld(true);
-  const underside = new THREE.Box3().setFromObject(leaves, true).min.y;
-  const carTop = (lift: number): number => {
-    v.storyPose(lift, 0);
-    v.updateMatrixWorld(true);
-    return new THREE.Box3().setFromObject(car).max.y;
-  };
-  const openCue = trailer.cues.find((c) => c.kind === 'prop' && c.id === 'cage' && c.state === 'open')!;
-  let reached = Infinity, parted = Infinity;
-  for (let t = 0; t <= trailer.length; t += 0.05) {
-    const { lift, hatch } = storyCage(trailer, t)!;
-    if (carTop(lift) > underside) {
-      reached = Math.min(reached, t);
-      expect(hatch, `the car's top is above the leaves at t ${t.toFixed(2)} s with the hatch ${hatch.toFixed(2)} open`).toBe(1);
-    }
-    if (hatch >= 1) parted = Math.min(parted, t);
-  }
-  // The car does reach them in the trailer, and by then the hatch is open: that is not a vacuous pass.
-  expect(reached).toBeLessThan(trailer.length);
-  expect(parted).toBeLessThanOrEqual(reached);
-  // The lamp's flicker never dims the sky once its light has come: no level below 1 is set after the leaves are apart.
-  const apart = openCue.t + CONFIG.CAGE.hatch;
-  expect(trailer.cues.filter((c) => c.kind === 'lights' && c.t > apart && c.level < 1)).toEqual([]);
-  // And the hatch's open cue slides from its own time, the car still rising.
-  expect(storyCage(trailer, openCue.t)!.lift).toBeLessThan(1);
-  expect(storyCage(trailer, apart)!.hatch).toBe(1);
-});
-
-test('the arrival is about 25 s, with no one at the rim: the hatch is open and the player is handed back south of it', () => {
-  expect(arrival.length).toBeGreaterThanOrEqual(22);
-  expect(arrival.length).toBeLessThanOrEqual(28);
-  expect(arrival.letterbox).toBe(true);
-  const A = anchorsOf({ crowd: [...crowdOf()] });
-  expect(sceneFrame(arrival, 0, A).props.find((p) => p.id === 'cage')?.state).toBe('open');
-  // The player is handed back at SPAWN, looking toward the crowd (west of the hatch), as the camera's last key says.
-  const end = sceneEnd(arrival, A);
-  expect(Math.hypot(end.x - SPAWN.x, end.z - SPAWN.z)).toBeLessThan(0.05);
+test('Found hands the player back at SPAWN, facing the watchers', () => {
+  const end = sceneEnd(found, A);
+  expect(Math.hypot(end.x - SPAWN.x, end.z - SPAWN.z)).toBeLessThan(0.5);
+  // The watchers stand west of SPAWN: forward is (sin yaw, -cos yaw).
   expect(Math.sin(end.yaw)).toBeLessThan(-0.9);
+  const crowd = sceneFrame(found, found.length, A).actors.filter((a) => WATCHERS.includes(a.who));
+  expect(crowd.length).toBe(WATCHERS.length);
+  for (const a of crowd) expect(a.x, a.who).toBeLessThan(end.x - 10);
 });
 
-/** Who stands within 20 m of the cage while the hatch opens: the whole trailer, and the arrival until the camera has climbed clear of the cage. */
-function facesAtHatch(s: Scene, A: AnchorCtx): { until: number; frames: number; faces: string[] } {
-  let until = s.length;
-  if (s.id === 'arrival') {
-    for (let t = 0; t <= s.length; t += 0.25) {
-      const cam = sceneFrame(s, t, A).cam;
-      if (Math.hypot(cam.x - HATCH.x, cam.z - HATCH.z) > HATCH.w / 2 + 0.5) { until = t; break; }
+test("the corridor: you wake in the maze cell outside the south gate, low, and the eye is never in a wall, whatever the seed's walls", () => {
+  const gate = placeSpot('outS', 0), cell = worldToCell(gate.x, gate.z);
+  expect(isYard(cell)).toBe(false);
+  const start = sceneFrame(found, 0, A).cam;
+  expect(worldToCell(start.x, start.z)).toBe(cell);
+  expect(start.y).toBeLessThan(0.5);
+  // Starts black, and the eyes open.
+  expect(sceneFrame(found, 0, A).fade).toBe(1);
+  expect(sceneFrame(found, 3, A).fade).toBe(0);
+  for (let seed = 1; seed <= 20; seed++) {
+    const walls = wallBoxes(seed, true);
+    for (let t = 0; t < CUT; t += 0.1) {
+      const cam = sceneFrame(found, t, A).cam;
+      expect(walls.some((b) => inside(b, cam.x, cam.z)), `seed ${seed} at ${t.toFixed(1)} s`).toBe(false);
+      expect(worldToCell(cam.x, cam.z) === cell || isYard(worldToCell(cam.x, cam.z)), `seed ${seed} at ${t.toFixed(1)} s`).toBe(true);
     }
   }
-  const faces: string[] = [];
-  let frames = 0;
-  for (let t = 0; t <= until; t += 0.25) {
-    for (const a of sceneFrame(s, t, A).actors) {
-      frames++;
-      if (Math.hypot(a.x - HATCH.x, a.z - HATCH.z) < 20) faces.push(`${a.who} at ${t}`);
-    }
+  // Cass and Mara stand by you in the corridor, then by your side in the yard, the move hidden under the black.
+  for (const who of ['cass', 'mara'] as const) {
+    const at = (t: number) => sceneFrame(found, t, A).actors.find((a) => a.who === who)!;
+    expect(worldToCell(at(CUT - 2).x, at(CUT - 2).z), who).toBe(cell);
+    expect(Math.hypot(at(CUT).x - SPAWN.x, at(CUT).z - SPAWN.z), who).toBeLessThan(2.5);
   }
-  return { until, frames, faces };
-}
+  const moved = found.marks.filter((m) => m.speed !== undefined && m.speed > 10);
+  expect(moved.map((m) => m.who).sort()).toEqual(['cass', 'mara']);
+  for (const m of moved) expect(sceneFrame(found, m.t, A).fade, m.who).toBe(1);
+});
 
-test('no faces at the hatch: while the hatch opens every actor is 20 m or more from the cage', () => {
-  const A = anchorsOf({ crowd: [...crowdOf()] });
-  const rimAt = { ref: { place: 'cage' as const, slot: 0 }, fwd: 1 };
-  // The check is not vacuous: it sees the people (the arrival's watchers all stand through the climb) and the climb takes seconds.
-  const seen = facesAtHatch(arrival, A);
-  expect(seen.until).toBeGreaterThan(3);
-  expect(seen.until).toBeLessThan(arrival.length / 2);
-  expect(seen.frames).toBeGreaterThanOrEqual(crowdOf().length * 10);
-  expect(seen.faces).toEqual([]);
-  expect(facesAtHatch(trailer, A).faces).toEqual([]);
-  // And it catches the defect it names: Rook or a crowd member at the rim, in either scene.
-  const rookAtRim: Scene = { ...arrival, cast: arrival.cast.map((c) => (c.who === 'rook' ? { ...c, at: rimAt } : c)) };
-  expect(facesAtHatch(rookAtRim, A).faces.length).toBeGreaterThan(0);
-  const crowdAtRim: Scene = { ...arrival, crowd: { ...arrival.crowd!, at: rimAt } };
-  expect(facesAtHatch(crowdAtRim, A).faces.length).toBeGreaterThan(0);
-  const faceInTrailer: Scene = { ...trailer, cast: [{ who: 'rook', at: rimAt }] };
-  expect(facesAtHatch(faceInTrailer, A).faces.length).toBeGreaterThan(0);
-  // Rook is the one who comes: he starts among the watchers and ends beside the player, never at the rim.
-  const rook = (t: number) => sceneFrame(arrival, t, A).actors.find((a) => a.who === 'rook')!;
-  const from = rook(0), to = rook(arrival.length);
-  expect(Math.hypot(from.x - HATCH.x, from.z - HATCH.z)).toBeGreaterThanOrEqual(20);
-  const at = sceneEnd(arrival, A);
-  expect(Math.hypot(to.x - at.x, to.z - at.z)).toBeLessThan(3);
-  expect(Math.hypot(to.x - at.x, to.z - at.z)).toBeGreaterThan(1);
-  // He has arrived, and is talking, by the time he speaks.
-  const speaks = arrival.lines.find((l) => l.who === 'rook')!.t;
+test('Rook walks over from the watchers and is there, talking, when he speaks', () => {
+  const rook = (t: number) => sceneFrame(found, t, A).actors.find((a) => a.who === 'rook')!;
+  const from = rook(0), to = rook(found.length), end = sceneEnd(found, A);
+  expect(Math.hypot(from.x - end.x, from.z - end.z)).toBeGreaterThan(10);
+  expect(Math.hypot(to.x - end.x, to.z - end.z)).toBeLessThan(3);
+  expect(Math.hypot(to.x - end.x, to.z - end.z)).toBeGreaterThan(1);
+  const speaks = found.lines.find((l) => l.who === 'rook')!.t;
   expect(rook(speaks)).toMatchObject({ x: to.x, z: to.z, motion: 'talk' });
-  // He puts his tool down before he walks, and the crowd stands still while he does.
-  expect(rook(arrival.marks.find((m) => m.who === 'rook' && !m.to)!.t + 0.1).motion).toBe('pickUp');
-  const mid = rook(arrival.length / 2 + 2);
-  expect(mid.motion).toBe('walk');
-  const crowdAt = (t: number) => sceneFrame(arrival, t, A).actors.filter((a) => crowdOf().includes(a.who));
-  expect(crowdAt(4)).toEqual(crowdAt(20));
+  expect(rook(found.lines.find((l) => l.who === 'kit')!.t).motion).toBe('walk');
 });
 
-/** What is wrong with a scene's talk if it is a welcome speech: more than Rook's one line to the player, a long speech by anyone, or a welcome in the words. */
-function welcomeFaults(s: Scene): string[] {
-  const faults: string[] = [];
-  const said = s.lines.filter((l) => l.who !== null && l.who !== 'you');
-  const rook = said.filter((l) => l.who === 'rook'), others = said.filter((l) => l.who !== 'rook');
-  if (rook.length > 1) faults.push('Rook speaks more than once');
-  if (rook.some((l) => l.text.length >= 60)) faults.push('Rook makes a speech');
-  if (others.length > 2) faults.push(`${others.length} watchers speak`);
-  if (others.some((l) => l.text.length > 40)) faults.push('a watcher makes a speech');
-  if (others.reduce((n, l) => n + l.text.length, 0) > 60) faults.push('the watchers say too much between them');
-  if (s.lines.some((l) => l.text.length >= 70)) faults.push('a long line');
-  const all = s.lines.map((l) => l.text).join(' ');
-  if (/welcome|glad (you|to)|our home|everyone|all of us|rules?\b|maze|husk|safe here/i.test(all)) faults.push('the words of a welcome');
-  return faults;
-}
-
-test('the arrival has no welcome speech: Rook is the only one who speaks to the player, in one short line', () => {
-  expect(arrival.lines.filter((l) => l.who === 'rook')).toHaveLength(1);
-  expect(welcomeFaults(arrival)).toEqual([]);
-  expect(welcomeFaults(trailer)).toEqual([]);
-  // The check catches each way to write one.
-  const speech = (who: 'mara' | 'rook', text: string): Scene => ({ ...arrival, lines: [...arrival.lines, { t: 0, who, text }] });
-  expect(welcomeFaults(speech('mara', 'Welcome to our home. We are all so glad you came, and we will look after you.'))).not.toEqual([]);
-  expect(welcomeFaults(speech('rook', 'Hello.'))).not.toEqual([]);
-  expect(welcomeFaults({ ...arrival, lines: arrival.lines.map((l) => (l.who === 'rook' ? { ...l, text: "Welcome. I'm Rook." } : l)) })).not.toEqual([]);
-  expect(welcomeFaults({ ...arrival, lines: [...arrival.lines, { t: 0, who: 'kit', text: 'Look.' }, { t: 0, who: 'fen', text: 'Hush.' }] })).not.toEqual([]);
+test("the tour's Chart House line names the wayfinders", () => {
+  expect(TOUR_STOPS[3].line).toBe('The Chart House. Pell keeps the maps there, and the wayfinders bring them back.');
 });
 
 // --- The tour --------------------------------------------------------------------------------------------------------

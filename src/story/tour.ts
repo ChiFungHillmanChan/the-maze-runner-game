@@ -17,7 +17,7 @@ export const TOUR_STOPS: readonly TourStop[] = [
   { place: 'cookhouse', slot: 0, line: 'The cookhouse. Two meals a day, and Tamsin counts the bowls. Eat what you are given.' },
   { place: 'fields', slot: 0, line: 'The fields. Seed is short, so everyone digs. You will too.' },
   { place: 'healer', slot: 0, line: "Juno's house. Hurt or sick, you come here first. Don't wait it out." },
-  { place: 'chartHouse', slot: 0, line: 'The Chart House. Pell keeps the maps there, and the runners bring them back.' },
+  { place: 'chartHouse', slot: 0, line: 'The Chart House. Pell keeps the maps there, and the wayfinders bring them back.' },
   { place: 'campfire', slot: 0, line: 'And the fire. Most nights we sit round it. You can too.' },
 ];
 
