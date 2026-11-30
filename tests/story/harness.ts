@@ -8,7 +8,7 @@ import { isYard } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld, type World } from '../../src/core/world';
 import { canSleep } from '../../src/game/interact';
-import { continueTime, dawnCrossed, dawnSave, finalSave, startSave } from '../../src/game/runFlow';
+import { continueTime, dawnCrossed, dawnSave, startSave } from '../../src/game/runFlow';
 import { npcDef, type NpcId } from '../../src/people/cast';
 import { historyOf } from '../../src/people/history';
 import { absentAt, isAlive } from '../../src/people/lives';
@@ -86,7 +86,7 @@ export class StoryRig {
   husks: HuskView[] = [];
   /** The browser's endings book the beats read (StoryCtx.book) and GameHooks.book hands the missions whose needs name an ending: empty unless a test fills it. */
   book: EndingsBook = {};
-  /** The save a death reloads: the latest dawn's, or the final run's from its start. */
+  /** The save a death reloads: the latest dawn's (stage 6 writes no dusk save). */
   latest!: SaveData;
   /** The scenes cued and the missions done, in order, over the rig's whole life (a reload drops the missions it undoes). */
   readonly scenes: SceneId[] = [];
@@ -332,7 +332,7 @@ export class StoryRig {
 
   // ---- saves ----
 
-  /** The save a death would reload now (the latest dawn's, or the final run's), copied. */
+  /** The save a death would reload now (the latest dawn's), copied. */
   snapshot(): SaveData {
     return structuredClone(this.latest);
   }
@@ -437,9 +437,6 @@ export class StoryRig {
       case 'place':
         this.at(cue.spot.x, cue.spot.z);
         this.player.yaw = cue.spot.yaw;
-        break;
-      case 'finalSave':
-        this.latest = finalSave(this.seed, this.day, this.run, cue.spot, this.seen0(), this.people, this.runner, this.story);
         break;
       case 'end':
         this.ending = cue.ending;

@@ -39,7 +39,7 @@ test('the lists have no duplicates, and the gate scenes are scenes', () => {
   expect(new Set(SCENE_IDS).size).toBe(SCENE_IDS.length);
   expect(new Set(MISSION_IDS).size).toBe(MISSION_IDS.length);
   expect(new Set(Object.values(F)).size).toBe(Object.values(F).length);
-  expect(SCENE_IDS).toHaveLength(24);
+  expect(SCENE_IDS).toHaveLength(26);
   // Found replaces the trailer and the arrival: you wake in the maze, and there is no cage.
   expect(SCENE_IDS[0]).toBe('found');
   for (const gone of ['trailer', 'arrival']) expect(SCENE_IDS as readonly string[]).not.toContain(gone);
@@ -50,7 +50,7 @@ test('the lists have no duplicates, and the gate scenes are scenes', () => {
 test('stage 3: the missions in graph order, flag needs, Ivo hurt and the map tube prop', () => {
   expect(MISSION_IDS).toEqual([
     'trailer', 'arrival', 'night1', 'place', 'test', 'firstrun', 'rescue', 'maptube', 'whisper', 'ready', 'kill', 'code', 'exit',
-    'council', 'final', 'end',
+    'box', 'council', 'final', 'end',
     'meettove', 'meetarlo',
     ...MEMORY_IDS, 'oldcamp',
     'allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname',
@@ -76,9 +76,23 @@ test('stage 5: the memory ids, their flags, remembers, and the keepsake prop', (
   expect(isFlagName(heldFlag('oldcamp'))).toBe(true);
   expect(remembers({}, 'lio')).toBe(false);
   expect(remembers({ 'm.memlio': 9 }, 'lio')).toBe(true);
-  expect(MISSION_IDS).toHaveLength(43);
-  expect(MISSION_IDS.slice(18, 37)).toEqual([...MEMORY_IDS]);
-  expect(MISSION_IDS[37]).toBe('oldcamp');
+  expect(MISSION_IDS).toHaveLength(44);
+  expect(MISSION_IDS.slice(19, 38)).toEqual([...MEMORY_IDS]);
+  expect(MISSION_IDS[38]).toBe('oldcamp');
   expect(MISSION_IDS.slice(-5)).toEqual(['allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname']);
   expect(STORY_PROPS).toContain('keepsake');
+});
+
+test('stage 6: the box mission after the exit, the box scenes, the roots and box props, and the new flags', () => {
+  expect(MISSION_IDS).toHaveLength(44);
+  expect(MISSION_IDS.indexOf('box')).toBe(MISSION_IDS.indexOf('exit') + 1);
+  expect(SCENE_IDS).toContain('boxSet');
+  expect(SCENE_IDS).toContain('boxOpen');
+  expect(STORY_PROPS).toContain('roots');
+  expect(STORY_PROPS).toContain('box');
+  for (const flag of [F.boxSet, 'burnt.root.3', 'm.whisper.confront']) expect(isFlagName(flag), flag).toBe(true);
+  expect(F.boxSet).toBe('box.set');
+  expect('tonight' in F).toBe(false);
+  expect(TALK_SETS.rook).toEqual([F.rules, F.tour, F.council, F.tomorrow]);
+  expect(TALK_SETS.ewan).toEqual([F.fire, { signal: 'makeBrand' }]);
 });

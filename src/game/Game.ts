@@ -33,7 +33,7 @@ import { createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } f
 import { applySky, skyAt } from '../render/sky';
 import { StoryPropsView } from '../render/storyProps';
 import { makeTextures } from '../render/textures';
-import type { Ending, PropView, StoryRules } from '../story/beat';
+import type { Ending, ExitEndingNo, PropView, StoryRules } from '../story/beat';
 import type { EndingsBook, ReachedEnding } from '../story/book';
 import { endingTitle, type EndingNo } from '../story/endings';
 import { catchEnding } from '../story/husks';
@@ -65,7 +65,7 @@ import { LOOK_RATE, eyeHeight, followRules, newPlayer, stepPlayer, wakeUp, type 
 import { RunControl } from './runControl';
 import { RunnerSystem } from './runner';
 import {
-  DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, finalSave, holdClock, reloadCaption, runFlow, startSave, startStored,
+  DEATH_CAPTION, SaveWarning, continueSpot, continueTime, dawnSave, holdClock, reloadCaption, runFlow, startSave, startStored,
   trappedAt, type DeathReload, type FlowAction, type FlowEvent,
 } from './runFlow';
 import { screamPlan, spotScreams } from './scream';
@@ -104,6 +104,8 @@ export const MUSIC_ARM_AFTER = 3;
 const ENDING_LIGHT: TimePoint = { day: 1, phase: 'day', t: 0 };
 /** A hidden player is locked in place and skips collision: no wall slides through a hide spot. */
 const NO_BOXES: BoxSource = () => [];
+/** The exit door sunk with no story behind it (Doors.won): exit ending 2, with nobody on the roll call. */
+const NO_ROLL: Ending = { out: [], stayed: [], lost: [] };
 
 /** What the session (main.ts) hears from a run, and the things a run asks of it. */
 export interface GameHooks {
@@ -350,7 +352,7 @@ export class Game {
       this.view.scene.add(glowLayer.root);
       this.doors = new Doors({
         world: this.world, run: this.run, night: this.night, exitProp: this.exitProp, audio: this.audio, viewSeconds: () => this.viewSeconds,
-        timePoint: () => this.clock.timePoint(), notify: (text) => this.ui.notify(text), won: () => this.flow({ kind: 'win' }),
+        timePoint: () => this.clock.timePoint(), notify: (text) => this.ui.notify(text), won: () => this.flow({ kind: 'win', n: 2, ending: NO_ROLL }),
       });
       const storyProps = new StoryPropsView(this.view.scene); // the trap's light is in the scene from the first compile (Task 18)
       this.trail = new GuideTrail(); // the guide's prints: in the scene from the first compile, hidden until a path
@@ -439,8 +441,8 @@ export class Game {
         seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
         runnerSys: this.runnerSystem, night: this.night, doors: this.doors, ui: this.ui, audio: this.audio, cutscene: this.cutscene, kit: this.view,
         props: { apply: showProps, dispose: () => storyProps.dispose() },
-        names: this.namePrompt(), touch: () => this.control.touch, writeFinal: (spot) => this.writeFinal(spot),
-        endRun: (e) => this.endRun(e), rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
+        names: this.namePrompt(), touch: () => this.control.touch,
+        endRun: (n, e) => this.endRun(n, e), rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
         book: () => opts.hooks.book(), reachEnding: (n) => this.reachEnding(n),
       }, this.story);
       this.systems.push(this.storySystem);
@@ -883,20 +885,12 @@ export class Game {
     this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
   }
 
-  /** The final run's save (finalSave), resuming at today's dusk at `spot`: to the slot, and held as the latest, so a death in the run reloads it. */
-  private writeFinal(spot: Spot): void {
-    const day = this.clock.timePoint().day;
-    const data = finalSave(this.seed, day, this.run, spot, this.memory.toJSON(), this.people, this.runner, this.story);
-    this.latest = data;
-    this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
-  }
-
   /**
-   * The story ended the run (its `end` cue), won: an exit ending (runFlow bridgeEnding), so the slot is kept for the
-   * retry, and the session hears it with the roll call (P4-PF8).
+   * The story ended the run (its `end` cue) on exit ending `n`, won: the slot keeps the dawn save of the exit's day for
+   * the retry, and the session hears it with the roll call (P4-PF8).
    */
-  private endRun(e: Ending): void {
-    this.flow({ kind: 'win', ending: e });
+  private endRun(n: ExitEndingNo, e: Ending): void {
+    this.flow({ kind: 'win', n, ending: e });
   }
 
   /** The run's gates are held open (RunWalls.gatesHeld, from the story's rules): the walls, the map and the Husks take them. */

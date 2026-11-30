@@ -230,7 +230,7 @@ const actStates = (): { act: 1 | 2 | 3 | 4; from: number; flags: Record<string, 
     { act: 1, from: 1, flags: EARLY_FLAGS, rescue: 'none' },
     { act: 2, from: pass + 1, flags: { ...EARLY_FLAGS, ...doneTo('test', pass), [F.test]: pass }, rescue: 'none' },
     { act: 3, from: W.whisper, flags: { ...EARLY_FLAGS, ...doneTo('rescue', W.rescue), ...home }, rescue: 'home' },
-    { act: 4, from: W.council, flags: { ...EARLY_FLAGS, ...doneTo('exit', W.council - 1), ...home }, rescue: 'home' },
+    { act: 4, from: W.council, flags: { ...EARLY_FLAGS, ...doneTo('box', W.council - 1), ...home }, rescue: 'home' },
   ];
 };
 
@@ -329,12 +329,11 @@ const WAITS: { why: string; npc: NpcId; wants: Want[]; act: 1 | 2 | 3 | 4; day: 
   { why: "the pages: Wren's", npc: 'wren', wants: [{ flag: F.pageWren }, { flag: F.confrontWren }], act: 3, day: 26, flags: { ...LISTENING, [F.told]: 25 }, rescue: 'home' },
   { why: 'the fire: what Ewan needs', npc: 'ewan', wants: [{ flag: F.fire }], act: 3, day: 28, flags: { ...LISTENING, ...doneTo('whisper', 27) }, rescue: 'home' },
   {
-    why: 'the fire: the trap built', npc: 'ewan', wants: [{ signal: 'buildTrap' }], act: 3, day: 28, flags: { ...LISTENING, ...doneTo('whisper', 27), [F.fire]: 28 },
+    why: 'the fire: the trap built', npc: 'ewan', wants: [{ signal: 'makeBrand' }], act: 3, day: 28, flags: { ...LISTENING, ...doneTo('whisper', 27), [F.fire]: 28 },
     rescue: 'home', stores: { resin: CONFIG.FIRE.resin, logs: CONFIG.FIRE.logs },
   },
-  { why: 'the council: called', npc: 'rook', wants: [{ flag: F.council }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('exit', 39) }, rescue: 'home' },
-  { why: 'the council: tonight', npc: 'rook', wants: [{ flag: F.tonight }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('exit', 39), [F.council]: W.council }, rescue: 'home' },
-  { why: 'the council: tomorrow', npc: 'rook', wants: [{ flag: F.tomorrow }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('exit', 39), [F.council]: W.council }, rescue: 'home' },
+  { why: 'the council: called', npc: 'rook', wants: [{ flag: F.council }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('box', 39) }, rescue: 'home' },
+  { why: 'the council: tomorrow', npc: 'rook', wants: [{ flag: F.tomorrow }], act: 4, day: W.council, flags: { ...LISTENING, ...doneTo('box', 39), [F.council]: W.council }, rescue: 'home' },
 ];
 
 /**

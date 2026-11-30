@@ -91,3 +91,24 @@ describe('old saves (stage 3)', () => {
     expect(MAPTUBE_DONE).toBe(mission('maptube'));
   });
 });
+
+describe('old saves (stage 6)', () => {
+  test('a save past the whisperers, the trial and the council loads with their new marks, each on its day', () => {
+    const back = load(42, {
+      ...done(5), 'm.test': 6, 'm.rescue': 16, 'rescue.home': 16, 'm.whisper': 24, 'confront.dace': 23, 'm.exit': 33, 'm.council': 41,
+    });
+    const flags = back.people.story.flags;
+    expect(flags['m.whisper.confront']).toBe(24);
+    expect(flags['m.whisper.trust']).toBeUndefined();
+    expect(flags['box.set']).toBe(6);
+    expect(flags[mission('box')]).toBe(41);
+  });
+
+  test('a save with no confrontation trusts; one short of the trial sets no box', () => {
+    const back = load(25, { 'm.trailer': 1, 'm.whisper': 24 });
+    const flags = back.people.story.flags;
+    expect(flags['m.whisper.trust']).toBe(24);
+    expect(flags['box.set']).toBeUndefined();
+    expect(flags[mission('box')]).toBeUndefined();
+  });
+});

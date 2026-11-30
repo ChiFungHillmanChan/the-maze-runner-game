@@ -95,12 +95,11 @@ export function makeFinalBeats(): Beat[] {
       const flags = c.people.story.flags;
       if (inputs.some((i) => i.kind === 'sceneDone' && i.id === 'council')) out.push({ kind: 'talk', npc: 'rook' });
       if (finalOf(c)) return;
-      const tonight = hasFlag(c.people, F.tonight), tomorrow = hasFlag(c.people, F.tomorrow);
-      if (tonight || tomorrow) {
-        // Tonight is a night that has not begun: by dusk it is too late, and it becomes tomorrow's.
-        // A stale flag (set on an earlier day) never puts the night in the past: it counts from today.
-        const on = Math.max(tonight ? flags[F.tonight] : flags[F.tomorrow], c.tp.day);
-        c.story.final = { day: tonight && c.tp.phase === 'day' ? on : on + 1, live: false, column: [], taken: [] };
+      // The council picks tomorrow night only (stage 6): an old 'Tonight.' is no choice. A stale flag (set on an earlier
+      // day) never puts the night in the past: it counts from today.
+      if (hasFlag(c.people, F.tomorrow)) {
+        const on = Math.max(flags[F.tomorrow]!, c.tp.day);
+        c.story.final = { day: on + 1, live: false, column: [], taken: [] };
         c.story.items.swings += FINAL.brands * FIRE.brandSwings;
         completeMission(c.people, 'council', c.tp.day);
         return;
@@ -134,7 +133,7 @@ export function makeFinalBeats(): Beat[] {
       f.taken = [];
       jamming = true;
       const spot = gateSpot(c);
-      out.push({ kind: 'finalSave', spot }, { kind: 'scene', id: 'finalStart', site: { gate: spot, crowd: f.column } });
+      out.push({ kind: 'scene', id: 'finalStart', site: { gate: spot, crowd: f.column } });
     },
   };
 
@@ -165,7 +164,7 @@ export function makeFinalBeats(): Beat[] {
       if (inputs.some((i) => i.kind === 'sceneDone' && i.id === 'ending')) {
         completeMission(c.people, 'final', c.tp.day);
         completeMission(c.people, 'end', c.tp.day);
-        out.push({ kind: 'end', ending: endingFor(c.people, c.story) });
+        out.push({ kind: 'end', n: 2, ending: endingFor(c.people, c.story) });
         f.live = false;
         won = false;
       }

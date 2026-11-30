@@ -186,7 +186,7 @@ export function makeFireBeats(): Beat[] {
       if (scene?.id === 'coreDoor' && c.story.core !== 'carried') scene = null;
       for (const input of inputs) {
         if (input.kind === 'signal') {
-          if (input.signal === 'buildTrap' && input.npc === 'ewan') build(c, out);
+          if (input.signal === 'makeBrand' && input.npc === 'ewan') build(c, out);
         } else if (input.kind === 'dawn') {
           if (c.story.trap?.lit) {
             c.story.trap.lit = false;

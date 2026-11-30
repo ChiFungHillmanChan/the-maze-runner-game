@@ -23,7 +23,7 @@ const after = (n: 2 | 3 | 4): Cond => ({ trust: [n - 1 as 1 | 2 | 3, 3], flag: `
 const { resin, logs, brandSwings } = CONFIG.FIRE;
 const stocked: Cond = { stores: { resin, logs } };
 const told: Effect[] = [{ flag: F.fire }];
-const build: Effect[] = [{ flag: F.fire }, { signal: 'buildTrap' }];
+const build: Effect[] = [{ flag: F.fire }, { signal: 'makeBrand' }];
 const meal = { text: 'I brought you something to eat.', when: { carrying: 'meal' as const }, next: 'fed', effects: [{ giveMeal: true as const }] };
 const story = { text: "What's under the cloth in the workshop?", when: { notFlag: 'story.ewan.1' }, next: 'cloth' };
 

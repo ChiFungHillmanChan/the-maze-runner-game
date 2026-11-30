@@ -217,8 +217,9 @@ function rig(o: RigOptions = {}) {
     : null;
   const parts = {
     seed: SEED, world: WORLD, clock, run, player, people: crowd, runner, runnerSys, night, doors,
-    ui, audio: { story: vi.fn() }, cutscene: real ?? cutscene, kit, props, names, touch: () => false, writeFinal: vi.fn(), endRun: vi.fn(),
+    ui, audio: { story: vi.fn() }, cutscene: real ?? cutscene, kit, props, names, touch: () => false, endRun: vi.fn(),
     rewriteStart: vi.fn(), takePage: vi.fn(), book: () => ({}), reachEnding: vi.fn(),
+    ignite: vi.fn(() => true), husks: vi.fn(), huskDown: vi.fn(), cut: vi.fn(),
   } as unknown as StoryParts;
   const system = (built.system = new StorySystem(parts, story, o.beats));
   const frame = (dt: number, jumped: boolean): StepFrame =>
@@ -343,7 +344,7 @@ test('the act follows actFor after a mission completes, and turns 2 the day afte
   expect(r.people.story.act).toBe(3);
   // The code and the way out found, on the council's day: Act 4.
   r.tp.day = DAYS.council;
-  for (const id of ['whisper', 'ready', 'kill', 'code', 'exit'] as const) setFlag(r.people, mission(id), 30);
+  for (const id of ['whisper', 'ready', 'kill', 'code', 'exit', 'box'] as const) setFlag(r.people, mission(id), 30);
   r.step();
   expect(r.people.story.act).toBe(4);
   // On load too, before any step: a run built on these flags starts in Act 4, whatever its save said.
@@ -634,7 +635,7 @@ test('the talks read the live story: Rook offers the council in Act 4, and his A
   r.crowd.endTalk();
   // Act 4: the code and the way out found, and the council's day.
   r.tp.day = DAYS.council;
-  for (const id of ['trailer', 'arrival', 'place', 'test', 'firstrun', 'rescue', 'whisper', 'ready', 'kill', 'code', 'exit'] as const) {
+  for (const id of ['trailer', 'arrival', 'place', 'test', 'firstrun', 'rescue', 'whisper', 'ready', 'kill', 'code', 'exit', 'box'] as const) {
     setFlag(r.people, mission(id), 5);
   }
   r.step();
@@ -795,7 +796,7 @@ test('an old save that passed the test unnamed is asked for a name once, at the 
   expect(named.names.opened + fresh.names.opened).toBe(0);
 });
 
-test("the Husk, final save and end cues reach the night, the final run's save and the run's end with the cue's own values", () => {
+test("the Husk and end cues reach the night and the run's end with the cue's own values", () => {
   const p = probe();
   const r = rig({ beats: [p.beat] });
   const fire = placeSpot('campfire', 0), gate = placeSpot('gateN', 0);
@@ -805,16 +806,44 @@ test("the Husk, final save and end cues reach the night, the final run's save an
     { kind: 'lure', x: gate.x, z: gate.z, radius: CONFIG.FIRE.hear, nearest: false },
     { kind: 'watch', at: { x: gate.x, z: gate.z } },
     { kind: 'removeHusk', id: 9 },
-    { kind: 'finalSave', spot: gate },
-    { kind: 'end', ending },
+    { kind: 'end', n: 3, ending },
   ]);
   r.step();
   expect(r.night.repel).toHaveBeenCalledExactlyOnceWith(fire.x, fire.z, fire.yaw, CONFIG.FIRE.repelReach, CONFIG.FIRE.repelSeconds);
   expect(r.night.lure).toHaveBeenCalledExactlyOnceWith(gate.x, gate.z, CONFIG.FIRE.hear, false);
   expect(r.night.watch).toHaveBeenCalledExactlyOnceWith({ x: gate.x, z: gate.z });
   expect(r.night.remove).toHaveBeenCalledExactlyOnceWith(9);
-  expect(r.parts.writeFinal).toHaveBeenCalledExactlyOnceWith(gate);
-  expect(r.parts.endRun).toHaveBeenCalledExactlyOnceWith(ending);
+  expect(r.parts.endRun).toHaveBeenCalledExactlyOnceWith(3, ending);
+});
+
+test("stage 6's cues reach their parts: ignite, the stood Husks, one sunk, and the cut", () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  const stand = [{ id: 4, x: 1, z: 2, yaw: 0.5 }, { id: 7, x: -1, z: 2, yaw: -0.5 }];
+  p.cues.push([{ kind: 'ignite', id: 'root.2' }, { kind: 'husks', stand }, { kind: 'huskDown', id: 4 }, { kind: 'cut' }]);
+  r.step();
+  expect(r.parts.ignite).toHaveBeenCalledExactlyOnceWith('root.2');
+  expect(r.parts.husks).toHaveBeenCalledExactlyOnceWith(stand);
+  expect(r.parts.huskDown).toHaveBeenCalledExactlyOnceWith(4);
+  expect(r.parts.cut).toHaveBeenCalledExactlyOnceWith();
+});
+
+test('a host lacking the stage 6 parts does nothing on their cues', () => {
+  const lacking = {} as unknown as StoryParts;
+  for (const cue of [{ kind: 'ignite', id: 'root.0' }, { kind: 'husks', stand: [] }, { kind: 'huskDown', id: 1 }, { kind: 'cut' }] as const) {
+    expect(() => runCue(lacking, cue)).not.toThrow();
+  }
+});
+
+test("a shot (fire) reaches the next step's inputs with its yaw and pitch", () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  r.step();
+  r.system.fire(0.5, -0.1);
+  r.step();
+  expect(p.heard.at(-1)).toContainEqual({ kind: 'fire', yaw: 0.5, pitch: -0.1 });
+  r.step();
+  expect(p.heard.at(-1)).not.toContainEqual({ kind: 'fire', yaw: 0.5, pitch: -0.1 });
 });
 
 test("an ending cue reaches the run's reachEnding once, with its number (stage 3, Task 6)", () => {

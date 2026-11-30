@@ -15,8 +15,8 @@ import { SPECIALS, hasFlag, trustLevel } from '../../src/people/state';
 import { TalkSession, offers, openTalk } from '../../src/people/talk';
 import { ABANDON, cacheSpot, slabPose } from '../../src/story/beats/rescue';
 import { F, MISSION_IDS, heard, mission, type MissionId } from '../../src/story/ids';
-import { MISSIONS, missionOutcome, missionStatus, rescueOutcome, type Flags, type MissionDef } from '../../src/story/missions';
-import { firstRunRoute, gatesShutIn, homeMetres, rescueSite, rescueWindow, trapCellOk } from '../../src/story/sites';
+import { MISSIONS, completeMission, missionOutcome, missionStatus, rescueOutcome, type Flags, type MissionDef } from '../../src/story/missions';
+import { firstRunRoute, gatesShutIn, homeMetres, insideGate, nearestGate, rescueSite, rescueWindow, trapCellOk } from '../../src/story/sites';
 import { StoryRig, type Want } from './harness';
 
 // The story played through (Phase 4, Task 33): the real beats, scripts and runner life, from the cage to the door, along
@@ -82,6 +82,8 @@ function routine(r: StoryRig, also: readonly NpcId[]): void {
   }
   for (const id of DUTIES) r.duty(id);
   if (runnerStatusOn(r.runner, r.day) !== 'none') r.runMark();
+  // The box (stage 6): its beat is a stub until its lane writes it, so the morning it opens it is marked done here.
+  if (missionStatus('box', r.people.story.flags, r.day) === 'open') completeMission(r.people, 'box', r.day);
 }
 
 /** Each day after this one up to and including `last`, with the morning routine. */
@@ -331,8 +333,8 @@ interface Notes {
   solToldBeforeHeard: boolean | null;
   /** Each whisperer's trust level as their page was handed over or taken. */
   pageLevels: { dace: number; wren: number };
-  /** The final run's dusk save. */
-  dusk: SaveData;
+  /** The dawn save of the exit's day: no dusk save is written (stage 6). */
+  exitDawn: SaveData;
 }
 
 /** The whisperers, the pages, the fire and the exit: Act 3 from Kit's tip to the core door and the way out. */
@@ -388,8 +390,8 @@ function actThree(r: StoryRig, pages: Pages, also: readonly NpcId[], notes: Pick
 /** Ewan builds the trap from the stores, once the woodcutter's resin is in them. */
 function build(r: StoryRig): void {
   if (r.people.stores.resin < CONFIG.FIRE.resin) r.duty('bram', { resin: CONFIG.FIRE.resin });
-  if (!canGive(r, 'ewan', { signal: 'buildTrap' })) return;
-  r.talk('ewan', { signal: 'buildTrap' });
+  if (!canGive(r, 'ewan', { signal: 'makeBrand' })) return;
+  r.talk('ewan', { signal: 'makeBrand' });
   r.step([], 0);
 }
 
@@ -429,31 +431,41 @@ function lastPages(r: StoryRig): void {
 
 // ---- Act 4 ----
 
-/** The council on its first day, and the choice of `when`. */
-function council(r: StoryRig, also: readonly NpcId[], when: 'tonight' | 'tomorrow' = 'tonight'): void {
+/** The council on its first day, and tomorrow night chosen (the council picks tomorrow only). */
+function council(r: StoryRig, also: readonly NpcId[]): void {
   liveUntil(r, DAYS.council, also);
-  askCouncil(r, when);
+  askCouncil(r);
   expect(r.done('council')).toBe(true);
-  expect(r.story.final?.day).toBe(when === 'tonight' ? r.day : r.day + 1);
+  expect(r.story.final?.day).toBe(r.day + 1);
 }
 
-/** Rook hears the code and the way out, the council sits, and he asks when. */
-function askCouncil(r: StoryRig, when: 'tonight' | 'tomorrow'): void {
+/** Rook hears the code and the way out, the council sits, and he asks when: tomorrow night. */
+function askCouncil(r: StoryRig): void {
   r.talk('rook', F.council);
   r.step([], 0);
   r.settle();
   expect(r.scenes.at(-1)).toBe('council');
   expect(r.asked).toBe('rook');
-  r.talk('rook', F[when]);
+  r.talk('rook', F.tomorrow);
   r.step([], 0);
 }
 
-/** The final run's dusk: the column forms in the base, and the run's save is taken. */
+/** The final run's dusk: the column forms in the base. No dusk save: the latest is still the dawn save of its day. */
 function finalDusk(r: StoryRig): void {
-  r.atCell(YARD_CENTRE).jump({ day: r.story.final!.day, phase: 'dusk', t: 1 });
+  const day = r.story.final!.day;
+  if (r.day < day) dayOf(r, day); // its dawn first, so the dawn save of its day is the morning's, before the run is live
+  r.atCell(YARD_CENTRE).jump({ day, phase: 'dusk', t: 1 });
   r.settle();
   expect(r.story.final?.live).toBe(true);
-  expect(r.latest.resume).toBe('dusk');
+  expect(r.latest.resume).toBeUndefined();
+  expect(r.latest.cycle).toBe(r.story.final!.day - 1);
+}
+
+/** Where the jamming scene hands the player back: FINAL.gateIn inside the gate nearest the sealed zone's door, facing in. */
+function toGate(r: StoryRig): void {
+  const g = insideGate(nearestGate(r.world.base.sealed.outside), CONFIG.FINAL.gateIn);
+  r.at(g.x, g.z);
+  r.player.yaw = g.yaw;
 }
 
 /** Through the door: the ending plays, and the story is over. */
@@ -518,7 +530,7 @@ function pagesGo(r: StoryRig): void {
 
 /**
  * The rig's default policy for the day whose morning it stands at: the routine, then a go at each open mission at its
- * time of day, done as the playthroughs do it (a rescue is always helped home, the final run goes tonight). A go the day
+ * time of day, done as the playthroughs do it (a rescue is always helped home, the final run goes tomorrow). A go the day
  * cannot give waits for a later day.
  */
 function playDay(r: StoryRig, also: readonly NpcId[]): void {
@@ -532,7 +544,7 @@ function playDay(r: StoryRig, also: readonly NpcId[]): void {
   if (open('whisper') && canGive(r, 'kit', F.tip)) r.talk('kit', F.tip);
   if (open('ready')) build(r);
   if (open('code')) pagesGo(r);
-  if (open('council') && canGive(r, 'rook', F.council)) askCouncil(r, 'tonight');
+  if (open('council') && canGive(r, 'rook', F.council)) askCouncil(r);
   // The meeting: today's fragment, while the mission wants more, or a confrontation does.
   const pagesWant = open('code') && !(r.run.pages[0] && r.run.pages[1]) && heardCount(r) < CONFIG.OVERHEAR.fragments;
   if ((open('whisper') || pagesWant) && hasFlag(r.people, F.tip) && !heardToday(r) && byDay(r, 300)) overhear(r);
@@ -596,9 +608,9 @@ function playOn(r: StoryRig, branch: Branch, pages: Pages, also: readonly NpcId[
   actThree(r, pages, also, notes);
   council(r, also);
   finalDusk(r);
-  const dusk = r.snapshot();
+  const exitDawn = r.snapshot();
   win(r);
-  return { rescuedOn, six, forecastAfterRescue, dusk, ...notes };
+  return { rescuedOn, six, forecastAfterRescue, exitDawn, ...notes };
 }
 
 /**
@@ -774,28 +786,35 @@ describe('deaths and reloads', () => {
     settleIvo(r);
   });
 
-  test('dying in the final run reloads the dusk save and the column is whole again', () => {
-    const { dusk } = home();
-    const r = new StoryRig(SEED, dusk);
+  test('dying in the final run reloads the dawn save of its day, and its dusk forms the column whole again', () => {
+    const { exitDawn } = home();
+    const r = new StoryRig(SEED, exitDawn);
+    finalDusk(r);
+    toGate(r);
     const column = [...r.story.final!.column];
     expect(column.length).toBeGreaterThan(1);
     const last = takeLast(r);
     expect(r.story.final!.taken).toEqual([last]);
     expect(isAlive(r.people, last)).toBe(false);
     r.restore(r.snapshot()); // caught in the run
-    // The death's save keeps the story block and the dusk resume (Task 2): the run takes up at its dusk, its column whole.
-    expect(r.latest.resume).toBe('dusk');
-    expect(r.latest.story).toEqual(dusk.story);
-    expect(r.latest.caught).toBe(dusk.caught + 1);
-    expect(r.tp).toEqual({ day: dusk.cycle, phase: 'dusk', t: 0 });
-    expect(r.story.final).toEqual({ day: dusk.cycle, live: true, column, taken: [] });
+    // No dusk save (stage 6): the death's save is the dawn save of the exit's day, one more catch on it.
+    expect(r.latest.resume).toBeUndefined();
+    expect(r.latest.story).toEqual(exitDawn.story);
+    expect(r.latest.caught).toBe(exitDawn.caught + 1);
+    expect(r.tp).toEqual({ day: exitDawn.cycle, phase: 'dawn', t: 0 });
+    expect(r.story.final).toEqual({ day: exitDawn.cycle + 1, live: false, column: [], taken: [] });
     expect(isAlive(r.people, last)).toBe(true);
+    finalDusk(r);
+    toGate(r);
+    expect(r.story.final!.column).toEqual(column);
     win(r);
     expect(r.ending!.out).toEqual(column);
   });
 
   test('a taken follower is lost in the ending', () => {
-    const r = new StoryRig(SEED, home().dusk);
+    const r = new StoryRig(SEED, home().exitDawn);
+    finalDusk(r);
+    toGate(r);
     const column = [...r.story.final!.column];
     const last = takeLast(r);
     win(r);
@@ -894,7 +913,7 @@ describe('the rulings the beats keep', () => {
 
   test('P4-X18 and P4-X20: the final run starts only at dusk or night, and the sleepers are in its column', () => {
     const r = morningOf(home().r, DAYS.council - 1);
-    council(r, [], 'tomorrow');
+    council(r, []);
     const day = r.story.final!.day;
     // Tonight is not its night; nor its own day by daylight; nor its dawn, after a wake that slept the night through.
     r.atCell(YARD_CENTRE).jump({ day: day - 1, phase: 'dusk', t: 30 });

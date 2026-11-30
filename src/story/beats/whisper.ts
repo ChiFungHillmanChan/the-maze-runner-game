@@ -93,7 +93,11 @@ export function makeWhisperBeats(): Beat[] {
           out.push({ kind: 'toast', text: CAUGHT_TOAST });
         }
       }
-      if (heardCount(flags) >= needed) completeMission(c.people, 'whisper', c.tp.day);
+      if (heardCount(flags) >= needed) {
+        // Its outcome (stage 6): `confront` once either page was confronted out of whoever held it, else `trust`.
+        const confronted = hasFlag(c.people, F.confrontDace) || hasFlag(c.people, F.confrontWren);
+        completeMission(c.people, 'whisper', c.tp.day, confronted ? 'confront' : 'trust');
+      }
     },
     hud(c) {
       if (!open(c) || !inEarshot(c)) return {};

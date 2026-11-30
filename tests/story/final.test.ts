@@ -41,10 +41,10 @@ interface Rig {
   story: StorySave;
 }
 
-/** The player in the base on day DAY at noon, council open (code and exit done), the cast at the fire, the four named trusted. */
+/** The player in the base on day DAY at noon, council open (code, exit and box done), the cast at the fire, the four named trusted. */
 function rig(trusted: NpcId[] = ['rook', 'mara', 'kit', 'ewan']): Rig {
   const people = newPeople();
-  for (const id of ['code', 'exit'] as const) setFlag(people, mission(id), 1);
+  for (const id of ['code', 'exit', 'box'] as const) setFlag(people, mission(id), 1);
   for (const id of trusted) people.trust[id] = TRUSTED;
   const story = newStory();
   const ctx = {
@@ -70,8 +70,11 @@ const rules = (r: Rig) => runBeats(r.beats, r.ctx, []).rules;
 const stage = (r: Rig) => runBeats(r.beats, r.ctx, []).stage;
 const SEALED_DOOR = world.base.sealed.outside;
 
+/** Rook's old 'Tonight.' reply: stage 6 treats it as no choice. */
+const TONIGHT = 'council.tonight';
+
 /** Opens the council, plays it, and chooses: the way Rook's talk leaves the flags. */
-function choose(r: Rig, flag: 'tonight' | 'tomorrow' | null): StoryCue[] {
+function choose(r: Rig, flag: 'tomorrow' | null): StoryCue[] {
   setFlag(r.ctx.people, F.council, r.ctx.tp.day);
   const cues = r.step();
   cues.push(...r.step({ kind: 'sceneDone', id: 'council', skipped: false }));
@@ -80,10 +83,16 @@ function choose(r: Rig, flag: 'tonight' | 'tomorrow' | null): StoryCue[] {
   return cues;
 }
 
+/** The council chose, and the night is today's: as 'Tomorrow night.' said the day before (the council picks tomorrow only). */
+function tonight(r: Rig): void {
+  choose(r, 'tomorrow');
+  r.story.final!.day = DAY;
+}
+
 /** A live final run on its dusk: the column formed, the player at the gate. */
 function live(trusted?: NpcId[]): Rig {
   const r = rig(trusted);
-  choose(r, 'tonight');
+  tonight(r);
   r.ctx.tp = { day: DAY, phase: 'dusk', t: 0 };
   r.step(dusk(DAY));
   return r;
@@ -134,7 +143,7 @@ describe('the council', () => {
     expect(r.story.final).toBeNull();
   });
 
-  test('Tonight is offered by day only; Not yet asks again', () => {
+  test('Not yet asks again; an old Tonight is no choice, and Tomorrow then is', () => {
     // Not yet: the flags stay as they were, nothing is chosen, the council is not replayed and the mission stays open.
     const first = choose(r, null);
     expect(scenes(first)).toEqual(['council']);
@@ -142,10 +151,15 @@ describe('the council', () => {
     expect(r.story.items.swings).toBe(0);
     expect(missionStatus('council', r.ctx.people.story.flags, DAY)).toBe('open');
     expect(scenes(r.step())).toEqual([]);
-    // Asked again at the next talk, by day: Tonight is today.
-    setFlag(r.ctx.people, F.tonight, DAY);
+    // An old save's Tonight (stage 6 picks tomorrow night only): nothing is chosen.
+    setFlag(r.ctx.people, TONIGHT, DAY);
     r.step();
-    expect(r.story.final).toEqual({ day: DAY, live: false, column: [], taken: [] });
+    expect(r.story.final).toBeNull();
+    expect(hasFlag(r.ctx.people, mission('council'))).toBe(false);
+    // Asked again at the next talk: Tomorrow night.
+    setFlag(r.ctx.people, F.tomorrow, DAY);
+    r.step();
+    expect(r.story.final).toEqual({ day: DAY + 1, live: false, column: [], taken: [] });
     expect(r.story.items.swings).toBe(SWINGS);
     expect(hasFlag(r.ctx.people, mission('council'))).toBe(true);
     // Once chosen, a second step changes nothing: the swings are given once.
@@ -153,25 +167,22 @@ describe('the council', () => {
     expect(r.story.items.swings).toBe(SWINGS);
   });
 
-  test.each(['dusk', 'night', 'dawn'] as const)('Tonight chosen at %s is tomorrow night, since tonight has begun', (phase) => {
+  test.each(['day', 'dusk', 'night', 'dawn'] as const)('Tomorrow chosen at %s is the next night', (phase) => {
     r.ctx.tp = { day: DAY, phase, t: 5 };
-    choose(r, 'tonight');
+    choose(r, 'tomorrow');
     expect(r.story.final?.day).toBe(DAY + 1);
   });
 
-  test('a stale tonight or tomorrow flag never puts the final in the past', () => {
-    for (const flag of ['tonight', 'tomorrow'] as const) {
-      for (const phase of ['day', 'dusk', 'night'] as const) {
-        const x = rig();
-        x.ctx.tp = { day: DAY + 5, phase, t: 5 };
-        setFlag(x.ctx.people, F.council, DAY);
-        setFlag(x.ctx.people, F[flag], DAY);
-        x.step();
-        const day = x.story.final!.day;
-        expect(day, `${flag} at ${phase}`).toBe(flag === 'tonight' && phase === 'day' ? DAY + 5 : DAY + 6);
-        // And it is not due this frame: nothing starts on the strength of a flag.
-        expect(x.story.final!.live).toBe(false);
-      }
+  test('a stale tomorrow flag never puts the final in the past', () => {
+    for (const phase of ['day', 'dusk', 'night'] as const) {
+      const x = rig();
+      x.ctx.tp = { day: DAY + 5, phase, t: 5 };
+      setFlag(x.ctx.people, F.council, DAY);
+      setFlag(x.ctx.people, F.tomorrow, DAY);
+      x.step();
+      expect(x.story.final!.day, phase).toBe(DAY + 6);
+      // And it is not due this frame: nothing starts on the strength of a flag.
+      expect(x.story.final!.live).toBe(false);
     }
   });
 
@@ -191,33 +202,31 @@ describe('the council', () => {
 });
 
 describe('the start', () => {
-  test('at dusk t 0 of the final day, with you in the base, the final save, the jamming and the column', () => {
-    choose(r, 'tonight');
+  test('at dusk t 0 of the final day, with you in the base, the jamming and the column, and no dusk save', () => {
+    tonight(r);
     r.ctx.tp = { day: DAY, phase: 'dusk', t: 0 };
     const cues = r.step(dusk(DAY));
     const spot = insideGate(nearestGate(SEALED_DOOR), gateIn);
-    expect(kinds(cues, 'finalSave')).toEqual([{ kind: 'finalSave', spot }]);
+    expect(JSON.stringify(cues)).not.toContain('finalSave');
     expect(scenes(cues)).toEqual(['finalStart']);
-    expect(cues.findIndex((c) => c.kind === 'finalSave')).toBeLessThan(cues.findIndex((c) => c.kind === 'scene'));
     expect(r.story.final).toEqual({ day: DAY, live: true, column: ['rook', 'mara', 'ewan', 'kit'], taken: [] });
     const site = (kinds(cues, 'scene')[0] as Extract<StoryCue, { kind: 'scene' }>).site;
     expect(site?.gate).toEqual(spot);
-    // The save is written with the run already live, so a reload comes back to it.
     expect(r.story.final?.live).toBe(true);
   });
 
   test('another day, or an earlier phase of the day, starts nothing', () => {
     choose(r, 'tomorrow');
-    expect(kinds(r.step(dusk(DAY)), 'finalSave')).toEqual([]);
+    expect(scenes(r.step(dusk(DAY)))).toEqual([]);
     r.ctx.tp = { day: DAY, phase: 'night', t: 5 };
-    expect(kinds(r.step(), 'finalSave')).toEqual([]);
+    expect(scenes(r.step())).toEqual([]);
     r.ctx.tp = { day: DAY + 1, phase: 'day', t: 5 };
-    expect(kinds(r.step(), 'finalSave')).toEqual([]);
+    expect(scenes(r.step())).toEqual([]);
     expect(r.story.final).toEqual({ day: DAY + 1, live: false, column: [], taken: [] });
   });
 
   test('a start in the night finds the people in bed and takes them into the column', () => {
-    choose(r, 'tonight');
+    tonight(r);
     r.ctx.poses = r.ctx.poses.map((p) => ({ ...p, activity: 'sleep' as const, onStage: false }));
     r.ctx.tp = { day: DAY, phase: 'night', t: CONFIG.NIGHT - 30 };
     const cues = r.step();
@@ -225,7 +234,7 @@ describe('the start', () => {
     expect(r.story.final?.column).toEqual(['rook', 'mara', 'ewan', 'kit']);
     // And a runner still out past the gate is not.
     const x = rig();
-    choose(x, 'tonight');
+    tonight(x);
     x.ctx.poses = x.ctx.poses.map((p) => (p.id === 'mara' ? { ...p, activity: 'away' as const } : { ...p, activity: 'sleep' as const }));
     x.ctx.tp = { day: DAY, phase: 'night', t: 100 };
     x.step();
@@ -235,7 +244,7 @@ describe('the start', () => {
   test('the missed-night toast is true whichever phase the player is out in', () => {
     for (const phase of ['dusk', 'night'] as const) {
       const x = rig();
-      choose(x, 'tonight');
+      tonight(x);
       x.ctx.player.inBase = false;
       x.ctx.tp = { day: DAY, phase, t: 10 };
       const [toast] = kinds(x.step(), 'toast') as Extract<StoryCue, { kind: 'toast' }>[];
@@ -246,19 +255,18 @@ describe('the start', () => {
   });
 
   test('a dusk the clock jumped over still starts it: the first frame in the night of the final day', () => {
-    choose(r, 'tonight');
+    tonight(r);
     // No phase event came (a wake, a jump): the day went straight into night.
     r.ctx.tp = { day: DAY, phase: 'night', t: 3 };
     const cues = r.step();
-    expect(kinds(cues, 'finalSave').length).toBe(1);
     expect(scenes(cues)).toEqual(['finalStart']);
     expect(r.story.final?.live).toBe(true);
     // Once only.
-    expect(kinds(r.step(), 'finalSave')).toEqual([]);
+    expect(scenes(r.step())).toEqual([]);
   });
 
   test('a wake that skips the whole night lands at dawn and waits for the next dusk, with no toast', () => {
-    choose(r, 'tonight');
+    tonight(r);
     for (const day of [DAY, DAY + 2]) {
       r.ctx.tp = { day, phase: 'dawn', t: 5 };
       expect(r.step(), `dawn of ${day}`).toEqual([]);
@@ -271,7 +279,7 @@ describe('the start', () => {
   });
 
   test('out at that next dusk it rolls forward, and the dawn before it made no toast', () => {
-    choose(r, 'tonight');
+    tonight(r);
     r.ctx.player.inBase = false;
     r.ctx.tp = { day: DAY, phase: 'dawn', t: 5 };
     expect(r.step()).toEqual([]);
@@ -309,7 +317,7 @@ describe('the start', () => {
     r.ctx.tp = { day: DAY + 3, phase: 'dusk', t: 0 };
     const cues = r.step();
     expect(kinds(cues, 'toast').length).toBe(1);
-    expect(kinds(cues, 'finalSave')).toEqual([]);
+    expect(scenes(cues)).toEqual([]);
     expect(r.story.final).toEqual({ day: DAY + 4, live: false, column: [], taken: [] });
     // Home by the next dusk, it begins; in daylight before it, nothing.
     r.ctx.player.inBase = true;
@@ -320,11 +328,10 @@ describe('the start', () => {
   });
 
   test('the start waits a day when you are out', () => {
-    choose(r, 'tonight');
+    tonight(r);
     r.ctx.player.inBase = false;
     r.ctx.tp = { day: DAY, phase: 'dusk', t: 0 };
     const cues = r.step(dusk(DAY));
-    expect(kinds(cues, 'finalSave')).toEqual([]);
     expect(scenes(cues)).toEqual([]);
     expect(kinds(cues, 'toast').length).toBe(1);
     expect(r.story.final).toEqual({ day: DAY + 1, live: false, column: [], taken: [] });
@@ -338,7 +345,7 @@ describe('the start', () => {
 
   test('a run that is live does not start again at the next dusk', () => {
     const l = live();
-    expect(kinds(l.step(dusk(DAY + 1)), 'finalSave')).toEqual([]);
+    expect(scenes(l.step(dusk(DAY + 1)))).toEqual([]);
     expect(l.story.final?.day).toBe(DAY);
   });
 });
@@ -362,7 +369,7 @@ describe('the run', () => {
 
   test('before the run and after the win the world is free', () => {
     expect(rules(r)).toEqual(FREE_RULES);
-    choose(r, 'tonight');
+    tonight(r);
     expect(rules(r)).toEqual(FREE_RULES);
   });
 
@@ -472,7 +479,7 @@ describe('the win', () => {
     const stayed = CAST.map((d) => d.id).filter((id) => !column.includes(id) && arrived(l.ctx.people, id, DAY));
     expect(stayed).toContain('hollis');
     expect(stayed).not.toContain('tove');
-    expect(kinds(done, 'end')).toEqual([{ kind: 'end', ending: { out: column, stayed, lost: [] } }]);
+    expect(kinds(done, 'end')).toEqual([{ kind: 'end', n: 2, ending: { out: column, stayed, lost: [] } }]);
     expect(rules(l)).toEqual(FREE_RULES);
     // Nothing is ended twice, and the finished run's past dusk does not start it again.
     expect(scenes(l.step())).toEqual([]);

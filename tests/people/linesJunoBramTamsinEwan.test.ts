@@ -131,7 +131,7 @@ describe('each TALK_SETS entry is offered under its beat context', () => {
 
   test('Ewan: the fire, and the build', () => {
     const entries = TALK_SETS.ewan!;
-    expect(entries).toEqual([F.fire, { signal: 'buildTrap' }]);
+    expect(entries).toEqual([F.fire, { signal: 'makeBrand' }]);
     for (const trust of [0, 30, 60, 90]) {
       for (const phase of ['day', 'dusk'] as const) {
         for (const want of entries) {
@@ -145,35 +145,35 @@ describe('each TALK_SETS entry is offered under its beat context', () => {
   test('Ewan: the build waits on the stores, and asking is never shut', () => {
     const s = script('ewan');
     expect(offers(s, fire({ stores: short }), { flag: F.fire })).not.toBeNull();
-    expect(offers(s, fire({ stores: short }), { signal: 'buildTrap' })).toBeNull();
-    expect(offers(s, fire({ stores: newPeople().stores }), { signal: 'buildTrap' })).toBeNull();
+    expect(offers(s, fire({ stores: short }), { signal: 'makeBrand' })).toBeNull();
+    expect(offers(s, fire({ stores: newPeople().stores }), { signal: 'makeBrand' })).toBeNull();
     // More than the cost is still enough.
-    expect(offers(s, fire({ stores: { ...stocked, resin: FIRE.resin + 5, logs: FIRE.logs + 5 } }), { signal: 'buildTrap' })).not.toBeNull();
+    expect(offers(s, fire({ stores: { ...stocked, resin: FIRE.resin + 5, logs: FIRE.logs + 5 } }), { signal: 'makeBrand' })).not.toBeNull();
   });
 
   test('Ewan: before the whispers are done he has nothing to build, and a talk goes the ordinary way', () => {
     const s = script('ewan');
     const early = ctx('ewan', { act: 2, flags: { ...known('ewan'), ...through('rescue') }, stores: stocked });
     expect(offers(s, early, { flag: F.fire })).toBeNull();
-    expect(offers(s, early, { signal: 'buildTrap' })).toBeNull();
+    expect(offers(s, early, { signal: 'makeBrand' })).toBeNull();
   });
 
   test('Ewan: once told, he offers to build whenever the stores hold it, in every phase, and not otherwise', () => {
     const s = script('ewan');
     const told = fire({ flags: { ...known('ewan'), ...through('whisper'), [F.fire]: DAY - 4 } });
     for (const phase of ['day', 'dusk', 'night', 'dawn'] as const) {
-      expect(offers(s, { ...told, phase }, { signal: 'buildTrap' }), `stocked, ${phase}`).not.toBeNull();
-      expect(offers(s, { ...told, phase, stores: short }, { signal: 'buildTrap' }), `short, ${phase}`).toBeNull();
+      expect(offers(s, { ...told, phase }, { signal: 'makeBrand' }), `stocked, ${phase}`).not.toBeNull();
+      expect(offers(s, { ...told, phase, stores: short }, { signal: 'makeBrand' }), `short, ${phase}`).toBeNull();
     }
     // The same cost again and again: it does not depend on a first build.
-    expect(offers(s, { ...told, flags: { ...told.flags, [F.built]: DAY - 3 } }, { signal: 'buildTrap' })).not.toBeNull();
+    expect(offers(s, { ...told, flags: { ...told.flags, [F.built]: DAY - 3 } }, { signal: 'makeBrand' })).not.toBeNull();
     // Exactly the beat's condition, resin and logs each short in turn.
     for (let r = 0; r <= FIRE.resin + 1; r++) {
       for (let l = 0; l <= FIRE.logs + 1; l++) {
         const stores = { ...newPeople().stores, resin: r, logs: l };
         const can = canBuildTrap(stores);
-        expect(offers(s, { ...told, stores }, { signal: 'buildTrap' }) !== null, `told, ${r} resin ${l} logs`).toBe(can);
-        expect(offers(s, { ...fire(), stores }, { signal: 'buildTrap' }) !== null, `first telling, ${r} resin ${l} logs`).toBe(can);
+        expect(offers(s, { ...told, stores }, { signal: 'makeBrand' }) !== null, `told, ${r} resin ${l} logs`).toBe(can);
+        expect(offers(s, { ...fire(), stores }, { signal: 'makeBrand' }) !== null, `first telling, ${r} resin ${l} logs`).toBe(can);
       }
     }
   });
@@ -193,7 +193,7 @@ describe('each TALK_SETS entry is offered under its beat context', () => {
       const c = fire({ flags: told, phase, carrying: 'meal' });
       const view = nodeOf('ewan', c);
       expect(view.replies.map((r) => r.text), phase).toContain('I brought you something to eat.');
-      expect(offers(s, c, { signal: 'buildTrap' }), phase).not.toBeNull();
+      expect(offers(s, c, { signal: 'makeBrand' }), phase).not.toBeNull();
     }
     // The first telling takes a meal too.
     const first = fire({ carrying: 'meal' });

@@ -143,6 +143,11 @@ export class StorySystem implements RunSystem {
     this.queue({ kind: 'panel', result });
   }
 
+  /** A shot at the exit along `yaw` and `pitch` (the left button under pointer lock, or the touch Fire button), for the next batch. */
+  fire(yaw: number, pitch: number): void {
+    this.queue({ kind: 'fire', yaw, pitch });
+  }
+
   /** The clock's own events, for the next batch. A dawn's work is onDawn's: a sleep, a wake or a jump brings no events. */
   onClock(e: ClockEvent): void {
     this.queue({ kind: 'clock', e });

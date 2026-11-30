@@ -37,7 +37,7 @@ const done = (id: MissionId): Record<string, number> =>
  * The effects of the reply that sets `want`, found by `offers` and followed with chooseReply, so a path that offers is a
  * path that can be walked. Null when nothing offers it.
  */
-function reach(s: Script, c: TalkCtx, want: { flag: string } | { signal: 'buildTrap' | 'firstRun' | 'board' }): Effect[] | null {
+function reach(s: Script, c: TalkCtx, want: { flag: string } | { signal: 'makeBrand' | 'firstRun' | 'board' }): Effect[] | null {
   const path = offers(s, c, want);
   if (!path) return null;
   const o = openTalk(s, c);
@@ -127,12 +127,15 @@ describe.each(THREE)('%s', (id, script) => {
   });
 });
 
+/** Rook's old 'Tonight.' reply (stage 6 takes it out of TALK_SETS; Task 7 re-cuts his script). */
+const TONIGHT = 'council.tonight';
+
 describe('Rook', () => {
-  // Act 4 is exactly when the council's mission opens: the code and the exit done, and the day 40 or later (actFor).
-  const council: TalkCtx = ctx('rook', { day: 40, act: 4, flags: { ...met('rook'), [F.rules]: 1, ...done('exit') } });
+  // Act 4 is exactly when the council's mission opens: the code, the exit and the box done, and the day 40 or later (actFor).
+  const council: TalkCtx = ctx('rook', { day: 40, act: 4, flags: { ...met('rook'), [F.rules]: 1, ...done('box') } });
 
   test('the tour is offered after the rules, by day, and by day only', () => {
-    expect(TALK_SETS.rook).toEqual(expect.arrayContaining([F.rules, F.tour, F.council, F.tonight, F.tomorrow]));
+    expect(TALK_SETS.rook).toEqual(expect.arrayContaining([F.rules, F.tour, F.council, F.tomorrow]));
     expect(reach(ROOK, ctx('rook', { phase: 'day', flags: met('rook') }), { flag: F.rules })).not.toBeNull();
     // With the rules, a walk round is on offer in the daytime, never at dusk or in the dark.
     const fresh = (phase: TalkCtx['phase']) => ctx('rook', { phase, flags: met('rook') });
@@ -171,7 +174,7 @@ describe('Rook', () => {
     for (const phase of ['dusk', 'night', 'dawn'] as const) for (const v of views(phase)) expect(v.tour, `${v.node} at ${phase}`).toBe(false);
   });
 
-  test('the council is offered in Act 4, from the morning after the code and the exit are done, and not before', () => {
+  test('the council is offered in Act 4, from the morning after the code, the exit and the box are done, and not before', () => {
     expect(actFor(council.flags, 40, true)).toBe(4);
     expect(reach(ROOK, council, { flag: F.council })).toContainEqual({ flag: F.council });
     // Not in the acts before it: the day the exit was done and a missing code or exit are Act 3 by actFor, and Act 3 has no council.
@@ -186,9 +189,9 @@ describe('Rook', () => {
 
   test('the evening choice: Tonight by day only, Tomorrow and Not yet always, and Not yet asks again', () => {
     const asked = (phase: TalkCtx['phase']): TalkCtx => ({ ...council, phase, flags: { ...council.flags, [F.council]: 40 } });
-    expect(reach(ROOK, asked('day'), { flag: F.tonight })).toContainEqual({ flag: F.tonight });
+    expect(reach(ROOK, asked('day'), { flag: TONIGHT })).toContainEqual({ flag: TONIGHT });
     for (const phase of ['dusk', 'night', 'dawn'] as const) {
-      expect(offers(ROOK, asked(phase), { flag: F.tonight }), `tonight at ${phase}`).toBeNull();
+      expect(offers(ROOK, asked(phase), { flag: TONIGHT }), `tonight at ${phase}`).toBeNull();
       expect(reach(ROOK, asked(phase), { flag: F.tomorrow }), `tomorrow at ${phase}`).toContainEqual({ flag: F.tomorrow });
     }
     expect(reach(ROOK, asked('day'), { flag: F.tomorrow })).toContainEqual({ flag: F.tomorrow });
@@ -205,9 +208,9 @@ describe('Rook', () => {
     expect(view(ROOK, asked('day')).node).toBe(day.node); // asked again at the next talk
     // Chosen: a settled word, not the question again, and the same word a day later.
     const chosen = (flag: string, day: number) => view(ROOK, { ...asked('day'), day, flags: { ...asked('day').flags, [flag]: 40 } });
-    for (const [flag, d] of [[F.tonight, 40], [F.tomorrow, 40], [F.tomorrow, 41]] as const) {
+    for (const [flag, d] of [[TONIGHT, 40], [F.tomorrow, 40], [F.tomorrow, 41]] as const) {
       expect(chosen(flag, d).node, flag).not.toBe(day.node);
-      expect(offers(ROOK, { ...asked('day'), day: d, flags: { ...asked('day').flags, [flag]: 40 } }, { flag: F.tonight }), flag).toBeNull();
+      expect(offers(ROOK, { ...asked('day'), day: d, flags: { ...asked('day').flags, [flag]: 40 } }, { flag: TONIGHT }), flag).toBeNull();
     }
   });
 

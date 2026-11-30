@@ -89,7 +89,7 @@ function fireSites(seed: number): Pick<Sites, 'huskBurns' | 'coreDoor'> {
 function finalSites(seed: number, everyone: readonly NpcId[] = EVERYONE): Pick<Sites, 'council' | 'finalStart' | 'ending'> {
   const world = worldOf(seed);
   const people = newPeople();
-  for (const id of ['code', 'exit'] as const) setFlag(people, mission(id), 1);
+  for (const id of ['code', 'exit', 'box'] as const) setFlag(people, mission(id), 1);
   for (const id of everyone) people.trust[id] = CONFIG.TRUST.levels[CONFIG.FINAL.trustLevel - 1];
   const story = newStory();
   const poses = CAST.map((d, i): NpcPose => {
@@ -109,10 +109,10 @@ function finalSites(seed: number, everyone: readonly NpcId[] = EVERYONE): Pick<S
   setFlag(people, F.council, COUNCIL_DAY);
   const council = sceneCue(step(), 'council');
   step({ kind: 'sceneDone', id: 'council', skipped: false });
-  setFlag(people, F.tonight, COUNCIL_DAY);
+  setFlag(people, F.tomorrow, COUNCIL_DAY);
   step();
-  ctx.tp = { day: COUNCIL_DAY, phase: 'dusk', t: 0 };
-  const finalStart = sceneCue(step({ kind: 'clock', e: { type: 'phase', phase: 'dusk', day: COUNCIL_DAY } }), 'finalStart');
+  ctx.tp = { day: COUNCIL_DAY + 1, phase: 'dusk', t: 0 };
+  const finalStart = sceneCue(step({ kind: 'clock', e: { type: 'phase', phase: 'dusk', day: COUNCIL_DAY + 1 } }), 'finalStart');
   const ending = sceneCue(step({ kind: 'panel', result: 'win' }), 'ending');
   return { council: council.site ?? {}, finalStart: finalStart.site ?? {}, ending: ending.site ?? {} };
 }

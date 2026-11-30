@@ -21,7 +21,7 @@ import { placeSpot, type Spot } from '../../src/people/places';
 import { becomeRunner, grantForecast } from '../../src/people/runner';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { hasFlag, setFlag } from '../../src/people/state';
-import type { Beat, Ending, PropView, StoryInput, StoryRules } from '../../src/story/beat';
+import type { Beat, Ending, ExitEndingNo, PropView, StoryInput, StoryRules } from '../../src/story/beat';
 import { MISSION_IDS, mission, type MissionId } from '../../src/story/ids';
 import { newStory } from '../../src/story/state';
 import type { EndingsBook, ReachedEnding } from '../../src/story/book';
@@ -780,7 +780,7 @@ describe('a catch', () => {
 });
 
 describe('the endings (stage 1, Task 7)', () => {
-  const asRun = (g: Game) => g as unknown as { flow(e: FlowEvent): void; act(a: FlowAction): void; endRun(e: Ending): void; sceneGate(): SceneGate };
+  const asRun = (g: Game) => g as unknown as { flow(e: FlowEvent): void; act(a: FlowAction): void; endRun(n: ExitEndingNo, e: Ending): void; sceneGate(): SceneGate };
   const reload = (ending: ReachedEnding | null): DeathReload => ({ marks: [], saveWarned: false, deathRefused: false, ending });
 
   test("the journal's Endings tab gets the browser's book from the run's start", () => {
@@ -834,7 +834,7 @@ describe('the endings (stage 1, Task 7)', () => {
     r.tick(0);
     r.tick();
     const day = hudDay(g.clock.timePoint());
-    asRun(g).endRun({ out: ['rook'], stayed: [], lost: [] });
+    asRun(g).endRun(1, { out: ['rook'], stayed: [], lost: [] });
     expect(r.endings).toEqual([{ n: 1, day }]);
     expect(r.ended).toHaveLength(1);
     expect(r.ended[0]).toMatchObject({ won: true, endingNo: 1, retry: true, first: true });
@@ -1309,7 +1309,7 @@ describe('Phase 3 wired in: the map, the board and the runner days', () => {
 });
 
 describe('the story wired in (Task 12)', () => {
-  const asRun = (g: Game) => g as unknown as { flow(e: FlowEvent): void; writeFinal(spot: Spot): void; endRun(e: Ending): void };
+  const asRun = (g: Game) => g as unknown as { flow(e: FlowEvent): void; endRun(n: ExitEndingNo, e: Ending): void };
 
   test("the story is a copy of the save's; every dawn's save carries a copy of it, and a Continue gets it back", () => {
     const r = rig(), g = r.game;
@@ -1426,19 +1426,17 @@ describe('the story wired in (Task 12)', () => {
     expect(c.game.cutscene.filming()).toBe(false);
   });
 
-  test("the final run's save goes to the slot and is the run's latest; the end ends the run won and keeps the slot (an exit ending's retry)", () => {
+  test("the end ends the run won and keeps the slot as it was (an exit ending's retry): no dusk save is written (stage 6)", () => {
     const r = rig(), g = r.game;
     r.tick(0);
     g.clock.jumpTo({ day: 41, phase: 'day', t: 200 });
     r.tick();
-    const spot = placeSpot('campfire', 0);
-    asRun(g).writeFinal(spot);
-    expect(g.lastSave).toMatchObject({ cycle: 41, resume: 'dusk', pos: { x: spot.x, z: spot.z, yaw: spot.yaw } });
-    expect(loadSlot(r.kv, 3)).toMatchObject({ cycle: 41, resume: 'dusk' });
-    expect(g.lastSave.story).toEqual(g.story);
-    asRun(g).endRun({ out: ['rook'], stayed: [], lost: [] });
+    const slot = loadSlot(r.kv, 3);
+    expect(slot).not.toBeNull();
+    expect(slot!.resume).toBeUndefined();
+    asRun(g).endRun(1, { out: ['rook'], stayed: [], lost: [] });
     expect(g.run.status).toBe('won');
-    expect(loadSlot(r.kv, 3)).toMatchObject({ cycle: 41, resume: 'dusk' }); // ending 1 is an exit ending: no clearSave
+    expect(loadSlot(r.kv, 3)).toEqual(slot); // ending 1 is an exit ending: no clearSave
   });
 
   test('a scene puts the board away and hides the mini map on the frame it starts, held until the first frame after it', () => {
@@ -1623,7 +1621,7 @@ describe('the story wired in (Task 12)', () => {
 });
 
 describe('the final run in play (Task 35)', () => {
-  const asRun = (g: Game) => g as unknown as { flow(e: FlowEvent): void; writeFinal(spot: Spot): void; endRun(e: Ending): void; exitProp: ExitProp };
+  const asRun = (g: Game) => g as unknown as { flow(e: FlowEvent): void; endRun(n: ExitEndingNo, e: Ending): void; exitProp: ExitProp };
   /** A beat that bends the rules (`rules.now`) and puts out props (`props.now`) as a test says, and keeps every input it hears. */
   function ruler() {
     const heard: StoryInput[] = [];
@@ -1753,23 +1751,16 @@ describe('the final run in play (Task 35)', () => {
     const r = rig(), g = r.game;
     r.tick(0);
     const ending: Ending = { out: ['rook', 'mara'], stayed: ['pell'], lost: ['kit'] };
-    asRun(g).endRun(ending);
+    asRun(g).endRun(2, ending);
     expect(r.ended).toHaveLength(1);
-    expect(r.ended[0]).toMatchObject({ won: true, ending });
+    expect(r.ended[0]).toMatchObject({ won: true, ending, endingNo: 2 });
   });
 
-  test("a death in the final run wakes on the council's evening, at the dusk and the spot the run began from (P4-PF7)", () => {
+  test("an old final run's dusk save (nothing writes one since stage 6) still wakes at its dusk and spot (P4-PF7)", () => {
     const r = rig(), g = r.game;
     r.tick(0);
-    g.clock.jumpTo({ day: 41, phase: 'dusk', t: 0.5 });
-    r.tick();
     const spot = placeSpot('campfire', 0);
-    asRun(g).writeFinal(spot);
-    g.clock.jumpTo(night(41, 90));
-    r.tick();
-    asRun(g).flow({ kind: 'caught', night: 41 }); // the fade after a catch is black
-    const last = r.deaths.at(-1)!;
-    expect(last).toMatchObject({ cycle: 41, resume: 'dusk' });
+    const last: SaveData = { ...g.lastSave, cycle: 41, resume: 'dusk', pos: { x: spot.x, z: spot.z, yaw: spot.yaw } };
     g.stop();
     const c = rig({ save: last, kv: r.kv });
     expect(c.game.clock.timePoint()).toEqual({ day: 41, phase: 'dusk', t: 0 });
@@ -2173,7 +2164,7 @@ describe('the music (Task 10): the run drives the session\'s director', () => {
     r.tick(0);
     r.tick();
     expect(d.stops).toBe(0);
-    (g as unknown as { endRun(e: Ending): void }).endRun({ out: [], stayed: [], lost: [] }); // won: the end screen
+    (g as unknown as { endRun(n: ExitEndingNo, e: Ending): void }).endRun(2, { out: [], stayed: [], lost: [] }); // won: the end screen
     expect(r.ended).toHaveLength(1);
     expect(d.stops).toBe(1);
     const heard = d.frames.length;

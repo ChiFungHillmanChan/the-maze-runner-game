@@ -12,6 +12,8 @@ export const SCENE_IDS = [
   'rescueFound', 'cacheSettle', 'dawnSafe', 'dawnLost', 'rescueHome',
   // Acts 3 and 4
   'huskBurns', 'coreDoor', 'council', 'finalStart', 'ending',
+  // The box
+  'boxSet', 'boxOpen',
   // The personal stories
   'storyEwan', 'storyFen', 'storySol',
 ] as const;
@@ -31,7 +33,7 @@ export const SCENE_MOTIONS = [
 export type SceneMotion = (typeof SCENE_MOTIONS)[number];
 
 /** Props only the story puts in the world. The course posts are Phase 3's `runnerProps`. */
-export const STORY_PROPS = ['shaft', 'cage', 'stone', 'slab', 'trap', 'core', 'socket', 'timber', 'beyond', 'tube', 'husk21', 'keepsake'] as const;
+export const STORY_PROPS = ['shaft', 'cage', 'stone', 'slab', 'trap', 'core', 'socket', 'timber', 'beyond', 'tube', 'husk21', 'keepsake', 'roots', 'box'] as const;
 export type StoryPropId = (typeof STORY_PROPS)[number];
 
 /** Everyone with a memory mission (spec 6.2): the 19 others, in cast order. */
@@ -53,14 +55,14 @@ export const askFlag = (npc: MemoryNpc): string => `ask.${npc}`;
 export const heldFlag = (key: MemoryNpc | 'oldcamp'): string => `held.${key}`;
 
 /**
- * The missions, in graph order: the story's sixteen, then the two newcomer requests, the nineteen memories and Hollis's
+ * The missions, in graph order: the story's seventeen, then the two newcomer requests, the nineteen memories and Hollis's
  * old camp, then the five hidden ones. A
  * mission is done when its flag, `mission(id)`, is set; a mission with outcomes also sets `outcomeFlag(id, outcome)`
  * beside it.
  */
 export const MISSION_IDS = [
   'trailer', 'arrival', 'night1', 'place', 'test', 'firstrun', 'rescue', 'maptube', 'whisper', 'ready', 'kill', 'code', 'exit',
-  'council', 'final', 'end',
+  'box', 'council', 'final', 'end',
   // The newcomer requests: open once the newcomer has come (`flag:came.<id>`).
   'meettove', 'meetarlo',
   // The memory missions (stage 5): open once their person has asked (`flag:ask.<npc>`). Then Hollis's old camp.
@@ -88,12 +90,12 @@ export function isMissionId(x: unknown): x is MissionId {
 }
 
 /** What a talk can send the story: a choice that can be made again is a signal, not a flag. */
-export type StorySignal = 'buildTrap' | 'firstRun' | 'board';
+export type StorySignal = 'makeBrand' | 'firstRun' | 'board';
 
 export type RescueOutcome = 'none' | 'home' | 'lost' | 'left';
 
 /** The places a scene is filmed from, as a beat names them. */
-export type AnchorName = 'player' | 'cage' | 'campfire' | 'gate' | 'site' | 'cache' | 'trap' | 'socket' | 'exit' | 'beyond';
+export type AnchorName = 'player' | 'cage' | 'campfire' | 'gate' | 'site' | 'cache' | 'trap' | 'socket' | 'exit' | 'beyond' | 'box';
 
 /** The story's flags (people/state setFlag: each a FLAG_NAME). */
 export const F = {
@@ -106,8 +108,10 @@ export const F = {
   // The whisperers and the fire
   tip: 'kit.tip', told: 'sol.told', pageDace: 'page.dace', pageWren: 'page.wren', confrontDace: 'confront.dace', confrontWren: 'confront.wren',
   fire: 'ewan.fire', built: 'ewan.built',
+  // The box: set the day you pass the trial (stage 6)
+  boxSet: 'box.set',
   // The council
-  council: 'rook.council', tonight: 'council.tonight', tomorrow: 'council.tomorrow',
+  council: 'rook.council', tomorrow: 'council.tomorrow',
 } as const;
 
 /** The flag for the nth overheard fragment. */
@@ -122,14 +126,14 @@ export function remembers(flags: Readonly<Record<string, number>>, npc: MemoryNp
 
 /** What each person's script must offer: a flag the talk sets, or a signal it sends. */
 export const TALK_SETS: Partial<Record<NpcId, readonly (string | { signal: StorySignal })[]>> = {
-  rook: [F.rules, F.tour, F.council, F.tonight, F.tomorrow],
+  rook: [F.rules, F.tour, F.council, F.tomorrow],
   mara: [F.test, { signal: 'firstRun' }],
   ivo: [F.help, F.leave],
   kit: [F.tip],
   sol: [F.told],
   dace: [F.pageDace, F.confrontDace],
   wren: [F.pageWren, F.confrontWren],
-  ewan: [F.fire, { signal: 'buildTrap' }],
+  ewan: [F.fire, { signal: 'makeBrand' }],
   pell: [{ signal: 'board' }],
 };
 

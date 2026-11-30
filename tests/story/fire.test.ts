@@ -88,7 +88,7 @@ function rig(tp: TimePoint = NIGHT): Rig {
 }
 
 const usesOf = (r: Rig, use: StoryUseKind) => (r.beat.uses?.(r.c) ?? []).filter((u) => u.use === use);
-const build = (r: Rig): StoryCue[] => r.step([{ kind: 'signal', signal: 'buildTrap', npc: 'ewan' }]);
+const build = (r: Rig): StoryCue[] => r.step([{ kind: 'signal', signal: 'makeBrand', npc: 'ewan' }]);
 const husk = (id: number, near: { x: number; z: number }, away = 0, mode: HuskView['mode'] = 'chase'): HuskView => ({ id, x: near.x + away, z: near.z, mode });
 
 /** A trap set and lit in OK_CELL, at night. */
