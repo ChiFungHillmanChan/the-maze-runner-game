@@ -19,6 +19,11 @@ export interface InputFrame extends MoveInput {
    * (story/scene SkipHold). Input.poll always sets it; a frame made by hand may leave it out, as nothing held.
    */
   skipHeld?: boolean;
+  /**
+   * The left mouse button, once per press, while the pointer is locked and no scene is filmed, or the touch Fire button:
+   * a shot while the gun is up at the exit. Input.poll always sets it; a frame made by hand may leave it out, as no press.
+   */
+  fire?: boolean;
 }
 
 const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'KeyJ', 'Escape', 'KeyM', 'KeyC'] as const;
@@ -43,6 +48,7 @@ export function withTouch(keys: InputFrame, t: TouchFrame): InputFrame {
     pause: keys.pause || t.pause,
     pen: keys.pen,
     skipHeld: (keys.skipHeld ?? false) || t.skipHeld,
+    fire: (keys.fire ?? false) || t.fire,
   };
 }
 
@@ -62,6 +68,8 @@ export class Input {
   private readonly pressed = new Set<EdgeKey>();
   private dx = 0;
   private dy = 0;
+  /** The left button pressed under the lock since the last poll. */
+  private fired = false;
 
   constructor(
     private readonly element: HTMLElement,
@@ -71,6 +79,7 @@ export class Input {
     doc.addEventListener('keydown', this.onKeyDown);
     doc.addEventListener('keyup', this.onKeyUp);
     doc.addEventListener('mousemove', this.onMouseMove);
+    doc.addEventListener('mousedown', this.onMouseDown);
     doc.addEventListener('pointerlockchange', this.onLockChange);
     doc.defaultView?.addEventListener('blur', this.onBlur);
   }
@@ -89,6 +98,7 @@ export class Input {
   flush(): void {
     this.pressed.clear();
     this.dx = this.dy = 0;
+    this.fired = false;
     this.touch?.poll(); // its taps and look travel go the same way; a held stick holds on
   }
 
@@ -118,8 +128,10 @@ export class Input {
       pause: this.pressed.has('Escape'),
       pen: this.pressed.has('KeyM'),
       skipHeld: k.has('Space') || k.has('Escape'),
+      fire: this.fired,
     };
     this.dx = this.dy = 0;
+    this.fired = false;
     this.pressed.clear();
     return this.touch ? withTouch(frame, this.touch.poll()) : frame;
   }
@@ -128,6 +140,7 @@ export class Input {
     this.doc.removeEventListener('keydown', this.onKeyDown);
     this.doc.removeEventListener('keyup', this.onKeyUp);
     this.doc.removeEventListener('mousemove', this.onMouseMove);
+    this.doc.removeEventListener('mousedown', this.onMouseDown);
     this.doc.removeEventListener('pointerlockchange', this.onLockChange);
     this.doc.defaultView?.removeEventListener('blur', this.onBlur);
   }
@@ -151,9 +164,17 @@ export class Input {
     this.dy += e.movementY;
   };
 
+  /** The left button under the lock is a shot (the gun at the exit); the click that takes the lock is not, as it is not yet held. */
+  private readonly onMouseDown = (e: MouseEvent): void => {
+    if (e.button === 0 && this.locked && !this.filming) this.fired = true;
+  };
+
   private readonly onLockChange = (): void => {
     this.locked = this.doc.pointerLockElement === this.element;
-    if (!this.locked) this.dx = this.dy = 0;
+    if (!this.locked) {
+      this.dx = this.dy = 0;
+      this.fired = false;
+    }
   };
 
   /** Keys released while the window is unfocused never send keyup; drop them so nothing sticks. */

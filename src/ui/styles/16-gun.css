@@ -1,0 +1,69 @@
+/* Stage 6, the gun at the exit (ui/gunHud): a 14 px ring at the centre to aim with, round the run's crosshair dot, and
+   under it the bullets left, whose Husk (or who) the ring is on, and how to fire, in the HUD's type on its chip. No gun
+   model is drawn. The whole of it takes no pointer, so the look and the touch layer are never in its way. */
+.gun-hud {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-hud);
+  pointer-events: none;
+}
+
+.gun-cross {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  box-sizing: border-box;
+  border: 2px solid var(--c-crosshair);
+  border-radius: 50%;
+  box-shadow: 0 0 2px var(--c-shadow), inset 0 0 2px var(--c-shadow);
+}
+
+/* The count, the label and the hint stack below the centre, each its own chip, a gap apart. */
+.gun-bullets,
+.gun-aim,
+.gun-hint {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: var(--r-1);
+  background: var(--c-chip);
+  color: var(--c-text);
+  font: 600 13px/1.3 var(--font-ui);
+  text-shadow: var(--hud-text-shadow);
+  white-space: nowrap;
+}
+
+.gun-bullets {
+  top: calc(50% + 22px);
+  letter-spacing: 0.04em;
+}
+
+.gun-aim {
+  top: calc(50% + 22px + 21px + var(--gap)); /* under the count's chip: 13 px type at 1.3, and its padding */
+  font-family: var(--font-serif);
+  font-size: 15px;
+}
+
+.gun-hint {
+  top: calc(50% + 22px + 21px + 24px + 2 * var(--gap)); /* and under the label's: 15 px type */
+  color: var(--c-hud-quiet);
+  font-weight: 400;
+  font-size: 12px;
+}
+
+/* Touch: Fire, up only in the gun's set, stands above Use where Crouch stood (Crouch and Lantern are hidden then), at
+   Use's size, ringed and lettered in the accent. */
+.touch-fire {
+  right: calc(var(--touch-edge) + var(--safe-right));
+  bottom: calc(var(--touch-edge) + var(--touch-use) + var(--touch-gap) + var(--safe-bottom));
+  width: var(--touch-use);
+  height: var(--touch-use);
+  box-shadow: inset 0 0 0 2px var(--c-accent);
+  color: var(--c-accent);
+  font-size: 16px;
+  font-weight: 700;
+}
