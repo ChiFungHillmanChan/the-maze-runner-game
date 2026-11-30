@@ -115,6 +115,8 @@ export function placeAt(pose: Pick<NpcPose, 'x' | 'z' | 'place'>): PlaceId | und
 
 /** What a try at talking to someone lying hurt says: the healer is with them, and no conversation opens. */
 export const hurtToast = (name: string): string => `${name} is hurt. Juno is seeing to them.`;
+/** What a try at talking says while the stolen gun is in your hand (SL-12): nobody has an ordinary word for you. */
+export const gunToast = (name: string): string => `${name} keeps away from the gun, and says nothing.`;
 
 /** Real seconds now: the talk's clock (TalkSession), since the talk pause holds the game's. */
 const realNow = (): number => performance.now() / 1000;
@@ -166,6 +168,8 @@ export class PeopleSystem implements RunSystem {
   onTalkClosed: ((npc: NpcId) => void) | null = null;
   /** The name the player gave, for `{name}` in talks and in a whisperer's caught line: null before one (the story sets it). */
   storyName: () => string | null = () => null;
+  /** Whether the stolen gun is in the player's hand (the story's gun line): nobody talks to them then (gunToast). */
+  gunOut: () => boolean = () => false;
 
   constructor(private readonly host: PeopleHost) {
     this.sim = new PeopleSim(host.seed);
@@ -253,6 +257,7 @@ export class PeopleSystem implements RunSystem {
    * chosen, so that node sees the trust the talk just reached. `meeting` tells whether they stand at their meeting,
    * though no script opens on it: walking up, the whisperers see the player and break up first (ruling P2-R19). A
    * silent line (Sol) is a toast that marks them met and opens nothing. Someone lying hurt also gets only a toast (hurtToast): no talk, no trust, not met.
+   * So does anyone at all while the stolen gun is out (gunToast).
    */
   use(t: Interaction, f: StepFrame): boolean {
     if (t.kind !== 'talk') return false;
@@ -280,6 +285,11 @@ export class PeopleSystem implements RunSystem {
     // Someone lying hurt (routine hurtToday) is not up to talking: no script opens, and the toast says why.
     if (pose.activity === 'hurt' && pose.gait === 'still') {
       this.host.notify(hurtToast(npcDef(npc).name));
+      return false;
+    }
+    // Nobody offers ordinary talk to someone holding the stolen gun: no script opens, and the toast says why.
+    if (this.gunOut()) {
+      this.host.notify(gunToast(npcDef(npc).name));
       return false;
     }
     const st = this.host.people, script = scriptFor(npc), day = tp.day, at = placeAt(pose);

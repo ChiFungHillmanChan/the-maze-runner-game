@@ -34,6 +34,7 @@ import { TWENTY_FIRST } from '../../src/story/husks';
 import type { Beat, Ending, HuskView, PropView, StageCall, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { makeAct1Beats } from '../../src/story/beats/act1';
 import { makeFireBeats } from '../../src/story/beats/fire';
+import { gunLineBeat } from '../../src/story/beats/gunLine';
 import { makeOpeningBeats } from '../../src/story/beats/opening';
 import { makeRescueBeats } from '../../src/story/beats/rescue';
 import { makeRootBeats } from '../../src/story/beats/roots';
@@ -1159,6 +1160,23 @@ test("each step gives the journal what it keeps (SL-9): the fragments overheard,
   r.step();
   expect(kept()).toEqual([...overheard(people.story.flags), foundToast('Sam')]);
   expect(kept()[1]).toContain('SLICO');
+});
+
+test('nobody talks to someone holding the stolen gun (SL-12): the people are told by the gun line itself, from the gun taken on', () => {
+  const r = rig({ beats: [gunLineBeat()] });
+  r.step();
+  expect(r.crowd.gunOut()).toBe(false);
+  expect(r.crowd.talkTo('rook')).toBe(true);
+  r.crowd.endTalk();
+  // The right password's scene ends: the line is live, and it stays so to the run's end.
+  r.cutscene.start('gunTaken');
+  r.cutscene.end();
+  r.step();
+  expect(r.crowd.gunOut()).toBe(true);
+  expect(r.crowd.talkTo('rook')).toBe(false);
+  expect(r.crowd.talkingTo).toBeNull();
+  // A story with no gun line in it (a test's own beats) never holds one.
+  expect(rig({ beats: [] }).crowd.gunOut()).toBe(false);
 });
 
 test('the ctx carries the endings book as the parts hold it (stage 4, Task 1)', () => {
