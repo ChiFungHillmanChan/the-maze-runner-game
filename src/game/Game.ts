@@ -530,10 +530,12 @@ export class Game {
       }, this.story);
       this.systems.push(this.storySystem);
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
+      // It draws the night's Husks, and the exit's stand clears those and stands its own (NightFlow.standAll), which the
+      // glow cannot draw: so, as while a scene films, none shows while one of them stands (RN-6).
       this.systems.push(new GlowFlow({
         seed: this.seed, timePoint: () => this.clock.timePoint(), husks: () => this.night.husks, layer: glowLayer, ivy: this.maze.ivy,
         eye: () => this.view.camera.position, ui: this.ui, audio: this.audio, hasMap: () => hasMap(this.runner), seconds: () => this.viewSeconds,
-        filming: () => this.cutscene.filming(),
+        filming: () => this.cutscene.filming() || this.night.standingCount > 0,
       }));
       // Breaking things (spec 11.1), after the story: its pieces, chips and fire are in the scene for the last compile.
       this.breaks = new BreakSystem({

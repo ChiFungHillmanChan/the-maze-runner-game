@@ -56,6 +56,7 @@ import { controlsShown } from '../../src/game/touch';
 import { GUN_RECOIL, type ShotTarget } from '../../src/story/gun';
 import { FIRE_HINT } from '../../src/ui/gunHud';
 import { GLOW_NAME } from '../../src/render/husk/glowLayer';
+import { GLOW, glowStart } from '../../src/core/glow';
 import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
 import { boardHeading } from '../../src/ui/missionBoard';
@@ -2602,15 +2603,15 @@ describe('stage 6, Task 9: the root walls, the box and the stand join the run', 
    * opens, and the ending's scene hands you the gun. The scenes are not filmed: the test ends each by hand, as the
    * cutscene player does when one is over.
    */
-  const standRig = (over: Parameters<typeof rig>[0] = {}) => {
+  const standRig = (over: Parameters<typeof rig>[0] = {}, day = 1) => {
     fakes.story.make = () => makeExitBeats();
     const r = rig(over), g = r.game;
     filmed(r); // the lines said at the stand go up on the scene overlay's strip, which is DOM
     for (const id of ['code', 'exit', 'box', 'council'] as const) setFlag(g.people, mission(id), 1);
-    g.story.final = { day: 1, live: false, column: [], taken: [] };
+    g.story.final = { day, live: false, column: [], taken: [] };
     r.tick(0);
     vi.spyOn(g.cutscene, 'play').mockImplementation(() => {});
-    g.clock.jumpTo({ day: 1, phase: 'dusk', t: 1 });
+    g.clock.jumpTo({ day, phase: 'dusk', t: 1 });
     r.tick();
     expect(g.story.final.live).toBe(true);
     g.cutscene.onDone!('finalStart', false, []);
@@ -2669,6 +2670,51 @@ describe('stage 6, Task 9: the root walls, the box and the stand join the run', 
     expect(held()).toEqual([heldLine('cass'), heldLine('you')]);
     // A New Game on the same browser: the book is the session's, so the cards still have them.
     expect(sessionBook(kv).get().freed).toEqual(['you', 'cass']);
+  });
+
+  // RN-6: the glow draws the night's Husks, and the exit's twenty are stood, not the night's: a glow at the stand said
+  // "The roots are glowing." and droned while the twenty in front of you stayed dark. So none starts while any stands.
+  test("no glow starts while the exit's stand is up; on the same night with no stand it shows as ever (RN-6)", () => {
+    const SEED = 5; // the rig's
+    const day = Array.from({ length: 80 }, (_, i) => i + 1).find((d) => glowStart(SEED, d) !== null)!;
+    const inGlow = night(day, glowStart(SEED, day)! + GLOW.fadeIn + 1);
+    /** An audio engine that keeps each frame's word to the glow's drone: its level, and whether it is hushed. */
+    const listen = () => {
+      const drone: [level: number, hushed: boolean][] = [];
+      const audio = new Proxy({}, { get: (_t, key) => (key === 'glow' ? (level: number, hushed: boolean) => void drone.push([level, hushed]) : () => {}) });
+      return { drone, audio };
+    };
+    const glowOf = (r: ReturnType<typeof rig>) => (r.ui as unknown as { glow: { level: number } | null }).glow;
+
+    // That night with no stand: the glow at full level, its line for the HUD, and its drone heard.
+    const free = listen();
+    fakes.story.make = () => [];
+    const plain = rig({ audio: free.audio });
+    expect(plain.game.seed).toBe(SEED);
+    plain.tick(0);
+    plain.game.clock.jumpTo(inGlow);
+    plain.tick();
+    plain.tick();
+    expect(glowOf(plain)?.level).toBe(1);
+    expect(free.drone.at(-1)).toEqual([1, false]);
+
+    // The same night at the stand, the twenty standing: no glow and no line of it, and its drone hushed, while one stands.
+    const held = listen();
+    const { r, g, layout, shoot } = standRig({ audio: held.audio }, day);
+    g.clock.jumpTo(inGlow);
+    const from = held.drone.length;
+    for (let i = 0; i < 30; i++) {
+      r.tick();
+      expect(glowOf(r)).toBeNull();
+    }
+    expect(g.night.standingCount).toBe(layout.husks.length);
+    expect(held.drone.length).toBeGreaterThan(from);
+    expect(held.drone.slice(from).every(([level, hushed]) => level === 0 || hushed)).toBe(true);
+    expect(held.drone.at(-1)).toEqual([1, true]);
+    shoot(huskOf('cass'));
+    expect(g.night.standingCount).toBe(layout.husks.length - 1);
+    expect(glowOf(r)).toBeNull();
+    expect(held.drone.at(-1)).toEqual([1, true]);
   });
 
   test('a cut cue fades to black with no caption (a person shot is never shown falling)', () => {
