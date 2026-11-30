@@ -66,11 +66,12 @@ export const CONFIG = {
   SEALED: { size: 20, doorTime: 3 },
 
   /**
-   * The Husks: `perZone` burrows in every zone, one Husk out of each every night, at ring `minRing` or more and at least
-   * `spacing` cells apart (Chebyshev) within the zone where it has room (placeBurrows relaxes the spacing by 1 until
-   * they fit, never below 3). Only a Husk within `activeRadius` cells (Chebyshev) of the player steps; the rest stand
-   * frozen, unseen. A* gives up after `maxNodes` expansions, so a Husk chasing a player it cannot reach never searches
-   * the whole maze. The figures own no lights: `lights` pooled point lights, always in the scene, go each frame to the
+   * The Husks: `perZone` burrows in every zone, at ring `minRing` or more and at least `spacing` cells apart (Chebyshev)
+   * within the zone where it has room (placeBurrows relaxes the spacing by 1 until they fit, never below 3). The burrows
+   * all stay in the world, but the night's Husks are the people's twenty (people/husks.ts), each rising from a home
+   * burrow of its own once its person has come; the other burrows stand empty. Only a Husk within `activeRadius` cells
+   * (Chebyshev) of the player steps; the rest stand frozen, unseen. A* gives up after `maxNodes` expansions, so a Husk
+   * chasing a player it cannot reach never searches the whole maze. The figures own no lights: `lights` pooled point lights, always in the scene, go each frame to the
    * figures nearest the player (ruling R7), so every lit shader sees that many Husk lights however many Husks are out.
    */
   HUSKS: { perZone: 15, minRing: 24, spacing: 8, activeRadius: 28, maxNodes: 4000, lights: 6 },

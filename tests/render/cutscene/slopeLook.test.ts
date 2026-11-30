@@ -4,6 +4,7 @@ import { CONFIG } from '../../../src/config';
 import { N, cellCenter } from '../../../src/core/grid';
 import { createWorld } from '../../../src/core/world';
 import { spawnHusks } from '../../../src/game/nightFlow';
+import { huskHomes } from '../../../src/people/husks';
 import { createBeyond } from '../../../src/render/beyond';
 import { SLOPE_SET, slopeMaterial } from '../../../src/render/cutscene/slopeLook';
 import { flatGain, PROJECT_UV_KEY, projectedUv } from '../../../src/render/gfx/projectUv';
@@ -21,7 +22,7 @@ test('B8: the slope lies outside the grid and every Husk stands on a grid cell a
       expect(Math.max(Math.abs(v.x), Math.abs(v.z)), `seed ${seed}, vertex ${i}`).toBeGreaterThanOrEqual(edge - 1e-6);
     }
     for (const h of spawnHusks(w, 1)) {
-      const c = cellCenter(w.burrows[h.id]);
+      const c = cellCenter(huskHomes(w)[h.id]);
       expect([h.x, h.z], `seed ${seed}, husk ${h.id}`).toEqual([c.x, c.z]); // core/husk.ts:75–77
       expect(Math.max(Math.abs(h.x), Math.abs(h.z))).toBeLessThan(edge);
       expect('y' in h).toBe(false); // a Husk has no height, nor has the herd's figure (herd.ts:47–64): it stands on y = 0

@@ -11,6 +11,8 @@ import type { Game } from '../../src/game/Game';
 import { burnHideAt } from '../../src/game/story';
 import { HUSK_POOL, NightFlow } from '../../src/game/nightFlow';
 import type { PlayerState } from '../../src/game/player';
+import { HUSK_COUNT, huskIdsOut } from '../../src/people/husks';
+import { newPeople } from '../../src/people/state';
 import { HERD_NAME } from '../../src/render/husk/herd';
 import { isPhone } from '../../src/render/gfx/settings';
 import { exitSites } from '../../src/story/beats/final';
@@ -742,24 +744,24 @@ test('maze-husks: a debug jump among the six, once, after the rise: onto the fir
   expect(game.night.debugSpawn).toHaveBeenCalledTimes(6);
 });
 
-test('maze-husks, run on its own after a full night: only 2 of the six fit the pool, and the jump goes to one of them, never a natural Husk', async () => {
-  const game = aGame({ natural: 90, pool: 92 }); // BENCH_SEED: 90 burrows, a pool of 92 (HUSK_POOL)
+test('maze-husks, run on its own after a full night: only 4 of the six fit the pool, and the jump goes to one of them, never a natural Husk', async () => {
+  const game = aGame({ natural: 18, pool: 22 }); // a new game's night: 18 of the twenty out, a pool of 22 (HUSK_POOL)
   const husks = huskPhase();
   await husks.set(game);
   husks.each!(game, 0);
-  expect(game.night.husks).toHaveLength(92);
-  expect(husks.note?.()).toBe('six=2/6 stand=through-wave-2 jump=pending'); // a short spawn is reported, not hidden
+  expect(game.night.husks).toHaveLength(22);
+  expect(husks.note?.()).toBe('six=4/6 stand=through-wave-2 jump=pending'); // a short spawn is reported, not hidden
   const burrow = cellCenter(game.world.burrows.find((b) => cellXY(b)[0] === 74 && cellXY(b)[1] === 49)!);
-  game.night.husks[90].x += 4;
-  game.night.husks[91].x += 7;
+  game.night.husks[18].x += 4;
+  game.night.husks[19].x += 7;
   husks.each!(game, JUMP_AT);
-  expect([game.player.x, game.player.z]).toEqual([game.night.husks[90].x, burrow.z]); // the first of its own, not one of the natural at x 5000+
+  expect([game.player.x, game.player.z]).toEqual([game.night.husks[18].x, burrow.z]); // the first of its own, not one of the natural at x 5000+
   expect(game.player.x).toBeLessThan(1000);
-  expect(husks.note?.()).toBe('six=2/6 stand=through-wave-2 jump=landed');
+  expect(husks.note?.()).toBe('six=4/6 stand=through-wave-2 jump=landed');
 });
 
 test('maze-husks: a pool already full of the night\'s own, no Husk of its own, no jump at all', async () => {
-  const game = aGame({ natural: 92, pool: 92 });
+  const game = aGame({ natural: 22, pool: 22 });
   const husks = huskPhase();
   await husks.set(game);
   husks.each!(game, 0);
@@ -803,14 +805,16 @@ test('maze-husks: set clears what the last window did: the six spawn again, and 
 /**
  * A game with a real NightFlow on BENCH_SEED's world (the pool and the spawn as the game has them) and a clock that holds
  * the time point `jumpTo` was given, with the bench's earlier scenes run behind it in PHASES' order, each as the game's
- * update would sync it: maze-nightfall (day 1's night spawns by its own rule, 90, and two of the six debug spawns fit the
- * pool of 92), then base-dusk and maze-run (dusk and day clear the herd: 0), then maze-husks (day 1's night again, at 72 s:
- * already spawned for, so only its six come out: 6). `upTo: 'nightfall'` stops after the first, at 92.
+ * update would sync it: maze-nightfall (day 1's night spawns by its own rule, the 18 of a new game's people, and four of
+ * the six debug spawns fit the pool of 22), then base-dusk and maze-run (dusk and day clear the herd: 0), then maze-husks
+ * (day 1's night again, at 72 s: already spawned for, so only its six come out: 6). `upTo: 'nightfall'` stops after the
+ * first, at 22. The flow is told who has come as Game tells it (huskIdsOut on a new game's people).
  */
 function aNightGame(upTo: 'nightfall' | 'husks' = 'husks'): Game & { night: NightFlow; player: { x: number; z: number; yaw: number; pitch: number } } {
   const world = createWorld(BENCH_SEED);
   const run = { coreDoorOpen: false };
-  const night = new NightFlow(world, new THREE.Group(), new THREE.Group(), run);
+  const people = newPeople();
+  const night = new NightFlow(world, new THREE.Group(), new THREE.Group(), run, CONFIG.HUSKS.lights, (d) => huskIdsOut(people, d));
   let tp: TimePoint = { day: 1, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 };
   const player = { x: 0, z: 6, yaw: 0, pitch: 0 };
   const game = { clock: { jumpTo: vi.fn((to: TimePoint) => void (tp = to)), timePoint: () => tp }, world, run, player, night } as unknown as Game & { night: NightFlow; player: typeof player };
@@ -828,8 +832,8 @@ function aNightGame(upTo: 'nightfall' | 'husks' = 'husks'): Game & { night: Nigh
 }
 /**
  * A frame source for a scene's waits: each call is one frame 16 ms on, and the game's update (night.sync) runs on it from
- * frame `updateFrom` (1: every frame), as Game does. `spawnedAt` is the time of the frame the Husks were first all out
- * (null until then) and `seen` the Husks out when the first frame was asked for.
+ * frame `updateFrom` (1: every frame), as Game does. `spawnedAt` is the time of the frame the night's own Husks (ids under
+ * HUSK_COUNT) were first out (null until then) and `seen` the Husks out when the first frame was asked for.
  */
 const framesOf = (game: Game, updateFrom = 1): { next: () => Promise<number>; elapsed: () => number; spawnedAt: () => number | null; seen: () => number | null } => {
   let now = 0, frame = 0, spawnedAt: number | null = null, seen: number | null = null;
@@ -838,7 +842,7 @@ const framesOf = (game: Game, updateFrom = 1): { next: () => Promise<number>; el
       seen ??= game.night.husks.length;
       now += 16;
       if (++frame >= updateFrom) game.night.sync(game.clock.timePoint());
-      if (spawnedAt === null && game.night.husks.length >= game.world.burrows.length) spawnedAt = now;
+      if (spawnedAt === null && game.night.husks.some((h) => h.id < HUSK_COUNT)) spawnedAt = now;
       return now;
     },
     elapsed: () => now,
@@ -849,23 +853,23 @@ const framesOf = (game: Game, updateFrom = 1): { next: () => Promise<number>; el
 
 test('the night\'s own spawn is once a day: day 1 is spawned by maze-nightfall, so a day-1 jump brings none, and a day-2 night brings all of them, spread', () => {
   const game = aNightGame('nightfall');
-  expect(game.world.burrows).toHaveLength(90);
-  expect(HUSK_POOL).toBe(92);
-  expect(game.night.husks).toHaveLength(92); // maze-nightfall's state: the 90 of day 1's night and two of the six debug spawns, in a pool of 92
+  expect(game.world.burrows).toHaveLength(90); // the world keeps its burrows; the Husks rise from their homes among them
+  expect(HUSK_POOL).toBe(22);
+  expect(game.night.husks).toHaveLength(22); // maze-nightfall's state: the 18 of day 1's night and four of the six debug spawns, in a pool of 22
   game.night.sync({ day: 1, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 });
-  expect(game.night.husks).toHaveLength(92); // day 1 has spawned: a jump back to it brings nothing
+  expect(game.night.husks).toHaveLength(22); // day 1 has spawned: a jump back to it brings nothing
   game.night.sync({ day: 2, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 });
-  expect(game.night.husks).toHaveLength(90); // spawnNight clears the figures out and stands one on each burrow
-  expect(new Set(game.night.husks.map((h) => `${h.x},${h.z}`)).size).toBe(90); // each on its own burrow, not at one
+  expect(game.night.husks).toHaveLength(18); // spawnNight clears the figures out and stands each on its home
+  expect(new Set(game.night.husks.map((h) => `${h.x},${h.z}`)).size).toBe(18); // each on its own burrow, not at one
 });
 
-test('the bench reaches maze-night90 with six Husks out: maze-nightfall\'s 92, then dusk and day clear them, then maze-husks\'s six', () => {
+test('the bench reaches maze-night90 with six Husks out: maze-nightfall\'s 22, then dusk and day clear them, then maze-husks\'s six', () => {
   const game = aNightGame();
   expect(game.night.husks).toHaveLength(6);
   expect(new Set(game.night.husks.map((h) => `${h.x},${h.z}`)).size).toBe(1); // all six out of the one burrow nearest the player
 });
 
-test('maze-night90: the night\'s own spawn of a day not yet spawned (day 2), 90 Husks spread across the burrows, then the rise and a half second', async () => {
+test('maze-night90: the night\'s own spawn of a day not yet spawned (day 2), 18 Husks spread across their homes, then the rise and a half second', async () => {
   const game = aNightGame();
   const phase = PHASES.find((p) => p.name === 'maze-night90')!;
   expect(phase.timedOnly).not.toBe(true);
@@ -875,9 +879,9 @@ test('maze-night90: the night\'s own spawn of a day not yet spawned (day 2), 90 
   await mazeNight90Phase(frames.next).set(game);
   expect(game.clock.jumpTo).toHaveBeenLastCalledWith({ day: 2, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 });
   expect(game.night.god).toBe(true);
-  expect(spy).not.toHaveBeenCalled(); // never 90 debug spawns at one burrow: the night's own spawn did it
-  expect(game.night.husks).toHaveLength(90);
-  expect(new Set(game.night.husks.map((h) => `${h.x},${h.z}`)).size).toBe(90);
+  expect(spy).not.toHaveBeenCalled(); // never debug spawns at one burrow: the night's own spawn did it
+  expect(game.night.husks).toHaveLength(18);
+  expect(new Set(game.night.husks.map((h) => `${h.x},${h.z}`)).size).toBe(18);
   expect(frames.seen()).toBe(6); // it began with maze-husks's six out, and waited for the spawn
   expect(frames.spawnedAt()).toBe(5 * 16); // which came on the 5th frame
   // the rise and the half second are timed from after the spawn, not from the scene's first frame
@@ -896,7 +900,7 @@ test('maze-night90: stands where maze-husks does, beside the burrow nearest the 
   const here = Math.hypot(game.player.x - cellCenter(burrow).x, game.player.z - cellCenter(burrow).z);
   expect(here).toBeLessThanOrEqual(CONFIG.CELL); // on the burrow's cell or its neighbour
   expect(game.player.pitch).toBe(0);
-  expect(night90.note?.()).toBe('husks=90/90');
+  expect(night90.note?.()).toBe('husks=18/20');
 });
 
 test('maze-night90: a night whose spawn did not come reports what it has, and never makes up the count with debug spawns', async () => {
@@ -907,7 +911,7 @@ test('maze-night90: a night whose spawn did not come reports what it has, and ne
   await phase.set(game);
   expect(spy).not.toHaveBeenCalled();
   expect(game.night.husks).toHaveLength(6); // maze-husks's six, still out: the count is what it is
-  expect(phase.note?.()).toBe('husks=6/90'); // and the line says so, for a reader to see it is not the night's 90
+  expect(phase.note?.()).toBe('husks=6/20'); // and the line says so, for a reader to see it is not the night's own
 });
 
 test('splitMark: the frame the game draws the mark in on its own, the worst of the rest beside it', () => {
