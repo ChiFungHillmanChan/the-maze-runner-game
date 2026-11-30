@@ -239,6 +239,12 @@ function confirmBox(doc: Document, text: string, yes: string, replaces: HTMLElem
 export class Layer {
   readonly root: HTMLElement;
   protected readonly doc: Document;
+  /**
+   * What Escape does while the layer is up (its Back or its Close), for a layer that sets one before it reveals
+   * itself. Null, as on most menus, leaves the key alone and listens for nothing.
+   */
+  protected onEscape: (() => void) | null = null;
+  private escapeHeard = false;
 
   constructor(uiRoot: HTMLElement, className: string) {
     this.doc = uiRoot.ownerDocument;
@@ -253,13 +259,28 @@ export class Layer {
   hide(): void {
     if (this.root.hidden) return;
     this.root.hidden = true;
+    this.hearEscape(false);
     const active = this.doc.activeElement;
     if (active instanceof HTMLElement && this.root.contains(active)) active.blur();
   }
 
   protected reveal(): void {
     this.root.hidden = false;
+    this.hearEscape(this.onEscape !== null);
   }
+
+  /** Escape is heard on the document, wherever the focus is, and only while the layer is up with an onEscape. */
+  private hearEscape(on: boolean): void {
+    if (on === this.escapeHeard) return;
+    this.escapeHeard = on;
+    if (on) this.doc.addEventListener('keydown', this.escapeKey);
+    else this.doc.removeEventListener('keydown', this.escapeKey);
+  }
+
+  /** A press of Escape; a key still held from before (its repeats) is none. */
+  private readonly escapeKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && !e.repeat) this.onEscape?.();
+  };
 }
 
 export interface TitleActions {

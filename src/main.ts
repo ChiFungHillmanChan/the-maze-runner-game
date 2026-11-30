@@ -236,7 +236,7 @@ const title = new TitleScreen(ui, {
   slots: () => slotSummaries(kv),
   settings: () => settingsPanel.open(),
   endings: () => endingsBook.show(book.get()),
-  notice: () => contentNotice.show(() => {}),
+  notice: () => contentNotice.again(),
 });
 /** The content notice (spec 10.6): before the first title once per browser, and again from the title's foot. */
 const contentNotice = new ContentNotice(ui);

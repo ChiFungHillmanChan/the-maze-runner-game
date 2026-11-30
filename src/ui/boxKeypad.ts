@@ -32,9 +32,14 @@ export function keypadKey(key: string, code: string): { code: string; submit: st
 /**
  * The box's keypad: a menu layer (z 50) with five cells, an A–Z grid of buttons, Back, 'Key it' (enabled at five
  * letters) and 'Step away'. It owns the keyboard in the capture phase while open, as NameEntry does (its guardKeys).
+ * It is a modal dialog, so it takes the focus as it opens (on the dialog itself: a screen reader is then inside it,
+ * and no button is under a key) and gives it back as it closes.
  */
 export class BoxKeypad {
   private readonly root: HTMLElement;
+  private readonly box: HTMLElement;
+  /** What had the focus when the pad opened; it has it again as the pad closes. */
+  private from: Element | null = null;
   private readonly cells: HTMLElement[] = [];
   private readonly keyIt: HTMLButtonElement;
   private readonly doc: Document;
@@ -54,6 +59,8 @@ export class BoxKeypad {
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
     box.setAttribute('aria-labelledby', title.id);
+    box.tabIndex = -1; // focused by script only: Tab is the pad's own key while it is open
+    this.box = box;
     const cells = el(doc, 'div', 'box-keypad-cells');
     for (let i = 0; i < KEYPAD_LENGTH; i++) this.cells.push(cells.appendChild(el(doc, 'div', 'box-keypad-cell')));
     const letters = el(doc, 'div', 'box-keypad-letters');
@@ -76,13 +83,16 @@ export class BoxKeypad {
     this.code = '';
     this.pressed.clear();
     this.show();
+    if (!this.isOpen) this.from = this.doc.activeElement;
     this.root.hidden = false;
+    this.box.focus();
     this.guardKeys(true);
   }
 
   dispose(): void {
     this.guardKeys(false);
     this.onDone = null;
+    this.from = null;
     this.root.remove();
   }
 
@@ -96,12 +106,19 @@ export class BoxKeypad {
     else if (k.cancel) this.close(null);
   }
 
-  /** Shut first, then the caller hears: it may open the pad again from inside its answer. */
+  /**
+   * Shut first, then the caller hears: it may open the pad again from inside its answer. The focus goes back where it
+   * was before the caller hears, or is let go when nothing had it (mid-run, the page's body): never left on the
+   * hidden pad.
+   */
   private close(code: string | null): void {
-    const done = this.onDone;
+    const done = this.onDone, from = this.from;
     this.onDone = null;
+    this.from = null;
     this.root.hidden = true;
     this.guardKeys(false);
+    this.box.blur();
+    if (from !== null && from !== this.doc.body && 'focus' in from) (from as HTMLElement).focus();
     done?.(code);
   }
 
