@@ -121,7 +121,7 @@ export const ENDINGS: readonly EndingDef[] = Object.freeze<EndingDef[]>([
     secret: 'The maze is alive, and it feels pain. Whatever you burnt, it felt it.',
   },
   {
-    n: 16, name: 'Forgetting', kind: 'standard', after: 'ordinary', reveals: 'the happiest people in the base have drunk it', needs: [],
+    n: 16, name: 'Forgetting', kind: 'standard', after: 'ordinary', reveals: 'the happiest people in the base have drunk the root sap', needs: [],
     how: 'You drank the root sap and chose to forget everything.',
     secret: 'The happiest people in the base have drunk the sap too. Sol drank it and forgot everything.',
   },
