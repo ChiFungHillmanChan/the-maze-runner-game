@@ -75,7 +75,8 @@ class El {
   hidden = false;
   type = '';
   readonly kids: El[] = [];
-  readonly ownerDocument = { createElement: () => new El(), activeElement: null };
+  // The page hears Escape while the book is open (UI-12), so the stand-in takes and drops a listener.
+  readonly ownerDocument = { createElement: () => new El(), activeElement: null, addEventListener() {}, removeEventListener() {} };
   appendChild(c: El): El {
     this.kids.push(c);
     return c;
