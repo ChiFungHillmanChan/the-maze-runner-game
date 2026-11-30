@@ -108,6 +108,67 @@ export const TOUCH_PANEL_CONTROLS: readonly Control[] = [
   { keys: 'Close', action: actionOf(PANEL_CONTROLS, 'Close, E or Esc') },
 ];
 
+/** What the truck's own use does from the ground, for E and the Use button alike: who drives is the story's to settle. */
+const TRUCK_IN = 'Get in. Before Lio has taught you to drive, only he drives it: ask by day, while he is near the truck';
+/** Getting down from the seat, which the truck refuses with no room beside it. */
+const TRUCK_OUT = 'Get out. With no room to step down beside the truck, you stay in the seat';
+
+/** In the truck (stage 9): the walking keys drive it, and beside Lio they tell him to go while your view steers him. */
+export const TRUCK_CONTROLS: readonly Control[] = [
+  { keys: 'E (at the truck)', action: TRUCK_IN },
+  { keys: 'W', action: 'Drive forward' },
+  { keys: 'S', action: 'Brake. Held on once the truck has stopped, it backs up' },
+  { keys: 'A or D', action: 'Steer left or right' },
+  { keys: 'W or S (as Lio drives)', action: 'Tell Lio to go, or to back up. He steers the way you look, so turn your view to turn the truck' },
+  { keys: 'E (in the seat)', action: TRUCK_OUT },
+];
+
+/** The truck in touch mode: the stick drives, the look drag turns the view, and Crouch is put away in the seat. */
+export const TOUCH_TRUCK_CONTROLS: readonly Control[] = [
+  { keys: 'Use (at the truck)', action: TRUCK_IN },
+  { keys: 'Left thumb', action: 'Drive. Push forward to go, and to the left or right to steer. Pull back to brake, and keep it back to back up' },
+  {
+    keys: 'Left thumb (as Lio drives)',
+    action: 'Tell Lio to go, or to back up: push forward, or pull back. He steers the way you look, so drag on the right of the screen to turn the truck',
+  },
+  { keys: 'Use (in the seat)', action: `${TRUCK_OUT}. The button says Get out, and Crouch is put away while you sit in the truck` },
+];
+
+const LAST_BACK = 'Take the last letter back';
+const TRY_IT = 'Try the five letters. Nothing happens until all five are in';
+const LEAVE_BOX = 'Leave the box as it is';
+
+/** At the box's keypad (stage 7): the pad takes the keyboard while it is open, and each key has a button of the pad's. */
+export const KEYPAD_CONTROLS: readonly Control[] = [
+  { keys: 'A–Z', action: 'Type a letter, five in all. You can click the letters on the pad instead' },
+  { keys: 'Backspace or Back', action: LAST_BACK },
+  { keys: 'Enter or Key it', action: TRY_IT },
+  { keys: 'Esc or Step away', action: LEAVE_BOX },
+];
+
+/** The box's keypad in touch mode: its letters and its three buttons. */
+export const TOUCH_KEYPAD_CONTROLS: readonly Control[] = [
+  { keys: 'Tap a letter', action: 'Put it in the next cell, five in all' },
+  { keys: 'Back', action: LAST_BACK },
+  { keys: 'Key it', action: TRY_IT },
+  { keys: 'Step away', action: LEAVE_BOX },
+];
+
+const AIMING = 'The ring in the middle of the screen is where the shot goes, and the screen names whose Husk, or who, it is on. You stand still while you hold the gun';
+const FIRING = 'Fire one bullet. The screen counts the bullets left';
+
+/** With the gun up (stage 6): nobody walks, the look alone turns, and the left button under the lock is a shot. */
+export const GUN_CONTROLS: readonly Control[] = [
+  { keys: 'Mouse', action: `Aim. ${AIMING}` },
+  { keys: 'Click', action: FIRING },
+];
+
+/** The gun in touch mode: a drag anywhere off a button looks, and Fire stands where Crouch was. */
+export const TOUCH_GUN_CONTROLS: readonly Control[] = [
+  { keys: 'Drag', action: `Aim. Drag anywhere off a button to turn your view. ${AIMING}` },
+  { keys: 'Fire', action: `${FIRING}. Only Fire, Use, Journal and Pause are up while you hold the gun` },
+];
+
 /**
  * One row of a Settings table: the keys or buttons pressed (each a cap), how or where, what it does in a few words, and
  * the rest. `of` names the GAME_CONTROLS or TOUCH_CONTROLS rows it stands for, so a test can see no control is left out.
@@ -139,6 +200,8 @@ const HOLDING = 'For a step such as picking a crop: each one counts once held lo
 const BEATING = 'For a step such as digging or hammering: press as the dot on the task panel lights. A press off the beat counts nothing.';
 const TALKING = 'Time stands still while you talk. Once you have talked with someone, their name shows over their head.';
 const MISSIONS = "Your missions are on the journal's Missions tab. The Today card under the clock says what to do now.";
+/** The mission board's Pin button, on a keyboard and on touch alike. */
+const PIN_ROW: KeyRow = { caps: ['Pin'], how: 'on a card', title: 'Pin a mission', detail: 'It stays on screen while you play, with an arrow to its place.' };
 
 /** The keys, grouped as a player looks for them: moving, talking, working, the journal, the missions, the night, the game. */
 export const KEY_GROUPS: readonly KeyGroup[] = [
@@ -183,6 +246,8 @@ export const KEY_GROUPS: readonly KeyGroup[] = [
   {
     title: 'Missions',
     rows: [
+      { caps: ['E'], how: 'at the duty board', title: 'Read the mission board', detail: 'The clock stops while you read. E, Esc or its Close button puts it away.' },
+      PIN_ROW,
       { caps: ['Tab'], how: 'then Missions', title: 'See your missions', detail: MISSIONS },
       { caps: ['E'], how: 'at the Chart House', title: 'Read the Chart House board', detail: 'Esc puts it away.' },
       { caps: ['E'], how: 'at its post', title: 'Start the wayfinder trial' },
@@ -249,6 +314,8 @@ export const TOUCH_GROUPS: readonly KeyGroup[] = [
   {
     title: 'Missions',
     rows: [
+      { caps: ['Use'], how: 'at the duty board', title: 'Read the mission board', detail: 'The clock stops while you read. Its Close button puts it away.' },
+      PIN_ROW,
       { caps: ['Journal'], how: 'then Missions', title: 'See your missions', detail: MISSIONS },
       { caps: ['Use'], how: 'at the Chart House', title: 'Read the Chart House board' },
       { caps: ['Use'], how: 'at its post', title: 'Start the wayfinder trial' },
@@ -299,8 +366,8 @@ export function groupOf(title: string, list: readonly Control[]): KeyGroup {
 
 /** How a cap is drawn: a key on the keyboard, a button on the screen, or a hand's movement (a mouse, a thumb, a tap). */
 export function capKind(cap: string): 'key' | 'button' | 'gesture' {
-  if (/^([A-Z0-9]|F\d{1,2}|1–4|Esc|Tab|Shift|Space|Alt)$/.test(cap)) return 'key';
-  if (/^(Mouse|Wheel|Click|Right-drag|Left thumb|Right thumb|Pinch|drag|Tap a reply|Click a glyph|Tap a glyph|Mini map)$/.test(cap)) return 'gesture';
+  if (/^([A-Z0-9]|F\d{1,2}|1–4|A–Z|Esc|Tab|Shift|Space|Alt|Enter|Backspace)$/.test(cap)) return 'key';
+  if (/^(Mouse|Wheel|Click|Right-drag|Left thumb|Right thumb|Pinch|drag|Drag|Tap a reply|Click a glyph|Tap a glyph|Tap a letter|Mini map)$/.test(cap)) return 'gesture';
   return 'button';
 }
 
