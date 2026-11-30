@@ -24,6 +24,8 @@ import { aim, targetSlot } from '../targets';
 // frees that Husk's person, who walks out; a shot person is cut away, never shown; a miss loses a bullet. When the stand
 // is over, the arithmetic (story/exitStand) gives endings 1, 2, 3, 4 or 8. Nothing of the stand is saved: a reload
 // starts again from the dawn save of the exit's day, where `final.live` is false.
+// With the gun stolen (`gunOut`, the stolen-gun line begun) the night never starts: the box is empty, the line holds the
+// run to its own endings (5, 6, 7 or 9), and the exit door then opens on your own Husk alone, never on this stand too.
 
 /** Seconds from the stand's end to the ending. */
 export const RESOLVE_SECONDS = 6;
@@ -71,7 +73,8 @@ function beams(): PropView[] {
 
 const used = (inputs: readonly StoryInput[], use: StandUse): boolean => inputs.some((i) => i.kind === 'use' && i.use === use);
 
-export function makeExitBeats(): Beat[] {
+/** `gunOut`: whether the gun was stolen from the box this session (the stolen-gun line has begun; a reload builds new beats). */
+export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
   /** For the guide: the exit door, worked out once a world (the exit never moves in a run). */
   const exitAt = targetSlot('final');
   let exitOf: StoryCtx['world'] | null = null;
@@ -92,8 +95,8 @@ export function makeExitBeats(): Beat[] {
     step(c, inputs, out: StoryCue[]) {
       if (inputs.some((i) => i.kind === 'sceneDone' && i.id === 'finalStart')) jamming = false;
       const f = c.story.final;
-      // A finished night is not started again: the mission says it was run.
-      if (!f || f.live || hasFlag(c.people, mission('final')) || !dueAt(c.tp, f.day)) return;
+      // A finished night is not started again: the mission says it was run. Nor one whose gun is stolen: there is none to hand you.
+      if (!f || f.live || hasFlag(c.people, mission('final')) || !dueAt(c.tp, f.day) || gunOut()) return;
       if (!c.player.inBase) {
         // Out in the maze when the night came: Rook keeps it for the next dusk.
         f.day = c.tp.day + 1;

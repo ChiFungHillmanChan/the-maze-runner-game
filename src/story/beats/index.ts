@@ -32,7 +32,7 @@ import { makeWhisperBeats } from './whisper';
  * Every beat of the story, in the order they are stepped. The stolen-gun line comes first (stage 7), so its staging (Ivo
  * held, then hidden) and its HUD win over every other beat's; the feats come last, to see what every other beat did, but
  * for `rest` (stage 10), which reads the feats' `outRow`. The deep's beats (stage 10) share one DeepState, and the
- * burrow reads the gun line as it stands.
+ * burrow reads the gun line as it stands. So does the exit night, which never starts once the gun is stolen.
  */
 export function makeBeats(): Beat[] {
   const deep = newDeep();
@@ -40,7 +40,8 @@ export function makeBeats(): Beat[] {
   return [
     gun, gunBoxBeat(), falseNameBeat(),
     ...makeOpeningBeats(), ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(), countBeat(), twentyFirstBeat(), ...makeWhisperBeats(),
-    ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), ...makeCouncilBeats(), ...makeExitBeats(), memoriesBeat(), oldCampBeat(), truckBeat(),
+    ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), ...makeCouncilBeats(), ...makeExitBeats(() => gun.line() !== null),
+    memoriesBeat(), oldCampBeat(), truckBeat(),
     homeBeat(deep), burrowBeat(deep, () => gun.line()), climbBeat(), sapBeat(), giveBackBeat(deep),
     ...makeFeatBeats(), restBeat(),
   ];
