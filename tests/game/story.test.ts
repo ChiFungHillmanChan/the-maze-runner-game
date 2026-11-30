@@ -101,6 +101,10 @@ class Cutscene {
   filming(): boolean {
     return this.playing !== null;
   }
+  /** None waits here: a test starts the scenes it wants by hand. */
+  waiting(): boolean {
+    return false;
+  }
   get playingId(): SceneId | null {
     return this.playing;
   }
@@ -333,9 +337,32 @@ test("stage 5: the beats' context carries the endings book, and a talk's close r
   r.crowd.endTalk();
   expect(p.heard).toHaveLength(1); // it waits for the step
   r.step();
-  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'bram' }]);
+  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'bram', scene: false }]);
   r.step();
   expect(p.heard.at(-1)).toEqual([]); // once
+});
+
+test('BS-3: a talk that closes with a scene waiting says so to the beats, so nobody asks for a keepsake over its first lines', () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat], realCutscene: true });
+  const cut = r.real!;
+  r.step();
+  expect(cut.waiting()).toBe(false);
+  expect(r.crowd.talkTo('fen')).toBe(true);
+  r.crowd.onStory!('fen', ['storyFen'], []); // her last reply's scene (people/lines/fen): it waits for the talk to close
+  expect(cut.waiting()).toBe(true);
+  cut.startNext(); // the end of a step: the talk holds it
+  expect(cut.filming()).toBe(false);
+  r.crowd.endTalk();
+  r.step();
+  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'fen', scene: true }]);
+  // A talk that closes with none waiting is ordinary play.
+  const plain = rig({ beats: [p.beat], realCutscene: true });
+  plain.step();
+  expect(plain.crowd.talkTo('fen')).toBe(true);
+  plain.crowd.endTalk();
+  plain.step();
+  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'fen', scene: false }]);
 });
 
 test('a dawn runs the beats at once on what was already queued, then the dawn, in one batch: nothing is lost or put after it', () => {

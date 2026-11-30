@@ -169,6 +169,11 @@ export class CutscenePlayer implements RunSystem {
     return this.playing !== null;
   }
 
+  /** A scene has been asked for and waits its turn: a talk that closes now hands over to it (BS-3). */
+  waiting(): boolean {
+    return this.queue.size > 0;
+  }
+
   /** The scene playing, or null. */
   get playingId(): SceneId | null {
     return this.playing?.scene.id ?? null;
