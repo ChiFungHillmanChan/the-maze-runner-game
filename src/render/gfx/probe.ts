@@ -38,8 +38,9 @@ import { sessionSurfaces } from './surfaces';
  * kind of thing in the scene, a change of how much of it); leave it for a change that does not move the time.
  */
 // 2: R6-9, the card layer and the blended sheet (gfx/probeParts); 3: B9, the herd of PROBE_HUSKS Husks; 4: lane huskrig,
-// the herd posed from its joint texture (the fetch the game pays, a walk mid-stride).
-export const PROBE_LOOK = 4;
+// the herd posed from its joint texture (the fetch the game pays, a walk mid-stride); 5: lane busyprobe, the busy frame
+// (busyDraws): the chip is timed at work, not idling at a lower clock, so a pick made on the idle reading is made again.
+export const PROBE_LOOK = 5;
 
 /** The graphics chip's name: the unmasked renderer when the browser shows it, else the plain one, else ''. Never throws. */
 export function rendererString(r: THREE.WebGLRenderer): string {
@@ -58,8 +59,25 @@ export function rendererString(r: THREE.WebGLRenderer): string {
 const WALK: readonly Preset[] = ['high', 'medium', 'low'];
 const WARMUP = 20;
 const MEASURE = 60;
-/** Fewest measured times before a preset whose times run over twice the limit is ended early. */
+/** Fewest measured times before a preset whose times run over twice the limit is ended early, and before its k is chosen (busyDraws). */
 const MIN_EARLY = 10;
+
+/** The chip time a busy frame fills (busyDraws): GPU_FIT_MS's 12, so a busy frame asks no more of a chip than a frame of a preset that just fits. */
+export const BUSY_TARGET_MS = 12;
+/** The most draws a busy frame holds: each is a whole frame's work on the main thread too, so a chip too fast to fill the target costs a frame at most 4 frames' submits. */
+export const BUSY_MAX = 4;
+
+/**
+ * How many times a measured frame draws the scene in its one timer query (lane busyprobe), from `perDraw`, the mean of a
+ * preset's chip times at one draw a frame. A chip that idles most of a frame runs at a lower clock and its timer reads
+ * the same work as more time, while the prices (HIGH_PRICE, MEDIUM_PRICE) are a chip's rate at work. So a draw under
+ * BUSY_TARGET_MS / 2 gets as many draws as fill BUSY_TARGET_MS, at most BUSY_MAX. A draw of half the target or more (or
+ * an unread one) gets 1: a weak chip is never asked for more work in a frame than the test asked of it before.
+ */
+export function busyDraws(perDraw: number): number {
+  if (!(perDraw >= 0 && perDraw < BUSY_TARGET_MS / 2)) return 1;
+  return Math.min(BUSY_MAX, Math.floor(BUSY_TARGET_MS / perDraw));
+}
 /**
  * How long the test may spend on frames that measure, summed over its presets (R15j): warm-up and measured frames count.
  * Building the scene, each preset's compile (prepare, its warm draws too), each preset's first frame, which builds
@@ -123,6 +141,8 @@ export function presetVerdict(samples: readonly number[], stoppedEarly: boolean,
   return Math.max(ms, samples.reduce((sum, x) => sum + x, 0) / samples.length);
 }
 
+// Both prices are ratios of the game's rate to the test's, on the scene and the timing the test had when they were
+// measured: a PROBE_LOOK bump (what the test draws, or how it times it) re-calibrates them.
 /** High's price on the chip: uncapped, the test clears High at 0.88x the game's rate (R6-9's work-rate calibration). */
 export const HIGH_PRICE = 1.22;
 /** Medium's price on the chip: uncapped, the test clears Medium at 0.90x the game's rate (the same calibration). */
@@ -553,6 +573,10 @@ function makeGpuTimer(r: THREE.WebGLRenderer, onSample: (tag: number, ms: number
  * - A preset is judged by the graphics chip's own times where the context can read them (they come in a few frames
  *   late), else by the frame times (R22b). It stops early only on times of the kind it is judged by. The chip's times
  *   for High and Medium are priced (chipPrice) before anything judges them, and resolved priced.
+ * - Timed on the chip, a preset measures busy (lane busyprobe): from its first MIN_EARLY chip times on, each frame draws
+ *   it k times (busyDraws, chosen once) in its one query, and every time is a draw's (the query's over k). The times at
+ *   one draw, and those still in flight, are dropped when k rises, so a preset is judged at one k, and its result says
+ *   which (`k`). Without a timer every frame draws it once.
  * - [] when stopped by an abort or a hidden page before a preset fitted: nothing was learnt, and it tests again later.
  * - [] for a software chip, without drawing (Auto's answer there is Low, unmeasured).
  * - [] when the test scene could not be set up or a frame failed: no measurement is better than a wrong one.
@@ -599,10 +623,20 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
     let lit = false;
     /** Whether the staged casters, the cards (R12b-2) and the card layer (R6-9), have had their shadow warm draws, a slice each (P9): the first preset's prepare gives them. */
     let shadowsStaged = false;
+    /** How many times a measured frame draws the scene (busyDraws): 1 until the preset's chip times choose, and only ever more while it measures on the chip. */
+    let k = 1;
+    /** Whether the preset's k is chosen: once, at its first MIN_EARLY chip times, so it never rises later. */
+    let chosen = false;
+    /**
+     * The run of chip times a query is of: one more at each preset's start and at its k's rise. A time is kept only when
+     * its query began in this run, so a preset's times are all at one k, each a draw's.
+     */
+    let run = 0;
     const timer = makeGpuTimer(r, (tag, ms) => {
-      if (tag === idx && measuring) {
-        gpuSamples.push(ms);
-        gpuSum += ms;
+      if (tag === run && measuring) {
+        const one = ms / k;
+        gpuSamples.push(one);
+        gpuSum += one;
       }
     });
     const limit = (gpu: boolean): number => (gpu ? GPU_FIT_MS : FRAME_FIT_MS);
@@ -656,7 +690,8 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       const gpu = timer !== null && gpuSamples.length >= MIN_EARLY;
       const n = gpu ? gpuSamples.length : frameSamples.length;
       const sofar = n === 0 ? 0 : gpu ? gpuSum / n : medianMs(frameSamples, sorted);
-      results.push({ preset: presets[idx], ms: Math.max(sofar * chipPrice(presets[idx], gpu), 2 * limit(gpu)), gpu, cut: true });
+      const ms = Math.max(sofar * chipPrice(presets[idx], gpu), 2 * limit(gpu));
+      results.push(gpu ? { preset: presets[idx], ms, gpu, k, cut: true } : { preset: presets[idx], ms, gpu, cut: true });
       finish(results);
     };
     const wallCap = setTimeout(cutShort, WALL_CAP_MS);
@@ -790,15 +825,31 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       drawn = 0;
       warm = 0;
       measuring = false;
+      k = 1;
+      chosen = false;
+      run++;
     };
     /** Ends the preset's measuring: records it, and goes on to the next unless it fitted or none is left. */
     const endPreset = (stoppedEarly: boolean): void => {
       const gpu = timer !== null && gpuSamples.length >= MIN_EARLY;
       const ms = presetVerdict(gpu ? gpuSamples : frameSamples, stoppedEarly, gpu, sorted) * chipPrice(presets[idx], gpu);
-      const m: Measured = { preset: presets[idx], ms, gpu };
+      const m: Measured = gpu ? { preset: presets[idx], ms, gpu, k } : { preset: presets[idx], ms, gpu };
       results.push(m);
       if (m.ms <= limit(gpu) || ++idx >= presets.length) finish(results);
       else void prepare();
+    };
+    /**
+     * The preset's k (busyDraws), chosen once from its first MIN_EARLY chip times, at one draw a frame. A rise starts a
+     * new run: the times so far, and those of the frames still in flight, are dropped, and the next frame draws busy.
+     */
+    const chooseK = (): void => {
+      chosen = true;
+      const next = busyDraws(gpuSum / gpuSamples.length);
+      if (next === k) return;
+      k = next;
+      run++;
+      gpuSamples.length = 0;
+      gpuSum = 0;
     };
     /** After a preset's first frame: the next is asked for in a task of its own, so input and the title get a turn. */
     const resume = (): void => {
@@ -816,10 +867,12 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
       }
       try {
         timer?.poll();
-        const timed = measuring && timer !== null && timer.begin(idx);
+        const timed = measuring && timer !== null && timer.begin(run);
         stageFirstFrames(kit!.staged, drawn);
         try {
-          fin.draw(drawScene); // the scene, the preset's passes and the output pass: the whole frame is timed
+          // The scene, the preset's passes and the output pass: the whole frame is timed, k times over in the one query
+          // once the preset's chip times have chosen (busyDraws); the warm-up and the staged first frames draw it once.
+          for (let i = 0; i < k; i++) fin.draw(drawScene);
         } finally {
           if (timed) timer!.end();
         }
@@ -829,13 +882,14 @@ export function runProbe(r: THREE.WebGLRenderer, d: Device, signal: AbortSignal)
         } else {
           const dt = now - last;
           frameSamples.push(dt);
-          // With a timer, only the chip's own times can stop the preset early: the frame times before they come in are
-          // not the kind it is judged by. Without one, the frame times' median does (R22b).
+          // With a timer, only the chip's own times (each a draw's, whatever k) can stop the preset early: the frame times
+          // before they come in are not the kind it is judged by. Without one, the frame times' median does (R22b).
           const slow = timer !== null
             ? gpuSamples.length >= MIN_EARLY && (gpuSum / gpuSamples.length) * chipPrice(presets[idx], true) > 2 * GPU_FIT_MS
             : frameSamples.length >= MIN_EARLY && medianMs(frameSamples, sorted) > 2 * FRAME_FIT_MS;
           const full = frameSamples.length >= MEASURE && (!timer || gpuSamples.length >= MEASURE || frameSamples.length >= MEASURE + 30);
           if (slow || full) endPreset(slow);
+          else if (!chosen && timer !== null && gpuSamples.length >= MIN_EARLY) chooseK(); // after the early stop has looked
         }
         last = now;
         if (done || preparing) return;
