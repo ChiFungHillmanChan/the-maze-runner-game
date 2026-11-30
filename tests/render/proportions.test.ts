@@ -10,8 +10,10 @@ import {
 } from '../../src/render/characters';
 import { decodeKit } from '../../src/render/kitFile';
 import { PLAYER_BODY } from '../../src/render/playerFigure';
+import { FACE_UP } from '../../src/story/scene';
 import { ChaseRig } from '../../src/game/chase';
 import { VIEW_FOV } from '../../src/render/scene';
+import { headOf, segmentToTriangles } from './playerHead';
 import { synthBody } from './synthBody';
 
 // The proportions (ruling F6): the Head bone at 0.68 and both Fist bones at 0.8, set after the mixer, on the committed
@@ -204,62 +206,82 @@ test('a body with no Head bone has none to scale', () => {
   expect(b.head.scale.toArray()).toEqual([0.68, 0.68, 0.68]);
 });
 
-/**
- * Your head, as a talk's framing must clear it (R13): the player's figure (each body the start offers), standing idle at
- * the origin facing +z with the proportions on; its head the vertices the Head bone (or a bone under it) moves most, in
- * the band from 1.45 m up that a talk's sight line crosses (the camera at the eye, 1.7 m, on the partner's eyes, 1.49).
- * Read as a round column: its middle across and along, and its half-width across, the way it faces (hair included).
- */
-function headOf(t: BodyTemplate): { x: number; z: number; halfWidth: number } {
-  const f = pose(figure(t), 'idle', 0);
-  const bones = f.mesh.skeleton.bones, ids = new Set<number>();
-  f.bones.head.traverse((o) => {
-    const i = bones.indexOf(o as THREE.Bone);
-    if (i >= 0) ids.add(i);
-  });
-  const si = f.mesh.geometry.getAttribute('skinIndex'), sw = f.mesh.geometry.getAttribute('skinWeight');
-  const head: THREE.Vector3[] = [];
-  for (let i = 0; i < si.count; i++) {
-    let bone = -1, most = -1;
-    for (let k = 0; k < 4; k++) if (sw.getComponent(i, k) > most) [most, bone] = [sw.getComponent(i, k), si.getComponent(i, k)];
-    if (!ids.has(bone)) continue;
-    const v = f.mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(f.mesh.matrixWorld);
-    if (v.y >= 1.45) head.push(v);
-  }
-  const box = new THREE.Box3().setFromPoints(head), x = (box.min.x + box.max.x) / 2, z = (box.min.z + box.max.z) / 2;
-  return { x, z, halfWidth: Math.max(...head.map((v) => Math.abs(v.x - x))) };
-}
+// ---- The talk's two-shot from the side (R16): it sees past your real head, and holds both heads in the frame.
 
-test('talking in third person, the sight line to the partner\'s eyes clears your head by 0.1 m from the nearest talk to the farthest, at the smallest talk.right that does (R13)', () => {
-  // Nearest: 0.8 m, the closest talk the talk code is made for (people.ts meetEyes, and this file's talk-view test);
-  // people are not solid (ruling C2), so nothing in interact.ts keeps a player further off. Farthest: a press's reach.
-  const NEAR = 0.8, FAR = CONFIG.PEOPLE.talkReach, CLEAR = 0.1, { arm, right } = CONFIG.CHASE.talk;
-  const heads = Object.values(PLAYER_BODY).map((id) => headOf(kit.bodies.get(id)!));
-  for (const h of heads) {
-    expect(h.halfWidth).toBeGreaterThan(0.15); // a head, hair and all, not a stray vertex
-    expect(h.halfWidth).toBeLessThan(0.3);
-  }
-  /** The flat distance from the sight line, camera to the partner's eyes `d` m ahead, to your head's middle, less its half-width: at its worst over the bodies. */
-  const clearance = (camX: number, camZ: number, d: number): number => {
-    let worst = Infinity;
-    for (const h of heads) {
-      const ex = 0 - camX, ez = d - camZ, s = Math.max(0, Math.min(1, ((h.x - camX) * ex + (h.z - camZ) * ez) / (ex * ex + ez * ez)));
-      worst = Math.min(worst, Math.hypot(camX + ex * s - h.x, camZ + ez * s - h.z) - h.halfWidth);
-    }
-    return worst;
-  };
-  // The talk's camera as ChaseRig places it: you at the origin facing +z (yaw π), the partner d m ahead. Its right is −x.
-  const rig = new ChaseRig(VIEW_FOV);
-  for (const d of [NEAR, FAR]) {
+/** A wall box standing on the flat point (x, z), 0.2 m across: to block a talk's side in ChaseRig.talk. */
+const blockAt = (x: number, z: number) => ({ minX: x - 0.1, maxX: x + 0.1, minZ: z - 0.1, maxZ: z + 0.1, line: 'x' as const, moving: false });
+/** The talk's camera as ChaseRig places it: you at the origin facing +z (yaw π), the partner `d` m ahead; its right side, or its left with the right walled. */
+function talkCam(d: number, side: 'right' | 'left'): THREE.PerspectiveCamera {
+  const rig = new ChaseRig(VIEW_FOV), you = { x: 0, z: 0, yaw: Math.PI, pitch: 0 };
+  expect(rig.talk(you, CONFIG.PLAYER.eye, 0, d, [])).toBe(true);
+  if (side === 'left') expect(rig.talk(you, CONFIG.PLAYER.eye, 0, d, [blockAt(rig.cam.x, rig.cam.z)])).toBe(true);
+  const c = rig.cam, camera = new THREE.PerspectiveCamera(c.fov, 16 / 9, 0.1, 100);
+  camera.position.set(c.x, c.y, c.z);
+  camera.lookAt(c.lookX, c.lookY, c.lookZ);
+  camera.updateMatrixWorld();
+  return camera;
+}
+/** Talk distances from the nearest (0.8 m: people.ts meetEyes, and this file's talk-view test) to a press's reach, every 0.1 m. */
+const TALK_DS = Array.from({ length: Math.round((CONFIG.PEOPLE.talkReach - 0.8) / 0.1) + 1 }, (_, i) => Math.round((0.8 + i * 0.1) * 10) / 10);
+
+test('the talk is a two-shot from the side: 2.0 m from the midpoint, talk.angle off your line on your right, at the eye, on the midpoint 1.2 m up (R16)', () => {
+  const { dist, angle, lookUp } = CONFIG.CHASE.talk;
+  expect([dist, lookUp]).toEqual([2.0, 1.2]);
+  const a = (angle * Math.PI) / 180;
+  for (const d of [0.8, 2.0]) {
+    const rig = new ChaseRig(VIEW_FOV);
     expect(rig.talk({ x: 0, z: 0, yaw: Math.PI, pitch: 0 }, CONFIG.PLAYER.eye, 0, d, [])).toBe(true);
-    expect([rig.cam.x, rig.cam.z]).toEqual([expect.closeTo(-right, 9), expect.closeTo(-arm, 9)]);
-    expect([rig.cam.lookX, rig.cam.lookZ]).toEqual([0, d]);
-    expect(clearance(rig.cam.x, rig.cam.z, d), `${d} m`).toBeGreaterThanOrEqual(CLEAR);
+    // Facing +z, your right is −x: M − d·cos·dist + right·sin·dist.
+    expect(rig.cam).toEqual({
+      x: expect.closeTo(-Math.sin(a) * dist, 9), y: CONFIG.PLAYER.eye, z: expect.closeTo(d / 2 - Math.cos(a) * dist, 9),
+      lookX: 0, lookY: lookUp, lookZ: d / 2, fov: VIEW_FOV,
+    });
   }
-  // The smallest such: 0.05 m less does not clear at the nearest, and the arm is still 1.8 m.
-  expect(Math.round(right / 0.05) * 0.05).toBeCloseTo(right, 9);
-  expect(clearance(-(right - 0.05), -arm, NEAR)).toBeLessThan(CLEAR);
-  expect(arm).toBe(1.8);
-  // At the farthest it clears with room: the nearest is what sets it.
-  expect(clearance(-right, -arm, FAR)).toBeGreaterThan(clearance(-right, -arm, NEAR));
+});
+
+test('talking in third person, the sight line to the partner\'s eyes clears your real head by 0.1 m, either side, both bodies, from the nearest talk to the farthest, at the smallest 5° angle that does (R16)', () => {
+  // Your head: the kit's, hair and all, with the proportions on (playerHead). The partner's eyes: FACE_UP.stand up, 0.2 m
+  // in front of their feet toward you (game/people FACE_AHEAD). The distance: segment to triangles.
+  const CLEAR = 0.1, eyesAt = (d: number) => new THREE.Vector3(0, FACE_UP.stand, d - 0.2);
+  const heads = Object.values(PLAYER_BODY).map((id) => [id, headOf(kit, id)] as const);
+  for (const [id, h] of heads) {
+    expect(h.tris.length, id).toBeGreaterThan(1000); // the head's mesh, not a stand-in
+    expect(h.box.max.z - h.box.min.z, `${id}: hair and all, front to back`).toBeGreaterThan(0.5);
+  }
+  const clearance = (camera: THREE.Vector3, d: number): number => Math.min(...heads.map(([, h]) => segmentToTriangles(camera, eyesAt(d), h.tris)));
+  for (const d of TALK_DS) {
+    for (const side of ['right', 'left'] as const) expect(clearance(talkCam(d, side).position, d), `${d} m, ${side}`).toBeGreaterThanOrEqual(CLEAR);
+  }
+  // The smallest such: 5° less does not clear somewhere (the nearest talk, on the woman's long-haired side).
+  const { dist, angle } = CONFIG.CHASE.talk;
+  expect(angle % 5).toBe(0);
+  const less = ((angle - 5) * Math.PI) / 180;
+  const worst = Math.min(...TALK_DS.flatMap((d) => [1, -1].map((s) => clearance(new THREE.Vector3(-s * Math.sin(less) * dist, CONFIG.PLAYER.eye, d / 2 - Math.cos(less) * dist), d))));
+  expect(worst).toBeLessThan(CLEAR);
+});
+
+test('the two-shot holds both heads in the middle 80% of a 16:9 frame\'s width and its upper 60%, either side, at every talk distance, with any body as the partner (R16)', () => {
+  // The heads from the chin up (playerHead's `framed`): yours where you stand, the partner's turned to face you d m ahead.
+  // The talk panel covers the lower middle of the screen, so nothing of either face may fall in the lower 40%.
+  const yours = Object.values(PLAYER_BODY).map((id) => headOf(kit, id).framed);
+  const theirs = [...kit.bodies.keys()].map((id) => headOf(kit, id).framed);
+  const v = new THREE.Vector3();
+  for (const d of TALK_DS) {
+    for (const side of ['right', 'left'] as const) {
+      const camera = talkCam(d, side);
+      for (const [who, sets, at] of [['you', yours, (p: THREE.Vector3) => v.copy(p)], ['the partner', theirs, (p: THREE.Vector3) => v.set(-p.x, p.y, d - p.z)]] as const) {
+        let x = 0, low = Infinity, high = -Infinity;
+        for (const set of sets) for (const p of set) {
+          at(p).project(camera);
+          x = Math.max(x, Math.abs(v.x));
+          low = Math.min(low, v.y);
+          high = Math.max(high, v.y);
+        }
+        const where = `${who} at ${d} m, ${side}: |x| ${x.toFixed(2)}, y ${low.toFixed(2)}..${high.toFixed(2)}`;
+        expect(x, where).toBeLessThanOrEqual(0.8);
+        expect(low, where).toBeGreaterThanOrEqual(-0.2);
+        expect(high, where).toBeLessThanOrEqual(1);
+      }
+    }
+  }
 });

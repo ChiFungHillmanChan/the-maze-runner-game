@@ -6,11 +6,10 @@ import {
   ARM, ChaseRig, PIVOT_Y, armCut, blendCam, chaseDown, easeArm, handPoint, pivotHeight, stepYaw,
   type ChaseCam, type ChaseFrom, type SceneYou, type Spot3,
 } from '../../src/game/chase';
-import { FACE_UP } from '../../src/story/scene';
 import { segmentHitsBox } from '../../src/ui/nameTags';
 
 // The chase camera's maths (game/chase): the pose behind and above you, the wall cut, the arm's eases, the right-button
-// orbit and its return, the body's turn, the lantern's hand, the talk's over-the-shoulder framing, a scene key pushed
+// orbit and its return, the body's turn, the lantern's hand, the talk's two-shot from the side, a scene key pushed
 // back as the chase, a hand-made scene camera and the hand-back blend. Pure: no three, no DOM.
 
 const DEG = Math.PI / 180;
@@ -223,24 +222,52 @@ test('a placed chase hangs the hand by the body\'s facing at the player\'s feet'
   expect(rig.hand).toEqual({ x: expect.closeTo(2.15, 9), y: 1, z: expect.closeTo(1.25, 9) });
 });
 
-test('the talk frames over the shoulder: 1.8 m back, talk.right (1.3 m) right, at eye height, on the partner\'s eyes', () => {
-  expect(CONFIG.CHASE.talk).toEqual({ arm: 1.8, right: 1.3 });
+/** The talk's camera from the midpoint: this far back along your line, and this far aside (R16). */
+const TALK_BACK = CONFIG.CHASE.talk.dist * Math.cos(CONFIG.CHASE.talk.angle * DEG);
+const TALK_ASIDE = CONFIG.CHASE.talk.dist * Math.sin(CONFIG.CHASE.talk.angle * DEG);
+
+test('the talk is a two-shot from the side: talk.dist from the midpoint, talk.angle off your line on your right, at the eye, on the midpoint talk.lookUp up (R16)', () => {
+  expect(CONFIG.CHASE.talk).toEqual({ dist: 2.0, angle: 55, lookUp: 1.2 });
+  // P0 faces −z; the partner 2 m ahead: d = (0, −1), your right of it (1, 0), the midpoint (0, −1).
   expect(rig.talk(P0, 1.7, 0, -2, [])).toBe(true);
-  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(1.3, 9), 1.7, expect.closeTo(1.8, 9)]);
-  expect([rig.cam.lookX, rig.cam.lookY, rig.cam.lookZ]).toEqual([0, FACE_UP.stand, -2]);
+  expect(rig.cam).toEqual({ x: expect.closeTo(TALK_ASIDE, 9), y: 1.7, z: expect.closeTo(-1 + TALK_BACK, 9), lookX: 0, lookY: 1.2, lookZ: -1, fov: 70 });
+  expect(Math.hypot(rig.cam.x - 0, rig.cam.z + 1)).toBeCloseTo(2.0, 9); // 2.0 m from the midpoint
+  expect(Math.atan2(TALK_ASIDE, TALK_BACK) / DEG).toBeCloseTo(55, 9); // 55° off the line, behind you
   expect(rig.bodyYaw).toBeCloseTo(0, 9);
-  expect(rig.cam.fov).toBe(70);
   expect(rig.bodyShown).toBe(true);
+  expect(rig.hand).toEqual({ x: expect.closeTo(0.25, 9), y: 1, z: expect.closeTo(-0.15, 9) });
 });
 
-test('a talk turns the body to a partner off to one side, and walls cut its arm like the chase', () => {
-  expect(rig.talk(P0, 1.6, 3, 0, [])).toBe(true); // partner to the east: d = (1, 0), right of it = (0, 1)
+test('a talk turns the body to a partner off to one side; walls on your right put it on your left, walls on both give no framing: never a shortened one (R16)', () => {
+  // The partner to the east: d = (1, 0), your right of it (0, 1), the midpoint (1.5, 0).
+  expect(rig.talk(P0, 1.6, 3, 0, [])).toBe(true);
   expect(rig.bodyYaw).toBeCloseTo(Math.PI / 2, 9);
-  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(-1.8, 9), 1.6, expect.closeTo(1.3, 9)]);
+  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(1.5 - TALK_BACK, 9), 1.6, expect.closeTo(TALK_ASIDE, 9)]);
+  expect([rig.cam.lookX, rig.cam.lookZ]).toEqual([1.5, 0]);
+  // A wall across the right-hand line, near its far end: it would only shorten it, and a talk is never shortened, so the left.
+  const south = (z: number): WallBox => ({ minX: -5, maxX: 5, minZ: z, maxZ: z + 0.4, line: 'x', moving: false });
   const r = fresh();
-  expect(r.talk(P0, 1.7, 0, -2, [wallAt(1)])).toBe(true); // the grown wall from z 0.7: 0.7 / 1.8 of the way
-  expect([r.cam.x, r.cam.z]).toEqual([expect.closeTo((1.3 * 0.7) / 1.8, 9), expect.closeTo(0.7, 9)]);
-  expect(fresh().talk(P0, 1.7, 0, -2, [wallAt(0.4)])).toBe(false);
+  expect(r.talk(P0, 1.6, 3, 0, [south(TALK_ASIDE - 0.2)])).toBe(true);
+  expect([r.cam.x, r.cam.y, r.cam.z]).toEqual([expect.closeTo(1.5 - TALK_BACK, 9), 1.6, expect.closeTo(-TALK_ASIDE, 9)]);
+  expect(r.bodyShown).toBe(true);
+  // The wall's clear margin counts: 0.25 m past the line's end still blocks it; 0.35 m does not.
+  const margin = fresh();
+  expect(margin.talk(P0, 1.6, 3, 0, [south(TALK_ASIDE + 0.25)])).toBe(true);
+  expect(margin.cam.z).toBeCloseTo(-TALK_ASIDE, 9); // the left
+  const past = fresh();
+  expect(past.talk(P0, 1.6, 3, 0, [south(TALK_ASIDE + 0.35)])).toBe(true);
+  expect(past.cam.z).toBeCloseTo(TALK_ASIDE, 9); // the right, as clear
+  // Walls on both sides: no framing (Game draws the talk first person), and the body is not shown.
+  const both = fresh();
+  expect(both.talk(P0, 1.6, 3, 0, [south(TALK_ASIDE - 0.2), south(-TALK_ASIDE - 0.2)])).toBe(false);
+  expect(both.bodyShown).toBe(false);
+  expect(both.bodyYaw).toBeCloseTo(Math.PI / 2, 9); // still turned to the partner
+  // A wall at the midpoint itself blocks both.
+  expect(fresh().talk(P0, 1.6, 3, 0, [{ minX: 1.4, maxX: 1.6, minZ: -0.1, maxZ: 0.1, line: 'x', moving: false }])).toBe(false);
+  // The partner on your very spot: the way you face stands in for the line.
+  const same = fresh();
+  expect(same.talk(P0, 1.7, 0, 0, [])).toBe(true);
+  expect([same.cam.x, same.cam.z]).toEqual([expect.closeTo(TALK_ASIDE, 9), expect.closeTo(TALK_BACK, 9)]);
 });
 
 test('a talk ends a running hand-back blend: after it the chase is placed plainly, never from a stale camera (R14)', () => {
@@ -253,7 +280,7 @@ test('a talk ends a running hand-back blend: after it the chase is placed plainl
     r.blendFrom(far);
     expect(r.follow(P0, 1.7, [], dt)).toBe(true);
     expect(r.cam.x).not.toBeCloseTo(plain.cam.x, 3); // the blend is running
-    // A talk, placed or not (a wall at the shoulder), ends it.
+    // A talk, placed or not (a wall behind you blocks both sides of the two-shot), ends it.
     expect(r.talk(P0, 1.7, 0, -2, walled ? [wallAt(0.4)] : [])).toBe(!walled);
     expect(r.follow(P0, 1.7, [], dt)).toBe(true);
     expect(r.cam, `walled ${walled}`).toEqual(plain.cam);

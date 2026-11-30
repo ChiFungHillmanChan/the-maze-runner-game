@@ -1,10 +1,9 @@
 import { CONFIG } from '../config';
 import { segmentEntry, type WallBox } from '../core/wallBoxes';
-import { FACE_UP } from '../story/scene';
 
 // The third-person chase camera's maths (view 2): a camera behind and above you on an arm from a pivot over your head,
 // that pitch swings round the pivot, right-button orbits, and walls, doors and props (moving ones too) cut short. Also
-// the body's turn, the lantern's hand, a talk's over-the-shoulder framing, a scene key pushed back as the chase, and the
+// the body's turn, the lantern's hand, a talk's two-shot from the side, a scene key pushed back as the chase, and the
 // hand-back blend from a scene's last camera. Pure: no three, no DOM. Game hands `cam` to the scene kit's placeCamera.
 //
 // Yaw is a Player's: 0 faces −z, increasing clockwise, so forward is (sin yaw, −cos yaw) and right is (cos yaw, sin yaw).
@@ -18,8 +17,8 @@ const DOWN = C.down * DEG, DOWN_MIN = C.pitchMin * DEG, DOWN_MAX = C.pitchMax * 
 export const PIVOT_Y = C.headTop + C.overHead - C.back * Math.tan(DOWN);
 /** The full arm from the pivot to the camera: `back` m flat on the 13° line. The orbit's constant radius. */
 export const ARM = C.back / Math.cos(DOWN);
-/** The talk's flat arm, from the pivot to a camera `talk.arm` m back and `talk.right` m right. */
-const TALK_REACH = Math.sqrt(C.talk.arm * C.talk.arm + C.talk.right * C.talk.right);
+/** The talk's camera from the midpoint between you: `talk.dist` m flat, `talk.angle`° off your line, this far back along it and aside. */
+const TALK_BACK = C.talk.dist * Math.cos(C.talk.angle * DEG), TALK_ASIDE = C.talk.dist * Math.sin(C.talk.angle * DEG);
 
 /** A camera: where it is, the point it looks at, and its vertical fov in degrees. StoryCam's shape. */
 export interface ChaseCam { x: number; y: number; z: number; lookX: number; lookY: number; lookZ: number; fov: number }
@@ -125,10 +124,13 @@ export class ChaseRig {
   }
 
   /**
-   * A talk over the shoulder: the camera `talk.arm` m back from a pivot at the eye and `talk.right` m right, both by the
-   * way to the partner, that flat arm cut as the chase's is; it looks at the partner's eyes and turns the body to them.
-   * Under `minArm` it answers false. The chase arm is left as it was. A hand-back blend still running ends (R14): the
-   * talk is on screen now, so after it the chase is placed plainly, never blended from a scene's stale camera.
+   * A talk as a two-shot from the side (R16): with `d` the way from you to the partner and M the midpoint between you,
+   * the camera stands `talk.dist` m from M, `talk.angle`° off the line through you both on the side behind you, at
+   * `eye`, and looks at M `talk.lookUp` m up; the body turns to the partner. Your right first; if walls stand in it (the
+   * flat line from M to the camera, grown by `clear`, meets a box) your left; if both, it answers false and the talk is
+   * drawn first person. A talk framing is never cut short. The chase arm is left as it was. A hand-back blend still
+   * running ends (R14): the talk is on screen now, so after it the chase is placed plainly, never blended from a
+   * scene's stale camera.
    */
   talk(p: Readonly<ChaseFrom>, eye: number, partnerX: number, partnerZ: number, boxes: readonly WallBox[]): boolean {
     this.blendT = -1;
@@ -142,20 +144,26 @@ export class ChaseRig {
       dz = -Math.cos(p.yaw);
     }
     this.bodyYaw = Math.atan2(dx, -dz);
-    const offX = -dx * C.talk.arm - dz * C.talk.right, offZ = -dz * C.talk.arm + dx * C.talk.right;
-    const share = armCut(p.x, p.z, offX / TALK_REACH, offZ / TALK_REACH, TALK_REACH, boxes);
-    this.shownArm = TALK_REACH * share;
-    if (this.shownArm < C.minArm) return false;
-    const c = this.cam;
-    c.x = p.x + offX * share;
-    c.y = eye;
-    c.z = p.z + offZ * share;
-    c.lookX = partnerX;
-    c.lookY = FACE_UP.stand;
-    c.lookZ = partnerZ;
-    c.fov = this.fov;
-    handPoint(p.x, 0, p.z, this.bodyYaw, this.hand);
-    return true;
+    const mx = (p.x + partnerX) / 2, mz = (p.z + partnerZ) / 2;
+    // Your right of the way to the partner is (−dz, dx): the right side first, then the left.
+    for (let side = 1; side >= -1; side -= 2) {
+      const x = mx - dx * TALK_BACK - dz * TALK_ASIDE * side, z = mz - dz * TALK_BACK + dx * TALK_ASIDE * side;
+      if (!talkClear(mx, mz, x, z, boxes)) continue;
+      const c = this.cam;
+      c.x = x;
+      c.y = eye;
+      c.z = z;
+      c.lookX = mx;
+      c.lookY = C.talk.lookUp;
+      c.lookZ = mz;
+      c.fov = this.fov;
+      const back = len / 2 - TALK_BACK;
+      this.shownArm = Math.sqrt(back * back + TALK_ASIDE * TALK_ASIDE); // from you to the camera, flat
+      handPoint(p.x, 0, p.z, this.bodyYaw, this.hand);
+      return true;
+    }
+    this.shownArm = 0;
+    return false;
   }
 
   /**
@@ -254,6 +262,12 @@ export function armCut(px: number, pz: number, dirX: number, dirZ: number, reach
     if (entry < share) share = entry;
   }
   return share;
+}
+
+/** Whether the flat line from (mx, mz) to (x, z), grown by `clear`, meets none of `boxes`: a talk framing stands only where it is whole. */
+export function talkClear(mx: number, mz: number, x: number, z: number, boxes: readonly Pick<WallBox, 'minX' | 'maxX' | 'minZ' | 'maxZ'>[]): boolean {
+  for (let i = 0; i < boxes.length; i++) if (segmentEntry(mx, mz, x, z, boxes[i], C.clear) !== Infinity) return false;
+  return true;
 }
 
 /** The arm this frame: in to `cut` at once, out toward it at `outSpeed` at most. */

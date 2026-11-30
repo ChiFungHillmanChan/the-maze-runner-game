@@ -1,15 +1,17 @@
 import { expect, test } from 'vitest';
 import * as THREE from 'three';
 import { CONFIG } from '../../src/config';
-import { ARM, ChaseRig, PIVOT_Y } from '../../src/game/chase';
+import { ARM, ChaseRig, PIVOT_Y, talkClear } from '../../src/game/chase';
 import { storyCage } from '../../src/game/cutscene';
 import { CageView, propParts } from '../../src/render/base';
 import { BASE_PROPS, BASE_SOLIDS, SPAWN } from '../../src/core/baseLayout';
 import { buildLayout } from '../../src/core/layout';
-import { edgeBox, segmentEntry } from '../../src/core/wallBoxes';
+import { edgeBox } from '../../src/core/wallBoxes';
 import { CAST, type NpcId } from '../../src/people/cast';
+import { PLAYER_BODY } from '../../src/render/playerFigure';
 import { VIEW_FOV } from '../../src/render/scene';
 import { SHAFT_DEPTH, SHAFT_SIDE } from '../../src/render/shaft';
+import { headOf, loadKit, segmentToTriangles } from '../render/playerHead';
 import { placeSpot } from '../../src/people/places';
 import type { NpcPose } from '../../src/people/routine';
 import { hasFlag, livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
@@ -417,47 +419,53 @@ test('the arrival in third person: the chase behind you to the hand-back spot, t
   expect(talk).toBeGreaterThanOrEqual(2);
   expect(third.camera.at(-1)!.t).toBe(arrival.length); // the last key is the talk's
   expect(third.camera.filter((k) => Math.abs(k.t - arrives) < 1e-6)).toHaveLength(1); // and it is there as he arrives
-  // No wall or prop of the base stands between you and the talk's camera, so the talk is not cut short in play.
+  // The talk's right-hand side is clear of the base's walls and props (no box meets the line from the midpoint between
+  // you to the camera, grown by `clear`), so in play the talk takes that side too, as the scene's last frame does.
   const last = sceneFrame(arrival, arrival.length, A);
-  for (const b of BASE_SOLIDS) {
-    expect(segmentEntry(last.you.x, last.you.z, last.third!.x, last.third!.z, b, CONFIG.CHASE.clear)).toBe(Infinity);
-  }
+  expect(talkClear((last.you.x + rook.x) / 2, (last.you.z + rook.z) / 2, last.third!.x, last.third!.z, BASE_SOLIDS)).toBe(true);
   // You end on the hand-back spot, facing its way.
   expect(Math.hypot(last.you.x - end.x, last.you.y, last.you.z - end.z)).toBeLessThanOrEqual(CONFIG.SCENES.endEye);
   expect(last.you.yaw).toBeCloseTo(end.yaw, 9);
   expect(sceneFrame(arrival, third.you.at(-1)!.t, A).you).toEqual(last.you);
 });
 
-test('from the moment Rook reaches you to the end, his face is in the third camera\'s frame, and its sight line clears your head (R12)', () => {
+test('from the moment Rook reaches you to the end, the sight line to his eyes clears your real head by 0.1 m, and both heads are in the middle 80% of a 16:9 frame and its upper 60% (R12, R16)', () => {
   const A = anchorsOf({ crowd: [...crowdOf()] });
   const { arrives } = rookInArrival(A);
-  // Your head as a round column over your feet, from 1.45 m up to its top: 0.25 m in half-width (the kit's player heads
-  // measure 0.23, hair and all: tests/render/proportions), cleared by 0.1 m. His face: FACE_UP.stand up, 0.2 m ahead of his
-  // feet (where a person's face stands, game/people FACE_AHEAD).
-  const HALF = 0.25, CLEAR = 0.1, FACE_AHEAD = 0.2, ASPECT = 16 / 9;
+  // Your head: the kit's (each body a New Game offers), hair and all, the proportions on (tests/render/playerHead), placed
+  // and turned as the scene has you. His eyes: FACE_UP.stand up, 0.2 m ahead of his feet (game/people FACE_AHEAD). His
+  // head: his own body's from the chin up, as he stands.
+  const kit = loadKit(), CLEAR = 0.1, FACE_AHEAD = 0.2;
+  const yours = Object.values(PLAYER_BODY).map((id) => headOf(kit, id));
+  const his = headOf(kit, CAST.find((d) => d.id === 'rook')!.body).framed;
+  /** A figure's frame where it stands: a figure faces +z, turned to face `yaw` (a quarter turn of π − yaw about y). */
+  const placed = (x: number, y: number, z: number, yaw: number) =>
+    new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI - yaw), new THREE.Vector3(1, 1, 1));
   let seen = 0;
-  for (let t = arrives; t <= arrival.length + 1e-9; t += 0.05) {
+  for (let t = arrives; t <= arrival.length + 1e-9; t += 0.25) {
     const f = sceneFrame(arrival, t, A), cam = f.third!, you = f.you, rook = f.actors.find((a) => a.who === 'rook')!;
-    const face = new THREE.Vector3(rook.x + Math.sin(rook.yaw) * FACE_AHEAD, FACE_UP.stand, rook.z - Math.cos(rook.yaw) * FACE_AHEAD);
-    const eye = new THREE.Vector3(cam.x, cam.y, cam.z);
-    // The sight line's nearest pass to your head's middle line, in plan, where it crosses the head's height.
-    const ex = face.x - eye.x, ez = face.z - eye.z, s = Math.max(0, Math.min(1, ((you.x - eye.x) * ex + (you.z - eye.z) * ez) / (ex * ex + ez * ez)));
-    const at = eye.clone().lerp(face, s);
-    expect(at.y, `t ${t.toFixed(2)}: where it passes you`).toBeGreaterThan(you.y + 1.45);
-    expect(at.y, `t ${t.toFixed(2)}`).toBeLessThan(you.y + CONFIG.CHASE.headTop + 0.1);
-    expect(Math.hypot(at.x - you.x, at.z - you.z) - HALF, `t ${t.toFixed(2)}: the sight line to his face past your head`).toBeGreaterThanOrEqual(CLEAR);
-    // His face in the picture (16:9), and your head beside it.
-    const camera = new THREE.PerspectiveCamera(cam.fov, ASPECT, 0.1, 100);
+    const eyes = new THREE.Vector3(rook.x + Math.sin(rook.yaw) * FACE_AHEAD, FACE_UP.stand, rook.z - Math.cos(rook.yaw) * FACE_AHEAD);
+    const eye = new THREE.Vector3(cam.x, cam.y, cam.z), mine = placed(you.x, you.y, you.z, you.yaw), back = mine.clone().invert();
+    for (const h of yours) {
+      const pass = segmentToTriangles(eye.clone().applyMatrix4(back), eyes.clone().applyMatrix4(back), h.tris);
+      expect(pass, `t ${t.toFixed(2)}: the sight line to his eyes past your head`).toBeGreaterThanOrEqual(CLEAR);
+    }
+    const camera = new THREE.PerspectiveCamera(cam.fov, 16 / 9, 0.1, 100);
     camera.position.copy(eye);
     camera.lookAt(cam.lookX, cam.lookY, cam.lookZ);
     camera.updateMatrixWorld();
-    for (const [who, p] of [['his face', face], ['your head', new THREE.Vector3(you.x, you.y + 1.6, you.z)]] as const) {
-      const ndc = p.clone().project(camera);
-      expect(Math.max(Math.abs(ndc.x), Math.abs(ndc.y)), `t ${t.toFixed(2)}: ${who} at ${ndc.x.toFixed(2)}, ${ndc.y.toFixed(2)}`).toBeLessThan(0.95);
+    const heads = [['your head', yours.flatMap((h) => h.framed), mine], ['his head', his, placed(rook.x, 0, rook.z, rook.yaw)]] as const;
+    for (const [who, points, at] of heads) {
+      for (const p of points) {
+        const ndc = p.clone().applyMatrix4(at).project(camera), where = `t ${t.toFixed(2)}: ${who} at ${ndc.x.toFixed(2)}, ${ndc.y.toFixed(2)}`;
+        expect(Math.abs(ndc.x), where).toBeLessThanOrEqual(0.8);
+        expect(ndc.y, where).toBeGreaterThanOrEqual(-0.2);
+        expect(ndc.y, where).toBeLessThanOrEqual(1);
+      }
     }
     seen++;
   }
-  expect(seen).toBeGreaterThan(20); // a few seconds of it
+  expect(seen).toBeGreaterThan(10); // the seconds of it
 });
 
 test('the arrival\'s third camera never looks through the car\'s rails or the headframe at a key, and its eye is never in a solid', () => {

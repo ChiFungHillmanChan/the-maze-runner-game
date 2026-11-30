@@ -1071,8 +1071,9 @@ export class Game {
     const p = this.player;
     // The grind shakes only the rendered camera; the player's own position never sees it.
     this.eye = eyeHeight(this.eye, p.crouched, dt);
-    // Third person (chaseWanted): a scene filmed with you in it (filmThird), else the chase behind you, or a talk over
-    // your shoulder. A frame the rig cannot place (its arm under minArm, against a wall) is drawn first person, the body hidden.
+    // Third person (chaseWanted): a scene filmed with you in it (filmThird), else the chase behind you, or a talk from the
+    // side. A frame the rig cannot place (its arm under minArm, or a talk walled on both sides) is drawn first person, the
+    // body hidden.
     const wanted = this.chaseWanted(), filming = shot !== null && wanted;
     const chase = !shot && wanted;
     if (chase && !this.chaseOn) this.rig.reset(p.yaw); // a switch into third: the chase as new, the body facing your way
@@ -1133,8 +1134,9 @@ export class Game {
 
   /**
    * The chase for this frame drawn: the body turns to the way you walk, or standing to the camera's facing; then a talk
-   * open frames over your shoulder, or else the chase follows behind you, both cut by the walls, doors and props of one
-   * box query at the pivot. True when it placed the camera: rig.cam and rig.hand are this frame's only then.
+   * open frames you both from the side (on your left if walls stand on your right, and first person if on both), or else
+   * the chase follows behind you, cut by the walls, doors and props; one box query at the player serves either. True when
+   * it placed the camera: rig.cam and rig.hand are this frame's only then.
    */
   private placeChase(tp: TimePoint, dt: number, realDt: number): boolean {
     const p = this.player, rig = this.rig;

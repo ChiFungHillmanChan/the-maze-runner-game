@@ -25,7 +25,7 @@ import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { hasFlag, setFlag } from '../../src/people/state';
 import type { Beat, Ending, PropView, StoryInput, StoryRules } from '../../src/story/beat';
 import { mission, type MissionId } from '../../src/story/ids';
-import { FACE_UP, type SceneFrame } from '../../src/story/scene';
+import type { SceneFrame } from '../../src/story/scene';
 import { sceneFor } from '../../src/story/scenes/index';
 import { newStory } from '../../src/story/state';
 import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/settings';
@@ -2375,7 +2375,16 @@ describe('third person', () => {
     expect(hands.at(-1)).not.toBeNull();
   });
 
-  test('in third person a talk frames over the shoulder and its look is measured from the eye (Review Focus 5)', async () => {
+  /** The talk's two-shot from the side for you at (x, z) and the partner at (qx, qz): on your right (side 1) or left (−1), as R16 places it. */
+  const twoShot = (x: number, z: number, qx: number, qz: number, side: 1 | -1): Cam => {
+    const len = Math.hypot(qx - x, qz - z), dx = (qx - x) / len, dz = (qz - z) / len, mx = (x + qx) / 2, mz = (z + qz) / 2;
+    const { dist, angle, lookUp } = CONFIG.CHASE.talk, a = (angle * Math.PI) / 180, back = dist * Math.cos(a), aside = dist * Math.sin(a) * side;
+    return { x: near(mx - dx * back - dz * aside), y: CONFIG.PLAYER.eye, z: near(mz - dz * back + dx * aside), lookX: near(mx), lookY: lookUp, lookZ: near(mz), fov: VIEW_FOV };
+  };
+  /** Moves the open talk's partner spot (the talk's own, as it opened) to (x, z): where the framing is measured from. */
+  const partnerAt = (g: Game, x: number, z: number): void => void Object.assign((g.peopleSystem as unknown as { talk: { x: number; z: number } }).talk, { x, z });
+
+  test('in third person a talk is framed from the side and its look is measured from the eye (Review Focus 5, R16)', async () => {
     const { r, g, cams, at } = await openRun();
     r.tick(0);
     r.tick();
@@ -2388,11 +2397,11 @@ describe('third person', () => {
     const along = Math.max(Math.hypot(pose.x - at.x, pose.z - at.z) - 0.2, 0.2);
     const look = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, Math.atan2(EYE_LINE.stand - CONFIG.PLAYER.eye, along)));
     expect(g.player.pitch).toBeCloseTo(look, 9);
-    // Over the shoulder: at the eye's height on its own 1.8 m arm, 1.3 m right, on the partner's eyes.
-    const c = cams.at(-1)!;
-    expect(c).toMatchObject({ y: CONFIG.PLAYER.eye, lookX: pose.x, lookY: FACE_UP.stand, lookZ: pose.z, fov: VIEW_FOV });
-    expect(Math.hypot(c.x - at.x, c.z - at.z)).toBeCloseTo(Math.hypot(1.8, 1.3), 6);
+    // The two-shot from the side (nothing near this open spot, so on your right): 2.0 m from the midpoint between you,
+    // 55° off your line behind you, at the eye, on the midpoint 1.2 m up.
+    expect(cams.at(-1)).toEqual(twoShot(at.x, at.z, pose.x, pose.z, 1));
     expect(g.rig.bodyYaw).toBeCloseTo(Math.atan2(pose.x - at.x, -(pose.z - at.z)), 9); // turned to them
+    expect(bodyShown(g)).toBe(true);
     expect(g.rig.arm).toBe(arm); // the chase's own arm left as it was
     g.peopleSystem.endTalk();
     r.control.pause = null;
@@ -2430,14 +2439,49 @@ describe('third person', () => {
     const pose = g.peopleSystem.poses.find((q) => q.id !== 'sol' && q.activity !== 'hurt' && q.onStage)!;
     expect(g.peopleSystem.use({ kind: 'talk', npc: pose.id }, { tp: g.clock.timePoint() } as StepFrame)).toBe(true);
     r.control.pause = 'talk';
+    const p = g.player;
+    partnerAt(g, p.x, p.z + 1.2); // 1.2 m behind you, away from the hatch: your right of them is open
     for (let i = 0; i < 4; i++) r.tick(100);
-    expect(cams.at(-1)!.lookY).toBe(FACE_UP.stand); // over the shoulder
+    expect(cams.at(-1)).toEqual(twoShot(p.x, p.z, p.x, p.z + 1.2, 1)); // the talk's two-shot
     expect(g.rig.arm).toBe(before);
     g.peopleSystem.endTalk();
     r.control.pause = null;
     r.tick();
     expect(cams.at(-1)!.lookY).toBeCloseTo(PIVOT_Y, 9); // the chase again
     expect(Math.abs(g.rig.arm - before)).toBeLessThanOrEqual(CONFIG.CHASE.outSpeed / 60 + 1e-9);
+  });
+
+  test('a talk walled on your right is framed on your left; walled on both sides it is drawn first person, the body hidden (R16)', async () => {
+    const { r, g, cams, eyes } = await thirdRun();
+    const face = HATCH.z + HATCH.d / 2; // the hatch's south face
+    Object.assign(g.player, { x: HATCH.x, z: face + 1, yaw: -Math.PI / 2, pitch: 0 }); // 1 m south of it, facing west
+    r.tick(0);
+    r.tick();
+    const pose = g.peopleSystem.poses.find((q) => q.id !== 'sol' && q.activity !== 'hurt' && q.onStage)!;
+    expect(g.peopleSystem.use({ kind: 'talk', npc: pose.id }, { tp: g.clock.timePoint() } as StepFrame)).toBe(true);
+    r.control.pause = 'talk';
+    // The partner 1.2 m west: your right of them is north, into the hatch; your left, south, is the open Yard.
+    const p = g.player;
+    partnerAt(g, p.x - 1.2, p.z);
+    r.tick(100);
+    expect(cams.at(-1)).toEqual(twoShot(p.x, p.z, p.x - 1.2, p.z, -1));
+    expect(cams.at(-1)!.z).toBeGreaterThan(p.z); // south of you: the left
+    expect(bodyShown(g)).toBe(true);
+    // 0.2 m off the face (no step moves you in a talk), the midpoint between you is within `clear` of it: no side is whole,
+    // so the talk is drawn first person, the body hidden, and nothing is shortened.
+    Object.assign(g.player, { z: face + 0.2 });
+    partnerAt(g, p.x - 1.2, p.z);
+    const placed = cams.length, eyed = eyes.mock.calls.length;
+    r.tick(100);
+    r.tick(100);
+    expect(cams).toHaveLength(placed);
+    expect(eyes.mock.calls.length).toBe(eyed + 2);
+    expect(bodyShown(g)).toBe(false);
+    g.peopleSystem.endTalk();
+    r.control.pause = null;
+    Object.assign(g.player, { z: face + 1 });
+    r.tick();
+    expect(cams.at(-1)!.lookY).toBeCloseTo(PIVOT_Y, 9); // the chase again
   });
 
   test('right held ends a sprint: the bar stops draining, and once the regen delay is past it fills across two orbit steps (Review Focus 2)', async () => {

@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config';
 import { BASE_PROPS, SPAWN } from '../../core/baseLayout';
-import { FACE_UP, type At, type CamKey, type Scene, type SceneCue, type YouKey } from '../scene';
+import type { At, CamKey, Scene, SceneCue, YouKey } from '../scene';
 import type { SceneId } from '../ids';
 
 // The opening's two scenes (beats 1 and 2): the trailer in the rising cage, and the arrival on the grass. Both are
@@ -202,17 +202,19 @@ const TO_TALK = 3;
 
 /**
  * The talk's own framing (game/chase ChaseRig.talk, from CONFIG.CHASE as it computes it: a scene never imports the
- * game): you at `you` turned to `partner`, the camera `talk.arm` m back from you and `talk.right` m to your right, at the
- * standing eye, on the partner's eyes. Both are in the rim's frame, where a quarter turn clockwise of the way (fwd,
- * right) is (−right, fwd). Rook's talk opens as the arrival ends, so its first frame is the scene's last (R12).
+ * game), on its right-hand side, as the yard has no wall in it: you at `you` turned to `partner`, the camera `talk.dist`
+ * m from the midpoint between you, `talk.angle`° off the line through you both on the side behind you, at the standing
+ * eye, looking at the midpoint `talk.lookUp` m up (R16). Both are in the rim's frame, where a quarter turn clockwise of
+ * the way (fwd, right) is (−right, fwd). Rook's talk opens as the arrival ends, so its first frame is the scene's last (R12).
  */
 function talkFraming(t: number, you: At, partner: At): CamKey {
-  const fwd = (partner.fwd ?? 0) - (you.fwd ?? 0), right = (partner.right ?? 0) - (you.right ?? 0), len = Math.hypot(fwd, right);
-  const df = fwd / len, dr = right / len, { arm, right: aside } = CONFIG.CHASE.talk;
+  const yf = you.fwd ?? 0, yr = you.right ?? 0, pf = partner.fwd ?? 0, pr = partner.right ?? 0;
+  const len = Math.hypot(pf - yf, pr - yr), df = (pf - yf) / len, dr = (pr - yr) / len, mf = (yf + pf) / 2, mr = (yr + pr) / 2;
+  const { dist, angle, lookUp } = CONFIG.CHASE.talk, back = dist * Math.cos((angle * Math.PI) / 180), aside = dist * Math.sin((angle * Math.PI) / 180);
   return {
     t,
-    eye: { ref: RIM, fwd: (you.fwd ?? 0) - df * arm - dr * aside, right: (you.right ?? 0) - dr * arm + df * aside, up: CONFIG.PLAYER.eye },
-    look: { ref: RIM, fwd: partner.fwd, right: partner.right, up: FACE_UP.stand },
+    eye: { ref: RIM, fwd: mf - df * back - dr * aside, right: mr - dr * back + df * aside, up: CONFIG.PLAYER.eye },
+    look: { ref: RIM, fwd: mf, right: mr, up: lookUp },
   };
 }
 
