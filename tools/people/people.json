@@ -1,0 +1,69 @@
+[
+  {
+    "id": "bram",
+    "sex": "male",
+    "macros": {
+      "gender": 1.0,
+      "age": 0.654,
+      "muscle": 0.72,
+      "weight": 0.62,
+      "height": 0.5,
+      "proportions": 0.6,
+      "african": 0.35,
+      "asian": 0.15,
+      "caucasian": 0.5
+    },
+    "targets": [
+      {"path": "head/head-square", "weight": 0.35},
+      {"path": "head/head-scale-horiz-incr", "weight": 0.25},
+      {"path": "head/head-scale-vert-incr", "weight": 0.25},
+      {"path": "head/head-scale-depth-incr", "weight": 0.2},
+      {"path": "chin/chin-width-incr", "weight": 0.3},
+      {"path": "neck/neck-scale-horiz-incr", "weight": 0.3},
+      {"path": "torso/torso-vshape-incr", "weight": 0.3},
+      {"path": "nose/nose-scale-horiz-incr", "weight": 0.2},
+      {"path": "eyebrows/eyebrows-trans-down", "weight": 0.3},
+      {"path": "hands/l-hand-scale-incr", "weight": 0.25},
+      {"path": "hands/r-hand-scale-incr", "weight": 0.25}
+    ],
+    "skin": "middleage_african_male",
+    "clothes": ["male_casualsuit03", "shoes03", "work_vest"],
+    "made": {
+      "work_vest": {
+        "kind": "vest",
+        "role": "accent",
+        "thickness": 0.007,
+        "hemUp": 0.05,
+        "armhole": 0.5,
+        "neckline": 0.09,
+        "neckDrop": 0.06,
+        "opening": 0.025,
+        "vee": 0.035,
+        "soften": 4,
+        "relax": 4
+      }
+    },
+    "hair": {
+      "shell": {"from": "short02", "scale": 0.55, "min": 0.0015, "max": 0.012, "reach": 0.05, "relax": 4}
+    },
+    "eyes": "high-poly",
+    "iris": 30,
+    "eyebrows": "eyebrow001",
+    "eyelashes": "eyelashes01",
+    "look": {"stubble": 0.7, "ageLines": 0.45, "dirt": 0.5},
+    "palette": {"skin": "#a87650", "hair": "#8e4a22", "shirt": "#4e6070", "trousers": "#36404a", "accent": "#30302a"},
+    "lod": {
+      "lod0": {"hands": 0.7, "ears": 0.5, "suit": 0.92, "shoes": 0.4, "eyes": 0.4, "garmentLift": 0.004},
+      "lod1": {
+        "proxy": "male1591",
+        "hair": 0.25,
+        "shirt": 0.25,
+        "accent": 0.2,
+        "eyes": 0.15,
+        "default": 0.25,
+        "lidFactor": 20,
+        "garmentLift": 0.008
+      }
+    }
+  }
+]

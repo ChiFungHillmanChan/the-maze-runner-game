@@ -1,3 +1,5 @@
 # Files in dist/ that the deploy leaves out. public/characters/ holds the source bodies that scripts/bake-kit.mjs
-# packs into the kit (assets/kit-*.bin); the game never loads them, so they are not uploaded.
+# packs into the kit (assets/kit-*.bin); the game never loads them, so they are not uploaded. public/humans/ holds the
+# MakeHuman bodies tools/people/make_people.py makes, dev-only until a later stage bakes them into the kit.
 characters
+humans

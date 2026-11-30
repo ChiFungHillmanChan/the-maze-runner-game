@@ -73,3 +73,60 @@ Licence evidence: the MakeHuman licence page says all core assets are CC0
 (<https://static.makehumancommunity.org/about/license.html>); the `makehuman_system_assets` pack page lists CC0 for every
 asset; `faceunits01`'s page names no licence of its own, but every one of its 52 entries in its `packs/faceunits01.json`
 says `"license": "CC0"`.
+
+## Making a person: `make_people.py`
+
+```sh
+$BLENDER --background --python tools/people/make_people.py -- --only bram --out public/humans
+```
+
+It reads each recipe in `people.json`, builds the person with MPFB and writes `<id>.glb` to `--out` (default
+`public/humans/`, dev-only: `public/.assetsignore` keeps it out of the deploy). The same recipe and packs give the same
+bytes. Other options: `--update-lock` (adds lock entries for files not yet locked; it never changes an entry),
+`--renders DIR` (Workbench previews: LOD0 front, three-quarter and face, LOD1 front) and `--blend PATH` (the finished
+scene, to look at in Blender).
+
+What it does, in order:
+
+1. Builds the human from the recipe's macros and targets, with the `game_engine` rig, the skin whose tone agrees with
+   the palette, the clothes, the eyes, brows and lashes, and the `male1591` proxy (LOD1's body).
+2. Makes the export copy: targets baked, and the face units `eyeBlinkLeft`, `eyeBlinkRight` and `jawOpen` loaded and
+   carried onto every asset. Each mesh keeps only `blink` (left + right) and `jaw` (`jawOpen` scaled to open 20°).
+3. Turns the haircut into an opaque shell over the scalp it covers (no alpha cards), and makes any garment the recipe
+   lists under `made` (Bram's work vest, from the shirt's body).
+4. Poses the limbs to the pack's rest directions (`public/characters/Casual_Male.glb`), applies the pose as rest, puts
+   the feet on the ground, then builds the pack's 23 bones (dotted names, under `CharacterArmature`, the feet under the
+   lower legs) with the pack's rest orientations, and merges the rig's weights into them.
+5. LOD0: the hands, ears, suit, shoes and eyes lighter, the face untouched. LOD1: the proxy body and every other part
+   decimated, the lids kept so the blink still closes them.
+6. Joins each LOD into one mesh with a part per role (`skin hair shirt trousers accent features eyes spare`), plain
+   materials, one UV set, no images, and exports the GLB (metres, feet on y = 0, facing +z).
+
+`tests/people/humanFile.test.ts` checks the result.
+
+### The recipe
+
+`people.json` is a list of people. Each has `id`, `sex`, `macros` (`gender age muscle weight height proportions african
+asian caucasian`, all 0..1, the races summing to 1), `targets` (`{path, weight}`, MPFB target paths), `skin`, `clothes`
+(asset ids, or ids under `made` for garments the script makes), `hair` (an asset id, or `{"shell": {...}}` for an opaque
+shell made from that haircut), `eyes`, `iris` (degrees), `eyebrows`, `eyelashes`, `look` (`stubble ageLines dirt`, 0..1,
+for the game's skin shader), `palette` (the preview colours by role) and `lod` (decimation ratios per part).
+
+### Lock ids
+
+| Id | What |
+| --- | --- |
+| `<asset>` | a `.mhclo` (clothes, hair, eyes, brows, lashes), `.proxy` or `.mhmat` (skin) file |
+| `<asset>.obj` | that asset's mesh |
+| `target:<path>` | a target: pack `mpfb` for MPFB's own (macros and details), `faceunits01` for the face units |
+| `mpfb:base.obj`, `mpfb:rig.game_engine.json`, `mpfb:weights.game_engine.json` | MPFB's base mesh, rig and weights |
+| `work_vest` | ours: made in `make_people.py`, so `source: "ours"` and no sha256 |
+
+`file` is relative to MPFB's data folder (pack `mpfb`) or its user data folder (the loaded packs). The script refuses
+any file whose sha256, pack or path differs from its entry.
+
+Licence evidence for the files MPFB bundles (pack `mpfb`): `3dobjs/base.obj` says it "was explicitly released as CC0 in
+september 2020" and `weights.game_engine.json` says `"license": "CC0"`. The targets and `rig.game_engine.json` carry no
+licence line of their own; they are MakeHuman core assets, which the licence page cited above says are CC0. MPFB's code
+is GPL-3.0, but none of it goes into the GLB. Every pack asset used (`.mhclo`, `.proxy`, `.mhmat`) carries the same
+"released as CC0" header.
