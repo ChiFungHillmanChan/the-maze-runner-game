@@ -110,7 +110,7 @@ async function run(): Promise<void> {
     view.fitFarToFog(sky.fogFar);
     view.followShadow(exhibit.target[0], exhibit.target[2]);
     const [x, y, z] = exhibit.eye, [lookX, lookY, lookZ] = exhibit.target;
-    view.placeCamera({ x, y, z, lookX, lookY, lookZ, fov: VIEW_FOV });
+    view.placeCamera({ x, y, z, lookX, lookY, lookZ, fov: exhibit.fov ?? VIEW_FOV });
     await compileInSky(view, sky);
   };
 

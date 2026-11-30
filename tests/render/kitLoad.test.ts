@@ -244,10 +244,23 @@ test('the browser yield resolves, with or without animation frames', async () =>
   }
 });
 
-test('no source file loads a GLB', () => {
+/**
+ * The one source file that loads GLBs: the base look page's new people (ruling R10), a dev page the build leaves out
+ * (it keeps only index.html). Only that page's exhibits may import it.
+ */
+const DEV_GLBS = join('src', 'dev', 'humanExhibit.ts');
+const LOOK_EXHIBITS = join('src', 'dev', 'exhibits');
+
+test('no source file loads a GLB but the look page\'s new people, which only its exhibits import', () => {
   const files = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts')).map((f) => join('src', f));
   expect(files.length).toBeGreaterThan(100);
+  expect(files).toContain(DEV_GLBS);
   expect(codeOnly("// a GLTFLoader for x.glb\nconst a = 1;", true)).not.toMatch(/GLTFLoader|\.glb\b/); // comments go
   expect(codeOnly("const u = `${base}anims.glb`;", true)).toMatch(/\.glb\b/); // strings stay: a URL is how one is loaded
-  for (const f of files) expect(codeOnly(readFileSync(f, 'utf8'), true), f).not.toMatch(/GLTFLoader|FileLoader|\.glb\b/);
+  for (const f of files) {
+    const code = codeOnly(readFileSync(f, 'utf8'), true);
+    if (f === DEV_GLBS) continue;
+    expect(code, f).not.toMatch(/GLTFLoader|FileLoader|\.glb\b/);
+    if (!f.startsWith(LOOK_EXHIBITS)) expect(code, f).not.toMatch(/humanExhibit/);
+  }
 });
