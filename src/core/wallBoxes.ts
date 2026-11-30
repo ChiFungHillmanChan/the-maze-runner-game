@@ -15,6 +15,33 @@ export interface WallBox {
   moving: boolean;
 }
 
+/**
+ * Where the ground segment from (ax, az) to (bx, bz) first enters box `b` grown by `grow` on every side, as a share of the
+ * segment (a slab test): 0 when it starts inside, Infinity when it misses or stops short.
+ */
+export function segmentEntry(
+  ax: number, az: number, bx: number, bz: number, b: Readonly<{ minX: number; maxX: number; minZ: number; maxZ: number }>, grow: number,
+): number {
+  const minX = b.minX - grow, maxX = b.maxX + grow, minZ = b.minZ - grow, maxZ = b.maxZ + grow;
+  let from = 0, to = 1;
+  const dx = bx - ax, dz = bz - az;
+  if (Math.abs(dx) < 1e-9) {
+    if (ax < minX || ax > maxX) return Infinity;
+  } else {
+    const ta = (minX - ax) / dx, tb = (maxX - ax) / dx;
+    from = Math.max(from, Math.min(ta, tb));
+    to = Math.min(to, Math.max(ta, tb));
+  }
+  if (Math.abs(dz) < 1e-9) {
+    if (az < minZ || az > maxZ) return Infinity;
+  } else {
+    const ta = (minZ - az) / dz, tb = (maxZ - az) / dz;
+    from = Math.max(from, Math.min(ta, tb));
+    to = Math.min(to, Math.max(ta, tb));
+  }
+  return from <= to ? from : Infinity;
+}
+
 /** Wall thickness plus the overlap that closes the corners between neighbouring walls. */
 export const WALL_LENGTH = CONFIG.CELL + CONFIG.WALL_T;
 

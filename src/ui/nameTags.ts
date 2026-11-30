@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BASE_PROPS, footprint, type BaseBox, type BaseKind } from '../core/baseLayout';
+import { segmentEntry } from '../core/wallBoxes';
 import { npcDef, type NpcId } from '../people/cast';
 import { hasFlag, type PeopleSave } from '../people/state';
 
@@ -30,23 +31,7 @@ export const TAG_OCCLUDERS: readonly BaseBox[] = BASE_PROPS.filter((p) => OCCLUD
 
 /** Whether the ground segment from (ax, az) to (bx, bz) crosses box `b` (a slab test). */
 export function segmentHitsBox(ax: number, az: number, bx: number, bz: number, b: BaseBox): boolean {
-  let from = 0, to = 1;
-  const dx = bx - ax, dz = bz - az;
-  if (Math.abs(dx) < 1e-9) {
-    if (ax < b.minX || ax > b.maxX) return false;
-  } else {
-    const ta = (b.minX - ax) / dx, tb = (b.maxX - ax) / dx;
-    from = Math.max(from, Math.min(ta, tb));
-    to = Math.min(to, Math.max(ta, tb));
-  }
-  if (Math.abs(dz) < 1e-9) {
-    if (az < b.minZ || az > b.maxZ) return false;
-  } else {
-    const ta = (b.minZ - az) / dz, tb = (b.maxZ - az) / dz;
-    from = Math.max(from, Math.min(ta, tb));
-    to = Math.min(to, Math.max(ta, tb));
-  }
-  return from <= to;
+  return segmentEntry(ax, az, bx, bz, b, 0) !== Infinity;
 }
 
 /** Whether a building stands between (ax, az) and (bx, bz) on the ground. */

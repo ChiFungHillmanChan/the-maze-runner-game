@@ -1,0 +1,310 @@
+import { CONFIG } from '../config';
+import { segmentEntry, type WallBox } from '../core/wallBoxes';
+import { FACE_UP } from '../story/scene';
+
+// The third-person chase camera's maths (view 2): a camera behind and above you on an arm from a pivot over your head,
+// that pitch swings round the pivot, right-button orbits, and walls, doors and props (moving ones too) cut short. Also
+// the body's turn, the lantern's hand, a talk's over-the-shoulder framing, a scene key pushed back as the chase, and the
+// hand-back blend from a scene's last camera. Pure: no three, no DOM. Game hands `cam` to the scene kit's placeCamera.
+//
+// Yaw is a Player's: 0 faces −z, increasing clockwise, so forward is (sin yaw, −cos yaw) and right is (cos yaw, sin yaw).
+// A positive pitch looks up. A down-angle is the camera's angle below the pivot, as seen from the pivot.
+
+const C = CONFIG.CHASE;
+const DEG = Math.PI / 180;
+const DOWN = C.down * DEG, DOWN_MIN = C.pitchMin * DEG, DOWN_MAX = C.pitchMax * DEG;
+
+/** The pivot's height over the feet at the standing eye: `overHead` over the head top, less the drop along the 13° line. */
+export const PIVOT_Y = C.headTop + C.overHead - C.back * Math.tan(DOWN);
+/** The full arm from the pivot to the camera: `back` m flat on the 13° line. The orbit's constant radius. */
+export const ARM = C.back / Math.cos(DOWN);
+/** The talk's flat arm, from the pivot to a camera `talk.arm` m back and `talk.right` m right. */
+const TALK_REACH = Math.sqrt(C.talk.arm * C.talk.arm + C.talk.right * C.talk.right);
+
+/** A camera: where it is, the point it looks at, and its vertical fov in degrees. StoryCam's shape. */
+export interface ChaseCam { x: number; y: number; z: number; lookX: number; lookY: number; lookZ: number; fov: number }
+/** A point in the world. */
+export interface Spot3 { x: number; y: number; z: number }
+/** What the chase follows: a Player is one. */
+export interface ChaseFrom { x: number; z: number; yaw: number; pitch: number }
+/** You in a scene: `y` is the feet, `yaw` the way you face. */
+export interface SceneYou { x: number; y: number; z: number; yaw: number }
+
+/**
+ * The chase camera's state: the eased arm, the orbit and its return, the hand-back blend and the body's facing. Each
+ * placing call (follow, talk, scene) writes `cam` and `hand` and says whether it placed the camera; false means draw that
+ * frame from the first-person eye with the body hidden. All of it is made here, once: no call allocates.
+ */
+export class ChaseRig {
+  /** The camera as placed: valid after a placing call returned true, or after film. */
+  readonly cam: ChaseCam;
+  /** The lantern's point this frame. */
+  readonly hand: Spot3;
+  /** The way the body faces, as a yaw. */
+  bodyYaw = 0;
+  /** The chase arm, eased: in at once, out at `outSpeed`. Talks and scenes leave it as it is. */
+  arm = ARM;
+  private readonly fov: number;
+  /** The arm of the last placing call (the full arm for a film); under `bodyArm` the body is hidden. */
+  private shownArm = 0;
+  private held = false;
+  private orbitYaw = 0;
+  private orbitPitch = 0;
+  /** Seconds into the orbit's return, from the offsets it started at; −1 when none is running. */
+  private backT = -1;
+  private backYaw = 0;
+  private backPitch = 0;
+  /** The scene's last camera, and seconds into the hand-back blend from it; −1 when none is running. */
+  private readonly from: ChaseCam;
+  private blendT = -1;
+
+  constructor(fov: number) {
+    this.fov = fov;
+    this.cam = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0, fov };
+    this.from = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0, fov };
+    this.hand = { x: 0, y: 0, z: 0 };
+  }
+
+  // ---- per call
+  /** Whether the body is drawn: the last placing call's arm reached `bodyArm` (under it the camera is in your head). */
+  get bodyShown(): boolean {
+    return this.shownArm >= C.bodyArm;
+  }
+
+  /**
+   * The right-button orbit, each frame. While `held`, the offsets take the look: yaw freely, pitch only as far as keeps the
+   * down-angle within its clamp at the player's `pitch` (so a pull past the clamp is not stored up). On release the yaw
+   * offset is wrapped to (−π, π] and both ease back to 0 over `orbitBack` (follow steps it); a fresh hold stops that
+   * return where it is.
+   */
+  look(held: boolean, dYaw: number, dPitch: number, pitch: number): void {
+    if (held) {
+      this.held = true;
+      this.backT = -1;
+      this.orbitYaw += dYaw;
+      this.orbitPitch = Math.min(DOWN - DOWN_MIN - pitch, Math.max(DOWN - DOWN_MAX - pitch, this.orbitPitch + dPitch));
+    } else if (this.held) {
+      this.held = false;
+      this.orbitYaw = wrapPi(this.orbitYaw);
+      this.backYaw = this.orbitYaw;
+      this.backPitch = this.orbitPitch;
+      this.backT = 0;
+    }
+  }
+
+  /** Turns the body toward the way it walks or, standing, the camera's facing, at `turnRate` at most. */
+  face(walking: boolean, walkYaw: number, cameraYaw: number, dt: number): void {
+    this.bodyYaw = stepYaw(this.bodyYaw, walking ? walkYaw : cameraYaw, C.turnRate * dt);
+  }
+
+  /**
+   * The chase behind `p`, whose eye is at `eye` (a crouch lowers the pivot with it): the orbit's return steps, the arm is
+   * cut by `boxes` and eased, and under `minArm` it answers false (draw first person; a running hand-back blend ends, as
+   * the view has already jumped). Otherwise it places the camera, blended from a scene's last one while a hand-back runs,
+   * and hangs the hand by the body's facing.
+   */
+  follow(p: Readonly<ChaseFrom>, eye: number, boxes: readonly WallBox[], dt: number): boolean {
+    this.stepOrbit(dt);
+    const yaw = p.yaw + this.orbitYaw, down = chaseDown(p.pitch + this.orbitPitch);
+    const dirX = -Math.sin(yaw), dirZ = Math.cos(yaw);
+    this.arm = easeArm(this.arm, ARM * armCut(p.x, p.z, dirX, dirZ, ARM * Math.cos(down), boxes), dt);
+    this.shownArm = this.arm;
+    if (this.arm < C.minArm) {
+      this.blendT = -1;
+      return false;
+    }
+    this.pose(p.x, pivotHeight(eye), p.z, dirX, dirZ, down, this.arm, this.fov);
+    if (this.blendT >= 0) {
+      this.blendT += dt;
+      const u = this.blendT / C.sceneBlend;
+      if (u >= 1) this.blendT = -1;
+      else blendCam(this.from, this.cam, u, this.cam);
+    }
+    handPoint(p.x, 0, p.z, this.bodyYaw, this.hand);
+    return true;
+  }
+
+  /**
+   * A talk over the shoulder: the camera `talk.arm` m back from a pivot at the eye and `talk.right` m right, both by the
+   * way to the partner, that flat arm cut as the chase's is; it looks at the partner's eyes and turns the body to them.
+   * Under `minArm` it answers false. The chase arm is left as it was.
+   */
+  talk(p: Readonly<ChaseFrom>, eye: number, partnerX: number, partnerZ: number, boxes: readonly WallBox[]): boolean {
+    let dx = partnerX - p.x, dz = partnerZ - p.z;
+    const len = Math.sqrt(dx * dx + dz * dz);
+    if (len > 1e-9) {
+      dx /= len;
+      dz /= len;
+    } else {
+      dx = Math.sin(p.yaw);
+      dz = -Math.cos(p.yaw);
+    }
+    this.bodyYaw = Math.atan2(dx, -dz);
+    const offX = -dx * C.talk.arm - dz * C.talk.right, offZ = -dz * C.talk.arm + dx * C.talk.right;
+    const share = armCut(p.x, p.z, offX / TALK_REACH, offZ / TALK_REACH, TALK_REACH, boxes);
+    this.shownArm = TALK_REACH * share;
+    if (this.shownArm < C.minArm) return false;
+    const c = this.cam;
+    c.x = p.x + offX * share;
+    c.y = eye;
+    c.z = p.z + offZ * share;
+    c.lookX = partnerX;
+    c.lookY = FACE_UP.stand;
+    c.lookZ = partnerZ;
+    c.fov = this.fov;
+    handPoint(p.x, 0, p.z, this.bodyYaw, this.hand);
+    return true;
+  }
+
+  /**
+   * A scene's first-person `key` pushed back as the chase: the key's facing and pitch, a pivot over its point at the
+   * height its eye over `you`'s feet gives, and the arm cut by `boxes` with no ease, at the key's fov. Under `minArm` it
+   * answers false. The hand hangs at `you`.
+   */
+  scene(you: Readonly<SceneYou>, key: Readonly<ChaseCam>, boxes: readonly WallBox[]): boolean {
+    const lx = key.lookX - key.x, ly = key.lookY - key.y, lz = key.lookZ - key.z;
+    const yaw = Math.atan2(lx, -lz), down = chaseDown(Math.atan2(ly, Math.sqrt(lx * lx + lz * lz)));
+    const dirX = -Math.sin(yaw), dirZ = Math.cos(yaw);
+    const arm = ARM * armCut(key.x, key.z, dirX, dirZ, ARM * Math.cos(down), boxes);
+    this.shownArm = arm;
+    if (arm < C.minArm) return false;
+    this.pose(key.x, you.y + pivotHeight(key.y - you.y), key.z, dirX, dirZ, down, arm, key.fov);
+    handPoint(you.x, you.y, you.z, you.yaw, this.hand);
+    return true;
+  }
+
+  /** A hand-made scene camera, as it is; the hand hangs at `you`, and it counts as a full arm, so the body is shown. */
+  film(you: Readonly<SceneYou>, cam: Readonly<ChaseCam>): void {
+    copyCam(cam, this.cam);
+    handPoint(you.x, you.y, you.z, you.yaw, this.hand);
+    this.shownArm = ARM;
+  }
+
+  /** Starts the hand-back: the chase blends from `from` (the scene's last camera) over `sceneBlend`. */
+  blendFrom(from: Readonly<ChaseCam>): void {
+    copyCam(from, this.from);
+    this.blendT = 0;
+  }
+
+  /** The chase as new: the arm out full, no orbit and no blend, the body facing `bodyYaw`. */
+  reset(bodyYaw: number): void {
+    this.arm = ARM;
+    this.held = false;
+    this.orbitYaw = 0;
+    this.orbitPitch = 0;
+    this.backT = -1;
+    this.blendT = -1;
+    this.bodyYaw = bodyYaw;
+  }
+
+  /** The orbit's return, `dt` on: the offsets at 1 − smoothstep of the share of `orbitBack` gone, and 0 after it. */
+  private stepOrbit(dt: number): void {
+    if (this.backT < 0) return;
+    this.backT += dt;
+    const u = this.backT / C.orbitBack;
+    if (u >= 1) {
+      this.orbitYaw = 0;
+      this.orbitPitch = 0;
+      this.backT = -1;
+      return;
+    }
+    const k = 1 - smooth01(u);
+    this.orbitYaw = this.backYaw * k;
+    this.orbitPitch = this.backPitch * k;
+  }
+
+  /** The camera `arm` m from the pivot (px, py, pz), `down` below it along the flat (dirX, dirZ), looking at the pivot. */
+  private pose(px: number, py: number, pz: number, dirX: number, dirZ: number, down: number, arm: number, fov: number): void {
+    const c = this.cam, flat = Math.cos(down) * arm;
+    c.x = px + dirX * flat;
+    c.y = py + Math.sin(down) * arm;
+    c.z = pz + dirZ * flat;
+    c.lookX = px;
+    c.lookY = py;
+    c.lookZ = pz;
+    c.fov = fov;
+  }
+}
+
+/** The camera's down-angle in radians for the player's `pitch` (up is positive): `down` less the pitch, clamped. */
+export function chaseDown(pitch: number): number {
+  return Math.min(DOWN_MAX, Math.max(DOWN_MIN, DOWN - pitch));
+}
+
+/** The pivot's height over the feet for an eye at `eye`: a crouch lowers it by as much as the eye drops. */
+export function pivotHeight(eye: number): number {
+  return PIVOT_Y - (CONFIG.PLAYER.eye - eye);
+}
+
+/**
+ * The share (0..1) of the flat arm from (px, pz) along (dirX, dirZ) over `reach` m that is left before the first box,
+ * each grown by `clear`. A pivot inside a grown box measures from the raw box instead, and one inside the raw box too
+ * ignores it (the player is already past that wall's face).
+ */
+export function armCut(px: number, pz: number, dirX: number, dirZ: number, reach: number, boxes: readonly WallBox[]): number {
+  const bx = px + dirX * reach, bz = pz + dirZ * reach;
+  let share = 1;
+  for (let i = 0; i < boxes.length; i++) {
+    let entry = segmentEntry(px, pz, bx, bz, boxes[i], C.clear);
+    if (entry === 0) entry = segmentEntry(px, pz, bx, bz, boxes[i], 0);
+    if (entry === 0) continue;
+    if (entry < share) share = entry;
+  }
+  return share;
+}
+
+/** The arm this frame: in to `cut` at once, out toward it at `outSpeed` at most. */
+export function easeArm(current: number, cut: number, dt: number): number {
+  return cut < current ? cut : Math.min(cut, current + C.outSpeed * dt);
+}
+
+/** `from` turned toward `to` by `maxStep` at most, the short way round, never past `to`. Not wrapped: it stays continuous. */
+export function stepYaw(from: number, to: number, maxStep: number): number {
+  const d = wrapPi(to - from);
+  if (Math.abs(d) <= maxStep) return from + d;
+  return d < 0 ? from - maxStep : from + maxStep;
+}
+
+/** The lantern's point, written into `out`: at the right hand of a body at (x, feetY, z) facing `bodyYaw`. */
+export function handPoint(x: number, feetY: number, z: number, bodyYaw: number, out: Spot3): Spot3 {
+  const L = C.lantern, s = Math.sin(bodyYaw), c = Math.cos(bodyYaw);
+  out.x = x + L.right * c + L.ahead * s;
+  out.y = feetY + L.up;
+  out.z = z + L.right * s - L.ahead * c;
+  return out;
+}
+
+/** `from` toward `to` by smoothstep(u) (u clamped to 0..1) on every field, written into `out` (which may be `to`). */
+export function blendCam(from: Readonly<ChaseCam>, to: Readonly<ChaseCam>, u: number, out: ChaseCam): ChaseCam {
+  const s = smooth01(u), r = 1 - s;
+  out.x = from.x * r + to.x * s;
+  out.y = from.y * r + to.y * s;
+  out.z = from.z * r + to.z * s;
+  out.lookX = from.lookX * r + to.lookX * s;
+  out.lookY = from.lookY * r + to.lookY * s;
+  out.lookZ = from.lookZ * r + to.lookZ * s;
+  out.fov = from.fov * r + to.fov * s;
+  return out;
+}
+
+function copyCam(from: Readonly<ChaseCam>, to: ChaseCam): void {
+  to.x = from.x;
+  to.y = from.y;
+  to.z = from.z;
+  to.lookX = from.lookX;
+  to.lookY = from.lookY;
+  to.lookZ = from.lookZ;
+  to.fov = from.fov;
+}
+
+/** smoothstep over 0..1, `u` clamped. */
+function smooth01(u: number): number {
+  const t = u <= 0 ? 0 : u >= 1 ? 1 : u;
+  return t * t * (3 - 2 * t);
+}
+
+/** `a` wrapped to (−π, π]. */
+function wrapPi(a: number): number {
+  return a - 2 * Math.PI * Math.ceil((a - Math.PI) / (2 * Math.PI));
+}
+// ---- end of per call

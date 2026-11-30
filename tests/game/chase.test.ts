@@ -1,0 +1,351 @@
+import { readFileSync } from 'node:fs';
+import { beforeEach, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
+import { segmentEntry, type WallBox } from '../../src/core/wallBoxes';
+import {
+  ARM, ChaseRig, PIVOT_Y, armCut, blendCam, chaseDown, easeArm, handPoint, pivotHeight, stepYaw,
+  type ChaseCam, type ChaseFrom, type SceneYou, type Spot3,
+} from '../../src/game/chase';
+import { FACE_UP } from '../../src/story/scene';
+import { segmentHitsBox } from '../../src/ui/nameTags';
+
+// The chase camera's maths (game/chase): the pose behind and above you, the wall cut, the arm's eases, the right-button
+// orbit and its return, the body's turn, the lantern's hand, the talk's over-the-shoulder framing, a scene key pushed
+// back as the chase, a hand-made scene camera and the hand-back blend. Pure: no three, no DOM.
+
+const DEG = Math.PI / 180;
+const P0: ChaseFrom = { x: 0, z: 0, yaw: 0, pitch: 0 };
+const dt = 1 / 60;
+/** A wall across the arm behind P0: x −5…5, z…z + 0.4. */
+const wallAt = (z: number): WallBox => ({ minX: -5, maxX: 5, minZ: z, maxZ: z + 0.4, line: 'x', moving: false });
+const fresh = (): ChaseRig => new ChaseRig(70);
+/** The camera's facing (its look's yaw, as a Player's) and its down-angle, from where it is and what it looks at. */
+const yawOf = (c: ChaseCam): number => Math.atan2(c.lookX - c.x, -(c.lookZ - c.z));
+const downOf = (c: ChaseCam): number => Math.atan2(c.y - c.lookY, Math.hypot(c.x - c.lookX, c.z - c.lookZ));
+const armOf = (c: ChaseCam): number => Math.hypot(c.x - c.lookX, c.y - c.lookY, c.z - c.lookZ);
+const FIELDS = ['x', 'y', 'z', 'lookX', 'lookY', 'lookZ', 'fov'] as const;
+const out: Spot3 = { x: 0, y: 0, z: 0 };
+const made: ChaseCam = { x: 1, y: 2.2, z: 5, lookX: 0.5, lookY: 1.4, lookZ: 1, fov: 45 };
+const far: ChaseCam = { x: 10, y: 6, z: -8, lookX: 12, lookY: 1, lookZ: -20, fov: 50 };
+
+let rig: ChaseRig;
+beforeEach(() => {
+  rig = fresh();
+});
+
+test('the full pose: 3.2 m back flat, 2.65 m up, looking at a pivot ≈ 1.91 m up', () => {
+  expect(PIVOT_Y).toBeCloseTo(2.65 - 3.2 * Math.tan((13 * Math.PI) / 180), 6);
+  expect(PIVOT_Y).toBeCloseTo(1.9112, 4);
+  expect(ARM).toBeCloseTo(3.2 / Math.cos(13 * DEG), 9);
+  expect(rig.follow(P0, 1.7, [], dt)).toBe(true);
+  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(0, 6), expect.closeTo(2.65, 6), expect.closeTo(3.2, 6)]);
+  expect([rig.cam.lookX, rig.cam.lookZ]).toEqual([0, 0]);
+  expect(rig.cam.lookY).toBeCloseTo(PIVOT_Y, 6);
+  expect(rig.cam.fov).toBe(70);
+  expect(rig.bodyShown).toBe(true);
+});
+
+test('the pose follows the player\'s spot and facing: behind is against the way they face', () => {
+  expect(rig.follow({ x: 5, z: -3, yaw: Math.PI / 2, pitch: 0 }, 1.7, [], dt)).toBe(true);
+  // facing +x, so the camera is 3.2 m toward −x
+  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(1.8, 9), expect.closeTo(2.65, 9), expect.closeTo(-3, 9)]);
+  expect([rig.cam.lookX, rig.cam.lookZ]).toEqual([5, -3]);
+});
+
+test('pitch swings the camera round the pivot at ARM, its down-angle clamped to −10°…65°', () => {
+  expect(chaseDown(0)).toBeCloseTo(13 * DEG, 9);
+  expect(chaseDown(0.1)).toBeCloseTo(13 * DEG - 0.1, 9);
+  expect(chaseDown(-1.4)).toBeCloseTo(65 * DEG, 9);
+  expect(chaseDown(1.4)).toBeCloseTo(-10 * DEG, 9);
+  for (const pitch of [-1.4, 0, 0.1, 1.4]) {
+    const r = fresh();
+    expect(r.follow({ ...P0, pitch }, 1.7, [], dt)).toBe(true);
+    expect(armOf(r.cam)).toBeCloseTo(ARM, 9);
+    expect(downOf(r.cam)).toBeCloseTo(chaseDown(pitch), 9);
+    expect(yawOf(r.cam)).toBeCloseTo(0, 9);
+    expect([r.cam.lookX, r.cam.lookY, r.cam.lookZ]).toEqual([0, expect.closeTo(PIVOT_Y, 9), 0]);
+  }
+});
+
+test('a crouch lowers the pivot by the eye\'s drop', () => {
+  expect(pivotHeight(1.0)).toBeCloseTo(PIVOT_Y - 0.7, 9);
+  expect(pivotHeight(CONFIG.PLAYER.eye)).toBe(PIVOT_Y);
+  rig.follow(P0, 1.0, [], dt);
+  expect(rig.cam.lookY).toBeCloseTo(PIVOT_Y - 0.7, 9);
+  expect(rig.cam.y).toBeCloseTo(2.65 - 0.7, 9);
+});
+
+test('segmentEntry gives the grown box\'s entry share, 0 from inside, Infinity on a miss; segmentHitsBox is unchanged', () => {
+  const b = { minX: -1, maxX: 1, minZ: 2, maxZ: 2.4 };
+  expect(segmentEntry(0, 0, 0, 4, b, 0.3)).toBeCloseTo(1.7 / 4, 9);
+  expect(segmentEntry(0, 0, 0, 4, b, 0)).toBeCloseTo(2 / 4, 9);
+  expect(segmentEntry(1.2, 0, 1.2, 4, b, 0.3)).toBeCloseTo(1.7 / 4, 9); // beside the raw box, inside the grown one
+  expect(segmentEntry(1.2, 0, 1.2, 4, b, 0)).toBe(Infinity);
+  expect(segmentEntry(0, 0, 0, 1, b, 0.3)).toBe(Infinity); // stops short
+  expect(segmentEntry(0, 2.2, 0, 4, b, 0)).toBe(0);
+  expect(segmentEntry(5, 0, 5, 4, b, 0)).toBe(Infinity);
+  expect([segmentHitsBox(0, 0, 0, 4, b), segmentHitsBox(5, 0, 5, 4, b)]).toEqual([true, false]);
+});
+
+test('armCut is the share of the reach left before the first grown box', () => {
+  expect(armCut(0, 0, 0, 1, 3.2, [])).toBe(1);
+  expect(armCut(0, 0, 0, 1, 3.2, [wallAt(2), wallAt(1)])).toBeCloseTo(0.7 / 3.2, 9);
+  expect(armCut(0, 0, 0, 1, 3.2, [wallAt(5)])).toBe(1);
+  expect(armCut(0, 0, 0, -1, 3.2, [wallAt(1)])).toBe(1); // the wall is ahead, the arm behind
+});
+
+test('a wall behind cuts the arm 0.3 m clear of it, at once', () => {
+  rig.follow(P0, 1.7, [wallAt(2)], dt);
+  expect(rig.cam.z).toBeCloseTo(1.7, 6);
+  expect(rig.arm).toBeCloseTo((ARM * 1.7) / 3.2, 9);
+  expect(armOf(rig.cam)).toBeCloseTo(rig.arm, 9);
+  expect(downOf(rig.cam)).toBeCloseTo(13 * DEG, 9);
+});
+
+test('easeArm comes in at once and goes out at outSpeed at most', () => {
+  expect(easeArm(3, 1, dt)).toBe(1);
+  expect(easeArm(1, 3, dt)).toBeCloseTo(1 + 4 * dt, 12);
+  expect(easeArm(1, 1.01, dt)).toBe(1.01);
+  expect(easeArm(1, 3, 1)).toBe(3);
+});
+
+test('the arm eases back out at no more than 4 m/s', () => {
+  rig.follow(P0, 1.7, [wallAt(2)], dt);
+  const cut = rig.arm;
+  let last = cut, frames = 0;
+  while (rig.arm < ARM && frames < 120) {
+    expect(rig.follow(P0, 1.7, [], dt)).toBe(true);
+    expect(rig.arm).toBeGreaterThan(last);
+    expect(rig.arm - last).toBeLessThanOrEqual(4 * dt + 1e-12);
+    expect(armOf(rig.cam)).toBeCloseTo(rig.arm, 9);
+    last = rig.arm;
+    frames++;
+  }
+  expect(rig.arm).toBe(ARM);
+  expect(frames).toBeGreaterThanOrEqual((ARM - cut) / (4 * dt));
+});
+
+test('a moving wall sweeping across the arm brings it in every frame it crosses', () => {
+  for (let i = 0; i <= 30; i++) {
+    const z = 4 - i * 0.1;
+    rig.follow(P0, 1.7, [{ ...wallAt(z), moving: true }], dt);
+    if (rig.arm >= 0.5) expect(rig.cam.z).toBeLessThanOrEqual(z - 0.3 + 1e-9);
+  }
+});
+
+test('under 0.5 m the frame is first person; from 0.5 to 0.7 m it is placed with the body hidden', () => {
+  expect(fresh().follow(P0, 1.7, [wallAt(0.75)], dt)).toBe(false);
+  const r = fresh(); expect(r.follow(P0, 1.7, [wallAt(0.95)], dt)).toBe(true); expect(r.bodyShown).toBe(false);
+  const s = fresh(); s.follow(P0, 1.7, [wallAt(1.1)], dt); expect(s.bodyShown).toBe(true);
+  const t = fresh(); t.follow(P0, 1.7, [], dt); expect(t.follow(P0, 1.7, [wallAt(0.75)], dt)).toBe(false);
+  expect(t.bodyShown).toBe(false);
+});
+
+test('a pivot inside a grown box measures from the raw box, and one inside the raw box too ignores it', () => {
+  expect(fresh().follow(P0, 1.7, [{ ...wallAt(0.2) }], dt)).toBe(false); // raw entry 0.2 m flat: under minArm
+  const r = fresh(); r.follow(P0, 1.7, [{ ...wallAt(-0.1) }], dt); // the pivot inside the raw box: ignored
+  expect(r.cam.z).toBeCloseTo(3.2, 6);
+});
+
+test('one box query at the pivot covers the whole arm', () => { expect(ARM + CONFIG.CHASE.clear).toBeLessThan(CONFIG.CELL); });
+
+test('right held orbits (yaw unlimited, pitch within the clamp); let go, it is back behind in 0.35 s the short way round', () => {
+  rig.look(true, 4 * Math.PI + 0.5, 0, 0);
+  rig.follow(P0, 1.7, [], dt);
+  expect(yawOf(rig.cam)).toBeCloseTo(0.5, 9); // the facing offset is 0.5 (mod 2π)
+  expect(armOf(rig.cam)).toBeCloseTo(ARM, 9);
+  rig.look(true, 0, 10, 0);
+  rig.follow(P0, 1.7, [], dt);
+  expect(downOf(rig.cam)).toBeCloseTo(-10 * DEG, 9);
+  rig.look(true, 0, -0.1, 0); // the offset was held at the clamp, so it answers at once
+  rig.follow(P0, 1.7, [], dt);
+  expect(downOf(rig.cam)).toBeCloseTo(-10 * DEG + 0.1, 9);
+  rig.look(true, 0, 0.1, 0);
+  rig.look(false, 0, 0, 0);
+  rig.follow(P0, 1.7, [], 0.175);
+  const half = yawOf(rig.cam);
+  expect(half).toBeGreaterThan(0);
+  expect(half).toBeLessThan(0.5); // never via 2π
+  expect(half).toBeCloseTo(0.25, 9); // 1 − smoothstep(0.5) = 0.5 of the wrapped 0.5
+  expect(downOf(rig.cam)).toBeCloseTo(13 * DEG - 11.5 * DEG, 9); // half of the 23° the clamp allowed
+  rig.follow(P0, 1.7, [], 0.175);
+  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(0, 9), expect.closeTo(2.65, 9), expect.closeTo(3.2, 9)]);
+  rig.follow(P0, 1.7, [], dt);
+  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(0, 9), expect.closeTo(2.65, 9), expect.closeTo(3.2, 9)]);
+});
+
+test('the orbit goes back the short way from past π, and a fresh hold stops the return where it is', () => {
+  rig.look(true, Math.PI + 0.5, 0, 0); // just past half round: back the other way, through π
+  rig.look(false, 0, 0, 0);
+  rig.follow(P0, 1.7, [], 0.175);
+  expect(yawOf(rig.cam)).toBeCloseTo((0.5 - Math.PI) / 2, 9);
+  rig.look(true, 0, 0, 0);
+  rig.follow(P0, 1.7, [], 0.175);
+  expect(yawOf(rig.cam)).toBeCloseTo((0.5 - Math.PI) / 2, 9);
+  rig.look(false, 0, 0, 0);
+  rig.follow(P0, 1.7, [], 0.35);
+  expect(yawOf(rig.cam)).toBeCloseTo(0, 9);
+});
+
+test('the orbit pitch clamp counts the player\'s own pitch', () => {
+  rig.look(true, 0, -10, 0.2);
+  rig.follow({ ...P0, pitch: 0.2 }, 1.7, [], dt);
+  expect(downOf(rig.cam)).toBeCloseTo(65 * DEG, 9);
+  rig.look(true, 0, 0.1, 0.2);
+  rig.follow({ ...P0, pitch: 0.2 }, 1.7, [], dt);
+  expect(downOf(rig.cam)).toBeCloseTo(65 * DEG - 0.1, 9);
+});
+
+test('the body turns to the way it walks at up to 12 rad/s, never past it; standing, it eases to the camera\'s facing', () => {
+  rig.reset(0); rig.face(true, Math.PI / 2, 0, 0.05); expect(rig.bodyYaw).toBeCloseTo(0.6, 9);
+  expect(stepYaw(3, -3, 1)).toBeCloseTo(3 + (2 * Math.PI - 6), 9); // the short way, through π
+  expect(stepYaw(-3, 3, 1)).toBeCloseTo(-3 - (2 * Math.PI - 6), 9);
+  expect(stepYaw(0, 2, 0.5)).toBe(0.5);
+  expect(stepYaw(0, 0.2, 0.5)).toBeCloseTo(0.2, 12);
+  rig.face(true, Math.PI / 2, 0, 1); expect(rig.bodyYaw).toBeCloseTo(Math.PI / 2, 9); // never past it
+  rig.face(false, Math.PI / 2, -1, 0.05); expect(rig.bodyYaw).toBeCloseTo(Math.PI / 2 - 0.6, 9); // standing: the camera's way
+  rig.face(false, Math.PI / 2, -1, 1); expect(rig.bodyYaw).toBeCloseTo(-1, 9);
+});
+
+test('the lantern hangs at the right hand: 0.25 right, 1.0 up, 0.15 ahead by the body\'s facing', () => {
+  expect(handPoint(0, 0, 0, 0, out)).toEqual({ x: expect.closeTo(0.25, 9), y: 1, z: expect.closeTo(-0.15, 9) });
+  expect(handPoint(0, 0.3, 0, Math.PI / 2, out)).toEqual({ x: expect.closeTo(0.15, 9), y: expect.closeTo(1.3, 9), z: expect.closeTo(0.25, 9) });
+  expect(handPoint(0, 0, 0, 0, out)).toBe(out);
+});
+
+test('a placed chase hangs the hand by the body\'s facing at the player\'s feet', () => {
+  rig.reset(Math.PI / 2);
+  rig.follow({ x: 2, z: 1, yaw: 0, pitch: 0 }, 1.7, [], dt);
+  expect(rig.hand).toEqual({ x: expect.closeTo(2.15, 9), y: 1, z: expect.closeTo(1.25, 9) });
+});
+
+test('the talk frames over the shoulder: 1.8 m back, 0.55 m right, at eye height, on the partner\'s eyes', () => {
+  expect(rig.talk(P0, 1.7, 0, -2, [])).toBe(true);
+  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(0.55, 9), 1.7, expect.closeTo(1.8, 9)]);
+  expect([rig.cam.lookX, rig.cam.lookY, rig.cam.lookZ]).toEqual([0, FACE_UP.stand, -2]);
+  expect(rig.bodyYaw).toBeCloseTo(0, 9);
+  expect(rig.cam.fov).toBe(70);
+  expect(rig.bodyShown).toBe(true);
+});
+
+test('a talk turns the body to a partner off to one side, and walls cut its arm like the chase', () => {
+  expect(rig.talk(P0, 1.6, 3, 0, [])).toBe(true); // partner to the east: d = (1, 0), right of it = (0, 1)
+  expect(rig.bodyYaw).toBeCloseTo(Math.PI / 2, 9);
+  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(-1.8, 9), 1.6, expect.closeTo(0.55, 9)]);
+  const r = fresh();
+  expect(r.talk(P0, 1.7, 0, -2, [wallAt(1)])).toBe(true); // the grown wall from z 0.7: 0.7 / 1.8 of the way
+  expect([r.cam.x, r.cam.z]).toEqual([expect.closeTo((0.55 * 0.7) / 1.8, 9), expect.closeTo(0.7, 9)]);
+  expect(fresh().talk(P0, 1.7, 0, -2, [wallAt(0.4)])).toBe(false);
+});
+
+test('a talk leaves the pulled-in chase arm as it was (Review Focus 5)', () => {
+  rig.follow(P0, 1.7, [wallAt(1.2)], dt); const pulled = rig.arm;
+  rig.talk(P0, 1.7, 0, -2, []);
+  expect(rig.arm).toBe(pulled);
+  rig.follow(P0, 1.7, [], dt); expect(rig.arm).toBeLessThanOrEqual(pulled + 4 * dt + 1e-9);
+});
+
+test('a scene key is pushed back as the chase at the key\'s fov, cut by walls, and under 0.5 m it is not placed', () => {
+  const you: SceneYou = { x: 0, y: 0, z: 0, yaw: 0 };
+  const key: ChaseCam = { x: 0, y: 1.7, z: 0, lookX: 0, lookY: 1.7, lookZ: -5, fov: 50 };
+  expect(rig.scene(you, key, [])).toBe(true);
+  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(0, 9), expect.closeTo(2.65, 9), expect.closeTo(3.2, 9)]);
+  expect([rig.cam.lookX, rig.cam.lookY, rig.cam.lookZ]).toEqual([0, expect.closeTo(PIVOT_Y, 9), 0]);
+  expect(rig.cam.fov).toBe(50);
+  expect(rig.bodyShown).toBe(true);
+  expect(rig.scene(you, key, [wallAt(2)])).toBe(true);
+  expect(rig.cam.z).toBeCloseTo(1.7, 9);
+  expect(rig.scene(you, key, [])).toBe(true); // no ease: the next key is at full arm at once
+  expect(rig.cam.z).toBeCloseTo(3.2, 9);
+  rig.follow(P0, 1.7, [wallAt(1.2)], dt); // the chase arm pulled in
+  const pulled = rig.arm;
+  expect(rig.scene(you, key, [])).toBe(true); // a scene neither eases from the chase arm nor moves it
+  expect(rig.cam.z).toBeCloseTo(3.2, 9);
+  expect(rig.arm).toBe(pulled);
+  expect(fresh().scene(you, key, [wallAt(0.75)])).toBe(false);
+});
+
+test('a scene key\'s facing, pitch and height over the feet carry into the chase', () => {
+  const you: SceneYou = { x: 2, y: 0.5, z: 1, yaw: Math.PI / 2 };
+  const rise = Math.tan(-20 * DEG) * 4; // looking 20° down, 4 m along +x
+  const key: ChaseCam = { x: 2, y: 0.5 + 1.0, z: 1, lookX: 6, lookY: 0.5 + 1.0 + rise, lookZ: 1, fov: 60 };
+  expect(rig.scene(you, key, [])).toBe(true);
+  expect(yawOf(rig.cam)).toBeCloseTo(Math.PI / 2, 9);
+  expect(downOf(rig.cam)).toBeCloseTo(33 * DEG, 9);
+  expect([rig.cam.lookX, rig.cam.lookY, rig.cam.lookZ]).toEqual([2, expect.closeTo(0.5 + pivotHeight(1.0), 9), 1]);
+  expect(armOf(rig.cam)).toBeCloseTo(ARM, 9);
+  expect(rig.hand).toEqual({ x: expect.closeTo(2.15, 9), y: expect.closeTo(1.5, 9), z: expect.closeTo(1.25, 9) });
+});
+
+test('film takes a hand-made camera as it is and hangs the lantern at you', () => {
+  rig.follow(P0, 1.7, [wallAt(0.95)], dt); // a short arm before: the film still shows the body
+  rig.film({ x: 1, y: 0, z: 2, yaw: 0 }, made);
+  expect(rig.cam).toEqual(made);
+  expect(rig.cam).not.toBe(made);
+  expect(rig.hand).toEqual({ x: expect.closeTo(1.25, 9), y: 1, z: expect.closeTo(1.85, 9) });
+  expect(rig.bodyShown).toBe(true);
+});
+
+test('blendCam smoothsteps every field from one camera to the other', () => {
+  const o: ChaseCam = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0, fov: 0 };
+  expect(blendCam(far, made, 0, o)).toBe(o);
+  expect(o).toEqual(far);
+  blendCam(far, made, 1, o); expect(o).toEqual(made);
+  blendCam(far, made, 0.25, o);
+  for (const k of FIELDS) expect(o[k]).toBeCloseTo(far[k] + (made[k] - far[k]) * 0.15625, 9);
+  blendCam(far, made, 2, o); expect(o).toEqual(made);
+});
+
+test('the hand-back blends from the scene\'s last camera to the chase over 0.6 s', () => {
+  const twin = fresh(); twin.follow(P0, 1.7, [], 0.3);
+  const chase = { ...twin.cam };
+  rig.blendFrom(far);
+  expect(rig.follow(P0, 1.7, [], 0.3)).toBe(true);
+  for (const k of FIELDS) expect(rig.cam[k]).toBeCloseTo((far[k] + chase[k]) / 2, 9); // smoothstep(0.5) = 0.5
+  rig.follow(P0, 1.7, [], 0.3);
+  expect(rig.cam).toEqual(chase);
+  rig.follow(P0, 1.7, [], dt);
+  expect(rig.cam).toEqual(chase);
+});
+
+test('a frame drawn first person ends the hand-back blend, so the chase comes back unblended', () => {
+  const twin = fresh();
+  rig.blendFrom(far);
+  expect(rig.follow(P0, 1.7, [wallAt(0.75)], dt)).toBe(false);
+  expect(twin.follow(P0, 1.7, [wallAt(0.75)], dt)).toBe(false);
+  for (let i = 0; i < 4; i++) { rig.follow(P0, 1.7, [], dt); twin.follow(P0, 1.7, [], dt); }
+  expect(rig.cam).toEqual(twin.cam);
+});
+
+test('reset puts the arm out full, the orbit and blend away, and the body at a facing', () => {
+  rig.follow(P0, 1.7, [wallAt(1.2)], dt);
+  rig.look(true, 1, 0.3, 0);
+  rig.blendFrom(far);
+  rig.reset(2);
+  expect(rig.arm).toBe(ARM);
+  expect(rig.bodyYaw).toBe(2);
+  rig.follow(P0, 1.7, [], dt);
+  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(0, 9), expect.closeTo(2.65, 9), expect.closeTo(3.2, 9)]);
+});
+
+test('chase.ts imports no three and no DOM, and the rig allocates nothing per call', () => {
+  const src = readFileSync('src/game/chase.ts', 'utf8');
+  const bare = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  const imports = [...bare.matchAll(/\bfrom\s+'([^']+)'/g)].map((m) => m[1]);
+  expect(imports.length).toBeGreaterThan(0);
+  for (const path of imports) expect(path).toMatch(/^\.\.\/(?:config|core\/\w+|story\/scene)$/);
+  expect(bare).not.toMatch(/\b(?:THREE|three|document|window|HTMLElement|navigator|requestAnimationFrame)\b/);
+  const from = src.indexOf('// ---- per call'), to = src.indexOf('// ---- end of per call');
+  expect(from).toBeGreaterThan(0);
+  expect(to).toBeGreaterThan(from);
+  const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  for (const name of [
+    'function chaseDown(', 'function pivotHeight(', 'function armCut(', 'function easeArm(', 'function stepYaw(',
+    'function handPoint(', 'function blendCam(', 'look(', 'face(', 'follow(', 'talk(', 'scene(', 'film(', 'blendFrom(', 'reset(',
+  ]) expect(code, name).toContain(name);
+  expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
+  expect(code).not.toMatch(/\breturn\s*[[{]/);
+  expect(code).not.toMatch(/[=(,:?]\s*\[/);
+  expect(code).not.toMatch(/[=(,:?]\s*\{/);
+  expect(code).not.toMatch(/\b(?:of|in)\s*[[{]/);
+});
