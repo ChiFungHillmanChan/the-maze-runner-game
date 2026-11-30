@@ -153,7 +153,8 @@ export function pickPreset(chip: ChipClass, d: Device, measured: readonly Measur
 /**
  * Whether `record` is a first loss's of the context during the load test on `renderer` (startup's lostDuringTest,
  * compilehole item 4): Low, unmeasured, asking to be confirmed. No test's answer is so (testRecord asks to confirm only
- * what it measured), so the loss in the test that confirms it is the second in a row.
+ * what it measured, and a test stopped after a first loss leaves the loss's record as it was: R22s), so the loss in the
+ * test that confirms it is the second in a row.
  */
 export function lostOnce(record: Pick<ReadonlyAutoRecord, 'renderer' | 'confirm' | 'measured'>, renderer: string): boolean {
   return record.renderer === renderer && record.confirm === true && record.measured.length === 0;

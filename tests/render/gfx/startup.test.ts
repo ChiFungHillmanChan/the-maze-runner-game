@@ -107,11 +107,11 @@ test('R22s: a test stopped part-way picks from what it kept: the highest that fi
   // High measured as too slow, then Play with Medium only part measured but fitting: Medium, confirmed next load.
   const kept = testRecord(NVIDIA, desktop, [at('high', 30), at('medium', 16, { cut: true })], null, LOOK, STOPPED);
   expect(kept).toEqual({
-    renderer: NVIDIA, preset: 'medium', measured: [{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 16, cut: true }], confirm: true, look: LOOK,
+    renderer: NVIDIA, preset: 'medium', measured: [{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 16, cut: true }], confirm: true, stopped: true, look: LOOK,
   });
   // The same with Medium not yet measurable: High alone, too slow. Low, confirmed next load.
   expect(testRecord(NVIDIA, desktop, [at('high', 30)], null, LOOK, STOPPED)).toEqual({
-    renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }], confirm: true, look: LOOK,
+    renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }], confirm: true, stopped: true, look: LOOK,
   });
   // A part-measured High that fits is the pick, still to be confirmed.
   expect(testRecord(NVIDIA, desktop, [at('high', 11, { gpu: true, cut: true })], null, LOOK, STOPPED)).toMatchObject({ preset: 'high', confirm: true });
@@ -123,7 +123,7 @@ test('R22s: a test stopped part-way picks from what it kept: the highest that fi
 
 test('R22s: a finished test never keeps a part-measured answer over its own by R22d\'s "higher of the two"', () => {
   // Last load's Play stopped the test in High, which fitted so far: High, asking to be confirmed.
-  const partHigh: AutoRecord = { renderer: NVIDIA, preset: 'high', measured: [{ preset: 'high', ms: 11, gpu: true, cut: true }], confirm: true, look: LOOK };
+  const partHigh: AutoRecord = { renderer: NVIDIA, preset: 'high', measured: [{ preset: 'high', ms: 11, gpu: true, cut: true }], confirm: true, stopped: true, look: LOOK };
   // The test in full finds High too slow and Medium fits: Medium stands, not the part-measured High.
   expect(testRecord(NVIDIA, desktop, [at('high', 13, { gpu: true }), at('medium', 9, { gpu: true })], partHigh, LOOK)).toEqual({
     renderer: NVIDIA, preset: 'medium', measured: [{ preset: 'high', ms: 13, gpu: true }, { preset: 'medium', ms: 9, gpu: true }], look: LOOK,
@@ -141,7 +141,7 @@ test('R22s: a finished test never keeps a part-measured answer over its own by R
 test('R22s: a stopped test confirms nothing: against an answer asking to be confirmed, the lower of the two stands, still asking', () => {
   // Load 1: Play (or a tab switch) after High measured too slow, before Medium had enough: Low, asking.
   const first = testRecord(NVIDIA, desktop, [at('high', 30)], null, LOOK, STOPPED)!;
-  expect(first).toEqual({ renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }], confirm: true, look: LOOK });
+  expect(first).toEqual({ renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }], confirm: true, stopped: true, look: LOOK });
   // Load 2, the confirming test, stopped in the same window: it still asks, so load 3 tests again (Medium never measured).
   const second = testRecord(NVIDIA, desktop, [at('high', 30)], first, LOOK, STOPPED)!;
   expect(second).toEqual(first);
@@ -155,7 +155,7 @@ test('R22s: a stopped test confirms nothing: against an answer asking to be conf
   // what it measured, still asking; and load 3 the same.
   const medium = testRecord(NVIDIA, desktop, [at('high', 30), at('medium', 16, { cut: true })], null, LOOK, STOPPED)!;
   const lower = testRecord(NVIDIA, desktop, [at('high', 30)], medium, LOOK, STOPPED)!;
-  expect(lower).toEqual({ renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }], confirm: true, look: LOOK });
+  expect(lower).toEqual({ renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }], confirm: true, stopped: true, look: LOOK });
   expect(testRecord(NVIDIA, desktop, [at('high', 30)], lower, LOOK, STOPPED)).toMatchObject({ preset: 'low', confirm: true });
 
   // Stopped higher than a full answer that asked: that answer, with what it measured, still asking.
@@ -166,6 +166,46 @@ test('R22s: a stopped test confirms nothing: against an answer asking to be conf
   expect(testRecord(NVIDIA, desktop, [at('high', 40), at('medium', 30), at('low', 15)], full, LOOK)).toEqual({
     renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 40 }, { preset: 'medium', ms: 30 }, { preset: 'low', ms: 15 }], look: LOOK,
   });
+});
+
+test('R22s: a stopped answer is no first answer for R22d: the walk that finishes after it goes through the two-under check (review 2, N1)', () => {
+  // Load 1 (first start): Play after High measured too slow, before Medium had enough. Low, asking, marked as a stop's.
+  const stop: AutoRecord = { renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }], confirm: true, stopped: true, look: LOOK };
+  expect(testRecord(NVIDIA, desktop, [at('high', 30)], null, LOOK, STOPPED)).toEqual(stop);
+  // Load 2 finishes its walk with Medium measured once, just over: Low, two under the cap, so it still asks (as main's
+  // first answer did), and it is a walk's answer now, unmarked.
+  const walk = testRecord(NVIDIA, desktop, [at('high', 30), at('medium', 19), at('low', 9)], stop, LOOK)!;
+  expect(walk).toEqual({
+    renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 19 }, { preset: 'low', ms: 9 }], confirm: true, look: LOOK,
+  });
+  expect(needsTest(walk, NVIDIA, 'auto', LOOK)).toBe(true);
+  // Load 3, the second walk, confirms as R22d does: the higher of the two walks, asking no more.
+  expect(testRecord(NVIDIA, desktop, [at('high', 30), at('medium', 17)], walk, LOOK)).toEqual({
+    renderer: NVIDIA, preset: 'medium', measured: [{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 17 }], look: LOOK,
+  });
+});
+
+test("R22s: a stop that ties a prior asking to be confirmed keeps the prior's fuller list (review 2, nit)", () => {
+  const full: AutoRecord = { renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 25 }, { preset: 'low', ms: 15 }], confirm: true, look: LOOK };
+  expect(testRecord(NVIDIA, desktop, [at('high', 30)], full, LOOK, STOPPED)).toEqual(full);
+});
+
+test('R22s: a stop after a first lost context leaves the loss as it was, so a loss after that is the second in a row (R18j; review 2, N3)', () => {
+  // Load 1's test loses the context: Low, unmeasured, asking.
+  const loss = lostDuringTest(true, NVIDIA)!;
+  // Load 2's test is stopped: after High too slow, or with Medium part measured and fitting. The loss's Low stands, as
+  // it did on main, where a stop saved nothing: no Medium right after a loss.
+  for (const kept of [[at('high', 30)], [at('high', 30), at('medium', 16, { cut: true })]]) {
+    expect(testRecord(NVIDIA, desktop, kept, loss, LOOK, STOPPED)).toEqual(loss);
+  }
+  const stop = testRecord(NVIDIA, desktop, [at('high', 30)], loss, LOOK, STOPPED)!;
+  expect(needsTest(stop, NVIDIA, 'auto', LOOK)).toBe(true); // load 3 tests again
+  // Load 3's test loses it again: the second in a row, the test failing. Low, asking no more.
+  const second = lostDuringTest(true, NVIDIA, stop);
+  expect(second).toEqual({ renderer: NVIDIA, preset: 'low', measured: [] });
+  expect(needsTest(second, NVIDIA, 'auto', LOOK)).toBe(false);
+  // Another chip's loss is no prior for this one: the stop's own answer, as a first.
+  expect(testRecord(INTEL, desktop, [at('medium', 30)], loss, LOOK, STOPPED)).toMatchObject({ renderer: INTEL, preset: 'low', measured: [{ preset: 'medium', ms: 30 }], look: LOOK });
 });
 
 test('a test stopped before it measured anything saves nothing: it tests again next load (R18b)', () => {

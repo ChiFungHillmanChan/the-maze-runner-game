@@ -1,4 +1,4 @@
-import { autoCap, classifyRenderer, fits, lostOnce, pickPreset, presetRank, type ChipClass, type Measured } from './auto';
+import { autoCap, classifyRenderer, lostOnce, pickPreset, presetRank, type ChipClass, type Measured } from './auto';
 import type { AutoRecord, Device, ReadonlyAutoRecord } from './settings';
 
 // What the game does about graphics as the page loads, and what it keeps of a test: decided here so it is tested in
@@ -39,12 +39,8 @@ function kept({ preset, ms, gpu, cut }: Measured): AutoRecord['measured'][number
   return m;
 }
 
-/**
- * Whether `r`'s answer rests on a preset a test was stopped part-way through (R22s): its own preset's measurement is cut
- * and fits. Only a stop can make such an answer, as a deadline's cut never fits (a Low it cut is Low by default).
- */
-const restsOnCut = (r: Pick<ReadonlyAutoRecord, 'preset' | 'measured'>): boolean =>
-  r.measured.some((m) => m.preset === r.preset && m.cut === true && fits(m));
+/** `r` saved again as it is: its marks, and a copy of what it measured. */
+const asItWas = (r: ReadonlyAutoRecord): AutoRecord => ({ ...r, measured: r.measured.map((m) => ({ ...m })) });
 
 /**
  * What a test saves for Auto (R18b): a software chip is Low without measuring; otherwise the preset picked from what was
@@ -56,10 +52,13 @@ const restsOnCut = (r: Pick<ReadonlyAutoRecord, 'preset' | 'measured'>): boolean
  *   under this same `look`), this test was the confirming one: the higher of the two answers is kept, with what that
  *   answer measured, and it asks no more. An answer from another look of the test is not kept: it measured other costs.
  * - `stopped`: the test was stopped part-way (R22s: Play, or the page hidden), and these are what it measured so far.
- *   It confirms nothing: its record always asks to be confirmed, and against a prior that asked, the lower of the two
- *   answers stands, with what that answer measured, still asking. Only a walk that finished clears a confirm.
- * - A prior whose answer rests on a part-measured preset (restsOnCut) is never kept by the higher of the two: the
- *   finished test's own answer stands, as if the prior had not asked.
+ *   It confirms nothing: its record always asks to be confirmed, and is marked `stopped`. Against a prior that asked,
+ *   the lower of the two answers stands, and at a tie the prior: as it was saved, with what it measured, still asking.
+ *   So does a first loss of the context's unmeasured Low (lostOnce), so that a loss in the next test is still the second
+ *   in a row (R18j). Only a walk that finished clears a confirm.
+ * - A prior a stop made (`stopped`) is never kept by the higher of the two: its walk never finished, so it is no first
+ *   answer. The finished test's own answer stands, as if the prior had not asked, and asks to be confirmed by the rules
+ *   above (two or more under the cap, or cut).
  * - Every record carries `look`, the stamp of the test scene that measured it (PROBE_LOOK), so Auto measures again when
  *   the test changes (needsTest).
  */
@@ -73,13 +72,13 @@ export function testRecord(
   const record: AutoRecord = { renderer, preset, measured: measured.map(kept), look };
   const confirming = prior !== null && prior.confirm === true && prior.renderer === renderer && prior.look === look;
   if (stopped) {
-    if (confirming && presetRank(prior.preset) < presetRank(preset)) {
-      return { renderer, preset: prior.preset, measured: prior.measured.map((m) => ({ ...m })), confirm: true, look };
-    }
+    const asked = confirming || (prior !== null && lostOnce(prior, renderer));
+    if (asked && presetRank(prior.preset) <= presetRank(preset)) return asItWas(prior);
     record.confirm = true;
+    record.stopped = true;
     return record;
   }
-  if (confirming && !restsOnCut(prior)) {
+  if (confirming && prior.stopped !== true) {
     return presetRank(prior.preset) > presetRank(preset) ? { renderer, preset: prior.preset, measured: prior.measured.map((m) => ({ ...m })), look } : record;
   }
   if (presetRank(autoCap(chip, d)) - presetRank(preset) >= 2 || measured.some((m) => m.cut)) record.confirm = true;

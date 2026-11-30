@@ -4,7 +4,7 @@ import type { KV } from '../../src/core/save';
 import { classifyRenderer, fallbackPreset, type Measured } from '../../src/render/gfx/auto';
 import { GraphicsController } from '../../src/render/gfx/controller';
 import { START_KEY } from '../../src/render/gfx/crashGuard';
-import { GRAPHICS_KEY, loadGraphics, type Device, type Preset } from '../../src/render/gfx/settings';
+import { GRAPHICS_KEY, loadGraphics, type Device, type Preset, type ReadonlyAutoRecord } from '../../src/render/gfx/settings';
 import { PROBE_LOOK } from '../../src/render/gfx/probe';
 import { PEOPLE_FAILED } from '../../src/render/kitLoad';
 import { TESTING_LINE } from '../../src/ui/graphicsCard';
@@ -312,7 +312,7 @@ test('R22s: Play on the first start keeps what the test measured: High too slow 
   r.probes[0].answer([{ preset: 'high', ms: 30, gpu: false }, { preset: 'medium', ms: 16, gpu: false, cut: true }]);
   await flush();
   expect(r.graphics.settings.auto).toEqual({
-    renderer: NVIDIA, preset: 'medium', measured: [{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 16, cut: true }], confirm: true, look: PROBE_LOOK,
+    renderer: NVIDIA, preset: 'medium', measured: [{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 16, cut: true }], confirm: true, stopped: true, look: PROBE_LOOK,
   });
   expect(r.graphics.presetInForce()).toBe('medium');
 
@@ -365,7 +365,7 @@ test('R22s (I1): Play stops the measuring at the click, so the record is saved b
   await flush();
   // The build saw the record (Low, asking to be confirmed), drew at it, and the test's mark already cleared by the
   // test's own end, so the run's mark replaced nothing of the test's.
-  expect(seen).toEqual([{ auto: { renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }], confirm: true, look: PROBE_LOOK }, preset: 'low', mark: null }]);
+  expect(seen).toEqual([{ auto: { renderer: NVIDIA, preset: 'low', measured: [{ preset: 'high', ms: 30 }], confirm: true, stopped: true, look: PROBE_LOOK }, preset: 'low', mark: null }]);
   expect(r.mark()).toBe('auto');
   expect(r.flow.testing).toBeNull();
   r.page.isHidden = true;
@@ -387,14 +387,14 @@ test('R22s (I1): New Game or Continue past the card while a load test runs: the 
   expect(r.card.shows).toBe(0);
   await flush();
   expect(seen).toEqual([{
-    auto: { renderer: NVIDIA, preset: 'medium', measured: [{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 16, cut: true }], confirm: true, look: PROBE_LOOK },
+    auto: { renderer: NVIDIA, preset: 'medium', measured: [{ preset: 'high', ms: 30 }, { preset: 'medium', ms: 16, cut: true }], confirm: true, stopped: true, look: PROBE_LOOK },
     preset: 'medium',
     mark: null,
   }]);
 });
 
 test('R22s (I2): a confirming load test stopped by Play confirms nothing: the record still asks, so the next load tests again', async () => {
-  const asked = { renderer: NVIDIA, preset: 'low' as const, measured: [{ preset: 'high' as const, ms: 30 }], confirm: true as const, look: PROBE_LOOK };
+  const asked = { renderer: NVIDIA, preset: 'low' as const, measured: [{ preset: 'high' as const, ms: 30 }], confirm: true as const, stopped: true as const, look: PROBE_LOOK };
   const r = rig('auto', MAIN_GUESS);
   r.graphics.setAuto(asked); // last load's stopped test
   r.flow.armLoadTest(true);
@@ -530,6 +530,37 @@ test('compilehole item 4: a context lost in the load test that confirms a first 
   expect(again.mark()).toBeNull();
   const other = await twice({ renderer: 'another chip', preset: 'low', measured: [], confirm: true });
   expect(other.graphics.settings.auto).toEqual({ renderer: NVIDIA, preset: 'low', measured: [], confirm: true });
+});
+
+test('R22s (review 2, N3): a loss, then a load test Play stopped, then a loss: the loss\'s Low stands through the stop, so the second loss in a row is the test failing', async () => {
+  /** A load whose test starts from `prior`, the record the last load saved, and is now measuring. */
+  const load = async (prior: ReadonlyAutoRecord | null) => {
+    const r = rig();
+    if (prior !== null) r.graphics.setAuto({ ...prior, measured: [...prior.measured] });
+    r.flow.armLoadTest(true);
+    r.settleQuiet();
+    await flush();
+    r.idle();
+    expect(r.mark()).toBe('test');
+    return r;
+  };
+  const one = await load(null);
+  one.flow.context.lost();
+  const loss = one.graphics.settings.auto;
+  expect(loss).toEqual({ renderer: NVIDIA, preset: 'low', measured: [], confirm: true });
+  // Load 2: Play with High measured too slow and Medium part measured but fitting. The loss's Low stands, as on main,
+  // where a stop saved nothing: the run draws Low, not Medium right after a loss.
+  const two = await load(loss);
+  two.flow.stopMeasuring();
+  two.probes[0].answer([{ preset: 'high', ms: 30, gpu: false }, { preset: 'medium', ms: 16, gpu: false, cut: true }]);
+  await flush();
+  expect(two.graphics.settings.auto).toEqual(loss);
+  expect(two.graphics.presetInForce()).toBe('low');
+  // Load 3 loses it again: the second in a row. Low, unmeasured, asking no more.
+  const three = await load(two.graphics.settings.auto);
+  three.flow.context.lost();
+  expect(three.graphics.settings.auto).toEqual({ renderer: NVIDIA, preset: 'low', measured: [] });
+  expect(three.mark()).toBeNull();
 });
 
 test('a context lost with no test marked charges nothing: the run stops under the cover, then draws a preset lower; given up, Reload reloads', () => {

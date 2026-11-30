@@ -58,6 +58,11 @@ export interface AutoRecord {
   /** The answer is in doubt (far under the cap, or cut short): the next load tests once more (R22d). */
   confirm?: true;
   /**
+   * The answer came from a test stopped part-way (R22s: Play, or the page hidden), and is set only with `confirm`. Its
+   * walk never finished, so it is no first answer for R22d: the next walk that finishes stands on its own (testRecord).
+   */
+  stopped?: true;
+  /**
    * The look of the test scene that measured this (PROBE_LOOK in gfx/probe when it did). Missing on a record saved before
    * the stamp, or whose stamp was not a positive integer: that reads as a stale stamp, not a corrupt record. Auto
    * measures again when it is not today's look (needsTest). Never set on a record that measured nothing.
@@ -71,6 +76,7 @@ export interface ReadonlyAutoRecord {
   readonly preset: Preset;
   readonly measured: readonly Readonly<AutoRecord['measured'][number]>[];
   readonly confirm?: true;
+  readonly stopped?: true;
   readonly look?: number;
 }
 
@@ -254,6 +260,7 @@ function readAuto(raw: unknown): AutoRecord | null {
   }
   const record: AutoRecord = { renderer: a.renderer, preset: a.preset, measured };
   if (a.confirm === true) record.confirm = true;
+  if (a.stopped === true) record.stopped = true;
   if (typeof a.look === 'number' && Number.isInteger(a.look) && a.look >= 1) record.look = a.look;
   return record;
 }

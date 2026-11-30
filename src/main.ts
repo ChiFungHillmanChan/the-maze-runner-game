@@ -232,11 +232,14 @@ const entry = new RunEntry(new EnteringCover(ui), afterPaint(window));
  * frame later, well inside the click's user activation for the pointer lock. A second start meanwhile is dropped.
  * The graphics test still measuring stops in the gesture (R22s): it answers at once, and its end saves what it measured
  * in this same task, so the build reads it: the run is built at what the test measured, not at the guess. The music's
- * loading holds from here, as startRun's would, so the test's end does not arm it again for that frame (R33, R49).
+ * loading holds from here, as startRun's would, so the test's end does not arm it again for that frame (R33, R49), and
+ * the title's music tick stops here too, so a tick in that frame (no test running now) does not arm it either. The
+ * build always follows; if it fails, toTitle turns the tick back on.
  */
 function enterRun(build: () => void): void {
   entry.enter(() => {
     pieces.hold();
+    titleMusic(false);
     flow.stopMeasuring();
     audio.unlock(); // before full screen, whose request can use up the tap's user activation on iPad
     fullscreenOnTouch();
