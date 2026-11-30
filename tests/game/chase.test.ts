@@ -242,6 +242,23 @@ test('a talk turns the body to a partner off to one side, and walls cut its arm 
   expect(fresh().talk(P0, 1.7, 0, -2, [wallAt(0.4)])).toBe(false);
 });
 
+test('a talk ends a running hand-back blend: after it the chase is placed plainly, never from a stale camera (R14)', () => {
+  const plain = fresh();
+  plain.reset(0);
+  plain.follow(P0, 1.7, [], dt);
+  for (const walled of [false, true]) {
+    const r = fresh();
+    r.reset(0);
+    r.blendFrom(far);
+    expect(r.follow(P0, 1.7, [], dt)).toBe(true);
+    expect(r.cam.x).not.toBeCloseTo(plain.cam.x, 3); // the blend is running
+    // A talk, placed or not (a wall at the shoulder), ends it.
+    expect(r.talk(P0, 1.7, 0, -2, walled ? [wallAt(0.4)] : [])).toBe(!walled);
+    expect(r.follow(P0, 1.7, [], dt)).toBe(true);
+    expect(r.cam, `walled ${walled}`).toEqual(plain.cam);
+  }
+});
+
 test('a talk leaves the pulled-in chase arm as it was (Review Focus 5)', () => {
   rig.follow(P0, 1.7, [wallAt(1.2)], dt); const pulled = rig.arm;
   rig.talk(P0, 1.7, 0, -2, []);

@@ -127,9 +127,11 @@ export class ChaseRig {
   /**
    * A talk over the shoulder: the camera `talk.arm` m back from a pivot at the eye and `talk.right` m right, both by the
    * way to the partner, that flat arm cut as the chase's is; it looks at the partner's eyes and turns the body to them.
-   * Under `minArm` it answers false. The chase arm is left as it was.
+   * Under `minArm` it answers false. The chase arm is left as it was. A hand-back blend still running ends (R14): the
+   * talk is on screen now, so after it the chase is placed plainly, never blended from a scene's stale camera.
    */
   talk(p: Readonly<ChaseFrom>, eye: number, partnerX: number, partnerZ: number, boxes: readonly WallBox[]): boolean {
+    this.blendT = -1;
     let dx = partnerX - p.x, dz = partnerZ - p.z;
     const len = Math.sqrt(dx * dx + dz * dz);
     if (len > 1e-9) {
