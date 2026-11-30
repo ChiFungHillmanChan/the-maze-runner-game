@@ -79,9 +79,9 @@ const CORE_X = CORE_AT[0] - PIV.waist[0], CORE_Y = CORE_AT[1] - PIV.waist[1], CO
 /** Each part's joint's matrixWorld in the figure's frame, rows [R | t]: the scratch, made once. */
 const W = new Float64Array(JOINT_LEN * JOINT_FLOATS);
 /**
- * The angle the next turn takes. The turns and the limbs read their angles from here and from the pose, never as
- * arguments: V8 boxes a double passed to a call it doesn't inline, which was about 18 short-lived objects per figure
- * per frame. Set ANG[0], then call the turn.
+ * The angle the next turn takes. The turns read their angle from here and the limbs read theirs from the pose by
+ * channel, never as arguments: V8 boxes a double passed to a call it doesn't inline, which was about 18 short-lived
+ * objects per figure per frame. Set ANG[0] before every turn: a turn reads whatever is left in it.
  */
 const ANG = new Float64Array(1);
 
