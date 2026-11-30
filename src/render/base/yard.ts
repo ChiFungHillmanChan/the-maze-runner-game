@@ -59,35 +59,71 @@ function lying(s: Solid, x: number, cy: number, z: number, r: number, h: number,
   s.cyl('wood', x, cy - h / 2, z, r, h, sides, { rot: [o.spin ?? 0, 0, UP_LYING - (o.tilt ?? 0)], turnY: o.turnY, color: o.color });
 }
 
-/** The pen: a post-and-rail fence round the footprint, a braced gate in the middle of its front (+z), a shed, a trough and two bales. */
-function pen(s: Solid, p: BaseProp): void {
-  const { w, d } = p, hx = w / 2 - 0.07, hz = d / 2 - 0.07, GATE = 2.4, g = GATE / 2;
-  const post = (x: number, z: number, h = 1.2): void => { s.box('wood', x, 0, z, 0.14, h, 0.14, { color: OAK, band: PLANK_BAND }); };
-  const rail = (y: number, x: number, z: number, len: number, alongX: boolean, color = RAIL): void => {
-    s.box('wood', x, y - 0.045, z, alongX ? len : 0.06, 0.09, alongX ? 0.06 : len, { color, band: PLANK_BAND });
+/** The pen's gate, 2.4 m between its posts' middles (pinned to people/breakables' PEN_GATE by a test). */
+export const PEN_GATE = 2.4;
+/** The pen's fence stands this far inside its footprint (people/breakables' PEN_EDGE). */
+const PEN_EDGE = 0.07;
+/** The gate's slats, stiles and brace. */
+const GATE_WOOD = 0xfff6e8;
+/** The pen's wood colours, for the breakable pieces' broken looks (render/breakables): the rails' and the gate's. */
+export const PEN_WOOD = { rail: RAIL, gate: GATE_WOOD } as const;
+
+/** How far a tinted colour is mixed toward its tint: a burnt piece's colours, 70% of the way to char. */
+export const TINT_MIX = 0.7;
+
+/** Colour `c` mixed TINT_MIX of the way toward `tint`, channel by channel as written (0xRRGGBB); `c` itself with no tint. */
+export function tinted(c: number, tint?: number): number {
+  if (tint === undefined) return c;
+  const mix = (shift: number): number => {
+    const a = (c >> shift) & 0xff, b = (tint >> shift) & 0xff;
+    return Math.round(a + (b - a) * TINT_MIX) << shift;
   };
+  return mix(16) | mix(8) | mix(0);
+}
+
+/** The pen's half sizes to its fence: `hx` along its front, `hz` out to it, and `g` half its gate. */
+function penHalf(p: BaseProp): { hx: number; hz: number; g: number } {
+  return { hx: p.w / 2 - PEN_EDGE, hz: p.d / 2 - PEN_EDGE, g: PEN_GATE / 2 };
+}
+
+/** The x of the posts in the pen's back and front rows, every 2 m or less from -hx to hx (the front's stop short of the gate). */
+function rowXs(hx: number): number[] {
+  const n = Math.ceil((2 * hx) / 2);
+  return Array.from({ length: n + 1 }, (_, i) => -hx + (i * 2 * hx) / n);
+}
+
+/** The x of the front posts on one side of the gate (-1 west, 1 east), in the pen's frame, from the gate's post outward to the corner's. */
+export function penFrontPosts(p: BaseProp, side: -1 | 1): number[] {
+  const { hx, g } = penHalf(p);
+  return [side * g, ...rowXs(hx).filter((x) => Math.abs(x) > g + 0.2 && Math.sign(x) === side)].sort((a, b) => Math.abs(a) - Math.abs(b));
+}
+
+/** A rail of the pen: 0.06 thick and 0.09 high, its middle `y` up at (x, z), `len` long along x or along z. */
+export function rail(s: Solid, y: number, x: number, z: number, len: number, alongX: boolean, color = RAIL): void {
+  s.box('wood', x, y - 0.045, z, alongX ? len : 0.06, 0.09, alongX ? 0.06 : len, { color, band: PLANK_BAND });
+}
+
+/**
+ * The pen: a post-and-rail fence round the footprint, posts either side of a gate in the middle of its front (+z), a shed,
+ * a trough and two bales. The gate and the front's rails either side of it are the breakable pieces' (render/breakables,
+ * penGate and penRails), so the composed base never draws them.
+ */
+function pen(s: Solid, p: BaseProp): void {
+  const { hx, hz, g } = penHalf(p);
+  const post = (x: number, z: number, h = 1.2): void => { s.box('wood', x, 0, z, 0.14, h, 0.14, { color: OAK, band: PLANK_BAND }); };
   const along = (len: number): number => Math.ceil(len / 2);
   // Posts every 2 m or less round the edge. The front row stops short of the gate, whose own posts stand at its sides.
-  for (let i = 0; i <= along(2 * hx); i++) {
-    const x = -hx + (i * 2 * hx) / along(2 * hx);
+  for (const x of rowXs(hx)) {
     post(x, -hz);
     if (Math.abs(x) > g + 0.2) post(x, hz);
   }
   for (const sx of [-1, 1]) post(sx * g, hz, 1.3);
   for (let i = 1; i < along(2 * hz); i++) for (const sx of [-1, 1]) post(sx * hx, -hz + (i * 2 * hz) / along(2 * hz));
-  // Two rails between them: round the back and sides, and along the front either side of the gate.
+  // Two rails between them round the back and sides. The front's, either side of the gate, are penRails.
   for (const y of [0.5, 1.0]) {
-    rail(y, 0, -hz, 2 * hx, true);
-    for (const sx of [-1, 1]) {
-      rail(y, sx * hx, 0, 2 * hz, false);
-      rail(y, sx * (g + (hx - g) / 2), hz, hx - g, true);
-    }
+    rail(s, y, 0, -hz, 2 * hx, true);
+    for (const sx of [-1, 1]) rail(s, y, sx * hx, 0, 2 * hz, false);
   }
-  // The gate: three slats between two stiles, and the brace from the bottom slat at one side to the top slat at the other.
-  for (const y of [0.35, 0.7, 1.05]) rail(y, 0, hz, GATE - 0.14, true, 0xfff6e8);
-  for (const sx of [-1, 1]) s.box('wood', sx * (g - 0.07), 0.25, hz + 0.01, 0.07, 0.95, 0.05, { color: 0xfff6e8, band: PLANK_BAND });
-  const run = GATE - 0.1, brace = Math.hypot(run, 0.7);
-  s.box('wood', 0, 0.7 - 0.04, hz + 0.045, brace, 0.08, 0.04, { rot: [0, 0, Math.atan2(0.7, run)], color: 0xfff6e8, band: PLANK_BAND });
   // A shed at the back left, a trough and two bales: the goats that live here walk about them (render/animals).
   const sx0 = -hx + 2.2, sz0 = -hz + 1.4;
   s.box('wood', sx0, 0, sz0, 4, 1.9, 2.4, { color: SHED });
@@ -98,6 +134,24 @@ function pen(s: Solid, p: BaseProp): void {
   for (const sx of [-1, 1]) s.box('wood', tx + sx * 0.97, 0.1, tz, 0.06, 0.35, 0.48, { color: RAIL });
   s.box('stone', tx, 0.1, tz, 1.88, 0.25, 0.48, { color: 0x5a6a72 }); // the water
   for (const [x, z, turn] of [[4.8, -0.6, 0.3], [5.4, 0.7, -0.2]] as const) s.box('plaster', x, 0, z, 1.1, 0.6, 0.7, { turnY: turn, color: STRAW });
+}
+
+/**
+ * The pen's gate leaf: three slats between two stiles, and the brace from the bottom slat at one side to the top slat at
+ * the other, in the pen's frame (the caller has called s.at(frameOf(p))). With a tint every colour is mixed toward it.
+ */
+export function penGate(s: Solid, p: BaseProp, o: { tint?: number } = {}): void {
+  const { hz, g } = penHalf(p), color = tinted(GATE_WOOD, o.tint);
+  for (const y of [0.35, 0.7, 1.05]) rail(s, y, 0, hz, PEN_GATE - 0.14, true, color);
+  for (const sx of [-1, 1]) s.box('wood', sx * (g - 0.07), 0.25, hz + 0.01, 0.07, 0.95, 0.05, { color, band: PLANK_BAND });
+  const run = PEN_GATE - 0.1, brace = Math.hypot(run, 0.7);
+  s.box('wood', 0, 0.7 - 0.04, hz + 0.045, brace, 0.08, 0.04, { rot: [0, 0, Math.atan2(0.7, run)], color, band: PLANK_BAND });
+}
+
+/** The two front rails on one side of the gate (-1 west, 1 east), from its post to the corner's, in the pen's frame. */
+export function penRails(s: Solid, p: BaseProp, side: -1 | 1, o: { tint?: number } = {}): void {
+  const { hx, hz, g } = penHalf(p), color = tinted(RAIL, o.tint);
+  for (const y of [0.5, 1.0]) rail(s, y, side * (g + (hx - g) / 2), hz, hx - g, true, color);
 }
 
 /** The campfire: a ring of twelve stone blocks round a bed of ash, and four logs crossed over it. The flames are Task 10's. */
