@@ -12,7 +12,9 @@ import { hasFlag, newPeople, setFlag } from '../../src/people/state';
 import type { Beat, HuskView, StageCall, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { FREE_RULES } from '../../src/story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
-import { AGREED, MISSED_TOAST, REFUSED, RESOLVE_SECONDS, STAND_PROMPTS, WALK_OUT_SECONDS, YOU_FREE, makeExitBeats } from '../../src/story/beats/exit';
+import {
+  AGREED, MISSED_TOAST, REFUSED, RESOLVE_SECONDS, STAND_LINES, STAND_PROMPTS, WALK_OUT_SECONDS, YOU_FREE, makeExitBeats,
+} from '../../src/story/beats/exit';
 import { recordEnding, type EndingsBook } from '../../src/story/book';
 import { exitSites, newTally, standLayout, standTargets, type StandLayout } from '../../src/story/exitStand';
 import { aimAt, aimRay, type ShotTarget } from '../../src/story/gun';
@@ -291,10 +293,72 @@ describe('the shots', () => {
     expect(r.run().uses.map((u) => [u.use, u.prompt, u.verb])).toEqual([['walkOut', 'Walk out', 'Walk out']]);
   });
 
-  test('a shot with your Husk standing offers Stay behind', () => {
+  test('a shot with your Husk standing offers nothing: Stay behind comes only once every other Husk is down (SP-2, SL-8)', () => {
     const r = armed();
     r.run(husk(r, 5));
-    expect(r.run().uses.map((u) => [u.use, u.prompt, u.verb])).toEqual([['stayBehind', 'Stay behind, and let them go', 'Stay']]);
+    expect(r.run().uses).toEqual([]);
+    r.run(SKY);
+    expect(r.run().uses).toEqual([]);
+    // Nothing ends the stand with bullets in the gun and Husks standing.
+    expect(kinds(wait(r, RESOLVE_SECONDS + 1), 'end')).toEqual([]);
+    expect(r.run().hud.gun?.bullets).toBe(18);
+  });
+
+  test('every other Husk down, yours standing, a bullet in hand: Stay behind, and let them go', () => {
+    const r = armed();
+    for (let id = 1; id < 19; id++) r.run(husk(r, id));
+    expect(r.run().uses).toEqual([]);
+    r.run(husk(r, 19));
+    const now = r.run();
+    expect(now.hud.gun?.bullets).toBe(1);
+    expect(now.uses.map((u) => [u.use, u.prompt, u.verb])).toEqual([['stayBehind', 'Stay behind, and let them go', 'Stay']]);
+  });
+});
+
+describe('what the stand waits for, on the HUD (SL-7)', () => {
+  const line = (r: Rig): string | null => r.run().hud.objective;
+
+  test('from the first frame it says to shoot a Husk', () => {
+    expect(line(armed())).toBe(STAND_LINES.shoot);
+  });
+
+  test('after a refused ask there is no use, and the HUD still says what to do', () => {
+    const r = armed({ mara: 60, ivo: 60, cass: 60, oren: 40 });
+    r.run({ kind: 'use', use: 'lowerGun' });
+    const now = r.run();
+    expect(now.uses).toEqual([]);
+    expect(now.hud.objective).toBe(STAND_LINES.refused);
+    expect(STAND_LINES.refused).toMatch(/shoot/i);
+    // Once a shot is fired the refusal is behind you.
+    r.run(husk(r, 3));
+    expect(line(r)).toBe(STAND_LINES.shoot);
+  });
+
+  test('your own Husk down: free the others or walk out', () => {
+    const r = armed();
+    r.run(husk(r, 0));
+    expect(line(r)).toBe(STAND_LINES.free);
+  });
+
+  test('only your own Husk left, a bullet in hand: shoot it or stay; with someone shot, there is no staying', () => {
+    const r = armed();
+    for (let id = 1; id < 20; id++) r.run(husk(r, id));
+    expect(line(r)).toBe(STAND_LINES.last);
+    const k = armed();
+    const rook = k.layout.people[0]; // the front of the block: nobody stands between you
+    k.run(fireAt(k, rook.x, rook.z));
+    for (let id = 2; id < 20; id++) k.run(husk(k, id));
+    const now = k.run();
+    expect(now.hud.gun?.bullets).toBe(1);
+    expect(now.uses).toEqual([]);
+    expect(now.hud.objective).toBe(STAND_LINES.lastAfterShot);
+  });
+
+  test('every state of the stand has a line, and none says a banned word', () => {
+    for (const text of Object.values(STAND_LINES)) {
+      expect(text.length).toBeGreaterThan(10);
+      expect(text).not.toMatch(/runner|cage/i);
+    }
   });
 });
 
@@ -343,6 +407,69 @@ describe('the arithmetic, end to end (Review Focus 1)', () => {
     expect(endOf(wait(r, RESOLVE_SECONDS + 1))).toEqual([]);
     r.run(husk(r, 3));
     expect(r.run().hud.gun?.bullets).toBe(19);
+  });
+
+  test('every other Husk down, then Stay behind with the last bullet kept: ending 4, and everyone else out', () => {
+    const r = armed();
+    for (let id = 1; id < 20; id++) r.run(husk(r, id));
+    r.run({ kind: 'use', use: 'stayBehind' });
+    const [end] = endOf(wait(r, RESOLVE_SECONDS + 0.2));
+    expect(end.n).toBe(4);
+    expect(end.ending).toEqual({ out: COLUMN, stayed: [], lost: [] });
+  });
+
+  test('a miss, your Husk and eighteen others: ending 2, with Hollis stranded and eighteen walking out', () => {
+    const r = armed();
+    r.run(SKY);
+    for (let id = 0; id < 19; id++) r.run(husk(r, id));
+    const [end] = endOf(wait(r, RESOLVE_SECONDS + 0.2));
+    expect(end.n).toBe(2);
+    expect(end.ending).toEqual({ out: COLUMN.filter((id) => id !== 'hollis'), stayed: ['hollis'], lost: [] });
+  });
+
+  test('twenty misses: nobody is freed, so no exit ending: the Husks come, and it is ending 10 at the nearest one (SL-4)', () => {
+    const r = armed();
+    for (let i = 0; i < 20; i++) r.run(SKY);
+    const before = r.run();
+    expect(before.hud.objective).toBe(STAND_LINES.empty);
+    expect(before.hud.gun ?? null).toBeNull();
+    expect(before.uses).toEqual([]);
+    const cues = wait(r, RESOLVE_SECONDS + 0.2);
+    expect(endOf(cues)).toEqual([]);
+    const endings = kinds(cues, 'ending');
+    expect(endings).toHaveLength(1);
+    expect(endings[0].n).toBe(10);
+    // Filmed at the Husk nearest you, which faces you.
+    const { you } = r.layout;
+    const dist = (h: { x: number; z: number }) => Math.hypot(h.x - you.x, h.z - you.z);
+    const nearest = [...r.layout.husks].sort((a, b) => dist(a) - dist(b))[0];
+    expect(endings[0].site?.site).toMatchObject({ x: nearest.x, z: nearest.z });
+    // The run is not won: no `end`, m.end is not set, and the night stays held until the reload from the dawn before.
+    expect(hasFlag(r.ctx.people, mission('end'))).toBe(false);
+    const after = wait(r, 2);
+    expect(kinds(after, 'ending')).toEqual([]);
+    expect(endOf(after)).toEqual([]);
+    expect(r.run().rules).toMatchObject({ pace: 0, holdNight: true, sleep: false });
+  });
+
+  test('people shot and the rest missed, every Husk standing: ending 10 too', () => {
+    const r = armed();
+    const rook = r.layout.people[0];
+    r.run(fireAt(r, rook.x, rook.z));
+    for (let i = 0; i < 19; i++) r.run(SKY);
+    const cues = wait(r, RESOLVE_SECONDS + 0.2);
+    expect(endOf(cues)).toEqual([]);
+    expect(kinds(cues, 'ending').map((c) => c.n)).toEqual([10]);
+  });
+
+  test('your own Husk freed and all nineteen people shot: ending 2 with nobody in the column, and all nineteen lost', () => {
+    const r = armed();
+    for (const p of r.layout.people) r.run(fireAt(r, p.x, p.z));
+    expect(r.run().hud.gun?.bullets).toBe(1);
+    r.run(husk(r, 0));
+    const [end] = endOf(wait(r, RESOLVE_SECONDS + 0.2));
+    expect(end.n).toBe(2);
+    expect(end.ending).toEqual({ out: [], stayed: [], lost: COLUMN });
   });
 
   test('hits on 0 to 17, then Walk out, with 7 and 12 in the book: ending 8', () => {

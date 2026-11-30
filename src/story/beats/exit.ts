@@ -11,9 +11,10 @@ import {
   allTrust, exitEnding, exitRoll, exitSites, fireAt, newTally, standLayout, standOver, standTargets, standUse, walkOutRoute,
   type ExitTally, type StandLayout, type StandUse,
 } from '../exitStand';
-import { aimAt, aimRay } from '../gun';
+import { GUN_BULLETS, aimAt, aimRay } from '../gun';
 import { mission } from '../ids';
 import { completeMission } from '../missions';
+import { catchSite } from '../movies';
 import { gateLines, insideGate } from '../sites';
 import type { StorySave } from '../state';
 import { aim, targetSlot } from '../targets';
@@ -22,8 +23,10 @@ import { aim, targetSlot } from '../targets';
 // you from the fire to the exit door, with the night and the gates held; no Husk takes anyone on the way. The door opens
 // on your twenty Husks standing on the grass beyond, Mara hands you the gun, and you stand armed in the doorway: a hit
 // frees that Husk's person, who walks out; a shot person is cut away, never shown; a miss loses a bullet. When the stand
-// is over, the arithmetic (story/exitStand) gives endings 1, 2, 3, 4 or 8. Nothing of the stand is saved: a reload
-// starts again from the dawn save of the exit's day, where `final.live` is false.
+// is over, the arithmetic (story/exitStand) gives endings 1, 2, 3, 4 or 8; a stand that freed nobody is ending 10, the
+// Husks' own. While the gun is up the HUD says what the stand waits for (STAND_LINES), so no state of it is without a
+// word. Nothing of the stand is saved: a reload starts again from the dawn save of the exit's day, where `final.live`
+// is false.
 // With the gun stolen (`gunOut`, the stolen-gun line begun) the night never starts: the box is empty, the line holds the
 // run to its own endings (5, 6, 7 or 9), and the exit door then opens on your own Husk alone, never on this stand too.
 
@@ -40,12 +43,25 @@ export const STAND_PROMPTS: Readonly<Record<StandUse, { prompt: string; verb: st
   walkOut: { prompt: 'Walk out', verb: 'Walk out' },
   stayBehind: { prompt: 'Stay behind, and let them go', verb: 'Stay' },
 };
+/**
+ * What the stand waits for, as the HUD's objective while the gun is up (review SL-7): a refused ask, or a shot that
+ * leaves no choice on Use, never leaves the player with no prompt and no word. `empty` is the wait before ending 10.
+ */
+export const STAND_LINES = {
+  shoot: 'Shoot a Husk to set its person free.',
+  refused: 'They will not stay. Shoot a Husk to set its person free.',
+  free: 'Your own Husk is down. Free the others, or walk out now.',
+  last: 'Only your own Husk is left. Shoot it and walk out, or stay behind.',
+  lastAfterShot: 'Only your own Husk is left. Shoot it to walk out.',
+  empty: 'The gun is empty and nobody is free. The Husks are coming.',
+} as const;
 
 const STAND_REACH = 3;
 const STAND_PRIORITY = 10;
 
 type Final = NonNullable<StorySave['final']>;
-type Phase = 'walk' | 'open' | 'stand' | 'resolve' | 'done';
+/** `taken`: ending 10 is cued (nobody was freed), and the night stays held until its reload builds new beats. */
+type Phase = 'walk' | 'open' | 'stand' | 'resolve' | 'taken' | 'done';
 
 const liveOf = (c: StoryCtx): Final | null => (c.story.final?.live ? c.story.final : null);
 
@@ -72,6 +88,13 @@ function beams(): PropView[] {
 }
 
 const used = (inputs: readonly StoryInput[], use: StandUse): boolean => inputs.some((i) => i.kind === 'use' && i.use === use);
+
+/** The stand's line on the HUD: what it waits for now. */
+function standLine(t: ExitTally, huskIds: readonly number[]): string {
+  if (t.freed.includes(OWN_HUSK)) return STAND_LINES.free;
+  if (huskIds.every((id) => id === OWN_HUSK || t.freed.includes(id) || t.gone.includes(id))) return t.killed.length > 0 ? STAND_LINES.lastAfterShot : STAND_LINES.last;
+  return t.asked === 'refused' && t.bullets === GUN_BULLETS ? STAND_LINES.refused : STAND_LINES.shoot;
+}
 
 /** `gunOut`: whether the gun was stolen from the box this session (the stolen-gun line has begun; a reload builds new beats). */
 export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
@@ -112,6 +135,17 @@ export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
     },
   };
 
+  /** The Husk still standing nearest you: the one that takes you when nobody is freed (your own always stands then). */
+  function nearestHusk(t: ExitTally, l: StandLayout): Pt | null {
+    let best: Pt | null = null, bestD = Infinity;
+    for (const h of l.husks) {
+      if (t.freed.includes(h.id) || t.gone.includes(h.id)) continue;
+      const d = Math.hypot(h.x - l.you.x, h.z - l.you.z);
+      if (d < bestD) [best, bestD] = [h, d];
+    }
+    return best;
+  }
+
   /** The stand's shot: what the ray from your eye meets first, and what that does. */
   function fire(c: StoryCtx, t: ExitTally, l: StandLayout, yaw: number, pitch: number, out: StoryCue[]): void {
     if (t.bullets <= 0) return;
@@ -131,7 +165,7 @@ export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
 
   function standStep(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[], t: ExitTally, l: StandLayout): void {
     for (const input of inputs) if (input.kind === 'fire' && !standOver(t, huskIds)) fire(c, t, l, input.yaw, input.pitch, out);
-    const offer = standUse(t);
+    const offer = standUse(t, huskIds);
     if (offer === 'lowerGun' && used(inputs, 'lowerGun')) {
       const agreed = allTrust(c.people);
       out.push({ kind: 'say', who: 'mara', text: agreed ? AGREED : REFUSED });
@@ -172,11 +206,18 @@ export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
         return;
       }
       if (phase === 'stand' && tally && layout) standStep(c, inputs, out, tally, layout);
-      else if (phase === 'resolve' && tally) {
+      else if (phase === 'resolve' && tally && layout) {
         resolving += c.dt;
         if (resolving < RESOLVE_SECONDS) return;
+        const n = exitEnding(tally, huskIds, c.book ?? {});
+        if (n === 10) {
+          // Nobody was freed, so nobody leaves and the run is not won: the Husks take you, at the nearest one standing.
+          out.push({ kind: 'ending', n, site: catchSite(layout.you, nearestHusk(tally, layout)) });
+          phase = 'taken';
+          return;
+        }
         completeMission(c.people, 'end', c.tp.day, undefined, c.book ?? {});
-        out.push({ kind: 'end', n: exitEnding(tally, huskIds, c.book ?? {}), ending: exitRoll(tally, f.column) });
+        out.push({ kind: 'end', n, ending: exitRoll(tally, f.column) });
         phase = 'done';
         f.live = false;
       }
@@ -197,12 +238,16 @@ export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
         }
         return { target: exitAt };
       }
-      if (phase === 'stand' && tally && layout) return { gun: { bullets: tally.bullets, targets: standTargets(tally, layout) }, items: null };
+      if (phase === 'stand' && tally && layout) {
+        return { objective: standLine(tally, huskIds), gun: { bullets: tally.bullets, targets: standTargets(tally, layout) }, items: null };
+      }
+      // The gun emptied with nobody freed: the wait for ending 10, and after its cue.
+      if ((phase === 'resolve' || phase === 'taken') && tally && tally.freed.length === 0 && tally.asked !== 'agreed') return { objective: STAND_LINES.empty };
       return {};
     },
     uses(c): readonly StoryUse[] {
       if (!liveOf(c) || phase !== 'stand' || !tally || !layout) return [];
-      const use = standUse(tally);
+      const use = standUse(tally, huskIds);
       if (use === null) return [];
       const { x, z } = layout.you;
       return [{ use, x, z, reach: STAND_REACH, priority: STAND_PRIORITY, ...STAND_PROMPTS[use] }];
