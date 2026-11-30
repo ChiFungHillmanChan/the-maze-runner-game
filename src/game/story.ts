@@ -2,13 +2,15 @@ import type { ClockEvent, TimePoint } from '../core/clock';
 import { runnerStatusOn } from '../people/runner';
 import { hasFlag } from '../people/state';
 import { createBeyond } from '../render/beyond';
+import { hasEnding, type EndingsBook } from '../story/book';
+import { ENDING_NOS } from '../story/endings';
 import { FREE_RULES, type Beat, type PropView, type StoryCtx, type StoryCue, type StoryInput, type StoryRules } from '../story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../story/beats/index';
 import { overheard } from '../story/beats/whisper';
 import { Director } from '../story/director';
 import { TWENTY_FIRST } from '../story/husks';
 import { mission, personCard, type PinId } from '../story/ids';
-import { missionBoard, missionsTab, type MissionBoardView } from '../story/missionBoard';
+import { missionBoard, missionsTab, type MissionBoardView, type MissionCard, type MissionsTabView } from '../story/missionBoard';
 import { actFor, completeMission, GRAPH, openMissions } from '../story/missions';
 import { peopleCardsMemo } from '../story/peopleCards';
 import { suggestName } from '../story/names';
@@ -33,6 +35,26 @@ import type { RunSystem, StepFrame } from './system';
 
 /** The state of the ending's `beyond` prop (scenes/act34) that shows the slope beyond the exit door. */
 export const BEYOND_SHOWN = 'on';
+
+/** Which endings `book` holds, as bits: all the board reads of the book (hasEnding). */
+function endingsIn(book: EndingsBook): number {
+  let bits = 0;
+  for (const n of ENDING_NOS) if (hasEnding(book, n)) bits |= 1 << n;
+  return bits;
+}
+
+/** The step's board, Missions tab and overheard lines (StoryView), with what they were built from (StorySystem.views). */
+interface StepViews {
+  board: MissionBoardView;
+  missions: MissionsTabView;
+  overheard: readonly string[];
+  /** The people's cards' list: a new one exactly when the flags, the day, trust or anything else they read changed. */
+  cards: readonly MissionCard[];
+  pin: PinId | null;
+  outRow: number;
+  /** endingsIn the book. */
+  endings: number;
+}
 
 /**
  * When, in the trap's burn (huskBurns), the Husk it takes is hidden (P4-X36): under the scene's first flash, the blaze,
@@ -88,6 +110,8 @@ export class StorySystem implements RunSystem {
   private readonly peopleCards = peopleCardsMemo();
   /** Where a pinned person's card leads (StoryView.pinAt): one target, written afresh each step. */
   private readonly pinSlot = targetSlot();
+  /** The step's views as last built (views): null before the first step. */
+  private built: StepViews | null = null;
 
   /**
    * `story` is the run's live story block (Game.story). The beats are made for this run alone (makeBeats), since some keep
@@ -187,18 +211,33 @@ export class StorySystem implements RunSystem {
     this.sceneLast = [];
     this.stage(this.p.cutscene.actors(), f.dt);
     this.askName(this.ctx!);
-    const { flags } = this.p.people.state.story, out = this.out!;
-    const board = this.boardView(null, null);
+    const { board, missions, overheard: heard } = this.views();
     // A pinned person's card (SP-6) leads to the person, while they are about in the Yard.
     const whose = personCard(board.pinned);
     const pinAt = whose === null ? null : personTarget(this.ctx!, whose.npc, this.pinSlot);
-    this.p.ui.storyView = { hud: out.hud, board, missions: missionsTab(board, flags), overheard: overheard(flags), pinAt };
+    this.p.ui.storyView = { hud: this.out!.hud, board, missions, overheard: heard, pinAt };
     // The burnt Husk is gone once its scene is over (the beat's removeHusk); one still about shows again.
     if (this.burning?.started && this.p.cutscene.playingId !== 'huskBurns') {
       this.p.night.hideHusk(null);
       this.p.night.burnHusk(null);
       this.burning = null;
     }
+  }
+
+  /**
+   * The step's board, Missions tab and overheard lines, built again only when something they read changes (GM-11), so
+   * a step with nothing changed builds nothing. They read the flags, the day and trust (Mend fences), which the
+   * people's cards read too, so their list is a new one exactly when any of those changed (peopleCardsMemo); the pin;
+   * the nights out in a row (Rest); and which endings the book holds, from the step's own book (buildCtx).
+   */
+  private views(): StepViews {
+    const people = this.p.people.state, cards = this.peopleCards(people, this.p.clock.timePoint().day);
+    const endings = endingsIn(this.ctx!.book), { pin, outRow } = this.story, was = this.built;
+    if (was !== null && was.cards === cards && was.pin === pin && was.outRow === outRow && was.endings === endings) return was;
+    const { flags } = people.story;
+    const board = this.boardView(null, null);
+    // The pin as boardView left it: one it took off (its card gone) is no change at the next step.
+    return (this.built = { board, missions: missionsTab(board, flags), overheard: overheard(flags), cards, pin: this.story.pin, outRow, endings });
   }
 
   /**

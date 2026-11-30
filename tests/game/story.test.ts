@@ -22,7 +22,7 @@ import { buildCtx, runCue, type StoryParts } from '../../src/game/storyHost';
 import type { StepFrame } from '../../src/game/system';
 import { boardView, type BoardView } from '../../src/people/board';
 import { setBroken } from '../../src/people/breakables';
-import type { NpcId } from '../../src/people/cast';
+import { CAST, type NpcId } from '../../src/people/cast';
 import { cameFlag } from '../../src/people/lives';
 import { placeSpot } from '../../src/people/places';
 import { movedLastNight, rotaFor } from '../../src/people/rota';
@@ -41,7 +41,7 @@ import { makeRootBeats } from '../../src/story/beats/roots';
 import { truckBeat } from '../../src/story/beats/truck';
 import { rootWalls } from '../../src/story/rootWalls';
 import type { EndingsBook } from '../../src/story/book';
-import { F, MISSION_IDS, mission, type SceneId } from '../../src/story/ids';
+import { F, MISSION_IDS, heard, mission, type SceneId } from '../../src/story/ids';
 import { missionsTab } from '../../src/story/missionBoard';
 import { GRAPH, rescueOutcome } from '../../src/story/missions';
 import { suggestName } from '../../src/story/names';
@@ -1202,6 +1202,68 @@ test('a memory card you were following stays listed and pinned when Tove is foun
   const html = missionsHtml(view().missions);
   for (const id of ['memmara', 'memivo'] as const) expect(html, id).toContain(GRAPH.def(id).title);
   expect(html).toContain('data-pin="memmara"');
+});
+
+test('a step with nothing changed builds no board, no Missions tab and no overheard lines; a flag, the day, the book, the pin, trust or a night out builds them again, once (GM-11)', () => {
+  const people = livePeople(newPeople());
+  for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('firstrun') + 1)) setFlag(people, mission(id), 3);
+  for (const npc of ['rook', 'mara']) setFlag(people, `ask.${npc}`, 5);
+  const story = newStory();
+  const r = rig({ beats: [], people, story, tp: { day: 6, phase: 'day', t: 30 } });
+  let book: EndingsBook = {};
+  (r.parts as { book: () => EndingsBook }).book = () => ({ ...book }); // a new object at every call, as the session's book is
+  const view = () => r.ui.storyView as StoryView;
+  const built = () => [view().board, view().missions, view().overheard] as const;
+  /** Steps on: the views are the very objects of the step before, so nothing was built. */
+  const still = (why: string): void => {
+    const was = built();
+    for (let i = 0; i < 4; i++) r.step();
+    built().forEach((v, i) => expect(v, `${why}: view ${i}`).toBe(was[i]));
+  };
+  /** `change` is seen at the next step: all three views are new objects; then nothing is built until the next change. */
+  const rebuilt = (why: string, change: () => void): void => {
+    const was = built();
+    change();
+    r.step();
+    built().forEach((v, i) => expect(v, `${why}: view ${i}`).not.toBe(was[i]));
+    still(`after ${why}`);
+  };
+  r.step();
+  expect(view().board.requests.map((c) => c.id)).toEqual(['memrook', 'memmara']);
+  still('nothing changed');
+  // A flag: a fragment overheard.
+  rebuilt('a flag', () => setFlag(people, heard(1), 6));
+  expect(view().overheard).toHaveLength(1);
+  // A flag's day alone: the same names, one of them set again later.
+  rebuilt("a flag's day", () => setFlag(people, heard(1), 7));
+  // The pin: Mara's memory, then a pin whose card is gone, which is taken off and built once, not twice.
+  rebuilt('the pin', () => r.system.pin('memmara'));
+  expect([view().board.pinned, view().missions.pinned]).toEqual(['memmara', 'memmara']);
+  rebuilt('a pinned mission done', () => setFlag(people, mission('memmara'), 6));
+  expect([story.pin, view().board.pinned]).toEqual([null, 'rescue']);
+  expect(view().missions.done.map((d) => d.id)).toContain('memmara');
+  // The book: ending 9 opens the false name.
+  rebuilt('the book', () => (book = { 9: { firstDay: 6, times: 1 } }));
+  expect(view().board.requests.map((c) => c.id)).toEqual(['falsename', 'memrook']);
+  // The day: the rescue's day is past, so its card says so (or goes), whatever the graph rules; the views are new.
+  rebuilt('the day', () => (r.tp.day = 7));
+  // A night out: Rest goes up.
+  rebuilt('a night out', () => (story.outRow = 1));
+  expect(view().board.warnings.map((c) => c.id)).toEqual(['rest']);
+  // Trust: the people met stop trusting you, and Mend fences goes up.
+  rebuilt('trust', () => {
+    for (const d of CAST) people.trust[d.id] = 0;
+    for (const d of CAST.slice(0, CONFIG.STORY.mendMet)) setFlag(people, `met.${d.id}`, 7);
+  });
+  expect(view().board.warnings.map((c) => c.id)).toEqual(['rest', 'mend']);
+  // The board read at the duty board is built for that reading, with its two lines, and the step's is left as it was.
+  const was = built();
+  const read = r.system.boardView('Today: Farming with Bram.', 'Night 7 (tonight): zone A moves.');
+  expect([read.today, read.tonight]).toEqual(['Today: Farming with Bram.', 'Night 7 (tonight): zone A moves.']);
+  expect(read).not.toBe(was[0]);
+  r.step();
+  expect(view().board).toBe(was[0]);
+  expect([view().board.today, view().board.tonight]).toEqual([null, null]);
 });
 
 test("the people's cards reach the board (SP-6): a story step and the daily asks, pinned by their own ids, the pin's place the person's, and nothing of the talks changed", () => {
