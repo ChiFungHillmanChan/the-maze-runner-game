@@ -8,9 +8,12 @@ import type { PieceSource } from './musicLoader';
 // director decides when, from each frame's time and place (musicCue), as Soundscape does for the other sounds. Game
 // calls update() once a frame of a run, the title updateTitle() once a second, Settings setEnabled(), and the run's end
 // stop(). The base schedule runs on the audio clock (MusicFrame.now), which stands still while paused. One decoded base
-// piece (about 46 MB) is held at a time (ruling R37): the next is asked for once the last has ended or been stopped,
-// and loads in the silence between, so it is ready for a homecoming or music turned on. The game ships one piece
-// (ruling R52), so the same piece is asked for again (R53, R54): it is never the same twice running only while another can play.
+// piece (about 46 MB) is held at a time (ruling R37), and not through the silence between plays (ruling R55): the next is
+// asked for MUSIC.preload s before it is due, not when the last has ended or been stopped, and only where a base piece
+// could start (not in the maze, at night, in dusk's fade or a homecoming's quiet). Whatever makes a piece due now (a
+// homecoming, music turned on, a day's or the title's first piece, within preload) asks for it at once, and it starts as
+// soon as it has loaded. The game ships one piece (ruling R52), so the same piece is asked for again (R53, R54): it is
+// never the same twice running only while another can play.
 
 /** Ruling R18: a change of place counts once it has held this long (s), so the gate line itself changes nothing. */
 export const PLACE_HOLD = 0.5;
@@ -69,6 +72,8 @@ export class MusicDirector {
   private heardAt = -Infinity;
   /** Home during the speed-up: no base piece until the next day begins (or a jump back to urgency 0). */
   private quiet = false;
+  /** A base piece could start here and now (R55): the yard by day at full level, not quiet, or the title. Only then is one asked for. */
+  private open = false;
   /** A scratch time point for the base level's look-ahead, and the frame's cue (review M4), so no frame allocates. */
   private readonly ahead: TimePoint = { day: 1, phase: 'day', t: 0 };
   private readonly cue: MusicCue = { kind: 'none', urgency: 0, zone: 0, baseLevel: 0 };
@@ -110,6 +115,7 @@ export class MusicDirector {
     this.tick();
     const changed = this.scene !== 'title';
     if (changed && this.playing < 0) this.nextAt = now + this.draw(MUSIC.firstMin, MUSIC.firstMax);
+    this.open = true;
     if (this.enabled) {
       this.queue();
       if (this.playing < 0) {
@@ -122,16 +128,16 @@ export class MusicDirector {
   /**
    * Music on or off (Settings). Off fades both voices out over MUSIC.offFade, the maze voice's nodes then let go (R19),
    * and lets go of every piece it asked for (R21); nothing more is asked for until on. On picks the cue up where the
-   * game stands (R23): the next piece is asked for at once, and in the yard by day or on the title it is due at once,
-   * starting as soon as it has loaded. The maze music comes back next frame; dusk's fade, a homecoming's quiet, the
-   * night and the dawn still start no piece.
+   * game stands (R23): in the yard by day or on the title a piece is due at once, so it is asked for at once and starts
+   * as soon as it has loaded; in the maze it is asked for at the homecoming (R55). The maze music comes back next
+   * frame; dusk's fade, a homecoming's quiet, the night and the dawn still start no piece.
    */
   setEnabled(on: boolean): void {
     if (on === this.enabled) return;
     this.enabled = on;
     if (on) {
       if (this.scene === 'base' || this.scene === 'title') this.nextAt = this.now; // none is playing: off let it go
-      this.queue();
+      this.queue(); // asks only where a piece could start
       return;
     }
     this.halt();
@@ -145,6 +151,7 @@ export class MusicDirector {
     this.phase = null;
     this.scene = null;
     this.quiet = false;
+    this.open = false;
   }
 
   /** Both voices fade out over MUSIC.offFade, and the piece playing is let go. */
@@ -202,6 +209,7 @@ export class MusicDirector {
       else if (this.playing < 0 && this.now - this.heardAt > MUSIC.homeAfter) this.nextAt = this.now; // "made it home"
     }
     if (cue.kind === 'base' && cue.urgency === 0) this.quiet = false; // set only above 0: a jump back lifts it (R25)
+    this.open = cue.kind === 'base' && !this.quiet && cue.baseLevel >= 1;
     if (!this.enabled) return;
     this.queue();
     if (cue.kind === 'none') this.cut(MUSIC.closeFade);
@@ -260,10 +268,13 @@ export class MusicDirector {
   /**
    * Picks and asks for the next piece, if none is wanted (or the one wanted failed) and none is playing (R37: the one
    * playing is let go first): never a failed one, and never the last played while another piece can play (R53), so a
-   * lone piece, or the one survivor, plays again after its gap.
+   * lone piece, or the one survivor, plays again after its gap. Not before MUSIC.preload s ahead of its due time, and
+   * not where no base piece could start (R55): the decoded song is not held through the rest. A piece due now (nextAt
+   * now or past) is asked for at once. An ask already made stays as it is.
    */
   private queue(): void {
-    if (this.playing >= 0 || (this.next >= 0 && !this.pieces.failed(this.next))) return;
+    if (this.playing >= 0 || !this.open || this.now < this.nextAt - MUSIC.preload) return;
+    if (this.next >= 0 && !this.pieces.failed(this.next)) return;
     this.next = -1;
     const { count } = this.pieces;
     let options = 0;
