@@ -183,7 +183,8 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
       .probe(signal)
       .then((measured) => {
         if (import.meta.env.DEV && deps.log) {
-          const each = measured.map((m) => `${m.preset} ${m.ms.toFixed(2)} ms${m.gpu ? ' (graphics chip)' : ''}${m.cut ? ' (cut short)' : ''}`);
+          // k: the draws a frame a chip time was measured at (gfx/probe's busyDraws), when the result says.
+          const each = measured.map((m) => `${m.preset} ${m.ms.toFixed(2)} ms${m.gpu ? ' (graphics chip)' : ''}${m.k !== undefined ? ` (k ${m.k})` : ''}${m.cut ? ' (cut short)' : ''}`);
           deps.log(`graphics test measured: ${each.join(', ') || 'nothing (stopped)'}`);
         }
         const record = testRecord(rendererName, device, measured, prior, PROBE_LOOK);

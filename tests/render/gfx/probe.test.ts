@@ -1868,8 +1868,8 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     rig.setFrameMs(17);
     rig.setHitch(23, 214); // the second measured frame, while no GPU result has come in yet
     const { out } = await probeFor(rig);
-    // High's chip time, priced (r69card resume 3), measured busy at 2 draws a frame (busyprobe: floor(12 / 5)).
-    expect(out).toEqual([{ preset: 'high', ms: 5 * HIGH_PRICE, gpu: true, k: 2 }]);
+    // High's chip time, priced (r69card resume 3), measured busy at 4 draws a frame (busyprobe: floor(24 / 5)).
+    expect(out).toEqual([{ preset: 'high', ms: 5 * HIGH_PRICE, gpu: true, k: 4 }]);
   });
 
   test("R22b: with a GPU timer, a chip that is slow on its own times still stops early", async () => {
@@ -1978,8 +1978,8 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
   test('with a GPU timer, a measured frame is timed whole: its scene, its passes and the output pass on the canvas', async () => {
     const rig = rigProbe({ gpuMs: 5 });
     const { out } = await probeFor(rig);
-    // High's chip time, priced (r69card resume 3), measured busy at 2 draws a frame (busyprobe: floor(12 / 5)).
-    expect(out).toEqual([{ preset: 'high', ms: 5 * HIGH_PRICE, gpu: true, k: 2 }]);
+    // High's chip time, priced (r69card resume 3), measured busy at 4 draws a frame (busyprobe: floor(24 / 5)).
+    expect(out).toEqual([{ preset: 'high', ms: 5 * HIGH_PRICE, gpu: true, k: 4 }]);
     const timed = rig.spans.join(' ').match(/q\+ [^q]*q-/g) ?? [];
     expect(timed.length).toBeGreaterThanOrEqual(60);
     for (const span of timed) expect(span).toMatch(/^q\+ (S O )+q-$/); // whole frames: once, or k times (busyprobe)
@@ -2105,35 +2105,54 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
   /** The timed spans: each query's opening, what it timed, and its close. */
   const timedSpans = (rig: Rigged): string[] => rig.spans.join(' ').match(/q\+ [^q]*q-/g) ?? [];
 
-  test('busyprobe: a fast chip, 4 ms a draw, is measured busy: from its tenth chip time on, each measured frame draws the scene 3 times in its one query, and High is judged at 4 ms a draw', async () => {
+  test('busyprobe: a fast chip, 4 ms a draw, is measured busy: from its tenth chip time on, each measured frame draws the scene 4 times (BUSY_MAX) in its one query, and High is judged at 4 ms a draw', async () => {
     const rig = rigProbe({ gpuMs: 4 });
     rig.setFrameMs(17);
     const { out } = await probeFor(rig);
-    expect(out).toEqual([{ preset: 'high', ms: 4 * HIGH_PRICE, gpu: true, k: 3 }]);
-    // The first frame, 20 warm-up frames and 13 measured ones at one draw; then 63 measured at 3.
-    expect(drawsBy(rig)).toEqual([[...each(1 + 20 + 13, 1), ...each(63, 3)]]);
-    expect(timedSpans(rig)).toEqual([...Array<string>(13).fill('q+ S O q-'), ...Array<string>(63).fill('q+ S O S O S O q-')]);
+    expect(out).toEqual([{ preset: 'high', ms: 4 * HIGH_PRICE, gpu: true, k: 4 }]); // floor(24 / 4) = 6, held to 4
+    // The first frame, 20 warm-up frames and 13 measured ones at one draw; then 63 measured at 4.
+    expect(drawsBy(rig)).toEqual([[...each(1 + 20 + 13, 1), ...each(63, 4)]]);
+    expect(timedSpans(rig)).toEqual([...Array<string>(13).fill('q+ S O q-'), ...Array<string>(63).fill('q+ S O S O S O S O q-')]);
   });
 
   test('busyprobe: a chip whose clock follows its load reads 5.5 ms a draw idling and 4 busy: the times at one draw, and the three in flight when k rises, are dropped, so High is judged at 4', async () => {
-    const rig = rigProbe({ gpuMs: (draws) => (draws === 1 ? 5.5 : 4) }); // floor(12 / 5.5) = 2
+    const rig = rigProbe({ gpuMs: (draws) => (draws === 1 ? 5.5 : 4) }); // floor(24 / 5.5) = 4
     rig.setFrameMs(17);
     const { out } = await probeFor(rig);
     // Kept, the ten at 5.5 would lift the trimmed mean to about 4.08; the three in flight, kept, would end it three
     // frames sooner (73 measured frames, not 76).
-    expect(out).toEqual([{ preset: 'high', ms: 4 * HIGH_PRICE, gpu: true, k: 2 }]);
-    expect(drawsBy(rig)).toEqual([[...each(1 + 20 + 13, 1), ...each(63, 2)]]);
+    expect(out).toEqual([{ preset: 'high', ms: 4 * HIGH_PRICE, gpu: true, k: 4 }]);
+    expect(drawsBy(rig)).toEqual([[...each(1 + 20 + 13, 1), ...each(63, 4)]]);
   });
 
-  test('busyprobe: a slow chip, 8 ms a draw, stays at one draw a frame for the whole preset, as today: no more work in a frame than today\'s; 6 ms, half of BUSY_TARGET_MS, stays at one too', async () => {
-    for (const ms of [8, 6]) {
+  test('busyprobe (R1): the M5\'s idle Medium, 9.5 ms a draw (10.2 too, which picks Low idle: 12.14 priced), is measured busy at 2 draws a frame and judged at its busy 5 ms a draw: Medium fits', async () => {
+    const tablet: Device = { touch: true, shortSide: 820 }; // starts at Medium (R22a), as the M5's walk reaches it
+    for (const idle of [9.5, 10.2]) {
+      const rig = rigProbe({ gpuMs: (draws) => (draws === 1 ? idle : 5) }); // floor(24 / 9.5) = floor(24 / 10.2) = 2
+      rig.setFrameMs(17);
+      const { out } = await probeFor(rig, undefined, undefined, tablet);
+      expect(out, `${idle}`).toEqual([{ preset: 'medium', ms: 5 * MEDIUM_PRICE, gpu: true, k: 2 }]);
+      expect(pickPreset('apple', tablet, out), `${idle}`).toBe('medium');
+      expect(drawsBy(rig), `${idle}`).toEqual([[...each(34, 1), ...each(63, 2)]]);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test('busyprobe: a chip whose one draw already misses the fit line, 12 ms exactly or 13, stays at one draw a frame all preset long, in every preset, as today', async () => {
+    for (const ms of [12, 13]) {
       const rig = rigProbe({ gpuMs: ms });
       rig.setFrameMs(17);
       const { out } = await probeFor(rig);
-      // Today's frames: the first, 20 warm-up and 63 measured (the 60th chip time is in at the 63rd), one draw each.
-      expect(drawsBy(rig), `${ms}`).toEqual([each(1 + 20 + 63, 1)]);
-      expect(timedSpans(rig), `${ms}`).toEqual(Array<string>(63).fill('q+ S O q-'));
-      expect(out, `${ms}`).toEqual([{ preset: 'high', ms: ms * HIGH_PRICE, gpu: true, k: 1 }]); // fits (9.76, 7.32)
+      // Today's frames, each preset: the first, 20 warm-up and 63 measured (the 60th chip time is in at the 63rd), one
+      // draw each. High and Medium through their passes and the output pass; Low straight to the screen.
+      expect(drawsBy(rig), `${ms}`).toEqual([each(1 + 20 + 63, 1), each(1 + 20 + 63, 1), each(1 + 20 + 63, 1)]);
+      expect(timedSpans(rig), `${ms}`).toEqual([...Array<string>(2 * 63).fill('q+ S O q-'), ...Array<string>(63).fill('q+ S q-')]);
+      // No fit at High or Medium (priced 14.64, 14.28; 15.86, 15.47); Low fits at 12.0 (the line) and not at 13.
+      expect(out, `${ms}`).toEqual([
+        { preset: 'high', ms: ms * HIGH_PRICE, gpu: true, k: 1 },
+        { preset: 'medium', ms: ms * MEDIUM_PRICE, gpu: true, k: 1 },
+        { preset: 'low', ms, gpu: true, k: 1 },
+      ]);
       vi.unstubAllGlobals();
     }
   });
@@ -2153,31 +2172,31 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
     expect(out.map((m) => m.k)).toEqual([1, 1, 1]);
   });
 
-  test('busyprobe: k starts at one in every preset: High busy at 2, then Medium chooses its own, 3; each preset\'s warm-up and first measured frames are one draw', async () => {
-    // High: 5 ms a draw idling (k 2), then 10.5 a draw busy (priced 12.81: no fit, not slow). Medium: 4 ms either way (k 3).
-    const rig = rigProbe({ gpuMs: (draws, preset) => (preset === 0 ? (draws === 1 ? 5 : 10.5) : 4) });
+  test('busyprobe: k starts at one in every preset: High busy at 4, then Medium chooses its own, 3; each preset\'s warm-up and first measured frames are one draw', async () => {
+    // High: 5 ms a draw idling (k 4), then 10.5 a draw busy (priced 12.81: no fit, not slow). Medium: 7 ms either way (k 3).
+    const rig = rigProbe({ gpuMs: (draws, preset) => (preset === 0 ? (draws === 1 ? 5 : 10.5) : 7) });
     rig.setFrameMs(17);
     const { out } = await probeFor(rig);
     expect(out).toEqual([
-      { preset: 'high', ms: 10.5 * HIGH_PRICE, gpu: true, k: 2 },
-      { preset: 'medium', ms: 4 * MEDIUM_PRICE, gpu: true, k: 3 },
+      { preset: 'high', ms: 10.5 * HIGH_PRICE, gpu: true, k: 4 },
+      { preset: 'medium', ms: 7 * MEDIUM_PRICE, gpu: true, k: 3 },
     ]);
-    expect(drawsBy(rig)).toEqual([[...each(34, 1), ...each(63, 2)], [...each(34, 1), ...each(63, 3)]]);
+    expect(drawsBy(rig)).toEqual([[...each(34, 1), ...each(63, 4)], [...each(34, 1), ...each(63, 3)]]);
   });
 
-  test('busyprobe: the early stop and the fit read a draw\'s time, not the query\'s: three draws in 27 ms are 9 ms a draw (priced 10.98), so High runs its whole window and fits', async () => {
+  test('busyprobe: the early stop and the fit read a draw\'s time, not the query\'s: four draws in 36 ms are 9 ms a draw (priced 10.98), so High runs its whole window and fits', async () => {
     const rig = rigProbe({ gpuMs: (draws) => (draws === 1 ? 4 : 9) }); // the arithmetic, not a chip: busy, it reads slower
     rig.setFrameMs(17);
     const { out } = await probeFor(rig);
-    expect(out).toEqual([{ preset: 'high', ms: 9 * HIGH_PRICE, gpu: true, k: 3 }]); // 27 x 1.22 would be over twice 12
-    expect(drawsBy(rig)).toEqual([[...each(34, 1), ...each(63, 3)]]);
+    expect(out).toEqual([{ preset: 'high', ms: 9 * HIGH_PRICE, gpu: true, k: 4 }]); // 36 x 1.22 would be over twice 12
+    expect(drawsBy(rig)).toEqual([[...each(34, 1), ...each(63, 4)]]);
   });
 
   test('busyprobe: cut short while busy (110 ms frames run out the 8 s), the preset in progress says its k, at twice the limit', async () => {
     const rig = rigProbe({ gpuMs: 4 });
     rig.setFrameMs(110);
     const { out } = await probeFor(rig);
-    expect(out).toEqual([{ preset: 'high', ms: 2 * GPU_FIT_MS, gpu: true, k: 3, cut: true }]);
+    expect(out).toEqual([{ preset: 'high', ms: 2 * GPU_FIT_MS, gpu: true, k: 4, cut: true }]);
   });
 
   /** FNV-1a, 32 bits, of `s`: a fingerprint of a whole run's record. */
@@ -2211,15 +2230,17 @@ test('autostamp: the look the test draws is stamped by a positive integer', () =
   expect(PROBE_LOOK).toBe(5);
 });
 
-test('busyprobe: busyDraws fills BUSY_TARGET_MS (12) with a chip\'s draws, at most BUSY_MAX (4); from half the target a draw on, or unread, one', () => {
-  expect([BUSY_TARGET_MS, BUSY_MAX]).toEqual([12, 4]);
-  expect([4, 5, 5.99, 3, 3.01, 2, 0.5, 0].map(busyDraws)).toEqual([3, 2, 2, 4, 3, 4, 4, 4]);
-  // A weak chip's draw, half the target or more: never more than today's one a frame.
-  expect([6, 6.01, 8, 12, 30, 1000, Infinity, NaN, -1].map(busyDraws)).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1]);
-  // Never more chip time in a busy frame than the target, by the time a draw read when k was chosen.
+test('busyprobe (R1): busyDraws fills BUSY_TARGET_MS (24) with a chip\'s draws, at most BUSY_MAX (4), under the fit line (GPU_FIT_MS) a draw; from the line on, or unread, one', () => {
+  expect([BUSY_TARGET_MS, BUSY_MAX, GPU_FIT_MS]).toEqual([24, 4, 12]);
+  expect([4, 5, 6, 6.01, 7, 8, 8.01, 9.5, 10.2, 10.42, 11.99, 3, 0.5, 0].map(busyDraws)).toEqual([4, 4, 4, 3, 3, 3, 2, 2, 2, 2, 2, 4, 4, 4]);
+  // A chip whose one draw already misses the fit line: never more than today's one a frame.
+  expect([12, 12.01, 13, 30, 1000, Infinity, NaN, -1].map(busyDraws)).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
+  // Under the line, at least two; never more chip time in a busy frame than the target, by the time a draw read when k
+  // was chosen.
   for (let ms = 0.05; ms < 40; ms += 0.05) {
     const k = busyDraws(ms);
     expect(Number.isInteger(k) && k >= 1 && k <= BUSY_MAX, `${ms}`).toBe(true);
+    expect(k >= 2, `${ms}`).toBe(ms < GPU_FIT_MS);
     if (k > 1) expect(k * ms, `${ms}`).toBeLessThanOrEqual(BUSY_TARGET_MS);
   }
 });

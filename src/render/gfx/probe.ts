@@ -62,20 +62,24 @@ const MEASURE = 60;
 /** Fewest measured times before a preset whose times run over twice the limit is ended early, and before its k is chosen (busyDraws). */
 const MIN_EARLY = 10;
 
-/** The chip time a busy frame fills (busyDraws): GPU_FIT_MS's 12, so a busy frame asks no more of a chip than a frame of a preset that just fits. */
-export const BUSY_TARGET_MS = 12;
+/**
+ * The chip time a busy frame fills (busyDraws): two frames of a preset that just fits (2 x GPU_FIT_MS), bounded by
+ * BUSY_MAX, behind the title, for a preset's measured frames once per install (R1 ruling).
+ */
+export const BUSY_TARGET_MS = 24;
 /** The most draws a busy frame holds: each is a whole frame's work on the main thread too, so a chip too fast to fill the target costs a frame at most 4 frames' submits. */
 export const BUSY_MAX = 4;
 
 /**
  * How many times a measured frame draws the scene in its one timer query (lane busyprobe), from `perDraw`, the mean of a
- * preset's chip times at one draw a frame. A chip that idles most of a frame runs at a lower clock and its timer reads
- * the same work as more time, while the prices (HIGH_PRICE, MEDIUM_PRICE) are a chip's rate at work. So a draw under
- * BUSY_TARGET_MS / 2 gets as many draws as fill BUSY_TARGET_MS, at most BUSY_MAX. A draw of half the target or more (or
- * an unread one) gets 1: a weak chip is never asked for more work in a frame than the test asked of it before.
+ * preset's chip times at one draw a frame. A chip that idles part of a frame runs at a lower clock and its timer reads
+ * the same work as more time (this M5's Medium reads about 9.5 ms idle for 4 to 5 ms of work), while the prices
+ * (HIGH_PRICE, MEDIUM_PRICE) are a chip's rate at work. So a draw under GPU_FIT_MS gets as many draws as fill
+ * BUSY_TARGET_MS, at least 2 and at most BUSY_MAX. A chip whose one draw already misses the fit line stays at one draw
+ * (as does an unread one): it cannot fit at any k, and the test asks no more of it than before.
  */
 export function busyDraws(perDraw: number): number {
-  if (!(perDraw >= 0 && perDraw < BUSY_TARGET_MS / 2)) return 1;
+  if (!(perDraw >= 0 && perDraw < GPU_FIT_MS)) return 1;
   return Math.min(BUSY_MAX, Math.floor(BUSY_TARGET_MS / perDraw));
 }
 /**
