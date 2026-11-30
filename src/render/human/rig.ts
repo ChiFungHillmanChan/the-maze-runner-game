@@ -43,14 +43,12 @@ const PARENT_FIRST: readonly string[] = (() => {
 })();
 
 /**
- * The joint each bone leads to: its rest direction is from its head to that joint's head. A bone not here points along
- * its own axis (local +Y, along the bone, as Blender's bones do): the root, Body, the head, the fists, the feet and the
- * knee pole targets. The same table tests/people/humanFile measures every body's rest against the pack's by.
+ * The eight limb joints, each with the joint it leads to: a limb's rest direction is from its head to that joint's head
+ * (the same leads tests/people/humanFile measures every body's rest against the pack's by). Only these align on their
+ * own (ruling R18); every other joint takes its parent's align (sourceRig).
  */
-const LEADS: Readonly<Record<string, string>> = {
-  Hips: 'Abdomen', Abdomen: 'Torso', Torso: 'Neck', Neck: 'Head',
-  ShoulderL: 'UpperArmL', UpperArmL: 'LowerArmL', LowerArmL: 'FistL',
-  ShoulderR: 'UpperArmR', UpperArmR: 'LowerArmR', LowerArmR: 'FistR',
+const LIMB_LEADS: Readonly<Record<string, string>> = {
+  UpperArmL: 'LowerArmL', LowerArmL: 'FistL', UpperArmR: 'LowerArmR', LowerArmR: 'FistR',
   UpperLegL: 'LowerLegL', LowerLegL: 'FootL', UpperLegR: 'LowerLegR', LowerLegR: 'FootR',
 };
 
@@ -87,12 +85,21 @@ export interface SourceRig {
   /** Each of our mapped joints: the rest world rotation of the source bone it maps to (its bind, where skinned). */
   readonly worldRest: ReadonlyMap<string, THREE.Quaternion>;
   /**
-   * Each of our mapped joints: the shortest-arc rotation from the pack's rest direction of that joint to the source's
-   * rest direction of its mapped bone. Identity for the pack itself.
+   * Each of our mapped joints: what turns the pack's rest pose of it to the source's (ruling R18). A limb joint
+   * (LIMB_LEADS) has its own: the shortest arc from the pack's rest direction of it to the source's. Every other joint
+   * has its parent's (PARENT: a foot its shin's), so the root, the torso, the neck, the head and the shoulders have
+   * none. Identity for the pack itself.
    */
   readonly align: ReadonlyMap<string, THREE.Quaternion>;
   /** The source pelvis' (map.Body's) rest world y, in the source's own units. */
   readonly hipHeight: number;
+  /** The source pelvis' rest world x and z, in the source's own units (ruling R19). */
+  readonly restPelvis: Readonly<{ x: number; z: number }>;
+  /**
+   * Where our bodies' pelvis rests across the ground, x and z in hip heights: the pack's bind (packRoot's Body), which
+   * every body of ours is built to (Task 2). A retargeted clip sets Body there when the source's pelvis is at its rest.
+   */
+  readonly ourPelvis: Readonly<{ x: number; z: number }>;
 }
 
 /** Our joint name to the source's bone name. The Body entry names the source's pelvis bone. */
@@ -225,40 +232,61 @@ function restPose(root: THREE.Object3D, what: string, needSkin: boolean): (name:
   };
 }
 
-/** A joint's rest direction on a rig (through `map`): to the joint it leads to (LEADS), or along its own axis. */
-function restDirection(rest: (name: string) => THREE.Matrix4, map: JointMap, joint: string): THREE.Vector3 {
-  const at = rest(map[joint]);
-  const lead = LEADS[joint];
-  if (lead !== undefined && map[lead] !== undefined && map[lead] !== map[joint]) {
-    const to = new THREE.Vector3().setFromMatrixPosition(rest(map[lead])).sub(new THREE.Vector3().setFromMatrixPosition(at));
-    if (to.lengthSq() > 1e-12) return to.normalize();
-  }
-  return new THREE.Vector3(0, 1, 0).transformDirection(at);
+/** A bone's rest world position, by name, on a rig's rest pose. */
+function restPlace(rest: (name: string) => THREE.Matrix4, name: string): THREE.Vector3 {
+  return new THREE.Vector3().setFromMatrixPosition(rest(name));
+}
+
+/**
+ * A limb joint's own align (ruling R18): the shortest arc from the pack's rest direction of it, head to lead
+ * (LIMB_LEADS), to the source's, between the bones `map` gives. Made from rest places alone, never a bone's own axes, so
+ * no rig's choice of frame counts. Null when the source can't give that direction (its lead unmapped, or the same bone,
+ * or in the same place): the joint then takes its parent's align, as every other joint does.
+ */
+function limbAlign(packRest: (name: string) => THREE.Matrix4, rest: (name: string) => THREE.Matrix4, map: JointMap, joint: string): THREE.Quaternion | null {
+  const lead = LIMB_LEADS[joint];
+  if (lead === undefined || map[joint] === undefined || map[lead] === undefined || map[lead] === map[joint]) return null;
+  const theirs = restPlace(rest, map[lead]).sub(restPlace(rest, map[joint]));
+  if (theirs.lengthSq() < 1e-12) return null;
+  const ours = restPlace(packRest, lead).sub(restPlace(packRest, joint)).normalize();
+  return new THREE.Quaternion().setFromUnitVectors(ours, theirs.normalize());
 }
 
 /**
  * A source rig, ready for retargetClip: `root` is its loaded scene, `map` our joints to its bones, and `packRoot` a
- * loaded pack body (Casual_Male's scene), whose bind pose gives the rest directions every body of ours shares. Each
- * mapped joint's align is the shortest arc from the pack's rest direction to the source's, so a source in another rest
- * (an A-pose) still swings each bone from where ours points. Throws on a missing bone or a pack body with no skin.
+ * loaded pack body (Casual_Male's scene), whose bind pose is the rest every body of ours shares (Task 2). Each limb
+ * joint's align is the shortest arc from the pack's rest direction to the source's, so a source in another rest (an
+ * A-pose) still swings each limb from where ours points; every other joint takes its parent's align (ruling R18), so a
+ * torso, a shoulder or a foot the source rests otherwise than the pack moves ours by its own turn off its rest alone.
+ * Throws on a missing bone, a joint not ours, or a pack body with no skin.
  */
 export function sourceRig(root: THREE.Object3D, map: JointMap, packRoot: THREE.Object3D): SourceRig {
   if (map.Body === undefined) throw new Error('sourceRig: the map names no pelvis (Body)');
+  for (const joint of Object.keys(map)) if (!HUMAN_JOINTS.includes(joint)) throw new Error(`sourceRig: ${joint} is not one of our joints`);
   const rest = restPose(root, 'sourceRig', false);
   const packRest = restPose(packRoot, 'sourceRig (pack)', true);
-  const packMap: JointMap = Object.fromEntries(HUMAN_JOINTS.map((j) => [j, j]));
+  // Every joint's align, parents first, mapped or not, so a joint under an unmapped one still takes the chain's.
+  const chain = new Map<string, THREE.Quaternion>();
+  for (const joint of PARENT_FIRST) {
+    const parent = PARENT[joint];
+    chain.set(joint, limbAlign(packRest, rest, map, joint) ?? (parent === null ? new THREE.Quaternion() : chain.get(parent)!.clone()));
+  }
   const worldRest = new Map<string, THREE.Quaternion>();
   const align = new Map<string, THREE.Quaternion>();
   for (const joint of Object.keys(map)) {
-    if (!HUMAN_JOINTS.includes(joint)) throw new Error(`sourceRig: ${joint} is not one of our joints`);
     const q = new THREE.Quaternion();
     rest(map[joint]).decompose(new THREE.Vector3(), q, new THREE.Vector3());
     worldRest.set(joint, q.normalize()); // a bind matrix is float32: its rotation is a hair off unit
-    align.set(joint, new THREE.Quaternion().setFromUnitVectors(restDirection(packRest, packMap, joint), restDirection(rest, map, joint)));
+    align.set(joint, chain.get(joint)!);
   }
-  const hipHeight = new THREE.Vector3().setFromMatrixPosition(rest(map.Body)).y;
-  if (!(hipHeight > 0)) throw new Error(`sourceRig: the pelvis ${map.Body} rests at y ${hipHeight}`);
-  return { root, worldRest, align, hipHeight };
+  const pelvis = restPlace(rest, map.Body);
+  if (!(pelvis.y > 0)) throw new Error(`sourceRig: the pelvis ${map.Body} rests at y ${pelvis.y}`);
+  const ours = restPlace(packRest, 'Body');
+  return {
+    root, worldRest, align, hipHeight: pelvis.y,
+    restPelvis: Object.freeze({ x: pelvis.x, z: pelvis.z }),
+    ourPelvis: Object.freeze({ x: ours.x / ours.y, z: ours.z / ours.y }),
+  };
 }
 
 /** The times a clip is sampled at: its keys (every track's), or 30 a second over its length when it has more. */
@@ -277,9 +305,11 @@ function sampleTimes(clip: THREE.AnimationClip): number[] {
  * `clip`, played on the source rig, as a clip for every body of ours. At each sample (sampleTimes), each mapped
  * joint's world rotation is the source bone's world turn off its rest, then the align: W(t)·W_rest⁻¹·align. Its local
  * is its parent's world⁻¹·world in our hierarchy (PARENT: the feet hang from the lower legs); a joint with no mapped
- * bone holds identity. The tracks are one quaternion track per mapped joint and one position track, Body.position:
- * the source pelvis' world position in hip heights (÷ src.hipHeight), in Body's parent's frame. No scale tracks, and
- * no other position: each body's bones keep their own lengths. Play it with applyHip after each mixer step.
+ * bone holds identity. The tracks are one quaternion track per mapped joint and one position track, Body.position, in
+ * hip heights (÷ src.hipHeight) and in Body's parent's frame (ruling R19): across the ground, the source pelvis' move
+ * off its own rest (src.restPelvis) from where ours rests (src.ourPelvis), so a source that rests its pelvis elsewhere
+ * than the pack moves ours by its motion alone; up, the source pelvis' height. No scale tracks, and no other position:
+ * each body's bones keep their own lengths. Play it with applyHip after each mixer step.
  */
 export function retargetClip(clip: THREE.AnimationClip, src: SourceRig, map: JointMap): THREE.AnimationClip {
   if (map.Body === undefined) throw new Error('retargetClip: the map names no pelvis (Body)');
@@ -328,7 +358,11 @@ export function retargetClip(clip: THREE.AnimationClip, src: SourceRig, map: Joi
       local.toArray(values.get(joint)!, 4 * k);
     }
     m.multiplyMatrices(toRoot, pelvis.matrixWorld).decompose(p, q, s);
-    p.divideScalar(src.hipHeight);
+    p.set(
+      (p.x - src.restPelvis.x) / src.hipHeight + src.ourPelvis.x,
+      p.y / src.hipHeight,
+      (p.z - src.restPelvis.z) / src.hipHeight + src.ourPelvis.z,
+    );
     const parent = PARENT.Body!;
     p.applyQuaternion(up.copy(world.get(parent)!).invert());
     p.toArray(body, 3 * k);

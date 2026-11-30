@@ -46,6 +46,14 @@ function bindRotations(root: THREE.Object3D): Map<string, THREE.Quaternion> {
   return out;
 }
 
+/** A bone's bind (rest) world position, by name: from the inverse of its inverse bind matrix. */
+function bindPlace(root: THREE.Object3D, name: string): THREE.Vector3 {
+  const skeleton = skinnedUnder(root)[0].skeleton;
+  const i = skeleton.bones.findIndex((b) => b.name === name);
+  if (i < 0) throw new Error(`no bone ${name}`);
+  return new THREE.Vector3().setFromMatrixPosition(skeleton.boneInverses[i].clone().invert());
+}
+
 /** The key times of a clip (all of a retargeted clip's tracks share them). */
 const keyTimes = (clip: THREE.AnimationClip): number[] => Array.from(clip.tracks[0].times);
 
@@ -148,6 +156,126 @@ function lowest(skin: Skin, at: Float32Array, names: readonly string[]): number 
 
 const IDENTITY = new THREE.Quaternion();
 
+const PACK = 'public/characters/Casual_Male.glb';
+
+/** A quaternion's turn, in radians: well conditioned near zero, where 2·acos(w) is not. */
+const turnOf = (q: THREE.Quaternion): number => 2 * Math.atan2(Math.hypot(q.x, q.y, q.z), Math.abs(q.w));
+
+/** How far apart two quaternions are, component by component, as the same turn (q and -q are one). */
+function apart(a: THREE.Quaternion, b: THREE.Quaternion): number {
+  const plus = Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.z - b.z), Math.abs(a.w - b.w));
+  const minus = Math.max(Math.abs(a.x + b.x), Math.abs(a.y + b.y), Math.abs(a.z + b.z), Math.abs(a.w + b.w));
+  return Math.min(plus, minus);
+}
+
+/** Uniform random turns from a seed (mulberry32, then Shoemake's method), so a failure replays. */
+function randomTurns(seed: number): () => THREE.Quaternion {
+  let state = seed >>> 0;
+  const next = (): number => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return () => {
+    const u = next(), a = 2 * Math.PI * next(), b = 2 * Math.PI * next();
+    return new THREE.Quaternion(Math.sqrt(1 - u) * Math.sin(a), Math.sqrt(1 - u) * Math.cos(a), Math.sqrt(u) * Math.sin(b), Math.sqrt(u) * Math.cos(b));
+  };
+}
+
+/**
+ * A clip without its scale tracks. The pack's are within 7e-5 of 1, and a bone whose frame is turned (rerolled) can't
+ * hold a scale that isn't the same on every axis, so the frame tests compare clips with none, on bones of scale 1.
+ */
+const unscaled = (clip: THREE.AnimationClip): THREE.AnimationClip =>
+  new THREE.AnimationClip(clip.name, clip.duration, clip.tracks.filter((t) => !t.name.endsWith('.scale')));
+
+/** Every bone of a loaded body given scale 1, for the clips `unscaled` makes. */
+function unitScales(scene: THREE.Object3D): void {
+  scene.traverse((o) => { if ((o as THREE.Bone).isBone) o.scale.set(1, 1, 1); });
+}
+
+/**
+ * The pack, every bone's own frame turned by a turn of its own: its world matrix becomes W·Q, its bind B·Q. Every bone
+ * stands where it stood and the mesh skins as it did; only the bones' axes differ, as another rig's would. The returned
+ * function turns a clip's tracks to match (a bone's local turn Q_parent⁻¹·q·Q, its position Q_parent⁻¹·p), so the
+ * clip's world motion is the pack's. The bones are given scale 1, the clips no scale tracks (unscaled).
+ */
+function reroll(scene: THREE.Object3D, turn: () => THREE.Quaternion): (clip: THREE.AnimationClip) => THREE.AnimationClip {
+  const bones: THREE.Bone[] = [];
+  scene.traverse((o) => { if ((o as THREE.Bone).isBone) bones.push(o as THREE.Bone); });
+  const turns = new Map<string, THREE.Quaternion>(bones.map((b) => [b.name, turn()]));
+  /** A bone's parent's turn, undone: identity under the armature, which is no bone. */
+  const unturnParent = (name: string): THREE.Quaternion => {
+    const parent = scene.getObjectByName(name)!.parent;
+    return (parent && turns.get(parent.name)?.clone().invert()) ?? new THREE.Quaternion();
+  };
+  for (const b of bones) {
+    const undo = unturnParent(b.name);
+    b.position.applyQuaternion(undo);
+    b.quaternion.premultiply(undo).multiply(turns.get(b.name)!);
+    b.scale.set(1, 1, 1);
+  }
+  for (const s of new Set(skinnedUnder(scene).map((m) => m.skeleton))) {
+    s.bones.forEach((b, i) => s.boneInverses[i].premultiply(new THREE.Matrix4().makeRotationFromQuaternion(turns.get(b.name)!.clone().invert())));
+  }
+  return (clip) => new THREE.AnimationClip(clip.name, clip.duration, unscaled(clip).tracks.map((t) => {
+    const { nodeName, propertyName } = THREE.PropertyBinding.parseTrackName(t.name);
+    const own = turns.get(nodeName);
+    if (!own) throw new Error(`a track for ${nodeName}, which is no bone`);
+    const undo = unturnParent(nodeName);
+    const values = Float32Array.from(t.values);
+    const q = new THREE.Quaternion(), p = new THREE.Vector3();
+    if (propertyName === 'quaternion') {
+      for (let k = 0; k < values.length; k += 4) q.fromArray(values, k).premultiply(undo).multiply(own).toArray(values, k);
+      return new THREE.QuaternionKeyframeTrack(t.name, t.times, values);
+    }
+    if (propertyName === 'position') {
+      for (let k = 0; k < values.length; k += 3) p.fromArray(values, k).applyQuaternion(undo).toArray(values, k);
+      return new THREE.VectorKeyframeTrack(t.name, t.times, values);
+    }
+    throw new Error(`a ${propertyName} track: only turns and positions are rerolled`);
+  }));
+}
+
+/**
+ * Turns a limb's rest (its bones' binds) on the pack: `names`, the first the pivot, by `degrees` about `axis` through
+ * the pivot's rest place. The bones' frames turn with their rest, so a clip's tracks, which are those frames, give the
+ * pack's world motion as they are (the mesh, turned the same way, would skin as the pack's does; no test uses it).
+ */
+function turnRest(scene: THREE.Object3D, names: readonly string[], axis: THREE.Vector3, degrees: number): void {
+  const s = skinnedUnder(scene)[0].skeleton;
+  if (skinnedUnder(scene).some((m) => m.skeleton !== s)) throw new Error('the pack is not on one skeleton');
+  const index = (name: string): number => {
+    const i = s.bones.findIndex((b) => b.name === name);
+    if (i < 0) throw new Error(`the pack has no bone ${name}`);
+    return i;
+  };
+  const pivot = bindPlace(scene, names[0]);
+  const turn = new THREE.Matrix4().makeTranslation(pivot)
+    .multiply(new THREE.Matrix4().makeRotationAxis(axis, THREE.MathUtils.degToRad(degrees)))
+    .multiply(new THREE.Matrix4().makeTranslation(pivot.clone().negate()));
+  const undo = turn.clone().invert();
+  for (const name of names) s.boneInverses[index(name)].multiply(undo); // each bind becomes turn·B
+}
+
+/**
+ * The pack in an A-pose: each upper arm's rest turned 40 degrees down at the shoulder, its forearm and fist with it,
+ * about the level axis square to the upper arm (turnRest).
+ */
+function aPose(scene: THREE.Object3D): void {
+  for (const side of ['L', 'R']) {
+    const along = bindPlace(scene, `LowerArm${side}`).sub(bindPlace(scene, `UpperArm${side}`)).normalize();
+    const axis = new THREE.Vector3().crossVectors(along, new THREE.Vector3(0, -1, 0)).normalize(); // along, turned toward down
+    turnRest(scene, [`UpperArm${side}`, `LowerArm${side}`, `Fist${side}`], axis, 40);
+  }
+}
+
+/** The eight limb joints, which align on their own (ruling R18), and the joints under them, which take their align. */
+const LIMBS = ['UpperArmL', 'LowerArmL', 'UpperArmR', 'LowerArmR', 'UpperLegL', 'LowerLegL', 'UpperLegR', 'LowerLegR'] as const;
+const UNDER_LIMBS: readonly (readonly [string, string])[] = [['FistL', 'LowerArmL'], ['FistR', 'LowerArmR'], ['FootL', 'LowerLegL'], ['FootR', 'LowerLegR']];
+
 test('normaliseRig keeps the rest mesh', async () => {
   const bram = await parseGlb(BRAM);
   const lod0 = lod(bram.scene, 'lod0'), all = skinnedUnder(bram.scene);
@@ -195,6 +323,12 @@ test('normaliseRig keeps the rest mesh', async () => {
 
 describe('one retarget of the pack, on Bram', () => {
   let pack: GLTF, anims: GLTF, rig: HumanRig, src: SourceRig, lod0: Skin;
+  /**
+   * More sources: the pack with bones of scale 1 (for clips without scale tracks), the pack with every bone's frame
+   * turned (reroll; `rolled` turns a clip to match), the pack in an A-pose (aPose), and Bram's own file.
+   */
+  let plainSrc: SourceRig, rolledSrc: SourceRig, aSrc: SourceRig, bramSrc: SourceRig;
+  let rolled: (clip: THREE.AnimationClip) => THREE.AnimationClip;
   /** Bram's lod0 at rest (just normalised, before any clip), and his bones' rest world positions. */
   let restAt: Float32Array, restBones: THREE.Vector3[];
   /**
@@ -241,6 +375,15 @@ describe('one retarget of the pack, on Bram', () => {
     motions = motionClips(anims.animations);
     for (const clip of anims.animations) clips.push({ label: clip.name, clip, ours: retargetClip(clip, src, PACK_MAP) });
     for (const [motion, clip] of motions) clips.push({ label: `motion ${motion}`, clip, ours: retargetClip(clip, src, PACK_MAP) });
+
+    const [plain, turned, aPosed, bramAgain] = await Promise.all([parseGlb(PACK), parseGlb(PACK), parseGlb(PACK), parseGlb(BRAM)]);
+    unitScales(plain.scene);
+    plainSrc = sourceRig(plain.scene, PACK_MAP, pack.scene);
+    rolled = reroll(turned.scene, randomTurns(20261130));
+    rolledSrc = sourceRig(turned.scene, PACK_MAP, pack.scene);
+    aPose(aPosed.scene);
+    aSrc = sourceRig(aPosed.scene, PACK_MAP, pack.scene);
+    bramSrc = sourceRig(bramAgain.scene, PACK_MAP, pack.scene);
   });
 
   test('retarget matches the pack\'s motion bone for bone', () => {
@@ -253,7 +396,11 @@ describe('one retarget of the pack, on Bram', () => {
     const joints = Object.keys(PACK_MAP);
     expect(joints.sort()).toEqual(HUMAN_JOINTS.filter((j) => !j.startsWith('PoleTarget')).sort());
     const theirs = new THREE.Quaternion(), ours = new THREE.Quaternion();
-    let worst = 0, at = '', checked = 0;
+    // The pelvis' rest on each side (ruling R19): the pack's bind, and the place a retargeted clip rests every body of
+    // ours at (src.ourPelvis across the ground, a hip height up), in Bram's hip heights.
+    const packPelvisRest = bindPlace(pack.scene, 'Body');
+    const bramPelvisRest = new THREE.Vector3(src.ourPelvis.x, 1, src.ourPelvis.z).multiplyScalar(rig.hipHeight);
+    let worst = 0, at = '', checked = 0, pelvisWorst = 0, pelvisAt = '';
     for (const { label, clip, ours: retargeted } of clips) {
       expect(retargeted.duration, label).toBeCloseTo(clip.duration, 6);
       for (const time of everyFifth(retargeted)) {
@@ -269,13 +416,136 @@ describe('one retarget of the pack, on Bram', () => {
           if (off > worst) [worst, at] = [off, `${label} ${joint} at ${time}`];
           checked++;
         }
-        // The pelvis is where the pack's is, in hip heights.
-        const pelvis = pack.scene.getObjectByName('Body')!.getWorldPosition(new THREE.Vector3()).multiplyScalar(rig.hipHeight / src.hipHeight);
-        expect(rig.bones.get('Body')!.getWorldPosition(new THREE.Vector3()).distanceTo(pelvis), `${label} at ${time}`).toBeLessThan(1e-4);
+        // The pelvis moves off its rest as the pack's moves off its own, in hip heights.
+        const theirMove = pack.scene.getObjectByName('Body')!.getWorldPosition(new THREE.Vector3()).sub(packPelvisRest).multiplyScalar(rig.hipHeight / src.hipHeight);
+        const ourMove = rig.bones.get('Body')!.getWorldPosition(new THREE.Vector3()).sub(bramPelvisRest);
+        const off = ourMove.distanceTo(theirMove);
+        if (off > pelvisWorst) [pelvisWorst, pelvisAt] = [off, `${label} at ${time}`];
       }
     }
     expect(checked).toBeGreaterThan(1000);
     expect(worst, `worst is ${at}`).toBeLessThan(1e-4); // radians
+    expect(pelvisWorst, `worst is ${pelvisAt}`).toBeLessThan(1e-4); // metres
+  });
+
+  test('a source\'s pelvis moves ours off its rest, wherever the source rests (ruling R19)', async () => {
+    // The pack's rest pelvis is where ours rests (src.ourPelvis is the pack's bind), and its height a hip height.
+    const rest = bindPlace(pack.scene, 'Body');
+    expect(src.hipHeight).toBeCloseTo(rest.y, 9);
+    expect([src.restPelvis.x, src.restPelvis.z]).toEqual([rest.x, rest.z]);
+    expect(src.ourPelvis.x).toBeCloseTo(rest.x / rest.y, 9);
+    expect(src.ourPelvis.z).toBeCloseTo(rest.z / rest.y, 9);
+    // The pack stepped 3 cm aside and 5 cm back, rest and motion both (every bind, and the root's track), gives the same
+    // Body.position track: what counts is the pelvis' move off the source's own rest.
+    const shift = new THREE.Vector3(0.03, 0, -0.05);
+    const stepped = await parseGlb(PACK);
+    const s = skinnedUnder(stepped.scene)[0].skeleton;
+    const back = new THREE.Matrix4().makeTranslation(shift.clone().negate());
+    s.boneInverses.forEach((inverse) => inverse.multiply(back)); // every bind: moved by the shift
+    const steppedSrc = sourceRig(stepped.scene, PACK_MAP, pack.scene);
+    expect(steppedSrc.restPelvis.z - src.restPelvis.z).toBeCloseTo(shift.z, 6);
+    for (const name of ['Walk', 'SitDown']) {
+      const clip = anims.animations.find((c) => c.name === name);
+      if (!clip) throw new Error(`anims.glb has no ${name}`);
+      const moved = new THREE.AnimationClip(name, clip.duration, clip.tracks.map((t) => {
+        if (t.name !== 'Bone.position') return t; // the root hangs from the armature, at the origin: its track is world
+        const values = Float32Array.from(t.values);
+        for (let k = 0; k < values.length; k += 3) for (let c = 0; c < 3; c++) values[k + c] += shift.getComponent(c);
+        return new THREE.VectorKeyframeTrack(t.name, t.times, values);
+      }));
+      const a = retargetClip(clip, src, PACK_MAP).tracks.find((t) => t.name === 'Body.position')!;
+      const b = retargetClip(moved, steppedSrc, PACK_MAP).tracks.find((t) => t.name === 'Body.position')!;
+      let worst = 0;
+      for (let k = 0; k < a.values.length; k++) worst = Math.max(worst, Math.abs(a.values[k] - b.values[k]));
+      expect(worst, `${name}, hip heights`).toBeLessThan(1e-5);
+    }
+  });
+
+  test('align: each limb its own, every other joint its parent\'s (ruling R18)', async () => {
+    // One more source, for the feet: the pack with its knees bent 20 degrees at rest, each shin and foot turned back.
+    const kneed = await parseGlb(PACK);
+    for (const side of ['L', 'R']) turnRest(kneed.scene, [`LowerLeg${side}`, `Foot${side}`], new THREE.Vector3(1, 0, 0), 20);
+    const kneeSrc = sourceRig(kneed.scene, PACK_MAP, pack.scene);
+    const sources: [string, SourceRig][] = [
+      ['the pack', src], ['the pack, every frame turned', rolledSrc], ['the pack in an A-pose', aSrc],
+      ['the pack, knees bent', kneeSrc], ['Bram', bramSrc],
+    ];
+    const underLimbs = new Set<string>([...LIMBS, ...UNDER_LIMBS.map(([joint]) => joint)]);
+    for (const [label, s] of sources) {
+      expect([...s.align.keys()].sort(), label).toEqual(Object.keys(PACK_MAP).sort());
+      for (const [joint, q] of s.align) {
+        if (underLimbs.has(joint)) continue;
+        expect(apart(q, IDENTITY), `${label}: ${joint}`).toBeLessThan(1e-6);
+      }
+      for (const [joint, parent] of UNDER_LIMBS) expect(apart(s.align.get(joint)!, s.align.get(parent)!), `${label}: ${joint}`).toBeLessThan(1e-6);
+    }
+    // The limbs' own are real ones, so a fist or a foot has a real align to take: the A-pose's upper arms 40 degrees
+    // down and its forearms near that (the forearm rests 4.4 degrees off the upper arm's line), the bent knees' shins 20.
+    for (const side of ['L', 'R']) {
+      expect(turnOf(aSrc.align.get(`UpperArm${side}`)!), side).toBeCloseTo(THREE.MathUtils.degToRad(40), 6);
+      expect(turnOf(aSrc.align.get(`LowerArm${side}`)!), side).toBeGreaterThan(THREE.MathUtils.degToRad(39));
+      expect(turnOf(kneeSrc.align.get(`LowerLeg${side}`)!), side).toBeGreaterThan(THREE.MathUtils.degToRad(19));
+      expect(apart(kneeSrc.align.get(`UpperLeg${side}`)!, IDENTITY), side).toBeLessThan(1e-6); // its knee stays where it was
+    }
+  });
+
+  test('the retarget is the same whichever way a source\'s bones are rolled', () => {
+    // The turned pack's frames are other than the pack's (its worldRest differs), yet its world motion is the pack's.
+    expect(Math.min(...Object.keys(PACK_MAP).map((j) => apart(rolledSrc.worldRest.get(j)!, plainSrc.worldRest.get(j)!)))).toBeGreaterThan(0.05);
+    let worst = 0, at = '', body = 0, bodyAt = '', checked = 0;
+    const ours = new THREE.Quaternion();
+    for (const name of ['Idle', 'Walk', 'SitDown']) {
+      const clip = anims.animations.find((c) => c.name === name);
+      if (!clip) throw new Error(`anims.glb has no ${name}`);
+      const plain = retargetClip(unscaled(clip), plainSrc, PACK_MAP);
+      const turned = retargetClip(rolled(clip), rolledSrc, PACK_MAP);
+      expect(keyTimes(turned), name).toEqual(keyTimes(plain));
+      for (const time of everyFifth(plain)) {
+        poseBram(plain, time);
+        const was = HUMAN_JOINTS.map((j) => rig.bones.get(j)!.getWorldQuaternion(new THREE.Quaternion()).normalize());
+        const wasBody = rig.bones.get('Body')!.position.clone();
+        poseBram(turned, time);
+        HUMAN_JOINTS.forEach((j, i) => {
+          const off = rig.bones.get(j)!.getWorldQuaternion(ours).normalize().angleTo(was[i]);
+          if (off > worst) [worst, at] = [off, `${name} ${j} at ${time}`];
+          checked++;
+        });
+        const off = rig.bones.get('Body')!.position.distanceTo(wasBody);
+        if (off > body) [body, bodyAt] = [off, `${name} at ${time}`];
+      }
+    }
+    expect(checked).toBeGreaterThan(500);
+    expect(worst, `worst is ${at}`).toBeLessThan(1e-4); // radians
+    expect(body, `worst is ${bodyAt}`).toBeLessThan(1e-4);
+  });
+
+  test('a source in an A-pose moves Bram\'s arms as the T-posed pack does', () => {
+    const idle = anims.animations.find((c) => c.name === 'Idle');
+    if (!idle) throw new Error('anims.glb has no Idle');
+    const ours = retargetClip(idle, aSrc, PACK_MAP);
+    const plain = packClip('Idle');
+    const restOf = (name: string): THREE.Vector3 => restBones[lod0.bones.findIndex((b) => b.name === name)];
+    const torso = rig.bones.get('Torso')!;
+    const at = (name: string): THREE.Vector3 => rig.bones.get(name)!.getWorldPosition(new THREE.Vector3());
+    const arms = (): THREE.Vector3[] => ['L', 'R'].flatMap((side) => [
+      at(`LowerArm${side}`).sub(at(`UpperArm${side}`)).normalize(), at(`Fist${side}`).sub(at(`LowerArm${side}`)).normalize()]);
+    let place = 0, placeAt = '', turn = 0, turnAt = '';
+    for (const time of keyTimes(ours)) {
+      poseBram(plain, time);
+      const want = arms();
+      poseBram(ours, time);
+      for (const side of ['L', 'R']) {
+        // Torso's rest frame is its place alone (the rest is translation only), so the rest place is the offset.
+        const off = torso.worldToLocal(at(`UpperArm${side}`)).distanceTo(restOf(`UpperArm${side}`).clone().sub(restOf('Torso')));
+        if (off > place) [place, placeAt] = [off, `UpperArm${side} at ${time}`];
+      }
+      arms().forEach((d, i) => {
+        const off = d.angleTo(want[i]);
+        if (off > turn) [turn, turnAt] = [off, `${['upper L', 'fore L', 'upper R', 'fore R'][i]} arm at ${time}`];
+      });
+    }
+    expect(place, `worst is ${placeAt}`).toBeLessThanOrEqual(0.005); // metres
+    expect(turn, `worst is ${turnAt}`).toBeLessThan(1e-3); // radians
   });
 
   test('align is identity for the pack', () => {
