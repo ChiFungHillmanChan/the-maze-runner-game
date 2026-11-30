@@ -4,7 +4,7 @@
 
 **Goal:** The box's password becomes a story of its own.
 - **The keypad.** Once the box is set at the trial, you can key a password into it at any time but night, until the exit night. Five letters, typed or tapped.
-- **The known password is wrong.** Keying the one the base knows (your initial, then `MICO`) plays a short scene: you say "Wait, why is the password wrong? It shouldn't be.", the bell rings, Ivo and Mara catch you, and that is ending 9.
+- **The known password is wrong.** Keying the one the base knows (your initial, then `MICO`) plays a short scene: you say "Wait, why isn't the password right? It should be.", the bell rings, Ivo and Mara catch you, and that is ending 9.
 - **Who has the false name?** Once ending 9 is in the book, a request card opens, with three clues to Mara's real name, Lena:
   - her Husk murmurs it at night;
   - an old rescue jacket on her step has it in the collar;
@@ -49,7 +49,7 @@
 - 10.3 (endings 5, 6 and 9; its "needs first" column is the intended path, which spec 8 says the game does not enforce);
 - 10.6 (ending 6 is never shown; shooting a person is never graphic; a notice at the start declares the content).
 
-The self-talk line is the owner's newer wording, "Wait, why is the password wrong? It shouldn't be.", in place of the spec's.
+The self-talk line is the spec's (section 8): "Wait, why isn't the password right? It should be."
 
 Roadmap: `docs/superpowers/plans/2026-11-30-forgotten-names-roadmap.md`. This stage builds on what came before:
 - **Stage 1:** the endings, `hasEnding`, `endingActions` (9 is ordinary; 5 and 6 are final), and `Game.reachEnding`.
@@ -466,7 +466,7 @@ export const KEY_PROMPT = 'Key a password into the box';
 export const KEY_VERB = 'Key';
 export const SHUT_TOAST = 'The box stays shut.';
 /** What you say to yourself when the known password fails (owner's wording). */
-export const SELF_TALK = "Wait, why is the password wrong? It shouldn't be.";
+export const SELF_TALK = "Wait, why isn't the password right? It should be.";
 export type KeyResult = 'right' | 'known' | 'wrong';
 /** A keyed code, trimmed and upper-cased: boxPassword(name) is right, knownPassword(name) is known, anything else wrong. */
 export function keyResult(code: string, name: string | null): KeyResult;
@@ -538,7 +538,7 @@ export function gunBoxBeat(): Beat; // 'gun.box'
     - after it, the use is never offered again by this beat.
   - **A wrong code:** `'ABCDE'` cues exactly `[{ kind: 'toast', text: 'The box stays shut.' }]`, and the use is back.
   - **The scenes:**
-    - `wrongCode`'s first line is `{ who: 'you', text: "Wait, why is the password wrong? It shouldn't be." }`;
+    - `wrongCode`'s first line is `{ who: 'you', text: "Wait, why isn't the password right? It should be." }`;
     - it has one `sound` cue, `'bell'`;
     - every speaker is `'you'` or in the scene's cast;
     - `gunTaken` has the prop cue `box` `'open'` and the sound `'chains'`;
