@@ -285,7 +285,7 @@ function drawRun(l: RunLayer, s: Scene, o: { reason?: PauseReason | null; hud?: 
   l.touchSource.show(controlsShown(l.touch, o.reason ?? null, l.journal.drawing));
   const use = o.use ?? null;
   const guide = o.hud && 'guide' in o.hud ? o.hud.guide ?? null : guideFor({
-    tp: s.tp, player: s.player, story: o.hud?.story ?? null, held: false, duties: null, runLine: null, flags: storyFlags(), touch: l.touch,
+    tp: s.tp, player: s.player, story: o.hud?.story ?? null, held: false, duties: null, runLine: null, flags: storyFlags(), touch: l.touch, pin: null,
   });
   const where = guide?.target ? whereText(guide.target, s.player, s.player.yaw) : null;
   const state = hudState(s, { prompt: use && promptText(use, s.run.pages, l.touch), guide, where, ...o.hud });
@@ -496,7 +496,7 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
       spot: (at) => stationSpot(at === 'bed' ? 'bed1' : at, s.tp.day, GALLERY_SEED, 0),
     };
     const guide = guideFor({
-      tp: s.tp, player: s.player, story: null, held: false, runLine: null, flags: storyFlags(), touch: l.touch,
+      tp: s.tp, player: s.player, story: null, held: false, runLine: null, flags: storyFlags(), touch: l.touch, pin: null,
       duties: { duty: 'woodcutter', label: task.title, known: true, done: false, runDay: false, task, start: null, board: stationSpot('board', s.tp.day, GALLERY_SEED, 0) },
     });
     drawRun(l, s, { hud: { guide, where: guide.target && whereText(guide.target, s.player, s.player.yaw), task: panel } });

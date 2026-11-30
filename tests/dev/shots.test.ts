@@ -1697,7 +1697,7 @@ describe("the guide's views: the Today card and its footprint trail by day in th
     const spot = (at: StepAt) => stationSpot(at === 'bed' ? 'bed1' : at, tp.day, BENCH_SEED, people.felled);
     const { eye } = woodEye(tp.day, BENCH_SEED, people.felled);
     const g = guideFor({
-      tp, player: eye, story: null, held: false, runLine: null, flags: {}, touch: false,
+      tp, player: eye, story: null, held: false, runLine: null, flags: {}, touch: false, pin: null,
       duties: {
         duty: null, label: null, known: false, done: false, runDay: false, start: null, board: spot('board'),
         task: {
@@ -1734,7 +1734,7 @@ describe("the guide's views: the Today card and its footprint trail by day in th
     const cell = worldToCell(v!.x, v!.z);
     expect(cell).toBeGreaterThanOrEqual(0);
     expect(isYard(cell)).toBe(false);
-    const g = guideFor({ tp, player: v!, story: null, held: false, duties: null, runLine: null, flags: {}, touch: false });
+    const g = guideFor({ tp, player: v!, story: null, held: false, duties: null, runLine: null, flags: {}, touch: false, pin: null });
     expect({ source: g.source, title: g.title, label: g.target?.label }).toEqual({ source: 'home', title: 'Get back inside', label: GATE_NAMES[v!.gate] });
     expect(apart(v!.yaw, yawToward(v!.x, v!.z, g.target!.x, g.target!.z))).toBeLessThan(Math.PI / 8);
     const path = guidePath(v!, g.target!, walls);

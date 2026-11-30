@@ -15,7 +15,7 @@ import type { PeopleSave, PeopleState } from '../people/state';
 import type { TaskRun } from '../people/tasks';
 import type { GuidePoint, GuideTrail } from '../render/guideTrail';
 import type { StoryHud } from '../story/beat';
-import { EMPTY_TAB, type MissionsTabView } from '../story/missionBoard';
+import { EMPTY_TAB, pinLine, pinnedCard, pinTarget, type MissionBoardView, type MissionsTabView } from '../story/missionBoard';
 import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
 import { DialoguePanel } from '../ui/dialogue';
 import { EndingCard } from '../ui/endingCard';
@@ -24,6 +24,7 @@ import { Hud, hudDay } from '../ui/hud';
 import { Journal } from '../ui/journal';
 import { penRefusal, type SketchArgs } from '../ui/mapSketch';
 import { MiniMap, miniMapShown } from '../ui/miniMap';
+import { MissionBoardPanel } from '../ui/missionBoard';
 import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
 import { peopleRows, type PeopleRow } from '../ui/peopleTab';
 import { TaskHud } from '../ui/taskHud';
@@ -149,8 +150,19 @@ export function livingRows(rows: readonly PeopleRow[], people: PeopleSave): Peop
 /** What the story gives the UI each step: see GameUi.storyView. */
 export interface StoryView {
   hud: StoryHud | null;
+  /** The mission board as it stands (StorySystem.boardView, with no Today or Tonight lines): the HUD pin reads it. */
+  board: MissionBoardView;
   missions: MissionsTabView;
   overheard: readonly string[];
+}
+
+/** A board with nothing on it: the story view's until the story's first step. */
+export const EMPTY_BOARD: MissionBoardView = { warnings: [], main: null, requests: [], more: [], today: null, tonight: null, pinned: null };
+
+/** The HUD pin's line (Hud's `pin`): the pinned card's stars and title, and where it is. */
+export interface HudPin {
+  text: string;
+  where: string | null;
 }
 
 /** The parts of a run the in-game UI reads. They live as long as the run does. */
@@ -184,6 +196,8 @@ export class GameUi {
   readonly exitPanel: ExitPanel;
   /** The Chart House board, read where it hangs: it holds neither the player nor the clock. */
   readonly board: ChartBoardPanel;
+  /** The mission board, read at the duty board (spec 9.8): Game holds the run under it and frees the mouse while it is open. */
+  readonly missionBoard: MissionBoardPanel;
   /** A conversation's lines and replies. */
   readonly dialogue: DialoguePanel;
   /** Each person's name over their head. */
@@ -199,7 +213,7 @@ export class GameUi {
   /** What E or Use would do this frame; the HUD prompt and the Use button follow it. */
   use: UseTarget | null = null;
   /** What the story shows the player, set by the story system each step: the HUD's lines, the Missions tab and Overheard. */
-  storyView: StoryView = { hud: null, missions: EMPTY_TAB, overheard: [] };
+  storyView: StoryView = { hud: null, board: EMPTY_BOARD, missions: EMPTY_TAB, overheard: [] };
   /** True while the story holds the night (the final run): the clock stands still, so the HUD shows no countdown. */
   clockHeld = false;
   /** Today's duty line under the day, or null (DutySystem sets it). */
@@ -252,6 +266,7 @@ export class GameUi {
   /** What the guide was last worked out from that makes it due at once when it changes: a task's count, the story's lines. */
   private readonly guideKey = {
     run: null as TaskRun | null, step: -1, progress: -1, carrying: false, objective: null as string | null, target: null as string | null, touch: false,
+    pin: null as string | null,
   };
   /** The trail's path now (null for none), its length from its second point on, and what it was laid for. */
   private path: GuidePoint[] | null = null;
@@ -265,6 +280,8 @@ export class GameUi {
   private inMaze = false;
   /** The where line as last made, and what it was made from, so an unchanged one is not made again. */
   private readonly whereShown = { label: '', arrow: -2, metres: -2, text: null as string | null };
+  /** The HUD pin as last made, and what it was made from, likewise. */
+  private readonly pinShown = { id: '', label: null as string | null, arrow: -2, metres: -2, pin: null as HudPin | null };
 
   constructor(uiRoot: HTMLElement, private readonly r: UiRun, onEscape: () => void, onWrongCode: () => void) {
     const doc = uiRoot.ownerDocument;
@@ -276,6 +293,7 @@ export class GameUi {
     this.miniMap = new MiniMap(this.root, this.tapMiniMap);
     this.taskHud = new TaskHud(this.root);
     this.board = new ChartBoardPanel(this.root);
+    this.missionBoard = new MissionBoardPanel(this.root);
     this.journal = new Journal(this.root);
     this.pageOverlay = new PageOverlay(this.root);
     this.exitPanel = new ExitPanel(this.root, new ExitPanelModel(r.world.code), onEscape, onWrongCode);
@@ -446,6 +464,7 @@ export class GameUi {
       guide,
       where,
       task: task ? this.taskHud.state : null,
+      pin: this.hudPin(guide),
     });
     this.toasts.length = 0;
     this.touchSource.setUse(useLabel(this.use, run.pages));
@@ -454,14 +473,16 @@ export class GameUi {
 
   /**
    * The guide, worked out afresh GUIDE_TICK s after the last time, or at once when what the card counts or quotes has
-   * changed: the task running, its step, count or load, the story's objective or the place it points at, touch mode, and
-   * on a run day the run line it shows. Else the last one, so nothing is made on most frames.
+   * changed: the task running, its step, count or load, the story's objective or the place it points at, touch mode, the
+   * board's pin, and on a run day the run line it shows. Else the last one, so nothing is made on most frames.
    */
   private stepGuide(tp: TimePoint, dt: number): Guide {
     const { player, people, run } = this.r, story = this.storyView.hud, k = this.guideKey;
     const task = this.r.duties?.runner.run ?? null, objective = story?.objective ?? null, target = story?.target?.label ?? null;
+    const pin = this.storyView.board.pinned;
     this.guideIn -= dt;
     const due = this.guide === null || this.guideIn <= 0 || task !== k.run || objective !== k.objective || target !== k.target || this.touch !== k.touch
+      || pin !== k.pin
       || (task !== null && (task.stepIndex !== k.step || task.progress !== k.progress || task.carrying !== k.carrying))
       || (this.guide.source === 'run' && this.guide.steps[0]?.text !== this.runLine);
     if (!due) return this.guide!;
@@ -473,9 +494,10 @@ export class GameUi {
     k.objective = objective;
     k.target = target;
     k.touch = this.touch;
+    k.pin = pin;
     return (this.guide = guideFor({
       tp, player, story, held: this.clockHeld || run.gatesHeld === true, duties: this.r.duties?.guideView(tp, player) ?? null,
-      runLine: this.runLine, flags: people.story.flags, touch: this.touch,
+      runLine: this.runLine, flags: people.story.flags, touch: this.touch, pin,
     }));
   }
 
@@ -538,6 +560,24 @@ export class GameUi {
     return (w.text = whereText(t, player, player.yaw, m));
   }
 
+  /**
+   * The HUD pin (spec 9.8): the pinned card's line (pinLine) and the where line to its place (pinTarget), as the crow
+   * flies; none while the Today card already speaks for that mission, or with no card pinned. Made again only when the
+   * card, its place's arrow or its metres change.
+   */
+  private hudPin(g: Guide): HudPin | null {
+    const card = pinnedCard(this.storyView.board);
+    if (card === null || g.mission === card.id) return null;
+    const t = pinTarget(card, this.storyView.hud?.target), { player } = this.r, p = this.pinShown;
+    const dx = t === null ? 0 : t.x - player.x, dz = t === null ? 0 : t.z - player.z;
+    const metres = t === null ? -1 : whereMetres(Math.sqrt(dx * dx + dz * dz)) ?? -1;
+    const arrow = t === null || metres < 0 ? -1 : arrowIndex(t, player, player.yaw);
+    const label = t?.label ?? null, text = pinLine(card);
+    if (p.pin !== null && p.id === card.id && p.pin.text === text && p.label === label && p.arrow === arrow && p.metres === metres) return p.pin;
+    Object.assign(p, { id: card.id, label, arrow, metres });
+    return (p.pin = { text, where: t === null ? null : whereText(t, player, player.yaw) });
+  }
+
   /** The prompt for what the player could interact with. */
   promptFor(t: UseTarget): string {
     return promptText(t, this.r.run.pages, this.touch);
@@ -578,6 +618,7 @@ export class GameUi {
     this.pageOverlay.close();
     this.exitPanel.close();
     this.board.close();
+    this.missionBoard.close();
     this.journal.close();
   }
 

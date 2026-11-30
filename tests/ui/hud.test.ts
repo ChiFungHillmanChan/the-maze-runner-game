@@ -124,7 +124,7 @@ const classes = (e: El): string[] => e.kids.map((k) => k.className);
 
 /** A guide of one step now, as the story's objective gives it. */
 const nowGuide = (text: string, title = 'The rescue'): Guide =>
-  ({ title, label: 'Now', steps: [{ text, state: 'now' }], how: null, target: null, source: 'story' });
+  ({ title, label: 'Now', steps: [{ text, state: 'now' }], how: null, target: null, source: 'story', mission: null });
 
 /** The text of the card's step rows that show. */
 const stepsShown = (root: El): string[] =>

@@ -18,6 +18,7 @@ import type { NightFlow } from '../../src/game/nightFlow';
 import { PeopleSystem, type PeopleHost, type TalkPanel } from '../../src/game/people';
 import { newPlayer } from '../../src/game/player';
 import { StorySystem, burnHideAt, mergeProps } from '../../src/game/story';
+import type { StoryView } from '../../src/game/gameUi';
 import type { StoryParts } from '../../src/game/storyHost';
 import type { StepFrame } from '../../src/game/system';
 import { boardView, type BoardView } from '../../src/people/board';
@@ -34,7 +35,8 @@ import { makeAct1Beats } from '../../src/story/beats/act1';
 import { makeFireBeats } from '../../src/story/beats/fire';
 import { makeOpeningBeats } from '../../src/story/beats/opening';
 import { makeRescueBeats } from '../../src/story/beats/rescue';
-import { F, mission, type SceneId } from '../../src/story/ids';
+import { F, MISSION_IDS, mission, type SceneId } from '../../src/story/ids';
+import { missionsTab } from '../../src/story/missionBoard';
 import { rescueOutcome } from '../../src/story/missions';
 import { suggestName } from '../../src/story/names';
 import { sceneMayStart, type SceneCall, type SceneFrame } from '../../src/story/scene';
@@ -214,7 +216,7 @@ function rig(o: RigOptions = {}) {
   const parts = {
     seed: SEED, world: WORLD, clock, run, player, people: crowd, runner, runnerSys, night, doors,
     ui, audio: { story: vi.fn() }, cutscene: real ?? cutscene, kit, props, names, touch: () => false, writeFinal: vi.fn(), endRun: vi.fn(),
-    rewriteStart: vi.fn(), takePage: vi.fn(),
+    rewriteStart: vi.fn(), takePage: vi.fn(), book: () => ({}),
   } as unknown as StoryParts;
   const system = (built.system = new StorySystem(parts, story, o.beats));
   const frame = (dt: number, jumped: boolean): StepFrame =>
@@ -933,4 +935,31 @@ test("a talk the story cues that cannot open is logged with the person's id, and
   r.step();
   expect(r.crowd.talkingTo).toBe('mara');
   expect(warn).toHaveBeenCalledOnce();
+});
+
+test('each step gives the UI the board (stage 2, Task 9): the warnings up, the pin while its mission is open, and the tab from the board', () => {
+  const people = livePeople(newPeople());
+  for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('whisper') + 1)) setFlag(people, mission(id), 1); // ready and code open
+  const story = newStory();
+  story.outRow = 1; // last night out
+  const r = rig({ beats: [], people, story });
+  const view = () => r.ui.storyView as StoryView;
+  r.step();
+  expect(view().board.warnings.map((c) => c.id)).toEqual(['rest']);
+  expect([view().board.main?.id, view().board.pinned]).toEqual(['ready', 'ready']);
+  expect(view().missions).toEqual(missionsTab(view().board, people.story.flags));
+  r.system.pin('code');
+  expect(story.pin).toBe('code');
+  r.step();
+  expect(view().board.pinned).toBe('code');
+  expect(view().missions).toEqual(missionsTab(view().board, people.story.flags));
+  expect(view().missions.pinned).toBe('code');
+  // Done: no longer on the board, so the pin comes off at the next step, and the main card is pinned again.
+  setFlag(people, mission('code'), 2);
+  r.step();
+  expect(story.pin).toBeNull();
+  expect(view().board.pinned).toBe('ready');
+  // boardView passes the Today and Tonight lines through.
+  const board = r.system.boardView('Today: Farming with Bram.', 'Night 2 (tonight): zone A moves.');
+  expect([board.today, board.tonight, board.main?.id]).toEqual(['Today: Farming with Bram.', 'Night 2 (tonight): zone A moves.', 'ready']);
 });

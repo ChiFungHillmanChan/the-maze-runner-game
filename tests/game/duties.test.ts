@@ -27,6 +27,8 @@ const spot = (id: StationId, day = 1, felled = 0) => stationSpot(id, day, 1, fel
 function rig(day = 1, poses: NpcPose[] = []) {
   const people = livePeople(newPeople()); // field1 ripe, field2 sown, field3 tilled, field4 bare
   const toasts: string[] = [];
+  /** The Today line of each mission board the duty board opened (DutyHost.openBoard). */
+  const boards: string[] = [];
   const panels: (TaskPanelState | null)[] = [];
   let line: string | null = null;
   const cuts: [NpcId, number, number][] = [];
@@ -36,7 +38,7 @@ function rig(day = 1, poses: NpcPose[] = []) {
   let journal = false;
   const host: DutyHost = {
     seed: 1, scene, people, crowd, panel: { show: (s) => void panels.push(s) },
-    dutyLine: (text) => void (line = text), notify: (text) => void toasts.push(text), audio: {
+    dutyLine: (text) => void (line = text), notify: (text) => void toasts.push(text), openBoard: (today) => void boards.push(today), audio: {
       footstep: () => {}, pickup: () => {}, tool: (kind, p) => void tools.push([kind, { x: p.x, z: p.z }]),
     },
     journalOpen: () => journal,
@@ -98,7 +100,7 @@ function rig(day = 1, poses: NpcPose[] = []) {
   };
   /** Opens (true) or closes the journal, as the player's J would. */
   const setJournal = (open: boolean) => void (journal = open);
-  return { sys, people, toasts, panels, crowd, cuts, tools, scene, player, stand, frame, beat, work, setJournal, line: () => line, tp: () => tp };
+  return { sys, people, toasts, boards, panels, crowd, cuts, tools, scene, player, stand, frame, beat, work, setJournal, line: () => line, tp: () => tp };
 }
 
 describe('DutySystem (game/duties)', () => {
@@ -138,7 +140,7 @@ describe('DutySystem (game/duties)', () => {
     expect(r.crowd.dutyNpc).toBe('bram'); // the people hear who today's duty is with (TalkCtx.dutyToday)
     expect(r.line()).toBeNull(); // nothing on the HUD until the board is read
     r.frame({ interact: true }, 'board');
-    expect(r.toasts).toEqual(['Today: Farming with Bram.']);
+    expect(r.boards).toEqual(['Today: Farming with Bram.']);
     expect(r.line()).toBe('Duty: Farming with Bram');
     // Field 4 is bare: till it, a press on every beat.
     r.stand('bed4');
@@ -157,8 +159,8 @@ describe('DutySystem (game/duties)', () => {
     const two = rig(2);
     two.stand('board');
     two.frame({ interact: true }, 'board');
-    expect(two.toasts).toHaveLength(1);
-    expect(two.toasts[0]).toMatch(/^Today: (Woodcutting with Bram|Cooking with Tamsin|Healing with Juno|Building with Ewan|Herding with Fen)\.$/);
+    expect(two.boards).toHaveLength(1);
+    expect(two.boards[0]).toMatch(/^Today: (Woodcutting with Bram|Cooking with Tamsin|Healing with Juno|Building with Ewan|Herding with Fen)\.$/);
     expect(two.crowd.dutyNpc).not.toBeNull();
   });
 
@@ -172,7 +174,7 @@ describe('DutySystem (game/duties)', () => {
     r.stand('board');
     r.frame({ interact: true }, 'board');
     expect(asked).toContain(1);
-    expect(r.toasts).toEqual(['Runners run. Your zone is on the Chart House board.']);
+    expect(r.boards).toEqual(['Runners run. Your zone is on the Chart House board.']);
     expect(r.line()).toBeNull();
     expect(r.crowd.dutyNpc).toBeNull(); // nobody's duty is worked with the player today
     // The stations still offer work, and a task done still says so, but the HUD names no duty.
@@ -190,8 +192,25 @@ describe('DutySystem (game/duties)', () => {
     const plain = rig(1);
     plain.stand('board');
     plain.frame({ interact: true }, 'board');
-    expect(plain.toasts).toEqual(['Today: Farming with Bram.']);
+    expect(plain.boards).toEqual(['Today: Farming with Bram.']);
     expect(plain.crowd.dutyNpc).toBe('bram');
+  });
+
+  test("Use on the duty board opens the mission board on today's line (stage 2, Task 9): the duty is known, and nothing is toasted", () => {
+    const r = rig(1);
+    r.stand('board');
+    r.frame({ interact: true }, 'board');
+    expect(r.boards).toEqual(['Today: Farming with Bram.']);
+    expect(r.sys.guideView(r.tp(), r.player).known).toBe(true);
+    expect(r.line()).toBe('Duty: Farming with Bram');
+    expect(r.toasts).toEqual([]);
+    // On a day the player runs: the runner board line, and still no toast.
+    const run = rig(1);
+    run.sys.runsToday = () => true;
+    run.stand('board');
+    run.frame({ interact: true }, 'board');
+    expect(run.boards).toEqual(['Runners run. Your zone is on the Chart House board.']);
+    expect(run.toasts).toEqual([]);
   });
 
   test('E and a held Use count only on frames whose target is the task anchor', () => {

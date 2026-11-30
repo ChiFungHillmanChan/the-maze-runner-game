@@ -135,6 +135,8 @@ export interface DutyHost {
   dutyLine(text: string | null): void;
   /** A toast on the next HUD update. */
   notify(text: string): void;
+  /** The duty board read: the mission board opens (spec 9.8), with `today`, what the duty board says today, as its Today line. */
+  openBoard(today: string): void;
   readonly audio: Pick<AudioEngine, 'footstep' | 'pickup' | 'tool'>;
   /** The journal is open: no work is offered or counted until it closes (a task waits). */
   journalOpen(): boolean;
@@ -208,7 +210,7 @@ export class DutySystem implements RunSystem {
   }
 
   /**
-   * The board says today's duty; a station with work starts its task (refused, consuming nothing, without the stores
+   * The board opens the mission board on today's duty (host.openBoard); a station with work starts its task (refused, consuming nothing, without the stores
    * it needs), a bandage for whoever lies hurt. The task's own target takes the press here so nobody else acts on it;
    * step() counts it.
    */
@@ -217,7 +219,7 @@ export class DutySystem implements RunSystem {
     if (t.kind === 'board') {
       const duty = this.dutyOn(day);
       if (duty) this.knownOn = day;
-      this.host.notify(this.runsToday(day) ? RUNNER_BOARD : boardText(duty));
+      this.host.openBoard(this.runsToday(day) ? RUNNER_BOARD : boardText(duty));
       return true;
     }
     if (t.kind === 'task') return true;

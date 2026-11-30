@@ -34,13 +34,16 @@ import { makeTextures } from '../render/textures';
 import type { Ending, PropView, StoryRules } from '../story/beat';
 import type { EndingsBook, ReachedEnding } from '../story/book';
 import type { EndingNo } from '../story/endings';
+import type { MissionId } from '../story/ids';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
+import { boardLines } from '../ui/chartBoard';
 import { debugRequested } from '../ui/controls';
 import { endingCardView } from '../ui/endingView';
 import { CutsceneOverlay, letterboxPx, type OverlayFrame } from '../ui/cutscene';
 import { DebugOverlay, FrameStats } from '../ui/debug';
 import { hudDay } from '../ui/hud';
 import type { RunSummary } from '../ui/menus';
+import { boardHeading } from '../ui/missionBoard';
 import { NameEntry } from '../ui/nameEntry';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
@@ -392,7 +395,7 @@ export class Game {
       const notify = (text: string): void => this.ui.notify(text), journalOpen = (): boolean => this.ui.journal.isOpen;
       this.duties = new DutySystem({
         seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, panel: this.ui.taskHud,
-        dutyLine: (text) => (this.ui.duty = text), notify, audio: this.audio, journalOpen,
+        dutyLine: (text) => (this.ui.duty = text), notify, audio: this.audio, journalOpen, openBoard: (today) => this.openMissionBoard(today),
       });
       // A day the player runs has no board duty. Set before the first step: the duties work a day's duty out once.
       this.duties.runsToday = (day) => runnerStatusOn(this.runner, day) !== 'none';
@@ -428,8 +431,15 @@ export class Game {
         props: { apply: showProps, dispose: () => storyProps.dispose() },
         names: this.namePrompt(), touch: () => this.control.touch, writeFinal: (spot) => this.writeFinal(spot),
         endRun: (e) => this.endRun(e), rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
+        book: () => opts.hooks.book(),
       }, this.story);
       this.systems.push(this.storySystem);
+      // The mission board's pins, and the Missions tab's, go to the story block; its Close button takes the mouse back
+      // in that click (a refusal lands on "Click to resume", as a lost lock does). E and Esc are update's.
+      const pin = (id: MissionId): void => this.storySystem.pin(id);
+      this.ui.missionBoard.onPin = pin;
+      this.ui.journal.onPin = pin;
+      this.ui.missionBoard.onClose = () => this.control.requestLock();
 
       // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
       // mouse back when the pen is done).
@@ -640,6 +650,13 @@ export class Game {
     const input = this.input.poll(); // polled while paused too, so nothing queues up for the resume
     this.frameInput = input;
     if (this.opts.settings.invertY) input.lookDY = -input.lookDY;
+    // E or Esc (Use or Pause in touch mode) puts the mission board away, as Done and M end the map pen, and takes the
+    // mouse back: the board holds the run, so this is heard paused, and the press goes no further.
+    if (this.ui.missionBoard.isOpen && (input.interact || input.pause)) {
+      this.ui.missionBoard.close();
+      this.control.requestLock();
+      input.interact = input.pause = false;
+    }
     // In touch mode Pause (or Esc) lets go, as Esc frees the pointer lock on a desktop; the next frame pauses. Not in a
     // scene, where Esc held is the skip.
     if (pauseKeyLetsGo(this.control.touch, paused) && input.pause) this.control.disengage('pause');
@@ -682,7 +699,7 @@ export class Game {
     if (input.lantern) night.toggleLantern(tp.phase);
     // The run systems' use targets (RunSystem.anchors) are weighed with the built-in ones.
     // No prompt over the Chart House board or the journal, which hide the world: nothing is offered under them.
-    const covered = this.ui.board.isOpen || this.ui.journal.isOpen;
+    const covered = this.ui.board.isOpen || this.ui.missionBoard.isOpen || this.ui.journal.isOpen;
     const anchors = this.systems.flatMap((s) => s.anchors?.(tp) ?? []);
     const target = hidden || busy || covered ? null : findInteraction(this.player, this.world, this.run, tp, anchors, rules);
     // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
@@ -695,7 +712,8 @@ export class Game {
       this.ui.use = target;
       if (target && input.interact) {
         this.interact(target, f);
-        if (this.ui.board.isOpen) this.ui.use = null; // the E that read the board: no prompt on the sheet it just opened
+        // the E that read a board: no prompt on the sheet it just opened
+        if (this.ui.board.isOpen || this.ui.missionBoard.isOpen) this.ui.use = null;
       }
     }
     if (this.doors.escaping) return;
@@ -764,10 +782,28 @@ export class Game {
     this.handBack.style.opacity = String(Math.min(1, Math.max(0, level)));
   }
 
-  /** The session's hooks as RunControl reads them: the ending card holds the run as a session menu does (Review Focus 5). */
+  /**
+   * The session's hooks as RunControl reads them: the ending card and the mission board hold the run as a session menu
+   * does (stage 1's and stage 2's Review Focus 5).
+   */
   private controlHooks(): GameHooks {
     const hooks = this.opts.hooks;
-    return { ...hooks, menuOpen: () => hooks.menuOpen() || this.ui.endingCard.isOpen };
+    return { ...hooks, menuOpen: () => hooks.menuOpen() || this.ui.endingCard.isOpen || this.ui.missionBoard.isOpen };
+  }
+
+  /**
+   * The duty board read (DutyHost.openBoard): the mission board opens over the run on the story's board (StorySystem
+   * boardView) with `today`, what the duty board says, and tonight's first two lines from the Chart House board, under
+   * the day and the gates (boardHeading). The journal and the Chart House board are put away first; the mouse is freed
+   * so Pin and Close can be clicked, and the run is held under it (controlHooks).
+   */
+  private openMissionBoard(today: string): void {
+    const tp = this.clock.timePoint();
+    const tonight = boardLines(this.runnerSystem.knowledge(tp).board, tp, this.world).slice(0, 2).join(' ');
+    this.ui.journal.close();
+    this.ui.board.close();
+    this.ui.missionBoard.open(this.storySystem.boardView(today, tonight), boardHeading(tp));
+    this.control.freeLock();
   }
 
   /** What a scene waits for (sceneMayStart): a talk, a menu or overlay, the blackout, a hiding spot, a hidden tab. */
@@ -776,7 +812,7 @@ export class Game {
     return {
       talking: this.systems.some((s) => s.holding?.() ?? false),
       menuOpen: this.opts.hooks.menuOpen() || ui.endingCard.isOpen || ui.journal.isOpen || ui.pageOverlay.isOpen || ui.exitPanel.isOpen
-        || ui.board.isOpen,
+        || ui.board.isOpen || ui.missionBoard.isOpen,
       blackout: ui.blackout.active,
       hidden: this.night.hiddenIn >= 0,
       tabHidden: this.view.renderer.domElement.ownerDocument.hidden === true,

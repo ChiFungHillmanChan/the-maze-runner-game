@@ -22,12 +22,13 @@ import { becomeRunner, grantForecast } from '../../src/people/runner';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { hasFlag, setFlag } from '../../src/people/state';
 import type { Beat, Ending, PropView, StoryInput, StoryRules } from '../../src/story/beat';
-import { mission, type MissionId } from '../../src/story/ids';
+import { MISSION_IDS, mission, type MissionId } from '../../src/story/ids';
 import { newStory } from '../../src/story/state';
 import type { EndingsBook, ReachedEnding } from '../../src/story/book';
 import type { EndingNo } from '../../src/story/endings';
 import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
+import { boardHeading } from '../../src/ui/missionBoard';
 import { SIDE_UNIT, anchorOf, cellCenter, worldToCell } from '../../src/core/grid';
 import { BASE_PROPS, BEDROLL_ANCHOR, toWorld } from '../../src/core/baseLayout';
 import type { ExitProp } from '../../src/render/props';
@@ -118,9 +119,29 @@ const fakes = vi.hoisted(() => {
       this.done?.();
     }
   }
+  /** The mission board's panel (ui/missionBoard): the view and heading it was last opened on, and its two buttons. */
+  class MissionBoard {
+    isOpen = false;
+    view: { today: string | null; tonight: string | null; pinned: string | null; main: { id: string } | null; more: { id: string }[] } | null = null;
+    heading = '';
+    onPin: (id: string) => void = () => {};
+    onClose: () => void = () => {};
+    open(view: MissionBoard['view'], heading: string): void {
+      Object.assign(this, { isOpen: true, view, heading });
+    }
+    close(): void {
+      this.isOpen = false;
+    }
+    /** A click on Close: hidden, then onClose. */
+    clickClose(): void {
+      this.close();
+      this.onClose();
+    }
+  }
   class Ui {
     static last: Ui;
     readonly endingCard = new Card();
+    readonly missionBoard = new MissionBoard();
     readonly dialogue = new Panel();
     readonly board = new Board();
     readonly blackout = new Blackout();
@@ -128,6 +149,7 @@ const fakes = vi.hoisted(() => {
     readonly journal = {
       isOpen: false, drawing: false, marks: [] as number[][], tab: 'map', setMarks() {}, onMarksChanged: (_s: unknown) => {}, close() {},
       onPenDone: (_h: unknown) => {},
+      onPin: (_id: unknown) => {},
       /** Each book the Endings tab was given. */
       books: [] as unknown[],
       setEndings(book: unknown): void {
@@ -221,8 +243,9 @@ const fakes = vi.hoisted(() => {
     touch = false;
     /** What Game gave it to read (ControlHost). */
     readonly host: { drawGate?: (now: number) => boolean; hooks: { menuOpen(): boolean } };
-    /** How often the run asked for the pointer lock. */
+    /** How often the run asked for the pointer lock, and how often it freed the mouse. */
     locks = 0;
+    frees = 0;
     constructor(host: { drawGate?: (now: number) => boolean; hooks: { menuOpen(): boolean } }) {
       this.host = host;
       Control.last = this;
@@ -235,7 +258,9 @@ const fakes = vi.hoisted(() => {
     drawDue(now: number): boolean {
       return this.due(now);
     }
-    freeLock(): void {}
+    freeLock(): void {
+      this.frees++;
+    }
     requestLock(): void {
       this.locks++;
     }
@@ -1127,10 +1152,11 @@ describe('the run follows the GraphicsController', () => {
 
 describe('Phase 3 wired in: the map, the board and the runner days', () => {
   const runnerOf = (g: Game): RunnerSystem => g.runnerSystem;
-  /** What the duty board says when read (DutySystem.use): the last toast. */
-  const readDutyBoard = (r: ReturnType<typeof rig>): string | undefined => {
+  /** What the duty board says when read (DutySystem.use): the Today line of the mission board it opens, put away again. */
+  const readDutyBoard = (r: ReturnType<typeof rig>): string | null | undefined => {
     r.game.duties.use({ kind: 'board' }, { tp: r.game.clock.timePoint() } as StepFrame);
-    return r.ui.toasts.at(-1);
+    r.ui.missionBoard.close();
+    return r.ui.missionBoard.view?.today;
   };
   const RUNNER_BOARD = 'Runners run. Your zone is on the Chart House board.';
 
@@ -1290,9 +1316,10 @@ describe('the story wired in (Task 12)', () => {
     for (let i = 0; i < 30; i++) r.tick();
     expect(g.cutscene.filming()).toBe(false); // nothing of the opening plays again
     expect(g.people.story.act).toBe(1); // no runner, whatever is marked past the gap
-    const view = r.ui.storyView as { missions: { id: MissionId; done: boolean }[] };
-    expect(view.missions.find((m) => m.id === 'place')).toMatchObject({ done: false }); // open, the gap and all
-    expect(view.missions.find((m) => m.id === 'kill')).toMatchObject({ done: true });
+    const view = r.ui.storyView as { missions: { cards: { id: string }[]; done: { id: MissionId }[] } };
+    expect(view.missions.cards.some((c) => c.id === 'place')).toBe(true); // open, the gap and all
+    expect(view.missions.done.some((d) => d.id === 'place')).toBe(false);
+    expect(view.missions.done.some((d) => d.id === 'kill')).toBe(true);
     g.clock.jumpTo(night(5, CONFIG.NIGHT - 0.05));
     r.tick();
     const writes = r.writes();
@@ -2194,5 +2221,69 @@ describe('the music (Task 10): the run drives the session\'s director', () => {
     } finally {
       vi.stubGlobal('location', { search: '' });
     }
+  });
+});
+
+describe('the mission board (stage 2, Task 9; Review Focus 5)', () => {
+  /** The duty board read (DutySystem.use, as E on it does): the mission board opens. */
+  const readDutyBoard = (r: ReturnType<typeof rig>): void =>
+    void r.game.duties.use({ kind: 'board' }, { tp: r.game.clock.timePoint() } as StepFrame);
+
+  test('the duty board opens it over a held run with the mouse freed; Close, E and Esc each put it away and ask for the lock', () => {
+    const r = rig(), g = r.game, board = r.ui.missionBoard;
+    r.tick(0);
+    r.tick();
+    const menuOpen = (): boolean => r.control.host.hooks.menuOpen();
+    expect(menuOpen()).toBe(false);
+    const frees = r.control.frees, toasts = r.ui.toasts.length;
+    readDutyBoard(r);
+    const tp = g.clock.timePoint();
+    expect(board.isOpen).toBe(true);
+    expect(board.view?.today).toMatch(/^Today: \w+ with \w+\.$/); // what the duty board says, as its Today line
+    expect(board.view?.tonight).toBe(boardLines(g.runnerSystem.knowledge(tp).board, tp, g.world).slice(0, 2).join(' '));
+    expect(board.heading).toBe(boardHeading(tp));
+    expect(r.ui.toasts).toHaveLength(toasts); // nothing toasted
+    expect(menuOpen()).toBe(true); // the run is held under it, as under a menu
+    expect(r.control.frees).toBe(frees + 1); // and the mouse freed for its buttons
+    // Its Close button: put away, and the lock asked for in that click.
+    let locks = r.control.locks;
+    board.clickClose();
+    expect([board.isOpen, menuOpen(), r.control.locks]).toEqual([false, false, ++locks]);
+    // E, then Esc, heard while the board holds the run: each puts it away, asks for the lock, and goes no further.
+    for (const key of [{ interact: true }, { pause: true }] as const) {
+      readDutyBoard(r);
+      expect(board.isOpen).toBe(true);
+      r.control.pause = 'menu';
+      r.input.next = key;
+      r.tick();
+      expect([board.isOpen, menuOpen(), r.control.locks], JSON.stringify(key)).toEqual([false, false, ++locks]);
+      r.control.pause = null;
+      r.tick();
+      expect(board.isOpen).toBe(false); // the E that closed it never read the board again
+    }
+  });
+
+  test('a pin chosen on it (or in the Missions tab) goes to the story block, and is in the next dawn\'s save', () => {
+    const r = rig(), g = r.game, board = r.ui.missionBoard;
+    for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('whisper') + 1)) setFlag(g.people, mission(id), 1);
+    g.clock.jumpTo({ day: 3, phase: 'day', t: 30 }); // ready (the morning after the whisper) and code both open
+    r.tick(0);
+    r.tick();
+    readDutyBoard(r);
+    expect([board.view?.main?.id, board.view?.more.map((c) => c.id), board.view?.pinned]).toEqual(['ready', ['code'], 'ready']);
+    board.onPin('code');
+    expect(g.story.pin).toBe('code');
+    board.clickClose();
+    // The Missions tab's Pin goes the same way.
+    r.ui.journal.onPin('ready');
+    expect(g.story.pin).toBe('ready');
+    r.ui.journal.onPin('code');
+    r.tick();
+    expect((r.ui.storyView as { board: { pinned: string } }).board.pinned).toBe('code');
+    g.clock.jumpTo(night(3, CONFIG.NIGHT - 0.05));
+    r.tick();
+    r.tick(100); // into the dawn of cycle 3, and its save
+    expect(g.lastSave.cycle).toBe(3);
+    expect(g.lastSave.story?.pin).toBe('code');
   });
 });

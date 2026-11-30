@@ -8,17 +8,18 @@ import { isYard } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { nextNight } from '../../src/core/schedule';
 import { createWorld } from '../../src/core/world';
-import { GameUi, type MapKnowledge, type UiRun } from '../../src/game/gameUi';
+import { EMPTY_BOARD, GameUi, type MapKnowledge, type UiRun } from '../../src/game/gameUi';
 import { whereText, type DutyGuideView, type Guide } from '../../src/game/guide';
 import { guidePath } from '../../src/game/guidePath';
 import type { StoryHud } from '../../src/story/beat';
-import { EMPTY_TAB } from '../../src/story/missionBoard';
+import { EMPTY_TAB, missionBoard, pinLine, pinnedCard, pinTarget } from '../../src/story/missionBoard';
+import { MISSION_IDS, mission } from '../../src/story/ids';
 import { stationSpot } from '../../src/people/duties';
 import { TASKS, type StepAt } from '../../src/people/tasks';
 import type { GuidePoint } from '../../src/render/guideTrail';
 import { boardView, type BoardView } from '../../src/people/board';
 import { movedLastNight, rotaFor } from '../../src/people/rota';
-import { livePeople, newPeople } from '../../src/people/state';
+import { livePeople, newPeople, setFlag } from '../../src/people/state';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { boardLines } from '../../src/ui/chartBoard';
 import { miniView, sketchMap, type SketchArgs } from '../../src/ui/mapSketch';
@@ -117,7 +118,20 @@ const fakes = vi.hoisted(() => {
     }
     setTouch(): void {}
   }
-  return { Stub, Hud, Touch, Task, Board, Journal, Mini };
+  /** The mission board's panel (ui/missionBoard), which needs a DOM: shut. */
+  class MissionBoard {
+    isOpen = false;
+    onPin: (id: string) => void = () => {};
+    onClose: () => void = () => {};
+    constructor(_root: unknown) {}
+    open(): void {
+      this.isOpen = true;
+    }
+    close(): void {
+      this.isOpen = false;
+    }
+  }
+  return { Stub, Hud, Touch, Task, Board, Journal, Mini, MissionBoard };
 });
 
 vi.mock('../../src/ui/hud', async (orig) => ({ ...(await orig<object>()), Hud: fakes.Hud }));
@@ -130,6 +144,7 @@ vi.mock('../../src/ui/chartBoard', async (orig) => {
   return { ...real, ChartBoardPanel: fakes.Board, boardLines: vi.fn(real.boardLines) };
 });
 vi.mock('../../src/ui/journal', async (orig) => ({ ...(await orig<object>()), Journal: fakes.Journal }));
+vi.mock('../../src/ui/missionBoard', async (orig) => ({ ...(await orig<object>()), MissionBoardPanel: fakes.MissionBoard }));
 vi.mock('../../src/ui/exitPanel', async (orig) => ({ ...(await orig<object>()), ExitPanel: fakes.Stub }));
 vi.mock('../../src/ui/dialogue', async (orig) => ({ ...(await orig<object>()), DialoguePanel: fakes.Stub }));
 vi.mock('../../src/ui/endingCard', async (orig) => ({ ...(await orig<object>()), EndingCard: fakes.Stub }));
@@ -261,14 +276,14 @@ test("out in the maze a Yard target gets the card's arrow and its distance as th
   expect(hud.state.where).toMatch(/^[↑↗→↘↓↙←↖] duty board · \d+ m$/);
   // A place the story names that stands in the Yard (someone just inside the gate): from the maze, no trail either, for
   // the route to it would show unexplored cells (guide review 2, M5); the card still points there.
-  ui.storyView = { hud: storyAt(inside, 'Mara'), missions: EMPTY_TAB, overheard: [] };
+  ui.storyView = { hud: storyAt(inside, 'Mara'), board: EMPTY_BOARD, missions: EMPTY_TAB, overheard: [] };
   ui.updateHud(TP, 0.6);
   expect((hud.state.guide as Guide).source).toBe('story');
   expect(paths).toHaveLength(2);
   expect(hud.state.where).toMatch(/^[↑↗→↘↓↙←↖] Mara · (\d+ m|here)$/);
   // A place the story names out in the maze: the trail leads there from the maze.
   const there = { x: out.x + 1.5, z: out.z };
-  ui.storyView = { hud: storyAt(there, 'Ivo'), missions: EMPTY_TAB, overheard: [] };
+  ui.storyView = { hud: storyAt(there, 'Ivo'), board: EMPTY_BOARD, missions: EMPTY_TAB, overheard: [] };
   ui.updateHud(TP, 0.6);
   expect(paths).toHaveLength(3);
   expect([paths[2]![0], paths[2]!.at(-1)]).toEqual([{ x: out.x, z: out.z }, there]);
@@ -280,7 +295,7 @@ test("the trail is laid afresh when the walls change under a player standing sti
   // The story's place out in the maze just past the north gate, the player inside it (from the Yard the trail always
   // leads; from the maze it would not to a Yard place: review 2, M5).
   Object.assign(player, inside);
-  ui.storyView = { hud: storyAt(out, 'Ivo'), missions: EMPTY_TAB, overheard: [] };
+  ui.storyView = { hud: storyAt(out, 'Ivo'), board: EMPTY_BOARD, missions: EMPTY_TAB, overheard: [] };
   state.gatesHeld = true; // the gates held open: a way out through the north gate
   ui.stepMap(0.3, night);
   ui.updateHud(night, 0.6);
@@ -538,4 +553,45 @@ test("the maps' vaults come from the player's own sight: a runner's chart marks 
   const reveal = mini.renders.at(-1)!;
   expect(reveal.own).toBe(reveal.memory);
   expect(reveal.memory).not.toBe(memory);
+});
+
+test("the HUD pin (stage 2, Task 9): the pinned card's line and where it is, hidden while the Today card speaks for that mission", () => {
+  const tp: TimePoint = { day: 5, phase: 'day', t: 10 };
+  const people = livePeople(newPeople());
+  const player = { x: 0, z: 0, yaw: 0, stamina: 1, crouched: false, sprintScale: 1 };
+  const view: DutyGuideView = {
+    duty: 'woodcutter', label: 'Woodcutting with Bram', known: false, done: false, runDay: false, task: null, start: null,
+    board: stationSpot('board', tp.day, 1, 0),
+  };
+  const duties = { runner: { run: null }, guideView: () => view };
+  const ui = gameUi({ people, player, duties } as unknown as Partial<UiRun>), hud = fakes.Hud.last;
+  const flags: Record<string, number> = {};
+  for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('whisper') + 1)) flags[mission(id)] = 1; // ready and code open
+  const board = missionBoard({ flags, day: tp.day, book: {}, warnings: [], pin: null, today: null, tonight: null });
+  const card = pinnedCard(board)!;
+  expect([card.id, card.at]).toEqual(['ready', 'workshop']); // the main card, pinned by default, at a base prop
+  ui.storyView = { hud: null, board, missions: EMPTY_TAB, overheard: [] };
+  // The card reads the duty board: the pin shows the main card, with the where line to the workshop.
+  ui.updateHud(tp, 0.016);
+  expect([(hud.state.guide as Guide).source, (hud.state.guide as Guide).mission]).toEqual(['duty', null]);
+  const target = pinTarget(card, null)!;
+  expect(target.label).toBe('Ewan, at the workshop');
+  expect(hud.state.pin).toEqual({ text: pinLine(card), where: whereText(target, player, player.yaw) });
+  expect(hud.state.pin).toEqual({ text: '★★★ Get ready', where: expect.stringMatching(/^[↑↗→↘↓↙←↖] Ewan, at the workshop · \d+ m$/) });
+  // The duty done and the same missions open: the card speaks for the pinned mission, so the pin hides.
+  view.duty = null;
+  for (const [flag, day] of Object.entries(flags)) setFlag(people, flag, day);
+  ui.updateHud(tp, 1);
+  expect([(hud.state.guide as Guide).source, (hud.state.guide as Guide).mission]).toEqual(['mission', 'ready']);
+  expect(hud.state.pin).toBeNull();
+  // Pinned elsewhere: the card follows the pin, so the pin still hides; a card on another mission shows it again.
+  const code = missionBoard({ flags, day: tp.day, book: {}, warnings: [], pin: 'code', today: null, tonight: null });
+  ui.storyView = { hud: null, board: code, missions: EMPTY_TAB, overheard: [] };
+  ui.updateHud(tp, 0.016);
+  expect([(hud.state.guide as Guide).mission, hud.state.pin]).toEqual(['code', null]);
+  const mara = { x: 10, z: -60, label: 'Mara', mission: 'ready' as const };
+  ui.storyView = { hud: { objective: null, meter: null, items: null, target: mara }, board: code, missions: EMPTY_TAB, overheard: [] };
+  ui.updateHud(tp, 1);
+  expect((hud.state.guide as Guide).mission).toBe('ready'); // the story's place for an open mission comes first
+  expect(hud.state.pin).toEqual({ text: '★★★ The six glyphs', where: null }); // the glyphs have no one place
 });

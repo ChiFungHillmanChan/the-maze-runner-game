@@ -46,6 +46,8 @@ export interface Guide {
   how: string | null;
   target: GuideTarget | null;
   source: GuideSource;
+  /** The mission the card speaks for: the story's and a mission's; null for the others. */
+  mission: MissionId | null;
 }
 
 type Pt = { x: number; z: number };
@@ -111,6 +113,8 @@ export interface GuideInput {
   /** The story's flags (people's), which say the missions open. */
   flags: Readonly<Record<string, number>>;
   touch: boolean;
+  /** The mission pinned on the board (MissionBoardView.pinned), or null: the card's mission follows it while it is open. */
+  pin: MissionId | null;
 }
 
 /** The home call starts this many seconds before the day ends, and runs on through dusk. */
@@ -216,7 +220,7 @@ function fromStory(i: GuideInput): Guide | null {
   const s = i.story;
   if (!s?.objective) return null;
   const mission = s.target?.mission ?? firstOpen(i.flags, i.tp.day);
-  return { title: titleOf(mission), label: 'Now', steps: one(s.objective), how: null, target: plain(s.target), source: 'story' };
+  return { title: titleOf(mission), label: 'Now', steps: one(s.objective), how: null, target: plain(s.target), source: 'story', mission };
 }
 
 /**
@@ -227,9 +231,9 @@ function fromHome(i: GuideInput): Guide | null {
   const cell = worldToCell(i.player.x, i.player.z);
   if (i.held || cell < 0 || isYard(cell)) return null;
   const { phase, t } = i.tp;
-  if (phase === 'night') return { title: HOME_TITLE, label: 'Now', steps: one(NIGHT_STEP), how: null, target: null, source: 'home' };
+  if (phase === 'night') return { title: HOME_TITLE, label: 'Now', steps: one(NIGHT_STEP), how: null, target: null, source: 'home', mission: null };
   if (phase !== 'dusk' && !(phase === 'day' && t >= CONFIG.DAY - HOME_WARN)) return null;
-  return { title: HOME_TITLE, label: 'Now', steps: one(HOME_STEP), how: null, target: plain(homeTarget(cell)), source: 'home' };
+  return { title: HOME_TITLE, label: 'Now', steps: one(HOME_STEP), how: null, target: plain(homeTarget(cell)), source: 'home', mission: null };
 }
 
 /** 3. The task running: its steps with their places, the now step's count and beat, and where it is done now. */
@@ -245,7 +249,7 @@ function fromTask(i: GuideInput): Guide | null {
   // A carry is picked up at `from` and goes to `at`: the place it goes once it is in hand.
   const at = s.gesture === 'carry' && !task.carrying ? s.from! : s.at;
   const target = { ...task.spot(at), label: bare(placeOf(at, task.repair)) };
-  return { title: task.title, label: 'Today', steps, how: howText(s, task.carrying, i.touch), target, source: 'task' };
+  return { title: task.title, label: 'Today', steps, how: howText(s, task.carrying, i.touch), target, source: 'task', mission: null };
 }
 
 /** 4. Today's duty not done: the board until it is read, then the nearest station with its work; on a run day, the run. */
@@ -255,34 +259,38 @@ function fromDuty(i: GuideInput): Guide | null {
   if (d.runDay) {
     const line = i.runLine;
     if (line === null || line === RUN_DONE) return null;
-    return { title: RUN_TITLE, label: 'Today', steps: one(line), how: null, target: null, source: 'run' };
+    return { title: RUN_TITLE, label: 'Today', steps: one(line), how: null, target: null, source: 'run', mission: null };
   }
   if (d.duty === null || d.done) return null;
   if (!d.known) {
     return {
       title: DUTY_TITLE, label: 'Today', steps: one(BOARD_STEP), how: i.touch ? 'Read' : 'E',
-      target: { x: d.board.x, z: d.board.z, label: 'duty board' }, source: 'duty',
+      target: { x: d.board.x, z: d.board.z, label: 'duty board' }, source: 'duty', mission: null,
     };
   }
   const start = d.start;
   if (!start) return null; // nothing of it can be worked now: the rest of the day is the missions'
   return {
     title: d.label ?? DUTY_TITLE, label: 'Today', steps: one(`Start work: ${start.prompt}`), how: i.touch ? 'Work' : 'E',
-    target: { x: start.x, z: start.z, label: bare(PLACE[start.station]) }, source: 'duty',
+    target: { x: start.x, z: start.z, label: bare(PLACE[start.station]) }, source: 'duty', mission: null,
   };
 }
 
 /**
  * 5. A mission: the one whose place the story points at now (Mara at her gate, the exit on the final run) when it is
- * open, else the first open one, with that place only when it is that mission's.
+ * open, else the pinned one when it is open (Decision 12: the card follows the pin), else the first open one, with the
+ * story's place only when it is that mission's.
  */
 function fromMission(i: GuideInput): Guide | null {
   const day = i.tp.day, t = i.story?.target;
-  const pointed = t?.mission !== undefined && missionStatus(t.mission, i.flags, day) === 'open' ? t.mission : null;
-  const id = pointed ?? firstOpen(i.flags, day);
+  const isOpen = (id: MissionId | null | undefined): id is MissionId => id != null && missionStatus(id, i.flags, day) === 'open';
+  const pointed = isOpen(t?.mission) ? t.mission : null;
+  const id = pointed ?? (isOpen(i.pin) ? i.pin : firstOpen(i.flags, day));
   if (id === null) return null;
   const step = pointed === id && t?.step ? t.step : OBJECTIVES[id];
-  return { title: titleOf(id), label: 'Today', steps: one(step), how: null, target: pointed === id ? plain(t) : null, source: 'mission' };
+  return {
+    title: titleOf(id), label: 'Today', steps: one(step), how: null, target: pointed === id ? plain(t) : null, source: 'mission', mission: id,
+  };
 }
 
 /** A meal this close (s) is worth waiting for: the card names it as coming. */
@@ -294,7 +302,7 @@ export const MEAL_SOON = 150;
  */
 function freeTime(i: GuideInput): Guide {
   const f = i.duties?.free;
-  const base = { title: FREE_TITLE, label: 'Today' as const, how: null, source: 'free' as const };
+  const base = { title: FREE_TITLE, label: 'Today' as const, how: null, source: 'free' as const, mission: null };
   const { phase } = i.tp;
   if (phase === 'night' || phase === 'dawn') return { ...base, steps: one(SLEEP_STEP), target: null };
   if (!f) return { ...base, steps: one(phase === 'dusk' ? FIRE_STEP : FREE_STEP), target: null };

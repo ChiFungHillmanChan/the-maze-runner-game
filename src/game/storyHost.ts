@@ -14,6 +14,7 @@ import { CHART_BOARD } from '../people/runnerPlaces';
 import type { SceneKit } from '../render/scene';
 import type { StoryPropsView } from '../render/storyProps';
 import type { Ending, StoryCtx, StoryCue } from '../story/beat';
+import type { EndingsBook } from '../story/book';
 import type { StorySave } from '../story/state';
 import type { CutscenePlayer } from './cutscene';
 import type { Doors } from './doors';
@@ -66,6 +67,8 @@ export interface StoryParts {
   rewriteStart(): void;
   /** A page handed over by the story: taken as one found in the maze is, with `toast` saying so in place of the count's own. */
   takePage(page: number, toast: string | null): void;
+  /** The browser's endings book as it stands (GameHooks.book): the missions whose needs name an ending read it. */
+  book(): EndingsBook;
 }
 
 /**

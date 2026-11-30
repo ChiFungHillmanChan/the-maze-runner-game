@@ -2755,7 +2755,7 @@ function guideNow(game: Game): Guide {
   const tp = game.clock.timePoint(), { player, ui } = game;
   return guideFor({
     tp, player, story: ui.storyView.hud, held: ui.clockHeld || game.run.gatesHeld === true, duties: game.duties.guideView(tp, player),
-    runLine: ui.runLine, flags: game.people.story.flags, touch: ui.root.classList.contains('touch-mode'),
+    runLine: ui.runLine, flags: game.people.story.flags, touch: ui.root.classList.contains('touch-mode'), pin: ui.storyView.board.pinned,
   });
 }
 

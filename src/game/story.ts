@@ -6,14 +6,15 @@ import { FREE_RULES, type Beat, type PropView, type StoryCtx, type StoryCue, typ
 import { makeBeats, runBeats, type BeatsOut } from '../story/beats/index';
 import { overheard } from '../story/beats/whisper';
 import { Director } from '../story/director';
-import { mission } from '../story/ids';
-import { missionBoard, missionsTab } from '../story/missionBoard';
+import { mission, type MissionId } from '../story/ids';
+import { missionBoard, missionsTab, type MissionBoardView } from '../story/missionBoard';
 import { actFor, completeMission, GRAPH, openMissions } from '../story/missions';
 import { suggestName } from '../story/names';
 import type { Scene, SceneFrame } from '../story/scene';
 import { sceneFor } from '../story/scenes/index';
 import type { StorySave } from '../story/state';
 import { offerTest } from '../story/testHooks';
+import { warningCards } from '../story/warnings';
 import { storyAnchors, type Interaction, type UseAnchor } from './interact';
 import { buildCtx, runCue, type StoryParts } from './storyHost';
 import type { RunSystem, StepFrame } from './system';
@@ -161,15 +162,33 @@ export class StorySystem implements RunSystem {
     this.stage(this.p.cutscene.actors(), f.dt);
     this.askName(this.ctx!);
     const { flags } = this.p.people.state.story, out = this.out!;
-    // Until the board is wired in (stage 2's Task 9), the tab's view has no warnings, no book and no Today lines.
-    const board = missionBoard({ flags, day: this.ctx!.tp.day, book: {}, warnings: [], pin: this.story.pin, today: null, tonight: null });
-    this.p.ui.storyView = { hud: out.hud, missions: missionsTab(board, flags), overheard: overheard(flags) };
+    const board = this.boardView(null, null);
+    this.p.ui.storyView = { hud: out.hud, board, missions: missionsTab(board, flags), overheard: overheard(flags) };
     // The burnt Husk is gone once its scene is over (the beat's removeHusk); one still about shows again.
     if (this.burning?.started && this.p.cutscene.playingId !== 'huskBurns') {
       this.p.night.hideHusk(null);
       this.p.night.burnHusk(null);
       this.burning = null;
     }
+  }
+
+  /** The player pins mission `id` (the board's or the Missions tab's Pin), or takes the pin off with null: the story block keeps it. */
+  pin(id: MissionId | null): void {
+    this.story.pin = id;
+  }
+
+  /**
+   * The mission board now (spec 9.8), from the graph, the endings book and the warnings up, with the Today card's line
+   * and tonight's passed through. A pin on a mission that is no longer on the board is taken off (Decision 14).
+   */
+  boardView(today: string | null, tonight: string | null): MissionBoardView {
+    const people = this.p.people.state, pin = this.story.pin;
+    const board = missionBoard({
+      flags: people.story.flags, day: this.p.clock.timePoint().day, book: this.p.book(), warnings: warningCards({ outRow: this.story.outRow, people }),
+      pin, today, tonight,
+    });
+    if (pin !== null && board.pinned !== pin) this.story.pin = null;
+    return board;
   }
 
   /** The name entry holds time still while it is open (a talk's pause), and scenes wait for it. */
