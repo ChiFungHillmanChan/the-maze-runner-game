@@ -76,9 +76,10 @@ const PELVIS = PART.pelvis, TORSO = PART.torso, HEAD = PART.head;
 const UPPER_L = PART.upperL, FORE_L = PART.foreL, UPPER_R = PART.upperR, FORE_R = PART.foreR;
 const THIGH_L = PART.thighL, SHIN_L = PART.shinL, FOOT_L = PART.footL, THIGH_R = PART.thighR, SHIN_R = PART.shinR, FOOT_R = PART.footR;
 /**
- * The pose's channels, the sink's depth and the pelvis' height, read once here into plain numbers, so the per-call code
- * reads no field of an object. Chrome's V8 kept no type feedback for `P.<field>` on motion.ts' frozen export: body, leg
- * and composeJoints dropped out of optimised code about 40 times a minute, and unoptimised code boxes every double.
+ * The pose's channel indices (P), the parts (PART), how deep a full sink buries (RIG.bury) and the pelvis' rest height
+ * (PIV), read once here into plain numbers, so the per-call code reads no field of an object. Chrome's V8 kept no type
+ * feedback for `P.<field>` on motion.ts' frozen export: body, leg and composeJoints dropped out of optimised code about
+ * 40 times a minute, and unoptimised code boxes every double.
  */
 const BOB = P.bob, SINK = P.sink, FWD = P.fwd, PITCH = P.bodyPitch, ROLL = P.bodyRoll, WAIST = P.waist;
 const NECK_X = P.neckX, NECK_Y = P.neckY, NECK_Z = P.neckZ;
