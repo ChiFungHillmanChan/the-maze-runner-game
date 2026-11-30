@@ -67,6 +67,73 @@ test('a reload wakes under the black (R10): no fade out starts black, holds the 
   expect(u.level).toBe(0);
 });
 
+test("a cut that stays (stage 7, the last bullet): black at once, the work, the second work, and the black never lifts", () => {
+  const v = veil();
+  const b = new Blackout(v, 0.6, 1.2);
+  let w1 = 0, w2 = 0;
+  expect(b.start(1.5, () => w1++, null, { cut: true, stay: true, then: { after: 2.5, work: () => w2++ } })).toBe(true);
+  expect(v.level).toBe(1); // black from the first frame, before any step
+  expect(v.text).toBeNull();
+  b.step(1.4);
+  expect([w1, v.level]).toEqual([0, 1]);
+  b.step(0.2);
+  expect([w1, w2, v.level]).toEqual([1, 0, 1]);
+  b.step(2.3);
+  expect([w1, w2]).toEqual([1, 0]);
+  b.step(0.2);
+  expect([w1, w2]).toEqual([1, 1]);
+  b.step(100);
+  expect([v.level, b.active, w1, w2]).toEqual([1, true, 1, 1]);
+  expect(b.start(0, () => w1++)).toBe(false); // nothing follows it
+  expect(w1).toBe(1);
+});
+
+test('a second piece of work without stay: it runs `after` seconds on, then the hold and the fade back follow it', () => {
+  const v = veil();
+  const b = new Blackout(v, 0.6, 1.2);
+  const ran: string[] = [];
+  b.start(1, () => ran.push('first'), 'A caption.', { then: { after: 2, work: () => ran.push('second') } });
+  expect(v.level).toBe(0); // no cut: it fades out as ever
+  b.step(0.5);
+  expect([v.level, ran]).toEqual([0.5, []]);
+  b.step(0.6);
+  expect([v.level, ran]).toEqual([1, ['first']]);
+  b.step(1.8); // 2.9 s: still short of the second
+  expect([v.level, ran]).toEqual([1, ['first']]);
+  b.step(0.2); // 3.1 s
+  expect(ran).toEqual(['first', 'second']);
+  b.step(0.4); // 3.5 s: inside the 0.6 s hold after it
+  expect([v.level, v.text, b.active]).toEqual([1, 'A caption.', true]);
+  b.step(0.7); // 4.2 s: 0.6 s into the 1.2 s fade back
+  expect(v.level).toBeCloseTo(0.5);
+  expect(v.text).toBeNull();
+  b.step(0.61);
+  expect([v.level, b.active, ran]).toEqual([0, false, ['first', 'second']]);
+  expect(b.start(1, () => {})).toBe(true); // and the next starts as usual: its options are its own
+  b.step(2.9); // 1 s out, 0.6 s held, 1.2 s back: no second wait
+  expect(b.active).toBe(false);
+});
+
+test('one long step runs both pieces of work, in order, once each', () => {
+  const v = veil();
+  const b = new Blackout(v, 0.6, 1.2);
+  const ran: string[] = [];
+  b.start(1, () => ran.push('first'), null, { cut: true, then: { after: 2, work: () => ran.push('second') } });
+  expect(v.level).toBe(1);
+  b.step(10);
+  expect([ran, b.active, v.level]).toEqual([['first', 'second'], false, 0]);
+});
+
+test('stay without a cut fades out, then holds black for good', () => {
+  const v = veil();
+  const b = new Blackout(v, 0.6, 1.2);
+  b.start(2, () => {}, null, { stay: true });
+  b.step(1);
+  expect(v.level).toBe(0.5);
+  b.step(50);
+  expect([v.level, b.active]).toEqual([1, true]);
+});
+
 test('a page reads as your own: its second line says it is in your hand (stage 6)', () => {
   // A bare stand-in for the DOM: divs that keep their text and children (glyphCanvas draws nothing without a document).
   type Node = { className: string; textContent: string; hidden: boolean; kids: unknown[]; append(...k: unknown[]): void; replaceChildren(...k: unknown[]): void; appendChild(k: Node): Node; addEventListener(): void };

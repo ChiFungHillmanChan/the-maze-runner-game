@@ -85,10 +85,21 @@ export class Fade implements Veil {
 const BLACK_HOLD = 0.6;
 const FADE_BACK = 1.2;
 
+/** How a blackout may differ from the usual fade out, work, hold and fade back (stage 7: the last bullet). */
+export interface BlackoutOpts {
+  /** Black from the first frame: a cut, not a fade. */
+  cut?: boolean;
+  /** The black never lifts: the blackout stays active until its layer is disposed (the end screen sits over it). */
+  stay?: boolean;
+  /** A second piece of work, `after` seconds after the first; the hold and the fade back, when there is one, follow it. */
+  then?: { after: number; work: () => void };
+}
+
 /**
  * Fade to black over a given time with an optional caption, run some work once under the black, hold, then fade
  * back in; the caption stays through the hold and goes as the fade back in starts. Time is real seconds passed to
- * step(). Only one runs at a time.
+ * step(). Only one runs at a time. Its options (BlackoutOpts) make it a cut, give it a second piece of work, or keep
+ * it black for good.
  */
 export class Blackout {
   /** Seconds since start; -1 when idle. */
@@ -97,6 +108,13 @@ export class Blackout {
   private work: (() => void) | null = null;
   /** The caption is still up; it holds through the black and goes when the fade back in starts. */
   private captioned = false;
+  /** Black from the first frame, with `fadeOut` then only the wait before the work. */
+  private cut = false;
+  private stay = false;
+  /** The second piece of work, still to run. */
+  private next: (() => void) | null = null;
+  /** Seconds from the start to the last piece of work: the hold counts from here. */
+  private last = 0;
 
   constructor(private readonly veil: Veil, private readonly hold = BLACK_HOLD, private readonly fadeIn = FADE_BACK) {}
 
@@ -105,14 +123,19 @@ export class Blackout {
   }
 
   /** False, and nothing changes, while another blackout is still running. */
-  start(fadeOut: number, work: () => void, caption: string | null = null): boolean {
+  start(fadeOut: number, work: () => void, caption: string | null = null, opts: BlackoutOpts = {}): boolean {
     if (this.active) return false;
     this.t = 0;
     this.fadeOut = fadeOut;
     this.work = work;
+    this.cut = opts.cut ?? false;
+    this.stay = opts.stay ?? false;
+    this.next = opts.then?.work ?? null;
+    this.last = fadeOut + (opts.then?.after ?? 0);
     this.captioned = caption !== null;
     this.veil.caption(caption);
-    this.veil.set(fadeOut > 0 ? 0 : 1); // with no fade out it starts black: a reloaded run wakes under it
+    // With no fade out, or a cut, it starts black: a reloaded run wakes under it, and the last bullet shows nothing.
+    this.veil.set(fadeOut > 0 && !this.cut ? 0 : 1);
     return true;
   }
 
@@ -124,12 +147,22 @@ export class Blackout {
       this.work = null;
       work();
     }
-    const back = t - this.fadeOut - this.hold;
+    if (this.next && t >= this.last) {
+      const next = this.next;
+      this.next = null;
+      next();
+    }
+    const rising = t < this.fadeOut && !this.cut ? t / this.fadeOut : 1;
+    if (this.stay) {
+      this.veil.set(rising); // it never lifts, and never ends
+      return;
+    }
+    const back = t - this.last - this.hold;
     if (back > 0 && this.captioned) {
       this.captioned = false;
       this.veil.caption(null);
     }
-    this.veil.set(t < this.fadeOut ? t / this.fadeOut : 1 - Math.min(1, Math.max(0, back) / this.fadeIn));
+    this.veil.set(t < this.fadeOut ? rising : 1 - Math.min(1, Math.max(0, back) / this.fadeIn));
     if (back >= this.fadeIn) this.t = -1;
   }
 }
