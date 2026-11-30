@@ -39,6 +39,7 @@ import { goFullscreenLandscape } from './ui/fullscreen';
 import { GraphicsCard, GraphicsOverlay, SOFTWARE_NOTICE } from './ui/graphicsCard';
 import { createGraphicsFlow } from './ui/graphicsFlow';
 import { testedLine } from './ui/graphicsMenu';
+import { EndingsBookLayer } from './ui/endingsTab';
 import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName } from './ui/menus';
 import { RotateGate } from './ui/rotateGate';
 import { EnteringCover, RunEntry, afterPaint } from './ui/runEntry';
@@ -207,6 +208,7 @@ const settingsPanel = new SettingsPanel(
   debugRequested(location.search),
   () => flow.settingsClosed(),
 );
+const endingsBook = new EndingsBookLayer(ui);
 const title = new TitleScreen(ui, {
   newGame: (s, text) => flow.firstStart(() => enterRun(() => startRun(s, seedFromText(text) ?? randomSeed()))),
   continueGame: (s) =>
@@ -222,6 +224,7 @@ const title = new TitleScreen(ui, {
   },
   slots: () => slotSummaries(kv),
   settings: () => settingsPanel.open(),
+  endings: () => endingsBook.show({}), // Task 7 gives it the session's book
 });
 const card = new GraphicsCard(ui);
 const overlay = new GraphicsOverlay(ui);

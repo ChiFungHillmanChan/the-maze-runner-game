@@ -15,14 +15,17 @@ import { clipToWindow, sketchMap, type SketchArgs } from './mapSketch';
 import {
   MAP_SPANS, MapGestures, PenState, clampView, gridToCanvas, mapScale, penExit, type MapView, type PenDone, type PenTool,
 } from './pen';
+import { reachedCount, type EndingsBook } from '../story/book';
+import { ENDING_NOS } from '../story/endings';
 import type { MissionRow } from '../story/missions';
+import { bookRows, endingsHtml } from './endingsTab';
 import { missionsHtml, overheardHtml } from './missionsTab';
 import { peopleCards, type PeopleRow } from './peopleTab';
 
-export type JournalTab = 'map' | 'schedule' | 'pages' | 'code' | 'people' | 'missions';
-const TABS: readonly JournalTab[] = ['map', 'schedule', 'pages', 'code', 'people', 'missions'];
-const TAB_NAMES: Record<JournalTab, string> = {
-  map: 'Map', schedule: 'Schedule', pages: 'Pages', code: 'Code', people: 'People', missions: 'Missions',
+export type JournalTab = 'map' | 'schedule' | 'pages' | 'code' | 'people' | 'missions' | 'endings';
+export const TABS: readonly JournalTab[] = ['map', 'schedule', 'pages', 'code', 'people', 'missions', 'endings'];
+export const TAB_NAMES: Record<JournalTab, string> = {
+  map: 'Map', schedule: 'Schedule', pages: 'Pages', code: 'Code', people: 'People', missions: 'Missions', endings: 'Endings',
 };
 
 const NO_TABS: ReadonlySet<JournalTab> = new Set();
@@ -44,17 +47,24 @@ export function nextTab(tab: JournalTab, locked: ReadonlySet<JournalTab>): Journ
   return tab;
 }
 
-/** What the tabs count: the pages held of all there are, the people met, and the story's open missions. */
+/**
+ * What the tabs count: the pages held of all there are, the people met, the story's open missions, and the endings in
+ * the browser's book.
+ */
 export interface TabCountsOf {
   pagesHeld: number;
   pagesTotal: number;
   peopleMet: number;
   missionsOpen: number;
+  endingsReached: number;
 }
 
-/** The small counts beside the tabs' names: Pages always ("3/6"), People and Missions only when there are any. */
+/**
+ * The small counts beside the tabs' names: Pages ("3/6") and Endings ("2/20") always, People and Missions only when
+ * there are any.
+ */
 export function tabCounts(c: TabCountsOf): Partial<Record<JournalTab, string>> {
-  const out: Partial<Record<JournalTab, string>> = { pages: `${c.pagesHeld}/${c.pagesTotal}` };
+  const out: Partial<Record<JournalTab, string>> = { pages: `${c.pagesHeld}/${c.pagesTotal}`, endings: `${c.endingsReached}/${ENDING_NOS.length}` };
   if (c.peopleMet > 0) out.people = String(c.peopleMet);
   if (c.missionsOpen > 0) out.missions = String(c.missionsOpen);
   return out;
@@ -149,7 +159,11 @@ const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
  * text and the people's cards shrink until they fit (fitDown), and are fitted again when a web font lands, since a pane
  * fitted in the fallback font may not fit in the real one; in touch mode those two panes scroll by finger instead.
  *
- * The Pages, People and Missions tabs carry counts beside their names (tabCounts), from what render is given.
+ * The Pages, People, Missions and Endings tabs carry counts beside their names (tabCounts), from what render is given
+ * and the book setEndings last gave.
+ *
+ * The Endings tab, last, draws the browser's endings book (setEndings, endingsTab endingsHtml). It is never locked, and
+ * it is fitted as the People tab is.
  *
  * The map follows its stage (setStage). Until it is told otherwise there is no map (stage 0): the Map tab is locked,
  * its pane says why, the Draw tool hides and M takes up no pen; Q passes the tab by, and opening on it opens Pages.
@@ -205,6 +219,10 @@ export class Journal {
   private peopleKey = '';
   /** The Missions tab's rows as last drawn. */
   private missionsKey = '';
+  /** The endings book the Endings tab draws (setEndings), and that book as last drawn and, with the pane size, fitted. */
+  private book: EndingsBook = {};
+  private endingsKey = '';
+  private endingsFitKey = '';
   /** Pages and pane size the hint text was last fitted to. */
   private fitKey = '';
   /** People and pane size the People tab's cards were last fitted to. */
@@ -258,7 +276,7 @@ export class Journal {
     this.panes = {
       map: div(doc, 'journal-pane journal-map-pane'), schedule: div(doc, 'journal-pane journal-schedule'),
       pages: div(doc, 'journal-pane journal-pages'), code: div(doc, 'journal-pane journal-code'), people: div(doc, 'journal-pane journal-people'),
-      missions: div(doc, 'journal-pane journal-missions'),
+      missions: div(doc, 'journal-pane journal-missions'), endings: div(doc, 'journal-pane journal-endings'),
     };
     this.mapWrap = this.panes.map.appendChild(div(doc, 'journal-map-wrap'));
     this.mapWrap.append(this.canvas);
@@ -363,7 +381,7 @@ export class Journal {
   setTouch(on: boolean): void {
     if (on === this.touch) return;
     this.touch = on;
-    this.fitKey = this.peopleFitKey = this.scheduleFitKey = ''; // re-fit the hint text, the cards and the lines to the new floor
+    this.fitKey = this.peopleFitKey = this.scheduleFitKey = this.endingsFitKey = ''; // re-fit the hint text, the cards and the lines to the new floor
     this.syncPen();
     this.draw();
   }
@@ -393,6 +411,12 @@ export class Journal {
     this.sketchStale = true;
   }
 
+  /** The browser's endings book: the Endings tab and its count show it at the next render, or at once if it is open. */
+  setEndings(book: EndingsBook): void {
+    this.book = book;
+    this.draw();
+  }
+
   /** The marks on the map now, as the dawn save writes them. */
   get marks(): Stroke[] {
     return this.pen.strokes;
@@ -414,7 +438,9 @@ export class Journal {
     let held = 0, open = 0;
     for (const p of run.pages) if (p) held++;
     for (const m of story.missions) if (!m.done) open++;
-    this.syncCounts(tabCounts({ pagesHeld: held, pagesTotal: CONFIG.PAGES, peopleMet: people.length, missionsOpen: open }));
+    this.syncCounts(tabCounts({
+      pagesHeld: held, pagesTotal: CONFIG.PAGES, peopleMet: people.length, missionsOpen: open, endingsReached: reachedCount(this.book),
+    }));
     this.draw();
   }
 
@@ -461,7 +487,7 @@ export class Journal {
    * and under pointer lock nothing scrolls, so every pane is fitted again, the open one now and the rest when shown.
    */
   private readonly onFontsLoaded = (): void => {
-    this.fitKey = this.peopleFitKey = this.scheduleFitKey = '';
+    this.fitKey = this.peopleFitKey = this.scheduleFitKey = this.endingsFitKey = '';
     this.draw();
   };
 
@@ -626,10 +652,32 @@ export class Journal {
     else if (this.tab === 'schedule') this.drawSchedule(this.args);
     else if (this.tab === 'people') this.drawPeople(this.args.people);
     else if (this.tab === 'missions') this.drawMissions(this.args.story.missions);
+    else if (this.tab === 'endings') this.drawEndings();
     else this.drawPages(this.args);
     if (this.tab === 'pages') this.fitPages();
     if (this.tab === 'people') this.fitPeople();
     if (this.tab === 'schedule') this.fitSchedule();
+    if (this.tab === 'endings') this.fitEndings();
+  }
+
+  /** The Endings tab, rebuilt only when the book changes. */
+  private drawEndings(): void {
+    const key = JSON.stringify(this.book);
+    if (key === this.endingsKey) return;
+    this.endingsKey = key;
+    this.panes.endings.innerHTML = endingsHtml(bookRows(this.book));
+  }
+
+  /** All twenty rows must be on show under pointer lock, so they shrink (--endings-fit) as the People tab's cards do. */
+  private fitEndings(): void {
+    const pane = this.panes.endings;
+    const key = `${this.endingsKey}|${pane.offsetWidth}x${pane.offsetHeight}`;
+    if (key === this.endingsFitKey) return;
+    this.endingsFitKey = key;
+    fitDown((scale) => {
+      pane.style.setProperty('--endings-fit', String(scale));
+      return pane.scrollHeight <= pane.clientHeight;
+    }, PEOPLE_FIT_MAX, peopleFitFloor(this.touch), PEOPLE_FIT_STEP);
   }
 
   /**
