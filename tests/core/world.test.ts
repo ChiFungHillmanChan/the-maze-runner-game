@@ -165,7 +165,7 @@ test('M15: page 3, the first page a runner can find, warns of the moving walls a
   expect(hint).toMatch(/groove/i);
   expect(hint).toMatch(/at night the walls move/i);
   const before = 'If you are reading this, you have seen it already: the walls move at night. Whole stretches of them slide while you are lost inside, and the way you came is gone by morning. Do not trust a map you drew yesterday. ';
-  expect(hint.length).toBeLessThanOrEqual(before.length + hint.length - hint.indexOf('Another page')); // no longer than it was: the journal fits every page
+  expect(hint.length).toBeLessThanOrEqual(before.length + hint.length - hint.indexOf('I left another page')); // no longer than it was: the journal fits every page
 });
 
 test('a hint sets its zone on the compass, so a player who has never been there knows which way to head', () => {
@@ -180,5 +180,5 @@ test('a hint sets its zone on the compass, so a player who has never been there 
   }
   const landmark = '(fallen statue|dry fountain|carved sun|collapsed arch|standing stones|dead tree|broken bell|stone eye)';
   const way = '(north|north-east|east|south-east|south|south-west|west|north-west)';
-  expect(W.pages[2].hint).toMatch(new RegExp(`lies in a second sealed dead end, in zone [A-F] \\([A-Z][a-z]+( [A-Z][a-z]+)?\\), the ${way} of the maze, (right by|${way} of) the ${landmark}\\. Its door opens every third night`));
+  expect(W.pages[2].hint).toMatch(new RegExp(`I left another page in a second sealed dead end, in zone [A-F] \\([A-Z][a-z]+( [A-Z][a-z]+)?\\), the ${way} of the maze, (right by|${way} of) the ${landmark}\\. Its door opens every third night`));
 }, 15_000);
