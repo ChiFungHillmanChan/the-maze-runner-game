@@ -311,6 +311,10 @@ export class AudioEngine {
   private storyVoices: StoryVoice[] = [];
   /** The listener as last applied. */
   private readonly lis = { x: NaN, z: NaN, yaw: NaN };
+  /** The player's ears as last told (setListener): where the listener goes back to when a scene's film lets go of it. */
+  private readonly ears = { x: NaN, z: NaN, yaw: NaN };
+  /** A scene films (filmFrom): the listener is at its eye, and the player's ears wait. */
+  private filming = false;
   /** The music setting (setMusic) and the director's duck (musicDuck), kept for the build when set before it. */
   private musicOn = true;
   private musicVolume = 1;
@@ -500,8 +504,32 @@ export class AudioEngine {
     if (g) glide(g.master.gain, v * MASTER, g.ctx.currentTime, GLIDE_FAST);
   }
 
-  /** Ears at (x, z), facing forward = (sin yaw, 0, −cos yaw) with up = +y. */
+  /**
+   * The player's ears at (x, z), facing forward = (sin yaw, 0, −cos yaw) with up = +y. While a scene films, the listener
+   * stays at its eye (filmFrom), and these are where it goes back to.
+   */
   setListener(x: number, z: number, yaw: number): void {
+    const e = this.ears;
+    e.x = x;
+    e.z = z;
+    e.yaw = yaw;
+    if (!this.filming) this.listenAt(x, z, yaw);
+  }
+
+  /**
+   * A scene films from `eye`: the listener is there, not on the player, so the scene's placed sounds are heard where it
+   * is filmed, however far from it the player stands (an ending's movie cuts hundreds of metres off), and everything else
+   * placed is heard from there too. Told every frame it films; null when it ends, which puts the listener back on the
+   * player's ears as last told. It makes no sound and no node.
+   */
+  filmFrom(eye: (SoundPos & { readonly yaw: number }) | null): void {
+    this.filming = eye !== null;
+    const to = eye ?? this.ears;
+    if (Number.isFinite(to.x)) this.listenAt(to.x, to.z, to.yaw);
+  }
+
+  /** The listener at (x, z), facing `yaw`: a step glides, a big turn jumps. */
+  private listenAt(x: number, z: number, yaw: number): void {
     const g = this.g;
     if (!g) return;
     const l = this.lis;

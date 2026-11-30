@@ -62,7 +62,7 @@ function rig() {
   const overlay = { hidden: 0, show: (f: OverlayFrame) => void shown.push(f), hide: () => void overlay.hidden++ };
   const staged: (readonly StagePose[] | null)[] = [];
   const people = { stage: (layer: 'scene' | 'story', poses: readonly StagePose[] | null) => void (layer === 'scene' && staged.push(poses)) };
-  const audio = { story: vi.fn(), hushStory: vi.fn() };
+  const audio = { story: vi.fn(), hushStory: vi.fn(), filmFrom: vi.fn() };
   const cage = Object.assign(new THREE.Object3D(), { storyPose: vi.fn() });
   cage.position.set(SPAWN.x - 3, 0, SPAWN.z - 2);
   cage.rotation.y = 0.4;
@@ -680,6 +680,62 @@ test("the shaft shows under the cage for its cue, its lamps riding with the cage
   expect(shaft.visible).toBe(false);
   r.cut.dispose();
   expect(r.kit.scene.getObjectByName('shaft')).toBeUndefined();
+});
+
+test("while a scene films the ears are at its eye, put there before the frame's sounds, and handed back however it ends (RN-1)", () => {
+  /** A scene filmed 40 m in front of the player, looking back at them, with a sound by the lens on its first frame. */
+  const far = (id: SceneId): Scene =>
+    scene(id, {
+      length: 2,
+      camera: [{ t: 0, eye: { ref: 'player', fwd: 40 }, look: { ref: 'player' } }],
+      cues: [{ t: 0, kind: 'sound', id: 'slab', at: { ref: 'player', fwd: 38 } }],
+    });
+  const r = rig();
+  far('gate1');
+  const order: string[] = [];
+  r.audio.filmFrom.mockImplementation((eye: unknown) => void order.push(eye ? 'eye' : 'player'));
+  r.audio.story.mockImplementation(() => void order.push('sound'));
+  r.cut.play({ id: 'gate1' });
+  expect(r.audio.filmFrom).not.toHaveBeenCalled(); // waiting its turn: the ears are the player's
+  r.frame();
+  expect(order).toEqual(['eye', 'sound']);
+  const eye = r.audio.filmFrom.mock.calls[0][0] as { x: number; z: number; yaw: number };
+  expect(eye.x).toBeCloseTo(SPAWN.x + Math.sin(0.3) * 40, 6);
+  expect(eye.z).toBeCloseTo(SPAWN.z - Math.cos(0.3) * 40, 6);
+  expect(Math.cos(eye.yaw - (0.3 + Math.PI))).toBeCloseTo(1, 6); // facing the way the lens looks: back at the player
+  r.frame();
+  expect(order).toEqual(['eye', 'sound', 'eye']); // every frame it films, as the camera moves
+  r.run(2);
+  expect(r.cut.filming()).toBe(false);
+  expect(order.at(-1)).toBe('player'); // watched to its end
+  expect(order.filter((o) => o === 'player')).toHaveLength(1);
+  r.run(0.5);
+  expect(order.filter((o) => o === 'player')).toHaveLength(1); // and nothing more is told with no scene playing
+
+  const skipped = rig();
+  far('gate2');
+  skipped.cut.play({ id: 'gate2' });
+  skipped.frame();
+  skipped.held.skip = true;
+  skipped.run(CONFIG.SCENES.skipHold + 0.1);
+  expect(skipped.cut.filming()).toBe(false);
+  expect(skipped.audio.filmFrom).toHaveBeenLastCalledWith(null);
+
+  const away = rig(); // the run put away mid-scene: the engine outlives it
+  far('gate3');
+  away.cut.play({ id: 'gate3' });
+  away.frame();
+  expect(away.audio.filmFrom).not.toHaveBeenLastCalledWith(null);
+  away.cut.dispose();
+  expect(away.audio.filmFrom).toHaveBeenLastCalledWith(null);
+
+  const lost = rig(); // it cannot be placed: ended at once, and the ears are the player's
+  scene('gate4', { camera: [{ t: 0, eye: { ref: 'site' }, look: { ref: 'player' } }] });
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  lost.cut.play({ id: 'gate4' });
+  lost.frame();
+  expect(lost.cut.filming()).toBe(false);
+  expect(lost.audio.filmFrom.mock.calls).toEqual([[null]]);
 });
 
 test("the other props go to the story's view while a scene plays, and leave with it", () => {

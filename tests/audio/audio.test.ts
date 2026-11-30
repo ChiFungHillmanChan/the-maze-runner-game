@@ -892,6 +892,30 @@ test('the listener faces forward = (sin yaw, 0, -cos yaw) with up = +y', () => {
   }
 });
 
+test("while a scene films the listener is at its eye and the player's ears wait; the film's end puts it back on them (RN-1)", () => {
+  expect(() => new AudioEngine().filmFrom({ x: 1, z: 2, yaw: 0 })).not.toThrow(); // no AudioContext: nothing
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  a.filmFrom(null); // no ears told yet: the listener is left as it is
+  expect(Number.isFinite(a.probe().listener!.x)).toBe(true);
+  a.setListener(2, 3, 0);
+  const built = nodes;
+  a.filmFrom({ x: 300, z: -40, yaw: Math.PI / 2 }); // an ending's movie cuts to the base, facing east
+  expect(a.probe().listener).toMatchObject({ x: 300, z: -40 });
+  a.probe().listener!.forward.forEach((c, i) => expect(c).toBeCloseTo([1, 0, 0][i]));
+  a.setListener(5, 6, Math.PI); // the soundscape's frame, every frame: the film keeps the ears
+  expect(a.probe().listener).toMatchObject({ x: 300, z: -40 });
+  a.filmFrom({ x: 301, z: -40, yaw: Math.PI / 2 }); // the camera moves, and the ears with it
+  expect(a.probe().listener).toMatchObject({ x: 301, z: -40 });
+  a.filmFrom(null);
+  expect(a.probe().listener).toMatchObject({ x: 5, z: 6 }); // back on the player, where they were last told to be
+  a.probe().listener!.forward.forEach((c, i) => expect(c).toBeCloseTo([0, 0, 1][i]));
+  a.setListener(7, 8, 0);
+  expect(a.probe().listener).toMatchObject({ x: 7, z: 8 }); // and the player's again from then on
+  expect(nodes).toBe(built); // it makes no node: nothing sounds for it (ending 6's black stays as silent as it was)
+});
+
 test('in a suspended context one-shots wait (no pile-up on resume), while the grind pool still follows calls', () => {
   class Suspended extends FakeAudioContext {
     override state = 'suspended';
