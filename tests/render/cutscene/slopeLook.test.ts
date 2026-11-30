@@ -4,6 +4,7 @@ import { CONFIG } from '../../../src/config';
 import { N, cellCenter } from '../../../src/core/grid';
 import { createWorld } from '../../../src/core/world';
 import { spawnHusks } from '../../../src/game/nightFlow';
+import { CAST } from '../../../src/people/cast';
 import { huskHomes } from '../../../src/people/husks';
 import { createBeyond } from '../../../src/render/beyond';
 import { SLOPE_SET, slopeMaterial } from '../../../src/render/cutscene/slopeLook';
@@ -29,7 +30,9 @@ test('B8: the slope lies outside the grid and every Husk stands on a grid cell a
     }
     b.dispose();
   }
-  expect(ACT34_SCENES.ending!.cast).toEqual([]); // the ending's crowd are people, outside the herd's cull (act34.ts:255)
+  // The ending's cast and crowd are people (Mara and Rook at the door since stage 6's re-cut), outside the herd's cull.
+  const people = new Set<string>(CAST.map((d) => d.id));
+  expect(ACT34_SCENES.ending!.cast.filter((c) => !people.has(c.who))).toEqual([]);
 });
 
 test('the slope\'s material: meadow, projected from above, faces up as the slope does, its palette kept', () => {
