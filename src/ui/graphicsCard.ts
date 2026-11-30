@@ -27,6 +27,8 @@ export interface CardFacts {
   testing: boolean;
   /** Auto's answer is a measurement of this computer, not a guess (a software chip, a crash's fallback, a stopped test). */
   measured: boolean;
+  /** That measurement is of a test stopped part-way (R22s: Play, or the page hidden): so far, and confirmed next load. */
+  stopped: boolean;
   chip: string;
   /** The preset the choice stands on, or Custom. */
   preset: Preset | 'custom';
@@ -37,10 +39,11 @@ export interface CardFacts {
 }
 
 /**
- * What the card says: TESTING_LINE until the test's answer comes (R22c); then whether it measured this computer (R22f)
- * and the preset, as Auto's pick, the player's earlier choice kept, or the player's own (R22g), then, when this session draws
- * another preset, which ('Right now it runs at Low.'). For example 'We tested this computer: Intel(R) UHD Graphics 620. We
- * picked Medium.'
+ * What the card says: TESTING_LINE until the test's answer comes (R22c); then whether it measured this computer (R22f),
+ * or only so far, the test stopped part-way (R22s), and the preset, as Auto's pick (for now, after a stopped test), the
+ * player's earlier choice kept, or the player's own (R22g), then, when this session draws another preset, which ('Right
+ * now it runs at Low.'). For example 'We tested this computer: Intel(R) UHD Graphics 620. We picked Medium.', or 'We
+ * tested this computer so far: Intel(R) UHD Graphics 620. We picked Medium for now.'
  */
 export function cardLine(f: CardFacts): string {
   if (f.testing) return TESTING_LINE;
@@ -50,10 +53,13 @@ export function cardLine(f: CardFacts): string {
 /** The sentence on who chose what, before any "Right now" (cardLine). */
 function choiceLine(f: CardFacts): string {
   const name = f.preset === 'custom' ? 'Custom' : PRESET_LABEL[f.preset];
+  const soFar = f.stopped ? ' so far' : '';
   if (f.source === 'auto') {
-    return f.measured ? `We tested this computer: ${f.chip}. We picked ${name}.` : `We couldn't test this computer yet, so we picked ${name} for now.`;
+    return f.measured
+      ? `We tested this computer${soFar}: ${f.chip}. We picked ${name}${f.stopped ? ' for now' : ''}.`
+      : `We couldn't test this computer yet, so we picked ${name} for now.`;
   }
-  const tested = f.measured ? `We tested this computer: ${f.chip}.` : "We couldn't test this computer yet.";
+  const tested = f.measured ? `We tested this computer${soFar}: ${f.chip}.` : "We couldn't test this computer yet.";
   return `${tested} ${f.source === 'kept' ? `We kept your earlier choice: ${name}.` : `You chose ${name}.`}`;
 }
 

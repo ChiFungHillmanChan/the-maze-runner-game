@@ -165,6 +165,7 @@ export function createGraphicsFlow(deps: FlowDeps): GraphicsFlow {
     return {
       testing: loadTest.pending || testing !== null,
       measured: auto !== null && auto.renderer === rendererName && auto.measured.length > 0,
+      stopped: auto !== null && auto.renderer === rendererName && auto.stopped === true,
       chip,
       preset: s.choice === 'custom' ? 'custom' : chosen,
       inForce: drawn === chosen ? null : drawn,
