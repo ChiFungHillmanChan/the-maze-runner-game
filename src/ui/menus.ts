@@ -7,6 +7,8 @@ import {
   capKind, groupOf, type KeyGroup,
 } from './controls';
 import { buildGraphicsTab, type ChipInfo, type GraphicsTab } from './graphicsMenu';
+import { endingTitle, type EndingNo } from '../story/endings';
+import { AFTER_BUTTON, endingCardView } from './endingView';
 
 // The menus around a run: the title screen, the pause menu, settings and the end screen. Each is a full-screen layer
 // of #ui, hidden until shown. main.ts decides which is up; none of them knows about the others.
@@ -22,9 +24,17 @@ export interface RunSummary {
   seed: number;
   /** After the final run: who went out, who stayed and who was lost, as names (or cast ids). Absent on any other end. */
   ending?: { out: readonly string[]; stayed: readonly string[]; lost: readonly string[] };
+  /** The exit or final ending the run reached, titled on the end screen. */
+  endingNo?: EndingNo;
+  /** The first time this ending was reached: the end screen says what it reveals. */
+  first?: boolean;
+  /** An exit ending: the primary button tries the exit again instead of a New Game. */
+  retry?: boolean;
 }
 
-export function endTitle(s: Pick<RunSummary, 'won' | 'day'>): string {
+/** The ending's title when the run reached one ("Ending 1 · All Together"), else "Escaped on day N" or "The maze kept you.". */
+export function endTitle(s: Pick<RunSummary, 'won' | 'day' | 'endingNo'>): string {
+  if (s.endingNo !== undefined) return endingTitle(s.endingNo);
   return s.won ? `Escaped on day ${s.day}` : 'The maze kept you.';
 }
 
@@ -743,32 +753,51 @@ export class SettingsPanel extends Layer {
 export interface EndActions {
   newGame(): void;
   title(): void;
+  /** After an exit ending: the run goes on from its slot's save, to try the exit again. */
+  retry(): void;
 }
 
-/** "Escaped on day N" or "The maze kept you.", the roll call after the final run, the run's stats and seed, then New Game or Title. */
+/**
+ * The ending's title, kind and (the first time) what it reveals, or "Escaped on day N" or "The maze kept you."; the roll
+ * call after the final run, the run's stats and seed, then New Game (Try the exit again after an exit ending) or Title.
+ */
 export class EndScreen extends Layer {
   private readonly heading: HTMLElement;
+  private readonly kind: HTMLElement;
+  private readonly revealed: HTMLElement;
   private readonly stats: HTMLElement;
   private readonly roll: HTMLElement;
   private readonly seedText: HTMLElement;
+  private readonly primary: HTMLButtonElement;
+  private retrying = false;
 
   constructor(uiRoot: HTMLElement, a: EndActions) {
     super(uiRoot, 'menu-end');
     const doc = this.doc;
     const box = el(doc, 'div', 'menu-box');
     this.heading = el(doc, 'h2', 'menu-heading menu-end-title');
+    this.kind = el(doc, 'p', 'ending-card-kind');
+    this.revealed = el(doc, 'p', 'ending-card-reveal');
     this.stats = el(doc, 'dl', 'menu-stats');
     this.roll = el(doc, 'div', 'menu-roll');
     this.seedText = el(doc, 'p', 'menu-seed-text');
     const row = el(doc, 'div', 'menu-row');
-    row.append(button(doc, 'New Game', () => a.newGame(), 'menu-button menu-primary'), button(doc, 'Title', () => a.title()));
-    box.append(this.heading, this.roll, this.stats, this.seedText, row);
+    this.primary = button(doc, AFTER_BUTTON.final, () => (this.retrying ? a.retry() : a.newGame()), 'menu-button menu-primary');
+    row.append(this.primary, button(doc, 'Title', () => a.title()));
+    box.append(this.heading, this.kind, this.revealed, this.roll, this.stats, this.seedText, row);
     this.root.append(box);
   }
 
   show(s: RunSummary): void {
     this.root.classList.toggle('won', s.won);
     this.heading.textContent = endTitle(s);
+    const view = s.endingNo !== undefined ? endingCardView({ n: s.endingNo, first: s.first === true }) : null;
+    this.kind.textContent = view?.kind ?? '';
+    this.kind.hidden = !view;
+    this.revealed.textContent = view?.reveal ?? '';
+    this.revealed.hidden = !view?.reveal;
+    this.retrying = s.retry === true;
+    this.primary.textContent = this.retrying ? AFTER_BUTTON.exit : AFTER_BUTTON.final;
     this.stats.replaceChildren(...endStats(s).flatMap(([k, v]) => [el(this.doc, 'dt', '', k), el(this.doc, 'dd', '', v)]));
     const lines = s.ending ? rollCall(s.ending) : [];
     this.roll.replaceChildren(...lines.map((line) => el(this.doc, 'p', 'menu-roll-line', line)));
