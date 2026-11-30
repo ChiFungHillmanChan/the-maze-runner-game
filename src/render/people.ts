@@ -77,6 +77,12 @@ export const SHADOW_CASTERS = CAST.length;
 export type AnimTier = 'full' | 'slow' | 'hidden';
 
 /**
+ * How far over a person's head top (CHASE.headTop, everyone's: the people stand on the ground) the chase camera may be
+ * and still pass through them (R19): within CHASE.hidePeople of their axis, flat, and no higher than this, it hides them.
+ */
+export const HIDE_OVER_HEAD = 0.3;
+
+/**
  * How a figure `dist` m from the eye is drawn on graphics `tier`: hidden out of view or past draw.far; within
  * draw.animate[tier] its mixer steps every frame (full); otherwise every draw.slowEvery-th frame (slow).
  */
@@ -307,10 +313,16 @@ export class PeopleView extends THREE.Group {
    * the `casters` nearest within draw.shadow cast, each once the shadow warm has built its body depth (castsOn); a face
    * goes on each one within the face distance (the told People detail, else FACES_BY_TIER's for `tier`), at its head as
    * posed this frame, its blink on the view's own seconds, its fade by distance alone, and the model's own features
-   * fold away while it is fully in. While held (holdUntil) nobody and no face is shown. It makes nothing: it runs every
-   * frame.
+   * fold away while it is fully in. While held (holdUntil) nobody and no face is shown. `chaseAt` is the camera's place
+   * when the frame is drawn from the chase camera (third person: play, a talk's two-shot, a scene's third camera), else
+   * null (the eye: first person draws everyone as ever, even one you stand inside): from it, anyone whose axis it stands
+   * within CHASE.hidePeople of, flat, and no higher than HIDE_OVER_HEAD over their head top, is not drawn this frame,
+   * nor their face, as one out of view (R19). It makes nothing: it runs every frame.
    */
-  update(poses: readonly ShownPose[], camera: THREE.Camera, dt: number, tier: Tier, talk: TalkPartner | null = null): void {
+  update(
+    poses: readonly ShownPose[], camera: THREE.Camera, dt: number, tier: Tier, talk: TalkPartner | null = null,
+    chaseAt: Readonly<THREE.Vector3> | null = null,
+  ): void {
     this.frame++;
     this.mixersStepped = 0;
     this.seconds += dt;
@@ -320,6 +332,9 @@ export class PeopleView extends THREE.Group {
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const eye = camera.matrixWorld.elements;
+    // R19: a chase camera no higher than HIDE_OVER_HEAD over a head passes through whoever it stands within `reach` of.
+    const reach = chaseAt !== null && chaseAt.y <= CONFIG.CHASE.headTop + HIDE_OVER_HEAD ? CONFIG.CHASE.hidePeople : 0;
+    const cx = chaseAt === null ? 0 : chaseAt.x, cz = chaseAt === null ? 0 : chaseAt.z;
     let ranked = 0;
     for (let i = 0; i < poses.length; i++) {
       const pose = poses[i];
@@ -342,7 +357,8 @@ export class PeopleView extends THREE.Group {
       const dist = Math.hypot(pose.x - eye[12], pose.z - eye[14]);
       this.sphere.center.set(pose.x, FIGURE_BOUNDS.y, pose.z);
       const how = animTier(dist, this.frustum.intersectsSphere(this.sphere), tier);
-      if (how === 'hidden' || this.held) {
+      const ax = pose.x - cx, az = pose.z - cz;
+      if (how === 'hidden' || this.held || (reach > 0 && ax * ax + az * az <= reach * reach)) {
         this.hide(f);
         continue;
       }

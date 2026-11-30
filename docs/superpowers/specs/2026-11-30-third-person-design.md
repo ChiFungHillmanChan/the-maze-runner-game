@@ -35,6 +35,7 @@ Some players don't like first person. Third person lets them see themselves: "ju
    - **The cut:** the arm from the pivot to the camera is cut where it meets a wall, door or prop, including moving ones (the `WallBox` boxes along the arm), and the camera stays 0.3 m clear.
    - **Easing:** the camera comes in at once and eases back out at no more than 4 m/s.
    - **Shortest arm:** 0.5 m. Below 0.7 m the body is hidden, because the camera is inside your head. *(my call)*
+   - **People:** the arm is not cut by people. A frame drawn from the chase camera (play, a talk's two-shot, a scene's third camera) leaves out anyone whose axis the camera stands within 0.6 m of, flat, and no more than 0.3 m above their head top (1.75 m). Their figure and face are not drawn, so neither is their name tag, which shows only over a figure drawn. They are drawn again the frame the camera is clear. First person draws people exactly as before, even when you stand inside one. *(R19)*
 8. **The lantern.**
    - **Third person:** it hangs at your right hand: 0.25 m right of the body, 1.0 m up and 0.15 m ahead, by the body's facing. *(my call)*
    - **First person:** it stays on the camera.

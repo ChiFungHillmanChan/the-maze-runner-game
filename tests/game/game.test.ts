@@ -43,13 +43,13 @@ import { huskMaterials } from '../../src/render/husk/materials';
 import { huskShape } from '../../src/render/husk/shape';
 import { VIEW_FOV, disposeObjects, setChosenSource } from '../../src/render/scene';
 import { BODY_IDS } from '../../src/people/bodies';
-import { CAST } from '../../src/people/cast';
+import { CAST, type NpcId } from '../../src/people/cast';
 import { EYE_LINE, prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
 import { GraphicsController } from '../../src/render/gfx/controller';
 import { Finish } from '../../src/render/gfx/finish';
 import { MainWarm } from '../../src/render/gfx/mainWarm';
 import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
-import { DEPTH_WAIT_S, type PeopleView } from '../../src/render/people';
+import { DEPTH_WAIT_S, HIDE_OVER_HEAD, type PeopleView } from '../../src/render/people';
 import { fakeRenderer } from '../render/fakeRenderer';
 import { RIG_BONES, synthBody } from '../render/synthBody';
 
@@ -2456,6 +2456,47 @@ describe('third person', () => {
     r.control.pause = null;
     r.tick();
     expect(cams.at(-1)!.lookY).toBeCloseTo(PIVOT_Y, 9); // the chase again
+  });
+
+  test('a frame drawn from the chase camera hands the people\'s view its place, and first person none, so only third person passes through people, their name tags with them (R19)', async () => {
+    for (const view of ['third', 'first'] as const) {
+      const { r, g, at } = await openRun(0, { view });
+      // The camera moved as the real kit moves it (this fake kit, and thirdRun, only record the poses): the place a frame
+      // is drawn from, the chase's or the eye.
+      const camera = g.view.camera;
+      Object.assign(g.view, {
+        placeCamera: (c: Cam) => void camera.position.set(c.x, c.y, c.z),
+        placeEye: (p: { x: number; z: number; yaw: number }, _shake: number, _s: number, eye: number) =>
+          void camera.position.set(p.x, eye, p.z),
+      });
+      const update = vi.spyOn(g.peopleSystem.view, 'update');
+      g.player.pitch = 0.5; // looking up: in third person the chase swings down to its clamp, under a head's height
+      r.tick(0);
+      r.tick();
+      const chaseAt = update.mock.calls.at(-1)![5];
+      const cam = camera.position.clone();
+      if (view === 'third') {
+        expect(chaseAt, view).toBe(camera.position);
+        expect(cam.y).toBeLessThan(CONFIG.CHASE.headTop + HIDE_OVER_HEAD);
+        expect(Math.hypot(cam.x - at.x, cam.z - at.z)).toBeGreaterThan(2); // behind you
+      } else {
+        expect(chaseAt, view).toBeNull();
+        expect(cam.toArray()).toEqual([at.x, CONFIG.PLAYER.eye, at.z]); // the eye
+      }
+      camera.lookAt(at.x, 1.5, at.z - 10); // facing north, over your head or from it
+      // Rook where the camera stands, Kit off to the side ahead of it; both met, so both may have a name tag.
+      for (const id of ['rook', 'kit'] as const) setFlag(g.people, `met.${id}`, 1);
+      g.peopleSystem.stage('scene', [
+        { id: 'rook', x: cam.x + 0.2, z: cam.z, yaw: 0, motion: 'idle' },
+        { id: 'kit', x: cam.x + 1.5, z: cam.z - 2, yaw: 0, motion: 'idle' },
+      ]);
+      r.tick();
+      const drawn = (id: NpcId) => g.peopleSystem.view.figure(id)!.root.visible;
+      const tagged = (id: NpcId) => (g as unknown as { tagged(id: NpcId): boolean }).tagged(id);
+      expect([drawn('rook'), tagged('rook')], view).toEqual(view === 'third' ? [false, false] : [true, true]);
+      expect([drawn('kit'), tagged('kit')], view).toEqual([true, true]);
+      g.stop();
+    }
   });
 
   test('touch mode: the chase is on, and nothing orbits', async () => {

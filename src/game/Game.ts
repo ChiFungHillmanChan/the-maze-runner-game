@@ -415,6 +415,7 @@ export class Game {
         seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
         timePoint: () => this.clock.timePoint(), timeScale: () => this.timeScale, tier: () => this.graphicsTier(), player: this.player,
         eyeY: () => (this.lastThird ? this.eye : this.view.camera.matrixWorld.elements[13]), // the eye, not the chase camera
+        chaseAt: () => (this.lastThird ? this.view.camera.position : null), // R19: the people it passes through are not drawn
         people: this.people, dialogue: this.ui.dialogue, audio: this.audio, notify: (text) => this.ui.notify(text), touch: () => this.control.touch,
         freeLock: () => this.control.freeLock(), requestLock: () => this.control.requestLock(), journalOpen: () => this.ui.journal.isOpen,
       });

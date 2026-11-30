@@ -14,7 +14,9 @@ import { ATTIRE_LAYERS, PEOPLE_SETS } from '../../src/render/gfx/paint/peopleSet
 import type { TexelSet } from '../../src/render/gfx/paint/pbr';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { ShadowWarm, depthKind } from '../../src/render/gfx/shadowWarm';
-import { DEPTH_WAIT_S, FACES_BY_TIER, PeopleView, SHADOW_CASTERS, animTier, castsOn, motionFor, tierCasts } from '../../src/render/people';
+import {
+  DEPTH_WAIT_S, FACES_BY_TIER, HIDE_OVER_HEAD, PeopleView, SHADOW_CASTERS, animTier, castsOn, motionFor, tierCasts,
+} from '../../src/render/people';
 import type { Tier } from '../../src/render/quality';
 import { HIGH, LOW, drawCost, tell } from './drawCost';
 import { fakeGl } from './fakeGl';
@@ -518,6 +520,101 @@ const faceHidden = (v: PeopleView, id: NpcId): number => uniformsOf(bodyOf(v, id
 /** The bones the proportions scale on `id`'s figure, their scale in RIG_BONES order. */
 const scales = (v: PeopleView, id: NpcId): number[] => RIG_BONES.map((b) => v.figure(id)!.root.getObjectByName(b)!.scale.x);
 const PROPORTIONED = [PROPORTIONS.head, PROPORTIONS.fist, PROPORTIONS.fist];
+
+// ---- R19: the chase camera passes through people
+
+/**
+ * A chase camera (third person's) at `x`, `y`, `z`, looking north (-z) and a little down, as the chase does: the frame's
+ * camera, and its place for update's `chaseAt`.
+ */
+function chaseCam(x: number, y: number, z: number): THREE.PerspectiveCamera {
+  const c = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 130);
+  c.position.set(x, y, z);
+  c.lookAt(x, y - 0.5, z - 3);
+  c.updateMatrixWorld(true);
+  return c;
+}
+
+test('a frame from the chase camera leaves out a person it stands within CHASE.hidePeople of, flat, with their face, and draws them again the frame it is clear (R19)', () => {
+  expect(CONFIG.CHASE.hidePeople).toBe(0.6);
+  expect(HIDE_OVER_HEAD).toBe(0.3);
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  // Rook ahead of the camera, Kit beside him: both in view.
+  const poses = [standing('rook', 0, -3), standing('kit', 1.5, -4)];
+  const shown = (id: NpcId) => v.figure(id)!.root.visible;
+  const frame = (x: number, y: number, z: number, chase = true) => {
+    const cam = chaseCam(x, y, z);
+    v.update(poses, cam, 1 / 60, 'high', null, chase ? cam.position : null);
+  };
+  frame(0, 1.9, 0);
+  expect([shown('rook'), shown('kit'), v.faces.mesh.count]).toEqual([true, true, 2]);
+  const rookTime = v.figure('rook')!.mixer.time;
+  // The camera drawn in to 0.5 m behind Rook's axis (a wall cut the arm): Rook is not drawn, nor his face; Kit is.
+  frame(0, 1.9, -2.5);
+  expect([shown('rook'), shown('kit'), v.faces.mesh.count]).toEqual([false, true, 1]);
+  expect(drawCost(v.figure('rook')!.root).draws).toBe(0);
+  // Through him and out of the side, flat: just inside the reach and just outside it.
+  frame(0.59, 1.9, -3);
+  expect(shown('rook')).toBe(false);
+  frame(0.61, 1.9, -3);
+  expect([shown('rook'), v.faces.mesh.count]).toEqual([true, 2]);
+  // Coming back into sight he steps at once on the time he missed, as anyone coming into view does (no bind pose).
+  expect(v.figure('rook')!.mixer.time).toBeCloseTo(rookTime + 3 / 60, 9);
+  // Straight down his axis: hidden; moving off again, drawn the next frame.
+  frame(0, 1.2, -3);
+  expect(shown('rook')).toBe(false);
+  frame(0, 1.2, -2);
+  expect(shown('rook')).toBe(true);
+});
+
+test('the chase camera hides a person only up to HIDE_OVER_HEAD over their head top: 0.9 m over a head leaves them drawn (R19)', () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  const rook = standing('rook', 0, -3), top = CONFIG.CHASE.headTop;
+  const shownFrom = (y: number): boolean => {
+    const cam = chaseCam(0.2, y, -3);
+    v.update([rook], cam, 1 / 60, 'high', null, cam.position);
+    return v.figure('rook')!.root.visible;
+  };
+  expect(shownFrom(top + HIDE_OVER_HEAD)).toBe(false);
+  expect(shownFrom(top)).toBe(false);
+  expect(shownFrom(0.5)).toBe(false);
+  expect(shownFrom(top + HIDE_OVER_HEAD + 0.01)).toBe(true);
+  expect(shownFrom(top + 0.9)).toBe(true); // the chase at full arm: 2.65 m up, 0.9 m over a 1.75 m head
+});
+
+test('a first-person frame passes no chase place: with the eye inside a person they are drawn, face and all, as ever (R19)', () => {
+  const v = new PeopleView(), twin = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  twin.setKit(kit([], { rig: true }));
+  const rook = standing('rook', 0, -3);
+  for (const [x, z] of [[0, -3], [0.2, -3.1], [0, -2.5]] as const) {
+    const eye = camera();
+    eye.position.set(x, CONFIG.PLAYER.eye, z);
+    eye.updateMatrixWorld(true);
+    v.update([rook], eye, 1 / 60, 'high', null, null);
+    twin.update([rook], eye, 1 / 60, 'high'); // today's call, as first person makes it
+    expect(v.figure('rook')!.root.visible, `${x}, ${z}`).toBe(true);
+    expect(v.faces.mesh.count).toBe(twin.faces.mesh.count);
+    expect(v.faces.mesh.count).toBe(1);
+    expect(Array.from(v.faces.mesh.instanceMatrix.array)).toEqual(Array.from(twin.faces.mesh.instanceMatrix.array));
+  }
+});
+
+test('the chase camera\'s pass makes nothing per frame either (R19)', () => {
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  const poses = arc(3), cam = chaseCam(0, 1.9, 0);
+  v.update(poses, cam, 1 / 60, 'high', null, cam.position);
+  const spies = [vi.spyOn(THREE.Vector3.prototype, 'clone'), vi.spyOn(THREE.Matrix4.prototype, 'clone'), vi.spyOn(Math, 'random')];
+  for (let k = 0; k < 60; k++) {
+    cam.position.set(Math.sin(k) * 0.5, 1.9, -3 + Math.cos(k) * 0.5); // through the arc's middle and out
+    cam.updateMatrixWorld(true);
+    v.update(poses, cam, 1 / 60, 'high', null, cam.position);
+  }
+  for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+});
 
 test('the face layer is there before any kit, and setKit keeps it and its material', () => {
   const v = new PeopleView();

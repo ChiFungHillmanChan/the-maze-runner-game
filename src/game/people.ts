@@ -56,6 +56,11 @@ export interface PeopleHost {
    * camera stands. Without it, the camera's world y.
    */
   eyeY?(): number;
+  /**
+   * The camera's place when this frame is drawn from the chase camera (third person), else null: the people's view hides
+   * anyone it passes through (render/people PeopleView.update, R19). Without it, none.
+   */
+  chaseAt?(): Readonly<THREE.Vector3> | null;
   /** Trust, the story's flags and what the player carries (Game.people): a talk reads them and its replies change them. */
   readonly people: PeopleState;
   /** The talk panel (GameUi.dialogue). */
@@ -394,7 +399,7 @@ export class PeopleSystem implements RunSystem {
     const tp = this.host.timePoint();
     if (clockJumped(this.sim.time, tp, 0)) this.sim.step(tp, 0, this.host.player);
     const { player } = this.host, t = this.talk;
-    this.view.update(this.poses, this.host.camera, realDt, this.host.tier(), t && { id: t.npc, x: player.x, z: player.z });
+    this.view.update(this.poses, this.host.camera, realDt, this.host.tier(), t && { id: t.npc, x: player.x, z: player.z }, this.host.chaseAt?.() ?? null);
   }
 
   dispose(): void {
