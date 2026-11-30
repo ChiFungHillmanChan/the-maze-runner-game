@@ -101,9 +101,7 @@ class El extends Target {
   }
   remove(): void {}
   blur(): void {}
-  contains(): boolean {
-    return false;
-  }
+  contains: (t?: unknown) => boolean = () => false;
   getContext(): object {
     return {};
   }
@@ -218,6 +216,274 @@ test('the Endings tab draws the book setEndings last gave, and counts it', () =>
   expect(pane.innerHTML).toContain('0 / 20 found');
 });
 
+/** Every ending found: the book at its fullest. */
+const FULL_BOOK = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [i + 1, { firstDay: i + 2, times: 1 }]));
+
+/**
+ * The Endings pane measured as a real one is: `client` px tall, its rows `full` px tall at full size and less in step
+ * with --endings-fit. Returns the pane and a wheel on the document, which says whether the journal took it.
+ */
+function endingsPane(full: number, client = 600) {
+  const { doc, root, journal } = fakeDoc(false);
+  const pane = root.find('journal-endings') as El & { scrollTop: number };
+  const fit = (): number => Number([...pane.props].reverse().find(([k]) => k === '--endings-fit')?.[1] ?? 1);
+  Object.defineProperty(pane, 'clientHeight', { value: client });
+  Object.defineProperty(pane, 'scrollHeight', { get: () => full * fit() });
+  pane.scrollTop = 0;
+  const wheel = (deltaY: number, target: unknown = null, deltaMode = 0): boolean => {
+    let taken = false;
+    doc.fire('wheel', { deltaY, deltaMode, target, preventDefault: () => void (taken = true) });
+    return taken;
+  };
+  return { doc, root, journal, pane, fit, wheel };
+}
+
+test('the Endings tab shrinks to fit while its text stays readable', () => {
+  const { journal, pane, fit, wheel } = endingsPane(700);
+  journal.setEndings(FULL_BOOK);
+  journal.open('endings');
+  render(journal, [], []);
+  expect(fit()).toBe(0.85); // 700 px of rows in a 600 px pane
+  expect(pane.classList.contains('scrolls')).toBe(false);
+  expect(pane.innerHTML).toContain('Scroll for more');
+  // It all fits, so the wheel is left alone.
+  expect(wheel(120)).toBe(false);
+  expect(pane.scrollTop).toBe(0);
+});
+
+test('a book too full to fit at a readable size goes back to full size, and the wheel scrolls it', () => {
+  const { doc, root, journal, pane, fit, wheel } = endingsPane(1500);
+  journal.setEndings(FULL_BOOK);
+  journal.open('endings');
+  render(journal, [], []);
+  expect(fit()).toBe(1); // not left small and cut off
+  expect(pane.classList.contains('scrolls')).toBe(true);
+  // Under pointer lock the wheel reaches no element of the journal: it scrolls the book all the same.
+  (doc as { pointerLockElement: unknown }).pointerLockElement = {};
+  expect(wheel(120)).toBe(true);
+  expect(pane.scrollTop).toBe(120);
+  expect(wheel(3, null, 1)).toBe(true); // a wheel that counts in lines
+  expect(pane.scrollTop).toBeGreaterThan(120 + 3);
+  expect(wheel(-10000)).toBe(true);
+  expect(pane.scrollTop).toBe(0);
+  // With the pointer free, a wheel over another layer of the UI (a menu's list) is that layer's.
+  (doc as { pointerLockElement: unknown }).pointerLockElement = null;
+  const menu = {};
+  root.contains = (t?: unknown) => t === menu;
+  expect(wheel(120, menu)).toBe(false);
+  expect(pane.scrollTop).toBe(0);
+  expect(wheel(120, {})).toBe(true); // over the view, or the journal's own tabs
+  expect(pane.scrollTop).toBe(120);
+  // On another tab, or with the journal shut, the wheel is not the book's.
+  journal.open('people');
+  expect(wheel(120)).toBe(false);
+  journal.open('endings');
+  journal.close();
+  expect(wheel(120)).toBe(false);
+  expect(pane.scrollTop).toBe(120);
+});
+
+test('in touch mode the Endings tab keeps its full size and scrolls by finger', () => {
+  const { journal, pane, fit, wheel } = endingsPane(700);
+  journal.setTouch(true);
+  journal.setEndings(FULL_BOOK);
+  journal.open('endings');
+  render(journal, [], []);
+  expect(fit()).toBe(1);
+  expect(pane.classList.contains('scrolls')).toBe(true);
+  // The pane takes the finger, and a mouse's wheel over it, itself: the journal does not scroll it twice.
+  pane.contains = () => true;
+  expect(wheel(120, pane)).toBe(false);
+});
+
+/** Four open cards (ready pinned) and one left off: the Missions tab's view for the tests of its marks and its scroll. */
+const FIVE_CARDS = (pinned: MissionsTabView['pinned'] = 'ready'): MissionsTabView =>
+  tab([card('rest', 'warning'), card('ready'), card('memrook', 'memory'), card('story.juno', 'story')], [card('code'), card('bowl.fen', 'daily')], pinned);
+
+/**
+ * The Missions pane measured as a real one is: `client` px tall, its content `full` px tall at full size and less in
+ * step with --missions-fit, each card `cardH` px tall under a 40 px top line. Returns the pane, a wheel on the document
+ * (which says whether the journal took it; `at` is the event's time in ms) and a key press.
+ */
+function missionsPane(full: number, client = 600, cardH = 150) {
+  const { doc, root, journal } = fakeDoc(false);
+  const pane = root.find('journal-missions') as El & { scrollTop: number; querySelector: (sel: string) => unknown; getBoundingClientRect: () => object };
+  const fit = (): number => Number([...pane.props].reverse().find(([k]) => k === '--missions-fit')?.[1] ?? 1);
+  Object.defineProperty(pane, 'clientHeight', { value: client });
+  Object.defineProperty(pane, 'scrollHeight', { get: () => full * fit() });
+  pane.scrollTop = 0;
+  /** The cards as drawn, in order: each one's id (from its title) and whether it is marked. */
+  const cards = (): { id: string; marked: boolean }[] =>
+    pane.innerHTML.split('<div class="journal-mission ').slice(1)
+      .filter((c) => c.startsWith('open'))
+      .map((c) => ({ id: /journal-mission-title">(?:<span[^>]*>[^<]*<\/span> )?([^<]+)</.exec(c)![1], marked: /^[^"]*\bcurrent\b/.test(c) }));
+  const marked = (): string | null => cards().find((c) => c.marked)?.id ?? null;
+  // The marked card's box, as the browser would give it: the cards stand one under the other below the top line.
+  pane.getBoundingClientRect = () => ({ top: 0, bottom: client });
+  pane.querySelector = (sel: string) => {
+    const i = cards().findIndex((c) => c.marked);
+    if (sel !== '.journal-mission.current' || i < 0) return null;
+    return { getBoundingClientRect: () => ({ top: 40 + i * cardH - pane.scrollTop, bottom: 40 + (i + 1) * cardH - pane.scrollTop }) };
+  };
+  let now = 1000;
+  /** A wheel event `gap` ms after the last one: a gap of 200 ms or more starts a new gesture. */
+  const wheel = (deltaY: number, gap = 500, target: unknown = null): boolean => {
+    let taken = false;
+    now += gap;
+    doc.fire('wheel', { deltaY, deltaMode: 0, target, timeStamp: now, preventDefault: () => void (taken = true) });
+    return taken;
+  };
+  const key = (code: string, more: object = {}): void => doc.fire('keydown', { code, repeat: false, ...more });
+  return { doc, root, journal, pane, fit, wheel, key, marked, cards };
+}
+
+test('the Missions tab shrinks to fit while its text stays readable, and marks its first card (UI-2)', () => {
+  const { journal, pane, fit, marked } = missionsPane(700);
+  journal.open('missions');
+  render(journal, [], [], FIVE_CARDS());
+  expect(fit()).toBe(0.85); // 700 px of cards in a 600 px pane
+  expect(pane.classList.contains('scrolls')).toBe(false);
+  expect(pane.innerHTML).toContain('Scroll for more'); // there, and shown only while the pane scrolls (CSS)
+  expect(pane.innerHTML).toContain('Wheel  next card  ·  T  pin it');
+  expect(marked()).toBe('ready'); // the first card a pin can go on: the warning has no mark
+});
+
+test('a Missions tab too full to fit goes back to full size and scrolls: the wheel moves the mark a card a gesture, the pane follows it, and past the last card it scrolls on to Done and the hidden missions (UI-2)', () => {
+  const { doc, journal, pane, fit, wheel, marked } = missionsPane(2000);
+  journal.open('missions');
+  render(journal, [], [], FIVE_CARDS());
+  expect(fit()).toBe(1); // not left small and cut off
+  expect(pane.classList.contains('scrolls')).toBe(true);
+  (doc as { pointerLockElement: unknown }).pointerLockElement = {}; // no cursor: the wheel reaches no element of the journal
+  expect(marked()).toBe('ready');
+  // One gesture, one card, whatever its size; the rest of the gesture moves nothing more.
+  expect(wheel(120)).toBe(true);
+  expect(marked()).toBe('memrook');
+  expect(wheel(120, 30)).toBe(true);
+  expect(wheel(40, 30)).toBe(true);
+  expect(marked()).toBe('memrook');
+  expect(pane.scrollTop).toBe(0); // the warning, ready and memrook end 490 px down: all on the page
+  expect(wheel(3)).toBe(true); // a trackpad's small first step counts as a gesture too
+  expect(marked()).toBe('story.juno');
+  expect(pane.scrollTop).toBe(40 + 4 * 150 - 600); // scrolled just far enough to show the card whole
+  // The cards left off the board follow the board's.
+  expect(wheel(120)).toBe(true);
+  expect(marked()).toBe('code');
+  expect(pane.scrollTop).toBe(40 + 5 * 150 - 600);
+  expect(wheel(120)).toBe(true);
+  expect(marked()).toBe('bowl.fen');
+  expect(pane.scrollTop).toBe(40 + 6 * 150 - 600);
+  // Past the last card the wheel scrolls the pane, a whole gesture long: Done and the hidden missions are below.
+  expect(wheel(120)).toBe(true);
+  expect(wheel(120, 30)).toBe(true);
+  expect(marked()).toBe('bowl.fen');
+  expect(pane.scrollTop).toBe(340 + 240);
+  expect(wheel(10000)).toBe(true);
+  expect(pane.scrollTop).toBe(2000 - 600); // the foot of the hidden missions
+  // Back up: the pane scrolls while the marked card is off the page, and the mark moves once it is back on it.
+  expect(wheel(-100)).toBe(true);
+  expect(wheel(-600)).toBe(true);
+  expect(marked()).toBe('bowl.fen');
+  expect(pane.scrollTop).toBe(700); // bowl.fen's card, 790 to 940 px down, is on the page again
+  expect(wheel(-100)).toBe(true);
+  expect(marked()).toBe('code');
+  expect(pane.scrollTop).toBe(640); // and the pane goes up to show code's card whole
+  for (let i = 0; i < 3; i++) expect(wheel(-100)).toBe(true);
+  expect(marked()).toBe('ready');
+  expect(pane.scrollTop).toBe(0); // the first card brings the top of the page with it: the keys and the warning
+  // Above the first card there is no card to move to and nothing more to scroll.
+  wheel(-100);
+  expect([marked(), pane.scrollTop]).toEqual(['ready', 0]);
+  // On another tab, or with the journal shut, the wheel is not this pane's.
+  journal.open('people');
+  expect(wheel(120)).toBe(false);
+  journal.open('missions');
+  journal.close();
+  expect(wheel(120)).toBe(false);
+  expect(marked()).toBe('ready');
+});
+
+test('T pins the marked card under pointer lock, where no button can be clicked (UI-2)', () => {
+  const { doc, journal, pane, wheel, key, marked } = missionsPane(700);
+  const pinned: string[] = [];
+  journal.onPin = (id) => void pinned.push(id);
+  journal.open('missions');
+  render(journal, [], [], FIVE_CARDS());
+  (doc as { pointerLockElement: unknown }).pointerLockElement = {};
+  // The marked card is the pinned one already: nothing to do.
+  key('KeyT');
+  expect(pinned).toEqual([]);
+  // The wheel moves the mark though everything fits, and T pins a memory, a person's card and a mission left off alike.
+  wheel(120);
+  key('KeyT');
+  wheel(120);
+  key('KeyT');
+  wheel(120);
+  key('KeyT');
+  expect(pinned).toEqual(['memrook', 'story.juno', 'code']);
+  // The game says what is pinned at its next render: the card reads Pinned, and the mark stays where it was.
+  render(journal, [], [], FIVE_CARDS('code'));
+  expect(marked()).toBe('code');
+  expect(pane.innerHTML).toContain('<div class="journal-mission open pinned current">');
+  key('KeyT');
+  // A held key, a debug chord, another tab and a shut journal pin nothing.
+  wheel(120);
+  key('KeyT', { repeat: true });
+  key('KeyT', { altKey: true });
+  journal.open('people');
+  key('KeyT');
+  journal.open('missions');
+  journal.close();
+  key('KeyT');
+  expect(pinned).toEqual(['memrook', 'story.juno', 'code']);
+});
+
+test('the mark keeps to its card while the card is open, and goes to the first card when it is gone (UI-2)', () => {
+  const { journal, wheel, marked } = missionsPane(700);
+  journal.open('missions');
+  render(journal, [], [], FIVE_CARDS());
+  wheel(120);
+  wheel(120);
+  expect(marked()).toBe('story.juno');
+  // A card comes ahead of it: the mark stays on Juno's.
+  render(journal, [], [], tab([card('ready'), card('meettove', 'request'), card('memrook', 'memory'), card('story.juno', 'story')], [card('code')], 'ready'));
+  expect(marked()).toBe('story.juno');
+  // Her step is heard and the card goes: the mark goes back to the first card.
+  render(journal, [], [], tab([card('ready'), card('meettove', 'request'), card('memrook', 'memory')], [card('code')], 'ready'));
+  expect(marked()).toBe('ready');
+  // Nothing to mark: no mark, and the wheel and T do nothing.
+  render(journal, [], [], tab([card('rest', 'warning')]));
+  expect(marked()).toBeNull();
+  expect(wheel(120)).toBe(false);
+});
+
+test('in touch mode the Missions tab keeps its full size, scrolls by finger, and has its Pin buttons and no mark (UI-2)', () => {
+  const { journal, pane, fit, wheel, key, marked } = missionsPane(700);
+  const pinned: string[] = [];
+  journal.onPin = (id) => void pinned.push(id);
+  journal.setTouch(true);
+  journal.open('missions');
+  render(journal, [], [], FIVE_CARDS());
+  expect(fit()).toBe(1);
+  expect(pane.classList.contains('scrolls')).toBe(true);
+  expect(marked()).toBeNull();
+  expect(pane.innerHTML).toContain('data-pin="memrook"');
+  // The pane takes the finger, and a mouse's wheel over it, itself: the journal does not scroll it twice.
+  pane.contains = () => true;
+  expect(wheel(120, 500, pane)).toBe(false);
+  // A wheel elsewhere scrolls it, and marks nothing; a keyboard's T has no mark to pin.
+  pane.contains = () => false;
+  expect(wheel(120)).toBe(true);
+  expect(pane.scrollTop).toBe(100); // 700 px in a 600 px pane
+  expect(marked()).toBeNull();
+  key('KeyT');
+  expect(pinned).toEqual([]);
+  // Back with a mouse, the pane is fitted again and the mark is back.
+  journal.setTouch(false);
+  expect(fit()).toBe(0.85);
+  expect(marked()).toBe('ready');
+});
+
 test('a Pin button on the Missions tab calls onPin with its mission, once', () => {
   const { root, journal } = fakeDoc(false);
   const pane = root.find('journal-missions');
@@ -240,6 +506,33 @@ test('a Pin button on the Missions tab calls onPin with its mission, once', () =
   const odd = Object.assign(new El('button'), { getAttribute: () => 'nowhere' });
   pane.fire('click', { target: { closest: () => odd } });
   expect(pinned).toEqual(['code']);
+});
+
+test("a person's card on the Missions tab pins by its own id, and the tab's count is of missions only (SP-6)", () => {
+  const { root, journal } = fakeDoc(false);
+  const pane = root.find('journal-missions');
+  const c = counts(root);
+  const pinned: string[] = [];
+  journal.onPin = (id) => void pinned.push(id);
+  journal.open('missions');
+  // A main card, a memory card, a story step and a daily ask on the board's list; a main mission and a story step left off.
+  render(journal, [], [], tab(
+    [card('ready'), card('memrook', 'memory'), card('story.juno', 'story'), card('bowl.fen', 'daily')], [card('code'), card('story.bram', 'story')], 'ready'));
+  for (const id of ['memrook', 'story.juno', 'bowl.fen', 'code', 'story.bram']) expect(pane.innerHTML, id).toContain(`data-pin="${id}"`);
+  // The count is the open missions: ready, Rook's memory and code. A person's card is not a mission.
+  expect(c.missions.textContent).toBe('3');
+  const press = (id: string): void => {
+    const button = Object.assign(new El('button'), { blur: () => {} });
+    pane.fire('click', { target: { closest: (sel: string) => (sel === '[data-pin]' ? Object.assign(button, { getAttribute: () => id }) : null) } });
+  };
+  press('story.juno');
+  press('bowl.fen');
+  press('story.nobody');
+  press('rest');
+  expect(pinned).toEqual(['story.juno', 'bowl.fen']);
+  // With only people's cards open, the tab carries no count.
+  render(journal, [], [], tab([card('story.juno', 'story')], [card('herbs.juno', 'daily')]));
+  expect([c.missions.textContent, c.missions.hidden]).toEqual(['', true]);
 });
 
 test('journal refits once fonts finish loading', () => {

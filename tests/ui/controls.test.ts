@@ -5,6 +5,7 @@ import {
   type KeyGroup,
 } from '../../src/ui/controls';
 import { skipLabel } from '../../src/ui/cutscene';
+import { TABS, TAB_NAMES } from '../../src/ui/journal';
 import { keyGroups } from '../../src/ui/menus';
 
 test('the one-line reminder under the menus is built from the full list and reads as before', () => {
@@ -105,9 +106,30 @@ test('every debug key the game registers is in the list the settings show, and n
   expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+T': 'pass the wayfinder trial', 'Alt+Y': 'the full forecast', 'Alt+L': 'lose Ivo for good' });
 });
 
-test('the journal map zooms with the wheel and R centres it', () => {
-  expect(GAME_CONTROLS).toContainEqual({ keys: 'Wheel', action: 'Zoom the map' });
+test('the journal map zooms with the wheel and R centres it, and the wheel scrolls the endings book', () => {
+  expect(GAME_CONTROLS).toContainEqual({ keys: 'Wheel', action: 'Zoom the map. On the Endings tab, scroll the book' });
+  const journal = keyGroups(false).find((g) => g.title === 'Journal and map')!;
+  expect(journal.rows).toContainEqual({ caps: ['Wheel'], title: 'Zoom the map', detail: 'On the Endings tab it scrolls the book.', of: ['Wheel'] });
   expect(GAME_CONTROLS).toContainEqual({ keys: 'R', action: 'Centre the map' });
+});
+
+test("the Missions tab's keys are listed: the wheel moves the mark from card to card, and T pins the marked card (UI-2)", () => {
+  expect(GAME_CONTROLS).toContainEqual({
+    keys: 'Wheel (missions)', action: 'On the Missions tab, move the mark from card to card. Past the last card it scrolls on, to the done and the hidden missions',
+  });
+  expect(GAME_CONTROLS).toContainEqual({ keys: 'T', action: 'On the Missions tab, pin the marked card: it stays on screen while you play, with an arrow to its place' });
+  const missions = keyGroups(false).find((g) => g.title === 'Missions')!;
+  expect(missions.rows).toContainEqual({
+    caps: ['Wheel'], how: 'on the Missions tab', title: 'Move the mark from card to card',
+    detail: 'Past the last card it scrolls on, to the done and the hidden missions.', of: ['Wheel (missions)'],
+  });
+  expect(missions.rows).toContainEqual({
+    caps: ['T'], how: 'on the Missions tab', title: 'Pin the marked card', detail: 'It stays on screen while you play, with an arrow to its place.', of: ['T'],
+  });
+  // T and not P: P is the debug overlay's, and no plain debug key takes a letter the game uses (ruling R12).
+  expect(GAME_CONTROLS.filter((c) => c.keys.split(/[ /]+/).includes('T'))).toHaveLength(1);
+  expect(Object.keys(DEBUG_CONTROLS)).not.toContain('T');
+  expect(Object.keys(DEBUG_CONTROLS)).toContain('P');
 });
 
 test('no plain debug key takes a letter the game uses: the debug reveal is Alt+R, so R centres the map (ruling R12)', () => {
@@ -126,7 +148,7 @@ test('digits are free for replies: the debug time keys are Alt+1..3', () => {
   expect(row('J')!.action).toMatch(/journal/i);
   expect(row('1–4 or click')!.action).toMatch(/reply/i);
   expect(row('E')!.action).toMatch(/talk to someone/);
-  expect(row('Q')!.action).toBe('Next journal tab: Map, then Schedule, then Pages, then Code, then People, then Missions');
+  expect(row('Q')!.action).toBe('Next journal tab: Map, then Schedule, then Pages, then Code, then People, then Missions, then Endings');
   expect(TOUCH_CONTROLS.find((c) => c.keys === 'Tap a reply')!.action).toMatch(/reply/i);
   expect(TOUCH_CONTROLS.find((c) => c.keys === 'Use')!.action).toMatch(/talk to someone/);
 });
@@ -242,4 +264,20 @@ describe('the Settings tables', () => {
     for (const g of ['Mouse', 'Wheel', 'Click', 'Right-drag', 'Left thumb', 'Right thumb', 'Pinch', 'drag', 'Tap a reply', 'Mini map']) expect(capKind(g)).toBe('gesture');
     for (const b of ['Use', 'Crouch', 'Journal', 'Lantern', 'Pause', 'Skip', 'Pen', 'Done', '×']) expect(capKind(b)).toBe('button');
   });
+});
+
+test("the Q rows name all seven tabs in the journal's own order, and the missions' help names their tab (SP-10)", () => {
+  const names = TABS.map((t) => TAB_NAMES[t]);
+  expect(names).toHaveLength(7);
+  expect(GAME_CONTROLS.find((c) => c.keys === 'Q')!.action).toBe(`Next journal tab: ${names.join(', then ')}`);
+  const rows = [...KEY_GROUPS, ...TOUCH_GROUPS].flatMap((g) => g.rows);
+  const q = rows.find((r) => r.title === 'Next journal tab')!;
+  expect(q.detail).toBe(`${names[0]}, then ${names.slice(1, -1).join(', ')} and ${names[names.length - 1]}.`);
+  // Endings is the last tab now, so "the last tab" would send a player to the wrong one.
+  const missions = rows.filter((r) => r.title === 'See your missions');
+  expect(missions).toHaveLength(2);
+  for (const r of missions) {
+    expect(r.detail).toMatch(/^Your missions are on the journal's Missions tab\./);
+    expect(r.detail).not.toMatch(/last tab/);
+  }
 });

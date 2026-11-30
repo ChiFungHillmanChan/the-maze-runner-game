@@ -7,13 +7,15 @@ import { makeBeats, runBeats, type BeatsOut } from '../story/beats/index';
 import { overheard } from '../story/beats/whisper';
 import { Director } from '../story/director';
 import { TWENTY_FIRST } from '../story/husks';
-import { mission, type MissionId } from '../story/ids';
+import { mission, personCard, type PinId } from '../story/ids';
 import { missionBoard, missionsTab, type MissionBoardView } from '../story/missionBoard';
 import { actFor, completeMission, GRAPH, openMissions } from '../story/missions';
+import { peopleCardsMemo } from '../story/peopleCards';
 import { suggestName } from '../story/names';
 import type { Scene, SceneFrame } from '../story/scene';
 import { sceneFor } from '../story/scenes/index';
 import type { StorySave } from '../story/state';
+import { personTarget, targetSlot } from '../story/targets';
 import { offerTest } from '../story/testHooks';
 import { warningCards } from '../story/warnings';
 import { EndingMovies } from './endingMovies';
@@ -82,6 +84,10 @@ export class StorySystem implements RunSystem {
   private nameOwed: boolean;
   /** The endings' movies (stage 10): an ending reached for the first time waits on its movie, which plays as any scene does. */
   readonly movies: EndingMovies;
+  /** The people's view-only cards for the board (SP-6), made again only when what they read changes. */
+  private readonly peopleCards = peopleCardsMemo();
+  /** Where a pinned person's card leads (StoryView.pinAt): one target, written afresh each step. */
+  private readonly pinSlot = targetSlot();
 
   /**
    * `story` is the run's live story block (Game.story). The beats are made for this run alone (makeBeats), since some keep
@@ -183,7 +189,10 @@ export class StorySystem implements RunSystem {
     this.askName(this.ctx!);
     const { flags } = this.p.people.state.story, out = this.out!;
     const board = this.boardView(null, null);
-    this.p.ui.storyView = { hud: out.hud, board, missions: missionsTab(board, flags), overheard: overheard(flags) };
+    // A pinned person's card (SP-6) leads to the person, while they are about in the Yard.
+    const whose = personCard(board.pinned);
+    const pinAt = whose === null ? null : personTarget(this.ctx!, whose.npc, this.pinSlot);
+    this.p.ui.storyView = { hud: out.hud, board, missions: missionsTab(board, flags), overheard: overheard(flags), pinAt };
     // The burnt Husk is gone once its scene is over (the beat's removeHusk); one still about shows again.
     if (this.burning?.started && this.p.cutscene.playingId !== 'huskBurns') {
       this.p.night.hideHusk(null);
@@ -192,20 +201,25 @@ export class StorySystem implements RunSystem {
     }
   }
 
-  /** The player pins mission `id` (the board's or the Missions tab's Pin), or takes the pin off with null: the story block keeps it. */
-  pin(id: MissionId | null): void {
+  /**
+   * The player pins mission `id` or a person's card (the board's or the Missions tab's Pin), or takes the pin off with
+   * null: the story block keeps it.
+   */
+  pin(id: PinId | null): void {
     this.story.pin = id;
   }
 
   /**
    * The mission board now (spec 9.8), from the graph, the endings book and the warnings up, with the Today card's line
-   * and tonight's passed through. A pin on a mission that is no longer on the board is taken off (Decision 14).
+   * and tonight's passed through, and with the people's view-only cards (story/peopleCards, SP-6) after the graph's
+   * requests. A pin on a mission that is no longer open, or on a person's card that is gone, is taken off (Decision 14);
+   * one the board's three request cards leave off keeps its pin (SP-1), since the Missions tab still lists it.
    */
   boardView(today: string | null, tonight: string | null): MissionBoardView {
-    const people = this.p.people.state, pin = this.story.pin;
+    const people = this.p.people.state, pin = this.story.pin, day = this.p.clock.timePoint().day;
     const board = missionBoard({
-      flags: people.story.flags, day: this.p.clock.timePoint().day, book: this.p.book(), warnings: warningCards({ outRow: this.story.outRow, people }),
-      pin, today, tonight,
+      flags: people.story.flags, day, book: this.p.book(), warnings: warningCards({ outRow: this.story.outRow, people }),
+      people: this.peopleCards(people, day), pin, today, tonight,
     });
     if (pin !== null && board.pinned !== pin) this.story.pin = null;
     return board;
