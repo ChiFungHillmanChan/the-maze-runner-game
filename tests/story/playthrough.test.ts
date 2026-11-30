@@ -13,9 +13,10 @@ import { runnerStatusOn } from '../../src/people/runner';
 import { SPECIALS, hasFlag, trustLevel } from '../../src/people/state';
 import { TalkSession, offers, openTalk } from '../../src/people/talk';
 import { ABANDON, cacheSpot, slabPose } from '../../src/story/beats/rescue';
+import { boxSite } from '../../src/story/box';
 import { rootWalls } from '../../src/story/rootWalls';
 import { F, MISSION_IDS, heard, mission, type MissionId } from '../../src/story/ids';
-import { MISSIONS, completeMission, missionOutcome, missionStatus, rescueOutcome, type Flags, type MissionDef } from '../../src/story/missions';
+import { MISSIONS, missionOutcome, missionStatus, rescueOutcome, type Flags, type MissionDef } from '../../src/story/missions';
 import { firstRunRoute, gatesShutIn, homeMetres, insideGate, nearestGate, rescueSite, rescueWindow } from '../../src/story/sites';
 import { StoryRig, type Want } from './harness';
 
@@ -82,8 +83,19 @@ function routine(r: StoryRig, also: readonly NpcId[]): void {
   }
   for (const id of DUTIES) r.duty(id);
   if (runnerStatusOn(r.runner, r.day) !== 'none') r.runMark();
-  // The box (stage 6): its beat is a stub until its lane writes it, so the morning it opens it is marked done here.
-  if (missionStatus('box', r.people.story.flags, r.day) === 'open') completeMission(r.people, 'box', r.day);
+  // The box (stage 6): the morning after the door is found, open it with the others at the Chart House door.
+  if (missionStatus('box', r.people.story.flags, r.day) === 'open') openBox(r);
+}
+
+/** The box opened with the other wayfinders: at its spot, the use, its scene played out, and `box` done. */
+function openBox(r: StoryRig): void {
+  const { x, z } = r.player;
+  const spot = boxSite().spot;
+  r.at(spot.x, spot.z).use('openBox');
+  r.settle();
+  expect(r.scenes.at(-1)).toBe('boxOpen');
+  expect(r.done('box')).toBe(true);
+  r.at(x, z);
 }
 
 /** Each day after this one up to and including `last`, with the morning routine. */
