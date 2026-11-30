@@ -113,8 +113,10 @@ describe('the meal windows are the routine\'s', () => {
   test('MEAL_TIMES is the shared constants, and everyone in the base eats and moves on at them (within the jitter)', () => {
     expect(MEAL_TIMES).toEqual([[BREAKFAST_FROM, BREAKFAST_TO], [SUPPER_FROM, SUPPER_TO]]);
     const jitter = CONFIG.PEOPLE.jitter;
-    // Not the runners, who eat out of sight, nor the lookout, whose supper is early, nor an arrival on the day.
-    const eaters = CAST.filter((d) => d.gate === undefined && d.duty !== 'lookout' && d.arrivesOn === undefined);
+    // Not the runners, who eat out of sight, nor the lookout, whose supper is early. A newcomer's day is planned as
+    // anyone's, before they come too (whether they are there is people/lives absentAt's).
+    const eaters = CAST.filter((d) => d.gate === undefined && d.duty !== 'lookout');
+    expect(eaters.map((d) => d.id)).toEqual(expect.arrayContaining(['tove', 'arlo']));
     expect(eaters.length).toBeGreaterThan(5);
     for (const def of eaters) {
       for (const day of [1, 2, 3]) {

@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { BODY_IDS } from '../../src/people/bodies';
-import { cageEvent } from '../../src/people/cage';
 import { CAST, npcDef, paletteFor, type NpcId } from '../../src/people/cast';
 import { PLACE_SLOTS } from '../../src/people/places';
+import { wreckDay } from '../../src/people/wrecks';
 
 // The cast (spec §6.2): who they are, what they look like and where they sleep; and what the cage brings (§6.6).
 
@@ -71,10 +71,8 @@ describe('the cast (spec §6.2)', () => {
     expect(pairs).toBeGreaterThan(0);
   });
 
-  test('cageEvent: supplies every 7 days, arrivals on 18 and 34', () => {
-    for (const d of [7, 14, 21, 70]) expect(cageEvent(d)).toEqual({ kind: 'supplies' });
-    expect(cageEvent(18)).toEqual({ kind: 'arrival', npc: 'tove' });
-    expect(cageEvent(34)).toEqual({ kind: 'arrival', npc: 'arlo' });
-    for (const d of [1, 6, 8]) expect(cageEvent(d)).toBeNull();
+  test('wreckDay: stores every 7 days, and a newcomer\'s day is no wreck day', () => {
+    for (const d of [7, 14, 21, 70]) expect(wreckDay(d)).toBe(true);
+    for (const d of [1, 6, 8, 18, 34]) expect(wreckDay(d)).toBe(false);
   });
 });

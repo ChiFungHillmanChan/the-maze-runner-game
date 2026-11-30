@@ -1,6 +1,6 @@
 import { CONFIG } from '../config';
 import { CAST, type NpcId } from '../people/cast';
-import { isAlive, lost } from '../people/lives';
+import { arrived, isAlive, lost } from '../people/lives';
 import { trustLevel, type PeopleSave } from '../people/state';
 import type { Ending, StoryCtx } from './beat';
 import type { StorySave } from './state';
@@ -25,7 +25,8 @@ export function columnFor(c: StoryCtx): NpcId[] {
 
 /**
  * The roll call (C25). `out` are the column who are alive; `lost` are all the dead, in the cast's order (Phase 3's
- * `lost`); `stayed` is everyone else who has come up in the cage by the final's day. Each of the cast is in one list.
+ * `lost`); `stayed` is everyone else who has come to the base by the final's day (people/lives arrived). Each of the
+ * cast is in one list.
  */
 export function endingFor(people: PeopleSave, story: StorySave): Ending {
   const final = story.final;
@@ -33,6 +34,6 @@ export function endingFor(people: PeopleSave, story: StorySave): Ending {
   const dead = lost(people);
   const gone = new Set<NpcId>([...out, ...dead]);
   const day = final?.day ?? Infinity;
-  const stayed = CAST.filter((d) => !gone.has(d.id) && (d.arrivesOn === undefined || d.arrivesOn <= day)).map((d) => d.id);
+  const stayed = CAST.filter((d) => !gone.has(d.id) && arrived(people, d.id, day)).map((d) => d.id);
   return { out, stayed, lost: dead };
 }

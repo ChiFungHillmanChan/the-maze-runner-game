@@ -14,8 +14,9 @@ import { guidePath } from '../game/guidePath';
 import { CAST, type NpcId } from '../people/cast';
 import { stationSpot, type StationId } from '../people/duties';
 import { COURSE } from '../people/runnerPlaces';
+import { absentAt } from '../people/lives';
 import { PeopleSim } from '../people/sim';
-import type { PeopleState } from '../people/state';
+import { newPeople, type PeopleState } from '../people/state';
 import { TASKS, type DutyRunner, type Frame, type TaskRun } from '../people/tasks';
 import { EYE_LINE } from '../render/characters';
 import type { GuidePoint, GuideTrail } from '../render/guideTrail';
@@ -455,10 +456,12 @@ const TRACK_STEP = 0.25;
 /**
  * Everyone's poses at `tp` and each second after it for `seconds` (from a new sim on `seed`, the player standing at
  * `player`, whom walkers stop for): where the people are when a view jumped to `tp` is shot, whenever in its settling
- * that is. The first is the jump's own.
+ * that is. The first is the jump's own. Out of the base is as a new game has it (people/lives absentAt): the newcomers
+ * have not come.
  */
 export function posesTrack(seed: number, tp: TimePoint, seconds: number, player: { x: number; z: number } = { x: 1e6, z: 1e6 }): Standing[][] {
-  const sim = new PeopleSim(seed), out: Standing[][] = [];
+  const sim = new PeopleSim(seed), out: Standing[][] = [], fresh = newPeople();
+  sim.absent = (id, day, cs) => absentAt(fresh, id, day, cs);
   sim.step(tp, 0, player);
   out.push([...sim.poses]);
   for (let k = 1; k <= seconds; k++) {

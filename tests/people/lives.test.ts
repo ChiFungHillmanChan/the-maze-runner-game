@@ -99,4 +99,13 @@ describe('arrived: a newcomer is in the base once they have come', () => {
     expect(arrived(p, 'tove', 40)).toBe(true);
     expect(arrived(p, 'arlo', 40)).toBe(false);
   });
+
+  test('absentAt: a newcomer is out of the base all day until they have come', () => {
+    const p = newPeople();
+    expect(absentAt(p, 'tove', 18, 0)).toBe(true);
+    setFlag(p, cameFlag('tove'), 12);
+    expect(absentAt(p, 'tove', 12, 0)).toBe(false);
+    expect(absentAt(p, 'tove', 11, 700)).toBe(true);
+    expect(absentAt(p, 'rook', 3, 0)).toBe(false);
+  });
 });

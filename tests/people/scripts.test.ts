@@ -3,7 +3,7 @@ import { CONFIG } from '../../src/config';
 import { CAST, npcDef, type NpcId } from '../../src/people/cast';
 import * as lines from '../../src/people/lines';
 import { SCRIPTS, scriptFor } from '../../src/people/lines';
-import { presentAt } from '../../src/people/routine';
+import { absentAt } from '../../src/people/lives';
 import { applyTrust, livePeople, newPeople, trustLevel } from '../../src/people/state';
 import {
   caughtLine, checkScript, chooseReply, holds, LATE_MEETING_DAY, metLate, offers, openTalk, type Cond, type Script, type TalkCtx,
@@ -355,7 +355,7 @@ test('every talk set a beat waits on can be reached while it waits: in its act, 
     const flags = w.flags;
     const act = actFor(flags, w.day, Object.hasOwn(flags, mission('test')));
     expect(act, `${w.why}: the act`).toBe(w.act);
-    expect(presentAt(npcDef(w.npc), { day: w.day, phase: 'day', t: 200 }), `${w.why}: ${w.npc} there`).toBe(true);
+    expect(absentAt({ ...newPeople(), story: { act, flags } }, w.npc, w.day, 200), `${w.why}: ${w.npc} there`).toBe(false);
     const stores = { ...newPeople().stores, ...w.stores };
     for (const trust of [0, 30, 60, 90]) {
       const ok = (w.phases ?? ['day', 'dusk']).some((phase) =>

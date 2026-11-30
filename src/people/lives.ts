@@ -71,11 +71,13 @@ export function lost(s: PeopleSave): NpcId[] {
 }
 
 /**
- * Whether `id` is out of the base at `cs` seconds into `day`. After a death, always. On the day of a death or a
- * keep-out, a runner is gone from the time the runners are due back (CONFIG.RUNNERS.back); anyone else began the day
- * in the base and stays until it ends, and a keep-out takes only the runners, who are the ones out of the base.
+ * Whether `id` is out of the base at `cs` seconds into `day`. A newcomer who has not come by `day` (arrived), all day.
+ * After a death, always. On the day of a death or a keep-out, a runner is gone from the time the runners are due back
+ * (CONFIG.RUNNERS.back); anyone else began the day in the base and stays until it ends, and a keep-out takes only the
+ * runners, who are the ones out of the base.
  */
 export function absentAt(s: PeopleSave, id: NpcId, day: number, cs: number): boolean {
+  if (!arrived(s, id, day)) return true;
   const died = diedOn(s, id);
   if (died !== null && day > died) return true;
   if (cs < CONFIG.RUNNERS.back || npcDef(id).gate === undefined) return false;
