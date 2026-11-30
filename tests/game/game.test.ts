@@ -57,7 +57,7 @@ import { controlsShown } from '../../src/game/touch';
 import { GUN_RECOIL, type ShotTarget } from '../../src/story/gun';
 import { FIRE_HINT } from '../../src/ui/gunHud';
 import { GLOW_NAME } from '../../src/render/husk/glowLayer';
-import { GLOW, glowStart } from '../../src/core/glow';
+import { GLOW, glowLevel, glowStart } from '../../src/core/glow';
 import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
 import { boardHeading } from '../../src/ui/missionBoard';
@@ -2707,23 +2707,24 @@ describe('stage 6, Task 9: the root walls, the box and the stand join the run', 
 
   // RN-6: the glow draws the night's Husks, and the exit's twenty are stood, not the night's: a glow at the stand said
   // "The roots are glowing." and droned while the twenty in front of you stayed dark. So none starts while any stands.
-  test("no glow starts while the exit's stand is up; on the same night with no stand it shows as ever (RN-6)", () => {
-    const SEED = 5; // the rig's
-    const day = Array.from({ length: 80 }, (_, i) => i + 1).find((d) => glowStart(SEED, d) !== null)!;
-    const inGlow = night(day, glowStart(SEED, day)! + GLOW.fadeIn + 1);
-    /** An audio engine that keeps each frame's word to the glow's drone: its level, and whether it is hushed. */
-    const listen = () => {
-      const drone: [level: number, hushed: boolean][] = [];
-      const audio = new Proxy({}, { get: (_t, key) => (key === 'glow' ? (level: number, hushed: boolean) => void drone.push([level, hushed]) : () => {}) });
-      return { drone, audio };
-    };
-    const glowOf = (r: ReturnType<typeof rig>) => (r.ui as unknown as { glow: { level: number } | null }).glow;
+  const GLOW_SEED = 5; // the rig's
+  /** The first day whose night has a glow, and a moment of that night with it at full level. */
+  const glowDay = Array.from({ length: 80 }, (_, i) => i + 1).find((d) => glowStart(GLOW_SEED, d) !== null)!;
+  const inGlow = night(glowDay, glowStart(GLOW_SEED, glowDay)! + GLOW.fadeIn + 1);
+  /** An audio engine that keeps each frame's word to the glow's drone: its level, and whether it is hushed. */
+  const listen = () => {
+    const drone: [level: number, hushed: boolean][] = [];
+    const audio = new Proxy({}, { get: (_t, key) => (key === 'glow' ? (level: number, hushed: boolean) => void drone.push([level, hushed]) : () => {}) });
+    return { drone, audio };
+  };
+  const glowOf = (r: ReturnType<typeof rig>) => (r.ui as unknown as { glow: { level: number } | null }).glow;
 
+  test("no glow starts while the exit's stand is up; on the same night with no stand it shows as ever (RN-6)", () => {
     // That night with no stand: the glow at full level, its line for the HUD, and its drone heard.
     const free = listen();
     fakes.story.make = () => [];
     const plain = rig({ audio: free.audio });
-    expect(plain.game.seed).toBe(SEED);
+    expect(plain.game.seed).toBe(GLOW_SEED);
     plain.tick(0);
     plain.game.clock.jumpTo(inGlow);
     plain.tick();
@@ -2733,7 +2734,7 @@ describe('stage 6, Task 9: the root walls, the box and the stand join the run', 
 
     // The same night at the stand, the twenty standing: no glow and no line of it, and its drone hushed, while one stands.
     const held = listen();
-    const { r, g, layout, shoot } = standRig({ audio: held.audio }, day);
+    const { r, g, layout, shoot } = standRig({ audio: held.audio }, glowDay);
     g.clock.jumpTo(inGlow);
     const from = held.drone.length;
     for (let i = 0; i < 30; i++) {
@@ -2748,6 +2749,34 @@ describe('stage 6, Task 9: the root walls, the box and the stand join the run', 
     expect(g.night.standingCount).toBe(layout.husks.length - 1);
     expect(glowOf(r)).toBeNull();
     expect(held.drone.at(-1)).toEqual([1, true]);
+  });
+
+  // The stand's last lines and the wait before the ending are the stand too: with every Husk down nothing stands, and
+  // a glow that came on then said "The roots are glowing." over the last line, seconds before the ending.
+  test("no glow starts between the last Husk going down and the ending, nor after it (RN-6)", () => {
+    const held = listen();
+    const { r, g, layout, shoot } = standRig({ audio: held.audio, book: seen(1, 2) }, glowDay);
+    g.clock.jumpTo(inGlow);
+    r.tick();
+    for (const h of layout.husks) shoot(h.id);
+    expect(g.night.standingCount).toBe(0);
+    expect(r.ended).toHaveLength(0);
+    // The seconds until the ending, a tenth at a time: no line of the glow, and its drone hushed, in every one.
+    let frames = 0;
+    const from = held.drone.length;
+    for (; r.ended.length === 0 && frames < 200; frames++) {
+      r.tick(100);
+      expect(glowOf(r), `frame ${frames}`).toBeNull();
+    }
+    expect(r.ended).toHaveLength(1);
+    expect(frames).toBeGreaterThan(30); // seconds of it, with nobody standing
+    expect(glowLevel(GLOW_SEED, g.clock.timePoint())).toBe(1); // and the night's glow was at its full level all the while
+    for (let i = 0; i < 10; i++) {
+      r.tick(100);
+      expect(glowOf(r)).toBeNull();
+    }
+    expect(held.drone.length).toBeGreaterThan(from);
+    expect(held.drone.slice(from).every(([level, hushed]) => level === 0 || hushed)).toBe(true);
   });
 
   test('a cut cue fades to black with no caption (a person shot is never shown falling)', () => {
