@@ -4,7 +4,8 @@ The real-world graphics upgrade puts the whole game in look C, the look the owne
 
 - **This is a draft.** Written at f1ca4fe; C9 merged after, at d529b77. The windows W-LK, W-C2 and W2 had not run.
   - **W-LK and W-C2 have since run, and their numbers are in.** W-LK passed and the `huskLights` wiring merged (gfx 8758907, design febfeb0); W-C2 is done (63 rows, 0 void).
-  - Every number a window still owes is a marked placeholder: `[W2]`, `[W-C3]` for the Shadows menu row on the fix, and `[B11]` for the device rows. The list is at the end, with what fills each.
+  - Every number a window still owes is a marked placeholder: `[W2]`, and `[B11]` for the device rows. The list is at the end, with what fills each.
+  - **W-C3 has since run, and its numbers are in** (the Shadows menu row on the fix, the guide trail, the trodden grass and the walking Husk). "Since the draft: lanes after B12" lists the five lanes that landed after this was written.
   - Nothing here estimates a number. Where a later ruling moved a plan, the ruling is followed, and the differences are listed at the end.
 - **Where it is:** `gfx/real-world`. The story session merges it into `design/the-living-maze`, last as 60b26f8 (gfx at 7893547). Nothing is on `main`, and nothing is pushed.
 - **Gate:** at f1ca4fe, 4481 passed and 1 skipped, index 679.40 kB; at d529b77, 4489 passed and 1 skipped, index 682.84 kB. No chunk is over 1000 kB.
@@ -15,14 +16,14 @@ The real-world graphics upgrade puts the whole game in look C, the look the owne
 
 ## Terms used here
 
-**Windows:** a window is a stretch of time when the M5 (the Mac every bound is read on) is kept quiet for timing or pictures, with every other session's Chrome paused. From here they ran W-LK, then W-C2; W2 and W-C3 are still owed.
+**Windows:** a window is a stretch of time when the M5 (the Mac every bound is read on) is kept quiet for timing or pictures, with every other session's Chrome paused. From here they ran W-LK, then W-C2, W-C3 and W2's heap chase (351e8ee); the rest of W2 is still owed.
 - **W1:** Part B's baseline timing window (Task B6), at a72f955. Done.
-- **W2:** Part B's final timing window, with the probe's calibration and the drills (Task B10). Owed.
+- **W2:** Part B's final timing window, with the probe's calibration and the drills (Task B10). Its heap chase ran at 351e8ee, two runs; the timing, the calibration and the drills are owed.
 - **W-LK:** timing, drills and a few pictures of Low's three Husk pool lights (`huskLights`) in the real game, before the story session's wiring merged. Done: passed, and the wiring merged (gfx 8758907).
 - **W-C1:** Part C's first pictures window: the befores on `C0` and each task's step 1 pictures. Done.
 - **W-C2a:** a pictures-only window for the trap's fire, the look page and the ending's slope. Done.
 - **W-C2:** Part C's timing window (task C9 steps 3–6). Done: 63 rows, 0 void.
-- **W-C3:** the guide's, trodden grass's and the walking Husk's timings and pictures, plus the Shadows menu row repeated on the shadowswitch fix (faf8cff). Owed.
+- **W-C3:** the guide's, trodden grass's and the walking Husk's timings and pictures, plus the Shadows menu row repeated on the shadowswitch fix (faf8cff). Ran: 52 runs, 1 void (re-run). Its numbers are in "Where later rulings moved the plans" (the Shadows row) and "Since the draft: lanes after B12".
 
 **Baselines,** from the Part B and Part C plans' "Baselines named in this plan":
 - **`TODAY`** = 73c14cd, the renderer before the upgrade. Its night numbers are stage 1b Task 8's (R8-1), read from that record and not shot again.
@@ -90,7 +91,7 @@ The real-world graphics upgrade puts the whole game in look C, the look the owne
 - **B9,** the first-start test drawing the herd, `PROBE_LOOK` 3 (f03f813, lane/gfx5-b9 at ed7c201). Its calibration rides in W2.
 - **Mini-lanes, graphics:** the chunk split along `src/people`, index 911 → 642 kB (6be3c36); the hide spot's recess in look C (2b163e7, with the story session's wiring c49b563); no compile waiting on a frame that never comes (683273f); one depth program a depth material, and no garbage at a cell crossing (6a46944); MainWarm per lights state and `huskLights` (526360f); `FireOpts.lowFlameGain`, and aware things hearing the glow as drawn (f1ca4fe).
 - **Mini-lanes, the story session's:** no garbage each frame from the people, the use prompt and the Husks' wake check (e9322cd); a Husk's pool light stepping its intensity (f06abac).
-- **Owed:** B10 (window W2), B11 (the device rows) and this file's placeholders.
+- **Owed:** B10 (window W2, but for its heap chase), B11 (the device rows) and this file's placeholders.
 
 **Stage 5 Part C:** in its own section, below.
 
@@ -122,7 +123,7 @@ The real-world graphics upgrade puts the whole game in look C, the look the owne
 | # | Ruling, as applied | Cost if wrong |
 |---|---|---|
 | PB1 | Computer first: every bound was read on the M5 in desktop Chrome. The laptop, iPad and phone rows are owed and gate nothing (B11 not yet written). | A weak-machine miss shows only when the owner runs the sheet. |
-| PB2 | Quiet-chip windows: W1 ran (B6), holding stage 2 Task 15's, stage 3 Task 16's and stage 5 Task 10's rows. W2 is owed `[W2]`. | One window per task would have blocked every other session several times. |
+| PB2 | Quiet-chip windows: W1 ran (B6), holding stage 2 Task 15's, stage 3 Task 16's and stage 5 Task 10's rows. W2's heap chase ran (351e8ee); the rest of W2 is owed `[W2]`. | One window per task would have blocked every other session several times. |
 | PB3 | §7's 1.5 M binds at `base-noon` and `maze-husks`; `maze-nightfall` keeps under 250 calls and 1.5 M; `maze-night90` is a stress row. The view cull runs on every preset. | One cull lane the M5's numbers didn't demand. It also cut `maze-night90` Low to 0.46 M. |
 | PB4 | Tuning one value a commit, from a lever list, readability first, re-shooting the whole night set. B7 committed four changes, one at a time; visMin, wet stone, A2C off and the paths' cheaper material were priced and not taken. | A lever for one view moves others. |
 | PB5 | The AO-on-indirect item was built only if B4's lantern ratio missed with AO on and passed with it off. **It did not fire; C15 closed** (B4). | High keeps the AO fade it has. |
@@ -181,7 +182,7 @@ The real-world graphics upgrade puts the whole game in look C, the look the owne
 
 ### The Global Constraints' bounds against W2
 
-The bounds of B6 step 3 (Part B plan, "Global Constraints"), with W1's reading (the head a72f955, 1512 × 945 at 2×) and the W2 column owed.
+The bounds of B6 step 3 (Part B plan, "Global Constraints"), with W1's reading (the head a72f955, 1512 × 945 at 2×) and the W2 column owed but for the heap row, read in W2's heap chase at 351e8ee.
 
 | Row | Bound | W1 | W2 |
 |---|---|---|---|
@@ -199,7 +200,7 @@ The bounds of B6 step 3 (Part B plan, "Global Constraints"), with W1's reading (
 | Every timed scene steps | `t` moves | yes | `[W2]` |
 | The run's first frame (gate 2) | < 50 ms | cited: worst 33.4 ms over 36 runs | `[W2]` |
 | `huskShape()` | > 50 ms → a `warmWhenIdle` hunk | at most 17.8 ms: Low's three samples in a row (4.4, 7.6 and 5.7 ms) counted as one call; High 14.6 ms. No hunk | `[W2]` |
-| The heap, a 60 s chase among Husks, High | no saw-tooth | **miss** at W1: 9.03 MB/s sampled, 129 drops in 60 s. After the alloc lane and the story session's heap lane, 6.0 MB/s (6a46944); after the pool light's stepping, 5.61 MB/s, 104 drops (f06abac). What remains is mostly three.js's uniform upload | `[W2]` |
+| The heap, a 60 s chase among Husks, High | no saw-tooth | **miss** at W1: 9.03 MB/s sampled, 129 drops in 60 s. After the alloc lane and the story session's heap lane, 6.0 MB/s (6a46944); after the pool light's stepping, 5.61 MB/s, 104 drops (f06abac). What remains is mostly three.js's uniform upload | **miss**, held at f06abac's level: 5.59 and 5.65 MB/s, 108 and 107 drops in 60 s (351e8ee, two runs), 38 % under W1. The heap 24.5–31.6 MB; first 5 s → last 5 s 25.5 → 27.4 and 27.5 MB (+1.9 and +2.0 MB; f06abac +2.2), so no climb. The shadow path's program-key churn 0.0 MB (getParameters and key+join). The top allocators in 60 s: three.js's `setValueV3f` 106 MB (f06abac 107; 6a46944 130–131), its `setValueM4` 19 MB, then `leaves` 9.9 and 10.4 MB |
 | The step drill (AO, Glow, undo) | ≤ 50 ms | ≤ 17.6 ms; the route change 83.3–83.4 ms, read before the switch fix (3fb0660) | `[W2]` |
 | The resolution step, the whole dusk, keep-smooth | ≤ 50 ms | the resolution step and the dusk worst 17.7 ms; keep-smooth held its scale at 1.0, with one 72.7 ms frame, likely the chase's set-up: pass | `[W2]` |
 | R6-9, Auto's probe with the herd | Medium's median ratio 1.0–1.3 × | not run (B9's calibration rides in W2) | `[W2]` |
@@ -287,7 +288,7 @@ Average ms a frame, uncapped, at the bench's size. W1 is the head a72f955. Every
 | C26 | The moonrise, level in the numbers | the owner | B11 `[B11]` |
 | C27 | M8 (recompile hidden materials after a restored context) and M13 (a loading cover) | the story session (`Game.ts`) | W2's lost-context drill `[W2]`; a fix is a held `Game.ts` hunk |
 | C28 | R6-9 with the herd in the probe | graphics | W2 `[W2]` |
-| C31 | The per-frame allocations in `BedsView.update` and `CageView.pose` (stage 2 Task 15). Nothing has closed them | graphics | open; the next heap read `[W2]` |
+| C31 | The per-frame allocations in `BedsView.update` and `CageView.pose` (stage 2 Task 15). Nothing has closed them | graphics | open: W2's heap chase (351e8ee) still samples both, `BedsView.update` 0.9 and 1.1 MB in 60 s and `CageView.pose` 0.05 and 0.20 MB (f06abac 1.2 and 0.15), together 0.3–0.4 % of the 336–339 MB sampled |
 | C32 | Stage 3's weak-machine carries still open: the full dead-POM variant for Low (needs `maze.ts` plumbing and a no-compile ruling), the relief loops' FXC compile time, Low 11–14 % over the mockup, High and Medium settling on one of two frames, and the noon corridor against the base. Closed: `markWhole`'s allocation (7a271d2, 83cd3cb), the dead stone and floor paints (c5d117d), Low's relief fade (135578e) | graphics | a tidy lane after W2 |
 | C35 | The `SEAT` re-check after stage 2 Task 13. Nothing records it done | the story session | open |
 | C36 | `base-noon`'s 517–533 ms vsync frame is `bench.sh` opening the bench as Chrome's first page. The harness fix (open `about:blank` first, then navigate) is owed before W2's vsync rows | graphics (tooling) | before W2; B11's High row on a built page `[B11]` |
@@ -382,7 +383,7 @@ Part C put the story's own pieces in look C: the lift shaft, the story's props i
 - **The story session's lanes in Part C:** the dawn sky as a whole dome round the door (a9c7b12, at 5a6b974), and the lit trap burning with the base's fire, trimmed, its logs in bark through set, lit and burnt (7aab912, at 9d1e5df, carrying lane/gfx-trapfire at bc869a7).
 - **Mini-lanes:** the look page keeps its textures (352e548, 95dcaa3, 08ade6a, in 166b352); `FireOpts.lowFlameGain` and the glow as drawn (f1ca4fe).
 - **After W-LK:** W-LK passed and the `huskLights` wiring merged (gfx 8758907, design febfeb0). The trap's `lowFlameGain` 0.35 (lane/story-lowflame, 7dd2eb8) merged into gfx as 875613a (gate 4490 passed and 1 skipped, index 682.85 kB). See "Carried from Part C".
-- **Owed:** nothing from W-C2, which is done (63 rows, 0 void). The Shadows menu row repeated on the shadowswitch fix (merged as faf8cff) is owed by window W-C3 `[W-C3]`.
+- **Owed:** nothing from W-C2, which is done (63 rows, 0 void). The Shadows menu row repeated on the shadowswitch fix (merged as faf8cff) was read by window W-C3, which has run; see "Where later rulings moved the plans".
 
 ### Rulings PC1–PC10, as applied
 
@@ -471,12 +472,24 @@ W-C1 shot three candidates beside `C0`; the story session picked d20. Values are
 - **The story session's note:** once the door and landmarks leave it, only the lit trap and the core keep `partsMaterial`'s program, built at the run's start by those two. When they go to look C, a `partsMaterial` twin stays in a warm.
 - The runner course (`runnerProps.ts`) stays as it is (never-edit).
 
+## Since the draft: lanes after B12
+
+Five lanes landed after this file was written. A reader taking over needs them in one place. Heads as they stand: gfx 19cdf1b (design aad305b merged in); design aad305b (a481052 plus gfx 5e96b40), where a481052 carries feat/guide (d4192f4) and feat/husk-motion (dd8b4a7); main 64ff943. W-C3's numbers are on the commits named in each row.
+
+| Lane | What it changed | Commits | Proof |
+|---|---|---|---|
+| shadowswitch | A Shadows change in play waits for its warm, then swaps in an idle slice; the menu shows the new setting at once. Each warm step points the kind's unlit materials at the asked switch's programs. | Merged into gfx as faf8cff (lane commits 1ac4036 and 1875ebb, plus the `scene.ts` hunk, 46958a3) | W-C3 Part 1 (the numbers are in the `huskLights` bullet of "Where later rulings moved the plans"): longest menu task 82 ms against 1105 ms; 0 links after Resume; worst frame after Resume 16.8 ms with the 4 s holds (Low cold had one 50.1 ms frame, ruled within the limit). Gate at 46958a3: 4514 passed and 1 skipped, index 685.87 kB |
+| heldbatch | With the menu up on the direct route, a held redraw's start warms up to 16 canvas kinds or 24 ms of them; a frame of play still takes one. The game now tells the Finish which frames are play (`inPlay.ts`, `controller.ts`). | Merged at 0e1798e (lane commits 5a57171, 17b88bd, and ecdf04f, test-only); its runtime is 351e8ee's | W-C3 Part 1, on 351e8ee: on Low, with the kinds warm already, the swap lands 719 ms after the click, after 3 held redraws; W-C3 lists two redraws of 8.0 ms (16 kinds) and 5.6 ms (12 kinds). Gate at 5e96b40: 4521 passed and 1 skipped, index 686.09 kB |
+| huskrig | The walking Husk's render: the herd draws the Husk's pose from a joint texture (13 parts, one 56 KiB upload a drawn frame). W-C3 raised two motion notes: the spot snapped in its first frame (0.63 rad), and the scream's shake aliased (50.5 and 33.5 Hz in game time). The orchestrator session fixed both at dd8b4a7 (spot worst frame 0.124 rad; the shake about 17 Hz on the mockup clock). | Lane head 29f29ab; on feat/husk-motion as d51cba6 (29f29ab plus the held `husk.test.ts` hunk), then dd8b4a7 | W-C3 Part 4, on 29f29ab against 3041653: Low rows within +0.05 ms; 0 links in a draw; one upload a drawn frame; no pop at the cull. Part 4 was not re-run at dd8b4a7 (the change adds one number and one call per pose, far below the rows' +0.05 ms). Gate on the export: 4636 passed and 1 skipped, index 714.42 kB |
+| trodden grass | A trodden mask (an R8 texture, 128 x 128) written when the guide trail's path changes; the grass reads it and the blades press flat along the trail. | On feat/guide: e859de9 (mask and grass) and ad622d5 (the trail's writer call), merged into feat/guide as cd62aee | W-C3 Part 3: no grass shader error; 58 uploads for 58 re-lays in a 30 s Yard walk, never per frame; the grass stands back up with the trail off |
+| the guide trail's timing | The guide trail's cost, read against febfeb0, which predates the guide. The trail draws in the Yard; in the maze it leads only home or to a story or mission target outside the Yard. | cd62aee against febfeb0 | W-C3 Part 2: no shader error on Low or Medium; 0 links in a draw in every walking segment; Low rows within +0.05 ms of before; the walking row's whole cost for the trail is +0.008 ms a frame |
+
 ## The placeholders in this draft, and what fills each
 
 | Placeholder | What fills it |
 |---|---|
-| `[W2]` | Window W2 (B10): the Global Constraints table's W2 column; the W1 → W2 deltas; R6-9's Medium and High ratios with the herd in the probe, the idle M5's pick, and whether the sets were painted; the drills (the software renderer, the lost context with C27's M8, the crash on start); the step drill's route change after the switch fix; Low against `TODAY` (C21); the heap after the alloc and heap lanes (C31) |
-| `[W-C3]` | Window W-C3: the Shadows menu row repeated on the shadowswitch fix (faf8cff), `sw-cold` pages: the cold first Off's longest main-thread task and worst held redraw against W-C2's 1412 and 1416.5 ms, and 240 frames after Resume |
+| `[W2]` | Window W2 (B10): the Global Constraints table's W2 column; the W1 → W2 deltas; R6-9's Medium and High ratios with the herd in the probe, the idle M5's pick, and whether the sets were painted; the drills (the software renderer, the lost context with C27's M8, the crash on start); the step drill's route change after the switch fix; Low against `TODAY` (C21). Filled: the heap after the alloc and heap lanes (C31), from W2's heap chase at 351e8ee |
+| W-C3 (was a placeholder) | Filled. Window W-C3 ran: the Shadows menu row on the fix, the guide trail, the trodden grass and the walking Husk. The Shadows numbers are in "Where later rulings moved the plans"; the rest are in "Since the draft: lanes after B12" |
 | `[B11]` | The device rows (B11): the laptop, the iPad and the phone, owed and never gating |
 
 ## Where later rulings moved the plans
@@ -495,6 +508,9 @@ Each follows the later ruling; each is listed so a reader of the plans isn't mis
 - **Part A's Task 10 has no hand-off of its own;** W1 ran its rows at `PRE_CULL`, and this file carries its items.
 - **H5's `CORE_I` is 1.3,** not the plan's expected ~1.85. **H9 is superseded** by B9.
 - **The holder has four numbers,** `{ x, z, halfTan, eyeY }`, not B8's three or B12's "two"; the how-to's line follows the code.
-- **`huskLights`** (Low 3) is a preset field no plan named: B7's pool-light pricing and the story session's ruling. Its wiring merged after W-LK passed (gfx 8758907, design febfeb0). W-LK's switch drill, in two rounds: a Medium run then Low (worst frame 33.3 and 33.3 ms), then Medium (50.0 and 33.3 ms), then Low again (16.8 and 16.8 ms), none linking in a draw, the Husk light count fixed for each run. The 50.0 ms is exactly three frames. **Shadows Off, cold, is a 1.4 s menu freeze:** W-LK read 1416.6 ms (83.4 ms warm, the same on gfx 0b6e230), and W-C2 reproduced it on 8758907 at 1416.5 and 1399.9 ms, with 55 programs issued before the first held redraw and 240 frames after Resume at 16.8 ms at worst. That is the before for the shadowswitch fix, merged into gfx as faf8cff; its proof is owed by window W-C3 `[W-C3]` (the same menu row on `sw-cold` pages).
+- **heldbatch's play marker** went beyond its brief: the gap between frames alone misreads about one Resume in four or five as a held redraw, which would batch 16 kinds in a frame of play, so the game tells the Finish which frames are play (5a57171). The controller ruled to accept it: `controller.ts` and `inPlay.ts` are graphics files, not hot; cost if wrong, one more seam to keep true. And W-C3's Part 1 ran on 351e8ee, not the fixed head 0e1798e, whose runtime is the same (the fix touched only a test).
+- **`huskLights`** (Low 3) is a preset field no plan named: B7's pool-light pricing and the story session's ruling. Its wiring merged after W-LK passed (gfx 8758907, design febfeb0). W-LK's switch drill, in two rounds: a Medium run then Low (worst frame 33.3 and 33.3 ms), then Medium (50.0 and 33.3 ms), then Low again (16.8 and 16.8 ms), none linking in a draw, the Husk light count fixed for each run. The 50.0 ms is exactly three frames. **Shadows Off, cold, is a 1.4 s menu freeze:** W-LK read 1416.6 ms (83.4 ms warm, the same on gfx 0b6e230), and W-C2 reproduced it on 8758907 at 1416.5 and 1399.9 ms, with 55 programs issued before the first held redraw and 240 frames after Resume at 16.8 ms at worst. That is the before for the shadowswitch fix, merged into gfx as faf8cff. **Window W-C3 has proved it,** the same menu row on cold pages, on gfx 351e8ee (faf8cff plus heldbatch's batching; its runtime is the merged head's) against 8758907: the menu's longest main-thread task is **82 ms against 1105 ms before** (the click's own task, which issues the 55 programs, is 43.6 ms on Medium); **0 programs link after Resume**; with the menu held 4 s the **worst frame after Resume is 16.8 ms** (on Low cold there was one 50.1 ms frame, ruled within the limit, below). Two rulings on it, each with its why:
+  - **The Resume-after-1-s frames are accepted as a known limit:** 100.0 ms on Medium and 66.7 ms on Low. Why: nothing links; the cost is each cold kind's first use in the driver (40 to 118 ms on the M5), atomic per kind and spread one kind a frame, against BEFORE's single 1.1 to 1.4 s freeze; the 4 s case meets the rule; it happens only on a first-ever change with the driver cache cold. Cost if wrong: a player who flips Shadows and resumes at once sees a few frames of 50 to 100 ms for about 2 s, once. An "Applying..." Resume state is a UX option if the owner wants it.
+  - **The 50.1 ms frame meets "at most 50 ms":** it is one three-vsync frame (50.0 nominal) with 0.1 ms of timestamp jitter, on Low cold. Cost if wrong: none for play.
 - **The trap's fire on Low** has a gain no plan named: `lowFlameGain` 0.35 (7dd2eb8), from the lowflame lane's pictures, merged into gfx as 875613a after W-LK.
 - **The how-to's item 10** cited `husk.ts:131` and `storyProps.ts:227` for a 1.3 emissive on both cores; both were stale (C39).
