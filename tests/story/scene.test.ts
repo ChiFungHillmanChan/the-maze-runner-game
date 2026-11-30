@@ -412,6 +412,103 @@ test('checkScene flags an actor that starts or ends inside a BASE_SOLID, and a c
   expect(checkScene(start, [probe(inWall)]).join('\n')).toMatch(/rook starts inside/);
 });
 
+// --- Third person -------------------------------------------------------------------------------------------------
+
+test('with no third track, "you" stands at the camera\'s ground point facing its way, walking while that point moves faster than 0.3 m/s', () => {
+  // Two keys 3 m apart over 2 s: the eye's flat speed is 3·6u(1−u)/2, so 2.25 m/s at t = 1 and 0.045 m/s at t = 0.01.
+  const k0 = { t: 0, eye: { ref: 'player' as const, up: 0.6 }, look: { ref: 'player' as const, fwd: 4 } }; // a crouched key: you still stand on the ground
+  const k1 = { t: 2, eye: { ref: 'player' as const, right: 3 }, look: { ref: 'player' as const, right: 3, fwd: 4, up: 3 } };
+  const s = scene({ camera: [k0, k1] });
+  for (const t of [0, 0.01, 0.5, 1, 1.5, 2, 5]) {
+    const f = sceneFrame(s, t, A);
+    expect([f.you.x, f.you.y, f.you.z], `t ${t}`).toEqual([f.cam.x, 0, f.cam.z]);
+    expect(f.you.yaw, `t ${t}`).toBeCloseTo(Math.atan2(f.cam.lookX - f.cam.x, -(f.cam.lookZ - f.cam.z)), 12);
+    expect(f.third, `t ${t}`).toBeNull();
+  }
+  const motion = (sc: Scene, t: number) => sceneFrame(sc, t, A).you.motion;
+  expect(motion(s, 1)).toBe('walk');
+  expect(motion(s, 0.01)).toBe('idle');
+  // The line is 0.3 m/s: 9u(1−u) = 0.3 at u ≈ 0.0345, t ≈ 0.069.
+  expect(motion(s, 0.06)).toBe('idle');
+  expect(motion(s, 0.08)).toBe('walk');
+  // At the last key and past it nothing moves; a cut key jumps, so no walk leads up to it.
+  expect(motion(s, 2)).toBe('idle');
+  expect(motion(s, 5)).toBe('idle');
+  expect(motion(scene({ camera: [k0, { ...k1, cut: true }] }), 1)).toBe('idle');
+  // A key looking straight down has no facing of its own: you face its eye's anchor's way.
+  const down = scene({ camera: [{ t: 0, eye: { ref: 'player' }, look: { ref: 'player', up: 0 } }] });
+  expect(sceneFrame(down, 1, A).you.yaw).toBeCloseTo(player.yaw, 12);
+});
+
+test('a third track places "you" from its keys (feet at up, 0 when left out) and films from its own camera keys', () => {
+  const camera: Scene['camera'] = [
+    { t: 0, eye: { ref: 'player', fwd: -3, up: 2.5 }, look: { ref: 'player', up: 1.5 } },
+    { t: 4, eye: { ref: 'player', fwd: -1, right: 2, up: 3 }, look: { ref: 'player', fwd: 3 }, fov: 50 },
+  ];
+  const s = scene({
+    third: {
+      you: [
+        { t: 0, at: { ref: 'player', up: 0.4 } },
+        { t: 2, at: { ref: 'player', fwd: 3, turn: 4 } }, // 4 rad on: the short way is 2π − 4 back
+        { t: 4, at: { ref: 'player', fwd: 3, right: 5 }, cut: true },
+      ],
+      camera,
+    },
+  });
+  const you = (t: number) => sceneFrame(s, t, A).you;
+  const at0 = resolveAt({ ref: 'player' }, A), at2 = resolveAt({ ref: 'player', fwd: 3 }, A), at4 = resolveAt({ ref: 'player', fwd: 3, right: 5 }, A);
+  expect(you(0)).toEqual({ x: at0.x, y: 0.4, z: at0.z, yaw: player.yaw, motion: 'idle' });
+  expect(you(2)).toMatchObject({ x: at2.x, y: 0, z: at2.z, yaw: player.yaw + 4, motion: 'idle' });
+  // Eased as the camera is: halfway at the middle (smoothstep 0.5), the yaw turned the short way, walking 2.25 m/s.
+  const mid = you(1);
+  expect(mid.x).toBeCloseTo((at0.x + at2.x) / 2, 9);
+  expect(mid.z).toBeCloseTo((at0.z + at2.z) / 2, 9);
+  expect(mid.y).toBeCloseTo(0.2, 9);
+  expect(mid.yaw).toBeCloseTo(player.yaw - (2 * Math.PI - 4) / 2, 9);
+  expect(mid.motion).toBe('walk');
+  expect(you(0.01).motion).toBe('idle');
+  // A cut key jumps at its t, with no walk up to it.
+  expect(you(3.99)).toMatchObject({ x: expect.closeTo(at2.x, 9), z: expect.closeTo(at2.z, 9), motion: 'idle' });
+  expect(you(4)).toMatchObject({ x: at4.x, y: 0, z: at4.z, motion: 'idle' });
+  // Its own camera, eased as the first-person one is; the first-person camera is still the scene's own.
+  const filmed = scene({ camera });
+  for (const t of [0, 1, 2.5, 4, 10]) {
+    expect(sceneFrame(s, t, A).third, `t ${t}`).toEqual(sceneFrame(filmed, t, A).cam);
+    expect(sceneFrame(s, t, A).cam, `t ${t}`).toEqual(sceneFrame(scene(), t, A).cam);
+  }
+});
+
+test('checkScene: a third track\'s keys start at 0, in time order, none after the end, and the last "you" key is within endEye of the hand-back spot unless the scene ends black', () => {
+  const you = (t: number, at: Scene['endAt'] = { ref: 'player' }) => ({ t, at: at! });
+  const good: NonNullable<Scene['third']> = { you: [you(0), you(5)], camera: [eyeKey(0), eyeKey(5)] };
+  const msgs = (third: Partial<NonNullable<Scene['third']>>, over: Partial<Scene> = {}) => checkScene(scene({ third: { ...good, ...third }, ...over }), [probe()]).join('\n');
+  expect(msgs({})).toBe('');
+  expect(msgs({ you: [] })).toMatch(/the third track has no "you" keys/);
+  expect(msgs({ camera: [] })).toMatch(/the third track has no camera keys/);
+  expect(msgs({ you: [you(1), you(5)] })).toMatch(/the third track's first "you" key is at 1, not 0/);
+  expect(msgs({ camera: [eyeKey(0.5), eyeKey(5)] })).toMatch(/the third track's first camera key is at 0.5, not 0/);
+  expect(msgs({ you: [you(0), you(6), you(5)] })).toMatch(/the third track's "you" keys are not in time order/);
+  expect(msgs({ camera: [eyeKey(0), eyeKey(6), eyeKey(5)] })).toMatch(/the third track's camera keys are not in time order/);
+  expect(msgs({ you: [you(0), you(11)] })).toMatch(/a third track "you" key falls after the scene ends/);
+  expect(msgs({ camera: [eyeKey(0), eyeKey(10.5)] })).toMatch(/a third track camera key falls after the scene ends/);
+  expect(msgs({ you: [you(0), you(10)], camera: [eyeKey(0), eyeKey(10)] })).toBe(''); // at the end is not after it
+  // The last "you" key hands back where the player is put: on the ground at the end spot.
+  expect(msgs({ you: [you(0), you(5, { ref: 'player', right: 0.1 })] })).toMatch(/the third track's last "you" key is 0.10 m from the hand-back spot, over 0.05 \(probe 0\)/);
+  expect(msgs({ you: [you(0), you(5, { ref: 'player', right: CONFIG.SCENES.endEye / 2 })] })).toBe('');
+  expect(msgs({ you: [you(0), you(5, { ref: 'player', up: 0.5 })] })).toMatch(/last "you" key is 0.50 m/); // feet off the ground
+  const moved = { endAt: { ref: 'player' as const, fwd: 3 }, camera: [eyeKey(0), { t: 5, eye: { ref: 'player' as const, fwd: 3 }, look: { ref: 'player' as const, fwd: 6 } }] };
+  expect(msgs({ you: [you(0), you(5, { ref: 'player', fwd: 3 })] }, moved)).toBe('');
+  expect(msgs({}, moved)).toMatch(/last "you" key is 3.00 m/);
+  // A scene that ends black need not hand back where it shows you.
+  expect(msgs({ you: [you(0), you(5, { ref: 'player', right: 4 })] }, { cues: [{ t: 6, kind: 'fade', to: 1, over: 2 }] })).toBe('');
+  // A third key on an anchor the beat did not place is a finding, as any other key's is.
+  expect(msgs({ you: [you(0), you(2, { ref: 'trap' }), you(5)] })).toMatch(/the anchor "trap" is not placed \(probe 0\)/);
+  expect(msgs({ camera: [eyeKey(0), { t: 2, eye: { ref: 'cage' }, look: { ref: 'player' } }] })).toMatch(/the anchor "cage" is not placed/);
+  expect(msgs({ camera: [eyeKey(0), { t: 2, eye: { ref: 'player' }, look: { ref: 'socket' } }] })).toMatch(/the anchor "socket" is not placed/);
+  // A scene with no third track is checked as before.
+  expect(checkScene(scene(), [probe()])).toEqual([]);
+});
+
 test('SkipHold fires once after 0.5 s held and not again until released', () => {
   const hold = new SkipHold();
   expect(CONFIG.SCENES.skipHold).toBe(0.5);

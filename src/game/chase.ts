@@ -158,12 +158,13 @@ export class ChaseRig {
 
   /**
    * A scene's first-person `key` pushed back as the chase: the key's facing and pitch, a pivot over its point at the
-   * height its eye over `you`'s feet gives, and the arm cut by `boxes` with no ease, at the key's fov. Under `minArm` it
-   * answers false. The hand hangs at `you`.
+   * height its eye over `you`'s feet gives, and the arm cut by `boxes` with no ease, at the key's fov. A key looking
+   * straight up or down has no facing of its own: the chase goes behind `you`'s. Under `minArm` it answers false. The
+   * hand hangs at `you`.
    */
   scene(you: Readonly<SceneYou>, key: Readonly<ChaseCam>, boxes: readonly WallBox[]): boolean {
-    const lx = key.lookX - key.x, ly = key.lookY - key.y, lz = key.lookZ - key.z;
-    const yaw = Math.atan2(lx, -lz), down = chaseDown(Math.atan2(ly, Math.sqrt(lx * lx + lz * lz)));
+    const lx = key.lookX - key.x, ly = key.lookY - key.y, lz = key.lookZ - key.z, flat = Math.sqrt(lx * lx + lz * lz);
+    const yaw = flat > 1e-9 ? Math.atan2(lx, -lz) : you.yaw, down = chaseDown(Math.atan2(ly, flat));
     const dirX = -Math.sin(yaw), dirZ = Math.cos(yaw);
     const arm = ARM * armCut(key.x, key.z, dirX, dirZ, ARM * Math.cos(down), boxes);
     this.shownArm = arm;
@@ -287,7 +288,8 @@ export function blendCam(from: Readonly<ChaseCam>, to: Readonly<ChaseCam>, u: nu
   return out;
 }
 
-function copyCam(from: Readonly<ChaseCam>, to: ChaseCam): void {
+/** `from` copied into `to`, field by field. */
+export function copyCam(from: Readonly<ChaseCam>, to: ChaseCam): void {
   to.x = from.x;
   to.y = from.y;
   to.z = from.z;

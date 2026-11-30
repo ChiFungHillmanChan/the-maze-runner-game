@@ -1,13 +1,14 @@
 import { expect, test } from 'vitest';
 import * as THREE from 'three';
 import { CONFIG } from '../../src/config';
+import { PIVOT_Y } from '../../src/game/chase';
 import { storyCage } from '../../src/game/cutscene';
-import { CageView } from '../../src/render/base';
+import { CageView, propParts } from '../../src/render/base';
 import { BASE_PROPS, BASE_SOLIDS, SPAWN } from '../../src/core/baseLayout';
 import { buildLayout } from '../../src/core/layout';
 import { edgeBox } from '../../src/core/wallBoxes';
 import { CAST, type NpcId } from '../../src/people/cast';
-import { SHAFT_DEPTH } from '../../src/render/shaft';
+import { SHAFT_DEPTH, SHAFT_SIDE } from '../../src/render/shaft';
 import { placeSpot } from '../../src/people/places';
 import type { NpcPose } from '../../src/people/routine';
 import { hasFlag, livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
@@ -223,6 +224,118 @@ test('the trailer\'s car never rises into leaves that are not fully open: its to
   // And the hatch's open cue slides from its own time, the car still rising.
   expect(storyCage(trailer, openCue.t)!.lift).toBeLessThan(1);
   expect(storyCage(trailer, apart)!.hatch).toBe(1);
+});
+
+// --- The opening in third person ---------------------------------------------------------------------------------------
+
+test('the trailer in third person: you stand on the car\'s floor all the way up', () => {
+  const A = anchorsOf();
+  const above: number[] = [];
+  for (let t = 0; t <= trailer.length; t += 0.05) above.push(sceneFrame(trailer, t, A).you.y - carFloor(storyCage(trailer, t)!.lift));
+  expect(Math.min(...above)).toBeGreaterThanOrEqual(-1e-6); // never under the car's bottom (carFloor is its Box3 min)
+  expect(Math.max(...above)).toBeLessThan(0.1); // on the floor plate, not floating
+  expect(Math.max(...above) - Math.min(...above)).toBeLessThan(1e-3); // riding it exactly: the same smoothstep as the lift
+  // In the car's middle, standing still the whole way: no lie-and-stand, no walk.
+  for (let t = 0; t <= trailer.length; t += 0.25) {
+    const you = sceneFrame(trailer, t, A).you;
+    expect(Math.hypot(you.x - HATCH.x, you.z - HATCH.z), `t ${t}`).toBeLessThan(1e-9);
+    expect(you.motion, `t ${t}`).toBe('idle');
+  }
+});
+
+test('the trailer\'s third camera is above and behind you inside the shaft, looking down, and under the leaves until the hatch is open', () => {
+  const A = anchorsOf();
+  const v = new CageView();
+  const leaves = v.getObjectByName('cageLeaves')!;
+  v.storyPose(1, 0);
+  v.updateMatrixWorld(true);
+  const shut = new THREE.Box3().setFromObject(leaves, true);
+  // The leaves shut span the hatch's opening, inside its curb: the camera rides up through it, never through the stone
+  // round it, so it keeps the chase's clearance from the opening's edge.
+  const opening = Math.min(shut.max.x - HATCH.x, HATCH.x - shut.min.x, shut.max.z - HATCH.z, HATCH.z - shut.min.z);
+  expect(opening).toBeGreaterThan(1);
+  let under = 0;
+  for (let t = 0; t <= trailer.length; t += 0.05) {
+    const f = sceneFrame(trailer, t, A), cam = f.third!, you = f.you;
+    expect(cam.y - you.y, `t ${t}`).toBeCloseTo(2.6, 9);
+    expect(cam.y - you.y).toBeGreaterThan(CONFIG.CHASE.headTop);
+    expect(cam.lookY, `t ${t}`).toBeLessThan(cam.y);
+    // Behind you: against the way you face.
+    expect((cam.x - you.x) * Math.sin(you.yaw) - (cam.z - you.z) * Math.cos(you.yaw), `t ${t}`).toBeLessThan(-0.5);
+    expect(Math.hypot(cam.x - HATCH.x, cam.z - HATCH.z), `t ${t}`).toBeLessThanOrEqual(SHAFT_SIDE / 2 - CONFIG.CHASE.clear);
+    expect(Math.max(Math.abs(cam.x - HATCH.x), Math.abs(cam.z - HATCH.z)), `t ${t}`).toBeLessThanOrEqual(opening - CONFIG.CHASE.clear);
+    if (storyCage(trailer, t)!.hatch < 1) {
+      expect(cam.y, `t ${t}`).toBeLessThan(shut.min.y);
+      under++;
+    }
+  }
+  expect(under).toBeGreaterThan(0);
+});
+
+test('the arrival in third person: each camera key is the chase behind you, and you end on the hand-back spot facing its way', () => {
+  const A = anchorsOf({ crowd: [...crowdOf()] });
+  const third = arrival.third!;
+  const hatchBox = BASE_SOLIDS.find((b) => inside(b, HATCH.x, HATCH.z))!;
+  const outOfCar = (t: number) => {
+    const you = sceneFrame(arrival, t, A).you;
+    return !inside(hatchBox, you.x, you.z);
+  };
+  // From the rim on (between keys the turn's chord runs shorter, so only at the keys): the chase as play has it.
+  const onFoot = third.you.filter((k) => outOfCar(k.t));
+  expect(onFoot.length).toBeGreaterThanOrEqual(3);
+  for (const { t } of onFoot) {
+    const f = sceneFrame(arrival, t, A), cam = f.third!, you = f.you;
+    expect(Math.abs(Math.hypot(cam.x - you.x, cam.z - you.z) - CONFIG.CHASE.back), `t ${t}`).toBeLessThanOrEqual(0.01);
+    expect((cam.x - you.x) * Math.sin(you.yaw) - (cam.z - you.z) * Math.cos(you.yaw), `t ${t}`).toBeCloseTo(-CONFIG.CHASE.back, 6);
+    expect(cam.y - you.y, `t ${t}`).toBeCloseTo(2.65, 6);
+    expect(Math.abs(cam.lookY - you.y - PIVOT_Y), `t ${t}`).toBeLessThanOrEqual(1e-6);
+    expect([cam.lookX, cam.lookZ], `t ${t}`).toEqual([expect.closeTo(you.x, 9), expect.closeTo(you.z, 9)]);
+  }
+  // In the car the camera looks down over the car's rails: its line to the look point (the pivot over you, inside the
+  // car) comes in over the car's top, not through its side.
+  const v = new CageView();
+  v.storyPose(1, 1);
+  v.updateMatrixWorld(true);
+  const car = new THREE.Box3().setFromObject(v.getObjectByName('cageCar')!);
+  const inCar = third.you.filter((k) => !outOfCar(k.t));
+  expect(inCar.length).toBeGreaterThan(0);
+  for (const { t } of inCar) {
+    const cam = sceneFrame(arrival, t, A).third!;
+    expect(inside({ minX: car.min.x, maxX: car.max.x, minZ: car.min.z, maxZ: car.max.z }, cam.x, cam.z)).toBe(false);
+    let s = 0;
+    const over = (u: number) => {
+      const x = cam.x + (cam.lookX - cam.x) * u, z = cam.z + (cam.lookZ - cam.z) * u;
+      return x >= car.min.x && x <= car.max.x && z >= car.min.z && z <= car.max.z;
+    };
+    while (s < 1 && !over(s)) s += 0.001;
+    expect(s, `t ${t}`).toBeLessThan(1); // it does reach the car
+    expect(cam.y + (cam.lookY - cam.y) * s, `t ${t}`).toBeGreaterThan(car.max.y);
+  }
+  // You end on the hand-back spot, facing its way.
+  const end = sceneEnd(arrival, A), last = sceneFrame(arrival, arrival.length, A).you;
+  expect(Math.hypot(last.x - end.x, last.y, last.z - end.z)).toBeLessThanOrEqual(CONFIG.SCENES.endEye);
+  expect(last.yaw).toBeCloseTo(end.yaw, 9);
+  expect(sceneFrame(arrival, third.you.at(-1)!.t, A).you).toEqual(last);
+  // No third camera eye stands in a solid, all the way through. The hatch's footprint is solid only to walk into (it is a
+  // hole with no roof), so over it the eye must instead be clear of what stands there: the curb and the headframe
+  // (propParts), and the car; each by the view camera's near plane (0.1 m).
+  const NEAR = 0.1;
+  const { stone, plain } = propParts(HATCH);
+  const parts = [...stone, ...plain].map(({ geo }) => {
+    geo.computeBoundingBox();
+    return geo.boundingBox!.clone().expandByScalar(NEAR);
+  });
+  parts.push(car.clone().expandByScalar(NEAR));
+  const others = BASE_SOLIDS.filter((b) => b !== hatchBox);
+  let overHatch = 0;
+  for (let t = 0; t <= arrival.length; t += 0.05) {
+    const eye = sceneFrame(arrival, t, A).third!;
+    expect(others.filter((b) => inside(b, eye.x, eye.z)), `t ${t}`).toEqual([]);
+    const at = new THREE.Vector3(eye.x, eye.y, eye.z);
+    expect(parts.findIndex((b) => b.containsPoint(at)), `t ${t}`).toBe(-1);
+    if (inside(hatchBox, eye.x, eye.z)) overHatch++;
+  }
+  expect(overHatch).toBeGreaterThan(0); // the climb out does pass over the hatch: the check is not vacuous
 });
 
 test('the arrival is about 25 s, with no one at the rim: the hatch is open and the player is handed back south of it', () => {

@@ -94,6 +94,16 @@ export interface CamKey {
 }
 
 /**
+ * A "you" key, on a scene's third track: where you stand from `t`, `at.up` your feet's height (0 when left out), facing
+ * `at`'s way. Keys ease (smoothstep) from the one before, the facing the short way round; a `cut` key jumps there at its `t`.
+ */
+export interface YouKey {
+  t: number;
+  at: At;
+  cut?: boolean;
+}
+
+/**
  * An order to one actor from `t`. With `to` it walks there in a straight line (`speed` m/s) in `motion` (walk when left
  * out), then stands facing `face` when given, else the way it walked, in `then` when given, else in its resting motion
  * (the cast's, or the last stay-put mark's). Without `to` it stays: `motion` becomes its resting motion and `face` turns it
@@ -162,10 +172,22 @@ export interface Scene {
   cues: SceneCue[];
   /** Where the player is handed back, when it is not where they stood. */
   endAt?: At;
+  /**
+   * The scene in third person, made by hand: where you stand and the camera that films you. Without it, third person
+   * stands you at each frame's camera's ground point and films its key pushed back as the chase.
+   */
+  third?: { you: readonly YouKey[]; camera: readonly CamKey[] };
 }
 
 export interface SceneFrame {
   cam: { x: number; y: number; z: number; lookX: number; lookY: number; lookZ: number; fov: number };
+  /**
+   * You, for third person: your feet's point, the way you face and whether you walk. From the third track, else at the
+   * camera's ground point facing its way, walking while that point moves faster than CHASE.sceneWalk.
+   */
+  you: { x: number; y: number; z: number; yaw: number; motion: 'idle' | 'walk' };
+  /** The scene's own third-person camera (its third track's), or null: third person pushes `cam` back as the chase. */
+  third: SceneFrame['cam'] | null;
   actors: { who: NpcId; x: number; z: number; yaw: number; motion: SceneMotion }[];
   line: { who: NpcId | 'you' | null; text: string } | null;
   /** 0 clear, 1 black. */
@@ -197,14 +219,20 @@ const byTime = <T extends { t: number }>(xs: readonly T[]): T[] => xs.map((x, i)
 
 // --- Camera --------------------------------------------------------------------------------------------------------
 
-function cameraAt(keys: readonly CamKey[], t: number, a: AnchorCtx): SceneFrame['cam'] {
+/** The key in force at `t` (the last at or before it), and the next one when `t` is easing toward it: none when that is a cut, or `t` is not past the key in force. */
+function keysAt<K extends { t: number; cut?: boolean }>(keys: readonly K[], t: number): { k: K; next: K | null } {
   let i = 0;
   while (i + 1 < keys.length && keys[i + 1].t <= t) i++;
   const k = keys[i], next = keys[i + 1];
+  return { k, next: next && !next.cut && next.t > k.t && t > k.t ? next : null };
+}
+
+function cameraAt(keys: readonly CamKey[], t: number, a: AnchorCtx): SceneFrame['cam'] {
+  const { k, next } = keysAt(keys, t);
   const place = (key: CamKey) => ({ eye: resolveAt(key.eye, a), look: resolveAt(key.look, a), fov: key.fov ?? DEFAULT_FOV });
   const from = place(k);
   let eye = from.eye, look = from.look, fov = from.fov;
-  if (next && !next.cut && next.t > k.t && t > k.t) {
+  if (next) {
     const to = place(next);
     const u = smoothstep((t - k.t) / (next.t - k.t));
     eye = { x: lerp(eye.x, to.eye.x, u), y: lerp(eye.y, to.eye.y, u), z: lerp(eye.z, to.eye.z, u), yaw: 0 };
@@ -212,6 +240,54 @@ function cameraAt(keys: readonly CamKey[], t: number, a: AnchorCtx): SceneFrame[
     fov = lerp(fov, to.fov, u);
   }
   return { x: eye.x, y: eye.y, z: eye.z, lookX: look.x, lookY: look.y, lookZ: look.z, fov };
+}
+
+// --- You (third person) --------------------------------------------------------------------------------------------
+
+/** Where a "you" key's `at` puts your feet: its `up` over the ground, 0 when left out (resolveAt's own default is the eye). */
+const feetAt = (at: At, a: AnchorCtx): Placed => resolveAt({ ...at, up: at.up ?? 0 }, a);
+
+/** `x` wrapped to [−π, π]: the short way round. */
+const wrapPi = (x: number): number => x - 2 * Math.PI * Math.round(x / (2 * Math.PI));
+
+/**
+ * Walk or stand, by the flat speed of a point easing (smoothstep) between keys at `t0` and `t1`, `dist` m apart flat:
+ * the ease's own speed at `t`, |Δflat|·6u(1−u)/Δt.
+ */
+function gait(dist: number, t0: number, t1: number, t: number): 'idle' | 'walk' {
+  const u = (t - t0) / (t1 - t0);
+  return (dist * 6 * u * (1 - u)) / (t1 - t0) > CONFIG.CHASE.sceneWalk ? 'walk' : 'idle';
+}
+
+/**
+ * You at `t` (with `cam` the frame's camera): from the third track's keys, eased as the camera is, the facing the short
+ * way round; with no third track, at the camera's ground point facing its way (a key looking straight up or down faces
+ * its eye's anchor's way). You walk while that point moves faster than CHASE.sceneWalk: never across a cut, nor past the last key.
+ */
+function youAt(s: Scene, cam: SceneFrame['cam'], t: number, a: AnchorCtx): SceneFrame['you'] {
+  if (!s.third) {
+    const { k, next } = keysAt(s.camera, t);
+    let motion: SceneFrame['you']['motion'] = 'idle';
+    if (next) {
+      const e0 = resolveAt(k.eye, a), e1 = resolveAt(next.eye, a);
+      motion = gait(Math.hypot(e1.x - e0.x, e1.z - e0.z), k.t, next.t, t);
+    }
+    const dx = cam.lookX - cam.x, dz = cam.lookZ - cam.z;
+    const yaw = Math.sqrt(dx * dx + dz * dz) > 1e-9 ? Math.atan2(dx, -dz) : resolveAt(k.eye, a).yaw;
+    return { x: cam.x, y: 0, z: cam.z, yaw, motion };
+  }
+  const { k, next } = keysAt(s.third.you, t);
+  const from = feetAt(k.at, a);
+  if (!next) return { x: from.x, y: from.y, z: from.z, yaw: from.yaw, motion: 'idle' };
+  const to = feetAt(next.at, a);
+  const u = smoothstep((t - k.t) / (next.t - k.t));
+  return {
+    x: lerp(from.x, to.x, u),
+    y: lerp(from.y, to.y, u),
+    z: lerp(from.z, to.z, u),
+    yaw: from.yaw + wrapPi(to.yaw - from.yaw) * u,
+    motion: gait(Math.hypot(to.x - from.x, to.z - from.z), k.t, next.t, t),
+  };
 }
 
 // --- Actors --------------------------------------------------------------------------------------------------------
@@ -380,8 +456,9 @@ export function sceneFrame(s: Scene, t: number, a: AnchorCtx): SceneFrame {
   });
   if (s.crowd) actors.push(...crowdAt(s.crowd, a.site.crowd ?? [], now, a));
   const card = s.cues.find((c) => c.kind === 'card' && now >= c.t && now < c.t + c.for);
+  const cam = cameraAt(s.camera, now, a);
   return {
-    cam: cameraAt(s.camera, now, a),
+    cam,
     actors,
     line: lineAt(s, now, a),
     fade: fadeAt(s, now),
@@ -390,6 +467,8 @@ export function sceneFrame(s: Scene, t: number, a: AnchorCtx): SceneFrame {
     letterbox: s.letterbox ? CONFIG.SCENES.letterbox * smoothstep(Math.min(1, now / CONFIG.SCENES.barsIn, (s.length - now) / CONFIG.SCENES.barsIn)) : 0,
     card: card && card.kind === 'card' ? card.text : null,
     props: propsAt(s, now, a),
+    you: youAt(s, cam, now, a),
+    third: s.third ? cameraAt(s.third.camera, now, a) : null,
   };
 }
 
@@ -434,6 +513,20 @@ export function checkScene(s: Scene, probes: readonly SceneProbe[]): string[] {
     if (s.camera[0].t !== 0) fault(`the first camera key is at ${s.camera[0].t}, not 0`);
     if (s.camera.some((k, i) => i > 0 && k.t < s.camera[i - 1].t)) fault('the camera keys are not in time order');
     if (s.camera[s.camera.length - 1].t > s.length) fault('a camera key falls after the scene ends');
+  }
+  // The third track's two runs of keys, each as the camera's: from 0, in time order, none after the end.
+  const track = (what: string, keys: readonly { t: number }[]) => {
+    if (keys.length === 0) {
+      fault(`the third track has no ${what} keys`);
+      return;
+    }
+    if (keys[0].t !== 0) fault(`the third track's first ${what} key is at ${keys[0].t}, not 0`);
+    if (keys.some((k, i) => i > 0 && k.t < keys[i - 1].t)) fault(`the third track's ${what} keys are not in time order`);
+    if (keys.some((k) => k.t > s.length)) fault(`a third track ${what} key falls after the scene ends`);
+  };
+  if (s.third) {
+    track('"you"', s.third.you);
+    track('camera', s.third.camera);
   }
 
   const sorted = byTime(s.lines);
@@ -493,6 +586,17 @@ export function checkScene(s: Scene, probes: readonly SceneProbe[]): string[] {
         const end = sceneEnd(s, a);
         const off = Math.hypot(eye.x - end.x, eye.y - CONFIG.PLAYER.eye, eye.z - end.z);
         if (off > CONFIG.SCENES.endEye) fault(`the last camera key is ${off.toFixed(2)} m from the player's eye, over ${CONFIG.SCENES.endEye} (${where})`);
+      }
+      if (s.third) {
+        for (const k of s.third.you) feetAt(k.at, a);
+        for (const k of s.third.camera) { resolveAt(k.eye, a); resolveAt(k.look, a); }
+        // In third person you are handed back where you were last shown: on the ground at the end spot.
+        const last = s.third.you[s.third.you.length - 1];
+        if (last && !ends) {
+          const feet = feetAt(last.at, a), end = sceneEnd(s, a);
+          const off = Math.hypot(feet.x - end.x, feet.y, feet.z - end.z);
+          if (off > CONFIG.SCENES.endEye) fault(`the third track's last "you" key is ${off.toFixed(2)} m from the hand-back spot, over ${CONFIG.SCENES.endEye} (${where})`);
+        }
       }
       for (const c of s.cues) {
         if (c.kind === 'prop') {

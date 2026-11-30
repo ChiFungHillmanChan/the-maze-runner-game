@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config';
 import { BASE_PROPS, SPAWN } from '../../core/baseLayout';
-import type { At, Scene, SceneCue } from '../scene';
+import type { At, CamKey, Scene, SceneCue, YouKey } from '../scene';
 import type { SceneId } from '../ids';
 
 // The opening's two scenes (beats 1 and 2): the trailer in the rising cage, and the arrival on the grass. Both are
@@ -36,6 +36,34 @@ const spawnAt = (right = 0, up?: number): At => ({ ref: RIM, fwd: SPAWN_OUT, rig
 /** A spot in the watchers' front row: `across` m south of the line through the player's end spot (z = SPAWN.z), `ahead` m east of the row. */
 const watcherAt = (across = 0, ahead = 0, up?: number): At => ({ ref: WEST_RIM, fwd: -WATCH_OUT + ahead, right: SPAWN.z - HATCH.z + across, up });
 
+// --- Third person ------------------------------------------------------------------------------------------------------
+
+/** The top of the car's floor with the car up, as render/base's CageView has it: the leaves' height (LEAF_Y), and the plank floor's 0.08 m on it. A test pins it against CageView. */
+const CAR_FLOOR = 0.3 + 0.08;
+const DEG = Math.PI / 180;
+/**
+ * The chase camera's pivot over the feet and its arm, from CONFIG.CHASE exactly as game/chase computes PIVOT_Y and ARM
+ * (a scene never imports the game): the pivot `overHead` over the head top less the drop along the `down` line, and the
+ * arm `back` m flat on that line.
+ */
+const PIVOT_UP = CONFIG.CHASE.headTop + CONFIG.CHASE.overHead - CONFIG.CHASE.back * Math.tan(CONFIG.CHASE.down * DEG);
+const CHASE_ARM = CONFIG.CHASE.back / Math.cos(CONFIG.CHASE.down * DEG);
+
+/**
+ * The chase camera behind a "you" key, as play has it: CHASE_ARM from the pivot over your feet, `downDeg` below it, back
+ * along your facing in the key's own frame (its `turn` turns which way is back), looking at the pivot.
+ */
+function chaseBehind(k: YouKey, downDeg: number): CamKey {
+  const { ref, fwd = 0, right = 0, up: feet = 0, turn = 0 } = k.at;
+  const down = downDeg * DEG, r = CHASE_ARM * Math.cos(down);
+  return {
+    t: k.t,
+    cut: k.cut,
+    eye: { ref, fwd: fwd - r * Math.cos(turn), right: right - r * Math.sin(turn), up: feet + PIVOT_UP + CHASE_ARM * Math.sin(down) },
+    look: { ref, fwd, right, up: feet + PIVOT_UP },
+  };
+}
+
 // --- The trailer -------------------------------------------------------------------------------------------------------
 
 /** The lamp's flicker down the shaft: a level, and when it takes it. Short and uneven, never a pulse; it stops before the sky's light comes (HATCH_OPEN). */
@@ -60,6 +88,21 @@ const HATCH_OPENS = 4.4;
 const HATCH_OPEN = HATCH_OPENS + CONFIG.CAGE.hatch;
 /** The trailer goes to black for its hand-back (the player is stood at the rim, outside the hatch), this long before its end. */
 const BLACK_BY = 0.55;
+
+/**
+ * Third person in the trailer: you stand on the car's floor (its height at each key), riding it up on the same ease as
+ * the lift, so the feet never leave the planks. Still from the start: the shaft is black until LIGHT_UP.
+ */
+const RIDE: readonly (readonly [number, number])[] = [
+  [0, CAR_FLOOR - SHAFT_DEPTH], [LIFT_FROM, CAR_FLOOR - SHAFT_DEPTH], [LIFT_TO, CAR_FLOOR], [TRAILER_LENGTH, CAR_FLOOR],
+];
+/**
+ * The trailer's camera rides RIDE_UP m over the car's floor and RIDE_BACK m behind you, looking down at you through the
+ * car's open top. Over the car's own footprint and inside the hatch's opening (its curb's inner face is 1.15 m from the
+ * middle), so it comes up through the opening and never through the stone round it.
+ */
+const RIDE_UP = 2.6;
+const RIDE_BACK = 0.8;
 
 const trailer: Scene = {
   id: 'trailer',
@@ -98,6 +141,10 @@ const trailer: Scene = {
     { t: TRAILER_LENGTH - BLACK_BY, kind: 'fade', to: 1, over: BLACK_BY * 0.9 },
   ],
   endAt: { ref: RIM },
+  third: {
+    you: RIDE.map(([t, floor]) => ({ t, at: inCar(floor) })),
+    camera: RIDE.map(([t, floor]) => ({ t, eye: inCar(floor + RIDE_UP, -RIDE_BACK), look: inCar(floor + 1.0, 0.3) })),
+  },
 };
 
 // --- The arrival -------------------------------------------------------------------------------------------------------
@@ -105,6 +152,22 @@ const trailer: Scene = {
 const ARRIVAL_LENGTH = 25;
 /** The camera is over the rim and on the grass by here. */
 const ON_GRASS = 6.6;
+/** You stand on the rim at the climb's top, the step up out of the car: as the first-person eye climbs it, 0.5 m up. */
+const ON_RIM = 4.4;
+/** Facing the watchers on the hand-back spot: the rim faces south, so a quarter turn to its right faces west. */
+const FACING_WATCHERS: At = { ...spawnAt(), turn: Math.PI / 2 };
+/** You climb out of the car, step down onto the grass and turn to the people across the base. */
+const ARRIVAL_YOU: readonly YouKey[] = [
+  { t: 0, at: inCar(CAR_FLOOR) },
+  { t: 2.6, at: inCar(CAR_FLOOR) },
+  { t: ON_RIM, at: { ref: RIM, fwd: 0.4, up: 0.5 } },
+  { t: ON_GRASS, at: spawnAt() },
+  { t: ON_GRASS + 1.2, at: FACING_WATCHERS },
+  { t: ARRIVAL_LENGTH, at: FACING_WATCHERS },
+];
+/** In the car the chase looks down at 35°, so its line of sight clears the car's 2.3 m rails; from the rim on, as play has it. */
+const CAR_DOWN = 35;
+
 /** Rook sets his tool down, then walks over: the walk's pace is a brisk one, so he reaches the player with the scene's last seconds to speak in. */
 const TOOL_DOWN = 9.8;
 const ROOK_SETS_OFF = 11.2;
@@ -126,7 +189,7 @@ const arrival: Scene = {
   camera: [
     { t: 0, eye: inCar(), look: inCar(EYE + 8, 0.6) },
     { t: 2.6, eye: inCar(), look: inCar(EYE + 8, 0.6) },
-    { t: 4.4, eye: { ref: RIM, fwd: 0.4, up: EYE + 0.5 }, look: { ref: RIM, fwd: 9, up: EYE } },
+    { t: ON_RIM, eye: { ref: RIM, fwd: 0.4, up: EYE + 0.5 }, look: { ref: RIM, fwd: 9, up: EYE } },
     { t: ON_GRASS, eye: spawnAt(), look: watcherAt(0, 0, EYE) },
     { t: ARRIVAL_LENGTH, eye: spawnAt(), look: watcherAt(0, 0, EYE) },
   ],
@@ -149,8 +212,8 @@ const arrival: Scene = {
     { t: 0, kind: 'prop', id: 'cage', state: 'open', at: inCar() },
     { t: 6.8, kind: 'sound', id: 'murmur', at: watcherAt() },
   ],
-  // The rim faces south, so a quarter turn to its right faces west: the watchers.
-  endAt: { ...spawnAt(), turn: Math.PI / 2 },
+  endAt: FACING_WATCHERS,
+  third: { you: ARRIVAL_YOU, camera: ARRIVAL_YOU.map((k) => chaseBehind(k, k.t < ON_RIM ? CAR_DOWN : CONFIG.CHASE.down)) },
 };
 
 export const OPENING_SCENES: Partial<Record<SceneId, Scene>> = { trailer, arrival };

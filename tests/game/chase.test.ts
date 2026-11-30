@@ -281,6 +281,16 @@ test('a scene key\'s facing, pitch and height over the feet carry into the chase
   expect(rig.hand).toEqual({ x: expect.closeTo(2.15, 9), y: expect.closeTo(1.5, 9), z: expect.closeTo(1.25, 9) });
 });
 
+test('a scene key looking straight down or up has no facing of its own: the chase goes behind you', () => {
+  const you: SceneYou = { x: 1, y: 0, z: -2, yaw: 0.7 };
+  for (const [lookY, down] of [[-3, 65], [5, -10]] as const) {
+    const key: ChaseCam = { x: 1, y: 1.7, z: -2, lookX: 1, lookY, lookZ: -2, fov: 70 };
+    expect(rig.scene(you, key, [])).toBe(true);
+    expect(yawOf(rig.cam), `${lookY}`).toBeCloseTo(0.7, 9);
+    expect(downOf(rig.cam), `${lookY}`).toBeCloseTo(down * DEG, 9);
+  }
+});
+
 test('film takes a hand-made camera as it is and hangs the lantern at you', () => {
   rig.follow(P0, 1.7, [wallAt(0.95)], dt); // a short arm before: the film still shows the body
   rig.film({ x: 1, y: 0, z: 2, yaw: 0 }, made);
