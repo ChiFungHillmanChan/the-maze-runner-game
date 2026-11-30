@@ -1,0 +1,18 @@
+[
+  {
+    "id": "makehuman_system_assets",
+    "pack": "makehuman_system_assets",
+    "file": "makehuman_system_assets_cc0.zip",
+    "sha256": "b542127a8e25547c7c29c19f2d1d2adb9a664c80396ecd694095dbc8028a0107",
+    "licence": "CC0",
+    "source": "makehuman"
+  },
+  {
+    "id": "faceunits01",
+    "pack": "faceunits01",
+    "file": "faceunits01.zip",
+    "sha256": "d113107bd7eb59f3af4df6fc0ec29bfcc593f496d0b336aec14f086a80ce7146",
+    "licence": "CC0",
+    "source": "makehuman"
+  }
+]

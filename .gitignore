@@ -5,3 +5,6 @@ dist
 .env
 .env.*
 .wrangler/
+
+# Downloaded MakeHuman packs (CC0, large, fetched once by hand; never in CI)
+.cache/
