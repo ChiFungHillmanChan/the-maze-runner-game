@@ -78,14 +78,14 @@ export function grantForecast(r: RunnerSave, from: 'pell' | 'rescue'): void {
 const RESCUE_ENDED_WITHOUT_HIM: readonly string[] = ['rescue.left', 'rescue.lost', 'rescue.alone'];
 
 /**
- * Whether Pell gives her forecast on `day`: the player has a map and no forecast as deep as hers, it is day MAP.pellDay
- * or later, the rescue ended without Ivo home (one he brought home had the rescue's own forecast, and hers never comes
- * ahead of a rescue still to happen), and Pell's trust is at her special's level.
+ * Whether Pell gives her forecast on `day`: the player has a map and no forecast as deep as hers, the rescue ended
+ * without Ivo home on a day before this one (one he brought home had the rescue's own forecast, and hers never comes
+ * ahead of a rescue still to happen; she gives it from the next morning), and Pell's trust is at her special's level.
  */
 export function pellForecastDue(r: RunnerSave, people: PeopleSave, day: number): boolean {
   const pell = SPECIALS.pell;
-  if (!hasMap(r) || r.forecast >= CONFIG.MAP.forecast.pell || day < CONFIG.MAP.pellDay) return false;
-  if (!RESCUE_ENDED_WITHOUT_HIM.some((flag) => hasFlag(people, flag))) return false;
+  if (!hasMap(r) || r.forecast >= CONFIG.MAP.forecast.pell) return false;
+  if (!RESCUE_ENDED_WITHOUT_HIM.some((flag) => hasFlag(people, flag) && day > people.story.flags[flag])) return false;
   return pell !== null && trustLevel(people.trust.pell) >= pell.level;
 }
 

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
 import { newPeople, setFlag } from '../../src/people/state';
 import type { EndingsBook } from '../../src/story/book';
 import { isEndingNo } from '../../src/story/endings';
@@ -260,5 +261,16 @@ describe('rescueOutcome', () => {
     const st = newPeople();
     setFlag(st, F.lost, 16);
     expect(rescueOutcome(st.story.flags)).toBe('lost');
+  });
+});
+
+describe('pacing by progress: the config', () => {
+  test("the story's day windows and Pell's day are gone, and the stage's numbers are in", () => {
+    expect('windows' in CONFIG.STORY).toBe(false);
+    expect('pellDay' in CONFIG.MAP).toBe(false);
+    expect(CONFIG.STORY.earlyOut).toBe(30);
+    expect(CONFIG.STORY.mendBelow).toBe(10);
+    expect(CONFIG.STORY.mendMet).toBe(3);
+    expect(OBJECTIVES.earlyout).toContain(`day ${CONFIG.STORY.earlyOut}`);
   });
 });

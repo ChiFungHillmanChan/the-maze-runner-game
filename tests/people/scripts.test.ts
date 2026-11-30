@@ -71,7 +71,7 @@ const SEEDED: Record<NpcId, SeededRow> = {
   ivo: { few: [36, '77c318f4'], many: [36, '61c614bc'], end: [36, 'b5872168'], none: [1, '858a3cb3'] },
   cass: { few: [34, 'd6ffdbb8'], many: [34, '16f26f18'], end: [34, 'ba27a862'], none: [1, '858a3cb3'] },
   oren: { few: [35, 'fd64fc3d'], many: [35, '807e5d0d'], end: [35, '36128c8c'], none: [1, '858a3cb3'] },
-  pell: { few: [53, 'e3a8c028'], many: [53, '3ce853b4'], end: [53, '39ceb12b'], none: [1, '858a3cb3'] },
+  pell: { few: [53, '7ba50e5c'], many: [53, '52734cd8'], end: [53, '9c666f7b'], none: [1, '858a3cb3'] },
   juno: { few: [28, '60de06a7'], many: [28, 'b3db0937'], end: [28, '17edd72b'], none: [1, '858a3cb3'] },
   bram: { few: [19, '0ae97a70'], many: [19, 'fa917dd0'], end: [19, '4e2237af'], none: [1, '858a3cb3'] },
   tamsin: { few: [21, 'b84acedf'], many: [21, 'caa3a0d7'], end: [21, '6c9f99c8'], none: [1, '858a3cb3'] },
@@ -281,7 +281,8 @@ test("from the fourth day, nobody greets a first meeting as the newcomer's: thei
 });
 
 type Want = { flag: string } | { signal: StorySignal };
-const W = CONFIG.STORY.windows;
+/** The days these tests play the rescue, the whisper and the council on. */
+const W = { rescue: 15, whisper: 20, council: 40 } as const;
 /** The missions done up to and including `id`, each on `day`. */
 const doneTo = (id: MissionId, day: number): Record<string, number> =>
   Object.fromEntries(MISSION_IDS.slice(0, MISSION_IDS.indexOf(id) + 1).map((m) => [mission(m), day]));

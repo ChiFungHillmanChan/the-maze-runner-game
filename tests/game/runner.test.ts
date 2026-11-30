@@ -959,24 +959,26 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     expect(chartOf(lived.sys.knowledge(end).memory).filter((k) => k === (RUNS + 1) * WAVES)).toHaveLength(NPC_RUNNERS.length);
   });
 
-  test("Pell's forecast comes on the first day from 22 at level 2, even when that dawn was slept through", () => {
+  test("Pell's forecast comes from the morning after the rescue ended at level 2, even when that dawn was slept through", () => {
     const level2 = CONFIG.TRUST.levels[1];
+    /** The day the rescue ended without Ivo, and Pell's first day for her forecast: the morning after. */
+    const RESCUE_DAY = 17, PELL_DAY = RESCUE_DAY + 1;
     const told = (r: ReturnType<typeof rig>) => r.toasts.filter((t) => t.includes(PELL_TOAST)).length;
     // Hers comes only once the rescue has ended without Ivo (C15): the story's flag, set on the day it ended.
     const settled = (): PeopleState => {
       const p = livePeople(newPeople());
-      setFlag(p, 'rescue.left', M.pellDay - 5);
+      setFlag(p, 'rescue.left', RESCUE_DAY);
       return p;
     };
-    // Day 22 with Pell below level 2: nothing; at level 2 later that day, still nothing until a day begins.
-    const r = rig({ day: M.pellDay, runner: passed(), people: settled() });
+    // Her first day with Pell below level 2: nothing; at level 2 later that day, still nothing until a day begins.
+    const r = rig({ day: PELL_DAY, runner: passed(), people: settled() });
     r.frame();
     expect(r.runner.forecast).toBe(0);
     r.people.trust.pell = level2;
     for (let i = 0; i < 10; i++) r.frame();
     expect(r.runner.forecast).toBe(0);
-    // That dawn slept through, so no dawn work saw it: the first step of day 23 gives it, once.
-    r.jumpTo({ day: M.pellDay + 1, phase: 'day', t: 10 });
+    // That dawn slept through, so no dawn work saw it: the first step of the next day gives it, once.
+    r.jumpTo({ day: PELL_DAY + 1, phase: 'day', t: 10 });
     r.frame();
     expect(r.runner.forecast).toBe(M.forecast.pell);
     expect(r.runner.forecast).toBe(3); // tomorrow and the two nights after
@@ -987,10 +989,10 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     // At a dawn it comes in the dawn's work (before the dawn's save), for the day that dawn begins, told on the next step.
     const people = settled();
     people.trust.pell = level2;
-    const dawn = rig({ day: M.pellDay - 1, runner: passed(), people });
+    const dawn = rig({ day: PELL_DAY - 1, runner: passed(), people });
     dawn.frame();
-    expect(dawn.runner.forecast).toBe(0); // day 21: too soon
-    dawn.sys.onDawn(M.pellDay - 1);
+    expect(dawn.runner.forecast).toBe(0); // the rescue's own day: too soon
+    dawn.sys.onDawn(PELL_DAY - 1);
     expect(dawn.runner.forecast).toBe(M.forecast.pell);
     dawn.frame();
     expect(told(dawn)).toBe(1);
@@ -998,17 +1000,17 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     // A load on a later day at level 2 gives it on its first step; with no map, or below level 2, nothing.
     const later = settled();
     later.trust.pell = level2;
-    const load = rig({ day: M.pellDay + 8, phase: 'dawn', t: 0, runner: passed(), people: later });
+    const load = rig({ day: PELL_DAY + 8, phase: 'dawn', t: 0, runner: passed(), people: later });
     load.frame();
     expect(load.runner.forecast).toBe(M.forecast.pell);
     expect(told(load)).toBe(1);
-    const noMap = rig({ day: M.pellDay + 8, runner: newRunner(), people: later });
+    const noMap = rig({ day: PELL_DAY + 8, runner: newRunner(), people: later });
     noMap.frame();
-    noMap.sys.onDawn(M.pellDay + 8);
+    noMap.sys.onDawn(PELL_DAY + 8);
     expect(noMap.runner.forecast).toBe(0);
-    const wary = rig({ day: M.pellDay + 8, runner: passed(), people: settled() });
+    const wary = rig({ day: PELL_DAY + 8, runner: passed(), people: settled() });
     wary.frame();
-    wary.sys.onDawn(M.pellDay + 8);
+    wary.sys.onDawn(PELL_DAY + 8);
     expect(wary.runner.forecast).toBe(0);
     expect(told(noMap) + told(wary)).toBe(0);
 
@@ -1016,10 +1018,10 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     for (const rescue of [null, 'rescue.home']) {
       const waiting = livePeople(newPeople());
       waiting.trust.pell = level2;
-      if (rescue) setFlag(waiting, rescue, M.pellDay - 5);
-      const held = rig({ day: M.pellDay + 8, runner: passed(), people: waiting });
+      if (rescue) setFlag(waiting, rescue, RESCUE_DAY);
+      const held = rig({ day: PELL_DAY + 8, runner: passed(), people: waiting });
       held.frame();
-      held.sys.onDawn(M.pellDay + 8);
+      held.sys.onDawn(PELL_DAY + 8);
       expect(held.runner.forecast, String(rescue)).toBe(0);
       expect(told(held), String(rescue)).toBe(0);
     }

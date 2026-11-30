@@ -325,16 +325,22 @@ export const CONFIG = {
   /**
    * The Chart House map: `forecast` is how many nights past the coming one a forecast covers, Pell's (`pell`) or the
    * rescue's (`rescue`). Both cover the same nights (spec §8: "tomorrow and the two nights after"); Pell's comes later,
-   * from day `pellDay`, and without the rescue's jump in trust. The board answers within `boardReach` m. The corner mini map
-   * spans `mini.span` cells and is `mini.size` px square (`mini.touchSize` in touch mode).
+   * from the morning after the rescue ended without Ivo home, and without the rescue's jump in trust. The board answers
+   * within `boardReach` m. The corner mini map spans `mini.span` cells and is `mini.size` px square (`mini.touchSize`
+   * in touch mode).
    */
-  MAP: { forecast: { pell: 3, rescue: 3 }, pellDay: 22, boardReach: 2.2, mini: { span: 24, size: 132, touchSize: 104 } },
+  MAP: { forecast: { pell: 3, rescue: 3 }, boardReach: 2.2, mini: { span: 24, size: 132, touchSize: 104 } },
 
   // Phase 4, the story: each block's starting values. The task that reads a block says there what its fields mean, and
   // tuning (the last task) moves them within what the tests pin. Times are seconds, distances metres, unless a name says cells.
 
-  /** The days each story window first opens (`windows`; the test's and Pell's are Phase 3's), and the story's small counts. */
-  STORY: { windows: { rescue: 15, whisper: 20, council: 40 }, placePartners: 3, greetDays: 3, fastTest: 23 },
+  /**
+   * The story's small counts. Missions open by progress (story/missions), not by day. `placePartners` people worked
+   * beside settle you in; a greeting holds `greetDays` days after you are named; a pass at `fastTest` s or under is a
+   * fast one (Quick feet); Early out reaches the exit door by day `earlyOut`; Mend fences goes up while the average
+   * trust of the living people you have met, at least `mendMet` of them, is under `mendBelow`.
+   */
+  STORY: { placePartners: 3, greetDays: 3, fastTest: 23, earlyOut: 30, mendBelow: 10, mendMet: 3 },
 
   /** Scenes: the skip hold, the letterbox bars, subtitle reading time, the longest a scene may run, and when staged people are released. */
   SCENES: {

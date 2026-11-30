@@ -23,7 +23,7 @@ export const ROOK: Script = {
   openers: [
     { when: { notFlag: 'met.rook' }, node: 'intro' },
     { when: { notFlag: 'rook.rules' }, node: 'rules' },
-    // The council, once the code and the way out are found and the day is 40 or later: Act 4, which is exactly when the
+    // The council, from the morning after the code and the way out are both found: Act 4, which is exactly when the
     // council's mission opens (actFor), at any hour, since the fire is at dusk. Read as the act rather than as the two
     // missions and a day: a day range makes the script's walk ten times longer, and two more flags are no room it has.
     { when: { act: [4], notFlag: 'rook.council' }, node: 'councilOffer' },
