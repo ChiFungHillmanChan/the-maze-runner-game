@@ -31,16 +31,19 @@ export const SCENE_MOTIONS = [
 export type SceneMotion = (typeof SCENE_MOTIONS)[number];
 
 /** Props only the story puts in the world. The course posts are Phase 3's `runnerProps`. */
-export const STORY_PROPS = ['shaft', 'cage', 'stone', 'slab', 'trap', 'core', 'socket', 'timber', 'beyond'] as const;
+export const STORY_PROPS = ['shaft', 'cage', 'stone', 'slab', 'trap', 'core', 'socket', 'timber', 'beyond', 'tube'] as const;
 export type StoryPropId = (typeof STORY_PROPS)[number];
 
 /**
- * The missions, in graph order: the story's sixteen, then the four hidden ones. A mission is done when its flag,
- * `mission(id)`, is set; a mission with outcomes also sets `outcomeFlag(id, outcome)` beside it.
+ * The missions, in graph order: the story's sixteen, then the two newcomer requests, then the four hidden ones. A
+ * mission is done when its flag, `mission(id)`, is set; a mission with outcomes also sets `outcomeFlag(id, outcome)`
+ * beside it.
  */
 export const MISSION_IDS = [
-  'trailer', 'arrival', 'night1', 'place', 'test', 'firstrun', 'rescue', 'forecast', 'whisper', 'ready', 'kill', 'code', 'exit',
+  'trailer', 'arrival', 'night1', 'place', 'test', 'firstrun', 'rescue', 'maptube', 'whisper', 'ready', 'kill', 'code', 'exit',
   'council', 'final', 'end',
+  // The newcomer requests: open once the newcomer has come (`flag:came.<id>`).
+  'meettove', 'meetarlo',
   // The hidden missions (spec 9.6): never open, done the step their deed happens.
   'allnight', 'unseen', 'quickfeet', 'earlyout',
 ] as const;
@@ -52,8 +55,8 @@ export type MissionKind = 'main' | 'memory' | 'request' | 'daily' | 'hidden' | '
 /** The story's four chapters. */
 export type ChapterNo = 1 | 2 | 3 | 4;
 
-/** What a mission waits on: another mission done, one of its outcomes, or an ending in the endings book. */
-export type Need = MissionId | `${MissionId}:${string}` | `ending:${EndingNo}`;
+/** What a mission waits on: another mission done, one of its outcomes, an ending in the endings book, or a flag set. */
+export type Need = MissionId | `${MissionId}:${string}` | `ending:${EndingNo}` | `flag:${string}`;
 
 /** The flag a mission's outcome sets beside its done flag: `m.<id>.<outcome>`. */
 export const outcomeFlag = (id: MissionId, outcome: string): string => `${mission(id)}.${outcome}`;
@@ -77,6 +80,8 @@ export const F = {
   rules: 'rook.rules', tour: 'rook.tour', test: 'mara.test', fast: 'test.fast', named: 'name',
   // The rescue. `helped` is the key Phase 2's Sol already reads.
   help: 'ivo.help', leave: 'ivo.leave', found: 'rescue.found', helped: 'rescue', home: 'rescue.home', lost: 'rescue.lost', left: 'rescue.left',
+  // Ivo came home hurt: the day of his night out.
+  hurt: 'ivo.hurt',
   // The whisperers and the fire
   tip: 'kit.tip', told: 'sol.told', pageDace: 'page.dace', pageWren: 'page.wren', confrontDace: 'confront.dace', confrontWren: 'confront.wren',
   fire: 'ewan.fire', built: 'ewan.built',

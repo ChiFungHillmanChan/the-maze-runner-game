@@ -45,7 +45,7 @@ describe('missionCard', () => {
   });
 
   test('a card with a place carries its prop id', () => {
-    expect(missionCard(def('forecast')).at).toBe('chartHouse');
+    expect(missionCard(def('ready')).at).toBe('workshop');
   });
 });
 
@@ -175,23 +175,23 @@ describe('pin text', () => {
 });
 
 describe('pinTarget', () => {
-  const forecast = missionCard(def('forecast'));
+  const ready = missionCard(def('ready'));
   const shelter = BASE_PROPS.find((p) => p.id === 'shelter')!;
 
   test('the story\'s target for this mission wins', () => {
-    expect(pinTarget(forecast, { x: 3, z: -4, label: 'Pell', mission: 'forecast' })).toEqual({ x: 3, z: -4, label: 'Pell' });
+    expect(pinTarget(ready, { x: 3, z: -4, label: 'Ewan', mission: 'ready' })).toEqual({ x: 3, z: -4, label: 'Ewan' });
   });
 
   test('else the card\'s base prop, labelled with its where', () => {
     const night1 = missionCard(def('night1'));
-    expect(pinTarget(night1, { x: 3, z: -4, label: 'Pell', mission: 'forecast' }))
+    expect(pinTarget(night1, { x: 3, z: -4, label: 'Ewan', mission: 'ready' }))
       .toEqual({ x: shelter.x, z: shelter.z, label: 'The shelter' });
     expect(pinTarget(night1, null)).toEqual({ x: shelter.x, z: shelter.z, label: 'The shelter' });
   });
 
   test('else null', () => {
     expect(pinTarget(missionCard(def('rescue')), undefined)).toBeNull();
-    expect(pinTarget(null, { x: 3, z: -4, label: 'Pell', mission: 'forecast' })).toBeNull();
+    expect(pinTarget(null, { x: 3, z: -4, label: 'Ewan', mission: 'ready' })).toBeNull();
   });
 });
 

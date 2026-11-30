@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest';
 import { isFlagName } from '../../src/people/state';
 import { CLIP_NAMES } from '../../src/render/characters';
-import { F, GATE_PAIRS, GATE_SCENES, heard, MISSION_IDS, mission, SCENE_IDS, SCENE_MOTIONS, TALK_SETS } from '../../src/story/ids';
+import {
+  F, GATE_PAIRS, GATE_SCENES, heard, MISSION_IDS, mission, SCENE_IDS, SCENE_MOTIONS, STORY_PROPS, TALK_SETS, type Need,
+} from '../../src/story/ids';
 
 test('SCENE_MOTIONS equals the keys of CLIP_NAMES', () => {
   expect([...SCENE_MOTIONS].sort()).toEqual(Object.keys(CLIP_NAMES).sort());
@@ -38,4 +40,17 @@ test('the lists have no duplicates, and the gate scenes are scenes', () => {
   expect(SCENE_IDS).toHaveLength(25);
   for (const id of GATE_SCENES) expect(SCENE_IDS).toContain(id);
   expect(GATE_PAIRS).toHaveLength(GATE_SCENES.length);
+});
+
+test('stage 3: the missions in graph order, flag needs, Ivo hurt and the map tube prop', () => {
+  expect(MISSION_IDS).toEqual([
+    'trailer', 'arrival', 'night1', 'place', 'test', 'firstrun', 'rescue', 'maptube', 'whisper', 'ready', 'kill', 'code', 'exit',
+    'council', 'final', 'end',
+    'meettove', 'meetarlo',
+    'allnight', 'unseen', 'quickfeet', 'earlyout',
+  ]);
+  const need: Need = 'flag:came.tove';
+  expect(need).toBe('flag:came.tove');
+  expect(F.hurt).toBe('ivo.hurt');
+  expect(STORY_PROPS).toContain('tube');
 });

@@ -15,7 +15,7 @@ import { SPECIALS, hasFlag, trustLevel } from '../../src/people/state';
 import { TalkSession, offers, openTalk } from '../../src/people/talk';
 import { ABANDON, cacheSpot, slabPose } from '../../src/story/beats/rescue';
 import { F, MISSION_IDS, heard, mission, type MissionId } from '../../src/story/ids';
-import { MISSIONS, missionStatus, rescueOutcome } from '../../src/story/missions';
+import { MISSIONS, missionOutcome, missionStatus, rescueOutcome, type Flags, type MissionDef } from '../../src/story/missions';
 import { firstRunRoute, gatesShutIn, homeMetres, rescueSite, rescueWindow, trapCellOk } from '../../src/story/sites';
 import { StoryRig, type Want } from './harness';
 
@@ -605,8 +605,18 @@ const leftRun = branch('left', 'trust', befriended);
 const aloneRun = branch('alone', 'trust', befriended);
 
 /** Every main mission is done, and each after every mission it needs (an outcome need names its mission first). */
-function inOrder(order: readonly MissionId[]): void {
-  const main = MISSIONS.filter((m) => m.kind === 'main');
+/** A branch's mission on a branch not taken: one that needs an outcome of a mission done with another (Ivo's map tube, home). */
+const offBranch = (m: MissionDef, flags: Flags): boolean =>
+  m.needs.some((need) => {
+    if (need.startsWith('ending:') || need.startsWith('flag:')) return false;
+    const [id, outcome] = need.split(':') as [MissionId, string | undefined];
+    if (outcome === undefined) return false;
+    const got = missionOutcome(flags, id);
+    return got !== null && got !== outcome;
+  });
+
+function inOrder(order: readonly MissionId[], flags: Flags): void {
+  const main = MISSIONS.filter((m) => m.kind === 'main' && !offBranch(m, flags));
   expect([...order].filter((id) => main.some((m) => m.id === id)).sort()).toEqual(main.map((m) => m.id).sort());
   for (const m of main) {
     for (const need of m.needs) {
@@ -630,12 +640,12 @@ function consistentEnding(r: StoryRig): void {
 describe("the rescue's branches, played to the door", () => {
   test('help, home: every mission is done in order, the forecast is the rescue\'s and Pell\'s never comes, and the ending is consistent', { timeout: 15_000 }, () => {
     const { r, rescuedOn, forecastAfterRescue } = home();
-    inOrder(r.doneOrder);
+    inOrder(r.doneOrder, r.people.story.flags);
     expect(rescueOutcome(r.people.story.flags)).toBe('home');
     expect(hasFlag(r.people, 'rescue.alone')).toBe(false);
     expect(isAlive(r.people, 'ivo')).toBe(true);
     expect(forecastAfterRescue).toBe(CONFIG.MAP.forecast.rescue);
-    expect(r.people.story.flags[mission('forecast')]).toBe(rescuedOn);
+    expect(r.people.story.flags[mission('maptube')]).toBeUndefined();
     // Pell trusts the player enough to give it, and still never does: the rescue's came first.
     expect(trustLevel(r.people.trust.pell)).toBeGreaterThanOrEqual(SPECIALS.pell!.level);
     expect(r.pellGrants).toEqual([]);
@@ -650,10 +660,8 @@ describe("the rescue's branches, played to the door", () => {
     expect(isAlive(r.people, 'ivo')).toBe(false);
     expect(openTalk(scriptFor('sol'), r.talkCtx('sol'))?.kind).toBe('talk');
     // The map reads ahead first on the morning after the rescue: Pell's grant comes in the dawn's work for day d + 1.
-    // The player is out at that dawn, which still reads day d, so the forecast mission is done on its first step.
     const d = r.people.story.flags[F.lost];
     expect(r.pellGrants).toEqual([d + 1]);
-    expect(r.people.story.flags[mission('forecast')]).toBe(d);
     expect(r.runner.forecast).toBe(CONFIG.MAP.forecast.pell);
     expect(r.done('end')).toBe(true);
     consistentEnding(r);
@@ -669,7 +677,6 @@ describe("the rescue's branches, played to the door", () => {
     expect(() => r.talk('sol', 'story.sol.2')).toThrow(/says nothing/);
     const d = r.people.story.flags[F.left];
     expect(r.pellGrants).toEqual([d + 1]);
-    expect(r.people.story.flags[mission('forecast')]).toBe(d + 1);
     expect(pageLevels).toEqual({ dace: HAND_OVER, wren: HAND_OVER });
     expect(hasFlag(r.people, F.confrontDace) || hasFlag(r.people, F.confrontWren)).toBe(false);
     expect(r.done('end')).toBe(true);
@@ -688,7 +695,6 @@ describe("the rescue's branches, played to the door", () => {
     const d = flags['rescue.alone'];
     expect(r.pellGrants).toEqual([d + 1]);
     expect(forecastAfterRescue).toBe(CONFIG.MAP.forecast.pell);
-    expect(flags[mission('forecast')]).toBe(d + 1);
     consistentEnding(r);
   });
 });
@@ -924,7 +930,8 @@ describe('every way through', () => {
     }
     for (const { label, save, also } of forks) {
       const r = StoryRig.continueFrom(SEED, save);
-      const next = MISSIONS.find((m) => !r.done(m.id))!.id;
+      // Ivo's map tube is skipped while its beat is a stub (stage 3 Task 4 fills it in, and the harness plays it then).
+      const next = MISSIONS.find((m) => !r.done(m.id) && !offBranch(m, r.people.story.flags) && m.id !== 'maptube')!.id;
       expect(daysTo(r, next, also), `${label}: ${next}`).not.toBeNull();
     }
     expect(forks.length).toBeGreaterThan(MISSION_IDS.length / 2);

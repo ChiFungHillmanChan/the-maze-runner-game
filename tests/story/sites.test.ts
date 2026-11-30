@@ -8,7 +8,7 @@ import { SECTORS, isYard, sectorOfCell } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld, type World } from '../../src/core/world';
 import {
-  crossedGate, firstRunRoute, firstRunSeconds, gateLines, gatesShutIn, homeMetres, insideGate, nearestGate, rescueSite,
+  cellsOut, crossedGate, firstRunRoute, firstRunSeconds, gateLines, gatesShutIn, homeMetres, insideGate, nearestGate, rescueSite,
   rescueWindow, trapCellOk,
 } from '../../src/story/sites';
 
@@ -99,6 +99,34 @@ describe('the gates', () => {
     for (const g of gateLines()) {
       expect(nearestGate(worldToCell(g.x + g.out.x * 12, g.z + g.out.z * 12)).gate).toBe(g.gate);
     }
+  });
+});
+
+describe('cellsOut: a cell some steps out from a gate', () => {
+  /** The maze cell just outside gate `d`, past its trigger line. */
+  const outsideCell = (d: 'N' | 'E' | 'S' | 'W'): number => {
+    const g = gateLines().find((l) => l.gate === d)!;
+    const out = CONFIG.GATES.trigger + CONFIG.CELL / 2 + 1;
+    return worldToCell(g.x + g.out.x * out, g.z + g.out.z * out);
+  };
+
+  test('a cell 8–16 steps out of the south gate, not in the Yard nor the sealed block, the same each time', () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const { world, walls } = built(seed);
+      const cell = cellsOut(world, walls, 'S', [8, 16], seed, 'tove', 10);
+      expect(cell, `seed ${seed}`).not.toBeNull();
+      const away = steps(walls, outsideCell('S'), cell!);
+      expect(away, `seed ${seed}`).toBeGreaterThanOrEqual(8);
+      expect(away, `seed ${seed}`).toBeLessThanOrEqual(16);
+      expect(isYard(cell!), `seed ${seed}`).toBe(false);
+      expect(inSealed(world.base.sealed, cell!), `seed ${seed}`).toBe(false);
+      expect(cellsOut(world, walls, 'S', [8, 16], seed, 'tove', 10), `seed ${seed}`).toBe(cell);
+    }
+  });
+
+  test('null when no cell lies that far', () => {
+    const { world, walls } = built(1);
+    expect(cellsOut(world, walls, 'S', [500, 600], 1, 'tove', 10)).toBeNull();
   });
 });
 

@@ -9,6 +9,7 @@ import type { NpcPose } from '../people/routine';
 import type { RunnerSave } from '../people/runner';
 import type { TestEvent } from '../people/runnerTest';
 import type { PeopleState } from '../people/state';
+import type { EndingNo } from './endings';
 import type { AnchorName, MissionId, SceneId, SceneMotion, StoryPropId, StorySignal, StorySound } from './ids';
 import type { StorySave } from './state';
 
@@ -58,7 +59,7 @@ export interface StoryCtx {
   talking: NpcId | null;
 }
 
-export type StoryUseKind = 'cache' | 'trapSet' | 'trapLight' | 'coreTake' | 'socket' | 'swing';
+export type StoryUseKind = 'cache' | 'trapSet' | 'trapLight' | 'coreTake' | 'socket' | 'swing' | 'tubeTake' | 'tubeGive';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }
@@ -109,6 +110,8 @@ export type StoryCue =
   | { kind: 'nameEntry'; suggestion: string }
   | { kind: 'finalSave'; spot: Spot }
   | { kind: 'end'; ending: Ending }
+  /** An ordinary ending the story reaches (17, the newcomer): the game fades to its card and runs endingActions. */
+  | { kind: 'ending'; n: EndingNo }
   | { kind: 'board' }; // open Phase 3's Chart House board
 
 /** Where a beat puts someone while it runs. */

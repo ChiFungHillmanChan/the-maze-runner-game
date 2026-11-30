@@ -276,6 +276,13 @@ describe('the state and its save (spec §10)', () => {
     expect(readPeople({ ...newPeople(), story: { act: 1, flags: few } }).story.flags).toEqual(few);
   });
 
+  test('the cap keeps a newcomer\'s coming (came.<id>) first, wherever it comes', () => {
+    const junk = Object.fromEntries(Array.from({ length: MAX_FLAGS + 5 }, (_, i) => [`seen.${i}`, 3]));
+    const flags = readPeople({ ...newPeople(), story: { act: 1, flags: { ...junk, 'came.tove': 12 } } }).story.flags;
+    expect(Object.keys(flags)).toHaveLength(MAX_FLAGS);
+    expect(flags['came.tove']).toBe(12);
+  });
+
   test('the cap keeps every keep-out (out.<id>.<day>) next, which the runners\' chart reads back, and the deaths before them', () => {
     const many = Object.fromEntries(Array.from({ length: MAX_FLAGS + 500 }, (_, i) => [`seen.${i}`, 3]));
     const late = { ...many, 'out.ivo.30': 30, 'dead.cass': 12, 'out.cass.11': 11 };

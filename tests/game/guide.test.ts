@@ -10,7 +10,7 @@ import {
 } from '../../src/game/guide';
 import { guidePath, pathLength } from '../../src/game/guidePath';
 import type { StoryHud } from '../../src/story/beat';
-import { mission, type MissionId } from '../../src/story/ids';
+import { mission, outcomeFlag, type MissionId } from '../../src/story/ids';
 import { MISSIONS, OBJECTIVES } from '../../src/story/missions';
 import { homeTarget } from '../../src/story/targets';
 
@@ -199,10 +199,11 @@ test("in the maze the guide points only at places the player knows: a mission's 
   expect([open.title, open.steps[0].text, open.target]).toEqual(['The first run', OBJECTIVES.firstrun, { x: 10, z: -60, label: 'Mara' }]);
   const shut = guideFor(input({ story: story(null, mara), flags: doneThrough('firstrun') }));
   expect([shut.title, shut.target]).toEqual(['Late from the maze', null]);
-  // The open mission a place names comes before the first open one: the exit on the final run, past a forecast.
+  // The open mission a place names comes before the first open one: the exit on the final run, past Ivo's map tube.
   const exit = { x: 300, z: 0, label: 'exit door', mission: 'final' as const };
   const flags = { ...doneThrough('council') };
-  delete flags[mission('forecast')];
+  delete flags[mission('maptube')];
+  flags[outcomeFlag('rescue', 'hurt')] = 1;
   const final = guideFor(input({ story: story(null, exit), flags }));
   expect([final.title, final.target?.label]).toEqual(['The final run', 'exit door']);
 });
@@ -228,7 +229,8 @@ test("trailLeads: in the Yard to every target; out in the maze only to the story
   const ivo = { x: MAZE.x + 8, z: MAZE.z, label: 'Ivo', mission: 'rescue' as const };
   const exit = { x: 300, z: 0, label: 'exit door', mission: 'final' as const };
   const flags = { ...doneThrough('council') };
-  delete flags[mission('forecast')];
+  delete flags[mission('maptube')];
+  flags[outcomeFlag('rescue', 'hurt')] = 1;
   const cases = [
     ['story', input({ player: MAZE, story: story('Ivo is hurt.', ivo) }), true],
     ['home', input({ tp: dusk, player: MAZE }), true],

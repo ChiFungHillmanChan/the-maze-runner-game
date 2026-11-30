@@ -215,7 +215,7 @@ const actStates = (): { act: 1 | 2 | 3 | 4; from: number; flags: Record<string, 
   return [
     { act: 1, from: 1, flags: EARLY_FLAGS, rescue: 'none' },
     { act: 2, from: pass + 1, flags: { ...EARLY_FLAGS, ...doneTo('test', pass), [F.test]: pass }, rescue: 'none' },
-    { act: 3, from: W.whisper, flags: { ...EARLY_FLAGS, ...doneTo('forecast', W.rescue), ...home }, rescue: 'home' },
+    { act: 3, from: W.whisper, flags: { ...EARLY_FLAGS, ...doneTo('rescue', W.rescue), ...home }, rescue: 'home' },
     { act: 4, from: W.council, flags: { ...EARLY_FLAGS, ...doneTo('exit', W.council - 1), ...home }, rescue: 'home' },
   ];
 };
@@ -289,7 +289,7 @@ const doneTo = (id: MissionId, day: number): Record<string, number> =>
 /** Everyone met on day 1, and Rook's rules and walk round given: what a game past its first day has. */
 const MET: Record<string, number> = { ...Object.fromEntries(CAST.map((d) => [`met.${d.id}`, 1])), [F.rules]: 1, [F.tour]: 1 };
 /** Act 3's first day, with Ivo brought home. */
-const ACT3: Record<string, number> = { ...MET, ...doneTo('forecast', 16), name: 6, [F.help]: 15, [F.helped]: 16, [F.home]: 16 };
+const ACT3: Record<string, number> = { ...MET, ...doneTo('rescue', 16), name: 6, [F.help]: 15, [F.helped]: 16, [F.home]: 16 };
 /** Then the whisperers' talk under way: Kit's tip, Sol's story to its third step, four fragments heard. */
 const LISTENING: Record<string, number> = {
   ...ACT3, [F.tip]: 20, 'story.sol.2': 17, 'story.sol.3': 18, ...Object.fromEntries([1, 2, 3, 4].map((n) => [heard(n), 20 + n])),

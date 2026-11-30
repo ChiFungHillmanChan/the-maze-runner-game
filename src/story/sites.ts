@@ -170,6 +170,24 @@ export function rescueSite(world: World, walls: Walls, from: number, zone: numbe
   return null;
 }
 
+/**
+ * A maze cell `steps` path steps out from gate `gate` (counted from the cell just outside it, both ends included), not
+ * in the Yard and not in the sealed block: where a newcomer lies the night before they are found, or Ivo's map tube
+ * when nothing else placed it. `rngFor(seed, 'cellsOut', gate, ...keys)` picks; null when no cell fits.
+ */
+export function cellsOut(
+  world: World, walls: Walls, gate: Dir, steps: readonly [number, number], seed: number, ...keys: (string | number)[]
+): number | null {
+  const [min, max] = steps;
+  const away = bfsDistances(walls, [GATE_CELLS[gate][1]], max);
+  const cells: number[] = [];
+  for (let c = 0; c < away.length; c++) {
+    if (away[c] < min || away[c] > max || isYard(c) || inSealed(world.base.sealed, c)) continue;
+    cells.push(c);
+  }
+  return cells.length === 0 ? null : rngFor(seed, 'cellsOut', gate, ...keys).pick(cells);
+}
+
 // ---- the trap and the first run ----
 
 /** C20: a dead end of zones A to F that is not a vault, the sealed block, the exit, a hide spot or a burrow, in `walls`. */

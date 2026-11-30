@@ -69,3 +69,11 @@ test('the registries are in place: makeBeats has unique ids and the scene and fr
   expect(typeof SCENES).toBe('object');
   expect(Array.isArray(FRAGMENTS)).toBe(true);
 });
+
+test('stage 3: no forecast beat; the map tube, the newcomers and the count follow the rescue, in that order', () => {
+  const ids = makeBeats().map((b) => b.id);
+  expect(ids).not.toContain('forecast');
+  const at = ids.indexOf('rescue');
+  expect(at).toBeGreaterThanOrEqual(0);
+  expect(ids.slice(at + 1, at + 4)).toEqual(['maptube', 'newcomers', 'count']);
+});

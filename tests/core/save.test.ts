@@ -832,7 +832,7 @@ test('marks over quota never throw and never stop the game save', () => {
 describe('the story block and the dusk save (Phase 4, C26)', () => {
   const story: StorySave = {
     name: 'Ada', gateBlocks: 2, rescue: { day: 15, ivo: 10, cache: 20, slab: 30, phase: 'cached' }, trap: { cell: 40, lit: false },
-    core: 'carried', items: { traps: 1, swings: 2 }, final: { day: 41, live: true, column: ['rook'], taken: [] }, pin: 'forecast',
+    core: 'carried', items: { traps: 1, swings: 2 }, final: { day: 41, live: true, column: ['rook'], taken: [] }, pin: 'rescue',
     outRow: 2,
   };
 
@@ -934,7 +934,7 @@ describe('old saves, the pin and the nights out (stage 2, Review Focus 1)', () =
     expect(flags['m.rescue']).toBe(16);
     expect(back.story!.pin).toBeNull();
     expect(back.story!.outRow).toBe(0);
-    expect(openMissions(flags, 17)).toEqual(['forecast', 'whisper']);
+    expect(openMissions(flags, 17)).toEqual(['maptube', 'whisper']);
     expect(actFor(flags, 17, true)).toBe(3);
   });
 

@@ -37,6 +37,7 @@ test('chapter 2: the trial passed and a map, the first run next', () => {
     const met = d.arrivesOn === undefined || d.arrivesOn <= 8;
     expect(flags[`met.${d.id}`], d.id).toBe(met ? 7 : undefined);
   }
+  expect(Object.keys(flags).filter((f) => f.startsWith('came.'))).toEqual([]);
   expect(s.runner.passedOn).toBe(7);
   expect(mapStage(s.runner, s.coreDoorOpen)).toBe(1);
   expect(s.story?.name).toBe(suggestName(SEED));
@@ -44,12 +45,16 @@ test('chapter 2: the trial passed and a map, the first run next', () => {
   expect(s.people.story.act).toBe(2);
 });
 
-test('chapter 3: Ivo home and the forecast, the whisperers next', () => {
+test('chapter 3: Ivo home and the forecast, Tove come and met, the whisperers next', () => {
   const s = chapterSave(3, SEED);
   const flags = s.people.story.flags;
   expect(s.cycle).toBe(19);
   expect(openMissions(flags, 20)).toEqual(['whisper']);
-  for (const f of [outcomeFlag('rescue', 'home'), mission('forecast'), F.found, F.helped, F.home, F.help]) expect(flags[f], f).toBe(19);
+  for (const f of [outcomeFlag('rescue', 'home'), F.found, F.helped, F.home, F.help]) expect(flags[f], f).toBe(19);
+  expect(flags['m.forecast']).toBeUndefined();
+  expect(flags[mission('maptube')]).toBeUndefined();
+  for (const f of ['came.tove', 'met.tove', mission('meettove')]) expect(flags[f], f).toBe(18);
+  for (const f of ['came.arlo', 'met.arlo', mission('meetarlo')]) expect(flags[f], f).toBeUndefined();
   expect(s.runner.forecast).toBe(CONFIG.MAP.forecast.rescue);
   expect(mapStage(s.runner, s.coreDoorOpen)).toBe(2);
   trustUp(s, 20);
@@ -62,6 +67,8 @@ test('chapter 4: the code and the way out found, the council next', () => {
   expect(s.cycle).toBe(39);
   expect(openMissions(flags, 40)).toEqual(['council']);
   expect(actFor(flags, 40, true)).toBe(4);
+  for (const f of ['came.tove', 'met.tove', mission('meettove')]) expect(flags[f], f).toBe(18);
+  for (const f of ['came.arlo', 'met.arlo', mission('meetarlo')]) expect(flags[f], f).toBe(34);
   const heards = Array.from({ length: CONFIG.OVERHEAR.needed }, (_, i) => heard(i + 1));
   for (const f of [F.tip, ...heards, F.pageDace, F.pageWren, F.fire, F.built]) expect(flags[f], f).toBe(39);
   expect(s.pages.every(Boolean)).toBe(true);

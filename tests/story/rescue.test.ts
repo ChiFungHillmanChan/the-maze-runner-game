@@ -633,7 +633,7 @@ describe('the dawn', () => {
     const soon = r.step(dawnOf(DAY + 1), [{ kind: 'dawn', cycle: DAY + 1 }]);
     expect(r.story.rescue!.phase).toBe('free');
     expect(kinds(soon.cues, 'toast')).toEqual([]);
-    expect(missionStatus('forecast', r.people.story.flags, DAY + 2)).toBe('locked');
+    expect(missionStatus('maptube', r.people.story.flags, DAY + 2)).toBe('locked');
     // The second dawn after he was freed: he comes home by himself.
     const c = dawnOf(DAY + 2);
     const out = r.step(c, [{ kind: 'dawn', cycle: DAY + 2 }]);
@@ -646,7 +646,7 @@ describe('the dawn', () => {
     expect(r.runner.forecast).toBe(0); // the rescue's own forecast was not earned
     expect(hasFlag(r.people, F.home)).toBe(true);
     expect(missionStatus('rescue', r.people.story.flags, DAY + 2)).toBe('done');
-    expect(missionStatus('forecast', r.people.story.flags, DAY + 2)).toBe('open'); // so it opens, and waits for Pell's
+    expect(missionStatus('maptube', r.people.story.flags, DAY + 3)).toBe('open'); // his own way ends hurt: his map tube is left behind
     expect(keptOut(r.people, 'ivo', DAY + 2)).toBe(false);
     // Nothing gates Pell's forecast or Act 3 any more: both come the morning after, hers at her trust.
     r.people.trust.pell = CONFIG.TRUST.levels[1];
@@ -746,9 +746,9 @@ describe('home and leaving', () => {
       expect(mapStage(r.runner, false)).toBe(2);
       expect(c.story.rescue).toBeNull();
       expect(isAlive(r.people, 'ivo')).toBe(true);
-      // The rescue is done, and so is the forecast mission, in the same step: either grant completes it.
+      // The rescue is done, home: his map tube never opens.
       expect(missionStatus('rescue', r.people.story.flags, DAY + 1)).toBe('done');
-      expect(missionStatus('forecast', r.people.story.flags, DAY + 1)).toBe('done');
+      expect(missionStatus('maptube', r.people.story.flags, DAY + 2)).toBe('locked');
       // Everyone whose trust crossed a level with a live special is told, once each (Ewan's, and since Task 13 Bram's
       // resin and Ivo's cache, P4-PF13).
       expect(trustLevel(r.people.trust.ewan)).toBe(2);
@@ -829,7 +829,8 @@ describe('home and leaving', () => {
     expect(r.runner.forecast).toBe(0);
     expect(mapStage(r.runner, false)).toBe(1);
     expect(missionStatus('rescue', r.people.story.flags, DAY)).toBe('done');
-    expect(missionStatus('forecast', r.people.story.flags, DAY)).toBe('open'); // waits for a grant
+    expect(missionStatus('maptube', r.people.story.flags, DAY)).toBe('locked'); // hurt: the map tube opens the morning after
+    expect(missionStatus('maptube', r.people.story.flags, DAY + 1)).toBe('open');
     expect(c.story.rescue).toBeNull();
     expect(scenes(out.cues)).toEqual([]);
   });
@@ -843,29 +844,7 @@ describe('home and leaving', () => {
   });
 });
 
-describe("the forecast mission and Pell's gate", () => {
-  test('the forecast mission completes on either grant, and not before one', () => {
-    // After a left rescue: open, and waiting.
-    const left = rig({ rescue: null });
-    setFlag(left.people, mission('rescue'), 16);
-    setFlag(left.people, F.left, 16);
-    const early = left.ctx(day(20, 100), cellCenter(YARD_CENTRE));
-    left.step(early);
-    expect(missionStatus('forecast', left.people.story.flags, 20)).toBe('open');
-    // Pell's grant (Phase 3's, from the morning after the rescue at her trust) arrives; the beat sees it and completes the mission.
-    left.people.trust.pell = CONFIG.TRUST.levels[1];
-    expect(pellForecastDue(left.runner, left.people, 16)).toBe(false);
-    expect(pellForecastDue(left.runner, left.people, 21)).toBe(true);
-    left.runner.forecast = CONFIG.MAP.forecast.pell;
-    left.step(left.ctx(day(21, 100), cellCenter(YARD_CENTRE)));
-    expect(missionStatus('forecast', left.people.story.flags, 21)).toBe('done');
-    // A forecast with the rescue still undone does not open the mission.
-    const waiting = rig();
-    waiting.runner.forecast = 3;
-    waiting.step(waiting.ctx(day(20, 100), cellCenter(YARD_CENTRE)));
-    expect(missionStatus('forecast', waiting.people.story.flags, 20)).toBe('locked');
-  });
-
+describe("Pell's gate", () => {
   test("the story's flags are the names Phase 3's gate reads, and a left or lost rescue opens it", () => {
     expect(F.left).toBe('rescue.left');
     expect(F.lost).toBe('rescue.lost');
@@ -887,7 +866,7 @@ describe("the forecast mission and Pell's gate", () => {
   test('the rescue beats are in the story, with their own ids', () => {
     const ids = makeBeats().map((b) => b.id);
     expect(ids).toContain('rescue');
-    expect(ids).toContain('forecast');
+    expect(ids).not.toContain('forecast');
     expect(new Set(ids).size).toBe(ids.length);
   });
 });

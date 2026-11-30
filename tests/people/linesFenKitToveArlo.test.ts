@@ -219,7 +219,7 @@ describe('act lines and the rescue', () => {
    * ended `outcome` on day 20 (Act 3), and the way out found (Act 4). Never Act 3 without an outcome: no game has one.
    */
   const actState = (act: 2 | 3 | 4, outcome: 'home' | 'lost' | 'left'): { flags: Record<string, number>; rescue: TalkCtx['rescue'] } => {
-    const flags = act === 2 ? doneTo('firstrun', 7) : { ...doneTo('firstrun', 7), ...doneTo(act === 3 ? 'forecast' : 'exit', 20) };
+    const flags = act === 2 ? doneTo('firstrun', 7) : { ...doneTo('firstrun', 7), ...doneTo(act === 3 ? 'rescue' : 'exit', 20) };
     expect(actFor(flags, 41, true), `act ${act}`).toBe(act);
     return { flags, rescue: act === 2 ? 'none' : outcome };
   };
@@ -269,7 +269,7 @@ describe('act lines and the rescue', () => {
     const out: { day: number; act: number; line: string }[] = [];
     for (let day = Math.max(7, arrives); day <= 60; day++) {
       const ended = day >= rescueDay;
-      const story = { ...doneTo('firstrun', 7), ...(ended ? { [mission('rescue')]: rescueDay, [mission('forecast')]: rescueDay } : {}) };
+      const story = { ...doneTo('firstrun', 7), ...(ended ? { [mission('rescue')]: rescueDay } : {}) };
       const act = actFor(story, day, true);
       const flags = { ...met(id, arrives), ...story, ...(id === 'kit' && act >= 3 ? { [F.tip]: Math.max(20, rescueDay) } : {}) };
       out.push({ day, act, line: talkOf(SCRIPTS[id], { day, act, rescue: ended ? outcome : 'none', trust: 40, flags }).lines[0] });

@@ -427,7 +427,7 @@ describe('the three together', () => {
 describe('the follow-up lane (Task 27-31b)', () => {
   test("Rook's word on the nights in Act 3 is said once, whatever you answer, and then his own talk comes back", () => {
     const act3 = (more: Record<string, number> = {}) =>
-      ctx('rook', { trust: 30, day: 25, act: 3, carrying: 'meal', flags: { ...met('rook'), [F.rules]: 1, [F.tour]: 1, ...done('forecast'), ...more } });
+      ctx('rook', { trust: 30, day: 25, act: 3, carrying: 'meal', flags: { ...met('rook'), [F.rules]: 1, [F.tour]: 1, ...done('rescue'), ...more } });
     const v = view(ROOK, act3());
     expect(v.node).toBe('watch');
     for (const r of v.replies) expect(chooseReply(ROOK, v, r.index, act3()).effects, r.text).toContainEqual({ flag: 'rook.watch' });
@@ -524,7 +524,7 @@ describe('the final review (lane W): the rescue, true on every path (B1 Importan
     // Before the rescue ends, however long the wait and whatever her trust.
     for (const day of [12, 22, 30]) expect(offers(PELL, pell(day, 'none'), want), `day ${day}`).toBeNull();
     for (const [how, rescue, flags] of ENDS) {
-      const ended = { ...flags, [mission('rescue')]: 16, [mission('forecast')]: 16 };
+      const ended = { ...flags, [mission('rescue')]: 16 };
       // Over, but on the rescue's own day.
       expect(offers(PELL, pell(16, rescue, ended), want), `${how}, the same day`).toBeNull();
       // From the morning after, whichever way it ended.
@@ -540,7 +540,7 @@ describe('the final review (lane W): the rescue, true on every path (B1 Importan
 
   test('on a brought-home Ivo, whose forecast the board already holds, her sheet is one to check it by; on the rest, it is the forecast itself', () => {
     for (const [how, rescue, flags] of ENDS) {
-      const said = handover(pell(17, rescue, { ...flags, [mission('rescue')]: 16, [mission('forecast')]: 16 }));
+      const said = handover(pell(17, rescue, { ...flags, [mission('rescue')]: 16 }));
       if (how === 'brought home') {
         expect(said, how).toMatch(/already/);
         expect(said, how).not.toMatch(/as soon as it's drawn/);

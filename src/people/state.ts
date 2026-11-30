@@ -77,16 +77,16 @@ export const LAST_DAY = 1001;
 export const MAX_STORE = 9999;
 /**
  * The most story flags a saved block is read with: far more than a run sets, so only a damaged save meets it. The cap
- * never drops a death (`dead.<id>`) or the cage's flag (CAGE_FLAG) for another flag, nor a keep-out (`out.<id>.<day>`,
- * which the runners' chart reads back RUNNERS.lookBack days) for any but those.
+ * never drops a death (`dead.<id>`), a newcomer's coming (`came.<id>`) or the cage's flag (CAGE_FLAG) for another flag,
+ * nor a keep-out (`out.<id>.<day>`, which the runners' chart reads back RUNNERS.lookBack days) for any but those.
  */
 export const MAX_FLAGS = 2000;
 /** The cage's one flag: the last day it came up (people/cage cageArrive). */
 export const CAGE_FLAG = 'cage';
 /** A cage flag as saves before CAGE_FLAG kept them, one a day (`cage.<day>`): readPeople folds them into it. */
 const OLD_CAGE_FLAG = /^cage\.\d+$/;
-/** Whether the flag cap (MAX_FLAGS) keeps `name` before any other: a death, or the cage's. */
-const keptFirst = (name: string): boolean => name === CAGE_FLAG || name.startsWith('dead.');
+/** Whether the flag cap (MAX_FLAGS) keeps `name` before any other: a death, the cage's, or a newcomer's coming. */
+const keptFirst = (name: string): boolean => name === CAGE_FLAG || name.startsWith('dead.') || name.startsWith('came.');
 /** Whether the flag cap keeps `name` next, after those first: a keep-out. */
 const keptNext = (name: string): boolean => name.startsWith('out.');
 
@@ -168,7 +168,7 @@ export function hasFlag(s: PeopleSave, flag: string): boolean {
  * missing ones start at their trustStart; a store must be a whole number 0..MAX_STORE; the beds must be four sound
  * ones, or all four are the defaults; a flag needs a good name and a whole day 1..LAST_DAY, the flags must be an object
  * (not an array), an old save's cage flags (`cage.<day>`) read as the one CAGE_FLAG, the latest of them, and only
- * MAX_FLAGS good ones are kept: every death and the cage's, then the keep-outs, then the first of the rest; an act
+ * MAX_FLAGS good ones are kept: every death, coming and the cage's, then the keep-outs, then the first of the rest; an act
  * outside 1..4 is 1; `felled` must be a whole number, at most the trees there are to fell (FELL_ORDER), and `fedFor`
  * and `sprintOn` each a whole day 0..LAST_DAY, else 0 (a save from before `sprintOn` reads its bonus from fedFor alone,
  * as it did); hands hold a meal or nothing. Only named fields are read, so no stray key (`__proto__` either) reaches

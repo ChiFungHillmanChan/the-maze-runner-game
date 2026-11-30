@@ -5,8 +5,8 @@ import type { EndingsBook } from '../../src/story/book';
 import { isEndingNo } from '../../src/story/endings';
 import { F, isMissionId, MISSION_IDS, mission, outcomeFlag, type MissionId, type Need } from '../../src/story/ids';
 import {
-  actFor, completeMission, GRAPH, MISSIONS, missionGraph, missionOutcome, missionStatus, needMet, OBJECTIVES, openMissions,
-  rescueOutcome, type MissionDef,
+  actFor, completeMission, GRAPH, MISSIONS, missionGraph, missionOutcome, missionStatus, needFlag, needMet, OBJECTIVES,
+  openMissions, rescueOutcome, type MissionDef,
 } from '../../src/story/missions';
 
 const def = (id: MissionId): MissionDef => GRAPH.def(id);
@@ -19,10 +19,12 @@ const before = (id: MissionId, day: number): Record<string, number> =>
   done(day, ...MISSIONS.slice(0, MISSIONS.findIndex((m) => m.id === id)).filter((m) => m.kind === 'main').map((m) => m.id));
 
 describe('the table', () => {
-  test('MISSIONS lists MISSION_IDS in order: sixteen main, then four hidden; trailer and night1 are scenes', () => {
+  test('MISSIONS lists MISSION_IDS in order: sixteen main, two requests, then four hidden; trailer and night1 are scenes', () => {
     expect(MISSIONS.map((m) => m.id)).toEqual([...MISSION_IDS]);
     expect(MISSIONS.slice(0, 16).every((m) => m.kind === 'main')).toBe(true);
-    expect(MISSIONS.slice(16).map((m) => m.kind)).toEqual(['hidden', 'hidden', 'hidden', 'hidden']);
+    expect(MISSIONS.slice(16, 18).map((m) => m.kind)).toEqual(['request', 'request']);
+    expect(MISSIONS.slice(18).map((m) => m.kind)).toEqual(['hidden', 'hidden', 'hidden', 'hidden']);
+    expect(MISSION_IDS).not.toContain('forecast');
     expect(MISSIONS.filter((m) => m.scene).map((m) => m.id)).toEqual(['trailer', 'night1']);
     expect(isMissionId('rescue')).toBe(true);
     expect(isMissionId('nope')).toBe(false);
@@ -38,7 +40,7 @@ describe('the table', () => {
     test: [1, 2, 'now', ['base', 'Mara\'s course, by the south wall'], 'By day'],
     firstrun: [2, 2, 'morning', ['zone', 'The first zone, with Mara'], 'By dusk'],
     rescue: [2, 3, 'morning', ['zone', 'Your zone'], 'Late on a day you run'],
-    forecast: [2, 2, 'now', ['base', 'The Chart House', 'chartHouse'], null],
+    maptube: [2, 3, 'morning', ['zone', 'Where Ivo fell'], 'By day'],
     whisper: [3, 3, 'morning', ['anywhere', 'Where Kit saw them'], 'By day'],
     ready: [3, 3, 'morning', ['base', 'Ewan, at the workshop', 'workshop'], null],
     kill: [3, 4, 'now', ['zone', 'Out in the maze'], 'At night'],
@@ -47,6 +49,8 @@ describe('the table', () => {
     council: [4, 4, 'morning', ['base', 'Rook, at the fire', 'campfire'], 'At the evening fire'],
     final: [4, 5, 'now', ['zone', 'The exit door'], 'At dusk'],
     end: [4, 5, 'now', ['zone', 'The exit door'], null],
+    meettove: [2, 1, 'now', ['base', 'The south gate'], null],
+    meetarlo: [3, 1, 'now', ['base', 'The west gate'], null],
     allnight: [2, 3, 'now', ['zone', 'Out in the maze'], 'Until dawn'],
     unseen: [3, 3, 'now', ['anywhere', 'Anywhere'], null],
     quickfeet: [1, 2, 'now', ['base', 'Mara\'s course'], null],
@@ -62,13 +66,36 @@ describe('the table', () => {
     expect(def('test').notBefore).toBe(2);
   });
 
+  test('the new rows: the map tube on hurt, and the two newcomer requests on their came flags', () => {
+    expect(def('maptube').needs).toEqual(['rescue:hurt']);
+    expect(def('meettove')).toMatchObject({ needs: ['flag:came.tove'], who: 'cass', reward: 'Trust' });
+    expect(def('meetarlo')).toMatchObject({ needs: ['flag:came.arlo'], who: 'oren', reward: 'Trust' });
+  });
+
+  test('titles and objectives, exactly', () => {
+    const TEXT: Partial<Record<MissionId, [string, string]>> = {
+      trailer: ['Found', 'Wake in the maze, and let the base find you.'],
+      arrival: ['Settle in', 'Talk to Rook and hear about the dusk count.'],
+      test: ['The wayfinder trial', 'Finish Mara\'s sprint along the wall.'],
+      rescue: ['Late from the maze', "Wayfinders don't all come back. On a day you run, stay out late in your zone, and look."],
+      maptube: ["Ivo's map tube", 'Go back by day to where Ivo fell, bring his map tube home, and give it to Pell.'],
+      meettove: ['The newcomer', 'Cass found someone at the south gate. Go and meet them.'],
+      meetarlo: ['The newcomer', 'Oren found someone at the west gate. Go and meet them.'],
+    };
+    for (const [id, text] of Object.entries(TEXT)) expect([def(id as MissionId).title, def(id as MissionId).objective], id).toEqual(text);
+  });
+
   test('the rescue\'s outcomes are home and hurt; no other mission has any', () => {
     for (const m of MISSIONS) expect(m.outcomes, m.id).toEqual(m.id === 'rescue' ? ['home', 'hurt'] : []);
   });
 
-  test('every need is sound: an earlier mission, one of its outcomes, or an ending', () => {
+  test('every need is sound: an earlier mission, one of its outcomes, an ending, or a flag', () => {
     MISSIONS.forEach((m, i) => {
       for (const need of m.needs) {
+        if (need.startsWith('flag:')) {
+          expect(need.length, `${m.id} needs ${need}`).toBeGreaterThan(5);
+          continue;
+        }
         if (need.startsWith('ending:')) {
           expect(isEndingNo(Number(need.slice(7))), `${m.id} needs ${need}`).toBe(true);
           continue;
@@ -101,6 +128,22 @@ describe('needMet', () => {
     expect(needMet('ending:9', {}, {})).toBe(false);
     expect(needMet('ending:9', {}, { 9: { firstDay: 3, times: 1 } })).toBe(true);
   });
+
+  test('a flag need reads its flag', () => {
+    expect(needFlag('flag:x')).toBe('x');
+    expect(needFlag('flag:came.tove')).toBe('came.tove');
+    expect(needFlag('ending:9')).toBeNull();
+    expect(needMet('flag:came.tove', { 'came.tove': 12 }, {})).toBe(true);
+    expect(needMet('flag:came.tove', {}, {})).toBe(false);
+  });
+
+  test('a newcomer request opens on its came flag, from its day', () => {
+    const flags = before('rescue', 3);
+    expect(missionStatus('meettove', flags, 30)).toBe('locked');
+    expect(missionStatus('meettove', { ...flags, 'came.tove': 12 }, 12)).toBe('open');
+    expect(missionStatus('meetarlo', { ...flags, 'came.tove': 12 }, 40)).toBe('locked');
+    expect(missionStatus('meetarlo', { ...flags, 'came.arlo': 30 }, 30)).toBe('open');
+  });
 });
 
 describe('pacing', () => {
@@ -125,7 +168,6 @@ describe('pacing', () => {
   });
 
   test('now: open on the day its need was done', () => {
-    expect(missionStatus('forecast', { ...before('rescue', 3), ...done(9, 'rescue') }, 9)).toBe('open');
     expect(missionStatus('code', { ...before('whisper', 3), ...done(11, 'whisper') }, 11)).toBe('open');
     expect(missionStatus('kill', { ...before('ready', 3), ...done(12, 'ready') }, 12)).toBe('open');
   });
@@ -145,21 +187,21 @@ describe('pacing', () => {
 });
 
 describe('ending and outcome needs, on fixture graphs', () => {
-  const withNeeds = (needs: readonly Need[]) => missionGraph([{ ...def('forecast'), needs }]);
+  const withNeeds = (needs: readonly Need[]) => missionGraph([{ ...def('maptube'), needs, opens: 'now' }]);
 
   test('an ending need opens only with that ending in the book', () => {
     const g = withNeeds(['ending:9']);
     const book: EndingsBook = { 9: { firstDay: 3, times: 1 } };
-    expect(g.status('forecast', {}, 5)).toBe('locked');
-    expect(g.status('forecast', {}, 5, {})).toBe('locked');
-    expect(g.status('forecast', {}, 5, book)).toBe('open');
-    expect(g.open({}, 5, book)).toEqual(['forecast']);
+    expect(g.status('maptube', {}, 5)).toBe('locked');
+    expect(g.status('maptube', {}, 5, {})).toBe('locked');
+    expect(g.status('maptube', {}, 5, book)).toBe('open');
+    expect(g.open({}, 5, book)).toEqual(['maptube']);
   });
 
   test('an outcome need opens only with that outcome', () => {
     const g = withNeeds(['rescue:hurt']);
-    expect(g.status('forecast', { 'm.rescue': 9, 'm.rescue.home': 9 }, 9)).toBe('locked');
-    expect(g.status('forecast', { 'm.rescue': 9, 'm.rescue.hurt': 9 }, 9)).toBe('open');
+    expect(g.status('maptube', { 'm.rescue': 9, 'm.rescue.home': 9 }, 9)).toBe('locked');
+    expect(g.status('maptube', { 'm.rescue': 9, 'm.rescue.hurt': 9 }, 9)).toBe('open');
     expect(() => g.def('rescue')).toThrow();
   });
 });
@@ -185,7 +227,7 @@ describe('completeMission', () => {
     expect(st.story.flags['m.rescue.hurt']).toBe(9);
     expect(missionOutcome(st.story.flags, 'rescue')).toBe('hurt');
     expect(missionOutcome({}, 'rescue')).toBeNull();
-    expect(missionOutcome(st.story.flags, 'forecast')).toBeNull();
+    expect(missionOutcome(st.story.flags, 'maptube')).toBeNull();
   });
 
   test('an outcome on a mission without outcomes is refused', () => {
@@ -211,6 +253,20 @@ describe('completeMission', () => {
   });
 });
 
+describe('the map tube, on both rescue outcomes (Review Focus 2)', () => {
+  const rescued = (outcome: 'home' | 'hurt') => ({ ...before('rescue', 3), ...done(9, 'rescue'), [outcomeFlag('rescue', outcome)]: 9 });
+
+  test('home: never open', () => {
+    expect(missionStatus('maptube', rescued('home'), 10)).toBe('locked');
+    expect(missionStatus('maptube', rescued('home'), 40)).toBe('locked');
+  });
+
+  test('hurt: open the morning after', () => {
+    expect(missionStatus('maptube', rescued('hurt'), 9)).toBe('locked');
+    expect(missionStatus('maptube', rescued('hurt'), 10)).toBe('open');
+  });
+});
+
 describe('the fast walk', () => {
   for (const outcome of ['home', 'hurt'] as const) {
     test(`every need met, never a calendar wait: the council on day 7 (rescue ${outcome})`, () => {
@@ -231,6 +287,7 @@ describe('the fast walk', () => {
       expect(flags[mission('council')]).toBe(7);
       expect(flags[mission('end')]).toBe(7);
       expect(missionOutcome(flags, 'rescue')).toBe(outcome);
+      expect(Object.hasOwn(flags, mission('maptube'))).toBe(outcome === 'hurt');
       for (const id of hidden) expect(missionStatus(id, flags, 20), id).toBe('locked');
     });
   }

@@ -16,7 +16,7 @@ const full = (): StorySave => ({
   core: { cell: 50 },
   items: { traps: 2, swings: 5 },
   final: { day: 41, live: true, column: ['rook', 'mara'], taken: ['kit'] },
-  pin: 'forecast',
+  pin: 'rescue',
   outRow: 2,
 });
 

@@ -41,7 +41,7 @@ export interface MissionDef {
   when: string | null;
   /** The ways it can end. A mission with outcomes completes only with one of them. */
   outcomes: readonly string[];
-  /** What must come first: missions done, their outcomes, or endings in the book. */
+  /** What must come first: missions done, their outcomes, endings in the book, or flags set. */
   needs: readonly Need[];
   /** `now`: open once its needs are met. `morning`: from the dawn after the latest of its mission needs was done. */
   opens: 'now' | 'morning';
@@ -67,16 +67,20 @@ export interface MissionGraph {
 
 const has = (flags: Flags, name: string): boolean => Object.hasOwn(flags, name);
 
-/** The flag a mission or outcome need reads, or null for an ending need (it carries no day). */
-function needFlag(need: Need): string | null {
+/**
+ * The flag a mission, outcome or flag need reads (`flag:came.tove` reads `came.tove`), or null for an ending need (it
+ * carries no day).
+ */
+export function needFlag(need: Need): string | null {
   const colon = need.indexOf(':');
   if (colon < 0) return mission(need as MissionId);
   const head = need.slice(0, colon);
   if (head === 'ending') return null;
+  if (head === 'flag') return need.slice(colon + 1);
   return outcomeFlag(head as MissionId, need.slice(colon + 1));
 }
 
-/** Whether a need is met: its mission done, its outcome set, or its ending in the book. */
+/** Whether a need is met: its mission done, its outcome set, its ending in the book, or its flag set. */
 export function needMet(need: Need, flags: Flags, book: EndingsBook): boolean {
   if (need.startsWith('ending:')) {
     const n = Number(need.slice('ending:'.length));
@@ -85,7 +89,7 @@ export function needMet(need: Need, flags: Flags, book: EndingsBook): boolean {
   return has(flags, needFlag(need)!);
 }
 
-/** The latest day among a mission's mission and outcome needs (0 with none): a `morning` mission opens after it. */
+/** The latest day among a mission's mission, outcome and flag needs (0 with none): a `morning` mission opens after it. */
 function needDay(m: MissionDef, flags: Flags): number {
   let day = 0;
   for (const need of m.needs) {
@@ -143,15 +147,15 @@ const base = (label: string, at?: string): MissionWhere => (at === undefined ? {
 const zone = (label: string): MissionWhere => ({ kind: 'zone', label });
 const anywhere = (label: string): MissionWhere => ({ kind: 'anywhere', label });
 
-/** The story's missions, in graph order: every mission need comes earlier in the list. */
+/** The story's missions, in graph order: every mission need comes earlier in the list. A flag need names no mission. */
 export const GRAPH: MissionGraph = missionGraph([
   // Chapter 1
   {
-    id: 'trailer', kind: 'main', chapter: 1, beat: 1, title: 'The cage', objective: 'Watch the cage come up.', stars: 1,
-    where: base('The base'), when: null, outcomes: [], needs: [], opens: 'now', scene: true,
+    id: 'trailer', kind: 'main', chapter: 1, beat: 1, title: 'Found', objective: 'Wake in the maze, and let the base find you.',
+    stars: 1, where: base('The base'), when: null, outcomes: [], needs: [], opens: 'now', scene: true,
   },
   {
-    id: 'arrival', kind: 'main', chapter: 1, beat: 2, title: 'Settle in', objective: 'Talk to Rook and hear the three rules.',
+    id: 'arrival', kind: 'main', chapter: 1, beat: 2, title: 'Settle in', objective: 'Talk to Rook and hear about the dusk count.',
     stars: 1, where: base('Rook, in the base'), when: null, outcomes: [], needs: ['trailer'], opens: 'now',
   },
   {
@@ -164,7 +168,7 @@ export const GRAPH: MissionGraph = missionGraph([
   },
   {
     // The course post's own day (Phase 3's), not a story window: Mara's offer reads it.
-    id: 'test', kind: 'main', chapter: 1, beat: 5, title: 'The runner test', objective: 'Finish Mara\'s sprint along the wall.',
+    id: 'test', kind: 'main', chapter: 1, beat: 5, title: 'The wayfinder trial', objective: 'Finish Mara\'s sprint along the wall.',
     stars: 2, where: base('Mara\'s course, by the south wall'), when: 'By day', outcomes: [], needs: ['place'], opens: 'now',
     notBefore: CONFIG.RUNNER_TEST.day,
   },
@@ -176,13 +180,14 @@ export const GRAPH: MissionGraph = missionGraph([
   {
     // It starts only out in the player's own zone, late on a day they run (rescue.ts tryStart): never at the gates.
     id: 'rescue', kind: 'main', chapter: 2, beat: 8, title: 'Late from the maze',
-    objective: "Runners don't all come back. On a day you run, stay out late in your zone, and look.", stars: 3,
+    objective: "Wayfinders don't all come back. On a day you run, stay out late in your zone, and look.", stars: 3,
     where: zone('Your zone'), when: 'Late on a day you run', outcomes: ['home', 'hurt'], needs: ['firstrun'], opens: 'morning',
   },
   {
-    id: 'forecast', kind: 'main', chapter: 2, beat: 8, title: 'What moves tonight',
-    objective: 'Learn which walls will move in the next few nights.', stars: 2, where: base('The Chart House', 'chartHouse'),
-    when: null, outcomes: [], needs: ['rescue'], opens: 'now',
+    // Only when Ivo came home hurt: his map tube lies where he fell, and Pell reads it overnight (beats/maptube).
+    id: 'maptube', kind: 'main', chapter: 2, beat: 8, title: 'Ivo\'s map tube',
+    objective: 'Go back by day to where Ivo fell, bring his map tube home, and give it to Pell.', stars: 3,
+    where: zone('Where Ivo fell'), when: 'By day', outcomes: [], needs: ['rescue:hurt'], opens: 'morning',
   },
   // Chapter 3
   {
@@ -221,6 +226,17 @@ export const GRAPH: MissionGraph = missionGraph([
   {
     id: 'end', kind: 'main', chapter: 4, beat: 15, title: 'The door', objective: 'Open the door.', stars: 5,
     where: zone('The exit door'), when: null, outcomes: [], needs: ['final'], opens: 'now',
+  },
+  // The newcomer requests: each opens once its newcomer has come (`came.<id>`, beats/newcomers), found at a gate at dawn.
+  {
+    id: 'meettove', kind: 'request', chapter: 2, beat: 10, title: 'The newcomer',
+    objective: 'Cass found someone at the south gate. Go and meet them.', stars: 1, where: base('The south gate'), when: null,
+    outcomes: [], needs: ['flag:came.tove'], opens: 'now', who: 'cass', reward: 'Trust',
+  },
+  {
+    id: 'meetarlo', kind: 'request', chapter: 3, beat: 10, title: 'The newcomer',
+    objective: 'Oren found someone at the west gate. Go and meet them.', stars: 1, where: base('The west gate'), when: null,
+    outcomes: [], needs: ['flag:came.arlo'], opens: 'now', who: 'oren', reward: 'Trust',
   },
   // The hidden missions (spec 9.6): never open, done the step their deed happens (beats/feats).
   {
@@ -276,7 +292,7 @@ export function completeMission(st: PeopleSave, id: MissionId, day: number, outc
   return GRAPH.complete(st, id, day, outcome, book);
 }
 
-/** The story's act: 1 to start, 2 as a runner, 3 once the whisper mission opens, 4 once the council opens. */
+/** The story's act: 1 to start, 2 as a wayfinder, 3 once the whisper mission opens, 4 once the council opens. */
 export function actFor(flags: Flags, day: number, runner: boolean): 1 | 2 | 3 | 4 {
   if (missionStatus('council', flags, day) !== 'locked') return 4;
   if (missionStatus('whisper', flags, day) !== 'locked') return 3;

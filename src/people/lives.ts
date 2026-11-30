@@ -50,6 +50,21 @@ export function homeAtDusk(s: PeopleSave, id: NpcId, day: number): boolean {
   return (died === null || died > day) && !keptOut(s, id, day);
 }
 
+/** The flag a newcomer's coming sets (story/beats/newcomers): `came.<id>`, the day they were found at a gate. */
+export function cameFlag(id: NpcId): string {
+  return `came.${id}`;
+}
+
+/**
+ * Whether `id` has come to the base by `day`: always for one who was there from the start (no `arrivesOn`); a newcomer
+ * only once their `came.<id>` flag is set, from its day.
+ */
+export function arrived(s: PeopleSave, id: NpcId, day: number): boolean {
+  if (npcDef(id).arrivesOn === undefined) return true;
+  const came = cameFlag(id);
+  return hasFlag(s, came) && s.story.flags[came] <= day;
+}
+
 /** The dead, in cast order. */
 export function lost(s: PeopleSave): NpcId[] {
   return CAST.filter((d) => !isAlive(s, d.id)).map((d) => d.id);

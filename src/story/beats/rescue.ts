@@ -409,14 +409,6 @@ function rescueBeat(): Beat {
   return { id: 'rescue', step, uses, stage, rules, hud: (c) => hud(c, at), props };
 }
 
-/** The forecast mission is done once the map reads ahead: from the rescue's grant, or Pell's later one. */
-const forecast: Beat = {
-  id: 'forecast',
-  step(c) {
-    if (c.runner.forecast > 0) completeMission(c.people, 'forecast', c.tp.day);
-  },
-};
-
 export function makeRescueBeats(): Beat[] {
-  return [rescueBeat(), forecast];
+  return [rescueBeat()];
 }

@@ -541,7 +541,7 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
   }),
   runScreen('board', 'day', 'base', 'both', (l, s) => {
     l.board.open(boardLines(s.board, s.tp, s.world));
-    drawRun(l, s, { hud: { duty: DAY_DUTY, story: { objective: OBJECTIVES.forecast, meter: null, items: null } } });
+    drawRun(l, s, { hud: { duty: DAY_DUTY, story: { objective: OBJECTIVES.maptube, meter: null, items: null } } });
   }),
   {
     id: 'exit', touchToo: true, bg: 'night',
