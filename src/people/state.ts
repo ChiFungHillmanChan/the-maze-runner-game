@@ -333,6 +333,7 @@ export const SPECIALS: Readonly<Record<NpcId, Special | null>> = Object.freeze({
   wren: null,
   tove: null,
   arlo: null,
+  hollis: null,
 });
 
 export type TrustEvent = 'intro' | 'talk' | 'duty' | 'meal' | 'storyStep' | 'spied' | 'rescue' | 'abandon' | 'rule' | 'confront';

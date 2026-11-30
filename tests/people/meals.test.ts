@@ -132,3 +132,16 @@ describe('the meal windows are the routine\'s', () => {
     }
   });
 });
+
+describe('a place at the table for twenty', () => {
+  test('Hollis, the last of the cast, eats at the cookhouse in its fourth row, and sits at the fire in his own seat', () => {
+    const hollis = CAST[CAST.length - 1];
+    expect(hollis.id).toBe('hollis');
+    for (const day of [1, 2, 3]) {
+      const stops = plannedStops(hollis, day, 4);
+      const meals = stops.filter((s) => s.activity === 'eat');
+      expect(meals.map((s) => [s.place, s.slot]), `day ${day}`).toEqual([['cookhouse', 18], ['cookhouse', 18]]);
+      expect(stops.filter((s) => s.activity === 'fire').map((s) => [s.place, s.slot]), `day ${day}`).toEqual([['campfire', 18]]);
+    }
+  });
+});

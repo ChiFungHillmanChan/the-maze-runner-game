@@ -167,7 +167,7 @@ test('motionFor', () => {
   expect(motionFor(jog)).toBe('jog');
 });
 
-test('eighteen people cost eighteen draws', () => {
+test('nineteen people cost nineteen draws', () => {
   const k = kit(['talk']);
   const view = new PeopleView();
   view.setKit(k);
@@ -175,7 +175,7 @@ test('eighteen people cost eighteen draws', () => {
   // One figure a person; the view's one other mesh is the face layer (its own tests, below).
   view.traverse((o) => { if ((o as THREE.Mesh).isMesh && o !== view.faces.mesh) meshes++; });
   expect(meshes).toBe(CAST.length);
-  expect(CAST).toHaveLength(18);
+  expect(CAST).toHaveLength(19);
 
   // Rook 10 m ahead, Bram 10 m behind the eye, Mara past draw.far ahead; the rest are not in the list (not present).
   const poses = [standing('rook', 0, -10), standing('bram', 0, 10), standing('mara', 0, -(DRAW.far + 5))];
@@ -531,7 +531,7 @@ test('the face layer is there before any kit, and setKit keeps it and its materi
   expect(mesh.parent).toBe(v);
 });
 
-test('eighteen people near cost eighteen draws and one for their faces; far, eighteen', () => {
+test('nineteen people near cost nineteen draws and one for their faces; far, nineteen', () => {
   const v = new PeopleView();
   v.setKit(kit([], { rig: true }));
   onHigh(v);
