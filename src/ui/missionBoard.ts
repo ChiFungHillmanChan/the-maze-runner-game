@@ -76,6 +76,13 @@ export class MissionBoardPanel {
       this.onClose();
     }));
     this.body = sheet.appendChild(div(doc, 'mission-board-body'));
+    // A tap or click beside the sheet (on the board's own box, round it) closes the board as Close does, and tells
+    // Game the same way, so the board never rests on that one button (review UI-1).
+    this.root.addEventListener('click', (e) => {
+      if (e.target !== this.root) return;
+      this.close();
+      this.onClose();
+    });
     root.append(this.root);
   }
 

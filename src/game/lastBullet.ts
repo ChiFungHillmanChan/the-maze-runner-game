@@ -21,12 +21,17 @@ export interface LastBulletParts {
 }
 
 /**
- * Ending 6, never shown (spec 10.6). False, and nothing done, when a blackout is already running (a catch wins).
- * Otherwise the talk ends, the overlays shut and the sound stops, and the blackout cuts to black and stays: the shot
- * after SHOT_AFTER, the end screen END_AFTER later.
+ * Ending 6, never shown (spec 10.6). The talk ends, the overlays shut and the sound stops, and the blackout cuts to
+ * black and stays: the shot after SHOT_AFTER, the end screen END_AFTER later. False, and nothing done, when a blackout
+ * is already running: it would refuse this one's start, and the sound must not stop for good with no ending to come.
+ * The run never comes here under one (Game's mayBegin keeps the ending for a black that lifts, and refuses it under
+ * another ending's), so should anything ever, the console says so: no ending is dropped without a word.
  */
 export function lastBullet(p: LastBulletParts): boolean {
-  if (p.blackout.active) return false;
+  if (p.blackout.active) {
+    console.warn('[shiftwall] ending 6 was begun under a black: it is ignored');
+    return false;
+  }
   p.endTalk();
   p.closeOverlays();
   p.silence();

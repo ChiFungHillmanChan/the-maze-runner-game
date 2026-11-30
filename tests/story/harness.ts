@@ -25,6 +25,7 @@ import type { Ending, HuskView, StageCall, StoryCtx, StoryCue, StoryInput, Story
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
 import { RESOLVE_SECONDS } from '../../src/story/beats/exit';
 import type { EndingsBook } from '../../src/story/book';
+import { ROUTE, TOP, lookAt } from '../../src/story/climbRoute';
 import { MISSION_IDS, mission, type MissionId, type SceneId, type StorySignal } from '../../src/story/ids';
 import { actFor, openMissions, rescueOutcome } from '../../src/story/missions';
 import { copyStory, newStory, type StorySave } from '../../src/story/state';
@@ -86,7 +87,9 @@ export class StoryRig {
   story!: StorySave;
   run!: RunState;
   /** The player: where they stand and how. Their cell and whether they are in the base follow from x and z. */
-  readonly player = { x: 0, z: 0, yaw: 0, crouched: false, sprinting: false, hidden: false };
+  readonly player = { x: 0, z: 0, yaw: 0, pitch: 0, crouched: false, sprinting: false, hidden: false };
+  /** Where the story's rules held the player at the last frame (its `perch` rule: Kit's route up the wall), as Game holds them there. */
+  private perch: { x: number; z: number } | null = null;
   husks: HuskView[] = [];
   /** The browser's endings book the beats read (StoryCtx.book) and GameHooks.book hands the missions whose needs name an ending: empty unless a test fills it. */
   book: EndingsBook = {};
@@ -267,6 +270,23 @@ export class StoryRig {
     return this.step([{ kind: 'use', use: kind }], 0);
   }
 
+  /**
+   * Kit's route (ending 14) as a player climbs it from the Use at its foot: the look put on the next mark, a Use once
+   * the reach before it has run out, and a rest on each ledge gained, up to mark `to` (the rim by default, which is the
+   * ending). Frames of a tenth of a second.
+   */
+  climbRoute(to: number = TOP): BeatsOut {
+    let out = this.use('climbWall');
+    for (let at = 0; at < to; at++) {
+      Object.assign(this.player, lookAt(at, at + 1));
+      for (let i = 0; i < 40 && !out.uses.some((u) => u.use === 'wallReach'); i++) out = this.step([], 0.1);
+      if (ROUTE.ledges.includes(at)) out = this.step([], ROUTE.rest);
+      out = this.use('wallReach');
+    }
+    for (let i = 0; i < 12; i++) out = this.step([], 0.1); // the last reach runs out
+    return out;
+  }
+
   /** The exit's panel takes the code: the pages must all be found and the final run must have armed the exit. */
   openExit(): BeatsOut {
     if (!this.run.pages.every(Boolean) || !this.step([], 0).rules.exitLive) throw new Error('the exit is not live');
@@ -364,7 +384,7 @@ export class StoryRig {
     }
     session.close();
     if (this.asked === npc) this.asked = null;
-    this.pending.push({ kind: 'talkClosed', npc });
+    this.pending.push({ kind: 'talkClosed', npc, scene: this.queue.length > 0 }); // a scene its reply asked for waits, as in Game
     this.logMissions();
     return this;
   }
@@ -407,6 +427,7 @@ export class StoryRig {
     this.stepDay = 0;
     this.gatesHeld = false;
     this.sleepOk = true;
+    this.perch = null;
     this.husks = [];
     this.asked = null;
     // Missions undone by the reload leave the log; the rest keep their order.
@@ -415,6 +436,7 @@ export class StoryRig {
 
   private frame(inputs: readonly StoryInput[], dt: number, dawnCycle: number | null): BeatsOut {
     const tp = this.tp;
+    if (this.perch) this.at(this.perch.x, this.perch.z); // on the wall the game holds the player on the perch
     if (tp.day !== this.stepDay) {
       // RunnerSystem's first step of a day: Pell hands over her forecast once it is due.
       this.stepDay = tp.day;
@@ -445,6 +467,7 @@ export class StoryRig {
     this.stageCalls = out.stage;
     this.gatesHeld = out.rules.gatesHeld;
     this.sleepOk = out.rules.sleep;
+    this.perch = out.rules.perch ?? null;
     for (const cue of out.cues) this.cue(cue);
     this.logMissions();
     if (dawnCycle !== null) this.dawnWork(dawnCycle);

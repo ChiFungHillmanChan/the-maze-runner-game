@@ -161,8 +161,13 @@ export function downloadText(doc: Document, name: string, text: string): void {
 /** The pause menu's heading. Touch mode has no pointer lock to take back: a tap resumes. */
 export const resumeHeading = (touch: boolean): string => `${touch ? 'Tap' : 'Click'} to resume`;
 
-/** The one-line reminder under the title and pause menus: the keys, or in touch mode the thumbs and buttons. */
-export const menuHint = (touch: boolean): string => (touch ? TOUCH_LINE : CONTROLS_LINE);
+/**
+ * The one-line reminder under the title and pause menus: the keys, or in touch mode the thumbs and buttons. Where the
+ * menu is too narrow for one line it wraps only after a dot: every other space is a no-break one, so each control stays
+ * whole (`M map pen`) with its dot after it, and no line starts with the separator.
+ */
+export const menuHint = (touch: boolean): string =>
+  (touch ? TOUCH_LINE : CONTROLS_LINE).split(' · ').map((control) => control.replace(/ /g, '\u00A0')).join('\u00A0· ');
 
 /**
  * An in-page "are you sure" (M8), never a browser dialog: ask() holds an action until yes() runs it or no() drops
@@ -239,6 +244,12 @@ function confirmBox(doc: Document, text: string, yes: string, replaces: HTMLElem
 export class Layer {
   readonly root: HTMLElement;
   protected readonly doc: Document;
+  /**
+   * What Escape does while the layer is up (its Back or its Close), for a layer that sets one before it reveals
+   * itself. Null, as on most menus, leaves the key alone and listens for nothing.
+   */
+  protected onEscape: (() => void) | null = null;
+  private escapeHeard = false;
 
   constructor(uiRoot: HTMLElement, className: string) {
     this.doc = uiRoot.ownerDocument;
@@ -253,13 +264,28 @@ export class Layer {
   hide(): void {
     if (this.root.hidden) return;
     this.root.hidden = true;
+    this.hearEscape(false);
     const active = this.doc.activeElement;
     if (active instanceof HTMLElement && this.root.contains(active)) active.blur();
   }
 
   protected reveal(): void {
     this.root.hidden = false;
+    this.hearEscape(this.onEscape !== null);
   }
+
+  /** Escape is heard on the document, wherever the focus is, and only while the layer is up with an onEscape. */
+  private hearEscape(on: boolean): void {
+    if (on === this.escapeHeard) return;
+    this.escapeHeard = on;
+    if (on) this.doc.addEventListener('keydown', this.escapeKey);
+    else this.doc.removeEventListener('keydown', this.escapeKey);
+  }
+
+  /** A press of Escape; a key still held from before (its repeats) is none. */
+  private readonly escapeKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && !e.repeat) this.onEscape?.();
+  };
 }
 
 export interface TitleActions {

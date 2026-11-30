@@ -104,6 +104,10 @@ class Cutscene {
   filming(): boolean {
     return this.playing !== null;
   }
+  /** None waits here: a test starts the scenes it wants by hand. */
+  waiting(): boolean {
+    return false;
+  }
   get playingId(): SceneId | null {
     return this.playing;
   }
@@ -336,9 +340,32 @@ test("stage 5: the beats' context carries the endings book, and a talk's close r
   r.crowd.endTalk();
   expect(p.heard).toHaveLength(1); // it waits for the step
   r.step();
-  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'bram' }]);
+  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'bram', scene: false }]);
   r.step();
   expect(p.heard.at(-1)).toEqual([]); // once
+});
+
+test('BS-3: a talk that closes with a scene waiting says so to the beats, so nobody asks for a keepsake over its first lines', () => {
+  const p = probe();
+  const r = rig({ beats: [p.beat], realCutscene: true });
+  const cut = r.real!;
+  r.step();
+  expect(cut.waiting()).toBe(false);
+  expect(r.crowd.talkTo('fen')).toBe(true);
+  r.crowd.onStory!('fen', ['storyFen'], []); // her last reply's scene (people/lines/fen): it waits for the talk to close
+  expect(cut.waiting()).toBe(true);
+  cut.startNext(); // the end of a step: the talk holds it
+  expect(cut.filming()).toBe(false);
+  r.crowd.endTalk();
+  r.step();
+  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'fen', scene: true }]);
+  // A talk that closes with none waiting is ordinary play.
+  const plain = rig({ beats: [p.beat], realCutscene: true });
+  plain.step();
+  expect(plain.crowd.talkTo('fen')).toBe(true);
+  plain.crowd.endTalk();
+  plain.step();
+  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'fen', scene: false }]);
 });
 
 test('a dawn runs the beats at once on what was already queued, then the dawn, in one batch: nothing is lost or put after it', () => {
@@ -649,6 +676,31 @@ test('once the arrival is done the start save is written again, once; a run past
   const past = rig({ beats: [], people: r.people });
   past.step();
   expect(past.parts.rewriteStart).not.toHaveBeenCalled();
+});
+
+test("once Found is over the start save is written again, before Rook's rules are heard: a day-1 reload never plays it twice", () => {
+  // Rook's first talk can be left by Esc, with the arrival still open: the scene was seen all the same.
+  const r = rig({ beats: [] });
+  r.step();
+  expect(r.parts.rewriteStart).not.toHaveBeenCalled();
+  setFlag(r.people, mission('trailer'), 1);
+  r.step();
+  r.step();
+  expect(r.parts.rewriteStart).toHaveBeenCalledOnce();
+  // The arrival, done later, is written too, once.
+  setFlag(r.people, mission('arrival'), 1);
+  r.step();
+  r.step();
+  expect(r.parts.rewriteStart).toHaveBeenCalledTimes(2);
+  // A run that starts with Found seen writes nothing until the arrival is done.
+  const seen = newPeople();
+  setFlag(seen, mission('trailer'), 1);
+  const back = rig({ beats: [], people: livePeople(seen) });
+  back.step();
+  expect(back.parts.rewriteStart).not.toHaveBeenCalled();
+  setFlag(back.people, mission('arrival'), 1);
+  back.step();
+  expect(back.parts.rewriteStart).toHaveBeenCalledOnce();
 });
 
 test('the talks read the live story: Rook offers the council in Act 4, and his Act 2 talk knows Ivo came home', () => {

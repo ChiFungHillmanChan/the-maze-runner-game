@@ -34,6 +34,8 @@ export interface StoryPlayer {
   inBase: boolean;
   /** The lantern is lit (NightFlow.lanternOn); missing is off. */
   lantern?: boolean;
+  /** The look's pitch, radians up from level (Kit's route picks a mark by it: story/climbRoute); missing is level. */
+  pitch?: number;
 }
 
 export interface HuskView {
@@ -80,7 +82,9 @@ export type StoryUseKind =
   // jacket read and Mara called by it.
   | 'keyBox' | 'putDown' | 'leaveAlone' | 'readJacket' | 'callLena'
   // Stage 10: the way down and up, the heart shot or given back, Hollis asked along, Kit's climb, and the sap tasted and drunk.
-  | 'goDown' | 'climbUp' | 'shootHeart' | 'touchHeart' | 'askHollis' | 'climbWall' | 'tasteSap' | 'drinkSap';
+  | 'goDown' | 'climbUp' | 'shootHeart' | 'touchHeart' | 'askHollis' | 'climbWall' | 'tasteSap' | 'drinkSap'
+  // Ending 14's climb (spec 10.3), on the wall: a reach for the next mark, for a mark that is not the next, and the way down.
+  | 'wallReach' | 'wallStray' | 'wallDown';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }
@@ -88,7 +92,7 @@ export type StoryInput =
   | { kind: 'clock'; e: ClockEvent }
   | { kind: 'dawn'; cycle: number }
   | { kind: 'signal'; signal: StorySignal; npc: NpcId }
-  | { kind: 'talkClosed'; npc: NpcId }
+  | { kind: 'talkClosed'; npc: NpcId; scene: boolean } // `scene`: one was filming or waiting as it closed (a reply's own plays next)
   | { kind: 'named'; name: string }
   | { kind: 'panel'; result: 'win' | 'wrong' | 'incomplete' }
   | { kind: 'slam'; inBase: boolean } // Phase 3's onSlam
@@ -200,6 +204,11 @@ export interface StoryRules {
   armed: boolean;
   /** The lantern may be lit (every beat's yes): no once its oil is gone below (stage 10). */
   lantern: boolean;
+  /**
+   * The player is on Kit's route up the wall (ending 14's climb, beats/climb): held at (x, z) with the eye `y` m above
+   * where it is on the ground, and only the look turns. Left out when nobody is on the wall.
+   */
+  perch?: { readonly x: number; readonly z: number; readonly y: number };
 }
 
 export const FREE_RULES: Readonly<StoryRules> = Object.freeze({

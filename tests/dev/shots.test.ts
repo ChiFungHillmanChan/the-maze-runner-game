@@ -1932,7 +1932,8 @@ describe("the redesign's sights: the new things in the world, each from its own 
     expect(propOf('end7-dead', 'heart')).toBe('dead');
     expect(frameOf('end7-dead').lights).toBe(1);
     expect(frameOf('end7-fire').lights).toBeLessThan(1);
-    expect(frameOf('end7-fire').actors.map((a) => a.who).sort()).toEqual(['mara', 'rook']);
+    // Rook and Pell: Mara stood in your way with the gun, so she is not at this fire (the stolen-gun line's second blocker).
+    expect(frameOf('end7-fire').actors.map((a) => a.who).sort()).toEqual(['pell', 'rook']);
     expect(isBelow(frameOf('end7-dead').cam.x, frameOf('end7-dead').cam.z)).toBe(true);
     expect(isBelow(frameOf('end7-fire').cam.x, frameOf('end7-fire').cam.z)).toBe(false);
     // ending 8: the house lit through your walk and at her shut door, then her door open, then her line

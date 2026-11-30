@@ -12,6 +12,7 @@ import { guidePath, pathLength } from '../../src/game/guidePath';
 import type { StoryHud } from '../../src/story/beat';
 import { mission, outcomeFlag, type MissionId } from '../../src/story/ids';
 import { MISSIONS, OBJECTIVES } from '../../src/story/missions';
+import { BURROW_ORIGIN } from '../../src/story/burrow';
 import { homeTarget } from '../../src/story/targets';
 
 // The guide (spec 2026-11-29-guide-design §4): the Today card's first source that applies, the words of every task's
@@ -178,7 +179,7 @@ test('the call home: out in the maze from the last minute of day through dusk, t
   expect(at('dawn', 3).source).toBe('free');
   // In the Yard there is nothing to get back to; while the story holds the gates (the final run) it is out there on purpose.
   expect(guideFor(input({ tp: { day: LATE, phase: 'dusk', t: 10 }, player: BOARD })).source).toBe('free');
-  expect(at('dusk', 10, { held: true }).source).toBe('free');
+  expect(at('dusk', 10, { held: true }).source).toBe('none'); // nor is that night free time (BS-9): no mission open here, so no card
   // The story's objective still comes first.
   expect(at('dusk', 10, { story: story('Carry Ivo home.') }).source).toBe('story');
 });
@@ -331,3 +332,73 @@ describe('free time says what there is to do now', () => {
     expect(guideFor(input({ flags: done })).steps).toEqual([{ text: 'Talk to people, eat, or rest', state: 'now' }]);
   });
 });
+
+describe('BS-9: the card fits the hour, and stands down where the day no longer applies', () => {
+  const none = doneThrough('end'); // no mission open
+  const RUN = 'Run: zone E · landmarks 0/3';
+  const runDay = duties({ duty: null, label: null, runDay: true });
+  const dusk: TimePoint = { day: LATE, phase: 'dusk', t: 10 };
+  const night: TimePoint = { day: LATE, phase: 'night', t: 40 };
+
+  test("at dawn free time says the gates are opening, as the clock chip does: a chapter's first frame, when nobody can sleep", () => {
+    const dawn = guideFor(input({ tp: { day: 8, phase: 'dawn', t: 0 }, flags: none }));
+    expect([dawn.source, dawn.title, dawn.steps, dawn.target]).toEqual([
+      'free', 'Free time', [{ text: 'The gates are opening: the day starts soon', state: 'now' }], null,
+    ]);
+    // With free time's own view too (the duties'), and to dawn's last second.
+    const view = duties({ duty: null, free: { meal: null, hurt: null, untalked: 3 } });
+    expect(guideFor(input({ tp: { day: 8, phase: 'dawn', t: CONFIG.DAWN - 0.1 }, flags: none, duties: view })).steps.map((s) => s.text)).toEqual([
+      'The gates are opening: the day starts soon',
+    ]);
+    // The night keeps its own line.
+    expect(guideFor(input({ tp: night, flags: none })).steps[0].text).toMatch(/^Sleep on your bedroll/);
+  });
+
+  test("the exit night, from its dusk: the walk is The exit's and the stand Twenty bullets', never the day's run, duty or task", () => {
+    // The walk: the story holds the gates and the night, and points at the exit door for the mission (beats/exit).
+    const door = { x: 0, z: -400, label: 'exit door', mission: 'final' as const };
+    const walk = input({ tp: dusk, held: true, story: story(null, door), flags: doneThrough('council'), duties: runDay, runLine: RUN });
+    expect(guideFor({ ...walk, held: false }).source).toBe('run'); // any other dusk of a run day
+    const w = guideFor(walk);
+    expect([w.source, w.mission, w.title, w.target?.label]).toEqual(['mission', 'final', 'The exit', 'exit door']);
+    // The stand: the gun is up, the door is open and the mission done; no objective, no place.
+    const stand = input({ tp: dusk, held: true, story: story(null), flags: doneThrough('final'), duties: runDay, runLine: RUN });
+    const s = guideFor(stand);
+    expect([s.source, s.mission, s.title, s.steps]).toEqual(['mission', 'end', 'Twenty bullets', [{ text: OBJECTIVES.end, state: 'now' }]]);
+    expect(guideFor({ ...stand, tp: night }).mission).toBe('end'); // and once the held night has come
+    // A duty day's dusk the same: not the board, not work to start, not a task left running.
+    const start = { x: 1, z: 2, station: 'fellTree' as const, prompt: 'Fell the tree' };
+    for (const d of [duties(), duties({ known: true, start }), duties({ known: true, task: task('wood.fell', 0) })]) {
+      expect(guideFor({ ...stand, duties: d, runLine: null }).source).toBe('mission');
+    }
+  });
+
+  test("the stolen gun's flight: its objective is the card; trapped, with none, the card offers no duty or run", () => {
+    const door = { x: 0, z: -400, label: 'The exit door' };
+    const flight = input({ held: true, story: story('Get to the exit door.', door), flags: doneThrough('box'), duties: runDay, runLine: RUN });
+    expect([guideFor(flight).source, guideFor(flight).steps[0].text]).toEqual(['story', 'Get to the exit door.']);
+    // Trapped: no objective. The mission in hand, or with none open no card at all.
+    const trapped = { ...flight, story: story(null) };
+    expect(guideFor(trapped).source).toBe('mission');
+    for (const d of [runDay, duties(), duties({ known: true, task: task('wood.fell', 0) })]) {
+      const g = guideFor({ ...trapped, flags: none, duties: d });
+      expect([g.source, g.steps, g.target, g.mission]).toEqual(['none', [], null, null]);
+    }
+  });
+
+  test('below the roots the night is held: no run, no duty, no sleep or fire; the mission in hand, or no card', () => {
+    const below = { x: BURROW_ORIGIN.x, z: BURROW_ORIGIN.z };
+    const oil: StoryHud = { objective: null, meter: { label: 'Oil', value: 0.8 }, items: null };
+    const at = (tp: TimePoint, over: Partial<GuideInput> = {}) => guideFor(input({ tp, player: below, held: true, story: oil, flags: none, ...over }));
+    expect(guideFor(input({ tp: night, player: below, story: oil, flags: none })).steps[0].text).toMatch(/^Sleep on your bedroll/); // were it not held
+    for (const tp of [DAY, dusk, night, { day: LATE, phase: 'dawn', t: 3 } as TimePoint]) {
+      expect(at(tp).source, tp.phase).toBe('none');
+      expect(at(tp, { duties: runDay, runLine: RUN }).source, tp.phase).toBe('none');
+      expect(at(tp, { duties: duties({ free: { meal: { in: 0, x: 1, z: 2 }, hurt: null, untalked: 2 } }) }).source, tp.phase).toBe('none');
+    }
+    expect(at(night)).toBe(at(dusk)); // one card for no card: nothing is made on a frame that shows none
+    const open = at(night, { flags: doneThrough('arrival') });
+    expect([open.source, open.title]).toEqual(['mission', 'Earn your place']);
+  });
+});
+
