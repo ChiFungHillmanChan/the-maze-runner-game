@@ -49,7 +49,7 @@ test('the Crouch button toggles, and its label follows', () => {
   };
   const none: TouchFrame = {
     forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
-    skipHeld: false,
+    skipHeld: false, fire: false,
   };
   const tap: TouchFrame = { ...none, crouch: true };
   const p = newPlayer(0);
@@ -68,7 +68,7 @@ test('on touch a crouched player at full tilt creeps on; only Stand stands them 
     forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false,
     pen: false,
   };
-  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false };
+  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false, fire: false };
   const fingers = new FingerTracker();
   fingers.down(1, 100, 300, 'stick');
   fingers.move(1, 100, 300 - R); // full tilt straight ahead: a sprint, standing
@@ -121,7 +121,7 @@ test('useHeld follows the touch Use finger', () => {
   f.release(); // hidden, or portrait
   expect(f.useHeld).toBe(false);
   // The frame TouchSource sends carries it, and Input ORs it with a held E.
-  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false };
+  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false, fire: false };
   const move = { forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 };
   expect(touchFrame(move, taps, false, true).useHeld).toBe(true);
   expect(touchFrame(move, taps, false, false).useHeld).toBe(false);
@@ -362,7 +362,7 @@ test('during a scene only Skip shows, and the Skip finger is held until it lifts
   f.release(); // the controls changed (the scene ended): a finger still down must land again
   expect(f.skipHeld).toBe(false);
   // The frame TouchSource sends carries it, and Input ORs it with Space or Esc held.
-  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false };
+  const taps = { interact: false, crouch: false, lantern: false, journal: false, pause: false, fire: false };
   const move = { forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0 };
   expect(touchFrame(move, taps, false, false, true).skipHeld).toBe(true);
   expect(touchFrame(move, taps, false).skipHeld).toBe(false);
@@ -451,6 +451,48 @@ test('in a scene the touch layer is up with only its Skip button: the class hide
   expect([root.hidden, root.has('touch-filming'), skip.has('down')]).toEqual([false, false, false]);
   touch.show('none');
   expect(root.hidden).toBe(true);
+});
+
+test("with the gun up the run plays on the 'aim' set; a pause still hides it, and a scene still shows only Skip", () => {
+  expect(controlsShown(true, null, false, true)).toBe('aim');
+  expect(controlsShown(true, null, false, false)).toBe('all');
+  expect(controlsShown(true, null, false)).toBe('all'); // armed defaults to false
+  expect(controlsShown(true, 'menu', false, true)).toBe('none');
+  expect(controlsShown(true, 'focus', false, true)).toBe('none');
+  expect(controlsShown(true, 'scene', false, true)).toBe('skip');
+  expect(controlsShown(false, null, false, true)).toBe('none'); // desktop: the mouse fires
+});
+
+test("the 'aim' set: Fire is up and a tap on it fires once; no stick, Crouch or Lantern, and a drag anywhere looks", () => {
+  const doc = { createElement: () => new FakeEl(doc) };
+  const ui = new FakeEl(doc);
+  const touch = new TouchSource(ui as unknown as HTMLElement);
+  const root = ui.kids[0], fire = root.find('touch-fire');
+  const shown = () => ['touch-fire', 'touch-use', 'touch-crouch', 'touch-lantern', 'touch-journal', 'touch-pause'].map((c) => !root.find(c).hidden);
+  expect(fire.textContent).toBe('Fire');
+  touch.show('all');
+  expect(shown()).toEqual([false, true, true, true, true, true]); // in 'all', Fire is hidden
+  touch.show('aim');
+  expect([root.hidden, root.has('touch-filming')]).toEqual([false, false]);
+  expect(shown()).toEqual([true, true, false, false, true, true]);
+  fire.dispatchEvent(pointer('pointerdown', 5));
+  expect(fire.has('down')).toBe(true);
+  expect(touch.poll().fire).toBe(true);
+  expect(touch.poll().fire).toBe(false); // a tap, not a hold
+  root.dispatchEvent(pointer('pointerup', 5));
+  // A thumb where the stick would be looks instead, and walks nowhere; the ring never shows.
+  root.dispatchEvent(pointer('pointerdown', 8, 50, 300));
+  root.dispatchEvent(pointer('pointermove', 8, 80, 200));
+  const f = touch.poll();
+  expect(f).toMatchObject({ forward: 0, strafe: 0, fire: false });
+  expect(f.lookDX).toBeGreaterThan(0);
+  expect(root.find('touch-stick').hidden).toBe(true);
+  root.dispatchEvent(pointer('pointerup', 8));
+  touch.show('all'); // the gun lowered: the stick walks again and Fire goes
+  expect(shown()).toEqual([false, true, true, true, true, true]);
+  root.dispatchEvent(pointer('pointerdown', 9, 50, 300));
+  root.dispatchEvent(pointer('pointermove', 9, 50, 300 - R));
+  expect(touch.poll()).toMatchObject({ forward: 1, lookDX: 0 });
 });
 
 test('prompt text: touch mode drops the E key hint, and the Use button carries the verb', () => {
