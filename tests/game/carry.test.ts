@@ -20,11 +20,11 @@ const live = (): SaveData => {
 };
 
 test('DAY1_CARRY: the one list of what the dev remembers of a run, keys of its story block', () => {
-  expect([...DAY1_CARRY]).toEqual(['test', 'idles']);
+  expect([...DAY1_CARRY]).toEqual(['test', 'idles', 'climbKept']); // stage 05: the stack cap, No Walls' pass, the bench
   for (const k of DAY1_CARRY) expect(k in newStory()).toBe(true);
   // One place: no other file spells the list out.
   const carry = readFileSync(new URL('../../src/game/carry.ts', import.meta.url), 'utf8');
-  expect(carry.match(/\['test', 'idles'\]/g)).toHaveLength(1);
+  expect(carry.match(/\['test', 'idles', 'climbKept'\]/g)).toHaveLength(1);
 });
 
 test("a rollback: the run's own last dawn save, the dev's memory carried from the run as it stands, the opener set", () => {

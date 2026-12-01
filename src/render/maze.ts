@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { RAISE } from '../story/climbRoute';
+import { isWhite } from '../story/tops';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
@@ -50,6 +52,11 @@ export interface MazeMeshes {
   group: THREE.Group;
   /** One instance per fixed wall, across the chunks. */
   fixed: THREE.InstancedMesh[];
+  /**
+   * Beta stage 05: where each fixed wall's instance is, which are finished (short of the white ring, story/tops), and
+   * whether those stand raised by the climb ladder's first fix (raiseFinished).
+   */
+  finished: { at: readonly { chunk: number; index: number }[]; is: readonly boolean[]; raised: boolean };
   boundary: THREE.InstancedMesh[];
   /**
    * The outer wall behind the exit door as it stands while the ending shows the world beyond (openExitWall): the same
@@ -182,7 +189,8 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
   group.add(buildFloor(look), buildYardGrass(tex));
 
   const staticGeo = wallGeo(VISUAL_LEN, T, H, true);
-  const fixed = wallInstances(staticGeo, look, fixedBoxes, fixedEdges.map((e) => sectorOfEdge(e)), 'fixedWalls').meshes;
+  const fixedC = wallInstances(staticGeo, look, fixedBoxes, fixedEdges.map((e) => sectorOfEdge(e)), 'fixedWalls'), fixed = fixedC.meshes;
+  const finished = { at: fixedC.at, is: fixedEdges.map((e) => !isWhite(...edgeCells(e))), raised: false };
 
   const bounds = wallInstances(staticGeo, look, boundaryBoxes, boundarySides.map((s) => sectorOfCell(s.cell)), 'boundaryWalls');
   const boundary = bounds.meshes;
@@ -276,9 +284,32 @@ export function buildMazeMeshes(world: World, tex: Textures): MazeMeshes {
     ...[...vaultGlyphs, coreGlyph].flatMap((g) => [g.group, g.inner]), look.near,
   );
   return {
-    group, fixed, boundary, exitDoorway, exitWall, shift, grooves, gateLeaves, vaultDoors, coreDoor, locks, ivy, pieces, moving: [],
+    group, fixed, finished, boundary, exitDoorway, exitWall, shift, grooves, gateLeaves, vaultDoors, coreDoor, locks, ivy, pieces, moving: [],
     vaultGlyphs, coreGlyph, near: look.near,
   };
+}
+
+/**
+ * Beta stage 05 (spec §9.3: "Raised 2 m."): every finished fixed wall stands RAISE higher (true) or back at WALL_H, its
+ * instance stretched up from the floor; the white model is never patched. Nothing when already so.
+ */
+export function raiseFinished(m: MazeMeshes, raised: boolean): void {
+  const f = m.finished;
+  if (f.raised === raised) return;
+  f.raised = raised;
+  const k = raised ? (H + RAISE) / H : H / (H + RAISE), stretch = new THREE.Matrix4().makeScale(1, k, 1), mat = new THREE.Matrix4();
+  const touched = new Set<THREE.InstancedMesh>();
+  f.at.forEach(({ chunk, index }, i) => {
+    if (!f.is[i]) return;
+    const mesh = m.fixed[chunk];
+    mesh.getMatrixAt(index, mat);
+    mesh.setMatrixAt(index, mat.multiply(stretch));
+    touched.add(mesh);
+  });
+  for (const mesh of touched) {
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }
 }
 
 /** Stands an instance down to nothing: its matrix scaled to zero, so it draws no pixel and no shadow. */

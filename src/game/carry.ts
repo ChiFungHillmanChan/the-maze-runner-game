@@ -20,7 +20,7 @@ import { startSave } from './runFlow';
  * story block. The test number (the same test) and the No Response count (open.idle2/idle3). The dev's log and
  * Humanity (derived from the log) ride on the save's own `dev` block, carried beside this list (rollbackSave, day1Save).
  */
-export const DAY1_CARRY = ['test', 'idles'] as const satisfies readonly (keyof StorySave)[];
+export const DAY1_CARRY = ['test', 'idles', 'climbKept'] as const satisfies readonly (keyof StorySave)[];
 
 /**
  * How a Reinstall after ending `id` starts its new run otherwise than a New Game does, by ending: a change made to the
@@ -37,7 +37,8 @@ export const REINSTALL_START: Readonly<Partial<Record<BookId, (save: SaveData) =
 function carried(to: StorySave, from: SaveData): StorySave {
   const out = copyStory(to);
   if (!from.story) return out;
-  for (const k of DAY1_CARRY) out[k] = from.story[k];
+  const src = copyStory(from.story);
+  for (const k of DAY1_CARRY) Object.assign(out, { [k]: src[k] });
   return out;
 }
 

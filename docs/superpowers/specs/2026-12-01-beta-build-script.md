@@ -592,3 +592,10 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | sign.cut | `/assets/characters/_cut/` |
 | bed.plate | `NPC_{nn}` · `Removed: day {d}` (or `Removed: before v0.3` for the first nine and NPC_10) |
 | exit.todo | `// TODO` |
+| climb.wall | `Climb the wall` · verb `Climb` (added by climb) |
+| climb.stack | `Climb the stack` · verb `Climb` (added by climb) |
+| climb.sit | `Sit` · verb `Sit` (added by climb) |
+| climb.stand | `Stand up` · verb `Stand` (added by climb) |
+| climb.take | `Take a log` · verb `Take` (added by climb) |
+| climb.place | `Put the log down` · verb `Put` (added by climb) |
+| climb.gloves | `Ask for gloves` · verb `Ask` (added by climb) |

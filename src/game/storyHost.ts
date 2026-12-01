@@ -1,3 +1,4 @@
+import type { DevSave, LogKind } from '../story/devlog';
 import type { AudioEngine } from '../audio/audio';
 import { CONFIG } from '../config';
 import type { GameClock } from '../core/clock';
@@ -98,6 +99,12 @@ export interface StoryParts {
   movieSeen?(id: BookId): void;
   /** The box's keypad (stage 7): the story system opens it on a `keypad` cue, and hears it close as a `keyed` input. */
   keypad?: KeypadOpener;
+  /** The dev's memory (game/betaLog), read by the beats as StoryCtx.dev (beta stage 05). */
+  dev?(): Readonly<DevSave>;
+  /** An entry for the dev's log (its `log` cue: betaLog.logEvent). */
+  log?(kind: LogKind, subject?: string, place?: string, n?: number): void;
+  /** A fall of more than 10 m (its `oob` cue): black at once, under the `OUT OF BOUNDS` flash. */
+  oob?(): void;
 }
 
 /**
@@ -126,6 +133,7 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
     },
     talking: p.people.talkingTo,
     book: p.book(),
+    ...(p.dev ? { dev: p.dev() } : {}),
   };
 }
 
@@ -218,6 +226,12 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
     case 'nameEntry':
     case 'keypad':
       return; // StorySystem's
+    case 'log':
+      p.log?.(cue.log, cue.subject, cue.place, cue.n);
+      return;
+    case 'oob':
+      p.oob?.();
+      return;
   }
 }
 

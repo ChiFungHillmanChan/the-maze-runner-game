@@ -96,6 +96,8 @@ export class NightFlow {
   lanternOn = false;
   /** Debug G: a Husk's 'caught' and 'flush' are ignored, and so is being sealed in a vault (Game checks that). */
   god = false;
+  /** The player is up a wall or on a top (beta stage 05): no Husk reaches them; they wait at the foot (§9.4). */
+  up = false;
   /**
    * The story's loud night (the final run): Husks hear the player as if sprinting, whatever they do. Off unless the
    * story turns it on.
@@ -483,7 +485,7 @@ export class NightFlow {
       const h = this.husks[i], held = h.hold > 0;
       const e = stepHusk(h, v, this.env, dt);
       if (!held && h.hold > 0) this.spotted.push({ x: h.x, z: h.z }); // it saw the player: it stands to scream
-      if (e === 'none' || this.god) continue;
+      if (e === 'none' || this.god || this.up) continue;
       if (e === 'caught' && this.run.gatesHeld === true && isYard(worldToCell(p.x, p.z))) continue;
       if (e === 'caught') {
         this.meshes[i].seize(); // its figure plays the catch

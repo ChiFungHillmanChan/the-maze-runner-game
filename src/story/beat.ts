@@ -14,6 +14,8 @@ import type { EndingsBook } from './book';
 import type { ShotTarget } from './gun';
 import type { AnchorName, BookId, MissionId, SceneId, SceneMotion, StoryPropId, StorySignal, StorySound } from './ids';
 import type { StorySave } from './state';
+import type { DevSave, LogKind } from './devlog';
+import type { Pad } from './tops';
 
 // The beat's shapes (Phase 4): what a beat is given, what it can be told, and what it can ask for. Types only. A beat
 // is a pure step over its context; the game turns its cues into scenes, sounds and talks.
@@ -65,6 +67,8 @@ export interface StoryCtx {
   husks: readonly HuskView[];
   seenBy(id: NpcId): boolean;
   talking: NpcId | null;
+  /** The dev's memory (game/betaLog), read only: the climb ladder and the sunset read it (beta stage 05). Missing in old rigs. */
+  dev?: Readonly<DevSave>;
   /** The browser's endings book as it stands: what a beat that waits on an ending reads. */
   book: EndingsBook;
 }
@@ -86,7 +90,9 @@ export type StoryUseKind =
   | 'goDown' | 'climbUp' | 'shootHeart' | 'touchHeart' | 'askHollis' | 'climbWall' | 'tasteSap' | 'drinkSap'
   // Ending 14's climb (spec 10.3), on the wall: a reach for the next mark, the way down, and a Use with neither
   // offered (wallStray: never offered itself; Game sends it, and it is a fumble when the look is on a wrong mark).
-  | 'wallReach' | 'wallStray' | 'wallDown';
+  | 'wallReach' | 'wallStray' | 'wallDown'
+  // Beta stage 05: on a wall top, sit and stand; a log taken and put down on a stack; Mara asked for gloves.
+  | 'topSit' | 'topStand' | 'stackTake' | 'stackPlace' | 'askGloves';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }
@@ -180,6 +186,10 @@ export type StoryCue =
   | { kind: 'sinkHusk'; id: number }
   /** Open the box's keypad (stage 7): the story system's own, as the name entry is. It answers with a `keyed` input. */
   | { kind: 'keypad' }
+  /** An entry in the dev's log (game/betaLog logEvent): the climb's (beta stage 05). */
+  | { kind: 'log'; log: LogKind; subject?: string; place?: string; n?: number }
+  /** A fall of more than 10 m (spec §9.1): the screen flashes `OUT OF BOUNDS` over a cut (with a `place` in the room). */
+  | { kind: 'oob' }
   | { kind: 'board' }; // open Phase 3's Chart House board
 
 /** Where a beat puts someone while it runs. */
@@ -213,6 +223,12 @@ export interface StoryRules {
    * where it is on the ground, and only the look turns. Left out when nobody is on the wall.
    */
   perch?: { readonly x: number; readonly z: number; readonly y: number };
+  /**
+   * The player is on a wall top (beta stage 05, story/tops): the feet `y` m up, sitting or not. Game walks them on the
+   * tops of that height (raised: the finished walls stand 2 m higher; pads: the stacks' tops) and lifts the eye, the
+   * body and the chase. Left out on the ground and on a face.
+   */
+  top?: { readonly y: number; readonly sit: boolean; readonly raised: boolean; readonly pads: readonly Pad[] };
 }
 
 export const FREE_RULES: Readonly<StoryRules> = Object.freeze({
@@ -251,6 +267,8 @@ export interface PropView {
   x: number;
   z: number;
   yaw: number;
+  /** Its height off the ground, when not on it (the sunset bench on a wall top). */
+  y?: number;
 }
 
 export interface Beat {

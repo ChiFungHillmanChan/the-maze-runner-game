@@ -1313,3 +1313,18 @@ test("GM-6: while the exit's figures stand, a night that reaches its rise fills 
   flow.sync(night(5, 61));
   expect([flow.husks.length, flow.takeRisen().length, flow.standingCount]).toEqual([ALL, ALL, 0]);
 });
+
+test('beta stage 05: up a wall or on a top, no Husk catches you; they wait below', () => {
+  const { flow } = make();
+  const tp = night(1);
+  flow.sync(tp);
+  const p = newPlayer(SPOT.cell), boxes = liveBoxSource(W, tp, SHUT_POSE);
+  risen(flow, p, boxes);
+  huskBeside(flow, 'chase');
+  flow.up = true;
+  for (let i = 0; i < 20; i++) expect(flow.step(0.05, false, p, boxes)).toBe('none');
+  flow.up = false;
+  let out = 'none';
+  for (let i = 0; i < 20 && out === 'none'; i++) out = flow.step(0.05, false, p, boxes);
+  expect(out).toBe('caught');
+});
