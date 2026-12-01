@@ -7,7 +7,7 @@ import { hasFlag, setFlag, type PeopleSave } from '../people/state';
 import { CALL_LOST, callTarget, ringPick, steer } from '../story/calling';
 import type { DevSave, LogKind } from '../story/devlog';
 import { LINE_SHOW, lineNow, newHuskLines, type LineHusk, type SpokenLine } from '../story/huskLines';
-import { huskName, isNameSource, learnedFlag, ringNames, sourceOwner, type NameSource } from '../story/huskNames';
+import { huskName, isNameSource, learnedFlag, ringNames, sourceOwner, spokenHusk, type NameSource } from '../story/huskNames';
 import { catchOutcome, noteCatch, p6Speed, rollIn } from '../story/huskRun';
 import { raidTargets } from '../story/raid';
 import { timesFired } from '../story/patches';
@@ -122,6 +122,11 @@ export class HuskSystem implements RunSystem {
     }
     if (fresh) this.p.notify(NAME_LEARNED.replace('{name}', huskName(owner)));
     return fresh;
+  }
+
+  /** What the dev calls `subject`'s Husk in its lines (story/huskNames spokenHusk), or null for no Husk's owner. */
+  spoken(subject: string): string | null {
+    return spokenHusk(subject, this.book.learned, this.p.story.husks.extra);
   }
 
   /** The names the call ring offers now (story/huskNames ringNames). */

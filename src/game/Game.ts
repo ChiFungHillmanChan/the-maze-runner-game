@@ -65,6 +65,7 @@ import { BaseLife } from './baseLife';
 import { lightPoint, stepBoxes } from './below';
 import { BreakSystem } from './breaks';
 import { ARM, ChaseRig, bendYaw, copyCam, lookNear, lookNearChase, pivotHeight, wideFov, type ChaseCam } from './chase';
+import { defaultNameOf } from '../story/patches';
 import { benchHandler, sunsetThirdToday } from '../story/sunset';
 import { CLIMB_UI } from '../story/script/s18';
 import { ClimbLooks } from './climbLooks';
@@ -676,6 +677,7 @@ export class Game {
       }, { caught: opts.reload != null && opts.reload.ending == null });
       this.systems.push(this.voice);
       this.voice.duskExtra = (day) => ({ sunset3: sunsetThirdToday(this.betaLog.dev, day) }); // beta 05 → 03: the bench's dusk line
+      this.voice.nameOf = (s) => this.husks.spoken(s) ?? defaultNameOf(s); // beta 06 → 03: a Husk is its plate until its name is learned
       // ---- stage 7: the box's keypad, before the story that opens it ----
       // It takes the keyboard, so every key and touch is let go of and the mouse freed as it opens, and again as it closes,
       // which takes the pointer back: the name entry's own steps (namePrompt). Step away is Escape too, a press the browser

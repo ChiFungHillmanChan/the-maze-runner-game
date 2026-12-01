@@ -6,7 +6,7 @@ import type { StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { huskNamesBeat } from '../../src/story/beats/huskNames';
 import { makeBeats } from '../../src/story/beats/index';
 import {
-  NAME_REACH, NAME_SOURCES, RING_MAX, huskName, isNameSource, learnedFlag, nameSpots, ownerOfName, ringNames, sourceOwner,
+  NAME_REACH, NAME_SOURCES, RING_MAX, huskName, isNameSource, learnedFlag, nameSpots, ownerOfName, ringNames, sourceOwner, spokenHusk,
 } from '../../src/story/huskNames';
 import { NAME_LOOK } from '../../src/story/script/s10';
 
@@ -91,5 +91,17 @@ describe('the names beat', () => {
     ]);
     for (const o of ['ivo', 'cass', 'oren', 'fen', 'bram'] as const) setFlag(c.people, learnedFlag(o), 1);
     expect(huskNamesBeat().props!(c)).toHaveLength(5);
+  });
+});
+
+describe("spokenHusk: what the dev's lines call a Husk ({husk}, DevVoice.nameOf)", () => {
+  test('one of the ten by its plate until its name is in the book, then by name; a person cut this run by name; no Husk: null', () => {
+    expect(spokenHusk('juno', [], [])).toBe('NPC_04');
+    expect(spokenHusk('juno', ['juno'], [])).toBe(huskName('juno'));
+    expect(spokenHusk('you', [], [])).toBe('NPC_10');
+    expect(spokenHusk('you', ['remy'], [])).toBe('Remy'); // NPC_10 goes by Remy in the book
+    expect(spokenHusk('rook', [], ['rook'])).toBe(huskName('rook')); // cut this run: the player knew them
+    expect(spokenHusk('rook', [], [])).toBeNull(); // a person in the base
+    expect(spokenHusk('other', [], [])).toBeNull();
   });
 });

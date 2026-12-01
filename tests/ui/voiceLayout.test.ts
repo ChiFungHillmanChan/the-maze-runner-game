@@ -74,5 +74,5 @@ test('the slip rises at the bottom right (bottom centre in touch mode), fits a p
   expect(rule('.game-ui.touch-mode > .patch-slip')).toMatchObject({ right: 'auto', left: '50%' });
   expect(px('tokens-voice.css', '--dev-slip-w', true)).toBeLessThanOrEqual(568 / 2);
   expect(rule('.patch-slip-lines', true)['max-height']).toBe('calc(4 * 1.45em)');
-  expect(css).toMatch(/\.cutscene\.filming:not\(\[hidden\]\)\) > :is\([^)]*\.patch-slip\)/);
+  expect(css).toMatch(/\.cutscene\.filming:not\(\[hidden\]\)\) > :is\([^)]*\.patch-slip[,)]/); // anywhere in the hide list
 });

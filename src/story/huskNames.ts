@@ -2,7 +2,7 @@ import { cellCenter } from '../core/grid';
 import type { World } from '../core/world';
 import { breakable } from '../people/breakables';
 import { npcDef, type NpcId } from '../people/cast';
-import { deletedFlag, isHuskOwner, nameIdOf, type HuskOwner } from '../people/husks';
+import { HUSK_OWNERS, deletedFlag, huskOf, isHuskOwner, nameIdOf, plateOf, type HuskOwner } from '../people/husks';
 import { hasFlag, type PeopleSave } from '../people/state';
 import { fragmentCell } from './memories';
 
@@ -50,6 +50,19 @@ export const learnedFlag = (owner: HuskOwner): string => `learned.${nameIdOf(own
 /** A Husk's name as the plate and the ring write it: Remy for NPC_10, else its person's. */
 export function huskName(owner: HuskOwner): string {
   return owner === 'you' ? 'Remy' : npcDef(owner).name;
+}
+
+/**
+ * What the dev's lines call `subject` when it is a Husk's owner this run (`{husk}` in S4 and S6.3; DevVoice.nameOf): one
+ * of the ten by its plate (NPC_04) until its name is in the names book (`learned`, as the call ring reads it), then by
+ * name; a person cut this run (NPC_11+) by name, since the player knew them. Null for a subject no Husk has, so the
+ * caller names it its own way (a person in the base).
+ */
+export function spokenHusk(subject: string, learned: readonly string[], extra: readonly NpcId[]): string | null {
+  if (extra.includes(subject as NpcId)) return huskName(subject as NpcId);
+  if (!HUSK_OWNERS.includes(subject as HuskOwner)) return null;
+  const owner = subject as HuskOwner;
+  return learned.includes(nameIdOf(owner)) ? huskName(owner) : plateOf(huskOf(owner, extra));
 }
 
 /** The owner a names-book id stands for (`remy` is NPC_10), or null for an id no Husk has. */
