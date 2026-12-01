@@ -2,6 +2,7 @@ import type * as THREE from 'three';
 import type { TimePoint } from '../core/clock';
 import type { Husk } from '../core/husk';
 import { glowLevel, type GlowFigure } from '../core/glow';
+import type { NpcId } from '../people/cast';
 import { huskLook } from '../people/husks';
 import { rootGlow, type HuskGlowLayer } from '../render/husk/glowLayer';
 import type { GlowView } from '../ui/glowMarks';
@@ -18,6 +19,8 @@ export interface GlowParts {
   seed: number;
   timePoint(): TimePoint;
   husks(): readonly Pick<Husk, 'id' | 'x' | 'z' | 'heading'>[];
+  /** Those cut this run (story.husks.extra): the Husks from HUSK_COUNT are theirs, at their size (beta 15c). */
+  extra(): readonly NpcId[];
   layer: Pick<HuskGlowLayer, 'set'>;
   ivy: readonly THREE.Mesh[];
   eye(): { x: number; y: number; z: number };
@@ -50,7 +53,7 @@ export class GlowFlow implements RunSystem {
       f.x = h.x;
       f.z = h.z;
       f.heading = h.heading;
-      f.size = huskLook(h.id).size;
+      f.size = huskLook(h.id, p.extra()).size;
       figures[i] = f;
     }
     p.layer.set(level, figures, p.eye());

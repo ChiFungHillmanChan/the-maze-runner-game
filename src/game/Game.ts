@@ -919,7 +919,7 @@ export class Game {
       // glow cannot draw: so, as while a scene films, none shows from the stand's cue to the run's end, whether or not
       // one of them still stands (RN-6; NightFlow.standUp, under which no night rises either).
       this.systems.push(new GlowFlow({
-        seed: this.seed, timePoint: () => this.clock.timePoint(), husks: () => this.night.husks, layer: glowLayer, ivy: this.maze.ivy,
+        seed: this.seed, timePoint: () => this.clock.timePoint(), husks: () => this.night.husks, extra: () => this.story.husks.extra, layer: glowLayer, ivy: this.maze.ivy,
         eye: () => this.view.camera.position, ui: this.ui, audio: this.audio, hasMap: () => hasMap(this.runner), seconds: () => this.viewSeconds,
         filming: () => this.cutscene.filming() || this.night.standUp,
       }));

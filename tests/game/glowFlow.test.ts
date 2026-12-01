@@ -3,7 +3,8 @@ import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { GLOW, glowStart, rootPulse, type GlowFigure } from '../../src/core/glow';
 import { GlowFlow, type GlowParts } from '../../src/game/glowFlow';
-import { HUSK_LOOKS } from '../../src/people/husks';
+import type { NpcId } from '../../src/people/cast';
+import { HUSK_COUNT, HUSK_LOOKS, HUSK_OWNERS } from '../../src/people/husks';
 import { ROOT_GLOW } from '../../src/render/husk/glowLayer';
 import type { GlowView } from '../../src/ui/glowMarks';
 
@@ -17,7 +18,7 @@ const [D, NEXT] = glowDays(1);
 const S = glowStart(SEED, D)!;
 const HUSKS = [{ id: 9, x: 1, z: 2, heading: 0 }, { id: 2, x: 5, z: 6, heading: 1 }]; // NPC_10 (yours) and NPC_03 (Oren's)
 
-function rig(over: Partial<{ hasMap: boolean; filming: boolean }> = {}) {
+function rig(over: Partial<{ hasMap: boolean; filming: boolean; extra: NpcId[]; husks: typeof HUSKS }> = {}) {
   const sets: { level: number; figures: GlowFigure[]; eye: unknown }[] = [];
   /** The drone as the engine was told it, frame by frame: the glow's own level, and whether a scene hushes it. */
   const drone: [level: number, hushed: boolean][] = [];
@@ -27,7 +28,7 @@ function rig(over: Partial<{ hasMap: boolean; filming: boolean }> = {}) {
   const ui: { glow: GlowView | null } = { glow: null };
   const state = { tp: { day: D, phase: 'night', t: S + 10 } as TimePoint, filming: over.filming ?? false };
   const parts: GlowParts = {
-    seed: SEED, timePoint: () => state.tp, husks: () => HUSKS, ivy, eye: () => eye, ui,
+    seed: SEED, timePoint: () => state.tp, husks: () => over.husks ?? HUSKS, extra: () => over.extra ?? [], ivy, eye: () => eye, ui,
     layer: { set: (level, figures, e) => void sets.push({ level, figures: figures.map((f) => ({ ...f })), eye: e }) },
     audio: { glow: (level, hushed) => void drone.push([level, hushed]) }, hasMap: () => over.hasMap ?? true, seconds: () => 3.25, filming: () => state.filming,
   };
@@ -40,6 +41,14 @@ const FIGURES: GlowFigure[] = [
 ];
 
 describe('GlowFlow (stage 4 Task 8)', () => {
+  // Beta 15c: a Husk of someone cut this run (story.husks.extra, ids from HUSK_COUNT) glowed at a stock Husk's size.
+  test("an extra Husk glows at its owner's size: the run's cut, as the herd draws it (huskSystem's lookOf)", () => {
+    const owner = (Object.keys(HUSK_LOOKS) as (keyof typeof HUSK_LOOKS)[]).find((k) => HUSK_LOOKS[k].size !== 1 && !(HUSK_OWNERS as readonly string[]).includes(k))! as NpcId;
+    const r = rig({ extra: [owner], husks: [{ id: HUSK_COUNT, x: 3, z: 4, heading: 0.5 }] });
+    r.flow.draw(0.016, 0.016);
+    expect(r.sets.at(-1)!.figures).toEqual([{ x: 3, z: 4, heading: 0.5, size: HUSK_LOOKS[owner as keyof typeof HUSK_LOOKS].size }]);
+  });
+
   test('in the glow: the layer, the UI and the roots hear level 1 and the figures', () => {
     const r = rig();
     r.flow.draw(0.016, 0.016);
