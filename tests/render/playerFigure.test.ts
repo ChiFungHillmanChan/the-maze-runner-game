@@ -8,13 +8,17 @@ import { BODY_PROGRAM } from '../../src/render/figure/bodyMaterial';
 import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
 import { DEPTH_WAIT_S, FADE, PeopleView } from '../../src/render/people';
 import {
-  CLIP_SPEED, GAIT_HYSTERESIS, GAIT_SWITCH, PLAYER_BODY, PLAYER_IRIS, PLAYER_PALETTE, PlayerFigure, RATE_MAX, RATE_MIN,
+  CLIP_SPEED, GAIT_HOLD, GAIT_HYSTERESIS, GAIT_SWITCH, PLAYER_BODY, PLAYER_IRIS, PLAYER_PALETTE, PlayerFigure, RATE_MAX, RATE_MIN,
   STILL_SPEED, playerGait, type Gait, type PlayerMotion, type Stride,
 } from '../../src/render/playerFigure';
 import { CONFIG } from '../../src/config';
 import { HIGH, LOW, drawCost, tell } from './drawCost';
 import { clipGroundSpeed } from './gaitSpeed';
 import { loadKit } from './playerHead';
+import { SPAWN } from '../../src/core/baseLayout';
+import { placeSpot } from '../../src/people/places';
+import { sceneFrame, type AnchorCtx } from '../../src/story/scene';
+import { sceneFor } from '../../src/story/scenes';
 import { RIG_BONES, skinnedMeshes, synthBody } from './synthBody';
 
 afterEach(() => vi.restoreAllMocks());
@@ -260,16 +264,21 @@ test('update places it, turns it by figureYaw, crossfades its motion over FADE, 
   expect(actionOf(fig, kit, 'idle').timeScale).toBe(1);
   const go = walker(fig, 1);
 
-  // Moving at the walk's own speed: the walk at rate 1.
+  // Moving at the walk's own speed: the walk, once picked GAIT_HOLD (2) frames running, at rate 1.
   go(CLIP_SPEED.walk);
   const walk = actionOf(fig, kit, 'walk');
   expect(fig.groundSpeed).toBeCloseTo(CLIP_SPEED.walk, 9);
+  expect(walk.isRunning()).toBe(false); // picked once: it still stands
+  go(CLIP_SPEED.walk);
   expect(walk.timeScale).toBeCloseTo(1, 9);
   expect(walk.time).toBeCloseTo(1 / 60, 9);
 
-  // Into a jog (at its own speed): halfway through FADE both play, at half weight each; after it, the jog alone.
+  // Into a jog (at its own speed), on its second frame: halfway through FADE both play, at half weight each; after it,
+  // the jog alone.
   go(CLIP_SPEED.jog);
   const jog = actionOf(fig, kit, 'jog');
+  expect(jog.isRunning()).toBe(false);
+  go(CLIP_SPEED.jog);
   go(CLIP_SPEED.jog, FADE / 2 - 1 / 60);
   expect(walk.isRunning()).toBe(true);
   expect(walk.getEffectiveWeight()).toBeCloseTo(0.5, 1);
@@ -278,13 +287,16 @@ test('update places it, turns it by figureYaw, crossfades its motion over FADE, 
   expect(walk.isRunning() && walk.getEffectiveWeight() > 0).toBe(false);
   expect(jog.getEffectiveWeight()).toBe(1);
 
-  // A crouch held still holds its step; moving on, it steps again, at its own rate at its own speed.
+  // A crouch held still holds its step; moving on, it steps again (once picked twice), at its own rate at its own speed.
+  go(0, 1 / 60, true);
   go(0, 1 / 60, true);
   const crouch = actionOf(fig, kit, 'crouchWalk');
   expect(crouch.timeScale).toBe(0);
   const held = crouch.time;
   go(0, 0.5, true);
   expect(crouch.time).toBe(held);
+  go(CLIP_SPEED.crouchWalk, 0.1, true);
+  expect(crouch.time).toBe(held); // picked once: still held
   go(CLIP_SPEED.crouchWalk, 0.1, true);
   expect(crouch.timeScale).toBeCloseTo(1, 9);
   expect(crouch.time).toBeCloseTo(held + 0.1, 9);
@@ -295,12 +307,15 @@ test('its clip\'s rate follows the ground speed it moves at: the walk, the jog, 
     const { fig, kit } = built(body), natural = CLIP_SPEED, go = walker(fig);
     const playing = (motion: PlayerMotion) => actionOf(fig, kit, motion);
     go(0); // where it starts: the first frame has nothing to measure from
+    // Each speed held two frames (GAIT_HOLD), as a real walk is: within one gait the rate follows at once.
     for (const speed of [0.6, 0.8, 1.2]) {
+      go(speed);
       go(speed);
       expect(fig.groundSpeed, `${body} ${speed}`).toBeCloseTo(speed, 9);
       expect(playing('walk').timeScale, `${body} ${speed}`).toBeCloseTo(speed / natural.walk, 9);
     }
     for (const speed of [2, SPEEDS.walk, 5]) {
+      go(speed);
       go(speed);
       expect(playing('jog').timeScale, `${body} ${speed}`).toBeCloseTo(speed / natural.jog, 9);
     }
@@ -311,13 +326,16 @@ test('its clip\'s rate follows the ground speed it moves at: the walk, the jog, 
     expect(playing('jog').timeScale).toBeCloseTo(SPEEDS.walk / natural.jog, 9);
     // Pressing into a wall moves nothing: it stands, however the keys are held.
     go(0);
+    go(0);
     expect(fig.groundSpeed).toBe(0);
     expect(playing('idle').timeScale).toBe(1);
-    // A jump (a hand-back, a reload) gives one frame of the clamped jog, and the next frame reads true again.
+    // A jump (a hand-back, a reload) reads as a burst of speed for its frame, and changes nothing (R23).
     fig.update(40, 0.3, 2, 0, false, true, 1 / 60);
-    expect(playing('jog').timeScale).toBe(RATE_MAX);
+    expect(fig.groundSpeed).toBeGreaterThan(1000);
+    expect(gaitOf(fig)).toEqual({ motion: 'idle', rate: 1 });
     fig.update(40, 0.3, 2, 0, false, true, 1 / 60);
     expect(fig.groundSpeed).toBe(0);
+    expect(gaitOf(fig)).toEqual({ motion: 'idle', rate: 1 });
     // A held view (dt 0: the pause menu) keeps the speed it read; first person still reads where you go.
     const back = walker(fig, 40);
     back(SPEEDS.slow);
@@ -325,6 +343,161 @@ test('its clip\'s rate follows the ground speed it moves at: the walk, the jog, 
     expect(fig.groundSpeed).toBeCloseTo(SPEEDS.slow, 9);
     fig.update(40.12, 0.3, 2, 0, false, false, 0.1); // 0.1 m on from 40.02
     expect(fig.groundSpeed).toBeCloseTo(1, 9);
+  }
+});
+
+// ---- R23: a jump plays no step
+
+/** The gait the figure plays (its private `gait`). */
+const gaitOf = (fig: PlayerFigure): Gait => ({ ...(fig as unknown as { gait: Gait }).gait });
+/** An action's weight in the pose: its effective weight while it runs, else none. */
+const weightOf = (a: THREE.AnimationAction | null): number => (a !== null && a.isRunning() ? a.getEffectiveWeight() : 0);
+/** The idle's, walk's and jog's weights in the figure's pose. */
+function weights(fig: PlayerFigure, kit: CharacterKit): { idle: number; walk: number; jog: number } {
+  const of = (m: PlayerMotion) => weightOf(mixerOf(fig).existingAction(kit.clips.get(m)!));
+  return { idle: of('idle'), walk: of('walk'), jog: of('jog') };
+}
+const STANDING = { idle: 1, walk: 0, jog: 0 };
+
+test('a one-frame jump of any size while standing plays no step: on its frame and every frame after, idle alone (R23)', () => {
+  for (const hz of [60, 120]) {
+    const dt = 1 / hz;
+    // Where the body is put, frame by frame: standing a second at 0, then the jumps, a second apart.
+    const cases: Record<string, readonly number[]> = {
+      'a 10 m jump (a scene cut, a reload)': [10],
+      'a 0.4 m cut and back (firstNight\'s cutTo)': [0.4, 0],
+      'the 0.05 m hand-back gap': [0.05],
+    };
+    for (const [name, jumps] of Object.entries(cases)) {
+      const { fig, kit } = built();
+      const stand = (x: number, frames: number) => {
+        for (let k = 0; k < frames; k++) {
+          fig.update(x, 0, 0, 0, false, true, dt);
+          expect(weights(fig, kit), `${hz} Hz, ${name}, at ${x}, frame ${k}`).toEqual(STANDING);
+        }
+      };
+      stand(0, hz); // the first frame has nothing to measure from: idle from the start
+      for (const x of jumps) stand(x, hz); // each jump's frame and the second after it
+      expect(fig.groundSpeed).toBe(0);
+    }
+  }
+});
+
+test('a jump while hidden, or while crouched still, plays no step either; the body shown again stands as it was (R23)', () => {
+  for (const hz of [60, 120]) {
+    const dt = 1 / hz, { fig, kit } = built();
+    for (let k = 0; k < 10; k++) fig.update(0, 0, 0, 0, false, true, dt);
+    // Hidden (first person, the camera in your head) while put 12 m off, then shown there: its first frame back reads a
+    // burst of speed, and it stands.
+    fig.update(12, 0, 0, 0, false, false, dt);
+    for (let k = 0; k < hz / 2; k++) {
+      fig.update(12, 0, 0, 0, false, true, dt);
+      expect(weights(fig, kit), `${hz} Hz, shown again, frame ${k}`).toEqual(STANDING);
+    }
+    // Crouched still: the crouch held where it is through a jump and after it.
+    fig.update(12, 0, 0, 0, true, true, dt);
+    fig.update(12, 0, 0, 0, true, true, dt);
+    const crouch = actionOf(fig, kit, 'crouchWalk'), held = crouch.time;
+    expect(crouch.timeScale).toBe(0);
+    for (const x of [20, 20, 20, 20.05, 20.05]) {
+      fig.update(x, 0, 0, 0, true, true, dt);
+      expect([crouch.timeScale, crouch.time], `${hz} Hz, crouched at ${x}`).toEqual([0, held]);
+    }
+  }
+});
+
+test('a one-frame burst of speed while moving does not flip the clip: a jump mid-walk, a long frame, a frame that did not move (R23)', () => {
+  for (const hz of [60, 120]) {
+    const dt = 1 / hz, { fig, kit } = built();
+    let x = 0;
+    const move = (speed: number, frameDt = dt, moved = speed * frameDt) => {
+      x += moved;
+      fig.update(x, 0, 0, 0, false, true, frameDt);
+    };
+    // Walking (1.2 m/s), settled.
+    for (let k = 0; k < hz; k++) move(SPEEDS.slow);
+    const walk = actionOf(fig, kit, 'walk'), rate = walk.timeScale;
+    expect(gaitOf(fig)).toEqual({ motion: 'walk', rate: expect.closeTo(SPEEDS.slow / CLIP_SPEED.walk, 9) });
+    const steady = (what: string) => {
+      for (let k = 0; k < hz / 2; k++) {
+        move(SPEEDS.slow);
+        expect(weights(fig, kit), `${hz} Hz, ${what}, frame ${k}`).toEqual({ idle: 0, walk: 1, jog: 0 });
+      }
+    };
+    // A jump mid-walk (a cut that moves you on): its frame reads 3 m in one frame; the walk goes on at its own rate.
+    move(SPEEDS.slow, dt, 3);
+    expect(gaitOf(fig)).toEqual({ motion: 'walk', rate });
+    expect(weights(fig, kit)).toEqual({ idle: 0, walk: 1, jog: 0 });
+    steady('after a jump');
+    // A long frame: 0.3 s of walking drawn as one, its dt clamped to 0.1 s, so the speed reads three times too fast.
+    move(SPEEDS.slow, 0.1, SPEEDS.slow * 0.3);
+    expect(fig.groundSpeed).toBeCloseTo(SPEEDS.slow * 3, 9);
+    expect(gaitOf(fig).motion).toBe('walk');
+    steady('after a long frame');
+    // A frame that did not move (no step of play between two drawn): the walk goes on.
+    move(0);
+    expect(gaitOf(fig).motion).toBe('walk');
+    steady('after a still frame');
+    // And jogging (4 m/s): a still frame, or a burst, keeps the jog.
+    for (let k = 0; k < hz; k++) move(SPEEDS.walk);
+    move(0);
+    expect(gaitOf(fig).motion).toBe('jog');
+    move(SPEEDS.walk, dt, 5);
+    expect(gaitOf(fig).motion).toBe('jog');
+    move(SPEEDS.walk);
+    expect(gaitOf(fig).motion).toBe('jog');
+  }
+});
+
+test('a real start and stop play one frame later than the pick: GAIT_HOLD frames, at most two at 60 Hz (R23)', () => {
+  expect(GAIT_HOLD).toBe(2);
+  for (const [speed, motion] of [[SPEEDS.slow, 'walk'], [SPEEDS.walk, 'jog']] as const) {
+    const { fig, kit } = built();
+    let x = 0;
+    for (let k = 0; k < 30; k++) fig.update(x, 0, 0, 0, false, true, 1 / 60);
+    // The start: the first frame that moves picks it; it plays from the second.
+    const started: boolean[] = [];
+    for (let k = 0; k < 4; k++) {
+      x += speed / 60;
+      fig.update(x, 0, 0, 0, false, true, 1 / 60);
+      started.push(actionOf(fig, kit, motion).isRunning());
+    }
+    expect(started, motion).toEqual([false, true, true, true]);
+    for (let k = 0; k < 30; k++) {
+      x += speed / 60;
+      fig.update(x, 0, 0, 0, false, true, 1 / 60);
+    }
+    // The stop: the first still frame picks idle; it fades in from the second.
+    const stopped: boolean[] = [];
+    for (let k = 0; k < 4; k++) {
+      fig.update(x, 0, 0, 0, false, true, 1 / 60);
+      stopped.push(gaitOf(fig).motion === 'idle' && actionOf(fig, kit, 'idle').isRunning());
+    }
+    expect(stopped, motion).toEqual([false, true, true, true]);
+  }
+});
+
+/** firstNight's anchors: you at the spawn, each of the three a few metres off, as a run might have them. */
+const NIGHT_ANCHORS: AnchorCtx = {
+  player: { ...SPAWN },
+  npc: (id) => ({ x: SPAWN.x + (id === 'mara' ? -3 : id === 'kit' ? 3 : 0), z: SPAWN.z - 4, yaw: 0 }),
+  place: (p, slot) => placeSpot(p, slot),
+  site: {},
+};
+
+test('firstNight in third person: you stand through the scream and its cuts (0.4 m to the side and back), and play no step at any frame rate (R23)', () => {
+  const night = sceneFor('firstNight');
+  for (const hz of [60, 120, 144]) {
+    const { fig, kit } = built();
+    let jumps = 0, last = sceneFrame(night, 0, NIGHT_ANCHORS).you;
+    for (let f = 0; f <= Math.ceil(night.length * hz); f++) {
+      const you = sceneFrame(night, f / hz, NIGHT_ANCHORS).you;
+      if (Math.hypot(you.x - last.x, you.z - last.z) > 0.1) jumps++;
+      last = you;
+      fig.update(you.x, you.y, you.z, you.yaw, false, true, 1 / hz);
+      expect(weights(fig, kit), `${hz} Hz, frame ${f}`).toEqual(STANDING);
+    }
+    expect(jumps, `${hz} Hz`).toBe(2); // the cut to the side, and back
   }
 });
 
@@ -423,10 +596,10 @@ test('update allocates nothing', () => {
 
   // What it does itself, and the shared figure code it calls each frame (render/figure/person's fadeInto and putFace):
   // nothing made between their per-call markers, by `new`, a literal, a closure or a copy.
-  const own = ['update(', 'setMotion(', 'figureYaw(', 'applyProportions(', 'castsOn(', 'blinkAmount(', 'fadeInto(', 'putFace(', 'playerGait('];
+  const own = ['update(', 'setMotion(', 'figureYaw(', 'applyProportions(', 'castsOn(', 'blinkAmount(', 'fadeInto(', 'putFace(', 'playerGait(', 'choose(', 'gaitKind('];
   for (const [path, names, region] of [
     ['src/render/playerFigure.ts', own, ''],
-    ['src/render/playerFigure.ts', ['function playerGait(', 'function strideRate('], ' (the gait)'],
+    ['src/render/playerFigure.ts', ['function playerGait(', 'function strideRate(', 'function gaitKind('], ' (the gait)'],
     ['src/render/figure/person.ts', ['function fadeInto(', 'function putFace(', '.crossFadeTo(', 'updateWorldMatrix(', '.put('], ''],
   ] as const) {
     const code = perCall(path, region);

@@ -17,7 +17,8 @@ import type { Tier } from './quality';
 // as each of the cast (render/figure/person, as PeopleView uses it), on the session's attire set, with its face on a
 // face layer of its own, but in the player's palette, which nobody in the cast wears. It has the people's proportions:
 // its head and fists are scaled after every step of its mixer (applyProportions), as a near person's are. Its legs keep
-// pace with the ground (R18): the clip and its rate follow how fast the body really moves (playerGait). Shown false
+// pace with the ground (R18): the clip and its rate follow how fast the body really moves (playerGait), a change of clip
+// only once it has held for GAIT_HOLD frames, so a jump plays no step (R23). Shown false
 // (first person, or the camera inside the head), the body is not visible and its face layer holds no face, so three
 // passes both by in the colour pass and the shadow map alike: it costs nothing.
 
@@ -57,6 +58,13 @@ export const RATE_MAX = 2.2;
  */
 export const GAIT_SWITCH = Math.sqrt(CLIP_SPEED.walk * CLIP_SPEED.jog);
 export const GAIT_HYSTERESIS = 0.05;
+/**
+ * A new gait plays only once playerGait has picked it this many frames running (R23): a one-frame jump in where the body
+ * is put (a scene's cut, its start off your spot, the hand-back, a reload) or one long frame reads as a burst of speed,
+ * and it changes nothing. Until then the gait playing goes on at its own rate. A real start or stop plays a frame later.
+ * Holding a crouch still, or stepping, counts as a gait of its own (crouchWalk held is not crouchWalk stepping).
+ */
+export const GAIT_HOLD = 2;
 
 /** A motion and the rate its clip plays at (its action's timeScale). */
 export interface Gait {
@@ -98,8 +106,12 @@ export class PlayerFigure extends THREE.Group {
   private lastX = NaN;
   private lastZ = NaN;
   private speed = 0;
-  /** The gait it plays now (playerGait writes it each frame shown): its motion is the next frame's `last`. */
+  /** The gait it plays now: its motion is playerGait's `last`. */
   private readonly gait: Gait = { motion: 'idle', rate: 1 };
+  /** What playerGait picked this frame (written in place), and the gait not yet playing it has picked, and for how many frames running (GAIT_HOLD). */
+  private readonly picked: Gait = { motion: 'idle', rate: 1 };
+  private pendingKind = -1;
+  private pendingFrames = 0;
 
   constructor(private readonly body: PlayerBody) {
     super();
@@ -156,7 +168,8 @@ export class PlayerFigure extends THREE.Group {
    * Poses the figure for this frame. Its ground speed is how far (x, z) moved, flat, since the last update, over `dt`
    * (shown or not, so a frame after first person reads true; a `dt` of 0, a held view, keeps the last). Shown, it stands
    * at (x, y, z) facing `yaw` (the player's convention, figureYaw), playing the gait that speed and `crouched` give
-   * (playerGait: the motion, crossfading FADE s from what it played, at the rate that keeps its planted foot still); its
+   * (playerGait: the motion, crossfading FADE s from what it played, at the rate that keeps its planted foot still), a
+   * new one once picked GAIT_HOLD frames running (choose), and nothing new on a held view's frame (dt 0); its
    * mixer steps by `dt`, and the proportions go on after; its face goes on the face layer at its head as posed and scaled
    * this frame, blinking on the figure's own seconds; and it casts on High once the shadow warm has built its depth
    * (castsOn).
@@ -178,13 +191,14 @@ export class PlayerFigure extends THREE.Group {
       b.root.visible = false;
       this.faces.begin();
       this.faces.end();
+      this.pendingFrames = 0; // a pick half-held when it went is not held on its first frame back
       return;
     }
     b.root.visible = true;
     b.root.position.set(x, y, z);
     b.root.rotation.y = figureYaw(yaw);
-    const gait = playerGait(this.speed, crouched, this.gait.motion, this.gait);
-    this.setMotion(b, gait.motion).timeScale = gait.rate;
+    if (dt > 0) this.choose(crouched);
+    this.setMotion(b, this.gait.motion).timeScale = this.gait.rate;
     b.mixer.update(dt);
     // A step may write the bones' scale: the proportions go on after every one, as the people's do (ruling F6).
     if (b.bones !== null) applyProportions(b.bones);
@@ -192,6 +206,26 @@ export class PlayerFigure extends THREE.Group {
     if (b.face !== null) putFace(this.faces, b.face, blinkAmount(BLINK_SEED, this.seconds), 1);
     this.faces.end();
     b.mesh.castShadow = castsOn(this.toldTier, b.depth, this.castingFor);
+  }
+
+  /**
+   * This frame's gait, from playerGait's pick at the ground speed (R23): the same gait as playing, it takes the pick's
+   * rate; another, it plays only once that one has been picked GAIT_HOLD frames running, and until then the gait playing
+   * goes on as it was, at its own rate.
+   */
+  private choose(crouched: boolean): void {
+    const pick = playerGait(this.speed, crouched, this.gait.motion, this.picked), kind = gaitKind(pick);
+    if (kind === gaitKind(this.gait)) {
+      this.gait.rate = pick.rate;
+      this.pendingFrames = 0;
+      return;
+    }
+    this.pendingFrames = kind === this.pendingKind ? this.pendingFrames + 1 : 1;
+    this.pendingKind = kind;
+    if (this.pendingFrames < GAIT_HOLD) return;
+    this.gait.motion = pick.motion;
+    this.gait.rate = pick.rate;
+    this.pendingFrames = 0;
   }
 
   /**
@@ -266,6 +300,12 @@ export function playerGait(speed: number, crouched: boolean, last: PlayerMotion,
   out.motion = jog ? 'jog' : 'walk';
   out.rate = strideRate(speed, jog ? CLIP_SPEED.jog : CLIP_SPEED.walk);
   return out;
+}
+
+/** Which gait `g` is, for GAIT_HOLD: its motion, and for crouchWalk whether it is held (rate 0) or stepping. */
+function gaitKind(g: Gait): number {
+  if (g.motion === 'crouchWalk') return g.rate === 0 ? 4 : 3;
+  return g.motion === 'jog' ? 2 : g.motion === 'walk' ? 1 : 0;
 }
 
 /** A stride's rate at `speed`: speed ÷ its natural speed, kept within RATE_MIN…RATE_MAX. */
