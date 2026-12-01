@@ -103,13 +103,15 @@ export const CONFIG = {
    * both bodies, from the nearest talk (0.8 m) to the farthest (tests/render/proportions); 2.0 m and 1.2 m keep both
    * heads in the middle 80% of a 16:9 frame and its upper 60%. A frame drawn from the chase camera leaves out anyone
    * whose axis it stands within `hidePeople` m of, flat, and no higher than a little over their head (render/people
-   * HIDE_OVER_HEAD): it would be inside them (R19).
+   * HIDE_OVER_HEAD): it would be inside them (R19). In a frame drawn third person, foliage (the trees' needle and leaf
+   * cards) nearer the camera than the frame's subject plus `see.past` m fades out over the `see.band` m before that
+   * (R32): the camera is never moved for it.
    */
   CHASE: {
     back: 3.2, overHead: 0.9, headTop: 1.75, down: 13, pitchMin: -10, pitchMax: 65, clear: 0.3, minArm: 0.5,
     bodyArm: 0.7, outSpeed: 4, orbitBack: 0.35, sceneBlend: 0.6, sceneNear: 1.0, turnRate: 12,
     lantern: { right: 0.25, up: 1.0, ahead: 0.15 }, talk: { dist: 2.0, angle: 55, lookUp: 1.2 },
-    hidePeople: 0.6, thin: 0.8,
+    hidePeople: 0.6, thin: 0.8, see: { past: 0.4, band: 1.0 },
   },
 
   HUSK: {

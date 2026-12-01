@@ -22,6 +22,7 @@ import { knownByName } from '../ui/nameTags';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, openExitWall, type MazeMeshes } from '../render/maze';
 import { buildBase, type BaseProps } from '../render/base';
+import { FOLIAGE_SEE } from '../render/base/trees';
 import type { CharacterKit } from '../render/characters';
 import type { GraphicsController } from '../render/gfx/controller';
 import { legacyTier } from '../render/gfx/settings';
@@ -90,6 +91,12 @@ function freeAll(parts: readonly (() => void)[]): void {
 function nearEye(c: Readonly<ChaseCam>, x: number, eye: number, z: number): boolean {
   const dx = c.x - x, dy = c.y - eye, dz = c.z - z;
   return dx * dx + dy * dy + dz * dz <= CONFIG.CHASE.sceneNear * CONFIG.CHASE.sceneNear;
+}
+
+/** How far camera `c` stands from the point (x, y, z), in metres. */
+function distTo(c: Readonly<ChaseCam>, x: number, y: number, z: number): number {
+  const dx = c.x - x, dy = c.y - y, dz = c.z - z;
+  return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
 
 /**
@@ -622,6 +629,7 @@ export class Game {
       },
       () => this.view.dispose(),
       () => disposeObjects(...this.pageProps), // taken pages are no longer in the scene
+      () => void (FOLIAGE_SEE.uSee.value = 0), // no fade left for a page after the run (the title's, a bench's) (R32)
     ]);
   }
 
@@ -1171,6 +1179,7 @@ export class Game {
     if (third) this.view.mountLantern(this.rig.hand);
     else if (this.lastThird) this.view.mountLantern(null);
     this.lastThird = third;
+    this.seeFoliage(third, chase, shot); // the foliage fade's edge for this frame's camera (R32)
     // Your body, shown only then and with the camera out of your head. Its legs keep pace with how far it really moved
     // since the last frame drawn (R18: the figure reads it off the places it is given), so a walk into a wall stands; a
     // crouch with no step holds its clip where it is. In a scene with a third track, where the scene has you; in one
@@ -1279,6 +1288,26 @@ export class Game {
     this.view.placeCamera(shot.cam);
     copyCam(shot.cam, this.lastCam);
     return false;
+  }
+  /**
+   * The far edge of the foliage fade for this frame's camera (R32), written to FOLIAGE_SEE: in a frame drawn third
+   * person, needles and leaves nearer the camera than the frame's subject plus CHASE.see.past fade out (render/base/trees),
+   * and the camera never moves for them. The subject: your head's pivot for the chase (the orbit and the hand-back blend
+   * too) and for an ease into a scene filmed as written; the farther of the two heads (at the eye) for a talk's two-shot;
+   * your figure's head (its eye over its feet) for a third track's frame. Every frame drawn first person writes 0, which
+   * fades nothing, so no third-person value outlives its frame. One number: nothing allocates.
+   */
+  private seeFoliage(third: boolean, chase: boolean, shot: SceneFrame | null): void {
+    let see = 0;
+    if (third) {
+      const c = this.rig.cam, p = this.player, you = shot === null ? null : shot.you;
+      const talk = chase && this.talkFramed ? this.peopleSystem.talkSpot : null;
+      if (you !== null) see = distTo(c, you.x, you.y + CONFIG.PLAYER.eye, you.z);
+      else if (talk !== null) see = Math.max(distTo(c, p.x, this.eye, p.z), distTo(c, talk.x, CONFIG.PLAYER.eye, talk.z));
+      else see = distTo(c, p.x, pivotHeight(this.eye), p.z);
+      see += CONFIG.CHASE.see.past;
+    }
+    FOLIAGE_SEE.uSee.value = see;
   }
   // ---- end of per call (the third-person placing, M4)
 

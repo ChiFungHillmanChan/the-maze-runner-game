@@ -10,6 +10,7 @@ import { SECTOR_OF_CELL, isYard } from '../../src/core/sectors';
 import { Game, MUSIC_ARM_AFTER, type GameOptions } from '../../src/game/Game';
 import type { UiRun } from '../../src/game/gameUi';
 import { ARM, ChaseRig, PIVOT_Y, blendCam, handPoint, wideFov } from '../../src/game/chase';
+import { FOLIAGE_SEE } from '../../src/render/base/trees';
 import { liveBoxSource } from '../../src/game/collision';
 import type { InputFrame } from '../../src/game/input';
 import { COMPILE_DEADLINE_MS, PeopleSystem } from '../../src/game/people';
@@ -571,13 +572,13 @@ test("no method of Game shares a name with a function it imports, so a call to t
   expect(imported.filter((name) => methods.has(name))).toEqual([]);
 });
 
-test("Game's third-person placing allocates nothing of its own: placeChase, widened, filmThird and filmWritten (R29); the box query they call is the one allocation, liveBoxSource's (M4)", () => {
+test("Game's third-person placing allocates nothing of its own: placeChase, widened, filmThird, filmWritten (R29) and the foliage fade's write (R32); the box query they call is the one allocation, liveBoxSource's (M4)", () => {
   const source = readFileSync(new URL('../../src/game/Game.ts', import.meta.url), 'utf8');
   const from = source.indexOf('// ---- per call (the third-person placing, M4)'), to = source.indexOf('// ---- end of per call (the third-person placing, M4)');
   expect(from).toBeGreaterThan(0);
   expect(to).toBeGreaterThan(from);
   const code = source.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  for (const name of ['private placeChase(', 'private widened(', 'private filmThird(', 'private filmWritten(', 'this.boxesAt(tp, p.x, p.z)']) expect(code, name).toContain(name);
+  for (const name of ['private placeChase(', 'private widened(', 'private filmThird(', 'private filmWritten(', 'private seeFoliage(', 'FOLIAGE_SEE.uSee.value = see', 'this.boxesAt(tp, p.x, p.z)']) expect(code, name).toContain(name);
   // The chase's query, and the ease into a scene filmed as written (A); a third track's camera is drawn as made (R29).
   expect(code.match(/this\.boxesAt\(/g)).toHaveLength(2);
   expect(code).not.toContain('liveBoxSource(');
@@ -3146,6 +3147,91 @@ describe('third person', () => {
       expect(seen.slice(end), view).toEqual([...Array(11).fill('black'), 'arrival']);
       g.stop();
     }
+  });
+
+  test('each frame writes the foliage fade\'s edge where it places the camera: in third person the subject\'s distance plus see.past (the chase\'s pivot, a cut arm\'s, a talk\'s farther head, your figure in a third track); every frame drawn first person 0 (R32)', { timeout: 20_000 }, async () => {
+    const see = (): number => FOLIAGE_SEE.uSee.value, past = CONFIG.CHASE.see.past, EYE = CONFIG.PLAYER.eye;
+    const off = (c: Cam, x: number, y: number, z: number): number => Math.hypot(c.x - x, c.y - y, c.z - z);
+    const { r, g, cams, eyes, at } = await openRun(0.4);
+    r.tick(0);
+    r.tick();
+    // The chase at its full arm: the camera to your head's pivot, plus past.
+    expect(see()).toBeCloseTo(off(cams.at(-1)!, at.x, PIVOT_Y, at.z) + past, 9);
+    expect(see()).toBeCloseTo(ARM + past, 9);
+    // Hidden in the vines: first person, 0, the frame after a third-person one included.
+    g.night.hide(0, g.player);
+    r.tick();
+    expect(see()).toBe(0);
+    g.night.stepOut(g.player, () => []);
+    Object.assign(g.player, { x: at.x, z: at.z, yaw: 0.4, pitch: 0 });
+    r.tick();
+    expect(see()).toBeCloseTo(ARM + past, 9);
+    // A talk's two-shot: the farther of the two heads, at the eye.
+    const pose = g.peopleSystem.poses.find((q) => q.id !== 'sol' && q.activity !== 'hurt' && q.onStage)!;
+    expect(g.peopleSystem.use({ kind: 'talk', npc: pose.id }, { tp: g.clock.timePoint() } as StepFrame)).toBe(true);
+    partnerAt(g, at.x + 0.5, at.z - 1.2); // at talking distance
+    r.control.pause = 'talk';
+    r.tick(100);
+    const spot = g.peopleSystem.talkSpot!, two = cams.at(-1)!;
+    expect(g.player.x).toBe(at.x); // the two-shot of this talk, from the open spot
+    expect(two.lookY).toBeCloseTo(CONFIG.CHASE.talk.lookUp, 9);
+    const heads = [off(two, g.player.x, EYE, g.player.z), off(two, spot.x, EYE, spot.z)];
+    expect(Math.abs(heads[0] - heads[1])).toBeGreaterThan(0.01); // the two differ: the farther is the one taken
+    expect(see()).toBeCloseTo(Math.max(...heads) + past, 9);
+    g.peopleSystem.endTalk();
+    r.control.pause = null;
+    r.tick();
+    // The arm cut short by the hatch 1.5 m behind you: the shorter distance.
+    Object.assign(g.player, { x: HATCH.x, z: HATCH.z + HATCH.d / 2 + 1.5, yaw: Math.PI, pitch: 0 });
+    for (let i = 0; i < 3; i++) r.tick();
+    expect(g.rig.arm).toBeLessThan(ARM - 0.5);
+    expect(g.rig.arm).toBeGreaterThanOrEqual(CONFIG.CHASE.minArm);
+    expect(see()).toBeCloseTo(off(cams.at(-1)!, g.player.x, PIVOT_Y, g.player.z) + past, 9);
+    expect(see()).toBeLessThan(ARM + past - 0.5);
+    // R1's fallback: the hatch right at your back, the arm under minArm, drawn first person: 0, no stale value.
+    Object.assign(g.player, { x: HATCH.x, z: HATCH.z + HATCH.d / 2 + 0.6, yaw: Math.PI, pitch: 0 });
+    const eyed = eyes.mock.calls.length;
+    r.tick();
+    expect(eyes.mock.calls.length).toBe(eyed + 1);
+    expect(see()).toBe(0);
+    g.stop();
+    // firstNight in third-person view, mid-scene (past its ease in): filmed as written, so 0.
+    const night = await openRun(0.4);
+    night.r.tick(0);
+    night.r.tick();
+    filmed(night.g);
+    night.g.cutscene.play({ id: 'firstNight' });
+    for (let i = 0; i < 20; i++) night.r.tick();
+    expect(see()).toBeGreaterThan(0); // its ease in counts as third person
+    for (let i = 20; i < 120; i++) night.r.tick();
+    expect(night.g.cutscene.playingId).toBe('firstNight');
+    expect(see()).toBe(0);
+    night.g.stop();
+    // The trailer's third track: your figure's head (its eye over its feet), plus past.
+    const trailer = await openRun(0);
+    trailer.r.tick(0);
+    trailer.r.tick();
+    const shots = filmed(trailer.g);
+    trailer.g.cutscene.play({ id: 'trailer' });
+    for (let i = 0; i < 30; i++) {
+      trailer.r.tick();
+      const you = shots.at(-1)!.you!;
+      expect(see(), `frame ${i}`).toBeCloseTo(off(trailer.cams.at(-1)!, you.x, you.y + EYE, you.z) + past, 9);
+    }
+    trailer.g.stop();
+    // View first: 0 every frame, whatever was left before.
+    const first = await openRun(0.4, { view: 'first' });
+    FOLIAGE_SEE.uSee.value = 5;
+    first.r.tick(0);
+    for (let i = 0; i < 3; i++) {
+      first.r.tick();
+      expect(see()).toBe(0);
+    }
+    first.g.stop();
+    // A run that ends leaves no fade for the page after it.
+    FOLIAGE_SEE.uSee.value = 5;
+    first.g.dispose();
+    expect(see()).toBe(0);
   });
 
   test('the trailer films its own third camera as it is, with you shown on the car floor', async () => {
