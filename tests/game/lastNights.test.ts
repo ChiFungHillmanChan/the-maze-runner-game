@@ -12,7 +12,7 @@ import { ROSTER_START, rosterOf } from '../../src/people/roster';
 import { newPeople, setFlag } from '../../src/people/state';
 import type { SceneSite } from '../../src/story/beat';
 import { strikeFlag } from '../../src/story/castLines';
-import { appendEntry, newDev, type DevSave } from '../../src/story/devlog';
+import { appendEntry, entryAt, newDev, type DevSave } from '../../src/story/devlog';
 import { newEditor } from '../../src/story/editorNight';
 import type { BookId } from '../../src/story/ids';
 import { NIGHT_SEVEN } from '../../src/story/lastNights';
@@ -192,6 +192,26 @@ describe('the Strike and Shelved', () => {
     expect(r.sys.plan(3, 1)).toEqual({ hold: true });
     r.at(3, '21:00');
     expect(r.endings.map(([id]) => id)).toEqual(['axed']);
+  });
+});
+
+describe('a night with no build says no build call (beta 15a)', () => {
+  test("Shelved's third day: nothing at 20:59; the two days before, the usual call", () => {
+    const r = rig();
+    for (const day of [1, 2, 3]) {
+      r.at(day, day === 1 ? '12:00' : '06:00');
+      for (const hh of ['09:00', '12:00', '15:00', '18:00', '20:50', '20:59']) r.at(day, hh);
+      expect(r.sys.callFor(day), `day ${day}`).toEqual(day === 3 ? [] : null);
+      if (day < 3) r.sys.plan(day, 1);
+    }
+  });
+
+  test('Too Soon: nothing at 20:59 of the night it ends the run; the next night as usual', () => {
+    const r = rig();
+    appendEntry(r.dev, entryAt(r.dev, tpAt(2, '10:00'), 'message', 'human', 'b'));
+    r.at(2, '20:59');
+    expect(r.sys.callFor(2)).toEqual([]);
+    expect(r.sys.callFor(3)).toBeNull();
   });
 });
 
