@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { AudioEngine, TOOLS, heartbeatBpm } from '../../src/audio/audio';
+import { AudioEngine, TOOLS, heartbeatBpm, roarPick } from '../../src/audio/audio';
 import { MUSIC } from '../../src/audio/musicCue';
 import { FakeAudioContext, FakeParam, built, forbidValueWrites, lastCtx, made, nodes, resetFake, unlockNow, type FakeNode } from './fakeAudio';
 
@@ -625,7 +625,7 @@ test('per-frame calls before the build lands are dropped, as while locked, and t
   }).not.toThrow();
   expect(lastCtx.created).toEqual([]);
   expect(a.state).toBe('locked');
-  expect(a.probe()).toEqual({ state: 'locked', listener: null, grind: [], breath: [], cookhouse: null });
+  expect(a.probe()).toEqual({ state: 'locked', listener: null, grind: [], breath: [], cookhouse: null, roars: 0 });
   vi.runAllTimers();
   // A fresh graph: no voice claimed, the cookhouse silent; and the same calls again apply, none taken as already done.
   expect(a.probe().grind.every((v) => v.id === null)).toBe(true);
@@ -1179,7 +1179,7 @@ test('a scream is placed at its spot and fades out within its length', () => {
   }
   expect(scheduled).toBeGreaterThan(0);
 
-  // A shriek: two detuned sawtooth voices through a distortion, rising to about 950 Hz × pitch, then falling.
+  // A shriek: two detuned sawtooth voices through a distortion, rising to about 480 Hz × pitch, then falling.
   const saws = mine.filter((n) => n.type === 'sawtooth');
   expect(saws).toHaveLength(2);
   expect(saws[0].detune).not.toEqual(saws[1].detune);
@@ -1187,12 +1187,107 @@ test('a scream is placed at its spot and fades out within its length', () => {
   for (const saw of saws) {
     const f = param(saw, 'frequency').events;
     const peak = f.reduce((a, b) => (b[1] > a[1] ? b : a));
-    expect(peak[1]).toBeCloseTo(950 * cue.pitch, -1);
+    expect(peak[1]).toBeCloseTo(480 * cue.pitch, -1);
     expect(peak[2]).toBeCloseTo(start + 0.25);
     expect(f[0][1]).toBeLessThan(peak[1]);
-    expect(f.at(-1)![1]).toBeCloseTo(300 * cue.pitch, -1);
+    expect(f.at(-1)![1]).toBeCloseTo(150 * cue.pitch, -1);
     expect(f.at(-1)![2]).toBeCloseTo(end);
   }
+});
+
+test('the fallback scream has no waver', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  const from = made.length;
+  a.scream({ x: 1, z: 1 }, { delay: 0, pitch: 1, length: 1.5 });
+  const mine = made.slice(from);
+  const saws = mine.filter((n) => n.type === 'sawtooth');
+  expect(saws).toHaveLength(2);
+  // The detune swing is the gain that feeds the saws' detune: it never leaves 0, so the voice stays steady.
+  const depths = mine.filter((n) => n.calls.some(([m, args]) => m === 'connect' && args[0] === saws[0].detune));
+  expect(depths).toHaveLength(1);
+  const depth = depths[0].gain as FakeParam;
+  expect(depth.events.length).toBeGreaterThan(0);
+  expect(depth.value).toBe(0);
+  for (const [, v] of depth.events) expect(v).toBe(0);
+});
+
+/** An engine with three recorded roars set, and the roars. */
+function roared(): { a: AudioEngine; roars: AudioBuffer[] } {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  const roars = [0, 1, 2].map(() => lastCtx.createBuffer(1, 44100 * 3) as unknown as AudioBuffer);
+  a.setRoars(roars);
+  return { a, roars };
+}
+
+test('with roars set, a scream plays one of them where it stands', () => {
+  const { a, roars } = roared();
+  lastCtx.currentTime = 4;
+  const from = made.length;
+  const cue = { delay: 0.7, pitch: 1.15, length: 1.8 };
+  a.scream({ x: 12, z: -30 }, cue);
+  const mine = made.slice(from);
+  const start = 4 + cue.delay, end = start + cue.length;
+  const param = (n: FakeNode, k: string) => n[k] as FakeParam;
+  const calls = (n: FakeNode, method: string) => n.calls.filter(([m]) => m === method).map(([, args]) => args);
+
+  const played = mine.filter((n) => roars.includes(n.buffer as AudioBuffer));
+  expect(played).toHaveLength(1);
+  expect(roars).toContain(played[0].buffer);
+  expect(mine.filter((n) => n.type === 'sawtooth')).toHaveLength(0);
+  expect(param(played[0], 'playbackRate').value).toBe(1.15);
+  expect(played[0].loop).not.toBe(true);
+  expect(calls(played[0], 'start')[0][0]).toBeCloseTo(start);
+  expect(calls(played[0], 'stop')[0][0] as number).toBeLessThanOrEqual(end + 0.05 + 1e-9);
+
+  const pans = mine.filter((n) => n.panningModel === 'HRTF');
+  expect(pans).toHaveLength(1);
+  expect([param(pans[0], 'positionX').value, param(pans[0], 'positionZ').value]).toEqual([12, -30]);
+  expect(pans[0].refDistance).toBe(8);
+  expect(pans[0].rolloffFactor).toBe(0.6);
+
+  const outs = mine.filter((n) => calls(n, 'connect').some(([to]) => to === pans[0]));
+  expect(outs).toHaveLength(1);
+  const out = param(outs[0], 'gain');
+  expect(Math.max(...out.events.map(([, v]) => v))).toBeGreaterThan(0);
+  expect(out.settles()).toBe(0);
+  expect(Math.max(...out.events.map(([, , t]) => t))).toBeLessThanOrEqual(end);
+});
+
+test('a story scream with roars is cut by hushStory', () => {
+  const { a, roars } = roared();
+  const from = made.length;
+  a.story('scream', { x: 0, z: 0 });
+  const roar = made.slice(from).find((n) => roars.includes(n.buffer as AudioBuffer))!;
+  expect(roar).toBeDefined();
+  const t = lastCtx.currentTime;
+  a.hushStory();
+  const stops = roar.calls.filter(([m]) => m === 'stop').map(([, args]) => (args as number[])[0]);
+  expect(stops).toContain(t + 0.2); // MURMUR.cutStop
+});
+
+test('roarPick spreads screams over every variant', () => {
+  expect(new Set([0, 1, 2, 3, 4, 5, 6, 7].map((i) => roarPick({ x: i * 3, z: -i }, i, 3))).size).toBe(3);
+  expect(roarPick({ x: 5, z: 7 }, 2, 3)).toBe(roarPick({ x: 5, z: 7 }, 2, 3));
+  for (let i = 0; i < 50; i++) {
+    const k = roarPick({ x: i * 1.7 - 20, z: 13 - i }, i, 3);
+    expect(Number.isInteger(k) && k >= 0 && k < 3).toBe(true);
+  }
+});
+
+test('a probe counts the roars', () => {
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  const a = new AudioEngine();
+  unlockNow(a);
+  expect(a.probe().roars).toBe(0);
+  const bufs = [0, 1, 2].map(() => lastCtx.createBuffer(1, 100) as unknown as AudioBuffer);
+  a.setRoars(bufs);
+  expect(a.probe().roars).toBe(3);
+  a.setRoars([]);
+  expect(a.probe().roars).toBe(0);
 });
 
 // ---- the music bus: its volume, its duck and the base pieces ----
