@@ -10,6 +10,7 @@ import { DOOR_BLOCKS_ABOVE, gatePoseAt, locksAt, shiftPoseAt, vaultDoorPoseAt } 
 import {
   WALL_LENGTH, boundaryBox, boxAt, edgeBox, gateLeafCenter, lineOf, shiftWallCenter, type WallBox,
 } from '../core/wallBoxes';
+import { editSets, type EditSets, type WallEdits } from '../core/wallEdits';
 import type { World } from '../core/world';
 
 export type { WallBox };
@@ -54,6 +55,8 @@ function overlaps(x: number, z: number, r: number, b: WallBox): boolean {
 
 /** The boxes that could touch a circle at (x, z). */
 export type BoxSource = (x: number, z: number) => WallBox[];
+/** A BoxSource that can take the world's edits (core/wallEdits, as sets) on each call: staticBoxSource's. */
+export type EditedSource = (x: number, z: number, edits?: EditSets) => WallBox[];
 
 const clampCell = (v: number): number => Math.min(N - 1, Math.max(0, v));
 
@@ -61,7 +64,7 @@ const clampCell = (v: number): number => Math.min(N - 1, Math.max(0, v));
  * Static walls plus boundary boxes for the 3x3 cells around (x, z), clamped to the grid.
  * Boxes are built once and reused; each call allocates only its small result array.
  */
-export function staticBoxSource(walls: Walls): BoxSource {
+export function staticBoxSource(walls: Walls): EditedSource {
   const edgeCache: (WallBox | undefined)[] = new Array(EDGE_COUNT);
   const boundaryCache = new Map<number, WallBox>();
 
@@ -73,7 +76,7 @@ export function staticBoxSource(walls: Walls): BoxSource {
     return b;
   };
 
-  return (x, z) => {
+  return (x, z, edits) => {
     const cx = clampCell(gridIndex(x));
     const cy = clampCell(gridIndex(z));
     const x0 = clampCell(cx - 1), x1 = clampCell(cx + 1);
@@ -89,10 +92,11 @@ export function staticBoxSource(walls: Walls): BoxSource {
           if (!owned) continue;
           const [ox, oz] = SIDE_UNIT[d];
           const nx = xx + ox, ny = y + oz;
-          if (nx < 0 || nx >= N || ny < 0 || ny >= N) out.push(boundary(c, di));
-          else {
+          if (nx < 0 || nx >= N || ny < 0 || ny >= N) {
+            if (!edits?.sides.has(c * 4 + di)) out.push(boundary(c, di));
+          } else {
             const e = edgeBetween(c, cellIdx(nx, ny));
-            if (walls[e] === 1) out.push(wallBox(e));
+            if (edits ? !edits.open.has(e) && (walls[e] === 1 || edits.closed.has(e)) : walls[e] === 1) out.push(wallBox(e));
           }
         }
       }
@@ -240,7 +244,7 @@ function byCell<T extends Extent>(items: readonly T[], grow: number): (T[] | und
   return out;
 }
 
-const liveParts = new WeakMap<World, { fixed: BoxSource; props: (WallBox[] | undefined)[]; movers: (Mover[] | undefined)[] }>();
+const liveParts = new WeakMap<World, { fixed: EditedSource; props: (WallBox[] | undefined)[]; movers: (Mover[] | undefined)[] }>();
 
 /** A prop counts for a point within this many metres of its box (the 3x3 cells the fixed walls are taken from). */
 const PROP_NEAR = CONFIG.CELL;
@@ -250,9 +254,10 @@ const PROP_NEAR = CONFIG.CELL;
  * bucketed by cell), plus the moving pieces at their poses. Only props and movers listed in the cell of (x, z) are
  * checked, and the poses are worked out once per source. `corePose` is the core door's (coreDoorPoseAt): 1 while the
  * run has it shut. It is required, never a default (I3). `held` is RunWalls.gatesHeld: the gates stand open all night, so
- * their leaves have no box (a ruled exception to I3, as the story is the only thing that holds them).
+ * their leaves have no box (a ruled exception to I3, as the story is the only thing that holds them). `edits` are the
+ * run's (RunWalls.edits, beta stage 08): an open edge or outer side has no box, a shut edge has its wall's.
  */
-export function liveBoxSource(world: World, tp: TimePoint, corePose: number, held = false): BoxSource {
+export function liveBoxSource(world: World, tp: TimePoint, corePose: number, held = false, edits?: WallEdits): BoxSource {
   let parts = liveParts.get(world);
   if (!parts) {
     const props = byCell(propBoxes(world), PROP_NEAR);
@@ -260,9 +265,9 @@ export function liveBoxSource(world: World, tp: TimePoint, corePose: number, hel
   }
   const { fixed, props, movers } = parts;
   const poses = new PosesAt(world, tp, corePose, held);
-  const g = PROP_NEAR;
+  const g = PROP_NEAR, sets = edits ? editSets(edits) : undefined;
   return (x, z) => {
-    const out = fixed(x, z);
+    const out = fixed(x, z, sets);
     const cell = cellIdx(clampCell(gridIndex(x)), clampCell(gridIndex(z)));
     for (const b of props[cell] ?? NONE) if (x >= b.minX - g && x <= b.maxX + g && z >= b.minZ - g && z <= b.maxZ + g) out.push(b);
     for (const m of movers[cell] ?? NONE) {

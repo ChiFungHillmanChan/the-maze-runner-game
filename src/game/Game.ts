@@ -594,7 +594,7 @@ export class Game {
       this.clock = new GameClock(this.world.vaults, start);
       this.player = newPlayer(YARD_CENTRE);
       const trapped = (cell: number): boolean => trappedAt(this.world, this.run, cell);
-      Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start, this.doors.corePose(), this.held), trapped));
+      Object.assign(this.player, continueSpot(save.pos, liveBoxSource(this.world, start, this.doors.corePose(), this.held, this.run.edits), trapped));
       this.soundscape = new Soundscape(this.audio, this.world.vaults.map((vault, i) => ({ vault, door: this.maze.pieces.vaultDoors[i] })));
       this.sound = {
         // Only the Husks in range of the player: the frozen ones far off make no sound.
@@ -801,7 +801,7 @@ export class Game {
       this.truck = new TruckSystem({
         world: this.world, scene: this.view.scene, people: this.people, player: this.player, crowd: this.peopleSystem,
         timePoint: () => this.clock.timePoint(),
-        boxes: () => liveBoxSource(this.world, this.clock.timePoint(), this.doors.corePose(), this.held),
+        boxes: () => liveBoxSource(this.world, this.clock.timePoint(), this.doors.corePose(), this.held, this.run.edits),
         ram: (x, z, r) => this.breaks.ram(x, z, r),
         lure: (x, z, r) => this.night.lure(x, z, r, false),
         die: () => {
@@ -1087,7 +1087,7 @@ export class Game {
     const night = this.night;
     // Walls are posed for the new time first, so one that closed over the player pushes them out this step. Below
     // (stage 10) the walls are the burrow's own, which never move.
-    const boxes = stepBoxes(below, liveBoxSource(this.world, tp, this.doors.corePose(), this.held));
+    const boxes = stepBoxes(below, liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits));
     const hidden = night.hiddenIn >= 0;
     // ---- stage 9: the seat ----
     // The gun wins over the seat, so nobody is ever seated and armed at once: while the story holds the gun up (stage
@@ -1588,7 +1588,7 @@ export class Game {
   private playMovie(id: BookId, site: SceneSite, black: () => void): boolean {
     if (!this.storySystem.movies.reach(id, black, site)) return false;
     if (this.night.hiddenIn >= 0) {
-      this.night.stepOut(this.player, liveBoxSource(this.world, this.clock.timePoint(), this.doors.corePose(), this.held));
+      this.night.stepOut(this.player, liveBoxSource(this.world, this.clock.timePoint(), this.doors.corePose(), this.held, this.run.edits));
     }
     return true;
   }
@@ -1899,7 +1899,7 @@ export class Game {
    * piece in reach); an allocation-free query would reach into collision, core/timeline and core/wallBoxes (M4, left).
    */
   private boxesAt(tp: TimePoint, x: number, z: number): readonly WallBox[] {
-    return liveBoxSource(this.world, tp, this.doors.corePose(), this.held)(x, z);
+    return liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits)(x, z);
   }
 
   /**

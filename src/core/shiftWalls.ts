@@ -9,6 +9,7 @@ import { rngFor } from './rng';
 import { inSealed } from './sealed';
 import { SECTORS, isYard, sectorOfCell } from './sectors';
 import type { Vault } from './vaults';
+import { applyEdits, type WallEdits } from './wallEdits';
 
 export interface ShiftWall {
   /** Index in `shiftWalls` and in every state array. */
@@ -37,6 +38,11 @@ export interface RunWalls {
    * walls are as they were.
    */
   gatesHeld?: boolean;
+  /**
+   * The world's edits for now (beta stage 08, core/wallEdits): holes, door-tool doors and sealed shortcuts, over
+   * everything else. Optional, so the plans (which never read it) and an older caller keep the walls as they were.
+   */
+  edits?: WallEdits;
 }
 
 export interface WallOptions extends RunWalls {
@@ -145,7 +151,7 @@ export function wallsForState(layout: WallParts, state: Uint8Array, opts: WallOp
   });
   if (!opts.coreDoorOpen) walls[layout.base.sealed.door] = 1;
   for (const e of opts.locks) walls[e] = 1;
-  return walls;
+  return applyEdits(walls, opts.edits);
 }
 
 /**
