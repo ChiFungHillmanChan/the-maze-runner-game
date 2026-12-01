@@ -135,17 +135,17 @@ test("Recycle Bin's bar: its label with the count, and the fill as wide as its v
   const bar = { bar: { state: 'on', at: 0, over: 10 } };
   view.show(fxScreens(bar, 5, { items: 11 }));
   expect(upNow(at)).toEqual(['endfx-bar']);
-  expect(at('endfx-bar-label').textContent).toBe('Emptying _cut/ (11 items)');
-  expect(at('endfx-bar-fill').style.width).toBe('50%');
+  expect(at('cut-bar-label').textContent).toBe('Emptying _cut/ (11 items)');
+  expect(at('cut-bar-fill').style.width).toBe('50%');
   view.show(fxScreens(bar, 10, { items: 11 }));
-  expect(at('endfx-bar-fill').style.width).toBe('100%');
+  expect(at('cut-bar-fill').style.width).toBe('100%');
   view.show(fxScreens(bar, 0.25, { items: 11 }));
-  expect(at('endfx-bar-fill').style.width).toBe('2.5%');
-  const writes = at('endfx-bar-label').writes;
+  expect(at('cut-bar-fill').style.width).toBe('2.5%');
+  const writes = at('cut-bar-label').writes;
   view.show(fxScreens(bar, 0.5, { items: 11 }));
-  expect(at('endfx-bar-label').writes).toBe(writes); // the label, unchanged, is not written again
+  expect(at('cut-bar-label').writes).toBe(writes); // the label, unchanged, is not written again
   view.show(screens({ bar: { label: 'x', value: 7 } }));
-  expect(at('endfx-bar-fill').style.width).toBe('100%'); // a value past full is full
+  expect(at('cut-bar-fill').style.width).toBe('100%'); // a value past full is full
 });
 
 test("MAZE!!'s credits: every line laid out, the first `shown` up", () => {

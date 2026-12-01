@@ -27,9 +27,9 @@
   --endfx-bar-h: 6px;
   --c-endfx-track: rgba(241, 231, 207, 0.16);
 
-  /* MAZE!!'s credits: tiny, old and square. */
+  /* MAZE!!'s credits: small, old and square (beta 15b: 11 px was too small to read; 14, 12 on a phone). */
   --font-endfx-credits: 'Courier New', Courier, var(--font-mono);
-  --endfx-credits-size: 11px;
+  --endfx-credits-size: 14px;
 
   /* Layer: over the dev's caption (z 16, while no scene films), under the scene's overlay (z 18), whose bars, card and
      fade cover it. */
@@ -43,6 +43,6 @@
     --endfx-icon-size: 26px;
     --endfx-slip-size: 11px;
     --endfx-bar-w: 300px;
-    --endfx-credits-size: 9px;
+    --endfx-credits-size: 12px;
   }
 }

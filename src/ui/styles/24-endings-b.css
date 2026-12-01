@@ -16,18 +16,9 @@
   inset: 0;
 }
 
-/* Release's sky and the tunnel's ceiling: a long bar across the top. */
+/* Release's sky: the shared `_cut/` bar (ui/cutBar, its look 25-endings-a.css `.cut-bar`), long across the top. */
 .es-cutbar {
   inset: calc(14vh + var(--safe-top)) 8vw auto 8vw;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
-}
-
-.es-cutbar-label {
-  font-size: clamp(13px, 2.2vw, 20px);
-  letter-spacing: 0.04em;
 }
 
 .es-bar {
@@ -324,6 +315,11 @@
 /* Beta 15b: on a phone the grid takes the height at the left, square cells, and the head, hint and tools stand beside
    it (two buttons a row), so Done is never below the fold. */
 @media (max-height: 500px) {
+  /* Beta 15b: Release's title below the last patch notes' slip (top left), which it overlapped on a phone. */
+  .es-title {
+    inset: calc(64px + var(--safe-top)) 0 auto 0;
+  }
+
   .editor-box {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);

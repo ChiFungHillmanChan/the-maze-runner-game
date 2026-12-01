@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { STYLES, cssDepth, enclosingBlock, ruleHeads } from './css';
 
@@ -79,4 +80,16 @@ test("the editor on the phone: the grid at the left, the height's size, and the 
 
 test("the ending card's group bar spans the card (a centred column would give it no width)", () => {
   expect(rule('.ending-card-bar')['align-self']).toBe('stretch');
+});
+
+test("the endings' screens: Release's title below its slip on a phone, the credits readable, the monitor's light and the void clear of the skip hint", () => {
+  expect(rule('.es-title', COMPACT).inset).toBe('calc(64px + var(--safe-top)) 0 auto 0');
+  const tokens = readFileSync(new URL('../../src/ui/styles/tokens-endings-a.css', import.meta.url), 'utf8').split('@media all and (max-height: 500px)');
+  const tok = (name: string, compact: boolean): string => new RegExp(`${name}:\\s*([^;]+);`).exec(tokens[compact ? 1 : 0])![1];
+  expect(parseFloat(tok('--endfx-credits-size', false))).toBeGreaterThanOrEqual(14);
+  expect(parseFloat(tok('--endfx-credits-size', true))).toBeGreaterThanOrEqual(12);
+  const led = rule('.endfx-monitor-led');
+  expect([led.left, led.right]).toEqual(['calc(var(--endfx-bezel) + 4%)', 'auto']); // the skip hint is at the right
+  const skip = rule('.game-ui:has(> .endfx > .endfx-white:not([hidden])) .cutscene-skip');
+  expect(skip.background).toBe('rgba(0, 0, 0, 0.55)');
 });

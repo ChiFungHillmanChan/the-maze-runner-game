@@ -488,7 +488,7 @@ test('beta stage 13: a card per group, the credits, the book\'s pages, the close
 
 test("beta stage 12: the special screens, the editor and night 7's talk say the script's words", () => {
   const at = (id: string) => mount(GALLERY_SCREENS.find((x) => x.id === id)!, false);
-  expect(at('end-cutbar').querySelector('.es-cutbar-label')?.textContent).toBe('Emptying _cut/ (11 items)');
+  expect(at('end-cutbar').querySelector('.es-cutbar .cut-bar-label')?.textContent).toBe('Emptying _cut/ (11 items)');
   expect(at('end-release').querySelector('.es-slip-line')?.textContent).toBe('EMPTIED  _cut/ (11 items)');
   expect(at('end-strike').querySelector('.es-error-line')?.textContent).toBe('ERROR  All characters unresponsive.');
   expect(at('end-folder').querySelector('.es-folder-modified')?.textContent).toBe('Last modified: 3 days ago');
@@ -516,7 +516,7 @@ test("beta stage 11: the endings' screens show what their scene puts up, over th
   expect(up(at('endfx-monitor'), 'endfx-monitor')).toBe(true);
   expect(at('endfx-slip').querySelector('.endfx-slip')?.textContent).toBe('REMOVED  Protagonist.\nADDED    Protagonist (v0.2 restored).');
   const bar = at('endfx-bar');
-  expect([bar.querySelector('.endfx-bar-label')?.textContent, bar.querySelector('.endfx-bar-fill')?.style.width]).toEqual(['Emptying _cut/ (11 items)', '50%']);
+  expect([bar.querySelector('.endfx-bar .cut-bar-label')?.textContent, bar.querySelector('.endfx-bar .cut-bar-fill')?.style.width]).toEqual(['Emptying _cut/ (11 items)', '50%']);
   expect(at('endfx-credits').querySelectorAll('.endfx-credit.shown').map((c) => c.textContent)).toEqual(['MAZE!!', 'Made by mzkid99', 'Thanks for playing!', '(c) 2009']);
   expect(at('endfx-white').querySelector('.endfx-white')?.style.opacity).toBe('1');
 });
