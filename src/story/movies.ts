@@ -2,7 +2,7 @@ import type { World } from '../core/world';
 import type { NpcId } from '../people/cast';
 import type { Spot } from '../people/places';
 import type { Ending, Pt, SceneSite } from './beat';
-import { hasEnding, type EndingsBook } from './book';
+import type { EndingsBook } from './book';
 import type { EndingNo } from './endings';
 import { exitSites } from './exitStand';
 import { MEMORY_PEOPLE, type SceneId } from './ids';
@@ -29,9 +29,14 @@ export function movieOf(n: EndingNo): MovieId {
   return `end${n}`;
 }
 
-/** Whether ending `n`'s movie plays: only the first time, while it is not in the book. */
+/**
+ * Whether ending `n`'s movie plays: only the first time (spec 10.1.5), which is while the ending is not in the book,
+ * and while the book still owes it (NG-2): the ending is written in as it is reached, before its movie, and a movie cut
+ * off by a tab closed or killed has not played.
+ */
 export function playsMovie(n: EndingNo, book: EndingsBook): boolean {
-  return !hasEnding(book, n);
+  const entry = book[n];
+  return entry === undefined || entry.movieOwed === true;
 }
 
 /** `ids` with `lead` first when it is among them, the rest in order. */

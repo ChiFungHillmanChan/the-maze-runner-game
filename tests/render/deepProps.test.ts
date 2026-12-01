@@ -38,6 +38,9 @@ describe('the deep props', () => {
     expect(EVERY.map(([kind, state]) => `${kind} ${state}`)).toEqual([
       'burrow *', 'sleeper asleep', 'sleeper stirring', 'heart alive', 'heart given', 'heart dead', 'house dark', 'house lit', 'house door',
       'garden *', 'sap weeping', 'route chalked',
+      // NG-1: the route with one mark lit, the one to reach for next: marks 1 to 10, and the rim (11).
+      'route next1', 'route next2', 'route next3', 'route next4', 'route next5', 'route next6', 'route next7', 'route next8', 'route next9',
+      'route next10', 'route next11',
     ]);
     expect(DEEP_TRIS).toEqual({ burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 350 });
   });
@@ -205,6 +208,50 @@ describe('the deep props', () => {
     expect(b.max.z).toBeLessThanOrEqual(0.5 + 0.03);
     for (let i = 0; i < pos.count; i++) expect(Math.abs(pos.getZ(i)) > 1e-3 && Math.abs(pos.getZ(i) - overhang) > 1e-3, `corner ${i}`).toBe(true);
     expect(triangles(chalked)).toBeLessThanOrEqual(350);
+  });
+
+  test('NG-1: the lit mark is larger and whiter than every other, and nothing else about the route changes: the same boxes, the same triangles, one draw', () => {
+    const site = climbSite(), marks = routeMarks();
+    const plain = geometry(DEEP_LOOKS.route.chalked);
+    /** The corners of `g` about mark `i` on the face (clear of a ledge's shelf above it): how wide and high they spread, and the whitest of them. */
+    const about = (g: THREE.BufferGeometry, i: number): { w: number; h: number; white: number; out: number; n: number } => {
+      const pos = g.getAttribute('position'), col = g.getAttribute('color');
+      const rim = i === marks.length - 1, x = marks[i].x - site.x, y = rim ? CONFIG.WALL_H - CAP_H / 2 : marks[i].y;
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, white = 0, out = 0, n = 0;
+      for (let v = 0; v < pos.count; v++) {
+        if (Math.abs(pos.getX(v) - x) > 0.62 || Math.abs(pos.getY(v) - y) > 0.4) continue;
+        n++;
+        x0 = Math.min(x0, pos.getX(v));
+        x1 = Math.max(x1, pos.getX(v));
+        y0 = Math.min(y0, pos.getY(v));
+        y1 = Math.max(y1, pos.getY(v));
+        out = Math.max(out, pos.getZ(v));
+        white = Math.max(white, Math.min(col.getX(v), col.getY(v), col.getZ(v)));
+      }
+      return { w: x1 - x0, h: y1 - y0, white, out, n };
+    };
+    for (let lit = 1; lit < marks.length; lit++) {
+      const look = DEEP_LOOKS.route[`next${lit}`], g = geometry(look);
+      expect(look.shadow, `next${lit}`).toBe(false);
+      expect(triangles(look), `next${lit}`).toBe(triangles(DEEP_LOOKS.route.chalked));
+      for (let i = 0; i < marks.length; i++) {
+        const now = about(g, i), was = about(plain, i);
+        if (i !== lit) {
+          expect(now, `next${lit}, mark ${i}`).toEqual(was); // every other mark as it was
+          continue;
+        }
+        expect(now.n, `next${lit}`).toBe(was.n);
+        expect(now.w, `next${lit}`).toBeGreaterThan(was.w * 1.8); // nearly twice as wide
+        expect(now.w * now.h, `next${lit}`).toBeGreaterThan(was.w * was.h * 2.4); // and well over twice the chalk
+        expect(now.white, `next${lit}`).toBeGreaterThan(was.white + 0.1); // whiter
+        expect(now.out, `next${lit}`).toBeGreaterThan(was.out); // and prouder of the stone
+      }
+      // The rim's is on the coping, and stays under the wall's top.
+      expect(bounds(look).max.y, `next${lit}`).toBeLessThanOrEqual(CONFIG.WALL_H);
+      expect(Math.max(-bounds(look).min.x, bounds(look).max.x), `next${lit}`).toBeLessThan(CONFIG.CELL / 2 - CONFIG.WALL_T); // on the one wall segment
+    }
+    expect(DEEP_LOOKS.route.next0).toBeUndefined(); // the first mark is the Use at the foot: never lit
+    expect(DEEP_LOOKS.route[`next${marks.length}`]).toBeUndefined();
   });
 
   test('the garden is drawn from its plan: every hedge 2 m high, the tree over them, on a lawn in a meadow', () => {

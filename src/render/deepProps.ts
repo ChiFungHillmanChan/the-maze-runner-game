@@ -3,7 +3,7 @@ import { CONFIG } from '../config';
 import { hashKey, mulberry32 } from '../core/rng';
 import { WALL_LENGTH } from '../core/wallBoxes';
 import { BURROW_WALL_H, burrowCells, burrowWalls } from '../story/burrow';
-import { perchOf, routeMarks } from '../story/climbRoute';
+import { TOP, perchOf, routeMarks } from '../story/climbRoute';
 import { climbSite } from '../story/deepSites';
 import { gardenPlan } from '../story/garden';
 import { CAP_H, CAP_W } from './maze/shapes';
@@ -429,6 +429,14 @@ const SHELF_STONE = 0x6e685e;
 /** A hold: a block jutting `out` from what it is on, in a rubbed patch of chalk that reads from the ground. */
 const HOLD = { w: 0.34, h: 0.1, out: 0.14 } as const;
 const RUB = { w: 0.5, h: 0.3, out: 0.03 } as const;
+/**
+ * The lit mark (NG-1), the one to reach for next: its hold and its rub larger, prouder and whiter than the rest, so two
+ * marks near the look are never taken for each other. The rim's rub is as high as the coping's face lets it be, and wider.
+ */
+const CHALK_LIT = 0xfffdf2;
+const HOLD_LIT = { w: 0.52, h: 0.14, out: 0.2 } as const;
+const RUB_LIT = { w: 0.95, h: 0.62, out: 0.05 } as const;
+const RUB_LIT_RIM = { w: 1.2, h: CAP_H - 0.06, out: 0.05 } as const;
 /** A ledge: a stone shelf on the route's line, its top where you stand to rest. */
 const SHELF = { w: 0.7, h: 0.14, out: 0.5 } as const;
 /** Every part is let this far into the stone, so no face of it lies in the wall's plane (it would shimmer). */
@@ -441,16 +449,21 @@ const onFace = (w: number, h: number, out: number, color: number, x: number, y: 
   part(box(w, h, out + LET_IN), color, [x, y, face + (out - LET_IN) / 2]);
 
 /**
- * Kit's route (story/climbRoute): a chalked hold at each mark and at the rim, and a shelf under each ledge's perch.
- * Its frame: the origin on the ground under the route's line, at the wall's face, +z out into the yard (yaw 0 on the
- * north wall). Two boxes a mark and two a ledge: 28 boxes, 336 triangles, in one draw that casts no shadow.
+ * Kit's route (story/climbRoute): a chalked hold at each mark and at the rim, and a shelf under each ledge's perch,
+ * with mark `lit` the lit one (none when it is no mark's number). Its frame: the origin on the ground under the route's
+ * line, at the wall's face, +z out into the yard (yaw 0 on the north wall). Two boxes a mark and two a ledge: 28
+ * boxes, 336 triangles, in one draw that casts no shadow, whichever mark is lit.
  */
-function routeParts(): Part[] {
+function routeParts(lit: number): Part[] {
   const site = climbSite(), marks = routeMarks(), parts: Part[] = [];
   marks.forEach((m, i) => {
     const rim = i === marks.length - 1, x = m.x - site.x;
     const y = rim ? CONFIG.WALL_H - CAP_H / 2 : m.y, face = rim ? COPING_OUT : 0;
-    parts.push(onFace(RUB.w, RUB.h, RUB.out, CHALK_RUB, x, y, face), onFace(HOLD.w, HOLD.h, HOLD.out, CHALK, x, y, face));
+    const rub = i !== lit ? RUB : rim ? RUB_LIT_RIM : RUB_LIT, hold = i === lit ? HOLD_LIT : HOLD;
+    parts.push(
+      onFace(rub.w, rub.h, rub.out, i === lit ? CHALK : CHALK_RUB, x, y, face),
+      onFace(hold.w, hold.h, hold.out, i === lit ? CHALK_LIT : CHALK, x, y, face),
+    );
     if (!m.ledge) return;
     const top = perchOf(i).y;
     parts.push(
@@ -477,5 +490,10 @@ export const DEEP_LOOKS: Record<DeepKind, Record<string, Look>> = {
   },
   garden: { '*': { parts: gardenParts, shadow: false } },
   sap: { weeping: { parts: sapParts, glow: SAP_GLOW } },
-  route: { chalked: { parts: routeParts, shadow: false } },
+  // The route as Kit chalked it, and with each mark after the first lit in turn (`next1` to the rim's): the mesh is
+  // the same one, its geometry changed for another as big, each built the first time it is shown.
+  route: Object.fromEntries([
+    ['chalked', { parts: () => routeParts(-1), shadow: false }],
+    ...Array.from({ length: TOP }, (_, i): [string, Look] => [`next${i + 1}`, { parts: () => routeParts(i + 1), shadow: false }]),
+  ]),
 };

@@ -4,7 +4,7 @@ import { worldToCell } from '../../src/core/grid';
 import { isYard } from '../../src/core/sectors';
 import { MAX_PITCH } from '../../src/game/player';
 import {
-  FOOT, ROUTE, TOP, aimAt, climbDown, kitWatch, lookAt, perchOf, reachUp, routeMarks, slip, startClimb, stepClimb, type Climb, type ClimbEvent,
+  FOOT, ROUTE, TOP, aimAt, climbDown, fumble, kitWatch, lookAt, perchOf, reachUp, routeMarks, startClimb, stepClimb, type Climb, type ClimbEvent,
 } from '../../src/story/climbRoute';
 import { climbSite } from '../../src/story/deepSites';
 import { gateLines, insideGate } from '../../src/story/sites';
@@ -94,6 +94,32 @@ describe("the route: eleven chalked marks and the wall's rim, at Kit's one place
   });
 });
 
+describe('NG-5: the route makes nothing as it is stepped', () => {
+  test("each perch and Kit's watch is one object, kept and never written to; a move writes where it began in place", () => {
+    for (let at = FOOT; at <= TOP; at++) {
+      expect(perchOf(at), `perch ${at}`).toBe(perchOf(at));
+      expect(Object.isFrozen(perchOf(at)), `perch ${at}`).toBe(true);
+    }
+    expect(new Set(Array.from({ length: TOP + 2 }, (_, i) => perchOf(i - 1))).size).toBe(TOP + 2); // thirteen, each its own
+    expect(kitWatch()).toBe(kitWatch());
+    expect(Object.isFrozen(kitWatch())).toBe(true);
+    const c = startClimb(site), from = c.from, perch = c.perch;
+    expect(from).not.toBe(perch);
+    arrive(c);
+    for (let at = 0; at < 3; at++) {
+      const hung = { ...c.perch };
+      expect(reachUp(c)).toBe(true);
+      expect([c.from === from, c.perch === perch]).toEqual([true, true]);
+      expect(c.from).toEqual(hung); // where the reach began, written into the climb's own
+      arrive(c);
+      expect(c.perch).toEqual(perchOf(at + 1));
+      expect(c.perch).not.toBe(perchOf(at + 1)); // the climb's own perch is written to, never the route's
+    }
+    expect(climbDown(c)).toBe(true);
+    expect([c.from === from, c.perch === perch]).toEqual([true, true]);
+  });
+});
+
 describe('the look picks a mark', () => {
   test('looked at within the aim: the next mark up is a reach, the one below (or the ground, from the first) the way down, a mark two away a stray; anything else is nothing', () => {
     for (let at = 0; at < TOP; at++) {
@@ -114,6 +140,43 @@ describe('the look picks a mark', () => {
     }
     expect(aimAt(1, lookAt(1, FOOT).yaw, lookAt(1, FOOT).pitch)).not.toBe('stray'); // the ground is no mark
     expect(aimAt(TOP, 0, 1)).toBeNull(); // over the rim there is nothing more
+  });
+
+  /** The angle between two looks, radians. */
+  const between = (a: { yaw: number; pitch: number }, b: { yaw: number; pitch: number }): number => {
+    const dir = (l: { yaw: number; pitch: number }) => [Math.sin(l.yaw) * Math.cos(l.pitch), Math.sin(l.pitch), -Math.cos(l.yaw) * Math.cos(l.pitch)];
+    const p = dir(a), q = dir(b);
+    return Math.acos(Math.min(1, p[0] * q[0] + p[1] * q[1] + p[2] * q[2]));
+  };
+
+  test('NG-1: a reach does not turn the look, and the look left where the last reach put it is never a reach: it rests 10 degrees from the mark two up and 27 from the next, by mouse and by thumb', () => {
+    for (let k = 1; k < TOP; k++) {
+      const rested = lookAt(k - 1, k); // aimed at mark k from below, and now hanging at k
+      expect(between(rested, lookAt(k, k + 1)), `at ${k}`).toBeGreaterThan(ROUTE.wide + 0.05);
+      for (const coarse of [false, true]) expect(aimAt(k, rested.yaw, rested.pitch, coarse), `at ${k}, coarse ${coarse}`).not.toBe('reach');
+      if (k + 2 <= TOP) {
+        expect(between(rested, lookAt(k, k + 2)), `at ${k}`).toBeLessThan(ROUTE.aim); // it is on the wrong mark: what is done about it is the beat's
+        expect(aimAt(k, rested.yaw, rested.pitch), `at ${k}`).toBe('stray');
+      }
+    }
+  });
+
+  test('NG-1: the next mark wins: a look within its aim is a reach however near a wrong mark it is; a thumb (a coarse look) gets a wider aim for the next mark alone', () => {
+    expect([ROUTE.aim, ROUTE.wide]).toEqual([0.3, 0.4]);
+    for (let at = 0; at + 2 <= TOP; at++) {
+      const up = lookAt(at, at + 1), over = lookAt(at, at + 2);
+      // Between the two, nearer the wrong one, still inside the next mark's aim: a reach.
+      const f = (ROUTE.aim - 0.02) / between(up, over);
+      const mid = { yaw: up.yaw + (over.yaw - up.yaw) * f, pitch: up.pitch + (over.pitch - up.pitch) * f };
+      if (between(mid, up) < ROUTE.aim) expect(aimAt(at, mid.yaw, mid.pitch), `between, from ${at}`).toBe('reach');
+      // Just outside the mouse's aim and inside the thumb's.
+      const off = { yaw: up.yaw, pitch: up.pitch - (ROUTE.aim + ROUTE.wide) / 2 };
+      expect(between(off, up)).toBeCloseTo((ROUTE.aim + ROUTE.wide) / 2, 6);
+      expect([aimAt(at, off.yaw, off.pitch), aimAt(at, off.yaw, off.pitch, true)], `below the next, from ${at}`).toEqual([null, 'reach']);
+      // The way down and a wrong mark keep the mouse's aim under a thumb.
+      const down = lookAt(at, at - 1), under = { yaw: down.yaw, pitch: down.pitch + (ROUTE.aim + ROUTE.wide) / 2 };
+      expect([aimAt(at, under.yaw, under.pitch), aimAt(at, under.yaw, under.pitch, true)], `above the way down, from ${at}`).toEqual([null, null]);
+    }
   });
 
   test('every look the route needs is one the player can give: inside the pitch limit, and the next mark well apart from the one after it', () => {
@@ -208,23 +271,31 @@ describe('the climb', () => {
     expect(e.grip).toBeGreaterThan(0);
   });
 
-  test('a slip (a reach for the wrong mark) slides you to the last ledge below, or to the ground under the first; on a ledge it moves nothing', () => {
+  test('NG-1: a fumble (a reach for a wrong mark) never moves you: it costs two seconds of grip where you hang, and the grip is the one way to fall', () => {
     const c = standingAt(6);
-    expect(slip(c)).toBe(true);
-    expect([c.at, c.left]).toEqual([3, ROUTE.slide]);
-    const grip = c.grip;
-    for (let i = 0; i < 20 && c.left > 0; i++) expect(stepClimb(c, 0.1)).toBeNull(); // a slide is no hang: it costs no grip, and names no ledge
-    expect([c.perch, c.grip]).toEqual([perchOf(3), grip]);
-    expect(slip(c)).toBe(false); // on the ledge already
-    expect([c.at, c.left]).toEqual([3, 0]);
-    const high = standingAt(10);
-    slip(high);
-    expect(high.at).toBe(7);
-    const low = standingAt(2);
-    slip(low);
-    expect(low.at).toBe(FOOT);
-    expect(arrive(low)).toEqual(['foot']);
-    expect(low.perch).toEqual(perchOf(FOOT));
+    const before = c.grip, perch = { ...c.perch };
+    expect(fumble(c)).toBe(true);
+    expect([c.at, c.left, c.move, c.perch]).toEqual([6, 0, null, perch]);
+    expect(c.grip).toBeCloseTo(before - ROUTE.fumble / ROUTE.grip);
+    expect(ROUTE.fumble).toBe(2);
+    expect(stepClimb(c, 0.1)).toBeNull(); // and you hang on
+    // Fumbled until the arms give: the fall is the grip's, at the next step.
+    let n = 0;
+    while (c.grip > 0 && n < 20) {
+      fumble(c);
+      n++;
+    }
+    expect([n, c.grip]).toEqual([9, 0]);
+    expect(stepClimb(c, 0.1)).toBe('fell');
+    // Not in a reach, not on the ground, not over the rim.
+    const moving = standingAt(2);
+    reachUp(moving);
+    expect([fumble(moving), moving.grip]).toEqual([false, 1]);
+    const down = standingAt(0);
+    climbDown(down);
+    arrive(down);
+    expect(fumble(down)).toBe(false);
+    expect(fumble(standingAt(TOP))).toBe(false);
   });
 
   test('the way down: a mark at a time, the ground from the first; a ledge passed on the way down is a rest all the same', () => {
