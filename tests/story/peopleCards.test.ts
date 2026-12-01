@@ -11,7 +11,9 @@ import { doneFlag } from '../../src/people/tasks';
 import { BOWL_CARD, isMissionId, isPinId, MISSION_IDS, mission, personCard, readPinId, type MissionId } from '../../src/story/ids';
 import type { MissionCard } from '../../src/story/missionBoard';
 import { rescueOutcome } from '../../src/story/missions';
+import { wreckArrive } from '../../src/people/wrecks';
 import { cardPerson, peopleCards, peopleCardsMemo } from '../../src/story/peopleCards';
+import { HAUL_CARD, HAUL_CRATES, HAUL_IN, HAUL_STORE, haul } from '../../src/story/truck';
 
 // The view-only request cards (spec 9.6; SP-6): the next step of each person's story, and the small daily asks. Each is
 // read from what the talk system and the base already hold, and changes none of it.
@@ -326,6 +328,91 @@ describe('the small daily asks', () => {
     const asks = peopleCards(st, 9).filter((c) => c.kind === 'daily');
     expect(asks.map((c) => [c.id, c.at])).toEqual([['bowl.any', 'cookhouse'], ['herbs.juno', 'herbBed'], ['resin.ewan', null]]);
     for (const c of asks) if (c.at !== null) expect(BASE_PROPS.some((p) => p.id === c.at), c.id).toBe(true);
+  });
+
+  // SP-7: the truck's job. Spec 11.2: "What it is for: hauling wrecks back to build with, carrying stores".
+  describe("the wreck's stores, Lio's", () => {
+    const WRECK = 7;
+    const TP = { day: WRECK, phase: 'day', t: 100 } as const;
+    /** A wreck day with Lio met, the truck mended two days back, and the wreck's stores come in. */
+    function wreckDay(): PeopleState {
+      const st = fresh();
+      meet(st, 'lio');
+      done(st, WRECK - 2, 'truck');
+      expect(wreckArrive(st, WRECK)).toBe(true);
+      return st;
+    }
+
+    test('on a wreck day once she runs: whose it is, the thing, the yard, by when and the reward; last of the asks', () => {
+      const st = wreckDay();
+      expect(cardOf(st, WRECK, HAUL_CARD)).toEqual({
+        id: 'haul.lio', kind: 'daily', stars: 1, title: "The wreck's stores",
+        what: "Ask Lio to drive you to the wreck's crates in the yard and load them, then take them to the store by the cookhouse.",
+        where: 'The crates in the yard, then the store by the cookhouse', when: 'Today, before dusk', who: 'Lio',
+        reward: 'One more of each thing the wreck brought, and trust with Lio and Rook', at: 'cage',
+      });
+      expect(idsOf(st, WRECK).at(-1)).toBe(HAUL_CARD);
+      expect(isPinId(HAUL_CARD)).toBe(true);
+      expect(isMissionId(HAUL_CARD)).toBe(false);
+      // Taught to drive, the card says so.
+      done(st, WRECK - 1, 'drivelesson');
+      expect(cardOf(st, WRECK, HAUL_CARD)!.what).toBe("Drive the truck to the wreck's crates in the yard and load them, then take them to the store by the cookhouse.");
+    });
+
+    test('it follows the job: loaded, it sends you to the store; unloaded, it is gone', () => {
+      const st = wreckDay();
+      expect(haul(st, TP, HAUL_CRATES)).toBe('load');
+      expect(cardOf(st, WRECK, HAUL_CARD)).toMatchObject({
+        what: 'The crates are on the truck. Take them to the store by the cookhouse and unload them there.',
+        where: 'The store, by the cookhouse', at: 'cookhouse',
+      });
+      expect(haul(st, TP, HAUL_STORE)).toBe('unload');
+      expect(cardOf(st, WRECK, HAUL_CARD)).toBeUndefined();
+    });
+
+    test('it clears at dusk, when the crates are carried in by hand', () => {
+      const st = wreckDay();
+      expect(cardOf(st, WRECK, HAUL_CARD)).toBeDefined();
+      setFlag(st, HAUL_IN, WRECK); // the truck beat's mark at dusk (tests/story/truckHaul.test.ts)
+      expect(cardOf(st, WRECK, HAUL_CARD)).toBeUndefined();
+    });
+
+    test('no card with nothing to haul, nothing to haul with, or nobody to drive her', () => {
+      // Before the day's wreck has come in, on a day none comes, and the day after one.
+      const early = fresh();
+      meet(early, 'lio');
+      done(early, WRECK - 2, 'truck');
+      expect(cardOf(early, WRECK, HAUL_CARD)).toBeUndefined();
+      expect(cardOf(early, WRECK + 1, HAUL_CARD)).toBeUndefined();
+      expect(cardOf(wreckDay(), WRECK + 1, HAUL_CARD)).toBeUndefined();
+      // The truck not mended, or mended only today.
+      const broken = fresh();
+      meet(broken, 'lio');
+      wreckArrive(broken, WRECK);
+      expect(cardOf(broken, WRECK, HAUL_CARD)).toBeUndefined();
+      done(broken, WRECK, 'truck');
+      expect(cardOf(broken, WRECK, HAUL_CARD)).toBeUndefined();
+      // The ask is Lio's: kept out of the base today, or dead, he asks for nothing (even of someone who can drive her).
+      const alone = wreckDay();
+      meet(alone, 'rook');
+      keepOut(alone, 'lio', WRECK);
+      expect(cardOf(alone, WRECK, HAUL_CARD)).toBeUndefined();
+      const gone = wreckDay();
+      meet(gone, 'rook');
+      done(gone, WRECK - 1, 'drivelesson');
+      killNpc(gone, 'lio', WRECK);
+      expect(cardOf(gone, WRECK, HAUL_CARD)).toBeUndefined();
+    });
+
+    test('the memo sees the job move', () => {
+      const st = wreckDay();
+      const cards = peopleCardsMemo();
+      expect(cards(st, WRECK).some((c) => c.id === HAUL_CARD)).toBe(true);
+      haul(st, TP, HAUL_CRATES);
+      expect(cards(st, WRECK).find((c) => c.id === HAUL_CARD)!.at).toBe('cookhouse');
+      haul(st, TP, HAUL_STORE);
+      expect(cards(st, WRECK).some((c) => c.id === HAUL_CARD)).toBe(false);
+    });
   });
 });
 

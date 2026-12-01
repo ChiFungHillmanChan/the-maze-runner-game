@@ -320,10 +320,12 @@
   display: none;
 }
 
-/* The pinned mission, one line under the Today card: `★★★ Late from the maze · ↗ Ivo's cache · 40 m`, in two parts
-   (Hud). Where the stack is too narrow for the line only the title is cut short: the place's part, which starts with
-   the direction marker, keeps its width (one ellipsis on the whole line ended it inside the title at 568x320, where
-   the stack is 173 px wide). Alone wider than the chip, the place's part is cut at its far end.
+/* The pinned mission's one line under the Today card (spec 9.8), in the parts Hud writes it in (ui/hud pinParts): the
+   stars, the title's first word and the rest of it, then the marker to its place, the place's name and how far. The
+   chip is as wide as its stack lets it be, which is the Today card's width over it. Where the line is wider than that
+   it gives way in one order: the title after its first word, down to nothing, and only then the place's name. The
+   stars, the title's first word, the direction marker and the distance are never cut (UI-9, BS-8). One ellipsis on
+   the whole line ended it inside the title at 568x320, where the stack is 173 px wide, and the marker was never seen.
    It hides while the card already speaks for the same mission. */
 .hud-pin {
   display: flex;
@@ -336,20 +338,29 @@
   overflow: hidden;
 }
 
-.hud-pin-text {
-  flex: 0 1 auto;
+/* Every part keeps its width unless a rule below says it gives way, and the spaces its text starts or ends with. */
+.hud-pin > * {
+  flex: none;
+  white-space: pre;
+}
+
+/* The first to give way: its shrink outweighs the place's a million to one, so the place's name loses nothing until
+   this is down to nothing. Both shrink in one pass, each by its factor times its width, and a name short by any part
+   of a px gets an ellipsis that takes letters with it: at a thousand to one "The truck, by the workshop" lost 0.14 px
+   on a desktop and read "The truck, by the worksh…". At a million its share is far under the 64th of a px a browser
+   lays out in, which is none. */
+.hud-pin-rest {
+  flex: 0 1000000 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* Its text starts ` · `, and `pre` keeps that space at the start of its own box. */
-.hud-pin-where {
-  flex: none;
-  max-width: 100%;
+.hud-pin-place {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: pre;
 }
 
 .hud-pin[hidden] {

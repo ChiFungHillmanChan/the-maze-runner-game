@@ -529,7 +529,10 @@ export class Game {
           this.night.standAll(list);
         },
         huskDown: (id) => this.night.stand(id, null),
-        cut: () => void this.ui.blackout.start(CUT_FADE, () => {}, null),
+        cut: () => {
+          this.cutscene.unsay(); // a line being said goes with the picture: a person shot says no more
+          void this.ui.blackout.start(CUT_FADE, () => {}, null);
+        },
         // Stage 7: the box's keypad, and ending 6's black and one shot.
         keypad: this.keypad,
         lastBullet: () => this.lastBullet(),
@@ -537,11 +540,12 @@ export class Game {
       this.systems.push(this.storySystem);
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
       // It draws the night's Husks, and the exit's stand clears those and stands its own (NightFlow.standAll), which the
-      // glow cannot draw: so, as while a scene films, none shows while one of them stands (RN-6).
+      // glow cannot draw: so, as while a scene films, none shows from the stand's cue to the run's end, whether or not
+      // one of them still stands (RN-6; NightFlow.standUp, under which no night rises either).
       this.systems.push(new GlowFlow({
         seed: this.seed, timePoint: () => this.clock.timePoint(), husks: () => this.night.husks, layer: glowLayer, ivy: this.maze.ivy,
         eye: () => this.view.camera.position, ui: this.ui, audio: this.audio, hasMap: () => hasMap(this.runner), seconds: () => this.viewSeconds,
-        filming: () => this.cutscene.filming() || this.night.standingCount > 0,
+        filming: () => this.cutscene.filming() || this.night.standUp,
       }));
       // Breaking things (spec 11.1), after the story: its pieces, chips and fire are in the scene for the last compile.
       this.breaks = new BreakSystem({
