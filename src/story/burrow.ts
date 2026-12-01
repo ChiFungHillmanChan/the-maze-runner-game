@@ -153,12 +153,23 @@ export function mouthAt(world: Pick<World, 'base'>): Spot {
   return { x: out.x, z: out.z, yaw: Math.atan2(out.x - inn.x, -(out.z - inn.z)) };
 }
 
-const SLEEPERS: readonly Spot[] = SLEEPER_CELLS.map((i) => {
+/**
+ * Path cell `i`'s place against a wall (beta stage 07's beds, and the old sleepers): `off` m from its centre toward its
+ * first closed side (N, E, S, W), facing away from that wall.
+ */
+export function pathSpot(i: number, off = SLEEPER_OFF): Spot {
   const d = ORDER.find((s) => !open(i, s))!;
   const [dx, dz] = SIDE_UNIT[d];
   const c = centre(PATH[i]);
-  return { x: c.x + dx * SLEEPER_OFF, z: c.z + dz * SLEEPER_OFF, yaw: YAW_AWAY[d] };
-});
+  return { x: c.x + dx * off, z: c.z + dz * off, yaw: YAW_AWAY[d] };
+}
+
+/** Path cell `i`'s centre (beta stage 07: `_cut/`'s plates and calls are measured from a bed's cell). */
+export function pathCentre(i: number): Pt {
+  return centre(PATH[i]);
+}
+
+const SLEEPERS: readonly Spot[] = SLEEPER_CELLS.map((i) => pathSpot(i));
 
 /** The five sleepers, each facing away from its wall. */
 export function sleeperSpots(): readonly Spot[] {

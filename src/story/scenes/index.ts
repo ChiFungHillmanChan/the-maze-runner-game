@@ -8,6 +8,7 @@ import { ENDING_CARD_SCENES } from './endingCards';
 import { ENDINGS_IN_SCENES } from './endingsIn';
 import { ENDINGS_OUT_SCENES } from './endingsOut';
 import { GUN_SCENES } from './gun';
+import { LIFT_SCENES } from './lift';
 import { NPC_SCENES } from './npc';
 import { OPENING_SCENES } from './opening';
 
@@ -17,7 +18,7 @@ import { OPENING_SCENES } from './opening';
  * them may be loaded first.
  */
 export const SCENES: Partial<Record<SceneId, Scene>> = {
-  ...OPENING_SCENES, ...ACT1_SCENES, ...ACT2_SCENES, ...ACT34_SCENES, ...BOX_SCENES, ...GUN_SCENES, ...NPC_SCENES,
+  ...OPENING_SCENES, ...ACT1_SCENES, ...ACT2_SCENES, ...ACT34_SCENES, ...BOX_SCENES, ...GUN_SCENES, ...NPC_SCENES, ...LIFT_SCENES,
   // The old endings' movies (stage 10; retired, kept as the dev tools' films) and the beta's ending scenes (beta stage
   // 01's placeholders) are lists, one scene each: here by their ids.
   ...Object.fromEntries([...ENDINGS_OUT_SCENES, ...ENDINGS_IN_SCENES, ...ENDING_CARD_SCENES].map((s): [SceneId, Scene] => [s.id, s])),

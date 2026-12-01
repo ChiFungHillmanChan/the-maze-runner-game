@@ -70,6 +70,14 @@ export function storyCage(s: Scene, t: number): { lift: number; hatch: number } 
       const until = c.over !== undefined ? c.t + c.over : (cues[i + 1]?.t ?? s.length);
       return { lift: until > c.t ? smoothstep(clamp01((t - c.t) / (until - c.t))) : 1, hatch: 0 };
     }
+    // Beta stage 07's rides: the car sinking from the top with the leaves open, and the car at the bottom with the leaves
+    // opening over the shaft's climber.
+    case 'sinking': {
+      const until = c.over !== undefined ? c.t + c.over : (cues[i + 1]?.t ?? s.length);
+      return { lift: until > c.t ? 1 - smoothstep(clamp01((t - c.t) / (until - c.t))) : 0, hatch: 1 };
+    }
+    case 'down':
+      return { lift: 0, hatch: smoothstep(clamp01((t - c.t) / CONFIG.CAGE.hatch)) };
     case 'open': {
       const rise = cues[i - 1];
       const riding = rise?.state === 'rising' && rise.over !== undefined && rise.over > 0;

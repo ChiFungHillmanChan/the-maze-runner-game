@@ -199,10 +199,12 @@ export interface LiftMotion {
   cargo: Cargo | null;
   /** Spawn trips due while the car was away, oldest first. */
   queue: Cargo[];
+  /** Sent down to wait for you (the terminal's page 7, §10.3): it stays at the bottom until it is ridden up. */
+  wait: boolean;
 }
 
 export function newMotion(): LiftMotion {
-  return { at: 'top', t: 0, cargo: null, queue: [] };
+  return { at: 'top', t: 0, cargo: null, queue: [], wait: false };
 }
 
 /** How high the car is, 0 at the bottom and 1 at the top (render/base CageView.storyPose's `lift`). */
@@ -217,6 +219,7 @@ export function send(m: LiftMotion, way: 'down' | 'up', cargo: Cargo | null = nu
   m.at = way;
   m.t = 0;
   if (way === 'down') m.cargo = cargo;
+  else m.wait = false;
   return true;
 }
 
@@ -242,7 +245,7 @@ export function stepMotion(m: LiftMotion, dt: number): Arrival {
       m.t = 0;
       return { at: 'bottom' };
     case 'bottom':
-      if (m.t < (m.cargo ? LIFT.dwell : LIFT.back)) return null;
+      if (m.wait || m.t < (m.cargo ? LIFT.dwell : LIFT.back)) return null;
       m.at = 'up';
       m.t = 0;
       return null;
@@ -297,4 +300,42 @@ export function tripsDue(from: TimePoint, to: TimePoint, roster: Pick<RosterSave
 /** Whether Tove is up by `tp`: on a later day, or on hers once her trip is up. */
 export function toveUp(tp: TimePoint): boolean {
   return tp.day > TOVE_DAY || (tp.day === TOVE_DAY && (tp.phase !== 'day' || tp.t >= upAt(TRIP_AT.tove)));
+}
+
+// ---- the session's lift, shared by the beats and the game ----
+
+/** A call at a bed in `_cut/` (HuskSystem's ring on a sleeper, §7.6): whose Husk, and whether the name was right. */
+export interface BedCall {
+  husk: number;
+  owner: HuskOwner;
+  right: boolean;
+}
+
+/** A bed's plate as the plate card shows it, with what its sleeper says now (null when its bed is empty). */
+export interface PlateView {
+  name: string;
+  removed: string;
+  line: string | null;
+}
+
+/**
+ * What the lift's two beats (beats/lift, beats/burrow) and the game share for the session: the car's motion, the ride
+ * playing, the plate by you in `_cut/`, the sleeper at your side for the call ring and the calls made there, the Husks
+ * woken calmly and following you below, and the chain's strikes. None of it is saved: a reload starts it anew.
+ */
+export interface LiftRun {
+  motion: LiftMotion;
+  /** The ride scene playing, by its way: its end puts the car where the ride took it. */
+  riding: 'down' | 'up' | null;
+  plate: PlateView | null;
+  bedside: { husk: number; owner: HuskOwner } | null;
+  calls: BedCall[];
+  followers: HuskOwner[];
+  /** Where each follower stands, by owner, as the beat walks them behind you. */
+  trail: Map<HuskOwner, Pt>;
+  strikes: number;
+}
+
+export function newLiftRun(): LiftRun {
+  return { motion: newMotion(), riding: null, plate: null, bedside: null, calls: [], followers: [], trail: new Map(), strikes: 0 };
 }
