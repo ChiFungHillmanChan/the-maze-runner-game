@@ -58,6 +58,7 @@ import { DevConsole } from '../ui/devConsole';
 import { ScriptTerminal } from '../ui/scriptTerminal';
 import { HuskPlates, type PlateText } from '../ui/huskPlates';
 import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
+import { ENDINGS_B_GALLERY } from './galleryEndingsB';
 import { CutsceneOverlay, letterboxPx, speakerName } from '../ui/cutscene';
 import { DevCaption } from '../ui/devCaption';
 import { DialoguePanel } from '../ui/dialogue';
@@ -843,6 +844,8 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
       if (!gate.isOpen) root.querySelector<HTMLElement>('.rotate-gate')!.hidden = false;
     },
   },
+
+  ...ENDINGS_B_GALLERY, // beta stage 12
 
   // Touch
   runScreen('touch-play', 'day', 'day', 'touch', (l, s, d) => {
