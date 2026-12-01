@@ -80,6 +80,7 @@ import { PatchSlip } from '../ui/patchSlip';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
 import { lanternShown, lightPoint, stepBoxes } from './below';
+import { Beacons } from '../render/beacons';
 import { withStacks } from './stackBoxes';
 import { BreakSystem } from './breaks';
 import { CastSystem } from './cast';
@@ -412,6 +413,8 @@ export class Game {
   readonly rig = new ChaseRig(VIEW_FOV);
   /** Beta stage 05: the walk on the wall tops while the story holds you up there. */
   private readonly topWalk = new TopWalk();
+  /** Beta 15c: the grey worlds' glowing cubes, seen far off from a top (spec §9.4; render/beacons). */
+  private readonly beacons = new Beacons();
   /**
    * The player's own figure (render/playerFigure), in the body picked: in the scene from the build, untransformed at the
    * world's origin, and shown only while third person draws with the camera out of the head (ChaseRig.bodyShown).
@@ -610,7 +613,7 @@ export class Game {
       });
       const storyProps = new StoryPropsView(this.view.scene); // the trap's light is in the scene from the first compile (Task 18)
       this.trail = new GuideTrail(); // the guide's prints: in the scene from the first compile, hidden until a path
-      this.view.scene.add(this.trail.root);
+      this.view.scene.add(this.trail.root, this.beacons.group); // beta 15c: the grey's cubes seen from a top, hidden till then
       // Your figure, from the first compile too (its face layer's program with it), untransformed at the world's origin:
       // its face is put by the head's world matrix. Its kit is heard before the people's (below), so the compile their
       // kit's landing asks for finds your body in the scene as well.
@@ -1908,6 +1911,7 @@ export class Game {
       this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, eyeOver(this.storySystem.rules(), this.eye) + liftOf(this.storySystem.rules()));
       this.view.followShadow(p.x, p.z);
     }
+    this.beacons.place(this.view.camera.position, look.far, !shot && !inGrey && this.storySystem.rules().top != null); // beta 15c: from a top
     // The yard's grass stands round you while the chase camera draws (and while a scene filmed as written eases out of
     // it), not round the camera 3 m behind you; round the camera itself in every other frame: first person, where it is
     // your eye, and a scene's own camera, which may be a cut-away far from you.

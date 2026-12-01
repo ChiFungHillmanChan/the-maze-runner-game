@@ -3388,7 +3388,7 @@ export const STACK_SHOWN = 12;
 export const STACK_BACK = 5;
 
 /** Off a wall's top for a view's undo: out of the save, which lets go of you (beats/climb), and back to the foot of Kit's route. */
-async function offTop(game: Game): Promise<void> {
+export async function offTop(game: Game): Promise<void> {
   game.story.climb.up = null;
   for (let i = 0; i < REACH_FRAMES && game.storySystem.rules().top != null; i++) await nextFrame();
   const foot = kitRoute().foot;

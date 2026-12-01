@@ -6,7 +6,7 @@ import type { Game } from '../game/Game';
 import { ringLookOf, type RingLook } from '../render/ringLooks';
 import { worldSpots } from '../story/worldSpots';
 import { pinkStretch } from '../story/worldEdits';
-import { jump } from './shots';
+import { climbOver, frames, jump, offTop } from './shots';
 
 // The world's shots (beta stage 08): each ring's look, a 03:00 hole, the pink stretch, the `// TODO` cell and a
 // door-tool door, first person by day (the hole at 03:00). Shot only when named (?only=world-...): never in the
@@ -14,6 +14,7 @@ import { jump } from './shots';
 
 export const WORLD_VIEWS = [
   'world-ring-stone', 'world-ring-missing', 'world-ring-checker', 'world-ring-white', 'world-hole', 'world-pink', 'world-todo', 'world-door',
+  'world-top-beacons',
 ] as const;
 export type WorldView = (typeof WORLD_VIEWS)[number];
 
@@ -117,6 +118,14 @@ export function worldViews(): Record<WorldView, View> {
       await jump(game, DAY);
       const t = worldSpots(game.world).todo;
       face(game, DAY, t.cell, t.side, 0.55);
+    },
+    // Beta 15c (spec §9.4): over the rim of Kit's route onto the top, looking north, where the grey's cubes glow far off.
+    'world-top-beacons': async (game) => {
+      await jump(game, DAY);
+      await climbOver(game);
+      Object.assign(game.player, { yaw: 0, pitch: 0.02 });
+      await frames(4);
+      return () => offTop(game);
     },
     'world-door': async (game) => {
       const w = walledAt(game, 20), doors = game.story.world.doors;
