@@ -377,6 +377,11 @@
     max-height: calc(100 * var(--vh) - 150px - var(--safe-top) - var(--safe-bottom));
   }
 
+  /* By touch the tap line stands under the web: the map leaves it its room, or the book scrolls it out of view. */
+  .menu-endings .book-touch .book-map {
+    max-height: calc(100 * var(--vh) - 150px - 1.6em - var(--safe-top) - var(--safe-bottom));
+  }
+
   /* The journal's pane on a phone: all the height under the HUD row (--map-h) less the page bar, the head and the tap
      line (beta 15b: --map is the Map tab's square, there less the zoom strips, and drew the web as a thumbnail). */
   .journal-endings .book-map {

@@ -184,5 +184,7 @@ test("the journal's book map on a phone: the web fills the pane under the page b
   // The page's touch class is its own: the touch layer's root is `.touch` (absolute over the whole screen).
   expect(css).not.toMatch(/\.book-page\.touch\b/);
   expect(rule('.book-tapname').display).toBe('none');
+  // The title's book scrolls: by touch its map leaves the tap line's room above Close, so the line is in view.
+  expect(rule('.menu-endings .book-touch .book-map', COMPACT)['max-height']).toBe('calc(100 * var(--vh) - 150px - 1.6em - var(--safe-top) - var(--safe-bottom))');
   expect(rule('.book-page.book-touch .book-tapname').display).toBe('block');
 });
