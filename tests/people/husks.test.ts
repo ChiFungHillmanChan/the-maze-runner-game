@@ -111,9 +111,17 @@ describe('homes', () => {
 });
 
 describe('who walks (beta §7.5, §7.6)', () => {
-  test('the ten on every night of a new run', () => {
+  test('the ten on every night of a new run, but the seventh', () => {
     expect(huskIdsOut(newPeople(), 1)).toEqual(range(10));
-    expect(huskIdsOut(newPeople(), 7, ['pell'])).toEqual(range(10));
+    expect(huskIdsOut(newPeople(), 6, ['pell'])).toEqual(range(10));
+  });
+
+  test('none walks on night 7: they stay in their beds in _cut/ (§7.4, §12.2; beta 15a)', () => {
+    const p = newPeople();
+    setFlag(p, 'dropped.pell', 3);
+    expect(huskIdsOut(p, 6, ['pell'])).toEqual([...range(10), 10]);
+    expect(huskIdsOut(p, 7, ['pell'])).toEqual([]);
+    expect(huskIdsOut(p, 8, ['pell'])).toEqual([]);
   });
 
   test('a person cut this run walks as NPC_11 from the night they were cut, not before', () => {

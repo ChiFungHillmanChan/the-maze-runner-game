@@ -1,4 +1,5 @@
 import { CONFIG } from '../config';
+import { RUN_DAYS } from '../core/hours';
 import { rngFor } from '../core/rng';
 import { SECTORS } from '../core/sectors';
 import type { World } from '../core/world';
@@ -159,9 +160,11 @@ export function huskHomes(world: Pick<World, 'burrows' | 'seed'>): number[] {
 
 /**
  * The Husks that walk on `day`'s night, in id order: the ten, and each person in `extra` cut by then (their
- * `dropped.` flag set on that day or before); none rescued (stage 07) or deleted (stage 10).
+ * `dropped.` flag set on that day or before); none rescued (stage 07) or deleted (stage 10). None on night 7 (RUN_DAYS)
+ * or later: they stay in their beds in `_cut/` while the dev empties it (§7.4, §12.2; story/cutBeds bedTime; beta 15a).
  */
 export function huskIdsOut(people: PeopleSave, day: number, extra: readonly NpcId[] = []): number[] {
+  if (day >= RUN_DAYS) return [];
   const flags = people.story.flags;
   const out: number[] = [];
   const walks = (o: HuskOwner): boolean => !hasFlag(people, rescuedFlag(o)) && !hasFlag(people, deletedFlag(o));
