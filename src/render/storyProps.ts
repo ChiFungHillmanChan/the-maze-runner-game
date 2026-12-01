@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONFIG } from '../config';
 import { WALL_FACE } from '../core/grid';
 import { hashKey, mulberry32 } from '../core/rng';
@@ -287,84 +288,135 @@ const partBattery = (): Part[] => [
 const ROOT_KEYS = ['root.0', 'root.1', 'root.2', 'root.3'] as const;
 type RootState = 'grown' | 'burnt';
 const isRootState = (s: string): s is RootState => s === 'grown' || s === 'burnt';
-/** A wall's roots: twelve strands over a patch of the face 3 m along it and 5 m up, from the floor. */
-const ROOT_STRANDS = 12;
+/**
+ * A wall's roots, over a patch of the face 3 m along it and 5 m up, from the floor: a wall of them (BG-9; twelve thin
+ * strands read as reeds with gaps to walk through). Twelve trunks stand shoulder to shoulder and close the patch to
+ * over your head, and six thinner strands lean across them.
+ */
+const ROOT_TRUNKS = 12;
+const ROOT_LEANERS = 6;
 const ROOT_PATCH = { w: 3, h: 5 } as const;
-/** A strand's thickness at its foot, as a diameter (0.06 to 0.16 m); it tapers to a quarter of that at its tip. */
-const ROOT_THICK = [0.06, 0.16] as const;
-const ROOT_TIP = 0.25;
-/** Segments along a strand, and sides round it: a three-sided tube, 30 triangles a strand, 360 a wall. */
+/** A strand's width at its foot: a trunk's (twelve of them are wider than the patch) and a leaner's. */
+const TRUNK_WIDE = [0.3, 0.4] as const;
+const LEANER_WIDE = [0.08, 0.16] as const;
+/** A trunk keeps near its place: its tip this far along the face from its foot at most, and its sway; a leaner goes where it likes. */
+const TRUNK_LEAN = 0.35;
+const TRUNK_SWAY = [0.04, 0.1] as const;
+/** A strand holds its width low down and narrows to this share of it at its tip, faster the higher it is. */
+const ROOT_TIP = 0.15;
+/** Its section: a triangle, its base on the face and its ridge out into the corridor, this deep for its width. */
+const ROOT_DEEP = 0.42;
+/** A leaner rides this far off the face at its foot, over the trunks, and half that at its tip. */
+const LEANER_OFF = 0.15;
+/**
+ * Segments along a strand, and the points round it: its ridge and its base's two corners. Its two faces toward the
+ * corridor are drawn and its base, against the stone, is not: 20 triangles a strand, 360 a wall, as twelve whole
+ * tubes were.
+ */
 const ROOT_SEGMENTS = 5;
-const ROOT_SIDES = 3;
-/** Burnt, each strand is cut to its lowest 0.6 m in two segments, charcoal, over a patch of soot on the face. */
+const ROOT_RING = 3;
+/** Burnt, each strand is cut to its lowest 0.6 m at most, in two segments, charcoal, over a patch of soot on the face. */
 export const ROOT_STUB = 0.6;
 const ROOT_STUB_SEGMENTS = 2;
+/** A stump's cut end is drawn in to this share of its width: burnt down to a point, not sawn off. */
+const ROOT_STUB_END = 0.3;
+/** The lowest a stump is burnt to, as a share of ROOT_STUB: they stand ragged, each at its own height (its strand's phase). */
+const ROOT_STUB_LEAST = 0.5;
 const ROOT_GREYS = [0xbab6ac, 0xa8a49b, 0xc9c5b9, 0x9c988e] as const;
 const ROOT_CHARS = [0x1c1814, 0x2b2521] as const;
-const SOOT = 0x221e1b;
+/**
+ * The soot a burnt wall keeps (BG-5): a stain on the stone, not a hole in it. A warm dark grey, off black (0x221e1b on
+ * the opaque material read as a black, hard-edged ten-sided hole in the lantern's light); thickest at its heart, nearly
+ * as thick out to a body ring SOOT_BODY of the way to its outline, and thinned to nothing on the outline, by each
+ * vertex's alpha. So the burnt wall wears the plain material's blended twin (sootMaterial), in its one draw.
+ */
+const SOOT = 0x403932;
+const SOOT_SIDES = 14;
+const SOOT_HEART = 0.85;
+const SOOT_BODY = 0.55;
+const SOOT_BODY_ALPHA = 0.7;
 /** How far the soot stands off the face, so it never fights the wall's own surface. */
 const SOOT_PROUD = 0.02;
 
-/** One strand: its foot and tip along the face, how high it climbs, its foot's radius, and its sway. */
+/** One strand: its foot and tip along the face, how high it climbs, its foot's width, its sway, and how far off the face it rides. */
 interface Strand {
   x0: number;
   x1: number;
   h: number;
-  r: number;
+  w: number;
   sway: number;
   phase: number;
+  off: number;
 }
 
-/** The strands of the wall `key`: the same twelve for the same key, every time (seeded by the key). */
+const between = (band: readonly [number, number], f: number): number => band[0] + (band[1] - band[0]) * f;
+
+/** The strands of the wall `key`: the same eighteen for the same key, every time (seeded by the key). The trunks first, then the leaners. */
 function strandsOf(key: string): Strand[] {
   const rnd = mulberry32(hashKey('roots', key));
   const half = ROOT_PATCH.w / 2;
-  return Array.from({ length: ROOT_STRANDS }, (_, i) => {
-    const x0 = -half + ((i + 0.5) * ROOT_PATCH.w) / ROOT_STRANDS + (rnd() - 0.5) * 0.2; // feet spread along the face
-    const across = i % 3 === 0; // every third leans across the others
-    const x1 = Math.min(half, Math.max(-half, x0 + (rnd() - 0.5) * (across ? 2.6 : 1)));
-    const h = i === 0 ? ROOT_PATCH.h : ROOT_PATCH.h * (0.5 + 0.5 * rnd()); // the tallest reaches the patch's top
-    const r = (ROOT_THICK[0] + (ROOT_THICK[1] - ROOT_THICK[0]) * rnd()) / 2;
-    return { x0, x1, h, r, sway: 0.06 + 0.14 * rnd(), phase: rnd() * Math.PI * 2 };
+  const keep = (x: number, w: number): number => Math.min(half - w / 2, Math.max(w / 2 - half, x)); // all of it on the patch
+  const trunks = Array.from({ length: ROOT_TRUNKS }, (_, i): Strand => {
+    const w = between(TRUNK_WIDE, rnd());
+    const x0 = keep(-half + ((i + 0.5) * ROOT_PATCH.w) / ROOT_TRUNKS + (rnd() - 0.5) * 0.06, w); // feet side by side along the face
+    const x1 = keep(x0 + (rnd() - 0.5) * TRUNK_LEAN, w);
+    const h = i === 0 ? ROOT_PATCH.h : ROOT_PATCH.h * (0.8 + 0.2 * rnd()); // the tallest reaches the patch's top
+    return { x0, x1, h, w, sway: between(TRUNK_SWAY, rnd()), phase: rnd() * Math.PI * 2, off: 0 };
   });
+  const leaners = Array.from({ length: ROOT_LEANERS }, (_, i): Strand => {
+    const w = between(LEANER_WIDE, rnd());
+    const x0 = keep(-half + ((i + 0.5) * ROOT_PATCH.w) / ROOT_LEANERS + (rnd() - 0.5) * 0.4, w);
+    const x1 = keep(x0 + (rnd() < 0.5 ? -1 : 1) * (0.7 + 0.8 * rnd()), w); // across the trunks, one way or the other
+    return { x0, x1, h: ROOT_PATCH.h * (0.55 + 0.4 * rnd()), w, sway: 0.06 + 0.14 * rnd(), phase: rnd() * Math.PI * 2, off: LEANER_OFF };
+  });
+  return [...trunks, ...leaners];
 }
 
-const strandRadius = (s: Strand, t: number): number => s.r * (1 - (1 - ROOT_TIP) * t);
+/** The strand's width at `t`: its foot's low down, narrowing to ROOT_TIP of it at its tip. */
+const strandWidth = (s: Strand, t: number): number => s.w * (1 - (1 - ROOT_TIP) * t * t * t);
 
-/** The strand's centre at `t` (0 its foot, just under the floor; 1 its tip): rising steadily, swaying along the face, bowed a little off it. */
+/** The middle of the strand's base at `t` (0 its foot, just under the floor; 1 its tip): rising steadily, swaying along the face, bowed a little off it. */
 function strandAt(s: Strand, t: number, out: THREE.Vector3): THREE.Vector3 {
-  const half = ROOT_PATCH.w / 2, e = t * t * (3 - 2 * t);
+  const reach = ROOT_PATCH.w / 2 - strandWidth(s, t) / 2, e = t * t * (3 - 2 * t);
   const x = s.x0 + (s.x1 - s.x0) * e + s.sway * Math.sin(s.phase + t * Math.PI * 2) * t;
-  return out.set(Math.min(half, Math.max(-half, x)), -0.02 + (s.h + 0.02) * t, strandRadius(s, t) + 0.03 * Math.sin(Math.PI * t));
+  return out.set(Math.min(reach, Math.max(-reach, x)), -0.02 + (s.h + 0.02) * t, 0.01 + s.off * (1 - t / 2) + 0.03 * Math.sin(Math.PI * t));
 }
+
+/** How high the strand's stump stands, burnt: ROOT_STUB at most, and its own share of it. */
+const stubHeight = (s: Strand): number => ROOT_STUB * (ROOT_STUB_LEAST + (1 - ROOT_STUB_LEAST) * (s.phase / (Math.PI * 2)));
 
 /** The `t` at which the strand reaches `y` (it rises steadily). */
 const strandTAt = (s: Strand, y: number): number => Math.min(1, (y + 0.02) / (s.h + 0.02));
 
-/** A tapered three-sided tube along the strand from its foot to `t1`, in `segments`, its normals out from the strand. */
-function strandGeometry(s: Strand, t1: number, segments: number): THREE.BufferGeometry {
+/**
+ * The strand from its foot to `t1`, in `segments`: a tapered ridge, its base on the face and its two faces out into
+ * the corridor, their normals out from it. `end` narrows it again toward `t1` (1 leaves it as it is): a burnt stump's
+ * cut end, drawn in to a third, where a whole strand has its own tip.
+ */
+function strandGeometry(s: Strand, t1: number, segments: number, end = 1): THREE.BufferGeometry {
   const pos: number[] = [], nrm: number[] = [], idx: number[] = [];
   const c = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
   const tan = new THREE.Vector3(), side = new THREE.Vector3(), out = new THREE.Vector3(), n = new THREE.Vector3();
   const face = new THREE.Vector3(0, 0, 1);
   for (let i = 0; i <= segments; i++) {
-    const t = (t1 * i) / segments, dt = t1 / segments / 2;
+    const f = i / segments, t = t1 * f, dt = t1 / segments / 2;
     strandAt(s, t, c);
     tan.subVectors(strandAt(s, Math.min(1, t + dt), a), strandAt(s, Math.max(0, t - dt), b)).normalize();
     side.crossVectors(face, tan).normalize(); // along the face, square to the strand
     out.crossVectors(tan, side).normalize(); // off the face, square to the strand
-    const r = strandRadius(s, t);
-    for (let k = 0; k < ROOT_SIDES; k++) {
-      const ang = (k / ROOT_SIDES) * Math.PI * 2;
-      n.copy(out).multiplyScalar(Math.cos(ang)).addScaledVector(side, Math.sin(ang));
-      pos.push(c.x + n.x * r, c.y + n.y * r, c.z + n.z * r);
+    const w = strandWidth(s, t) * (1 - (1 - end) * f * f), deep = w * ROOT_DEEP;
+    // The ridge, then the base's two corners. A corner's normal leans out along the face, as a round root's side would.
+    const ring: readonly (readonly [number, number])[] = [[deep, 0], [0, w / 2], [0, -w / 2]];
+    for (const [o, along] of ring) {
+      pos.push(c.x + out.x * o + side.x * along, c.y + out.y * o + side.y * along, c.z + out.z * o + side.z * along);
+      n.copy(out).multiplyScalar(along === 0 ? 1 : 0.35).addScaledVector(side, Math.sign(along)).normalize();
       nrm.push(n.x, n.y, n.z);
     }
   }
   for (let i = 0; i < segments; i++) {
-    for (let k = 0; k < ROOT_SIDES; k++) {
-      const p = i * ROOT_SIDES + k, q = i * ROOT_SIDES + ((k + 1) % ROOT_SIDES);
-      idx.push(p, q + ROOT_SIDES, q, p, p + ROOT_SIDES, q + ROOT_SIDES); // wound to face out, as its normals do
+    for (const k of [0, 2]) { // from the ridge to a corner and from the other corner to the ridge; not the base between the corners
+      const p = i * ROOT_RING + k, q = i * ROOT_RING + ((k + 1) % ROOT_RING);
+      idx.push(p, q + ROOT_RING, q, p, p + ROOT_RING, q + ROOT_RING); // wound to face out, as its normals do
     }
   }
   const g = new THREE.BufferGeometry();
@@ -374,30 +426,73 @@ function strandGeometry(s: Strand, t1: number, segments: number): THREE.BufferGe
   return g;
 }
 
-/** The soot a burnt wall keeps: a ragged ten-sided patch on the face over the stumps, seeded by the key. */
+/**
+ * The soot's patch on the face over the stumps, seeded by the key: a heart, a body ring and a ragged outline of
+ * SOOT_SIDES, each vertex with its colour and its alpha (position, normal, RGBA colour; non-indexed, wound to face the corridor).
+ */
 function sootGeometry(key: string): THREE.BufferGeometry {
   const rnd = mulberry32(hashKey('soot', key));
-  const sides = 10, cy = 1.5, pos: number[] = [0, cy, SOOT_PROUD], idx: number[] = [];
-  for (let k = 0; k < sides; k++) {
-    const a = (k / sides) * Math.PI * 2, f = 0.75 + 0.35 * rnd();
-    pos.push(Math.cos(a) * 1.45 * f, Math.max(0.05, cy + Math.sin(a) * 1.35 * f), SOOT_PROUD);
+  const cy = 1.5, c = new THREE.Color(SOOT);
+  const ring = (share: number, a: number, f: number): [number, number] =>
+    [Math.cos(a) * 1.45 * f * share, Math.max(0.05, cy + Math.sin(a) * 1.35 * f * share)];
+  const body: [number, number][] = [], outline: [number, number][] = [];
+  for (let k = 0; k < SOOT_SIDES; k++) {
+    const a = (k / SOOT_SIDES) * Math.PI * 2, f = 0.75 + 0.35 * rnd();
+    body.push(ring(SOOT_BODY, a, f));
+    outline.push(ring(1, a, f));
   }
-  for (let k = 0; k < sides; k++) idx.push(0, 1 + k, 1 + ((k + 1) % sides)); // counter-clockwise from the corridor
+  const pos: number[] = [], col: number[] = [];
+  const put = (p: readonly [number, number], alpha: number): void => {
+    pos.push(p[0], p[1], SOOT_PROUD);
+    col.push(c.r, c.g, c.b, alpha);
+  };
+  const heart: [number, number] = [0, cy];
+  for (let k = 0; k < SOOT_SIDES; k++) {
+    const n = (k + 1) % SOOT_SIDES; // counter-clockwise from the corridor
+    put(heart, SOOT_HEART); put(body[k], SOOT_BODY_ALPHA); put(body[n], SOOT_BODY_ALPHA);
+    put(body[k], SOOT_BODY_ALPHA); put(outline[k], 0); put(outline[n], 0);
+    put(body[k], SOOT_BODY_ALPHA); put(outline[n], 0); put(body[n], SOOT_BODY_ALPHA);
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array<number>((sides + 1) * 3).fill(0).map((_, i) => (i % 3 === 2 ? 1 : 0)), 3));
-  g.setIndex(idx);
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array<number>(pos.length).fill(0).map((_, i) => (i % 3 === 2 ? 1 : 0)), 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
   return g;
 }
 
-/** A root wall in `state`: its twelve strands grey-white and whole, or cut to stumps, charcoal, over soot. One geometry, one draw. */
-function rootsParts(key: string, state: RootState): Part[] {
-  const strands = strandsOf(key);
-  if (state === 'grown') return strands.map((s, i) => ({ geo: strandGeometry(s, 1, ROOT_SEGMENTS), color: ROOT_GREYS[i % ROOT_GREYS.length] }));
-  return [
-    { geo: sootGeometry(key), color: SOOT },
-    ...strands.map((s, i) => ({ geo: strandGeometry(s, strandTAt(s, ROOT_STUB), ROOT_STUB_SEGMENTS), color: ROOT_CHARS[i % ROOT_CHARS.length] })),
-  ];
+/** A grown root wall: its strands grey-white and whole. One geometry, one draw. */
+function rootsParts(key: string): Part[] {
+  return strandsOf(key).map((s, i) => ({ geo: strandGeometry(s, 1, ROOT_SEGMENTS), color: ROOT_GREYS[i % ROOT_GREYS.length] }));
+}
+
+/** A burnt root wall: its strands cut to stumps, charcoal and whole (alpha 1), over the soot. One geometry, one draw, RGBA colours. */
+function burntGeometry(key: string): THREE.BufferGeometry {
+  const stumps = mergeParts(strandsOf(key).map((s, i) => ({ geo: strandGeometry(s, strandTAt(s, stubHeight(s)), ROOT_STUB_SEGMENTS, ROOT_STUB_END), color: ROOT_CHARS[i % ROOT_CHARS.length] })));
+  const rgb = stumps.getAttribute('color'), rgba = new Float32Array(rgb.count * 4);
+  for (let i = 0; i < rgb.count; i++) rgba.set([rgb.getX(i), rgb.getY(i), rgb.getZ(i), 1], i * 4);
+  stumps.setAttribute('color', new THREE.BufferAttribute(rgba, 4));
+  const soot = sootGeometry(key), merged = mergeGeometries([soot, stumps]); // the soot first: drawn under the stumps
+  if (!merged) throw new Error('burntGeometry: the soot and the stumps do not share attributes');
+  soot.dispose();
+  stumps.dispose();
+  return merged;
+}
+
+/** The burnt wall's material: the plain one's twin (partsMaterial), blended by its vertices' alpha, both faces in one pass. */
+function sootMaterial(): THREE.MeshStandardMaterial {
+  const m = partsMaterial();
+  m.transparent = true;
+  m.forceSinglePass = true;
+  return m;
+}
+
+/** One triangle with a burnt wall's layout (position, normal, RGBA colour), for the warm to build the soot's program from. */
+function sootTwinGeometry(): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0.001, 0, 0, 0, 0.001, 0]), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(12).fill(1), 4));
+  return g;
 }
 
 /**
@@ -564,6 +659,12 @@ export class StoryPropsView {
    * build mid-scene. They wear `plain`, as the box does: a program the props shown from the start already built.
    */
   private readonly roots = new Map<string, Record<RootState, THREE.BufferGeometry>>();
+  /**
+   * A burnt wall's material (sootMaterial), and its hidden twin: in the scene from the first compile, so the program
+   * is built with the run's and a burn compiles nothing.
+   */
+  private readonly soot = sootMaterial();
+  private readonly sootWarm = new THREE.Mesh(sootTwinGeometry(), this.soot);
   /** The box's body and lid, built with the view. */
   private readonly boxBody = mergeParts(boxBodyParts());
   private readonly boxLid = mergeParts(boxLidParts());
@@ -573,6 +674,9 @@ export class StoryPropsView {
     this.burnLight.name = 'storyLight';
     scene.add(this.burnLight);
     scene.add(this.looks.warm);
+    this.sootWarm.name = 'storySootWarm';
+    this.sootWarm.visible = false;
+    scene.add(this.sootWarm);
     this.glowWarm.name = 'storyGlowWarm';
     for (const looks of [...Object.values(LOOKS), ...Object.values(DEEP_LOOKS)]) {
       for (const look of Object.values(looks)) {
@@ -671,7 +775,7 @@ export class StoryPropsView {
     this.shown.add(key);
     const e = this.entry(key, kind);
     e.body.geometry = geo;
-    e.body.material = this.plain;
+    e.body.material = kind === 'roots' && p.state === 'burnt' ? this.soot : this.plain; // burnt, its soot is blended (BG-5)
     e.body.position.set(0, 0, 0);
     if (e.lid) e.lid.rotation.x = p.state === 'open' ? -BOX_LID_OPEN : 0; // the front lifts and goes back over the hinge
     e.group.position.set(p.x, 0, p.z);
@@ -683,7 +787,7 @@ export class StoryPropsView {
   /** The root wall `key`'s geometry in `state`; both states are built together, once. */
   private rootGeometry(key: string, state: RootState): THREE.BufferGeometry {
     let g = this.roots.get(key);
-    if (!g) this.roots.set(key, (g = { grown: mergeParts(rootsParts(key, 'grown')), burnt: mergeParts(rootsParts(key, 'burnt')) }));
+    if (!g) this.roots.set(key, (g = { grown: mergeParts(rootsParts(key)), burnt: burntGeometry(key) }));
     return g[state];
   }
 
@@ -765,6 +869,9 @@ export class StoryPropsView {
     this.burnLight.dispose();
     this.looks.warm.removeFromParent();
     this.looks.dispose();
+    this.sootWarm.removeFromParent();
+    this.sootWarm.geometry.dispose();
+    this.soot.dispose();
     this.glowWarm.removeFromParent();
     this.fire.removeFromParent();
     for (const m of this.fire.children as THREE.Mesh[]) { // its own geometry and materials; the session's textures stay

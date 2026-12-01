@@ -142,7 +142,7 @@ export class StorySystem implements RunSystem {
     const { runnerSys, people, cutscene } = p;
     // An ending's movie goes ahead of any scene waiting: the ending is reached now, and ending 6's black is handed to
     // its movie alone (Game.afterLastBullet).
-    this.movies = new EndingMovies((c) => cutscene.play(c, true), () => p.book());
+    this.movies = new EndingMovies((c) => cutscene.play(c, true), () => p.book(), (n) => p.movieSeen?.(n));
     runnerSys.onSlam = (inBase) => this.queue({ kind: 'slam', inBase });
     runnerSys.onTestResult = (e) => this.queue({ kind: 'test', e });
     runnerSys.canOfferTest = () => offerTest(people.state.story.flags);

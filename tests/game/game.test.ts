@@ -5,7 +5,7 @@ import type { MusicFrame } from '../../src/audio/musicDirector';
 import { PieceLoader, armWhenReady } from '../../src/audio/musicLoader';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { loadBook, loadSlot, saveBook, saveSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
+import { ENDINGS_KEY, loadBook, loadSlot, saveBook, saveSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
 import { SECTOR_OF_CELL, isYard } from '../../src/core/sectors';
 import { sessionBook } from '../../src/game/endingsSession';
 import { Game, MUSIC_ARM_AFTER, type GameOptions } from '../../src/game/Game';
@@ -39,7 +39,7 @@ import { END_AFTER, SHOT_AFTER } from '../../src/game/lastBullet';
 import { BELOW_LIGHT } from '../../src/game/below';
 import { afterMovie } from '../../src/game/endingMovies';
 import { CLIMB_UP, GO_DOWN_ROOTS, OIL_OUT, SHOOT_HEART, burrowBeat } from '../../src/story/beats/burrow';
-import { CLIMB, CLIMB_DOWN, GRIP, KIT_CHALK, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
+import { CLIMB, CLIMB_DOWN, GRIP, KIT_CHALK, KIT_SLIP, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
 import { FOOT, ROUTE, TOP, kitWatch, lookAt, perchOf } from '../../src/story/climbRoute';
 import { OIL_SECONDS, burrowStart, heartSpot, isBelow, mouthAt, upSpot } from '../../src/story/burrow';
 import { GARDEN_SPOT, newDeep } from '../../src/story/deep';
@@ -1062,6 +1062,41 @@ describe("the guide's trail and the story's scenes (guide review I1)", () => {
     r.tick();
     expect(g.trail.root.visible).toBe(false);
     expect(told.mock.calls).toEqual([[false], [true], [false]]);
+  });
+
+  // BG-3: the lantern is the camera's own light, so left burning it travels with a scene's camera and lights whatever
+  // the film looks at (the maker's house cream in one ending and grey in another, a head bleached beside the heart).
+  test('the lantern lights no scene (BG-3): its light is off from a scene\'s first frame to its last, and back as it was on the first frame of play', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo(night(2, 30));
+    r.tick();
+    Object.assign(g.view, { placeCamera() {}, dimLights() {} });
+    vi.spyOn(g.cutscene, 'draw').mockImplementation(() => {});
+    const lit = vi.spyOn(g.view, 'setLantern');
+    const last = (): boolean => lit.mock.calls[lit.mock.calls.length - 1][0];
+    g.night.lanternOn = true;
+    r.tick();
+    expect(last()).toBe(true); // in play it burns
+    g.cutscene.play({ id: 'nameFlash' });
+    r.tick();
+    expect(g.cutscene.filming()).toBe(true);
+    expect(last()).toBe(false); // on the scene's first frame
+    let filmed = 0;
+    for (let i = 0; i < 3000 && g.cutscene.filming(); i++, filmed++) {
+      r.tick();
+      if (g.cutscene.filming()) expect(last()).toBe(false);
+    }
+    expect(filmed).toBeGreaterThan(1);
+    expect(g.night.lanternOn).toBe(true); // the player never put it out: only its light was held
+    r.tick();
+    expect(last()).toBe(true); // the first frame of play after it
+    // And a lantern that was out stays out after a scene.
+    g.night.lanternOn = false;
+    g.cutscene.play({ id: 'nameFlash' });
+    for (let i = 0; i < 3000 && (i === 0 || g.cutscene.filming()); i++) r.tick();
+    r.tick();
+    expect(last()).toBe(false);
   });
 });
 
@@ -4818,14 +4853,15 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
 
   describe('an ending is in the book the moment it is reached, whatever the player does next (spec 10.2)', () => {
     /** A run on the real Blackout whose endings go in the session's own book on `kv`, as main's do; `stored` reads it back from storage. */
-    const bookRig = (had: EndingsBook = {}) => {
-      const kv = memoryKv();
+    const bookRig = (had: EndingsBook = {}, kv = memoryKv()) => {
       saveBook(kv, had);
       const session = sessionBook(kv);
       const veil = realBlack();
       const cues: StoryCue[] = [];
       fakes.story.make = () => [{ id: 'cues', step: (_c, _i, out) => void out.push(...cues.splice(0)) } satisfies Beat];
-      const r = rig({ kv, hooks: { onEnding: (n, day) => session.record(n, day), book: () => session.get() } }), g = r.game;
+      const r = rig({
+        kv, hooks: { onEnding: (n, day) => session.record(n, day), book: () => session.get(), onMovieSeen: (n) => session.movieSeen(n) },
+      }), g = r.game;
       r.tick(0);
       r.tick();
       /** Quit to title, as the pause menu's button does (main closeRun): the run is stopped and disposed of where it stands. */
@@ -4878,6 +4914,96 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
         quit();
         expect(stored()[n], `ending ${n}`).toMatchObject({ times: 1 });
       }
+    });
+
+    describe('NG-2: the movie is owed until it has ended (spec 10.1.5: "The movie plays in full only the first time")', () => {
+      const SITE: SceneSite = { heart: heartSpot(), burrow: burrowStart() };
+      /** Ending `n` cued in a run on `kv`'s book, and stepped until its movie plays, or two seconds on. */
+      const reach = (n: 13 | 20, kv: ReturnType<typeof memoryKv>, had: EndingsBook = {}) => {
+        const c = bookRig(had, kv), p = c.g.player;
+        filmed(c.r);
+        // Each as its own beat cues it: 13 where the ground gave (beats/home), 20 at the heart.
+        c.cues.push({ kind: 'ending', n, site: n === 13 ? { site: { x: p.x, z: p.z, yaw: p.yaw }, burrow: burrowStart() } : SITE });
+        c.r.tick();
+        for (let i = 0; i < 20 && c.g.storySystem.movies.pending === n && c.g.cutscene.playingId !== `end${n}`; i++) c.r.tick(100);
+        return c;
+      };
+      /** A movie watched to its end, on the scene's own pause. */
+      const watched = (r: ReturnType<typeof rig>): void => {
+        r.control.pause = 'scene';
+        for (let i = 0; i < 600 && r.game.cutscene.filming(); i++) r.tick(100);
+        expect(r.game.cutscene.filming()).toBe(false);
+        r.control.pause = null;
+      };
+      const owed = (book: EndingsBook, n: EndingNo): boolean => book[n]?.movieOwed === true;
+
+      for (const n of [13, 20] as const) {
+        test(`ending ${n} the first time, the tab closed a second into its movie: reached again its movie plays, from its start and in full; once it has ended there is none`, () => {
+          const kv = memoryKv();
+          const first = reach(n, kv);
+          expect(first.g.cutscene.playingId).toBe(`end${n}`);
+          for (let i = 0; i < 10; i++) first.r.tick(100);
+          expect(first.g.cutscene.filming()).toBe(true);
+          first.quit(); // the tab closed, or killed: nothing more is written
+          expect([first.stored()[n]?.times, owed(first.stored(), n)]).toEqual([1, true]);
+
+          const again = reach(n, kv);
+          expect(again.g.cutscene.playingId).toBe(`end${n}`);
+          expect(again.g.cutscene.sceneTime()).toBeLessThan(0.2); // from its start
+          expect([again.stored()[n]?.times, owed(again.stored(), n)]).toEqual([2, true]); // counted, and owed until it ends
+          watched(again.r);
+          expect([again.stored()[n]?.times, owed(again.stored(), n), 'movieOwed' in again.stored()[n]!]).toEqual([2, false, false]);
+          for (let i = 0; i < 80 && again.r.deaths.length === 0 && again.r.ended.length === 0; i++) again.r.tick(100);
+          // Reached and movie seen are two things: the ending goes on as one reached before does, on the end screen
+          // (20) or with the reload (13), and its card is the short one.
+          expect([...again.r.ended.map((e) => e.first), ...again.r.deathEndings.map((e) => e?.first)]).toEqual([false]);
+          again.g.stop();
+
+          const third = reach(n, kv);
+          expect([third.g.storySystem.movies.pending, third.g.cutscene.playingId, third.stored()[n]]).toEqual([null, null, { firstDay: first.stored()[n]!.firstDay, times: 3 }]);
+          third.g.stop();
+        });
+      }
+
+      test('a first movie skipped is seen, as one watched is: Esc held ends it, and the book owes nothing', () => {
+        const kv = memoryKv();
+        const { r, g, stored } = reach(13, kv);
+        expect([g.cutscene.playingId, owed(stored(), 13)]).toEqual(['end13', true]);
+        r.control.pause = 'scene';
+        for (let held = 0; held < 100 && g.cutscene.filming(); held++) {
+          r.input.next = { skipHeld: true };
+          r.tick(100);
+        }
+        expect(g.cutscene.filming()).toBe(false);
+        expect(stored()[13]).toEqual({ firstDay: stored()[13]!.firstDay, times: 1 });
+        g.stop();
+        const next = reach(13, kv);
+        expect([next.g.storySystem.movies.pending, next.g.cutscene.playingId]).toEqual([null, null]);
+        next.g.stop();
+      });
+
+      test('an old book, from before the flag: its endings have had their movies, and are stored as they always were', () => {
+        const kv = memoryKv();
+        kv.setItem(ENDINGS_KEY, JSON.stringify({ 13: { firstDay: 4, times: 1 }, 20: { firstDay: 9, times: 2 } }));
+        const { r, g, stored } = reach(13, kv);
+        expect([g.storySystem.movies.pending, g.cutscene.playingId]).toEqual([null, null]);
+        expect(stored()).toEqual({ 13: { firstDay: 4, times: 2 }, 20: { firstDay: 9, times: 2 } });
+        for (let i = 0; i < 80 && r.deaths.length === 0; i++) r.tick(100);
+        expect(r.deathEndings.map((e) => e?.first)).toEqual([false]); // the short card
+        expect(JSON.parse(kv.getItem(ENDINGS_KEY)!)).toEqual({ 13: { firstDay: 4, times: 2 }, 20: { firstDay: 9, times: 2 } });
+      });
+
+      test("the last bullet's movie given up unplayed (it could not be placed) is still owed: the ending goes on, and the movie is for the next time", () => {
+        const kv = memoryKv();
+        const { r, g, cues, stored } = bookRig({}, kv);
+        filmed(r);
+        vi.spyOn(g.cutscene, 'startNext').mockImplementation(() => {}); // held back: it never starts
+        cues.push({ kind: 'lastBullet' });
+        r.tick();
+        for (let i = 0; i < 80 && r.ended.length === 0; i++) r.tick(100);
+        expect(r.ended.map((e) => e.endingNo)).toEqual([6]);
+        expect([stored()[6]?.times, stored()[6]?.movieOwed]).toEqual([1, true]);
+      });
     });
 
     test("an ending that waits for the story's cut to lift (the gun line's last bullet into Ivo: cut, then ending 9) is in the book while it waits", () => {
@@ -5135,8 +5261,8 @@ describe("ending 14's climb (A1, spec 10.3: 'The climb itself is a short playabl
   const WALKING = CONFIG.PLAYER.eye;
 
   /** A day of a run whose one beat is the climb's, with Kit's memory back, the player at her spot; every eye height drawn is kept. */
-  const climbRig = (over: Parameters<typeof rig>[0] = {}) => {
-    fakes.story.make = () => [climbBeat()];
+  const climbRig = (over: Parameters<typeof rig>[0] = {}, others: Beat[] = []) => {
+    fakes.story.make = () => [climbBeat(), ...others];
     const r = rig(over), g = r.game;
     filmed(r);
     setFlag(g.people, mission(memoryId('kit')), 1);
@@ -5227,6 +5353,52 @@ describe("ending 14's climb (A1, spec 10.3: 'The climb itself is a short playabl
     expect([r.deathEndings, r.deaths]).toEqual([[{ n: 14, first: true }], [g.lastSave]]);
   });
 
+  test('NG-1: after a reach the look is where it was, and nothing is offered; a Use there, on the wrong mark, is heard by the story, which keeps your place and takes two seconds of grip; the mark to reach for is the lit one', () => {
+    const { r, g, b, press, meter, look, up, eye } = climbRig();
+    const say = vi.spyOn(g.cutscene, 'say');
+    const lit = (): string => g.storySystem.props().find((p) => p.id === 'route')!.state;
+    expect(lit()).toBe('chalked');
+    press();
+    up(0, 2);
+    for (let i = 0; i < 12; i++) r.tick(100); // hanging at mark 2, the look still where it reached from
+    expect([r.ui.use, lit()]).toEqual([null, 'next3']);
+    expect(eye()).toBeCloseTo(WALKING + perchOf(2).y, 6);
+    const grip = meter()!.value;
+    say.mockClear();
+    press(); // E, or a tap, with nothing offered: the look rests on the mark two up
+    r.tick(100);
+    expect(say.mock.calls).toEqual([['kit', KIT_SLIP]]);
+    expect(meter()!.value).toBeLessThan(grip - ROUTE.fumble / ROUTE.grip + 1e-9);
+    expect(meter()!.value).toBeGreaterThan(grip - (ROUTE.fumble + 0.5) / ROUTE.grip);
+    for (let i = 0; i < 12; i++) r.tick(100);
+    expect([g.storySystem.rules().perch, b.active, r.ui.use]).toEqual([perchOf(2), false, null]); // no slide: where you were
+    expect(eye()).toBeCloseTo(WALKING + perchOf(2).y, 6);
+    // The look on the bare wall: a Use is nothing, and Kit says nothing.
+    Object.assign(g.player, { yaw: 0, pitch: 0 });
+    r.tick(100);
+    say.mockClear();
+    press();
+    r.tick(100);
+    expect(say).not.toHaveBeenCalled();
+    // Under the journal the world is covered: no Use reaches the wall.
+    look(2, 4);
+    r.ui.journal.isOpen = true;
+    press();
+    r.tick(100);
+    expect(say).not.toHaveBeenCalled();
+    r.ui.journal.isOpen = false;
+    // A thumb's look gets the wider aim for the lit mark: 20 degrees off it is a Reach on a phone and nothing with a mouse.
+    const next = lookAt(2, 3);
+    Object.assign(g.player, { yaw: next.yaw, pitch: next.pitch - 0.35 });
+    r.tick(100);
+    r.tick(100);
+    expect(r.ui.use).toBeNull();
+    r.control.touch = true;
+    r.tick(100);
+    r.tick(100);
+    expect(r.ui.use).toEqual({ kind: 'story', use: 'wallReach', ...REACH_FOR });
+  });
+
   test('a grip run out is a fall, not a death: the story\'s cut, the ground at the foot with the eye a walker\'s again, and nothing saved, caught or ended', () => {
     const { r, g, b, press, meter, up, eye } = climbRig();
     const start = vi.spyOn(b, 'start'), written = r.writes(), caught = g.run.caught;
@@ -5235,8 +5407,8 @@ describe("ending 14's climb (A1, spec 10.3: 'The climb itself is a short playabl
     for (let i = 0; i < 12; i++) r.tick(100);
     expect(eye()).toBeCloseTo(WALKING + perchOf(2).y, 6);
     for (let i = 0; i < 260 && !b.active; i++) r.tick(100); // hanging there until the arms give
-    expect(start.mock.calls).toEqual([[0.12, expect.any(Function), null]]); // the story's cut: CUT_FADE, no title
-    expect([g.player.x, g.player.z, g.storySystem.rules().perch]).toEqual([site.x, site.z, undefined]);
+    expect(start.mock.calls).toEqual([[0, expect.any(Function), null]]); // the story's cut, black at once (NG-3), no title
+    expect([g.player.x, g.player.z, g.player.pitch, g.storySystem.rules().perch]).toEqual([site.x, site.z, 0, undefined]);
     b.finish();
     r.tick(100);
     expect([eye(), meter(), r.ui.use]).toEqual([WALKING, null, null]); // on the ground, winded: the route is shut for a breath
@@ -5248,6 +5420,63 @@ describe("ending 14's climb (A1, spec 10.3: 'The climb itself is a short playabl
       r.tick(100);
     }
     expect(g.player.z).toBeGreaterThan(site.z + 1);
+  });
+
+  test("NG-4: put somewhere else by another beat while on the wall, you are back on the perch at the next step and the climb goes on: the game holds you there before the story steps, which is why the route has no check for being moved away", () => {
+    const cues: StoryCue[] = [];
+    const other: Beat = { id: 'other', step: (_c, _i, out) => void out.push(...cues.splice(0)) };
+    const { r, g, press, up, meter, eye } = climbRig({}, [other]);
+    press();
+    up(0, 2);
+    for (let i = 0; i < 12; i++) r.tick(100);
+    const grip = meter()!.value;
+    cues.push({ kind: 'place', spot: { x: site.x + 20, z: site.z + 30, yaw: 1 } });
+    r.tick(100);
+    expect([g.player.x, g.player.z]).toEqual([site.x + 20, site.z + 30]); // the cue's own step
+    r.tick(100);
+    expect([g.player.x, g.player.z, g.storySystem.rules().perch]).toEqual([site.x, site.z, perchOf(2)]); // and the perch has you again
+    expect(eye()).toBeCloseTo(WALKING + perchOf(2).y, 6);
+    expect(meter()!.value).toBeCloseTo(grip - 0.2 / ROUTE.grip, 6); // the climb never stopped: the grip ran on through both steps
+    expect([r.endings, r.deaths, r.ui.blackout.active]).toEqual([[], [], false]);
+    up(2, 3);
+    for (let i = 0; i < 12; i++) r.tick(100);
+    expect(eye()).toBeCloseTo(WALKING + perchOf(3).y, 6);
+  });
+
+  test('NG-3: a fall, and dusk, are under the black from their first frame: the drop to the ground is never on show, and you land at the foot looking level', () => {
+    for (const how of ['fall', 'dusk'] as const) {
+      const veil = { level: 0, set(v: number): void { this.level = v; }, caption(): void {} };
+      fakes.black.make = () => new RealBlackout(veil);
+      const { r, g, press, up, eye } = climbRig();
+      const b = r.ui.blackout as unknown as RealBlackout;
+      /** Each frame drawn: how high the eye is, and how black the veil over it. */
+      const shown: { eye: number; veil: number }[] = [];
+      const draw = r.renderer.render;
+      r.renderer.render = () => {
+        draw();
+        shown.push({ eye: eye(), veil: veil.level });
+      };
+      press();
+      up(0, 2);
+      for (let i = 0; i < 12; i++) r.tick(100);
+      expect([eye(), b.active], how).toEqual([WALKING + perchOf(2).y, false]);
+      expect(g.player.pitch, how).toBeGreaterThan(0.5); // the look is up the wall
+      shown.length = 0;
+      if (how === 'dusk') g.clock.jumpTo({ day: 3, phase: 'dusk', t: 1 });
+      for (let i = 0; i < 260 && !b.active; i++) r.tick(100); // hanging until the arms give, or the one step dusk takes
+      expect(b.active, how).toBe(true);
+      // The frame the fall is in: the eye is on the ground already, and it is drawn under a veil that is fully black.
+      expect(shown.at(-1), how).toEqual({ eye: WALKING, veil: 1 });
+      // Until the black lifts, no frame shows the ground through a veil part-way up; when it lifts you are at the foot, level.
+      const fell = shown.length - 1;
+      for (let i = 0; i < 40 && veil.level === 1; i++) r.tick(1000 / 60);
+      for (const f of shown.slice(fell, -1)) expect(f, how).toEqual({ eye: WALKING, veil: 1 });
+      expect(shown.slice(0, fell).every((f) => f.veil === 0 && f.eye > WALKING + 1), how).toBe(true); // and none before it
+      expect([g.player.x, g.player.z, g.player.yaw, g.player.pitch], how).toEqual([site.x, site.z, site.yaw, 0]);
+      for (let i = 0; i < 200 && b.active; i++) r.tick(1000 / 60);
+      expect([b.active, veil.level, eye()], how).toEqual([false, 0, WALKING]);
+      g.stop();
+    }
   });
 
   test('dusk on the wall puts you at the foot, and from the truck\'s seat there is no way onto it', () => {

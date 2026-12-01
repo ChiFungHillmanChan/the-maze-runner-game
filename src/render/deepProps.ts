@@ -3,7 +3,7 @@ import { CONFIG } from '../config';
 import { hashKey, mulberry32 } from '../core/rng';
 import { WALL_LENGTH } from '../core/wallBoxes';
 import { BURROW_WALL_H, burrowCells, burrowWalls } from '../story/burrow';
-import { perchOf, routeMarks } from '../story/climbRoute';
+import { TOP, perchOf, routeMarks } from '../story/climbRoute';
 import { climbSite } from '../story/deepSites';
 import { gardenPlan } from '../story/garden';
 import { CAP_H, CAP_W } from './maze/shapes';
@@ -319,16 +319,22 @@ function houseParts(state: HouseState): Part[] {
     part(box(0.4, 0.55, 0.2), FIGURE, [DOOR.x, floor + 1.175, z]),
     part(box(0.09, 0.55, 0.12), FIGURE, [DOOR.x - 0.245, floor + 1.15, z]),
     part(box(0.09, 0.55, 0.12), FIGURE, [DOOR.x + 0.245, floor + 1.15, z]),
-    part(ball(0.115), FIGURE, [DOOR.x, floor + 1.58, z]),
+    // Her head on a neck let into her shoulders (their top is at 1.45 m) and into her head (BG-6): its foot stood 1.5 cm
+    // over them, with the lit doorway showing under it.
+    part(box(0.11, 0.1, 0.1), FIGURE, [DOOR.x, floor + 1.47, z]),
+    part(ball(0.115), FIGURE, [DOOR.x, floor + 1.585, z]),
   );
   return parts;
 }
 
 // ---- the garden ----
 
+// The garden's greens and its gravel are set far apart (BG-7): the eye is 42 m up, and that much air washes about four
+// tenths of every colour out. Hedges on a lawn in a meadow were three greens that came out as one.
 const MEADOW = 0x5d8a48;
 const LAWN = 0x79a556;
-const HEDGE = 0x2c5a2a;
+const HEDGE = 0x18501e;
+const GRAVEL = 0xe6dab8;
 const EARTH = 0x5a3d28;
 const BLOOMS = [0xd9706a, 0xe8c85a, 0xf2efe2, 0xb07acc] as const;
 const BARK = 0x4a3826;
@@ -339,17 +345,30 @@ const BED_H = 0.25;
 /** The meadow the garden lies in: wide enough to fill the top view from 42 m on a wide screen. */
 const MEADOW_SIZE = 160;
 const BLOOM_GAP = 0.65;
+/** The mown verge round the outer hedge, and the ground's layers: each 3 cm over the one under it, so none shimmers. */
+const VERGE = 3;
+const LAYER = 0.03;
+
+/** A slab of ground `w` by `d` about (x, z), its top `layer` layers from the walks' (0): -2 the meadow, -1 the verge, 1 the court. */
+const ground = (w: number, d: number, color: number, layer: number, x = 0, z = 0): Part => part(box(w, 0.2, d), color, [x, layer * LAYER - 0.1, z]);
 
 /**
- * The garden from above, drawn from story/garden's plan: a lawn in a wide meadow, the hedges 2 m high, the beds low and in
- * flower, two stone posts at the gate, and the tree at the centre. Seen only from the wall's top, by day (ending 14).
+ * The garden from above, drawn from story/garden's plan: a hedge maze on pale gravel walks, the hedges 2 m high and dark,
+ * the beds low and in flower, a lawn court round the tree at its heart, two stone posts at the gate and a path out from
+ * it, and a mown verge round it all in a wide meadow. Seen only from the wall's top, by day (ending 14).
  */
 function gardenParts(): Part[] {
   const g = gardenPlan();
   const rnd = mulberry32(hashKey('garden'));
+  // The court is the square inside the innermost hedge: as far from the centre as the nearest hedge's near face.
+  const court = 2 * Math.min(...g.hedges.map((h) => Math.max(h.x0, -h.x1, h.z0, -h.z1)));
+  const edge = g.size / 2, out = MEADOW_SIZE / 2 - edge;
   const parts: Part[] = [
-    part(box(MEADOW_SIZE, 0.2, MEADOW_SIZE), MEADOW, [0, -0.15, 0]),
-    part(box(g.size, 0.2, g.size), LAWN, [0, -0.1, 0]),
+    ground(MEADOW_SIZE, MEADOW_SIZE, MEADOW, -2),
+    ground(g.size + 2 * VERGE, g.size + 2 * VERGE, LAWN, -1),
+    ground(g.size, g.size, GRAVEL, 0),
+    ground(court + 0.2, court + 0.2, LAWN, 1), // its edge let into the hedge's foot, not in the plane of its face
+    ground(g.gate.x1 - g.gate.x0, out, GRAVEL, 0, (g.gate.x0 + g.gate.x1) / 2, edge + out / 2),
   ];
   for (const h of g.hedges) parts.push(part(box(h.x1 - h.x0, HEDGE_H, h.z1 - h.z0), HEDGE, [(h.x0 + h.x1) / 2, HEDGE_H / 2, (h.z0 + h.z1) / 2]));
   for (const b of g.beds) {
@@ -410,6 +429,14 @@ const SHELF_STONE = 0x6e685e;
 /** A hold: a block jutting `out` from what it is on, in a rubbed patch of chalk that reads from the ground. */
 const HOLD = { w: 0.34, h: 0.1, out: 0.14 } as const;
 const RUB = { w: 0.5, h: 0.3, out: 0.03 } as const;
+/**
+ * The lit mark (NG-1), the one to reach for next: its hold and its rub larger, prouder and whiter than the rest, so two
+ * marks near the look are never taken for each other. The rim's rub is as high as the coping's face lets it be, and wider.
+ */
+const CHALK_LIT = 0xfffdf2;
+const HOLD_LIT = { w: 0.52, h: 0.14, out: 0.2 } as const;
+const RUB_LIT = { w: 0.95, h: 0.62, out: 0.05 } as const;
+const RUB_LIT_RIM = { w: 1.2, h: CAP_H - 0.06, out: 0.05 } as const;
 /** A ledge: a stone shelf on the route's line, its top where you stand to rest. */
 const SHELF = { w: 0.7, h: 0.14, out: 0.5 } as const;
 /** Every part is let this far into the stone, so no face of it lies in the wall's plane (it would shimmer). */
@@ -422,16 +449,21 @@ const onFace = (w: number, h: number, out: number, color: number, x: number, y: 
   part(box(w, h, out + LET_IN), color, [x, y, face + (out - LET_IN) / 2]);
 
 /**
- * Kit's route (story/climbRoute): a chalked hold at each mark and at the rim, and a shelf under each ledge's perch.
- * Its frame: the origin on the ground under the route's line, at the wall's face, +z out into the yard (yaw 0 on the
- * north wall). Two boxes a mark and two a ledge: 28 boxes, 336 triangles, in one draw that casts no shadow.
+ * Kit's route (story/climbRoute): a chalked hold at each mark and at the rim, and a shelf under each ledge's perch,
+ * with mark `lit` the lit one (none when it is no mark's number). Its frame: the origin on the ground under the route's
+ * line, at the wall's face, +z out into the yard (yaw 0 on the north wall). Two boxes a mark and two a ledge: 28
+ * boxes, 336 triangles, in one draw that casts no shadow, whichever mark is lit.
  */
-function routeParts(): Part[] {
+function routeParts(lit: number): Part[] {
   const site = climbSite(), marks = routeMarks(), parts: Part[] = [];
   marks.forEach((m, i) => {
     const rim = i === marks.length - 1, x = m.x - site.x;
     const y = rim ? CONFIG.WALL_H - CAP_H / 2 : m.y, face = rim ? COPING_OUT : 0;
-    parts.push(onFace(RUB.w, RUB.h, RUB.out, CHALK_RUB, x, y, face), onFace(HOLD.w, HOLD.h, HOLD.out, CHALK, x, y, face));
+    const rub = i !== lit ? RUB : rim ? RUB_LIT_RIM : RUB_LIT, hold = i === lit ? HOLD_LIT : HOLD;
+    parts.push(
+      onFace(rub.w, rub.h, rub.out, i === lit ? CHALK : CHALK_RUB, x, y, face),
+      onFace(hold.w, hold.h, hold.out, i === lit ? CHALK_LIT : CHALK, x, y, face),
+    );
     if (!m.ledge) return;
     const top = perchOf(i).y;
     parts.push(
@@ -458,5 +490,10 @@ export const DEEP_LOOKS: Record<DeepKind, Record<string, Look>> = {
   },
   garden: { '*': { parts: gardenParts, shadow: false } },
   sap: { weeping: { parts: sapParts, glow: SAP_GLOW } },
-  route: { chalked: { parts: routeParts, shadow: false } },
+  // The route as Kit chalked it, and with each mark after the first lit in turn (`next1` to the rim's): the mesh is
+  // the same one, its geometry changed for another as big, each built the first time it is shown.
+  route: Object.fromEntries([
+    ['chalked', { parts: () => routeParts(-1), shadow: false }],
+    ...Array.from({ length: TOP }, (_, i): [string, Look] => [`next${i + 1}`, { parts: () => routeParts(i + 1), shadow: false }]),
+  ]),
 };

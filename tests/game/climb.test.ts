@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { holdOnWall, wallTarget, withoutClimb } from '../../src/game/climb';
+import { MISSED_REACH, holdOnWall, wallTarget, withoutClimb } from '../../src/game/climb';
 import type { Interaction, UseAnchor } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
 import type { StoryUseKind } from '../../src/story/beat';
@@ -19,10 +19,14 @@ test('held on the wall: on the perch and upright, with the look left alone', () 
 });
 
 test("on the wall Use is the route's own offer and nothing else: not Kit at the foot, not the truck, not the route's start", () => {
-  for (const use of ['wallReach', 'wallStray', 'wallDown'] as const) {
+  for (const use of ['wallReach', 'wallDown'] as const) {
     const offer = story(use, 9);
     expect(wallTarget([talk, truck, story('climbWall'), offer, story('openBox')])).toBe(offer.target);
   }
+  // NG-1: a reach for a wrong mark is never an offer, whoever names one.
+  expect(wallTarget([talk, story('wallStray', 9)])).toBeNull();
+  // A Use with nothing offered is what the story hears as a missed reach: it has no words, for it is never shown.
+  expect(MISSED_REACH).toEqual({ kind: 'story', use: 'wallStray', prompt: '', verb: '' });
   expect(wallTarget([talk, truck, story('climbWall'), story('openBox')])).toBeNull(); // the look on no mark: nothing to press
   expect(wallTarget([])).toBeNull();
 });

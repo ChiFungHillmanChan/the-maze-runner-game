@@ -1017,6 +1017,19 @@ describe('the endings book in storage, Export and Import (spec 10.2)', () => {
     expect('book' in JSON.parse(exportText(data, []))).toBe(false);
   });
 
+  test('NG-2: Export and Import carry a movie still owed, and storage keeps it under the same key', () => {
+    const book = { 20: { firstDay: 9, times: 1, movieOwed: true as const }, 10: { firstDay: 3, times: 2 } };
+    expect(JSON.parse(exportText(data, [], book)).book).toEqual(book);
+    expect(importSave(exportText(data, [], book))?.book).toEqual(book);
+    const kv = mem();
+    expect(saveBook(kv, book)).toBe(true);
+    expect(loadBook(kv)).toEqual(book);
+    expect(JSON.parse(kv.getItem('shiftwall.endings.v1')!)).toEqual(book);
+    // A book stored before the flag reads as it always did: nothing owed.
+    kv.setItem('shiftwall.endings.v1', JSON.stringify({ 20: { firstDay: 9, times: 1 } }));
+    expect(loadBook(kv)).toEqual({ 20: { firstDay: 9, times: 1 } });
+  });
+
   test('Import: no book is null, a damaged book is empty, a good one reads as readBook reads it (Review Focus 3)', () => {
     const file = JSON.parse(exportText(data, [])) as Record<string, unknown>;
     expect(importSave(JSON.stringify(file))).toEqual({ save: data, marks: [], book: null });

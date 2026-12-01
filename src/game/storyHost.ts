@@ -86,10 +86,12 @@ export interface StoryParts {
   husks?(stand: readonly HuskStand[]): void;
   /** One stood Husk sinks (NightFlow.stand(id, null)). */
   huskDown?(id: number): void;
-  /** A short cut to black: a person shot at the exit is never shown falling (spec 10.6). */
-  cut?(): void;
+  /** A short cut to black: a person shot at the exit is never shown falling (spec 10.6). `atOnce`: black from this frame (NG-3). */
+  cut?(atOnce?: boolean): void;
   /** `who`'s Husk was shot at the exit: the session keeps it in the endings book (GameHooks), for the journal's People tab. */
   freed?(who: HuskOwner): void;
+  /** Ending `n`'s movie ended, watched or skipped (NG-2): the session's book owes it no longer (GameHooks.onMovieSeen). */
+  movieSeen?(n: EndingNo): void;
   /** The box's keypad (stage 7): the story system opens it on a `keypad` cue, and hears it close as a `keyed` input. */
   keypad?: KeypadOpener;
   /** Ending 6, never shown: black, one shot, the end screen (Game.lastBullet). */
@@ -109,6 +111,7 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
   const cell = worldToCell(x, z);
   const player = {
     x, z, yaw, pitch, cell, crouched, sprinting: noisy, hidden: p.night.hiddenIn >= 0, inBase: cell >= 0 && isYard(cell), lantern: p.night.lanternOn,
+    coarse: p.touch(),
   };
   const poses = p.people.poses;
   let cover: ReturnType<typeof coverOf> | null = null;
@@ -156,6 +159,7 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
       return;
     case 'place':
       Object.assign(p.player, { x: cue.spot.x, z: cue.spot.z, yaw: cue.spot.yaw });
+      if (cue.level) p.player.pitch = 0;
       return;
     case 'page':
       p.takePage(cue.page, null);
@@ -191,7 +195,8 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
       p.huskDown?.(cue.id);
       return;
     case 'cut':
-      p.cut?.();
+      if (cue.atOnce) p.cut?.(true);
+      else p.cut?.();
       return;
     case 'freed':
       p.freed?.(cue.who);

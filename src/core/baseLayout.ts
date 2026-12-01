@@ -1,6 +1,6 @@
 import { CONFIG } from '../config';
 import type { Dir } from './grid';
-import { rngFor } from './rng';
+import { hashKey, mulberry32, rngFor } from './rng';
 
 // The base (spec §5.3): what stands in it and where, in world metres from its centre, where the cage hatch is. North is
 // -z. render/base.ts builds it; game/collision.ts collides with BASE_SOLIDS. The layout is the same in every world.
@@ -191,6 +191,18 @@ export function placeTrees(): Tree[] {
 }
 
 export const TREES: readonly Tree[] = placeTrees();
+
+export type TreeKind = 'pine' | 'broadleaf';
+/** Tree `i`'s kind, seeded by its index: about half each. render/base/trees draws it; what must be seen keeps clear of the pines. */
+export function treeKind(i: number): TreeKind {
+  return mulberry32(hashKey('treeKind', i))() < 0.5 ? 'pine' : 'broadleaf';
+}
+/**
+ * How far a pine's boughs reach from its trunk's middle, in metres for each metre of its trunk's radius, the wind's
+ * sway in it: they hang to the ground, so what stands under them is not seen. A broadleaf's leaves are overhead. Both
+ * are pinned to the trees as drawn (tests/render/base/trees).
+ */
+export const PINE_REACH = 16.5;
 
 /**
  * Everything solid in the base, in BASE_PROPS order: each solid prop's footprint and the shelter's walls, then each

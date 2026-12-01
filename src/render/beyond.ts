@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
-import { SIDE_UNIT, cellCenter } from '../core/grid';
+import { N, SIDE_UNIT, cellCenter } from '../core/grid';
 import type { ExitPlacement } from '../core/placements';
 import { STAND } from '../story/exitStand';
 import { DISPLAY_GAIN } from './gfx/unlit';
@@ -14,11 +14,25 @@ import { slopeMaterial } from './cutscene/slopeLook';
 // The slope and the sun lie outside the maze, so nothing of them can show through a wall or stand in a corridor. The sky
 // is a whole dome round the door, a backdrop drawn first that never writes depth, so every wall and floor covers it.
 
-/** The slope: this wide across the wall, this long out from it, in this many quads each way. */
-const SLOPE_WIDTH = 160;
-const SLOPE_LENGTH = 80;
-const SLOPE_COLS = 32;
-const SLOPE_ROWS = 24;
+/**
+ * The slope: this wide across the wall, this long out from it, in this many quads each way (5 m by 3 1/3 m). It was
+ * 160 m by 80 m, and its own edge showed from beside the maker's house (BG-4): the lattice is the same under the old
+ * ground, with more of it on the three outer sides.
+ */
+const SLOPE_WIDTH = 240;
+const SLOPE_LENGTH = 120;
+const SLOPE_COLS = 48;
+const SLOPE_ROWS = 36;
+/** The ground as it was first laid: its grass keeps its patches (the scatter's columns) and its far tint (all of it by TINT_LENGTH). */
+const FIRST_COLS = 32;
+const TINT_LENGTH = 80;
+/**
+ * The dawn's haze takes the far ground (BG-4): none of it within HAZE_FROM m of the door, all of it from HAZE_FULL m,
+ * short of every outer edge, so the slope has no edge to see. The colour is the sky's own at and under the horizon
+ * (HAZE), mixed in by the slope's material (cutscene/slopeLook) from each vertex's share.
+ */
+export const HAZE_FROM = 40;
+export const HAZE_FULL = 110;
 /** How steeply it falls (m per m), the rolls laid over the fall (height and wavelengths, m), and how far past the landing they build up. */
 const FALL = 0.1;
 const ROLL_HEIGHT = 0.6;
@@ -73,30 +87,69 @@ export function slopeHeight(z: number, x: number): number {
   return -d * FALL + ROLL_HEIGHT * Math.min(1, d / ROLL_RAMP) * Math.sin((d / ROLL_Z) * 2 + x / ROLL_X);
 }
 
-function slopeGeometry(): THREE.BufferGeometry {
+/** The haze's share of the ground `z` m out from the door's line and `x` m along the wall: by how far it is from the door. */
+export function slopeHaze(z: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (Math.hypot(x, z) - HAZE_FROM) / (HAZE_FULL - HAZE_FROM)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Where the maze's two corners on the door's side stand, along the wall from the door, in the slope's own x: the grid's
+ * outer edges. The door is cut near a corner (often within 80 m, sometimes in the corner cell itself).
+ */
+function mazeCorners(exit: ExitPlacement): readonly [number, number] {
+  const edge = (N / 2) * CONFIG.CELL, c = cellCenter(exit.cell), [nx, nz] = SIDE_UNIT[exit.side];
+  const along = c.x * nz - c.z * nx; // the door's own place along its wall (the slope's +x is the world's (nz, -nx))
+  return [-edge - along, edge - along];
+}
+
+/**
+ * The ground: a lattice over the slope, out from the door's line (z from 0), and, past a corner of the maze within its
+ * width, on back beside the maze for SLOPE_LENGTH m as well, level with the floor (BG-4): past the corner there is no
+ * wall on the door's line, and the ground ended there in a straight edge against the sky. A column stands on each such
+ * corner's line, so the ground beside the maze starts at the grid's edge, as the slope does on the door's side, and
+ * the two meet edge to edge. Nothing of it is inside the maze.
+ */
+function slopeGeometry(exit: ExitPlacement): THREE.BufferGeometry {
+  const [lo, hi] = mazeCorners(exit), half = SLOPE_WIDTH / 2, dx = SLOPE_WIDTH / SLOPE_COLS, dz = SLOPE_LENGTH / SLOPE_ROWS;
+  const xs = Array.from({ length: SLOPE_COLS + 1 }, (_, i) => (i / SLOPE_COLS - 0.5) * SLOPE_WIDTH);
+  const near = [lo, hi].filter((x) => Math.abs(x) < half - 1e-6);
+  for (const x of near) if (!xs.some((v) => Math.abs(v - x) < 1e-6)) xs.push(x);
+  xs.sort((p, q) => p - q);
+  const backRows = near.length ? SLOPE_ROWS : 0;
   const pos: number[] = [];
   const col: number[] = [];
+  const haze: number[] = [];
   const idx: number[] = [];
   const c = new THREE.Color();
-  for (let j = 0; j <= SLOPE_ROWS; j++) {
-    const z = (j / SLOPE_ROWS) * SLOPE_LENGTH;
-    for (let i = 0; i <= SLOPE_COLS; i++) {
-      const x = (i / SLOPE_COLS - 0.5) * SLOPE_WIDTH;
+  const made = new Map<number, number>();
+  /** The vertex at column `i`, row `j` (rows under 0 lie back beside the maze), made the first time a quad asks for it. */
+  const vertex = (i: number, j: number): number => {
+    const key = (j + backRows) * xs.length + i;
+    let v = made.get(key);
+    if (v === undefined) {
+      const x = xs[i], z = j * dz;
+      v = pos.length / 3;
+      made.set(key, v);
       pos.push(x, slopeHeight(z, x), z + CONFIG.CELL / 2); // flush with the floor over the landing, then falling
-      c.set(GRASS_DARK).lerp(grassLight, scatter(i, j)).lerp(hazeColor, (z / SLOPE_LENGTH) ** 2 * 0.8);
+      // The grass's patches by its place in the first lattice (160 m wide), so the ground first laid keeps them.
+      c.set(GRASS_DARK).lerp(grassLight, scatter((x + (FIRST_COLS * dx) / 2) / dx, j)).lerp(hazeColor, Math.min(1, Math.max(0, z) / TINT_LENGTH) ** 2 * 0.8);
       col.push(c.r, c.g, c.b);
+      haze.push(slopeHaze(z, x));
     }
-  }
-  const row = SLOPE_COLS + 1;
-  for (let j = 0; j < SLOPE_ROWS; j++) {
-    for (let i = 0; i < SLOPE_COLS; i++) {
-      const a = j * row + i;
-      idx.push(a, a + row, a + 1, a + 1, a + row, a + row + 1); // facing up: counter-clockwise seen from above
+    return v;
+  };
+  for (let j = -backRows; j < SLOPE_ROWS; j++) {
+    for (let i = 0; i + 1 < xs.length; i++) {
+      if (j < 0 && !(xs[i + 1] <= lo + 1e-6 || xs[i] >= hi - 1e-6)) continue; // the maze stands here
+      const a = vertex(i, j), b = vertex(i + 1, j), d = vertex(i, j + 1), e = vertex(i + 1, j + 1);
+      idx.push(a, d, b, b, d, e); // facing up: counter-clockwise seen from above
     }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute('aHaze', new THREE.Float32BufferAttribute(haze, 1));
   geo.setIndex(idx);
   geo.computeVertexNormals();
   return geo;
@@ -122,7 +175,7 @@ function skyGeometry(): THREE.BufferGeometry {
  * materials (the soft glow texture is shared by every glow, and stays).
  */
 export function createBeyond(exit: ExitPlacement): { group: THREE.Group; dispose: () => void } {
-  const slope = new THREE.Mesh(slopeGeometry(), slopeMaterial()); // look C: short grass (the meadow), projected from above
+  const slope = new THREE.Mesh(slopeGeometry(exit), slopeMaterial(HAZE)); // look C: short grass (the meadow), projected from above, ending in the sky's haze
   slope.name = 'slope';
   slope.receiveShadow = true;
 

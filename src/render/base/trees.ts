@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TREES } from '../../core/baseLayout';
+import { TREES, treeKind, type TreeKind } from '../../core/baseLayout';
 import { hashKey, mulberry32 } from '../../core/rng';
 import { FELL_ORDER } from '../../people/duties';
 import { makeAware } from '../gfx/aware';
@@ -32,7 +32,7 @@ export const SWAY = 0.12;
 /** Detail distance: the share of the cards drawn and their scale from each card's centre. */
 export const LEAF_SHARE = { near: [0.45, 1.35], medium: [0.7, 1.15], far: [1, 1] } as const;
 
-export type TreeKind = 'pine' | 'broadleaf';
+export { treeKind, type TreeKind };
 /** The three shapes: every tree is an instance of one. */
 export type TreeShape = 'pine' | 'broadleaf1' | 'broadleaf2';
 export const TREE_SHAPES: readonly TreeShape[] = ['pine', 'broadleaf1', 'broadleaf2'];
@@ -41,11 +41,6 @@ export interface Forest extends THREE.Group {
   /** Fells the first `count` trees of FELL_ORDER (held to 0..FELL_ORDER.length, a fraction cut, NaN as 0) and stands the rest. */
   fell(count: number): void;
   readonly felled: number;
-}
-
-/** Tree `i`'s kind, seeded by its index: about half each. */
-export function treeKind(i: number): TreeKind {
-  return mulberry32(hashKey('treeKind', i))() < 0.5 ? 'pine' : 'broadleaf';
 }
 
 /** Tree `i`'s shape: a pine's is the pine; a broadleaf takes one of the two, seeded by its index. */
