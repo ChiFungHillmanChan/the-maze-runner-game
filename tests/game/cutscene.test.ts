@@ -19,6 +19,11 @@ import { withName } from '../../src/story/names';
 import { ACTOR_SPEED, readFor, resolveAt, sceneFrame, type Scene, type SceneFrame } from '../../src/story/scene';
 import { ACT1_SCENES } from '../../src/story/scenes/act1';
 import { ACT2_SCENES } from '../../src/story/scenes/act2';
+import { createWorld } from '../../src/core/world';
+import { newRoster } from '../../src/people/roster';
+import { endingSite } from '../../src/story/endingSites';
+import { S5 } from '../../src/story/script/s5';
+import { ENDINGS_DEV_SCENES } from '../../src/story/scenes/endingsDev';
 import { letterboxPx, type OverlayFrame } from '../../src/ui/cutscene';
 import { synthBody } from '../render/synthBody';
 import { STYLES, cssDepth } from '../ui/css';
@@ -82,9 +87,10 @@ function rig(opening?: () => boolean) {
   }));
   const name = { now: 'Ash' as string | null };
   const fades: number[] = []; // the hand-back's black over the world, as set each frame
+  const said = { dev: vi.fn(), screen: vi.fn(), screensOff: vi.fn() }; // beta stage 12's cues, and a scene's end
   const cut = new CutscenePlayer({
     kit, overlay, people, audio, cage, anchors, player, input: () => ({ skipHeld: held.skip }), gate: () => gate, name: () => name.now,
-    fade: (level) => void fades.push(level), opening,
+    fade: (level) => void fades.push(level), opening, ...said,
   });
   const done: [SceneId, boolean][] = [];
   cut.onDone = (id, skipped) => void done.push([id, skipped]);
@@ -99,8 +105,33 @@ function rig(opening?: () => boolean) {
   const run = (seconds: number, dt = FRAME) => {
     for (let t = 0; t < seconds - 1e-9; t += dt) frame(dt);
   };
-  return { kit, shown, overlay, staged, audio, cage, player, held, gate, npcs, anchors, name, cut, done, frame, run, fades };
+  return { kit, shown, overlay, staged, audio, cage, player, held, gate, npcs, anchors, name, cut, done, frame, run, fades, said };
 }
+
+test("beta stage 12: a scene's dev and screen cues play once each at their time, none on a skip, and its end takes the screens down", () => {
+  const site = endingSite('scare', createWorld(1), newRoster());
+  written.set('end.scare', ENDINGS_DEV_SCENES.find((s) => s.id === 'end.scare'));
+  const a = rig();
+  a.cut.play({ id: 'end.scare', site });
+  a.run(3);
+  expect(a.said.dev.mock.calls).toEqual([['end.scare.0', S5.scare.lines[0]!.text, undefined]]);
+  a.run(15);
+  expect(a.said.dev).toHaveBeenCalledTimes(2);
+  expect(a.said.screen.mock.calls).toEqual([['rows', 'on'], ['uninstall', 'on']]);
+  expect(a.said.screensOff).not.toHaveBeenCalled();
+  while (a.cut.filming()) a.frame();
+  expect(a.said.screensOff).toHaveBeenCalledTimes(1);
+  expect(a.said.screen).toHaveBeenCalledTimes(2);
+  // Skipped: the cues still to come never play, and the screens come down all the same.
+  written.set('end.scare', ENDINGS_DEV_SCENES.find((s) => s.id === 'end.scare'));
+  const b = rig();
+  b.cut.play({ id: 'end.scare', site });
+  b.run(1);
+  b.held.skip = true;
+  b.run(CONFIG.SCENES.skipHold + 0.2);
+  expect(b.cut.filming()).toBe(false);
+  expect([b.said.dev.mock.calls.length, b.said.screen.mock.calls.length, b.said.screensOff.mock.calls.length]).toEqual([0, 0, 1]);
+});
 
 test('before the scene a run opens on, each frame is drawn black as a scene\'s own fade at 1, never the blackout a scene waits for; the black ends as a scene starts, or once the run no longer opens on one (R15)', () => {
   const BLACK: OverlayFrame = { letterbox: 0, line: null, fade: 1, flash: 0, card: null, skip: 0, live: null, filming: false };
