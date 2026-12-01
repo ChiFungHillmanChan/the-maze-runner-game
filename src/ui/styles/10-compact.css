@@ -268,7 +268,7 @@
     flex-direction: column;
     flex-wrap: nowrap;
     align-items: flex-start;
-    gap: 2px;
+    gap: 0;
     margin: 0;
     padding: 0;
     box-shadow: none;
@@ -282,15 +282,15 @@
 
   /* The column has to fit the height under the HUD row (the screen's less 64 px), or the book, which is centred there,
      grows past it: the ✕ rises under the HUD and the foot falls off the bottom. With a mouse a tab is its line and its
-     rule, 19.25 px: the ✕ (30), seven tabs 2 px apart (146.75), Draw under them on the Map tab (29.25) and the foot's
-     five lines at most (80.25) come to 286.25 px, of 296 at 640x360. tests/ui/journalColumn.test.ts counts it. */
+     rule, 19.25 px: the ✕ (30), eight tabs set close (154), Draw 2 px under them on the Map tab (21.25) and the foot's
+     five lines at most (80.25) come to 285.5 px, of 296 at 640x360. tests/ui/journalColumn.test.ts counts it. */
   .journal-tab {
     font-size: 15px;
     padding: 0 4px;
   }
 
-  /* A finger's tab keeps 2 px above and below (23.25 px): the ✕ (32), seven tabs (174.75) and Draw (33.25) come to
-     240 px, of 256 at 568x320, which leaves the foot no room there (see the foot, below). */
+  /* A finger's tab keeps 2 px above and below (23.25 px): the ✕ (32), eight tabs (186) and Draw (25.25) come to
+     243.25 px, of 256 at 568x320, which leaves the foot no room there (see the foot, below). */
   .touch-mode .journal-tab {
     padding: 2px 4px;
   }
@@ -360,7 +360,7 @@
     grid-area: 3 / 2;
     align-items: flex-start;
     gap: 2px;
-    margin-top: 10px;
+    margin-top: 2px;
   }
 
   /* The foot wraps in the column's width, to five lines at most (an ellipsis past that), so the column's height is
