@@ -37,6 +37,13 @@ EB Garamond sets the headings, names and the journal; Figtree sets the rest of t
 variable font (weights 400 to 700), as Google Fonts serves it, in `src/ui/fonts/`, unmodified, with the licence and
 copyright notices beside them in `src/ui/fonts/OFL.txt`.
 
+**JetBrains Mono** by The JetBrains Mono Project Authors, released under the
+[SIL Open Font License 1.1](https://openfontlicense.org/). Source: https://github.com/JetBrains/JetBrainsMono
+
+JetBrains Mono sets the developer's captions, the patch slips and the clock. It is the Latin subset of the variable
+font (weights 100 to 800), as Fontsource packages it, in `src/ui/fonts/`, unmodified; its notice is in the same
+`src/ui/fonts/OFL.txt`.
+
 ## Code
 
 **three.js** by the three.js authors, released under the [MIT License](https://github.com/mrdoob/three.js/blob/dev/LICENSE).

@@ -35,7 +35,7 @@ import { SCENES, sceneFor } from '../../src/story/scenes/index';
 import { WATCHERS, foundDue, makeOpeningBeats } from '../../src/story/beats/opening';
 import { WOKE } from '../../src/story/beats/open';
 import { newStory } from '../../src/story/state';
-import type { EndingsBook, ReachedEnding } from '../../src/story/book';
+import { testLabel, type EndingsBook, type ReachedEnding } from '../../src/story/book';
 import { endingTitle } from '../../src/story/endings';
 import { HUSK_HOLDS, OWN_HUSK, huskOf, type HuskOwner } from '../../src/people/husks';
 import { burntFlag } from '../../src/people/breakables';
@@ -142,6 +142,10 @@ const fakes = vi.hoisted(() => {
       this.opts = opts;
       return true;
     }
+    /** Its caption's time lasts (the real one's: through the hold), for the dev's typed line over it. */
+    get captioning(): boolean {
+      return this.active && this.caption !== null;
+    }
     step(): void {}
     finish(): void {
       const done = this.done, then = this.opts.then;
@@ -228,6 +232,7 @@ const fakes = vi.hoisted(() => {
       setEndings(book: unknown): void {
         this.books.push(book);
       },
+      setLog(): void {},
     };
     readonly taskHud = { show() {} };
     /** The name tags: each frame's call, whether it hid them. */
@@ -425,7 +430,9 @@ const fakes = vi.hoisted(() => {
    * many frames it was given, and how often it was stopped.
    */
   const sound = { last: null as { silentSteps: boolean; hidden: boolean } | null, updates: 0, stops: 0 };
-  return { Ui, Input, Control, Overlay, Names, Pad, freed, story, kits, sound, black };
+  /** The dev's voice's line over the opening's black, as its caption shows it (null: none up). */
+  const voice = { system: null as string | null };
+  return { Ui, Input, Control, Overlay, Names, Pad, freed, story, kits, sound, black, voice };
 });
 
 /**
@@ -448,6 +455,21 @@ vi.mock('../../src/story/beats/index', async (orig) => {
 });
 vi.mock('../../src/ui/nameEntry', async (orig) => ({ ...(await orig<object>()), NameEntry: fakes.Names }));
 vi.mock('../../src/ui/boxKeypad', async (orig) => ({ ...(await orig<object>()), BoxKeypad: fakes.Pad }));
+// The dev's caption and slip (beta stage 03) on the fake UI's root: what the voice types over the opening's black is kept.
+vi.mock('../../src/ui/devCaption', () => ({
+  DevCaption: class {
+    show(): void {}
+    hide(): void {}
+    showSystem(text: string): void {
+      fakes.voice.system = text;
+    }
+    hideSystem(): void {
+      fakes.voice.system = null;
+    }
+    dispose(): void {}
+  },
+}));
+vi.mock('../../src/ui/patchSlip', () => ({ PatchSlip: class { show(): void {} step(): void {} dispose(): void {} } }));
 
 vi.mock('../../src/game/gameUi', async (orig) => ({ ...(await orig<object>()), GameUi: fakes.Ui }));
 vi.mock('../../src/game/input', async (orig) => ({ ...(await orig<object>()), Input: fakes.Input }));
@@ -508,7 +530,7 @@ vi.mock('../../src/render/gfx/envLight', async (orig) => {
   return { ...real, pmremBaker: () => ({ bake: () => ({ texture: new THREE.Texture(), dispose() {} }), timeBake: () => 1 }) };
 });
 
-const SETTINGS: Settings = { sensitivity: 1, invertY: false, volume: 0, quality: 'low', guideTrail: true, musicOn: true, music: 0.5, view: 'first' };
+const SETTINGS: Settings = { sensitivity: 1, invertY: false, volume: 0, quality: 'low', guideTrail: true, musicOn: true, music: 0.5, view: 'first', instantText: false };
 const LOW = presetValues('low', { touch: false, shortSide: 1080 });
 
 /**
@@ -886,8 +908,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the people, the duties, base life, the runner test, the cutscenes, the story, the climb's looks (beta stage 05), the glow, the breaks and the truck
-    expect(own).toHaveLength(11);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the story, the climb's looks (beta stage 05), the glow, the breaks and the truck
+    expect(own).toHaveLength(12);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -1149,11 +1171,14 @@ describe('the endings (stage 1, Task 7; the beta\'s endings since beta stage 01)
 });
 
 describe("day 1's start (beta stage 01, task 8)", () => {
-  test('a New Game opens on black with its caption, held, then fades in; the clock stands under it', () => {
+  test("a New Game opens on black, the dev's line typed over it (beta stage 03), held, then fades in; the clock stands under it", () => {
     const r = rig({ opening: 'Test #004 started.' }), g = r.game;
     const b = r.ui.blackout;
-    expect([b.active, b.caption, b.seconds, b.opts.then?.after]).toEqual([true, 'Test #004 started.', 0, 2]); // black at once, the caption held 2 s
+    expect([b.active, b.caption, b.seconds, b.opts.then?.after]).toEqual([true, '', 0, 2]); // black at once, its caption time held 2 s
     r.tick(0);
+    for (let i = 0; i < 15; i++) r.tick(100);
+    expect(fakes.voice.system).toBe(`Test #${testLabel(g.story.test)} started.`); // typed by the voice, the run's own number
+    expect(g.betaLog.dev.log.at(-1)).toMatchObject({ kind: 'said', subject: 'open.black' });
     const t0 = g.clock.timePoint();
     for (let i = 0; i < 20; i++) r.tick(100);
     expect([b.active, g.clock.timePoint()]).toEqual([true, t0]);

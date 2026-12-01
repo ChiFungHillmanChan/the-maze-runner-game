@@ -122,6 +122,11 @@ export class Blackout {
     return this.t >= 0;
   }
 
+  /** Its caption's time lasts: from the start through the hold (an empty caption keeps the time for a typed line). */
+  get captioning(): boolean {
+    return this.t >= 0 && this.captioned;
+  }
+
   /** False, and nothing changes, while another blackout is still running. */
   start(fadeOut: number, work: () => void, caption: string | null = null, opts: BlackoutOpts = {}): boolean {
     if (this.active) return false;

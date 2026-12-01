@@ -24,8 +24,8 @@ const COOKHOUSE =
 const TO_THE_BEAT =
   'Press in time for a duty step that asks for a beat, such as digging or hammering: press as the dot on the task panel lights. A press off the beat is a miss and counts nothing';
 
-/** The journal's tab strip in touch mode: all seven tabs, in the journal's own order (a test holds it to TABS). */
-const TAB_STRIP = 'Tap a tab to turn to it: Map, Schedule, Pages, Code, People, Missions or Endings.';
+/** The journal's tab strip in touch mode: all eight tabs, in the journal's own order (a test holds it to TABS). */
+const TAB_STRIP = 'Tap a tab to turn to it: Map, Schedule, Pages, Code, People, Missions, Log or Endings.';
 
 /** What holding the skip does, for Space or Esc and the Skip button alike. */
 const SKIPPING = 'Skip a short movie';
@@ -46,7 +46,7 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'F', action: 'Lantern on or off, at dusk and night only. You see further, and Husks see you from much further', short: 'lantern' },
   { keys: 'Tab', action: 'Open or close the journal. The game keeps running while it is open', short: 'journal' },
   { keys: 'J', action: 'Open or close the journal, as Tab does' },
-  { keys: 'Q', action: 'Next journal tab: Map, then Schedule, then Pages, then Code, then People, then Missions, then Endings' },
+  { keys: 'Q', action: 'Next journal tab: Map, then Schedule, then Pages, then Code, then People, then Missions, then Log, then Endings' },
   { keys: 'M', action: 'Draw on the map. Time stands still while you draw', short: 'map pen' },
   { keys: 'Wheel', action: 'Zoom the map. On the Endings tab, scroll the book' },
   { keys: 'T', action: 'On the Missions tab, pin the marked card: it stays on screen while you play, with an arrow to its place. The wheel moves the mark from card to card' },
@@ -249,7 +249,7 @@ export const KEY_GROUPS: readonly KeyGroup[] = [
     title: 'Journal and map',
     rows: [
       { caps: ['Tab', 'J'], join: 'or', title: 'Open or close the journal', detail: 'The game keeps running while it is open.', of: ['Tab', 'J'] },
-      { caps: ['Q'], title: 'Next journal tab', detail: 'Map, then Schedule, Pages, Code, People, Missions and Endings.', of: ['Q'] },
+      { caps: ['Q'], title: 'Next journal tab', detail: 'Map, then Schedule, Pages, Code, People, Missions, Log and Endings.', of: ['Q'] },
       { caps: ['M'], title: 'Draw on the map', detail: 'Time stands still while you draw.', of: ['M'] },
       { caps: ['Wheel'], title: 'Zoom the map', detail: 'On the Endings tab it scrolls the book.', of: ['Wheel'] },
       {

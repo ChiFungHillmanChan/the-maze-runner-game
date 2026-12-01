@@ -159,11 +159,11 @@ test('the public README says of the pages and the doors only what is true, and n
   expect(readme).not.toMatch(/overheard|firebrand|\btrap\b|final run|\bcolumn\b|Husk's core|\bsocket\b|\bcache\b|pinned/i);
 });
 
-test('the public README is the game as it is now: seven tabs, the endings and their book, the notice, the gun and the truck (SP-10)', () => {
+test('the public README is the game as it is now: eight tabs (the Log since beta stage 03), the endings and their book, the notice, the gun and the truck (SP-10)', () => {
   const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
   // The journal's tabs, all of them, by the names the journal shows.
   const names = TABS.map((t) => TAB_NAMES[t]);
-  expect(readme).toContain(`It has seven tabs: ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}.`);
+  expect(readme).toContain(`It has eight tabs: ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}.`);
   expect(readme).not.toMatch(/\(Map, Schedule, Pages, Code, People, Missions\)/);
   // What was false: Pell's day, a death with no ending, a run with no end, a slot emptied by any escape.
   expect(readme).not.toMatch(/day 22|You wake at your last dawn save|The days never end|Escaping empties the slot/);

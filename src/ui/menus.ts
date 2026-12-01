@@ -5,6 +5,7 @@ import {
   CONTROLS_LINE, DEBUG_CONTROLS, GUN_CONTROLS, KEYPAD_CONTROLS, KEY_GROUPS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_GROUPS, TOUCH_GUN_CONTROLS,
   TOUCH_KEYPAD_CONTROLS, TOUCH_LINE, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS, TOUCH_TRUCK_CONTROLS, TRUCK_CONTROLS, capKind, groupOf, type KeyGroup,
 } from './controls';
+import { S18V } from '../story/script/s18v';
 import { BUILD } from './build';
 import { buildGraphicsTab, type ChipInfo, type GraphicsTab } from './graphicsMenu';
 import { TitleReel, type ReelMotion } from './titleReel';
@@ -805,6 +806,16 @@ export class SettingsPanel extends Layer {
     const thirdRow = el(doc, 'label', 'menu-setting', 'Third person');
     thirdRow.append(third);
     panes.game.append(thirdRow);
+    // The dev's captions whole at once instead of typed (beta §17.1), off by default.
+    const instant = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
+    this.sync.push(() => (instant.checked = settings.instantText));
+    instant.addEventListener('change', () => {
+      settings.instantText = instant.checked;
+      onChange(settings);
+    });
+    const instantRow = el(doc, 'label', 'menu-setting', S18V['settings.instant']);
+    instantRow.append(instant);
+    panes.game.append(instantRow);
     slider(panes.sound, 'Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
     // The music: a checkbox like Invert Y, then its own volume, which is disabled while the music is off.
     const music = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });

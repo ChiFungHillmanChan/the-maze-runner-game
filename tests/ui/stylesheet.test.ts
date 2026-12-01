@@ -64,16 +64,17 @@ test('while a scene films the whole HUD is put away, in either view, so nothing 
   const away = filmedAway();
   // The crosshair and the gun's ring, count and label; the compass; the clock chip, the Today card, the pin, the duty
   // chip and the task panel; the pages count and the mini map; the story's meter (the lantern's Oil, below) and the Use
-  // prompt; the hide meter, the crouch chip, the stamina bar and the items chip; the toast.
-  expect([...away].sort()).toEqual(['crosshair', 'gun-hud', 'hud-bottom', 'hud-compass', 'hud-prompt-group', 'hud-stack-tl', 'hud-stack-tr', 'toast']);
+  // prompt; the hide meter, the crouch chip, the stamina bar and the items chip; the toast; the dev's patch slip.
+  expect([...away].sort()).toEqual(['crosshair', 'gun-hud', 'hud-bottom', 'hud-compass', 'hud-prompt-group', 'hud-stack-tl', 'hud-stack-tr', 'patch-slip', 'toast']);
   // One rule, its head exactly this, at every size, not only a phone's.
   const head = `.game-ui:has(> .cutscene.filming:not([hidden])) > :is(${away.map((c) => `.${c}`).join(', ')})`;
-  expect(head).toBe('.game-ui:has(> .cutscene.filming:not([hidden])) > :is(.crosshair, .gun-hud, .hud-compass, .hud-stack-tl, .hud-stack-tr, .hud-prompt-group, .hud-bottom, .toast)');
+  expect(head).toBe('.game-ui:has(> .cutscene.filming:not([hidden])) > :is(.crosshair, .gun-hud, .hud-compass, .hud-stack-tl, .hud-stack-tr, .hud-prompt-group, .hud-bottom, .toast, .patch-slip)');
   const heads = ruleHeads(STYLES, head);
   expect(heads).toHaveLength(1);
   expect(enclosingBlock(STYLES, depth, heads[0])).toBeNull();
   // The scene's own stay: its overlay (the bars, the lines, the skip hint) and the touch layer, which shows Skip alone.
-  for (const kept of ['cutscene', 'touch', 'cutscene-skip', 'cutscene-handback', 'name-tags']) expect(away).not.toContain(kept);
+  // And the dev's caption, which a scene's say lines as the dev speak through (beta stage 03).
+  for (const kept of ['cutscene', 'touch', 'cutscene-skip', 'cutscene-handback', 'name-tags', 'dev-caption', 'dev-system']) expect(away).not.toContain(kept);
   // Not the looser `.cutscene:not([hidden])`: a line said in play must not take the HUD away.
   expect(STYLES).not.toMatch(/\.cutscene:not\(\[hidden\]\)\) >/);
   // No other rule takes a HUD part away on `filming`: this one says it all.
