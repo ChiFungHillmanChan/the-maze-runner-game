@@ -73,6 +73,10 @@ import { EnteringCover } from '../ui/runEntry';
 import { StartPick } from '../ui/startPick';
 import { TaskHud, taskPanel, type TaskPanelState } from '../ui/taskHud';
 import { TouchSource } from '../ui/touchControls';
+import { ToolHud } from '../ui/toolHud';
+import { BoxKeypad } from '../ui/boxKeypad';
+import { setDeleted } from '../ui/scrub';
+import { TOOL_SHOTS, applyDeletions, deleteName, deletedNames, newTool, takeTool } from '../story/deleteTool';
 
 // The UI gallery's screens (dev only, uigallery.html): every screen of the game drawn by its own class from fixture
 // data, with no WebGL and no run, so its pictures can be taken before and after a restyle. A screen inside a run is
@@ -761,6 +765,41 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
     ring.show({ names: learned.map(huskName), pick: 3, plate: plateOf(1) });
     ring.showMouth(l.touch);
     ring.mouth.classList.add('down'); // the thumb is on it
+  }),
+  // Beta stage 10: the delete tool in hand, lowered, and raised with its ring on Kit; the box's keypad, two letters of
+  // four keyed; and a deleted name blanked on the board's patch notes, under the build's own REMOVED line.
+  runScreen('tool-lowered', 'day', 'day', 'both', (l, s) => {
+    drawRun(l, s, { hud: { duty: DAY_DUTY, story: dayStory } });
+    new ToolHud(l.root).show({ raised: false, shots: TOOL_SHOTS, aim: '', touch: l.touch });
+  }),
+  runScreen('tool-raised', 'day', 'day', 'both', (l, s) => {
+    drawRun(l, s, { hud: { duty: DAY_DUTY, story: dayStory } });
+    new ToolHud(l.root).show({ raised: true, shots: 7, aim: npcDef('kit').name, touch: l.touch });
+  }),
+  runScreen('box-keypad', 'day', 'base', 'both', (l, s) => {
+    drawRun(l, s, { reason: 'menu', hud: { duty: DAY_DUTY, story: dayStory } });
+    const pad = new BoxKeypad(l.ui);
+    pad.open(noop);
+    for (const letter of ['L', 'I']) buttonsReading(l.ui, letter)[0]?.click();
+  }),
+  runScreen('board-deleted', 'day', 'base', 'both', (l, s) => {
+    drawRun(l, s, { hud: { duty: DAY_DUTY, story: dayStory }, mapHeld: true });
+    const { dev, people } = galleryBoard(5);
+    const tool = newTool();
+    takeTool(tool);
+    deleteName(tool, 'mara', 4);
+    applyDeletions(people, tool);
+    dev.notes.push({ day: 4, build: 2, lines: [patchLine('patch.deleted', { husk: 'Mara' }, { rule: 'P18', changed: ['deleted:mara'] })] });
+    // The names are blanked as the panel draws them; the gallery's other screens show every name (ui/scrub is global).
+    setDeleted(deletedNames(tool));
+    try {
+      new DutyBoardPanel(l.root).open(dutyBoardView({
+        dev, people, day: 5, now: absOf(5, 420), nameOf: (who) => npcDef(who).name,
+        today: 'Today: Farming with Sol. Fields by the east fence.', tonight: 'Night 5 (tonight): zone C moves. No new locks.',
+      }), boardHeading({ day: 5, phase: 'day', t: 420 }), 'notes');
+    } finally {
+      setDeleted([]);
+    }
   }),
   runScreen('fade-caught', 'night', 'night', 'desktop', (l, s) => {
     drawRun(l, s, { hud: { story: { objective: OBJECTIVES.kill, meter: null, items: null } } });
