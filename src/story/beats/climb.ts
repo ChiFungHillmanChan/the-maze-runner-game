@@ -37,8 +37,6 @@ export const WINDED = 20;
 const PRIORITY = 2;
 /** On the wall the route's use is on your own perch, over every other use there is. */
 const ON_WALL = { reach: 0.5, priority: 9 } as const;
-/** Further than this (m) from the perch you were held on, something else has moved you: the climb is over. */
-const AWAY = 2;
 
 const NO_RULES: Partial<StoryRules> = Object.freeze({});
 const NO_HUD: Partial<StoryHud> = Object.freeze({});
@@ -109,9 +107,13 @@ export function climbBeat(): Beat {
   /** What the look is on from where `cl` hangs: a thumb's look gets the wider aim for the next mark. */
   const aimOf = (c: StoryCtx, cl: Climb): ReturnType<typeof aimAt> => aimAt(cl.at, c.player.yaw, c.player.pitch ?? 0, c.player.coarse === true);
 
-  /** A step on the wall. */
+  /**
+   * A step on the wall. It does not ask where the player stands (NG-4): Game holds them on the perch from the rules of
+   * the step before, ahead of every story step (Game.update's holdOnWall), so anything else that places them is undone
+   * a step later and the beat would only ever see them on the perch. The perch wins: the climb ends by the grip, by
+   * dusk, by its own way down or at the rim, and by nothing else.
+   */
   const climbOn = (c: StoryCtx, cl: Climb, inputs: Parameters<Beat['step']>[1], out: StoryCue[]): void => {
-    if (Math.hypot(c.player.x - cl.perch.x, c.player.z - cl.perch.z) > AWAY) return off();
     // Come down to the ground at the last step: the foot's perch was held that one step, so you stand on Kit's spot.
     if (cl.at === FOOT && cl.left === 0) return off();
     if (topped) return;

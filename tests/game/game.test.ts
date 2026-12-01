@@ -5040,8 +5040,8 @@ describe("ending 14's climb (A1, spec 10.3: 'The climb itself is a short playabl
   const WALKING = CONFIG.PLAYER.eye;
 
   /** A day of a run whose one beat is the climb's, with Kit's memory back, the player at her spot; every eye height drawn is kept. */
-  const climbRig = (over: Parameters<typeof rig>[0] = {}) => {
-    fakes.story.make = () => [climbBeat()];
+  const climbRig = (over: Parameters<typeof rig>[0] = {}, others: Beat[] = []) => {
+    fakes.story.make = () => [climbBeat(), ...others];
     const r = rig(over), g = r.game;
     filmed(r);
     setFlag(g.people, mission(memoryId('kit')), 1);
@@ -5199,6 +5199,27 @@ describe("ending 14's climb (A1, spec 10.3: 'The climb itself is a short playabl
       r.tick(100);
     }
     expect(g.player.z).toBeGreaterThan(site.z + 1);
+  });
+
+  test("NG-4: put somewhere else by another beat while on the wall, you are back on the perch at the next step and the climb goes on: the game holds you there before the story steps, which is why the route has no check for being moved away", () => {
+    const cues: StoryCue[] = [];
+    const other: Beat = { id: 'other', step: (_c, _i, out) => void out.push(...cues.splice(0)) };
+    const { r, g, press, up, meter, eye } = climbRig({}, [other]);
+    press();
+    up(0, 2);
+    for (let i = 0; i < 12; i++) r.tick(100);
+    const grip = meter()!.value;
+    cues.push({ kind: 'place', spot: { x: site.x + 20, z: site.z + 30, yaw: 1 } });
+    r.tick(100);
+    expect([g.player.x, g.player.z]).toEqual([site.x + 20, site.z + 30]); // the cue's own step
+    r.tick(100);
+    expect([g.player.x, g.player.z, g.storySystem.rules().perch]).toEqual([site.x, site.z, perchOf(2)]); // and the perch has you again
+    expect(eye()).toBeCloseTo(WALKING + perchOf(2).y, 6);
+    expect(meter()!.value).toBeCloseTo(grip - 0.2 / ROUTE.grip, 6); // the climb never stopped: the grip ran on through both steps
+    expect([r.endings, r.deaths, r.ui.blackout.active]).toEqual([[], [], false]);
+    up(2, 3);
+    for (let i = 0; i < 12; i++) r.tick(100);
+    expect(eye()).toBeCloseTo(WALKING + perchOf(3).y, 6);
   });
 
   test('NG-3: a fall, and dusk, are under the black from their first frame: the drop to the ground is never on show, and you land at the foot looking level', () => {

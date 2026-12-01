@@ -420,16 +420,23 @@ describe('the climb itself is a short playable route that Kit shows you (spec 10
     expect(again.last!.uses).toMatchObject([{ use: 'climbWall' }]);
   });
 
-  test('moved off the wall by anything else (a scene handing you back, the story placing you), the climb is over without a word', () => {
+  test('NG-4: the wall does not ask where you stand: the game holds you on the perch before the story steps, so the climb ends by the grip, by dusk, by its own way down or at the rim, and by nothing else', () => {
     const r = rig();
     r.start();
     r.up(0, 4);
-    r.last = null; // nobody holds the player on the perch this step
+    const perch = { ...r.last!.rules.perch! }, grip = r.last!.hud.meter!.value;
+    r.last = null; // this one step nobody holds the player on the perch: the beat is handed a player 50 m off
     Object.assign(r.player, { x: site.x + 30, z: site.z + 40 });
-    expect(r.step().cues).toEqual([]);
-    onTheGround(r.last);
-    expect(r.step('day', [{ kind: 'use', use: 'wallReach' }]).cues).toEqual([]); // and a late press is nothing
-    onTheGround(r.last);
+    const out = r.step();
+    expect(out.cues).toEqual([]);
+    expect(out.rules).toEqual({ pace: 0, sprint: false, sleep: false, perch }); // on the wall still, where you hung
+    expect(out.hud.meter!.label).toBe(GRIP);
+    expect(out.hud.meter!.value).toBeCloseTo(grip - 0.1 / ROUTE.grip, 9); // and the grip runs on as it did
+    // Held again at the next step, as the game holds (the rig's own step does it), the climb goes on.
+    expect(r.look(4, 5)).toMatchObject([{ use: 'wallReach' }]);
+    expect([r.player.x, r.player.z]).toEqual([site.x, site.z]);
+    r.go(4, 5);
+    expect(r.lift()).toBeCloseTo(perchOf(5).y, 9);
   });
 
   test("Kit's lines are hers while she lives; with Kit gone her chalk still stands, the lines are nobody's and nobody is stood at the foot", () => {
