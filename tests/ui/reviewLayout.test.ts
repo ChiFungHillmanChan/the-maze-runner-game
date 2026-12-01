@@ -93,3 +93,11 @@ test("the endings' screens: Release's title below its slip on a phone, the credi
   const skip = rule('.game-ui:has(> .endfx > .endfx-white:not([hidden])) .cutscene-skip');
   expect(skip.background).toBe('rgba(0, 0, 0, 0.55)');
 });
+
+test("the book's map: the web fills the journal's pane; on a phone its labels are bigger, and the title's book fits over Close", () => {
+  expect(rule('.journal-endings .book-map')['max-height']).toBe('calc(var(--map) - 1.9em - 48px)');
+  expect(rule('.book-label', COMPACT)['font-size']).toBe('20px');
+  expect(rule('.book-node.unfound .book-label', COMPACT)['font-size']).toBe('17px');
+  expect(rule('.menu-endings .endings-title', COMPACT).display).toBe('none');
+  expect(rule('.menu-endings .book-map', COMPACT)['max-height']).toBe('calc(100 * var(--vh) - 150px - var(--safe-top) - var(--safe-bottom))');
+});

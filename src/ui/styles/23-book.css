@@ -302,6 +302,11 @@
   border-bottom-style: dashed;
 }
 
+/* The journal's book (beta 15b): the web as large as the pane holds under the page bar (a finger's 44 px) and the head. */
+.journal-endings .book-map {
+  max-height: calc(var(--map) - 1.9em - 48px);
+}
+
 /* The title's book: the page under the bar, the map at a height of its own. */
 .menu-endings .endings-book {
   min-height: min(60vh, 440px);
@@ -336,8 +341,22 @@
     min-height: 0;
   }
 
+  /* Beta 15b: the title's book on a phone: no heading (the page names itself), and the map no taller than leaves the
+     page bar, its head and Close in view. Its labels bigger, as the web is drawn small. */
+  .menu-endings .endings-title {
+    display: none;
+  }
+
   .menu-endings .book-map {
-    max-height: 56vh;
+    max-height: calc(100 * var(--vh) - 150px - var(--safe-top) - var(--safe-bottom));
+  }
+
+  .book-label {
+    font-size: 20px;
+  }
+
+  .book-node.unfound .book-label {
+    font-size: 17px;
   }
 }
 

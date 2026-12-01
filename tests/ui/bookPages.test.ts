@@ -188,3 +188,10 @@ test('the sheet: the group colours of §17.10, the map\'s lit and dashed links, 
   expect(STYLES).toMatch(/\.book-teaches \{[^}]*font: [^;]*var\(--font-dev\);/);
   expect(STYLES).toMatch(/\.book-name \{[^}]*var\(--font-serif\);/);
 });
+
+test("beta 15b: a label's lines step in ems from under its node, so a bigger label on a phone keeps its lines apart", () => {
+  const html = mapHtml(book);
+  // Not Responding (crash, at 60, 40, r 11): its first line just under the node, the next a line below it.
+  expect(html).toContain('<tspan x="60" y="54" dy="0.8em">Not</tspan><tspan x="60" dy="1.1em">Responding</tspan>');
+  expect(html).not.toMatch(/<tspan [^>]*y="\d+" dy="1\.1em"/);
+});
