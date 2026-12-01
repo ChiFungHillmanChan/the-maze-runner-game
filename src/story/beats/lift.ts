@@ -131,7 +131,7 @@ export function liftBeat(run: LiftRun): Beat {
   /** The car on a step: its motion, and a ride for whoever stands in it as it sets off. */
   function move(c: StoryCtx, was: LiftAt, out: StoryCue[]): void {
     const m = run.motion;
-    const a = stepMotion(m, c.dt);
+    const a = stepMotion(m, c.dt, isBelow(c.player.x, c.player.z));
     arrived(c, a, out);
     if (run.riding !== null) return;
     if (was === 'top' && m.at === 'down' && inside(c)) ride('down', out);

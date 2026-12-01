@@ -234,9 +234,10 @@ export type Arrival = { at: 'bottom' } | { at: 'top'; cargo: Cargo | null } | nu
 
 /**
  * The car on `dt` s: a trip arrives after LIFT.way; at the bottom a spawn trip turns after LIFT.dwell and an empty car
- * after LIFT.back; at the top, a spawn trip waiting goes. What arrived this step, if anything.
+ * after LIFT.back, unless `stay` (you are below in `_cut/`: it waits for your day rescue, §8.6; beta 15a); at the top, a
+ * spawn trip waiting goes. What arrived this step, if anything.
  */
-export function stepMotion(m: LiftMotion, dt: number): Arrival {
+export function stepMotion(m: LiftMotion, dt: number, stay = false): Arrival {
   m.t += Number.isFinite(dt) && dt > 0 ? dt : 0;
   switch (m.at) {
     case 'down':
@@ -245,7 +246,7 @@ export function stepMotion(m: LiftMotion, dt: number): Arrival {
       m.t = 0;
       return { at: 'bottom' };
     case 'bottom':
-      if (m.wait || m.t < (m.cargo ? LIFT.dwell : LIFT.back)) return null;
+      if (m.wait || (stay && !m.cargo) || m.t < (m.cargo ? LIFT.dwell : LIFT.back)) return null;
       m.at = 'up';
       m.t = 0;
       return null;
