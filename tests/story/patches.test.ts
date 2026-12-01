@@ -36,7 +36,7 @@ describe('S17 as data', () => {
   );
 
   test('every line is the script\'s, exactly', () => {
-    expect(rows.size).toBe(30);
+    expect(rows.size).toBe(31);
     for (const [id, quoted] of rows) {
       const want = id === 'patch.empty' ? quoted[1] : quoted[0];
       expect(S17[id as keyof typeof S17], id).toBe(want);

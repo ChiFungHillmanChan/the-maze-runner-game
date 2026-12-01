@@ -378,6 +378,7 @@ msg.human "I'm human." · msg.out "Let me out." · msg.who "Who are you?" · msg
 | bram.enough | Bram (rescued) | Sees a stack of 10+ | "…That's enough." |
 | unnamed.any | Unnamed character | Any talk | "(unwritten)" |
 | any.strike_opt | Talk option | Trust ≥ 70, before dusk | "Don't move tonight." |
+| any.strike_ok | Anyone but Rook | Asked "Don't move tonight." | "By the fire at nine. I won't move." (added by cast) |
 
 ---
 
@@ -524,6 +525,7 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | patch.shortcut | `FIXED    {zone} shortcut too easy. Sealed.` |
 | patch.lines | `ADDED    {person}: 3 more lines. ({n} interactions)` |
 | patch.cut | `REMOVED  {person}. (0 interactions, 2 days)` |
+| patch.cut_board | `REMOVED  {person}. (cut from the roster)` (the day-6 cut, or a cut for a waiting arrival, made on the board; added by cast) |
 | patch.unnamed | `ADDED    Unnamed character ×1` |
 | patch.husk_speed | `FIXED    Husks too slow. +10%.` |
 | patch.getup | `ADDED    TODO: Get up.` |
@@ -565,6 +567,11 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | roster.full | "Roster full. Cut someone, or wait." · buttons `Cut…` `Wait` |
 | roster.cut_confirm | "Cut {person}? They go to _cut/." · `Cut` `Don't` |
 | roster.waiting | "Waiting" |
+| roster.unnamed | `Unnamed` (the unnamed character's plate, on the board, over its head and in a talk; added by cast) |
+| roster.stamp | `CUT · day {day}` (the pink stamp on a cut card; added by cast) |
+| roster.pick | "Pick a card to cut." (the roster while a cut is asked for; added by cast) |
+| board.tabs | `Today` · `Patch notes` · `Roster` · `Message` (the duty board's four paper tags; added by cast) |
+| board.todo | `TODO · day {day}` (the head of a TODO card; added by cast) |
 | call.prompt | `Hold Q to call a name` |
 | call.none | "You don't know any names yet." |
 | oob | `OUT OF BOUNDS` |
