@@ -2416,6 +2416,16 @@ describe("the world's views (beta stage 08: dev/worldShots)", () => {
     expect(shotsWanted('?shots=1&only=world-todo,exit-day,world-hole')).toEqual(['exit-day', 'world-hole', 'world-todo']);
     expect(shotsWanted('?shots=1&only=world-nope')).toBeNull();
   });
+
+  // Beta 15c: past the opening black the jump's builds run, and build 1 starts tonight's set afresh (story/patches), so
+  // a hole put in tonight's set before the jump was gone by 03:00: the first person faced a whole wall.
+  test("world-hole puts its wall in tonight's set after the jump's builds, not before", () => {
+    const text = readFileSync('src/dev/worldShots.ts', 'utf8');
+    const hole = text.slice(text.indexOf("'world-hole': async"), text.indexOf("'world-pink': async"));
+    const jumped = hole.indexOf('await jump(game, THREE_AM);'), set = hole.indexOf('dev.tonight = {');
+    expect(jumped).toBeGreaterThan(-1);
+    expect(set).toBeGreaterThan(jumped);
+  });
 });
 
 describe("the Up, Down and Out endings' key frames (beta stage 11: dev/endShots)", () => {

@@ -96,8 +96,8 @@ export function worldViews(): Record<WorldView, View> {
     'world-ring-white': ring(62),
     'world-hole': async (game) => {
       const w = walledAt(game, 44), dev = game.betaLog.dev, was = dev.tonight;
+      await jump(game, THREE_AM); // its builds start tonight's set afresh (build 1), so the hole goes in after
       dev.tonight = { day: THREE_AM.day, ids: [`wall:e${w.edge}`] };
-      await jump(game, THREE_AM);
       game.night.lanternOn = true;
       face(game, THREE_AM, w.cell, w.side);
       return async () => {
