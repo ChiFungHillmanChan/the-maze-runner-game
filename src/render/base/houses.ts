@@ -4,7 +4,7 @@ import type { Aware } from '../gfx/aware';
 import { OAK, PLANK_BAND, type BaseMaterials } from './materials';
 import { windowGlow } from './pure/glow';
 import { Solid, frameOf, type ShapeOpts, type Slot } from './solid';
-import type { Vec3 } from './vec3';
+import type { Quad, Vec3 } from './vec3';
 
 // The base's houses in look C (the approved mockup's `cottage`): a stone plinth; walls of plaster set back between an oak
 // frame (corner posts, sill and head beams, studs and a rail), or of planks for the workshop; plank doors on a stone
@@ -80,7 +80,6 @@ const PLANK_PITCH = 0.4;
 
 const IRON = 0x3a3c3e;
 const SOIL = 0x4e3a28;
-const INK = 0x3a3026;
 const PALE = 0xece6d6;
 const DARK_OAK = 0x9c8068;
 const DOOR = 0xf0e0d0;
@@ -397,13 +396,24 @@ function workshopFront(s: Solid): void {
   span(s, 'wood', -1.1, 1.1, 2.95, 3.35, -0.02, 0.08, { color: 0xe8d8c0 });
 }
 
-/** The Chart House front's map board (today's, P2): a dark frame, a parchment sheet and the maze drawn on it in ink. */
+/**
+ * The Chart House front's map board (today's, P2): a dark frame and a parchment sheet. The maze's lines, the zone letters and
+ * the compass are not built: they are painted onto the parchment (render/base/words.ts, over `chartSheet()`).
+ */
 function mapBoard(s: Solid): void {
   span(s, 'wood', MAP_U - 1.05, MAP_U + 1.05, MAP_Y - 0.75, MAP_Y + 0.75, -0.02, 0.06, { color: DARK_OAK });
   span(s, 'plaster', MAP_U - 0.95, MAP_U + 0.95, MAP_Y - 0.65, MAP_Y + 0.65, 0.06, 0.09, { color: PARCHMENT });
-  for (const [x0, y0, x1, y1] of MAP_LINES) {
-    span(s, 'plaster', MAP_U + Math.min(x0, x1) - 0.02, MAP_U + Math.max(x0, x1) + 0.02, MAP_Y + Math.min(y0, y1) - 0.02, MAP_Y + Math.max(y0, y1) + 0.02, 0.09, 0.1, { color: INK });
-  }
+}
+
+/** How far out of the Chart House's front wall the painted map lies: 5 mm over the parchment's face (0.09). */
+export const CHART_SHEET_Z = 0.095;
+
+/** The painted map's corners in the world, bottom-left, bottom-right, top-right, top-left seen from the front. */
+export function chartSheet(): Quad {
+  const p = BASE_PROPS.find((q) => q.kind === 'chartHouse')!;
+  const to = faceFrame(frameOf(p), 'front', p.w / 2 - INSET, p.d / 2 - INSET);
+  const at = (u: number, y: number): Vec3 => { const v = new THREE.Vector3(u, y, CHART_SHEET_Z).applyMatrix4(to); return { x: v.x, y: v.y, z: v.z }; };
+  return [at(MAP_U - 0.95, MAP_Y - 0.65), at(MAP_U + 0.95, MAP_Y - 0.65), at(MAP_U + 0.95, MAP_Y + 0.65), at(MAP_U - 0.95, MAP_Y + 0.65)];
 }
 
 /**

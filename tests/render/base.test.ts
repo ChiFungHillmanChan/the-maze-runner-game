@@ -3,11 +3,13 @@ import { describe, expect, test } from 'vitest';
 import {
   BASE_PATHS, BASE_PROPS, BASE_SOLIDS, footprint, hasFront, toWorld, type BaseKind, type BaseProp,
 } from '../../src/core/baseLayout';
+import { dutyBoardWords } from '../../src/people/dutyBoard';
 import { PLACE_SLOTS, placeSpot } from '../../src/people/places';
 import { WALK_GRAPH } from '../../src/people/walkGraph';
 import { CONFIG } from '../../src/config';
 import { CageView, FIRE_INTENSITY, buildBase, cagePose, propParts, propYaw } from '../../src/render/base';
 import { BASE_CALLS_HIGH, type BaseLook } from '../../src/render/base/compose';
+import type { BaseWords } from '../../src/render/base/words';
 import { awareIn } from '../../src/render/gfx/aware';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { WIND } from '../../src/render/gfx/wind';
@@ -134,6 +136,14 @@ describe('the base, built (spec §5.3)', () => {
     for (const gone of ['baseStone', 'baseTimber', 'treeTrunks', 'treeCanopies', 'fireSeats', 'bedroll']) expect(g.getObjectByName(gone), gone).toBeUndefined();
     const lights: THREE.Object3D[] = []; g.traverse((o) => { if ((o as THREE.Light).isLight) lights.push(o); }); expect(lights).toEqual([g.fire]);
     const c = drawCost(g); expect(c.draws + c.casting).toBeLessThanOrEqual(BASE_CALLS_HIGH);
+  });
+
+  test("showDutyBoard paints the day's words on the board", () => {
+    const g = buildBase(makeTextures());
+    g.showDutyBoard(dutyBoardWords(4, null, false));
+    const painter = (g.getObjectByName('baseWords') as BaseWords).painter;
+    expect(painter.painted).toContain('Day 4.');
+    expect(painter.painted).toContain('No duty today.');
   });
 
   test('setFelled fells the forest; update moves the wind and flickers the fire without chance', () => {

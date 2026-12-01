@@ -1,10 +1,13 @@
+import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { SECTORS } from '../../../src/core/sectors';
 import { DUTY_WITH, type DutyId } from '../../../src/people/duties';
 import { STANDING_NOTICES, dutyBoardWords } from '../../../src/people/dutyBoard';
-import { MAP_LINES } from '../../../src/render/base/houses';
-import { BOARD_REGION, CHART_REGION, boardPage, chartPx } from '../../../src/render/base/words';
+import { MAP_LINES, chartSheet } from '../../../src/render/base/houses';
+import { BOARD_REGION, CHART_REGION, boardPage, buildBaseWords, chartPx } from '../../../src/render/base/words';
+import { boardSheet } from '../../../src/render/base/yard';
 import type { Page, Sheet } from '../../../src/render/gfx/wordPainter';
+import { HIGH, LOW, drawCost, tell } from '../drawCost';
 
 // The duty board's and the Chart House map's page (base detail, part 2, Task 4): where each paper and word sits on the one
 // canvas, and what each says. Laid out in design px; painted by the WordPainter.
@@ -137,5 +140,91 @@ describe('the board and the chart page', () => {
     const br = chartPx(0.95, -0.65);
     expect(br.x).toBeCloseTo(CHART_REGION.x + CHART_REGION.w, 6);
     expect(br.y).toBeCloseTo(CHART_REGION.y + CHART_REGION.h, 6);
+  });
+});
+
+describe('the base words, one mesh', () => {
+  test("one mesh of two quads on the board's sheet and the Chart House's parchment, mapping their regions", () => {
+    const mesh = buildBaseWords();
+    expect(mesh.name).toBe('baseWords');
+    const pos = mesh.geometry.getAttribute('position'), uv = mesh.geometry.getAttribute('uv');
+    expect(pos.count).toBe(8);
+    const want = [...boardSheet(), ...chartSheet()];
+    want.forEach((c, i) => {
+      expect([pos.getX(i), pos.getY(i), pos.getZ(i)]).toEqual([expect.closeTo(c.x, 5), expect.closeTo(c.y, 5), expect.closeTo(c.z, 5)]);
+    });
+    const range = (from: number, axis: 'getX' | 'getY'): [number, number] => {
+      const v = [0, 1, 2, 3].map((i) => uv[axis](from + i));
+      return [Math.min(...v), Math.max(...v)];
+    };
+    const [b0, b1] = range(0, 'getX'), [bv0, bv1] = range(0, 'getY');
+    expect([b0, b1]).toEqual([0, 0.625]);
+    expect(bv0).toBeCloseTo(1 - BOARD_REGION.h / 512, 6);
+    expect(bv1).toBe(1);
+    const [c0, c1] = range(4, 'getX'), [cv0, cv1] = range(4, 'getY');
+    expect(c0).toBeCloseTo(0.625, 6);
+    expect(c1).toBe(1);
+    expect(cv0).toBeCloseTo(1 - 262 / 512, 6);
+    expect(cv1).toBe(1);
+    // The bottom-left corner of each quad is the bottom-left of its region.
+    expect([uv.getX(0), uv.getY(0)]).toEqual([0, expect.closeTo(1 - 400 / 512, 6)]);
+    expect([uv.getX(4), uv.getY(4)]).toEqual([expect.closeTo(640 / 1024, 6), expect.closeTo(1 - 262 / 512, 6)]);
+    // Each quad faces out of its own wall: the normals are the quads' own.
+    const nor = mesh.geometry.getAttribute('normal');
+    for (const [a, q] of [[0, boardSheet()], [4, chartSheet()]] as const) {
+      const e1 = new THREE.Vector3(q[1].x - q[0].x, q[1].y - q[0].y, q[1].z - q[0].z), e2 = new THREE.Vector3(q[3].x - q[0].x, q[3].y - q[0].y, q[3].z - q[0].z);
+      const n = e1.cross(e2).normalize();
+      for (let i = 0; i < 4; i++) expect([nor.getX(a + i), nor.getY(a + i), nor.getZ(a + i)]).toEqual([expect.closeTo(n.x, 5), expect.closeTo(n.y, 5), expect.closeTo(n.z, 5)]);
+    }
+    expect(Array.from(mesh.geometry.index!.array)).toEqual([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    expect(mesh.geometry.boundingBox).not.toBeNull();
+    mesh.dispose();
+  });
+
+  test('one draw, no shadow cast, a lit material left unpatched', () => {
+    const mesh = buildBaseWords();
+    expect(drawCost(mesh)).toMatchObject({ draws: 1, casting: 0 });
+    expect(mesh.castShadow).toBe(false);
+    expect(mesh.receiveShadow).toBe(true);
+    const m = mesh.material as THREE.MeshStandardMaterial;
+    expect(m).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(m.alphaTest).toBe(0.5);
+    expect(m.onBeforeCompile).toBe(THREE.Material.prototype.onBeforeCompile);
+    expect(m.map).toBe(mesh.painter.texture);
+    mesh.dispose();
+  });
+
+  test("it paints the header and the chart from its build, and today's words when shown, once", () => {
+    const mesh = buildBaseWords();
+    expect(mesh.painter.painted).toContain('DUTIES');
+    expect(mesh.painter.painted).toContain('THE CHART');
+    mesh.show(dutyBoardWords(3, 'cook', false));
+    expect(mesh.painter.painted).toContain('Day 3.');
+    const n = mesh.painter.paints;
+    mesh.show(dutyBoardWords(3, 'cook', false));
+    expect(mesh.painter.paints).toBe(n);
+    mesh.dispose();
+  });
+
+  test('Texture quality low paints at 512 x 256, high at 1024 x 512, and compiles nothing', () => {
+    const mesh = buildBaseWords(), m = mesh.material as THREE.MeshStandardMaterial;
+    mesh.show(dutyBoardWords(2, null, false));
+    const first = mesh.painter.texture, version = m.version;
+    let freed = 0;
+    first.addEventListener('dispose', () => { freed++; });
+    tell(mesh, LOW);
+    expect(mesh.painter.size).toEqual({ w: 512, h: 256 });
+    expect(m.map).toBe(mesh.painter.texture);
+    expect(mesh.painter.texture).not.toBe(first);
+    expect(freed).toBe(1);
+    expect(m.version).toBe(version);
+    expect(mesh.painter.painted).toContain('Day 2.');
+    const low = mesh.painter.texture;
+    tell(mesh, HIGH);
+    expect(mesh.painter.size).toEqual({ w: 1024, h: 512 });
+    expect(m.map).toBe(mesh.painter.texture);
+    expect(mesh.painter.texture).not.toBe(low);
+    expect(m.version).toBe(version);
+    mesh.dispose();
   });
 });

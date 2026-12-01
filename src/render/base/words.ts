@@ -1,7 +1,11 @@
+import * as THREE from 'three';
 import { SECTORS } from '../../core/sectors';
 import { dutyBoardWords, type DutyBoardWords } from '../../people/dutyBoard';
-import type { Mark, Page, Rose, Sheet, Stroke } from '../gfx/wordPainter';
-import { MAP_LINES, PARCHMENT } from './houses';
+import { makeAware } from '../gfx/aware';
+import { DESIGN_H, DESIGN_W, WordPainter, type Mark, type Page, type Rose, type Sheet, type Stroke, type WordsEnv } from '../gfx/wordPainter';
+import { MAP_LINES, PARCHMENT, chartSheet } from './houses';
+import type { Quad } from './vec3';
+import { boardSheet } from './yard';
 
 /**
  * The duty board's and the Chart House map's page (base detail, part 2): where each paper, word and stroke sits on the
@@ -91,4 +95,80 @@ export function boardPage(words: DutyBoardWords | null): Page {
   const roses: Rose[] = [{ ...chartPx(-0.82, -0.575), r: 10, ink: CHART_INK }];
   const marks: Mark[] = [{ text: 'DUTIES', x: 320, y: 47, em: 84, bold: true, ink: CREAM }, ...chartMarks()];
   return { sheets: boardSheets(words ? words.notice : [], told), strokes, roses, marks };
+}
+
+/** A quad's four corners' flat normal, from its own corners: (BR - BL) x (TL - BL), which points out as `Quad` says. */
+function normalOf(q: Quad): THREE.Vector3 {
+  const e1 = new THREE.Vector3(q[1].x - q[0].x, q[1].y - q[0].y, q[1].z - q[0].z);
+  const e2 = new THREE.Vector3(q[3].x - q[0].x, q[3].y - q[0].y, q[3].z - q[0].z);
+  return e1.cross(e2).normalize();
+}
+
+/** The geometry of the two quads, the board's then the parchment's, each mapping its region of the canvas. */
+function wordsGeometry(): THREE.BufferGeometry {
+  const quads: readonly (readonly [Quad, { x: number; y: number; w: number; h: number }])[] = [[boardSheet(), BOARD_REGION], [chartSheet(), CHART_REGION]];
+  const position: number[] = [], normal: number[] = [], uv: number[] = [];
+  for (const [q, r] of quads) {
+    const n = normalOf(q);
+    // Bottom-left, bottom-right, top-right, top-left, as the corners are given; v runs up from the canvas's bottom.
+    const at: readonly (readonly [number, number])[] = [[r.x, r.y + r.h], [r.x + r.w, r.y + r.h], [r.x + r.w, r.y], [r.x, r.y]];
+    q.forEach((c, i) => {
+      position.push(c.x, c.y, c.z);
+      normal.push(n.x, n.y, n.z);
+      uv.push(at[i][0] / DESIGN_W, 1 - at[i][1] / DESIGN_H);
+    });
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * The base's words: the duty board's face and the Chart House's parchment, two quads on one canvas texture (the
+ * WordPainter's), one draw casting no shadow. Its material is its own and a plain lit one (no house material is patched
+ * for it); the papers are opaque and the gaps between them cut out (`alphaTest`), so the real backing shows. It paints at
+ * build (the header and the chart), again when `show` is given another day's words, and when Texture quality changes the
+ * canvas's size (a new texture on the same material, so no program is compiled).
+ */
+export class BaseWords extends THREE.Mesh {
+  readonly painter: WordPainter;
+
+  constructor(env?: WordsEnv) {
+    const painter = new WordPainter(1, env);
+    const material = new THREE.MeshStandardMaterial({ map: painter.texture, alphaTest: 0.5, roughness: 0.9, metalness: 0 });
+    super(wordsGeometry(), material);
+    this.painter = painter;
+    this.name = 'baseWords';
+    this.castShadow = false;
+    this.receiveShadow = true;
+    painter.show(boardPage(null));
+    // Never `needsUpdate` on the material: the map stays a map, so the program stays; only the texture under it changes.
+    makeAware(this, {
+      graphics: (v) => {
+        if (painter.setScale(v.textures === 'low' ? 0.5 : 1)) material.map = painter.texture;
+      },
+    });
+  }
+
+  /** Paints the day's notice, the duty list and the standing notices (a page the same as the last paints nothing). */
+  show(words: DutyBoardWords): void {
+    this.painter.show(boardPage(words));
+  }
+
+  /** Frees the painter's texture, the geometry and the material; a face arriving after this paints nothing. */
+  dispose(): void {
+    this.painter.dispose();
+    this.geometry.dispose();
+    (this.material as THREE.Material).dispose();
+  }
+}
+
+/** The base's words mesh, painted with the header and the chart; `env` stands in for the page's canvas and fonts. */
+export function buildBaseWords(env?: WordsEnv): BaseWords {
+  return new BaseWords(env);
 }
