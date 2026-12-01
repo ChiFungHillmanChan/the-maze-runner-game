@@ -88,6 +88,7 @@ import {
 import { screamPlan, spotScreams } from './scream';
 import { BEYOND_SHOWN, StorySystem } from './story';
 import { BetaLog } from './betaLog';
+import { HuskSystem } from './huskSystem';
 import type { NamePrompt } from './storyHost';
 import type { RunSystem, StepFrame } from './system';
 import { TestStart, touched } from './testStart';
@@ -314,6 +315,8 @@ export class Game {
   readonly systems: RunSystem[] = [];
   /** The dev log (beta stage 02, game/betaLog): the first run system; later stages log to it and fill its patch registry. */
   readonly betaLog: BetaLog;
+  /** The run's Husks (beta stage 06): names learned, calling, catches, the raid. Later stages' hooks: Game.husks.learn and the rest. */
+  readonly husks: HuskSystem;
   /** Everyone in the base, walking their routines (people/sim), drawn as figures (render/people). */
   readonly peopleSystem: PeopleSystem;
   /** The duty board, the fields' work and its tactile tasks, and the beds as they grow (game/duties). */
@@ -600,6 +603,12 @@ export class Game {
       }, { dev: save.dev, start, continued: opts.save != null && opts.reload == null });
       this.systems.push(this.betaLog);
       this.night.onHurt = (id, how) => this.betaLog.hurt(id, how);
+      this.husks = new HuskSystem({
+        seed: this.seed, kv, story: this.story, people: this.people, night: this.night, timePoint: () => this.clock.timePoint(),
+        notify: (text) => this.ui.notify(text), log: this.betaLog,
+      });
+      this.systems.push(this.husks);
+      this.betaLog.ownerOfHusk = (id) => this.husks.ownerOf(id);
       this.peopleSystem = new PeopleSystem({
         seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
         timePoint: () => this.clock.timePoint(), timeScale: () => this.timeScale, tier: () => this.graphicsTier(), player: this.player,
@@ -688,6 +697,7 @@ export class Game {
         },
         // Stage 7: the box's keypad.
         keypad: this.keypad,
+        learn: (source) => void this.husks.learn(source), // beta stage 06: a Husk's name learned
       }, this.story);
       this.systems.push(this.storySystem);
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.

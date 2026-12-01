@@ -59,5 +59,8 @@ export const CALL_PROMPT = 'Hold Q to call a name';
 export const CALL_PROMPT_TOUCH = 'Hold the mouth to call a name';
 /** S18 call.none. */
 export const CALL_NONE = "You don't know any names yet.";
+/** S18 name.look (added by husks): the prompt at a place a name is learned, and its verb. */
+export const NAME_LOOK = 'Look closer';
+export const NAME_LOOK_VERB = 'Look';
 /** S18 name.learned (added by husks): the toast when a name is learned. `{name}` is filled by code. */
 export const NAME_LEARNED = 'A name, remembered: {name}';

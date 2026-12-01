@@ -15,6 +15,7 @@ import type { SceneKit } from '../render/scene';
 import type { StoryPropsView } from '../render/storyProps';
 import type { HuskStand, SceneSite, StoryCtx, StoryCue } from '../story/beat';
 import type { EndingsBook } from '../story/book';
+import type { NameSource } from '../story/huskNames';
 import type { BookId } from '../story/ids';
 import type { StorySave } from '../story/state';
 import type { CutscenePlayer } from './cutscene';
@@ -94,6 +95,8 @@ export interface StoryParts {
   movieSeen?(id: BookId): void;
   /** The box's keypad (stage 7): the story system opens it on a `keypad` cue, and hears it close as a `keyed` input. */
   keypad?: KeypadOpener;
+  /** A Husk's name learned (beta stage 06's `learn` cue): HuskSystem.learn. */
+  learn?(source: NameSource): void;
 }
 
 /**
@@ -207,6 +210,9 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
       return;
     case 'sinkHusk':
       p.night.sinkAway(cue.id);
+      return;
+    case 'learn':
+      p.learn?.(cue.source);
       return;
     case 'nameEntry':
     case 'keypad':

@@ -14,6 +14,7 @@ import type { EndingsBook } from './book';
 import type { ShotTarget } from './gun';
 import type { AnchorName, BookId, MissionId, SceneId, SceneMotion, StoryPropId, StorySignal, StorySound } from './ids';
 import type { StorySave } from './state';
+import type { NameSource } from './huskNames';
 
 // The beat's shapes (Phase 4): what a beat is given, what it can be told, and what it can ask for. Types only. A beat
 // is a pure step over its context; the game turns its cues into scenes, sounds and talks.
@@ -86,7 +87,9 @@ export type StoryUseKind =
   | 'goDown' | 'climbUp' | 'shootHeart' | 'touchHeart' | 'askHollis' | 'climbWall' | 'tasteSap' | 'drinkSap'
   // Ending 14's climb (spec 10.3), on the wall: a reach for the next mark, the way down, and a Use with neither
   // offered (wallStray: never offered itself; Game sends it, and it is a fumble when the look is on a wrong mark).
-  | 'wallReach' | 'wallStray' | 'wallDown';
+  | 'wallReach' | 'wallStray' | 'wallDown'
+  // Beta stage 06: a place a Husk's name is learned, looked at closer (story/huskNames).
+  | 'nameRead';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }
@@ -178,6 +181,8 @@ export type StoryCue =
   | { kind: 'sinkHusk'; id: number }
   /** Open the box's keypad (stage 7): the story system's own, as the name entry is. It answers with a `keyed` input. */
   | { kind: 'keypad' }
+  /** A Husk's name learned at `source` (beta stage 06): the run's flag, the names book and its toast (HuskSystem.learn). */
+  | { kind: 'learn'; source: NameSource }
   | { kind: 'board' }; // open Phase 3's Chart House board
 
 /** Where a beat puts someone while it runs. */

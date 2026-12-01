@@ -10,6 +10,7 @@ import { makeFeatBeats } from './feats';
 import { makeFireBeats } from './fire';
 import { gunBoxBeat } from './gunBox';
 import { homeBeat } from './home';
+import { huskNamesBeat } from './huskNames';
 import { maptubeBeat } from './maptube';
 import { memoriesBeat } from './memories';
 import { newcomersBeat } from './newcomers';
@@ -34,6 +35,7 @@ export function makeBeats(): Beat[] {
     openBeat(), gunBoxBeat(),
     ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(),
     ...makeWhisperBeats(), ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), deadlineBeat(),
+    huskNamesBeat(), // beta stage 06: where the Husks' names are learned
     memoriesBeat(), oldCampBeat(), truckBeat(),
     homeBeat(deep), burrowBeat(deep, () => null), climbBeat(),
     ...makeFeatBeats(),
