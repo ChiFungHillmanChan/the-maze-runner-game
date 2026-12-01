@@ -41,8 +41,11 @@ describe('the deep props', () => {
       // NG-1: the route with one mark lit, the one to reach for next: marks 1 to 10, and the rim (11).
       'route next1', 'route next2', 'route next3', 'route next4', 'route next5', 'route next6', 'route next7', 'route next8', 'route next9',
       'route next10', 'route next11',
+      // Beta stage 05: the walls raised and Kit's thirteen marks up them, a stack of 1 to 50 logs, and the dev's bench.
+      'route raised', ...Array.from({ length: 13 }, (_, i) => `route rnext${i + 1}`),
+      ...Array.from({ length: 50 }, (_, i) => `stack n${i + 1}`), 'bench *',
     ]);
-    expect(DEEP_TRIS).toEqual({ burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 350 });
+    expect(DEEP_TRIS).toEqual({ burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 400, stack: 600, bench: 120 });
   });
 
   test('the caps: every state of every prop is one geometry within its triangle cap', () => {

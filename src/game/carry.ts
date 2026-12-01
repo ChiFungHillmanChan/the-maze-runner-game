@@ -17,10 +17,12 @@ import { startSave } from './runFlow';
 /**
  * The one list of the run's fields that Back to day 1 carries into its new day 1, and a rollback into the dawn it goes
  * back to (§7.2: "a rollback resets the maze, never the dev's log"): the dev's memory of the run. Keys of the save's
- * story block. The test number (the same test) and the No Response count (open.idle2/idle3). The dev's log and
+ * story block. The test number (the same test), the No Response count (open.idle2/idle3), the climb's kept block
+ * (beta stage 05, story/climbSave) and the run's Husks (who was cut this run, and each Husk's catches toward Stand-In:
+ * beta stage 06, story/huskRun). The dev's log and
  * Humanity (derived from the log) ride on the save's own `dev` block, carried beside this list (rollbackSave, day1Save).
  */
-export const DAY1_CARRY = ['test', 'idles'] as const satisfies readonly (keyof StorySave)[];
+export const DAY1_CARRY = ['test', 'idles', 'climbKept', 'husks'] as const satisfies readonly (keyof StorySave)[];
 
 /**
  * How a Reinstall after ending `id` starts its new run otherwise than a New Game does, by ending: a change made to the
@@ -37,7 +39,8 @@ export const REINSTALL_START: Readonly<Partial<Record<BookId, (save: SaveData) =
 function carried(to: StorySave, from: SaveData): StorySave {
   const out = copyStory(to);
   if (!from.story) return out;
-  for (const k of DAY1_CARRY) out[k] = from.story[k];
+  const src = copyStory(from.story);
+  for (const k of DAY1_CARRY) Object.assign(out, { [k]: src[k] });
   return out;
 }
 

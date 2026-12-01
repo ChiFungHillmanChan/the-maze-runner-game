@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { newStory } from '../../src/story/state';
 import { describe, expect, test, vi } from 'vitest';
 import { drillRequested } from '../../src/dev/drill';
 import { pageBody, source } from './mainPages';
@@ -42,9 +43,16 @@ import {
   partEye, rootEye, sapEye, sightFilm, truckEye, type SightFilm,
 } from '../../src/dev/shots';
 import { LANDING_POINTS, landingEye } from '../../src/dev/shots';
-import { REACH_FRAMES, ROUTE_HELD, climbOff, climbTo, type RouteGame } from '../../src/dev/shots';
+import { LADDER_HELD, REACH_FRAMES, ROUTE_HELD, STACK_SHOWN, TOP_PITCH, climbOff, climbOver, climbTo, stageLadder, type RouteGame } from '../../src/dev/shots';
+import { newDev } from '../../src/story/devlog';
+import { ladderStep } from '../../src/story/ladder';
+import { STACK } from '../../src/story/stacks';
+import { createWorld as routeWorldOf } from '../../src/core/world';
+
+/** The world the climb's rig steps in (beta stage 05: the tops are read off its walls). */
+const ROUTE_WORLD = routeWorldOf(4242);
 import { climbBeat } from '../../src/story/beats/climb';
-import { ROUTE, TOP, aimAt, lookAt, perchOf, routeFoot } from '../../src/story/climbRoute';
+import { ROUTE, TOP, aimAt, kitRoute, lookAt, perchOf, routeFoot, topOf } from '../../src/story/climbRoute';
 import type { StoryCtx, StoryCue, StoryInput, StoryRules } from '../../src/story/beat';
 import { F, mission } from '../../src/story/ids';
 import { setFlag } from '../../src/people/state';
@@ -64,7 +72,7 @@ import { standLayout } from '../../src/story/exitStand';
 import { MEMORY_PEOPLE } from '../../src/story/ids';
 import { rootWalls } from '../../src/story/rootWalls';
 import { partCell } from '../../src/story/truck';
-import { ALL_HUSKS } from '../../src/people/husks';
+import { STAND_HUSKS as ALL_HUSKS } from '../../src/story/exitStand';
 import { THIRD_NOT_ASKED, TP_ORBIT_YAW, TP_VIEWS, TP_WALL_BACK, holdOrbit, skip, thirdOnly, viewRequested, wallStand } from '../../src/dev/shots';
 import { ARM, ChaseRig } from '../../src/game/chase';
 import { VIEW_FOV } from '../../src/render/scene';
@@ -1764,7 +1772,7 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
     expect(view).toContain("if (game.breaks.ram(at.x, at.z, RAM_RADIUS).length === 0) throw new Error(");
     expect(view.indexOf('Object.assign(flags, before);')).toBeLessThan(view.indexOf('game.breaks.onDawn(game.clock.timePoint().day);')); // the flags back first: nothing is left for Ewan to mend
     const shot = text.slice(text.indexOf('function standShot('), text.indexOf('function views('));
-    expect(shot).toContain('game.night.stand(huskOf(who.id), null);'); // Game's huskDown
+    expect(shot).toContain('game.night.stand(standHuskOf(who.id), null);'); // Game's huskDown
     expect(shot).toContain('walkOutRoute(game.world.exit, who)');
     expect(shot).toContain("motion: 'walk'");
   });
@@ -1940,8 +1948,8 @@ describe("the redesign's sights: the new things in the world, each from its own 
     expect(ROUTE_HELD['route-up']).toBeLessThan(TOP - 2); // with marks still over it
     expect(REACH_FRAMES / 60).toBeGreaterThan(ROUTE.reach * 3); // a reach's time at 60 frames a second, three times over
     // The beat itself, stepped as the game steps it: the player held on the perch its rules gave at the last step.
-    const rig = (phase: 'day' | 'dusk' = 'day') => {
-      const people = livePeople(newPeople());
+    const rig = (talking: StoryCtx['talking'] = null, dev = newDev()) => {
+      const people = livePeople(newPeople()), story = newStory();
       setFlag(people, mission('memkit'), 1);
       setFlag(people, F.kitChalk, 1);
       const beat = climbBeat();
@@ -1949,7 +1957,7 @@ describe("the redesign's sights: the new things in the world, each from its own 
       let queued: StoryInput[] = [], rules: Partial<StoryRules> = {}, steps = 0;
       const said: StoryCue[] = [];
       const ctx = (): StoryCtx => ({
-        tp: { day: 2, phase, t: 300 }, dt: 1 / 30, people, talking: null,
+        tp: { day: 2, phase: 'day', t: 300 }, dt: 1 / 30, people, talking, story, dev, world: ROUTE_WORLD,
         player: { ...player, coarse: false, cell: 0, crouched: false, sprinting: false, hidden: false, inBase: true },
       }) as unknown as StoryCtx;
       const game: RouteGame = {
@@ -1958,13 +1966,15 @@ describe("the redesign's sights: the new things in the world, each from its own 
       };
       const step = async (): Promise<number> => {
         if (rules.perch) Object.assign(player, { x: rules.perch.x, z: rules.perch.z });
-        const c = ctx();
+        const c = ctx(), from = said.length;
         beat.step(c, queued, said);
         queued = [];
         rules = { ...beat.rules!(c) };
+        // As Game does: a place cue puts you there (onto a top, at a foot).
+        for (const cue of said.slice(from)) if (cue.kind === 'place') Object.assign(player, { x: cue.spot.x, z: cue.spot.z, yaw: cue.spot.yaw });
         return ++steps;
       };
-      return { game, step, player, state: () => beat.props!(ctx())[0].state, uses: () => beat.uses!(ctx()).map((u) => u.use), perch: () => rules.perch ?? null, steps: () => steps };
+      return { game, step, player, story, dev, state: () => beat.props!(ctx())[0].state, uses: () => beat.uses!(ctx()).map((u) => u.use), perch: () => rules.perch ?? null, top: () => rules.top ?? null, steps: () => steps };
     };
     for (const held of Object.values(ROUTE_HELD)) {
       const r = rig();
@@ -1983,10 +1993,41 @@ describe("the redesign's sights: the new things in the world, each from its own 
       await climbOff(r.game, r.step); // on the ground already: nothing to do
       expect(r.perch()).toBeNull();
     }
-    // A route that does not open (dusk) throws, and is not waited on for ever.
-    const shut = rig('dusk');
+    // A route that does not open (in a talk: beta stage 05 opens it at every hour) throws, and is not waited on for ever.
+    const shut = rig('kit');
     await expect(climbTo(shut.game, 0, shut.step)).rejects.toThrow("Kit's route was not started");
     expect(shut.steps()).toBeLessThanOrEqual(REACH_FRAMES + 2);
+    // Beta stage 05: over the rim onto the top, and off it again by the save (offTop's way).
+    const over = rig();
+    await climbOver(over.game, over.step);
+    expect(over.top()).toMatchObject({ y: CONFIG.WALL_H, sit: false });
+    expect(over.perch()).toBeNull();
+    await over.step();
+    expect(over.story.climb.up).not.toBeNull();
+    over.story.climb.up = null;
+    await over.step();
+    expect(over.top()).toBeNull();
+    // The ladder's fixes staged as P1 lines: the raised route, climbed to each ladder view's mark and down; the staging undone.
+    for (const [view, held] of Object.entries(LADDER_HELD)) {
+      const r = rig();
+      const unstage = stageLadder(r.dev.notes, view === 'ladder-raised' ? 1 : view === 'ladder-spikes' ? 2 : 3);
+      expect(ladderStep(r.dev)).toBe(view === 'ladder-raised' ? 1 : view === 'ladder-spikes' ? 2 : 3);
+      await climbTo(r.game, held, r.step, kitRoute(true));
+      expect(r.perch()!.y, view).toBeCloseTo(perchOf(held, kitRoute(true)).y, 9);
+      expect(held).toBeLessThan(topOf(kitRoute(true))); // under the rim: the spikes and the air wall seen, not met
+      await climbOff(r.game, r.step, kitRoute(true));
+      expect(r.perch()).toBeNull();
+      unstage();
+      expect(r.dev.notes).toEqual([]);
+    }
+  });
+
+  test('beta stage 05: the climb views come straight after the route\'s, and the stack shown is a climbable one', () => {
+    const at = SIGHT_VIEWS.indexOf('route-up');
+    expect(SIGHT_VIEWS.slice(at + 1, at + 6)).toEqual(['climb-top', 'ladder-raised', 'ladder-spikes', 'ladder-air', 'stack-tall']);
+    expect(STACK_SHOWN).toBeGreaterThanOrEqual(STACK.climbable);
+    expect(STACK_SHOWN).toBeLessThan(STACK.crash);
+    expect(TOP_PITCH).toBeLessThan(0);
   });
 
   test("they come last in SHOTS, those beyond the door after the rest: the first block is shot before the ending's views and the second after them", () => {
@@ -2189,7 +2230,7 @@ describe("the redesign's sights: the new things in the world, each from its own 
     expect(below.indexOf('await goBelow(game);')).toBeGreaterThan(-1);
     expect(below.indexOf('game.night.lanternOn = true;')).toBeGreaterThan(below.indexOf('await goBelow(game);')); // lit once below: above, by day, it may not burn
     const stand = text.slice(text.indexOf('const exitStandView = '), text.indexOf('function views('));
-    expect(stand.indexOf('await release();')).toBeLessThan(stand.indexOf('game.night.standAll(layout.husks);')); // the ending's light and door first
+    expect(stand.indexOf('await release();')).toBeLessThan(stand.indexOf('game.night.standAll(layout.husks, standLook);')); // the ending's light and door first
     expect(stand).toContain('if (game.night.standingCount !== layout.husks.length) throw new Error('); // fewer than twenty is no picture of the stand
     // a movie the run plays with the player below is gone down for first: the cave is the burrow beat's, not the movie's
     const film = text.slice(text.indexOf('const filmed = '), text.indexOf('const rootsView = '));
@@ -2197,7 +2238,7 @@ describe("the redesign's sights: the new things in the world, each from its own 
     expect(film.indexOf('if (below) await goBelow(game);')).toBeGreaterThan(-1);
     expect(film.indexOf('if (below) await goBelow(game);')).toBeLessThan(film.indexOf('release = await filmScene(game, film.call, film.at);'));
     expect(film).toContain('await upAgain(game);');
-    expect(stand).toContain('standLayout(game.world.exit, game.seed, ALL_HUSKS, [])');
+    expect(stand).toContain('standLayout(game.world.exit, game.seed, STAND_HUSKS, [])');
     // the glow keeps the night's own Husks out (jump's `own`) and holds the clock in the glow
     const glow = text.slice(text.indexOf('const glowView = '), text.indexOf('const belowView = '));
     expect(glow).toContain('game.timeScale = 0;');

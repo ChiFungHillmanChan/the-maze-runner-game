@@ -8,6 +8,7 @@ import { newRun, type RunState } from '../core/rules';
 import { loadSettings, type KV, type Settings, type SlotState } from '../core/save';
 import { SECTORS } from '../core/sectors';
 import { stateIndexAt } from '../core/timeline';
+import { tpAt } from '../core/hours';
 import { createWorld, type World } from '../core/world';
 import { dutyLabel } from '../game/duties';
 import { promptText, useLabel, type UseTarget } from '../game/gameUi';
@@ -19,6 +20,7 @@ import type { PauseReason } from '../game/pause';
 import { boardView, type BoardView } from '../people/board';
 import { npcDef, type NpcId } from '../people/cast';
 import { dropFromRoster, fillUnnamed, rosterOf } from '../people/roster';
+import { plateOf, type HuskOwner } from '../people/husks';
 import { lastDusk, rotaOfDay } from '../people/rota';
 import type { MapStage } from '../people/runnerTypes';
 import { livePeople, newPeople, setFlag, type PeopleState } from '../people/state';
@@ -31,17 +33,27 @@ import { loadGraphics, type Device } from '../render/gfx/settings';
 import type { StoryHud } from '../story/beat';
 import { overheard } from '../story/beats/whisper';
 import type { EndingsBook } from '../story/book';
+import { devHistory, duskLines, lunchLines, openLine, saidEntry, type DevLine, type LogRow, type VoiceCtx } from '../story/devLines';
+import { absOf, appendEntry, buildTime, entryAt, newDev, type DevSave, type PatchNote } from '../story/devlog';
+import { hudClock } from '../story/hudClock';
+import { defaultNameOf, patchLine } from '../story/patches';
+import { LUNCH_REACTIONS } from '../story/script/s3';
+import { DUSK_REACTIONS } from '../story/script/s4';
+import { finalText } from '../story/typer';
 import { BOOK_IDS } from '../story/ids';
 import { heard, mission } from '../story/ids';
 import { missionBoard, missionsTab } from '../story/missionBoard';
 import { OBJECTIVES } from '../story/missions';
-import { absOf, appendEntry, buildTime, entryAt, newDev, type DevSave } from '../story/devlog';
 import { dutyBoardView, type BoardTab } from '../story/dutyBoard';
-import { patchLine } from '../story/patches';
 import { boardHeading } from '../ui/missionBoard';
 import { DutyBoardPanel } from '../ui/dutyBoard';
+import { huskName } from '../story/huskNames';
+import { CALL_PROMPT, CALL_PROMPT_TOUCH, huskScript } from '../story/script/s10';
+import { CallRing } from '../ui/callRing';
+import { HuskPlates, type PlateText } from '../ui/huskPlates';
 import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
 import { CutsceneOverlay, letterboxPx, speakerName } from '../ui/cutscene';
+import { DevCaption } from '../ui/devCaption';
 import { DialoguePanel } from '../ui/dialogue';
 import { ExitPanel, ExitPanelModel } from '../ui/exitPanel';
 import { GraphicsCard, GraphicsOverlay, TESTING_LINE, cardLine } from '../ui/graphicsCard';
@@ -52,6 +64,7 @@ import { MiniMap } from '../ui/miniMap';
 import { EndingCard, endingCardView } from '../ui/endingCard';
 import { PauseMenu, SettingsPanel, TitleScreen, type SettingsTab } from '../ui/menus';
 import { NameEntry } from '../ui/nameEntry';
+import { PatchSlip } from '../ui/patchSlip';
 import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
 import { peopleRows } from '../ui/peopleTab';
 import { ReportPanel } from '../ui/reportPanel';
@@ -403,12 +416,56 @@ const FULL_BOOK: EndingsBook = Object.fromEntries(BOOK_IDS.map((id, k) => [id, {
  * The journal open on `tab` over a run at dusk, drawn as GameUi.stepMap draws it; `pen` opens it in draw mode on the
  * map. The Endings tab is shown over the full book.
  */
+// --- The dev's layer (beta stage 03) ------------------------------------------------------------------------------
+
+/** The longest of the dev's lunch and dusk reactions at any stage, as typed (filled with the longest name): the caption's long string. */
+export const LONG_DEV_LINE: string = [LUNCH_REACTIONS, DUSK_REACTIONS]
+  .flatMap((t) => Object.values(t).flatMap((l) => Object.values(l as Record<string, string>)))
+  .map((t) => finalText(t, { person: LONG_NAME, n: 12, zone: 'North', husk: LONG_NAME }))
+  .reduce((a, b) => (b.length > a.length ? b : a), '');
+
+/** A night's first build on day 3: a line of yours, a person's lines, a cut, the KNOWN line. */
+export const GALLERY_NOTE: PatchNote = {
+  day: 3, build: 1,
+  lines: [
+    patchLine('patch.climb.1', {}, { mine: true }),
+    patchLine('patch.lines', { person: 'Kit', n: 4 }),
+    patchLine('patch.cut', { person: LONG_NAME }),
+    patchLine('patch.known', {}),
+  ].map((l) => ({ id: l.id, text: l.text, mine: l.mine })),
+};
+
+/** Two days of the dev's lines as the Log tab lists them: day 1's (S2), day 2's lunch and dusk, said and logged. */
+function galleryLog(): readonly LogRow[] {
+  const dev = newDev();
+  const c: VoiceCtx = { dev, seed: GALLERY_SEED, stage: 'o', nameOf: defaultNameOf };
+  const say = (when: string, day: number, lines: readonly (DevLine | null)[]): void => {
+    for (const l of lines) {
+      if (!l) continue;
+      const e = saidEntry(l);
+      appendEntry(dev, entryAt(dev, tpAt(day, when), 'said', e.subject, e.place));
+    }
+  };
+  say('06:00', 1, [openLine({ ...c, stage: 'b' }, 'open.black', { n: '004' })]);
+  say('12:00', 1, [openLine({ ...c, stage: 'b' }, 'open.wake', { n: '004' })]);
+  say('12:15', 1, [openLine({ ...c, stage: 'b' }, 'open.board_hint')]);
+  say('12:30', 1, [openLine({ ...c, stage: 'b' }, 'open.backtowork')]);
+  say('18:00', 1, duskLines({ ...c, stage: 'b' }, 1, 'North', {}));
+  appendEntry(dev, entryAt(dev, tpAt(2, '09:00'), 'talk', 'kit'));
+  appendEntry(dev, entryAt(dev, tpAt(2, '09:10'), 'talk', 'kit'));
+  appendEntry(dev, entryAt(dev, tpAt(2, '10:00'), 'maze'));
+  say('12:30', 2, lunchLines(c, 2));
+  say('18:00', 2, duskLines(c, 2, 'East', {}));
+  return devHistory(dev);
+}
+
 function journalScreen(id: string, tab: JournalTab, pen = false): GalleryScreen {
   return runScreen(id, 'dusk', 'day', 'both', (l, s) => {
     const flags = storyFlags();
     l.journal.setStage(STAGE);
     l.journal.setBoard(s.board);
     if (tab === 'endings') l.journal.setEndings(FULL_BOOK);
+    if (tab === 'log') l.journal.setLog(galleryLog());
     if (pen) l.journal.setMarks(galleryMarks());
     l.journal.render(s.world, s.memory, s.run, s.player, s.k, peopleRows(s.people, s.tp.day), s.tp, s.own, {
       missions: missionsTab(missionBoard({ flags, day: s.tp.day, book: {}, warnings: [], pin: null, today: null, tonight: null }), flags),
@@ -597,6 +654,11 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
       hud: { hide: { breathing: false, fill: 0.55, seconds: 7 }, crouched: true, story: { objective: OBJECTIVES.kill, meter: null, items: 'Core · Trap' } },
     });
   }),
+  runScreen('hud-clock', 'dusk', 'day', 'both', (l, s) => {
+    // Beta stage 03 (§17.2): the dev's clock at dusk on day 3, the night's first build 19 minutes off, in the warning colour.
+    const tp = tpAt(3, '20:41');
+    drawRun(l, s, { hud: { clock: hudClock(tp, false), phase: tp.phase, phaseProgress: tp.t / PHASE_LENGTH[tp.phase], story: dayStory } });
+  }),
 
   // Talk and scenes
   runScreen('dialogue', 'day', 'day', 'both', (l, s) => {
@@ -614,6 +676,26 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
     sceneLengths(l.root, doc, frame.letterbox);
   }),
 
+  // The dev (beta stage 03)
+  runScreen('dev-caption', 'day', 'day', 'both', (l, s) => {
+    // The dev's longest line, typed through, the lunch glyph; three toasts joined, pushed down out of its way.
+    drawRun(l, s, { hud: { duty: DAY_DUTY, story: dayStory, toast: TOASTS_JOINED } });
+    new DevCaption(l.root).show(LONG_DEV_LINE, 'lunch', true);
+  }),
+  runScreen('dev-opening', 'day', 'day', 'desktop', (l, s) => {
+    // A New Game's black, `Test #004 started.` typed in the middle of it.
+    drawRun(l, s, { hud: { story: dayStory } });
+    new Blackout(l.fade).start(0, noop, '');
+    new DevCaption(l.root).showSystem(finalText(openLine({ dev: newDev(), seed: GALLERY_SEED, stage: 'b', nameOf: defaultNameOf }, 'open.black').text, { n: '004' }), true);
+  }),
+  runScreen('patch-slip', 'night', 'night', 'both', (l, s) => {
+    // A build's slip, up: Patch 0.3.1 with a line of yours underlined in pink.
+    drawRun(l, s, { hud: { story: { objective: OBJECTIVES.kill, meter: null, items: null } } });
+    const slip = new PatchSlip(l.root);
+    slip.show(GALLERY_NOTE);
+    slip.step(1 / 60);
+  }),
+
   // Journal
   journalScreen('journal-map', 'map'),
   journalScreen('journal-schedule', 'schedule'),
@@ -621,6 +703,7 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
   journalScreen('journal-code', 'code'),
   journalScreen('journal-people', 'people'),
   journalScreen('journal-missions', 'missions'),
+  journalScreen('journal-log', 'log'),
   journalScreen('journal-endings', 'endings'),
   journalScreen('pen', 'map', true),
 
@@ -654,6 +737,31 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
       for (const g of s.world.code.slice(0, 3)) keys.find((b) => b.dataset.glyph === String(g))?.click();
     },
   },
+  // Beta stage 06: the Husks' plates over three Husks at night, and the call ring held open on one.
+  runScreen('husk-plates', 'night', 'night', 'both', (l, s, d) => {
+    drawRun(l, s, { hud: { story: { objective: OBJECTIVES.kill, meter: null, items: null } } });
+    const plates = new HuskPlates(l.root), w = d.defaultView?.innerWidth ?? 1280, h = d.defaultView?.innerHeight ?? 820;
+    // Juno's Husk saying its old line; Ivo's just called right (the name typed in, its reply under it); Fen's, farther,
+    // flashed pink for a wrong name.
+    const juno = huskScript('juno')!, ivo = huskScript('ivo')!;
+    plates.place(3, { x: w * 0.3, y: h * 0.4, alpha: 1 }, plateText(plateOf(3), juno.old[0]));
+    plates.place(0, { x: w * 0.6, y: h * 0.42, alpha: 1 }, { ...plateText(huskName('ivo'), ivo.reply), named: true });
+    plates.place(6, { x: w * 0.78, y: h * 0.34, alpha: 0.7 }, { ...plateText(plateOf(6), null), flash: true });
+    const ring = new CallRing(l.root);
+    ring.hint(l.touch ? CALL_PROMPT_TOUCH : CALL_PROMPT);
+    ring.showMouth(l.touch);
+  }),
+  runScreen('call-ring', 'night', 'night', 'both', (l, s, d) => {
+    drawRun(l, s, { hud: { story: { objective: OBJECTIVES.kill, meter: null, items: null } } });
+    const w = d.defaultView?.innerWidth ?? 1280, h = d.defaultView?.innerHeight ?? 820;
+    new HuskPlates(l.root).place(1, { x: w * 0.52, y: h * 0.3, alpha: 0.8 }, plateText(plateOf(1), null));
+    // Seven names learned, the oldest at the top; the look has gone down and to the right, to Bram.
+    const learned: HuskOwner[] = ['ivo', 'cass', 'oren', 'juno', 'bram', 'ewan', 'you'];
+    const ring = new CallRing(l.root);
+    ring.show({ names: learned.map(huskName), pick: 3, plate: plateOf(1) });
+    ring.showMouth(l.touch);
+    ring.mouth.classList.add('down'); // the thumb is on it
+  }),
   runScreen('fade-caught', 'night', 'night', 'desktop', (l, s) => {
     drawRun(l, s, { hud: { story: { objective: OBJECTIVES.kill, meter: null, items: null } } });
     new Blackout(l.fade).start(0, noop, DEATH_CAPTION); // black at once with the caption, as a death's reload starts
@@ -682,6 +790,11 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
     }
   }),
 ];
+
+/** A plate's text with no flash, not named, at its usual pace. */
+function plateText(plate: string, line: string | null): PlateText {
+  return { plate, named: false, line, slow: false, flash: false };
+}
 
 /**
  * The lengths Game.showScene keeps on the run's layer beside the overlay: the bar's height, and how far up from the

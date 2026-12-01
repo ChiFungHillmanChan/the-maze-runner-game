@@ -3,9 +3,11 @@ import { PHASE_LENGTH, type Phase, type TimePoint } from '../core/clock';
 import type { HideMeter } from '../core/hiding';
 import type { Guide } from '../game/guide';
 import type { StoryHud } from '../story/beat';
+import type { HudClockView } from '../story/hudClock';
 import { countdownText } from './clockText';
 import { GLOW_LINE } from './glowMarks';
 import { GuideCard } from './guideCard';
+import { HudClockBar } from './hudClockBar';
 import type { TaskPanelState } from './taskHud';
 
 /** A short toast fades this long after it appears. */
@@ -50,6 +52,11 @@ export interface HudState {
   task?: TaskPanelState | null;
   /** True while the story holds the night (the final run): the clock's countdown line hides. Absent means false. */
   clockHeld?: boolean;
+  /**
+   * The dev's clock (beta §17.2, story/hudClock): when given, the chip reads `DAY 3 · 19:42` over `next build 21:00 ·
+   * 1:12` with the build bar under them. Absent or null: the day and the phase countdown, no bar.
+   */
+  clock?: HudClockView | null;
   /**
    * The pinned mission's line under the Today card: `★★★ Late from the maze`, and where it is, `↗ Ivo's cache · 40 m`,
    * or null. Absent or null hides it (GameUi gives none while the card already speaks for that mission).
@@ -190,6 +197,7 @@ export class Hud {
   private readonly strip: HTMLElement;
   private readonly dayText: HTMLElement;
   private readonly countdownEl: HTMLElement;
+  private readonly clockBar: HudClockBar;
   private readonly hand: SVGGElement;
   private readonly orb: SVGCircleElement;
   private readonly pagesText: HTMLElement;
@@ -216,7 +224,7 @@ export class Hud {
   private toastTimer = 0;
   /** What is on screen now, so unchanged values skip the DOM. */
   private shown = {
-    strip: '', day: -1, hand: '', moon: false, pages: -1, stamina: '', fed: false, hide: '', crouched: false, duty: null as string | null,
+    strip: '', head: '', hand: '', moon: false, pages: -1, stamina: '', fed: false, hide: '', crouched: false, duty: null as string | null,
     pin: null as string | null, glow: false, prompt: null as string | null, countdown: null as string | null, warn: false,
     meterLabel: null as string | null, meterFill: -1, items: null as string | null,
   };
@@ -276,6 +284,8 @@ export class Hud {
     this.dayText = clockText.appendChild(div(doc, 'hud-day-text'));
     this.countdownEl = clockText.appendChild(div(doc, 'hud-countdown'));
     this.countdownEl.hidden = true;
+    this.clockBar = new HudClockBar(doc);
+    clockText.append(this.clockBar.root);
     day.append(svg, clockText);
 
     this.card = new GuideCard(doc);
@@ -332,7 +342,9 @@ export class Hud {
     const strip = (STRIP_W / 2 - (headingDeg(s.yaw) + STRIP_SPAN / 2) * PX_PER_DEG).toFixed(1);
     if (strip !== shown.strip) this.strip.style.transform = `translateX(${(shown.strip = strip)}px)`;
 
-    if (s.day !== shown.day) this.dayText.textContent = dayLabel((shown.day = s.day));
+    const clock = s.clock ?? null;
+    const head = clock?.head ?? dayLabel(s.day);
+    if (head !== shown.head) this.dayText.textContent = shown.head = head;
     const hand = (cycleFraction(s.phase, Math.min(1, Math.max(0, s.phaseProgress))) - NOON) * 360;
     const handText = hand.toFixed(1);
     if (handText !== shown.hand) this.hand.setAttribute('transform', `rotate(${(shown.hand = handText)} ${DIAL / 2} ${DIAL / 2})`);
@@ -340,7 +352,7 @@ export class Hud {
     if (moon !== shown.moon) this.orb.classList.toggle('moon', (shown.moon = moon));
 
     // The countdown changes its words at most once a second, and only then is it written.
-    const count = countdownText(s.phase, s.phaseProgress, s.clockHeld);
+    const count = clock ? (clock.line === null ? null : { text: clock.line, warn: clock.warn }) : countdownText(s.phase, s.phaseProgress, s.clockHeld);
     const countText = count?.text ?? null;
     if (countText !== shown.countdown) {
       this.countdownEl.hidden = countText === null;
@@ -348,6 +360,7 @@ export class Hud {
     }
     const warn = count?.warn ?? false;
     if (warn !== shown.warn) this.countdownEl.classList.toggle('warn', (shown.warn = warn));
+    this.clockBar.update(clock);
 
     if (s.pages !== shown.pages) this.pagesText.textContent = `Pages ${(shown.pages = s.pages)} / ${CONFIG.PAGES}`;
 

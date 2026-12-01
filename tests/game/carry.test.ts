@@ -20,11 +20,11 @@ const live = (): SaveData => {
 };
 
 test('DAY1_CARRY: the one list of what the dev remembers of a run, keys of its story block', () => {
-  expect([...DAY1_CARRY]).toEqual(['test', 'idles']);
+  expect([...DAY1_CARRY]).toEqual(['test', 'idles', 'climbKept', 'husks']); // stage 05: the stack cap, No Walls' pass, the bench; stage 06: the run's Husks
   for (const k of DAY1_CARRY) expect(k in newStory()).toBe(true);
   // One place: no other file spells the list out.
   const carry = readFileSync(new URL('../../src/game/carry.ts', import.meta.url), 'utf8');
-  expect(carry.match(/\['test', 'idles'\]/g)).toHaveLength(1);
+  expect(carry.match(/\['test', 'idles', 'climbKept', 'husks'\]/g)).toHaveLength(1);
 });
 
 test("a rollback: the run's own last dawn save, the dev's memory carried from the run as it stands, the opener set", () => {
@@ -56,6 +56,19 @@ test('Reinstall: a new seed and test, nothing of the run but the body and the op
   const marked = reinstallSave(1, undefined, 2, 'scare', { scare: (s) => void (s.story!.gateBlocks = 5) });
   expect([marked.story!.gateBlocks, marked.story!.opener]).toEqual([5, 'scare']);
   expect(reinstallSave(1, undefined, 2, 'ship', { scare: (s) => void (s.story!.gateBlocks = 5) }).story!.gateBlocks).toBe(0);
+});
+
+test("the run's Husks (beta stage 06): a rollback and Back to day 1 carry each Husk's catches and the people cut; a Reinstall none", () => {
+  const husks = { extra: ['pell' as const], catches: { ivo: 2, you: 1 } };
+  const now: SaveData = { ...live(), story: { ...live().story!, husks } };
+  const last: SaveData = { ...startSave(99, 'woman', 7), cycle: 3, story: newStory() };
+  const back = rollbackSave(last, now, null).story!.husks;
+  expect(back).toEqual(husks);
+  expect(back).not.toBe(husks); // a copy: the next run never writes into this one's
+  back.catches.ivo = 3;
+  expect(husks.catches.ivo).toBe(2);
+  expect(day1Save(now, 'crash').story!.husks).toEqual(husks);
+  expect(reinstallSave(1, undefined, 2, 'clear').story!.husks).toEqual(newStory().husks);
 });
 
 test("the dev's log (SaveData.dev): a rollback keeps the run's, Back to day 1 starts a new pass of it, a Reinstall starts none (Too Soon: Humanity 5)", () => {

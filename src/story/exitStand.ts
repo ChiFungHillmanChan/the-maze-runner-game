@@ -3,10 +3,22 @@ import { SIDE_UNIT, cellCenter } from '../core/grid';
 import type { ExitPlacement } from '../core/placements';
 import { rngFor } from '../core/rng';
 import { CAST, type NpcId } from '../people/cast';
-import { OWN_HUSK, huskLook, huskOf } from '../people/husks';
+import { ALL_OWNERS, HUSK_LOOKS, NO_LOOK, type HuskOwner } from '../people/husks';
 import { trustLevel, type PeopleSave } from '../people/state';
 import type { Ending, Pt, SceneSite } from './beat';
 import { GUN_BULLETS, type ShotTarget } from './gun';
+
+/**
+ * The old exit's stand (retired with the twenty-person line in beta stage 01; the dev bench and the old movies keep it)
+ * numbers its own figures, one for each of ALL_OWNERS, yours 0: these are not the beta's Husk ids (people/husks).
+ */
+export const STAND_HUSKS: readonly number[] = Object.freeze(ALL_OWNERS.map((_, i) => i));
+/** Your own figure in the old stand. */
+export const STAND_OWN = 0;
+/** The old stand's figure for `owner`. */
+export const standHuskOf = (owner: HuskOwner): number => ALL_OWNERS.indexOf(owner);
+/** The look of the old stand's figure `id`. */
+export const standLook = (id: number): { rag: number; size: number } => (ALL_OWNERS[id] ? HUSK_LOOKS[ALL_OWNERS[id]] : NO_LOOK);
 
 // The stand at the exit door (stage 6, spec 8.1): where you, the column and the twenty Husks stand, the tally of the
 // shots and the roll call it makes. (The arithmetic of the old line's exit endings retired with it: beta stage 01.) Pure.
@@ -143,7 +155,7 @@ export function fireAt(t: ExitTally, hit: ShotTarget | null): void {
     if (!t.freed.includes(hit.id)) t.freed.push(hit.id);
   } else if (!t.killed.includes(hit.id)) {
     t.killed.push(hit.id);
-    const h = huskOf(hit.id);
+    const h = standHuskOf(hit.id);
     if (!t.gone.includes(h)) t.gone.push(h);
   }
 }
@@ -153,10 +165,10 @@ export function standTargets(t: ExitTally, layout: StandLayout): ShotTarget[] {
   const out: ShotTarget[] = [];
   for (const h of layout.husks) {
     if (t.freed.includes(h.id) || t.gone.includes(h.id)) continue;
-    out.push({ kind: 'husk', id: h.id, x: h.x, z: h.z, size: huskLook(h.id).size });
+    out.push({ kind: 'husk', id: h.id, x: h.x, z: h.z, size: standLook(h.id).size });
   }
   for (const p of layout.people) {
-    if (t.killed.includes(p.id) || t.freed.includes(huskOf(p.id))) continue;
+    if (t.killed.includes(p.id) || t.freed.includes(standHuskOf(p.id))) continue;
     out.push({ kind: 'person', id: p.id, x: p.x, z: p.z });
   }
   return out;
@@ -169,8 +181,8 @@ export type StandUse = 'lowerGun' | 'walkOut' | 'stayBehind';
  * and nobody shot.
  */
 export function onlyYouLeft(t: ExitTally, huskIds: readonly number[]): boolean {
-  if (t.freed.length === 0 || t.killed.length > 0 || t.freed.includes(OWN_HUSK)) return false;
-  return huskIds.every((id) => id === OWN_HUSK || t.freed.includes(id));
+  if (t.freed.length === 0 || t.killed.length > 0 || t.freed.includes(STAND_OWN)) return false;
+  return huskIds.every((id) => id === STAND_OWN || t.freed.includes(id));
 }
 
 /**
@@ -180,7 +192,7 @@ export function onlyYouLeft(t: ExitTally, huskIds: readonly number[]): boolean {
 export function standUse(t: ExitTally, huskIds: readonly number[]): StandUse | null {
   if (t.choice !== null || t.asked === 'agreed') return null;
   if (t.asked === 'no' && !shot(t)) return 'lowerGun';
-  if (t.freed.includes(OWN_HUSK)) return 'walkOut';
+  if (t.freed.includes(STAND_OWN)) return 'walkOut';
   if (onlyYouLeft(t, huskIds)) return 'stayBehind';
   return null;
 }
@@ -203,7 +215,7 @@ const inCastOrder = (ids: readonly NpcId[]): NpcId[] => [...ids].sort((a, b) => 
 export function exitRoll(t: ExitTally, column: readonly NpcId[]): Ending {
   const lost = inCastOrder(t.killed);
   if (t.asked === 'agreed') return { out: [], stayed: inCastOrder(column.filter((id) => !lost.includes(id))), lost };
-  const out = inCastOrder(column.filter((id) => !lost.includes(id) && t.freed.includes(huskOf(id))));
+  const out = inCastOrder(column.filter((id) => !lost.includes(id) && t.freed.includes(standHuskOf(id))));
   const stayed = inCastOrder(column.filter((id) => !lost.includes(id) && !out.includes(id)));
   return { out, stayed, lost };
 }

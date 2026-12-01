@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CAST } from '../../src/people/cast';
-import { HUSK_HOLDS, HUSK_OWNERS } from '../../src/people/husks';
+import { ALL_OWNERS, HUSK_HOLDS } from '../../src/people/husks';
 import { cameFlag } from '../../src/people/lives';
 import { SPECIALS, TRUST_WORDS, livePeople, newPeople, setFlag } from '../../src/people/state';
 import { heldLine, peopleCards, peopleRows, personInitial } from '../../src/ui/peopleTab';
@@ -191,7 +191,7 @@ test("the People tab never gives Mara's real name: everyone met, every memory ba
   expect(Object.hasOwn(st.story.flags, 'm.falsename')).toBe(false);
   const rows = peopleRows(st, 45);
   expect(rows).toHaveLength(CAST.length);
-  const cards = peopleCards(doc, rows, HUSK_OWNERS) as unknown as El[];
+  const cards = peopleCards(doc, rows, ALL_OWNERS) as unknown as El[];
   expect(cards).toHaveLength(CAST.length + 1);
   const all = cards.flatMap(texts);
   expect(all).toContain(heldLine('mara'));

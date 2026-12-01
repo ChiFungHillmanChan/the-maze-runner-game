@@ -9,7 +9,8 @@ import { TABS, tabCounts, type JournalTab } from '../../src/ui/journal';
 // tabs, the pen's bar and the foot stand in one column beside the pane, and the book is as tall as that column when it
 // outgrows the pane. The book is centred under the HUD's row, so a column taller than the room there puts the ✕ under
 // the HUD and the foot off the bottom. With a seventh tab it was 34 px too tall at 568x320 in touch mode and about
-// 25 px at 640x360 with a mouse. Every tab added to TABS is counted here.
+// 25 px at 640x360 with a mouse; the eighth (the dev's Log, beta stage 03) fits with the tabs set close (no gap) and
+// the pen's bar 2 px under them (10-compact.css). Every tab added to TABS is counted here.
 
 const COMPACT = '@media (max-height: 500px)';
 
@@ -116,10 +117,10 @@ test('the column is laid out as the count takes it: one grid column of four rows
   expect(compact('.journal-tabs')['flex-direction']).toBe('column');
   expect(room(320)).toBe(256);
   expect(room(360)).toBe(296);
-  expect(TABS).toHaveLength(7);
+  expect(TABS).toHaveLength(8);
 });
 
-test('in touch mode at 568 x 320 the seven tabs, the ✕ and Draw fit the room, and each tab keeps its 23 px for a finger', () => {
+test('in touch mode at 568 x 320 the eight tabs, the ✕ and Draw fit the room, and each tab keeps its 23 px for a finger', () => {
   const c = column(true, false);
   expect(c.tabH).toBeGreaterThanOrEqual(23);
   expect(c.close).toBeGreaterThanOrEqual(32);
@@ -203,9 +204,12 @@ test("BS-5: the Code tab fits that pane at 568 x 320 in touch mode: its six glyp
 // 98 px in the column's 84: its count touched the paper's edge and its rule ran 6 px past it, with a mouse and in touch
 // mode alike. Node measures no text, so the names and the count's figures are as Chrome draws them, in em.
 
-/** Each tab's name in the tab's italic serif, in em (measured at 15 px: 28.67, 48.25, 30.67, 28.03, 35, 49.42, 46.75 px). */
+/**
+ * Each tab's name in the tab's italic serif, in em (measured at 15 px: 28.67, 48.25, 30.67, 28.03, 35, 49.42, 46.75 px).
+ * Log's is not measured: it is taken as Map's and a little more (it is no wider than Map, a letter for a letter).
+ */
 const NAME_EM: Record<JournalTab, number> = {
-  map: 28.67 / 15, schedule: 48.25 / 15, pages: 30.67 / 15, code: 28.03 / 15, people: 35 / 15, missions: 49.42 / 15, endings: 46.75 / 15,
+  map: 28.67 / 15, schedule: 48.25 / 15, pages: 30.67 / 15, code: 28.03 / 15, people: 35 / 15, missions: 49.42 / 15, log: 30 / 15, endings: 46.75 / 15,
 };
 /** The count's face (600, tabular figures): a digit and the slash, in em (measured at 12 px: "0/6" 20.08 px, "20/20" 35.16 px). */
 const DIGIT_EM = (35.16 - 20.08) / 2 / 12, SLASH_EM = (20.08 - 2 * ((35.16 - 20.08) / 2)) / 12;

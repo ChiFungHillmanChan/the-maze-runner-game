@@ -198,7 +198,7 @@ test('digits are free for replies: the debug time keys are Alt+1..3', () => {
   expect(row('J')!.action).toMatch(/journal/i);
   expect(row('1–4 or click')!.action).toMatch(/reply/i);
   expect(row('E')!.action).toMatch(/talk to someone/);
-  expect(row('Q')!.action).toBe('Next journal tab: Map, then Schedule, then Pages, then Code, then People, then Missions, then Endings');
+  expect(row('Q')!.action).toBe('Next journal tab: Map, then Schedule, then Pages, then Code, then People, then Missions, then Log, then Endings');
   expect(TOUCH_CONTROLS.find((c) => c.keys === 'Tap a reply')!.action).toMatch(/reply/i);
   expect(TOUCH_CONTROLS.find((c) => c.keys === 'Use')!.action).toMatch(/talk to someone/);
 });
@@ -320,14 +320,14 @@ describe('the Settings tables', () => {
   });
 });
 
-test("the Q rows name all seven tabs in the journal's own order, and the missions' help names their tab (SP-10)", () => {
+test("the Q rows name all eight tabs in the journal's own order, and the missions' help names their tab (SP-10)", () => {
   const names = TABS.map((t) => TAB_NAMES[t]);
-  expect(names).toHaveLength(7);
+  expect(names).toHaveLength(8);
   expect(GAME_CONTROLS.find((c) => c.keys === 'Q')!.action).toBe(`Next journal tab: ${names.join(', then ')}`);
   const rows = [...KEY_GROUPS, ...TOUCH_GROUPS].flatMap((g) => g.rows);
   const q = rows.find((r) => r.title === 'Next journal tab')!;
   expect(q.detail).toBe(`${names[0]}, then ${names.slice(1, -1).join(', ')} and ${names[names.length - 1]}.`);
-  // W-2: the touch tab strip's rows name the same seven, in the same order, and so does the README's Q row.
+  // W-2: the touch tab strip's rows name the same eight, in the same order, and so does the README's Q row.
   const strip = `Tap a tab to turn to it: ${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}.`;
   expect(TOUCH_CONTROLS.find((c) => c.keys === 'Journal')!.action).toBe(`Open or close the journal. ${strip} The game keeps running while it is open`);
   expect(rows.find((r) => r.caps[0] === 'Journal' && r.title === 'Open or close the journal')!.detail).toBe(`${strip} The game keeps running while it is open.`);

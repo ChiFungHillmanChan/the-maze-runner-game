@@ -566,6 +566,12 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | hud.next | `next build {time} · {mm:ss}` |
 | hud.building | `building…` |
 | hud.release | `release` |
+| hud.clock | `DAY {day} · {time}` (added by voice) |
+| dev.prefix | `dev ▸` (added by voice) |
+| log.tab | `Log` (the journal's tab of the dev's captions; added by voice) |
+| log.day | `Day {n}` (added by voice) |
+| log.empty | "Nothing in the log yet." (added by voice) |
+| settings.instant | "Instant text" (Settings › Game: captions show whole, untyped; added by voice) |
 | roster.full | "Roster full. Cut someone, or wait." · buttons `Cut…` `Wait` |
 | roster.cut_confirm | "Cut {person}? They go to _cut/." · `Cut` `Don't` |
 | roster.waiting | "Waiting" |
@@ -576,6 +582,9 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | board.todo | `TODO · day {day}` (the head of a TODO card; added by cast) |
 | call.prompt | `Hold Q to call a name` |
 | call.none | "You don't know any names yet." |
+| call.prompt.touch | `Hold the mouth to call a name` (added by husks) |
+| name.learned | `A name, remembered: {name}` (added by husks) |
+| name.look | `Look closer` · verb `Look` (added by husks) |
 | oob | `OUT OF BOUNDS` |
 | groups | Up `Climbing` · Down `The lift` · Out `Off the map` · Stay `In the base` · Dev `At the developer` |
 | after | `After: Rollback` · `After: Back to day 1` · `After: Reinstall` |
@@ -595,3 +604,10 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | sign.cut | `/assets/characters/_cut/` |
 | bed.plate | `NPC_{nn}` · `Removed: day {d}` (or `Removed: before v0.3` for the first nine and NPC_10) |
 | exit.todo | `// TODO` |
+| climb.wall | `Climb the wall` · verb `Climb` (added by climb) |
+| climb.stack | `Climb the stack` · verb `Climb` (added by climb) |
+| climb.sit | `Sit` · verb `Sit` (added by climb) |
+| climb.stand | `Stand up` · verb `Stand` (added by climb) |
+| climb.take | `Take a log` · verb `Take` (added by climb) |
+| climb.place | `Put the log down` · verb `Put` (added by climb) |
+| climb.gloves | `Ask for gloves` · verb `Ask` (added by climb) |

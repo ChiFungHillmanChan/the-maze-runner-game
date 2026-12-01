@@ -1,3 +1,4 @@
+import type { DevSave, LogKind } from '../story/devlog';
 import type { AudioEngine } from '../audio/audio';
 import { CONFIG } from '../config';
 import type { GameClock } from '../core/clock';
@@ -15,9 +16,12 @@ import type { SceneKit } from '../render/scene';
 import type { StoryPropsView } from '../render/storyProps';
 import type { HuskStand, SceneSite, StoryCtx, StoryCue } from '../story/beat';
 import type { EndingsBook } from '../story/book';
+import type { NameSource } from '../story/huskNames';
 import type { BookId } from '../story/ids';
 import type { StorySave } from '../story/state';
+import { finalText } from '../story/typer';
 import type { CutscenePlayer } from './cutscene';
+import type { DevVoice } from './devVoice';
 import type { Doors } from './doors';
 import type { GameUi } from './gameUi';
 import type { NightFlow } from './nightFlow';
@@ -58,6 +62,8 @@ export interface StoryParts {
   ui: GameUi;
   audio: AudioEngine;
   cutscene: CutscenePlayer;
+  /** The dev's voice (beta stage 03): the story's lines as the dev go to its caption. None: said as a plain line. */
+  voice?: Pick<DevVoice, 'sayCue'>;
   kit: SceneKit;
   /** The story's props in the world (render/storyProps), made once a run with its trap light; the story system frees it. */
   props: Pick<StoryPropsView, 'apply' | 'dispose'>;
@@ -94,6 +100,14 @@ export interface StoryParts {
   movieSeen?(id: BookId): void;
   /** The box's keypad (stage 7): the story system opens it on a `keypad` cue, and hears it close as a `keyed` input. */
   keypad?: KeypadOpener;
+  /** The dev's memory (game/betaLog), read by the beats as StoryCtx.dev (beta stage 05). */
+  dev?(): Readonly<DevSave>;
+  /** An entry for the dev's log (its `log` cue: betaLog.logEvent). */
+  log?(kind: LogKind, subject?: string, place?: string, n?: number): void;
+  /** A fall of more than 10 m (its `oob` cue): black at once, under the `OUT OF BOUNDS` flash. */
+  oob?(): void;
+  /** A Husk's name learned (beta stage 06's `learn` cue): HuskSystem.learn. */
+  learn?(source: NameSource): void;
 }
 
 /**
@@ -122,6 +136,7 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
     },
     talking: p.people.talkingTo,
     book: p.book(),
+    ...(p.dev ? { dev: p.dev() } : {}),
   };
 }
 
@@ -147,7 +162,10 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
       if (!p.people.talkTo(cue.npc)) console.warn(`[shiftwall] the story's talk with "${cue.npc}" could not open`);
       return;
     case 'say':
-      p.cutscene.say(cue.who, cue.text);
+      if (cue.who === 'dev') {
+        if (p.voice) p.voice.sayCue(cue.id, cue.text, cue.fills);
+        else p.cutscene.say(null, finalText(cue.text, cue.fills));
+      } else p.cutscene.say(cue.who, cue.text);
       return;
     case 'toast':
       p.ui.notify(cue.text);
@@ -208,9 +226,18 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
     case 'sinkHusk':
       p.night.sinkAway(cue.id);
       return;
+    case 'learn':
+      p.learn?.(cue.source);
+      return;
     case 'nameEntry':
     case 'keypad':
       return; // StorySystem's
+    case 'log':
+      p.log?.(cue.log, cue.subject, cue.place, cue.n);
+      return;
+    case 'oob':
+      p.oob?.();
+      return;
   }
 }
 

@@ -15,7 +15,7 @@ const glowDays = (from: number): number[] => {
 };
 const [D, NEXT] = glowDays(1);
 const S = glowStart(SEED, D)!;
-const HUSKS = [{ id: 0, x: 1, z: 2, heading: 0 }, { id: 13, x: 5, z: 6, heading: 1 }];
+const HUSKS = [{ id: 9, x: 1, z: 2, heading: 0 }, { id: 2, x: 5, z: 6, heading: 1 }]; // NPC_10 (yours) and NPC_03 (Oren's)
 
 function rig(over: Partial<{ hasMap: boolean; filming: boolean }> = {}) {
   const sets: { level: number; figures: GlowFigure[]; eye: unknown }[] = [];
@@ -36,7 +36,7 @@ function rig(over: Partial<{ hasMap: boolean; filming: boolean }> = {}) {
 
 const FIGURES: GlowFigure[] = [
   { x: 1, z: 2, heading: 0, size: HUSK_LOOKS.you.size },
-  { x: 5, z: 6, heading: 1, size: HUSK_LOOKS.sol.size },
+  { x: 5, z: 6, heading: 1, size: HUSK_LOOKS.oren.size },
 ];
 
 describe('GlowFlow (stage 4 Task 8)', () => {

@@ -3,35 +3,65 @@ import { rngFor } from '../core/rng';
 import { SECTORS } from '../core/sectors';
 import type { World } from '../core/world';
 import { CAST, type NpcId } from './cast';
-import { arrived } from './lives';
-import type { PeopleSave } from './state';
+import { hasFlag, type PeopleSave } from './state';
 
-// The twenty Husks (spec 6.3, 7, 8.1): one for each person, yours first. A Husk's id is its owner's place in
-// HUSK_OWNERS; it walks only once its person has come, from a home burrow of its own, in a rag of its person's colour
-// and at its person's height. Debug Husks take ids from HUSK_COUNT on, so they never wear an owner's.
+// The Husks (beta spec §7.6, §8.5): the characters the dev cut. Ten at the start, NPC_01 to NPC_10: the nine cut before
+// the test (Ivo, Cass, Oren, Juno, Bram, Ewan, Fen, Wren, Arlo) and NPC_10, the v0.2 protagonist, your previous version
+// (Remy; its owner key in code is `you`). A Husk's id is its plate's number less one. People cut this run become NPC_11,
+// NPC_12, … (ids 10, 11, …): the run keeps that list (story/huskRun `extra`, the id→owner map), handed in here as
+// `extra`. Debug Husks take ids from MAX_HUSKS on, so they never wear an owner's.
 
 export type HuskOwner = 'you' | NpcId;
 
-/** 'you', then CAST in order: a Husk's id is its owner's index here. */
-export const HUSK_OWNERS: readonly HuskOwner[] = Object.freeze(['you' as HuskOwner, ...CAST.map((d) => d.id)]);
-export const HUSK_COUNT = 20;
-export const OWN_HUSK = 0;
-/** 0 .. HUSK_COUNT - 1. */
+/** NPC_01 … NPC_10 in plate order (§8.5): a Husk's id is its owner's index here. */
+export const HUSK_OWNERS: readonly HuskOwner[] = Object.freeze(['ivo', 'cass', 'oren', 'juno', 'bram', 'ewan', 'fen', 'wren', 'arlo', 'you'] as HuskOwner[]);
+/** The Husks at the start of every run (§7.6). */
+export const HUSK_COUNT = 10;
+/** The most a run can have: the ten, and up to ten people cut this run (one a night at most, plus the day-6 cut). */
+export const MAX_HUSKS = 20;
+/** NPC_10: your previous version (Remy). Its touch while you are not sprinting is Stand-In (§7.3). */
+export const OWN_HUSK = 9;
+/** 0 .. HUSK_COUNT - 1: the ten. */
 export const ALL_HUSKS: readonly number[] = Object.freeze(Array.from({ length: HUSK_COUNT }, (_, i) => i));
+/** Every owner a Husk can have: you (NPC_10), then the cast in order (the nine cut and anyone cut this run). */
+export const ALL_OWNERS: readonly HuskOwner[] = Object.freeze(['you' as HuskOwner, ...CAST.map((d) => d.id)]);
 
-const ID_OF = new Map(HUSK_OWNERS.map((o, i) => [o, i]));
+const OWNER_SET: ReadonlySet<string> = new Set(ALL_OWNERS);
+export const isHuskOwner = (x: unknown): x is HuskOwner => typeof x === 'string' && OWNER_SET.has(x);
 
-/** The id of `owner`'s Husk; throws for an owner there is not. */
-export function huskOf(owner: HuskOwner): number {
-  const id = ID_OF.get(owner);
-  if (id === undefined) throw new RangeError(`no Husk belongs to ${String(owner)}`);
-  return id;
+/** Husk `id`'s plate (S18 `bed.plate`): `NPC_` and its number, two digits at least (id 0 is NPC_01). */
+export function plateOf(id: number): string {
+  return `NPC_${String(id + 1).padStart(2, '0')}`;
+}
+
+/** The id of `owner`'s Husk: one of the ten, or a person cut this run (in `extra`); throws for an owner there is not. */
+export function huskOf(owner: HuskOwner, extra: readonly NpcId[] = []): number {
+  const fixed = HUSK_OWNERS.indexOf(owner);
+  if (fixed >= 0) return fixed;
+  const cut = owner === 'you' ? -1 : extra.indexOf(owner);
+  if (cut >= 0 && HUSK_COUNT + cut < MAX_HUSKS) return HUSK_COUNT + cut;
+  throw new RangeError(`no Husk belongs to ${String(owner)}`);
 }
 
 /** Whose Husk `id` is: null for an id no one owns (a debug Husk's, or no whole number in range). */
-export function ownerOf(id: number): HuskOwner | null {
-  return Number.isInteger(id) && id >= 0 && id < HUSK_COUNT ? HUSK_OWNERS[id] : null;
+export function ownerOf(id: number, extra: readonly NpcId[] = []): HuskOwner | null {
+  if (!Number.isInteger(id) || id < 0 || id >= MAX_HUSKS) return null;
+  return id < HUSK_COUNT ? HUSK_OWNERS[id] : extra[id - HUSK_COUNT] ?? null;
 }
+
+/** The id an owner goes by in the names book and in flags: Remy for NPC_10 (`you`), else the owner's own id. */
+export function nameIdOf(owner: HuskOwner): string {
+  return owner === 'you' ? 'remy' : owner;
+}
+
+/** Stage 04's cut (§7.5): the flag set on the day a person was cut, read here as data. */
+export const DROPPED_PREFIX = 'dropped.';
+/** A Husk rescued (stage 07, §8.6): set on the day it rose a person again; it walks no more. */
+export const RESCUED_PREFIX = 'rescued.';
+/** A name deleted (stage 10, §10.6): gone for good; it walks no more and is never in the ring. */
+export const DELETED_PREFIX = 'deleted.';
+export const rescuedFlag = (owner: HuskOwner): string => `${RESCUED_PREFIX}${nameIdOf(owner)}`;
+export const deletedFlag = (owner: HuskOwner): string => `${DELETED_PREFIX}${nameIdOf(owner)}`;
 
 /** What makes a Husk its person's: the rag's colour round its neck, and its height as a share of the herd's. */
 export interface HuskLook { rag: number; size: number }
@@ -68,7 +98,7 @@ const sizeOf = (owner: HuskOwner): number => {
 };
 
 export const HUSK_LOOKS: Readonly<Record<HuskOwner, HuskLook>> = Object.freeze(
-  Object.fromEntries(HUSK_OWNERS.map((o) => [o, Object.freeze({ rag: RAGS[o], size: sizeOf(o) })])) as Record<HuskOwner, HuskLook>,
+  Object.fromEntries(ALL_OWNERS.map((o) => [o, Object.freeze({ rag: RAGS[o], size: sizeOf(o) })])) as Record<HuskOwner, HuskLook>,
 );
 
 /**
@@ -100,36 +130,47 @@ export const HUSK_HOLDS: Readonly<Record<HuskOwner, string>> = Object.freeze({
   hollis: 'I brought the gun in here to put an end to this place, and I never did.',
 });
 
-/** The owners in `raw` (anything stored or imported), each once, in Husk order: what is not an owner is dropped. */
+/** The owners in `raw` (anything stored or imported), each once, in ALL_OWNERS order: what is not an owner is dropped. */
 export function readOwners(raw: unknown): HuskOwner[] {
   if (!Array.isArray(raw)) return [];
-  return HUSK_OWNERS.filter((o) => raw.includes(o));
+  return ALL_OWNERS.filter((o) => raw.includes(o));
 }
 
 /** The look of a Husk with no owner: a grey rag, at the herd's own height. */
 export const NO_LOOK: HuskLook = Object.freeze({ rag: 0x5e5a52, size: 1 });
 
 /** Husk `id`'s look: NO_LOOK for an id with no owner. */
-export function huskLook(id: number): HuskLook {
-  const owner = ownerOf(id);
+export function huskLook(id: number, extra: readonly NpcId[] = []): HuskLook {
+  const owner = ownerOf(id, extra);
   return owner === null ? NO_LOOK : HUSK_LOOKS[owner];
 }
 
 /**
- * Husk i's home: one of zone (i % 6)'s burrows, a seeded shuffle per zone, distinct. world.burrows holds each zone's
- * CONFIG.HUSKS.perZone in zone order (placeBurrows); the rest of them stand empty.
+ * Husk i's home, for every id a run can have (0 .. MAX_HUSKS - 1): one of zone (i % 6)'s burrows, a seeded shuffle per
+ * zone, distinct. world.burrows holds each zone's CONFIG.HUSKS.perZone in zone order (placeBurrows); the rest of them
+ * stand empty.
  */
 export function huskHomes(world: Pick<World, 'burrows' | 'seed'>): number[] {
   const { perZone } = CONFIG.HUSKS;
   const zones = SECTORS.length;
   const order = SECTORS.map((_, z) => rngFor(world.seed, 'husk-home', z).shuffle(world.burrows.slice(z * perZone, (z + 1) * perZone)));
-  return ALL_HUSKS.map((i) => order[i % zones][Math.floor(i / zones)]);
+  return Array.from({ length: MAX_HUSKS }, (_, i) => order[i % zones][Math.floor(i / zones) % perZone]);
 }
 
-/** The Husks that walk on `day`'s night, in id order: yours, and each person who has `arrived`. */
-export function huskIdsOut(people: PeopleSave, day: number): number[] {
-  return ALL_HUSKS.filter((i) => {
-    const owner = HUSK_OWNERS[i];
-    return owner === 'you' || arrived(people, owner, day);
+/**
+ * The Husks that walk on `day`'s night, in id order: the ten, and each person in `extra` cut by then (their
+ * `dropped.` flag set on that day or before); none rescued (stage 07) or deleted (stage 10).
+ */
+export function huskIdsOut(people: PeopleSave, day: number, extra: readonly NpcId[] = []): number[] {
+  const flags = people.story.flags;
+  const out: number[] = [];
+  const walks = (o: HuskOwner): boolean => !hasFlag(people, rescuedFlag(o)) && !hasFlag(people, deletedFlag(o));
+  HUSK_OWNERS.forEach((o, i) => {
+    if (walks(o)) out.push(i);
   });
+  extra.forEach((id, k) => {
+    const cut = flags[`${DROPPED_PREFIX}${id}`];
+    if (HUSK_COUNT + k < MAX_HUSKS && cut !== undefined && cut <= day && walks(id)) out.push(HUSK_COUNT + k);
+  });
+  return out;
 }

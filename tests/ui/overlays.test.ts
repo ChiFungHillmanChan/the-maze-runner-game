@@ -33,6 +33,20 @@ test('a blackout fades out, runs its work once under the black, holds with its c
   expect(woke).toBe(1);
 });
 
+test("captioning: the caption's time, through the hold, even an empty caption's (the dev's typed opening line); none without", () => {
+  const b = new Blackout(veil(), 0.6, 1.2);
+  expect(b.captioning).toBe(false);
+  b.start(0, () => {}, '', { then: { after: 2, work: () => {} } });
+  expect(b.captioning).toBe(true);
+  b.step(2.5);
+  expect(b.captioning).toBe(true); // the second work's 2 s, then the hold
+  b.step(0.2);
+  expect([b.active, b.captioning]).toEqual([true, false]); // the fade back in has begun
+  const plain = new Blackout(veil(), 0.6, 1.2);
+  plain.start(1, () => {});
+  expect([plain.active, plain.captioning]).toEqual([true, false]);
+});
+
 test('one long step still runs the work once and lands on the right level', () => {
   const v = veil();
   const b = new Blackout(v, 0.6, 1.2);

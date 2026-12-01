@@ -1,0 +1,20 @@
+/* Look A role tokens owned by the husks lane (beta stage 06; one file per lane, so lanes never edit the same lines).
+   The Husks are the dev's layer: grey plates in the mono face, missing-texture pink for a wrong name (spec §17). */
+:root {
+  /* The plate over a Husk's head: grey and untextured, as the Husk is. */
+  --c-plate-bg: rgba(46, 46, 48, 0.82);
+  --c-plate-edge: rgba(150, 150, 154, 0.5);
+  --c-plate-text: #c9c9cc;
+  /* A name called right, typed into the plate: cream, as the dev's layer writes. */
+  --c-plate-named: #f1e7cf;
+  /* Missing-texture pink: the dev's single accent (a wrong name's flash, the ring's picked name). */
+  --c-dev-pink: #ff5cb4;
+  --c-dev-pink-glow: rgba(255, 92, 180, 0.45);
+  /* The old line under a plate, and the ring's names. */
+  --c-plate-line: rgba(225, 225, 228, 0.92);
+  --plate-size: 12px;
+  /* The ring: its radius from the middle of the screen, a name's chip, and the mouth button's place on touch. */
+  --ring-r: min(150px, 30vh);
+  --ring-name-bg: rgba(20, 20, 22, 0.8);
+  --ring-shade: rgba(0, 0, 0, 0.28);
+}

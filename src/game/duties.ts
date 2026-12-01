@@ -13,7 +13,7 @@ import { MEAL_TIMES, hasFlag, specialNews, type PeopleState } from '../people/st
 import { DutyRunner, START_STATIONS, TASKS, taskAt, type Gesture, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
 import { TASK_SECONDS, strokeSeconds, strokeTime } from '../people/work';
 import { BedsView } from '../render/crops';
-import type { PlayerWork } from '../render/playerFigure';
+import type { DutyWork as PlayerWork } from '../render/playerFigure';
 import { taskPanel, type TaskPanelState } from '../ui/taskHud';
 import type { DutyGuideView, FreeView, GuideTask } from './guide';
 import type { Interaction, UseAnchor } from './interact';

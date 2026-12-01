@@ -15,6 +15,7 @@ import type { PeopleSave, PeopleState } from '../people/state';
 import type { TaskRun } from '../people/tasks';
 import type { GuidePoint, GuideTrail } from '../render/guideTrail';
 import type { StoryHud } from '../story/beat';
+import { hudClock } from '../story/hudClock';
 import { EMPTY_TAB, pinLine, pinnedCard, pinTarget, type MissionBoardView, type MissionsTabView } from '../story/missionBoard';
 import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
 import { DialoguePanel } from '../ui/dialogue';
@@ -491,6 +492,7 @@ export class GameUi {
       duty: lineInCard || this.storyHolds() ? null : this.runLine ?? this.duty,
       story: this.storyView.hud,
       clockHeld: this.clockHeld,
+      clock: hudClock(tp, this.clockHeld),
       guide: guide.source === 'none' ? null : guide,
       where,
       task: task ? this.taskHud.state : null,

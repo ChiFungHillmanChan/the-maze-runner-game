@@ -1,3 +1,4 @@
+import { newDev } from '../../src/story/devlog';
 import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
@@ -32,7 +33,7 @@ import { applyTrust, hasFlag, livePeople, newPeople, setFlag, type PeopleState }
 import { wreckArrive } from '../../src/people/wrecks';
 import type { TalkView } from '../../src/people/talk';
 import type { ExitProp } from '../../src/render/props';
-import { TWENTY_FIRST } from '../../src/story/husks';
+import { TWENTY_FIRST, TWENTY_FIRST_LOOK } from '../../src/story/husks';
 import type { Beat, HuskView, PropView, StageCall, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { makeAct1Beats } from '../../src/story/beats/act1';
 import { makeFireBeats } from '../../src/story/beats/fire';
@@ -1560,15 +1561,29 @@ test("the twenty-first (stage 4, Task 8): a beat's husk21 prop stands Sol's Husk
   const r = rig({ beats: [beat] });
   r.step();
   r.system.draw();
-  expect(r.night.stand).toHaveBeenLastCalledWith(TWENTY_FIRST, spot);
-  expect(TWENTY_FIRST).toBe(13);
+  expect(r.night.stand).toHaveBeenLastCalledWith(TWENTY_FIRST, spot, TWENTY_FIRST_LOOK); // in Sol's look
   shown = false;
   r.step();
   r.system.draw();
-  expect(r.night.stand).toHaveBeenLastCalledWith(13, null);
+  expect(r.night.stand).toHaveBeenLastCalledWith(TWENTY_FIRST, null);
   // The sink is sent once: the exit's twenty (stage 6) stand Sol's Husk under the same id, and a draw with no husk21 leaves it.
   const calls = vi.mocked(r.night.stand).mock.calls.length;
   r.step();
   r.system.draw();
   expect(r.night.stand).toHaveBeenCalledTimes(calls);
+});
+
+test("beta stage 05: the beats read the dev's memory, and the climb's log and OUT OF BOUNDS cues reach the game", () => {
+  const r = rig({ beats: [] });
+  const dev = newDev();
+  expect(buildCtx(r.parts, r.story, 0).dev).toBeUndefined();
+  r.parts.dev = () => dev;
+  expect(buildCtx(r.parts, r.story, 0).dev).toBe(dev);
+  const logged: unknown[][] = [];
+  let oob = 0;
+  const parts = { log: (...a: unknown[]) => void logged.push(a), oob: () => void oob++ } as unknown as StoryParts;
+  runCue(parts, { kind: 'log', log: 'stack', place: '9', n: 3 });
+  runCue(parts, { kind: 'oob' });
+  expect([logged, oob]).toEqual([[['stack', undefined, '9', 3]], 1]);
+  expect(() => runCue({} as unknown as StoryParts, { kind: 'oob' })).not.toThrow();
 });

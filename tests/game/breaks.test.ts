@@ -294,6 +294,19 @@ describe('the ram (Review Focus 5)', () => {
   });
 });
 
+describe("a Husk's smash (beta stage 06's raid)", () => {
+  test('breaks a whole fence or gate once, with the timber sound and chips, nobody charged and nothing said', () => {
+    const r = rig(at(5, 'night', 120));
+    expect(r.sys.smash('pen.gate')).toBe(true);
+    expect(r.people.story.flags['broke.pen.gate']).toBe(5);
+    expect(r.people.trust.fen).toBe(start('fen'));
+    expect(r.toasts).toEqual([]);
+    expect(r.sounds.story.map(([id]) => id)).toEqual(['timber']);
+    expect(r.sys.smash('pen.gate')).toBe(false); // broken already
+    expect(r.sys.smash('nowhere')).toBe(false);
+  });
+});
+
 describe('ignite', () => {
   test('burns what fire burns, once', () => {
     const r = rig(at(5, 'day', 150));

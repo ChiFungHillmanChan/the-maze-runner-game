@@ -12,6 +12,7 @@ import { gunBoxBeat } from './gunBox';
 import { homeBeat } from './home';
 import { leavingBeat } from './leaving';
 import { bellBeat } from './bell';
+import { huskNamesBeat } from './huskNames';
 import { maptubeBeat } from './maptube';
 import { memoriesBeat } from './memories';
 import { newcomersBeat } from './newcomers';
@@ -36,6 +37,7 @@ export function makeBeats(): Beat[] {
     openBeat(), gunBoxBeat(), leavingBeat(), bellBeat(),
     ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(),
     ...makeWhisperBeats(), ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), deadlineBeat(),
+    huskNamesBeat(), // beta stage 06: where the Husks' names are learned
     memoriesBeat(), oldCampBeat(), truckBeat(),
     homeBeat(deep), burrowBeat(deep, () => null), climbBeat(),
     ...makeFeatBeats(),
@@ -84,6 +86,7 @@ export function runBeats(beats: readonly Beat[], c: StoryCtx, inputs: readonly S
       if (r.exitLive) rules.exitLive = true;
       if (r.armed) rules.armed = true;
       if (r.perch) rules.perch = r.perch;
+    if (r.top) rules.top = r.top;
     }
     const h = beat.hud?.(c);
     if (h) {

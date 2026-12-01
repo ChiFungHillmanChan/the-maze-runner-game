@@ -45,11 +45,13 @@
    - the prompt's group: the story's meter (the lantern's Oil below the roots, which sat in the middle of every movie
      that starts there) and the Use prompt;
    - the bottom stack: the hide meter, the crouch chip, the stamina bar and the items chip;
-   - and the toast.
+   - the toast;
+   - the patch slip (17-voice.css). The dev's caption stays: a scene's say lines as the dev speak through it;
+   - and the Husks' plates and the call ring with its prompt and mouth button (beta stage 06).
    The scene's own stay: the overlay's bars, lines and skip hint, and the touch layer with Skip alone (above). The name
    tags are Game's to hide in a scene (they are off while a scene films). A say line in play keeps the HUD (the overlay
    is up for that too, but not `filming`). */
-.game-ui:has(> .cutscene.filming:not([hidden])) > :is(.crosshair, .gun-hud, .hud-compass, .hud-stack-tl, .hud-stack-tr, .hud-prompt-group, .hud-bottom, .toast) {
+.game-ui:has(> .cutscene.filming:not([hidden])) > :is(.crosshair, .gun-hud, .hud-compass, .hud-stack-tl, .hud-stack-tr, .hud-prompt-group, .hud-bottom, .toast, .patch-slip, .husk-plates, .call-ring) {
   display: none;
 }
 

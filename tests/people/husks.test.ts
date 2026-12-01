@@ -3,34 +3,45 @@ import { CONFIG } from '../../src/config';
 import { createWorld, type World } from '../../src/core/world';
 import { CAST } from '../../src/people/cast';
 import {
-  ALL_HUSKS, HUSK_COUNT, HUSK_HOLDS, HUSK_LOOKS, HUSK_OWNERS, NO_LOOK, OWN_HUSK, huskHomes, huskIdsOut, huskLook, huskOf, ownerOf, readOwners,
-  type HuskOwner,
+  ALL_HUSKS, ALL_OWNERS, HUSK_COUNT, HUSK_HOLDS, HUSK_LOOKS, HUSK_OWNERS, MAX_HUSKS, NO_LOOK, OWN_HUSK, deletedFlag, huskHomes, huskIdsOut,
+  huskLook, huskOf, nameIdOf, ownerOf, plateOf, readOwners, rescuedFlag, type HuskOwner,
 } from '../../src/people/husks';
-import { cameFlag } from '../../src/people/lives';
 import { newPeople, setFlag } from '../../src/people/state';
 
 const range = (n: number): number[] => Array.from({ length: n }, (_, i) => i);
 
-describe('owners and ids', () => {
-  test('twenty: you, then the cast in order, no one twice', () => {
-    expect(HUSK_COUNT).toBe(20);
-    expect(HUSK_OWNERS).toHaveLength(HUSK_COUNT);
-    expect(HUSK_COUNT).toBe(CAST.length + 1);
-    expect(HUSK_OWNERS[0]).toBe('you');
-    expect(HUSK_OWNERS[19]).toBe('hollis');
-    expect(new Set(HUSK_OWNERS).size).toBe(HUSK_COUNT);
-    expect(HUSK_OWNERS.slice(1)).toEqual(CAST.map((d) => d.id));
-    expect(ALL_HUSKS).toEqual(range(20));
-    expect(OWN_HUSK).toBe(0);
+describe('owners and ids (beta §7.6, §8.5)', () => {
+  test('ten, NPC_01 to NPC_10: the nine cut before the test, then your previous version', () => {
+    expect(HUSK_COUNT).toBe(10);
+    expect(HUSK_OWNERS).toEqual(['ivo', 'cass', 'oren', 'juno', 'bram', 'ewan', 'fen', 'wren', 'arlo', 'you']);
+    expect(ALL_HUSKS).toEqual(range(10));
+    expect(OWN_HUSK).toBe(9);
+    expect(MAX_HUSKS).toBe(20);
+    expect(ALL_OWNERS).toEqual(['you', ...CAST.map((d) => d.id)]);
   });
 
-  test('huskOf and ownerOf', () => {
-    expect([huskOf('you'), huskOf('sol'), huskOf('tove'), huskOf('arlo'), huskOf('hollis')]).toEqual([0, 13, 17, 18, 19]);
+  test('plates: NPC_ and the id plus one, two digits', () => {
+    expect([plateOf(0), plateOf(3), plateOf(9), plateOf(10), plateOf(19)]).toEqual(['NPC_01', 'NPC_04', 'NPC_10', 'NPC_11', 'NPC_20']);
+  });
+
+  test('huskOf and ownerOf, with the people cut this run past the ten', () => {
+    expect([huskOf('ivo'), huskOf('juno'), huskOf('arlo'), huskOf('you')]).toEqual([0, 3, 8, 9]);
     expect(() => huskOf('nobody' as HuskOwner)).toThrow(RangeError);
-    expect(ownerOf(13)).toBe('sol');
-    expect(ownerOf(0)).toBe('you');
-    for (const id of [20, -1, 1.5]) expect(ownerOf(id), String(id)).toBeNull();
+    expect(() => huskOf('pell')).toThrow(RangeError);
+    expect(huskOf('pell', ['kit', 'pell'])).toBe(11);
+    expect(ownerOf(4)).toBe('bram');
+    expect(ownerOf(9)).toBe('you');
+    expect(ownerOf(10)).toBeNull();
+    expect(ownerOf(10, ['kit'])).toBe('kit');
+    for (const id of [20, -1, 1.5]) expect(ownerOf(id, ['kit']), String(id)).toBeNull();
     for (const id of ALL_HUSKS) expect(huskOf(ownerOf(id)!)).toBe(id);
+  });
+
+  test('the names-book id: Remy for NPC_10, else the owner; the flags stages 07 and 10 set', () => {
+    expect(nameIdOf('you')).toBe('remy');
+    expect(nameIdOf('juno')).toBe('juno');
+    expect(rescuedFlag('you')).toBe('rescued.remy');
+    expect(deletedFlag('wren')).toBe('deleted.wren');
   });
 });
 
@@ -42,8 +53,8 @@ describe('looks', () => {
   };
 
   test("every owner has the table's rag, and a size from their body", () => {
-    expect(Object.keys(HUSK_LOOKS).sort()).toEqual([...HUSK_OWNERS].sort());
-    for (const o of HUSK_OWNERS) {
+    expect(Object.keys(HUSK_LOOKS).sort()).toEqual([...ALL_OWNERS].sort());
+    for (const o of ALL_OWNERS) {
       const look = HUSK_LOOKS[o];
       expect(look.rag, o).toBe(RAGS[o]);
       const body = o === 'you' ? null : CAST.find((d) => d.id === o)!.body;
@@ -56,19 +67,21 @@ describe('looks', () => {
 
   test('the twenty rags are distinct, every pair at least 40 apart in RGB', () => {
     const rgb = (v: number) => [(v >> 16) & 255, (v >> 8) & 255, v & 255];
-    const rags = HUSK_OWNERS.map((o) => HUSK_LOOKS[o].rag);
+    const rags = ALL_OWNERS.map((o) => HUSK_LOOKS[o].rag);
     expect(new Set(rags).size).toBe(20);
     for (let i = 0; i < rags.length; i++) {
       for (let j = i + 1; j < rags.length; j++) {
         const [a, b] = [rgb(rags[i]), rgb(rags[j])];
-        expect(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), `${HUSK_OWNERS[i]} and ${HUSK_OWNERS[j]}`).toBeGreaterThanOrEqual(40);
+        expect(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), `${ALL_OWNERS[i]} and ${ALL_OWNERS[j]}`).toBeGreaterThanOrEqual(40);
       }
     }
   });
 
   test('huskLook by id, and NO_LOOK for no owner', () => {
-    expect(huskLook(13)).toBe(HUSK_LOOKS.sol);
-    expect(huskLook(0)).toBe(HUSK_LOOKS.you);
+    expect(huskLook(1)).toBe(HUSK_LOOKS.cass);
+    expect(huskLook(9)).toBe(HUSK_LOOKS.you);
+    expect(huskLook(10)).toBe(NO_LOOK);
+    expect(huskLook(10, ['sol'])).toBe(HUSK_LOOKS.sol);
     expect(huskLook(20)).toBe(NO_LOOK);
     expect(NO_LOOK).toEqual({ rag: 0x5e5a52, size: 1 });
   });
@@ -83,11 +96,11 @@ describe('homes', () => {
   };
   const per = CONFIG.HUSKS.perZone;
 
-  test.each([1, 2, 3])('seed %i: twenty distinct burrows, Husk i in zone i % 6, the same every time', (seed) => {
+  test.each([1, 2, 3])('seed %i: a distinct burrow for every id a run can have, Husk i in zone i % 6, the same every time', (seed) => {
     const world = worldOf(seed);
     const homes = huskHomes(world);
-    expect(homes).toHaveLength(20);
-    expect(new Set(homes).size).toBe(20);
+    expect(homes).toHaveLength(MAX_HUSKS);
+    expect(new Set(homes).size).toBe(MAX_HUSKS);
     homes.forEach((cell, i) => {
       expect(world.burrows, `home ${i}`).toContain(cell);
       expect(world.burrows.slice((i % 6) * per, (i % 6 + 1) * per), `home ${i}`).toContain(cell);
@@ -97,28 +110,25 @@ describe('homes', () => {
   });
 });
 
-describe('who walks (Review Focus 3)', () => {
-  test('eighteen on the first nights: yours, and everyone but the two newcomers', () => {
-    const out = huskIdsOut(newPeople(), 1);
-    expect(out).toEqual([...range(17), 19]);
-    expect(out).toHaveLength(18);
+describe('who walks (beta §7.5, §7.6)', () => {
+  test('the ten on every night of a new run', () => {
+    expect(huskIdsOut(newPeople(), 1)).toEqual(range(10));
+    expect(huskIdsOut(newPeople(), 7, ['pell'])).toEqual(range(10));
   });
 
-  test("Tove's Husk walks from the day she came, not before", () => {
+  test('a person cut this run walks as NPC_11 from the night they were cut, not before', () => {
     const p = newPeople();
-    setFlag(p, cameFlag('tove'), 12);
-    expect(huskIdsOut(p, 12)).toContain(17);
-    expect(huskIdsOut(p, 12)).toHaveLength(19);
-    expect(huskIdsOut(p, 11)).not.toContain(17);
+    setFlag(p, 'dropped.pell', 3);
+    expect(huskIdsOut(p, 3, ['pell'])).toEqual([...range(10), 10]);
+    expect(huskIdsOut(p, 2, ['pell'])).toEqual(range(10));
+    expect(huskIdsOut(p, 3, [])).toEqual(range(10)); // not in the run's map yet: no Husk
   });
 
-  test('all twenty once Tove and Arlo have both come', () => {
+  test('a rescued or deleted Husk walks no more', () => {
     const p = newPeople();
-    setFlag(p, cameFlag('tove'), 20);
-    setFlag(p, cameFlag('arlo'), 36);
-    expect(huskIdsOut(p, 36)).toEqual(range(20));
-    expect(huskIdsOut(p, 40)).toEqual(range(20));
-    expect(huskIdsOut(p, 35)).toEqual(range(19).filter((i) => i !== 18).concat(19));
+    setFlag(p, rescuedFlag('juno'), 4);
+    setFlag(p, deletedFlag('you'), 5);
+    expect(huskIdsOut(p, 5)).toEqual(range(10).filter((i) => i !== 3 && i !== 9));
   });
 });
 
@@ -126,11 +136,11 @@ describe('who walks (Review Focus 3)', () => {
 // exit." And 2: every one of the twenty has a story, and what their Husk holds is a part of it (review SP-3).
 describe('what each Husk holds', () => {
   test('one line for each of the twenty, and for nobody else', () => {
-    expect(Object.keys(HUSK_HOLDS).sort()).toEqual([...HUSK_OWNERS].sort());
-    expect(new Set(Object.values(HUSK_HOLDS)).size).toBe(HUSK_COUNT);
+    expect(Object.keys(HUSK_HOLDS).sort()).toEqual([...ALL_OWNERS].sort());
+    expect(new Set(Object.values(HUSK_HOLDS)).size).toBe(ALL_OWNERS.length);
   });
 
-  test.each(HUSK_OWNERS.map((o) => [o, HUSK_HOLDS[o]] as const))("%s's is one sentence in their own words, short enough to read", (_owner, line) => {
+  test.each(ALL_OWNERS.map((o) => [o, HUSK_HOLDS[o]] as const))("%s's is one sentence in their own words, short enough to read", (_owner, line) => {
     expect(line).toMatch(/^[A-Z]/);
     expect(line).toMatch(/\b(I|my|me)\b/i);
     // One sentence: its only full stop, question mark or exclamation mark is its last character.

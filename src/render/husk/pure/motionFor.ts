@@ -74,6 +74,8 @@ export const STATE_FOR: Readonly<Record<HuskMode, MotionState>> = Object.freeze(
   flush: 'chase',
   stunned: 'flush',
   flee: 'flee',
+  called: 'investigate', // beta stage 06: following you, an upright walk
+  raid: 'investigate',
 });
 
 /** The rise's clock rate: its 2.3 s of mockup in the sim's CONFIG.HUSK.emerge (2.0 s), so it stands as the Husk starts to hunt. */

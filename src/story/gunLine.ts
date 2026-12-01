@@ -1,10 +1,9 @@
 import type { Dir } from '../core/grid';
 import { GATE_MOUTHS, nearestGate, outOfYard, wrapAngle } from '../core/truck';
 import type { NpcId } from '../people/cast';
-import { OWN_HUSK } from '../people/husks';
 import type { Spot } from '../people/places';
 import { boxSite } from './box';
-import type { StandLayout } from './exitStand';
+import { STAND_OWN, type StandLayout } from './exitStand';
 import { GUN_BULLETS, type ShotTarget } from './gun';
 import { mission } from './ids';
 import type { Flags } from './missions';
@@ -108,7 +107,7 @@ export function blockerOf(g: GunLine): NpcId | null {
  *   meetAtGate). Without it, the next blocker is in your way at once, where you stand, and once nobody is left to
  *   block you the line is trapped: people shot, and no way on. The last bullet, hit or miss, leaves an empty gun,
  *   which is caught;
- * - door: Husk OWN_HUSK hit sets ownDown. The gun fires while it has a bullet: one bullet with your own Husk standing
+ * - door: Husk STAND_OWN hit sets ownDown. The gun fires while it has a bullet: one bullet with your own Husk standing
  *   is still a way on. A miss that empties it with ownDown false is caught, as an empty gun is in the block.
  */
 export function fireLine(g: GunLine, hit: ShotTarget | null, way: boolean): void {
@@ -121,7 +120,7 @@ export function fireLine(g: GunLine, hit: ShotTarget | null, way: boolean): void
     } else if (g.bullets === 0) g.phase = 'caught';
     return;
   }
-  if (hit?.kind === 'husk' && hit.id === OWN_HUSK) g.ownDown = true;
+  if (hit?.kind === 'husk' && hit.id === STAND_OWN) g.ownDown = true;
   else if (g.bullets === 0 && !g.ownDown) g.phase = 'caught';
 }
 
@@ -172,8 +171,8 @@ export function blockTargets(g: GunLine): ShotTarget[] {
 /** The door's target: your own Husk where the layout stands it, size 1, until it is down. */
 export function doorTargets(g: GunLine, layout: StandLayout): ShotTarget[] {
   if (g.ownDown) return [];
-  const own = layout.husks.find((h) => h.id === OWN_HUSK);
-  return own ? [{ kind: 'husk', id: OWN_HUSK, x: own.x, z: own.z, size: 1 }] : [];
+  const own = layout.husks.find((h) => h.id === STAND_OWN);
+  return own ? [{ kind: 'husk', id: STAND_OWN, x: own.x, z: own.z, size: 1 }] : [];
 }
 
 /** The ending the line has come to: out is 5, caught is 9, else null (trapped is the last bullet, not a numbered cue). */

@@ -684,11 +684,12 @@ test('legacy v1 save is noticed, not loaded or removed', () => {
 const DEFAULTS = {
   sensitivity: CONFIG.SETTINGS.sensitivity, invertY: CONFIG.SETTINGS.invertY, volume: CONFIG.SETTINGS.volume, quality: CONFIG.SETTINGS.quality,
   guideTrail: CONFIG.SETTINGS.guideTrail, musicOn: CONFIG.SETTINGS.musicOn, music: CONFIG.SETTINGS.music, view: 'third' as const,
+  instantText: CONFIG.SETTINGS.instantText,
 };
 
 test('settings round trip under their own key', () => {
   const kv = mem();
-  const s: Settings = { sensitivity: 1.75, invertY: true, volume: 0.3, quality: 'low', guideTrail: false, musicOn: false, music: 0.25, view: 'third' };
+  const s: Settings = { sensitivity: 1.75, invertY: true, volume: 0.3, quality: 'low', guideTrail: false, musicOn: false, music: 0.25, view: 'third', instantText: true };
   expect(saveSettings(kv, s)).toBe(true);
   expect(JSON.parse(kv.getItem(SETTINGS_KEY)!)).toEqual(s);
   expect(loadSettings(kv)).toEqual(s);
@@ -725,10 +726,28 @@ test('graphics setting defaults to auto and round-trips', () => {
   }
   for (const quality of ['medium', 'HIGH', '', 1, null, true, ['low'], { tier: 'low' }]) {
     kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 2, invertY: true, volume: 0.4, quality }));
-    expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music, view: 'third' }); // only that field defaults
+    expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music, view: 'third', instantText: false }); // only that field defaults
   }
   kv.setItem(SETTINGS_KEY, JSON.stringify({ sensitivity: 2, invertY: true, volume: 0.4 })); // saved before the setting existed
-  expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music, view: 'third' });
+  expect(loadSettings(kv)).toEqual({ sensitivity: 2, invertY: true, volume: 0.4, quality: 'auto', guideTrail: true, musicOn: true, music: CONFIG.SETTINGS.music, view: 'third', instantText: false });
+});
+
+test("instant text (beta §17.1) defaults to off and round-trips; anything not a boolean is off; older settings load it off", () => {
+  expect(CONFIG.SETTINGS.instantText).toBe(false);
+  expect(defaultSettings().instantText).toBe(false);
+  const kv = mem();
+  for (const instantText of [true, false]) {
+    expect(saveSettings(kv, { ...DEFAULTS, instantText })).toBe(true);
+    expect(JSON.parse(kv.getItem(SETTINGS_KEY)!).instantText).toBe(instantText);
+    expect(loadSettings(kv).instantText).toBe(instantText);
+  }
+  for (const instantText of ['on', 1, null, [true]]) {
+    kv.setItem(SETTINGS_KEY, JSON.stringify({ ...DEFAULTS, instantText }));
+    expect(loadSettings(kv)).toEqual(DEFAULTS);
+  }
+  const { instantText: _, ...before } = DEFAULTS;
+  kv.setItem(SETTINGS_KEY, JSON.stringify(before));
+  expect(loadSettings(kv)).toEqual(DEFAULTS);
 });
 
 test('the guide trail setting defaults to on and round-trips; anything not a boolean is on', () => {
@@ -881,6 +900,9 @@ describe('the story block and the dusk save (Phase 4, C26)', () => {
     name: 'Ada', gateBlocks: 2, rescue: { day: 15, ivo: 10, cache: 20, slab: 30, phase: 'cached' }, trap: { cell: 40, lit: false },
     core: 'carried', items: { traps: 1, swings: 2 }, final: { day: 41, live: false, column: ['rook'], taken: [] }, pin: 'rescue',
     outRow: 2, tube: null, test: 0, idles: 0, opener: null,
+    climb: { up: { x: 4, z: -69.5, y: 30, sit: true }, stacks: [{ cell: 9, n: 3 }], carry: 'log', gloves: true },
+    climbKept: { stackCap: true, nowallPass: -1, bench: null },
+    husks: { extra: ['pell'], catches: { ivo: 2 } },
   };
 
   test('a story block and a dusk resume round-trip through a slot, still v4', () => {

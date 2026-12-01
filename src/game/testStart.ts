@@ -20,6 +20,8 @@ export function touched(i: InputFrame): boolean {
 export class TestStart {
   /** Real seconds of play since the waking with no input. */
   private still = 0;
+  /** The seconds day 1 waited before the input that started it (beta stage 03: the dev's open.moved), or null. */
+  private waitedFor: number | null = null;
 
   /** `started` true: nothing waits (a test's rig, or a run that never waits). */
   constructor(private started = false) {}
@@ -27,6 +29,11 @@ export class TestStart {
   /** Whether the test has started: the first input came, No Response was reached, or the run woke past day 1. */
   get begun(): boolean {
     return this.started;
+  }
+
+  /** Day 1's wait before the input that started the test, in real seconds of play; null until an input on day 1 has. */
+  get waited(): number | null {
+    return this.waitedFor;
   }
 
   /** Seconds of play still before No Response, while it waits. */
@@ -37,6 +44,7 @@ export class TestStart {
   /** One step of play on `day`, `dt` real seconds long, `input` whether it held any input (touched). */
   step(day: number, dt: number, input: boolean): TestStep {
     if (this.started || day !== 1 || input) {
+      if (!this.started && day === 1) this.waitedFor = this.still;
       this.started = true;
       return 'run';
     }
