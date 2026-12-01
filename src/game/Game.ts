@@ -177,9 +177,17 @@ export interface GameHooks {
    * The player died and the screen is black: the session starts the run again from `last`, the run's own latest save
    * (its last dawn's, or the New Game's) as held here whether or not storage took it, with the map's `marks` as drawn
    * (spec §9; deathSave) and the `ending` the reload comes after, for its card and caption. That ends this run.
-   * Called once, mid-frame; nothing more of this frame runs after it.
+   * Called once, mid-frame; nothing more of this frame runs after it. `live` is the run as it stands (liveSave), whose
+   * story the rollback carries what the dev remembers from (game/carry rollbackSave).
    */
-  onDeath(last: SaveData, marks: Stroke[], ending: ReachedEnding | null): void;
+  onDeath(last: SaveData, marks: Stroke[], ending: ReachedEnding | null, live: SaveData): void;
+  /**
+   * Ending `ending` restarts the run (beta spec §12 "After"): `day1` on the same seed's day 1, `reinstall` a new test on a
+   * new seed. The screen is black; the session builds the save (game/carry day1Save, reinstallSave) from `live`, the run
+   * as it stands, stores it and starts the run from it under the ending's card, as a death's reload does. That ends this
+   * run. Called once, mid-frame. Missing (a test's hooks), the run reloads as onDeath would.
+   */
+  onRestart?(after: 'day1' | 'reinstall', live: SaveData, marks: Stroke[], ending: ReachedEnding | null): void;
   /**
    * Ending `id` was reached on day `day`: the session writes it in the browser's endings book (spec 10.2) and answers
    * whether this was the first time (the full card) or not (the short one). It answers even where storage is blocked.
@@ -209,6 +217,8 @@ export interface GameOptions {
   save?: SaveData | null;
   /** The body a New Game picked (the save's own wins on a Continue); none is the man. */
   body?: PlayerBody;
+  /** A New Game's test number (core/keep beginTest), on its start save's story; none is 0. */
+  test?: number;
   /** The save slot (1..SLOTS) the run's dawn autosaves and marks go to. */
   slot: number;
   /**
@@ -461,7 +471,7 @@ export class Game {
     const { renderer, kv, slot } = opts;
     // A New Game writes its start save first, so a death before the first dawn reloads day 1 (Review Focus 2); its
     // marks go with it, empty, so none of the slot's old run's come back.
-    const save = opts.save ?? startSave(opts.seed, opts.body);
+    const save = opts.save ?? startSave(opts.seed, opts.body, opts.test);
     // A Continue read its save from storage; a death's reload wrote its own (deathSave), which storage may have refused.
     const stored = startStored(opts.save, opts.reload, () => saveSlot(kv, slot, save, []));
     this.saveWarning = new SaveWarning(opts.reload?.saveWarned);
@@ -1214,6 +1224,15 @@ export class Game {
     this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
   }
 
+  /**
+   * The run as it stands now, as a save (dawnSave at today's cycle): what an ending's after-kind carries from
+   * (game/carry). Never stored as it is.
+   */
+  private liveSave(): SaveData {
+    const day = this.clock.timePoint().day;
+    return dawnSave(this.seed, day, this.run, this.player, this.memory.toJSON(), this.people, this.runner, this.story, this.body);
+  }
+
   /** The run's gates are held open (RunWalls.gatesHeld, from the story's rules): the walls, the map and the Husks take them. */
   private get held(): boolean {
     return this.run.gatesHeld === true;
@@ -1336,7 +1355,13 @@ export class Game {
         this.run.caught++;
         return this.night.clear();
       case 'reload':
-        return this.opts.hooks.onDeath(this.latest, this.ui.journal.marks.map((s) => [...s]), this.reached);
+        return this.opts.hooks.onDeath(this.latest, this.ui.journal.marks.map((s) => [...s]), this.reached, this.liveSave());
+      case 'day1':
+      case 'reinstall': {
+        const marks = this.ui.journal.marks.map((s) => [...s]);
+        const { onRestart, onDeath } = this.opts.hooks;
+        return onRestart ? onRestart(a.kind, this.liveSave(), marks, this.reached) : onDeath(this.latest, marks, this.reached, this.liveSave());
+      }
       case 'wake':
         wakeUp(this.player); // standing, while the screen is black: the eye rises under it
         return this.clock.wakeAtDawn(a.cycle);

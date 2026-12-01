@@ -2,7 +2,8 @@ import { CELL_COUNT } from '../core/grid';
 import { CAST, type NpcId } from '../people/cast';
 import { hasFlag, isWhole, LAST_DAY, setFlag, type PeopleSave } from '../people/state';
 import type { RunnerSave } from '../people/runner';
-import { F, mission, outcomeFlag, readPinId, type PinId } from './ids';
+import { MAX_TEST } from './book';
+import { BOOK_IDS, F, mission, outcomeFlag, readPinId, type BookId, type PinId } from './ids';
 import { cleanName } from './names';
 
 // What the story keeps in a save: the types, the blank one, a lenient read, a copy, and the marks an older save is given.
@@ -29,14 +30,29 @@ export interface StorySave {
   outRow: number;
   /** Ivo's map tube (beats/maptube): the cell it lies in, and whether the player carries it; null when there is none. */
   tube: { cell: number; carried: boolean } | null;
+  /**
+   * The run's test number (beta spec §16: `Test #{n} started.`; core/keep's test record gives it at a New Game or a
+   * Reinstall), 0 in a save from before it. A rollback and Back to day 1 keep it: the same test.
+   */
+  test: number;
+  /** How many times this test reached No Response (`idle`): its next waking says open.idle2, then open.idle3 (S2). */
+  idles: number;
+  /**
+   * The ending the run's next waking answers with the dev's first line (S6.1; game/carry sets it on the save a rollback,
+   * Back to day 1 or a Reinstall hands on), null for none. The waking's beat says it and clears it.
+   */
+  opener: BookId | null;
 }
 
 export function newStory(): StorySave {
   return {
     name: null, gateBlocks: 0, rescue: null, trap: null, core: null, items: { traps: 0, swings: 0 }, final: null, pin: null,
-    outRow: 0, tube: null,
+    outRow: 0, tube: null, test: 0, idles: 0, opener: null,
   };
 }
+
+/** The most No Response endings a run may count. */
+const MAX_IDLES = 99;
 
 /** The most nights out in a row a save may count. */
 export const MAX_OUT_ROW = 99;
@@ -113,6 +129,9 @@ export function readStory(raw: unknown): StorySave {
   out.pin = readPinId(raw.pin);
   out.outRow = count(raw.outRow, MAX_OUT_ROW);
   out.tube = readTube(raw.tube);
+  out.test = count(raw.test, MAX_TEST);
+  out.idles = count(raw.idles, MAX_IDLES);
+  out.opener = (BOOK_IDS as readonly unknown[]).includes(raw.opener) ? (raw.opener as BookId) : null;
   return out;
 }
 
@@ -129,6 +148,9 @@ export function copyStory(s: StorySave): StorySave {
     pin: s.pin,
     outRow: s.outRow,
     tube: s.tube && { ...s.tube },
+    test: s.test,
+    idles: s.idles,
+    opener: s.opener,
   };
 }
 

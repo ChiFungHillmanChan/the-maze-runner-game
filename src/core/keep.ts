@@ -159,8 +159,8 @@ export function readTest(raw: unknown): TestRecord {
 }
 
 /**
- * A new test begins (§16: "the test number counts runs"): a New Game, a Reinstall or a day-1 restart, each of which wakes
- * on day 1 with the opening. A rollback is the same test. The number stops at MAX_TEST.
+ * A new test begins (§16: "the test number counts runs"): a New Game or a Reinstall (main.ts), each a new run that opens
+ * on `Test #{n} started.`. A rollback and Back to day 1 go on with the same test (game/carry). Stops at MAX_TEST.
  */
 export function beginTest(rec: TestRecord): TestRecord {
   return { ...rec, n: Math.min(MAX_TEST, rec.n + 1) };

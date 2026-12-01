@@ -17,6 +17,7 @@ import { newPlayer, stepPlayer, wakeUp } from '../../src/game/player';
 import { becomeRunner, grantForecast, newRunner } from '../../src/people/runner';
 import { applyTrust, livePeople, newPeople, peopleAtDawn, setFlag, snapshotPeople } from '../../src/people/state';
 import { newStory, type StorySave } from '../../src/story/state';
+import { BOOK_IDS, endingDef } from '../../src/story/endings';
 import { hudDay } from '../../src/ui/hud';
 
 /** The core door's pose while the run has it shut (coreDoorPoseAt). */
@@ -224,9 +225,20 @@ describe('endings in the flow (beta stage 01)', () => {
     expect(runFlow({ kind: 'caught', night: 1 }, state()).map((a) => a.kind)).toEqual(['countCaught', 'reload']);
   });
 
-  test('an ending records it, then reloads under its card', () => {
+  test("an ending records it, then goes on as its After says: a Rollback reloads, Back to day 1 and Reinstall restart", () => {
     expect(endingActions('nowall')).toEqual([{ kind: 'ending', id: 'nowall' }, { kind: 'reload' }]);
-    expect(runFlow({ kind: 'story', id: 'ship' }, state())).toEqual([{ kind: 'ending', id: 'ship' }, { kind: 'reload' }]);
+    expect(endingActions('late')).toEqual([{ kind: 'ending', id: 'late' }, { kind: 'reload' }]);
+    expect(endingActions('idle')).toEqual([{ kind: 'ending', id: 'idle' }, { kind: 'day1' }]);
+    expect(runFlow({ kind: 'story', id: 'ship' }, state())).toEqual([{ kind: 'ending', id: 'ship' }, { kind: 'reinstall' }]);
+    for (const id of BOOK_IDS) {
+      const after = endingDef(id).after;
+      expect(endingActions(id)[1], id).toEqual({ kind: after === 'rollback' ? 'reload' : after });
+    }
+  });
+
+  test('a New Game\'s start save carries its test number on the story block; none is 0', () => {
+    expect(startSave(5).story).toMatchObject({ test: 0, idles: 0, opener: null });
+    expect(startSave(5, 'woman', 12).story).toMatchObject({ test: 12, idles: 0, opener: null });
   });
 
   test('deathReload carries the ending it comes after', () => {

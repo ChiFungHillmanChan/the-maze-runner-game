@@ -19,6 +19,9 @@ const full = (): StorySave => ({
   pin: 'rescue',
   outRow: 2,
   tube: { cell: 60, carried: true },
+  test: 4,
+  idles: 2,
+  opener: 'crash',
 });
 
 describe('readStory', () => {

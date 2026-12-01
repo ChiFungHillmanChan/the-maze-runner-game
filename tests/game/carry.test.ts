@@ -1,0 +1,67 @@
+import { readFileSync } from 'node:fs';
+import { expect, test } from 'vitest';
+import { DAY1_CARRY, REINSTALL_START, day1Save, reinstallSave, rollbackSave } from '../../src/game/carry';
+import { dawnSave, startSave } from '../../src/game/runFlow';
+import { newRun } from '../../src/core/rules';
+import { livePeople, newPeople } from '../../src/people/state';
+import { newRunner } from '../../src/people/runner';
+import { newStory } from '../../src/story/state';
+import type { SaveData } from '../../src/core/save';
+
+// What an ending hands on (beta stage 01, game/carry): a rollback's, Back to day 1's and a Reinstall's saves.
+
+/** The run as it stands on day 4, test 7, No Response twice, at a spot, with a story mark of its own. */
+const live = (): SaveData => {
+  const run = { ...newRun(), caught: 2, pages: [true, true, true, false, false, false] };
+  const story = { ...newStory(), test: 7, idles: 2, gateBlocks: 3 };
+  return dawnSave(99, 4, run, { x: 1, z: 2, yaw: 0.5 }, new Array(10).fill(3), livePeople(newPeople()), newRunner(), story, 'woman');
+};
+
+test('DAY1_CARRY: the one list of what the dev remembers of a run, keys of its story block', () => {
+  expect([...DAY1_CARRY]).toEqual(['test', 'idles']);
+  for (const k of DAY1_CARRY) expect(k in newStory()).toBe(true);
+  // One place: no other file spells the list out.
+  const carry = readFileSync(new URL('../../src/game/carry.ts', import.meta.url), 'utf8');
+  expect(carry.match(/\['test', 'idles'\]/g)).toHaveLength(1);
+});
+
+test("a rollback: the run's own last dawn save, the dev's memory carried from the run as it stands, the opener set", () => {
+  const last: SaveData = { ...startSave(99, 'woman', 7), cycle: 3, caught: 1, story: { ...newStory(), test: 7, idles: 0, gateBlocks: 1 } };
+  const next = rollbackSave(last, live(), 'nowall');
+  expect(next).toEqual({ ...last, story: { ...last.story!, test: 7, idles: 2, opener: 'nowall' } });
+  expect(next.story!.gateBlocks).toBe(1); // the run's own story is the dawn's, not the live one's
+  expect(last.story!.opener).toBeNull(); // the last save itself is never touched
+  // A catch has no opener; a save from before the story block is carried into a new one.
+  expect(rollbackSave(last, live(), null).story!.opener).toBeNull();
+  const { story: _none, ...old } = last;
+  expect(rollbackSave(old, live(), 'out').story).toEqual({ ...newStory(), test: 7, idles: 2, opener: 'out' });
+});
+
+test('Back to day 1: the same seed and body on day 1 at 12:00, a new run but for what the dev remembers; No Response counts itself', () => {
+  const from = live();
+  const crash = day1Save(from, 'crash');
+  expect(crash).toEqual({ ...startSave(99, 'woman'), story: { ...newStory(), test: 7, idles: 2, opener: 'crash' } });
+  expect([crash.cycle, crash.caught, crash.pos, crash.pages.some(Boolean)]).toEqual([0, 0, undefined, false]);
+  expect(day1Save(from, 'idle').story).toMatchObject({ test: 7, idles: 3, opener: 'idle' });
+  expect(from.story!.idles).toBe(2);
+});
+
+test('Reinstall: a new seed and test, nothing of the run but the body and the opener; REINSTALL_START changes it by ending', () => {
+  const next = reinstallSave(1234, 'woman', 8, 'ship');
+  expect(next).toEqual({ ...startSave(1234, 'woman', 8), story: { ...newStory(), test: 8, opener: 'ship' } });
+  expect(reinstallSave(1234, undefined, 8, 'clear').body).toBeUndefined();
+  expect(REINSTALL_START).toEqual({}); // stage 02 fills Too Soon's Humanity 5
+  const marked = reinstallSave(1, undefined, 2, 'scare', { scare: (s) => void (s.story!.gateBlocks = 5) });
+  expect([marked.story!.gateBlocks, marked.story!.opener]).toEqual([5, 'scare']);
+  expect(reinstallSave(1, undefined, 2, 'ship', { scare: (s) => void (s.story!.gateBlocks = 5) }).story!.gateBlocks).toBe(0);
+});
+
+test('main.ts: a rollback stores the carried dawn save; a restart builds its save, stores it and starts the run under the card', () => {
+  const main = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8');
+  expect(main).toContain('deathSave(kv, runSlot, rollbackSave(last, live, ending?.id ?? null), marks, countsCatch(ending))');
+  expect(main).toMatch(/onRestart: \(after, live, marks, ending\) => \{/);
+  expect(main).toContain("if (after === 'day1') next = day1Save(live, id);");
+  expect(main).toMatch(/const test = beginTest\(loadTest\(kv\)\);\s+saveTest\(kv, test\);\s+next = reinstallSave\(randomSeed\(\), live\.body, test\.n, id\);/);
+  expect(main).toMatch(/const stored = saveSlot\(kv, runSlot, next, marks\);\s+startRun\(runSlot, next\.seed, next, deathReload\(stored, marks, game\?\.saveWarned \?\? false, ending\)\);/);
+  expect(main).toContain('test: loadTest(kv).n');
+});

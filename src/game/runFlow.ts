@@ -11,7 +11,7 @@ import { isYard } from '../core/sectors';
 import type { RunWalls } from '../core/shiftWalls';
 import { copyRunner, newRunner, type RunnerSave } from '../people/runner';
 import type { ReachedEnding } from '../story/book';
-import { endingTitle } from '../story/endings';
+import { endingDef, endingTitle } from '../story/endings';
 import type { BookId } from '../story/ids';
 import { CAUGHT_LINES } from '../story/script/s6';
 import { newPeople, snapshotPeople, type PeopleState } from '../people/state';
@@ -127,9 +127,19 @@ export type FlowAction =
   | { kind: 'save'; cycle: number }
   | { kind: 'clearSave' }
   /** Ending `id` is reached: the book records it and the card shows it (spec 10.1). */
-  | { kind: 'ending'; id: BookId };
+  | { kind: 'ending'; id: BookId }
+  /**
+   * Back to day 1 (beta spec §12): the session starts the run again on day 1 at 12:00, same seed, with what day 1
+   * carries (game/carry DAY1_CARRY). Nothing follows it.
+   */
+  | { kind: 'day1' }
+  /**
+   * Reinstall (beta spec §12): the session starts a new test on a new seed, with nothing of the run (game/carry
+   * reinstallSave); only what the browser keeps stays (the endings book, core/keep). Nothing follows it.
+   */
+  | { kind: 'reinstall' };
 
-/** What `e` does to the run, in the order Game carries it out. Nothing follows a `reload`. */
+/** What `e` does to the run, in the order Game carries it out. Nothing follows a `reload`, a `day1` or a `reinstall`. */
 export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
   switch (e.kind) {
     case 'dawn':
@@ -159,12 +169,13 @@ function dawn(cycle: number, status: RunState['status'], nightOutside: boolean):
 }
 
 /**
- * What reaching ending `id` does to the run: the book records it, and the run reloads under its card. Every ending
- * reloads the dawn before for now (`rollback`); the other two kinds of what comes after (`day1`, `reinstall`) are the
- * run's to start (beta stage 01, task 7).
+ * What reaching ending `id` does to the run (beta spec §12, "After"): the book records it, then under its card the run
+ * goes on as the ending says: a Rollback reloads this morning's dawn save (the 'ordinary' reload, as a catch does), Back
+ * to day 1 restarts the run on day 1, a Reinstall starts a new test.
  */
 export function endingActions(id: BookId): FlowAction[] {
-  return [{ kind: 'ending', id }, { kind: 'reload' }];
+  const after = endingDef(id).after;
+  return [{ kind: 'ending', id }, after === 'rollback' ? { kind: 'reload' } : { kind: after }];
 }
 
 /**
@@ -203,12 +214,13 @@ export function continueTime(cycle: number, resume?: 'dusk'): TimePoint {
 /**
  * The save a New Game writes to its slot before its first frame (cycle 0): so a death before the first dawn reloads
  * the morning of day 1 on the same seed (Review Focus 2). No spot: it starts at SPAWN. Its people and its runner block
- * are a new run's.
+ * are a new run's; `test` is its test number (core/keep beginTest; beta spec §16), on its story block.
  */
-export function startSave(seed: number, body?: PlayerBody): SaveData {
+export function startSave(seed: number, body?: PlayerBody, test = 0): SaveData {
   const { pages, caught, nightsOutside, coreDoorOpen } = newRun();
   const seen = new Array<number>(CELL_COUNT).fill(-1);
-  const save: SaveData = { v: 4, seed, cycle: 0, pages, caught, nightsOutside, seen, coreDoorOpen, people: newPeople(), runner: newRunner(), story: newStory() };
+  const story = { ...newStory(), test };
+  const save: SaveData = { v: 4, seed, cycle: 0, pages, caught, nightsOutside, seen, coreDoorOpen, people: newPeople(), runner: newRunner(), story };
   if (body) save.body = body;
   return save;
 }

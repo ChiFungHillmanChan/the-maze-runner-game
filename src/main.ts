@@ -16,6 +16,7 @@ import { musicReader } from './dev/musicHook'; // dev only, the same way
 import * as shots from './dev/shots'; // dev only, the same way
 import { followStorage, sessionBook } from './game/endingsSession';
 import { beginTest, loadKeep, loadTest, mergeKeep, noteEnding, savePlayed, saveTest } from './core/keep';
+import { day1Save, reinstallSave, rollbackSave } from './game/carry';
 import { Game } from './game/Game';
 import { countsCatch, deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
@@ -515,7 +516,7 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
 function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null, body?: PlayerBody): void {
   book.refresh(); // once a run, from storage: in play the book is read from memory, every step (GM-4)
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, body, kv, settings, touch: touchOn(), graphics, characters, music, armMusic,
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, body, test: loadTest(kv).n, kv, settings, touch: touchOn(), graphics, characters, music, armMusic,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
@@ -523,8 +524,24 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
       // reached, which was no catch: countsCatch); storage is only written to.
       // The reload is the same run, so whether it has warned of a refused save goes with it: it warns once (M5), and
       // a refused write of the death's own save warns as a dawn's would (R18).
-      onDeath: (last, marks, ending) => {
-        const { save: next, stored } = deathSave(kv, runSlot, last, marks, countsCatch(ending));
+      // A rollback (a catch, or an ending whose after is Rollback): this morning's save, with what the dev remembers.
+      onDeath: (last, marks, ending, live) => {
+        const { save: next, stored } = deathSave(kv, runSlot, rollbackSave(last, live, ending?.id ?? null), marks, countsCatch(ending));
+        startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false, ending));
+      },
+      // Back to day 1 (the same test, its marks kept) or a Reinstall (a new test on a new seed, no marks), written to the
+      // slot and started under the ending's card as a reload is (game/carry).
+      onRestart: (after, live, marks, ending) => {
+        const id = ending?.id ?? 'ship';
+        let next: SaveData;
+        if (after === 'day1') next = day1Save(live, id);
+        else {
+          const test = beginTest(loadTest(kv));
+          saveTest(kv, test);
+          next = reinstallSave(randomSeed(), live.body, test.n, id);
+          marks = [];
+        }
+        const stored = saveSlot(kv, runSlot, next, marks);
         startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false, ending));
       },
       // In the book with the test it was first seen in; the test record's last ending, and a first one's keepsake on the

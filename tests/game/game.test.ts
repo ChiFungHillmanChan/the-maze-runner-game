@@ -551,8 +551,13 @@ function rig(over: {
   const kv = over.kv ?? memoryKv();
   /** What the session heard: the save each death handed it to reload. */
   const deaths: SaveData[] = [];
-  /** Each ending the run told the session of (onEnding answers `over.first`, true by default), and each death's ending. */
+  /**
+   * Each ending the run told the session of (onEnding answers `over.first`, true by default), and the ending each reload
+   * (a death, a rollback) or restart (Back to day 1, Reinstall: game/carry) came after.
+   */
   const endings: { id: BookId; day: number }[] = [], deathEndings: (ReachedEnding | null)[] = [];
+  /** Back to day 1 and Reinstall, as the session heard them (game/carry; beta stage 01). */
+  const restarts: { after: 'day1' | 'reinstall'; live: SaveData; ending: ReachedEnding | null }[] = [];
   /** The browser's endings book: No Response alone, unless the test brings its own (an ending not in it plays its movie first: stage 10). */
   const book: EndingsBook = over.book ?? { idle: { firstDay: 5, times: 1 } };
   /** Whose Husks the run told the session were shot at the exit (onFreed), in order. */
@@ -594,6 +599,10 @@ function rig(over: {
         deaths.push(last);
         deathEndings.push(ending);
       },
+      onRestart: (after: 'day1' | 'reinstall', live: SaveData, _marks: unknown, ending: ReachedEnding | null) => {
+        restarts.push({ after, live, ending });
+        deathEndings.push(ending);
+      },
       onEnding: (id: BookId, day: number) => {
         endings.push({ id, day });
         return over.first ?? true;
@@ -613,7 +622,7 @@ function rig(over: {
   game.start();
   return {
     game, tick, writes, kv, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last, graphics, renderer, deaths, endings, deathEndings,
-    book, freed,
+    book, freed, restarts,
   };
 }
 
@@ -1058,7 +1067,8 @@ describe('the endings (stage 1, Task 7; the beta\'s endings since beta stage 01)
     r.ui.blackout.finish();
     expect(r.endings).toEqual([{ id: 'clear', day }]);
     expect(r.deathEndings).toEqual([{ id: 'clear', first: true }]);
-    expect(r.deaths).toEqual([(g as unknown as { latest: SaveData }).latest]);
+    // Nobody Left reinstalls: the session hears the restart with the run as it stands, not a reload of the dawn.
+    expect([r.deaths, r.restarts.map((x) => [x.after, x.live.seed])]).toEqual([[], [['reinstall', 5]]]);
     expect(g.run.caught).toBe(caught);
   });
 
@@ -1070,6 +1080,27 @@ describe('the endings (stage 1, Task 7; the beta\'s endings since beta stage 01)
     expect(r.endings.map((e) => e.id)).toEqual(['sunset']);
     expect(r.deathEndings).toEqual([{ id: 'sunset', first: false }]);
     expect(loadSlot(r.kv, 3)).not.toBeNull();
+  });
+
+  test('the three after-kinds (beta stage 01): a rollback reloads with the run as it stands; Back to day 1 and Reinstall restart with it', () => {
+    const live: SaveData[] = [];
+    const r = rig({ hooks: { onDeath: (_l: SaveData, _m: unknown, _e: unknown, now: SaveData) => void live.push(now) } }), g = r.game;
+    r.tick(0);
+    r.tick();
+    g.story.idles = 1; // the run's own memory, which the after-kinds carry (game/carry DAY1_CARRY)
+    for (const a of endingActions('strike')) asRun(g).act(a);
+    expect(live.map((s) => [s.seed, s.story?.idles])).toEqual([[5, 1]]);
+    const day1 = rig(), d = day1.game;
+    day1.tick(0);
+    day1.tick();
+    for (const a of endingActions('crash')) asRun(d).act(a);
+    expect(day1.restarts.map((x) => [x.after, x.live.seed, x.ending])).toEqual([['day1', 5, { id: 'crash', first: true }]]);
+    expect(day1.deaths).toEqual([]);
+    const fresh = rig(), f = fresh.game;
+    fresh.tick(0);
+    fresh.tick();
+    for (const a of endingActions('ship')) asRun(f).act(a);
+    expect(fresh.restarts.map((x) => [x.after, x.ending])).toEqual([['reinstall', { id: 'ship', first: true }]]);
   });
 });
 
@@ -3417,7 +3448,7 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
       b.finish();
       expect(r.endings).toEqual([{ id: 'write', day }]);
       expect(r.deathEndings).toEqual([{ id: 'write', first: true }]);
-      expect(r.deaths).toEqual([g.lastSave]);
+      expect([r.deaths, r.restarts.map((x) => x.after)]).toEqual([[], ['reinstall']]); // Write Yourself reinstalls
       expect(g.run.caught).toBe(caught); // no catch counted
     });
   }
@@ -3434,7 +3465,7 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
     b.finish();
     expect(r.endings).toEqual([{ id: 'write', day }]);
     expect(r.deathEndings).toEqual([{ id: 'write', first: false }]);
-    expect(r.deaths).toHaveLength(1);
+    expect(r.restarts).toHaveLength(1);
   });
 
   /** A night with its Husks out: `catchBy` makes the next night step a catch by one of them. `husk` is one that is not your own. */
@@ -3552,7 +3583,7 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
     expect(g.cutscene.filming()).toBe(false); // the scene that waited does not start under the black
     b.finish();
     expect(r.endings.map((e) => e.id)).toEqual(['write']);
-    expect(r.deaths).toHaveLength(1);
+    expect(r.deathEndings).toHaveLength(1);
   });
 });
 
@@ -3598,17 +3629,17 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
     const r = rig({ book }), g = r.game;
     r.tick(0);
     r.tick();
-    /** The run played on until an ending (or a catch) has gone on to its reload (toItsEnd); the endings in the book. */
+    /** The run played on until an ending (or a catch) has gone on to its reload or restart (toItsEnd); the endings in the book. */
     const reached = (): BookId[] => {
       toItsEnd(r);
-      expect(r.deaths.length).toBe(1);
+      expect(r.deathEndings.length).toBe(1);
       return r.endings.map((e) => e.id);
     };
     return { r, g, b: r.ui.blackout as unknown as RealBlackout, veil, cues, atDawn, reached };
   };
-  /** Frames of a tenth of a second until the run has reloaded (or eight seconds on): an ending's own black done. */
+  /** Frames of a tenth of a second until the run has reloaded or restarted (or eight seconds on): an ending's own black done. */
   const toItsEnd = (r: ReturnType<typeof rig>): void => {
-    for (let i = 0; i < 80 && r.deaths.length === 0; i++) r.tick(100);
+    for (let i = 0; i < 80 && r.deathEndings.length === 0; i++) r.tick(100);
   };
   /** A movie that plays, watched to its end on the scene's own pause, a tenth of a second a frame. */
   const watch = (r: ReturnType<typeof rig>): void => {
@@ -3676,7 +3707,7 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       r.tick(100);
       expect([b.active, veil.text]).toEqual([true, endingTitle('scare')]);
       expect(reached()).toEqual(['scare']);
-      expect(r.deaths).toEqual([g.lastSave]);
+      expect([r.deaths, r.restarts.map((x) => x.after)]).toEqual([[], ['reinstall']]); // Too Soon reinstalls
     });
 
     test("a second ending (or a catch) is refused, and the console says which and why: under an ending's scene, under an ending's own black, and while another waits on a cut", () => {
@@ -3713,7 +3744,7 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
 
   describe("GM-5: when an ending's scene is over the ending goes on at once, whatever holds the run: the book and the reload", () => {
     /** What an ending leaves once it has gone on: the book, then the reload, and the slot kept. */
-    const went = (r: ReturnType<typeof rig>) => ({ book: r.endings.map((e) => e.id), reloads: r.deaths.length, slot: loadSlot(r.kv, 3) !== null });
+    const went = (r: ReturnType<typeof rig>) => ({ book: r.endings.map((e) => e.id), reloads: r.deathEndings.length, slot: loadSlot(r.kv, 3) !== null });
     /** Ending `id` reached and not yet gone on: in the book at once, and nothing else of it done. */
     const only = (id: BookId) => ({ book: [id], reloads: 0, slot: true });
     const reach = (c: ReturnType<typeof cueRig>, id: BookId): void => (c.g as unknown as { reachEnding(id: BookId): void }).reachEnding(id);
@@ -3984,7 +4015,7 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
           expect([again.stored()[id]?.times, owed(again.stored(), id)]).toEqual([2, true]); // counted, and owed until it ends
           watched(again.r);
           expect([again.stored()[id]?.times, owed(again.stored(), id), 'movieOwed' in again.stored()[id]!]).toEqual([2, false, false]);
-          for (let i = 0; i < 80 && again.r.deaths.length === 0; i++) again.r.tick(100);
+          for (let i = 0; i < 80 && again.r.deathEndings.length === 0; i++) again.r.tick(100);
           // Reached and scene seen are two things: the ending goes on as one reached before does, with the reload, and
           // its card is the later time's.
           expect(again.r.deathEndings.map((e) => e?.first)).toEqual([false]);
@@ -4019,7 +4050,7 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
         const { r, g, stored } = reach('write', kv);
         expect([g.storySystem.movies.pending, g.cutscene.playingId]).toEqual([null, null]);
         expect(stored()).toEqual({ write: { firstDay: 4, times: 2 }, all: { firstDay: 9, times: 2 } });
-        for (let i = 0; i < 80 && r.deaths.length === 0; i++) r.tick(100);
+        for (let i = 0; i < 80 && r.deathEndings.length === 0; i++) r.tick(100);
         expect(r.deathEndings.map((e) => e?.first)).toEqual([false]); // the later time's card
         expect(JSON.parse(kv.getItem(ENDINGS_KEY)!)).toEqual({ write: { firstDay: 4, times: 2 }, all: { firstDay: 9, times: 2 } });
       });
