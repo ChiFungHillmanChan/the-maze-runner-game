@@ -50,7 +50,7 @@ import { CLIMB_UP, OIL_OUT, burrowBeat } from '../../src/story/beats/burrow';
 import { newLiftRun } from '../../src/story/lift';
 import { CLIMB, CLIMB_DOWN, GRIP, KIT_SLIP, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
 import { FOOT, ROUTE, TOP, kitRoute, kitWatch, lookAt, perchOf } from '../../src/story/climbRoute';
-import { OIL_SECONDS, burrowStart, heartSpot, isBelow, mouthAt, upSpot } from '../../src/story/burrow';
+import { OIL_SECONDS, burrowBoxes, burrowStart, heartSpot, isBelow, mouthAt, upSpot } from '../../src/story/burrow';
 import { GREY_ORIGIN, isGray } from '../../src/story/grey';
 import { GREY } from '../../src/render/grey/greySky';
 import { GARDEN_SPOT, newDeep } from '../../src/story/deep';
@@ -969,11 +969,13 @@ test("Game's third-person placing allocates nothing of its own: placeChase, wide
   expect(helpers).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind|clone)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
   expect(helpers).not.toMatch(/[=(,:?]\s*[[{]/);
   // The box query is the one call out that allocates, and it is that alone: liveBoxSource at the place asked, or out in
-  // the grey zone (beta stage 09) the zone's own query there, which allocates as liveBoxSource does (its list near).
+  // the grey zone (beta stage 09) the zone's own query there, or below (beta 15c) `_cut/`'s own (story/burrow burrowBoxes),
+  // each of which allocates as liveBoxSource does (its list near).
   const query = source.slice(to, source.indexOf('\n  }\n', source.indexOf('private boxesAt(', to)));
   expect(query.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').trim().split('\n').map((l) => l.trim())).toEqual([
     'private boxesAt(tp: TimePoint, x: number, z: number): readonly WallBox[] {',
     'if (isGray(x, z)) return this.grey.boxes(x, z);',
+    'if (isBelow(x, z)) return burrowBoxes(x, z);',
     'return liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits)(x, z);',
   ]);
 });
@@ -4889,6 +4891,28 @@ describe('third person', () => {
     expect(hands).toEqual([]);
     expect(bodyShown(g)).toBe(false);
     expect(g.you.faces.mesh.visible).toBe(false);
+  });
+
+  // Beta 15c: below in `_cut/` the chase's arm met no wall (Game.boxesAt asked the maze's), so where the way behind you
+  // is rock (the lift's foot, the heart room's far end, a dead end) the camera stood out in it and the frame was black.
+  test("below, `_cut/`'s own walls cut the chase's arm: the camera never stands past a cave wall", async () => {
+    const { r, g, cams } = await thirdRun();
+    const at = burrowStart(), boxes = burrowBoxes(at.x, at.z);
+    const crosses = (x: number, z: number): boolean => {
+      for (let i = 1; i <= 200; i++) {
+        const u = i / 200, px = at.x + (x - at.x) * u, pz = at.z + (z - at.z) * u;
+        if (boxes.some((b) => px > b.minX && px < b.maxX && pz > b.minZ && pz < b.maxZ)) return true;
+      }
+      return false;
+    };
+    expect(crosses(at.x, at.z + 3.2)).toBe(true); // the full arm, straight back (south), would go through the rock
+    Object.assign(g.player, { x: at.x, z: at.z, yaw: at.yaw, pitch: 0 });
+    r.tick(0);
+    for (let i = 0; i < 5; i++) r.tick();
+    expect(isBelow(g.player.x, g.player.z)).toBe(true);
+    const cam = cams.at(-1)!;
+    expect(cam.z).toBeGreaterThan(at.z); // behind you
+    expect(crosses(cam.x, cam.z)).toBe(false);
   });
 
   test('third person places the chase behind the player and hangs the lantern at the hand', async () => {

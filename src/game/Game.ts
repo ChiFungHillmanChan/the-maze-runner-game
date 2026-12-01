@@ -45,7 +45,7 @@ import { StoryPropsView } from '../render/storyProps';
 import { makeTextures } from '../render/textures';
 import type { PropView, SceneSite, StoryRules } from '../story/beat';
 import { reachedCount, type EndingsBook, type ReachedEnding } from '../story/book';
-import { isBelow } from '../story/burrow';
+import { burrowBoxes, isBelow } from '../story/burrow';
 import { endingTitle } from '../story/endings';
 import { fromOpening, isGray } from '../story/grey';
 import { aimAt, aimRay, GUN_RECOIL } from '../story/gun';
@@ -2085,6 +2085,7 @@ export class Game {
    */
   private boxesAt(tp: TimePoint, x: number, z: number): readonly WallBox[] {
     if (isGray(x, z)) return this.grey.boxes(x, z); // beta stage 09: the grey zone's own
+    if (isBelow(x, z)) return burrowBoxes(x, z); // beta 15c: below, `_cut/`'s own, or the chase's arm runs on into the rock
     return liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits)(x, z);
   }
 
