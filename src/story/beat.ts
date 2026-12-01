@@ -92,7 +92,8 @@ export type StoryInput =
   | { kind: 'clock'; e: ClockEvent }
   | { kind: 'dawn'; cycle: number }
   | { kind: 'signal'; signal: StorySignal; npc: NpcId }
-  | { kind: 'talkClosed'; npc: NpcId; scene: boolean } // `scene`: one was filming or waiting as it closed (a reply's own plays next)
+  // `scene`: one was filming or waiting as it closed (a reply's own plays next). `story`: the story itself opened it (a `talk` cue).
+  | { kind: 'talkClosed'; npc: NpcId; scene: boolean; story: boolean }
   | { kind: 'named'; name: string }
   | { kind: 'panel'; result: 'win' | 'wrong' | 'incomplete' }
   | { kind: 'slam'; inBase: boolean } // Phase 3's onSlam

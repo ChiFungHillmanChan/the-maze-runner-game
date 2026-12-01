@@ -290,6 +290,11 @@ function probe(stage: (c: StoryCtx) => readonly StageCall[] = () => []) {
 }
 
 const at = (poses: StoryCtx['poses'], id: NpcId) => poses.find((p) => p.id === id && p.onStage);
+/** The player's own press on `npc`: a talk opens as in ordinary play, and not as the story opens one (talkTo). */
+const press = (r: ReturnType<typeof rig>, npc: NpcId): boolean => {
+  r.crowd.use({ kind: 'talk', npc }, { tp: { ...r.tp } } as StepFrame);
+  return r.crowd.talkingTo === npc;
+};
 
 test("story inputs from a frame, Phase 3's slams and test results among them, reach the beats on the next step, once", () => {
   const p = probe();
@@ -336,11 +341,11 @@ test("stage 5: the beats' context carries the endings book, and a talk's close r
   r.parts.book = () => book;
   expect(buildCtx(r.parts, r.story, 0).book).toBe(book);
   r.step();
-  expect(r.crowd.talkTo('bram')).toBe(true);
+  expect(press(r, 'bram')).toBe(true);
   r.crowd.endTalk();
   expect(p.heard).toHaveLength(1); // it waits for the step
   r.step();
-  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'bram', scene: false }]);
+  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'bram', scene: false, story: false }]);
   r.step();
   expect(p.heard.at(-1)).toEqual([]); // once
 });
@@ -351,21 +356,51 @@ test('BS-3: a talk that closes with a scene waiting says so to the beats, so nob
   const cut = r.real!;
   r.step();
   expect(cut.waiting()).toBe(false);
-  expect(r.crowd.talkTo('fen')).toBe(true);
+  expect(press(r, 'fen')).toBe(true);
   r.crowd.onStory!('fen', ['storyFen'], []); // her last reply's scene (people/lines/fen): it waits for the talk to close
   expect(cut.waiting()).toBe(true);
   cut.startNext(); // the end of a step: the talk holds it
   expect(cut.filming()).toBe(false);
   r.crowd.endTalk();
   r.step();
-  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'fen', scene: true }]);
+  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'fen', scene: true, story: false }]);
   // A talk that closes with none waiting is ordinary play.
   const plain = rig({ beats: [p.beat], realCutscene: true });
   plain.step();
-  expect(plain.crowd.talkTo('fen')).toBe(true);
+  expect(press(plain, 'fen')).toBe(true);
   plain.crowd.endTalk();
   plain.step();
-  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'fen', scene: false }]);
+  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'fen', scene: false, story: false }]);
+});
+
+test("NG-6: a talk's close says whether the story opened it, so a talk of the story's that was refused holds nobody's keepsake ask back", () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  const closed = (): StoryInput[] | undefined => {
+    r.crowd.endTalk();
+    r.step();
+    return p.heard.at(-1);
+  };
+  r.step();
+  // The story asks for a talk with Mara while the player's own with Rook is open: refused, and only logged.
+  expect(press(r, 'rook')).toBe(true);
+  p.cues.push([{ kind: 'talk', npc: 'mara' }]);
+  r.step();
+  expect(warn).toHaveBeenCalledOnce();
+  expect(r.crowd.talkingTo).toBe('rook');
+  expect(closed()).toEqual([{ kind: 'talkClosed', npc: 'rook', scene: false, story: false }]);
+  // The next talk with Mara is the player's own, and closes as ordinary play: nothing of the refused one clings to it.
+  expect(press(r, 'mara')).toBe(true);
+  expect(closed()).toEqual([{ kind: 'talkClosed', npc: 'mara', scene: false, story: false }]);
+  // A talk the story does open says so as it closes; the one after it is the player's again.
+  p.cues.push([{ kind: 'talk', npc: 'mara' }]);
+  r.step();
+  expect(r.crowd.talkingTo).toBe('mara');
+  expect(closed()).toEqual([{ kind: 'talkClosed', npc: 'mara', scene: false, story: true }]);
+  expect(press(r, 'mara')).toBe(true);
+  expect(closed()).toEqual([{ kind: 'talkClosed', npc: 'mara', scene: false, story: false }]);
+  expect(warn).toHaveBeenCalledOnce();
 });
 
 test('a dawn runs the beats at once on what was already queued, then the dawn, in one batch: nothing is lost or put after it', () => {
