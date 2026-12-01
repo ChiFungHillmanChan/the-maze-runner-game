@@ -866,7 +866,9 @@ export class Game {
     // Nobody walks or sits in the truck there: only the look turns, Use is the route's own (game/climb), and draw
     // lifts the eye by the perch's height.
     const perch = rules.perch ?? null;
-    const noTruck = rules.armed || rules.gatesHeld || below || perch !== null;
+    // Nor with the stolen gun out (NG-7), from the moment it is taken to its line's ending, whatever the phase's rules:
+    // the silence before the last bullet holds neither the gun up nor the gates, and nothing is offered in it.
+    const noTruck = rules.armed || rules.gatesHeld || below || perch !== null || this.peopleSystem.gunOut();
     if (noTruck) this.truck.endDrive();
     // Seated, nobody walks: the stick is hers (the move call below zeroes the walk and keeps the look).
     const free = this.ui.overlayKeys(input) && !hidden && !this.truck.seated && perch === null;
