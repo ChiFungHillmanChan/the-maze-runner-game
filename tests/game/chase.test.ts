@@ -3,7 +3,7 @@ import { beforeEach, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { segmentEntry, type WallBox } from '../../src/core/wallBoxes';
 import {
-  ARM, ChaseRig, PIVOT_Y, armCut, blendCam, chaseDown, easeArm, handPoint, pivotHeight, stepYaw,
+  ARM, ChaseRig, PIVOT_Y, armCut, blendCam, chaseDown, easeArm, handPoint, isThin, pivotHeight, stepYaw, thinStop,
   type ChaseCam, type ChaseFrom, type SceneYou, type Spot3,
 } from '../../src/game/chase';
 import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
@@ -174,13 +174,15 @@ const walkPast = (p: PlayerState, boxes: WallBox[], frames: number, turn: (p: Pl
 const standing = (x: number, z: number, yaw: number): PlayerState => Object.assign(newPlayer(0), { x, z, yaw, pitch: 0 });
 
 test('a line through a box\'s margin only, out again, does not cut the arm; one meeting the box, or ending in the margin, does (I1)', () => {
-  const post = { minX: -0.2, maxX: 0.2, minZ: 1, maxZ: 1.4, line: 'x' as const, moving: false };
-  const wall = { ...post, minX: -2, maxX: 2 };
-  expect(armCut(0.45, 0, 0, 1, 3.2, [post])).toBe(1); // 0.25 m beside the post: through its margin and out
+  // A pillar too wide to be thin (1 m by 0.4 m), so only the corner rule decides.
+  const pillar = { minX: -0.8, maxX: 0.2, minZ: 1, maxZ: 1.4, line: 'x' as const, moving: false };
+  const wall = { ...pillar, minX: -2, maxX: 2 };
+  expect(isThin(pillar)).toBe(false);
+  expect(armCut(0.45, 0, 0, 1, 3.2, [pillar])).toBe(1); // 0.25 m beside the pillar: through its margin and out
   expect(armCut(0.45, 0, 0, 1, 3.2, [wall])).toBeCloseTo(0.7 / 3.2, 9); // the box itself: cut 0.3 m short of it
-  expect(armCut(0.45, 0, 0, 1, 1.5, [post])).toBeCloseTo(0.7 / 1.5, 9); // ends inside the margin: cut at the margin
-  expect(armCut(-0.45, 0, 0, 1, 3.2, [post])).toBe(1); // the other side, the same
-  expect(armCut(0.55, -2, 0, 1, 3.2, [post])).toBe(1); // pivot outside, the line skimming the margin's edge
+  expect(armCut(0.45, 0, 0, 1, 1.5, [pillar])).toBeCloseTo(0.7 / 1.5, 9); // ends inside the margin: cut at the margin
+  expect(armCut(-1.05, 0, 0, 1, 3.2, [pillar])).toBe(1); // the other side, the same
+  expect(armCut(0.5, -2, 0, 1, 4.5, [pillar])).toBe(1); // the line on the margin's very edge, passing it
 });
 
 test('touching a wall end on a quick turn round it never draws first person, nor puts the camera in the wall (I1)', () => {
@@ -210,6 +212,86 @@ test('brushing a trunk with forward held never draws first person, nor puts the 
     walks++;
   }
   expect(walks).toBeGreaterThan(300);
+});
+
+/** A square trunk `side` m across centred at (x, z). */
+const trunkAt = (x: number, z: number, side = 0.6): WallBox => ({ minX: x - side / 2, maxX: x + side / 2, minZ: z - side / 2, maxZ: z + side / 2, line: 'x', moving: false });
+/** Whether the camera stands inside box `b` grown by `clear`, by more than a hair. */
+const inMargin = (c: ChaseCam, b: WallBox): boolean => {
+  const g = CONFIG.CHASE.clear - 1e-6;
+  return c.x > b.minX - g && c.x < b.maxX + g && c.z > b.minZ - g && c.z < b.maxZ + g;
+};
+
+test('a box is thin when both its flat sides are at most CHASE.thin (0.8 m): trunks and posts, not walls or big props (R28)', () => {
+  expect(CONFIG.CHASE.thin).toBe(0.8);
+  expect(isThin(trunkAt(0, 0, 0.5))).toBe(true);
+  expect(isThin(trunkAt(0, 0, 0.8))).toBe(true); // the forest's widest trunk, r 0.4
+  expect(isThin({ ...trunkAt(0, 0, 0.8), maxX: 0.41 })).toBe(false);
+  expect(isThin({ ...trunkAt(0, 0, 0.2), maxZ: 0.5 })).toBe(true); // 0.2 by 0.6
+  expect(isThin(wallAt(2))).toBe(false);
+});
+
+test('a trunk between you and the camera leaves the arm full: thin things do not pull the camera in (R28)', () => {
+  for (const z of [0.5, 1, 1.5, 2, 2.4]) {
+    const r = fresh();
+    expect(r.follow(P0, 1.7, [trunkAt(0, z)], dt), `trunk at ${z}`).toBe(true);
+    expect(r.arm, `trunk at ${z}`).toBe(ARM);
+    expect(r.bodyShown).toBe(true);
+    expect(armCut(0, 0, 0, 1, 3.2, [trunkAt(0, z)])).toBe(1);
+  }
+  // A wall at the same place still cuts as now.
+  const w = fresh(); w.follow(P0, 1.7, [wallAt(1.5)], dt);
+  expect(w.arm).toBeCloseTo((ARM * 1.2) / 3.2, 9);
+});
+
+test('a camera place inside a trunk\'s margin stops just short of it, at once; it never ends in one (R28)', () => {
+  // The full arm ends 3.2 m back flat: a 0.6 m trunk at 3.3 holds that place in its margin (2.7…3.9 with clear).
+  const r = fresh();
+  expect(r.follow(P0, 1.7, [], dt)).toBe(true);
+  expect(r.follow(P0, 1.7, [trunkAt(0, 3.3)], dt)).toBe(true);
+  expect(r.cam.z).toBeCloseTo(2.7, 9);
+  expect(r.arm).toBeCloseTo((ARM * 2.7) / 3.2, 9);
+  expect(inMargin(r.cam, trunkAt(0, 3.3))).toBe(false);
+  // As the trunk moves out past the end, the arm follows it out; never in its margin.
+  for (let z = 3.3; z <= 4.2; z += 0.05) {
+    expect(r.follow(P0, 1.7, [trunkAt(0, z)], dt)).toBe(true);
+    expect(inMargin(r.cam, trunkAt(0, z)), `trunk at ${z}`).toBe(false);
+  }
+  expect(r.arm).toBe(ARM);
+  // thinStop on its own: back to the trunk's margin when the cut allows nothing past it.
+  expect(thinStop(0, 0, 0, 1, 3.2, 1, 1, [trunkAt(0, 3.3)])).toBeCloseTo(2.7 / 3.2, 9);
+  expect(thinStop(0, 0, 0, 1, 3.2, 0.5, 1, [trunkAt(0, 3.3)])).toBe(0.5); // not in it: as it is
+});
+
+test('an arm easing out passes a trunk in one step, never stopping in its margin; short of it when a wall behind leaves no room (R28)', () => {
+  const r = fresh();
+  r.follow(P0, 1.7, [wallAt(1)], dt); // a wall pulls the arm in to 0.7 m flat
+  expect(r.cam.z).toBeCloseTo(0.7, 9);
+  const trunk = trunkAt(0, 1.6); // margin 1.0…2.2 m back
+  let jumps = 0, last = r.cam.z;
+  for (let i = 0; i < 90; i++) {
+    expect(r.follow(P0, 1.7, [trunk], dt)).toBe(true);
+    expect(inMargin(r.cam, trunk), `frame ${i}`).toBe(false);
+    if (r.cam.z - last > 0.5) jumps++;
+    last = r.cam.z;
+  }
+  expect(jumps).toBe(1);
+  expect(r.arm).toBe(ARM);
+  // A wall right behind the trunk (its margin starting inside the trunk's): the arm stays short of the trunk.
+  const s = fresh();
+  s.follow(P0, 1.7, [wallAt(1)], dt);
+  for (let i = 0; i < 90; i++) s.follow(P0, 1.7, [trunk, wallAt(2.3)], dt);
+  expect(s.cam.z).toBeCloseTo(1.0, 9);
+  expect(inMargin(s.cam, trunk)).toBe(false);
+});
+
+test('a scene key pushed back keeps its full arm past a trunk, and stops short of one its camera would end in (R28)', () => {
+  const key: ChaseCam = { x: 0, y: 1.7, z: 0, lookX: 0, lookY: 1.7, lookZ: -1, fov: 50 };
+  const you: SceneYou = { x: 0, y: 0, z: 0, yaw: 0 };
+  expect(rig.scene(you, key, [trunkAt(0, 1.5)])).toBe(true);
+  expect(armOf(rig.cam)).toBeCloseTo(ARM, 9);
+  expect(rig.scene(you, key, [trunkAt(0, 3.3)])).toBe(true);
+  expect(rig.cam.z).toBeCloseTo(2.7, 9);
 });
 
 test('one box query at the pivot covers the whole arm', () => { expect(ARM + CONFIG.CHASE.clear).toBeLessThan(CONFIG.CELL); });

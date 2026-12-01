@@ -98,15 +98,17 @@ export class ChaseRig {
 
   /**
    * The chase behind `p`, whose eye is at `eye` (a crouch lowers the pivot with it): the orbit's return steps, the arm is
-   * cut by `boxes` and eased, and under `minArm` it answers false (draw first person; a running hand-back blend ends, as
+   * cut by `boxes` and eased, never left in a thin box's margin (R28: on past it, or short of it), and under `minArm` it
+   * answers false (draw first person; a running hand-back blend ends, as
    * the view has already jumped). Otherwise it places the camera, blended from a scene's last one while a hand-back runs,
    * and hangs the hand by the body's facing.
    */
   follow(p: Readonly<ChaseFrom>, eye: number, boxes: readonly WallBox[], dt: number): boolean {
     this.stepOrbit(dt);
     const yaw = p.yaw + this.orbitYaw, down = chaseDown(p.pitch + this.orbitPitch);
-    const dirX = -Math.sin(yaw), dirZ = Math.cos(yaw);
-    this.arm = easeArm(this.arm, ARM * armCut(p.x, p.z, dirX, dirZ, ARM * Math.cos(down), boxes), dt);
+    const dirX = -Math.sin(yaw), dirZ = Math.cos(yaw), reach = ARM * Math.cos(down);
+    const cut = armCut(p.x, p.z, dirX, dirZ, reach, boxes);
+    this.arm = ARM * thinStop(p.x, p.z, dirX, dirZ, reach, easeArm(this.arm, ARM * cut, dt) / ARM, cut, boxes);
     this.shownArm = this.arm;
     if (this.arm < C.minArm) {
       this.blendT = -1;
@@ -168,15 +170,17 @@ export class ChaseRig {
 
   /**
    * A scene's first-person `key` pushed back as the chase: the key's facing and pitch, a pivot over its point at the
-   * height its eye over `you`'s feet gives, and the arm cut by `boxes` with no ease, at the key's fov. A key looking
+   * height its eye over `you`'s feet gives, and the arm cut by `boxes` with no ease (and short of a thin box it would end
+   * in), at the key's fov. A key looking
    * straight up or down has no facing of its own: the chase goes behind `you`'s. Under `minArm` it answers false. The
    * hand hangs at `you`.
    */
   scene(you: Readonly<SceneYou>, key: Readonly<ChaseCam>, boxes: readonly WallBox[]): boolean {
     const lx = key.lookX - key.x, ly = key.lookY - key.y, lz = key.lookZ - key.z, flat = Math.sqrt(lx * lx + lz * lz);
     const yaw = flat > 1e-9 ? Math.atan2(lx, -lz) : you.yaw, down = chaseDown(Math.atan2(ly, flat));
-    const dirX = -Math.sin(yaw), dirZ = Math.cos(yaw);
-    const arm = ARM * armCut(key.x, key.z, dirX, dirZ, ARM * Math.cos(down), boxes);
+    const dirX = -Math.sin(yaw), dirZ = Math.cos(yaw), reach = ARM * Math.cos(down);
+    const cut = armCut(key.x, key.z, dirX, dirZ, reach, boxes);
+    const arm = ARM * thinStop(key.x, key.z, dirX, dirZ, reach, cut, cut, boxes);
     this.shownArm = arm;
     if (arm < C.minArm) return false;
     this.pose(key.x, you.y + pivotHeight(key.y - you.y), key.z, dirX, dirZ, down, arm, key.fov);
@@ -253,12 +257,14 @@ export function pivotHeight(eye: number): number {
  * ignores it (the player is already past that wall's face). A line that passes only through a box's margin and comes
  * out again does not cut (the corner rule, I1): it cuts only if it meets the box itself or ends inside the margin. So a
  * body sliding off a corner, its back line clipping the corner's margin, keeps its arm instead of dropping into its head.
+ * A thin box (a trunk, a post: see isThin) never cuts (R28); thinStop keeps the camera out of it.
  */
 export function armCut(px: number, pz: number, dirX: number, dirZ: number, reach: number, boxes: readonly WallBox[]): number {
   const bx = px + dirX * reach, bz = pz + dirZ * reach;
   let share = 1;
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i];
+    if (isThin(b)) continue;
     let entry = segmentEntry(px, pz, bx, bz, b, C.clear);
     if (entry === Infinity) continue;
     const raw = segmentEntry(px, pz, bx, bz, b, 0);
@@ -273,6 +279,53 @@ export function armCut(px: number, pz: number, dirX: number, dirZ: number, reach
 /** Whether (x, z) is inside box `b` grown by `grow` on every side (its edge counts). */
 function within(b: Readonly<WallBox>, x: number, z: number, grow: number): boolean {
   return x >= b.minX - grow && x <= b.maxX + grow && z >= b.minZ - grow && z <= b.maxZ + grow;
+}
+
+/** Whether box `b` is thin: both its flat sides at most `CHASE.thin` (a trunk, a post). Walls, doors and big props are not. */
+export function isThin(b: Readonly<WallBox>): boolean {
+  return b.maxX - b.minX <= C.thin && b.maxZ - b.minZ <= C.thin;
+}
+
+/**
+ * The share `s` (at most `cut`) of the flat arm from (px, pz) along (dirX, dirZ) over `reach` m, moved off every thin box
+ * it would end in, grown by `clear` (R28): on past the box while `cut` allows (an arm easing out passes a trunk in one
+ * step), else back to just short of it. A pivot inside a thin box's margin measures from the raw box instead, and one
+ * inside the raw box too ignores it, as armCut does.
+ */
+export function thinStop(px: number, pz: number, dirX: number, dirZ: number, reach: number, s: number, cut: number, boxes: readonly WallBox[]): number {
+  const bx = px + dirX * reach, bz = pz + dirZ * reach;
+  let t = s;
+  for (let pass = 0; pass <= boxes.length; pass++) {
+    const i = thinAt(px, pz, bx, bz, t, boxes);
+    if (i < 0) return t;
+    const exit = 1 - segmentEntry(bx, bz, px, pz, boxes[i], thinGrow(boxes[i], px, pz));
+    if (!(exit < cut)) break;
+    t = exit;
+  }
+  t = s;
+  for (let pass = 0; pass <= boxes.length; pass++) {
+    const i = thinAt(px, pz, bx, bz, t, boxes);
+    if (i < 0) return t;
+    t = segmentEntry(px, pz, bx, bz, boxes[i], thinGrow(boxes[i], px, pz));
+  }
+  return t;
+}
+
+/** The index of a thin box (not holding the pivot) whose margin the point `t` of the way from (px, pz) to (bx, bz) is inside, by more than a hair; −1 when none. */
+function thinAt(px: number, pz: number, bx: number, bz: number, t: number, boxes: readonly WallBox[]): number {
+  const x = px + (bx - px) * t, z = pz + (bz - pz) * t;
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    if (!isThin(b) || within(b, px, pz, 0)) continue;
+    const g = thinGrow(b, px, pz) - 1e-9;
+    if (x > b.minX - g && x < b.maxX + g && z > b.minZ - g && z < b.maxZ + g) return i;
+  }
+  return -1;
+}
+
+/** A thin box's margin as thinStop measures it: `clear`, or none when the pivot is already inside it. */
+function thinGrow(b: Readonly<WallBox>, px: number, pz: number): number {
+  return within(b, px, pz, C.clear) ? 0 : C.clear;
 }
 
 /** Whether the flat line from (mx, mz) to (x, z), grown by `clear`, meets none of `boxes`: a talk framing stands only where it is whole. */

@@ -107,7 +107,7 @@ export const CONFIG = {
     back: 3.2, overHead: 0.9, headTop: 1.75, down: 13, pitchMin: -10, pitchMax: 65, clear: 0.3, minArm: 0.5,
     bodyArm: 0.7, outSpeed: 4, orbitBack: 0.35, sceneBlend: 0.6, turnRate: 12,
     lantern: { right: 0.25, up: 1.0, ahead: 0.15 }, talk: { dist: 2.0, angle: 55, lookUp: 1.2 },
-    hidePeople: 0.6,
+    hidePeople: 0.6, thin: 0.8,
   },
 
   HUSK: {
