@@ -604,8 +604,8 @@ export class Game {
       this.systems.push(this.betaLog);
       this.night.onHurt = (id, how) => this.betaLog.hurt(id, how);
       this.husks = new HuskSystem({
-        seed: this.seed, kv, story: this.story, people: this.people, night: this.night, timePoint: () => this.clock.timePoint(),
-        notify: (text) => this.ui.notify(text), log: this.betaLog,
+        seed: this.seed, kv, story: this.story, people: this.people, night: this.night, player: this.player, timePoint: () => this.clock.timePoint(),
+        notify: (text) => this.ui.notify(text), log: this.betaLog, dev: () => this.betaLog.dev, uiRoot: this.ui.root, touch: () => this.control.touch,
       });
       this.systems.push(this.husks);
       this.betaLog.ownerOfHusk = (id) => this.husks.ownerOf(id);
@@ -971,6 +971,7 @@ export class Game {
     const input = this.input.poll(); // polled while paused too, so nothing queues up for the resume
     this.frameInput = input;
     if (this.opts.settings.invertY) input.lookDY = -input.lookDY;
+    this.husks.steal(input); // beta stage 06: the call ring, open, takes the mouse's travel and the view holds still
     // E or Esc puts the mission board away, as Done and M end the map pen, and takes the mouse back: the board holds the
     // run, so this is heard paused, and the press goes no further. In touch mode Pause does it: it is the one control
     // left up under the board (controlsShown's 'board' set; Use is away), beside its own Close and a tap off the sheet.
@@ -1700,6 +1701,7 @@ export class Game {
     // The names over heads, from the camera as just rendered; none while a scene films, a pause holds the game (a talk,
     // a menu) or the journal is open.
     this.ui.nameTags.update(this.peopleSystem.poses, this.view.camera, paused || shot !== null || this.ui.journal.isOpen, this.tagged);
+    this.husks.drawPlates(this.view.camera, paused || shot !== null || this.ui.journal.isOpen); // beta stage 06: the plates and the ring
   }
 
   /**

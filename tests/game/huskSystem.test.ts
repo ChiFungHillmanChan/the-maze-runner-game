@@ -1,31 +1,74 @@
 import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
 import { describe, expect, test, vi } from 'vitest';
+import { CONFIG } from '../../src/config';
+import { CELL_COUNT, cellCenter } from '../../src/core/grid';
+import { inSealed } from '../../src/core/sealed';
 import { NAMES_KEY, loadNames } from '../../src/core/keep';
 import type { KV } from '../../src/core/save';
+import { isYard, ringDist } from '../../src/core/sectors';
+import { createWorld } from '../../src/core/world';
+import { liveBoxSource } from '../../src/game/collision';
 import { HuskSystem, type HuskParts } from '../../src/game/huskSystem';
-import type { NightFlow } from '../../src/game/nightFlow';
+import type { InputFrame } from '../../src/game/input';
+import { NightFlow, WRONG_SPEED } from '../../src/game/nightFlow';
+import { newPlayer, type PlayerState } from '../../src/game/player';
 import { runCue, type StoryParts } from '../../src/game/storyHost';
+import type { StepFrame } from '../../src/game/system';
 import { HUSK_LOOKS } from '../../src/people/husks';
 import { newPeople, setFlag } from '../../src/people/state';
+import { newDev, type DevSave } from '../../src/story/devlog';
 import { newStory } from '../../src/story/state';
 
-const mem = (): KV => {
+export const mem = (): KV => {
   const m = new Map<string, string>();
   return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) };
 };
 
-/** A Husk system on a fake night (a look hook and nothing else), a store and a log. */
+const W = createWorld(7);
+const NIGHT = { day: 2, phase: 'night' as const, t: 30 };
+/** A maze cell 50 rings out: far from every gate. */
+const OUT = [...Array(CELL_COUNT).keys()].find((c) => !isYard(c) && !inSealed(W.base.sealed, c) && ringDist(c) === 50)!;
+
+/** A Husk system on a fake night (the hooks it sets, nothing else), or on `night`, with a store and a log. */
 export const huskRig = (over: Partial<HuskParts> = {}) => {
   const kv = mem(), notify = vi.fn(), logEvent = vi.fn();
-  const night = { lookOf: () => HUSK_LOOKS.you } as unknown as NightFlow;
+  const night = { lookOf: () => HUSK_LOOKS.you, nightSpeed: () => 1, views: () => [] } as unknown as NightFlow;
+  const dev: DevSave = newDev();
   const parts: HuskParts = {
-    seed: 3, kv, story: newStory(), people: newPeople(), night, timePoint: () => ({ day: 4, phase: 'day', t: 10 }), notify, log: { logEvent }, ...over,
+    seed: 3, kv, story: newStory(), people: newPeople(), night, player: newPlayer(OUT), timePoint: () => ({ day: 4, phase: 'day', t: 10 }),
+    notify, log: { logEvent }, dev: () => dev, uiRoot: {} as HTMLElement, touch: () => false, ...over,
   };
-  return { sys: new HuskSystem(parts), parts, kv, notify, logEvent, night };
+  return { sys: new HuskSystem(parts), parts, kv, notify, logEvent, night: parts.night, dev };
 };
 
-describe('HuskSystem: the run\'s Husks', () => {
-  test('built, it rolls in the people already cut and dresses the night\'s Husks by the run\'s list', () => {
+/** One step's frame: `input` over nothing pressed. */
+const frame = (player: PlayerState, input: Partial<InputFrame> = {}, dt = 0.1): StepFrame => ({
+  dt, tp: NIGHT, jumped: false, player, target: null,
+  input: { forward: 0, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false, interact: false, useHeld: false, lantern: false, journal: false, pause: false, pen: false, ...input },
+});
+
+/**
+ * A night with Husks 0 (Ivo's) and 1 (Cass's) risen beside the player at OUT, awake: the system's own NightFlow, the
+ * god flag on so no catch ends the test.
+ */
+const nightRig = () => {
+  const flow = new NightFlow(W, new THREE.Scene(), new THREE.Group(), { coreDoorOpen: false }, CONFIG.HUSKS.lights, () => [0, 1, 2]);
+  flow.god = true;
+  flow.sync(NIGHT);
+  const player = newPlayer(OUT), c = cellCenter(OUT);
+  Object.assign(flow.husks[0], { x: c.x + 3, z: c.z });
+  Object.assign(flow.husks[1], { x: c.x - 3, z: c.z });
+  const boxes = liveBoxSource(W, NIGHT, 1);
+  for (let t = 0; t < CONFIG.HUSK.emerge + 0.2; t += 0.1) flow.step(0.1, false, player, boxes);
+  Object.assign(flow.husks[0], { x: c.x + 3, z: c.z }); // back beside the player, wherever they wandered
+  Object.assign(flow.husks[1], { x: c.x + 30, z: c.z });
+  const r = huskRig({ night: flow, player });
+  return { ...r, flow, player, boxes };
+};
+
+describe("HuskSystem: the run's Husks", () => {
+  test("built, it rolls in the people already cut and dresses the night's Husks by the run's list", () => {
     const people = newPeople();
     setFlag(people, 'dropped.pell', 3);
     const r = huskRig({ people });
@@ -33,11 +76,18 @@ describe('HuskSystem: the run\'s Husks', () => {
     expect(r.sys.ownerOf(10)).toBe('pell');
     expect(r.night.lookOf(10)).toBe(HUSK_LOOKS.pell);
     setFlag(people, 'dropped.kit', 4);
-    r.sys.step!();
+    r.sys.step(frame(r.parts.player));
     expect(r.parts.story.husks.extra).toEqual(['pell', 'kit']);
   });
 
-  test('learn: the run\'s flag, the names book written through, and the toast once a run', () => {
+  test("P6: each night's Husks rise at +10% a fix, to +30%", () => {
+    const r = huskRig();
+    expect(r.night.nightSpeed()).toBe(1);
+    r.dev.notes.push({ day: 2, build: 1, lines: [{ rule: 'P6' }, { rule: 'P1' }] } as never, { day: 3, build: 2, lines: [{ rule: 'P6' }] } as never);
+    expect(r.night.nightSpeed()).toBeCloseTo(1.2);
+  });
+
+  test("learn: the run's flag, the names book written through, and the toast once a run", () => {
     const r = huskRig();
     expect(r.sys.learn('cass.statue')).toBe(true);
     expect(r.parts.people.story.flags['learned.cass']).toBe(4);
@@ -64,10 +114,76 @@ describe('HuskSystem: the run\'s Husks', () => {
   });
 });
 
+describe('calling a name (§7.6, §17.8)', () => {
+  test('hold Q near a Husk: the ring opens on it and takes the mouse; up picks the oldest; the release calls it right', () => {
+    const r = nightRig();
+    r.sys.learn('ivo.tube');
+    r.sys.learn('cass.statue');
+    r.sys.step(frame(r.player));
+    expect(r.sys.ringOpen).toBe(false);
+    r.sys.step(frame(r.player, { callHeld: true }));
+    expect(r.sys.ringOpen).toBe(true);
+    const look = frame(r.player, { callHeld: true, lookDX: 0, lookDY: -60 }).input;
+    r.sys.steal(look);
+    expect([look.lookDX, look.lookDY]).toEqual([0, 0]); // the view holds still
+    r.sys.step(frame(r.player, { callHeld: true }));
+    r.sys.step(frame(r.player)); // let go
+    expect(r.sys.ringOpen).toBe(false);
+    expect(r.flow.husks[0].mode).toBe('called');
+    expect(r.sys.following()).toEqual([0]);
+    expect(r.logEvent).toHaveBeenCalledWith('callright', 'ivo');
+  });
+
+  test('a release in the dead middle calls nobody; with no names known, the ring never opens', () => {
+    const r = nightRig();
+    r.sys.step(frame(r.player, { callHeld: true }));
+    expect(r.sys.ringOpen).toBe(false); // no names yet
+    r.sys.learn('ivo.tube');
+    r.sys.step(frame(r.player));
+    r.sys.step(frame(r.player, { callHeld: true }));
+    expect(r.sys.ringOpen).toBe(true);
+    r.sys.step(frame(r.player));
+    expect(r.flow.husks[0].mode).not.toBe('called');
+    expect(r.logEvent).not.toHaveBeenCalledWith('callright', expect.anything());
+  });
+
+  test("a wrong name: it lunges, 15% faster till dawn, and the log has it; a Husk out of earshot hears nothing", () => {
+    const r = nightRig();
+    expect(r.sys.callName(0, 'cass')).toBe('wrong');
+    const h = r.flow.husks[0];
+    expect(h.mode).toBe('chase');
+    expect(h.speed).toBeCloseTo(WRONG_SPEED);
+    expect(r.logEvent).toHaveBeenCalledWith('callwrong', 'ivo');
+    expect(r.sys.callName(99, 'ivo')).toBeNull(); // not out
+    expect(r.sys.callName(0, 'ivo')).toBe('right'); // the right one after all: it stops and follows
+    expect(h.mode).toBe('called');
+    expect(r.sys.callName(0, 'ivo')).toBeNull(); // following already
+  });
+
+  test('a called Husk follows on through dawn and the day, is never spawned twice, and the lift lets it go', () => {
+    const r = nightRig();
+    r.sys.callName(0, 'ivo');
+    r.flow.dawn();
+    expect(r.flow.husks.map((h) => h.id)).toEqual([0]);
+    r.flow.sync({ day: 3, phase: 'day', t: 10 });
+    expect(r.flow.husks.map((h) => h.id)).toEqual([0]);
+    for (let i = 0; i < 20; i++) r.flow.step(0.1, false, r.player, r.boxes);
+    expect(r.flow.husks[0].mode).toBe('called');
+    r.flow.sync({ day: 3, phase: 'night', t: 30 });
+    expect(r.flow.husks.map((h) => h.id).sort()).toEqual([0, 1, 2]);
+    expect(r.flow.husks.filter((h) => h.id === 0)).toHaveLength(1);
+    expect(r.sys.letGo(0)).toBe(true);
+    expect(r.flow.husks.map((h) => h.id).sort()).toEqual([1, 2]);
+    expect(r.sys.letGo(1)).toBe(false); // not following
+  });
+});
+
 test("the story's learn cue reaches the Husk system through the host (Game: learn → HuskSystem.learn)", () => {
   const learn = vi.fn();
   runCue({ learn } as unknown as StoryParts, { kind: 'learn', source: 'bram.sheet' });
   expect(learn).toHaveBeenCalledWith('bram.sheet');
   const game = readFileSync(new URL('../../src/game/Game.ts', import.meta.url), 'utf8');
   expect(game).toContain('learn: (source) => void this.husks.learn(source),');
+  expect(game).toContain('this.husks.steal(input);');
+  expect(game).toContain('this.husks.drawPlates(this.view.camera, paused || shot !== null || this.ui.journal.isOpen);');
 });

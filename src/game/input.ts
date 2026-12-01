@@ -29,6 +29,11 @@ export interface InputFrame extends MoveInput {
    * stand still (Game). Input.poll sets it only while held, so a frame made by hand may leave it out, as not held.
    */
   orbitHeld?: boolean;
+  /**
+   * Q held (beta stage 06): the call ring is open while it is, and the release calls the name picked. Input.poll sets it
+   * only while held, so a frame made by hand may leave it out, as not held. The touch mouth button is the ring's own.
+   */
+  callHeld?: boolean;
 }
 
 const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'KeyJ', 'Escape', 'KeyM', 'KeyC'] as const;
@@ -56,6 +61,7 @@ export function withTouch(keys: InputFrame, t: TouchFrame): InputFrame {
     fire: (keys.fire ?? false) || t.fire,
   };
   if (keys.orbitHeld) frame.orbitHeld = true; // the glass has no right button: the mouse's alone
+  if (keys.callHeld) frame.callHeld = true;
   return frame;
 }
 
@@ -143,6 +149,7 @@ export class Input {
       fire: this.fired,
     };
     if (this.orbit) frame.orbitHeld = true;
+    if (k.has('KeyQ')) frame.callHeld = true;
     this.dx = this.dy = 0;
     this.fired = false;
     this.pressed.clear();
