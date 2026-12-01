@@ -37,9 +37,9 @@ import { allRisen } from '../../src/dev/shots';
 import { BURN_AT, burnStill, burnStillFaces, clearOfHusk } from '../../src/dev/shots';
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
 import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCarry, woodEye } from '../../src/dev/shots';
-import { THIRD_NOT_ASKED, TP_AT, TP_ORBIT_YAW, TP_VIEWS, TP_WALL_BACK, holdOrbit, skip, thirdOnly, viewRequested, wallStand } from '../../src/dev/shots';
+import { THIRD_NOT_ASKED, TP_AT, TP_LEAD, TP_ORBIT_YAW, TP_VIEWS, TP_WALL_BACK, filmStep, holdOrbit, skip, thirdOnly, viewRequested, wallStand } from '../../src/dev/shots';
 import { ARM, ChaseRig } from '../../src/game/chase';
-import { STILL_SPEED, playerGait } from '../../src/render/playerFigure';
+import { PlayerFigure, STILL_SPEED, playerGait } from '../../src/render/playerFigure';
 import { storyCage } from '../../src/game/cutscene';
 import { VIEW_FOV } from '../../src/render/scene';
 import { edgeBox } from '../../src/core/wallBoxes';
@@ -1996,6 +1996,67 @@ describe('the third-person views (?view=third): your body on screen, shot only w
       expect(playerGait(speed, false, 'idle', { motion: 'idle', rate: 1 }).motion).toBe('walk');
       expect(you.y).toBeGreaterThan(floor); // stepping up, off the car's floor
       expect(you.y).toBeLessThan(curb.at.up!); // not yet on the curb's top
+    });
+
+    test('a scene view is played into its moment, so your figure reads the speed the track moves you at and keeps it held there: tp-climb walks mid-step, not idle (R18)', () => {
+      const at = TP_AT['tp-climb'];
+      /** The figure's measured ground speed (R18: read off the places it is given, over the dt it is stepped by). */
+      const speedOf = (fig: PlayerFigure): number => (fig as unknown as { speed: number }).speed;
+      const trackSpeed = (t: number, dt: number): number => {
+        const a = sceneFrame(arrival, t - dt, A).you, b = sceneFrame(arrival, t, A).you;
+        return Math.hypot(b.x - a.x, b.z - a.z) / dt;
+      };
+      for (const dt of [1 / 60, 1 / 144, 1 / 30, 0.043]) {
+        // filmScene's schedule with TP_LEAD: one jump to TP_LEAD s before the moment, then the scene's own pace (a frame's
+        // real seconds at a time, the last step all that is left, never a sliver), never past it, then held (0).
+        const times: number[] = [];
+        let t = 0;
+        for (let i = 0; i < 400; i++) times.push((t += filmStep(t, at, TP_LEAD, dt)));
+        expect(times[0], `${dt}`).toBeCloseTo(at - TP_LEAD, 12);
+        const steps = times.slice(1).map((x, i) => x - times[i]);
+        const moving = steps.filter((x) => x > 0);
+        expect(moving.length, `${dt}`).toBeGreaterThan(TP_LEAD / dt - 2);
+        for (const x of moving) {
+          expect(x, `${dt}`).toBeGreaterThan(dt / 2);
+          expect(x, `${dt}`).toBeLessThan(dt * 1.5);
+        }
+        expect(times.at(-1)!, `${dt}`).toBeCloseTo(at, 9);
+        expect(steps.slice(-50).every((x) => x === 0), `${dt}: held`).toBe(true);
+        // The figure stepped by the scene's seconds each frame moved (filmScene's `stepped`; 0 once held): it walks at the
+        // moment, at the track's own speed there, and still walks after 50 held frames.
+        const fig = new PlayerFigure('woman');
+        let prev = 0;
+        for (const now of times) {
+          const you = sceneFrame(arrival, now, A).you;
+          fig.update(you.x, you.y, you.z, you.yaw, false, true, now - prev);
+          prev = now;
+        }
+        const last = steps.filter((x) => x > 0).at(-1)!;
+        expect(speedOf(fig), `${dt}`).toBeCloseTo(trackSpeed(at, last), 6);
+        expect(speedOf(fig), `${dt}`).toBeGreaterThan(STILL_SPEED);
+        expect(playerGait(speedOf(fig), false, 'idle', { motion: 'idle', rate: 1 }).motion, `${dt}`).toBe('walk');
+      }
+      // Filmed as before (jumped straight there, then held on the frame's real seconds, as Game steps the figure), it reads
+      // 0 and stands idle: the picture this replaces.
+      const held = new PlayerFigure('woman');
+      for (let i = 0, t = 0; i < 30; i++) {
+        t += filmStep(t, at, 0, 1 / 60);
+        const you = sceneFrame(arrival, t, A).you;
+        held.update(you.x, you.y, you.z, you.yaw, false, true, 1 / 60);
+      }
+      expect(speedOf(held)).toBe(0);
+      expect(playerGait(speedOf(held), false, 'walk', { motion: 'walk', rate: 1 }).motion).toBe('idle');
+      // With no lead (every first-person view) the schedule is the old one: straight to the moment, then held.
+      expect(filmStep(0, at, 0, 1 / 60)).toBe(at);
+      expect(filmStep(at, at, 0, 1 / 60)).toBe(0);
+      // filmScene's wiring: only the third-person scene views pass the lead, and with one the figure is stepped by the
+      // scene's seconds while the scene is filmed (its real seconds otherwise), and put back after.
+      const text = source('dev/shots.ts');
+      expect(text).toContain('return filmScene(game, { id }, TP_AT[view], null, TP_LEAD);');
+      expect(text).toContain('update.call(you, x, y, z, yaw, crouched, shown, filming ? stepped : dt);');
+      expect(text).toContain('if (lead > 0) you.update = update;');
+      expect(text.match(/filmScene\(game, [^;]*\);/g)!.filter((c) => c.includes('TP_LEAD'))).toEqual(['filmScene(game, { id }, TP_AT[view], null, TP_LEAD);']);
+      expect(TP_LEAD).toBeGreaterThan(0.25); // longer than a gait's crossfade (FADE)
     });
   });
 });

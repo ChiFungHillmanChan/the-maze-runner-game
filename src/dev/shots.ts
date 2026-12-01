@@ -2457,27 +2457,46 @@ async function endingAt(game: Game, at: number): Promise<() => Promise<void>> {
  * scene's time, so it jumps straight there); once the picture is taken it runs to its end in one frame. The story never
  * hears that it ended, so it plays nothing after it (the opening beat would follow the trailer with the arrival, and the
  * arrival with Rook's talk). The player's hooks are put back once it is over.
+ *
+ * With a `lead` (the third-person scene views, TP_LEAD), it jumps only to `lead` s before `at` and plays from there to
+ * `at` at the scene's own pace, and your figure is stepped by the scene's seconds each frame moved, not the frame's real
+ * ones: so it reads the speed the track moves you at (R18: the figure's legs keep pace with how far it is moved), and
+ * once held, stepped by 0 as a held view steps it, it keeps that speed and its pose, mid-step, as the game shows it there.
+ * Without one (every first-person view) nothing of the figure is touched, and the scene jumps to `at` as before.
  */
-async function filmScene(game: Game, call: SceneCall, at: number, lights: number | null = null): Promise<() => Promise<void>> {
-  const cut = game.cutscene;
+async function filmScene(game: Game, call: SceneCall, at: number, lights: number | null = null, lead = 0): Promise<() => Promise<void>> {
+  const cut = game.cutscene, you = game.you;
   const { advance, onDone } = cut;
+  const { update } = you;
   let release = false;
+  /** The scene seconds the last frame of this scene moved (0 held), for your figure's step, until it is read. */
+  let stepped = 0;
   cut.advance = (realDt) => {
     const mine = cut.playingId === call.id, t = cut.sceneTime() ?? 0;
-    const f = advance.call(cut, !mine ? realDt : release ? Number.MAX_SAFE_INTEGER : Math.max(0, at - t));
+    const step = !mine ? realDt : release ? Number.MAX_SAFE_INTEGER : filmStep(t, at, lead, realDt);
+    const f = advance.call(cut, step);
+    if (mine && !release) stepped = Math.max(0, (cut.sceneTime() ?? t) - t);
     if (f && mine && lights !== null) f.lights = lights;
     return f;
   };
+  if (lead > 0) {
+    you.update = (x, y, z, yaw, crouched, shown, dt) => {
+      const filming = cut.playingId === call.id && !release;
+      update.call(you, x, y, z, yaw, crouched, shown, filming ? stepped : dt);
+      stepped = 0;
+    };
+  }
   cut.onDone = (id, skipped, ended) => {
     if (id !== call.id) onDone?.(id, skipped, ended);
   };
   const restore = (): void => {
     cut.advance = advance;
     cut.onDone = onDone;
+    if (lead > 0) you.update = update;
   };
   try {
     cut.play(call);
-    await until(() => cut.playingId === call.id && (cut.sceneTime() ?? 0) >= at, SCENE_WAIT_MS, `the scene "${call.id}" did not reach ${at} s`);
+    await until(() => cut.playingId === call.id && (cut.sceneTime() ?? 0) >= at - FILM_EPS, SCENE_WAIT_MS, `the scene "${call.id}" did not reach ${at} s`);
   } catch (e) {
     restore();
     throw e;
@@ -2490,6 +2509,22 @@ async function filmScene(game: Game, call: SceneCall, at: number, lights: number
       restore();
     }
   };
+}
+
+/** How near `at` filmScene's scene counts as there (float sums of frame steps land within it). */
+const FILM_EPS = 1e-9;
+
+/**
+ * The scene seconds filmScene asks a frame of its scene to move, from `t` toward `at`: with no `lead`, straight to `at`;
+ * with one, straight to `lead` s before `at`, then the frame's own `realDt` at a time (the scene at its own pace), the
+ * last step taking all that is left once under one and a half frames (never a sliver, which would read your figure's
+ * speed off a sliver of a step), never past `at`; there (within FILM_EPS), 0: held.
+ */
+export function filmStep(t: number, at: number, lead: number, realDt: number): number {
+  const left = at - t;
+  if (left <= FILM_EPS) return 0;
+  if (left > lead) return left - lead;
+  return left < realDt * 1.5 ? left : realDt;
 }
 
 /** How many cells in a row, from `cell`'s own, are open the way `d` runs (the cell itself counts, so a shut side is 1). */
@@ -2957,10 +2992,17 @@ const tpMoments = (): Record<TpScene, number> => {
 };
 export const TP_AT: Readonly<Record<TpScene, number>> = /* @__PURE__ */ tpMoments();
 
-/** A third-person scene view: by afternoon, scene `id` held at the view's moment (TP_AT), filmed with you in it. */
+/**
+ * How long a third-person scene view plays its scene at the scene's own pace up to its moment (filmScene's `lead`), so your
+ * figure reads the speed the track moves you at and shows the gait the game shows there (tp-climb mid-step): longer than
+ * a gait's crossfade (FADE, 0.25 s), with frames to spare.
+ */
+export const TP_LEAD = 0.5;
+
+/** A third-person scene view: by afternoon, scene `id` held at the view's moment (TP_AT), filmed with you in it, played into it for TP_LEAD s. */
 const tpScene = (id: SceneId, view: TpScene): View => async (game) => {
   await jump(game, AFTERNOON_POINT);
-  return filmScene(game, { id }, TP_AT[view]);
+  return filmScene(game, { id }, TP_AT[view], null, TP_LEAD);
 };
 
 /**
