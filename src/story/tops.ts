@@ -99,8 +99,9 @@ function boundaryTop(c: number, d: Dir): Top {
   };
 }
 
-function shiftTop(sw: ShiftWall, pose: number, raised: boolean): Top {
-  const t = edgeTop(sw.edges[0], raised), at = shiftWallCenter(sw, pose);
+/** A shift wall's top: riding stone, never raised (render/maze raises the fixed walls alone). */
+function shiftTop(sw: ShiftWall, pose: number): Top {
+  const t = edgeTop(sw.edges[0], false), at = shiftWallCenter(sw, pose);
   return { ...t, id: `s${sw.id}`, x: at.x, z: at.z };
 }
 
@@ -123,7 +124,7 @@ export function topsNear(w: TopWorld, x: number, z: number): Top[] {
         else if (w.layout.fixed[e] === 1) add(edgeTop(e, w.raised));
         else {
           const sw = shifts.get(e);
-          if (sw) add(shiftTop(sw, w.pose[sw.id] ?? 0, w.raised));
+          if (sw) add(shiftTop(sw, w.pose[sw.id] ?? 0));
         }
       }
     }

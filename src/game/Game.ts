@@ -66,6 +66,7 @@ import { BreakSystem } from './breaks';
 import { ARM, ChaseRig, bendYaw, copyCam, lookNear, lookNearChase, pivotHeight, wideFov, type ChaseCam } from './chase';
 import { benchHandler } from '../story/sunset';
 import { CLIMB_UI } from '../story/script/s18';
+import { ClimbLooks } from './climbLooks';
 import { MISSED_REACH, TopWalk, UP_SAFE, eyeOver, holdOnWall, liftOf, wallTarget, withoutClimb } from './climb';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { addDebugKeys } from './debugKeys';
@@ -394,6 +395,8 @@ export class Game {
   private talkFramed = false;
   /** The duty's work your body shows in this frame's chase (placeChase), or null: read only in a frame the chase drew. */
   private workShown: PlayerWork | null = null;
+  /** Seconds sat on a wall top so far (beta stage 05): the sit's moment. */
+  private satFor = 0;
   /** The name entry (ui/nameEntry), built the first time the story asks for the name: after the session's pause menu. */
   private nameEntry: NameEntry | null = null;
   // ---- stage 7: the box's keypad and the last bullet ----
@@ -704,6 +707,11 @@ export class Game {
         },
       }, this.story);
       this.systems.push(this.storySystem);
+      // Beta stage 05: the finished walls raised, the spikes and air wall round you while up, the dev's floating notes.
+      this.systems.push(new ClimbLooks({
+        scene: this.view.scene, world: this.world, seed: this.seed, maze: this.maze, player: this.player, story: this.story,
+        dev: () => this.betaLog.dev, rules: () => this.storySystem.rules(), book: () => opts.hooks.book(), filming: () => this.cutscene.filming(),
+      }));
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
       // It draws the night's Husks, and the exit's stand clears those and stands its own (NightFlow.standAll), which the
       // glow cannot draw: so, as while a scene films, none shows from the stand's cue to the run's end, whether or not
@@ -1696,8 +1704,11 @@ export class Game {
       this.you.update(you.x, you.y, you.z, you.yaw, false, third && this.rig.bodyShown && this.bodyIn, realDt);
     } else {
       // At a duty's work, in a frame the chase draws, it does the work where it stands (placeChase's workShown).
-      const work = third && chase ? this.workShown : null;
-      this.you.update(p.x, liftOf(this.storySystem.rules()), p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt, work, this.duties.workTime);
+      // Sat on a wall top (beta stage 05), the body sits down and stays sat.
+      const rules = this.storySystem.rules(), sat = rules.top?.sit === true;
+      this.satFor = sat ? this.satFor + realDt : 0;
+      const work = sat ? 'sit' : third && chase ? this.workShown : null;
+      this.you.update(p.x, liftOf(rules), p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt, work, sat ? this.satFor : this.duties.workTime);
     }
     // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour
     // in the Yard, the corridor's in the maze, in a scene the same dimmed with the lights. Read once the camera is placed,

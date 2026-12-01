@@ -3,7 +3,8 @@ import { CONFIG } from '../config';
 import { hashKey, mulberry32 } from '../core/rng';
 import { WALL_LENGTH } from '../core/wallBoxes';
 import { BURROW_WALL_H, burrowCells, burrowWalls } from '../story/burrow';
-import { TOP, perchOf, routeMarks } from '../story/climbRoute';
+import { kitRoute, perchOf, topOf } from '../story/climbRoute';
+import { STACK } from '../story/stacks';
 import { climbSite } from '../story/deepSites';
 import { gardenPlan } from '../story/garden';
 import { CAP_H, CAP_W } from './maze/shapes';
@@ -25,11 +26,11 @@ import type { Glow, Look } from './storyProps';
 //    scene's yaw is turned over on its way into the prop frame (story/scene, propYawFromScene), which puts -z toward
 //    the door's axis. Its width (4 m) runs along x.
 
-type DeepKind = 'burrow' | 'sleeper' | 'heart' | 'house' | 'garden' | 'sap' | 'route';
+type DeepKind = 'burrow' | 'sleeper' | 'heart' | 'house' | 'garden' | 'sap' | 'route' | 'stack' | 'bench';
 type V3 = readonly [number, number, number];
 
 /** Each look's triangle cap (Review Focus 3). */
-export const DEEP_TRIS = { burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 350 } as const;
+export const DEEP_TRIS = { burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 400, stack: 600, bench: 120 } as const;
 
 const box = (w: number, h: number, d: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d);
 /** A low ball: 36 triangles. */
@@ -454,18 +455,18 @@ const onFace = (w: number, h: number, out: number, color: number, x: number, y: 
  * line, at the wall's face, +z out into the yard (yaw 0 on the north wall). Two boxes a mark and two a ledge: 28
  * boxes, 336 triangles, in one draw that casts no shadow, whichever mark is lit.
  */
-function routeParts(lit: number): Part[] {
-  const site = climbSite(), marks = routeMarks(), parts: Part[] = [];
+function routeParts(lit: number, raised = false): Part[] {
+  const site = climbSite(), route = kitRoute(raised), marks = route.marks, parts: Part[] = [];
   marks.forEach((m, i) => {
     const rim = i === marks.length - 1, x = m.x - site.x;
-    const y = rim ? CONFIG.WALL_H - CAP_H / 2 : m.y, face = rim ? COPING_OUT : 0;
+    const y = rim ? route.rim - CAP_H / 2 : m.y, face = rim ? COPING_OUT : 0;
     const rub = i !== lit ? RUB : rim ? RUB_LIT_RIM : RUB_LIT, hold = i === lit ? HOLD_LIT : HOLD;
     parts.push(
       onFace(rub.w, rub.h, rub.out, i === lit ? CHALK : CHALK_RUB, x, y, face),
       onFace(hold.w, hold.h, hold.out, i === lit ? CHALK_LIT : CHALK, x, y, face),
     );
     if (!m.ledge) return;
-    const top = perchOf(i).y;
+    const top = perchOf(i, route).y;
     parts.push(
       onFace(SHELF.w, SHELF.h, SHELF.out, SHELF_STONE, 0, top - SHELF.h / 2),
       part(box(SHELF.w, 0.03, 0.03), CHALK, [0, top - 0.035, SHELF.out + 0.015]), // a chalk line along its lip
@@ -494,6 +495,39 @@ export const DEEP_LOOKS: Record<DeepKind, Record<string, Look>> = {
   // the same one, its geometry changed for another as big, each built the first time it is shown.
   route: Object.fromEntries([
     ['chalked', { parts: () => routeParts(-1), shadow: false }],
-    ...Array.from({ length: TOP }, (_, i): [string, Look] => [`next${i + 1}`, { parts: () => routeParts(i + 1), shadow: false }]),
+    ...Array.from({ length: topOf(kitRoute()) }, (_, i): [string, Look] => [`next${i + 1}`, { parts: () => routeParts(i + 1), shadow: false }]),
+    // Beta stage 05: the walls raised RAISE m by the ladder's first fix, and Kit's thirteen marks up them.
+    ['raised', { parts: () => routeParts(-1, true), shadow: false }],
+    ...Array.from({ length: topOf(kitRoute(true)) }, (_, i): [string, Look] => [`rnext${i + 1}`, { parts: () => routeParts(i + 1, true), shadow: false }]),
   ]),
+  // Beta stage 05: a stack of logs, `n<items>`, each the first time it is shown; the dev's bench on a wall top.
+  stack: Object.fromEntries(Array.from({ length: STACK.crash }, (_, i): [string, Look] => [`n${i + 1}`, { parts: () => stackParts(i + 1) }])),
+  bench: { '*': { parts: benchParts } },
 };
+
+// ---- beta stage 05: stacks and the bench ----
+
+const LOG_BARK = 0x5b4430, LOG_END = 0xb08a5a;
+/** A log: a squared length, one an item (STACK.item high), each turned a right angle from the one under it. */
+const LOG = { len: 1.1, side: STACK.item * 0.92 } as const;
+
+/** `n` logs, one on another, crosswise in turn: n * STACK.item high. One box a log. */
+function stackParts(n: number): Part[] {
+  const parts: Part[] = [];
+  for (let i = 0; i < n; i++) {
+    const across = i % 2 === 1, y = i * STACK.item + STACK.item / 2;
+    parts.push(part(across ? box(LOG.side, LOG.side, LOG.len) : box(LOG.len, LOG.side, LOG.side), i % 5 === 0 ? LOG_END : LOG_BARK, [0, y, 0]));
+  }
+  return parts;
+}
+
+const BENCH_WOOD = 0x8a6a44;
+/** The bench: a seat and a back for one, on two legs, inside the wall top's 0.6 m; built facing -z (the yaw turns it). */
+function benchParts(): Part[] {
+  return [
+    part(box(0.5, 0.06, 0.4), BENCH_WOOD, [0, 0.42, 0]),
+    part(box(0.5, 0.42, 0.05), BENCH_WOOD, [0, 0.66, 0.2]),
+    part(box(0.06, 0.4, 0.36), BENCH_WOOD, [-0.21, 0.2, 0]),
+    part(box(0.06, 0.4, 0.36), BENCH_WOOD, [0.21, 0.2, 0]),
+  ];
+}

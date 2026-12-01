@@ -812,7 +812,7 @@ export class StoryPropsView {
     e.body.material = this.plain;
     e.body.castShadow = look.shadow !== false;
     e.body.position.set(0, look.y ?? 0, look.z ?? 0);
-    e.group.position.set(p.x, 0, p.z);
+    e.group.position.set(p.x, p.y ?? 0, p.z); // the bench is up on a wall top (beta stage 05)
     e.group.rotation.y = p.yaw;
     e.group.visible = true;
     this.setGlow(e, look);

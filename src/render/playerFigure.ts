@@ -46,7 +46,11 @@ export type PlayerMotion = 'idle' | 'walk' | 'jog' | 'crouchWalk';
  * A duty's work the figure can show, with empty hands (people/work's tasks of those names): bent to the ground, taking
  * something up or setting it down, hands at a sill, the fist knocking something home.
  */
-export type PlayerWork = StrokeTask | 'gather';
+export type DutyWork = StrokeTask | 'gather';
+/** And sat on a wall top (beta stage 05), held. */
+export type PlayerWork = DutyWork | 'sit';
+/** Works played once to their end and held there (beta stage 05's sit, on a wall top): the rest go round. */
+const HELD_WORK: ReadonlySet<PlayerWork> = new Set(['sit']);
 /** The figure's locomotion clips: those with a ground speed of their own. */
 export type Stride = Exclude<PlayerMotion, 'idle'>;
 
@@ -191,7 +195,11 @@ export class PlayerFigure extends THREE.Group {
       return clip && clip.duration >= s.to ? mixer.clipAction(roundClip(clip, s.from, s.to)) : null;
     };
     const gather = kit.clips.get('gather');
-    const works = { tend: round('tend'), gather: gather ? mixer.clipAction(gather) : null, bench: round('bench'), pound: round('pound') };
+    const sit = kit.clips.get('sit');
+    const works = {
+      tend: round('tend'), gather: gather ? mixer.clipAction(gather) : null, bench: round('bench'), pound: round('pound'),
+      sit: sit ? mixer.clipAction(sit) : null,
+    };
     this.built = { ...dressed, mixer, actions, works, action: null };
     this.hidden = true; // a new figure: its first shown frame cuts to its gait
   }
@@ -259,7 +267,7 @@ export class PlayerFigure extends THREE.Group {
       else this.setMotion(b, this.gait.motion).timeScale = this.gait.rate;
     }
     // The work's moment is the game's: put a step before it, the mixer's step lands on it.
-    if (doing !== null) this.putWork(doing, workTime - dt);
+    if (doing !== null) this.putWork(doing, workTime - dt, HELD_WORK.has(work!));
     b.mixer.update(dt);
     // A step may write the bones' scale: the proportions go on after every one, as the people's do (ruling F6).
     if (b.bones !== null) applyProportions(b.bones);
@@ -300,16 +308,19 @@ export class PlayerFigure extends THREE.Group {
   /** Plays `next` (one of the actions made at setKit), looped, crossfading FADE s from what it played, and returns it. */
   private fadeTo(b: Built, next: THREE.AnimationAction): THREE.AnimationAction {
     if (next === b.action) return next;
-    fadeInto(b.action, next, FADE, false);
+    fadeInto(b.action, next, FADE, next === b.works.sit); // the sit once, held at its end
     b.action = next;
     return next;
   }
 
-  /** Puts a work's action at `time` s into its motion, round as often as it takes, at the motion's own pace. */
-  private putWork(a: THREE.AnimationAction, time: number): void {
+  /**
+   * Puts a work's action at `time` s into its motion, round as often as it takes, at the motion's own pace; a held one
+   * (sit) stops at its last frame and stays there.
+   */
+  private putWork(a: THREE.AnimationAction, time: number, held = false): void {
     const loop = a.getClip().duration;
     a.timeScale = 1;
-    a.time = time - Math.floor(time / loop) * loop;
+    a.time = held ? Math.min(Math.max(0, time), loop) : time - Math.floor(time / loop) * loop;
   }
 
   /**
@@ -327,7 +338,8 @@ export class PlayerFigure extends THREE.Group {
     if (w.gather !== null && w.gather !== next) w.gather.stop();
     if (w.bench !== null && w.bench !== next) w.bench.stop();
     if (w.pound !== null && w.pound !== next) w.pound.stop();
-    if (next !== b.action || !next.isRunning()) fadeInto(null, next, 0, false);
+    if (w.sit !== null && w.sit !== next) w.sit.stop();
+    if (next !== b.action || !next.isRunning()) fadeInto(null, next, 0, next === b.works.sit);
     next.stopFading();
     next.enabled = true;
     b.action = next;
