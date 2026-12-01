@@ -76,10 +76,10 @@ const actionOf = (list: readonly Control[], keys: string): string => list.find((
 export const TOUCH_CONTROLS: readonly Control[] = [
   {
     keys: 'Left thumb',
-    action: 'Move: put a thumb down on the left of the screen and push the way to go. Push to the edge of the ring to sprint while the stamina bar lasts. Once it runs dry, ease off to get your breath back',
+    action: 'Move: put a thumb down on the left of the screen and push the way to go. To sprint, push out past the ring and hold your thumb there a moment; it lasts while the stamina bar does. Once it runs dry, ease back inside the ring to get your breath back',
   },
   { keys: 'Right thumb', action: 'Look around: drag anywhere on the right of the screen' },
-  { keys: 'Crouch', action: `${CROUCHING}. While you crouch the button says Stand, and only a tap on it gets you up: a push to the edge of the ring creeps on` },
+  { keys: 'Crouch', action: `${CROUCHING}. While you crouch the button says Stand, and only a tap on it gets you up: a push out past the ring creeps on` },
   { keys: 'Use', action: `${actionOf(GAME_CONTROLS, 'E')}. The button names what it will do` },
   { keys: 'Use (hold)', action: actionOf(GAME_CONTROLS, 'E (hold)') },
   { keys: 'Use (cookhouse)', action: COOKHOUSE },
@@ -219,7 +219,7 @@ export const TOUCH_GROUPS: readonly KeyGroup[] = [
     rows: [
       {
         caps: ['Left thumb'], title: 'Move',
-        detail: 'Put a thumb down on the left of the screen and push the way to go. Push to the edge of the ring to sprint while the stamina bar lasts; once it runs dry, ease off to get your breath back.',
+        detail: 'Put a thumb down on the left of the screen and push the way to go. To sprint, push out past the ring and hold your thumb there a moment; it lasts while the stamina bar does. Once it runs dry, ease back inside the ring to get your breath back.',
         of: ['Left thumb'],
       },
       { caps: ['Right thumb'], title: 'Look around', detail: 'Drag anywhere on the right of the screen.', of: ['Right thumb'] },

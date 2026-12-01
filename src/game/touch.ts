@@ -72,16 +72,27 @@ export function zoneAt(x: number, width: number): 'stick' | 'look' {
 
 /**
  * The walk a stick pushed (dx, dy) screen px from where the thumb landed gives: up the screen is forward. Analog up to
- * the ring, then held at full tilt; still inside the dead zone. Full tilt leaning forward sprints.
+ * the ring, then held at full tilt; still inside the dead zone. `past`: the thumb is out past the ring (sprintPast of
+ * its radius or more) leaning forward, where it sprints once it has stayed sprintHold seconds (FingerTracker.take).
+ * Full tilt at the ring itself only walks.
  */
-export function stickVector(dx: number, dy: number): { forward: number; strafe: number; sprint: boolean } {
+export function stickVector(dx: number, dy: number): { forward: number; strafe: number; past: boolean } {
   const T = CONFIG.TOUCH;
   const tilt = Math.hypot(dx, dy) / T.stickRadius;
-  if (tilt < T.deadZone) return { forward: 0, strafe: 0, sprint: false };
+  if (tilt < T.deadZone) return { forward: 0, strafe: 0, past: false };
   const k = 1 / (T.stickRadius * Math.max(1, tilt));
   const forward = -dy * k + 0; // + 0: no -0 when dy is 0
   const strafe = dx * k + 0;
-  return { forward, strafe, sprint: Math.min(1, tilt) >= T.sprintAt && forward > 0.5 };
+  return { forward, strafe, past: tilt >= T.sprintPast && forward > 0.5 };
+}
+
+/**
+ * Whether the stick sprints this frame: its thumb has been out past the ring, leaning forward, since `pastSince` (ms,
+ * null when it is not out there now) and it is `now` (ms). Out for sprintHold seconds, it sprints; back inside, or
+ * turned aside, the time starts again from nothing.
+ */
+export function stickSprints(pastSince: number | null, now: number): boolean {
+  return pastSince !== null && now - pastSince >= CONFIG.TOUCH.sprintHold * 1000;
 }
 
 /**
@@ -159,6 +170,13 @@ export class FingerTracker {
   /** Look travel in px since the last take(). */
   private lookX = 0;
   private lookY = 0;
+  /** When (ms, `now`) the stick's thumb went out past the ring leaning forward, as take() saw it; null while it is not. */
+  private pastSince: number | null = null;
+  /** Whether the last take() sprinted: the ring shows it. */
+  sprinting = false;
+
+  /** `now`: the clock, in ms (performance.now in the game; a test's own). */
+  constructor(private readonly now: () => number = () => performance.now()) {}
 
   /**
    * A finger lands at (x, y) in `zone`. False, and it is ignored, when another finger holds that zone. A pointerId
@@ -196,6 +214,8 @@ export class FingerTracker {
   release(): void {
     this.fingers.clear();
     this.lookX = this.lookY = 0;
+    this.pastSince = null;
+    this.sprinting = false;
   }
 
   /** The stick while a finger holds it: its centre, and the knob's offset from it, held to the ring. */
@@ -218,12 +238,20 @@ export class FingerTracker {
     return this.held('skip') !== null;
   }
 
-  /** This frame's walk and look. The look travel is consumed; the stick holds as long as its finger does. */
+  /**
+   * This frame's walk and look. The look travel is consumed; the stick holds as long as its finger does. It sprints
+   * once its thumb has stayed out past the ring, leaning forward, for sprintHold seconds (stickSprints); a lifted or
+   * cancelled stick starts that time again.
+   */
   take(): Omit<MoveInput, 'crouch'> {
     const s = this.held('stick');
-    const walk = s ? stickVector(s.x - s.x0, s.y - s.y0) : { forward: 0, strafe: 0, sprint: false };
+    const { forward, strafe, past } = s ? stickVector(s.x - s.x0, s.y - s.y0) : { forward: 0, strafe: 0, past: false };
+    const now = this.now();
+    if (!past) this.pastSince = null;
+    else this.pastSince ??= now;
+    this.sprinting = stickSprints(this.pastSince, now);
     const k = CONFIG.TOUCH.lookScale;
-    const frame = { ...walk, lookDX: this.lookX * k, lookDY: this.lookY * k };
+    const frame = { forward, strafe, sprint: this.sprinting, lookDX: this.lookX * k, lookDY: this.lookY * k };
     this.lookX = this.lookY = 0;
     return frame;
   }
