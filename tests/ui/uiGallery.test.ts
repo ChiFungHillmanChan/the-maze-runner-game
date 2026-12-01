@@ -420,7 +420,7 @@ test('the gallery has every screen of the plan, and touch-play only in touch mod
     'hud-day', 'hud-dusk-task', 'hud-today-task', 'hud-night-hide',
     'dialogue', 'cutscene',
     'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'journal-endings', 'pen',
-    'page', 'board', 'exit', 'fade-caught', 'rotate',
+    'page', 'board', 'board-today', 'board-notes', 'board-roster', 'board-cut', 'board-message', 'board-question', 'exit', 'fade-caught', 'rotate',
     'touch-play',
   ]);
   expect(GALLERY_SCREENS.find((s) => s.id === 'touch-play')?.touchOnly).toBe(true);
@@ -509,4 +509,17 @@ test("the Game pane's Third person box is there and ticked for the default view"
   third.checked = true;
   third.fire(new FakeEvent('change'));
   expect(heard.at(-1)?.view).toBe('third');
+});
+
+test('the duty board screens (beta stage 04): each tag, the cut confirm up, and the question with a choice selected', () => {
+  const at = (id: string): FakeElement => mount(GALLERY_SCREENS.find((s) => s.id === id)!, false);
+  expect(at('board-today').querySelector('.duty-tab.on')?.textContent).toBe('Today');
+  expect(at('board-today').querySelectorAll('.duty-todo').length).toBe(3);
+  expect(at('board-notes').querySelectorAll('.duty-slip').length).toBe(3);
+  expect(at('board-roster').querySelector('.duty-reserves')?.textContent).toBe('WaitingJuno');
+  expect(at('board-cut').querySelector('.duty-confirm-text')?.textContent).toBe('Cut Pell? They go to _cut/.');
+  expect(at('board-message').querySelectorAll('.duty-reply').length).toBe(2);
+  const q = at('board-question');
+  expect(q.querySelector('.duty-q-choice.on')?.textContent).toBe('I want to help you finish it.');
+  expect(q.querySelector('.duty-q-reason')?.textContent).toBe("Kit got cut on day 3. The roster can't take everyone back.");
 });

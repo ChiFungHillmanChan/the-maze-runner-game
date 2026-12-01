@@ -17,7 +17,8 @@ import { DEATH_CAPTION } from '../game/runFlow';
 import { controlsShown } from '../game/touch';
 import type { PauseReason } from '../game/pause';
 import { boardView, type BoardView } from '../people/board';
-import type { NpcId } from '../people/cast';
+import { npcDef, type NpcId } from '../people/cast';
+import { dropFromRoster, fillUnnamed, rosterOf } from '../people/roster';
 import { lastDusk, rotaOfDay } from '../people/rota';
 import type { MapStage } from '../people/runnerTypes';
 import { livePeople, newPeople, setFlag, type PeopleState } from '../people/state';
@@ -34,6 +35,11 @@ import { BOOK_IDS } from '../story/ids';
 import { heard, mission } from '../story/ids';
 import { missionBoard, missionsTab } from '../story/missionBoard';
 import { OBJECTIVES } from '../story/missions';
+import { absOf, appendEntry, buildTime, entryAt, newDev, type DevSave } from '../story/devlog';
+import { dutyBoardView, type BoardTab } from '../story/dutyBoard';
+import { patchLine } from '../story/patches';
+import { boardHeading } from '../ui/missionBoard';
+import { DutyBoardPanel } from '../ui/dutyBoard';
 import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
 import { CutsceneOverlay, letterboxPx, speakerName } from '../ui/cutscene';
 import { DialoguePanel } from '../ui/dialogue';
@@ -319,6 +325,46 @@ function runScreen(id: string, when: When, bg: GalleryBg, m: Modes, then: (l: Ru
   };
 }
 
+/**
+ * The duty board (beta stage 04) of a run five days in: the TODOs of days 1, 3 and 4 done, Kit cut by the rule on day 3
+ * and the unnamed character in his slot, Juno back and waiting, two messages left, three nights of patch notes. On
+ * `day` 6 the board is up for its cut; `asking` is night 6 after 21:00, with the dev knowing, and the question up.
+ */
+function galleryBoard(day: number, asking = false): { dev: DevSave; people: ReturnType<typeof newPeople> } {
+  const dev = newDev(), people = newPeople();
+  const at = (d: number, t: number) => ({ day: d, phase: 'day' as const, t });
+  setFlag(people, 'came.tove', 2);
+  for (const [d, id] of [[1, 'todo.1.a'], [1, 'todo.1.b'], [3, 'todo.3.a'], [4, 'todo.4.a']] as const) appendEntry(dev, entryAt(dev, at(d, 300), 'todo', id));
+  appendEntry(dev, entryAt(dev, at(2, 120), 'message', 'who', 'b'));
+  appendEntry(dev, entryAt(dev, at(4, 200), 'message', 'walls', 'b'));
+  if (asking) for (let i = 0; i < 8; i++) appendEntry(dev, entryAt(dev, at(5, 100 + i), 'callright', `h${i}`));
+  dropFromRoster(people, 'kit', 3, 'rule', buildTime(3, 1));
+  fillUnnamed(rosterOf(people), 4);
+  rosterOf(people).reserves.push('juno');
+  dev.notes.push(
+    { day: 2, build: 1, lines: [patchLine('patch.lines', { person: 'Mara', n: 21 }, { rule: 'P4' }), patchLine('patch.texture', { zone: 'zone C' }, { rule: 'P2' })] },
+    { day: 3, build: 1, lines: [patchLine('patch.cut', { person: 'Kit' }, { rule: 'P5' }), patchLine('patch.unnamed', {})] },
+    { day: 4, build: 1, lines: [patchLine('patch.shortcut', { zone: 'zone B' }, { rule: 'P3' }), patchLine('patch.husk_speed', {}, { rule: 'P6' }), patchLine('patch.known', {})] },
+  );
+  return { dev, people };
+}
+
+/** The duty board, open on `tab` at `t` of `day`'s `phase`; `then` presses what the screen shows pressed. */
+function dutyBoardScreen(id: string, tab: BoardTab, day: number, o: { asking?: boolean; then?: (root: HTMLElement) => void } = {}): GalleryScreen {
+  return runScreen(id, o.asking ? 'night' : 'day', o.asking ? 'night' : 'base', 'both', (l, s) => {
+    drawRun(l, s, { hud: { duty: DAY_DUTY, story: dayStory }, mapHeld: true }); // the board holds the mini map (GameUi)
+    const { dev, people } = galleryBoard(day, o.asking);
+    const tp: TimePoint = o.asking ? { day, phase: 'night', t: CONFIG.WAVE_TIMES[0] + 5 } : { day, phase: 'day', t: 420 };
+    const now = o.asking ? buildTime(day, 1) + 5 : absOf(day, 420);
+    const panel = new DutyBoardPanel(l.root);
+    panel.open(dutyBoardView({
+      dev, people, day, now, nameOf: (who) => npcDef(who).name,
+      today: 'Today: Farming with Sol. Fields by the east fence.', tonight: `Night ${day} (tonight): zone C moves. No new locks.`,
+    }), boardHeading(tp), tab);
+    o.then?.(l.root);
+  });
+}
+
 /** The day's duty line and objective, as the duty and story systems give them. */
 const DAY_DUTY = 'Duty: Farming with Bram';
 const dayStory: StoryHud = { objective: OBJECTIVES.place, meter: null, items: null };
@@ -588,6 +634,14 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
     l.board.open(boardLines(s.board, s.tp, s.world));
     drawRun(l, s, { hud: { duty: DAY_DUTY, story: { objective: OBJECTIVES.maptube, meter: null, items: null } } });
   }),
+  dutyBoardScreen('board-today', 'today', 5),
+  dutyBoardScreen('board-notes', 'notes', 5),
+  dutyBoardScreen('board-roster', 'roster', 5),
+  // Day 6's cut: Pell picked, the confirm up.
+  dutyBoardScreen('board-cut', 'roster', 6, { then: (root) => root.querySelectorAll<HTMLElement>('.duty-card.cuttable')[2]?.click() }),
+  dutyBoardScreen('board-message', 'message', 5),
+  // Night 6's question, "Everyone, together." greyed for Kit's cut; "I want to help you finish it." selected.
+  dutyBoardScreen('board-question', 'today', 6, { asking: true, then: (root) => root.querySelector<HTMLElement>('.duty-q-choice[data-choice="coop"]')?.click() }),
   {
     id: 'exit', touchToo: true, bg: 'night',
     mount(root, doc) {
