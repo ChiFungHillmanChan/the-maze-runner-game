@@ -13,9 +13,15 @@ import { TASK_SECONDS } from './work';
 // spot past their zone's landmarks, nearest first, and home. A route is made once from a day's walls; mazePoseAt then
 // says where the runner is at any second. A landmark is what they are out to check: at each they slow to a stand, look
 // round them once or more (people/work's scan) and run on (people/gait). They run as fast as leaves time for that, and
-// reach one landmark fewer where flat out would not; only a lone landmark too far to stand at is passed at a run.
+// reach one landmark fewer where flat out would not; only a lone landmark too far to stand at is passed at a run. With
+// time in hand at their jog they do not wait it out at a landmark: they go round again, and then part of the way, so
+// the day is spent running.
 
-/** A landmark the route stops by: its cell, the seconds after leaving the runner gets there, and how long they stay. */
+/**
+ * A stand on the route: its cell, the seconds after leaving the runner gets there, and how long they stay. The first
+ * `landmarks` of a route's stops are its landmarks, in the order reached; the rest are the later rounds' (the out cell
+ * as a round ends and the next begins, its landmarks again, and where a last part round turns back).
+ */
 export interface RouteStop {
   readonly cell: number;
   readonly arrive: number;
@@ -23,9 +29,10 @@ export interface RouteStop {
 }
 
 /**
- * One runner's day. `length` is the metres walked, `speed` the m/s they jog at, `landmarks` how many they reach. `cells`
- * are the maze cells they walk through in order, from the out spot's cell and back to it; `out` is the out spot, where they
- * stand before and after. `points` and `along` (metres from the start to each point) are the path itself.
+ * One runner's day. `length` is the metres run, `speed` the m/s they jog at, `landmarks` how many they reach. `cells`
+ * are the maze cells they run through in order, from the out spot's cell and back to it, round after round; `out` is
+ * the out spot, where they stand before and after. `points` and `along` (metres from the start to each point) are the
+ * path itself.
  */
 export interface MazeRoute {
   readonly length: number;
@@ -70,6 +77,8 @@ function checkPace(length: number, n: number): number {
   const a = n / CONFIG.PEOPLE.ease, t = OUT_FOR - n * CHECK, disc = t * t - 4 * a * length;
   return disc < 0 ? maxSpeed : Math.min(maxSpeed, (t - Math.sqrt(disc)) / (2 * a));
 }
+/** The fewest cells out a last part round goes: under that the time is stood out at the stops instead. */
+const PART_ROUND = 3;
 /** A route's runner slows to a stand at its stops when each leaves a second or more of standing; else they are passed at a run. */
 const stands = (route: MazeRoute): boolean => route.stops.length > 0 && route.stops[0].hold >= 2 * lost(route.speed) + 1;
 
@@ -107,8 +116,12 @@ interface Field {
  * in only for a cell no other way reaches. Landmarks are dropped from the end while the route is longer than the runner
  * can cover flat out in their time out, and then (down to one) while flat out would leave no time to stand and check
  * each. `speed` is as slow as gets them home with a check at every stop (never under RUNNERS.speed, never over
- * maxSpeed), and the time not run is split into equal stops at the landmarks reached. If not even the nearest
- * landmark's round trip fits, they head for it and turn back at half the budget, reaching none.
+ * maxSpeed), and the time not run is split into equal stops. If not even the nearest landmark's round trip fits, they
+ * head for it and turn back at half the budget, reaching none.
+ *
+ * A round that leaves time in hand at RUNNERS.speed is run again, whole, as often as fits with a check at every stop
+ * (the out cell is one, where a round ends and the next begins: they turn there from a stand); then a last part round
+ * goes out along it as far as fits, stands, and comes back the way it went. So no stop is much longer than a look.
  */
 export function runnerRoute(walls: Walls, world: Pick<Layout, 'landmarks'>, id: RunnerId, zone: number): MazeRoute {
   const def = npcDef(id);
@@ -145,7 +158,8 @@ export function runnerRoute(walls: Walls, world: Pick<Layout, 'landmarks'>, id: 
   const endM = Math.hypot(out.x - centre.x, out.z - centre.z);
 
   let cells: number[] = [home];
-  const stopAt: number[] = [];
+  let stopAt: number[] = [];
+  let reached = 0;
   if (landmarks.length > 0) {
     // legSteps[j]: steps into landmark j from the one before it (the out spot's cell for the first); homeSteps[j]: back.
     const into = landmarks.map((l) => fieldTo(l.cell));
@@ -162,12 +176,39 @@ export function runnerRoute(walls: Walls, world: Pick<Layout, 'landmarks'>, id: 
         stopAt.push(cells.length - 1);
       }
       cells = cells.concat(walk(toHome, cells[cells.length - 1]).slice(1));
+      reached = k;
     } else {
       // Not even the nearest landmark's round trip fits: out as far as half the budget allows, and back the same way.
       const there = walk(into[0], home);
       const farthest = Math.max(0, Math.min(there.length - 1, Math.floor((BUDGET / 2 - endM) / CONFIG.CELL)));
       const half = there.slice(0, farthest + 1);
       cells = half.concat(half.slice(0, -1).reverse());
+    }
+  }
+
+  // With time in hand: the round again, whole, and then part of it. `fits`: at their jog, a check at each of n stops.
+  const steps = cells.length - 1;
+  if (reached > 0 && steps > 0) {
+    const round = cells, marks = stopAt, stride = CONFIG.CELL * steps;
+    const fits = (metres: number, n: number): boolean => metres / JOG + n * checkStop(JOG) <= OUT_FOR;
+    let metres = 2 * endM + stride;
+    stopAt = marks.slice();
+    while (fits(metres + stride, stopAt.length + 1 + marks.length)) {
+      const from = cells.length - 1;
+      stopAt.push(from, ...marks.map((i) => from + i));
+      cells = cells.concat(round.slice(1));
+      metres += stride;
+    }
+    // The last part round: out to the farthest cell that fits (never the whole round, which did not), and back.
+    let far = 0;
+    for (let j = PART_ROUND; j < steps; j++) {
+      if (!fits(metres + 2 * CONFIG.CELL * j, stopAt.length + 2 + marks.filter((i) => i < j).length)) break;
+      far = j;
+    }
+    if (far > 0) {
+      const from = cells.length - 1;
+      stopAt.push(from, ...marks.filter((i) => i < far).map((i) => from + i), from + far);
+      cells = cells.concat(round.slice(1, far + 1), round.slice(0, far).reverse());
     }
   }
 
@@ -190,7 +231,7 @@ export function runnerRoute(walls: Walls, world: Pick<Layout, 'landmarks'>, id: 
   if (n > 0 && length / jog + n * checkStop(jog) > OUT_FOR) jog = checkPace(length, n);
   const hold = n > 0 ? Math.max(0, OUT_FOR - length / jog) / n : 0;
   const stops = stopAt.map((i, j): RouteStop => ({ cell: cells[i], arrive: along[i + 1] / jog + j * hold, hold }));
-  return { length, speed: jog, landmarks: stopAt.length, cells, stops, out, points, along };
+  return { length, speed: jog, landmarks: reached, cells, stops, out, points, along };
 }
 
 /**

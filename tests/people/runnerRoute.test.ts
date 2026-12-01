@@ -120,7 +120,7 @@ describe("the runners' routes (C4)", () => {
       // The landmarks it reaches are the zone's nearest by BFS distance from the out cell, in that order.
       const from = bfsDistances(sealedYard(c.walls, c.world), [route.cells[0]]);
       const nearest = c.world.landmarks.filter((l) => l.zone === c.zone).sort((a, b) => from[a.cell] - from[b.cell]);
-      const reached = route.stops.map((s) => s.cell);
+      const reached = route.stops.slice(0, route.landmarks).map((s) => s.cell); // the first round's: later rounds stand again
       expect(reached, where(c)).toEqual(nearest.slice(0, route.landmarks).map((l) => l.cell));
       if (route.landmarks === 0) continue;
 
@@ -165,6 +165,31 @@ describe("the runners' routes (C4)", () => {
     }
     // Most routes that reach a landmark check it.
     expect(checked).toBeGreaterThan(CASES.filter((q) => q.route.landmarks > 0).length * 0.8);
+  });
+
+  test('with time in hand they run the round again, and part of it, so no stand is much longer than a look', () => {
+    const ease = CONFIG.PEOPLE.ease;
+    let again = 0, longest = 0;
+    for (const c of CASES.filter((q) => q.route.landmarks > 0)) {
+      const { route } = c, k = route.landmarks, home = route.cells[0];
+      const stand = route.stops[0].hold - route.speed / ease;
+      longest = Math.max(longest, stand);
+      // Never the minutes a short round used to leave: at most five looks (a part round under three cells is stood out).
+      expect(stand, where(c)).toBeLessThanOrEqual(5 * TASK_SECONDS.scan);
+      if (route.stops.length === k) continue;
+      again++;
+      // Going round again is done at their jog, never faster to fit it in.
+      expect(route.speed, where(c)).toBeCloseTo(speed, 9);
+      // The later stands: first the out cell, where the round ends and the next begins; then that, a landmark of the
+      // round, or (the last of all) where a part round turns back.
+      const marks = route.stops.slice(0, k).map((s) => s.cell), later = route.stops.slice(k);
+      expect(later[0].cell, where(c)).toBe(home);
+      later.forEach((s, i) => expect(s.cell === home || marks.includes(s.cell) || i === later.length - 1, `${where(c)} stand ${k + i}`).toBe(true));
+      // And they are home at the end of it.
+      expect(route.cells[route.cells.length - 1], where(c)).toBe(home);
+    }
+    expect(again).toBeGreaterThan(0);
+    expect(longest).toBeGreaterThanOrEqual(TASK_SECONDS.scan - 1e-6);
   });
 
   test('a zone too far for one run drops landmarks until the route fits', () => {
