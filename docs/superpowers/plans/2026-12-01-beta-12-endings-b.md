@@ -8,11 +8,10 @@ days). Spec §11, §12.4, §12.5, §12.8, §15, §17.5, §17.10, §17.12; script
 ## Shape
 - **Pure (story chunk):** the lines as data (`script/s7night.ts`, `script/s5b.ts`, `script/s18b.ts`); the rules of the
   last nights (`story/lastNights.ts`: which build is held, the NEXT line's build, night 7's mode, the lines said, the
-  count `_cut/` empties, Release's clean/not-clean/knows variant); Strike's readiness (`story/strike.ts`); Shelved's three
-  days (`story/shelved.ts`); the editor night's model (`story/editorNight.ts`); the night-7 talk's model
-  (`story/nightTalk.ts`); the variant tags a scene's dev line may carry (`story/endingVariants.ts`); a beat
-  (`story/beats/lastNights.ts`: who stands at the fire, Everyone at the dawn hold); the scenes
-  (`story/scenes/endingsStay.ts`, `story/scenes/endingsDev.ts`).
+  count `_cut/` empties, the talk's times, Strike's readiness, Shelved's three days); the editor night's model
+  (`story/editorNight.ts`); the variant tags a scene's dev line may carry (`story/endingVariants.ts`); each ending's
+  site (`story/endingSites.ts`); a beat (`story/beats/strike.ts`: who stands at the fire); the scenes
+  (`story/scenes/endingsStay.ts`, `story/scenes/endingsDev.ts`, shared helpers in `story/scenes/endingsBits.ts`).
 - **Scene format:** two new cue kinds, shared with lane 11: `dev` (a dev line typed in the dev's caption, with an
   optional variant tag) and `screen` (a 2D special screen over the world, §17.10).
 - **Game:** `game/lastNights.ts` `LastNights` (RunSystem): the build plan handed to BetaLog, the night lines handed to
@@ -39,7 +38,7 @@ days). Spec §11, §12.4, §12.5, §12.8, §15, §17.5, §17.10, §17.12; script
 - `story/scene.ts` SceneCue: `{ kind: 'dev'; id; text; only? }`, `{ kind: 'screen'; id; state }`. `game/cutscene.ts`
   fires them once each at their time (as the sound cues), through `CutsceneHost.dev` / `.screen`; a scene's end (watched
   or skipped) clears every screen.
-- `story/endingVariants.ts`: the tags (`clean`, `notclean`, `knows`, `first`, `letgo`, `door`) and whether each holds
+- `story/endingVariants.ts`: the tags (`clean`, `notclean`, `bot`, `knows`, `first`, `letgo`) and whether each holds
   for the run as it stands (`variantHolds`).
 - Game: `dev` → `voice.sayCue` when its tag holds; `screen` → `EndingScreens.set`.
 - Tests: the cues fire once, skipped scenes clear the screens, the tags.
@@ -94,7 +93,7 @@ days). Spec §11, §12.4, §12.5, §12.8, §15, §17.5, §17.10, §17.12; script
   before with no TODO done and at least half in the base; at that 21:00 the build is held and `axed` reached.
 
 ### 11. The Dev endings' world
-- Nobody Left's scene hides the people; Shelved's freezes them (`PeopleSystem.hold`).
+- Nobody Left's scene hides the people; Shelved's freezes them (`PeopleSystem.frozen`, by the scene's `freeze` screen cue).
 - Disconnected: the broken maze stays through its scene (`LoadWindow.broken` holds to the restart); Husks stood in the
   floating walls through the window and the scene (`NightFlow.standAll`).
 - A Week Late: dust over the window, three of the ten gone and the unnamed in their place (put back by the rollback),
@@ -105,10 +104,52 @@ days). Spec §11, §12.4, §12.5, §12.8, §15, §17.5, §17.10, §17.12; script
   next waking.
 
 ### 13. The gate
-- Full suite, build; chunk sizes reported. Shots and the Low bench on ask only.
+- Full suite, build; chunk sizes reported. Shots on ask only. The Low bench measures the heaviest scene of each kind
+  (`SCENE=endings-b scripts/bench.sh low`).
 
 ## Meets other lanes
+- **Lane 11 (endings-a):** the two scene cue kinds are shared: `{ kind: 'dev'; id; text; only? }` (typed in the dev's
+  caption, said only when its variant tag holds) and `{ kind: 'screen'; id; state }`. White's scene can carry the
+  `letgo` tag for its "Let me go." lines; White itself is reached here, by Walk out at the `// TODO` cell on night 6
+  after "Let me go." (`LastNights.use` → `letGoOut`, filmed on `exitSites`). Lane 11's endings keep their own sites
+  (`endingSite` passes any other id's cue through).
+- **Lane 13 (endings book, card, credits, title):** the card look is untouched (`ui/endingCard.ts`). Facts for it:
+  Co-Developer's credits line needs only that `coop` was reached (the book's `coop` entry) and your name
+  (`Game.story.name`); Release's variant facts are `variantFacts(dev, roster, book, letGo)` (story/endingVariants:
+  `knows`, `passedFour`, `todosAll`, `cutObeyed`, `firstSeen`), so a title variant can read the same.
+- **Stage 10 (broken Continue):** `LoadWindow.broken` now stays true after Disconnected's window ends, so its scene
+  films the broken maze; the restart under the black clears it.
 
 ## Deviations
+- Promo poses use the people's existing motions (idle, talk, sit, carry...); no new clips.
+- The Husk turning back into the old protagonist (Release's knows variant) is not drawn; the dev's line carries it.
+- Tamsin's tea at the cup's lip is her frozen `tend` motion at the cookhouse (no cup prop).
+- "No build" means no notes and no build call's notes; the timeline's wall shifts still run (they are the maze's).
+- Release's clean variant counts days 1 to 6's TODO (day 7's is done by walking out).
+- Strike's red ERROR is a screen over the picture at the board's place, not drawn on the board's mesh.
+- Too Soon's uninstall bar stops at 99 %; the card comes first.
+- Night 7's six exchanges open at 21:00, then every 80 minutes (to 03:40); the board answers them by night (it is shut
+  by night otherwise), and a reply is said as the dev's caption.
+- The editor is a 9 × 7 tile grid of the sealed zone's corner, the `// TODO` stretch on its outer side; Done needs a
+  door in that stretch and you seated (standing up closes it, keeping the edits).
+- The night holds while the editor or the talk is open (`RunSystem.holding`).
+- Shelved's "mostly in the base" is at least 50 % of a day's 06:00–21:00, logged at 21:00 as a new log kind `inbase`.
+- Shelved's day-3 20:59 build call is still said (the day's share is only known at 21:00).
+- The Strike's stand needs 8 of the ten told that day (STRIKE_NEED); you within 4.5 m of the fire, still for 3 s.
+- No Response, Shelved and A Week Late are filmed in the base; Too Soon and Disconnected from over the north gate,
+  looking out on the maze (Disconnected's Husks stuck in the walls one cell out of each of the four gates).
+- The bench films both scenes at day 1's nightfall: Everyone's comes at night 7's dawn in play, and a jump there would
+  run the week and its deadline.
 
 ## Hooks for later stages
+- `game/lastNights.ts` `LastNights` (RunSystem, before the duties and the story): `plan(day, build)`,
+  `callFor(day)`, `picked(choice)`, `siteFor(id, cue?)`, `sceneDev(id, text, only?)`, `sceneScreen(id, state)`,
+  `screensOff()`, `screenState(id)`, `facts(name)`; exports `stuckHusks()`, `lateRoster(people, day, seed)`.
+- `game/betaLog.ts` `BetaLog.buildPlan` (hold / next / first line); `game/cast.ts` `CastSystem.onPicked`;
+  `game/people.ts` `PeopleSystem.frozen`; `game/cutscene.ts` `CutsceneHost.dev` / `.screen` / `.screensOff`.
+- `story/lastNights.ts`: `buildPlan`, `lastCall`, `lastMode`, `afterPick`, `cutItems`, `strikers`, `strikeReady`,
+  `inBaseShare`, `axedDue`, `talkOpen`, `TALK_AT`. `story/endingVariants.ts`: `variantFacts`, `variantHolds`,
+  `releaseClean`, `goneFrom`. `story/endingSites.ts`: `endingSite`, `crowdFor`, `B_ENDINGS`.
+- `ui/endingScreens.ts` `EndingScreens` (ids in `SCREEN_IDS`), `ui/editorNight.ts` `EditorPanel`, `ui/nightTalk.ts`
+  `NightTalkPanel`. Story uses `shipOut`, `letGoOut`, `editorSit`; log kind `inbase`.
+- Bench: the named scene `endings-b`; `storyPhase(name, ids, setOf)` films any scenes.
