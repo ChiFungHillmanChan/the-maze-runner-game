@@ -1,6 +1,13 @@
 # The base brought to life: design
 
-Date: 2026-12-01. Status: direction given by the owner in conversation. The houses part (choice B) and the approach (choice C) were picked by the owner. The houses playback was approved ("its good"). Lines marked *(my call)* are the designer's choices, made in the owner's place, and can be corrected.
+Date: 2026-12-01. Status: **approved by the owner** on 2026-12-01 ("build now"). The houses part (choice B) and the approach (choice C) were picked by the owner. The houses playback was approved ("its good"). Lines marked *(my call)* are the designer's choices, made in the owner's place.
+
+The owner's answers on the calls (2026-12-01):
+
+- "goats are correct";
+- the night: "husk good. we might have another ending that gate dont close and husk come in. but not now". Not built here, but nothing in part 6 may assume Husks can never be in the base: a door's opening rule takes "anyone near", so a Husk could be added later;
+- which work moves indoors: "all of them", every move listed in 6.9. The beta session is designing that side too, so it is told;
+- the Low budget: "good"; Tripo trial and limit: "good"; the lift on the beta branch: "ok".
 
 ## Intent
 
