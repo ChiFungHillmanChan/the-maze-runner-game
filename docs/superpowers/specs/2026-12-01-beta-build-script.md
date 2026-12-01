@@ -653,3 +653,9 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | world.tool.taken | "A door tool. It cuts a door in any wall." (added by world) |
 | world.tool.use | `Cut a door` · verb `Door` (the door tool, facing a wall; added by world) |
 | world.write.out | `Walk out` · verb `Go` (the `// TODO` cell's door, once you have a name; added by world) |
+| editor.sit | `Sit at the editor` · verb `Sit` (the room's desk on night 7 after "I want to help you finish it."; added by endings-b) |
+| editor.title | `Editor · sealed zone` (the editor's head, §17.12; added by endings-b) |
+| editor.tools | `Wall` · `Door` · `Undo` · `Done` (the editor's two tools, undo and Done; added by endings-b) |
+| editor.stand | `Stand up` (leave the desk: the editor closes; added by endings-b) |
+| editor.hint | "Build an exit in the // TODO cell. Any shape." (under the grid; added by endings-b) |
+| editor.noexit | "There's no exit yet." (Done with no door on the `// TODO` side; added by endings-b) |
