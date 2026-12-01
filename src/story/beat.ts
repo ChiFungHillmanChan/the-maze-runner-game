@@ -98,6 +98,8 @@ export type StoryUseKind =
   | 'nameRead'
   // Beta stage 08: the door tool taken in vault 2 and used on a wall, and the `// TODO` cell's Write door walked out of.
   | 'toolTake' | 'doorMake' | 'writeOut'
+  // Beta stage 12: Release's walk out of the `// TODO` cell on night 7, "Let me go."'s on night 6, and the editor's desk.
+  | 'shipOut' | 'letGoOut' | 'editorSit'
   // Beta stage 09: Sit beside a protagonist in the grey zone (game/grey answers it, before the story's own).
   | 'greySit'
   // Beta stage 07: the axes, the fire case's glass, the chain, the lift's ↓ and ↑, a tree felled, the shaft climbed, a bed
