@@ -142,7 +142,7 @@ export class BookPager {
     const key = `${this.viewKey}|${this.at}|${this.pages.length}|${this.touchMode}|${this.named}`;
     if (key !== this.drawn) {
       this.drawn = key;
-      const page = `<div class="book-page${this.touchMode ? ' touch' : ''}" data-page="${pageKey(this.page)}">${pageHtml(this.page, this.view, this.named)}</div>`;
+      const page = `<div class="book-page${this.touchMode ? ' book-touch' : ''}" data-page="${pageKey(this.page)}">${pageHtml(this.page, this.view, this.named)}</div>`;
       this.pane.innerHTML = barHtml(this.at, this.pages.length, this.touchMode) + page;
       this.onChange?.();
     }

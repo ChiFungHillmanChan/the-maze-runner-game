@@ -209,7 +209,7 @@ test('beta 15b: by touch a tap on a found node names it under the map, a second 
   const pager = new BookPager(p.el, () => true);
   pager.set({ book, names: [], deleted: [] });
   pager.touch = true;
-  expect(p.html()).toContain('class="book-page touch"');
+  expect(p.html()).toContain('class="book-page book-touch"'); // not `touch`: that is the touch layer's root (09-touch.css)
   p.on.click(node('idle'));
   expect(pager.page).toEqual({ kind: 'map' }); // named, not opened
   expect(text(p.html())).toContain(`No Response · ${TAP_AGAIN}`);

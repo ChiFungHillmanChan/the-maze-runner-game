@@ -179,8 +179,10 @@ test("a toast on a phone: its top under the clock chip, the card and task aside 
 
 test("the journal's book map on a phone: the web fills the pane under the page bar, its head and the tap line; on a narrow touch map the labels give way to the tap line", () => {
   expect(rule('.journal-endings .book-map', COMPACT)['max-height']).toBe('calc(var(--map-h) - 48px - 3.3em - 12px)');
-  expect(rule('.book-page.touch .book-label', '@media (max-height: 500px) and (max-width: 699px)').display).toBe('none');
-  expect(css).not.toMatch(/\.book-[a-z-]+[^{]*\{[^}]*container(-type)?:/); // a size container collapsed the title's shrink-to-fit book
+  expect(rule('.book-page.book-touch .book-label', '@media (max-height: 500px) and (max-width: 699px)').display).toBe('none');
+  expect(css).not.toMatch(/\.book-[a-z-]+[^{]*\{[^}]*container(-type)?:/); // no size container on the book
+  // The page's touch class is its own: the touch layer's root is `.touch` (absolute over the whole screen).
+  expect(css).not.toMatch(/\.book-page\.touch\b/);
   expect(rule('.book-tapname').display).toBe('none');
-  expect(rule('.book-page.touch .book-tapname').display).toBe('block');
+  expect(rule('.book-page.book-touch .book-tapname').display).toBe('block');
 });

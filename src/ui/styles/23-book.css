@@ -312,7 +312,7 @@
   display: none;
 }
 
-.book-page.touch .book-tapname {
+.book-page.book-touch .book-tapname {
   display: block;
   min-height: 1.3em;
   margin-top: 0.2em;
@@ -326,9 +326,9 @@
 }
 
 /* A phone under 700 px wide draws the web under about 400 px, its labels (20 units of 700) under 11 px: by touch the tap
-   line names a node instead. (A size container would say it exactly, but it collapses the title's shrink-to-fit panel.) */
+   line names a node instead. (The page's touch class is `book-touch`: `.touch` is the touch layer's root, 09-touch.css.) */
 @media (max-height: 500px) and (max-width: 699px) {
-  .book-page.touch .book-label {
+  .book-page.book-touch .book-label {
     display: none;
   }
 }
