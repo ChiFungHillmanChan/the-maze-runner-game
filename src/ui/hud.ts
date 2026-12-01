@@ -60,8 +60,9 @@ export interface HudState {
 }
 
 /**
- * The pin's line in the parts the chip lays out: on a narrow stack only `rest` gives way, then `place`, and the others
- * are never cut (02-hud.css). Read one after another they are the line as it was written.
+ * The pin's line in the parts the chip lays out. On a narrow stack a full-size screen cuts `rest`, then `place`
+ * (02-hud.css); a short screen leaves `place` out whole, with `sep`, and only then cuts `rest` (10-compact.css). The
+ * others are never cut. Read one after another they are the line as it was written.
  */
 export interface PinParts {
   /** How many stars the line starts with: 3 for `★★★ Late from the maze`, 0 for a line with none. */
@@ -73,7 +74,9 @@ export interface PinParts {
   mark: string;
   /** The place's name: `The truck, by the workshop`. */
   place: string;
-  /** How far: ` · 120 m`, or ` · here`. */
+  /** The dot between the place's name and how far, ` · `: the name's own, so the line reads without both ('' with no distance). */
+  sep: string;
+  /** How far: `120 m`, or `here`. */
   far: string;
 }
 
@@ -90,15 +93,15 @@ export function pinParts(text: string, where: string | null): PinParts {
   const title = stars > 0 ? text.slice(stars).replace(/^ /, '') : text;
   const space = title.indexOf(' ');
   const first = space < 0 ? title : title.slice(0, space), rest = space < 0 ? '' : title.slice(space);
-  if (where === null) return { stars, first, rest, mark: '', place: '', far: '' };
+  if (where === null) return { stars, first, rest, mark: '', place: '', sep: '', far: '' };
   const arrow = WHERE_ARROW.exec(where)?.[0] ?? '';
   const dot = where.lastIndexOf(' · ');
-  const end = dot < arrow.length ? where.length : dot;
-  return { stars, first, rest, mark: ` · ${arrow}`, place: where.slice(arrow.length, end), far: where.slice(end) };
+  const end = dot < arrow.length ? where.length : dot, sep = where.slice(end, end + 3);
+  return { stars, first, rest, mark: ` · ${arrow}`, place: where.slice(arrow.length, end), sep, far: where.slice(end + sep.length) };
 }
 
-/** The pin's parts, in the order the chip holds them: each a `hud-pin-<name>` box. */
-const PIN_BOXES = ['stars', 'first', 'rest', 'mark', 'place', 'far'] as const;
+/** The pin's parts, in the order they are read: each a `hud-pin-<name>` box. */
+const PIN_BOXES = ['stars', 'first', 'rest', 'mark', 'place', 'sep', 'far'] as const;
 
 /**
  * A prompt as the HUD draws it: the key as a keycap, then the verb. A desktop prompt comes as `'E  Take the page'`
@@ -276,9 +279,16 @@ export class Hud {
     day.append(svg, clockText);
 
     this.card = new GuideCard(doc);
-    // The pin's line in its parts (pinParts), so that a narrow stack cuts only the title's end, then the place's.
+    // The pin's line in its parts (pinParts), so that a narrow stack cuts only what its screen's rules let it. The
+    // place's name and its dot share a box (`named`), and that box shares one with how far (`tail`): a short screen
+    // leaves the name out whole and closes how far up to the marker; on a full-size screen the two are no boxes at all.
     this.pinEl = div(doc, 'hud-pin hud-chip');
-    this.pinBoxes = PIN_BOXES.map((name) => this.pinEl.appendChild(div(doc, `hud-pin-${name}`)));
+    this.pinBoxes = PIN_BOXES.map((name) => div(doc, `hud-pin-${name}`));
+    const [stars, first, rest, mark, place, sep, far] = this.pinBoxes;
+    const named = div(doc, 'hud-pin-named'), tail = div(doc, 'hud-pin-tail');
+    named.append(place, sep);
+    tail.append(named, far);
+    this.pinEl.append(stars, first, rest, mark, tail);
     this.pinEl.hidden = true;
     this.glowEl = div(doc, 'hud-glow hud-chip', GLOW_LINE);
     this.glowEl.hidden = true;
@@ -380,7 +390,7 @@ export class Hud {
       if (s.pin) {
         const p = pinParts(s.pin.text, s.pin.where);
         // The row of stars is the line's own text; a short screen shows the number in its place (10-compact.css).
-        const texts = [p.stars > 0 ? `${'★'.repeat(p.stars)} ` : '', p.first, p.rest, p.mark, p.place, p.far];
+        const texts = [p.stars > 0 ? `${'★'.repeat(p.stars)} ` : '', p.first, p.rest, p.mark, p.place, p.sep, p.far];
         this.pinBoxes.forEach((box, i) => (box.textContent = texts[i]));
         this.pinEl.setAttribute('data-count', p.stars > 0 ? `${p.stars}★ ` : '');
       }
