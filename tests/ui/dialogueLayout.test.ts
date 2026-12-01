@@ -39,6 +39,23 @@ test('in the compact touch layout the replies are two columns that never scroll,
   expect(rule('.dialogue-box')['max-height']).toContain('40 * var(--vh)');
 });
 
+test('on a short phone the compact touch box rises past 40% far enough for three lines over two rows of replies', () => {
+  // The owner's phone (2026-12-01): Safari held sideways with its bars, about 320 px tall and a 21 px home bar. The
+  // bottom 40% was no taller than the replies and the line showed as a sliver cut through its words.
+  const compact = css.slice(css.indexOf('@media (max-height: 500px)'));
+  const at = compact.indexOf('.dialogue-touch .dialogue-box {');
+  expect(at).toBeGreaterThan(-1);
+  const body = compact.slice(at, compact.indexOf('}', at));
+  const m = /max-height: max\(calc\(40 \* var\(--vh\) - 6px - var\(--safe-bottom\)\), (\d+)px\)/.exec(body);
+  expect(m, 'the 40% rule, with a floor').not.toBeNull();
+  const floor = Number(m![1]);
+  // The box's own padding and gap, two rows of 32 px replies and their 2 px gap, and three 13 px lines at 1.3.
+  const needed = 6 + 6 + 4 + 2 * 32 + 2 + 3 * 13 * 1.3;
+  expect(floor).toBeGreaterThanOrEqual(needed);
+  // And no more than that with a little room, so it is still the bottom of a phone's view, never most of it.
+  expect(floor).toBeLessThanOrEqual(needed + 12);
+});
+
 test('the touch box keeps a gutter for the close control, which is 36 px wide and inset 2 px', () => {
   const close = rule('.dialogue-close');
   const gutter = parseFloat(rule('.dialogue-touch .dialogue-box')['padding-right']);
