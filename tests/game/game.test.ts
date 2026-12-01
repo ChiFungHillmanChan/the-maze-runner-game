@@ -1370,7 +1370,36 @@ describe("the guide's trail and the story's scenes (guide review I1)", () => {
     r.tick();
     expect(last()).toBe(false);
   });
+
+  // Beta 15c: below the roots the cave has no light of its own, so a scene filmed there (Stand-In's NPC_10's bed,
+  // Recycle Bin's beds) was black: its eye's lantern is lit, at the film's eye, and the player's left as it was.
+  test("a scene filmed below the roots is lit by the lantern at its eye; the player's lantern is left as it was", () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo(night(2, 30));
+    r.tick();
+    Object.assign(g.view, { placeCamera() {}, dimLights() {} });
+    vi.spyOn(g.cutscene, 'draw').mockImplementation(() => {});
+    const lit = vi.spyOn(g.view, 'setLantern');
+    const last = (): boolean => lit.mock.calls[lit.mock.calls.length - 1][0];
+    g.night.lanternOn = false;
+    g.cutscene.play({ id: 'nameFlash' });
+    const advance = g.cutscene.advance.bind(g.cutscene), heart = heartSpot();
+    const moved = vi.spyOn(g.cutscene, 'advance').mockImplementation((dt) => {
+      const f = advance(dt);
+      if (f) Object.assign(f.cam, { x: heart.x, z: heart.z, lookX: heart.x, lookZ: heart.z - 3 });
+      return f;
+    });
+    r.tick();
+    expect(g.cutscene.filming()).toBe(true);
+    expect(last()).toBe(true); // the film's eye below: lit
+    expect(g.night.lanternOn).toBe(false); // only its light: the player's lantern stays out
+    moved.mockRestore();
+    r.tick();
+    if (g.cutscene.filming()) expect(last()).toBe(false); // the same scene's eye back above: held off (BG-3)
+  });
 });
+
 
 describe('the figures under a pause', () => {
   test("they get the frame's real seconds in play and in a talk, and none while the view is held (the pause menu)", () => {

@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { BELOW_LIGHT, lightPoint, stepBoxes } from '../../src/game/below';
+import { BELOW_LIGHT, lanternShown, lightPoint, stepBoxes } from '../../src/game/below';
 import type { BoxSource } from '../../src/game/collision';
 import { skyView } from '../../src/render/scene';
 import { skyAt } from '../../src/render/sky';
@@ -32,4 +32,15 @@ test("the player's collision is the burrow's below, and the maze's elsewhere", (
   const live: BoxSource = () => [];
   expect(stepBoxes(true, live)).toBe(burrowBoxes);
   expect(stepBoxes(false, live)).toBe(live);
+});
+
+test("the lantern's light: the player's in play; held off while a scene films (BG-3), but lit for a scene's eye below, where the cave has no light of its own; never in the grey", () => {
+  const above = { x: 0, z: 0 }, below = heartSpot();
+  for (const on of [true, false]) {
+    expect(lanternShown(on, null, false)).toBe(on); // play: as the player has it
+    expect(lanternShown(on, null, true)).toBe(false); // the grey: no hands
+    expect(lanternShown(on, above, false)).toBe(false); // a scene above (BG-3)
+    expect(lanternShown(on, below, false)).toBe(true); // a scene below: Stand-In's bed, Recycle Bin's beds
+    expect(lanternShown(on, burrowStart(), false)).toBe(true);
+  }
 });

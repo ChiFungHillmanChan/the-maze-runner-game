@@ -173,7 +173,9 @@ function swap(): Scene {
 /**
  * Stand-In: the duty board's slip (`REMOVED  Protagonist.` / `ADDED    Protagonist (v0.2 restored).`); your bed in the
  * room, where someone wakes (a view rising from the pillow); `_cut/`, NPC_10's bed: you, grey, asleep, `NPC_10` on its
- * plate; the dev's line; the card.
+ * plate; the dev's line; the card. The cut down draws the cave and the bed itself (beta 15c): reached above (caught by
+ * your own Husk, NPC_10's touch) neither is the burrow beat's to draw. Filmed from over the bed's foot, in its cell:
+ * behind the pillow is the cave's wall.
  */
 function double(): Scene {
   const slip = 0.8, room = 5.4, cut = 10, said = cut + 1, card = said + span('double', 0);
@@ -183,10 +185,11 @@ function double(): Scene {
     cam(0, board({ fwd: -1.4, up: EYE }), board({ fwd: 0.6, up: 1.5 }), { fov: 56 }),
     cam(room, bed({ up: 0.3 }), bed({ fwd: 3, up: 0.9 }), { cut: true, fov: 66 }),
     cam(cut - 0.4, bed({ fwd: 0.2, up: 1.0 }), bed({ fwd: 3, up: 1.6 }), { fov: 66 }),
-    cam(cut, below({ fwd: -1.6, up: 2.4 }), below({ up: 0.3 }), { cut: true, fov: 52 }),
-    cam(card + CARD_FOR + FADE, below({ fwd: -1.2, up: 1.9 }), below({ up: 0.3 }), { fov: 48 }),
+    cam(cut, below({ fwd: 2, right: 0.5, up: 2.3 }), below({ up: 0.3 }), { cut: true, fov: 52 }),
+    cam(card + CARD_FOR + FADE, below({ fwd: 1.6, right: 0.4, up: 1.9 }), below({ up: 0.3 }), { fov: 48 }),
   ], [
     fx(slip, 'slip', 'double'), fx(room, 'slip', 'off'), { t: room, kind: 'lights', level: 0.3, over: 0 }, { t: room + 0.2, kind: 'lights', level: 1, over: 2.5 },
+    { t: cut, kind: 'prop', id: 'burrow', state: 'on' }, { t: cut, kind: 'prop', id: 'bed', state: 'made', at: below() },
     { t: cut, kind: 'prop', id: 'sleeper', state: 'asleep', at: below() }, dev(said, 'double', 0),
   ]);
 }

@@ -3,6 +3,7 @@ import type { NpcId } from '../people/cast';
 import { OWN_HUSK } from '../people/husks';
 import type { Spot } from '../people/places';
 import type { SceneSite } from './beat';
+import { burrowStart } from './burrow';
 import { bedsOf } from './cutBeds';
 
 // Where the endings' scenes are filmed, under any ending's own site (beta stage 11; the Stay and Dev endings' own
@@ -52,8 +53,8 @@ const CROWD_MAX = 10;
 export const LET_GO: SceneSite = Object.freeze({ take: 'go' as const });
 
 /**
- * The anchors an ending's scene may use: `site` you (raised `lift`), `campfire`, `board`, `room` and `bed` (the fixed
- * places above), `exit` and `beyond` (the `// TODO` door), and the crowd of who is in the base. Every scene takes the
+ * The anchors an ending's scene may use: `site` you (raised `lift`), `campfire`, `board`, `room`, `bed` and `burrow`
+ * (the fixed places above, and the cave's), `exit` and `beyond` (the `// TODO` door), and the crowd of who is in the base. Every scene takes the
  * ones it needs; a site its cue names wins (the grey zone's, story/grey greySite).
  */
 export function endingAnchors(c: EndSiteCtx): SceneSite {
@@ -63,6 +64,7 @@ export function endingAnchors(c: EndSiteCtx): SceneSite {
     board: { ...BOARD_SPOT },
     room: { ...ROOM_BED },
     bed: { ...CUT_BED },
+    burrow: burrowStart(), // the cave's own place (its `burrow` prop's home), for Stand-In's cut to NPC_10's bed (beta 15c)
     ...(c.exit ?? {}),
     crowd: c.people.slice(0, CROWD_MAX),
   };

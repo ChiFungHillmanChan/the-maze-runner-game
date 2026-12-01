@@ -79,7 +79,7 @@ import { NameEntry } from '../ui/nameEntry';
 import { PatchSlip } from '../ui/patchSlip';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
-import { lightPoint, stepBoxes } from './below';
+import { lanternShown, lightPoint, stepBoxes } from './below';
 import { BreakSystem } from './breaks';
 import { CastSystem } from './cast';
 import { ToolSystem } from './deleteTool';
@@ -1826,9 +1826,9 @@ export class Game {
     this.windSeconds += realDt;
     this.base.update(this.windSeconds);
     this.night.animate(dt, realDt); // the burn's Husk on the scene's real seconds
-    // The lantern is the camera's own light, so it is held off while a scene films (BG-3): left burning it would travel
-    // with the film's camera and light whatever it looks at. Its state is the player's still, so it is back with play.
-    this.view.setLantern(this.night.lanternOn && !shot && !inGrey); // no hands out in the grey (stage 09)
+    // The lantern is the camera's own light, so it is held off while a scene films (BG-3), but for a film's eye below,
+    // where the cave has no light of its own (game/below lanternShown). Its state is the player's still, back with play.
+    this.view.setLantern(lanternShown(this.night.lanternOn, shot?.cam ?? null, inGrey));
     // The trail: on or off as Settings has it now, and off while a scene films (its prints are the player's, not the
     // scene's); told only on a change, and that hides or shows its root alone, so nothing is added and nothing relinks.
     // Its glow runs on the view's real seconds, as the wind's.

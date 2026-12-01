@@ -16,6 +16,7 @@ import { checkScene, sceneFrame, type AnchorCtx, type Scene, type SceneCue } fro
 import { SCENES } from '../../src/story/scenes';
 import { ENDINGS_A_SCENES } from '../../src/story/scenes/endingsA';
 import { S5 } from '../../src/story/script/s5';
+import { BURROW_ORIGIN, BURROW_WALL_H, burrowBoxes, isBelow } from '../../src/story/burrow';
 
 // Beta stage 11: the Up, Down and Out endings' own scenes (story/scenes/endingsA), over their placeholders. Each says
 // its S5 lines word for word as the dev's typed lines, closes on its card as it is, ends black, fits the sites the run
@@ -182,6 +183,30 @@ describe('where they are filmed', () => {
         if (f.third) expect(inSolid(f.third.x, f.third.z, 0.2), `${s.id}'s third at ${t}`).toBe(false);
       }
     }
+  });
+
+  // Beta 15c: Stand-In's cut to NPC_10's bed filmed from 1.6 m behind its pillow, inside the cave's wall; and reached
+  // above (caught by your own Husk, NPC_10's touch), the cave is no beat's to draw, so the bed's frame was a sleeper in
+  // the dark with no cave and no bed.
+  test("no camera below films from inside the cave's walls or roof; Stand-In's cut draws the cave and NPC_10's bed under you, though you were caught above", () => {
+    for (const s of ENDINGS_A_SCENES) {
+      const a = anchors(s);
+      for (let t = 0; t <= s.length; t += 0.1) {
+        const { cam } = sceneFrame(s, t, a);
+        if (!isBelow(cam.x, cam.z)) continue;
+        const inWall = burrowBoxes(cam.x, cam.z).some((b) => cam.x > b.minX - 0.2 && cam.x < b.maxX + 0.2 && cam.z > b.minZ - 0.2 && cam.z < b.maxZ + 0.2);
+        expect(inWall, `${s.id} at ${t.toFixed(1)}`).toBe(false);
+        expect(cam.y, `${s.id} at ${t.toFixed(1)}`).toBeLessThan(BURROW_WALL_H - 0.3);
+      }
+    }
+    const d = byId('end.double'), a = anchors(d), f = sceneFrame(d, 12, a);
+    expect(isBelow(a.site.site!.x, a.site.site!.z)).toBe(false); // caught above
+    expect(isBelow(f.cam.x, f.cam.z)).toBe(true);
+    const prop = (id: string) => f.props.find((p) => p.id === id);
+    expect({ x: prop('burrow')!.x, z: prop('burrow')!.z }).toEqual({ x: BURROW_ORIGIN.x, z: BURROW_ORIGIN.z });
+    for (const id of ['bed', 'sleeper']) expect({ x: prop(id)!.x, z: prop(id)!.z }, id).toEqual({ x: CUT_BED.x, z: CUT_BED.z });
+    expect(prop('bed')!.state).toBe('made');
+    for (const id of ['burrow', 'bed', 'sleeper']) expect(sceneFrame(d, 9.5, a).props.some((p) => p.id === id), id).toBe(false); // not before the cut
   });
 
   test('both views: Write Yourself and Swap show your body in third person; the rest are filmed as written', () => {
