@@ -34,9 +34,14 @@ export interface InputFrame extends MoveInput {
    * only while held, so a frame made by hand may leave it out, as not held. The touch mouth button is the ring's own.
    */
   callHeld?: boolean;
+  /**
+   * X, once per press (beta stage 10): the delete tool raised or lowered (game/deleteTool). Input.poll sets it only on a
+   * press, so a frame made by hand may leave it out, as none. The touch Raise / Lower is the tool's own button.
+   */
+  tool?: boolean;
 }
 
-const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'KeyJ', 'Escape', 'KeyM', 'KeyC'] as const;
+const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'KeyJ', 'Escape', 'KeyM', 'KeyC', 'KeyX'] as const;
 type EdgeKey = (typeof EDGE_KEYS)[number];
 const isEdgeKey = (code: string): code is EdgeKey => (EDGE_KEYS as readonly string[]).includes(code);
 
@@ -62,6 +67,7 @@ export function withTouch(keys: InputFrame, t: TouchFrame): InputFrame {
   };
   if (keys.orbitHeld) frame.orbitHeld = true; // the glass has no right button: the mouse's alone
   if (keys.callHeld) frame.callHeld = true;
+  if (keys.tool) frame.tool = true;
   return frame;
 }
 
@@ -150,6 +156,7 @@ export class Input {
     };
     if (this.orbit) frame.orbitHeld = true;
     if (k.has('KeyQ')) frame.callHeld = true;
+    if (this.pressed.has('KeyX')) frame.tool = true;
     this.dx = this.dy = 0;
     this.fired = false;
     this.pressed.clear();

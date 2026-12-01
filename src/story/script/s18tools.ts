@@ -17,8 +17,8 @@ export const TOOL_UI = Object.freeze({
   /** S18 tool.shots: `{n}` is the shots left. */
   shots: 'shots {n}',
   /** S18 tool.raise / tool.lower: the HUD's hint on a keyboard, the touch button's word. */
-  raise: { hint: 'G · raise', touch: 'Raise' },
-  lower: { hint: 'G · lower', touch: 'Lower' },
+  raise: { hint: 'X · raise', touch: 'Raise' },
+  lower: { hint: 'X · lower', touch: 'Lower' },
   /** S18 tool.fire: the hint while raised on a keyboard, the touch button's word. */
   fire: { hint: 'Click to delete', touch: 'Delete' },
   /** S18 tool.keys: the Settings key table's two rows. */

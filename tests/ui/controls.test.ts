@@ -88,9 +88,19 @@ test('a duty step to the beat has its own row after the cookhouse: press as the 
   expect(row(TOUCH_CONTROLS, 'Use (to the beat)')!.action).toBe(action);
 });
 
+test("the delete tool's rows (beta stage 10): X and a click, Raise / Lower and Delete, in S18's words, on no debug key", () => {
+  const row = (list: readonly { keys: string; action: string }[], keys: string) => list.find((c) => c.keys === keys);
+  const keys = KEY_GROUPS.find((g) => g.title === 'The delete tool')!.rows, touch = TOUCH_GROUPS.find((g) => g.title === 'The delete tool')!.rows;
+  expect(keys.map((r) => [r.caps, r.title])).toEqual([[['X'], 'Raise or lower the delete tool'], [['Click'], 'Delete what the ring is on']]);
+  expect(touch.map((r) => [r.caps, r.title])).toEqual([[['Raise', 'Lower'], 'Raise or lower the delete tool'], [['Delete'], 'Delete what the ring is on']]);
+  expect(row(GAME_CONTROLS, 'X')!.action).toMatch(/^Raise or lower the delete tool, /);
+  expect(row(TOUCH_CONTROLS, 'Delete')!.action).toMatch(/^Delete what the ring is on, /);
+  expect(Object.keys(DEBUG_CONTROLS)).not.toContain('X'); // G is the debug god mode: the tool keeps clear of it
+});
+
 test('settings shows the debug keys only with ?debug=1', () => {
   const titles = [
-    'Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'Game', 'Map pen', 'At the exit panel',
+    'Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'The delete tool', 'Game', 'Map pen', 'At the exit panel',
     'In the truck', "At the box's keypad", 'With the gun',
   ];
   expect(keyGroups(false).map((g) => g.title)).toEqual(titles);
@@ -264,7 +274,7 @@ describe('the Settings tables', () => {
   });
 
   test('the groups a player looks for, in order, the same on a keyboard and on touch', () => {
-    const titles = ['Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'Game'];
+    const titles = ['Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'The delete tool', 'Game']; // beta stage 10: the tool
     expect(KEY_GROUPS.map((g) => g.title)).toEqual(titles);
     expect(TOUCH_GROUPS.map((g) => g.title)).toEqual(titles);
     for (const g of [...KEY_GROUPS, ...TOUCH_GROUPS]) expect(g.rows.length).toBeGreaterThan(1);

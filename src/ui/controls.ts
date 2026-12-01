@@ -2,6 +2,7 @@
 // built from the same list, and the debug overlay takes its labels from here.
 
 import { CONFIG } from '../config';
+import { TOOL_UI } from '../story/script/s18tools';
 
 export interface Control {
   /** The key or keys, as the player presses them. */
@@ -29,6 +30,10 @@ const TAB_STRIP = 'Tap a tab to turn to it: Map, Schedule, Pages, Code, People, 
 
 /** What holding the skip does, for Space or Esc and the Skip button alike. */
 const SKIPPING = 'Skip a short movie';
+
+/** The delete tool (beta stage 10), for X and Raise, and a click and Delete, alike (S18 tool.keys). */
+const TOOL_RAISE = `${TOOL_UI.keys.raise}, once the box by the Chart House door has given it to you. You walk as ever with it up`;
+const TOOL_FIRE = `${TOOL_UI.keys.fire}, with the tool up: one of its twenty shots, and that name is gone for good`;
 
 /** The game's own controls, in the order a new player needs them. */
 export const GAME_CONTROLS: readonly Control[] = [
@@ -59,6 +64,8 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'E (hidden)', action: `Step out of the vines. Hidden, you hold your breath for ${CONFIG.HIDE.air} s, then step out to breathe for ${CONFIG.HIDE.breathe} s and slip back in. Move to stay out` },
   { keys: 'Esc', action: 'Pause and free the mouse. Also closes the exit panel and the Chart House board', short: 'pause' },
   { keys: 'Space or Esc (hold)', action: SKIPPING },
+  { keys: 'X', action: TOOL_RAISE },
+  { keys: 'Click (tool up)', action: TOOL_FIRE },
 ];
 
 /** Inside the exit panel, once all six pages are held. */
@@ -101,6 +108,8 @@ export const TOUCH_CONTROLS: readonly Control[] = [
   { keys: 'Pinch, drag', action: 'Zoom and move the journal map. While you draw, move it with two fingers. +, − and Centre are beside the map too' },
   { keys: 'Pause', action: 'Pause the game. Tap the screen to resume' },
   { keys: 'Skip (hold)', action: SKIPPING },
+  { keys: `${TOOL_UI.raise.touch} / ${TOOL_UI.lower.touch}`, action: `${TOOL_RAISE}. The button stands above Crouch` },
+  { keys: TOOL_UI.fire.touch, action: `${TOOL_FIRE}. It stands where Crouch was while the tool is up, and Crouch and Lantern are put away` },
 ];
 
 /** The map pen in touch mode: Draw on the Map tab starts it, Done ends it. */
@@ -286,6 +295,13 @@ export const KEY_GROUPS: readonly KeyGroup[] = [
     ],
   },
   {
+    title: 'The delete tool',
+    rows: [
+      { caps: ['X'], title: TOOL_UI.keys.raise, detail: 'Once the box by the Chart House door has given it to you. You walk as ever with it up.', of: ['X'] },
+      { caps: ['Click'], how: 'tool up', title: TOOL_UI.keys.fire, detail: 'One of its twenty shots, and that name is gone for good.', of: ['Click (tool up)'] },
+    ],
+  },
+  {
     title: 'Game',
     rows: [
       { caps: ['Esc'], title: 'Pause', detail: 'Frees the mouse. Also closes the exit panel and the Chart House board.', of: ['Esc'] },
@@ -351,6 +367,21 @@ export const TOUCH_GROUPS: readonly KeyGroup[] = [
       { caps: ['Lantern'], title: 'Lantern on or off', detail: 'At dusk and night only. You see further, and Husks see you from much further.', of: ['Lantern'] },
       { caps: ['Use'], how: 'at the vines', title: 'Hide, or step out', detail: HIDING, of: ['Use (hidden)'] },
       { caps: ['Use'], how: 'at the bedroll', title: 'Sleep', detail: 'Once the Husks have screamed.' },
+    ],
+  },
+  {
+    title: 'The delete tool',
+    rows: [
+      {
+        caps: [TOOL_UI.raise.touch, TOOL_UI.lower.touch], join: 'or', title: TOOL_UI.keys.raise,
+        detail: 'Once the box by the Chart House door has given it to you. The button stands above Crouch; you walk as ever with the tool up.',
+        of: [`${TOOL_UI.raise.touch} / ${TOOL_UI.lower.touch}`],
+      },
+      {
+        caps: [TOOL_UI.fire.touch], how: 'tool up', title: TOOL_UI.keys.fire,
+        detail: 'One of its twenty shots, and that name is gone for good. It stands where Crouch was; Crouch and Lantern are put away while the tool is up.',
+        of: [TOOL_UI.fire.touch],
+      },
     ],
   },
   {

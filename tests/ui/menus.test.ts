@@ -134,13 +134,13 @@ test('Settings in touch mode: "Look sensitivity", and the thumbs and buttons ins
   expect(sensitivityLabel(true)).toBe('Look sensitivity');
   const touch = keyGroups(false, true);
   expect(touch.map((g) => g.title)).toEqual([
-    'Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'Game', 'Map pen', 'At the exit panel',
+    'Moving', 'Talking', 'Working', 'Journal and map', 'Missions', 'At night', 'The delete tool', 'Game', 'Map pen', 'At the exit panel',
     'In the truck', "At the box's keypad", 'With the gun',
   ]);
   const thumbs = TOUCH_CONTROLS;
   expect(thumbs.map((c) => c.keys)).toEqual(
     ['Left thumb', 'Right thumb', 'Crouch', 'Use', 'Use (hold)', 'Use (cookhouse)', 'Use (to the beat)', 'Tap a reply', '× (Leave)', 'Use (hidden)',
-      'Lantern', 'Journal', 'Tap the mini map', 'Pinch, drag', 'Pause', 'Skip (hold)']);
+      'Lantern', 'Journal', 'Tap the mini map', 'Pinch, drag', 'Pause', 'Skip (hold)', 'Raise / Lower', 'Delete']);
   const left = thumbs[0].action;
   expect(left).toMatch(/^Move/);
   expect(left).toMatch(/edge of the ring to sprint/);

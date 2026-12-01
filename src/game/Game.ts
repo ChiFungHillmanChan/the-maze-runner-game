@@ -66,6 +66,7 @@ import { BaseLife } from './baseLife';
 import { lightPoint, stepBoxes } from './below';
 import { BreakSystem } from './breaks';
 import { CastSystem } from './cast';
+import { ToolSystem } from './deleteTool';
 import { ARM, ChaseRig, bendYaw, copyCam, lookNear, lookNearChase, pivotHeight, wideFov, type ChaseCam } from './chase';
 import { defaultNameOf } from '../story/patches';
 import { benchHandler, sunsetThirdToday } from '../story/sunset';
@@ -342,6 +343,8 @@ export class Game {
   readonly storySystem: StorySystem;
   /** The roster of ten over the pool (beta stage 04, game/cast): the nightly cut, the unnamed character, the board's cuts. */
   readonly cast: CastSystem;
+  /** The delete tool in hand (beta stage 10, game/deleteTool): raised with X, twenty shots, a hit deletes a name for good. */
+  readonly tool: ToolSystem;
   /** What can be broken (game/breaks, spec 11.1): strikes, the axes, the firebrand, Ewan's mend; stage 9 rams and stage 6 ignites through it. */
   readonly breaks: BreakSystem;
   /**
@@ -746,6 +749,16 @@ export class Game {
       });
       this.peopleSystem.beta = this.cast.talk; // the cast's lines, names and "Don't move tonight." in talks
       this.systems.push(this.cast);
+      // Beta stage 10: the delete tool, after the cast, whose roster a deletion changes.
+      this.tool = new ToolSystem({
+        tool: this.story.tool, people: this.people, player: this.player, timePoint: () => this.clock.timePoint(), night: this.night,
+        ownerOf: (id) => this.husks.ownerOf(id), poses: () => this.peopleSystem.poses, isUnnamed: (id) => this.cast.isUnnamed(id),
+        log: (kind, subject) => this.betaLog.logEvent(kind, subject), rosterChanged: () => this.cast.refresh(),
+        sound: (at) => this.audio.story('shot', at), reachEnding: (id) => this.reachEnding(id), uiRoot: this.ui.root, touch: () => this.control.touch,
+        blocked: () => this.cutscene.filming() || this.systems.some((s) => s.holding?.() ?? false) || this.ui.journal.isOpen || this.ui.board.isOpen
+          || this.ui.missionBoard.isOpen || this.husks.ringOpen || this.keypad.isOpen || this.storySystem.rules().armed,
+      });
+      this.systems.push(this.tool);
       // Beta stage 05: the finished walls raised, the spikes and air wall round you while up, the dev's floating notes.
       this.systems.push(new ClimbLooks({
         scene: this.view.scene, world: this.world, seed: this.seed, maze: this.maze, player: this.player, story: this.story,

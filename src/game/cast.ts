@@ -245,6 +245,11 @@ export class CastSystem implements RunSystem {
     this.onChange = null;
   }
 
+  /** The roster changed outside the cast (beta stage 10: a name deleted, game/deleteTool): faces and the board. */
+  refresh(): void {
+    this.changed();
+  }
+
   /** The roster changed: the unnamed character's actors go faceless, and the board redraws. */
   private changed(): void {
     this.showFaces();
