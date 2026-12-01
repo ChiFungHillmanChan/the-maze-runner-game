@@ -316,9 +316,13 @@ const end8: Scene = {
 const TO_THE_HOUSE = 10;
 /** The house's shot ends, and everyone walks out. */
 const ALL_OUT = 20;
-/** Where Hollis stands at the heart, and where he stops before her door: under a metre from her, a step to the maze's side. */
+/**
+ * Where Hollis stands at the heart, and where he stops before her door: under a metre from her, clear of her step, and
+ * far enough to the maze's side that the house shot's eye sees all of her past him. He is nearer that eye than she is,
+ * so it is the lines from it to her figure's edges he stands clear of, by his half-width and more (BG-6).
+ */
 const AT_THE_LIGHT: At = heart(-1.2, 0.6);
-const BEFORE_HER: At = door(12.2, 10.3);
+const BEFORE_HER: At = door(11.8, 10.45);
 
 /**
  * Nothing is fired. Hollis touches the light and remembers his child; he carries that out to the maker, and the roots

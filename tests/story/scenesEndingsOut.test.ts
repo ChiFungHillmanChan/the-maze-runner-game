@@ -435,6 +435,27 @@ describe("the maker's door, as the house is built (render/deepProps)", () => {
       expect(aside, `at ${t} s`).toBeGreaterThan(0.5);
     }
   });
+
+  // BG-6: he stood 0.54 m off the line from the eye to her middle, and nearer the eye than she is, so his arm lay over
+  // hers. Her figure is 0.58 m wide: it is the lines to her edges that he has to stand clear of.
+  test("ending 20: every line from the eye to her figure passes Hollis by his half-width and a hand's breadth more, so she is seen whole (BG-6)", () => {
+    const s = scene(20);
+    const cuts = s.camera.filter((k) => k.cut).map((k) => k.t);
+    expect(cuts).toHaveLength(2);
+    // The house's shot, from when he is put by it (his mark at the cut is too fast to see) until everyone walks out.
+    for (let t = cuts[0] + 0.5; t < cuts[1]; t += 0.25) {
+      const { f, eye } = sight(20, t);
+      const h = f.actors.find((x) => x.who === 'hollis')!;
+      for (const x of [figure.min.x, figure.max.x]) {
+        for (const z of [figure.min.z, figure.max.z]) {
+          // A corner of her figure on the ground plan, and how far to one side of the line to it he stands.
+          const c = mesh.localToWorld(new THREE.Vector3(x, 0, z));
+          const aside = Math.abs((h.x - eye.x) * (c.z - eye.z) - (h.z - eye.z) * (c.x - eye.x)) / Math.hypot(c.x - eye.x, c.z - eye.z);
+          expect(aside, `at ${t} s`).toBeGreaterThan(CONFIG.PEOPLE.radius + 0.15);
+        }
+      }
+    }
+  });
 });
 
 // --- Ending 20 ------------------------------------------------------------------------------------------------------------
