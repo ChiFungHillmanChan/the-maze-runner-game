@@ -420,7 +420,7 @@ test('the gallery has every screen of the plan, and touch-play only in touch mod
     'hud-day', 'hud-dusk-task', 'hud-today-task', 'hud-night-hide',
     'dialogue', 'cutscene',
     'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'pen',
-    'page', 'board', 'exit', 'fade-caught', 'rotate',
+    'page', 'board', 'duty-board', 'exit', 'fade-caught', 'rotate',
     'touch-play',
   ]);
   expect(GALLERY_SCREENS.find((s) => s.id === 'touch-play')?.touchOnly).toBe(true);

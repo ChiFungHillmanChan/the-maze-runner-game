@@ -10,6 +10,7 @@ import type { InputFrame } from '../../src/game/input';
 import { boardView, type BoardView } from '../../src/people/board';
 import { killNpc } from '../../src/people/lives';
 import { movedLastNight, rotaFor, type Rota, type RotaEntry } from '../../src/people/rota';
+import { dutyBoardWords } from '../../src/people/dutyBoard';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
 import { BOARD_TAP_SLOP, ChartBoardPanel, boardLines, boardLockNames, boardLocks } from '../../src/ui/chartBoard';
@@ -338,6 +339,25 @@ test('the board panel shows the lines it is opened on', () => {
   expect(root.texts()).not.toContain('No new locks.');
   panel.close();
   expect([panel.isOpen, root.hidden]).toEqual([false, true]);
+});
+
+test("the duty board's panel shows its papers; the Chart House board after it shows only its own", () => {
+  const doc: { createElement(): El } = { createElement: () => new El(doc) };
+  const parent = new El(doc);
+  const panel = new ChartBoardPanel(parent as unknown as HTMLElement);
+  const root = parent.kids[0];
+  panel.openDuty(dutyBoardWords(7, 'farmer', false));
+  expect(panel.isOpen).toBe(true);
+  expect(root.className).toContain('duty-board');
+  expect(root.texts()).toEqual(
+    expect.arrayContaining(['The duty board', 'Day 7.', 'Today: Farming with Bram.', 'Duties', 'Herding: Fen', '— Rook']),
+  );
+  panel.open(['No new locks.']);
+  expect(root.texts()).toContain('The Chart House board');
+  expect(root.texts()).not.toContain('The duty board');
+  expect(root.texts()).not.toContain('Day 7.');
+  expect(root.className).not.toContain('duty-board');
+  expect(root.className).toContain('chart-board');
 });
 
 /** A panel opened on one line, and its sheet (the element that takes the pointer). */

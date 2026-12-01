@@ -8,7 +8,7 @@ import { isYard } from '../../src/core/sectors';
 import { wallsAt } from '../../src/core/timeline';
 import { nextNight } from '../../src/core/schedule';
 import { createWorld } from '../../src/core/world';
-import { GameUi, type MapKnowledge, type UiRun } from '../../src/game/gameUi';
+import { GameUi, walkedOffDutyBoard, type MapKnowledge, type UiRun } from '../../src/game/gameUi';
 import { whereText, type DutyGuideView, type Guide } from '../../src/game/guide';
 import { guidePath } from '../../src/game/guidePath';
 import type { StoryHud } from '../../src/story/beat';
@@ -19,6 +19,8 @@ import { boardView, type BoardView } from '../../src/people/board';
 import { movedLastNight, rotaFor } from '../../src/people/rota';
 import { livePeople, newPeople } from '../../src/people/state';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
+import { DUTY_BOARD_FACE, dutyBoardWords, type DutyBoardWords } from '../../src/people/dutyBoard';
+import { CONFIG } from '../../src/config';
 import { boardLines } from '../../src/ui/chartBoard';
 import { miniView, sketchMap, type SketchArgs } from '../../src/ui/mapSketch';
 
@@ -64,9 +66,17 @@ const fakes = vi.hoisted(() => {
     isOpen = false;
     lines: readonly string[] = [];
     opened = 0;
+    /** The duty board's words it was last opened on, null when it was last opened on lines. */
+    duty: DutyBoardWords | null = null;
     open(lines: readonly string[]): void {
       this.isOpen = true;
       this.lines = lines;
+      this.duty = null;
+      this.opened++;
+    }
+    openDuty(w: DutyBoardWords): void {
+      this.isOpen = true;
+      this.duty = w;
       this.opened++;
     }
     close(): void {
@@ -451,6 +461,46 @@ test("the board's refresh check makes no lines on a tick where nothing it shows 
   same.ui.stepMap(0.3, NIGHTFALL);
   expect(same.board.lines[0]).not.toContain('(tonight)');
   expect(same.board.lines).toEqual(boardLines(view, NIGHTFALL, WORLD));
+});
+
+test('walking off the duty board puts it away; standing at it keeps it', () => {
+  const edge = CONFIG.DUTIES.reach + 1;
+  for (const a of [0, 1, 2, 3, 4, 5].map((i) => (i * Math.PI) / 3)) {
+    const at = (d: number) => walkedOffDutyBoard(DUTY_BOARD_FACE.x + d * Math.cos(a), DUTY_BOARD_FACE.z + d * Math.sin(a));
+    expect(at(0)).toBe(false);
+    expect(at(CONFIG.DUTIES.reach)).toBe(false);
+    expect(at(edge - 0.01)).toBe(false);
+    expect(at(edge + 0.01)).toBe(true);
+  }
+});
+
+test('the duty board opens on its words, and a walk off closes it', () => {
+  const { ui, board, player } = boardUi();
+  const w = dutyBoardWords(7, 'farmer', false);
+  Object.assign(player, { x: DUTY_BOARD_FACE.x, z: DUTY_BOARD_FACE.z });
+  ui.openDutyBoard(w);
+  expect(board.duty).toBe(w);
+  expect(board.isOpen).toBe(true);
+  ui.stepMap(0.3, DUSK);
+  expect(board.isOpen).toBe(true); // standing at it
+  Object.assign(player, { x: DUTY_BOARD_FACE.x + 4, z: DUTY_BOARD_FACE.z });
+  ui.stepMap(0.01, { ...DUSK, t: 6 });
+  expect(board.isOpen).toBe(false); // 4 m off
+});
+
+test("an open duty board is never swapped for the Chart House board at the map tick (Review Focus 4)", () => {
+  const { ui, board, player } = boardUi();
+  const w = dutyBoardWords(7, 'farmer', false);
+  Object.assign(player, { x: DUTY_BOARD_FACE.x, z: DUTY_BOARD_FACE.z }); // no walk-off closes it
+  ui.openDutyBoard(w);
+  ui.stepMap(0.3, DUSK);
+  ui.stepMap(0.3, NIGHTFALL); // the Chart House board's view turns over here
+  expect(board.opened).toBe(1);
+  expect(board.duty).toBe(w);
+  expect(board.isOpen).toBe(true);
+  // The Chart House board opened after it takes its place, and is then refreshed as before.
+  ui.openBoard(boardAt(DUSK), DUSK);
+  expect(board.duty).toBeNull();
 });
 
 test('the mini map hides on the frame the board opens, and comes back with the next map tick once it is shut', () => {
