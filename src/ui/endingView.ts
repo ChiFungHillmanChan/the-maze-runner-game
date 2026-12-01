@@ -1,5 +1,6 @@
 import type { ReachedEnding } from '../story/book';
-import { AFTER_LABELS, GROUP_LABELS, bookCount, endingDef, type EndingGroup } from '../story/endings';
+import { AFTER_LABELS, GROUP_LABELS, bookCount, endingDef, isEndingId, type EndingGroup } from '../story/endings';
+import type { EndingId } from '../story/ids';
 import { BOOK_LINES, CARD_BUTTONS } from '../story/script/s18';
 
 // What an ending card says (beta spec §17.10), as plain text: the group's colour bar and label, the ending's name, its
@@ -20,6 +21,8 @@ export interface EndingCardView {
   after: string;
   /** The keepsake, the first time: it goes on the shelf in your room. Null after. */
   keepsake: string | null;
+  /** The shelf under the card's words (beta stage 13): the keepsake's silhouette, appearing the first time (`first`); null for the egg. */
+  shelf: { id: EndingId; first: boolean } | null;
   /** "Endings found n / 20" (S18 book.count). */
   count: string;
   /** The one button: how play goes on (S18 card.*). */
@@ -39,6 +42,7 @@ export function endingCardView(r: ReachedEnding, found: number): EndingCardView 
     line: def.card,
     after: AFTER_LABELS[def.after],
     keepsake: r.first && def.keepsake ? keepsakeLine(def.keepsake.name) : null,
+    shelf: def.keepsake && isEndingId(r.id) ? { id: r.id, first: r.first } : null,
     count: bookCount(found),
     button: CARD_BUTTONS[def.after],
   };

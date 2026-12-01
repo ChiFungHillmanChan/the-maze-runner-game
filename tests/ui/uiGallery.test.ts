@@ -419,10 +419,14 @@ test('every gallery screen id is unique and mounts without throwing', () => {
 test('the gallery has every screen of the plan, and touch-play only in touch mode', () => {
   expect(GALLERY_SCREENS.map((s) => s.id)).toEqual([
     'title', 'title-first', 'title-armed', 'title-load', 'report', 'pause', 'pause-confirm', 'settings-game', 'settings-controls', 'settings-graphics', 'settings-sound', 'card', 'pick', 'entering', 'lost', 'name', 'ending-card',
+    'card-up', 'card-down', 'card-out', 'card-stay', 'card-dev', 'credits', // beta stage 13
+    'title-v1', 'title-reinstalled', 'title-grass', 'title-empty', 'title-folder', 'title-book',
     'hud-day', 'hud-dusk-task', 'hud-today-task', 'hud-night-hide', 'hud-clock',
     'dialogue', 'cutscene',
     'dev-caption', 'dev-opening', 'patch-slip',
-    'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'journal-log', 'journal-endings', 'pen',
+    'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'journal-log', 'journal-endings',
+    'book-map', 'book-ending', 'book-names', 'book-games', 'book-secret', 'keepsake-closeup', // beta stage 13
+    'pen',
     'page', 'board', 'board-today', 'board-notes', 'board-roster', 'board-cut', 'board-message', 'board-question', 'exit', 'husk-plates', 'call-ring',
     'tool-lowered', 'tool-raised', 'box-keypad', 'board-deleted',
     'hud-axe', 'cut-plate', 'terminal', 'terminal-page7', 'console', // beta stage 07
@@ -442,6 +446,42 @@ test('beta stage 07: the terminal refuses one of the ten, prints page 7 for a ne
   expect(con.querySelector('.dev-take')?.textContent).toBe('[ TAKE OVER ]');
   expect(at('cut-plate').querySelector('.cut-plate-name')?.textContent).toBe('NPC_04');
   expect(at('hud-axe').textContent).toContain("Bram's axe");
+});
+
+test('beta stage 13: a card per group, the credits, the book\'s pages, the close-up and the title\'s marks, each in both modes', () => {
+  const ids = ['card-up', 'card-down', 'card-out', 'card-stay', 'card-dev', 'credits', 'title-v1', 'title-reinstalled', 'title-grass', 'title-empty',
+    'title-folder', 'title-book', 'book-map', 'book-ending', 'book-names', 'book-games', 'book-secret', 'keepsake-closeup'];
+  for (const id of ids) expect(GALLERY_SCREENS.find((x) => x.id === id)?.touchToo, id).toBe(true);
+  const at = (id: string, touch = false) => mount(GALLERY_SCREENS.find((x) => x.id === id)!, touch);
+  for (const [id, g] of [['card-up', 'up'], ['card-down', 'down'], ['card-out', 'out'], ['card-stay', 'stay'], ['card-dev', 'dev']]) {
+    expect(at(id).querySelector('.ending-card-box')?.className, id).toContain(`book-g-${g}`);
+    expect(at(id).querySelector('.ending-card-shelf')?.hidden, id).toBe(false);
+  }
+  const roll = at('credits');
+  expect(roll.querySelector('.credits-roll')?.hidden).toBe(false);
+  expect(roll.querySelector('.ending-card-box')?.hidden).toBe(true);
+  expect(roll.querySelector('.credits-title')?.textContent).toBe('Test #4');
+  expect(roll.querySelectorAll('.credits-row.deleted')).toHaveLength(1);
+  expect(roll.querySelectorAll('.credits-name').map((e) => e.textContent).slice(-2)).toEqual(['the dev', LONG_NAME]);
+  expect(at('title-v1').querySelector('.title-sticker')?.hidden).toBe(false);
+  expect(at('title-v1').querySelector('.title-test')?.textContent).toBe('Test #004');
+  expect(at('title-reinstalled').querySelector('.title-reinstalled')?.hidden).toBe(false);
+  expect(at('title-grass').querySelector('.title-grass')?.hidden).toBe(false);
+  expect(at('title-folder').querySelector('.title-folder')?.hidden).toBe(false);
+  expect(at('title-empty').querySelectorAll('.title-tile')[1]?.hidden).toBe(true);
+  expect(at('title-book').querySelector('.endings-book')?.innerHTML).toContain('Endings found 9 / 20');
+  expect(at('title-book', true).querySelector('.endings-book')?.innerHTML).toContain('Swipe or tap');
+  const pane = (id: string) => at(id).querySelector('.journal-endings')?.innerHTML ?? '';
+  expect(pane('book-map')).toContain('book-link hint');
+  expect(pane('book-ending')).toContain('data-page="ending:crash"');
+  expect(pane('book-names')).toContain('book-plate deleted');
+  expect(pane('book-names')).toContain('Juno');
+  expect(pane('book-games')).toContain('MAZE!!');
+  expect(pane('book-secret')).toContain('A Week Late');
+  const up = at('keepsake-closeup');
+  expect(up.querySelector('.keepsake-closeup')?.hidden).toBe(false);
+  expect(up.querySelector('.keepsake-closeup-hint')?.textContent?.length).toBeGreaterThan(20);
+  expect(up.querySelector('.game-ui')?.className).toContain('keepsake-up');
 });
 
 test('the gallery touches no save slot', () => {

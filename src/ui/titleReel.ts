@@ -81,6 +81,8 @@ export class TitleReel {
   private holds = 0;
   /** The reel's file is in and the video has it (load): until then there is nothing to play or to seek in. */
   private loaded = false;
+  /** No people in the backdrop (beta stage 13: after Nobody Left): the people's scene is passed over. */
+  private empty = false;
 
   constructor(private readonly doc: Document, motion: ReelMotion = 'auto') {
     const win = doc.defaultView;
@@ -136,6 +138,17 @@ export class TitleReel {
     }
   }
 
+  /**
+   * No people in the backdrop (beta spec §17.14, after Nobody Left): the people's tile goes, and the reel passes over
+   * their scene (the still leaves it too). Off, the backdrop is as it was.
+   */
+  setEmpty(on: boolean): void {
+    this.empty = on;
+    const people = REEL_SCENES.findIndex((s) => s.id === 'people');
+    this.tiles[people].hidden = on;
+    if (on && this.scene === people) this.pick(people + 1);
+  }
+
   /** A tile's press: the video jumps to that scene, and where no video is playing its still is shown instead. */
   private pick(i: number): void {
     const scene = REEL_SCENES[i];
@@ -171,7 +184,11 @@ export class TitleReel {
     video.setAttribute('playsinline', '');
     video.setAttribute('disablepictureinpicture', '');
     video.addEventListener('playing', () => this.root.classList.add('playing'));
-    video.addEventListener('timeupdate', () => this.show(sceneAt(video.currentTime)));
+    video.addEventListener('timeupdate', () => {
+      const at = sceneAt(video.currentTime);
+      if (this.empty && REEL_SCENES[at].id === 'people') video.currentTime = REEL_SCENES[at + 1].seek; // passed over
+      else this.show(at);
+    });
     this.root.insertBefore(video, this.shade);
     this.video = video;
     void this.load(video);

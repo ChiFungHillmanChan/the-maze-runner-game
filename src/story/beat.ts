@@ -103,7 +103,10 @@ export type StoryUseKind =
   // Beta stage 07: the axes, the fire case's glass, the chain, the lift's ↓ and ↑, a tree felled, the shaft climbed, a bed
   // in `_cut/` slept in and Ewan's bedpost read, the terminal and the console.
   | 'axeTake' | 'glassBreak' | 'fireAxeTake' | 'chainCut' | 'liftDown' | 'liftUp' | 'treeFell' | 'shaftClimb' | 'bedSleep'
-  | 'bedPost' | 'terminal' | 'console';
+  | 'bedPost' | 'terminal' | 'console'
+  // Beta stage 13: a keepsake on your room's shelf looked at closer, and a thing put down in your room or picked up again
+  // (game/roomSystem answers them, before the story).
+  | 'keepsake' | 'roomPlace' | 'roomTake';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }

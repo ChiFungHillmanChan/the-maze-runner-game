@@ -34,7 +34,7 @@ test('every place that shows a name or a line runs it through scrub (one import 
     'ui/peopleTab.ts': [/const name = scrub\(r\.name\)/, /scrub\(r\.special\)/],
     'ui/logTab.ts': [/esc\(scrub\(r\.text\)\)/],
     'ui/dutyBoard.ts': [/scrub\(l\.text\)\)\);/, /scrub\(n\)/, /scrub\(c\.name\)/, /scrub\(p\.text\)/],
-    'ui/endingsTab.ts': [/esc\(scrub\(text\)\)/],
+    'ui/bookPages.ts': [/esc\(scrub\(text\)\)/, /esc\(scrub\(p\.name\)\)/], // the endings book's pages (beta 13; was ui/endingsTab)
   };
   for (const [file, marks] of Object.entries(sinks)) {
     const s = src(file);

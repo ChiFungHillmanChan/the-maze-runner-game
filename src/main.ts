@@ -15,7 +15,7 @@ import { floatOffRequested } from './dev/float'; // dev only, the same way
 import { musicReader } from './dev/musicHook'; // dev only, the same way
 import * as shots from './dev/shots'; // dev only, the same way
 import { followStorage, sessionBook } from './game/endingsSession';
-import { beginTest, loadKeep, loadTest, mergeKeep, noteEnding, savePlayed, saveTest } from './core/keep';
+import { beginTest, loadKeep, loadNames, loadTest, mergeKeep, noteEnding, savePlayed, saveTest } from './core/keep';
 import { day1Save, reinstallSave, rollbackSave } from './game/carry';
 import { S2, spoken } from './story/script/s2';
 import { Game } from './game/Game';
@@ -56,6 +56,8 @@ import { RotateGate } from './ui/rotateGate';
 import { EnteringCover, RunEntry, afterPaint } from './ui/runEntry';
 import { menuStarts } from './ui/menuStarts';
 import { StartPick, type PickDeps } from './ui/startPick';
+import { runCredits } from './story/runCredits';
+import { titleLookOf } from './story/titleLook';
 import './ui/styles.css';
 
 // The session: the title screen, then runs, each in one of the save slots, quitting to the title; a death or an ending
@@ -242,7 +244,7 @@ const title = new TitleScreen(ui, {
   },
   slots: () => slotSummaries(kv),
   settings: () => settingsPanel.open(),
-  endings: () => endingsBook.show(book.refresh()),
+  endings: () => endingsBook.show(book.refresh(), loadNames(kv).learned),
   notice: () => contentNotice.again(),
   report: () => report.open(),
 });
@@ -423,6 +425,7 @@ function showTouch(on: boolean): void {
   document.documentElement.classList.toggle('touch-input', on);
   pause.setTouch(on);
   title.setTouch(on);
+  endingsBook.setTouch(on);
   settingsPanel.setTouch(on);
   game?.setTouch(on);
   gate.check(); // touch mode held upright puts the card up; desktop play takes it down
@@ -544,6 +547,7 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
       onRestart: (after, live, marks, ending) => {
         const id = ending?.id ?? 'ship';
         let next: SaveData;
+        const roll = after === 'reinstall' ? runCredits(live, id) : null; // the special credits, from the run as it ended
         if (after === 'day1') next = day1Save(live, id);
         else {
           const test = beginTest(loadTest(kv));
@@ -552,7 +556,7 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
           marks = [];
         }
         const stored = saveSlot(kv, runSlot, next, marks);
-        startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false, ending));
+        startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false, ending, roll));
       },
       // In the book with the test it was first seen in; the test record's last ending, and a first one's keepsake on the
       // room's shelf (core/keep noteEnding).
@@ -601,6 +605,8 @@ function toTitle(): void {
   pick.hide(); // the title comes up bare: a pick still up from a start that failed goes with the run
   settingsPanel.hide();
   report.hide();
+  const rec = loadTest(kv);
+  title.setLook(titleLookOf(rec.last), rec.n); // beta 13: the last ending's mark, until the next, and the test's number
   title.show(hasLegacySave(kv));
   titleSound('title');
   titleMusic(true);

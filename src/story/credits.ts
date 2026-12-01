@@ -56,6 +56,14 @@ export const DID: readonly { label: string; kinds: readonly LogKind[] }[] = Obje
 /** Acts the blank row stands for when any of them was never done: there is more to try. */
 const NOTABLE: readonly LogKind[] = ['wall', 'sunset', 'callright', 'chain1', 'chain2', 'rescue', 'shaft', 'truck', 'glass', 'cutdown', 'lead', 'strike', 'room'];
 
+/**
+ * The "Developed by" line's names (S15 `cr.dev`, S5.2 `coop.credits`): the dev, and after Co-Developer the player too,
+ * by the name they typed or "Protagonist (unnamed)". The ending lanes' Co-Developer scene reads the same two names.
+ */
+export function developedBy(name: string | null, coDeveloper: boolean): string[] {
+  return coDeveloper ? [S15['cr.dev.name'], name ?? S15['cr.unnamed']] : [S15['cr.dev.name']];
+}
+
 /** The relation a person's row names for `n` interactions, `best` when they had the most. */
 function relationOf(id: CreditPerson, n: number, best: boolean): string {
   if (n === 0) return S15['cr.zero'];
@@ -93,6 +101,6 @@ export function credits(i: CreditsInput): CreditsView {
     rescued,
     did: { head: S15['cr.did'], row: did, blank: NOTABLE.some((k) => countKind(pass, k) === 0) ? S15['cr.blank'] : null },
     humanity: h.knows ? fill(S15['cr.human'], { n: h.n, day: h.knowsDay }) : fill(S15['cr.human.never'], { n: h.n }),
-    developed: { head: S15['cr.dev'], names: i.coDeveloper && i.name ? [S15['cr.dev.name'], i.name] : [S15['cr.dev.name']] },
+    developed: { head: S15['cr.dev'], names: developedBy(i.name, i.coDeveloper === true) },
   };
 }

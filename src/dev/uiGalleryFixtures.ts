@@ -83,6 +83,12 @@ import { ToolHud } from '../ui/toolHud';
 import { BoxKeypad } from '../ui/boxKeypad';
 import { setDeleted } from '../ui/scrub';
 import { TOOL_SHOTS, applyDeletions, deleteName, deletedNames, newTool, takeTool } from '../story/deleteTool';
+import { credits, type CreditsView } from '../story/credits';
+import type { BookPage } from '../story/endingsBook';
+import type { EndingId } from '../story/ids';
+import type { TitleLook } from '../story/titleLook';
+import { EndingsBookLayer } from '../ui/endingsTab';
+import { KeepsakeCloseUp } from '../ui/keepsakeCloseUp';
 
 // The UI gallery's screens (dev only, uigallery.html): every screen of the game drawn by its own class from fixture
 // data, with no WebGL and no run, so its pictures can be taken before and after a restyle. A screen inside a run is
@@ -422,6 +428,32 @@ function galleryMarks(): Stroke[] {
 /** The endings book at its fullest, every ending found: more rows than the Endings tab shows at once, so it scrolls. */
 const FULL_BOOK: EndingsBook = Object.fromEntries(BOOK_IDS.map((id, k) => [id, { firstDay: (k % 7) + 1, times: 1 + (k % 3), firstTest: k + 1 }]));
 
+// --- The book, the room and the title after an ending (beta stage 13) ---------------------------------------------
+
+/** A book part way: nine found, so the map shows lit links, dashed ones to what is next, and ??? for the rest. */
+const PART_BOOK: EndingsBook = Object.fromEntries((['crash', 'nowall', 'white', 'write', 'idle', 'axed', 'sunset', 'stay', 'ship'] as const)
+  .map((id, k) => [id, { firstDay: k + 1, times: 1 + (k % 2), firstTest: 1 + k }]));
+/** The names page: four names learned, one of them deleted this run (a blank cell). */
+const GALLERY_NAMES = { names: ['ivo', 'juno', 'fen', 'remy'], deleted: ['fen'] as HuskOwner[] };
+
+/** The special credits of a run five days in (the board's), after Co-Developer: Kit cut, one deleted, two names on the last line. */
+function galleryCredits(): CreditsView {
+  const { dev, people } = galleryBoard(6);
+  const roster = rosterOf(people);
+  roster.deleted.push('dace');
+  return credits({ dev, roster, test: 4, name: LONG_NAME, maraTrust: people.trust.mara, pageOneRead: false, coDeveloper: true });
+}
+
+/** An ending's card the first time, for each group: its colour, its keepsake settling on its shelf. */
+function cardScreen(id: string, ending: EndingId, found: number): GalleryScreen {
+  return { id, touchToo: true, bg: 'base', mount: (root) => new EndingCard(root).show(endingCardView({ id: ending, first: true }, found), noop) };
+}
+
+/** The title as the last ending left it (§17.14), with the test's number. */
+function titleLookScreen(id: string, look: TitleLook): GalleryScreen {
+  return { id, touchToo: true, bg: 'base', mount: (root, doc) => void titleScreen(root, doc).setLook(look, 4) };
+}
+
 /**
  * The journal open on `tab` over a run at dusk, drawn as GameUi.stepMap draws it; `pen` opens it in draw mode on the
  * map. The Endings tab is shown over the full book.
@@ -469,12 +501,13 @@ function galleryLog(): readonly LogRow[] {
   return devHistory(dev);
 }
 
-function journalScreen(id: string, tab: JournalTab, pen = false): GalleryScreen {
+function journalScreen(id: string, tab: JournalTab, pen = false, page: { at: BookPage; book: EndingsBook } | null = null): GalleryScreen {
   return runScreen(id, 'dusk', 'day', 'both', (l, s) => {
     const flags = storyFlags();
     l.journal.setStage(STAGE);
     l.journal.setBoard(s.board);
-    if (tab === 'endings') l.journal.setEndings(FULL_BOOK);
+    if (tab === 'endings') l.journal.setEndings(page?.book ?? FULL_BOOK);
+    if (tab === 'endings') l.journal.bookExtras = () => GALLERY_NAMES;
     if (tab === 'log') l.journal.setLog(galleryLog());
     if (pen) l.journal.setMarks(galleryMarks());
     l.journal.render(s.world, s.memory, s.run, s.player, s.k, peopleRows(s.people, s.tp.day), s.tp, s.own, {
@@ -483,6 +516,7 @@ function journalScreen(id: string, tab: JournalTab, pen = false): GalleryScreen 
     });
     if (pen) l.journal.openPen();
     else l.journal.open(tab);
+    if (page) l.journal.showBookPage(page.at);
     drawRun(l, s, { reason: pen ? 'menu' : null, hud: { duty: 'Duty done', story: { objective: OBJECTIVES.rescue, meter: null, items: null } } });
   });
 }
@@ -627,6 +661,27 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
       new EndingCard(root).show(endingCardView({ id: 'sunset', first: true }, 7), noop);
     },
   },
+  // Beta stage 13: a card per group, the special credits, the title's marks after an ending, the title's book.
+  cardScreen('card-up', 'nowall', 3),
+  cardScreen('card-down', 'write', 5),
+  cardScreen('card-out', 'stay', 8),
+  cardScreen('card-stay', 'all', 19),
+  cardScreen('card-dev', 'axed', 11),
+  { id: 'credits', touchToo: true, bg: 'base', mount: (root) => new EndingCard(root).show(endingCardView({ id: 'coop', first: true }, 12), noop, galleryCredits()) },
+  titleLookScreen('title-v1', 'v1'),
+  titleLookScreen('title-reinstalled', 'reinstalled'),
+  titleLookScreen('title-grass', 'grass'),
+  titleLookScreen('title-empty', 'empty'),
+  titleLookScreen('title-folder', 'folder'),
+  {
+    id: 'title-book', touchToo: true, bg: 'base',
+    mount(root, doc) {
+      titleScreen(root, doc);
+      const book = new EndingsBookLayer(root);
+      book.setTouch(isTouch(doc));
+      book.show(PART_BOOK, GALLERY_NAMES.names);
+    },
+  },
 
   // HUD
   runScreen('hud-day', 'day', 'day', 'both', (l, s) => {
@@ -715,6 +770,18 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
   journalScreen('journal-missions', 'missions'),
   journalScreen('journal-log', 'log'),
   journalScreen('journal-endings', 'endings'),
+  journalScreen('book-map', 'endings', false, { at: { kind: 'map' }, book: PART_BOOK }),
+  journalScreen('book-ending', 'endings', false, { at: { kind: 'ending', id: 'crash' }, book: FULL_BOOK }),
+  journalScreen('book-names', 'endings', false, { at: { kind: 'names' }, book: PART_BOOK }),
+  journalScreen('book-games', 'endings', false, { at: { kind: 'games' }, book: FULL_BOOK }),
+  journalScreen('book-secret', 'endings', false, { at: { kind: 'secret' }, book: FULL_BOOK }),
+  runScreen('keepsake-closeup', 'dusk', 'base', 'both', (l, s) => {
+    // The panel alone: the keepsake turning over the dimmed room is the 3D view's (render/roomView), not the gallery's.
+    drawRun(l, s, { hud: { duty: 'Duty done', story: dayStory } });
+    const c = new KeepsakeCloseUp(l.ui, l.root);
+    c.open('first', noop);
+    c.tick(60_000);
+  }),
   journalScreen('pen', 'map', true),
 
   // Panels

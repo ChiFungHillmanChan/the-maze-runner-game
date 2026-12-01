@@ -1,0 +1,702 @@
+/* The endings book (beta stage 13, ui/bookPages and ui/bookPager): the journal's Endings tab on paper and the title's
+   Endings layer on its dark panel draw the same pages. A page bar (‹ n / total ›), then the page: the map (the link web,
+   §12.6), an ending's page, the names book, the abandoned games, the secret page. Text and lines take the pane's own
+   colour (currentColor), so one sheet serves the paper and the panel; the groups' colours fill the nodes. */
+.book-g-up {
+  --g: var(--c-group-up);
+}
+
+.book-g-down {
+  --g: var(--c-group-down);
+}
+
+.book-g-out {
+  --g: var(--c-group-out);
+}
+
+.book-g-stay {
+  --g: var(--c-group-stay);
+}
+
+.book-g-dev {
+  --g: var(--c-group-dev);
+}
+
+.book-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5em;
+  margin-bottom: 0.35em;
+  font: 600 calc(13px * var(--fit, 1)) / 1.2 var(--font-ui);
+}
+
+.book-turn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  font: 600 18px/1 var(--font-ui);
+  opacity: 0.7;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.book-turn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.book-count {
+  min-width: 3.6em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.book-keys {
+  margin-left: auto;
+  font-weight: 400;
+  font-style: italic;
+  opacity: 0.65;
+}
+
+.book-head {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 1em;
+  margin-bottom: 0.3em;
+}
+
+.book-title {
+  font: 600 1.3em/1.2 var(--font-serif);
+}
+
+.book-found {
+  margin-left: auto;
+  font: 600 0.8em/1.2 var(--font-ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+
+/* The map: the web at the pane's width and its own shape, no taller than a height in step with the text (so the
+   journal's fit shrinks it too); on a narrow pane it is no taller than its width needs, with no band above or below. */
+.book-map {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 700 / 380;
+  max-height: 22em;
+  overflow: visible;
+}
+
+.book-link {
+  stroke: currentColor;
+  stroke-width: 2;
+  opacity: 0.45;
+}
+
+.book-link.lit {
+  stroke: var(--g);
+  stroke-width: 2.5;
+  opacity: 0.9;
+}
+
+.book-link.hint {
+  stroke-dasharray: 6 5;
+}
+
+.book-node circle {
+  fill: var(--g);
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.book-node.unfound circle {
+  fill: none;
+  stroke-dasharray: 3 3;
+  opacity: 0.45;
+}
+
+.book-node.end circle {
+  stroke-width: 2.5;
+}
+
+.book-node.found {
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.book-label {
+  fill: currentColor;
+  font: 600 12px/1 var(--font-ui);
+  text-anchor: middle;
+}
+
+.book-node.unfound .book-label {
+  font: 11px/1 var(--font-dev);
+  opacity: 0.5;
+}
+
+/* An ending's page: its group (a swatch of the group's colour), its name in the serif, its card line, the facts, the
+   keepsake drawn beside its name, and what it teaches in the dev's mono. */
+.book-ending {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25em;
+  overflow-wrap: anywhere;
+}
+
+.book-kicker {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  font: 600 0.78em/1.2 var(--font-ui);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.book-kicker::before {
+  content: '';
+  width: 1.6em;
+  height: 0.45em;
+  border-radius: 0.2em;
+  background: var(--g);
+}
+
+.book-name {
+  margin: 0;
+  font: 500 1.9em/1.1 var(--font-serif);
+}
+
+.book-card {
+  font-size: 1.15em;
+  font-style: italic;
+}
+
+.book-fact {
+  font: 0.82em/1.35 var(--font-ui);
+  opacity: 0.7;
+}
+
+.book-keep {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  margin-top: 0.3em;
+}
+
+.book-keep-art {
+  flex: none;
+  width: 3.4em;
+  height: 3.4em;
+}
+
+.book-keep-name {
+  font-size: 0.95em;
+}
+
+.book-teaches {
+  margin-top: 0.4em;
+  padding-left: 0.7em;
+  border-left: 2px solid var(--c-dev-pink);
+  font: 0.82em/1.45 var(--font-dev);
+}
+
+/* The keepsakes' tones: on the journal's paper, and on a dark panel. */
+.ks-a {
+  fill: var(--ks-a, var(--c-ks-dark-a));
+}
+
+.ks-b {
+  fill: var(--ks-b, var(--c-ks-dark-b));
+}
+
+.ks-c {
+  fill: var(--ks-c, var(--c-ks-dark-c));
+}
+
+.journal-endings {
+  --ks-a: var(--c-ks-paper-a);
+  --ks-b: var(--c-ks-paper-b);
+  --ks-c: var(--c-ks-paper-c);
+}
+
+/* The names book: the ten plates, five to a row; a learned name written under its plate, a deleted one an empty cell. */
+.book-plates {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.8em 0.9em;
+  margin-top: 0.4em;
+}
+
+.book-plate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3em;
+  min-height: 3.6em;
+}
+
+.book-plate-tag {
+  padding: 0.15em 0.5em;
+  border-radius: 3px;
+  background: var(--c-plate);
+  color: var(--c-plate-text);
+  font: 600 0.78em/1.2 var(--font-dev);
+  letter-spacing: 0.04em;
+}
+
+.book-plate-name {
+  align-self: stretch;
+  min-height: 1.35em;
+  border-bottom: 1px solid currentColor;
+  font: italic 1.15em/1.2 var(--font-serif);
+  text-align: center;
+  opacity: 0.85;
+}
+
+.book-plate.unlearned .book-plate-name {
+  opacity: 0.3;
+}
+
+.book-plate.deleted {
+  border: 1px dashed currentColor;
+  border-radius: 4px;
+  opacity: 0.35;
+}
+
+.book-plate.deleted .book-plate-name {
+  border: 0;
+}
+
+/* The abandoned games: a name in the dev's mono, its year dimmed; the empty line at the bottom. */
+.book-games {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35em;
+  margin-top: 0.3em;
+}
+
+.book-game {
+  display: flex;
+  align-items: baseline;
+  gap: 1em;
+  padding-bottom: 0.2em;
+  border-bottom: 1px solid var(--c-journal-rule, rgba(128, 128, 128, 0.3));
+  font: 1em/1.3 var(--font-dev);
+}
+
+.book-game-year {
+  margin-left: auto;
+  font-size: 0.8em;
+  opacity: 0.6;
+}
+
+.book-game.empty {
+  min-height: 1.3em;
+  border-bottom-style: dashed;
+}
+
+/* The title's book: the page under the bar, the map at a height of its own. */
+.menu-endings .endings-book {
+  min-height: min(60vh, 440px);
+}
+
+.menu-endings .book-map {
+  max-height: min(52vh, 380px);
+}
+
+/* Short screens (568 x 320 and up): the bar packs tight, the plates go two rows of five still, smaller. */
+@media (max-height: 500px) {
+  .book-turn {
+    width: 26px;
+    height: 26px;
+    font-size: 15px;
+  }
+
+  .book-keys {
+    display: none;
+  }
+
+  .book-name {
+    font-size: 1.45em;
+  }
+
+  .book-plates {
+    gap: 0.4em 0.5em;
+    font-size: 0.9em;
+  }
+
+  .menu-endings .endings-book {
+    min-height: 0;
+  }
+
+  .menu-endings .book-map {
+    max-height: 56vh;
+  }
+}
+
+/* Touch: the page bar's buttons are a finger's size, and the pane takes the finger to swipe or scroll. */
+.touch-mode .book-turn {
+  width: 44px;
+  height: 44px;
+}
+
+/* The ending card restyled (§17.10, ui/endingCard): the box takes its group (book-g-*, so --g is the group's colour),
+   the bar and the label in that colour, the name in the serif, and under what comes after, the keepsake's silhouette on
+   a shelf's outline: the first time it settles onto the shelf as the card comes up. */
+.ending-card-bar {
+  height: 8px;
+  background: var(--g, var(--c-group-out));
+}
+
+.ending-card-kind {
+  color: var(--g, var(--c-accent));
+}
+
+.ending-card-title {
+  font-family: var(--font-serif);
+  font-weight: 500;
+}
+
+.ending-card-shelf {
+  display: flex;
+  justify-content: center;
+  margin: 4px 0 -2px;
+  color: var(--c-muted);
+}
+
+.ending-card-shelf-art {
+  width: 168px;
+  height: 66px;
+  overflow: visible;
+}
+
+.shelf-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* A silhouette: every shape of the keepsake in the group's colour. */
+.shelf-ks path {
+  fill: var(--g, var(--c-text));
+}
+
+.shelf-ks.arrive {
+  animation: shelf-arrive 900ms cubic-bezier(0.2, 0.7, 0.2, 1) 350ms both;
+}
+
+@keyframes shelf-arrive {
+  from {
+    opacity: 0;
+    transform: translate(56px, -8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(56px, 6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shelf-ks.arrive {
+    animation: none;
+  }
+}
+
+@media (max-height: 500px) {
+  .ending-card-shelf-art {
+    width: 112px;
+    height: 44px;
+  }
+}
+
+/* A keepsake's close-up (ui/keepsakeCloseUp; render/roomView turns the keepsake over the dimmed room): at the foot of
+   the screen, the keepsake's name in the serif, its hint typed in the dev's mono, and Put it back with its keys. Over
+   the run's HUD, which steps aside while it is up (`keepsake-up`), and under the menus. */
+.keepsake-closeup {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-closeup);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) calc(20px + var(--safe-bottom)) calc(16px + var(--safe-left));
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.keepsake-closeup-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: min(640px, 100%);
+  text-align: center;
+  pointer-events: auto;
+}
+
+.keepsake-closeup-name {
+  margin: 0;
+  font: 500 32px/1.15 var(--font-serif);
+  color: var(--c-dev-text);
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.7);
+}
+
+.keepsake-closeup-hint {
+  min-height: 2.9em;
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: var(--c-dev-bg);
+  color: var(--c-dev-text);
+  font: 15px/1.45 var(--font-dev);
+  white-space: pre-wrap;
+}
+
+.keepsake-closeup-foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.keepsake-closeup-keys {
+  color: var(--c-dev-dim);
+  font: 13px/1.2 var(--font-dev);
+}
+
+.touch-mode .keepsake-closeup-keys {
+  display: none;
+}
+
+/* The run's HUD steps aside for the close-up, as it does for a scene (14-scene-touch.css). */
+.game-ui.keepsake-up > :is(.crosshair, .gun-hud, .hud-compass, .hud-stack-tl, .hud-stack-tr, .hud-prompt-group, .hud-bottom, .toast, .patch-slip, .husk-plates, .call-ring, .tool-hud, .cut-plate) {
+  display: none;
+}
+
+@media (max-height: 500px) {
+  .keepsake-closeup {
+    padding-bottom: calc(10px + var(--safe-bottom));
+  }
+
+  .keepsake-closeup-box {
+    gap: 6px;
+  }
+
+  .keepsake-closeup-name {
+    font-size: 22px;
+  }
+
+  .keepsake-closeup-hint {
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+}
+
+/* The special credits (ui/creditsRoll), in the ending card's layer before the card: the run's credits roll up once over
+   the black, as film credits do, in the serif, and stay at their end; Continue under them at any time. The cut are
+   grey, a deleted name is a blank row, the blank "You did" row a line to fill. Still under reduced motion: the list
+   shows from its top and scrolls. */
+.credits-roll {
+  --credits-h: min(70vh, 560px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: min(560px, 100%);
+  max-height: 100%;
+  box-sizing: border-box;
+}
+
+.credits-view {
+  position: relative;
+  width: 100%;
+  height: var(--credits-h);
+  overflow: hidden;
+  mask-image: linear-gradient(transparent, #000 12%, #000 88%, transparent);
+}
+
+.credits-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  /* At its end the last row stands clear of the view's faded foot (the mask's last 12 %). */
+  padding: 0 8px calc(var(--credits-h) * 0.14);
+  text-align: center;
+  color: var(--c-text);
+  font: 17px/1.35 var(--font-serif);
+  animation: credits-up calc(var(--lines, 20) * 1.1s + 4s) linear 0.6s both;
+}
+
+@keyframes credits-up {
+  from {
+    transform: translateY(var(--credits-h));
+  }
+
+  /* The list's foot at the view's foot: the end of the credits stays on show. */
+  to {
+    transform: translateY(calc(var(--credits-h) - 100%));
+  }
+}
+
+.credits-title {
+  margin-bottom: 18px;
+  font: 500 30px/1.2 var(--font-serif);
+  letter-spacing: 0.04em;
+}
+
+.credits-head {
+  margin-top: 16px;
+  font: 600 12px/1.3 var(--font-ui);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--c-muted);
+}
+
+.credits-name {
+  font-size: 21px;
+}
+
+.credits-row.cut {
+  color: var(--c-muted);
+  opacity: 0.6;
+}
+
+.credits-row.deleted {
+  width: 12em;
+  height: 1.35em;
+  border-bottom: 1px solid var(--c-line);
+}
+
+.credits-row.blank {
+  font-family: var(--font-dev);
+  color: var(--c-muted);
+}
+
+.credits-human {
+  margin-top: 16px;
+  font: 14px/1.4 var(--font-dev);
+  color: var(--c-dev-pink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .credits-view {
+    overflow-y: auto;
+    mask-image: none;
+  }
+
+  .credits-list {
+    animation: none;
+  }
+}
+
+@media (max-height: 500px) {
+  .credits-roll {
+    --credits-h: 62vh;
+    gap: 6px;
+  }
+
+  .credits-title {
+    margin-bottom: 8px;
+    font-size: 22px;
+  }
+
+  .credits-list {
+    font-size: 15px;
+  }
+}
+
+/* The title's marks after an ending (§17.14, ui/titleMarks): a "v1.0" sticker on the logo (Release), a folder on it
+   (Shelved), "reinstalled" in small mono under it (Too Soon), grass beyond in the backdrop (Everyone), and the test's
+   number at the bottom right. Small, so the title stays the title. */
+.menu-title .menu-logo {
+  position: relative;
+}
+
+.title-sticker {
+  position: absolute;
+  top: -0.05em;
+  right: 0.1em;
+  padding: 0.22em 0.5em 0.2em;
+  border-radius: 3px;
+  background: #ffd65c;
+  color: #2b2410;
+  font: 700 max(0.27em, 11px)/1 var(--font-ui);
+  letter-spacing: 0.06em;
+  text-shadow: none;
+  transform: rotate(9deg);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.title-folder {
+  position: absolute;
+  top: -0.02em;
+  right: 0.1em;
+  width: 0.8em;
+  color: #d8b36a;
+}
+
+.title-folder svg {
+  display: block;
+  width: 100%;
+  fill: currentColor;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
+}
+
+.title-reinstalled {
+  margin: -0.2em 0 0.6em;
+  font: 12px/1.3 var(--font-dev);
+  letter-spacing: 0.08em;
+  color: var(--c-faint);
+}
+
+.title-test {
+  position: absolute;
+  right: calc(14px + var(--safe-right));
+  bottom: calc(10px + var(--safe-bottom));
+  z-index: 1;
+  margin: 0;
+  font: 12px/1.3 var(--font-dev);
+  letter-spacing: 0.06em;
+  color: var(--c-faint);
+}
+
+/* Grass beyond: along the backdrop's foot, over the reel and under its shade (which keeps the column readable). */
+.title-grass {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 1;
+  height: 34%;
+  opacity: 0.85;
+}
+
+.title-grass svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.title-reel .title-shade {
+  z-index: 2;
+}
+
+@media (max-height: 500px) {
+  .title-test {
+    bottom: calc(6px + var(--safe-bottom));
+    font-size: 11px;
+  }
+
+  .title-reinstalled {
+    margin-bottom: 0.3em;
+    font-size: 11px;
+  }
+}
