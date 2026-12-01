@@ -56,6 +56,7 @@ import { RotateGate } from './ui/rotateGate';
 import { EnteringCover, RunEntry, afterPaint } from './ui/runEntry';
 import { menuStarts } from './ui/menuStarts';
 import { StartPick, type PickDeps } from './ui/startPick';
+import { runCredits } from './story/runCredits';
 import './ui/styles.css';
 
 // The session: the title screen, then runs, each in one of the save slots, quitting to the title; a death or an ending
@@ -545,6 +546,7 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
       onRestart: (after, live, marks, ending) => {
         const id = ending?.id ?? 'ship';
         let next: SaveData;
+        const roll = after === 'reinstall' ? runCredits(live, id) : null; // the special credits, from the run as it ended
         if (after === 'day1') next = day1Save(live, id);
         else {
           const test = beginTest(loadTest(kv));
@@ -553,7 +555,7 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
           marks = [];
         }
         const stored = saveSlot(kv, runSlot, next, marks);
-        startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false, ending));
+        startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false, ending, roll));
       },
       // In the book with the test it was first seen in; the test record's last ending, and a first one's keepsake on the
       // room's shelf (core/keep noteEnding).

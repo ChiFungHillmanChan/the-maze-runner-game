@@ -892,7 +892,7 @@ export class Game {
       // The ending's card over the black (beta spec §17.10; its keepsake the first time only); the run is held until it
       // goes, and its button takes the mouse back (the session asks for no lock under it: reloadCard).
       const card = reloadCard(opts.reload?.ending, reachedCount(opts.hooks.book()));
-      if (card) this.ui.endingCard.show(card, () => this.control.requestLock());
+      if (card) this.ui.endingCard.show(card, () => this.control.requestLock(), opts.reload?.credits ?? null);
       this.warnIfRefused(stored); // blocked storage refuses even the start save: say so from the first frame
       // ---- stage 9: the truck, the last system, in the scene (her posts hidden) for the last compile ----
       // She rams through the breaks, lures through the night, and her gate trap's death is a catch: ending 10 (spec 11.2).

@@ -497,3 +497,116 @@
     font-size: 13px;
   }
 }
+
+/* The special credits (ui/creditsRoll), in the ending card's layer before the card: the run's credits roll up once over
+   the black, as film credits do, in the serif, and stay at their end; Continue under them at any time. The cut are
+   grey, a deleted name is a blank row, the blank "You did" row a line to fill. Still under reduced motion: the list
+   shows from its top and scrolls. */
+.credits-roll {
+  --credits-h: min(70vh, 560px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: min(560px, 100%);
+  max-height: 100%;
+  box-sizing: border-box;
+}
+
+.credits-view {
+  position: relative;
+  width: 100%;
+  height: var(--credits-h);
+  overflow: hidden;
+  mask-image: linear-gradient(transparent, #000 12%, #000 88%, transparent);
+}
+
+.credits-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  text-align: center;
+  color: var(--c-text);
+  font: 17px/1.35 var(--font-serif);
+  animation: credits-up calc(var(--lines, 20) * 1.1s + 4s) linear 0.6s both;
+}
+
+@keyframes credits-up {
+  from {
+    transform: translateY(var(--credits-h));
+  }
+
+  /* The list's foot at the view's foot: the end of the credits stays on show. */
+  to {
+    transform: translateY(calc(var(--credits-h) - 100%));
+  }
+}
+
+.credits-title {
+  margin-bottom: 18px;
+  font: 500 30px/1.2 var(--font-serif);
+  letter-spacing: 0.04em;
+}
+
+.credits-head {
+  margin-top: 16px;
+  font: 600 12px/1.3 var(--font-ui);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--c-muted);
+}
+
+.credits-name {
+  font-size: 21px;
+}
+
+.credits-row.cut {
+  color: var(--c-muted);
+  opacity: 0.6;
+}
+
+.credits-row.deleted {
+  width: 12em;
+  height: 1.35em;
+  border-bottom: 1px solid var(--c-line);
+}
+
+.credits-row.blank {
+  font-family: var(--font-dev);
+  color: var(--c-muted);
+}
+
+.credits-human {
+  margin-top: 16px;
+  font: 14px/1.4 var(--font-dev);
+  color: var(--c-dev-pink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .credits-view {
+    overflow-y: auto;
+    mask-image: none;
+  }
+
+  .credits-list {
+    animation: none;
+  }
+}
+
+@media (max-height: 500px) {
+  .credits-roll {
+    --credits-h: 62vh;
+    gap: 6px;
+  }
+
+  .credits-title {
+    margin-bottom: 8px;
+    font-size: 22px;
+  }
+
+  .credits-list {
+    font-size: 15px;
+  }
+}

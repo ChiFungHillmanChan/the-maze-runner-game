@@ -18,6 +18,7 @@ import { newPeople, snapshotPeople, type PeopleState } from '../people/state';
 import { copyStory, newStory, type StorySave } from '../story/state';
 import { overlapsAny, resolveCircle, type BoxSource } from './collision';
 import type { PlayerState } from './player';
+import type { CreditsView } from '../story/credits';
 
 // A run's turning points: dawns, catches, sleep, the end. runFlow decides what each one does and Game carries the
 // actions out in order (rulings R4, R20). Nothing here touches the clock, the scene, the DOM or storage.
@@ -62,11 +63,16 @@ export interface DeathReload {
   deathRefused: boolean;
   /** The ending the reload comes after, and whether it was the first time (its caption on the fade, its card). */
   ending: ReachedEnding | null;
+  /** The special credits (beta stage 13, story/runCredits): after a Reinstall ending, rolled before its card. */
+  credits?: CreditsView;
 }
 
-/** The reload a death hands on (main's onDeath), from whether storage took the death's save (deathSave's `stored`). */
-export function deathReload(stored: boolean, marks: Stroke[], saveWarned: boolean, ending: ReachedEnding | null): DeathReload {
-  return { marks, saveWarned, deathRefused: !stored, ending };
+/**
+ * The reload a death hands on (main's onDeath), from whether storage took the death's save (deathSave's `stored`); after
+ * a Reinstall ending, its special credits (main's onRestart).
+ */
+export function deathReload(stored: boolean, marks: Stroke[], saveWarned: boolean, ending: ReachedEnding | null, credits: CreditsView | null = null): DeathReload {
+  return { marks, saveWarned, deathRefused: !stored, ending, ...(credits ? { credits } : {}) };
 }
 
 /** The fade's caption for a reload: the ending's title when it came after one, else DEATH_CAPTION. */

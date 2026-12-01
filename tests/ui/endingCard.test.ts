@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
-import { DEATH_CAPTION, reloadCaption } from '../../src/game/runFlow';
+import { DEATH_CAPTION, reloadCaption, startSave } from '../../src/game/runFlow';
+import { runCredits } from '../../src/story/runCredits';
 import { EndingCard, endingCardView } from '../../src/ui/endingCard';
 import { reloadCard } from '../../src/ui/endingView';
 import { Fade } from '../../src/ui/overlays';
@@ -60,7 +61,7 @@ test('a run that starts under that card asks for no pointer lock: its one button
   expect(asks).toEqual(['if (!reload?.ending) run.requestLock();']);
   // Game puts the card up from the same rule, so the two cannot disagree; its close is what asks (game.test.ts).
   const game = readFileSync(new URL('../../src/game/Game.ts', import.meta.url), 'utf8');
-  expect(game).toMatch(/const card = reloadCard\(opts\.reload\?\.ending, reachedCount\(opts\.hooks\.book\(\)\)\);\s+if \(card\) this\.ui\.endingCard\.show\(card, \(\) => this\.control\.requestLock\(\)\);/);
+  expect(game).toMatch(/const card = reloadCard\(opts\.reload\?\.ending, reachedCount\(opts\.hooks\.book\(\)\)\);\s+if \(card\) this\.ui\.endingCard\.show\(card, \(\) => this\.control\.requestLock\(\), opts\.reload\?\.credits \?\? null\);/);
 });
 
 class El {
@@ -68,7 +69,7 @@ class El {
   textContent = '';
   hidden = false;
   type = '';
-  readonly style: Record<string, string> = {};
+  readonly style: Record<string, string> & { setProperty?: (k: string, v: string) => void } = { setProperty: (k: string, v: string) => void (this.style[k] = v) } as never;
   kids: El[] = [];
   parent: El | null = null;
   private readonly listeners = new Map<string, ((e: { stopPropagation(): void }) => void)[]>();
@@ -100,6 +101,10 @@ class El {
   }
   all(): El[] {
     return this.kids.flatMap((k) => [k, ...k.all()]);
+  }
+  replaceChildren(...cs: El[]): void {
+    this.kids = [];
+    this.append(...cs);
   }
 }
 
@@ -211,4 +216,36 @@ test("while an ending card is up the black under it shows no caption: the card s
   expect([...css.matchAll(/[^{}]*\.fade-caption[^{]*\{/g)].map((m) => m[0].trim().replace(/\s*\{$/, ''))).toEqual([
     '.fade-caption', '.game-ui:has(> .ending-card:not([hidden])) > .fade > .fade-caption',
   ]);
+});
+
+test('after a Reinstall ending the special credits roll first, in the card\'s layer; Continue shows the card, whose button goes on', () => {
+  const { doc, card, root, go } = build();
+  const c = runCredits(startSave(3, undefined, 4), 'coop')!;
+  let closed = 0;
+  card.show(endingCardView({ id: 'coop', first: true }, 4), () => void closed++, c);
+  const box = root.kids.find((k) => k.className.includes('ending-card-box'))!;
+  const roll = root.kids.find((k) => k.className === 'credits-roll')!;
+  expect([card.isOpen, card.rolling, box.hidden, roll.hidden]).toEqual([true, true, true, false]);
+  const lines = roll.all().filter((e) => e.tag === 'div' && e.kids.length === 0).map((e) => e.textContent);
+  expect(lines[0]).toBe('Test #4');
+  expect(lines).toContain('Developed by');
+  expect(lines.slice(-2)).toEqual(['the dev', 'Protagonist (unnamed)']);
+  expect(lines.filter((t) => t === '')).toHaveLength(0); // no one deleted in a fresh run: no blank row
+  const next = roll.all().find((e) => e.tag === 'button')!;
+  expect([next.textContent, doc.activeElement]).toEqual(['Continue', next]);
+  next.click();
+  expect([card.isOpen, card.rolling, box.hidden, roll.hidden, closed]).toEqual([true, false, false, true, 0]);
+  expect(doc.activeElement).toBe(go);
+  go.click();
+  expect([card.isOpen, closed]).toEqual([false, 1]);
+  // A card with no credits shows at once, with the roll put away.
+  card.show(endingCardView({ id: 'dc', first: false }, 4), () => {});
+  expect([card.rolling, box.hidden, roll.hidden]).toEqual([false, false, true]);
+});
+
+test('the credits sheet: the roll ends on its last line, still under reduced motion; the cut grey, the deleted a blank row', () => {
+  expect(STYLES).toMatch(/@keyframes credits-up \{[\s\S]*?to \{\n    transform: translateY\(calc\(var\(--credits-h\) - 100%\)\);/);
+  expect(STYLES).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\n  \.credits-view \{\n    overflow-y: auto;[\s\S]*?\.credits-list \{\n    animation: none;/);
+  expect(STYLES).toMatch(/\n\.credits-row\.cut \{/);
+  expect(STYLES).toMatch(/\n\.credits-row\.deleted \{[^}]*border-bottom:/);
 });
