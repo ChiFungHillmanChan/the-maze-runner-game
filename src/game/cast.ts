@@ -10,6 +10,8 @@ import { absOf, buildTime, ctOf, type DevSave, type LogKind } from '../story/dev
 import type { BookId } from '../story/ids';
 import { canLeave, stageNow, tooSoonDue } from '../story/messages';
 import type { MessageId } from '../story/script/s8';
+import { n6Flag, pickedChoice, type NightSixChoice } from '../story/nightSix';
+import { setFlag } from '../people/state';
 import type { PatchRegistry } from '../story/patches';
 import { BOARD_LINES } from '../story/script/s18';
 import type { RunSystem, StepFrame } from './system';
@@ -117,6 +119,14 @@ export class CastSystem implements RunSystem {
   leaveMessage(id: MessageId): boolean {
     if (!this.canMessage()) return false;
     this.host.log.logEvent('message', id, stageNow(this.host.log.dev));
+    this.onChange?.();
+    return true;
+  }
+
+  /** Night 6's Pin it (§11.1): `choice` is set as the flag `n6.<choice>`, once; what follows is stage 12's. */
+  pickNightSix(choice: NightSixChoice): boolean {
+    if (pickedChoice(this.host.people.story.flags) !== null) return false;
+    setFlag(this.host.people, n6Flag(choice), this.host.timePoint().day);
     this.onChange?.();
     return true;
   }

@@ -130,3 +130,11 @@ describe('the messages', () => {
     expect(reachEnding).not.toHaveBeenCalled();
   });
 });
+
+test("night 6's Pin it sets n6.<choice>, once", () => {
+  const { cast, people } = stand({ day: 6, phase: 'night', t: 10 });
+  expect(cast.pickNightSix('coop')).toBe(true);
+  expect(cast.pickNightSix('white')).toBe(false);
+  expect(people.story.flags['n6.coop']).toBe(6);
+  expect(people.story.flags['n6.white']).toBeUndefined();
+});
