@@ -112,3 +112,13 @@ test('the sheet: the name in the serif, the hint in the dev\'s mono, and the HUD
   expect(STYLES).toMatch(/\n\.keepsake-closeup-hint \{[^}]*var\(--font-dev\);/);
   expect(STYLES).toMatch(/\n\.game-ui\.keepsake-up > :is\(\.crosshair, [^)]*\.hud-prompt-group[^)]*\) \{\n  display: none;/);
 });
+
+test("beta 15b: no keepsake's name or hint carries the script's markdown (a backtick), and the script file has each name as shown", async () => {
+  const { KEEPSAKES } = await import('../../src/story/script/s12');
+  const { readFileSync } = await import('node:fs');
+  const md = readFileSync(new URL('../../docs/superpowers/specs/2026-12-01-beta-build-script.md', import.meta.url), 'utf8');
+  for (const [id, k] of Object.entries(KEEPSAKES)) {
+    expect(`${k.name}${k.hint}`, id).not.toContain('`');
+    expect(md, id).toContain(`| ${k.name} |`);
+  }
+});

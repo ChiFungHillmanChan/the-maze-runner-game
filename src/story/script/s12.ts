@@ -29,7 +29,7 @@ export const KEEPSAKES: Readonly<Record<EndingId, Keepsake>> = {
   strike: { name: 'A piece of charcoal', hint: "Together, the build can't move you. And they remembered." },
   clear: { name: 'An empty name plate', hint: 'Deleted is deleted. Everyone needs zero shots.' },
   idle: { name: 'An alarm clock', hint: 'Two still minutes and they restart. What would three still days do?' },
-  axed: { name: 'Folder `forgotten_names_final_v3`', hint: 'Nobody watching, nobody making. Watch something with them.' },
+  axed: { name: 'Folder "forgotten_names_final_v3"', hint: 'Nobody watching, nobody making. Watch something with them.' },
   scare: { name: 'A message slip, struck through', hint: "Don't tell them. Show them." },
   dc: { name: 'A small floating piece of wall', hint: 'Two broken minutes is enough to reach the sealed zone.' },
 };
