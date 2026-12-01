@@ -114,6 +114,30 @@ describe("HuskSystem: the run's Husks", () => {
   });
 });
 
+describe('catches toward Stand-In (§7.3)', () => {
+  test("each Husk's catches are its own; the third by the same one is Stand-In, and Remy's name is learned", () => {
+    const r = huskRig();
+    expect(r.sys.caught(0, false)).toBeNull();
+    expect(r.sys.caught(1, false)).toBeNull();
+    expect(r.sys.caught(0, true)).toBeNull();
+    expect([r.sys.catchesBy('ivo'), r.sys.catchesBy('cass'), r.sys.catchesBy('oren')]).toEqual([2, 1, 0]);
+    expect(r.sys.learned).toEqual([]);
+    expect(r.sys.caught(0, true)).toBe('double'); // sprinting or not
+    expect(r.sys.learned).toEqual(['remy']);
+    expect(r.parts.story.husks.catches).toEqual({ ivo: 3, cass: 1 });
+  });
+
+  test("NPC_10's touch at a walk is Stand-In the first time; at a sprint it is one catch; the truck's trap is no Husk's", () => {
+    const r = huskRig();
+    expect(r.sys.caught(9, true)).toBeNull();
+    expect(r.sys.catchesBy('you')).toBe(1);
+    expect(r.sys.caught(null, false)).toBeNull();
+    expect(r.sys.caught(9, false)).toBe('double');
+    expect(r.sys.caught(20, false)).toBeNull(); // a debug Husk: no owner, no tally
+    expect(r.parts.story.husks.catches).toEqual({ you: 2 });
+  });
+});
+
 describe('calling a name (§7.6, §17.8)', () => {
   test('hold Q near a Husk: the ring opens on it and takes the mouse; up picks the oldest; the release calls it right', () => {
     const r = nightRig();

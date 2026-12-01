@@ -8,7 +8,7 @@ import { CALL_LOST, callTarget, ringPick, steer } from '../story/calling';
 import type { DevSave, LogKind } from '../story/devlog';
 import { LINE_SHOW, lineNow, newHuskLines, type LineHusk, type SpokenLine } from '../story/huskLines';
 import { huskName, isNameSource, learnedFlag, ringNames, sourceOwner, type NameSource } from '../story/huskNames';
-import { p6Speed, rollIn } from '../story/huskRun';
+import { catchOutcome, noteCatch, p6Speed, rollIn } from '../story/huskRun';
 import { timesFired } from '../story/patches';
 import { CALLED_REPLY, CALL_NONE, CALL_PROMPT, CALL_PROMPT_TOUCH, NAME_LEARNED, huskScript } from '../story/script/s10';
 import type { StorySave } from '../story/state';
@@ -119,6 +119,28 @@ export class HuskSystem implements RunSystem {
   /** The names the call ring offers now (story/huskNames ringNames). */
   ring(): HuskOwner[] {
     return ringNames(this.book.learned, this.p.people, this.p.story.husks.extra);
+  }
+
+  // ---- catches (§7.3) ----
+
+  /**
+   * A catch by Husk `catcher` (null: the truck's trap, no Husk's): tallied on its owner in the run's Husk block, which a
+   * rollback carries (game/carry DAY1_CARRY), and the ending it is. Stand-In (`double`) for the third catch by the same
+   * Husk, or NPC_10's touch while you are not sprinting, and then Remy's name is learned (S10's Stand-In source); null
+   * for every other catch, a rollback to this morning.
+   */
+  caught(catcher: number | null, sprinting: boolean): 'double' | null {
+    if (catcher === null) return null;
+    const owner = this.ownerOf(catcher);
+    const count = owner ? noteCatch(this.p.story.husks, owner) : 0;
+    const ending = catchOutcome(catcher, sprinting, count);
+    if (ending === 'double') this.learn('remy.standin');
+    return ending;
+  }
+
+  /** How many times `owner`'s Husk has caught you this run (lane 03's dev lines read it). */
+  catchesBy(owner: HuskOwner): number {
+    return this.p.story.husks.catches[owner] ?? 0;
   }
 
   // ---- calling ----

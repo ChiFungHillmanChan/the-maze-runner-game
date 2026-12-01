@@ -1,5 +1,5 @@
 import { BASE_PROPS, BASE_SOLIDS } from '../core/baseLayout';
-import { HUSK_LOOKS, MAX_HUSKS, OWN_HUSK } from '../people/husks';
+import { HUSK_LOOKS, MAX_HUSKS } from '../people/husks';
 import type { Spot } from '../people/places';
 
 // Your own Husk and the twenty-first (spec 7, 10.3; stage 4 Decisions 6 and 7). Pure: which ending a catch is, and
@@ -20,15 +20,6 @@ export const LOOK_PROMPT = 'Look at the one past the light';
 
 /** Metres a spot must stand clear of every solid box in the base. */
 const CLEAR = 0.5;
-
-/**
- * The ending a catch is: Stand-In (`double`) for your own Husk's touch while you are not sprinting; null for every other
- * catch, which is no ending but a rollback to this morning (beta spec §7.1). The beta's own Stand-In rule (the same Husk
- * a third time, S6.3) is the stage that builds it.
- */
-export function catchEnding(catcher: number | null, sprinting: boolean): 'double' | null {
-  return catcher === OWN_HUSK && !sprinting ? 'double' : null;
-}
 
 const FIRE = BASE_PROPS.find((p) => p.id === 'campfire')!;
 

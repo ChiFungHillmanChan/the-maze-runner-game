@@ -42,7 +42,6 @@ import type { PropView, SceneSite, StoryRules } from '../story/beat';
 import { reachedCount, type EndingsBook, type ReachedEnding } from '../story/book';
 import { isBelow } from '../story/burrow';
 import { endingTitle } from '../story/endings';
-import { catchEnding } from '../story/husks';
 import { aimAt, aimRay, GUN_RECOIL } from '../story/gun';
 import { remembers, type BookId, type PinId, type SceneId } from '../story/ids';
 import { catchSite, movieSite } from '../story/movies';
@@ -1121,9 +1120,9 @@ export class Game {
     if (night.airEvent === 'in') this.ui.journal.close(); // no journal from inside the vines, as with a hide by hand
     if (event === 'flush') this.ui.journal.close();
     else if (event === 'caught' && !this.exitWon) {
-      // Your own Husk's touch, let come without a sprint, is Stand-In (beta stage 01: catchEnding); every other catch is
-      // a rollback to this morning.
-      const ending = catchEnding(night.catcher, this.player.noisy);
+      // Stand-In for the same Husk's third catch, or your own Husk's touch let come without a sprint (beta stage 06:
+      // HuskSystem.caught tallies it); every other catch is a rollback to this morning.
+      const ending = this.husks.caught(night.catcher, this.player.noisy);
       if (ending) this.reachEnding(ending, this.catchSpot());
       else this.act({ kind: 'catch' });
     }

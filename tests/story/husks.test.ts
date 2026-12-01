@@ -5,7 +5,7 @@ import { cameFlag } from '../../src/people/lives';
 import { livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
 import type { StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { makeBeats } from '../../src/story/beats/index';
-import { catchEnding, LOOK_PROMPT, TWENTY_FIRST, TWENTY_FIRST_LOOK, TWENTY_FIRST_REACH, twentyFirstSpot } from '../../src/story/husks';
+import { LOOK_PROMPT, TWENTY_FIRST, TWENTY_FIRST_LOOK, TWENTY_FIRST_REACH, twentyFirstSpot } from '../../src/story/husks';
 
 // Stage 4 Task 7: your own Husk's touch (Stand-In since beta stage 01) and the twenty-first.
 
@@ -19,15 +19,6 @@ const bothCame = (): PeopleState => {
   setFlag(p, cameFlag('arlo'), 34);
   return p;
 };
-
-describe('catchEnding (Review Focus 4)', () => {
-  test('your own Husk while you are not sprinting is Stand-In; everything else is no ending (a rollback)', () => {
-    expect(catchEnding(OWN_HUSK, false)).toBe('double');
-    expect(catchEnding(OWN_HUSK, true)).toBeNull();
-    expect(catchEnding(13, false)).toBeNull();
-    expect(catchEnding(null, false)).toBeNull();
-  });
-});
 
 describe('the twenty-first and its spot', () => {
   test("it is Sol's Husk, 5.5 m from the fire, facing it, clear of the base, the same every time", () => {
