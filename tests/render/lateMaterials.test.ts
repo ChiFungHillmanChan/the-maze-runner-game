@@ -33,6 +33,8 @@ test("the cage: the iron is the shut leaves' material, and the timber is made as
   const [wood, iron] = mesh(cage, 'cageCar').material as THREE.MeshStandardMaterial[];
   expect(mesh(cage, 'cageLeaves').visible).toBe(true);
   expect(mesh(cage, 'cageLeaves').material).toBe(iron);
+  expect(mesh(cage, 'cageWheels').material).toBe(iron);
+  expect(mesh(cage, 'cageWheels').visible).toBe(true);
   expect(mesh(cage, 'cageCar').visible).toBe(false);
   expect(mesh(cage, 'cageCrates').material).toBe(wood);
   // The same program as the houses' timber (shown from the start): the same maps, the same switches.

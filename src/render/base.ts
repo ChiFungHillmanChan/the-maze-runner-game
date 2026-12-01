@@ -5,6 +5,7 @@ import { BASE_PROPS, SHELTER_WALL, frontOf, type BaseProp } from '../core/baseLa
 import type { Dir } from '../core/grid';
 import { composeBase, type BaseLook } from './base/compose';
 import { PULLEY_Y } from './base/lift';
+import { LiftWheels } from './base/liftWheels';
 import { OAK, PLANK_BAND, baseMaterials } from './base/materials';
 import { fireFlicker } from './base/pure/flicker';
 import { Solid } from './base/solid';
@@ -554,6 +555,8 @@ export class CageView extends THREE.Group {
   private readonly car: THREE.Mesh;
   private readonly rope: THREE.Mesh;
   private readonly crates: THREE.Mesh;
+  /** The sheave and the winch's drum, turned with the rope: one mesh in the iron. */
+  private readonly wheels: LiftWheels;
   private readonly o = new THREE.Object3D();
   private readonly wood: THREE.MeshStandardMaterial;
   private readonly iron: THREE.MeshStandardMaterial;
@@ -582,7 +585,8 @@ export class CageView extends THREE.Group {
     this.rope.name = 'cageRope';
     this.rope.position.x = ROPE_X;
     this.leaves.castShadow = this.leaves.receiveShadow = true;
-    this.add(this.leaves, this.car, this.rope, this.crates);
+    this.wheels = new LiftWheels(this.iron);
+    this.add(this.leaves, this.car, this.rope, this.crates, this.wheels);
     this.pose(null, false);
     this.leaves.computeBoundingSphere(); // shut, so it holds them however far they open
   }
@@ -635,11 +639,13 @@ export class CageView extends THREE.Group {
     const bottom = this.car.visible ? Math.max(ropeFloor, y + CAR_H) : leavesShut ? LEAF_Y + 0.03 : 0.02;
     this.rope.position.y = bottom;
     this.rope.scale.y = PULLEY_Y - bottom;
+    this.wheels.turn(LEAF_Y - y); // the rope paid out past the car's top stop
   }
 
   /** Frees its geometries and materials. */
   dispose(): void {
     for (const m of [this.leaves, this.car, this.rope, this.crates]) m.geometry.dispose();
+    this.wheels.dispose();
     this.wood.dispose();
     this.iron.dispose();
     (this.rope.material as THREE.Material).dispose();

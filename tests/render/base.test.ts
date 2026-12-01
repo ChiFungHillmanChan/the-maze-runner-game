@@ -362,21 +362,32 @@ describe('the base, built (spec §5.3)', () => {
     v.dispose();
   });
 
-  // Task 14: the cage's materials. Counted before the edit: four meshes (the leaves instanced), the leaves, the car and
-  // the crates casting and taking shadows, the rope neither.
-  test('the cage draws the same four meshes, casting as before, in smooth standard materials', () => {
+  // Task 14: the cage's materials. Part 3 (base detail) adds the turning sheave and drum as one mesh; the rule still pins
+  // every mesh the cage draws and its shadow flags: the leaves (instanced), the car, the crates and the wheels cast and take
+  // shadows, the rope neither.
+  test('the cage draws five meshes, casting as pinned, in smooth standard materials', () => {
     const v = new CageView();
     const all: THREE.Mesh[] = [];
     v.traverse((o) => { if (o instanceof THREE.Mesh) all.push(o); });
-    expect(all.map((m) => m.name).sort()).toEqual(['cageCar', 'cageCrates', 'cageLeaves', 'cageRope']);
+    expect(all.map((m) => m.name).sort()).toEqual(['cageCar', 'cageCrates', 'cageLeaves', 'cageRope', 'cageWheels']);
     const flags = Object.fromEntries(all.map((m) => [m.name, [m.castShadow, m.receiveShadow]]));
-    expect(flags).toEqual({ cageLeaves: [true, true], cageCar: [true, true], cageCrates: [true, true], cageRope: [false, false] });
+    expect(flags).toEqual({ cageLeaves: [true, true], cageCar: [true, true], cageCrates: [true, true], cageWheels: [true, true], cageRope: [false, false] });
     for (const m of all) {
       for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
         expect(mat, m.name).toBeInstanceOf(THREE.MeshStandardMaterial);
         expect((mat as THREE.MeshStandardMaterial).flatShading, m.name).toBe(false);
       }
     }
+    v.dispose();
+  });
+
+  test("the cage's own draw cost: at rest 3 draws and 2 shadow calls, up with its crates 5 and 4", () => {
+    const v = new CageView();
+    const own = (): { draws: number; casting: number } => { const { draws, casting } = drawCost(v); return { draws, casting }; };
+    v.pose(null, false);
+    expect(own()).toEqual({ draws: 3, casting: 2 });
+    v.pose(CONFIG.CAGE.hatch + CONFIG.CAGE.liftSeconds + 1, true);
+    expect(own()).toEqual({ draws: 5, casting: 4 });
     v.dispose();
   });
 
