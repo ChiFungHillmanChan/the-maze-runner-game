@@ -1063,6 +1063,41 @@ describe("the guide's trail and the story's scenes (guide review I1)", () => {
     expect(g.trail.root.visible).toBe(false);
     expect(told.mock.calls).toEqual([[false], [true], [false]]);
   });
+
+  // BG-3: the lantern is the camera's own light, so left burning it travels with a scene's camera and lights whatever
+  // the film looks at (the maker's house cream in one ending and grey in another, a head bleached beside the heart).
+  test('the lantern lights no scene (BG-3): its light is off from a scene\'s first frame to its last, and back as it was on the first frame of play', () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    g.clock.jumpTo(night(2, 30));
+    r.tick();
+    Object.assign(g.view, { placeCamera() {}, dimLights() {} });
+    vi.spyOn(g.cutscene, 'draw').mockImplementation(() => {});
+    const lit = vi.spyOn(g.view, 'setLantern');
+    const last = (): boolean => lit.mock.calls[lit.mock.calls.length - 1][0];
+    g.night.lanternOn = true;
+    r.tick();
+    expect(last()).toBe(true); // in play it burns
+    g.cutscene.play({ id: 'nameFlash' });
+    r.tick();
+    expect(g.cutscene.filming()).toBe(true);
+    expect(last()).toBe(false); // on the scene's first frame
+    let filmed = 0;
+    for (let i = 0; i < 3000 && g.cutscene.filming(); i++, filmed++) {
+      r.tick();
+      if (g.cutscene.filming()) expect(last()).toBe(false);
+    }
+    expect(filmed).toBeGreaterThan(1);
+    expect(g.night.lanternOn).toBe(true); // the player never put it out: only its light was held
+    r.tick();
+    expect(last()).toBe(true); // the first frame of play after it
+    // And a lantern that was out stays out after a scene.
+    g.night.lanternOn = false;
+    g.cutscene.play({ id: 'nameFlash' });
+    for (let i = 0; i < 3000 && (i === 0 || g.cutscene.filming()); i++) r.tick();
+    r.tick();
+    expect(last()).toBe(false);
+  });
 });
 
 describe('the figures under a pause', () => {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, test, vi } from 'vitest';
 import { baseMaterials } from '../../src/render/base/materials';
+import { LINEAR_MEANS } from '../../src/render/gfx/projectUv';
 import { Surfaces } from '../../src/render/gfx/surfaces';
 import { TruckView } from '../../src/render/truck';
 import { drawCost } from './drawCost';
@@ -57,13 +58,49 @@ describe('TruckView (Review Focus 1: Low stays light)', () => {
     }
   });
 
-  test('broken wears wood, stone and the tarp; fixed wears wood, stone and glass', () => {
+  test('broken wears wood and the pale set (her paint, her metal, the tarp): two draws; fixed wears those and glass: three', () => {
     const m = mats();
     const v = new TruckView(m);
     const worn = (): THREE.Material[] => meshesOf(v.body).map((x) => x.material as THREE.Material);
-    expect(new Set(worn())).toEqual(new Set([m.wood, m.stone, m.plaster]));
+    expect(worn()).toHaveLength(2);
+    expect(new Set(worn())).toEqual(new Set([m.wood, m.plaster]));
     v.setLook('fixed');
-    expect(new Set(worn())).toEqual(new Set([m.wood, m.stone, m.glass]));
+    expect(worn()).toHaveLength(3);
+    expect(new Set(worn())).toEqual(new Set([m.wood, m.plaster, m.glass]));
+  });
+
+  test('BG-8: her sage paint shows: her painted body is on the pale set, in its own colours, and nothing painted is left on the timber', () => {
+    // Why she read near black: her paint was a vertex colour over the `timber` set, whose own albedo is a dark brown
+    // (LINEAR_MEANS.timber). Sage times that is under 2 % in every channel: black planks, with none of the green left.
+    const sage = new THREE.Color(0x6f8571), dark = new THREE.Color(0x56685a);
+    const [tr, tg, tb] = LINEAR_MEANS.timber;
+    expect(Math.max(sage.r * tr, sage.g * tg, sage.b * tb)).toBeLessThan(0.02);
+    const m = mats();
+    const v = new TruckView(m);
+    const near = (c: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number, k: THREE.Color): boolean =>
+      Math.abs(c.getX(i) - k.r) + Math.abs(c.getY(i) - k.g) + Math.abs(c.getZ(i) - k.b) < 1e-4;
+    for (const look of ['broken', 'fixed'] as const) {
+      v.setLook(look);
+      const by = (mat: THREE.Material): THREE.Mesh => meshesOf(v.body).find((x) => x.material === mat)!;
+      const pale = by(m.plaster).geometry, wood = by(m.wood).geometry;
+      const pc = pale.getAttribute('color'), pp = pale.getAttribute('position'), wc = wood.getAttribute('color');
+      // Her cab, bonnet and mudguards: a body's worth of sage, from her nose to the back of her cab and up to her roof.
+      const painted = new THREE.Box3(), at = new THREE.Vector3();
+      let sageCount = 0, darkCount = 0;
+      for (let i = 0; i < pc.count; i++) {
+        const isSage = near(pc, i, sage), isDark = near(pc, i, dark);
+        if (isSage) sageCount++;
+        if (isDark) darkCount++;
+        if (isSage || isDark) painted.expandByPoint(at.fromBufferAttribute(pp, i));
+      }
+      expect(sageCount, look).toBeGreaterThan(100);
+      expect(darkCount, look).toBeGreaterThan(50);
+      expect(painted.max.x - painted.min.x, look).toBeGreaterThan(2.2); // across her
+      expect(painted.max.z - painted.min.z, look).toBeGreaterThan(3.5); // along her
+      expect(painted.max.y, look).toBeGreaterThan(2.1); // to her roof
+      for (let i = 0; i < wc.count; i++) expect(near(wc, i, sage) || near(wc, i, dark), `${look}: a painted vertex on the timber`).toBe(false);
+      expect(wc.count, look).toBeGreaterThan(100); // her bed, its rails and her seat are wood still
+    }
   });
 
   test('setLook rebuilds only when the look changes, and disposes the old geometry', () => {

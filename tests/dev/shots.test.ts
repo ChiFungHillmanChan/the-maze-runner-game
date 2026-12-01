@@ -38,9 +38,12 @@ import { BURN_AT, burnStill, burnStillFaces, clearOfHusk } from '../../src/dev/s
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
 import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCarry, woodEye } from '../../src/dev/shots';
 import {
-  BEYOND_VIEWS, PART_BACK, PART_SIDE, ROOT_BACK, ROOT_BACK_OPEN, ROOT_PITCH, SAP_NEAR, SIGHT_FILMS, SIGHT_VIEWS, SLEEPER_BACK, SLEEPER_SHOWN, STAND_NEAR, belowEyes, boxEye,
+  BEYOND_VIEWS, PART_BACK, PART_SIDE, ROOT_BACK, ROOT_BACK_OPEN, ROOT_PITCH, SAP_BACK, SIGHT_FILMS, SIGHT_VIEWS, SLEEPER_BACK, SLEEPER_SHOWN, STAND_NEAR, belowEyes, boxEye,
   partEye, rootEye, sapEye, sightFilm, truckEye, type SightFilm,
 } from '../../src/dev/shots';
+import { LANDING_POINTS, landingEye } from '../../src/dev/shots';
+import { storesAt } from '../../src/game/baseLife';
+import { CageView } from '../../src/render/base';
 import { heartStand } from '../../src/dev/bench';
 import { PROGRAM_CLOSE_UPS, PROGRAM_FOLLOWS, PROGRAM_OWN, PROGRAM_SIGHTS, PROGRAM_STEPS, breakEye, type ProgramStep } from '../../src/dev/shots';
 import { breakable } from '../../src/people/breakables';
@@ -1885,6 +1888,34 @@ describe("the redesign's sights: the new things in the world, each from its own 
   };
   const propOf = (view: SightFilm, id: string): string | undefined => frameOf(view).props.find((p) => p.id === id)?.state;
 
+  test("the stores' landing, at rest and on a wreck day: one eye for both, the landing and the corner its crates are set down in before it", () => {
+    // The two views, among the sights shot before the ending, with the things in the yard and not below.
+    expect(SIGHT_VIEWS).toContain('landing-rest');
+    expect(SIGHT_VIEWS).toContain('landing-wreck');
+    expect(SIGHT_VIEWS.indexOf('landing-wreck')).toBe(SIGHT_VIEWS.indexOf('landing-rest') + 1);
+    expect(SIGHT_VIEWS.indexOf('landing-wreck')).toBeLessThan(SIGHT_VIEWS.indexOf('burrow-start'));
+    // The same hour of the afternoon on two days: one no wreck comes on, one a wreck's stores were set down on that morning.
+    expect(LANDING_POINTS.rest.phase).toBe('day');
+    expect(LANDING_POINTS.wreck).toEqual({ ...LANDING_POINTS.rest, day: LANDING_POINTS.wreck.day });
+    expect(storesAt(LANDING_POINTS.rest)).toBe(false);
+    expect(storesAt(LANDING_POINTS.wreck)).toBe(true);
+    // The eye: in the open yard, 7 to 12 m from the landing, and both the landing and its crates within 35 degrees of where it looks.
+    const eye = landingEye(), hatch = BASE_PROPS.find((p) => p.kind === 'cage')!;
+    for (const prop of BASE_PROPS) expect(distanceToBox(eye, footprint(prop)), `by ${prop.kind}`).toBeGreaterThan(0.6);
+    expect(dist(eye, hatch)).toBeGreaterThan(7);
+    expect(dist(eye, hatch)).toBeLessThan(12);
+    const view = new CageView();
+    view.pose(null, true);
+    view.updateMatrixWorld(true);
+    const crates = new THREE.Box3().setFromObject(view.getObjectByName('cageCrates')!).getCenter(new THREE.Vector3());
+    expect(dist(crates, hatch)).toBeGreaterThan(3); // set down beside it, not on it
+    expect(apart(eye.yaw, yawToward(eye.x, eye.z, hatch.x, hatch.z))).toBeLessThan((35 * Math.PI) / 180);
+    expect(apart(eye.yaw, yawToward(eye.x, eye.z, crates.x, crates.z))).toBeLessThan((35 * Math.PI) / 180);
+    expect(dist(eye, crates)).toBeGreaterThan(3);
+    expect(eye.pitch).toBeLessThan(0); // down on a curb 0.45 m high
+    expect(eye.pitch).toBeGreaterThan(-0.4);
+  });
+
   test("they come last in SHOTS, those beyond the door after the rest: the first block is shot before the ending's views and the second after them", () => {
     expect(SHOTS.slice(-sights())).toEqual([...SIGHT_VIEWS, ...BEYOND_VIEWS]);
     expect(new Set(SHOTS).size).toBe(SHOTS.length);
@@ -2059,12 +2090,12 @@ describe("the redesign's sights: the new things in the world, each from its own 
       expect(p!.eye.pitch, part).toBeLessThan(0);
     }
     expect(partEye(world, new Uint8Array(EDGE_COUNT).fill(1), 'wheel')).toBeNull(); // shut on every side: no view, never a guess
-    // the sap root: close, on the way to it from the spot it is placed from, looking down on it, Sol to its side
-    const sap = sapEye(), from = placeSpot('forestEdge', 0), rootAt = sapSite();
-    expect(dist(sap.eye, rootAt)).toBeCloseTo(SAP_NEAR, 9);
-    expect(dist(sap.eye, rootAt)).toBeLessThan(dist(from, rootAt)); // nearer than the spot: the wood's branches are behind the eye
-    expect(dist(sap.eye, from) + dist(sap.eye, rootAt)).toBeCloseTo(dist(from, rootAt), 9); // on the line between them
-    expect(sap.eye.pitch).toBeLessThan(-0.5);
+    // the sap root: from the 3 m you come to it from, out of the trees it faces, looking down on it, Sol to its side (BG-1)
+    const sap = sapEye(), rootAt = sapSite();
+    expect(SAP_BACK).toBe(3);
+    expect(dist(sap.eye, rootAt)).toBeCloseTo(SAP_BACK, 9);
+    expect({ x: sap.eye.x, z: sap.eye.z }).toEqual({ x: rootAt.x - Math.sin(rootAt.yaw) * SAP_BACK, z: rootAt.z + Math.cos(rootAt.yaw) * SAP_BACK });
+    expect(sap.eye.pitch).toBeLessThan(-0.3);
     expect(apart(sap.eye.yaw, yawToward(sap.eye.x, sap.eye.z, rootAt.x, rootAt.z))).toBeCloseTo(0, 9);
     expect(dist(sap.beside, rootAt)).toBeGreaterThan(1);
     expect(dist(sap.beside, rootAt)).toBeLessThan(dist(sap.eye, rootAt));

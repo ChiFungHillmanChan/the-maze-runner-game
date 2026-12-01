@@ -512,7 +512,7 @@ describe('StoryPropsView', () => {
     const burnt = body(scene, 'root.0');
     expect(burnt).toBe(grown); // the same mesh, its geometry swapped
     expect(above(burnt.geometry, ROOT_STUB)).toBeLessThan(above(grownGeo, ROOT_STUB));
-    expect(above(burnt.geometry, ROOT_STUB)).toBeLessThanOrEqual(10); // the soot alone stands above the stumps
+    expect(above(burnt.geometry, ROOT_STUB)).toBeLessThanOrEqual(42); // the soot alone stands above the stumps
     expect(above(grownGeo, ROOT_STUB)).toBeGreaterThan(200);
     // Charcoal: dark all through.
     const dark = burnt.geometry.getAttribute('color');
@@ -530,6 +530,123 @@ describe('StoryPropsView', () => {
       }
     }
     v.dispose();
+  });
+
+  test('BG-9: a grown root wall is a wall: to over your head its roots stand shoulder to shoulder, with no gap you would think to walk through', () => {
+    // It was twelve strands 6 to 16 cm thick across 3 m: reeds, with the stone showing between them in gaps half a metre wide.
+    const HALF = 1.3; // the patch is 3 m along the face; its roots close it to within 20 cm of each end
+    /** The stretches of the line at height `y` that the wall's triangles cover, seen square on (its x along the face). */
+    const covered = (g: THREE.BufferGeometry, y: number): [number, number][] => {
+      const pos = g.getAttribute('position'), runs: [number, number][] = [];
+      for (let i = 0; i < pos.count; i += 3) {
+        const xs: number[] = [];
+        for (let k = 0; k < 3; k++) {
+          const a = i + k, b = i + ((k + 1) % 3), ya = pos.getY(a), yb = pos.getY(b);
+          if ((ya - y) * (yb - y) > 0 || ya === yb) continue;
+          xs.push(pos.getX(a) + ((y - ya) / (yb - ya)) * (pos.getX(b) - pos.getX(a)));
+        }
+        if (xs.length >= 2) runs.push([Math.min(...xs), Math.max(...xs)]);
+      }
+      return runs.sort((p, q) => p[0] - q[0]);
+    };
+    /** The widest bare stretch of that line within HALF of the patch's middle, and the share of it that is covered. */
+    const bare = (g: THREE.BufferGeometry, y: number): { gap: number; share: number } => {
+      let at = -HALF, gap = 0, open = 0;
+      for (const [x0, x1] of covered(g, y)) {
+        if (x0 > at) { gap = Math.max(gap, Math.min(x0, HALF) - at); open += Math.max(0, Math.min(x0, HALF) - at); }
+        at = Math.max(at, x1);
+        if (at >= HALF) break;
+      }
+      if (at < HALF) { gap = Math.max(gap, HALF - at); open += HALF - at; }
+      return { gap, share: 1 - open / (2 * HALF) };
+    };
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    v.apply(['root.0', 'root.1', 'root.2', 'root.3'].map((key, i) => roots(key, 'grown', i * 8)));
+    for (const key of ['root.0', 'root.1', 'root.2', 'root.3']) {
+      const g = body(scene, key).geometry;
+      for (let y = 0.2; y <= 2.41; y += 0.1) {
+        const { gap, share } = bare(g, y);
+        expect(gap, `${key}: the widest gap at ${y.toFixed(1)} m`).toBeLessThan(0.2); // narrower than a shoulder, by half
+        expect(share, `${key}: covered at ${y.toFixed(1)} m`).toBeGreaterThan(0.85);
+      }
+      // Higher it thins out to its tips, as roots do: at 4.5 m most of the face is bare stone again.
+      expect(bare(g, 3.2).share, key).toBeGreaterThan(0.5);
+      expect(bare(g, 4.5).share, key).toBeLessThan(0.6);
+      // Still one draw's worth: no more triangles than the twelve strands had.
+      expect(g.getAttribute('position').count / 3, key).toBeLessThanOrEqual(360);
+    }
+    v.dispose();
+  });
+
+  test("BG-5: a burnt wall's soot is a stain on the stone, not a hole in it: a soot colour off black, thick at its heart and thinned to nothing at its edge", () => {
+    // It was a flat ten-sided patch of 0x221e1b on the opaque material: in the lantern's light a hard-edged black shape.
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    v.apply([roots('root.0', 'grown')]);
+    const mesh = body(scene, 'root.0'), plain = mesh.material as THREE.MeshStandardMaterial;
+    expect(plain.transparent).toBe(false);
+    v.apply([roots('root.0', 'burnt')]);
+    const g = mesh.geometry, pos = g.getAttribute('position'), nrm = g.getAttribute('normal'), col = g.getAttribute('color');
+    expect(col.itemSize).toBe(4); // each vertex carries how thick the soot is there
+    // The soot's vertices: flat on the face, 2 cm proud of it. Everything else is a stump, and whole.
+    const soot: number[] = [];
+    for (let i = 0; i < pos.count; i++) {
+      if (Math.abs(pos.getZ(i) - 0.02) < 1e-6 && nrm.getZ(i) === 1) soot.push(i);
+      else expect(col.getW(i), `stump vertex ${i}`).toBe(1);
+    }
+    expect(soot.length).toBe(42 * 3); // a heart, a body ring and an outline of 14: 42 triangles in the wall's one draw
+    const want = new THREE.Color(0x403932);
+    let thick = 0, lowest = 1;
+    const edge = new Map<string, number>(); // how many of the soot's triangles each of its edges is in
+    const keyOf = (i: number) => `${pos.getX(i).toFixed(4)},${pos.getY(i).toFixed(4)}`;
+    for (let t = 0; t < soot.length; t += 3) {
+      for (let k = 0; k < 3; k++) {
+        const i = soot[t + k], j = soot[t + ((k + 1) % 3)];
+        expect([col.getX(i), col.getY(i), col.getZ(i)].map((c) => +c.toFixed(5))).toEqual([want.r, want.g, want.b].map((c) => +c.toFixed(5)));
+        thick = Math.max(thick, col.getW(i));
+        lowest = Math.min(lowest, col.getW(i));
+        const e = [keyOf(i), keyOf(j)].sort().join('|');
+        edge.set(e, (edge.get(e) ?? 0) + 1);
+      }
+    }
+    // Off black: 0x221e1b was 0.014 in linear light. Still dark, as soot is.
+    const lum = 0.2126 * want.r + 0.7152 * want.g + 0.0722 * want.b;
+    expect(lum).toBeGreaterThan(0.035);
+    expect(lum).toBeLessThan(0.08);
+    expect(thick).toBeGreaterThanOrEqual(0.8); // thick at its heart
+    expect(thick).toBeLessThan(1); // never a solid lid: the stone's joints show through it, faintly
+    expect(lowest).toBe(0);
+    // Every vertex of its outline is thinned to nothing, so it has no edge to see; nothing inside it is.
+    const outline = new Set<string>();
+    for (const [e, n] of edge) if (n === 1) for (const k of e.split('|')) outline.add(k);
+    expect(outline.size).toBe(14);
+    let inside = 0;
+    for (const i of soot) {
+      if (outline.has(keyOf(i))) expect(col.getW(i), keyOf(i)).toBe(0);
+      else { inside++; expect(col.getW(i), keyOf(i)).toBeGreaterThanOrEqual(0.6); }
+    }
+    expect(inside).toBeGreaterThan(0);
+    // Burnt, the wall wears the plain material's blended twin: one mesh and one pass still, lit as the stone is.
+    const m = mesh.material as THREE.MeshStandardMaterial;
+    expect(m).not.toBe(plain);
+    expect([m.transparent, m.forceSinglePass, m.depthWrite, m.vertexColors, m.side, m.roughness]).toEqual([true, true, true, true, THREE.DoubleSide, plain.roughness]);
+    expect(mesh.castShadow).toBe(false);
+    // Its program is built with the run's: a hidden twin with the same kind of colours wears it from the start.
+    const fresh = new THREE.Scene(), v2 = new StoryPropsView(fresh);
+    const twin = fresh.getObjectByName('storySootWarm') as THREE.Mesh;
+    expect(twin).toBeDefined();
+    expect(twin.visible).toBe(false);
+    expect(twin.geometry.getAttribute('color').itemSize).toBe(4);
+    v2.apply([roots('root.0', 'burnt')]);
+    expect(twin.material).toBe(body(fresh, 'root.0').material);
+    // Grown again (a new run), it is the plain material's once more.
+    v.apply([roots('root.0', 'grown')]);
+    expect(mesh.material).toBe(plain);
+    expect(mesh.geometry.getAttribute('color').itemSize).toBe(3);
+    v.dispose();
+    v2.dispose();
+    expect(fresh.getObjectByName('storySootWarm')).toBeUndefined();
   });
 
   test("stage 6: the box is 0.8 by 0.5 by 0.5 m, two meshes, and 'open' turns its lid 100 degrees back about its hinge", () => {
@@ -610,13 +727,21 @@ describe('StoryPropsView', () => {
     const parts = partsMaterial();
     const shown = meshes(scene).filter((m) => m.name === 'story-roots' || m.name.startsWith('story-box'));
     expect(shown).toHaveLength(6);
+    // A burnt wall's soot is blended (BG-5): the plain material's twin, whose own program a hidden twin in the scene
+    // from the start built (storySootWarm), with RGBA colours as a burnt wall's are.
+    const warm = scene.getObjectByName('storySootWarm') as THREE.Mesh;
+    let blended = 0;
     for (const m of shown) {
       const mat = m.material as THREE.MeshStandardMaterial;
       expect(mat).toBeInstanceOf(THREE.MeshStandardMaterial);
+      const burnt = mat === warm.material;
+      if (burnt) blended++;
+      expect(m.geometry.getAttribute('color').itemSize, m.name).toBe(burnt ? 4 : 3);
       for (const k of ['vertexColors', 'flatShading', 'side', 'transparent', 'alphaTest', 'fog', 'map', 'normalMap', 'roughnessMap', 'emissiveMap', 'metalnessMap', 'alphaMap', 'aoMap'] as const) {
-        expect(mat[k], `${m.name} ${k}`).toBe(parts[k]);
+        expect(mat[k], `${m.name} ${k}`).toBe(burnt && k === 'transparent' ? true : parts[k]);
       }
     }
+    expect(blended).toBe(2); // the two burnt walls of the four
     // The roots lie flat on the face: they cast no shadow (no shadow draw); the box does.
     for (const m of shown) expect(m.castShadow, m.name).toBe(m.name !== 'story-roots');
     v.dispose();
