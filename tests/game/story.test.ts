@@ -32,7 +32,7 @@ import { applyTrust, hasFlag, livePeople, newPeople, setFlag, type PeopleState }
 import { wreckArrive } from '../../src/people/wrecks';
 import type { TalkView } from '../../src/people/talk';
 import type { ExitProp } from '../../src/render/props';
-import { TWENTY_FIRST } from '../../src/story/husks';
+import { TWENTY_FIRST, TWENTY_FIRST_LOOK } from '../../src/story/husks';
 import type { Beat, HuskView, PropView, StageCall, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { makeAct1Beats } from '../../src/story/beats/act1';
 import { makeFireBeats } from '../../src/story/beats/fire';
@@ -1560,12 +1560,11 @@ test("the twenty-first (stage 4, Task 8): a beat's husk21 prop stands Sol's Husk
   const r = rig({ beats: [beat] });
   r.step();
   r.system.draw();
-  expect(r.night.stand).toHaveBeenLastCalledWith(TWENTY_FIRST, spot);
-  expect(TWENTY_FIRST).toBe(13);
+  expect(r.night.stand).toHaveBeenLastCalledWith(TWENTY_FIRST, spot, TWENTY_FIRST_LOOK); // in Sol's look
   shown = false;
   r.step();
   r.system.draw();
-  expect(r.night.stand).toHaveBeenLastCalledWith(13, null);
+  expect(r.night.stand).toHaveBeenLastCalledWith(TWENTY_FIRST, null);
   // The sink is sent once: the exit's twenty (stage 6) stand Sol's Husk under the same id, and a draw with no husk21 leaves it.
   const calls = vi.mocked(r.night.stand).mock.calls.length;
   r.step();

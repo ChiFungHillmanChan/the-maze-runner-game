@@ -14,7 +14,7 @@ import type { RunWalls } from '../core/shiftWalls';
 import { wallsAt } from '../core/timeline';
 import type { World } from '../core/world';
 import type { HuskStand, HuskView } from '../story/beat';
-import { ALL_HUSKS, HUSK_COUNT, huskHomes, huskLook } from '../people/husks';
+import { ALL_HUSKS, MAX_HUSKS, huskHomes, huskLook, type HuskLook } from '../people/husks';
 import { HuskPool, animateHusk, type HuskMesh } from '../render/husk';
 import { resolveCircle, type BoxSource } from './collision';
 import type { PlayerState } from './player';
@@ -22,12 +22,12 @@ import type { PlayerState } from './player';
 // The night: the Husks out in the maze, the player hiding from them, and the lantern. Game wires this in (R11).
 
 /**
- * Husk figures in the scene at all times: one for each of the people's twenty Husks (HUSK_COUNT), plus two for debug H
- * (ruling R12). The stood figures (the twenty-first's, and the exit's twenty at once: stand, standAll) draw on the same
- * pool, so the exit makes no Husk mesh of its own. Their lights are a separate pool of the run's huskLights,
- * CONFIG.HUSKS.lights at most (ruling R7).
+ * Husk figures in the scene at all times: one for each Husk a run can have (MAX_HUSKS: the ten, and the people cut this
+ * run; beta stage 06), plus two for debug H (ruling R12). The stood figures (the twenty-first's, and the old exit's twenty
+ * at once: stand, standAll) draw on the same pool, so the exit makes no Husk mesh of its own. Their lights are a separate
+ * pool of the run's huskLights, CONFIG.HUSKS.lights at most (ruling R7).
  */
-export const HUSK_POOL = HUSK_COUNT + 2;
+export const HUSK_POOL = MAX_HUSKS + 2;
 /**
  * The hunt (stage 4, decision 4): every `every` s, while the player is out of the Yard and not hidden, the nearest awake
  * patrolling Husk within `reach` m (activeRadius cells) is drawn to the player's cell.
@@ -45,7 +45,7 @@ const LURE_DEAF: ReadonlySet<Husk['mode']> = new Set(['chase', 'flush', 'stunned
 const HOMES = new WeakMap<World, readonly number[]>();
 
 /**
- * A night's Husks: the people's twenty (or the `ids` given, the ones whose person has come), each out of its own home
+ * A night's Husks: the ten (or the `ids` given: the ten and the people cut this run), each out of its own home
  * burrow (huskHomes), the same on every night. The rest of the world's burrows stand empty.
  */
 export function spawnHusks(world: World, _night: number, ids: readonly number[] = ALL_HUSKS): Husk[] {
@@ -106,6 +106,11 @@ export class NightFlow {
    * your own Husk's touch (ending 11) from any other catch.
    */
   catcher: number | null = null;
+  /**
+   * Husk `id`'s look: its owner's rag and size (people/husks huskLook). The run's Husk system (beta stage 06) gives one
+   * that knows the people cut this run (NPC_11+).
+   */
+  lookOf: (id: number) => HuskLook = (id) => huskLook(id);
   /** Heard when a Husk is hurt: hit by the fire's swing (repel) or held for the trap's burn (burnHusk). The dev log's (P6). */
   onHurt: ((id: number, how: 'hit' | 'burn') => void) | null = null;
   /** What the Husks were told about the player on the last step. */
@@ -132,8 +137,8 @@ export class NightFlow {
   private readonly viewList: HuskView[] = [];
   /** The clock day whose night's Husks have been spawned; 0 before the first. */
   private spawnedFor = 0;
-  /** Debug H's next id: from HUSK_COUNT on, so a debug Husk never wears an owner's. */
-  private nextId = HUSK_COUNT;
+  /** Debug H's next id: from MAX_HUSKS on, so a debug Husk never wears an owner's. */
+  private nextId = MAX_HUSKS;
   /** Seconds to the hunt's next draw (HUNT): HUNT.every at each spawn, run down in step. */
   private huntIn: number = HUNT.every;
   /**
@@ -160,7 +165,7 @@ export class NightFlow {
    * `run` is the run's own walls (the live RunState, read at each night's spawn), so the Husks' walls match the run's.
    * `huskLights` is how many pooled lights the Husks get: the graphics values' at the run's build, fixed for the run, since
    * a change in the light count would rebuild every lit program in play. `out` gives the Husks that rise on a day's night
-   * (huskIdsOut on the people block): all twenty unless told.
+   * (huskIdsOut on the people block): the ten unless told.
    */
   constructor(
     private readonly world: World, parent: Object3D, private readonly veil: Object3D,
@@ -518,7 +523,7 @@ export class NightFlow {
    * steps, never catches and is not in `views()` or `active`. The same `at` again changes nothing; a new one moves it.
    * clear() and dawn() leave it. Nothing happens when the pool has no figure free.
    */
-  stand(id: number, at: { x: number; z: number; yaw: number } | null): void {
+  stand(id: number, at: { x: number; z: number; yaw: number } | null, look?: HuskLook): void {
     const s = this.stood.get(id);
     if (!at) {
       if (!s) return;
@@ -534,7 +539,7 @@ export class NightFlow {
     husk.x = at.x;
     husk.z = at.z;
     husk.heading = at.yaw; // a Husk's heading is a yaw: forward (sin, −cos)
-    mesh.wear(huskLook(id));
+    mesh.wear(look ?? this.lookOf(id));
     mesh.emerge(husk);
     animateHusk(mesh, husk, CONFIG.HUSK.emerge); // already risen: its rise played through at once
     this.stood.set(id, { mesh, husk, x: at.x, z: at.z, yaw: at.yaw });
@@ -542,11 +547,12 @@ export class NightFlow {
 
   /**
    * The exit's twenty (stage 6): every Husk in `list` stood where it says (stand), and every stood one not in it sinking
-   * away. standAll([]) sinks them all. The twenty are the pool's own figures (HUSK_POOL): no new figure is made.
+   * away. standAll([]) sinks them all. The twenty are the pool's own figures (HUSK_POOL): no new figure is made. `look`
+   * dresses each (the old exit's stand numbers its own figures: story/exitStand standLook); by default lookOf.
    */
-  standAll(list: readonly HuskStand[]): void {
+  standAll(list: readonly HuskStand[], look?: (id: number) => HuskLook): void {
     for (const id of [...this.stood.keys()]) if (!list.some((h) => h.id === id)) this.stand(id, null);
-    for (const h of list) this.stand(h.id, h);
+    for (const h of list) this.stand(h.id, h, look?.(h.id));
     this.storyStand = list.length > 0;
   }
 
@@ -600,7 +606,7 @@ export class NightFlow {
     this.setWalls(wallsAt(this.world, tp, this.run));
     const husks = spawnHusks(this.world, tp.day, this.out(tp.day));
     for (const h of husks) if (this.add(h)) this.risen.push({ x: h.x, z: h.z });
-    this.nextId = HUSK_COUNT;
+    this.nextId = MAX_HUSKS;
   }
 
   /** Sinking figures (dawn's, or a stand let go of) animate on; each goes back to the pool once it is under. */
@@ -628,7 +634,7 @@ export class NightFlow {
   private add(h: Husk): boolean {
     const m = this.pool.acquire();
     if (!m) return false;
-    m.wear(huskLook(h.id));
+    m.wear(this.lookOf(h.id));
     m.emerge(h);
     this.husks.push(h);
     this.meshes.push(m);

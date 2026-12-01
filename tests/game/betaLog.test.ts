@@ -153,7 +153,7 @@ describe('what it is told', () => {
     const s = stand();
     s.log.caught(3);
     s.log.caught(null);
-    s.log.hurt(0, 'hit');
+    s.log.hurt(9, 'hit'); // NPC_10: yours
     s.log.hurt(5, 'burn');
     s.log.broken({ kind: 'house', id: 'door.hut3', owners: ['rook'] } as unknown as Breakable, 'axe' as never);
     s.log.broken({ kind: 'fence', id: 'pen.west', owners: ['bram'] } as unknown as Breakable, 'axe' as never);

@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import { BASE_PROPS, BASE_SOLIDS } from '../../src/core/baseLayout';
-import { OWN_HUSK } from '../../src/people/husks';
+import { HUSK_LOOKS, MAX_HUSKS, OWN_HUSK } from '../../src/people/husks';
 import { cameFlag } from '../../src/people/lives';
 import { livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
 import type { StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { makeBeats } from '../../src/story/beats/index';
-import { catchEnding, LOOK_PROMPT, TWENTY_FIRST, TWENTY_FIRST_REACH, twentyFirstSpot } from '../../src/story/husks';
+import { catchEnding, LOOK_PROMPT, TWENTY_FIRST, TWENTY_FIRST_LOOK, TWENTY_FIRST_REACH, twentyFirstSpot } from '../../src/story/husks';
 
 // Stage 4 Task 7: your own Husk's touch (Stand-In since beta stage 01) and the twenty-first.
 
@@ -31,7 +31,8 @@ describe('catchEnding (Review Focus 4)', () => {
 
 describe('the twenty-first and its spot', () => {
   test("it is Sol's Husk, 5.5 m from the fire, facing it, clear of the base, the same every time", () => {
-    expect(TWENTY_FIRST).toBe(13);
+    expect(TWENTY_FIRST).toBe(MAX_HUSKS + 1); // no Husk of a run's, nor debug H's first
+    expect(TWENTY_FIRST_LOOK).toBe(HUSK_LOOKS.sol);
     const s = twentyFirstSpot();
     expect(Math.abs(Math.hypot(s.x - FIRE.x, s.z - FIRE.z) - 5.5)).toBeLessThanOrEqual(0.01);
     const fx = Math.sin(s.yaw), fz = -Math.cos(s.yaw);

@@ -22,6 +22,7 @@ const full = (): StorySave => ({
   test: 4,
   idles: 2,
   opener: 'crash',
+  husks: { extra: ['pell', 'kit'], catches: { you: 1, fen: 2 } },
 });
 
 describe('readStory', () => {

@@ -530,7 +530,7 @@ export class Game {
       // The Husks' lights are counted once, here: the values' huskLights at the build (Low's 3), fixed for the run. A
       // night's Husks are those whose people have come by then (stage 4: 18, then 19, then 20).
       this.night = new NightFlow(
-        this.world, this.view.scene, veil, this.run, this.opts.graphics.effective().huskLights, (day) => huskIdsOut(this.people, day),
+        this.world, this.view.scene, veil, this.run, this.opts.graphics.effective().huskLights, (day) => huskIdsOut(this.people, day, this.story.husks.extra),
       );
       // The glow's green bodies (spec 7.2): in the scene beside the night's figures from the first compile, hidden until a glow.
       const glowLayer = new HuskGlowLayer(HUSK_POOL);

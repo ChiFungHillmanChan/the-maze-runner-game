@@ -64,7 +64,7 @@ import { standLayout } from '../../src/story/exitStand';
 import { MEMORY_PEOPLE } from '../../src/story/ids';
 import { rootWalls } from '../../src/story/rootWalls';
 import { partCell } from '../../src/story/truck';
-import { ALL_HUSKS } from '../../src/people/husks';
+import { STAND_HUSKS as ALL_HUSKS } from '../../src/story/exitStand';
 import { THIRD_NOT_ASKED, TP_ORBIT_YAW, TP_VIEWS, TP_WALL_BACK, holdOrbit, skip, thirdOnly, viewRequested, wallStand } from '../../src/dev/shots';
 import { ARM, ChaseRig } from '../../src/game/chase';
 import { VIEW_FOV } from '../../src/render/scene';
@@ -1764,7 +1764,7 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
     expect(view).toContain("if (game.breaks.ram(at.x, at.z, RAM_RADIUS).length === 0) throw new Error(");
     expect(view.indexOf('Object.assign(flags, before);')).toBeLessThan(view.indexOf('game.breaks.onDawn(game.clock.timePoint().day);')); // the flags back first: nothing is left for Ewan to mend
     const shot = text.slice(text.indexOf('function standShot('), text.indexOf('function views('));
-    expect(shot).toContain('game.night.stand(huskOf(who.id), null);'); // Game's huskDown
+    expect(shot).toContain('game.night.stand(standHuskOf(who.id), null);'); // Game's huskDown
     expect(shot).toContain('walkOutRoute(game.world.exit, who)');
     expect(shot).toContain("motion: 'walk'");
   });
@@ -2189,7 +2189,7 @@ describe("the redesign's sights: the new things in the world, each from its own 
     expect(below.indexOf('await goBelow(game);')).toBeGreaterThan(-1);
     expect(below.indexOf('game.night.lanternOn = true;')).toBeGreaterThan(below.indexOf('await goBelow(game);')); // lit once below: above, by day, it may not burn
     const stand = text.slice(text.indexOf('const exitStandView = '), text.indexOf('function views('));
-    expect(stand.indexOf('await release();')).toBeLessThan(stand.indexOf('game.night.standAll(layout.husks);')); // the ending's light and door first
+    expect(stand.indexOf('await release();')).toBeLessThan(stand.indexOf('game.night.standAll(layout.husks, standLook);')); // the ending's light and door first
     expect(stand).toContain('if (game.night.standingCount !== layout.husks.length) throw new Error('); // fewer than twenty is no picture of the stand
     // a movie the run plays with the player below is gone down for first: the cave is the burrow beat's, not the movie's
     const film = text.slice(text.indexOf('const filmed = '), text.indexOf('const rootsView = '));
@@ -2197,7 +2197,7 @@ describe("the redesign's sights: the new things in the world, each from its own 
     expect(film.indexOf('if (below) await goBelow(game);')).toBeGreaterThan(-1);
     expect(film.indexOf('if (below) await goBelow(game);')).toBeLessThan(film.indexOf('release = await filmScene(game, film.call, film.at);'));
     expect(film).toContain('await upAgain(game);');
-    expect(stand).toContain('standLayout(game.world.exit, game.seed, ALL_HUSKS, [])');
+    expect(stand).toContain('standLayout(game.world.exit, game.seed, STAND_HUSKS, [])');
     // the glow keeps the night's own Husks out (jump's `own`) and holds the clock in the glow
     const glow = text.slice(text.indexOf('const glowView = '), text.indexOf('const belowView = '));
     expect(glow).toContain('game.timeScale = 0;');

@@ -7,7 +7,7 @@ import type { TimePoint } from '../core/clock';
 import type { PieceStamps } from '../audio/musicLoader';
 import type { Game } from '../game/Game';
 import { continueTime } from '../game/runFlow';
-import { ALL_HUSKS, HUSK_COUNT } from '../people/husks';
+import { HUSK_COUNT, MAX_HUSKS } from '../people/husks';
 import type { Spot } from '../people/places';
 import { SINK_SECONDS } from '../render/husk';
 import { HERD_NAME } from '../render/husk/herd';
@@ -19,7 +19,7 @@ import { socketSite } from '../story/beats/fire';
 import { WATCHERS } from '../story/beats/opening';
 import { boxSite } from '../story/box';
 import type { StagePose } from '../story/director';
-import { STAND, exitSites, standLayout, walkOutRoute, type StandLayout } from '../story/exitStand';
+import { STAND, STAND_HUSKS, exitSites, standLayout, standLook, walkOutRoute, type StandLayout } from '../story/exitStand';
 import { F, MEMORY_PEOPLE, mission, type SceneId } from '../story/ids';
 import { movieSite } from '../story/oldMovies';
 import { completeMission } from '../story/missions';
@@ -621,8 +621,8 @@ export function huskWavePhase(): Phase {
 
 /** The most frames maze-night-own waits for the night's own spawn to come before it times what it has. */
 const SPAWN_FRAMES = 60;
-/** One of the people's Husks (the night's own spawn), not a debug Husk (whose ids start at HUSK_COUNT). */
-const owned = (h: { id: number }): boolean => h.id < HUSK_COUNT;
+/** One of the night's own Husks, not a debug Husk (whose ids start at MAX_HUSKS). */
+const owned = (h: { id: number }): boolean => h.id < MAX_HUSKS;
 
 /**
  * maze-night-own (Task 9's night-90, named maze-night90 until the night came to hold the twenty people's Husks and not
@@ -846,7 +846,7 @@ export function exitStandPhase(next: () => Promise<number> = nextFrame): Phase {
     note: () => `standing=${stood} walking=${crowd.length}`,
     verdict: () => ({
       line: `the twenty stood beyond the open door, in the ending's light; ${STAND_CROWD}`,
-      voided: stood === `${HUSK_COUNT}/${HUSK_COUNT}` ? null : `standing ${stood}`,
+      voided: stood === `${STAND_HUSKS.length}/${STAND_HUSKS.length}` ? null : `standing ${stood}`,
     }),
     async set(game) {
       stood = 'pending';
@@ -854,18 +854,18 @@ export function exitStandPhase(next: () => Promise<number> = nextFrame): Phase {
       game.night.god = true;
       const exit = game.view.scene.getObjectByName('exit') as ExitProp | undefined;
       if (typeof exit?.setOpen === 'function') exit.setOpen(1); // down already, by the ending's film: said again for a film that failed
-      const layout = standLayout(game.world.exit, game.seed, ALL_HUSKS, MEMORY_PEOPLE);
+      const layout = standLayout(game.world.exit, game.seed, STAND_HUSKS, MEMORY_PEOPLE);
       yaw = layout.you.yaw;
       at(game, layout.you.x, layout.you.z, yaw, 0);
       for (let i = 0; i < CLEAR_FRAMES; i++) await next(); // the night's own rise at the first step after the jump, if they have not this day
       game.night.clear();
-      game.night.standAll(layout.husks);
+      game.night.standAll(layout.husks, standLook);
       // A figure the pool has not back yet stands as soon as it has: one a film let go that is still sinking (a film
       // that failed part-way may leave some). Asked again each frame, for no longer than a sink takes.
-      if (game.night.standingCount < HUSK_COUNT) {
-        for (let now = await next(), until = now + SUNK_MS; now < until && game.night.standingCount < HUSK_COUNT; now = await next()) game.night.standAll(layout.husks);
+      if (game.night.standingCount < STAND_HUSKS.length) {
+        for (let now = await next(), until = now + SUNK_MS; now < until && game.night.standingCount < STAND_HUSKS.length; now = await next()) game.night.standAll(layout.husks, standLook);
       }
-      stood = `${game.night.standingCount}/${HUSK_COUNT}`;
+      stood = `${game.night.standingCount}/${STAND_HUSKS.length}`;
       crowd = layout.people.map((p) => ({
         way: Float64Array.from(walkOutRoute(game.world.exit, p).flatMap((q) => [q.x, q.z])),
         pose: { id: p.id, x: p.x, z: p.z, yaw: p.yaw, motion: 'walk' },
@@ -939,11 +939,11 @@ function filmSet(world: Game['world'], seed: number, id: StoryFilm): FilmSet {
     }
     case 'ending': {
       const site = exitSites(world.exit), centre = cellCenter(world.exit.cell);
-      const { husks } = standLayout(world.exit, seed, ALL_HUSKS, []);
+      const { husks } = standLayout(world.exit, seed, STAND_HUSKS, []);
       return { tp: NIGHTFALL, call: { id, site }, stand: { x: centre.x, z: centre.z, yaw: site.exit!.yaw }, door: true, husks };
     }
     case 'end8':
-      return { tp: NIGHTFALL, call: { id, site: movieSite(8, world, undefined, ALL_OUT) }, stand: standLayout(world.exit, seed, ALL_HUSKS, []).you, door: true };
+      return { tp: NIGHTFALL, call: { id, site: movieSite(8, world, undefined, ALL_OUT) }, stand: standLayout(world.exit, seed, STAND_HUSKS, []).you, door: true };
   }
 }
 
@@ -975,7 +975,7 @@ async function setUp(game: Game, set: FilmSet): Promise<void> {
     exit.setOpen(1);
   }
   const up = game.night.standingCount;
-  game.night.standAll(set.husks ?? []);
+  game.night.standAll(set.husks ?? [], standLook);
   if (game.night.standingCount < up) for (let now = await nextFrame(), until = now + SUNK_MS; now < until; ) now = await nextFrame();
 }
 

@@ -4,6 +4,7 @@ import { hasFlag, isWhole, LAST_DAY, setFlag, type PeopleSave } from '../people/
 import type { RunnerSave } from '../people/runner';
 import { MAX_TEST } from './book';
 import { BOOK_IDS, F, mission, outcomeFlag, readPinId, type BookId, type PinId } from './ids';
+import { copyHuskRun, newHuskRun, readHuskRun, type HuskRun } from './huskRun';
 import { cleanName } from './names';
 
 // What the story keeps in a save: the types, the blank one, a lenient read, a copy, and the marks an older save is given.
@@ -42,12 +43,14 @@ export interface StorySave {
    * Back to day 1 or a Reinstall hands on), null for none. The waking's beat says it and clears it.
    */
   opener: BookId | null;
+  /** The run's Husks (beta stage 06, story/huskRun): the people cut this run (NPC_11+) and each Husk's catches. */
+  husks: HuskRun;
 }
 
 export function newStory(): StorySave {
   return {
     name: null, gateBlocks: 0, rescue: null, trap: null, core: null, items: { traps: 0, swings: 0 }, final: null, pin: null,
-    outRow: 0, tube: null, test: 0, idles: 0, opener: null,
+    outRow: 0, tube: null, test: 0, idles: 0, opener: null, husks: newHuskRun(),
   };
 }
 
@@ -132,6 +135,7 @@ export function readStory(raw: unknown): StorySave {
   out.test = count(raw.test, MAX_TEST);
   out.idles = count(raw.idles, MAX_IDLES);
   out.opener = (BOOK_IDS as readonly unknown[]).includes(raw.opener) ? (raw.opener as BookId) : null;
+  out.husks = readHuskRun(raw.husks);
   return out;
 }
 
@@ -151,6 +155,7 @@ export function copyStory(s: StorySave): StorySave {
     test: s.test,
     idles: s.idles,
     opener: s.opener,
+    husks: copyHuskRun(s.husks),
   };
 }
 

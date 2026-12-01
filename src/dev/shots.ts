@@ -20,7 +20,6 @@ import { breakable, burntFlag } from '../people/breakables';
 import { CAST, type NpcId } from '../people/cast';
 import { stationSpot, type StationId } from '../people/duties';
 import { COURSE } from '../people/runnerPlaces';
-import { ALL_HUSKS, huskOf } from '../people/husks';
 import { absentAt } from '../people/lives';
 import { placeSpot, type Spot } from '../people/places';
 import { PeopleSim } from '../people/sim';
@@ -52,7 +51,7 @@ import { SCENES, sceneFor } from '../story/scenes';
 import { insideGate, nearestGate, rescueSite, trapCellOk } from '../story/sites';
 import { GATE_NAMES } from '../story/targets';
 import { cacheSpot } from '../story/beats/rescue';
-import { exitSites, standLayout, walkOutRoute } from '../story/exitStand';
+import { STAND_HUSKS, exitSites, standHuskOf, standLayout, standLook, walkOutRoute } from '../story/exitStand';
 import { partCell, type PartId } from '../story/truck';
 import { socketSite, trapSpot } from '../story/beats/fire';
 import { placeShare } from '../render/maze/pure/shade';
@@ -3179,7 +3178,7 @@ export function sightFilm(view: SightFilm, world: World, seed: number): { call: 
     case 'end7': // burrow.ts's shootHeart
       return { call: { id, site: movieSite(7, world, deep) }, at, tp: NIGHT_POINT, stand: heartStand(), door: false };
     case 'end8': // the stand's end (exit.ts), everyone out
-      return { call: { id, site: movieSite(8, world, undefined, ALL_OUT) }, at, tp: AFTERNOON_POINT, stand: standLayout(world.exit, seed, ALL_HUSKS, []).you, door: true };
+      return { call: { id, site: movieSite(8, world, undefined, ALL_OUT) }, at, tp: AFTERNOON_POINT, stand: standLayout(world.exit, seed, STAND_HUSKS, []).you, door: true };
     case 'end20': // burrow.ts's touchHeart
       return { call: { id, site: movieSite(20, world, deep) }, at, tp: AFTERNOON_POINT, stand: heartStand(), door: true };
   }
@@ -3388,9 +3387,9 @@ const exitStandView = (out: number): View => async (game) => {
   game.timeScale = 0;
   try {
     await jump(game, STAND_POINT);
-    const layout = standLayout(game.world.exit, game.seed, ALL_HUSKS, []);
+    const layout = standLayout(game.world.exit, game.seed, STAND_HUSKS, []);
     game.night.clear(); // as the game's own cue does (Game's standAll host): the pool's figures are all free for the twenty
-    game.night.standAll(layout.husks);
+    game.night.standAll(layout.husks, standLook);
     if (game.night.standingCount !== layout.husks.length) throw new Error(`only ${game.night.standingCount} of the ${layout.husks.length} Husks stood at the exit`);
     const { you } = layout, at = offset(you, you.yaw, out);
     stand(game, at.x, at.z, you.yaw, 0);
@@ -3489,8 +3488,8 @@ const breakView: View = async (game) => {
  * down (Game's huskDown), and its person walks out on their own way (walkOutRoute), a metre out past the door.
  */
 function standShot(game: Game): void {
-  const who = standLayout(game.world.exit, game.seed, ALL_HUSKS, MEMORY_PEOPLE).people[0];
-  game.night.stand(huskOf(who.id), null);
+  const who = standLayout(game.world.exit, game.seed, STAND_HUSKS, MEMORY_PEOPLE).people[0];
+  game.night.stand(standHuskOf(who.id), null);
   const way = walkOutRoute(game.world.exit, who), from = way[1], to = way[2];
   game.peopleSystem.stage('scene', [{ id: who.id, x: to.x, z: to.z, yaw: yawToward(from.x, from.z, to.x, to.z), motion: 'walk' }]);
 }
@@ -3893,8 +3892,8 @@ function views(): Record<ShotName, View> {
       const yaw = corridorYaw(wallsAt(game.world, NIGHT, game.run), cell, 'S');
       stand(game, from.x, from.z, yaw, RAG_PITCH);
       const ids = RAG_HUSKS.map(([owner, m, side]) => {
-        const id = huskOf(owner), at = offset(from, yaw, m, side);
-        game.night.stand(id, { ...at, yaw: yawToward(at.x, at.z, from.x, from.z) });
+        const id = standHuskOf(owner), at = offset(from, yaw, m, side);
+        game.night.stand(id, { ...at, yaw: yawToward(at.x, at.z, from.x, from.z) }, standLook(id));
         return id;
       });
       game.night.lanternOn = true;

@@ -3,7 +3,8 @@ import { CONFIG } from '../../src/config';
 import { cellCenter, worldToCell } from '../../src/core/grid';
 import { createWorld } from '../../src/core/world';
 import { CAST, type NpcId } from '../../src/people/cast';
-import { ALL_HUSKS, huskOf } from '../../src/people/husks';
+// The old exit's stand numbers its own figures (STAND_HUSKS: one for each owner, yours 0), not the beta's Husk ids.
+import { STAND_HUSKS as ALL_HUSKS, standHuskOf as huskOf } from '../../src/story/exitStand';
 import { newPeople } from '../../src/people/state';
 import {
   STAND, allTrust, exitRoll, exitSites, fireAt, newTally, standLayout, standOver, standTargets, standUse, walkOutRoute,

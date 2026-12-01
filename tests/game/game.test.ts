@@ -2811,12 +2811,12 @@ describe('stage 4, Task 8: the twenty Husks, the glow and your own Husk in the r
     expect(r.renderer.compiledWith[0].glow).toBe(true);
   });
 
-  test("a new game's night 3 has 18 Husks: yours and the people who have come", () => {
+  test("a new game's night 3 has the ten Husks, NPC_01 to NPC_10 (beta §7.6)", () => {
     const r = rig(), g = r.game;
     r.tick(0);
     g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
     r.tick();
-    expect(g.night.husks.map((h) => h.id)).toEqual([...Array.from({ length: 17 }, (_, i) => i), 19]);
+    expect(g.night.husks.map((h) => h.id)).toEqual([...Array(10).keys()]);
   });
 
   /** A run whose next night step is a catch by `catcher`, the player sprinting or not then. */
