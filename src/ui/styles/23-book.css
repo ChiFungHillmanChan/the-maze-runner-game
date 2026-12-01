@@ -307,11 +307,6 @@
   max-height: calc(var(--map) - 1.9em - 48px);
 }
 
-/* A page is a size container (beta 15b), so the map's labels can give way when the web is drawn too small to read. */
-.book-page {
-  container: book-page / inline-size;
-}
-
 /* The map's line under the web, by touch only: what a tap does, or the name of the node tapped. */
 .book-tapname {
   display: none;
@@ -330,8 +325,9 @@
   stroke-width: 3.5;
 }
 
-/* Under 420 px the labels are under 12 px (12 to 20 units in a 700-unit web): by touch the tap line names a node instead. */
-@container book-page (max-width: 419px) {
+/* A phone under 700 px wide draws the web under about 400 px, its labels (20 units of 700) under 11 px: by touch the tap
+   line names a node instead. (A size container would say it exactly, but it collapses the title's shrink-to-fit panel.) */
+@media (max-height: 500px) and (max-width: 699px) {
   .book-page.touch .book-label {
     display: none;
   }
