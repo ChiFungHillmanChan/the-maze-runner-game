@@ -10,6 +10,7 @@ import {
 } from '../../src/render/characters';
 import { decodeKit } from '../../src/render/kitFile';
 import { PLAYER_BODY } from '../../src/render/playerFigure';
+import { HEAD_TOP } from '../../src/render/people';
 import { FACE_UP } from '../../src/story/scene';
 import { ChaseRig } from '../../src/game/chase';
 import { VIEW_FOV } from '../../src/render/scene';
@@ -191,6 +192,14 @@ test('the culling sphere holds every pose of every clip with the proportions on'
   }
   expect(worst).toBeLessThan(1);
   expect(worst).toBeGreaterThan(0.8); // and it is not needlessly loose
+});
+
+test('the people\'s head tops by pose (render/people HEAD_TOP, the chase camera\'s height bound) are the tallest body\'s, to a centimetre', () => {
+  const lie = kit.clips.get('lie')!.duration + 1, sit = kit.clips.get('sit')!.duration + 1;
+  for (const [key, motion, time] of [['stand', 'idle', 0], ['sit', 'sit', sit], ['lie', 'lie', lie]] as const) {
+    const tallest = Math.max(...kitBodies().map(([, t]) => skinnedTop(pose(figure(t), motion, time))));
+    expect(Math.abs(tallest - HEAD_TOP[key]), key).toBeLessThanOrEqual(0.01);
+  }
 });
 
 test('a body with no Head bone has none to scale', () => {
