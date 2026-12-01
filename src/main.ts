@@ -17,6 +17,7 @@ import * as shots from './dev/shots'; // dev only, the same way
 import { chapterSave } from './game/chapterStart';
 import { followStorage, sessionBook } from './game/endingsSession';
 import { Game } from './game/Game';
+import { ViewWatch } from './game/betaMeta';
 import { countsCatch, deathReload, retrySave, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
 import { BODY_IDS } from './people/bodies';
@@ -201,11 +202,14 @@ const quiet = characters.then(
 /** The slot the run plays in: its dawn saves go there, a death reloads from it, Export save downloads it. */
 let slot = 1;
 
+/** The View setting as last saved: a switch is a meta event of the run's dev log (beta S16). */
+const viewWatch = new ViewWatch(settings.view);
 const settingsPanel = new SettingsPanel(
   ui,
   settings,
   (s) => {
     saveSettings(kv, s);
+    viewWatch.saw(s.view, game?.betaLog ?? null);
     audio.setMaster(s.volume);
     audio.setMusic(s.musicOn, s.music);
     music.setEnabled(musicPlays(s));

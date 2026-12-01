@@ -25,7 +25,8 @@ import { diedOn, isAlive } from '../../src/people/lives';
 import { placeSpot, type Spot } from '../../src/people/places';
 import { becomeRunner, grantForecast } from '../../src/people/runner';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
-import { hasFlag, setFlag } from '../../src/people/state';
+import { applyTrust, hasFlag, setFlag } from '../../src/people/state';
+import { newDev } from '../../src/story/devlog';
 import { type Beat, type Ending, type ExitEndingNo, type PropView, type SceneSite, type StoryCue, type StoryInput, type StoryRules } from '../../src/story/beat';
 import { F, MISSION_IDS, memoryId, mission, type MissionId, type SceneId } from '../../src/story/ids';
 import { suggestName } from '../../src/story/names';
@@ -747,6 +748,38 @@ describe('the dawn (RunSystem.onDawn)', () => {
   });
 });
 
+describe('the dev log (beta stage 02)', () => {
+  test('a Continue brings the save\'s memory back and notes the return; a sleep logs itself, and the dawn save holds the night\'s builds', () => {
+    const dev = newDev(5);
+    dev.log.push({ p: 0, day: 3, tp: 40, kind: 'room', subject: 'chair', n: 1 });
+    const r = rig({ save: { ...startSave(5), cycle: 3, dev } }), g = r.game;
+    expect(g.systems[0]).toBe(g.betaLog);
+    r.tick(0);
+    expect(g.betaLog.dev.log.map((e) => e.kind)).toEqual(['room', 'quit']);
+    expect(g.betaLog.humanity().n).toBe(6);
+    g.clock.jumpTo(night(4, 30));
+    r.tick();
+    (g as unknown as { flow(e: FlowEvent): void }).flow({ kind: 'sleep', night: 4 });
+    expect(g.lastSave.cycle).toBe(4);
+    const saved = loadSlot(r.kv, 3)!.dev!;
+    expect(saved.log.map((e) => e.kind)).toEqual(['room', 'quit']); // no bedroll used: a jump to the night, then the wake
+    expect(saved.notes.map((n) => [n.day, n.build])).toEqual([[4, 1], [4, 2], [4, 3]]);
+    expect(saved.tonight?.day).toBe(4);
+  });
+
+  test('a talk\'s contact, a catch and a pause reach the log; the death\'s reload carries all of it', () => {
+    const r = rig({ book: seen(10) }), g = r.game; // the catch's movie seen: the fade alone
+    r.tick(0);
+    applyTrust(g.people, 'rook', 'talk', 1);
+    r.tick();
+    (r.control.host.hooks as unknown as { onPause(reason: string | null): void }).onPause('focus');
+    (g as unknown as { onCaught(): void }).onCaught();
+    r.ui.blackout.finish();
+    const dev = r.deaths.at(-1)?.dev;
+    expect(dev?.log.map((e) => [e.kind, e.subject])).toEqual([['talk', 'rook'], ['pause', undefined], ['caught', 'other']]);
+  });
+});
+
 describe('the jump of the clock (StepFrame.jumped)', () => {
   test('worked out once a step for every system: the first step, a debug jump, a sleep; not a step of play or a dawn in play', () => {
     const r = rig(), g = r.game, log: string[] = [];
@@ -838,8 +871,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the people, the duties, base life, the runner test, the cutscenes, the story, the glow, the breaks and the truck
-    expect(own).toHaveLength(9);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the people, the duties, base life, the runner test, the cutscenes, the story, the glow, the breaks and the truck
+    expect(own).toHaveLength(10);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -1078,7 +1111,8 @@ describe('the endings (stage 1, Task 7)', () => {
     r.ui.blackout.finish();
     expect(r.endings).toEqual([{ n: 17, day }]);
     expect(r.deathEndings).toEqual([{ n: 17, first: true }]);
-    expect(r.deaths).toEqual([(g as unknown as { latest: SaveData }).latest]);
+    // The run's latest save, with the dev's memory as it stood at the reload (beta stage 02: a rollback keeps the log).
+    expect(r.deaths).toEqual([{ ...(g as unknown as { latest: SaveData }).latest, dev: r.deaths[0].dev }]);
     expect(g.run.caught).toBe(caught);
   });
 
@@ -3510,7 +3544,9 @@ describe('stage 9, Task 7: the truck joins the run', () => {
     expect(r.endings).toEqual([{ n: 10, day }]);
     expect(g.run.caught).toBe(caught + 1);
     // The way out is the reload: the dawn's save holds nothing of the jam or the bar.
-    expect(r.deaths).toEqual([dawn]);
+    // The dawn before, with the dev's memory as it stood at the reload (beta stage 02): the trap's catch is in its log.
+    expect(r.deaths).toEqual([{ ...dawn, dev: r.deaths[0].dev }]);
+    expect(r.deaths[0].dev!.log.at(-1)).toMatchObject({ kind: 'caught', subject: 'other' });
     expect(JSON.stringify(dawn)).not.toMatch(/barred|jammed/);
     g.stop();
     const again = rig({ save: dawn, kv: r.kv }), g2 = again.game;
@@ -4905,7 +4941,7 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       (g as unknown as { endRun(n: ExitEndingNo, e: Ending): void }).endRun(2, { out: [], stayed: [], lost: [] });
       expect(r.ended[0]).toMatchObject({ endingNo: 2, retry: true });
       const save = retrySave(g.lastSave, () => loadSlot(kv, 3));
-      expect(save).toBe(g.lastSave);
+      expect(save).toEqual(g.lastSave); // the run's (lastSave is built afresh with the dev's memory: beta stage 02)
       g.stop();
       expect(rig({ save: save!, kv }).game.clock.timePoint()).toEqual({ day: 3, phase: 'dawn', t: 0 });
     });

@@ -87,7 +87,7 @@ export const LOG_KINDS = Object.freeze({
   todo_fast: kind('humanity', '§6: finished a TODO by the shortest route without stopping. subject: the TODO.'),
   // S4.0, the dev's dusk reactions
   todo: kind('lines', 'S4.0, §5: finished a TODO. subject: its id.'),
-  caught: kind('lines', 'S4.0, §7.3: caught (rolled back). subject: the Husk\'s owner, or vault.'),
+  caught: kind('lines', 'S4.0, §7.3: caught (rolled back). subject: the Husk\'s owner, or other (the truck\'s trap).'),
   fell: kind('lines', 'S4.0, §9.1: fell more than 10 m.'),
   gray: kind('lines', 'S4.0: came back from outside the outer wall.'),
   console: kind('lines', 'S4.0: stood at the console by day.'),

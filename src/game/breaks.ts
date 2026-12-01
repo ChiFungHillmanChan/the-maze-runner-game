@@ -83,6 +83,8 @@ export interface BreakHost {
   journalOpen(): boolean;
   /** Stage 6's root walls by the sealed zone (story/rootWalls' rootBreakables): set alight only by ignite. */
   readonly roots?: readonly Breakable[];
+  /** A base piece broke, by `by` (the dev log's P10: a house door). */
+  onBroken?(piece: Breakable, by: Breaker): void;
 }
 
 type Pt = { x: number; z: number };
@@ -385,6 +387,7 @@ export class BreakSystem implements RunSystem {
     setBroken(this.host.people, t.id, day, burnt ? 'burnt' : 'broken');
     this.host.audio.story('timber', t.at);
     this.debris.burst(t.at.x, t.piece ? CHIP_Y : WRECK_CHIP_Y, t.at.z, burnt ? CHIPS.burnt : CHIPS.break, burnt);
+    if (t.piece) this.host.onBroken?.(t.piece, by);
     if (t.piece) {
       if (!burnt) {
         const news = chargeBreak(this.host.people, t.piece, day, this.seen(player), exempt);
