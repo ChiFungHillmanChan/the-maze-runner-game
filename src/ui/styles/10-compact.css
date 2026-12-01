@@ -64,6 +64,50 @@
     white-space: pre;
   }
 
+  /* Here the place's name gives way first, and wholly, its dot with it, before the title loses a letter: the title is
+     what the player needs, and the marker and the distance already say where. So a pin reads, as its room shrinks,
+     "1★ Settle in · ↑ Rook · 40 m", then "4★ The council · here", and only then "2★ Lio: a driving… · ↗ 120 m". With
+     the title first to go, "4★ The council · Rook, at the fire · here" read "4★ The · Rook, at… · here" at 568x320.
+     A name is whole or it is gone, never cut.
+
+     How far and the name lie in a row of their own that wraps, read from its far end: how far comes first (order) and
+     is always on the first line, and the name joins it there only when the whole of it fits. The row is packed to its
+     near side, so how far closes up to the marker when the name is not there. A name that does not fit goes to a
+     second line, which no one sees: the row has no height of its own (the chip's line is as high as its title), the
+     second line lies a gap under the first, deeper than the chip's padding, and the chip cuts what leaves it.
+
+     The row gives way before the title's end does, a million to one (as the title's end before the name on a
+     full-size screen, 02-hud.css), and never to less than how far is wide: a wrapping row's least width is its widest
+     part's, and the name's own least is a letter's, since out of sight it may break anywhere. */
+  .hud-pin-tail {
+    display: flex;
+    flex-flow: row-reverse wrap;
+    justify-content: flex-end;
+    align-content: flex-start;
+    flex: 0 1000000000000 auto;
+    min-width: min-content;
+    height: 0;
+    row-gap: 2em;
+  }
+
+  .hud-pin-far {
+    order: -1;
+  }
+
+  .hud-pin-named {
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    white-space: break-spaces;
+    overflow-wrap: anywhere;
+  }
+
+  /* The name and its dot are one piece of running text in their box, so they stay or go together. */
+  .hud-pin-named * {
+    display: inline;
+    white-space: inherit;
+  }
+
   .hud-bottom {
     bottom: calc(var(--s-3) + var(--safe-bottom));
     gap: var(--s-1);
