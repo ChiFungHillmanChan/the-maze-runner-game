@@ -4,7 +4,7 @@ import { CONFIG } from '../../src/config';
 import { segmentEntry, type WallBox } from '../../src/core/wallBoxes';
 import {
   ARM, ChaseRig, PIVOT_Y, armCut, blendCam, chaseDown, easeArm, handPoint, isThin, pivotHeight, sightClear, stepYaw, talkClear, thinStop, wideFov,
-  type ChaseCam, type ChaseFrom, type SceneYou, type Spot3,
+  type ChaseCam, type ChaseFrom, type Spot3,
 } from '../../src/game/chase';
 import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
 import { segmentHitsBox } from '../../src/ui/nameTags';
@@ -285,15 +285,6 @@ test('an arm easing out passes a trunk in one step, never stopping in its margin
   expect(inMargin(s.cam, trunk)).toBe(false);
 });
 
-test('a scene key pushed back keeps its full arm past a trunk, and stops short of one its camera would end in (R28)', () => {
-  const key: ChaseCam = { x: 0, y: 1.7, z: 0, lookX: 0, lookY: 1.7, lookZ: -1, fov: 50 };
-  const you: SceneYou = { x: 0, y: 0, z: 0, yaw: 0 };
-  expect(rig.scene(you, key, [trunkAt(0, 1.5)])).toBe(true);
-  expect(armOf(rig.cam)).toBeCloseTo(ARM, 9);
-  expect(rig.scene(you, key, [trunkAt(0, 3.3)])).toBe(true);
-  expect(rig.cam.z).toBeCloseTo(2.7, 9);
-});
-
 test('wideFov keeps a 16:9 frame\'s width on a narrower screen, its tangent at most 1.5 times; 16:9 and wider as they are (R26)', () => {
   const tan = (deg: number): number => Math.tan((deg * DEG) / 2);
   /** The horizontal half-angle's tangent a vertical fov gives at `aspect`: the frame's width. */
@@ -493,46 +484,49 @@ test('a talk leaves the pulled-in chase arm as it was (Review Focus 5)', () => {
   rig.follow(P0, 1.7, [], dt); expect(rig.arm).toBeLessThanOrEqual(pulled + 4 * dt + 1e-9);
 });
 
-test('a scene key is pushed back as the chase at the key\'s fov, cut by walls, and under 0.5 m it is not placed', () => {
-  const you: SceneYou = { x: 0, y: 0, z: 0, yaw: 0 };
-  const key: ChaseCam = { x: 0, y: 1.7, z: 0, lookX: 0, lookY: 1.7, lookZ: -5, fov: 50 };
-  expect(rig.scene(you, key, [])).toBe(true);
-  expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(0, 9), expect.closeTo(2.65, 9), expect.closeTo(3.2, 9)]);
-  expect([rig.cam.lookX, rig.cam.lookY, rig.cam.lookZ]).toEqual([0, expect.closeTo(PIVOT_Y, 9), 0]);
-  expect(rig.cam.fov).toBe(50);
-  expect(rig.bodyShown).toBe(true);
-  expect(rig.scene(you, key, [wallAt(2)])).toBe(true);
-  expect(rig.cam.z).toBeCloseTo(1.7, 9);
-  expect(rig.scene(you, key, [])).toBe(true); // no ease: the next key is at full arm at once
-  expect(rig.cam.z).toBeCloseTo(3.2, 9);
-  rig.follow(P0, 1.7, [wallAt(1.2)], dt); // the chase arm pulled in
-  const pulled = rig.arm;
-  expect(rig.scene(you, key, [])).toBe(true); // a scene neither eases from the chase arm nor moves it
-  expect(rig.cam.z).toBeCloseTo(3.2, 9);
-  expect(rig.arm).toBe(pulled);
-  expect(fresh().scene(you, key, [wallAt(0.75)])).toBe(false);
-});
-
-test('a scene key\'s facing, pitch and height over the feet carry into the chase', () => {
-  const you: SceneYou = { x: 2, y: 0.5, z: 1, yaw: Math.PI / 2 };
-  const rise = Math.tan(-20 * DEG) * 4; // looking 20° down, 4 m along +x
-  const key: ChaseCam = { x: 2, y: 0.5 + 1.0, z: 1, lookX: 6, lookY: 0.5 + 1.0 + rise, lookZ: 1, fov: 60 };
-  expect(rig.scene(you, key, [])).toBe(true);
-  expect(yawOf(rig.cam)).toBeCloseTo(Math.PI / 2, 9);
-  expect(downOf(rig.cam)).toBeCloseTo(33 * DEG, 9);
-  expect([rig.cam.lookX, rig.cam.lookY, rig.cam.lookZ]).toEqual([2, expect.closeTo(0.5 + pivotHeight(1.0), 9), 1]);
-  expect(armOf(rig.cam)).toBeCloseTo(ARM, 9);
-  expect(rig.hand).toEqual({ x: expect.closeTo(2.15, 9), y: expect.closeTo(1.5, 9), z: expect.closeTo(1.25, 9) });
-});
-
-test('a scene key looking straight down or up has no facing of its own: the chase goes behind you', () => {
-  const you: SceneYou = { x: 1, y: 0, z: -2, yaw: 0.7 };
-  for (const [lookY, down] of [[-3, 65], [5, -10]] as const) {
-    const key: ChaseCam = { x: 1, y: 1.7, z: -2, lookX: 1, lookY, lookZ: -2, fov: 70 };
-    expect(rig.scene(you, key, [])).toBe(true);
-    expect(yawOf(rig.cam), `${lookY}`).toBeCloseTo(0.7, 9);
-    expect(downOf(rig.cam), `${lookY}`).toBeCloseTo(down * DEG, 9);
+test('the ease into a scene filmed as written blends from the camera third person drew last to the scene\'s, and shows the body only from bodyArm out (R29)', () => {
+  const twin = fresh();
+  twin.follow(P0, 1.7, [], dt);
+  const chase = { ...twin.cam };
+  const eye: ChaseCam = { x: 0, y: 1.7, z: 0, lookX: 0, lookY: 1.7, lookZ: -5, fov: 70 }; // the scene's key at your eye
+  rig.bodyYaw = 0.4;
+  rig.startEase(chase);
+  const pivot = { x: 0, y: pivotHeight(1.7), z: 0 };
+  const off = (c: ChaseCam): number => Math.hypot(c.x - pivot.x, c.y - pivot.y, c.z - pivot.z);
+  let shown = 0;
+  for (const u of [0, 0.25, 0.5, 0.75, 0.9, 1]) {
+    rig.ease(P0, 1.7, eye, u);
+    const want = blendCam(chase, eye, u, { ...eye });
+    for (const k of FIELDS) expect(rig.cam[k], `u ${u}, ${k}`).toBeCloseTo(want[k], 9);
+    expect(rig.bodyShown, `u ${u}`).toBe(off(rig.cam) >= CONFIG.CHASE.bodyArm);
+    if (rig.bodyShown) shown++;
+    expect(rig.hand, `u ${u}`).toEqual(handPoint(0, 0, 0, 0.4, { x: 0, y: 0, z: 0 }));
   }
+  expect(shown).toBeGreaterThanOrEqual(3); // out at the chase's end
+  rig.ease(P0, 1.7, eye, 0);
+  expect(rig.bodyShown).toBe(true);
+  rig.ease(P0, 1.7, eye, 1);
+  expect(rig.bodyShown).toBe(false); // at your eye: inside your head
+  // A crouch lowers the pivot the ease measures from, as the chase's does.
+  rig.ease(P0, 1.0, { ...eye, y: 1.0 }, 1);
+  expect(rig.bodyShown).toBe(false);
+});
+
+test('the hand-back blend from a scene\'s last camera at your eye shows the body only once the blended camera is bodyArm from the pivot (R29)', () => {
+  const eye: ChaseCam = { x: 0, y: 1.7, z: 0, lookX: 0, lookY: 1.7, lookZ: -5, fov: 70 };
+  const pivot = { x: 0, y: pivotHeight(1.7), z: 0 };
+  rig.reset(0);
+  rig.blendFrom(eye);
+  const seen: boolean[] = [];
+  for (let t = 0; t < CONFIG.CHASE.sceneBlend + 0.1; t += dt) {
+    expect(rig.follow(P0, 1.7, [], dt)).toBe(true);
+    const off = Math.hypot(rig.cam.x - pivot.x, rig.cam.y - pivot.y, rig.cam.z - pivot.z);
+    expect(rig.bodyShown, `t ${t.toFixed(3)}`).toBe(off >= CONFIG.CHASE.bodyArm);
+    seen.push(rig.bodyShown);
+  }
+  expect(seen[0]).toBe(false); // the first frame is still at your eye
+  expect(seen.at(-1)).toBe(true);
+  expect(seen.indexOf(true)).toBe(seen.lastIndexOf(false) + 1); // hidden, then shown for good: once
 });
 
 test('film takes a hand-made camera as it is and hangs the lantern at you', () => {
@@ -599,7 +593,7 @@ test('chase.ts imports no three and no DOM, and the rig allocates nothing per ca
   const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   for (const name of [
     'function chaseDown(', 'function pivotHeight(', 'function armCut(', 'function easeArm(', 'function stepYaw(',
-    'function handPoint(', 'function blendCam(', 'function thinStop(', 'function sightClear(', 'function wideFov(', 'look(', 'face(', 'follow(', 'talk(', 'scene(', 'film(', 'blendFrom(', 'reset(',
+    'function handPoint(', 'function blendCam(', 'function fromPivot(', 'function thinStop(', 'function sightClear(', 'function wideFov(', 'look(', 'face(', 'follow(', 'talk(', 'ease(', 'film(', 'blendFrom(', 'startEase(', 'reset(',
   ]) expect(code, name).toContain(name);
   expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
   expect(code).not.toMatch(/\breturn\s*[[{]/);

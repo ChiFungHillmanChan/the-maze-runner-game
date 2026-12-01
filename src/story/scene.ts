@@ -174,7 +174,7 @@ export interface Scene {
   endAt?: At;
   /**
    * The scene in third person, made by hand: where you stand and the camera that films you. Without it, third person
-   * stands you at each frame's camera's ground point and films its key pushed back as the chase.
+   * films the scene as it was written, from its own camera with no body: the frames first person draws (R29).
    */
   third?: { you: readonly YouKey[]; camera: readonly CamKey[] };
 }
@@ -182,11 +182,12 @@ export interface Scene {
 export interface SceneFrame {
   cam: { x: number; y: number; z: number; lookX: number; lookY: number; lookZ: number; fov: number };
   /**
-   * You, for third person: your feet's point and the way you face. From the third track, else at the camera's ground
-   * point facing its way. How your legs go is your figure's own: it keeps pace with how fast this point moves (R18).
+   * You, for third person: your feet's point and the way you face, from the scene's third track; null for a scene with
+   * none, which third person films as written, with no body (R29). How your legs go is your figure's own: it keeps pace
+   * with how fast this point moves (R18).
    */
-  you: { x: number; y: number; z: number; yaw: number };
-  /** The scene's own third-person camera (its third track's), or null: third person pushes `cam` back as the chase. */
+  you: { x: number; y: number; z: number; yaw: number } | null;
+  /** The scene's own third-person camera (its third track's), or null for a scene with none: then `cam` alone (R29). */
   third: SceneFrame['cam'] | null;
   actors: { who: NpcId; x: number; z: number; yaw: number; motion: SceneMotion }[];
   line: { who: NpcId | 'you' | null; text: string } | null;
@@ -200,6 +201,14 @@ export interface SceneFrame {
   letterbox: number;
   card: string | null;
   props: PropView[];
+}
+
+/** A scene with a third track (the trailer, the arrival): third person films it with you in it (R29). */
+export type ThirdScene = Scene & { third: NonNullable<Scene['third']> };
+/** A frame of a ThirdScene: you and its third camera are always there. */
+export interface ThirdFrame extends SceneFrame {
+  you: NonNullable<SceneFrame['you']>;
+  third: SceneFrame['cam'];
 }
 
 /** An actor's pace when a mark names none. */
@@ -251,19 +260,12 @@ const feetAt = (at: At, a: AnchorCtx): Placed => resolveAt({ ...at, up: at.up ??
 const wrapPi = (x: number): number => x - 2 * Math.PI * Math.round(x / (2 * Math.PI));
 
 /**
- * You at `t` (with `cam` the frame's camera): from the third track's keys, eased as the camera is, the facing the short
- * way round; with no third track, at the camera's ground point facing its way (a key looking straight up or down faces
- * its eye's anchor's way). Whether you walk, and how fast your legs go, your figure reads off how far this point moves
- * frame to frame (render/playerFigure playerGait): a scene has no say of its own.
+ * You at `t`, from a third track's "you" keys, eased as the camera is, the facing the short way round. A scene with no
+ * third track has no you (R29). Whether you walk, and how fast your legs go, your figure reads off how far this point
+ * moves frame to frame (render/playerFigure playerGait): a scene has no say of its own.
  */
-function youAt(s: Scene, cam: SceneFrame['cam'], t: number, a: AnchorCtx): SceneFrame['you'] {
-  if (!s.third) {
-    const { k } = keysAt(s.camera, t);
-    const dx = cam.lookX - cam.x, dz = cam.lookZ - cam.z;
-    const yaw = Math.sqrt(dx * dx + dz * dz) > 1e-9 ? Math.atan2(dx, -dz) : resolveAt(k.eye, a).yaw;
-    return { x: cam.x, y: 0, z: cam.z, yaw };
-  }
-  const { k, next } = keysAt(s.third.you, t);
+function youAt(third: NonNullable<Scene['third']>, t: number, a: AnchorCtx): NonNullable<SceneFrame['you']> {
+  const { k, next } = keysAt(third.you, t);
   const from = feetAt(k.at, a);
   if (!next) return { x: from.x, y: from.y, z: from.z, yaw: from.yaw };
   const to = feetAt(next.at, a);
@@ -432,6 +434,8 @@ function lineAt(s: Scene, t: number, a: AnchorCtx): SceneFrame['line'] {
 }
 
 /** The scene at time `t` (clamped to 0..length), pure: the same scene, time and anchors always give the same frame. */
+export function sceneFrame(s: ThirdScene, t: number, a: AnchorCtx): ThirdFrame;
+export function sceneFrame(s: Scene, t: number, a: AnchorCtx): SceneFrame;
 export function sceneFrame(s: Scene, t: number, a: AnchorCtx): SceneFrame {
   const now = Math.min(Math.max(t, 0), s.length);
   const marks = byTime(s.marks);
@@ -453,7 +457,7 @@ export function sceneFrame(s: Scene, t: number, a: AnchorCtx): SceneFrame {
     letterbox: s.letterbox ? CONFIG.SCENES.letterbox * smoothstep(Math.min(1, now / CONFIG.SCENES.barsIn, (s.length - now) / CONFIG.SCENES.barsIn)) : 0,
     card: card && card.kind === 'card' ? card.text : null,
     props: propsAt(s, now, a),
-    you: youAt(s, cam, now, a),
+    you: s.third ? youAt(s.third, now, a) : null,
     third: s.third ? cameraAt(s.third.camera, now, a) : null,
   };
 }
@@ -654,6 +658,11 @@ export class SceneQueue {
 
   get size(): number {
     return this.waiting.length;
+  }
+
+  /** The scene that starts next, still waiting; null with none. */
+  get head(): SceneCall | null {
+    return this.waiting[0] ?? null;
   }
 }
 

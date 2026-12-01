@@ -188,6 +188,43 @@ test('between two scenes back to back every frame is drawn black, as the opening
   expect(lone.shown.every((f) => f.filming)).toBe(true);
 });
 
+test('only a scene with a third track waits for your body (R27); one filmed as written starts at once (R29); startedOnBlack says a scene began under the black (R15, R25)', () => {
+  const wait = { now: true };
+  const hostOf = (r: ReturnType<typeof rig>) => (r.cut as unknown as { host: { waitBody?(): boolean } }).host;
+  // As written: it starts though the body is not in.
+  const a = rig();
+  hostOf(a).waitBody = () => wait.now;
+  scene('nameFlash', { length: 0.5 });
+  a.cut.play({ id: 'nameFlash' });
+  a.frame();
+  expect(a.cut.playingId).toBe('nameFlash');
+  expect(a.cut.startedOnBlack).toBe(false); // a play frame came before it
+  // A third track: it waits while the body is coming, and starts the frame it is not.
+  const b = rig();
+  hostOf(b).waitBody = () => wait.now;
+  scene('trailer', { length: 0.5, third: { you: [{ t: 0, at: { ref: 'player' } }], camera: [{ t: 0, eye: { ref: 'player', fwd: -3, up: 2.5 }, look: { ref: 'player' } }] } });
+  b.cut.play({ id: 'trailer' });
+  for (let i = 0; i < 3; i++) b.frame();
+  expect(b.cut.playingId).toBeNull();
+  wait.now = false;
+  b.frame();
+  expect(b.cut.playingId).toBe('trailer');
+  // Under the opening's black (R15), and after the black between two scenes back to back (R25): started on black.
+  const o = rig(() => true);
+  o.frame();
+  o.cut.play({ id: 'nameFlash' });
+  o.frame();
+  expect([o.cut.playingId, o.cut.startedOnBlack]).toEqual(['nameFlash', true]);
+  const q = rig();
+  scene('gate1', { length: 0.5 });
+  q.cut.play({ id: 'gate1' });
+  q.cut.play({ id: 'nameFlash' });
+  while (q.cut.playingId !== 'nameFlash') q.frame();
+  expect(q.cut.startedOnBlack).toBe(true);
+  while (q.cut.filming()) q.frame();
+  expect(q.cut.startedOnBlack).toBe(false); // none playing
+});
+
 test('cutsceneStep runs on real seconds, stops in a hidden tab, and a skip ends at once', () => {
   expect(cutsceneStep(1, 0.25, 4, false, false)).toEqual({ t: 1.25, done: null });
   expect(cutsceneStep(3.9, 0.25, 4, false, false)).toEqual({ t: 4, done: 'end' }); // never past the end

@@ -15,10 +15,6 @@ import { CONFIG } from '../../src/config';
 import { HIGH, LOW, drawCost, tell } from './drawCost';
 import { clipGroundSpeed } from './gaitSpeed';
 import { loadKit } from './playerHead';
-import { SPAWN } from '../../src/core/baseLayout';
-import { placeSpot } from '../../src/people/places';
-import { sceneFrame, type AnchorCtx } from '../../src/story/scene';
-import { sceneFor } from '../../src/story/scenes';
 import { RIG_BONES, skinnedMeshes, synthBody } from './synthBody';
 
 afterEach(() => vi.restoreAllMocks());
@@ -561,30 +557,6 @@ test('shown again after it was hidden, the body plays what its speed says from t
       fig.update(SPEEDS.walk * dt, 0, 0, 0, false, true, dt);
       expect(weights(fig, kit)).toEqual({ idle: 0, walk: 0, jog: 1 });
     }
-  }
-});
-
-/** firstNight's anchors: you at the spawn, each of the three a few metres off, as a run might have them. */
-const NIGHT_ANCHORS: AnchorCtx = {
-  player: { ...SPAWN },
-  npc: (id) => ({ x: SPAWN.x + (id === 'mara' ? -3 : id === 'kit' ? 3 : 0), z: SPAWN.z - 4, yaw: 0 }),
-  place: (p, slot) => placeSpot(p, slot),
-  site: {},
-};
-
-test('firstNight in third person: you stand through the scream and its cuts (0.4 m to the side and back), and play no step at any frame rate (R23)', () => {
-  const night = sceneFor('firstNight');
-  for (const hz of [60, 120, 144]) {
-    const { fig, kit } = built();
-    let jumps = 0, last = sceneFrame(night, 0, NIGHT_ANCHORS).you;
-    for (let f = 0; f <= Math.ceil(night.length * hz); f++) {
-      const you = sceneFrame(night, f / hz, NIGHT_ANCHORS).you;
-      if (Math.hypot(you.x - last.x, you.z - last.z) > 0.1) jumps++;
-      last = you;
-      fig.update(you.x, you.y, you.z, you.yaw, false, true, 1 / hz);
-      expect(weights(fig, kit), `${hz} Hz, frame ${f}`).toEqual(STANDING);
-    }
-    expect(jumps, `${hz} Hz`).toBe(2); // the cut to the side, and back
   }
 });
 

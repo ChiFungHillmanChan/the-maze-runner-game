@@ -117,7 +117,10 @@ export interface CutsceneHost {
    * drawn until a scene starts or it answers false (none: false); while it says yes, the frame is drawn black (R15).
    */
   opening?(): boolean;
-  /** Whether a scene must wait for the player's body to come in (Game.bodyComing, R27): none starts meanwhile. */
+  /**
+   * Whether a scene filmed with your body (one with a third track) must wait for it to come in (Game.bodyComing, R27):
+   * none such starts meanwhile. A scene with no third track is filmed as written, with no body, and never waits (R29).
+   */
   waitBody?(): boolean;
   /**
    * Whether the story cues a scene as scene `id` ends, on the step after (StorySystem.cuesOnEnd: the arrival after the
@@ -178,6 +181,8 @@ export class CutscenePlayer implements RunSystem {
    */
   private bridging = false;
   private endFrame = false;
+  /** The scene playing started under the black (startedOnBlack). */
+  private onBlack = false;
 
   constructor(private readonly host: CutsceneHost) {
     host.kit.scene.add(this.shaft.group);
@@ -208,6 +213,14 @@ export class CutscenePlayer implements RunSystem {
    */
   get openingBlack(): boolean {
     return this.veiled && this.host.opening?.() === true;
+  }
+
+  /**
+   * The scene playing started under a black with no play frame before it: the opening's (R15) or the one between two
+   * scenes back to back (R25). Game cuts into it, never easing from the play camera (R29); false with none playing.
+   */
+  get startedOnBlack(): boolean {
+    return this.playing !== null && this.onBlack;
   }
 
   /** The scene playing, or null. */
@@ -246,7 +259,8 @@ export class CutscenePlayer implements RunSystem {
    * Not RunSystem.step, which runs before the Husks.
    */
   startNext(): void {
-    if (this.playing || this.queue.size === 0 || this.host.waitBody?.() === true) return;
+    const head = this.queue.head;
+    if (this.playing || head === null || (sceneFor(head.id).third !== undefined && this.host.waitBody?.() === true)) return;
     const next = this.queue.next(sceneMayStart(this.host.gate()));
     if (next) this.start(next);
   }
@@ -374,6 +388,7 @@ export class CutscenePlayer implements RunSystem {
       },
     };
     this.skip.reset();
+    this.onBlack = this.veilUp || this.bridging; // the black drawn on the frame before (R15, R25): no play frame to ease from
     this.veiled = this.veilUp = this.bridging = false; // the scene draws its own frames from here
     this.playing = { scene: sceneFor(c.id), anchors, t: 0, cuedTo: -1 };
     this.onStart?.(c.id);

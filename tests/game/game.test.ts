@@ -23,8 +23,8 @@ import { placeSpot, type Spot } from '../../src/people/places';
 import { becomeRunner, grantForecast } from '../../src/people/runner';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { hasFlag, setFlag } from '../../src/people/state';
-import type { Beat, Ending, PropView, StoryInput, StoryRules } from '../../src/story/beat';
-import { mission, type MissionId } from '../../src/story/ids';
+import type { Beat, Ending, PropView, SceneSite, StoryInput, StoryRules } from '../../src/story/beat';
+import { mission, type MissionId, type SceneId } from '../../src/story/ids';
 import type { SceneFrame } from '../../src/story/scene';
 import { sceneFor } from '../../src/story/scenes/index';
 import { newStory } from '../../src/story/state';
@@ -571,13 +571,14 @@ test("no method of Game shares a name with a function it imports, so a call to t
   expect(imported.filter((name) => methods.has(name))).toEqual([]);
 });
 
-test("Game's third-person placing allocates nothing of its own: placeChase, widened and filmThird; the box query they call is the one allocation, liveBoxSource's (M4)", () => {
+test("Game's third-person placing allocates nothing of its own: placeChase, widened, filmThird and filmWritten (R29); the box query placeChase calls is the one allocation, liveBoxSource's (M4)", () => {
   const source = readFileSync(new URL('../../src/game/Game.ts', import.meta.url), 'utf8');
   const from = source.indexOf('// ---- per call (the third-person placing, M4)'), to = source.indexOf('// ---- end of per call (the third-person placing, M4)');
   expect(from).toBeGreaterThan(0);
   expect(to).toBeGreaterThan(from);
   const code = source.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  for (const name of ['private placeChase(', 'private widened(', 'private filmThird(', 'this.boxesAt(tp, p.x, p.z)', 'this.boxesAt(tp, key.x, key.z)']) expect(code, name).toContain(name);
+  for (const name of ['private placeChase(', 'private widened(', 'private filmThird(', 'private filmWritten(', 'this.boxesAt(tp, p.x, p.z)']) expect(code, name).toContain(name);
+  expect(code.match(/this\.boxesAt\(/g)).toHaveLength(1); // a scene's frames query no walls: a third track's camera is as made (R29)
   expect(code).not.toContain('liveBoxSource(');
   expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind|clone)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
   expect(code).not.toMatch(/\breturn\s*[[{]/);
@@ -2800,55 +2801,130 @@ describe('third person', () => {
   });
   /** A hand-made third camera, far from any chase. */
   const farFrom = (at: { x: number; z: number }): Cam => ({ x: at.x + 6, y: 9, z: at.z - 4, lookX: at.x + 1, lookY: 0.5, lookZ: at.z + 2, fov: 55 });
+  /** A frame given a stand-in third track: the hand-made camera `far`, you standing at `at` facing 0.4 (a third track has both). */
+  const tracked = (far: Cam, at: { x: number; z: number }) => (f: SceneFrame): SceneFrame => ({ ...f, third: { ...far }, you: { x: at.x, y: 0, z: at.z, yaw: 0.4 } });
   const rootOf = (g: Game) => g.you.children.find((o) => o !== g.you.faces.mesh)!;
 
-  test('in third person a scene draws you and films the chase of its key; in first person the scene is as today', async () => {
-    // Third: each frame the key pushed back as the chase (its look up to the sky at 5 s included), the lantern at your hand,
-    // and you shown where the frame stands you. The scene's keys stand at the player's eye: an open spot, so no wall cuts.
-    const third = await openRun(0.4);
-    third.r.tick(0);
-    third.r.tick();
-    const shots = filmed(third.g);
-    const from = { cams: third.cams.length, hands: third.hands.length, eyes: third.eyes.mock.calls.length };
-    third.g.cutscene.play({ id: 'nameFlash' });
-    for (let i = 0; i < 360; i++) {
-      third.r.tick();
-      const shot = shots[i], you = shot.you;
-      expect(shot.third).toBeNull();
-      expect([you.x, you.y, you.z]).toEqual([third.at.x, 0, third.at.z]);
-      const twin = new ChaseRig(VIEW_FOV);
-      expect(twin.scene(you, shot.cam, [])).toBe(true);
-      expect(third.cams[from.cams + i], `frame ${i}`).toEqual(twin.cam);
-      expect(third.hands[from.hands + i], `frame ${i}`).toEqual(twin.hand);
-      expect(bodyShown(third.g)).toBe(true);
-      expect(rootOf(third.g).position.toArray()).toEqual([you.x, you.y, you.z]);
+  /** How far camera `c` stands from the pivot over the player at (x, z), standing: under bodyArm it is inside your head. */
+  const offPivot = (c: Cam, x: number, z: number): number => Math.hypot(c.x - x, c.y - PIVOT_Y, c.z - z);
+  /**
+   * Scene `id` (with `site`) played to its end from an open spot facing `yaw`, in `view`, and `after` frames of play
+   * after it: each frame drawn, as the camera placed (null: the eye), the body, the lantern's calls and where you stand.
+   * `shots` are the scene's frames as advance gave them; frame i < shots.length is shots[i]'s.
+   */
+  async function sceneRun(view: Settings['view'], id: SceneId, site?: SceneSite, yaw = 0.4, after = 50) {
+    const run = await openRun(yaw, { view });
+    run.r.tick(0);
+    for (let i = 0; i < 5; i++) run.r.tick();
+    const shots = filmed(run.g);
+    const chase = run.cams.at(-1) ?? null; // the camera third person drew last, in play
+    run.g.cutscene.play({ id, site });
+    const frames: { cam: Cam | null; body: boolean; hands: (Hand | null)[]; x: number; z: number; t: number | null }[] = [];
+    const frame = (): void => {
+      const c = run.cams.length, h = run.hands.length, e = run.eyes.mock.calls.length;
+      run.r.tick();
+      expect(run.cams.length - c + run.eyes.mock.calls.length - e, `frame ${frames.length}`).toBe(1); // one camera placed
+      const t = run.g.cutscene.sceneTime(); // the scene's own seconds as this frame drew it
+      frames.push({ cam: run.cams.length > c ? run.cams.at(-1)! : null, body: bodyShown(run.g), hands: run.hands.slice(h), x: run.g.player.x, z: run.g.player.z, t });
+    };
+    do frame(); while (run.g.cutscene.filming() && frames.length < 4000);
+    expect(run.g.cutscene.filming()).toBe(false);
+    expect(run.g.cutscene.lastSkipped).toBe(false); // watched to its end
+    for (let i = 0; i < after; i++) frame();
+    run.g.stop();
+    expect(frames.length).toBe(shots.length + 1 + after); // the scene's frames, then the hand-back's
+    return { ...run, shots, chase, frames };
+  }
+
+  test('a scene with no third track is filmed as written in third person too: opening at your eye it is eased into from the chase, then each frame is the first-person one with no body; the hand-back eases out, the body shown once clear (R29)', { timeout: 20_000 }, async () => {
+    const third = await sceneRun('third', 'firstNight');
+    const first = await sceneRun('first', 'firstNight');
+    const { shots, frames, chase } = third, S = shots.length, blend = CONFIG.CHASE.sceneBlend;
+    expect(first.shots.map((f) => f.cam)).toEqual(shots.map((f) => f.cam)); // the same scene, the same frames
+    expect(shots.every((f) => f.you === null && f.third === null)).toBe(true);
+    // Its first camera is at your eye: the ease runs on the scene's own seconds.
+    expect(Math.hypot(shots[0].cam.x - third.at.x, shots[0].cam.y - CONFIG.PLAYER.eye, shots[0].cam.z - third.at.z)).toBeLessThan(CONFIG.CHASE.sceneNear);
+    expect(chase).not.toBeNull();
+    const easing = (i: number): boolean => i >= 0 && frames[i].t! / blend < 1;
+    let eased = 0, shownEasing = 0;
+    for (let i = 0; i < S; i++) {
+      const f = frames[i];
+      if (easing(i)) {
+        eased++;
+        expect(f.cam, `frame ${i}`).toEqual(closeCam(blendCam(chase!, shots[i].cam, f.t! / blend, { ...chase! })));
+        expect(f.body, `frame ${i}`).toBe(offPivot(f.cam!, f.x, f.z) >= CONFIG.CHASE.bodyArm);
+        if (f.body) shownEasing++;
+        expect(f.hands, `frame ${i}`).toEqual([expect.objectContaining({ y: CONFIG.CHASE.lantern.up })]); // at your hand
+      } else {
+        // As written: the first-person frame's camera exactly, no body, the lantern back on the camera once.
+        expect(f.cam, `frame ${i}`).toEqual(first.frames[i].cam);
+        expect(f.cam, `frame ${i}`).toEqual(shots[i].cam);
+        expect(f.body, `frame ${i}`).toBe(false);
+        expect(f.hands, `frame ${i}`).toEqual(easing(i - 1) ? [null] : []);
+      }
     }
-    expect(third.g.cutscene.filming()).toBe(true);
-    expect(shots).toHaveLength(360);
-    expect(third.eyes.mock.calls.length).toBe(from.eyes);
-    expect(downOf(third.cams.at(-1)!)).toBeCloseTo((CONFIG.CHASE.pitchMin * Math.PI) / 180, 9); // the key looks up: the chase's clamp
-    third.g.stop(); // its frames off the shared queue
-    // First: each frame the scene's own key as it is, never the eye, never the lantern, never the body.
-    const first = await openRun(0.4, { view: 'first' });
-    first.r.tick(0);
-    first.r.tick();
-    const keys = filmed(first.g);
-    const eyes = first.eyes.mock.calls.length;
-    first.g.cutscene.play({ id: 'nameFlash' });
-    for (let i = 0; i < 360; i++) {
-      first.r.tick();
-      expect(first.cams[i], `frame ${i}`).toEqual(keys[i].cam);
-      expect(bodyShown(first.g)).toBe(false);
-    }
-    expect(first.cams).toHaveLength(360);
-    expect(first.hands).toEqual([]);
-    expect(first.eyes.mock.calls.length).toBe(eyes);
+    expect(eased).toBeGreaterThanOrEqual(35); // 0.6 s of frames, the last of them short of the scene's own camera
+    expect(eased).toBeLessThanOrEqual(36);
+    expect(shownEasing).toBeGreaterThan(0); // out at the chase's end of the ease
+    expect(frames[0].body).toBe(true);
+    expect(frames[eased - 1].body).toBe(false); // in your head by its end
+    // The hand-back: the chase eased out from the scene's last camera, the body shown once clear of your head, for good.
+    const back = frames.slice(S);
+    expect(back[0].cam).toEqual(closeCam(blendCam(shots[S - 1].cam, back.at(-1)!.cam!, 1 / 60 / blend, { ...shots[S - 1].cam })));
+    expect(back[0].body).toBe(false);
+    const shownAt = back.findIndex((f) => f.body);
+    expect(shownAt).toBeGreaterThan(0);
+    expect(back.slice(shownAt).every((f) => f.body)).toBe(true);
+    expect(back.every((f) => f.hands.length === 1 && f.hands[0] !== null)).toBe(true); // the lantern at your hand again
+    // Never a frame with the body shown from inside your head, in or out.
+    for (const [i, f] of frames.entries()) if (f.body) expect(offPivot(f.cam!, f.x, f.z), `frame ${i}`).toBeGreaterThanOrEqual(CONFIG.CHASE.bodyArm);
+    // First person as before: each scene frame its key, never the body or the lantern; then the eye.
+    for (let i = 0; i < S; i++) expect(first.frames[i], `frame ${i}`).toMatchObject({ cam: shots[i].cam, body: false, hands: [] });
+    expect(first.frames.slice(S).every((f) => f.cam === null && !f.body && f.hands.length === 0)).toBe(true);
   });
 
-  test("a scene frame the rig cannot place in third (a wall at your back) is drawn first person: the scene's own key, no lantern at the hand, the body hidden (M8)", async () => {
-    const { r, g, cams, hands, eyes } = await thirdRun({ aspect: 4 / 3 }); // narrower than 16:9: an unplaced frame is not widened either
-    // Your back to a Yard wall, 5 cm clear of your radius: the scene's key at your eye, looking ahead, leaves the arm short.
-    const boxes = liveBoxSource(g.world, g.clock.timePoint(), 0), twin = new ChaseRig(VIEW_FOV);
+  test('a scene with no third track that opens on a cut-away is cut to from the chase, and filmed as written throughout (R29)', { timeout: 20_000 }, async () => {
+    // The burn: its first camera at the trap, metres from you.
+    const runAt = async (view: Settings['view']) => {
+      const probe = await openRun(0.4, { view });
+      const trap = { x: probe.at.x + 6 * Math.sin(0.4), z: probe.at.z - 6 * Math.cos(0.4), yaw: 0.4 + Math.PI };
+      probe.g.stop();
+      return sceneRun(view, 'huskBurns', { trap });
+    };
+    const third = await runAt('third'), first = await runAt('first');
+    const { shots, frames } = third, S = shots.length;
+    expect(S).toBeGreaterThan(600); // it played, placed
+    expect(Math.hypot(shots[0].cam.x - third.at.x, shots[0].cam.y - CONFIG.PLAYER.eye, shots[0].cam.z - third.at.z)).toBeGreaterThan(CONFIG.CHASE.sceneNear);
+    for (let i = 0; i < S; i++) {
+      expect(frames[i].cam, `frame ${i}`).toEqual(shots[i].cam);
+      expect(frames[i].cam, `frame ${i}`).toEqual(first.frames[i].cam);
+      expect(frames[i].body, `frame ${i}`).toBe(false);
+      expect(frames[i].hands, `frame ${i}`).toEqual(i === 0 ? [null] : []); // the lantern off your hand on the cut
+    }
+  });
+
+  test('a scene with no third track queued behind another starts under the black between them (R25) and is cut to, though it opens at your eye (R29)', { timeout: 20_000 }, async () => {
+    const { r, g, cams } = await openRun(0.4);
+    r.tick(0);
+    r.tick();
+    const shots = filmed(g);
+    g.cutscene.play({ id: 'nameFlash' });
+    g.cutscene.play({ id: 'firstNight' }); // waiting behind it
+    let n = 0;
+    while (g.cutscene.playingId !== 'firstNight' && n++ < 3000) r.tick();
+    expect(g.cutscene.playingId).toBe('firstNight');
+    expect(g.cutscene.startedOnBlack).toBe(true);
+    const first = shots.at(-1)!; // its first frame, at your eye
+    expect(Math.hypot(first.cam.x - g.player.x, first.cam.y - CONFIG.PLAYER.eye, first.cam.z - g.player.z)).toBeLessThan(CONFIG.CHASE.sceneNear);
+    expect(cams.at(-1)).toEqual(first.cam); // cut to, not eased from the chase the black hid
+    expect(bodyShown(g)).toBe(false);
+    g.stop();
+  });
+
+  test("with your back to a wall play is drawn first person, and a scene with no third track that opens at your eye is cut to, not eased: each frame its key as written, not widened, no lantern at the hand, no body (M8, R29)", async () => {
+    const { r, g, cams, hands, eyes } = await thirdRun({ aspect: 4 / 3 }); // narrower than 16:9: a frame as written is not widened
+    // Your back to a Yard wall, 5 cm clear of your radius: the chase's arm falls under minArm, so play draws first person.
+    const boxes = liveBoxSource(g.world, g.clock.timePoint(), 0);
     const R = CONFIG.PLAYER.radius, EYE = CONFIG.PLAYER.eye;
     let spot: { x: number; z: number; yaw: number } | null = null;
     for (let c = 0; c < SECTOR_OF_CELL.length && !spot; c++) {
@@ -2860,8 +2936,7 @@ describe('third person', () => {
           const x = m.x + bx * d, z = m.z + bz * d;
           const near = boxes(x, z);
           if (near.some((b) => x > b.minX - R - 0.05 && x < b.maxX + R + 0.05 && z > b.minZ - R - 0.05 && z < b.maxZ + R + 0.05)) break;
-          const key = { x, y: EYE, z, lookX: x - 5 * bx, lookY: EYE, lookZ: z - 5 * bz, fov: VIEW_FOV };
-          if (!twin.scene({ x, y: 0, z, yaw }, key, near)) spot = { x, z, yaw };
+          if (!new ChaseRig(VIEW_FOV).follow({ x, z, yaw, pitch: 0 }, EYE, near, 1 / 60)) spot = { x, z, yaw };
         }
         if (spot) break;
       }
@@ -2869,33 +2944,21 @@ describe('third person', () => {
     expect(spot).not.toBeNull();
     Object.assign(g.player, { x: spot!.x, z: spot!.z, yaw: spot!.yaw, pitch: 0 });
     r.tick(0);
+    const eyed = eyes.mock.calls.length;
     r.tick();
+    expect(eyes.mock.calls.length).toBe(eyed + 1); // the frame before the scene: first person
     const shots = filmed(g);
     const from = { cams: cams.length, hands: hands.length, eyes: eyes.mock.calls.length };
     g.cutscene.play({ id: 'nameFlash' });
-    // Each frame as the rig finds it: one it cannot place is the key as it is, as first person films it (not widened), no
-    // lantern at the hand (taken back to the camera once, as it stops), the body hidden; one it can is the chase of the
-    // key, widened, the body shown at a full enough arm. nameFlash's key turns away from the wall later: both are drawn.
-    let unplaced = 0, lastThird = hands.at(-1) != null;
     for (let i = 0; i < 120; i++) {
-      const handsAt = hands.length;
       r.tick();
       const shot = shots[i];
-      expect(shot.third).toBeNull();
-      const placed = twin.scene(shot.you, shot.cam, boxes(shot.cam.x, shot.cam.z));
-      if (!placed) {
-        unplaced++;
-        expect(cams[from.cams + i], `frame ${i}`).toEqual(shot.cam);
-        expect(hands.slice(handsAt), `frame ${i}`).toEqual(lastThird ? [null] : []);
-        expect(bodyShown(g), `frame ${i}`).toBe(false);
-      } else {
-        expect(cams[from.cams + i], `frame ${i}`).toEqual({ ...twin.cam, fov: wideFov(twin.cam.fov, 4 / 3) });
-        expect(hands.slice(handsAt), `frame ${i}`).toEqual([twin.hand]);
-        expect(bodyShown(g), `frame ${i}`).toBe(twin.bodyShown); // an arm under bodyArm still hides it
-      }
-      lastThird = placed;
+      expect([shot.you, shot.third]).toEqual([null, null]);
+      expect(cams[from.cams + i], `frame ${i}`).toEqual(shot.cam); // its first frame too: at your eye, but no chase to ease from
+      expect(bodyShown(g), `frame ${i}`).toBe(false);
     }
-    expect(unplaced).toBeGreaterThanOrEqual(30); // the scene's first half second at least
+    expect(Math.hypot(shots[0].cam.x - spot!.x, shots[0].cam.y - EYE, shots[0].cam.z - spot!.z)).toBeLessThan(CONFIG.CHASE.sceneNear);
+    expect(hands.length).toBe(from.hands); // the lantern never at your hand
     expect(cams.length - from.cams).toBe(120);
     expect(eyes.mock.calls.length).toBe(from.eyes); // the scene films: never the play eye
     expect(g.cutscene.filming()).toBe(true);
@@ -2925,26 +2988,24 @@ describe('third person', () => {
     r.tick();
     expect([eyes.mock.calls.length, cams.length]).toEqual([was.eyes + 1, was.cams]);
     g.stop();
-    // A scene's key pushed back as the chase: the place the rig gives, at the widened fov; the hand-back then blends that
-    // fov down to the chase's own over 0.6 s.
+    // A scene with no third track, filmed as written: past its ease in, each frame its key at the key's own fov, never
+    // widened (R29); and the hand-back from it eases to the chase at the chase's own fov.
     const third = await openRun(0.4, { aspect });
     third.r.tick(0);
     third.r.tick();
     const shots = filmed(third.g);
     const from = third.cams.length;
     third.g.cutscene.play({ id: 'nameFlash' });
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 90; i++) {
       third.r.tick();
-      const twin = new ChaseRig(VIEW_FOV);
-      expect(twin.scene(shots[i].you, shots[i].cam, [])).toBe(true);
-      expect(third.cams[from + i], `frame ${i}`).toEqual({ ...twin.cam, fov: wideFov(twin.cam.fov, aspect) });
+      if (i >= 36) expect(third.cams[from + i], `frame ${i}`).toEqual(shots[i].cam); // at the key's own fov
+      else expect(third.cams[from + i].fov, `frame ${i}`).toBeLessThanOrEqual(Math.max(VIEW_FOV, shots[i].cam.fov) + 1e-9); // eased between the two
     }
-    playOut(third.r, third.g);
-    const last = third.cams.at(-2)!, back = third.cams.at(-1)!;
-    expect(last.fov).toBeCloseTo(wideFov(shots.at(-1)!.cam.fov, aspect), 9);
-    expect(back.fov).toBeLessThan(last.fov);
-    expect(back.fov).toBeGreaterThan(VIEW_FOV);
+    const end = from + playOut(third.r, third.g) + 90 - 1; // the hand-back's first frame
     for (let i = 0; i < 40; i++) third.r.tick();
+    const lastFov = shots.at(-1)!.cam.fov;
+    expect(third.cams[end - 1].fov).toBe(lastFov);
+    for (const c of third.cams.slice(end)) expect(c.fov).toBeLessThanOrEqual(Math.max(VIEW_FOV, lastFov) + 1e-9); // eased, never widened
     expect(third.cams.at(-1)!.fov).toBe(VIEW_FOV);
     third.g.stop();
     // The trailer's own third camera: as it is, at the widened fov.
@@ -3057,7 +3118,7 @@ describe('third person', () => {
     for (let i = 0; i < 3000; i++) {
       r.tick();
       if (!g.cutscene.filming()) break;
-      const shot = shots[i], you = shot.you;
+      const shot = shots[i], you = shot.you!; // the trailer's third track has you
       expect(shot.third).not.toBeNull();
       expect(cams[from.cams + i], `frame ${i}`).toEqual(shot.third);
       expect(hands[from.hands + i], `frame ${i}`).toEqual(handPoint(you.x, you.y, you.z, you.yaw, hand));
@@ -3067,9 +3128,9 @@ describe('third person', () => {
     expect(g.cutscene.filming()).toBe(false);
     expect(shots.length).toBeGreaterThan(500);
     // You ride up from the bottom of the shaft to the ground, on the car's floor.
-    expect(shots[0].you.y).toBeLessThan(-39);
-    expect(shots.at(-1)!.you.y).toBeGreaterThan(0);
-    expect(shots.at(-1)!.you.y).toBeLessThan(0.5);
+    expect(shots[0].you!.y).toBeLessThan(-39);
+    expect(shots.at(-1)!.you!.y).toBeGreaterThan(0);
+    expect(shots.at(-1)!.you!.y).toBeLessThan(0.5);
   });
 
   test('the hand-back blends from the scene\'s last camera to the chase over 0.6 s', async () => {
@@ -3077,7 +3138,7 @@ describe('third person', () => {
     r.tick(0);
     r.tick();
     const far = farFrom(at);
-    filmed(g, (f) => ({ ...f, third: { ...far } }));
+    filmed(g, tracked(far, at));
     g.cutscene.play({ id: 'nameFlash' });
     playOut(r, g);
     expect(cams.at(-2)).toEqual(far); // the scene's last frame, its own camera
@@ -3098,7 +3159,7 @@ describe('third person', () => {
     r.tick(0);
     r.tick();
     const far = farFrom(at);
-    filmed(g, (f) => ({ ...f, third: { ...far } }));
+    filmed(g, tracked(far, at));
     const chase = chaseOf(at.x, at.z, 0.4);
     g.cutscene.play({ id: 'nameFlash' });
     for (let i = 0; i < 60; i++) r.tick(); // a second in
@@ -3132,7 +3193,7 @@ describe('third person', () => {
     r.tick(0);
     r.tick();
     const far = farFrom(at);
-    const shots = filmed(g, (f) => ({ ...f, third: { ...far } }));
+    const shots = filmed(g, tracked(far, at));
     const chase = closeCam(chaseOf(at.x, at.z, 0.4));
     // In third, flipped to first: the next frame is the scene's own key, the lantern back on the camera, the body hidden.
     g.cutscene.play({ id: 'nameFlash' });

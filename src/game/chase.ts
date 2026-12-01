@@ -3,7 +3,7 @@ import { segmentEntry, type WallBox } from '../core/wallBoxes';
 
 // The third-person chase camera's maths (view 2): a camera behind and above you on an arm from a pivot over your head,
 // that pitch swings round the pivot, right-button orbits, and walls, doors and props (moving ones too) cut short. Also
-// the body's turn, the lantern's hand, a talk's two-shot from the side, a scene key pushed back as the chase, and the
+// the body's turn, the lantern's hand, a talk's two-shot from the side, the ease into a scene filmed as written, and the
 // hand-back blend from a scene's last camera. Pure: no three, no DOM. Game hands `cam` to the scene kit's placeCamera.
 //
 // Yaw is a Player's: 0 faces −z, increasing clockwise, so forward is (sin yaw, −cos yaw) and right is (cos yaw, sin yaw).
@@ -35,8 +35,9 @@ export interface SceneYou { x: number; y: number; z: number; yaw: number }
 
 /**
  * The chase camera's state: the eased arm, the orbit and its return, the hand-back blend and the body's facing. Each
- * placing call (follow, talk, scene) writes `cam` and `hand` and says whether it placed the camera; false means draw that
- * frame from the first-person eye with the body hidden. All of it is made here, once: no call allocates.
+ * placing call (follow, talk) writes `cam` and `hand` and says whether it placed the camera; false means draw that
+ * frame from the first-person eye with the body hidden. film and ease always place it. All of it is made here, once: no
+ * call allocates.
  */
 export class ChaseRig {
   /** The camera as placed: valid after a placing call returned true, or after film. */
@@ -123,7 +124,11 @@ export class ChaseRig {
       this.blendT += dt;
       const u = this.blendT / C.sceneBlend;
       if (u >= 1) this.blendT = -1;
-      else blendCam(this.from, this.cam, u, this.cam);
+      else {
+        blendCam(this.from, this.cam, u, this.cam);
+        // The body from `bodyArm` out only: a blend from a scene's last camera (at your eye) starts inside your head (R29).
+        this.shownArm = Math.min(this.arm, fromPivot(this.cam, p.x, pivotHeight(eye), p.z));
+      }
     }
     handPoint(p.x, 0, p.z, this.bodyYaw, this.hand);
     return true;
@@ -174,23 +179,16 @@ export class ChaseRig {
   }
 
   /**
-   * A scene's first-person `key` pushed back as the chase: the key's facing and pitch, a pivot over its point at the
-   * height its eye over `you`'s feet gives, and the arm cut by `boxes` with no ease (and short of a thin box it would end
-   * in), at the key's fov. A key looking
-   * straight up or down has no facing of its own: the chase goes behind `you`'s. Under `minArm` it answers false. The
-   * hand hangs at `you`.
+   * A frame of the ease into a scene filmed as written (R29): the camera `u` (0..1, smoothed) of the way from the one
+   * startEase was given (the camera third person drew last) to the scene's `to`. Its arm, for the body, is how far the
+   * camera stands from the pivot over `p` (at `eye`), so the body is drawn only from `bodyArm` out, never from inside
+   * your head. The hand hangs at `p`, by the body's facing.
    */
-  scene(you: Readonly<SceneYou>, key: Readonly<ChaseCam>, boxes: readonly WallBox[]): boolean {
-    const lx = key.lookX - key.x, ly = key.lookY - key.y, lz = key.lookZ - key.z, flat = Math.sqrt(lx * lx + lz * lz);
-    const yaw = flat > 1e-9 ? Math.atan2(lx, -lz) : you.yaw, down = chaseDown(Math.atan2(ly, flat));
-    const dirX = -Math.sin(yaw), dirZ = Math.cos(yaw), reach = ARM * Math.cos(down);
-    const cut = armCut(key.x, key.z, dirX, dirZ, reach, boxes);
-    const arm = ARM * thinStop(key.x, key.z, dirX, dirZ, reach, cut, cut, boxes);
-    this.shownArm = arm;
-    if (arm < C.minArm) return false;
-    this.pose(key.x, you.y + pivotHeight(key.y - you.y), key.z, dirX, dirZ, down, arm, key.fov);
-    handPoint(you.x, you.y, you.z, you.yaw, this.hand);
-    return true;
+  ease(p: Readonly<ChaseFrom>, eye: number, to: Readonly<ChaseCam>, u: number): void {
+    this.blendT = -1;
+    blendCam(this.from, to, u, this.cam);
+    this.shownArm = fromPivot(this.cam, p.x, pivotHeight(eye), p.z);
+    handPoint(p.x, 0, p.z, this.bodyYaw, this.hand);
   }
 
   /** A hand-made scene camera, as it is; the hand hangs at `you`, and it counts as a full arm, so the body is shown. */
@@ -204,6 +202,12 @@ export class ChaseRig {
   blendFrom(from: Readonly<ChaseCam>): void {
     copyCam(from, this.from);
     this.blendT = 0;
+  }
+
+  /** Starts the ease into a scene filmed as written (ease): from `from`, the camera third person drew last (R29). */
+  startEase(from: Readonly<ChaseCam>): void {
+    copyCam(from, this.from);
+    this.blendT = -1;
   }
 
   /** The chase as new: the arm out full, no orbit and no blend, the body facing `bodyYaw`. */
@@ -388,6 +392,12 @@ export function blendCam(from: Readonly<ChaseCam>, to: Readonly<ChaseCam>, u: nu
   out.lookZ = from.lookZ * r + to.lookZ * s;
   out.fov = from.fov * r + to.fov * s;
   return out;
+}
+
+/** How far camera `c` stands from the pivot (px, py, pz), in metres. */
+function fromPivot(c: Readonly<ChaseCam>, px: number, py: number, pz: number): number {
+  const dx = c.x - px, dy = c.y - py, dz = c.z - pz;
+  return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
 
 /** `from` copied into `to`, field by field. */
