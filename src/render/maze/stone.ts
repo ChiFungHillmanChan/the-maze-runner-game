@@ -566,7 +566,7 @@ function patchFragment(src: string, o: StoneOpts, k: Kind, mat: THREE.MeshStanda
   fs = swap(fs, '#include <map_fragment>', `${mapStart(k)}\n${chunkWith('map_fragment', 'texture2D( map, vMapUv )', tex('map'))}`);
   fs = swap(fs, '#include <roughnessmap_fragment>', chunkWith('roughnessmap_fragment', 'vec4 texelRoughness = texture2D( roughnessMap, vRoughnessMapUv );',
     `vec4 stoneOrm = ${tex('roughnessMap')};\n\tvec4 texelRoughness = stoneOrm;`));
-  // The wall kinds keep the normal map's texel for the far relief: its height is read here once, never again.
+  // The wall kinds keep the normal map's texel for the far relief, which then reads no texture of its own.
   const nm = k.parts ? `stoneKeepNm( ${tex('normalMap')} )` : tex('normalMap');
   fs = swap(fs, '#include <normal_fragment_maps>', chunkWith('normal_fragment_maps', 'texture2D( normalMap, vNormalMapUv )', nm));
   fs = swap(fs, '#include <aomap_fragment>', chunkWith('aomap_fragment', 'texture2D( aoMap, vAoMapUv )', orm ? 'stoneOrm' : tex('aoMap')));
