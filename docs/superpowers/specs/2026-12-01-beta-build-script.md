@@ -567,6 +567,8 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | roster.waiting | "Waiting" |
 | call.prompt | `Hold Q to call a name` |
 | call.none | "You don't know any names yet." |
+| call.prompt.touch | `Hold the mouth to call a name` (added by husks) |
+| name.learned | `A name, remembered: {name}` (added by husks) |
 | oob | `OUT OF BOUNDS` |
 | groups | Up `Climbing` · Down `The lift` · Out `Off the map` · Stay `In the base` · Dev `At the developer` |
 | after | `After: Rollback` · `After: Back to day 1` · `After: Reinstall` |
