@@ -163,6 +163,17 @@ describe('the Strike and Shelved', () => {
     expect(r.endings.map(([id, s]) => [id, s?.gone])).toEqual([['strike', ['tove', 'dace'].sort((a, b) => ROSTER_START.indexOf(a as never) - ROSTER_START.indexOf(b as never))]]);
   });
 
+  test('Too Soon: a message with no reply left today, and its 21:00 has no build (the cast reaches the ending)', () => {
+    const dev = newDev();
+    appendEntry(dev, { day: 2, tp: 300, kind: 'message', subject: 'out', place: 'b', n: 1, p: dev.pass });
+    const r = rig({ dev });
+    r.at(2, '20:59');
+    expect(r.sys.plan(2, 1)).toEqual({ hold: true });
+    expect(r.sys.plan(2, 2)).toBeNull();
+    r.at(2, '21:00');
+    expect(r.endings).toEqual([]);
+  });
+
   test('away from the fire: the build runs', () => {
     const r = rig();
     ROSTER_START.forEach((id) => setFlag(r.people, strikeFlag(id), 3));

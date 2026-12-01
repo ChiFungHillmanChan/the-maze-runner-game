@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { BASE_PROPS, ROOM_WAKE } from '../core/baseLayout';
+import { BASE_PROPS, ROOM_WAKE, toWorld } from '../core/baseLayout';
 import type { TimePoint } from '../core/clock';
 import { CELL_COUNT, worldToCell } from '../core/grid';
 import { isYard } from '../core/sectors';
@@ -27,9 +27,10 @@ import { NIGHT_SIX, pickedChoice, type NightSixChoice } from '../story/nightSix'
 import { S18B } from '../story/script/s18b';
 import { S18W } from '../story/script/s18w';
 import { NIGHT_TALK } from '../story/script/s7night';
+import { tooSoonDue } from '../story/messages';
 import { worldSpots } from '../story/worldSpots';
 import type { EditorPanel } from '../ui/editorNight';
-import { CUTBAR_FOR, type EndingScreens } from '../ui/endingScreens';
+import { CUTBAR_FOR, isScreenId, type EndingScreens } from '../ui/endingScreens';
 import type { NightTalkPanel } from '../ui/nightTalk';
 import type { Interaction, UseAnchor } from './interact';
 import type { PlayerState } from './player';
@@ -66,6 +67,7 @@ export interface LastNightsHost {
   standHusks(list: readonly HuskStand[]): void;
   /** What this start opens on: Disconnected's or A Week Late's window, or null. */
   broken: 'dc' | 'late' | null;
+  /** The sealed door open, as a week of play would have left it (A Week Late). */
   openCoreDoor(): void;
   /** A scene is being filmed. */
   filming(): boolean;
@@ -78,14 +80,17 @@ const REACH = 1.6;
 /** Above the story's uses where they meet (a keepsake's is 3). */
 const PRIORITY = 4;
 const FIRE = BASE_PROPS.find((p) => p.id === 'campfire')!;
+const BOARD = BASE_PROPS.find((p) => p.kind === 'board')!;
+/** Where the board is read from (duties' BOARD_FACE). */
+const BOARD_FACE = toWorld(BOARD, 0, BOARD.d / 2);
 /** 21:00 in cycle seconds: Shelved's share counts the day up to it. */
 const DAY_END = 660;
 /** A Week Late: how many of the ten are gone, by the seed, and the unnamed in their places. */
 const LATE_GONE = 3;
 
 export class LastNights implements RunSystem {
-  /** Tonight's 21:00 is stopped by: the Strike's stand, or Shelved. Decided at the build (plan). */
-  private stop: { day: number; why: 'strike' | 'axed' } | null = null;
+  /** Tonight's 21:00 has no build, for the Strike's stand, Shelved or Too Soon. Decided at the build (plan). */
+  private stop: { day: number; why: 'strike' | 'axed' | 'scare' } | null = null;
   /** Real seconds you have stood still at the fire since the Strike's build was stopped. */
   private still = 0;
   private lastSpot: { x: number; z: number } | null = null;
@@ -155,6 +160,11 @@ export class LastNights implements RunSystem {
     this.host.freeze(false);
   }
 
+  /** The state special screen `id` is up in, or null when it is down. */
+  screenState(id: string): string | null {
+    return isScreenId(id) ? this.host.screens.stateOf(id) : null;
+  }
+
   /** What the special screens fill in: the items `_cut/` empties, your name. */
   facts(name: string | null): { cut: number; name: string | null } {
     return { cut: cutItems({ roster: rosterOf(this.host.people), remyBack: this.remyBack() }), name };
@@ -176,6 +186,10 @@ export class LastNights implements RunSystem {
     }
     if (this.lastNight(tp, now) && lastMode(flags) === 'coop') {
       out.push({ x: ROOM_WAKE.x, z: ROOM_WAKE.z, reach: REACH, priority: PRIORITY, target: story('editorSit', S18B['editor.sit'], S18B['editor.sit.verb']) });
+    }
+    // Everyone's night: the board (shut by night: duties) answers while an exchange waits for its reply.
+    if (this.lastNight(tp, now) && lastMode(flags) === 'all' && this.waiting(now) !== undefined) {
+      out.push({ ...BOARD_FACE, reach: CONFIG.DUTIES.reach, priority: PRIORITY, target: { kind: 'board' } });
     }
     return out;
   }
@@ -214,7 +228,7 @@ export class LastNights implements RunSystem {
     const stop = this.stop;
     if (stop === null || stop.day !== tp.day || now < buildTime(tp.day, 1)) return;
     if (stop.why === 'axed') return this.reach('axed');
-    this.strikeStand(f.dt);
+    if (stop.why === 'strike') this.strikeStand(f.dt);
   }
 
   draw(_dt: number, realDt: number): void {
@@ -258,8 +272,10 @@ export class LastNights implements RunSystem {
   private decideStop(day: number): void {
     this.closeDay(day);
     const r = rosterOf(this.host.people), flags = this.host.people.story.flags, p = this.host.player;
+    const at = buildTime(day, 1);
     if (strikeReady(flags, r, day) && Math.hypot(p.x - FIRE.x, p.z - FIRE.z) <= STRIKE_REACH) this.stop = { day, why: 'strike' };
     else if (axedDue(this.host.dev(), day)) this.stop = { day, why: 'axed' };
+    else if (tooSoonDue(this.host.dev(), at - 1, at)) this.stop = { day, why: 'scare' }; // the cast reaches Too Soon at it
   }
 
   /** The Strike: still at the fire for STRIKE_STILL real seconds, and the build fails (logged: +5 Humanity, kept). */
@@ -318,9 +334,16 @@ export class LastNights implements RunSystem {
     }
   }
 
+  /** The first exchange open by `now` and not yet answered, if any. */
+  private waiting(now: number): number | undefined {
+    const open = Math.min(talkOpen(now), this.talkSaid);
+    for (let k = 0; k <= open; k++) if (!this.answered.has(k)) return k;
+    return undefined;
+  }
+
   private openTalk(now: number): boolean {
     this.talkOn(now);
-    const i = [...Array(this.talkSaid + 1).keys()].find((k) => !this.answered.has(k));
+    const i = this.waiting(now);
     if (i === undefined) return false; // nothing waiting: the board as ever
     const x = NIGHT_TALK[i]!;
     this.talking = true;

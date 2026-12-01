@@ -2,6 +2,11 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { ALL_NOTES, AXED_FOLDER, CLEAR_NOTES, CUT_BAR, SHIP_NOTES, STRIKE_ERROR, UNINSTALL } from '../../src/story/script/s5b';
 import { S18B } from '../../src/story/script/s18b';
+import { S2 } from '../../src/story/script/s2';
+import { NEXT_LINE, REPEAT_LINES } from '../../src/story/script/s6';
+import { wakeLine } from '../../src/story/beats/open';
+import { B_ENDINGS } from '../../src/story/endingSites';
+import { newStory } from '../../src/story/state';
 import { AFTER_CHOICE, AFTER_COOP_FIRST, LAST_NIGHT, LAST_NIGHT_KNOWS, NIGHT_TALK, lastNightLine } from '../../src/story/script/s7night';
 
 // Beta stage 12 quotes the script exactly (roadmap rule 1): S5.2's texts for its endings, S7.3–S7.5, and its S18 rows.
@@ -77,5 +82,20 @@ describe('endings-b quotes the script', () => {
     for (const id of ['editor.sit', 'editor.title', 'editor.tools', 'editor.stand', 'editor.hint', 'editor.noexit']) {
       expect(row(SCRIPT, id), id).toContain('added by endings-b');
     }
+  });
+});
+
+describe("S6.1 and S6.2 reach the player after each of stage 12's endings (the next waking's line, story/beats/open)", () => {
+  const after = (opener: (typeof B_ENDINGS)[number], times: number, idles = 0) => wakeLine({ ...newStory(), opener, idles }, false, times);
+
+  test.each(B_ENDINGS.filter((id) => id !== 'idle'))('%s: its S6.1 line the first time, then S6.2 (A Week Late has none)', (id) => {
+    expect(after(id, 1)).toMatchObject({ id: `next.${id}`, text: NEXT_LINE[id] });
+    if (id === 'late') return expect(after(id, 3)).toMatchObject({ id: 'next.late' });
+    expect(after(id, 2)).toMatchObject({ id: `again.${id}.2`, text: REPEAT_LINES[id][0] });
+    expect(after(id, 5)).toMatchObject({ id: `again.${id}.3`, text: REPEAT_LINES[id][1] });
+  });
+
+  test("No Response: its waking says open.idle2, then open.idle3 (S6.1's row points at S2)", () => {
+    expect([2, 3, 4].map((n) => after('idle', 1, n)!.text)).toEqual([S2['open.idle2'], S2['open.idle3'], S2['open.idle3']]);
   });
 });

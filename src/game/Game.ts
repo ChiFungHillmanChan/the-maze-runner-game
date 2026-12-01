@@ -858,7 +858,13 @@ export class Game {
           this.night.clear();
           this.night.standAll(list);
         },
-        broken: opts.broken ?? null, openCoreDoor: () => this.doors.openCoreDoor(), filming: () => this.cutscene.filming(),
+        broken: opts.broken ?? null, filming: () => this.cutscene.filming(),
+        // A Week Late's sealed door: open from the first frame, with no toast (doors.corePose: no opening time).
+        openCoreDoor: () => {
+          if (this.run.coreDoorOpen) return;
+          this.run.coreDoorOpen = true;
+          this.night.setWalls(wallsAt(this.world, this.clock.timePoint(), this.run));
+        },
         closePanels: () => {
           editor?.dispose();
           talk?.dispose();
