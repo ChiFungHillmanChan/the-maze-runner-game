@@ -2796,6 +2796,34 @@ describe('stage 6, Task 9: the root walls, the box and the stand join the run', 
     expect(r.ui.blackout.caption).toBeNull();
   });
 
+  test("a cut cue takes down the line that was being said, so nobody's words outlive the cut that ends them; a line said after the cut, in the same batch, stands (NF-3)", () => {
+    const { r, g, cues } = cueRig();
+    // The strip is the scene overlay's (DOM): what Game hands it, kept.
+    type Line = { who: string | null; text: string } | null;
+    const own = g as unknown as { showScene(f: { live: Line }): void; hideScene(): void };
+    let live: Line = null;
+    vi.spyOn(own, 'showScene').mockImplementation((f) => void (live = f.live));
+    vi.spyOn(own, 'hideScene').mockImplementation(() => void (live = null));
+    const hers = "You'd walk out alone and leave every one of us behind. Not again. Not while I'm standing.";
+    cues.push({ kind: 'say', who: 'mara', text: hers });
+    r.tick(100);
+    r.tick(100);
+    expect(live).toEqual({ who: 'Mara', text: hers }); // some six seconds to read, and a tenth of one gone
+    cues.push({ kind: 'cut' });
+    r.tick(100);
+    expect(r.ui.blackout.active).toBe(true);
+    r.tick(100);
+    expect(live).toBeNull();
+    r.ui.blackout.finish();
+    r.tick(100);
+    expect(live).toBeNull(); // and it does not come back as the black lifts
+    // In one batch the cues go in order: what was said before the cut goes with it, what is said after it stands.
+    cues.push({ kind: 'say', who: 'mara', text: hers }, { kind: 'cut' }, { kind: 'say', who: 'rook', text: 'Twenty.' });
+    r.tick(100);
+    r.tick(100);
+    expect(live).toEqual({ who: 'Rook', text: 'Twenty.' });
+  });
+
   /** A run whose one beat holds the gun up (StoryRules.armed, and the HUD's gun) while `state.armed`. */
   const armedRig = () => {
     const state = { armed: true, gun: { bullets: 20, targets: [] as ShotTarget[] } };
