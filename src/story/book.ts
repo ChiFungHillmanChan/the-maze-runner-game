@@ -47,6 +47,11 @@ export interface ReachedEnding {
 /** The most a test number counts to (core/keep). */
 export const MAX_TEST = 999_999;
 
+/** A test number as the script shows it (`Test #{n}`): at least three digits, `001`. */
+export function testLabel(n: number): string {
+  return String(n).padStart(3, '0');
+}
+
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 

@@ -5,6 +5,7 @@ import { makeAct1Beats } from './act1';
 import { makeBoxBeats } from './box';
 import { burrowBeat } from './burrow';
 import { climbBeat } from './climb';
+import { deadlineBeat } from './deadline';
 import { makeFeatBeats } from './feats';
 import { makeFireBeats } from './fire';
 import { gunBoxBeat } from './gunBox';
@@ -13,7 +14,7 @@ import { maptubeBeat } from './maptube';
 import { memoriesBeat } from './memories';
 import { newcomersBeat } from './newcomers';
 import { oldCampBeat } from './oldcamp';
-import { makeOpeningBeats } from './opening';
+import { openBeat } from './open';
 import { makeRescueBeats } from './rescue';
 import { makeRootBeats } from './roots';
 import { truckBeat } from './truck';
@@ -22,15 +23,17 @@ import { makeWhisperBeats } from './whisper';
 /**
  * Every beat of the story, in the order they are stepped; the feats come last, to see what every other beat did. The
  * deep's beats (stage 10) share one DeepState. The old line's beats are retired (beta stage 01): the stolen-gun line,
- * the false name, the dusk count and its twenty-first, the council, the exit night, giving it back, the sap and Rest.
- * The burrow is never handed a gun line now.
+ * the false name, the dusk count and its twenty-first, the council, the exit night, giving it back, the sap and Rest,
+ * and the old opening (Found, Rook's talk, the tour: beats/opening, kept for the dev bench). The beta's opening steps
+ * first. The night-7 deadline (Release) is the default ending: a later stage's own night-7 ending goes ahead of it in
+ * this list, and in one step the first ending cued wins (Game's mayBegin).
  */
 export function makeBeats(): Beat[] {
   const deep = newDeep();
   return [
-    gunBoxBeat(),
-    ...makeOpeningBeats(), ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(),
-    ...makeWhisperBeats(), ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(),
+    openBeat(), gunBoxBeat(),
+    ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(),
+    ...makeWhisperBeats(), ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), deadlineBeat(),
     memoriesBeat(), oldCampBeat(), truckBeat(),
     homeBeat(deep), burrowBeat(deep, () => null), climbBeat(),
     ...makeFeatBeats(),

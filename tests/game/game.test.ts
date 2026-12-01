@@ -31,7 +31,8 @@ import { F, MISSION_IDS, memoryId, mission, type BookId, type MissionId, type Sc
 import { suggestName } from '../../src/story/names';
 import type { SceneFrame } from '../../src/story/scene';
 import { SCENES, sceneFor } from '../../src/story/scenes/index';
-import { WATCHERS, foundDue } from '../../src/story/beats/opening';
+import { WATCHERS, foundDue, makeOpeningBeats } from '../../src/story/beats/opening';
+import { WOKE } from '../../src/story/beats/open';
 import { newStory } from '../../src/story/state';
 import type { EndingsBook, ReachedEnding } from '../../src/story/book';
 import { endingTitle } from '../../src/story/endings';
@@ -426,6 +427,13 @@ const fakes = vi.hoisted(() => {
   return { Ui, Input, Control, Overlay, Names, Pad, freed, story, kits, sound, black };
 });
 
+/**
+ * The story as a New Game played it before beta stage 01: the old opening (Found, Rook's talk, the tour), which
+ * makeBeats no longer has, ahead of the run's own beats. The scene, hand-back and third-person tests of the opening
+ * (R15, R17, R27, R30, R33, M2, P4-PF12) still drive those systems through Found.
+ */
+const withFound = (): unknown[] => [...makeOpeningBeats(), ...fakes.story.real()];
+
 vi.mock('../../src/story/beats/index', async (orig) => {
   const real = await orig<typeof import('../../src/story/beats/index')>();
   fakes.story.real = real.makeBeats;
@@ -547,6 +555,8 @@ function memoryKv(): KV & { writes: number } {
 function rig(over: {
   save?: SaveData; kv?: KV & { writes: number }; characters?: Promise<unknown>; renderer?: object; graphics?: object; audio?: object; music?: object;
   armMusic?: () => boolean; reload?: DeathReload; first?: boolean; book?: EndingsBook; hooks?: Partial<GameOptions['hooks']>; body?: PlayerBody; settings?: Settings;
+  /** The session's day-1 wait and a New Game's opening black (beta stage 01); a rig has neither unless asked. */
+  testStart?: boolean; opening?: string;
 } = {}) {
   const kv = over.kv ?? memoryKv();
   /** What the session heard: the save each death handed it to reload. */
@@ -591,7 +601,8 @@ function rig(over: {
   const graphics = (over.graphics ?? fakeGraphics()) as ReturnType<typeof fakeGraphics>; // or the session's own
   const audio = over.audio ?? new Proxy({}, { get: () => () => {} });
   const opts = {
-    uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, save: over.save ?? null, reload: over.reload ?? null, body: over.body, settings: over.settings ?? SETTINGS, touch: false, graphics, characters: over.characters ?? new Promise(() => {}),
+    uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, save: over.save ?? null, reload: over.reload ?? null, body: over.body,
+    testStart: over.testStart, opening: over.opening, settings: over.settings ?? SETTINGS, touch: false, graphics, characters: over.characters ?? new Promise(() => {}),
     music: over.music ?? { update() {}, stop() {} }, armMusic: over.armMusic ?? (() => true),
     hooks: {
       menuOpen: () => false, onPause() {},
@@ -1101,6 +1112,53 @@ describe('the endings (stage 1, Task 7; the beta\'s endings since beta stage 01)
     fresh.tick();
     for (const a of endingActions('ship')) asRun(f).act(a);
     expect(fresh.restarts.map((x) => [x.after, x.ending])).toEqual([['reinstall', { id: 'ship', first: true }]]);
+  });
+});
+
+describe("day 1's start (beta stage 01, task 8)", () => {
+  test('a New Game opens on black with its caption, held, then fades in; the clock stands under it', () => {
+    const r = rig({ opening: 'Test #004 started.' }), g = r.game;
+    const b = r.ui.blackout;
+    expect([b.active, b.caption, b.seconds, b.opts.then?.after]).toEqual([true, 'Test #004 started.', 0, 2]); // black at once, the caption held 2 s
+    r.tick(0);
+    const t0 = g.clock.timePoint();
+    for (let i = 0; i < 20; i++) r.tick(100);
+    expect([b.active, g.clock.timePoint()]).toEqual([true, t0]);
+    b.finish();
+    expect(b.active).toBe(false);
+    expect(rig().ui.blackout.active).toBe(false); // a run with no opening starts as ever
+  });
+
+  test("day 1's clock stands until the first input, then runs; a rig that never waits runs at once", () => {
+    const r = rig({ testStart: true }), g = r.game;
+    r.tick(0);
+    r.tick();
+    const t0 = g.clock.timePoint();
+    for (let i = 0; i < 50; i++) r.tick(100);
+    expect(g.clock.timePoint()).toEqual(t0);
+    expect(g.testStart.begun).toBe(false);
+    r.input.next = { lookDX: 3 };
+    r.tick(100);
+    r.tick(100);
+    expect(g.testStart.begun).toBe(true);
+    expect(g.clock.timePoint().t).toBeGreaterThan(t0.t);
+    const free = rig(), f = free.game;
+    free.tick(0);
+    free.tick();
+    const f0 = f.clock.timePoint().t;
+    for (let i = 0; i < 5; i++) free.tick(100);
+    expect(f.clock.timePoint().t).toBeGreaterThan(f0);
+  });
+
+  test('two still minutes on day 1 reach No Response, whose after is Back to day 1', () => {
+    const r = rig({ testStart: true }), g = r.game; // No Response in the book already: no scene, its fade
+    r.tick(0);
+    r.tick();
+    for (let i = 0; i < 1300 && r.endings.length === 0; i++) r.tick(100);
+    expect(r.endings.map((e) => e.id)).toEqual(['idle']);
+    expect(g.clock.timePoint()).toMatchObject({ day: 1, phase: 'day', t: CONFIG.FIRST_DAY_START });
+    r.ui.blackout.finish();
+    expect(r.restarts.map((x) => [x.after, x.ending?.id])).toEqual([['day1', 'idle']]);
   });
 });
 
@@ -1695,9 +1753,11 @@ describe('the story wired in (Task 12)', () => {
     r.tick(0);
     expect(loadSlot(r.kv, 3)).toMatchObject({ cycle: 0 });
     expect(hasFlag(loadSlot(r.kv, 3)!.people, mission('trailer'))).toBe(false);
-    // The trailer and the arrival are done (the scenes, then Rook's rules), and the player has been named.
+    // The trailer and the arrival are done (the scenes, then Rook's rules), and the player has been named; the beta's
+    // waking was said too (beats/open WOKE), which this rig's run, with no beats, never says itself.
     setFlag(g.people, mission('trailer'), 1);
     setFlag(g.people, mission('arrival'), 1);
+    setFlag(g.people, WOKE, 1);
     g.story.name = 'Ash';
     let writes = r.writes();
     r.tick();
@@ -1713,7 +1773,7 @@ describe('the story wired in (Task 12)', () => {
     expect(r.writes()).toBe(writes); // once
     // A Continue of it, with the story's own beats: no Found.
     g.stop();
-    fakes.story.make = fakes.story.real;
+    fakes.story.make = withFound;
     const c = rig({ save: start, kv: r.kv });
     const play = vi.spyOn(c.game.cutscene, 'play');
     for (let i = 0; i < 20; i++) c.tick();
@@ -1722,7 +1782,7 @@ describe('the story wired in (Task 12)', () => {
   });
 
   test('a New Game opens on black: each frame drawn before Found starts is black, in both views; Found then starts and plays; a save past it, or one marked past it before its first frame (the dev pages), is never black (R15; adapted from the trailer to Found, the flag keeps its old name)', { timeout: 20_000 }, async () => {
-    fakes.story.make = fakes.story.real; // the story as in real play
+    fakes.story.make = withFound; // the story as in real play
     /** What each frame drawn shows over the world: the scene overlay's fade at 1 is black, Found's own frames are its. */
     const watch = (g: Game): string[] => {
       const seen: string[] = [];
@@ -1775,9 +1835,10 @@ describe('the story wired in (Task 12)', () => {
       expect(filmed.filter((s) => s === 'scene').length, view).toBeGreaterThan(400);
       g.stop();
     }
-    // A save past Found: never black, paused or playing, and nothing films.
+    // A save past Found (and past the beta's waking line, beats/open WOKE): never black, paused or playing, and nothing films.
     const past = startSave(5);
     setFlag(past.people, mission('trailer'), 1);
+    setFlag(past.people, WOKE, 1);
     const c = rig({ save: past }), seenC = watch(c.game);
     c.control.pause = 'focus';
     c.tick(0);
@@ -1790,6 +1851,7 @@ describe('the story wired in (Task 12)', () => {
     // A New Game marked past Found before its first frame, as dev/shots' prepare and dev/bench's prepareBench do.
     const d = rig(), seenD = watch(d.game);
     setFlag(d.game.people, mission('trailer'), 1);
+    setFlag(d.game.people, WOKE, 1);
     d.control.pause = 'focus';
     d.tick(0);
     for (let i = 0; i < 9; i++) d.tick();
@@ -1800,7 +1862,7 @@ describe('the story wired in (Task 12)', () => {
   });
 
   test('under the opening\'s black no panel opens and nothing is used: Tab, the pen and E at the Chart House board on the first step of a New Game leave the journal, the pen and the board shut, and Found starts; past Found the same presses open them (R17; adapted from the trailer to Found)', { timeout: 20_000 }, () => {
-    fakes.story.make = fakes.story.real; // the story as in real play
+    fakes.story.make = withFound; // the story as in real play
     /** A run standing at the Chart House board (E there reads it), the overlay and the scene kit's camera aside. */
     const atBoard = (save?: SaveData) => {
       const r = rig(save ? { save } : {});
@@ -1853,7 +1915,9 @@ describe('the story wired in (Task 12)', () => {
     r.tick(0);
     expect(hasFlag(loadSlot(r.kv, 3)!.people, mission('trailer'))).toBe(false);
     // Found has played to its end (the opening beat marks it), and Rook's talk was left with nothing told: no arrival.
+    // The beta's waking was said (beats/open WOKE).
     setFlag(g.people, mission('trailer'), 1);
+    setFlag(g.people, WOKE, 1);
     const writes = r.writes();
     r.tick();
     expect(r.writes()).toBeGreaterThan(writes);
@@ -1864,7 +1928,7 @@ describe('the story wired in (Task 12)', () => {
     expect(g.lastSave).toMatchObject({ cycle: 0 });
     // The reload a day-1 death makes, with the story's own beats: no Found, and Rook is still there to be heard.
     g.stop();
-    fakes.story.make = fakes.story.real;
+    fakes.story.make = withFound;
     const c = rig({ save: start, kv: r.kv });
     const play = vi.spyOn(c.game.cutscene, 'play');
     for (let i = 0; i < 20; i++) c.tick();
@@ -4805,7 +4869,7 @@ describe('third person', () => {
   });
 
   test('a New Game in third person waits black for your body before an opening with a third track starts; past the deadline it starts without; in first person nothing waits; Found as written, with none, never waits (R27; adapted from the trailer: Found is lent a stand-in third track)', { timeout: 20_000 }, async () => {
-    fakes.story.make = fakes.story.real; // the story as in real play: Found opens a New Game
+    fakes.story.make = withFound; // the story as in real play: Found opens a New Game
     // The cage trailer had a third track and is gone; Found has none (R29), so it is lent one here: you where you stand,
     // the chase's camera behind you.
     const found = SCENES.found!;
@@ -5464,7 +5528,7 @@ describe('third person', () => {
   };
 
   test('the opening in third person: from Found\'s end through the hand-back into Rook\'s talk you stand, idle\'s weight 1, never a jog (M2; adapted from the trailer and the arrival)', { timeout: 60_000 }, async () => {
-    fakes.story.make = fakes.story.real; // the story as in real play: Found, then Rook's talk
+    fakes.story.make = withFound; // the story as in real play: Found, then Rook's talk
     for (const hz of [60, 120, 144]) {
       const { r, g } = await thirdRun();
       const host = g as unknown as { showScene(): void; hideScene(): void; handBackFade(): void };
@@ -5774,7 +5838,7 @@ describe('third person', () => {
   });
 
   test('Found watched to its end hands back into Rook\'s talk: the hand-back keeps its last key (Beat.talksOnEnd), and the talk opens on the step after, framed from the side, never the chase between (R30, R33; adapted from the arrival, whose last key was the talk\'s own two-shot: Found is filmed as written)', { timeout: 30_000 }, async () => {
-    fakes.story.make = fakes.story.real; // the story as in real play: Rook's talk is cued as Found ends
+    fakes.story.make = withFound; // the story as in real play: Rook's talk is cued as Found ends
     const { r, g, cams } = await thirdRun({ view: 'third' });
     const host = g as unknown as { showScene(): void; hideScene(): void; handBackFade(l: number): void };
     for (const m of ['showScene', 'hideScene', 'handBackFade'] as const) vi.spyOn(host, m).mockImplementation(() => {}); // the overlay (DOM) aside
@@ -5899,7 +5963,7 @@ describe('third person', () => {
       r.control.pause = null;
     };
     // Found as in real play, its end handed to Rook's talk (the reviewer's probe, made on the arrival).
-    fakes.story.make = fakes.story.real;
+    fakes.story.make = withFound;
     {
       const { r, g, cams } = await thirdRun({ view: 'third' });
       const host = g as unknown as { showScene(): void; hideScene(): void; handBackFade(l: number): void };

@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import type { Beat, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { FREE_RULES } from '../../src/story/beat';
+import { makeOpeningBeats } from '../../src/story/beats/opening';
 import { makeBeats, runBeats } from '../../src/story/beats';
 import { GARDEN_SPOT, newDeep } from '../../src/story/deep';
 import { SCENES } from '../../src/story/scenes';
@@ -132,7 +133,8 @@ test("stage 10: the deep's shared state starts empty, each call its own, and the
 });
 
 test('the beats say which scenes a talk may follow (Beat.talksOnEnd, R33): Rook after Found, Ivo after rescueFound (the council is retired); every talk a beat opens on a scene\'s end is one of them', () => {
-  const beats = makeBeats();
+  // The old opening (Found, then Rook's talk) is out of makeBeats since beta stage 01, but its file is kept and still says it.
+  const beats = [...makeOpeningBeats(), ...makeBeats()];
   const said = SCENE_IDS.filter((id) => beats.some((b) => b.talksOnEnd?.(id) === true));
   expect([...said].sort()).toEqual(['found', 'rescueFound']);
   // The talks the beats push as a scene ends: each `kind: 'talk'` cue, the scene's id on its line or the line before.

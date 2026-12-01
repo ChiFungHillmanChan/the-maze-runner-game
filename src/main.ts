@@ -17,6 +17,7 @@ import * as shots from './dev/shots'; // dev only, the same way
 import { followStorage, sessionBook } from './game/endingsSession';
 import { beginTest, loadKeep, loadTest, mergeKeep, noteEnding, savePlayed, saveTest } from './core/keep';
 import { day1Save, reinstallSave, rollbackSave } from './game/carry';
+import { S2, spoken } from './story/script/s2';
 import { Game } from './game/Game';
 import { countsCatch, deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
@@ -516,7 +517,9 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
 function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null, body?: PlayerBody): void {
   book.refresh(); // once a run, from storage: in play the book is read from memory, every step (GM-4)
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, body, test: loadTest(kv).n, kv, settings, touch: touchOn(), graphics, characters, music, armMusic,
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, body, test: loadTest(kv).n, kv, settings,
+    // A New Game opens on black: `Test #{n} started.` (S2 open.black); every run's day 1 waits for the first input.
+    opening: save === null && reload === null ? spoken(S2['open.black'], loadTest(kv).n) : null, testStart: true, touch: touchOn(), graphics, characters, music, armMusic,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),

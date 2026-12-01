@@ -22,6 +22,7 @@ import { PeopleSim } from '../../src/people/sim';
 import { applyTrust, livePeople, peopleAtDawn, setFlag, type PeopleState, type Stores } from '../../src/people/state';
 import { TalkSession, applyEffects, offers, openTalk, type TalkCtx } from '../../src/people/talk';
 import type { HuskView, StageCall, StoryCtx, StoryCue, StoryInput, StoryPlayer, StoryUseKind } from '../../src/story/beat';
+import { makeOpeningBeats } from '../../src/story/beats/opening';
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
 import type { EndingsBook } from '../../src/story/book';
 import { ROUTE, TOP, lookAt } from '../../src/story/climbRoute';
@@ -29,6 +30,13 @@ import { MISSION_IDS, mission, type MissionId, type SceneId, type StorySignal } 
 import { actFor, openMissions, rescueOutcome } from '../../src/story/missions';
 import { copyStory, newStory, type StorySave } from '../../src/story/state';
 import { offerTest } from '../../src/story/testHooks';
+
+/**
+ * The story's beats as a run has them, with the old opening (Found, Rook's talk, the tour) ahead of them. Beta stage 01
+ * took the old opening out of makeBeats; the kept systems (the rescue, the whisper, the newcomers, the runner test) are
+ * still reached through it here, so their tests go on driving them as they did.
+ */
+const harnessBeats = () => [...makeOpeningBeats(), ...makeBeats()];
 
 // The story rig (Phase 4, Task 33): the real beats, scripts and runner life driven through whole playthroughs with no
 // game. It holds the run's people, runner block and story, a clock, the people's sim and the player, and stands in for
@@ -108,7 +116,7 @@ export class StoryRig {
   private readonly kv = memoryKv();
   private clock!: GameClock;
   private sim!: PeopleSim;
-  private beats = makeBeats();
+  private beats = harnessBeats();
   private stageCalls: readonly StageCall[] = [];
   private poses: NpcPose[] = [];
   /** Inputs for the next frame: the answers to the last frame's cues, and what talks sent. */
@@ -398,7 +406,7 @@ export class StoryRig {
     Object.assign(this.player, { x: at.x, z: at.z, yaw: at.yaw, crouched: false, sprinting: false, hidden: false });
     this.sim = new PeopleSim(this.seed);
     this.sim.absent = (id, day, cs) => absentAt(this.people, id, day, cs);
-    this.beats = makeBeats();
+    this.beats = harnessBeats();
     this.stageCalls = [];
     this.pending = [];
     this.queue = [];

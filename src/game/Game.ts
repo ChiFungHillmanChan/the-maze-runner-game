@@ -89,6 +89,7 @@ import { screamPlan, spotScreams } from './scream';
 import { BEYOND_SHOWN, StorySystem } from './story';
 import type { NamePrompt } from './storyHost';
 import type { RunSystem, StepFrame } from './system';
+import { TestStart, touched } from './testStart';
 import { TruckSystem } from './truck';
 
 /** Longest logic step. A tab switch or GC pause can hand one frame several seconds (Review Focus 1). */
@@ -150,6 +151,8 @@ const WORK_FACE_MIN = 0.2;
 /** Real seconds to fade to black when falling asleep, and when caught; then wake (or reload) under the black. */
 const SLEEP_FADE_OUT = 1.2;
 const CAUGHT_FADE_OUT = 1.5;
+/** Seconds a New Game's opening black holds its caption (S2 open.black) before the hold and fade back in. */
+const OPEN_HOLD = 2;
 /**
  * Real seconds from a run's first frame drawn to the base music's pieces starting to load, so the first frames never
  * share the network or the decoder with them (spec: nothing is fetched before the run's first frames are stable).
@@ -219,6 +222,16 @@ export interface GameOptions {
   body?: PlayerBody;
   /** A New Game's test number (core/keep beginTest), on its start save's story; none is 0. */
   test?: number;
+  /**
+   * A New Game's opening black (beta spec §16; S2 open.black, the session's `Test #{n} started.`): the run starts under
+   * black with this caption, held OPEN_HOLD s, then fades in on the waking. None starts as ever.
+   */
+  opening?: string | null;
+  /**
+   * Day 1's clock waits for the first input, and two still minutes reach No Response (game/testStart). The session's
+   * runs do; none (a test's rig) never waits.
+   */
+  testStart?: boolean;
   /** The save slot (1..SLOTS) the run's dawn autosaves and marks go to. */
   slot: number;
   /**
@@ -288,6 +301,8 @@ export class Game {
    * missions it is past in `people`'s flags. Every dawn saves a copy of it; a death reloads that dawn's.
    */
   readonly story: StorySave;
+  /** Day 1's start: the clock waits for the first input (beta stage 01). */
+  readonly testStart: TestStart;
   /** The Husks, hiding, breath and the lantern. */
   readonly night: NightFlow;
   readonly ui: GameUi;
@@ -475,6 +490,7 @@ export class Game {
     // A Continue read its save from storage; a death's reload wrote its own (deathSave), which storage may have refused.
     const stored = startStored(opts.save, opts.reload, () => saveSlot(kv, slot, save, []));
     this.saveWarning = new SaveWarning(opts.reload?.saveWarned);
+    this.testStart = new TestStart(opts.testStart !== true);
     this.latest = save;
     this.seed = save.seed;
     this.body = save.body ?? opts.body ?? 'man';
@@ -700,6 +716,7 @@ export class Game {
       this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
       journal.setEndings(opts.hooks.book());
       if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload));
+      else if (opts.opening) this.ui.blackout.start(0, () => {}, opts.opening, { then: { after: OPEN_HOLD, work: () => {} } });
       // The ending's card over the black (beta spec §17.10; its keepsake the first time only); the run is held until it
       // goes, and its button takes the mouse back (the session asks for no lock under it: reloadCard).
       const card = reloadCard(opts.reload?.ending, reachedCount(opts.hooks.book()));
@@ -984,7 +1001,10 @@ export class Game {
     // exit's beat lets its night go in the step it cues the end, and the dawn after it must not come.
     const holdAt = rules.holdNight || this.storySystem.movies.pending !== null ? CONFIG.FINAL.holdAt : null;
     // The game seconds this step moves the clock: what a step that is no jump moves it by (clockJumped, below).
-    const passed = this.doors.escaping ? 0 : holdClock(this.clock.timePoint(), dt * this.timeScale, holdAt);
+    // Day 1's clock waits for the first input; two still minutes on it are No Response (game/testStart).
+    const start = this.testStart.step(this.clock.timePoint().day, dt, touched(input));
+    if (start === 'idle') return this.reachEnding('idle');
+    const passed = this.doors.escaping || start === 'wait' ? 0 : holdClock(this.clock.timePoint(), dt * this.timeScale, holdAt);
     if (this.doors.escaping) this.doors.stepDoor(dt);
     else for (const e of this.clock.advance(passed)) this.onClockEvent(e);
     if (this.run.status !== 'playing' || this.ui.blackout.active) return; // a catch, a win or a vault that sealed the run (the clock never ends it)

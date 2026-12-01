@@ -1,4 +1,4 @@
-import { MAX_TEST } from '../story/book';
+import { MAX_TEST, testLabel } from '../story/book';
 import { BOOK_IDS, ENDING_IDS, type BookId, type EndingId } from '../story/ids';
 import type { KV } from './save';
 
@@ -180,10 +180,8 @@ export function saveTest(kv: KV | null, rec: TestRecord): boolean {
   return write(kv, TEST_KEY, rec);
 }
 
-/** The test number as the script shows it (`Test #{n}`): at least three digits, `001`. */
-export function testLabel(n: number): string {
-  return String(n).padStart(3, '0');
-}
+/** The test number as the script shows it: story/book's, here too for the session. */
+export { testLabel };
 
 // ---- the last time played ----
 
