@@ -98,8 +98,12 @@
   color: var(--c-term-pink);
 }
 
+/* The console's "……" log (§17.7), at 1.6em and spaced (beta 15b: at the text's size its dots were a 6 px speck). */
 .dev-scroll {
   color: var(--c-term-dim);
+  font-size: 1.6em;
+  letter-spacing: 0.25em;
+  line-height: 1;
   animation: dev-scroll 1.2s steps(3) infinite;
 }
 

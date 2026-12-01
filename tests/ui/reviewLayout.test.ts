@@ -120,3 +120,8 @@ test("night 7's talk is on the board (S7.4 'Board UI, handwritten'): cork, a pap
   expect(css).not.toMatch(/\.night-talk-box[^{]*\{[^}]*--font-mono/);
   expect(rule('.night-talk-dev', COMPACT)['font-size']).toBe('17px');
 });
+
+test("the console's '……' log reads as a log, not a speck: bigger, spaced", () => {
+  const s = rule('.dev-scroll');
+  expect([s['font-size'], s['letter-spacing'], s['line-height']]).toEqual(['1.6em', '0.25em', '1']);
+});
