@@ -37,6 +37,7 @@ import { WOKE } from '../../src/story/beats/open';
 import { newStory } from '../../src/story/state';
 import { testLabel, type EndingsBook, type ReachedEnding } from '../../src/story/book';
 import { endingTitle } from '../../src/story/endings';
+import { S5 } from '../../src/story/script/s5';
 import { HUSK_COUNT, HUSK_HOLDS, OWN_HUSK, huskOf, type HuskOwner } from '../../src/people/husks';
 import { burntFlag } from '../../src/people/breakables';
 import { BURN_SECONDS } from '../../src/game/breaks';
@@ -6314,5 +6315,62 @@ describe('beta stage 09: out in the grey zone', () => {
     r.tick(100);
     expect(g.view.scene.getObjectByName('grey')!.visible).toBe(false);
     expect(showSky).toHaveBeenLastCalledWith(true);
+  });
+});
+
+// Beta stage 11: each of the Up, Down and Out endings, from the cue its trigger sends (the beats' own tests send it:
+// climbBeat for No Walls, Sunset and Not Responding; worldBeat for Write Yourself and White; burrowBeat and huskSystem
+// for Swap, Stand-In and Recycle Bin; grey for Off the Map, Keep Them Company and The First Game) through the run to
+// its own scene, the dev's lines typed, its card, and the black on its name.
+describe('beta stage 11: the Up, Down and Out endings, from their cues to their cards', () => {
+  const GREY_AT = { x: GREY_ORIGIN.x, z: GREY_ORIGIN.z - 15, yaw: Math.PI };
+  const CASES: [id: BookId, site: SceneSite | undefined, scene: SceneId][] = [
+    ['nowall', undefined, 'end.nowall'], ['sunset', undefined, 'end.sunset'], ['crash', undefined, 'end.crash'], ['write', undefined, 'end.write'],
+    ['swap', undefined, 'end.swap'], ['double', undefined, 'end.double'], ['bin', undefined, 'end.bin'], ['out', { site: GREY_AT }, 'end.out'],
+    ['stay', { site: GREY_AT }, 'end.stay'], ['first', { site: GREY_AT }, 'end.first'], ['white', undefined, 'end.white'], ['white', { take: 'go' }, 'end.white.go'],
+  ];
+  for (const [id, site, scene] of CASES) {
+    test(`${scene}: its own scene plays, the dev types its lines, its card shows, then the black on "${endingTitle(id)}"`, () => {
+      const cues: StoryCue[] = [];
+      fakes.story.make = () => [{ id: 'cues', step: (_c, _i, out) => void out.push(...cues.splice(0)) } satisfies Beat];
+      const r = rig({ settings: { ...SETTINGS, view: 'first' } }), g = r.game;
+      r.tick(0);
+      r.tick();
+      Object.assign(g.view, { placeCamera() {}, dimLights() {} });
+      vi.spyOn(g.cutscene, 'draw').mockImplementation(() => {}); // the overlay needs a DOM
+      const said = vi.spyOn(g.voice, 'sayCue'), advance = vi.spyOn(g.cutscene, 'advance'), start = vi.spyOn(r.ui.blackout, 'start');
+      cues.push({ kind: 'ending', id, ...(site ? { site } : {}) });
+      r.tick();
+      expect(g.cutscene.playingId).toBe(scene);
+      for (let i = 0; i < 400 && g.cutscene.playingId === scene; i++) r.tick(100);
+      expect(g.cutscene.playingId).toBeNull();
+      const cards = advance.mock.results.map((x) => (x.value as SceneFrame | null)?.card).filter((c): c is string => typeof c === 'string');
+      expect(cards.at(-1)).toBe(S5[id].card);
+      const lines = (SCENES[scene]!.cues.filter((c) => c.kind === 'dev') as { id: string; text: string }[]).map((c) => [c.id, c.text]);
+      expect(said.mock.calls.map((c) => [c[0], c[1]])).toEqual(lines);
+      expect(start.mock.calls[0]?.[2]).toBe(endingTitle(id));
+      expect(r.endings.map((e) => e.id)).toContain(id);
+    });
+  }
+
+  test('Not Responding: the frame is frozen from the first frame of its scene (nothing new drawn), and drawn again after it', () => {
+    const cues: StoryCue[] = [];
+    fakes.story.make = () => [{ id: 'cues', step: (_c, _i, out) => void out.push(...cues.splice(0)) } satisfies Beat];
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    Object.assign(g.view, { placeCamera() {}, dimLights() {} });
+    vi.spyOn(g.cutscene, 'draw').mockImplementation(() => {});
+    const draw = vi.spyOn(g.view, 'draw');
+    cues.push({ kind: 'ending', id: 'crash' });
+    r.tick();
+    r.tick(100);
+    r.tick(100);
+    expect(g.cutscene.playingId).toBe('end.crash');
+    expect(draw).not.toHaveBeenCalled(); // the scene starts before the frame is drawn: the canvas keeps the play frame before it
+    for (let i = 0; i < 400 && g.cutscene.playingId !== null; i++) r.tick(100);
+    expect(g.cutscene.playingId).toBeNull();
+    r.tick();
+    expect(draw).toHaveBeenCalled(); // the effect went with the scene
   });
 });

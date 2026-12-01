@@ -6,6 +6,7 @@ import { makeBoxBeats } from './box';
 import { burrowBeat } from './burrow';
 import { liftBeat } from './lift';
 import { newLiftRun, type LiftRun } from '../lift';
+import { endingsABeat } from './endingsA';
 import { climbBeat } from './climb';
 import { deadlineBeat } from './deadline';
 import { makeFeatBeats } from './feats';
@@ -45,6 +46,7 @@ export function makeBeats(lift: LiftRun = newLiftRun()): Beat[] {
     liftBeat(lift), burrowBeat(deep, lift),
     deadlineBeat(),
     huskNamesBeat(), // beta stage 06: where the Husks' names are learned
+    endingsABeat(), // beta stage 11: Not Responding's line at the next dusk, Bram's at the pile
     worldBeat({ written: (c) => c.story.lift.door }), // beta stage 08: shortcuts, the wall notes, the door tool, the sealed zone's ways in; 07's Write door
     memoriesBeat(), oldCampBeat(), truckBeat(),
     homeBeat(deep), climbBeat(),
