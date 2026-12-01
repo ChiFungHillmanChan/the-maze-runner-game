@@ -6,7 +6,7 @@ import { CONFIG } from '../../../src/config';
 import { N } from '../../../src/core/grid';
 import { SECTORS } from '../../../src/core/sectors';
 import { makeAware } from '../../../src/render/gfx/aware';
-import { MAZE_SETS, WALL_COURSE } from '../../../src/render/gfx/paint/mazeSets';
+import { MAZE_SETS, WALL_COURSE, WALL_GRID } from '../../../src/render/gfx/paint/mazeSets';
 import { setJob, setShape, type TexelSet } from '../../../src/render/gfx/paint/pbr';
 import { setSpec } from '../../../src/render/gfx/paint/sets';
 import { PAINT_FLAT, paintShape, type PaintKey } from '../../../src/render/gfx/painters';
@@ -17,7 +17,7 @@ import { LAYOUT_GLSL, fixtureLayout, mazeLayout, wallDistance } from '../../../s
 import { createWorld } from '../../../src/core/world';
 import { stoneTint, type Rgb } from '../../../src/render/maze/pure/shade';
 import {
-  CANYON, FAR_RELIEF, ROCK_UV, YARD_MOSS, canyonAware, layoutTexture, mazeMaterials, setCanyonDim, stoneDepthMaterial, stonePatch,
+  CANYON, FAR, FAR_RELIEF, ROCK_UV, YARD_MOSS, canyonAware, layoutTexture, mazeMaterials, setCanyonDim, stoneDepthMaterial, stonePatch,
 } from '../../../src/render/maze/stone';
 import { plantGeo, rockGeo } from '../../../src/render/maze/shapes';
 import { skyAt } from '../../../src/render/sky';
@@ -28,6 +28,8 @@ const compiled = (m: THREE.Material) => { const s = std(); m.onBeforeCompile(s a
 const lt = layoutTexture(fixtureLayout().layout), M = mazeMaterials(new Surfaces('high', null), lt);
 /** LAYOUT_GLSL's wallDist as the JS port below follows it. */
 const WALL_DIST_SHA = '5fe97b12c274';
+/** The wall kinds' wallBlock as the JS port below follows it. */
+const WALL_BLOCK_SHA = '5c124a4afc38';
 const all = (): THREE.MeshStandardMaterial[] => [M.wall, M.riding, M.floor, M.rock, M.stones, M.tuft, M.plant, M.leaf];
 
 describe('the patch', () => {
@@ -338,6 +340,87 @@ describe('part 7: the far relief', () => {
       const f = compiled(m).fragmentShader;
       expect(f, m.customProgramCacheKey()).not.toContain('stoneNm'); expect(f, m.customProgramCacheKey()).not.toContain('uFarRelief');
     }
+  });
+});
+
+describe('part 7: the far tone', () => {
+  const wallFs = (): string => compiled(M.wall).fragmentShader;
+
+  test('wallBlock, ported line for line from its GLSL, finds the block the wall painter laid', () => {
+    const f = wallFs(), at = f.indexOf('vec4 wallBlock( vec2 t ) {');
+    expect(at).toBeGreaterThan(0);
+    const body = f.slice(at, f.indexOf('\n}\n', at) + 3);
+    expect(createHash('sha1').update(body).digest('hex').slice(0, 12), 'wallBlock changed: port it again').toBe(WALL_BLOCK_SHA);
+    const num = (name: string): number => Number(f.match(new RegExp(`const (?:float|int) ${name} = ([-0-9.e]+);`))![1]);
+    const arr = (name: string): number[] => {
+      const m = f.match(new RegExp(`const float ${name}\\[ (\\d+) \\] = float\\[ \\1 \\]\\( ([^)]*) \\);`))!;
+      const v = m[2].split(',').map(Number);
+      expect(v).toHaveLength(Number(m[1]));
+      return v;
+    };
+    const WM = num('WALL_M'), K = num('WALL_K'), YS = arr('WALL_YS'), OFF = arr('WALL_OFF'), XS = arr('WALL_XS');
+    expect(WM).toBe(4); expect(YS).toHaveLength(8); expect(OFF).toHaveLength(7); expect(XS).toHaveLength(7 * K);
+    expect(K).toBe(Math.max(...WALL_GRID.rows.map((r) => r.xs.length)));
+    // a slot past a course's last block holds 10000, and so does the course's own end bound
+    WALL_GRID.rows.forEach((row, r) => { for (let i = row.xs.length - 1; i < K; i++) expect(XS[r * K + i]).toBe(10000); });
+    const port = (u: number, v: number) => {
+      const cx = Math.floor(u), cy = Math.floor(v), mx = (u - cx) * WM, my = (v - cy) * WM;
+      let r = 0; for (let i = 1; i < YS.length - 1; i++) if (my >= YS[i]) r = i;
+      const s = mx + OFF[r], xx = s - WM * Math.floor(s / WM);
+      let j = 0; for (let i = 1; i < K - 1; i++) if (xx >= XS[r * K + i]) j = i;
+      return [r, j, cx, cy];
+    };
+    let seed = 5;
+    const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const c = { dx0: 0, dx1: 0, dy0: 0, dy1: 0, ids: [0, 0, 0], r: 0, j: 0 };
+    const rows = new Set<number>(), blocks = new Set<number>();
+    for (let i = 0; i < 20000; i++) {
+      const u = -40 + 80 * rand(), v = -40 + 80 * rand(), [r, j, cx, cy] = port(u, v);
+      WALL_GRID((u - Math.floor(u)) * 4, (v - Math.floor(v)) * 4, c);
+      expect([c.r, c.j]).toEqual([r, j]);
+      expect([cx, cy]).toEqual([Math.floor(u), Math.floor(v)]);
+      rows.add(r); blocks.add(r * K + j);
+    }
+    expect(rows.size).toBe(7);
+    expect(blocks.size).toBe(WALL_GRID.rows.reduce((n, row) => n + row.xs.length - 1, 0)); // every block is found
+  });
+
+  test('the far tone rides on the stone\'s own UV and place, on the wall kinds only (M3)', () => {
+    for (const m of [M.wall, M.riding, M.piece(0x5a5550)]) {
+      const f = compiled(m).fragmentShader, a = f.indexOf('// far tone (part 7)'), b = f.indexOf('// far tone end');
+      expect(a).toBeGreaterThan(0); expect(b).toBeGreaterThan(a);
+      const tone = f.slice(a, b);
+      expect(tone).toContain('wallBlock( vMapUv )');
+      expect(tone).toContain('texture2D( tDetail, q / FAR_PATCH');
+      expect(tone).not.toContain('vWPos');
+      // the wall's stone keeps its one patch read: today's three reads of tDetail and the streak's two, plus the tone's one
+      expect(f.match(/texture2D\( tDetail,/g)!.length).toBe(
+        compiled(M.stones).fragmentShader.match(/texture2D\( tDetail,/g)!.length + 1);
+    }
+    for (const m of [M.floor, M.rock, M.stones]) expect(compiled(m).fragmentShader).not.toContain('wallBlock(');
+  });
+
+  test('the far numbers in the GLSL are FAR\'s', () => {
+    const f = wallFs(), glf = (v: number): string => (Number.isInteger(v) ? `${v}.0` : String(v));
+    const keys: [string, number][] = [
+      ['BLOCK', FAR.block], ['COURSE', FAR.course], ['COURSE_SHARE', FAR.courseShare], ['COURSE_RUN', FAR.courseRun],
+      ['SWAP_SHARE', FAR.swapShare], ['PATCH', FAR.patch], ['PALE', FAR.pale], ['DARK', FAR.dark],
+    ];
+    for (const [k, v] of keys) expect(f, k).toContain(`const float FAR_${k} = ${glf(v)};`);
+    expect(f).toContain(`const vec3 FAR_SWAP_TONE = vec3( ${FAR.swapTone.map(glf).join(', ')} );`);
+    expect(FAR).toEqual({ block: 0.14, course: 0.1, courseShare: 0.15, courseRun: 12, swapShare: 0.05, swapTone: [1.14, 1.08, 0.97], patch: 37, pale: 0.12, dark: 0.1 });
+    expect(Object.isFrozen(FAR)).toBe(true);
+  });
+
+  test('stoneHash has no sine, and the stones keep today\'s weathering text', () => {
+    const f = wallFs(), at = f.indexOf('float stoneHash( vec4 p ) {'), body = f.slice(at, f.indexOf('\n}\n', at) + 3);
+    expect(at).toBeGreaterThan(0);
+    expect(body).not.toMatch(/\bsin\b|\bcos\b/);
+    expect(body).toContain('fract( p * vec4( 0.1031, 0.1030, 0.0973, 0.1099 ) )');
+    // the wall kinds' pars sit in order: the globals, the hash, the block finder
+    expect(f.indexOf('vec3 stoneMoss = vec3( 0.0 );')).toBeLessThan(at);
+    expect(at).toBeLessThan(f.indexOf('vec4 wallBlock( vec2 t ) {'));
+    for (const m of [M.floor, M.rock, M.stones]) expect(compiled(m).fragmentShader).not.toContain('stoneHash');
   });
 });
 

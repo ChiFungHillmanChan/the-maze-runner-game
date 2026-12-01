@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../../config';
 import { SECTORS } from '../../core/sectors';
 import { makeAware, type Aware } from '../gfx/aware';
-import { MAZE_SETS, WALL_COURSE } from '../gfx/paint/mazeSets';
+import { MAZE_SETS, WALL_COURSE, WALL_GRID } from '../gfx/paint/mazeSets';
 import type { TexelSet } from '../gfx/paint/pbr';
 import { setSpec } from '../gfx/paint/sets';
 import type { GraphicsValues } from '../gfx/settings';
@@ -24,6 +24,9 @@ import { CAP_H, CAP_W, PLINTH_H, PLINTH_OUT } from './shapes';
 // - The relief, the canyon's light and the mist follow uniforms alone (Detail distance, the Sky, a scene's dark), so a
 //   setting changed in play never compiles anything. On Low (Detail distance `near`) the relief's loop is skipped by a
 //   uniform branch: the cheap path.
+// - Part 7's far tone (the walls' blocks and patches over 5-20 m) is keyed on the map's UV and the stone's own place
+//   (STONE_P), never on vWPos or the layout map, so a wall that moves carries it (M3). Its blocks are the wall set's own
+//   courses (WALL_GRID, ported into GLSL as wallBlock); its hash has no sine.
 // - Part 7's far relief needs no Detail-distance compile: it reuses the normal map's one read, bends the normal by its
 //   height's screen slope beyond the parallax, and is Low's only relief.
 // - It composes with fog first (gfx/fogFirst.ts): the fog chunks are never touched; the mist is mixed in linear light just
@@ -77,6 +80,17 @@ const rgb = (c: THREE.Color, v: Readonly<Rgb>): THREE.Color => c.setRGB(v[0], v[
  * `lo`..`hi`.
  */
 export const FAR_RELIEF = { gain: 1.6, ref: 30, lo: 0.3, hi: 3 } as const;
+
+/**
+ * The far tone (part 7), on the wall kinds: how much a block's tone varies (`block`, of its hash), how far a darker course
+ * run takes the stone (`course`, over `courseShare` of its runs, each `courseRun` metres), how many blocks are another
+ * stone (`swapShare`, by `swapTone`), the metres of the patch noise (`patch`) and how much its pale and dark patches move
+ * the tone.
+ */
+export const FAR = Object.freeze({
+  block: 0.14, course: 0.1, courseShare: 0.15, courseRun: 12, swapShare: 0.05, swapTone: Object.freeze([1.14, 1.08, 0.97] as const),
+  patch: 37, pale: 0.12, dark: 0.1,
+});
 
 /** One object for the session: every stone material holds these uniforms by reference. They start at the afternoon's. */
 export const CANYON: Canyon = Object.freeze({
@@ -384,6 +398,20 @@ function patchVertex(src: string, o: StoneOpts, k: Kind): string {
 
 // The fragment shader.
 
+/** The wall kinds' tone, after the weathering's first `col`: a block's, a course run's, a swapped block's and a patch's. */
+const WALL_COL = 'vec3 col = diffuseColor.rgb * ( 0.8 + 0.4 * dC.a );';
+const FAR_TONE_GLSL = `{ // far tone (part 7): the wall set's own blocks, at the map's UV and the stone's own place (a riding wall carries it)
+  vec4 blk = wallBlock( vMapUv );
+  float plane = floor( dot( STONE_P, Nw ) + 0.5 ); // two parallel faces differ
+  float hB = stoneHash( vec4( blk.zw, blk.x * 8.0 + blk.y, plane ) );
+  float hC = stoneHash( vec4( blk.w, blk.x, floor( along / FAR_COURSE_RUN ), plane + 0.5 ) );
+  col *= 1.0 + FAR_BLOCK * ( hB - 0.5 );
+  col *= 1.0 - FAR_COURSE * step( 1.0 - FAR_COURSE_SHARE, hC );
+  col = mix( col, col * FAR_SWAP_TONE, step( 1.0 - FAR_SWAP_SHARE, fract( hB * 61.7 ) ) );
+  vec4 dF = texture2D( tDetail, q / FAR_PATCH + vec2( 0.17, 0.53 ) );
+  col *= 1.0 + FAR_PALE * smoothstep( 0.55, 0.75, dF.a ) - FAR_DARK * smoothstep( 0.55, 0.75, dF.g );
+} // far tone end`;
+
 /** The mockup's weathering, by kind; `STONE_P` and `STONE_N` are the stone's own position and normal (the piece's, riding). */
 const WEATHER: Readonly<Record<Kind['weather'], string>> = {
   // Walls and dressed stone: streaks from the caps, grime under them, rising damp with a salt line, moss low and in joints.
@@ -473,6 +501,9 @@ const WEATHER: Readonly<Record<Kind['weather'], string>> = {
   none: 'skyVis = mix( uVisMin, 1.0, pow( clamp( vWPos.y / uWallH, 0.0, 1.0 ), 0.7 ) );',
 };
 
+/** The weathering of `k`'s wall: today's, and on the wall kinds (the set's own courses) the far tone after its first colour. */
+const wallWeather = (k: Kind): string => (k.parts ? swap(WEATHER.wall, WALL_COL, `${WALL_COL}\n  ${FAR_TONE_GLSL.replaceAll('\n', '\n  ')}`) : WEATHER.wall);
+
 /**
  * The wall kinds' far relief (part 7): the normal map's texel as its one read took it (`stoneKeepNm` keeps it), and the
  * bend by its height's slope across the pixel, three's perturbNormalArb with a gain (walls are front-sided: no
@@ -501,6 +532,52 @@ const FAR_RELIEF_GLSL = `{ // far relief (part 7): the slope across the pixel of
   normal = stoneFarNormal( normal, fsx, fsy, fhx, fhy, fk );
 }`;
 
+/**
+ * The wall set's courses as GLSL (part 7): `wallBlock( t )` finds the block the painter laid at the map's UV `t` (in copies):
+ * x the course, y the block in it, zw the copy. It is WALL_GRID's own find (mazeSets.ts `courses`) over its numbers: the
+ * courses' bounds up the copy (`WALL_YS`), each course's slide (`WALL_OFF`) and its blocks' bounds along it (`WALL_XS`, `WALL_K`
+ * a course). A slot past a course's last block holds 10000, and so does its end bound (4), so a `mod` that rounds up to the
+ * end never steps past the last block.
+ */
+const WALL_BLOCK_GLSL = (() => {
+  const { ys, rows } = WALL_GRID, k = Math.max(...rows.map((r) => r.xs.length));
+  const xs = rows.flatMap((r) => Array.from({ length: k }, (_, i) => (i < r.xs.length - 1 ? r.xs[i] : 10000)));
+  const arr = (name: string, v: readonly number[]): string => `const float ${name}[ ${v.length} ] = float[ ${v.length} ]( ${v.map(glf).join(', ')} );`;
+  return [
+    `const float WALL_M = ${glf(Math.round(ys[ys.length - 1]))};`, // the copy's metres (the last bound, summed, is a hair under),
+    `const int WALL_K = ${k};`,
+    arr('WALL_YS', ys),
+    arr('WALL_OFF', rows.map((r) => r.off)),
+    arr('WALL_XS', xs),
+    `vec4 wallBlock( vec2 t ) {
+  vec2 cp = floor( t ), m = ( t - cp ) * WALL_M;
+  int r = 0;
+  for ( int i = 1; i < ${rows.length}; i ++ ) if ( m.y >= WALL_YS[ i ] ) r = i;
+  float xx = mod( m.x + WALL_OFF[ r ], WALL_M );
+  int j = 0;
+  for ( int i = 1; i < WALL_K - 1; i ++ ) if ( xx >= WALL_XS[ r * WALL_K + i ] ) j = i;
+  return vec4( float( r ), float( j ), cp );
+}`,
+  ].join('\n');
+})();
+
+/** The far tone's numbers and helpers, on the wall kinds: `FAR`'s as consts, a sine-free hash (as farIvy's) and wallBlock. */
+const FAR_TONE_PARS = `const float FAR_BLOCK = ${glf(FAR.block)};
+const float FAR_COURSE = ${glf(FAR.course)};
+const float FAR_COURSE_SHARE = ${glf(FAR.courseShare)};
+const float FAR_COURSE_RUN = ${glf(FAR.courseRun)};
+const float FAR_SWAP_SHARE = ${glf(FAR.swapShare)};
+const vec3 FAR_SWAP_TONE = vec3( ${FAR.swapTone.map(glf).join(', ')} );
+const float FAR_PATCH = ${glf(FAR.patch)};
+const float FAR_PALE = ${glf(FAR.pale)};
+const float FAR_DARK = ${glf(FAR.dark)};
+float stoneHash( vec4 p ) {
+  p = fract( p * vec4( 0.1031, 0.1030, 0.0973, 0.1099 ) );
+  p += dot( p, p.wzxy + 33.33 );
+  return fract( ( p.x + p.y ) * ( p.z + p.w ) );
+}
+${WALL_BLOCK_GLSL}`;
+
 function fragmentPars(o: StoneOpts, k: Kind): string {
   return [
     'varying vec3 vWPos;',
@@ -513,7 +590,7 @@ function fragmentPars(o: StoneOpts, k: Kind): string {
     LAYOUT_GLSL,
     // What the weathering leaves for the light: the sky's share, how wet, how mossy; whether the canyon is open (the Yard).
     'float skyVis = 1.0;\nfloat wetAmt = 0.0;\nfloat mossAmt = 0.0;\nfloat stoneOpen = 0.0;\nvec3 stoneMoss = vec3( 0.0 );',
-    k.parts ? FAR_PARS : '',
+    k.parts ? `${FAR_PARS}\n${FAR_TONE_PARS}` : '',
   ].filter(Boolean).join('\n');
 }
 
@@ -588,7 +665,7 @@ vec3 stoneTintC = diffuse;
 #if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
 stoneTintC *= vColor.rgb; // three 0.187's vColor is a vec4 either way
 #endif
-${WEATHER[k.weather]}
+${k.weather === 'wall' ? wallWeather(k) : WEATHER[k.weather]}
 skyVis = mix( skyVis, 1.0, stoneOpen );${stone ? '\ndiffuseColor.a = 1.0; // the joint mask is read: stone is opaque (F-19)' : ''}`);
   if (o.curtain) fs = swap(fs, '#include <alphatest_fragment>', `{ // vMapUv.y runs down from the top in copies; the bottom metre or so is ragged
   float len = vCurtainLen, down = vMapUv.y * ${glf(o.curtain)};
