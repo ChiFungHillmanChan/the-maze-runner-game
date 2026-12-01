@@ -3,7 +3,7 @@ import { beforeEach, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { segmentEntry, type WallBox } from '../../src/core/wallBoxes';
 import {
-  ARM, ChaseRig, PIVOT_Y, armCut, blendCam, chaseDown, easeArm, handPoint, isThin, pivotHeight, stepYaw, thinStop,
+  ARM, ChaseRig, PIVOT_Y, armCut, blendCam, chaseDown, easeArm, handPoint, isThin, pivotHeight, sightClear, stepYaw, talkClear, thinStop,
   type ChaseCam, type ChaseFrom, type SceneYou, type Spot3,
 } from '../../src/game/chase';
 import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
@@ -414,6 +414,40 @@ test('a talk turns the body to a partner off to one side; walls on your right pu
   expect([same.cam.x, same.cam.z]).toEqual([expect.closeTo(TALK_ASIDE, 9), expect.closeTo(TALK_BACK, 9)]);
 });
 
+test('a side counts as walled when the camera\'s line to your head or the partner\'s meets a box, thin ones too (R16)', () => {
+  // The review's post: the partner 2.0 m north, a 0.2 m post 0.8 m east and 0.15 m south of you. Your right (east)
+  // camera stands at (TALK_ASIDE, TALK_BACK − 1): its line to you meets the post, so the talk goes to your left (west).
+  const post: WallBox = { minX: 0.7, maxX: 0.9, minZ: 0.05, maxZ: 0.25, line: 'z', moving: false };
+  const r = fresh();
+  expect(r.talk(P0, 1.6, 0, -2, [post])).toBe(true);
+  expect([r.cam.x, r.cam.z]).toEqual([expect.closeTo(-TALK_ASIDE, 9), expect.closeTo(TALK_BACK - 1, 9)]);
+  expect(segmentHitsBox(TALK_ASIDE, TALK_BACK - 1, 0, 0, post)).toBe(true); // the right camera's line to you
+  // A smaller post nearer you, 0.5 m east and 0.05 m south, 0.1 m across: clear of the midpoint line's margin, so only
+  // the line to your head walls the right.
+  const small: WallBox = { minX: 0.45, maxX: 0.55, minZ: 0, maxZ: 0.1, line: 'z', moving: false };
+  expect(talkClear(0, -1, TALK_ASIDE, TALK_BACK - 1, [small])).toBe(true);
+  expect(sightClear(TALK_ASIDE, TALK_BACK - 1, 0, 0, [small])).toBe(false);
+  const q = fresh();
+  expect(q.talk(P0, 1.6, 0, -2, [small])).toBe(true);
+  expect(q.cam.x).toBeCloseTo(-TALK_ASIDE, 9);
+  // A post on the line from the right camera to the partner only: the left again.
+  const t = (TALK_ASIDE * 0.6) / TALK_ASIDE;
+  const px = TALK_ASIDE * (1 - t), pz = (TALK_BACK - 1) * (1 - t) - 2 * t; // 60% of the way to the partner
+  const near: WallBox = { minX: px - 0.05, maxX: px + 0.05, minZ: pz - 0.05, maxZ: pz + 0.05, line: 'z', moving: false };
+  expect(segmentHitsBox(TALK_ASIDE, TALK_BACK - 1, 0, -2, near)).toBe(true);
+  const s = fresh();
+  expect(s.talk(P0, 1.6, 0, -2, [near])).toBe(true);
+  expect(s.cam.x).toBeCloseTo(-TALK_ASIDE, 9);
+  // The same post mirrored onto the left as well: walled both sides, so first person.
+  const mirror = (b: WallBox): WallBox => ({ ...b, minX: -b.maxX, maxX: -b.minX });
+  expect(fresh().talk(P0, 1.6, 0, -2, [post, mirror(post)])).toBe(false);
+  // A post clear of all three lines leaves the right as it was.
+  const clearPost: WallBox = { minX: 2.6, maxX: 2.8, minZ: 1.4, maxZ: 1.6, line: 'z', moving: false };
+  const c = fresh();
+  expect(c.talk(P0, 1.6, 0, -2, [clearPost])).toBe(true);
+  expect(c.cam.x).toBeCloseTo(TALK_ASIDE, 9);
+});
+
 test('a talk ends a running hand-back blend: after it the chase is placed plainly, never from a stale camera (R14)', () => {
   const plain = fresh();
   plain.reset(0);
@@ -544,7 +578,7 @@ test('chase.ts imports no three and no DOM, and the rig allocates nothing per ca
   const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   for (const name of [
     'function chaseDown(', 'function pivotHeight(', 'function armCut(', 'function easeArm(', 'function stepYaw(',
-    'function handPoint(', 'function blendCam(', 'look(', 'face(', 'follow(', 'talk(', 'scene(', 'film(', 'blendFrom(', 'reset(',
+    'function handPoint(', 'function blendCam(', 'function thinStop(', 'function sightClear(', 'look(', 'face(', 'follow(', 'talk(', 'scene(', 'film(', 'blendFrom(', 'reset(',
   ]) expect(code, name).toContain(name);
   expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
   expect(code).not.toMatch(/\breturn\s*[[{]/);

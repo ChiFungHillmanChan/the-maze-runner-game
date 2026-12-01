@@ -129,8 +129,9 @@ export class ChaseRig {
    * A talk as a two-shot from the side (R16): with `d` the way from you to the partner and M the midpoint between you,
    * the camera stands `talk.dist` m from M, `talk.angle`° off the line through you both on the side behind you, at
    * `eye`, and looks at M `talk.lookUp` m up; the body turns to the partner. Your right first; if walls stand in it (the
-   * flat line from M to the camera, grown by `clear`, meets a box) your left; if both, it answers false and the talk is
-   * drawn first person. A talk framing is never cut short. The chase arm is left as it was. A hand-back blend still
+   * flat line from M to the camera, grown by `clear`, meets a box, or the camera's line to your head or to the partner's
+   * meets one as it stands, a thin one too: nothing may stand between the camera and a face) your left; if both, it
+   * answers false and the talk is drawn first person. A talk framing is never cut short. The chase arm is left as it was. A hand-back blend still
    * running ends (R14): the talk is on screen now, so after it the chase is placed plainly, never blended from a
    * scene's stale camera.
    */
@@ -150,7 +151,7 @@ export class ChaseRig {
     // Your right of the way to the partner is (−dz, dx): the right side first, then the left.
     for (let side = 1; side >= -1; side -= 2) {
       const x = mx - dx * TALK_BACK - dz * TALK_ASIDE * side, z = mz - dz * TALK_BACK + dx * TALK_ASIDE * side;
-      if (!talkClear(mx, mz, x, z, boxes)) continue;
+      if (!talkClear(mx, mz, x, z, boxes) || !sightClear(x, z, p.x, p.z, boxes) || !sightClear(x, z, partnerX, partnerZ, boxes)) continue;
       const c = this.cam;
       c.x = x;
       c.y = eye;
@@ -331,6 +332,12 @@ function thinGrow(b: Readonly<WallBox>, px: number, pz: number): number {
 /** Whether the flat line from (mx, mz) to (x, z), grown by `clear`, meets none of `boxes`: a talk framing stands only where it is whole. */
 export function talkClear(mx: number, mz: number, x: number, z: number, boxes: readonly Pick<WallBox, 'minX' | 'maxX' | 'minZ' | 'maxZ'>[]): boolean {
   for (let i = 0; i < boxes.length; i++) if (segmentEntry(mx, mz, x, z, boxes[i], C.clear) !== Infinity) return false;
+  return true;
+}
+
+/** Whether the flat line from (x, z) to (tx, tz) meets none of `boxes` as they stand (no margin): a face seen from a camera. */
+export function sightClear(x: number, z: number, tx: number, tz: number, boxes: readonly Pick<WallBox, 'minX' | 'maxX' | 'minZ' | 'maxZ'>[]): boolean {
+  for (let i = 0; i < boxes.length; i++) if (segmentEntry(x, z, tx, tz, boxes[i], 0) !== Infinity) return false;
   return true;
 }
 
