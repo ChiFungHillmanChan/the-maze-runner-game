@@ -10,6 +10,7 @@ import reelUrl from './title/reel.mp4?url';
 // game and cut into one looping file, with a still of each scene for where a video should not play. Under it the title
 // keeps its own dark colour, so nothing shows through before the first still is in. The reel costs no WebGL: it is a
 // video the browser decodes, and it stops whenever the title is not the thing on screen or the graphics test measures.
+// The video is given its file whole, as a blob, never the file's address: see TitleReel.load.
 
 /** One scene of the reel. */
 export interface ReelScene {
@@ -78,6 +79,8 @@ export class TitleReel {
   private shown = false;
   /** How many things are holding the video still (the graphics test). */
   private holds = 0;
+  /** The reel's file is in and the video has it (load): until then there is nothing to play or to seek in. */
+  private loaded = false;
 
   constructor(private readonly doc: Document, motion: ReelMotion = 'auto') {
     const win = doc.defaultView;
@@ -139,7 +142,7 @@ export class TitleReel {
     this.show(i);
     this.still.src = scene.still;
     const video = this.video;
-    if (!video) return;
+    if (!video || !this.loaded) return; // its file is still on the way: load starts it at this scene
     video.currentTime = scene.seek;
     this.sync(); // a press is a gesture: a browser that refused to start the video by itself may start it now
   }
@@ -156,6 +159,7 @@ export class TitleReel {
     if (!this.plays) return;
     if (!this.shown || this.holds > 0 || this.doc.hidden) return void this.video?.pause();
     const video = this.video ?? this.makeVideo();
+    if (!this.loaded) return; // its file is still on the way: load comes back here once it is in
     // A browser may refuse to start a video by itself (a phone saving power): the still stays, and a tile's press tries again.
     void video.play().catch(() => {});
   }
@@ -168,9 +172,32 @@ export class TitleReel {
     video.setAttribute('disablepictureinpicture', '');
     video.addEventListener('playing', () => this.root.classList.add('playing'));
     video.addEventListener('timeupdate', () => this.show(sceneAt(video.currentTime)));
-    video.src = reelUrl;
     this.root.insertBefore(video, this.shade);
     this.video = video;
+    void this.load(video);
     return video;
+  }
+
+  /**
+   * Fetches the reel whole and gives it to the video as a blob. A video given the file's address seeks by asking the
+   * host for a part of the file, and the game's host answers with the whole file every time: nothing can be sought,
+   * so a tile sent the video back to its start instead of to its scene, and Safari plays no video at all from such a
+   * host. A blob is sought anywhere, whatever the host does. Nothing more is fetched for it: the whole file was coming
+   * anyway, since the reel loops. If it cannot be had (offline, a fetch refused) the still stays, as where no video
+   * plays. The blob is kept as long as the page: the reel is made once.
+   */
+  private async load(video: HTMLVideoElement): Promise<void> {
+    try {
+      const got = await fetch(reelUrl);
+      if (!got.ok) return;
+      const file = await got.blob();
+      video.src = URL.createObjectURL(file.type === 'video/mp4' ? file : new Blob([file], { type: 'video/mp4' }));
+    } catch {
+      return;
+    }
+    // A tile pressed while the file was on its way: the video starts at that scene, where the still already is.
+    if (this.scene !== 0) video.currentTime = REEL_SCENES[this.scene].seek;
+    this.loaded = true;
+    this.sync();
   }
 }
