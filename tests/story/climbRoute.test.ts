@@ -94,6 +94,32 @@ describe("the route: eleven chalked marks and the wall's rim, at Kit's one place
   });
 });
 
+describe('NG-5: the route makes nothing as it is stepped', () => {
+  test("each perch and Kit's watch is one object, kept and never written to; a move writes where it began in place", () => {
+    for (let at = FOOT; at <= TOP; at++) {
+      expect(perchOf(at), `perch ${at}`).toBe(perchOf(at));
+      expect(Object.isFrozen(perchOf(at)), `perch ${at}`).toBe(true);
+    }
+    expect(new Set(Array.from({ length: TOP + 2 }, (_, i) => perchOf(i - 1))).size).toBe(TOP + 2); // thirteen, each its own
+    expect(kitWatch()).toBe(kitWatch());
+    expect(Object.isFrozen(kitWatch())).toBe(true);
+    const c = startClimb(site), from = c.from, perch = c.perch;
+    expect(from).not.toBe(perch);
+    arrive(c);
+    for (let at = 0; at < 3; at++) {
+      const hung = { ...c.perch };
+      expect(reachUp(c)).toBe(true);
+      expect([c.from === from, c.perch === perch]).toEqual([true, true]);
+      expect(c.from).toEqual(hung); // where the reach began, written into the climb's own
+      arrive(c);
+      expect(c.perch).toEqual(perchOf(at + 1));
+      expect(c.perch).not.toBe(perchOf(at + 1)); // the climb's own perch is written to, never the route's
+    }
+    expect(climbDown(c)).toBe(true);
+    expect([c.from === from, c.perch === perch]).toEqual([true, true]);
+  });
+});
+
 describe('the look picks a mark', () => {
   test('looked at within the aim: the next mark up is a reach, the one below (or the ground, from the first) the way down, a mark two away a stray; anything else is nothing', () => {
     for (let at = 0; at < TOP; at++) {

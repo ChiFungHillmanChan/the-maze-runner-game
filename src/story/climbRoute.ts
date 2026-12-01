@@ -11,6 +11,7 @@ import { gateLines, insideGate } from './sites';
 // next mark is ever a reach: a reach for any other is a fumble, which moves you nowhere and costs a little grip, and a
 // grip run out is the one way to fall. Nobody dies on the wall, and nothing of it is saved. Pure: the beat
 // (beats/climb) steps it, and the game holds the player on the perch and lifts the eye.
+// A step of it makes nothing (NG-5): the route's places are each made once and kept, and a climb writes into its own.
 
 /** The route's numbers. Lengths in metres, times in seconds, the aim in radians. */
 export const ROUTE = Object.freeze({
@@ -72,12 +73,18 @@ export interface Mark {
 const EYE = CONFIG.PLAYER.eye;
 const RISE = (CONFIG.WALL_H - ROUTE.first) / ROUTE.marks;
 
+let foot: Readonly<Spot> | null = null;
+/** Kit's spot at the route's foot (deepSites' climbSite, which makes a new one each call): one, kept. */
+export function routeFoot(): Readonly<Spot> {
+  return (foot ??= Object.freeze(climbSite()));
+}
+
 let marks: readonly Mark[] | null = null;
 
 /** The eleven marks and the rim, from the ground up: on the north wall's inner face, left and right of Kit's spot. */
 export function routeMarks(): readonly Mark[] {
   if (!marks) {
-    const site = climbSite(), face = insideGate(gateLines()[0], 0).z + CONFIG.WALL_T / 2;
+    const site = routeFoot(), face = insideGate(gateLines()[0], 0).z + CONFIG.WALL_T / 2;
     marks = Object.freeze(Array.from({ length: ROUTE.marks + 1 }, (_, i): Mark => Object.freeze({
       x: site.x + (i % 2 === 0 ? -ROUTE.zig : ROUTE.zig), y: ROUTE.first + i * RISE, z: face, ledge: ROUTE.ledges.includes(i),
     })));
@@ -85,25 +92,38 @@ export function routeMarks(): readonly Mark[] {
   return marks;
 }
 
+let perches: readonly Readonly<Perch>[] | null = null;
+
 /**
  * Where you hang at mark `at`: on the route's line, straight up from Kit's spot, the eye ROUTE.eyeUnder below the
- * mark's height and the mark an arm's length to one side. FOOT is her spot itself.
+ * mark's height and the mark an arm's length to one side. FOOT is her spot itself. Thirteen in all, each made once
+ * and never written to: a climb's own perch is its own (Climb.perch).
  */
-export function perchOf(at: number): Perch {
-  const site = climbSite();
-  return { x: site.x, z: site.z, y: at < 0 ? 0 : routeMarks()[at].y - ROUTE.eyeUnder - EYE };
+export function perchOf(at: number): Readonly<Perch> {
+  if (!perches) {
+    const site = routeFoot(), all = routeMarks();
+    perches = Object.freeze(Array.from({ length: all.length + 1 }, (_, i): Readonly<Perch> => Object.freeze({
+      x: site.x, z: site.z, y: i === 0 ? 0 : all[i - 1].y - ROUTE.eyeUnder - EYE,
+    })));
+  }
+  return perches[Math.max(FOOT, at) + 1];
 }
 
-/** Where Kit stands to watch: a step east of the route and behind it, facing the wall. */
-export function kitWatch(): Spot {
-  const site = climbSite();
-  return { x: site.x + 1.6, z: site.z + 1, yaw: 0 };
+let watch: Readonly<Spot> | null = null;
+
+/** Where Kit stands to watch: a step east of the route and behind it, facing the wall. One spot, kept. */
+export function kitWatch(): Readonly<Spot> {
+  if (!watch) {
+    const site = routeFoot();
+    watch = Object.freeze({ x: site.x + 1.6, z: site.z + 1, yaw: 0 });
+  }
+  return watch;
 }
 
 /** What is looked at from mark `at`'s perch as place `to`: its mark, or (FOOT) the ground at the wall under the route. */
 function target(to: number, out: { x: number; y: number; z: number }): void {
   const m = routeMarks()[Math.max(0, to)];
-  out.x = to < 0 ? climbSite().x : m.x;
+  out.x = to < 0 ? routeFoot().x : m.x;
   out.y = to < 0 ? 0 : m.y;
   out.z = m.z;
 }
@@ -173,7 +193,9 @@ export interface Climb {
 export type ClimbEvent = 'ledge' | 'top' | 'foot' | 'fell' | null;
 
 function moveTo(c: Climb, at: number, move: 'up' | 'down'): void {
-  c.from = { x: c.perch.x, z: c.perch.z, y: c.perch.y };
+  c.from.x = c.perch.x;
+  c.from.z = c.perch.z;
+  c.from.y = c.perch.y;
   c.at = at;
   c.move = move;
   c.left = c.span = ROUTE.reach;

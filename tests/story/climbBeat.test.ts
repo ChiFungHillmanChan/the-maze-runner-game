@@ -342,6 +342,40 @@ describe('the climb itself is a short playable route that Kit shows you (spec 10
     }
   });
 
+  test("NG-5: a step makes nothing: the use offered, the grip's meter, Kit's staging, the perch and the lit route are the same objects from step to step, on the wall and at its foot", () => {
+    const r = rig();
+    // At the foot, by day: the route's start is one use, kept.
+    const ground = [r.step(), r.step()];
+    expect(ground[0].uses).toMatchObject([{ use: 'climbWall' }]);
+    expect([ground[1].uses === ground[0].uses, ground[1].props === ground[0].props, ground[1].hud === ground[0].hud, ground[1].stage === ground[0].stage])
+      .toEqual([true, true, true, true]);
+    r.start();
+    // Hanging, the look on the next mark: "Reach" is offered step after step.
+    r.look(0, 1);
+    const a = r.step('day', [], 0.05), grip = a.hud.meter!.value, b = r.step('day', [], 0.05);
+    expect(a.uses).toMatchObject([{ use: 'wallReach', x: site.x, z: site.z }]);
+    expect([b.uses === a.uses, b.uses[0] === a.uses[0]]).toEqual([true, true]);
+    expect([b.hud === a.hud, b.hud.meter === a.hud.meter]).toEqual([true, true]);
+    expect(b.hud.meter!.value).toBeCloseTo(grip - 0.05 / ROUTE.grip, 9); // one meter, written to as the grip drains
+    expect([b.stage === a.stage, b.stage[0] === a.stage[0], b.props === a.props, b.rules.perch === a.rules.perch]).toEqual([true, true, true, true]);
+    // The way down is its own use, kept as well; and with nothing looked at, the one empty list.
+    const down = [r.look(0, FOOT), r.step('day', [], 0).uses];
+    expect(down[0]).toMatchObject([{ use: 'wallDown', x: site.x, z: site.z }]);
+    expect(down[1]).toBe(down[0]);
+    expect(down[0]).not.toBe(a.uses);
+    Object.assign(r.player, { yaw: Math.PI, pitch: 0 });
+    expect(r.step('day', [], 0).uses).toBe(r.step('day', [], 0).uses);
+    // In a reach, too: the perch is the same object all the way up, and so is the meter.
+    r.look(0, 1);
+    const moving = r.step('day', [{ kind: 'use', use: 'wallReach' }], 0.1);
+    expect([moving.rules.perch === a.rules.perch, moving.hud.meter === a.hud.meter, moving.stage === a.stage]).toEqual([true, true, true]);
+    // Another run's beat has its own meter and perch: nothing of a climb is shared between two.
+    const other = rig();
+    other.start();
+    expect([other.last!.hud.meter === a.hud.meter, other.last!.rules.perch === a.rules.perch]).toEqual([false, false]);
+    expect(other.last!.hud.meter!.value).not.toBe(a.hud.meter!.value);
+  });
+
   test('the way down: a mark at a time by a look at the one below, and from the first mark the ground; nothing is said, and nothing is lost', () => {
     const r = rig();
     r.start();
