@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import { GALLERY_SCREENS, GALLERY_SLOTS, LONG_NAME, LONG_OBJECTIVE, TOASTS_JOINED, mountSettings } from '../../src/dev/uiGalleryFixtures';
+import { GALLERY_SCREENS, GALLERY_SLOTS, LONG_DEV_LINE, LONG_NAME, LONG_OBJECTIVE, TOASTS_JOINED, mountSettings } from '../../src/dev/uiGalleryFixtures';
 import type { Settings } from '../../src/core/save';
 import { slotLabel } from '../../src/ui/menus';
 
@@ -417,9 +417,10 @@ test('every gallery screen id is unique and mounts without throwing', () => {
 test('the gallery has every screen of the plan, and touch-play only in touch mode', () => {
   expect(GALLERY_SCREENS.map((s) => s.id)).toEqual([
     'title', 'title-first', 'title-armed', 'title-load', 'report', 'pause', 'pause-confirm', 'settings-game', 'settings-controls', 'settings-graphics', 'settings-sound', 'card', 'pick', 'entering', 'lost', 'name', 'ending-card',
-    'hud-day', 'hud-dusk-task', 'hud-today-task', 'hud-night-hide',
+    'hud-day', 'hud-dusk-task', 'hud-today-task', 'hud-night-hide', 'hud-clock',
     'dialogue', 'cutscene',
-    'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'journal-endings', 'pen',
+    'dev-caption', 'dev-opening', 'patch-slip',
+    'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'journal-log', 'journal-endings', 'pen',
     'page', 'board', 'exit', 'fade-caught', 'rotate',
     'touch-play',
   ]);
@@ -457,6 +458,16 @@ test('the screens show the long strings where they belong', () => {
   expect(text('settings-game')).toContain('Third person');
   expect(text('settings-sound')).toContain('Music volume');
   expect(text('hud-day')).toContain(TOASTS_JOINED);
+  // The dev's layer (beta stage 03): the longest line in the caption, the opening's line, the slip, the clock, the Log tab.
+  expect(text('dev-caption')).toContain(LONG_DEV_LINE);
+  expect(LONG_DEV_LINE.length).toBeGreaterThan(60); // two rows in the caption
+  expect(text('dev-opening')).toContain('Test #004 started.');
+  expect(text('patch-slip')).toContain('Patch 0.3.1');
+  expect(text('hud-clock')).toContain('DAY 3 · 20:41');
+  expect(text('hud-clock')).toContain('next build 21:00 · ');
+  const logPane = mount(GALLERY_SCREENS.find((x) => x.id === 'journal-log')!, false).querySelector('.journal-log')!.innerHTML;
+  expect(logPane).toContain('…OK. Bot, get up.');
+  expect(logPane).toContain('<h3 class="log-day">Day 2</h3>');
   expect(text('dialogue')).toContain(LONG_NAME);
   expect(text('title-load')).toContain("Slot 3 · Can't be read");
   expect(text('title-armed')).toContain('Tap again to overwrite');

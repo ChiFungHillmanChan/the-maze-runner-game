@@ -19,15 +19,18 @@ import {
 import { reachedCount, type EndingsBook } from '../story/book';
 import { ENDING_IDS } from '../story/ids';
 import { isPinId, type PinId } from '../story/ids';
+import type { LogRow } from '../story/devLines';
 import { EMPTY_TAB, type MissionCard, type MissionsTabView } from '../story/missionBoard';
+import { S18V } from '../story/script/s18v';
 import { bookRows, endingsHtml } from './endingsTab';
 import { markableIds, missionsHtml, overheardHtml } from './missionsTab';
 import { peopleCards, type PeopleRow } from './peopleTab';
+import { logHtml } from './logTab';
 
-export type JournalTab = 'map' | 'schedule' | 'pages' | 'code' | 'people' | 'missions' | 'endings';
-export const TABS: readonly JournalTab[] = ['map', 'schedule', 'pages', 'code', 'people', 'missions', 'endings'];
+export type JournalTab = 'map' | 'schedule' | 'pages' | 'code' | 'people' | 'missions' | 'log' | 'endings';
+export const TABS: readonly JournalTab[] = ['map', 'schedule', 'pages', 'code', 'people', 'missions', 'log', 'endings'];
 export const TAB_NAMES: Record<JournalTab, string> = {
-  map: 'Map', schedule: 'Schedule', pages: 'Pages', code: 'Code', people: 'People', missions: 'Missions', endings: 'Endings',
+  map: 'Map', schedule: 'Schedule', pages: 'Pages', code: 'Code', people: 'People', missions: 'Missions', log: S18V['log.tab'], endings: 'Endings',
 };
 
 const NO_TABS: ReadonlySet<JournalTab> = new Set();
@@ -257,6 +260,9 @@ export class Journal {
   private missionsStepped = false;
   /** The endings book the Endings tab draws (setEndings), and that book as last drawn and, with the pane size, fitted. */
   private book: EndingsBook = {};
+  /** The Log tab's rows (setLog), and those rows as last drawn. */
+  private logRows: readonly LogRow[] = [];
+  private logDrawn: readonly LogRow[] | null = null;
   private endingsKey = '';
   private endingsFitKey = '';
   /** Pages and pane size the hint text was last fitted to. */
@@ -314,7 +320,7 @@ export class Journal {
     this.panes = {
       map: div(doc, 'journal-pane journal-map-pane'), schedule: div(doc, 'journal-pane journal-schedule'),
       pages: div(doc, 'journal-pane journal-pages'), code: div(doc, 'journal-pane journal-code'), people: div(doc, 'journal-pane journal-people'),
-      missions: div(doc, 'journal-pane journal-missions'), endings: div(doc, 'journal-pane journal-endings'),
+      missions: div(doc, 'journal-pane journal-missions'), log: div(doc, 'journal-pane journal-log'), endings: div(doc, 'journal-pane journal-endings'),
     };
     // The Missions tab's Pin buttons are drawn as HTML text, so one listener on the pane hears them all.
     this.panes.missions.addEventListener('click', this.onMissionsClick);
@@ -454,6 +460,12 @@ export class Journal {
   /** The glow now, or null: the map draws its footprints at the next drawing. The journal holds time still, so they keep still. */
   setGlow(v: GlowView | null): void {
     this.glow = v;
+  }
+
+  /** The dev's captions so far (beta §17.1, story/devLines devHistory): the Log tab shows them, newest at the foot. */
+  setLog(rows: readonly LogRow[]): void {
+    this.logRows = rows;
+    if (this.tab === 'log') this.draw();
   }
 
   /** The browser's endings book: the Endings tab and its count show it at the next render, or at once if it is open. */
@@ -654,7 +666,7 @@ export class Journal {
    * scrolls the book (scrollPane), and on the Missions tab it moves the mark and scrolls (wheelMissions).
    */
   private readonly onWheel = (e: WheelEvent): void => {
-    if (this.isOpen && this.tab === 'endings') return this.scrollPane(this.panes.endings, e);
+    if (this.isOpen && (this.tab === 'endings' || this.tab === 'log')) return this.scrollPane(this.panes[this.tab], e);
     if (this.isOpen && this.tab === 'missions') return this.wheelMissions(e);
     if (!this.isOpen || this.tab !== 'map' || this.locked.has('map')) return;
     const onMap = this.mapWrap.contains(e.target as Node | null) || this.zoomRow.contains(e.target as Node | null);
@@ -704,12 +716,21 @@ export class Journal {
     else if (this.tab === 'people') this.drawPeople(this.args.people);
     else if (this.tab === 'missions') this.drawMissions(this.args.story.missions);
     else if (this.tab === 'endings') this.drawEndings();
+    else if (this.tab === 'log') this.drawLog();
     else this.drawPages(this.args);
     if (this.tab === 'pages') this.fitPages();
     if (this.tab === 'people') this.fitPeople();
     if (this.tab === 'schedule') this.fitSchedule();
     if (this.tab === 'endings') this.fitEndings();
     if (this.tab === 'missions') this.fitMissions();
+  }
+
+  /** The Log tab, rebuilt only when its rows change, scrolled to the newest. */
+  private drawLog(): void {
+    if (this.logRows === this.logDrawn) return;
+    const pane = this.panes.log;
+    pane.innerHTML = logHtml((this.logDrawn = this.logRows));
+    pane.scrollTop = pane.scrollHeight;
   }
 
   /** The Endings tab, rebuilt only when the book changes. */
@@ -789,7 +810,7 @@ export class Journal {
    */
   private arrowKey(e: KeyboardEvent): boolean {
     const dir = e.code === 'ArrowDown' ? 1 : e.code === 'ArrowUp' ? -1 : 0;
-    if (dir === 0 || e.altKey || e.ctrlKey || e.metaKey || (this.tab !== 'missions' && this.tab !== 'endings') || !this.ours(e)) return false;
+    if (dir === 0 || e.altKey || e.ctrlKey || e.metaKey || (this.tab !== 'missions' && this.tab !== 'endings' && this.tab !== 'log') || !this.ours(e)) return false;
     const pane = this.panes[this.tab];
     if (this.tab !== 'missions' || this.touch || !this.stepMark(dir)) {
       if (pane.scrollHeight <= pane.clientHeight) return false;

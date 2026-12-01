@@ -17,7 +17,9 @@ import type { HuskStand, SceneSite, StoryCtx, StoryCue } from '../story/beat';
 import type { EndingsBook } from '../story/book';
 import type { BookId } from '../story/ids';
 import type { StorySave } from '../story/state';
+import { finalText } from '../story/typer';
 import type { CutscenePlayer } from './cutscene';
+import type { DevVoice } from './devVoice';
 import type { Doors } from './doors';
 import type { GameUi } from './gameUi';
 import type { NightFlow } from './nightFlow';
@@ -58,6 +60,8 @@ export interface StoryParts {
   ui: GameUi;
   audio: AudioEngine;
   cutscene: CutscenePlayer;
+  /** The dev's voice (beta stage 03): the story's lines as the dev go to its caption. None: said as a plain line. */
+  voice?: Pick<DevVoice, 'sayCue'>;
   kit: SceneKit;
   /** The story's props in the world (render/storyProps), made once a run with its trap light; the story system frees it. */
   props: Pick<StoryPropsView, 'apply' | 'dispose'>;
@@ -147,7 +151,10 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
       if (!p.people.talkTo(cue.npc)) console.warn(`[shiftwall] the story's talk with "${cue.npc}" could not open`);
       return;
     case 'say':
-      p.cutscene.say(cue.who, cue.text);
+      if (cue.who === 'dev') {
+        if (p.voice) p.voice.sayCue(cue.id, cue.text, cue.fills);
+        else p.cutscene.say(null, finalText(cue.text, cue.fills));
+      } else p.cutscene.say(cue.who, cue.text);
       return;
     case 'toast':
       p.ui.notify(cue.text);

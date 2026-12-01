@@ -6,6 +6,7 @@ import { newRun } from '../../src/core/rules';
 import { createWorld, type World } from '../../src/core/world';
 import type { PlayerState } from '../../src/game/player';
 import { EMPTY_TAB, type MissionCard, type MissionsTabView } from '../../src/story/missionBoard';
+import { logHtml } from '../../src/ui/logTab';
 import { Journal, TAB_NAMES, TABS, lockedTabs, tabCounts, type JournalStory, type JournalTab } from '../../src/ui/journal';
 import { heldLine, type PeopleRow } from '../../src/ui/peopleTab';
 import { ENDING_IDS } from '../../src/story/ids';
@@ -133,12 +134,12 @@ function fakeDoc(withFonts: boolean) {
   return { doc, fonts, root, journal };
 }
 
-const TAB_ORDER: JournalTab[] = ['map', 'schedule', 'pages', 'code', 'people', 'missions', 'endings'];
+const TAB_ORDER: JournalTab[] = ['map', 'schedule', 'pages', 'code', 'people', 'missions', 'log', 'endings'];
 
 /** Each tab's count element, by tab, in the order the tabs stand. */
 function counts(root: El): Record<JournalTab, El> {
   const buttons = root.find('journal-tabs').kids as El[];
-  expect(buttons.map((b) => b.textContent)).toEqual(['Map', 'Schedule', 'Pages', 'Code', 'People', 'Missions', 'Endings']);
+  expect(buttons.map((b) => b.textContent)).toEqual(['Map', 'Schedule', 'Pages', 'Code', 'People', 'Missions', 'Log', 'Endings']);
   return Object.fromEntries(TAB_ORDER.map((t, i) => [t, buttons[i]!.find('journal-tab-count')])) as Record<JournalTab, El>;
 }
 
@@ -178,7 +179,7 @@ test('render fills the tab counts from what it is given', () => {
   expect(c.missions.textContent).toBe('2');
   expect(c.endings.textContent).toBe('0/20'); // no book given yet
   for (const t of ['pages', 'people', 'missions', 'endings'] as const) expect(c[t].hidden).toBe(false);
-  for (const t of ['map', 'schedule', 'code'] as const) expect([c[t].textContent, c[t].hidden]).toEqual(['', true]);
+  for (const t of ['map', 'schedule', 'code', 'log'] as const) expect([c[t].textContent, c[t].hidden]).toEqual(['', true]);
 
   // The same again writes nothing; a count gone hides.
   const writes = c.pages.writes;
@@ -215,6 +216,23 @@ test('the Endings tab draws the book setEndings last gave, and counts it', () =>
   expect(pane.props.some(([k]) => k === '--endings-fit')).toBe(true);
   journal.setEndings({});
   expect(pane.innerHTML).toContain('Endings found 0 / 20');
+});
+
+test("the Log tab (beta §17.1) draws the dev's captions setLog last gave, once each, and has no count", () => {
+  const { root, journal } = fakeDoc(false);
+  const pane = root.find('journal-log');
+  const rows = [{ day: 1, time: '12:00', text: '…OK. Bot, get up.', glyph: null }] as const;
+  journal.setLog(rows);
+  expect(pane.innerHTML).toBe(''); // closed: nothing drawn yet
+  journal.open('log');
+  render(journal, [], []);
+  expect(pane.innerHTML).toBe(logHtml(rows));
+  pane.innerHTML = 'x';
+  render(journal, [], []);
+  expect(pane.innerHTML).toBe('x'); // the same rows are not drawn again
+  journal.setLog([]);
+  expect(pane.innerHTML).toBe(logHtml([]));
+  expect(counts(root).log.hidden).toBe(true);
 });
 
 /** Every ending found: the book at its fullest. */

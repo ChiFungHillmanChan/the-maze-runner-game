@@ -1,0 +1,36 @@
+/* The dev's layer (beta spec §17): role tokens owned by the voice lane (one file per lane, so lanes never edit the same
+   lines). The people live in paper and serif; the dev lives in mono and pink: cream on near-black, and one accent,
+   missing-texture pink, only for what the dev made or broke (a patch line you caused, 03:00's tick, the release). */
+:root {
+  --font-dev: 'JetBrains Mono', var(--font-mono);
+  --c-dev-bg: rgba(14, 13, 12, 0.9);
+  --c-dev-text: #f1e7cf;
+  --c-dev-dim: #a39a86;
+  --c-dev-pink: #ff5cb4;
+  /* The slip's receipt paper and its print. */
+  --c-dev-paper: #f4eee0;
+  --c-dev-paper-line: rgba(60, 52, 40, 0.06);
+  --c-dev-ink: #23201b;
+  --c-dev-ink-dim: #6f6858;
+
+  /* The caption's type, and its widest: 56 characters of text and the `dev ▸` before them. */
+  --dev-caption-size: 14px;
+  --dev-caption-w: 63ch;
+  --dev-slip-w: 300px;
+  --dev-slip-size: 12px;
+
+  /* Layers: the caption and the slip over the HUD and its toast, under a scene's overlay (z 18); the opening's typed
+     line over the blackout (z 20), under the menus. */
+  --z-dev: 16;
+  --z-dev-system: 21;
+}
+
+/* Compact (screens up to 500 px tall). `all and`, as tokens-hud.css, so layout tests that find the compact layout by
+   its plain head still find 10-compact.css's block first. */
+@media all and (max-height: 500px) {
+  :root {
+    --dev-caption-size: 11px;
+    --dev-slip-w: 220px;
+    --dev-slip-size: 10px;
+  }
+}

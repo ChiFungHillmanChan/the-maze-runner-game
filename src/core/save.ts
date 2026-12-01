@@ -132,6 +132,8 @@ export interface Settings {
   music: number;
   /** First person, or third (the default): where the camera stands. */
   view: ViewSetting;
+  /** The dev's captions shown whole at once, not typed (beta §17.1, accessibility). Off by default. */
+  instantText: boolean;
 }
 
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
@@ -384,7 +386,7 @@ export function importSave(text: string): { save: SaveData; marks: Stroke[]; boo
 
 export function defaultSettings(): Settings {
   const d = CONFIG.SETTINGS;
-  return { sensitivity: d.sensitivity, invertY: d.invertY, volume: d.volume, quality: d.quality, guideTrail: d.guideTrail, musicOn: d.musicOn, music: d.music, view: d.view };
+  return { sensitivity: d.sensitivity, invertY: d.invertY, volume: d.volume, quality: d.quality, guideTrail: d.guideTrail, musicOn: d.musicOn, music: d.music, view: d.view, instantText: d.instantText };
 }
 
 /** The stored settings; any field missing or out of range takes its default, and so does everything on bad JSON. */
@@ -402,11 +404,12 @@ export function loadSettings(kv: KV | null): Settings {
   if (typeof s.musicOn === 'boolean') out.musicOn = s.musicOn;
   if (inRange(s.music, 0, 1)) out.music = s.music;
   if (isView(s.view)) out.view = s.view;
+  if (typeof s.instantText === 'boolean') out.instantText = s.instantText;
   return out;
 }
 
 export function saveSettings(kv: KV | null, s: Settings): boolean {
-  return write(kv, SETTINGS_KEY, { sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume, quality: s.quality, guideTrail: s.guideTrail, musicOn: s.musicOn, music: s.music, view: s.view });
+  return write(kv, SETTINGS_KEY, { sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume, quality: s.quality, guideTrail: s.guideTrail, musicOn: s.musicOn, music: s.music, view: s.view, instantText: s.instantText });
 }
 
 /** The stored endings book, read leniently (readBook); empty with no storage, blocked storage or bad JSON. */

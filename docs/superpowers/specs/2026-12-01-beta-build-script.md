@@ -562,6 +562,12 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | hud.next | `next build {time} · {mm:ss}` |
 | hud.building | `building…` |
 | hud.release | `release` |
+| hud.clock | `DAY {day} · {time}` (added by voice) |
+| dev.prefix | `dev ▸` (added by voice) |
+| log.tab | `Log` (the journal's tab of the dev's captions; added by voice) |
+| log.day | `Day {n}` (added by voice) |
+| log.empty | "Nothing in the log yet." (added by voice) |
+| settings.instant | "Instant text" (Settings › Game: captions show whole, untyped; added by voice) |
 | roster.full | "Roster full. Cut someone, or wait." · buttons `Cut…` `Wait` |
 | roster.cut_confirm | "Cut {person}? They go to _cut/." · `Cut` `Don't` |
 | roster.waiting | "Waiting" |

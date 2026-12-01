@@ -34,6 +34,9 @@ function playEverything(a: AudioEngine): void {
   a.sniff({ x: 1, z: 1 });
   a.wind(0.7);
   a.pickup();
+  a.keyClick('key');
+  a.keyClick('space', 0.01);
+  a.keyClick('back');
   a.buzz();
   a.doorOpen();
   a.setListener(2, 3, 1);
