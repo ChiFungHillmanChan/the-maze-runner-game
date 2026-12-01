@@ -105,6 +105,7 @@ test('main.ts: a rollback stores the carried dawn save; a restart builds its sav
   expect(main).toMatch(/onRestart: \(after, live, marks, ending\) => \{/);
   expect(main).toContain("if (after === 'day1') next = day1Save(live, id);");
   expect(main).toMatch(/const test = beginTest\(loadTest\(kv\)\);\s+saveTest\(kv, test\);\s+next = reinstallSave\(randomSeed\(\), live\.body, test\.n, id\);/);
-  expect(main).toMatch(/const stored = saveSlot\(kv, runSlot, next, marks\);\s+startRun\(runSlot, next\.seed, next, deathReload\(stored, marks, game\?\.saveWarned \?\? false, ending\)\);/);
+  // Beta stage 13: after a Reinstall ending, the special credits (from the run as it ended) roll before the card.
+  expect(main).toMatch(/const stored = saveSlot\(kv, runSlot, next, marks\);\s+startRun\(runSlot, next\.seed, next, deathReload\(stored, marks, game\?\.saveWarned \?\? false, ending, roll\)\);/);
   expect(main).toContain('test: loadTest(kv).n');
 });
