@@ -43,7 +43,7 @@ import {
   partEye, rootEye, sapEye, sightFilm, truckEye, type SightFilm,
 } from '../../src/dev/shots';
 import { LANDING_POINTS, landingEye } from '../../src/dev/shots';
-import { LADDER_HELD, REACH_FRAMES, ROUTE_HELD, STACK_SHOWN, TOP_PITCH, climbOff, climbOver, climbTo, stageLadder, type RouteGame } from '../../src/dev/shots';
+import { LADDER_HELD, REACH_FRAMES, ROUTE_HELD, START_FRAMES, STACK_SHOWN, TOP_PITCH, climbOff, climbOver, climbTo, stageLadder, type RouteGame } from '../../src/dev/shots';
 import { newDev } from '../../src/story/devlog';
 import { ladderStep } from '../../src/story/ladder';
 import { STACK } from '../../src/story/stacks';
@@ -51,7 +51,7 @@ import { createWorld as routeWorldOf } from '../../src/core/world';
 
 /** The world the climb's rig steps in (beta stage 05: the tops are read off its walls). */
 const ROUTE_WORLD = routeWorldOf(4242);
-import { climbBeat } from '../../src/story/beats/climb';
+import { WINDED, climbBeat } from '../../src/story/beats/climb';
 import { ROUTE, TOP, aimAt, kitRoute, lookAt, perchOf, routeFoot, topOf } from '../../src/story/climbRoute';
 import type { StoryCtx, StoryCue, StoryInput, StoryRules } from '../../src/story/beat';
 import { F, mission } from '../../src/story/ids';
@@ -1949,7 +1949,7 @@ describe("the redesign's sights: the new things in the world, each from its own 
     expect(ROUTE_HELD['route-up']).toBeLessThan(TOP - 2); // with marks still over it
     expect(REACH_FRAMES / 60).toBeGreaterThan(ROUTE.reach * 3); // a reach's time at 60 frames a second, three times over
     // The beat itself, stepped as the game steps it: the player held on the perch its rules gave at the last step.
-    const rig = (talking: StoryCtx['talking'] = null, dev = newDev()) => {
+    const rig = (talking: StoryCtx['talking'] | (() => StoryCtx['talking']) = null, dev = newDev()) => {
       const people = livePeople(newPeople()), story = newStory();
       setFlag(people, mission('memkit'), 1);
       setFlag(people, F.kitChalk, 1);
@@ -1958,7 +1958,7 @@ describe("the redesign's sights: the new things in the world, each from its own 
       let queued: StoryInput[] = [], rules: Partial<StoryRules> = {}, steps = 0;
       const said: StoryCue[] = [];
       const ctx = (): StoryCtx => ({
-        tp: { day: 2, phase: 'day', t: 300 }, dt: 1 / 30, people, talking, story, dev, world: ROUTE_WORLD,
+        tp: { day: 2, phase: 'day', t: 300 }, dt: 1 / 30, people, talking: typeof talking === 'function' ? talking() : talking, story, dev, world: ROUTE_WORLD,
         player: { ...player, coarse: false, cell: 0, crouched: false, sprinting: false, hidden: false, inBase: true },
       }) as unknown as StoryCtx;
       const game: RouteGame = {
@@ -1997,7 +1997,14 @@ describe("the redesign's sights: the new things in the world, each from its own 
     // A route that does not open (in a talk: beta stage 05 opens it at every hour) throws, and is not waited on for ever.
     const shut = rig('kit');
     await expect(climbTo(shut.game, 0, shut.step)).rejects.toThrow("Kit's route was not started");
-    expect(shut.steps()).toBeLessThanOrEqual(REACH_FRAMES + 2);
+    expect(shut.steps()).toBeLessThanOrEqual(START_FRAMES + 2);
+    // Beta 15c: Kit's line at the foot ('kit.air' the longest) or a fall's winded spell holds the start past REACH_FRAMES:
+    // it is asked again each frame until heard, for longer than the spell (ladder-air was skipped after ladder-spikes).
+    expect(START_FRAMES / 60).toBeGreaterThan(WINDED);
+    const talked = rig(() => (talked.steps() < REACH_FRAMES * 2 ? 'kit' : null));
+    await climbTo(talked.game, 0, talked.step);
+    expect(talked.perch()).not.toBeNull();
+    expect(talked.steps()).toBeGreaterThan(REACH_FRAMES * 2);
     // Beta stage 05: over the rim onto the top, and off it again by the save (offTop's way).
     const over = rig();
     await climbOver(over.game, over.step);

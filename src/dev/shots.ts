@@ -56,6 +56,7 @@ import { rootWalls } from '../story/rootWalls';
 import { SCENES, sceneFor } from '../story/scenes';
 import { insideGate, nearestGate, rescueSite, trapCellOk } from '../story/sites';
 import { GATE_NAMES } from '../story/targets';
+import { WINDED } from '../story/beats/climb';
 import { cacheSpot } from '../story/beats/rescue';
 import { STAND_HUSKS, exitSites, standHuskOf, standLayout, standLook, walkOutRoute } from '../story/exitStand';
 import { partCell, type PartId } from '../story/truck';
@@ -3092,6 +3093,11 @@ export function landingEye(): SightEye {
 export const ROUTE_HELD = { 'route-foot': 0, 'route-up': 4 } as const;
 /** The frames a reach, the route's start or a mark climbed down is waited for: four seconds of them at 60 a second. */
 export const REACH_FRAMES = 240;
+/**
+ * Frames climbTo asks for the route's start (beta 15c): Kit's line at its foot holds it while she talks ('kit.air' is
+ * long), and a fall's winded spell (story/beats/climb WINDED s) for longer, as after ladder-spikes; at 60 a second.
+ */
+export const START_FRAMES = Math.ceil((WINDED + 2) * 60);
 /** What of a game the route's views drive: the story's uses and its rules, and the player's place and look. */
 export interface RouteGame {
   player: { x: number; z: number; yaw: number; pitch: number };
@@ -3120,8 +3126,12 @@ export async function climbTo(game: RouteGame, held: number, next: () => Promise
   const foot = route.foot;
   Object.assign(game.player, { x: foot.x, z: foot.z, yaw: foot.yaw, pitch: 0 });
   await next(); // a step with the player at the foot
-  game.storySystem.use(routeUse('climbWall'));
-  await routeWait(() => markHeld(game, route) === 0, next, "Kit's route was not started");
+  // Its start asked each frame until heard: a talk or a winded spell holds it a while (START_FRAMES).
+  for (let i = 0; i < START_FRAMES && markHeld(game, route) !== 0; i++) {
+    game.storySystem.use(routeUse('climbWall'));
+    await next();
+  }
+  if (markHeld(game, route) !== 0) throw new Error("Kit's route was not started");
   for (let at = 0; at < held; at++) {
     Object.assign(game.player, lookAt(at, at + 1, route));
     game.storySystem.use(routeUse('wallReach'));
