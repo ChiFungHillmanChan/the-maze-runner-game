@@ -15,7 +15,7 @@ import { floatOffRequested } from './dev/float'; // dev only, the same way
 import { musicReader } from './dev/musicHook'; // dev only, the same way
 import * as shots from './dev/shots'; // dev only, the same way
 import { followStorage, sessionBook } from './game/endingsSession';
-import { beginTest, loadKeep, loadNames, loadTest, mergeKeep, noteEnding, savePlayed, saveTest } from './core/keep';
+import { beginTest, keepEveryoneCredits, loadKeep, loadNames, loadTest, mergeKeep, noteEnding, savePlayed, saveTest } from './core/keep';
 import { day1Save, reinstallSave, rollbackSave } from './game/carry';
 import { S2, spoken } from './story/script/s2';
 import { Game } from './game/Game';
@@ -548,6 +548,7 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
         const id = ending?.id ?? 'ship';
         let next: SaveData;
         const roll = after === 'reinstall' ? runCredits(live, id) : null; // the special credits, from the run as it ended
+        if (id === 'all' && roll) keepEveryoneCredits(kv, roll); // beta 15a: the Everyone keepsake's credits, on the room
         if (after === 'day1') next = day1Save(live, id);
         else {
           const test = beginTest(loadTest(kv));

@@ -2,11 +2,12 @@ import { expect, test } from 'vitest';
 import {
   KEEP_KEYS, NAMES_KEY, PLAYED_KEY, ROOM_KEY, TEST_KEY, beginTest, emptyRoom, learnName, loadKeep, loadNames, loadPlayed, loadRoom,
   loadTest, mergeKeep, mergeNames, mergeRooms, mergeTests, noteEnding, readKeep, readNames, readPlayed, readRoom, readTest, saveNames,
-  savePlayed, saveRoom, saveTest, shelveKeepsake, testLabel, type Keep,
+  savePlayed, savePlaced, saveRoom, saveTest, shelveKeepsake, testLabel, type Keep, everyoneCredits, keepEveryoneCredits,
 } from '../../src/core/keep';
 import { ENDINGS_KEY, clearSlot, exportSlot, exportText, importSave, saveSlot, slotKey, type KV } from '../../src/core/save';
 import { startSave } from '../../src/game/runFlow';
 import { MAX_TEST } from '../../src/story/book';
+import { runCredits } from '../../src/story/runCredits';
 
 // What survives a Reinstall besides the endings book (beta stage 01): the names book, the room, the test record and the
 // last time played, each under its own key, read leniently, and carried by Export and Import.
@@ -160,4 +161,22 @@ test('main.ts: a New Game begins a test, an ending goes in the book with its tes
   expect(main.match(/savePlayed\(kv, Date\.now\(\)\)/g)).toHaveLength(2); // a run's start, and the page put away mid-run
   const smoke = readFileSync(new URL('../../scripts/smoke.mjs', import.meta.url), 'utf8');
   for (const k of KEEP_KEYS) expect(smoke, k).toContain(`'${k}'`);
+});
+
+test("the Everyone keepsake's credits (§13, S12 all; beta 15a): kept on the room from the run as it ended, read back by everyoneCredits", () => {
+  const save = startSave(7, undefined, 3);
+  save.story!.name = 'Ada';
+  const roll = runCredits(save, 'all')!;
+  const kv = mem();
+  expect(everyoneCredits(loadRoom(kv))).toBeNull();
+  expect(keepEveryoneCredits(kv, roll)).toBe(true);
+  expect(everyoneCredits(loadRoom(kv))).toEqual(roll);
+  // The shelf and the placed things are kept beside them; a placing keeps them too.
+  saveRoom(kv, shelveKeepsake(emptyRoom(), 'all'));
+  savePlaced(kv, [{ item: 'all', gx: 1, gz: 2, turn: 0 }]);
+  expect(loadRoom(kv).shelf).toEqual(['all']);
+  expect(everyoneCredits(loadRoom(kv))).toEqual(roll);
+  // A damaged store is no credits; an old room reads as none.
+  expect(everyoneCredits(readRoom({ shelf: [], placed: [], credits: { title: 3 } }))).toBeNull();
+  expect(readRoom({ shelf: [], placed: [] })).toEqual(emptyRoom());
 });

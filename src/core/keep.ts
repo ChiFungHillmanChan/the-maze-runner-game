@@ -1,4 +1,5 @@
 import { MAX_TEST, testLabel } from '../story/book';
+import { readCredits, type CreditsView } from '../story/credits';
 import { BOOK_IDS, ENDING_IDS, type BookId, type EndingId } from '../story/ids';
 import type { KV } from './save';
 
@@ -31,6 +32,8 @@ export interface PlacedItem {
 export interface Room {
   shelf: EndingId[];
   placed: PlacedItem[];
+  /** The Everyone keepsake's special credits (§13, S12 all), from the run that reached it (beta 15a); none before. */
+  credits?: CreditsView;
 }
 
 /** The test record (§16): the number of the last test started (0 before the first), and the last ending reached. */
@@ -123,7 +126,20 @@ export function readRoom(raw: unknown): Room {
   if (!isObject(raw)) return emptyRoom();
   const shelf = Array.isArray(raw.shelf) ? raw.shelf.filter((id): id is EndingId => (ENDING_IDS as readonly unknown[]).includes(id)) : [];
   const placed = Array.isArray(raw.placed) ? raw.placed.map(readPlaced).filter((p): p is PlacedItem => p !== null) : [];
-  return { shelf: once(shelf, ENDING_IDS.length), placed: placed.slice(0, MAX_PLACED) };
+  const out: Room = { shelf: once(shelf, ENDING_IDS.length), placed: placed.slice(0, MAX_PLACED) };
+  const credits = readCredits(raw.credits);
+  if (credits) out.credits = credits;
+  return out;
+}
+
+/** The Everyone keepsake's credits on `room`, or null (15b's close-up reads them; beta 15a). */
+export function everyoneCredits(room: Readonly<Room>): CreditsView | null {
+  return room.credits ?? null;
+}
+
+/** Keeps `credits` as the Everyone keepsake's, on the stored room (main, after Everyone). False when storage refused. */
+export function keepEveryoneCredits(kv: KV | null, credits: CreditsView): boolean {
+  return write(kv, ROOM_KEY, { ...loadRoom(kv), credits });
 }
 
 /** `room` with ending `id`'s keepsake on its shelf (§13: the first time an ending is found). The same room when it is there. */
@@ -136,7 +152,10 @@ export function shelveKeepsake(room: Room, id: EndingId): Room {
  * any, else `a`'s (furniture is where it was last put).
  */
 export function mergeRooms(a: Room, b: Room): Room {
-  return { shelf: once([...a.shelf, ...b.shelf], ENDING_IDS.length), placed: b.placed.length > 0 ? b.placed : a.placed };
+  const out: Room = { shelf: once([...a.shelf, ...b.shelf], ENDING_IDS.length), placed: b.placed.length > 0 ? b.placed : a.placed };
+  const credits = b.credits ?? a.credits;
+  if (credits) out.credits = credits;
+  return out;
 }
 
 export function loadRoom(kv: KV | null): Room {
@@ -153,7 +172,8 @@ export function saveRoom(kv: KV | null, room: Room): boolean {
  * last one too, which saveRoom's merge would keep), and the stored shelf as it is. False when storage refused.
  */
 export function savePlaced(kv: KV | null, placed: readonly PlacedItem[]): boolean {
-  return write(kv, ROOM_KEY, { shelf: loadRoom(kv).shelf, placed: placed.slice(0, MAX_PLACED) });
+  const { shelf, credits } = loadRoom(kv);
+  return write(kv, ROOM_KEY, { shelf, placed: placed.slice(0, MAX_PLACED), ...(credits ? { credits } : {}) });
 }
 
 // ---- the test record ----
