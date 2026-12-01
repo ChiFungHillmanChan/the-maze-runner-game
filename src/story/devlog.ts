@@ -33,6 +33,8 @@ const MAX_LINE_TEXT = 160;
 const LABEL = /^[\x20-\x7e]{1,40}$/;
 /** A script id (S17) or a tonight id: lower-case letters, digits, dots, underscores, colons and dashes. */
 const NOTE_ID = /^[a-z0-9_.:-]{1,60}$/;
+/** A tonight id: a NOTE_ID that may hold capitals too, as an outer wall's top id does (`wall:b123N`, story/tops). */
+const TONIGHT_ID = /^[a-zA-Z0-9_.:-]{1,60}$/;
 const RULE_ID = /^P(?:[1-9]|1\d|20)$/;
 
 /** Which table a kind serves: the patch table (§4.2), Humanity (§6), the dev's lines (S3, S4.0), the meta reactions (S16), the dev's own. */
@@ -222,7 +224,7 @@ function readTonight(raw: unknown): Tonight | null {
   if (!isObject(raw)) return null;
   const { day, ids } = raw;
   if (!isWhole(day, 1, LAST_DAY) || !Array.isArray(ids)) return null;
-  return { day, ids: ids.filter((i): i is string => typeof i === 'string' && NOTE_ID.test(i)).slice(0, MAX_TONIGHT) };
+  return { day, ids: ids.filter((i): i is string => typeof i === 'string' && TONIGHT_ID.test(i)).slice(0, MAX_TONIGHT) };
 }
 
 /**
