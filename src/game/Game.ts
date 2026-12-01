@@ -40,7 +40,7 @@ import { PlayerFigure, type PlayerWork } from '../render/playerFigure';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
 import type { Tier } from '../render/quality';
 import { VIEW_FOV, createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
-import { applySky, skyAt } from '../render/sky';
+import { applySky, sceneSky, skyAt } from '../render/sky';
 import { StoryPropsView } from '../render/storyProps';
 import { makeTextures } from '../render/textures';
 import type { PropView, SceneSite, StoryRules } from '../story/beat';
@@ -1812,7 +1812,8 @@ export class Game {
     const eye = shot ? shot.cam : this.player;
     // Beta stage 09: out in the grey zone, its flat grey whatever the hour: no sky dome, the fog the Sky's own grey.
     const inGrey = isGray(eye.x, eye.z);
-    const sky = inGrey ? GREY_SKY : skyAt(lightPoint(eye, this.beyondShown ? ENDING_LIGHT : tp)), look = inGrey ? GREY_VIEW : skyView(sky);
+    // Beta 15c: Sunset's scene holds the sun on the horizon, the haze lifted (render/sky sceneSky).
+    const sky = inGrey ? GREY_SKY : sceneSky(shot ? this.cutscene.playingId : null, skyAt(lightPoint(eye, this.beyondShown ? ENDING_LIGHT : tp))), look = inGrey ? GREY_VIEW : skyView(sky);
     applySky(sky, this.view.lights, scene, look.background);
     if (shot) this.view.dimLights(shot.lights); // once, after applySky, which sets the lights afresh
     this.view.keepSkyFog(this.beyondShown || inGrey); // and the ending's fog the Sky's with its light, not the exit door's placed colour
