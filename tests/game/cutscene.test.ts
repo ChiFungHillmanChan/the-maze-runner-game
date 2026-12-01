@@ -24,6 +24,7 @@ import { newRoster } from '../../src/people/roster';
 import { endingSite } from '../../src/story/endingSites';
 import { S5 } from '../../src/story/script/s5';
 import { ENDINGS_DEV_SCENES } from '../../src/story/scenes/endingsDev';
+import { ENDINGS_A_SCENES } from '../../src/story/scenes/endingsA';
 import { letterboxPx, type OverlayFrame } from '../../src/ui/cutscene';
 import { synthBody } from '../render/synthBody';
 import { STYLES, cssDepth } from '../ui/css';
@@ -87,7 +88,7 @@ function rig(opening?: () => boolean) {
   }));
   const name = { now: 'Ash' as string | null };
   const fades: number[] = []; // the hand-back's black over the world, as set each frame
-  const said = { dev: vi.fn(), screen: vi.fn(), screensOff: vi.fn() }; // beta stage 12's cues, and a scene's end
+  const said = { dev: vi.fn(), screen: vi.fn(), screensOff: vi.fn(), fx: vi.fn() }; // beta stage 11 and 12's cues, and a scene's end
   const cut = new CutscenePlayer({
     kit, overlay, people, audio, cage, anchors, player, input: () => ({ skipHeld: held.skip }), gate: () => gate, name: () => name.now,
     fade: (level) => void fades.push(level), opening, ...said,
@@ -131,6 +132,25 @@ test("beta stage 12: a scene's dev and screen cues play once each at their time,
   b.run(CONFIG.SCENES.skipHold + 0.2);
   expect(b.cut.filming()).toBe(false);
   expect([b.said.dev.mock.calls.length, b.said.screen.mock.calls.length, b.said.screensOff.mock.calls.length]).toEqual([0, 0, 1]);
+});
+
+// Beta 15c: Not Responding holds the frame (fx freeze), Shelved the people (screen freeze); a skip of either, or its
+// end, takes both down, so neither is left holding play.
+test('a skip of either freeze takes both freezes down: the screens off (the people free) and every effect down (the frame drawn)', () => {
+  const site = endingSite('axed', createWorld(1), newRoster());
+  for (const [id, scenes] of [['end.crash', ENDINGS_A_SCENES], ['end.axed', ENDINGS_DEV_SCENES]] as const) {
+    written.set(id, scenes.find((s) => s.id === id));
+    const a = rig();
+    a.cut.play({ id, site });
+    a.run(id === 'end.crash' ? 0.5 : 7); // past its freeze
+    const held = id === 'end.crash' ? a.said.fx.mock.calls.some(([c]) => c?.fx === 'freeze' && c.state === 'on') : a.said.screen.mock.calls.some(([s, st]) => s === 'freeze' && st === 'on');
+    expect(held, id).toBe(true);
+    a.held.skip = true;
+    a.run(CONFIG.SCENES.skipHold + 0.2);
+    expect(a.cut.filming(), id).toBe(false);
+    expect(a.said.screensOff, id).toHaveBeenCalledTimes(1);
+    expect(a.said.fx.mock.calls.at(-1), id).toEqual([null]);
+  }
 });
 
 test('before the scene a run opens on, each frame is drawn black as a scene\'s own fade at 1, never the blackout a scene waits for; the black ends as a scene starts, or once the run no longer opens on one (R15)', () => {

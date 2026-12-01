@@ -209,6 +209,22 @@ describe('where they are filmed', () => {
     for (const id of ['burrow', 'bed', 'sleeper']) expect(sceneFrame(d, 9.5, a).props.some((p) => p.id === id), id).toBe(false); // not before the cut
   });
 
+  // Beta 15c: two freezes, two meanings. Not Responding's `fx freeze` holds the frame (Game draws nothing new);
+  // Shelved's `screen freeze` holds the people (lastNights: peopleSystem.frozen) while you move on. No scene asks both.
+  test("no scene asks both freezes: the frame held (fx) and the people held (screen)", () => {
+    const both: string[] = [], frame: string[] = [], people: string[] = [];
+    for (const s of Object.values(SCENES)) {
+      if (!s) continue;
+      const f = s.cues.some((c) => c.kind === 'fx' && c.fx === 'freeze'), p = s.cues.some((c) => c.kind === 'screen' && c.id === 'freeze');
+      if (f) frame.push(s.id);
+      if (p) people.push(s.id);
+      if (f && p) both.push(s.id);
+    }
+    expect(both).toEqual([]);
+    expect(frame).toEqual(['end.crash']);
+    expect(people).toEqual(['end.axed']);
+  });
+
   test('both views: Write Yourself and Swap show your body in third person; the rest are filmed as written', () => {
     for (const s of ENDINGS_A_SCENES) expect(s.third !== undefined, s.id).toBe(s.id === 'end.write' || s.id === 'end.swap');
     const w = byId('end.write'), a = anchors(w);
