@@ -698,7 +698,10 @@ export class Game {
       this.cast = new CastSystem({
         people: this.people, sim: this.peopleSystem.sim, registry: this.betaLog.registry, timePoint: () => this.clock.timePoint(),
         log: this.betaLog, world: this.world, husks: () => this.night.husks, idles: () => this.story.idles, reachEnding: (id) => this.reachEnding(id),
+        faceless: (ids) => this.peopleSystem.setFaceless(ids),
+        nextNight: () => this.runnerSystem.knowledge(this.clock.timePoint()).board.next,
       });
+      this.peopleSystem.beta = this.cast.talk; // the cast's lines, names and "Don't move tonight." in talks
       this.systems.push(this.cast);
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
       // It draws the night's Husks, and the exit's stand clears those and stands its own (NightFlow.standAll), which the
@@ -725,6 +728,7 @@ export class Game {
       const pin = (id: PinId): void => this.storySystem.pin(id);
       this.ui.journal.onPin = pin;
       this.cast.wireBoard(this.ui.missionBoard); // beta stage 04: the duty board's cuts, messages and night-6 pick
+      this.ui.nameTags.nameOf = (id) => this.cast.nameOf(id); // the unnamed character's "Unnamed"
       this.ui.missionBoard.onClose = () => this.control.requestLock();
 
       // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the

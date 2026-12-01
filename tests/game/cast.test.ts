@@ -1,11 +1,11 @@
 import { describe, expect, test, vi } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import type { NpcId } from '../../src/people/cast';
-import { arrive, rosterOf } from '../../src/people/roster';
+import { arrive, dropFromRoster, rosterOf, unnamedActors } from '../../src/people/roster';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
 import { CastSystem, type CastHost } from '../../src/game/cast';
 import { LEAVE_SECS } from '../../src/story/cast';
-import { PHASE_START, absOf, appendEntry, buildTime, entryAt, newDev, type LogKind } from '../../src/story/devlog';
+import { PHASE_START, absOf, appendEntry, buildTime, entryAt, interactionsOn, newDev, type LogKind } from '../../src/story/devlog';
 import { PatchRegistry, runBuild } from '../../src/story/patches';
 
 
@@ -22,10 +22,11 @@ function stand(tp: TimePoint = { day: 1, phase: 'day', t: 100 }) {
   const log = { dev, logEvent: vi.fn((kind: LogKind, subject?: string, place?: string) => void appendEntry(dev, entryAt(dev, clock.tp, kind, subject, place))) };
   const reachEnding = vi.fn();
   const world = { vaults: [], base: { sealed: { x0: 0, y0: 0, x1: 0, y1: 0 } } } as unknown as CastHost['world'];
-  const cast = new CastSystem({ people, sim, registry, timePoint: () => clock.tp, log, world, husks: () => [], idles: () => 0, reachEnding });
+  const faceless = vi.fn();
+  const cast = new CastSystem({ people, sim, registry, timePoint: () => clock.tp, log, world, husks: () => [], idles: () => 0, reachEnding, faceless });
   const changed = vi.fn();
   cast.onChange = changed;
-  return { people, sim, registry, cast, clock, changed, dev, reachEnding };
+  return { people, sim, registry, cast, clock, changed, dev, reachEnding, faceless };
 }
 
 const NIGHT = PHASE_START.night;
@@ -137,4 +138,39 @@ test("night 6's Pin it sets n6.<choice>, once", () => {
   expect(cast.pickNightSix('white')).toBe(false);
   expect(people.story.flags['n6.coop']).toBe(6);
   expect(people.story.flags['n6.white']).toBeUndefined();
+});
+
+describe("the cast in talks (task 6)", () => {
+  const VIEW = { npc: 'rook' as NpcId, node: 'n', lines: ['Hm.'], replies: [{ text: 'a', index: 0 }, { text: 'b', index: 1 }] };
+
+  test("a lead line ahead of their own; \"Don't move tonight.\" from trust 70, its answer, the flag; a silent approach counts", () => {
+    const { cast, people, dev, clock } = stand({ day: 1, phase: 'day', t: 30 });
+    const v = cast.talk.opening('rook', VIEW);
+    expect(v.lines).toEqual(["Board's up. Today it wants: talk to every character once.", 'Hm.']);
+    expect(v.replies).toHaveLength(2);
+    people.trust.rook = 75;
+    const offered = cast.talk.opening('rook', VIEW);
+    expect(offered.replies[2].text).toBe("Don't move tonight.");
+    expect(cast.talk.pick('rook', offered, 0)).toBeUndefined(); // the session's own
+    const answer = cast.talk.pick('rook', offered, 2)!;
+    expect(answer.lines).toEqual(['Nobody moves. Got it.']);
+    expect(people.story.flags['strike.rook']).toBe(1);
+    expect(cast.talk.pick('rook', answer, 0)).toBeNull(); // "All right." ends it
+    expect(cast.talk.opening('rook', VIEW).replies).toHaveLength(2); // asked today already
+    clock.tp = { day: 1, phase: 'dusk', t: 5 };
+    cast.talk.silent('sol');
+    expect(interactionsOn(dev, 'sol', 1)).toBe(1);
+  });
+
+  test('the unnamed: named "Unnamed", "(unwritten)" whatever their script, and drawn faceless', () => {
+    const { cast, people, faceless } = stand({ day: 3, phase: 'night', t: 1 });
+    expect(faceless).toHaveBeenLastCalledWith([]);
+    dropFromRoster(people, 'kit', 3, 'rule', 1);
+    cast.onDawn(3);
+    const actor = [...unnamedActors(rosterOf(people)).values()][0];
+    expect(faceless).toHaveBeenLastCalledWith([actor]);
+    expect(cast.talk.nameOf(actor)).toBe('Unnamed');
+    expect(cast.talk.opening(actor, { ...VIEW, npc: actor }).lines).toEqual(['(unwritten)']);
+    expect(cast.talk.nameOf('rook')).toBe('Rook');
+  });
 });

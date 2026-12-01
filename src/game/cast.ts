@@ -1,7 +1,7 @@
 import type { TimePoint } from '../core/clock';
 import { npcDef, type NpcId } from '../people/cast';
 import {
-  arrive, cutFor, dropFromRoster, fillUnnamed, presence, rosterOf, unnamedSlotOf, waitReserve, type RosterSave,
+  arrive, cutFor, dropFromRoster, fillUnnamed, presence, rosterOf, unnamedActors, unnamedSlotOf, waitReserve, type RosterSave,
 } from '../people/roster';
 import type { PeopleSim } from '../people/sim';
 import type { PeopleState } from '../people/state';
@@ -13,6 +13,10 @@ import type { MessageId } from '../story/script/s8';
 import { n6Flag, pickedChoice, type NightSixChoice } from '../story/nightSix';
 import { CUT_DAY, dutyBoardView, type DutyBoardView } from '../story/dutyBoard';
 import { setFlag } from '../people/state';
+import {
+  decorateOpening, isEndPick, isStrikePick, leadLine, strikeFlag, strikeOffered, strikeView, unnamedTalk, zonesTonight,
+} from '../story/castLines';
+import type { TalkBeta } from './people';
 import type { PatchRegistry } from '../story/patches';
 import { BOARD_LINES } from '../story/script/s18';
 import type { RunSystem, StepFrame } from './system';
@@ -35,6 +39,10 @@ export interface CastHost extends Omit<TodoHost, 'roster' | 'absent' | 'log'> {
   /** The dev log's patch registry: P5's handler is the cast's. */
   registry: Pick<PatchRegistry, 'set'>;
   timePoint(): TimePoint;
+  /** Draws these people faceless (render/people PeopleView.faceless): the unnamed character's actors. */
+  faceless?(ids: readonly NpcId[]): void;
+  /** The next night of the Chart House forecast (its number and the zones it moves): Dace's dusk line. */
+  nextNight?(): { night: number; zones: readonly number[] } | null;
 }
 
 /** The name a person goes by on the board, in a talk and over their head: the unnamed character's actor is "Unnamed". */
@@ -63,13 +71,37 @@ export class CastSystem implements RunSystem {
   /** The board's duty and Chart House lines as last read. */
   private boardLines: { today: string | null; tonight: string | null } = { today: null, tonight: null };
 
+  /**
+   * The cast's part in talks (game/people PeopleSystem.beta): the names, a talk's lead line (S9), the "Don't move
+   * tonight." option and its answer, the unnamed character's "(unwritten)", and a silent approach counted.
+   */
+  readonly talk: TalkBeta = {
+    nameOf: (id) => this.nameOf(id),
+    opening: (id, view) => {
+      if (this.isUnnamed(id)) return unnamedTalk(id);
+      const h = this.host, tp = h.timePoint(), st = h.people, trust = st.trust[id] ?? 0;
+      const lead = leadLine({
+        id, day: tp.day, ct: ctOf(tp), phase: tp.phase, trust, dev: h.log.dev, roster: this.roster, flags: st.story.flags,
+        idles: h.idles(), zone: zonesTonight(h.nextNight?.() ?? null, tp.day),
+      });
+      return decorateOpening(view, lead, strikeOffered(id, trust, tp.phase, st.story.flags, tp.day));
+    },
+    pick: (id, view, shown) => {
+      if (isEndPick(view, shown)) return null;
+      if (!isStrikePick(view, shown)) return undefined;
+      setFlag(this.host.people, strikeFlag(id), this.host.timePoint().day);
+      return strikeView(id);
+    },
+    silent: (id) => this.host.log.logEvent('talk', id),
+  };
+
   constructor(private readonly host: CastHost) {
     this.todos = new TodoWatch({ ...host, log: host.log, roster: () => this.roster, absent: (id, day, cs) => host.sim.absent(id, day, cs) });
     host.registry.set('P5', cutHandler({
       people: () => host.people,
       cut: (id, day) => {
         dropFromRoster(host.people, id, day, 'rule', buildTime(day, 1));
-        this.onChange?.();
+        this.changed();
       },
       nameOf: (id) => npcDef(id).name,
     }));
@@ -82,6 +114,7 @@ export class CastSystem implements RunSystem {
         case 'out': return !this.walkingOut(r, id, day, cs);
       }
     };
+    this.showFaces();
   }
 
   /** The run's roster. */
@@ -106,7 +139,7 @@ export class CastSystem implements RunSystem {
   cutOnBoard(id: NpcId): boolean {
     const tp = this.host.timePoint(), when = absOf(tp.day, ctOf(tp)), r = this.roster;
     const ok = r.waiting !== null ? cutFor(this.host.people, id, tp.day, when) : dropFromRoster(this.host.people, id, tp.day, 'board', when);
-    if (ok) this.onChange?.();
+    if (ok) this.changed();
     return ok;
   }
 
@@ -114,13 +147,13 @@ export class CastSystem implements RunSystem {
   waitOnBoard(): void {
     if (this.roster.waiting === null) return;
     waitReserve(this.roster);
-    this.onChange?.();
+    this.changed();
   }
 
   /** Stage 07's hook: someone back from `_cut/` today; 'full' when they wait for the board's Cut… or Wait. */
   arrive(id: NpcId): 'slot' | 'full' {
     const out = arrive(this.roster, id, this.host.timePoint().day);
-    this.onChange?.();
+    this.changed();
     return out;
   }
 
@@ -133,7 +166,7 @@ export class CastSystem implements RunSystem {
   leaveMessage(id: MessageId): boolean {
     if (!this.canMessage()) return false;
     this.host.log.logEvent('message', id, stageNow(this.host.log.dev));
-    this.onChange?.();
+    this.changed();
     return true;
   }
 
@@ -141,7 +174,7 @@ export class CastSystem implements RunSystem {
   pickNightSix(choice: NightSixChoice): boolean {
     if (pickedChoice(this.host.people.story.flags) !== null) return false;
     setFlag(this.host.people, n6Flag(choice), this.host.timePoint().day);
-    this.onChange?.();
+    this.changed();
     return true;
   }
 
@@ -180,11 +213,21 @@ export class CastSystem implements RunSystem {
   }
 
   onDawn(cycle: number): void {
-    if (fillUnnamed(this.roster, cycle + 1) > 0) this.onChange?.();
+    if (fillUnnamed(this.roster, cycle + 1) > 0) this.changed();
   }
 
   dispose(): void {
     this.onChange = null;
+  }
+
+  /** The roster changed: the unnamed character's actors go faceless, and the board redraws. */
+  private changed(): void {
+    this.showFaces();
+    this.onChange?.();
+  }
+
+  private showFaces(): void {
+    this.host.faceless?.([...unnamedActors(this.roster).values()]);
   }
 
   /** Whether `id`, cut, is still walking to the lift at `cs` of `day` (beats/leaving walks them). */

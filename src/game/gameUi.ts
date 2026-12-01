@@ -87,7 +87,7 @@ const SERVE = { eat: { prompt: 'Eat a meal', verb: 'Eat' }, bowl: { prompt: 'Tak
  * Eat or Take a bowl, and the story's uses say what the story wrote for them.
  */
 export function useText(t: UseTarget): { prompt: string; verb: string } {
-  if (t.kind === 'talk') return { prompt: `Talk to ${npcDef(t.npc).name}`, verb: 'Talk' };
+  if (t.kind === 'talk') return { prompt: `Talk to ${t.name ?? npcDef(t.npc).name}`, verb: 'Talk' };
   if (t.kind === 'duty') return { prompt: t.prompt, verb: 'Work' };
   if (t.kind === 'task' || t.kind === 'story' || t.kind === 'break' || t.kind === 'truck') return { prompt: t.prompt, verb: t.verb };
   if (t.kind === 'cookhouse') return t.eat ? SERVE.eat : SERVE.bowl;

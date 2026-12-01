@@ -2,7 +2,8 @@
 // exactly as the script has it (the existing routine lines stay in people/lines). Change a line there first. `{todo}`
 // and `{zone}` are filled by code; `{p}` is the dev's pause markup, which a person's line drops (plainLine). Tove's
 // copy line has four variants, kept under `tove.copy.<kind>`. `any.strike_ok` is everyone's answer but Rook's to "Don't
-// move tonight." (added by cast). Pure data.
+// move tonight." (added by cast); `any.strike_end` and `unnamed.leave` are your replies that end those talks (added by
+// cast). Pure data.
 
 export const S9 = Object.freeze({
   'rook.todo': "Board's up. Today it wants: {todo}.",
@@ -42,6 +43,8 @@ export const S9 = Object.freeze({
   'unnamed.any': '(unwritten)',
   'any.strike_opt': "Don't move tonight.",
   'any.strike_ok': "By the fire at nine. I won't move.",
+  'any.strike_end': 'All right.',
+  'unnamed.leave': '…',
 } as const);
 
 export type S9Id = keyof typeof S9;

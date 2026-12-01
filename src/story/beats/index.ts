@@ -11,6 +11,7 @@ import { makeFireBeats } from './fire';
 import { gunBoxBeat } from './gunBox';
 import { homeBeat } from './home';
 import { leavingBeat } from './leaving';
+import { bellBeat } from './bell';
 import { maptubeBeat } from './maptube';
 import { memoriesBeat } from './memories';
 import { newcomersBeat } from './newcomers';
@@ -32,7 +33,7 @@ import { makeWhisperBeats } from './whisper';
 export function makeBeats(): Beat[] {
   const deep = newDeep();
   return [
-    openBeat(), gunBoxBeat(), leavingBeat(),
+    openBeat(), gunBoxBeat(), leavingBeat(), bellBeat(),
     ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(),
     ...makeWhisperBeats(), ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), deadlineBeat(),
     memoriesBeat(), oldCampBeat(), truckBeat(),

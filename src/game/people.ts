@@ -21,6 +21,19 @@ import { talkAnchors, type Interaction, type UseAnchor } from './interact';
 import { MAX_PITCH } from './player';
 import type { RunSystem, StepFrame } from './system';
 
+/**
+ * Beta stage 04 (game/cast CastSystem.talk): the name each person goes by (the unnamed character's "Unnamed"), the view
+ * a talk opens on (a lead line, the "Don't move tonight." option, or the unnamed's own talk), the replies that are the
+ * beta's own, and a silent approach, which still counts as an interaction.
+ */
+export interface TalkBeta {
+  nameOf(id: NpcId): string;
+  opening(id: NpcId, view: TalkView): TalkView;
+  /** Reply `shown` of `view`: the beta's, the view to show next or null to end the talk; undefined: the session's. */
+  pick(id: NpcId, view: TalkView, shown: number): TalkView | null | undefined;
+  silent(id: NpcId): void;
+}
+
 /** What a talk needs of its panel (ui/dialogue DialoguePanel). */
 export type TalkPanel = Pick<DialoguePanel, 'open' | 'close' | 'isOpen' | 'onChoose' | 'onClose'>;
 
@@ -163,7 +176,9 @@ export class PeopleSystem implements RunSystem {
   /** The figures are in (ruling C8): until then, and for good after a failed load, nobody is there to see or be seen. */
   private figuresIn = false;
   /** The talk open now: who with, its session, where they stand, and whether the story opened it (talkTo). */
-  private talk: { npc: NpcId; session: TalkSession; x: number; z: number; story: boolean } | null = null;
+  private talk: { npc: NpcId; session: TalkSession; x: number; z: number; story: boolean; view?: TalkView } | null = null;
+  /** Beta stage 04's part in talks (TalkBeta); null: as before. */
+  beta: TalkBeta | null = null;
   /** A talk's look easing in (meetEyes): the pitch from `from` to `to` over LOOK_EASE, `t` real seconds in; t < 0 when still. */
   private readonly look = { from: 0, to: 0, t: -1 };
   /** Who today's duty is worked beside, or null: the duties (DutySystem) say, and a talk with them knows it (dutyToday). */
@@ -247,7 +262,15 @@ export class PeopleSystem implements RunSystem {
 
   /** Everyone on stage, once the figures are in and while the journal is shut: nobody answers who cannot be seen. */
   anchors(): readonly UseAnchor[] {
-    return this.figuresIn && !this.host.journalOpen() ? talkAnchors(this.poses) : [];
+    if (!this.figuresIn || this.host.journalOpen()) return [];
+    const beta = this.beta, all = talkAnchors(this.poses);
+    return beta ? all.map((a) => (a.target.kind === 'talk' ? { ...a, target: { ...a.target, name: beta.nameOf(a.target.npc) } } : a)) : all;
+  }
+
+  /** Draws `ids` faceless (beta stage 04: the unnamed character's actors), everyone else with their own face. */
+  setFaceless(ids: readonly NpcId[]): void {
+    this.view.faceless.clear();
+    for (const id of ids) this.view.faceless.add(id);
   }
 
   /** Trust, the story's flags and what the player carries: the run's people state (PeopleHost.people). */
@@ -333,6 +356,7 @@ export class PeopleSystem implements RunSystem {
       if (opened?.kind === 'silent') {
         this.host.notify(opened.line);
         if (!hasFlag(st, `met.${npc}`)) setFlag(st, `met.${npc}`, day);
+        this.beta?.silent(npc); // Sol never answers, but going to him counts (beta stage 04)
       }
       return false;
     }
@@ -345,7 +369,7 @@ export class PeopleSystem implements RunSystem {
     this.meetEyes(pose);
     this.tell([change]);
     this.host.freeLock();
-    this.show(session.view!);
+    this.show(this.beta?.opening(npc, session.view!) ?? session.view!);
     return true;
   }
 
@@ -440,6 +464,13 @@ export class PeopleSystem implements RunSystem {
   private choose(shown: number): void {
     const t = this.talk;
     if (!t) return;
+    const own = t.view && this.beta ? this.beta.pick(t.npc, t.view, shown) : undefined;
+    if (own !== undefined) {
+      if (own) return this.show(own);
+      this.end();
+      this.host.requestLock();
+      return;
+    }
     const effects = t.session.press(shown, realNow());
     if (!effects) return;
     const { changes, breakMeeting, scenes, signals } = applyEffects(this.host.people, t.npc, effects, this.host.timePoint().day);
@@ -474,7 +505,8 @@ export class PeopleSystem implements RunSystem {
   /** A node of the talk on screen, and the partner's murmur under it: a phrase for each line. */
   private show(view: TalkView): void {
     const t = this.talk!;
-    this.host.dialogue.open(npcDef(t.npc).name, view, this.host.touch());
+    t.view = view;
+    this.host.dialogue.open(this.beta?.nameOf(t.npc) ?? npcDef(t.npc).name, view, this.host.touch());
     this.host.audio.murmur({ x: t.x, z: t.z }, voiceOf(t.npc), view.lines.length);
   }
 

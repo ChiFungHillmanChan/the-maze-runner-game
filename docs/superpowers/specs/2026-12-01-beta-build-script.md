@@ -379,6 +379,8 @@ msg.human "I'm human." · msg.out "Let me out." · msg.who "Who are you?" · msg
 | unnamed.any | Unnamed character | Any talk | "(unwritten)" |
 | any.strike_opt | Talk option | Trust ≥ 70, before dusk | "Don't move tonight." |
 | any.strike_ok | Anyone but Rook | Asked "Don't move tonight." | "By the fire at nine. I won't move." (added by cast) |
+| any.strike_end | Your reply | After their answer to "Don't move tonight." (ends the talk) | "All right." (added by cast) |
+| unnamed.leave | Your reply | After "(unwritten)" (ends the talk) | "…" (added by cast) |
 
 ---
 
