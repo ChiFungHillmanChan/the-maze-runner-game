@@ -29,6 +29,7 @@ import { movedLastNight, rotaFor } from '../../src/people/rota';
 import { becomeRunner, mapStage, newRunner, type RunnerSave } from '../../src/people/runner';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { applyTrust, hasFlag, livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
+import { wreckArrive } from '../../src/people/wrecks';
 import type { TalkView } from '../../src/people/talk';
 import type { ExitProp } from '../../src/render/props';
 import { TWENTY_FIRST } from '../../src/story/husks';
@@ -45,12 +46,13 @@ import type { EndingsBook } from '../../src/story/book';
 import { overheard } from '../../src/story/beats/whisper';
 import { foundToast } from '../../src/story/falseName';
 import { F, MISSION_IDS, heard, mission, type SceneId } from '../../src/story/ids';
-import { missionsTab } from '../../src/story/missionBoard';
+import { missionsTab, pinTarget, pinnedCard } from '../../src/story/missionBoard';
 import { GRAPH, rescueOutcome } from '../../src/story/missions';
 import { suggestName } from '../../src/story/names';
 import { sceneMayStart, type SceneCall, type SceneFrame } from '../../src/story/scene';
 import { sceneFor } from '../../src/story/scenes/index';
 import { newStory, type StorySave } from '../../src/story/state';
+import { HAUL_CARD, HAUL_CRATES, HAUL_STORE, haul, haulStep } from '../../src/story/truck';
 import { TOUR_STOPS } from '../../src/story/tour';
 import { boardLines } from '../../src/ui/chartBoard';
 import { missionsHtml } from '../../src/ui/missionsTab';
@@ -1459,6 +1461,100 @@ test("no people's cards while nobody will talk (NF-5): with the stolen gun out, 
   stand.r.step();
   expect(stand.ids()[0]).toEqual(['memrook', 'story.juno', 'bowl.any']);
   expect(stand.story.pin).toBeNull();
+});
+
+test("a pinned haul card leads to the wreck's crates, then to the store, and never to Lio, with a story objective up or not (NG-8)", () => {
+  const WRECK: TimePoint = { day: 7, phase: 'day', t: 100 };
+  const people = livePeople(newPeople());
+  for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('firstrun') + 1)) setFlag(people, mission(id), 1);
+  setFlag(people, 'met.lio', 1);
+  setFlag(people, mission('truck'), 3); // she runs
+  expect(wreckArrive(people, WRECK.day)).toBe(true); // the wreck's stores are in: its crates stand in the yard
+  const story = newStory();
+  /** Some other mission's objective, with a place of its own, while `up.on`. */
+  const up = { on: false };
+  const other: Beat = {
+    id: 'other', step() {},
+    hud: () => (up.on ? { objective: 'Find the north gate.', target: { x: 9, z: -60, label: 'north gate', mission: 'rescue' } } : {}),
+  };
+  const r = rig({ beats: [other, truckBeat()], people, story, tp: WRECK });
+  const view = () => r.ui.storyView as StoryView;
+  /** Where the HUD's pin points now, as GameUi works it out. */
+  const arrow = () => pinTarget(pinnedCard(view().board), view().hud?.target, view().pinAt);
+  const CRATES = { x: HAUL_CRATES.x, z: HAUL_CRATES.z, label: "the wreck's crates" };
+  const STORE = { x: HAUL_STORE.x, z: HAUL_STORE.z, label: 'the store' };
+  r.step();
+  r.system.pin(HAUL_CARD);
+  for (let i = 0; i < 3; i++) r.step();
+  expect([story.pin, view().board.pinned]).toEqual([HAUL_CARD, HAUL_CARD]);
+  // Lio is about in the Yard, and the card names him: the arrow still goes to the crates.
+  const lio = at(buildCtx(r.parts, r.story, 0).poses, 'lio')!;
+  expect(isYard(worldToCell(lio.x, lio.z))).toBe(true);
+  expect(arrow()).toEqual(CRATES);
+  // A story objective comes up, with its own place for the guide: the pin's arrow is the haul's all the same.
+  up.on = true;
+  r.step();
+  expect(view().hud?.target).toMatchObject({ label: 'north gate' });
+  expect(arrow()).toEqual(CRATES);
+  // Loaded: the store, objective or none.
+  expect(haul(people, WRECK, HAUL_CRATES)).toBe('load');
+  r.step();
+  expect(arrow()).toEqual(STORE);
+  up.on = false;
+  r.step();
+  expect(arrow()).toEqual(STORE);
+  // Set down: the card is gone, and the pin with it, as any gone card's.
+  expect(haul(people, WRECK, HAUL_STORE)).toBe('unload');
+  r.step();
+  expect([story.pin, view().board.pinned, view().pinAt ?? null]).toEqual([null, 'rescue', null]);
+});
+
+test("the haul's card is under the same gate as the other people's cards (NG-7, by NF-5): on the stolen-gun line, which can run by day, and through the exit night's stand, it leaves the board and the tab, and its pin and its arrow go with it", () => {
+  const WRECK: TimePoint = { day: 7, phase: 'day', t: 100 };
+  const start = () => {
+    const people = livePeople(newPeople());
+    for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('firstrun') + 1)) setFlag(people, mission(id), 1);
+    setFlag(people, 'met.lio', 1);
+    setFlag(people, mission('truck'), 3); // she runs
+    expect(wreckArrive(people, WRECK.day)).toBe(true); // the wreck's crates stand in the yard
+    const story = newStory();
+    const r = rig({ beats: [gunLineBeat(), truckBeat()], people, story, tp: WRECK });
+    const view = () => r.ui.storyView as StoryView;
+    /** Whether the board, or the Missions tab, holds the haul's card. */
+    const listed = (): boolean => [...view().board.requests, ...view().missions.cards, ...view().missions.more].some((c) => c.id === HAUL_CARD);
+    r.step();
+    expect(listed()).toBe(true);
+    r.system.pin(HAUL_CARD);
+    r.step();
+    expect([story.pin, view().board.pinned, view().pinAt?.label]).toEqual([HAUL_CARD, HAUL_CARD, "the wreck's crates"]);
+    return { r, people, story, view, listed };
+  };
+  /** Nobody talks now, and nobody asks for a haul: the card is off both lists, the pin is the main mission's again, and no arrow leads to the crates. */
+  const quiet = ({ r, people, story, view, listed }: ReturnType<typeof start>): void => {
+    r.step();
+    expect(r.tp.phase).toBe('day'); // by day, with the wreck's crates still in the yard and the job still open
+    expect(haulStep(people, r.tp)).toBe('load');
+    expect(listed()).toBe(false);
+    expect([story.pin, view().board.pinned, view().missions.pinned, view().pinAt ?? null]).toEqual([null, 'rescue', 'rescue', null]);
+    expect(r.system.boardView(null, null).requests.some((c) => c.id === HAUL_CARD)).toBe(false); // the board read at the duty board too
+    for (let i = 0; i < 3; i++) r.step();
+    expect([listed(), view().pinAt ?? null]).toEqual([false, null]);
+  };
+  // The stolen gun, taken by day: the right password's scene ends, and the line is live from then on.
+  const gun = start();
+  gun.r.cutscene.start('gunTaken');
+  gun.r.cutscene.end();
+  gun.r.step();
+  expect(gun.r.crowd.gunOut()).toBe(true);
+  quiet(gun);
+  // The exit night's stand is live.
+  const stand = start();
+  stand.story.final = { day: WRECK.day, live: true, column: [], taken: [] };
+  quiet(stand);
+  // Over, the card is back while there is still a haul to do; the pin is not put back by itself.
+  stand.story.final.live = false;
+  stand.r.step();
+  expect([stand.listed(), stand.story.pin]).toEqual([true, null]);
 });
 
 test("a pinned bowl card keeps its pin when trust shifts, and its arrow goes to whoever the bowl is for now (NF-7)", () => {

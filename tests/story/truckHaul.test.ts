@@ -14,11 +14,12 @@ import type { RunnerSave } from '../../src/people/runner';
 import { CAGE_FLAG, MAX_STORE, isFlagName, livePeople, newPeople, readPeople, snapshotPeople, type PeopleState } from '../../src/people/state';
 import { WRECK_AT, wreckArrive } from '../../src/people/wrecks';
 import type { StoryCtx, StoryCue, StoryPlayer } from '../../src/story/beat';
-import { truckBeat } from '../../src/story/beats/truck';
+import { haulTarget, truckBeat } from '../../src/story/beats/truck';
 import { isPinId, personCard } from '../../src/story/ids';
 import { pinTarget, type MissionCard } from '../../src/story/missionBoard';
 import { peopleCards } from '../../src/story/peopleCards';
 import { newStory } from '../../src/story/state';
+import { targetSlot } from '../../src/story/targets';
 import {
   HAUL_CARD, HAUL_CRATES, HAUL_IN, HAUL_LOADED, HAUL_NEAR, HAUL_STORE, cratesGone, haul, haulPlace, haulStep, haulUse,
 } from '../../src/story/truck';
@@ -269,28 +270,34 @@ describe('a reload mid-carry', () => {
 });
 
 describe("the pinned card's place", () => {
-  test('the crates, then the store, then nothing; and nothing for any other pin', () => {
+  test('the crates, then the store, then nothing; it is the pin\'s own place, never Lio\'s and never lost to another objective (NG-8)', () => {
     const st = wreckDay({ 'm.truck': 5, 'met.lio': 1 });
     const r = beatRig(st);
     const card = (): MissionCard => peopleCards(st, WRECK).find((c) => c.id === HAUL_CARD)!;
-    const lio = { x: -30, z: 40, label: 'Lio' };
-    expect(r.step(NOON).hud.target).toEqual({ x: HAUL_CRATES.x, z: HAUL_CRATES.z, label: "the wreck's crates", card: HAUL_CARD });
-    expect(r.step(NOON).uses).toEqual([]); // the Uses are the truck's own: only she knows where she stands
-    // The HUD pin takes the beat's place for this card ahead of where Lio stands (missionBoard pinTarget).
-    expect(pinTarget(card(), r.step(NOON).hud.target, lio)).toEqual({ x: HAUL_CRATES.x, z: HAUL_CRATES.z, label: "the wreck's crates" });
-    // With the guide's place held by another beat's objective: Lio, who drives; with him out of sight, the card's own place.
-    const main = { x: 9, z: 9, label: 'north gate', mission: 'firstrun' } as const;
-    expect(pinTarget(card(), main, lio)).toEqual(lio);
-    expect(pinTarget(card(), main, null)).toEqual({ x: 0, z: 0, label: 'The crates in the yard, then the store by the cookhouse' });
-    haul(st, NOON, HAUL_CRATES);
-    expect(r.step(NOON).hud.target).toEqual({ x: HAUL_STORE.x, z: HAUL_STORE.z, label: 'the store', card: HAUL_CARD });
-    expect(pinTarget(card(), r.step(NOON).hud.target, lio)).toEqual({ x: HAUL_STORE.x, z: HAUL_STORE.z, label: 'the store' });
-    haul(st, NOON, HAUL_STORE);
+    const slot = targetSlot();
+    /** Where the card leads now (game/story hands this to the HUD as the pin's place). */
+    const leads = (tp: TimePoint = NOON, people: PeopleState = st) => haulTarget({ people, tp }, slot);
+    const CRATES = { x: HAUL_CRATES.x, z: HAUL_CRATES.z, label: "the wreck's crates" };
+    const STORE = { x: HAUL_STORE.x, z: HAUL_STORE.z, label: 'the store' };
+    expect(leads()).toEqual(CRATES);
+    expect(leads()).toBe(slot); // written in place: nothing is made a frame
+    // The beat gives the story no place for it (the HUD's target is an objective's), and no Use: those are the truck's own.
     expect(r.step(NOON).hud.target).toBeUndefined();
+    expect(r.step(NOON).uses).toEqual([]);
+    // The HUD pin: the haul's place with no story target, and with another mission's objective holding it.
+    const main = { x: 9, z: 9, label: 'north gate', mission: 'firstrun' } as const;
+    expect(pinTarget(card(), undefined, leads())).toEqual(CRATES);
+    expect(pinTarget(card(), main, leads())).toEqual(CRATES);
+    haul(st, NOON, HAUL_CRATES);
+    expect(leads()).toEqual(STORE);
+    expect(pinTarget(card(), main, leads())).toEqual(STORE);
+    haul(st, NOON, HAUL_STORE);
+    expect(leads()).toBeNull();
+    // Nothing to haul: no place, on a day with no wreck, at dusk, or with the truck unmended.
     const other = wreckDay();
-    expect(beatRig(other, null).step(NOON).hud.target).toBeUndefined();
-    expect(beatRig(other, 'truck').step(NOON).hud.target).toBeUndefined();
-    // Pinned on a day with nothing to haul: no place.
-    expect(beatRig(other).step(at(WRECK + 1)).hud.target).toBeUndefined();
+    expect(leads(NOON, other)).toEqual(CRATES);
+    expect(leads(at(WRECK + 1), other)).toBeNull();
+    expect(leads(at(WRECK, 5, 'dusk'), other)).toBeNull();
+    expect(leads(NOON, wreckDay({ 'm.truck': WRECK }))).toBeNull();
   });
 });
