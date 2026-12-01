@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONTENT_NOTICE, ContentNotice } from '../../src/ui/contentNotice';
 
@@ -53,7 +54,16 @@ afterEach(() => vi.unstubAllGlobals());
 
 function notice() {
   vi.stubGlobal('HTMLElement', El); // Layer.hide asks whether the focused element is one
-  const doc = { activeElement: null as El | null, createElement: (tag: string): El => new El(doc, tag) };
+  const keys: ((e: { key: string; repeat: boolean }) => void)[] = [];
+  const doc = {
+    activeElement: null as El | null,
+    createElement: (tag: string): El => new El(doc, tag),
+    addEventListener: (type: string, fn: (e: { key: string; repeat: boolean }) => void): void => void (type === 'keydown' && keys.push(fn)),
+    removeEventListener: (_type: string, fn: (e: { key: string; repeat: boolean }) => void): void => void (keys.includes(fn) && keys.splice(keys.indexOf(fn), 1)),
+    /** A key pressed, heard on the document. */
+    key: (key: string): void => [...keys].forEach((fn) => fn({ key, repeat: false })),
+    keyListeners: (): number => keys.length,
+  };
   const ui = new El(doc);
   const layer = new ContentNotice(ui as unknown as HTMLElement);
   const root = ui.kids[0];
@@ -111,4 +121,43 @@ test('a second show with a new onDone calls only the new one', () => {
   expect(layer.isOpen).toBe(true);
   buttons()[0].click();
   expect(calls).toEqual(['first', 'second']);
+});
+
+test('the first showing is left only by Continue: Escape does nothing there, and the notice listens for no key (UI-12)', () => {
+  const { layer, doc, buttons } = notice();
+  let done = 0;
+  layer.show(() => void done++);
+  expect(doc.keyListeners()).toBe(0);
+  doc.key('Escape');
+  expect([layer.isOpen, done]).toEqual([true, 0]);
+  buttons()[0].click();
+  expect([layer.isOpen, done]).toEqual([false, 1]);
+});
+
+test("the notice again, from the title's foot: Continue is focused, and Escape closes it as Continue does", () => {
+  const { layer, doc, buttons } = notice();
+  layer.again();
+  expect(layer.isOpen).toBe(true);
+  expect(doc.activeElement).toBe(buttons()[0]);
+  doc.key('Enter');
+  expect(layer.isOpen).toBe(true);
+  doc.key('Escape');
+  expect(layer.isOpen).toBe(false);
+  expect(doc.activeElement).toBeNull();
+  expect(doc.keyListeners()).toBe(0);
+  layer.again();
+  buttons()[0].click();
+  expect([layer.isOpen, doc.keyListeners()]).toEqual([false, 0]);
+  // A first showing after it (another page's order is the other way round) is acknowledged again: no Escape.
+  layer.again();
+  layer.show(() => {});
+  doc.key('Escape');
+  expect(layer.isOpen).toBe(true);
+});
+
+test("main shows it before the first title with show, to be acknowledged, and from the title's foot with again", () => {
+  const main = readFileSync(new URL('../../src/main.ts', import.meta.url), 'utf8');
+  expect(main).toContain('notice: () => contentNotice.again(),');
+  expect(main).toMatch(/if \(noticeFirst\(noticeSeen\(kv\), harnessPage\)\) \{\s+contentNotice\.show\(\(\) => \{\s+markNoticeSeen\(kv\);/);
+  expect([...main.matchAll(/contentNotice\.(show|again)\(/g)]).toHaveLength(2);
 });

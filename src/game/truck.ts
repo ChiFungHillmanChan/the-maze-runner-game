@@ -4,7 +4,7 @@ import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
 import { DIRS, type Dir } from '../core/grid';
 import {
-  BAY_REACH, BAY_STOP, GATE_MOUTHS, HALF_L, LESSON_POSTS, POST_REACH, SEAT_ALONG, TRUCK_HOME, TRUCK_JOIN, TRUCK_REACH,
+  BAY_REACH, BAY_STOP, GATE_MOUTHS, HALF_L, LESSON_POSTS, POST_REACH, SEAT_ALONG, SEAT_SIDE, TRUCK_HOME, TRUCK_JOIN, TRUCK_REACH,
   TRUCK_RULES, doorSpot, gateOuter, jamPose, nearestGate, outOfYard, seatOf, shutOutSpot, truckPoint, wrapAngle,
   type Seat, type TruckAct,
 } from '../core/truck';
@@ -16,7 +16,7 @@ import { applyTrust, setFlag, type PeopleState } from '../people/state';
 import type { StagePose } from '../story/director';
 import { completeMission, missionStatus } from '../story/missions';
 import { GATE_NAMES } from '../story/targets';
-import { RODE, canDrive, truckFixed } from '../story/truck';
+import { HAUL_NEAR, HAUL_REACH, HAUL_THANKS, RODE, canDrive, haul, haulPlace, haulUse, truckFixed } from '../story/truck';
 import { baseMaterials, type BaseMaterials } from '../render/base/materials';
 import type { StoryCam } from '../render/scene';
 import { TruckView } from '../render/truck';
@@ -54,6 +54,12 @@ export const STOP_SHORT = (name: string): string => `You stop short of ${name}.`
 export const LIO_BRAKES = (name: string): string => `Lio brakes for ${name}.`;
 export const LOOK_NIGHT = "Lio won't drive at night.";
 export const LOOK_DAY = 'Only Lio drives the truck. Find him by day and ask.';
+export const HAUL_LOADED_TOAST = "The wreck's crates are on the truck. Take them to the store by the cookhouse.";
+/** What setting the crates down says; `glad` names whoever of the two it pleased is alive to be. */
+export const HAUL_DONE_TOAST = (glad: readonly string[]): string => {
+  const thanks = glad.length === 0 ? '' : ` ${glad.join(' and ')} ${glad.length > 1 ? 'are' : 'is'} glad of it.`;
+  return `The crates are in the store, with one more of each thing than hands could carry.${thanks}`;
+};
 
 // ---- the numbers this system adds to TRUCK_RULES ----
 
@@ -62,6 +68,8 @@ const SEAT_REACH = 1.0;
 const SEAT_PRIORITY = 10;
 /** The cab's use, when parked. */
 const CAB_PRIORITY = 1;
+/** The haul's use from a seat: as far as her centre may stand from the crates or the store, and the seat from her centre. */
+const HAUL_SEAT_REACH = HAUL_NEAR + Math.hypot(SEAT_ALONG, SEAT_SIDE);
 /** Lio steers by the view's heading off hers over this many radians, held to ±1. */
 const LIO_STEER = 0.6;
 /** The stick's dead band for Lio: forward above it goes, below its negative reverses. */
@@ -194,18 +202,41 @@ export class TruckSystem implements RunSystem {
     if (this.host.journalOpen()) return [];
     const flags = this.host.people.story.flags;
     if (!runs(flags, tp.day) || this.jammed !== null) return [];
+    const job = this.haulAnchor(tp);
     if (this.seated) {
       const s = seatOf(this.pose, this.seat);
-      return [{ x: s.x, z: s.z, reach: SEAT_REACH, priority: SEAT_PRIORITY, target: { kind: 'truck', act: 'out', prompt: 'Get out', verb: 'Get out' } }];
+      return [{ x: s.x, z: s.z, reach: SEAT_REACH, priority: SEAT_PRIORITY, target: { kind: 'truck', act: 'out', prompt: 'Get out', verb: 'Get out' } }, ...job];
     }
     const act = this.offer(tp);
-    if (act === null) return [];
+    if (act === null) return job;
     const at = truckPoint(this.pose, SEAT_ALONG);
-    return [{ x: at.x, z: at.z, reach: TRUCK_REACH, priority: CAB_PRIORITY, target: { kind: 'truck', act, ...ACT_TEXT[act] } }];
+    return [{ x: at.x, z: at.z, reach: TRUCK_REACH, priority: CAB_PRIORITY, target: { kind: 'truck', act, ...ACT_TEXT[act] } }, ...job];
+  }
+
+  /**
+   * Her job on a wreck day (SP-7; the rules are story/truck's): with her standing at the crates, or loaded and at the
+   * store, the Use that loads or unloads them, at the crates or the store. From the seat it reaches as far as she may
+   * stand from them and comes ahead of Get out, so looking at them offers it and nobody has to climb down (which would
+   * end Lio's drive); looking away, the seat still offers the way out. On foot it reaches a step or two, ahead of her cab.
+   */
+  private haulAnchor(tp: TimePoint): UseAnchor[] {
+    const step = haulUse(this.host.people, tp, this.pose);
+    if (step === null) return [];
+    const at = haulPlace(step), seated = this.seated;
+    return [{
+      x: at.x, z: at.z, reach: seated ? HAUL_SEAT_REACH : HAUL_REACH, priority: (seated ? SEAT_PRIORITY : CAB_PRIORITY) + 1,
+      target: { kind: 'truck', act: step, ...ACT_TEXT[step] },
+    }];
   }
 
   use(t: Interaction, f: StepFrame): boolean {
     if (t.kind !== 'truck') return false;
+    if (t.act === 'load' || t.act === 'unload') {
+      const h = this.host, done = haul(h.people, f.tp, this.pose);
+      if (done === 'load') h.notify(HAUL_LOADED_TOAST);
+      else if (done === 'unload') h.notify(HAUL_DONE_TOAST(HAUL_THANKS.filter((id) => isAlive(h.people, id)).map((id) => npcDef(id).name)));
+      return true;
+    }
     if (this.seated) {
       if (t.act === 'out') this.getOut(false);
       return true;
@@ -584,4 +615,6 @@ const ACT_TEXT: Readonly<Record<Exclude<TruckAct, 'out'>, { prompt: string; verb
   lesson: { prompt: 'Ask Lio for a driving lesson', verb: 'Ask' },
   ride: { prompt: 'Ask Lio to drive', verb: 'Ride' },
   look: { prompt: 'The truck', verb: 'Look' },
+  load: { prompt: "Load the wreck's crates onto the truck", verb: 'Load' },
+  unload: { prompt: 'Unload the crates at the store', verb: 'Unload' },
 };

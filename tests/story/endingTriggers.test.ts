@@ -29,7 +29,6 @@ import { TRAPPED_SECONDS, blockSpots, gateSpots } from '../../src/story/gunLine'
 import { catchEnding, twentyFirstSpot } from '../../src/story/husks';
 import { memoryId, mission, type ChapterNo, type MemoryNpc } from '../../src/story/ids';
 import { fragmentCell } from '../../src/story/memories';
-import { suggestName } from '../../src/story/names';
 import { missionStatus } from '../../src/story/missions';
 import { MOVIE_CAP, MOVIE_IDS, movieOf } from '../../src/story/movies';
 import { rootWalls } from '../../src/story/rootWalls';
@@ -289,7 +288,7 @@ function stand(b: EndingsBook, seed: number, play: (r: Audit, targets: readonly 
   const r = at(4, b, seed);
   before?.(r);
   play(r, toStand(r));
-  r.step([], RESOLVE_SECONDS);
+  r.resolveStand();
   return r.endings;
 }
 
@@ -523,7 +522,7 @@ describe('each trigger on its own, with only what it needs first in the book (sp
     const left = r.step([], 0).hud.gun!.targets.flatMap((t) => (t.kind === 'husk' ? [t.id] : []));
     expect(left).toHaveLength(19);
     hit(r, targets, left);
-    r.step([], RESOLVE_SECONDS);
+    r.resolveStand();
     expect(r.endings).toEqual([2]);
     expect(r.ending?.lost).toHaveLength(1);
   });
@@ -865,22 +864,6 @@ describe('the "needs first" column is the intended path, not a lock on the gun (
     expect(TRIGGERS[5](book())).toEqual([5]);
     expect(TRIGGERS[6](book())).toEqual([6]);
     expect(TRIGGERS[7](book(13))).toEqual([7]);
-  });
-
-  test('SL-10: a save with no name is asked for it at the box before anything is keyed, and the password it then opens to is that name\'s own letter', () => {
-    const r = at(2);
-    r.story.name = null; // an old save that passed the trial unnamed, at the box before the day's first frame in the base
-    const { spot } = boxSite();
-    const asked = r.at(spot.x, spot.z).use('keyBox');
-    expect(asked.cues).toEqual([{ kind: 'nameEntry', suggestion: suggestName(r.seed) }]);
-    expect(r.cues.some((c) => c.kind === 'keypad')).toBe(false);
-    r.step([], 0); // the entry answers
-    expect(r.story.name).toBe(suggestName(r.seed));
-    expect(r.cues.filter((c) => c.kind === 'keypad')).toHaveLength(1);
-    r.step([{ kind: 'keyed', code: boxPassword(r.story.name) }], 0);
-    r.settle();
-    expect(r.scenes).toContain('gunTaken');
-    expect(r.step([], 0).hud.gun?.bullets).toBe(20);
   });
 
   test('the path itself (10.4): no clue on a first play; with 9 in the book, two clues name Mara and tell the password, and it opens the box', () => {

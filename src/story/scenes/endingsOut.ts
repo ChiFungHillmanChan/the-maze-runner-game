@@ -25,12 +25,16 @@ const BURROW_ON: SceneCue = { t: 0, kind: 'prop', id: 'burrow', state: 'on' };
 const toBlack = (t: number, over: number): SceneCue => ({ t, kind: 'fade', to: 1, over });
 
 /**
- * The people who walk out, from `t`: through the door four abreast at most (a few go in single file) and on down the
- * landing. They are on the flat until about 11 s after they set off, and each movie has cut away or is fading by then.
+ * The people who walk out, from `t`. They stand out on the landing just past the door, five abreast at most and four
+ * rows deep (a few stand in single file), with a body's width of grass between any two: rows and files are 1.4 m apart,
+ * twice the room a person keeps. Then they walk on down it together. Nobody comes through the door in the movie: it is
+ * 2.4 m wide and the maze's own walls stand 4 m inside it, so nineteen that far apart would be a file 12 m long. The
+ * front row is on the flat until about 7.5 s after they set off, and each movie has cut away, has that row behind its
+ * camera or is fading by then (BG-12).
  */
-const walkOut = (t: number): Crowd => ({ at: door(1), to: door(30), t, rows: 5, gap: 0.7, motion: 'walk' });
+const walkOut = (t: number): Crowd => ({ at: door(5.2), to: door(30), t, rows: 4, gap: 1.4, motion: 'walk' });
 
-/** The shot of the column from behind it, inside the door, until the cut at `until`. */
+/** The shot of them from behind, out through the door from inside it, until the cut at `until`. */
 const fromBehind = (until: number): Scene['camera'] => [
   { t: 0, eye: door(-3, 0, 1.8), look: door(8, 0, 1.3) },
   { t: until, eye: door(-2.2, 0, 1.8), look: door(10, 0, 1.3) },
@@ -58,12 +62,14 @@ const end1: Scene = {
   length: 14,
   letterbox: true,
   cast: [],
-  crowd: walkOut(1),
+  // They stand a breath before the open world, and go as Rook's line is read: at the cut, and as you speak, all of them
+  // are whole before the wide shot's eye, which stands at the landing's edge.
+  crowd: walkOut(4),
   camera: [
     ...fromBehind(7),
     // Wide, from out on the landing: the door behind them, and all of them coming.
-    { t: 7, cut: true, eye: grass(5, 4, 2.2), look: door(0, 0, 1.6) },
-    { t: 14, eye: grass(6, 4.6, 2.4), look: door(2, 0, 1.6) },
+    { t: 7, cut: true, eye: grass(7, 4, 2.2), look: door(0, 0, 1.6) },
+    { t: 14, eye: grass(8, 4.6, 2.4), look: door(2, 0, 1.6) },
   ],
   marks: [],
   lines: [
@@ -75,9 +81,17 @@ const end1: Scene = {
 
 // --- 2, Someone Missing: when you leave, the maze swallows a stranger to replace you -----------------------------------
 
-/** The hatch's arrival spot stands 2.2 m south of its middle, facing away from it. */
-const HATCH: AtRef = { place: 'cage', slot: 0 };
-const HATCH_MIDDLE: At = { ref: HATCH, fwd: -2.2, up: 0.4 };
+/**
+ * Out past the south gate (spec 5.2: "There is no cage." A swallowed stranger wakes inside the maze, and is found at a
+ * gate, 9.3). A gate place's spots face out and stand GATE_IN m inside the opening, GATE_SIDE m to either side of the
+ * way through (people/places), so this runs down its middle: `fwd` m past the opening, into the maze cell outside it,
+ * which is 4 m deep.
+ */
+const GATE_IN = 2;
+const GATE_SIDE = 0.8;
+const pastGate = (fwd: number, right = 0, up?: number): At => ({ ref: { place: 'gateS', slot: 0 }, fwd: GATE_IN + fwd, right: GATE_SIDE + right, up });
+/** The gate as a camera in that cell looks at it. */
+const THE_GATE: At = pastGate(0, 0, 1.3);
 
 const end2: Scene = {
   id: 'end2',
@@ -87,16 +101,18 @@ const end2: Scene = {
   crowd: walkOut(0),
   camera: [
     ...fromBehind(6),
-    // The base, with nobody in it: the hatch from 4 m off and 2 m up.
-    { t: 6, cut: true, eye: { ref: HATCH, fwd: 1.6, right: 1.4, up: 2 }, look: HATCH_MIDDLE },
-    { t: 15, eye: { ref: HATCH, fwd: 0.9, right: 1.1, up: 1.9 }, look: HATCH_MIDDLE },
+    // Someone else's eyes: a stranger wakes on the ground in the maze, outside a gate of the base, and gets up. Nobody is
+    // in frame: the stranger is only heard, as ending 6's is.
+    { t: 6, cut: true, eye: pastGate(3.2, 0.3, 0.4), look: THE_GATE },
+    { t: 11, eye: pastGate(2.9, 0.1, 1.55), look: THE_GATE },
+    { t: 15, eye: pastGate(2.2, 0, 1.6), look: THE_GATE },
   ],
   marks: [],
   lines: [
     { t: 2, who: { crowd: 0 }, text: "Keep walking. Don't look back." },
-    { t: 9.5, who: null, text: 'Hello? Is anyone up there?' },
+    { t: 9.5, who: null, text: 'Hello? I only stepped off the path for a minute.' },
   ],
-  cues: [beyondOn(0), { t: 7.5, kind: 'sound', id: 'hatch', at: HATCH_MIDDLE }, toBlack(13, 2)],
+  cues: [beyondOn(0), { t: 7, kind: 'sound', id: 'breath', at: pastGate(3.2, 0.3) }, toBlack(13, 2)],
 };
 
 // --- 3, Not One Shot: the base's huts were built by an earlier group who stayed ------------------------------------------
@@ -184,7 +200,7 @@ const TO_THE_DOOR = 7.5;
  * Spec 10.6: ending 6 is never shown. This plays only after its black and its one shot (Game.lastBullet), so it opens
  * black and lifts that itself, and it has no shot of its own. It never films you, the gun, a shot or a body, nor the spot
  * you stood on. Hollis, alone at the fire, tells how the first people ended. Then a stranger's voice at the exit door:
- * the maze takes someone in, in your place. (Ending 2's stranger comes up the hatch after you have walked out.)
+ * the maze takes someone in, in your place. (Ending 2's stranger wakes outside a gate after you have walked out.)
  */
 const end6: Scene = {
   id: 'end6',
@@ -300,9 +316,13 @@ const end8: Scene = {
 const TO_THE_HOUSE = 10;
 /** The house's shot ends, and everyone walks out. */
 const ALL_OUT = 20;
-/** Where Hollis stands at the heart, and where he stops before her door: under a metre from her, a step to the maze's side. */
+/**
+ * Where Hollis stands at the heart, and where he stops before her door: under a metre from her, clear of her step, and
+ * far enough to the maze's side that the house shot's eye sees all of her past him. He is nearer that eye than she is,
+ * so it is the lines from it to her figure's edges he stands clear of, by his half-width and more (BG-6).
+ */
 const AT_THE_LIGHT: At = heart(-1.2, 0.6);
-const BEFORE_HER: At = door(12.2, 10.3);
+const BEFORE_HER: At = door(11.8, 10.45);
 
 /**
  * Nothing is fired. Hollis touches the light and remembers his child; he carries that out to the maker, and the roots
@@ -321,9 +341,9 @@ const end20: Scene = {
     // Her house: he walks up to the open door. Side by side in the frame: him, her in the door, its leaf, and the window.
     { t: TO_THE_HOUSE, cut: true, eye: door(13.8, 7.6, 1.65), look: HER_DOOR },
     { t: ALL_OUT, eye: door(13.6, 8, 1.65), look: HER_DOOR },
-    // The door of the maze, from out on the landing: everyone.
-    { t: ALL_OUT, cut: true, eye: grass(4, -4, 2), look: door(0, 0, 1.5) },
-    { t: 30, eye: grass(5, -4.6, 2.2), look: door(2, 0, 1.5) },
+    // The door of the maze, from out on the landing: everyone, whole in the picture until they come up to the eye.
+    { t: ALL_OUT, cut: true, eye: grass(6, -4, 2), look: door(0, 0, 1.5) },
+    { t: 30, eye: grass(7, -4.6, 2.2), look: door(2, 0, 1.5) },
   ],
   marks: [
     { who: 'hollis', t: 0, face: heart() },

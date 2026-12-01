@@ -12,7 +12,6 @@ import { WHISPERERS } from '../../src/people/routine';
 import { becomeRunner, runnerStatusOn } from '../../src/people/runner';
 import { SPECIALS, hasFlag, trustLevel } from '../../src/people/state';
 import { TalkSession, offers, openTalk } from '../../src/people/talk';
-import { RESOLVE_SECONDS } from '../../src/story/beats/exit';
 import { ABANDON, cacheSpot, slabPose } from '../../src/story/beats/rescue';
 import { boxSite } from '../../src/story/box';
 import { rootWalls } from '../../src/story/rootWalls';
@@ -470,7 +469,7 @@ function finalDusk(r: StoryRig): void {
 
 /**
  * Through the door: the ending plays and hands you the gun on the stand's spot, every Husk standing there is hit, one
- * bullet each, and the story is over RESOLVE_SECONDS later.
+ * bullet each, and the story is over once the lines said there have had their time (StoryRig.resolveStand).
  */
 function win(r: StoryRig): void {
   r.atCell(r.world.exit.cell).openExit();
@@ -480,7 +479,7 @@ function win(r: StoryRig): void {
   expect(gun?.bullets).toBe(20);
   for (const t of gun!.targets) if (t.kind === 'husk') r.fire(t.x, t.z);
   expect(r.done('end')).toBe(false);
-  r.step([], RESOLVE_SECONDS);
+  r.resolveStand();
   expect(r.done('end')).toBe(true);
   expect(r.ending).not.toBeNull();
 }

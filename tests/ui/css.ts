@@ -60,3 +60,14 @@ export function enclosingBlock(css: string, depth: Int32Array, i: number): strin
   }
   return null;
 }
+
+/**
+ * The parts of the run's UI that a filming scene puts away, as the one rule that does it names them (14-scene-touch.css):
+ * the class names in `.game-ui:has(> .cutscene.filming:not([hidden])) > :is(...)`, which must set `display: none`. Empty
+ * when the sheet has no such rule. Only a scene's frame sets `filming` on the overlay (cutscene.test.ts); a line said in
+ * play shows the overlay without it.
+ */
+export function filmedAway(css: string = STYLES): string[] {
+  const rule = /^\.game-ui:has\(> \.cutscene\.filming:not\(\[hidden\]\)\) > :is\(([^)]*)\) \{\s*display: none;\s*\}/m.exec(css);
+  return rule ? rule[1].split(',').map((c) => c.trim().replace(/^\./, '')) : [];
+}

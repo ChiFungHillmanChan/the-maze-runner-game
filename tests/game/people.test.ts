@@ -10,9 +10,9 @@ import { BODY_IDS } from '../../src/people/bodies';
 import { CAST, npcDef } from '../../src/people/cast';
 import { SCRIPTS } from '../../src/people/lines';
 import { SOL } from '../../src/people/lines/sol';
-import { placeSpot } from '../../src/people/places';
+import { PLACE_IDS, placeSpot } from '../../src/people/places';
 import { hurtToday, meetingPlace, poseAt } from '../../src/people/routine';
-import { SPECIALS, hasFlag, livePeople, newPeople } from '../../src/people/state';
+import { SPECIALS, hasFlag, livePeople, newPeople, setFlag } from '../../src/people/state';
 import { caughtLine, type TalkView } from '../../src/people/talk';
 import { EYE_LINE, prepareBody, type CharacterKit } from '../../src/render/characters';
 import { VIEW_FOV } from '../../src/render/scene';
@@ -745,6 +745,29 @@ test("a talk's `at` holds where the partner stands at that place and not elsewhe
   } finally {
     SCRIPTS.dace = written;
   }
+});
+
+test("Ivo's bed talk opens where the story lays him, at the healer's third spot, and not once he is up (UI-7)", () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  // Lost in the night of day 16, found hurt at his gate at its dawn: beats/maptube lays him at the healer's on day 17 only.
+  for (const flag of ['met.ivo', 'rescue.found', 'rescue', 'rescue.lost', 'm.rescue', 'ivo.hurt']) setFlag(h.people, flag, flag === 'met.ivo' ? 1 : 16);
+  h.tp = { day: 17, phase: 'day', t: 200 };
+  const people = new PeopleSystem(ph);
+  people.step(frame(h.tp, 0));
+  const bed = placeSpot('healer', 2), fire = placeSpot('campfire', 0);
+  // The place a talk reads at the bed is the healer's, whatever place his day has him bound for.
+  for (const place of PLACE_IDS) expect(placeAt({ x: bed.x, z: bed.z, place }), place).toBe('healer');
+  people.stage('story', [{ id: 'ivo', x: bed.x, z: bed.z, yaw: bed.yaw, motion: 'lie' }]);
+  expect(people.talkTo('ivo')).toBe(true);
+  expect(h.panel.shown?.view.node).toBe('laidUp');
+  people.endTalk();
+  // The day after he is on his feet: he no longer says he is lying still, wherever he stands.
+  h.tp = { day: 18, phase: 'day', t: 200 };
+  people.stage('story', [{ id: 'ivo', x: fire.x, z: fire.z, yaw: 0, motion: 'idle' }]);
+  expect(people.talkTo('ivo')).toBe(true);
+  expect(h.panel.shown?.view.node).not.toBe('laidUp');
+  people.endTalk();
+  people.dispose();
 });
 
 test('a staged person the story hides is off stage: neither met nor talked to, and talkTo opens nothing', async () => {

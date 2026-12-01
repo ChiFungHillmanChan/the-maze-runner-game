@@ -10,7 +10,7 @@ import { hasEnding, type EndingsBook } from './book';
 import { GUN_BULLETS, type ShotTarget } from './gun';
 
 // The stand at the exit door (stage 6, spec 8.1): where you, the column and the twenty Husks stand, the tally of the
-// shots, and the arithmetic that gives endings 1, 2, 3, 4 and 8 from it. Pure.
+// shots, and the arithmetic that gives endings 1, 2, 3, 4 and 8 from it, or ending 10 when nobody at all is freed. Pure.
 
 export const STAND = {
   /** m you stand inside the door's line, on its axis. */
@@ -165,12 +165,24 @@ export function standTargets(t: ExitTally, layout: StandLayout): ShotTarget[] {
 
 export type StandUse = 'lowerGun' | 'walkOut' | 'stayBehind';
 
-/** The choice Use offers now (Decision 20): none once one is made or the gun is lowered. */
-export function standUse(t: ExitTally): StandUse | null {
+/**
+ * Ending 4's stand (spec 8.1, "you are the one who stays"): your own Husk standing, every other one of `huskIds` freed,
+ * and nobody shot.
+ */
+export function onlyYouLeft(t: ExitTally, huskIds: readonly number[]): boolean {
+  if (t.freed.length === 0 || t.killed.length > 0 || t.freed.includes(OWN_HUSK)) return false;
+  return huskIds.every((id) => id === OWN_HUSK || t.freed.includes(id));
+}
+
+/**
+ * The choice Use offers now (Decision 20): none once one is made or the gun is lowered. Staying behind is offered only
+ * when it is ending 4 (`onlyYouLeft`, with a bullet still in hand): never as a way to stop a stand part-way.
+ */
+export function standUse(t: ExitTally, huskIds: readonly number[]): StandUse | null {
   if (t.choice !== null || t.asked === 'agreed') return null;
   if (t.asked === 'no' && !shot(t)) return 'lowerGun';
   if (t.freed.includes(OWN_HUSK)) return 'walkOut';
-  if (shot(t)) return 'stayBehind';
+  if (onlyYouLeft(t, huskIds)) return 'stayBehind';
   return null;
 }
 
@@ -185,16 +197,23 @@ export function allTrust(people: PeopleSave): boolean {
   return WAYFINDERS.every((id) => trustLevel(people.trust[id] ?? 0) >= CONFIG.FINAL.trustLevel);
 }
 
-/** The arithmetic (spec 8.1, Decision 22): the first match wins. */
-export function exitEnding(t: ExitTally, huskIds: readonly number[], book: EndingsBook): ExitEndingNo {
+/** What a stand comes to: one of the exit endings, or ending 10 when nobody at all was freed. */
+export type StandEnding = ExitEndingNo | 10;
+
+/**
+ * The arithmetic (spec 8.1, Decision 22): the first match wins. Ending 2 is about people leaving ("when you leave, the
+ * maze swallows a stranger to replace you"), so it needs someone freed: you, or anyone you freed. A stand that frees
+ * nobody (the gun emptied with every Husk still standing) is none of the table's exit endings: the Husks come, and it is
+ * ending 10, which goes on from the dawn before as any death does.
+ */
+export function exitEnding(t: ExitTally, huskIds: readonly number[], book: EndingsBook): StandEnding {
   if (t.asked === 'agreed') return 3;
+  if (t.freed.length === 0) return 10;
   const down = (id: number): boolean => t.freed.includes(id) || t.gone.includes(id);
-  const nobodyKilled = t.killed.length === 0;
-  if (huskIds.every(down) && t.missed === 0 && nobodyKilled) return 1;
+  if (huskIds.every(down) && t.missed === 0 && t.killed.length === 0) return 1;
+  if (onlyYouLeft(t, huskIds)) return 4;
   const others = huskIds.filter((id) => id !== OWN_HUSK && !t.gone.includes(id));
-  const yoursDown = t.freed.includes(OWN_HUSK);
-  if (!yoursDown && others.every((id) => t.freed.includes(id)) && nobodyKilled) return 4;
-  if (yoursDown && t.bullets > 0 && others.some((id) => !t.freed.includes(id)) && hasEnding(book, 7) && hasEnding(book, 12)) return 8;
+  if (t.freed.includes(OWN_HUSK) && t.bullets > 0 && others.some((id) => !t.freed.includes(id)) && hasEnding(book, 7) && hasEnding(book, 12)) return 8;
   return 2;
 }
 

@@ -234,6 +234,37 @@ test('the Today card: the HUD gets the guide and its where line, the trail its p
   expect([guide().source, paths.at(-1), panel.absorbed.at(-1), hud.state.duty]).toEqual(['free', null, false, 'Duty: Woodcutting with Bram']);
 });
 
+test("BS-9: while the story holds the night or the gates the card offers no run or duty, nor is the line shown under it; with nothing to say it is put away", () => {
+  const tp: TimePoint = { day: 41, phase: 'dusk', t: 10 };
+  const people = livePeople(newPeople());
+  const view: DutyGuideView = { duty: null, label: null, known: false, done: false, runDay: true, task: null, start: null, board: stationSpot('board', tp.day, 1, 0) };
+  const state = newRun();
+  const ui = gameUi({ people, run: state, duties: { runner: { run: null }, guideView: () => view } } as unknown as Partial<UiRun>), hud = fakes.Hud.last;
+  ui.runLine = 'Run: zone E · landmarks 0/3';
+  ui.duty = 'Duty: Woodcutting with Bram';
+  // Any dusk of a run day: the card is the run's, so the line is not said twice.
+  ui.updateHud(tp, 0.016);
+  expect([(hud.state.guide as Guide).source, hud.state.duty]).toEqual(['run', null]);
+  // The story holds the night (the exit night's stand, the gun's line, below the roots), no mission open: no card, and
+  // the run's line does not come back as the chip under where the card was.
+  ui.clockHeld = true;
+  ui.updateHud(tp, 1);
+  expect([hud.state.guide, hud.state.duty, hud.state.where]).toEqual([null, null, null]);
+  // The gates held (the walk): the same.
+  ui.clockHeld = false;
+  state.gatesHeld = true;
+  ui.updateHud(tp, 1);
+  expect([hud.state.guide, hud.state.duty]).toEqual([null, null]);
+  // The stand, its mission open: the card is Twenty bullets, and still no run line.
+  for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('final') + 1)) setFlag(people, mission(id), 1);
+  ui.updateHud(tp, 1);
+  expect([(hud.state.guide as Guide).source, (hud.state.guide as Guide).title, hud.state.duty]).toEqual(['mission', 'Twenty bullets', null]);
+  // Let go (a reload to the dawn before): the day is the day's again.
+  state.gatesHeld = false;
+  ui.updateHud(tp, 1);
+  expect([(hud.state.guide as Guide).source, hud.state.duty]).toEqual(['run', null]);
+});
+
 /**
  * A GameUi on a real world with the trail's paths recorded, for the trail in the maze: the player in the maze cell just
  * outside the north gate (`out`), the Yard's cell just inside it (`inside`), today's duty not yet read (its board the
@@ -492,6 +523,23 @@ test('the mini map hides on the frame the board opens, and comes back with the n
   expect(mini.shown.at(-1)).toBe(true);
 });
 
+test('the mini map hides as the mission board opens, stays hidden under it, and is back on a map tick once it is shut (UI-1)', () => {
+  const { ui, mini } = boardUi();
+  const board = ui.missionBoard as unknown as InstanceType<typeof fakes.MissionBoard>;
+  ui.stepMap(0.3, DUSK);
+  expect(mini.shown.at(-1)).toBe(true);
+  // E on the duty board: in touch mode the mini map takes taps and would stand over the sheet's Close.
+  ui.openMissionBoard(EMPTY_BOARD, 'Day 8 · gates closing');
+  expect(board.isOpen).toBe(true);
+  expect(mini.shown.at(-1)).toBe(false);
+  // The board holds the run, so no map step comes under it; one that did would not bring the mini map back.
+  ui.stepMap(0.3, { ...DUSK, t: 6 });
+  expect(mini.shown.at(-1)).toBe(false);
+  board.close(); // Close, E, Esc, Pause or a tap beside the sheet
+  ui.stepMap(0.3, { ...DUSK, t: 7 });
+  expect(mini.shown.at(-1)).toBe(true);
+});
+
 test('a scene hides the mini map and closes the board at once, and the mini map is back on the next tick after it (holdMap)', () => {
   const { ui, board, mini, viewAt } = boardUi();
   ui.stepMap(0.3, DUSK);
@@ -601,6 +649,32 @@ test("the HUD pin (stage 2, Task 9): the pinned card's line and where it is, hid
   ui.updateHud(tp, 1);
   expect((hud.state.guide as Guide).mission).toBe('ready'); // the story's place for an open mission comes first
   expect(hud.state.pin).toEqual({ text: '★★★ The six glyphs', where: null }); // the glyphs have no one place
+});
+
+test("a pinned person's card (SP-6): the HUD pin's line points at the person, and the Today card keeps to the missions", () => {
+  const tp: TimePoint = { day: 5, phase: 'day', t: 10 };
+  const people = livePeople(newPeople());
+  const player = { x: 0, z: 0, yaw: 0, stamina: 1, crouched: false, sprintScale: 1 };
+  const view: DutyGuideView = {
+    duty: null, label: null, known: false, done: false, runDay: false, task: null, start: null, board: stationSpot('board', tp.day, 1, 0),
+  };
+  const ui = gameUi({ people, player, duties: { runner: { run: null }, guideView: () => view } } as unknown as Partial<UiRun>), hud = fakes.Hud.last;
+  for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('whisper') + 1)) setFlag(people, mission(id), 1); // ready and code open
+  const juno = {
+    id: 'story.juno', kind: 'story' as const, stars: 1, title: "Juno's story", what: 'Juno has more to tell you. Go and talk.',
+    where: 'Juno, in the base', when: 'By day', who: 'Juno', reward: 'Trust', at: null,
+  };
+  const board = missionBoard({ flags: people.story.flags, day: tp.day, book: {}, warnings: [], people: [juno], pin: 'story.juno', today: null, tonight: null });
+  expect(board.pinned).toBe('story.juno');
+  // Juno about in the Yard: the pin's where line leads to her, and the Today card speaks for the first open mission.
+  ui.storyView = { hud: null, board, missions: EMPTY_TAB, overheard: [], pinAt: { x: -40, z: 20, label: 'Juno' } };
+  ui.updateHud(tp, 0.016);
+  expect([(hud.state.guide as Guide).source, (hud.state.guide as Guide).mission]).toEqual(['mission', 'ready']);
+  expect(hud.state.pin).toEqual({ text: "★ Juno's story", where: expect.stringMatching(/^[↑↗→↘↓↙←↖] Juno · \d+ m$/) });
+  // Out of the Yard or asleep: the line alone.
+  ui.storyView = { hud: null, board, missions: EMPTY_TAB, overheard: [], pinAt: null };
+  ui.updateHud(tp, 1);
+  expect(hud.state.pin).toEqual({ text: "★ Juno's story", where: null });
 });
 
 test("the glow (spec 7.2): the HUD's line while its level is up, and the same view to the mini map and, before it renders, the journal", () => {

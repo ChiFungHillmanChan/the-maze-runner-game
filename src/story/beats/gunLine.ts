@@ -1,5 +1,5 @@
 import { CONFIG } from '../../config';
-import { OWN_HUSK } from '../../people/husks';
+import { HUSK_HOLDS, OWN_HUSK } from '../../people/husks';
 import type { Beat, PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../beat';
 import { hasEnding } from '../book';
 import { mouthAt } from '../burrow';
@@ -21,6 +21,8 @@ import { YOU_FREE } from './exit';
 // will not have anyone leave the others behind again): in the gate you leave the base by when there is a way on, and at
 // once, where he stood, when there is none. Her block ends as his does: the gun put down, or a shot and the same cut.
 // With the way out known you run for the exit door, where your own Husk stands alone; down it and walk out: ending 5.
+// As at the exit (beats/exit), a Husk that goes down gives back what it held: your own line, with no speaker, and the
+// book is told whose it was (the `freed` cue). A person shot says nothing, and is not recorded.
 // With only the way down known (stage 10) you run for the mouth by the sealed zone, and below for the heart, where the
 // burrow beat takes the shot: ending 7. With 13 in the book and neither known, a Husk followed home is the way on (the
 // endings table's own road to 7): the flight says so, the Husks keep walking home through its held night, and its hole
@@ -30,6 +32,8 @@ import { YOU_FREE } from './exit';
 
 export const BLOCK_OBJECTIVE = 'Ivo is in your way.';
 export const FLIGHT_OBJECTIVE = 'Get to the exit door.';
+/** The flight with only the way down known: the objective names the way you have, as its target does. */
+export const MOUTH_FLIGHT = 'Get to the way down, by the sealed zone.';
 export const BELOW_FLIGHT = 'Find the heart of the roots.';
 export const FOLLOW_OBJECTIVE = 'Follow a Husk home.';
 export const DOOR_OBJECTIVE = 'Your own Husk is waiting beyond the door.';
@@ -124,7 +128,12 @@ export function gunLineBeat(deep: DeepState = newDeep()): GunLineBeat {
       out.push({ kind: 'cut' });
       // Still the block: with no way on, the next in your way is there when the cut lifts.
       if (g.phase === 'block') maraBlocks();
-    } else if (hit.id === OWN_HUSK) out.push({ kind: 'huskDown', id: OWN_HUSK }, { kind: 'toast', text: YOU_FREE });
+    } else if (hit.id === OWN_HUSK) {
+      out.push(
+        { kind: 'huskDown', id: OWN_HUSK }, { kind: 'toast', text: YOU_FREE },
+        { kind: 'freed', who: 'you' }, { kind: 'say', who: null, text: HUSK_HOLDS.you },
+      );
+    }
   }
 
   /**
@@ -231,7 +240,7 @@ export function gunLineBeat(deep: DeepState = newDeep()): GunLineBeat {
           return { objective: FLIGHT_OBJECTIVE, items, gun: null, target: aim(doorAt, door.x, door.z, 'The exit door') };
         }
         const mouth = mouthAt(c.world);
-        return { objective: FLIGHT_OBJECTIVE, items, gun: null, target: aim(doorAt, mouth.x, mouth.z, 'The way down') };
+        return { objective: MOUTH_FLIGHT, items, gun: null, target: aim(doorAt, mouth.x, mouth.z, 'The way down') };
       }
       case 'door':
         return {

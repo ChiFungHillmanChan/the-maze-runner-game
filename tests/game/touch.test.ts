@@ -498,6 +498,41 @@ test("with the gun up the run plays on the 'aim' set; a pause still hides it, an
   expect(controlsShown(false, null, false, true)).toBe('none'); // desktop: the mouse fires
 });
 
+test("under the mission board only Pause is up (the 'board' set), so the board never rests on its Close button alone (UI-1)", () => {
+  // The board holds the run as a menu does (Game controlHooks): RunControl says it is the board that is open.
+  expect(controlsShown(true, 'menu', false, false, true)).toBe('board');
+  expect(controlsShown(true, 'menu', false, false, false)).toBe('none'); // settings, the exit panel, an ending's card
+  expect(controlsShown(true, 'menu', false)).toBe('none'); // board defaults to false
+  expect(controlsShown(false, 'menu', false, false, true)).toBe('none'); // desktop: Esc
+  // On the frame it opened the run still plays, and under any other pause the board's own rule does not speak.
+  expect(controlsShown(true, null, false, false, true)).toBe('all');
+  expect(controlsShown(true, 'focus', false, false, true)).toBe('none');
+  expect(controlsShown(true, 'scene', false, false, true)).toBe('skip');
+  // The layer: up, marked `touch-board` (CSS leaves only Pause, over the board), and a tap on Pause comes through once.
+  const doc = { createElement: () => new FakeEl(doc) };
+  const ui = new FakeEl(doc);
+  const touch = new TouchSource(ui as unknown as HTMLElement);
+  const root = ui.kids[0], pause = root.find('touch-pause');
+  touch.show('all');
+  expect([root.hidden, root.has('touch-board')]).toEqual([false, false]);
+  touch.show('board');
+  expect([root.hidden, root.has('touch-board'), root.has('touch-filming'), root.has('touch-aim')]).toEqual([false, true, false, false]);
+  pause.dispatchEvent(pointer('pointerdown', 5));
+  expect(touch.poll().pause).toBe(true);
+  expect(touch.poll().pause).toBe(false);
+  // A thumb elsewhere neither walks nor looks: the run is held, and the layer takes no finger of its own there.
+  root.dispatchEvent(pointer('pointerdown', 8, 50, 300));
+  root.dispatchEvent(pointer('pointermove', 8, 50, 200));
+  root.dispatchEvent(pointer('pointerdown', 9, 600, 300));
+  root.dispatchEvent(pointer('pointermove', 9, 650, 300));
+  expect(touch.poll()).toMatchObject({ forward: 0, lookDX: 0, pause: false });
+  expect(root.find('touch-stick').hidden).toBe(true);
+  touch.show('all'); // the board shut
+  expect([root.hidden, root.has('touch-board')]).toEqual([false, false]);
+  touch.show('none');
+  expect(root.hidden).toBe(true);
+});
+
 test("the 'aim' set: Fire is up and a tap on it fires once; no stick, Crouch or Lantern, and a drag anywhere looks", () => {
   const doc = { createElement: () => new FakeEl(doc) };
   const ui = new FakeEl(doc);
@@ -596,9 +631,27 @@ test("touch mode's words: the journal footer, the page's close hint and the paus
 });
 
 test("the title and pause menus' reminder line: keys on a desktop, the touch controls in touch mode", () => {
-  expect(menuHint(false)).toBe(CONTROLS_LINE);
-  expect(menuHint(true)).toBe('Left thumb move · right thumb look · Use · Lantern · Journal · Pause');
+  const words = (line: string): string => line.replace(/\u00A0/g, ' ');
+  expect(words(menuHint(false))).toBe(CONTROLS_LINE);
+  expect(words(menuHint(true))).toBe('Left thumb move · right thumb look · Use · Lantern · Journal · Pause');
   expect(menuHint(true)).not.toMatch(/WASD|Shift|Esc|Tab/);
+});
+
+test('BS-10: the reminder line wraps only after a dot, so no line starts with the separator or with half a control', () => {
+  for (const line of [menuHint(false), menuHint(true)]) {
+    // A plain space is the only place a browser may wrap the line (the others are no-break spaces).
+    const lines = line.split(' ');
+    expect(lines.length, line).toBeGreaterThanOrEqual(6);
+    for (const part of lines) {
+      expect(part.startsWith('·'), part).toBe(false);
+      expect(part).toMatch(/^[^·]+$|^[^·]+\u00A0·$/); // one control whole, with its dot after it or none (the last)
+    }
+    for (const part of lines.slice(0, -1)) expect(part.endsWith('\u00A0·'), part).toBe(true);
+    expect(lines.at(-1)!.includes('·')).toBe(false);
+  }
+  // A control of several words stays in one piece: `M map pen`, `Left thumb move`.
+  expect(menuHint(false).split(' ')).toContain('M\u00A0map\u00A0pen\u00A0·');
+  expect(menuHint(true).split(' ')[0]).toBe('Left\u00A0thumb\u00A0move\u00A0·');
 });
 
 test('in touch mode the pages pane scrolls, so the hint text keeps its normal size', () => {

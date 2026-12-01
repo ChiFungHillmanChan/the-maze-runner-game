@@ -24,10 +24,11 @@ import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { hasFlag, setFlag } from '../../src/people/state';
 import { type Beat, type Ending, type ExitEndingNo, type PropView, type SceneSite, type StoryCue, type StoryInput, type StoryRules } from '../../src/story/beat';
 import { F, MISSION_IDS, memoryId, mission, type MissionId } from '../../src/story/ids';
+import { suggestName } from '../../src/story/names';
 import { newStory } from '../../src/story/state';
 import type { EndingsBook, ReachedEnding } from '../../src/story/book';
 import { endingTitle, type EndingNo } from '../../src/story/endings';
-import { OWN_HUSK, huskOf } from '../../src/people/husks';
+import { HUSK_HOLDS, OWN_HUSK, huskOf, type HuskOwner } from '../../src/people/husks';
 import { burntFlag } from '../../src/people/breakables';
 import { BURN_SECONDS } from '../../src/game/breaks';
 import { TRUCK_HOME, YARD_EDGE, jamPose, seatOf, shutOutSpot, type TruckPose } from '../../src/core/truck';
@@ -43,7 +44,9 @@ import { FOOT, ROUTE, TOP, kitWatch, lookAt, perchOf } from '../../src/story/cli
 import { OIL_SECONDS, burrowStart, heartSpot, isBelow, mouthAt, upSpot } from '../../src/story/burrow';
 import { GARDEN_SPOT, newDeep } from '../../src/story/deep';
 import { climbSite } from '../../src/story/deepSites';
-import { exitSites } from '../../src/story/exitStand';
+import { exitSites, standLayout } from '../../src/story/exitStand';
+import { makeExitBeats } from '../../src/story/beats/exit';
+import { heldLine, peopleCards, peopleRows } from '../../src/ui/peopleTab';
 import { catchSite, movieSite } from '../../src/story/movies';
 import { canvasClickLocks } from '../../src/game/pause';
 import type { StoryParts } from '../../src/game/storyHost';
@@ -55,8 +58,10 @@ import { TRAPPED_SECONDS, blockSpots, gateSpots } from '../../src/story/gunLine'
 import { BOX_LID_OPEN } from '../../src/render/storyProps';
 import { controlsShown } from '../../src/game/touch';
 import { GUN_RECOIL, type ShotTarget } from '../../src/story/gun';
+import { HAUL_CARD, HAUL_CRATES, HAUL_IN, HAUL_LOADED, HAUL_STORE } from '../../src/story/truck';
 import { FIRE_HINT } from '../../src/ui/gunHud';
 import { GLOW_NAME } from '../../src/render/husk/glowLayer';
+import { GLOW, glowLevel, glowStart } from '../../src/core/glow';
 import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
 import { boardHeading } from '../../src/ui/missionBoard';
@@ -253,6 +258,9 @@ const fakes = vi.hoisted(() => {
     }
     openBoard(view: BoardView, tp: TimePoint): void {
       this.board.open(boardLines(view, tp, this.run.world));
+    }
+    openMissionBoard(view: MissionBoard['view'], heading: string): void {
+      this.missionBoard.open(view, heading);
     }
     overlayKeys(): boolean {
       return true;
@@ -543,6 +551,8 @@ function rig(over: {
   const endings: { n: EndingNo; day: number }[] = [], deathEndings: (ReachedEnding | null)[] = [];
   /** The browser's endings book: ending 9 alone, unless the test brings its own (an ending not in it plays its movie first: stage 10). */
   const book: EndingsBook = over.book ?? { 9: { firstDay: 5, times: 1 } };
+  /** Whose Husks the run told the session were shot at the exit (onFreed), in order. */
+  const freed: HuskOwner[] = [];
   const writes = (): number => kv.writes;
   const own = {
     capabilities: { getMaxAnisotropy: () => 1 }, domElement: { ownerDocument: {} }, compile() {}, render() {},
@@ -585,6 +595,7 @@ function rig(over: {
         return over.first ?? true;
       },
       book: () => book,
+      onFreed: (who: HuskOwner) => void freed.push(who),
       ...over.hooks, // a test's own, in place of these (GM-4: the session's book)
     },
   } as unknown as GameOptions;
@@ -598,7 +609,7 @@ function rig(over: {
   game.start();
   return {
     game, tick, writes, kv, ui: fakes.Ui.last, control: fakes.Control.last, input: fakes.Input.last, graphics, renderer, ended, deaths, endings, deathEndings,
-    book,
+    book, freed,
   };
 }
 
@@ -951,11 +962,18 @@ describe('the endings (stage 1, Task 7)', () => {
     expect(r.control.locks).toBe(locks + 1); // its button gives the run the mouse back
   });
 
-  test('a reload after a later time: no card, only the ending on the black', () => {
+  test('a reload after a later time: the short card over the black (the title, one line, how play goes on), and the run held under it until its button (UI-11)', () => {
     const r = rig({ save: startSave(5), reload: reload({ n: 10, first: false }) });
-    expect(r.ui.endingCard.isOpen).toBe(false);
     expect(r.ui.blackout.caption).toBe('Ending 10 · Died in the Maze');
+    expect(r.ui.endingCard.isOpen).toBe(true);
+    expect(r.ui.endingCard.view).toEqual({
+      heading: 'Ending 10 · Died in the Maze', kind: 'Bad', reveal: 'Revealed: how Husks eat memories.', note: null, button: 'Go on from dawn',
+    });
+    expect(r.control.host.hooks.menuOpen()).toBe(true);
+    const locks = r.control.locks;
+    r.ui.endingCard.close();
     expect(r.control.host.hooks.menuOpen()).toBe(false);
+    expect(r.control.locks).toBe(locks + 1); // its button gives the run the mouse back, as the full card's does
   });
 
   test('a reload with no ending keeps the old caption and shows no card', () => {
@@ -1497,6 +1515,38 @@ describe('the story wired in (Task 12)', () => {
     expect(g.people.story.flags[F.boxSet]).toBe(3);
   });
 
+  // SL-10. Spec 8: "Your letter is the first letter of the name you typed. Before that day the box cannot be opened."
+  test('a Phase 3 save with the trial passed has no name: it is asked for one on its first day in the base (P4-X17), and its box is not keyed before that (SL-10)', () => {
+    const old: SaveData = { ...startSave(5), cycle: 5 };
+    delete old.story;
+    becomeRunner(old.runner, 3, 25);
+    fakes.story.make = fakes.story.real;
+    fakes.Names.last = null;
+    const r = rig({ save: old }), g = r.game;
+    const keyUse = (): boolean => (r.ui.use as { use?: string } | null)?.use === 'keyBox';
+    expect(g.story.name).toBeNull();
+    expect(g.people.story.flags[F.boxSet]).toBe(3); // an old save's box counts as set the day of the pass
+    Object.assign(g.player, boxSite().spot);
+    r.tick(0);
+    r.tick();
+    expect(fakes.Names.last).toBeNull(); // not at dawn: by day
+    expect(keyUse()).toBe(false); // at the box with no letter of your own: nothing to key
+    g.clock.jumpTo({ day: 6, phase: 'day', t: 5 });
+    r.tick();
+    r.tick();
+    const names = fakes.Names.last as { isOpen: boolean; suggestion: string | null; type(name: string): void } | null;
+    expect(names?.isOpen).toBe(true);
+    expect(names?.suggestion).toBe(suggestName(5));
+    expect(keyUse()).toBe(false);
+    names!.type('Sable');
+    r.tick();
+    expect(g.story.name).toBe('Sable');
+    expect(hasFlag(g.people, F.named)).toBe(true);
+    r.tick();
+    r.tick();
+    expect(keyUse()).toBe(true); // named: the box takes a password, S first
+  });
+
   // Two runs built: 0.4 s alone, once 1.1 s cold.
   test('each run builds its own beats (makeBeats once per Game): a second run starts with fresh ones', { timeout: 15_000 }, () => {
     const made: unknown[][] = [];
@@ -1569,6 +1619,31 @@ describe('the story wired in (Task 12)', () => {
     for (let i = 0; i < 20; i++) c.tick();
     expect(play.mock.calls.map(([call]) => call.id)).not.toContain('found');
     expect(c.game.cutscene.filming()).toBe(false);
+  });
+
+  test("Found, once seen, is in the start save though Rook's first talk was left by Esc: a death on day 1 reloads into play, not into the scene", () => {
+    const r = rig(), g = r.game;
+    r.tick(0);
+    expect(hasFlag(loadSlot(r.kv, 3)!.people, mission('trailer'))).toBe(false);
+    // Found has played to its end (the opening beat marks it), and Rook's talk was left with nothing told: no arrival.
+    setFlag(g.people, mission('trailer'), 1);
+    const writes = r.writes();
+    r.tick();
+    expect(r.writes()).toBeGreaterThan(writes);
+    const start = loadSlot(r.kv, 3)!;
+    expect(start.cycle).toBe(0);
+    expect(hasFlag(start.people, mission('trailer'))).toBe(true);
+    expect(hasFlag(start.people, mission('arrival'))).toBe(false);
+    expect(g.lastSave).toMatchObject({ cycle: 0 });
+    // The reload a day-1 death makes, with the story's own beats: no Found, and Rook is still there to be heard.
+    g.stop();
+    fakes.story.make = fakes.story.real;
+    const c = rig({ save: start, kv: r.kv });
+    const play = vi.spyOn(c.game.cutscene, 'play');
+    for (let i = 0; i < 20; i++) c.tick();
+    expect(play.mock.calls.map(([call]) => call.id)).not.toContain('found');
+    expect(c.game.cutscene.filming()).toBe(false);
+    expect(hasFlag(c.game.people, mission('arrival'))).toBe(false);
   });
 
   test("the end ends the run won and keeps the slot as it was (an exit ending's retry): no dusk save is written (stage 6)", () => {
@@ -2582,6 +2657,167 @@ describe('stage 6, Task 9: the root walls, the box and the stand join the run', 
     expect(g.night.standingCount).toBe(19);
   });
 
+  test("a freed cue tells the session whose Husk was shot at the exit, and the journal is handed the book as it then stands (SP-3)", () => {
+    const { r, cues } = cueRig();
+    const books = r.ui.journal.books.length;
+    cues.push({ kind: 'freed', who: 'cass' }, { kind: 'freed', who: 'you' });
+    r.tick();
+    expect(r.freed).toEqual(['cass', 'you']);
+    expect(r.ui.journal.books).toHaveLength(books + 2);
+    expect(r.ui.journal.books.at(-1)).toBe(r.book);
+    // Once a cue: nothing more is told on the frames after.
+    r.tick();
+    expect(r.freed).toEqual(['cass', 'you']);
+  });
+
+  /**
+   * The exit's own beats in a run, brought to the stand: the night is tonight's, dusk finds you in the base, the door
+   * opens, and the ending's scene hands you the gun. The scenes are not filmed: the test ends each by hand, as the
+   * cutscene player does when one is over.
+   */
+  const standRig = (over: Parameters<typeof rig>[0] = {}, day = 1) => {
+    fakes.story.make = () => makeExitBeats();
+    const r = rig(over), g = r.game;
+    filmed(r); // the lines said at the stand go up on the scene overlay's strip, which is DOM
+    for (const id of ['code', 'exit', 'box', 'council'] as const) setFlag(g.people, mission(id), 1);
+    g.story.final = { day, live: false, column: [], taken: [] };
+    r.tick(0);
+    vi.spyOn(g.cutscene, 'play').mockImplementation(() => {});
+    g.clock.jumpTo({ day, phase: 'dusk', t: 1 });
+    r.tick();
+    expect(g.story.final.live).toBe(true);
+    g.cutscene.onDone!('finalStart', false, []);
+    r.tick();
+    g.storySystem.panel('win');
+    r.tick();
+    g.cutscene.onDone!('ending', false, []);
+    r.tick();
+    r.tick();
+    expect(g.storySystem.rules().armed).toBe(true);
+    const column = g.story.final.column;
+    const layout = standLayout(g.world.exit, g.seed, [OWN_HUSK, ...column.map((id) => huskOf(id))].sort((a, b) => a - b), column);
+    /** One shot from the stand at Husk `id`, chest high, and the step that hears it. */
+    const shoot = (id: number): void => {
+      const h = layout.husks.find((q) => q.id === id)!;
+      const dx = h.x - g.player.x, dz = h.z - g.player.z;
+      Object.assign(g.player, { yaw: Math.atan2(dx, -dz), pitch: Math.atan2(1.2 - CONFIG.PLAYER.eye, Math.hypot(dx, dz)) });
+      r.input.next = { fire: true };
+      r.tick();
+      r.tick();
+    };
+    return { r, g, layout, shoot };
+  };
+
+  test("a Husk hit at the exit's stand reaches the session's book in that step, and its person's People card then shows what it held (SP-3)", () => {
+    const kv = memoryKv();
+    const session = sessionBook(kv);
+    const { r, g, layout, shoot } = standRig({ kv, hooks: { book: () => session.get(), onFreed: (who) => session.freed(who) } });
+    expect(g.night.standingCount).toBe(layout.husks.length);
+    expect(session.get().freed).toBeUndefined();
+    interface El { className: string; textContent: string; kids: El[] }
+    const doc = {
+      createElement: () => {
+        const e: El = { className: '', textContent: '', kids: [] };
+        return Object.assign(e, { setAttribute: () => {}, appendChild: (c: El) => (e.kids.push(c), c), append: (...cs: El[]) => void e.kids.push(...cs) });
+      },
+    } as unknown as Document;
+    /** The held lines on the People tab's cards, drawn from the book the journal was last handed. */
+    const held = (): string[] => {
+      const book = r.ui.journal.books.at(-1) as EndingsBook;
+      const cards = peopleCards(doc, peopleRows(g.people, 1), book.freed) as unknown as El[];
+      return cards.flatMap((c) => c.kids.filter((k) => k.className.includes('journal-person-held')).map((k) => k.textContent));
+    };
+    for (const id of ['cass', 'rook'] as const) setFlag(g.people, `met.${id}`, 1);
+    expect(held()).toEqual([]); // never before a Husk is shot
+
+    shoot(huskOf('cass'));
+    expect(g.night.standingCount).toBe(layout.husks.length - 1);
+    expect(session.get().freed).toEqual(['cass']);
+    expect(loadBook(kv).freed).toEqual(['cass']); // written through: a quit mid-stand keeps it
+    expect(r.ui.journal.books.at(-1)).toBe(session.get());
+    expect(held()).toEqual([heldLine('cass')]); // hers, and nobody else's
+
+    shoot(OWN_HUSK);
+    expect(session.get().freed).toEqual(['you', 'cass']);
+    expect(held()).toEqual([heldLine('cass'), heldLine('you')]);
+    // A New Game on the same browser: the book is the session's, so the cards still have them.
+    expect(sessionBook(kv).get().freed).toEqual(['you', 'cass']);
+  });
+
+  // RN-6: the glow draws the night's Husks, and the exit's twenty are stood, not the night's: a glow at the stand said
+  // "The roots are glowing." and droned while the twenty in front of you stayed dark. So none starts while any stands.
+  const GLOW_SEED = 5; // the rig's
+  /** The first day whose night has a glow, and a moment of that night with it at full level. */
+  const glowDay = Array.from({ length: 80 }, (_, i) => i + 1).find((d) => glowStart(GLOW_SEED, d) !== null)!;
+  const inGlow = night(glowDay, glowStart(GLOW_SEED, glowDay)! + GLOW.fadeIn + 1);
+  /** An audio engine that keeps each frame's word to the glow's drone: its level, and whether it is hushed. */
+  const listen = () => {
+    const drone: [level: number, hushed: boolean][] = [];
+    const audio = new Proxy({}, { get: (_t, key) => (key === 'glow' ? (level: number, hushed: boolean) => void drone.push([level, hushed]) : () => {}) });
+    return { drone, audio };
+  };
+  const glowOf = (r: ReturnType<typeof rig>) => (r.ui as unknown as { glow: { level: number } | null }).glow;
+
+  test("no glow starts while the exit's stand is up; on the same night with no stand it shows as ever (RN-6)", () => {
+    // That night with no stand: the glow at full level, its line for the HUD, and its drone heard.
+    const free = listen();
+    fakes.story.make = () => [];
+    const plain = rig({ audio: free.audio });
+    expect(plain.game.seed).toBe(GLOW_SEED);
+    plain.tick(0);
+    plain.game.clock.jumpTo(inGlow);
+    plain.tick();
+    plain.tick();
+    expect(glowOf(plain)?.level).toBe(1);
+    expect(free.drone.at(-1)).toEqual([1, false]);
+
+    // The same night at the stand, the twenty standing: no glow and no line of it, and its drone hushed, while one stands.
+    const held = listen();
+    const { r, g, layout, shoot } = standRig({ audio: held.audio }, glowDay);
+    g.clock.jumpTo(inGlow);
+    const from = held.drone.length;
+    for (let i = 0; i < 30; i++) {
+      r.tick();
+      expect(glowOf(r)).toBeNull();
+    }
+    expect(g.night.standingCount).toBe(layout.husks.length);
+    expect(held.drone.length).toBeGreaterThan(from);
+    expect(held.drone.slice(from).every(([level, hushed]) => level === 0 || hushed)).toBe(true);
+    expect(held.drone.at(-1)).toEqual([1, true]);
+    shoot(huskOf('cass'));
+    expect(g.night.standingCount).toBe(layout.husks.length - 1);
+    expect(glowOf(r)).toBeNull();
+    expect(held.drone.at(-1)).toEqual([1, true]);
+  });
+
+  // The stand's last lines and the wait before the ending are the stand too: with every Husk down nothing stands, and
+  // a glow that came on then said "The roots are glowing." over the last line, seconds before the ending.
+  test("no glow starts between the last Husk going down and the ending, nor after it (RN-6)", () => {
+    const held = listen();
+    const { r, g, layout, shoot } = standRig({ audio: held.audio, book: seen(1, 2) }, glowDay);
+    g.clock.jumpTo(inGlow);
+    r.tick();
+    for (const h of layout.husks) shoot(h.id);
+    expect(g.night.standingCount).toBe(0);
+    expect(r.ended).toHaveLength(0);
+    // The seconds until the ending, a tenth at a time: no line of the glow, and its drone hushed, in every one.
+    let frames = 0;
+    const from = held.drone.length;
+    for (; r.ended.length === 0 && frames < 200; frames++) {
+      r.tick(100);
+      expect(glowOf(r), `frame ${frames}`).toBeNull();
+    }
+    expect(r.ended).toHaveLength(1);
+    expect(frames).toBeGreaterThan(30); // seconds of it, with nobody standing
+    expect(glowLevel(GLOW_SEED, g.clock.timePoint())).toBe(1); // and the night's glow was at its full level all the while
+    for (let i = 0; i < 10; i++) {
+      r.tick(100);
+      expect(glowOf(r)).toBeNull();
+    }
+    expect(held.drone.length).toBeGreaterThan(from);
+    expect(held.drone.slice(from).every(([level, hushed]) => level === 0 || hushed)).toBe(true);
+  });
+
   test('a cut cue fades to black with no caption (a person shot is never shown falling)', () => {
     const { r, cues } = cueRig();
     cues.push({ kind: 'cut' });
@@ -2792,6 +3028,94 @@ describe('stage 9, Task 7: the truck joins the run', () => {
     r.tick();
     expect(placeCamera).toHaveBeenCalledTimes(after);
     expect(fakes.sound.last?.silentSteps).toBe(false);
+  });
+
+  test("her job on a wreck day (SP-7; spec 11.2): from the seat, looking at them, Use at the crates loads them and they go from the yard, Use at the store unloads them for one more of each thing and trust with Lio and Rook, and Get out is back", () => {
+    const { r, g, sit } = driver();
+    const LOAD: Interaction = { kind: 'truck', act: 'load', prompt: "Load the wreck's crates onto the truck", verb: 'Load' };
+    const UNLOAD: Interaction = { kind: 'truck', act: 'unload', prompt: 'Unload the crates at the store', verb: 'Unload' };
+    g.people.story.flags['met.lio'] = 1;
+    /** Whether the board, or the Missions tab's list past it, holds the haul's card. */
+    const listed = (): boolean => {
+      const b = (r.ui.storyView as { board: { requests: { id: string }[]; more: { id: string }[] } }).board;
+      return [...b.requests, ...b.more].some((c) => c.id === HAUL_CARD);
+    };
+    expect(listed()).toBe(false); // day 3: no wreck
+    g.clock.jumpTo({ day: 7, phase: 'day', t: 100 });
+    r.tick();
+    expect(g.people.story.flags.cage).toBe(7); // the wreck's stores are in: base life brought them
+    r.tick();
+    expect(listed()).toBe(true);
+    const crates = g.view.scene.getObjectByName('cageCrates')!;
+    expect(crates.visible).toBe(true);
+    // The job's place for the crates is where they are drawn, in the world (the landing's frame is turned to its front).
+    crates.updateWorldMatrix(true, false);
+    const mid = new THREE.Box3().setFromObject(crates).getCenter(new THREE.Vector3());
+    expect(Math.hypot(mid.x - HAUL_CRATES.x, mid.z - HAUL_CRATES.z)).toBeLessThan(1);
+    const stores = { ...g.people.stores }, trust = { ...g.people.trust };
+    /** She stands at `pose`, you in her seat. */
+    const park = (pose: TruckPose): void => {
+      Object.assign(g.truck.pose, pose, { speed: 0 });
+      Object.assign(g.player, seatOf(g.truck.pose, 'driver'), { yaw: pose.yaw });
+      r.tick();
+    };
+    sit();
+    r.tick();
+    expect(r.ui.use).toEqual(OUT); // in her bay: nothing to load
+    park({ x: HAUL_CRATES.x + 3, z: HAUL_CRATES.z + 8, yaw: 0 });
+    expect(r.ui.use).toEqual(LOAD);
+    r.input.next = { interact: true };
+    r.tick();
+    expect(g.truck.seated).toBe(true); // loading is done from the seat
+    expect(g.people.story.flags[HAUL_LOADED]).toBe(7);
+    expect(r.ui.toasts.at(-1)).toBe("The wreck's crates are on the truck. Take them to the store by the cookhouse.");
+    r.tick();
+    expect(crates.visible).toBe(false);
+    expect(r.ui.use).toEqual(OUT);
+    expect(g.people.stores).toEqual(stores);
+    park({ x: HAUL_STORE.x + 2, z: HAUL_STORE.z + 8, yaw: 0 });
+    expect(r.ui.use).toEqual(UNLOAD);
+    r.input.next = { interact: true };
+    r.tick();
+    expect(g.people.story.flags[HAUL_IN]).toBe(7);
+    expect(r.ui.toasts.at(-1)).toBe('The crates are in the store, with one more of each thing than hands could carry. Lio and Rook are glad of it.');
+    expect(g.people.stores).toEqual({ ...stores, seeds: stores.seeds + 1, cloth: stores.cloth + 1, herbs: stores.herbs + 1 });
+    expect([g.people.trust.lio, g.people.trust.rook]).toEqual([trust.lio + CONFIG.TRUST.storyStep, trust.rook + CONFIG.TRUST.storyStep]);
+    r.tick();
+    expect(g.truck.seated).toBe(true);
+    expect(r.ui.use).toEqual(OUT);
+    expect(crates.visible).toBe(false);
+    expect(listed()).toBe(false); // the card is gone with the job
+  });
+
+  test("nothing to haul while the story holds the gun up or the gates (the stolen-gun flight, the exit night; SP-7): by the crates on a wreck day no Use loads them until the story lets go", () => {
+    const state = { armed: false, gates: false };
+    fakes.story.make = () => [{
+      id: 'held', step() {},
+      rules: (): Partial<StoryRules> => (state.armed ? { pace: 0, sprint: false, armed: true } : state.gates ? { holdNight: true, gatesHeld: true, sleep: false } : {}),
+      hud: () => (state.armed ? { gun: { bullets: 20, targets: [] as ShotTarget[] } } : {}),
+    } satisfies Beat];
+    const { r, g } = driver();
+    const LOAD: Interaction = { kind: 'truck', act: 'load', prompt: "Load the wreck's crates onto the truck", verb: 'Load' };
+    g.clock.jumpTo({ day: 7, phase: 'day', t: 100 });
+    r.tick();
+    // She stands by the crates; you on foot two metres from them, facing them.
+    Object.assign(g.truck.pose, { x: HAUL_CRATES.x + 3, z: HAUL_CRATES.z + 8, yaw: 0, speed: 0 });
+    Object.assign(g.player, { x: HAUL_CRATES.x, z: HAUL_CRATES.z + 2, yaw: 0 });
+    r.tick();
+    expect(r.ui.use).toEqual(LOAD);
+    for (const rule of ['armed', 'gates'] as const) {
+      state[rule] = true;
+      r.tick(); // the story's step takes the rule up
+      r.tick();
+      r.input.next = { interact: true };
+      r.tick();
+      expect([rule, truckUse(r), g.people.story.flags[HAUL_LOADED]]).toEqual([rule, false, undefined]);
+      state[rule] = false;
+      r.tick();
+      r.tick();
+      expect(r.ui.use).toEqual(LOAD);
+    }
   });
 
   test("the gate trap in the run (spec 11.2; Review Focus 4): she wedges in a gate with you outside, no gate lets you back in, nothing frees her, night kills you (ending 10), and the reload from the dawn before has her in her bay and every gate open", () => {
@@ -3097,6 +3421,7 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     const { heard, audio } = listening(), music = counting();
     const r = rig({ audio, music }), g = r.game, b = r.ui.blackout;
     setFlag(g.people, F.boxSet, 1); // the five set the box; nothing else is done, and the book holds no ending 5 or 6
+    g.story.name = 'Sam'; // and a set box has your letter: unnamed, it is not keyed (SL-10)
     r.tick(0);
     g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
     r.tick();
@@ -3250,6 +3575,7 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     // Ending 13 is in the book and Pell remembers, so her map has the way down; the way out is not known.
     const r = rig({ audio, music, book: seen(13) }), g = r.game, b = r.ui.blackout;
     setFlag(g.people, F.boxSet, 1);
+    g.story.name = 'Sam';
     setFlag(g.people, mission(memoryId('pell')), 1);
     r.tick(0);
     g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
@@ -3346,6 +3672,76 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     expect(r.ended[0]).toMatchObject({ won: false, endingNo: 7, retry: false, first: true });
     expect([r.deaths, r.writes(), loadSlot(r.kv, 3), b.active]).toEqual([[], written, null, true]);
     expect(screen.frames.at(-1)!.black).toBe(true);
+  });
+
+  test("the stolen gun's road to ending 5: your own Husk, shot at the exit door, says what it held with no speaker's name, and the session's book has you among the freed, as at the exit; Ivo and Mara, shot on the way, are not in it", () => {
+    fakes.story.make = () => [gunLineBeat(), gunBoxBeat(), ...makeBoxBeats()];
+    const kv = memoryKv(), session = sessionBook(kv);
+    const r = rig({ kv, hooks: { book: () => session.get(), onFreed: (who) => session.freed(who) } }), g = r.game, b = r.ui.blackout;
+    setFlag(g.people, F.boxSet, 1);
+    g.story.name = 'Sam';
+    // The way out is known, and the box was opened with the others: its keypad is the use there again.
+    for (const id of ['code', 'exit', 'box'] as const) setFlag(g.people, mission(id), 1);
+    r.tick(0);
+    g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
+    r.tick();
+    filmed(r);
+    const draws = (pause: string | null, n: number, until: () => boolean = () => false): void => {
+      r.control.pause = pause;
+      for (let i = 0; i < n && !until(); i++) r.tick(100);
+    };
+    /** One shot along the look, brought level again after the last one's kick; a person hit is a cut, played out. */
+    const shootPerson = (): void => {
+      g.player.pitch = 0;
+      r.input.next = { fire: true };
+      draws(null, 1);
+      expect(b.active).toBe(true);
+      b.finish();
+      draws(null, 2);
+    };
+
+    // The gun taken at the box, and Ivo shot in your way; then Mara, met in the east gate, shot as he was.
+    Object.assign(g.player, boxSite().spot);
+    draws(null, 1);
+    r.input.next = { interact: true };
+    draws(null, 1);
+    fakes.Pad.last!.key(boxPassword(g.story.name));
+    draws(null, 1);
+    draws('scene', 400, () => !g.cutscene.filming());
+    draws(null, 3);
+    const say = vi.spyOn(g.cutscene, 'say');
+    shootPerson();
+    const gate = gateSpots('E');
+    Object.assign(g.player, { x: gate.blocker.x - 3, z: gate.blocker.z });
+    draws(null, 1);
+    b.finish(); // the cut to her block
+    draws(null, 2);
+    shootPerson();
+    expect(g.storySystem.rules()).toMatchObject({ holdNight: true, gatesHeld: true, exitLive: true, armed: false }); // the flight again
+    // A shot person is not a Husk freed: nothing of theirs is said, and the book has heard of nobody.
+    expect(say.mock.calls.filter(([who]) => who !== 'mara')).toEqual([]);
+    expect([r.freed, session.get().freed]).toEqual([[], undefined]);
+
+    // The exit door, opened: your own Husk stands alone beyond it, and you in the doorway with the gun up.
+    const door = exitSites(g.world.exit).exit!;
+    Object.assign(g.player, { x: door.x, z: door.z });
+    g.storySystem.panel('win');
+    draws(null, 2);
+    const layout = standLayout(g.world.exit, g.seed, [OWN_HUSK], []);
+    expect([g.player.x, g.player.z]).toEqual([layout.you.x, layout.you.z]);
+    expect([g.night.standingCount, g.storySystem.rules().armed]).toEqual([1, true]);
+    const own = layout.husks[0], dx = own.x - g.player.x, dz = own.z - g.player.z;
+    Object.assign(g.player, { yaw: Math.atan2(dx, -dz), pitch: Math.atan2(1.2 - CONFIG.PLAYER.eye, Math.hypot(dx, dz)) });
+    r.input.next = { fire: true };
+    draws(null, 2);
+
+    // Down, and it gives back what it held: your line on the strip with no name before it, and the book has you.
+    expect(g.night.standingCount).toBe(0);
+    expect(say.mock.calls.filter(([who]) => who !== 'mara')).toEqual([[null, HUSK_HOLDS.you]]);
+    expect(session.get().freed).toEqual(['you']);
+    expect(loadBook(kv).freed).toEqual(['you']); // written through, as at the exit
+    expect(r.ui.journal.books.at(-1)).toBe(session.get()); // and the journal's People tab is handed it
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'leaveAlone' });
   });
 });
 
@@ -3840,6 +4236,7 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       };
       const r = rig({ book }), g = r.game;
       setFlag(g.people, F.boxSet, 1);
+      g.story.name = 'Sam'; // named at the trial, as anyone the box takes a password from is (SL-10)
       r.tick(0);
       g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
       r.tick();
@@ -4097,21 +4494,26 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
   });
 
   describe('GM-4: the endings book is read from memory in play', () => {
-    test("a second of play, the beats' context and the mission board built each step of it, makes no storage read: the session's book (sessionBook) answers from memory", () => {
+    test("a second of play, the beats' context built each step of it and the mission board's views checked against it, makes no storage read: the session's book (sessionBook) answers from memory", () => {
       const kv = memoryKv();
       saveBook(kv, seen(9, 13));
       const session = sessionBook(kv);
-      const r = rig({ kv, hooks: { book: () => session.get() } }), g = r.game;
+      let asked = 0;
+      const r = rig({ kv, hooks: { book: () => (asked++, session.get()) } }), g = r.game;
       r.tick(0);
       r.tick();
       const read = vi.spyOn(kv, 'getItem');
       const books: EndingsBook[] = [];
       const board = vi.spyOn(g.storySystem, 'boardView');
+      asked = 0;
       for (let i = 0; i < 60; i++) {
         r.tick();
         books.push((g.storySystem as unknown as { ctx: { book: EndingsBook } }).ctx.book);
       }
-      expect(board.mock.calls.length).toBeGreaterThanOrEqual(60); // the board is built every step, from the book
+      // The book is asked for every step, for the beats' context, which the board's views are checked against too.
+      expect(asked).toBeGreaterThanOrEqual(60);
+      // The board itself is built only when something it reads changes (GM-11): nothing does in this second.
+      expect(board.mock.calls.length).toBe(0);
       expect(books.every((b) => b === session.get())).toBe(true); // and the beats read the session's own book, not a copy a step
       expect(session.get()).toEqual(seen(9, 13));
       expect(read).not.toHaveBeenCalled();

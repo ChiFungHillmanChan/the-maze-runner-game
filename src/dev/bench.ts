@@ -1,29 +1,38 @@
 import { CONFIG } from '../config';
 import { SPAWN } from '../core/baseLayout';
 import { DIRS, MID, canPass, cellCenter, cellIdx, cellXY, neighbor, type Dir, type Walls } from '../core/grid';
+import { glowStart } from '../core/glow';
+import { ENDINGS_KEY, saveBook } from '../core/save';
 import { wallsAt } from '../core/timeline';
 import type { TimePoint } from '../core/clock';
 import type { PieceStamps } from '../audio/musicLoader';
 import type { Game } from '../game/Game';
 import { continueTime } from '../game/runFlow';
-import { burnHideAt } from '../game/story';
-import { HUSK_COUNT } from '../people/husks';
+import { ALL_HUSKS, HUSK_COUNT } from '../people/husks';
 import type { Spot } from '../people/places';
+import { SINK_SECONDS } from '../render/husk';
 import { HERD_NAME } from '../render/husk/herd';
 import type { Device, GraphicsValues, Preset } from '../render/gfx/settings';
 import type { ExitProp } from '../render/props';
-import { exitSites } from '../story/exitStand';
-import type { SceneId } from '../story/ids';
+import { heartSpot, isBelow, mouthAt } from '../story/burrow';
+import type { Ending } from '../story/beat';
+import { socketSite } from '../story/beats/fire';
+import { WATCHERS } from '../story/beats/opening';
+import { boxSite } from '../story/box';
+import type { StagePose } from '../story/director';
+import { STAND, exitSites, standLayout, walkOutRoute, type StandLayout } from '../story/exitStand';
+import { F, MEMORY_PEOPLE, mission, type SceneId } from '../story/ids';
+import { movieSite } from '../story/movies';
 import { completeMission } from '../story/missions';
-import type { SceneCall } from '../story/scene';
+import { ACTOR_SPEED, type SceneCall } from '../story/scene';
 import { sceneFor } from '../story/scenes';
-import type * as Shots from './shots';
 
 // The benchmark (dev server only: main.ts runs it for ?bench=1&preset=<p>, scripts/bench.sh drives it): one New Game on
 // a fixed seed, how long its start takes to settle, then its scenes timed frame by frame. Each scene is a spot, a time
-// of day and a view (maze-run, a path: a sprint and a jump; maze-husks, a wave with six Husks; maze-night90, the night's
-// own Husks; story, four of the story's scenes filmed through the cutscene player, timed over their own length), so a
-// later stage's cost shows as a change from this baseline. It reads only what Game exposes
+// of day and a view (maze-run, a path: a sprint and a jump; maze-husks, a wave with six Husks; maze-night-own, the
+// night's own Husks; maze-glow, that night with the roots' glow coming on; burrow, below the roots; story, five of the
+// story's scenes filmed through the cutscene player, timed over their own length; exit-stand, the twenty Husks stood
+// beyond the open door and everyone walking out), so a later stage's cost shows as a change from this baseline. It reads only what Game exposes
 // (clock, player, night, world, run) and ends by logging one `BENCH {json}` line for the script to find, and by showing
 // the same rows on the page (a `<pre>`), for a device run read without DevTools. The maths is
 // pure and tested (tests/dev/bench.test.ts); the rest needs a browser. Run it only on a throwaway browser profile
@@ -611,13 +620,14 @@ export function huskWavePhase(): Phase {
   };
 }
 
-/** The most frames maze-night90 waits for the night's own spawn to come before it times what it has. */
+/** The most frames maze-night-own waits for the night's own spawn to come before it times what it has. */
 const SPAWN_FRAMES = 60;
 /** One of the people's Husks (the night's own spawn), not a debug Husk (whose ids start at HUSK_COUNT). */
 const owned = (h: { id: number }): boolean => h.id < HUSK_COUNT;
 
 /**
- * maze-night90 (Task 9's night-90; the name stays, since its history is keyed by it): the night as a player meets it,
+ * maze-night-own (Task 9's night-90, named maze-night90 until the night came to hold the twenty people's Husks and not
+ * ninety; its history before that is under the old name): the night as a player meets it,
  * the people's Husks who have come (18 of the twenty on day 2 of a new game) standing on their home burrows spread across
  * the maze, with the herd's view cull in. It uses the night's own spawn, not debugSpawn (which brings each Husk out of
  * the burrow nearest the player, a draw worst case that no night is).
@@ -629,12 +639,12 @@ const owned = (h: { id: number }): boolean => h.id < HUSK_COUNT;
  * does. It waits on `next`, one frame a call and its time in ms (the page's own frames); never invents a count: the
  * note says how many came out, whatever it is.
  */
-export function mazeNight90Phase(next: () => Promise<number> = nextFrame): Phase {
+export function mazeNightOwnPhase(next: () => Promise<number> = nextFrame): Phase {
   const tp: TimePoint = { day: 2, phase: 'night', t: NIGHTFALL.t };
   const wave2: TimePoint = { day: 2, phase: 'night', t: CONFIG.WAVE_TIMES[1] };
   let out: string | null = null;
   return {
-    name: 'maze-night90',
+    name: 'maze-night-own',
     note: () => `husks=${out ?? 'pending'}`,
     async set(game) {
       out = null;
@@ -650,8 +660,274 @@ export function mazeNight90Phase(next: () => Promise<number> = nextFrame): Phase
   };
 }
 
-/** The story's scenes the story phase films (C9), in order: Found (the opening), the trap's burn, the core door's socket, then the ending. */
-const STORY_FILMS = ['found', 'huskBurns', 'coreDoor', 'ending'] as const satisfies readonly SceneId[];
+// --- The redesign's sights (the forgotten names): the glow, the burrow, the exit's stand --------------------------------
+
+/** The days glowNight looks through: about one night in four glows (core/glow), so a seed is not looked through further. */
+export const GLOW_DAYS = 40;
+
+/** The first of `days` days whose night `seed`'s roots glow on, and the night's second its glow starts (glowStart); null with none. */
+export function glowNight(seed: number, days: number = GLOW_DAYS): { day: number; start: number } | null {
+  for (let day = 1; day <= days; day++) {
+    const start = glowStart(seed, day);
+    if (start !== null) return { day, start };
+  }
+  return null;
+}
+
+/** How far into maze-glow's timed window (ms) the glow starts: its first green frame and its fade in are timed, never settled away. */
+export const GLOW_IN_MS = 1000;
+
+/**
+ * maze-glow (spec 7.2): maze-night-own's night, from its stand, on the first night the seed's roots glow (glowNight: day 5
+ * on the bench's seed), the night's own Husks out on their homes. `set` waits on the clock until the glow is SETTLE_MS
+ * and GLOW_IN_MS off, so it starts GLOW_IN_MS into the timed window: the frame its green bodies first draw in, its two
+ * seconds of fade in and then its full level are all timed. That first frame is not a by-design one (no markMs): a long
+ * one there is a program the warm-up did not compile. Read it beside maze-night-own, the same night without the glow.
+ * A seed with no glow night in GLOW_DAYS has nothing to time, and the row says VOID.
+ */
+export function mazeGlowPhase(next: () => Promise<number> = nextFrame): Phase {
+  let glow: { day: number; start: number } | null = null;
+  let out: string | null = null;
+  return {
+    name: 'maze-glow',
+    note: () => `husks=${out ?? 'pending'} glow=${glow ? `day${glow.day}@${glow.start}s` : 'none'}`,
+    verdict: () => ({
+      line: glow ? `the glow of day ${glow.day}'s night, from ${GLOW_IN_MS} ms into the window; Husks out ${out ?? 'pending'}` : 'no glow',
+      voided: glow ? null : `no night of the first ${GLOW_DAYS} glows on this seed`,
+    }),
+    async set(game) {
+      out = null;
+      glow = glowNight(game.seed);
+      if (!glow) return;
+      const lead = (SETTLE_MS + GLOW_IN_MS) / 1000;
+      // The Husks rise at NIGHTS.riseAt whatever the glow's hour, and the glow never starts before they stand (core/glow).
+      const tp: TimePoint = { day: glow.day, phase: 'night', t: Math.max(CONFIG.NIGHTS.riseAt, glow.start - lead - CONFIG.HUSK.emerge) };
+      const wave2: TimePoint = { day: glow.day, phase: 'night', t: CONFIG.WAVE_TIMES[1] };
+      game.clock.jumpTo(tp);
+      game.night.god = true;
+      const stand = huskStand(game.world, wallsAt(game.world, tp, game.run), wallsAt(game.world, wave2, game.run));
+      at(game, stand.x, stand.z, stand.yaw, 0);
+      const from = await next();
+      // Frames until the glow is `lead` s off by the game's clock; never longer than that takes with the clock running.
+      for (let now = from; game.clock.timePoint().t < glow.start - lead && now - from < (glow.start - tp.t) * 1000; ) now = await next();
+      out = `${game.night.husks.filter(owned).length}/${HUSK_COUNT}`;
+    },
+  };
+}
+
+/** Frames the way down may take: the use is heard on the game's next step, and its place cue lands in that one. */
+export const DOWN_FRAMES = 30;
+
+/** The page's own storage, or null where there is none or it is blocked (reading the property can throw). */
+function pageStorage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Tells the page's running session that `key` in storage was written behind its back, with the `storage` event a write
+ * from another tab raises and a tab's own write does not. In play the session's endings book answers from memory
+ * (GM-4): it reads storage at a run's start and when the window hears that event (game/endingsSession followStorage),
+ * so a book a dev page writes mid-run reaches the story only once the session is told. Where the page has no events
+ * (Node, with no window) nothing is told.
+ */
+export function tellSession(key: string): void {
+  const page = globalThis as { dispatchEvent?: (e: Event) => boolean };
+  if (typeof page.dispatchEvent !== 'function' || typeof Event !== 'function') return;
+  page.dispatchEvent(typeof StorageEvent === 'function' ? new StorageEvent('storage', { key }) : Object.assign(new Event('storage'), { key }));
+}
+
+/**
+ * Takes the player below the roots as the burrow's beat does (story/beats/burrow): stood at the mouth by the sealed
+ * zone with what opens it (ending 13 in the browser's book, which the running session is told of, tellSession; Pell's
+ * memory, her way already told, so no toast comes), then the beat's own `goDown` use, heard on the game's next step.
+ * So the cave, its sleepers and the heart are the beat's own props, its rules hold (the lantern at any hour while its
+ * oil lasts, the night held), and the player lands at burrowStart. Whether it took or not, the two flags are put back
+ * as they were, and the book in storage with them: the beat asks for neither again until the player is up. The
+ * session's own book keeps ending 13 in memory to the page's end (sessionBook forgets nothing), as it did when it read
+ * storage at every step. Throws when the way down is not taken within DOWN_FRAMES frames. dev/shots' burrow views go
+ * down by it too.
+ */
+export async function goBelow(game: Game, next: () => Promise<number> = nextFrame): Promise<void> {
+  const flags = game.people.story.flags, keys = [mission('mempell'), F.pellWay];
+  const had = keys.map((k) => (Object.hasOwn(flags, k) ? flags[k] : undefined));
+  const kv = pageStorage();
+  let stored: string | null = null;
+  try {
+    stored = kv?.getItem(ENDINGS_KEY) ?? null;
+  } catch {
+    stored = null;
+  }
+  saveBook(kv, { 13: { firstDay: 1, times: 1 } });
+  tellSession(ENDINGS_KEY); // the session reads its book from memory: unheard, the beat never sees the ending
+  for (const k of keys) flags[k] ??= game.clock.timePoint().day;
+  try {
+    const mouth = mouthAt(game.world);
+    at(game, mouth.x, mouth.z, mouth.yaw, 0);
+    await next(); // a step with the player at the mouth
+    game.storySystem.use({ kind: 'story', use: 'goDown', prompt: '', verb: '' });
+    for (let i = 0; i < DOWN_FRAMES && !isBelow(game.player.x, game.player.z); i++) await next();
+    if (!isBelow(game.player.x, game.player.z)) throw new Error('the way down into the roots was not taken');
+  } finally {
+    keys.forEach((k, i) => {
+      const was = had[i];
+      if (was === undefined) delete flags[k];
+      else flags[k] = was;
+    });
+    try {
+      if (stored === null) kv?.removeItem(ENDINGS_KEY);
+      else kv?.setItem(ENDINGS_KEY, stored);
+    } catch {
+      // Storage that refuses the write keeps what it has: a throwaway profile's book, as the header says.
+    }
+  }
+}
+
+/** How far before the heart, on the way in, the burrow scene stands: the movies' own eye on it (scenes/endingsOut's heart(-3)). */
+export const HEART_BACK = 3;
+/** Where the burrow scene (and dev/shots' burrow-heart) stands: HEART_BACK m before the heart, facing it. The heart faces north, so the way in is south of it. */
+export function heartStand(): Spot {
+  const heart = heartSpot();
+  return { x: heart.x - Math.sin(heart.yaw) * HEART_BACK, z: heart.z + Math.cos(heart.yaw) * HEART_BACK, yaw: heart.yaw };
+}
+
+/**
+ * burrow (spec 5.7): below the roots at noon, taken down as the burrow's beat takes the player (goBelow), the lantern
+ * lit (it burns at any hour below, on 90 s of oil: the scene is over in 10), stood at heartStand: a full turn there,
+ * across the heart and its light, the chamber's roots and the passage back to the last sleeper. Below, the frame is lit
+ * as the held night whatever the hour (game/below), so its far plane is the night's; above, the day goes on (the people
+ * at their work in the base), as it does for a player who goes down by day. A way down not taken times nothing of the
+ * cave, and the row says VOID.
+ */
+export function burrowPhase(next: () => Promise<number> = nextFrame): Phase {
+  let below = 'pending';
+  return {
+    name: 'burrow',
+    note: () => `below=${below}`,
+    verdict: () => ({
+      line: `below the roots at noon, the lantern lit, ${HEART_BACK} m before the heart: a full turn`,
+      voided: below === 'yes' ? null : `not below the roots: ${below}`,
+    }),
+    async set(game) {
+      below = 'pending';
+      game.clock.jumpTo({ day: 1, phase: 'day', t: CONFIG.DAY / 2 });
+      try {
+        await goBelow(game, next);
+        const stand = heartStand();
+        at(game, stand.x, stand.z, stand.yaw, 0);
+        game.night.lanternOn = true;
+        below = 'yes';
+      } catch (e) {
+        below = e instanceof Error ? e.message : String(e);
+      }
+    },
+    each: (game, progress) => void (game.player.yaw = heartStand().yaw + progress * 2 * Math.PI), // a full turn
+  };
+}
+
+/** How far to either side of the door's axis exit-stand's look swings, in radians: out to the back arc's last Husk (38°), so both arcs' ends cross the middle of the view. */
+export const STAND_LOOK = STAND.step * 5;
+/** The crowd's pace on its way out, in m/s (a walk: story/scene's ACTOR_SPEED), and how far behind the one before each of them sets off, in metres along their way. */
+export const CROWD_SPEED = ACTOR_SPEED;
+export const CROWD_GAP = 1.6;
+/** What exit-stand says of its crowd on its row: in play a walker's own Husk is down, so the twenty and the whole crowd are never out together. */
+export const STAND_CROWD = "everyone walking out past you at once, each on their own way (more than play has: there a walker's Husk is down)";
+
+/**
+ * `d` m along `way` (a polyline's x, z pairs), facing along the leg it is on; held at the way's end once it is there.
+ * It reads those numbers and writes `out`, which it returns: no object a frame.
+ */
+export function alongWay<T extends { x: number; z: number; yaw: number }>(way: ArrayLike<number>, d: number, out: T): T {
+  const legs = way.length / 2 - 1;
+  let left = Math.max(0, d);
+  for (let k = 0; k < legs; k++) {
+    const ax = way[2 * k], az = way[2 * k + 1], bx = way[2 * k + 2], bz = way[2 * k + 3];
+    const len = Math.hypot(bx - ax, bz - az);
+    if (left > len && k < legs - 1) {
+      left -= len;
+      continue;
+    }
+    const f = len > 0 ? Math.min(1, left / len) : 1;
+    out.x = ax + (bx - ax) * f;
+    out.z = az + (bz - az) * f;
+    out.yaw = yawToward(ax, az, bx, bz);
+    return out;
+  }
+  out.x = way[0];
+  out.z = way[1];
+  return out;
+}
+
+/**
+ * exit-stand (spec 8.1): the stand at the exit door, after the story's films, whose fourth is the ending: the door is
+ * down and the slope beyond it shown, and the run is drawn in the morning's light to its end (Game's beyondShown), as
+ * the stand finds it. All twenty Husks stand on their two arcs on the landing (story/exitStand's standLayout, stood by
+ * NightFlow.standAll as the exit's beat cues them), and the player stands in the doorway where the beat puts them, the
+ * look swinging across the arcs and back, as an aim does (the stand lets the player do nothing else). The night's own
+ * Husks are cleared first, as the beat's `husks` cue clears them. Fewer than twenty stood, and the row says VOID.
+ * The crowd walks out with them: everyone with a memory (MEMORY_PEOPLE, the nineteen), from their place in the block
+ * behind the player, each on the way a freed person takes (walkOutRoute: through the door beside you, along the wall,
+ * then out across the grass), CROWD_GAP m apart along it and at a walk, the front of the block furthest on. They are
+ * staged as a scene stages its actors (the people's `scene` layer), their poses written each frame and never remade.
+ * That is more than the stand ever has at once (STAND_CROWD), so the row is its upper bound.
+ */
+export function exitStandPhase(next: () => Promise<number> = nextFrame): Phase {
+  let stood = 'pending', yaw = 0;
+  /** The crowd: each one's way out (x, z pairs) and the pose staged for them. */
+  let crowd: { way: Float64Array; pose: StagePose }[] = [];
+  const walk = (progress: number): void => {
+    const walked = (progress * PHASE_MS * CROWD_SPEED) / 1000;
+    for (let k = 0; k < crowd.length; k++) alongWay(crowd[k].way, walked + (crowd.length - 1 - k) * CROWD_GAP, crowd[k].pose);
+  };
+  return {
+    name: 'exit-stand',
+    note: () => `standing=${stood} walking=${crowd.length}`,
+    verdict: () => ({
+      line: `the twenty stood beyond the open door, in the ending's light; ${STAND_CROWD}`,
+      voided: stood === `${HUSK_COUNT}/${HUSK_COUNT}` ? null : `standing ${stood}`,
+    }),
+    async set(game) {
+      stood = 'pending';
+      game.clock.jumpTo(NIGHTFALL);
+      game.night.god = true;
+      const exit = game.view.scene.getObjectByName('exit') as ExitProp | undefined;
+      if (typeof exit?.setOpen === 'function') exit.setOpen(1); // down already, by the ending's film: said again for a film that failed
+      const layout = standLayout(game.world.exit, game.seed, ALL_HUSKS, MEMORY_PEOPLE);
+      yaw = layout.you.yaw;
+      at(game, layout.you.x, layout.you.z, yaw, 0);
+      for (let i = 0; i < CLEAR_FRAMES; i++) await next(); // the night's own rise at the first step after the jump, if they have not this day
+      game.night.clear();
+      game.night.standAll(layout.husks);
+      // A figure the pool has not back yet stands as soon as it has: one a film let go that is still sinking (a film
+      // that failed part-way may leave some). Asked again each frame, for no longer than a sink takes.
+      if (game.night.standingCount < HUSK_COUNT) {
+        for (let now = await next(), until = now + SUNK_MS; now < until && game.night.standingCount < HUSK_COUNT; now = await next()) game.night.standAll(layout.husks);
+      }
+      stood = `${game.night.standingCount}/${HUSK_COUNT}`;
+      crowd = layout.people.map((p) => ({
+        way: Float64Array.from(walkOutRoute(game.world.exit, p).flatMap((q) => [q.x, q.z])),
+        pose: { id: p.id, x: p.x, z: p.z, yaw: p.yaw, motion: 'walk' },
+      }));
+      walk(0);
+      game.peopleSystem.stage('scene', crowd.map((c) => c.pose));
+    },
+    each(game, progress) {
+      game.player.yaw = yaw + Math.sin(progress * 2 * Math.PI) * STAND_LOOK;
+      walk(progress);
+    },
+  };
+}
+
+/**
+ * The story's scenes the story phase films (C9), in order, each one a scene the story still plays: Found (the opening),
+ * the gun taken from the box (the stolen-gun line's start), the sealed door's scene (played when the root wall over it
+ * has burnt), the exit door opening on the twenty Husks, then ending 8's movie (the maker's house, everyone walking out).
+ * The trap's burn (huskBurns) was the second until the trap went from play: no beat cues it now.
+ */
+const STORY_FILMS = ['found', 'gunTaken', 'coreDoor', 'ending', 'end8'] as const satisfies readonly SceneId[];
 type StoryFilm = (typeof STORY_FILMS)[number];
 /** How long a film may take to start, and to run on past its own length, before the story phase notes it and goes on. */
 export const FILM_WAIT_MS = 10_000;
@@ -662,19 +938,8 @@ const CLEAR_FRAMES = 3;
  * it could not place), never started, not ended in time, or thrown (its set-up or its play failed; `why` says how).
  */
 type FilmEnd = 'pending' | 'end' | 'skipped' | 'unstarted' | 'unended' | 'threw';
-/** What the story phase leaves out of play, said on its row: the real ending's cue walks the people who got out (final.ts's `crowd`). */
-export const STORY_LEAVES_OUT = "the ending without its walking column (none staged, as in dev/shots' ending views)";
-/** Ivo's cells, which Part C's close-ups take (partCSite): the socket's site needs none. */
-const NO_RESCUE = { ivo: 0, cache: 0 };
-
-/** What the story phase stages its films with, from dev/shots: the burn's staging and its Husk's hold, and the socket's site. */
-type Staging = Pick<typeof Shots, 'RISE_LIMIT_MS' | 'burnStage' | 'holdHusk' | 'partCSite' | 'untilRisen'>;
-/**
- * dev/shots, taken when the story phase runs, never as this module loads: shots imports this module, and reads its
- * FIRESIDE as it loads, so a static import here would load shots first, before FIRESIDE is set. Dev only, as the bench
- * is: a production build drops the import with the branch, so it keeps neither module.
- */
-const staging = (): Promise<Staging> => (import.meta.env.DEV ? import('./shots') : Promise.reject(new Error('the bench is dev only')));
+/** Everyone out: the roll ending 8's movie is filmed with (story/movies: its crowd is whoever walked out). */
+const ALL_OUT: Ending = { out: MEMORY_PEOPLE, stayed: [], lost: [] };
 
 /** Where and when the story phase films a scene (filmSet). */
 interface FilmSet {
@@ -682,84 +947,77 @@ interface FilmSet {
   call: SceneCall;
   /** Where the player stands for it: the maze's near detail follows them. */
   stand: Spot;
-  /** The burn's Husk (huskBurns only): held at (x, z) in the trap's fire, facing (tx, tz). */
-  husk?: { x: number; z: number; tx: number; tz: number };
+  /** The exit door is down before it plays (the ending, as the run's panel win leaves it, and ending 8's movie after it). */
+  door?: true;
+  /** The Husks stood for it (the ending: the twenty beyond the door, which its beat's `husks` cue stands with the scene). */
+  husks?: StandLayout['husks'];
 }
 
 /**
- * Where and when the story phase films `id`, as its beat plays it, on the sites dev/shots' views shoot: the clock, the
- * scene's call with the beat's own site, and where the player stands.
- * - Found at a New Game's start (continueTime: day 1's afternoon), the player at SPAWN by the hatch.
- * - The rest at nightfall. The burn staged as husk-burns stages it (shots' burnStage): the trap in the dead end nearest
- *   the north gate, a Husk held in its fire, the player at the scene's eye behind it; its first burn, the one that drops
- *   a core (fire.ts passes `site` then).
- * - The core door's socket on story-socket's site (shots' partCSite, fire.ts's socketSite).
- * - The ending on the exit's own sites (final.ts's exitSites) with no walking column (STORY_LEAVES_OUT), the player in
- *   the exit cell facing out, in the final run's held night (Game draws it in the morning's light from the frame after
- *   the slope first shows).
+ * Where and when the story phase films `id`, as its beat plays it: the clock, the scene's call with the beat's own site,
+ * and where the player stands.
+ * - Found at a New Game's start (continueTime: day 1's morning), the player at SPAWN by the hatch, the watchers across
+ *   the base as the opening's cue names them (WATCHERS).
+ * - The gun taken at the same hour, on the box by the Chart House door, the player where the box is used (gunBox.ts's cue).
+ * - The rest at nightfall. The sealed door's scene on the socket's spot (roots.ts's cue: fire.ts's socketSite).
+ * - The ending on the exit's own sites (exit.ts's cue: exitSites), the player in the exit cell facing out, the door down
+ *   and the twenty Husks stood beyond it, in the final run's held night (Game draws it in the morning's light from the
+ *   frame after the slope first shows).
+ * - Ending 8's movie on its own site (story/movies' movieSite, everyone out), the player in the doorway where the
+ *   stand leaves them, the door down and no Husk standing: they are all down by then.
  */
-function filmSet(world: Game['world'], run: Game['run'], id: StoryFilm, { burnStage, partCSite }: Staging): FilmSet {
+function filmSet(world: Game['world'], seed: number, id: StoryFilm): FilmSet {
   switch (id) {
     case 'found':
-      return { tp: continueTime(0), call: { id }, stand: { x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw } };
-    case 'huskBurns': {
-      const { trap, husk, eye } = burnStage(wallsAt(world, NIGHTFALL, run));
-      return { tp: NIGHTFALL, call: { id, site: { trap, site: trap } }, stand: eye, husk: { ...husk, tx: eye.x, tz: eye.z } };
+      return { tp: continueTime(0), call: { id, site: { crowd: WATCHERS } }, stand: { x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw } };
+    case 'gunTaken': {
+      const { spot } = boxSite();
+      return { tp: continueTime(0), call: { id, site: { box: spot } }, stand: spot };
     }
     case 'coreDoor': {
-      const site = partCSite('story-socket', world, wallsAt(world, NIGHTFALL, run), NO_RESCUE);
-      return { tp: NIGHTFALL, call: { id, site }, stand: site.socket! };
+      const { spot } = socketSite(world);
+      return { tp: NIGHTFALL, call: { id, site: { socket: spot } }, stand: spot };
     }
     case 'ending': {
       const site = exitSites(world.exit), centre = cellCenter(world.exit.cell);
-      return { tp: NIGHTFALL, call: { id, site }, stand: { x: centre.x, z: centre.z, yaw: site.exit!.yaw } };
+      const { husks } = standLayout(world.exit, seed, ALL_HUSKS, []);
+      return { tp: NIGHTFALL, call: { id, site }, stand: { x: centre.x, z: centre.z, yaw: site.exit!.yaw }, door: true, husks };
     }
+    case 'end8':
+      return { tp: NIGHTFALL, call: { id, site: movieSite(8, world, undefined, ALL_OUT) }, stand: standLayout(world.exit, seed, ALL_HUSKS, []).you, door: true };
   }
 }
 
-/** The burn's Husk while its film is set up and played: its id, the hold's release (shots' holdHusk), and whether it is hidden yet. */
-interface HeldHusk {
-  id: number;
-  release(): void;
-  hidden: boolean;
-}
+/**
+ * Real ms the figures a set-up lets go are given to sink: render/husk's SINK_SECONDS and a little. A stood figure sinks
+ * on the game's clock, and the pool has it back only once it is under; a film holds that clock, so one let go as a film
+ * starts stays part-way down all through it (the first run of these films drew ending 8's movie with the twenty a third
+ * up, and the stand after it found two figures free: standing 2/20).
+ */
+export const SUNK_MS = SINK_SECONDS * 1000 + 400;
 
 /**
  * Puts the run where `set` films: the player stood at its spot and the clock jumped to its time; after a night jump,
  * CLEAR_FRAMES frames and the night's Husks cleared, so the films time the story's pieces and not a herd's rise
- * (maze-night90 times that). For the ending, the exit door is down first, as the run's panel win leaves it. For the burn,
- * its Husk is brought out and held in the fire until it stands (shots' holdHusk and untilRisen), and handed back held.
+ * (maze-night-own times that). The exit door is down first for a film that needs it, and the film's own Husks stood:
+ * the ending's twenty, and none for any other. The twenty are let go as the film after the ending is set up, and it
+ * waits SUNK_MS for them to be under: in play they are all down before any ending's movie.
  */
-async function setUp(game: Game, set: FilmSet, { RISE_LIMIT_MS, holdHusk, untilRisen }: Staging): Promise<HeldHusk | null> {
+async function setUp(game: Game, set: FilmSet): Promise<void> {
   at(game, set.stand.x, set.stand.z, set.stand.yaw, 0);
   game.clock.jumpTo(set.tp);
   if (set.tp.phase === 'night') {
     await frames(CLEAR_FRAMES);
     game.night.clear();
   }
-  if (set.call.id === 'ending') {
+  if (set.door) {
     const exit = game.view.scene.getObjectByName('exit') as ExitProp | undefined;
     if (typeof exit?.setOpen !== 'function') throw new Error('the exit door is not in the scene');
     exit.setOpen(1);
   }
-  if (!set.husk) return null;
-  const { x, z, tx, tz } = set.husk;
-  const hold = holdHusk(game, x, z, tx, tz);
-  const id = game.night.husks.at(-1)!.id;
-  try {
-    await untilRisen(game, RISE_LIMIT_MS);
-  } catch (e) {
-    hold();
-    throw e;
-  }
-  // Its figure plays the burn the player sees (nightFlow's burnHusk, as the story calls it at the scene's start). Called
-  // only if there: the timing runs this same bench on a build from before the burn motion, which has no burnHusk.
-  game.night.burnHusk?.(id);
-  const release = (): void => {
-    game.night.burnHusk?.(null);
-    hold();
-  };
-  return { id, release, hidden: false };
+  const up = game.night.standingCount;
+  game.night.standAll(set.husks ?? []);
+  if (game.night.standingCount < up) for (let now = await nextFrame(), until = now + SUNK_MS; now < until; ) now = await nextFrame();
 }
 
 /** One film's account: how it went (and why, if it threw), and its timed frames and worst one, as collectCourse timed them. */
@@ -774,17 +1032,14 @@ interface FilmAccount {
 const filmNote = (f: FilmAccount): string => `${f.id}=${f.end}${f.why ? `(${f.why})` : ''},${f.frames}f,${f.worstMs.toFixed(2)}ms`;
 
 /**
- * story (C9): four of the story's scenes, filmed in turn through the run's own cutscene player as a player sees them,
- * each from 0 to its end on the frames' real seconds (dev/shots' filmScene, but never held): Found (the opening),
- * the trap's burn (huskBurns: its light-up and the burn, a Husk in the fire as husk-burns has it), the core door's
- * socket (coreDoor) and the ending (with no walking column: STORY_LEAVES_OUT).
+ * story (C9): five of the story's scenes, filmed in turn through the run's own cutscene player as a player sees them,
+ * each from 0 to its end on the frames' real seconds (dev/shots' filmScene, but never held): Found (the opening), the
+ * gun taken from the box, the sealed door's scene, the ending (the exit door opening on the twenty) and ending 8's
+ * movie (STORY_FILMS).
  * - `set` puts the run where Found films, and the bench's settle follows. The course then plays the films, each
  *   one after the first set up (setUp) and settled for SETTLE_MS, untimed, first.
  * - collectCourse times only the frames a film is on screen in (`timing`), and hands each to the film's account
  *   (`timed`): the row's frames are the films' frames, exactly.
- * - The burn's Husk is hidden at the scene's first flash, as the story hides the Husk its cue names (StorySystem's
- *   hideBurnt, at burnHideAt), but a frame later: the bench hears the frame after it is drawn, under the white flash.
- *   It is let go and cleared once its film is over.
  * - While the course runs the story never hears one of these films end (filmScene's rule: it would follow Found
  *   with Rook's talk, and the ending's end ends the run).
  * - A film that throws, never starts or never ends is noted, and the course goes on to the next: it never throws
@@ -793,7 +1048,7 @@ const filmNote = (f: FilmAccount): string => `${f.id}=${f.end}${f.why ? `(${f.wh
  *   gone stale. Its hooks are put back after, unless a stale film is still queued or playing (its row says so).
  * - `verdict` puts each film's note on a row of its own under the story's row, and VOID on the row itself (benchLines)
  *   for any film that did not run to its end.
- * Last in PHASES, as once the ending's slope has shown the run is drawn in the morning's light to its end.
+ * Last in PHASES but for exit-stand, as once the ending's slope has shown the run is drawn in the morning's light to its end.
  */
 export function storyPhase(): Phase {
   const films: FilmAccount[] = STORY_FILMS.map((id) => ({ id, end: 'pending', why: '', frames: 0, worstMs: 0 }));
@@ -813,7 +1068,7 @@ export function storyPhase(): Phase {
     verdict() {
       const off = films.filter((f) => f.end !== 'end').map((f) => `${f.id} ${f.end}${f.why ? `: ${f.why}` : ''}`);
       if (stale.size > 0) off.push(`still queued or playing: ${[...stale].join(', ')}`);
-      return { line: `films ${films.map(filmNote).join(' ')}; ${STORY_LEAVES_OUT}`, voided: off.length > 0 ? off.join('; ') : null };
+      return { line: `films ${films.map(filmNote).join(' ')}`, voided: off.length > 0 ? off.join('; ') : null };
     },
     async set(game) {
       for (const f of films) Object.assign(f, { end: 'pending' satisfies FilmEnd, why: '', frames: 0, worstMs: 0 });
@@ -821,8 +1076,7 @@ export function storyPhase(): Phase {
       stale.clear();
       game.night.god = true;
       try {
-        const shots = await staging();
-        await setUp(game, filmSet(game.world, game.run, STORY_FILMS[0], shots), shots);
+        await setUp(game, filmSet(game.world, game.seed, STORY_FILMS[0]));
       } catch (e) {
         threw(films[0], e);
       }
@@ -854,27 +1108,22 @@ export function storyPhase(): Phase {
           if (f.end === 'pending') f.end = skipped ? 'skipped' : 'end';
           stale.delete(id);
         };
-        const film = async (f: FilmAccount, first: boolean, shots: Staging): Promise<void> => {
-          let held: HeldHusk | null = null, asked = false;
+        const film = async (f: FilmAccount, first: boolean): Promise<void> => {
+          let asked = false;
           try {
-            const set = filmSet(game.world, game.run, f.id, shots);
+            const set = filmSet(game.world, game.seed, f.id);
             if (!first) {
-              held = await setUp(game, set, shots);
+              await setUp(game, set);
               await settle(SETTLE_MS);
             }
-            const hideAt = held ? burnHideAt(sceneFor(f.id)) : Infinity, lengthMs = sceneFor(f.id).length * 1000;
+            const lengthMs = sceneFor(f.id).length * 1000;
             filming = f;
             cut.play(set.call);
             asked = true;
             for (let from = now, shown = false; f.end === 'pending'; ) {
               await tick();
-              if (cut.playingId === f.id) {
-                shown = true;
-                if (held && !held.hidden && (cut.sceneTime() ?? 0) >= hideAt) {
-                  game.night.hideHusk(held.id);
-                  held.hidden = true;
-                }
-              } else if (shown || f.end !== 'pending') break; // it ended, watched or skipped: onDone said how
+              if (cut.playingId === f.id) shown = true;
+              else if (shown || f.end !== 'pending') break; // it ended, watched or skipped: onDone said how
               if (!shown && now - from > FILM_WAIT_MS) f.end = 'unstarted';
               else if (now - from > lengthMs + FILM_WAIT_MS) f.end = 'unended';
             }
@@ -883,17 +1132,11 @@ export function storyPhase(): Phase {
           } finally {
             filming = null;
             if (asked && (f.end === 'unstarted' || f.end === 'unended' || f.end === 'threw')) goneStale(f);
-            if (held) {
-              held.release();
-              game.night.hideHusk(null);
-              game.night.clear(); // the burnt Husk goes, as the beat removes it once its scene is over
-            }
           }
         };
         try {
-          const shots = await staging();
           await tick();
-          for (const [i, f] of films.entries()) if (f.end === 'pending') await film(f, i === 0, shots);
+          for (const [i, f] of films.entries()) if (f.end === 'pending') await film(f, i === 0);
         } catch (e) {
           threw(films.find((f) => f.end === 'pending') ?? films[films.length - 1], e); // never thrown on: the earlier rows still print
         } finally {
@@ -938,8 +1181,11 @@ export const PHASES: readonly Phase[] = [
   },
   mazeRunPhase(),
   huskWavePhase(),
-  mazeNight90Phase(),
-  storyPhase(), // last: once the ending's slope has shown, the run keeps its morning light to the run's end (Game's beyondShown)
+  mazeNightOwnPhase(),
+  mazeGlowPhase(),
+  burrowPhase(),
+  storyPhase(), // after every scene with a light of its own: once the ending's slope has shown, the run keeps its morning light to the run's end (Game's beyondShown)
+  exitStandPhase(), // after the story: the stand is in that light, at the door the ending left down
 ];
 
 /** gate-out (W-MU): the Yard cells it walks before the gate, the first a few cells inside it, and the maze cells it walks on past the gate's outer cell. */

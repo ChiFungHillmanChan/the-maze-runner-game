@@ -1,13 +1,18 @@
 import type { TimePoint } from '../core/clock';
-import { isMissionId, type MissionId } from '../story/ids';
+import { isPinId, type PinId } from '../story/ids';
 import { starsText, type MissionBoardView, type MissionCard } from '../story/missionBoard';
 import { gatesShutIn } from '../story/sites';
 import { dayLabel, hudDay } from './hud';
 
-// The plain mission board (spec 9.8), read at the duty board: the warnings, the one main mission, up to three requests,
-// then today's and tonight's lines. It draws MissionBoardView (src/story/missionBoard.ts) and decides nothing itself.
+// The plain mission board (spec 9.8), read at the duty board: the warnings, the one main mission, up to three requests
+// (the graph's requests and memories first, then the people's own cards: someone's next story step, a small daily
+// ask), then today's and tonight's lines. What the three leave off is on the journal's Missions tab. It draws
+// MissionBoardView (src/story/missionBoard.ts) and decides nothing itself: Pin hands back the card's own id, a
+// mission's or a person's card's (PinId), and the story keeps it.
 // While it is open the run is held under it and the mouse is free (Decision 13), so its Pin and Close buttons can be
-// clicked; GameUi puts it away on E or Esc as it does the Chart House board. The owner's later UI pass restyles it.
+// clicked; in touch mode they are 44 px. The panel never resumes the run itself. Its own Close hides it and says so
+// (onClose), and Game takes the mouse back; E or Esc are heard by Game (Game.update), which hides it with close() and
+// takes the mouse back there. The owner's later UI pass restyles it.
 
 /** Where the main card would be when no main mission is open. */
 export const NOTHING_ON_BOARD = 'Nothing new on the board.';
@@ -46,10 +51,11 @@ function button(doc: Document, className: string, text: string, onClick: () => v
 /**
  * The mission board's panel: one root in the game UI, hidden until opened. `open` draws a view under a heading; a card's
  * Pin button calls `onPin` with its id and marks that card pinned. The Close button hides the panel and then calls
- * `onClose`; `close()` itself only hides it, for GameUi's E and Esc, which do their own resuming.
+ * `onClose`; `close()` itself only hides it, for Game's E and Esc (Game.update) and for GameUi.closeOverlays, which do
+ * their own resuming.
  */
 export class MissionBoardPanel {
-  onPin: (id: MissionId) => void = () => {};
+  onPin: (id: PinId) => void = () => {};
   onClose: () => void = () => {};
   private readonly root: HTMLElement;
   private readonly headingEl: HTMLElement;
@@ -70,6 +76,13 @@ export class MissionBoardPanel {
       this.onClose();
     }));
     this.body = sheet.appendChild(div(doc, 'mission-board-body'));
+    // A tap or click beside the sheet (on the board's own box, round it) closes the board as Close does, and tells
+    // Game the same way, so the board never rests on that one button (review UI-1).
+    this.root.addEventListener('click', (e) => {
+      if (e.target !== this.root) return;
+      this.close();
+      this.onClose();
+    });
     root.append(this.root);
   }
 
@@ -117,8 +130,12 @@ export class MissionBoardPanel {
     this.body.replaceChildren(...parts);
   }
 
-  /** One card: its stars, title, who gives it, what, where, when and reward, then Pin (or Pinned). A warning has no pin. */
-  private card(c: MissionCard, pinned: MissionId | null): HTMLElement {
+  /**
+   * One card: its stars, title, who gives it, what, where, when and reward, then Pin (or Pinned). A mission's card always
+   * has a when (missionCard: its limit, or "Any time"), and so has a person's (a story step or a daily ask, SP-6), which
+   * pins by its own id; a warning has none, and no pin.
+   */
+  private card(c: MissionCard, pinned: PinId | null): HTMLElement {
     const doc = this.root.ownerDocument;
     const warning = c.kind === 'warning';
     const el = div(doc, `mission-card mission-card-${c.kind}${warning ? ' warning' : ''}`);
@@ -129,7 +146,7 @@ export class MissionBoardPanel {
     if (c.when !== null) el.append(div(doc, 'mission-card-when', `When: ${c.when}`));
     if (c.reward !== null) el.append(div(doc, 'mission-card-reward', `Reward: ${c.reward}`));
     const id = c.id;
-    if (warning || !isMissionId(id)) return el;
+    if (warning || !isPinId(id)) return el;
     if (pinned === id) {
       el.append(div(doc, 'mission-card-pinned', 'Pinned'));
     } else {

@@ -7,12 +7,13 @@ import type { RunState } from '../../src/core/rules';
 import { isYard } from '../../src/core/sectors';
 import { GATE_MOUTHS } from '../../src/core/truck';
 import { createWorld } from '../../src/core/world';
+import { HUSK_HOLDS } from '../../src/people/husks';
 import { newPeople, setFlag } from '../../src/people/state';
 import type { HuskView, PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../../src/story/beat';
 import { YOU_FREE } from '../../src/story/beats/exit';
 import {
-  BELOW_FLIGHT, BLOCK_OBJECTIVE, DOOR_OBJECTIVE, FLIGHT_OBJECTIVE, FOLLOW_OBJECTIVE, LEAVE_ALONE, LINE_GAP, MARA_LINES, MARA_OBJECTIVE, OUT_OBJECTIVE,
-  PUT_DOWN, ROAD_SHUT_AFTER, gunLineBeat, wayDown,
+  BELOW_FLIGHT, BLOCK_OBJECTIVE, DOOR_OBJECTIVE, FLIGHT_OBJECTIVE, FOLLOW_OBJECTIVE, LEAVE_ALONE, LINE_GAP, MARA_LINES, MARA_OBJECTIVE, MOUTH_FLIGHT,
+  OUT_OBJECTIVE, PUT_DOWN, ROAD_SHUT_AFTER, gunLineBeat, wayDown,
 } from '../../src/story/beats/gunLine';
 import type { EndingsBook } from '../../src/story/book';
 import { mouthAt } from '../../src/story/burrow';
@@ -48,6 +49,10 @@ const atOwn: StoryInput = { kind: 'fire', yaw: Math.atan2(L.husks[0].x - L.you.x
 const shotAt = (p: { x: number; z: number }): StoryCue => ({ kind: 'sound', id: 'shot', at: { x: p.x, z: p.z } });
 const putDownUse: StoryUse = { use: 'putDown', x: SPOTS.you.x, z: SPOTS.you.z, reach: 3, priority: 10, ...PUT_DOWN };
 const leaveUse: StoryUse = { use: 'leaveAlone', x: L.you.x, z: L.you.z, reach: 3, priority: 10, ...LEAVE_ALONE };
+/** Your own Husk shot at the door: down, and what it held given back, your line with no speaker and the book told. */
+const OWN_DOWN: StoryCue[] = [
+  shotAt(L.you), { kind: 'huskDown', id: 0 }, { kind: 'toast', text: YOU_FREE }, { kind: 'freed', who: 'you' }, { kind: 'say', who: null, text: HUSK_HOLDS.you },
+];
 const hiddenIvo: StageCall = { id: 'ivo', role: { kind: 'hidden' } };
 const hiddenMara: StageCall = { id: 'mara', role: { kind: 'hidden' } };
 
@@ -242,7 +247,7 @@ describe('ending 5: Ivo shot, Mara shot in the gate, the run for the door, your 
     r.at = L.you;
 
     const down = r.step(atOwn);
-    expect(down.cues).toEqual([shotAt(L.you), { kind: 'huskDown', id: 0 }, { kind: 'toast', text: YOU_FREE }]);
+    expect(down.cues).toEqual(OWN_DOWN);
     expect(down.hud).toEqual({ objective: OUT_OBJECTIVE, gun: { bullets: 16, targets: [] }, items: null });
     expect(down.uses).toEqual([leaveUse]);
     noSave(down);
@@ -260,6 +265,31 @@ describe('ending 5: Ivo shot, Mara shot in the gate, the run for the door, your 
     const o = r.step(leaveAlone);
     expect(o.cues).toEqual([]);
     expect(o.uses).toEqual([]);
+  });
+
+  test("your own Husk, shot at the door, gives back what it held, as at the exit: your line, with no speaker's name, and the book is told it was yours, once; Ivo and Mara, shot on the way, say nothing and are not recorded", () => {
+    const r = begun(WAY);
+    const cues: StoryCue[] = [];
+    const take = (o: Out): Out => (cues.push(...o.cues), o);
+    take(r.step(atIvo));
+    take(toGate(r));
+    take(r.step(atMara));
+    take(r.step(win));
+    r.at = L.you;
+    // Two people shot and the door open: nothing was given back, and the book has heard of nobody.
+    expect(cues.filter((c) => c.kind === 'freed' || (c.kind === 'say' && c.who !== 'mara'))).toEqual([]);
+
+    const mine: StoryCue = { kind: 'say', who: null, text: HUSK_HOLDS.you };
+    const down = take(r.step(atOwn));
+    expect(down.cues).toEqual([shotAt(L.you), { kind: 'huskDown', id: 0 }, { kind: 'toast', text: YOU_FREE }, { kind: 'freed', who: 'you' }, mine]);
+
+    // Once: nothing more of it on the steps after, a wasted shot among them, nor as you walk out.
+    take(r.step());
+    take(r.step(sky));
+    take(r.step(leaveAlone));
+    expect(cues.filter((c) => c.kind === 'freed')).toEqual([{ kind: 'freed', who: 'you' }]);
+    expect(cues.filter((c) => c.kind === 'say' && c.who !== 'mara')).toEqual([mine]);
+    expect(cues[cues.length - 1]).toEqual(gone(5, 'ivo', 'mara'));
   });
 });
 
@@ -385,7 +415,7 @@ describe('the last bullet, row by row', () => {
     noSave(opened);
     r.at = L.you;
     const down = r.step(atOwn);
-    expect(down.cues).toEqual([shotAt(L.you), { kind: 'huskDown', id: 0 }, { kind: 'toast', text: YOU_FREE }]);
+    expect(down.cues).toEqual(OWN_DOWN);
     expect(down.hud.gun?.bullets).toBe(0);
     expect(down.uses).toEqual([leaveUse]);
     expect(r.step(leaveAlone).cues).toEqual([gone(5, 'ivo', 'mara')]);
@@ -401,7 +431,7 @@ describe('the last bullet, row by row', () => {
     expect(o.hud.gun?.targets).toHaveLength(1);
     // Nothing follows by itself, however long you stand there.
     for (let i = 0; i < 12; i++) expect(r.step().cues).toEqual([]);
-    expect(r.step(atOwn).cues).toEqual([shotAt(L.you), { kind: 'huskDown', id: 0 }, { kind: 'toast', text: YOU_FREE }]);
+    expect(r.step(atOwn).cues).toEqual(OWN_DOWN);
     expect(r.step(leaveAlone).cues).toEqual([gone(5, 'ivo', 'mara')]);
   });
 
@@ -510,7 +540,7 @@ describe('Mara is the second in your way (A2)', () => {
     take(r.step(leaveAlone));
     for (let i = 0; i < 5; i++) take(r.step());
     for (const stage of stages) expect(stage).toEqual([hiddenIvo, hiddenMara]);
-    expect(cues.filter((c) => c.kind === 'say')).toEqual([]);
+    expect(cues.filter((c) => c.kind === 'say' && c.who === 'mara')).toEqual([]);
     expect(cues[cues.length - 1]).toEqual(gone(5, 'ivo', 'mara'));
   });
 
@@ -548,7 +578,10 @@ describe('the way down is a way on (stage 10)', () => {
     }
     expect(all).toEqual([]);
     expect(flight.rules).toEqual({ holdNight: true, gatesHeld: true, exitLive: true, sleep: false });
-    expect(flight.hud).toEqual({ objective: FLIGHT_OBJECTIVE, items: 'Bullets 19', gun: null, target: { x: MOUTH.x, z: MOUTH.z, label: 'The way down' } });
+    // The objective names the way you have, the one its target points at: not an exit door you have never found.
+    expect(flight.hud).toEqual({ objective: MOUTH_FLIGHT, items: 'Bullets 19', gun: null, target: { x: MOUTH.x, z: MOUTH.z, label: 'The way down' } });
+    expect(MOUTH_FLIGHT).toBe('Get to the way down, by the sealed zone.');
+    expect(MOUTH_FLIGHT).not.toMatch(/exit|door/i);
     noSave(flight);
   });
 
@@ -556,7 +589,10 @@ describe('the way down is a way on (stage 10)', () => {
     const r = begun({ ...WAY, ...PELL }, THIRTEEN);
     r.step(atIvo);
     const door = exitSites(world.exit).exit!;
-    expect(r.step().hud.target).toEqual({ x: door.x, z: door.z, label: 'The exit door' });
+    const hud = r.step().hud;
+    expect(hud.target).toEqual({ x: door.x, z: door.z, label: 'The exit door' });
+    expect(hud.objective).toBe(FLIGHT_OBJECTIVE);
+    expect(FLIGHT_OBJECTIVE).toBe('Get to the exit door.');
   });
 
   test('below, the flight is for the heart, with no target', () => {
@@ -566,7 +602,7 @@ describe('the way down is a way on (stage 10)', () => {
     deep.below = true;
     expect(r.step().hud).toEqual({ objective: BELOW_FLIGHT, items: 'Bullets 19', gun: null });
     deep.below = false;
-    expect(r.step().hud.objective).toBe(FLIGHT_OBJECTIVE);
+    expect(r.step().hud.objective).toBe(MOUTH_FLIGHT);
   });
 
   test('Pell alone is no way on: without 13 in the book there is nothing below to go to, and Mara is in your way at once', () => {
@@ -578,7 +614,7 @@ describe('the way down is a way on (stage 10)', () => {
   });
 
   test('the new objectives offer nothing of ending 6', () => {
-    for (const text of [BELOW_FLIGHT, FOLLOW_OBJECTIVE]) expect(text).not.toMatch(/\b(last|bullets?|yourself|end it)\b/i);
+    for (const text of [BELOW_FLIGHT, MOUTH_FLIGHT, FOLLOW_OBJECTIVE]) expect(text).not.toMatch(/\b(last|bullets?|yourself|end it)\b/i);
   });
 });
 
@@ -616,12 +652,14 @@ describe('a Husk followed home is a way on (SL-3)', () => {
   });
 
   test('with the way out or the way down known too, the objective and target are theirs, and the hold stops the Husks as ever', () => {
-    for (const flags of [WAY, { [mission(memoryId('pell'))]: 30 }]) {
+    // Each names the way you have (s10-t7): the exit door, or the way down by the sealed zone.
+    const ways: [Record<string, number>, string][] = [[WAY, FLIGHT_OBJECTIVE], [{ [mission(memoryId('pell'))]: 30 }, MOUTH_FLIGHT]];
+    for (const [flags, objective] of ways) {
       const deep = newDeep();
       const r = begun(flags, THIRTEEN, deep);
       r.step(atIvo);
       const o = r.step();
-      expect(o.hud.objective).toBe(FLIGHT_OBJECTIVE);
+      expect(o.hud.objective).toBe(objective);
       expect(o.hud.target).toBeDefined();
       expect(deep.followHeld).toBe(false);
     }
@@ -746,7 +784,7 @@ describe('the copy', () => {
 
   test('no text the player reads offers it: no prompt, verb, toast, objective, subtitle or button of the line, the keypad or the box', () => {
     const read = [
-      BLOCK_OBJECTIVE, MARA_OBJECTIVE, ...MARA_LINES, FLIGHT_OBJECTIVE, BELOW_FLIGHT, FOLLOW_OBJECTIVE, DOOR_OBJECTIVE, OUT_OBJECTIVE,
+      BLOCK_OBJECTIVE, MARA_OBJECTIVE, ...MARA_LINES, FLIGHT_OBJECTIVE, MOUTH_FLIGHT, BELOW_FLIGHT, FOLLOW_OBJECTIVE, DOOR_OBJECTIVE, OUT_OBJECTIVE,
       ...Object.values(PUT_DOWN), ...Object.values(LEAVE_ALONE),
       KEY_PROMPT, KEY_VERB, SHUT_TOAST, SELF_TALK, KEYPAD_TITLE, KEYPAD_HINT, KEY_IT, STEP_AWAY, BACK,
       ...Object.values(GUN_SCENES).flatMap((s) => s!.lines.map((l) => l.text)),

@@ -8,7 +8,6 @@ import { EDGE_COUNT, MID, N, canPass, cellCenter, cellIdx, cellXY, edgeBetween, 
 import { wallsAt } from '../../src/core/timeline';
 import { createWorld } from '../../src/core/world';
 import type { Game } from '../../src/game/Game';
-import { burnHideAt } from '../../src/game/story';
 import { HUSK_POOL, NightFlow } from '../../src/game/nightFlow';
 import type { PlayerState } from '../../src/game/player';
 import { HUSK_COUNT, huskIdsOut } from '../../src/people/husks';
@@ -20,13 +19,29 @@ import type { SceneId } from '../../src/story/ids';
 import { completeMission, missionStatus } from '../../src/story/missions';
 import type { SceneCall } from '../../src/story/scene';
 import { sceneFor } from '../../src/story/scenes';
-import { burnStage, partCSite } from '../../src/dev/shots';
+import { partCSite } from '../../src/dev/shots';
 import { pageBody, source } from './mainPages';
 import {
   BENCH_SEED, FILM_WAIT_MS, JUMP_AMONG_MS, PHASES, PHASE_MS, RUN_JUMP, SETTLE_MS, SPRINT_CELLS, alongPath, asPlayed, benchDevice, benchPreset, benchRequested, callsOf,
-  benchLines, corridorYaw, herdMeshOf, huskStand, huskWavePhase, longTasksIn, mazeNight90Phase, mazeRunPhase, pathCentres, prepareBench, showResult, splitMark, sprintPath, startSettled, stepLine, storyPhase, summarise, STORY_LEAVES_OUT, collectCourse,
+  benchLines, corridorYaw, herdMeshOf, huskStand, huskWavePhase, longTasksIn, mazeNightOwnPhase, mazeRunPhase, pathCentres, prepareBench, showResult, splitMark, sprintPath, startSettled, stepLine, storyPhase, summarise, collectCourse,
   tallyFrame, yawToward, type BenchReport, type Course, type Phase, type PhaseCheck, type PhaseReport,
 } from '../../src/dev/bench';
+import {
+  CROWD_GAP, CROWD_SPEED, SUNK_MS, DOWN_FRAMES, GLOW_DAYS, GLOW_IN_MS, HEART_BACK, STAND_CROWD, STAND_LOOK, alongWay, burrowPhase, exitStandPhase, glowNight, goBelow, heartStand, mazeGlowPhase,
+} from '../../src/dev/bench';
+import { SINK_SECONDS } from '../../src/render/husk';
+import { socketSite } from '../../src/story/beats/fire';
+import { WATCHERS } from '../../src/story/beats/opening';
+import { boxSite } from '../../src/story/box';
+import { MEMORY_PEOPLE } from '../../src/story/ids';
+import { ACTOR_SPEED } from '../../src/story/scene';
+import { GLOW, glowLevel, glowStart } from '../../src/core/glow';
+import { ENDINGS_KEY } from '../../src/core/save';
+import { followStorage, sessionBook } from '../../src/game/endingsSession';
+import { burrowStart, heartSpot, isBelow, mouthAt, sleeperSpots, stirRadius } from '../../src/story/burrow';
+import { DOWN_REACH } from '../../src/story/beats/burrow';
+import { STAND, standLayout, walkOutRoute } from '../../src/story/exitStand';
+import { ALL_HUSKS } from '../../src/people/husks';
 
 // grid's cellCenter and cellXY, passed through and counted: each makes an object, so maze-run's frames must call neither.
 vi.mock('../../src/core/grid', async (importOriginal) => {
@@ -340,20 +355,25 @@ test('maze-run makes no object a frame: after set(), no frame of the sprint or a
   expect(vi.mocked(cellXY)).toHaveBeenCalledTimes(0);
 });
 
-test('the bench\'s scenes: maze-husks appended after F-14\'s four, timed only like maze-run; maze-night90 after them, and not timed only; then story', () => {
-  expect(PHASES.map((p) => p.name)).toEqual(['base-noon', 'maze-nightfall', 'base-dusk', 'maze-run', 'maze-husks', 'maze-night90', 'story']);
-  expect(PHASES.map((p) => p.timedOnly === true)).toEqual([false, false, false, true, true, false, false]);
+test('the bench\'s scenes: maze-husks appended after F-14\'s four, timed only like maze-run; maze-night-own after them, and not timed only; then the glow and the burrow, the story, and the exit\'s stand', () => {
+  expect(PHASES.map((p) => p.name)).toEqual(['base-noon', 'maze-nightfall', 'base-dusk', 'maze-run', 'maze-husks', 'maze-night-own', 'maze-glow', 'burrow', 'story', 'exit-stand']);
+  expect(PHASES.map((p) => p.timedOnly === true)).toEqual([false, false, false, true, true, false, false, false, false, false]);
   // their path and their wave are walked once, in the timed window: the settle before them runs no `each`
   expect(source('dev/bench.ts')).toContain('await collect(SETTLE_MS, phase.timedOnly ? undefined : each);');
 });
 
-test('the story phase is last: the found, the burn, the socket, then the ending, each to its end (the ending\'s light stays to the run\'s end)', () => {
-  expect(PHASES.at(-1)!.name).toBe('story');
-  expect(PHASES.at(-1)!.films).toEqual(['found', 'huskBurns', 'coreDoor', 'ending']);
+test('the story phase is last but for the exit\'s stand: the found, the gun taken, the socket, the ending, then ending 8\'s movie, each to its end (the ending\'s light stays to the run\'s end, and the stand is in it)', () => {
+  expect(PHASES.at(-2)!.name).toBe('story');
+  expect(PHASES.at(-2)!.films).toEqual(['found', 'gunTaken', 'coreDoor', 'ending', 'end8']);
+  // every film is a scene a beat still cues (the trap's burn, huskBurns, is none: the trap went from play)
+  const beats = ['opening', 'gunBox', 'roots', 'exit'].map((b) => source(`story/beats/${b}.ts`)).join('\n');
+  for (const id of ['found', 'gunTaken', 'coreDoor', 'ending']) expect(beats, id).toContain(`kind: 'scene', id: '${id}'`);
+  expect(source('story/beats/fire.ts')).not.toContain("id: 'huskBurns'");
+  expect(PHASES.at(-1)!.name).toBe('exit-stand'); // the one scene after it: it needs the door down and the slope shown
   expect(PHASES.filter((p) => p.course !== undefined).map((p) => p.name)).toEqual(['story']); // the one scene timed over its own course
 });
 
-const FILMS = ['found', 'huskBurns', 'coreDoor', 'ending'] as const;
+const FILMS = ['found', 'gunTaken', 'coreDoor', 'ending', 'end8'] as const;
 const NIGHTFALL_AT: TimePoint = { day: 1, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 };
 const FRAME_MS = 1000 / 60;
 
@@ -389,26 +409,34 @@ function pageFrames(step: (frame: number) => void): { until<T>(p: Promise<T>): P
 }
 
 /**
- * A stand-in run for the story phase on BENCH_SEED's world, the clock where maze-night90 leaves it, on pageFrames. Its
+ * A stand-in run for the story phase on BENCH_SEED's world, the clock where maze-night-own leaves it, on pageFrames. Its
  * cutscene player plays as the game's does: each frame's step starts the first scene asked for (none until frame
  * `blockedTo`: a talk holding the gate), and its draw advances the one playing by the frame's real seconds through
  * `advance` (which a stale film's run-out wraps), ending it at its length, drawing nothing, and telling onDone (the
  * story's, behind it); `unplaced` ends as skipped at its first advance. With `noExit` the scene has no exit door. The
  * renderer counts one frame a step, its calls and triangles that frame's number (and ten times it), and the herd packs
- * the number mod 7: `drawn` is every frame a film was drawn in, with what was counted in it.
+ * the number mod 7: `drawn` is every frame a film was drawn in, with what was counted in it. Its night keeps the Husks
+ * it was last told to stand (standAll): `started` says who stood as each film began.
  */
 function aStoryRun({ unplaced, blockedTo = 0, noExit = false }: { unplaced?: SceneId; blockedTo?: number; noExit?: boolean } = {}) {
   const world = createWorld(BENCH_SEED);
-  let tp: TimePoint = { day: 2, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 }, nextId = 1;
+  let tp: TimePoint = { day: 2, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 };
   const player = { x: 0, z: 6, yaw: 0, pitch: 0 };
   const exit = { setOpen: vi.fn() };
-  const husks: { id: number; x: number; z: number; heading: number }[] = [];
-  const hides: { id: number | null; t: number | null }[] = [];
+  type Stood = readonly { id: number; x: number; z: number; yaw: number }[];
+  let stood: Stood = [];
+  /** The page frame each standAll was asked in, with how many it stood. */
+  const stands: { frame: number; n: number }[] = [];
+  let frameNow = 0;
   const night = {
-    god: false, husks,
-    clear: vi.fn(() => void husks.splice(0)),
-    debugSpawn: vi.fn(() => void husks.push({ id: nextId++, x: 0, z: 0, heading: 0 })),
-    hideHusk: vi.fn((id: number | null) => void hides.push({ id, t: cutscene.sceneTime() })),
+    god: false, husks: [] as { id: number }[], clear: vi.fn(),
+    standAll: vi.fn((list: Stood) => {
+      stood = list;
+      stands.push({ frame: frameNow, n: list.length });
+    }),
+    get standingCount(): number {
+      return stood.length;
+    },
   };
   const heard: SceneId[] = [];
   const story = (id: SceneId): void => void heard.push(id);
@@ -443,17 +471,17 @@ function aStoryRun({ unplaced, blockedTo = 0, noExit = false }: { unplaced?: Sce
   const herd = { count: 0 };
   const scene = { getObjectByName: (name: string) => (name === 'exit' && !noExit ? exit : undefined), traverse: (): void => undefined };
   const game = {
-    world, run: { coreDoorOpen: false }, player, night, cutscene, view: { scene },
+    world, seed: BENCH_SEED, run: { coreDoorOpen: false }, player, night, cutscene, view: { scene },
     clock: { jumpTo: (to: TimePoint) => void (tp = to), timePoint: () => tp },
   } as unknown as Game;
-  type Started = { id: SceneId; site: SceneCall['site']; tp: TimePoint; player: typeof player; husks: { x: number; z: number; heading: number }[]; opened: number; frame: number };
+  type Started = { id: SceneId; site: SceneCall['site']; tp: TimePoint; player: typeof player; stood: Stood; opened: number; frame: number };
   const started: Started[] = [];
   const drawn: { frame: number; id: SceneId; t: number }[] = [];
   const frames = pageFrames((frame) => {
+    frameNow = frame;
     if (frame >= blockedTo && !cutscene.playing && cutscene.queue.length > 0) {
       const call = cutscene.queue.shift()!;
-      const held = husks.map(({ x, z, heading }) => ({ x, z, heading }));
-      started.push({ id: call.id, site: call.site, tp, player: { ...player }, husks: held, opened: exit.setOpen.mock.calls.length, frame });
+      started.push({ id: call.id, site: call.site, tp, player: { ...player }, stood, opened: exit.setOpen.mock.calls.length, frame });
       cutscene.playing = { id: call.id, t: 0 };
     }
     Object.assign(info.render, { calls: frame, triangles: frame * 10 });
@@ -462,17 +490,17 @@ function aStoryRun({ unplaced, blockedTo = 0, noExit = false }: { unplaced?: Sce
     info.render.frame++;
   });
   const stats = { renderer: { info } as unknown as Game['view']['renderer'], calls: [] as number[], tris: [] as number[], packed: [] as number[], herd, drawn: 0 };
-  return { game, frames, stats, story, heard, started, drawn, hides, exit, night, own };
+  return { game, frames, stats, story, heard, started, drawn, exit, night, own, stands };
 }
 
 /** Sets the story phase up and times its course through collectCourse, as runBench does: the timed intervals. */
 async function timeStory(r: ReturnType<typeof aStoryRun>, phase = storyPhase()): Promise<{ phase: Phase; intervals: number[] }> {
   await r.frames.until(Promise.resolve(phase.set(r.game)));
-  expect(phase.note!()).toBe('found=pending huskBurns=pending coreDoor=pending ending=pending');
+  expect(phase.note!()).toBe('found=pending gunTaken=pending coreDoor=pending ending=pending end8=pending');
   return { phase, intervals: await r.frames.until(collectCourse(phase.course!(r.game), r.stats)) };
 }
 
-test('collectCourse times every frame a film is drawn in and none between: the story\'s four, each from 0 to its end on real seconds', async () => {
+test('collectCourse times every frame a film is drawn in and none between: the story\'s five, each from 0 to its end on real seconds', async () => {
   const r = aStoryRun();
   const { phase, intervals } = await timeStory(r);
   expect(r.started.map((s) => s.id)).toEqual(FILMS);
@@ -493,41 +521,47 @@ test('collectCourse times every frame a film is drawn in and none between: the s
   }
   // The films' own account is the row's frames, exactly: the one count, collectCourse's.
   expect(phase.note!()).toBe(FILMS.map((id) => `${id}=end,${r.drawn.filter((d) => d.id === id).length}f,16.67ms`).join(' '));
-  expect(phase.verdict!()).toEqual({ line: `films ${phase.note!()}; ${STORY_LEAVES_OUT}`, voided: null });
+  expect(phase.verdict!()).toEqual({ line: `films ${phase.note!()}`, voided: null });
   expect(r.heard).toEqual([]); // the story never hears them end, so it plays nothing after them (filmScene's rule)
   expect(r.game.cutscene.onDone).toBe(r.story); // its hook put back
   expect(r.game.cutscene.advance).toBe(r.own); // and the player's advance never wrapped: no film went stale
 });
 
-test('the story phase stages each film where its beat plays it, on dev/shots\' sites: the burn with its Husk held in the fire, hidden at the flash', async () => {
+test("the story phase stages each film where its beat plays it: Found with its watchers, the gun at the box, the socket's spot, the ending on the twenty stood beyond the open door, ending 8's movie with them down", async () => {
   const r = aStoryRun();
   await timeStory(r);
   const { world, run } = r.game, walls = wallsAt(world, NIGHTFALL_AT, run);
-  const [found, burn, door, ending] = r.started;
-  expect(found.tp).toEqual({ day: 1, phase: 'day', t: CONFIG.FIRST_DAY_START }); // a New Game's start, by the hatch
-  expect(found.site).toBeUndefined();
-  expect(found.player).toEqual({ x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw, pitch: 0 });
-  for (const s of [burn, door, ending]) expect(s.tp, s.id).toEqual(NIGHTFALL_AT);
-  const stage = burnStage(walls);
-  expect(burn.site).toEqual({ trap: stage.trap, site: stage.trap }); // husk-burns' trap, on its first burn, the one that drops a core (fire.ts)
-  expect(burn.player).toEqual({ ...stage.eye, pitch: 0 }); // at the scene's eye behind it, as husk-burns stands
-  const facing = yawToward(stage.husk.x, stage.husk.z, stage.eye.x, stage.eye.z);
-  expect(burn.husks).toEqual([{ ...stage.husk, heading: facing }]); // one Husk, held in the fire facing the eye (shots' holdHusk)
-  // Hidden at the scene's first flash (burnHideAt), a frame late at most; shown again once the film is over, then cleared.
-  const flash = burnHideAt(sceneFor('huskBurns'));
-  expect(r.hides.map((h) => h.id)).toEqual([1, null]);
-  expect(r.hides[0].t).toBeGreaterThanOrEqual(flash);
-  expect(r.hides[0].t).toBeLessThan(flash + 1 / 60 + 1e-9);
-  expect(r.hides[1].t).toBeNull();
-  expect(door.husks).toEqual([]);
-  expect(r.night.clear).toHaveBeenCalledTimes(4); // each night film's set-up, and the burnt Husk after its film
-  expect(door.site).toEqual(partCSite('story-socket', world, walls, { ivo: 0, cache: 0 })); // story-socket's site (fire.ts's socketSite)
-  expect(door.player).toEqual({ ...door.site!.socket!, pitch: 0 });
-  expect(ending.site).toEqual(exitSites(world.exit)); // final.ts's own, with no walking column (STORY_LEAVES_OUT)
+  const [found, gun, door, ending, maker] = r.started;
+  const morning: TimePoint = { day: 1, phase: 'day', t: CONFIG.FIRST_DAY_START }; // a New Game's start
+  expect(found.tp).toEqual(morning);
+  expect(found.site).toEqual({ crowd: WATCHERS }); // opening.ts's cue: the watchers across the base
+  expect(found.player).toEqual({ x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw, pitch: 0 }); // by the hatch
+  expect(gun.tp).toEqual(morning);
+  expect(gun.site).toEqual({ box: boxSite().spot }); // gunBox.ts's cue: where the box is used
+  expect(gun.player).toEqual({ ...boxSite().spot, pitch: 0 });
+  for (const s of [door, ending, maker]) expect(s.tp, s.id).toEqual(NIGHTFALL_AT);
+  expect(door.site).toEqual({ socket: socketSite(world).spot }); // roots.ts's cue
+  expect(door.site).toEqual(partCSite('story-socket', world, walls, { ivo: 0, cache: 0 })); // which is story-socket's site
+  expect(door.player).toEqual({ ...socketSite(world).spot, pitch: 0 });
+  const layout = standLayout(world.exit, BENCH_SEED, ALL_HUSKS, []);
+  expect(ending.site).toEqual(exitSites(world.exit)); // exit.ts's cue
   expect(ending.player).toEqual({ ...cellCenter(world.exit.cell), yaw: exitSites(world.exit).exit!.yaw, pitch: 0 });
-  expect([burn.opened, door.opened, ending.opened]).toEqual([0, 0, 1]); // the door is down as the ending begins
+  expect(ending.stood).toEqual(layout.husks); // the twenty, as the beat's `husks` cue stands them with the scene
+  expect(ending.stood).toHaveLength(20);
+  expect(maker.site).toEqual({ ...exitSites(world.exit), crowd: [...MEMORY_PEOPLE] }); // story/movies: everyone out walks
+  expect(maker.player).toEqual({ ...layout.you, pitch: 0 }); // in the doorway, where the stand leaves you
+  expect([found.stood, gun.stood, door.stood, maker.stood]).toEqual([[], [], [], []]); // none stand for any other film: the twenty are down by ending 8
+  expect([found.opened, gun.opened, door.opened, ending.opened, maker.opened]).toEqual([0, 0, 0, 1, 2]); // the door is down as the ending begins, and said again for the movie
   expect(r.exit.setOpen).toHaveBeenCalledWith(1);
+  expect(r.night.clear).toHaveBeenCalledTimes(3); // each night film's set-up
   expect(r.game.night.god).toBe(true);
+  // the twenty are let go as ending 8's movie is set up, and it waits for them to be under before it plays: a figure
+  // sinks on the game's clock, which the film holds, so one let go as it starts would stand part-way down all through it
+  expect(r.stands.map((s) => s.n)).toEqual([0, 0, 0, 20, 0]);
+  const letGo = r.stands[4].frame;
+  expect(SUNK_MS).toBeGreaterThan(SINK_SECONDS * 1000);
+  expect(maker.frame - letGo).toBeGreaterThanOrEqual(Math.ceil((SUNK_MS + SETTLE_MS) / FRAME_MS)); // the sink, then the settle every film has
+  expect(ending.frame - r.stands[3].frame).toBeLessThan(Math.ceil(SUNK_MS / FRAME_MS)); // nothing to wait for when none is let go: the settle alone
 });
 
 test('I2: a film that throws voids the row with the reason, and the course goes on to its end: it never throws, so the earlier rows still print', async () => {
@@ -535,11 +569,11 @@ test('I2: a film that throws voids the row with the reason, and the course goes 
   try {
     const r = aStoryRun({ noExit: true });
     const { phase, intervals } = await timeStory(r); // resolves: collectCourse never hears a throw
-    expect(r.started.map((s) => s.id)).toEqual(['found', 'huskBurns', 'coreDoor']);
+    expect(r.started.map((s) => s.id)).toEqual(['found', 'gunTaken', 'coreDoor']);
     expect(intervals).toHaveLength(r.drawn.length);
-    expect(phase.note!()).toMatch(/^found=end,\d+f,16\.67ms huskBurns=end,\d+f,16\.67ms coreDoor=end,\d+f,16\.67ms ending=threw\(the exit door is not in the scene\),0f,0\.00ms$/);
-    expect(phase.verdict!().voided).toBe('ending threw: the exit door is not in the scene');
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(phase.note!()).toMatch(/^found=end,\d+f,16\.67ms gunTaken=end,\d+f,16\.67ms coreDoor=end,\d+f,16\.67ms ending=threw\(the exit door is not in the scene\),0f,0\.00ms end8=threw\(the exit door is not in the scene\),0f,0\.00ms$/);
+    expect(phase.verdict!().voided).toBe('ending threw: the exit door is not in the scene; end8 threw: the exit door is not in the scene'); // the two that need the door down
+    expect(warn).toHaveBeenCalledTimes(2);
     expect(r.game.cutscene.onDone).toBe(r.story); // never asked for, so nothing is left to play: the hooks come back
     expect(r.game.cutscene.advance).toBe(r.own);
   } finally {
@@ -562,12 +596,12 @@ test('collectCourse: a course that throws stops the frames and throws on, never 
 });
 
 test('a film that never starts goes stale: run out untimed in the frame it comes to play, the next plays clean behind it, and the hooks come back', async () => {
-  const r = aStoryRun({ blockedTo: Math.ceil(FILM_WAIT_MS / FRAME_MS) + 40 }); // the gate opens during the burn's settle
+  const r = aStoryRun({ blockedTo: Math.ceil(FILM_WAIT_MS / FRAME_MS) + 40 }); // the gate opens during the gun film's settle
   const { phase, intervals } = await timeStory(r);
-  expect(phase.note!()).toMatch(/^found=unstarted,0f,0\.00ms huskBurns=end,\d+f,16\.67ms coreDoor=end,\d+f,16\.67ms ending=end,\d+f,16\.67ms$/);
-  expect(r.started.map((s) => s.id)).toEqual(FILMS); // the found at last, ahead of the burn (the queue's order)...
+  expect(phase.note!()).toMatch(/^found=unstarted,0f,0\.00ms gunTaken=end,\d+f,16\.67ms coreDoor=end,\d+f,16\.67ms ending=end,\d+f,16\.67ms end8=end,\d+f,16\.67ms$/);
+  expect(r.started.map((s) => s.id)).toEqual(FILMS); // the found at last, ahead of the gun's film (the queue's order)...
   expect(r.drawn.filter((d) => d.id === 'found')).toEqual([]); // ...run to its end in one advance: never drawn, never timed
-  expect(r.started[1].frame).toBeGreaterThan(r.started[0].frame); // and the burn after it, from its own start
+  expect(r.started[1].frame).toBeGreaterThan(r.started[0].frame); // and the gun's film after it, from its own start
   expect(intervals).toHaveLength(r.drawn.length);
   expect(phase.verdict!().voided).toBe('found unstarted');
   expect(r.heard).toEqual([]);
@@ -575,20 +609,20 @@ test('a film that never starts goes stale: run out untimed in the frame it comes
   expect(r.game.cutscene.advance).toBe(r.own); // unwrapped once no stale film is left
 });
 
-test('a film that cannot be placed is noted skipped; with the gate never open all four go unstarted, still queued, and the hooks stay on them', async () => {
-  const r = aStoryRun({ unplaced: 'huskBurns' });
+test('a film that cannot be placed is noted skipped; with the gate never open all five go unstarted, still queued, and the hooks stay on them', async () => {
+  const r = aStoryRun({ unplaced: 'gunTaken' });
   const { phase } = await timeStory(r);
   expect(r.started.map((s) => s.id)).toEqual(FILMS);
-  expect(phase.note!().split(' ')[1]).toBe('huskBurns=skipped,0f,0.00ms');
-  expect(phase.verdict!().voided).toBe('huskBurns skipped');
+  expect(phase.note!().split(' ')[1]).toBe('gunTaken=skipped,0f,0.00ms');
+  expect(phase.verdict!().voided).toBe('gunTaken skipped');
   expect(r.game.cutscene.advance).toBe(r.own); // over at once, so never stale
   expect(r.heard).toEqual([]);
 
   const stuck = aStoryRun({ blockedTo: Infinity });
   const held = await timeStory(stuck);
   expect(held.phase.note!()).toBe(FILMS.map((id) => `${id}=unstarted,0f,0.00ms`).join(' '));
-  expect(held.phase.verdict!().voided).toBe('found unstarted; huskBurns unstarted; coreDoor unstarted; ending unstarted; still queued or playing: found, huskBurns, coreDoor, ending');
-  // still queued, so the story must not hear them end, nor the ending end the run: the hooks stay, on these four only
+  expect(held.phase.verdict!().voided).toBe('found unstarted; gunTaken unstarted; coreDoor unstarted; ending unstarted; end8 unstarted; still queued or playing: found, gunTaken, coreDoor, ending, end8');
+  // still queued, so the story must not hear them end, nor the ending end the run: the hooks stay, on these five only
   expect(stuck.game.cutscene.onDone).not.toBe(stuck.story);
   stuck.game.cutscene.onDone!('welcome', false, []);
   expect(stuck.heard).toEqual(['welcome']);
@@ -863,20 +897,20 @@ test('the night\'s own spawn is once a day: day 1 is spawned by maze-nightfall, 
   expect(new Set(game.night.husks.map((h) => `${h.x},${h.z}`)).size).toBe(18); // each on its own burrow, not at one
 });
 
-test('the bench reaches maze-night90 with six Husks out: maze-nightfall\'s 22, then dusk and day clear them, then maze-husks\'s six', () => {
+test('the bench reaches maze-night-own with six Husks out: maze-nightfall\'s 22, then dusk and day clear them, then maze-husks\'s six', () => {
   const game = aNightGame();
   expect(game.night.husks).toHaveLength(6);
   expect(new Set(game.night.husks.map((h) => `${h.x},${h.z}`)).size).toBe(1); // all six out of the one burrow nearest the player
 });
 
-test('maze-night90: the night\'s own spawn of a day not yet spawned (day 2), 18 Husks spread across their homes, then the rise and a half second', async () => {
+test('maze-night-own: the night\'s own spawn of a day not yet spawned (day 2), 18 Husks spread across their homes, then the rise and a half second', async () => {
   const game = aNightGame();
-  const phase = PHASES.find((p) => p.name === 'maze-night90')!;
+  const phase = PHASES.find((p) => p.name === 'maze-night-own')!;
   expect(phase.timedOnly).not.toBe(true);
   expect(phase.markMs).toBeUndefined();
   const spy = vi.spyOn(game.night, 'debugSpawn');
   const frames = framesOf(game, 5); // the game's update reaches the sync on the 5th frame
-  await mazeNight90Phase(frames.next).set(game);
+  await mazeNightOwnPhase(frames.next).set(game);
   expect(game.clock.jumpTo).toHaveBeenLastCalledWith({ day: 2, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 });
   expect(game.night.god).toBe(true);
   expect(spy).not.toHaveBeenCalled(); // never debug spawns at one burrow: the night's own spawn did it
@@ -889,9 +923,9 @@ test('maze-night90: the night\'s own spawn of a day not yet spawned (day 2), 18 
   expect(frames.elapsed() - frames.spawnedAt()!).toBeLessThan(CONFIG.HUSK.emerge * 1000 + 500 + 200); // and no more than a few frames beyond it
 });
 
-test('maze-night90: stands where maze-husks does, beside the burrow nearest the north gate, and says how many came out', async () => {
+test('maze-night-own: stands where maze-husks does, beside the burrow nearest the north gate, and says how many came out', async () => {
   const game = aNightGame();
-  const night90 = mazeNight90Phase(framesOf(game).next);
+  const night90 = mazeNightOwnPhase(framesOf(game).next);
   expect(night90.note?.()).toBe('husks=pending');
   await night90.set(game);
   const gate = cellCenter(cellIdx(MID, CONFIG.YARD_MIN - 1));
@@ -903,11 +937,11 @@ test('maze-night90: stands where maze-husks does, beside the burrow nearest the 
   expect(night90.note?.()).toBe('husks=18/20');
 });
 
-test('maze-night90: a night whose spawn did not come reports what it has, and never makes up the count with debug spawns', async () => {
+test('maze-night-own: a night whose spawn did not come reports what it has, and never makes up the count with debug spawns', async () => {
   const game = aNightGame();
   let now = 0;
   const spy = vi.spyOn(game.night, 'debugSpawn');
-  const phase = mazeNight90Phase(async () => (now += 16)); // frames pass, but the game's update (night.sync) does not run
+  const phase = mazeNightOwnPhase(async () => (now += 16)); // frames pass, but the game's update (night.sync) does not run
   await phase.set(game);
   expect(spy).not.toHaveBeenCalled();
   expect(game.night.husks).toHaveLength(6); // maze-husks's six, still out: the count is what it is
@@ -1012,7 +1046,7 @@ test('benchLines: a start that never settled says so, and a scene without frames
 });
 
 test('benchLines: each scene\'s row carries its triangles and its packed figures', () => {
-  const lines = benchLines({ ...aReport, phases: [aPhase('maze-night90')], checks: [{ ...aCheck, husks: 90, calls: { avg: 121, max: 125 }, triangles: { avg: 1_690_000, max: 1_700_000 }, packed: { avg: 41.5, max: 44 } }] });
+  const lines = benchLines({ ...aReport, phases: [aPhase('maze-night-own')], checks: [{ ...aCheck, husks: 90, calls: { avg: 121, max: 125 }, triangles: { avg: 1_690_000, max: 1_700_000 }, packed: { avg: 41.5, max: 44 } }] });
   expect(lines.at(-1)).toContain('90 husks');
   expect(lines.at(-1)).toContain('tris 1690000 avg 1700000 max');
   expect(lines.at(-1)).toContain('packed 41.5 avg 44 max');
@@ -1034,7 +1068,7 @@ function aPage(): { doc: Pick<Document, 'createElement' | 'body'>; made: { tagNa
 
 test('showResult: the rows go into one <pre> on the page, as text, for a device run read without DevTools', () => {
   const { doc, made, appended } = aPage();
-  const lines = benchLines({ ...aReport, phases: [aPhase('base-noon'), aPhase('maze-night90')], checks: [aCheck, { ...aCheck, husks: 90 }] });
+  const lines = benchLines({ ...aReport, phases: [aPhase('base-noon'), aPhase('maze-night-own')], checks: [aCheck, { ...aCheck, husks: 90 }] });
   showResult(doc, lines);
   expect(made).toHaveLength(1);
   expect(made[0].tagName).toBe('PRE');
@@ -1046,7 +1080,7 @@ test('showResult: the rows go into one <pre> on the page, as text, for a device 
 
 test('benchLines (I1): a void scene says VOID and why on its own row, after its fps, and a verdict line goes on a row under it, page and all', () => {
   const story = { ...aPhase('story'), line: 'films trailer=end,575f,21.30ms coreDoor=unstarted,0f,0.00ms', voided: 'coreDoor unstarted' };
-  const lines = benchLines({ ...aReport, phases: [aPhase('maze-night90'), story], checks: [aCheck, aCheck] });
+  const lines = benchLines({ ...aReport, phases: [aPhase('maze-night-own'), story], checks: [aCheck, aCheck] });
   expect(lines).toHaveLength(5);
   expect(lines[2]).not.toContain('VOID');
   expect(lines[3]).toMatch(/^low {5}story {12}/);
@@ -1079,4 +1113,331 @@ test('the BENCH line carries the rows (`lines`) for bench.sh to print, which for
   const sh = readFileSync(new URL('../../scripts/bench.sh', import.meta.url), 'utf8');
   expect(sh).toContain('r.lines');
   expect(sh).not.toContain('padStart');
+});
+
+// --- The redesign's sights: maze-glow, burrow, exit-stand ---------------------------------------------------------------
+
+test("glowNight: the first night the seed's roots glow, as core/glow has it; the bench's seed glows first on day 5, from 18 s", () => {
+  const glow = glowNight(BENCH_SEED);
+  expect(glow).toEqual({ day: 5, start: 18 });
+  for (let day = 1; day < glow!.day; day++) expect(glowStart(BENCH_SEED, day), `day ${day}`).toBeNull();
+  expect(glowStart(BENCH_SEED, glow!.day)).toBe(glow!.start);
+  expect(glowLevel(BENCH_SEED, { day: glow!.day, phase: 'night', t: glow!.start + GLOW.fadeIn })).toBe(1);
+  expect(glowNight(BENCH_SEED, glow!.day - 1)).toBeNull(); // none in the days it was given: never a made-up one
+  expect(GLOW_DAYS).toBeGreaterThanOrEqual(glow!.day);
+});
+
+/** aNightGame with a clock that runs: each frame is 16 ms of the night, and the game's update (night.sync) runs on it. */
+const runningFrames = (game: Game): { next: () => Promise<number>; elapsed: () => number } => {
+  let now = 0;
+  return {
+    next: async () => {
+      now += 16;
+      const tp = game.clock.timePoint();
+      game.clock.jumpTo({ ...tp, t: tp.t + 0.016 });
+      game.night.sync(game.clock.timePoint());
+      return now;
+    },
+    elapsed: () => now,
+  };
+};
+
+test("maze-glow: maze-night-own's night on the glow's day, the night's own Husks out, the clock left so the glow starts GLOW_IN_MS into the timed window", async () => {
+  const game = Object.assign(aNightGame(), { seed: BENCH_SEED });
+  const jumps = vi.mocked(game.clock.jumpTo);
+  jumps.mockClear();
+  const spy = vi.spyOn(game.night, 'debugSpawn');
+  const frames = runningFrames(game);
+  const phase = mazeGlowPhase(frames.next);
+  expect(phase.name).toBe('maze-glow');
+  expect(phase.timedOnly).not.toBe(true);
+  expect(phase.markMs).toBeUndefined(); // the glow's first frame is never a by-design one
+  expect(phase.note?.()).toBe('husks=pending glow=none');
+  await phase.set(game);
+  const lead = (SETTLE_MS + GLOW_IN_MS) / 1000;
+  // it jumps to the glow's day, the rise's two seconds before the settle
+  expect(jumps.mock.calls[0][0]).toEqual({ day: 5, phase: 'night', t: 18 - lead - CONFIG.HUSK.emerge });
+  expect(jumps.mock.calls[0][0].t).toBeGreaterThanOrEqual(CONFIG.NIGHTS.riseAt); // late enough for the night's own to rise
+  expect(game.night.god).toBe(true);
+  expect(spy).not.toHaveBeenCalled();
+  expect(game.night.husks).toHaveLength(18); // the night's own, on their homes
+  expect(new Set(game.night.husks.map((h) => `${h.x},${h.z}`)).size).toBe(18);
+  // the clock is left `lead` s short of the glow, to a frame: the settle ends GLOW_IN_MS before it starts
+  const left = 18 - game.clock.timePoint().t;
+  expect(left).toBeLessThanOrEqual(lead);
+  expect(left).toBeGreaterThan(lead - 0.05);
+  expect(glowLevel(BENCH_SEED, { ...game.clock.timePoint(), t: game.clock.timePoint().t + SETTLE_MS / 1000 })).toBe(0); // dark as the window opens
+  expect(glowLevel(BENCH_SEED, { ...game.clock.timePoint(), t: game.clock.timePoint().t + (SETTLE_MS + PHASE_MS) / 1000 })).toBe(1); // full at its end
+  expect(frames.elapsed()).toBeGreaterThanOrEqual(CONFIG.HUSK.emerge * 1000 - 50); // they have stood by then
+  // from maze-husks' stand, as maze-night-own
+  const gate = cellCenter(cellIdx(MID, CONFIG.YARD_MIN - 1));
+  const far = (c: number): number => Math.hypot(cellCenter(c).x - gate.x, cellCenter(c).z - gate.z);
+  const burrow = game.world.burrows.reduce((a, b) => (far(b) < far(a) ? b : a));
+  expect(Math.hypot(game.player.x - cellCenter(burrow).x, game.player.z - cellCenter(burrow).z)).toBeLessThanOrEqual(CONFIG.CELL);
+  expect(phase.note?.()).toBe('husks=18/20 glow=day5@18s');
+  expect(phase.verdict?.()).toEqual({ line: "the glow of day 5's night, from 1000 ms into the window; Husks out 18/20", voided: null });
+});
+
+test('maze-glow: a clock that does not run is not waited on for ever, and the row says what it has', async () => {
+  const game = Object.assign(aNightGame(), { seed: BENCH_SEED });
+  let now = 0, calls = 0;
+  const phase = mazeGlowPhase(async () => (calls++, (now += 16))); // frames pass, but neither the clock nor the game's update runs
+  await phase.set(game);
+  expect(calls).toBeLessThan(400); // no longer than the clock would have taken
+  expect(phase.note?.()).toBe('husks=0/20 glow=day5@18s'); // maze-husks' six debug Husks are not the night's own
+});
+
+/**
+ * A stand-in run for the way down: the story's flags, a player, and a step that hears the `goDown` use as the burrow's
+ * beat does (at the mouth, with Pell's memory, the way down places the player at burrowStart). `seen` is what the step saw.
+ */
+function aBurrowGame(takes = true): { game: Game; next: () => Promise<number>; flags: Record<string, number>; seen: { flags?: Record<string, number>; at?: { x: number; z: number }; book?: string | null; uses: unknown[] }; frames: () => number } {
+  const world = createWorld(BENCH_SEED);
+  const flags: Record<string, number> = { 'm.trailer': 1, 'm.night1': 1 };
+  const player = { x: 0, z: 6, yaw: 0, pitch: 0 };
+  const seen: { flags?: Record<string, number>; at?: { x: number; z: number }; book?: string | null; uses: unknown[] } = { uses: [] };
+  let pending = false, now = 0, frames = 0;
+  let tp: TimePoint = { day: 3, phase: 'day', t: 10 };
+  const game = {
+    world, player, people: { story: { flags } }, night: { lanternOn: false },
+    clock: { jumpTo: vi.fn((to: TimePoint) => void (tp = to)), timePoint: () => tp },
+    storySystem: { use: (t: unknown) => (seen.uses.push(t), (pending = true)) },
+  } as unknown as Game;
+  const next = async (): Promise<number> => {
+    frames++;
+    if (pending) {
+      pending = false;
+      seen.flags = { ...flags };
+      seen.at = { x: player.x, z: player.z };
+      seen.book = (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage?.getItem(ENDINGS_KEY) ?? null;
+      const mouth = mouthAt(world);
+      if (takes && Object.hasOwn(flags, 'm.mempell') && Math.hypot(player.x - mouth.x, player.z - mouth.z) <= DOWN_REACH) Object.assign(player, burrowStart());
+    }
+    return (now += 16);
+  };
+  return { game, next, flags, seen, frames: () => frames };
+}
+/** A storage of one map, for the book the way down writes and puts back. */
+const aStore = (from: Record<string, string> = {}): { kv: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>; all: Map<string, string> } => {
+  const all = new Map(Object.entries(from));
+  return { kv: { getItem: (k) => all.get(k) ?? null, setItem: (k, v) => void all.set(k, v), removeItem: (k) => void all.delete(k) }, all };
+};
+
+test("goBelow: stood at the mouth with what opens it, the beat's own use, and once below the flags and the stored book are as they were", async () => {
+  const store = aStore();
+  vi.stubGlobal('localStorage', store.kv);
+  const { game, next, flags, seen } = aBurrowGame();
+  await goBelow(game, next);
+  expect(seen.uses).toEqual([{ kind: 'story', use: 'goDown', prompt: '', verb: '' }]);
+  expect(seen.at).toEqual({ x: mouthAt(game.world).x, z: mouthAt(game.world).z }); // the use is made at the mouth
+  expect(seen.flags).toEqual({ 'm.trailer': 1, 'm.night1': 1, 'm.mempell': 3, 'pell.way': 3 }); // Pell remembers, her way already told (no toast)
+  expect(JSON.parse(seen.book!)).toEqual({ 13: { firstDay: 1, times: 1 } }); // ending 13 in the browser's book as the step reads it
+  expect(isBelow(game.player.x, game.player.z)).toBe(true);
+  expect({ x: game.player.x, z: game.player.z }).toEqual({ x: burrowStart().x, z: burrowStart().z });
+  expect(flags).toEqual({ 'm.trailer': 1, 'm.night1': 1 }); // put back
+  expect(store.all.has(ENDINGS_KEY)).toBe(false); // and the stored book with them: there was none
+});
+
+test('goBelow: a book and flags already there are left as they were; with no storage it still makes the use', async () => {
+  const had = JSON.stringify({ 2: { firstDay: 4, times: 2 } });
+  const store = aStore({ [ENDINGS_KEY]: had });
+  vi.stubGlobal('localStorage', store.kv);
+  const a = aBurrowGame();
+  Object.assign(a.flags, { 'm.mempell': 2 });
+  await goBelow(a.game, a.next);
+  expect(JSON.parse(a.seen.book!)).toEqual({ 2: { firstDay: 4, times: 2 }, 13: { firstDay: 1, times: 1 } }); // merged, never wiped
+  expect(store.all.get(ENDINGS_KEY)).toBe(had);
+  expect(a.flags).toEqual({ 'm.trailer': 1, 'm.night1': 1, 'm.mempell': 2 }); // her memory's own day kept, the way's flag gone again
+  expect(a.seen.flags!['m.mempell']).toBe(2);
+  vi.stubGlobal('localStorage', undefined);
+  const b = aBurrowGame();
+  await goBelow(b.game, b.next);
+  expect(b.seen.uses).toHaveLength(1);
+  expect(isBelow(b.game.player.x, b.game.player.z)).toBe(true);
+});
+
+test('goBelow: a way down not taken throws after DOWN_FRAMES frames, the flags and the stored book put back all the same', async () => {
+  const store = aStore();
+  vi.stubGlobal('localStorage', store.kv);
+  const { game, next, flags, frames } = aBurrowGame(false);
+  await expect(goBelow(game, next)).rejects.toThrow('the way down into the roots was not taken');
+  expect(frames()).toBe(1 + DOWN_FRAMES);
+  expect(flags).toEqual({ 'm.trailer': 1, 'm.night1': 1 });
+  expect(store.all.has(ENDINGS_KEY)).toBe(false);
+  expect(isBelow(game.player.x, game.player.z)).toBe(false);
+});
+
+test("goBelow tells the running session of the book it writes: a session that reads its book from memory (GM-4) takes the way down", async () => {
+  // The page as main.ts sets it up: the session's book loaded once from storage, answering from memory in play, and
+  // refreshed when the window hears a `storage` event (game/endingsSession followStorage). A write this page makes
+  // itself raises none, so the dev page has to say so, or the beat never sees ending 13 and the way down is not taken:
+  // every below-roots view of dev/shots was skipped, and the bench's burrow scene with them.
+  const store = aStore();
+  vi.stubGlobal('localStorage', store.kv);
+  const page = new EventTarget();
+  vi.stubGlobal('dispatchEvent', (e: Event) => page.dispatchEvent(e));
+  const book = sessionBook(store.kv);
+  let heard = 0;
+  followStorage(book, { addEventListener: (type, fn) => page.addEventListener(type, (e) => (heard++, fn(e as unknown as { key: string | null }))) });
+  expect(book.get()).toEqual({});
+  const { game, next, flags, seen } = aBurrowGame();
+  // The step takes the way down only on the session's own book, as the story's context reads it (main.ts `book.get()`).
+  const step = async (): Promise<number> => {
+    const before = { x: game.player.x, z: game.player.z };
+    const t = await next();
+    if (isBelow(game.player.x, game.player.z) && !(13 in book.get())) Object.assign(game.player, before);
+    return t;
+  };
+  await goBelow(game, step);
+  expect(heard).toBe(1);
+  expect(book.get()).toEqual({ 13: { firstDay: 1, times: 1 } });
+  expect(isBelow(game.player.x, game.player.z)).toBe(true);
+  expect(seen.uses).toHaveLength(1);
+  // Storage and the flags are put back as before; the session keeps what it heard (it forgets nothing).
+  expect(flags).toEqual({ 'm.trailer': 1, 'm.night1': 1 });
+  expect(store.all.has(ENDINGS_KEY)).toBe(false);
+  expect(13 in book.get()).toBe(true);
+  // Where the page has no events (Node, with no window), the way down is made all the same.
+  vi.stubGlobal('dispatchEvent', undefined);
+  const plain = aBurrowGame();
+  await goBelow(plain.game, plain.next);
+  expect(isBelow(plain.game.player.x, plain.game.player.z)).toBe(true);
+});
+
+test("burrow: below at noon, the lantern lit, at the heart's stand out of every sleeper's reach, a full turn; a way down not taken is VOID", async () => {
+  const stand = heartStand(), heart = heartSpot();
+  expect(stand).toEqual({ x: heart.x, z: heart.z + HEART_BACK, yaw: 0 }); // before it on the way in: the heart faces north
+  expect(isBelow(stand.x, stand.z)).toBe(true);
+  const reach = stirRadius({ x: stand.x, z: stand.z, crouched: false, sprinting: false, lantern: true });
+  for (const s of sleeperSpots()) expect(Math.hypot(s.x - stand.x, s.z - stand.z)).toBeGreaterThan(reach); // no sleeper wakes under the scene (ending 10)
+  const { game, next } = aBurrowGame();
+  const phase = burrowPhase(next);
+  expect(phase.name).toBe('burrow');
+  expect(phase.note?.()).toBe('below=pending');
+  await phase.set(game);
+  expect(game.clock.jumpTo).toHaveBeenCalledWith({ day: 1, phase: 'day', t: CONFIG.DAY / 2 });
+  expect(game.player).toMatchObject({ ...stand, pitch: 0 });
+  expect(game.night.lanternOn).toBe(true);
+  expect(phase.note?.()).toBe('below=yes');
+  expect(phase.verdict?.()).toEqual({ line: 'below the roots at noon, the lantern lit, 3 m before the heart: a full turn', voided: null });
+  phase.each!(game, 0.5);
+  expect(game.player.yaw).toBeCloseTo(Math.PI, 9);
+  phase.each!(game, 1);
+  expect(game.player.yaw).toBeCloseTo(2 * Math.PI, 9);
+  // not taken: the row is void, and says why
+  const not = aBurrowGame(false), failed = burrowPhase(not.next);
+  await failed.set(not.game);
+  expect(not.game.night.lanternOn).toBe(false);
+  expect(failed.verdict?.().voided).toBe('not below the roots: the way down into the roots was not taken');
+});
+
+test("exit-stand: the night's Husks cleared, the twenty stood on their arcs beyond the door, the player in the doorway, the look swinging across them", async () => {
+  const door = { setOpen: vi.fn() };
+  const stage = vi.fn();
+  const game = Object.assign(aNightGame(), { seed: BENCH_SEED, peopleSystem: { stage }, view: { scene: { getObjectByName: (name: string) => (name === 'exit' ? door : undefined) } } }) as unknown as ReturnType<typeof aNightGame>;
+  expect(game.night.husks).toHaveLength(6); // maze-husks' six, as a film that failed might leave Husks out
+  const phase = exitStandPhase(framesOf(game).next);
+  expect(phase.name).toBe('exit-stand');
+  expect(phase.note?.()).toBe('standing=pending walking=0');
+  await phase.set(game);
+  const layout = standLayout(game.world.exit, BENCH_SEED, ALL_HUSKS, MEMORY_PEOPLE);
+  expect(layout.husks).toEqual(standLayout(game.world.exit, BENCH_SEED, ALL_HUSKS, []).husks); // the same twenty places, whoever stands behind you
+  expect(game.clock.jumpTo).toHaveBeenLastCalledWith({ day: 1, phase: 'night', t: CONFIG.NIGHTS.riseAt + 1 });
+  expect(door.setOpen).toHaveBeenCalledWith(1);
+  expect(game.night.husks).toHaveLength(0);
+  expect(game.night.standingCount).toBe(20);
+  expect(game.player).toMatchObject({ x: layout.you.x, z: layout.you.z, yaw: layout.you.yaw, pitch: 0 });
+  expect(phase.note?.()).toBe('standing=20/20 walking=19');
+  expect(phase.verdict?.()).toEqual({ line: `the twenty stood beyond the open door, in the ending's light; ${STAND_CROWD}`, voided: null });
+  // the look: out along the door's axis, to STAND_LOOK either side and back, which takes in both arcs' ends
+  phase.each!(game, 0);
+  expect(game.player.yaw).toBeCloseTo(layout.you.yaw, 9);
+  phase.each!(game, 0.25);
+  expect(game.player.yaw).toBeCloseTo(layout.you.yaw + STAND_LOOK, 9);
+  phase.each!(game, 0.75);
+  expect(game.player.yaw).toBeCloseTo(layout.you.yaw - STAND_LOOK, 9);
+  expect(STAND_LOOK).toBeGreaterThanOrEqual(STAND.step * 5); // the back arc's last Husk, 5 steps off the axis
+  // every one of the twenty is out past the door's line, on the landing
+  const exit = exitSites(game.world.exit).exit!, out = { x: Math.sin(exit.yaw), z: -Math.cos(exit.yaw) };
+  for (const h of layout.husks) {
+    const along = (h.x - exit.x) * out.x + (h.z - exit.z) * out.z;
+    expect(along).toBeGreaterThan(0);
+    expect(along).toBeLessThan(STAND.landing);
+  }
+});
+
+test('exit-stand: everyone with a memory walks out on their own way, staged once as a scene stages its actors, their poses written each frame and never remade', async () => {
+  const stage = vi.fn();
+  const game = Object.assign(aNightGame(), { seed: BENCH_SEED, peopleSystem: { stage }, view: { scene: { getObjectByName: () => undefined } } }) as unknown as ReturnType<typeof aNightGame>;
+  const phase = exitStandPhase(framesOf(game).next);
+  await phase.set(game);
+  expect(stage).toHaveBeenCalledTimes(1);
+  const [layer, poses] = stage.mock.calls[0] as [string, { id: string; x: number; z: number; yaw: number; motion: string }[]];
+  expect(layer).toBe('scene');
+  expect(poses.map((q) => q.id)).toEqual([...MEMORY_PEOPLE]); // the nineteen, in the block's order
+  expect(poses.every((q) => q.motion === 'walk')).toBe(true);
+  expect(CROWD_SPEED).toBe(ACTOR_SPEED);
+  const layout = standLayout(game.world.exit, BENCH_SEED, ALL_HUSKS, MEMORY_PEOPLE);
+  const wayOf = (k: number): number[] => walkOutRoute(game.world.exit, layout.people[k]).flatMap((q) => [q.x, q.z]);
+  const at = (k: number, d: number): { x: number; z: number; yaw: number } => alongWay(wayOf(k), d, { x: 0, z: 0, yaw: 0 });
+  // as the window opens: the last of the block still in their place, each one before them CROWD_GAP m further on their own way
+  const last = poses.length - 1;
+  expect({ x: poses[last].x, z: poses[last].z }).toEqual({ x: layout.people[last].x, z: layout.people[last].z });
+  for (const [k, q] of poses.entries()) expect({ x: q.x, z: q.z, yaw: q.yaw }, q.id).toEqual(at(k, (last - k) * CROWD_GAP));
+  // nobody inside anybody: every two of them are at least half a metre apart
+  const apart = (): number => Math.min(...poses.flatMap((a, i) => poses.slice(i + 1).map((b) => Math.hypot(a.x - b.x, a.z - b.z))));
+  expect(apart()).toBeGreaterThan(0.5);
+  // each frame the same poses are written in place: PHASE_MS of walking across the window, at a walk
+  const before = [...poses], moved = poses.map((q) => ({ x: q.x, z: q.z }));
+  phase.each!(game, 1);
+  expect(stage).toHaveBeenCalledTimes(1); // never staged again
+  for (const [k, q] of poses.entries()) {
+    expect(q).toBe(before[k]);
+    expect({ x: q.x, z: q.z, yaw: q.yaw }, q.id).toEqual(at(k, (last - k) * CROWD_GAP + (PHASE_MS * CROWD_SPEED) / 1000));
+  }
+  expect(poses.filter((q, k) => Math.hypot(q.x - moved[k].x, q.z - moved[k].z) > 1).length).toBe(poses.length); // all of them walked
+  expect(apart()).toBeGreaterThan(0.5);
+  // and they are out past the door by then, on the grass: at least half of them beyond its line
+  const exit = exitSites(game.world.exit).exit!, out = { x: Math.sin(exit.yaw), z: -Math.cos(exit.yaw) };
+  expect(poses.filter((q) => (q.x - exit.x) * out.x + (q.z - exit.z) * out.z > 0).length).toBeGreaterThan(poses.length / 2);
+});
+
+test('exit-stand: figures the pool has not back yet (a film let them go, and they are still sinking) stand as soon as it has, asked again each frame', async () => {
+  const game = Object.assign(aNightGame(), { seed: BENCH_SEED, peopleSystem: { stage: vi.fn() }, view: { scene: { getObjectByName: () => undefined } } }) as unknown as ReturnType<typeof aNightGame>;
+  const real = game.night.standAll.bind(game.night);
+  let asked = 0;
+  const all = vi.spyOn(game.night, 'standAll').mockImplementation((list) => real(++asked < 5 ? list.slice(0, 2) : list)); // two figures free until the fifth ask
+  const frames = framesOf(game), phase = exitStandPhase(frames.next);
+  await phase.set(game);
+  expect(all).toHaveBeenCalledTimes(5);
+  expect(game.night.standingCount).toBe(20);
+  expect(phase.note?.()).toBe('standing=20/20 walking=19');
+  expect(phase.verdict?.().voided).toBeNull();
+  expect(frames.elapsed()).toBeLessThan(SUNK_MS); // it stops asking as soon as they stand
+});
+
+test('alongWay: metres along a polyline, facing along the leg it is on, held at the end; it writes the object it is given', () => {
+  const way = [0, 0, 0, -4, 3, -4]; // 4 m north, then 3 m east
+  const out = { x: 9, z: 9, yaw: 9 };
+  expect(alongWay(way, 0, out)).toBe(out);
+  expect(out).toEqual({ x: 0, z: 0, yaw: 0 }); // north is yaw 0
+  expect(alongWay(way, 1, out)).toEqual({ x: 0, z: -1, yaw: 0 });
+  expect(alongWay(way, 4, out)).toEqual({ x: 0, z: -4, yaw: 0 }); // the corner belongs to the leg that reaches it
+  const east = alongWay(way, 5.5, out);
+  expect(east.x).toBeCloseTo(1.5, 9);
+  expect(east.z).toBe(-4);
+  expect(east.yaw).toBeCloseTo(Math.PI / 2, 9);
+  expect(alongWay(way, 99, out)).toMatchObject({ x: 3, z: -4 }); // held at the end
+  expect(alongWay(way, -2, out)).toEqual({ x: 0, z: 0, yaw: 0 }); // never before the start
+  expect(alongWay([2, 5], 3, out)).toMatchObject({ x: 2, z: 5 }); // one point: there
+});
+
+test('exit-stand: fewer than twenty stood is VOID, never read as the stand', async () => {
+  const game = Object.assign(aNightGame(), { seed: BENCH_SEED, peopleSystem: { stage: vi.fn() }, view: { scene: { getObjectByName: () => undefined } } }) as unknown as ReturnType<typeof aNightGame>;
+  vi.spyOn(game.night, 'standAll').mockImplementation(() => undefined); // nothing stands
+  const phase = exitStandPhase(framesOf(game).next);
+  await phase.set(game); // no door in the scene: said nowhere, the ending's film put it down or its own row says it failed
+  expect(phase.note?.()).toBe('standing=0/20 walking=19');
+  expect(phase.verdict?.().voided).toBe('standing 0/20');
+  expect(vi.mocked(game.night.standAll).mock.calls.length).toBeGreaterThan(SUNK_MS / 16 - 2); // asked each frame for as long as a sink takes, then given up
 });

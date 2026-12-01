@@ -656,7 +656,7 @@ describe('Pell\'s board', () => {
     rig.talking = 'pell';
     expect(rig.step(board)).toEqual([]);
     rig.talking = null;
-    expect(rig.step({ kind: 'talkClosed', npc: 'pell' })).toEqual([{ kind: 'board' }]);
+    expect(rig.step({ kind: 'talkClosed', npc: 'pell', scene: false })).toEqual([{ kind: 'board' }]);
 
     const late = new Rig().done('trailer', 'arrival', 'place', 'test').at(T.day + 2, 'day', 100);
     late.moveTo(CHART_BOARD.x + reach + 5, CHART_BOARD.z).step(board);

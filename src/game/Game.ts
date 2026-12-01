@@ -15,7 +15,7 @@ import { createWorld, type World } from '../core/world';
 import type { NpcId } from '../people/cast';
 import { killNpc } from '../people/lives';
 import { placeSpot, type Spot } from '../people/places';
-import { huskIdsOut } from '../people/husks';
+import { huskIdsOut, type HuskOwner } from '../people/husks';
 import { becomeRunner, copyRunner, grantForecast, hasMap, runnerStatusOn, type RunnerSave } from '../people/runner';
 import { livePeople, snapshotPeople, type PeopleState } from '../people/state';
 import { knownByName } from '../ui/nameTags';
@@ -39,14 +39,14 @@ import { isBelow } from '../story/burrow';
 import { endingTitle, type EndingNo } from '../story/endings';
 import { catchEnding } from '../story/husks';
 import { aimAt, aimRay, GUN_RECOIL } from '../story/gun';
-import { remembers, type MissionId } from '../story/ids';
+import { remembers, type PinId } from '../story/ids';
 import { catchSite, movieOf, movieSite, playsMovie } from '../story/movies';
 import { rootBreakables } from '../story/rootWalls';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { BoxKeypad } from '../ui/boxKeypad';
 import { boardLines } from '../ui/chartBoard';
 import { debugRequested } from '../ui/controls';
-import { endingCardView } from '../ui/endingView';
+import { reloadCard } from '../ui/endingView';
 import { gunView } from '../ui/gunHud';
 import { CutsceneOverlay, letterboxPx, type OverlayFrame } from '../ui/cutscene';
 import { DebugOverlay, FrameStats } from '../ui/debug';
@@ -144,6 +144,8 @@ export interface GameHooks {
   onEnding(n: EndingNo, day: number): boolean;
   /** The browser's endings book as it stands: the journal's Endings tab. */
   book(): EndingsBook;
+  /** `who`'s Husk was shot at the exit: the session keeps it in the endings book, so the People tab can show what it held. */
+  onFreed?(who: HuskOwner): void;
 }
 
 export interface GameOptions {
@@ -352,6 +354,11 @@ export class Game {
   private owed: (() => void) | null = null;
   /** The bedroll's fade is up and its sleep has not come yet: an ending reached now wins over the sleep (mayBegin). */
   private asleep = false;
+  /**
+   * The story has stood its Husks (the `husks` cue: the exit's twenty, the stolen gun's one), and the run ends at that
+   * stand: true from the cue on, through the ones shot down, the last lines and the wait before the ending (RN-6).
+   */
+  private stoodUp = false;
   /** An ending's movie is over and its black is up, the ending itself still to come (blackAfter): update's next frame does it, paused or not. */
   private movieBlack = false;
 
@@ -514,12 +521,18 @@ export class Game {
         names: this.namePrompt(), touch: () => this.control.touch,
         endRun: (n, e) => this.endRun(n, e), rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
         book: () => opts.hooks.book(), reachEnding: (n, site) => this.reachEnding(n, site),
+        // A Husk shot at the exit: the session's book hears whose it was, and the journal is handed the book as it now stands.
+        freed: (who) => {
+          opts.hooks.onFreed?.(who);
+          this.ui.journal.setEndings(opts.hooks.book());
+        },
         // Stage 6: a root wall set alight (the breaks are built below, before the first step), the exit's twenty stood
         // and sunk, and the short cut to black over a person shot.
         ignite: (id) => this.breaks.ignite(id, false),
         husks: (list) => {
           this.night.clear();
           this.night.standAll(list);
+          this.stoodUp = list.length > 0;
         },
         huskDown: (id) => this.night.stand(id, null),
         cut: () => void this.ui.blackout.start(CUT_FADE, () => {}, null),
@@ -529,10 +542,13 @@ export class Game {
       }, this.story);
       this.systems.push(this.storySystem);
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
+      // It draws the night's Husks, and the exit's stand clears those and stands its own (NightFlow.standAll), which the
+      // glow cannot draw: so, as while a scene films, none shows from the stand's cue to the run's end, whether or not
+      // one of them still stands (RN-6).
       this.systems.push(new GlowFlow({
         seed: this.seed, timePoint: () => this.clock.timePoint(), husks: () => this.night.husks, layer: glowLayer, ivy: this.maze.ivy,
         eye: () => this.view.camera.position, ui: this.ui, audio: this.audio, hasMap: () => hasMap(this.runner), seconds: () => this.viewSeconds,
-        filming: () => this.cutscene.filming(),
+        filming: () => this.cutscene.filming() || this.stoodUp,
       }));
       // Breaking things (spec 11.1), after the story: its pieces, chips and fire are in the scene for the last compile.
       this.breaks = new BreakSystem({
@@ -546,7 +562,7 @@ export class Game {
       this.systems.push(this.breaks);
       // The mission board's pins, and the Missions tab's, go to the story block; its Close button takes the mouse back
       // in that click (a refusal lands on "Click to resume", as a lost lock does). E and Esc are update's.
-      const pin = (id: MissionId): void => this.storySystem.pin(id);
+      const pin = (id: PinId): void => this.storySystem.pin(id);
       this.ui.missionBoard.onPin = pin;
       this.ui.journal.onPin = pin;
       this.ui.missionBoard.onClose = () => this.control.requestLock();
@@ -561,9 +577,11 @@ export class Game {
       this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
       journal.setEndings(opts.hooks.book());
       if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload));
-      // The first time an ordinary ending is reached, its full card over the black; the run is held until it goes.
-      const ending = opts.reload?.ending;
-      if (ending?.first) this.ui.endingCard.show(endingCardView(ending), () => this.control.requestLock());
+      // An ordinary ending's card over the black, the full one the first time and the short one after (spec 10.1: "the
+      // title, one line, and how play goes on"); the run is held until it goes, and its button takes the mouse back
+      // (the session asks for no lock under it: reloadCard).
+      const card = reloadCard(opts.reload?.ending);
+      if (card) this.ui.endingCard.show(card, () => this.control.requestLock());
       this.warnIfRefused(stored); // blocked storage refuses even the start save: say so from the first frame
       // ---- stage 9: the truck, the last system, in the scene (her posts hidden) for the last compile ----
       // She rams through the breaks, lures through the night, and her gate trap's death is a catch: ending 10 (spec 11.2).
@@ -778,8 +796,9 @@ export class Game {
     const input = this.input.poll(); // polled while paused too, so nothing queues up for the resume
     this.frameInput = input;
     if (this.opts.settings.invertY) input.lookDY = -input.lookDY;
-    // E or Esc (Use or Pause in touch mode) puts the mission board away, as Done and M end the map pen, and takes the
-    // mouse back: the board holds the run, so this is heard paused, and the press goes no further.
+    // E or Esc puts the mission board away, as Done and M end the map pen, and takes the mouse back: the board holds the
+    // run, so this is heard paused, and the press goes no further. In touch mode Pause does it: it is the one control
+    // left up under the board (controlsShown's 'board' set; Use is away), beside its own Close and a tap off the sheet.
     if (this.ui.missionBoard.isOpen && (input.interact || input.pause)) {
       this.ui.missionBoard.close();
       this.control.requestLock();
@@ -980,15 +999,16 @@ export class Game {
   /**
    * The duty board read (DutyHost.openBoard): the mission board opens over the run on the story's board (StorySystem
    * boardView) with `today`, what the duty board says, and tonight's first two lines from the Chart House board, under
-   * the day and the gates (boardHeading). The journal and the Chart House board are put away first; the mouse is freed
-   * so Pin and Close can be clicked, and the run is held under it (controlHooks).
+   * the day and the gates (boardHeading). The journal and the Chart House board are put away first, and the mini map
+   * with them (GameUi.openMissionBoard); the mouse is freed so Pin and Close can be clicked, and the run is held under
+   * it (controlHooks).
    */
   private openMissionBoard(today: string): void {
     const tp = this.clock.timePoint();
     const tonight = boardLines(this.runnerSystem.knowledge(tp).board, tp, this.world).slice(0, 2).join(' ');
     this.ui.journal.close();
     this.ui.board.close();
-    this.ui.missionBoard.open(this.storySystem.boardView(today, tonight), boardHeading(tp));
+    this.ui.openMissionBoard(this.storySystem.boardView(today, tonight), boardHeading(tp));
     this.control.freeLock();
   }
 

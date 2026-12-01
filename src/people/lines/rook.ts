@@ -189,7 +189,7 @@ export const ROOK: Script = {
       ]),
     },
     ivoWell: {
-      lines: ["Bruised, hungry, and not to be told to rest. So: himself. Juno has him by the fire where she can watch him."],
+      lines: ["Bruised, hungry, and not to be told to rest. So: himself. Juno wants him by the fire where she can watch him."],
       replies: [
         { text: "That's a relief.", next: 'end' },
         { text: "I'll look in on him.", next: 'end' },
@@ -203,7 +203,7 @@ export const ROOK: Script = {
       ],
     },
     ivoLost: {
-      lines: ["They found Ivo at his gate at dawn, in a bad way. Juno has him. Last night his name went unanswered at the count. Tonight it won't."],
+      lines: ["They found Ivo at his gate at dawn, in a bad way. Juno took him in. For one night his name went unanswered at the count. Only the one."],
       replies: once('rook.ivo', [
         { text: "I'm sorry, Rook.", next: 'sorry' },
         { text: 'Could I have done more?', next: 'more' },

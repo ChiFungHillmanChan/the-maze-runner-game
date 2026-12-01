@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { STYLES, cssDepth, enclosingBlock, ruleHeads } from './css';
+import { STYLES, cssDepth, enclosingBlock, filmedAway, ruleHeads } from './css';
 
 // The stylesheet as a whole: every block it opens it closes, so a rule never lands inside a media query by accident
 // (a lost brace once put every cutscene rule after it under `max-height: 500px`, so on a tablet a scene could not be
@@ -29,8 +29,8 @@ test("the cutscene player's scene rules sit at the top level, at every screen si
     expect(heads.length, `a rule for ${selector}`).toBeGreaterThan(0);
     for (const at of heads) expect(enclosingBlock(STYLES, depth, at), `${selector} at the top level`).toBeNull();
   }
-  // The crosshair's rule in a scene, whatever its exact selector.
-  const crosshair = [...STYLES.matchAll(/^\.game-ui:has\(> \.cutscene[^\n]*\.crosshair \{/gm)];
+  // The rule that takes the crosshair away in a scene (with the rest of the HUD, BS-2), whatever its exact selector.
+  const crosshair = [...STYLES.matchAll(/^\.game-ui:has\(> \.cutscene[^\n]*\.crosshair[^\n]* \{/gm)];
   expect(crosshair).toHaveLength(1);
   expect(enclosingBlock(STYLES, depth, crosshair[0].index), 'the crosshair rule at the top level').toBeNull();
 });
@@ -49,10 +49,29 @@ test("in the compact layout the pen's journal drops its tabs (every one but Map 
 
 test("the crosshair goes only while a scene plays, not under a play-time say line, and a hidden skip hint is not drawn", () => {
   // The overlay is up for a say line too (ui/cutscene); only a scene's frame sets `filming` on it.
-  expect(STYLES).toMatch(/^\.game-ui:has\(> \.cutscene\.filming:not\(\[hidden\]\)\) > \.crosshair \{\s*display: none;/m);
+  expect(filmedAway()).toContain('crosshair');
   // `.cutscene-skip` is a flex box, which would show through the bare `hidden` attribute.
   const heads = ruleHeads(STYLES, '.cutscene-skip[hidden]');
   expect(heads).toHaveLength(1);
   expect(enclosingBlock(STYLES, depth, heads[0])).toBeNull();
   expect(STYLES.slice(heads[0], STYLES.indexOf('}', heads[0]))).toMatch(/display: none/);
+});
+
+test("while a scene films the whole HUD is put away, so nothing of play lies on the film; a say line in play keeps it (BS-2)", () => {
+  // The HUD's parts and the overlay are all the run UI's own children (Hud, GunHud and CutsceneOverlay build into
+  // GameUi's root: hud.test.ts holds each of the HUD's against this list). Only a scene's frame sets `filming`
+  // (cutscene.test.ts), and the overlay hides when the scene is over: every part is back as it was.
+  const away = filmedAway();
+  // The clock chip, the Today card, the pin, the chips and the task panel; the pages count and the mini map; the story's
+  // meter (the lantern's Oil, below) and the Use prompt; the stamina bar and the chips over it; the compass; the toast;
+  // the crosshair and the gun's ring, count and label.
+  expect([...away].sort()).toEqual(['crosshair', 'gun-hud', 'hud-bottom', 'hud-compass', 'hud-prompt-group', 'hud-stack-tl', 'hud-stack-tr', 'toast']);
+  // One rule, at every size, not only a phone's.
+  const heads = ruleHeads(STYLES, `.game-ui:has(> .cutscene.filming:not([hidden])) > :is(${away.map((c) => `.${c}`).join(', ')})`);
+  expect(heads).toHaveLength(1);
+  expect(enclosingBlock(STYLES, depth, heads[0])).toBeNull();
+  // The scene's own stay: its overlay (the bars, the lines, the skip hint) and the touch layer, which shows Skip alone.
+  for (const kept of ['cutscene', 'touch', 'cutscene-skip']) expect(away).not.toContain(kept);
+  // Not the looser `.cutscene:not([hidden])`: a line said in play must not take the HUD away.
+  expect(STYLES).not.toMatch(/\.game-ui:has\(> \.cutscene:not\(\[hidden\]\)\)/);
 });

@@ -89,11 +89,47 @@ export const MISSION_IDS = [
 ] as const;
 export type MissionId = (typeof MISSION_IDS)[number];
 
-/** What a mission is (spec 9.5): the board shows main, memory, request and daily cards; hidden ones never show. */
-export type MissionKind = 'main' | 'memory' | 'request' | 'daily' | 'hidden' | 'warning';
+/**
+ * What a card is (spec 9.5): the board shows main, memory, request, story and daily cards; hidden ones never show. `story`
+ * (the next step of a person's story) and `daily` (a small daily ask) are view-only cards made from the people's state
+ * (story/peopleCards, spec 9.6): no mission in the graph has either kind.
+ */
+export type MissionKind = 'main' | 'memory' | 'request' | 'story' | 'daily' | 'hidden' | 'warning';
 
 /** The story's four chapters. */
 export type ChapterNo = 1 | 2 | 3 | 4;
+
+/**
+ * The view-only request cards (spec 9.6; SP-6), by what each is for: the next step of a person's story, a bowl for
+ * someone, herbs for the healer, resin for the builder, and a wreck's crates hauled by truck (SP-7). Not missions: the
+ * graph never opens or completes one.
+ */
+export const PERSON_CARDS = ['story', 'bowl', 'herbs', 'resin', 'haul'] as const;
+export type PersonCardKind = (typeof PERSON_CARDS)[number];
+/** A person's card: what it is for, then whose it is (`story.juno`, `bowl.fen`). */
+export type PersonCardId = `${PersonCardKind}.${NpcId}`;
+export const personCardId = (kind: PersonCardKind, npc: NpcId): PersonCardId => `${kind}.${npc}`;
+
+/** The cast: MEMORY_PEOPLE is everyone in the base but you. */
+const EVERYONE: ReadonlySet<string> = new Set<NpcId>(MEMORY_PEOPLE);
+
+/** What a person's card id says, its kind and whose it is, or null for anything that is not one (a mission's id has no dot). */
+export function personCard(id: unknown): { kind: PersonCardKind; npc: NpcId } | null {
+  if (typeof id !== 'string') return null;
+  const dot = id.indexOf('.');
+  if (dot <= 0) return null;
+  const what = id.slice(0, dot), npc = id.slice(dot + 1);
+  const kind = PERSON_CARDS.find((k) => k === what);
+  return kind !== undefined && EVERYONE.has(npc) ? { kind, npc: npc as NpcId } : null;
+}
+
+/** What the player can pin (spec 9.8): a mission, or a person's card. */
+export type PinId = MissionId | PersonCardId;
+
+/** Whether `x` is a mission's id or a person's card's. */
+export function isPinId(x: unknown): x is PinId {
+  return isMissionId(x) || personCard(x) !== null;
+}
 
 /** What a mission waits on: another mission done, one of its outcomes, an ending in the endings book, or a flag set. */
 export type Need = MissionId | `${MissionId}:${string}` | `ending:${EndingNo}` | `flag:${string}`;
