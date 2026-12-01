@@ -13,14 +13,12 @@
 // The steps (--only takes any of them; each loads the page itself, so each runs alone): boot (the content notice and
 // the title), newgame (the opening, a walk, the HUD), ending10 (dying twice: the full card, then the short one), journal
 // (every tab, the wheel's mark and T's pin, the request cards, the board), book (the endings book, Export and Import),
-// chapter4 (the council at the fire, the exit night, the gun, a Husk's memory, an exit ending, the People tab after it),
 // password (the box's keypad, ending 9, the false name's card), truck (in, a drive, out, the gate trap), memory (a
 // keepsake found and given back), climb (Kit's chalked route to ending 14, a wrong mark, an emptied grip), gunline (the
 // gun taken with the right password, Ivo, Mara in the gate), yard (the landing where the old lift stood).
 //
 // It plays in save slot 3 only, and never reads, writes or clears slots 1 and 2. To reach late states quickly it seeds
-// the throwaway profile's storage before the game boots (the endings book, the content notice's mark) and starts later
-// chapters through New Game's own chapter pick; where a step moves the clock or the player by hand it says so in its
+// the throwaway profile's storage before the game boots (the endings book, the content notice's mark); where a step moves the clock or the player by hand it says so in its
 // result (`shortcuts`). Node only, no dependencies.
 //
 // Two things stand in for the browser. Headless Chrome refuses the pointer lock, so the page gets a stand-in that
@@ -696,10 +694,10 @@ async function sourceFacts() {
   try {
     const load = (path) => vite.ssrLoadModule(path);
     const { SCENES } = await load('/src/story/scenes/index.ts'), { MOVIE_IDS } = await load('/src/story/movies.ts');
-    const { chapterSave } = await load('/src/game/chapterStart.ts'), { chapterDef } = await load('/src/story/chapters.ts');
+    const { startSave } = await load('/src/game/runFlow.ts');
     const { createWorld } = await load('/src/core/world.ts'), { cellCenter } = await load('/src/core/grid.ts');
     const save = await load('/src/core/save.ts'), husks = await load('/src/people/husks.ts'), { CAST } = await load('/src/people/cast.ts');
-    const SEED = 20261201, CHAPTER = 2;
+    const SEED = 20261201;
     const homes = husks.huskHomes(createWorld(SEED)), own = cellCenter(homes[husks.OWN_HUSK]);
     const here = new Set(CAST.filter((d) => d.arrivesOn === undefined).map((d) => d.id));
     let pick = null;
@@ -711,14 +709,14 @@ async function sourceFacts() {
     }
     const store = new Map();
     const kv = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) };
-    const data = { ...chapterSave(CHAPTER, SEED), pos: { x: pick.x + 1.2, z: pick.z, yaw: -Math.PI / 2 }, resume: 'dusk' };
+    const data = { ...startSave(SEED), cycle: 1, pos: { x: pick.x + 1.2, z: pick.z, yaw: -Math.PI / 2 }, resume: 'dusk' };
     if (!save.saveSlot(kv, SLOT, data, [])) throw new Error('the game refused the seeded save');
     for (const k of store.keys()) if (k !== KEYS.slot && k !== KEYS.marks) throw new Error(`the seeded save wrote ${k}`);
     const lines = (id) => SCENES[id].lines.map((l) => l.text).filter((t) => typeof t === 'string' && t.length > 0);
     return {
       found: { length: SCENES.found.length, lines: lines('found') },
       movies: Object.fromEntries(MOVIE_IDS.map((id) => [id, lines(id)])),
-      evening: { storage: Object.fromEntries(store), chapter: CHAPTER, day: chapterDef(CHAPTER).startDay, seed: SEED, husk: pick },
+      evening: { storage: Object.fromEntries(store), day: 2, seed: SEED, husk: pick },
     };
   } finally {
     await vite.close();
@@ -796,14 +794,13 @@ function player(S) {
       if (!at) throw new Error(`slot ${SLOT} has no ${name} button`);
       await S.click(at.x, at.y);
     },
-    /** New Game in slot 3 from the title: the chapter pick where it is offered, the first-start card's Play, then the run with the pointer held. */
-    start: async (chapter = 1, onCard = null) => {
+    /**
+     * New Game in slot 3 from the title: the first-start card's Play, then the run with the pointer held. There is no
+     * chapter pick any more (beta stage 01): `_chapter` is kept for the old steps' calls, which stage 14 rewrites.
+     */
+    start: async (_chapter = 1, onCard = null) => {
       await G.slot('New Game');
       await sleep(400);
-      if (chapter > 1 || (await S.has('.menu-chapters'))) {
-        await S.wait(`!!__smoke.find('.chapter-button')`, 5, 'the chapter pick');
-        await S.press('.chapter-button', `Chapter ${chapter}`);
-      }
       const got = await S.wait(`(window.game && game.run.status === 'playing') ? 'run' : __smoke.find('button', 'Play', true) ? 'card' : null`, 180, 'the run or the first-start card');
       if (got === 'card') {
         if (onCard) await onCard();
@@ -1026,10 +1023,10 @@ function player(S) {
       await S.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: BIG.w / 2, y: BIG.h / 2, button: 'left', buttons: 0, clickCount: 1 });
       await sleep(250);
     },
-    /** A chapter start, at its first day's morning. */
-    chapter: async (n, endings) => {
+    /** A New Game (the chapters are gone: beta stage 01), at its first day's morning. The steps that called a later chapter pin the retired story; stage 14 rewrites them. */
+    chapter: async (_n, endings) => {
       await S.load('', fresh(endings));
-      await G.start(n);
+      await G.start();
       await G.toDay();
     },
   };
@@ -2117,7 +2114,7 @@ function steps(S, G) {
 
       // An ending's movie. Slot 3 and the book are seeded before the page loads; the dusk and the Husk are then the game's own.
       const E = F.evening;
-      G.shortcut(`for the ending, slot 3 is seeded before the page loads with the game's own start of chapter ${E.chapter} (chapterSave, seed ${E.seed}), moved to the dusk before its first morning (day ${E.day - 1}'s: the resume a save may hold) and put beside the burrow that ${E.husk.name}'s Husk rises from, facing it; from there on nothing is touched: the minute of dusk, the nightfall and the Husk are the game's`);
+      G.shortcut(`for the ending, slot 3 is seeded before the page loads with a New Game's start save (startSave, seed ${E.seed}), moved to the dusk before its first morning (day ${E.day - 1}'s: the resume a save may hold) and put beside the burrow that ${E.husk.name}'s Husk rises from, facing it; from there on nothing is touched: the minute of dusk, the nightfall and the Husk are the game's`);
       await S.load('', { [KEYS.notice]: '1', [KEYS.endings]: bookOf(3), ...E.storage });
       const label = await S.eval(`[...document.querySelectorAll('.menu-slot-label')].find((l) => l.textContent.startsWith('Slot ${SLOT}'))?.textContent ?? ''`);
       G.check(/evening/.test(label), `on the reload the title lists the seeded run: ${label}`);
@@ -2214,7 +2211,7 @@ const BANNED = [
 ];
 
 /** The steps in the order they are played: what a first player meets first, then the late game. */
-const ORDER = ['boot', 'newgame', 'ending10', 'journal', 'book', 'chapter4', 'password', 'truck', 'memory', 'climb', 'gunline', 'yard'];
+const ORDER = ['boot', 'newgame', 'ending10', 'journal', 'book', 'password', 'truck', 'memory', 'climb', 'gunline', 'yard'];
 
 const newReport = (name) => ({ name, status: 'not reached', did: [], problems: [], notes: [], shortcuts: [], stopped: null });
 

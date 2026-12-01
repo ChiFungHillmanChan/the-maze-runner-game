@@ -11,7 +11,7 @@ import type { Flags, MissionDef } from './missions';
 
 /** The false name's request card (spec 9.5): after the newcomers on the board, open once the trial is passed and ending 9 is in the book. */
 export const FALSE_NAME_DEF: MissionDef = {
-  id: 'falsename', kind: 'request', chapter: 2, beat: 5, title: 'Who has the false name?',
+  id: 'falsename', kind: 'request', beat: 5, title: 'Who has the false name?',
   objective: "Someone keyed a letter that isn't theirs. Look round the wayfinders' huts, and listen to the Husks by night.",
   stars: 4, where: { kind: 'anywhere', label: 'The huts, and the maze by night' }, when: null,
   outcomes: [], needs: ['test', 'ending:9'], opens: 'now', reward: "The box's real password",

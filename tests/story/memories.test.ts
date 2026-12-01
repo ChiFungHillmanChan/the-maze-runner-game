@@ -124,20 +124,18 @@ describe('the graph rows', () => {
 
   test("Tamsin's card", () => {
     expect(GRAPH.def('memtamsin')).toEqual({
-      id: 'memtamsin', kind: 'memory', chapter: 2, beat: 8, title: 'Tamsin: the red sign',
+      id: 'memtamsin', kind: 'memory', beat: 8, title: 'Tamsin: the red sign',
       objective: "Find Tamsin's red shop sign near the dry fountain in zone B, and bring it to Tamsin.", stars: 2,
       where: { kind: 'zone', label: 'Zone B · the dry fountain' }, when: null, outcomes: [], needs: ['firstrun', 'flag:ask.tamsin'],
       opens: 'now', who: 'tamsin', reward: 'Every pot makes one more meal.',
     });
   });
 
-  test("Arlo's is chapter 3, every other memory's chapter 2", () => {
-    for (const m of MEMORIES) expect(GRAPH.def(m.id).chapter, m.npc).toBe(m.npc === 'arlo' ? 3 : 2);
-  });
+
 
   test("Hollis's old camp", () => {
     expect(GRAPH.def('oldcamp')).toEqual({
-      id: 'oldcamp', kind: 'request', chapter: 3, beat: 8, title: 'Hollis: the old camp',
+      id: 'oldcamp', kind: 'request', beat: 8, title: 'Hollis: the old camp',
       objective: 'Find what was left at the old camp against the outer wall of zone F, and bring it to Hollis.', stars: 4,
       where: { kind: 'zone', label: 'Zone F · against the outer wall' }, when: null, outcomes: [], needs: ['memhollis'],
       opens: 'morning', who: 'hollis', reward: 'What Hollis forgot',
@@ -146,7 +144,7 @@ describe('the graph rows', () => {
 
   test('Every name', () => {
     expect(GRAPH.def('everyname')).toEqual({
-      id: 'everyname', kind: 'hidden', chapter: 2, beat: 8, title: 'Every name', objective: 'Bring back all nineteen memories.',
+      id: 'everyname', kind: 'hidden', beat: 8, title: 'Every name', objective: 'Bring back all nineteen memories.',
       stars: 5, where: { kind: 'anywhere', label: 'The maze' }, when: null, outcomes: [], needs: [], opens: 'now',
       hint: 'Everyone here lost something out there.',
     });

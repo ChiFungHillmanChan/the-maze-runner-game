@@ -1,10 +1,9 @@
 import type { PlayerBody, SaveData } from '../core/save';
-import type { ChapterNo } from '../story/ids';
 import { pickForNew, pickForSave, type PickDeps } from './startPick';
 
-// The menus' run starts, from the click to startRun: a New Game's chapter pick where the book has opened it, the
-// graphics card where it is due, the start pick, the body kept on a Continue's slot, then the run, in enterRun's
-// gesture. main.ts wires them to the title and the end screen; here they are pure, so Node can check the body picked is
+// The menus' run starts, from the click to startRun: the graphics card where it is due, the start pick, the body kept
+// on a Continue's slot, then the run, in enterRun's gesture. A New Game goes straight on to the opening: there is no
+// chapter pick and no name (beta spec §2, §10.3). main.ts wires them to the title and the end screen; here they are pure, so Node can check the body picked is
 // the one the run is built with.
 
 /** What the starts need from main.ts. */
@@ -24,13 +23,6 @@ export interface MenuStartDeps {
   keepBody(slot: number, save: SaveData, body: PlayerBody): SaveData;
   /** The save went bad since the title came up: the title again. */
   lost(): void;
-  /**
-   * New Game's chapter (spec 10.1): once the book holds a final ending the chapter pick asks first, over the screen it
-   * came from, and `go` runs with its answer (its Back goes nowhere); otherwise `go(1)` at once. Left out: chapter 1.
-   */
-  chapter?(go: (ch: ChapterNo) => void): void;
-  /** A later chapter's start save on `seed` with `body` on it, kept in `slot` first (main.ts: chapterSave, saveSlot). */
-  chapterStart?(slot: number, seed: number, ch: ChapterNo, body: PlayerBody): SaveData;
 }
 
 export interface MenuStarts {
@@ -43,17 +35,10 @@ export interface MenuStarts {
 }
 
 export function menuStarts(d: MenuStartDeps): MenuStarts {
-  /** Chapter 1 is a New Game (startRun writes its own start save); a later one starts from its start save, kept first. */
-  const run = (slot: number, seed: number, ch: ChapterNo, body: PlayerBody): void => {
-    if (ch === 1 || !d.chapterStart) d.startRun(slot, seed, null, null, body);
-    else d.startRun(slot, seed, d.chapterStart(slot, seed, ch, body));
-  };
-  const pickThen = (slot: number, seedText: string, ch: ChapterNo): void =>
-    pickForNew(d.pick, (body) => d.enterRun(() => run(slot, d.seed(seedText), ch, body)));
-  const chapter = (go: (ch: ChapterNo) => void): void => (d.chapter ? d.chapter(go) : go(1));
-  const fresh = (slot: number, seedText: string): void => chapter((ch) => pickThen(slot, seedText, ch));
+  const fresh = (slot: number, seedText: string): void =>
+    pickForNew(d.pick, (body) => d.enterRun(() => d.startRun(slot, d.seed(seedText), null, null, body)));
   return {
-    newGame: (slot, seedText) => chapter((ch) => d.firstStart(() => pickThen(slot, seedText, ch))),
+    newGame: (slot, seedText) => d.firstStart(() => fresh(slot, seedText)),
     continueGame: (slot) =>
       d.firstStart(() => {
         const save = d.load(slot);

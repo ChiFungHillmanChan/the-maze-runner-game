@@ -72,10 +72,11 @@ describe('the table', () => {
     earlyout: [3, 4, 'now', ['zone', 'The sealed zone'], 'By day 30'],
   };
 
-  test('chapters, stars, opens, where and when are the table\'s, row by row', () => {
+  // The chapter column is the old pacing's (gone with the chapters, beta stage 01); the rows keep it as written.
+  test('stars, opens, where and when are the table\'s, row by row', () => {
     for (const m of MISSIONS) {
-      const [chapter, stars, opens, [kind, label, at], when] = ROWS[m.id];
-      expect([m.chapter, m.stars, m.opens, m.when], m.id).toEqual([chapter, stars, opens, when]);
+      const [, stars, opens, [kind, label, at], when] = ROWS[m.id];
+      expect([m.stars, m.opens, m.when], m.id).toEqual([stars, opens, when]);
       expect(m.where, m.id).toEqual(at === undefined ? { kind, label } : { kind, label, at });
     }
     expect(def('test').notBefore).toBe(2);
@@ -374,7 +375,7 @@ describe('stage 6: the rows of chapters 3 and 4, and the box', () => {
     expect(def('ready').objective).toBe('Ask Ewan for a firebrand. Pell and Bram are working out which root wall seals the zone.');
     expect(def('code').objective).toBe('Find all six of your pages.');
     expect(def('box')).toMatchObject({
-      kind: 'main', chapter: 3, beat: 12, title: 'The box', objective: 'The door is found. Open the box with the other wayfinders.',
+      kind: 'main', beat: 12, title: 'The box', objective: 'The door is found. Open the box with the other wayfinders.',
       outcomes: [], needs: ['exit'], opens: 'morning',
     });
     expect(def('council').objective).toBe('Tell Rook the way out is found, at the evening fire.');
@@ -428,7 +429,7 @@ describe('stage 10: giving it back', () => {
 
   test("the row is the true ending's, right after the false name: a five-star request of Hollis's on the other nineteen endings", () => {
     expect(def('giveback')).toEqual(GIVE_BACK_DEF);
-    expect(def('giveback')).toMatchObject({ kind: 'request', chapter: 4, beat: 1, stars: 5, opens: 'now', who: 'hollis', reward: 'The whole truth' });
+    expect(def('giveback')).toMatchObject({ kind: 'request', beat: 1, stars: 5, opens: 'now', who: 'hollis', reward: 'The whole truth' });
     expect(def('giveback').title).toBe('Giving it back');
     expect(def('giveback').objective).toBe('Ask Hollis to come with you. Go down into the roots, to the heart, and fire nothing.');
     expect(def('giveback').needs).toHaveLength(19);

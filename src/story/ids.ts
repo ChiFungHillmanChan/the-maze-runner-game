@@ -97,9 +97,6 @@ export type MissionId = (typeof MISSION_IDS)[number];
  */
 export type MissionKind = 'main' | 'memory' | 'request' | 'story' | 'daily' | 'hidden' | 'warning';
 
-/** The story's four chapters. */
-export type ChapterNo = 1 | 2 | 3 | 4;
-
 /**
  * The view-only request cards (spec 9.6; SP-6), by what each is for: the next step of a person's story, a bowl for
  * someone, herbs for the healer, resin for the builder, and a wreck's crates hauled by truck (SP-7). Not missions: the

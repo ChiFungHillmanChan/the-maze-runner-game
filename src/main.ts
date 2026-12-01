@@ -14,7 +14,6 @@ import * as drill from './dev/drill'; // dev only, the same way
 import { floatOffRequested } from './dev/float'; // dev only, the same way
 import { musicReader } from './dev/musicHook'; // dev only, the same way
 import * as shots from './dev/shots'; // dev only, the same way
-import { chapterSave } from './game/chapterStart';
 import { followStorage, sessionBook } from './game/endingsSession';
 import { Game } from './game/Game';
 import { countsCatch, deathReload, retrySave, type DeathReload } from './game/runFlow';
@@ -37,7 +36,6 @@ import { followTextureQuality, sessionSurfaces } from './render/gfx/surfaces';
 import { pageBankDeps, startSessionBank } from './render/gfx/textureBank';
 import { PEOPLE_FAILED, loadKit, yieldToBrowser } from './render/kitLoad';
 import { createRenderer, setChosenSource } from './render/scene';
-import { chapterPickOpen } from './story/chapters';
 import { BUILD } from './ui/build';
 import { debugRequested } from './ui/controls';
 import { FpsCounter } from './ui/fpsCounter';
@@ -45,7 +43,6 @@ import { goFullscreenLandscape } from './ui/fullscreen';
 import { GraphicsCard, GraphicsOverlay, SOFTWARE_NOTICE } from './ui/graphicsCard';
 import { createGraphicsFlow } from './ui/graphicsFlow';
 import { presetButtonLabel, testedLine } from './ui/graphicsMenu';
-import { ChapterPick } from './ui/chapterPick';
 import { EndingsBookLayer } from './ui/endingsTab';
 import { reloadCard } from './ui/endingView';
 import { ContentNotice } from './ui/contentNotice';
@@ -264,8 +261,6 @@ const report = new ReportPanel(ui, {
 });
 /** The content notice (spec 10.6): before the first title once per browser, and again from the title's foot. */
 const contentNotice = new ContentNotice(ui);
-/** New Game's chapter pick, over the title or the end screen it came from (spec 10.1). */
-const chapterPick = new ChapterPick(ui);
 
 const card = new GraphicsCard(ui);
 /** Who you are (man or woman) and the view: asked before a new run, and before a Continue on a save with no body yet. */
@@ -281,16 +276,6 @@ const starts = menuStarts({
   load: (s) => loadSlot(kv, s),
   keepBody: (s, save, body) => saveBody(kv, s, save, body),
   lost: () => title.show(hasLegacySave(kv)), // the save went bad since the title came up
-  // Once the book holds a final ending the chapter pick comes first, over the screen it came from, and Back just puts it
-  // away (spec 10.1); otherwise it is chapter 1, a New Game.
-  chapter: (go) => (chapterPickOpen(book.refresh()) ? chapterPick.show(go, () => {}) : go(1)),
-  // A later chapter's start save goes into the slot first, so a death or Continue comes back to it; a refused write
-  // still starts the run from it, as Continue does.
-  chapterStart: (s, seed, ch, body) => {
-    const save: SaveData = { ...chapterSave(ch, seed), body };
-    saveSlot(kv, s, save, []);
-    return save;
-  },
 });
 const overlay = new GraphicsOverlay(ui);
 /** "Entering the maze…" over the menu while a run started from it builds: see RunEntry. */
@@ -502,7 +487,6 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   card.hide();
   pick.hide(); // a run started another way while the pick was up (a death's reload, a dev page): it goes, never left over the run
   end.hide();
-  chapterPick.hide();
   settingsPanel.hide();
   report.hide();
   slot = runSlot;

@@ -71,21 +71,6 @@ describe('the played run reaches the door through the council', () => {
     expect(r.reached).toEqual([]);
   });
 
-  // The game: The root wall, The six glyphs and The exit door open `now`, the moment the one before is done (the mission
-  // graph plan's Decision 3), so this run does Get ready, The root wall and The exit door all in one day.
-  test.fails('in chapters 2 and 3 each main mission is done on a later day than the one before it: it opens the morning after (spec 9.3)', () => {
-    const flags = played().r.people.story.flags;
-    const same: string[] = [];
-    for (const m of MISSIONS) {
-      if (m.kind !== 'main' || (m.chapter !== 2 && m.chapter !== 3) || flags[mission(m.id)] === undefined) continue;
-      for (const need of m.needs) {
-        const id = need.split(':')[0] as MissionId;
-        if (flags[mission(id)] >= flags[mission(m.id)]) same.push(`${m.id} on the day of ${id}`);
-      }
-    }
-    expect(same).toEqual([]);
-  });
-
   test('at the door there are twenty: both newcomers have come, everyone follows, and each has a Husk standing (spec 5.1, 9.3)', () => {
     const e = atTheDoor();
     expect(e.story.final!.column).toEqual(everyone(e));

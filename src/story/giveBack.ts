@@ -11,7 +11,7 @@ const NINETEEN: readonly Need[] = ENDING_NOS.filter((n) => n !== 20).map((n): Ne
 
 /** The true ending's request card (spec 9.5): after the false name on the board, five stars, Hollis's. */
 export const GIVE_BACK_DEF: MissionDef = {
-  id: 'giveback', kind: 'request', chapter: 4, beat: 1, title: 'Giving it back',
+  id: 'giveback', kind: 'request', beat: 1, title: 'Giving it back',
   objective: 'Ask Hollis to come with you. Go down into the roots, to the heart, and fire nothing.',
   stars: 5, where: { kind: 'anywhere', label: 'The way down, by the sealed zone' }, when: null,
   outcomes: [], needs: NINETEEN, opens: 'now', reward: 'The whole truth', who: 'hollis',

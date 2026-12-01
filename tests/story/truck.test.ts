@@ -28,13 +28,13 @@ test('the parts lie by the landmarks PART_PLACE names', () => {
 test('the two rows, field by field', () => {
   expect(TRUCK_DEFS).toEqual([
     {
-      id: 'truck', kind: 'request', chapter: 2, beat: 11, title: 'Lio: the old truck',
+      id: 'truck', kind: 'request', beat: 11, title: 'Lio: the old truck',
       objective: 'Find a wheel near the dead tree in zone E and a battery near the collapsed arch in zone C, and bring them to the truck by the workshop.',
       stars: 3, where: { kind: 'zone', label: 'Zone E · the dead tree; zone C · the collapsed arch' }, when: 'By day', outcomes: [],
       needs: ['memlio'], opens: 'morning', who: 'lio', reward: 'Lio drives the truck',
     },
     {
-      id: 'drivelesson', kind: 'request', chapter: 2, beat: 11, title: 'Lio: a driving lesson',
+      id: 'drivelesson', kind: 'request', beat: 11, title: 'Lio: a driving lesson',
       objective: 'Ask Lio for a driving lesson: round the three posts, then back to her place by the workshop.', stars: 2,
       where: { kind: 'base', label: 'The truck, by the workshop', at: 'workshop' }, when: 'By day', outcomes: [],
       needs: ['truck', 'flag:rode.lio'], opens: 'now', who: 'lio', reward: 'You can drive the truck',

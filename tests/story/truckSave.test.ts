@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { SPAWN } from '../../src/core/baseLayout';
 import { FIT_POINT } from '../../src/core/truck';
-import { chapterSave } from '../../src/game/chapterStart';
+import { startSave } from '../../src/game/runFlow';
+import { becomeRunner } from '../../src/people/runner';
 import { canSleep } from '../../src/game/interact';
 import { missionStatus } from '../../src/story/missions';
 import { RODE, partCell, truckFixed } from '../../src/story/truck';
@@ -27,9 +28,17 @@ function sleepThrough(r: StoryRig): void {
   toMorning(r);
 }
 
+/** A New Game's save at the dawn of day 2, its runner a wayfinder since day 1 (as the old chapter 2 start had it). */
+function wayfinderSave(): ReturnType<typeof startSave> {
+  const save = startSave(SEED);
+  becomeRunner(save.runner, 1, 60);
+  save.cycle = 1;
+  return save;
+}
+
 /** A rig at the dawn after Lio remembered: the truck mission opens on the day it wakes to. */
 function opened(): StoryRig {
-  const r = StoryRig.continueFrom(SEED, chapterSave(2, SEED));
+  const r = StoryRig.continueFrom(SEED, wayfinderSave());
   toMorning(r);
   r.people.story.flags['m.memlio'] = r.day;
   sleepThrough(r);
@@ -77,10 +86,5 @@ describe('the truck in the save', () => {
     expect(back.people.story.flags['held.wheel']).toBeUndefined();
   });
 
-  test('chapter starts have a broken truck: none of its flags', () => {
-    for (const ch of [3, 4] as const) {
-      const flags = chapterSave(ch, SEED).people.story.flags;
-      for (const k of TRUCK_KEYS) expect(flags[k], `chapter ${ch}: ${k}`).toBeUndefined();
-    }
-  });
+
 });

@@ -198,7 +198,7 @@ export const KEEPSAKE_PRIORITY = 2;
 /** The graph row for a memory: open once its person has asked, after the first run. */
 function memoryRow(m: MemoryDef): MissionDef {
   return {
-    id: m.id, kind: 'memory', chapter: m.npc === 'arlo' ? 3 : 2, beat: 8, title: m.title, objective: memoryObjective(m),
+    id: m.id, kind: 'memory', beat: 8, title: m.title, objective: memoryObjective(m),
     stars: m.stars, where: { kind: 'zone', label: memoryWhere(m) }, when: null, outcomes: [],
     needs: ['firstrun', `flag:ask.${m.npc}`], opens: 'now', who: m.npc, reward: m.gain,
   };
@@ -206,7 +206,7 @@ function memoryRow(m: MemoryDef): MissionDef {
 
 /** Hollis's ending mission: the bundle at his old camp, from the morning after his memory comes back. */
 const OLD_CAMP_DEF: MissionDef = {
-  id: 'oldcamp', kind: 'request', chapter: 3, beat: 8, title: 'Hollis: the old camp',
+  id: 'oldcamp', kind: 'request', beat: 8, title: 'Hollis: the old camp',
   objective: 'Find what was left at the old camp against the outer wall of zone F, and bring it to Hollis.', stars: 4,
   where: { kind: 'zone', label: 'Zone F · against the outer wall' }, when: null, outcomes: [], needs: ['memhollis'],
   opens: 'morning', who: 'hollis', reward: 'What Hollis forgot',
@@ -217,7 +217,7 @@ export const MEMORY_DEFS: readonly MissionDef[] = Object.freeze([...MEMORIES.map
 
 /** The feat (spec 9.7): every memory brought back. Hidden; done in the give that brings back the nineteenth. */
 export const EVERY_NAME_DEF: MissionDef = {
-  id: 'everyname', kind: 'hidden', chapter: 2, beat: 8, title: 'Every name', objective: 'Bring back all nineteen memories.',
+  id: 'everyname', kind: 'hidden', beat: 8, title: 'Every name', objective: 'Bring back all nineteen memories.',
   stars: 5, where: { kind: 'anywhere', label: 'The maze' }, when: null, outcomes: [], needs: [], opens: 'now',
   hint: 'Everyone here lost something out there.',
 };

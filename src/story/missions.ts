@@ -8,10 +8,10 @@ import { GIVE_BACK_DEF } from './giveBack';
 import { EVERY_NAME_DEF, MEMORY_DEFS } from './memories';
 import { TRUCK_DEFS } from './truck';
 import {
-  F, mission, outcomeFlag, type ChapterNo, type MissionId, type MissionKind, type Need, type RescueOutcome,
+  F, mission, outcomeFlag, type MissionId, type MissionKind, type Need, type RescueOutcome,
 } from './ids';
 
-// The mission graph (spec 9.3–9.7): every mission's kind, chapter, stars, place and outcomes, what it needs, and how it
+// The mission graph (spec 9.3–9.7): every mission's kind, stars, place and outcomes, what it needs, and how it
 // opens, paced by what the player does instead of by the calendar. Pure: it reads the story's flags (each the day it was
 // last set), the day and the endings book, and writes only through `complete`. One source of truth (spec 9.4): the
 // board, the HUD pin, the Missions tab and the Today card all read it.
@@ -31,7 +31,6 @@ export interface MissionWhere {
 export interface MissionDef {
   id: MissionId;
   kind: MissionKind;
-  chapter: ChapterNo;
   /** The story beat it belongs to (the spec's numbered list). */
   beat: number;
   /** What the board and the Missions tab call it. */
@@ -157,99 +156,99 @@ const anywhere = (label: string): MissionWhere => ({ kind: 'anywhere', label });
 export const GRAPH: MissionGraph = missionGraph([
   // Chapter 1
   {
-    id: 'trailer', kind: 'main', chapter: 1, beat: 1, title: 'Found', objective: 'Wake in the maze, and let the base find you.',
+    id: 'trailer', kind: 'main', beat: 1, title: 'Found', objective: 'Wake in the maze, and let the base find you.',
     stars: 1, where: base('The base'), when: null, outcomes: [], needs: [], opens: 'now', scene: true,
   },
   {
-    id: 'arrival', kind: 'main', chapter: 1, beat: 2, title: 'Settle in', objective: 'Talk to Rook and hear about the dusk count.',
+    id: 'arrival', kind: 'main', beat: 2, title: 'Settle in', objective: 'Talk to Rook and hear about the dusk count.',
     stars: 1, where: base('Rook, in the base'), when: null, outcomes: [], needs: ['trailer'], opens: 'now',
   },
   {
-    id: 'night1', kind: 'main', chapter: 1, beat: 3, title: 'The first night', objective: 'Get through the first night.',
+    id: 'night1', kind: 'main', beat: 3, title: 'The first night', objective: 'Get through the first night.',
     stars: 1, where: base('The shelter', 'shelter'), when: 'Tonight', outcomes: [], needs: ['trailer'], opens: 'now', scene: true,
   },
   {
-    id: 'place', kind: 'main', chapter: 1, beat: 4, title: 'Earn your place', objective: 'Work a duty with three different people.',
+    id: 'place', kind: 'main', beat: 4, title: 'Earn your place', objective: 'Work a duty with three different people.',
     stars: 1, where: base('The duty board', 'dutyBoard'), when: null, outcomes: [], needs: ['arrival'], opens: 'now',
   },
   {
     // The course post's own day (Phase 3's), not a story window: Mara's offer reads it.
-    id: 'test', kind: 'main', chapter: 1, beat: 5, title: 'The wayfinder trial', objective: 'Finish Mara\'s sprint along the wall.',
+    id: 'test', kind: 'main', beat: 5, title: 'The wayfinder trial', objective: 'Finish Mara\'s sprint along the wall.',
     stars: 2, where: base('Mara\'s course, by the south wall'), when: 'By day', outcomes: [], needs: ['place'], opens: 'now',
     notBefore: CONFIG.RUNNER_TEST.day,
   },
   // Chapter 2
   {
-    id: 'firstrun', kind: 'main', chapter: 2, beat: 6, title: 'The first run', objective: 'Go out with Mara into the first zone.',
+    id: 'firstrun', kind: 'main', beat: 6, title: 'The first run', objective: 'Go out with Mara into the first zone.',
     stars: 2, where: zone('The first zone, with Mara'), when: 'By dusk', outcomes: [], needs: ['test'], opens: 'morning',
   },
   {
     // It starts only out in the player's own zone, late on a day they run (rescue.ts tryStart): never at the gates.
-    id: 'rescue', kind: 'main', chapter: 2, beat: 8, title: 'Late from the maze',
+    id: 'rescue', kind: 'main', beat: 8, title: 'Late from the maze',
     objective: "Wayfinders don't all come back. On a day you run, stay out late in your zone, and look.", stars: 3,
     where: zone('Your zone'), when: 'Late on a day you run', outcomes: ['home', 'hurt'], needs: ['firstrun'], opens: 'morning',
   },
   {
     // Only when Ivo came home hurt: his map tube lies where he fell, and Pell reads it overnight (beats/maptube).
-    id: 'maptube', kind: 'main', chapter: 2, beat: 8, title: 'Ivo\'s map tube',
+    id: 'maptube', kind: 'main', beat: 8, title: 'Ivo\'s map tube',
     objective: 'Go back by day to where Ivo fell, bring his map tube home, and give it to Pell.', stars: 3,
     where: zone('Where Ivo fell'), when: 'By day', outcomes: [], needs: ['rescue:hurt'], opens: 'morning',
   },
   // Chapter 3
   {
     // Done when you hold both pages: `confront` if either was confronted out of them, else `trust` (spec 15).
-    id: 'whisper', kind: 'main', chapter: 3, beat: 9, title: 'The whisperers',
+    id: 'whisper', kind: 'main', beat: 9, title: 'The whisperers',
     objective: 'Kit has seen something out of the way, by day. Find out what, and get your pages back.', stars: 3,
     where: anywhere('Where Kit saw them'), when: 'By day', outcomes: ['trust', 'confront'], needs: ['rescue'], opens: 'morning',
   },
   {
-    id: 'ready', kind: 'main', chapter: 3, beat: 10, title: 'Get ready',
+    id: 'ready', kind: 'main', beat: 10, title: 'Get ready',
     objective: 'Ask Ewan for a firebrand. Pell and Bram are working out which root wall seals the zone.',
     stars: 3, where: base('Ewan, at the workshop', 'workshop'), when: null, outcomes: [], needs: ['whisper'], opens: 'morning',
   },
   {
-    id: 'kill', kind: 'main', chapter: 3, beat: 11, title: 'The root wall',
+    id: 'kill', kind: 'main', beat: 11, title: 'The root wall',
     objective: 'One of the root walls by the sealed zone grows over its door. Crouch at it with a firebrand and burn it.', stars: 4,
     where: zone('By the sealed zone'), when: null, outcomes: [], needs: ['ready'], opens: 'now',
     bookHint: { ending: 15, text: 'Wren knows every root: she says the right one grows over the sealed door itself.' },
   },
   {
-    id: 'code', kind: 'main', chapter: 3, beat: 12, title: 'The six glyphs', objective: 'Find all six of your pages.', stars: 3,
+    id: 'code', kind: 'main', beat: 12, title: 'The six glyphs', objective: 'Find all six of your pages.', stars: 3,
     where: zone('Pinned to walls in the maze'), when: null, outcomes: [], needs: ['whisper'], opens: 'now',
   },
   {
-    id: 'exit', kind: 'main', chapter: 3, beat: 12, title: 'The exit door', objective: 'Reach the exit door in the sealed zone.',
+    id: 'exit', kind: 'main', beat: 12, title: 'The exit door', objective: 'Reach the exit door in the sealed zone.',
     stars: 4, where: zone('The sealed zone'), when: null, outcomes: [], needs: ['kill'], opens: 'now',
   },
   {
     // The morning after the door is found: the wayfinders open the box, and Mara tells you the rule of twenty.
-    id: 'box', kind: 'main', chapter: 3, beat: 12, title: 'The box',
+    id: 'box', kind: 'main', beat: 12, title: 'The box',
     objective: 'The door is found. Open the box with the other wayfinders.', stars: 3,
     where: base('By the Chart House door', 'chartHouse'), when: 'By day', outcomes: [], needs: ['exit'], opens: 'morning',
   },
   // Chapter 4
   {
-    id: 'council', kind: 'main', chapter: 4, beat: 13, title: 'The council', objective: 'Tell Rook the way out is found, at the evening fire.',
+    id: 'council', kind: 'main', beat: 13, title: 'The council', objective: 'Tell Rook the way out is found, at the evening fire.',
     stars: 4, where: base('Rook, at the fire', 'campfire'), when: 'At the evening fire', outcomes: [], needs: ['code', 'box'],
     opens: 'morning',
   },
   {
-    id: 'final', kind: 'main', chapter: 4, beat: 14, title: 'The exit',
+    id: 'final', kind: 'main', beat: 14, title: 'The exit',
     objective: 'At dusk on the night chosen, lead everyone to the exit door and open it.', stars: 5, where: zone('The exit door'),
     when: 'At dusk', outcomes: [], needs: ['council'], opens: 'now',
   },
   {
-    id: 'end', kind: 'main', chapter: 4, beat: 15, title: 'Twenty bullets', objective: 'Twenty Husks, twenty bullets. Spend them.',
+    id: 'end', kind: 'main', beat: 15, title: 'Twenty bullets', objective: 'Twenty Husks, twenty bullets. Spend them.',
     stars: 5, where: zone('The exit door'), when: null, outcomes: [], needs: ['final'], opens: 'now',
   },
   // The newcomer requests: each opens once its newcomer has come (`came.<id>`, beats/newcomers), found at a gate at dawn.
   {
-    id: 'meettove', kind: 'request', chapter: 2, beat: 10, title: 'The newcomer',
+    id: 'meettove', kind: 'request', beat: 10, title: 'The newcomer',
     objective: 'Cass found someone at the south gate. Go and meet them.', stars: 1, where: base('The south gate'), when: null,
     outcomes: [], needs: ['flag:came.tove'], opens: 'now', who: 'cass', reward: 'Trust',
   },
   {
-    id: 'meetarlo', kind: 'request', chapter: 3, beat: 10, title: 'Another newcomer',
+    id: 'meetarlo', kind: 'request', beat: 10, title: 'Another newcomer',
     objective: 'Oren found someone at the west gate. Go and meet them.', stars: 1, where: base('The west gate'), when: null,
     outcomes: [], needs: ['flag:came.arlo'], opens: 'now', who: 'oren', reward: 'Trust',
   },
@@ -261,22 +260,22 @@ export const GRAPH: MissionGraph = missionGraph([
   ...TRUCK_DEFS,
   // The hidden missions (spec 9.6): never open, done the step their deed happens (beats/feats).
   {
-    id: 'allnight', kind: 'hidden', chapter: 2, beat: 6, title: 'Out all night',
+    id: 'allnight', kind: 'hidden', beat: 6, title: 'Out all night',
     objective: 'Spend a whole night in the maze and see the dawn.', stars: 3, where: zone('Out in the maze'), when: 'Until dawn',
     outcomes: [], needs: [], opens: 'now', hint: 'Some nights are longer than others.',
   },
   {
-    id: 'unseen', kind: 'hidden', chapter: 3, beat: 9, title: 'Never seen',
+    id: 'unseen', kind: 'hidden', beat: 9, title: 'Never seen',
     objective: 'Get both whisperers\' pages without being caught listening.', stars: 3, where: anywhere('Anywhere'), when: null,
     outcomes: [], needs: [], opens: 'now', hint: 'Some secrets are best taken quietly.',
   },
   {
-    id: 'quickfeet', kind: 'hidden', chapter: 1, beat: 5, title: 'Quick feet', objective: 'Pass Mara\'s trial well under the time.',
+    id: 'quickfeet', kind: 'hidden', beat: 5, title: 'Quick feet', objective: 'Pass Mara\'s trial well under the time.',
     stars: 2, where: base('Mara\'s course'), when: null, outcomes: [], needs: [], opens: 'now',
     hint: 'Mara\'s course rewards fast feet.',
   },
   {
-    id: 'earlyout', kind: 'hidden', chapter: 3, beat: 12, title: 'Early out', objective: `Reach the exit door by day ${CONFIG.STORY.earlyOut}.`, stars: 4,
+    id: 'earlyout', kind: 'hidden', beat: 12, title: 'Early out', objective: `Reach the exit door by day ${CONFIG.STORY.earlyOut}.`, stars: 4,
     where: zone('The sealed zone'), when: `By day ${CONFIG.STORY.earlyOut}`, outcomes: [], needs: [], opens: 'now',
     hint: 'The sooner you find the way, the better.',
   },
