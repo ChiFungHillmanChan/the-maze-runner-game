@@ -1023,6 +1023,13 @@ test("stage 10: an ending's cue carries its movie's site, and a Husk is sent hom
   expect(r.night.send).toHaveBeenCalledOnce();
 });
 
+test("NG-1: the beats see a thumb's look as coarse, from the touch controls being the ones in use", () => {
+  const r = rig();
+  expect(buildCtx(r.parts, r.story, 0).player.coarse).toBe(false);
+  r.parts.touch = () => true;
+  expect(buildCtx(r.parts, r.story, 0).player.coarse).toBe(true);
+});
+
 test("stage 10: the beats see the lantern lit or not, as the night has it", () => {
   const r = rig();
   expect(buildCtx(r.parts, r.story, 0).player.lantern).toBe(false);

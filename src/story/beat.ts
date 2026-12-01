@@ -36,6 +36,8 @@ export interface StoryPlayer {
   lantern?: boolean;
   /** The look's pitch, radians up from level (Kit's route picks a mark by it: story/climbRoute); missing is level. */
   pitch?: number;
+  /** The look is a thumb's, on a touch screen: coarse, so Kit's route widens its aim for the next mark. Missing is a mouse's. */
+  coarse?: boolean;
 }
 
 export interface HuskView {
@@ -83,7 +85,8 @@ export type StoryUseKind =
   | 'keyBox' | 'putDown' | 'leaveAlone' | 'readJacket' | 'callLena'
   // Stage 10: the way down and up, the heart shot or given back, Hollis asked along, Kit's climb, and the sap tasted and drunk.
   | 'goDown' | 'climbUp' | 'shootHeart' | 'touchHeart' | 'askHollis' | 'climbWall' | 'tasteSap' | 'drinkSap'
-  // Ending 14's climb (spec 10.3), on the wall: a reach for the next mark, for a mark that is not the next, and the way down.
+  // Ending 14's climb (spec 10.3), on the wall: a reach for the next mark, the way down, and a Use with neither
+  // offered (wallStray: never offered itself; Game sends it, and it is a fumble when the look is on a wrong mark).
   | 'wallReach' | 'wallStray' | 'wallDown';
 
 export type StoryInput =

@@ -39,7 +39,7 @@ import { END_AFTER, SHOT_AFTER } from '../../src/game/lastBullet';
 import { BELOW_LIGHT } from '../../src/game/below';
 import { afterMovie } from '../../src/game/endingMovies';
 import { CLIMB_UP, GO_DOWN_ROOTS, OIL_OUT, SHOOT_HEART, burrowBeat } from '../../src/story/beats/burrow';
-import { CLIMB, CLIMB_DOWN, GRIP, KIT_CHALK, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
+import { CLIMB, CLIMB_DOWN, GRIP, KIT_CHALK, KIT_SLIP, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
 import { FOOT, ROUTE, TOP, kitWatch, lookAt, perchOf } from '../../src/story/climbRoute';
 import { OIL_SECONDS, burrowStart, heartSpot, isBelow, mouthAt, upSpot } from '../../src/story/burrow';
 import { GARDEN_SPOT, newDeep } from '../../src/story/deep';
@@ -5039,6 +5039,52 @@ describe("ending 14's climb (A1, spec 10.3: 'The climb itself is a short playabl
     expect([g.storySystem.movies.pending, b.active]).toEqual([null, true]);
     b.finish();
     expect([r.deathEndings, r.deaths]).toEqual([[{ n: 14, first: true }], [g.lastSave]]);
+  });
+
+  test('NG-1: after a reach the look is where it was, and nothing is offered; a Use there, on the wrong mark, is heard by the story, which keeps your place and takes two seconds of grip; the mark to reach for is the lit one', () => {
+    const { r, g, b, press, meter, look, up, eye } = climbRig();
+    const say = vi.spyOn(g.cutscene, 'say');
+    const lit = (): string => g.storySystem.props().find((p) => p.id === 'route')!.state;
+    expect(lit()).toBe('chalked');
+    press();
+    up(0, 2);
+    for (let i = 0; i < 12; i++) r.tick(100); // hanging at mark 2, the look still where it reached from
+    expect([r.ui.use, lit()]).toEqual([null, 'next3']);
+    expect(eye()).toBeCloseTo(WALKING + perchOf(2).y, 6);
+    const grip = meter()!.value;
+    say.mockClear();
+    press(); // E, or a tap, with nothing offered: the look rests on the mark two up
+    r.tick(100);
+    expect(say.mock.calls).toEqual([['kit', KIT_SLIP]]);
+    expect(meter()!.value).toBeLessThan(grip - ROUTE.fumble / ROUTE.grip + 1e-9);
+    expect(meter()!.value).toBeGreaterThan(grip - (ROUTE.fumble + 0.5) / ROUTE.grip);
+    for (let i = 0; i < 12; i++) r.tick(100);
+    expect([g.storySystem.rules().perch, b.active, r.ui.use]).toEqual([perchOf(2), false, null]); // no slide: where you were
+    expect(eye()).toBeCloseTo(WALKING + perchOf(2).y, 6);
+    // The look on the bare wall: a Use is nothing, and Kit says nothing.
+    Object.assign(g.player, { yaw: 0, pitch: 0 });
+    r.tick(100);
+    say.mockClear();
+    press();
+    r.tick(100);
+    expect(say).not.toHaveBeenCalled();
+    // Under the journal the world is covered: no Use reaches the wall.
+    look(2, 4);
+    r.ui.journal.isOpen = true;
+    press();
+    r.tick(100);
+    expect(say).not.toHaveBeenCalled();
+    r.ui.journal.isOpen = false;
+    // A thumb's look gets the wider aim for the lit mark: 20 degrees off it is a Reach on a phone and nothing with a mouse.
+    const next = lookAt(2, 3);
+    Object.assign(g.player, { yaw: next.yaw, pitch: next.pitch - 0.35 });
+    r.tick(100);
+    r.tick(100);
+    expect(r.ui.use).toBeNull();
+    r.control.touch = true;
+    r.tick(100);
+    r.tick(100);
+    expect(r.ui.use).toEqual({ kind: 'story', use: 'wallReach', ...REACH_FOR });
   });
 
   test('a grip run out is a fall, not a death: the story\'s cut, the ground at the foot with the eye a walker\'s again, and nothing saved, caught or ended', () => {

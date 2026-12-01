@@ -58,7 +58,7 @@ import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
 import { lightPoint, stepBoxes } from './below';
 import { BreakSystem } from './breaks';
-import { holdOnWall, wallTarget, withoutClimb } from './climb';
+import { MISSED_REACH, holdOnWall, wallTarget, withoutClimb } from './climb';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
@@ -911,7 +911,7 @@ export class Game {
         this.interact(target, f);
         // the E that read a board: no prompt on the sheet it just opened
         if (this.ui.board.isOpen || this.ui.missionBoard.isOpen) this.ui.use = null;
-      }
+      } else if (perch && input.interact && !busy && !covered) this.interact(MISSED_REACH, f); // NG-1: a Use on the wall with nothing offered is the story's to judge
     }
     if (this.doors.escaping) return;
     for (const s of this.systems) s.step?.(f);
