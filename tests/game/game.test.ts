@@ -58,6 +58,7 @@ import { TRAPPED_SECONDS, blockSpots, gateSpots } from '../../src/story/gunLine'
 import { BOX_LID_OPEN } from '../../src/render/storyProps';
 import { controlsShown } from '../../src/game/touch';
 import { GUN_RECOIL, type ShotTarget } from '../../src/story/gun';
+import { HAUL_CARD, HAUL_CRATES, HAUL_IN, HAUL_LOADED, HAUL_STORE } from '../../src/story/truck';
 import { FIRE_HINT } from '../../src/ui/gunHud';
 import { GLOW_NAME } from '../../src/render/husk/glowLayer';
 import { GLOW, glowStart } from '../../src/core/glow';
@@ -2998,6 +2999,94 @@ describe('stage 9, Task 7: the truck joins the run', () => {
     r.tick();
     expect(placeCamera).toHaveBeenCalledTimes(after);
     expect(fakes.sound.last?.silentSteps).toBe(false);
+  });
+
+  test("her job on a wreck day (SP-7; spec 11.2): from the seat, looking at them, Use at the crates loads them and they go from the yard, Use at the store unloads them for one more of each thing and trust with Lio and Rook, and Get out is back", () => {
+    const { r, g, sit } = driver();
+    const LOAD: Interaction = { kind: 'truck', act: 'load', prompt: "Load the wreck's crates onto the truck", verb: 'Load' };
+    const UNLOAD: Interaction = { kind: 'truck', act: 'unload', prompt: 'Unload the crates at the store', verb: 'Unload' };
+    g.people.story.flags['met.lio'] = 1;
+    /** Whether the board, or the Missions tab's list past it, holds the haul's card. */
+    const listed = (): boolean => {
+      const b = (r.ui.storyView as { board: { requests: { id: string }[]; more: { id: string }[] } }).board;
+      return [...b.requests, ...b.more].some((c) => c.id === HAUL_CARD);
+    };
+    expect(listed()).toBe(false); // day 3: no wreck
+    g.clock.jumpTo({ day: 7, phase: 'day', t: 100 });
+    r.tick();
+    expect(g.people.story.flags.cage).toBe(7); // the wreck's stores are in: base life brought them
+    r.tick();
+    expect(listed()).toBe(true);
+    const crates = g.view.scene.getObjectByName('cageCrates')!;
+    expect(crates.visible).toBe(true);
+    // The job's place for the crates is where they are drawn, in the world (the landing's frame is turned to its front).
+    crates.updateWorldMatrix(true, false);
+    const mid = new THREE.Box3().setFromObject(crates).getCenter(new THREE.Vector3());
+    expect(Math.hypot(mid.x - HAUL_CRATES.x, mid.z - HAUL_CRATES.z)).toBeLessThan(1);
+    const stores = { ...g.people.stores }, trust = { ...g.people.trust };
+    /** She stands at `pose`, you in her seat. */
+    const park = (pose: TruckPose): void => {
+      Object.assign(g.truck.pose, pose, { speed: 0 });
+      Object.assign(g.player, seatOf(g.truck.pose, 'driver'), { yaw: pose.yaw });
+      r.tick();
+    };
+    sit();
+    r.tick();
+    expect(r.ui.use).toEqual(OUT); // in her bay: nothing to load
+    park({ x: HAUL_CRATES.x + 3, z: HAUL_CRATES.z + 8, yaw: 0 });
+    expect(r.ui.use).toEqual(LOAD);
+    r.input.next = { interact: true };
+    r.tick();
+    expect(g.truck.seated).toBe(true); // loading is done from the seat
+    expect(g.people.story.flags[HAUL_LOADED]).toBe(7);
+    expect(r.ui.toasts.at(-1)).toBe("The wreck's crates are on the truck. Take them to the store by the cookhouse.");
+    r.tick();
+    expect(crates.visible).toBe(false);
+    expect(r.ui.use).toEqual(OUT);
+    expect(g.people.stores).toEqual(stores);
+    park({ x: HAUL_STORE.x + 2, z: HAUL_STORE.z + 8, yaw: 0 });
+    expect(r.ui.use).toEqual(UNLOAD);
+    r.input.next = { interact: true };
+    r.tick();
+    expect(g.people.story.flags[HAUL_IN]).toBe(7);
+    expect(r.ui.toasts.at(-1)).toBe('The crates are in the store, with one more of each thing than hands could carry. Lio and Rook are glad of it.');
+    expect(g.people.stores).toEqual({ ...stores, seeds: stores.seeds + 1, cloth: stores.cloth + 1, herbs: stores.herbs + 1 });
+    expect([g.people.trust.lio, g.people.trust.rook]).toEqual([trust.lio + CONFIG.TRUST.storyStep, trust.rook + CONFIG.TRUST.storyStep]);
+    r.tick();
+    expect(g.truck.seated).toBe(true);
+    expect(r.ui.use).toEqual(OUT);
+    expect(crates.visible).toBe(false);
+    expect(listed()).toBe(false); // the card is gone with the job
+  });
+
+  test("nothing to haul while the story holds the gun up or the gates (the stolen-gun flight, the exit night; SP-7): by the crates on a wreck day no Use loads them until the story lets go", () => {
+    const state = { armed: false, gates: false };
+    fakes.story.make = () => [{
+      id: 'held', step() {},
+      rules: (): Partial<StoryRules> => (state.armed ? { pace: 0, sprint: false, armed: true } : state.gates ? { holdNight: true, gatesHeld: true, sleep: false } : {}),
+      hud: () => (state.armed ? { gun: { bullets: 20, targets: [] as ShotTarget[] } } : {}),
+    } satisfies Beat];
+    const { r, g } = driver();
+    const LOAD: Interaction = { kind: 'truck', act: 'load', prompt: "Load the wreck's crates onto the truck", verb: 'Load' };
+    g.clock.jumpTo({ day: 7, phase: 'day', t: 100 });
+    r.tick();
+    // She stands by the crates; you on foot two metres from them, facing them.
+    Object.assign(g.truck.pose, { x: HAUL_CRATES.x + 3, z: HAUL_CRATES.z + 8, yaw: 0, speed: 0 });
+    Object.assign(g.player, { x: HAUL_CRATES.x, z: HAUL_CRATES.z + 2, yaw: 0 });
+    r.tick();
+    expect(r.ui.use).toEqual(LOAD);
+    for (const rule of ['armed', 'gates'] as const) {
+      state[rule] = true;
+      r.tick(); // the story's step takes the rule up
+      r.tick();
+      r.input.next = { interact: true };
+      r.tick();
+      expect([rule, truckUse(r), g.people.story.flags[HAUL_LOADED]]).toEqual([rule, false, undefined]);
+      state[rule] = false;
+      r.tick();
+      r.tick();
+      expect(r.ui.use).toEqual(LOAD);
+    }
   });
 
   test("the gate trap in the run (spec 11.2; Review Focus 4): she wedges in a gate with you outside, no gate lets you back in, nothing frees her, night kills you (ending 10), and the reload from the dawn before has her in her bay and every gate open", () => {

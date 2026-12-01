@@ -4,17 +4,19 @@ import { CAST, npcDef, type NpcId } from '../people/cast';
 import { scriptFor } from '../people/lines/index';
 import { arrived, isAlive, keptOut } from '../people/lives';
 import type { PlaceId } from '../people/places';
-import type { PeopleState } from '../people/state';
+import { CAGE_FLAG, type PeopleState } from '../people/state';
 import { flagsNamed, offers, type Script, type TalkCtx } from '../people/talk';
 import { doneFlag } from '../people/tasks';
 import { mission, personCardId } from './ids';
 import type { MissionCard } from './missionBoard';
 import { rescueOutcome } from './missions';
+import { HAUL_CARD, HAUL_IN, HAUL_LOADED, canDrive, truckRuns } from './truck';
 
 // The view-only request cards (spec 9.6; SP-6): the next step of each person's story, and the small daily asks (a bowl
-// for someone, herbs for Juno, resin for Ewan). Pure, and a reader only: every card is made from what the talk system
-// and the base already hold (the people's state). None is a mission: the graph opens and completes nothing for one,
-// nothing is picked up, and nothing here is written back, so the talks and the duties go on exactly as they did.
+// for someone, herbs for Juno, resin for Ewan, and on a wreck day the crates Lio would haul by truck, SP-7). Pure, and a
+// reader only: every card is made from what the talk system and the base already hold (the people's state). None is a
+// mission: the graph opens and completes nothing for one, nothing is picked up, and nothing here is written back, so the
+// talks and the duties go on exactly as they did.
 
 /** What a person's script says of their story and of a bowl: read once, at the first ask. */
 interface Told {
@@ -143,9 +145,30 @@ function resinCard(st: PeopleState, day: number): MissionCard | null {
 }
 
 /**
+ * The wreck's stores, Lio's (SP-7; spec 11.2, "hauling wrecks back to build with, carrying stores"): on a day whose
+ * wreck has come in (its crates stand in the yard), while the truck runs and the crates are not in yet (story/truck
+ * HAUL_IN: set down at the store, or carried in by hand at dusk). It says who drives, and once the crates are loaded it
+ * sends you on to the store. The job is story/truck's and its Uses the truck's (game/truck): this only reads it.
+ */
+function haulCard(st: PeopleState, day: number): MissionCard | null {
+  const flags = st.story.flags;
+  if (flags[CAGE_FLAG] !== day || flags[HAUL_IN] === day || !truckRuns(flags, day)) return null;
+  const loaded = flags[HAUL_LOADED] === day;
+  const rest = "the wreck's crates in the yard and load them, then take them to the store by the cookhouse.";
+  return {
+    id: HAUL_CARD, kind: 'daily', stars: 1, title: "The wreck's stores",
+    what: loaded ? 'The crates are on the truck. Take them to the store by the cookhouse and unload them there.'
+      : canDrive(flags) ? `Drive the truck to ${rest}` : `Ask Lio to drive you to ${rest}`,
+    where: loaded ? 'The store, by the cookhouse' : 'The crates in the yard, then the store by the cookhouse',
+    when: 'Today, before dusk', who: npcDef('lio').name, reward: 'One more of each thing the wreck brought, and trust with Lio and Rook',
+    at: loaded ? 'cookhouse' : 'cage',
+  };
+}
+
+/**
  * The people's cards on `day`, in the order the board takes them after the graph's own requests (missionBoard): each
- * person's next story step in cast order, then the daily asks as spec 9.6 names them, the bowl, the herbs and the resin.
- * Only for people who are about: met, alive, in the base.
+ * person's next story step in cast order, then the daily asks as spec 9.6 names them, the bowl, the herbs and the resin,
+ * and last the wreck's stores. Only for people who are about: met, alive, in the base.
  */
 export function peopleCards(st: PeopleState, day: number): MissionCard[] {
   const here = CAST.map((d) => d.id).filter((npc) => about(st, npc, day));
@@ -159,6 +182,7 @@ export function peopleCards(st: PeopleState, day: number): MissionCard[] {
   add(bowlCard(st, day, here));
   if (here.includes('juno')) add(herbsCard(st, day));
   if (here.includes('ewan')) add(resinCard(st, day));
+  if (here.includes('lio')) add(haulCard(st, day));
   return out;
 }
 

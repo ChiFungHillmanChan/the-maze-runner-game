@@ -101,9 +101,10 @@ export type ChapterNo = 1 | 2 | 3 | 4;
 
 /**
  * The view-only request cards (spec 9.6; SP-6), by what each is for: the next step of a person's story, a bowl for
- * someone, herbs for the healer, and resin for the builder. Not missions: the graph never opens or completes one.
+ * someone, herbs for the healer, resin for the builder, and a wreck's crates hauled by truck (SP-7). Not missions: the
+ * graph never opens or completes one.
  */
-export const PERSON_CARDS = ['story', 'bowl', 'herbs', 'resin'] as const;
+export const PERSON_CARDS = ['story', 'bowl', 'herbs', 'resin', 'haul'] as const;
 export type PersonCardKind = (typeof PERSON_CARDS)[number];
 /** A person's card: what it is for, then whose it is (`story.juno`, `bowl.fen`). */
 export type PersonCardId = `${PersonCardKind}.${NpcId}`;
