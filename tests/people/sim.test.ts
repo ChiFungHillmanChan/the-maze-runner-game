@@ -5,7 +5,7 @@ import { worldToCell } from '../../src/core/grid';
 import { isYard } from '../../src/core/sectors';
 import { CAST, npcDef, type NpcDef, type NpcId } from '../../src/people/cast';
 import { coverOf } from '../../src/people/cover';
-import { ownPace, walkSeconds } from '../../src/people/gait';
+import { ownPace, topPace, walkSeconds } from '../../src/people/gait';
 import { scriptFor } from '../../src/people/lines';
 import { MEETING_PLACES, placeSpot, type PlaceId } from '../../src/people/places';
 import { CYCLE, cycleSeconds, hurtToday, meetingPlace, poseAt, presentAt, stopsFor, type NpcPose } from '../../src/people/routine';
@@ -149,6 +149,40 @@ describe('people on stage (ruling C2, Review Focus 2)', () => {
     expect(there.cs).toBeGreaterThan(free + YIELD_MAX);
     expect(there.cs).toBeLessThan(free + 2 * YIELD_MAX + 2 * DT);
     expect(there.cs).toBeLessThan(next);
+  });
+
+  test('held up on the way to work, nobody is jumped on into their job: the time lost is made up as they stand', () => {
+    // Their job (people/work) begins with a moment's stand on the slot, then a walk to its first step: on time they
+    // would be off the slot already, so a wait dropped at once on arriving would jump them along that walk.
+    const DT = 0.05;
+    let cases = 0, madeUp = 0;
+    for (const id of ['juno', 'ewan', 'pell', 'lio'] as const) for (const seed of [1, 2, 3]) for (const day of [1, 3, 4]) {
+      const def = npcDef(id), stops = stopsFor(def, day, seed), k = stops.findIndex((q) => q.activity === 'work');
+      if (k < 1) continue;
+      const route = routeBetween(stops[k - 1], stops[k]);
+      if (route.length < 5) continue;
+      cases++;
+      // The player stands on their way, 1.5 m short of the slot, until they have waited and walked on through.
+      const player = pointAlong(route, route.length - 1.5), from = stops[k].from, free = walkTime(def, route.length);
+      const sim = new PeopleSim(seed);
+      let last: NpcPose | null = null, waited = false, lastAt = 0;
+      const end = from + free + 45;
+      for (let cs = from - 1; cs <= end + 1e-9; cs += DT) {
+        lastAt = cs;
+        sim.step(at(day, cs), last === null ? 0 : DT, cs < from + free + YIELD_MAX + 1 ? player : AWAY);
+        const pose = poseOf(sim, id);
+        if (pose.activity === 'idle' && pose.gait === 'still') waited = true;
+        if (last) expect(dist(pose, last), `${id} seed ${seed} day ${day} at ${cs.toFixed(2)}`).toBeLessThanOrEqual(topPace(def) * DT + 1e-6);
+        // Standing at their work, but not yet where the routine has them by now: still making the wait up.
+        if (waited && pose.activity === 'work' && pose.gait === 'still' && JSON.stringify(pose) !== JSON.stringify(poseAt(def, at(day, cs), seed))) madeUp++;
+        last = pose;
+      }
+      expect(waited, `${id} seed ${seed} day ${day} waited`).toBe(true);
+      // Long before their next stop they are the routine again.
+      expect(last).toEqual(poseAt(def, at(day, lastAt), seed));
+    }
+    expect(cases).toBeGreaterThan(20);
+    expect(madeUp).toBeGreaterThan(0);
   });
 
   test('nobody waits for a player beside or behind them', () => {
@@ -451,7 +485,10 @@ describe('absence and the maze (lives.ts hooks)', () => {
     expect(p).toMatchObject({ x: IN_MAZE.x, z: IN_MAZE.z, yaw: IN_MAZE.yaw, gait: 'jog', activity: 'away', onStage: true });
     pose = { ...IN_MAZE, moving: false };
     sim.step(at(DAY, OUT + 1), 1, AWAY);
-    expect(poseOf(sim, RUNNER.id)).toMatchObject({ x: IN_MAZE.x, z: IN_MAZE.z, gait: 'still', activity: 'away', onStage: true });
+    expect(poseOf(sim, RUNNER.id)).toMatchObject({ x: IN_MAZE.x, z: IN_MAZE.z, gait: 'still', speed: 0, activity: 'away', onStage: true });
+    // Stopped at a landmark they look about them; on the run they do not.
+    expect(poseOf(sim, RUNNER.id).task).toBe('scan');
+    expect(p.task).toBeUndefined();
     // Nobody else is touched.
     expect(poseOf(sim, 'bram')).toEqual(poseAt(npcDef('bram'), at(DAY, OUT + 1), SEED));
   });

@@ -7,12 +7,14 @@ import { FLYING_END, FLYING_START, RUN_FROM, ownPace, paceFor, strideAt, topPace
 import { BREAKFAST_FROM, BREAKFAST_TO, SUPPER_FROM, SUPPER_TO } from './mealTimes';
 import { MEETING_PLACES, sharedSpot, type PlaceId } from './places';
 import { routeBetween } from './walkGraph';
+import { jobFor, layOut, momentAt, type Job, type Moment, type Task, type Timeline } from './work';
 
 // Everyone's day (spec §6.3): a list of stops, each a time, a place's slot and what they do there, and where anyone is
 // at any moment, as a pure function of seed and time. Nothing is saved: sleep, Continue, a debug jump or a reload puts
 // everyone where poseAt says. People logic's day is tp.day, so dawn still belongs to the cycle that is ending.
 // Between stops they walk as people do (people/gait): each at a pace of their own, faster only when late, up from a
-// stand and down to one; the runners run out through their gates and back in.
+// stand and down to one; the runners run out through their gates and back in. At a stop of work they do its job
+// (people/work): a round of steps about the place, back on the stop's slot as it ends.
 
 const PHASE_START: Readonly<Record<Phase, number>> = {
   day: 0,
@@ -51,9 +53,16 @@ export interface NpcPose {
   /** How fast they are going over the ground now (m/s): 0 standing, and at a walk's first step from a stand. */
   speed: number;
   activity: Activity;
-  /** The current stop's place, whether they are there yet or on the way. */
+  /** The current stop's place, whether they are there yet or on the way (or about it, on its job's round). */
   place: PlaceId;
   onStage: boolean;
+  /** What their hands are at, standing at a step of their job (people/work); not there on the way or at no job. */
+  task?: Task;
+  /**
+   * With a task of their job: the seconds they have been at it at this step. One go of a task is one loop of its
+   * motion (work TASK_SECONDS), so this is where the figure's motion is in its loop, and when what it does is heard.
+   */
+  since?: number;
 }
 
 /** The times of the day's stops, in cycle seconds. */
@@ -302,6 +311,53 @@ function along(id: NpcId, at: At, path: readonly Pt[], d: number, gait: 'walk' |
 /** The one Stride the walks here are read through (strideAt writes it): each is read at once, before anything else can call. */
 const STRIDE: Stride = { d: 0, speed: 0 };
 
+/** The stops with a job to them (people/work jobFor): work, and the lookout's watch and bell. */
+const JOBS: ReadonlySet<Activity> = new Set(['work', 'watch', 'ring']);
+
+/** A job laid out over one stop's time: found again by the job and the stop's two times. */
+interface Laid {
+  job: Job;
+  arrive: number;
+  end: number;
+  line: Timeline;
+}
+/** Each person's last few laid-out stops: a frame asks for the current one, and near a stop's end for the next too. */
+const LAID = new Map<NpcId, Laid[]>();
+const LAID_MAX = 6;
+
+/** `job` laid out from `arrive` (cycle seconds, when `def` reaches the stop's slot) to `end` (when the stop after begins), kept. */
+function laidOut(def: NpcDef, job: Job, arrive: number, end: number): Timeline {
+  let mine = LAID.get(def.id);
+  if (!mine) LAID.set(def.id, (mine = []));
+  for (let k = 0; k < mine.length; k++) {
+    const l = mine[k];
+    if (l.job === job && l.arrive === arrive && l.end === end) return l.line;
+  }
+  const line = layOut(job, end - arrive, ownPace(def));
+  if (mine.length >= LAID_MAX) mine.shift();
+  mine.push({ job, arrive, end, line });
+  return line;
+}
+
+/** The one Moment the jobs here are read through (momentAt writes it), read at once. */
+const MOMENT: Moment = { x: 0, z: 0, yaw: 0, speed: 0, task: null, since: 0 };
+
+/**
+ * `def` at stop `at`'s job, `since` s after reaching its slot at `arrive`, the stop lasting until `end` (cycle
+ * seconds): standing at one of its steps at that step's task, or walking between two at their own pace.
+ */
+function atJob(def: NpcDef, at: At, job: Job, arrive: number, end: number, since: number): NpcPose {
+  const m = momentAt(laidOut(def, job, arrive, end), since, ownPace(def), MOMENT);
+  const pose: NpcPose = {
+    id: def.id, x: m.x, z: m.z, yaw: m.yaw, gait: m.task === null ? 'walk' : 'still', speed: m.speed, activity: at.activity, place: at.place, onStage: true,
+  };
+  if (m.task !== null) {
+    pose.task = m.task;
+    pose.since = m.since;
+  }
+  return pose;
+}
+
 /**
  * How the walk from `prev` to `to` begins and ends (people/gait): a runner's way out to the maze ends at a run, since
  * they run on into it, and their way back in begins at one; every other walk stands at both ends.
@@ -424,7 +480,8 @@ const fromOf = (stops: readonly Stop[], cut: number, cutAt: number | null, k: nu
  * Where `def` is at `tp`. The current stop is the latest whose start is at or before cycleSeconds(tp) - delay (a
  * delay holds someone back along their own day). From its start they walk the route from the stop before, at their own
  * pace or as much faster as being there in time takes (paceTo; a runner runs out through their gate and back in), up
- * from a stand and down to one (people/gait strideAt), then stand there doing its activity; before the day's first
+ * from a stand and down to one (people/gait strideAt), then stand there doing its activity, or at work go about its
+ * job (people/work: a round of steps from the slot and back to it by the stop's end); before the day's first
  * stop they stand at their hut, as at dawn, or an arrival on their day in the cage. A meet or hurt stop current at
  * `cutAt` (cycle seconds, on the same delayed count) ends then (cutDay says into which stop): if they were still on
  * the way, they turn back where they stand, back the way they came and on. `home` goes to stopsFor. An arrival not
@@ -455,7 +512,11 @@ export function poseAt(def: NpcDef, tp: TimePoint, seed: number, cutAt: number |
   const from = fromOf(stops, cut, cutAt, i);
   // The walk to a stop a cut ends keeps the pace it was planned at, whatever the cut put after it.
   const pace = paceTo(def, prev, to, total, from, untilOf(i === cut ? stopsFor(def, tp.day, seed, home) : stops, i));
-  strideAt(total, pace, t - from, STRIDE, endsOf(prev, to));
-  if (STRIDE.d >= total) return standing(def.id, to);
-  return along(def.id, to, path, STRIDE.d, pace > RUN_FROM ? 'jog' : 'walk', STRIDE.speed);
+  const ends = endsOf(prev, to);
+  strideAt(total, pace, t - from, STRIDE, ends);
+  if (STRIDE.d < total) return along(def.id, to, path, STRIDE.d, pace > RUN_FROM ? 'jog' : 'walk', STRIDE.speed);
+  const job = JOBS.has(to.activity) ? jobFor(def, to) : null;
+  if (job === null) return standing(def.id, to);
+  const arrive = from + walkSeconds(total, pace, ends);
+  return atJob(def, to, job, arrive, i + 1 < stops.length ? fromOf(stops, cut, cutAt, i + 1) : Infinity, t - arrive);
 }

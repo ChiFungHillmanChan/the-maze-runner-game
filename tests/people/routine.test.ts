@@ -7,12 +7,13 @@ import { rngFor } from '../../src/core/rng';
 import { isYard } from '../../src/core/sectors';
 import { arriveAt, cageEvent } from '../../src/people/cage';
 import { CAST, npcDef, type NpcDef } from '../../src/people/cast';
-import { FLYING_END, RUN_FROM, ownPace, topPace, walkSeconds } from '../../src/people/gait';
+import { FLYING_END, RUN_FROM, ownPace, paceFor, topPace, walkSeconds } from '../../src/people/gait';
 import { MEETING_PLACES, placeSpot, type PlaceId } from '../../src/people/places';
 import {
   CYCLE, cycleSeconds, hurtToday, meetingPlace, plannedStops, poseAt, presentAt, stopsFor, type NpcPose, type Stop,
 } from '../../src/people/routine';
 import { WALK_GRAPH, nodeNear, routeBetween } from '../../src/people/walkGraph';
+import { jobFor, type Job } from '../../src/people/work';
 
 // Where each person is, as a pure function of seed and time (spec §6.3). Nothing here names a cell or a metre of the
 // layout: positions come from placeSpot, SPAWN, BASE_SOLIDS and the walk graph; random time points from rngFor(7, 'times').
@@ -38,6 +39,17 @@ const MEAL_BY = 60;
  */
 const byOf = (stop: Stop, next: number) =>
   stop.activity === 'sleep' ? Math.min(next, BED_BY) : stop.activity === 'eat' ? Math.min(next, stop.from + MEAL_BY + 2 * YIELD_MAX) : next;
+
+/** The distance from `p` to the segment a–b. */
+function segmentDist(p: Pt, a: Pt, b: Pt): number {
+  const dx = b.x - a.x, dz = b.z - a.z, len2 = dx * dx + dz * dz;
+  const f = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / len2));
+  return Math.hypot(p.x - (a.x + dx * f), p.z - (a.z + dz * f));
+}
+/** Whether `p` is somewhere `job` has its person (people/work): on the stop's slot, at a step of a round, or on a walk of one. */
+const about = (job: Job, p: Pt): boolean => dist(p, job.slot) < 1e-6 || job.rounds.some((r) =>
+  r.stations.some((s) => dist(p, s) < 1e-6)
+  || [...r.legs, r.enter, r.leave].some((leg) => leg.points.some((b, k) => k > 0 && segmentDist(p, leg.points[k - 1], b) < 1e-6)));
 
 /** The time point `cs` seconds into cycle `day`. */
 const PHASES: [Phase, number][] = [['day', CONFIG.DAY], ['dusk', CONFIG.DUSK], ['night', CONFIG.NIGHT], ['dawn', CONFIG.DAWN]];
@@ -133,10 +145,18 @@ describe('routines (spec §6.3)', () => {
         // There is time for it at their fastest...
         const walk = walkSeconds(routeBetween(from, stop).length, speedOf(def)), room = next - stop.from - 2 * YIELD_MAX;
         if (!(walk <= room)) bad.push(`${where}: ${walk} s walk, ${room} s room`);
-        // ...and at the pace the routine picks they stand there with the spare still in hand.
+        // ...and at the pace the routine picks they are there with the spare still in hand: standing on the slot, or,
+        // where the stop has a job to it (people/work), about that job, and back on the slot as the stop ends.
         if (next - 2 * YIELD_MAX <= CYCLE) {
           const p = poseAt(def, at(day, next - 2 * YIELD_MAX), seed, null, 0, home);
-          if (!(p.gait === 'still' && p.speed === 0 && dist(p, spotOf(stop)) < EPS)) bad.push(`${where}: not there ${2 * YIELD_MAX} s before ${next}`);
+          const job = jobFor(def, stop);
+          if (job === null) {
+            if (!(p.gait === 'still' && p.speed === 0 && dist(p, spotOf(stop)) < EPS)) bad.push(`${where}: not there ${2 * YIELD_MAX} s before ${next}`);
+          } else {
+            if (!about(job, p)) bad.push(`${where}: not about their job ${2 * YIELD_MAX} s before ${next}`);
+            const last = poseAt(def, at(day, next - 1e-3), seed, null, 0, home);
+            if (!(dist(last, spotOf(stop)) < 0.01)) bad.push(`${where}: ${dist(last, spotOf(stop))} m off the slot as the stop ends`);
+          }
         }
         walks++;
       });
@@ -162,7 +182,9 @@ describe('routines (spec §6.3)', () => {
         const where = `${def.id} day ${day} seed ${seed} to ${stop.place}`;
         const gaits = new Set<string>();
         let top = 0, last = 0;
-        for (let t = 0; t <= room; t += STEP) {
+        // The walk itself: once there they stand, or go about the stop's job (people/work), which tests/people/work covers.
+        const walk = Math.min(room, walkSeconds(length, paceFor(length, room, ownPace(def), speedOf(def))));
+        for (let t = 0; t <= walk; t += STEP) {
           const p = poseAt(def, at(day, stop.from + t), seed);
           // The speed climbs and falls no faster than the ease, from the stand it starts at to the stand it ends at.
           if (Math.abs(p.speed - last) > EASE * STEP + 1e-6) bad.push(`${where}: ${last} to ${p.speed} m/s in ${STEP} s`);
@@ -488,13 +510,21 @@ describe('the hurt at the healer\'s (Task 11)', () => {
     const SPARE = 2 * YIELD_MAX;
     const bad: string[] = [];
     let cases = 0;
-    /** After a cut at `cutAt` they walk on unbroken, and once standing again stand SPARE s or more before moving on. */
+    /**
+     * After a cut at `cutAt` they walk on unbroken, and once standing again are SPARE s or more from setting off for the
+     * stop after: still standing there, or (back at work) about their job at that same stop.
+     */
     const check = (def: NpcDef, day: number, seed: number, cutAt: number) => {
       const { arrived, jump } = afterCut(def, day, seed, cutAt);
       const where = `${def.id} day ${day} seed ${seed} cut at ${cutAt.toFixed(1)}`;
       if (jump) bad.push(`${where}: jumped ${jump}`);
       const there = poseAt(def, at(day, arrived), seed, cutAt), later = poseAt(def, at(day, arrived + SPARE - STEP), seed, cutAt);
-      if (!(later.gait === 'still' && dist(there, later) < EPS)) bad.push(`${where}: stood ${there.place} from ${arrived}, moving again before ${SPARE} s`);
+      // (Someone hurt goes back to the work their day had planned: the day's own stops no longer hold it.)
+      const stop = [...stopsFor(def, day, seed), ...plannedStops(def, day, seed)].find((q) => q.place === there.place && q.activity === there.activity);
+      const job = stop ? jobFor(def, stop) : null;
+      const stays = later.place === there.place && later.activity === there.activity
+        && (job ? about(job, later) : later.gait === 'still' && dist(there, later) < EPS);
+      if (!stays) bad.push(`${where}: stood ${there.place} from ${arrived}, off again before ${SPARE} s`);
       cases++;
     };
     for (const seed of SEEDS) {

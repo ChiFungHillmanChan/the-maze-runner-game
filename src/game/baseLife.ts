@@ -10,6 +10,7 @@ import { stationSpot } from '../people/duties';
 import type { PlaceId } from '../people/places';
 import { cycleSeconds, type NpcPose } from '../people/routine';
 import { canEat, canTakeBowl, eat, sprintScaleOn, takeBowl, type PeopleState } from '../people/state';
+import type { Task } from '../people/work';
 import { Goats } from '../render/animals';
 import { CageView } from '../render/base';
 import type { Interaction, UseAnchor } from './interact';
@@ -41,24 +42,30 @@ const BELL_ANGLE = 0.45;
 const TOOL_NEAR = 20;
 const TOOL_VOICES = 2;
 const TOOL_GAP = [1.3, 2.3] as const;
-/** The tool each place is worked with; the workshop saws every third stroke. A place not here is quiet work. */
-const PLACE_TOOLS: Partial<Readonly<Record<PlaceId, Tool>>> = {
-  fields: 'till', forestEdge: 'chop', workshop: 'hammer', cookhouse: 'stir', pen: 'pour', healer: 'stir',
+/**
+ * What is heard of each task (people/work), by the place it is done at: soil worked in the fields, a peg or a post
+ * knocked home at the workshop and the pen, a pot seen to at a sill of the cookhouse or the healer's. Everything else
+ * is quiet work: what is heard is what the hands are seen to do, so nobody gathering wood sounds an axe.
+ */
+const TASK_TOOLS: Partial<Readonly<Record<Task, Partial<Readonly<Record<PlaceId, Tool>>>>>> = {
+  tend: { fields: 'till' },
+  pound: { workshop: 'hammer', pen: 'hammer' },
+  bench: { cookhouse: 'stir', healer: 'stir' },
 };
 
-/** The tool worked at `place`, or null for quiet work there (the Chart House, a gate, the bell tower...). */
-export function toolAt(place: PlaceId): Tool | null {
-  return PLACE_TOOLS[place] ?? null;
+/** The sound of what `pose` is at, or null for quiet work, a rest, or nothing in hand at all. */
+export function toolOf(pose: Pick<NpcPose, 'task' | 'place'>): Tool | null {
+  return (pose.task !== undefined ? TASK_TOOLS[pose.task]?.[pose.place] : undefined) ?? null;
 }
 
 /**
- * Who is heard at work by a player at `player`: of everyone on stage, standing at their work where a tool is worked
- * (toolAt), the TOOL_VOICES nearest within TOOL_NEAR m, nearest first.
+ * Who is heard at work by a player at `player`: of everyone on stage, standing at a step of their work that sounds
+ * (toolOf), the TOOL_VOICES nearest within TOOL_NEAR m, nearest first.
  */
 export function workingNear(poses: readonly NpcPose[], player: SoundPos): NpcPose[] {
   const dist = (p: NpcPose): number => Math.hypot(p.x - player.x, p.z - player.z);
   return poses
-    .filter((p) => p.onStage && p.activity === 'work' && p.gait === 'still' && toolAt(p.place) !== null && dist(p) <= TOOL_NEAR)
+    .filter((p) => p.onStage && p.activity === 'work' && p.gait === 'still' && toolOf(p) !== null && dist(p) <= TOOL_NEAR)
     .sort((a, b) => dist(a) - dist(b))
     .slice(0, TOOL_VOICES);
 }
@@ -126,8 +133,8 @@ export class BaseLife implements RunSystem {
   private tolled = 0;
   /** The trees the forest was last drawn with felled, -1 before the first draw. */
   private shownFelled = -1;
-  /** Each person heard at work: seconds to their next stroke, and their strokes so far. */
-  private readonly working = new Map<NpcId, { wait: number; strokes: number }>();
+  /** Each person heard at work: seconds to their next stroke. */
+  private readonly working = new Map<NpcId, { wait: number }>();
 
   constructor(private readonly host: BaseLifeHost) {
     this.last = { ...host.timePoint() };
@@ -216,18 +223,16 @@ export class BaseLife implements RunSystem {
     this.tolled++;
   }
 
-  /** The nearest people at work (workingNear) each strike their place's tool every TOOL_GAP s or so, their own pace. */
+  /** The nearest people at work (workingNear) each sound what they are at every TOOL_GAP s or so, their own pace. */
   private tools(f: StepFrame): void {
     const near = workingNear(this.host.crowd.sim.poses, f.player);
     for (const id of this.working.keys()) if (!near.some((p) => p.id === id)) this.working.delete(id);
     for (const p of near) {
       const gap = TOOL_GAP[0] + ((voiceOf(p.id) % 1000) / 1000) * (TOOL_GAP[1] - TOOL_GAP[0]);
       let w = this.working.get(p.id);
-      if (!w) this.working.set(p.id, (w = { wait: gap * 0.3, strokes: 0 }));
+      if (!w) this.working.set(p.id, (w = { wait: gap * 0.3 }));
       if ((w.wait -= f.dt) > 0) continue;
-      const tool = toolAt(p.place)!;
-      this.host.audio.tool(tool === 'hammer' && w.strokes % 3 === 2 ? 'saw' : tool, p);
-      w.strokes++;
+      this.host.audio.tool(toolOf(p)!, p);
       w.wait += gap;
     }
   }

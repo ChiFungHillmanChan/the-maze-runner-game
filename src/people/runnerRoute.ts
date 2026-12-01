@@ -4,12 +4,14 @@ import type { Layout } from '../core/layout';
 import { bfsDistances } from '../core/pathfind';
 import { isYard, type Landmark } from '../core/sectors';
 import { npcDef } from './cast';
+import { FLYING_END, FLYING_START, strideAt, type Stride } from './gait';
 import { placeSpot, type Spot } from './places';
 import type { RunnerId } from './runnerTypes';
 
 // The NPC runners' days in the maze (C4): from `RUNNERS.leave` to `RUNNERS.back` each runner jogs from their gate's out
 // spot past their zone's landmarks, nearest first, and home. A route is made once from a day's walls; mazePoseAt then
-// says where the runner is at any second.
+// says where the runner is at any second. At a landmark they slow to a stand, stay and run on (people/gait), as a
+// runner does who stops to look about them; where the route leaves no time to stand they run straight through.
 
 /** A landmark the route stops by: its cell, the seconds after leaving the runner gets there, and how long they stay. */
 export interface RouteStop {
@@ -47,6 +49,18 @@ const { leave, back, speed: JOG, maxSpeed } = CONFIG.RUNNERS;
 /** The seconds a runner is out, and the most metres they can cover in them. */
 const OUT_FOR = back - leave;
 const BUDGET = maxSpeed * OUT_FOR;
+
+/**
+ * The seconds a runner at `jog` m/s loses slowing to a stand, and again getting away from one: half the time the
+ * change of speed takes at PEOPLE.ease. A stop's stand is that much shorter at each end, so the run between two stops
+ * still takes the time the route gave it.
+ */
+const lost = (jog: number): number => jog / (2 * CONFIG.PEOPLE.ease);
+/** A route's runner slows to a stand at its stops when each leaves a second or more of standing; else they are passed at a run. */
+const stands = (route: MazeRoute): boolean => route.stops.length > 0 && route.stops[0].hold >= 2 * lost(route.speed) + 1;
+
+/** The one Stride the runs here are read through (strideAt writes it), read at once. */
+const STRIDE: Stride = { d: 0, speed: 0 };
 
 /** The way someone faces going along (dx, dz): the player's yaw, 0 facing -z. */
 const yawAlong = (dx: number, dz: number): number => Math.atan2(dx, -dz);
@@ -163,24 +177,27 @@ export function runnerRoute(walls: Walls, world: Pick<Layout, 'landmarks'>, id: 
 
 /**
  * Where the runner of `route` is at cycle second `cs`: on the out spot, facing out, before RUNNERS.leave and from
- * RUNNERS.back (or from when they get home); still at each stop, facing the way they came; and jogging along the path
- * between, facing the way they go.
+ * RUNNERS.back (or from when they get home); still at each stop, facing the way they came; and running along the path
+ * between, facing the way they go. They come out through the gate at a run and go back in at one; into a stop where
+ * they stand (stands) they slow down over their last metres, and they pick up speed out of it, never over the route's.
  */
 export function mazePoseAt(route: MazeRoute, cs: number): RoutePose {
-  const { out, speed: jog, along } = route;
+  const { out, speed: jog, along, stops } = route;
   const standing = (): RoutePose => ({ x: out.x, z: out.z, yaw: out.yaw, moving: false, speed: 0 });
   const t = cs - leave;
   if (t <= 0 || t >= OUT_FOR || route.length === 0) return standing();
 
-  let held = 0;
-  let d = -1;
-  for (const s of route.stops) {
-    if (t < s.arrive) break;
-    if (t < s.arrive + s.hold) { d = (s.arrive - held) * jog; break; }
-    held += s.hold;
-  }
-  const still = d >= 0;
-  if (!still) d = (t - held) * jog;
+  // The run they are on: the one into stop j (and the stand there), or after the last stop the one home.
+  const soft = stands(route), early = soft ? lost(jog) : 0;
+  let j = 0;
+  while (j < stops.length && t >= stops[j].arrive + stops[j].hold - early) j++;
+  /** The metres along the path stop k is at: it was reached at the route's speed, less the time stood at the stops before. */
+  const at = (k: number): number => (stops[k].arrive - k * stops[k].hold) * jog;
+  const from = j === 0 ? 0 : stops[j - 1].arrive + stops[j - 1].hold - early;
+  const d0 = j === 0 ? 0 : at(j - 1), run = (j < stops.length ? at(j) : route.length) - d0;
+  strideAt(run, jog, t - from, STRIDE, (j === 0 || !soft ? FLYING_START : 0) | (j === stops.length || !soft ? FLYING_END : 0));
+  const still = j < stops.length && STRIDE.d >= run;
+  const d = d0 + STRIDE.d;
   if (d >= route.length) return standing();
 
   // The segment d lies in: the last one that starts short of it.
@@ -191,5 +208,5 @@ export function mazePoseAt(route: MazeRoute, cs: number): RoutePose {
   }
   const a = route.points[i], b = route.points[i + 1];
   const f = (d - along[i]) / (along[i + 1] - along[i]);
-  return { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, yaw: yawAlong(b.x - a.x, b.z - a.z), moving: !still, speed: still ? 0 : jog };
+  return { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, yaw: yawAlong(b.x - a.x, b.z - a.z), moving: !still, speed: still ? 0 : STRIDE.speed };
 }

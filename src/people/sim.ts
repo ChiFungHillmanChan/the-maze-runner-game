@@ -233,12 +233,15 @@ export class PeopleSim {
     return poseAt(def, tp, this.seed, this.cutOf(def.id, tp.day), delay, this.home);
   }
 
-  /** `pose`, or where the maze hook has a runner out past their gate: on stage, running while it moves, still `away`. */
+  /** `pose`, or where the maze hook has a runner out past their gate: on stage, running while it moves (looking about them while it stands), still `away`. */
   private inMaze(def: NpcDef, day: number, cs: number, pose: NpcPose): NpcPose {
     if (pose.activity !== 'away' || pose.gait !== 'still') return pose;
     const m = this.mazePose(def.id, day, cs);
     if (m === null) return pose;
-    return { ...pose, x: m.x, z: m.z, yaw: m.yaw, gait: m.moving ? 'jog' : 'still', speed: m.moving ? m.speed : 0, onStage: true };
+    const there: NpcPose = { ...pose, x: m.x, z: m.z, yaw: m.yaw, gait: m.moving ? 'jog' : 'still', speed: m.moving ? m.speed : 0, onStage: true };
+    // Stopped out there, at a landmark of their round: they look about them before they run on.
+    if (!m.moving) there.task = 'scan';
+    return there;
   }
 
   /** A person's pose this step, `moved` game seconds after the last. */
@@ -247,11 +250,22 @@ export class PeopleSim {
     if (!w) this.walks.set(def.id, (w = freshWalk()));
     let pose = this.routine(def, tp, w.delay);
     if (pose.gait === 'still') {
-      // Arrived, or standing all along: a wait holds up one walk only. Walks end HELD_MAX s or more before the next
-      // stop, so dropping the delay leaves them standing where they are.
+      // Arrived, or standing all along: a wait holds up one walk only. A walk to a stop ends HELD_MAX s or more before
+      // the next, so dropping the delay leaves them standing where they are. A step of a job (people/work) may be
+      // shorter than the delay: then, on time, they would be off it already, and dropping it would jump them there.
+      // They make it up as they stand instead, their own clock at twice the pace, and walk on still that much late.
       const delay = w.delay;
       resetWalk(w);
-      return delay === 0 ? pose : this.routine(def, tp, 0);
+      if (delay === 0) return pose;
+      const now = this.routine(def, tp, 0);
+      if (now.gait === 'still' && now.x === pose.x && now.z === pose.z) return now;
+      const less = this.routine(def, tp, Math.max(0, delay - moved));
+      if (less.gait !== 'still' || less.x !== pose.x || less.z !== pose.z) {
+        w.delay = delay;
+        return pose;
+      }
+      w.delay = Math.max(0, delay - moved);
+      return less;
     }
     // On the run out to the maze: they stop for nobody (see step).
     if (pose.activity === 'away') return pose;
@@ -290,5 +304,5 @@ export class PeopleSim {
 
 /** Waiting: standing still, idle, turned to the player. */
 function facing(pose: NpcPose, player: Pt): NpcPose {
-  return { ...pose, gait: 'still', activity: 'idle', yaw: Math.atan2(player.x - pose.x, -(player.z - pose.z)) };
+  return { ...pose, gait: 'still', speed: 0, activity: 'idle', yaw: Math.atan2(player.x - pose.x, -(player.z - pose.z)) };
 }
