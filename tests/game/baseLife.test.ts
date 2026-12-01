@@ -20,6 +20,7 @@ import { newRunner } from '../../src/people/runner';
 import { MEAL_TIMES, livePeople, newPeople, readPeople, type PeopleState } from '../../src/people/state';
 import { WRECK_AT, wreckArrive } from '../../src/people/wrecks';
 import { GOAT_COUNT } from '../../src/render/animals';
+import { HAUL_IN, HAUL_LOADED } from '../../src/story/truck';
 
 // Base life (game/baseLife): meals at the cookhouse, a wreck's stores every seventh day, the dusk bell, the goats and the
 // stumps, and the base's tool and cookhouse sounds (ruling C9, C10).
@@ -188,6 +189,25 @@ describe('the wrecks (spec 5.2; ruling C9)', () => {
     expect(poses.every(([s]) => s === null)).toBe(true);
     r.sys.dispose();
     expect(r.scene.getObjectByName('cageCar')).toBeUndefined();
+  });
+
+  test('loaded onto the truck they are gone from the yard (SP-7), that day only; left alone they stand until dusk as before', () => {
+    const r = rig(at(7, 'day', 0));
+    const crates = r.scene.getObjectByName('cageCrates')!;
+    r.frame(at(7, 'day', 200));
+    expect(crates.visible).toBe(true);
+    r.people.story.flags[HAUL_LOADED] = 7;
+    r.frame();
+    expect(crates.visible).toBe(false);
+    // Set down at the store, they stay gone.
+    r.people.story.flags[HAUL_IN] = 7;
+    r.frame();
+    expect(crates.visible).toBe(false);
+    // The next wreck's crates stand again: the marks are last week's.
+    r.frame(at(14, 'day', 200));
+    expect(crates.visible).toBe(true);
+    r.frame(at(14, 'dusk', 1));
+    expect(crates.visible).toBe(false);
   });
 });
 
