@@ -1,8 +1,9 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
-import { DIRS, MID, SIDE_UNIT, WALL_FACE, cellCenter, cellIdx, edgeOfSide, neighbor, type Dir } from '../core/grid';
+import { DIRS, MID, SIDE_UNIT, WALL_FACE, cellCenter, cellIdx, edgeCells, edgeOfSide, neighbor, type Dir } from '../core/grid';
 import { wallsAt } from '../core/timeline';
 import type { Game } from '../game/Game';
+import { ringLookOf, type RingLook } from '../render/ringLooks';
 import { worldSpots } from '../story/worldSpots';
 import { pinkStretch } from '../story/worldEdits';
 import { jump } from './shots';
@@ -12,7 +13,7 @@ import { jump } from './shots';
 // default run, so the run's views and their order stay as they were.
 
 export const WORLD_VIEWS = [
-  'world-ring-stone', 'world-ring-missing', 'world-ring-white', 'world-hole', 'world-pink', 'world-todo', 'world-door',
+  'world-ring-stone', 'world-ring-missing', 'world-ring-checker', 'world-ring-white', 'world-hole', 'world-pink', 'world-todo', 'world-door',
 ] as const;
 export type WorldView = (typeof WORLD_VIEWS)[number];
 
@@ -40,18 +41,22 @@ function dressed(game: Game, cell: number, d: Dir): boolean {
   return on(cell, d) || (other >= 0 && on(other, back));
 }
 
-/** A cell near ring `ring` on the east axis with a bare fixed wall on a side (no vines, no page), and that side. */
-function walledAt(game: Game, ring: number): { cell: number; side: Dir; edge: number } {
+/**
+ * A cell near ring `ring` on the east axis with a bare fixed wall on a side (no vines, no page), and that side; with
+ * `look`, only a wall that wears it (render/ringLooks: the missing ring's checker is a seeded 12 % of its walls).
+ */
+function walledAt(game: Game, ring: number, look?: RingLook): { cell: number; side: Dir; edge: number } {
   for (let k = 0; k < 12; k++) {
     for (const dy of [k, -k]) {
       const cell = cellIdx(MID + ring, MID + dy);
       for (const d of DIRS) {
         const e = edgeOfSide(cell, d);
-        if (e >= 0 && game.world.fixed[e] === 1 && !dressed(game, cell, d)) return { cell, side: d, edge: e };
+        if (e < 0 || game.world.fixed[e] !== 1 || dressed(game, cell, d)) continue;
+        if (look === undefined || ringLookOf(...edgeCells(e), game.world.seed, e) === look) return { cell, side: d, edge: e };
       }
     }
   }
-  throw new Error(`no bare fixed wall near ring ${ring}`);
+  throw new Error(`no bare fixed wall near ring ${ring}${look ? ` in the ${look} look` : ''}`);
 }
 
 /** The longest open run from `cell` by today's walls: the way to look down a corridor. */
@@ -81,6 +86,12 @@ export function worldViews(): Record<WorldView, View> {
   return {
     'world-ring-stone': ring(20),
     'world-ring-missing': ring(44),
+    // A checker wall of the missing ring, faced: a seeded 12 % of its walls, so a corridor's look may hold none.
+    'world-ring-checker': async (game) => {
+      const w = walledAt(game, 44, 'checker');
+      await jump(game, DAY);
+      face(game, DAY, w.cell, w.side);
+    },
     'world-ring-white': ring(62),
     'world-hole': async (game) => {
       const w = walledAt(game, 44), dev = game.betaLog.dev, was = dev.tonight;
