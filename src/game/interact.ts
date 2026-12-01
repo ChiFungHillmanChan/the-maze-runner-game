@@ -19,7 +19,7 @@ export type Interaction =
   /** The exit's panel; `cold` is the exit's line when it will not answer (C22, exitPrompt), and E then does nothing. */
   | { kind: 'exit'; cold?: string }
   | { kind: 'bedroll' }
-  | { kind: 'talk'; npc: NpcId }
+  | { kind: 'talk'; npc: NpcId; /** The name they go by, when not their own (beta stage 04: "Unnamed"). */ name?: string }
   /** The duty board: it says today's duty (game/duties). */
   | { kind: 'board' }
   /** A station with work to start (a field whose bed needs work, the tree to fell, the hearth...), and what E begins there. */

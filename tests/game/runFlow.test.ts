@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { GameClock, type TimePoint } from '../../src/core/clock';
 import { CELL_COUNT, EDGE_COUNT, N, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
-import { SPAWN } from '../../src/core/baseLayout';
+import { BEDROLL_ANCHOR, ROOM_WAKE, SHELTER, footprint } from '../../src/core/baseLayout';
 import { newRun } from '../../src/core/rules';
 import { inSealed } from '../../src/core/sealed';
 import { deathSave, loadSlot, saveSlot, slotSummaries, type KV } from '../../src/core/save';
@@ -149,13 +149,13 @@ describe('a death with only the start save reloads the morning of day 1 (Review 
     expect('body' in startSave(1)).toBe(false);
   });
 
-  test('cycle 0 resumes in the afternoon of day 1, at SPAWN, as a New Game starts', () => {
+  test('cycle 0 resumes in the afternoon of day 1, in your room, as a New Game starts', () => {
     expect(continueTime(0)).toEqual({ day: 1, phase: 'day', t: CONFIG.FIRST_DAY_START });
     // Afternoon: past halfway through the day, with time left for the opening, a duty and supper before dusk.
     expect(CONFIG.FIRST_DAY_START).toBeGreaterThanOrEqual(CONFIG.DAY / 2);
     expect(CONFIG.DAY - CONFIG.FIRST_DAY_START).toBeGreaterThanOrEqual(240);
     expect(hudDay(continueTime(0))).toBe(1);
-    expect(continueSpot(startSave(5).pos, () => [], () => false)).toEqual({ ...SPAWN });
+    expect(continueSpot(startSave(5).pos, () => [], () => false)).toEqual({ ...ROOM_WAKE });
   });
 
   test('the New Game writes it to its slot, and caught on night 1 the reload finds it there on the same seed', () => {
@@ -305,16 +305,20 @@ describe('debug N across a dawn (M4)', () => {
 });
 
 describe('Continue (M9)', () => {
-  const spawn = { ...SPAWN };
+  const spawn = { ...ROOM_WAKE };
 
   test('resumes at the dawn of the saved cycle, which the HUD and the slot call the next day', () => {
     expect(continueTime(4)).toEqual({ day: 4, phase: 'dawn', t: 0 });
     for (const cycle of [1, 4, 59]) expect(hudDay(continueTime(cycle))).toBe(cycle + 1);
   });
 
-  test('a save without a spot (an older one) starts at SPAWN, south of the hatch, as a New Game does', () => {
+  test('a save without a spot (an older one) starts in your room, the bedroll behind, facing out of its open front (beta §16)', () => {
     expect(continueSpot(undefined, () => [], () => false)).toEqual(spawn);
-    // Not the base centre any more: the hatch rim stands there.
+    expect(spawn.yaw).toBe(0); // the shelter opens to the north: forward is -z
+    expect(spawn.x).toBeCloseTo(BEDROLL_ANCHOR.x, 9);
+    expect(spawn.z).toBeLessThan(BEDROLL_ANCHOR.z); // nearer the front than the bedroll, so the chase camera has room behind
+    const room = footprint(SHELTER);
+    expect(spawn.x > room.minX && spawn.x < room.maxX && spawn.z > room.minZ && spawn.z < room.maxZ).toBe(true);
     expect(spawn).not.toEqual({ ...cellCenter(YARD_CENTRE), yaw: 0 });
   });
 
@@ -334,7 +338,7 @@ describe('Continue (M9)', () => {
     expect(out).toMatchObject({ z: c.z, yaw: 0.5 });
   });
 
-  test('a spot still inside something after the push-out falls back to SPAWN', () => {
+  test('a spot still inside something after the push-out falls back to your room', () => {
     // A slab over the whole grid: the push-out leaves the grid, so nothing is clear.
     const big = N * CONFIG.CELL;
     const slab: BoxSource = () => [{ minX: -big, maxX: big, minZ: -big, maxZ: big, line: 'x', moving: false }];
@@ -415,7 +419,7 @@ describe('M6: Continue never puts the player where they would be trapped', () =>
   const W = createWorld(7);
   const shut = { coreDoorOpen: false }, open = { coreDoorOpen: true };
   const nobody = () => false;
-  const spawn = { ...SPAWN };
+  const spawn = { ...ROOM_WAKE };
 
   test('trapped: inside any vault (shut at every dawn), and inside the sealed block while its door is shut', () => {
     for (const v of W.vaults) for (const run of [shut, open]) expect(trappedAt(W, run, v.cell)).toBe(true);
@@ -426,10 +430,10 @@ describe('M6: Continue never puts the player where they would be trapped', () =>
       expect(trappedAt(W, open, c)).toBe(false);
     }
     for (const c of [s.outside, OUTSIDE, YARD_CENTRE]) for (const run of [shut, open]) expect(trappedAt(W, run, c)).toBe(false);
-    expect(trappedAt(W, shut, -1)).toBe(false); // off the grid: continueSpot's own check sends that to SPAWN
+    expect(trappedAt(W, shut, -1)).toBe(false); // off the grid: continueSpot's own check sends that to the room
   });
 
-  test('a saved spot inside a vault, or in the shut sealed block, starts at SPAWN; in the opened block it is kept', () => {
+  test('a saved spot inside a vault, or in the shut sealed block, starts in your room; in the opened block it is kept', () => {
     const boxes = (corePose: number) => liveBoxSource(W, continueTime(3), corePose);
     const at = (c: number, yaw = 0.7) => ({ ...cellCenter(c), yaw });
     for (const v of W.vaults) {

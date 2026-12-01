@@ -29,7 +29,7 @@ describe('the cast (spec §6.2)', () => {
     expect(CAST.filter((d) => d.body.endsWith('_Male'))).toHaveLength(10);
     expect(CAST.filter((d) => d.body.endsWith('_Female'))).toHaveLength(9);
     // Only the two who come up in the cage later have a day they arrive on.
-    expect(CAST.filter((d) => d.arrivesOn !== undefined).map((d) => [d.id, d.arrivesOn])).toEqual([['tove', 18], ['arlo', 34]]);
+    expect(CAST.filter((d) => d.arrivesOn !== undefined).map((d) => [d.id, d.arrivesOn])).toEqual([['tove', 2], ['arlo', 34]]);
     // Four runners, one to a gate; three whisperers.
     const runners = CAST.filter((d) => d.duty === 'runner');
     expect(runners.map((d) => d.id)).toEqual(['mara', 'ivo', 'cass', 'oren']);

@@ -3,6 +3,7 @@ import { CAST, npcDef, type NpcId } from './cast';
 import { growAtDawn } from './crops';
 import { FELL_ORDER } from './duties';
 import { MEAL_TIMES } from './mealTimes';
+import { copyRoster, newRoster, readRoster, type RosterSave } from './roster';
 
 // What the newcomer has done to the base and its people (spec §6.5, §10): trust with each person, the story's act and
 // flags, the stores, the four fields, the trees felled, the meal bonus and what the player carries. All of it goes
@@ -63,6 +64,8 @@ export interface PeopleSave {
    */
   sprintOn: number;
   hands: Carry | null;
+  /** The board's roster (beta §7.5, people/roster): who of the pool is in the base. A block from before it reads as the start. */
+  roster?: RosterSave;
 }
 
 /** The people block as a run holds it: the save's, plus the once-a-day log and the contacts queue, which are never saved. */
@@ -91,7 +94,7 @@ export const LAST_DAY = 1001;
 export const MAX_STORE = 9999;
 /**
  * The most story flags a saved block is read with: far more than a run sets, so only a damaged save meets it. The cap
- * never drops a death (`dead.<id>`), a newcomer's coming (`came.<id>`) or the cage's flag (CAGE_FLAG) for another flag,
+ * never drops a death (`dead.<id>`), a newcomer's coming (`came.<id>`), a cut (`dropped.<id>`) or the cage's flag (CAGE_FLAG) for another flag,
  * nor a keep-out (`out.<id>.<day>`, which the runners' chart reads back RUNNERS.lookBack days) for any but those.
  */
 export const MAX_FLAGS = 2000;
@@ -103,7 +106,7 @@ const OLD_CAGE_FLAG = /^cage\.\d+$/;
 export const SEEN_FLAG = 'seen.';
 /** Whether the flag cap (MAX_FLAGS) keeps `name` before any other: a death, the cage's, a newcomer's coming, or a person seen. */
 const keptFirst = (name: string): boolean =>
-  name === CAGE_FLAG || name.startsWith('dead.') || name.startsWith('came.') || (name.startsWith(SEEN_FLAG) && CAST.some((c) => SEEN_FLAG + c.id === name));
+  name === CAGE_FLAG || name.startsWith('dead.') || name.startsWith('came.') || name.startsWith('dropped.') || (name.startsWith(SEEN_FLAG) && CAST.some((c) => SEEN_FLAG + c.id === name));
 /** Whether the flag cap keeps `name` next, after those first: a keep-out. */
 const keptNext = (name: string): boolean => name.startsWith('out.');
 
@@ -133,6 +136,7 @@ export function newPeople(): PeopleSave {
     fedFor: 0,
     sprintOn: 0,
     hands: null,
+    roster: newRoster(),
   };
 }
 
@@ -147,6 +151,7 @@ function copyPeople(s: PeopleSave): PeopleSave {
     fedFor: s.fedFor,
     sprintOn: s.sprintOn,
     hands: s.hands,
+    ...(s.roster ? { roster: copyRoster(s.roster) } : {}),
   };
 }
 
@@ -188,13 +193,14 @@ export function hasFlag(s: PeopleSave, flag: string): boolean {
  * MAX_FLAGS good ones are kept: every death, coming and the cage's, then the keep-outs, then the first of the rest; an act
  * outside 1..4 is 1; `felled` must be a whole number, at most the trees there are to fell (FELL_ORDER), and `fedFor`
  * and `sprintOn` each a whole day 0..LAST_DAY, else 0 (a save from before `sprintOn` reads its bonus from fedFor alone,
- * as it did); hands hold a meal or nothing. Only named fields are read, so no stray key (`__proto__` either) reaches
+ * as it did); hands hold a meal or nothing; the roster is people/roster readRoster's. Only named fields are read, so no stray key (`__proto__` either) reaches
  * the state.
  */
 export function readPeople(raw: unknown): PeopleSave {
   const out = newPeople();
   if (!isObject(raw)) return out;
-  const { trust, story, stores, beds, felled, fedFor, sprintOn, hands } = raw;
+  const { trust, story, stores, beds, felled, fedFor, sprintOn, hands, roster } = raw;
+  out.roster = readRoster(roster);
   if (isObject(trust)) {
     for (const { id } of CAST) {
       const v = Object.hasOwn(trust, id) ? trust[id] : undefined;

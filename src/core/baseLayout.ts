@@ -164,8 +164,22 @@ export const BEDROLL_ANCHOR: { readonly x: number; readonly z: number } =
 /** Metres from the bedroll anchor back to the middle of the bedroll. */
 export const BED_OFFSET = BED_REACH;
 
-/** Where a New Game, and a save with no spot, starts: south of the hatch on the cross path, facing it (ruling R11). */
+/** Where the alpha started a run: south of the hatch on the cross path, facing it (ruling R11). Kept for the dev bench and the shots. */
 export const SPAWN = { x: 0, z: 6, yaw: 0 } as const;
+
+/** Metres in from the shelter's open front where the player wakes: far enough from its back wall for the chase camera to sit behind them. */
+const WAKE_IN = 0.7;
+
+/**
+ * Where the beta wakes the player (beta spec §3.1, §7.2, §16): in your room, just inside its open front with the
+ * bedroll behind, facing out. Not by the bedroll itself: there the back wall leaves the third-person camera no room, so
+ * the first frame would be in your head. A New Game starts here, a save with no spot resumes here, and every dawn save
+ * holds it, so Continue and a rollback wake in the room.
+ */
+export const ROOM_WAKE: { readonly x: number; readonly z: number; readonly yaw: number } = Object.freeze({
+  ...toWorld(SHELTER, 0, SHELTER.d / 2 - WAKE_IN),
+  yaw: ({ N: 0, E: Math.PI / 2, S: Math.PI, W: -Math.PI / 2 } as const)[frontOf(SHELTER)], // forward is (sin yaw, -cos yaw)
+});
 
 /** About this many trees in the forest. */
 const TREE_COUNT = 180;

@@ -9,6 +9,7 @@ import { wallsAt } from '../../src/core/timeline';
 import { nextNight } from '../../src/core/schedule';
 import { createWorld } from '../../src/core/world';
 import { EMPTY_BOARD, GameUi, useText, type MapKnowledge, type UiRun } from '../../src/game/gameUi';
+import { EMPTY_DUTY_BOARD } from '../../src/story/dutyBoard';
 import { whereText, type DutyGuideView, type Guide } from '../../src/game/guide';
 import { guidePath } from '../../src/game/guidePath';
 import type { StoryHud } from '../../src/story/beat';
@@ -124,7 +125,7 @@ const fakes = vi.hoisted(() => {
     }
     setTouch(): void {}
   }
-  /** The mission board's panel (ui/missionBoard), which needs a DOM: shut. */
+  /** The duty board's panel (ui/dutyBoard, in the mission board's place), which needs a DOM: shut. */
   class MissionBoard {
     isOpen = false;
     onPin: (id: string) => void = () => {};
@@ -151,7 +152,7 @@ vi.mock('../../src/ui/chartBoard', async (orig) => {
   return { ...real, ChartBoardPanel: fakes.Board, boardLines: vi.fn(real.boardLines) };
 });
 vi.mock('../../src/ui/journal', async (orig) => ({ ...(await orig<object>()), Journal: fakes.Journal }));
-vi.mock('../../src/ui/missionBoard', async (orig) => ({ ...(await orig<object>()), MissionBoardPanel: fakes.MissionBoard }));
+vi.mock('../../src/ui/dutyBoard', async (orig) => ({ ...(await orig<object>()), DutyBoardPanel: fakes.MissionBoard }));
 vi.mock('../../src/ui/exitPanel', async (orig) => ({ ...(await orig<object>()), ExitPanel: fakes.Stub }));
 vi.mock('../../src/ui/dialogue', async (orig) => ({ ...(await orig<object>()), DialoguePanel: fakes.Stub }));
 vi.mock('../../src/ui/endingCard', async (orig) => ({ ...(await orig<object>()), EndingCard: fakes.Stub }));
@@ -559,7 +560,7 @@ test('the mini map hides as the mission board opens, stays hidden under it, and 
   ui.stepMap(0.3, DUSK);
   expect(mini.shown.at(-1)).toBe(true);
   // E on the duty board: in touch mode the mini map takes taps and would stand over the sheet's Close.
-  ui.openMissionBoard(EMPTY_BOARD, 'Day 8 · gates closing');
+  ui.openMissionBoard(EMPTY_DUTY_BOARD, 'Day 8 · gates closing');
   expect(board.isOpen).toBe(true);
   expect(mini.shown.at(-1)).toBe(false);
   // The board holds the run, so no map step comes under it; one that did would not bring the mini map back.

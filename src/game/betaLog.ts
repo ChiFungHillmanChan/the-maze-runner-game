@@ -259,12 +259,11 @@ export class BetaLog implements RunSystem {
     appendEntry(this.dev, entryAt(this.dev, tp, kind, subject === undefined ? undefined : label(subject), place === undefined ? undefined : label(place), n));
   }
 
-  /** The contacts applyTrust queued: each is an interaction (`talk`, place `duty` for a duty), and a duty done a TODO done. */
+  /** The contacts applyTrust queued: each is an interaction (`talk`, place `duty` for a duty). The TODOs log their own (game/todoWatch). */
   private takeContacts(tp: TimePoint): void {
     for (const c of takeContacts(this.host.people)) {
       const at = c.day === tp.day ? tp : { day: c.day, phase: 'day' as const, t: 0 };
       this.logAt(at, 'talk', c.npc, c.e === 'duty' ? 'duty' : undefined);
-      if (c.e === 'duty') this.logAt(at, 'todo', `duty.${c.npc}`);
     }
   }
 

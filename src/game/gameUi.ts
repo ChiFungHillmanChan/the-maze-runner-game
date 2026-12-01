@@ -27,7 +27,8 @@ import { Hud, hudDay } from '../ui/hud';
 import { Journal } from '../ui/journal';
 import { penRefusal, type SketchArgs } from '../ui/mapSketch';
 import { MiniMap, miniMapShown } from '../ui/miniMap';
-import { MissionBoardPanel } from '../ui/missionBoard';
+import { DutyBoardPanel } from '../ui/dutyBoard';
+import type { BoardTab, DutyBoardView } from '../story/dutyBoard';
 import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
 import { peopleRows, type PeopleRow } from '../ui/peopleTab';
 import { TaskHud } from '../ui/taskHud';
@@ -87,7 +88,7 @@ const SERVE = { eat: { prompt: 'Eat a meal', verb: 'Eat' }, bowl: { prompt: 'Tak
  * Eat or Take a bowl, and the story's uses say what the story wrote for them.
  */
 export function useText(t: UseTarget): { prompt: string; verb: string } {
-  if (t.kind === 'talk') return { prompt: `Talk to ${npcDef(t.npc).name}`, verb: 'Talk' };
+  if (t.kind === 'talk') return { prompt: `Talk to ${t.name ?? npcDef(t.npc).name}`, verb: 'Talk' };
   if (t.kind === 'duty') return { prompt: t.prompt, verb: 'Work' };
   if (t.kind === 'task' || t.kind === 'story' || t.kind === 'break' || t.kind === 'truck') return { prompt: t.prompt, verb: t.verb };
   if (t.kind === 'cookhouse') return t.eat ? SERVE.eat : SERVE.bowl;
@@ -205,7 +206,8 @@ export class GameUi {
   /** The Chart House board, read where it hangs: it holds neither the player nor the clock. */
   readonly board: ChartBoardPanel;
   /** The mission board, read at the duty board (spec 9.8): Game holds the run under it and frees the mouse while it is open. */
-  readonly missionBoard: MissionBoardPanel;
+  /** The duty board (beta stage 04, ui/dutyBoard), in the old mission board's shell and place. */
+  readonly missionBoard: DutyBoardPanel;
   /** A conversation's lines and replies. */
   readonly dialogue: DialoguePanel;
   /** Each person's name over their head. */
@@ -309,7 +311,7 @@ export class GameUi {
     this.taskHud = new TaskHud(this.root);
     this.gun = new GunHud(this.root);
     this.board = new ChartBoardPanel(this.root);
-    this.missionBoard = new MissionBoardPanel(this.root);
+    this.missionBoard = new DutyBoardPanel(this.root);
     this.journal = new Journal(this.root);
     this.pageOverlay = new PageOverlay(this.root);
     this.exitPanel = new ExitPanel(this.root, new ExitPanelModel(r.world.code), onEscape, onWrongCode);
@@ -353,12 +355,12 @@ export class GameUi {
   }
 
   /**
-   * The mission board (spec 9.8), open on `view` under `heading`. The mini map goes from this frame, as it does for the
+   * The duty board (beta stage 04, in the mission board's place), open on `view` under `heading`. The mini map goes from this frame, as it does for the
    * Chart House board: its corner covers the sheet's, and in touch mode it takes the taps meant for the sheet's Close.
    * The board holds the run, so the next map step, once it is shut, brings the mini map back.
    */
-  openMissionBoard(view: MissionBoardView, heading: string): void {
-    this.missionBoard.open(view, heading);
+  openMissionBoard(view: DutyBoardView, heading: string, tab?: BoardTab): void {
+    this.missionBoard.open(view, heading, tab);
     this.miniMap.show(false);
   }
 

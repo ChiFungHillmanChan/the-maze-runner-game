@@ -3,6 +3,7 @@ import type { AudioEngine } from '../audio/audio';
 import type { MusicDirector, MusicFrame } from '../audio/musicDirector';
 import { Soundscape, type SoundFrame } from '../audio/soundscape';
 import { CONFIG } from '../config';
+import { ROOM_WAKE } from '../core/baseLayout';
 import { GameClock, clockJumped, type ClockEvent, type TimePoint } from '../core/clock';
 import { YARD_CENTRE, worldToCell } from '../core/grid';
 import { MapMemory } from '../core/mapMemory';
@@ -64,6 +65,7 @@ import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
 import { lightPoint, stepBoxes } from './below';
 import { BreakSystem } from './breaks';
+import { CastSystem } from './cast';
 import { ARM, ChaseRig, bendYaw, copyCam, lookNear, lookNearChase, pivotHeight, wideFov, type ChaseCam } from './chase';
 import { defaultNameOf } from '../story/patches';
 import { benchHandler, sunsetThirdToday } from '../story/sunset';
@@ -338,6 +340,8 @@ export class Game {
   readonly cutscene: CutscenePlayer;
   /** The story (game/story): its beats, cues and staging, stepped after the cutscenes. */
   readonly storySystem: StorySystem;
+  /** The roster of ten over the pool (beta stage 04, game/cast): the nightly cut, the unnamed character, the board's cuts. */
+  readonly cast: CastSystem;
   /** What can be broken (game/breaks, spec 11.1): strikes, the axes, the firebrand, Ewan's mend; stage 9 rams and stage 6 ignites through it. */
   readonly breaks: BreakSystem;
   /**
@@ -583,9 +587,9 @@ export class Game {
       };
       void this.compileAll();
       // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run (cycle 0) starts at the
-      // afternoon of day 1 (CONFIG.FIRST_DAY_START) at SPAWN, by the hatch; the final run's save (and a death in the run) at the dusk it began, at
+      // afternoon of day 1 (CONFIG.FIRST_DAY_START) in your room (ROOM_WAKE); the final run's save (and a death in the run) at the dusk it began, at
       // its gate (P4-PF7). A core door opened before this session stands open from the first frame.
-      // A spot inside a vault or the shut sealed block (only a hand-edited import names one) starts at SPAWN too (M6).
+      // A spot inside a vault or the shut sealed block (only a hand-edited import names one) starts in the room too (M6).
       const start = continueTime(save.cycle, save.resume);
       this.clock = new GameClock(this.world.vaults, start);
       this.player = newPlayer(YARD_CENTRE);
@@ -676,7 +680,7 @@ export class Game {
         captioning: () => this.ui.blackout.captioning, test: () => this.story.test, waited: () => this.testStart.waited, setLog: (rows) => this.ui.journal.setLog(rows),
       }, { caught: opts.reload != null && opts.reload.ending == null });
       this.systems.push(this.voice);
-      this.voice.duskExtra = (day) => ({ sunset3: sunsetThirdToday(this.betaLog.dev, day) }); // beta 05 → 03: the bench's dusk line
+      this.voice.duskExtra = (day) => ({ sunset3: sunsetThirdToday(this.betaLog.dev, day), ...this.cast.duskExtra(day) }); // beta 05 → 03: the bench's dusk line; 04 → 03: tonight's cut and the warning
       this.voice.nameOf = (s) => this.husks.spoken(s) ?? defaultNameOf(s); // beta 06 → 03: a Husk is its plate until its name is learned
       // ---- stage 7: the box's keypad, before the story that opens it ----
       // It takes the keyboard, so every key and touch is let go of and the mouse freed as it opens, and again as it closes,
@@ -733,6 +737,15 @@ export class Game {
         learn: (source) => void this.husks.learn(source), // beta stage 06: a Husk's name learned
       }, this.story);
       this.systems.push(this.storySystem);
+      // Beta stage 04: the roster, after the story, whose absent hook it wraps.
+      this.cast = new CastSystem({
+        people: this.people, sim: this.peopleSystem.sim, registry: this.betaLog.registry, timePoint: () => this.clock.timePoint(),
+        log: this.betaLog, world: this.world, husks: () => this.night.husks, idles: () => this.story.idles, reachEnding: (id) => this.reachEnding(id),
+        faceless: (ids) => this.peopleSystem.setFaceless(ids),
+        nextNight: () => this.runnerSystem.knowledge(this.clock.timePoint()).board.next,
+      });
+      this.peopleSystem.beta = this.cast.talk; // the cast's lines, names and "Don't move tonight." in talks
+      this.systems.push(this.cast);
       // Beta stage 05: the finished walls raised, the spikes and air wall round you while up, the dev's floating notes.
       this.systems.push(new ClimbLooks({
         scene: this.view.scene, world: this.world, seed: this.seed, maze: this.maze, player: this.player, story: this.story,
@@ -758,11 +771,12 @@ export class Game {
         onBroken: (piece, by) => this.betaLog.broken(piece, by),
       });
       this.systems.push(this.breaks);
-      // The mission board's pins, and the Missions tab's, go to the story block; its Close button takes the mouse back
+      // The Missions tab's pins go to the story block; the duty board's Close button takes the mouse back
       // in that click (a refusal lands on "Click to resume", as a lost lock does). E and Esc are update's.
       const pin = (id: PinId): void => this.storySystem.pin(id);
-      this.ui.missionBoard.onPin = pin;
       this.ui.journal.onPin = pin;
+      this.cast.wireBoard(this.ui.missionBoard); // beta stage 04: the duty board's cuts, messages and night-6 pick
+      this.ui.nameTags.nameOf = (id) => this.cast.nameOf(id); // the unnamed character's "Unnamed"
       this.ui.missionBoard.onClose = () => this.control.requestLock();
 
       // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
@@ -1252,7 +1266,7 @@ export class Game {
     this.voice.noteBoard(); // day 1's 12:15 hint is not needed
     this.ui.journal.close();
     this.ui.board.close();
-    this.ui.openMissionBoard(this.storySystem.boardView(today, tonight), boardHeading(tp));
+    this.ui.openMissionBoard(this.cast.boardView(today, tonight), boardHeading(tp));
     this.control.freeLock();
   }
 
@@ -1469,7 +1483,8 @@ export class Game {
         return;
       case 'save': {
         // The marks follow the save: a same-seed New Game that drew nothing never brings back the old run's on Continue.
-        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON(), this.people, this.runner, this.story, this.body);
+        // Every dawn wake is in your room (beta §7.2): Continue and a rollback put the player by the bedroll.
+        const data = dawnSave(this.seed, a.cycle, this.run, ROOM_WAKE, this.memory.toJSON(), this.people, this.runner, this.story, this.body);
         data.dev = this.betaLog.save(); // the dev's memory, its night's builds done (BetaLog.onDawn, above)
         this.latest = data; // held even if storage refuses it: a death still resumes this dawn
         this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
@@ -1892,7 +1907,7 @@ export class Game {
    * their name), whose figure is drawn (in, and not culled). A stranger has none.
    */
   private readonly tagged = (id: NpcId): boolean =>
-    knownByName(this.people, id) && this.peopleSystem.view.figure(id)?.root.visible === true;
+    (knownByName(this.people, id) || this.cast.isUnnamed(id)) && this.peopleSystem.view.figure(id)?.root.visible === true; // the unnamed's "Unnamed" plate, met or not
 
   private createDebug(uiRoot: HTMLElement): DebugOverlay {
     const debug = new DebugOverlay(uiRoot, this.world);

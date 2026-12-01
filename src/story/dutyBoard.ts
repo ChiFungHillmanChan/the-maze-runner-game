@@ -1,0 +1,130 @@
+import { npcDef, type NpcId } from '../people/cast';
+import { arrived } from '../people/lives';
+import { rosterOf, type RosterSave } from '../people/roster';
+import type { PeopleSave } from '../people/state';
+import type { DevSave } from './devlog';
+import { canLeave, pinnedMessages, slips, type MessageSlip, type PinnedMessage } from './messages';
+import { nightSixView, pickedChoice, questionUp, type NightSixView } from './nightSix';
+import { fill, noteHeader } from './patches';
+import { BOARD_LINES, BOARD_TABS } from './script/s18';
+import { devNote, todayCards, type TodoCard } from './todos';
+
+// The duty board (beta spec §5, §17): what its four paper tags show, as data for ui/dutyBoard. Today: the TODO cards
+// with the dev's ticks, or the dev's note once they know, and the duty and Chart House lines; Patch notes: every slip,
+// newest first; Roster: the ten cards in two rows of five, the waiting strip and the cut flow; Message: the five slips
+// and the dev's replies. On night 6, once asked, the question card takes the board's place. Pure.
+
+export const BOARD_TAB_IDS = ['today', 'notes', 'roster', 'message'] as const;
+export type BoardTab = (typeof BOARD_TAB_IDS)[number];
+/** The day whose TODO is a cut on the roster. */
+export const CUT_DAY = 6;
+
+export interface RosterCard {
+  slot: number;
+  /** Who holds it: a person, the unnamed character's actor, or null for an empty pin. */
+  id: NpcId | null;
+  kind: 'person' | 'unnamed' | 'empty' | 'pending';
+  /** The plate: a name, "Unnamed", or null for an empty pin. */
+  name: string | null;
+  /** Their duty, under the name; null for the unnamed and the empty. */
+  job: string | null;
+  /** The pink stamp of the last cut from this slot (`CUT · day N`), or null. */
+  stamp: string | null;
+  /** Whether the card can be picked to cut now. */
+  cuttable: boolean;
+}
+
+export interface NoteSlip {
+  header: string;
+  lines: { text: string; mine: boolean }[];
+}
+
+export interface DutyBoardView {
+  tabs: { id: BoardTab; label: string }[];
+  /** What the duty board says about today's duty (the Today tab's foot), and tonight's Chart House lines. */
+  today: string | null;
+  tonight: string | null;
+  todo: { cards: (TodoCard & { head: string })[]; note: string | null };
+  notes: NoteSlip[];
+  roster: {
+    cards: RosterCard[];
+    /** The names on the "Waiting" strip (reserves). */
+    reserves: string[];
+    /** Someone back while the roster is full: their name, for the Cut… or Wait banner; null with none. */
+    waiting: string | null;
+    /** A cut may be made now: day 6 before its cut, or someone waiting. */
+    canCut: boolean;
+  };
+  message: { slips: MessageSlip[]; canLeave: boolean; pinned: PinnedMessage[] };
+  /** Night 6's question, while it is up; null otherwise. */
+  question: NightSixView | null;
+}
+
+export interface BoardInput {
+  dev: DevSave;
+  people: PeopleSave;
+  day: number;
+  /** absOf seconds now. */
+  now: number;
+  today: string | null;
+  tonight: string | null;
+  /** No Response's restarts (the third puts "Get up." up). */
+  idles?: number;
+  /** The name a person goes by now (the unnamed character's actor: "Unnamed"). */
+  nameOf(id: NpcId): string;
+  remyBack?: boolean;
+}
+
+/** Whether a cut may be made on the board now. */
+export function cutOpen(r: RosterSave, day: number): boolean {
+  return r.waiting !== null || (day === CUT_DAY && !r.cuts.some((c) => c.how === 'board' && c.day === CUT_DAY));
+}
+
+/** The roster's ten cards. */
+export function rosterCards(s: PeopleSave, day: number, nameOf: (id: NpcId) => string): RosterCard[] {
+  const r = rosterOf(s), can = cutOpen(r, day);
+  return r.slots.map((slot, i): RosterCard => {
+    const stamp = slot.cut ? fill(BOARD_LINES.stamp, { day: slot.cut.day }) : null;
+    if (slot.who === null) return { slot: i, id: null, kind: 'empty', name: null, job: null, stamp, cuttable: false };
+    if (slot.who === 'unnamed') return { slot: i, id: null, kind: 'unnamed', name: BOARD_LINES.unnamed, job: null, stamp, cuttable: false };
+    const id = slot.who, here = arrived(s, id, day);
+    return { slot: i, id, kind: here ? 'person' : 'pending', name: nameOf(id), job: npcDef(id).dutyLabel, stamp: null, cuttable: can && here };
+  });
+}
+
+/** The board as it stands. */
+export function dutyBoardView(i: BoardInput): DutyBoardView {
+  const r = rosterOf(i.people);
+  const picked = pickedChoice(i.people.story.flags) !== null;
+  const note = devNote(i.dev, i.day);
+  return {
+    tabs: BOARD_TAB_IDS.map((id) => ({ id, label: BOARD_TABS[id] })),
+    today: i.today,
+    tonight: i.tonight,
+    todo: {
+      cards: note === null ? todayCards(i.dev, i.day, i.now, i.idles ?? 0).map((c) => ({ ...c, head: fill(BOARD_LINES.todo, { day: c.day }) })) : [],
+      note,
+    },
+    notes: [...i.dev.notes].reverse().map((n) => ({ header: noteHeader(n), lines: n.lines.map((l) => ({ text: l.text, mine: l.mine })) })),
+    roster: {
+      cards: rosterCards(i.people, i.day, i.nameOf),
+      reserves: r.reserves.map(i.nameOf),
+      waiting: r.waiting === null ? null : i.nameOf(r.waiting),
+      canCut: cutOpen(r, i.day),
+    },
+    message: { slips: slips(), canLeave: canLeave(i.dev, i.day), pinned: pinnedMessages(i.dev, i.now) },
+    question: questionUp(i.dev, i.day, i.now, picked) ? nightSixView(r, { nameOf: i.nameOf, remyBack: i.remyBack }) : null,
+  };
+}
+
+/** A board with nothing on it: before the first read, and for a test's UI. */
+export const EMPTY_DUTY_BOARD: DutyBoardView = Object.freeze({
+  tabs: BOARD_TAB_IDS.map((id) => ({ id, label: BOARD_TABS[id] })),
+  today: null,
+  tonight: null,
+  todo: { cards: [], note: null },
+  notes: [],
+  roster: { cards: [], reserves: [], waiting: null, canCut: false },
+  message: { slips: [], canLeave: false, pinned: [] },
+  question: null,
+}) as DutyBoardView;

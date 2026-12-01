@@ -26,7 +26,7 @@ import { placeSpot, type Spot } from '../../src/people/places';
 import { becomeRunner, grantForecast } from '../../src/people/runner';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { applyTrust, hasFlag, setFlag } from '../../src/people/state';
-import { newDev } from '../../src/story/devlog';
+import { newDev, zeroTodoDays } from '../../src/story/devlog';
 import { type Beat, type PropView, type SceneSite, type StoryCue, type StoryInput, type StoryRules } from '../../src/story/beat';
 import { F, MISSION_IDS, memoryId, mission, type BookId, type MissionId, type SceneId } from '../../src/story/ids';
 import { suggestName } from '../../src/story/names';
@@ -37,7 +37,7 @@ import { WOKE } from '../../src/story/beats/open';
 import { newStory } from '../../src/story/state';
 import { testLabel, type EndingsBook, type ReachedEnding } from '../../src/story/book';
 import { endingTitle } from '../../src/story/endings';
-import { HUSK_HOLDS, OWN_HUSK, huskOf, type HuskOwner } from '../../src/people/husks';
+import { HUSK_COUNT, HUSK_HOLDS, OWN_HUSK, huskOf, type HuskOwner } from '../../src/people/husks';
 import { burntFlag } from '../../src/people/breakables';
 import { BURN_SECONDS } from '../../src/game/breaks';
 import { TRUCK_HOME, YARD_EDGE, jamPose, seatOf, shutOutSpot, type TruckPose } from '../../src/core/truck';
@@ -70,6 +70,7 @@ import { GLOW, glowLevel, glowStart } from '../../src/core/glow';
 import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
 import { boardHeading } from '../../src/ui/missionBoard';
+import type { DutyBoardView } from '../../src/story/dutyBoard';
 import { SIDE_UNIT, anchorOf, cellCenter, worldToCell } from '../../src/core/grid';
 import { BASE_PROPS, BEDROLL_ANCHOR, toWorld } from '../../src/core/baseLayout';
 import type { ExitProp } from '../../src/render/props';
@@ -189,15 +190,25 @@ const fakes = vi.hoisted(() => {
       this.done?.();
     }
   }
-  /** The mission board's panel (ui/missionBoard): the view and heading it was last opened on, and its two buttons. */
+  /**
+   * The duty board's panel (ui/dutyBoard, in the mission board's place: beta stage 04): the view and heading it was last
+   * opened on, its Close, and the buttons the cast wires (CastSystem.wireBoard).
+   */
   class MissionBoard {
     isOpen = false;
-    view: { today: string | null; tonight: string | null; pinned: string | null; main: { id: string } | null; more: { id: string }[] } | null = null;
+    view: DutyBoardView | null = null;
     heading = '';
-    onPin: (id: string) => void = () => {};
     onClose: () => void = () => {};
-    open(view: MissionBoard['view'], heading: string): void {
+    onCut: (id: string) => void = () => {};
+    onDont: () => void = () => {};
+    onWait: () => void = () => {};
+    onMessage: (id: string) => void = () => {};
+    onPick: (choice: string) => void = () => {};
+    open(view: DutyBoardView, heading: string): void {
       Object.assign(this, { isOpen: true, view, heading });
+    }
+    update(view: DutyBoardView): void {
+      this.view = view;
     }
     close(): void {
       this.isOpen = false;
@@ -270,7 +281,7 @@ const fakes = vi.hoisted(() => {
     openBoard(view: BoardView, tp: TimePoint): void {
       this.board.open(boardLines(view, tp, this.run.world));
     }
-    openMissionBoard(view: MissionBoard['view'], heading: string): void {
+    openMissionBoard(view: DutyBoardView, heading: string): void {
       this.missionBoard.open(view, heading);
     }
     overlayKeys(): boolean {
@@ -908,8 +919,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the story, the climb's looks (beta stage 05), the glow, the breaks and the truck
-    expect(own).toHaveLength(13);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the story, the cast, the climb's looks (beta stage 05), the glow, the breaks and the truck
+    expect(own).toHaveLength(14);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -2761,7 +2772,7 @@ describe('the music (Task 10): the run drives the session\'s director', () => {
   });
 });
 
-describe('the mission board (stage 2, Task 9; Review Focus 5)', () => {
+describe('the duty board, in the mission board\'s place (stage 2, Task 9; Review Focus 5; beta stage 04)', () => {
   /** The duty board read (DutySystem.use, as E on it does): the mission board opens. */
   const readDutyBoard = (r: ReturnType<typeof rig>): void =>
     void r.game.duties.use({ kind: 'board' }, { tp: r.game.clock.timePoint() } as StepFrame);
@@ -2800,18 +2811,12 @@ describe('the mission board (stage 2, Task 9; Review Focus 5)', () => {
     }
   });
 
-  test('a pin chosen on it (or in the Missions tab) goes to the story block, and is in the next dawn\'s save', () => {
-    const r = rig(), g = r.game, board = r.ui.missionBoard;
+  test('the Missions tab\'s pin goes to the story block, and is in the next dawn\'s save (the board pins no more: beta stage 04)', () => {
+    const r = rig(), g = r.game;
     for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('whisper') + 1)) setFlag(g.people, mission(id), 1);
     g.clock.jumpTo({ day: 3, phase: 'day', t: 30 }); // ready (the morning after the whisper) and code both open
     r.tick(0);
     r.tick();
-    readDutyBoard(r);
-    expect([board.view?.main?.id, board.view?.more.map((c) => c.id), board.view?.pinned]).toEqual(['ready', ['code'], 'ready']);
-    board.onPin('code');
-    expect(g.story.pin).toBe('code');
-    board.clickClose();
-    // The Missions tab's Pin goes the same way.
     r.ui.journal.onPin('ready');
     expect(g.story.pin).toBe('ready');
     r.ui.journal.onPin('code');
@@ -2822,6 +2827,52 @@ describe('the mission board (stage 2, Task 9; Review Focus 5)', () => {
     r.tick(100); // into the dawn of cycle 3, and its save
     expect(g.lastSave.cycle).toBe(3);
     expect(g.lastSave.story?.pin).toBe('code');
+  });
+
+  test('the duty board: its four tags on the day\'s board, a message left on it, and a cut on day 6 printed at 21:00', () => {
+    const r = rig(), g = r.game, board = r.ui.missionBoard;
+    g.clock.jumpTo({ day: 6, phase: 'day', t: 30 });
+    r.tick(0);
+    r.tick();
+    readDutyBoard(r);
+    expect(board.view?.tabs.map((t) => t.label)).toEqual(['Today', 'Patch notes', 'Roster', 'Message']);
+    expect(board.view?.todo.cards[0]).toMatchObject({ day: 6, head: 'TODO · day 6' });
+    expect(board.view?.roster.canCut).toBe(true);
+    board.onMessage('walls');
+    expect(board.view?.message.canLeave).toBe(false); // redrawn: one a day
+    board.onDont();
+    expect(g.betaLog.dev.log.some((e) => e.kind === 'refuse_cut')).toBe(true);
+    const card = board.view!.roster.cards.find((c) => c.cuttable)!; // the nights before may have cut some already
+    board.onCut(card.id!);
+    expect(board.view?.roster.cards[card.slot]).toMatchObject({ kind: 'empty', stamp: 'CUT · day 6' });
+    board.clickClose();
+    r.tick();
+    expect(g.betaLog.dev.log.filter((e) => e.kind === 'todo').map((e) => e.subject)).toContain('todo.6.a');
+    g.clock.jumpTo(night(6, CONFIG.WAVE_TIMES[0] + 0.5)); // past 21:00: the build prints the board's cut
+    r.tick();
+    const note = g.betaLog.dev.notes.find((n) => n.day === 6 && n.build === 1);
+    expect(note?.lines.map((l) => l.text)).toContain(`REMOVED  ${card.name}. (cut from the roster)`);
+    // The cut walks that night as a Husk (stage 06's NPC_11+, from the cut's `dropped.` flag).
+    g.clock.jumpTo(night(6, CONFIG.NIGHTS.riseAt + 1));
+    r.tick();
+    const k = g.story.husks.extra.indexOf(card.id!);
+    expect(k).toBeGreaterThanOrEqual(0);
+    expect(g.night.husks.map((h) => h.id)).toContain(HUSK_COUNT + k);
+    // TODO 6 done: the dev's todo_none skips day 6 (betaLog zeroTodoDays reads the same entries).
+    expect(zeroTodoDays(g.betaLog.dev, 7)).not.toContain(6);
+  });
+
+  test("the cast's wiring to the dev's voice: tonight's cut and the warning at dusk, and the unnamed named \"Unnamed\"", () => {
+    const r = rig(), g = r.game;
+    g.clock.jumpTo({ day: 3, phase: 'day', t: 30 });
+    r.tick(0);
+    r.tick();
+    const dusk = g.voice.duskExtra!(3); // nobody talked to on days 2 and 3: someone is cut tonight, someone else warned
+    expect(dusk.sunset3).toBe(false);
+    expect(dusk.cut).toBe(g.cast.duskExtra(3).cut);
+    expect(typeof dusk.cut).toBe('string');
+    expect(typeof dusk.cutWarn).toBe('string');
+    expect(g.voice.nameOf!('unnamed')).toBe('Unnamed'); // the unnamed's talks are logged under "unnamed"
   });
 });
 
@@ -2836,12 +2887,16 @@ describe('stage 4, Task 8: the twenty Husks, the glow and your own Husk in the r
     expect(r.renderer.compiledWith[0].glow).toBe(true);
   });
 
-  test("a new game's night 3 has the ten Husks, NPC_01 to NPC_10 (beta §7.6)", () => {
+  test("a new game's night 3 has the ten Husks, NPC_01 to NPC_10 (beta §7.6), and the one P5 cut at its build", () => {
     const r = rig(), g = r.game;
     r.tick(0);
     g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
     r.tick();
-    expect(g.night.husks.map((h) => h.id)).toEqual([...Array(10).keys()]);
+    // Nobody was talked to on days 2 and 3, so the 21:00 build cut someone (beta stage 04): they walk as NPC_11.
+    const cut = g.people.story.flags;
+    expect(g.story.husks.extra).toHaveLength(1);
+    expect(cut[`dropped.${g.story.husks.extra[0]}`]).toBe(3);
+    expect(g.night.husks.map((h) => h.id)).toEqual([...Array(10).keys(), HUSK_COUNT]);
   });
 
   /** A run whose next night step is a catch by `catcher`, the player sprinting or not then. */

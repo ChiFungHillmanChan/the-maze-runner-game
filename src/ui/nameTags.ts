@@ -81,6 +81,8 @@ export class NameTags {
   readonly root: HTMLElement;
   private readonly tags = new Map<NpcId, { el: HTMLElement; shown: boolean }>();
   private readonly spot: TagSpot = { x: 0, y: 0, alpha: 0 };
+  /** The name a person goes by (beta stage 04: the unnamed character's "Unnamed"). */
+  nameOf: (id: NpcId) => string = (id) => npcDef(id).name;
 
   constructor(parent: HTMLElement) {
     const doc = parent.ownerDocument;
@@ -98,7 +100,8 @@ export class NameTags {
     if (!hidden && w > 0 && h > 0) {
       for (const p of poses) {
         if (!drawn(p.id) || !tagSpot(p, camera, w, h, this.spot)) continue;
-        const tag = this.tagFor(p.id);
+        const tag = this.tagFor(p.id), name = this.nameOf(p.id);
+        if (tag.el.textContent !== name) tag.el.textContent = name; // a cut slot's new face goes by "Unnamed"
         tag.shown = true;
         tag.el.style.transform = `translate(${this.spot.x.toFixed(1)}px, ${this.spot.y.toFixed(1)}px) translate(-50%, -100%)`;
         tag.el.style.opacity = this.spot.alpha.toFixed(2);
@@ -111,7 +114,7 @@ export class NameTags {
     let tag = this.tags.get(id);
     if (!tag) {
       const el = this.root.appendChild(Object.assign(this.root.ownerDocument.createElement('div'), { className: 'name-tag' }));
-      el.textContent = npcDef(id).name;
+      el.textContent = this.nameOf(id);
       el.hidden = true;
       this.tags.set(id, (tag = { el, shown: false }));
     }

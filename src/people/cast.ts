@@ -55,7 +55,7 @@ const ROWS: readonly Row[] = [
   { name: 'Dace', body: 'Doctor_Male', duty: 'hand', dutyLabel: "Woodcutter's hand", work: 'forestEdge', workSlot: 1, hut: 'hut6', whisperer: true, trustStart: 10 },
   { name: 'Lio', body: 'Casual2_Male', duty: 'hand', dutyLabel: "Builder's hand", work: 'workshop', workSlot: 1, hut: 'hut6', whisperer: true, trustStart: 10 },
   { name: 'Wren', body: 'OldClassy_Female', duty: 'hand', dutyLabel: "Farmer's hand", work: 'fields', workSlot: 1, hut: 'hut6', whisperer: true, trustStart: 10 },
-  { name: 'Tove', body: 'Casual3_Female', duty: 'hand', dutyLabel: "Cook's hand", work: 'cookhouse', hut: 'hut5', arrivesOn: 18, trustStart: 20 },
+  { name: 'Tove', body: 'Casual3_Female', duty: 'hand', dutyLabel: "Cook's hand", work: 'cookhouse', hut: 'hut5', arrivesOn: 2, trustStart: 20 },
   { name: 'Arlo', body: 'Chef_Male', duty: 'hand', dutyLabel: "Herder's hand", work: 'pen', workSlot: 1, hut: 'hut5', arrivesOn: 34, trustStart: 20 },
   // The six huts are full, so the mender sleeps at his bench.
   { name: 'Hollis', body: 'OldClassy_Male', duty: 'hand', dutyLabel: 'Mender', work: 'workshop', workSlot: 2, hut: 'workshop', trustStart: 10 },

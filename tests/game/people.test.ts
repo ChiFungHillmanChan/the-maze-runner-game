@@ -885,3 +885,45 @@ test("the drive layer stages people over work and under the story, hides them, a
   expect({ x: at('lio').x, z: at('lio').z }).toEqual(before);
   people.dispose();
 });
+
+test("the beta's part in talks (beta stage 04): its opening, its name, its own replies, and a silent approach", async () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  const silent = vi.fn();
+  const answer: TalkView = { npc: 'rook', node: 'cast.strike', lines: ['Nobody moves. Got it.'], replies: [{ text: 'All right.', index: -2 }] };
+  people.beta = {
+    nameOf: (id) => (id === 'rook' ? 'Unnamed' : npcDef(id).name),
+    own: (id) => (id === 'mara' ? { npc: 'mara', node: 'cast.unnamed', lines: ['(unwritten)'], replies: [{ text: '…', index: -2 }] } : null),
+    opening: (_id, view) => ({ ...view, lines: ['Lead.', ...view.lines], replies: [...view.replies, { text: 'Mine', index: -1 }] }),
+    pick: (_id, view, shown) => (view.replies[shown]?.index === -1 ? answer : view.replies[shown]?.index === -2 ? null : undefined),
+    silent,
+  };
+  people.step(frame(h.tp, 0));
+  let now = 100;
+  vi.spyOn(performance, 'now').mockImplementation(() => now * 1000);
+  expect(people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60))).toBe(true);
+  const opened = h.panel.shown!;
+  expect(opened.name).toBe('Unnamed');
+  expect(opened.view.lines[0]).toBe('Lead.');
+  now += CONFIG.TALK.openGrace * 2;
+  h.panel.onChoose(opened.view.replies.length - 1); // the beta's own reply: its answer shows, the session untouched
+  expect(h.panel.shown!.view).toBe(answer);
+  expect(hasFlag(h.people, 'rook.rules')).toBe(false);
+  h.panel.onChoose(0); // its end
+  expect([people.holding(), h.panel.isOpen]).toEqual([false, false]);
+  expect(h.requestLock).toHaveBeenCalledTimes(1);
+  people.use({ kind: 'talk', npc: 'sol' }, frame(h.tp, 1 / 60)); // Sol's silence still counts
+  expect(silent).toHaveBeenCalledWith('sol');
+  const mara = h.people.trust.mara;
+  expect(people.use({ kind: 'talk', npc: 'mara' }, frame(h.tp, 1 / 60))).toBe(true); // the beta's own talk, in place of hers
+  expect(h.panel.shown!.view.lines).toEqual(['(unwritten)']);
+  expect(h.people.trust.mara).toBe(mara); // no trust for it
+  h.panel.onChoose(0);
+  expect(people.holding()).toBe(false);
+  await settle();
+  people.stage('scene', [{ id: 'rook', x: 0, z: -3, yaw: 0, motion: 'idle' }]);
+  expect(people.anchors().find((a) => a.target.kind === 'talk' && a.target.npc === 'rook')?.target).toEqual({ kind: 'talk', npc: 'rook', name: 'Unnamed' });
+  people.setFaceless(['arlo']);
+  expect([...people.view.faceless]).toEqual(['arlo']);
+  people.dispose();
+});

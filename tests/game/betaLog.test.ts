@@ -66,14 +66,14 @@ const night = (d: number, t: number): TimePoint => ({ day: d, phase: 'night', t 
 const kinds = (d: DevSave): string[] => d.log.map((e) => e.kind);
 
 describe('what it sees for itself', () => {
-  test('every talk and duty applyTrust saw, the once-a-day rule or not; a duty is a TODO done', () => {
+  test('every talk and duty applyTrust saw, the once-a-day rule or not; a duty is no TODO (the TODOs log their own: game/todoWatch)', () => {
     const s = stand();
     applyTrust(s.people, 'rook', 'talk', 1);
     applyTrust(s.people, 'rook', 'talk', 1);
     applyTrust(s.people, 'pell', 'duty', 1);
     s.at(day(1, 10));
     expect(s.log.dev.log.map((e) => [e.kind, e.subject, e.place, e.n])).toEqual([
-      ['talk', 'rook', undefined, 2], ['talk', 'pell', 'duty', 1], ['todo', 'duty.pell', undefined, 1],
+      ['talk', 'rook', undefined, 2], ['talk', 'pell', 'duty', 1],
     ]);
     expect(s.log.interactionsOn('rook')).toBe(2);
     expect(s.log.interactionsByPerson()).toEqual({ rook: 2, pell: 1 });

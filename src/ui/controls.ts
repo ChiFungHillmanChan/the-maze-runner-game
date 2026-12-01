@@ -209,7 +209,7 @@ const HOLDING = 'For a step such as picking a crop: each one counts once held lo
 const BEATING = 'For a step such as digging or hammering: press as the dot on the task panel lights. A press off the beat counts nothing.';
 const TALKING = 'Time stands still while you talk. Once you have talked with someone, their name shows over their head.';
 const MISSIONS = "Your missions are on the journal's Missions tab. The Today card under the clock says what to do now.";
-/** The mission board's Pin button, on a keyboard and on touch alike. */
+/** The Missions tab's Pin button, on a keyboard and on touch alike. */
 const PIN_ROW: KeyRow = { caps: ['Pin'], how: 'on a card', title: 'Pin a mission', detail: 'It stays on screen while you play, with an arrow to its place.' };
 
 /** The keys, grouped as a player looks for them: moving, talking, working, the journal, the missions, the night, the game. */
@@ -264,7 +264,7 @@ export const KEY_GROUPS: readonly KeyGroup[] = [
   {
     title: 'Missions',
     rows: [
-      { caps: ['E'], how: 'at the duty board', title: 'Read the mission board', detail: 'The clock stops while you read. E, Esc or its Close button puts it away.' },
+      { caps: ['E'], how: 'at the duty board', title: 'Read the duty board', detail: 'The clock stops while you read. E, Esc or its Close button puts it away.' },
       PIN_ROW,
       { caps: ['Tab'], how: 'then Missions', title: 'See your missions', detail: MISSIONS },
       {
@@ -336,7 +336,7 @@ export const TOUCH_GROUPS: readonly KeyGroup[] = [
   {
     title: 'Missions',
     rows: [
-      { caps: ['Use'], how: 'at the duty board', title: 'Read the mission board', detail: 'The clock stops while you read. Its Close button puts it away.' },
+      { caps: ['Use'], how: 'at the duty board', title: 'Read the duty board', detail: 'The clock stops while you read. Its Close button puts it away.' },
       PIN_ROW,
       { caps: ['Journal'], how: 'then Missions', title: 'See your missions', detail: MISSIONS },
       { caps: ['Use'], how: 'at the Chart House', title: 'Read the Chart House board' },
