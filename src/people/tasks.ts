@@ -12,7 +12,7 @@ import { MAX_STORE, applyTrust, setFlag, type Bed, type PeopleState, type Stores
 
 const D = CONFIG.DUTIES;
 
-/** hold: held `DUTIES.hold` s, then let go; tap: a press; rhythm: a press within `beatWindow` of a beat; carry: Use at `from`, then at `at`. */
+/** hold: held `DUTIES.hold` s for a count, and held on it goes on counting; tap: a press; rhythm: a press within `beatWindow` of a beat; carry: Use at `from`, then at `at`. */
 export type Gesture = 'hold' | 'tap' | 'rhythm' | 'carry';
 
 /** `bed` is the bed the task started at. */
@@ -128,7 +128,7 @@ export interface TaskWhere {
 
 /**
  * The shortest the task can take at `scale` on bed `bed`, with its moving stations where `where` puts them (day 1 of
- * seed 1 with nothing felled, unless it says): a count of hold is hold + 0.2 s (let go and press again), of tap
+ * seed 1 with nothing felled, unless it says): a count of hold is hold + holdRest s (held on, one count after another), of tap
  * 0.25 s, of rhythm one beat, of carry twice the straight-line distance at `walkFor` m/s; and the walk from the start
  * to the first station.
  */
@@ -140,7 +140,7 @@ export function minSeconds(d: TaskDef, scale = 1, bed = 1, where: TaskWhere = {}
   let total = walk(spot(d.start), spot(first.gesture === 'carry' ? first.from! : first.at));
   for (const s of d.steps) {
     const n = scaled(s.count, scale);
-    if (s.gesture === 'hold') total += n * (D.hold + 0.2);
+    if (s.gesture === 'hold') total += n * (D.hold + D.holdRest);
     else if (s.gesture === 'tap') total += n * 0.25;
     else if (s.gesture === 'rhythm') total += n * D.beat;
     else total += n * 2 * walk(spot(s.from!), spot(s.at));
@@ -167,18 +167,18 @@ const EPS = 1e-6;
 
 /**
  * One task being worked: where it stands in its steps and what counts. Presses within TALK.openGrace of `startedAt`
- * are ignored, since the press that started the task is not its first beat, and a hold needs a release after the start
- * (and after each count and step) so the start press held on never counts. The beat grid begins at `startedAt`. Away
- * from a step's station nothing counts, except on the way of a carry; a hold must be held unbroken.
+ * are ignored, since the press that started the task is not its first beat. A hold needs no letting go: the press that
+ * started the task, held on, begins to count once that grace is over, and held past a count it rests DUTIES.holdRest s
+ * and fills again, so one long press works a hold step through. The beat grid begins at `startedAt`. Away from a
+ * step's station nothing counts, except on the way of a carry; a hold let go or walked away from starts its count over.
  */
 export class TaskRun {
   private readonly counts: readonly number[];
   private index = 0;
   private done_ = 0;
   private carrying_ = false;
+  /** Seconds toward the hold's next count; below zero while it rests after one. */
   private heldFor = 0;
-  /** Set until a frame with nothing held: a hold begun by an earlier press does not count. */
-  private locked = true;
   private finished = false;
 
   constructor(readonly def: TaskDef, private readonly bed: number | null, scale: number, private readonly startedAt: number) {
@@ -192,29 +192,25 @@ export class TaskRun {
   get progress(): number { return this.done_; }
   /** The count the step now asks for. */
   get target(): number { return this.finished ? 0 : this.counts[this.index]; }
-  /** Seconds the current hold has been held, for a bar. */
-  get holding(): number { return this.heldFor; }
+  /** Seconds the current hold has been held toward its next count, for a bar: none while it rests after a count. */
+  get holding(): number { return Math.max(0, this.heldFor); }
   get carrying(): boolean { return this.carrying_; }
   get done(): boolean { return this.finished; }
 
   step(f: Frame): StepResult {
     if (this.finished) return 'none';
-    if (!f.held) {
-      this.locked = false;
-      this.heldFor = 0;
-    }
+    if (!f.held) this.heldFor = 0;
     if (f.now - this.startedAt < CONFIG.TALK.openGrace) return 'none';
     const s = this.def.steps[this.index];
     const here = (at: StepAt) => f.at !== null && f.at === resolve(at, this.bed);
     let r: StepResult = 'none';
     switch (s.gesture) {
       case 'hold':
-        if (!here(s.at) || !f.held || this.locked) { this.heldFor = 0; break; }
+        if (!here(s.at) || !f.held) { this.heldFor = 0; break; }
         this.heldFor += f.dt;
         if (this.heldFor >= D.hold - EPS) {
-          this.heldFor = 0;
-          this.locked = true; // let go before the next one
           r = this.count();
+          if (r === 'beat') this.heldFor = -D.holdRest; // still held: a rest, then the next count fills
         }
         break;
       case 'tap':
@@ -248,7 +244,6 @@ export class TaskRun {
     this.done_ += 1;
     if (this.done_ < this.counts[this.index]) return 'beat';
     this.done_ = 0;
-    this.locked = true;
     this.heldFor = 0;
     if (++this.index < this.def.steps.length) return 'step';
     this.index = this.def.steps.length - 1;

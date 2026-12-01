@@ -144,7 +144,8 @@ export interface DutyHost {
  * The duty board, the duties' work and the task running now. The board and every station with work (people/tasks
  * taskAt) are use targets (priority 0); while a task runs, one `task` target stands at its step's station (priority 2,
  * DUTIES.reach), so the task owns the press there over anyone nearer (Review Focus 5). E or Use counts toward the task
- * only on a frame whose target is that one, and a hold only while it is. Everything the task asks is counted on real
+ * only on a frame whose target is that one, and a hold only while it is: the press that began the task, held on, goes
+ * on into its work, and one long press works a hold step through (TaskRun). Everything the task asks is counted on real
  * seconds of play (`now`), which stand still while the run is paused. A task is dropped, consuming nothing (Review
  * Focus 4), DUTIES.leave m from its stations and its carries' ways between them, at nightfall and dawn, on any jump of
  * the clock (StepFrame.jumped), and, for a bandage, once its patient is no longer lying there to bandage.
@@ -176,12 +177,6 @@ export class DutySystem implements RunSystem {
   private doneOn = 0;
   private restUntil = 0;
   private flash: { kind: 'hit' | 'miss'; until: number } | null = null;
-  /**
-   * E (or the Use finger) has been down since a frame the task could not hear it: the press that began the task, or a
-   * hold whose target slipped off the task. The runner hears no hold until it is let go, so a pick always takes a
-   * fresh hold (TaskRun's own lock opens on any frame it is fed no hold, which those frames are).
-   */
-  private latched = false;
 
   constructor(private readonly host: DutyHost) {
     this.repair = repairToday(host.seed, 1);
@@ -240,7 +235,6 @@ export class DutySystem implements RunSystem {
     this.startedAt = now;
     this.bed = bed ?? 1;
     this.flash = null;
-    this.latched = true; // the starting press, should it be held on
     if (def.duty === this.dutyOn(day)) this.knownOn = day;
     return true;
   }
@@ -272,13 +266,13 @@ export class DutySystem implements RunSystem {
     }
     const { player } = f;
     const station = this.stationNow(run), at = this.spot(station, f.tp);
+    // A hold is heard on every frame the task is the target, with no letting go asked: a frame it is not (turned away,
+    // someone stepped in) starts that count over, and E still down takes it up again.
     const onTask = f.target?.kind === 'task';
-    if (!f.input.useHeld) this.latched = false;
-    else if (!onTask) this.latched = true;
     const near = this.host.crowd.sim.poses
       .filter((p) => p.onStage && Math.hypot(p.x - player.x, p.z - player.z) <= D.near).map((p) => p.id);
     const r = this.runner.step({
-      now: this.now, dt: f.dt, held: onTask && f.input.useHeld && !this.latched, pressed: onTask && f.input.interact,
+      now: this.now, dt: f.dt, held: onTask && f.input.useHeld, pressed: onTask && f.input.interact,
       at: Math.hypot(at.x - player.x, at.z - player.z) <= D.reach ? station : null,
     }, this.host.people, f.tp.day, near);
     this.heard(r, run, f.tp, patient, at);

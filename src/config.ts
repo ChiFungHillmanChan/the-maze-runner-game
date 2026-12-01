@@ -284,12 +284,13 @@ export const CONFIG = {
 
   /**
    * Duties and their mini-tasks (spec §6.5; people/tasks). `beat` s between the beats of a rhythm, a press within
-   * `beatWindow` s of one counting; `hold` s held for one count of a hold; `reach` m from a station the task counts
+   * `beatWindow` s of one counting; `hold` s held for one count of a hold, and `holdRest` s more before the next count
+   * begins while it stays held (one long press works a hold step through); `reach` m from a station the task counts
    * there; `leave` m from its station the task is dropped; `walkFor` m/s the walk minSeconds times a task by; `near` m
    * within which a person works beside you (their duty trust); `sharpTools` the counts' scale once Ewan has sharpened
    * your tools (his special, ruling C11).
    */
-  DUTIES: { beat: 0.8, beatWindow: 0.25, hold: 0.8, reach: 2.2, leave: 12, walkFor: 4, near: 15, sharpTools: 0.75 },
+  DUTIES: { beat: 0.8, beatWindow: 0.25, hold: 0.8, holdRest: 0.2, reach: 2.2, leave: 12, walkFor: 4, near: 15, sharpTools: 0.75 },
 
   /** Crops (people/crops): a sown bed ripens after `growDays` dawns on which it was watered. */
   CROPS: { growDays: 3 },

@@ -36,7 +36,7 @@ export const GAME_CONTROLS: readonly Control[] = [
   { keys: 'Shift (hold)', action: 'Sprint while the stamina bar lasts. Once it runs dry, let go to get your breath back', short: 'sprint' },
   { keys: 'C', action: `${CROUCHING}. Shift stands you up and sprints` },
   { keys: 'E', action: 'Use what you face: talk to someone, read the duty board, work at your duty, read the Chart House board, start the runner test at its post, take a page, hide in vines or step out, sleep on the bedroll once the Husks have screamed, or use the exit panel. Also carry and set things down, and swing what you hold', short: 'use' },
-  { keys: 'E (hold)', action: 'Hold down for a duty step that asks you to hold, such as picking a crop: each one counts once held long enough, then let go and hold again' },
+  { keys: 'E (hold)', action: 'Hold down for a duty step that asks you to hold, such as picking a crop: each one counts once held long enough, and keeping it held goes on to the next until the step is done' },
   { keys: 'E (cookhouse)', action: COOKHOUSE },
   { keys: 'E (to the beat)', action: TO_THE_BEAT },
   { keys: '1–4 or click', action: 'Pick a reply when someone talks with you. Time stands still while you talk; Esc walks away with nothing said' },
@@ -136,7 +136,7 @@ export interface KeyGroup {
 const HIDING = `Hidden, you hold your breath for ${CONFIG.HIDE.air} s, then step out to breathe for ${CONFIG.HIDE.breathe} s and slip back in. Move to stay out.`;
 const CROUCHED = 'You walk slowly and quietly, a Husk behind you senses you only up close, and crops, fences and the trees hide you from people in the base.';
 const EATING = 'Eat at breakfast or supper, once a day, and tomorrow your sprint lasts half as long again. Or take a bowl and talk to someone to give it to them.';
-const HOLDING = 'For a step such as picking a crop: each one counts once held long enough, then let go and hold again.';
+const HOLDING = 'For a step such as picking a crop: each one counts once held long enough. Keep holding and it goes on to the next, until the step is done.';
 const BEATING = 'For a step such as digging or hammering: press as the dot on the task panel lights. A press off the beat counts nothing.';
 const TALKING = 'Time stands still while you talk. Once you have talked with someone, their name shows over their head.';
 const MISSIONS = "Your missions are on the journal's last tab. The Today card under the clock says what to do now.";

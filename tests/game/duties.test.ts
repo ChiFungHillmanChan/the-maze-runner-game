@@ -212,28 +212,43 @@ describe('DutySystem (game/duties)', () => {
     const pick = h.sys.runner.run!;
     expect(pick.def.id).toBe('farm.harvest');
     h.frame({}, null); // let go of the press that started it
-    for (let i = 0; i < 12; i++) h.frame({ useHeld: true }, null);
+    for (let i = 0; i < 30; i++) h.frame({ useHeld: true }, null); // held a good while, aimed elsewhere
     expect(pick.progress).toBe(0);
-    h.frame({}); // held while aimed elsewhere, it counts only once let go and held afresh on the task
-    for (let i = 0; i < Math.ceil(D.hold / DT); i++) h.frame({ useHeld: true });
+    // E still down as the task comes back under the aim: the hold begins there, from nothing, with no letting go.
+    for (let i = 0; i < Math.ceil(D.hold / DT) - 1; i++) h.frame({ useHeld: true });
+    expect(pick.progress).toBe(0);
+    h.frame({ useHeld: true });
     expect(pick.progress).toBe(1);
   });
 
-  test('the press that starts a task, held on, never counts: a pick needs a release and a fresh hold', () => {
-    const holdFor = Math.ceil((CONFIG.TALK.openGrace + D.hold) / DT) + 5;
+  test('one long press does the picking: the press that starts the task, held on, picks the whole crop with no letting go', () => {
     const r = rig();
     r.stand('bed1');
     r.frame({ interact: true, useHeld: true }, 'duty', 'bed1'); // E (or the Use finger) goes down and stays down
     const pick = r.sys.runner.run!;
     expect(pick.def.id).toBe('farm.harvest');
-    for (let i = 0; i < holdFor; i++) r.frame({ useHeld: true });
+    const picks = pick.target;
+    expect(picks).toBe(TASKS['farm.harvest'].steps[0].count);
+    // The first pick: the opening grace, then one full hold.
+    for (let i = 0; i < Math.ceil((CONFIG.TALK.openGrace + D.hold) / DT) - 2; i++) r.frame({ useHeld: true });
     expect(pick.progress).toBe(0);
-    r.frame({}); // let go
-    for (let i = 0; i < Math.ceil(D.hold / DT); i++) r.frame({ useHeld: true });
+    for (let i = 0; i < 4; i++) r.frame({ useHeld: true });
     expect(pick.progress).toBe(1);
+    expect(r.tools).toHaveLength(1); // each pick sounds its tool as it lands
+    // And on, E never let go, to the last pick: the step is done in the time the picks and the rests between them take.
+    let frames = Math.ceil((CONFIG.TALK.openGrace + D.hold) / DT) + 2;
+    for (; frames < 2000 && pick.stepIndex === 0; frames++) r.frame({ useHeld: true });
+    expect(pick.stepIndex).toBe(1);
+    expect(r.tools).toHaveLength(picks);
+    const seconds = CONFIG.TALK.openGrace + picks * D.hold + (picks - 1) * D.holdRest;
+    expect(Math.abs(frames * DT - seconds)).toBeLessThanOrEqual(3 * DT);
+    // The carry after it takes its own press: E still down takes nothing up.
+    for (let i = 0; i < 40; i++) r.frame({ useHeld: true });
+    expect([pick.stepIndex, pick.progress, pick.carrying]).toEqual([1, 0, false]);
+    expect(r.sys.runner.run).toBe(pick);
   });
 
-  test('a hold whose target flickers off the task for a frame stops there: held on, nothing counts until a release', () => {
+  test('a hold whose target flickers off the task for a frame starts that pick over, and E still down takes it up again', () => {
     const r = rig();
     r.stand('bed1');
     r.frame({ interact: true }, 'duty', 'bed1');
@@ -241,14 +256,14 @@ describe('DutySystem (game/duties)', () => {
     for (let i = 0; i < Math.ceil(CONFIG.TALK.openGrace / DT); i++) r.frame({}); // past the opening grace, E up
     for (let i = 0; i < Math.ceil(D.hold / DT); i++) r.frame({ useHeld: true });
     expect(pick.progress).toBe(1);
-    r.frame({}); // a fresh hold, part way...
-    for (let i = 0; i < 4; i++) r.frame({ useHeld: true });
-    r.frame({ useHeld: true }, null); // ...the target lost for one frame (turned away, someone stepped in), E still down
-    for (let i = 0; i < 3 * Math.ceil(D.hold / DT); i++) r.frame({ useHeld: true });
+    // Held on: the rest, then half of the next pick...
+    for (let i = 0; i < Math.round((D.holdRest + D.hold / 2) / DT); i++) r.frame({ useHeld: true });
     expect(pick.progress).toBe(1);
-    r.frame({});
-    for (let i = 0; i < Math.ceil(D.hold / DT); i++) r.frame({ useHeld: true });
-    expect(pick.progress).toBe(2);
+    r.frame({ useHeld: true }, null); // ...the target lost for one frame (turned away, someone stepped in), E still down
+    for (let i = 0; i < Math.ceil(D.hold / DT) - 1; i++) r.frame({ useHeld: true });
+    expect(pick.progress).toBe(1); // the part held before the flicker is lost
+    r.frame({ useHeld: true });
+    expect(pick.progress).toBe(2); // and no letting go was asked
   });
 
   test("the task anchor stands at the step's station, priority 2, and names what E does there", () => {

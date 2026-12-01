@@ -36,6 +36,14 @@ test('the task panel names the task and the step, says what it asks now, counts 
   const holds = TASKS['farm.harvest'].steps[0].count;
   expect(taskPanel(pick, 1.4)).toMatchObject({ title: 'Harvesting a field', prompt: 'Hold to pick the crop', count: `0 / ${holds}` });
   expect(taskPanel(pick, 1.4).fill).toBeCloseTo(0.5 / holds, 9);
+  // Held on past the count, the hold rests before it fills again: the bar shows the count, never less.
+  pick.step({ now: 1.8, dt: D.hold / 2, held: true, pressed: false, at: 'bed1' });
+  expect(taskPanel(pick, 1.8)).toMatchObject({ count: `1 / ${holds}` });
+  expect(taskPanel(pick, 1.8).fill).toBeCloseTo(1 / holds, 9);
+  pick.step({ now: 1.9, dt: D.holdRest / 2, held: true, pressed: false, at: 'bed1' });
+  expect(taskPanel(pick, 1.9).fill).toBeCloseTo(1 / holds, 9);
+  pick.step({ now: 2.4, dt: D.holdRest / 2 + D.hold / 2, held: true, pressed: false, at: 'bed1' });
+  expect(taskPanel(pick, 2.4).fill).toBeCloseTo(1.5 / holds, 9);
 });
 
 /**
