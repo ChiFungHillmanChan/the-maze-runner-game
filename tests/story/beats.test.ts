@@ -74,7 +74,7 @@ test('the first non-null hud field wins, and cues, uses and props are gathered i
 });
 
 test('newStory is a blank story, and each call gives a fresh one', () => {
-  expect(newStory()).toEqual({ name: null, gateBlocks: 0, rescue: null, trap: null, core: null, items: { traps: 0, swings: 0 }, final: null, pin: null, outRow: 0, tube: null, test: 0, idles: 0, opener: null, climb: { up: null, stacks: [], carry: null, gloves: false }, climbKept: { stackCap: false, nowallPass: -1, bench: null }, husks: { extra: [], catches: {} } });
+  expect(newStory()).toEqual({ name: null, gateBlocks: 0, rescue: null, trap: null, core: null, items: { traps: 0, swings: 0 }, final: null, pin: null, outRow: 0, tube: null, test: 0, idles: 0, opener: null, climb: { up: null, stacks: [], carry: null, gloves: false }, climbKept: { stackCap: false, nowallPass: -1, bench: null }, husks: { extra: [], catches: {} }, world: { sealed: [], doors: [], tool: false, raid: null } });
   const a = newStory();
   a.items.traps = 2;
   expect(newStory().items.traps).toBe(0);

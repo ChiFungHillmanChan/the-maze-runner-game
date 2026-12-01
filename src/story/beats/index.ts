@@ -22,6 +22,7 @@ import { makeRescueBeats } from './rescue';
 import { makeRootBeats } from './roots';
 import { truckBeat } from './truck';
 import { makeWhisperBeats } from './whisper';
+import { worldBeat } from './world';
 
 /**
  * Every beat of the story, in the order they are stepped; the feats come last, to see what every other beat did. The
@@ -38,6 +39,7 @@ export function makeBeats(): Beat[] {
     ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(),
     ...makeWhisperBeats(), ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), deadlineBeat(),
     huskNamesBeat(), // beta stage 06: where the Husks' names are learned
+    worldBeat(), // beta stage 08: shortcuts, the wall notes, the door tool, the sealed zone's ways in
     memoriesBeat(), oldCampBeat(), truckBeat(),
     homeBeat(deep), burrowBeat(deep, () => null), climbBeat(),
     ...makeFeatBeats(),

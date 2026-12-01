@@ -611,3 +611,10 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | climb.take | `Take a log` · verb `Take` (added by climb) |
 | climb.place | `Put the log down` · verb `Put` (added by climb) |
 | climb.gloves | `Ask for gloves` · verb `Ask` (added by climb) |
+| world.juno | `// Juno waited too long. cut.` (Juno's wall note in vault 1; added by world) |
+| world.arlo | `// Arlo came in too late. cut.` (Arlo's wall note in the sealed zone, spec §3.2; added by world) |
+| world.read | `Read the note` · verb `Read` (a wall note; added by world) |
+| world.tool.take | `Take the door tool` · verb `Take` (vault 2; added by world) |
+| world.tool.taken | "A door tool. It cuts a door in any wall." (added by world) |
+| world.tool.use | `Cut a door` · verb `Door` (the door tool, facing a wall; added by world) |
+| world.write.out | `Walk out` · verb `Go` (the `// TODO` cell's door, once you have a name; added by world) |
