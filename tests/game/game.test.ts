@@ -58,9 +58,10 @@ import { TRAPPED_SECONDS, blockSpots, gateSpots } from '../../src/story/gunLine'
 import { BOX_LID_OPEN } from '../../src/render/storyProps';
 import { controlsShown } from '../../src/game/touch';
 import { GUN_RECOIL, type ShotTarget } from '../../src/story/gun';
+import { HAUL_CARD, HAUL_CRATES, HAUL_IN, HAUL_LOADED, HAUL_STORE } from '../../src/story/truck';
 import { FIRE_HINT } from '../../src/ui/gunHud';
 import { GLOW_NAME } from '../../src/render/husk/glowLayer';
-import { GLOW, glowStart } from '../../src/core/glow';
+import { GLOW, glowLevel, glowStart } from '../../src/core/glow';
 import { loadGraphics, presetValues, type Preset } from '../../src/render/gfx/settings';
 import { boardLines } from '../../src/ui/chartBoard';
 import { boardHeading } from '../../src/ui/missionBoard';
@@ -2745,23 +2746,24 @@ describe('stage 6, Task 9: the root walls, the box and the stand join the run', 
 
   // RN-6: the glow draws the night's Husks, and the exit's twenty are stood, not the night's: a glow at the stand said
   // "The roots are glowing." and droned while the twenty in front of you stayed dark. So none starts while any stands.
-  test("no glow starts while the exit's stand is up; on the same night with no stand it shows as ever (RN-6)", () => {
-    const SEED = 5; // the rig's
-    const day = Array.from({ length: 80 }, (_, i) => i + 1).find((d) => glowStart(SEED, d) !== null)!;
-    const inGlow = night(day, glowStart(SEED, day)! + GLOW.fadeIn + 1);
-    /** An audio engine that keeps each frame's word to the glow's drone: its level, and whether it is hushed. */
-    const listen = () => {
-      const drone: [level: number, hushed: boolean][] = [];
-      const audio = new Proxy({}, { get: (_t, key) => (key === 'glow' ? (level: number, hushed: boolean) => void drone.push([level, hushed]) : () => {}) });
-      return { drone, audio };
-    };
-    const glowOf = (r: ReturnType<typeof rig>) => (r.ui as unknown as { glow: { level: number } | null }).glow;
+  const GLOW_SEED = 5; // the rig's
+  /** The first day whose night has a glow, and a moment of that night with it at full level. */
+  const glowDay = Array.from({ length: 80 }, (_, i) => i + 1).find((d) => glowStart(GLOW_SEED, d) !== null)!;
+  const inGlow = night(glowDay, glowStart(GLOW_SEED, glowDay)! + GLOW.fadeIn + 1);
+  /** An audio engine that keeps each frame's word to the glow's drone: its level, and whether it is hushed. */
+  const listen = () => {
+    const drone: [level: number, hushed: boolean][] = [];
+    const audio = new Proxy({}, { get: (_t, key) => (key === 'glow' ? (level: number, hushed: boolean) => void drone.push([level, hushed]) : () => {}) });
+    return { drone, audio };
+  };
+  const glowOf = (r: ReturnType<typeof rig>) => (r.ui as unknown as { glow: { level: number } | null }).glow;
 
+  test("no glow starts while the exit's stand is up; on the same night with no stand it shows as ever (RN-6)", () => {
     // That night with no stand: the glow at full level, its line for the HUD, and its drone heard.
     const free = listen();
     fakes.story.make = () => [];
     const plain = rig({ audio: free.audio });
-    expect(plain.game.seed).toBe(SEED);
+    expect(plain.game.seed).toBe(GLOW_SEED);
     plain.tick(0);
     plain.game.clock.jumpTo(inGlow);
     plain.tick();
@@ -2771,7 +2773,7 @@ describe('stage 6, Task 9: the root walls, the box and the stand join the run', 
 
     // The same night at the stand, the twenty standing: no glow and no line of it, and its drone hushed, while one stands.
     const held = listen();
-    const { r, g, layout, shoot } = standRig({ audio: held.audio }, day);
+    const { r, g, layout, shoot } = standRig({ audio: held.audio }, glowDay);
     g.clock.jumpTo(inGlow);
     const from = held.drone.length;
     for (let i = 0; i < 30; i++) {
@@ -2786,6 +2788,79 @@ describe('stage 6, Task 9: the root walls, the box and the stand join the run', 
     expect(g.night.standingCount).toBe(layout.husks.length - 1);
     expect(glowOf(r)).toBeNull();
     expect(held.drone.at(-1)).toEqual([1, true]);
+  });
+
+  // The stand's last lines and the wait before the ending are the stand too: with every Husk down nothing stands, and
+  // a glow that came on then said "The roots are glowing." over the last line, seconds before the ending.
+  test("no glow starts between the last Husk going down and the ending, nor after it (RN-6)", () => {
+    const held = listen();
+    const { r, g, layout, shoot } = standRig({ audio: held.audio, book: seen(1, 2) }, glowDay);
+    g.clock.jumpTo(inGlow);
+    r.tick();
+    for (const h of layout.husks) shoot(h.id);
+    expect(g.night.standingCount).toBe(0);
+    expect(r.ended).toHaveLength(0);
+    // The seconds until the ending, a tenth at a time: no line of the glow, and its drone hushed, in every one.
+    let frames = 0;
+    const from = held.drone.length;
+    for (; r.ended.length === 0 && frames < 200; frames++) {
+      r.tick(100);
+      expect(glowOf(r), `frame ${frames}`).toBeNull();
+    }
+    expect(r.ended).toHaveLength(1);
+    expect(frames).toBeGreaterThan(30); // seconds of it, with nobody standing
+    expect(glowLevel(GLOW_SEED, g.clock.timePoint())).toBe(1); // and the night's glow was at its full level all the while
+    for (let i = 0; i < 10; i++) {
+      r.tick(100);
+      expect(glowOf(r)).toBeNull();
+    }
+    expect(held.drone.length).toBeGreaterThan(from);
+    expect(held.drone.slice(from).every(([level, hushed]) => level === 0 || hushed)).toBe(true);
+  });
+
+  // GM-6, the rest of it: the rise was held only while a figure stood. With the door opened before the rise and the last
+  // stood Husk shot down, the night rose in the seconds the stand's last lines and the wait before the ending take, and
+  // a fresh Husk could reach you there: a won exit turned into a catch. No night rises from the stand's start on.
+  test("the door opened before the rise and every stood Husk brought down: the rise comes and no Husk spawns, and the ending is the exit's, not a catch (GM-6)", () => {
+    const { r, g, layout, shoot } = standRig({ book: seen(1, 2) });
+    expect(g.clock.timePoint().phase).toBe('dusk'); // the door opened at dusk: the night and its rise are still to come
+    for (const h of layout.husks) shoot(h.id);
+    expect([g.night.standingCount, g.night.husks.length, r.ended.length]).toEqual([0, 0, 0]);
+    // The night comes, and its rise half a second on, while the last lines are read.
+    g.clock.jumpTo(night(1, CONFIG.NIGHTS.riseAt - 0.5));
+    let frames = 0;
+    for (; r.ended.length === 0 && frames < 200; frames++) {
+      r.tick(100);
+      expect(g.night.husks, `frame ${frames}`).toHaveLength(0);
+    }
+    expect(frames).toBeGreaterThan(30); // seconds of it
+    expect(g.clock.timePoint()).toMatchObject({ day: 1, phase: 'night' });
+    expect(g.clock.timePoint().t).toBeGreaterThan(CONFIG.NIGHTS.riseAt + 2);
+    expect(g.night.takeRisen()).toEqual([]);
+    expect(r.ended).toHaveLength(1);
+    expect(r.ended[0]).toMatchObject({ won: true, endingNo: 1 });
+    expect([r.deaths, r.deathEndings]).toEqual([[], []]);
+  });
+
+  test("the same with one Husk left standing and the stand ended by Walk out: no Husk spawns then either, and the ending is the exit's (GM-6)", () => {
+    const { r, g, layout, shoot } = standRig({ book: seen(1, 2) });
+    const left = layout.husks.find((h) => h.id !== OWN_HUSK)!;
+    for (const h of layout.husks) if (h.id !== left.id) shoot(h.id);
+    expect([g.night.standingCount, g.night.husks.length, r.ended.length]).toEqual([1, 0, 0]);
+    g.clock.jumpTo(night(1, CONFIG.NIGHTS.riseAt - 0.5));
+    r.tick();
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'walkOut' });
+    r.input.next = { interact: true };
+    let frames = 0;
+    for (; r.ended.length === 0 && frames < 200; frames++) {
+      r.tick(100);
+      expect(g.night.husks, `frame ${frames}`).toHaveLength(0);
+    }
+    expect(g.clock.timePoint().t).toBeGreaterThan(CONFIG.NIGHTS.riseAt + 2);
+    expect(g.night.standingCount).toBe(1);
+    expect(r.ended).toHaveLength(1);
+    expect(r.ended[0]).toMatchObject({ won: true, endingNo: 2 });
+    expect([r.deaths, r.deathEndings]).toEqual([[], []]);
   });
 
   test('a cut cue fades to black with no caption (a person shot is never shown falling)', () => {
@@ -3026,6 +3101,94 @@ describe('stage 9, Task 7: the truck joins the run', () => {
     r.tick();
     expect(placeCamera).toHaveBeenCalledTimes(after);
     expect(fakes.sound.last?.silentSteps).toBe(false);
+  });
+
+  test("her job on a wreck day (SP-7; spec 11.2): from the seat, looking at them, Use at the crates loads them and they go from the yard, Use at the store unloads them for one more of each thing and trust with Lio and Rook, and Get out is back", () => {
+    const { r, g, sit } = driver();
+    const LOAD: Interaction = { kind: 'truck', act: 'load', prompt: "Load the wreck's crates onto the truck", verb: 'Load' };
+    const UNLOAD: Interaction = { kind: 'truck', act: 'unload', prompt: 'Unload the crates at the store', verb: 'Unload' };
+    g.people.story.flags['met.lio'] = 1;
+    /** Whether the board, or the Missions tab's list past it, holds the haul's card. */
+    const listed = (): boolean => {
+      const b = (r.ui.storyView as { board: { requests: { id: string }[]; more: { id: string }[] } }).board;
+      return [...b.requests, ...b.more].some((c) => c.id === HAUL_CARD);
+    };
+    expect(listed()).toBe(false); // day 3: no wreck
+    g.clock.jumpTo({ day: 7, phase: 'day', t: 100 });
+    r.tick();
+    expect(g.people.story.flags.cage).toBe(7); // the wreck's stores are in: base life brought them
+    r.tick();
+    expect(listed()).toBe(true);
+    const crates = g.view.scene.getObjectByName('cageCrates')!;
+    expect(crates.visible).toBe(true);
+    // The job's place for the crates is where they are drawn, in the world (the landing's frame is turned to its front).
+    crates.updateWorldMatrix(true, false);
+    const mid = new THREE.Box3().setFromObject(crates).getCenter(new THREE.Vector3());
+    expect(Math.hypot(mid.x - HAUL_CRATES.x, mid.z - HAUL_CRATES.z)).toBeLessThan(1);
+    const stores = { ...g.people.stores }, trust = { ...g.people.trust };
+    /** She stands at `pose`, you in her seat. */
+    const park = (pose: TruckPose): void => {
+      Object.assign(g.truck.pose, pose, { speed: 0 });
+      Object.assign(g.player, seatOf(g.truck.pose, 'driver'), { yaw: pose.yaw });
+      r.tick();
+    };
+    sit();
+    r.tick();
+    expect(r.ui.use).toEqual(OUT); // in her bay: nothing to load
+    park({ x: HAUL_CRATES.x + 3, z: HAUL_CRATES.z + 8, yaw: 0 });
+    expect(r.ui.use).toEqual(LOAD);
+    r.input.next = { interact: true };
+    r.tick();
+    expect(g.truck.seated).toBe(true); // loading is done from the seat
+    expect(g.people.story.flags[HAUL_LOADED]).toBe(7);
+    expect(r.ui.toasts.at(-1)).toBe("The wreck's crates are on the truck. Take them to the store by the cookhouse.");
+    r.tick();
+    expect(crates.visible).toBe(false);
+    expect(r.ui.use).toEqual(OUT);
+    expect(g.people.stores).toEqual(stores);
+    park({ x: HAUL_STORE.x + 2, z: HAUL_STORE.z + 8, yaw: 0 });
+    expect(r.ui.use).toEqual(UNLOAD);
+    r.input.next = { interact: true };
+    r.tick();
+    expect(g.people.story.flags[HAUL_IN]).toBe(7);
+    expect(r.ui.toasts.at(-1)).toBe('The crates are in the store, with one more of each thing than hands could carry. Lio and Rook are glad of it.');
+    expect(g.people.stores).toEqual({ ...stores, seeds: stores.seeds + 1, cloth: stores.cloth + 1, herbs: stores.herbs + 1 });
+    expect([g.people.trust.lio, g.people.trust.rook]).toEqual([trust.lio + CONFIG.TRUST.storyStep, trust.rook + CONFIG.TRUST.storyStep]);
+    r.tick();
+    expect(g.truck.seated).toBe(true);
+    expect(r.ui.use).toEqual(OUT);
+    expect(crates.visible).toBe(false);
+    expect(listed()).toBe(false); // the card is gone with the job
+  });
+
+  test("nothing to haul while the story holds the gun up or the gates (the stolen-gun flight, the exit night; SP-7): by the crates on a wreck day no Use loads them until the story lets go", () => {
+    const state = { armed: false, gates: false };
+    fakes.story.make = () => [{
+      id: 'held', step() {},
+      rules: (): Partial<StoryRules> => (state.armed ? { pace: 0, sprint: false, armed: true } : state.gates ? { holdNight: true, gatesHeld: true, sleep: false } : {}),
+      hud: () => (state.armed ? { gun: { bullets: 20, targets: [] as ShotTarget[] } } : {}),
+    } satisfies Beat];
+    const { r, g } = driver();
+    const LOAD: Interaction = { kind: 'truck', act: 'load', prompt: "Load the wreck's crates onto the truck", verb: 'Load' };
+    g.clock.jumpTo({ day: 7, phase: 'day', t: 100 });
+    r.tick();
+    // She stands by the crates; you on foot two metres from them, facing them.
+    Object.assign(g.truck.pose, { x: HAUL_CRATES.x + 3, z: HAUL_CRATES.z + 8, yaw: 0, speed: 0 });
+    Object.assign(g.player, { x: HAUL_CRATES.x, z: HAUL_CRATES.z + 2, yaw: 0 });
+    r.tick();
+    expect(r.ui.use).toEqual(LOAD);
+    for (const rule of ['armed', 'gates'] as const) {
+      state[rule] = true;
+      r.tick(); // the story's step takes the rule up
+      r.tick();
+      r.input.next = { interact: true };
+      r.tick();
+      expect([rule, truckUse(r), g.people.story.flags[HAUL_LOADED]]).toEqual([rule, false, undefined]);
+      state[rule] = false;
+      r.tick();
+      r.tick();
+      expect(r.ui.use).toEqual(LOAD);
+    }
   });
 
   test("the gate trap in the run (spec 11.2; Review Focus 4): she wedges in a gate with you outside, no gate lets you back in, nothing frees her, night kills you (ending 10), and the reload from the dawn before has her in her bay and every gate open", () => {
@@ -3651,6 +3814,15 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     expect(session.get().freed).toEqual(['you']);
     expect(loadBook(kv).freed).toEqual(['you']); // written through, as at the exit
     expect(r.ui.journal.books.at(-1)).toBe(session.get()); // and the journal's People tab is handed it
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'leaveAlone' });
+
+    // The door was opened by day, and nothing stands now: however long you stay in the doorway, the night that comes
+    // rises no Husk to find you there (GM-6: the story's stand is up until the run ends).
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt - 0.5));
+    draws(null, 30);
+    expect(g.clock.timePoint()).toMatchObject({ day: 3, phase: 'night' });
+    expect(g.clock.timePoint().t).toBeGreaterThan(CONFIG.NIGHTS.riseAt + 2);
+    expect([g.night.husks.length, g.night.takeRisen().length, g.night.standingCount]).toEqual([0, 0, 0]);
     expect(r.ui.use).toMatchObject({ kind: 'story', use: 'leaveAlone' });
   });
 });

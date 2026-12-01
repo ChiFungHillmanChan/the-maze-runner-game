@@ -37,6 +37,7 @@ import { MEMORY_PEOPLE } from '../../src/story/ids';
 import { ACTOR_SPEED } from '../../src/story/scene';
 import { GLOW, glowLevel, glowStart } from '../../src/core/glow';
 import { ENDINGS_KEY } from '../../src/core/save';
+import { followStorage, sessionBook } from '../../src/game/endingsSession';
 import { burrowStart, heartSpot, isBelow, mouthAt, sleeperSpots, stirRadius } from '../../src/story/burrow';
 import { DOWN_REACH } from '../../src/story/beats/burrow';
 import { STAND, standLayout, walkOutRoute } from '../../src/story/exitStand';
@@ -1264,6 +1265,43 @@ test('goBelow: a way down not taken throws after DOWN_FRAMES frames, the flags a
   expect(flags).toEqual({ 'm.trailer': 1, 'm.night1': 1 });
   expect(store.all.has(ENDINGS_KEY)).toBe(false);
   expect(isBelow(game.player.x, game.player.z)).toBe(false);
+});
+
+test("goBelow tells the running session of the book it writes: a session that reads its book from memory (GM-4) takes the way down", async () => {
+  // The page as main.ts sets it up: the session's book loaded once from storage, answering from memory in play, and
+  // refreshed when the window hears a `storage` event (game/endingsSession followStorage). A write this page makes
+  // itself raises none, so the dev page has to say so, or the beat never sees ending 13 and the way down is not taken:
+  // every below-roots view of dev/shots was skipped, and the bench's burrow scene with them.
+  const store = aStore();
+  vi.stubGlobal('localStorage', store.kv);
+  const page = new EventTarget();
+  vi.stubGlobal('dispatchEvent', (e: Event) => page.dispatchEvent(e));
+  const book = sessionBook(store.kv);
+  let heard = 0;
+  followStorage(book, { addEventListener: (type, fn) => page.addEventListener(type, (e) => (heard++, fn(e as unknown as { key: string | null }))) });
+  expect(book.get()).toEqual({});
+  const { game, next, flags, seen } = aBurrowGame();
+  // The step takes the way down only on the session's own book, as the story's context reads it (main.ts `book.get()`).
+  const step = async (): Promise<number> => {
+    const before = { x: game.player.x, z: game.player.z };
+    const t = await next();
+    if (isBelow(game.player.x, game.player.z) && !(13 in book.get())) Object.assign(game.player, before);
+    return t;
+  };
+  await goBelow(game, step);
+  expect(heard).toBe(1);
+  expect(book.get()).toEqual({ 13: { firstDay: 1, times: 1 } });
+  expect(isBelow(game.player.x, game.player.z)).toBe(true);
+  expect(seen.uses).toHaveLength(1);
+  // Storage and the flags are put back as before; the session keeps what it heard (it forgets nothing).
+  expect(flags).toEqual({ 'm.trailer': 1, 'm.night1': 1 });
+  expect(store.all.has(ENDINGS_KEY)).toBe(false);
+  expect(13 in book.get()).toBe(true);
+  // Where the page has no events (Node, with no window), the way down is made all the same.
+  vi.stubGlobal('dispatchEvent', undefined);
+  const plain = aBurrowGame();
+  await goBelow(plain.game, plain.next);
+  expect(isBelow(plain.game.player.x, plain.game.player.z)).toBe(true);
 });
 
 test("burrow: below at noon, the lantern lit, at the heart's stand out of every sleeper's reach, a full turn; a way down not taken is VOID", async () => {

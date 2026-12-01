@@ -10,15 +10,17 @@ import { findInteraction } from '../../src/game/interact';
 import { newPlayer, stepPlayer } from '../../src/game/player';
 import type { StepFrame } from '../../src/game/system';
 import {
-  BARRED, CLOSING, CLOSING_OUT, JAMMED, LIO_AGAIN, LIO_DUSK, LIO_GATE, LIO_LESSON, LIO_PASS, LIO_RIDE, NO_ROOM, POST_DONE, TruckSystem,
-  YOU_DRIVE, type TruckHost,
+  BARRED, CLOSING, CLOSING_OUT, HAUL_DONE_TOAST, HAUL_LOADED_TOAST, JAMMED, LIO_AGAIN, LIO_DUSK, LIO_GATE, LIO_LESSON, LIO_PASS, LIO_RIDE,
+  NO_ROOM, POST_DONE, TruckSystem, YOU_DRIVE, type TruckHost,
 } from '../../src/game/truck';
 import { chaseCam, type TruckState } from '../../src/game/truckDrive';
 import { npcDef, type NpcId } from '../../src/people/cast';
 import type { NpcPose } from '../../src/people/routine';
 import { livePeople, newPeople } from '../../src/people/state';
+import { wreckArrive } from '../../src/people/wrecks';
 import type { StagePose } from '../../src/story/director';
 import { missionStatus } from '../../src/story/missions';
+import { HAUL_CRATES, HAUL_IN, HAUL_LOADED, HAUL_NEAR, HAUL_REACH, HAUL_STORE } from '../../src/story/truck';
 
 // The truck in the run (stage 9, Task 6): the use's acts, your driving, getting out, the gate trap and the bar, night,
 // the gates closing, reversing, Lio's rides and his stop short of a gate, people, the ram, the lure, the lesson, the
@@ -535,6 +537,100 @@ describe('the camera and the look', () => {
     expect(r.host.scene.getObjectByName('truck')).toBeDefined();
     r.sys.dispose();
     expect(r.host.scene.getObjectByName('truck')).toBeUndefined();
+  });
+});
+
+describe("her job: the wreck's haul (SP-7; spec 11.2)", () => {
+  const WRECK = at(7, 'day', 100);
+  const LOAD = { kind: 'truck', act: 'load', prompt: "Load the wreck's crates onto the truck", verb: 'Load' } as const;
+  const UNLOAD = { kind: 'truck', act: 'unload', prompt: 'Unload the crates at the store', verb: 'Unload' } as const;
+  const OUT = { kind: 'truck', act: 'out', prompt: 'Get out', verb: 'Get out' } as const;
+  /** A stop by the crates and one by the store, clear of every building, each within HAUL_NEAR of its place and facing it. */
+  const BY_CRATES: TruckPose = { x: HAUL_CRATES.x + 3, z: HAUL_CRATES.z + 8, yaw: 0 };
+  const BY_STORE: TruckPose = { x: HAUL_STORE.x + 2, z: HAUL_STORE.z + 8, yaw: 0 };
+  /** A wreck day with her mended on day 3 and the wreck's stores in; `more` flags on top (the lesson passed). */
+  const wreck = (more: Record<string, number> = {}, poses: NpcPose[] = [LIO_HERE()]) => {
+    const r = rig({ flags: { 'm.truck': 3, ...more }, poses, tp: WRECK });
+    expect(wreckArrive(r.people, 7)).toBe(true);
+    return r;
+  };
+  const aim = (r: Rig) => findInteraction(r.player, W, newRun(), r.tp, r.sys.anchors(r.tp));
+
+  test('beside Lio: at the crates Use loads them from the seat, at the store Use unloads them, and nobody gets out for either', () => {
+    const r = wreck();
+    const stores = { ...r.people.stores }, trust = { ...r.people.trust };
+    expect(Math.hypot(BY_CRATES.x - HAUL_CRATES.x, BY_CRATES.z - HAUL_CRATES.z)).toBeLessThanOrEqual(HAUL_NEAR);
+    r.use('ride');
+    // In her bay, far from the crates: the seat offers only the way out.
+    expect(aim(r)).toEqual(OUT);
+    put(r.sys, BY_CRATES);
+    r.steps(1);
+    expect(r.sys.anchors(r.tp).map((a) => [a.target, a.priority])).toEqual([[OUT, 10], [LOAD, 11]]);
+    expect(r.sys.anchors(r.tp)[1]).toMatchObject({ x: HAUL_CRATES.x, z: HAUL_CRATES.z });
+    // Looking at the crates the seat offers the load; looking away, the way out as ever.
+    r.player.yaw = Math.PI;
+    expect(aim(r)).toEqual(OUT);
+    r.player.yaw = 0;
+    expect(aim(r)).toEqual(LOAD);
+    expect(r.sys.use(aim(r)!, r.frame())).toBe(true);
+    expect(r.people.story.flags[HAUL_LOADED]).toBe(7);
+    expect(toasts(r, HAUL_LOADED_TOAST)).toBe(1);
+    expect(r.sys.mode).toBe('riding'); // Lio's drive goes on
+    expect(aim(r)).toEqual(OUT); // loaded: nothing more to do here
+    put(r.sys, BY_STORE);
+    r.steps(1);
+    expect(aim(r)).toEqual(UNLOAD);
+    expect(r.sys.use(aim(r)!, r.frame())).toBe(true);
+    expect(r.people.story.flags[HAUL_IN]).toBe(7);
+    expect(toasts(r, HAUL_DONE_TOAST(['Lio', 'Rook']))).toBe(1);
+    expect(r.people.stores).toEqual({ ...stores, seeds: stores.seeds + 1, cloth: stores.cloth + 1, herbs: stores.herbs + 1 });
+    expect(r.people.trust).toEqual({ ...trust, lio: trust.lio + 10, rook: trust.rook + 10 });
+    expect(r.sys.mode).toBe('riding');
+    expect(aim(r)).toEqual(OUT);
+    // A Use that comes late (the prompt's own frame) does nothing twice.
+    expect(r.sys.use(UNLOAD, r.frame())).toBe(true);
+    expect(toasts(r, HAUL_DONE_TOAST(['Lio', 'Rook']))).toBe(1);
+    expect(r.people.stores.seeds).toBe(stores.seeds + 1);
+  });
+
+  test('on foot, with her parked by them: the Use is at the crates, then at the store, ahead of her cab', () => {
+    const r = wreck({ 'm.drivelesson': 4 }, []);
+    put(r.sys, BY_CRATES);
+    // Out of reach of the crates: only her cab's.
+    r.standAt(BY_CRATES.x - 2, BY_CRATES.z - 1.4, Math.PI / 2);
+    expect(aim(r)).toMatchObject({ act: 'drive' });
+    expect(r.sys.anchors(r.tp).at(-1)).toEqual({ x: HAUL_CRATES.x, z: HAUL_CRATES.z, reach: HAUL_REACH, priority: 2, target: LOAD });
+    r.standAt(HAUL_CRATES.x, HAUL_CRATES.z + 2, 0); // facing the crates, two metres off
+    expect(aim(r)).toEqual(LOAD);
+    r.sys.use(aim(r)!, r.frame());
+    expect(r.people.story.flags[HAUL_LOADED]).toBe(7);
+    expect(aim(r)).toBeNull();
+    put(r.sys, BY_STORE);
+    r.standAt(HAUL_STORE.x + 2, HAUL_STORE.z, -Math.PI / 2); // facing the store, two metres off
+    expect(aim(r)).toEqual(UNLOAD);
+    r.sys.use(aim(r)!, r.frame());
+    expect(r.people.story.flags[HAUL_IN]).toBe(7);
+    expect(toasts(r, 'The crates are in the store, with one more of each thing than hands could carry. Lio and Rook are glad of it.')).toBe(1);
+    expect(HAUL_DONE_TOAST(['Rook'])).toBe('The crates are in the store, with one more of each thing than hands could carry. Rook is glad of it.');
+    expect(HAUL_DONE_TOAST([])).toBe('The crates are in the store, with one more of each thing than hands could carry.');
+    expect(r.sys.anchors(r.tp).some((a) => a.target.kind === 'truck' && (a.target.act === 'load' || a.target.act === 'unload'))).toBe(false);
+  });
+
+  test('no Use for it with her away from the crates, at dusk, on a day with no wreck, or wedged in a gate', () => {
+    const hauls = (r: Rig): boolean => r.sys.anchors(r.tp).some((a) => a.target.kind === 'truck' && (a.target.act === 'load' || a.target.act === 'unload'));
+    const r = wreck({ 'm.drivelesson': 4 }, []);
+    expect(hauls(r)).toBe(false); // in her bay
+    put(r.sys, BY_CRATES);
+    expect(hauls(r)).toBe(true);
+    r.setTp(at(7, 'dusk', 1));
+    expect(hauls(r)).toBe(false);
+    expect(r.sys.use(LOAD, r.frame())).toBe(true);
+    expect(r.people.story.flags[HAUL_LOADED]).toBeUndefined();
+    r.setTp(at(8, 'day', 100));
+    expect(hauls(r)).toBe(false);
+    r.setTp(WRECK);
+    r.sys.jammed = 'N';
+    expect(r.sys.anchors(r.tp)).toEqual([]);
   });
 });
 

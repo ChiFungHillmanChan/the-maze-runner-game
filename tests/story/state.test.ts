@@ -82,7 +82,10 @@ describe('readStory', () => {
 
   test("a pin is a mission id, a person's card (SP-6) or null", () => {
     expect(readStory({ ...full(), pin: 'rescue' }).pin).toBe('rescue');
-    for (const pin of ['story.juno', 'bowl.fen', 'herbs.juno', 'resin.ewan']) expect(readStory({ ...full(), pin }).pin, pin).toBe(pin);
+    for (const pin of ['story.juno', 'bowl.any', 'herbs.juno', 'resin.ewan']) expect(readStory({ ...full(), pin }).pin, pin).toBe(pin);
+    // A save of before NF-7, pinned on the bowl under its person's id, loads pinned on the bowl's one card.
+    for (const pin of ['bowl.fen', 'bowl.oren']) expect(readStory({ ...full(), pin }).pin, pin).toBe('bowl.any');
+    expect(readStory({ ...full(), pin: 'bowl.nobody' }).pin).toBeNull();
     for (const pin of ['story.nobody', 'story.', '.juno', 'truck.lio', 'rest']) expect(readStory({ ...full(), pin }).pin, pin).toBeNull();
     expect(readStory({ ...full(), pin: 'nope' }).pin).toBeNull();
     expect(readStory({ ...full(), pin: 5 }).pin).toBeNull();
