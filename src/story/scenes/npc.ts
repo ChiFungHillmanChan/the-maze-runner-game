@@ -30,7 +30,8 @@ const storyEwan: Scene = {
   id: 'storyEwan',
   length: EWAN_LENGTH,
   letterbox: true,
-  cast: [{ who: 'ewan', at: { ref: { npc: 'ewan' } }, motion: 'chop' }],
+  // His hands at the work as the scene opens (the bench motion: empty hands on a surface in front, clear of the head).
+  cast: [{ who: 'ewan', at: { ref: { npc: 'ewan' } }, motion: 'bench' }],
   camera: [
     beside(0, 'ewan', 0.7, 1.3),
     beside(9, 'ewan', 0.45, 0.9, 0.2),

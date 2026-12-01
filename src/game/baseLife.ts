@@ -10,11 +10,10 @@ import { stationSpot } from '../people/duties';
 import type { PlaceId } from '../people/places';
 import { cycleSeconds, type NpcPose } from '../people/routine';
 import { canEat, canTakeBowl, eat, sprintScaleOn, takeBowl, type PeopleState } from '../people/state';
-import type { Task } from '../people/work';
+import { BELL_TOLLS, beatIn, type Task } from '../people/work';
 import { Goats } from '../render/animals';
 import { CageView } from '../render/base';
 import type { Interaction, UseAnchor } from './interact';
-import { voiceOf } from './people';
 import type { RunSystem, StepFrame } from './system';
 
 // Base life as a run system (spec §6.6, §13; rulings C9, C10): meals at the cookhouse's serving table, the cage coming
@@ -33,15 +32,13 @@ const ARRIVAL_TOAST = 'Someone new came up in the cage.';
 const EAT_TOAST = "You eat with the others. Tomorrow you'll run further before you tire.";
 const BOWL_TOAST = 'You take a bowl. Someone might be glad of it.';
 
-/** The dusk bell: three tolls, at these seconds into dusk, as it swings for BELL_SWING s, BELL_ANGLE rad at most. */
-const BELL_TOLLS: readonly number[] = [1, 3, 5];
+/** The dusk bell: its tolls (people/work BELL_TOLLS, one to each pull of the lookout's on the rope), as it swings for BELL_SWING s, BELL_ANGLE rad at most. */
 const BELL_SWING = 6;
 const BELL_ANGLE = 0.45;
 
-/** People at work are heard within TOOL_NEAR m, the TOOL_VOICES nearest only, a stroke every TOOL_GAP [least, most] s. */
+/** People at work are heard within TOOL_NEAR m, the TOOL_VOICES nearest only, at each beat of what they are at (people/work TASK_BEATS). */
 const TOOL_NEAR = 20;
 const TOOL_VOICES = 2;
-const TOOL_GAP = [1.3, 2.3] as const;
 /**
  * What is heard of each task (people/work), by the place it is done at: soil worked in the fields, a peg or a post
  * knocked home at the workshop and the pen, a pot seen to at a sill of the cookhouse or the healer's. Everything else
@@ -133,8 +130,8 @@ export class BaseLife implements RunSystem {
   private tolled = 0;
   /** The trees the forest was last drawn with felled, -1 before the first draw. */
   private shownFelled = -1;
-  /** Each person heard at work: seconds to their next stroke. */
-  private readonly working = new Map<NpcId, { wait: number }>();
+  /** Each person heard at work: how long they had been at their step (NpcPose.since) at the last frame. */
+  private readonly working = new Map<NpcId, number>();
 
   constructor(private readonly host: BaseLifeHost) {
     this.last = { ...host.timePoint() };
@@ -223,17 +220,19 @@ export class BaseLife implements RunSystem {
     this.tolled++;
   }
 
-  /** The nearest people at work (workingNear) each sound what they are at every TOOL_GAP s or so, their own pace. */
+  /**
+   * The nearest people at work (workingNear) are each heard as their hands land: once for every frame in which a beat
+   * of their task (people/work TASK_BEATS) was passed since the frame before. Their figure is at that moment of its
+   * motion then (render/people plays a step's motion by the same count), so the blow is heard as the fist comes down.
+   * Whoever is newly heard, or has just taken a step up, sounds nothing until their next beat.
+   */
   private tools(f: StepFrame): void {
     const near = workingNear(this.host.crowd.sim.poses, f.player);
     for (const id of this.working.keys()) if (!near.some((p) => p.id === id)) this.working.delete(id);
     for (const p of near) {
-      const gap = TOOL_GAP[0] + ((voiceOf(p.id) % 1000) / 1000) * (TOOL_GAP[1] - TOOL_GAP[0]);
-      let w = this.working.get(p.id);
-      if (!w) this.working.set(p.id, (w = { wait: gap * 0.3 }));
-      if ((w.wait -= f.dt) > 0) continue;
-      this.host.audio.tool(toolOf(p)!, p);
-      w.wait += gap;
+      const since = p.since ?? 0, was = this.working.get(p.id);
+      this.working.set(p.id, since);
+      if (was !== undefined && since > was && beatIn(p.task!, was, since)) this.host.audio.tool(toolOf(p)!, p);
     }
   }
 

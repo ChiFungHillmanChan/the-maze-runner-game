@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { CAST, paletteFor, type NpcId } from '../people/cast';
 import { blinkAmount, blinkSeed, eyeColourFor, faceFade } from '../people/faces';
-import type { PlaceId } from '../people/places';
 import type { NpcPose } from '../people/routine';
+import type { Task } from '../people/work';
 import {
   FIGURE_BOUNDS, HOLD_LAST, applyProportions, disposePerson, figureYaw, type CharacterKit, type Motion, type ProportionBones,
 } from './characters';
@@ -113,26 +113,29 @@ export function animTier(dist: number, inView: boolean, tier: Tier): AnimTier {
   return dist <= DRAW.animate[tier] ? 'full' : 'slow';
 }
 
-/** Work by place: the fields are dug, wood and food are chopped, the healer and the herder pick things up. */
-const WORK_MOTION: Partial<Record<PlaceId, Motion>> = {
-  fields: 'dig', forestEdge: 'chop', workshop: 'chop', cookhouse: 'chop', healer: 'pickUp', pen: 'pickUp',
+/**
+ * The motion of each task of work (people/work): its own, of the same name, each made for empty hands at something that
+ * stands in the base (render/clips); standing easy is the idle. One go of a task is one loop of its motion
+ * (work TASK_SECONDS; tests/render/people pins the two), so a step of whole goes ends as the figure straightens.
+ */
+const TASK_MOTION: Readonly<Record<Task, Motion>> = {
+  tend: 'tend', gather: 'gather', bench: 'bench', pound: 'pound', scan: 'scan', ring: 'ring', chart: 'chart', rest: 'idle',
 };
 
 /**
- * What a person's figure plays: their gait on the way, otherwise what they do where they are (a meeting talks). Only the fire sits, on
- * its log seats (render/base); the cookhouse's eaters stand, as its eating arc has no seats (ruling P2-R15). The view
- * itself goes by the speed on the way (PeopleView's stride): this is the pose's own word for it, for whoever has no figure.
+ * What a person's figure plays: their gait on the way, otherwise what they do where they are: at a step of their work
+ * the motion of the task their hands are at (the lookout's bell and a runner's look round a landmark are tasks too), a
+ * meeting talks, and standing anywhere else is the idle. Only the fire sits, on its log seats (render/base); the
+ * cookhouse's eaters stand, as its eating arc has no seats (ruling P2-R15). The view itself goes by the speed on the
+ * way (PeopleView's stride): this is the pose's own word for it, for whoever has no figure.
  */
 export function motionFor(pose: NpcPose): Motion {
   if (pose.gait === 'walk') return 'walk';
   if (pose.gait === 'jog') return 'jog';
+  if (pose.task !== undefined) return TASK_MOTION[pose.task];
   switch (pose.activity) {
     case 'fire':
       return 'sit';
-    case 'work':
-      return WORK_MOTION[pose.place] ?? 'idle';
-    case 'ring':
-      return 'chop';
     case 'meet':
       return 'talk';
     case 'hurt':
@@ -398,10 +401,12 @@ export class PeopleView extends THREE.Group {
       f.z = pose.z;
       f.root.position.set(pose.x, 0, pose.z);
       this.turn(f, talking ? Math.atan2(talk.x - pose.x, -(talk.z - pose.z)) : pose.yaw, put ? Infinity : TURN * dt);
-      let motion: Motion, rate = 1;
+      let motion: Motion, rate = 1, count = -1;
       if (talking || pose.motion !== undefined || pose.gait === 'still') {
         motion = talking ? 'talk' : (pose.motion ?? motionFor(pose));
         f.stride = 'idle';
+        // At a step of their work the motion keeps the routine's own count of the step (NpcPose.since).
+        if (!talking && pose.motion === undefined && pose.task !== undefined && pose.task !== 'rest' && pose.since !== undefined) count = pose.since;
       } else {
         rate = this.stride(f, pose.speed);
         motion = f.stride;
@@ -423,6 +428,13 @@ export class PeopleView extends THREE.Group {
       f.dist = dist;
       // A figure coming into sight steps at once, so it never shows a frame in its bind pose.
       if (how === 'full' || !f.shown || (this.frame + f.index) % DRAW.slowEvery === 0) {
+        // One go of a task is one loop of its motion: the loop is put where the count says, so it starts as they take
+        // the step up and ends as they leave it, and what is heard of it (game/baseLife) is heard as the hands land,
+        // whenever the figure came into sight and however seldom it is stepped.
+        if (count >= 0 && f.action !== null && f.clip !== null && f.clip === this.kit?.clips.get(motion)) {
+          const loop = f.clip.duration;
+          f.action.time = (((count - f.pending) % loop) + loop) % loop;
+        }
         f.mixer.update(f.pending);
         f.pending = 0;
         this.mixersStepped++;

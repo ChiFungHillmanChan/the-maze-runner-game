@@ -8,7 +8,7 @@ import { ownPace } from '../../src/people/gait';
 import { placeSpot, type PlaceId } from '../../src/people/places';
 import { CYCLE, plannedStops, poseAt, presentAt, type NpcPose } from '../../src/people/routine';
 import { segmentClear } from '../../src/people/walkGraph';
-import { TASK_SECONDS, jobFor, layOut, momentAt, type Job, type Leg, type Moment, type Round, type Task, type WorkStop } from '../../src/people/work';
+import { BELL_TOLLS, TASK_BEATS, TASK_SECONDS, beatIn, jobFor, layOut, momentAt, type Job, type Leg, type Moment, type Round, type Task, type WorkStop } from '../../src/people/work';
 
 // What people do at their work (people/work): a round of steps at things that stand in the base, fitted whole into the
 // stop's time, from the stop's slot and back to it.
@@ -257,21 +257,62 @@ describe('a job laid out over its stop', () => {
     expect(short.stretches.length).toBeGreaterThan(1);
   });
 
-  test('the bell: three pulls facing the tower as dusk begins, one to each toll, then she turns to watch', () => {
+  test('the bell: a pull facing the tower to each toll, the rope down as the bell sounds, then she turns to watch', () => {
     const ring = JOBS.find((j) => j.stop.activity === 'ring')!;
     expect(ring.job.once).toBe(true);
     const pace = ownPace(ring.def), line = layOut(ring.job, 50, pace), slot = placeSpot('bellTower', 0);
-    expect(TASK_SECONDS.ring).toBe(2);
-    for (const t of [0, 0.9, 2.5, 5.9]) {
-      const m = momentAt(line, t, pace, moment());
+    // The tolls are a pull apart, and the first leaves time to reach for the rope.
+    expect(TASK_BEATS.ring).toHaveLength(1);
+    for (let k = 1; k < BELL_TOLLS.length; k++) expect(BELL_TOLLS[k] - BELL_TOLLS[k - 1]).toBe(TASK_SECONDS.ring);
+    const lead = BELL_TOLLS[0] - TASK_BEATS.ring[0];
+    expect(lead).toBeGreaterThan(0);
+    // A moment standing at the rope, then the pulls: at each toll she is that pull's beat into it.
+    expect(momentAt(line, lead / 2, pace, moment())).toMatchObject({ x: slot.x, z: slot.z, yaw: slot.yaw, speed: 0, task: 'rest' });
+    BELL_TOLLS.forEach((toll, k) => {
+      const m = momentAt(line, toll, pace, moment());
       expect(m).toMatchObject({ x: slot.x, z: slot.z, yaw: slot.yaw, speed: 0, task: 'ring' });
-    }
-    for (const t of [6, 20, 49, 400]) {
+      expect(m.since - k * TASK_SECONDS.ring).toBeCloseTo(TASK_BEATS.ring[0], 9);
+    });
+    const done = lead + BELL_TOLLS.length * TASK_SECONDS.ring;
+    expect(momentAt(line, done - 0.05, pace, moment()).task).toBe('ring');
+    for (const t of [done + 0.05, 20, 49, 400]) {
       const m = momentAt(line, t, pace, moment());
       expect(m).toMatchObject({ x: slot.x, z: slot.z, speed: 0, task: 'scan' });
       // Turned about: her back to the tower.
       expect(Math.abs(Math.abs(m.yaw - slot.yaw) - Math.PI)).toBeLessThan(1e-9);
     }
+    // In the day itself: Kit at dusk's tolls.
+    for (const toll of BELL_TOLLS) {
+      const p = poseAt(ring.def, { day: 3, phase: 'dusk', t: toll }, 1);
+      expect(p).toMatchObject({ task: 'ring', gait: 'still', place: 'bellTower' });
+      expect(p.since! % TASK_SECONDS.ring).toBeCloseTo(TASK_BEATS.ring[0], 6);
+    }
+  });
+
+  test('beats: each falls inside its go, and beatIn finds the ones a stretch of a step passes', () => {
+    for (const task of Object.keys(TASK_BEATS) as Task[]) {
+      for (const b of TASK_BEATS[task]) {
+        expect(b, task).toBeGreaterThan(0);
+        expect(b, task).toBeLessThan(TASK_SECONDS[task]);
+      }
+    }
+    // pound: two blows a go.
+    const [a, b] = TASK_BEATS.pound, loop = TASK_SECONDS.pound;
+    expect(beatIn('pound', 0, a - 0.01)).toBe(false);
+    expect(beatIn('pound', a - 0.01, a)).toBe(true); // at the beat itself
+    expect(beatIn('pound', a, a + 0.01)).toBe(false); // and not again after it
+    expect(beatIn('pound', a + 0.01, b - 0.01)).toBe(false);
+    expect(beatIn('pound', b - 0.01, b + 0.01)).toBe(true);
+    expect(beatIn('pound', b + 0.01, loop + a - 0.01)).toBe(false);
+    // Go after go.
+    expect(beatIn('pound', 5 * loop + a - 0.02, 5 * loop + a + 0.02)).toBe(true);
+    expect(beatIn('pound', 5 * loop + b + 0.01, 6 * loop + a - 0.01)).toBe(false);
+    // Counting every sixtieth of a second for ten goes: each blow once.
+    let heard = 0;
+    for (let t = 0; t < 10 * loop - 1e-9; t += 1 / 60) if (beatIn('pound', t, t + 1 / 60)) heard++;
+    expect(heard).toBe(20);
+    // Quiet work has none.
+    for (const task of ['gather', 'scan', 'chart', 'rest'] as const) expect(beatIn(task, 0, 1000)).toBe(false);
   });
 });
 

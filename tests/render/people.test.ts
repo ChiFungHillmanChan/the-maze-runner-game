@@ -58,7 +58,9 @@ const riggedClip = (name: string, seconds = 1) =>
  * Head, so everyone has a face; and its clips set the bones' scale (riggedClip).
  */
 function kit(without: Motion[] = [], opts: { rig?: boolean } = {}): CharacterKit {
-  const motions: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp'];
+  const motions: Motion[] = [
+    'idle', 'walk', 'jog', 'crouchWalk', 'talk', 'carry', 'sit', 'lie', 'hurt', 'pickUp', 'tend', 'gather', 'bench', 'pound', 'scan', 'ring', 'chart',
+  ];
   const parts = opts.rig ? ['Skin', 'Shirt', 'Pants', 'Face'] : ['Skin', 'Shirt', 'Pants'];
   return {
     bodies: new Map(BODY_IDS.map((id: BodyId) => [id, prepareBody(synthBody(parts, opts))])),
@@ -142,24 +144,39 @@ test('motionFor', () => {
   // Day 1: nobody is hurt (routine hurtToday), so Rook works his round.
   const rook = npcDef('rook'), seed = 3, day = 1;
   const stops = stopsFor(rook, day, seed);
-  /** Rook standing at his stop at `place`, just before the next one begins. */
-  const there = (place: string): NpcPose => {
+  /** What Rook's figure plays through the last minute of his stop at `place`. */
+  const playedAt = (place: string): Set<Motion> => {
     const k = stops.findIndex((s) => s.place === place && s.activity === 'work');
-    const p = poseAt(rook, at(day, stops[k + 1].from - 1), seed);
-    expect(p).toMatchObject({ place, activity: 'work', gait: 'still' });
-    return p;
+    const played = new Set<Motion>();
+    for (let t = stops[k + 1].from - 60; t < stops[k + 1].from; t += 0.5) {
+      const p = poseAt(rook, at(day, t), seed);
+      expect(p).toMatchObject({ place, activity: 'work', gait: 'still' });
+      played.add(motionFor(p));
+    }
+    return played;
   };
-  expect(motionFor(there('fields'))).toBe('dig');
-  expect(motionFor(there('workshop'))).toBe('chop');
-  expect(motionFor(there('chartHouse'))).toBe('idle');
+  // The leader works nowhere: he looks each place over, and at the Chart House follows the map with a finger.
+  expect(playedAt('fields')).toEqual(new Set(['scan', 'idle']));
+  expect(playedAt('workshop')).toEqual(new Set(['scan', 'idle']));
+  expect(playedAt('chartHouse')).toEqual(new Set(['chart', 'idle']));
+  // At a step of work the figure plays the motion of the task the hands are at, whatever the place; a rest is the idle.
+  for (const task of ['tend', 'gather', 'bench', 'pound', 'scan', 'ring', 'chart'] as const) {
+    expect(motionFor(standing('bram', 0, 0, { activity: 'work', place: 'fields', task }))).toBe(task);
+  }
+  expect(motionFor(standing('bram', 0, 0, { activity: 'work', place: 'fields', task: 'rest' }))).toBe('idle');
+  // Standing at work with no task to it (a place nobody works at, someone the story stood there): the idle. Nobody
+  // swings an axe or a spade they do not hold.
+  expect(motionFor(standing('sol', 0, 0, { activity: 'work', place: 'campfire' }))).toBe('idle');
+  expect(motionFor(standing('bram', 0, 0, { activity: 'work', place: 'forestEdge' }))).toBe('idle');
+  // The dusk bell: Kit pulls the rope through the three tolls, then turns and watches.
+  const kit = npcDef('kit');
+  expect(motionFor(poseAt(kit, { day, phase: 'dusk', t: 1 }, seed))).toBe('ring');
+  expect(motionFor(poseAt(kit, { day, phase: 'dusk', t: 5.5 }, seed))).toBe('ring');
+  expect(motionFor(poseAt(kit, { day, phase: 'dusk', t: 12 }, seed))).toBe('scan');
+  // A runner stopped at a landmark out in the maze looks about them (people/sim gives the task).
+  expect(motionFor(standing('mara', 0, 0, { activity: 'away', task: 'scan' }))).toBe('scan');
   expect(motionFor(standing('juno', 0, 0, { activity: 'hurt' }))).toBe('lie');
   expect(motionFor(standing('rook', 0, 0, { activity: 'fire' }))).toBe('sit');
-  expect(motionFor(standing('kit', 0, 0, { activity: 'ring', place: 'bellTower' }))).toBe('chop');
-  expect(motionFor(standing('juno', 0, 0, { activity: 'work', place: 'healer' }))).toBe('pickUp');
-  expect(motionFor(standing('fen', 0, 0, { activity: 'work', place: 'pen' }))).toBe('pickUp');
-  expect(motionFor(standing('bram', 0, 0, { activity: 'work', place: 'forestEdge' }))).toBe('chop');
-  expect(motionFor(standing('tamsin', 0, 0, { activity: 'work', place: 'cookhouse' }))).toBe('chop');
-  expect(motionFor(standing('kit', 0, 0, { activity: 'watch', place: 'bellTower' }))).toBe('idle');
   // A meeting is people talking: the talk clip, not the idle one.
   expect(motionFor(standing('rook', 0, 0, { activity: 'meet', place: 'campfire' }))).toBe('talk');
   expect(motionFor(standing('rook', 0, 0, { activity: 'meet', place: 'campfire', gait: 'walk' }))).toBe('walk');
@@ -169,6 +186,41 @@ test('motionFor', () => {
   const jog = poseAt(mara, at(day, CONFIG.RUNNERS.back + 0.3), seed);
   expect(jog.gait).toBe('jog');
   expect(motionFor(jog)).toBe('jog');
+});
+
+test("at a step of work the motion's loop is where the routine's count of the step says, however the frames fall", () => {
+  const view = new PeopleView(), seconds = 2.4;
+  const k = kit();
+  (k.clips as Map<Motion, THREE.AnimationClip>).set('pound', clip('pound', seconds));
+  view.setKit(k);
+  const cam = camera(), DT = 1 / 60, f = view.figure('ewan')!;
+  const at = (since: number | undefined, over: Partial<NpcPose> = {}, dt = DT) =>
+    view.update([standing('ewan', 0, -6, { activity: 'work', place: 'workshop', task: 'pound', since, ...over })], cam, dt, 'high');
+  const time = () => f.mixer.clipAction(view.clipOf('ewan')!).time;
+  // Taken up: the loop from its start, in step with the count.
+  at(0);
+  expect(view.clipOf('ewan')).toBe(k.clips.get('pound'));
+  for (let i = 1; i <= 90; i++) {
+    at(i * DT);
+    expect(time()).toBeCloseTo(i * DT, 6);
+  }
+  // Go after go: the loop wraps with the count.
+  at(2 * seconds + 0.7);
+  expect(time()).toBeCloseTo(0.7, 6);
+  // A frame that took long, a count that leapt (a hold-up made up), a figure stepped seldom: still where the count says.
+  at(5 * seconds + 1.9, {}, 0.25);
+  expect(time()).toBeCloseTo(1.9, 6);
+  // A rest between steps, standing with no count, and a motion a scene gave are left to run on by themselves.
+  at(33, { task: 'rest' });
+  expect(view.clipOf('ewan')).toBe(k.clips.get('idle'));
+  const was = time();
+  at(34, { task: 'rest' });
+  expect(time()).toBeCloseTo(was + DT, 6);
+  at(undefined);
+  expect(view.clipOf('ewan')).toBe(k.clips.get('pound'));
+  const free = time();
+  at(undefined);
+  expect(time()).toBeCloseTo(free + DT, 6);
 });
 
 /** A sim pose on the way: at (x, z), going at `speed` m/s, a run over RUN_FROM as the routine has it. */

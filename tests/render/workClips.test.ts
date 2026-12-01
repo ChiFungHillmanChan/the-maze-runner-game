@@ -1,5 +1,6 @@
 import { beforeAll, expect, test } from 'vitest';
 import { BODY_IDS, type BodyId } from '../../src/people/bodies';
+import { TASK_BEATS, TASK_SECONDS } from '../../src/people/work';
 import type { CharacterKit } from '../../src/render/characters';
 import { loadKit } from './playerHead';
 import { posedBody, sweep, type Sample } from './workPose';
@@ -18,7 +19,8 @@ const WORKS = ['tend', 'gather', 'bench', 'pound', 'scan', 'ring', 'chart'] as c
 type Work = (typeof WORKS)[number];
 /** The works built over Idle, standing: their feet stay where Idle has them. */
 const STANDING: readonly Work[] = ['bench', 'pound', 'scan', 'ring', 'chart'];
-const SECONDS: Record<Work, number> = { tend: 4.5, gather: 3.2, bench: 3.2, pound: 2.4, scan: 6, ring: 2, chart: 3.6 };
+/** Each motion lasts one go of the task of its name (people/work): a step of whole goes ends as the figure straightens. */
+const SECONDS: Readonly<Record<Work, number>> = TASK_SECONDS;
 
 /** No vertex of a fist or a forearm comes nearer the head than this. */
 const HEAD_CLEAR = 0.03;
@@ -197,4 +199,51 @@ test('chart: the right fist stays 1.25 to 1.75 m up and 0.30 m or more in front 
     expect(most(s, (x) => x.fistR.y), at).toBeLessThanOrEqual(1.75);
     expect(least(s, (x) => x.fistR.z - x.chest), at).toBeGreaterThanOrEqual(0.3);
   });
+});
+
+/** The sample nearest `time` (a thirtieth of a second apart, so within a sixtieth of it). */
+const near = (s: readonly Sample[], time: number): Sample => s[Math.min(s.length - 1, Math.round(time * 30))];
+
+test('the beats of a task (people/work TASK_BEATS) are when its motion lands: the fist down, the rope down, a hand at the soil, a hand forward on the sill', () => {
+  // pound: at each beat the right fist is back on the surface, and a tenth of a second before it was still coming down.
+  onEveryBody('pound', (s, at) => {
+    const low = least(s, (x) => x.fistR.y);
+    expect(TASK_BEATS.pound).toHaveLength(2);
+    for (const b of TASK_BEATS.pound) {
+      expect(near(s, b).fistR.y - low, `${at} at ${b}`).toBeLessThan(0.02);
+      expect(near(s, b - 0.1).fistR.y - low, `${at} before ${b}`).toBeGreaterThan(0.05);
+    }
+  });
+  // ring: at the beat both fists are at the bottom of the pull, and a fifth of a second before they were well up it.
+  onEveryBody('ring', (s, at) => {
+    const [b] = TASK_BEATS.ring;
+    for (const fist of ['fistL', 'fistR'] as const) {
+      const low = least(s, (x) => x[fist].y);
+      expect(near(s, b)[fist].y - low, `${at} ${fist}`).toBeLessThan(0.02);
+      expect(near(s, b - 0.2)[fist].y - low, `${at} ${fist} before`).toBeGreaterThan(0.08);
+    }
+  });
+  // tend: the hands reach to the soil in turn, the right at the first and third beats, the left at the second and fourth.
+  onEveryBody('tend', (s, at) => {
+    expect(TASK_BEATS.tend).toHaveLength(4);
+    TASK_BEATS.tend.forEach((b, k) => {
+      const fist = k % 2 === 0 ? 'fistR' : 'fistL', other = k % 2 === 0 ? 'fistL' : 'fistR';
+      const low = least(s, (x) => x[fist].y);
+      expect(near(s, b)[fist].y - low, `${at} ${fist} at ${b}`).toBeLessThan(0.03);
+      // The other hand is drawn back then, higher than the one that reaches.
+      expect(near(s, b)[other].y, `${at} ${other} at ${b}`).toBeGreaterThan(near(s, b)[fist].y);
+    });
+  });
+  // bench: at each beat the right hand is at the far end of a stroke (about as far forward as it ever goes), and
+  // half a stroke before and after (0.4 s: the strokes are 0.8 s apart) it is drawn back, the left hand forward.
+  onEveryBody('bench', (s, at) => {
+    const far = most(s, (x) => x.fistR.z);
+    for (const b of TASK_BEATS.bench) {
+      const z = near(s, b).fistR.z;
+      expect(far - z, `${at} at ${b}`).toBeLessThan(0.03);
+      for (const off of [-0.4, 0.4]) expect(z - near(s, b + off).fistR.z, `${at} at ${b} against ${off}`).toBeGreaterThan(0.02);
+    }
+  });
+  // The quiet tasks have none.
+  for (const task of ['gather', 'scan', 'chart', 'rest'] as const) expect(TASK_BEATS[task]).toEqual([]);
 });

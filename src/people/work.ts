@@ -25,6 +25,25 @@ export const TASK_SECONDS: Readonly<Record<Task, number>> = Object.freeze({
   tend: 4.5, gather: 3.2, bench: 3.2, pound: 2.4, scan: 6, ring: 2, chart: 3.6, rest: 1,
 });
 
+/**
+ * The moments of one go of a task at which the work lands, in seconds into the go: a reach into the soil, a hand's
+ * stroke on a sill, the fist coming down, the bell rope at the bottom of its pull (tests/render/workClips pins each to
+ * its clip). What is heard of a task is heard then (game/baseLife), and the bell's tolls fall on the pulls.
+ */
+export const TASK_BEATS: Readonly<Record<Task, readonly number[]>> = Object.freeze({
+  tend: [1.0125, 1.6375, 2.2625, 2.8875], gather: [], bench: [1, 1.8], pound: [0.792, 1.632], scan: [], ring: [0.72], chart: [], rest: [],
+});
+
+/** Whether a beat of `task` falls after `from` s into a step of it and at or before `to` s. */
+export function beatIn(task: Task, from: number, to: number): boolean {
+  const loop = TASK_SECONDS[task];
+  for (const b of TASK_BEATS[task]) if (b + (Math.floor((from - b) / loop) + 1) * loop <= to) return true;
+  return false;
+}
+
+/** The dusk bell's tolls, in seconds into dusk (game/baseLife sounds them): one to each pull of the rope, a go of `ring` apart. */
+export const BELL_TOLLS: readonly number[] = Object.freeze([1, 3, 5]);
+
 type Pt = { readonly x: number; readonly z: number };
 
 /** One step of a round: where they stand, the way they face, what they do and how many goes of it. */
@@ -296,10 +315,17 @@ function beat(slot: Readonly<Spot>): Job {
   ], { close: [near] });
 }
 
-/** The dusk bell: three pulls on the rope at the tower's door, one to each toll, then she turns and watches the dusk come on. */
+/**
+ * The dusk bell: a pull on the rope at the tower's door to each toll, the rope at the bottom of its pull as the bell
+ * sounds (so she reaches for it a moment after dusk begins), then she turns and watches the dusk come on.
+ */
 function ring(slot: Readonly<Spot>): Job {
   const t = prop('bellTower');
-  return jobOf(slot, [onSlot(slot, 'ring', 3), onSlot(slot, 'scan', 1, toWorld(t, 0, t.d / 2 + 30))], { once: true });
+  return jobOf(slot, [
+    onSlot(slot, 'rest', (BELL_TOLLS[0] - TASK_BEATS.ring[0]) / TASK_SECONDS.rest),
+    onSlot(slot, 'ring', BELL_TOLLS.length),
+    onSlot(slot, 'scan', 1, toWorld(t, 0, t.d / 2 + 30)),
+  ], { once: true });
 }
 
 /** Standing in one place, two things in turn (the leader on his round, the hands at the cage). */
