@@ -6,8 +6,10 @@ import {
   Hud, TOAST_MAX_MS, TOAST_MS, TOAST_MS_PER_CHAR, cycleFraction, dayLabel, headingDeg, hideMeterText, hudDay, promptParts, toastMs,
   type HudState,
 } from '../../src/ui/hud';
+import { GunHud } from '../../src/ui/gunHud';
 import { MiniMap } from '../../src/ui/miniMap';
 import { TaskHud } from '../../src/ui/taskHud';
+import { filmedAway } from './css';
 
 const CYCLE = CONFIG.DAY + CONFIG.DUSK + CONFIG.NIGHT + CONFIG.DAWN;
 
@@ -149,6 +151,25 @@ test("the HUD's corner stacks hold their parts in order, and the task panel and 
   expect(classes(root.find('hud-objective')!)).toEqual(['hud-objective-label', 'hud-objective-text', 'hud-guide-steps', 'hud-guide-bar', 'hud-guide-foot']);
   expect(classes(root.find('hud-guide-foot')!)).toEqual(['hud-guide-how', 'hud-guide-where']);
   expect(classes(root.find('prompt')!)).toEqual(['prompt-key', 'prompt-verb']);
+});
+
+test("BS-2: every part of the HUD is one a filming scene puts away: the Oil meter, the clock, the compass, the pages, the map, the gun's chips, the prompt, the toast", () => {
+  const { root } = built();
+  // As GameUi builds them into the run's UI: the HUD, the mini map and the task panel into its stacks, then the gun's.
+  new MiniMap(root as unknown as HTMLElement, () => {});
+  new TaskHud(root as unknown as HTMLElement);
+  new GunHud(root as unknown as HTMLElement);
+  const away = filmedAway();
+  // Each of the run UI's children these build is named by the rule, so none is left on the film.
+  expect(root.kids).toHaveLength(7);
+  for (const part of root.kids) expect(part.className.split(' ').some((c) => away.includes(c)), part.className).toBe(true);
+  // And each piece sits in a part that goes: none is mounted on the run's UI by itself, where the rule would miss it.
+  const inAway = (cls: string): boolean => root.kids.some((part) => part.className.split(' ').some((c) => away.includes(c)) && part.find(cls) !== undefined);
+  for (const piece of [
+    'hud-story-meter', 'hud-day', 'hud-objective', 'hud-pin', 'hud-glow', 'hud-duty', 'task-hud', 'hud-compass', 'hud-pages', 'mini-map',
+    'gun-cross', 'gun-bullets', 'gun-aim', 'gun-hint', 'prompt', 'hud-hide', 'hud-crouch', 'hud-stamina', 'hud-items', 'toast',
+  ]) expect(inAway(piece), piece).toBe(true);
+  expect(away).toContain('crosshair'); // GameUi's own, the dot the gun's ring stands in for
 });
 
 test('the countdown writes only when its text changes, at most once a second, and warns at dusk', () => {
