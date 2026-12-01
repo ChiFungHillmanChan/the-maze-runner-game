@@ -41,6 +41,9 @@ import {
   BEYOND_VIEWS, PART_BACK, PART_SIDE, ROOT_BACK, ROOT_BACK_OPEN, ROOT_PITCH, SAP_BACK, SIGHT_FILMS, SIGHT_VIEWS, SLEEPER_BACK, SLEEPER_SHOWN, STAND_NEAR, belowEyes, boxEye,
   partEye, rootEye, sapEye, sightFilm, truckEye, type SightFilm,
 } from '../../src/dev/shots';
+import { LANDING_POINTS, landingEye } from '../../src/dev/shots';
+import { storesAt } from '../../src/game/baseLife';
+import { CageView } from '../../src/render/base';
 import { heartStand } from '../../src/dev/bench';
 import { PROGRAM_CLOSE_UPS, PROGRAM_FOLLOWS, PROGRAM_OWN, PROGRAM_SIGHTS, PROGRAM_STEPS, breakEye, type ProgramStep } from '../../src/dev/shots';
 import { breakable } from '../../src/people/breakables';
@@ -1884,6 +1887,34 @@ describe("the redesign's sights: the new things in the world, each from its own 
     return sceneFrame(sceneFor(film.call.id), film.at, { player: film.stand, npc: () => spot, place: () => spot, site: film.call.site ?? {} });
   };
   const propOf = (view: SightFilm, id: string): string | undefined => frameOf(view).props.find((p) => p.id === id)?.state;
+
+  test("the stores' landing, at rest and on a wreck day: one eye for both, the landing and the corner its crates are set down in before it", () => {
+    // The two views, among the sights shot before the ending, with the things in the yard and not below.
+    expect(SIGHT_VIEWS).toContain('landing-rest');
+    expect(SIGHT_VIEWS).toContain('landing-wreck');
+    expect(SIGHT_VIEWS.indexOf('landing-wreck')).toBe(SIGHT_VIEWS.indexOf('landing-rest') + 1);
+    expect(SIGHT_VIEWS.indexOf('landing-wreck')).toBeLessThan(SIGHT_VIEWS.indexOf('burrow-start'));
+    // The same hour of the afternoon on two days: one no wreck comes on, one a wreck's stores were set down on that morning.
+    expect(LANDING_POINTS.rest.phase).toBe('day');
+    expect(LANDING_POINTS.wreck).toEqual({ ...LANDING_POINTS.rest, day: LANDING_POINTS.wreck.day });
+    expect(storesAt(LANDING_POINTS.rest)).toBe(false);
+    expect(storesAt(LANDING_POINTS.wreck)).toBe(true);
+    // The eye: in the open yard, 7 to 12 m from the landing, and both the landing and its crates within 35 degrees of where it looks.
+    const eye = landingEye(), hatch = BASE_PROPS.find((p) => p.kind === 'cage')!;
+    for (const prop of BASE_PROPS) expect(distanceToBox(eye, footprint(prop)), `by ${prop.kind}`).toBeGreaterThan(0.6);
+    expect(dist(eye, hatch)).toBeGreaterThan(7);
+    expect(dist(eye, hatch)).toBeLessThan(12);
+    const view = new CageView();
+    view.pose(null, true);
+    view.updateMatrixWorld(true);
+    const crates = new THREE.Box3().setFromObject(view.getObjectByName('cageCrates')!).getCenter(new THREE.Vector3());
+    expect(dist(crates, hatch)).toBeGreaterThan(3); // set down beside it, not on it
+    expect(apart(eye.yaw, yawToward(eye.x, eye.z, hatch.x, hatch.z))).toBeLessThan((35 * Math.PI) / 180);
+    expect(apart(eye.yaw, yawToward(eye.x, eye.z, crates.x, crates.z))).toBeLessThan((35 * Math.PI) / 180);
+    expect(dist(eye, crates)).toBeGreaterThan(3);
+    expect(eye.pitch).toBeLessThan(0); // down on a curb 0.45 m high
+    expect(eye.pitch).toBeGreaterThan(-0.4);
+  });
 
   test("they come last in SHOTS, those beyond the door after the rest: the first block is shot before the ending's views and the second after them", () => {
     expect(SHOTS.slice(-sights())).toEqual([...SIGHT_VIEWS, ...BEYOND_VIEWS]);

@@ -320,6 +320,8 @@ export type GuideView = (typeof GUIDE_VIEWS)[number];
  *   player's eye there) and open (the film), and from further back with Mara beside it.
  * - truck-broken, truck-fixed: the truck in her bay the day after, Lio at her door; part-wheel, part-battery: each part
  *   where it lies in the maze, Lio beside it.
+ * - landing-rest, landing-wreck: the stores' landing in the yard's middle from one eye, on an afternoon no wreck comes
+ *   and on a wreck day's, its crates set down beside it (game/baseLife's storesAt).
  * - sap-root: Sol's root at the forest's edge, Sol beside it.
  * - garden-climb, garden-top: ending 14's movie at the wall's top and over the garden.
  * - glow-night, glow-night-lantern: the first night the seed's roots glow, the clock held in the glow, the night's own
@@ -337,6 +339,7 @@ export const SIGHT_VIEWS = [
   'roots-grown', 'roots-burnt',
   'box-shut', 'box-open', 'box-wide',
   'truck-broken', 'truck-fixed', 'part-wheel', 'part-battery',
+  'landing-rest', 'landing-wreck',
   'sap-root',
   'garden-climb', 'garden-top',
   'glow-night', 'glow-night-lantern',
@@ -3006,6 +3009,22 @@ export function truckEye(): SightEye {
   return eyeOn(eye.x, eye.z, mid.x, mid.z, 1.2);
 }
 
+/**
+ * When the landing's views are taken: the same hour of the afternoon on a day no wreck comes and on the first wreck
+ * day, hours past the time its stores are set down (people/wrecks' WRECK_AT).
+ */
+export const LANDING_POINTS: { readonly rest: TimePoint; readonly wreck: TimePoint } = {
+  rest: NEXT_AFTERNOON, wreck: { ...NEXT_AFTERNOON, day: CONFIG.CAGE.every },
+};
+/**
+ * Where the landing's views stand: in the open yard north of the stores' landing, looking south over it, the landing
+ * left of the middle and the corner a wreck's crates are set down in right of it (render/base's crateGeometry).
+ */
+export function landingEye(): SightEye {
+  const hatch = BASE_PROPS.find((p) => p.kind === 'cage')!;
+  return eyeOn(hatch.x + 2.5, hatch.z - 9.5, hatch.x + 2.6, hatch.z - 2.5, 0.4);
+}
+
 /** How far from a part its view stands, out through an open side of its cell, and how far to the side of it Lio stands. */
 export const PART_BACK = 3;
 export const PART_SIDE = 1;
@@ -3721,6 +3740,9 @@ function views(): Record<ShotName, View> {
     'truck-fixed': truckView(true),
     'part-wheel': partView('wheel'),
     'part-battery': partView('battery'),
+    // The stores' landing on a day like any other and on a wreck day, the clock alone between them (base life sets the crates down).
+    'landing-rest': sight(LANDING_POINTS.rest, (game) => look(game, landingEye())),
+    'landing-wreck': sight(LANDING_POINTS.wreck, (game) => look(game, landingEye())),
     // Sol remembers, his note already read (no toast over the picture): the root weeps (beats/sap).
     'sap-root': sight(AFTERNOON, (game) => {
       setFlag(game.people, mission('memsol'), DAY);
