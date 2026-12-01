@@ -14,6 +14,7 @@ import { HERD_NAME } from '../render/husk/herd';
 import type { Device, GraphicsValues, Preset } from '../render/gfx/settings';
 import type { ExitProp } from '../render/props';
 import { heartSpot, isBelow, mouthAt } from '../story/burrow';
+import { FIVE, GREY_ORIGIN } from '../story/grey';
 import type { Ending } from '../story/beat';
 import { socketSite } from '../story/beats/fire';
 import { WATCHERS } from '../story/beats/opening';
@@ -1395,10 +1396,30 @@ export function basePhase(): Phase {
 }
 
 /**
+ * grey (beta stage 09): out in the grey zone (game/grey, through a hole as stage 08's ways out put you there), stood in
+ * the middle of the five worlds' arc with MAZE!! there too (all five seen), the look a full turn: every world near enough
+ * for its diorama to be drawn, the wall far behind, the most the zone ever draws at once. Run only when named
+ * (?bench=1&scene=grey: benchScenes; SCENE=grey scripts/bench.sh low).
+ */
+export function greyPhase(): Phase {
+  return {
+    name: 'grey',
+    set(game) {
+      game.clock.jumpTo({ day: 1, phase: 'day', t: CONFIG.DAY / 2 });
+      at(game, 0, 6, 0, 0); // the spawn: where the trip home would put you
+      game.grey.enterGrey({ x: 0, z: 6, yaw: 0, way: 'hole' });
+      game.story.grey.seen = [...FIVE];
+      at(game, GREY_ORIGIN.x, GREY_ORIGIN.z - 560, 0, 0);
+    },
+    each: (game, progress) => void (game.player.yaw = progress * 2 * Math.PI), // a full turn
+  };
+}
+
+/**
  * The scenes run only when named, never in PHASES' run, whose scenes, order and numbers W1 and W2 compare: gate-out and
  * base-music. A page names one with ?bench=1&scene=<name> (benchScenes), and it runs alone.
  */
-export const NAMED_SCENES: readonly Phase[] = [/* @__PURE__ */ gateOutPhase(), /* @__PURE__ */ basePhase()]; // pure: a build that never reads NAMED_SCENES drops the scenes
+export const NAMED_SCENES: readonly Phase[] = [/* @__PURE__ */ gateOutPhase(), /* @__PURE__ */ basePhase(), /* @__PURE__ */ greyPhase()]; // pure: a build that never reads NAMED_SCENES drops the scenes
 
 /**
  * Whether the page names a scene that holds the run's own music arm back (Phase.holdsMusicArm): main.ts holds it before

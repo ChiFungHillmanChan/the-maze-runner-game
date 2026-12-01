@@ -39,6 +39,8 @@ import type { Ending, SceneSite } from '../story/beat';
 import { BOX_STAND, boxSite } from '../story/box';
 import { SLEEPER_OFF, burrowStart, heartSpot, isBelow, mouthAt, sleeperSpots } from '../story/burrow';
 import { GARDEN_SPOT } from '../story/deep';
+import { FIVE, GREY_ORIGIN, greyWorld, type GreyWay, type GreyWorldId } from '../story/grey';
+import { copyGrey } from '../story/greySave';
 import { FOOT, kitRoute, lookAt, perchOf, topOf, type Route } from '../story/climbRoute';
 import type { PatchNote } from '../story/devlog';
 import { climbSite, sapSite } from '../story/deepSites';
@@ -329,6 +331,21 @@ export type GuideView = (typeof GUIDE_VIEWS)[number];
 export const TP_VIEWS = ['tp-wall', 'tp-orbit'] as const satisfies readonly ShotName[];
 
 /**
+ * Beta stage 09's views, out in the grey zone (game/grey), on an afternoon, through a hole in the outer wall by the Yard
+ * (Game.grey.enterGrey, as stage 08's ways out call it), home again after, with the worlds seen as they were:
+ * - grey-out: on the grey as you come out, looking away from the wall over the floor to the worlds' cubes far off;
+ * - grey-wall: turned back to the wall, its hole open and pink-edged; grey-door: a door-tool door's; grey-shut: the
+ *   hole patched once shut, from far enough out (45 m) that its shutting is no Off the Map;
+ * - grey-jump, grey-rally, grey-pal, grey-signal, grey-untitled: each world from just outside its cube, its protagonist
+ *   waiting; grey-maze: MAZE!!, there once all five are seen.
+ * Shot on a page in each view (?view=third), they are both views: in third person your body is its outline. Among the
+ * sights (SIGHT_VIEWS), before the glow's and those below the roots.
+ */
+export const GREY_VIEWS = [
+  'grey-out', 'grey-wall', 'grey-door', 'grey-shut',
+  'grey-jump', 'grey-rally', 'grey-pal', 'grey-signal', 'grey-untitled', 'grey-maze',
+] as const;
+/**
  * The redesign's new sights (the forgotten names' end-to-end test), each set up through what its own beat reads (a
  * flag, a use, the clock) or filmed from its own movie, and undone after:
  * - husk-rag: two Husks stood close in the lantern's light, Mara's and your own, each with its rag (people/husks).
@@ -367,6 +384,7 @@ export const SIGHT_VIEWS = [
   'climb-top', 'ladder-raised', 'ladder-spikes', 'ladder-air', 'stack-tall',
   'sap-root',
   'garden-climb', 'garden-top',
+  ...GREY_VIEWS,
   'glow-night', 'glow-night-lantern',
   'burrow-start', 'burrow-start-day', 'burrow-sleeper', 'burrow-heart',
   'end7-alive', 'end7-dead', 'end7-fire',
@@ -3262,6 +3280,31 @@ const sight = (tp: TimePoint, set: (game: Game) => SightUndo | Promise<SightUndo
 };
 
 const look = (game: Game, e: SightEye): void => stand(game, e.x, e.z, e.yaw, e.pitch);
+
+// --- Beta stage 09: the grey zone (GREY_VIEWS) ---------------------------------------------------------------------------
+
+/**
+ * A grey zone view: out through a `way` in the outer wall (Game.grey.enterGrey) from where the jump left you, shut at
+ * once if `shut` (its end now), then `set` puts the eye; a few frames for the zone's look to be made. Undone: home where
+ * you left from (the trip ends as you are back in the maze) and the worlds seen as they were.
+ */
+const greyView = (way: GreyWay, set: (game: Game) => void, shut = false): View => sight(AFTERNOON_POINT, async (game) => {
+  const seen = copyGrey(game.story.grey), p = game.player, from = { x: p.x, z: p.z, yaw: p.yaw, way };
+  game.grey.enterGrey(from, shut ? game.clock.timePoint() : undefined);
+  set(game);
+  for (let i = 0; i < 4; i++) await nextFrame();
+  return () => {
+    Object.assign(game.story.grey, seen);
+    stand(game, from.x, from.z, from.yaw, 0);
+  };
+});
+
+/** World `id` from 4 m outside its cube, facing it, a little down; MAZE!! there (all five seen) for its own. */
+const greyWorldView = (id: GreyWorldId): View => greyView('hole', (game) => {
+  const w = greyWorld(id);
+  if (id === 'maze') game.story.grey.seen = [...FIVE];
+  stand(game, w.x, w.z + w.size / 2 + 4, 0, id === 'maze' ? -0.32 : -0.12);
+});
 /** `id` staged at `at`, turned to the eye: someone to read a prop's size against. */
 const beside = (game: Game, id: NpcId, at: { x: number; z: number }, eye: { x: number; z: number }): void =>
   game.peopleSystem.stage('scene', [{ id, x: at.x, z: at.z, yaw: yawToward(at.x, at.z, eye.x, eye.z), motion: 'idle' }]);
@@ -4019,6 +4062,17 @@ function views(): Record<ShotName, View> {
     'burrow-start-day': belowView(AFTERNOON, 'start'),
     'burrow-sleeper': belowView(NIGHT, 'sleeper'),
     'burrow-heart': belowView(NIGHT, 'heart'),
+    // Beta stage 09: out in the grey zone.
+    'grey-out': greyView('hole', (game) => void (game.player.pitch = 0.04)),
+    'grey-wall': greyView('hole', (game) => stand(game, GREY_ORIGIN.x + 3, GREY_ORIGIN.z - 10, Math.PI + 0.15, 0.18)),
+    'grey-door': greyView('door', (game) => stand(game, GREY_ORIGIN.x + 1.5, GREY_ORIGIN.z - 6, Math.PI + 0.1, 0.04)),
+    'grey-shut': greyView('hole', (game) => stand(game, GREY_ORIGIN.x + 6, GREY_ORIGIN.z - 45, Math.PI + 0.1, 0.12), true),
+    'grey-jump': greyWorldView('jump'),
+    'grey-rally': greyWorldView('rally'),
+    'grey-pal': greyWorldView('pal'),
+    'grey-signal': greyWorldView('signal'),
+    'grey-untitled': greyWorldView('untitled'),
+    'grey-maze': greyWorldView('maze'),
     'exit-stand': exitStandView(0),
     'exit-stand-near': exitStandView(STAND_NEAR),
     ...(Object.fromEntries((Object.keys(SIGHT_FILMS) as SightFilm[]).map((view) => [view, filmed(view)])) as Record<SightFilm, View>),
