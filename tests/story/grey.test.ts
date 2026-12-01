@@ -29,8 +29,9 @@ describe('the zone: a box off the grid (isGray, as the burrow\'s isBelow)', () =
     for (const w of GREY_WORLDS) expect(isBelow(w.x, w.z)).toBe(false);
   });
 
-  test('you come out 2 m from the wall, facing away from it, into the grey', () => {
-    expect(wallDistance(GREY_ENTRY)).toBeCloseTo(2 - CONFIG.WALL_T / 2, 9);
+  test('you come out 4.5 m from the wall, facing away from it, into the grey, the chase camera clear of the wall', () => {
+    expect(wallDistance(GREY_ENTRY)).toBeCloseTo(4.5 - CONFIG.WALL_T / 2, 9);
+    expect(wallDistance(GREY_ENTRY)).toBeGreaterThan(CONFIG.CHASE.back + 0.5);
     expect(GREY_ENTRY.yaw).toBe(0); // north, -z: the wall is behind you
     expect(GREY_ENTRY.x).toBe(GREY_ORIGIN.x); // in front of the opening
   });

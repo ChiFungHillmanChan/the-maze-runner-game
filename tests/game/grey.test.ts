@@ -51,7 +51,7 @@ function rig(): Rig {
 const SIT: Interaction = { kind: 'story', use: 'greySit', prompt: 'Sit', verb: 'Sit' };
 
 describe('out through the wall (enterGrey: stage 08\'s call)', () => {
-  test('you stand on the grey 2 m from the wall facing away, and the trip begins', () => {
+  test('you stand on the grey 4.5 m from the wall facing away, and the trip begins', () => {
     const r = rig();
     expect(r.sys.inside).toBe(false);
     r.player.pitch = 0.4;

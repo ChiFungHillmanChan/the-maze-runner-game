@@ -23,8 +23,11 @@ export const GREY_ORIGIN: Readonly<Pt> = Object.freeze({ x: 0, z: 4000 });
 export const GREY_SPAN = 1200;
 /** The wall's half thickness: the maze's outer wall, CONFIG.WALL_T. */
 export const GREY_WALL_HALF = CONFIG.WALL_T / 2;
-/** Where you stand when you come out: 2 m from the wall, facing away from it, out into the grey (north, yaw 0). */
-export const GREY_ENTRY: Readonly<Spot> = Object.freeze({ x: GREY_ORIGIN.x, z: GREY_ORIGIN.z - 2, yaw: 0 });
+/**
+ * Where you stand when you come out: 4.5 m from the wall, facing away from it, out into the grey (north, yaw 0); far
+ * enough that the third person's camera (CONFIG.CHASE.back behind you) stands clear of the wall and its opening.
+ */
+export const GREY_ENTRY: Readonly<Spot> = Object.freeze({ x: GREY_ORIGIN.x, z: GREY_ORIGIN.z - 4.5, yaw: 0 });
 
 /** How you got out: a 03:00 hole (a stretch you climbed, or the pink stretch), or a door-tool door. */
 export type GreyWay = 'hole' | 'door';

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import type { MakeCanvas } from '../../src/render/floatNotes';
+import { lightShare } from '../../src/render/gfx/finishPasses';
 import { GREY, GREY_FAR, GREY_FOG, GREY_SKY } from '../../src/render/grey/greySky';
 import { CONTENT_NEAR, GreyView } from '../../src/render/grey/greyView';
 import { GLOW, worldGeometry } from '../../src/render/grey/greyWorlds';
@@ -50,6 +51,8 @@ describe('the grey\'s light', () => {
     expect(GREY_SKY.sunIntensity).toBe(0);
     expect(GREY_SKY.night).toBe(0);
     expect(GREY_SKY.fogFar).toBe(GREY_FOG);
+    // The sun under the ground: the finish takes no light share, so no soft corner shadows round you and no vignette.
+    expect(lightShare({ night: GREY_SKY.night, dim: 1, sun: GREY_SKY.sunDir.y })).toBe(0);
   });
 
   test('the far plane reaches past the furthest cube from the wall; the fog closes long before', () => {
@@ -81,6 +84,12 @@ describe('the view', () => {
     const frame = named(v.group, 'grey.frame')[0]!, plug = named(v.group, 'grey.plug')[0]!, through = named(v.group, 'grey.through')[0]!;
     expect(shown(frame, v.group) && shown(through, v.group)).toBe(true);
     expect(shown(plug, v.group)).toBe(false);
+    // The way through faces the grey alone: a camera in the opening (the chase's, behind you) sees through it.
+    const n = (through as THREE.Mesh).geometry.getAttribute('position');
+    const a = new THREE.Vector3().fromBufferAttribute(n, 0), b = new THREE.Vector3().fromBufferAttribute(n, 1), c = new THREE.Vector3().fromBufferAttribute(n, 2);
+    const normal = b.sub(a).cross(c.sub(a)).normalize();
+    expect(normal.z).toBeCloseTo(-1, 6);
+    expect(((through as THREE.Mesh).material as THREE.Material).side).toBe(THREE.FrontSide);
   });
 
   test('shut, the opening is patched; a door is its own wall, the hole\'s hidden', () => {

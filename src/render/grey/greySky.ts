@@ -12,8 +12,12 @@ export const GREY_FOG = 140;
 /** The camera's far plane out there (m): far enough for the worlds' glowing cubes, which take no fog, from the wall. */
 export const GREY_FAR = 1000;
 
+/**
+ * The grey's Sky. Its sun is under the ground and dark: no sun out there, so no shadow, and the finish takes no light
+ * share from it (gfx/finishPasses lightShare): no soft corner shadows (AO) round your outline, no vignette on the flat grey.
+ */
 export const GREY_SKY: Readonly<Sky> = Object.freeze({
-  sunDir: Object.freeze({ x: 0, y: 1, z: 0 }),
+  sunDir: Object.freeze({ x: 0, y: -1, z: 0 }),
   sunColor: 0xffffff,
   sunIntensity: 0,
   ambient: 1,

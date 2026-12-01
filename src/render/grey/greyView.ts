@@ -29,7 +29,7 @@ const FRAME_T = 0.14;
 /** A world's diorama is drawn only this near the eye: further out the fog has it all (the cube still shows). */
 export const CONTENT_NEAR = GREY_FOG * 1.6;
 /** The glow's fill: added light, faint. */
-const FILL_OPACITY = 0.12;
+const FILL_OPACITY = 0.08;
 /** The names: one row each in the atlas, the name over its last-modified line. */
 const ATLAS_W = 1024, ROW_H = 112, NAME_PX = 52, DATE_PX = 30, PAD = 18;
 /** A name's height over a 12 m world, metres (a smaller world's, less). */
@@ -101,9 +101,10 @@ function wallSet(way: GreyWay, lineMat: THREE.LineBasicMaterial, frameMat: THREE
   const fz = FACE_Z - FRAME_T / 2;
   f.box(l1 - FRAME_T / 2, 0, fz, FRAME_T, h, FRAME_T, 0xffffff).box(r0 + FRAME_T / 2, 0, fz, FRAME_T, h, FRAME_T, 0xffffff);
   if (h < H) f.box(ox, h, fz, w + FRAME_T * 2, FRAME_T, FRAME_T, 0xffffff);
+  // The maze's dark through it: one face, toward the grey, so a camera in the opening looks through it, not at it.
   const t = new Shape(), p = new Shape();
   t.shaded = p.shaded = false;
-  t.box(ox, 0, oz + T / 4, w, h, 0.02, THROUGH);
+  t.add(new THREE.PlaneGeometry(w, h), ox, h / 2, oz + T / 4, THROUGH, { ry: Math.PI });
   p.box(ox, 0, oz, w, h, T, PATCH_WHITE);
   const root = new THREE.Group();
   root.name = `grey.wall.${way}`;
