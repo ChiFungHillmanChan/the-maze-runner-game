@@ -66,21 +66,29 @@ const about = (st: PeopleState, npc: NpcId, day: number): boolean =>
   has(st, `met.${npc}`) && isAlive(st, npc) && arrived(st, npc, day) && !keptOut(st, npc, day);
 
 /**
+ * The talk with `npc` that would open on `day` by day, with `carrying` in your hands, as the talk system's own walk
+ * (talk offers) reads it. Its flags are a copy of the ones the script names, so the walk sees exactly what a talk would
+ * and leaves the story's flags alone.
+ */
+function byDay(st: PeopleState, npc: NpcId, day: number, rescue: TalkCtx['rescue'], carrying: TalkCtx['carrying']): TalkCtx {
+  const flags: Record<string, number> = {};
+  for (const f of told(npc).flags) if (has(st, f)) flags[f] = st.story.flags[f];
+  return {
+    npc, trust: st.trust[npc], day, act: st.story.act, phase: 'day', flags, carrying, meeting: false, dutyToday: false, name: null, rescue,
+    stores: st.stores,
+  };
+}
+
+/**
  * The next step of `npc`'s story, when it is ready to be heard: the first step their script sets that is not set yet,
- * and only while the talk system's own walk (talk offers) reaches the reply that sets it, from the talk that would open
- * on `day` by day with empty hands, anywhere or at a place the script asks for. The walk reads a copy of the flags the
- * script names, so it sees exactly what a talk would and leaves the story's flags alone.
+ * and only while the talk system's own walk reaches the reply that sets it, from the talk that would open on `day` by
+ * day with empty hands (byDay), anywhere or at a place the script asks for.
  */
 function storyCard(st: PeopleState, npc: NpcId, day: number, rescue: TalkCtx['rescue']): MissionCard | null {
   const t = told(npc);
   const next = t.steps.find((s) => !has(st, s.flag));
   if (next === undefined) return null;
-  const flags: Record<string, number> = {};
-  for (const f of t.flags) if (has(st, f)) flags[f] = st.story.flags[f];
-  const ctx: TalkCtx = {
-    npc, trust: st.trust[npc], day, act: st.story.act, phase: 'day', flags, carrying: null, meeting: false, dutyToday: false, name: null, rescue,
-    stores: st.stores,
-  };
+  const ctx = byDay(st, npc, day, rescue, null);
   const want = { flag: next.flag };
   let place: PlaceId | null = null;
   if (offers(t.script, ctx, want) === null) {
@@ -100,17 +108,32 @@ const daily = (id: MissionCard['id'], title: string, what: string, where: string
   id, kind: 'daily', stars: 1, title, what, where, when: 'Today', who: npcDef(who).name, reward, at,
 });
 
+const BOWL = { giveMeal: true } as const;
+
+/**
+ * Whether `npc` would take a bowl today (NF-6): the talk that opens with one in your hands has the reply that hands it
+ * over, as the talk system's own walk finds it, anywhere or at a place their script asks for. Not while their talk
+ * opens on something else with no such reply (Oren, in the days after Ivo was left).
+ */
+function takesBowl(st: PeopleState, npc: NpcId, day: number, rescue: TalkCtx['rescue']): boolean {
+  const t = told(npc);
+  if (!t.bowl) return false;
+  const ctx = byDay(st, npc, day, rescue, 'meal');
+  return offers(t.script, ctx, BOWL) !== null || t.places.some((p) => offers(t.script, { ...ctx, at: p }, BOWL) !== null);
+}
+
 /**
  * A bowl for someone: while there is a meal to bring (one in the stores, or the bowl already in your hands) and no bowl
- * has been given today (the day's trust log, `meal.<id>`), for whoever of `here` trusts you least and takes a bowl, the
- * first in cast order on a tie. One bowl's ask a day: given to anyone, it is done until tomorrow.
+ * has been given today (the day's trust log, `meal.<id>`), for whoever of `here` trusts you least among those who would
+ * take one now (takesBowl), the first in cast order on a tie; no card when nobody would. One bowl's ask a day: given to
+ * anyone, it is done until tomorrow.
  */
-function bowlCard(st: PeopleState, day: number, here: readonly NpcId[]): MissionCard | null {
+function bowlCard(st: PeopleState, day: number, here: readonly NpcId[], rescue: TalkCtx['rescue']): MissionCard | null {
   const inHands = st.hands === 'meal';
   if (!inHands && st.stores.meals < 1) return null;
   if (st.today.day === day && st.today.got.some((k) => k.startsWith('meal.'))) return null;
-  let who: NpcId | null = null;
-  for (const npc of here) if (told(npc).bowl && (who === null || st.trust[npc] < st.trust[who])) who = npc;
+  // Least trust first (a sort keeps cast order on a tie), and the walk only as far as the first who takes it.
+  const who = [...here].sort((a, b) => st.trust[a] - st.trust[b]).find((npc) => takesBowl(st, npc, day, rescue)) ?? null;
   if (who === null) return null;
   const name = npcDef(who).name;
   return daily(
@@ -156,7 +179,7 @@ export function peopleCards(st: PeopleState, day: number): MissionCard[] {
     if (c) out.push(c);
   };
   for (const npc of here) add(storyCard(st, npc, day, rescue));
-  add(bowlCard(st, day, here));
+  add(bowlCard(st, day, here, rescue));
   if (here.includes('juno')) add(herbsCard(st, day));
   if (here.includes('ewan')) add(resinCard(st, day));
   return out;

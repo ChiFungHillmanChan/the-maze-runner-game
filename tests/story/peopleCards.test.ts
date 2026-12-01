@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { BASE_PROPS } from '../../src/core/baseLayout';
 import { CAST, npcDef, type NpcId } from '../../src/people/cast';
-import { cameFlag, keepOut, killNpc } from '../../src/people/lives';
+import { arrived, cameFlag, keepOut, killNpc } from '../../src/people/lives';
 import { scriptFor } from '../../src/people/lines/index';
 import { applyTrust, livePeople, newPeople, setFlag, takeBowl, type PeopleState } from '../../src/people/state';
 import { applyEffects, chooseReply, flagsNamed, offers, openTalk, type TalkCtx } from '../../src/people/talk';
@@ -23,6 +23,8 @@ const heard = (st: PeopleState, npc: NpcId, upTo: number, day = 1): void => {
   for (let n = 1; n <= upTo; n++) setFlag(st, `story.${npc}.${n}`, day);
 };
 const done = (st: PeopleState, day: number, ...ids: MissionId[]): void => ids.forEach((id) => setFlag(st, mission(id), day));
+/** Whether `npc` has come to the base by `day` (a newcomer comes on their day). */
+const arrivedBy = (st: PeopleState, npc: NpcId, day: number): boolean => arrived(st, npc, day);
 
 /** A talk's context by day as the game builds it (game/people), on every flag there is. */
 const talkCtx = (st: PeopleState, npc: NpcId, day: number, at?: TalkCtx['at']): TalkCtx => ({
@@ -116,8 +118,9 @@ describe("the next step of a person's story", () => {
     const st = fresh();
     meet(st, 'bram', 'rook', 'juno');
     for (const id of ['bram', 'rook', 'juno'] as const) st.trust[id] = 30;
-    // Rook's next talk is the dusk count until it is told: his story is not ready to be heard before it.
-    expect(idsOf(st, 2)).toEqual(['story.juno', 'story.bram', 'bowl.rook', 'herbs.juno']);
+    // Rook's next talk is the dusk count until it is told: his story is not ready to be heard before it, and that talk
+    // takes no bowl, so the bowl is for the next of them (NF-6).
+    expect(idsOf(st, 2)).toEqual(['story.juno', 'story.bram', 'bowl.juno', 'herbs.juno']);
     setFlag(st, 'rook.rules', 1);
     expect(idsOf(st, 2)).toEqual(['story.rook', 'story.juno', 'story.bram', 'bowl.rook', 'herbs.juno']);
   });
@@ -227,6 +230,62 @@ describe('the small daily asks', () => {
     // Nothing in the stores and nothing in hand: nothing to bring.
     st.stores.meals = 0;
     expect(idsOf(st, 3).filter((id) => id.startsWith('bowl.'))).toEqual([]);
+  });
+
+  /** Whether `npc`'s talk by day, opened with a bowl in your hands, has the reply that hands it over (the talk engine's own walk). */
+  const takes = (st: PeopleState, npc: NpcId, day: number): boolean =>
+    offers(scriptFor(npc), { ...talkCtx(st, npc, day), carrying: 'meal' }, { giveMeal: true }) !== null;
+  const bowlFor = (st: PeopleState, day: number): string | null => peopleCards(st, day).find((c) => c.id.startsWith('bowl.'))?.who ?? null;
+
+  test('the bowl is for someone whose talk takes it now (NF-6): in the days after Ivo was left Oren says his piece and no more, so the card names the next person', () => {
+    const st = fresh();
+    meet(st, 'oren', 'rook');
+    setFlag(st, 'rook.rules', 1); // Rook has told the rules, so his talk is his everyday one
+    st.trust.oren = 0;
+    st.trust.rook = 30;
+    // An ordinary day: Oren trusts you least, and his talk takes a bowl.
+    expect(takes(st, 'oren', 5)).toBe(true);
+    expect(bowlFor(st, 5)).toBe('Oren');
+    // You left Ivo: for two days Oren's talk opens on that, and none of its replies is the bowl's.
+    setFlag(st, 'rescue.left', 5);
+    for (const day of [5, 6]) {
+      expect(takes(st, 'oren', day), `day ${day}`).toBe(false);
+      expect(takes(st, 'rook', day), `day ${day}`).toBe(true);
+      expect(bowlFor(st, day), `day ${day}`).toBe('Rook');
+      expect(cardOf(st, day, 'bowl.oren')).toBeUndefined();
+    }
+    // Rook lost too: nobody about takes a bowl, so there is no card to send you with one.
+    killNpc(st, 'rook', 5);
+    expect(bowlFor(st, 6)).toBeNull();
+    // Once he has said it, Oren's ordinary talk is back, and the bowl is his again.
+    const back = [7, 8, 9].find((day) => takes(st, 'oren', day))!;
+    expect(back).toBeDefined();
+    expect(bowlFor(st, back)).toBe('Oren');
+  });
+
+  test('whoever the bowl card names, their talk hands the bowl over, through every day of a long game (NF-6)', () => {
+    const st = fresh();
+    for (const d of CAST) {
+      meet(st, d.id);
+      if (d.arrivesOn !== undefined) setFlag(st, cameFlag(d.id), d.arrivesOn);
+    }
+    let cards = 0;
+    for (let day = 1; day <= 40; day++) {
+      // The story moves on as the days do: a name, the test, Ivo left, trust drifting apart.
+      if (day === 2) setFlag(st, 'name', 2);
+      if (day === 3) setFlag(st, 'test.fast', 3);
+      if (day === 6) setFlag(st, 'rescue.left', 6);
+      st.story.act = day < 10 ? 1 : day < 20 ? 2 : day < 30 ? 3 : 4;
+      for (const [i, d] of CAST.entries()) st.trust[d.id] = (day * 7 + i * 13) % 80;
+      const who = bowlFor(st, day);
+      if (who === null) continue;
+      cards++;
+      const npc = CAST.find((d) => d.name === who)!.id;
+      expect(takes(st, npc, day), `day ${day}: ${who}`).toBe(true);
+      // And nobody who trusts you less would take it.
+      for (const d of CAST) if (st.trust[d.id] < st.trust[npc]) expect(takes(st, d.id, day) && arrivedBy(st, d.id, day), `day ${day}: ${d.name} before ${who}`).toBe(false);
+    }
+    expect(cards).toBeGreaterThan(30);
   });
 
   test('every ask is for what the base already makes: a place that is a prop of the base, or none where there are two', () => {
