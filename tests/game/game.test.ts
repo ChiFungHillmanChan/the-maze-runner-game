@@ -571,6 +571,27 @@ test("no method of Game shares a name with a function it imports, so a call to t
   expect(imported.filter((name) => methods.has(name))).toEqual([]);
 });
 
+test("Game's third-person placing allocates nothing of its own: placeChase, widened and filmThird; the box query they call is the one allocation, liveBoxSource's (M4)", () => {
+  const source = readFileSync(new URL('../../src/game/Game.ts', import.meta.url), 'utf8');
+  const from = source.indexOf('// ---- per call (the third-person placing, M4)'), to = source.indexOf('// ---- end of per call (the third-person placing, M4)');
+  expect(from).toBeGreaterThan(0);
+  expect(to).toBeGreaterThan(from);
+  const code = source.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  for (const name of ['private placeChase(', 'private widened(', 'private filmThird(', 'this.boxesAt(tp, p.x, p.z)', 'this.boxesAt(tp, key.x, key.z)']) expect(code, name).toContain(name);
+  expect(code).not.toContain('liveBoxSource(');
+  expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind|clone)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
+  expect(code).not.toMatch(/\breturn\s*[[{]/);
+  expect(code).not.toMatch(/[=(,:?]\s*\[/);
+  expect(code).not.toMatch(/[=(,:?]\s*\{/);
+  expect(code).not.toMatch(/\b(?:of|in)\s*[[{]/);
+  // The box query is the one call out that allocates, and it is that alone: liveBoxSource at the place asked.
+  const query = source.slice(to, source.indexOf('\n  }\n', source.indexOf('private boxesAt(', to)));
+  expect(query.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').trim().split('\n').map((l) => l.trim())).toEqual([
+    'private boxesAt(tp: TimePoint, x: number, z: number): readonly WallBox[] {',
+    'return liveBoxSource(this.world, tp, this.doors.corePose(), this.held)(x, z);',
+  ]);
+});
+
 describe('Game.dispose', () => {
   test('frees the input and the pointer control first, then the systems last-first, and a throw on the way leaks nothing', () => {
     const r = rig(), g = r.game, log: string[] = [];

@@ -1173,6 +1173,7 @@ export class Game {
     return this.opts.settings.view === 'third' && !this.bodyIn && !this.bodyGone;
   }
 
+  // ---- per call (the third-person placing, M4): nothing made here; the box query (boxesAt, below) makes its own
   /**
    * The chase for this frame drawn: the body turns to the way you walk, or standing to the camera's facing; then a talk
    * open frames you both from the side (on your left if walls stand on your right, and first person if on both), or else
@@ -1215,8 +1216,13 @@ export class Game {
     copyCam(cam, this.lastCam);
     return placed;
   }
+  // ---- end of per call (the third-person placing, M4)
 
-  /** The walls, doors and props of one box query at (x, z), as they stand at `tp`: all the chase's arm can meet from there. */
+  /**
+   * The walls, doors and props of one box query at (x, z), as they stand at `tp`: all the chase's arm can meet from there.
+   * It allocates, as the step's query does (liveBoxSource: a PosesAt, a closure and a list per call, and a box per moving
+   * piece in reach); an allocation-free query would reach into collision, core/timeline and core/wallBoxes (M4, left).
+   */
   private boxesAt(tp: TimePoint, x: number, z: number): readonly WallBox[] {
     return liveBoxSource(this.world, tp, this.doors.corePose(), this.held)(x, z);
   }
