@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { DAY1_CARRY, REINSTALL_START, day1Save, reinstallSave, rollbackSave } from '../../src/game/carry';
-import { dawnSave, startSave } from '../../src/game/runFlow';
+import { POCKET_PAGES, dawnSave, startSave } from '../../src/game/runFlow';
 import { newRun } from '../../src/core/rules';
 import { livePeople, newPeople } from '../../src/people/state';
 import { newRunner } from '../../src/people/runner';
@@ -43,7 +43,8 @@ test('Back to day 1: the same seed and body on day 1 at 12:00, a new run but for
   const from = live();
   const crash = day1Save(from, 'crash');
   expect(crash).toEqual({ ...startSave(99, 'woman'), story: { ...newStory(), test: 7, idles: 2, opener: 'crash' } });
-  expect([crash.cycle, crash.caught, crash.pos, crash.pages.some(Boolean)]).toEqual([0, 0, undefined, false]);
+  expect([crash.cycle, crash.caught, crash.pos, crash.pages.slice(POCKET_PAGES).some(Boolean)]).toEqual([0, 0, undefined, false]);
+  expect(crash.pages.slice(0, POCKET_PAGES)).toEqual([true, true]); // the pocket's two, as a New Game's (beta 15a)
   expect(day1Save(from, 'idle').story).toMatchObject({ test: 7, idles: 3, opener: 'idle' });
   expect(from.story!.idles).toBe(2);
 });

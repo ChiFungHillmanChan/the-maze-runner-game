@@ -132,10 +132,15 @@ export class StoryRig {
   /** While true a frame's seconds pass for the beats alone and the clock stands (resolveStand). */
   private clockHeld = false;
 
-  /** A New Game on `seed`, or a run taken up from `from` as it stands. */
+  /**
+   * A New Game on `seed`, or a run taken up from `from` as it stands. The old line's New Game: its pockets empty (the beta's
+   * start save holds pages 1 and 2; in the old line the whisperers hand them over).
+   */
   constructor(readonly seed: number, from?: SaveData) {
     this.world = worldFor(seed);
-    this.load(from ? structuredClone(from) : startSave(seed));
+    const start = startSave(seed);
+    start.pages.fill(false);
+    this.load(from ? structuredClone(from) : start);
   }
 
   /** A Continue from `save`, as the title menu's: stored in a slot and read back through the real save code. */
