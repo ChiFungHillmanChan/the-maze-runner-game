@@ -26,7 +26,13 @@ const fades = (length: number): SceneCue[] => [
   { t: length - FADE - 0.1, kind: 'fade', to: 1, over: FADE },
 ];
 
-/** Down: from the car's floor, the hatch's square of sky shrinking overhead as the car sinks 40 m past the ribs. */
+/**
+ * Where the eye looks on a ride: level, at the shaft's wall on the door's side, so the ribs and the lamps slide past (the
+ * landing's deck is still drawn over the shaft's top, so the eye never looks up at it).
+ */
+const wallAhead = (up: number): At => onAxis(up - 0.25, 1.8);
+
+/** Down: from the car's floor, the shaft's wall rising past as the car sinks 40 m past the ribs. */
 const liftDown: Scene = {
   id: 'liftDown',
   length: WAY,
@@ -35,8 +41,8 @@ const liftDown: Scene = {
   marks: [],
   lines: [],
   camera: [
-    { t: 0, eye: onAxis(EYE, 0.3), look: onAxis(EYE + 8, -0.2) },
-    { t: WAY, eye: onAxis(EYE - DEPTH, 0.3), look: onAxis(EYE - DEPTH + 8, -0.2) },
+    { t: 0, eye: onAxis(EYE, -0.3), look: wallAhead(EYE) },
+    { t: WAY, eye: onAxis(EYE - DEPTH, -0.3), look: wallAhead(EYE - DEPTH) },
   ],
   cues: [
     ...fades(WAY),
@@ -47,7 +53,7 @@ const liftDown: Scene = {
   ],
 };
 
-/** Up: the car rises out of the dark, the leaves overhead parting as it nears the top. */
+/** Up: the car rises out of the dark, the wall's ribs and lamps sliding down past it to the top. */
 const liftUp: Scene = {
   id: 'liftUp',
   length: WAY,
@@ -56,8 +62,8 @@ const liftUp: Scene = {
   marks: [],
   lines: [],
   camera: [
-    { t: 0, eye: onAxis(EYE - DEPTH, 0.3), look: onAxis(EYE - DEPTH + 8, -0.2) },
-    { t: WAY, eye: onAxis(EYE, 0.3), look: onAxis(EYE + 8, -0.2) },
+    { t: 0, eye: onAxis(EYE - DEPTH, -0.3), look: wallAhead(EYE - DEPTH) },
+    { t: WAY, eye: onAxis(EYE, -0.3), look: wallAhead(EYE) },
   ],
   cues: [
     ...fades(WAY),
@@ -79,8 +85,8 @@ const liftClimb: Scene = {
   marks: [],
   lines: [],
   camera: [
-    { t: 0, eye: onAxis(EYE - DEPTH + 0.4, 1.1), look: onAxis(EYE - DEPTH + 4, 2) },
-    { t: CLIMB, eye: onAxis(EYE - 1.4, 1.1), look: onAxis(EYE + 2.6, 2) },
+    { t: 0, eye: onAxis(EYE - DEPTH + 0.4, 1.1), look: onAxis(EYE - DEPTH + 1.4, 2) },
+    { t: CLIMB, eye: onAxis(EYE - 1.4, 1.1), look: onAxis(EYE - 0.6, 2) },
   ],
   cues: [
     ...fades(CLIMB),
