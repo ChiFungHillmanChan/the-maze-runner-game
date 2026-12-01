@@ -1,5 +1,6 @@
 import type { TimePoint } from '../core/clock';
-import { N, cellIdx, gridIndex, type Dir } from '../core/grid';
+import { CONFIG } from '../config';
+import { N, cellCenter, cellIdx, gridIndex, type Dir } from '../core/grid';
 import type { RunState } from '../core/rules';
 import { NO_EDITS, sameEdits, sideKey, type WallEdits } from '../core/wallEdits';
 import type { World } from '../core/world';
@@ -25,6 +26,9 @@ import type { RunSystem, StepFrame } from './system';
 /** How the player got out past the outer wall. */
 export type OutWay = 'hole' | 'pink' | 'door';
 
+/** How far from the last cell's centre a step off the grid can be and still be a walk out (m): one and a half cells. */
+const STEP_OUT = CONFIG.CELL * 1.5;
+
 /** What the build hook needs of BetaLog: its onBuild chain, and the pink stretch's zone. */
 export interface WorldLog {
   onBuild: ((note: PatchNote, changed: readonly string[]) => void) | null;
@@ -44,7 +48,7 @@ export interface WorldSystemDeps {
   /** The raid (HuskSystem.raid): how many Husks went. */
   raid(): number;
   /** The player stepped out past the outer wall (lane 09's grey zone), and how; null: nothing happens here. */
-  enterGrey?: ((how: OutWay) => void) | null;
+  enterGrey?: ((how: OutWay, cell: number, dir: Dir) => void) | null;
   /** What draws the world's edits (render/worldLooks), the clock it reads and the real seconds its flicker runs on. */
   view?: { looks: WorldLooksView; timePoint(): TimePoint; seconds(): number } | null;
   /** Write Yourself's door flag (lane 07): the `// TODO` cell shows its door. Never, by default. */
@@ -73,7 +77,7 @@ export class WorldSystem implements RunSystem {
   private lastCell = -1;
   private readonly chained: WorldLog['onBuild'];
   /** The grey zone's hook (lane 09), settable after construction. */
-  enterGrey: ((how: OutWay) => void) | null;
+  enterGrey: ((how: OutWay, cell: number, dir: Dir) => void) | null;
 
   constructor(private readonly d: WorldSystemDeps) {
     this.enterGrey = d.enterGrey ?? null;
@@ -117,8 +121,12 @@ export class WorldSystem implements RunSystem {
     }
     if (this.out || this.lastCell < 0) return;
     this.out = true;
+    // Only a step out through the outer wall: the burrow below and the grey zone are off the grid too, but reached by a
+    // move far from the last cell, never by walking out of it.
+    const c = cellCenter(this.lastCell);
+    if (Math.abs(p.x - c.x) > STEP_OUT || Math.abs(p.z - c.z) > STEP_OUT) return;
     const dir: Dir = gx < 0 ? 'W' : gx >= N ? 'E' : gy < 0 ? 'N' : 'S';
-    this.enterGrey?.(this.wayOut(this.lastCell, dir));
+    this.enterGrey?.(this.wayOut(this.lastCell, dir), this.lastCell, dir);
   }
 
   /** Which way the side `dir` of `cell` let them out: the pink stretch, a door-tool door, or a hole. */

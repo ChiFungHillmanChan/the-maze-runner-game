@@ -31,6 +31,8 @@ import type { CharacterKit } from '../render/characters';
 import type { GraphicsController } from '../render/gfx/controller';
 import { legacyTier } from '../render/gfx/settings';
 import { GuideTrail } from '../render/guideTrail';
+import { GREY_SKY, GREY_VIEW } from '../render/grey/greySky';
+import { GreyView } from '../render/grey/greyView';
 import { HuskGlowLayer } from '../render/husk/glowLayer';
 import { PlayerFigure, type PlayerWork } from '../render/playerFigure';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
@@ -43,6 +45,7 @@ import type { PropView, SceneSite, StoryRules } from '../story/beat';
 import { reachedCount, type EndingsBook, type ReachedEnding } from '../story/book';
 import { isBelow } from '../story/burrow';
 import { endingTitle } from '../story/endings';
+import { fromOpening, isGray } from '../story/grey';
 import { aimAt, aimRay, GUN_RECOIL } from '../story/gun';
 import { remembers, type BookId, type PinId, type SceneId } from '../story/ids';
 import { catchSite, movieSite } from '../story/movies';
@@ -83,6 +86,7 @@ import { DutySystem } from './duties';
 import { afterMovie } from './endingMovies';
 import { GameUi, type UiRun } from './gameUi';
 import { GlowFlow } from './glowFlow';
+import { GreySystem } from './grey';
 import { Input, type InputFrame } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { KeypadPrompt } from './keypadPrompt';
@@ -355,6 +359,8 @@ export class Game {
   readonly tool: ToolSystem;
   /** A broken Continue's two minutes, and the build mark for the next load (beta stage 10, game/loadWindow). */
   readonly loadWindow: LoadWindow;
+  /** The grey zone outside the outer wall (beta stage 09, game/grey): stage 08's ways out call Game.grey.enterGrey(from). */
+  readonly grey: GreySystem;
   /** What can be broken (game/breaks, spec 11.1): strikes, the axes, the firebrand, Ewan's mend; stage 9 rams and stage 6 ignites through it. */
   readonly breaks: BreakSystem;
   /**
@@ -711,6 +717,13 @@ export class Game {
           this.control.requestLock();
         },
       });
+      // Beta stage 09: the grey zone, before the story, whose use takes every story use (the grey's Sit is greySit).
+      this.grey = new GreySystem({
+        player: this.player, timePoint: () => this.clock.timePoint(), story: this.story, eye: () => this.view.camera.position,
+        log: (kind, subject, place) => this.betaLog.logEvent(kind, subject, place), reachEnding: (id, site) => this.reachEnding(id, site),
+        look: new GreyView(this.view.scene),
+      });
+      this.systems.push(this.grey);
       // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.
       this.storySystem = new StorySystem({
         seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
@@ -753,6 +766,7 @@ export class Game {
       this.worldSys = new WorldSystem({
         world: this.world, seed: this.seed, run: this.run, story: this.story, dev: () => this.betaLog.dev, log: this.betaLog, player: this.player,
         setWalls: (tp) => this.night.setWalls(wallsAt(this.world, tp, this.run)), raid: () => this.husks.raid(),
+        enterGrey: (how, cell, dir) => this.grey.enterGrey(fromOpening(cell, dir, how)), // beta 08 → 09: out through the outer wall
         view: { looks: new WorldLooksView(this.maze, this.view.scene), timePoint: () => this.clock.timePoint(), seconds: () => this.viewSeconds },
       });
       this.systems.push(this.worldSys, this.storySystem);
@@ -1090,7 +1104,10 @@ export class Game {
     // theirs, the night's Husks above stand still, the lantern may burn at any hour while it has oil, nobody sits in
     // the truck, and the guide's map stays held (Decision 12). The night held and no save are the story's rules.
     const below = isBelow(this.player.x, this.player.z);
-    this.ui.holdMap(below); // above, the mini map is back on the next map step
+    // Beta stage 09: out in the grey zone (story/grey isGray) the walls are its own, the Husks stand still, nobody sits in
+    // the truck and the map is held, as below.
+    const grey = isGray(this.player.x, this.player.z);
+    this.ui.holdMap(below || grey); // above, the mini map is back on the next map step
     if (this.ui.blackout.active) {
       this.ui.blackout.step(dt); // time stands still under the fade
       return;
@@ -1122,7 +1139,7 @@ export class Game {
     const night = this.night;
     // Walls are posed for the new time first, so one that closed over the player pushes them out this step. Below
     // (stage 10) the walls are the burrow's own, which never move.
-    const boxes = stepBoxes(below, liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits, this.loadWindow.broken));
+    const boxes = grey ? this.grey.boxes : stepBoxes(below, liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits, this.loadWindow.broken));
     const hidden = night.hiddenIn >= 0;
     // ---- stage 9: the seat ----
     // The gun wins over the seat, so nobody is ever seated and armed at once: while the story holds the gun up (stage
@@ -1138,7 +1155,7 @@ export class Game {
     const top = rules.top ?? null; // beta stage 05: on a wall top you walk the tops (game/climb TopWalk)
     // Nor with the stolen gun out (NG-7), from the moment it is taken to its line's ending, whatever the phase's rules:
     // the silence before the last bullet holds neither the gun up nor the gates, and nothing is offered in it.
-    const noTruck = rules.armed || rules.gatesHeld || below || perch !== null || top !== null || this.peopleSystem.gunOut();
+    const noTruck = rules.armed || rules.gatesHeld || below || grey || perch !== null || top !== null || this.peopleSystem.gunOut();
     if (noTruck) this.truck.endDrive();
     // Seated, nobody walks: the stick is hers (the move call below zeroes the walk and keeps the look).
     const free = this.ui.overlayKeys(input) && !hidden && !this.truck.seated && perch === null;
@@ -1203,7 +1220,7 @@ export class Game {
     night.sync(tp, below);
     // Stage 10: below, the night's Husks above don't step, so none of them catches or flushes: the sleepers are the
     // only danger there, and they are the story's (beats/burrow).
-    const event = below ? 'none' : night.step(dt, input.forward !== 0 || input.strafe !== 0, this.player, boxes);
+    const event = below || grey ? 'none' : night.step(dt, input.forward !== 0 || input.strafe !== 0, this.player, boxes);
     // The Husks that rose this frame (once the big shift is done, or after a debug jump) scream from their burrows: the
     // nearest CONFIG.SCREAM.maxVoices of them.
     for (const c of screamPlan(night.takeRisen(), Math.random, this.player)) this.audio.scream(c.pos, c);
@@ -1670,10 +1687,13 @@ export class Game {
     // Stage 10: below the roots the light is the held night's whatever the hour (below.ts lightPoint), by where the eye
     // is: the scene's camera while one films, else the player. So the cave's fog and far plane stay short.
     const eye = shot ? shot.cam : this.player;
-    const sky = skyAt(lightPoint(eye, this.beyondShown ? ENDING_LIGHT : tp)), look = skyView(sky);
+    // Beta stage 09: out in the grey zone, its flat grey whatever the hour: no sky dome, the fog the Sky's own grey.
+    const inGrey = isGray(eye.x, eye.z);
+    const sky = inGrey ? GREY_SKY : skyAt(lightPoint(eye, this.beyondShown ? ENDING_LIGHT : tp)), look = inGrey ? GREY_VIEW : skyView(sky);
     applySky(sky, this.view.lights, scene, look.background);
     if (shot) this.view.dimLights(shot.lights); // once, after applySky, which sets the lights afresh
-    this.view.keepSkyFog(this.beyondShown); // and the ending's fog the Sky's with its light, not the exit door's placed colour
+    this.view.keepSkyFog(this.beyondShown || inGrey); // and the ending's fog the Sky's with its light, not the exit door's placed colour
+    this.view.showSky(!inGrey);
     // At night the 25 m fog hides all past 35 m, so none of it is drawn; the plane comes in only once the background
     // is the fog colour, so it never cuts a hard edge at dusk (R17).
     this.view.setFar(look.far);
@@ -1685,11 +1705,11 @@ export class Game {
     this.night.animate(dt, realDt); // the burn's Husk on the scene's real seconds
     // The lantern is the camera's own light, so it is held off while a scene films (BG-3): left burning it would travel
     // with the film's camera and light whatever it looks at. Its state is the player's still, so it is back with play.
-    this.view.setLantern(this.night.lanternOn && !shot);
+    this.view.setLantern(this.night.lanternOn && !shot && !inGrey); // no hands out in the grey (stage 09)
     // The trail: on or off as Settings has it now, and off while a scene films (its prints are the player's, not the
     // scene's); told only on a change, and that hides or shows its root alone, so nothing is added and nothing relinks.
     // Its glow runs on the view's real seconds, as the wind's.
-    const trailOn = this.opts.settings.guideTrail && !shot;
+    const trailOn = this.opts.settings.guideTrail && !shot && !inGrey;
     if (trailOn !== this.trailOn) this.trail.setEnabled((this.trailOn = trailOn));
     this.trail.update(realDt, this.player);
 
@@ -1777,6 +1797,7 @@ export class Game {
     // since the last frame drawn (R18: the figure reads it off the places it is given), so a walk into a wall stands; a
     // crouch with no step holds its clip where it is. In a scene with a third track, where the scene has you; in one
     // filmed as written, where you are, shown only while its ease in still draws the camera out of your head (R29).
+    this.you.outline(inGrey); // beta stage 09: out in the grey your body is a faint outline, with no shadow
     if (filming) {
       const you = shot.you!;
       this.you.update(you.x, you.y, you.z, you.yaw, false, third && this.rig.bodyShown && this.bodyIn, realDt);
@@ -1934,6 +1955,7 @@ export class Game {
    * piece in reach); an allocation-free query would reach into collision, core/timeline and core/wallBoxes (M4, left).
    */
   private boxesAt(tp: TimePoint, x: number, z: number): readonly WallBox[] {
+    if (isGray(x, z)) return this.grey.boxes(x, z); // beta stage 09: the grey zone's own
     return liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits)(x, z);
   }
 

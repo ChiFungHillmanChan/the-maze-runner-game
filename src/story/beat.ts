@@ -97,7 +97,9 @@ export type StoryUseKind =
   // Beta stage 06: a place a Husk's name is learned, looked at closer (story/huskNames).
   | 'nameRead'
   // Beta stage 08: the door tool taken in vault 2 and used on a wall, and the `// TODO` cell's Write door walked out of.
-  | 'toolTake' | 'doorMake' | 'writeOut';
+  | 'toolTake' | 'doorMake' | 'writeOut'
+  // Beta stage 09: Sit beside a protagonist in the grey zone (game/grey answers it, before the story's own).
+  | 'greySit';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }

@@ -39,7 +39,7 @@ import { BURN_AT, burnStill, burnStillFaces, clearOfHusk } from '../../src/dev/s
 import { KEEPS, Handover, TALK_GRASS, TALK_STILL, WIND_GAP_MS, WIND_VIEWS, boxesMeet, talkCrops, wholeIn, windMoved, type Kept, type Rgb } from '../../src/dev/shots';
 import { GUIDE_AT, GUIDE_GATE_OUT, GUIDE_LOOK, GUIDE_VIEWS, alongPath, woodAtCarry, woodEye } from '../../src/dev/shots';
 import {
-  BEYOND_VIEWS, PART_BACK, PART_SIDE, ROOT_BACK, ROOT_BACK_OPEN, ROOT_PITCH, SAP_BACK, SIGHT_FILMS, SIGHT_VIEWS, SLEEPER_BACK, SLEEPER_SHOWN, STAND_NEAR, belowEyes, boxEye,
+  BEYOND_VIEWS, GREY_VIEWS, PART_BACK, PART_SIDE, ROOT_BACK, ROOT_BACK_OPEN, ROOT_PITCH, SAP_BACK, SIGHT_FILMS, SIGHT_VIEWS, SLEEPER_BACK, SLEEPER_SHOWN, STAND_NEAR, belowEyes, boxEye,
   partEye, rootEye, sapEye, sightFilm, truckEye, type SightFilm,
 } from '../../src/dev/shots';
 import { LANDING_POINTS, landingEye } from '../../src/dev/shots';
@@ -2409,4 +2409,13 @@ describe("the world's views (beta stage 08: dev/worldShots)", () => {
     expect(shotsWanted('?shots=1&only=world-todo,exit-day,world-hole')).toEqual(['exit-day', 'world-hole', 'world-todo']);
     expect(shotsWanted('?shots=1&only=world-nope')).toBeNull();
   });
+});
+
+test('beta stage 09: the grey zone\'s views are sights, shot before the glow\'s and those below the roots; --only names them', () => {
+  expect(GREY_VIEWS).toHaveLength(10);
+  const at = SIGHT_VIEWS.indexOf('grey-out');
+  expect(SIGHT_VIEWS.slice(at, at + GREY_VIEWS.length)).toEqual([...GREY_VIEWS]);
+  expect(at).toBeGreaterThan(SIGHT_VIEWS.indexOf('garden-top'));
+  expect(at + GREY_VIEWS.length).toBe(SIGHT_VIEWS.indexOf('glow-night'));
+  expect(shotsWanted('?shots=1&only=grey-maze,grey-out')).toEqual(['grey-out', 'grey-maze']);
 });

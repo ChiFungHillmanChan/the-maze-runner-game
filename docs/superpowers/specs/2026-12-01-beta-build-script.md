@@ -180,6 +180,12 @@ coop.cap: "The cap isn't mine to decide. The board decides… and _cut/ still ha
 | axed.folder | Folder name `forgotten_names_final_v3` · `Last modified: 3 days ago` |
 | out.log | `Bot disconnected. Test ran a lot faster.` |
 | first.credits | `MAZE!!` · `Made by mzkid99` · `Thanks for playing!` · `(c) 2009` |
+| grey.jump | `Jump Bun` · `last modified 2014` (the label over its world in the grey zone; added by grey) |
+| grey.rally | `Night Rally` · `last modified 2016` (the label over its world in the grey zone; added by grey) |
+| grey.pal | `Pocket Pal` · `last modified 2018` (the label over its world in the grey zone; added by grey) |
+| grey.signal | `Last Signal` · `last modified 2020` (the label over its world in the grey zone; added by grey) |
+| grey.untitled | `untitled_project_5` · `last modified 2022` (the label over its world in the grey zone; added by grey) |
+| grey.maze | `MAZE!!` · `last modified 2009` (the label over its world in the grey zone; added by grey) |
 | coop.credits | `Developed by` · `the dev` · `{name or "Protagonist (unnamed)"}` |
 | late.board | seven slips titled `Patch 0.7.1` … `Patch 0.7.7`, the last `REMOVED  Test bot (unresponsive 7 days).` |
 

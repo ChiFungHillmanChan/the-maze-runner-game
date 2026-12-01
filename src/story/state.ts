@@ -5,6 +5,7 @@ import type { RunnerSave } from '../people/runner';
 import { MAX_TEST } from './book';
 import { BOOK_IDS, F, mission, outcomeFlag, readPinId, type BookId, type PinId } from './ids';
 import { copyClimb, copyClimbKept, newClimb, newClimbKept, readClimb, readClimbKept, type ClimbKept, type ClimbSave } from './climbSave';
+import { copyGrey, newGrey, readGrey, type GreySave } from './greySave';
 import { copyHuskRun, newHuskRun, readHuskRun, type HuskRun } from './huskRun';
 import { copyTool, newTool, readTool, type ToolSave } from './deleteTool';
 import { cleanName } from './names';
@@ -56,6 +57,8 @@ export interface StorySave {
   world: WorldSave;
   /** The delete tool (beta stage 10, story/deleteTool): taken, its shots, the names deleted, the box's lock. */
   tool: ToolSave;
+  /** The grey zone's (beta stage 09, story/greySave): the worlds you walked into out there, and whether you sat with one. */
+  grey: GreySave;
 }
 
 export function newStory(): StorySave {
@@ -63,6 +66,7 @@ export function newStory(): StorySave {
     name: null, gateBlocks: 0, rescue: null, trap: null, core: null, items: { traps: 0, swings: 0 }, final: null, pin: null,
     outRow: 0, tube: null, test: 0, idles: 0, opener: null, climb: newClimb(), climbKept: newClimbKept(), husks: newHuskRun(),
     world: newWorldSave(), tool: newTool(),
+    grey: newGrey(),
   };
 }
 
@@ -152,6 +156,7 @@ export function readStory(raw: unknown): StorySave {
   out.husks = readHuskRun(raw.husks);
   out.world = readWorldSave(raw.world);
   out.tool = readTool(raw.tool);
+  out.grey = readGrey(raw.grey);
   return out;
 }
 
@@ -176,6 +181,7 @@ export function copyStory(s: StorySave): StorySave {
     husks: copyHuskRun(s.husks),
     world: copyWorldSave(s.world),
     tool: copyTool(s.tool),
+    grey: copyGrey(s.grey),
   };
 }
 

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
 import { urgencyAt } from '../../src/audio/musicCue';
 import { MusicDirector, type MusicFrame, type MusicOut } from '../../src/audio/musicDirector';
@@ -121,7 +122,7 @@ function playWindow(
 
 test('base-music runs only when named (?bench=1&scene=base-music), alone, after gate-out; PHASES and its order are unchanged', () => {
   expect(PHASES.map((p) => p.name)).toEqual(['base-noon', 'maze-nightfall', 'base-dusk', 'maze-run', 'maze-husks', 'maze-night-own', 'maze-glow', 'burrow', 'story', 'exit-stand']);
-  expect(NAMED_SCENES.map((p) => p.name)).toEqual(['gate-out', 'base-music']);
+  expect(NAMED_SCENES.map((p) => p.name)).toEqual(['gate-out', 'base-music', 'grey']); // beta stage 09: the grey zone's
   expect(benchScenes('?bench=1&preset=low')).toBe(PHASES);
   const named = benchScenes('?bench=1&preset=low&scene=base-music');
   expect(named).toHaveLength(1);
@@ -426,7 +427,7 @@ test('main.ts holds the run\'s music arm only on the dev server, before startRun
 
 test('NAMED_SCENES\' scene calls are annotated pure, so a production build drops the scenes (no dev code in the bundle)', () => {
   const bench = source('dev/bench.ts');
-  expect(bench).toContain('export const NAMED_SCENES: readonly Phase[] = [/* @__PURE__ */ gateOutPhase(), /* @__PURE__ */ basePhase()];');
+  expect(bench).toContain('export const NAMED_SCENES: readonly Phase[] = [/* @__PURE__ */ gateOutPhase(), /* @__PURE__ */ basePhase(), /* @__PURE__ */ greyPhase()];'); // beta stage 09: grey
   // base-music's void has its own reason, not gate-out's place-counting clause; gate-out's text is untouched.
   const base = bench.slice(bench.indexOf('export function basePhase('), bench.indexOf('export const NAMED_SCENES'));
   expect(base).not.toContain('never counts the place');
@@ -541,4 +542,16 @@ test('runBench keeps its checks: it hands the scenes their hooks, then runs them
   expect(wrapper).toContain('setBenchMusic(options.music ?? null);');
   expect(wrapper).toContain('return await runScenes(game, options);');
   expect(wrapper).toMatch(/\} finally \{[\s\S]*benchMusic\?\.arm\(\);[\s\S]*\}/);
+});
+
+test('beta stage 09: grey runs only when named, out in the grey zone in the middle of the worlds\' arc, MAZE!! shown, a full turn', () => {
+  const named = benchScenes('?bench=1&preset=low&scene=grey');
+  expect(named).toHaveLength(1);
+  expect(named![0].name).toBe('grey');
+  expect(PHASES.some((p) => p.name === 'grey')).toBe(false);
+  const bench = source('dev/bench.ts');
+  const grey = bench.slice(bench.indexOf('export function greyPhase('), bench.indexOf('export const NAMED_SCENES'));
+  expect(grey).toContain('game.grey.enterGrey(');
+  expect(grey).toContain('game.story.grey.seen = [...FIVE];');
+  expect(readFileSync(new URL('../../scripts/bench.sh', import.meta.url), 'utf8')).toContain('${SCENE:+&scene=$SCENE}');
 });

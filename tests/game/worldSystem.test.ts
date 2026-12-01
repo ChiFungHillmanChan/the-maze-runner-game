@@ -23,13 +23,13 @@ function rig() {
   const builds: string[][] = [];
   log.onBuild = (_n, changed) => void builds.push([...changed]); // an earlier system's hook, chained
   const player = { ...cellCenter(cellIdx(40, 40)) };
-  const calls = { walls: 0, raids: 0, grey: [] as OutWay[] };
+  const calls = { walls: 0, raids: 0, grey: [] as OutWay[], at: [] as [number, string][] };
   let husksOut = 3;
   const sys = new WorldSystem({
     world, seed: 7, run, story, dev: () => dev, log, player,
     setWalls: () => void calls.walls++,
     raid: () => (calls.raids++, husksOut),
-    enterGrey: (how) => void calls.grey.push(how),
+    enterGrey: (how, cell, dir) => void (calls.grey.push(how), calls.at.push([cell, dir])),
   });
   const step = (tp: TimePoint) => sys.step({ dt: 0.1, tp, jumped: false, input: {} as StepFrame['input'], player: player as StepFrame['player'], target: null });
   return {
@@ -101,6 +101,13 @@ describe('the world system (game/worldSystem)', () => {
     r.step(night(three + 1));
     Object.assign(r.player, { x: c.x + out[0] * CONFIG.CELL, z: c.z + out[1] * CONFIG.CELL });
     r.step(night(three + 1));
+    r.step(night(three + 1));
+    expect(r.calls.grey).toEqual(['pink']);
+    expect(r.calls.at).toEqual([[pink.cell, pink.side]]); // the cell and side it went through, for the grey's way home
+    // Moved off the grid far from the last cell (the burrow below, the grey zone itself): no walk out, no call.
+    Object.assign(r.player, c);
+    r.step(night(three + 1));
+    Object.assign(r.player, { x: -1000, z: 0 });
     r.step(night(three + 1));
     expect(r.calls.grey).toEqual(['pink']);
     expect(r.sys.wayOut(cellIdx(0, 5), 'W')).toBe('hole');

@@ -19,10 +19,11 @@ import { startSave } from './runFlow';
  * back to (§7.2: "a rollback resets the maze, never the dev's log"): the dev's memory of the run. Keys of the save's
  * story block. The test number (the same test), the No Response count (open.idle2/idle3), the climb's kept block
  * (beta stage 05, story/climbSave) and the run's Husks (who was cut this run, and each Husk's catches toward Stand-In:
- * beta stage 06, story/huskRun), and the delete tool (beta stage 10, story/deleteTool: a deletion is for good). The dev's log and
- * Humanity (derived from the log) ride on the save's own `dev` block, carried beside this list (rollbackSave, day1Save).
+ * beta stage 06, story/huskRun), the delete tool (beta stage 10, story/deleteTool: a deletion is for good) and the grey
+ * zone's worlds seen (beta stage 09, story/greySave). The dev's log and Humanity (derived from the log) ride on the save's
+ * own `dev` block, carried beside this list (rollbackSave, day1Save).
  */
-export const DAY1_CARRY = ['test', 'idles', 'climbKept', 'husks', 'tool'] as const satisfies readonly (keyof StorySave)[];
+export const DAY1_CARRY = ['test', 'idles', 'climbKept', 'husks', 'tool', 'grey'] as const satisfies readonly (keyof StorySave)[];
 
 /**
  * How a Reinstall after ending `id` starts its new run otherwise than a New Game does, by ending: a change made to the
