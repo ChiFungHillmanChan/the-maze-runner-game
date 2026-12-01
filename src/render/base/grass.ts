@@ -9,7 +9,7 @@ import { sessionSurfaces, type Surfaces } from '../gfx/surfaces';
 import { WIND, WIND_GLSL } from '../gfx/wind';
 import {
   BLADE, DRAW, FADE_FROM, FLOWER, FLOWER_COLOURS, FOOT_SHADE, FORWARD, MADE, MASK_CUT, NARROW, NEAR_WIDTH, PALETTE, SEED_HASH,
-  TROD_CUT, TROD_HEIGHT, grassDraw, grassInReach, type NearDetail,
+  TROD_CUT, TROD_HEIGHT, WORN_CUT, WORN_HEIGHT, WORN_THIN, grassDraw, grassInReach, type NearDetail,
 } from './pure/grassField';
 import { troddenMask } from './trodden';
 
@@ -22,8 +22,9 @@ import { troddenMask } from './trodden';
 // grass round the new eye on the next frame (story rule 1). Out in the maze the count is 0 and the grass costs no draw.
 // A setting sets the count, the draw range and uniforms: the same geometry, the same material, the same program.
 // Where the guide trail's prints run (`uTrod`, the session's trodden mask: render/base/trodden), the blades lie down and
-// no flower stands, so the prints show along a worn path: one more fetch at each blade's foot, and a texture of 16 KB
-// sent up only when the trail lays its prints afresh.
+// no flower stands, so the prints show along a worn path; and where the yard's people walk, day after day (the same
+// mask's base, under the trail's cut), the blades are shorter and fewer, a footpath's worth. One more fetch at each
+// blade's foot, and a texture of 64 KB sent up only when the trail lays its prints afresh.
 
 /** The grass material's program key: its own, as it is patched (P5). */
 export const GRASS_KEY = 'baseGrass';
@@ -40,7 +41,7 @@ export interface GrassUniforms {
   readonly uFlowers: { value: number };
   /** The yard's mask: the session's `basemask` texture, a stand-in of no grass until it is painted. */
   readonly uMask: { value: THREE.Texture };
-  /** The trodden mask: the session's (troddenMask), from the build and for good, all none until a trail treads it. */
+  /** The trodden mask: the session's (troddenMask), from the build and for good: the yard's own wear once a base is built, and the trail's prints over it. */
   readonly uTrod: { value: THREE.Texture };
 }
 
@@ -135,6 +136,10 @@ const float DRY_SHARE = ${f(DRY_SHARE)};
 const float TROD_CUT0 = ${f(TROD_CUT[0])};
 const float TROD_CUT1 = ${f(TROD_CUT[1])};
 const float TROD_HEIGHT = ${f(TROD_HEIGHT)};
+const float WORN_CUT0 = ${f(WORN_CUT[0])};
+const float WORN_CUT1 = ${f(WORN_CUT[1])};
+const float WORN_HEIGHT = ${f(WORN_HEIGHT)};
+const float WORN_THIN = ${f(WORN_THIN)};
 const vec3 PALETTE[${PALETTE.length}] = vec3[${PALETTE.length}](${PALETTE.map(vec3Of).join(', ')});
 const vec3 FLOWERS[${FLOWER_COLOURS.length}] = vec3[${FLOWER_COLOURS.length}](${FLOWER_COLOURS.map(vec3Of).join(', ')});
 const vec4 PATHS[${PATHS.length}] = vec4[${PATHS.length}](${PATHS.join(', ')});
@@ -185,14 +190,20 @@ float gOwn = texelFetch(uMask, clamp(ivec2(floor(gUv * vec2(gSize))), ivec2(0), 
 float gSampled = textureLod(uMask, gUv, 0.0).r;
 float gShare = step(0.5 / 255.0, gOwn) * gSampled * smoothstep(MASK_CUT0, MASK_CUT1, gSampled);
 gShare *= step(max(abs(gSpot.x), abs(gSpot.y)), 0.5 * MASK_SPAN);
+// The trodden mask at its foot, at the yard mask's uv, read once. troddenShare: how trodden it is, the cut of the trail's
+// prints; wornShare: how worn, the lower cut, of the people's own ways (and of the trail's shoulder).
+float gTrodden = textureLod(uTrod, gUv, 0.0).r;
+float gTrod = smoothstep(TROD_CUT0, TROD_CUT1, gTrodden);
+float gWorn = smoothstep(WORN_CUT0, WORN_CUT1, gTrodden);
+// wornStands: on worn ground it is one of fewer, the darkest of them gone; under the trail's press they all lie there.
+gShare *= step(WORN_THIN * gWorn * (1.0 - gTrod), fract(aSeed.w));
 float gGrow = gShare * gFade;
-// troddenShare: how trodden its foot is, the cut of the trodden mask there (the trail's prints), at the yard mask's uv;
-// trodPress: what it keeps of its height and its sway, TROD_HEIGHT where trodden.
-float gTrod = smoothstep(TROD_CUT0, TROD_CUT1, textureLod(uTrod, gUv, 0.0).r);
-float gPress = mix(1.0, TROD_HEIGHT, gTrod);
-// flowerShows: a candidate of the main tier, flowers on, where grass grows untrodden, in a patch, clear of the paths.
+// trodPress: what it keeps of its height and its sway, WORN_HEIGHT on a well-worn way, TROD_HEIGHT where trodden.
+float gPress = mix(mix(1.0, WORN_HEIGHT, gWorn), TROD_HEIGHT, gTrod);
+// flowerShows: a candidate of the main tier, flowers on, where grass grows on ground not worn at all, in a patch, clear
+// of the paths.
 float gFlower = 0.0;
-if (aFlower > 0.5 && uFlowers > 0.5 && gNear < 0.5 && gShare > 0.0 && gTrod <= 0.0) {
+if (aFlower > 0.5 && uFlowers > 0.5 && gNear < 0.5 && gShare > 0.0 && gWorn <= 0.0) {
   gFlower = step(FLOWER_PATCH, flowerPatch(gSpot)) * step(FLOWER_CLEAR, pathDistance(gSpot));
 }
 // bladeHeight: (least + more x its height's hash) x share x fade x press; a flower's head's middle (flower least + more x

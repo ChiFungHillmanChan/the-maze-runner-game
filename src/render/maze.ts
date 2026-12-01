@@ -9,6 +9,7 @@ import { SECTORS, isYard, sectorOfCell } from '../core/sectors';
 import { gatePoseAt, locksAt, shiftPoseAt, vaultDoorPoseAt, vaultWarningAt } from '../core/timeline';
 import type { World } from '../core/world';
 import { boundaryBox, edgeBox, gateLeafCenter, shiftWallCenter, type WallBox } from '../core/wallBoxes';
+import { yardGround } from './base/ground';
 import { chunkedInstances, type Chunked } from './chunks';
 import { makeAware } from './gfx/aware';
 import { sessionSurfaces } from './gfx/surfaces';
@@ -623,14 +624,12 @@ function buildYardGrass(tex: Textures): THREE.Mesh {
   const size = hi.x - lo.x + CELL;
   const geo = new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2);
   scaleUVs(geo, size / TEXTURE_METRES.grass, size / TEXTURE_METRES.grass);
-  const mat = new THREE.MeshStandardMaterial({
-    map: tex.grass, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
+  const mesh = new THREE.Mesh(geo);
   mesh.position.set((lo.x + hi.x) / 2, 0.002, (lo.z + hi.z) / 2);
   mesh.receiveShadow = true;
   mesh.name = 'yardGrass';
-  return mesh;
+  // Its material is the base's (render/base/ground): the grass texture, and the earth through it where the yard is worn.
+  return yardGround(mesh, tex.grass);
 }
 
 const OPPOSITE: Record<Dir, Dir> = { N: 'S', E: 'W', S: 'N', W: 'E' };

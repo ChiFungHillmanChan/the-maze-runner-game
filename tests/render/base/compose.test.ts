@@ -5,6 +5,8 @@ import { BASE_PROPS } from '../../../src/core/baseLayout';
 import { FELL_ORDER } from '../../../src/people/duties';
 import { BASE_CALLS_HIGH, composeBase, type BaseLook } from '../../../src/render/base/compose';
 import { HOUSE_KINDS, chimneyTops } from '../../../src/render/base/houses';
+import { yardWear } from '../../../src/render/base/pure/wear';
+import { troddenMask } from '../../../src/render/base/trodden';
 import { YARD_KINDS } from '../../../src/render/base/yard';
 import { BedsView } from '../../../src/render/crops';
 import { BASE_SETS } from '../../../src/render/gfx/paint/sets';
@@ -75,6 +77,18 @@ test('one light of glass for the whole base, lit by the sky', () => {
   tellSky(look, skyAt({ day: 1, phase: 'night', t: 60 })); expect(look.glass.emissiveIntensity).toBeGreaterThan(11);
   tellSky(look, skyAt({ day: 1, phase: 'day', t: CONFIG.DAY / 2 })); expect(look.glass.emissiveIntensity).toBe(0);
   expect((look.getObjectByName('base:glass') as THREE.Mesh).material).toBe(look.glass);
+});
+
+test('the base\'s build lays the yard\'s own wear under its grass, once: the session\'s trodden mask holds it, and a second base sends nothing more', () => {
+  const tex = troddenMask(), data = tex.image.data as Uint8Array, want = new Uint8Array(data.length);
+  yardWear(want);
+  expect(data).toEqual(want); // `look` above was the first base built
+  expect(want.some((v) => v > 0)).toBe(true);
+  const grassOf = (l: BaseLook): { uTrod: { value: THREE.Texture } } => ((l.getObjectByName('baseGrass') as THREE.Mesh).material as THREE.Material).userData.grass;
+  expect(grassOf(look).uTrod.value).toBe(tex);
+  const v = tex.version;
+  expect(grassOf(composeBase(new Surfaces('high', null))).uTrod.value).toBe(tex);
+  expect(tex.version).toBe(v);
 });
 
 test('a second base is its own: its trees stand, and it shares the session\'s textures (Review Focus 4 and 5)', () => {
