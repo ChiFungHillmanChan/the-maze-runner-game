@@ -641,7 +641,7 @@ test('its head and fists take the people\'s proportions after every mixer step, 
   });
   const people = new PeopleView();
   people.setKit({ ...kit, bodies: new Map([['Casual_Male', kit.bodies.get('Casual_Male')!]]) });
-  people.update([{ id: 'ivo', x: 0, z: -3, yaw: 0, gait: 'still', activity: 'idle', place: 'campfire', onStage: true }], new THREE.PerspectiveCamera(), 1 / 60, 'high');
+  people.update([{ id: 'ivo', x: 0, z: -3, yaw: 0, gait: 'still', speed: 0, activity: 'idle', place: 'campfire', onStage: true }], new THREE.PerspectiveCamera(), 1 / 60, 'high');
   const theirs = RIG_BONES.map((b) => people.figure('ivo')!.root.getObjectByName(b)!.scale.x);
   const speeds = [0, 1, 4, 1];
   let x = 0;

@@ -91,12 +91,13 @@ export type StageLayer = 'scene' | 'story';
 /**
  * A staged person as the figures and the talk anchors see them: on stage unless `hidden`, at work (so they can be talked
  * to), walking or jogging when that is their motion, else still. `sim` is their own pose, if the sim has them: its place
- * is kept.
+ * is kept. A scene moves its people itself and names no speed (0 here): their motion plays at its own rate.
  */
 function stagedPose(s: StagePose, sim: NpcPose | undefined): ShownPose {
   const gait = s.motion === 'walk' || s.motion === 'jog' ? s.motion : 'still';
   return {
-    id: s.id, x: s.x, z: s.z, yaw: s.yaw, gait, activity: 'work', place: sim?.place ?? npcDef(s.id).work, onStage: s.hidden !== true, motion: s.motion,
+    id: s.id, x: s.x, z: s.z, yaw: s.yaw, gait, speed: 0, activity: 'work', place: sim?.place ?? npcDef(s.id).work, onStage: s.hidden !== true,
+    motion: s.motion, staged: true,
   };
 }
 

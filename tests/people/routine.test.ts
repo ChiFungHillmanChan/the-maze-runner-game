@@ -7,6 +7,7 @@ import { rngFor } from '../../src/core/rng';
 import { isYard } from '../../src/core/sectors';
 import { arriveAt, cageEvent } from '../../src/people/cage';
 import { CAST, npcDef, type NpcDef } from '../../src/people/cast';
+import { FLYING_END, RUN_FROM, ownPace, topPace, walkSeconds } from '../../src/people/gait';
 import { MEETING_PLACES, placeSpot, type PlaceId } from '../../src/people/places';
 import {
   CYCLE, cycleSeconds, hurtToday, meetingPlace, plannedStops, poseAt, presentAt, stopsFor, type NpcPose, type Stop,
@@ -16,7 +17,7 @@ import { WALK_GRAPH, nodeNear, routeBetween } from '../../src/people/walkGraph';
 // Where each person is, as a pure function of seed and time (spec §6.3). Nothing here names a cell or a metre of the
 // layout: positions come from placeSpot, SPAWN, BASE_SOLIDS and the walk graph; random time points from rngFor(7, 'times').
 
-const { radius: R, walk: WALK, jog: JOG, yieldMax: YIELD_MAX } = CONFIG.PEOPLE;
+const { radius: R, pace: PACE, run: RUN, ease: EASE, yieldMax: YIELD_MAX } = CONFIG.PEOPLE;
 const EPS = 1e-9;
 const SEEDS = [1, 2, 3, 4, 5];
 const DAYS = Array.from({ length: 40 }, (_, i) => i + 1);
@@ -25,7 +26,18 @@ type Pt = { x: number; z: number };
 const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.z - b.z);
 const pointBox = (p: Pt, b: BaseBox) => Math.hypot(Math.max(b.minX - p.x, 0, p.x - b.maxX), Math.max(b.minZ - p.z, 0, p.z - b.maxZ));
 const spotOf = (s: { place: PlaceId; slot: number }) => placeSpot(s.place, s.slot);
-const speedOf = (def: NpcDef) => (def.gate ? JOG : WALK);
+/** The fastest `def` ever goes. */
+const speedOf = (def: NpcDef) => topPace(def);
+/** Everyone is in bed by 100 s into the night, the player's hold-ups allowed for. */
+const BED_BY = CONFIG.DAY + CONFIG.DUSK + 100;
+/** Everyone is at a meal within this many seconds of setting off for it. */
+const MEAL_BY = 60;
+/**
+ * By when the walk to `stop` must be over, its spare still to come off: `next`, when the stop after begins; bedtime if
+ * sooner, for the walk to bed; and for the walk to a meal MEAL_BY s after it began, the spare added back.
+ */
+const byOf = (stop: Stop, next: number) =>
+  stop.activity === 'sleep' ? Math.min(next, BED_BY) : stop.activity === 'eat' ? Math.min(next, stop.from + MEAL_BY + 2 * YIELD_MAX) : next;
 
 /** The time point `cs` seconds into cycle `day`. */
 const PHASES: [Phase, number][] = [['day', CONFIG.DAY], ['dusk', CONFIG.DUSK], ['night', CONFIG.NIGHT], ['dawn', CONFIG.DAWN]];
@@ -116,15 +128,60 @@ describe('routines (spec §6.3)', () => {
       const nextDay = stopsFor(def, day + 1, seed, home);
       stops.forEach((stop, i) => {
         const from = i === 0 ? startOf(def, day, stops) : stops[i - 1];
-        const next = i + 1 < stops.length ? stops[i + 1].from : CYCLE + nextDay[0].from;
-        const walk = routeBetween(from, stop).length / speedOf(def);
-        const room = next - stop.from - 2 * YIELD_MAX;
-        if (!(walk <= room)) bad.push(`${def.id} day ${day} seed ${seed} to ${stop.place} at ${stop.from}: ${walk} s walk, ${room} s room`);
+        const next = byOf(stop, i + 1 < stops.length ? stops[i + 1].from : CYCLE + nextDay[0].from);
+        const where = `${def.id} day ${day} seed ${seed}${home ? ' home' : ''} to ${stop.place} at ${stop.from}`;
+        // There is time for it at their fastest...
+        const walk = walkSeconds(routeBetween(from, stop).length, speedOf(def)), room = next - stop.from - 2 * YIELD_MAX;
+        if (!(walk <= room)) bad.push(`${where}: ${walk} s walk, ${room} s room`);
+        // ...and at the pace the routine picks they stand there with the spare still in hand.
+        if (next - 2 * YIELD_MAX <= CYCLE) {
+          const p = poseAt(def, at(day, next - 2 * YIELD_MAX), seed, null, 0, home);
+          if (!(p.gait === 'still' && p.speed === 0 && dist(p, spotOf(stop)) < EPS)) bad.push(`${where}: not there ${2 * YIELD_MAX} s before ${next}`);
+        }
         walks++;
       });
     }
     none(bad);
     expect(walks).toBeGreaterThan(SEEDS.length * DAYS.length * 2 * 16 * 6);
+  });
+
+  test('with time in hand everyone walks at their own pace, up from a stand and down to one; only the late go faster', () => {
+    const STEP = 0.1;
+    const bad: string[] = [];
+    let hurried = 0, legs = 0;
+    for (const seed of [1, 2]) for (const day of [1, 2, 7]) for (const def of CAST.filter((d) => d.gate === undefined)) {
+      const stops = stopsFor(def, day, seed);
+      stops.forEach((stop, i) => {
+        const from = i === 0 ? startOf(def, day, stops) : stops[i - 1];
+        const length = routeBetween(from, stop).length;
+        if (length < 5 || i + 1 >= stops.length) return;
+        legs++;
+        const room = byOf(stop, stops[i + 1].from) - stop.from - 2 * YIELD_MAX;
+        const late = walkSeconds(length, ownPace(def)) > room;
+        if (late) hurried++;
+        const where = `${def.id} day ${day} seed ${seed} to ${stop.place}`;
+        const gaits = new Set<string>();
+        let top = 0, last = 0;
+        for (let t = 0; t <= room; t += STEP) {
+          const p = poseAt(def, at(day, stop.from + t), seed);
+          // The speed climbs and falls no faster than the ease, from the stand it starts at to the stand it ends at.
+          if (Math.abs(p.speed - last) > EASE * STEP + 1e-6) bad.push(`${where}: ${last} to ${p.speed} m/s in ${STEP} s`);
+          if (t > 0 && (p.gait === 'still') !== (p.speed === 0)) bad.push(`${where}: ${p.gait} at ${p.speed} m/s`);
+          if (p.gait !== 'still') gaits.add(p.gait);
+          top = Math.max(top, p.speed);
+          last = p.speed;
+        }
+        // One gait for the whole walk, by its pace: a run only over RUN_FROM.
+        if (gaits.size !== 1 || gaits.has('jog') !== top > RUN_FROM) bad.push(`${where}: ${[...gaits].join(' and ')} at ${top} m/s`);
+        if (!late && Math.abs(top - ownPace(def)) > 1e-9) bad.push(`${where}: went ${top} m/s with time in hand, own pace ${ownPace(def)}`);
+        if (late && !(top > ownPace(def) && top <= speedOf(def) + 1e-9)) bad.push(`${where}: late, went ${top} m/s`);
+      });
+    }
+    none(bad);
+    expect(legs).toBeGreaterThan(300);
+    // Most walks have time in hand: hurrying is the exception, and it does happen.
+    expect(hurried).toBeGreaterThan(0);
+    expect(hurried).toBeLessThan(legs / 5);
   });
 
   test('no NPC ever stands inside a BASE_SOLID', () => {
@@ -205,12 +262,31 @@ describe('routines (spec §6.3)', () => {
 
   test('runners leave at dawn and are home before dusk', () => {
     expect(RUNNERS).toHaveLength(4);
+    const { leave, back: backAt } = CONFIG.RUNNERS;
     for (const seed of SEEDS) for (const day of DAYS) for (const def of RUNNERS) {
       expect(poseAt(def, at(day, 300), seed).onStage).toBe(false);
-      // Back in from the maze cell past their gate, jogging, as every runner's walk is.
-      const back = poseAt(def, at(day, 450.5), seed);
+      // They stand at their hut as the day begins, then run out, all the way: past their gate, still at a run, at the
+      // very second the maze takes them (RUNNERS.leave), with no stop on the way.
+      const out = placeSpot(`out${def.gate!}`, def.workSlot);
+      const way = routeBetween({ place: def.hut, slot: def.hutSlot }, { place: `out${def.gate!}`, slot: def.workSlot });
+      const sets = leave - walkSeconds(way.length, RUN, FLYING_END);
+      expect(sets).toBeGreaterThanOrEqual(0);
+      expect(poseAt(def, at(day, sets - 0.5), seed)).toMatchObject({ gait: 'still', activity: 'idle', place: def.hut, onStage: true });
+      const running = poseAt(def, at(day, (sets + leave) / 2), seed);
+      expect(running).toMatchObject({ gait: 'jog', activity: 'away', onStage: true });
+      expect(running.speed).toBeCloseTo(RUN, 9);
+      const nearly = poseAt(def, at(day, leave - 0.05), seed);
+      expect(nearly).toMatchObject({ gait: 'jog', activity: 'away', onStage: true });
+      expect(nearly.speed).toBeCloseTo(RUN, 9);
+      expect(dist(nearly, out)).toBeLessThan(RUN * 0.05 + 1e-6);
+      expect(poseAt(def, at(day, leave), seed)).toMatchObject({ x: out.x, z: out.z, gait: 'still', activity: 'away', onStage: false });
+      // Back in from the maze cell past their gate as the runners' day out there ends, at a run from the first step,
+      // slowing to a stand at the gate.
+      const back = poseAt(def, at(day, backAt + 0.3), seed);
       expect(back).toMatchObject({ gait: 'jog', onStage: true, place: `gate${def.gate!}` });
+      expect(back.speed).toBeCloseTo(RUN, 9);
       expect(worldToCell(back.x, back.z)).toBe(outCell(def));
+      expect(poseAt(def, at(day, backAt + 4), seed)).toMatchObject({ gait: 'still', speed: 0, activity: 'idle', place: `gate${def.gate!}` });
       for (const tp of [at(day, 560), { day, phase: 'dusk' as const, t: 0 }]) {
         const p = poseAt(def, tp, seed);
         expect(p.onStage).toBe(true);
@@ -267,7 +343,8 @@ describe('routines (spec §6.3)', () => {
     for (const seed of SEEDS) for (const day of DAYS) {
       const arrived = WHISPERERS.map((def) => {
         const stops = stopsFor(def, day, seed), k = stops.findIndex((s) => s.activity === 'meet');
-        return stops[k].from + routeBetween(stops[k - 1], stops[k]).length / WALK;
+        // By when the slowest walker would be there (the meeting leaves everyone time in hand).
+        return stops[k].from + walkSeconds(routeBetween(stops[k - 1], stops[k]).length, PACE[0]);
       });
       const cutAt = Math.max(...arrived) + 1;
       const tp = at(day, cutAt + 3);

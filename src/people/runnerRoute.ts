@@ -34,12 +34,13 @@ export interface MazeRoute {
   readonly along: readonly number[];
 }
 
-/** Where a runner is in the maze: structurally the people sim's `MazePose`. */
+/** Where a runner is in the maze, and how fast they are going (m/s; 0 standing): structurally the people sim's `MazePose`. */
 export interface RoutePose {
   x: number;
   z: number;
   yaw: number;
   moving: boolean;
+  speed: number;
 }
 
 const { leave, back, speed: JOG, maxSpeed } = CONFIG.RUNNERS;
@@ -167,7 +168,7 @@ export function runnerRoute(walls: Walls, world: Pick<Layout, 'landmarks'>, id: 
  */
 export function mazePoseAt(route: MazeRoute, cs: number): RoutePose {
   const { out, speed: jog, along } = route;
-  const standing = (): RoutePose => ({ x: out.x, z: out.z, yaw: out.yaw, moving: false });
+  const standing = (): RoutePose => ({ x: out.x, z: out.z, yaw: out.yaw, moving: false, speed: 0 });
   const t = cs - leave;
   if (t <= 0 || t >= OUT_FOR || route.length === 0) return standing();
 
@@ -190,5 +191,5 @@ export function mazePoseAt(route: MazeRoute, cs: number): RoutePose {
   }
   const a = route.points[i], b = route.points[i + 1];
   const f = (d - along[i]) / (along[i + 1] - along[i]);
-  return { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, yaw: yawAlong(b.x - a.x, b.z - a.z), moving: !still };
+  return { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, yaw: yawAlong(b.x - a.x, b.z - a.z), moving: !still, speed: still ? 0 : jog };
 }

@@ -30,7 +30,7 @@ const TRUSTED = CONFIG.TRUST.levels[NEEDED - 1];
 /** Where the cast stands: out in the maze, past the north gate, a row of them 2 m apart (the column walks the maze). */
 const OUT = insideGate(gateLines()[0], -12);
 const pose = (id: NpcId, i: number): NpcPose =>
-  ({ id, x: OUT.x + 2 * i, z: OUT.z, yaw: OUT.yaw, gait: 'still', activity: 'idle', place: 'campfire', onStage: true });
+  ({ id, x: OUT.x + 2 * i, z: OUT.z, yaw: OUT.yaw, gait: 'still', speed: 0, activity: 'idle', place: 'campfire', onStage: true });
 
 interface Rig {
   ctx: StoryCtx;

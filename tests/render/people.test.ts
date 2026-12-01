@@ -5,6 +5,7 @@ import type { Phase, TimePoint } from '../../src/core/clock';
 import { BODY_IDS, type BodyId } from '../../src/people/bodies';
 import { CAST, npcDef, type NpcId } from '../../src/people/cast';
 import { blinkAmount, blinkSeed } from '../../src/people/faces';
+import { RUN_FROM } from '../../src/people/gait';
 import { poseAt, stopsFor, type NpcPose } from '../../src/people/routine';
 import { PROPORTIONS, figureYaw, prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
 import { BODY_DEPTH_PROGRAM, BODY_PROGRAM, ROLE_INDEX } from '../../src/render/figure/bodyMaterial';
@@ -15,8 +16,9 @@ import type { TexelSet } from '../../src/render/gfx/paint/pbr';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { ShadowWarm, depthKind } from '../../src/render/gfx/shadowWarm';
 import {
-  DEPTH_WAIT_S, FACES_BY_TIER, HEAD_TOP, HIDE_OVER_HEAD, PeopleView, SHADOW_CASTERS, animTier, castsOn, motionFor, tierCasts,
+  DEPTH_WAIT_S, FACES_BY_TIER, HEAD_TOP, HIDE_OVER_HEAD, PUT, PeopleView, SHADOW_CASTERS, TURN, animTier, castsOn, motionFor, tierCasts,
 } from '../../src/render/people';
+import { CLIP_SPEED, GAIT_HOLD, GAIT_HYSTERESIS, GAIT_SWITCH, RATE_MAX, RATE_MIN } from '../../src/render/playerFigure';
 import type { Tier } from '../../src/render/quality';
 import { HIGH, LOW, drawCost, tell } from './drawCost';
 import { fakeGl } from './fakeGl';
@@ -65,7 +67,7 @@ function kit(without: Motion[] = [], opts: { rig?: boolean } = {}): CharacterKit
 }
 
 const standing = (id: NpcId, x: number, z: number, over: Partial<NpcPose> = {}): NpcPose =>
-  ({ id, x, z, yaw: 0, gait: 'still', activity: 'idle', place: 'campfire', onStage: true, ...over });
+  ({ id, x, z, yaw: 0, gait: 'still', speed: 0, activity: 'idle', place: 'campfire', onStage: true, ...over });
 
 /** The player's eye at the base centre, looking north (-z), as the game's camera is. */
 function camera(): THREE.PerspectiveCamera {
@@ -161,12 +163,151 @@ test('motionFor', () => {
   // A meeting is people talking: the talk clip, not the idle one.
   expect(motionFor(standing('rook', 0, 0, { activity: 'meet', place: 'campfire' }))).toBe('talk');
   expect(motionFor(standing('rook', 0, 0, { activity: 'meet', place: 'campfire', gait: 'walk' }))).toBe('walk');
-  // On the way, the gait wins: walking to the fire is a walk, a runner's every walk a jog.
+  // On the way, the gait wins: walking to the fire is a walk, a runner coming in through their gate a run.
   expect(motionFor(standing('rook', 0, 0, { activity: 'fire', gait: 'walk' }))).toBe('walk');
   const mara = npcDef('mara');
-  const jog = poseAt(mara, at(day, 450.5), seed);
+  const jog = poseAt(mara, at(day, CONFIG.RUNNERS.back + 0.3), seed);
   expect(jog.gait).toBe('jog');
   expect(motionFor(jog)).toBe('jog');
+});
+
+/** A sim pose on the way: at (x, z), going at `speed` m/s, a run over RUN_FROM as the routine has it. */
+const going = (id: NpcId, x: number, z: number, speed: number, over: Partial<NpcPose> = {}): NpcPose =>
+  standing(id, x, z, { gait: speed > RUN_FROM ? 'jog' : 'walk', speed, ...over });
+
+test("on the way a figure's stride goes by its speed over the ground, at the rate that keeps its planted foot still", () => {
+  const view = new PeopleView(), k = kit();
+  view.setKit(k);
+  const cam = camera(), DT = 1 / 60, f = view.figure('rook')!;
+  const action = () => f.mixer.clipAction(view.clipOf('rook')!);
+  let x = 0;
+  const step = (speed: number, over: Partial<NpcPose> & { motion?: Motion; staged?: boolean } = {}) =>
+    view.update([{ ...going('rook', (x += speed * DT), -10, speed), ...over }], cam, DT, 'high');
+  // Standing: idle, at its own rate.
+  view.update([standing('rook', x, -10)], cam, DT, 'high');
+  expect(view.clipOf('rook')).toBe(k.clips.get('idle'));
+  expect(action().timeScale).toBe(1);
+  // A first step from a stand, hardly moving yet: the walk at once, never idle on the way, and no slower than RATE_MIN.
+  step(0.05);
+  expect(view.clipOf('rook')).toBe(k.clips.get('walk'));
+  expect(action().timeScale).toBe(RATE_MIN);
+  // At a walking pace: the walk, played as much faster than its own rate as the pace is over the clip's own speed.
+  step(1.25);
+  expect(view.clipOf('rook')).toBe(k.clips.get('walk'));
+  expect(action().timeScale).toBeCloseTo(1.25 / CLIP_SPEED.walk, 12);
+  const before = action().time;
+  step(1.25);
+  expect(action().time - before).toBeCloseTo((DT * 1.25) / CLIP_SPEED.walk, 12);
+  // Over the line into a run: the run plays only once it has been the pick GAIT_HOLD frames running, and until then
+  // the walk goes on at the rate it had.
+  expect(GAIT_HOLD).toBeGreaterThan(1);
+  for (let i = 1; i < GAIT_HOLD; i++) {
+    step(3);
+    expect(view.clipOf('rook')).toBe(k.clips.get('walk'));
+    expect(action().timeScale).toBeCloseTo(1.25 / CLIP_SPEED.walk, 12);
+  }
+  step(3);
+  expect(view.clipOf('rook')).toBe(k.clips.get('jog'));
+  expect(action().timeScale).toBeCloseTo(3 / CLIP_SPEED.jog, 12);
+  // One slow frame does not bring the walk back, nor change the run's rate.
+  step(1.2);
+  expect(view.clipOf('rook')).toBe(k.clips.get('jog'));
+  expect(action().timeScale).toBeCloseTo(3 / CLIP_SPEED.jog, 12);
+  step(3.2);
+  expect(action().timeScale).toBeCloseTo(3.2 / CLIP_SPEED.jog, 12);
+  // Slowing to a stand the run gives way to the walk, held the same frames; no faster than RATE_MAX at any speed.
+  for (let i = 0; i < GAIT_HOLD; i++) step(1.2);
+  expect(view.clipOf('rook')).toBe(k.clips.get('walk'));
+  expect(action().timeScale).toBeCloseTo(1.2 / CLIP_SPEED.walk, 12);
+  for (let i = 0; i < GAIT_HOLD; i++) step(9);
+  expect(view.clipOf('rook')).toBe(k.clips.get('jog'));
+  expect(action().timeScale).toBe(RATE_MAX);
+  // Standing again: what they do there, at its own rate. From a stand straight into a run (a runner in through the
+  // gate comes in at one): no walk first, no frames held.
+  view.update([standing('rook', x, -10)], cam, DT, 'high');
+  expect(view.clipOf('rook')).toBe(k.clips.get('idle'));
+  expect(action().timeScale).toBe(1);
+  step(3);
+  expect(view.clipOf('rook')).toBe(k.clips.get('jog'));
+  expect(action().timeScale).toBeCloseTo(3 / CLIP_SPEED.jog, 12);
+  // A scene's walker names its motion and no speed: the walk at its own rate, as before.
+  step(3, { motion: 'walk', speed: 0, staged: true });
+  expect(view.clipOf('rook')).toBe(k.clips.get('walk'));
+  expect(action().timeScale).toBe(1);
+});
+
+test("the people's paces sit where their clips look right, and the routine's line between walk and run is the figures'", () => {
+  const { pace, hurry, run, sprint } = CONFIG.PEOPLE;
+  // Everyone's own pace is a walk a little brisker than the clip's own: the Walk played between its rate and 1.4 times it.
+  for (const p of pace) {
+    expect(p / CLIP_SPEED.walk).toBeGreaterThanOrEqual(1);
+    expect(p / CLIP_SPEED.walk).toBeLessThan(1.4);
+  }
+  // A runner's run, and the fastest anyone trots or sprints in the base or runs in the maze: the Run, never past RATE_MAX.
+  expect(run / CLIP_SPEED.jog).toBeGreaterThan(1);
+  expect(run / CLIP_SPEED.jog).toBeLessThan(1.4);
+  for (const v of [hurry, sprint, CONFIG.RUNNERS.speed, CONFIG.RUNNERS.maxSpeed]) {
+    expect(v).toBeGreaterThan(GAIT_SWITCH * (1 + GAIT_HYSTERESIS));
+    expect(v / CLIP_SPEED.jog).toBeLessThan(RATE_MAX);
+    expect(v / CLIP_SPEED.jog).toBeGreaterThan(RATE_MIN);
+  }
+  // A pose says `jog` from about the speed the figure changes clips at, inside the band it holds either in.
+  expect(Math.abs(RUN_FROM - GAIT_SWITCH)).toBeLessThan(GAIT_SWITCH * GAIT_HYSTERESIS);
+});
+
+test('a figure in sight turns to the way it faces as a person does, the short way round; one put there faces it at once', () => {
+  const view = new PeopleView();
+  view.setKit(kit());
+  const cam = camera(), DT = 1 / 60, f = view.figure('rook')!;
+  /** The way the figure faces, as a pose's yaw (figureYaw's inverse), and how far that is from `yaw`, the short way. */
+  const off = (yaw: number): number => {
+    const d = Math.PI - f.root.rotation.y - yaw;
+    return Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+  };
+  const pose = (x: number, yaw: number, over: Partial<NpcPose> = {}) => view.update([standing('rook', x, -10, { yaw, ...over })], cam, DT, 'high');
+  // First sight: facing its way at once.
+  pose(0, 0.2);
+  expect(off(0.2)).toBeLessThan(1e-12);
+  // A new way to face: TURN rad a second toward it, and there after the time that takes, no further.
+  pose(0, 1.2);
+  expect(off(0.2 + TURN * DT)).toBeLessThan(1e-12);
+  for (let i = 0; i < Math.ceil(1 / (TURN * DT)); i++) pose(0, 1.2);
+  expect(off(1.2)).toBeLessThan(1e-12);
+  pose(0, 1.2);
+  expect(off(1.2)).toBeLessThan(1e-12);
+  // Walking on a little each frame, the turn goes on the same.
+  pose(0.02, 0.7);
+  expect(off(1.2 - TURN * DT)).toBeLessThan(1e-12);
+  // Put somewhere else (a jump of the clock): facing its way at once.
+  pose(0.02 + PUT + 0.1, 3);
+  expect(off(3)).toBeLessThan(1e-12);
+  // The short way round: from 3 to -3 is 0.28 rad on through the back, not six rad the other way.
+  const x = 0.02 + PUT + 0.1;
+  pose(x, -3);
+  expect(off(3 + TURN * DT)).toBeLessThan(1e-12);
+  for (let i = 0; i < 4; i++) pose(x, -3);
+  expect(off(-3)).toBeLessThan(1e-12);
+  // No time, no turn (the pause menu holds the frame).
+  view.update([standing('rook', x, -10, { yaw: 0 })], cam, 0, 'high');
+  expect(off(-3)).toBeLessThan(1e-12);
+  // Off stage and back, or out of the poses and back: at once.
+  pose(x, 0, { onStage: false });
+  pose(x, 0.5);
+  expect(off(0.5)).toBeLessThan(1e-12);
+  view.update([], cam, DT, 'high');
+  pose(x, 2.5);
+  expect(off(2.5)).toBeLessThan(1e-12);
+  // Someone a scene placed faces as the scene says, at once: it cuts and turns its people itself.
+  view.update([{ ...standing('rook', x, -10, { yaw: -1 }), staged: true }], cam, DT, 'high');
+  expect(off(-1)).toBeLessThan(1e-12);
+  // Out of view (behind the eye) they turn all the same, so they are never caught mid-turn coming into it.
+  const behind = (yaw: number) => view.update([standing('rook', x, 10, { yaw })], cam, DT, 'high');
+  behind(0.5);
+  expect(f.root.visible).toBe(false);
+  expect(off(0.5)).toBeLessThan(1e-12);
+  behind(1.5);
+  expect(f.root.visible).toBe(false);
+  expect(off(0.5 + TURN * DT)).toBeLessThan(1e-12);
 });
 
 test('eighteen people cost eighteen draws', () => {
@@ -263,13 +404,17 @@ test('the talk partner turns to the player and talks', () => {
   const t0 = f.mixer.time;
   for (let i = 0; i < 6; i++) view.update([rook, pell], cam, 1 / 60, 'high', { id: 'rook', ...player });
   expect(f.mixer.time).toBeCloseTo(t0 + 6 / 60, 9);
-  // From the side, the turn follows the player.
+  // From the side, the turn follows the player, as fast as a person turns (TURN) and on real time.
+  const turned = Math.ceil(Math.PI / TURN * 60) + 1;
   view.update([rook, pell], cam, 1 / 60, 'high', { id: 'rook', x: 3, z: -10 });
+  expect(f.root.rotation.y).toBeCloseTo(figureYaw(Math.PI - TURN / 60), 9);
+  for (let i = 0; i < turned; i++) view.update([rook, pell], cam, 1 / 60, 'high', { id: 'rook', x: 3, z: -10 });
   expect(f.root.rotation.y).toBeCloseTo(figureYaw(Math.PI / 2), 9);
   // The talk over, they go back to their own way and motion.
   view.update([rook, pell], cam, 1 / 60, 'high', null);
-  expect(f.root.rotation.y).toBeCloseTo(figureYaw(1), 9);
   expect(view.clipOf('rook')).toBe(k.clips.get('walk'));
+  for (let i = 0; i < turned; i++) view.update([rook, pell], cam, 1 / 60, 'high', null);
+  expect(f.root.rotation.y).toBeCloseTo(figureYaw(1), 9);
   // A partner who is not on stage is not drawn, talk or not.
   view.update([{ ...rook, onStage: false }], cam, 1 / 60, 'high', { id: 'rook', ...player });
   expect(f.root.visible).toBe(false);
@@ -888,7 +1033,7 @@ test('update makes nothing per frame', () => {
   held.forEach((a, i) => expect([v.faces.mesh.instanceMatrix.array, ...INSTANCED.map((n) => attr(v, n).array)][i]).toBe(a));
   // What it does itself, in every method a frame runs: nothing made, by `new`, a literal, a closure or a copy.
   const proto = PeopleView.prototype as unknown as Record<string, unknown>;
-  for (const name of ['update', 'rank', 'shadowsAndFaces', 'hide']) {
+  for (const name of ['update', 'rank', 'shadowsAndFaces', 'hide', 'turn', 'stride']) {
     const text = codeOf(proto[name]);
     expect(text.length, name).toBeGreaterThan(20);
     for (const [what, re] of ALLOCATES) expect(re.test(text), `${name} makes ${what}`).toBe(false);

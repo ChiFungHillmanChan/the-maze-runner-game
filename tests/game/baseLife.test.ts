@@ -35,7 +35,7 @@ const keys = (o: Partial<InputFrame> = {}): InputFrame => ({
 });
 const working = (id: NpcId, place: PlaceId, slot = 0, o: Partial<NpcPose> = {}): NpcPose => {
   const s = placeSpot(place, slot);
-  return { id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', activity: 'work', place, onStage: true, ...o };
+  return { id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', speed: 0, activity: 'work', place, onStage: true, ...o };
 };
 
 /** A BaseLife on a run of seed SEED from `start`, played the way Game plays it: onClock, anchors, use, step and draw. */

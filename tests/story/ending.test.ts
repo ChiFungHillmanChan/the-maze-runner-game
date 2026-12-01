@@ -17,7 +17,7 @@ const trustFor = (n: number): number => (n === 0 ? 0 : LEVELS[n - 1]);
 const FINAL_DAY = CONFIG.STORY.windows.council;
 
 const pose = (id: NpcId, over: Partial<NpcPose> = {}): NpcPose =>
-  ({ id, x: 0, z: 0, yaw: 0, gait: 'still', activity: 'idle', place: 'campfire', onStage: true, ...over });
+  ({ id, x: 0, z: 0, yaw: 0, gait: 'still', speed: 0, activity: 'idle', place: 'campfire', onStage: true, ...over });
 
 /** A context with everyone present, each at the trust level `levels` gives (0 for anyone not named). */
 function ctxFor(levels: Partial<Record<NpcId, number>>, over: Partial<NpcPose> = {}): StoryCtx {

@@ -20,6 +20,11 @@ const AHEAD = 0.3;
 const THROUGH = 2;
 /** Seconds one walk can be held in all: the spare the routine leaves before every next stop, so it always ends in time. */
 const HELD_MAX = 2 * CONFIG.PEOPLE.yieldMax;
+/**
+ * A walker going slower than this (m/s: their first steps from a stand, their last to one) is looked ahead of, and
+ * timed through the player, as if going this fast, so neither reaches far along their day.
+ */
+const SLOWEST = 0.6;
 
 /** One person's current walk, as the player has held it up. */
 interface Walk {
@@ -60,12 +65,16 @@ function timeAt(day: number, cs: number): TimePoint {
   throw new Error('unreachable');
 }
 
-/** Where a runner out in the maze stands (RunnerSystem's hook, PeopleSim.mazePose): the metres, the yaw, and whether they are on the move. */
+/**
+ * Where a runner out in the maze stands (RunnerSystem's hook, PeopleSim.mazePose): the metres, the yaw, whether they
+ * are on the move, and how fast then (m/s).
+ */
 export interface MazePose {
   x: number;
   z: number;
   yaw: number;
   moving: boolean;
+  speed: number;
 }
 
 /** Pure: everyone's pose from step to step, for one seed. */
@@ -134,7 +143,8 @@ export class PeopleSim {
    * moved, so steps that bring none (time held still) leave the waiter where they stand. When the 0.3 m of route ahead
    * of a walker passes within yieldDist of the player ahead of them, the walker stops and faces the player, idle, for
    * up to yieldMax s, then walks through them for 2 m; one walk is held 2 × yieldMax s at most, the spare the routine
-   * leaves, so it still ends before the next stop.
+   * leaves, so it still ends before the next stop. A runner on the run out to the maze stops for nobody: they are due
+   * past their gate as the maze takes them (RUNNERS.leave), with no time to spare.
    */
   step(tp: TimePoint, dt: number, player: Pt): void {
     const cs = cycleSeconds(tp), last = this.last;
@@ -223,11 +233,12 @@ export class PeopleSim {
     return poseAt(def, tp, this.seed, this.cutOf(def.id, tp.day), delay, this.home);
   }
 
-  /** `pose`, or where the maze hook has a runner out past their gate: on stage, jogging while it moves, still `away`. */
+  /** `pose`, or where the maze hook has a runner out past their gate: on stage, running while it moves, still `away`. */
   private inMaze(def: NpcDef, day: number, cs: number, pose: NpcPose): NpcPose {
     if (pose.activity !== 'away' || pose.gait !== 'still') return pose;
     const m = this.mazePose(def.id, day, cs);
-    return m === null ? pose : { ...pose, x: m.x, z: m.z, yaw: m.yaw, gait: m.moving ? 'jog' : 'still', onStage: true };
+    if (m === null) return pose;
+    return { ...pose, x: m.x, z: m.z, yaw: m.yaw, gait: m.moving ? 'jog' : 'still', speed: m.moving ? m.speed : 0, onStage: true };
   }
 
   /** A person's pose this step, `moved` game seconds after the last. */
@@ -242,7 +253,9 @@ export class PeopleSim {
       resetWalk(w);
       return delay === 0 ? pose : this.routine(def, tp, 0);
     }
-    const speed = pose.gait === 'jog' ? CONFIG.PEOPLE.jog : CONFIG.PEOPLE.walk;
+    // On the run out to the maze: they stop for nobody (see step).
+    if (pose.activity === 'away') return pose;
+    const speed = Math.max(pose.speed, SLOWEST);
     if (w.waiting) {
       // Held where they stood at the last step: is the player still in the way there?
       const held = this.routine(def, tp, w.delay + moved);

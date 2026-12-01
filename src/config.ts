@@ -242,7 +242,10 @@ export const CONFIG = {
   /**
    * The people. height: metres a person stands once drawn, head shrunk (render/characters PROPORTIONS); the bind pose
    * is PROPORTIONS.grow times this. radius: metres a person keeps from anything solid, where they stand and along every
-   * walk (people/walkGraph segmentClear). walk and jog: their speeds in m/s; runners jog every walk. jitter: seconds
+   * walk (people/walkGraph segmentClear). How they cover ground (people/gait), in m/s: each walks at a pace of their own
+   * within `pace`, the same every day; late for their next stop they go as much faster as it takes, up to `hurry` (a
+   * trot); a runner runs out through their gate and back in at `run`, and can make `sprint` when late. Every walk speeds
+   * up from a stand and slows to one at `ease` m/s². jitter: seconds
    * either way a routine stop's start is moved by, day by day (people/routine stopsFor). yieldMax: seconds at most a
    * walking person waits for the player on their path before walking through (ruling C2); every walk leaves twice that
    * before the next stop, so a walk is held that long at most in all (people/sim). yieldDist: metres from the player
@@ -253,7 +256,8 @@ export const CONFIG = {
    * High and only within `shadow` m.
    */
   PEOPLE: {
-    height: 1.75, radius: 0.35, walk: 2.0, jog: 3.2, jitter: 15, yieldMax: 3, yieldDist: 0.9, talkReach: 2.0,
+    height: 1.75, radius: 0.35, pace: [1.1, 1.35], hurry: 2.2, run: 3.0, sprint: 3.4, ease: 2.5,
+    jitter: 15, yieldMax: 3, yieldDist: 0.9, talkReach: 2.0,
     draw: { far: 60, animate: { high: 35, medium: 30, low: 20 }, slowEvery: 4, shadow: 25 },
   },
 

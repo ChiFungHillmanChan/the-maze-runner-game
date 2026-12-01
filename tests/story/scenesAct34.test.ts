@@ -93,7 +93,7 @@ function finalSites(seed: number, everyone: readonly NpcId[] = EVERYONE): Pick<S
   const story = newStory();
   const poses = CAST.map((d, i): NpcPose => {
     const s = placeSpot('campfire', i);
-    return { id: d.id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', activity: 'idle', place: 'campfire', onStage: true };
+    return { id: d.id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', speed: 0, activity: 'idle', place: 'campfire', onStage: true };
   }).filter((p) => everyone.includes(p.id));
   const ctx = {
     seed, world, tp: { day: COUNCIL_DAY, phase: 'day', t: 100 }, dt: 0.1, people, story, run: newRun(), talking: null, husks: [], poses,

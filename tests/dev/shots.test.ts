@@ -1090,7 +1090,7 @@ test('the low view\'s pair, 1.5 m ahead of the fireside spot, is open ground too
 });
 
 test('the breakfast view stands where the player could, with nobody close, no body cut at the sides and faces toward the lens, at every second it may be shot', () => {
-  const tp = { day: 1, phase: 'day', t: 30 } as const;
+  const tp = { day: 1, phase: 'day', t: 68 } as const;
   for (const aspect of [1512 / 945, 16 / 9]) {
     const eye = breakfastEye(BENCH_SEED, tp, aspect);
     expect(breakfastEye(BENCH_SEED, tp, aspect)).toEqual(eye); // the same every time

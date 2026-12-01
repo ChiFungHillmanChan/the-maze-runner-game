@@ -1801,7 +1801,7 @@ describe('the scene kit keeps the old Graphics row working', () => {
       eye.updateMatrixWorld(true);
       /** Rook alone, `dist` m ahead: his face's fade (0 with no face put), the old tier held at Medium's 15 m throughout. */
       const fadeAt = (dist: number): number => {
-        const rook: NpcPose = { id: 'rook', x: 0, z: -dist, yaw: 0, gait: 'still', activity: 'idle', place: 'campfire', onStage: true };
+        const rook: NpcPose = { id: 'rook', x: 0, z: -dist, yaw: 0, gait: 'still', speed: 0, activity: 'idle', place: 'campfire', onStage: true };
         people.update([rook], eye, 1 / 60, 'medium');
         if (people.faces.mesh.count === 0) return 0;
         return (people.faces.mesh.geometry.getAttribute('aBlinkFade') as THREE.InstancedBufferAttribute).getY(0);
@@ -1905,7 +1905,7 @@ describe('the scene kit keeps the old Graphics row working', () => {
       const eye = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 130);
       eye.position.set(0, CONFIG.PLAYER.eye, 0);
       eye.updateMatrixWorld(true);
-      const near = (id: NpcPose['id'], x: number): NpcPose => ({ id, x, z: -5, yaw: 0, gait: 'still', activity: 'idle', place: 'campfire', onStage: true });
+      const near = (id: NpcPose['id'], x: number): NpcPose => ({ id, x, z: -5, yaw: 0, gait: 'still', speed: 0, activity: 'idle', place: 'campfire', onStage: true });
       const poses = [near('rook', 0), near('mara', 1)];
       const start = async (preset: 'low' | 'high') => {
         const { kit } = rig(presetValues(preset, DESKTOP));

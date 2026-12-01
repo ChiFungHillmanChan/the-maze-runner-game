@@ -14,10 +14,16 @@ import { makeAware } from './gfx/aware';
 import { legacyTier } from './gfx/settings';
 import type { InTurn } from './gfx/shadowWarm';
 import { sessionSurfaces } from './gfx/surfaces';
+// The stride for a ground speed is the player's own figure's (R18), so everyone's legs keep one rule. That module
+// imports this one too (its fade and its shadow rules): each uses the other's only inside its functions, never as the
+// module loads, which is what lets the two import each other.
+import { GAIT_HOLD, STILL_SPEED, playerGait, type Gait, type PlayerMotion } from './playerFigure';
 import type { Tier } from './quality';
 
 // The people on stage: one figure per person, one skinned draw each (render/characters), posed where the people sim
-// says and moving as they are doing. Only those near and in view animate every frame (P2-R4); further out a figure
+// says and moving as they are doing: on the way its stride is the one for its speed over the ground, played at the
+// rate that keeps its planted foot still (stride), and it turns to the way it faces as a person does, not in one frame
+// (turn). Only those near and in view animate every frame (P2-R4); further out a figure
 // steps now and then, and one out of view or far off is not drawn or stepped at all. Each wears its own body material
 // on the attire set's texture arrays (render/figure/bodyMaterial), its head and fists are scaled after every step of its
 // mixer (PROPORTIONS), and within the face distance (People detail) its face is drawn by the face layer, one instanced
@@ -54,6 +60,15 @@ export function castsOn(tier: Tier | null, depth: InTurn, waited: number): boole
 
 /** Seconds a figure blends from one motion into the next. */
 export const FADE = 0.25;
+
+/** Radians a second a figure in sight turns to the way its pose faces: a quarter turn in about a third of a second. */
+export const TURN = 5;
+
+/**
+ * A figure posed further than this from where it stood the frame before (m) was put there, not walked there (a jump of
+ * the clock, a sleep): it faces its way at once. No walk covers it in a frame: a sprint at 20 frames a second is 0.2 m.
+ */
+export const PUT = 1.5;
 
 /**
  * The face distance in metres (People detail, §6.1) on each of the old tiers, Low's, Medium's and High's presets'
@@ -105,7 +120,8 @@ const WORK_MOTION: Partial<Record<PlaceId, Motion>> = {
 
 /**
  * What a person's figure plays: their gait on the way, otherwise what they do where they are (a meeting talks). Only the fire sits, on
- * its log seats (render/base); the cookhouse's eaters stand, as its eating arc has no seats (ruling P2-R15).
+ * its log seats (render/base); the cookhouse's eaters stand, as its eating arc has no seats (ruling P2-R15). The view
+ * itself goes by the speed on the way (PeopleView's stride): this is the pose's own word for it, for whoever has no figure.
  */
 export function motionFor(pose: NpcPose): Motion {
   if (pose.gait === 'walk') return 'walk';
@@ -126,8 +142,12 @@ export function motionFor(pose: NpcPose): Motion {
   }
 }
 
-/** A pose to draw: the sim's, or one the story staged, which names the motion to play (else motionFor's). */
-export type ShownPose = NpcPose & { readonly motion?: Motion };
+/**
+ * A pose to draw: the sim's, or one the story staged (`staged`), which may name the motion to play (else motionFor's).
+ * A staged person is where the scene put them this frame, facing as it says at once: a scene cuts and turns its people
+ * itself.
+ */
+export type ShownPose = NpcPose & { readonly motion?: Motion; readonly staged?: boolean };
 
 /** Who the player is talking to, and where the player stands: that figure turns to (x, z) and talks. */
 export interface TalkPartner {
@@ -169,9 +189,22 @@ interface LiveFigure extends Figure {
   shown: boolean;
   /** The update it was last given a pose in. */
   posedAt: number;
+  /** The update it was last posed on stage in: one posed on stage the frame before turns to its way, any other faces it at once. */
+  stagedAt: number;
   /** Where it stood at that update. */
   x: number;
   z: number;
+  /** The way it faces as drawn, in the pose's yaw: the pose's own, come to at TURN rad/s. NaN before its first pose. */
+  yaw: number;
+  /** The stride it plays on the way, walk or jog; idle while it plays none (standing, at work, in a talk, staged). */
+  stride: PlayerMotion;
+  /** The rate that stride plays at. */
+  rate: number;
+  /** playerGait's pick for it this frame, written in place. */
+  readonly pick: Gait;
+  /** The stride picked that is not the one playing, and for how many frames running it has been (GAIT_HOLD). */
+  wanted: PlayerMotion;
+  wantedFor: number;
 }
 
 /** A comes before b: nearer the eye, or as near and first by id. */
@@ -263,7 +296,8 @@ export class PeopleView extends THREE.Group {
       this.add(root);
       const f: LiveFigure = {
         id: def.id, root, mesh, mixer: new THREE.AnimationMixer(root), index, clip: null, action: null, pending: 0, shown: false,
-        posedAt: -1, x: NaN, z: NaN, material, bones, face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1, depth,
+        posedAt: -1, stagedAt: -2, x: NaN, z: NaN, yaw: NaN, material, bones, face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1, depth,
+        stride: 'idle', rate: 1, pick: { motion: 'idle', rate: 1 }, wanted: 'idle', wantedFor: 0,
       };
       this.figures.set(def.id, f);
       this.list.push(f);
@@ -312,8 +346,9 @@ export class PeopleView extends THREE.Group {
   }
 
   /**
-   * Poses every figure for this frame: each person in `poses` on stage stands where their pose says, facing its way
-   * and playing its `motion`, if it names one, else motionFor(pose); everyone else is hidden. `dt` is the frame's seconds. A walker who has not moved since
+   * Poses every figure for this frame: each person in `poses` on stage stands where their pose says, turning to face
+   * its way (turn) and playing its `motion`, if it names one; else, on the way, the stride for its speed at the rate
+   * that speed asks (stride), and standing, motionFor(pose). Everyone else is hidden. `dt` is the frame's seconds. A walker who has not moved since
    * the last frame (time stood still) holds its step; standing figures keep breathing. The `talk` partner stands where
    * their pose says but turns to the player and talks, on the frame's time even though time stands still for the run.
    * Each mixer step is followed by the proportions. Then, nearest first: on High (the tier the graphics values told)
@@ -355,12 +390,24 @@ export class PeopleView extends THREE.Group {
       }
       const moved = pose.x !== f.x || pose.z !== f.z;
       const talking = talk !== null && talk.id === pose.id;
+      // Come on stage, put somewhere else, or placed by a scene: it faces its way at once. NaN (never posed) is put too.
+      const dx = pose.x - f.x, dz = pose.z - f.z;
+      const put = pose.staged === true || f.stagedAt !== this.frame - 1 || !(dx * dx + dz * dz <= PUT * PUT);
+      f.stagedAt = this.frame;
       f.x = pose.x;
       f.z = pose.z;
       f.root.position.set(pose.x, 0, pose.z);
-      f.root.rotation.y = figureYaw(talking ? Math.atan2(talk.x - pose.x, -(talk.z - pose.z)) : pose.yaw);
-      const motion = talking ? 'talk' : (pose.motion ?? motionFor(pose));
+      this.turn(f, talking ? Math.atan2(talk.x - pose.x, -(talk.z - pose.z)) : pose.yaw, put ? Infinity : TURN * dt);
+      let motion: Motion, rate = 1;
+      if (talking || pose.motion !== undefined || pose.gait === 'still') {
+        motion = talking ? 'talk' : (pose.motion ?? motionFor(pose));
+        f.stride = 'idle';
+      } else {
+        rate = this.stride(f, pose.speed);
+        motion = f.stride;
+      }
       this.setMotion(pose.id, motion);
+      if (f.action !== null) f.action.timeScale = rate;
       if (moved || pose.gait === 'still' || talking) f.pending += dt;
 
       const dist = Math.hypot(pose.x - eye[12], pose.z - eye[14]);
@@ -407,6 +454,42 @@ export class PeopleView extends THREE.Group {
     this.faces.mesh.removeFromParent();
     this.faces.dispose();
     this.kit = null;
+  }
+
+  /**
+   * Turns `f` to face `to` (a pose's yaw), by `most` rad at the most, the short way round, and all the way when it is
+   * that near (Infinity: at once). It makes nothing: it runs for every figure, every frame.
+   */
+  private turn(f: LiveFigure, to: number, most: number): void {
+    let by = (to - f.yaw) % (2 * Math.PI);
+    if (by > Math.PI) by -= 2 * Math.PI;
+    else if (by < -Math.PI) by += 2 * Math.PI;
+    // NaN (never posed) fails the test and takes the pose's way whole.
+    f.yaw = Math.abs(by) > most ? f.yaw + Math.sign(by) * most : to;
+    f.root.rotation.y = figureYaw(f.yaw);
+  }
+
+  /**
+   * The stride `f` plays on the way at `speed` m/s over the ground, set in `f.stride`, and (returned) the rate to play
+   * it at, the one that keeps its planted foot still: playerGait's pick, as the player's own figure takes (R18), for a
+   * speed never under STILL_SPEED, since someone on the way is walking however slow their first step. From a stand or
+   * from their work they go straight into it; between the walk and the run the new one plays only once picked
+   * GAIT_HOLD frames running, the one playing keeping its rate until then, so no clip is faded in for a frame and out
+   * again. It makes nothing: it runs for every walker, every frame.
+   */
+  private stride(f: LiveFigure, speed: number): number {
+    const pick = playerGait(Math.max(speed, STILL_SPEED), false, f.stride, f.pick);
+    if (f.stride === 'idle') f.stride = pick.motion;
+    else if (pick.motion !== f.stride) {
+      f.wantedFor = pick.motion === f.wanted ? f.wantedFor + 1 : 1;
+      f.wanted = pick.motion;
+      if (f.wantedFor >= GAIT_HOLD) f.stride = pick.motion;
+    }
+    if (pick.motion === f.stride) {
+      f.wantedFor = 0;
+      f.rate = pick.rate;
+    }
+    return f.rate;
   }
 
   /** The first `n` of the ranked figures in order, nearest first (`nearer`): an insertion sort, in place, making nothing. */

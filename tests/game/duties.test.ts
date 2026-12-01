@@ -130,7 +130,7 @@ describe('DutySystem (game/duties)', () => {
   });
 
   test("the board says today's duty; the HUD reads Duty: …, then Duty done; Bram near earns his trust", () => {
-    const bram = (x: number, z: number): NpcPose => ({ id: 'bram', x, z, yaw: 0, gait: 'still', activity: 'work', place: 'fields', onStage: true });
+    const bram = (x: number, z: number): NpcPose => ({ id: 'bram', x, z, yaw: 0, gait: 'still', speed: 0, activity: 'work', place: 'fields', onStage: true });
     const bed4 = spot('bed4');
     const r = rig(1, [bram(bed4.x + 6, bed4.z)]);
     r.stand('board');
@@ -324,7 +324,7 @@ describe('DutySystem (game/duties)', () => {
 });
 
 describe('the other five duties in the base (Task 11)', () => {
-  const lying = (id: NpcId): NpcPose => ({ ...placeSpot('healer', 1), id, gait: 'still', activity: 'hurt', place: 'healer', onStage: true });
+  const lying = (id: NpcId): NpcPose => ({ ...placeSpot('healer', 1), id, gait: 'still', speed: 0, activity: 'hurt', place: 'healer', onStage: true });
   const startAt = (r: ReturnType<typeof rig>, id: StationId) => r.sys.anchors(r.tp()).find((a) => a.target.kind === 'duty' && a.target.station === id);
 
   test("each duty's task starts at its own station, saying what it is; the healer's door only while someone lies hurt", () => {
@@ -396,7 +396,7 @@ describe('the other five duties in the base (Task 11)', () => {
   test("a live special a task unlocks is told with the task's toast; a hook's unlocks without a word", () => {
     // Tamsin's gossip: a cook duty beside her, at her level already, unlocks it (it needs a duty: ruling P2-R43).
     const hearth = spot('hearth');
-    const tamsin: NpcPose = { id: 'tamsin', x: hearth.x + 1, z: hearth.z, yaw: 0, gait: 'still', activity: 'work', place: 'cookhouse', onStage: true };
+    const tamsin: NpcPose = { id: 'tamsin', x: hearth.x + 1, z: hearth.z, yaw: 0, gait: 'still', speed: 0, activity: 'work', place: 'cookhouse', onStage: true };
     const r = rig(2, [tamsin]);
     r.people.trust.tamsin = CONFIG.TRUST.levels[0];
     r.stand('hearth');

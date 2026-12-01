@@ -31,7 +31,7 @@ const HATCH = BASE_PROPS.find((p) => p.id === 'cage')!;
 const DEG = Math.PI / 180;
 
 // The opening's beats read the day, the people block, the player and Rook's pose, so that is all the context holds.
-const pose = (id: NpcId, x: number, z: number): NpcPose => ({ id, x, z, yaw: 0, gait: 'still', activity: 'idle', place: 'cage', onStage: true });
+const pose = (id: NpcId, x: number, z: number): NpcPose => ({ id, x, z, yaw: 0, gait: 'still', speed: 0, activity: 'idle', place: 'cage', onStage: true });
 interface Rig {
   day: number;
   phase: 'day' | 'dusk' | 'night' | 'dawn';
