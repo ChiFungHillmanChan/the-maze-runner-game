@@ -9,6 +9,8 @@ import { S18V } from '../story/script/s18v';
 import { BUILD } from './build';
 import { buildGraphicsTab, type ChipInfo, type GraphicsTab } from './graphicsMenu';
 import { TitleReel, type ReelMotion } from './titleReel';
+import type { TitleLook } from '../story/titleLook';
+import { TitleMarks } from './titleMarks';
 
 // The menus around a run: the title screen, the pause menu and settings. Each is a full-screen layer of #ui, hidden
 // until shown. main.ts decides which is up; none of them knows about the others.
@@ -307,6 +309,8 @@ interface SlotRow {
  */
 export class TitleScreen extends Layer {
   private readonly reel: TitleReel;
+  /** The marks an ending leaves on the title (beta stage 13: ui/titleMarks). */
+  private readonly marks: TitleMarks;
   private readonly seed: HTMLInputElement;
   private readonly hint: HTMLElement;
   private readonly legacy: HTMLElement;
@@ -357,8 +361,12 @@ export class TitleScreen extends Layer {
     const logo = el(doc, 'h1', 'menu-logo');
     logo.setAttribute('aria-label', GAME_NAME);
     logo.append(el(doc, 'span', 'menu-logo-lead', LOGO_LEAD), el(doc, 'span', 'menu-logo-name', LOGO_NAME));
+    this.marks = new TitleMarks(doc);
+    logo.append(this.marks.folder, this.marks.sticker);
+    this.reel.root.append(this.marks.grass);
     form.append(
       logo,
+      this.marks.reinstalled,
       el(doc, 'p', 'menu-tag', 'Six pages hold the way out. The walls move at night.'),
       this.status,
       this.legacy,
@@ -374,13 +382,19 @@ export class TitleScreen extends Layer {
     this.file = Object.assign(el(doc, 'input', 'menu-file'), { type: 'file', accept: '.json,application/json', tabIndex: -1 });
     this.file.setAttribute('aria-hidden', 'true');
     this.file.addEventListener('change', () => this.onFile());
-    this.root.append(this.reel.root, form, this.reel.picker, foot, this.file);
+    this.root.append(this.reel.root, form, this.reel.picker, foot, this.file, this.marks.test);
     this.root.setAttribute('data-pane', this.pane);
     doc.addEventListener('keydown', (e) => this.onKey(e as KeyboardEvent));
   }
 
   get seedText(): string {
     return this.seed.value;
+  }
+
+  /** The marks the last ending leaves (story/titleLook), and the test's number at the bottom right; none: the title as it is. */
+  setLook(look: TitleLook | null, test: number): void {
+    this.marks.set(look, test);
+    this.reel.setEmpty(look === 'empty');
   }
 
   /** Touch mode: the reminder line names the thumbs and buttons, not the keys. */

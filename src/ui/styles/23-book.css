@@ -610,3 +610,89 @@
     font-size: 15px;
   }
 }
+
+/* The title's marks after an ending (§17.14, ui/titleMarks): a "v1.0" sticker on the logo (Release), a folder on it
+   (Shelved), "reinstalled" in small mono under it (Too Soon), grass beyond in the backdrop (Everyone), and the test's
+   number at the bottom right. Small, so the title stays the title. */
+.menu-title .menu-logo {
+  position: relative;
+}
+
+.title-sticker {
+  position: absolute;
+  top: -0.05em;
+  right: 0.1em;
+  padding: 0.22em 0.5em 0.2em;
+  border-radius: 3px;
+  background: #ffd65c;
+  color: #2b2410;
+  font: 700 max(0.27em, 11px)/1 var(--font-ui);
+  letter-spacing: 0.06em;
+  text-shadow: none;
+  transform: rotate(9deg);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.title-folder {
+  position: absolute;
+  top: -0.02em;
+  right: 0.1em;
+  width: 0.8em;
+  color: #d8b36a;
+}
+
+.title-folder svg {
+  display: block;
+  width: 100%;
+  fill: currentColor;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
+}
+
+.title-reinstalled {
+  margin: -0.2em 0 0.6em;
+  font: 12px/1.3 var(--font-dev);
+  letter-spacing: 0.08em;
+  color: var(--c-faint);
+}
+
+.title-test {
+  position: absolute;
+  right: calc(14px + var(--safe-right));
+  bottom: calc(10px + var(--safe-bottom));
+  z-index: 1;
+  margin: 0;
+  font: 12px/1.3 var(--font-dev);
+  letter-spacing: 0.06em;
+  color: var(--c-faint);
+}
+
+/* Grass beyond: along the backdrop's foot, over the reel and under its shade (which keeps the column readable). */
+.title-grass {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 1;
+  height: 34%;
+  opacity: 0.85;
+}
+
+.title-grass svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.title-reel .title-shade {
+  z-index: 2;
+}
+
+@media (max-height: 500px) {
+  .title-test {
+    bottom: calc(6px + var(--safe-bottom));
+    font-size: 11px;
+  }
+
+  .title-reinstalled {
+    margin-bottom: 0.3em;
+    font-size: 11px;
+  }
+}

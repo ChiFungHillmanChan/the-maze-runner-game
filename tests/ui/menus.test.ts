@@ -311,9 +311,26 @@ test("the title's name is the game's, in two lines: THE MAZE OF over FORGOTTEN N
   expect(`${LOGO_LEAD} ${LOGO_NAME}`).toBe(GAME_NAME.toUpperCase());
   const t = title([null, null, null]);
   const logo = t.root.find((e) => e.tag === 'h1' && e.has('menu-logo'));
-  expect(logo.kids.map((k) => [k.tag, k.className, k.textContent])).toEqual([['span', 'menu-logo-lead', 'THE MAZE OF'], ['span', 'menu-logo-name', 'FORGOTTEN NAMES']]);
+  // The name's two lines, then the two marks an ending can leave on it (beta stage 13), hidden until one does.
+  expect(logo.kids.map((k) => [k.tag, k.className, k.textContent])).toEqual([
+    ['span', 'menu-logo-lead', 'THE MAZE OF'], ['span', 'menu-logo-name', 'FORGOTTEN NAMES'], ['span', 'title-folder', ''], ['span', 'title-sticker', 'v1.0'],
+  ]);
+  expect(logo.kids.slice(2).every((k) => k.hidden)).toBe(true);
   expect(logo.attrs['aria-label']).toBe('The Maze of Forgotten Names');
   expect(t.root.all().filter((e) => e.tag === 'h1').length).toBe(1);
+});
+
+test("after an ending the title is marked until the next (beta stage 13): the look's mark, the test's number, no people after Nobody Left", () => {
+  const t = title([null, null, null]);
+  const has = (cls: string): El => t.root.find((e) => e.has(cls));
+  const people = t.root.all().filter((e) => e.has('title-tile'))[1];
+  t.screen.setLook('v1', 4);
+  expect([has('title-sticker').hidden, has('title-folder').hidden, has('title-test').hidden, has('title-test').textContent]).toEqual([false, true, false, 'Test #004']);
+  expect(has('title-reel').kids.some((k) => k.has('title-grass'))).toBe(true);
+  t.screen.setLook('empty', 4);
+  expect([has('title-sticker').hidden, people.hidden]).toEqual([true, true]);
+  t.screen.setLook(null, 0);
+  expect([people.hidden, has('title-test').hidden]).toEqual([false, true]);
 });
 
 test('the rename leaves the storage keys and the export kind as they were, so a save made under the old name still loads; the endings book alone moved, to v2, for the beta\'s new endings (beta stage 01)', () => {

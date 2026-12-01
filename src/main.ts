@@ -57,6 +57,7 @@ import { EnteringCover, RunEntry, afterPaint } from './ui/runEntry';
 import { menuStarts } from './ui/menuStarts';
 import { StartPick, type PickDeps } from './ui/startPick';
 import { runCredits } from './story/runCredits';
+import { titleLookOf } from './story/titleLook';
 import './ui/styles.css';
 
 // The session: the title screen, then runs, each in one of the save slots, quitting to the title; a death or an ending
@@ -604,6 +605,8 @@ function toTitle(): void {
   pick.hide(); // the title comes up bare: a pick still up from a start that failed goes with the run
   settingsPanel.hide();
   report.hide();
+  const rec = loadTest(kv);
+  title.setLook(titleLookOf(rec.last), rec.n); // beta 13: the last ending's mark, until the next, and the test's number
   title.show(hasLegacySave(kv));
   titleSound('title');
   titleMusic(true);
