@@ -42,6 +42,12 @@ import {
   partEye, rootEye, sapEye, sightFilm, truckEye, type SightFilm,
 } from '../../src/dev/shots';
 import { LANDING_POINTS, landingEye } from '../../src/dev/shots';
+import { REACH_FRAMES, ROUTE_HELD, climbOff, climbTo, type RouteGame } from '../../src/dev/shots';
+import { climbBeat } from '../../src/story/beats/climb';
+import { ROUTE, TOP, aimAt, lookAt, perchOf, routeFoot } from '../../src/story/climbRoute';
+import type { StoryCtx, StoryCue, StoryInput, StoryRules } from '../../src/story/beat';
+import { F, mission } from '../../src/story/ids';
+import { setFlag } from '../../src/people/state';
 import { storesAt } from '../../src/game/baseLife';
 import { CageView } from '../../src/render/base';
 import { heartStand } from '../../src/dev/bench';
@@ -1914,6 +1920,65 @@ describe("the redesign's sights: the new things in the world, each from its own 
     expect(dist(eye, crates)).toBeGreaterThan(3);
     expect(eye.pitch).toBeLessThan(0); // down on a curb 0.45 m high
     expect(eye.pitch).toBeGreaterThan(-0.4);
+  });
+
+  test("Kit's route, at the wall's foot and a few marks up: climbed as the beat takes you, the look on the next mark and that mark the lit one, then down again", async () => {
+    // The two views, among the sights shot before the ending and above ground.
+    expect(SIGHT_VIEWS.indexOf('route-up')).toBe(SIGHT_VIEWS.indexOf('route-foot') + 1);
+    expect(SIGHT_VIEWS.indexOf('route-foot')).toBeGreaterThan(0);
+    expect(SIGHT_VIEWS.indexOf('route-up')).toBeLessThan(SIGHT_VIEWS.indexOf('burrow-start'));
+    expect(ROUTE_HELD['route-foot']).toBe(0); // the first mark: touched from the ground
+    expect(ROUTE_HELD['route-up']).toBeGreaterThanOrEqual(3); // a few marks up
+    expect(ROUTE_HELD['route-up']).toBeLessThan(TOP - 2); // with marks still over it
+    expect(REACH_FRAMES / 60).toBeGreaterThan(ROUTE.reach * 3); // a reach's time at 60 frames a second, three times over
+    // The beat itself, stepped as the game steps it: the player held on the perch its rules gave at the last step.
+    const rig = (phase: 'day' | 'dusk' = 'day') => {
+      const people = livePeople(newPeople());
+      setFlag(people, mission('memkit'), 1);
+      setFlag(people, F.kitChalk, 1);
+      const beat = climbBeat();
+      const player = { x: 0, z: 0, yaw: 0, pitch: 0 };
+      let queued: StoryInput[] = [], rules: Partial<StoryRules> = {}, steps = 0;
+      const said: StoryCue[] = [];
+      const ctx = (): StoryCtx => ({
+        tp: { day: 2, phase, t: 300 }, dt: 1 / 30, people, talking: null,
+        player: { ...player, coarse: false, cell: 0, crouched: false, sprinting: false, hidden: false, inBase: true },
+      }) as unknown as StoryCtx;
+      const game: RouteGame = {
+        player,
+        storySystem: { use: (i) => (queued.push({ kind: 'use', use: (i as { use: string }).use } as StoryInput), true), rules: () => rules },
+      };
+      const step = async (): Promise<number> => {
+        if (rules.perch) Object.assign(player, { x: rules.perch.x, z: rules.perch.z });
+        const c = ctx();
+        beat.step(c, queued, said);
+        queued = [];
+        rules = { ...beat.rules!(c) };
+        return ++steps;
+      };
+      return { game, step, player, state: () => beat.props!(ctx())[0].state, uses: () => beat.uses!(ctx()).map((u) => u.use), perch: () => rules.perch ?? null, steps: () => steps };
+    };
+    for (const held of Object.values(ROUTE_HELD)) {
+      const r = rig();
+      expect(r.state()).toBe('chalked'); // on the ground no mark is lit
+      await climbTo(r.game, held, r.step);
+      expect(r.perch()!.y).toBeCloseTo(perchOf(held).y, 9);
+      expect(r.state(), `held ${held}`).toBe(`next${held + 1}`); // the next mark is the lit one
+      // The look is right on it, so the reach is what play offers there.
+      expect({ yaw: r.player.yaw, pitch: r.player.pitch }).toEqual(lookAt(held, held + 1));
+      expect(aimAt(held, r.player.yaw, r.player.pitch)).toBe('reach');
+      expect(r.uses()).toEqual(['wallReach']);
+      await climbOff(r.game, r.step);
+      expect(r.perch()).toBeNull();
+      expect(r.state()).toBe('chalked');
+      expect(Math.hypot(r.player.x - routeFoot().x, r.player.z - routeFoot().z)).toBeLessThan(1e-9);
+      await climbOff(r.game, r.step); // on the ground already: nothing to do
+      expect(r.perch()).toBeNull();
+    }
+    // A route that does not open (dusk) throws, and is not waited on for ever.
+    const shut = rig('dusk');
+    await expect(climbTo(shut.game, 0, shut.step)).rejects.toThrow("Kit's route was not started");
+    expect(shut.steps()).toBeLessThanOrEqual(REACH_FRAMES + 2);
   });
 
   test("they come last in SHOTS, those beyond the door after the rest: the first block is shot before the ending's views and the second after them", () => {
