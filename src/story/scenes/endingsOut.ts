@@ -315,8 +315,9 @@ const end8: Scene = {
     // Your own walk out: them on your left, then round to the lit window.
     { t: 0, eye: door(-0.4), look: door(12, 2, 1.5) },
     { t: 6, eye: door(8, 1.5), look: door(13, 10, 1.5) },
-    // Her door, from 4 m off the house. She opens it, and she does not run.
-    { t: 6, cut: true, eye: door(12.4, 6.6, 1.6), look: HER_DOOR },
+    // Her door, from 4 m off the house. She opens it, and she does not run. The eye is a body's width and more from
+    // every slot of the stand, as your walk's is: a Husk left on one is never at the lens.
+    { t: 6, cut: true, eye: door(13.3, 6.9, 1.6), look: HER_DOOR },
     { t: 10, eye: door(13, 8, 1.6), look: HER_DOOR },
     { t: 20, eye: door(13, 8, 1.6), look: HER_DOOR },
   ],

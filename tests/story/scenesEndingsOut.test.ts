@@ -733,4 +733,18 @@ describe("the Husks left standing: nobody in a movie comes within a body's width
     }
     expect(near, what).toBeGreaterThanOrEqual(CLEAR);
   });
+
+  // The eye is your own walk in 8, and a Husk at the lens hides the shot in any of them.
+  test.each(LEFT)("ending %i: nor does the eye come within a body's width of a slot", (n) => {
+    const s = scene(n), a = withAll(n);
+    let near = Infinity, when = 0;
+    for (let t = 0; t <= s.length; t += 0.05) {
+      const f = sceneFrame(s, t, a);
+      for (const h of SLOTS) {
+        const d = Math.hypot(f.cam.x - h.x, f.cam.z - h.z);
+        if (d < near) [near, when] = [d, t];
+      }
+    }
+    expect(near, `at ${when.toFixed(2)} s`).toBeGreaterThanOrEqual(CLEAR);
+  });
 });
