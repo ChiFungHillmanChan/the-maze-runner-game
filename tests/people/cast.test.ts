@@ -41,7 +41,7 @@ describe('the cast (spec §6.2)', () => {
   test('Hollis, the mender: the last row, at the workshop by day and by night', () => {
     expect(npcDef('hollis')).toEqual({
       id: 'hollis', name: 'Hollis', body: 'OldClassy_Male', duty: 'hand', dutyLabel: 'Mender',
-      work: 'workshop', workSlot: 3, hut: 'workshop', hutSlot: 0, trustStart: 10,
+      work: 'workshop', workSlot: 2, hut: 'workshop', hutSlot: 0, trustStart: 10,
     });
     for (const key of ['arrivesOn', 'gate', 'whisperer']) expect(Object.hasOwn(npcDef('hollis'), key), key).toBe(false);
   });

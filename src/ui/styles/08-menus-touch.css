@@ -24,11 +24,10 @@ html.touch-input .gfx-res input[type='range'] {
   width: 150px;
 }
 
-/* The rest of the menus' targets at full size: every button, the title's disclosure and the seed field. A short screen
-   (compact) keeps today's sizes, 32 px at least (10-compact.css). */
+/* The rest of the menus' targets at full size: every button and the seed field. A short screen (compact) keeps today's
+   sizes, 32 px at least (10-compact.css). */
 @media not all and (max-height: 500px) {
   html.touch-input .menu-button,
-  html.touch-input .menu-seed > summary,
   html.touch-input .menu-seed-field {
     min-height: 44px;
   }

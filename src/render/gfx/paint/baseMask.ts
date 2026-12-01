@@ -1,5 +1,5 @@
 import { CONFIG } from '../../../config';
-import { BASE_PATHS, BASE_PROPS, TREES, footprint, type BaseBox } from '../../../core/baseLayout';
+import { BASE_PATHS, BASE_PROPS, BASE_WALL_FACE, TREES, footprint, type BaseBox } from '../../../core/baseLayout';
 import { COURSE, COURSE_LINE_W } from '../../../people/runnerPlaces';
 import { noise3, smooth } from './noise';
 
@@ -33,6 +33,11 @@ const PEN_GROW = 0.3;
  * far corners, so no blade stands through a seat.
  */
 export const FIRE_CLEAR = 3.8;
+/**
+ * No grass this near the inner face of the base's walls, give or take the paths' ragged edge (PATH_RAGGED): the foot of
+ * a wall that high is bare, where the rain seldom reaches and the sun never does. A texel or two of the mask.
+ */
+export const WALL_FOOT = 0.7;
 /** How far past the start line's edge the grass stays off: a blade's bend (0.16 m) and a little, so none leans over it. */
 const START_LINE_LEAN = 0.175;
 /**
@@ -108,17 +113,32 @@ function texelReachesBox(x: number, z: number, b: BaseBox, r: number): boolean {
   return dx * dx + dz * dz <= r * r;
 }
 
+/** How far a path's edge has wandered at (x, z): PATH_RAGGED either way. */
+const raggedAt = (x: number, z: number): number =>
+  (smooth(0.25, 0.75, noise3(x * RAGGED_PER_M, 0.5, z * RAGGED_PER_M, RAGGED_SEED)) - 0.5) * 2 * PATH_RAGGED;
+/** The wall foot's line, from the yard's middle (the walls' inner face is BASE_WALL_FACE): bare from here out, give or take the ragged edge. */
+const WALL_LINE = BASE_WALL_FACE - WALL_FOOT;
+
 /**
- * The grass's share at a spot of the base, 0 (none) to 1 (full height): 0 outside the yard square, on a path (its edge
- * ragged by PATH_RAGGED of noise), on any prop's footprint grown by PROP_GROW (the pen's by PEN_GROW), where its texel
- * reaches within FIRE_CLEAR of the campfire, within START_LINE_CLEAR of the runner test's start line or within
- * TRUNK_CLEAR × s of a trunk (texelReaches); TRUNK_SHARE within
- * TRUNK_NEAR of a trunk; elsewhere PATCH_LOW to 1 in patches.
+ * grassShare before its patches: 0 where none grows, TRUNK_SHARE in a trunk's shade, 1 elsewhere. The ragged edge's
+ * noise is asked for only where it can tell, within PATH_RAGGED of a path's side or of the wall foot's line: the answer
+ * is the same as asking everywhere, and most of the yard asks nothing.
  */
-export function grassShare(x: number, z: number): number {
+function standing(x: number, z: number): number {
   if (!(Math.abs(x) <= YARD_HALF && Math.abs(z) <= YARD_HALF)) return 0; // NaN too
-  const rag = (smooth(0.25, 0.75, noise3(x * RAGGED_PER_M, 0.5, z * RAGGED_PER_M, RAGGED_SEED)) - 0.5) * 2 * PATH_RAGGED;
-  for (const r of BASE_PATHS) if (within(r, x, z, rag)) return 0;
+  let rag = 0, asked = false;
+  for (const r of BASE_PATHS) {
+    if (within(r, x, z, -PATH_RAGGED)) return 0;
+    if (!within(r, x, z, PATH_RAGGED)) continue;
+    if (!asked) { rag = raggedAt(x, z); asked = true; }
+    if (within(r, x, z, rag)) return 0;
+  }
+  const wall = Math.max(Math.abs(x), Math.abs(z));
+  if (wall > WALL_LINE + PATH_RAGGED) return 0;
+  if (wall > WALL_LINE - PATH_RAGGED) {
+    if (!asked) rag = raggedAt(x, z);
+    if (wall > WALL_LINE - rag) return 0;
+  }
   for (const b of BARE) if (within(b, x, z, 0)) return 0;
   if (texelReaches(x, z, FIRE.x, FIRE.z, FIRE_CLEAR)) return 0;
   if (texelReachesBox(x, z, START_LINE, START_LINE_CLEAR)) return 0;
@@ -133,6 +153,24 @@ export function grassShare(x: number, z: number): number {
     }
     if (shade) return TRUNK_SHARE;
   }
+  return 1;
+}
+
+/**
+ * The grass's share at a spot of the base, 0 (none) to 1 (full height): 0 outside the yard square, on a path (its edge
+ * ragged by PATH_RAGGED of noise), within WALL_FOOT of the base's walls (as ragged), on any prop's footprint grown by
+ * PROP_GROW (the pen's by PEN_GROW), where its texel reaches within FIRE_CLEAR of the campfire, within START_LINE_CLEAR
+ * of the runner test's start line or within TRUNK_CLEAR × s of a trunk (texelReaches); TRUNK_SHARE within TRUNK_NEAR of
+ * a trunk; elsewhere PATCH_LOW to 1 in patches.
+ */
+export function grassShare(x: number, z: number): number {
+  const s = standing(x, z);
+  if (s !== 1) return s;
   const n = noise3(x / PATCH_M, 1.5, z / PATCH_M, PATCH_SEED);
   return PATCH_LOW + (1 - PATCH_LOW) * smooth(0.25, 0.75, n);
+}
+
+/** Whether any grass grows at (x, z): grassShare over none, told without its patches' noise. */
+export function grassGrows(x: number, z: number): boolean {
+  return standing(x, z) > 0;
 }

@@ -5,7 +5,8 @@ import { PieceLoader, armWhenReady } from './audio/musicLoader';
 import { musicPlays, titleSoundAct, type TitleEvent } from './audio/titleAudio';
 import { seedFromText } from './core/rng';
 import {
-  deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type SaveData,
+  deathSave, exportText, hasLegacySave, importSave, loadSettings, loadSlot, saveBody, saveSettings, saveSlot, slotSummaries, slotSummary, type KV, type PlayerBody,
+  type SaveData,
 } from './core/save';
 import { markNoticeSeen, noticeFirst, noticeSeen } from './core/notice';
 import * as bench from './dev/bench'; // dev only: its uses sit behind import.meta.env.DEV, so a production build drops it
@@ -37,20 +38,23 @@ import { pageBankDeps, startSessionBank } from './render/gfx/textureBank';
 import { PEOPLE_FAILED, loadKit, yieldToBrowser } from './render/kitLoad';
 import { createRenderer, setChosenSource } from './render/scene';
 import { chapterPickOpen } from './story/chapters';
-import type { ChapterNo } from './story/ids';
+import { BUILD } from './ui/build';
 import { debugRequested } from './ui/controls';
 import { FpsCounter } from './ui/fpsCounter';
 import { goFullscreenLandscape } from './ui/fullscreen';
 import { GraphicsCard, GraphicsOverlay, SOFTWARE_NOTICE } from './ui/graphicsCard';
 import { createGraphicsFlow } from './ui/graphicsFlow';
-import { testedLine } from './ui/graphicsMenu';
+import { presetButtonLabel, testedLine } from './ui/graphicsMenu';
 import { ChapterPick } from './ui/chapterPick';
 import { EndingsBookLayer } from './ui/endingsTab';
 import { reloadCard } from './ui/endingView';
 import { ContentNotice } from './ui/contentNotice';
-import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName } from './ui/menus';
+import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName, recentSlot, resumable } from './ui/menus';
+import { ReportPanel } from './ui/reportPanel';
 import { RotateGate } from './ui/rotateGate';
 import { EnteringCover, RunEntry, afterPaint } from './ui/runEntry';
+import { menuStarts } from './ui/menuStarts';
+import { StartPick, type PickDeps } from './ui/startPick';
 import './ui/styles.css';
 
 // The session: the title screen, then runs, each in one of the save slots, ending on the end screen or quitting to the
@@ -221,13 +225,10 @@ const endingsBook = new EndingsBookLayer(ui);
 const book = sessionBook(kv);
 followStorage(book, window); // a run reads the book from memory (GM-4): another tab's ending comes in by its storage event
 const title = new TitleScreen(ui, {
-  newGame: (s, text) => startNew(s, text),
-  continueGame: (s) =>
-    flow.firstStart(() => {
-      const save = loadSlot(kv, s);
-      if (save) enterRun(() => startRun(s, save.seed, save));
-      else title.show(hasLegacySave(kv)); // the save went bad since the title came up
-    }),
+  // The start pick comes after the card's Play (firstStart's callback) and before enterRun, whose gesture it keeps: Start's
+  // click is the one that enters, so the pick's go runs inside it.
+  newGame: (s, text) => starts.newGame(s, text),
+  continueGame: (s) => starts.continueGame(s),
   importFile: (s, text) => {
     const got = importSave(text); // a refused file never touches the slot (Review Focus 3)
     if (!got) return IMPORT_REFUSED;
@@ -238,36 +239,59 @@ const title = new TitleScreen(ui, {
   settings: () => settingsPanel.open(),
   endings: () => endingsBook.show(book.refresh()),
   notice: () => contentNotice.again(),
+  report: () => report.open(),
+});
+/**
+ * Report a Problem, from the title: what a report says of this page, read as the panel opens. The link opens in a new
+ * tab that cannot reach back into this one, and tells the site it lands on nothing of where it came from.
+ */
+const report = new ReportPanel(ui, {
+  facts: () => {
+    const slots = slotSummaries(kv);
+    const recent = recentSlot(slots);
+    const run = recent === null ? null : slots[recent - 1];
+    return {
+      build: BUILD,
+      graphics: `${chip} · ${presetButtonLabel(graphics.settings.choice, graphics.autoPreset(), graphics.loweredThisSession())}`,
+      screen: `${innerWidth} × ${innerHeight} at ${Math.round(devicePixelRatio * 100) / 100}×`,
+      controls: touchOn() ? 'Touch' : 'Keyboard and mouse',
+      run: resumable(run) ? `Slot ${run.slot} · Day ${run.day} · seed ${run.seed}` : 'None',
+      browser: navigator.userAgent,
+    };
+  },
+  openLink: (url) => void window.open(url, '_blank', 'noopener,noreferrer'),
+  copy: (text) => navigator.clipboard.writeText(text),
 });
 /** The content notice (spec 10.6): before the first title once per browser, and again from the title's foot. */
 const contentNotice = new ContentNotice(ui);
 /** New Game's chapter pick, over the title or the end screen it came from (spec 10.1). */
 const chapterPick = new ChapterPick(ui);
 
-/**
- * New Game in `runSlot`, from the title or the end screen, on the seed typed (empty: a random one). Once the book holds
- * a final ending (chapterPickOpen) the chapter pick comes first, over the screen it came from, and Back just puts it
- * away; otherwise it is chapter 1, today's New Game. The run starts in the pick's own click (firstStart, enterRun).
- */
-function startNew(runSlot: number, seedText: string): void {
-  const seed = seedFromText(seedText) ?? randomSeed();
-  const start = (ch: ChapterNo): void => flow.firstStart(() => enterRun(() => startChapter(runSlot, seed, ch)));
-  if (chapterPickOpen(book.refresh())) chapterPick.show(start, () => {});
-  else start(1);
-}
-
-/**
- * A run in chapter `ch`: chapter 1 is a New Game (startRun writes its own start save). A later chapter's start save
- * (chapterSave) goes into the slot first, so a death or Continue comes back to it; a refused write still starts the
- * run from it, as Continue does.
- */
-function startChapter(runSlot: number, seed: number, ch: ChapterNo): void {
-  if (ch === 1) return startRun(runSlot, seed);
-  const save = chapterSave(ch, seed);
-  saveSlot(kv, runSlot, save, []);
-  startRun(runSlot, seed, save);
-}
 const card = new GraphicsCard(ui);
+/** Who you are (man or woman) and the view: asked before a new run, and before a Continue on a save with no body yet. */
+const pick = new StartPick(ui);
+const pickDeps: PickDeps = { pick, settings, keepSettings: () => saveSettings(kv, settings), stopMeasuring: () => flow.stopMeasuring() };
+/** The title's and the end screen's starts: the card where due, the pick, then enterRun's startRun with the body (ui/menuStarts). */
+const starts = menuStarts({
+  pick: pickDeps,
+  firstStart: (go) => flow.firstStart(go),
+  enterRun,
+  startRun,
+  seed: (text) => seedFromText(text) ?? randomSeed(),
+  load: (s) => loadSlot(kv, s),
+  keepBody: (s, save, body) => saveBody(kv, s, save, body),
+  lost: () => title.show(hasLegacySave(kv)), // the save went bad since the title came up
+  // Once the book holds a final ending the chapter pick comes first, over the screen it came from, and Back just puts it
+  // away (spec 10.1); otherwise it is chapter 1, a New Game.
+  chapter: (go) => (chapterPickOpen(book.refresh()) ? chapterPick.show(go, () => {}) : go(1)),
+  // A later chapter's start save goes into the slot first, so a death or Continue comes back to it; a refused write
+  // still starts the run from it, as Continue does.
+  chapterStart: (s, seed, ch, body) => {
+    const save: SaveData = { ...chapterSave(ch, seed), body };
+    saveSlot(kv, s, save, []);
+    return save;
+  },
+});
 const overlay = new GraphicsOverlay(ui);
 /** "Entering the maze…" over the menu while a run started from it builds: see RunEntry. */
 const entry = new RunEntry(new EnteringCover(ui), afterPaint(window));
@@ -308,7 +332,8 @@ const pause = new PauseMenu(ui, {
   quit: () => toTitle(),
 });
 const end = new EndScreen(ui, {
-  newGame: () => startNew(slot, title.seedText), // the slot the won run cleared
+  // The slot the won run cleared; the pick asks again, with no card before it.
+  newGame: () => starts.again(slot, title.seedText),
   title: () => toTitle(),
   retry: () => {
     // From the run's own last save, the dawn before the exit, as a death reloads (GM-8): the slot's may be an older
@@ -341,8 +366,9 @@ function notify(text: string): void {
  */
 const flow = createGraphicsFlow({
   kv, graphics, rendererName, chip, device, legacyQuality: settings.quality,
-  // The base music's loading holds while the test times frames, however it ends (ruling R49), as the uploads do below.
-  probe: (signal) => pieces.holdDuring(() => runProbe(renderer, device, signal)),
+  // The base music's loading holds while the test times frames, however it ends (ruling R49), as the uploads do below;
+  // so does the title's reel, whose decoding would otherwise be timed as the game's own cost.
+  probe: (signal) => title.reelHeldDuring(() => pieces.holdDuring(() => runProbe(renderer, device, signal))),
   quiet, title, card, overlay, settings: settingsPanel,
   testCover: (on) => document.documentElement.classList.toggle('gfx-testing', on),
   run: () => game,
@@ -457,7 +483,7 @@ function fullscreenOnTouch(): void {
  * gesture (its sound and full screen calls are then the second, and change nothing). In touch mode the run engages,
  * unless the rotate card is up.
  */
-function startRun(runSlot: number, seed: number, save: SaveData | null = null, reload: DeathReload | null = null): void {
+function startRun(runSlot: number, seed: number, save: SaveData | null = null, reload: DeathReload | null = null, body?: PlayerBody): void {
   // First, a test still running stops and gives the renderer back as it found it (Review Focus 3); this session tests
   // no more by itself. What the load's test measured so far is kept (R22s): a run from a menu stopped its measuring at
   // the click (enterRun), so that is saved already. With nothing measured, Auto stays on the device's cautious fallback
@@ -474,15 +500,17 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   titleMusic(false);
   title.setStatus('');
   card.hide();
+  pick.hide(); // a run started another way while the pick was up (a death's reload, a dev page): it goes, never left over the run
   end.hide();
   chapterPick.hide();
   settingsPanel.hide();
+  report.hide();
   slot = runSlot;
   // The start is marked before the run builds its scene, and cleared once it is built and START_OK_MS have passed: a
   // mark still there on the next load means it crashed or hung. A build that throws is that crash, now (R22m).
   flow.runBuilding();
   try {
-    buildRun(runSlot, seed, save, reload);
+    buildRun(runSlot, seed, save, reload, body);
   } catch (e) {
     startFailed(e);
     return;
@@ -506,10 +534,10 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
 }
 
 /** Builds the run startRun describes, as `game`, with graphics applied to it; throws as its build does. */
-function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null): void {
+function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null, body?: PlayerBody): void {
   book.refresh(); // once a run, from storage: in play the book is read from memory, every step (GM-4)
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, kv, settings, touch: touchOn(), graphics, characters, music, armMusic,
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, body, kv, settings, touch: touchOn(), graphics, characters, music, armMusic,
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
@@ -560,8 +588,10 @@ function closeRun(): void {
 
 function toTitle(): void {
   closeRun();
+  pick.hide(); // the title comes up bare: a pick still up from a start that failed goes with the run
   end.hide();
   settingsPanel.hide();
+  report.hide();
   title.show(hasLegacySave(kv));
   titleSound('title');
   titleMusic(true);
@@ -616,6 +646,7 @@ async function runBenchPage(): Promise<void> {
   await quiet;
   await new Promise<void>((done) => onIdle(done));
   bench.fixPreset(graphics, preset);
+  settings.view = 'first'; // the harness numbers are first person's, and the page never saves it
   const watch = bench.beginStart(); // before the run is built: its build and compile are part of the start
   benchArmHeld = bench.benchHoldsMusicArm(location.search); // before startRun: a scene that times the base music's arm lifts it itself
   try {
@@ -642,8 +673,9 @@ async function runBenchPage(): Promise<void> {
 /**
  * ?shots=1&preset=<p> (dev server only): the benchmark page's New Game (slot 3, its seed, that preset, once the people are
  * in and the page idle), put by dev/shots in each of its views in turn (?only=<a,b> for some of them), logging a SHOT line
- * as each settles for scripts/shots.mjs to take the picture; ?bare=1 draws it without the finishing passes, and ?step=1
- * runs dev/shots' step drill instead. The same throwaway-profile rule holds. Never in a production build.
+ * as each settles for scripts/shots.mjs to take the picture; ?bare=1 draws it without the finishing passes, ?step=1
+ * runs dev/shots' step drill instead, and ?view=third draws the run in third person (first person otherwise, as the
+ * bench; never saved). The same throwaway-profile rule holds. Never in a production build.
  */
 async function runShotsPage(): Promise<void> {
   const preset = shots.shotPreset(location.search), views = shots.shotsWanted(location.search);
@@ -653,6 +685,7 @@ async function runShotsPage(): Promise<void> {
   await quiet;
   await new Promise<void>((done) => onIdle(done));
   bench.fixPreset(graphics, preset);
+  settings.view = shots.viewRequested(location.search); // first person as the bench's unless ?view=third; never saved
   startRun(bench.BENCH_SLOT, bench.BENCH_SEED);
   if (!game) return shots.fail('the run could not be built');
   // ?bare=1: the preset's route with no finishing pass on it (R3-11); ?step=1: the step drill instead of the views.

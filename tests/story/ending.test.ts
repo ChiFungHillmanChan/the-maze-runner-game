@@ -7,7 +7,7 @@ import { presentIds } from '../../src/story/ending';
 // own (tests/story/exitBeat and exitStand).
 
 const pose = (id: NpcId, over: Partial<NpcPose> = {}): NpcPose =>
-  ({ id, x: 0, z: 0, yaw: 0, gait: 'still', activity: 'idle', place: 'campfire', onStage: true, ...over });
+  ({ id, x: 0, z: 0, yaw: 0, gait: 'still', speed: 0, activity: 'idle', place: 'campfire', onStage: true, ...over });
 
 test('everyone in the base is present, asleep or not; someone away past the gate is not', () => {
   const poses = CAST.map((d) => pose(d.id, d.id === 'mara' ? { activity: 'sleep' } : d.id === 'kit' ? { activity: 'away' } : {}));

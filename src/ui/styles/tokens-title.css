@@ -1,0 +1,19 @@
+/* Look A role tokens owned by the title lane (one file per lane, so lanes never edit the same lines). */
+:root {
+  /* The shade over the title's reel: nearly solid where the menu is read, clear where the picture is looked at. */
+  --c-reel-solid: rgba(9, 8, 6, 0.95);
+  --c-reel-heavy: rgba(9, 8, 6, 0.82);
+  --c-reel-mid: rgba(9, 8, 6, 0.46);
+  --c-reel-light: rgba(9, 8, 6, 0.14);
+  --c-reel-clear: rgba(9, 8, 6, 0);
+  /* A menu entry under the pointer or the keyboard: a warm wash that fades out to its right. */
+  --c-entry-wash: rgba(212, 171, 90, 0.17);
+  /* The hairline round a scene's tile, over any picture. */
+  --c-tile-ring: rgba(241, 231, 207, 0.3);
+
+  /* The title's left edge, how far down its name hangs, the menu column's width, and a scene tile's width. */
+  --title-inset: clamp(24px, 7vw, 112px);
+  --title-top: clamp(0px, calc(20 * var(--vh) - 30px), 200px);
+  --title-column: 34rem;
+  --tile-w: 132px;
+}

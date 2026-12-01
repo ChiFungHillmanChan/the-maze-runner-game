@@ -114,6 +114,22 @@ test('every debug key the game registers is in the list the settings show, and n
   expect(DEBUG_CONTROLS).toMatchObject({ 'Alt+T': 'pass the wayfinder trial', 'Alt+Y': 'the full forecast', 'Alt+L': 'lose Ivo for good' });
 });
 
+test('the right mouse (hold) row is listed and drawn as a gesture', () => {
+  expect(GAME_CONTROLS).toContainEqual({
+    keys: 'Right mouse (hold)', action: 'In third person, stop and look round at yourself. Let go and the camera comes back behind you',
+  });
+  const keys = GAME_CONTROLS.map((c) => c.keys);
+  expect(keys.indexOf('Right mouse (hold)')).toBe(keys.indexOf('Mouse') + 1); // beside the look, which it is a kind of
+  const moving = KEY_GROUPS.find((g) => g.title === 'Moving')!.rows;
+  const row = moving.find((r) => r.of?.includes('Right mouse (hold)'));
+  expect(row).toMatchObject({ caps: ['Right mouse'], how: 'hold' });
+  expect(row!.detail).toMatch(/third person/i);
+  expect(capKind('Right mouse')).toBe('gesture');
+  // A desktop's alone: touch has no right button, and the one-line reminder stays as it was.
+  expect(TOUCH_CONTROLS.map((c) => c.keys).join(' ')).not.toMatch(/right mouse/i);
+  expect(CONTROLS_LINE).not.toMatch(/right/i);
+});
+
 test('the journal map zooms with the wheel and R centres it, and the wheel scrolls the endings book', () => {
   expect(GAME_CONTROLS).toContainEqual({ keys: 'Wheel', action: 'Zoom the map. On the Endings tab, scroll the book' });
   const journal = keyGroups(false).find((g) => g.title === 'Journal and map')!;

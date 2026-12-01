@@ -12,7 +12,7 @@ import { livePeople, newPeople, setFlag } from '../../src/people/state';
 // The rules of breaking (stage 8, Task 4): strikes, who sees, the trust cost and its toast, the axes, the ram and Ewan's mend.
 
 const pose = (id: NpcId, x: number, z: number, o: Partial<NpcPose> = {}): NpcPose =>
-  ({ id, x, z, yaw: 0, gait: 'still', activity: 'work', place: 'pen', onStage: true, ...o });
+  ({ id, x, z, yaw: 0, gait: 'still', speed: 0, activity: 'work', place: 'pen', onStage: true, ...o });
 const start = (id: NpcId): number => npcDef(id).trustStart;
 const less = (id: NpcId, n: number): number => Math.max(0, Math.min(100, start(id) - n));
 

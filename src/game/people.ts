@@ -51,6 +51,16 @@ export interface PeopleHost {
   tier(): Tier;
   /** Where the player stands, and their eye's pitch (rad, up positive), which a talk turns to the talker's eyes. */
   readonly player: { readonly x: number; readonly z: number; pitch: number };
+  /**
+   * The height a talk's look is measured from (meetEyes): the player's eye, which in third person is not where the
+   * camera stands. Without it, the camera's world y.
+   */
+  eyeY?(): number;
+  /**
+   * The camera's place when this frame is drawn from the chase camera (third person), else null: the people's view hides
+   * anyone it passes through (render/people PeopleView.update, R19). Without it, none.
+   */
+  chaseAt?(): Readonly<THREE.Vector3> | null;
   /** Trust, the story's flags and what the player carries (Game.people): a talk reads them and its replies change them. */
   readonly people: PeopleState;
   /** The talk panel (GameUi.dialogue). */
@@ -85,12 +95,13 @@ export type StageLayer = 'scene' | 'story' | 'work' | 'drive';
 /**
  * A staged person as the figures and the talk anchors see them: on stage unless `hidden`, at work (so they can be talked
  * to), walking or jogging when that is their motion, else still. `sim` is their own pose, if the sim has them: its place
- * is kept.
+ * is kept. A scene moves its people itself and names no speed (0 here): their motion plays at its own rate.
  */
 function stagedPose(s: StagePose, sim: NpcPose | undefined): ShownPose {
   const gait = s.motion === 'walk' || s.motion === 'jog' ? s.motion : 'still';
   return {
-    id: s.id, x: s.x, z: s.z, yaw: s.yaw, gait, activity: 'work', place: sim?.place ?? npcDef(s.id).work, onStage: s.hidden !== true, motion: s.motion,
+    id: s.id, x: s.x, z: s.z, yaw: s.yaw, gait, speed: 0, activity: 'work', place: sim?.place ?? npcDef(s.id).work, onStage: s.hidden !== true,
+    motion: s.motion, staged: true,
   };
 }
 
@@ -249,6 +260,19 @@ export class PeopleSystem implements RunSystem {
     return this.talk?.npc ?? null;
   }
 
+  /**
+   * Whether the figures are in: the kit came, and its compile settled (or its deadline passed). Until then nobody is
+   * drawn or answers; after a failed load, never.
+   */
+  get figuresReady(): boolean {
+    return this.figuresIn;
+  }
+
+  /** Where the partner of the talk open now stands, as the talk opened (the talk's own, made then), or null. */
+  get talkSpot(): Readonly<{ x: number; z: number }> | null {
+    return this.talk;
+  }
+
   /** Whether `id`'s figure was drawn in the last frame's view: false for anyone out of it, off stage, or with no figures. */
   inView(id: NpcId): boolean {
     return this.view.figure(id)?.root.visible ?? false;
@@ -329,12 +353,13 @@ export class PeopleSystem implements RunSystem {
    * Turns the player's eye to `pose`'s eyes as a talk with them opens (stage 4 Task 11), every talk, a press's or the
    * story's (talkTo): the standing eye line (EYE_LINE; a sitter stands to talk, in the talk clip) FACE_AHEAD m nearer
    * than their feet, in the middle of the view, so the talk panel along its bottom never covers the face of someone
-   * close (with the eye level, a face 0.8 m off is under it). The camera's own height is the eye's, crouched or not. The
-   * pitch eases there over LOOK_EASE (easeLook), within MAX_PITCH; the yaw stays the player's. Nothing else moves the
-   * pitch meanwhile: the talk pauses the run ('talk'), and Game steps no player while paused.
+   * close (with the eye level, a face 0.8 m off is under it). Measured from the eye: host.eyeY, else the camera's own
+   * height (in first person the eye's, crouched or not). The pitch eases there over LOOK_EASE (easeLook), within
+   * MAX_PITCH; the yaw stays the player's. Nothing else moves the pitch meanwhile: the talk pauses the run ('talk'), and
+   * Game steps no player while paused.
    */
   private meetEyes(pose: NpcPose): void {
-    const p = this.host.player, eye = this.host.camera.matrixWorld.elements[13];
+    const p = this.host.player, eye = this.host.eyeY?.() ?? this.host.camera.matrixWorld.elements[13];
     const along = Math.max(Math.hypot(pose.x - p.x, pose.z - p.z) - FACE_AHEAD, FACE_AHEAD);
     const look = this.look;
     look.from = p.pitch;
@@ -395,7 +420,7 @@ export class PeopleSystem implements RunSystem {
     const tp = this.host.timePoint();
     if (clockJumped(this.sim.time, tp, 0)) this.sim.step(tp, 0, this.host.player);
     const { player } = this.host, t = this.talk;
-    this.view.update(this.poses, this.host.camera, realDt, this.host.tier(), t && { id: t.npc, x: player.x, z: player.z });
+    this.view.update(this.poses, this.host.camera, realDt, this.host.tier(), t && { id: t.npc, x: player.x, z: player.z }, this.host.chaseAt?.() ?? null);
   }
 
   dispose(): void {

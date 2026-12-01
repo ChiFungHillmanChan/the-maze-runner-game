@@ -304,3 +304,99 @@ test('the code clips on the pack\'s Walk and Idle are the tracks they always wer
   }
   expect(got).toEqual(PINNED_CLIPS);
 });
+
+// The work motions: what their builder promises of any of them. Where each puts the hands on the real bodies is
+// tests/render/workClips.
+
+const WORKS: [name: 'tend' | 'gather' | 'bench' | 'pound' | 'scan' | 'ring' | 'chart', seconds: number][] = [
+  ['tend', 4.5], ['gather', 3.2], ['bench', 3.2], ['pound', 2.4], ['scan', 6], ['ring', 2], ['chart', 3.6],
+];
+
+test('each work motion lasts what it should, loops to the bit, and keeps two keys on a track that nothing moves', async () => {
+  const anims = (await parseGlb('anims.glb')).animations;
+  const clip = (name: string) => anims.find((c) => c.name === name)!;
+  const rig = { walk: clip('Walk'), idle: clip('Idle'), pickUp: clip('PickUp') };
+  for (const [name, seconds] of WORKS) {
+    const work = codeClip(name, rig);
+    expect(work.name).toBe(name);
+    expect(work.duration, name).toBe(seconds);
+    expect(work.tracks.map((t) => t.name), name).toEqual(rig.idle.tracks.map((t) => t.name));
+    let moving: Float32Array | undefined, held = 0;
+    for (const t of work.tracks) {
+      const size = t.getValueSize(), keys = t.times.length;
+      expect(t.times[0], t.name).toBe(0);
+      expect(t.times[keys - 1], t.name).toBe(Math.fround(seconds));
+      // The last key is the first, to the bit: the loop closes with no step.
+      expect(Array.from(t.values.subarray((keys - 1) * size)), `${name} ${t.name}`).toEqual(Array.from(t.values.subarray(0, size)));
+      if (keys === 2) {
+        held++;
+        continue;
+      }
+      // Every moving track has thirty keys a second, on one array of times the whole clip shares.
+      expect(keys, t.name).toBe(Math.round(seconds * 30) + 1);
+      moving ??= t.times as Float32Array;
+      expect(t.times, t.name).toBe(moving);
+    }
+    // Idle holds 57 of its 69 tracks still but for rounding, PickUp 54; a work's own gestures move a few of those (ring's
+    // most: eight, with its shrug), and so the kit carries little more of a work than the bones that move in it.
+    expect(held, name).toBeGreaterThanOrEqual(49);
+    expect(held, name).toBeLessThan(work.tracks.length);
+  }
+});
+
+test('ring dips the pelvis and bends each knee to its foot; no other work lowers the pelvis below its source', async () => {
+  const [body, anims] = await Promise.all([parseGlb('Casual_Male.glb'), parseGlb('anims.glb')]);
+  const clips = motionClips(anims.animations);
+  const idle = clips.get('idle')!, ring = clips.get('ring')!;
+  const t = prepareBody(body.scene);
+  const bone = (name: string) => t.root.getObjectByName(name)!;
+  const mixer = new THREE.AnimationMixer(t.root);
+  const pose = (clip: THREE.AnimationClip, time: number) => {
+    mixer.stopAllAction();
+    mixer.clipAction(clip).play();
+    mixer.setTime(time);
+    t.root.updateMatrixWorld(true);
+  };
+  const world = (name: string) => bone(name).getWorldPosition(new THREE.Vector3());
+  // Idle's own pelvis rises and sinks as it breathes, so ring's is read against Idle's at the same share of the loop.
+  const dipped: number[] = [];
+  for (let k = 0; k < 20; k++) {
+    pose(idle, (k / 20) * idle.duration);
+    const stood = world('Body').y;
+    // The ankle as Idle's shin holds it: the foot bone, in the shin's own space.
+    const ankle = { L: bone('LowerLegL').worldToLocal(world('FootL')), R: bone('LowerLegR').worldToLocal(world('FootR')) };
+    pose(ring, (k / 20) * ring.duration);
+    dipped.push(world('Body').y / stood);
+    for (const side of ['L', 'R'] as const) {
+      const shinEnd = bone(`LowerLeg${side}`).localToWorld(ankle[side].clone());
+      expect(shinEnd.distanceTo(world(`Foot${side}`)), `${side} at ${k}`).toBeLessThan(0.002); // metres
+    }
+  }
+  // The pelvis gives a twentieth of its height at the bottom of the pull, and is where Idle has it at the loop's start.
+  expect(Math.min(...dipped)).toBeLessThan(0.96);
+  expect(Math.min(...dipped)).toBeGreaterThan(0.94);
+  expect(dipped[0]).toBeCloseTo(1, 5);
+  expect(Math.max(...dipped)).toBeLessThan(1.001);
+  for (const name of ['bench', 'pound', 'scan', 'chart'] as const) {
+    const work = clips.get(name)!;
+    for (let k = 0; k < 10; k++) {
+      pose(idle, (k / 10) * idle.duration);
+      const y = world('Body').y;
+      pose(work, (k / 10) * work.duration);
+      expect(world('Body').y, name).toBeCloseTo(y, 3);
+    }
+  }
+});
+
+test('a rig with no PickUp gets tend and gather over Idle, and one with no arms gets the source, stretched', () => {
+  for (const name of ['tend', 'gather'] as const) {
+    const work = codeClip(name, { walk: synthWalk(), idle: synthIdleRig() });
+    expect(work.tracks.map((t) => t.name)).toEqual(synthIdleRig().tracks.map((t) => t.name));
+    expect(work.duration).toBe(name === 'tend' ? 4.5 : 3.2);
+  }
+  for (const [name, seconds] of WORKS) {
+    const work = codeClip(name, { walk: synthWalk(), idle: synthIdle() });
+    expect(work.tracks.map((t) => t.name), name).toEqual(['Hips.position']);
+    expect(work.duration, name).toBe(seconds);
+  }
+});

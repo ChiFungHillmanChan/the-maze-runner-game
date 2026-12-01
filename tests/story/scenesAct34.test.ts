@@ -91,7 +91,7 @@ function finalSites(seed: number, everyone: readonly NpcId[] = EVERYONE): Pick<S
   const story = newStory();
   const poses = CAST.map((d, i): NpcPose => {
     const s = placeSpot('campfire', i);
-    return { id: d.id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', activity: 'idle', place: 'campfire', onStage: true };
+    return { id: d.id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', speed: 0, activity: 'idle', place: 'campfire', onStage: true };
   }).filter((p) => everyone.includes(p.id));
   const ctx = {
     // The council sits at the evening fire (SE-2): at dusk, with the wayfinders home.

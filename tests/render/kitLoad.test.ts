@@ -177,7 +177,7 @@ function stepClock(ms: (i: number) => number): () => number {
 test('it yields once the steps since the last yield add up to KIT_SLICE_MS, and reports the longest', async () => {
   // Each step takes 1 ms, and a yield moves the clock 1000 ms on: the steps are timed, not the turns. The sum reaches
   // KIT_SLICE_MS after the 6th, 12th, ... step; the last step never yields, so with n steps the yields are
-  // floor((n - 1) / KIT_SLICE_MS), here 4 of 29 (the 24th step's yield is the last; the 25th to 29th add up to 5 ms only).
+  // floor((n - 1) / KIT_SLICE_MS), here 5 of 36 (the 30th step's yield is the last; the 36th completes a slice but is the last step).
   let clock = 0, yields = 0;
   let t: KitTiming | null = null;
   const base = stepClock(() => 1);
@@ -197,11 +197,12 @@ test('a step of KIT_SLICE_MS alone is followed by a yield, except the last, and 
   expect(yields).toBe(t!.steps - 1); // each step is a whole slice, the last has no yield after it
   expect(t!.longestMs).toBe(KIT_SLICE_MS);
 
-  // One long step (the 3rd, 10 ms) yields at once; the 26 steps after it (1 ms each) yield after their 6th, 12th, 18th
-  // and 24th: the count began again after the long step's yield, and the 26th step is the last.
+  // One long step (the 3rd, 10 ms) yields at once; the 33 steps after it (1 ms each) yield after their 6th, 12th, 18th,
+  // 24th and 30th: the count began again after the long step's yield, and the 33rd step is the last. The steps are the
+  // file's index, the sixteen bodies and the nineteen motions' clips.
   yields = 0;
   await loadKit('/k.bin', BODY_IDS, async () => { yields++; }, (x) => (t = x), stepClock((i) => (i === 2 ? 10 : 1)));
-  expect(t!.steps).toBe(29);
+  expect(t!.steps).toBe(36);
   expect(yields).toBe(1 + Math.floor((t!.steps - 3 - 1) / KIT_SLICE_MS));
   expect(t!.longestMs).toBe(10);
 });

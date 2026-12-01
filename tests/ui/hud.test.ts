@@ -155,7 +155,7 @@ test("the HUD's corner stacks hold their parts in order, and the task panel and 
   expect(classes(root.find('prompt')!)).toEqual(['prompt-key', 'prompt-verb']);
 });
 
-test("BS-2: every part of the HUD is one a filming scene puts away: the Oil meter, the clock, the compass, the pages, the map, the gun's chips, the prompt, the toast", () => {
+test("BS-2, R24: every part of the HUD is one a filming scene puts away, in either view: the Oil meter, the clock, the compass, the pages, the map, the gun's chips, the prompt, the toast", () => {
   const { root } = built();
   // As GameUi builds them into the run's UI: the HUD, the mini map and the task panel into its stacks, then the gun's.
   new MiniMap(root as unknown as HTMLElement, () => {});

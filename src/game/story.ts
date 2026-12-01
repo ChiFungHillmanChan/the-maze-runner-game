@@ -13,7 +13,7 @@ import { overheard } from '../story/beats/whisper';
 import { Director } from '../story/director';
 import { keptPassword } from '../story/falseName';
 import { TWENTY_FIRST } from '../story/husks';
-import { mission, personCard, type PinId } from '../story/ids';
+import { mission, personCard, type PinId, type SceneId } from '../story/ids';
 import { missionBoard, missionsTab, pinnedCard, type MissionBoardView, type MissionCard, type MissionsTabView } from '../story/missionBoard';
 import { actFor, completeMission, GRAPH, openMissions } from '../story/missions';
 import { cardPerson, peopleCardsMemo } from '../story/peopleCards';
@@ -188,6 +188,31 @@ export class StorySystem implements RunSystem {
   /** The rules the beats bend now (pace, sprint, the held night and gates, noise, sleep, the live exit): Game reads them. */
   rules(): Readonly<StoryRules> {
     return this.out?.rules ?? FREE_RULES;
+  }
+
+  /**
+   * Whether the run opens on a scene the beats are about to cue (Beat.opensOnScene: a New Game's Found), from the saved
+   * state alone, so it holds before their first step too: the cutscenes draw black until a scene starts (R15).
+   */
+  opensOnScene(): boolean {
+    const st = this.p.people.state, day = this.p.clock.timePoint().day;
+    for (const b of this.beats) if (b.opensOnScene?.(st, day) === true) return true;
+    return false;
+  }
+
+  /**
+   * Whether a beat cues a scene as scene `id` ends (Beat.cuesOnEnd; the opening no longer uses it), on the step after:
+   * the cutscenes draw the frames between black (R25).
+   */
+  cuesOnEnd(id: SceneId): boolean {
+    for (const b of this.beats) if (b.cuesOnEnd?.(id) === true) return true;
+    return false;
+  }
+
+  /** Whether a beat may open a talk as scene `id` ends (Beat.talksOnEnd: Rook's after Found), on the step after (R33). */
+  talksOnEnd(id: SceneId): boolean {
+    for (const b of this.beats) if (b.talksOnEnd?.(id) === true) return true;
+    return false;
   }
 
   /** The story's props now, as the beats place them. */

@@ -6,6 +6,7 @@
 @import './styles/tokens-talk.css';
 @import './styles/tokens-menus.css';
 @import './styles/tokens-touch.css';
+@import './styles/tokens-title.css';
 @import './styles/fonts.css';
 @import './styles/00-hidden.css';
 @import './styles/01-base.css';
@@ -24,3 +25,4 @@
 @import './styles/14-scene-touch.css';
 @import './styles/15-name-tags.css';
 @import './styles/16-gun.css';
+@import './styles/16-title.css';

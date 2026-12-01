@@ -2,7 +2,8 @@
 
 Third-party work used in The Maze of Forgotten Names, with its authors and licences. Everything not listed here (the maze, the Husks,
 the base's buildings and props, the textures, every sound but the base's one piece of music, and all the writing)
-is made for the game, in code.
+is made for the game, in code. The title screen's video and pictures, in `src/ui/title/`, are recorded from the game
+itself.
 
 ## People
 

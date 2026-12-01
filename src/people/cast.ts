@@ -58,7 +58,7 @@ const ROWS: readonly Row[] = [
   { name: 'Tove', body: 'Casual3_Female', duty: 'hand', dutyLabel: "Cook's hand", work: 'cookhouse', hut: 'hut5', arrivesOn: 18, trustStart: 20 },
   { name: 'Arlo', body: 'Chef_Male', duty: 'hand', dutyLabel: "Herder's hand", work: 'pen', workSlot: 1, hut: 'hut5', arrivesOn: 34, trustStart: 20 },
   // The six huts are full, so the mender sleeps at his bench.
-  { name: 'Hollis', body: 'OldClassy_Male', duty: 'hand', dutyLabel: 'Mender', work: 'workshop', workSlot: 3, hut: 'workshop', trustStart: 10 },
+  { name: 'Hollis', body: 'OldClassy_Male', duty: 'hand', dutyLabel: 'Mender', work: 'workshop', workSlot: 2, hut: 'workshop', trustStart: 10 },
 ];
 
 /** At the cookhouse and the campfire everyone has a slot of their own, their place in the cast, for meals, the fire and work. */

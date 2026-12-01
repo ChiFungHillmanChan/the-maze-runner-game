@@ -553,7 +553,7 @@ export class StoryRig {
         continue;
       }
       if (!isAlive(this.people, id)) continue;
-      const pose = found ?? { id, x: p.x, z: p.z, yaw: p.yaw, gait: 'still', activity: 'idle', place: npcDef(id).work, onStage: true };
+      const pose = found ?? { id, x: p.x, z: p.z, yaw: p.yaw, gait: 'still', speed: 0, activity: 'idle', place: npcDef(id).work, onStage: true };
       if (!found) out.push(pose);
       pose.onStage = true;
       if (pose.activity === 'away' || pose.activity === 'sleep') pose.activity = 'idle'; // with the player now, and awake

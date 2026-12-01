@@ -9,7 +9,12 @@ import {
   type BodyTemplate, type CharacterKit, type Motion, type ProportionBones,
 } from '../../src/render/characters';
 import { decodeKit } from '../../src/render/kitFile';
+import { PLAYER_BODY } from '../../src/render/playerFigure';
+import { HEAD_TOP } from '../../src/render/people';
+import { FACE_UP } from '../../src/story/scene';
+import { ChaseRig } from '../../src/game/chase';
 import { VIEW_FOV } from '../../src/render/scene';
+import { headOf, segmentToTriangles } from './playerHead';
 import { synthBody } from './synthBody';
 
 // The proportions (ruling F6): the Head bone at 0.68 and both Fist bones at 0.8, set after the mixer, on the committed
@@ -189,6 +194,14 @@ test('the culling sphere holds every pose of every clip with the proportions on'
   expect(worst).toBeGreaterThan(0.8); // and it is not needlessly loose
 });
 
+test('the people\'s head tops by pose (render/people HEAD_TOP, the chase camera\'s height bound) are the tallest body\'s, to a centimetre', () => {
+  const lie = kit.clips.get('lie')!.duration + 1, sit = kit.clips.get('sit')!.duration + 1;
+  for (const [key, motion, time] of [['stand', 'idle', 0], ['sit', 'sit', sit], ['lie', 'lie', lie]] as const) {
+    const tallest = Math.max(...kitBodies().map(([, t]) => skinnedTop(pose(figure(t), motion, time))));
+    expect(Math.abs(tallest - HEAD_TOP[key]), key).toBeLessThanOrEqual(0.01);
+  }
+});
+
 test('a body with no Head bone has none to scale', () => {
   // The synthetic body's bones are Hips and LowerLegL.
   const person = makePerson(prepareBody(synthBody(['Skin', 'Shirt'])), PALETTE);
@@ -200,4 +213,84 @@ test('a body with no Head bone has none to scale', () => {
   expect(b.fists).toEqual([]);
   applyProportions(b);
   expect(b.head.scale.toArray()).toEqual([0.68, 0.68, 0.68]);
+});
+
+// ---- The talk's two-shot from the side (R16): it sees past your real head, and holds both heads in the frame.
+
+/** A wall box standing on the flat point (x, z), 0.2 m across: to block a talk's side in ChaseRig.talk. */
+const blockAt = (x: number, z: number) => ({ minX: x - 0.1, maxX: x + 0.1, minZ: z - 0.1, maxZ: z + 0.1, line: 'x' as const, moving: false });
+/** The talk's camera as ChaseRig places it: you at the origin facing +z (yaw π), the partner `d` m ahead; its right side, or its left with the right walled. */
+function talkCam(d: number, side: 'right' | 'left'): THREE.PerspectiveCamera {
+  const rig = new ChaseRig(VIEW_FOV), you = { x: 0, z: 0, yaw: Math.PI, pitch: 0 };
+  expect(rig.talk(you, CONFIG.PLAYER.eye, 0, d, [])).toBe(true);
+  if (side === 'left') expect(rig.talk(you, CONFIG.PLAYER.eye, 0, d, [blockAt(rig.cam.x, rig.cam.z)])).toBe(true);
+  const c = rig.cam, camera = new THREE.PerspectiveCamera(c.fov, 16 / 9, 0.1, 100);
+  camera.position.set(c.x, c.y, c.z);
+  camera.lookAt(c.lookX, c.lookY, c.lookZ);
+  camera.updateMatrixWorld();
+  return camera;
+}
+/** Talk distances from the nearest (0.8 m: people.ts meetEyes, and this file's talk-view test) to a press's reach, every 0.1 m. */
+const TALK_DS = Array.from({ length: Math.round((CONFIG.PEOPLE.talkReach - 0.8) / 0.1) + 1 }, (_, i) => Math.round((0.8 + i * 0.1) * 10) / 10);
+
+test('the talk is a two-shot from the side: 2.0 m from the midpoint, talk.angle off your line on your right, at the eye, on the midpoint 1.2 m up (R16)', () => {
+  const { dist, angle, lookUp } = CONFIG.CHASE.talk;
+  expect([dist, lookUp]).toEqual([2.0, 1.2]);
+  const a = (angle * Math.PI) / 180;
+  for (const d of [0.8, 2.0]) {
+    const rig = new ChaseRig(VIEW_FOV);
+    expect(rig.talk({ x: 0, z: 0, yaw: Math.PI, pitch: 0 }, CONFIG.PLAYER.eye, 0, d, [])).toBe(true);
+    // Facing +z, your right is −x: M − d·cos·dist + right·sin·dist.
+    expect(rig.cam).toEqual({
+      x: expect.closeTo(-Math.sin(a) * dist, 9), y: CONFIG.PLAYER.eye, z: expect.closeTo(d / 2 - Math.cos(a) * dist, 9),
+      lookX: 0, lookY: lookUp, lookZ: d / 2, fov: VIEW_FOV,
+    });
+  }
+});
+
+test('talking in third person, the sight line to the partner\'s eyes clears your real head by 0.1 m, either side, both bodies, from the nearest talk to the farthest, at the smallest 5° angle that does (R16)', () => {
+  // Your head: the kit's, hair and all, with the proportions on (playerHead). The partner's eyes: FACE_UP.stand up, 0.2 m
+  // in front of their feet toward you (game/people FACE_AHEAD). The distance: segment to triangles.
+  const CLEAR = 0.1, eyesAt = (d: number) => new THREE.Vector3(0, FACE_UP.stand, d - 0.2);
+  const heads = Object.values(PLAYER_BODY).map((id) => [id, headOf(kit, id)] as const);
+  for (const [id, h] of heads) {
+    expect(h.tris.length, id).toBeGreaterThan(1000); // the head's mesh, not a stand-in
+    expect(h.box.max.z - h.box.min.z, `${id}: hair and all, front to back`).toBeGreaterThan(0.5);
+  }
+  const clearance = (camera: THREE.Vector3, d: number): number => Math.min(...heads.map(([, h]) => segmentToTriangles(camera, eyesAt(d), h.tris)));
+  for (const d of TALK_DS) {
+    for (const side of ['right', 'left'] as const) expect(clearance(talkCam(d, side).position, d), `${d} m, ${side}`).toBeGreaterThanOrEqual(CLEAR);
+  }
+  // The smallest such: 5° less does not clear somewhere (the nearest talk, on the woman's long-haired side).
+  const { dist, angle } = CONFIG.CHASE.talk;
+  expect(angle % 5).toBe(0);
+  const less = ((angle - 5) * Math.PI) / 180;
+  const worst = Math.min(...TALK_DS.flatMap((d) => [1, -1].map((s) => clearance(new THREE.Vector3(-s * Math.sin(less) * dist, CONFIG.PLAYER.eye, d / 2 - Math.cos(less) * dist), d))));
+  expect(worst).toBeLessThan(CLEAR);
+});
+
+test('the two-shot holds both heads in the middle 80% of a 16:9 frame\'s width and its upper 60%, either side, at every talk distance, with any body as the partner (R16)', () => {
+  // The heads from the chin up (playerHead's `framed`): yours where you stand, the partner's turned to face you d m ahead.
+  // The talk panel covers the lower middle of the screen, so nothing of either face may fall in the lower 40%.
+  const yours = Object.values(PLAYER_BODY).map((id) => headOf(kit, id).framed);
+  const theirs = [...kit.bodies.keys()].map((id) => headOf(kit, id).framed);
+  const v = new THREE.Vector3();
+  for (const d of TALK_DS) {
+    for (const side of ['right', 'left'] as const) {
+      const camera = talkCam(d, side);
+      for (const [who, sets, at] of [['you', yours, (p: THREE.Vector3) => v.copy(p)], ['the partner', theirs, (p: THREE.Vector3) => v.set(-p.x, p.y, d - p.z)]] as const) {
+        let x = 0, low = Infinity, high = -Infinity;
+        for (const set of sets) for (const p of set) {
+          at(p).project(camera);
+          x = Math.max(x, Math.abs(v.x));
+          low = Math.min(low, v.y);
+          high = Math.max(high, v.y);
+        }
+        const where = `${who} at ${d} m, ${side}: |x| ${x.toFixed(2)}, y ${low.toFixed(2)}..${high.toFixed(2)}`;
+        expect(x, where).toBeLessThanOrEqual(0.8);
+        expect(low, where).toBeGreaterThanOrEqual(-0.2);
+        expect(high, where).toBeLessThanOrEqual(1);
+      }
+    }
+  }
 });

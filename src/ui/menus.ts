@@ -6,9 +6,11 @@ import {
   CONTROLS_LINE, DEBUG_CONTROLS, GUN_CONTROLS, KEYPAD_CONTROLS, KEY_GROUPS, PANEL_CONTROLS, PEN_CONTROLS, TOUCH_GROUPS, TOUCH_GUN_CONTROLS,
   TOUCH_KEYPAD_CONTROLS, TOUCH_LINE, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS, TOUCH_TRUCK_CONTROLS, TRUCK_CONTROLS, capKind, groupOf, type KeyGroup,
 } from './controls';
+import { BUILD } from './build';
 import { buildGraphicsTab, type ChipInfo, type GraphicsTab } from './graphicsMenu';
 import { endingTitle, type EndingNo } from '../story/endings';
 import { AFTER_BUTTON, endingCardView } from './endingView';
+import { TitleReel, type ReelMotion } from './titleReel';
 
 // The menus around a run: the title screen, the pause menu, settings and the end screen. Each is a full-screen layer
 // of #ui, hidden until shown. main.ts decides which is up; none of them knows about the others.
@@ -60,13 +62,19 @@ export function rollCall(e: NonNullable<RunSummary['ending']>): string[] {
     .map(([label, who]) => `${label}: ${joinNames(who.map(shownName))}.`);
 }
 
+/** The game's name, as a reader meets it: the tab, the title, the README. */
+export const GAME_NAME = 'The Maze of Forgotten Names';
+/** The name on the title, in two lines: a small first line over the large one. Together they are GAME_NAME in capitals. */
+export const LOGO_LEAD = 'THE MAZE OF';
+export const LOGO_NAME = 'FORGOTTEN NAMES';
+
 export const QUIT_CONFIRM = 'Quit to title? Progress since dawn is lost.';
 /** New Game or Import on a slot that is not empty (a run, or one that can't be read) asks for a second tap, in the button itself. */
 export const OVERWRITE_PROMPT = 'Tap again to overwrite';
 /** On the title while the v1 save is still in the browser (spec §10: old saves don't carry over). */
 export const LEGACY_NOTE = "A save from an older version of the game can't be continued.";
 /** Under a slot's row when the file picked for Import is not an export of this version. */
-export const IMPORT_REFUSED = "That file isn't a save from The Maze of Forgotten Names.";
+export const IMPORT_REFUSED = `That file isn't a save from ${GAME_NAME}.`;
 /** Under a slot's row when the file was a save but storage refused it (blocked, or full). */
 export const IMPORT_NOT_STORED = "The save couldn't be stored in this browser.";
 
@@ -301,79 +309,123 @@ export interface TitleActions {
   endings(): void;
   /** The content notice again, over the title (contentNotice ContentNotice). */
   notice(): void;
+  /** The Report a Problem panel, over the title (ui/reportPanel). */
+  report(): void;
 }
 
-/** One slot's row on the title: its label, its buttons and the line under them. */
+/** The title's panes: the main menu, and the two that hold the save slots. One shows at a time. */
+export type TitlePane = 'main' | 'new' | 'load';
+
+/** The main menu's entries, top to bottom. Continue is there only with a run to continue, and the first entry is the primary one. */
+export function titleEntries(recent: number | null): string[] {
+  return [...(recent === null ? [] : ['Continue']), 'New Game', 'Load Game', 'Settings', 'Endings', 'Content notice', 'Report a Problem'];
+}
+
+/** A row's button in the New Game pane. Over a slot that is not empty the first tap arms it (OVERWRITE_PROMPT). */
+export const START_HERE = 'Start here';
+/** Under the New Game pane's heading. */
+export const NEW_GAME_LINE = 'Pick a slot to start in.';
+/** Under the seed field. */
+export const SEED_LINE = 'The same seed always builds the same maze. Leave it empty for a random one.';
+/** Under the Load Game pane's heading. */
+export const LOAD_GAME_LINE = 'Continue a run, or import a save file exported from the pause menu.';
+
+/** The build the page is, under the title's reminder line: the commit it was built from, so a report can name it. */
+export const buildLine = (build: string): string => `Build ${build}`;
+
+/** One slot's row in a pane: its label, its buttons and the line under them. */
 interface SlotRow {
   root: HTMLElement;
   note: HTMLElement;
+  /** The button a keyboard lands on when the pane opens, if this row has the pane's first choice. */
+  lead: HTMLButtonElement | null;
   /** Takes back an armed overwrite. */
   disarm(): void;
 }
 
 /**
- * The game's name, one row per save slot (the recent one first: recentSlot), then Settings, Endings, Content notice and the
- * seed under "New game options". A slot with a run offers Continue, New Game and Import; an empty one, or one whose save can't be read (M4),
- * New Game and Import. New Game and Import over any slot that is not empty need a second tap within
- * CONFIG.SAVES.overwriteWindowMs (R9). Import reads a file from a hidden file input; one that is refused leaves the
- * slot as it was and says so under its row. Enter in the seed field starts in the first empty slot.
+ * The title: the game's name and the main menu down the left, over a reel of the game (ui/titleReel) with a tile per scene at
+ * the bottom right. The menu is Continue (the furthest run: recentSlot), New Game, Load Game, Settings, Endings (the
+ * browser's endings book), Content notice and Report a Problem; the first of them is the primary entry. New Game and
+ * Load Game each open a pane in the menu's place, with a row per save slot and Back:
+ * - New Game: Start here on each slot, and the seed. Enter in the seed field starts in the first empty slot.
+ * - Load Game: Continue on a slot with a run (the recent one first), and Import on every slot, which reads a file from a
+ *   hidden file input; one that is refused leaves the slot as it was and says so under its row.
+ * Start here and Import over any slot that is not empty (a run, or a save that can't be read: M4) need a second tap
+ * within CONFIG.SAVES.overwriteWindowMs (R9). Escape goes back from a pane, and the arrow keys walk the buttons.
  */
 export class TitleScreen extends Layer {
+  private readonly reel: TitleReel;
   private readonly seed: HTMLInputElement;
   private readonly hint: HTMLElement;
   private readonly legacy: HTMLElement;
   private readonly status: HTMLElement;
-  private readonly slotList: HTMLElement;
+  private readonly menu: HTMLElement;
+  private readonly newPane: HTMLElement;
+  private readonly loadPane: HTMLElement;
+  private readonly newSlots: HTMLElement;
+  private readonly loadSlots: HTMLElement;
   private readonly file: HTMLInputElement;
   private summaries: SlotState[] = [];
-  private rows: SlotRow[] = [];
+  /** The rows of each pane, in slot order. */
+  private newRows: SlotRow[] = [];
+  private loadRows: SlotRow[] = [];
+  /** The main menu's buttons by their text, for Back to return the focus to the one that opened the pane. */
+  private entries = new Map<string, HTMLButtonElement>();
+  private pane: TitlePane = 'main';
   /** The slot the file input is choosing a file for; 0 for none. */
   private importing = 0;
 
-  constructor(uiRoot: HTMLElement, private readonly a: TitleActions) {
+  /** `motion`: 'still' keeps the backdrop a picture (the UI gallery); 'auto' plays the reel where a video may play. */
+  constructor(uiRoot: HTMLElement, private readonly a: TitleActions, motion: ReelMotion = 'auto') {
     super(uiRoot, 'menu-title');
     const doc = this.doc;
-    const form = el(doc, 'form', 'menu-box');
+    this.reel = new TitleReel(doc, motion);
+    const form = el(doc, 'form', 'menu-box title-column');
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const slot = firstEmptySlot(this.summaries);
       if (slot !== null) a.newGame(slot, this.seed.value);
     });
+    // The seed is the form's one text field, so Enter in it submits the form: a New Game in the first empty slot. It
+    // keeps what was typed while its pane is closed.
     this.seed = Object.assign(el(doc, 'input', 'menu-seed-field'), { type: 'text', placeholder: 'random', autocomplete: 'off', spellcheck: false });
     const seedRow = el(doc, 'label', 'menu-seed-row', 'Seed');
     seedRow.append(this.seed);
-    // The seed waits under a disclosure, closed at first. Closed, it keeps what was typed for New Game; open, Enter in
-    // it starts in the first empty slot, as it is still the form's one text field.
-    const seedOptions = el(doc, 'details', 'menu-seed');
-    seedOptions.append(el(doc, 'summary', '', 'New game options'), seedRow);
-    const foot = el(doc, 'div', 'menu-foot');
-    foot.append(
-      button(doc, 'Settings', () => a.settings(), 'menu-button menu-ghost'),
-      button(doc, 'Endings', () => a.endings(), 'menu-button menu-ghost'),
-      button(doc, 'Content notice', () => a.notice(), 'menu-button menu-ghost'),
-      seedOptions,
-    );
     this.legacy = el(doc, 'p', 'menu-legacy', LEGACY_NOTE);
     this.legacy.hidden = true;
     this.status = el(doc, 'p', 'menu-status');
     this.status.setAttribute('role', 'status');
-    this.slotList = el(doc, 'div', 'menu-slots');
-    this.hint = el(doc, 'p', 'menu-controls', menuHint(false));
+    this.menu = el(doc, 'nav', 'title-pane title-menu');
+    this.menu.setAttribute('aria-label', 'Main menu');
+    this.newSlots = el(doc, 'div', 'menu-slots');
+    this.loadSlots = el(doc, 'div', 'menu-slots');
+    this.newPane = this.slotPane('title-new', 'New Game', NEW_GAME_LINE, this.newSlots, seedRow, el(doc, 'p', 'title-pane-note', SEED_LINE));
+    this.loadPane = this.slotPane('title-load', 'Load Game', LOAD_GAME_LINE, this.loadSlots);
+    // The name in two lines; read aloud, it is the name as written.
+    const logo = el(doc, 'h1', 'menu-logo');
+    logo.setAttribute('aria-label', GAME_NAME);
+    logo.append(el(doc, 'span', 'menu-logo-lead', LOGO_LEAD), el(doc, 'span', 'menu-logo-name', LOGO_NAME));
     form.append(
-      el(doc, 'h1', 'menu-logo', 'THE MAZE OF FORGOTTEN NAMES'),
+      logo,
       el(doc, 'p', 'menu-tag', 'Six pages hold the way out. The walls move at night.'),
       this.status,
       this.legacy,
-      this.slotList,
-      foot,
-      this.hint,
+      this.menu,
+      this.newPane,
+      this.loadPane,
     );
+    this.hint = el(doc, 'p', 'menu-controls', menuHint(false));
+    const foot = el(doc, 'div', 'title-foot');
+    foot.append(this.hint, el(doc, 'p', 'title-build', buildLine(BUILD)));
     // Out of sight but not display:none, which some mobile browsers will not open a picker for. Outside the form, so
     // it never counts towards Enter in the seed field.
     this.file = Object.assign(el(doc, 'input', 'menu-file'), { type: 'file', accept: '.json,application/json', tabIndex: -1 });
     this.file.setAttribute('aria-hidden', 'true');
     this.file.addEventListener('change', () => this.onFile());
-    this.root.append(form, this.file);
+    this.root.append(this.reel.root, form, this.reel.picker, foot, this.file);
+    this.root.setAttribute('data-pane', this.pane);
+    doc.addEventListener('keydown', (e) => this.onKey(e as KeyboardEvent));
   }
 
   get seedText(): string {
@@ -395,53 +447,116 @@ export class TitleScreen extends Layer {
     if (this.status.textContent === text) this.setStatus('');
   }
 
-  /** Up with the slots as stored now; `legacy` adds the line about a v1 save. */
+  /** Up on the main menu, with the slots as stored now; `legacy` adds the line about a v1 save. */
   show(legacy: boolean): void {
     this.legacy.hidden = !legacy;
     this.showSlots();
+    this.showPane('main');
     this.reveal();
+    this.reel.setShown(true);
   }
 
   override hide(): void {
-    for (const r of this.rows) r.disarm();
+    this.disarm();
     this.importing = 0;
+    this.reel.setShown(false);
     super.hide();
   }
 
-  private showSlots(): void {
-    for (const r of this.rows) r.disarm();
-    this.summaries = this.a.slots();
-    const recent = recentSlot(this.summaries);
-    this.rows = this.summaries.map((s, i) => this.slotRow(s, i + 1, recent));
-    // The recent row is listed first, the rest in slot order; `rows` stays in slot order for note().
-    const shown = recent === null ? this.rows : [this.rows[recent - 1], ...this.rows.filter((_, i) => i !== recent - 1)];
-    this.slotList.replaceChildren(...shown.map((r) => r.root));
+  /** The reel holds still while `run` is under way (the graphics test's timed frames): TitleReel.heldDuring. */
+  reelHeldDuring<T>(run: () => Promise<T>): Promise<T> {
+    return this.reel.heldDuring(run);
+  }
+
+  /** A pane with a row per slot: its heading, a line on what it is for, the rows, whatever else it holds, then Back. */
+  private slotPane(className: string, heading: string, line: string, ...rest: HTMLElement[]): HTMLElement {
+    const pane = el(this.doc, 'section', `title-pane ${className}`);
+    pane.hidden = true;
+    pane.append(
+      el(this.doc, 'h2', 'title-pane-heading', heading),
+      el(this.doc, 'p', 'title-pane-line', line),
+      ...rest,
+      button(this.doc, 'Back', () => this.showPane('main', true), 'menu-button menu-ghost title-back'),
+    );
+    return pane;
   }
 
   /**
-   * One primary button on a title with a run to continue: the recent row's Continue (`recent` is its slot). With none,
-   * each empty slot's New Game is primary, as before.
+   * Shows `pane` in the menu's place, taking back any armed overwrite. With `focus` (a press or a key brought it up) the
+   * keyboard lands on the pane's first choice, or back on the entry that opened the pane it leaves.
    */
-  private slotRow(s: SlotState, slot: number, recent: number | null): SlotRow {
-    const doc = this.doc;
-    const root = el(doc, 'div', slot === recent ? 'menu-slot recent' : s === null ? 'menu-slot empty' : 'menu-slot');
-    const note = el(doc, 'p', 'menu-slot-note');
-    note.hidden = true;
-    const filled = overwriteNeedsConfirm(s);
-    const start = this.overwriteButton('New Game', filled, () => this.a.newGame(slot, this.seed.value), filled || recent !== null ? 'menu-button' : 'menu-button menu-primary');
-    const load = this.overwriteButton('Import', filled, () => this.chooseFile(slot), 'menu-button');
-    const buttons = el(doc, 'div', 'menu-slot-buttons');
-    if (resumable(s)) buttons.append(button(doc, 'Continue', () => this.a.continueGame(slot), slot === recent ? 'menu-button menu-primary' : 'menu-button'));
-    buttons.append(start.b, load.b);
-    root.append(el(doc, 'span', 'menu-slot-label', slotLabel(s, slot)), buttons, note);
-    return {
-      root,
-      note,
-      disarm: () => {
-        start.disarm();
-        load.disarm();
-      },
+  private showPane(pane: TitlePane, focus = false): void {
+    this.disarm();
+    const from = this.pane;
+    this.pane = pane;
+    this.root.setAttribute('data-pane', pane);
+    this.menu.hidden = pane !== 'main';
+    this.newPane.hidden = pane !== 'new';
+    this.loadPane.hidden = pane !== 'load';
+    if (!focus) return;
+    const rows = pane === 'new' ? this.newRows : this.loadRows;
+    const lead = pane === 'main' ? this.entries.get(from === 'new' ? 'New Game' : 'Load Game') : rows.find((r) => r.lead)?.lead;
+    lead?.focus();
+  }
+
+  private disarm(): void {
+    for (const r of [...this.newRows, ...this.loadRows]) r.disarm();
+  }
+
+  private showSlots(): void {
+    this.disarm();
+    this.summaries = this.a.slots();
+    const recent = recentSlot(this.summaries);
+    const acts: Record<string, () => void> = {
+      Continue: () => recent !== null && this.a.continueGame(recent),
+      'New Game': () => this.showPane('new', true),
+      'Load Game': () => this.showPane('load', true),
+      Settings: () => this.a.settings(),
+      Endings: () => this.a.endings(),
+      'Content notice': () => this.a.notice(),
+      'Report a Problem': () => this.a.report(),
     };
+    this.entries = new Map(titleEntries(recent).map((text, i) => [text, button(this.doc, text, acts[text], i === 0 ? 'title-item title-primary' : 'title-item')]));
+    // Continue names the run it continues, in the button itself.
+    if (recent !== null) this.entries.get('Continue')?.append(el(this.doc, 'span', 'title-item-note', slotLabel(this.summaries[recent - 1], recent)));
+    this.menu.replaceChildren(...this.entries.values());
+    const firstEmpty = firstEmptySlot(this.summaries);
+    this.newRows = this.summaries.map((s, i) => this.newRow(s, i + 1, firstEmpty));
+    this.loadRows = this.summaries.map((s, i) => this.loadRow(s, i + 1, recent));
+    this.newSlots.replaceChildren(...this.newRows.map((r) => r.root));
+    // The recent row is listed first, the rest in slot order; `loadRows` stays in slot order for note().
+    const listed = recent === null ? this.loadRows : [this.loadRows[recent - 1], ...this.loadRows.filter((_, i) => i !== recent - 1)];
+    this.loadSlots.replaceChildren(...listed.map((r) => r.root));
+  }
+
+  /** A slot's row: its label on the left, `buttons` on the right, and a line under them that stays hidden until it has something to say. */
+  private slotRow(s: SlotState, slot: number, className: string, buttons: HTMLButtonElement[]): { root: HTMLElement; note: HTMLElement } {
+    const root = el(this.doc, 'div', className);
+    const note = el(this.doc, 'p', 'menu-slot-note');
+    note.hidden = true;
+    const group = el(this.doc, 'div', 'menu-slot-buttons');
+    group.append(...buttons);
+    root.append(el(this.doc, 'span', 'menu-slot-label', slotLabel(s, slot)), group, note);
+    return { root, note };
+  }
+
+  /**
+   * New Game's row: Start here. The first empty slot's is the pane's one primary button (`firstEmpty`, where Enter in
+   * the seed field starts too); with every slot full there is none, as each would overwrite something.
+   */
+  private newRow(s: SlotState, slot: number, firstEmpty: number | null): SlotRow {
+    const lead = slot === (firstEmpty ?? 1);
+    const start = this.overwriteButton(START_HERE, overwriteNeedsConfirm(s), () => this.a.newGame(slot, this.seed.value), slot === firstEmpty ? 'menu-button menu-primary' : 'menu-button');
+    return { ...this.slotRow(s, slot, s === null ? 'menu-slot empty' : 'menu-slot', [start.b]), lead: lead ? start.b : null, disarm: start.disarm };
+  }
+
+  /** Load Game's row: Continue where the slot holds a run (the recent one's is the pane's primary button), and Import. */
+  private loadRow(s: SlotState, slot: number, recent: number | null): SlotRow {
+    const load = this.overwriteButton('Import', overwriteNeedsConfirm(s), () => this.chooseFile(slot), 'menu-button');
+    const go = resumable(s) ? button(this.doc, 'Continue', () => this.a.continueGame(slot), slot === recent ? 'menu-button menu-primary' : 'menu-button') : null;
+    const className = slot === recent ? 'menu-slot recent' : s === null ? 'menu-slot empty' : 'menu-slot';
+    const lead = slot === (recent ?? 1) ? (go ?? load.b) : null;
+    return { ...this.slotRow(s, slot, className, go ? [go, load.b] : [load.b]), lead, disarm: load.disarm };
   }
 
   /**
@@ -473,6 +588,32 @@ export class TitleScreen extends Layer {
     return { b, disarm };
   }
 
+  /**
+   * The keyboard on the title, while nothing is up over it: Escape goes back from a pane, and the up and down arrows
+   * walk the buttons of the pane showing (from none focused, to its first or last). Typing in the seed field is left alone.
+   */
+  private onKey(e: KeyboardEvent): void {
+    if (!this.isOpen || e.defaultPrevented || this.covered()) return;
+    if (e.key === 'Escape') {
+      if (this.pane === 'main') return;
+      e.preventDefault();
+      return this.showPane('main', true);
+    }
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+    if (step === 0 || this.doc.activeElement === this.seed) return;
+    const within = this.pane === 'main' ? this.menu : this.pane === 'new' ? this.newPane : this.loadPane;
+    const stops = [...within.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    if (stops.length === 0) return;
+    e.preventDefault();
+    const at = stops.indexOf(this.doc.activeElement as HTMLButtonElement);
+    stops[at < 0 ? (step > 0 ? 0 : stops.length - 1) : (at + step + stops.length) % stops.length].focus();
+  }
+
+  /** Whether another menu layer is up over the title (Settings, the report, a start's card): the keys are theirs then. */
+  private covered(): boolean {
+    return [...(this.root.parentElement?.children ?? [])].some((layer) => layer !== this.root && layer.classList.contains('menu') && !(layer as HTMLElement).hidden);
+  }
+
   /** Import: the picker opens for `slot`, inside the tap's gesture. */
   private chooseFile(slot: number): void {
     this.importing = slot;
@@ -491,15 +632,17 @@ export class TitleScreen extends Layer {
         if (!this.isOpen || this.importing !== slot) return; // the title went, or another Import began, while it read
         this.importing = 0;
         const refused = this.a.importFile(slot, text);
-        if (refused) this.note(slot, refused);
-        else this.showSlots();
+        if (refused) return this.note(slot, refused);
+        // The slot holds the imported run now: the rows are drawn again, still on Load Game, with its Continue to press.
+        this.showSlots();
+        this.showPane('load', true);
       },
       () => this.note(slot, IMPORT_REFUSED),
     );
   }
 
   private note(slot: number, text: string): void {
-    const row = this.rows[slot - 1];
+    const row = this.loadRows[slot - 1];
     if (!row) return;
     row.note.textContent = text;
     row.note.hidden = false;
@@ -702,6 +845,16 @@ export class SettingsPanel extends Layer {
     const trailRow = el(doc, 'label', 'menu-setting', 'Guide trail');
     trailRow.append(trail);
     panes.game.append(trailRow);
+    // Third person (the default view); off is the first-person camera.
+    const third = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });
+    this.sync.push(() => (third.checked = settings.view === 'third'));
+    third.addEventListener('change', () => {
+      settings.view = third.checked ? 'third' : 'first';
+      onChange(settings);
+    });
+    const thirdRow = el(doc, 'label', 'menu-setting', 'Third person');
+    thirdRow.append(third);
+    panes.game.append(thirdRow);
     slider(panes.sound, 'Master volume', 0, 1, 0.05, () => settings.volume, (v) => (settings.volume = v), (v) => `${Math.round(v * 100)}%`);
     // The music: a checkbox like Invert Y, then its own volume, which is disabled while the music is off.
     const music = Object.assign(el(doc, 'input', 'menu-check'), { type: 'checkbox' });

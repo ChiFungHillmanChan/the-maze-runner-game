@@ -10,6 +10,7 @@ import {
 } from '../people/breakRules';
 import { npcDef, type NpcId } from '../people/cast';
 import { coverOf } from '../people/cover';
+import { ownPace } from '../people/gait';
 import { isAlive } from '../people/lives';
 import type { Spot } from '../people/places';
 import type { NpcPose } from '../people/routine';
@@ -409,7 +410,7 @@ export class BreakSystem implements RunSystem {
   private ask(holder: NpcId, t: Target): void {
     const sim = this.host.crowd.sim.poses.find((p) => p.id === holder) ?? this.host.crowd.poses.find((p) => p.id === holder);
     const from = sim ? { x: sim.x, z: sim.z } : { x: t.spot.x, z: t.spot.z };
-    const walk = Math.hypot(t.spot.x - from.x, t.spot.z - from.z) / CONFIG.PEOPLE.walk;
+    const walk = Math.hypot(t.spot.x - from.x, t.spot.z - from.z) / ownPace(npcDef(holder)); // at their own pace (people/gait)
     const pose: StagePose = { id: holder, x: from.x, z: from.z, yaw: sim?.yaw ?? t.spot.yaw, motion: 'walk' };
     this.jobs.push({ holder, target: t, from, walk, t: 0, knock: walk, done: false, free: Infinity, pose });
     if (isAxeHolder(holder)) this.host.notify(`${nameOf(holder)}: ${ASK_LINES[holder]}`);

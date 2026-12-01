@@ -24,6 +24,11 @@ export interface InputFrame extends MoveInput {
    * a shot while the gun is up at the exit. Input.poll always sets it; a frame made by hand may leave it out, as no press.
    */
   fire?: boolean;
+  /**
+   * The right mouse button held, only while the pointer is locked: in third person, the camera orbits round you and you
+   * stand still (Game). Input.poll sets it only while held, so a frame made by hand may leave it out, as not held.
+   */
+  orbitHeld?: boolean;
 }
 
 const EDGE_KEYS = ['KeyE', 'KeyF', 'Tab', 'KeyJ', 'Escape', 'KeyM', 'KeyC'] as const;
@@ -34,7 +39,7 @@ const clamp1 = (v: number): number => Math.max(-1, Math.min(1, v));
 
 /** The keys' frame with the touch controls' added: walking summed and held to ±1, look travel summed, presses ORed. */
 export function withTouch(keys: InputFrame, t: TouchFrame): InputFrame {
-  return {
+  const frame: InputFrame = {
     forward: clamp1(keys.forward + t.forward),
     strafe: clamp1(keys.strafe + t.strafe),
     sprint: keys.sprint || t.sprint,
@@ -50,12 +55,15 @@ export function withTouch(keys: InputFrame, t: TouchFrame): InputFrame {
     skipHeld: (keys.skipHeld ?? false) || t.skipHeld,
     fire: (keys.fire ?? false) || t.fire,
   };
+  if (keys.orbitHeld) frame.orbitHeld = true; // the glass has no right button: the mouse's alone
+  return frame;
 }
 
 /**
  * Keyboard, mouse and pointer lock, read once per frame with poll(), plus the touch controls when given them. Movement
  * keys work with or without pointer lock; mouse look only counts while the element holds the lock, and never while a
- * scene is filmed.
+ * scene is filmed. The right button is the third-person orbit while the lock is held, and the browser's context menu
+ * is kept off the game then; unlocked (a menu, touch mode), a right click is the page's as ever.
  */
 export class Input {
   locked = false;
@@ -70,6 +78,8 @@ export class Input {
   private dy = 0;
   /** The left button pressed under the lock since the last poll. */
   private fired = false;
+  /** The right button went down while locked and has not come up, nor the lock gone, nor the window blurred. */
+  private orbit = false;
 
   constructor(
     private readonly element: HTMLElement,
@@ -80,6 +90,8 @@ export class Input {
     doc.addEventListener('keyup', this.onKeyUp);
     doc.addEventListener('mousemove', this.onMouseMove);
     doc.addEventListener('mousedown', this.onMouseDown);
+    doc.addEventListener('mouseup', this.onMouseUp);
+    doc.addEventListener('contextmenu', this.onContextMenu);
     doc.addEventListener('pointerlockchange', this.onLockChange);
     doc.defaultView?.addEventListener('blur', this.onBlur);
   }
@@ -130,6 +142,7 @@ export class Input {
       skipHeld: k.has('Space') || k.has('Escape'),
       fire: this.fired,
     };
+    if (this.orbit) frame.orbitHeld = true;
     this.dx = this.dy = 0;
     this.fired = false;
     this.pressed.clear();
@@ -141,6 +154,8 @@ export class Input {
     this.doc.removeEventListener('keyup', this.onKeyUp);
     this.doc.removeEventListener('mousemove', this.onMouseMove);
     this.doc.removeEventListener('mousedown', this.onMouseDown);
+    this.doc.removeEventListener('mouseup', this.onMouseUp);
+    this.doc.removeEventListener('contextmenu', this.onContextMenu);
     this.doc.removeEventListener('pointerlockchange', this.onLockChange);
     this.doc.defaultView?.removeEventListener('blur', this.onBlur);
   }
@@ -164,21 +179,37 @@ export class Input {
     this.dy += e.movementY;
   };
 
-  /** The left button under the lock is a shot (the gun at the exit); the click that takes the lock is not, as it is not yet held. */
+  /**
+   * Under the lock, the left button is a shot (the gun at the exit), and the right is the orbit until it comes up
+   * (third person). The click that takes the lock is not a shot, as it is not yet held. Any other button is neither.
+   */
   private readonly onMouseDown = (e: MouseEvent): void => {
     if (e.button === 0 && this.locked && !this.filming) this.fired = true;
+    if (e.button === 2 && this.locked) this.orbit = true;
   };
 
+  private readonly onMouseUp = (e: MouseEvent): void => {
+    if (e.button === 2) this.orbit = false;
+  };
+
+  /** In play the right button is the orbit, never the browser's menu; unlocked, a right click is the page's. */
+  private readonly onContextMenu = (e: Event): void => {
+    if (this.locked) e.preventDefault();
+  };
+
+  /** The lock gone (Esc), no button-up may ever come: the orbit lets go with it, and a shot not yet polled is dropped. */
   private readonly onLockChange = (): void => {
     this.locked = this.doc.pointerLockElement === this.element;
     if (!this.locked) {
       this.dx = this.dy = 0;
       this.fired = false;
+      this.orbit = false;
     }
   };
 
-  /** Keys released while the window is unfocused never send keyup; drop them so nothing sticks. */
+  /** Keys and the right button released while the window is unfocused never send keyup or mouseup; drop them so nothing sticks. */
   private readonly onBlur = (): void => {
     this.held.clear();
+    this.orbit = false;
   };
 }

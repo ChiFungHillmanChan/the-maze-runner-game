@@ -12,6 +12,7 @@ import { newPlayer } from '../../src/game/player';
 import type { StepFrame } from '../../src/game/system';
 import { BASE_BREAKABLES, breakable, burntFlag, lookOf, setBroken, type Breakable } from '../../src/people/breakables';
 import { npcDef, type NpcId } from '../../src/people/cast';
+import { ownPace } from '../../src/people/gait';
 import type { NpcPose } from '../../src/people/routine';
 import { livePeople, newPeople, type PeopleState } from '../../src/people/state';
 import { BreakablesView } from '../../src/render/breakables';
@@ -33,7 +34,7 @@ const keys = (o: Partial<InputFrame> = {}): InputFrame => ({
   pause: false, pen: false, ...o,
 });
 const pose = (id: NpcId, x: number, z: number, o: Partial<NpcPose> = {}): NpcPose =>
-  ({ id, x, z, yaw: 0, gait: 'still', activity: 'work', place: npcDef(id).work, onStage: true, ...o });
+  ({ id, x, z, yaw: 0, gait: 'still', speed: 0, activity: 'work', place: npcDef(id).work, onStage: true, ...o });
 /** Everyone's trust in the rig's people at the start: mid-way, so a loss shows (some start at 0, the floor). */
 const MID = 50;
 const start = (_id: NpcId): number => MID;
@@ -263,7 +264,7 @@ describe('the axe', () => {
     r.frame(true);
     expect(r.toasts).toEqual(['Bram: Stand back.']);
     expect(r.lastStage()).toMatchObject([{ id: 'bram', motion: 'walk' }]);
-    const walk = 6 / 2; // 6 m at PEOPLE.walk
+    const walk = 6 / ownPace(npcDef('bram')); // 6 m at Bram's own pace (people/gait)
     r.frames(Math.round(walk / DT));
     const chop = r.lastStage()![0];
     expect(chop).toMatchObject({ id: 'bram', motion: 'chop' });

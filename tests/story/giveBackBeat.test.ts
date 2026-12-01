@@ -23,7 +23,7 @@ const bookOf = (upTo: number): EndingsBook =>
   Object.fromEntries(ENDINGS.filter((e) => e.n <= upTo).map((e) => [e.n as EndingNo, { firstDay: 3, times: 1 }])) as EndingsBook;
 
 const pose = (over: Partial<NpcPose> = {}): NpcPose =>
-  ({ id: 'hollis', x: hollisAt.x, z: hollisAt.z, yaw: 0, gait: 'still', activity: 'idle', place: 'campfire', onStage: true, ...over });
+  ({ id: 'hollis', x: hollisAt.x, z: hollisAt.z, yaw: 0, gait: 'still', speed: 0, activity: 'idle', place: 'campfire', onStage: true, ...over });
 
 interface Out {
   cues: StoryCue[];

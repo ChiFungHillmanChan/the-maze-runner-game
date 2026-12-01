@@ -37,7 +37,7 @@ const CHEST = 1.2;
 
 const pose = (id: NpcId, i: number): NpcPose => {
   const s = placeSpot('campfire', i);
-  return { id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', activity: 'idle', place: 'campfire', onStage: true };
+  return { id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', speed: 0, activity: 'idle', place: 'campfire', onStage: true };
 };
 
 interface Rig {

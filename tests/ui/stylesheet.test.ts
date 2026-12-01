@@ -29,7 +29,7 @@ test("the cutscene player's scene rules sit at the top level, at every screen si
     expect(heads.length, `a rule for ${selector}`).toBeGreaterThan(0);
     for (const at of heads) expect(enclosingBlock(STYLES, depth, at), `${selector} at the top level`).toBeNull();
   }
-  // The rule that takes the crosshair away in a scene (with the rest of the HUD, BS-2), whatever its exact selector.
+  // The rule that takes the crosshair away in a scene (with the rest of the HUD, BS-2 and R24), whatever its exact selector.
   const crosshair = [...STYLES.matchAll(/^\.game-ui:has\(> \.cutscene[^\n]*\.crosshair[^\n]* \{/gm)];
   expect(crosshair).toHaveLength(1);
   expect(enclosingBlock(STYLES, depth, crosshair[0].index), 'the crosshair rule at the top level').toBeNull();
@@ -57,21 +57,25 @@ test("the crosshair goes only while a scene plays, not under a play-time say lin
   expect(STYLES.slice(heads[0], STYLES.indexOf('}', heads[0]))).toMatch(/display: none/);
 });
 
-test("while a scene films the whole HUD is put away, so nothing of play lies on the film; a say line in play keeps it (BS-2)", () => {
-  // The HUD's parts and the overlay are all the run UI's own children (Hud, GunHud and CutsceneOverlay build into
-  // GameUi's root: hud.test.ts holds each of the HUD's against this list). Only a scene's frame sets `filming`
-  // (cutscene.test.ts), and the overlay hides when the scene is over: every part is back as it was.
+test('while a scene films the whole HUD is put away, in either view, so nothing of play lies on the film; a say line in play keeps it (BS-2, R24)', () => {
+  // The HUD's parts and the overlay are all the run UI's own children (Hud, GunHud, MiniMap, TaskHud and CutsceneOverlay
+  // build into GameUi's root: hud.test.ts holds each of the HUD's against this list). Only a scene's frame sets
+  // `filming` (cutscene.test.ts), and the overlay hides when the scene is over: every part is back as it was.
   const away = filmedAway();
-  // The clock chip, the Today card, the pin, the chips and the task panel; the pages count and the mini map; the story's
-  // meter (the lantern's Oil, below) and the Use prompt; the stamina bar and the chips over it; the compass; the toast;
-  // the crosshair and the gun's ring, count and label.
+  // The crosshair and the gun's ring, count and label; the compass; the clock chip, the Today card, the pin, the duty
+  // chip and the task panel; the pages count and the mini map; the story's meter (the lantern's Oil, below) and the Use
+  // prompt; the hide meter, the crouch chip, the stamina bar and the items chip; the toast.
   expect([...away].sort()).toEqual(['crosshair', 'gun-hud', 'hud-bottom', 'hud-compass', 'hud-prompt-group', 'hud-stack-tl', 'hud-stack-tr', 'toast']);
-  // One rule, at every size, not only a phone's.
-  const heads = ruleHeads(STYLES, `.game-ui:has(> .cutscene.filming:not([hidden])) > :is(${away.map((c) => `.${c}`).join(', ')})`);
+  // One rule, its head exactly this, at every size, not only a phone's.
+  const head = `.game-ui:has(> .cutscene.filming:not([hidden])) > :is(${away.map((c) => `.${c}`).join(', ')})`;
+  expect(head).toBe('.game-ui:has(> .cutscene.filming:not([hidden])) > :is(.crosshair, .gun-hud, .hud-compass, .hud-stack-tl, .hud-stack-tr, .hud-prompt-group, .hud-bottom, .toast)');
+  const heads = ruleHeads(STYLES, head);
   expect(heads).toHaveLength(1);
   expect(enclosingBlock(STYLES, depth, heads[0])).toBeNull();
   // The scene's own stay: its overlay (the bars, the lines, the skip hint) and the touch layer, which shows Skip alone.
-  for (const kept of ['cutscene', 'touch', 'cutscene-skip']) expect(away).not.toContain(kept);
+  for (const kept of ['cutscene', 'touch', 'cutscene-skip', 'cutscene-handback', 'name-tags']) expect(away).not.toContain(kept);
   // Not the looser `.cutscene:not([hidden])`: a line said in play must not take the HUD away.
-  expect(STYLES).not.toMatch(/\.game-ui:has\(> \.cutscene:not\(\[hidden\]\)\)/);
+  expect(STYLES).not.toMatch(/\.cutscene:not\(\[hidden\]\)\) >/);
+  // No other rule takes a HUD part away on `filming`: this one says it all.
+  expect([...STYLES.matchAll(/\.cutscene\.filming/g)]).toHaveLength(1);
 });

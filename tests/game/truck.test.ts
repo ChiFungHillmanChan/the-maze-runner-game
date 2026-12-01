@@ -35,7 +35,7 @@ const keys = (o: Partial<InputFrame> = {}): InputFrame => ({
   pause: false, pen: false, ...o,
 });
 const pose = (id: NpcId, x: number, z: number, o: Partial<NpcPose> = {}): NpcPose =>
-  ({ id, x, z, yaw: 0, gait: 'still', activity: 'work', place: npcDef(id).work, onStage: true, ...o });
+  ({ id, x, z, yaw: 0, gait: 'still', speed: 0, activity: 'work', place: npcDef(id).work, onStage: true, ...o });
 /** Lio here: on stage, at work, by the truck. */
 const LIO_HERE = (): NpcPose => pose('lio', -30, 40);
 const near = (a: { x: number; z: number }, x: number, z: number, digits = 6): void => {

@@ -1,6 +1,6 @@
 # The Maze of Forgotten Names
 
-An original first-person maze game that runs in the browser. A huge living maze has swallowed you. You wake on your back in one of its corridors, with no name and no memory, and the people of the base find you and bring you in: a walled clearing in the middle of the maze, where seventeen people already live. None of them remembers how they got there either. By day you work beside them, help them remember who they were, and explore. At dusk the base gates close, the walls grind along their rails into new routes, and the Husks come out of their burrows to hunt.
+An original maze game that runs in the browser, seen from behind and above your own body (third person, the standard view) or through your eyes (first person). A huge living maze has swallowed you. You wake on your back in one of its corridors, with no name and no memory, and the people of the base find you and bring you in: a walled clearing in the middle of the maze, where seventeen people already live. None of them remembers how they got there either. By day you work beside them, help them remember who they were, and explore. At dusk the base gates close, the walls grind along their rails into new routes, and the Husks come out of their burrows to hunt.
 
 With you and the two who come later, there are twenty people in the maze. Twenty Husks hunt in it, one for each of them, and the wayfinders keep a gun with twenty bullets locked in a box. How those bullets are spent decides how the story ends. There are twenty endings to find, and each one gives up one of the maze's secrets.
 
@@ -38,7 +38,7 @@ Seventeen people live in the base when you arrive, the last of them Hollis, the 
 - **Talking.** Walk up to someone and press E (or Use). They say a few lines, and you pick one of two to four replies. Time stands still while you talk, and you can walk away with nothing said. What they say depends on how far they trust you, the day, and what you have done for them. Everyone has a first meeting, lines for each level of trust, a personal story of their own, and everyday things to say that change with the days. Not everyone wants to talk.
 - **Trust.** It grows when you talk (once a day), work their job beside them, bring them a meal, and help with their story. It falls when they catch you spying on them, or when you break something of theirs. Enough trust earns a promise from some people. Six keep theirs: Tamsin passes on kitchen gossip when you have cooked beside her, Ewan sharpens your tools so every job takes fewer strokes, Bram shows you the day's resin tree, Mara shows you how she runs her zone, Ivo shows you a trick or two for out in the maze, and Pell shares her forecast, the moves for the nights ahead, once the story brings it (see [The map's stages](#the-maps-stages)). The others, such as Juno's remedy, are promises so far.
 - **Memories.** Everyone but you has lost something of theirs out in the maze: a whistle, a helmet, a compass. Once you have made your first run and someone knows you, they ask you to look for theirs, and a mission card says what it is and which landmark it lies near. Bring it back and they remember what they did outside, and can do it again: Lio can drive, Kit can climb, Fen can read tracks, and Bram's and Cass's axes break wooden gates and fences. They trust you more for it, too.
-- **Duties.** Until you become a wayfinder, the duty board names your job each morning: farming or woodcutting with Bram, cooking, healing, building, or herding the goats. A duty is a few short, hands-on tasks, each one to three minutes long, shown on a task panel: hold to pick a crop or chop a trunk, press in time to dig or hammer, carry seed, water, logs and herbs from one place to another. Work near the person whose job it is and they come to trust you. The fields grow over the days: till a bed, sow it, water it, and after three watered dawns it is ready to pick. Some days someone gets hurt at work and lies at the healer's until a bandage gets them up.
+- **Duties.** Until you become a wayfinder, the duty board names your job each morning: farming or woodcutting with Bram, cooking, healing, building, or herding the goats. A duty is a few short, hands-on tasks, each one to three minutes long, shown on a task panel: hold E (the Use button on touch) to pick a crop or chop a trunk, and keep it held to go on until the picking or chopping is done; press in time to dig or hammer; carry seed, water, logs and herbs from one place to another. Work near the person whose job it is and they come to trust you. The fields grow over the days: till a bed, sow it, water it, and after three watered dawns it is ready to pick. Some days someone gets hurt at work and lies at the healer's until a bandage gets them up.
 - **The Today card** says what to do now. For Earn your place it points at the nearest person you have not yet worked beside, and says what their work is. When the day asks nothing more, it lists what there is to do: a meal that is on, someone hurt at the healer's, the people you have not talked to today, the fire at dusk, sleep at night. Work cut off by nightfall can be done again the next day.
 - **Meals.** Cooking at the cookhouse turns crops into meals. Eat at the serving table at breakfast or supper, once a day, and tomorrow your sprint lasts half as long again. Or take a bowl and give it to someone.
 - **Crouching.** Press C (or Crouch) to crouch. You move slowly and quietly, a Husk behind you senses you only up close, and in the base the crops, fences and trees hide you from people.
@@ -100,6 +100,7 @@ The story has four chapters: Waking, Remembering, The exit and The bullets. Ever
 
 ## How to play
 
+- **Pick who you are.** A New Game starts with one card: Man or Woman, and Third person or First person. Third person is the standard view: the camera sits behind and above you, and walls pull it in. You can switch the view any time in Settings → Game. Continuing a save from before the pick asks for the body once.
 - **Explore by day.** Once you carry a wayfinder's map, your journal's map sketches every cell you have seen, with the wayfinders' chart laid over it. Zoom out to see the whole maze. Pages give hints toward the next page and, later, toward the way out.
 - **Get back before dark, or hide.** You can stay out at night and hide behind the vines set into the walls, but you can only hold your breath for 12 seconds at a time. A Husk that sees you slip back in drags you out.
 - **Vaults.** Two vaults, dead ends behind doors, each hold a page. Each one opens only on certain nights, so going in means staying out after dark.
@@ -141,11 +142,23 @@ The book lists all twenty. An ending you have found shows its name, its kind, th
 
 The game contains violence, including people being shot. It also deals with suicide, which is never shown on screen. A notice says so before the title screen, the first time the game is opened in a browser, and Content notice at the foot of the title screen shows it again.
 
+## The title screen
+
+The game opens on its main menu, over a short silent video of the game itself: the maze, the people and the night. The three pictures in the corner jump to each scene. With reduced motion or data saver on, the menu shows still pictures instead, and the video waits while the game tests your graphics.
+
+- **Continue** goes back to your furthest run. It is there only when there is a run to continue.
+- **New Game** asks which of the three slots to start in, and takes a seed if you want one particular maze.
+- **Load Game** continues the run in any slot, or imports a save file.
+- **Settings** opens the same settings as the pause menu.
+- **Report a Problem** takes what you write, adds a few facts (the build, your graphics, screen, controls, latest run and browser) and opens it as a new issue on the game's GitHub page, or copies it for you to send another way. Nothing is sent until you press one of those, and a GitHub issue is public.
+
+The up and down arrows walk the menu, Enter picks, and Escape goes back.
+
 ## Saving
 
 There are three save slots. A New Game saves its start in the slot you pick, and the game saves again at every dawn. A save keeps the people too: how far each one trusts you, what you have done, the stores and the fields, and it keeps the story: your name and which missions are done. Continue picks up from that slot's last save, and a death, or any ending that goes on from the dawn before, reloads it. New Game or Import over a filled slot needs a second tap, so a long game is never replaced by accident. A slot whose save can't be read says so, and is never emptied on its own: it too needs the second tap.
 
-Export save, in the pause menu, downloads the run as a file, and Import on the title screen brings it back, so a browser clearing its storage can't wipe a long game. If the browser refuses to save (a private window, or full storage), the game says so once, so you can export the run instead. An ending at the exit keeps the slot, so you can try the exit again. An ending that ends the run empties it. The endings book is not in any slot (see [The endings book](#the-endings-book)). A save or export from before the people came still loads at its own day, with everyone's trust, the stores and the fields as they are at the start of a new game. A save keeps your pass on the wayfinder trial, your best time and your forecast; the wayfinders' chart is worked out again from the seed and the days, never stored. A save from before the wayfinders still loads, with no map until you pass the trial. A save from before the game took its new name loads too: an Ivo lost in it comes home alive and hurt, and a newcomer already due is in the base. Saves from before the bigger maze can't be continued.
+Export save, in the pause menu, downloads the run as a file, and Import, under Load Game on the title screen, brings it back, so a browser clearing its storage can't wipe a long game. If the browser refuses to save (a private window, or full storage), the game says so once, so you can export the run instead. An ending at the exit keeps the slot, so you can try the exit again. An ending that ends the run empties it. The endings book is not in any slot (see [The endings book](#the-endings-book)). A save or export from before the people came still loads at its own day, with everyone's trust, the stores and the fields as they are at the start of a new game. A save keeps your pass on the wayfinder trial, your best time and your forecast; the wayfinders' chart is worked out again from the seed and the days, never stored. A save from before the wayfinders still loads, with no map until you pass the trial. A save from before the game took its new name loads too: an Ivo lost in it comes home alive and hurt, and a newcomer already due is in the base. Saves from before the bigger maze can't be continued.
 
 ## Controls
 
@@ -153,6 +166,7 @@ Export save, in the pause menu, downloads the run as a file, and Import on the t
 |---|---|---|
 | Click | Tap | Start, or resume after a pause |
 | Mouse | Drag on the right half | Look around |
+| Right mouse (hold) | none | In third person, stop and look round at yourself. Let go and the camera comes back behind you |
 | W A S D | Thumb on the left half | Move |
 | Shift (hold) | Push the stick to the edge | Sprint while the stamina bar lasts. Shift also stands you up from a crouch. On touch a crouched player stays crouched at full tilt, and only Stand stands you up |
 | C | Crouch (then Stand) | Crouch or stand up |
@@ -179,7 +193,7 @@ Export save, in the pause menu, downloads the run as a file, and Import on the t
 | W and S, A and D (in the truck) | Thumb on the left half | Drive the truck, once Lio has taught you: forward and brake or reverse, and steer left and right. E (Use) gets you out |
 | W or S, with the mouse (as Lio drives) | Both thumbs | Tell Lio to go, or to back up: hold W or S, or push the left thumb forward or pull it back. He steers the way you look, so turn your view to turn the truck |
 
-Settings lists the everyday controls in tables grouped by what you are doing (moving, talking, working, the journal and map, missions, the night), and a table each for the map pen, the exit panel, the truck, the box's keypad and the gun. It also has look sensitivity, invert Y, the guide trail, the master and music volume, and Graphics: Auto, or Low, Medium, High or Ultra, or your own choice of each setting. The first time it starts, the game tests your computer and picks one for you.
+Settings lists the everyday controls in tables grouped by what you are doing (moving, talking, working, the journal and map, missions, the night), and a table each for the map pen, the exit panel, the truck, the box's keypad and the gun. It also has the view (Third person, on by default; off is first person), look sensitivity, invert Y, the guide trail, the master and music volume, and Graphics: Auto, or Low, Medium, High or Ultra, or your own choice of each setting. The first time it starts, the game tests your computer and picks one for you. The gun, Kit's climb and the truck's seat are always seen through your eyes or from behind the truck, whichever view you picked.
 
 ## Run it yourself
 
@@ -231,7 +245,7 @@ The rules that can be tested without a browser are covered by `npm test`. On Hig
 
 Some checks need a person and a real device. These are still open:
 
-- **Low graphics on a phone.** Run `npm run dev:lan` and open the Network address on a recent phone with `?debug=1`. Set Settings → Graphics → Low and start a New Game. At breakfast (t 30 on the debug overlay, in the first minute of day 1), face the crowd at the cookhouse: the overlay should hold a steady 30 fps.
+- **Low graphics on a phone.** Run `npm run dev:lan` and open the Network address on a recent phone with `?debug=1`. Set Settings → Graphics → Low and start a New Game. At breakfast (t 68 on the debug overlay, a minute into day 1), face the crowd at the cookhouse: the overlay should hold a steady 30 fps.
 - **Touch on a real phone or iPad.** Crouch and stand again with the Crouch button; talk to someone and tap the replies; leave a talk with the talk panel's ×; work a duty step you hold (picking a crop) and one you tap to the beat (digging a bed).
 - **Low graphics at night in the maze, on a phone.** With the same setup (`npm run dev:lan`, `?debug=1`, Graphics set to Low), be out in the maze at nightfall with a lock in view (the board and the journal's Schedule tab say which night raises one, and where). The overlay should hold a steady 30 fps. Debug keys need a keyboard, so on a phone just play to that night.
 - **The wayfinder trial, the board and the mini map on touch.** On a real phone or iPad, run Mara's course with the thumbs (push the stick to the edge to sprint, and save some for the wall). Read the Chart House board and tap its sheet to put it away. Then tap the mini map and check that it opens the journal on the map, and that the mini map overlaps nothing in the corner.
@@ -264,6 +278,8 @@ Some checks need a person and a real device. These are still open:
 The Maze of Forgotten Names, in Chinese 《忘名迷宮》, is named for what the maze does: it eats memories, and the people inside it lose their names.
 
 The Maze of Forgotten Names is an original game. Its world, names and creatures are its own. It is not affiliated with, or endorsed by, the *Maze Runner* books or films.
+
+The game was first called Shiftwall. Its saves, its storage keys and the names in its code still carry that word, so a save made under the old name loads as before.
 
 ## Credits
 

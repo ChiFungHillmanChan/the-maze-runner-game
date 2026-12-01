@@ -318,3 +318,92 @@ describe('Input', () => {
     expect(input.poll().fire).toBe(false);
   });
 });
+
+describe('the right button (the third-person orbit)', () => {
+  const button = (type: 'mousedown' | 'mouseup', which: number, on: EventTarget = doc) => {
+    const e = Object.assign(new Event(type, { cancelable: true }), { button: which });
+    on.dispatchEvent(e);
+    return e;
+  };
+  const menu = (on: EventTarget = doc) => {
+    const e = new Event('contextmenu', { cancelable: true });
+    on.dispatchEvent(e);
+    return e;
+  };
+  const orbit = (i: Input = input): boolean => i.poll().orbitHeld ?? false;
+
+  test('right held while locked sets orbitHeld until it is released, the window blurs or the lock goes', () => {
+    setLock(true);
+    expect(orbit()).toBe(false);
+    button('mousedown', 2);
+    expect(orbit()).toBe(true);
+    expect(orbit()).toBe(true); // held, not a press: every poll while it is down
+    input.flush(); // a pause forgets presses, not a button still held
+    expect(orbit()).toBe(true);
+    button('mouseup', 2);
+    expect(orbit()).toBe(false);
+    // The lock goes (Esc): no mouseup ever comes, so it lets go itself, and stays let go when the lock is back.
+    button('mousedown', 2);
+    setLock(false);
+    expect(orbit()).toBe(false);
+    setLock(true);
+    expect(orbit()).toBe(false);
+    // The window blurs (Cmd+Tab with it down): the same.
+    const win = new EventTarget();
+    const d = Object.assign(new EventTarget(), { pointerLockElement: el, defaultView: win });
+    const i = new Input(el as unknown as HTMLElement, d as unknown as Document);
+    d.dispatchEvent(new Event('pointerlockchange'));
+    button('mousedown', 2, d);
+    expect(orbit(i)).toBe(true);
+    win.dispatchEvent(new Event('blur'));
+    expect(orbit(i)).toBe(false);
+    i.dispose();
+    // A touch source's frame carries it through.
+    const t = { engaged: true, poll: () => still };
+    const touched = new Input(el as unknown as HTMLElement, doc as unknown as Document, t);
+    setLock(true); // touch mode off on a desktop with a touch screen: the lock is the mouse's
+    button('mousedown', 2);
+    expect(orbit(touched)).toBe(true);
+    touched.dispose();
+  });
+
+  test('right pressed while not locked never orbits (touch mode, menus), and the left button never does', () => {
+    button('mousedown', 2); // a menu is up, or touch mode: no lock
+    expect(orbit()).toBe(false);
+    setLock(true);
+    expect(orbit()).toBe(false); // the press before the lock does not count once it comes
+    button('mouseup', 2);
+    button('mousedown', 0); // the left button
+    button('mousedown', 1); // the wheel
+    expect(orbit()).toBe(false);
+    const t = { engaged: true, poll: () => still }; // touch mode: the glass has no right button, and no lock
+    const touched = new Input(el as unknown as HTMLElement, doc as unknown as Document, t);
+    setLock(false);
+    button('mousedown', 2);
+    expect(orbit(touched)).toBe(false);
+    touched.dispose();
+  });
+
+  test('the context menu is suppressed while locked and left alone otherwise', () => {
+    setLock(true);
+    expect(menu().defaultPrevented).toBe(true);
+    setLock(false); // the pause menu, settings: the page's own right click
+    expect(menu().defaultPrevented).toBe(false);
+  });
+
+  test('dispose removes the button and context-menu listeners', () => {
+    const d = Object.assign(new EventTarget(), { pointerLockElement: null });
+    const add = vi.spyOn(d, 'addEventListener'), remove = vi.spyOn(d, 'removeEventListener');
+    new Input(el as unknown as HTMLElement, d as unknown as Document).dispose();
+    for (const type of ['mousedown', 'mouseup', 'contextmenu']) {
+      const added = add.mock.calls.find((c) => c[0] === type);
+      expect(added, type).toBeDefined();
+      expect(remove.mock.calls, type).toContainEqual(added);
+    }
+    setLock(true);
+    input.dispose();
+    expect(menu().defaultPrevented).toBe(false);
+    button('mousedown', 2);
+    expect(orbit()).toBe(false);
+  });
+});

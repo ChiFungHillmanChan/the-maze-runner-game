@@ -56,7 +56,7 @@ const scene = (id: SceneId, over: Partial<Scene> = {}): Scene => {
 const FRAME = 1 / 60;
 
 /** A player on fakes: the overlay, the people's stage, the sounds and the cage record what they are given. */
-function rig() {
+function rig(opening?: () => boolean) {
   const kit = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(VIEW_FOV, 1.6, 0.1, 100) };
   const shown: OverlayFrame[] = [];
   const overlay = { hidden: 0, show: (f: OverlayFrame) => void shown.push(f), hide: () => void overlay.hidden++ };
@@ -84,7 +84,7 @@ function rig() {
   const fades: number[] = []; // the hand-back's black over the world, as set each frame
   const cut = new CutscenePlayer({
     kit, overlay, people, audio, cage, anchors, player, input: () => ({ skipHeld: held.skip }), gate: () => gate, name: () => name.now,
-    fade: (level) => void fades.push(level),
+    fade: (level) => void fades.push(level), opening,
   });
   const done: [SceneId, boolean][] = [];
   cut.onDone = (id, skipped) => void done.push([id, skipped]);
@@ -101,6 +101,156 @@ function rig() {
   };
   return { kit, shown, overlay, staged, audio, cage, player, held, gate, npcs, anchors, name, cut, done, frame, run, fades };
 }
+
+test('before the scene a run opens on, each frame is drawn black as a scene\'s own fade at 1, never the blackout a scene waits for; the black ends as a scene starts, or once the run no longer opens on one (R15)', () => {
+  const BLACK: OverlayFrame = { letterbox: 0, line: null, fade: 1, flash: 0, card: null, skip: 0, live: null, filming: false };
+  const due = { now: true };
+  const a = rig(() => due.now);
+  expect(a.cut.openingBlack).toBe(true); // asked afresh: true before any frame has drawn it (R17)
+  for (let i = 0; i < 3; i++) a.frame();
+  expect(a.cut.openingBlack).toBe(true);
+  expect(a.shown).toEqual([BLACK, BLACK, BLACK]);
+  expect(a.overlay.hidden).toBe(0);
+  a.cut.play({ id: 'nameFlash' }); // nothing in its way: it starts under the black, and draws its own frames
+  a.frame();
+  expect(a.cut.playingId).toBe('nameFlash');
+  expect(a.shown.at(-1)!.filming).toBe(true);
+  expect(a.cut.openingBlack).toBe(false); // a scene has started: never again, though the host still says yes
+  while (a.cut.filming()) a.frame();
+  const after = a.shown.length;
+  for (let i = 0; i < 5; i++) a.frame();
+  expect(a.shown.length).toBe(after); // the black was the first scene's alone: never again, though the host still says yes
+  // The run no longer opens on a scene before one starts (a dev page marked Found seen): the black goes, once.
+  const b = rig(() => due.now);
+  b.frame();
+  due.now = false;
+  for (let i = 0; i < 4; i++) b.frame();
+  expect(b.shown).toEqual([BLACK]);
+  expect(b.overlay.hidden).toBe(1);
+  // No host answer (or no): nothing shown, nothing hidden, as before, and no black to open panels under.
+  for (const c of [rig(), rig(() => false)]) {
+    expect(c.cut.openingBlack).toBe(false);
+    for (let i = 0; i < 4; i++) c.frame();
+    expect([c.shown.length, c.overlay.hidden]).toEqual([0, 0]);
+  }
+});
+
+test('between two scenes back to back every frame is drawn black, as the opening\'s: one waiting already, or one the story cues as the first ends; a lone scene hands back as ever (R25)', () => {
+  const BLACK: OverlayFrame = { letterbox: 0, line: null, fade: 1, flash: 0, card: null, skip: 0, live: null, filming: false };
+  /** The rig's frames from here, each read by what the overlay is left showing: a scene, the black, or nothing (play). */
+  const watched = (r: ReturnType<typeof rig>, handsOn?: (id: SceneId) => boolean) => {
+    let up: OverlayFrame | null = null;
+    const { show, hide } = r.overlay;
+    Object.assign(r.overlay, { show: (f: OverlayFrame) => show((up = f)), hide: () => ((up = null), hide()) });
+    if (handsOn) (r.cut as unknown as { host: { handsOn?(id: SceneId): boolean } }).host.handsOn = handsOn;
+    return (before?: () => void): string => {
+      before?.();
+      r.frame();
+      return up === null ? 'play' : up.filming ? 'scene' : up.fade === 1 ? 'black' : 'say';
+    };
+  };
+  scene('gate1', { length: 0.5 });
+  scene('gate2', { length: 0.5 });
+  // Waiting already (a talk's reply cued both): gate1 ends on a cut; the frame it ends on is black, then gate2's own.
+  const q = rig(), qf = watched(q);
+  q.cut.play({ id: 'gate1' });
+  q.cut.play({ id: 'gate2' });
+  q.run(0.45);
+  const waiting: string[] = [];
+  for (let i = 0; i < 6; i++) waiting.push(qf());
+  expect(waiting.join(' ')).toMatch(/^(scene )+black( scene)+$/); // one frame between, black
+  expect(q.shown.filter((f) => !f.filming)).toEqual([BLACK]);
+  expect([q.done, q.cut.playingId]).toEqual([[['gate1', false]], 'gate2']);
+  // Cued by the story as the first ends (Beat.cuesOnEnd, as main's cage opening cued its arrival as its trailer ended): the story hears
+  // the end as that frame is drawn and cues on its next step, before the next scene step. The end's frame is black.
+  const c = rig(), cf = watched(c, (id) => id === 'gate1');
+  c.cut.play({ id: 'gate1' });
+  c.run(0.45);
+  const cued: string[] = [];
+  for (let i = 0; i < 6; i++) cued.push(cf(() => void (c.done.length === 1 && c.cut.playingId === null && c.cut.play({ id: 'gate2' }))));
+  expect(cued.join(' ')).toMatch(/^(scene )+black( scene)+$/);
+  expect(c.cut.playingId).toBe('gate2');
+  // The story said it would, and none came after all: black on the end's frame alone, then the play view.
+  const n = rig(), nf = watched(n, () => true);
+  n.cut.play({ id: 'gate1' });
+  n.run(0.45);
+  const none: string[] = [];
+  for (let i = 0; i < 6; i++) none.push(nf());
+  expect(none.join(' ')).toMatch(/^(scene )+black( play)+$/);
+  // A lone scene: the overlay down on the frame it ends, as ever, and no black of its own.
+  const lone = rig(), lf = watched(lone, (id) => id === 'gate2');
+  lone.cut.play({ id: 'gate1' });
+  lone.run(0.45);
+  const alone: string[] = [];
+  for (let i = 0; i < 6; i++) alone.push(lf());
+  expect(alone.join(' ')).toMatch(/^(scene )+play( play)+$/);
+  expect(lone.overlay.hidden).toBe(1);
+  expect(lone.shown.every((f) => f.filming)).toBe(true);
+});
+
+test('a pause on the frames after a scene ends with another due keeps the black until a step of play: then the next scene, or with none the play view (R25, B)', () => {
+  scene('gate1', { length: 0.5 });
+  scene('gate2', { length: 0.5 });
+  for (const comes of [true, false]) {
+    const r = rig();
+    (r.cut as unknown as { host: { handsOn?(id: SceneId): boolean } }).host.handsOn = (id) => id === 'gate1';
+    let up: OverlayFrame | null = null;
+    const { show, hide } = r.overlay;
+    Object.assign(r.overlay, { show: (f: OverlayFrame) => show((up = f)), hide: () => ((up = null), hide()) });
+    const seen = (): string => (up === null ? 'play' : up.filming ? 'scene' : up.fade === 1 ? 'black' : 'say');
+    r.cut.play({ id: 'gate1' });
+    while (r.done.length === 0) r.frame();
+    const frames = [seen()]; // the end's own frame
+    // Paused (a lost pointer lock): no step of play, so no startNext and no cue; the frame is still drawn.
+    for (let i = 0; i < 10; i++) {
+      r.cut.advance(FRAME);
+      r.cut.draw();
+      frames.push(seen());
+    }
+    // The step after the pause: the story cues the next scene (or, this time, none), then the draw.
+    if (comes) r.cut.play({ id: 'gate2' });
+    r.frame();
+    frames.push(seen());
+    expect(frames, comes ? 'cued' : 'none').toEqual([...Array(11).fill('black'), comes ? 'scene' : 'play']);
+  }
+});
+
+test('only a scene with a third track waits for your body (R27); one filmed as written starts at once (R29); startedOnBlack says a scene began under the black (R15, R25)', () => {
+  const wait = { now: true };
+  const hostOf = (r: ReturnType<typeof rig>) => (r.cut as unknown as { host: { waitBody?(): boolean } }).host;
+  // As written: it starts though the body is not in.
+  const a = rig();
+  hostOf(a).waitBody = () => wait.now;
+  scene('nameFlash', { length: 0.5 });
+  a.cut.play({ id: 'nameFlash' });
+  a.frame();
+  expect(a.cut.playingId).toBe('nameFlash');
+  expect(a.cut.startedOnBlack).toBe(false); // a play frame came before it
+  // A third track: it waits while the body is coming, and starts the frame it is not.
+  const b = rig();
+  hostOf(b).waitBody = () => wait.now;
+  scene('found', { length: 0.5, third: { you: [{ t: 0, at: { ref: 'player' } }], camera: [{ t: 0, eye: { ref: 'player', fwd: -3, up: 2.5 }, look: { ref: 'player' } }] } });
+  b.cut.play({ id: 'found' });
+  for (let i = 0; i < 3; i++) b.frame();
+  expect(b.cut.playingId).toBeNull();
+  wait.now = false;
+  b.frame();
+  expect(b.cut.playingId).toBe('found');
+  // Under the opening's black (R15), and after the black between two scenes back to back (R25): started on black.
+  const o = rig(() => true);
+  o.frame();
+  o.cut.play({ id: 'nameFlash' });
+  o.frame();
+  expect([o.cut.playingId, o.cut.startedOnBlack]).toEqual(['nameFlash', true]);
+  const q = rig();
+  scene('gate1', { length: 0.5 });
+  q.cut.play({ id: 'gate1' });
+  q.cut.play({ id: 'nameFlash' });
+  while (q.cut.playingId !== 'nameFlash') q.frame();
+  expect(q.cut.startedOnBlack).toBe(true);
+  while (q.cut.filming()) q.frame();
+  expect(q.cut.startedOnBlack).toBe(false); // none playing
+});
 
 test('cutsceneStep runs on real seconds, stops in a hidden tab, and a skip ends at once', () => {
   expect(cutsceneStep(1, 0.25, 4, false, false)).toEqual({ t: 1.25, done: null });
@@ -305,7 +455,7 @@ test("a throw from the story's onDone is the story's: the scene ends once, the p
   expect(warn).not.toHaveBeenCalled();
   expect(r.audio.hushStory).not.toHaveBeenCalled(); // a watched end, not a skip
   expect(r.player).toMatchObject({ x: want.x, z: want.z, yaw: want.yaw });
-  expect(r.overlay.hidden).toBe(1);
+  expect(r.overlay.hidden).toBe(0); // the next scene was waiting: the frame between is drawn black, the overlay kept (R25)
   expect(r.cut.filming()).toBe(true); // the next scene still comes
   expect(() => r.frame()).not.toThrow();
   r.held.skip = true;

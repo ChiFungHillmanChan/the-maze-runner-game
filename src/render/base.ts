@@ -474,21 +474,31 @@ function leafParts(): Part[] {
   ];
 }
 
-/** The old lift's car: its frame, from its floor at y = 0: corner posts, a top frame and bars, with a gap to step out of at -z. Iron: a plain smooth material. */
+/**
+ * The old lift's car: its frame, from its floor at y = 0: corner posts, a top frame and bars, with a gap to step out of
+ * at -z: no bars within 0.45 m of its middle there, and the waist rail stops at the bars either side of it, so the way
+ * out is open from the floor to the top frame (R11). Iron: a plain smooth material.
+ */
 function carIron(): Part[] {
   const h = CAR_HALF, out: Part[] = [];
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) out.push(part(box(0.09, CAR_H, 0.09), IRON, [sx * (h - 0.05), CAR_H / 2, sz * (h - 0.05)]));
   for (const s of [-1, 1]) {
     out.push(part(box(2 * h, 0.08, 0.08), IRON, [0, CAR_H - 0.04, s * (h - 0.05)]));
     out.push(part(box(0.08, 0.08, 2 * h), IRON, [s * (h - 0.05), CAR_H - 0.04, 0]));
-    out.push(part(box(2 * h, 0.06, 0.06), IRON, [0, 1.0, s * (h - 0.05)]));
   }
+  out.push(part(box(2 * h, 0.06, 0.06), IRON, [0, 1.0, h - 0.05])); // the waist rail, whole on the closed side
   out.push(part(box(0.08, 0.08, 2 * h), IRON, [ROPE_X, CAR_H - 0.04, 0])); // the beam the rope is hooked to
+  let gapFrom = -h, gapTo = h; // the bars either side of the way out
   for (let u = -h + 0.3; u < h - 0.2; u += 0.3) {
     for (const s of [-1, 1]) out.push(part(box(0.03, CAR_H, 0.03), IRON, [s * (h - 0.05), CAR_H / 2, u]));
     out.push(part(box(0.03, CAR_H, 0.03), IRON, [u, CAR_H / 2, h - 0.05]));
-    if (Math.abs(u) > 0.45) out.push(part(box(0.03, CAR_H, 0.03), IRON, [u, CAR_H / 2, -(h - 0.05)])); // the way out
+    if (Math.abs(u) <= 0.45) continue;
+    out.push(part(box(0.03, CAR_H, 0.03), IRON, [u, CAR_H / 2, -(h - 0.05)])); // the way out
+    if (u < 0) gapFrom = Math.max(gapFrom, u);
+    else gapTo = Math.min(gapTo, u);
   }
+  // The way out's waist rail: from each corner to the bar at the gap's edge, never across it.
+  for (const [a, b] of [[-h, gapFrom], [gapTo, h]]) out.push(part(box(b - a, 0.06, 0.06), IRON, [(a + b) / 2, 1.0, -(h - 0.05)]));
   return out;
 }
 

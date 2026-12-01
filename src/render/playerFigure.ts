@@ -1,0 +1,410 @@
+import * as THREE from 'three';
+import { CONFIG } from '../config';
+import type { PlayerBody } from '../core/save';
+import { hashKey } from '../core/rng';
+import type { BodyId, Palette } from '../people/bodies';
+import { blinkAmount } from '../people/faces';
+import { TASK_STROKES, type StrokeTask } from '../people/work';
+import { applyProportions, disposePerson, figureYaw, type CharacterKit } from './characters';
+import { roundClip } from './clips';
+import { disposeBodyMaterial, setFaceHidden } from './figure/bodyMaterial';
+import { FaceLayer } from './figure/faceLayer';
+import { buildFigure, fadeInto, putFace, type DressedFigure } from './figure/person';
+import { makeAware } from './gfx/aware';
+import { legacyTier } from './gfx/settings';
+import { sessionSurfaces } from './gfx/surfaces';
+import { FADE, castsOn, tierCasts } from './people';
+import type { Tier } from './quality';
+
+// The player's own figure, for the third-person view: one more person, built, dressed, faded and faced by the same code
+// as each of the cast (render/figure/person, as PeopleView uses it), on the session's attire set, with its face on a
+// face layer of its own, but in the player's palette, which nobody in the cast wears. It has the people's proportions:
+// its head and fists are scaled after every step of its mixer (applyProportions), as a near person's are. Its legs keep
+// pace with the ground (R18): the clip and its rate follow how fast the body really moves (playerGait), a change of clip
+// only once it has held for GAIT_HOLD frames, so a jump plays no step (R23), and a speed past any real gait (JUMP_SPEED)
+// reads as none and counts for nothing, so two jumps running play none either (M2). Shown again after it was hidden, it
+// plays the gait its speed says from that first frame, cut to it with no fade out of what it played before (M3). At a
+// duty's work (PlayerWork) it plays that work's motion while it stands where it is, at the moment the game gives it, from
+// the first frame the work is named; the frame it moves over the ground its gait takes over. Shown false
+// (first person, or the camera inside the head), the body is not visible and its face layer holds no face, so three
+// passes both by in the colour pass and the shadow map alike: it costs nothing.
+
+/** The player's colours, the preview's: nobody in the cast wears them (tests/render/playerFigure). */
+export const PLAYER_PALETTE: Readonly<Palette> = Object.freeze({
+  skin: 0xc89a72, hair: 0x2a1a10, shirt: 0x4e6070, trousers: 0x3e3a34, accent: 0x3a2a1e,
+});
+
+/** The player's iris colour (sRGB hex). */
+export const PLAYER_IRIS = 0x3a2414;
+
+/** The body each pick at the start wears. */
+export const PLAYER_BODY: Readonly<Record<PlayerBody, BodyId>> = Object.freeze({ man: 'Casual_Male', woman: 'Casual_Female' });
+
+/** What the player's figure can be doing. */
+export type PlayerMotion = 'idle' | 'walk' | 'jog' | 'crouchWalk';
+/**
+ * A duty's work the figure can show, with empty hands (people/work's tasks of those names): bent to the ground, taking
+ * something up or setting it down, hands at a sill, the fist knocking something home.
+ */
+export type PlayerWork = StrokeTask | 'gather';
+/** The figure's locomotion clips: those with a ground speed of their own. */
+export type Stride = Exclude<PlayerMotion, 'idle'>;
+
+/**
+ * Each locomotion clip's natural ground speed (m/s): how fast the ground must pass under the figure for its planted
+ * foot to stand still, measured on the kit with the people's proportions on (tests/render/gaitSpeed: the planted foot's
+ * backward travel over its contact, the mean of the feet; the Run's right foot only dips through the ground and does
+ * not count). The two bodies' speeds differ by under 5% (the woman's stride is 4 to 5% the longer), so these are their
+ * mean. crouchWalk is Walk with the pelvis lowered (render/clips), so its feet go nearly as Walk's.
+ * tests/render/playerFigure measures the kit and pins these.
+ */
+export const CLIP_SPEED: Readonly<Record<Stride, number>> = Object.freeze({ walk: 1.03, jog: 2.53, crouchWalk: 1.02 });
+/** Under this flat ground speed (m/s) the body stands: idle, or a crouch held where it is. */
+export const STILL_SPEED = 0.3;
+/** The clips' playback rates are kept within these. */
+export const RATE_MIN = 0.5;
+export const RATE_MAX = 2.2;
+/**
+ * Walk and jog part at the geometric mean of their natural speeds (≈ 1.61 m/s), where each plays the same factor off its
+ * own rate; a speed must pass it by GAIT_HYSTERESIS of it, up or down, to change which plays (a band 10% wide).
+ */
+export const GAIT_SWITCH = Math.sqrt(CLIP_SPEED.walk * CLIP_SPEED.jog);
+export const GAIT_HYSTERESIS = 0.05;
+/**
+ * A new gait plays only once playerGait has picked it this many frames running (R23): a one-frame jump in where the body
+ * is put (a scene's cut, its start off your spot, the hand-back, a reload) or one long frame reads as a burst of speed,
+ * and it changes nothing. Until then the gait playing goes on at its own rate. A real start or stop plays a frame later.
+ * Holding a crouch still, or stepping, counts as a gait of its own (crouchWalk held is not crouchWalk stepping).
+ */
+export const GAIT_HOLD = 2;
+/**
+ * A ground speed past any real gait (m/s): twice the sprint. A frame that reads more was a jump in where the body is put,
+ * not a step (M2): it reads as 0 and counts for nothing toward GAIT_HOLD, so a cut and back on the next frame (two jumps
+ * running, as the opening's trailer to its arrival) plays no step either.
+ */
+export const JUMP_SPEED = 2 * CONFIG.PLAYER.sprint;
+
+/** A motion and the rate its clip plays at (its action's timeScale). */
+export interface Gait {
+  motion: PlayerMotion;
+  rate: number;
+}
+
+/** The player's blink seed, as blinkSeed makes one for a person: made once, here. */
+const BLINK_SEED = hashKey('blink', 'you');
+
+/** The figure setKit built (buildFigure's), with the mixer and actions that move it. */
+interface Built extends DressedFigure {
+  readonly mixer: THREE.AnimationMixer;
+  /** One action per motion, made once here, so a frame's change of motion makes none. */
+  readonly actions: Readonly<Record<PlayerMotion, THREE.AnimationAction>>;
+  /**
+   * One action per work, made once here too: a round of the strokes of tend, bench and pound (people/work
+   * TASK_STROKES, closed by roundClip so it goes round with no jump), and gather whole. Null where the kit has no such
+   * motion, or one too short for its round: that work plays nothing.
+   */
+  readonly works: Readonly<Record<PlayerWork, THREE.AnimationAction | null>>;
+  /** The action playing, or fading in; null before the first update shows it. */
+  action: THREE.AnimationAction | null;
+}
+
+/**
+ * The player's figure, named 'you', and its face layer, there from the start with no face and hidden while it has none,
+ * as the people's is: the kit's compile builds the face program before any face is drawn. Without a kit (still loading,
+ * or it failed), or with one that lacks the body or one of its clips, it has no figure and is not ready. It stands at the
+ * world's origin: the face layer is put by the head's world matrix. A disposed figure is done: a setKit after builds
+ * nothing.
+ */
+export class PlayerFigure extends THREE.Group {
+  /** The player's face, one instance at most: freed by dispose. */
+  readonly faces: FaceLayer;
+  private built: Built | null = null;
+  private disposed = false;
+  /** The figure's own seconds, the sum of every update's dt, which the blink goes by. */
+  private seconds = 0;
+  /** The old tier of the graphics values told (legacyTier), the shadows' tier (castsOn, tierCasts); null until told. */
+  private toldTier: Tier | null = null;
+  /** Seconds of play (update's dt) since the tier told last let it cast, or since the kit came if later (castsOn). */
+  private castingFor = 0;
+  /** Where update last stood the body (NaN before the first), and its flat ground speed since then (m/s). */
+  private lastX = NaN;
+  private lastZ = NaN;
+  private speed = 0;
+  /** The gait it plays now: its motion is playerGait's `last`. */
+  private readonly gait: Gait = { motion: 'idle', rate: 1 };
+  /** What playerGait picked this frame (written in place), and the gait not yet playing it has picked, and for how many frames running (GAIT_HOLD). */
+  private readonly picked: Gait = { motion: 'idle', rate: 1 };
+  private pendingKind = -1;
+  private pendingFrames = 0;
+  /** The body was hidden at the last update, or never shown since it was built: the next shown frame cuts to its gait (M3). */
+  private hidden = true;
+
+  constructor(private readonly body: PlayerBody) {
+    super();
+    this.name = 'you';
+    this.faces = new FaceLayer(1);
+    this.add(this.faces.mesh);
+    makeAware(this, {
+      graphics: (v) => {
+        this.toldTier = legacyTier(v);
+      },
+    });
+  }
+
+  /** Whether the figure is built: the kit came with the body and every motion's clip, and it is not disposed. */
+  get ready(): boolean {
+    return this.built !== null;
+  }
+
+  /**
+   * The figure, from `kit`: one person of the body picked, in the player's palette, dressed in its own body material on
+   * the session's attire set, with its own mixer, an action per motion, its proportion bones, its face anchor and
+   * colours, and its model's own face folded away for good where it has one on the face layer; hidden until an update
+   * shows it. A figure from a kit before is freed first. A kit without the body or one of the motions' clips leaves it
+   * not ready, and after dispose nothing is built. The works' motions are not asked of a kit: one without them builds
+   * the same body, which plays its gaits alone.
+   */
+  setKit(kit: CharacterKit): void {
+    this.freeFigure();
+    if (this.disposed) return;
+    const template = kit.bodies.get(PLAYER_BODY[this.body]);
+    const idle = kit.clips.get('idle'), walk = kit.clips.get('walk'), jog = kit.clips.get('jog');
+    const crouchWalk = kit.clips.get('crouchWalk');
+    if (!template || !idle || !walk || !jog || !crouchWalk) return;
+    // The figure's wait for its warm (DEPTH_WAIT_S) starts now, as the people's does when their kit comes.
+    this.castingFor = 0;
+    // Its castShadow is update's, frame by frame, by the people's rule: the shadow warm builds the body's depth while the
+    // tier told lets the people cast, and not otherwise.
+    const dressed = buildFigure(
+      'you', template, PLAYER_PALETTE, PLAYER_IRIS, sessionSurfaces().layers('attire'), () => tierCasts(this.toldTier),
+    );
+    this.add(dressed.root);
+    // Its face is always fully in when shown (fade 1), so the model's own features stay folded away.
+    setFaceHidden(dressed.material, dressed.face !== null);
+    const mixer = new THREE.AnimationMixer(dressed.root);
+    const actions = {
+      idle: mixer.clipAction(idle), walk: mixer.clipAction(walk), jog: mixer.clipAction(jog),
+      crouchWalk: mixer.clipAction(crouchWalk),
+    };
+    const round = (task: StrokeTask): THREE.AnimationAction | null => {
+      const clip = kit.clips.get(task), s = TASK_STROKES[task];
+      return clip && clip.duration >= s.to ? mixer.clipAction(roundClip(clip, s.from, s.to)) : null;
+    };
+    const gather = kit.clips.get('gather');
+    const works = { tend: round('tend'), gather: gather ? mixer.clipAction(gather) : null, bench: round('bench'), pound: round('pound') };
+    this.built = { ...dressed, mixer, actions, works, action: null };
+    this.hidden = true; // a new figure: its first shown frame cuts to its gait
+  }
+
+  // ---- per call
+
+  /**
+   * Poses the figure for this frame. Its ground speed is how far (x, z) moved, flat, since the last update, over `dt`
+   * (shown or not, so a frame after first person reads true; a `dt` of 0, a held view, keeps the last). Shown, it stands
+   * at (x, y, z) facing `yaw` (the player's convention, figureYaw), playing the gait that speed and `crouched` give
+   * (playerGait: the motion, crossfading FADE s from what it played, at the rate that keeps its planted foot still), a
+   * new one once picked GAIT_HOLD frames running (choose), and nothing new on a held view's frame (dt 0); its
+   * mixer steps by `dt`, and the proportions go on after; its face goes on the face layer at its head as posed and scaled
+   * this frame, blinking on the figure's own seconds; and it casts on High once the shadow warm has built its depth
+   * (castsOn).
+   * `work` is a duty's work being done this frame (null: none, and all of the above as it is). While the body stands
+   * where it is (its ground speed under STILL_SPEED) it plays that work's motion in place of its gait, at `workTime` s
+   * into it (a round of strokes, or gather's whole go; past its end it goes round): from the first frame it is named,
+   * since it is an act and not a reading of speed, fading in over FADE, or cut to when the body is shown again on that
+   * frame (M3). Its gait is still chosen every frame, so the frame the work is not named, or the body moves, the gait
+   * playing takes over by its own rules: a whole-body work never slides over the ground, and a gap of a frame flashes
+   * no step. A crouch waits for the work to end. A work the kit has no motion for plays the gait.
+   * Not shown, the body and its face are hidden and nothing is stepped. Not ready, it does nothing. It makes nothing:
+   * it runs every frame.
+   */
+  update(
+    x: number, y: number, z: number, yaw: number, crouched: boolean, shown: boolean, dt: number,
+    work: PlayerWork | null = null, workTime = 0,
+  ): void {
+    this.seconds += dt;
+    this.castingFor = tierCasts(this.toldTier) ? this.castingFor + dt : 0;
+    let jumped = false;
+    if (dt > 0) {
+      const dx = x - this.lastX, dz = z - this.lastZ;
+      const speed = Number.isNaN(dx) ? 0 : Math.sqrt(dx * dx + dz * dz) / dt;
+      jumped = speed > JUMP_SPEED;
+      this.speed = jumped ? 0 : speed;
+    }
+    this.lastX = x;
+    this.lastZ = z;
+    const b = this.built;
+    if (b === null) return;
+    if (!shown) {
+      b.root.visible = false;
+      this.faces.begin();
+      this.faces.end();
+      this.pendingFrames = 0; // a pick half-held when it went is not held on its first frame back
+      this.hidden = true;
+      return;
+    }
+    b.root.visible = true;
+    b.root.position.set(x, y, z);
+    b.root.rotation.y = figureYaw(yaw);
+    const doing = work !== null && this.speed < STILL_SPEED ? b.works[work] : null;
+    if (this.hidden) {
+      // Shown again (or for the first time): the gait its speed says now, at once, with nothing of a stale clip faded out.
+      this.hidden = false;
+      playerGait(this.speed, crouched, this.gait.motion, this.gait);
+      this.pendingFrames = 0;
+      if (doing !== null) this.cutTo(b, doing);
+      else this.cutTo(b, b.actions[this.gait.motion]).timeScale = this.gait.rate;
+    } else {
+      if (dt > 0 && !jumped) this.choose(crouched);
+      if (doing !== null) this.fadeTo(b, doing);
+      else this.setMotion(b, this.gait.motion).timeScale = this.gait.rate;
+    }
+    // The work's moment is the game's: put a step before it, the mixer's step lands on it.
+    if (doing !== null) this.putWork(doing, workTime - dt);
+    b.mixer.update(dt);
+    // A step may write the bones' scale: the proportions go on after every one, as the people's do (ruling F6).
+    if (b.bones !== null) applyProportions(b.bones);
+    this.faces.begin();
+    if (b.face !== null) putFace(this.faces, b.face, blinkAmount(BLINK_SEED, this.seconds), 1);
+    this.faces.end();
+    b.mesh.castShadow = castsOn(this.toldTier, b.depth, this.castingFor);
+  }
+
+  /**
+   * This frame's gait, from playerGait's pick at the ground speed (R23): the same gait as playing, it takes the pick's
+   * rate; another, it plays only once that one has been picked GAIT_HOLD frames running, and until then the gait playing
+   * goes on as it was, at its own rate.
+   */
+  private choose(crouched: boolean): void {
+    const pick = playerGait(this.speed, crouched, this.gait.motion, this.picked), kind = gaitKind(pick);
+    if (kind === gaitKind(this.gait)) {
+      this.gait.rate = pick.rate;
+      this.pendingFrames = 0;
+      return;
+    }
+    this.pendingFrames = kind === this.pendingKind ? this.pendingFrames + 1 : 1;
+    this.pendingKind = kind;
+    if (this.pendingFrames < GAIT_HOLD) return;
+    this.gait.motion = pick.motion;
+    this.gait.rate = pick.rate;
+    this.pendingFrames = 0;
+  }
+
+  /**
+   * Plays `motion`, looped, crossfading FADE s from what it played (fadeInto, as the people's setMotion), and returns its
+   * action: one of those made at setKit.
+   */
+  private setMotion(b: Built, motion: PlayerMotion): THREE.AnimationAction {
+    return this.fadeTo(b, b.actions[motion]);
+  }
+
+  /** Plays `next` (one of the actions made at setKit), looped, crossfading FADE s from what it played, and returns it. */
+  private fadeTo(b: Built, next: THREE.AnimationAction): THREE.AnimationAction {
+    if (next === b.action) return next;
+    fadeInto(b.action, next, FADE, false);
+    b.action = next;
+    return next;
+  }
+
+  /** Puts a work's action at `time` s into its motion, round as often as it takes, at the motion's own pace. */
+  private putWork(a: THREE.AnimationAction, time: number): void {
+    const loop = a.getClip().duration;
+    a.timeScale = 1;
+    a.time = time - Math.floor(time / loop) * loop;
+  }
+
+  /**
+   * Plays `next` (a motion's action or a work's) at full weight at once, every other action stopped and any fade on it
+   * ended (M3): no crossfade out of a clip the body played before it was hidden. The one playing already goes on where
+   * it is; another starts from its start. It returns it.
+   */
+  private cutTo(b: Built, next: THREE.AnimationAction): THREE.AnimationAction {
+    const a = b.actions, w = b.works;
+    if (a.idle !== next) a.idle.stop();
+    if (a.walk !== next) a.walk.stop();
+    if (a.jog !== next) a.jog.stop();
+    if (a.crouchWalk !== next) a.crouchWalk.stop();
+    if (w.tend !== null && w.tend !== next) w.tend.stop();
+    if (w.gather !== null && w.gather !== next) w.gather.stop();
+    if (w.bench !== null && w.bench !== next) w.bench.stop();
+    if (w.pound !== null && w.pound !== next) w.pound.stop();
+    if (next !== b.action || !next.isRunning()) fadeInto(null, next, 0, false);
+    next.stopFading();
+    next.enabled = true;
+    b.action = next;
+    return next;
+  }
+
+  // ---- end of per call
+
+  /** The flat ground speed (m/s) the last update read: how far the body moved since the one before, over its `dt`. */
+  get groundSpeed(): number {
+    return this.speed;
+  }
+
+  /**
+   * Frees the figure and the face layer: its mixer's hold on its clips, its own buffers and bones (disposePerson: the
+   * kit's shared buffers stay) and its body material (disposeBodyMaterial: the attire textures are the session's). It is
+   * done after: a setKit builds nothing.
+   */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.freeFigure();
+    this.faces.mesh.removeFromParent();
+    this.faces.dispose();
+  }
+
+  /** Frees the figure, if one is built, and empties the face layer. */
+  private freeFigure(): void {
+    const b = this.built;
+    if (b === null) return;
+    this.built = null;
+    b.mixer.stopAllAction();
+    b.mixer.uncacheRoot(b.root);
+    b.root.removeFromParent();
+    disposePerson(b.root);
+    disposeBodyMaterial(b.root);
+    this.faces.begin();
+  }
+}
+
+// ---- per call (the gait)
+
+/**
+ * The gait for a body moving over the ground at `speed` m/s (flat), crouched or not, that played `last` (R18). Crouched:
+ * crouchWalk, held (rate 0) under STILL_SPEED. Standing under STILL_SPEED: idle at its own rate. Else walk or jog,
+ * whichever plays nearer its own rate: jog over GAIT_SWITCH, but from a walk only over GAIT_SWITCH·(1 + GAIT_HYSTERESIS),
+ * and a jog keeps on down to GAIT_SWITCH·(1 − GAIT_HYSTERESIS), so a speed at the line does not flicker. A stride plays
+ * at speed ÷ its natural speed (CLIP_SPEED), kept within RATE_MIN…RATE_MAX. It writes `out` and returns it: it makes
+ * nothing.
+ */
+export function playerGait(speed: number, crouched: boolean, last: PlayerMotion, out: Gait): Gait {
+  if (crouched) {
+    out.motion = 'crouchWalk';
+    out.rate = speed < STILL_SPEED ? 0 : strideRate(speed, CLIP_SPEED.crouchWalk);
+    return out;
+  }
+  if (speed < STILL_SPEED) {
+    out.motion = 'idle';
+    out.rate = 1;
+    return out;
+  }
+  const jog = last === 'jog' ? speed >= GAIT_SWITCH * (1 - GAIT_HYSTERESIS)
+    : last === 'walk' ? speed > GAIT_SWITCH * (1 + GAIT_HYSTERESIS) : speed > GAIT_SWITCH;
+  out.motion = jog ? 'jog' : 'walk';
+  out.rate = strideRate(speed, jog ? CLIP_SPEED.jog : CLIP_SPEED.walk);
+  return out;
+}
+
+/** Which gait `g` is, for GAIT_HOLD: its motion, and for crouchWalk whether it is held (rate 0) or stepping. */
+function gaitKind(g: Gait): number {
+  if (g.motion === 'crouchWalk') return g.rate === 0 ? 4 : 3;
+  return g.motion === 'jog' ? 2 : g.motion === 'walk' ? 1 : 0;
+}
+
+/** A stride's rate at `speed`: speed ÷ its natural speed, kept within RATE_MIN…RATE_MAX. */
+function strideRate(speed: number, natural: number): number {
+  return Math.min(RATE_MAX, Math.max(RATE_MIN, speed / natural));
+}
+
+// ---- end of per call (the gait)

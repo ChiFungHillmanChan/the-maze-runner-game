@@ -9,7 +9,7 @@ import { sessionSurfaces, type Surfaces } from '../gfx/surfaces';
 import { WIND, WIND_GLSL } from '../gfx/wind';
 import {
   BLADE, DRAW, FADE_FROM, FLOWER, FLOWER_COLOURS, FOOT_SHADE, FORWARD, MADE, MASK_CUT, NARROW, NEAR_WIDTH, PALETTE, SEED_HASH,
-  TROD_CUT, TROD_HEIGHT, grassDraw, grassInReach, type NearDetail,
+  TROD_CUT, TROD_HEIGHT, WORN_CUT, WORN_HEIGHT, WORN_THIN, grassDraw, grassInReach, type NearDetail,
 } from './pure/grassField';
 import { troddenMask } from './trodden';
 
@@ -22,15 +22,35 @@ import { troddenMask } from './trodden';
 // grass round the new eye on the next frame (story rule 1). Out in the maze the count is 0 and the grass costs no draw.
 // A setting sets the count, the draw range and uniforms: the same geometry, the same material, the same program.
 // Where the guide trail's prints run (`uTrod`, the session's trodden mask: render/base/trodden), the blades lie down and
-// no flower stands, so the prints show along a worn path: one more fetch at each blade's foot, and a texture of 16 KB
-// sent up only when the trail lays its prints afresh.
+// no flower stands, so the prints show along a worn path; and where the yard's people walk, day after day (the same
+// mask's base, under the trail's cut), the blades are shorter and fewer, a footpath's worth. One more fetch at each
+// blade's foot, and a texture of 64 KB sent up only when the trail lays its prints afresh.
 
 /** The grass material's program key: its own, as it is patched (P5). */
 export const GRASS_KEY = 'baseGrass';
 
+/**
+ * Where the game says the eye stands on the ground this frame, or none: the camera's own place then. The game names
+ * yours while its chase camera draws (game/Game), 3 m behind and over you: the tiles stand round the eye, FORWARD of
+ * their radius ahead of it, so from the chase camera the near tier would lie behind your feet and mostly under the
+ * frame. One place for the session's grass, as the trodden mask is the session's; only the base's own grass goes by it
+ * (buildGrass's `follows`): the load test's and an exhibit's stand round their own cameras whatever a run has named.
+ */
+const eyeOn = { on: false, x: 0, z: 0 };
+/** The tiles stand round (x, z) from the next draw on; `null`: round the camera again, exactly as before any was named. */
+export function centreGrassOn(x: number | null, z = 0): void {
+  eyeOn.on = x !== null;
+  if (x !== null) {
+    eyeOn.x = x;
+    eyeOn.z = z;
+  }
+}
+
 /** The uniforms the grass's shaders read, the same objects for good: the wind's time is WIND's. */
 export interface GrassUniforms {
   readonly uTime: { value: number };
+  /** The eye on the ground (x, z), set before each draw: the camera's own place, or the one centreGrassOn names. */
+  readonly uEye: { value: THREE.Vector2 };
   /** The radius of the main tile round the eye (GRASS[density].radius). */
   readonly uRadius: { value: number };
   /** How many instances, from the first, stand in the near tier (NEAR[detail].blades), and its tile's radius. */
@@ -40,7 +60,7 @@ export interface GrassUniforms {
   readonly uFlowers: { value: number };
   /** The yard's mask: the session's `basemask` texture, a stand-in of no grass until it is painted. */
   readonly uMask: { value: THREE.Texture };
-  /** The trodden mask: the session's (troddenMask), from the build and for good, all none until a trail treads it. */
+  /** The trodden mask: the session's (troddenMask), from the build and for good: the yard's own wear once a base is built, and the trail's prints over it. */
   readonly uTrod: { value: THREE.Texture };
 }
 
@@ -101,6 +121,7 @@ const PATHS = BASE_PATHS.map((b) => `vec4(${[(b.minX + b.maxX) / 2, (b.minZ + b.
 const VERTEX_HEAD = /* glsl */ `
 uniform float uTime;
 uniform float uRadius;
+uniform vec2 uEye;
 uniform float uNear;
 uniform float uNearRadius;
 uniform float uFlowers;
@@ -135,6 +156,10 @@ const float DRY_SHARE = ${f(DRY_SHARE)};
 const float TROD_CUT0 = ${f(TROD_CUT[0])};
 const float TROD_CUT1 = ${f(TROD_CUT[1])};
 const float TROD_HEIGHT = ${f(TROD_HEIGHT)};
+const float WORN_CUT0 = ${f(WORN_CUT[0])};
+const float WORN_CUT1 = ${f(WORN_CUT[1])};
+const float WORN_HEIGHT = ${f(WORN_HEIGHT)};
+const float WORN_THIN = ${f(WORN_THIN)};
 const vec3 PALETTE[${PALETTE.length}] = vec3[${PALETTE.length}](${PALETTE.map(vec3Of).join(', ')});
 const vec3 FLOWERS[${FLOWER_COLOURS.length}] = vec3[${FLOWER_COLOURS.length}](${FLOWER_COLOURS.map(vec3Of).join(', ')});
 const vec4 PATHS[${PATHS.length}] = vec4[${PATHS.length}](${PATHS.join(', ')});
@@ -167,11 +192,12 @@ float pathDistance(vec2 p) {
 /** Where the blade stands and how far it is grown, whether it flowers, then its normal: in place of beginnormal_vertex. */
 const VERTEX_PLACE = /* glsl */ `
 // bladeAt: the first uNear instances stand in the near tier's tile, the rest in the main tile's; each tile round its own
-// centre (tileCentre: the eye plus the view's forward on the ground, its height dropped, times FORWARD x its radius).
+// centre (tileCentre: the eye on the ground, uEye, plus the view's forward on the ground, its height dropped, times
+// FORWARD x its radius). uEye is the camera's own xz but while the chase camera draws, when it is where you stand.
 float gNear = step(float(gl_InstanceID) + 0.5, uNear);
 float gRadius = mix(uRadius, uNearRadius, gNear);
 vec2 gFwd = -vec2(viewMatrix[0][2], viewMatrix[2][2]);
-vec2 gCentre = cameraPosition.xz + gFwd * (FORWARD * gRadius);
+vec2 gCentre = uEye + gFwd * (FORWARD * gRadius);
 // bladeSpot: the seed times the side, plus whole tiles, in its tile, twice its radius a side.
 float gSide = 2.0 * gRadius;
 vec2 gLo = gCentre - gRadius;
@@ -185,14 +211,20 @@ float gOwn = texelFetch(uMask, clamp(ivec2(floor(gUv * vec2(gSize))), ivec2(0), 
 float gSampled = textureLod(uMask, gUv, 0.0).r;
 float gShare = step(0.5 / 255.0, gOwn) * gSampled * smoothstep(MASK_CUT0, MASK_CUT1, gSampled);
 gShare *= step(max(abs(gSpot.x), abs(gSpot.y)), 0.5 * MASK_SPAN);
+// The trodden mask at its foot, at the yard mask's uv, read once. troddenShare: how trodden it is, the cut of the trail's
+// prints; wornShare: how worn, the lower cut, of the people's own ways (and of the trail's shoulder).
+float gTrodden = textureLod(uTrod, gUv, 0.0).r;
+float gTrod = smoothstep(TROD_CUT0, TROD_CUT1, gTrodden);
+float gWorn = smoothstep(WORN_CUT0, WORN_CUT1, gTrodden);
+// wornStands: on worn ground it is one of fewer, the darkest of them gone; under the trail's press they all lie there.
+gShare *= step(WORN_THIN * gWorn * (1.0 - gTrod), fract(aSeed.w));
 float gGrow = gShare * gFade;
-// troddenShare: how trodden its foot is, the cut of the trodden mask there (the trail's prints), at the yard mask's uv;
-// trodPress: what it keeps of its height and its sway, TROD_HEIGHT where trodden.
-float gTrod = smoothstep(TROD_CUT0, TROD_CUT1, textureLod(uTrod, gUv, 0.0).r);
-float gPress = mix(1.0, TROD_HEIGHT, gTrod);
-// flowerShows: a candidate of the main tier, flowers on, where grass grows untrodden, in a patch, clear of the paths.
+// trodPress: what it keeps of its height and its sway, WORN_HEIGHT on a well-worn way, TROD_HEIGHT where trodden.
+float gPress = mix(mix(1.0, WORN_HEIGHT, gWorn), TROD_HEIGHT, gTrod);
+// flowerShows: a candidate of the main tier, flowers on, where grass grows on ground not worn at all, in a patch, clear
+// of the paths.
 float gFlower = 0.0;
-if (aFlower > 0.5 && uFlowers > 0.5 && gNear < 0.5 && gShare > 0.0 && gTrod <= 0.0) {
+if (aFlower > 0.5 && uFlowers > 0.5 && gNear < 0.5 && gShare > 0.0 && gWorn <= 0.0) {
   gFlower = step(FLOWER_PATCH, flowerPatch(gSpot)) * step(FLOWER_CLEAR, pathDistance(gSpot));
 }
 // bladeHeight: (least + more x its height's hash) x share x fade x press; a flower's head's middle (flower least + more x
@@ -279,11 +311,13 @@ function patch(src: string, chunk: string, by: string): string {
 /**
  * The yard's grass, 'baseGrass': one draw, casting no shadow, taking them, never frustum-culled (its blades are placed in
  * the shader; P4). It stands at the world's origin. Aware: graphics(v) applies grassDraw(v.grass, v.detail). Before each
- * draw, onBeforeRender sets the geometry's instanceCount (the count three draws: tests read it) to 0 while the eye is out of
- * reach of the yard (grassInReach), else the setting's blades, reading the camera's matrix and making nothing. Callable on
- * its own at any setting, for Auto's load test (P9).
+ * draw, onBeforeRender sets uEye (the camera's place on the ground, or the one centreGrassOn names) and the geometry's
+ * instanceCount (the count three draws: tests read it): 0 while that eye is out of reach of the yard (grassInReach),
+ * else the setting's blades. It reads the camera's matrix and makes nothing. Callable on
+ * its own at any setting, for Auto's load test (P9). `follows`: the base's own grass, which stands round the place
+ * centreGrassOn names; any other (the load test's, an exhibit's) always stands round the camera that draws it.
  */
-export function buildGrass(s: Surfaces = sessionSurfaces()): THREE.Mesh {
+export function buildGrass(s: Surfaces = sessionSurfaces(), follows = false): THREE.Mesh {
   const geo = bladeGeometry();
   const seeds = new Float32Array(MADE * 4), flowers = new Float32Array(MADE), rng = mulberry32(BLADE_SEED);
   for (let i = 0; i < MADE; i++) {
@@ -300,6 +334,7 @@ export function buildGrass(s: Surfaces = sessionSurfaces()): THREE.Mesh {
   let d = grassDraw('normal', 'far');
   const uniforms: GrassUniforms = {
     uTime: WIND.uTime,
+    uEye: { value: new THREE.Vector2() },
     uRadius: { value: d.radius },
     uNear: { value: d.near },
     uNearRadius: { value: d.nearRadius },
@@ -330,8 +365,9 @@ export function buildGrass(s: Surfaces = sessionSurfaces()): THREE.Mesh {
 
   geo.instanceCount = d.blades;
   mesh.onBeforeRender = (_renderer, _scene, camera) => {
-    const e = camera.matrixWorld.elements;
-    geo.instanceCount = grassInReach(e[12], e[14], d.radius) ? d.blades : 0;
+    const e = camera.matrixWorld.elements, named = follows && eyeOn.on, x = named ? eyeOn.x : e[12], z = named ? eyeOn.z : e[14];
+    uniforms.uEye.value.set(x, z);
+    geo.instanceCount = grassInReach(x, z, d.radius) ? d.blades : 0;
   };
   // What the last tell set the draw by: the controller re-tells the same values on a scale-only move, which changes nothing here.
   let heardGrass: GraphicsValues['grass'] | null = null, heardDetail: GraphicsValues['detail'] | null = null;

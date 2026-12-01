@@ -4,6 +4,7 @@ import { CONFIG } from '../../../src/config';
 import { buildGrass, type GrassUniforms } from '../../../src/render/base/grass';
 import { bladeAt, bladeHeight, grassDraw, grassInReach, grownShare, maskTexel, maskUv } from '../../../src/render/base/pure/grassField';
 import { LEAF_SHARE, TREE_SHAPES, buildForest, buildTree } from '../../../src/render/base/trees';
+import { treadPath, troddenMask, unwornMask, wearYard } from '../../../src/render/base/trodden';
 import { FRAME_FIT_MS, GPU_FIT_MS, frameMs, medianMs, pickPreset, type Measured } from '../../../src/render/gfx/auto';
 import { HELD_DAY, heldIntensity } from '../../../src/render/gfx/envPolicy';
 import { Finish, type FinishHold } from '../../../src/render/gfx/finish';
@@ -753,6 +754,22 @@ test('R12b-1: the grass grows from the probe\'s own mask, and the cards wear its
       expect(own.version, 'marked for upload').toBeGreaterThan(0);
     }
     expect([s.set('basemask').map, s.set('needle').map]).toEqual([sessionMask, sessionNeedle]);
+    // Nor the yard's wear: the test's grass reads a mask of none, so it draws the same blades whether a base has been
+    // built (and the people's ways laid in the session's trodden mask) or not, and whatever the guide trail has trodden.
+    const trod = ((grass.material as THREE.Material).userData.grass as GrassUniforms).uTrod;
+    expect(trod.value).toBe(unwornMask());
+    wearYard();
+    treadPath([{ x: 4, z: 20 }], 1);
+    const later = buildProbeScene(16 / 9);
+    try {
+      const again = ((grassAndTree(later.scene).grass.material as THREE.Material).userData.grass as GrassUniforms).uTrod.value;
+      expect(again).toBe(unwornMask());
+      expect(again).not.toBe(troddenMask());
+      expect([...((again as THREE.DataTexture).image.data as Uint8Array)]).toEqual([0]);
+    } finally {
+      later.dispose();
+      treadPath([], 0);
+    }
     // Fix round 2: the blades the mask grows that the eye sees (in the view, their feet not behind a slab) stand at least
     // as tall on the screen as the painted yard mask's do, at High and Medium (whose times Auto picks by): their heights
     // over their distances, in all, 0.97 to 1.10 of the painted's. Never fewer of them, nor less of the screen covered:
@@ -1577,9 +1594,12 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
 
   test('fix round 1, M-2: a step waits for an idle slice with WARM_STEP_MIN_IDLE_MS left, or for the slice\'s timeout', async () => {
     const rig = rigProbe();
-    let ahead = 0; // the page's clock, moved on by the waits for the slices
-    const now = performance.now.bind(performance);
-    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + ahead);
+    // the page's clock, moved on by the waits for the slices alone: the machine's own time between two slices is not in
+    // it (each comes a real task later, and on a busy machine that task alone has been 20 ms), so the timeouts read the
+    // same on a slow machine as on a fast one. A whole-number start keeps the sums below exact.
+    let ahead = 0;
+    const start = Math.ceil(performance.now());
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => start + ahead);
     const waited = (ms: number) => (): void => void (ahead += ms);
     // the first two slices are nearly spent, the third has timed out though spent: the first step runs in the third
     rig.idleSlices([

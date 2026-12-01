@@ -1,3 +1,4 @@
+import { readFileSync, readdirSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import type { Beat, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { FREE_RULES } from '../../src/story/beat';
@@ -5,6 +6,7 @@ import { makeBeats, runBeats } from '../../src/story/beats';
 import { GARDEN_SPOT, newDeep } from '../../src/story/deep';
 import { gunLineBeat } from '../../src/story/beats/gunLine';
 import { SCENES } from '../../src/story/scenes';
+import { SCENE_IDS } from '../../src/story/ids';
 import { FRAGMENTS } from '../../src/story/fragments';
 import { newStory } from '../../src/story/state';
 
@@ -145,4 +147,22 @@ test("stage 10: the deep's shared state starts empty, each call its own, and the
   a.withHollis = true;
   expect(newDeep().withHollis).toBe(false);
   expect(GARDEN_SPOT).toEqual({ x: 1000, z: 0, yaw: 0 });
+});
+
+test('the beats say which scenes a talk may follow (Beat.talksOnEnd, R33): Rook after Found and the council, Ivo after rescueFound; every talk a beat opens on a scene\'s end is one of them', () => {
+  const beats = makeBeats();
+  const said = SCENE_IDS.filter((id) => beats.some((b) => b.talksOnEnd?.(id) === true));
+  expect([...said].sort()).toEqual(['council', 'found', 'rescueFound']);
+  // The talks the beats push as a scene ends: each `kind: 'talk'` cue, the scene's id on its line or the line before.
+  const pushed: string[] = [];
+  for (const file of readdirSync('src/story/beats')) {
+    const lines = readFileSync(`src/story/beats/${file}`, 'utf8').split('\n');
+    lines.forEach((line, i) => {
+      if (!line.includes("kind: 'talk'")) return;
+      const id = /id === '(\w+)'/.exec(`${lines[i - 1] ?? ''}\n${line}`);
+      expect(id, `${file}:${i + 1}`).not.toBeNull();
+      pushed.push(id![1]);
+    });
+  }
+  expect([...pushed].sort()).toEqual(['council', 'found', 'rescueFound']);
 });

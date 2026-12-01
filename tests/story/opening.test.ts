@@ -23,7 +23,7 @@ import { TOUR_STOPS } from '../../src/story/tour';
 const { ESCORT } = CONFIG;
 
 // The opening's beats read the day, the people block, the player and Rook's pose, so that is all the context holds.
-const pose = (id: NpcId, x: number, z: number): NpcPose => ({ id, x, z, yaw: 0, gait: 'still', activity: 'idle', place: 'cage', onStage: true });
+const pose = (id: NpcId, x: number, z: number): NpcPose => ({ id, x, z, yaw: 0, gait: 'still', speed: 0, activity: 'idle', place: 'cage', onStage: true });
 interface Rig {
   day: number;
   phase: 'day' | 'dusk' | 'night' | 'dawn';
@@ -99,6 +99,18 @@ test('a save past cycle 0 plays no opening', () => {
   expect(step(makeOpeningBeats(), watched).cues).toEqual([]);
 });
 
+test('the opening says the run opens on Found (opensOnScene) exactly where its first step cues it, from the save alone: never on a later day or past Found, and only one beat says it (R15)', () => {
+  const past = rig();
+  setFlag(past.people, mission('trailer'), 1);
+  const later = livePeople(newPeople());
+  migrateStory(later, 3, false, newRunner());
+  for (const [name, r, opens] of [['new game', rig(), true], ['day 2', rig({ day: 2 }), false], ['past it', past, false], ['cycle 3', rig({ day: 4, people: later }), false]] as const) {
+    const beats = makeOpeningBeats(), says = beats.filter((b) => b.opensOnScene?.(r.people, r.day) === true).map((b) => b.id);
+    expect(says, name).toEqual(opens ? ['opening'] : []);
+    expect(kinds(step(beats, r).cues).includes('scene:found'), name).toBe(opens);
+  }
+});
+
 // --- The scene -------------------------------------------------------------------------------------------------------
 
 const found = OPENING_SCENES.found!;
@@ -118,6 +130,12 @@ const probeFor = (seed: number, site: AnchorCtx['site']): SceneProbe => {
 const A = anchorsOf({ crowd: [...WATCHERS] });
 /** When Found cuts from the corridor to the yard: its one cut key. */
 const CUT = found.camera.find((k) => k.cut)!.t;
+
+test('Found has no third track: third person films it as written, from its own camera with no body, and opens on black (R29, R15)', () => {
+  expect(found.third).toBeUndefined();
+  for (const t of [0, 5, CUT, found.length]) expect([sceneFrame(found, t, A).you, sceneFrame(found, t, A).third], `t ${t}`).toEqual([null, null]);
+  expect(sceneFrame(found, 0, A).fade).toBe(1);
+});
 
 test("Found's lines, in order: you wake, Cass and Mara find you, the watchers, and Rook", () => {
   expect(found.lines.map((l) => [l.who, l.text])).toEqual([

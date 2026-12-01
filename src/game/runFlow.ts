@@ -5,7 +5,7 @@ import { CELL_COUNT, worldToCell } from '../core/grid';
 import type { Layout } from '../core/layout';
 import type { Stroke } from '../core/mapMarks';
 import { newRun, type RunState } from '../core/rules';
-import { shouldAutosave, type SaveData, type SavedSpot } from '../core/save';
+import { shouldAutosave, type PlayerBody, type SaveData, type SavedSpot } from '../core/save';
 import { inSealed } from '../core/sealed';
 import { isYard } from '../core/sectors';
 import type { RunWalls } from '../core/shiftWalls';
@@ -226,10 +226,12 @@ export function continueTime(cycle: number, resume?: 'dusk'): TimePoint {
  * the morning of day 1 on the same seed (Review Focus 2). No spot: it starts at SPAWN. Its people and its runner block
  * are a new run's.
  */
-export function startSave(seed: number): SaveData {
+export function startSave(seed: number, body?: PlayerBody): SaveData {
   const { pages, caught, nightsOutside, coreDoorOpen } = newRun();
   const seen = new Array<number>(CELL_COUNT).fill(-1);
-  return { v: 4, seed, cycle: 0, pages, caught, nightsOutside, seen, coreDoorOpen, people: newPeople(), runner: newRunner(), story: newStory() };
+  const save: SaveData = { v: 4, seed, cycle: 0, pages, caught, nightsOutside, seen, coreDoorOpen, people: newPeople(), runner: newRunner(), story: newStory() };
+  if (body) save.body = body;
+  return save;
 }
 
 /**
@@ -240,7 +242,7 @@ export function startSave(seed: number): SaveData {
  */
 export function dawnSave(
   seed: number, cycle: number, run: RunState, player: Pick<PlayerState, 'x' | 'z' | 'yaw'>, seen: number[], people: PeopleState,
-  runner: RunnerSave, story?: StorySave,
+  runner: RunnerSave, story?: StorySave, body?: PlayerBody,
 ): SaveData {
   const { pages, caught, nightsOutside, coreDoorOpen } = run;
   const { x, z, yaw } = player;
@@ -249,6 +251,7 @@ export function dawnSave(
     runner: copyRunner(runner),
   };
   if (story) save.story = copyStory(story);
+  if (body) save.body = body;
   return save;
 }
 

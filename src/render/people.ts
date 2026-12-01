@@ -2,22 +2,28 @@ import * as THREE from 'three';
 import { CONFIG } from '../config';
 import { CAST, paletteFor, type NpcId } from '../people/cast';
 import { blinkAmount, blinkSeed, eyeColourFor, faceFade } from '../people/faces';
-import type { PlaceId } from '../people/places';
 import type { NpcPose } from '../people/routine';
+import type { Task } from '../people/work';
 import {
-  FIGURE_BOUNDS, HOLD_LAST, applyProportions, disposePerson, figureYaw, makePerson, proportionBones,
-  type CharacterKit, type Motion, type ProportionBones,
+  FIGURE_BOUNDS, HOLD_LAST, applyProportions, disposePerson, figureYaw, type CharacterKit, type Motion, type ProportionBones,
 } from './characters';
-import { disposeBodyMaterial, dressPerson, setFaceHidden } from './figure/bodyMaterial';
-import { FaceLayer, faceAnchor, faceLook, type FaceLook } from './figure/faceLayer';
+import { disposeBodyMaterial, setFaceHidden } from './figure/bodyMaterial';
+import { FaceLayer } from './figure/faceLayer';
+import { buildFigure, fadeInto, putFace, type FaceOf } from './figure/person';
 import { makeAware } from './gfx/aware';
 import { legacyTier } from './gfx/settings';
-import { castsInTurn, type InTurn } from './gfx/shadowWarm';
+import type { InTurn } from './gfx/shadowWarm';
 import { sessionSurfaces } from './gfx/surfaces';
+// The stride for a ground speed is the player's own figure's (R18), so everyone's legs keep one rule. That module
+// imports this one too (its fade and its shadow rules): each uses the other's only inside its functions, never as the
+// module loads, which is what lets the two import each other.
+import { GAIT_HOLD, STILL_SPEED, playerGait, type Gait, type PlayerMotion } from './playerFigure';
 import type { Tier } from './quality';
 
 // The people on stage: one figure per person, one skinned draw each (render/characters), posed where the people sim
-// says and moving as they are doing. Only those near and in view animate every frame (P2-R4); further out a figure
+// says and moving as they are doing: on the way its stride is the one for its speed over the ground, played at the
+// rate that keeps its planted foot still (stride), and it turns to the way it faces as a person does, not in one frame
+// (turn). Only those near and in view animate every frame (P2-R4); further out a figure
 // steps now and then, and one out of view or far off is not drawn or stepped at all. Each wears its own body material
 // on the attire set's texture arrays (render/figure/bodyMaterial), its head and fists are scaled after every step of its
 // mixer (PROPORTIONS), and within the face distance (People detail) its face is drawn by the face layer, one instanced
@@ -53,7 +59,16 @@ export function castsOn(tier: Tier | null, depth: InTurn, waited: number): boole
 }
 
 /** Seconds a figure blends from one motion into the next. */
-const FADE = 0.25;
+export const FADE = 0.25;
+
+/** Radians a second a figure in sight turns to the way its pose faces: a quarter turn in about a third of a second. */
+export const TURN = 5;
+
+/**
+ * A figure posed further than this from where it stood the frame before (m) was put there, not walked there (a jump of
+ * the clock, a sleep): it faces its way at once. No walk covers it in a frame: a sprint at 20 frames a second is 0.2 m.
+ */
+export const PUT = 1.5;
 
 /**
  * The face distance in metres (People detail, §6.1) on each of the old tiers, Low's, Medium's and High's presets'
@@ -77,6 +92,19 @@ export const SHADOW_CASTERS = CAST.length;
 export type AnimTier = 'full' | 'slow' | 'hidden';
 
 /**
+ * How far over a person's head top (HEAD_TOP, by their pose) the chase camera may be and still pass through them (R19):
+ * within CHASE.hidePeople of their axis, flat, and no higher than this, it hides them.
+ */
+export const HIDE_OVER_HEAD = 0.3;
+
+/**
+ * A person's head top in metres above their feet, by the motion they play: sitting (SitDown, held), lying (Death, held),
+ * else standing (CHASE.headTop). Each is the tallest of the sixteen bodies' posed tops, proportions on, to a centimetre
+ * (tests/render/proportions): 1.756 m standing, 1.547 m sitting, 0.487 m lying.
+ */
+export const HEAD_TOP = { stand: CONFIG.CHASE.headTop, sit: 1.55, lie: 0.49 } as const;
+
+/**
  * How a figure `dist` m from the eye is drawn on graphics `tier`: hidden out of view or past draw.far; within
  * draw.animate[tier] its mixer steps every frame (full); otherwise every draw.slowEvery-th frame (slow).
  */
@@ -85,25 +113,29 @@ export function animTier(dist: number, inView: boolean, tier: Tier): AnimTier {
   return dist <= DRAW.animate[tier] ? 'full' : 'slow';
 }
 
-/** Work by place: the fields are dug, wood and food are chopped, the healer and the herder pick things up. */
-const WORK_MOTION: Partial<Record<PlaceId, Motion>> = {
-  fields: 'dig', forestEdge: 'chop', workshop: 'chop', cookhouse: 'chop', healer: 'pickUp', pen: 'pickUp',
+/**
+ * The motion of each task of work (people/work): its own, of the same name, each made for empty hands at something that
+ * stands in the base (render/clips); standing easy is the idle. One go of a task is one loop of its motion
+ * (work TASK_SECONDS; tests/render/people pins the two), so a step of whole goes ends as the figure straightens.
+ */
+const TASK_MOTION: Readonly<Record<Task, Motion>> = {
+  tend: 'tend', gather: 'gather', bench: 'bench', pound: 'pound', scan: 'scan', ring: 'ring', chart: 'chart', rest: 'idle',
 };
 
 /**
- * What a person's figure plays: their gait on the way, otherwise what they do where they are (a meeting talks). Only the fire sits, on
- * its log seats (render/base); the cookhouse's eaters stand, as its eating arc has no seats (ruling P2-R15).
+ * What a person's figure plays: their gait on the way, otherwise what they do where they are: at a step of their work
+ * the motion of the task their hands are at (the lookout's bell and a runner's look round a landmark are tasks too), a
+ * meeting talks, and standing anywhere else is the idle. Only the fire sits, on its log seats (render/base); the
+ * cookhouse's eaters stand, as its eating arc has no seats (ruling P2-R15). The view itself goes by the speed on the
+ * way (PeopleView's stride): this is the pose's own word for it, for whoever has no figure.
  */
 export function motionFor(pose: NpcPose): Motion {
   if (pose.gait === 'walk') return 'walk';
   if (pose.gait === 'jog') return 'jog';
+  if (pose.task !== undefined) return TASK_MOTION[pose.task];
   switch (pose.activity) {
     case 'fire':
       return 'sit';
-    case 'work':
-      return WORK_MOTION[pose.place] ?? 'idle';
-    case 'ring':
-      return 'chop';
     case 'meet':
       return 'talk';
     case 'hurt':
@@ -113,8 +145,12 @@ export function motionFor(pose: NpcPose): Motion {
   }
 }
 
-/** A pose to draw: the sim's, or one the story staged, which names the motion to play (else motionFor's). */
-export type ShownPose = NpcPose & { readonly motion?: Motion };
+/**
+ * A pose to draw: the sim's, or one the story staged (`staged`), which may name the motion to play (else motionFor's).
+ * A staged person is where the scene put them this frame, facing as it says at once: a scene cuts and turns its people
+ * itself.
+ */
+export type ShownPose = NpcPose & { readonly motion?: Motion; readonly staged?: boolean };
 
 /** Who the player is talking to, and where the player stands: that figure turns to (x, z) and talks. */
 export interface TalkPartner {
@@ -129,13 +165,6 @@ export interface Figure {
   readonly root: THREE.Object3D;
   readonly mesh: THREE.SkinnedMesh;
   readonly mixer: THREE.AnimationMixer;
-}
-
-/** A person's face as the face layer puts it: on their Head bone through the anchor (faceAnchor), in their colours. */
-interface FaceOf {
-  readonly head: THREE.Bone;
-  readonly anchor: THREE.Matrix4;
-  readonly look: FaceLook;
 }
 
 interface LiveFigure extends Figure {
@@ -163,9 +192,22 @@ interface LiveFigure extends Figure {
   shown: boolean;
   /** The update it was last given a pose in. */
   posedAt: number;
+  /** The update it was last posed on stage in: one posed on stage the frame before turns to its way, any other faces it at once. */
+  stagedAt: number;
   /** Where it stood at that update. */
   x: number;
   z: number;
+  /** The way it faces as drawn, in the pose's yaw: the pose's own, come to at TURN rad/s. NaN before its first pose. */
+  yaw: number;
+  /** The stride it plays on the way, walk or jog; idle while it plays none (standing, at work, in a talk, staged). */
+  stride: PlayerMotion;
+  /** The rate that stride plays at. */
+  rate: number;
+  /** playerGait's pick for it this frame, written in place. */
+  readonly pick: Gait;
+  /** The stride picked that is not the one playing, and for how many frames running it has been (GAIT_HOLD). */
+  wanted: PlayerMotion;
+  wantedFor: number;
 }
 
 /** A comes before b: nearer the eye, or as near and first by id. */
@@ -249,24 +291,16 @@ export class PeopleView extends THREE.Group {
     CAST.forEach((def, index) => {
       const template = kit.bodies.get(def.body);
       if (!template) return;
-      const palette = paletteFor(def.id);
-      const root = makePerson(template, palette);
-      root.name = def.id;
-      root.visible = false;
-      const material = dressPerson(root, template, attire);
-      let mesh!: THREE.SkinnedMesh;
-      root.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) mesh = o as THREE.SkinnedMesh; });
-      mesh.castShadow = false;
-      mesh.receiveShadow = true;
       // Its castShadow is update's, frame by frame: the shadow warm builds the body's depth while the tier told lets
       // anyone cast, and not otherwise (jtidy item 9), and says when it has (`depth`: item 9b).
-      const depth = castsInTurn(mesh, () => tierCasts(this.toldTier));
+      const { root, mesh, material, depth, bones, face } = buildFigure(
+        def.id, template, paletteFor(def.id), eyeColourFor(def.id), attire, () => tierCasts(this.toldTier),
+      );
       this.add(root);
-      const bones = proportionBones(root), anchor = faceAnchor(mesh, template);
-      const face = bones && anchor ? { head: bones.head, anchor, look: faceLook(palette, eyeColourFor(def.id)) } : null;
       const f: LiveFigure = {
         id: def.id, root, mesh, mixer: new THREE.AnimationMixer(root), index, clip: null, action: null, pending: 0, shown: false,
-        posedAt: -1, x: NaN, z: NaN, material, bones, face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1, depth,
+        posedAt: -1, stagedAt: -2, x: NaN, z: NaN, yaw: NaN, material, bones, face, seed: blinkSeed(def.id), dist: Infinity, rankedAt: -1, depth,
+        stride: 'idle', rate: 1, pick: { motion: 'idle', rate: 1 }, wanted: 'idle', wantedFor: 0,
       };
       this.figures.set(def.id, f);
       this.list.push(f);
@@ -309,29 +343,32 @@ export class PeopleView extends THREE.Group {
     const clip = own ?? kit.clips.get('idle');
     if (!clip || clip === f.clip) return;
     const next = f.mixer.clipAction(clip);
-    const once = own !== undefined && HOLD_LAST.has(motion);
-    next.reset();
-    next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity);
-    next.clampWhenFinished = once;
-    next.play();
-    if (f.action) f.action.crossFadeTo(next, FADE, false);
+    fadeInto(f.action, next, FADE, own !== undefined && HOLD_LAST.has(motion));
     f.action = next;
     f.clip = clip;
   }
 
   /**
-   * Poses every figure for this frame: each person in `poses` on stage stands where their pose says, facing its way
-   * and playing its `motion`, if it names one, else motionFor(pose); everyone else is hidden. `dt` is the frame's seconds. A walker who has not moved since
+   * Poses every figure for this frame: each person in `poses` on stage stands where their pose says, turning to face
+   * its way (turn) and playing its `motion`, if it names one; else, on the way, the stride for its speed at the rate
+   * that speed asks (stride), and standing, motionFor(pose). Everyone else is hidden. `dt` is the frame's seconds. A walker who has not moved since
    * the last frame (time stood still) holds its step; standing figures keep breathing. The `talk` partner stands where
    * their pose says but turns to the player and talks, on the frame's time even though time stands still for the run.
    * Each mixer step is followed by the proportions. Then, nearest first: on High (the tier the graphics values told)
    * the `casters` nearest within draw.shadow cast, each once the shadow warm has built its body depth (castsOn); a face
    * goes on each one within the face distance (the told People detail, else FACES_BY_TIER's for `tier`), at its head as
    * posed this frame, its blink on the view's own seconds, its fade by distance alone, and the model's own features
-   * fold away while it is fully in. While held (holdUntil) nobody and no face is shown. It makes nothing: it runs every
-   * frame.
+   * fold away while it is fully in. While held (holdUntil) nobody and no face is shown. `chaseAt` is the camera's place
+   * when the frame is drawn from the chase camera (third person: play, a talk's two-shot, a scene's third camera), else
+   * null (the eye: first person draws everyone as ever, even one you stand inside): from it, anyone whose axis it stands
+   * within CHASE.hidePeople of, flat, and no higher than HIDE_OVER_HEAD over their head top (HEAD_TOP, by the motion
+   * they play: a sitter's or a lier's is lower), is not drawn this frame, nor their face, as one out of view (R19). It
+   * makes nothing: it runs every frame.
    */
-  update(poses: readonly ShownPose[], camera: THREE.Camera, dt: number, tier: Tier, talk: TalkPartner | null = null): void {
+  update(
+    poses: readonly ShownPose[], camera: THREE.Camera, dt: number, tier: Tier, talk: TalkPartner | null = null,
+    chaseAt: Readonly<THREE.Vector3> | null = null,
+  ): void {
     this.frame++;
     this.mixersStepped = 0;
     this.seconds += dt;
@@ -341,6 +378,9 @@ export class PeopleView extends THREE.Group {
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const eye = camera.matrixWorld.elements;
+    // R19: a chase camera no higher than HIDE_OVER_HEAD over a head passes through whoever it stands within hidePeople of.
+    const reach2 = CONFIG.CHASE.hidePeople * CONFIG.CHASE.hidePeople;
+    const cx = chaseAt === null ? 0 : chaseAt.x, cy = chaseAt === null ? Infinity : chaseAt.y, cz = chaseAt === null ? 0 : chaseAt.z;
     let ranked = 0;
     for (let i = 0; i < poses.length; i++) {
       const pose = poses[i];
@@ -353,17 +393,34 @@ export class PeopleView extends THREE.Group {
       }
       const moved = pose.x !== f.x || pose.z !== f.z;
       const talking = talk !== null && talk.id === pose.id;
+      // Come on stage, put somewhere else, or placed by a scene: it faces its way at once. NaN (never posed) is put too.
+      const dx = pose.x - f.x, dz = pose.z - f.z;
+      const put = pose.staged === true || f.stagedAt !== this.frame - 1 || !(dx * dx + dz * dz <= PUT * PUT);
+      f.stagedAt = this.frame;
       f.x = pose.x;
       f.z = pose.z;
       f.root.position.set(pose.x, 0, pose.z);
-      f.root.rotation.y = figureYaw(talking ? Math.atan2(talk.x - pose.x, -(talk.z - pose.z)) : pose.yaw);
-      this.setMotion(pose.id, talking ? 'talk' : (pose.motion ?? motionFor(pose)));
+      this.turn(f, talking ? Math.atan2(talk.x - pose.x, -(talk.z - pose.z)) : pose.yaw, put ? Infinity : TURN * dt);
+      let motion: Motion, rate = 1, count = -1;
+      if (talking || pose.motion !== undefined || pose.gait === 'still') {
+        motion = talking ? 'talk' : (pose.motion ?? motionFor(pose));
+        f.stride = 'idle';
+        // At a step of their work the motion keeps the routine's own count of the step (NpcPose.since).
+        if (!talking && pose.motion === undefined && pose.task !== undefined && pose.task !== 'rest' && pose.since !== undefined) count = pose.since;
+      } else {
+        rate = this.stride(f, pose.speed);
+        motion = f.stride;
+      }
+      this.setMotion(pose.id, motion);
+      if (f.action !== null) f.action.timeScale = rate;
       if (moved || pose.gait === 'still' || talking) f.pending += dt;
 
       const dist = Math.hypot(pose.x - eye[12], pose.z - eye[14]);
       this.sphere.center.set(pose.x, FIGURE_BOUNDS.y, pose.z);
       const how = animTier(dist, this.frustum.intersectsSphere(this.sphere), tier);
-      if (how === 'hidden' || this.held) {
+      const ax = pose.x - cx, az = pose.z - cz;
+      const top = motion === 'sit' ? HEAD_TOP.sit : motion === 'lie' ? HEAD_TOP.lie : HEAD_TOP.stand;
+      if (how === 'hidden' || this.held || (cy <= top + HIDE_OVER_HEAD && ax * ax + az * az <= reach2)) {
         this.hide(f);
         continue;
       }
@@ -371,6 +428,13 @@ export class PeopleView extends THREE.Group {
       f.dist = dist;
       // A figure coming into sight steps at once, so it never shows a frame in its bind pose.
       if (how === 'full' || !f.shown || (this.frame + f.index) % DRAW.slowEvery === 0) {
+        // One go of a task is one loop of its motion: the loop is put where the count says, so it starts as they take
+        // the step up and ends as they leave it, and what is heard of it (game/baseLife) is heard as the hands land,
+        // whenever the figure came into sight and however seldom it is stepped.
+        if (count >= 0 && f.action !== null && f.clip !== null && f.clip === this.kit?.clips.get(motion)) {
+          const loop = f.clip.duration;
+          f.action.time = (((count - f.pending) % loop) + loop) % loop;
+        }
         f.mixer.update(f.pending);
         f.pending = 0;
         this.mixersStepped++;
@@ -404,6 +468,42 @@ export class PeopleView extends THREE.Group {
     this.kit = null;
   }
 
+  /**
+   * Turns `f` to face `to` (a pose's yaw), by `most` rad at the most, the short way round, and all the way when it is
+   * that near (Infinity: at once). It makes nothing: it runs for every figure, every frame.
+   */
+  private turn(f: LiveFigure, to: number, most: number): void {
+    let by = (to - f.yaw) % (2 * Math.PI);
+    if (by > Math.PI) by -= 2 * Math.PI;
+    else if (by < -Math.PI) by += 2 * Math.PI;
+    // NaN (never posed) fails the test and takes the pose's way whole.
+    f.yaw = Math.abs(by) > most ? f.yaw + Math.sign(by) * most : to;
+    f.root.rotation.y = figureYaw(f.yaw);
+  }
+
+  /**
+   * The stride `f` plays on the way at `speed` m/s over the ground, set in `f.stride`, and (returned) the rate to play
+   * it at, the one that keeps its planted foot still: playerGait's pick, as the player's own figure takes (R18), for a
+   * speed never under STILL_SPEED, since someone on the way is walking however slow their first step. From a stand or
+   * from their work they go straight into it; between the walk and the run the new one plays only once picked
+   * GAIT_HOLD frames running, the one playing keeping its rate until then, so no clip is faded in for a frame and out
+   * again. It makes nothing: it runs for every walker, every frame.
+   */
+  private stride(f: LiveFigure, speed: number): number {
+    const pick = playerGait(Math.max(speed, STILL_SPEED), false, f.stride, f.pick);
+    if (f.stride === 'idle') f.stride = pick.motion;
+    else if (pick.motion !== f.stride) {
+      f.wantedFor = pick.motion === f.wanted ? f.wantedFor + 1 : 1;
+      f.wanted = pick.motion;
+      if (f.wantedFor >= GAIT_HOLD) f.stride = pick.motion;
+    }
+    if (pick.motion === f.stride) {
+      f.wantedFor = 0;
+      f.rate = pick.rate;
+    }
+    return f.rate;
+  }
+
   /** The first `n` of the ranked figures in order, nearest first (`nearer`): an insertion sort, in place, making nothing. */
   private rank(n: number): void {
     const a = this.ranked;
@@ -428,12 +528,7 @@ export class PeopleView extends THREE.Group {
       if (casts && !f.depth.warmed && !this.castUnwarmed) this.sayCastUnwarmed();
       f.mesh.castShadow = casts;
       const fade = f.face ? faceFade(f.dist, metres) : 0;
-      if (fade > 0) {
-        const { head, anchor, look } = f.face!;
-        // This frame's head, posed and scaled: three brings the world matrices up to date only when it draws.
-        head.updateWorldMatrix(true, false);
-        this.faces.put(head.matrixWorld, anchor, look, blinkAmount(f.seed, this.seconds), fade);
-      }
+      if (fade > 0) putFace(this.faces, f.face!, blinkAmount(f.seed, this.seconds), fade);
       setFaceHidden(f.material, fade === 1);
     }
     this.faces.end();

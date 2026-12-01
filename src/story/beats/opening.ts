@@ -1,5 +1,5 @@
 import { CAST, type NpcId } from '../../people/cast';
-import { hasFlag, setFlag } from '../../people/state';
+import { hasFlag, setFlag, type PeopleState } from '../../people/state';
 import type { Beat, StoryCtx, StoryCue } from '../beat';
 import { F, mission } from '../ids';
 import { completeMission, missionStatus } from '../missions';
@@ -16,6 +16,14 @@ const FOUND_CAST: readonly NpcId[] = OPENING_SCENES.found!.cast.map((m) => m.who
 export const WATCHERS: readonly NpcId[] = CAST.filter((d) => d.arrivesOn === undefined && !FOUND_CAST.includes(d.id)).map((d) => d.id);
 
 /**
+ * A run opens on Found on day 1 of a save that has not seen it: a New Game, or a Continue of its start save. (The mark
+ * is still the old trailer mission's flag, so saves from before the rename keep it.)
+ */
+export function foundDue(people: PeopleState, day: number): boolean {
+  return day === 1 && !hasFlag(people, mission('trailer'));
+}
+
+/**
  * The opening: Found on a new game's first day, then Rook's talk. Only day 1 plays it, and a save that has seen it (or
  * one past it) carries the mark. `asked` is this run's memory that the scene was already cued, so a frame that finds it
  * still unseen does not cue it again; a reload starts it fresh, which is right, as no save is taken until Found is
@@ -27,16 +35,18 @@ function openingBeat(): Beat {
   const rookAt = targetSlot('arrival');
   return {
     id: 'opening',
+    opensOnScene: foundDue,
+    talksOnEnd: (id) => id === 'found', // Rook's talk, on the step after Found ends
     step(c, inputs, out: StoryCue[]) {
       const day = c.tp.day;
       for (const input of inputs) {
         // Skipped or watched, the same state: beats act on the end of a scene and never on how it ended.
         if (input.kind === 'sceneDone' && input.id === 'found') {
-          completeMission(c.people, 'trailer', day);
           out.push({ kind: 'talk', npc: 'rook' });
+          completeMission(c.people, 'trailer', day);
         }
       }
-      if (day === 1 && !asked.found && !hasFlag(c.people, mission('trailer'))) {
+      if (!asked.found && foundDue(c.people, day)) {
         asked.found = true;
         out.push({ kind: 'scene', id: 'found', site: { crowd: WATCHERS } });
       }

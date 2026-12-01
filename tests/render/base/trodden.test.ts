@@ -3,14 +3,15 @@ import { Session } from 'node:inspector/promises';
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { TROD_CUT, maskTexel, troddenShare } from '../../../src/render/base/pure/grassField';
-import { TROD_BOUND, TROD_RADIUS, TROD_REACH, TROD_TEXELS, stampTrodden, trodAt, type TreadPoint } from '../../../src/render/base/pure/trodden';
-import { treadPath, troddenMask } from '../../../src/render/base/trodden';
+import { NO_WEAR, TROD_BOUND, TROD_RADIUS, TROD_REACH, TROD_TEXELS, stampTrodden, trodAt, type TreadPoint } from '../../../src/render/base/pure/trodden';
+import { treadPath, troddenMask, unwornMask } from '../../../src/render/base/trodden';
 import { MASK_SPAN, YARD_HALF } from '../../../src/render/gfx/paint/baseMask';
 import { PRINT_END_GAP, PRINT_MAX, PRINT_SPACING, placePrints, printBuffer } from '../../../src/render/guideTrail/place';
 
-// The trodden mask (lane trodden): the guide trail's prints tread the yard's grass, through one 128 × 128 R8 texture over
-// MASK_SPAN that the grass samples at each blade's foot. What a stamp writes, how it clears, what it skips, that a re-lay
-// uploads only a changed stamp, and that none of it makes anything.
+// The trodden mask (lane trodden): the guide trail's prints tread the yard's grass, through one 256 × 256 R8 texture over
+// MASK_SPAN that the grass samples at each blade's foot. What a stamp writes, what it starts from (the yard's own wear,
+// tests/render/base/wear.test.ts), what it skips, that a re-lay uploads only a changed stamp, and that none of it makes
+// anything.
 
 const N = TROD_TEXELS, TEXEL = MASK_SPAN / N;
 /** The middle of texel i (along x or z), in world metres: the texture's mapping, the grass's (maskUv). */
@@ -33,8 +34,10 @@ function sample(out: Uint8Array, x: number, z: number): number {
 
 describe('the stamp (pure)', () => {
   test('a soft disc: whole at the print, half at TROD_RADIUS (0.8 m), none from TROD_REACH (twice it) on', () => {
-    expect([TROD_TEXELS, TROD_RADIUS, TROD_REACH]).toEqual([128, 0.8, 1.6]);
-    expect(TEXEL).toBe(1.25);
+    // 256 texels, `basemask`'s own grid, since the mask holds the people's footpaths too (pure/wear): at the 128 it was
+    // made with for the trail alone, a path a pace wide was a strip 2.5 m wide.
+    expect([TROD_TEXELS, TROD_RADIUS, TROD_REACH]).toEqual([256, 0.8, 1.6]);
+    expect(TEXEL).toBe(0.625);
     expect(trodAt(0)).toBe(1);
     expect(trodAt(TROD_RADIUS)).toBeCloseTo(0.5, 12);
     expect(trodAt(TROD_REACH)).toBe(0);
@@ -48,15 +51,19 @@ describe('the stamp (pure)', () => {
     expect(maskTexel(x, z, N)).toEqual({ i, j }); // the grass samples uTrod as it does uMask: u east, v south, row j at z
     expect(out[j * N + i]).toBe(255);
     const w = written(out);
-    // The 1.25 m texels either side are within the 1.6 m reach; the diagonal ones (1.77 m) are not.
-    expect(w).toEqual(new Map([
-      [`${i},${j}`, 255],
-      [`${i - 1},${j}`, Math.round(255 * trodAt(TEXEL))], [`${i + 1},${j}`, Math.round(255 * trodAt(TEXEL))],
-      [`${i},${j - 1}`, Math.round(255 * trodAt(TEXEL))], [`${i},${j + 1}`, Math.round(255 * trodAt(TEXEL))],
-    ]));
+    // The 0.625 m texels within the 1.6 m reach: two either way and one across from those (1.40 m), not the corners two
+    // by two (1.77 m): 21 of them, each by its own distance.
+    const want = new Map<string, number>();
+    for (let dj = -3; dj <= 3; dj++) for (let di = -3; di <= 3; di++) {
+      const d = Math.hypot(di, dj) * TEXEL;
+      if (d < TROD_REACH) want.set(`${i + di},${j + dj}`, Math.round(255 * trodAt(d)));
+    }
+    expect(want.size).toBe(21);
+    expect(Math.min(...want.values())).toBeGreaterThan(0);
+    expect(w).toEqual(want);
   });
 
-  test('each texel keeps the most any print gives it; only the first `count` prints are read; a stamp clears what was there', () => {
+  test('each texel keeps the most any print gives it; only the first `count` prints are read; the last stamp\'s prints are gone', () => {
     const out = blank(), a = { x: middle(60) + 0.3, z: middle(60) }, b = { x: middle(61) - 0.2, z: middle(60) + 0.1 };
     stampTrodden(out, [a, b, { x: 0, z: 0 }], 2);
     for (const [key, v] of written(out)) {
@@ -64,11 +71,47 @@ describe('the stamp (pure)', () => {
       const want = Math.max(...[a, b].map((p) => Math.round(255 * trodAt(Math.sqrt((middle(i) - p.x) ** 2 + (middle(j) - p.z) ** 2)))));
       expect(v, key).toBe(want);
     }
-    expect(out[64 * N + 64]).toBe(0); // the third print, past `count`, is not read
+    expect(out[(N / 2) * N + N / 2]).toBe(0); // the third print, past `count`, is not read
     stampTrodden(out, [{ x: 10, z: 10 }], 1);
-    expect([...written(out).keys()].every((k) => Math.abs(Number(k.split(',')[0]) - 72) <= 1)).toBe(true); // a and b are gone
+    const own = maskTexel(10, 10, N);
+    expect([...written(out).keys()].every((k) => Math.abs(Number(k.split(',')[0]) - own.i) <= 3)).toBe(true); // a and b are gone
     stampTrodden(out, [], 0);
     expect(written(out).size).toBe(0);
+  });
+
+  // This test replaces "a stamp clears what was there", on purpose. The mask was the trail's alone, so a stamp began from
+  // nothing. It now holds the yard's own wear as well (pure/wear: where the people walk), which no re-lay of the trail may
+  // wipe: a stamp begins from that base, and "cleared" means back to the base, not to nothing. With no base given it is
+  // the old clearing still (NO_WEAR), which the test above and every test of the trail alone rest on.
+  test('a stamp starts from the base wear: each texel the most of its base and its prints, the last stamp\'s prints gone, the base whole again when no print treads', () => {
+    expect(NO_WEAR).toHaveLength(N * N);
+    expect(NO_WEAR.every((v) => v === 0)).toBe(true);
+    const base = blank(), i = 90, j = 40, x = middle(i), z = middle(j);
+    for (let k = 0; k < base.length; k++) base[k] = (k * 7) % 93; // some wear everywhere, all under the trail's cut (0.4 × 255)
+    const kept = base.slice();
+    const out = blank();
+    out.fill(255); // whatever was there before is gone: the base, not the last stamp, is what a stamp starts from
+    stampTrodden(out, [{ x, z }], 1, base);
+    let over = 0;
+    for (let k = 0; k < out.length; k++) {
+      const d = Math.hypot(middle(k % N) - x, middle(Math.floor(k / N)) - z);
+      const stamp = d < TROD_REACH ? Math.round(255 * trodAt(d)) : 0;
+      expect(out[k]).toBe(Math.max(base[k], stamp));
+      if (stamp > base[k]) over++;
+    }
+    expect(over).toBeGreaterThan(8); // the print reads over the wear: its texels are the stamp's
+    expect(out[j * N + i]).toBe(255);
+    // The next stamp, elsewhere: the first print's texels are the base's again.
+    stampTrodden(out, [{ x: -20, z: 5 }], 1, base);
+    expect(out[j * N + i]).toBe(base[j * N + i]);
+    // No print: the base, whole, and never written to.
+    stampTrodden(out, [], 0, base);
+    expect(out).toEqual(base);
+    expect(base).toEqual(kept);
+    // And a print out in the maze treads nothing, but the base is still laid.
+    out.fill(0);
+    stampTrodden(out, [{ x: 400, z: 0 }], 1, base);
+    expect(out).toEqual(base);
   });
 
   test('skipped: a print out of MASK_SPAN, out in the maze (where no grass grows), or not a number; one at the yard\'s edge writes no texel past the mask\'s', () => {
@@ -92,12 +135,12 @@ describe('the stamp (pure)', () => {
     expect(written(out).size).toBeGreaterThan(0);
     for (const k of written(out).keys()) {
       const [i, j] = k.split(',').map(Number);
-      expect(Math.abs(i - own.i) <= 2 && Math.abs(j - own.j) <= 2, k).toBe(true);
+      expect(Math.abs(i - own.i) <= 3 && Math.abs(j - own.j) <= 3, k).toBe(true);
     }
   });
 
   test('the trail\'s own prints wear a path about 0.8 m either side of its line, whatever its angle and however the texels fall', () => {
-    // The shader's cut (troddenShare) of the filtered stamp, across the line, at many angles and offsets on the 1.25 m grid.
+    // The shader's cut (troddenShare) of the filtered stamp, across the line, at many angles and offsets on the 0.625 m grid.
     const prints = printBuffer(PRINT_MAX), out = blank(), half: number[] = [];
     for (let t = 0; t < 120; t++) {
       const angle = ((t * 0.618034) % 1) * Math.PI, ox = ((t * 0.754878) % 1) * TEXEL, oz = ((t * 0.569840) % 1) * TEXEL;
@@ -119,7 +162,7 @@ describe('the stamp (pure)', () => {
         }
       }
     }
-    // The 1.25 m texels move the edge a little either way of the disc's radius, never the path away (TROD_CUT halves it).
+    // The 0.625 m texels move the edge a little either way of the disc's radius, never the path away (TROD_CUT halves it).
     expect(TROD_CUT).toEqual([0.4, 0.6]);
     expect(Math.min(...half)).toBeGreaterThan(0.4);
     expect(Math.max(...half)).toBeLessThan(1.15);
@@ -128,21 +171,31 @@ describe('the stamp (pure)', () => {
 });
 
 describe('the session\'s mask and its writer', () => {
-  test('one R8 texture for the session, 128 × 128 over MASK_SPAN, filtered, no mipmaps, clamped, data not colour; all none at first, sent up once', () => {
+  test('one R8 texture for the session, 256 × 256 over MASK_SPAN, filtered, no mipmaps, clamped, data not colour; all none at first, sent up once', () => {
     const tex = troddenMask();
     expect(troddenMask()).toBe(tex);
     expect(tex).toBeInstanceOf(THREE.DataTexture);
-    expect([tex.image.width, tex.image.height]).toEqual([128, 128]);
+    expect([tex.image.width, tex.image.height]).toEqual([256, 256]);
     expect([tex.format, tex.type]).toEqual([THREE.RedFormat, THREE.UnsignedByteType]);
     expect([tex.magFilter, tex.minFilter, tex.generateMipmaps]).toEqual([THREE.LinearFilter, THREE.LinearFilter, false]);
     expect([tex.wrapS, tex.wrapT]).toEqual([THREE.ClampToEdgeWrapping, THREE.ClampToEdgeWrapping]);
     expect(tex.colorSpace).toBe(THREE.NoColorSpace);
-    expect(tex.flipY).toBe(false); // row j is at v = (j + 0.5) / 128, as maskUv has it
+    expect(tex.flipY).toBe(false); // row j is at v = (j + 0.5) / 256, as maskUv has it
     const data = tex.image.data as Uint8Array;
     expect(data).toBeInstanceOf(Uint8Array);
-    expect(data.byteLength).toBe(16_384); // 16 KB
+    expect(data.byteLength).toBe(65_536); // 64 KB
     expect(data.every((v) => v === 0)).toBe(true);
     expect(tex.version).toBe(1); // marked for its first upload, which the build's warm draw makes
+  });
+
+  test('a mask of no wear for a draw that must not show the yard\'s (Auto\'s load test): one texel of none, its own texture, the same each time', () => {
+    const none = unwornMask();
+    expect(unwornMask()).toBe(none);
+    expect(none).not.toBe(troddenMask());
+    expect([none.image.width, none.image.height]).toEqual([1, 1]);
+    expect([none.format, none.type, none.colorSpace]).toEqual([THREE.RedFormat, THREE.UnsignedByteType, THREE.NoColorSpace]);
+    expect([...(none.image.data as Uint8Array)]).toEqual([0]);
+    expect(none.generateMipmaps).toBe(false);
   });
 
   test('a re-lay stamps its prints and sends the mask up once; the same stamp again sends nothing; none clears once', () => {
@@ -179,7 +232,9 @@ describe('the session\'s mask and its writer', () => {
 
   test('the re-lay path makes no array, object, closure or string (the codebase\'s source check)', () => {
     const code = relayPath('src/render/base/pure/trodden.ts') + relayPath('src/render/base/trodden.ts');
-    for (const name of ['stampTrodden(', 'trodAt(', 'treadPath(', '.fill(0)', 'needsUpdate']) expect(code, name).toContain(name);
+    // `.set(base)` where `.fill(0)` was: a stamp starts from the yard's wear, a copy into the same bytes, which makes nothing.
+    for (const name of ['stampTrodden(', 'trodAt(', 'treadPath(', '.set(base)', 'needsUpdate']) expect(code, name).toContain(name);
+    expect(code).not.toContain('.fill(');
     expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind|subarray)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
     expect(code).not.toMatch(/\breturn\s*[[{]/);
     expect(code).not.toMatch(/[=(,:?]\s*\[/);

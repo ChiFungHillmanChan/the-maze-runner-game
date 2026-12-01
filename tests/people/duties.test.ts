@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { BASE_PROPS, BASE_SOLIDS, SPAWN, TREES, footprint, type BaseBox } from '../../src/core/baseLayout';
 import {
-  BOARD_DUTIES, DUTY_WITH, FELL_ORDER, FIXED_STATIONS, REPAIRS, RESIN_TREES, boardDutyFrom, boardDuty, repairToday, stationSpot,
+  BOARD_DUTIES, DUTY_WITH, FELL_ORDER, FIXED_STATIONS, REPAIRS, RESIN_TREES, boardDutyFrom, boardDuty, repairToday, stationSpot, stationWork,
   type DutyId,
 } from '../../src/people/duties';
 import { PLACE_SLOTS, placeSpot, type PlaceId } from '../../src/people/places';
@@ -207,6 +207,66 @@ describe('the stations that move: the tree to fell, the resin tree, the repair',
       for (const q of [...FIXED, ...SLOTS]) if (dist(m, q) < 2.5) bad.push(`${m.id} / ${q.id}: ${dist(m, q).toFixed(2)} m`);
     }
     expect(bad).toEqual([]);
+  });
+});
+
+describe('what a station is worked at (stationWork): the thing its place stands by', () => {
+  const inBox = (p: { x: number; z: number }, b: BaseBox, slack = 1e-9) =>
+    p.x >= b.minX - slack && p.x <= b.maxX + slack && p.z >= b.minZ - slack && p.z <= b.maxZ + slack;
+  const boxOf = (id: string) => footprint(BASE_PROPS.find((p) => p.id === id)!);
+  const far = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+
+  test('every fixed station has one, on its own thing and far enough from the place to stand to give a way to face', () => {
+    const on: Record<string, string> = {
+      bed1: 'field1', bed2: 'field2', bed3: 'field3', bed4: 'field4', board: 'dutyBoard', trough: 'pen', hearth: 'cookhouse',
+      store: 'cookhouse', serve: 'cookhouse', woodpile: 'woodpile', herbBed: 'herbBed', healerDoor: 'healer', workbench: 'workshop',
+      penFeed: 'pen', penFence: 'pen',
+    };
+    expect(Object.keys(on).sort()).toEqual([...FIXED_STATIONS].sort());
+    for (const id of FIXED_STATIONS) {
+      const work = stationWork(id, 1, 1, 0), spot = stationSpot(id, 1, 1, 0);
+      expect(inBox(work, boxOf(on[id])), id).toBe(true);
+      expect(far(work, spot), id).toBeGreaterThan(0.3);
+      expect(far(work, spot), id).toBeLessThan(6);
+      // The same every day and in every world, and a fresh point each time.
+      expect(stationWork(id, 7, 99, 3)).toEqual(work);
+      expect(stationWork(id, 1, 1, 0)).not.toBe(work);
+    }
+    // A bed and the herb bed are worked into their own middle; a door step at the middle of its front.
+    const field = BASE_PROPS.find((p) => p.id === 'field2')!;
+    expect(stationWork('bed2', 1, 1, 0)).toEqual({ x: field.x, z: field.z });
+    for (const [id, prop] of [['hearth', 'cookhouse'], ['healerDoor', 'healer'], ['workbench', 'workshop'], ['trough', 'pen']] as const) {
+      const work = stationWork(id, 1, 1, 0), spot = stationSpot(id, 1, 1, 0), b = boxOf(prop);
+      // On the wall's line, straight in from the door step.
+      expect(Math.min(Math.abs(work.x - b.minX), Math.abs(work.x - b.maxX), Math.abs(work.z - b.minZ), Math.abs(work.z - b.maxZ)), id).toBeLessThan(1e-9);
+      expect(Math.min(Math.abs(work.x - spot.x), Math.abs(work.z - spot.z)), id).toBeLessThan(1e-9);
+    }
+  });
+
+  test('the three that move: the tree being felled, the resin tree of the day, and the door the day\'s repair mends', () => {
+    for (let felled = 0; felled < FELL_ORDER.length; felled++) {
+      const t = TREES[FELL_ORDER[felled]], work = stationWork('fellTree', 1, 1, felled);
+      expect(work).toEqual({ x: t.x, z: t.z });
+      expect(far(work, stationSpot('fellTree', 1, 1, felled))).toBeCloseTo(t.r + 1, 9);
+    }
+    expect(() => stationWork('fellTree', 1, 1, FELL_ORDER.length)).toThrow(RangeError);
+    for (let day = 1; day <= 6; day++) {
+      const work = stationWork('resin', day, 1, 0), t = TREES.find((q) => q.x === work.x && q.z === work.z)!;
+      expect(RESIN_TREES.map((i) => TREES[i])).toContain(t);
+      expect(far(work, stationSpot('resin', day, 1, 0))).toBeCloseTo(t.r + 1, 9);
+    }
+    // Every repair there is, over enough days and worlds to meet each: its door is straight in from where it is done.
+    const met = new Set<string>();
+    for (let seed = 1; seed <= 4; seed++) {
+      for (let day = 1; day <= 40; day++) {
+        const r = repairToday(seed, day), door = stationWork('repair', day, seed, 0);
+        met.add(r.label);
+        expect(far(door, r), r.label).toBeCloseTo(3.75, 9);
+        const id = r.label === 'the pen gate' ? 'pen' : r.label === 'the Chart House door' ? 'chartHouse' : `hut${r.label.slice(-1)}`;
+        expect(inBox(door, boxOf(id)), r.label).toBe(true);
+      }
+    }
+    expect(met.size).toBe(REPAIRS.length);
   });
 });
 

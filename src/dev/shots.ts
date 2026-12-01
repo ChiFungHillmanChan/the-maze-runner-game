@@ -2,6 +2,7 @@ import { CONFIG } from '../config';
 import { BASE_PROPS, footprint, type BaseBox } from '../core/baseLayout';
 import type { TimePoint } from '../core/clock';
 import { GLOW } from '../core/glow';
+import type { ViewSetting } from '../core/save';
 import {
   CELL_COUNT, DIRS, MID, SIDE_UNIT, WALL_FACE, anchorOf, canPass, cellCenter, cellIdx, cellXY, edgeCells, edgeCenter, edgeOfSide, neighbor,
   worldToCell, type Dir,
@@ -11,6 +12,7 @@ import { landmarkSpot, type ExitPlacement } from '../core/placements';
 import { vaultWarningAt, wallsAt } from '../core/timeline';
 import { TRUCK_HOME, doorSpot, truckPoint } from '../core/truck';
 import type { Game } from '../game/Game';
+import type { ChaseRig } from '../game/chase';
 import type { Interaction } from '../game/interact';
 import { guideFor, type Guide, type GuideSource } from '../game/guide';
 import { guidePath } from '../game/guidePath';
@@ -74,9 +76,10 @@ import { MASK_LAYER, maskMeshes, onMaskLayer } from './lookMask';
 // it has the picture) before the next. A live light from the sky bakes each view's sky afresh (jump), so the order the
 // views come in does not change them. A view that cannot be reached logs `SHOT-SKIPPED <name> <why>` instead, and the
 // next is shot all the same; `SHOTS done` ends it, and `SHOTS failed <why>` stops it early. It drives the run
-// through what Game exposes (clock, player, night, world, people, view, cutscene) and touches no story file. Two flags
-// change what it does: bare=1 draws without the finishing passes on the route the preset chose (R3-11), and step=1
-// runs the step drill instead of the views (stepDrill, R3-8). The parsing and the maths are pure and tested
+// through what Game exposes (clock, player, night, world, people, view, cutscene) and touches no story file. Three flags
+// change what it does: bare=1 draws without the finishing passes on the route the preset chose (R3-11), step=1
+// runs the step drill instead of the views (stepDrill, R3-8), and view=third draws the run in third person (the
+// TP_VIEWS are skipped without it). The parsing and the maths are pure and tested
 // (tests/dev/shots.test.ts); the rest needs a browser. Run it only on a throwaway browser profile (scripts/shots.mjs
 // makes one): it overwrites the graphics settings and save slot 3.
 
@@ -101,6 +104,7 @@ export type ShotName =
   | 'story-stone' | 'story-slab' | 'story-trap-burnt' | 'story-socket' | 'story-socket-filled' | 'story-timber'
   | 'ending-out' | 'ending-back' | 'ending-sky' | 'story-programs'
   | 'guide-day' | 'guide-dusk' | 'guide-night'
+  | 'tp-wall' | 'tp-orbit'
   | (typeof TRACK_VIEWS)[number]
   | (typeof WIND_VIEWS)[number]
   | (typeof SIGHT_VIEWS)[number]
@@ -314,6 +318,17 @@ export const GUIDE_VIEWS = ['guide-day', 'guide-dusk', 'guide-night'] as const s
 export type GuideView = (typeof GUIDE_VIEWS)[number];
 
 /**
+ * The third-person views (the third-person plan's Task 7), shot only on a page that asked for third person (?view=third,
+ * viewRequested, which runShotsPage draws the run in): without it each is skipped with THIRD_NOT_ASKED (thirdOnly), and
+ * every view before them shoots in first person as it did. tp-wall stands you with a wall TP_WALL_BACK m behind, so the
+ * chase's arm is cut short, CHASE.clear off it (wallStand); tp-orbit holds the right-button orbit TP_ORBIT_YAW round to
+ * your face (holdOrbit). (Main's tp-arrival, tp-trailer and tp-climb filmed the cage arrival's third track, which this
+ * game's opening, Found, does not have.) Appended after GUIDE_VIEWS; shot before the ending's views, as every view is
+ * (shotOrder).
+ */
+export const TP_VIEWS = ['tp-wall', 'tp-orbit'] as const satisfies readonly ShotName[];
+
+/**
  * The redesign's new sights (the forgotten names' end-to-end test), each set up through what its own beat reads (a
  * flag, a use, the clock) or filmed from its own movie, and undone after:
  * - husk-rag: two Husks stood close in the lantern's light, Mara's and your own, each with its rag (people/husks).
@@ -413,6 +428,7 @@ export const SHOTS: readonly ShotName[] = [
   ...WIND_VIEWS,
   ...PART_C_VIEWS,
   ...GUIDE_VIEWS,
+  ...TP_VIEWS,
   ...SIGHT_VIEWS,
   ...BEYOND_VIEWS,
 ];
@@ -643,6 +659,14 @@ export function bareRequested(search: string): boolean {
  */
 export function bareView(view: GraphicsView): GraphicsView {
   return { applyGraphics: (v, scale, chosen) => view.applyGraphics({ ...v, ao: false, glow: false }, scale, chosen) };
+}
+
+/**
+ * The view the page asked to draw the run in (?view=third): third person for `third` alone, first person otherwise, as
+ * the benchmark draws it. runShotsPage sets the run's from it and never saves it; the TP_VIEWS need third (thirdOnly).
+ */
+export function viewRequested(search: string): ViewSetting {
+  return new URLSearchParams(search).get('view') === 'third' ? 'third' : 'first';
 }
 
 /** Whether the page asked for the step drill (?step=1, R3-8): its own flag, apart from drill.ts's ?drill=. */
@@ -2797,7 +2821,7 @@ export function woodEye(day: number, seed: number, felled: number): { eye: Eye; 
 /**
  * guide-day's task, worked through the duties' own runner (people/tasks DutyRunner) as far as the view shows it: the
  * woodcutting (wood.fell) begun at `now`, then fed the frames the player's own work gives it, each one it counts (past
- * TALK.openGrace, at the step's station): its chop held DUTIES.hold s at the tree a count and let go between, its carry's
+ * TALK.openGrace, at the step's station): its chop held DUTIES.hold s at the tree a count (let go between, so no rest is waited), its carry's
  * first load taken up at the tree and put down at the woodpile, and the second taken up. So the carry is the step now,
  * 1 of its 2 loads in, the logs in hand. The stores are untouched: a task takes and gives only at its end. Pure; throws
  * when the task is refused or does not come to stand there (a task re-tuned).
@@ -2813,7 +2837,7 @@ export function woodAtCarry(runner: DutyRunner, people: PeopleState, day: number
     runner.step({ ...f, now: t }, people, day, []);
   };
   for (let n = 0; run.stepIndex === 0 && n <= def.steps[0].count; n++) {
-    feed({ dt: 0, held: false, pressed: false, at: tree }); // let go: a hold counts only from a fresh one
+    feed({ dt: 0, held: false, pressed: false, at: tree }); // let go: the next hold starts at once, with no rest after the count
     feed({ dt: CONFIG.DUTIES.hold, held: true, pressed: false, at: tree });
   }
   for (const at of [tree, pile, tree]) feed({ dt: 1, held: false, pressed: true, at }); // up at the tree, down at the pile, up again
@@ -3470,17 +3494,90 @@ function standShot(game: Game): void {
   const way = walkOutRoute(game.world.exit, who), from = way[1], to = way[2];
   game.peopleSystem.stage('scene', [{ id: who.id, x: to.x, z: to.z, yaw: yawToward(from.x, from.z, to.x, to.z), motion: 'walk' }]);
 }
+// --- The third-person views (TP_VIEWS): your body on screen --------------------------------------------------------
+
+/** The reason a third-person view is skipped with on a page that did not ask for third person (?view=third). */
+export const THIRD_NOT_ASKED = 'third person not asked for';
+/** How long a third-person view waits for your figure and the people's to come in before it is skipped. */
+const THIRD_WAIT_MS = 30_000;
+
+/**
+ * `view` as a third-person view: on a page that asked for third person (`asked`, viewRequested), set up once your
+ * figure and the people's are in, as Game draws third person only then (its chaseWanted), so the picture is never first
+ * person under a third-person name; otherwise it throws THIRD_NOT_ASKED before it touches the run, and runShots skips it
+ * with that. What `view` hands back is its undo.
+ */
+export const thirdOnly = (asked: ViewSetting, view: View): View => async (game) => {
+  if (asked !== 'third') throw new Error(THIRD_NOT_ASKED);
+  await until(() => game.you.ready && game.peopleSystem.figuresReady, THIRD_WAIT_MS, 'your figure or the people\'s did not come in, so third person is not drawn');
+  return view(game);
+};
+
+/** How far behind you tp-wall's wall stands, in metres: well inside the chase's flat arm (CHASE.back), so the arm is cut, CHASE.clear off the wall. */
+export const TP_WALL_BACK = 1.2;
+
+/**
+ * tp-wall's stand: in the nearest cell outside the Yard by open steps from `from` (nearestBy) with a side shut and the
+ * side across from it open (the first such side in DIRS' order), `back` m from that wall's face down the cell's middle,
+ * facing away from it, down the way open across. Null when no cell reached has one.
+ */
+export function wallStand(walls: ReturnType<typeof wallsAt>, from: number, back: number): { x: number; z: number; yaw: number } | null {
+  const backWall = (cell: number): Dir | undefined => DIRS.find((s) => !canPass(walls, cell, s) && canPass(walls, cell, AWAY[s]));
+  const found = nearestBy(walls, from, (cell) => backWall(cell) !== undefined);
+  if (!found) return null;
+  const side = backWall(found.cell)!, c = cellCenter(found.cell), [ux, uz] = SIDE_UNIT[side], out = WALL_FACE - back;
+  return { x: c.x + ux * out, z: c.z + uz * out, yaw: Math.atan2(-ux, uz) };
+}
+
+/** tp-wall: by afternoon, a wall TP_WALL_BACK m behind you (wallStand), near the north gate's outside cell. */
+const tpWall: View = async (game) => {
+  await jump(game, AFTERNOON_POINT);
+  const at = wallStand(wallsAt(game.world, AFTERNOON_POINT, game.run), cellIdx(MID, CONFIG.YARD_MIN - 1), TP_WALL_BACK);
+  if (!at) throw new Error('no cell near the north gate has a shut side with the way across from it open');
+  stand(game, at.x, at.z, at.yaw, 0);
+};
+
+/** How far tp-orbit turns the orbit round from behind you, in radians: about 150 degrees, so the camera stands in front of you, a little to one side, and sees your face. */
+export const TP_ORBIT_YAW = 2.6;
+/** Frames tp-orbit lets the chase run before it turns the orbit: a frame that switches into third person starts the chase as new (ChaseRig.reset), which would undo the turn. */
+const ORBIT_FRAMES = 2;
+
+/**
+ * The right-button orbit held for a picture: `rig`'s orbit turned `yaw` round once, then each of the run's own look calls
+ * (Game.update's, every frame) made a hold with no turn of its own, whatever the page's input says, so the orbit stays
+ * where it was put. (Turning by `yaw` on every frame would spin it: ChaseRig.look adds its turn to the orbit's.) The undo
+ * hands the run its own look back; its next call lets go, and the orbit eases back behind you.
+ */
+export function holdOrbit(rig: Pick<ChaseRig, 'look'>, yaw: number): () => Promise<void> {
+  const look = rig.look;
+  look.call(rig, true, yaw, 0, 0);
+  rig.look = (_held, _dYaw, _dPitch, pitch) => look.call(rig, true, 0, 0, pitch);
+  return async () => {
+    rig.look = look;
+  };
+}
+
+/** tp-orbit: on the cross path by afternoon (CAST_AT: open ground, the people about), the orbit held round to your face (holdOrbit) to its SHOT. */
+const tpOrbit: View = async (game) => {
+  await jump(game, AFTERNOON_POINT);
+  stand(game, CAST_AT.x, CAST_AT.z, CAST_AT.yaw, 0);
+  await frames(ORBIT_FRAMES);
+  return holdOrbit(game.rig, TP_ORBIT_YAW);
+};
 
 /**
  * Each view, by name. Made when the page runs (not when the module loads), so a production build, which drops the page,
  * keeps none of its reads of CONFIG.
  */
 function views(): Record<ShotName, View> {
+  /** Whether the page asked for third person: the TP_VIEWS are shot only then. */
+  const asked = viewRequested(location.search);
   /**
-   * Breakfast (the README's check: t 30 of day 1, everyone at the cookhouse), the day's afternoon, its dusk, and its
-   * night a second after the Husks rise (NIGHTS.riseAt).
+   * Breakfast (the README's check: t 68 of day 1, everyone at the cookhouse: they are all there a minute after setting
+   * off, people/routine MEAL_BY, and none leaves for work before t 85), the day's afternoon, its dusk, and its night a
+   * second after the Husks rise (NIGHTS.riseAt).
    */
-  const BREAKFAST: TimePoint = { day: DAY, phase: 'day', t: 30 };
+  const BREAKFAST: TimePoint = { day: DAY, phase: 'day', t: 68 };
   const AFTERNOON = AFTERNOON_POINT, DUSK = DUSK_POINT, NIGHT = NIGHT_POINT;
   const EMBER: TimePoint = { day: DAY, phase: 'dusk', t: EMBER_T };
   // Stage 5 Part B's dusk track: corridor-dusk's view and base-dusk's at each point, the clock held (TRACK_VIEWS).
@@ -3787,6 +3884,9 @@ function views(): Record<ShotName, View> {
     'guide-day': guideWood(GUIDE_AT['guide-day']),
     'guide-dusk': guideHome(GUIDE_AT['guide-dusk']),
     'guide-night': guideWood(GUIDE_AT['guide-night']),
+    // The third-person views (TP_VIEWS): your body on screen, each skipped unless the page asked for third person.
+    'tp-wall': thirdOnly(asked, tpWall),
+    'tp-orbit': thirdOnly(asked, tpOrbit),
     // The redesign's sights (SIGHT_VIEWS), then those beyond the door (BEYOND_VIEWS); the movies' frames among them last.
     'husk-rag': sight(NIGHT, (game) => {
       const cell = cellIdx(MID, CONFIG.YARD_MIN - 1), from = cellCenter(cell);

@@ -16,7 +16,7 @@ import type { SceneFrame } from '../../src/story/scene';
 const { ESCORT, SCENES } = CONFIG;
 const STEP = 1 / 60;
 
-const pose = (id: NpcId, at: Pt): NpcPose => ({ id, x: at.x, z: at.z, yaw: 0, gait: 'still', activity: 'work', place: 'cookhouse', onStage: true });
+const pose = (id: NpcId, at: Pt): NpcPose => ({ id, x: at.x, z: at.z, yaw: 0, gait: 'still', speed: 0, activity: 'work', place: 'cookhouse', onStage: true });
 
 /** A player walking about the base, and the people where the sim has them. */
 function rig(poses: NpcPose[] = []) {

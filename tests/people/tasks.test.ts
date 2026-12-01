@@ -35,7 +35,7 @@ function runOf(id: TaskId, opts: { bed?: number; scale?: number; startedAt?: num
   return { run, go, at, hold, skip: (seconds: number) => { clock += seconds; }, now: () => clock };
 }
 
-describe('a hold counts only held at the station, released full', () => {
+describe('a hold counts held at the station, and held on it goes on counting', () => {
   test('0.5 s counts nothing; 0.8 s at the bed 1 counts one; 0.8 s away counts nothing', () => {
     const a = runOf('farm.harvest');
     a.skip(1);
@@ -58,28 +58,89 @@ describe('a hold counts only held at the station, released full', () => {
     expect(c.run.progress).toBe(0);
   });
 
-  test('a hold held on counts once and waits for a release; walking off mid-hold starts it over', () => {
+  test('a hold held on goes on counting, a count every hold + holdRest s, with no letting go', () => {
     const t = runOf('farm.harvest');
     t.skip(1);
-    t.go();
-    t.hold(3, { held: true, at: 'bed1' });
+    const held = { held: true, at: 'bed1' } as const;
+    expect(t.hold(D.hold, held)).toBe('beat');
     expect(t.run.progress).toBe(1);
-    t.go({ held: false, at: 'bed1' });
-    t.hold(D.hold, { held: true, at: 'bed1' });
+    // The rest, then the next one fills: nothing a frame before hold + holdRest s more, a count on it.
+    expect(t.hold(D.holdRest + D.hold - DT, held)).toBe('none');
+    expect(t.run.progress).toBe(1);
+    expect(t.go(held)).toBe('beat');
     expect(t.run.progress).toBe(2);
-    t.go({ held: false, at: 'bed1' });
-    t.hold(0.5, { held: true, at: 'bed1' });
-    t.hold(0.5, { held: true, at: null }); // stepped away: the hold is lost, the count kept
-    t.hold(0.5, { held: true, at: 'bed1' });
-    expect(t.run.progress).toBe(2);
+    t.hold(3 * (D.hold + D.holdRest), held);
+    expect(t.run.progress).toBe(5);
   });
 
-  test('a hold still held from the press that started the task needs a release first', () => {
+  test('the bar is empty while a held hold rests after a count, then fills again', () => {
     const t = runOf('farm.harvest');
-    t.hold(2, { held: true, pressed: false, at: 'bed1' });
-    expect(t.run.progress).toBe(0);
-    t.go({ held: false, at: 'bed1' });
+    t.skip(1);
+    const held = { held: true, at: 'bed1' } as const;
+    t.hold(D.hold / 2, held);
+    expect(t.run.holding).toBeCloseTo(D.hold / 2, 9);
+    t.hold(D.hold / 2, held);
+    expect(t.run.holding).toBe(0); // counted, and resting
+    t.hold(D.holdRest / 2, held);
+    expect(t.run.holding).toBe(0);
+    t.hold(D.holdRest / 2 + D.hold / 4, held);
+    expect(t.run.holding).toBeCloseTo(D.hold / 4, 9);
+  });
+
+  test('letting go or walking off mid-hold starts that count over, and keeps the counts in; a fresh hold waits for no rest', () => {
+    const t = runOf('farm.harvest');
+    t.skip(1);
     t.hold(D.hold, { held: true, at: 'bed1' });
+    expect(t.run.progress).toBe(1);
+    t.go({ held: false, at: 'bed1' }); // let go straight after the count: the next hold is a fresh one
+    t.hold(D.hold, { held: true, at: 'bed1' });
+    expect(t.run.progress).toBe(2);
+    t.go({ held: false, at: 'bed1' });
+    t.hold(0.5, { held: true, at: 'bed1' });
+    t.hold(0.5, { held: true, at: null }); // stepped away: the hold is lost, the counts kept
+    t.hold(0.5, { held: true, at: 'bed1' });
+    expect(t.run.progress).toBe(2);
+    t.hold(D.hold - 0.5, { held: true, at: 'bed1' }); // and E still down takes it up from there
+    expect(t.run.progress).toBe(3);
+  });
+
+  test('the press that started the task, held on, counts once the opening grace is over', () => {
+    const t = runOf('farm.harvest');
+    const held = { held: true, pressed: false, at: 'bed1' } as const;
+    t.hold(CONFIG.TALK.openGrace + D.hold - 2 * DT, held);
+    expect(t.run.progress).toBe(0);
+    t.hold(4 * DT, held);
+    expect(t.run.progress).toBe(1);
+  });
+
+  test('one long press works the whole hold step: every pick in, then the carry, which a held E does not begin', () => {
+    const t = runOf('farm.harvest');
+    t.skip(1);
+    const held = { held: true, at: 'bed1' } as const;
+    const picks = TASKS['farm.harvest'].steps[0].count;
+    const seconds = picks * D.hold + (picks - 1) * D.holdRest;
+    expect(t.hold(seconds - DT, held)).toBe('none');
+    expect([t.run.stepIndex, t.run.progress]).toEqual([0, picks - 1]);
+    expect(t.go(held)).toBe('step');
+    expect([t.run.stepIndex, t.run.progress, t.run.holding]).toEqual([1, 0, 0]);
+    // The carry is a press at the field and one at the store: E held on from the picking takes nothing up.
+    t.hold(3, held);
+    expect([t.run.stepIndex, t.run.progress, t.run.carrying]).toEqual([1, 0, false]);
+  });
+
+  test('a hold step after a carry begins with the press that put the load down, held on', () => {
+    // Cooking: fetch crops, chop, fetch water (2 loads), then stir.
+    const t = runOf('cook.meal', { bed: 1 });
+    t.skip(1);
+    const press = (at: StationId) => t.go({ pressed: true, at });
+    press('store');
+    expect(press('hearth')).toBe('step');
+    for (let i = 0; i < TASKS['cook.meal'].steps[1].count; i++) press('hearth');
+    expect(t.run.stepIndex).toBe(2);
+    press('trough'); press('hearth'); press('trough');
+    expect(t.go({ pressed: true, held: true, at: 'hearth' })).toBe('step'); // the last load down, and E stays down
+    expect(t.run.stepIndex).toBe(3);
+    t.hold(D.hold, { held: true, at: 'hearth' });
     expect(t.run.progress).toBe(1);
   });
 });
