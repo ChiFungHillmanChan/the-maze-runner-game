@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { BASE_PATHS, BASE_PROPS, BASE_WALL_FACE, footprint, type BaseBox } from '../../../src/core/baseLayout';
-import { EDGE_BAND, FIRE_RING, PATH_OUT, PLOTS, RIBBONS, bandOf, buildPaths, dirtShade } from '../../../src/render/base/paths';
+import { EDGE_BAND, FIRE_OUT, FIRE_RING, PATH_OUT, PLOTS, RIBBONS, bandOf, buildPaths, dirtShade } from '../../../src/render/base/paths';
 import { FIRE_CLEAR, YARD_HALF, grassShare } from '../../../src/render/gfx/paint/baseMask';
 import { Surfaces } from '../../../src/render/gfx/surfaces';
 import { drawCost } from '../drawCost';
@@ -113,12 +113,26 @@ test('P2: a plot of whole dirt under every field and under the herb bed, ragged 
 
 test('the fire\'s ring of trodden earth and the goats\' pen are dirt too', () => {
   const fire = BASE_PROPS.find((p) => p.kind === 'campfire')!, pen = BASE_PROPS.find((p) => p.kind === 'pen')!;
-  // The ring runs as far as the mask grows no grass round the fire (Task 11 raised it from 3.5 m to clear the seats).
-  expect(FIRE_RING).toBe(FIRE_CLEAR);
-  expect(FIRE_RING).toBe(3.8);
+  // The mask grows no grass within FIRE_CLEAR of the fire (Task 11 raised it from 3.5 m to clear the seats), and the
+  // ring was that wide: FIRE_RING was pinned to FIRE_CLEAR, 3.8. But its last EDGE_BAND is its soft edge, and the first
+  // blades stand up to a texel's diagonal past FIRE_CLEAR, so a ring of bare lawn showed between the dirt and the grass.
+  // The ground pass moved the pin on purpose: the ring now runs FIRE_OUT past the clear, so the dirt is whole to within
+  // 0.1 m of it and its soft edge lies under the first blades, as a path's does (PATH_OUT).
+  expect(FIRE_CLEAR).toBe(3.8);
+  expect(FIRE_RING).toBeCloseTo(FIRE_CLEAR + FIRE_OUT, 12);
+  expect(FIRE_RING).toBeCloseTo(4.7, 12);
+  expect(FIRE_OUT).toBeGreaterThanOrEqual((160 / 256) * Math.SQRT2); // a texel's diagonal: where the first blades may stand
+  expect(FIRE_RING - EDGE_BAND).toBeGreaterThan(FIRE_CLEAR - 0.15); // whole as far as no grass grows, all but
+  // It reaches no building: the shelter is the nearest thing to the fire.
+  for (const p of BASE_PROPS) {
+    if (p === fire) continue;
+    const b = footprint(p), dx = Math.max(b.minX - fire.x, 0, fire.x - b.maxX), dz = Math.max(b.minZ - fire.z, 0, fire.z - b.maxZ);
+    expect(Math.hypot(dx, dz), p.id).toBeGreaterThan(FIRE_RING);
+  }
   for (let a = 0; a < 12; a++) {
     const t = (a / 12) * Math.PI * 2;
     expect(whole(fire.x + 2 * Math.cos(t), fire.z + 2 * Math.sin(t))).toBe(true);
+    expect(whole(fire.x + 3.6 * Math.cos(t), fire.z + 3.6 * Math.sin(t)), 'under the seats').toBe(true);
     expect(under(fire.x + (FIRE_RING - 0.1) * Math.cos(t), fire.z + (FIRE_RING - 0.1) * Math.sin(t))).not.toBeNull();
     expect(under(fire.x + (FIRE_RING + 0.1) * Math.cos(t), fire.z + (FIRE_RING + 0.1) * Math.sin(t))).toBeNull();
   }

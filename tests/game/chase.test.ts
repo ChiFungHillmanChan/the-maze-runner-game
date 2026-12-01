@@ -3,7 +3,7 @@ import { beforeEach, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { segmentEntry, type WallBox } from '../../src/core/wallBoxes';
 import {
-  ARM, ChaseRig, PIVOT_Y, armCut, blendCam, chaseDown, easeArm, handPoint, isThin, lookNear, lookNearChase, pivotHeight, sightClear, stepYaw, talkClear, marginStop, wideFov,
+  ARM, ChaseRig, PIVOT_Y, armCut, bendYaw, blendCam, chaseDown, easeArm, handPoint, isThin, lookNear, lookNearChase, pivotHeight, sightClear, stepYaw, talkClear, marginStop, wideFov,
   type ChaseCam, type ChaseFrom, type Spot3,
 } from '../../src/game/chase';
 import { liveBoxSource } from '../../src/game/collision';
@@ -35,6 +35,39 @@ const far: ChaseCam = { x: 10, y: 6, z: -8, lookX: 12, lookY: 1, lookZ: -20, fov
 let rig: ChaseRig;
 beforeEach(() => {
   rig = fresh();
+});
+
+test('bendYaw: a body bending to the ground faces the way wanted unless its head would go into something solid, and then the nearest way either side that clears it', () => {
+  const box = (minX: number, maxX: number, minZ: number, maxZ: number): WallBox => ({ minX, maxX, minZ, maxZ, line: 'x', moving: false });
+  // As far ahead as a bent body's head goes: people/work's REACH.foot, measured on the bodies (Game passes it).
+  const BEND_REACH = 1.15;
+  // Nothing near: the way wanted, whatever it is.
+  for (const want of [0, 1.2, -2.5, 7]) expect(bendYaw(3, 4, want, BEND_REACH, [])).toBe(want);
+  // Facing north (yaw 0 is −z) at a wall whose face is 0.5 m ahead: the head would be in it. The way either side of
+  // north that first clears it is a quarter turn: along the wall.
+  const wall = box(-10, 10, -3, -0.5);
+  const along = bendYaw(0, 0, 0, BEND_REACH, [wall]);
+  expect(Math.abs(along)).toBeCloseTo(Math.PI / 2, 9);
+  // The wall further off than the head goes (with its margin): no turn.
+  expect(bendYaw(0, 0, 0, BEND_REACH, [box(-10, 10, -3, -(BEND_REACH + 0.2))])).toBe(0);
+  // A post dead ahead: a twelfth or a sixth of a turn is enough to pass beside it.
+  const post = bendYaw(0, 0, 0, BEND_REACH, [box(-0.15, 0.15, -1, -0.7)]);
+  expect(Math.abs(post)).toBeGreaterThan(0);
+  expect(Math.abs(post)).toBeLessThanOrEqual(Math.PI / 3 + 1e-9);
+  // Wherever it turns, the ground it bends over is clear: no point from its feet to BEND_REACH ahead is in a box.
+  for (const [boxes, want] of [[[wall], 0], [[wall], 0.4], [[box(-0.15, 0.15, -1, -0.7)], 0], [[wall, box(0.6, 3, -0.5, 3)], 0.2]] as const) {
+    const yaw = bendYaw(0, 0, want, BEND_REACH, boxes);
+    for (let d = 0.2; d <= BEND_REACH + 1e-9; d += 0.05) {
+      const px = Math.sin(yaw) * d, pz = -Math.cos(yaw) * d;
+      for (const b of boxes) expect(px > b.minX && px < b.maxX && pz > b.minZ && pz < b.maxZ, `want ${want}, ${d.toFixed(2)} m ahead`).toBe(false);
+    }
+  }
+  // It turns the less of the two ways when one side is shut: a wall ahead and another on the right leaves the left.
+  expect(bendYaw(0, 0, 0, BEND_REACH, [wall, box(0.5, 3, -3, 3)])).toBeCloseTo(-Math.PI / 2, 9);
+  // Boxed in all round: nothing clears, so the way wanted stands.
+  expect(bendYaw(0, 0, 0.3, BEND_REACH, [box(-5, 5, -5, 5)])).toBe(0.3);
+  // The same answer every frame the body stands there: it does not flicker.
+  expect(bendYaw(0, 0, 0, BEND_REACH, [wall])).toBe(along);
 });
 
 test('the full pose: 3.2 m back flat, 2.65 m up, looking at a pivot ≈ 1.91 m up', () => {

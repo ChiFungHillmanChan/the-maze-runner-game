@@ -771,11 +771,11 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
       }
     }
     for (const e of crew) expect(inZone.get(e.who), e.who).toBeGreaterThan(0);
-    // By RUNNERS.back each stands at their out spot again; then they come in through their gate.
+    // At RUNNERS.back each is at their out spot again, and comes in through their gate at the run they came home at.
     r.sim.step(byDay(RUNS, R.back), R.back - last, FAR);
     for (const e of crew) {
       const out = routes.get(e.who)!.out;
-      expect(r.sim.poses.find((q) => q.id === e.who), e.who).toMatchObject({ x: out.x, z: out.z, gait: 'still' });
+      expect(r.sim.poses.find((q) => q.id === e.who), e.who).toMatchObject({ x: out.x, z: out.z, gait: 'jog', activity: 'idle', onStage: true });
     }
     r.sim.step(byDay(RUNS, CONFIG.DAY - 50), CONFIG.DAY - 50 - R.back, FAR);
     for (const e of crew) {
@@ -906,7 +906,7 @@ describe('RunnerSystem: the runners\' days (game/runner)', () => {
     }
     // From RUNNERS.back he is there, out past his gate as they are, and comes in through it when they do.
     r.sim.step(byDay(RUNS, R.back), R.back - last, FAR);
-    expect(r.sim.poses.find((p) => p.id === 'ivo')).toMatchObject({ activity: 'away', gait: 'still', onStage: false });
+    expect(r.sim.poses.find((p) => p.id === 'ivo')).toMatchObject({ activity: 'idle', gait: 'jog', onStage: true, place: 'gateE' });
     const home = stopsFor(npcDef('ivo'), RUNS, 1).find((s) => s.activity === 'idle' && s.from >= R.back)!;
     r.sim.step(byDay(RUNS, home.from + 1), home.from + 1 - R.back, FAR);
     const coming = r.sim.poses.filter((p) => NPC_RUNNERS.includes(p.id as never));

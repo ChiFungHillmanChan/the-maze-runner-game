@@ -195,7 +195,7 @@ The rules that can be tested without a browser are covered by `npm test`. On Hig
 
 Some checks need a person and a real device. These are still open:
 
-- **Low graphics on a phone.** Run `npm run dev:lan` and open the Network address on a recent phone with `?debug=1`. Set Settings → Graphics → Low and start a New Game. At breakfast (t 30 on the debug overlay, in the first minute of day 1), face the crowd at the cookhouse: the overlay should hold a steady 30 fps.
+- **Low graphics on a phone.** Run `npm run dev:lan` and open the Network address on a recent phone with `?debug=1`. Set Settings → Graphics → Low and start a New Game. At breakfast (t 68 on the debug overlay, a minute into day 1), face the crowd at the cookhouse: the overlay should hold a steady 30 fps.
 - **Touch on a real phone or iPad.** Crouch and stand again with the Crouch button; talk to someone and tap the replies; leave a talk with the talk panel's ×; work a duty step you hold (picking a crop) and one you tap to the beat (digging a bed).
 - **Low graphics at night in the maze, on a phone.** With the same setup (`npm run dev:lan`, `?debug=1`, Graphics set to Low), be out in the maze at nightfall with a lock in view (the board and the journal's Schedule tab say which night raises one, and where). The overlay should hold a steady 30 fps. Debug keys need a keyboard, so on a phone just play to that night.
 - **The runner test, the board and the mini map on touch.** On a real phone or iPad, run Mara's course with the thumbs (push the stick to the edge to sprint, and save some for the wall). Read the Chart House board and tap its sheet to put it away. Then tap the mini map and check that it opens the journal on the map, and that the mini map overlaps nothing in the corner.

@@ -13,7 +13,10 @@ import { TEXTURE_METRES, makeTextures } from '../render/textures';
 // (people/cast paletteFor), playing one motion together. The camera stands 5 m or 15 m from the front row.
 // window.lineup drives it from a script and reads the draw calls.
 
-const MOTIONS: [Motion, string][] = [['idle', 'Idle'], ['walk', 'Walk'], ['crouchWalk', 'Crouch walk'], ['lie', 'Lie']];
+const MOTIONS: [Motion, string][] = [
+  ['idle', 'Idle'], ['walk', 'Walk'], ['crouchWalk', 'Crouch walk'], ['lie', 'Lie'],
+  ['tend', 'Tend'], ['gather', 'Gather'], ['bench', 'Bench'], ['pound', 'Pound'], ['scan', 'Scan'], ['ring', 'Ring'], ['chart', 'Chart'],
+];
 const DISTANCES = [5, 15];
 /** The figures' facing, as the player's yaw: toward the camera, three-quarter, side on. */
 const FACINGS: [string, number][] = [['Front', Math.PI], ['Three-quarter', Math.PI - 0.7], ['Side', Math.PI / 2]];

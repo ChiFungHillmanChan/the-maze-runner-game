@@ -51,6 +51,8 @@ import { Finish } from '../../src/render/gfx/finish';
 import { MainWarm } from '../../src/render/gfx/mainWarm';
 import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
 import { DEPTH_WAIT_S, HIDE_OVER_HEAD, type PeopleView } from '../../src/render/people';
+import { buildGrass, type GrassUniforms } from '../../src/render/base/grass';
+import { Surfaces } from '../../src/render/gfx/surfaces';
 import { fakeRenderer } from '../render/fakeRenderer';
 import { RIG_BONES, synthBody } from '../render/synthBody';
 
@@ -2360,6 +2362,111 @@ describe('third person', () => {
     expect(cams[2]).toMatchObject({ x: near(at.x - 3.2 * Math.sin(1.2)), y: near(2.65), z: near(at.z + 3.2 * Math.cos(1.2)) });
     expect(hands.at(-1)).not.toBeNull();
     expect(bodyShown(g)).toBe(true);
+  });
+
+  test("the yard's grass stands round you while the chase camera draws, and round the camera in first person and once the run is freed", async () => {
+    const { r, g, settings, at } = await openRun();
+    // The yard's grass as the base builds it, drawn from the chase camera's place: 3.2 m behind you.
+    const grass = buildGrass(new Surfaces('high', null), true), eye = ((grass.material as THREE.Material).userData.grass as GrassUniforms).uEye.value;
+    const cam = new THREE.PerspectiveCamera();
+    cam.position.set(at.x, 2.65, at.z + 3.2);
+    cam.updateMatrixWorld(true);
+    const draw = (): number[] => {
+      grass.onBeforeRender({} as THREE.WebGLRenderer, new THREE.Scene(), cam, grass.geometry, grass.material as THREE.Material, null as unknown as THREE.Group);
+      return [eye.x, eye.y];
+    };
+    const own = [cam.matrixWorld.elements[12], cam.matrixWorld.elements[14]];
+    r.tick(0);
+    r.tick();
+    expect(draw()).toEqual([g.player.x, g.player.z]);
+    g.player.x += 1.5; // you walk: the tiles go with you, frame by frame
+    r.tick();
+    expect(draw()).toEqual([g.player.x, g.player.z]);
+    settings.view = 'first';
+    r.tick();
+    expect(draw()).toEqual(own); // the camera is your eye there: its own place, as it always was
+    settings.view = 'third';
+    r.tick();
+    expect(draw()).toEqual([g.player.x, g.player.z]);
+    g.dispose();
+    expect(draw()).toEqual(own);
+  });
+
+  test("at a duty's work your body does the work, turned to the thing worked at; walking, a talk and first person show none, and your own facing stays the camera's", async () => {
+    const { r, g, settings, at } = await openRun();
+    const update = vi.spyOn(g.you, 'update');
+    /** The work and its moment the figure was last given, and the facing. */
+    const given = (): unknown[] => update.mock.calls.at(-1)!.slice(7);
+    const faced = (): number => update.mock.calls.at(-1)![3];
+    r.tick(0);
+    r.tick();
+    expect(given()).toEqual([null, 0]); // no task: nothing, as it ever was
+    expect(faced()).toBe(0);
+    // A task's work heard (the duty system's own reading, stood in for): the thing worked at is 3 m east of you.
+    const working = vi.spyOn(g.duties, 'working', 'get').mockReturnValue('pound');
+    vi.spyOn(g.duties, 'workTime', 'get').mockReturnValue(0.5);
+    const spot = vi.spyOn(g.duties, 'workSpot', 'get').mockReturnValue({ x: at.x + 3, z: at.z });
+    r.tick();
+    expect(given()).toEqual(['pound', 0.5]); // from the first frame
+    expect(faced()).toBeGreaterThan(0); // and turning to it at the body's own rate, not at once
+    expect(faced()).toBeLessThan(Math.PI / 2);
+    for (let i = 0; i < 30; i++) r.tick();
+    expect(faced()).toBeCloseTo(Math.PI / 2, 9); // east
+    expect(g.rig.bodyYaw).toBeCloseTo(Math.PI / 2, 9);
+    expect(g.player.yaw).toBe(0); // your own facing is the camera's still
+    expect(bodyShown(g)).toBe(true);
+    // Standing on the thing itself: no way to face, the body keeps its own.
+    spot.mockReturnValue({ x: at.x + 0.1, z: at.z });
+    for (let i = 0; i < 5; i++) r.tick();
+    expect(given()).toEqual(['pound', 0.5]);
+    expect(faced()).toBeCloseTo(Math.PI / 2, 9);
+    spot.mockReturnValue({ x: at.x, z: at.z + 3 }); // south of you now
+    for (let i = 0; i < 30; i++) r.tick();
+    expect(Math.abs(faced())).toBeCloseTo(Math.PI, 9);
+    // A work that bends to the ground, hard against something solid in the way it would face: the body bends beside it,
+    // a quarter turn off, where a work done standing faces it. (The thing is north now, ahead of you: the chase is clear.)
+    const way = (): number[] => [Math.sin(faced()), -Math.cos(faced())]; // the way the body faces, as (x, z)
+    spot.mockReturnValue({ x: at.x, z: at.z - 3 });
+    const wall = { minX: -500, maxX: 500, minZ: g.player.z - 3, maxZ: g.player.z - 0.5, line: 'x' as const, moving: false };
+    const boxes = vi.spyOn(g as unknown as { boxesAt(): unknown[] }, 'boxesAt').mockReturnValue([wall]);
+    for (let i = 0; i < 30; i++) r.tick();
+    expect(given()[0]).toBe('pound');
+    expect(way()).toEqual([near(0), near(-1)]); // pound: at the wall
+    working.mockReturnValue('tend');
+    for (let i = 0; i < 30; i++) r.tick();
+    expect(given()[0]).toBe('tend');
+    expect(Math.abs(way()[0])).toBeCloseTo(1, 9); // tend: along it
+    expect(way()[1]).toBeCloseTo(0, 9);
+    boxes.mockRestore();
+    for (let i = 0; i < 30; i++) r.tick();
+    expect(way()).toEqual([near(0), near(-1)]); // nothing in the way: to the thing itself
+    working.mockReturnValue('pound');
+    // Walking: the gait's frame, the body turned the way it walks.
+    r.input.next = { forward: 1 };
+    r.tick();
+    expect(given()[0]).toBeNull();
+    r.tick();
+    expect(given()[0]).toBe('pound'); // standing again
+    // In a talk the body is the talk's: no work shown though one is still read.
+    const talk = vi.spyOn(g.peopleSystem, 'talkSpot', 'get').mockReturnValue({ x: at.x + 1.5, z: at.z });
+    r.tick();
+    expect(given()[0]).toBeNull();
+    talk.mockReturnValue(null);
+    r.tick();
+    expect(given()[0]).toBe('pound');
+    // First person: the figure is given none, and stays hidden.
+    settings.view = 'first';
+    r.tick();
+    expect(given()[0]).toBeNull();
+    expect(bodyShown(g)).toBe(false);
+    settings.view = 'third';
+    r.tick();
+    expect(given()).toEqual(['pound', 0.5]);
+    // The work over: the body turns back to the camera's facing, as it does standing.
+    working.mockReturnValue(null);
+    for (let i = 0; i < 40; i++) r.tick();
+    expect(given()[0]).toBeNull();
+    expect([Math.sin(faced()), Math.cos(faced())]).toEqual([near(0), near(1)]);
   });
 
   /** A kit that lands when `land` is called: your body's, and the people's. */

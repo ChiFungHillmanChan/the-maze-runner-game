@@ -3013,10 +3013,11 @@ function views(): Record<ShotName, View> {
   /** Whether the page asked for third person: the TP_VIEWS are shot only then. */
   const asked = viewRequested(location.search);
   /**
-   * Breakfast (the README's check: t 30 of day 1, everyone at the cookhouse), the day's afternoon, its dusk, and its
-   * night a second after the Husks rise (NIGHTS.riseAt).
+   * Breakfast (the README's check: t 68 of day 1, everyone at the cookhouse: they are all there a minute after setting
+   * off, people/routine MEAL_BY, and none leaves for work before t 85), the day's afternoon, its dusk, and its night a
+   * second after the Husks rise (NIGHTS.riseAt).
    */
-  const BREAKFAST: TimePoint = { day: DAY, phase: 'day', t: 30 };
+  const BREAKFAST: TimePoint = { day: DAY, phase: 'day', t: 68 };
   const AFTERNOON = AFTERNOON_POINT, DUSK = DUSK_POINT, NIGHT = NIGHT_POINT;
   const EMBER: TimePoint = { day: DAY, phase: 'dusk', t: EMBER_T };
   // Stage 5 Part B's dusk track: corridor-dusk's view and base-dusk's at each point, the clock held (TRACK_VIEWS).

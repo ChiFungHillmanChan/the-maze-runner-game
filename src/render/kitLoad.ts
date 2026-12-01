@@ -5,7 +5,7 @@ import { KitError, decodeKitSteps } from './kitFile';
 
 // The page's people: the one baked kit file (render/kitFile, written by npm run bake:kit), downloaded off the main
 // thread and decoded in short steps, with a turn for the browser each time KIT_SLICE_MS of work has passed (not after
-// every step: the whole decode is about 9 ms of work, and a frame's wait after each of its 29 steps held the people
+// every step: the whole decode is about 9 ms of work, and a frame's wait after each of its 36 steps held the people
 // back half a second or more). Nothing is parsed, merged or built at load but the kit's own small index; the page
 // never fetches a GLB.
 

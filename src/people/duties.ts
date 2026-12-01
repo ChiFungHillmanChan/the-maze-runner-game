@@ -112,6 +112,33 @@ function layOut(): Readonly<Record<FixedStation, Pt>> {
 
 const FIXED = layOut();
 
+/**
+ * What each fixed station is worked at: the thing itself, where layOut has the place to stand by it. A bed and the herb
+ * bed are their own middle (the soil, from anywhere at their edge), the woodpile its middle, and a building's or the
+ * pen's stations the point of its wall they stand off: the door, the side wall, the rail.
+ */
+function workOut(): Readonly<Record<FixedStation, Pt>> {
+  const cook = prop('cookhouse'), pen = prop('pen'), healer = prop('healer'), workshop = prop('workshop');
+  const mid = (id: string): Pt => toWorld(prop(id), 0, 0);
+  const front = (p: BaseProp, along = 0): Pt => toWorld(p, along, p.d / 2);
+  return {
+    bed1: mid('field1'), bed2: mid('field2'), bed3: mid('field3'), bed4: mid('field4'),
+    board: front(prop('dutyBoard')),
+    trough: front(pen),
+    hearth: front(cook),
+    store: toWorld(cook, -cook.w / 2, 0),
+    serve: front(cook, cook.w / 2),
+    woodpile: mid('woodpile'),
+    herbBed: mid('herbBed'),
+    healerDoor: front(healer),
+    workbench: front(workshop),
+    penFeed: front(pen, pen.w / 2 - FEED_IN),
+    penFence: toWorld(pen, pen.w / 2, 0),
+  };
+}
+
+const WORKED = workOut();
+
 // The stations that move: the tree to fell next, the day's resin tree and the day's repair.
 
 const dist = (a: Pt, b: Pt): number => Math.hypot(a.x - b.x, a.z - b.z);
@@ -204,6 +231,13 @@ export const REPAIRS: readonly Repair[] = Object.freeze([
   return Object.freeze({ ...toWorld(p, 0, p.d / 2 + REPAIR_OUT), label });
 }));
 
+/** What each of REPAIRS mends, in its order: the middle of that door or gate. */
+const REPAIR_DOORS: readonly Pt[] = Object.freeze(
+  ['hut1', 'hut2', 'hut3', 'hut4', 'hut5', 'hut6', 'chartHouse', 'pen'].map((id) => {
+    const p = prop(id);
+    return Object.freeze(toWorld(p, 0, p.d / 2));
+  }));
+
 /** The repair Ewan has on `day` of world `seed`: one of REPAIRS, picked by `rngFor(seed, 'repair', day)`. */
 export function repairToday(seed: number, day: number): Repair {
   const r = rngFor(seed, 'repair', day).pick(REPAIRS);
@@ -227,6 +261,33 @@ export function stationSpot(id: StationId, day: number, seed: number, felled: nu
     }
     default: {
       const s = FIXED[id];
+      return { x: s.x, z: s.z };
+    }
+  }
+}
+
+/**
+ * What station `id` is worked at, in world metres from the base centre: the thing its place (stationSpot) stands by,
+ * which someone working there faces. The fixed ones are workOut's; `fellTree` and `resin` are their tree's trunk, and
+ * `repair` the door or gate the day's repair mends.
+ */
+export function stationWork(id: StationId, day: number, seed: number, felled: number): Pt {
+  switch (id) {
+    case 'fellTree': {
+      if (!Number.isInteger(felled) || felled < 0 || felled >= FELL_ORDER.length) throw new RangeError(`no tree is left to fell after ${felled}`);
+      const t = TREES[FELL_ORDER[felled]];
+      return { x: t.x, z: t.z };
+    }
+    case 'resin': {
+      const t = TREES[RESIN_TREES[((day % RESIN_TREES.length) + RESIN_TREES.length) % RESIN_TREES.length]];
+      return { x: t.x, z: t.z };
+    }
+    case 'repair': {
+      const r = repairToday(seed, day), door = REPAIR_DOORS[REPAIRS.findIndex((q) => q.x === r.x && q.z === r.z)];
+      return { x: door.x, z: door.z };
+    }
+    default: {
+      const s = WORKED[id];
       return { x: s.x, z: s.z };
     }
   }

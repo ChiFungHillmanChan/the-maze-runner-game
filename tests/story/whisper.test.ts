@@ -18,7 +18,7 @@ const MEET = placeSpot(MEETING_PLACES[0], 0);
 
 const pose = (id: NpcId, i: number, over: Partial<NpcPose> = {}): NpcPose => {
   const s = placeSpot(MEETING_PLACES[0], i);
-  return { id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', activity: 'meet', place: MEETING_PLACES[0], onStage: false, ...over };
+  return { id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', speed: 0, activity: 'meet', place: MEETING_PLACES[0], onStage: false, ...over };
 };
 
 interface Rig {

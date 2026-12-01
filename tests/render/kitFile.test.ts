@@ -40,7 +40,7 @@ function oneTrack(motion: Motion, n: number): THREE.AnimationClip {
   return clip;
 }
 
-/** A body (synthBody through prepareBody, as Casual_Male) and all twelve motions. */
+/** A body (synthBody through prepareBody, as Casual_Male) and every motion. */
 function makeKit(): { bodies: Map<BodyId, BodyTemplate>; clips: Map<Motion, THREE.AnimationClip> } {
   return {
     bodies: new Map([['Casual_Male', prepareBody(synthBody(['Body', 'Head']))]]),

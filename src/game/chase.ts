@@ -24,6 +24,13 @@ const WIDE_CAP = 1.5;
 /** The talk's camera from the midpoint between you: `talk.dist` m flat, `talk.angle`° off your line, this far back along it and aside. */
 const TALK_BACK = C.talk.dist * Math.cos(C.talk.angle * DEG), TALK_ASIDE = C.talk.dist * Math.sin(C.talk.angle * DEG);
 
+/** A bend is clear of a box by this (m): half a head's width. */
+const BEND_ROOM = 0.15;
+/** The points along a bend's reach that are tried against a box: nearer together than the thinnest rail is wide with its room. */
+const BEND_SAMPLES = 5;
+/** bendYaw turns a twelfth of a turn at a time, this many times at most either way: a quarter turn. */
+const BEND_STEP = Math.PI / 6, BEND_TURNS = 3;
+
 /** A camera: where it is, the point it looks at, and its vertical fov in degrees. StoryCam's shape. */
 export interface ChaseCam { x: number; y: number; z: number; lookX: number; lookY: number; lookZ: number; fov: number }
 /** A point in the world. */
@@ -389,6 +396,35 @@ export function stepYaw(from: number, to: number, maxStep: number): number {
   const d = wrapPi(to - from);
   if (Math.abs(d) <= maxStep) return from + d;
   return d < 0 ? from - maxStep : from + maxStep;
+}
+
+/**
+ * The way a body at (x, z) faces to bend to the ground toward `want` (rad, the player's convention) with its head and
+ * hands in nothing solid: `want` itself when the ground ahead is clear of `boxes` out to `reach` m (how far ahead of
+ * its feet a bent body puts its head), else the nearest way either side of it, a twelfth of a turn at a time up to a
+ * quarter turn (along a wall it stands against), that is clear; and `want` when none is. Right of `want` is tried
+ * before left at each step. It depends on nothing but where the body stands, so it is the same every frame it stands
+ * there. It makes nothing.
+ */
+export function bendYaw(x: number, z: number, want: number, reach: number, boxes: readonly WallBox[]): number {
+  for (let k = 0; k <= 2 * BEND_TURNS; k++) {
+    const yaw = want + ((k + 1) >> 1) * BEND_STEP * (k % 2 === 1 ? 1 : -1);
+    if (bendClear(x, z, yaw, reach, boxes)) return yaw;
+  }
+  return want;
+}
+
+/** Whether the ground from a body's feet at (x, z) out to `reach` m the way `yaw` is clear of every box, by BEND_ROOM. */
+function bendClear(x: number, z: number, yaw: number, reach: number, boxes: readonly WallBox[]): boolean {
+  const sx = Math.sin(yaw), sz = -Math.cos(yaw);
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    for (let n = 1; n <= BEND_SAMPLES; n++) {
+      const d = (reach * n) / BEND_SAMPLES, px = x + sx * d, pz = z + sz * d;
+      if (px > b.minX - BEND_ROOM && px < b.maxX + BEND_ROOM && pz > b.minZ - BEND_ROOM && pz < b.maxZ + BEND_ROOM) return false;
+    }
+  }
+  return true;
 }
 
 /** The lantern's point, written into `out`: at the right hand of a body at (x, feetY, z) facing `bodyYaw`. */
