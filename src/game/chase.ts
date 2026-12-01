@@ -103,17 +103,18 @@ export class ChaseRig {
 
   /**
    * The chase behind `p`, whose eye is at `eye` (a crouch lowers the pivot with it): the orbit's return steps, the arm is
-   * cut by `boxes` and eased, never left in a thin box's margin (R28: on past it, or short of it), and under `minArm` it
-   * answers false (draw first person; a running hand-back blend ends, as
-   * the view has already jumped). Otherwise it places the camera, blended from a scene's last one while a hand-back runs,
-   * and hangs the hand by the body's facing.
+   * cut by `boxes` and eased, never left in any box's margin (marginStop: on past it, or short of it; R28, A), and under
+   * `minArm` it answers false (draw first person; a running hand-back blend ends, as the view has already jumped).
+   * Otherwise it places the camera, blended from a scene's last one while a hand-back runs, and hangs the hand by the
+   * body's facing. A blend frame whose camera would stand in a box's margin ends the blend there: that frame and the rest
+   * are the chase's own (A).
    */
   follow(p: Readonly<ChaseFrom>, eye: number, boxes: readonly WallBox[], dt: number): boolean {
     this.stepOrbit(dt);
     const yaw = p.yaw + this.orbitYaw, down = chaseDown(p.pitch + this.orbitPitch);
     const dirX = -Math.sin(yaw), dirZ = Math.cos(yaw), reach = ARM * Math.cos(down);
     const cut = armCut(p.x, p.z, dirX, dirZ, reach, boxes);
-    this.arm = ARM * thinStop(p.x, p.z, dirX, dirZ, reach, easeArm(this.arm, ARM * cut, dt) / ARM, cut, boxes);
+    this.arm = ARM * marginStop(p.x, p.z, dirX, dirZ, reach, easeArm(this.arm, ARM * cut, dt) / ARM, cut, boxes);
     this.shownArm = this.arm;
     if (this.arm < C.minArm) {
       this.blendT = -1;
@@ -123,7 +124,7 @@ export class ChaseRig {
     if (this.blendT >= 0) {
       this.blendT += dt;
       const u = this.blendT / C.sceneBlend;
-      if (u >= 1) this.blendT = -1;
+      if (u >= 1 || !blendClear(this.from, this.cam, u, p.x, p.z, boxes)) this.blendT = -1;
       else {
         blendCam(this.from, this.cam, u, this.cam);
         // The body from `bodyArm` out only: a blend from a scene's last camera (at your eye) starts inside your head (R29).
@@ -182,13 +183,16 @@ export class ChaseRig {
    * A frame of the ease into a scene filmed as written (R29): the camera `u` (0..1, smoothed) of the way from the one
    * startEase was given (the camera third person drew last) to the scene's `to`. Its arm, for the body, is how far the
    * camera stands from the pivot over `p` (at `eye`), so the body is drawn only from `bodyArm` out, never from inside
-   * your head. The hand hangs at `p`, by the body's facing.
+   * your head. The hand hangs at `p`, by the body's facing. False, placing nothing, when that camera would stand in the
+   * margin of one of `boxes` (A): the ease ends there, and the scene's own camera is drawn.
    */
-  ease(p: Readonly<ChaseFrom>, eye: number, to: Readonly<ChaseCam>, u: number): void {
+  ease(p: Readonly<ChaseFrom>, eye: number, to: Readonly<ChaseCam>, u: number, boxes: readonly WallBox[]): boolean {
     this.blendT = -1;
+    if (!blendClear(this.from, to, u, p.x, p.z, boxes)) return false;
     blendCam(this.from, to, u, this.cam);
     this.shownArm = fromPivot(this.cam, p.x, pivotHeight(eye), p.z);
     handPoint(p.x, 0, p.z, this.bodyYaw, this.hand);
+    return true;
   }
 
   /** A hand-made scene camera, as it is; the hand hangs at `you`, and it counts as a full arm, so the body is shown. */
@@ -266,7 +270,8 @@ export function pivotHeight(eye: number): number {
  * ignores it (the player is already past that wall's face). A line that passes only through a box's margin and comes
  * out again does not cut (the corner rule, I1): it cuts only if it meets the box itself or ends inside the margin. So a
  * body sliding off a corner, its back line clipping the corner's margin, keeps its arm instead of dropping into its head.
- * A thin box (a trunk, a post: see isThin) never cuts (R28); thinStop keeps the camera out of it.
+ * A thin box (a trunk, a post: see isThin) never cuts (R28). marginStop then keeps the camera's own place out of every
+ * margin: a thin box's, and one a line only passes through (A).
  */
 export function armCut(px: number, pz: number, dirX: number, dirZ: number, reach: number, boxes: readonly WallBox[]): number {
   const bx = px + dirX * reach, bz = pz + dirZ * reach;
@@ -296,45 +301,54 @@ export function isThin(b: Readonly<WallBox>): boolean {
 }
 
 /**
- * The share `s` (at most `cut`) of the flat arm from (px, pz) along (dirX, dirZ) over `reach` m, moved off every thin box
- * it would end in, grown by `clear` (R28): on past the box while `cut` allows (an arm easing out passes a trunk in one
- * step), else back to just short of it. A pivot inside a thin box's margin measures from the raw box instead, and one
- * inside the raw box too ignores it, as armCut does.
+ * The share `s` (at most `cut`) of the flat arm from (px, pz) along (dirX, dirZ) over `reach` m, moved off every box it
+ * would end in, grown by `clear`, thin or not (R28, A): on past the box while `cut` allows (an arm easing out passes a
+ * trunk, or the corner of a margin its line only grazes (I1), in one step), else back to just short of it. armCut lets
+ * a line pass through a thin box or a margin; this keeps the camera's own place out of them, wherever the ease or another
+ * box's cut leaves it. A box holding the pivot itself is ignored, as armCut does; one whose margin holds the pivot (you
+ * by a wall's end, inside the square of its margin's corner) keeps that margin all the same: the camera goes on past it
+ * or, with no room past it, to no arm at all (first person).
  */
-export function thinStop(px: number, pz: number, dirX: number, dirZ: number, reach: number, s: number, cut: number, boxes: readonly WallBox[]): number {
+export function marginStop(px: number, pz: number, dirX: number, dirZ: number, reach: number, s: number, cut: number, boxes: readonly WallBox[]): number {
   const bx = px + dirX * reach, bz = pz + dirZ * reach;
   let t = s;
   for (let pass = 0; pass <= boxes.length; pass++) {
-    const i = thinAt(px, pz, bx, bz, t, boxes);
+    const i = marginAt(px + (bx - px) * t, pz + (bz - pz) * t, px, pz, boxes);
     if (i < 0) return t;
-    const exit = 1 - segmentEntry(bx, bz, px, pz, boxes[i], thinGrow(boxes[i], px, pz));
+    const exit = 1 - segmentEntry(bx, bz, px, pz, boxes[i], C.clear);
     if (!(exit < cut)) break;
     t = exit;
   }
   t = s;
   for (let pass = 0; pass <= boxes.length; pass++) {
-    const i = thinAt(px, pz, bx, bz, t, boxes);
+    const i = marginAt(px + (bx - px) * t, pz + (bz - pz) * t, px, pz, boxes);
     if (i < 0) return t;
-    t = segmentEntry(px, pz, bx, bz, boxes[i], thinGrow(boxes[i], px, pz));
+    t = segmentEntry(px, pz, bx, bz, boxes[i], C.clear);
   }
   return t;
 }
 
-/** The index of a thin box (not holding the pivot) whose margin the point `t` of the way from (px, pz) to (bx, bz) is inside, by more than a hair; −1 when none. */
-function thinAt(px: number, pz: number, bx: number, bz: number, t: number, boxes: readonly WallBox[]): number {
-  const x = px + (bx - px) * t, z = pz + (bz - pz) * t;
+/**
+ * The index of a box (not holding the pivot at (px, pz)) whose margin, `clear` all round, the flat point (x, z) is
+ * inside, by more than a hair; −1 when none.
+ */
+function marginAt(x: number, z: number, px: number, pz: number, boxes: readonly WallBox[]): number {
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i];
-    if (!isThin(b) || within(b, px, pz, 0)) continue;
-    const g = thinGrow(b, px, pz) - 1e-9;
+    if (within(b, px, pz, 0)) continue;
+    const g = C.clear - 1e-9;
     if (x > b.minX - g && x < b.maxX + g && z > b.minZ - g && z < b.maxZ + g) return i;
   }
   return -1;
 }
 
-/** A thin box's margin as thinStop measures it: `clear`, or none when the pivot is already inside it. */
-function thinGrow(b: Readonly<WallBox>, px: number, pz: number): number {
-  return within(b, px, pz, C.clear) ? 0 : C.clear;
+/**
+ * Whether a blend `u` of the way from camera `from` to `to` (blendCam's smoothstep) stands clear of every box's margin,
+ * as marginStop measures it from the pivot at (px, pz) (A).
+ */
+function blendClear(from: Readonly<ChaseCam>, to: Readonly<ChaseCam>, u: number, px: number, pz: number, boxes: readonly WallBox[]): boolean {
+  const k = smooth01(u), r = 1 - k;
+  return marginAt(from.x * r + to.x * k, from.z * r + to.z * k, px, pz, boxes) < 0;
 }
 
 /** Whether the flat line from (mx, mz) to (x, z), grown by `clear`, meets none of `boxes`: a talk framing stands only where it is whole. */

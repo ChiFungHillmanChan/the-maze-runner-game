@@ -571,14 +571,15 @@ test("no method of Game shares a name with a function it imports, so a call to t
   expect(imported.filter((name) => methods.has(name))).toEqual([]);
 });
 
-test("Game's third-person placing allocates nothing of its own: placeChase, widened, filmThird and filmWritten (R29); the box query placeChase calls is the one allocation, liveBoxSource's (M4)", () => {
+test("Game's third-person placing allocates nothing of its own: placeChase, widened, filmThird and filmWritten (R29); the box query they call is the one allocation, liveBoxSource's (M4)", () => {
   const source = readFileSync(new URL('../../src/game/Game.ts', import.meta.url), 'utf8');
   const from = source.indexOf('// ---- per call (the third-person placing, M4)'), to = source.indexOf('// ---- end of per call (the third-person placing, M4)');
   expect(from).toBeGreaterThan(0);
   expect(to).toBeGreaterThan(from);
   const code = source.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   for (const name of ['private placeChase(', 'private widened(', 'private filmThird(', 'private filmWritten(', 'this.boxesAt(tp, p.x, p.z)']) expect(code, name).toContain(name);
-  expect(code.match(/this\.boxesAt\(/g)).toHaveLength(1); // a scene's frames query no walls: a third track's camera is as made (R29)
+  // The chase's query, and the ease into a scene filmed as written (A); a third track's camera is drawn as made (R29).
+  expect(code.match(/this\.boxesAt\(/g)).toHaveLength(2);
   expect(code).not.toContain('liveBoxSource(');
   expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind|clone)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
   expect(code).not.toMatch(/\breturn\s*[[{]/);

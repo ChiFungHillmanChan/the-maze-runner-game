@@ -1130,7 +1130,7 @@ export class Game {
     this.chaseOn = chase;
     this.sceneThird = shot !== null && wanted;
     this.lastShot = shot !== null;
-    const third = filming ? this.filmThird(shot) : written ? this.filmWritten(shot) : chase && this.placeChase(tp, dt, realDt);
+    const third = filming ? this.filmThird(shot) : written ? this.filmWritten(tp, shot) : chase && this.placeChase(tp, dt, realDt);
     if (filming) {
       // A scene filmed with you in it (filmThird placed its camera), the sun's shadows following you.
       this.view.followShadow(shot.you!.x, shot.you!.z);
@@ -1244,13 +1244,14 @@ export class Game {
    * A frame of a scene with no third track, in third person: filmed as written, from its own camera as first person draws
    * it, with no body, no lantern at the hand and nothing else of third person's (R29); but while its ease in runs (its
    * first `sceneBlend` s on its own seconds), the camera eased from play's last to it (ChaseRig.ease), the lantern at
-   * your hand and the body shown from `bodyArm` out. The camera placed is kept (lastCam) for the hand-back. True for an
-   * ease frame (drawn as third person), false once the scene's own camera is drawn.
+   * your hand and the body shown from `bodyArm` out; a frame whose eased camera would stand in a box's margin ends the ease
+   * (A). The camera placed is kept (lastCam) for the hand-back. True for an ease frame (drawn as third person), false
+   * once the scene's own camera is drawn.
    */
-  private filmWritten(shot: SceneFrame): boolean {
+  private filmWritten(tp: TimePoint, shot: SceneFrame): boolean {
     const u = (this.cutscene.sceneTime() ?? 0) / CONFIG.CHASE.sceneBlend;
-    if (this.easing && u < 1) {
-      this.rig.ease(this.player, this.eye, shot.cam, u);
+    const p = this.player;
+    if (this.easing && u < 1 && this.rig.ease(p, this.eye, shot.cam, u, this.boxesAt(tp, p.x, p.z))) {
       this.view.placeCamera(this.rig.cam);
       copyCam(this.rig.cam, this.lastCam);
       return true;
