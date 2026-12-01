@@ -101,6 +101,8 @@ export interface BaseLifeHost {
   notify(text: string): void;
   /** The journal is open: the serving table answers nobody until it closes. */
   journalOpen(): boolean;
+  /** Beta 15a: whether `id` is in the base today (the roster's presence). None: everyone is (an old rig). */
+  inBase?(id: NpcId): boolean;
 }
 
 /**
@@ -163,7 +165,8 @@ export class BaseLife implements RunSystem {
   step(f: StepFrame): void {
     this.now += f.dt;
     const st = this.host.people;
-    for (const day of wreckDays(this.last, f.tp)) if (wreckArrive(st, day)) this.host.notify(WRECK_TOAST);
+    // The toast names Rook and Ewan: with Ewan a Husk (a beta run) the stores come up in the cage with no word (§8.1).
+    for (const day of wreckDays(this.last, f.tp)) if (wreckArrive(st, day) && this.host.inBase?.('ewan') !== false) this.host.notify(WRECK_TOAST);
     this.last = { ...f.tp };
     f.player.sprintScale = sprintScaleOn(st, f.tp.day);
     this.toll(f.tp);

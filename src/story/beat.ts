@@ -118,7 +118,6 @@ export type StoryInput =
   | { kind: 'signal'; signal: StorySignal; npc: NpcId }
   // `scene`: one was filming or waiting as it closed (a reply's own plays next). `story`: the story itself opened it (a `talk` cue).
   | { kind: 'talkClosed'; npc: NpcId; scene: boolean; story: boolean }
-  | { kind: 'named'; name: string }
   | { kind: 'panel'; result: 'win' | 'wrong' | 'incomplete' }
   | { kind: 'slam'; inBase: boolean } // Phase 3's onSlam
   | { kind: 'test'; e: TestEvent } // Phase 3's onTestResult
@@ -180,7 +179,6 @@ export type StoryCue =
   | { kind: 'repel'; x: number; z: number; yaw: number; reach: number; seconds: number }
   | { kind: 'lure'; x: number; z: number; radius: number; nearest: boolean }
   | { kind: 'watch'; at: Pt | null }
-  | { kind: 'nameEntry'; suggestion: string }
   /** A breakable set alight (stage 8's BreakSystem.ignite(id, false)): a root wall, by the story's own use. */
   | { kind: 'ignite'; id: string }
   /** The night's Husks cleared and these stood still (NightFlow.standAll); an empty list sinks every stood one. */

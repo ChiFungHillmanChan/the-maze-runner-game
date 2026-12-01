@@ -42,6 +42,9 @@ export function makeFeatBeats(): Beat[] {
   return [{
     id: 'feats',
     step(c, inputs, out) {
+      // A beta run (its dev memory there): the old line's hidden missions and Rook's old word are retired (beta 15a);
+      // Rook warns with his S9 line (rook.trustlow) instead.
+      if (c.dev !== undefined) return;
       const st = c.people, day = c.tp.day;
       for (const i of inputs) {
         if (i.kind === 'dawn') {

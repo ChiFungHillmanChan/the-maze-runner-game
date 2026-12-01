@@ -1,5 +1,5 @@
 import type { TimePoint } from '../core/clock';
-import type { DevSave, LogEntry } from './devlog';
+import type { DevSave, LogEntry, PatchNote } from './devlog';
 import { patchLine, type PatchHandler } from './patches';
 
 // The sunset (beta spec §9.4, Sunset §12): at dusk, still for 30 real seconds facing west, at one spot. On a wall top
@@ -89,19 +89,25 @@ export function sunsetRun(dev: Pick<DevSave, 'log' | 'pass'>, day: number, spot:
  * `bench:<spot>`; never again this pass. Registered on the dev log's registry (game/betaLog) by Game.
  */
 export const benchHandler: PatchHandler = (ctx) => {
-  if (ctx.notes.some((n) => n.lines.some((l) => l.rule === 'P19'))) return [];
+  if (benchGiven(ctx)) return [];
   const e = ctx.span.filter((k) => k.kind === 'sunset' && k.place === 'top' && k.subject !== undefined).pop();
   if (!e || sunsetRun(ctx.dev, e.day, e.subject!) < SUNSET.bench) return [];
   return [patchLine('patch.bench', {}, { rule: 'P19', changed: [`bench:${e.subject}`] })];
 };
 
+/** Whether the bench has been given (a P19 line in the notes): once a pass. */
+export function benchGiven(dev: { readonly notes: readonly PatchNote[] }): boolean {
+  return dev.notes.some((n) => n.lines.some((l) => l.rule === 'P19'));
+}
+
 /**
  * Whether today's dusk says `dusk.sunset3` in place of `dusk.sunset` (DevVoice.duskExtra, S4): a sunset on a top today
- * whose run has reached SUNSET.bench, with no bench given yet this pass (no P19 line in the notes). Dusk comes before
- * the build that gives the bench, so it is said once: the dusk before `patch.bench`.
+ * whose run has reached SUNSET.bench, with no bench given yet this pass (no P19 line in the notes). The 18:00 reading
+ * comes before a dusk's sunset is logged, so it is the climb beat that says it, as the third sunset is logged (beta
+ * 15a); this stays for a sunset logged before the reading.
  */
 export function sunsetThirdToday(dev: Pick<DevSave, 'log' | 'pass' | 'notes'>, day: number): boolean {
-  if (dev.notes.some((n) => n.lines.some((l) => l.rule === 'P19'))) return false;
+  if (benchGiven(dev)) return false;
   return ofDay(dev, day).some((e) => e.kind === 'sunset' && e.place === 'top' && e.subject !== undefined && sunsetRun(dev, day, e.subject) >= SUNSET.bench);
 }
 

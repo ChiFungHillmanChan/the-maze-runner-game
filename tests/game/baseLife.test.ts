@@ -41,7 +41,7 @@ const working = (id: NpcId, place: PlaceId, slot = 0, o: Partial<NpcPose> = {}):
 };
 
 /** A BaseLife on a run of seed SEED from `start`, played the way Game plays it: onClock, anchors, use, step and draw. */
-function rig(start: TimePoint, people: PeopleState = livePeople(newPeople()), poses: NpcPose[] = []) {
+function rig(start: TimePoint, people: PeopleState = livePeople(newPeople()), poses: NpcPose[] = [], inBase?: NpcId[]) {
   const sounds = { bell: [] as SoundPos[], lift: [] as unknown[], tool: [] as [string, SoundPos][], cookhouse: [] as number[] };
   const toasts: string[] = [];
   const felled: number[] = [];
@@ -57,6 +57,7 @@ function rig(start: TimePoint, people: PeopleState = livePeople(newPeople()), po
       tool: (kind, pos) => void sounds.tool.push([kind, pos]), cookhouse: (level) => void sounds.cookhouse.push(level),
     },
     notify: (text) => void toasts.push(text), journalOpen: () => journal,
+    ...(inBase ? { inBase: (id: NpcId) => inBase.includes(id) } : {}),
   };
   const sys = new BaseLife(host);
   const player = newPlayer(0);
@@ -96,6 +97,14 @@ function rig(start: TimePoint, people: PeopleState = livePeople(newPeople()), po
 }
 
 describe('the wrecks (spec 5.2; ruling C9)', () => {
+  test("in a beta run with Ewan a Husk the stores still come, with no toast naming him (the cage's trip brings them; beta 15a)", () => {
+    const r = rig(at(7, 'day', WRECK_AT - 1), livePeople(newPeople()), [], ['rook']);
+    const before = r.people.stores.seeds;
+    for (let i = 0; i < 20; i++) r.frame();
+    expect(r.toasts).toEqual([]);
+    expect(r.people.stores.seeds).toBe(before + supplies.seeds);
+  });
+
   test('a step over day 7\'s WRECK_AT brings the stores once, with one toast and no lift', () => {
     const r = rig(at(7, 'day', WRECK_AT - 1));
     const before = { ...r.people.stores };

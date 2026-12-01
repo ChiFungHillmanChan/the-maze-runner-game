@@ -29,6 +29,7 @@ export const S9 = Object.freeze({
   'sol.leaves': 'Out past the third ring the trees have no leaves. Like nobody finished them.',
   'dace.build': "Tonight it's {zone}. I can hear it already.",
   'dace.tape': 'Found it in the maze. Someone whispering. Take it, it scares me.',
+  'dace.tape_ask': 'The tape?',
   'tove.arrive': "Hi. I'm Tove. I think. Is that right?",
   'tove.copy.climb': 'I tried the wall. Like you.',
   'tove.copy.doors': 'I broke a door. Like you.',

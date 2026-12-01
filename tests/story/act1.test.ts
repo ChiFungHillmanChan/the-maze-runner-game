@@ -20,6 +20,7 @@ import { runBeats } from '../../src/story/beats';
 import { F, GATE_PAIRS, GATE_SCENES, mission, type MissionId, type SceneId } from '../../src/story/ids';
 import { firstRunRoute, firstRunSeconds, gateLines, gatesShutIn, insideGate } from '../../src/story/sites';
 import { newStory } from '../../src/story/state';
+import { newDev, type DevSave } from '../../src/story/devlog';
 
 // Act 1's beats: the first night, your place, the gate blocks, the runner test's story, your name and the first run.
 
@@ -48,6 +49,8 @@ class Rig {
   /** The walls the beats see, in place of the clock's (`wallsAt`) when set. */
   walls: Walls | null = null;
   last: ReturnType<typeof runBeats> | null = null;
+  /** The dev's memory: set, the run is a beta run (StoryCtx.dev), where act 1's old line is retired. */
+  dev: DevSave | undefined = undefined;
 
   constructor(readonly seed = 1, readonly people: PeopleState = livePeople(newPeople())) {}
 
@@ -74,6 +77,7 @@ class Rig {
       seed: this.seed, world, tp: this.tp, dt: 1 / 60, people: this.people, runner: this.runner,
       zone: null, story: this.story, run: {} as StoryCtx['run'], walls: this.walls ?? wallsAt(world, this.tp, { coreDoorOpen: false }),
       player: this.player, poses: this.poses, husks: [], seenBy: () => false, talking: this.talking, book: {},
+      ...(this.dev ? { dev: this.dev } : {}),
     };
     this.last = runBeats(this.beats, c, inputs);
     return this.last.cues;
@@ -156,6 +160,36 @@ describe('earn your place', () => {
     setFlag(rig.people, `duty.${partners[1]}`, 3);
     rig.step();
     expect(rig.flags[mission('place')]).toBeUndefined();
+  });
+});
+
+describe('in a beta run (beta 15a): act 1\'s old line is retired', () => {
+  const beta = (): Rig => {
+    const rig = new Rig();
+    rig.dev = newDev();
+    return rig;
+  };
+
+  test('crossing a gate out by day or dusk plays no gate scene and puts nobody back', () => {
+    for (const [phase, t] of [['day', 200], ['dusk', 10]] as const) {
+      const rig = beta().at(2, phase, t);
+      for (let k = 0; k < 4; k++) expect(crossGate(rig, k).filter((c) => c.kind === 'scene' || c.kind === 'place'), `${phase} ${k}`).toEqual([]);
+      expect(rig.story.gateBlocks).toBe(0);
+    }
+  });
+
+  test('the first night\'s old scene never plays, on night 1 or later', () => {
+    const rig = beta().done('trailer');
+    for (const tp of [tpAt(1, 'night', CONFIG.NIGHTS.riseAt), tpAt(2, 'day', 24), tpAt(2, 'night', CONFIG.NIGHTS.riseAt)]) {
+      rig.tp = tp;
+      expect(rig.scenes(rig.step()), `${tp.day} ${tp.phase}`).toEqual([]);
+    }
+  });
+
+  test('the old duty partners are never a target', () => {
+    const rig = beta().done('trailer', 'arrival').at(1, 'day', 200);
+    rig.step();
+    expect(rig.last!.hud.target).toBeUndefined();
   });
 });
 
@@ -332,15 +366,6 @@ describe('no name in act 1 (beta stage 01)', () => {
     expect(rig.step({ kind: 'slam', inBase: true })).toEqual([]);
     expect(rig.step(pass())).toEqual([{ kind: 'scene', id: 'testPass', site: { site: COURSE.post } }]);
     expect(rig.story.name).toBeNull();
-  });
-
-  test('a name given (the terminal\'s entry, stage 07) is kept, trimmed, with no scene; one that is no name is dropped', () => {
-    const rig = new Rig().done('trailer', 'arrival', 'place').at(T.day, 'day', 100);
-    expect(rig.step({ kind: 'named', name: '  ' })).toEqual([]);
-    expect(rig.story.name).toBeNull();
-    expect(rig.step({ kind: 'named', name: '  Mary   Ann ' })).toEqual([]);
-    expect(rig.story.name).toBe('Mary Ann');
-    expect(rig.flags[F.named]).toBe(T.day);
   });
 });
 

@@ -4,6 +4,7 @@ import { ROSTER_START, onRoster, type RosterSave } from '../people/roster';
 import { strikeFlag } from './castLines';
 import { absOf, buildTime, todayEvents, type DevSave, type NoteLine } from './devlog';
 import { humanityOf, type HumanityStage } from './humanity';
+import { tooSoonDue } from './messages';
 import { NIGHT_SIX, asksOn, cutStillHas, pickedChoice, type NightSixChoice } from './nightSix';
 import { COOP_CAP } from './script/s5';
 import { SHIP_NOTES } from './script/s5b';
@@ -123,14 +124,26 @@ export function inBaseShare(d: DevSave, day: number): number | null {
   return e.length === 0 ? null : e[e.length - 1]!.n;
 }
 
-/** Whether `day`'s 21:00 ends in Shelved: it and the two days before, no TODO done and mostly in the base. */
-export function axedDue(d: DevSave, day: number): boolean {
+/**
+ * Whether `day`'s 21:00 ends in Shelved: it and the two days before, no TODO done and mostly in the base. `today` is
+ * `day`'s share so far when its 21:00 has not logged it yet (the 20:59 call asks; beta 15a).
+ */
+export function axedDue(d: DevSave, day: number, today: number | null = null): boolean {
   if (day < AXED_DAYS) return false;
   for (let k = day - AXED_DAYS + 1; k <= day; k++) {
     if (todayEvents(d, k).some((e) => e.kind === 'todo')) return false;
-    if ((inBaseShare(d, k) ?? 0) < AXED_BASE_SHARE) return false;
+    if (((k === day ? today ?? inBaseShare(d, k) : inBaseShare(d, k)) ?? 0) < AXED_BASE_SHARE) return false;
   }
   return true;
+}
+
+/**
+ * Whether `day`'s 21:00 has no build because the run ends at it, Shelved or Too Soon: the 20:59 build call is not said
+ * then (beta 15a). `today` as axedDue's. The Strike is not foretold: it needs you at the fire at 21:00.
+ */
+export function endsAtBuild(d: DevSave, day: number, today: number | null): boolean {
+  const at = buildTime(day, 1);
+  return axedDue(d, day, today) || tooSoonDue(d, at - 1, at) !== null;
 }
 
 // ---- Everyone's night (§11.2, S7.4) ----

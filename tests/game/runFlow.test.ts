@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
+import { pagesFound } from '../../src/story/terminal';
 import { GameClock, type TimePoint } from '../../src/core/clock';
 import { CELL_COUNT, EDGE_COUNT, N, YARD_CENTRE, anchorOf, cellCenter, cellIdx, edgeBetween, edgeCenter, worldToCell } from '../../src/core/grid';
 import { BEDROLL_ANCHOR, ROOM_WAKE, SHELTER, footprint } from '../../src/core/baseLayout';
@@ -10,7 +11,7 @@ import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
 import {
   DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, countsCatch, continueTime, dawnCrossed, dawnSave, deathReload, endingActions, holdClock, reloadCaption,
-  runFlow, startSave, startStored, trappedAt,
+  runFlow, startSave, startStored, trappedAt, POCKET_PAGES,
   type DeathReload, type FlowState,
 } from '../../src/game/runFlow';
 import { newPlayer, stepPlayer, wakeUp } from '../../src/game/player';
@@ -124,13 +125,20 @@ describe('caught', () => {
 });
 
 describe('a death with only the start save reloads the morning of day 1 (Review Focus 2)', () => {
-  test('the New Game save: cycle 0, nothing found, nothing seen, the core door shut, no spot', () => {
+  test('the New Game save: cycle 0, pages 1 and 2 in your pocket and nothing found, nothing seen, the core door shut, no spot', () => {
     const s = startSave(123);
     expect(s).toEqual({
-      v: 4, seed: 123, cycle: 0, pages: new Array<boolean>(CONFIG.PAGES).fill(false), caught: 0, nightsOutside: 0,
+      v: 4, seed: 123, cycle: 0, pages: new Array<boolean>(CONFIG.PAGES).fill(false).fill(true, 0, POCKET_PAGES), caught: 0, nightsOutside: 0,
       seen: new Array<number>(CELL_COUNT).fill(-1), coreDoorOpen: false, people: newPeople(), runner: newRunner(), story: newStory(),
     });
     expect('pos' in s).toBe(false);
+  });
+
+  test('pages 1 and 2 are in your pocket from the start (beta §10.5, S14; beta 15a): the terminal counts them', () => {
+    expect(POCKET_PAGES).toBe(2);
+    const s = startSave(5);
+    expect(s.pages.slice(0, 3)).toEqual([true, true, false]);
+    expect(pagesFound(s.pages)).toBe(2);
   });
 
   test('startSave writes v4 with a new runner', () => {

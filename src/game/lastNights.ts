@@ -21,7 +21,7 @@ import { exitSites } from '../story/exitStand';
 import { humanityOf } from '../story/humanity';
 import type { BookId } from '../story/ids';
 import {
-  NIGHT_SEVEN, STRIKE_REACH, STRIKE_STILL, axedDue, afterPick, buildPlan, cutItems, lastCall, lastMode, strikeReady, strikers, talkOpen,
+  NIGHT_SEVEN, STRIKE_REACH, STRIKE_STILL, axedDue, afterPick, buildPlan, cutItems, endsAtBuild, lastCall, lastMode, strikeReady, strikers, talkOpen,
   type BuildPlan, type SaidLine,
 } from '../story/lastNights';
 import { NIGHT_SIX, pickedChoice, type NightSixChoice } from '../story/nightSix';
@@ -124,8 +124,12 @@ export class LastNights implements RunSystem {
     });
   }
 
-  /** DevVoice.buildCallFor: the dev's 20:59 lines on the last nights, else null (the usual). */
+  /**
+   * DevVoice.buildCallFor: the dev's 20:59 lines on the last nights, else null (the usual); none at all when 21:00 ends
+   * the run with no build (Shelved, Too Soon; beta 15a).
+   */
   callFor(day: number): DevLine[] | null {
+    if (endsAtBuild(this.host.dev(), day, this.shareSoFar(day))) return [];
     const lines = lastCall(day, { dev: this.host.dev(), flags: this.host.people.story.flags });
     return lines === null ? null : lines.map((l) => this.devLine(l));
   }
@@ -302,12 +306,18 @@ export class LastNights implements RunSystem {
     if (cell >= 0 && cell < CELL_COUNT && isYard(cell)) this.share.base += d;
   }
 
+  /** `day`'s share in the base so far, in percent, or null when none is counted (Shelved's `inbase` reading). */
+  private shareSoFar(day: number): number | null {
+    const s = this.share;
+    return s.day !== day || s.all <= 0 ? null : Math.max(1, Math.round((s.base / s.all) * 100));
+  }
+
   /** `day`'s share in the base, logged once, at its 21:00 (a day with no seconds counted logs nothing). */
   private closeDay(day: number): void {
-    const s = this.share;
-    if (s.day !== day || s.logged === day || s.all <= 0) return;
+    const s = this.share, share = this.shareSoFar(day);
+    if (share === null || s.logged === day) return;
     s.logged = day;
-    this.host.logEvent('inbase', undefined, undefined, Math.max(1, Math.round((s.base / s.all) * 100)));
+    this.host.logEvent('inbase', undefined, undefined, share);
   }
 
   /** Release: the `_cut/` bar across the sky from 21:00, up for its CUTBAR_FOR seconds and a breath, once. */

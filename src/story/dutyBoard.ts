@@ -6,6 +6,7 @@ import type { DevSave } from './devlog';
 import { canLeave, pinnedMessages, slips, type MessageSlip, type PinnedMessage } from './messages';
 import { nightSixView, pickedChoice, questionUp, type NightSixView } from './nightSix';
 import { fill, noteHeader } from './patches';
+import { S17 } from './script/s17';
 import { BOARD_LINES, BOARD_TABS } from './script/s18';
 import { devNote, todayCards, type TodoCard } from './todos';
 
@@ -94,6 +95,15 @@ export function rosterCards(s: PeopleSave, day: number, nameOf: (id: NpcId) => s
   });
 }
 
+/**
+ * The old patch notes slip pinned on the board from day 1, under the dev's own (§16.4: "beside it an old patch notes
+ * slip"; S17 patch.first_old): the nine cut before the test. Its header is the build before night 1's. Beta 15a.
+ */
+export const OLD_SLIP: Readonly<NoteSlip> = Object.freeze({
+  header: noteHeader({ day: 0, build: 1 }),
+  lines: [{ text: S17['patch.first_old'], mine: false }],
+});
+
 /** The board as it stands. */
 export function dutyBoardView(i: BoardInput): DutyBoardView {
   const r = rosterOf(i.people);
@@ -108,7 +118,10 @@ export function dutyBoardView(i: BoardInput): DutyBoardView {
       cards: note === null ? todayCards(i.dev, i.day, i.now, i.idles ?? 0).map((c) => ({ ...c, head: fill(BOARD_LINES.todo, { day: c.day }) })) : [],
       note,
     },
-    notes: [...i.dev.notes].reverse().map((n) => ({ header: noteHeader(n), lines: n.lines.map((l) => ({ text: l.text, mine: l.mine })) })),
+    notes: [
+      ...[...i.dev.notes].reverse().map((n) => ({ header: noteHeader(n), lines: n.lines.map((l) => ({ text: l.text, mine: l.mine })) })),
+      { header: OLD_SLIP.header, lines: OLD_SLIP.lines.map((l) => ({ ...l })) },
+    ],
     roster: {
       cards: rosterCards(i.people, i.day, i.nameOf),
       reserves: r.reserves.map(i.nameOf),

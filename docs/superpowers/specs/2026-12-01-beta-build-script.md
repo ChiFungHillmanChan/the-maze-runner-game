@@ -378,6 +378,7 @@ msg.human "I'm human." · msg.out "Let me out." · msg.who "Who are you?" · msg
 | sol.leaves | Sol | Asked about trees | "Out past the third ring the trees have no leaves. Like nobody finished them." |
 | dace.build | Dace | Dusk | "Tonight it's {zone}. I can hear it already." |
 | dace.tape | Dace | Asked about the tape | "Found it in the maze. Someone whispering. Take it, it scares me." |
+| dace.tape_ask | Talk option | Dace, while Wren's name is not learned (asks about the tape) | "The tape?" (added by review-story) |
 | tove.arrive | Tove | Day 2, out of the lift | "Hi. I'm Tove. I think. Is that right?" |
 | tove.copy | Tove | Copies yesterday's top action | climb: "I tried the wall. Like you." · doors: "I broke a door. Like you." · sunset: "I sat and watched it go down. Like you." · talk: "I talked to everyone. Like you." |
 | bram.wood | Bram (Husk) | Swing the axe near NPC_05 | "Wood…" |

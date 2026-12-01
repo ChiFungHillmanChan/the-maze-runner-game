@@ -3,7 +3,8 @@ import { npcDef, type NpcId } from '../../src/people/cast';
 import { dropFromRoster, fillUnnamed, rosterOf } from '../../src/people/roster';
 import { newPeople, setFlag } from '../../src/people/state';
 import { absOf, appendEntry, buildTime, entryAt, newDev } from '../../src/story/devlog';
-import { CUT_DAY, EMPTY_DUTY_BOARD, cutOpen, dutyBoardView, rosterCards } from '../../src/story/dutyBoard';
+import { CUT_DAY, EMPTY_DUTY_BOARD, OLD_SLIP, cutOpen, dutyBoardView, rosterCards } from '../../src/story/dutyBoard';
+import { S17 } from '../../src/story/script/s17';
 
 // Beta stage 04 (cast), task 11: the duty board as data (story/dutyBoard).
 
@@ -44,12 +45,18 @@ describe('the duty board', () => {
     expect(rosterCards(p, 6, nameOf)[9]).toMatchObject({ kind: 'person', cuttable: true });
   });
 
+  test("day 1's board: the old patch notes slip beside the TODO, REMOVED  9 characters. (§16.4, S17 patch.first_old; beta 15a)", () => {
+    const v = dutyBoardView({ dev: newDev(), people: newPeople(), day: 1, now: absOf(1, 330), today: null, tonight: null, nameOf });
+    expect(v.notes).toEqual([{ header: 'Patch 0.0.1', lines: [{ text: S17['patch.first_old'], mine: false }] }]);
+    expect(OLD_SLIP).toEqual(v.notes[0]);
+  });
+
   test('the notes newest first; the question on night 6 once the dev knows, until pinned', () => {
     const d = newDev(), p = newPeople();
     for (let i = 0; i < 8; i++) appendEntry(d, entryAt(d, { day: 5, phase: 'day', t: i }, 'callright', `h${i}`));
     d.notes.push({ day: 5, build: 1, lines: [] }, { day: 5, build: 2, lines: [] });
     const at = (now: number) => dutyBoardView({ dev: d, people: p, day: 6, now, today: null, tonight: null, nameOf });
-    expect(at(absOf(6, 0)).notes.map((n) => n.header)).toEqual(['Patch 0.5.2', 'Patch 0.5.1']);
+    expect(at(absOf(6, 0)).notes.map((n) => n.header)).toEqual(['Patch 0.5.2', 'Patch 0.5.1', OLD_SLIP.header]);
     expect(at(absOf(6, 0)).question).toBeNull();
     expect(at(buildTime(6, 1)).question?.ask).toBe('What do you want?');
     setFlag(p, 'n6.white', 6);

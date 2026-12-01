@@ -75,7 +75,6 @@ import { CutsceneOverlay, letterboxPx, type OverlayFrame } from '../ui/cutscene'
 import { DebugOverlay, FrameStats } from '../ui/debug';
 import { hudDay } from '../ui/hud';
 import { boardHeading } from '../ui/missionBoard';
-import { NameEntry } from '../ui/nameEntry';
 import { PatchSlip } from '../ui/patchSlip';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
@@ -125,7 +124,6 @@ import { BetaLog } from './betaLog';
 import { WorldSystem } from './worldSystem';
 import { WorldLooksView } from '../render/worldLooks';
 import { HuskSystem } from './huskSystem';
-import type { NamePrompt } from './storyHost';
 import type { RunSystem, StepFrame } from './system';
 import { TestStart, touched } from './testStart';
 import { TruckSystem } from './truck';
@@ -456,8 +454,6 @@ export class Game {
   private workShown: PlayerWork | null = null;
   /** Seconds sat on a wall top so far (beta stage 05): the sit's moment. */
   private satFor = 0;
-  /** The name entry (ui/nameEntry), built the first time the story asks for the name: after the session's pause menu. */
-  private nameEntry: NameEntry | null = null;
   // ---- stage 7: the box's keypad and the last bullet ----
   /** The box's keypad as the story opens it (game/keypadPrompt): its pad (ui/boxKeypad) is built the first time it opens. */
   private readonly keypad: KeypadPrompt;
@@ -695,6 +691,7 @@ export class Game {
       const life = new BaseLife({
         seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, base: this.base,
         timePoint: () => this.clock.timePoint(), audio: this.audio, notify, journalOpen,
+        inBase: (id) => this.cast.inBase(id), // beta 15a: the wreck's toast names Ewan, a Husk
       });
       // The runner test at its post in the Yard, with the course and the Chart House board drawn (game/runner).
       const runnerSys = (this.runnerSystem = new RunnerSystem({
@@ -740,7 +737,7 @@ export class Game {
       this.voice.nameOf = (s) => this.husks.spoken(s) ?? defaultNameOf(s); // beta 06 → 03: a Husk is its plate until its name is learned
       // ---- stage 7: the box's keypad, before the story that opens it ----
       // It takes the keyboard, so every key and touch is let go of and the mouse freed as it opens, and again as it closes,
-      // which takes the pointer back: the name entry's own steps (namePrompt). Step away is Escape too, a press the browser
+      // which takes the pointer back. Step away is Escape too, a press the browser
       // may refuse the lock on; the run then waits on "Click to resume", as after any lost lock, and that click takes it.
       this.keypad = new KeypadPrompt(() => new BoxKeypad(this.opts.uiRoot), {
         release: () => {
@@ -802,7 +799,7 @@ export class Game {
         seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
         runnerSys: this.runnerSystem, night: this.night, doors: this.doors, ui: this.ui, audio: this.audio, cutscene: this.cutscene, kit: this.view, voice: this.voice,
         props: { apply: showProps, dispose: () => storyProps.dispose() },
-        names: this.namePrompt(), touch: () => this.control.touch,
+        touch: () => this.control.touch,
         rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
         book: () => opts.hooks.book(), reachEnding: (id, site) => this.reachEnding(id, site), caught: () => this.act({ kind: 'catch' }),
         movieSeen: (id) => opts.hooks.onMovieSeen?.(id),
@@ -852,6 +849,8 @@ export class Game {
         log: this.betaLog, world: this.world, husks: () => this.night.husks, idles: () => this.story.idles, reachEnding: (id) => this.reachEnding(id),
         faceless: (ids) => this.peopleSystem.setFaceless(ids),
         nextNight: () => this.runnerSystem.knowledge(this.clock.timePoint()).board.next,
+        say: (id, text) => this.voice.sayCue(id, text), // beta 15a: S8.2's replies, spoken
+        learn: (source) => void this.husks.learn(source), // beta 15a: Tamsin's and Dace's names (§8.5)
       });
       this.peopleSystem.beta = this.cast.talk; // the cast's lines, names and "Don't move tonight." in talks
       this.systems.push(this.cast);
@@ -935,6 +934,7 @@ export class Game {
         roots: rootBreakables(this.world), // stage 6: the root walls by the sealed zone, set alight only by the story
         onBroken: (piece, by) => this.betaLog.broken(piece, by),
         axe: () => this.lift.axe(), // beta stage 07: the player's axe, unseen
+        inBase: (id) => this.cast.inBase(id), // beta 15a: Ewan mends only in the base
       });
       this.systems.push(this.breaks);
       // The Missions tab's pins go to the story block; the duty board's Close button takes the mouse back
@@ -1071,7 +1071,6 @@ export class Game {
       () => this.soundscape.stop(),
       () => this.opts.music.stop(),
       () => this.debug?.dispose(),
-      () => this.nameEntry?.dispose(),
       () => this.keypad.dispose(), // stage 7: the pad, if it was ever opened
       () => this.ui.dispose(),
       () => {
@@ -1564,32 +1563,6 @@ export class Game {
   private panelWrong(): void {
     this.audio.buzz();
     if (this.storySystem.rules().exitLive) this.storySystem.panel('wrong');
-  }
-
-  /**
-   * The name entry as the story opens it (Task 32): built on first use (after the session's pause menu, which shares
-   * its layer), it takes the keyboard, so every key held is let go of and the mouse freed as it opens, and again as it
-   * closes; the press that closes it takes the pointer lock back.
-   */
-  private namePrompt(): NamePrompt {
-    const isOpen = (): boolean => this.nameEntry?.isOpen ?? false;
-    return {
-      get isOpen() {
-        return isOpen();
-      },
-      open: (suggestion, onDone) => {
-        const entry = (this.nameEntry ??= new NameEntry(this.opts.uiRoot));
-        this.input.releaseAll();
-        this.ui.touchSource.release();
-        this.control.freeLock();
-        entry.open(suggestion, (name) => {
-          this.input.releaseAll();
-          this.ui.touchSource.release();
-          this.control.requestLock();
-          onDone(name);
-        });
-      },
-    };
   }
 
   /** Collected pages leave the world, and the exit dials light once every page is held. */

@@ -4,11 +4,12 @@ import type { TimePoint } from '../../src/core/clock';
 import { newRoster } from '../../src/people/roster';
 import { newDev, type DevSave } from '../../src/story/devlog';
 import {
-  AXE_STRIKES, LIFT, LIFT_SPOT, TOVE_DAY, TRIP_AT, applyBuild, axeCuts, buttonHere, doorOpen, failingTonight, glassWhole, heldAxe,
+  AXE_STRIKES, LIFT, LIFT_SPOT, TOVE_DAY, TRIP_AT, applyBuild, axeCuts, buttonHere, doorOpen, glassWhole, heldAxe,
   inCarTop, lidShut, liftHeight, newLift, newMotion, readLift, send, spawn, stepMotion, toveUp, tripsDue, upAt,
 } from '../../src/story/lift';
 import { patchLine } from '../../src/story/patches';
 import { newStory, readStory } from '../../src/story/state';
+import { failingNow } from '../../src/story/threeAm';
 
 const day = (d: number, t: number): TimePoint => ({ day: d, phase: 'day', t });
 const night = (d: number, t: number): TimePoint => ({ day: d, phase: 'night', t });
@@ -37,12 +38,13 @@ describe('the lift\'s save block', () => {
 });
 
 describe('the 03:00 rule and the patches (§7.1, §8.3)', () => {
-  test('a thing patched tonight fails from 03:00 to 05:00 only', () => {
+  test('a thing patched tonight fails from 03:00 to 05:00 only (threeAm failingNow, the one 03:00 reader; beta 15a)', () => {
     const d = devWith([], 4, ['chain']);
-    expect(failingTonight(d, night(4, THREE_AM), 'chain')).toBe(true);
-    expect(failingTonight(d, night(4, THREE_AM - 1), 'chain')).toBe(false);
-    expect(failingTonight(d, night(5, THREE_AM), 'chain')).toBe(false);
-    expect(failingTonight(d, night(4, THREE_AM), 'button')).toBe(false);
+    expect(failingNow(d, night(4, THREE_AM), 'chain')).toBe(true);
+    expect(failingNow(d, night(4, THREE_AM - 1), 'chain')).toBe(false);
+    expect(failingNow(d, night(5, THREE_AM), 'chain')).toBe(false);
+    expect(failingNow(d, night(4, THREE_AM), 'button')).toBe(false);
+    expect(failingNow(undefined, night(4, THREE_AM), 'chain')).toBe(false); // an old rig: no dev memory
   });
 
   test('the door: chained shut, open with no chain, and a thick chain open only while it fails', () => {

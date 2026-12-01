@@ -624,7 +624,7 @@ test('the duty board screens (beta stage 04): each tag, the cut confirm up, and 
   const at = (id: string): FakeElement => mount(GALLERY_SCREENS.find((s) => s.id === id)!, false);
   expect(at('board-today').querySelector('.duty-tab.on')?.textContent).toBe('Today');
   expect(at('board-today').querySelectorAll('.duty-todo').length).toBe(3);
-  expect(at('board-notes').querySelectorAll('.duty-slip').length).toBe(3);
+  expect(at('board-notes').querySelectorAll('.duty-slip').length).toBe(4); // and day 1's old slip at the foot (beta 15a)
   expect(at('board-roster').querySelector('.duty-reserves')?.textContent).toBe('WaitingJuno');
   expect(at('board-cut').querySelector('.duty-confirm-text')?.textContent).toBe('Cut Pell? They go to _cut/.');
   expect(at('board-message').querySelectorAll('.duty-reply').length).toBe(2);

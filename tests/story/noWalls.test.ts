@@ -13,7 +13,9 @@ import { fixedEdges, flatDay, flatEdits, flatMorningDue, noWallsReached } from '
 function fixed(): DevSave {
   const dev = newDev();
   for (let d = 1; d <= 5; d++) {
-    appendEntry(dev, entryAt(dev, { day: d, phase: 'day', t: 100 }, 'climb', 'e1', undefined, 1));
+    // Steps 1 to 4 on a finished top; the fifth on a white-model wall (§9.3).
+    if (d >= 5) appendEntry(dev, entryAt(dev, { day: d, phase: 'day', t: 100 }, 'wall', 'white', undefined, 1));
+    else appendEntry(dev, entryAt(dev, { day: d, phase: 'day', t: 100 }, 'climb', 'e1', undefined, 1));
     const { note, changed } = runBuild(dev, { seed: 7, day: d, build: 1, registry: new PatchRegistry() });
     recordBuild(dev, note, changed);
   }

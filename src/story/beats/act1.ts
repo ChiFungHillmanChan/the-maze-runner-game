@@ -14,11 +14,11 @@ import {
   crossedGate, firstRunRoute, firstRunSeconds, gatesShutIn, insideGate, type FirstRunRoute, type GateLine,
 } from '../sites';
 import { aim, gateTarget, personTarget, targetSlot } from '../targets';
-import { cleanName } from '../names';
 import { fastPass, passScenes } from '../testHooks';
 
 // Act 1's beats (Phase 4, beats 3 to 6): the first night, finding your place among the duties, the gate blocks, the
-// runner test's story (Phase 3 runs the test itself) and the first run. Your name is no longer asked here (beta stage 01). A beat reads the story's flags and
+// runner test's story (Phase 3 runs the test itself) and the first run. Your name is the script terminal's (beta stage 07;
+// the old entry and its `name.take` beat retired in beta 15a). A beat reads the story's flags and
 // the frame's inputs, and says what it wants through cues. What must outlive a save lives in flags; what only matters
 // while a scene or a walk is under way (a scene already cued, the last step's position) lives in the closure of
 // makeAct1Beats, so it is fresh for every run.
@@ -42,6 +42,12 @@ const MARA_TOO_LATE = 'Too late to take you out and back before the gates close.
 type RunState = 'idle' | 'scene' | 'guiding' | 'over' | 'done';
 
 const dayOf = (c: StoryCtx): number => c.tp.day;
+/**
+ * A beta run (its dev memory there, as the world beat reads it): the old line's first night, duty partners and gate
+ * blocks are retired in it (beta 15a). A beta run never passes the old runner test, so the blocks would turn every walk
+ * out by day back at the gate, and four of their eight people are Husks now. Old rigs with no dev still drive them.
+ */
+const beta = (c: StoryCtx): boolean => c.dev !== undefined;
 const flagsOf = (c: StoryCtx): Record<string, number> => c.people.story.flags;
 const isDone = (c: StoryCtx, id: Parameters<typeof mission>[0]): boolean => hasFlag(c.people, mission(id));
 const sceneDone = (inputs: readonly StoryInput[], id: SceneId): boolean => inputs.some((i) => i.kind === 'sceneDone' && i.id === id);
@@ -68,7 +74,7 @@ function firstNightBeat(): Beat {
   return {
     id: 'act1.firstNight',
     step(c, inputs, out) {
-      if (isDone(c, 'night1')) return;
+      if (beta(c) || isDone(c, 'night1')) return;
       if (sceneDone(inputs, 'firstNight')) {
         completeMission(c.people, 'night1', dayOf(c));
         return;
@@ -104,12 +110,12 @@ function placeBeat(): Beat {
   return {
     id: 'act1.place',
     step(c) {
-      if (isDone(c, 'place')) return;
+      if (beta(c) || isDone(c, 'place')) return;
       if (partnersOf(c).length >= CONFIG.STORY.placePartners) completeMission(c.people, 'place', dayOf(c));
     },
     hud(c) {
       // By day only: work stops for the night, so the card keeps the plain objective then.
-      if (c.tp.phase !== 'day' || missionStatus('place', flagsOf(c), dayOf(c)) !== 'open') return {};
+      if (beta(c) || c.tp.phase !== 'day' || missionStatus('place', flagsOf(c), dayOf(c)) !== 'open') return {};
       const done = partnersOf(c);
       let work: string | null = null, nearest = Infinity;
       for (const p of PLACE_WORK) {
@@ -152,7 +158,7 @@ function gateBeat(): Beat {
         prev = null;
         return;
       }
-      if (!from || runnerStatusOn(c.runner, dayOf(c)) !== 'none') return;
+      if (!from || beta(c) || runnerStatusOn(c.runner, dayOf(c)) !== 'none') return;
       if (c.tp.phase !== 'day' && c.tp.phase !== 'dusk') return;
       if (Math.hypot(now.x - from.x, now.z - from.z) > JUMP) return;
       const line = crossedGate(from, now);
@@ -345,26 +351,6 @@ function boardBeat(): Beat {
   };
 }
 
-/**
- * The name entry's answer, whoever asked for it: a `named` input with a real name is kept (trimmed, story.name and the
- * named flag); one that is no name is dropped. Nothing in act 1 asks any more (beta stage 01): the flash, the entry at
- * the pass and the welcome are gone, and the `nameEntry` cue is left for the script terminal (stage 07).
- */
-function nameTakeBeat(): Beat {
-  return {
-    id: 'act1.nameTake',
-    step(c, inputs) {
-      for (const i of inputs) {
-        if (i.kind !== 'named') continue;
-        const name = cleanName(i.name);
-        if (name === null) continue;
-        c.story.name = name;
-        setFlag(c.people, F.named, dayOf(c));
-      }
-    },
-  };
-}
-
 export function makeAct1Beats(): Beat[] {
-  return [firstNightBeat(), placeBeat(), gateBeat(), testBeat(), nameTakeBeat(), firstRunBeat(), boardBeat()];
+  return [firstNightBeat(), placeBeat(), gateBeat(), testBeat(), firstRunBeat(), boardBeat()];
 }

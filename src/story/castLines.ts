@@ -5,6 +5,8 @@ import { ROSTER_START, type RosterSave } from '../people/roster';
 import type { TalkView } from '../people/talk';
 import { LUNCH_START, countKind, interactionsOn, todayEvents, type DevSave, type LogKind } from './devlog';
 import { fill } from './patches';
+import { learnedFlag, type NameSource } from './huskNames';
+import { S10 } from './script/s10';
 import { S9, plainLine } from './script/s9';
 import { devNote, nextTodo } from './todos';
 
@@ -81,7 +83,8 @@ export function leadLine(c: LeadCtx): string | null {
   switch (c.id) {
     case 'rook': {
       if (c.trust < TRUST_LOW) return S9['rook.trustlow'];
-      if (!first || !morning) return null;
+      // Day 1 starts at 12:00, 30 minutes before lunch: his first talk that day is the morning's all day (§16.3; beta 15a).
+      if (!first || !(morning || (c.day === 1 && c.phase === 'day'))) return null;
       if (unnamedCame(c.roster, c.day)) return S9['rook.unnamed'];
       if (devNote(c.dev, c.day) !== null) return S9['rook.todo_none'];
       const todo = nextTodo(c.dev, c.day, c.idles);
@@ -116,6 +119,8 @@ export const strikeAnswer = (id: NpcId): string => (id === 'rook' ? S9['rook.str
 /** The node id of the beta's own views, so a pick on them is the beta's (castPick). */
 export const STRIKE_NODE = 'cast.strike';
 export const UNNAMED_NODE = 'cast.unnamed';
+/** The node of a name option's answer (beta 15a). */
+export const NAME_NODE = 'cast.name';
 
 /** A reply of the beta's own views that ends the talk (castPick). */
 export const END_INDEX = -2;
@@ -125,15 +130,47 @@ export function unnamedTalk(id: NpcId): TalkView {
   return { npc: id, node: UNNAMED_NODE, lines: [S9['unnamed.any']], replies: [{ text: S9['unnamed.leave'], index: END_INDEX }] };
 }
 
+/** A name a talk teaches (§8.5): the option you say, the name source, and their answer. */
+export interface NameOption {
+  text: string;
+  source: NameSource;
+  answer: string;
+}
+
+/**
+ * The name `id`'s talk offers while it is not learned (§8.5, beta 15a), or null: Fen's sleep line said to Tamsin (S10,
+ * heard by her bed: offered once you have been down in `_cut/`), and Dace's tape (S9 dace.tape_ask).
+ */
+export function nameOption(id: NpcId, flags: Readonly<Record<string, number>>, dev: Pick<DevSave, 'log'>): NameOption | null {
+  const unlearned = (o: 'fen' | 'wren'): boolean => !Object.hasOwn(flags, learnedFlag(o));
+  if (id === 'tamsin' && unlearned('fen') && dev.log.some((e) => e.kind === 'cutdown')) {
+    return { text: S10.fen.sleep[0]!, source: 'fen.tamsin', answer: S9['tamsin.fen'] };
+  }
+  if (id === 'dace' && unlearned('wren')) return { text: S9['dace.tape_ask'], source: 'wren.tape', answer: S9['dace.tape'] };
+  return null;
+}
+
+/** The name option's index (after the strike's -1 and the end's END_INDEX): the session never sees it either. */
+const NAME_INDEX = -3;
+
 /**
  * A talk's opening as the beta shows it: the lead line ahead of the person's own (pause marks dropped), and the
- * strike option after their replies while the node holds fewer than four (TALK_LIMITS.maxReplies). Its index is -1:
- * the session never sees it (castPick takes it first).
+ * strike option, then a name option (`name`'s text: nameOption), after their replies while the node holds fewer than
+ * four (TALK_LIMITS.maxReplies). Their indexes are -1 and -3: the session never sees them (castPick takes them first).
  */
-export function decorateOpening(view: TalkView, lead: string | null, strike: boolean): TalkView {
+export function decorateOpening(view: TalkView, lead: string | null, strike: boolean, name: string | null = null): TalkView {
   const lines = lead === null ? view.lines : [plainLine(lead), ...view.lines];
-  const replies = strike && view.replies.length < 4 ? [...view.replies, { text: S9['any.strike_opt'], index: -1 }] : view.replies;
+  let replies = strike && view.replies.length < 4 ? [...view.replies, { text: S9['any.strike_opt'], index: -1 }] : view.replies;
+  if (name !== null && replies.length < 4) replies = [...replies, { text: name, index: NAME_INDEX }];
   return lines === view.lines && replies === view.replies ? view : { ...view, lines, replies };
+}
+
+/** Whether reply `shown` of `view` is the name option (castPick). */
+export const isNamePick = (view: TalkView, shown: number): boolean => view.replies[shown]?.index === NAME_INDEX;
+
+/** A name option's answer: their line, and one reply that ends the talk. */
+export function nameView(id: NpcId, answer: string): TalkView {
+  return { npc: id, node: NAME_NODE, lines: [plainLine(answer)], replies: [{ text: S9['unnamed.leave'], index: END_INDEX }] };
 }
 
 /** Whether reply `shown` of `view` is the strike option (castPick). */

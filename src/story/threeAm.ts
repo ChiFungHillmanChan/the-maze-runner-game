@@ -6,11 +6,14 @@ import { parseWallId } from './worldSave';
 
 // The 03:00 rule (beta spec §7.1): everything the dev changed tonight has no collision from 03:00 to 05:00, until the
 // dawn hotfix. Pure: read from tonight's patched set (story/patches recordBuild) and the time. The lift's four things
-// (chain, button, lid, glass) are lane 07's to read through `failingNow`; the walls are read here.
+// (chain, button, lid, glass) read it through `failingNow` too (story/lift); the walls are read here.
 
-/** Whether `id` (a tonight id: `wall:e12`, `chain`, `door:b40N`...) fails now: patched tonight, and 03:00 to 05:00. */
-export function failingNow(dev: Pick<DevSave, 'tonight'>, tp: TimePoint, id: string): boolean {
-  return inThreeAm(tp) && patchedTonight(dev, tp.day).includes(id);
+/**
+ * Whether `id` (a tonight id: `wall:e12`, `chain`, `door:b40N`...) fails now: patched tonight, and 03:00 to 05:00. The
+ * one reader of the rule (beta 15a folded the lift's own into it); no dev memory (an old rig) fails nothing.
+ */
+export function failingNow(dev: Pick<DevSave, 'tonight'> | undefined, tp: TimePoint, id: string): boolean {
+  return dev !== undefined && inThreeAm(tp) && patchedTonight(dev, tp.day).includes(id);
 }
 
 /** What the 03:00 rule opens now. */

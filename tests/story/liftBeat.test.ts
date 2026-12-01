@@ -169,6 +169,26 @@ describe('the rides (§8.1)', () => {
     expect(r.lift.motion.at).toBe('top');
   });
 
+  test('while you are below in _cut/ the empty car waits at the bottom for you: a day rescue from a far bed rides up (beta 15a)', () => {
+    const r = rig();
+    r.lift.motion.at = 'bottom';
+    r.at = { ...BOTTOM };
+    r.run((LIFT.back + LIFT.way) * 30);
+    expect(r.lift.motion.at).toBe('bottom');
+    r.lift.followers = ['juno'];
+    r.step(0.1, use('liftUp'));
+    r.at = { ...LIFT_OUT };
+    expect(r.step(0.1, { kind: 'sceneDone', id: 'liftUp', skipped: false }).cues).toContainEqual({ kind: 'arrive', id: 'juno' });
+    // Gone up above by another way: it comes back up on its own.
+    const s = rig();
+    s.lift.motion.at = 'bottom';
+    s.at = { ...BOTTOM };
+    s.run(LIFT.back * 10 * 2);
+    s.at = { x: 0, z: 30 };
+    s.run(LIFT.way * 10 + 5);
+    expect(s.lift.motion.at).toBe('top');
+  });
+
   test('standing on the car\'s spot while it is chained shut (a closed box: no way in), no trip takes you', () => {
     const r = rig({ day: 2, phase: 'day', t: TRIP_AT.tove - 0.05 });
     r.at = { ...LIFT_SPOT };

@@ -5,10 +5,12 @@ import { dropFromRoster, fillUnnamed, newRoster, rosterOf } from '../../src/peop
 import { newPeople } from '../../src/people/state';
 import type { TalkView } from '../../src/people/talk';
 import {
-  END_INDEX, decorateOpening, isEndPick, isStrikePick, leadLine, spokenTodo, strikeAnswer, strikeOffered, strikeView, toveCopy,
+  END_INDEX, decorateOpening, isEndPick, isNamePick, isStrikePick, leadLine, nameOption, nameView, spokenTodo, strikeAnswer, strikeOffered, strikeView, toveCopy,
   unnamedTalk, zonesTonight, type LeadCtx,
 } from '../../src/story/castLines';
 import { LUNCH_START, appendEntry, entryAt, newDev, type DevSave, type LogKind } from '../../src/story/devlog';
+import { S9 } from '../../src/story/script/s9';
+import { learnedFlag } from '../../src/story/huskNames';
 
 // Beta stage 04 (cast), task 6: people's beta lines (S9), Tove's copy rule, "Don't move tonight." and the unnamed.
 
@@ -24,6 +26,11 @@ describe('the lead lines', () => {
     expect(leadLine(ctx('rook', { day: 1 }))).toBe("Board's up. Today it wants: talk to every character once.");
     expect(leadLine(ctx('rook', { trust: 20 }))).toBe("You've been doing things that get people hurt. Stop.");
     expect(leadLine(ctx('rook', { ct: LUNCH_START + 1 }))).toBeNull(); // the afternoon
+    // Day 1 starts at 12:00 (§16.3, "Rook tells you to look at the duty board"): his first talk that day is the morning's,
+    // all day; not at dusk (beta 15a).
+    expect(leadLine(ctx('rook', { day: 1, ct: LUNCH_START + 200 }))).toBe("Board's up. Today it wants: talk to every character once.");
+    expect(leadLine(ctx('rook', { day: 1, ct: LUNCH_START + 200, phase: 'dusk' }))).toBeNull();
+    expect(leadLine(ctx('pell', { day: 1, ct: LUNCH_START + 200 }))).toBeNull(); // Pell's map line stays the morning's
     const talked = newDev();
     log(talked, 2, 'talk', 'rook', 5);
     expect(leadLine(ctx('rook', { dev: talked }))).toBeNull(); // not the first talk
@@ -85,6 +92,27 @@ describe('"Don\'t move tonight." and the unnamed', () => {
     const full = { ...VIEW, replies: [0, 1, 2, 3].map((index) => ({ text: String(index), index })) };
     expect(decorateOpening(full, null, true)).toBe(full); // four already: no room
     expect(decorateOpening(VIEW, null, false)).toBe(VIEW);
+  });
+
+  test("the names in a talk (§8.5): Fen's line to Tamsin once you have been down in _cut/, Dace's tape; each while unlearned (beta 15a)", () => {
+    const flags: Record<string, number> = {};
+    const d = newDev();
+    expect(nameOption('tamsin', flags, d)).toBeNull(); // never below: you have not heard her
+    expect(nameOption('dace', flags, d)).toEqual({ text: 'The tape?', source: 'wren.tape', answer: S9['dace.tape'] });
+    appendEntry(d, entryAt(d, { day: 2, phase: 'day', t: 50 }, 'cutdown'));
+    expect(nameOption('tamsin', flags, d)).toEqual({ text: 'No ice. Less sweet.', source: 'fen.tamsin', answer: S9['tamsin.fen'] });
+    flags[learnedFlag('fen')] = 2;
+    flags[learnedFlag('wren')] = 2;
+    expect([nameOption('tamsin', flags, d), nameOption('dace', flags, d), nameOption('rook', {}, d)]).toEqual([null, null, null]);
+    // On the opening after the strike option, while there is room; its pick shows the answer and one reply to end it.
+    const v = decorateOpening(VIEW, null, true, 'The tape?');
+    expect(v.replies.map((r) => r.text)).toEqual(['a', 'b', "Don't move tonight.", 'The tape?']);
+    expect([isNamePick(v, 3), isNamePick(v, 2), isStrikePick(v, 3)]).toEqual([true, false, false]);
+    const full = { ...VIEW, replies: [0, 1, 2].map((index) => ({ text: String(index), index })) };
+    expect(decorateOpening(full, null, true, 'The tape?').replies.map((r) => r.text)).toEqual(['0', '1', '2', "Don't move tonight."]);
+    const a = nameView('dace', S9['dace.tape']);
+    expect(a.lines).toEqual([S9['dace.tape']]);
+    expect(isEndPick(a, 0)).toBe(true);
   });
 
   test("the answers: Rook's own, everyone else's; one reply ends the talk", () => {

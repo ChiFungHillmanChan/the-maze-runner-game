@@ -8,14 +8,16 @@ import type { PeopleState } from '../people/state';
 import { LEAVE_SECS, cutHandler, cutTonight, stayedBoth, zeroToday } from '../story/cast';
 import { absOf, buildTime, ctOf, type DevSave, type LogKind } from '../story/devlog';
 import type { BookId } from '../story/ids';
-import { canLeave, stageNow, tooSoonDue } from '../story/messages';
+import { canLeave, messageReplies, stageNow, tooSoonDue } from '../story/messages';
 import type { MessageId } from '../story/script/s8';
 import { n6Flag, pickedChoice, type NightSixChoice } from '../story/nightSix';
 import { rescuedFlag } from '../people/husks';
+import { cameFlag } from '../people/lives';
+import type { NameSource } from '../story/huskNames';
 import { CUT_DAY, dutyBoardView, type DutyBoardView, type NoteSlip } from '../story/dutyBoard';
 import { hasFlag, setFlag } from '../people/state';
 import {
-  decorateOpening, isEndPick, isStrikePick, leadLine, strikeFlag, strikeOffered, strikeView, unnamedTalk, zonesTonight,
+  decorateOpening, isEndPick, isNamePick, isStrikePick, leadLine, nameOption, nameView, strikeFlag, strikeOffered, strikeView, unnamedTalk, zonesTonight,
 } from '../story/castLines';
 import type { TalkBeta } from './people';
 import type { PatchRegistry } from '../story/patches';
@@ -44,6 +46,10 @@ export interface CastHost extends Omit<TodoHost, 'roster' | 'absent' | 'log'> {
   faceless?(ids: readonly NpcId[]): void;
   /** The next night of the Chart House forecast (its number and the zones it moves): Dace's dusk line. */
   nextNight?(): { night: number; zones: readonly number[] } | null;
+  /** A line the dev says (DevVoice.sayCue): the reply to a message as it is up (S8.2, "also spoken"; beta 15a). */
+  say?(id: string, text: string): void;
+  /** A Husk's name learned (HuskSystem.learn): a talk's name option (§8.5 fen.tamsin, wren.tape; beta 15a). */
+  learn?(source: NameSource): void;
 }
 
 /**
@@ -78,6 +84,8 @@ export class CastSystem implements RunSystem {
   readonly todos: TodoWatch;
   /** absOf seconds of the last step: Too Soon comes at the first 21:00 a step passes after the message. */
   private lastNow = -1;
+  /** The replies spoken this session (S8.2), by the message's second and id. */
+  private readonly spoken = new Set<string>();
   /** Slips pinned on the board's Patch notes tab over the dev's own (beta stage 10: A Week Late's seven, game/loadWindow). */
   pinned: readonly NoteSlip[] = [];
   /** The board's duty and Chart House lines as last read. */
@@ -100,10 +108,17 @@ export class CastSystem implements RunSystem {
         id, day: tp.day, ct: ctOf(tp), phase: tp.phase, trust, dev: h.log.dev, roster: this.roster, flags: st.story.flags,
         idles: h.idles(), zone: zonesTonight(h.nextNight?.() ?? null, tp.day),
       });
-      return decorateOpening(view, lead, strikeOffered(id, trust, tp.phase, st.story.flags, tp.day));
+      const name = nameOption(id, st.story.flags, h.log.dev);
+      return decorateOpening(view, lead, strikeOffered(id, trust, tp.phase, st.story.flags, tp.day), name?.text ?? null);
     },
     pick: (id, view, shown) => {
       if (isEndPick(view, shown)) return null;
+      if (isNamePick(view, shown)) {
+        const name = nameOption(id, this.host.people.story.flags, this.host.log.dev);
+        if (name === null) return null;
+        this.host.learn?.(name.source);
+        return nameView(id, name.answer);
+      }
       if (!isStrikePick(view, shown)) return undefined;
       setFlag(this.host.people, strikeFlag(id), this.host.timePoint().day);
       return strikeView(id);
@@ -138,6 +153,11 @@ export class CastSystem implements RunSystem {
     return rosterOf(this.host.people);
   }
 
+  /** Whether `id` is in the base today: on the roster, in reserve, or an unnamed one come (beta 15a: a Husk is not). */
+  inBase(id: NpcId): boolean {
+    return presence(this.roster, id, this.host.timePoint().day) !== 'out';
+  }
+
   /** Whether `id` is the unnamed character now (their actor): faceless, named "Unnamed", every line "(unwritten)". */
   isUnnamed(id: NpcId): boolean {
     return unnamedSlotOf(this.roster, id) >= 0;
@@ -166,11 +186,29 @@ export class CastSystem implements RunSystem {
     this.changed();
   }
 
-  /** Stage 07's hook: someone back from `_cut/` today; 'full' when they wait for the board's Cut… or Wait. */
+  /**
+   * Stage 07's hook: someone back from `_cut/` today; 'full' when they wait for the board's Cut… or Wait. A newcomer
+   * (Arlo's own day is 34) has come from today (`came.<id>`, people/lives arrived), or the base never shows them (beta 15a).
+   */
   arrive(id: NpcId): 'slot' | 'full' {
-    const out = arrive(this.roster, id, this.host.timePoint().day);
+    const day = this.host.timePoint().day;
+    const out = arrive(this.roster, id, day);
+    if (npcDef(id).arrivesOn !== undefined && !hasFlag(this.host.people, cameFlag(id))) setFlag(this.host.people, cameFlag(id), day);
     this.changed();
     return out;
+  }
+
+  /**
+   * S8.2: the reply is pinned under the slip (the board) and also spoken, as it is up (beta 15a). From the last step's
+   * second on, so one left after dusk in a held frame (the board open) is caught; each once.
+   */
+  private speakReplies(now: number): void {
+    for (const { message, reply } of messageReplies(this.host.log.dev, this.lastNow - 1e-6, now)) {
+      const key = `${message.at}|${message.id}`;
+      if (this.spoken.has(key)) continue;
+      this.spoken.add(key);
+      this.host.say?.(`reply.${message.id}`, reply);
+    }
   }
 
   /** Whether a message can be left today: one a day. */
@@ -241,7 +279,10 @@ export class CastSystem implements RunSystem {
   step(f: StepFrame): void {
     this.todos.step(f);
     const now = absOf(f.tp.day, ctOf(f.tp));
-    if (this.lastNow >= 0 && now > this.lastNow && tooSoonDue(this.host.log.dev, this.lastNow, now)) this.host.reachEnding('scare');
+    if (this.lastNow >= 0 && now > this.lastNow) {
+      if (tooSoonDue(this.host.log.dev, this.lastNow, now)) this.host.reachEnding('scare');
+    }
+    if (this.lastNow >= 0 && now >= this.lastNow) this.speakReplies(now);
     this.lastNow = now;
   }
 

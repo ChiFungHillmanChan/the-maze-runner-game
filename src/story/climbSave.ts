@@ -13,6 +13,8 @@ export interface ClimbSave {
   stacks: Stack[];
   carry: 'log' | null;
   gloves: boolean;
+  /** The ladder step whose line Kit said last (beta 15a): said once, not again after a reload. None before her first. */
+  kit?: number;
 }
 
 export interface ClimbKept {
@@ -32,6 +34,8 @@ const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'obj
 const isNum = (x: unknown, lo: number, hi: number): x is number => typeof x === 'number' && Number.isFinite(x) && x >= lo && x <= hi;
 /** The world's half-width and then some: no saved place lies past it. */
 const FAR = 400;
+/** The ladder's steps (story/patches LADDER_STEPS): Kit's step is one of 0 to this. */
+const KIT_STEPS = 5;
 
 export function readClimb(raw: unknown): ClimbSave {
   const out = newClimb();
@@ -46,6 +50,7 @@ export function readClimb(raw: unknown): ClimbSave {
   }
   out.carry = raw.carry === 'log' ? 'log' : null;
   out.gloves = raw.gloves === true;
+  if (isWhole(raw.kit, 0, KIT_STEPS)) out.kit = raw.kit;
   return out;
 }
 
@@ -61,7 +66,9 @@ export function readClimbKept(raw: unknown): ClimbKept {
 }
 
 export function copyClimb(c: ClimbSave): ClimbSave {
-  return { up: c.up && { ...c.up }, stacks: c.stacks.map((s) => ({ ...s })), carry: c.carry, gloves: c.gloves };
+  const out: ClimbSave = { up: c.up && { ...c.up }, stacks: c.stacks.map((s) => ({ ...s })), carry: c.carry, gloves: c.gloves };
+  if (c.kit !== undefined) out.kit = c.kit;
+  return out;
 }
 
 export function copyClimbKept(k: ClimbKept): ClimbKept {

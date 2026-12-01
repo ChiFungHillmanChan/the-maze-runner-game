@@ -104,3 +104,33 @@ export function credits(i: CreditsInput): CreditsView {
     developed: { head: S15['cr.dev'], names: developedBy(i.name, i.coDeveloper === true) },
   };
 }
+
+// ---- kept (beta 15a): the Everyone keepsake's credits, on the room ----
+
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+const str = (x: unknown, max = 200): x is string => typeof x === 'string' && x.length <= max;
+const strs = (x: unknown, cap: number): x is string[] => Array.isArray(x) && x.length <= cap && x.every((s) => str(s));
+const isNpc = (x: unknown): x is NpcId => CAST.some((d) => d.id === x);
+
+function readRow(x: unknown): CreditRow | null {
+  if (!isObj(x) || !isNpc(x.id)) return null;
+  if (x.kind === 'deleted') return { kind: 'deleted', id: x.id };
+  return (x.kind === 'person' || x.kind === 'cut') && str(x.text) ? { kind: x.kind, id: x.id, text: x.text } : null;
+}
+
+/** Credits as a store kept them (core/keep's room), or null when anything in them does not read. Lenient by whole. */
+export function readCredits(raw: unknown): CreditsView | null {
+  if (!isObj(raw)) return null;
+  const { title, protagonist: p, roster: r, rescued, did: d, humanity, developed: v } = raw;
+  if (!str(title) || !str(humanity) || !strs(rescued, 40)) return null;
+  if (!isObj(p) || !str(p.head) || !str(p.name)) return null;
+  if (!isObj(r) || !str(r.head) || !Array.isArray(r.rows) || r.rows.length > 20) return null;
+  if (!isObj(d) || !str(d.head) || !str(d.row, 600) || !(d.blank === null || str(d.blank))) return null;
+  if (!isObj(v) || !str(v.head) || !strs(v.names, 4)) return null;
+  const rows = r.rows.map(readRow);
+  if (rows.some((x) => x === null)) return null;
+  return {
+    title, protagonist: { head: p.head, name: p.name }, roster: { head: r.head, rows: rows as CreditRow[] }, rescued: [...rescued],
+    did: { head: d.head, row: d.row, blank: d.blank }, humanity, developed: { head: v.head, names: [...v.names] },
+  };
+}

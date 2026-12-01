@@ -98,6 +98,28 @@ describe("P5's note", () => {
     expect(fillUnnamed(r, 4)).toBe(1);
   });
 
+  test('once dusk.cut is said, the cut is fixed: a talk before 21:00 no longer saves them; unsaid, it does (beta 15a, decided)', () => {
+    const dusk = (n: number, t: number): TimePoint => ({ day: n, phase: 'dusk', t });
+    // Said at dusk: Kit, talked to at 19:00, is still cut.
+    const s = base(), d = newDev();
+    talkAllBut(d, [2, 3], 'kit');
+    appendEntry(d, entryAt(d, dusk(3, 2), 'said', 'dusk.cut', 'o:Kit'));
+    talk(d, dusk(3, 20), 'kit');
+    expect(night(s, d, 3)[0]).toBe('REMOVED  Kit. (0 interactions, 2 days)');
+    // Not said (no dusk line, or it was another day's): the talk saves Kit, as before.
+    const s2 = base(), d2 = newDev();
+    talkAllBut(d2, [2, 3], 'kit');
+    appendEntry(d2, entryAt(d2, dusk(2, 2), 'said', 'dusk.cut', 'o:Kit'));
+    talk(d2, dusk(3, 20), 'kit');
+    expect(night(s2, d2, 3).some((l) => l.startsWith('REMOVED'))).toBe(false);
+    // A talk before 18:00 still counts: the line was never said about them.
+    const s3 = base(), d3 = newDev();
+    talkAllBut(d3, [2, 3], 'kit');
+    talk(d3, day(3, 500), 'kit');
+    appendEntry(d3, entryAt(d3, dusk(3, 2), 'said', 'dusk.cut', 'o:Kit'));
+    expect(night(s3, d3, 3).some((l) => l.startsWith('REMOVED'))).toBe(false);
+  });
+
   test('builds 2 and 3 never cut; a night with nobody due prints no cut', () => {
     const s = base(), d = newDev();
     talkAllBut(d, [2, 3]);

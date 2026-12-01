@@ -1,12 +1,14 @@
 import { describe, expect, test, vi } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import type { NpcId } from '../../src/people/cast';
-import { arrive, dropFromRoster, rosterOf, unnamedActors } from '../../src/people/roster';
+import { arrive, dropFromRoster, presence, rosterOf, unnamedActors } from '../../src/people/roster';
+import { arrived } from '../../src/people/lives';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
 import { CastSystem, type CastHost } from '../../src/game/cast';
 import { LEAVE_SECS } from '../../src/story/cast';
 import { PHASE_START, absOf, appendEntry, buildTime, entryAt, interactionsOn, newDev, type LogKind } from '../../src/story/devlog';
 import { PatchRegistry, runBuild } from '../../src/story/patches';
+import { REPLIES } from '../../src/story/script/s8';
 
 
 // Beta stage 04 (cast), task 5: the roster as the run plays it (game/cast).
@@ -23,10 +25,15 @@ function stand(tp: TimePoint = { day: 1, phase: 'day', t: 100 }) {
   const reachEnding = vi.fn();
   const world = { vaults: [], base: { sealed: { x0: 0, y0: 0, x1: 0, y1: 0 } } } as unknown as CastHost['world'];
   const faceless = vi.fn();
-  const cast = new CastSystem({ people, sim, registry, timePoint: () => clock.tp, log, world, husks: () => [], idles: () => 0, reachEnding, faceless });
+  const said: [string, string][] = [];
+  const learned: string[] = [];
+  const cast = new CastSystem({
+    people, sim, registry, timePoint: () => clock.tp, log, world, husks: () => [], idles: () => 0, reachEnding, faceless, say: (id, text) => void said.push([id, text]),
+    learn: (source) => void learned.push(source),
+  });
   const changed = vi.fn();
   cast.onChange = changed;
-  return { people, sim, registry, cast, clock, changed, dev, reachEnding, faceless };
+  return { people, sim, registry, cast, clock, changed, dev, reachEnding, faceless, said, learned };
 }
 
 const NIGHT = PHASE_START.night;
@@ -103,6 +110,24 @@ describe("the board's cuts", () => {
   });
 });
 
+describe('a newcomer brought back (beta 15a)', () => {
+  test('Arlo, back from _cut/ into a free slot, is in the base from that day: his own day 34 no longer holds him', () => {
+    const { people, cast } = stand({ day: 5, phase: 'day', t: 100 });
+    dropFromRoster(people, 'pell', 4, 'rule');
+    expect(arrived(people, 'arlo', 5)).toBe(false);
+    expect(cast.arrive('arlo')).toBe('slot');
+    expect(arrived(people, 'arlo', 5)).toBe(true);
+    expect(presence(rosterOf(people), 'arlo', 5)).toBe('routine');
+  });
+
+  test('one who waits comes too, so a Cut… for them later puts them in the base', () => {
+    const { people, cast } = stand({ day: 5, phase: 'day', t: 100 });
+    expect(cast.arrive('arlo')).toBe('full');
+    expect(cast.cutOnBoard('lio')).toBe(true);
+    expect(arrived(people, 'arlo', 5)).toBe(true);
+  });
+});
+
 describe('the messages', () => {
   const frame = (tp: TimePoint) => ({ dt: 0.1, tp, jumped: false, input: {} as never, player: { x: 0, z: 0 } as never, target: null });
 
@@ -119,6 +144,35 @@ describe('the messages', () => {
     expect(reachEnding.mock.calls).toEqual([['scare']]);
     clock.tp = { day: 3, phase: 'day', t: 10 };
     expect(cast.canMessage()).toBe(true);
+  });
+
+  test("the dev's reply is spoken when it is up: at the day's dusk, or at once when left after it (S8.2; beta 15a)", () => {
+    const { cast, clock, said } = stand({ day: 2, phase: 'day', t: 100 });
+    cast.leaveMessage('who');
+    for (const t of [200, 300]) {
+      clock.tp = { day: 2, phase: 'day', t };
+      cast.step(frame(clock.tp));
+    }
+    expect(said).toEqual([]);
+    for (const t of [0, 1, 2]) {
+      clock.tp = { day: 2, phase: 'dusk', t };
+      cast.step(frame(clock.tp));
+    }
+    expect(said).toEqual([['reply.who', REPLIES.who.b]]);
+    // Left at dusk: said at once, at the stage it was left at.
+    clock.tp = { day: 3, phase: 'dusk', t: 50 };
+    cast.step(frame(clock.tp));
+    cast.leaveMessage('walls');
+    clock.tp = { day: 3, phase: 'dusk', t: 51 };
+    cast.step(frame(clock.tp));
+    expect(said.at(-1)).toEqual(['reply.walls', REPLIES.walls.b]);
+    // Too Soon has no reply.
+    clock.tp = { day: 4, phase: 'day', t: 10 };
+    cast.step(frame(clock.tp));
+    cast.leaveMessage('out');
+    clock.tp = { day: 4, phase: 'dusk', t: 5 };
+    cast.step(frame(clock.tp));
+    expect(said).toHaveLength(2);
   });
 
   test('a question is no Too Soon', () => {
@@ -160,6 +214,17 @@ describe("the cast in talks (task 6)", () => {
     clock.tp = { day: 1, phase: 'dusk', t: 5 };
     cast.talk.silent('sol');
     expect(interactionsOn(dev, 'sol', 1)).toBe(1);
+  });
+
+  test("Dace's tape: asked, his answer, and Wren's name learned (§8.5 wren.tape; beta 15a)", () => {
+    const { cast, learned } = stand({ day: 2, phase: 'day', t: 30 });
+    const v = cast.talk.opening('dace', { ...VIEW, npc: 'dace' });
+    const at = v.replies.findIndex((r) => r.text === 'The tape?');
+    expect(at).toBe(2);
+    const answer = cast.talk.pick('dace', v, at)!;
+    expect(answer.lines).toEqual(['Found it in the maze. Someone whispering. Take it, it scares me.']);
+    expect(learned).toEqual(['wren.tape']);
+    expect(cast.talk.pick('dace', answer, 0)).toBeNull();
   });
 
   test('the unnamed: named "Unnamed", "(unwritten)" whatever their script, and drawn faceless', () => {

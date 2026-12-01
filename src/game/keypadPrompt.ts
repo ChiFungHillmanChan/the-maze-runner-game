@@ -12,7 +12,7 @@ export interface KeypadPad {
 }
 
 export interface KeypadHost {
-  /** Let go of every key and touch, and free the pointer (as Game.namePrompt does as the name entry opens). */
+  /** Let go of every key and touch, and free the pointer. */
   release(): void;
   /** Let go of every key and touch again, and take the pointer back (as it does as the entry closes). */
   relock(): void;

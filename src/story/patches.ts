@@ -38,7 +38,7 @@ const rule = (id: RuleId, log: readonly LogKind[], note: S17Id | null, about: st
 
 /** §4.2, row by row. */
 export const PATCH_RULES: readonly PatchRule[] = Object.freeze([
-  rule('P1', ['climb'], 'patch.climb.1', 'Climbed a finished wall and walked on its top or crossed it: next step of the climb ladder (§9.2) on all finished walls'),
+  rule('P1', ['climb', 'wall', 'texture'], 'patch.climb.1', 'Climbed a finished wall and walked on its top or crossed it (step 5: a white-model or root wall): next step of the climb ladder (§9.2) on all finished walls'),
   rule('P2', ['texture'], 'patch.texture', 'Climbed a white-model stretch: that stretch gets textures'),
   rule('P3', ['shortcut'], 'patch.shortcut', 'Took the same shortcut 3 times: sealed'),
   rule('P4', ['talk'], 'patch.lines', 'Talked to one person 10+ times in a day: they get 3 new lines'),
@@ -131,7 +131,11 @@ export const HUSK_SPEED_STEPS = 3;
  */
 export const DEFAULT_HANDLERS: Readonly<Partial<Record<RuleId, PatchHandler>>> = Object.freeze({
   P1: (ctx) => {
-    const es = ofKind(ctx, 'climb'), step = firedBefore(ctx, 'P1') + 1;
+    // Steps 1 to 4: a finished wall's top walked or crossed. Step 5 (§9.3: "Climb a white-model wall or a root wall",
+    // where Kit's step-4 line sends you): a white or root face climbed, or a white top reached (beta 15a).
+    const step = firedBefore(ctx, 'P1') + 1;
+    const es = step < LADDER_STEPS ? ofKind(ctx, 'climb')
+      : [...ofKind(ctx, 'wall').filter((e) => e.subject === 'white' || e.subject === 'root'), ...ofKind(ctx, 'texture')];
     if (es.length === 0 || step > LADDER_STEPS) return [];
     return [patchLine(`patch.climb.${step}` as S17Id, {}, { rule: 'P1', changed: [`ladder.${step}`, ...subjects(es).map((s) => `wall:${s}`)] })];
   },
@@ -160,7 +164,9 @@ export const DEFAULT_HANDLERS: Readonly<Partial<Record<RuleId, PatchHandler>>> =
   P9: onAny('vault', 'patch.vault', 'P9', () => ['vault']),
   P10: onAny('breakdoor', 'patch.doors', 'P10', () => ['doors']),
   P11: onAny('truck', 'patch.truck', 'P11', () => ['truck']),
-  P12: (ctx) => (ofKind(ctx, 'crash').length > 0 && firedBefore(ctx, 'P12') === 0
+  // Not Responding ends the pass the crash is logged in (Back to day 1), so the fix prints at the next pass's first
+  // build: a crash in the span, or in the pass just before this one (beta 15a). The cap itself is climbKept's.
+  P12: (ctx) => ((ofKind(ctx, 'crash').length > 0 || ctx.dev.log.some((e) => e.kind === 'crash' && e.p === ctx.dev.pass - 1)) && firedBefore(ctx, 'P12') === 0
     ? [patchLine('patch.stack', {}, { rule: 'P12', changed: ['stack'] })] : []),
   P13: onAny('chain1', 'patch.chain', 'P13', () => ['chain']),
   P14: (ctx) => {

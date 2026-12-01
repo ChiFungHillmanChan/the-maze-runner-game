@@ -12,6 +12,7 @@ import type { Beat, StoryCtx, StoryCue, StoryInput, StoryUseKind } from '../../s
 import { OPEN_DAY, PUSH_SECONDS, worldBeat, type WorldBeatOpts } from '../../src/story/beats/world';
 import { makeBeats } from '../../src/story/beats/index';
 import { newDev } from '../../src/story/devlog';
+import { n6Flag } from '../../src/story/nightSix';
 import { learnedFlag } from '../../src/story/huskNames';
 import { RIGHT_ROOT, rootWalls } from '../../src/story/rootWalls';
 import { S18W } from '../../src/story/script/s18w';
@@ -192,6 +193,24 @@ describe('the sealed zone', () => {
     r.time({ day: OPEN_DAY, phase: 'night', t: 1 });
     expect(r.step()).toEqual([{ kind: 'coreDoor' }]);
     expect(r.step()).toEqual([]);
+  });
+
+  test('"Let me go." pinned on night 6 opens the sealed door that night, as the dev says (S7.3 "OK. I\'ll open the door."; beta 15a)', () => {
+    for (const choice of ['white', 'ship'] as const) {
+      const r = rig();
+      r.c.dev = newDev();
+      r.time({ day: 6, phase: 'night', t: 1 });
+      expect(r.step(), choice).toEqual([]);
+      setFlag(r.people, n6Flag(choice), 6);
+      expect(r.step(), choice).toEqual(choice === 'white' ? [{ kind: 'coreDoor' }] : []);
+      expect(r.step(), choice).toEqual([]);
+    }
+    // Not before the night: the choice is pinned at 21:00.
+    const day = rig();
+    day.c.dev = newDev();
+    setFlag(day.people, n6Flag('white'), 6);
+    day.time({ day: 6, phase: 'dusk', t: 30 });
+    expect(day.step()).toEqual([]);
   });
 
   test('the Write door: only once written, and only at the // TODO cell', () => {

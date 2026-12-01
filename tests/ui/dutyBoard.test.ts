@@ -132,7 +132,7 @@ test('the arrow keys move between the tags; Patch notes lists the slips newest f
   panel.open(v, 'h');
   root.find('duty-tabs')[0].key('ArrowRight');
   expect(panel.tab).toBe('notes');
-  expect(root.find('duty-slip-head').map((h) => h.textContent)).toEqual(['Patch 0.3.1', 'Patch 0.2.1']);
+  expect(root.find('duty-slip-head').map((h) => h.textContent)).toEqual(['Patch 0.3.1', 'Patch 0.2.1', 'Patch 0.0.1']); // the old slip last (beta 15a)
   expect(root.find('duty-slip-line').filter((l) => l.has('mine')).map((l) => l.textContent)).toEqual(['REMOVED  Kit. (0 interactions, 2 days)']);
   root.find('duty-tabs')[0].key('ArrowLeft');
   root.find('duty-tabs')[0].key('ArrowLeft');

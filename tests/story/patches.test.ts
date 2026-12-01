@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { SECTORS } from '../../src/core/sectors';
-import { CYCLE, appendEntry, entryAt, newDev, type DevSave, type LogKind } from '../../src/story/devlog';
+import { CYCLE, appendEntry, day1Dev, entryAt, newDev, type DevSave, type LogKind } from '../../src/story/devlog';
 import {
   DEFAULT_HANDLERS, PATCH_RULES, PATCH_TAGS, PatchRegistry, defaultNameOf, defaultPinkZone, inThreeAm, noteHeader, patchLine, patchedTonight,
   recordBuild, runBuild, tagOf, timesFired, type BuildOpts, type RuleId,
@@ -126,17 +126,58 @@ describe('each rule\'s line, from its log', () => {
     expect(build(d, 2)[0]).toBe('RESTORED Remy (reserve).');
   });
 
-  test('P1: one ladder step a day, five at most', () => {
+  test('P1: one ladder step a day, five at most; the fifth from a white-model or root wall (§9.3; beta 15a)', () => {
     const d = newDev();
     const steps: string[] = [];
     for (let n = 1; n <= 7; n++) {
-      log(d, day(n), 'climb', 'n.3', 'Ashen Reach');
+      if (n === 5) log(d, day(n), 'wall', 'root');
+      else log(d, day(n), 'climb', 'n.3', 'Ashen Reach');
       steps.push(build(d, n)[0]);
     }
     expect(steps.slice(0, 5)).toEqual([1, 2, 3, 4, 5].map((n) => S17[`patch.climb.${n}` as keyof typeof S17]));
     // Climbed (no pink) with nothing more to fix: night 6 has only its NEXT, night 7 no changes.
     expect(steps.slice(5)).toEqual(['NEXT     Night 7: empty _cut/.', 'No changes.']);
     expect(timesFired(d, 'P1')).toBe(5);
+  });
+
+  test('P1 step 5: a finished wall climbed or a stack does not count; a white-model wall, a white top or a root wall does', () => {
+    const upTo4 = (): DevSave => {
+      const d = newDev();
+      for (let n = 1; n <= 4; n++) {
+        log(d, day(n), 'climb', 'n.3', 'Ashen Reach');
+        build(d, n);
+      }
+      return d;
+    };
+    const fifth = S17['patch.climb.5'];
+    for (const [kind, subject, place] of [['climb', 'n.3', 'Ashen Reach'], ['wall', 'stack', undefined], ['wall', 'kit', undefined]] as const) {
+      const d = upTo4();
+      log(d, day(5), kind, subject, place);
+      expect(build(d, 5), `${kind} ${subject}`).not.toContain(fifth);
+    }
+    for (const [kind, subject, place] of [['wall', 'white', undefined], ['wall', 'root', undefined], ['texture', 'w.12', 'Ashen Reach']] as const) {
+      const d = upTo4();
+      log(d, day(5), kind, subject, place);
+      expect(build(d, 5), `${kind} ${subject}`).toContain(fifth);
+      expect(timesFired(d, 'P1')).toBe(5);
+    }
+    // Steps 1 to 4 are a finished wall's alone: a white wall early is no step.
+    const early = newDev();
+    log(early, day(1), 'wall', 'white');
+    expect(build(early, 1)).not.toContain(S17['patch.climb.1']);
+  });
+
+  test("P12 after Not Responding: the crash wakes you on day 1 of a new pass, whose first build prints the cap, once (beta 15a)", () => {
+    const fixed = S17['patch.stack'];
+    const d = newDev();
+    log(d, day(1, 400), 'crash', undefined, '4411');
+    const next = day1Dev(d); // Not Responding: Back to day 1, a new pass with no notes
+    expect(build(next, 1)).toContain(fixed);
+    expect(build(next, 2)).not.toContain(fixed);
+    expect(timesFired(next, 'P12')).toBe(1);
+    // The pass after that keeps the cap (climbKept) with no note: the fix is printed once.
+    const later = day1Dev(next);
+    expect(build(later, 1)).not.toContain(fixed);
   });
 
   test('P6: +10% three times at most', () => {

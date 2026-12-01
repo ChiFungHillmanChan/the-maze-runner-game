@@ -8,7 +8,8 @@ import type { RosterSave } from '../people/roster';
 import type { Spot } from '../people/places';
 import type { Pt } from './beat';
 import type { DevSave } from './devlog';
-import { inThreeAm, patchedTonight, timesFired } from './patches';
+import { timesFired } from './patches';
+import { failingNow } from './threeAm';
 
 // The lift (beta spec §8.1–§8.3): the run's world state of it, which a save keeps, and its rules, which are read from
 // that state and the dev's notes. Pure: no three, no DOM, no clock of its own.
@@ -16,7 +17,7 @@ import { inThreeAm, patchedTonight, timesFired } from './patches';
 //    the world (§7.2): the chain on the door, the fire case's glass, the axes taken, the terminal's typed line and Write
 //    Yourself's door. The dev's notes (the log, which a rollback keeps) say what was patched: P14 the button gone, P15 the
 //    lid; P13 and P16 put a thick chain and new glass into the world at the build that prints them (applyBuild).
-//  - The 03:00 rule (§7.1) for the lift's four things: a thing patched tonight fails from 03:00 to 05:00 (failingTonight).
+//  - The 03:00 rule (§7.1) for the lift's four things: a thing patched tonight fails from 03:00 to 05:00 (threeAm failingNow).
 //  - Where the car is is the session's (LiftMotion): a reload finds it at the top. A trip is CAGE.liftSeconds each way;
 //    a spawn trip turns at the bottom; left at the bottom, the car comes back up after LIFT.back seconds.
 
@@ -114,31 +115,26 @@ export function inCarBottom(x: number, z: number, bottom: Pt): boolean {
 /** The lift's things the dev patches: the chain (P13), the button (P14), the lid (P15) and the glass (P16). */
 export type LiftThing = 'chain' | 'button' | 'lid' | 'glass';
 
-/** §7.1 for the lift's things: patched in tonight's builds, it fails from 03:00 to 05:00. */
-export function failingTonight(dev: Pick<DevSave, 'tonight'> | undefined, tp: TimePoint, thing: LiftThing): boolean {
-  return dev !== undefined && inThreeAm(tp) && patchedTonight(dev, tp.day).includes(thing);
-}
-
 /** The door opens: no chain on it, or a thick one that fails tonight. */
 export function doorOpen(lift: LiftSave, dev: Pick<DevSave, 'tonight'> | undefined, tp: TimePoint): boolean {
   if (lift.chain === 'none') return true;
-  return lift.chain === 'thick' && failingTonight(dev, tp, 'chain');
+  return lift.chain === 'thick' && failingNow(dev, tp, 'chain');
 }
 
 /** The button is there: never removed (P14), or removed and failing tonight (it is removed again every build). */
 export function buttonHere(dev: Pick<DevSave, 'tonight' | 'notes'> | undefined, tp: TimePoint): boolean {
   if (!dev || timesFired(dev, 'P14') === 0) return true;
-  return failingTonight(dev, tp, 'button');
+  return failingNow(dev, tp, 'button');
 }
 
 /** A lid is on the shaft's top (P15), and it holds tonight. */
 export function lidShut(dev: Pick<DevSave, 'tonight' | 'notes'> | undefined, tp: TimePoint): boolean {
-  return dev !== undefined && timesFired(dev, 'P15') > 0 && !failingTonight(dev, tp, 'lid');
+  return dev !== undefined && timesFired(dev, 'P15') > 0 && !failingNow(dev, tp, 'lid');
 }
 
 /** The glass stands in the case: whole, or broken and failing tonight's patch (which put new glass in). */
 export function glassWhole(lift: LiftSave, dev: Pick<DevSave, 'tonight'> | undefined, tp: TimePoint): boolean {
-  return !lift.glassBroken && !failingTonight(dev, tp, 'glass');
+  return !lift.glassBroken && !failingNow(dev, tp, 'glass');
 }
 
 /**
@@ -234,9 +230,10 @@ export type Arrival = { at: 'bottom' } | { at: 'top'; cargo: Cargo | null } | nu
 
 /**
  * The car on `dt` s: a trip arrives after LIFT.way; at the bottom a spawn trip turns after LIFT.dwell and an empty car
- * after LIFT.back; at the top, a spawn trip waiting goes. What arrived this step, if anything.
+ * after LIFT.back, unless `stay` (you are below in `_cut/`: it waits for your day rescue, §8.6; beta 15a); at the top, a
+ * spawn trip waiting goes. What arrived this step, if anything.
  */
-export function stepMotion(m: LiftMotion, dt: number): Arrival {
+export function stepMotion(m: LiftMotion, dt: number, stay = false): Arrival {
   m.t += Number.isFinite(dt) && dt > 0 ? dt : 0;
   switch (m.at) {
     case 'down':
@@ -245,7 +242,7 @@ export function stepMotion(m: LiftMotion, dt: number): Arrival {
       m.t = 0;
       return { at: 'bottom' };
     case 'bottom':
-      if (m.wait || m.t < (m.cargo ? LIFT.dwell : LIFT.back)) return null;
+      if (m.wait || (stay && !m.cargo) || m.t < (m.cargo ? LIFT.dwell : LIFT.back)) return null;
       m.at = 'up';
       m.t = 0;
       return null;

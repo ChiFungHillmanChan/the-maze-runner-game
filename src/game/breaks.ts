@@ -6,7 +6,7 @@ import { cellCenter } from '../core/grid';
 import type { World } from '../core/world';
 import { BASE_BREAKABLES, BREAK_RULES, lookOf, setBroken, type BreakKind, type Breakable, type Breaker } from '../people/breakables';
 import {
-  MEND_LOGS, STRIKE_FORGET, axeFor, breakToast, chargeBreak, mendAtDawn, mendDue, mendToast, newStrikes, ramHits, strike, witnesses,
+  MEND_LOGS, MENDER, STRIKE_FORGET, axeFor, breakToast, chargeBreak, mendAtDawn, mendDue, mendToast, newStrikes, ramHits, strike, witnesses,
 } from '../people/breakRules';
 import { npcDef, type NpcId } from '../people/cast';
 import { coverOf } from '../people/cover';
@@ -86,6 +86,8 @@ export interface BreakHost {
   readonly roots?: readonly Breakable[];
   /** A base piece broke, by `by` (the dev log's P10: a house door). */
   onBroken?(piece: Breakable, by: Breaker): void;
+  /** Beta 15a: whether `id` is in the base today (the roster's presence): Ewan mends only then. None: everyone is. */
+  inBase?(id: NpcId): boolean;
   /**
    * Beta stage 07: the axe in the player's hand (story/lift heldAxe), or null. Its strikes (AXE_STRIKES) break a fence, a
    * gate or a wreck sooner, and people cannot see it (§8.2): no witnesses and no trust charged for what it breaks.
@@ -239,10 +241,10 @@ export class BreakSystem implements RunSystem {
     this.show(day);
   }
 
-  /** Every burn still going ends now, as fire; then Ewan mends one piece, if he can. */
+  /** Every burn still going ends now, as fire; then Ewan mends one piece, if he can (and is in the base: a Husk mends nothing). */
   onDawn(cycle: number): void {
     for (const id of [...this.burns.keys()]) this.burnOut(id, cycle);
-    const mended = mendAtDawn(this.host.people, cycle);
+    const mended = this.host.inBase?.(MENDER) === false ? null : mendAtDawn(this.host.people, cycle);
     if (mended) this.host.notify(mendToast(mended));
     this.changed++;
   }
