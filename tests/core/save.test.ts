@@ -15,11 +15,15 @@ import { cycleSeconds } from '../../src/people/routine';
 import { becomeRunner, grantForecast, mapStage, newRunner, runnerStatusOn, type RunnerSave } from '../../src/people/runner';
 import { LAST_DAY, livePeople, newPeople, setFlag, snapshotPeople, sprintScaleOn } from '../../src/people/state';
 import { hudDay } from '../../src/ui/hud';
+import { readKeep } from '../../src/core/keep';
 import {
   ENDINGS_KEY, LEGACY_SAVE_KEY, MAX_COUNT, MAX_CYCLE, MAX_IMPORT_CHARS, SETTINGS_KEY, SLOTS, clearSlot, deathSave, decodeRuns, defaultSettings, encodeRuns, exportSlot, exportText, hasLegacySave,
   importSave, loadBook, loadSettings, loadSlot, loadSlotMarks, saveBody, saveBook, saveSettings, saveSlot, saveSlotMarks, shouldAutosave, slotKey, slotMarksKey, slotSummaries, slotSummary, type KV,
   type SaveData, type Settings,
 } from '../../src/core/save';
+
+/** What an export of an empty browser keeps besides the book (core/keep): nothing learned, placed, shelved or played. */
+const KEPT = readKeep(null);
 
 const mem = (): KV => { const m = new Map<string, string>(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: k => void m.delete(k) }; };
 /** Every key a store holds. */
@@ -243,7 +247,7 @@ test('importSave refuses wrong kind, wrong version, bad seen and oversize marks 
   const withPos: SaveData = { ...data, cycle: 12, pos: { x: 3, z: -4, yaw: 1 }, coreDoorOpen: true };
   saveSlot(kv, 3, withPos, marks);
   const text = exportSlot(kv, 3)!;
-  expect(importSave(text)).toEqual({ save: withPos, marks, book: {} }); // a real export round-trips equal
+  expect(importSave(text)).toEqual({ save: withPos, marks, book: {}, keep: KEPT }); // a real export round-trips equal
   const file = JSON.parse(text) as { kind: string; v: number; save: Record<string, unknown>; marks: unknown };
   expect(file.kind).toBe('shiftwall-save');
   expect(file.v).toBe(4);
@@ -277,8 +281,8 @@ test('an export is the save and marks the run holds, named from that same save',
   const save: SaveData = { ...data, cycle: 13, pos: { x: 1, z: 2, yaw: 3 } };
   const marks: Stroke[] = [[1, 1, 2, 2]];
   saveSlot(kv, 2, save, marks);
-  expect(exportText(save, marks, {})).toBe(exportSlot(kv, 2)); // one format, whether from memory or from the slot
-  expect(importSave(exportText(save, marks))).toEqual({ save, marks, book: null });
+  expect(exportText(save, marks, {}, KEPT)).toBe(exportSlot(kv, 2)); // one format, whether from memory or from the slot
+  expect(importSave(exportText(save, marks))).toEqual({ save, marks, book: null, keep: null });
   expect(slotSummary(2, save)).toEqual({ slot: 2, day: 14, seed: data.seed });
   expect(slotSummaries(kv)[1]).toEqual(slotSummary(2, save));
 });
@@ -372,7 +376,7 @@ test('a day-60 save with 300 flags fits in 200 kB', () => {
   expect(slotSummaries(kv)[0]).toMatchObject({ day: 60 });
   const text = exportSlot(kv, 1)!;
   expect(text.length).toBeLessThan(200_000);
-  expect(importSave(text)).toEqual({ save, marks, book: {} });
+  expect(importSave(text)).toEqual({ save, marks, book: {}, keep: KEPT });
 });
 
 /** `save` as a v2 build stored it: no people block and no runner block, `seen` run-length encoded. */
@@ -402,7 +406,7 @@ describe('the people block, and v2 saves migrating (Review Focus 1)', () => {
     const back = loadSlot(kv, 1)!;
     expect(back).toEqual(save);
     expect('today' in back.people).toBe(false);
-    expect(importSave(exportSlot(kv, 1)!)).toEqual({ save, marks: [], book: {} });
+    expect(importSave(exportSlot(kv, 1)!)).toEqual({ save, marks: [], book: {}, keep: KEPT });
   });
 
   test('a v3 save from before the kept sprint bonus loads, its bonus read from fedFor as before', () => {
@@ -444,7 +448,7 @@ describe('the people block, and v2 saves migrating (Review Focus 1)', () => {
     expect(file.save.v).toBe(4);
     expect(file.save.people).toEqual(newPeople());
     expect(file.save.runner).toEqual(newRunner());
-    expect(importSave(exportSlot(kv, 2)!)).toEqual({ save, marks: [[1, 2, 3, 4]], book: {} });
+    expect(importSave(exportSlot(kv, 2)!)).toEqual({ save, marks: [[1, 2, 3, 4]], book: {}, keep: KEPT });
     expect(saveSlot(kv, 2, save, [[1, 2, 3, 4]])).toBe(true);
     expect(JSON.parse(kv.getItem(slotKey(2))!).v).toBe(4);
     expect(loadSlot(kv, 2)).toEqual(save);
@@ -468,7 +472,7 @@ describe('the people block, and v2 saves migrating (Review Focus 1)', () => {
     const marks: Stroke[] = [[2, 3, 4, 5]];
     const withPos: SaveData = { ...data, cycle: 12, pos: { x: 3, z: -4, yaw: 1 } };
     const text = JSON.stringify({ kind: 'shiftwall-save', v: 2, save: v2Stored(withPos), marks });
-    expect(importSave(text)).toEqual({ save: { ...withPos, people: newPeople(), runner: newRunner() }, marks, book: null });
+    expect(importSave(text)).toEqual({ save: { ...withPos, people: newPeople(), runner: newRunner() }, marks, book: null, keep: null });
     // An import goes into a slot as v4.
     const kv = mem();
     const got = importSave(text)!;
@@ -568,7 +572,7 @@ describe('save v4: the runner block, and v3 saves migrating (Review Focus 1)', (
     expect(back).toEqual(save);
     expect(mapStage(back.runner, back.coreDoorOpen)).toBe(2);
     expect(runnerStatusOn(back.runner, back.cycle + 1)).toBe('runs');
-    expect(importSave(exportSlot(kv, 1)!)).toEqual({ save, marks: [], book: {} });
+    expect(importSave(exportSlot(kv, 1)!)).toEqual({ save, marks: [], book: {}, keep: KEPT });
   });
 
   test('a day-40 v3 save migrates to v4: its seed, day, map memory and people kept, a new runner block, the slot reads Day 40', () => {
@@ -626,9 +630,9 @@ describe('save v4: the runner block, and v3 saves migrating (Review Focus 1)', (
     const v4 = exportText(save, marks);
     const v3 = file(3, v3Stored(save));
     const v2 = file(2, v2Stored(save));
-    expect(importSave(v4)).toEqual({ save, marks, book: null });
-    expect(importSave(v3)).toEqual({ save: { ...save, runner: newRunner() }, marks, book: null }); // its people kept
-    expect(importSave(v2)).toEqual({ save: { ...save, people: newPeople(), runner: newRunner() }, marks, book: null });
+    expect(importSave(v4)).toEqual({ save, marks, book: null, keep: null });
+    expect(importSave(v3)).toEqual({ save: { ...save, runner: newRunner() }, marks, book: null, keep: null }); // its people kept
+    expect(importSave(v2)).toEqual({ save: { ...save, people: newPeople(), runner: newRunner() }, marks, book: null, keep: null });
     // A file and its save say the same version, one this build reads.
     expect(importSave(file(4, v3Stored(save)))).toBeNull();
     expect(importSave(file(3, { ...v3Stored(save), v: 4 }))).toBeNull();
@@ -654,7 +658,7 @@ describe('save v4: the runner block, and v3 saves migrating (Review Focus 1)', (
     expect(loadSlot(stored({ runner: { passedOn: 6, best: -1, forecast: rescue } }), 1)?.runner).toEqual({ passedOn: 6, best: null, forecast: rescue });
     // An export with a damaged block imports the same way.
     const text = JSON.stringify({ kind: 'shiftwall-save', v: 4, save: { ...data, seen: rle(data.seen), runner: { passedOn: 0 } }, marks: [] });
-    expect(importSave(text)).toEqual({ save: data, marks: [], book: null });
+    expect(importSave(text)).toEqual({ save: data, marks: [], book: null, keep: null });
   });
 });
 
@@ -1082,8 +1086,8 @@ describe('the endings book in storage, Export and Import (spec 10.2)', () => {
 
   test('Import: no book is null, a damaged book is empty, a good one reads as readBook reads it (Review Focus 3)', () => {
     const file = JSON.parse(exportText(data, [])) as Record<string, unknown>;
-    expect(importSave(JSON.stringify(file))).toEqual({ save: data, marks: [], book: null });
-    expect(importSave(JSON.stringify({ ...file, book: 'junk' }))).toEqual({ save: data, marks: [], book: {} });
+    expect(importSave(JSON.stringify(file))).toEqual({ save: data, marks: [], book: null, keep: null });
+    expect(importSave(JSON.stringify({ ...file, book: 'junk' }))).toEqual({ save: data, marks: [], book: {}, keep: null });
     const raw = { crash: { firstDay: 3, times: 2 }, idle: { firstDay: 5 }, 21: { firstDay: 1, times: 1 }, end21: { firstDay: 1, times: 1 }, strike: { firstDay: 1002, times: 1 } };
     expect(importSave(JSON.stringify({ ...file, book: raw }))?.book).toEqual(readBook(raw));
     expect(importSave(JSON.stringify({ ...file, book: raw }))?.book).toEqual({ crash: { firstDay: 3, times: 2 }, idle: { firstDay: 5, times: 1 } });
@@ -1095,7 +1099,7 @@ describe('the endings book in storage, Export and Import (spec 10.2)', () => {
     saveSlot(kv, 3, data, []);
     saveBook(kv, book);
     expect(JSON.parse(exportSlot(kv, 3)!).book).toEqual(book);
-    expect(importSave(exportSlot(kv, 3)!)).toEqual({ save: data, marks: [], book });
+    expect(importSave(exportSlot(kv, 3)!)).toEqual({ save: data, marks: [], book, keep: KEPT });
   });
 
   // Whose Husks were shot at the exit (`freed`, review SP-3) is kept in the same book, under the same key. It is
@@ -1136,7 +1140,7 @@ describe('the endings book in storage, Export and Import (spec 10.2)', () => {
     const file = JSON.parse(exportText(data, [], book)) as Record<string, unknown>;
     // The old file: its book has no list, and it reads as it always did.
     const old = importSave(JSON.stringify(file))!;
-    expect(old).toEqual({ save: data, marks: [], book });
+    expect(old).toEqual({ save: data, marks: [], book, keep: null });
     // Merged into a browser's book that has a list (main's importFile: the session book's merge), the list is kept.
     expect(mergeBooks({ idle: { firstDay: 5, times: 1 }, freed: ['mara'] }, old.book!)).toEqual({
       idle: { firstDay: 5, times: 1 }, crash: { firstDay: 3, times: 2 }, freed: ['mara'],
@@ -1146,10 +1150,10 @@ describe('the endings book in storage, Export and Import (spec 10.2)', () => {
     saveSlot(kv, 3, data, []);
     saveBook(kv, { ...book, freed: ['wren', 'you'] });
     expect(JSON.parse(exportSlot(kv, 3)!).book).toEqual({ ...book, freed: ['you', 'wren'] });
-    expect(importSave(exportSlot(kv, 3)!)).toEqual({ save: data, marks: [], book: { ...book, freed: ['you', 'wren'] } });
+    expect(importSave(exportSlot(kv, 3)!)).toEqual({ save: data, marks: [], book: { ...book, freed: ['you', 'wren'] }, keep: KEPT });
     // A list damaged in the file never refuses the save: the names that can be read are kept.
     expect(importSave(JSON.stringify({ ...file, book: { ...book, freed: ['cass', 'nobody', 4] } }))).toEqual({
-      save: data, marks: [], book: { ...book, freed: ['cass'] },
+      save: data, marks: [], book: { ...book, freed: ['cass'] }, keep: null,
     });
     expect(importSave(JSON.stringify({ ...file, book: { ...book, freed: 7 } }))?.book).toEqual(book);
   });

@@ -4,6 +4,7 @@ import { CONFIG } from '../config';
 import { newRunner, readRunner, type RunnerSave } from '../people/runner';
 import { isWhole, newPeople, readPeople, type PeopleSave } from '../people/state';
 import { mergeBooks, readBook, type EndingsBook } from '../story/book';
+import { loadKeep, readKeep, type Keep } from './keep';
 import { migrateOutcomes, readStory, type StorySave } from '../story/state';
 import type { RunState } from './rules';
 import { CELL_COUNT, N, worldToCell } from './grid';
@@ -334,18 +335,20 @@ export function hasLegacySave(kv: KV | null): boolean {
 
 /**
  * A save and its marks as an export file's text: `{ kind: 'shiftwall-save', v: 4, save, marks }`, `seen` run-length
- * encoded, plus the browser's endings book as `book` when one is given (spec 10.2).
+ * encoded, plus the browser's endings book as `book` when one is given (spec 10.2), and what else survives a Reinstall
+ * (core/keep: the names book, the room, the test record, the last time played) as `keep` when given.
  */
-export function exportText(save: SaveData, strokes: Stroke[], book?: EndingsBook): string {
+export function exportText(save: SaveData, strokes: Stroke[], book?: EndingsBook, keep?: Keep): string {
   const file: Record<string, unknown> = { kind: EXPORT_KIND, v: 4, save: storedForm(save), marks: strokes };
   if (book) file.book = book;
+  if (keep) file.keep = keep;
   return JSON.stringify(file);
 }
 
-/** `slot`'s save, its marks and the endings book stored in `kv` as a file's text, or null when the slot holds nothing resumable. */
+/** `slot`'s save, its marks, the endings book and the rest kept in `kv` as a file's text, or null when the slot holds nothing resumable. */
 export function exportSlot(kv: KV | null, slot: number): string | null {
   const save = loadSlot(kv, slot);
-  return save && exportText(save, loadSlotMarks(kv, slot, save.seed), loadBook(kv));
+  return save && exportText(save, loadSlotMarks(kv, slot, save.seed), loadBook(kv), loadKeep(kv));
 }
 
 /**
@@ -353,8 +356,9 @@ export function exportSlot(kv: KV | null, slot: number): string | null {
  * file, another version, a save that would not load from a slot, or marks this version's pen could not have drawn. A
  * file says v 2, 3 or 4, and its save the same: a v2 or v3 export migrates as a slot of its version does. `book` is null
  * when the file has none (an older export), and is read leniently otherwise: a damaged book never refuses the save.
+ * `keep` likewise (core/keep readKeep): null when the file has none.
  */
-export function importSave(text: string): { save: SaveData; marks: Stroke[]; book: EndingsBook | null } | null {
+export function importSave(text: string): { save: SaveData; marks: Stroke[]; book: EndingsBook | null; keep: Keep | null } | null {
   if (text.length > MAX_IMPORT_CHARS) return null;
   let file: unknown;
   try {
@@ -363,12 +367,12 @@ export function importSave(text: string): { save: SaveData; marks: Stroke[]; boo
     return null;
   }
   if (typeof file !== 'object' || file === null) return null;
-  const f = file as { kind?: unknown; v?: unknown; save?: unknown; marks?: unknown; book?: unknown };
+  const f = file as { kind?: unknown; v?: unknown; save?: unknown; marks?: unknown; book?: unknown; keep?: unknown };
   if (f.kind !== EXPORT_KIND || (f.v !== 2 && f.v !== 3 && f.v !== 4)) return null;
   if (typeof f.save !== 'object' || f.save === null || (f.save as { v?: unknown }).v !== f.v) return null;
   const save = readSave(f.save);
   const marks = readStrokes(f.marks);
-  return save && marks && { save, marks, book: f.book === undefined ? null : readBook(f.book) };
+  return save && marks && { save, marks, book: f.book === undefined ? null : readBook(f.book), keep: f.keep === undefined ? null : readKeep(f.keep) };
 }
 
 export function defaultSettings(): Settings {

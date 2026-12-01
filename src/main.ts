@@ -15,6 +15,7 @@ import { floatOffRequested } from './dev/float'; // dev only, the same way
 import { musicReader } from './dev/musicHook'; // dev only, the same way
 import * as shots from './dev/shots'; // dev only, the same way
 import { followStorage, sessionBook } from './game/endingsSession';
+import { beginTest, loadKeep, loadTest, mergeKeep, noteEnding, savePlayed, saveTest } from './core/keep';
 import { Game } from './game/Game';
 import { countsCatch, deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
@@ -229,6 +230,7 @@ const title = new TitleScreen(ui, {
     const got = importSave(text); // a refused file never touches the slot (Review Focus 3)
     if (!got) return IMPORT_REFUSED;
     if (got.book) book.merge(got.book); // an older file has none; the browser's book never loses an ending (Review Focus 3)
+    if (got.keep) mergeKeep(kv, got.keep); // nor a learned name or a keepsake (core/keep)
     return saveSlot(kv, s, got.save, got.marks) ? null : IMPORT_NOT_STORED;
   },
   slots: () => slotSummaries(kv),
@@ -311,7 +313,7 @@ const pause = new PauseMenu(ui, {
     // The run's last save as it holds it, so Export works even where storage refused the save or is blocked.
     if (!game) return;
     const save = game.lastSave;
-    downloadText(document, exportFileName(slotSummary(slot, save)), exportText(save, game.ui.journal.marks, book.refresh()));
+    downloadText(document, exportFileName(slotSummary(slot, save)), exportText(save, game.ui.journal.marks, book.refresh(), loadKeep(kv)));
   },
   quit: () => toTitle(),
 });
@@ -401,7 +403,10 @@ sessionSurfaces().useRenderer(renderer);
 textureBank.holdUploadsWhile(() => flow.testing !== null);
 flow.armLoadTest(plan.test && !harnessPage); // a harness page starts its own run: no test loads under it
 document.addEventListener('visibilitychange', () => flow.visibilityChanged());
-addEventListener('pagehide', () => flow.pageHiding());
+addEventListener('pagehide', () => {
+  flow.pageHiding();
+  if (game) savePlayed(kv, Date.now()); // put away mid-run: the last time played
+});
 
 /**
  * Everything follows touch mode: the menus, the run and <html>'s touch-input class (text selection and the long-press
@@ -476,6 +481,9 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   settingsPanel.hide();
   report.hide();
   slot = runSlot;
+  // A New Game is a new test (core/keep beginTest: "the test number counts runs"); a Continue or a reload is the same one.
+  if (save === null && reload === null) saveTest(kv, beginTest(loadTest(kv)));
+  savePlayed(kv, Date.now()); // the last time played (the egg, A Week Late, reads the gap)
   // The start is marked before the run builds its scene, and cleared once it is built and START_OK_MS have passed: a
   // mark still there on the next load means it crashed or hung. A build that throws is that crash, now (R22m).
   flow.runBuilding();
@@ -519,7 +527,13 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
         const { save: next, stored } = deathSave(kv, runSlot, last, marks, countsCatch(ending));
         startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false, ending));
       },
-      onEnding: (id, day) => book.record(id, day),
+      // In the book with the test it was first seen in; the test record's last ending, and a first one's keepsake on the
+      // room's shelf (core/keep noteEnding).
+      onEnding: (id, day) => {
+        const first = book.record(id, day, loadTest(kv).n);
+        noteEnding(kv, id, first);
+        return first;
+      },
       onMovieSeen: (id) => book.movieSeen(id),
       book: () => book.get(),
       onFreed: (who) => book.freed(who),

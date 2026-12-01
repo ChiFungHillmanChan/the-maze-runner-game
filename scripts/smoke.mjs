@@ -60,7 +60,10 @@ const SLOT = 3;
 const KEYS = {
   endings: 'shiftwall.endings.v2', notice: 'shiftwall.notice.v1', graphics: 'shiftwall.graphics.v1',
   slot: `shiftwall.save.v2.slot${SLOT}`, marks: `shiftwall.marks.v2.slot${SLOT}`,
+  // What survives a Reinstall besides the book (src/core/keep KEEP_KEYS): cleared with the book by every fresh load.
+  names: 'shiftwall.names.v1', room: 'shiftwall.room.v1', test: 'shiftwall.test.v1', played: 'shiftwall.played.v1',
 };
+const KEPT_CLEAR = { [KEYS.names]: null, [KEYS.room]: null, [KEYS.test]: null, [KEYS.played]: null };
 
 function usage(problem) {
   console.error(`smoke: ${problem}\n${USAGE}`);
@@ -729,7 +732,7 @@ const q = JSON.stringify;
 /** An endings book holding these endings, as the browser stores it. */
 const bookOf = (...ns) => q(Object.fromEntries(ns.map((n) => [n, { firstDay: 41, times: 1 }])));
 /** A clean start: the notice seen, and slot 3, its marks and the endings book as given (null: none). */
-const fresh = (endings = null, more = {}) => ({ [KEYS.notice]: '1', [KEYS.endings]: endings, [KEYS.slot]: null, [KEYS.marks]: null, ...more });
+const fresh = (endings = null, more = {}) => ({ [KEYS.notice]: '1', [KEYS.endings]: endings, [KEYS.slot]: null, [KEYS.marks]: null, ...KEPT_CLEAR, ...more });
 /** The run as the steps read it, or null while there is none (a reload). */
 const STATE = `(() => { const g = window.game; if (!g) return null; const tp = g.clock.timePoint(), u = g.ui.use; return {
   day: tp.day, phase: tp.phase, t: tp.t, scene: g.cutscene.playingId, pause: g.control.pause.reason, lock: __smoke.locked, black: g.ui.blackout.active,
