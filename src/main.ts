@@ -34,13 +34,15 @@ import { followTextureQuality, sessionSurfaces } from './render/gfx/surfaces';
 import { pageBankDeps, startSessionBank } from './render/gfx/textureBank';
 import { PEOPLE_FAILED, loadKit, yieldToBrowser } from './render/kitLoad';
 import { createRenderer, setChosenSource } from './render/scene';
+import { BUILD } from './ui/build';
 import { debugRequested } from './ui/controls';
 import { FpsCounter } from './ui/fpsCounter';
 import { goFullscreenLandscape } from './ui/fullscreen';
 import { GraphicsCard, GraphicsOverlay, SOFTWARE_NOTICE } from './ui/graphicsCard';
 import { createGraphicsFlow } from './ui/graphicsFlow';
-import { testedLine } from './ui/graphicsMenu';
-import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName } from './ui/menus';
+import { presetButtonLabel, testedLine } from './ui/graphicsMenu';
+import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName, recentSlot, resumable } from './ui/menus';
+import { ReportPanel } from './ui/reportPanel';
 import { RotateGate } from './ui/rotateGate';
 import { EnteringCover, RunEntry, afterPaint } from './ui/runEntry';
 import { menuStarts } from './ui/menuStarts';
@@ -222,6 +224,28 @@ const title = new TitleScreen(ui, {
   },
   slots: () => slotSummaries(kv),
   settings: () => settingsPanel.open(),
+  report: () => report.open(),
+});
+/**
+ * Report a Problem, from the title: what a report says of this page, read as the panel opens. The link opens in a new
+ * tab that cannot reach back into this one, and tells the site it lands on nothing of where it came from.
+ */
+const report = new ReportPanel(ui, {
+  facts: () => {
+    const slots = slotSummaries(kv);
+    const recent = recentSlot(slots);
+    const run = recent === null ? null : slots[recent - 1];
+    return {
+      build: BUILD,
+      graphics: `${chip} · ${presetButtonLabel(graphics.settings.choice, graphics.autoPreset(), graphics.loweredThisSession())}`,
+      screen: `${innerWidth} × ${innerHeight} at ${Math.round(devicePixelRatio * 100) / 100}×`,
+      controls: touchOn() ? 'Touch' : 'Keyboard and mouse',
+      run: resumable(run) ? `Slot ${run.slot} · Day ${run.day} · seed ${run.seed}` : 'None',
+      browser: navigator.userAgent,
+    };
+  },
+  openLink: (url) => void window.open(url, '_blank', 'noopener,noreferrer'),
+  copy: (text) => navigator.clipboard.writeText(text),
 });
 const card = new GraphicsCard(ui);
 /** Who comes up in the cage and the view: asked before a new run, and before a Continue on a save with no body yet. */
@@ -305,8 +329,9 @@ function notify(text: string): void {
  */
 const flow = createGraphicsFlow({
   kv, graphics, rendererName, chip, device, legacyQuality: settings.quality,
-  // The base music's loading holds while the test times frames, however it ends (ruling R49), as the uploads do below.
-  probe: (signal) => pieces.holdDuring(() => runProbe(renderer, device, signal)),
+  // The base music's loading holds while the test times frames, however it ends (ruling R49), as the uploads do below;
+  // so does the title's reel, whose decoding would otherwise be timed as the game's own cost.
+  probe: (signal) => title.reelHeldDuring(() => pieces.holdDuring(() => runProbe(renderer, device, signal))),
   quiet, title, card, overlay, settings: settingsPanel,
   testCover: (on) => document.documentElement.classList.toggle('gfx-testing', on),
   run: () => game,
@@ -441,6 +466,7 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   pick.hide(); // a run started another way while the pick was up (a death's reload, a dev page): it goes, never left over the run
   end.hide();
   settingsPanel.hide();
+  report.hide();
   slot = runSlot;
   // The start is marked before the run builds its scene, and cleared once it is built and START_OK_MS have passed: a
   // mark still there on the next load means it crashed or hung. A build that throws is that crash, now (R22m).
@@ -519,6 +545,7 @@ function toTitle(): void {
   pick.hide(); // the title comes up bare: a pick still up from a start that failed goes with the run
   end.hide();
   settingsPanel.hide();
+  report.hide();
   title.show(hasLegacySave(kv));
   titleSound('title');
   titleMusic(true);

@@ -31,8 +31,8 @@ const WORDS = new RegExp(
 /** Its places and its event, as written there: case-sensitive phrases, at the start of a sentence too (ruling P2-R36). */
 const PHRASES = /\b[Tt]he (Box|Changing|Scorch|Gathering|Slammer|Deadheads|Creators)|\bMap [Rr]oom|\bGood that\b|\bslim it\b/;
 
-/** The binary files in src (the recorded music, the baked kit, the fonts): not text, so random bytes could spell a word. Their credits are in CREDITS.md, scanned below. */
-const BINARY = /\.(m4a|bin|woff2)$/;
+/** The binary files in src (the recorded music, the baked kit, the fonts, the title's reel and stills): not text, so random bytes could spell a word. Their credits are in CREDITS.md, scanned below. */
+const BINARY = /\.(m4a|bin|woff2|mp4|webp)$/;
 
 test('no franchise names in src', () => {
   // The patterns catch what they name, and leave ordinary words that merely start the same alone.

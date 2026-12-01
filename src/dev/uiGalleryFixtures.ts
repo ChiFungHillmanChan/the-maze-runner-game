@@ -44,6 +44,7 @@ import { EndScreen, PauseMenu, SettingsPanel, TitleScreen, type SettingsTab } fr
 import { NameEntry } from '../ui/nameEntry';
 import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
 import { peopleRows } from '../ui/peopleTab';
+import { ReportPanel } from '../ui/reportPanel';
 import { RotateGate } from '../ui/rotateGate';
 import { EnteringCover } from '../ui/runEntry';
 import { StartPick } from '../ui/startPick';
@@ -362,11 +363,14 @@ function journalScreen(id: string, tab: JournalTab, pen = false): GalleryScreen 
 
 // --- The menus ------------------------------------------------------------------------------------------------
 
-/** The title, as main.ts builds it over the GALLERY_SLOTS; nothing it is asked to do does anything. */
-function titleScreen(root: HTMLElement, doc: Document): TitleScreen {
+/**
+ * The title, as main.ts builds it over `slots` (the GALLERY_SLOTS unless told); nothing it is asked to do does anything.
+ * Its backdrop is the still, never the video: a picture of it must come out the same every time.
+ */
+function titleScreen(root: HTMLElement, doc: Document, slots: readonly SlotState[] = GALLERY_SLOTS): TitleScreen {
   const title = new TitleScreen(root, {
-    newGame: noop, continueGame: noop, importFile: () => null, slots: () => [...GALLERY_SLOTS], settings: noop,
-  });
+    newGame: noop, continueGame: noop, importFile: () => null, slots: () => [...slots], settings: noop, report: noop,
+  }, 'still');
   title.setTouch(isTouch(doc));
   title.show(false);
   return title;
@@ -416,16 +420,40 @@ function pauseScreen(id: string, confirm: boolean): GalleryScreen {
 export const GALLERY_SCREENS: readonly GalleryScreen[] = [
   // Title and menus
   { id: 'title', touchToo: true, bg: 'base', mount: (root, doc) => void titleScreen(root, doc) },
+  // A first visit: no run to continue, so New Game is the menu's first entry.
+  { id: 'title-first', touchToo: true, bg: 'base', mount: (root, doc) => void titleScreen(root, doc, [null, null, null]) },
   {
     id: 'title-armed', touchToo: true, bg: 'base',
     mount(root, doc) {
-      // A first tap on New Game over the slot with a run arms it ("Tap again to overwrite"), with the test running and
-      // the old version's save noted.
+      // The New Game pane, where a first tap on Start here over the slot with a run arms it ("Tap again to overwrite"),
+      // with the test running and the old version's save noted.
       const title = titleScreen(root, doc);
       title.show(true);
       title.setStatus(TESTING_LINE);
-      const first = title.root.querySelector<HTMLElement>('.menu-slot');
-      if (first) buttonsReading(first, 'New Game')[0]?.click();
+      buttonsReading(title.root, 'New Game')[0]?.click();
+      const first = title.root.querySelector<HTMLElement>('.title-new .menu-slot');
+      if (first) buttonsReading(first, 'Start here')[0]?.click();
+    },
+  },
+  {
+    id: 'title-load', touchToo: true, bg: 'base',
+    mount(root, doc) {
+      buttonsReading(titleScreen(root, doc).root, 'Load Game')[0]?.click();
+    },
+  },
+  {
+    id: 'report', touchToo: true, bg: 'base',
+    mount(root, doc) {
+      titleScreen(root, doc);
+      new ReportPanel(root, {
+        facts: () => ({
+          build: 'a1b2c3d', graphics: 'Apple M5 · Auto (High)', screen: '1440 × 900 at 2×', controls: isTouch(doc) ? 'Touch' : 'Keyboard and mouse',
+          run: `Slot 1 · Day 14 · seed ${GALLERY_SEED}`,
+          browser: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36',
+        }),
+        openLink: noop,
+        copy: () => Promise.resolve(),
+      }).open();
     },
   },
   pauseScreen('pause', false),

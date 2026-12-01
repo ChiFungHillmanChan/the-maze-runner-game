@@ -31,20 +31,7 @@
   text-align: center;
 }
 
-/* The title, on the page's near-black with a warm glow behind the logo. */
-.menu-title {
-  z-index: var(--z-title);
-  background: radial-gradient(ellipse 70% 80% at 50% 45%, var(--c-title-glow) 0%, var(--c-title-bg) 62%, var(--c-title-edge) 100%);
-}
-
-/* One width for the slot rows, whatever each one holds. */
-.menu-title .menu-box {
-  width: min(620px, 100%);
-  max-width: none;
-  background: none;
-  box-shadow: none;
-}
-
+/* The title's own layout, its reel and its panes are in 16-title.css; its name, tag and status line start here. */
 .menu-logo {
   margin: 0;
   font: 500 clamp(44px, 9vw, 92px)/1 var(--font-serif);
@@ -122,9 +109,8 @@
   background: var(--c-button-hover);
 }
 
-/* A keyboard's focus: a ring in the accent, on every menu button and the title's disclosure. */
-.menu-button:focus-visible,
-.menu-seed > summary:focus-visible {
+/* A keyboard's focus: a ring in the accent, on every menu button. */
+.menu-button:focus-visible {
   outline: 2px solid var(--c-accent);
   outline-offset: 2px;
 }
@@ -139,7 +125,7 @@
   background: var(--c-accent-hover);
 }
 
-/* The title's Settings: quieter than a slot's buttons. */
+/* Back, in the title's panes: quieter than a slot's buttons. */
 .menu-button.menu-ghost {
   background: var(--c-ghost);
   box-shadow: inset 0 0 0 1px var(--c-line);
@@ -164,47 +150,6 @@
 .menu-button:disabled {
   opacity: 0.38;
   cursor: default;
-}
-
-/* The title's foot: Settings, then "New game options", which opens on the seed under it. */
-.menu-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 10px 16px;
-  margin-top: 4px;
-}
-
-/* The disclosure's own line: a quiet link, as high as the button beside it. */
-.menu-seed > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 38px;
-  cursor: pointer;
-  list-style: none;
-  font: 13px var(--font-ui);
-  color: var(--c-muted);
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
-}
-
-.menu-seed > summary::-webkit-details-marker {
-  display: none;
-}
-
-.menu-seed > summary::after {
-  content: '▸';
-  display: inline-block;
-}
-
-.menu-seed[open] > summary::after {
-  content: '▾';
-}
-
-.menu-seed > summary:hover {
-  color: var(--c-text);
 }
 
 .menu-seed-row {
@@ -263,8 +208,8 @@
   color: var(--c-faint);
 }
 
-/* The title's save slots: one row each, the label on the left and its buttons on the right, a line under them for a
-   refused import. The label gives way first, ending in an ellipsis, so a long one never widens the row. */
+/* The save slots, in the title's New Game and Load Game panes: one row each, the label on the left and its buttons on
+   the right, a line under them for a refused import. The label gives way first, ending in an ellipsis, so a long one never widens the row. */
 .menu-slots {
   display: flex;
   flex-direction: column;

@@ -99,11 +99,23 @@ Then comes Mara's course, and with it a name: at full sprint you hit a wall, a m
 - **Getting caught.** A Husk that catches you, or a vault that shuts with you inside, kills you. You wake at your last dawn save, so you lose at most a day.
 - **Escape.** The six pages spell the code for the panel on the way out, one glyph each, in page order. How you get there is left to the story.
 
+## The title screen
+
+The game opens on its main menu, over a short silent video of the game itself: the maze, the people and the night. The three pictures in the corner jump to each scene. With reduced motion or data saver on, the menu shows still pictures instead, and the video waits while the game tests your graphics.
+
+- **Continue** goes back to your furthest run. It is there only when there is a run to continue.
+- **New Game** asks which of the three slots to start in, and takes a seed if you want one particular maze.
+- **Load Game** continues the run in any slot, or imports a save file.
+- **Settings** opens the same settings as the pause menu.
+- **Report a Problem** takes what you write, adds a few facts (the build, your graphics, screen, controls, latest run and browser) and opens it as a new issue on the game's GitHub page, or copies it for you to send another way. Nothing is sent until you press one of those, and a GitHub issue is public.
+
+The up and down arrows walk the menu, Enter picks, and Escape goes back.
+
 ## Saving
 
 There are three save slots. A New Game saves its start in the slot you pick, and the game saves again at every dawn. A save keeps the people too: how far each one trusts you, what you have done, the stores and the fields, and it keeps the story: your name and which missions are done. Continue picks up from that slot's last save, and a death reloads it. New Game or Import over a filled slot needs a second tap, so a long game is never replaced by accident. A slot whose save can't be read says so, and is never emptied on its own: it too needs the second tap.
 
-Export save, in the pause menu, downloads the run as a file, and Import on the title screen brings it back, so a browser clearing its storage can't wipe a long game. If the browser refuses to save (a private window, or full storage), the game says so once, so you can export the run instead. Escaping empties the slot. A save or export from before the people came still loads at its own day, with everyone's trust, the stores and the fields as they are at the start of a new game. A save keeps your pass on the runner test, your best time and your forecast; the runners' chart is worked out again from the seed and the days, never stored. A save from before the runners still loads, with no map until you pass the test. Saves from before the bigger maze can't be continued.
+Export save, in the pause menu, downloads the run as a file, and Import, under Load Game on the title screen, brings it back, so a browser clearing its storage can't wipe a long game. If the browser refuses to save (a private window, or full storage), the game says so once, so you can export the run instead. Escaping empties the slot. A save or export from before the people came still loads at its own day, with everyone's trust, the stores and the fields as they are at the start of a new game. A save keeps your pass on the runner test, your best time and your forecast; the runners' chart is worked out again from the seed and the days, never stored. A save from before the runners still loads, with no map until you pass the test. Saves from before the bigger maze can't be continued.
 
 ## Controls
 
