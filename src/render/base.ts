@@ -619,19 +619,35 @@ function woodGeometry(s: Solid): THREE.BufferGeometry {
   return mesh.geometry.toNonIndexed();
 }
 
+/** Where the crates stand by the hatch, in its frame: the point the crates' geometry is built round. */
+const CRATE_CORNER: readonly [number, number, number] = [-5.2, 0, 4.8];
+/** Where the crates ride in the car, from the car's floor top: on the floor against the +z bars, the winch side, a metre clear of the way out. */
+const LOAD_AT: readonly [number, number, number] = [0, 0.08, 0.6];
+
 /**
  * Three crates in the yard's corner by the hatch, in its frame, on the side away from where an arrival steps out. They
  * are drawn, not solid (nothing in base life adds a box for a prop that comes and goes), so they stand off the worn
  * paths and everything people walk on, by a person's radius or more: in the quarter between the two cross paths, never
  * on them, and tucked into its corner, the grass nearest the hatch, so they read as the cage's load (ruling P2-R37).
- * (tests/render/base.test.ts pins both.)
+ * (tests/render/base.test.ts pins both.) Built round CRATE_CORNER, which is the mesh's origin there; the same mesh rides
+ * up in the car by day (CageView.pose), each crate lashed with rope: a strap across its lid's width and one along its depth.
  */
 function crateGeometry(): THREE.BufferGeometry {
   const s = new Solid().at(new THREE.Matrix4());
+  const [ox, oy, oz] = CRATE_CORNER;
   const crate = (w: number, h: number, d: number, at: readonly [number, number, number], turn: number) => {
-    s.box('wood', at[0], at[1] - h / 2, at[2], w, h, d, { color: CRATE, turnY: turn });
+    const x = at[0] - ox, y = at[1] - oy, z = at[2] - oz;
+    s.box('wood', x, y - h / 2, z, w, h, d, { color: CRATE, turnY: turn });
     // A slat round its middle and its lid's edge, proud of the boards.
-    for (const y of [0, h / 2 - 0.04]) s.box('wood', at[0], at[1] + y - 0.03, at[2], w + 0.02, 0.06, d + 0.02, { color: OAK, band: PLANK_BAND, turnY: turn });
+    for (const dy of [0, h / 2 - 0.04]) s.box('wood', x, y + dy - 0.03, z, w + 0.02, 0.06, d + 0.02, { color: OAK, band: PLANK_BAND, turnY: turn });
+    // The lashings: a strap along the width and one along the depth over the lid, 0.015 proud of it, off the middle each way.
+    const sin = Math.sin(turn), cos = Math.cos(turn), lid = y + h / 2 - 0.015;
+    const strap = (alongX: boolean, off: number) => {
+      const ex = alongX ? 0 : off, ez = alongX ? off : 0;
+      s.box('wood', x + ex * cos + ez * sin, lid, z - ex * sin + ez * cos, alongX ? w + 0.02 : 0.03, 0.03, alongX ? 0.03 : d + 0.02, { color: ROPE, band: PLANK_BAND, turnY: turn });
+    };
+    strap(true, d * 0.25);
+    strap(false, -w * 0.25);
   };
   crate(0.7, 0.6, 0.6, [-5.62, 0.3, 4.82], 0.05);
   crate(0.6, 0.55, 0.55, [-4.77, 0.275, 4.79], -0.18);
@@ -683,7 +699,7 @@ export class CageView extends THREE.Group {
   /** The rope's twist (the strands), which rides the car: its repeat follows the rope's length. */
   private readonly ropeMap: THREE.DataTexture;
   /** The pose last drawn, so an unchanged one sends nothing to the GPU. Written in place. */
-  private readonly shown = { open: -1, lift: -1, crates: false };
+  private readonly shown = { open: -1, lift: -1, crates: false, load: false };
   /** The pose being drawn: cagePose's numbers, written in place each frame. */
   private readonly now = { open: 0, lift: 0 };
 
@@ -704,6 +720,8 @@ export class CageView extends THREE.Group {
     this.car.name = 'cageCar';
     this.crates = new THREE.Mesh(crateGeometry(), this.wood);
     this.crates.name = 'cageCrates';
+    this.crates.visible = false;
+    this.crates.position.set(...CRATE_CORNER); // hidden at the yard's corner from the start, where the clearance tests read it
     this.car.castShadow = this.car.receiveShadow = this.crates.castShadow = this.crates.receiveShadow = true;
     // The rope hangs on the shaft's axis, from the sheave's hanging side down to the yoke's socket; its twisted strands are a map.
     this.ropeMap = ropeTwist();
@@ -716,19 +734,30 @@ export class CageView extends THREE.Group {
     this.leaves.computeBoundingSphere(); // shut, so it holds them however far they open
   }
 
-  /** The hatch `s` s into its rise (cagePose; null at rest), and whether the crates stand by it. */
-  pose(s: number | null, crates: boolean): void {
+  /**
+   * The hatch `s` s into its rise (cagePose; null at rest), whether the crates stand by it, and whether they ride in the
+   * car (the load, `load`: by day, while it rises). They are one mesh: with `crates` it is at the corner by the hatch and
+   * that wins over the load; with only `load`, it is on the car's floor against the +z bars and moves with the car, and
+   * only while the car is drawn; otherwise it is hidden. Writes in place and sends nothing for an unchanged pose.
+   */
+  pose(s: number | null, crates: boolean, load = false): void {
     const { open, lift } = poseInto(s, this.now), shown = this.shown;
+    const riding = !crates && load && lift > 0;
     if (open !== shown.open) this.setLeaves(open);
     if (open !== shown.open || lift !== shown.lift) {
       this.car.visible = lift > 0;
       // The rise starts the whole car, its yoke too, under the mouth: nothing shows above the dark before the car would.
       this.setCar(LEAF_Y - RISE * (1 - lift), open < 1, 0.02);
     }
-    this.crates.visible = crates;
+    if (crates !== shown.crates || riding !== shown.load || (riding && lift !== shown.lift)) {
+      if (crates) this.crates.position.set(...CRATE_CORNER);
+      else this.crates.position.set(LOAD_AT[0], this.car.position.y + LOAD_AT[1], LOAD_AT[2]);
+    }
+    this.crates.visible = crates || riding;
     shown.open = open;
     shown.lift = lift;
     shown.crates = crates;
+    shown.load = riding;
   }
 
   /**

@@ -364,6 +364,60 @@ describe('the base, built (spec §5.3)', () => {
     v.dispose();
   });
 
+  test('the load rides in the car, inside its bars, clear of the gate and the way out; never with the car hidden', () => {
+    const { hatch, liftSeconds } = CONFIG.CAGE;
+    const up = hatch + liftSeconds, mid = hatch + 0.875 * liftSeconds;
+    const v = new CageView();
+    const crates = v.getObjectByName('cageCrates') as THREE.Mesh;
+    const car = v.getObjectByName('cageCar')!;
+    /** The crates' box in CageView's own frame (the group is turned to the hatch's front in the world). */
+    const local = () => {
+      crates.updateMatrix();
+      crates.geometry.computeBoundingBox();
+      return crates.geometry.boundingBox!.clone().applyMatrix4(crates.matrix);
+    };
+    const r3 = (n: number) => +n.toFixed(3);
+    // The corner, unchanged by the lashings but for 0.015 over the top crate's lid: the corner wins over the load.
+    v.pose(up, false, true);
+    expect(crates.visible).toBe(true);
+    v.pose(up, true, true);
+    const b = local();
+    expect([b.min.x, b.min.y, b.min.z, b.max.x, b.max.z].map(r3)).toEqual([-5.995, 0, 4.454, -4.414, 5.148]);
+    expect(b.max.y).toBeCloseTo(1.015, 3);
+    expect(crates.visible).toBe(true);
+    // In the car: on its floor against the +z bars, inside the bars, and its vertices clear of the way out (R11).
+    v.pose(mid, false, true);
+    expect(car.visible).toBe(true);
+    expect(crates.visible).toBe(true);
+    const l = local(), floorTop = car.position.y + 0.08;
+    expect(Math.max(-l.min.x, l.max.x, -l.min.z, l.max.z)).toBeLessThanOrEqual(0.95);
+    expect(l.min.z).toBeGreaterThanOrEqual(0.2);
+    expect(l.min.y).toBeCloseTo(floorTop, 3);
+    const pos = crates.geometry.getAttribute('position');
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i) + crates.position.x, z = pos.getZ(i) + crates.position.z;
+      const inGap = x > -0.705 && x < 0.465 && z < 0.2;
+      expect(inGap, `vertex ${i}`).toBe(false);
+    }
+    // It rides the car: a later pose moves it with the floor.
+    v.pose(hatch + 0.95 * liftSeconds, false, true);
+    expect(local().min.y).toBeCloseTo(car.position.y + 0.08, 3);
+    expect(local().min.y).toBeGreaterThan(floorTop);
+    // Back to the corner, and the corner is the same box as before.
+    v.pose(up, true, false);
+    expect(local().min.x).toBeCloseTo(b.min.x, 6);
+    expect(local().max.y).toBeCloseTo(b.max.y, 6);
+    // Without the load, in the car's time, they are not shown; and never with the car hidden.
+    v.pose(mid, false, false);
+    expect(crates.visible).toBe(false);
+    v.pose(hatch / 2, false, true);
+    expect(car.visible).toBe(false);
+    expect(crates.visible).toBe(false);
+    v.pose(null, false, true);
+    expect(crates.visible).toBe(false);
+    v.dispose();
+  });
+
   // Task 14: the cage's materials. Part 3 (base detail) adds the turning sheave and drum as one mesh; the rule still pins
   // every mesh the cage draws and its shadow flags: the leaves (instanced), the car, the crates and the wheels cast and take
   // shadows, the rope neither.
