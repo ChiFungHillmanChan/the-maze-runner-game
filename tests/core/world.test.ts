@@ -115,7 +115,7 @@ test('pages and hints', () => {
     expect(p[i + 1].hint).toContain(nearestLandmark(W, c).name);
   });
   expect(p[1].hint).toContain('every second night');
-  expect(p[2].hint).toContain('every third night');
+  expect(p[2].hint).toContain('every second night');
   expect(p[3].hint).toMatch(/sealed door/i);
   expect(p[5].hint).toMatch(/great carved door/i);
 });
@@ -180,5 +180,5 @@ test('a hint sets its zone on the compass, so a player who has never been there 
   }
   const landmark = '(fallen statue|dry fountain|carved sun|collapsed arch|standing stones|dead tree|broken bell|stone eye)';
   const way = '(north|north-east|east|south-east|south|south-west|west|north-west)';
-  expect(W.pages[2].hint).toMatch(new RegExp(`I left another page in a second sealed dead end, in zone [A-F] \\([A-Z][a-z]+( [A-Z][a-z]+)?\\), the ${way} of the maze, (right by|${way} of) the ${landmark}\\. Its door opens every third night`));
+  expect(W.pages[2].hint).toMatch(new RegExp(`I left another page in a second sealed dead end, in zone [A-F] \\([A-Z][a-z]+( [A-Z][a-z]+)?\\), the ${way} of the maze, (right by|${way} of) the ${landmark}\\. Its door opens every second night`));
 }, 15_000);

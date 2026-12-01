@@ -705,7 +705,7 @@ test('maze-husks: set at wave 2 less the settle and a second; the six spawn on t
   const husks = PHASES.find((p) => p.name === 'maze-husks')!;
   await husks.set(standIn);
   expect(standIn.clock.jumpTo).toHaveBeenLastCalledWith({ day: 1, phase: 'night', t: CONFIG.WAVE_TIMES[1] - (SETTLE_MS + 1000) / 1000 });
-  expect(WAVE_2_MINUS_SETTLE).toBe(72);
+  expect(WAVE_2_MINUS_SETTLE).toBe(53);
   expect(standIn.night.god).toBe(true);
   husks.each!(standIn, 0);
   husks.each!(standIn, 0.01);

@@ -28,8 +28,8 @@ export const CONFIG = {
    */
   FIRST_DAY_START: 300,
   GATE_CLOSE: 15,
-  /** Night times of the three wall waves: wave 1, the big shift, at nightfall; waves 2 and 3 settle tonight's zones. */
-  WAVE_TIMES: [0, 75, 135],
+  /** Night times of the three wall waves, the dev's builds at 21:00, 00:00 and 03:00 (beta spec §2; core/hours): wave 1, the big shift, at nightfall; waves 2 and 3 settle tonight's zones. */
+  WAVE_TIMES: [0, 56, 113],
   /** Seconds a moving shift wall takes to slide into place. */
   SHIFT_DURATION: 10,
   VAULT_DOOR_TIME: 3,
@@ -38,8 +38,8 @@ export const CONFIG = {
    * alike) until its top is down to `blockAbove` metres, below the eye, so the camera never passes through stone.
    */
   DOORS: { blockAbove: 1 },
-  /** Vault i opens on every night that is a multiple of VAULT_PERIODS[i], between waves 2 and 3. */
-  VAULT_PERIODS: [2, 3],
+  /** Vault i opens on every night that is a multiple of VAULT_PERIODS[i], between waves 2 and 3 (00:00–03:00): both on nights 2, 4 and 6 (beta spec §3.2). */
+  VAULT_PERIODS: [2, 2],
   VAULT_WARN: 15,
   /** Vaults sit in dead ends at least this ring distance from the Yard centre. */
   VAULT_MIN_RING: 55,

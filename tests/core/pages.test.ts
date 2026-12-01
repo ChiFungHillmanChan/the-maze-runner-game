@@ -207,8 +207,8 @@ test("the public README gives away none of the endings' names or secrets, or the
   expect(readme).not.toMatch(/sh(?:oo|o)t(?:s|ing)? (?:your|him|her|them)sel(?:f|ves)|kill(?:s|ed|ing)? (?:your|him|her|them)sel(?:f|ves)/i);
 });
 
-test('page 3 says the second vault opens every third night, and keeps the groove warning', () => {
-  expect(hints[2]).toContain(`I left another page in a second sealed dead end, in ${spotOf(W7, W7.vaults[1].cell)}. Its door opens every third night.`);
+test('page 3 says the second vault opens every second night (nights 2, 4 and 6), and keeps the groove warning', () => {
+  expect(hints[2]).toContain(`I left another page in a second sealed dead end, in ${spotOf(W7, W7.vaults[1].cell)}. Its door opens every second night.`);
   expect(hints[2]).toMatch(/at night the walls move/i);
   expect(hints[2]).toMatch(/groove/i);
 });

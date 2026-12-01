@@ -17,17 +17,17 @@ test('N: day or dusk jumps to the end of dusk of the same cycle, just before the
 });
 
 test('N: at night it jumps to just before the next wave of the same night', () => {
-  expect(nextWaveJump({ day: 2, phase: 'night', t: 0 })).toEqual({ day: 2, phase: 'night', t: 74.9 });
-  expect(nextWaveJump({ day: 2, phase: 'night', t: 5 })).toEqual({ day: 2, phase: 'night', t: 74.9 });
-  expect(nextWaveJump({ day: 2, phase: 'night', t: 80 })).toEqual({ day: 2, phase: 'night', t: 134.9 });
+  expect(nextWaveJump({ day: 2, phase: 'night', t: 0 })).toEqual({ day: 2, phase: 'night', t: 55.9 });
+  expect(nextWaveJump({ day: 2, phase: 'night', t: 5 })).toEqual({ day: 2, phase: 'night', t: 55.9 });
+  expect(nextWaveJump({ day: 2, phase: 'night', t: 60 })).toEqual({ day: 2, phase: 'night', t: 112.9 });
   // Already inside the lead: stay put rather than step back in time.
-  expect(nextWaveJump({ day: 2, phase: 'night', t: 74.95 })).toEqual({ day: 2, phase: 'night', t: 74.95 });
+  expect(nextWaveJump({ day: 2, phase: 'night', t: 55.95 })).toEqual({ day: 2, phase: 'night', t: 55.95 });
 });
 
 test('N: after the last wave, or at dawn, it goes on to the next night, with no last night', () => {
-  expect(nextWaveJump({ day: 2, phase: 'night', t: 140 })).toEqual({ day: 3, phase: 'dusk', t: BEFORE_NIGHTFALL });
+  expect(nextWaveJump({ day: 2, phase: 'night', t: 120 })).toEqual({ day: 3, phase: 'dusk', t: BEFORE_NIGHTFALL });
   expect(nextWaveJump({ day: 2, phase: 'dawn', t: 3 })).toEqual({ day: 3, phase: 'dusk', t: BEFORE_NIGHTFALL });
-  expect(nextWaveJump({ day: 7, phase: 'night', t: 140 })).toEqual({ day: 8, phase: 'dusk', t: BEFORE_NIGHTFALL });
+  expect(nextWaveJump({ day: 7, phase: 'night', t: 120 })).toEqual({ day: 8, phase: 'dusk', t: BEFORE_NIGHTFALL });
   expect(nextWaveJump({ day: 7, phase: 'dawn', t: 1 })).toEqual({ day: 8, phase: 'dusk', t: BEFORE_NIGHTFALL });
   expect(nextWaveJump({ day: 12, phase: 'day', t: 0 })).toEqual({ day: 12, phase: 'dusk', t: BEFORE_NIGHTFALL });
 });
