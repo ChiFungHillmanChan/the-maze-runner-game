@@ -19,7 +19,10 @@ import { rootWalls } from '../rootWalls';
 import { S9_CLIMB } from '../script/s9climb';
 import { CLIMB_UI } from '../script/s18';
 import { STACK, nearStack, placeItem, stackAt, stackPad, type Stack } from '../stacks';
-import { SUNSET, WEST, benchSpot, newWatch, spotOf, sunsetRun, watchSunset } from '../sunset';
+import { SUNSET, WEST, benchGiven, benchSpot, newWatch, spotOf, sunsetRun, watchSunset } from '../sunset';
+import { stageLine } from '../devLines';
+import { stageNow } from '../messages';
+import { DUSK_REACTIONS } from '../script/s4';
 import { faceAhead, faceOff, sideOff, stepTop, topAt, topsNear, zoneName, type Pad, type Top, type TopWorld } from '../tops';
 
 // The climb (beta stage 05, spec §9): every way up a wall and what is up there. Kit's chalk route by the north gate from
@@ -284,6 +287,12 @@ export function climbBeat(): Beat {
     if (!onTopNow || !c.dev) return;
     const walkedToday = c.dev.log.some((e) => e.p === c.dev!.pass && e.day === c.tp.day && e.kind === 'climb');
     const run = walkedToday ? 0 : sunsetRun(c.dev, c.tp.day - 1, spot) + 1;
+    // The run reaches the bench: the dev says so now, as tonight's build gives it (S4 dusk.sunset3; 18:00's reading
+    // comes before the sunset is logged, so the dusk call never could; beta 15a). The Bot has no line.
+    if (run === SUNSET.bench && !benchGiven(c.dev)) {
+      const text = stageLine(DUSK_REACTIONS['dusk.sunset3'], stageNow(c.dev));
+      if (text !== null) out.push({ kind: 'say', who: 'dev', id: 'dusk.sunset3', text });
+    }
     if (run >= SUNSET.days && c.tp.day >= SUNSET.days) out.push({ kind: 'ending', id: 'sunset' });
   };
 

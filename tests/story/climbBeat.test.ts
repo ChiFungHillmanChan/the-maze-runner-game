@@ -18,7 +18,8 @@ import { S9_CLIMB } from '../../src/story/script/s9climb';
 import { CLIMB_UI } from '../../src/story/script/s18';
 import { newStory, type StorySave } from '../../src/story/state';
 import { STACK } from '../../src/story/stacks';
-import { WEST, spotOf } from '../../src/story/sunset';
+import { WEST, benchHandler, spotOf } from '../../src/story/sunset';
+import { DUSK_REACTIONS } from '../../src/story/script/s4';
 import { WHITE_RING, stepTop } from '../../src/story/tops';
 
 const SEED = 4242;
@@ -315,6 +316,30 @@ describe('on a top (spec §9.4)', () => {
     r.wait(31);
     expect(r.logs()).toContain(`sunset ${spot} top`);
     expect(r.all).toContainEqual({ kind: 'ending', id: 'sunset' });
+  });
+
+  test('the third dusk in a row at one high spot: the dev says dusk.sunset3 then, before the build gives the bench (S4; beta 15a)', () => {
+    const third = (day: number, before: number, base = 5, bench = false) => {
+      const r = upTop({ day, phase: 'day' });
+      r.dev.base = base;
+      r.use('topSit');
+      const spot = spotOf(r.player.x, r.player.z);
+      for (let d = day - before; d < day; d++) appendEntry(r.dev, entryAt(r.dev, { day: d, phase: 'dusk', t: 620 }, 'sunset', spot, 'top', 1));
+      if (bench) {
+        const registry = new PatchRegistry();
+        registry.set('P19', benchHandler);
+        const { note, changed } = runBuild(r.dev, { seed: SEED, day: day - 1, build: 1, registry });
+        recordBuild(r.dev, note, changed);
+      }
+      r.tp = { day, phase: 'dusk', t: 620 };
+      r.wait(31);
+      return r.all.filter((c) => c.kind === 'say' && c.who === 'dev');
+    };
+    expect(third(3, 2)).toEqual([{ kind: 'say', who: 'dev', id: 'dusk.sunset3', text: DUSK_REACTIONS['dusk.sunset3'].o }]);
+    expect(third(3, 2, 15)).toEqual([{ kind: 'say', who: 'dev', id: 'dusk.sunset3', text: DUSK_REACTIONS['dusk.sunset3'].k }]);
+    expect(third(3, 1)).toEqual([]); // the second dusk: no bench yet
+    expect(third(3, 2, 0)).toEqual([]); // the Bot has no line (S4's "—")
+    expect(third(4, 3, 5, true)).toEqual([]); // the bench given already this pass
   });
 });
 
