@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CONFIG } from '../../config';
 import { TREES } from '../../core/baseLayout';
 import { hashKey, mulberry32 } from '../../core/rng';
 import { FELL_ORDER } from '../../people/duties';
@@ -422,7 +423,27 @@ swayAt = modelMatrix * swayAt;
 vec3 swayMove = vec3( ${f3(WIND_DIR.x)}, ${f3(WIND_DIR.y)}, ${f3(WIND_DIR.z)} ) * ( clamp( windAt( swayAt.xyz ), -1.0, 1.0 ) * ${f3(SWAY)} * aSway );
 transformed += transpose( swayFrame ) * swayMove / max( dot( swayFrame[ 0 ], swayFrame[ 0 ] ), 1e-8 );`;
 
-/** The mockup's foliage material on a card set, its wind and Detail distance patched in. */
+/**
+ * The far edge of the foliage fade, in metres from the camera (R32): a card nearer the camera than it fades out over the
+ * CHASE.see.band m before it, so a third-person camera standing in a pine's boughs shows you, not needles. One object
+ * for good, as WIND.uTime: both card materials hold its uniform by reference. Game writes it each frame it places the
+ * camera (the subject's distance plus CHASE.see.past in third person, 0 in first); a page that never writes it keeps 0,
+ * at which the fade's factor is exactly 1.0 for every fragment.
+ */
+export const FOLIAGE_SEE: { readonly uSee: { value: number } } = { uSee: { value: 0 } };
+
+const FRAGMENT_HEAD = /* glsl */ `#include <common>
+uniform float uSee;`;
+
+/**
+ * Before three's alpha test: the card's alpha times 0 nearer the camera than uSee − band, 1 from uSee on (vViewPosition
+ * is the standard material's own varying, the fragment in the camera's frame). So the alpha test (alphaToCoverage's too)
+ * sees the faded alpha, and the shadow pass, with its own depth materials, keeps the needles.
+ */
+const FRAGMENT_SEE = /* glsl */ `diffuseColor.a *= smoothstep( uSee - ${f3(CONFIG.CHASE.see.band)}, uSee, length( vViewPosition ) );
+#include <alphatest_fragment>`;
+
+/** The mockup's foliage material on a card set, its wind, Detail distance and third-person fade (R32) patched in. */
 function foliageMaterial(set: SurfaceSet, uCard: { value: number }): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     map: set.map, alphaTest: 0.45, side: THREE.DoubleSide, vertexColors: true, roughness: 0.78, metalness: 0, alphaToCoverage: true,
@@ -430,8 +451,12 @@ function foliageMaterial(set: SurfaceSet, uCard: { value: number }): THREE.MeshS
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = WIND.uTime;
     sh.uniforms.uCard = uCard;
+    sh.uniforms.uSee = FOLIAGE_SEE.uSee;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', VERTEX_HEAD).replace('#include <begin_vertex>', VERTEX_SWAY);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', NORMAL_BEGIN_NO_FLIP);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', FRAGMENT_HEAD)
+      .replace('#include <normal_fragment_begin>', NORMAL_BEGIN_NO_FLIP)
+      .replace('#include <alphatest_fragment>', FRAGMENT_SEE);
   };
   mat.customProgramCacheKey = () => FOLIAGE_KEY;
   return mat;
