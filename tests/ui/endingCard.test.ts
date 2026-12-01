@@ -4,6 +4,7 @@ import { DEATH_CAPTION, reloadCaption } from '../../src/game/runFlow';
 import { EndingCard, endingCardView } from '../../src/ui/endingCard';
 import { reloadCard } from '../../src/ui/endingView';
 import { Fade } from '../../src/ui/overlays';
+import { shelfSvg } from '../../src/ui/keepsakeArt';
 import { STYLES, cssDepth, enclosingBlock, ruleHeads } from './css';
 
 // The ending card: its words for each ending, then the layer itself on just enough of a DOM to drive it (Node has none).
@@ -16,13 +17,16 @@ test('the card the first time (beta spec §17.10): the group, the name, the card
     line: 'One thing in this game is finished.',
     after: 'After: Reinstall',
     keepsake: 'Keepsake: A sunset photo',
+    shelf: { id: 'sunset', first: true },
     count: 'Endings found 7 / 20',
     button: 'Reinstall',
   });
 });
 
 test('after the first time: no keepsake, the rest the same', () => {
-  expect(endingCardView({ id: 'sunset', first: false }, 9)).toMatchObject({ heading: 'Sunset', keepsake: null, count: 'Endings found 9 / 20' });
+  expect(endingCardView({ id: 'sunset', first: false }, 9)).toMatchObject({
+    heading: 'Sunset', keepsake: null, shelf: { id: 'sunset', first: false }, count: 'Endings found 9 / 20',
+  });
 });
 
 test('the button follows what comes after: this morning, day 1, or a reinstall', () => {
@@ -34,7 +38,7 @@ test('the button follows what comes after: this morning, day 1, or a reinstall',
 });
 
 test('the egg has its card and no keepsake', () => {
-  expect(endingCardView({ id: 'late', first: true }, 3)).toMatchObject({ heading: 'A Week Late', line: 'It got done without you.', keepsake: null });
+  expect(endingCardView({ id: 'late', first: true }, 3)).toMatchObject({ heading: 'A Week Late', line: 'It got done without you.', keepsake: null, shelf: null });
 });
 
 test('the card over a run after an ending: every ending has one; none after a plain catch or with no reload', () => {
@@ -128,6 +132,11 @@ test('show opens the card with the button focused; the button closes it and call
     'At the developer', 'Build interrupted.', 'After: Rollback', 'Keepsake: A small floating piece of wall', 'Endings found 4 / 20',
   ]);
   expect(root.all().find((e) => e.className.startsWith('ending-card-bar'))!.className).toBe('ending-card-bar ending-card-bar-dev');
+  // Beta stage 13: the box takes the group's colour, and the keepsake settles onto its shelf the first time.
+  expect(root.all().find((e) => e.className.includes('ending-card-box'))!.className).toBe('menu-box ending-card-box book-g-dev');
+  const shelf = root.all().find((e) => e.className === 'ending-card-shelf')! as El & { innerHTML: string };
+  expect([shelf.hidden, shelf.innerHTML]).toEqual([false, shelfSvg('dc', true)]);
+  expect(shelf.innerHTML).toContain('class="shelf-ks arrive"');
   go.click();
   expect(closed).toBe(1);
   expect(card.isOpen).toBe(false);
@@ -143,6 +152,19 @@ test('after the first time the card hides the keepsake line, and the bar takes t
     'In the base', 'You were a very good test program.', 'After: Reinstall', 'Endings found 5 / 20',
   ]);
   expect(root.all().find((e) => e.className.startsWith('ending-card-bar'))!.className).toBe('ending-card-bar ending-card-bar-stay');
+  const shelf = root.all().find((e) => e.className === 'ending-card-shelf')! as El & { innerHTML: string };
+  expect(shelf.innerHTML).toContain('class="shelf-ks"'); // already on the shelf: no arrival
+  // The egg has no keepsake: no shelf.
+  card.show(endingCardView({ id: 'late', first: true }, 5), () => {});
+  expect([shelf.hidden, shelf.innerHTML]).toEqual([true, '']);
+});
+
+test('the sheet: the group colour on the bar and the label, the name in the serif, the silhouette in the group colour, still for reduced motion', () => {
+  expect(STYLES).toMatch(/\n\.ending-card-bar \{\n  height: 8px;\n  background: var\(--g, /);
+  expect(STYLES).toMatch(/\n\.ending-card-kind \{\n  color: var\(--g, /);
+  expect(STYLES).toMatch(/\n\.ending-card-title \{\n  font-family: var\(--font-serif\);/);
+  expect(STYLES).toMatch(/\n\.shelf-ks path \{\n  fill: var\(--g, /);
+  expect(STYLES).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\n  \.shelf-ks\.arrive \{\n    animation: none;/);
 });
 
 test("while an ending card is up the black under it shows no caption: the card says the title, and on a phone the two were read at once (spec 10.1 step 5)", () => {

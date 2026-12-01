@@ -52,8 +52,23 @@ export const KEEPSAKE_ART: Readonly<Record<EndingId, readonly Shape[]>> = Object
   dc: [['b', 'M16 39a8 2 0 1 0 16 0 8 2 0 1 0-16 0z'], ['a', 'M13 12h22v16H13z'], ['b', 'M13 19h22v2H13zM22 12h2v7h-2zM28 21h2v7h-2z'], ['c', 'M13 12h22v2.4H13z']],
 });
 
-/** The SVG for keepsake `id`, as markup, its shapes classed `ks-a`, `ks-b`, `ks-c` (the sheet colours them); `cls` on the svg. */
+/** Keepsake `id`'s shapes as SVG paths on its 48-unit square, classed `ks-a`, `ks-b`, `ks-c` (the sheet colours them). */
+export function keepsakePaths(id: EndingId): string {
+  return KEEPSAKE_ART[id].map(([tone, d]) => `<path class="ks-${tone}" d="${d}"/>`).join('');
+}
+
+/** The SVG for keepsake `id`, as markup; `cls` on the svg. */
 export function keepsakeSvg(id: EndingId, cls: string): string {
-  const shapes = KEEPSAKE_ART[id].map(([tone, d]) => `<path class="ks-${tone}" d="${d}"/>`).join('');
-  return `<svg class="${cls}" viewBox="0 0 48 48" aria-hidden="true">${shapes}</svg>`;
+  return `<svg class="${cls}" viewBox="0 0 48 48" aria-hidden="true">${keepsakePaths(id)}</svg>`;
+}
+
+/**
+ * The ending card's shelf (§17.10): a shelf's outline, its plank and two brackets, and keepsake `id` standing on it as a
+ * silhouette (the sheet fills it in the group's colour). `arrive`: the first time, it appears on the shelf as the card
+ * comes up; after that it is already there.
+ */
+export function shelfSvg(id: EndingId, arrive: boolean): string {
+  const outline = '<path class="shelf-line" d="M6 54h148M14 54v4l10 0M146 54v4l-10 0"/>';
+  return `<svg class="ending-card-shelf-art" viewBox="0 0 160 62" aria-hidden="true">${outline}` +
+    `<g class="shelf-ks${arrive ? ' arrive' : ''}" transform="translate(56 6)">${keepsakePaths(id)}</g></svg>`;
 }
