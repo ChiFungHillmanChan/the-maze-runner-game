@@ -2055,6 +2055,13 @@ function steps(S, G) {
         await G.shot('built-first-start');
         await S.press('button', 'Play', true);
       }
+      // The "Who are you?" card (a body and a view) before a first run, as start() passes it: a body, the view as it stands, Start.
+      const who = await S.wait(`__smoke.find('button', 'Start', true) ? 'who' : (${filming}) ? 'scene' : null`, 60, 'the who-are-you card or the opening');
+      if (who === 'who') {
+        await S.press('button', 'Man', true);
+        await sleep(200);
+        await S.press('button', 'Start', true);
+      }
       await S.wait(filming, 240, 'the opening');
       const began = Date.now();
       await sleep(6000);
