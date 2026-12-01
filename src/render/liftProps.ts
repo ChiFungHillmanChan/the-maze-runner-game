@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { part, type Part } from './props';
+import { BED_SQUARE } from './endingLooks';
 import type { Glow, Look } from './storyProps';
 
 // The lift's props (beta stage 07, spec §8): Bram's axe in its block by the woodpile, the kitchen's fire-axe case, the
@@ -140,7 +141,7 @@ export const LIFT_LOOKS: Record<LiftKind, Record<string, Look>> = {
     'broken.empty': { parts: () => caseParts(false, false) },
   },
   chain: { thin: { parts: () => chainParts(false) }, thick: { parts: () => chainParts(true) } },
-  bed: { made: { parts: () => bedParts(false) }, shirt: { parts: () => bedParts(true) } },
+  bed: { made: { parts: () => bedParts(false) }, shirt: { parts: () => bedParts(true) }, square: BED_SQUARE }, // square: beta stage 11's bin
   sign: { '*': { parts: signParts } },
   terminal: { '*': { parts: () => deskParts('terminal'), glow: TERMINAL_GLOW } },
   console: { '*': { parts: () => deskParts('console'), glow: CONSOLE_GLOW } },

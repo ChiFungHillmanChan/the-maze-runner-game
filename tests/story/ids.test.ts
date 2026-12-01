@@ -40,7 +40,7 @@ test('the lists have no duplicates, and the gate scenes are scenes', () => {
   expect(new Set(SCENE_IDS).size).toBe(SCENE_IDS.length);
   expect(new Set(MISSION_IDS).size).toBe(MISSION_IDS.length);
   expect(new Set(Object.values(F)).size).toBe(Object.values(F).length);
-  expect(SCENE_IDS).toHaveLength(72); // 48, the beta's 21 ending scenes (beta stage 01), and the lift's three (beta stage 07)
+  expect(SCENE_IDS).toHaveLength(74); // 48, the beta's 21 ending scenes (beta stage 01), the lift's three (beta stage 07), and No Walls' morning and White's other take (beta stage 11)
   // Found replaces the trailer and the arrival: you wake in the maze, and there is no cage.
   expect(SCENE_IDS[0]).toBe('found');
   for (const gone of ['trailer', 'arrival']) expect(SCENE_IDS as readonly string[]).not.toContain(gone);

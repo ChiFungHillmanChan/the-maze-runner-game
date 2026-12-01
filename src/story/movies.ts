@@ -1,6 +1,7 @@
 import type { Spot } from '../people/places';
 import type { Pt, SceneSite } from './beat';
 import type { EndingsBook } from './book';
+import { endingAnchors, type EndSiteCtx } from './endingAnchors';
 import type { BookId, SceneId } from './ids';
 
 // The endings' scenes (beta stage 01): every ending, the egg too, has a short scene, played the first time it is reached
@@ -35,9 +36,20 @@ export function playsMovie(id: BookId, book: EndingsBook): boolean {
   return entry === undefined || entry.movieOwed === true;
 }
 
-/** Where ending `id`'s scene is filmed: the cue's site (the placeholders film from the player, needing none). */
-export function movieSite(_id: BookId, cue?: SceneSite): SceneSite {
-  return { ...cue };
+/**
+ * The scene ending `id` plays when reached at `site`: its own (movieOf), or a take of it the site names (beta stage 11:
+ * White after "Let me go", `end.white.go`).
+ */
+export function movieTake(id: BookId, site?: SceneSite): SceneId {
+  return id === 'white' && site?.take === 'go' ? 'end.white.go' : movieOf(id);
+}
+
+/**
+ * Where ending `id`'s scene is filmed: the cue's site, over the anchors the run gives (beta stage 11, story/endingSites:
+ * you, the fire, the board, the beds, the `// TODO` door, the crowd) when it gives them.
+ */
+export function movieSite(_id: BookId, cue?: SceneSite, run?: EndSiteCtx): SceneSite {
+  return run ? { ...endingAnchors(run), ...cue } : { ...cue };
 }
 
 /** A catch's site (Stand-In's, by your own Husk): the catching Husk, facing the player; with none, the player's own spot. */

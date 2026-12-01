@@ -8,7 +8,7 @@ import type { SceneId } from '../story/ids';
 import { withName } from '../story/names';
 import {
   SceneQueue, SkipHold, cuesBetween, readFor, resolveAt, sceneEnd, sceneFrame, sceneMayStart, type AnchorCtx, type Scene, type SceneCall,
-  type SceneFrame,
+  type SceneCue, type SceneFrame,
 } from '../story/scene';
 import { sceneFor } from '../story/scenes/index';
 import { VIEW_FOV, type SceneKit } from '../render/scene';
@@ -142,7 +142,12 @@ export interface CutsceneHost {
   screen?(id: string, state: string): void;
   /** The scene is over (watched or skipped): every special screen it put up comes down. */
   screensOff?(): void;
+  /** Beta stage 11: a scene's `fx` cue passed (Game: EndingFxSystem.cue); null as a scene ends, watched or skipped: every effect down. */
+  fx?(c: FxCue | null): void;
 }
+
+/** A scene's effect cue (story/endingFx). */
+export type FxCue = SceneCue & { kind: 'fx' };
 
 /** The scene playing: its anchors, frozen as it started, how far in it is, and how far its cues have played. */
 interface Playing {
@@ -442,6 +447,7 @@ export class CutscenePlayer implements RunSystem {
     for (const c of cuesBetween(p.scene, p.cuedTo, t)) {
       if (c.kind === 'dev') this.host.dev?.(c.id, c.text, c.only);
       else if (c.kind === 'screen') this.host.screen?.(c.id, c.state);
+      else if (c.kind === 'fx') this.host.fx?.(c); // beta stage 11: the endings' effects (a skip passes none)
       if (c.kind !== 'sound') continue;
       const at = c.at && resolveAt(c.at, p.anchors);
       this.host.audio.story(c.id, at ? { x: at.x, z: at.z } : undefined);
@@ -478,6 +484,7 @@ export class CutscenePlayer implements RunSystem {
     if (skipped) this.host.audio.hushStory();
     this.host.audio.filmFrom(null);
     this.host.screensOff?.();
+    this.host.fx?.(null); // beta stage 11: every effect the scene put up comes down
     // Another scene due at once (R25): waiting already, or cued by the story as this one ends. Its frames until then are
     // drawn black (draw); a lone scene hands back as ever.
     try {

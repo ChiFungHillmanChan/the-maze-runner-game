@@ -7,6 +7,7 @@ import { kitRoute, perchOf, topOf } from '../story/climbRoute';
 import { STACK } from '../story/stacks';
 import { climbSite } from '../story/deepSites';
 import { gardenPlan } from '../story/garden';
+import { ENDING_LOOKS, ENDING_TRIS, SLEEPER_SQUARE, type EndingKind } from './endingLooks';
 import { LIFT_LOOKS, LIFT_TRIS, type LiftKind } from './liftProps';
 import { CAP_H, CAP_W } from './maze/shapes';
 import { part, type Part } from './props';
@@ -27,13 +28,14 @@ import type { Glow, Look } from './storyProps';
 //    scene's yaw is turned over on its way into the prop frame (story/scene, propYawFromScene), which puts -z toward
 //    the door's axis. Its width (4 m) runs along x.
 
-type DeepKind = 'burrow' | 'sleeper' | 'heart' | 'house' | 'garden' | 'sap' | 'route' | 'stack' | 'bench' | LiftKind;
+type DeepKind = 'burrow' | 'sleeper' | 'heart' | 'house' | 'garden' | 'sap' | 'route' | 'stack' | 'bench' | LiftKind | EndingKind;
 type V3 = readonly [number, number, number];
 
 /** Each look's triangle cap (Review Focus 3). */
 export const DEEP_TRIS = {
   burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 400, stack: 600, bench: 120,
   ...LIFT_TRIS, // beta stage 07 (render/liftProps)
+  ...ENDING_TRIS, // beta stage 11 (render/endingLooks)
 } as const;
 
 const box = (w: number, h: number, d: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d);
@@ -482,7 +484,7 @@ function routeParts(lit: number, raised = false): Part[] {
 /** The deep props' looks, by state. None has a light; the burrow, the garden and the route cast no shadow. */
 export const DEEP_LOOKS: Record<DeepKind, Record<string, Look>> = {
   burrow: { '*': { parts: burrowParts, shadow: false } },
-  sleeper: { asleep: { parts: () => sleeperParts(false) }, stirring: { parts: () => sleeperParts(true) } },
+  sleeper: { asleep: { parts: () => sleeperParts(false) }, stirring: { parts: () => sleeperParts(true) }, square: SLEEPER_SQUARE }, // square: beta stage 11's bin
   heart: {
     alive: { parts: () => heartParts('alive'), glow: HEART_GLOW },
     given: { parts: () => heartParts('given'), glow: HEART_GLOW_DIM },
@@ -508,6 +510,7 @@ export const DEEP_LOOKS: Record<DeepKind, Record<string, Look>> = {
   stack: Object.fromEntries(Array.from({ length: STACK.crash }, (_, i): [string, Look] => [`n${i + 1}`, { parts: () => stackParts(i + 1) }])),
   bench: { '*': { parts: benchParts } },
   ...LIFT_LOOKS, // beta stage 07: the axe, the case, the chain, and `_cut/`'s beds, sign, machines and followers (render/liftProps)
+  ...ENDING_LOOKS, // beta stage 11: Keep Them Company's second sitter (render/endingLooks)
 };
 
 // ---- beta stage 05: stacks and the bench ----

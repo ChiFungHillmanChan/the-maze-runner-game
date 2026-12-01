@@ -7,6 +7,7 @@ import { BOX_SCENES } from './box';
 import { ENDING_CARD_SCENES } from './endingCards';
 import { ENDINGS_DEV_SCENES } from './endingsDev';
 import { ENDINGS_STAY_SCENES } from './endingsStay';
+import { ENDINGS_A_SCENES } from './endingsA'; // beta stage 11: the Up, Down and Out endings' own scenes, over their placeholders
 import { ENDINGS_IN_SCENES } from './endingsIn';
 import { ENDINGS_OUT_SCENES } from './endingsOut';
 import { GUN_SCENES } from './gun';
@@ -26,6 +27,8 @@ export const SCENES: Partial<Record<SceneId, Scene>> = {
   ...Object.fromEntries([...ENDINGS_OUT_SCENES, ...ENDINGS_IN_SCENES, ...ENDING_CARD_SCENES].map((s): [SceneId, Scene] => [s.id, s])),
   // Beta stage 12: the Stay and Dev endings' scenes, in place of their placeholder cards.
   ...Object.fromEntries([...ENDINGS_STAY_SCENES, ...ENDINGS_DEV_SCENES].map((s): [SceneId, Scene] => [s.id, s])),
+  // Beta stage 11: the Up, Down and Out endings' scenes, in place of their placeholder cards.
+  ...Object.fromEntries(ENDINGS_A_SCENES.map((s): [SceneId, Scene] => [s.id, s])),
 };
 
 /** The written scene for `id`. Every id has one; an id with none is a mistake, so it throws. */

@@ -6,6 +6,7 @@ import { SCENES } from '../../src/story/scenes';
 import { ENDING_CARD_SCENES } from '../../src/story/scenes/endingCards';
 import { ENDINGS_DEV_SCENES } from '../../src/story/scenes/endingsDev';
 import { ENDINGS_STAY_SCENES } from '../../src/story/scenes/endingsStay';
+import { ENDINGS_A_SCENES } from '../../src/story/scenes/endingsA';
 import { S5 } from '../../src/story/script/s5';
 
 // The endings' scenes (beta stage 01): which scene is whose, whether it plays, and where it is filmed. Each is a
@@ -32,8 +33,8 @@ describe('which scene, and whether it plays', () => {
   });
 });
 
-/** The endings whose own scenes have replaced their placeholders (beta stage 12: the Stay and Dev endings, and the egg). */
-const BUILT = new Map([...ENDINGS_STAY_SCENES, ...ENDINGS_DEV_SCENES].map((s) => [s.id, s]));
+/** The endings whose own scenes have replaced their placeholders (beta stage 11: Up, Down and Out; stage 12: Stay, Dev and the egg). */
+const BUILT = new Map([...ENDINGS_A_SCENES, ...ENDINGS_STAY_SCENES, ...ENDINGS_DEV_SCENES].map((s) => [s.id, s]));
 
 describe('the placeholder card scenes', () => {
   test("every ending's is registered (or replaced by its own), letterboxed, under the cap, and ends black", () => {

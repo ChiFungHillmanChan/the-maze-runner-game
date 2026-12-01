@@ -1,7 +1,7 @@
 import type { SceneSite } from '../story/beat';
 import type { EndingsBook } from '../story/book';
 import type { BookId, SceneId } from '../story/ids';
-import { movieOf, playsMovie } from '../story/movies';
+import { movieTake, playsMovie } from '../story/movies';
 import type { SceneCall } from '../story/scene';
 import type { BlackoutOpts } from '../ui/overlays';
 
@@ -18,7 +18,7 @@ export function afterMovie(_id: BookId): BlackoutOpts {
 
 export class EndingMovies {
   /** The ending held back, and how it goes on once its movie is done. */
-  private waiting: { id: BookId; then: () => void } | null = null;
+  private waiting: { id: BookId; then: () => void; scene: SceneId } | null = null;
 
   /**
    * `play` asks for a scene (CutscenePlayer.play), and `book` is the endings book as it stands. `seen` hears each
@@ -42,9 +42,10 @@ export class EndingMovies {
    */
   reach(id: BookId, then: () => void, site: SceneSite): boolean {
     if (this.waiting !== null || !playsMovie(id, this.book())) return false;
-    this.waiting = { id, then };
+    const scene = movieTake(id, site); // its own scene, or the take its site names (beta stage 11)
+    this.waiting = { id, then, scene };
     try {
-      this.play({ id: movieOf(id), site });
+      this.play({ id: scene, site });
     } catch {
       this.waiting = null;
       return false;
@@ -60,7 +61,7 @@ export class EndingMovies {
    */
   done(id: SceneId, played = true): void {
     const w = this.waiting;
-    if (w === null || movieOf(w.id) !== id) return;
+    if (w === null || w.scene !== id) return;
     this.waiting = null;
     if (played) this.seen(w.id);
     w.then();

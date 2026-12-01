@@ -253,6 +253,9 @@ export function lineTemplate(id: string, stage: HumanityStage): string | null {
   if (next) return NEXT_LINE[next[1] as BookId] ?? null;
   const again = /^again\.([a-z]+)\.([23])$/.exec(id);
   if (again && isEnding(again[1])) return REPEAT_LINES[again[1]][again[2] === '3' ? 1 : 0];
+  // Beta stage 11: an ending scene's dev line, `end.<id>.<n>`: S5's line n of the ending.
+  const end = /^end\.([a-z]+)\.(\d)$/.exec(id);
+  if (end && Object.hasOwn(S5, end[1]!)) return S5[end[1] as BookId].lines[Number(end[2])]?.text ?? null;
   const pool = /^([a-z.]+)\.(\d+)$/.exec(id);
   if (pool && Object.hasOwn(POOLS, pool[1]!)) return poolOf(pool[1]!, stage)[Number(pool[2])] ?? null;
   return lastNightTemplate(id);

@@ -16,6 +16,7 @@ import type { DevLine } from '../story/devLines';
 import { newEditor, type EditorState } from '../story/editorNight';
 import { endingSite } from '../story/endingSites';
 import { variantFacts, variantHolds } from '../story/endingVariants';
+import { LET_GO } from '../story/endingAnchors';
 import { exitSites } from '../story/exitStand';
 import { humanityOf } from '../story/humanity';
 import type { BookId } from '../story/ids';
@@ -203,7 +204,7 @@ export class LastNights implements RunSystem {
         this.reach('ship');
         return true;
       case 'letGoOut':
-        this.reach('white', exitSites(this.host.world.exit));
+        this.reach('white', { ...exitSites(this.host.world.exit), ...LET_GO }); // White's own take for "Let me go." (stage 11's end.white.go)
         return true;
       case 'editorSit':
         this.openEditor();

@@ -1,5 +1,6 @@
 import { CONFIG } from '../config';
 import type { StorySound } from '../story/ids';
+import { STUCK, TUNE_GAP, playTune, startStuck, type Playing } from './endingSounds';
 import { MazeVoice } from './mazeMusic';
 import { MUSIC } from './musicCue';
 import { ENGINE_SOUNDS, STORY_ENGINE, playStorySound } from './storySounds';
@@ -343,6 +344,10 @@ export class AudioEngine {
   private readonly fading = new Set<BasePiece>();
   /** The urgency mazeMusic() last played at, for the probe. */
   private mazeUrgency = 0;
+  /** Not Responding's stuck buffer while it loops (stuck), the master hushed under it. */
+  private stuckLoop: Playing | null = null;
+  /** The First Game's tune since tune(true), till tune(false) or the next tune(true). */
+  private tuning: Playing | null = null;
 
   get state(): AudioProbe['state'] {
     if (this.g) return this.g.ctx.state;
@@ -467,6 +472,7 @@ export class AudioEngine {
     this.endWaking();
     if (this.pending) clearTimeout(this.pending.timer);
     this.pending = this.g = this.warm = this.base = this.drone = null;
+    this.stuckLoop = this.tuning = null; // they end with the context
     this.fading.clear();
     this.disposed = true;
     ctx?.close().catch(() => {});
@@ -508,6 +514,8 @@ export class AudioEngine {
     this.windAt = this.cookAt = 0;
     this.hush();
     this.hushStory();
+    this.stuck(false); // the master comes back, for the sounds after
+    this.tune(false);
     this.endDrone(t);
     this.droneCut = true;
     h.env.gain.cancelScheduledValues(t); // the beats already scheduled ahead
@@ -1369,6 +1377,48 @@ export class AudioEngine {
     env.gain.linearRampToValueAtTime(0.09, t + 0.012);
     env.gain.setValueAtTime(0.09, t + 0.42);
     env.gain.setTargetAtTime(0, t + 0.42, 0.03);
+  }
+
+  /**
+   * Not Responding's freeze (audio/endingSounds): on, the master (every other sound, music too) goes under at once and
+   * one ~120 ms slice of sound loops straight to the speakers at the master's level; on again adds nothing. Off, the
+   * loop fades out quickly and the master comes back to setMaster()'s level, so what was hushed is heard again. Starting
+   * needs the context running, as a one-shot does; silence() ends it too.
+   */
+  stuck(on: boolean): void {
+    if (!on) {
+      const g = this.g, loop = this.stuckLoop;
+      this.stuckLoop = null;
+      if (!g || !loop) return;
+      const t = g.ctx.currentTime;
+      loop.stop(t);
+      g.master.gain.cancelScheduledValues(t);
+      glide(g.master.gain, this.level * MASTER, t, STUCK.back);
+      return;
+    }
+    if (this.stuckLoop) return;
+    const g = this.live;
+    if (!g) return;
+    const { ctx } = g, t = ctx.currentTime;
+    g.master.gain.cancelScheduledValues(t);
+    glide(g.master.gain, 0, t, STUCK.hush);
+    // Past the master (it is hushed) and its limiter: at its level, the loop stays well under the limiter's threshold.
+    this.stuckLoop = startStuck(ctx, ctx.destination, this.level * MASTER);
+  }
+
+  /**
+   * MAZE!!'s credits tune (The First Game, audio/endingSounds): on plays it once from the start, about 11 s, through the
+   * master (not the music bus: the music setting and the duck leave it alone); on while it plays fades that one out and
+   * starts again. Off fades it out quickly and stops every note. Starting needs the context running, as a one-shot does.
+   */
+  tune(on: boolean): void {
+    const g0 = this.g, playing = this.tuning;
+    this.tuning = null;
+    if (g0 && playing) playing.stop(g0.ctx.currentTime);
+    if (!on) return;
+    const g = this.live;
+    if (!g) return;
+    this.tuning = playTune(g.ctx, g.master, g.ctx.currentTime + (playing ? TUNE_GAP : 0));
   }
 
   /** The exit door sinking: a juddering stone rumble for `seconds`, then a thud as it bottoms out. */

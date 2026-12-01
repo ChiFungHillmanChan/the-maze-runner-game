@@ -37,6 +37,7 @@ import { WOKE } from '../../src/story/beats/open';
 import { newStory } from '../../src/story/state';
 import { testLabel, type EndingsBook, type ReachedEnding } from '../../src/story/book';
 import { endingTitle } from '../../src/story/endings';
+import { S5 } from '../../src/story/script/s5';
 import { HUSK_COUNT, HUSK_HOLDS, OWN_HUSK, huskOf, type HuskOwner } from '../../src/people/husks';
 import { burntFlag } from '../../src/people/breakables';
 import { BURN_SECONDS } from '../../src/game/breaks';
@@ -988,8 +989,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12)
-    expect(own).toHaveLength(21);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the endings' effects (beta stage 11), the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12)
+    expect(own).toHaveLength(22);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -3697,7 +3698,7 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
       const day = hudDay(g.clock.timePoint()), caught = g.run.caught;
       cues.push({ kind: 'ending', id: 'write', site: HOLE });
       r.tick();
-      expect(play.mock.calls).toEqual([[{ id: 'end.write', site: HOLE }, true]]); // ahead of any scene waiting
+      expect(play.mock.calls).toEqual([[{ id: 'end.write', site: expect.objectContaining(HOLE) }, true]]); // ahead of any scene waiting; the run's anchors under it (beta stage 11)
       expect(g.storySystem.movies.pending).toBe('write');
       expect(b.active).toBe(false);
       expect(start).not.toHaveBeenCalled();
@@ -3778,7 +3779,7 @@ describe("stage 10, Task 9: every ending's movie plays the first time, before it
     const caught = g.run.caught, day = hudDay(g.clock.timePoint());
     catchBy(OWN_HUSK);
     r.tick();
-    expect(play.mock.calls).toEqual([[{ id: 'end.double', site }, true]]);
+    expect(play.mock.calls).toEqual([[{ id: 'end.double', site: expect.objectContaining(site) }, true]]); // the run's anchors under it (beta stage 11)
     g.cutscene.onDone!('end.double', false, []);
     expect(start.mock.calls).toEqual([[0, expect.any(Function), endingTitle('double'), { cut: true }]]);
     b.finish();
@@ -6402,15 +6403,15 @@ describe('beta stage 12: each Stay and Dev ending, from its trigger to its card'
    * gone), and after it the card (its name on the black); under the black the next run is told which ending it follows,
    * which its first line answers (S6.1 and S6.2: tests/story/endingsBScript).
    */
-  const toCard = (c: EndRig, id: BookId): SceneSite => {
+  const toCard = (c: EndRig, id: BookId, movie: SceneId = `end.${id}` as SceneId): SceneSite => {
     expect(c.r.endings.map((e) => e.id)).toEqual([id]);
     const asked = c.play.mock.calls.map(([q]) => q as { id: string; site?: SceneSite });
-    const scene = asked.find((q) => q.id === `end.${id}`);
-    expect(scene, `end.${id} among ${asked.map((q) => q.id)}`).toBeDefined();
+    const scene = asked.find((q) => q.id === movie);
+    expect(scene, `${movie} among ${asked.map((q) => q.id)}`).toBeDefined();
     const site = scene!.site!;
     expect(site.exit).toBeDefined();
     if ((B_ENDINGS as readonly string[]).includes(id)) expect([site.site, site.cage?.x, Array.isArray(site.gone)]).toEqual([{ x: ROOM_WAKE.x, z: ROOM_WAKE.z, yaw: ROOM_WAKE.yaw }, expect.any(Number), true]);
-    c.g.cutscene.onDone!(`end.${id}`, false, []);
+    c.g.cutscene.onDone!(movie, false, []);
     expect(c.start.mock.calls.at(-1)![2]).toBe(endingTitle(id));
     c.r.ui.blackout.finish();
     expect(c.r.deathEndings.at(-1)).toEqual({ id, first: true });
@@ -6469,14 +6470,14 @@ describe('beta stage 12: each Stay and Dev ending, from its trigger to its card'
     toCard(c, 'coop');
   });
 
-  test('"Let me go." on night 6: Walk out at the // TODO cell is White, filmed at the door', () => {
+  test('"Let me go." on night 6: Walk out at the // TODO cell is White, filmed at the door in its own take (end.white.go)', () => {
     const save = { ...startSave(5), cycle: NIGHT_SIX - 1 };
     setFlag(save.people, n6Flag('white'), NIGHT_SIX);
     const c = endRig({ save }), g = c.g;
     g.clock.jumpTo(tpAt(NIGHT_SIX, '23:00'));
     c.r.tick();
     expect(atTodo(c)).toMatchObject({ kind: 'story', use: 'letGoOut' });
-    toCard(c, 'white');
+    expect(toCard(c, 'white', 'end.white.go').take).toBe('go');
   });
 
   test('the Strike: eight told today and you still at the fire at 21:00: no build, then Strike', () => {
@@ -6542,5 +6543,62 @@ describe('beta stage 12: each Stay and Dev ending, from its trigger to its card'
     (g.loadWindow as unknown as { left: number }).left = 0.01;
     c.r.tick(100);
     expect(toCard(c, 'late').gone).toHaveLength(3);
+  });
+});
+
+// Beta stage 11: each of the Up, Down and Out endings, from the cue its trigger sends (the beats' own tests send it:
+// climbBeat for No Walls, Sunset and Not Responding; worldBeat for Write Yourself and White; burrowBeat and huskSystem
+// for Swap, Stand-In and Recycle Bin; grey for Off the Map, Keep Them Company and The First Game) through the run to
+// its own scene, the dev's lines typed, its card, and the black on its name.
+describe('beta stage 11: the Up, Down and Out endings, from their cues to their cards', () => {
+  const GREY_AT = { x: GREY_ORIGIN.x, z: GREY_ORIGIN.z - 15, yaw: Math.PI };
+  const CASES: [id: BookId, site: SceneSite | undefined, scene: SceneId][] = [
+    ['nowall', undefined, 'end.nowall'], ['sunset', undefined, 'end.sunset'], ['crash', undefined, 'end.crash'], ['write', undefined, 'end.write'],
+    ['swap', undefined, 'end.swap'], ['double', undefined, 'end.double'], ['bin', undefined, 'end.bin'], ['out', { site: GREY_AT }, 'end.out'],
+    ['stay', { site: GREY_AT }, 'end.stay'], ['first', { site: GREY_AT }, 'end.first'], ['white', undefined, 'end.white'], ['white', { take: 'go' }, 'end.white.go'],
+  ];
+  for (const [id, site, scene] of CASES) {
+    test(`${scene}: its own scene plays, the dev types its lines, its card shows, then the black on "${endingTitle(id)}"`, () => {
+      const cues: StoryCue[] = [];
+      fakes.story.make = () => [{ id: 'cues', step: (_c, _i, out) => void out.push(...cues.splice(0)) } satisfies Beat];
+      const r = rig({ settings: { ...SETTINGS, view: 'first' } }), g = r.game;
+      r.tick(0);
+      r.tick();
+      Object.assign(g.view, { placeCamera() {}, dimLights() {} });
+      vi.spyOn(g.cutscene, 'draw').mockImplementation(() => {}); // the overlay needs a DOM
+      const said = vi.spyOn(g.voice, 'sayCue'), advance = vi.spyOn(g.cutscene, 'advance'), start = vi.spyOn(r.ui.blackout, 'start');
+      cues.push({ kind: 'ending', id, ...(site ? { site } : {}) });
+      r.tick();
+      expect(g.cutscene.playingId).toBe(scene);
+      for (let i = 0; i < 400 && g.cutscene.playingId === scene; i++) r.tick(100);
+      expect(g.cutscene.playingId).toBeNull();
+      const cards = advance.mock.results.map((x) => (x.value as SceneFrame | null)?.card).filter((c): c is string => typeof c === 'string');
+      expect(cards.at(-1)).toBe(S5[id].card);
+      const lines = (SCENES[scene]!.cues.filter((c) => c.kind === 'dev') as { id: string; text: string }[]).map((c) => [c.id, c.text]);
+      expect(said.mock.calls.map((c) => [c[0], c[1]])).toEqual(lines);
+      expect(start.mock.calls[0]?.[2]).toBe(endingTitle(id));
+      expect(r.endings.map((e) => e.id)).toContain(id);
+    });
+  }
+
+  test('Not Responding: the frame is frozen from the first frame of its scene (nothing new drawn), and drawn again after it', () => {
+    const cues: StoryCue[] = [];
+    fakes.story.make = () => [{ id: 'cues', step: (_c, _i, out) => void out.push(...cues.splice(0)) } satisfies Beat];
+    const r = rig(), g = r.game;
+    r.tick(0);
+    r.tick();
+    Object.assign(g.view, { placeCamera() {}, dimLights() {} });
+    vi.spyOn(g.cutscene, 'draw').mockImplementation(() => {});
+    const draw = vi.spyOn(g.view, 'draw');
+    cues.push({ kind: 'ending', id: 'crash' });
+    r.tick();
+    r.tick(100);
+    r.tick(100);
+    expect(g.cutscene.playingId).toBe('end.crash');
+    expect(draw).not.toHaveBeenCalled(); // the scene starts before the frame is drawn: the canvas keeps the play frame before it
+    for (let i = 0; i < 400 && g.cutscene.playingId !== null; i++) r.tick(100);
+    expect(g.cutscene.playingId).toBeNull();
+    r.tick();
+    expect(draw).toHaveBeenCalled(); // the effect went with the scene
   });
 });

@@ -430,6 +430,7 @@ test('the gallery has every screen of the plan, and touch-play only in touch mod
     'page', 'board', 'board-today', 'board-notes', 'board-roster', 'board-cut', 'board-message', 'board-question', 'exit', 'husk-plates', 'call-ring',
     'tool-lowered', 'tool-raised', 'box-keypad', 'board-deleted',
     'hud-axe', 'cut-plate', 'terminal', 'terminal-page7', 'console', // beta stage 07
+    'endfx-crash', 'endfx-camera', 'endfx-monitor', 'endfx-slip', 'endfx-bar', 'endfx-credits', 'endfx-white', // beta stage 11
     'fade-caught', 'rotate',
     'end-cutbar', 'end-release', 'end-strike', 'end-folder', 'end-uninstall', 'end-roster', 'editor-night', 'night-talk', // beta stage 12
     'touch-play',
@@ -500,6 +501,24 @@ test("beta stage 12: the special screens, the editor and night 7's talk say the 
   expect(ed.querySelectorAll('.ed-rough').length).toBe(6); // the five walls and the door
   const talk = at('night-talk');
   expect(talk.querySelectorAll('.night-talk-reply').map((b) => b.textContent)).toEqual(['They waited for you.', "You could've told me.", 'Juno was still waiting.']);
+});
+
+test("beta stage 11: the endings' screens show what their scene puts up, over the filming overlay", () => {
+  const at = (id: string): FakeElement => mount(GALLERY_SCREENS.find((x) => x.id === id)!, false);
+  const up = (root: FakeElement, cls: string): boolean => root.querySelector('.endfx')?.hidden === false && root.querySelector(`.${cls}`)?.hidden === false;
+  const crash = at('endfx-crash');
+  expect(up(crash, 'endfx-crash')).toBe(true);
+  expect(crash.querySelector('.endfx-crash-text')?.textContent).toBe('Level_01 is not responding.');
+  expect(crash.querySelector('.cutscene')?.classList.contains('filming')).toBe(true);
+  const camera = at('endfx-camera');
+  expect(up(camera, 'endfx-camera')).toBe(true);
+  expect(camera.querySelector('.dev-caption-text')?.textContent).toBe('Three years making this. First time I think it looks good.');
+  expect(up(at('endfx-monitor'), 'endfx-monitor')).toBe(true);
+  expect(at('endfx-slip').querySelector('.endfx-slip')?.textContent).toBe('REMOVED  Protagonist.\nADDED    Protagonist (v0.2 restored).');
+  const bar = at('endfx-bar');
+  expect([bar.querySelector('.endfx-bar-label')?.textContent, bar.querySelector('.endfx-bar-fill')?.style.width]).toEqual(['Emptying _cut/ (11 items)', '50%']);
+  expect(at('endfx-credits').querySelectorAll('.endfx-credit.shown').map((c) => c.textContent)).toEqual(['MAZE!!', 'Made by mzkid99', 'Thanks for playing!', '(c) 2009']);
+  expect(at('endfx-white').querySelector('.endfx-white')?.style.opacity).toBe('1');
 });
 
 test('the gallery touches no save slot', () => {

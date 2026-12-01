@@ -144,9 +144,10 @@ export interface StoryUse {
 
 /**
  * The places a scene is filmed at, as a beat names them, and who stands in its crowd. `gone` are those of its cast who
- * are in no frame of it: whoever the stolen gun's line shot (beats/gunLine).
+ * are in no frame of it: whoever the stolen gun's line shot (beats/gunLine). Beta stage 11: a spot may stand raised `y` m
+ * (Sunset's top), and `take` picks an ending scene's other take (White after "Let me go": `end.white.go`, story/movies).
  */
-export type SceneSite = Partial<Record<AnchorName, Spot>> & { crowd?: readonly NpcId[]; gone?: readonly NpcId[] };
+export type SceneSite = Partial<Record<AnchorName, Spot & { y?: number }>> & { crowd?: readonly NpcId[]; gone?: readonly NpcId[]; take?: 'go' };
 
 export interface Ending {
   out: readonly NpcId[];

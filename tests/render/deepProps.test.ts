@@ -36,7 +36,7 @@ const cm = (v: number): string => (Math.round(v * 100) / 100 + 0).toFixed(2);
 describe('the deep props', () => {
   test("the six props and their states, and Kit's route up the wall (ending 14's climb)", () => {
     expect(EVERY.map(([kind, state]) => `${kind} ${state}`)).toEqual([
-      'burrow *', 'sleeper asleep', 'sleeper stirring', 'heart alive', 'heart given', 'heart dead', 'house dark', 'house lit', 'house door',
+      'burrow *', 'sleeper asleep', 'sleeper stirring', 'sleeper square', 'heart alive', 'heart given', 'heart dead', 'house dark', 'house lit', 'house door',
       'garden *', 'sap weeping', 'route chalked',
       // NG-1: the route with one mark lit, the one to reach for next: marks 1 to 10, and the rim (11).
       'route next1', 'route next2', 'route next3', 'route next4', 'route next5', 'route next6', 'route next7', 'route next8', 'route next9',
@@ -46,11 +46,13 @@ describe('the deep props', () => {
       ...Array.from({ length: 50 }, (_, i) => `stack n${i + 1}`), 'bench *',
       // Beta stage 07 (render/liftProps): Bram's axe in its block, the fire-axe case, the chain, and `_cut/`'s things.
       'axe block', 'fireCase whole.axe', 'fireCase broken.axe', 'fireCase whole.empty', 'fireCase broken.empty', 'chain thin', 'chain thick',
-      'bed made', 'bed shirt', 'sign *', 'terminal *', 'console *', 'follower *',
+      'bed made', 'bed shirt', 'bed square', 'sign *', 'terminal *', 'console *', 'follower *',
+      // Beta stage 11 (render/endingLooks): Recycle Bin's grey squares (above) and Keep Them Company's second sitter.
+      'sitter *',
     ]);
     expect(DEEP_TRIS).toEqual({
       burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 400, stack: 600, bench: 120,
-      axe: 200, fireCase: 200, chain: 600, bed: 120, sign: 60, terminal: 120, console: 120, follower: 160,
+      axe: 200, fireCase: 200, chain: 600, bed: 120, sign: 60, terminal: 120, console: 120, follower: 160, sitter: 200,
     });
   });
 

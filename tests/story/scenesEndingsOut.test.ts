@@ -61,6 +61,7 @@ const cueKey = (c: SceneCue): string => {
     case 'card': return `${c.t} card`;
     case 'dev': return `${c.t} dev ${c.id}`;
     case 'screen': return `${c.t} screen ${c.id} ${c.state}`;
+    case 'fx': return `${c.t} fx ${c.fx} ${c.state}`;
   }
 };
 

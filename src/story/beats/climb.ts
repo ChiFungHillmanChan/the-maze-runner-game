@@ -12,7 +12,8 @@ import {
 } from '../climbRoute';
 import { SITE_REACH } from '../deepSites';
 import { hasFlag } from '../../people/state';
-import { isRaised, kitChalked, kitLine, ladderStep, noWallsDue, rimRule } from '../ladder';
+import { isRaised, kitChalked, kitLine, ladderStep, rimRule } from '../ladder';
+import { flatMorningDue, noWallsReached } from '../noWalls';
 import { timesFired } from '../patches';
 import { rootWalls } from '../rootWalls';
 import { S9_CLIMB } from '../script/s9climb';
@@ -387,8 +388,14 @@ export function climbBeat(): Beat {
     id: 'deep.climb',
     step(c, inputs, out) {
       const step = stepOf(c), kept = c.story.climbKept;
-      if (c.dev && noWallsDue(c.dev, c.tp, kept.nowallPass)) {
-        kept.nowallPass = c.dev.pass; // the morning after the fifth fix (§9.3): once a pass
+      // Beta stage 11 (§12.1): the day after the fifth fix is flat all day (story/noWalls), opened by its morning's scene;
+      // its dusk is No Walls, once a pass.
+      if (c.dev && flatMorningDue(c.dev, c.tp, kept)) {
+        kept.flatPass = c.dev.pass;
+        out.push({ kind: 'scene', id: 'nowall.morning', site: { crowd: c.poses.filter((p) => p.onStage).map((p) => p.id) } }); // the ten outside the gate
+      }
+      if (c.dev && noWallsReached(c.dev, c.tp, kept)) {
+        kept.nowallPass = c.dev.pass;
         out.push({ kind: 'ending', id: 'nowall' });
         return;
       }
