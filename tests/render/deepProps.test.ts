@@ -222,6 +222,56 @@ describe('the deep props', () => {
     expect(Math.abs(b.max.y - b.min.y)).toBeLessThan(10);
   });
 
+  test('BG-7: from above the garden reads as a garden maze: dark hedges on pale walks, a lawn at its heart and round it, a path out from its gate', () => {
+    // It was hedges on a lawn in a meadow, three greens that the 42 m of air between washed to one. A hedge's green was a
+    // quarter of the lawn's light; now it is under a tenth of the walk it stands on.
+    const g = gardenPlan();
+    const parts = DEEP_LOOKS.garden['*'].parts().map((p) => ({
+      box: new THREE.Box3().setFromBufferAttribute(p.geo.getAttribute('position') as THREE.BufferAttribute), color: p.color,
+    }));
+    /** What the eye above sees at (x, z): the colour of the part whose top is highest there. */
+    const seen = (x: number, z: number): number => {
+      const over = parts.filter(({ box }) => x > box.min.x && x < box.max.x && z > box.min.z && z < box.max.z);
+      return over.reduce((a, b) => (b.box.max.y > a.box.max.y ? b : a)).color;
+    };
+    /** A colour's light, as the lighting sees it (linear). */
+    const light = (hex: number): number => {
+      const c = new THREE.Color(hex);
+      return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    };
+    const half = g.size / 2;
+    const hedge = seen((g.hedges[0].x0 + g.hedges[0].x1) / 2, (g.hedges[0].z0 + g.hedges[0].z1) / 2);
+    for (const h of g.hedges) expect(seen((h.x0 + h.x1) / 2, (h.z0 + h.z1) / 2)).toBe(hedge);
+    // The walks: the outer walk, the middle walk, the gate and the two rings' gaps, all one pale gravel.
+    const walk = seen(14.5, 0);
+    for (const [x, z] of [[-14.5, 5], [0, -14.5], [0, 14.5], [8.5, 8], [0, -8.5], [-8.5, -8], [0, half - 0.5], [0, -11.5], [-3, 5.5]]) {
+      expect(seen(x, z), `walk at ${x}, ${z}`).toBe(walk);
+    }
+    // The lawn: the court round the tree, and a mown verge round the outer hedge. The meadow lies past it.
+    const lawn = seen(3.5, 3.5);
+    for (const [x, z] of [[-3.5, 3.5], [3.5, -3.5], [-4.5, -4.5], [half + 1, 0], [-half - 1, 6], [8, -half - 1]]) expect(seen(x, z), `lawn at ${x}, ${z}`).toBe(lawn);
+    const meadow = seen(half + 20, 0);
+    expect(seen(-half - 30, 10)).toBe(meadow);
+    // A path leads out from the gate, across the verge and the meadow, as wide as the gate.
+    for (const z of [half + 1, half + 10, half + 30]) expect(seen(0, z), `the path at z ${z}`).toBe(walk);
+    expect(seen((g.gate.x1 - g.gate.x0) / 2 + 1, half + 10)).toBe(meadow);
+    expect(new Set([hedge, walk, lawn, meadow]).size).toBe(4);
+    // The contrast that reads through the air: the walks far paler than the hedges, the lawn between them, the meadow duller than the lawn.
+    expect(light(walk) / light(hedge)).toBeGreaterThan(10);
+    expect(light(walk) / light(lawn)).toBeGreaterThan(1.8);
+    expect(light(lawn) / light(hedge)).toBeGreaterThan(4);
+    expect(light(lawn) / light(meadow)).toBeGreaterThan(1.2);
+    // The hedges are green still, not black: their green over their red and blue.
+    const hc = new THREE.Color(hedge);
+    expect(hc.g).toBeGreaterThan(hc.r * 2);
+    expect(hc.g).toBeGreaterThan(hc.b * 2);
+    // No two tops lie in one plane where they overlap (they would shimmer from 42 m): the ground's layers are 3 cm apart.
+    const tops = [...new Set(parts.filter(({ box }) => box.max.y < 0.1).map(({ box }) => Math.round(box.max.y * 1000)))].sort((a, b) => a - b);
+    expect(tops.length).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < tops.length; i++) expect(tops[i] - tops[i - 1]).toBeGreaterThanOrEqual(30);
+    expect(triangles(DEEP_LOOKS.garden['*'])).toBeLessThanOrEqual(DEEP_TRIS.garden);
+  });
+
   // ---- the house, as the movies stand it ----
 
   const world = createWorld(1);

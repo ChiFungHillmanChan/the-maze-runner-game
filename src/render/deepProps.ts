@@ -329,9 +329,12 @@ function houseParts(state: HouseState): Part[] {
 
 // ---- the garden ----
 
+// The garden's greens and its gravel are set far apart (BG-7): the eye is 42 m up, and that much air washes about four
+// tenths of every colour out. Hedges on a lawn in a meadow were three greens that came out as one.
 const MEADOW = 0x5d8a48;
 const LAWN = 0x79a556;
-const HEDGE = 0x2c5a2a;
+const HEDGE = 0x18501e;
+const GRAVEL = 0xe6dab8;
 const EARTH = 0x5a3d28;
 const BLOOMS = [0xd9706a, 0xe8c85a, 0xf2efe2, 0xb07acc] as const;
 const BARK = 0x4a3826;
@@ -342,17 +345,30 @@ const BED_H = 0.25;
 /** The meadow the garden lies in: wide enough to fill the top view from 42 m on a wide screen. */
 const MEADOW_SIZE = 160;
 const BLOOM_GAP = 0.65;
+/** The mown verge round the outer hedge, and the ground's layers: each 3 cm over the one under it, so none shimmers. */
+const VERGE = 3;
+const LAYER = 0.03;
+
+/** A slab of ground `w` by `d` about (x, z), its top `layer` layers from the walks' (0): -2 the meadow, -1 the verge, 1 the court. */
+const ground = (w: number, d: number, color: number, layer: number, x = 0, z = 0): Part => part(box(w, 0.2, d), color, [x, layer * LAYER - 0.1, z]);
 
 /**
- * The garden from above, drawn from story/garden's plan: a lawn in a wide meadow, the hedges 2 m high, the beds low and in
- * flower, two stone posts at the gate, and the tree at the centre. Seen only from the wall's top, by day (ending 14).
+ * The garden from above, drawn from story/garden's plan: a hedge maze on pale gravel walks, the hedges 2 m high and dark,
+ * the beds low and in flower, a lawn court round the tree at its heart, two stone posts at the gate and a path out from
+ * it, and a mown verge round it all in a wide meadow. Seen only from the wall's top, by day (ending 14).
  */
 function gardenParts(): Part[] {
   const g = gardenPlan();
   const rnd = mulberry32(hashKey('garden'));
+  // The court is the square inside the innermost hedge: as far from the centre as the nearest hedge's near face.
+  const court = 2 * Math.min(...g.hedges.map((h) => Math.max(h.x0, -h.x1, h.z0, -h.z1)));
+  const edge = g.size / 2, out = MEADOW_SIZE / 2 - edge;
   const parts: Part[] = [
-    part(box(MEADOW_SIZE, 0.2, MEADOW_SIZE), MEADOW, [0, -0.15, 0]),
-    part(box(g.size, 0.2, g.size), LAWN, [0, -0.1, 0]),
+    ground(MEADOW_SIZE, MEADOW_SIZE, MEADOW, -2),
+    ground(g.size + 2 * VERGE, g.size + 2 * VERGE, LAWN, -1),
+    ground(g.size, g.size, GRAVEL, 0),
+    ground(court + 0.2, court + 0.2, LAWN, 1), // its edge let into the hedge's foot, not in the plane of its face
+    ground(g.gate.x1 - g.gate.x0, out, GRAVEL, 0, (g.gate.x0 + g.gate.x1) / 2, edge + out / 2),
   ];
   for (const h of g.hedges) parts.push(part(box(h.x1 - h.x0, HEDGE_H, h.z1 - h.z0), HEDGE, [(h.x0 + h.x1) / 2, HEDGE_H / 2, (h.z0 + h.z1) / 2]));
   for (const b of g.beds) {
