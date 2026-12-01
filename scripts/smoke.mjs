@@ -626,6 +626,12 @@ async function openSession() {
   /** Loads the game's page (with `query`), `seed` put in storage before its scripts run, once for this `tag`. */
   S.load = async (query = '', seed = {}, tag = `load${++S.loads}`) => {
     for (const k of Object.keys(seed)) if (/slot[12]$/.test(k)) throw new Error(`the smoke never writes ${k}`);
+    // The game reads the endings book once, at a run's start, and keeps it in memory: a book written behind a running
+    // page would not be seen. So it is only ever seeded here, before the page's own scripts run, and the step says so.
+    if (seed[KEYS.endings] && S.R) {
+      const note = `the endings book is seeded (endings ${Object.keys(JSON.parse(seed[KEYS.endings])).join(' and ')}) in the profile's storage before the page loads, so the game reads it at its start; nothing is written to storage behind a running page`;
+      if (!S.R.shortcuts.includes(note)) S.R.shortcuts.push(note);
+    }
     if (S.seedScript) await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: S.seedScript });
     S.seedScript = (await send('Page.addScriptToEvaluateOnNewDocument', { source: pageHelpers(seed, tag) })).identifier;
     const nav = await send('Page.navigate', { url: `${base}/${query ? `?${query}` : ''}` });
