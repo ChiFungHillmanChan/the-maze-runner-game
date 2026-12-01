@@ -77,10 +77,17 @@ export const SHADOW_CASTERS = CAST.length;
 export type AnimTier = 'full' | 'slow' | 'hidden';
 
 /**
- * How far over a person's head top (CHASE.headTop, everyone's: the people stand on the ground) the chase camera may be
- * and still pass through them (R19): within CHASE.hidePeople of their axis, flat, and no higher than this, it hides them.
+ * How far over a person's head top (HEAD_TOP, by their pose) the chase camera may be and still pass through them (R19):
+ * within CHASE.hidePeople of their axis, flat, and no higher than this, it hides them.
  */
 export const HIDE_OVER_HEAD = 0.3;
+
+/**
+ * A person's head top in metres above their feet, by the motion they play: sitting (SitDown, held), lying (Death, held),
+ * else standing (CHASE.headTop). Each is the tallest of the sixteen bodies' posed tops, proportions on, to a centimetre
+ * (tests/render/proportions): 1.756 m standing, 1.547 m sitting, 0.487 m lying.
+ */
+export const HEAD_TOP = { stand: CONFIG.CHASE.headTop, sit: 1.55, lie: 0.49 } as const;
 
 /**
  * How a figure `dist` m from the eye is drawn on graphics `tier`: hidden out of view or past draw.far; within
@@ -316,8 +323,9 @@ export class PeopleView extends THREE.Group {
    * fold away while it is fully in. While held (holdUntil) nobody and no face is shown. `chaseAt` is the camera's place
    * when the frame is drawn from the chase camera (third person: play, a talk's two-shot, a scene's third camera), else
    * null (the eye: first person draws everyone as ever, even one you stand inside): from it, anyone whose axis it stands
-   * within CHASE.hidePeople of, flat, and no higher than HIDE_OVER_HEAD over their head top, is not drawn this frame,
-   * nor their face, as one out of view (R19). It makes nothing: it runs every frame.
+   * within CHASE.hidePeople of, flat, and no higher than HIDE_OVER_HEAD over their head top (HEAD_TOP, by the motion
+   * they play: a sitter's or a lier's is lower), is not drawn this frame, nor their face, as one out of view (R19). It
+   * makes nothing: it runs every frame.
    */
   update(
     poses: readonly ShownPose[], camera: THREE.Camera, dt: number, tier: Tier, talk: TalkPartner | null = null,
@@ -332,9 +340,9 @@ export class PeopleView extends THREE.Group {
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const eye = camera.matrixWorld.elements;
-    // R19: a chase camera no higher than HIDE_OVER_HEAD over a head passes through whoever it stands within `reach` of.
-    const reach = chaseAt !== null && chaseAt.y <= CONFIG.CHASE.headTop + HIDE_OVER_HEAD ? CONFIG.CHASE.hidePeople : 0;
-    const cx = chaseAt === null ? 0 : chaseAt.x, cz = chaseAt === null ? 0 : chaseAt.z;
+    // R19: a chase camera no higher than HIDE_OVER_HEAD over a head passes through whoever it stands within hidePeople of.
+    const reach2 = CONFIG.CHASE.hidePeople * CONFIG.CHASE.hidePeople;
+    const cx = chaseAt === null ? 0 : chaseAt.x, cy = chaseAt === null ? Infinity : chaseAt.y, cz = chaseAt === null ? 0 : chaseAt.z;
     let ranked = 0;
     for (let i = 0; i < poses.length; i++) {
       const pose = poses[i];
@@ -351,14 +359,16 @@ export class PeopleView extends THREE.Group {
       f.z = pose.z;
       f.root.position.set(pose.x, 0, pose.z);
       f.root.rotation.y = figureYaw(talking ? Math.atan2(talk.x - pose.x, -(talk.z - pose.z)) : pose.yaw);
-      this.setMotion(pose.id, talking ? 'talk' : (pose.motion ?? motionFor(pose)));
+      const motion = talking ? 'talk' : (pose.motion ?? motionFor(pose));
+      this.setMotion(pose.id, motion);
       if (moved || pose.gait === 'still' || talking) f.pending += dt;
 
       const dist = Math.hypot(pose.x - eye[12], pose.z - eye[14]);
       this.sphere.center.set(pose.x, FIGURE_BOUNDS.y, pose.z);
       const how = animTier(dist, this.frustum.intersectsSphere(this.sphere), tier);
       const ax = pose.x - cx, az = pose.z - cz;
-      if (how === 'hidden' || this.held || (reach > 0 && ax * ax + az * az <= reach * reach)) {
+      const top = motion === 'sit' ? HEAD_TOP.sit : motion === 'lie' ? HEAD_TOP.lie : HEAD_TOP.stand;
+      if (how === 'hidden' || this.held || (cy <= top + HIDE_OVER_HEAD && ax * ax + az * az <= reach2)) {
         this.hide(f);
         continue;
       }

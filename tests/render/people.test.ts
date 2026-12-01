@@ -15,7 +15,7 @@ import type { TexelSet } from '../../src/render/gfx/paint/pbr';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { ShadowWarm, depthKind } from '../../src/render/gfx/shadowWarm';
 import {
-  DEPTH_WAIT_S, FACES_BY_TIER, HIDE_OVER_HEAD, PeopleView, SHADOW_CASTERS, animTier, castsOn, motionFor, tierCasts,
+  DEPTH_WAIT_S, FACES_BY_TIER, HEAD_TOP, HIDE_OVER_HEAD, PeopleView, SHADOW_CASTERS, animTier, castsOn, motionFor, tierCasts,
 } from '../../src/render/people';
 import type { Tier } from '../../src/render/quality';
 import { HIGH, LOW, drawCost, tell } from './drawCost';
@@ -582,6 +582,34 @@ test('the chase camera hides a person only up to HIDE_OVER_HEAD over their head 
   expect(shownFrom(0.5)).toBe(false);
   expect(shownFrom(top + HIDE_OVER_HEAD + 0.01)).toBe(true);
   expect(shownFrom(top + 0.9)).toBe(true); // the chase at full arm: 2.65 m up, 0.9 m over a 1.75 m head
+});
+
+test('the height bound follows the person\'s pose: a sitter\'s head top is lower, a lier\'s lower still (R19, round 4)', () => {
+  expect(HEAD_TOP).toEqual({ stand: CONFIG.CHASE.headTop, sit: 1.55, lie: 0.49 });
+  const v = new PeopleView();
+  v.setKit(kit([], { rig: true }));
+  // Sitting by the fire (motionFor: 'sit'), lying hurt ('lie'), and standing, each with the chase camera 0.2 m off their axis.
+  const sitter = standing('rook', 0, -3, { activity: 'fire' }), lier = standing('rook', 0, -3, { activity: 'hurt' });
+  const shownFrom = (pose: NpcPose, y: number): boolean => {
+    const cam = chaseCam(0.2, y, -3);
+    v.update([pose], cam, 1 / 60, 'high', null, cam.position);
+    return v.figure('rook')!.root.visible;
+  };
+  expect(motionFor(sitter)).toBe('sit');
+  expect(motionFor(lier)).toBe('lie');
+  // Seated: a camera at 1.9 m is over the sitter's head by more than HIDE_OVER_HEAD (1.55 + 0.3 = 1.85), so they are
+  // drawn; at 1.5 m it is inside them, so they are not. Standing, 1.9 m is inside the head: not drawn.
+  expect(shownFrom(sitter, 1.9)).toBe(true);
+  expect(shownFrom(sitter, 1.5)).toBe(false);
+  expect(shownFrom(sitter, HEAD_TOP.sit + HIDE_OVER_HEAD)).toBe(false);
+  expect(shownFrom(sitter, HEAD_TOP.sit + HIDE_OVER_HEAD + 0.01)).toBe(true);
+  expect(shownFrom(standing('rook', 0, -3), 1.9)).toBe(false);
+  // Lying: drawn from 0.8 m up, not from 0.5 m.
+  expect(shownFrom(lier, HEAD_TOP.lie + HIDE_OVER_HEAD + 0.01)).toBe(true);
+  expect(shownFrom(lier, 0.8)).toBe(true);
+  expect(shownFrom(lier, 0.5)).toBe(false);
+  // A scene's own say counts as the pose: a staged sitter (motion 'sit') is a sitter.
+  expect(shownFrom({ ...standing('rook', 0, -3), motion: 'sit' } as NpcPose, 1.9)).toBe(true);
 });
 
 test('a first-person frame passes no chase place: with the eye inside a person they are drawn, face and all, as ever (R19)', () => {
