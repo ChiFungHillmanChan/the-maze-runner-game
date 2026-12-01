@@ -251,15 +251,18 @@ export function chooseReply(s: Script, view: TalkView, index: number, ctx: TalkC
 }
 
 /**
- * The replies that lead from the opener `ctx` opens to one that sets `want` (a flag, or a signal): each reply's place
- * in its node (the `index` chooseReply takes), first to last, by the fewest replies. The walk follows only replies that
- * show, with the flags and hands the replies before them leave. Null when no path does, or when nothing opens a talk
- * (a silent line opens none).
+ * The replies that lead from the opener `ctx` opens to one that sets `want` (a flag, or a signal, or the bowl handed
+ * over): each reply's place in its node (the `index` chooseReply takes), first to last, by the fewest replies. The walk
+ * follows only replies that show, with the flags and hands the replies before them leave. Null when no path does, or
+ * when nothing opens a talk (a silent line opens none).
  */
-export function offers(s: Script, ctx: TalkCtx, want: { flag: string } | { signal: StorySignal }): number[] | null {
+export function offers(s: Script, ctx: TalkCtx, want: { flag: string } | { signal: StorySignal } | { giveMeal: true }): number[] | null {
   const o = opening(s, ctx);
   if (!o || 'silent' in o || !isNode(s, o.opener.node)) return null;
-  const sets = (e: Effect): boolean => ('flag' in want ? 'flag' in e && e.flag === want.flag : 'signal' in e && e.signal === want.signal);
+  const sets = (e: Effect): boolean => {
+    if ('giveMeal' in want) return 'giveMeal' in e;
+    return 'flag' in want ? 'flag' in e && e.flag === want.flag : 'signal' in e && e.signal === want.signal;
+  };
   const seen = new Set<string>();
   let level = [{ node: o.opener.node, ctx, path: [] as number[] }];
   while (level.length > 0) {
