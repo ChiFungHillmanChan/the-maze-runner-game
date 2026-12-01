@@ -6,7 +6,7 @@ import { worldToCell } from '../core/grid';
 import { isYard } from '../core/sectors';
 import { npcDef, type NpcId } from '../people/cast';
 import { DUTY_WITH, boardDuty, repairToday, stationSpot, stationWork, type DutyId, type Repair, type StationId } from '../people/duties';
-import { DUTY_BOARD_FACE, dutyLabel, noticeLine } from '../people/dutyBoard';
+import { DUTY_BOARD_FACE, dutyBoardWords, dutyLabel, noticeLine, type DutyBoardWords } from '../people/dutyBoard';
 import { cycleSeconds, type NpcPose } from '../people/routine';
 import { MEAL_TIMES, hasFlag, specialNews, type PeopleState } from '../people/state';
 import { DutyRunner, START_STATIONS, TASKS, taskAt, type Gesture, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
@@ -146,6 +146,10 @@ export interface DutyHost {
   readonly audio: Pick<AudioEngine, 'footstep' | 'pickup' | 'tool'>;
   /** The journal is open: no work is offered or counted until it closes (a task waits). */
   journalOpen(): boolean;
+  /** The board's words changed (a new day, today's duty, a runner day): the base paints them (BaseProps.showDutyBoard). */
+  boardWords(w: DutyBoardWords): void;
+  /** E at the board: its papers open to read (GameUi.openDutyBoard). */
+  readBoard(w: DutyBoardWords): void;
 }
 
 /**
@@ -156,7 +160,8 @@ export interface DutyHost {
  * on into its work, and one long press works a hold step through (TaskRun). Everything the task asks is counted on real
  * seconds of play (`now`), which stand still while the run is paused. A task is dropped, consuming nothing (Review
  * Focus 4), DUTIES.leave m from its stations and its carries' ways between them, at nightfall and dawn, on any jump of
- * the clock (StepFrame.jumped), and, for a bandage, once its patient is no longer lying there to bandage.
+ * the clock (StepFrame.jumped), and, for a bandage, once its patient is no longer lying there to bandage. The board is
+ * told its words on the draw after a change (tellBoard), and read close on E.
  */
 export class DutySystem implements RunSystem {
   /**
@@ -179,6 +184,10 @@ export class DutySystem implements RunSystem {
   private duty: DutyId | null = null;
   /** That day's repair (people/duties repairToday). */
   private repair: Repair;
+  /** The day, duty and runner flag the board was last told (toldDay 0: none yet), so a frame with no change tells nothing. */
+  private toldDay = 0;
+  private toldDuty: DutyId | null = null;
+  private toldRunner = false;
   /** The day the player learnt that day's duty, reading the board or beginning its work; the HUD names it from then. */
   private knownOn = 0;
   /** The day a task of that day's duty was done. */
@@ -233,7 +242,9 @@ export class DutySystem implements RunSystem {
     if (t.kind === 'board') {
       const duty = this.dutyOn(day);
       if (duty) this.knownOn = day;
-      this.host.notify(noticeLine(duty, this.runsToday(day)));
+      const runner = this.runsToday(day);
+      this.host.notify(noticeLine(duty, runner));
+      this.host.readBoard(dutyBoardWords(day, duty, runner));
       return true;
     }
     if (t.kind === 'task') return true;
@@ -385,6 +396,22 @@ export class DutySystem implements RunSystem {
     const run = this.runner.run, flash = this.flash && this.now < this.flash.until ? this.flash.kind : null;
     this.host.panel.show(run ? taskPanel(run, this.now - this.startedAt, flash, { repair: this.repair.label }) : null);
     this.host.dutyLine(this.line());
+    this.tellBoard();
+  }
+
+  /**
+   * Tells the board its words when its day, today's duty or the runner day changed since it was last told, so its page
+   * repaints only then (G2) and a frame with no change makes nothing. Nothing is told before the first step has worked
+   * the day's duty out. Knowing the duty is the HUD's and changes nothing on the board.
+   */
+  private tellBoard(): void {
+    if (this.day === 0) return;
+    const runner = this.runsToday(this.day);
+    if (this.day === this.toldDay && this.duty === this.toldDuty && runner === this.toldRunner) return;
+    this.toldDay = this.day;
+    this.toldDuty = this.duty;
+    this.toldRunner = runner;
+    this.host.boardWords(dutyBoardWords(this.day, this.duty, runner));
   }
 
   /**
