@@ -101,6 +101,25 @@ The phone's corners hold the task card (left) and the mini map (right, about 352
 2. The old day recap caption in the fixtures says "The cage came up" (a banned word). It is in the gallery only (no live
    code says it). **Cosmetic.**
 
+### O. The endings' two layers (from lanes 11 and 12, added by the orchestrator)
+1. `ui/endingScreens.ts` (stage 12's `screen` cue) and `ui/endingFx.ts` (stage 11's `fx` cue) are both at z 17: which
+   is on top is the DOM's order, not a choice. **Edge** (no scene uses both today).
+2. Their slips are three looks: the run's patch slip (a receipt), Release's last notes (cream on near-black, framed) and
+   the board's log in an ending (board paper, a pink pin, tilted). **Normal run** (every Stay ending, Stand-In, Off the Map).
+3. Release's last notes (top left, 18 px down) and its title (9vh down) sit under the scene's top bar (12% of the
+   height, z 18), so the bar hides the slip and cuts the title. The gallery drew them with no scene, so the pictures
+   did not show it. **Normal run** (Release; the same rule for every screen near the top).
+4. Checked against the rest: the scene's bars, subtitles and skip ring (18), the filming caption (19), the fade (20),
+   the ending card and its credits roll (58) all stand over both layers; the keepsake close-up (17, in `#ui`) ties with
+   the effects but opens only from the room's shelf, never in a scene. The `freeze` overlap is 15c's.
+
+### P. Found in the after pictures
+1. `10-compact.css` `.toast` on a phone: centred at 16% a toast ran over the clock chip and the card (before and after
+   alike); while the dev spoke it stood at 30% and its top line was under the caption. **Normal run on the phone.**
+2. `09-touch.css` keeps the mission board short of Pause's column in touch mode, so the full-screen board (D1's fix)
+   still showed a strip of the world, the pages chip and the touch buttons at the right. **Normal run on the phone.**
+3. The gallery showed Release's slip and title together; the scene never does (0.6–7.5 s, then 9 s on). **Cosmetic.**
+
 ### N. Checked and fine
 The HUD clock (§17.2: ticks, the pink 03:00 tick, `building…`, `release`), the dev's caption on desktop, the Log tab,
 the board's Today/Patch notes/Roster/Message on desktop, the roster's cut confirm, the night-6 question (two-step pick,
@@ -111,19 +130,113 @@ OUT OF BOUNDS. Every wave 2–4 HUD element is in the filming hide rule (the cut
 No banned word on any live screen.
 
 ## Fixes
-(Filled in as each lands, worst first.)
+Worst first. Each has its failing test first (layout as stylesheet text in `tests/ui/reviewLayout.test.ts`).
+
+1. **A1–A5, L1, the HUD in a beta run** (`e2d1cd18`). `GameUi.beta` (a `BetaHud` that Game.ts sets: the
+   day's TODO, the grey zone, page 7) makes the guide run the beta's order: a task, the duty, then the day's TODO
+   (`TODO · day n`, S18's first line not done), and at night the TODO or no card at all (never "sleep"). No old
+   mission, no pin. The TODO steps aside once the dev knows (`devNote`). In the grey zone: no card, no trail, no duty
+   line. The pages chip and the Pages tab read `n / 6` until page 7 prints, then `7 / 7`.
+2. **B1–B4, C1–C2, D1, E3, E4, F1–F2, G1, the phone's screens and the card's bar** (`a4865909`). On a phone the
+   caption, the bed's plate and the call ring each own the middle of the top band: the card (and in touch mode the mini
+   map) step aside while one is up; the ring hides the world's plates at every size. The slip stands right of the
+   touch buttons, one row a patch with an ellipsis; its tags are capitals at 0.85em. The duty board is full screen on a
+   phone (over the HUD and the touch buttons, safe areas kept). The close-up hides the touch buttons and its key hint on
+   touch. Page 7's sheet: the locked fields step aside on a short screen. The editor: the grid at the left at the
+   screen's height, the tools in two columns beside it. The ending card's group bar spans the card.
+3. **F3, the Shelved keepsake's name** (`61f4c3be`): `Folder "forgotten_names_final_v3"`, script row changed to match.
+4. **H1, I1–I4, the endings' screens** (`66bf2efe`): one `_cut/` bar (`ui/cutBar.ts`, `.cut-bar`) for Recycle Bin and
+   Release; Release's title below its slip on a phone; the tiny game's credits 14 px (12 on a phone); the monitor's
+   light at the left, clear of the skip hint; White's skip hint on a dark pill.
+5. **J1–J3, the book's map** (`10e86dad`): the web fills the journal's pane; on a phone the labels are 20 px (17 for an
+   unfound one) and the title's book hides its heading so the map clears Close. Label lines step in em.
+6. **K1–K3, the title** (`d90c3a5f`): the scenes' row stands clear of `Test #004`; a phone's reinstalled title drops
+   the tag so Endings is in view; the Shelved folder sits beside the name, not on its S.
+7. **E1, night 7's talk** (`fe39d0c3`): on the board (S7.4 "Board UI, handwritten"): cork, a paper card, the dev's
+   line in their blue pen, the replies and Close the board's buttons.
+8. **E2, the console's "……"** (`ca39f4e0`): 1.6em and spaced, so it reads as a log, not a 6 px speck.
+9. **M1–M2, D3 (the gallery)** (`734f13d5`): the run screens show the beta HUD (the dev's clock, the day's TODO card,
+   days 1–7, no pin); the board's HUD is on the board's own day; the cage toast is now s10's `NAME_LEARNED`.
+10. **D2, the board's underline** (`c3853924`): one unbroken pink line under the line you caused (offset, no ink skip).
+11. **O1–O3, the endings' layers** (`f089c81f`): a set order, the screens (16) under the effects (17): the screens are
+    put up in the picture, the effects are how it is seen (a monitor's glass, a camera, a crash, White). The toast and
+    the dev's caption step down one (14, 15) to make room under the scene (18). One slip look: `.dev-slip` (the patch
+    slip's receipt) for all three slips; each keeps its place and size. Release's slip and title stand inside
+    `--cutscene-bar`. The gallery's special screens now stand in the run's box under a filming scene, with the scene's
+    bars where `story/scenes` gives it bars.
+12. **P1–P3, from the after pictures** (`f9dcdf6b`): on a phone a toast's top edge is under the clock chip and the card
+    and task step aside while it is up; under the dev's caption it stands at 34%. The touch board reaches the right
+    edge. Release's slip and title are a gallery screen each (`end-release`, `end-title`), and the phone rule that kept
+    the title under the slip is gone.
+13. **The picture script** (`73a92f41`): the first after run hung at 37 of 172 (the fixtures were edited under its dev
+    server; it does not happen on a rerun). Each shot now has 25 s in all; past that it is `FAIL <file> timeout`, its tab
+    is closed and the run goes on in a fresh one.
 
 ## Left
-(Filled in at the end, each with why.)
+1. **L4, a UI-scale token.** §17.1 says "text size follows the UI scale", but the game has no UI scale setting to
+   follow (Settings has sensitivity, invert, volume, quality, guide trail, music, view and instant text). Adding one is
+   a new setting (save field, menu row, every slice's px sizes), not a review fix. For the owner (decision 2).
+2. **L4, the Log tab's width** stays estimated in `tests/ui/journalColumn.test.ts` (Node measures no text). The after
+   pictures at 568x320 in touch mode show the eighth tab in the column; measuring it means a Chrome step in a unit
+   test, which the suite does not have.
+3. **L2, L3, the Missions tab and the old page notes**: the story's (15a), see "Meets other lanes".
+4. **D3, the board's foot lines** ("Today: Farming with …", "Night n (tonight): …"): the live board shows what
+   `Game.openMissionBoard` hands it (the duty's line and the Chart House's lines). They are the story's wiring (15a),
+   not the board's look; the gallery now matches the live board.
+5. **K4, the title's tagline**: for the owner (decision 1).
+6. **The beta clock chip on a phone** is about 6 px taller than the old one and sits over the journal page's top
+   padding (the text is clear). Moving the journal down takes the column's room, which `journalColumn.test.ts` counts
+   to the pixel with eight tabs; not worth it for padding.
+7. **The board's heading** ("Day 5 · gates close in 3:45") counts to the gates while the HUD counts to the build. Both
+   are true in the beta (§1: the gates close at the end of dusk), so it stays.
+8. **Some gallery screens keep an old story objective** on the card (`hud-dusk-task`'s long line is the card's length
+   test, pinned in `uiGallery.test.ts`); the card's layout is the same whatever it says.
+
+## Tests and build
+- `nice -n 19 npx vitest run --maxWorkers=3`: 7523 passed, 11 failed, all on time (9 timeouts and one 8 s plan bound at
+  8.5 s) while other sessions held the machine at a load of 15–17. The nine files again, one at a time with a long
+  timeout: 366 passed, 1 failed, `herd.test.ts` BR1 (its own 30 s limit, 37 s); it fails on `feat/forgotten-beta` too
+  under the same load (49.7 s). No file this review touched is among them, and `src/render`, `src/core` and `src/people`
+  are untouched.
+- `npm run build`: green; index 491.80 kB, the largest chunk (three) 670.00 kB.
+- Pictures: 174 after (1440x900, and 568x320 in touch mode), all taken; the scratchpad's `ui-review/after`.
 
 ## Decisions for the owner
 1. The title's tagline (K4) is the old story's; the script has no title line. Proposed: leave it until the owner writes
    one (it is not ours to write).
+2. A UI scale (L4): §17.1 asks the dev's text to follow it, but there is no such setting. Proposed: a Settings › Game
+   "Text size" (100 / 115 / 130 %) as one root token every slice reads, after the beta.
+
+## Decisions made here (no owner needed)
+- Pages: `Pages n / 6` until page 7 prints, then `7 / 7` (page 7 is the seventh of seven, not a bonus page).
+- The beta's Today card: a task, then the duty, then the day's TODO; at night the TODO or no card; no old missions or
+  pin; no TODO once the dev knows (the board says it then).
+- The duty board is full screen on a phone only; the desktop keeps the centred sheet over the world (§17.4's cork).
+- On a phone in touch mode the mini map steps aside while the caption, the bed's plate or the call ring is up.
+- The book's map on a phone: bigger labels, not tap-to-name (a found node already opens its page on a tap).
+- The Shelved folder's name in quotes; the title's test number stays bottom right with the scenes lifted.
+- The endings' order: the special screens under the effects; one slip look, the run's patch slip's.
 
 ## Meets other lanes
 - **15a (story rules):** the Missions tab (L2) and the page overlay's old notes (L3) are the old story's; pages 1–2 are
-  "in your pocket at the start" (§10.5) but `run.pages` starts empty, so the HUD reads `Pages 0 / 6` on day 1.
-- **14 (smoke, e2e):** none of the HUD's new rules needs a smoke change.
+  "in your pocket at the start" (§10.5) but `run.pages` starts empty, so the HUD reads `Pages 0 / 6` on day 1. The
+  board's foot lines (Left 4). `GameUi.beta` reads `story.lift.door` and `story.name` for page 7, and `devNote` /
+  `nextTodo` for the TODO: if 15a moves those, `Game.ts`'s one line that sets `ui.beta` follows.
+- **15c (render, third person):** the `freeze` screen's overlap is theirs. The z order moved: `--z-toast` 14, `--z-dev`
+  15, `--z-ending-screens` 16, `--z-endfx` 17; `reviewLayout.test.ts` checks the order has no ties, so a layer added
+  between 14 and 18 needs a place of its own.
+- **14 (smoke, e2e):** `scripts/ui-shots.mjs` no longer hangs on a screen that never answers (25 s a shot, then a
+  fresh tab). The gallery has a new screen, `end-title`. None of the HUD's new rules needs a smoke change. A smoke that reads the Today card in a beta
+  run sees `TODO · day n` (or no card at night), never a mission; the pages chip reads `n / 6`.
 
 ## Deviations
-(Filled in as they happen.)
+1. The patch slip's tags are uppercase at 0.85em, not small caps: the mono face has none, so Chrome drew synthesized
+   ones at about 8 px (6 on a phone).
+2. One script line changed (the Shelved keepsake's name, row marked "changed by review-ui"): the backticks were the
+   script's markdown, shown as text in the game.
+3. Night 7's talk is no longer a `dev-screen` (the terminal look): it is the board's (`night-talk-box`, `-card`,
+   `duty-button`). Its words and keys are as before.
+4. The gallery's day toast uses s10's `NAME_LEARNED` in place of the old cage toast, and its dusk and night are day 6's
+   (were day 16's, past the beta's seven days).
+5. The board's log slip in an ending lost its pink pin and its tilt (one look, the receipt's). `--z-toast` and `--z-dev`
+   are one lower (14, 15): integers leave no room between the caption (16) and the scene (18) for two layers.
