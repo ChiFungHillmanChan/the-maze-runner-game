@@ -101,3 +101,11 @@ test("the book's map: the web fills the journal's pane; on a phone its labels ar
   expect(rule('.menu-endings .endings-title', COMPACT).display).toBe('none');
   expect(rule('.menu-endings .book-map', COMPACT)['max-height']).toBe('calc(100 * var(--vh) - 150px - var(--safe-top) - var(--safe-bottom))');
 });
+
+test("the title: the scenes' row stands clear of the test's number below it; a phone's reinstalled title keeps its menu in view; the folder beside the name", () => {
+  expect(rule('.menu-title:has(.title-test:not([hidden])) .title-scenes')['margin-bottom']).toBe('22px');
+  expect(rule('.menu-title:has(.title-test:not([hidden])) .title-scenes', COMPACT)['margin-bottom']).toBe('16px');
+  expect(rule('.menu-title:has(.title-reinstalled:not([hidden])) .menu-tag', COMPACT).display).toBe('none');
+  const folder = rule('.title-folder');
+  expect([folder.left, folder.right]).toEqual(['calc(100% + 0.12em)', 'auto']);
+});

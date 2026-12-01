@@ -663,10 +663,12 @@ html.touch-input .keepsake-closeup-keys {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
 }
 
+/* Beside the name, past its last letter (beta 15b: on the logo's corner it sat on the S). */
 .title-folder {
   position: absolute;
   top: -0.02em;
-  right: 0.1em;
+  left: calc(100% + 0.12em);
+  right: auto;
   width: 0.8em;
   color: #d8b36a;
 }
@@ -696,6 +698,12 @@ html.touch-input .keepsake-closeup-keys {
   color: var(--c-faint);
 }
 
+/* Beta 15b: the scenes' row (the tiles and their names) stands a line up while the test's number shows, which keeps
+   the corner under it, so the number never touches the last tile's name. */
+.menu-title:has(.title-test:not([hidden])) .title-scenes {
+  margin-bottom: 22px;
+}
+
 /* Grass beyond: along the backdrop's foot, over the reel and under its shade (which keeps the column readable). */
 .title-grass {
   position: absolute;
@@ -719,6 +727,16 @@ html.touch-input .keepsake-closeup-keys {
   .title-test {
     bottom: calc(6px + var(--safe-bottom));
     font-size: 11px;
+  }
+
+  .menu-title:has(.title-test:not([hidden])) .title-scenes {
+    margin-bottom: 16px;
+  }
+
+  /* Beta 15b: a phone has no line to spare: while "reinstalled" stands under the logo the tagline steps out, so the
+     menu's last entry stays above the foot. */
+  .menu-title:has(.title-reinstalled:not([hidden])) .menu-tag {
+    display: none;
   }
 
   .title-reinstalled {
