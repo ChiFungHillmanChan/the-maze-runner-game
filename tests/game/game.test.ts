@@ -2794,6 +2794,42 @@ describe('third person', () => {
     }
   });
 
+  /** Your body's idle, walk and jog weights in its pose (the figure's own actions): an action's effective weight while it runs. */
+  const gaitWeights = (g: Game): { idle: number; walk: number; jog: number } => {
+    const acts = (g.you as unknown as { built: { actions: Record<'idle' | 'walk' | 'jog', THREE.AnimationAction> } }).built.actions;
+    const of = (a: THREE.AnimationAction): number => (a.isRunning() ? a.getEffectiveWeight() : 0);
+    return { idle: of(acts.idle), walk: of(acts.walk), jog: of(acts.jog) };
+  };
+
+  test('the opening in third person: from the trailer\'s end through the hand-back to the arrival\'s first steps you stand, idle\'s weight 1, never a jog (M2)', { timeout: 20_000 }, async () => {
+    fakes.story.make = fakes.story.real; // the story as in real play: the trailer, then the arrival
+    for (const hz of [60, 120, 144]) {
+      const { r, g } = await thirdRun();
+      const host = g as unknown as { showScene(): void; hideScene(): void; handBackFade(): void };
+      for (const m of ['showScene', 'hideScene', 'handBackFade'] as const) vi.spyOn(host, m).mockImplementation(() => {}); // the overlay (DOM) aside
+      r.control.pause = 'focus';
+      r.tick(0);
+      r.tick();
+      r.control.pause = null;
+      r.tick();
+      expect(g.cutscene.playingId).toBe('trailer');
+      const seen: { id: string | null; t: number; shown: boolean; w: { idle: number; walk: number; jog: number }; x: number; z: number }[] = [];
+      for (let n = 0; n < 60 * hz && !(g.cutscene.playingId === 'arrival' && g.cutscene.sceneTime()! > 2.4); n++) {
+        r.tick(1000 / hz);
+        const root = g.you.children.find((o) => o !== g.you.faces.mesh)!;
+        seen.push({ id: g.cutscene.playingId, t: g.cutscene.sceneTime() ?? -1, shown: bodyShown(g), w: gaitWeights(g), x: root.position.x, z: root.position.z });
+      }
+      const into = seen.findIndex((s) => s.id === 'arrival');
+      expect(into, `${hz} Hz`).toBeGreaterThan(0);
+      // The seam: the trailer's last half second, every frame between, and the arrival's first 2.4 s, where you stand in the car.
+      const seam = seen.slice(Math.max(0, seen.findLastIndex((s) => s.id === 'trailer') - hz / 2));
+      expect(seam.length, `${hz} Hz`).toBeGreaterThan(2.4 * hz);
+      for (const [i, s] of seam.entries()) if (s.shown) expect(s.w, `${hz} Hz, seam frame ${i} (${s.id} ${s.t.toFixed(3)})`).toEqual({ idle: 1, walk: 0, jog: 0 });
+      expect(seam.filter((s) => s.shown).length, `${hz} Hz`).toBeGreaterThan(2 * hz);
+      g.stop();
+    }
+  });
+
   test('the trailer films its own third camera as it is, with you shown on the car floor', async () => {
     const { r, g, cams, hands } = await openRun();
     r.tick(0);
