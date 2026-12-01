@@ -22,8 +22,14 @@ export const PATH_OUT = 0.8;
 export const EDGE_BAND = 1;
 /** A plot's dirt runs this far past its footprint: whole over the footprint, ragged beyond it. */
 const PLOT_OUT = PATH_OUT + EDGE_BAND;
-/** The fire's ring of trodden earth: as far as the yard's mask grows no grass round it (baseMask's FIRE_CLEAR). */
-export const FIRE_RING = FIRE_CLEAR;
+/**
+ * The fire's ring of trodden earth runs this far past where the yard's mask grows no grass round it (baseMask's
+ * FIRE_CLEAR): the first blades stand up to a texel's diagonal further out (0.88 m), where their texel no longer reaches
+ * that circle, and without it a ring of bare ground showed between the dirt and the grass, as it did along the paths.
+ */
+export const FIRE_OUT = 0.9;
+/** The fire's ring: whole to EDGE_BAND short of this, ragged from there out, under the first blades. */
+export const FIRE_RING = FIRE_CLEAR + FIRE_OUT;
 /** Segments in each quarter turn of a plot's corner. */
 const CORNER_SEGS = 8;
 /** Just over the ground, as today's paths lie. */

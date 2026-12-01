@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { LOOK_DEVICE } from '../../../src/dev/look';
 import {
-  EARTH_GRAIN, EARTH_SHADE, EARTH_SHARE, EDGE_GRAIN, GROUND_KEY, earthShare, yardGround, type GroundUniforms,
+  EARTH_CUT, EARTH_GRAIN, EARTH_SHADE, EARTH_SHARE, EDGE_GRAIN, GROUND_KEY, earthShare, yardGround, type GroundUniforms,
 } from '../../../src/render/base/ground';
-import { TROD_CUT, WORN_CUT } from '../../../src/render/base/pure/grassField';
-import { WORN_MOST } from '../../../src/render/base/pure/wear';
+import { WORN_CUT } from '../../../src/render/base/pure/grassField';
+import { BARE_WEAR, VERGE_WEAR, WORN_MOST } from '../../../src/render/base/pure/wear';
 import { treadPath, troddenMask } from '../../../src/render/base/trodden';
 import { MASK_SPAN } from '../../../src/render/gfx/paint/baseMask';
 import { GROUND_SETS } from '../../../src/render/gfx/paint/groundSets';
@@ -52,7 +52,7 @@ test("it reads the session's trodden mask, the grass's own, and shows the wear a
   expect(LOW.textures).toBe('low');
 });
 
-test('the shader: the mask where the blades read it, one fetch at the top level and only while the wear shows, cut as the blades cut it', () => {
+test('the shader: the mask where the blades read it, one fetch and only while the wear shows, the earth from where the blades start to wear', () => {
   const s = shadersOf(plane());
   expect(s.uniforms.uTrod).toBeDefined();
   expect(s.uniforms.uWear).toBeDefined();
@@ -67,9 +67,9 @@ test('the shader: the mask where the blades read it, one fetch at the top level 
   expect(wear).toBeGreaterThan(f.indexOf('#include <map_fragment>'));
   expect(fetch).toBeGreaterThan(wear);
   expect(fetch).toBeLessThan(f.indexOf('#include <color_fragment>'));
-  expect(f).toContain('float yWorn = smoothstep(WORN_CUT0, WORN_CUT1, textureLod(uTrod, vYardUv, 0.0).r + EDGE_GRAIN * (1.0 - yGrain));');
+  expect(f).toContain('float yWorn = smoothstep(EARTH_CUT0, EARTH_CUT1, textureLod(uTrod, vYardUv, 0.0).r + EDGE_GRAIN * (1.0 - yGrain));');
   expect(f).toContain('diffuseColor.rgb = mix(diffuseColor.rgb, EARTH * mix(1.0, yGrain, EARTH_GRAIN), EARTH_SHARE * yWorn);');
-  for (const [name, value] of [['WORN_CUT0', WORN_CUT[0]], ['WORN_CUT1', WORN_CUT[1]], ['EARTH_SHARE', EARTH_SHARE], ['EARTH_GRAIN', EARTH_GRAIN], ['EDGE_GRAIN', EDGE_GRAIN]] as const) {
+  for (const [name, value] of [['EARTH_CUT0', EARTH_CUT[0]], ['EARTH_CUT1', EARTH_CUT[1]], ['EARTH_SHARE', EARTH_SHARE], ['EARTH_GRAIN', EARTH_GRAIN], ['EDGE_GRAIN', EDGE_GRAIN]] as const) {
     expect(f, name).toContain(`const float ${name} = ${value};`);
   }
 });
@@ -86,25 +86,39 @@ test("the earth is the dirt's own colour, shaded: of the paths' family, darker t
   expect(f).toContain(`const float GRASS_GREEN = ${+green.g.toFixed(6)};`);
 });
 
-test('earthShare: none on ground the mask says nothing of, whatever the texel; most of it where worn through; the dark texels first at the edge', () => {
+test('earthShare: none on ground the mask says nothing of, whatever the texel; whole on bare ground and under the trail; about half where the people have worn it through', () => {
+  // The earth starts where the blades start to wear, and is whole a little under bare ground's share.
+  expect(EARTH_CUT[0]).toBe(WORN_CUT[0]);
+  expect(EARTH_CUT[1]).toBe(0.56);
+  expect(EARTH_CUT[1]).toBeLessThan(BARE_WEAR);
+  expect(EARTH_CUT[1]).toBeGreaterThan(BARE_WEAR - 0.1);
   // Unworn ground never shows earth, however dark its grass texel: the edge's grain is under the cut's foot.
-  expect(EDGE_GRAIN).toBeLessThan(WORN_CUT[0]);
+  expect(EDGE_GRAIN).toBeLessThan(EARTH_CUT[0]);
   for (const grain of [0, 0.3, 1, 1.6, 2.5]) expect(earthShare(0, grain), `grain ${grain}`).toBe(0);
-  // Worn through (the people's wear at its most) and under the trail: the ground is earth, with some grass left in it.
+  // Bare ground and the trail's prints: earth, with some green left in it.
   expect(EARTH_SHARE).toBeGreaterThan(0.5); expect(EARTH_SHARE).toBeLessThan(1);
-  for (const sampled of [WORN_MOST, TROD_CUT[0], 1]) {
-    expect(earthShare(sampled, 1), `at ${sampled}`).toBeCloseTo(EARTH_SHARE, 12);
-    expect(earthShare(sampled, 0.5), `at ${sampled}, a dark texel`).toBeCloseTo(EARTH_SHARE, 12);
+  for (const sampled of [BARE_WEAR, 1]) {
+    for (const grain of [0.5, 1, 1.3]) expect(earthShare(sampled, grain), `at ${sampled}, grain ${grain}`).toBeCloseTo(EARTH_SHARE, 12);
   }
-  expect(earthShare(WORN_MOST, 1.5), 'a light texel in worn-through ground keeps some green').toBeLessThan(EARTH_SHARE);
-  // At the edge a dark texel is earth before a light one: the line is ragged, by the grass texture's own grain.
-  const edge = (WORN_CUT[0] + WORN_CUT[1]) / 2;
-  expect(earthShare(edge, 0.5)).toBeGreaterThan(earthShare(edge, 1));
-  expect(earthShare(edge, 1)).toBeGreaterThan(earthShare(edge, 1.5));
+  // Where the people have worn the grass through (their most), the ground is between: dulled toward earth, not a floor of it.
+  const worn = earthShare(Math.round(255 * WORN_MOST) / 255, 1);
+  expect(worn).toBeGreaterThan(0.35 * EARTH_SHARE);
+  expect(worn).toBeLessThan(0.65 * EARTH_SHARE);
+  // The edge of bare ground, where the first blades stand: more earth than not; and in the verge's texel a little.
+  const edge = earthShare((BARE_WEAR + VERGE_WEAR) / 2, 1), verge = earthShare(VERGE_WEAR, 1);
+  expect(edge).toBeGreaterThan(worn);
+  expect(edge).toBeGreaterThan(0.5 * EARTH_SHARE);
+  expect(verge).toBeGreaterThan(0);
+  expect(verge).toBeLessThan(0.15 * EARTH_SHARE);
+  // A dark texel is earth before a light one: the line is ragged, by the grass texture's own grain.
+  const mid = (EARTH_CUT[0] + EARTH_CUT[1]) / 2;
+  expect(earthShare(mid, 0.5)).toBeGreaterThan(earthShare(mid, 1));
+  expect(earthShare(mid, 1)).toBeGreaterThan(earthShare(mid, 1.5));
+  expect(earthShare(mid, 1)).toBeCloseTo(EARTH_SHARE / 2, 12);
   // It rises with the wear, never falls.
   let last = 0;
-  for (let s = 0; s <= 1.0001; s += 0.01) {
-    const e = earthShare(s, 1);
+  for (let v = 0; v <= 1.0001; v += 0.01) {
+    const e = earthShare(v, 1);
     expect(e).toBeGreaterThanOrEqual(last);
     last = e;
   }

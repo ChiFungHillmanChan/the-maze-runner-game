@@ -1,20 +1,28 @@
 import { describe, expect, test, vi } from 'vitest';
+import { BASE_PROPS, footprint } from '../../../src/core/baseLayout';
 import { CAST } from '../../../src/people/cast';
 import { stopsFor } from '../../../src/people/routine';
 import { routeBetween } from '../../../src/people/walkGraph';
 import { jobFor } from '../../../src/people/work';
 import { TROD_CUT, WORN_CUT, troddenShare, wornShare } from '../../../src/render/base/pure/grassField';
 import { TROD_TEXELS, stampTrodden, type TreadPoint } from '../../../src/render/base/pure/trodden';
-import { WAY_MOST, WORN_MOST, footfall, wornBy, yardWays, yardWear, type Way } from '../../../src/render/base/pure/wear';
-import { MASK_SPAN, YARD_HALF, grassShare } from '../../../src/render/gfx/paint/baseMask';
+import {
+  BARE_WEAR, VERGE_WEAR, WAY_MOST, WORN_MOST, bareGround, footfall, groundWear, wornBy, yardWays, yardWear, type Way,
+} from '../../../src/render/base/pure/wear';
+import { FIRE_CLEAR, MASK_SPAN, YARD_HALF, grassGrows, grassShare } from '../../../src/render/gfx/paint/baseMask';
 
 // The yard's own wear (render/base/pure/wear): the trodden mask's base, read from where the people walk and stand. That it
-// follows them, that it is a footpath's worth and not a lawn's, that it stays under the guide trail's cut, and that the
-// session's mask starts every stamp of the trail's from it (render/base/trodden's wearYard).
+// follows them, that it is a footpath's worth and not a lawn's, that it stays under the guide trail's cut; the bare
+// ground and its verge laid over it (bareGround); and that the session's mask starts every stamp of the trail's from
+// the two together (groundWear, render/base/trodden's wearYard).
 
 const N = TROD_TEXELS, TEXEL = MASK_SPAN / N;
 const wear = new Uint8Array(N * N);
 yardWear(wear);
+/** The bare ground and its verge alone, and the session's base: the two together. */
+const bare = new Uint8Array(N * N), ground = new Uint8Array(N * N);
+bareGround(bare);
+groundWear(ground);
 
 /** What the GPU reads of `bytes` at (x, z): LinearFilter with ClampToEdge on the R8 bytes / 255 (trodden.test's). */
 function sample(bytes: Uint8Array, x: number, z: number): number {
@@ -179,6 +187,105 @@ describe('the wear (pure)', () => {
   });
 });
 
+describe('the bare ground and its verge (pure)', () => {
+  const BARE = Math.round(255 * BARE_WEAR), VERGE = Math.round(255 * VERGE_WEAR);
+  const centre = (i: number): number => (i + 0.5) * TEXEL - MASK_SPAN / 2;
+  const grows = (i: number, j: number): boolean => grassGrows(centre(i), centre(j)); // none outside the yard
+
+  test('the shares: bare ground is whole earth to its edge and no blade is pressed where one first can stand; the verge is a little wear', () => {
+    expect([BARE_WEAR, VERGE_WEAR]).toEqual([0.6, 0.2]);
+    // Along a straight edge the mask reads half and half where the bare texel ends and a blade may first stand.
+    const edge = (BARE + VERGE) / 2 / 255;
+    expect(wornShare(edge)).toBe(1); // worn whole there: half height, thinned
+    expect(troddenShare(edge)).toBeLessThan(0.01); // and not lying down, as the trail's path does
+    // In the middle of the verge's texel the grass is a little worn; half a texel on it is not.
+    expect(wornShare(VERGE / 255)).toBeGreaterThan(0.15);
+    expect(wornShare(VERGE / 255)).toBeLessThan(0.5);
+    expect(wornShare(VERGE / 255 / 2)).toBe(0);
+    // Bare ground is over anything the people wear, so their ways do not show on a path or a plot.
+    expect(BARE_WEAR).toBeGreaterThan(WORN_MOST);
+  });
+
+  test('whole wherever no grass grows in the yard, the verge in every grass texel that touches such a one, nothing else and nothing outside', () => {
+    let bares = 0, verges = 0, grass = 0;
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) {
+        const inYard = Math.abs(centre(i)) < YARD_HALF && Math.abs(centre(j)) < YARD_HALF, v = bare[j * N + i];
+        if (!inYard) { expect(v, `outside at ${i}, ${j}`).toBe(0); continue; }
+        if (!grows(i, j)) { expect(v, `bare at ${i}, ${j}`).toBe(BARE); bares++; continue; }
+        grass++;
+        let touches = false;
+        for (let b = j - 1; b <= j + 1; b++) for (let a = i - 1; a <= i + 1; a++) {
+          if (Math.abs(centre(a)) < YARD_HALF && Math.abs(centre(b)) < YARD_HALF && !grows(a, b)) touches = true;
+        }
+        expect(v, `grass at ${i}, ${j}`).toBe(touches ? VERGE : 0);
+        if (touches) verges++;
+      }
+    }
+    expect(bares).toBeGreaterThan(8000);
+    // The verge is the grass's rim: between a tenth and a quarter of its texels, a strip a texel wide round everything.
+    expect(verges / grass).toBeGreaterThan(0.1);
+    expect(verges / grass).toBeLessThan(0.25);
+  });
+
+  test('the same grid as the grass\'s mask: a texel is bare here exactly where no blade may stand, at the fire, a house, a path and a wall', () => {
+    const at = (x: number, z: number): number => bare[Math.floor((z + MASK_SPAN / 2) / TEXEL) * N + Math.floor((x + MASK_SPAN / 2) / TEXEL)];
+    const fire = BASE_PROPS.find((p) => p.kind === 'campfire')!, hut = footprint(BASE_PROPS.find((p) => p.kind === 'hut')!);
+    for (let a = 0; a < 16; a++) {
+      const t = (a / 16) * Math.PI * 2;
+      for (const r of [0, 2, FIRE_CLEAR - 0.01]) expect(at(fire.x + r * Math.cos(t), fire.z + r * Math.sin(t))).toBe(BARE);
+    }
+    // Against a hut's wall, all round it; and on the cross paths; and against the base's wall.
+    for (let x = hut.minX; x <= hut.maxX; x += 0.3) for (const z of [hut.minZ - 0.1, hut.maxZ + 0.1]) expect(at(x, z), `hut at ${x}, ${z}`).toBe(BARE);
+    for (const [x, z] of [[0, 30], [0, -30], [30, 0], [-30, 0], [YARD_HALF - 0.2, 33], [-33, -(YARD_HALF - 0.2)]]) expect(at(x, z), `${x}, ${z}`).toBe(BARE);
+    // Open grass far from anything is neither.
+    for (const [x, z] of [[-55, 55], [55, 60], [60, 30]]) expect(at(x, z), `${x}, ${z}`).toBe(0);
+  });
+
+  test('across an edge the mask falls from whole to none in a texel and a half: earth to the edge, worn grass for half a metre, then the yard\'s own', () => {
+    // West of the north-south cross path, where nothing else is near: find the last bare texel of a row and walk out from it.
+    for (const z of [30.3, 41.7, -33.1]) {
+      const j = Math.floor((z + MASK_SPAN / 2) / TEXEL);
+      let i = Math.floor((0 + MASK_SPAN / 2) / TEXEL);
+      while (!grows(i - 1, j)) i--; // texel i is the path's last bare one this side
+      // A straight run of the edge: the rows either side change at the same texel.
+      if (grows(i, j - 1) || grows(i, j + 1) || !grows(i - 1, j - 1) || !grows(i - 1, j + 1)) continue;
+      const x0 = centre(i), zc = centre(j);
+      const m = (d: number): number => sample(bare, x0 - d, zc); // d metres out from the bare texel's middle
+      expect(m(0)).toBeCloseTo(BARE / 255, 6);
+      expect(m(TEXEL / 2)).toBeCloseTo((BARE + VERGE) / 2 / 255, 6); // the edge: where a blade may first stand
+      expect(m(TEXEL)).toBeCloseTo(VERGE / 255, 6);
+      expect(m(2 * TEXEL)).toBe(0);
+      let last = 1;
+      for (let d = 0; d <= 2 * TEXEL; d += 0.05) {
+        expect(m(d)).toBeLessThanOrEqual(last + 1e-9);
+        last = m(d);
+      }
+      // The blades: worn whole at the edge, a little half a metre on, the yard's own from 0.95 m.
+      expect(wornShare(m(TEXEL / 2))).toBe(1);
+      expect(wornShare(m(TEXEL / 2 + 0.5))).toBeGreaterThan(0);
+      expect(wornShare(m(TEXEL / 2 + 0.5))).toBeLessThan(0.3);
+      expect(wornShare(m(TEXEL / 2 + 0.65))).toBe(0);
+    }
+  });
+
+  test('laid over what is there, the most of the two: groundWear is the people\'s wear and the bare ground, and bare ground is never less', () => {
+    for (let k = 0; k < ground.length; k++) {
+      if (ground[k] !== Math.max(wear[k], bare[k])) throw new Error(`texel ${k}: ${ground[k]}, not the most of ${wear[k]} and ${bare[k]}`);
+    }
+    const over = new Uint8Array(N * N).fill(230);
+    bareGround(over);
+    expect(over.every((v) => v === 230)).toBe(true);
+    const again = new Uint8Array(N * N);
+    groundWear(again);
+    expect(again).toEqual(ground);
+    // The people's ways still read in the grass: where they stand to eat the base holds their wear, over the verge's.
+    let peoples = 0;
+    for (let k = 0; k < ground.length; k++) if (wear[k] > bare[k]) peoples++;
+    expect(peoples).toBeGreaterThan(500);
+  });
+});
+
 describe('the session\'s mask starts from it (render/base/trodden wearYard)', () => {
   const fresh = async (): Promise<typeof import('../../../src/render/base/trodden')> => {
     vi.resetModules();
@@ -186,13 +293,13 @@ describe('the session\'s mask starts from it (render/base/trodden wearYard)', ()
   };
   const prints: TreadPoint[] = [{ x: 0, z: 30 }, { x: 0.7, z: 30 }, { x: 1.4, z: 30 }];
 
-  test('laid once a session: the mask is the wear, sent up once; a second base finds it laid', async () => {
+  test('laid once a session: the mask is the ground\'s wear (the people\'s, the bare ground and its verge), sent up once; a second base finds it laid', async () => {
     const { troddenMask, wearYard } = await fresh();
     const tex = troddenMask(), data = tex.image.data as Uint8Array;
     expect(data.every((v) => v === 0)).toBe(true);
     const v0 = tex.version;
     wearYard();
-    expect(data).toEqual(wear);
+    expect(data).toEqual(ground);
     expect(tex.version).toBe(v0 + 1);
     wearYard();
     wearYard();
@@ -207,13 +314,13 @@ describe('the session\'s mask starts from it (render/base/trodden wearYard)', ()
     expect(treadPath(prints, 0)).toBe(false); // nothing trodden yet: the wear is what is shown, nothing to send
     expect(treadPath(prints, 3)).toBe(true);
     const want = new Uint8Array(N * N);
-    stampTrodden(want, prints, 3, wear);
+    stampTrodden(want, prints, 3, ground);
     expect(data).toEqual(want);
-    expect(data).not.toEqual(wear);
+    expect(data).not.toEqual(ground);
     // The trail reads over the wear: whole at its prints, wherever they fall.
     for (const p of prints) expect(troddenShare(sample(data, p.x, p.z))).toBe(1);
     expect(treadPath(prints, 0)).toBe(true); // hidden: back to the wear, once
-    expect(data).toEqual(wear);
+    expect(data).toEqual(ground);
     expect(treadPath(prints, 0)).toBe(false);
     expect(tex.version).toBe(v0 + 2);
   });
@@ -224,10 +331,10 @@ describe('the session\'s mask starts from it (render/base/trodden wearYard)', ()
     expect(treadPath(prints, 3)).toBe(true);
     wearYard();
     const want = new Uint8Array(N * N);
-    stampTrodden(want, prints, 3, wear);
+    stampTrodden(want, prints, 3, ground);
     expect(data).toEqual(want);
     expect(treadPath(prints, 3)).toBe(false); // the same texels: the next re-lay sends nothing
     expect(treadPath(prints, 0)).toBe(true);
-    expect(data).toEqual(wear);
+    expect(data).toEqual(ground);
   });
 });

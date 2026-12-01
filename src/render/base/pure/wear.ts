@@ -3,7 +3,7 @@ import { ownPace, walkSeconds } from '../../../people/gait';
 import { stopsFor } from '../../../people/routine';
 import { routeBetween } from '../../../people/walkGraph';
 import { jobFor, layOut } from '../../../people/work';
-import { MASK_SPAN, YARD_HALF } from '../../gfx/paint/baseMask';
+import { MASK_SPAN, YARD_HALF, grassGrows } from '../../gfx/paint/baseMask';
 import { TROD_TEXELS } from './trodden';
 
 // The yard's own wear: where the people's feet fall, day after day. Everyone's day is a list of stops (people/routine)
@@ -15,7 +15,10 @@ import { TROD_TEXELS } from './trodden';
 // line and so is a way a dozen take; a way one or two take shows nothing: grass grows back. The mask's bytes are that,
 // held under the guide trail's cut (WORN_MOST), so the trail's pressed path always reads over it. It is read from the
 // people's own days at the base's build, not painted into a texture set: a change to anyone's day moves the wear, with
-// no cache to turn over. Pure: no three.js, no DOM, no clock, no Math.random. It allocates, so it runs once, at a build.
+// no cache to turn over. Over it lies the ground that grows no grass at all, and its verge (bareGround): the paths and
+// plots, the fire's ring, the foot of every building, trunk and wall, read from the grass's own share, so the yard's
+// plane shows earth there and the last half metre of grass thins toward it. The two together are the base the session's
+// mask keeps (groundWear). Pure: no three.js, no DOM, no clock, no Math.random. It allocates, so it runs once, at a build.
 
 interface Pt {
   readonly x: number;
@@ -59,6 +62,19 @@ const WORN_AT = 3;
  * of the two wherever it runs; and over the worn cut's top (WORN_CUT[1]), so a way worn through reads as one.
  */
 export const WORN_MOST = 0.36;
+
+/**
+ * Bare ground's share in the mask, where the yard grows no grass at all (the paths, the plots, the fire's ring, a
+ * building's foot, a trunk's, the walls'): earth, whole (over WORN_CUT[1] out to its texels' edges). No blade stands on
+ * it to be pressed, so it may pass the trail's cut; with VERGE_WEAR it is at that cut where a blade first can stand.
+ */
+export const BARE_WEAR = 0.6;
+/**
+ * The verge: the wear of grass whose texel touches bare ground, side or corner. The mask's own filtering runs it from
+ * the bare ground's share down to none over a texel and a half, so the last half metre of grass shortens and thins
+ * toward the earth and the earth shows through it, and no edge of the yard's grass is a ruled line on a lawn.
+ */
+export const VERGE_WEAR = 0.2;
 
 /** A texel's side, in metres. */
 const TEXEL = MASK_SPAN / TROD_TEXELS;
@@ -172,4 +188,41 @@ export function wornBy(passes: number): number {
 export function yardWear(out: Uint8Array, ways: readonly Way[] = yardWays()): void {
   const passes = footfall(ways);
   for (let k = 0; k < out.length; k++) out[k] = Math.round(255 * WORN_MOST * wornBy(passes[k]));
+}
+
+/**
+ * Lays the yard's bare ground and its verge over what `out` holds (the most of the two, texel by texel): BARE_WEAR in
+ * every texel of the yard square where no grass grows at its middle (grassGrows), which is where `basemask` is painted
+ * none (the two masks share a grid, so a texel is bare here exactly where no blade may stand: grassField's grownShare),
+ * and VERGE_WEAR in every other texel of the yard that touches one. Nothing outside the yard.
+ */
+export function bareGround(out: Uint8Array): void {
+  const n = TROD_TEXELS, half = MASK_SPAN / 2, lo = Math.ceil((half - YARD_HALF) / TEXEL - 1e-9), hi = n - lo;
+  const bare = new Uint8Array(n * n);
+  for (let j = lo; j < hi; j++) {
+    for (let i = lo; i < hi; i++) if (!grassGrows((i + 0.5) * TEXEL - half, (j + 0.5) * TEXEL - half)) bare[j * n + i] = 1;
+  }
+  const whole = Math.round(255 * BARE_WEAR), verge = Math.round(255 * VERGE_WEAR);
+  for (let j = lo; j < hi; j++) {
+    for (let i = lo; i < hi; i++) {
+      const k = j * n + i;
+      let most = whole;
+      if (bare[k] === 0) {
+        most = 0;
+        for (let b = Math.max(lo, j - 1); b <= Math.min(hi - 1, j + 1) && most === 0; b++) {
+          for (let a = Math.max(lo, i - 1); a <= Math.min(hi - 1, i + 1); a++) if (bare[b * n + a] === 1) { most = verge; break; }
+        }
+      }
+      if (most > out[k]) out[k] = most;
+    }
+  }
+}
+
+/**
+ * The yard's ground as the trodden mask's bytes: the people's own wear (yardWear) and, over it, the bare ground and its
+ * verge (bareGround). The base every stamp of the trail's starts from (pure/trodden's stampTrodden).
+ */
+export function groundWear(out: Uint8Array): void {
+  yardWear(out);
+  bareGround(out);
 }

@@ -4,16 +4,17 @@ import { MASK_SPAN } from '../gfx/paint/baseMask';
 import { GROUND_SETS } from '../gfx/paint/groundSets';
 import { PAINT_FLAT } from '../gfx/painters';
 import type { GraphicsValues } from '../gfx/settings';
-import { WORN_CUT, wornShare } from './pure/grassField';
+import { WORN_CUT } from './pure/grassField';
 import { troddenMask } from './trodden';
 
 // The yard's ground under its grass: the plane's own material (render/maze lays the plane). It is the yard's grass
-// texture as it was, and where the ground is worn (the session's trodden mask, render/base/trodden: the people's ways
-// and the guide trail's path) the earth shows through it, in the dirt's own colour, so short thin grass stands on trodden
-// earth and not on a lawn. The mask is read where the blades read it (grassField's maskUv) and cut as they cut it
-// (wornShare), so ground and grass wear together; the edge is broken by the grass texture's own light and dark, which
-// costs no read. One fetch more a fragment, and none at Texture quality Low (`uWear`): a uniform, so the plane keeps the
-// one program whatever the settings.
+// texture as it was, and where the ground is worn or bare (the session's trodden mask, render/base/trodden: the people's
+// ways, the ground that grows no grass, and the guide trail's path) the earth shows through it, in the dirt's own
+// colour, so short thin grass stands on trodden earth and not on a lawn, and no strip of lawn lies between a wall and
+// the first blades. The mask is read where the blades read it (grassField's maskUv) and the earth starts where their
+// wear starts (EARTH_CUT), so ground and grass wear together; the edge is broken by the grass texture's own light and
+// dark, which costs no read. One fetch more a fragment, and none at Texture quality Low (`uWear`): a uniform, so the
+// plane keeps the one program whatever the settings.
 
 /** The yard ground's program key: its own, as it is patched. */
 export const GROUND_KEY = 'yardGround';
@@ -26,6 +27,14 @@ export interface GroundUniforms {
   readonly uWear: { value: number };
 }
 
+/**
+ * The mask's share the earth shows from, and the share it is whole from. It starts where the blades start to wear
+ * (WORN_CUT[0]) and is whole only on bare ground and under the trail's prints: a little under pure/wear's BARE_WEAR
+ * (0.6; a test holds the two together). Ground the people have worn through lies between (WORN_MOST): about half of
+ * its most, so where a dozen eat and along their footpaths the ground is dulled toward earth under short thin grass,
+ * and not a floor of it.
+ */
+export const EARTH_CUT = [WORN_CUT[0], 0.56] as const;
 /** The earth's colour as a share of the dirt's own (GROUND_SETS.dirt's flat): damp and shaded between the grass's roots. */
 export const EARTH_SHADE = 0.82;
 /** How much of worn-through ground is earth: the rest is the grass that still grows there. */
@@ -43,7 +52,8 @@ export const EDGE_GRAIN = 0.1;
  * times the texture's mean green (0 for black, about 1): the shader's own steps, for the tests.
  */
 export function earthShare(sampled: number, grain: number): number {
-  return EARTH_SHARE * wornShare(sampled + EDGE_GRAIN * (1 - grain));
+  const t = Math.min(1, Math.max(0, (sampled + EDGE_GRAIN * (1 - grain) - EARTH_CUT[0]) / (EARTH_CUT[1] - EARTH_CUT[0])));
+  return EARTH_SHARE * t * t * (3 - 2 * t);
 }
 
 /** A number as a GLSL float. */
@@ -66,8 +76,8 @@ const FRAGMENT_HEAD = /* glsl */ `
 uniform sampler2D uTrod;
 uniform float uWear;
 varying vec2 vYardUv;
-const float WORN_CUT0 = ${f(WORN_CUT[0])};
-const float WORN_CUT1 = ${f(WORN_CUT[1])};
+const float EARTH_CUT0 = ${f(EARTH_CUT[0])};
+const float EARTH_CUT1 = ${f(EARTH_CUT[1])};
 const float EARTH_SHARE = ${f(EARTH_SHARE)};
 const float EARTH_GRAIN = ${f(EARTH_GRAIN)};
 const float EDGE_GRAIN = ${f(EDGE_GRAIN)};
@@ -81,8 +91,8 @@ const FRAGMENT_WEAR = /* glsl */ `
 if (uWear > 0.5) {
   // The grass texel's light and dark, about 1: its grain.
   float yGrain = diffuseColor.g / GRASS_GREEN;
-  // wornShare of the trodden mask here, its dark texels worn first.
-  float yWorn = smoothstep(WORN_CUT0, WORN_CUT1, textureLod(uTrod, vYardUv, 0.0).r + EDGE_GRAIN * (1.0 - yGrain));
+  // How worn the trodden mask says the ground is here, its dark texels first.
+  float yWorn = smoothstep(EARTH_CUT0, EARTH_CUT1, textureLod(uTrod, vYardUv, 0.0).r + EDGE_GRAIN * (1.0 - yGrain));
   diffuseColor.rgb = mix(diffuseColor.rgb, EARTH * mix(1.0, yGrain, EARTH_GRAIN), EARTH_SHARE * yWorn);
 }
 `;
