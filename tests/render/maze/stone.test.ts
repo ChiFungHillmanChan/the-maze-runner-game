@@ -17,7 +17,7 @@ import { LAYOUT_GLSL, fixtureLayout, mazeLayout, wallDistance } from '../../../s
 import { createWorld } from '../../../src/core/world';
 import { stoneTint, type Rgb } from '../../../src/render/maze/pure/shade';
 import {
-  CANYON, ROCK_UV, YARD_MOSS, canyonAware, layoutTexture, mazeMaterials, setCanyonDim, stoneDepthMaterial, stonePatch,
+  CANYON, FAR_RELIEF, ROCK_UV, YARD_MOSS, canyonAware, layoutTexture, mazeMaterials, setCanyonDim, stoneDepthMaterial, stonePatch,
 } from '../../../src/render/maze/stone';
 import { plantGeo, rockGeo } from '../../../src/render/maze/shapes';
 import { skyAt } from '../../../src/render/sky';
@@ -49,6 +49,7 @@ describe('the patch', () => {
     for (const k of keys) expect(k.startsWith('mz:')).toBe(true);
     expect(all().map((m) => m.customProgramCacheKey())).toEqual(keys);
     expect(mazeMaterials(new Surfaces('high', null), lt).wall.customProgramCacheKey()).toBe(M.wall.customProgramCacheKey());
+    // part 7 adds no option, so no program: the wall, riding and floor keys are pinned as they were.
     expect(M.wall.customProgramCacheKey()).toBe('mz:' + JSON.stringify({ tile: 4, weather: 'wall', relief: 0.026 / 4, rough: [0.5, 0.92] }));
     expect(M.riding.customProgramCacheKey()).toBe('mz:' + JSON.stringify({ tile: 4, ride: true, weather: 'wall', relief: 0.026 / 4, rough: [0.5, 0.92] }));
     expect(M.floor.customProgramCacheKey()).toBe('mz:' + JSON.stringify({ tile: 4, weather: 'floor', relief: 0.05 / 4, rough: [0.12, 0.95] }));
@@ -263,10 +264,10 @@ describe('the canyon', () => {
 
   test('the canyon writes into its own objects: no allocation as the sky changes', () => {
     const g = canyonAware(new THREE.Group());
-    const objs = [CANYON.uBounce.value, CANYON.uMist.value, CANYON.uMistColor.value, CANYON.uSheetColor.value, CANYON.uReliefFade.value, CANYON.uMossZone.value];
+    const objs = [CANYON.uBounce.value, CANYON.uMist.value, CANYON.uMistColor.value, CANYON.uSheetColor.value, CANYON.uReliefFade.value, CANYON.uMossZone.value, CANYON.uFarRelief.value];
     tellSky(g, skyAt({ day: 1, phase: 'dusk', t: 10 })); tell(g, LOW); tellSky(g, skyAt({ day: 1, phase: 'day', t: 300 })); tell(g, HIGH);
-    expect([CANYON.uBounce.value, CANYON.uMist.value, CANYON.uMistColor.value, CANYON.uSheetColor.value, CANYON.uReliefFade.value, CANYON.uMossZone.value]).toEqual(objs);
-    for (let i = 0; i < objs.length; i++) expect([CANYON.uBounce.value, CANYON.uMist.value, CANYON.uMistColor.value, CANYON.uSheetColor.value, CANYON.uReliefFade.value, CANYON.uMossZone.value][i]).toBe(objs[i]);
+    expect([CANYON.uBounce.value, CANYON.uMist.value, CANYON.uMistColor.value, CANYON.uSheetColor.value, CANYON.uReliefFade.value, CANYON.uMossZone.value, CANYON.uFarRelief.value]).toEqual(objs);
+    for (let i = 0; i < objs.length; i++) expect([CANYON.uBounce.value, CANYON.uMist.value, CANYON.uMistColor.value, CANYON.uSheetColor.value, CANYON.uReliefFade.value, CANYON.uMossZone.value, CANYON.uFarRelief.value][i]).toBe(objs[i]);
     expect(CANYON.uWallH.value).toBe(CONFIG.WALL_H);
   });
 
@@ -293,6 +294,50 @@ describe('the canyon', () => {
     // The Yard's moss is today's colour, held once, here: maze.ts kept a copy it never read, so no second copy can drift.
     expect(YARD_MOSS).toBe(0x4f6340);
     expect(readFileSync('src/render/maze.ts', 'utf8')).not.toMatch(/\bYARD_MOSS\b/);
+  });
+});
+
+describe('part 7: the far relief', () => {
+  /** Today's moss and water flatten: the far relief goes in before it, so moss and wet stone flatten it too. */
+  const FLATTEN = 'normal = normalize( mix( normal, nonPerturbedNormal, mossAmt * 0.45 + wetAmt * 0.4 ) );';
+
+  test('Detail distance sets the far relief by uniform alone, Low included', () => {
+    const g = canyonAware(new THREE.Group()), text: string[] = [], keys: string[] = [];
+    const at = (v: typeof HIGH) => {
+      tell(g, v); text.push(compiled(M.wall).fragmentShader); keys.push(M.wall.customProgramCacheKey());
+      return CANYON.uFarRelief.value.toArray();
+    };
+    const { gain, ref } = FAR_RELIEF;
+    expect(at(LOW)).toEqual([gain, 3, 8, ref]); // Low has no parallax: the far relief is its only relief, from 3 m
+    expect(at({ ...HIGH, detail: 'medium' })).toEqual([gain, 5, 10, ref]);
+    expect(at(HIGH)).toEqual([gain, 7, 14, ref]);
+    // Low to High in play compiles nothing: the same text and key at every level.
+    expect(new Set(text).size).toBe(1); expect(new Set(keys).size).toBe(1);
+    expect(compiled(M.wall).uniforms.uFarRelief).toBe(CANYON.uFarRelief);
+  });
+
+  test('the far relief takes no sample of its own, on the wall kinds only', () => {
+    for (const m of [M.wall, M.riding, M.piece(0x5a5550), M.staticWall(SECTORS[2].wallColor)]) {
+      const f = compiled(m).fragmentShader;
+      expect(f).toContain('stoneKeepNm( textureGrad( normalMap, pUv, gUx, gUy ) )');
+      // Both of normal_fragment_maps' #ifdef branches (object space, tangent space) are swapped; one is compiled, so one read
+      // runs. Every read of the normal map at pUv keeps its texel, and three's own read is gone (W1).
+      expect(f.match(/normalMap, pUv/g)).toHaveLength(2);
+      expect(f.match(/stoneKeepNm\( textureGrad\( normalMap, pUv, gUx, gUy \) \)/g)).toHaveLength(2);
+      expect(f).not.toContain('texture2D( normalMap, vNormalMapUv )');
+      expect(f).toContain('dFdx( stoneNm.a )'); expect(f).toContain('dFdy( stoneNm.a )');
+      expect(f).toContain('smoothstep( uFarRelief.y, uFarRelief.z,');
+      // Its derivatives run in uniform control flow (no if), and moss and water flatten it after.
+      const from = f.indexOf('// far relief (part 7)'), to = f.indexOf(FLATTEN);
+      expect(from).toBeGreaterThan(0);
+      const block = f.slice(from, to);
+      expect(block.length).toBeGreaterThan(0);
+      expect(block).not.toMatch(/\bif\s*\(/);
+    }
+    for (const m of [M.floor, M.rock, M.stones, M.tuft, M.leaf, M.plant]) {
+      const f = compiled(m).fragmentShader;
+      expect(f, m.customProgramCacheKey()).not.toContain('stoneNm'); expect(f, m.customProgramCacheKey()).not.toContain('uFarRelief');
+    }
   });
 });
 

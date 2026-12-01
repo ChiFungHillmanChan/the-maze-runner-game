@@ -24,6 +24,8 @@ import { CAP_H, CAP_W, PLINTH_H, PLINTH_OUT } from './shapes';
 // - The relief, the canyon's light and the mist follow uniforms alone (Detail distance, the Sky, a scene's dark), so a
 //   setting changed in play never compiles anything. On Low (Detail distance `near`) the relief's loop is skipped by a
 //   uniform branch: the cheap path.
+// - Part 7's far relief needs no Detail-distance compile: it reuses the normal map's one read, bends the normal by its
+//   height's screen slope beyond the parallax, and is Low's only relief.
 // - It composes with fog first (gfx/fogFirst.ts): the fog chunks are never touched; the mist is mixed in linear light just
 //   before `#include <tonemapping_fragment>`, where fog first then mixes the fog.
 // - Static walls and the floor map their stone in world metres (the mockup's WORLD_UV), so courses run on from wall to wall;
@@ -58,11 +60,23 @@ export interface Canyon {
    * at it), z the halvings that refine the hit. The loops' bounds stay 40 and 6, so a change is a uniform, never a compile.
    */
   readonly uReliefSteps: { value: THREE.Vector3 };
+  /**
+   * The far relief (part 7), on the wall kinds: x the gain, y and z the metres its fade-in runs from and to, w the reference
+   * distance (metres) where the gain is x.
+   */
+  readonly uFarRelief: { value: THREE.Vector4 };
   /** The moss of the Yard (0), then of each zone (zone + 1), as the layout map's zone byte counts them. */
   readonly uMossZone: { value: THREE.Color[] };
 }
 
 const rgb = (c: THREE.Color, v: Readonly<Rgb>): THREE.Color => c.setRGB(v[0], v[1], v[2]); // linear in, linear held
+
+/**
+ * The far relief (part 7): the normal bent by the screen slope of the painted height, at `gain` where the camera is `ref`
+ * metres off. A joint's height step a pixel shrinks as 1/distance, so the gain grows with it, by `distance / ref` held to
+ * `lo`..`hi`.
+ */
+export const FAR_RELIEF = { gain: 1.6, ref: 30, lo: 0.3, hi: 3 } as const;
 
 /** One object for the session: every stone material holds these uniforms by reference. They start at the afternoon's. */
 export const CANYON: Canyon = Object.freeze({
@@ -78,6 +92,7 @@ export const CANYON: Canyon = Object.freeze({
   uRelief: { value: 1 },
   uReliefFade: { value: new THREE.Vector2(7, 14) },
   uReliefSteps: { value: new THREE.Vector3(40, 8, 6) },
+  uFarRelief: { value: new THREE.Vector4(FAR_RELIEF.gain, 7, 14, FAR_RELIEF.ref) },
   uMossZone: { value: [YARD_MOSS, ...SECTORS.map((s) => s.mossColor)].map((hex) => new THREE.Color(hex)) },
 });
 
@@ -89,11 +104,15 @@ export function setCanyonDim(k: number): void {
 /**
  * The relief at each Detail distance: on or off, where it fades (§6.1: `medium` to 10 m from 5, `far` to 14 from 7), and
  * its steps and halvings (I2: Medium's bounded below High's; `near`, Low's, draws none). `far` is the mockup's 40/8/6.
+ * `far` (the field) is where the far relief fades in, from and to (metres): over the parallax's fade-out, and on Low, which
+ * has no parallax, from 3 m.
  */
-const RELIEF: Readonly<Record<GraphicsValues['detail'], { on: number; from: number; to: number; steps: readonly [number, number, number] }>> = {
-  near: { on: 0, from: 5, to: 10, steps: [0, 0, 0] },
-  medium: { on: 1, from: 5, to: 10, steps: [16, 4, 3] },
-  far: { on: 1, from: 7, to: 14, steps: [40, 8, 6] },
+const RELIEF: Readonly<Record<GraphicsValues['detail'], {
+  on: number; from: number; to: number; steps: readonly [number, number, number]; far: readonly [number, number];
+}>> = {
+  near: { on: 0, from: 5, to: 10, steps: [0, 0, 0], far: [3, 8] },
+  medium: { on: 1, from: 5, to: 10, steps: [16, 4, 3], far: [5, 10] },
+  far: { on: 1, from: 7, to: 14, steps: [40, 8, 6], far: [7, 14] },
 };
 
 /** Written by the sky, read into CANYON: made once, with plain arrays (shadeOf writes into them). */
@@ -116,6 +135,7 @@ const HEARS: Aware = {
     CANYON.uRelief.value = r.on;
     CANYON.uReliefFade.value.set(r.from, r.to);
     CANYON.uReliefSteps.value.set(r.steps[0], r.steps[1], r.steps[2]);
+    CANYON.uFarRelief.value.set(FAR_RELIEF.gain, r.far[0], r.far[1], FAR_RELIEF.ref);
   },
 };
 
@@ -453,6 +473,34 @@ const WEATHER: Readonly<Record<Kind['weather'], string>> = {
   none: 'skyVis = mix( uVisMin, 1.0, pow( clamp( vWPos.y / uWallH, 0.0, 1.0 ), 0.7 ) );',
 };
 
+/**
+ * The wall kinds' far relief (part 7): the normal map's texel as its one read took it (`stoneKeepNm` keeps it), and the
+ * bend by its height's slope across the pixel, three's perturbNormalArb with a gain (walls are front-sided: no
+ * faceDirection).
+ */
+const FAR_PARS = `uniform vec4 uFarRelief;
+const float FAR_GAIN_LO = ${glf(FAR_RELIEF.lo)};
+const float FAR_GAIN_HI = ${glf(FAR_RELIEF.hi)};
+vec4 stoneNm = vec4( 0.0, 0.0, 1.0, 1.0 );
+vec4 stoneKeepNm( vec4 t ) {
+  stoneNm = t;
+  return t;
+}
+vec3 stoneFarNormal( vec3 n, vec3 sx, vec3 sy, float hx, float hy, float k ) {
+  vec3 r1 = cross( sy, n ), r2 = cross( n, sx );
+  float det = dot( sx, r1 );
+  return normalize( abs( det ) * n - k * sign( det ) * ( hx * r1 + hy * r2 ) );
+}`;
+
+/** Before today's moss and water flatten, on the wall kinds: the normal bent by the far relief, outside every branch. */
+const FAR_RELIEF_GLSL = `{ // far relief (part 7): the slope across the pixel of the height the normal map's one read took
+  float fhx = dFdx( stoneNm.a ), fhy = dFdy( stoneNm.a );
+  vec3 fsx = normalize( dFdx( - vViewPosition ) ), fsy = normalize( dFdy( - vViewPosition ) );
+  float fd = length( vWPos - cameraPosition );
+  float fk = uFarRelief.x * smoothstep( uFarRelief.y, uFarRelief.z, fd ) * clamp( fd / uFarRelief.w, FAR_GAIN_LO, FAR_GAIN_HI );
+  normal = stoneFarNormal( normal, fsx, fsy, fhx, fhy, fk );
+}`;
+
 function fragmentPars(o: StoneOpts, k: Kind): string {
   return [
     'varying vec3 vWPos;',
@@ -465,6 +513,7 @@ function fragmentPars(o: StoneOpts, k: Kind): string {
     LAYOUT_GLSL,
     // What the weathering leaves for the light: the sky's share, how wet, how mossy; whether the canyon is open (the Yard).
     'float skyVis = 1.0;\nfloat wetAmt = 0.0;\nfloat mossAmt = 0.0;\nfloat stoneOpen = 0.0;\nvec3 stoneMoss = vec3( 0.0 );',
+    k.parts ? FAR_PARS : '',
   ].filter(Boolean).join('\n');
 }
 
@@ -517,7 +566,9 @@ function patchFragment(src: string, o: StoneOpts, k: Kind, mat: THREE.MeshStanda
   fs = swap(fs, '#include <map_fragment>', `${mapStart(k)}\n${chunkWith('map_fragment', 'texture2D( map, vMapUv )', tex('map'))}`);
   fs = swap(fs, '#include <roughnessmap_fragment>', chunkWith('roughnessmap_fragment', 'vec4 texelRoughness = texture2D( roughnessMap, vRoughnessMapUv );',
     `vec4 stoneOrm = ${tex('roughnessMap')};\n\tvec4 texelRoughness = stoneOrm;`));
-  fs = swap(fs, '#include <normal_fragment_maps>', chunkWith('normal_fragment_maps', 'texture2D( normalMap, vNormalMapUv )', tex('normalMap')));
+  // The wall kinds keep the normal map's texel for the far relief: its height is read here once, never again.
+  const nm = k.parts ? `stoneKeepNm( ${tex('normalMap')} )` : tex('normalMap');
+  fs = swap(fs, '#include <normal_fragment_maps>', chunkWith('normal_fragment_maps', 'texture2D( normalMap, vNormalMapUv )', nm));
   fs = swap(fs, '#include <aomap_fragment>', chunkWith('aomap_fragment', 'texture2D( aoMap, vAoMapUv )', orm ? 'stoneOrm' : tex('aoMap')));
   fs = o.keep
     ? swap(fs, '#include <normal_fragment_begin>', chunkWith('normal_fragment_begin', 'gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
@@ -549,8 +600,9 @@ skyVis = mix( skyVis, 1.0, stoneOpen );${stone ? '\ndiffuseColor.a = 1.0; // the
   fs = swap(fs, '#include <metalnessmap_fragment>', `roughnessFactor = mix( roughnessFactor, ${rw.toFixed(2)}, wetAmt * 0.8 );
 roughnessFactor = mix( roughnessFactor, ${rm.toFixed(2)}, mossAmt );
 #include <metalnessmap_fragment>`);
-  // Moss and water both fill the stone's grain: wet stone is damp, not hammered (I1).
-  fs = swap(fs, '#include <clearcoat_normal_fragment_begin>', 'normal = normalize( mix( normal, nonPerturbedNormal, mossAmt * 0.45 + wetAmt * 0.4 ) );\n#include <clearcoat_normal_fragment_begin>');
+  // Moss and water both fill the stone's grain: wet stone is damp, not hammered (I1). On the wall kinds the far relief
+  // bends the normal first, so they flatten it too.
+  fs = swap(fs, '#include <clearcoat_normal_fragment_begin>', `${k.parts ? `${FAR_RELIEF_GLSL}\n` : ''}normal = normalize( mix( normal, nonPerturbedNormal, mossAmt * 0.45 + wetAmt * 0.4 ) );\n#include <clearcoat_normal_fragment_begin>`);
   fs = swap(fs, '#include <lights_fragment_end>', `#if defined( RE_IndirectDiffuse )
 iblIrradiance *= skyVis;
 irradiance *= mix( 0.5, 1.0, skyVis );
