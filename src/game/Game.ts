@@ -44,7 +44,7 @@ import type { RunSummary } from '../ui/menus';
 import { NameEntry } from '../ui/nameEntry';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
-import { ChaseRig, copyCam, wideFov, type ChaseCam } from './chase';
+import { ARM, ChaseRig, copyCam, pivotHeight, wideFov, type ChaseCam } from './chase';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
@@ -90,6 +90,19 @@ function freeAll(parts: readonly (() => void)[]): void {
 function nearEye(c: Readonly<ChaseCam>, x: number, eye: number, z: number): boolean {
   const dx = c.x - x, dy = c.y - eye, dz = c.z - z;
   return dx * dx + dy * dy + dz * dz <= CONFIG.CHASE.sceneNear * CONFIG.CHASE.sceneNear;
+}
+
+/**
+ * Whether the hand-back may blend the chase out of a scene's last camera `c`, you at (x, z) with your eye at `eye` (R30).
+ * A scene filmed as written must end within CHASE.sceneNear of your eye, as its way in must open there (R29); a scene
+ * with a third track (`tracked`) within the chase's own full arm (ARM) of your head's pivot, as the arrival's last key,
+ * the talk's two-shot about 2 m off, does. Inside that reach the blend's start lies in the walls queried round you, which
+ * it is checked against (ChaseRig.follow, A); a camera further off (a scene ending at a gate across the base) cuts.
+ */
+function nearBack(c: Readonly<ChaseCam>, tracked: boolean, x: number, eye: number, z: number): boolean {
+  if (!tracked) return nearEye(c, x, eye, z);
+  const dx = c.x - x, dy = c.y - pivotHeight(eye), dz = c.z - z;
+  return dx * dx + dy * dy + dz * dz <= ARM * ARM;
 }
 
 /** Real seconds to fade to black when falling asleep, and when caught; then wake (or reload) under the black. */
@@ -253,6 +266,8 @@ export class Game {
   private lastThird = false;
   /** The last frame drawn was a scene's, in third person: the first frame after it hands back blended from lastCam. */
   private sceneThird = false;
+  /** That frame was a third track's (filmThird): its hand-back is near within ARM of your pivot, not sceneNear (R30). */
+  private sceneTracked = false;
   /** The last frame drawn was a scene's, in either view: a scene's first frame is the one after none. */
   private lastShot = false;
   /** A scene filmed as written is being eased into from the chase (filmWritten, R29). */
@@ -1118,8 +1133,11 @@ export class Game {
     // The hand-back from a scene seen in third and watched to its end: the chase blends from the scene's last camera.
     // After the reset, which would end the blend: a scene's frames are never the chase's, so the first frame after one
     // always resets. A skipped scene hands back with a plain cut, the reset alone: its camera was mid-scene, and the blend
-    // is not cut by walls (R8). So does one last drawn first person (sceneThird false).
-    if (chase && this.sceneThird && !this.cutscene.lastSkipped) this.rig.blendFrom(this.lastCam);
+    // is not cut by walls (R8). So does one last drawn first person (sceneThird false), and one whose last camera is not
+    // near you (nearBack: a scene ending at a gate across the base, R30).
+    if (chase && this.sceneThird && !this.cutscene.lastSkipped && nearBack(this.lastCam, this.sceneTracked, p.x, this.eye, p.z)) {
+      this.rig.blendFrom(this.lastCam);
+    }
     // A scene filmed as written, on its first frame: eased into from play's last third-person camera when its own first
     // camera is within sceneNear of your eye and the frame is not black; cut to when it opens on a cut-away or a full
     // fade's black, after a first-person frame, or under the black before it (R15, R25's two scenes back to back) (R29).
@@ -1129,6 +1147,7 @@ export class Game {
     } else if (!written) this.easing = false;
     this.chaseOn = chase;
     this.sceneThird = shot !== null && wanted;
+    this.sceneTracked = filming;
     this.lastShot = shot !== null;
     const third = filming ? this.filmThird(shot) : written ? this.filmWritten(tp, shot) : chase && this.placeChase(tp, dt, realDt);
     if (filming) {

@@ -2800,8 +2800,11 @@ describe('third person', () => {
   const closeCam = (c: Cam): Cam => ({
     x: near(c.x), y: near(c.y), z: near(c.z), lookX: near(c.lookX), lookY: near(c.lookY), lookZ: near(c.lookZ), fov: near(c.fov),
   });
-  /** A hand-made third camera, far from any chase. */
-  const farFrom = (at: { x: number; z: number }): Cam => ({ x: at.x + 6, y: 9, z: at.z - 4, lookX: at.x + 1, lookY: 0.5, lookZ: at.z + 2, fov: 55 });
+  /**
+   * A hand-made third camera, off the chase's place but within its arm (ARM) of your pivot at `at` (2.65 m), so a third
+   * track ending on it hands back with the blend (R30).
+   */
+  const farFrom = (at: { x: number; z: number }): Cam => ({ x: at.x + 2, y: 2.8, z: at.z - 1.5, lookX: at.x + 0.5, lookY: 1, lookZ: at.z + 1, fov: 55 });
   /** A frame given a stand-in third track: the hand-made camera `far`, you standing at `at` facing 0.4 (a third track has both). */
   const tracked = (far: Cam, at: { x: number; z: number }) => (f: SceneFrame): SceneFrame => ({ ...f, third: { ...far }, you: { x: at.x, y: 0, z: at.z, yaw: 0.4 } });
   const rootOf = (g: Game) => g.you.children.find((o) => o !== g.you.faces.mesh)!;
@@ -3224,6 +3227,71 @@ describe('third person', () => {
     expect(cams.at(-1)).toEqual(closeCam(blendCam(far, chase, 1 / 60 / CONFIG.CHASE.sceneBlend, { ...chase })));
     for (let i = 1; i < 37; i++) r.tick();
     expect(cams.at(-1)).toEqual(closeCam(chase));
+  });
+
+  test('the way out of a scene eases only from a last camera near you: finalStart, filmed as written and ending at a gate across the base, cuts to the chase as a skip does; so does a third track ending past the chase\'s arm (R30)', { timeout: 20_000 }, async () => {
+    // finalStart has no endAt: you stay where you stood, and its last camera is at the gate, 20 m off.
+    const { r, g, cams, at } = await openRun(0.4);
+    r.tick(0);
+    r.tick();
+    const shots = filmed(g);
+    g.cutscene.play({ id: 'finalStart', site: { gate: { x: at.x + 20, z: at.z, yaw: -Math.PI / 2 } } });
+    playOut(r, g);
+    expect(g.cutscene.lastSkipped).toBe(false); // watched to its end
+    const last = shots.at(-1)!.cam, chase = closeCam(chaseOf(at.x, at.z, 0.4));
+    expect(Math.hypot(last.x - at.x, last.y - CONFIG.PLAYER.eye, last.z - at.z)).toBeGreaterThan(15);
+    expect(cams.at(-2)).toEqual(last); // the scene's last frame, at the gate
+    expect(cams.at(-1)).toEqual(chase); // then the chase at once: no frame between
+    expect(bodyShown(g)).toBe(true);
+    r.tick();
+    expect(cams.at(-1)).toEqual(chase);
+    g.stop();
+    // A third track whose last camera stands past the chase's full arm from your pivot cuts too; one within it blends
+    // (farFrom, the hand-back tests above and below).
+    const t = await openRun(0.4);
+    t.r.tick(0);
+    t.r.tick();
+    const away: Cam = { x: t.at.x + 3, y: 4, z: t.at.z - 3, lookX: t.at.x, lookY: 1, lookZ: t.at.z, fov: 55 };
+    expect(Math.hypot(away.x - t.at.x, away.y - PIVOT_Y, away.z - t.at.z)).toBeGreaterThan(ARM);
+    expect(Math.hypot(farFrom(t.at).x - t.at.x, farFrom(t.at).y - PIVOT_Y, farFrom(t.at).z - t.at.z)).toBeLessThan(ARM);
+    filmed(t.g, tracked(away, t.at));
+    t.g.cutscene.play({ id: 'nameFlash' });
+    playOut(t.r, t.g);
+    expect(t.g.cutscene.lastSkipped).toBe(false);
+    expect(t.cams.at(-2)).toEqual(away);
+    expect(t.cams.at(-1)).toEqual(closeCam(chaseOf(t.at.x, t.at.z, 0.4)));
+    t.g.stop();
+  });
+
+  test('the arrival watched to its end eases out of its last key, the talk\'s two-shot within the chase\'s arm, into Rook\'s talk: no cut (R30)', { timeout: 30_000 }, async () => {
+    fakes.story.make = fakes.story.real; // the story as in real play: Rook's talk is cued as the arrival ends
+    const { r, g, cams } = await thirdRun({ view: 'third' });
+    const host = g as unknown as { showScene(): void; hideScene(): void; handBackFade(l: number): void };
+    for (const m of ['showScene', 'hideScene', 'handBackFade'] as const) vi.spyOn(host, m).mockImplementation(() => {}); // the overlay (DOM) aside
+    r.control.pause = 'focus';
+    r.tick(0);
+    r.tick();
+    r.control.pause = null;
+    for (let n = 0; n < 600 && g.cutscene.playingId !== 'trailer'; n++) r.tick();
+    for (let held = 0; g.cutscene.playingId === 'trailer' && held < 120; held++) {
+      r.input.next = { skipHeld: true };
+      r.tick();
+    }
+    for (let n = 0; n < 600 && g.cutscene.playingId !== 'arrival'; n++) r.tick();
+    expect(g.cutscene.playingId).toBe('arrival');
+    for (let n = 0; n < 3000 && g.cutscene.playingId === 'arrival'; n++) r.tick();
+    expect([g.cutscene.playingId, g.cutscene.lastSkipped]).toEqual([null, false]); // watched to its end
+    const last = cams.at(-2)!, back = cams.at(-1)!, p = g.player;
+    const off = Math.hypot(last.x - p.x, last.y - PIVOT_Y, last.z - p.z);
+    expect(off).toBeLessThanOrEqual(ARM);
+    expect(Math.hypot(last.x - p.x, last.y - CONFIG.PLAYER.eye, last.z - p.z)).toBeGreaterThan(CONFIG.CHASE.sceneNear); // a test at your eye would cut it
+    expect(Math.hypot(back.x - last.x, back.y - last.y, back.z - last.z)).toBeLessThan(0.05); // a 36th of the blend from it
+    // The step after: Rook's talk opens, framed from the side as the arrival's last key framed it.
+    r.tick();
+    expect(g.peopleSystem.talkSpot).not.toBeNull();
+    const talk = cams.at(-1)!;
+    expect(Math.hypot(talk.x - last.x, talk.y - last.y, talk.z - last.z)).toBeLessThan(0.05);
+    g.stop();
   });
 
   test('a view flip mid-scene applies on the next frame, and a scene ended in first person hands back with no blend (Review Focus 3)', async () => {
