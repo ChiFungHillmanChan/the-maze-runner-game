@@ -50,14 +50,21 @@ export default defineConfig({
         // (src/render/gfx is no seam: rolldown pulls what a chunk imports into it, three too.)
         // three's bundled fflate (render/kitLoad inflates the gzipped kit with it where DecompressionStream is missing) is a
         // chunk of its own, ahead of the three rule it sits under: it is imported dynamically, so only those browsers fetch it.
+        // The story (src/story: its scenes, beats, missions and the endings' movies) is a third chunk of the game's own
+        // code, since the redesign took index past its line. src/story is pure, so the chunk imports the people chunk and
+        // nothing of index. The three modules src/people itself imports from it (the ids, the names, the endings' table)
+        // are left unnamed, for rolldown to place with the people as before: named 'story', the two chunks would import
+        // each other (tests/build/chunks.test.ts walks the imports and holds the list to them).
         manualChunks: (id) =>
           /[\\/]node_modules[\\/]three[\\/]examples[\\/]jsm[\\/]libs[\\/]fflate\.module\.js$/.test(id) ? 'fflate'
-            : /[\\/]node_modules[\\/]three[\\/]/.test(id) ? 'three' : /[\\/]src[\\/]people[\\/]/.test(id) ? 'people' : null,
+            : /[\\/]node_modules[\\/]three[\\/]/.test(id) ? 'three'
+            : /[\\/]src[\\/]people[\\/]/.test(id) ? 'people'
+            : /[\\/]src[\\/]story[\\/]/.test(id) && !/[\\/]src[\\/]story[\\/](?:endings|ids|names)\.ts$/.test(id) ? 'story' : null,
       },
     },
     // three.js alone minifies to about 663 kB, past the default 500 kB warning; the game's own code is split into index
-    // (about 640 kB) and people (about 270 kB). Each stays under this limit, which is not to be raised again:
-    // a chunk that outgrows it is split instead (and the graphics work's own line for index is 900 kB).
+    // (about 810 kB), people (about 290 kB) and story (about 180 kB). Each stays under this limit, which is not to be
+    // raised again: a chunk that outgrows it is split instead (and the graphics work's own line for index is 900 kB).
     chunkSizeWarningLimit: 1000,
   },
   // Worktrees inside the repo folder (.worktrees/) hold other branches' copies of the tests: never collect them.
