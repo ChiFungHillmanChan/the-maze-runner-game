@@ -95,6 +95,16 @@ export const benchHandler: PatchHandler = (ctx) => {
   return [patchLine('patch.bench', {}, { rule: 'P19', changed: [`bench:${e.subject}`] })];
 };
 
+/**
+ * Whether today's dusk says `dusk.sunset3` in place of `dusk.sunset` (DevVoice.duskExtra, S4): a sunset on a top today
+ * whose run has reached SUNSET.bench, with no bench given yet this pass (no P19 line in the notes). Dusk comes before
+ * the build that gives the bench, so it is said once: the dusk before `patch.bench`.
+ */
+export function sunsetThirdToday(dev: Pick<DevSave, 'log' | 'pass' | 'notes'>, day: number): boolean {
+  if (dev.notes.some((n) => n.lines.some((l) => l.rule === 'P19'))) return false;
+  return ofDay(dev, day).some((e) => e.kind === 'sunset' && e.place === 'top' && e.subject !== undefined && sunsetRun(dev, day, e.subject) >= SUNSET.bench);
+}
+
 /** Where the bench went: the spot of this pass's last sunset on a top whose run reached SUNSET.bench, or null. */
 export function benchSpot(dev: Pick<DevSave, 'log' | 'pass'>): { x: number; z: number } | null {
   for (let i = dev.log.length - 1; i >= 0; i--) {

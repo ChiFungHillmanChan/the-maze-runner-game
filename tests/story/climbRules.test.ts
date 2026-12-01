@@ -8,7 +8,7 @@ import { hasAirWall, hasSpikes, isRaised, kitChalked, kitLine, ladderStep, noWal
 import { PatchRegistry, recordBuild, runBuild } from '../../src/story/patches';
 import { readClimb, readClimbKept, newClimb, newClimbKept } from '../../src/story/climbSave';
 import { STACK, placeItem, stackHeight, stackPad, type Stack } from '../../src/story/stacks';
-import { SUNSET, WEST, newWatch, spotOf, spotXZ, sunsetRun, watchSunset } from '../../src/story/sunset';
+import { SUNSET, WEST, newWatch, spotOf, spotXZ, sunsetRun, sunsetThirdToday, watchSunset } from '../../src/story/sunset';
 
 const day = (d: number, t = 100): TimePoint => ({ day: d, phase: 'day', t });
 const dusk = (d: number, t = 620): TimePoint => ({ day: d, phase: 'dusk', t });
@@ -108,6 +108,25 @@ describe('the sunset (spec §9.4, Sunset)', () => {
     log(dev, dusk(5), 'sunset', spot, 'top');
     log(dev, day(5), 'climb', 'e1');
     expect(sunsetRun(dev, 5, spot)).toBe(0);
+  });
+});
+
+describe("dusk.sunset3: the dev's line at the dusk the bench is earned (DevVoice.duskExtra)", () => {
+  test('said on the day a run at one high spot reaches the bench, not before, not on the ground, never after the bench is given', () => {
+    const dev = newDev(), spot = spotOf(4, -70);
+    log(dev, dusk(1), 'sunset', spot, 'top');
+    log(dev, dusk(2), 'sunset', spot, 'top');
+    expect([sunsetThirdToday(dev, 1), sunsetThirdToday(dev, 2)]).toEqual([false, false]);
+    log(dev, dusk(3), 'sunset', spot, 'top');
+    expect(SUNSET.bench).toBe(3);
+    expect(sunsetThirdToday(dev, 3)).toBe(true);
+    const ground = newDev();
+    for (let d = 1; d <= 3; d++) log(ground, dusk(d), 'sunset', spot, 'ground');
+    expect(sunsetThirdToday(ground, 3)).toBe(false);
+    // The build after it gives the bench (P19): from then on, plain dusk.sunset.
+    dev.notes.push({ day: 3, build: 1, lines: [{ text: 'ADDED    Bench, north wall top.', tag: 'ADDED', rule: 'P19' } as never] });
+    log(dev, dusk(4), 'sunset', spot, 'top');
+    expect(sunsetThirdToday(dev, 4)).toBe(false);
   });
 });
 
