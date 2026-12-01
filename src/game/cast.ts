@@ -9,7 +9,8 @@ import { LEAVE_SECS, cutHandler } from '../story/cast';
 import { absOf, buildTime, ctOf } from '../story/devlog';
 import type { PatchRegistry } from '../story/patches';
 import { BOARD_LINES } from '../story/script/s18';
-import type { RunSystem } from './system';
+import type { RunSystem, StepFrame } from './system';
+import { TodoWatch, type TodoHost } from './todoWatch';
 
 // The cast (beta stage 04): the roster of ten over the pool, as the run plays it. It sets rule P5's handler (the
 // nightly cut, story/cast), keeps the people the roster leaves out out of the base (the nine cut before the test from
@@ -17,7 +18,7 @@ import type { RunSystem } from './system';
 // slot with the unnamed character at the next dawn, and makes the board's cuts. The roster itself rides on the people
 // block (people/roster), so a save holds it and a rollback restores it.
 
-export interface CastHost {
+export interface CastHost extends Omit<TodoHost, 'roster' | 'absent'> {
   people: PeopleState;
   /** The people's sim, whose `absent` hook the cast wraps (after the runner's and the story's). */
   sim: Pick<PeopleSim, 'absent'>;
@@ -34,8 +35,11 @@ export function castName(r: RosterSave, id: NpcId): string {
 export class CastSystem implements RunSystem {
   /** Heard when the roster changes (a cut, an unnamed character's coming, an arrival): the board redraws. */
   onChange: (() => void) | null = null;
+  /** The TODOs' detectors (game/todoWatch), stepped with the cast. Later stages mark their lines with `todos.done`. */
+  readonly todos: TodoWatch;
 
   constructor(private readonly host: CastHost) {
+    this.todos = new TodoWatch({ ...host, log: host.log, roster: () => this.roster, absent: (id, day, cs) => host.sim.absent(id, day, cs) });
     host.registry.set('P5', cutHandler({
       people: () => host.people,
       cut: (id, day) => {
@@ -93,6 +97,10 @@ export class CastSystem implements RunSystem {
     const out = arrive(this.roster, id, this.host.timePoint().day);
     this.onChange?.();
     return out;
+  }
+
+  step(f: StepFrame): void {
+    this.todos.step(f);
   }
 
   onDawn(cycle: number): void {

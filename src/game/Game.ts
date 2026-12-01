@@ -695,7 +695,10 @@ export class Game {
       }, this.story);
       this.systems.push(this.storySystem);
       // Beta stage 04: the roster, after the story, whose absent hook it wraps.
-      this.cast = new CastSystem({ people: this.people, sim: this.peopleSystem.sim, registry: this.betaLog.registry, timePoint: () => this.clock.timePoint() });
+      this.cast = new CastSystem({
+        people: this.people, sim: this.peopleSystem.sim, registry: this.betaLog.registry, timePoint: () => this.clock.timePoint(),
+        log: this.betaLog, world: this.world, husks: () => this.night.husks, idles: () => this.story.idles,
+      });
       this.systems.push(this.cast);
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
       // It draws the night's Husks, and the exit's stand clears those and stands its own (NightFlow.standAll), which the

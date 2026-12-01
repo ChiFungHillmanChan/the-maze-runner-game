@@ -1,0 +1,176 @@
+import { BASE_PROPS, SHELTER, footprint } from '../core/baseLayout';
+import type { HuskMode } from '../core/husk';
+import { cellCenter, worldToCell } from '../core/grid';
+import { inSealed } from '../core/sealed';
+import { isYard } from '../core/sectors';
+import type { World } from '../core/world';
+import type { NpcId } from '../people/cast';
+import { rosterPeople, type RosterSave } from '../people/roster';
+import { PHASE_START, absOf, buildTime, ctOf, interactionsByPerson, type DevSave, type LogKind } from '../story/devlog';
+import { doneOn, extraTodos, type TodoId } from '../story/todos';
+import type { RunSystem, StepFrame } from './system';
+
+// The TODOs' detectors (beta spec §5.1): each watches the run for its day's line and logs a `todo` with its id
+// (story/todos) once that day, which ticks the line the next lunch, feeds the dev's dusk and the Shelved count. Day
+// 2's gate line and day 4's mementos need what later stages build: the north gate's hand lever and the mementos call
+// `done` with their id. A movement line done without ever stopping is also `todo_fast` (§6: obeying like a bot).
+
+/** Metres from the base centre that count as standing in it (day 2's 21:00 line). */
+export const CENTRE_R = 6;
+/** Game seconds still from the 21:00 build on that count as standing through it. */
+export const STILL_SECS = 8;
+/** Under this speed (m/s) the player is standing still. */
+export const STILL_SPEED = 0.3;
+/** Seconds standing still that count as stopping on a trip (no `todo_fast`). */
+export const STOP_SECS = 3;
+/** Metres from the vault's cell centre that count as at its door. */
+export const VAULT_R = 6;
+/** Metres from the board that count as at it, and real seconds still there, for the fault check. */
+export const BOARD_R = 2.5;
+export const CHECK_SECS = 10;
+
+const BOARD = BASE_PROPS.find((p) => p.kind === 'board')!;
+const ROOM = footprint(SHELTER);
+
+export interface TodoHost {
+  log: { readonly dev: DevSave; logEvent(kind: LogKind, subject?: string): void };
+  world: Pick<World, 'vaults' | 'base'>;
+  roster(): RosterSave;
+  /** Whether `id` is out of the base at `cs` of `day` (the people's absent hook, the cast's wrap included). */
+  absent(id: NpcId, day: number, cs: number): boolean;
+  /** The night's Husks as they hunt now. */
+  husks(): readonly { mode: HuskMode }[];
+  /** No Response's restarts so far (story state `idles`): the third puts "Get up." up. */
+  idles(): number;
+}
+
+/** Whether (x, z) is inside your room. */
+export const inRoom = (x: number, z: number): boolean => x > ROOM.minX && x < ROOM.maxX && z > ROOM.minZ && z < ROOM.maxZ;
+
+/** A trip out and back: started once the player is out, `reached` once at its far end, `stopped` once they stood still. */
+interface Trip {
+  reached: boolean;
+  stopped: boolean;
+}
+
+export class TodoWatch implements RunSystem {
+  private day = 0;
+  private lastCt = -1;
+  private lastX = NaN;
+  private lastZ = NaN;
+  private stillFor = 0;
+  /** absOf seconds the player has stood still in the base centre since, or null. */
+  private centreSince: number | null = null;
+  private night3: { out: boolean; seen: boolean } = { out: false, seen: false };
+  private trip: Trip | null = null;
+  private wasInRoom = false;
+  private atBoardFor = 0;
+  private talkSeen = -1;
+
+  constructor(private readonly host: TodoHost) {}
+
+  /** Logs `id` done today, once (a later stage's line: the north gate's, the mementos'). */
+  done(id: TodoId, day: number = this.day): void {
+    if (day < 1 || doneOn(this.host.log.dev, id, day)) return;
+    this.host.log.logEvent('todo', id);
+  }
+
+  step(f: StepFrame): void {
+    const { tp, player } = f;
+    const ct = ctOf(tp), now = absOf(tp.day, ct);
+    if (tp.day !== this.day) this.newDay(tp.day);
+    const moved = Number.isNaN(this.lastX) || f.jumped ? 0 : Math.hypot(player.x - this.lastX, player.z - this.lastZ);
+    const still = f.dt > 0 ? moved / f.dt < STILL_SPEED : moved === 0;
+    this.stillFor = still ? this.stillFor + f.dt : 0;
+    this.lastX = player.x;
+    this.lastZ = player.z;
+    const cell = worldToCell(player.x, player.z), yard = cell >= 0 && isYard(cell), room = inRoom(player.x, player.z);
+    const day = tp.day;
+
+    if (day === 1) {
+      this.everyoneTalked(day, ct);
+      if (!f.jumped && this.lastCt >= 0 && this.lastCt < PHASE_START.dusk && ct >= PHASE_START.dusk && room) this.done('todo.1.b');
+    } else if (day === 2) {
+      const near = Math.hypot(player.x, player.z) <= CENTRE_R;
+      this.centreSince = near && still ? (this.centreSince ?? now) : null;
+      const build = buildTime(2, 1);
+      if (this.centreSince !== null && this.centreSince <= build && now >= build + STILL_SECS) this.done('todo.2.b');
+    } else if (day === 3 && tp.phase === 'night') {
+      const n = this.night3;
+      if (!yard) n.out = true;
+      if (n.out && !yard && this.host.husks().some((h) => h.mode === 'chase')) n.seen = true;
+      if (n.seen && yard) this.done('todo.3.a');
+    } else if (day === 5) {
+      this.vaultTrip(player.x, player.z, yard);
+    } else if (day === 6) {
+      if (this.host.roster().cuts.some((c) => c.how === 'board' && c.day === 6)) this.done('todo.6.a');
+    } else if (day === 7) {
+      if (now > buildTime(7, 1) && cell >= 0 && inSealed(this.host.world.base.sealed, cell)) this.done('todo.7.a');
+    }
+
+    const extras = extraTodos(this.host.log.dev, day, this.host.idles());
+    if (extras.includes('todo.getup') && this.wasInRoom && !room) this.done('todo.getup');
+    if (extras.includes('todo.check')) {
+      const atBoard = Math.hypot(player.x - BOARD.x, player.z - BOARD.z) <= BOARD_R && still;
+      this.atBoardFor = atBoard ? this.atBoardFor + f.dt : 0;
+      if (this.atBoardFor >= CHECK_SECS) this.done('todo.check');
+    }
+    this.wasInRoom = room;
+    this.lastCt = ct;
+  }
+
+  dispose(): void {}
+
+  private newDay(day: number): void {
+    this.day = day;
+    this.centreSince = null;
+    this.night3 = { out: false, seen: false };
+    this.trip = null;
+    this.atBoardFor = 0;
+    this.talkSeen = -1;
+  }
+
+  /** Day 1's first line: everyone named on the roster and in the base has been talked to today. */
+  private everyoneTalked(day: number, ct: number): void {
+    const dev = this.host.log.dev;
+    if (dev.log.length === this.talkSeen) return; // nothing new logged since the last look
+    this.talkSeen = dev.log.length;
+    const met = interactionsByPerson(dev, day);
+    const here = rosterPeople(this.host.roster()).filter((id) => !this.host.absent(id, day, ct));
+    if (here.length > 0 && here.every((id) => (met[id] ?? 0) > 0)) this.done('todo.1.a');
+  }
+
+  /** Day 5: out to the outer vault's door and back into the base; `todo_fast` too with no stop on the way. */
+  private vaultTrip(x: number, z: number, yard: boolean): void {
+    if (yard && this.trip === null) return;
+    const t = (this.trip ??= { reached: false, stopped: false });
+    if (this.stillFor >= STOP_SECS) t.stopped = true;
+    const v = this.outerVault();
+    if (v !== null && Math.hypot(x - v.x, z - v.z) <= VAULT_R) t.reached = true;
+    if (yard) {
+      if (t.reached) {
+        this.done('todo.5.a');
+        if (!t.stopped && !this.fastLogged('todo.5.a')) this.host.log.logEvent('todo_fast', 'todo.5.a');
+      }
+      this.trip = null;
+    }
+  }
+
+  private fastLogged(id: TodoId): boolean {
+    const dev = this.host.log.dev;
+    return dev.log.some((e) => e.p === dev.pass && e.kind === 'todo_fast' && e.subject === id && e.day === this.day);
+  }
+
+  /** The vault farthest from the base centre: the outer one. */
+  private outerVault(): { x: number; z: number } | null {
+    let best: { x: number; z: number } | null = null, far = -1;
+    for (const v of this.host.world.vaults) {
+      const c = cellCenter(v.cell), d = Math.hypot(c.x, c.z);
+      if (d > far) {
+        far = d;
+        best = c;
+      }
+    }
+    return best;
+  }
+}
