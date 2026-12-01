@@ -319,7 +319,10 @@ function houseParts(state: HouseState): Part[] {
     part(box(0.4, 0.55, 0.2), FIGURE, [DOOR.x, floor + 1.175, z]),
     part(box(0.09, 0.55, 0.12), FIGURE, [DOOR.x - 0.245, floor + 1.15, z]),
     part(box(0.09, 0.55, 0.12), FIGURE, [DOOR.x + 0.245, floor + 1.15, z]),
-    part(ball(0.115), FIGURE, [DOOR.x, floor + 1.58, z]),
+    // Her head on a neck let into her shoulders (their top is at 1.45 m) and into her head (BG-6): its foot stood 1.5 cm
+    // over them, with the lit doorway showing under it.
+    part(box(0.11, 0.1, 0.1), FIGURE, [DOOR.x, floor + 1.47, z]),
+    part(ball(0.115), FIGURE, [DOOR.x, floor + 1.585, z]),
   );
   return parts;
 }

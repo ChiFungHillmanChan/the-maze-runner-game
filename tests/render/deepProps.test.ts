@@ -258,6 +258,28 @@ describe('the deep props', () => {
     expect(Math.hypot(layout.you.x - placed.x, layout.you.z - placed.z)).toBeGreaterThan(10);
   });
 
+  test("BG-6: the maker in her open door is one body: her head sits on a neck let into her shoulders, and nothing of her floats", () => {
+    // Her head was a ball whose foot stood 1.5 cm over her shoulders' top: a gap of lit doorway showed under it.
+    const figure = DEEP_LOOKS.house.door.parts().filter((p) => p.color === 0x1c1917);
+    expect(figure).toHaveLength(6); // legs, chest, two arms, a neck, a head
+    expect(DEEP_LOOKS.house.lit.parts().filter((p) => p.color === 0x1c1917)).toHaveLength(0); // she is there only once her door is open
+    const boxes = figure.map((p) => new THREE.Box3().setFromBufferAttribute(p.geo.getAttribute('position') as THREE.BufferAttribute));
+    const head = boxes.reduce((a, b) => (b.max.y > a.max.y ? b : a));
+    const rest = boxes.filter((b) => b !== head);
+    const neck = rest.reduce((a, b) => (b.max.y > a.max.y ? b : a));
+    const shoulders = Math.max(...rest.filter((b) => b !== neck).map((b) => b.max.y));
+    expect(neck.max.x - neck.min.x).toBeLessThan((head.max.x - head.min.x) * 0.6); // a neck: narrower than her head
+    expect(shoulders - neck.min.y).toBeGreaterThanOrEqual(0.02); // let into her shoulders
+    expect(neck.max.y - head.min.y).toBeGreaterThanOrEqual(0.03); // and into her head
+    expect(head.min.y - shoulders).toBeGreaterThan(0); // her head clear of her shoulders, as a head is: on its neck
+    expect(head.min.y - shoulders).toBeLessThan(0.05);
+    // One above the other on her middle line, and she is a person's height.
+    for (const b of [neck, head]) expect((b.min.x + b.max.x) / 2).toBeCloseTo((boxes[0].min.x + boxes[0].max.x) / 2, 3);
+    const feet = Math.min(...boxes.map((b) => b.min.y));
+    expect(head.max.y - feet).toBeGreaterThan(1.65);
+    expect(head.max.y - feet).toBeLessThan(1.75);
+  });
+
   test("the house's door is toward the door's axis: the movie's camera faces it, and Hollis's mark is 0.7 m out from it", () => {
     const { dark, lit, door } = DEEP_LOOKS.house;
     const shut = bounds(lit), open = bounds(door);
