@@ -185,8 +185,13 @@ const SHRIEK = {
   raspBand: 1800, rasp: 0.1, raspTail: 0.18, rattle: 0.07,
   attack: 0.04, level: 0.7,
 };
-/** A recorded roar's level at the panner, before calibration (Task 4 sets it by ear and by measure). */
-const ROAR_LEVEL = 0.7;
+/**
+ * A recorded roar's level at the panner, set so a roar is as loud as the synth scream it replaces. Measured with
+ * scripts/loudness.mjs's K-weighting on an offline render (listener 3 m away, pitch 1, length 1.6 s): the old scream's
+ * short-term max was -21.9 LUFS; the three roars at 0.7 were -13.1, -13.9 and -13.1, so 0.26 puts them at -21.7, -22.5
+ * and -21.7. The retuned fallback measures -24.4: an octave down, the meter weighs it lighter.
+ */
+const ROAR_LEVEL = 0.26;
 
 /**
  * Which recorded roar a scream plays, of `n`: a hash of where it stands (to a tenth of a metre) and how many screams
