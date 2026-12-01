@@ -1,5 +1,6 @@
 import { CAST, type NpcDef, type NpcId } from '../people/cast';
 import type { TalkView } from '../people/talk';
+import { scrub } from './scrub';
 
 // A conversation on screen (spec §6.4, §12): the partner's lines and the replies on offer, over the bottom of the view.
 // It only shows and hears; which reply leads where, and what it does, is people/talk's, and the flow is PeopleSystem's.
@@ -102,16 +103,16 @@ export class DialoguePanel {
     this.foot.hidden = touch;
     const plate = div(doc, 'dialogue-plate');
     const job = namePlate(view.npc).job;
-    plate.append(span(doc, 'dialogue-name', name));
+    plate.append(span(doc, 'dialogue-name', scrub(name))); // beta stage 10: a deleted name is blank squares
     if (job !== null) plate.append(span(doc, 'dialogue-job', job));
     const lines = view.lines.length > 0 ? view.lines : [''];
-    this.lines.replaceChildren(plate, ...lines.map((text) => Object.assign(doc.createElement('p'), { className: 'dialogue-line', textContent: text })));
+    this.lines.replaceChildren(plate, ...lines.map((text) => Object.assign(doc.createElement('p'), { className: 'dialogue-line', textContent: scrub(text) })));
     this.lines.scrollTop = 0;
     this.replies.scrollTop = 0;
     this.replies.replaceChildren(...view.replies.map((r, shown) => {
       const b = Object.assign(doc.createElement('button'), { className: 'dialogue-reply', type: 'button' });
       // The label as replyLabel words it; on a desktop its key goes in a cap of its own, the text (two spaces and all) after it.
-      const label = replyLabel(shown, r.text, touch);
+      const label = replyLabel(shown, scrub(r.text), touch);
       if (touch) b.textContent = label;
       else {
         const k = String(shown + 1);

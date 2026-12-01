@@ -6186,3 +6186,22 @@ describe('third person', () => {
     expect(cams.at(-1)).toEqual(closeCam(blendCam(far, chaseOf(at.x, at.z, 0.4), 1 / 60 / CONFIG.CHASE.sceneBlend, { ...far })));
   });
 });
+
+describe('the delete tool wired in (beta stage 10)', () => {
+  test('Game.tool steps after the cast; lowered at the start, X raises it once the box has given it, and never before', () => {
+    const r = rig(), g = r.game;
+    expect(g.systems.indexOf(g.tool)).toBe(g.systems.indexOf(g.cast) + 1);
+    r.tick(0);
+    r.tick();
+    r.input.next = { tool: true };
+    r.tick();
+    expect(g.tool.raised).toBe(false); // the box still has it
+    g.story.tool.taken = true;
+    r.input.next = { tool: true };
+    r.tick();
+    expect(g.tool.raised).toBe(true);
+    r.input.next = { tool: true };
+    r.tick();
+    expect(g.tool.raised).toBe(false);
+  });
+});

@@ -3,6 +3,7 @@ import { BASE_PROPS, footprint, type BaseBox, type BaseKind } from '../core/base
 import { segmentEntry } from '../core/wallBoxes';
 import { npcDef, type NpcId } from '../people/cast';
 import { hasFlag, type PeopleSave } from '../people/state';
+import { scrub } from './scrub';
 
 // The name tags: the name of each person you have talked to floats over their head, so the player can tell who is who
 // (a stranger has none until you talk to them: knownByName). A DOM layer over the
@@ -100,7 +101,7 @@ export class NameTags {
     if (!hidden && w > 0 && h > 0) {
       for (const p of poses) {
         if (!drawn(p.id) || !tagSpot(p, camera, w, h, this.spot)) continue;
-        const tag = this.tagFor(p.id), name = this.nameOf(p.id);
+        const tag = this.tagFor(p.id), name = scrub(this.nameOf(p.id)); // beta stage 10: a deleted name is blank squares
         if (tag.el.textContent !== name) tag.el.textContent = name; // a cut slot's new face goes by "Unnamed"
         tag.shown = true;
         tag.el.style.transform = `translate(${this.spot.x.toFixed(1)}px, ${this.spot.y.toFixed(1)}px) translate(-50%, -100%)`;
@@ -114,7 +115,7 @@ export class NameTags {
     let tag = this.tags.get(id);
     if (!tag) {
       const el = this.root.appendChild(Object.assign(this.root.ownerDocument.createElement('div'), { className: 'name-tag' }));
-      el.textContent = this.nameOf(id);
+      el.textContent = scrub(this.nameOf(id));
       el.hidden = true;
       this.tags.set(id, (tag = { el, shown: false }));
     }

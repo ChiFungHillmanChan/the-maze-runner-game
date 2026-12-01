@@ -14,6 +14,7 @@ import type { S2Id } from '../story/script/s2';
 import { CHAR_MS, keysBetween, planLine, typedAt, type Fills, type KeyKind, type TypePlan } from '../story/typer';
 import { CONFIG } from '../config';
 import type { RunSystem, StepFrame } from './system';
+import { scrub } from '../ui/scrub';
 
 // The dev's voice in a run (beta spec §15, §16, §17.1, §17.3; script S2–S4, S6, S16; beta stage 03). The one system that
 // speaks as the dev: it queues lines (they never overlap), types them on real seconds with key clicks (or shows them
@@ -259,7 +260,9 @@ export class DevVoice implements RunSystem {
 
   private enqueue(line: DevLine): void {
     if (this.queue.length >= QUEUE_MAX) return;
-    const plan = planLine(line.text, line.fills);
+    // Beta stage 10: a deleted name is blank squares in the caption too (ui/scrub keeps each length, so {del:N} holds).
+    const fills = Object.fromEntries(Object.entries(line.fills ?? {}).map(([k, v]) => [k, typeof v === 'string' ? scrub(v) : v]));
+    const plan = planLine(scrub(line.text), fills);
     const hold = Math.min(HOLD_MAX, Math.max(HOLD_MIN, plan.final.length * HOLD_PER_CHAR));
     this.queue.push({ line, plan, ms: 0, held: null, hold });
   }

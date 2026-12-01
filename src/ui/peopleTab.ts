@@ -4,6 +4,7 @@ import { arrived } from '../people/lives';
 import { SPECIALS, TRUST_WORDS, hasFlag, trustLevel, type PeopleState } from '../people/state';
 import { remembers } from '../story/ids';
 import { memoryDef } from '../story/memories';
+import { scrub } from './scrub';
 
 // The journal's People tab (spec §12): everyone the newcomer has met, with their duty, how far they trust the
 // newcomer, the special that trust has unlocked, and what they remember once their memory is back (stage 5). The rows
@@ -80,16 +81,17 @@ export function peopleCards(doc: Document, rows: readonly PeopleRow[], freed: re
   if (rows.length === 0) return [div(doc, 'journal-empty', 'Nobody yet. Walk up to someone and talk to them.'), ...own];
   const cards = rows.map((r) => {
     const card = div(doc, 'journal-person');
-    const disc = card.appendChild(div(doc, 'journal-person-initial', personInitial(r.name)));
+    const name = scrub(r.name); // beta stage 10: a deleted name is blank squares
+    const disc = card.appendChild(div(doc, 'journal-person-initial', personInitial(name)));
     disc.setAttribute('aria-hidden', 'true'); // the name beside it says it
     const head = card.appendChild(div(doc, 'journal-person-head'));
-    head.append(div(doc, 'journal-person-name', r.name), div(doc, 'journal-person-duty', r.duty));
+    head.append(div(doc, 'journal-person-name', name), div(doc, 'journal-person-duty', r.duty));
     const trust = card.appendChild(div(doc, 'journal-person-trust'));
     const bar = trust.appendChild(div(doc, 'journal-person-bar'));
     bar.setAttribute('aria-hidden', 'true');
     for (let i = 0; i < BAR_SEGMENTS; i++) bar.append(div(doc, i < r.bar ? 'journal-person-seg on' : 'journal-person-seg'));
     trust.append(div(doc, 'journal-person-word', r.trust));
-    if (r.special) card.append(div(doc, 'journal-person-special', r.special));
+    if (r.special) card.append(div(doc, 'journal-person-special', scrub(r.special)));
     if (r.remembered) card.append(div(doc, 'journal-person-special journal-person-memory', r.remembered));
     if (freed.includes(r.id)) card.append(div(doc, 'journal-person-special journal-person-held', heldLine(r.id)));
     return card;

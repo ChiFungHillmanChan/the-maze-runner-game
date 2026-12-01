@@ -9,6 +9,7 @@ import { GLOW_LINE } from './glowMarks';
 import { GuideCard } from './guideCard';
 import { HudClockBar } from './hudClockBar';
 import type { TaskPanelState } from './taskHud';
+import { scrub } from './scrub';
 
 /** A short toast fades this long after it appears. */
 export const TOAST_MS = 2500;
@@ -445,7 +446,7 @@ export class Hud {
   }
 
   private showToast(text: string): void {
-    this.toastEl.textContent = text;
+    this.toastEl.textContent = scrub(text); // beta stage 10: a deleted name is blank squares
     this.toastEl.classList.add('show');
     clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('show'), toastMs(text));

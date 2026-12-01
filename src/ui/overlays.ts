@@ -1,5 +1,6 @@
 import { CONFIG } from '../config';
 import { glyphCanvas } from './glyphs';
+import { scrub } from './scrub';
 
 // The page overlay and the fade to black (sleeping, being caught).
 
@@ -26,7 +27,7 @@ export class PageOverlay {
       div(doc, 'page-title', `Page ${page}`),
       mark,
       div(doc, 'page-code', `In your own hand. Glyph ${page} of ${CONFIG.PAGES} for the way out.`),
-      div(doc, 'page-hint', hint),
+      div(doc, 'page-hint', scrub(hint)), // beta stage 10: a deleted name is blank squares on a page too
       div(doc, 'page-close', closeHint),
     );
     root.replaceChildren(sheet);
