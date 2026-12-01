@@ -136,6 +136,12 @@ export interface CutsceneHost {
    * opening no longer uses it). The frames until it starts are drawn black (R25), as are those before a scene already waiting.
    */
   handsOn?(id: SceneId): boolean;
+  /** A scene's `dev` cue at its time (beta stage 12): the dev types `text` in their caption, if its `only` tag holds. */
+  dev?(id: string, text: string, only?: string): void;
+  /** A scene's `screen` cue at its time: special screen `id` in `state` (`off` takes it down). */
+  screen?(id: string, state: string): void;
+  /** The scene is over (watched or skipped): every special screen it put up comes down. */
+  screensOff?(): void;
 }
 
 /** The scene playing: its anchors, frozen as it started, how far in it is, and how far its cues have played. */
@@ -389,6 +395,7 @@ export class CutscenePlayer implements RunSystem {
     if (this.playing) {
       this.host.audio.hushStory();
       this.host.audio.filmFrom(null);
+      this.host.screensOff?.();
     }
     this.playing = this.shot = null;
     this.host.overlay.hide();
@@ -427,9 +434,14 @@ export class CutscenePlayer implements RunSystem {
     this.onStart?.(c.id);
   }
 
-  /** The sound cues from where the last frame got to, up to `t`, through the story's sounds, placed when they say where. */
+  /**
+   * The one-shot cues from where the last frame got to, up to `t`: the sounds through the story's sounds, placed when
+   * they say where; the dev's lines and the special screens through the host (beta stage 12).
+   */
   private sound(p: Playing, t: number): void {
     for (const c of cuesBetween(p.scene, p.cuedTo, t)) {
+      if (c.kind === 'dev') this.host.dev?.(c.id, c.text, c.only);
+      else if (c.kind === 'screen') this.host.screen?.(c.id, c.state);
       if (c.kind !== 'sound') continue;
       const at = c.at && resolveAt(c.at, p.anchors);
       this.host.audio.story(c.id, at ? { x: at.x, z: at.z } : undefined);
@@ -465,6 +477,7 @@ export class CutscenePlayer implements RunSystem {
     }
     if (skipped) this.host.audio.hushStory();
     this.host.audio.filmFrom(null);
+    this.host.screensOff?.();
     // Another scene due at once (R25): waiting already, or cued by the story as this one ends. Its frames until then are
     // drawn black (draw); a lone scene hands back as ever.
     try {
