@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { BASE_PROPS } from '../../src/core/baseLayout';
@@ -402,5 +403,82 @@ describe('peopleCardsMemo', () => {
       expect(cards(st, day), what).toBe(next);
       last = next;
     }
+  });
+
+  test('the check a step makes is one number, compared as a number: no string, array, object or closure is made for it (NF-8)', () => {
+    const src = readFileSync('src/story/peopleCards.ts', 'utf8');
+    const from = src.indexOf('function signature(');
+    expect(from).toBeGreaterThan(0);
+    const code = src.slice(from, src.indexOf('\n}\n', from)).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    expect(code).toMatch(/^function signature\(st: PeopleState, day: number\): number \{/);
+    // Everything the cards read is folded into it: the flags, the day, the act, the hands, the day's bowl, trust, the stores.
+    for (const read of ['flags', 'day', '.act', '.hands', '.today', '.trust', 'seeds', 'crops', 'meals', 'logs', 'resin', 'herbs', 'cloth', 'Math.imul(']) {
+      expect(code, read).toContain(read);
+    }
+    // No text built (a template, a joined or added string), nothing listed or wrapped, no function made, no iterator asked for.
+    expect(code).not.toMatch(/`|\+=?\s*['"]|['"]\s*\+|\bString\(|\.(?:toString|join|concat|some|every|map|filter|find|forEach|reduce|slice|keys|values|entries)\(/);
+    expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\.\.\.|\bObject\.|\bArray\s*[.(]|\bof\s/);
+    expect(code).not.toMatch(/[=(,:?]\s*\[|[=(,:?]\s*\{|\breturn\s*[[{]/);
+    // And the memo keeps a number to compare it with.
+    const memo = src.slice(src.indexOf('export function peopleCardsMemo('));
+    expect(memo).toMatch(/let key = 0\b/);
+    expect(memo).not.toMatch(/key = ''/);
+  });
+
+  test('any one thing the cards read makes the list afresh, each store and each person\'s trust by itself, and two values changing places too (NF-8)', () => {
+    const st = fresh();
+    for (const d of CAST) meet(st, d.id);
+    const cards = peopleCardsMemo();
+    let last = cards(st, 4);
+    const afresh = (what: string, day = 4): void => {
+      const next = cards(st, day);
+      expect(next, what).not.toBe(last);
+      expect(next, what).toEqual(peopleCards(st, day));
+      expect(cards(st, day), what).toBe(next);
+      last = next;
+    };
+    for (const k of Object.keys(st.stores) as (keyof PeopleState['stores'])[]) {
+      st.stores[k] += 1;
+      afresh(`one more of ${k}`);
+    }
+    for (const d of CAST) {
+      st.trust[d.id] += 1;
+      afresh(`${d.name}'s trust`);
+    }
+    // Two people's trust changing places, and two stores': the same numbers, in other hands.
+    st.trust.rook = 40;
+    st.trust.juno = 10;
+    afresh('trust set');
+    [st.trust.rook, st.trust.juno] = [st.trust.juno, st.trust.rook];
+    afresh('trust changing places');
+    st.stores.logs = 7;
+    st.stores.resin = 2;
+    afresh('stores set');
+    [st.stores.logs, st.stores.resin] = [st.stores.resin, st.stores.logs];
+    afresh('stores changing places');
+    // A flag set, set again on a later day, and taken off; two flags' days changing places.
+    setFlag(st, 'rook.rules', 2);
+    afresh('a flag');
+    setFlag(st, 'rook.rules', 3);
+    afresh("a flag's day");
+    delete st.story.flags['rook.rules'];
+    afresh('a flag taken off');
+    setFlag(st, 'name', 2);
+    setFlag(st, 'test.fast', 3);
+    afresh('two flags');
+    setFlag(st, 'name', 3);
+    setFlag(st, 'test.fast', 2);
+    afresh("two flags' days changing places");
+    // A bowl given yesterday is not today's: the day's log counts on its own day only.
+    applyTrust(st, 'rook', 'meal', 4);
+    afresh('a bowl given today');
+    afresh('the next day, the bowl being yesterday\'s', 5);
+    // The act and the day changing places (act 2 on day 3, act 3 on day 2).
+    st.story.act = 2;
+    afresh('act 2, day 3', 3);
+    st.story.act = 3;
+    afresh('act 3, day 2', 2);
+    // And nothing changed: the same list, however often it is asked.
+    for (let i = 0; i < 50; i++) expect(cards(st, 2)).toBe(last);
   });
 });

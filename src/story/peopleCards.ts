@@ -196,22 +196,45 @@ export function peopleCards(st: PeopleState, day: number): MissionCard[] {
   return out;
 }
 
+/** FNV-1a, 32 bits: where the fold starts, and what each value is multiplied in by. */
+const FNV_START = 0x811c9dc5, FNV_PRIME = 0x01000193;
+
+/** Everyone, in cast order: the fold reads their trust by index. */
+const EVERYONE: readonly NpcId[] = CAST.map((d) => d.id);
+
 /**
- * All that peopleCards reads, as one short text: the day, the act, the hands, everyone's trust, the stores, whether a
- * bowl was given today, and the story's flags as their count and a hash of every name and day (FNV-1a, 32 bits).
+ * All that peopleCards reads, as one number (NF-8): the story's flags (every name and day, and their count), the day,
+ * the act, the hands, whether a bowl was given today, everyone's trust and the stores, each folded in turn into one
+ * FNV-1a hash. Asked every step, so it builds nothing: no text, no list, no function. (The engine itself lists the
+ * flags' names for the walk over them; only a count of flag writes, which the people's state does not keep, would
+ * spare that.) Each number is whole and under 2^30, so one of them changing by itself always changes the result,
+ * which is kept to 30 bits: a small integer in every engine, never a boxed one.
  */
-function signature(st: PeopleState, day: number): string {
-  const { flags, act } = st.story, s = st.stores;
-  let hash = 0x811c9dc5, count = 0;
+function signature(st: PeopleState, day: number): number {
+  const flags = st.story.flags, s = st.stores, trust = st.trust, hands = st.hands, got = st.today.got;
+  let hash = FNV_START, count = 0;
   for (const f in flags) {
-    for (let i = 0; i < f.length; i++) hash = Math.imul(hash ^ f.charCodeAt(i), 0x01000193);
-    hash = Math.imul(hash ^ flags[f], 0x01000193);
+    for (let i = 0; i < f.length; i++) hash = Math.imul(hash ^ f.charCodeAt(i), FNV_PRIME);
+    hash = Math.imul(hash ^ flags[f], FNV_PRIME);
     count++;
   }
-  let trust = '';
-  for (const d of CAST) trust += `${st.trust[d.id]},`;
-  const fed = st.today.day === day && st.today.got.some((k) => k.startsWith('meal.'));
-  return `${day}|${act}|${st.hands}|${fed}|${trust}|${s.seeds},${s.crops},${s.meals},${s.logs},${s.resin},${s.herbs},${s.cloth}|${count}|${hash}`;
+  hash = Math.imul(hash ^ count, FNV_PRIME);
+  hash = Math.imul(hash ^ day, FNV_PRIME);
+  hash = Math.imul(hash ^ st.story.act, FNV_PRIME);
+  if (hands === null) hash = Math.imul(hash, FNV_PRIME);
+  else for (let i = 0; i < hands.length; i++) hash = Math.imul(hash ^ hands.charCodeAt(i), FNV_PRIME);
+  let fed = 0;
+  if (st.today.day === day) for (let i = 0; i < got.length; i++) if (got[i].startsWith('meal.')) fed = 1;
+  hash = Math.imul(hash ^ fed, FNV_PRIME);
+  for (let i = 0; i < EVERYONE.length; i++) hash = Math.imul(hash ^ trust[EVERYONE[i]], FNV_PRIME);
+  hash = Math.imul(hash ^ s.seeds, FNV_PRIME);
+  hash = Math.imul(hash ^ s.crops, FNV_PRIME);
+  hash = Math.imul(hash ^ s.meals, FNV_PRIME);
+  hash = Math.imul(hash ^ s.logs, FNV_PRIME);
+  hash = Math.imul(hash ^ s.resin, FNV_PRIME);
+  hash = Math.imul(hash ^ s.herbs, FNV_PRIME);
+  hash = Math.imul(hash ^ s.cloth, FNV_PRIME);
+  return hash & 0x3fffffff;
 }
 
 /**
@@ -219,10 +242,10 @@ function signature(st: PeopleState, day: number): string {
  * (signature), so the talks are walked only then.
  */
 export function peopleCardsMemo(): (st: PeopleState, day: number) => readonly MissionCard[] {
-  let key = '', cards: readonly MissionCard[] = [];
+  let key = 0, cards: readonly MissionCard[] | null = null;
   return (st, day) => {
     const now = signature(st, day);
-    if (now !== key) {
+    if (cards === null || now !== key) {
       key = now;
       cards = peopleCards(st, day);
     }
