@@ -106,8 +106,8 @@ test("the pin's line gives way at its title's end, then at its place's: the star
   // No part shrinks unless it says so, and each keeps the spaces its text starts or ends with.
   expect([part.flex, part['white-space']]).toEqual(['none', 'pre']);
   for (const fixed of ['.hud-pin-stars', '.hud-pin-first', '.hud-pin-mark', '.hud-pin-far']) expect(css, fixed).not.toMatch(new RegExp(`\\${fixed}[^{]*\\{[^}]*flex`));
-  // The title after its first word goes first, down to nothing, and only then the place's name: a thousand to one.
-  expect([rest.flex, rest['min-width']]).toEqual(['0 1000 auto', '0']);
+  // The title after its first word goes first, down to nothing, and only then the place's name: a million to one.
+  expect([rest.flex, rest['min-width']]).toEqual(['0 1000000 auto', '0']);
   expect([place.flex, place['min-width']]).toEqual(['0 1 auto', '0']);
   // The two rules that cut come after the one that holds every part, which they outrank by their place alone.
   expect(css.indexOf('.hud-pin > * {')).toBeLessThan(Math.min(css.indexOf('.hud-pin-rest {'), css.indexOf('.hud-pin-place {')));
@@ -115,7 +115,7 @@ test("the pin's line gives way at its title's end, then at its place's: the star
 
 // The pin's font as Chrome draws it (13 px, 0.02em apart), in px: each string measured in the chip at 568x320.
 const PIN_PX: Record<string, number> = {
-  '★★★★★ ': 70.41, '5★ ': 24.59, '2★ ': 24.39, Twenty: 44.73, ' bullets': 43.95, 'Lio:': 21.64, ' a driving lesson': 97.22,
+  '★★★★★ ': 70.41, '★★ ': 30.3, '5★ ': 24.59, '2★ ': 24.39, Twenty: 44.73, ' bullets': 43.95, 'Lio:': 21.64, ' a driving lesson': 97.22,
   ' · ↗ ': 24.09, 'The truck, by the workshop': 164.31, ' · 120 m': 47.05,
 };
 const pinPx = (...parts: string[]): number => parts.reduce((w, t) => {
@@ -173,6 +173,25 @@ test('the longest title beside a place keeps its first word, the marker and the 
     // The title's end gives way wholly before the place's name loses a letter, and here it has to.
     expect(never + pinPx('The truck, by the workshop')).toBeGreaterThan(room);
   }
+});
+
+test("while the title still has an end to give, the place's name loses nothing a browser can lay out: no ellipsis on a name that fits (BS-8)", () => {
+  // Both parts shrink in one pass, each by its factor times its width, so the place's name gives a share of whatever
+  // the title's end gives; and a name short by any part of a px gets an ellipsis that takes letters with it. At a
+  // thousand to one "The truck, by the workshop" lost 0.14 px on a desktop, its chip 300 px wide, and read
+  // "The truck, by the worksh…" beside a title that had only begun to give way.
+  const factor = (flex: string): number => Number(flex.split(' ')[1]);
+  const ratio = factor(rule('.hud-pin-rest').flex) / factor(rule('.hud-pin-place').flex);
+  const room = pinRoom(1512, false), restW = PIN_PX[' a driving lesson'], placeW = PIN_PX['The truck, by the workshop'];
+  const over = pinPx('★★ ', 'Lio:', ' a driving lesson', ' · ↗ ', 'The truck, by the workshop', ' · 120 m') - room;
+  expect(over).toBeGreaterThan(0);
+  expect(over).toBeLessThan(restW); // the title's end alone can give it
+  // What the place's name gives of it; a browser lays out in 64ths of a px, so under half of one it gives nothing.
+  const LAID = 1 / 64;
+  expect((over * placeW) / (ratio * restW + placeW)).toBeLessThan(LAID / 2);
+  // And so for any title and any place in any chip: the name never gives more than its own width over the ratio, and
+  // it is never wider than the widest chip.
+  expect(room / ratio).toBeLessThan(LAID / 2);
 });
 
 test('touch: the mini map starts below Journal and Pause, from the size tokens, never literal sums', () => {
