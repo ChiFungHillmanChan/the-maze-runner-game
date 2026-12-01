@@ -4,6 +4,7 @@ import { DIRS, MID, SIDE_UNIT, WALL_FACE, cellCenter, cellIdx, edgeCells, edgeOf
 import { wallsAt } from '../core/timeline';
 import type { Game } from '../game/Game';
 import { ringLookOf, type RingLook } from '../render/ringLooks';
+import { CHAIN_AT } from '../story/lift';
 import { worldSpots } from '../story/worldSpots';
 import { pinkStretch } from '../story/worldEdits';
 import { climbOver, frames, jump, offTop } from './shots';
@@ -14,7 +15,7 @@ import { climbOver, frames, jump, offTop } from './shots';
 
 export const WORLD_VIEWS = [
   'world-ring-stone', 'world-ring-missing', 'world-ring-checker', 'world-ring-white', 'world-hole', 'world-pink', 'world-todo', 'world-door',
-  'world-top-beacons',
+  'world-top-beacons', 'world-lift',
 ] as const;
 export type WorldView = (typeof WORLD_VIEWS)[number];
 
@@ -126,6 +127,12 @@ export function worldViews(): Record<WorldView, View> {
       Object.assign(game.player, { yaw: 0, pitch: 0.02 });
       await frames(4);
       return () => offTop(game);
+    },
+    // Beta 15c: the lift's car at the top by day, its door's thin chain on (stage 07), from 3 m south, facing it.
+    'world-lift': async (game) => {
+      await jump(game, DAY);
+      Object.assign(game.player, { x: CHAIN_AT.x + 0.8, z: CHAIN_AT.z + 3, yaw: 0, pitch: -0.08 });
+      await frames(4);
     },
     'world-door': async (game) => {
       const w = walledAt(game, 20), doors = game.story.world.doors;
