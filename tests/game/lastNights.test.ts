@@ -76,6 +76,26 @@ describe('night 6', () => {
     expect(r.said).toEqual([['n6.after.all', AFTER_CHOICE.all]]);
   });
 
+  test('asked: by night the board answers from 21:00 (its question up) until one is pinned (§11.1: "the board lights up")', () => {
+    const r = rig({ dev: newDev(15) });
+    const board = (): boolean => r.sys.anchors(r.clock.tp).some((a) => a.target.kind === 'board');
+    r.clock.tp = tpAt(NIGHT_SIX, '20:50');
+    expect(board()).toBe(false); // by day it is the duties' board
+    r.clock.tp = tpAt(NIGHT_SIX, '21:01');
+    expect(board()).toBe(true);
+    expect(r.use({ kind: 'board' })).toBe(false); // the duty board opens it, on its question (game/duties)
+    r.clock.tp = tpAt(NIGHT_SIX, '01:00');
+    expect(board()).toBe(true);
+    setFlag(r.people, n6Flag('white'), NIGHT_SIX);
+    expect(board()).toBe(false);
+  });
+
+  test('not asked (the dev does not know you): night 6\'s board stays shut by night', () => {
+    const r = rig();
+    r.clock.tp = tpAt(NIGHT_SIX, '21:01');
+    expect(r.sys.anchors(r.clock.tp).some((a) => a.target.kind === 'board')).toBe(false);
+  });
+
   test('"Let me go.": the // TODO cell offers Walk out that night, and it is White, filmed at the door', () => {
     const r = rig();
     setFlag(r.people, n6Flag('white'), NIGHT_SIX);
