@@ -1354,7 +1354,7 @@ interface ShotsWindow {
 }
 
 const nextFrame = (): Promise<number> => new Promise((resolve) => requestAnimationFrame(resolve));
-const frames = async (n: number): Promise<void> => {
+export const frames = async (n: number): Promise<void> => {
   for (let i = 0; i < n; i++) await nextFrame();
 };
 /** Frames until `ready`, or a throw after `ms` of them. */
@@ -3319,7 +3319,7 @@ const beside = (game: Game, id: NpcId, at: { x: number; z: number }, eye: { x: n
   game.peopleSystem.stage('scene', [{ id, x: at.x, z: at.z, yaw: yawToward(at.x, at.z, eye.x, eye.z), motion: 'idle' }]);
 
 /** Up again from below: stood at the mouth, where the burrow's beat lets the cave go on its next step. */
-async function upAgain(game: Game): Promise<void> {
+export async function upAgain(game: Game): Promise<void> {
   const mouth = mouthAt(game.world);
   stand(game, mouth.x, mouth.z, mouth.yaw, 0);
   await frames(2);
