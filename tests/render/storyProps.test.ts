@@ -532,6 +532,53 @@ describe('StoryPropsView', () => {
     v.dispose();
   });
 
+  test('BG-9: a grown root wall is a wall: to over your head its roots stand shoulder to shoulder, with no gap you would think to walk through', () => {
+    // It was twelve strands 6 to 16 cm thick across 3 m: reeds, with the stone showing between them in gaps half a metre wide.
+    const HALF = 1.3; // the patch is 3 m along the face; its roots close it to within 20 cm of each end
+    /** The stretches of the line at height `y` that the wall's triangles cover, seen square on (its x along the face). */
+    const covered = (g: THREE.BufferGeometry, y: number): [number, number][] => {
+      const pos = g.getAttribute('position'), runs: [number, number][] = [];
+      for (let i = 0; i < pos.count; i += 3) {
+        const xs: number[] = [];
+        for (let k = 0; k < 3; k++) {
+          const a = i + k, b = i + ((k + 1) % 3), ya = pos.getY(a), yb = pos.getY(b);
+          if ((ya - y) * (yb - y) > 0 || ya === yb) continue;
+          xs.push(pos.getX(a) + ((y - ya) / (yb - ya)) * (pos.getX(b) - pos.getX(a)));
+        }
+        if (xs.length >= 2) runs.push([Math.min(...xs), Math.max(...xs)]);
+      }
+      return runs.sort((p, q) => p[0] - q[0]);
+    };
+    /** The widest bare stretch of that line within HALF of the patch's middle, and the share of it that is covered. */
+    const bare = (g: THREE.BufferGeometry, y: number): { gap: number; share: number } => {
+      let at = -HALF, gap = 0, open = 0;
+      for (const [x0, x1] of covered(g, y)) {
+        if (x0 > at) { gap = Math.max(gap, Math.min(x0, HALF) - at); open += Math.max(0, Math.min(x0, HALF) - at); }
+        at = Math.max(at, x1);
+        if (at >= HALF) break;
+      }
+      if (at < HALF) { gap = Math.max(gap, HALF - at); open += HALF - at; }
+      return { gap, share: 1 - open / (2 * HALF) };
+    };
+    const scene = new THREE.Scene();
+    const v = new StoryPropsView(scene);
+    v.apply(['root.0', 'root.1', 'root.2', 'root.3'].map((key, i) => roots(key, 'grown', i * 8)));
+    for (const key of ['root.0', 'root.1', 'root.2', 'root.3']) {
+      const g = body(scene, key).geometry;
+      for (let y = 0.2; y <= 2.41; y += 0.1) {
+        const { gap, share } = bare(g, y);
+        expect(gap, `${key}: the widest gap at ${y.toFixed(1)} m`).toBeLessThan(0.2); // narrower than a shoulder, by half
+        expect(share, `${key}: covered at ${y.toFixed(1)} m`).toBeGreaterThan(0.85);
+      }
+      // Higher it thins out to its tips, as roots do: at 4.5 m most of the face is bare stone again.
+      expect(bare(g, 3.2).share, key).toBeGreaterThan(0.5);
+      expect(bare(g, 4.5).share, key).toBeLessThan(0.6);
+      // Still one draw's worth: no more triangles than the twelve strands had.
+      expect(g.getAttribute('position').count / 3, key).toBeLessThanOrEqual(360);
+    }
+    v.dispose();
+  });
+
   test("BG-5: a burnt wall's soot is a stain on the stone, not a hole in it: a soot colour off black, thick at its heart and thinned to nothing at its edge", () => {
     // It was a flat ten-sided patch of 0x221e1b on the opaque material: in the lantern's light a hard-edged black shape.
     const scene = new THREE.Scene();
