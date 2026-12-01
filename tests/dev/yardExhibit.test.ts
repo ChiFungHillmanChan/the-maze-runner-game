@@ -11,13 +11,13 @@ import { presetValues } from '../../src/render/gfx/settings';
 
 const modules = import.meta.glob<{ default: typeof yardthings }>('../../src/dev/exhibits/yardthings*.ts', { eager: true });
 
-test('the main exhibit looks at the campfire from [8, 1.7, 8], and builds three meshes, wood, stone and plaster, on the session\'s sets', () => {
+test('the main exhibit looks at the campfire from [8, 1.7, 8], and builds four meshes, wood, stone, plaster and the lamp\'s glass, on the session\'s sets', () => {
   expect(yardthings.eye).toEqual([8, 1.7, 8]);
   const fire = BASE_PROPS.find((p) => p.kind === 'campfire')!;
   expect(Math.hypot(yardthings.target[0] - fire.x, yardthings.target[2] - fire.z)).toBeLessThan(1);
   const root = yardthings.build({ values: presetValues('high', LOOK_DEVICE) });
   const meshes = root.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
-  expect(meshes.map((m) => m.name).sort()).toEqual(['base:plaster', 'base:stone', 'base:wood']);
+  expect(meshes.map((m) => m.name).sort()).toEqual(['base:glass', 'base:plaster', 'base:stone', 'base:wood']);
   const s = sessionSurfaces(), by = Object.fromEntries(meshes.map((m) => [m.name, m]));
   expect(by['base:wood'].material.map).toBe(s.set('timber').map);
   expect(by['base:stone'].material.map).toBe(s.set('masonry').map);

@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { BASE_PROPS, BEDROLL_ANCHOR, SHELTER, footprint, type BaseKind, type BaseProp } from '../../../src/core/baseLayout';
+import { BASE_PROPS, BEDROLL_ANCHOR, HATCH_WINCH, SHELTER, footprint, winchBox, type BaseKind, type BaseProp } from '../../../src/core/baseLayout';
 import { PLACE_SLOTS, placeSpot } from '../../../src/people/places';
 import { jitter as baseJitter } from '../../../src/render/base';
+import { BEAM_Y, DRUM_AT, PULLEY_Y, ROPE_R, SHEAVE_R, ropeRun, turnedFrame } from '../../../src/render/base/lift';
 import { OAK } from '../../../src/render/base/materials';
 import { SLOTS, Solid, frameOf, type Slot } from '../../../src/render/base/solid';
 import { YARD_KINDS, addBedroll, addSeats, addYardThing, jitter } from '../../../src/render/base/yard';
@@ -50,10 +51,23 @@ describe('the yard things', () => {
       const b = footprint(p), low = allVerts(thing(p)).filter((v) => v.y < HEAD);
       expect(low.length, p.id).toBeGreaterThan(0);
       const xs = low.map((v) => v.x), zs = low.map((v) => v.z);
-      expect(Math.min(...xs), p.id).toBeGreaterThanOrEqual(b.minX - 0.12);
-      expect(Math.max(...xs), p.id).toBeLessThanOrEqual(b.maxX + 0.12);
-      expect(Math.min(...zs), p.id).toBeGreaterThanOrEqual(b.minZ - 0.12);
-      expect(Math.max(...zs), p.id).toBeLessThanOrEqual(b.maxZ + 0.12);
+      if (p.kind === 'cage') {
+        // The winch stands beside the curb, outside the hatch's footprint, as its own solid box (part 3): every low vertex out
+        // there lies inside that box.
+        const w = winchBox(), outside = low.filter((v) => v.x < b.minX - 0.12 || v.x > b.maxX + 0.12 || v.z < b.minZ - 0.12 || v.z > b.maxZ + 0.12);
+        expect(outside.length, p.id).toBeGreaterThan(0);
+        for (const v of outside) {
+          expect(v.x, p.id).toBeGreaterThanOrEqual(w.minX - 0.02);
+          expect(v.x, p.id).toBeLessThanOrEqual(w.maxX + 0.02);
+          expect(v.z, p.id).toBeGreaterThanOrEqual(w.minZ - 0.02);
+          expect(v.z, p.id).toBeLessThanOrEqual(w.maxZ + 0.02);
+        }
+      } else {
+        expect(Math.min(...xs), p.id).toBeGreaterThanOrEqual(b.minX - 0.12);
+        expect(Math.max(...xs), p.id).toBeLessThanOrEqual(b.maxX + 0.12);
+        expect(Math.min(...zs), p.id).toBeGreaterThanOrEqual(b.minZ - 0.12);
+        expect(Math.max(...zs), p.id).toBeLessThanOrEqual(b.maxZ + 0.12);
+      }
       expect(Math.min(...xs), p.id).toBeLessThanOrEqual(b.minX + 0.3);
       expect(Math.max(...xs), p.id).toBeGreaterThanOrEqual(b.maxX - 0.3);
       expect(Math.min(...zs), p.id).toBeLessThanOrEqual(b.minZ + 0.3);
@@ -68,7 +82,8 @@ describe('the yard things', () => {
         expect(v.x >= b.minX - 0.01 && v.x <= b.maxX + 0.01 && v.z >= b.minZ - 0.01 && v.z <= b.maxZ + 0.01, p.id).toBe(true);
       }
     }
-    for (const p of BASE_PROPS.filter(isYard)) for (const v of allVerts(thing(p))) expect(v.y, p.id).toBeGreaterThanOrEqual(-0.011);
+    // 2 cm, the same limit as the next test: the winch's leaning legs end square, so their feet's corners dip 1.7 cm (part 3).
+    for (const p of BASE_PROPS.filter(isYard)) for (const v of allVerts(thing(p))) expect(v.y, p.id).toBeGreaterThanOrEqual(-0.02);
   });
 
   test("the pen's gate, in the middle of its front, is braced corner to corner", () => {
@@ -223,18 +238,43 @@ describe('the yard things', () => {
     }
   });
 
-  test('the hatch keeps its curb, dark mouth, headframe and pulley (P2); its moving parts are CageView\'s', () => {
-    const p = one('cage'), s = thing(p), stone = meshOf(s, 'stone')!, wood = meshOf(s, 'wood')!;
-    expect(s.meshes(mats).map((m) => m.name).sort()).toEqual(['base:stone', 'base:wood']);
-    const sv = verts(stone), wv = verts(wood);
-    expect(Math.max(...wv.map((v) => v.y))).toBeGreaterThan(4.4); // the beam
-    expect(Math.max(...sv.map((v) => v.y))).toBeGreaterThan(4.2); // the pulley's top, 4.05 + 0.3
-    // The curb stands 0.45 m round a mouth 2.3 m across.
-    const curb = sv.filter((v) => v.y < 1);
+  test('the hatch in part 3: a dressed curb with an iron lip, the dark mouth, braced legs and beam, the sheave\'s bearings, the winch, the rope\'s run, a bell and a lamp', () => {
+    const p = one('cage'), s = thing(p), stone = meshOf(s, 'stone')!, wood = meshOf(s, 'wood')!, plaster = meshOf(s, 'plaster')!, glass = meshOf(s, 'glass')!;
+    expect(s.meshes(mats).map((m) => m.name).sort()).toEqual(['base:glass', 'base:plaster', 'base:stone', 'base:wood']);
+    const inv = frameOf(p).invert(), inFrame = (m: THREE.Mesh | undefined): THREE.Vector3[] => verts(m).map((v) => v.applyMatrix4(inv));
+    const sv = inFrame(stone), wv = inFrame(wood), pv = inFrame(plaster), gv = inFrame(glass);
+    // The capping beam's top is the highest wood; the sheave's hangers reach the beam, higher than the sheave's rim.
+    expect(Math.max(...wv.map((v) => v.y))).toBeCloseTo(BEAM_Y + 0.3, 6);
+    expect(Math.max(...sv.map((v) => v.y))).toBeGreaterThan(PULLEY_Y + SHEAVE_R);
+    // The curb stands 0.45 m round a mouth 2.3 m across, its iron lip flush with the top.
+    const curb = sv.filter((v) => Math.abs(v.x) <= 1.5 && Math.abs(v.z) <= 1.5 && v.y < 1);
     expect(Math.max(...curb.map((v) => v.y))).toBeCloseTo(0.45, 6);
+    const lip = colours(stone).map((c, i) => [c, sv[i]] as const).filter(([c, v]) => v.y > 0.449 && v.y < 1 && Math.abs(v.x) <= 1.5 && Math.abs(v.z) <= 1.5 && Math.abs(c.r - new THREE.Color(0x3a3c3e).r) < 1e-6);
+    expect(lip.length).toBeGreaterThan(0);
+    for (const [, v] of lip) expect(Math.max(Math.abs(v.x), Math.abs(v.z)), 'nothing overhangs the opening').toBeGreaterThanOrEqual(1.15 - 1e-6);
     // The mouth is the darkest thing in the stone slot.
     const dark = colours(stone).filter((c) => c.r + c.g + c.b < 0.05);
     expect(dark.length).toBeGreaterThanOrEqual(24);
+    // The lamp's glass hangs out past the east leg, over head height.
+    expect(gv.some((v) => Math.abs(v.x) > 1.4 && v.y > 2.3)).toBe(true);
+    // The rope's run: a plaster vertex by every point of it.
+    for (const q of ropeRun()) expect(Math.min(...pv.map((v) => v.distanceTo(q))), `rope at ${q.x.toFixed(2)},${q.y.toFixed(2)}`).toBeLessThanOrEqual(ROPE_R + 0.01);
+    // In the winch's frame everything out beside the curb, below head height, fits its box (the rope's thin tether to the sheave aside).
+    const toWinch = turnedFrame([DRUM_AT[0], 0, DRUM_AT[2]]).invert(), run = ropeRun();
+    const onRope = (v: THREE.Vector3): boolean => run.some((q, i) => i + 1 < run.length && new THREE.Line3(q, run[i + 1]).closestPointToPoint(v, true, new THREE.Vector3()).distanceTo(v) <= ROPE_R + 0.01);
+    let checked = 0;
+    for (const v of [...sv, ...wv, ...pv, ...gv]) {
+      if ((Math.abs(v.x) <= 1.5 + 1e-5 && Math.abs(v.z) <= 1.5 + 1e-5) || v.y >= HEAD || onRope(v)) continue;
+      const w = v.clone().applyMatrix4(toWinch);
+      expect(Math.abs(w.x)).toBeLessThanOrEqual(HATCH_WINCH.w / 2 + 1e-6);
+      expect(Math.abs(w.z)).toBeLessThanOrEqual(HATCH_WINCH.d / 2 + 1e-6);
+      expect(w.y).toBeLessThanOrEqual(1.1 + 1e-6);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(100);
+    // The arrival camera's plane (R11): below 3.9 m nothing within 0.3 m of the hatch's x = 0 plane stands over the curb.
+    for (const v of [...sv, ...wv, ...pv, ...gv]) if (v.y < 3.9 && Math.abs(v.x) < 0.3) expect(v.y).toBeLessThanOrEqual(0.45 + 1e-6);
+    expect(s.triangles).toBeLessThanOrEqual(3000);
   });
 
   test('each prop stands on the ground: its lowest vertex within 2 cm of it, so nothing floats or sinks (seats and bedroll too)', () => {
@@ -252,7 +292,7 @@ describe('the yard things', () => {
     const slots = (s: Solid): string[] => s.meshes(mats).map((m) => m.name.replace('base:', '')).sort();
     const want: Record<string, string[]> = {
       pen: ['plaster', 'stone', 'wood'], campfire: ['stone', 'wood'], board: ['plaster', 'wood'], woodpile: ['wood'],
-      herbBed: ['plaster', 'wood'], field: ['wood'], cage: ['stone', 'wood'],
+      herbBed: ['plaster', 'wood'], field: ['wood'], cage: ['glass', 'plaster', 'stone', 'wood'],
     };
     for (const p of BASE_PROPS.filter(isYard)) expect(slots(thing(p)), p.id).toEqual(want[p.kind]);
     const seats = new Solid(), bed = new Solid();
@@ -302,12 +342,13 @@ describe('the yard things', () => {
     expect(angles.some((a) => angles.some((b) => spread(a, b) > 0.5))).toBe(true); // crossed
   });
 
-  test('the yard things: no slot beyond wood, stone and plaster; under 30,000 triangles', () => {
+  test('the yard things: no slot beyond wood, stone, plaster and glass; under 30,000 triangles', () => {
     const s = new Solid();
     for (const p of BASE_PROPS) if ((YARD_KINDS as readonly string[]).includes(p.kind)) addYardThing(s, p);
     addSeats(s);
     addBedroll(s);
-    expect(s.meshes(mats).map((m) => m.name).sort()).toEqual(['base:plaster', 'base:stone', 'base:wood']);
+    // The hatch's oil lamp is glass, lit at night with the windows (part 3).
+    expect(s.meshes(mats).map((m) => m.name).sort()).toEqual(['base:glass', 'base:plaster', 'base:stone', 'base:wood']);
     expect(s.triangles).toBeLessThan(30_000);
   });
 
@@ -331,6 +372,9 @@ describe('the yard things', () => {
     expect(src).not.toMatch(/const PULLEY_Y = /);
     expect(yard).not.toMatch(/const PULLEY_Y = /);
     expect(Number(/const PULLEY_Y = ([0-9.]+);/.exec(lift)![1])).toBe(4.05);
+    // The rope's colour is base.ts's.
+    expect(src).toMatch(/const ROPE = 0xa08a62;/);
+    expect(yard).toMatch(/const ROPE_TINT = 0xa08a62;/);
     // The seat's log is the yard's own now (Task 13 took the old fire seats out of base.ts): as long as the old one was.
     expect(src).not.toMatch(/const LOG_LENGTH = /);
     expect(mine('LOG_LENGTH')).toBe(0.85);
