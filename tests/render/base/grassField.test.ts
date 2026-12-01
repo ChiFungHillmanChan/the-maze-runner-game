@@ -3,9 +3,10 @@ import { BASE_PATHS, BASE_PROPS, footprint } from '../../../src/core/baseLayout'
 import { mulberry32 } from '../../../src/core/rng';
 import { LOOK_DEVICE } from '../../../src/dev/look';
 import {
-  BLADE, FLOWER, FORWARD, GRASS, MADE, MASK_CUT, NEAR, NEAR_WIDTH, SEED_HASH, TROD_CUT, TROD_HEIGHT, bladeAt, bladeFade,
-  bladeHeight, bladeSpot, flowerPatch, flowerShape, flowerShows, grassDraw, grassInReach, grownShare, hash12, maskShare,
-  maskTexel, maskUv, pathDistance, seedHash, tileCentre, trodPress, troddenShare, type GrassTiers,
+  BLADE, FLOWER, FORWARD, GRASS, MADE, MASK_CUT, NEAR, NEAR_WIDTH, SEED_HASH, TROD_CUT, TROD_HEIGHT, WORN_CUT, WORN_HEIGHT,
+  WORN_THIN, bladeAt, bladeFade, bladeHeight, bladeSpot, flowerPatch, flowerShape, flowerShows, grassDraw, grassInReach,
+  grownShare, hash12, maskShare, maskTexel, maskUv, pathDistance, seedHash, tileCentre, trodPress, troddenShare, wornShare,
+  wornStands, type GrassTiers,
 } from '../../../src/render/base/pure/grassField';
 import { TROD_RADIUS, trodAt } from '../../../src/render/base/pure/trodden';
 import { MASK_SPAN, YARD_HALF } from '../../../src/render/gfx/paint/baseMask';
@@ -308,13 +309,65 @@ test('a trodden texel shortens the blade: pressed to TROD_HEIGHT (25 %) of its h
   expect(BLADE.bend).toBe(0.16);
 });
 
-test('no flower stands where the path is trodden at all, though it would elsewhere', () => {
+test('the yard\'s own wear is cut lower, in the same mask: none below 0.12, a well-worn way\'s from 0.34, which is under the trail\'s cut', () => {
+  expect(WORN_CUT).toEqual([0.12, 0.34]);
+  expect(WORN_CUT[1]).toBeLessThan(TROD_CUT[0]); // worn through before trodden at all: the two never fight over a blade
+  expect(wornShare(0)).toBe(0);
+  expect(wornShare(0.12)).toBe(0);
+  expect(wornShare(0.34)).toBe(1);
+  expect(wornShare(0.23)).toBeCloseTo(0.5, 12);
+  for (let s = 0; s < 1; s += 0.01) {
+    expect(wornShare(s + 0.01)).toBeGreaterThanOrEqual(wornShare(s));
+    if (troddenShare(s) > 0) expect(wornShare(s), `${s}`).toBe(1); // ground the trail treads is worn ground
+  }
+  // The trail's stamp is worn a pace out from where it is trodden: its path has a shoulder (pure/trodden's trodAt).
+  let trodTo = 0, wornTo = 0;
+  for (let d = 0; d < 2; d += 0.01) {
+    if (troddenShare(trodAt(d)) > 0) trodTo = d;
+    if (wornShare(trodAt(d)) > 0) wornTo = d;
+  }
+  expect(wornTo - trodTo).toBeGreaterThan(0.25);
+  expect(wornTo - trodTo).toBeLessThan(0.5);
+});
+
+test('a worn blade stands at WORN_HEIGHT (a half) of its height, the share between; under the trail it is pressed to TROD_HEIGHT whatever the wear', () => {
+  expect(WORN_HEIGHT).toBe(0.5);
+  expect([trodPress(0, 0), trodPress(0, 1), trodPress(0, 0.5)]).toEqual([1, 0.5, 0.75]);
+  for (const worn of [0, 0.3, 1]) expect(trodPress(1, worn)).toBeCloseTo(0.25, 12); // the trail reads the same over worn ground
+  expect(trodPress(0.5, 1)).toBeCloseTo(0.375, 12);
+  expect(TROD_HEIGHT).toBeLessThan(WORN_HEIGHT); // worn grass still stands over the trail's
+  for (const patch of [0, 0.3, 1]) {
+    expect(bladeHeight(patch, 1, 1, 0, 0)).toBe(bladeHeight(patch, 1, 1));
+    expect(bladeHeight(patch, 1, 1, 0, wornShare(0.36))).toBeCloseTo(0.5 * bladeHeight(patch, 1, 1), 12);
+    expect(bladeHeight(patch, 0.8, 0.5, troddenShare(1), wornShare(1))).toBeCloseTo(0.25 * (0.24 + 0.4 * patch) * 0.8 * 0.5, 12);
+  }
+});
+
+test('...and is one of fewer: WORN_THIN (55 %) of the blades are gone from a well-worn way, the darkest first, none from under the trail', () => {
+  expect(WORN_THIN).toBe(0.55);
+  let stand = 0, half = 0;
+  for (let k = 0; k < 1000; k++) {
+    const shade = (k + 0.5) / 1000; // the fraction of aSeed.w, even in [0, 1)
+    expect(wornStands(0, 0, shade)).toBe(true); // fresh ground: every blade
+    expect(wornStands(1, 1, shade)).toBe(true); // under the trail's press: every blade, lying down
+    expect(wornStands(0.3, 1, shade)).toBe(true);
+    if (wornStands(1, 0, shade)) stand++;
+    if (wornStands(0.5, 0, shade)) half++;
+    if (!wornStands(1, 0, shade)) expect(shade).toBeLessThan(WORN_THIN); // the darkest go: what is left is paler
+  }
+  expect(stand).toBe(450);
+  expect(half).toBe(725);
+});
+
+test('no flower stands on ground worn at all (so none where the path is trodden), though it would elsewhere', () => {
   let tried = 0;
   for (let x = -70; x < 70 && tried < 50; x += 0.37) for (let z = -70; z < 70 && tried < 50; z += 0.41) {
     if (!flowerShows(true, false, true, 0.8, x, z)) continue;
     tried++;
     expect(flowerShows(true, false, true, 0.8, x, z, 0)).toBe(true);
-    expect(flowerShows(true, false, true, 0.8, x, z, troddenShare(0.41))).toBe(false);
+    expect(flowerShows(true, false, true, 0.8, x, z, wornShare(0.12))).toBe(true); // under the worn cut: fresh ground
+    expect(flowerShows(true, false, true, 0.8, x, z, wornShare(0.13))).toBe(false);
+    expect(flowerShows(true, false, true, 0.8, x, z, wornShare(0.41))).toBe(false); // the trail's
     expect(flowerShows(true, false, true, 0.8, x, z, 1)).toBe(false);
   }
   expect(tried).toBe(50);

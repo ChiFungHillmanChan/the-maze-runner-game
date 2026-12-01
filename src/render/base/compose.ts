@@ -9,6 +9,7 @@ import { baseMaterials } from './materials';
 import { buildPaths } from './paths';
 import { Solid } from './solid';
 import { buildForest, type Forest } from './trees';
+import { wearYard } from './trodden';
 import { YARD_KINDS, addBedroll, addSeats, addYardThing } from './yard';
 
 // The whole base in look C, composed (Task 11): every house and yard thing of BASE_PROPS on one Solid, its meshes one a
@@ -61,6 +62,7 @@ export function composeBase(s: Surfaces = sessionSurfaces()): BaseLook {
   const fire = BASE_PROPS.find((p) => p.kind === 'campfire');
   if (!fire) throw new Error('composeBase: the base has no campfire');
   const forest = buildForest(s);
+  wearYard(); // the ground the people have worn, under the grass built next: once a session
   const look = new BaseLookGroup(forest, m.glass);
   look.name = 'baseLook';
   look.add(
