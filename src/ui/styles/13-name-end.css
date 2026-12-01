@@ -166,6 +166,15 @@ html.touch-input .name-entry-ok {
   overscroll-behavior: contain;
 }
 
+/* The card over a reload's black says the ending's title, and the black's own caption under it is that title again
+   (game/runFlow reloadCaption): while the card is up the caption is not shown. On a short screen the card sits at the
+   top and the caption, in the middle of the screen, was read under it through this layer: at 568x320 half of it below
+   the short card, at 640x360 all of it below either card; on a full-size screen the longest title stuck out at both of
+   the card's sides. The black stays, and the caption is its own again once the card's button has put the card away. */
+.game-ui:has(> .ending-card:not([hidden])) > .fade > .fade-caption {
+  visibility: hidden;
+}
+
 .ending-card-box {
   box-sizing: border-box;
   width: min(520px, 100%);

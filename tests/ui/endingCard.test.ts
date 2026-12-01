@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
+import { DEATH_CAPTION, reloadCaption } from '../../src/game/runFlow';
 import { EndingCard, endingCardView } from '../../src/ui/endingCard';
 import { reloadCard } from '../../src/ui/endingView';
+import { Fade } from '../../src/ui/overlays';
+import { STYLES, cssDepth, enclosingBlock, ruleHeads } from './css';
 
 // The ending card: its words for each ending, then the layer itself on just enough of a DOM to drive it (Node has none).
 
@@ -71,6 +74,7 @@ class El {
   textContent = '';
   hidden = false;
   type = '';
+  readonly style: Record<string, string> = {};
   kids: El[] = [];
   parent: El | null = null;
   private readonly listeners = new Map<string, ((e: { stopPropagation(): void }) => void)[]>();
@@ -153,4 +157,50 @@ test("the reload's short card on the layer: the title, the kind, its one line an
   expect(go.textContent).toBe('Go on from dawn');
   go.click();
   expect([closed, card.isOpen]).toEqual([1, false]);
+});
+
+test("while an ending card is up the black under it shows no caption: the card says the title, and on a phone the two were read at once (spec 10.1 step 5)", () => {
+  // A reload after an ordinary ending starts under a black whose caption is the ending's title, in the middle of the
+  // screen, and Game puts the card over it, whose heading is the same title: the card is the ending now ("a short card:
+  // the title, one line, and how play goes on"), so the caption under it says nothing more. A plain death has the
+  // caption alone, and no card.
+  const again = { marks: [], saveWarned: false, deathRefused: false, ending: { n: 10, first: false } as const };
+  expect(reloadCaption(again)).toBe(reloadCard(again.ending)!.heading);
+  expect([reloadCaption({ ...again, ending: null }), reloadCard(null)]).toEqual([DEATH_CAPTION, null]);
+  // On a full-size screen the card lies over the caption's line (when the title is no wider than the card). A short
+  // screen's card sits at the top, so that it can scroll, and the layer behind it lets the black show through: at
+  // 568x320 the caption's line, 140 to 180 px down, showed under the short card, which ends at 154; at 640x360 it
+  // showed whole under the short card and the full one.
+  vi.stubGlobal('HTMLElement', El);
+  const doc: El & { activeElement: El | null; createElement(tag: string): El } = Object.assign(new El(null, 'document'), {
+    activeElement: null as El | null,
+    createElement: (tag: string): El => new El(doc, tag),
+  });
+  const ui = doc.appendChild(new El(doc));
+  new Fade(ui as unknown as HTMLElement);
+  const card = new EndingCard(ui as unknown as HTMLElement);
+  // The black and the card are both children of the root they are built into, and the caption is the black's own.
+  const [fade, layer] = ui.kids;
+  expect([fade.className, fade.kids.map((k) => k.className)]).toEqual(['fade', ['fade-caption']]);
+  expect(layer.className.split(' ')).toContain('ending-card');
+  // GameUi builds them into its own root, the run's UI.
+  const gameUi = readFileSync(new URL('../../src/game/gameUi.ts', import.meta.url), 'utf8');
+  expect(gameUi).toContain("className: 'game-ui'");
+  expect(gameUi).toContain('this.fade = new Fade(this.root);');
+  expect(gameUi).toContain('this.endingCard = new EndingCard(this.root);');
+  // So one rule, at every size: while the card is up (the layer is hidden otherwise), the caption is not shown. The
+  // black itself stays, and the caption is back for the black's own hold once the card's button has put the card away.
+  const css = STYLES.replace(/\/\*[\s\S]*?\*\//g, '');
+  const heads = ruleHeads(css, '.game-ui:has(> .ending-card:not([hidden])) > .fade > .fade-caption');
+  expect(heads).toHaveLength(1);
+  expect(enclosingBlock(css, cssDepth(css).depth, heads[0])).toBeNull();
+  expect(css.slice(heads[0] + 1, css.indexOf('}', heads[0])).trim()).toBe('visibility: hidden;');
+  card.show(reloadCard(again.ending)!, () => {});
+  expect(layer.hidden).toBe(false);
+  layer.all().find((e) => e.tag === 'button')!.click();
+  expect(layer.hidden).toBe(true);
+  // Nothing else hides a caption: a death's, a sleep's and an ending's own fade read as before.
+  expect([...css.matchAll(/[^{}]*\.fade-caption[^{]*\{/g)].map((m) => m[0].trim().replace(/\s*\{$/, ''))).toEqual([
+    '.fade-caption', '.game-ui:has(> .ending-card:not([hidden])) > .fade > .fade-caption',
+  ]);
 });
