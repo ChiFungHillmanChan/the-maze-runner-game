@@ -81,6 +81,22 @@ describe('the world as it looks (render/worldLooks)', () => {
     expect(f.boundingBox!.max.y).toBeGreaterThan(DOOR_H);
     expect(f.boundingBox!.max.z).toBeGreaterThan(CONFIG.WALL_T / 2);
   });
+
+  // Beta 15c: the frame's inner faces lay in the jambs' and the lintel's planes, so the two fought for the same pixels
+  // (the jagged inner edges in the world-door shot). Each stands a hair into the opening now.
+  test("the pink frame shares no plane with the doorway: its inner faces stand into the opening, its top under the lintel's", () => {
+    const pos = frameGeometry().getAttribute('position');
+    const xs = new Set<number>(), ys = new Set<number>();
+    for (let i = 0; i < pos.count; i++) {
+      xs.add(Math.round(Math.abs(pos.getX(i)) * 1e6) / 1e6);
+      ys.add(Math.round(pos.getY(i) * 1e6) / 1e6);
+    }
+    expect(xs.has(DOOR_W / 2)).toBe(false); // the jambs' inner faces
+    expect(ys.has(DOOR_H)).toBe(false); // the lintel's underside
+    expect(Math.min(...xs)).toBeLessThan(DOOR_W / 2); // into the opening
+    expect(Math.min(...[...ys].filter((y) => y > 1))).toBeLessThan(DOOR_H);
+    expect(Math.min(...xs)).toBeGreaterThan(DOOR_W / 2 - 0.05); // by a hair: the opening is the tool's still
+  });
 });
 
 describe('the wall plates', () => {
