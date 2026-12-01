@@ -33,7 +33,8 @@ const through = (place: PlaceId, fwd = 0, right = 0, up?: number): At => ({ ref:
 
 /**
  * How people vanished before: the base asks the maze to take what it knows of someone. Rook says it at the fire, with
- * Mara and Ivo beside him, filmed across the flames; and Mara, who has a name to hide, turns away.
+ * Mara and Ivo beside him, filmed across the flames; and Mara, who has a name to hide, turns away. The last shot is
+ * hers: with her gone (shot on the stolen gun's line) the camera never turns to her empty seat, and it ends on Rook.
  */
 const end9: Scene = {
   id: 'end9',
@@ -47,8 +48,8 @@ const end9: Scene = {
   camera: [
     { t: 0, eye: { ref: seat(1), fwd: 5.6, up: 1.5 }, look: atFace({ ref: seat(0) }) },
     { t: 5.5, eye: { ref: seat(1), fwd: 5.3, up: 1.5 }, look: atFace({ ref: seat(0) }) },
-    { t: 8.5, eye: { ref: seat(1), fwd: 5.0, up: 1.5 }, look: atFace({ ref: seat(1) }) },
-    { t: 14, eye: { ref: seat(1), fwd: 4.8, up: 1.5 }, look: atFace({ ref: seat(1) }) },
+    { t: 8.5, of: 'mara', eye: { ref: seat(1), fwd: 5.0, up: 1.5 }, look: atFace({ ref: seat(1) }) },
+    { t: 14, of: 'mara', eye: { ref: seat(1), fwd: 4.8, up: 1.5 }, look: atFace({ ref: seat(1) }) },
   ],
   marks: [{ who: 'mara', t: 9, face: { ref: seat(1), fwd: -3 } }],
   lines: [

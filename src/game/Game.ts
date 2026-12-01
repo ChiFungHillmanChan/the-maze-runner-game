@@ -535,7 +535,10 @@ export class Game {
           this.stoodUp = list.length > 0;
         },
         huskDown: (id) => this.night.stand(id, null),
-        cut: () => void this.ui.blackout.start(CUT_FADE, () => {}, null),
+        cut: () => {
+          this.cutscene.unsay(); // a line being said goes with the picture: a person shot says no more
+          void this.ui.blackout.start(CUT_FADE, () => {}, null);
+        },
         // Stage 7: the box's keypad, and ending 6's black and one shot.
         keypad: this.keypad,
         lastBullet: () => this.lastBullet(),

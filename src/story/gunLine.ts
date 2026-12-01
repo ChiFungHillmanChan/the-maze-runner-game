@@ -141,6 +141,16 @@ export function meetAtGate(g: GunLine, gate: Dir): void {
   g.phase = 'block';
 }
 
+/**
+ * Flight only: the way on has shut. Whoever is still to block you is in your way at once, where the first stood (the
+ * block at the box, as when there was no way on from the start); with nobody left to block you it is trapped.
+ */
+export function wayShut(g: GunLine): void {
+  if (g.phase !== 'flight') return;
+  g.gate = null;
+  g.phase = blockerOf(g) === null ? 'trapped' : 'block';
+}
+
 /** Block only: the gun put down is caught. */
 export function putDown(g: GunLine): void {
   if (g.phase === 'block') g.phase = 'caught';
