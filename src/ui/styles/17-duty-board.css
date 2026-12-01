@@ -99,8 +99,11 @@
   white-space: pre-wrap;
 }
 
+/* One unbroken pink line under it (beta 15b: on the baseline, skipping the ink, it broke at every letter's foot). */
 .duty-slip-line.mine {
-  text-decoration: underline var(--c-stamp) 2px;
+  text-decoration: underline 2px var(--c-stamp);
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: none;
 }
 
 .duty-pick-hint {

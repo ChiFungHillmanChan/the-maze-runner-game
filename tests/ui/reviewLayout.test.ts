@@ -125,3 +125,8 @@ test("the console's '……' log reads as a log, not a speck: bigger, spaced", (
   const s = rule('.dev-scroll');
   expect([s['font-size'], s['letter-spacing'], s['line-height']]).toEqual(['1.6em', '0.25em', '1']);
 });
+
+test("the board's line you caused: one unbroken pink underline under the text, as the slip's", () => {
+  const m = rule('.duty-slip-line.mine');
+  expect([m['text-decoration'], m['text-underline-offset'], m['text-decoration-skip-ink']]).toEqual(['underline 2px var(--c-stamp)', '3px', 'none']);
+});
