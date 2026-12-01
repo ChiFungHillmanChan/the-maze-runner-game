@@ -13,6 +13,7 @@ import { vaultWarningAt, wallsAt } from '../core/timeline';
 import { TRUCK_HOME, doorSpot, truckPoint } from '../core/truck';
 import type { Game } from '../game/Game';
 import { WORLD_VIEWS, worldViews, type WorldView } from './worldShots';
+import { END_VIEWS, endViews, type EndView } from './endShots';
 import type { ChaseRig } from '../game/chase';
 import type { Interaction } from '../game/interact';
 import { guideFor, type Guide, type GuideSource } from '../game/guide';
@@ -112,7 +113,8 @@ export type ShotName =
   | (typeof WIND_VIEWS)[number]
   | (typeof SIGHT_VIEWS)[number]
   | (typeof BEYOND_VIEWS)[number]
-  | WorldView;
+  | WorldView
+  | EndView;
 
 /**
  * The night as it plays, measured against today's renderer (Task 8, R8-1): a page's glow on a dark wall from 5 m and
@@ -668,11 +670,12 @@ export function shotsWanted(search: string): ShotName[] | null {
   const only = new URLSearchParams(search).get('only');
   if (only === null) return [...SHOTS];
   const names = only.split(',').map((s) => s.trim());
-  const onAsk: readonly string[] = WORLD_VIEWS; // shot only when named (beta stage 08's world: dev/worldShots)
+  const onAsk: readonly string[] = [...WORLD_VIEWS, ...END_VIEWS]; // shot only when named (beta stage 08's world: dev/worldShots; 11's endings: dev/endShots)
   if (names.some((n) => !SHOTS.some((s) => s === n) && !onAsk.includes(n))) return null;
   return [
     ...SHOTS.filter((s) => names.includes(s) || names.some((n) => FOLLOWS[n as ShotName] === s)),
     ...WORLD_VIEWS.filter((n) => names.includes(n)),
+    ...END_VIEWS.filter((n) => names.includes(n)),
   ];
 }
 
@@ -2594,7 +2597,7 @@ async function endingAt(game: Game, at: number): Promise<() => Promise<void>> {
  * scene's time, so it jumps straight there); once the picture is taken it runs to its end in one frame. The story never
  * hears that it ended, so it plays nothing after it (the opening beat would follow Found with Rook's talk). The player's hooks are put back once it is over.
  */
-async function filmScene(game: Game, call: SceneCall, at: number, lights: number | null = null): Promise<() => Promise<void>> {
+export async function filmScene(game: Game, call: SceneCall, at: number, lights: number | null = null): Promise<() => Promise<void>> {
   const cut = game.cutscene;
   const { advance, onDone } = cut;
   let release = false;
@@ -3697,6 +3700,7 @@ function views(): Record<ShotName, View> {
   ]))) as Record<(typeof TRACK_VIEWS)[number], View>;
   return {
     ...worldViews(), // beta stage 08's world views, shot only when named
+    ...endViews(), // beta stage 11's endings' key frames, shot only when named
     // The crowd at the cookhouse's eating arc, the cookhouse behind them.
     'base-breakfast': async (game) => {
       await jump(game, BREAKFAST);

@@ -2411,6 +2411,15 @@ describe("the world's views (beta stage 08: dev/worldShots)", () => {
   });
 });
 
+describe("the Up, Down and Out endings' key frames (beta stage 11: dev/endShots)", () => {
+  test('shot only when named: never in the default run, after the named SHOTS views', async () => {
+    const { END_VIEWS } = await import('../../src/dev/endShots');
+    expect(SHOTS.some((s) => (END_VIEWS as readonly string[]).includes(s))).toBe(false);
+    expect(shotsWanted('?shots=1&only=end-white,exit-day,end-crash')).toEqual(['exit-day', 'end-crash', 'end-white']);
+    expect(shotsWanted('?shots=1&only=end-nope')).toBeNull();
+  });
+});
+
 test('beta stage 09: the grey zone\'s views are sights, shot before the glow\'s and those below the roots; --only names them', () => {
   expect(GREY_VIEWS).toHaveLength(10);
   const at = SIGHT_VIEWS.indexOf('grey-out');
