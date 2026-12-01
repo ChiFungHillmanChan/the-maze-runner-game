@@ -229,7 +229,7 @@ test('the Endings tab draws the book setEndings last gave, and counts it', () =>
   render(journal, [], []);
   expect(c.endings.textContent).toBe('2/20');
   expect(pane.innerHTML).toContain('Endings found 2 / 20');
-  expect(pane.innerHTML).toContain('Not Responding');
+  expect(pane.innerHTML).toContain('data-page="ending:crash"'); // the map page: a found ending's node
   expect(pane.props.some(([k]) => k === '--endings-fit')).toBe(true);
   journal.setEndings({});
   expect(pane.innerHTML).toContain('Endings found 0 / 20');

@@ -15,7 +15,7 @@ import { floatOffRequested } from './dev/float'; // dev only, the same way
 import { musicReader } from './dev/musicHook'; // dev only, the same way
 import * as shots from './dev/shots'; // dev only, the same way
 import { followStorage, sessionBook } from './game/endingsSession';
-import { beginTest, loadKeep, loadTest, mergeKeep, noteEnding, savePlayed, saveTest } from './core/keep';
+import { beginTest, loadKeep, loadNames, loadTest, mergeKeep, noteEnding, savePlayed, saveTest } from './core/keep';
 import { day1Save, reinstallSave, rollbackSave } from './game/carry';
 import { S2, spoken } from './story/script/s2';
 import { Game } from './game/Game';
@@ -242,7 +242,7 @@ const title = new TitleScreen(ui, {
   },
   slots: () => slotSummaries(kv),
   settings: () => settingsPanel.open(),
-  endings: () => endingsBook.show(book.refresh()),
+  endings: () => endingsBook.show(book.refresh(), loadNames(kv).learned),
   notice: () => contentNotice.again(),
   report: () => report.open(),
 });
@@ -423,6 +423,7 @@ function showTouch(on: boolean): void {
   document.documentElement.classList.toggle('touch-input', on);
   pause.setTouch(on);
   title.setTouch(on);
+  endingsBook.setTouch(on);
   settingsPanel.setTouch(on);
   game?.setTouch(on);
   gate.check(); // touch mode held upright puts the card up; desktop play takes it down

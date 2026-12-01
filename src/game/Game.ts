@@ -10,6 +10,7 @@ import { MapMemory } from '../core/mapMemory';
 import { exitUnlocked, newRun, type RunState } from '../core/rules';
 import type { Stroke } from '../core/mapMarks';
 import { clearSlot, loadSlotMarks, saveSlot, saveSlotMarks, type KV, type PlayerBody, type SaveData, type Settings } from '../core/save';
+import { loadNames } from '../core/keep';
 import { isYard, sectorOfCell } from '../core/sectors';
 import { wallsAt } from '../core/timeline';
 import type { WallBox } from '../core/wallBoxes';
@@ -867,6 +868,7 @@ export class Game {
       };
       this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
       journal.setEndings(opts.hooks.book());
+      journal.bookExtras = () => ({ names: loadNames(this.opts.kv).learned, deleted: this.story.tool.deleted.map((d) => d.who) }); // beta 13: the book's names page
       if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload));
       else if (opts.opening && this.ui.blackout.start(0, () => {}, '', { then: { after: OPEN_HOLD, work: () => {} } })) this.voice.opening(); // typed over the black
       // The ending's card over the black (beta spec §17.10; its keepsake the first time only); the run is held until it

@@ -23,7 +23,8 @@ import type { LogRow } from '../story/devLines';
 import { EMPTY_TAB, type MissionCard, type MissionsTabView } from '../story/missionBoard';
 import { S14 } from '../story/script/s14';
 import { S18V } from '../story/script/s18v';
-import { bookRows, endingsHtml } from './endingsTab';
+import { BookPager } from './bookPager';
+import type { HuskOwner } from '../people/husks';
 import { markableIds, missionsHtml, overheardHtml } from './missionsTab';
 import { peopleCards, type PeopleRow } from './peopleTab';
 import { logHtml } from './logTab';
@@ -189,7 +190,7 @@ const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
  * The Pages, People, Missions and Endings tabs carry counts beside their names (tabCounts), from what render is given
  * and the book setEndings last gave.
  *
- * The Endings tab, last, draws the browser's endings book (setEndings, endingsTab endingsHtml). It is never locked. It
+ * The Endings tab, last, turns the browser's endings book page by page (setEndings, ui/bookPager). It is never locked. It
  * is fitted as the People tab is while its text stays readable, and past that the wheel scrolls it (fitEndings).
  *
  * The map follows its stage (setStage). Until it is told otherwise there is no map (stage 0): the Map tab is locked,
@@ -268,6 +269,10 @@ export class Journal {
   private logDrawn: readonly LogRow[] | null = null;
   private endingsKey = '';
   private endingsFitKey = '';
+  /** The Endings tab's book, page by page (beta stage 13: ui/bookPager). */
+  private readonly bookPager: BookPager;
+  /** The names book's ids and this run's deletions, for the book's names page (Game sets it; none: no names, none deleted). */
+  bookExtras: (() => { names: readonly string[]; deleted: readonly HuskOwner[] }) | null = null;
   /** Pages and pane size the hint text was last fitted to. */
   private fitKey = '';
   /** People and pane size the People tab's cards were last fitted to. */
@@ -327,6 +332,8 @@ export class Journal {
     };
     // The Missions tab's Pin buttons are drawn as HTML text, so one listener on the pane hears them all.
     this.panes.missions.addEventListener('click', this.onMissionsClick);
+    this.bookPager = new BookPager(this.panes.endings, () => this.isOpen && this.tab === 'endings');
+    this.bookPager.onChange = () => void (this.endingsFitKey = ''); // a page turned: fitted again
     this.mapWrap = this.panes.map.appendChild(div(doc, 'journal-map-wrap'));
     this.mapWrap.append(this.canvas);
     // Beside the map, not in its box: over the map it would hide the grid's south-east corner at every zoom.
@@ -430,6 +437,7 @@ export class Journal {
   setTouch(on: boolean): void {
     if (on === this.touch) return;
     this.touch = on;
+    this.bookPager.touch = on;
     this.fitKey = this.peopleFitKey = this.scheduleFitKey = this.endingsFitKey = this.missionsFitKey = ''; // re-fit the hint text, the cards and the lines to the new floor
     this.syncPen();
     this.draw();
@@ -538,6 +546,7 @@ export class Journal {
       else if (e.code === 'Escape') this.finishPen('esc');
       return;
     }
+    if (this.tab === 'endings' && this.bookPager.keydown(e)) return this.draw(); // ← → turn the book's page
     if (e.code === 'KeyQ') this.show(nextTab(this.tab, this.locked));
     else if (e.code === 'KeyT' && this.tab === 'missions' && !e.altKey && !e.ctrlKey && !e.metaKey) this.pinMarked();
   };
@@ -743,12 +752,11 @@ export class Journal {
     pane.scrollTop = pane.scrollHeight;
   }
 
-  /** The Endings tab, rebuilt only when the book changes. */
+  /** The Endings tab: the book, page by page (ui/bookPager), written only when the page or the book changes. */
   private drawEndings(): void {
-    const key = JSON.stringify(this.book);
-    if (key === this.endingsKey) return;
-    this.endingsKey = key;
-    this.panes.endings.innerHTML = endingsHtml(bookRows(this.book));
+    const extras = this.bookExtras?.();
+    this.bookPager.set({ book: this.book, names: extras?.names ?? [], deleted: extras?.deleted ?? [] });
+    this.endingsKey = this.bookPager.key;
   }
 
   /**
