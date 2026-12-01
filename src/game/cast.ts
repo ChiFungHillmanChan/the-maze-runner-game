@@ -139,6 +139,11 @@ export class CastSystem implements RunSystem {
     return rosterOf(this.host.people);
   }
 
+  /** Whether `id` is in the base today: on the roster, in reserve, or an unnamed one come (beta 15a: a Husk is not). */
+  inBase(id: NpcId): boolean {
+    return presence(this.roster, id, this.host.timePoint().day) !== 'out';
+  }
+
   /** Whether `id` is the unnamed character now (their actor): faceless, named "Unnamed", every line "(unwritten)". */
   isUnnamed(id: NpcId): boolean {
     return unnamedSlotOf(this.roster, id) >= 0;

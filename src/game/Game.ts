@@ -691,6 +691,7 @@ export class Game {
       const life = new BaseLife({
         seed: this.seed, scene: this.view.scene, people: this.people, crowd: this.peopleSystem, base: this.base,
         timePoint: () => this.clock.timePoint(), audio: this.audio, notify, journalOpen,
+        inBase: (id) => this.cast.inBase(id), // beta 15a: the wreck's toast names Ewan, a Husk
       });
       // The runner test at its post in the Yard, with the course and the Chart House board drawn (game/runner).
       const runnerSys = (this.runnerSystem = new RunnerSystem({
@@ -928,6 +929,7 @@ export class Game {
         roots: rootBreakables(this.world), // stage 6: the root walls by the sealed zone, set alight only by the story
         onBroken: (piece, by) => this.betaLog.broken(piece, by),
         axe: () => this.lift.axe(), // beta stage 07: the player's axe, unseen
+        inBase: (id) => this.cast.inBase(id), // beta 15a: Ewan mends only in the base
       });
       this.systems.push(this.breaks);
       // The Missions tab's pins go to the story block; the duty board's Close button takes the mouse back

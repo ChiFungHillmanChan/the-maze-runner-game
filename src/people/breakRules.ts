@@ -157,7 +157,7 @@ export function ramHits(x: number, z: number, r: number, flags: Flags): Breakabl
 export const MEND_LOGS = 1;
 /** Set to the cycle whose dawn Ewan mended something at. */
 export const MEND_FLAG = 'ewan.mended';
-const MENDER: NpcId = 'ewan';
+export const MENDER: NpcId = 'ewan';
 
 /**
  * The piece Ewan works on during `day`: the base piece Ewan mends, broken earliest on or before day - 1, ties in

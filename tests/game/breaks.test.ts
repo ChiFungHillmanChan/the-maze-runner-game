@@ -54,6 +54,8 @@ interface RigOpts {
   swings?: number;
   seen?: NpcId[];
   roots?: readonly Breakable[];
+  /** Beta 15a: who is in the base (BreakHost.inBase); none: everyone (an old rig). */
+  inBase?: NpcId[];
 }
 
 /** A BreakSystem on seed SEED from `tp`, played as Game plays it: anchors, the use target, use, step and draw. */
@@ -95,6 +97,7 @@ function rig(start: TimePoint, o: RigOpts = {}) {
     journalOpen: () => journal,
     roots: o.roots,
     ...(o.axe ? { axe: () => o.axe! } : {}),
+    ...(o.inBase ? { inBase: (id: NpcId) => o.inBase!.includes(id) } : {}),
   };
   const sys = new BreakSystem(host);
   const run = newRun();
@@ -436,6 +439,18 @@ describe('Ewan (Review Focus 3)', () => {
     expect(r.toasts).toEqual(['Ewan mended the pen gate overnight.']);
     expect(lookOf(r.people.story.flags, 'pen.gate')).toBe('intact');
     expect(r.people.stores.logs).toBe(2);
+  });
+
+  test('the dawn in a beta run: Ewan a Husk (not in the base), nothing mended; brought back, he mends (beta 15a)', () => {
+    const gone = rig(at(6, 'day', 100), { people: broken(), poses: [ewan()], inBase: ['rook', 'mara'] });
+    gone.frame();
+    gone.sys.onDawn(6);
+    expect(gone.toasts).toEqual([]);
+    expect(lookOf(gone.people.story.flags, 'pen.gate')).not.toBe('intact');
+    const back = rig(at(6, 'day', 100), { people: broken(), poses: [ewan()], inBase: ['ewan'] });
+    back.frame();
+    back.sys.onDawn(6);
+    expect(back.toasts).toEqual(['Ewan mended the pen gate overnight.']);
   });
 
   test('no logs: nothing staged, nothing mended', () => {
