@@ -10,7 +10,7 @@ import { standLayout } from '../../src/story/exitStand';
 import type { ShotTarget } from '../../src/story/gun';
 import {
   BLOCK_GAP, BLOCKER, BLOCKERS, GATE_IN, GATE_NEAR, blockSpots, blockTargets, blockerOf, doorTargets, fireLine, gateReached, gateSpots, leaveAlone,
-  lineEnding, meetAtGate, newGunLine, putDown, reachDoor, spotsOf, TRAPPED_SECONDS, wayOut, type GunLine,
+  lineEnding, meetAtGate, newGunLine, putDown, reachDoor, spotsOf, TRAPPED_SECONDS, wayOut, wayShut, type GunLine,
 } from '../../src/story/gunLine';
 
 // The stolen-gun line's ground (stage 7, Task 1): who blocks you, how far off, and where the two of you stand.
@@ -186,6 +186,27 @@ describe('the block', () => {
       const g = at({ phase, shot: ['ivo'] });
       meetAtGate(g, 'S');
       expect(g).toEqual(at({ phase, shot: ['ivo'] }));
+    }
+  });
+
+  test('the way on shut on the flight: whoever is still to block you is in your way where Ivo stood, and with nobody left it is trapped (NF-1)', () => {
+    const g = at({ phase: 'flight', shot: ['ivo'], bullets: 19 });
+    wayShut(g);
+    expect(g).toMatchObject({ phase: 'block', bullets: 19, shot: ['ivo'], gate: null });
+    expect(spotsOf(g)).toEqual(blockSpots());
+    expect(blockTargets(g)).toEqual([{ kind: 'person', id: 'mara', x: blockSpots().blocker.x, z: blockSpots().blocker.z }]);
+    // She shot there, with no way on: nobody is left, and it is trapped.
+    fireLine(g, blockTargets(g)[0], false);
+    expect(g).toMatchObject({ phase: 'trapped', bullets: 18, shot: ['ivo', 'mara'] });
+    // Shut after she was shot in a gate: trapped at once.
+    const past = at({ phase: 'flight', shot: ['ivo', 'mara'], gate: 'E' });
+    wayShut(past);
+    expect(past.phase).toBe('trapped');
+    // Only the flight has a way to shut.
+    for (const phase of ['block', 'door', 'trapped', 'caught', 'out', 'done'] as const) {
+      const still = at({ phase, shot: ['ivo'] });
+      wayShut(still);
+      expect(still).toEqual(at({ phase, shot: ['ivo'] }));
     }
   });
 

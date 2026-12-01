@@ -8,7 +8,7 @@ import { exitSites, standLayout, type StandLayout } from '../exitStand';
 import { aimAt, aimRay } from '../gun';
 import {
   BLOCKER, TRAPPED_SECONDS, blockTargets, blockerOf, doorTargets, fireLine, gateReached, leaveAlone, lineEnding, meetAtGate, newGunLine, putDown,
-  reachDoor, spotsOf, wayOut, type GunLine,
+  reachDoor, spotsOf, wayOut, wayShut, type GunLine,
 } from '../gunLine';
 import { remembers } from '../ids';
 import { readFor } from '../scene';
@@ -26,7 +26,8 @@ import { YOU_FREE } from './exit';
 // With only the way down known (stage 10) you run for the mouth by the sealed zone, and below for the heart, where the
 // burrow beat takes the shot: ending 7. With 13 in the book and neither known, a Husk followed home is the way on (the
 // endings table's own road to 7): the flight says so, the Husks keep walking home through its held night, and its hole
-// is the way down. With no way on and nobody left in your way, the beat waits TRAPPED_SECONDS and cues `lastBullet`:
+// is the way down. That road shuts once the held night has no Husk left to follow: Mara, not met yet, is in your way
+// then, where Ivo stood. With no way on and nobody left in your way, the beat waits TRAPPED_SECONDS and cues `lastBullet`:
 // ending 6, never shown, and never a choice (no use, prompt or line of this beat offers it or names it).
 // The line's state lives only here: every live phase holds the night and refuses sleep, so no save is written on it.
 
@@ -161,11 +162,20 @@ export function gunLineBeat(deep: DeepState = newDeep()): GunLineBeat {
 
   /**
    * The flight on the Husks' road alone: while it is open nothing changes, and once it has been shut for
-   * ROAD_SHUT_AFTER s (every Husk gone home, none followed) there is no way on. A known way never shuts.
+   * ROAD_SHUT_AFTER s (every Husk gone home, none followed) there is no way on. A known way never shuts. With Mara
+   * not met yet she is in your way then, as with no way on from the start: a cut, and you stand at the box again with
+   * the gun up and her where Ivo stood.
    */
-  function roadStep(c: StoryCtx, g: GunLine): void {
-    if (g.phase !== 'flight' || knownWay(c) || huskRoad(c, deep)) shutFor = 0;
-    else if ((shutFor += c.dt) >= ROAD_SHUT_AFTER) g.phase = 'trapped';
+  function roadStep(c: StoryCtx, g: GunLine, out: StoryCue[]): void {
+    if (g.phase !== 'flight' || knownWay(c) || huskRoad(c, deep)) {
+      shutFor = 0;
+      return;
+    }
+    if ((shutFor += c.dt) < ROAD_SHUT_AFTER) return;
+    wayShut(g);
+    if (blockerOf(g) === null) return; // nobody left to block you: trapped
+    out.push({ kind: 'cut' }, { kind: 'place', spot: spotsOf(g).you });
+    maraBlocks();
   }
 
   function step(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
@@ -202,7 +212,7 @@ export function gunLineBeat(deep: DeepState = newDeep()): GunLineBeat {
       else if (input.kind === 'panel' && input.result === 'win' && g.phase === 'flight') openDoor(c, g, out);
     }
     gateStep(c, g, out);
-    roadStep(c, g);
+    roadStep(c, g, out);
     const n = lineEnding(g);
     if (n !== null) {
       // Whoever was shot is in no movie of this run (scene's `gone`): ending 9's is filmed at the fire they sat at.

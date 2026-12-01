@@ -354,11 +354,6 @@ export class Game {
   private owed: (() => void) | null = null;
   /** The bedroll's fade is up and its sleep has not come yet: an ending reached now wins over the sleep (mayBegin). */
   private asleep = false;
-  /**
-   * The story has stood its Husks (the `husks` cue: the exit's twenty, the stolen gun's one), and the run ends at that
-   * stand: true from the cue on, through the ones shot down, the last lines and the wait before the ending (RN-6).
-   */
-  private stoodUp = false;
   /** An ending's movie is over and its black is up, the ending itself still to come (blackAfter): update's next frame does it, paused or not. */
   private movieBlack = false;
 
@@ -532,10 +527,12 @@ export class Game {
         husks: (list) => {
           this.night.clear();
           this.night.standAll(list);
-          this.stoodUp = list.length > 0;
         },
         huskDown: (id) => this.night.stand(id, null),
-        cut: () => void this.ui.blackout.start(CUT_FADE, () => {}, null),
+        cut: () => {
+          this.cutscene.unsay(); // a line being said goes with the picture: a person shot says no more
+          void this.ui.blackout.start(CUT_FADE, () => {}, null);
+        },
         // Stage 7: the box's keypad, and ending 6's black and one shot.
         keypad: this.keypad,
         lastBullet: () => this.lastBullet(),
@@ -544,11 +541,11 @@ export class Game {
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
       // It draws the night's Husks, and the exit's stand clears those and stands its own (NightFlow.standAll), which the
       // glow cannot draw: so, as while a scene films, none shows from the stand's cue to the run's end, whether or not
-      // one of them still stands (RN-6).
+      // one of them still stands (RN-6; NightFlow.standUp, under which no night rises either).
       this.systems.push(new GlowFlow({
         seed: this.seed, timePoint: () => this.clock.timePoint(), husks: () => this.night.husks, layer: glowLayer, ivy: this.maze.ivy,
         eye: () => this.view.camera.position, ui: this.ui, audio: this.audio, hasMap: () => hasMap(this.runner), seconds: () => this.viewSeconds,
-        filming: () => this.cutscene.filming() || this.stoodUp,
+        filming: () => this.cutscene.filming() || this.night.standUp,
       }));
       // Breaking things (spec 11.1), after the story: its pieces, chips and fire are in the scene for the last compile.
       this.breaks = new BreakSystem({

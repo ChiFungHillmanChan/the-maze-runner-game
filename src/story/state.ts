@@ -2,7 +2,7 @@ import { CELL_COUNT } from '../core/grid';
 import { CAST, type NpcId } from '../people/cast';
 import { hasFlag, isWhole, LAST_DAY, setFlag, type PeopleSave } from '../people/state';
 import type { RunnerSave } from '../people/runner';
-import { F, isPinId, mission, outcomeFlag, type PinId } from './ids';
+import { F, mission, outcomeFlag, readPinId, type PinId } from './ids';
 import { cleanName } from './names';
 
 // What the story keeps in a save: the types, the blank one, a lenient read, a copy, and the marks an older save is given.
@@ -110,7 +110,7 @@ export function readStory(raw: unknown): StorySave {
   out.core = readCore(raw.core);
   if (isObject(raw.items)) out.items = { traps: count(raw.items.traps, MAX_ITEMS), swings: count(raw.items.swings, MAX_ITEMS) };
   out.final = readFinal(raw.final);
-  out.pin = isPinId(raw.pin) ? raw.pin : null;
+  out.pin = readPinId(raw.pin);
   out.outRow = count(raw.outRow, MAX_OUT_ROW);
   out.tube = readTube(raw.tube);
   return out;

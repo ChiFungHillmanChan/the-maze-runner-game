@@ -344,10 +344,13 @@
   white-space: pre;
 }
 
-/* The first to give way: its shrink outweighs the place's a thousand to one, so the place's name loses nothing until
-   this is down to nothing. */
+/* The first to give way: its shrink outweighs the place's a million to one, so the place's name loses nothing until
+   this is down to nothing. Both shrink in one pass, each by its factor times its width, and a name short by any part
+   of a px gets an ellipsis that takes letters with it: at a thousand to one "The truck, by the workshop" lost 0.14 px
+   on a desktop and read "The truck, by the worksh…". At a million its share is far under the 64th of a px a browser
+   lays out in, which is none. */
 .hud-pin-rest {
-  flex: 0 1000 auto;
+  flex: 0 1000000 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
