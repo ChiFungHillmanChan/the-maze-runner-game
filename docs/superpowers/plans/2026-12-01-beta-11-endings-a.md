@@ -132,12 +132,32 @@ Full suite, typecheck, build; chunk sizes reported.
 ## Meets other lanes
 - **12 `endings-b`:** the `dev` and `fx` cues and `EndingFxSystem` are general: their screens (the uninstall window,
   the folder, the red error, the emptying bar in the sky) can be added as `fx` ids beside these. White after "Let me
-  go" is `reachEnding('white', LET_GO)` (`story/endingSites.ts`): the scene `end.white.go`. `MOVIE_CAP` is 30 s.
-  Registration: `scenes/index.ts` lists `ENDINGS_A_SCENES` after the placeholders; theirs go beside it.
+  go" is `reachEnding('white', LET_GO)` (`story/endingSites.ts`): the scene `end.white.go`.
+  Registration: `scenes/index.ts` lists `ENDINGS_A_SCENES` after the placeholders; theirs go beside it. `MOVIE_CAP`
+  (12 s) still bounds the placeholders; the built scenes are held to 25 s by their own test.
 - **13 `book`:** nothing of the card or the shelf is touched; keepsakes stay `story/script/s12.ts`'s data.
 
 ## Deviations
-(Filled in as the work goes.)
+- No Walls is reached at the flat day's dusk, not its morning: the morning is its own scene (`nowall.morning`), the day
+  is played with the walls down (collision and render), and the ending's scene is the dusk's restore.
+- Off the Map films no breakfast: it plays at 05:00 in the grey, and the night's fog would hide the base; the board's
+  log slip and the walled maze from outside stand in for it.
+- Write Yourself's breakfast is the crowd sat at the campfire (the scene's crowd), not the cookhouse's arc.
+- Swap shows the protagonist only in third person (the scene's `third` track); first person is the monitor's view.
+- Recycle Bin's bar is a screen overlay at the frame's top (where the tunnel's ceiling is), not a mesh on the ceiling.
+- The UI gallery ids are `endfx-*`. The stuck buffer mutes the master while it repeats.
+- Shots: `end-bin` and `end-double-bed` come out near black at Low (the cave's props are drawn only once the burrow's
+  beat has taken you down, and `dev/bench`'s `goBelow` no longer can: no beat answers `goDown` since stage 07). The
+  bench's `burrow` scene is VOID for the same reason. Both are owed once the way down has a dev helper again.
 
 ## Hooks for later stages
-(Filled in at the end.)
+- Scenes: `SceneCue` kinds `dev` (`{id, text}`, typed by `Game.voice.sayCue`) and `fx` (`FxCue {fx, state, over?}`);
+  `SceneSite.y` (a raised site) and `SceneSite.take` (another take: `end.white.go`).
+- `CutsceneHost.dev` / `.fx` (the player hands both on as they pass; `null` at the end or on a skip).
+- `EndingFxSystem` (`game/endingFx.ts`: `cue`, `frozen`, `flat`, `dress`), `Game.endFx`; `EndingFxView`
+  (`ui/endingFx.ts`); `AudioEngine.stuck` / `.tune` (`audio/endingSounds.ts`).
+- `story/endingSites.ts`: `endingSite`, `EndSiteCtx`, `LET_GO`; `story/movies.ts`: `movieTake`, `movieSite(id, cue, run)`.
+- No Walls: `story/noWalls.ts` selectors, `ClimbKept.flatPass`, the `flat` dep of `WorldSystem`, `render/flatWalls.ts`.
+- Props: `ENDING_LOOKS` (`sitter`), `binDress` (`story/endingFx.ts`).
+- Lines: `lineTemplate` ids `end.<id>.<n>`; `beats/endingsA.ts` (`CRASH_NEXT_ID`, `crashNextDue`, Bram's `ENOUGH_AT`).
+- Shots: `dev/endShots.ts` `END_VIEWS`, on ask only.
