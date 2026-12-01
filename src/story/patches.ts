@@ -164,7 +164,9 @@ export const DEFAULT_HANDLERS: Readonly<Partial<Record<RuleId, PatchHandler>>> =
   P9: onAny('vault', 'patch.vault', 'P9', () => ['vault']),
   P10: onAny('breakdoor', 'patch.doors', 'P10', () => ['doors']),
   P11: onAny('truck', 'patch.truck', 'P11', () => ['truck']),
-  P12: (ctx) => (ofKind(ctx, 'crash').length > 0 && firedBefore(ctx, 'P12') === 0
+  // Not Responding ends the pass the crash is logged in (Back to day 1), so the fix prints at the next pass's first
+  // build: a crash in the span, or in the pass just before this one (beta 15a). The cap itself is climbKept's.
+  P12: (ctx) => ((ofKind(ctx, 'crash').length > 0 || ctx.dev.log.some((e) => e.kind === 'crash' && e.p === ctx.dev.pass - 1)) && firedBefore(ctx, 'P12') === 0
     ? [patchLine('patch.stack', {}, { rule: 'P12', changed: ['stack'] })] : []),
   P13: onAny('chain1', 'patch.chain', 'P13', () => ['chain']),
   P14: (ctx) => {

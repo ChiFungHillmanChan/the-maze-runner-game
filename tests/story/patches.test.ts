@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { SECTORS } from '../../src/core/sectors';
-import { CYCLE, appendEntry, entryAt, newDev, type DevSave, type LogKind } from '../../src/story/devlog';
+import { CYCLE, appendEntry, day1Dev, entryAt, newDev, type DevSave, type LogKind } from '../../src/story/devlog';
 import {
   DEFAULT_HANDLERS, PATCH_RULES, PATCH_TAGS, PatchRegistry, defaultNameOf, defaultPinkZone, inThreeAm, noteHeader, patchLine, patchedTonight,
   recordBuild, runBuild, tagOf, timesFired, type BuildOpts, type RuleId,
@@ -165,6 +165,19 @@ describe('each rule\'s line, from its log', () => {
     const early = newDev();
     log(early, day(1), 'wall', 'white');
     expect(build(early, 1)).not.toContain(S17['patch.climb.1']);
+  });
+
+  test("P12 after Not Responding: the crash wakes you on day 1 of a new pass, whose first build prints the cap, once (beta 15a)", () => {
+    const fixed = S17['patch.stack'];
+    const d = newDev();
+    log(d, day(1, 400), 'crash', undefined, '4411');
+    const next = day1Dev(d); // Not Responding: Back to day 1, a new pass with no notes
+    expect(build(next, 1)).toContain(fixed);
+    expect(build(next, 2)).not.toContain(fixed);
+    expect(timesFired(next, 'P12')).toBe(1);
+    // The pass after that keeps the cap (climbKept) with no note: the fix is printed once.
+    const later = day1Dev(next);
+    expect(build(later, 1)).not.toContain(fixed);
   });
 
   test('P6: +10% three times at most', () => {
