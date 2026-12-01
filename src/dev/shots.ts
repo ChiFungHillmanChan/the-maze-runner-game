@@ -3095,9 +3095,11 @@ export const ROUTE_HELD = { 'route-foot': 0, 'route-up': 4 } as const;
 export const REACH_FRAMES = 240;
 /**
  * Frames climbTo asks for the route's start (beta 15c): Kit's line at its foot holds it while she talks ('kit.air' is
- * long), and a fall's winded spell (story/beats/climb WINDED s) for longer, as after ladder-spikes; at 60 a second.
+ * long), and a fall's winded spell (story/beats/climb WINDED s of play) for longer: ladder-spikes' long hold for its
+ * picture runs the grip out, and the fall comes after it. Three spells' worth at 60 a second, for the frames the
+ * picture's capture holds play still.
  */
-export const START_FRAMES = Math.ceil((WINDED + 2) * 60);
+export const START_FRAMES = Math.ceil(WINDED * 3 * 60);
 /** What of a game the route's views drive: the story's uses and its rules, and the player's place and look. */
 export interface RouteGame {
   player: { x: number; z: number; yaw: number; pitch: number };

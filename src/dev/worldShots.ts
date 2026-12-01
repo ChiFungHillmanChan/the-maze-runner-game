@@ -15,7 +15,7 @@ import { climbOver, frames, jump, offTop } from './shots';
 
 export const WORLD_VIEWS = [
   'world-ring-stone', 'world-ring-missing', 'world-ring-checker', 'world-ring-white', 'world-hole', 'world-pink', 'world-todo', 'world-door',
-  'world-top-beacons', 'world-lift',
+  'world-top-beacons', 'world-top-sit', 'world-lift',
 ] as const;
 export type WorldView = (typeof WORLD_VIEWS)[number];
 
@@ -126,6 +126,16 @@ export function worldViews(): Record<WorldView, View> {
       await climbOver(game);
       Object.assign(game.player, { yaw: 0, pitch: 0.02 });
       await frames(4);
+      return () => offTop(game);
+    },
+    // Beta 15c: sat on the top (topSit turns you west), looking a little down: the sitting body in both views.
+    'world-top-sit': async (game) => {
+      await jump(game, DAY);
+      await climbOver(game);
+      game.storySystem.use({ kind: 'story', use: 'topSit', prompt: '', verb: '' });
+      await frames(4);
+      game.player.pitch = -0.12;
+      await frames(2);
       return () => offTop(game);
     },
     // Beta 15c: the lift's car at the top by day, its door's thin chain on (stage 07), from 3 m south, facing it.
