@@ -3,6 +3,8 @@ import type { StorySound } from '../story/ids';
 import { MazeVoice } from './mazeMusic';
 import { MUSIC } from './musicCue';
 import { ENGINE_SOUNDS, STORY_ENGINE, playStorySound } from './storySounds';
+import { typeClick } from './typing';
+import type { KeyKind } from '../story/typer';
 
 // Every sound in the game, synthesised with WebAudio: the only audio files are the base music's pieces, played once
 // decoded (decode, basePlay). AudioEngine only makes sounds; when to make them is soundscape.ts's job (ruling R16), and
@@ -1337,6 +1339,16 @@ export class AudioEngine {
       bell.start(t + at);
       bell.stop(t + at + 1.8);
     }
+  }
+
+  /**
+   * One key of the dev's typing (beta §17.1, audio/typing): a quiet click, a space softer, a backspace sharper. `ahead`
+   * puts it that many seconds on, for a frame that strikes more than one key.
+   */
+  keyClick(kind: KeyKind, ahead = 0): void {
+    const g = this.live;
+    if (!g) return;
+    typeClick(g.ctx, g.master, g.white, kind, g.ctx.currentTime + Math.max(0, ahead), Math.random());
   }
 
   /** A wrong code on the exit panel: a short, low, beating buzz. */

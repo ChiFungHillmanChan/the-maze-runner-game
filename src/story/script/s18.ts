@@ -63,3 +63,18 @@ export const BOOK_LINES = {
   day: 'First seen on day {n}',
   keepsake: 'Keepsake: {name}',
 } as const;
+
+/**
+ * S18 climb.*: the climb's prompts and the touch button's short verb for each, and the fall's flash (S18 oob). The
+ * prompts are added by climb (beta stage 05); `oob` is the script's own.
+ */
+export const CLIMB_UI = {
+  wall: { prompt: 'Climb the wall', verb: 'Climb' },
+  stack: { prompt: 'Climb the stack', verb: 'Climb' },
+  sit: { prompt: 'Sit', verb: 'Sit' },
+  stand: { prompt: 'Stand up', verb: 'Stand' },
+  take: { prompt: 'Take a log', verb: 'Take' },
+  place: { prompt: 'Put the log down', verb: 'Put' },
+  gloves: { prompt: 'Ask for gloves', verb: 'Ask' },
+  oob: 'OUT OF BOUNDS',
+} as const;

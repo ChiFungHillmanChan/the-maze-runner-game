@@ -39,7 +39,8 @@ import type { Ending, SceneSite } from '../story/beat';
 import { BOX_STAND, boxSite } from '../story/box';
 import { SLEEPER_OFF, burrowStart, heartSpot, isBelow, mouthAt, sleeperSpots } from '../story/burrow';
 import { GARDEN_SPOT } from '../story/deep';
-import { FOOT, lookAt, perchOf, routeFoot } from '../story/climbRoute';
+import { FOOT, kitRoute, lookAt, perchOf, topOf, type Route } from '../story/climbRoute';
+import type { PatchNote } from '../story/devlog';
 import { climbSite, sapSite } from '../story/deepSites';
 import type { StagePose } from '../story/director';
 import { completeMission } from '../story/missions';
@@ -340,6 +341,10 @@ export const TP_VIEWS = ['tp-wall', 'tp-orbit'] as const satisfies readonly Shot
  *   and on a wreck day's, its crates set down beside it (game/baseLife's storesAt).
  * - route-foot, route-up: Kit's route up the north wall as the climb's beat takes you up it (story/beats/climb), from
  *   the first mark, at the wall's foot, and from a few marks up, the look on the next mark, which is the lit one.
+ * - climb-top, ladder-raised, ladder-spikes, ladder-air, stack-tall (beta stage 05): on the base's north wall top over
+ *   the rim of Kit's route, looking along it with the dev's notes in the air; the walls raised by the ladder's first fix
+ *   from a few marks up the 13; the last mark under the rim with the second fix's spikes, and with the third's air
+ *   wall; a stack of twelve logs in the Yard. Shot on a page in each view (?view=third), they are both views.
  * - sap-root: Sol's root at the forest's edge, Sol beside it.
  * - garden-climb, garden-top: ending 14's movie at the wall's top and over the garden.
  * - glow-night, glow-night-lantern: the first night the seed's roots glow, the clock held in the glow, the night's own
@@ -359,6 +364,7 @@ export const SIGHT_VIEWS = [
   'truck-broken', 'truck-fixed', 'part-wheel', 'part-battery',
   'landing-rest', 'landing-wreck',
   'route-foot', 'route-up',
+  'climb-top', 'ladder-raised', 'ladder-spikes', 'ladder-air', 'stack-tall',
   'sap-root',
   'garden-climb', 'garden-top',
   'glow-night', 'glow-night-lantern',
@@ -3060,14 +3066,14 @@ export const REACH_FRAMES = 240;
 /** What of a game the route's views drive: the story's uses and its rules, and the player's place and look. */
 export interface RouteGame {
   player: { x: number; z: number; yaw: number; pitch: number };
-  storySystem: { use(t: Interaction): boolean; rules(): { perch?: { y: number } | null } };
+  storySystem: { use(t: Interaction): boolean; rules(): { perch?: { y: number } | null; top?: unknown } };
 }
 const routeUse = (use: 'climbWall' | 'wallReach' | 'wallDown'): Interaction => ({ kind: 'story', use, prompt: '', verb: '' });
 /** The mark whose perch the story's rules hold the player on (FOOT: the ground's, held for the last step down), or null off the wall or in a move. */
-function markHeld(game: RouteGame): number | null {
+function markHeld(game: RouteGame, route: Route): number | null {
   const y = game.storySystem.rules().perch?.y;
   if (y === undefined) return null;
-  for (let at = FOOT; at <= ROUTE_HELD['route-up'] + 1; at++) if (Math.abs(perchOf(at).y - y) < 1e-9) return at;
+  for (let at = FOOT; at <= topOf(route); at++) if (Math.abs(perchOf(at, route).y - y) < 1e-9) return at;
   return null;
 }
 /** Steps until `done`, or a throw after REACH_FRAMES of them. */
@@ -3081,35 +3087,56 @@ async function routeWait(done: () => boolean, next: () => Promise<unknown>, what
  * the look right on the mark past `held`: the lit one, and play's own reach. The run must have Kit remembering, by
  * day. Throws when the start or a reach is not made within REACH_FRAMES steps.
  */
-export async function climbTo(game: RouteGame, held: number, next: () => Promise<unknown> = nextFrame): Promise<void> {
-  const foot = routeFoot();
+export async function climbTo(game: RouteGame, held: number, next: () => Promise<unknown> = nextFrame, route: Route = kitRoute()): Promise<void> {
+  const foot = route.foot;
   Object.assign(game.player, { x: foot.x, z: foot.z, yaw: foot.yaw, pitch: 0 });
   await next(); // a step with the player at the foot
   game.storySystem.use(routeUse('climbWall'));
-  await routeWait(() => markHeld(game) === 0, next, "Kit's route was not started");
+  await routeWait(() => markHeld(game, route) === 0, next, "Kit's route was not started");
   for (let at = 0; at < held; at++) {
-    Object.assign(game.player, lookAt(at, at + 1));
+    Object.assign(game.player, lookAt(at, at + 1, route));
     game.storySystem.use(routeUse('wallReach'));
-    await routeWait(() => markHeld(game) === at + 1, next, `mark ${at + 1} of Kit's route was not reached`);
+    await routeWait(() => markHeld(game, route) === at + 1, next, `mark ${at + 1} of Kit's route was not reached`);
   }
-  Object.assign(game.player, lookAt(held, held + 1));
+  Object.assign(game.player, lookAt(held, held + 1, route));
   await next(); // a step with the look on the next mark: its reach is offered
 }
 /** Back down it by the route's own way down, a mark at a time, until the story's rules hold the player nowhere. Nothing to do on the ground. */
-export async function climbOff(game: RouteGame, next: () => Promise<unknown> = nextFrame): Promise<void> {
+export async function climbOff(game: RouteGame, next: () => Promise<unknown> = nextFrame, route: Route = kitRoute()): Promise<void> {
   const onWall = (): boolean => game.storySystem.rules().perch != null;
   while (onWall()) {
-    await routeWait(() => !onWall() || markHeld(game) !== null, next, "a move on Kit's route did not end");
-    const at = markHeld(game);
+    await routeWait(() => !onWall() || markHeld(game, route) !== null, next, "a move on Kit's route did not end");
+    const at = markHeld(game, route);
     if (at === null || !onWall()) break;
     if (at === FOOT) {
       await routeWait(() => !onWall(), next, "Kit's route did not let go at its foot");
       break;
     }
-    Object.assign(game.player, lookAt(at, at - 1));
+    Object.assign(game.player, lookAt(at, at - 1, route));
     game.storySystem.use(routeUse('wallDown'));
-    await routeWait(() => !onWall() || markHeld(game) === at - 1, next, `mark ${at} of Kit's route was not climbed down`);
+    await routeWait(() => !onWall() || markHeld(game, route) === at - 1, next, `mark ${at} of Kit's route was not climbed down`);
   }
+}
+
+/**
+ * Over the rim onto the wall's top (beta stage 05): up Kit's route to the last mark under it, then the reach over, waited
+ * out until the story's rules have you on the top. The ladder must leave the rim open (no spikes, no air wall).
+ */
+export async function climbOver(game: RouteGame, next: () => Promise<unknown> = nextFrame, route: Route = kitRoute()): Promise<void> {
+  const rim = topOf(route);
+  await climbTo(game, rim - 1, next, route);
+  game.storySystem.use(routeUse('wallReach'));
+  await routeWait(() => game.storySystem.rules().top != null, next, "the rim of Kit's route did not put you on the top");
+}
+
+/** The ladder's first `step` fixes staged for a view: P1 lines in a note of this pass (story/ladder counts them). Its undo takes them out. */
+export function stageLadder(notes: PatchNote[], step: number): () => void {
+  const note: PatchNote = { day: 0, build: 1, lines: Array.from({ length: step }, (_, i) => ({ id: `shot.ladder.${i}`, text: '', mine: true, rule: 'P1' })) };
+  notes.push(note);
+  return () => {
+    const i = notes.indexOf(note);
+    if (i >= 0) notes.splice(i, 1);
+  };
 }
 
 /** How far from a part its view stands, out through an open side of its cell, and how far to the side of it Lio stands. */
@@ -3296,6 +3323,42 @@ const routeView = (held: number): View => sight(AFTERNOON_POINT, async (game) =>
   setFlag(game.people, F.kitChalk, DAY);
   await climbTo(game, held);
   return () => climbOff(game);
+});
+
+/** Beta stage 05's views: the climb-top's look a little down the strip; the mark each ladder view holds on the raised route. */
+export const TOP_PITCH = -0.18;
+export const LADDER_HELD = { 'ladder-raised': 4, 'ladder-spikes': 11, 'ladder-air': 11 } as const;
+/** The stack's logs (a climbable stack: six or more) and how far back its eye stands, each way. */
+export const STACK_SHOWN = 12;
+export const STACK_BACK = 5;
+
+/** Off a wall's top for a view's undo: out of the save, which lets go of you (beats/climb), and back to the foot of Kit's route. */
+async function offTop(game: Game): Promise<void> {
+  game.story.climb.up = null;
+  for (let i = 0; i < REACH_FRAMES && game.storySystem.rules().top != null; i++) await nextFrame();
+  const foot = kitRoute().foot;
+  stand(game, foot.x, foot.z, foot.yaw, 0);
+}
+
+/**
+ * The ladder's first `step` fixes in force (stageLadder), then up the raised route to mark `held`, the look on the next;
+ * climbed down after, the fixes taken out once you are on the ground.
+ */
+const ladderView = (step: number, held: number): View => sight(AFTERNOON_POINT, async (game) => {
+  const unstage = stageLadder(game.betaLog.dev.notes, step), route = kitRoute(true);
+  try {
+    await climbTo(game, held, nextFrame, route);
+  } catch (e) {
+    unstage();
+    throw e;
+  }
+  return async () => {
+    try {
+      await climbOff(game, nextFrame, route);
+    } finally {
+      unstage();
+    }
+  };
 });
 
 /** The truck in her bay the afternoon after day 1, Lio at her driver's door: broken, or running with her fix mission done on day 1 (story/truck's truckFixed). */
@@ -3920,6 +3983,28 @@ function views(): Record<ShotName, View> {
     // Kit's route from the first mark and from a few up, the next mark lit: she remembers, her chalk already told (no toast).
     'route-foot': routeView(ROUTE_HELD['route-foot']),
     'route-up': routeView(ROUTE_HELD['route-up']),
+    // Beta stage 05: the top, the ladder's fixes, a stack.
+    'climb-top': sight(AFTERNOON_POINT, async (game) => {
+      await climbOver(game);
+      const foot = kitRoute().foot;
+      Object.assign(game.player, { yaw: foot.yaw + Math.PI / 2, pitch: TOP_PITCH }); // along the wall, the maze to the left
+      for (let i = 0; i < 4; i++) await nextFrame(); // the notes made and shown
+      return () => offTop(game);
+    }),
+    'ladder-raised': ladderView(1, LADDER_HELD['ladder-raised']),
+    'ladder-spikes': ladderView(2, LADDER_HELD['ladder-spikes']),
+    'ladder-air': ladderView(3, LADDER_HELD['ladder-air']),
+    'stack-tall': sight(AFTERNOON_POINT, (game) => {
+      const stacks = game.story.climb.stacks, foot = kitRoute().foot, cell = worldToCell(foot.x, foot.z + 2 * CONFIG.CELL);
+      const stack = { cell, n: STACK_SHOWN };
+      stacks.push(stack);
+      const at = cellCenter(cell);
+      look(game, eyeOn(at.x + STACK_BACK, at.z + STACK_BACK, at.x, at.z, 0.35));
+      return () => {
+        const i = stacks.indexOf(stack);
+        if (i >= 0) stacks.splice(i, 1);
+      };
+    }),
     // Sol remembers, his note already read (no toast over the picture): the root weeps (beats/sap).
     'sap-root': sight(AFTERNOON, (game) => {
       setFlag(game.people, mission('memsol'), DAY);

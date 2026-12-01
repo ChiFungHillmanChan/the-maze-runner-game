@@ -1,0 +1,337 @@
+import type { TimePoint } from '../core/clock';
+import { tpAt } from '../core/hours';
+import { rngFor } from '../core/rng';
+import { SECTORS } from '../core/sectors';
+import { testLabel } from '../story/book';
+import {
+  buildCall, caughtLine, devHistory, duskLines, lunchLines, nightLine, openLine, saidEntry, saidThisPass, type DevLine, type DuskExtra,
+  type Glyph, type LogRow, type VoiceCtx,
+} from '../story/devLines';
+import { CYCLE, LUNCH_START, PHASE_START, absOf, buildTime, ctOf, type DevSave, type PatchNote } from '../story/devlog';
+import type { HumanityStage } from '../story/humanity';
+import { defaultNameOf } from '../story/patches';
+import type { S2Id } from '../story/script/s2';
+import { CHAR_MS, keysBetween, planLine, typedAt, type Fills, type KeyKind, type TypePlan } from '../story/typer';
+import { CONFIG } from '../config';
+import type { RunSystem, StepFrame } from './system';
+
+// The dev's voice in a run (beta spec §15, §16, §17.1, §17.3; script S2–S4, S6, S16; beta stage 03). The one system that
+// speaks as the dev: it queues lines (they never overlap), types them on real seconds with key clicks (or shows them
+// whole with Instant text), holds them while the black or a card is up, and writes each line it begins into the dev log
+// (`said`: the pools' memory and the journal's Log tab). It fires the dev's moments by the clock (day 1's S2 lines,
+// lunch on days 2–7, dusk, the build call, the night's two lines; none on a jump), the waking after a catch, the
+// opening's typed `Test #n started.`, the story's dev lines (storyHost: a `say` cue as the dev), and each build's slip.
+// What it says is story/devLines'; this only times and shows it.
+
+/** The caption's parts as the voice drives them (ui/devCaption). */
+export interface CaptionView {
+  show(text: string, glyph: Glyph, done: boolean): void;
+  hide(): void;
+  showSystem(text: string, done: boolean): void;
+  hideSystem(): void;
+  dispose(): void;
+}
+
+/** The slip as the voice drives it (ui/patchSlip). */
+export interface SlipView {
+  show(note: PatchNote): void;
+  step(realDt: number): void;
+  dispose(): void;
+}
+
+/** The dev log's system as the voice reads and writes it (game/betaLog). */
+export interface VoiceLog {
+  readonly dev: DevSave;
+  logEvent(kind: 'said', subject?: string, place?: string): void;
+  stage(): HumanityStage;
+  onBuild: ((note: PatchNote, changed: readonly string[]) => void) | null;
+}
+
+export interface VoiceHost {
+  readonly seed: number;
+  timePoint(): TimePoint;
+  readonly log: VoiceLog;
+  readonly caption: CaptionView;
+  readonly slip: SlipView;
+  /** The key clicks (AudioEngine.keyClick); none in a test's rig. */
+  readonly audio?: { keyClick(kind: KeyKind, ahead?: number): void } | null;
+  /** Settings › Game's Instant text, read live. */
+  instantText(): boolean;
+  /** True while the black (Blackout) or an ending's card is up: dev captions wait. */
+  veiled(): boolean;
+  /** True while the black's caption time lasts (Blackout.captioning): the opening's typed line shows. */
+  captioning(): boolean;
+  /** The run's test number (`Test #{n}`). */
+  test(): number;
+  /** Day 1's wait for the first input: the seconds it waited, once an input started it (TestStart.waited); else null. */
+  waited(): number | null;
+  /** The Log tab's rows (Journal.setLog). */
+  setLog?(rows: readonly LogRow[]): void;
+}
+
+export interface VoiceStart {
+  /** The run wakes after a catch (a death's reload with no ending): S6.3's line once the black clears. */
+  caught?: boolean;
+}
+
+/** S2: open.moved when the first input came within this many seconds of the waking; open.moved_late after LATE. */
+export const MOVED_SOON = 10;
+export const MOVED_LATE = 30;
+/** The most lines waiting: a line past it is dropped (the moments are minutes apart; this only guards a pile-up). */
+export const QUEUE_MAX = 8;
+/** How long a typed line stays up: its reading time, at least HOLD_MIN s, at most HOLD_MAX s. */
+export const HOLD_MIN = 2.5;
+export const HOLD_MAX = 6;
+const HOLD_PER_CHAR = 0.055;
+/** The pause between two lines. */
+export const LINE_GAP = 0.35;
+/** The most clicks one frame plays (a slow frame strikes several keys: the rest are let go). */
+const CLICKS_MAX = 3;
+/** A build's slip shows only when its build is this recent (game seconds): a load's catch-up builds put none up. */
+const SLIP_FRESH = 30;
+
+/** When in a day (cycle seconds) each of the dev's moments comes. */
+const AT = {
+  boardHint: ctOf(tpAt(1, '12:15')),
+  noon: LUNCH_START,
+  dusk: PHASE_START.dusk,
+  build: ctOf(tpAt(1, '20:59')),
+  midnight: PHASE_START.night + CONFIG.WAVE_TIMES[1]!,
+  dawn: PHASE_START.dawn,
+} as const;
+type Moment = keyof typeof AT;
+const MOMENTS = Object.keys(AT) as Moment[];
+
+/** A line in the queue, or on show. */
+interface Saying {
+  line: DevLine;
+  plan: TypePlan;
+  /** Real milliseconds since it began typing. */
+  ms: number;
+  /** Real seconds it has been whole (null: still typing). */
+  held: number | null;
+  hold: number;
+}
+
+export class DevVoice implements RunSystem {
+  /** Tonight's cut, yesterday's zero and the bench (lanes 04 and 05): read at each dusk. */
+  duskExtra: ((day: number) => DuskExtra) | null = null;
+  /** The night-7 lines and the night-6 question (stage 12): lines in place of the build call; null for the usual one. */
+  buildCallFor: ((day: number) => readonly DevLine[] | null) | null = null;
+  /** How a subject is printed ({person}, {husk}): lane 06 may print a plate for a name not yet learned. */
+  nameOf: ((subject: string) => string) | null = null;
+  /** The zone that moves tonight, for the editing remark's {zone} (stage 08's world); none: one by the seed and day. */
+  zoneOf: ((day: number) => string) | null = null;
+
+  private readonly queue: Saying[] = [];
+  private current: Saying | null = null;
+  private gap = 0;
+  private system: { plan: TypePlan; ms: number } | null = null;
+  private prev: number | null = null;
+  private moved = false;
+  private boardRead = false;
+  private caughtDue: boolean;
+  private note: PatchNote | null = null;
+  private readonly chained: VoiceLog['onBuild'];
+
+  constructor(private readonly host: VoiceHost, o: VoiceStart = {}) {
+    this.caughtDue = o.caught === true;
+    // Heard after the dev log's own listeners: a later lane's handler set before this one still runs.
+    this.chained = host.log.onBuild;
+    host.log.onBuild = (note, changed) => {
+      this.chained?.(note, changed);
+      this.note = note;
+    };
+    this.pushHistory();
+  }
+
+  // ---- what others call ----
+
+  /** The mission board was read (Game.openMissionBoard): day 1's 12:15 hint is not needed. */
+  noteBoard(): void {
+    this.boardRead = true;
+  }
+
+  /** A line the story says as the dev (a `say` cue, `who: 'dev'`): its id, markup and fills. */
+  sayCue(id: string | undefined, text: string, fills: Fills = {}): void {
+    this.enqueue({ id: id ?? 'story', text, fills, glyph: null, stage: this.host.log.stage() });
+  }
+
+  /** The opening's `Test #{n} started.`, typed over the black while its caption time lasts (Game's opening black). */
+  opening(): void {
+    const l = openLine(this.ctx(), 'open.black', { n: testLabel(this.host.test()) });
+    this.system = { plan: planLine(l.text, l.fills), ms: 0 };
+    this.logSaid(l);
+  }
+
+  /** The lines waiting and on show, for the tests and the gallery. */
+  get pending(): number {
+    return this.queue.length + (this.current ? 1 : 0);
+  }
+
+  // ---- the run system ----
+
+  step(f: StepFrame): void {
+    const now = absOf(f.tp.day, ctOf(f.tp));
+    const note = this.note;
+    this.note = null;
+    if (note && !f.jumped && now - buildTime(note.day, note.build) <= SLIP_FRESH) this.host.slip.show(note);
+    if (!this.moved) this.checkMoved(f.tp);
+    const from = this.prev;
+    this.prev = now;
+    if (from === null || f.jumped || now <= from) return;
+    for (let day = Math.floor(from / CYCLE) + 1; day <= f.tp.day; day++) {
+      for (const m of MOMENTS) {
+        const at = absOf(day, AT[m]);
+        if (from < at && at <= now) this.moment(m, day);
+      }
+    }
+  }
+
+  draw(_dt: number, realDt: number): void {
+    this.host.slip.step(realDt);
+    this.drawSystem(realDt);
+    if (this.host.veiled()) {
+      this.host.caption.hide();
+      return;
+    }
+    if (this.caughtDue) {
+      this.caughtDue = false;
+      const l = caughtLine(this.ctx());
+      if (l) this.enqueue(l);
+    }
+    this.drawCaption(realDt);
+  }
+
+  dispose(): void {
+    this.host.log.onBuild = this.chained;
+    this.host.caption.dispose();
+    this.host.slip.dispose();
+  }
+
+  // ---- inside ----
+
+  private ctx(): VoiceCtx {
+    return { dev: this.host.log.dev, seed: this.host.seed, stage: this.host.log.stage(), nameOf: this.nameOf ?? defaultNameOf };
+  }
+
+  /** Day 1's first input: open.moved when it came soon, open.moved_late when it came late (once a pass). */
+  private checkMoved(tp: TimePoint): void {
+    const w = this.host.waited();
+    if (w === null) return;
+    this.moved = true;
+    if (tp.day !== 1) return;
+    const id: S2Id | null = w <= MOVED_SOON ? 'open.moved' : w >= MOVED_LATE ? 'open.moved_late' : null;
+    if (id) this.sayOnce(id);
+  }
+
+  private sayOnce(id: S2Id): void {
+    const c = this.ctx();
+    if (!saidThisPass(c.dev, id)) this.enqueue(openLine(c, id));
+  }
+
+  private moment(m: Moment, day: number): void {
+    const c = this.ctx();
+    switch (m) {
+      case 'boardHint':
+        if (day === 1 && !this.boardRead) this.sayOnce('open.board_hint');
+        return;
+      case 'noon':
+        if (day === 1) this.sayOnce('open.backtowork');
+        else for (const l of lunchLines(c, day)) this.enqueue(l);
+        return;
+      case 'dusk':
+        for (const l of duskLines(c, day, this.zoneOf?.(day) ?? zoneFor(this.host.seed, day), this.duskExtra?.(day) ?? {})) this.enqueue(l);
+        return;
+      case 'build': {
+        const special = this.buildCallFor?.(day) ?? null;
+        for (const l of special ?? [buildCall(c, day)]) this.enqueue(l);
+        return;
+      }
+      case 'midnight':
+      case 'dawn': {
+        const l = nightLine(c, m === 'dawn' ? 'dawn' : 2);
+        if (l) this.enqueue(l);
+        return;
+      }
+    }
+  }
+
+  private enqueue(line: DevLine): void {
+    if (this.queue.length >= QUEUE_MAX) return;
+    const plan = planLine(line.text, line.fills);
+    const hold = Math.min(HOLD_MAX, Math.max(HOLD_MIN, plan.final.length * HOLD_PER_CHAR));
+    this.queue.push({ line, plan, ms: 0, held: null, hold });
+  }
+
+  private logSaid(l: DevLine): void {
+    const e = saidEntry(l);
+    this.host.log.logEvent('said', e.subject, e.place);
+    this.pushHistory();
+  }
+
+  private pushHistory(): void {
+    this.host.setLog?.(devHistory(this.host.log.dev));
+  }
+
+  private drawSystem(realDt: number): void {
+    const s = this.system;
+    if (!s) return;
+    if (!this.host.captioning()) {
+      this.system = null;
+      this.host.caption.hideSystem();
+      return;
+    }
+    const instant = this.host.instantText();
+    const from = s.ms;
+    s.ms += realDt * 1000;
+    if (!instant) this.click(s.plan, from, s.ms);
+    const t = instant ? { text: s.plan.final, done: true } : typedAt(s.plan, s.ms);
+    this.host.caption.showSystem(t.text, t.done);
+  }
+
+  private drawCaption(realDt: number): void {
+    if (!this.current) {
+      if (this.gap > 0) {
+        this.gap = Math.max(0, this.gap - realDt);
+        return;
+      }
+      const next = this.queue.shift();
+      if (!next) return;
+      this.current = next;
+      this.logSaid(next.line);
+      realDt = 0; // its first key shows this frame
+      next.ms = -1e-6;
+    }
+    const s = this.current;
+    const instant = this.host.instantText();
+    if (s.held === null) {
+      const from = s.ms;
+      s.ms = from < 0 ? 0 : from + realDt * 1000;
+      if (instant) s.ms = Math.max(s.ms, s.plan.length);
+      else this.click(s.plan, from, s.ms);
+      const t = typedAt(s.plan, s.ms);
+      this.host.caption.show(t.text, s.line.glyph, t.done);
+      if (t.done) s.held = 0;
+      return;
+    }
+    s.held += realDt;
+    if (s.held >= s.hold) {
+      this.current = null;
+      this.gap = LINE_GAP;
+      this.host.caption.hide();
+    }
+  }
+
+  private click(plan: TypePlan, from: number, to: number): void {
+    const audio = this.host.audio;
+    if (!audio) return;
+    const keys = keysBetween(plan, from, to).slice(0, CLICKS_MAX);
+    keys.forEach((k, i) => audio.keyClick(k, (i * CHAR_MS) / 1000));
+  }
+}
+
+/** The zone the editing remark names on `day` when the world names none: one by the seed and the day. */
+export function zoneFor(seed: number, day: number): string {
+  return rngFor(seed, 'dev.zone', day).pick(SECTORS).name;
+}

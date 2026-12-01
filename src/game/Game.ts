@@ -51,6 +51,7 @@ import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { BoxKeypad } from '../ui/boxKeypad';
 import { boardLines } from '../ui/chartBoard';
 import { debugRequested } from '../ui/controls';
+import { DevCaption } from '../ui/devCaption';
 import { reloadCard } from '../ui/endingView';
 import { gunView } from '../ui/gunHud';
 import { CutsceneOverlay, letterboxPx, type OverlayFrame } from '../ui/cutscene';
@@ -58,13 +59,18 @@ import { DebugOverlay, FrameStats } from '../ui/debug';
 import { hudDay } from '../ui/hud';
 import { boardHeading } from '../ui/missionBoard';
 import { NameEntry } from '../ui/nameEntry';
+import { PatchSlip } from '../ui/patchSlip';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
 import { lightPoint, stepBoxes } from './below';
 import { BreakSystem } from './breaks';
 import { ARM, ChaseRig, bendYaw, copyCam, lookNear, lookNearChase, pivotHeight, wideFov, type ChaseCam } from './chase';
-import { MISSED_REACH, holdOnWall, wallTarget, withoutClimb } from './climb';
+import { benchHandler } from '../story/sunset';
+import { CLIMB_UI } from '../story/script/s18';
+import { ClimbLooks } from './climbLooks';
+import { MISSED_REACH, TopWalk, UP_SAFE, eyeOver, holdOnWall, liftOf, wallTarget, withoutClimb } from './climb';
 import { CutscenePlayer, type SceneGate } from './cutscene';
+import { DevVoice } from './devVoice';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
 import { DutySystem } from './duties';
@@ -163,6 +169,8 @@ export const MUSIC_ARM_AFTER = 3;
 const ENDING_LIGHT: TimePoint = { day: 1, phase: 'day', t: 0 };
 /** A hidden player is locked in place and skips collision: no wall slides through a hide spot. */
 const NO_BOXES: BoxSource = () => [];
+/** No wall box: the chase's arm up on a top (beta stage 05). */
+const NO_WALL_BOXES: readonly WallBox[] = Object.freeze([]);
 /** Real seconds to black for the story's `cut` (stage 6): a person shot at the exit is gone when it lifts (spec 10.6). */
 const CUT_FADE = 0.12;
 /**
@@ -225,7 +233,8 @@ export interface GameOptions {
   test?: number;
   /**
    * A New Game's opening black (beta spec §16; S2 open.black, the session's `Test #{n} started.`): the run starts under
-   * black with this caption, held OPEN_HOLD s, then fades in on the waking. None starts as ever.
+   * black, the dev's voice types the line over it (game/devVoice opening), held OPEN_HOLD s, then fades in on the
+   * waking. None starts as ever.
    */
   opening?: string | null;
   /**
@@ -314,6 +323,8 @@ export class Game {
   readonly systems: RunSystem[] = [];
   /** The dev log (beta stage 02, game/betaLog): the first run system; later stages log to it and fill its patch registry. */
   readonly betaLog: BetaLog;
+  /** The dev's voice (beta stage 03): the captions, the slips, the dev's moments by the clock. */
+  readonly voice: DevVoice;
   /** The run's Husks (beta stage 06): names learned, calling, catches, the raid. Later stages' hooks: Game.husks.learn and the rest. */
   readonly husks: HuskSystem;
   /** Everyone in the base, walking their routines (people/sim), drawn as figures (render/people). */
@@ -347,6 +358,8 @@ export class Game {
    * and the ease into one filmed as written (R29).
    */
   readonly rig = new ChaseRig(VIEW_FOV);
+  /** Beta stage 05: the walk on the wall tops while the story holds you up there. */
+  private readonly topWalk = new TopWalk();
   /**
    * The player's own figure (render/playerFigure), in the body picked: in the scene from the build, untransformed at the
    * world's origin, and shown only while third person draws with the camera out of the head (ChaseRig.bodyShown).
@@ -390,6 +403,8 @@ export class Game {
   private talkFramed = false;
   /** The duty's work your body shows in this frame's chase (placeChase), or null: read only in a frame the chase drew. */
   private workShown: PlayerWork | null = null;
+  /** Seconds sat on a wall top so far (beta stage 05): the sit's moment. */
+  private satFor = 0;
   /** The name entry (ui/nameEntry), built the first time the story asks for the name: after the session's pause menu. */
   private nameEntry: NameEntry | null = null;
   // ---- stage 7: the box's keypad and the last bullet ----
@@ -601,6 +616,7 @@ export class Game {
         journal: () => this.ui.journal, touch: () => this.control.touch, graphics: opts.graphics, doc: canvas.ownerDocument,
       }, { dev: save.dev, start, continued: opts.save != null && opts.reload == null });
       this.systems.push(this.betaLog);
+      this.betaLog.registry.set('P19', benchHandler); // beta stage 05: the sunset bench
       this.night.onHurt = (id, how) => this.betaLog.hurt(id, how);
       this.husks = new HuskSystem({
         seed: this.seed, kv, story: this.story, people: this.people, night: this.night, player: this.player, timePoint: () => this.clock.timePoint(),
@@ -652,6 +668,13 @@ export class Game {
         handsOn: (id) => this.storySystem.cuesOnEnd(id), // the story's, built next
       });
       this.systems.push(this.cutscene);
+      // The dev's voice (beta stage 03), after the cutscenes and before the story, whose dev lines it types.
+      this.voice = new DevVoice({
+        seed: this.seed, timePoint: () => this.clock.timePoint(), log: this.betaLog, caption: new DevCaption(this.ui.root), slip: new PatchSlip(this.ui.root),
+        audio: this.audio, instantText: () => this.opts.settings.instantText === true, veiled: () => this.ui.blackout.active || this.ui.endingCard.isOpen,
+        captioning: () => this.ui.blackout.captioning, test: () => this.story.test, waited: () => this.testStart.waited, setLog: (rows) => this.ui.journal.setLog(rows),
+      }, { caught: opts.reload != null && opts.reload.ending == null });
+      this.systems.push(this.voice);
       // ---- stage 7: the box's keypad, before the story that opens it ----
       // It takes the keyboard, so every key and touch is let go of and the mouse freed as it opens, and again as it closes,
       // which takes the pointer back: the name entry's own steps (namePrompt). Step away is Escape too, a press the browser
@@ -671,7 +694,7 @@ export class Game {
       // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.
       this.storySystem = new StorySystem({
         seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
-        runnerSys: this.runnerSystem, night: this.night, doors: this.doors, ui: this.ui, audio: this.audio, cutscene: this.cutscene, kit: this.view,
+        runnerSys: this.runnerSystem, night: this.night, doors: this.doors, ui: this.ui, audio: this.audio, cutscene: this.cutscene, kit: this.view, voice: this.voice,
         props: { apply: showProps, dispose: () => storyProps.dispose() },
         names: this.namePrompt(), touch: () => this.control.touch,
         rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
@@ -697,9 +720,21 @@ export class Game {
         },
         // Stage 7: the box's keypad.
         keypad: this.keypad,
+        // Beta stage 05: the dev's memory for the climb ladder and the sunset, its log, and a fall's OUT OF BOUNDS.
+        dev: () => this.betaLog.dev,
+        log: (kind, subject, place, n) => this.betaLog.logEvent(kind, subject, place, n),
+        oob: () => {
+          this.cutscene.unsay();
+          void this.ui.blackout.start(0, () => {}, CLIMB_UI.oob);
+        },
         learn: (source) => void this.husks.learn(source), // beta stage 06: a Husk's name learned
       }, this.story);
       this.systems.push(this.storySystem);
+      // Beta stage 05: the finished walls raised, the spikes and air wall round you while up, the dev's floating notes.
+      this.systems.push(new ClimbLooks({
+        scene: this.view.scene, world: this.world, seed: this.seed, maze: this.maze, player: this.player, story: this.story,
+        dev: () => this.betaLog.dev, rules: () => this.storySystem.rules(), book: () => opts.hooks.book(), filming: () => this.cutscene.filming(),
+      }));
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
       // It draws the night's Husks, and the exit's stand clears those and stands its own (NightFlow.standAll), which the
       // glow cannot draw: so, as while a scene films, none shows from the stand's cue to the run's end, whether or not
@@ -737,7 +772,7 @@ export class Game {
       this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
       journal.setEndings(opts.hooks.book());
       if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload));
-      else if (opts.opening) this.ui.blackout.start(0, () => {}, opts.opening, { then: { after: OPEN_HOLD, work: () => {} } });
+      else if (opts.opening && this.ui.blackout.start(0, () => {}, '', { then: { after: OPEN_HOLD, work: () => {} } })) this.voice.opening(); // typed over the black
       // The ending's card over the black (beta spec §17.10; its keepsake the first time only); the run is held until it
       // goes, and its button takes the mouse back (the session asks for no lock under it: reloadCard).
       const card = reloadCard(opts.reload?.ending, reachedCount(opts.hooks.book()));
@@ -1048,9 +1083,10 @@ export class Game {
     // Nobody walks or sits in the truck there: only the look turns, Use is the route's own (game/climb), and draw
     // lifts the eye by the perch's height.
     const perch = rules.perch ?? null;
+    const top = rules.top ?? null; // beta stage 05: on a wall top you walk the tops (game/climb TopWalk)
     // Nor with the stolen gun out (NG-7), from the moment it is taken to its line's ending, whatever the phase's rules:
     // the silence before the last bullet holds neither the gun up nor the gates, and nothing is offered in it.
-    const noTruck = rules.armed || rules.gatesHeld || below || perch !== null || this.peopleSystem.gunOut();
+    const noTruck = rules.armed || rules.gatesHeld || below || perch !== null || top !== null || this.peopleSystem.gunOut();
     if (noTruck) this.truck.endDrive();
     // Seated, nobody walks: the stick is hers (the move call below zeroes the walk and keeps the look).
     const free = this.ui.overlayKeys(input) && !hidden && !this.truck.seated && perch === null;
@@ -1067,13 +1103,16 @@ export class Game {
       this.walking = false;
     } else {
       const move = orbiting ? ORBIT_STILL : free ? input : { ...input, forward: 0, strafe: 0, sprint: false, crouch: false };
-      stepPlayer(this.player, move, hidden ? NO_BOXES : boxes, dt, look);
+      stepPlayer(this.player, move, hidden || top ? NO_BOXES : boxes, dt, look);
       this.walking = move.forward !== 0 || move.strafe !== 0;
       this.walkYaw = this.player.yaw + Math.atan2(move.strafe, move.forward);
       this.ui.gun.show(null);
     }
     this.rig.look(orbiting, input.lookDX * look, -input.lookDY * look, this.player.pitch);
     if (perch) holdOnWall(this.player, perch);
+    if (top) this.topWalk.step(this.player, top, this.world, tp);
+    else this.topWalk.reset();
+    night.up = liftOf(rules) > UP_SAFE;
     night.holdView(this.player);
     // Under the opening's black (a New Game's Found due, not yet started) no panel opens and nothing is offered: the
     // journal, the pen, a page, the exit panel, the board or a talk would hold Found, unseen under the black (R17).
@@ -1090,7 +1129,7 @@ export class Game {
     const anchors = this.systems.flatMap((s) => (noTruck && s === this.truck ? [] : s.anchors?.(tp) ?? [])); // stage 9: no truck with the gun up (stage 10: or below; GM-9: or the gates held)
     // On the wall nothing but the route's own offer; and no way onto it from the seat or with the gun up.
     const target = hidden || busy || covered ? null
-      : perch ? wallTarget(anchors)
+      : perch || top ? wallTarget(anchors)
       : findInteraction(this.player, this.world, this.run, tp, rules.armed || this.truck.seated ? withoutClimb(anchors) : anchors, rules);
     // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
     const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, passed), input, player: this.player, target };
@@ -1207,6 +1246,7 @@ export class Game {
   private openMissionBoard(today: string): void {
     const tp = this.clock.timePoint();
     const tonight = boardLines(this.runnerSystem.knowledge(tp).board, tp, this.world).slice(0, 2).join(' ');
+    this.voice.noteBoard(); // day 1's 12:15 hint is not needed
     this.ui.journal.close();
     this.ui.board.close();
     this.ui.openMissionBoard(this.storySystem.boardView(today, tonight), boardHeading(tp));
@@ -1667,7 +1707,7 @@ export class Game {
       this.view.followShadow(p.x, p.z);
     } else {
       // On Kit's route (ending 14) the eye is the perch's height up the wall.
-      this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye + (this.storySystem.rules().perch?.y ?? 0));
+      this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, eyeOver(this.storySystem.rules(), this.eye) + liftOf(this.storySystem.rules()));
       this.view.followShadow(p.x, p.z);
     }
     // The yard's grass stands round you while the chase camera draws (and while a scene filmed as written eases out of
@@ -1689,8 +1729,11 @@ export class Game {
       this.you.update(you.x, you.y, you.z, you.yaw, false, third && this.rig.bodyShown && this.bodyIn, realDt);
     } else {
       // At a duty's work, in a frame the chase draws, it does the work where it stands (placeChase's workShown).
-      const work = third && chase ? this.workShown : null;
-      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt, work, this.duties.workTime);
+      // Sat on a wall top (beta stage 05), the body sits down and stays sat.
+      const rules = this.storySystem.rules(), sat = rules.top?.sit === true;
+      this.satFor = sat ? this.satFor + realDt : 0;
+      const work = sat ? 'sit' : third && chase ? this.workShown : null;
+      this.you.update(p.x, liftOf(rules), p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt, work, sat ? this.satFor : this.duties.workTime);
     }
     // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour
     // in the Yard, the corridor's in the maze, in a scene the same dimmed with the lights. Read once the camera is placed,
@@ -1760,7 +1803,9 @@ export class Game {
       rig.face(true, to, p.yaw, dt);
     }
     this.talkFramed = talk !== null;
-    return talk ? rig.talk(p, this.eye, talk.x, talk.z, boxes) : rig.follow(p, this.eye, boxes, realDt);
+    // Up on a top (beta stage 05) the chase is lifted with you, and no wall down there cuts its arm.
+    const rules = this.storySystem.rules(), lift = liftOf(rules);
+    return talk ? rig.talk(p, this.eye, talk.x, talk.z, boxes) : rig.follow(p, eyeOver(rules, this.eye), lift > 0 ? NO_WALL_BOXES : boxes, realDt, lift);
   }
 
   /**

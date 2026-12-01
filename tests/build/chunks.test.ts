@@ -1,13 +1,12 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, normalize, sep } from 'node:path';
 import { expect, test } from 'vitest';
-import config from '../../vite.config';
+import config, { CHUNKS, chunkOf } from '../../vite.config';
 
-// vite.config.ts's manualChunks keeps the built game's chunks under the 900 kB line the graphics work holds index to (the
+// vite.config.ts's chunk rules (chunkOf, ranked as codeSplitting groups) keep the built game's chunks under the 900 kB line the graphics work holds index to (the
 // build itself is not run by vitest). three.js is a chunk of its own, the people's words and routines another, the story
 // (its scenes, beats and endings) a third, and the rest is index.
-const output = config.build?.rollupOptions?.output;
-const manualChunks = (Array.isArray(output) ? output[0] : output)?.manualChunks as (id: string) => string | null | undefined;
+const manualChunks = chunkOf; // the rule each codeSplitting group tests by (vite.config)
 
 test('three.js is its own chunk', () => {
   expect(manualChunks('/repo/node_modules/three/build/three.module.js')).toBe('three');
@@ -19,8 +18,9 @@ test('src/people (its dialogue lines above all) is the people chunk, on either k
   expect(manualChunks('C:\\repo\\src\\people\\sim.ts')).toBe('people');
 });
 
-test('everything else stays in index, src/render/gfx too (a chunk of it would pull three in)', () => {
-  expect(manualChunks('/repo/src/render/gfx/preset.ts')).toBeNull();
+test('everything else stays in index', () => {
+  expect(manualChunks('/repo/src/game/Game.ts')).toBeNull();
+  expect(manualChunks('/repo/src/ui/menus.ts')).toBeNull();
   // What src/people imports (src/core/grid.ts too) is not named: rolldown places it in the people chunk itself.
   expect(manualChunks('/repo/src/core/grid.ts')).toBeNull();
   expect(manualChunks('/repo/src/main.ts')).toBeNull();
@@ -79,4 +79,36 @@ test('the story chunk imports nothing of index: src/story imports only itself, t
   for (const f of sources('src/story')) {
     for (const to of imported(f)) expect(/^src\/(story|people|core)\/|^src\/config\.ts$/.test(to), `${f} imports ${to}`).toBe(true);
   }
+});
+
+// The render chunk (beta build: the story's screens took index near its 900 kB line again). A group takes what its
+// modules import along with it, so the render group ranks below three, the people and the story, which are theirs first;
+// as manualChunks (no ranks) the render chunk swallowed three whole.
+
+test('src/render, src/render/gfx too, is the render chunk, on either kind of slash', () => {
+  expect(manualChunks('/repo/src/render/scene.ts')).toBe('render');
+  expect(manualChunks('/repo/src/render/gfx/preset.ts')).toBe('render');
+  expect(manualChunks('C:\\repo\\src\\render\\maze\\walls.ts')).toBe('render');
+});
+
+test('the chunks are codeSplitting groups ranked as CHUNKS lists them, render last, each testing by chunkOf', () => {
+  expect([...CHUNKS]).toEqual(['fflate', 'three', 'people', 'story', 'render']);
+  const output = config.build?.rollupOptions?.output;
+  const split = (Array.isArray(output) ? output[0] : output) as { codeSplitting?: { groups?: { name: string; priority: number; test: (id: string) => boolean }[] }; manualChunks?: unknown };
+  expect(split.manualChunks).toBeUndefined(); // both at once: rolldown would drop one
+  const groups = split.codeSplitting!.groups!;
+  expect(groups.map((g) => g.name)).toEqual([...CHUNKS]);
+  for (let i = 1; i < groups.length; i++) expect(groups[i - 1]!.priority).toBeGreaterThan(groups[i]!.priority);
+  expect(groups.find((g) => g.name === 'render')!.test('/repo/src/render/scene.ts')).toBe(true);
+  expect(groups.find((g) => g.name === 'render')!.test('/repo/node_modules/three/build/three.module.js')).toBe(false);
+});
+
+test('the render chunk imports nothing of index: src/render imports only itself, the people, the story, the core, the config and two dev flags', () => {
+  for (const f of sources('src/render')) {
+    for (const to of imported(f)) {
+      expect(/^src\/(render|people|story|core)\/|^src\/config\.ts$|^src\/dev\/(lateKit|probeCard)\.ts$/.test(to), `${f} imports ${to}`).toBe(true);
+    }
+  }
+  // The two dev flags import nothing, so the render chunk takes them whole.
+  for (const f of ['src/dev/lateKit.ts', 'src/dev/probeCard.ts']) expect(imported(f), f).toEqual([]);
 });

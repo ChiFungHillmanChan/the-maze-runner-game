@@ -35,7 +35,7 @@ import { SCENES, sceneFor } from '../../src/story/scenes/index';
 import { WATCHERS, foundDue, makeOpeningBeats } from '../../src/story/beats/opening';
 import { WOKE } from '../../src/story/beats/open';
 import { newStory } from '../../src/story/state';
-import type { EndingsBook, ReachedEnding } from '../../src/story/book';
+import { testLabel, type EndingsBook, type ReachedEnding } from '../../src/story/book';
 import { endingTitle } from '../../src/story/endings';
 import { HUSK_HOLDS, OWN_HUSK, huskOf, type HuskOwner } from '../../src/people/husks';
 import { burntFlag } from '../../src/people/breakables';
@@ -46,8 +46,8 @@ import { BARRED, CLOSING_OUT, JAMMED } from '../../src/game/truck';
 import { BELOW_LIGHT } from '../../src/game/below';
 import { afterMovie } from '../../src/game/endingMovies';
 import { CLIMB_UP, GO_DOWN_ROOTS, OIL_OUT, SHOOT_HEART, burrowBeat } from '../../src/story/beats/burrow';
-import { CLIMB, CLIMB_DOWN, GRIP, KIT_CHALK, KIT_SLIP, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
-import { FOOT, ROUTE, TOP, kitWatch, lookAt, perchOf } from '../../src/story/climbRoute';
+import { CLIMB, CLIMB_DOWN, GRIP, KIT_SLIP, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
+import { FOOT, ROUTE, TOP, kitRoute, kitWatch, lookAt, perchOf } from '../../src/story/climbRoute';
 import { OIL_SECONDS, burrowStart, heartSpot, isBelow, mouthAt, upSpot } from '../../src/story/burrow';
 import { GARDEN_SPOT, newDeep } from '../../src/story/deep';
 import { climbSite } from '../../src/story/deepSites';
@@ -142,6 +142,10 @@ const fakes = vi.hoisted(() => {
       this.opts = opts;
       return true;
     }
+    /** Its caption's time lasts (the real one's: through the hold), for the dev's typed line over it. */
+    get captioning(): boolean {
+      return this.active && this.caption !== null;
+    }
     step(): void {}
     finish(): void {
       const done = this.done, then = this.opts.then;
@@ -228,6 +232,7 @@ const fakes = vi.hoisted(() => {
       setEndings(book: unknown): void {
         this.books.push(book);
       },
+      setLog(): void {},
     };
     readonly taskHud = { show() {} };
     /** The name tags: each frame's call, whether it hid them. */
@@ -425,7 +430,9 @@ const fakes = vi.hoisted(() => {
    * many frames it was given, and how often it was stopped.
    */
   const sound = { last: null as { silentSteps: boolean; hidden: boolean } | null, updates: 0, stops: 0 };
-  return { Ui, Input, Control, Overlay, Names, Pad, freed, story, kits, sound, black };
+  /** The dev's voice's line over the opening's black, as its caption shows it (null: none up). */
+  const voice = { system: null as string | null };
+  return { Ui, Input, Control, Overlay, Names, Pad, freed, story, kits, sound, black, voice };
 });
 
 /**
@@ -448,6 +455,21 @@ vi.mock('../../src/story/beats/index', async (orig) => {
 });
 vi.mock('../../src/ui/nameEntry', async (orig) => ({ ...(await orig<object>()), NameEntry: fakes.Names }));
 vi.mock('../../src/ui/boxKeypad', async (orig) => ({ ...(await orig<object>()), BoxKeypad: fakes.Pad }));
+// The dev's caption and slip (beta stage 03) on the fake UI's root: what the voice types over the opening's black is kept.
+vi.mock('../../src/ui/devCaption', () => ({
+  DevCaption: class {
+    show(): void {}
+    hide(): void {}
+    showSystem(text: string): void {
+      fakes.voice.system = text;
+    }
+    hideSystem(): void {
+      fakes.voice.system = null;
+    }
+    dispose(): void {}
+  },
+}));
+vi.mock('../../src/ui/patchSlip', () => ({ PatchSlip: class { show(): void {} step(): void {} dispose(): void {} } }));
 
 vi.mock('../../src/game/gameUi', async (orig) => ({ ...(await orig<object>()), GameUi: fakes.Ui }));
 vi.mock('../../src/game/input', async (orig) => ({ ...(await orig<object>()), Input: fakes.Input }));
@@ -508,7 +530,7 @@ vi.mock('../../src/render/gfx/envLight', async (orig) => {
   return { ...real, pmremBaker: () => ({ bake: () => ({ texture: new THREE.Texture(), dispose() {} }), timeBake: () => 1 }) };
 });
 
-const SETTINGS: Settings = { sensitivity: 1, invertY: false, volume: 0, quality: 'low', guideTrail: true, musicOn: true, music: 0.5, view: 'first' };
+const SETTINGS: Settings = { sensitivity: 1, invertY: false, volume: 0, quality: 'low', guideTrail: true, musicOn: true, music: 0.5, view: 'first', instantText: false };
 const LOW = presetValues('low', { touch: false, shortSide: 1080 });
 
 /**
@@ -886,8 +908,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the story, the glow, the breaks and the truck
-    expect(own).toHaveLength(11);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the story, the climb's looks (beta stage 05), the glow, the breaks and the truck
+    expect(own).toHaveLength(13);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -1149,11 +1171,14 @@ describe('the endings (stage 1, Task 7; the beta\'s endings since beta stage 01)
 });
 
 describe("day 1's start (beta stage 01, task 8)", () => {
-  test('a New Game opens on black with its caption, held, then fades in; the clock stands under it', () => {
+  test("a New Game opens on black, the dev's line typed over it (beta stage 03), held, then fades in; the clock stands under it", () => {
     const r = rig({ opening: 'Test #004 started.' }), g = r.game;
     const b = r.ui.blackout;
-    expect([b.active, b.caption, b.seconds, b.opts.then?.after]).toEqual([true, 'Test #004 started.', 0, 2]); // black at once, the caption held 2 s
+    expect([b.active, b.caption, b.seconds, b.opts.then?.after]).toEqual([true, '', 0, 2]); // black at once, its caption time held 2 s
     r.tick(0);
+    for (let i = 0; i < 15; i++) r.tick(100);
+    expect(fakes.voice.system).toBe(`Test #${testLabel(g.story.test)} started.`); // typed by the voice, the run's own number
+    expect(g.betaLog.dev.log.at(-1)).toMatchObject({ kind: 'said', subject: 'open.black' });
     const t0 = g.clock.timePoint();
     for (let i = 0; i < 20; i++) r.tick(100);
     expect([b.active, g.clock.timePoint()]).toEqual([true, t0]);
@@ -4439,7 +4464,7 @@ describe("the climb (A1, spec 10.3: 'The climb itself is a short playable route 
     return { r, g, b: r.ui.blackout, eyes, press, meter, look, up, eye: () => eyes[eyes.length - 1] };
   };
 
-  test('from the foot to the rim: Use at her chalk is the first reach, the eye rises mark by mark with the player held on the wall, and the reach to the rim is no ending (the old ending 14 retired)', () => {
+  test('from the foot to the top: Use at her chalk is the first reach, the eye rises mark by mark with the player held on the wall, and the rim puts you on the wall\'s top (beta stage 05), no ending', () => {
     const { r, g, b, eyes, press, meter, look, up, eye } = climbRig();
     const play = vi.spyOn(g.cutscene, 'play').mockImplementation(() => {});
     const day = hudDay(g.clock.timePoint()), written = r.writes();
@@ -4447,7 +4472,7 @@ describe("the climb (A1, spec 10.3: 'The climb itself is a short playable route 
     expect([eye(), meter()]).toEqual([WALKING, null]);
     press();
     expect(r.endings).toEqual([]); // the first reach, and no ending
-    expect(r.ui.toasts).toEqual([KIT_CHALK]);
+    expect(r.ui.toasts).toEqual([]); // Kit says her line now (beta stage 05): no toast
     // On the wall: held on the route's line whatever the stick does, upright, and the eye lifting through the reach.
     const from = eyes.length;
     for (let i = 0; i < 12; i++) {
@@ -4476,13 +4501,24 @@ describe("the climb (A1, spec 10.3: 'The climb itself is a short playable route 
     expect([r.endings, play.mock.calls, b.active]).toEqual([[], [], false]);
     up(TOP - 1, TOP);
     for (let i = 0; i < 12; i++) r.tick(100);
-    // The rim is no ending now (beta stage 01): you rest there, held, with nothing played.
+    // The rim is no ending (beta stage 01): it puts you on the wall's top (beta stage 05), with nothing played.
     expect([r.endings, play.mock.calls, b.active, g.storySystem.movies.pending]).toEqual([[], [], false, null]);
-    expect(g.storySystem.rules()).toMatchObject({ perch: perchOf(TOP) });
-    // The eye never topped the wall (the live maze is never looked down on), and nothing was saved or lost on it.
-    expect(Math.max(...eyes)).toBeCloseTo(CONFIG.WALL_H - ROUTE.eyeUnder, 6);
-    expect(Math.max(...eyes)).toBeLessThan(CONFIG.WALL_H);
-    expect([r.writes(), r.deaths, day]).toEqual([written, [], day]);
+    expect(g.storySystem.rules().perch).toBeUndefined();
+    expect(g.storySystem.rules().top).toMatchObject({ y: CONFIG.WALL_H, sit: false });
+    expect(eye()).toBeCloseTo(WALKING + CONFIG.WALL_H, 6);
+    // On the top you walk the strip, 0.6 m wide: a walk off its side is put back on it, and no Husk reaches you.
+    const line = kitRoute().base.z - CONFIG.WALL_T / 2;
+    expect(g.player.z).toBeCloseTo(line, 6);
+    Object.assign(g.player, { yaw: 0, pitch: 0 });
+    for (let i = 0; i < 20; i++) {
+      r.input.next = { forward: 1 };
+      r.tick(100);
+    }
+    expect(Math.abs(g.player.z - line)).toBeLessThanOrEqual(CONFIG.WALL_T / 2 + 1e-9);
+    expect(eye()).toBeCloseTo(WALKING + CONFIG.WALL_H, 6);
+    expect(g.night.up).toBe(true);
+    expect([r.deaths, day]).toEqual([[], day]);
+    void written;
   });
 
   test('NG-1: after a reach the look is where it was, and nothing is offered; a Use there, on the wrong mark, is heard by the story, which keeps your place and takes two seconds of grip; the mark to reach for is the lit one', () => {
@@ -4576,7 +4612,7 @@ describe("the climb (A1, spec 10.3: 'The climb itself is a short playable route 
   });
 
   test('NG-3: a fall, and dusk, are under the black from their first frame: the drop to the ground is never on show, and you land at the foot looking level', () => {
-    for (const how of ['fall', 'dusk'] as const) {
+    for (const how of ['fall'] as const) { // dusk no longer brings you down (beta stage 05)
       const veil = { level: 0, set(v: number): void { this.level = v; }, caption(): void {} };
       fakes.black.make = () => new RealBlackout(veil);
       const { r, g, press, up, eye } = climbRig();
@@ -4594,7 +4630,6 @@ describe("the climb (A1, spec 10.3: 'The climb itself is a short playable route 
       expect([eye(), b.active], how).toEqual([WALKING + perchOf(2).y, false]);
       expect(g.player.pitch, how).toBeGreaterThan(0.5); // the look is up the wall
       shown.length = 0;
-      if (how === 'dusk') g.clock.jumpTo({ day: 3, phase: 'dusk', t: 1 });
       for (let i = 0; i < 260 && !b.active; i++) r.tick(100); // hanging until the arms give, or the one step dusk takes
       expect(b.active, how).toBe(true);
       // The frame the fall is in: the eye is on the ground already, and it is drawn under a veil that is fully black.
@@ -4611,7 +4646,7 @@ describe("the climb (A1, spec 10.3: 'The climb itself is a short playable route 
     }
   });
 
-  test('dusk on the wall puts you at the foot, and from the truck\'s seat there is no way onto it', () => {
+  test('dusk on the wall is nothing to the climb (beta stage 05: the ladder\'s 03:00 needs the night), and from the truck\'s seat there is no way onto it', () => {
     const { r, g, b, press, up } = climbRig();
     // Seated at the foot: the route's start is not hers to offer.
     expect(r.ui.use).toMatchObject({ use: 'climbWall' });
@@ -4627,10 +4662,8 @@ describe("the climb (A1, spec 10.3: 'The climb itself is a short playable route 
     up(0, 1);
     g.clock.jumpTo({ day: 3, phase: 'dusk', t: 1 });
     r.tick(100);
-    expect([b.active, g.player.x, g.player.z, g.storySystem.rules().perch]).toEqual([true, site.x, site.z, undefined]);
-    b.finish();
-    r.tick(100);
-    expect([r.ui.use, r.endings, r.deaths]).toEqual([null, [], []]); // no route at dusk
+    expect([b.active, g.player.x, g.player.z, g.storySystem.rules().perch !== undefined]).toEqual([false, site.x, site.z, true]); // still on the wall
+    expect([r.endings, r.deaths]).toEqual([[], []]);
   });
 });
 

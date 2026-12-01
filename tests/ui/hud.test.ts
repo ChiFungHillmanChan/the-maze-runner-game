@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { ARROWS, whereText, type Guide } from '../../src/game/guide';
+import { tpAt } from '../../src/core/hours';
 import type { StoryHud } from '../../src/story/beat';
+import { hudClock } from '../../src/story/hudClock';
 import { missionCard, pinLine } from '../../src/story/missionBoard';
 import { GRAPH, MISSIONS } from '../../src/story/missions';
 import {
@@ -149,7 +151,7 @@ test("the HUD's corner stacks hold their parts in order, and the task panel and 
   expect(classes(bottom)).toEqual(['hud-meter hud-hide', 'hud-crouch hud-chip', 'hud-meter hud-stamina', 'hud-items hud-chip']);
   // The clock chip: the dial, then the day over the countdown. The Today card (ui/guideCard): its label, title, steps,
   // the task's bar, and the foot with the key and the where line.
-  expect(classes(root.find('hud-clock-text')!)).toEqual(['hud-day-text', 'hud-countdown']);
+  expect(classes(root.find('hud-clock-text')!)).toEqual(['hud-day-text', 'hud-countdown', 'hud-build-bar']);
   expect(classes(root.find('hud-objective')!)).toEqual(['hud-objective-label', 'hud-objective-text', 'hud-guide-steps', 'hud-guide-bar', 'hud-guide-foot']);
   expect(classes(root.find('hud-guide-foot')!)).toEqual(['hud-guide-how', 'hud-guide-where']);
   expect(classes(root.find('prompt')!)).toEqual(['prompt-key', 'prompt-verb']);
@@ -195,6 +197,30 @@ test('the countdown writes only when its text changes, at most once a second, an
   expect([text, countdown.classes.has('warn')]).toEqual(['Gates close in 0:27', true]);
   hud.update(at('night', 0));
   expect([text, countdown.classes.has('warn')]).toEqual(['Dawn in 2:30', false]);
+});
+
+test("the dev's clock (§17.2): the day and time over the line to the next build, the bar with its three ticks, written on change", () => {
+  const { hud, root } = built();
+  const head = root.find('hud-day-text')!, line = root.find('hud-countdown')!, bar = root.find('hud-build-bar')!;
+  hud.update(state(null));
+  expect([head.textContent, bar.hidden]).toEqual(['Day 1', true]); // no dev clock: the old chip
+  hud.update({ ...state(null), clock: hudClock(tpAt(3, '18:00')) });
+  expect([head.textContent, line.textContent, line.classes.has('warn'), bar.hidden]).toEqual(['DAY 3 · 18:00', 'next build 21:00 · 1:00', true, false]);
+  const ticks = bar.kids.filter((k) => k.className.startsWith('hud-build-tick'));
+  expect(ticks.map((k) => [k.className, k.style.left])).toEqual([['hud-build-tick', '62.50%'], ['hud-build-tick', '75.00%'], ['hud-build-tick pink', '87.50%']]);
+  expect(bar.find('hud-build-fill')!.style.transform).toBe('scaleX(0.500)');
+  let writes = 0;
+  const fill = bar.find('hud-build-fill')!;
+  const style = fill.style;
+  let tf = style.transform!;
+  Object.defineProperty(style, 'transform', { get: () => tf, set: (v: string) => ((tf = v), writes++) });
+  hud.update({ ...state(null), clock: hudClock(tpAt(3, '18:00')) });
+  expect(writes).toBe(0);
+  hud.update({ ...state(null), clock: hudClock({ day: 7, phase: 'night', t: 2 }) });
+  expect([line.textContent, bar.classes.has('building'), ticks[0]!.textContent, ticks[0]!.className]).toEqual(['building…', true, 'release', 'hud-build-tick labelled']);
+  expect(head.textContent).toMatch(/^DAY 7 · 21:\d\d$/);
+  hud.update({ ...state(null), clock: hudClock(tpAt(7, '23:00'), true) });
+  expect([line.hidden, bar.classes.has('building')]).toEqual([true, false]);
 });
 
 test('the countdown hides while the story holds the night, and comes back when it lets go', () => {

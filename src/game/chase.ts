@@ -116,7 +116,7 @@ export class ChaseRig {
    * body's facing. A blend frame whose camera would stand in a box's margin ends the blend there: that frame and the rest
    * are the chase's own (A).
    */
-  follow(p: Readonly<ChaseFrom>, eye: number, boxes: readonly WallBox[], dt: number): boolean {
+  follow(p: Readonly<ChaseFrom>, eye: number, boxes: readonly WallBox[], dt: number, feetY = 0): boolean {
     this.stepOrbit(dt);
     const yaw = p.yaw + this.orbitYaw, down = chaseDown(p.pitch + this.orbitPitch);
     const dirX = -Math.sin(yaw), dirZ = Math.cos(yaw), reach = ARM * Math.cos(down);
@@ -127,7 +127,7 @@ export class ChaseRig {
       this.blendT = -1;
       return false;
     }
-    this.pose(p.x, pivotHeight(eye), p.z, dirX, dirZ, down, this.arm, this.fov);
+    this.pose(p.x, feetY + pivotHeight(eye), p.z, dirX, dirZ, down, this.arm, this.fov);
     if (this.blendT >= 0) {
       this.blendT += dt;
       const u = this.blendT / C.sceneBlend;
@@ -135,10 +135,10 @@ export class ChaseRig {
       else {
         blendCam(this.from, this.cam, u, this.cam);
         // The body from `bodyArm` out only: a blend from a scene's last camera (at your eye) starts inside your head (R29).
-        this.shownArm = Math.min(this.arm, fromPivot(this.cam, p.x, pivotHeight(eye), p.z));
+        this.shownArm = Math.min(this.arm, fromPivot(this.cam, p.x, feetY + pivotHeight(eye), p.z));
       }
     }
-    handPoint(p.x, 0, p.z, this.bodyYaw, this.hand);
+    handPoint(p.x, feetY, p.z, this.bodyYaw, this.hand);
     return true;
   }
 

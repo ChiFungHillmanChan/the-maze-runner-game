@@ -10,13 +10,14 @@ import { WOKE, openBeat, wakeLine } from '../../src/story/beats/open';
 import { S2, spoken } from '../../src/story/script/s2';
 import { NEXT_LINE } from '../../src/story/script/s6';
 import { newStory, type StorySave } from '../../src/story/state';
+import { finalText } from '../../src/story/typer';
 import type { Phase } from '../../src/core/clock';
 
 // The beta's opening and the night-7 deadline (beta stage 01, task 8): S2's lines, the waking's line, Release at the hold.
 
 const ctx = (day: number, story: StorySave, people: PeopleState = livePeople(newPeople()), phase: Phase = 'day', t = 0): StoryCtx =>
   ({ tp: { day, phase, t }, dt: 1 / 60, people, story }) as unknown as StoryCtx;
-const said = (cues: readonly StoryCue[]): (string | null)[] => cues.flatMap((c) => (c.kind === 'say' ? [c.text] : []));
+const said = (cues: readonly StoryCue[]): string[] => cues.flatMap((c) => (c.kind === 'say' ? [c.who === 'dev' ? finalText(c.text, c.fills) : c.text] : []));
 
 test("S2's lines are the script's, word for word", () => {
   const md = readFileSync(new URL('../../docs/superpowers/specs/2026-12-01-beta-build-script.md', import.meta.url), 'utf8');
@@ -33,24 +34,28 @@ test('spoken: the test number in three digits, a pause as a space', () => {
   expect(spoken(NEXT_LINE.swap!, 1234)).toBe('I had a dream last night… Never mind. Test #1234.');
 });
 
-test("the waking's line: the opener's (S6.1) when there is one, No Response's by count, else open.wake on the first waking", () => {
+test("the waking's line: the opener's (S6.1) when there is one, its repeat once seen again (S6.2), No Response's by count, else open.wake on the first waking", () => {
   const s = (over: Partial<StorySave>): StorySave => ({ ...newStory(), test: 4, ...over });
-  expect(wakeLine(s({}), true)).toBe('…OK. Bot, get up.');
+  const read = (l: ReturnType<typeof wakeLine>): [string, string] | null => (l === null ? null : [l.id, finalText(l.text, l.fills)]);
+  expect(read(wakeLine(s({}), true))).toEqual(['open.wake', '…OK. Bot, get up.']);
+  expect(wakeLine(s({}), true)!.text).toBe(S2['open.wake']); // the markup is kept: the dev's caption types its pause
   expect(wakeLine(s({}), false)).toBeNull(); // a dawn with nothing to answer
-  expect(wakeLine(s({ opener: 'idle', idles: 1 }), true)).toBe('…OK. Bot, get up.');
-  expect(wakeLine(s({ opener: 'idle', idles: 2 }), true)).toBe('Again?');
-  expect(wakeLine(s({ opener: 'idle', idles: 5 }), true)).toBe("Fine. I'm writing it down.");
-  expect(wakeLine(s({ opener: 'write' }), true)).toBe('Test #004. Someone left a name in my files. I kept it.');
-  expect(wakeLine(s({ opener: 'nowall' }), false)).toBe("Walls are back. Don't.");
-  expect(wakeLine(s({ opener: 'late' }), false)).toBe('Oh. You came back.');
+  expect(read(wakeLine(s({ opener: 'idle', idles: 1 }), true))).toEqual(['open.wake', '…OK. Bot, get up.']);
+  expect(read(wakeLine(s({ opener: 'idle', idles: 2 }), true))).toEqual(['open.idle2', 'Again?']);
+  expect(read(wakeLine(s({ opener: 'idle', idles: 5 }), true))).toEqual(['open.idle3', "Fine. I'm writing it down."]);
+  expect(read(wakeLine(s({ opener: 'write' }), true))).toEqual(['next.write', 'Test #004. Someone left a name in my files. I kept it.']);
+  expect(read(wakeLine(s({ opener: 'nowall' }), false))).toEqual(['next.nowall', "Walls are back. Don't."]);
+  expect(read(wakeLine(s({ opener: 'late' }), false, 5))).toEqual(['next.late', 'Oh. You came back.']); // the egg has no repeat
+  expect(read(wakeLine(s({ opener: 'nowall' }), false, 2))).toEqual(['again.nowall.2', "No walls. Again. You're very consistent."]);
+  expect(read(wakeLine(s({ opener: 'nowall' }), false, 7))).toEqual(['again.nowall.3', 'I should just make a mode with no walls.']);
 });
 
-test("the opening beat: a run's first step says its waking line once, marks day 1's waking and spends the opener", () => {
+test("the opening beat: a run's first step says its waking line as the dev once, marks day 1's waking and spends the opener", () => {
   const people = livePeople(newPeople()), story = { ...newStory(), test: 2 };
   const b = openBeat();
   const out: StoryCue[] = [];
   b.step(ctx(1, story, people), [], out);
-  expect(out).toEqual([{ kind: 'say', who: null, text: '…OK. Bot, get up.' }]);
+  expect(out).toEqual([{ kind: 'say', who: 'dev', id: 'open.wake', text: S2['open.wake'], fills: { n: '002' } }]);
   expect(hasFlag(people, WOKE)).toBe(true);
   b.step(ctx(1, story, people), [], out);
   expect(out).toHaveLength(1);
@@ -63,6 +68,11 @@ test("the opening beat: a run's first step says its waking line once, marks day 
   const out2: StoryCue[] = [];
   openBeat().step(ctx(3, back, people, 'dawn'), [], out2);
   expect([said(out2), back.opener]).toEqual([["Rolled back. Nobody's going to strike today. Right?"], null]);
+  // The book holds it a third time: its 3rd+ line (S6.2).
+  const third = { ...newStory(), test: 9, opener: 'strike' as const };
+  const out3: StoryCue[] = [];
+  openBeat().step({ ...ctx(3, third, people, 'dawn'), book: { strike: { firstDay: 2, times: 3 } } }, [], out3);
+  expect(out3).toMatchObject([{ who: 'dev', id: 'again.strike.3', text: 'Fine! Fine. No build.' }]);
 });
 
 test('the deadline: night 7 is held, and at the hold Release is reached, once', () => {

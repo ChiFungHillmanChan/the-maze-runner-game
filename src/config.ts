@@ -429,5 +429,7 @@ export const CONFIG = {
     music: 0.5,
     /** The view (Settings › Game): third person by default; 'first' is the first-person camera. */
     view: 'third' as 'first' | 'third',
+    /** The dev's captions whole at once, untyped (Settings › Game, beta §17.1). */
+    instantText: false,
   },
 } as const;
