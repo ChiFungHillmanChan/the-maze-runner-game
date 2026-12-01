@@ -26,6 +26,7 @@ export type StorySound = (typeof STORY_SOUNDS)[number];
 /** The motions a figure can be given: render/characters' `Motion` names, copied, since pure code cannot import render. */
 export const SCENE_MOTIONS = [
   'idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp',
+  'tend', 'gather', 'bench', 'pound', 'scan', 'ring', 'chart',
 ] as const;
 export type SceneMotion = (typeof SCENE_MOTIONS)[number];
 
