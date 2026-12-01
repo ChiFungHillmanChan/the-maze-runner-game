@@ -9,6 +9,7 @@ import type { DevSave, LogKind } from '../story/devlog';
 import { LINE_SHOW, lineNow, newHuskLines, type LineHusk, type SpokenLine } from '../story/huskLines';
 import { huskName, isNameSource, learnedFlag, ringNames, sourceOwner, type NameSource } from '../story/huskNames';
 import { catchOutcome, noteCatch, p6Speed, rollIn } from '../story/huskRun';
+import { raidTargets } from '../story/raid';
 import { timesFired } from '../story/patches';
 import { CALLED_REPLY, CALL_NONE, CALL_PROMPT, CALL_PROMPT_TOUCH, NAME_LEARNED, huskScript } from '../story/script/s10';
 import type { StorySave } from '../story/state';
@@ -46,6 +47,8 @@ export interface HuskParts {
   uiRoot: HTMLElement;
   /** Touch mode: the mouth button, and the finger steers the ring. */
   touch(): boolean;
+  /** The base's pieces (game/breaks BreakSystem.smash): a raiding Husk breaks one. */
+  smash(piece: string): boolean;
 }
 
 export class HuskSystem implements RunSystem {
@@ -141,6 +144,19 @@ export class HuskSystem implements RunSystem {
   /** How many times `owner`'s Husk has caught you this run (lane 03's dev lines read it). */
   catchesBy(owner: HuskOwner): number {
     return this.p.story.husks.catches[owner] ?? 0;
+  }
+
+  // ---- the raid (§7.1) ----
+
+  /**
+   * The base raid, stage 08's to start once its 03:00 hole in the base north wall is open (NightFlow.setWalls with the
+   * hole): Husks `ids` (default: every one out and awake that is not following you) walk the walls as they stand to the
+   * pen's gate and fences still whole (story/raid), ignoring you and the people, never catching, and smash each in turn
+   * (SMASH_TIME). Dawn sinks them as it does every Husk (05:00). Returns how many went.
+   */
+  raid(ids?: readonly number[]): number {
+    const night = this.p.night, out = ids ?? night.views().filter((v) => v.mode !== 'called').map((v) => v.id);
+    return night.raid(out, raidTargets(this.p.people.story.flags), (piece) => void this.p.smash(piece));
   }
 
   // ---- calling ----

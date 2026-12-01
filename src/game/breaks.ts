@@ -269,6 +269,21 @@ export class BreakSystem implements RunSystem {
     return hit.map((b) => b.id);
   }
 
+  /**
+   * Beta stage 06's raid (story/raid): a Husk smashes base piece `id`, a fence or the gate. Broken as a strike breaks it,
+   * but nobody is charged and nothing is said: no one saw who, and the dev's log has no break of yours. False when it is
+   * not whole (or burning).
+   */
+  smash(id: string): boolean {
+    const t = BASE_TARGETS.get(id);
+    if (!t?.piece || !this.whole(t) || this.burns.has(t.id)) return false;
+    setBroken(this.host.people, t.id, this.host.timePoint().day, 'broken');
+    this.host.audio.story('timber', t.at);
+    this.debris.burst(t.at.x, CHIP_Y, t.at.z, CHIPS.break, false);
+    this.changed++;
+    return true;
+  }
+
   dispose(): void {
     this.host.crowd.stage('work', null);
     this.root.removeFromParent();

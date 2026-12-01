@@ -11,7 +11,7 @@ import { createWorld } from '../../src/core/world';
 import { liveBoxSource } from '../../src/game/collision';
 import { HuskSystem, type HuskParts } from '../../src/game/huskSystem';
 import type { InputFrame } from '../../src/game/input';
-import { NightFlow, WRONG_SPEED } from '../../src/game/nightFlow';
+import { NightFlow, SMASH_TIME, WRONG_SPEED } from '../../src/game/nightFlow';
 import { newPlayer, type PlayerState } from '../../src/game/player';
 import { runCue, type StoryParts } from '../../src/game/storyHost';
 import type { StepFrame } from '../../src/game/system';
@@ -37,7 +37,7 @@ export const huskRig = (over: Partial<HuskParts> = {}) => {
   const dev: DevSave = newDev();
   const parts: HuskParts = {
     seed: 3, kv, story: newStory(), people: newPeople(), night, player: newPlayer(OUT), timePoint: () => ({ day: 4, phase: 'day', t: 10 }),
-    notify, log: { logEvent }, dev: () => dev, uiRoot: {} as HTMLElement, touch: () => false, ...over,
+    notify, log: { logEvent }, dev: () => dev, uiRoot: {} as HTMLElement, touch: () => false, smash: vi.fn(() => true), ...over,
   };
   return { sys: new HuskSystem(parts), parts, kv, notify, logEvent, night: parts.night, dev };
 };
@@ -199,6 +199,41 @@ describe('calling a name (§7.6, §17.8)', () => {
     expect(r.sys.letGo(0)).toBe(true);
     expect(r.flow.husks.map((h) => h.id).sort()).toEqual([1, 2]);
     expect(r.sys.letGo(1)).toBe(false); // not following
+  });
+});
+
+describe('the base raid (§7.1)', () => {
+  test("HuskSystem.raid sends every Husk out not following you, at the pen's whole gate and fences", () => {
+    const raid = vi.fn((_ids: readonly number[], _targets: readonly { id: string }[], _onSmash: (p: string, id: number) => void) => 2);
+    const night = { lookOf: () => HUSK_LOOKS.you, views: () => [{ id: 0, mode: 'patrol' }, { id: 1, mode: 'called' }, { id: 4, mode: 'chase' }], raid } as unknown as NightFlow;
+    const people = newPeople();
+    setFlag(people, 'broke.pen.gate', 2);
+    const r = huskRig({ night, people });
+    expect(r.sys.raid()).toBe(2);
+    const [ids, targets, onSmash] = raid.mock.calls[0]!;
+    expect(ids).toEqual([0, 4]);
+    expect(targets.map((t) => t.id)).toEqual(['pen.west', 'pen.east']);
+    onSmash('pen.west', 0);
+    expect(r.parts.smash).toHaveBeenCalledWith('pen.west');
+    r.sys.raid([4]);
+    expect(raid.mock.calls[1]![0]).toEqual([4]);
+  });
+
+  test('raiding Husks walk to each piece in turn, smash it after SMASH_TIME, ignore you on top of them, and sink at dawn', () => {
+    const r = nightRig(), c = cellCenter(OUT);
+    const smashed: [string, number][] = [];
+    const targets = [{ id: 'a', x: c.x + 3.5, z: c.z }, { id: 'b', x: c.x + 2.5, z: c.z }];
+    expect(r.flow.raid([0, 9], targets, (piece, id) => void smashed.push([piece, id]))).toBe(1); // 9 is not out
+    const h = r.flow.husks[0];
+    expect(h.mode).toBe('raid');
+    Object.assign(r.player, { x: h.x, z: h.z });
+    const at = { ...r.player };
+    for (let t = 0; t < 2 * SMASH_TIME + 2; t += 0.1) expect(r.flow.step(0.1, false, at as PlayerState, r.boxes)).not.toBe('caught');
+    expect(smashed).toEqual([['a', 0], ['b', 0]]);
+    expect(h.mode).toBe('raid');
+    expect(Math.hypot(h.x - c.x - 2.5, h.z - c.z)).toBeLessThan(CONFIG.HUSK.arrive + 1e-9);
+    r.flow.dawn();
+    expect(r.flow.husks).toHaveLength(0);
   });
 });
 
