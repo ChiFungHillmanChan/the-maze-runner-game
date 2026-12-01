@@ -792,7 +792,9 @@ describe('the far ivy (M10)', () => {
     // Recorded against that build's instances (each face's slide, width and hang matched to 1e-4) before the swap.
     const text = today.map((f) => `${f.cell}${f.side}${f.hanging ? 1 : 0}${f.s.toFixed(9)}${f.slide.toFixed(9)};`).join('');
     expect(today).toHaveLength(11143);
-    expect(fnv(new TextEncoder().encode(text))).toBe(512427551);
+    // Re-recorded when page 4 moved into the first vault (beta spec §3): a wall holding a page stays bare, so the faces the
+    // ivy may take moved with it; the count stays.
+    expect(fnv(new TextEncoder().encode(text))).toBe(862463125);
   });
 
   test('ivy hangs where it hung: the same faces, slides and widths, as far as its face drops or climbs, as curtains', () => {

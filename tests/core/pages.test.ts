@@ -42,8 +42,9 @@ test('pages 1-2 are held, 3-4 in vaults, 5-6 in the sealed zone (seeds 1..10)', 
     for (const p of w.pages.slice(0, 2)) expect(p.cell).toBe(-1);
     expect(w.pages.slice(0, 2).map((p) => p.vault)).toEqual([-1, -1]);
     expect(w.pages[2].cell).toBe(w.vaults[0].cell);
-    expect(w.pages[3].cell).toBe(w.vaults[1].cell);
-    expect(w.pages.slice(2, 4).map((p) => p.vault)).toEqual([0, 1]);
+    expect(w.pages[3].cell).toBe(w.vaults[0].cell); // both in the first vault (beta spec §3, S14), each on its own wall
+    expect(w.pages[3].side).not.toBe(w.pages[2].side);
+    expect(w.pages.slice(2, 4).map((p) => p.vault)).toEqual([0, 0]);
     for (const p of w.pages.slice(4)) {
       expect(inSealed(w.base.sealed, p.cell)).toBe(true);
       expect(p.vault).toBe(-1);
@@ -76,7 +77,7 @@ test('every hint but the last points to the next page', () => {
   const w = W7;
   expect(a).toMatch(/other half/);
   expect(b).toContain(spotOf(w, w.vaults[0].cell)); // page 3 lies in the first vault
-  expect(c).toContain(spotOf(w, w.vaults[1].cell)); // page 4 in the second
+  expect(c).toMatch(/another wall of this dead end/); // page 4 on another wall of the same vault
   expect(d).toContain(spotOf(w, w.base.sealed.outside)); // page 5 beyond the sealed door
   expect(d).toContain(`${fromDoor(w, w.pages[4].cell)} the sealed door`);
   expect(e).toContain(`${fromDoor(w, w.pages[5].cell)} the sealed door`); // page 6
@@ -84,7 +85,7 @@ test('every hint but the last points to the next page', () => {
     const hs = world.pages.map((p) => p.hint);
     expect(hs[0]).toMatch(/other half/);
     expect(hs[1]).toContain(spotOf(world, world.vaults[0].cell));
-    expect(hs[2]).toContain(spotOf(world, world.vaults[1].cell));
+    expect(hs[2]).toMatch(/another wall of this dead end/);
     expect(hs[3]).toContain(spotOf(world, world.base.sealed.outside));
     expect(hs[3]).toContain(`${fromDoor(world, world.pages[4].cell)} the sealed door`);
     expect(hs[4]).toContain(`${fromDoor(world, world.pages[5].cell)} the sealed door`);
@@ -209,8 +210,8 @@ test("the public README gives away none of the endings' cards or what their keep
   expect(readme).not.toMatch(/sh(?:oo|o)t(?:s|ing)? (?:your|him|her|them)sel(?:f|ves)|kill(?:s|ed|ing)? (?:your|him|her|them)sel(?:f|ves)/i);
 });
 
-test('page 3 says the second vault opens every second night (nights 2, 4 and 6), and keeps the groove warning', () => {
-  expect(hints[2]).toContain(`I left another page in a second sealed dead end, in ${spotOf(W7, W7.vaults[1].cell)}. Its door opens every second night.`);
+test('page 3 says page 4 is on another wall of the same vault (beta spec §3, S14), and keeps the groove warning', () => {
+  expect(hints[2]).toContain('I left another page in here, on another wall of this dead end. Take both before its door shuts.');
   expect(hints[2]).toMatch(/at night the walls move/i);
   expect(hints[2]).toMatch(/groove/i);
 });
@@ -220,10 +221,10 @@ test('no hint speaks of a last night, a seventh night or gates that fail (seeds 
 });
 
 test('the vault hints follow the vaults\' periods', () => {
-  const vaults = W7.vaults.map((v, i) => ({ ...v, period: [1, 4][i] }));
-  const pages = placePages({ ...W7, vaults }, W7.exit, W7.hideSpots);
-  expect(pages[1].hint).toContain('Its door opens every night, between');
-  expect(pages[2].hint).toContain('Its door opens every fourth night.');
+  // Page 2 names the first vault's (pages 3 and 4 lie in it); the second vault holds no page (the door tool, beta spec §3).
+  const at = (periods: number[]) => placePages({ ...W7, vaults: W7.vaults.map((v, i) => ({ ...v, period: periods[i] })) }, W7.exit, W7.hideSpots);
+  expect(at([1, 4])[1].hint).toContain('Its door opens every night, between');
+  expect(at([4, 1])[1].hint).toContain('Its door opens every fourth night, between');
 });
 
 test('page 4 names the sealed door by the maze cell outside it, and page 6 ends the chain at the way out (seeds 1..30)', () => {
@@ -237,7 +238,7 @@ test('page 4 names the sealed door by the maze cell outside it, and page 6 ends 
 
 test("a hint names the zone by letter and name, where it lies, and where the spot is from that zone's nearest landmark (seeds 1..30)", () => {
   for (const w of WORLDS) {
-    const named = [w.vaults[0].cell, w.vaults[1].cell, w.base.sealed.outside];
-    named.forEach((c, i) => expect(w.pages[i + 1].hint).toContain(spotOf(w, c)));
+    expect(w.pages[1].hint).toContain(spotOf(w, w.vaults[0].cell)); // page 2: the vault with pages 3 and 4
+    expect(w.pages[3].hint).toContain(spotOf(w, w.base.sealed.outside)); // page 4: the sealed door
   }
 });

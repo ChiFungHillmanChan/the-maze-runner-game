@@ -16,7 +16,10 @@ export interface PagePlacement {
   hint: string;
 }
 
-/** Pages 1 and 2 are held; pages 3 and 4 lie in vaults 0 and 1; pages 5 and 6 lie in the sealed zone. */
+/**
+ * Pages 1 and 2 are held; pages 3 and 4 lie on two walls of vault 0 (the beta's vault 1, spec §3 and S14: vault 2 holds the
+ * door tool instead); pages 5 and 6 lie in the sealed zone.
+ */
 const HELD_PAGES = 2;
 const VAULT_PAGES = 2;
 const SEALED_PAGES = 2;
@@ -70,10 +73,9 @@ function hintFor(page: number, layout: Layout, cells: number[]): string {
       const v = layout.vaults[0];
       return `They found me in a corridor and kept what was in my coat. The road I came in by passes a sealed dead end in ${spot(v.cell)}. Its door opens ${everyNth(v.period)}, between the second and third waves of the dark, and closes again before dawn. I left a page inside as I went by.`;
     }
-    case 3: {
-      const v = layout.vaults[1];
-      return `You found this in the dark, so listen. At night the walls move. Look down: a wall that stands on a groove in the floor slides along it, and by morning the way you came is gone. Walls with no groove stay put. I left another page in a second sealed dead end, in ${spot(v.cell)}. Its door opens ${everyNth(v.period)}. Run when the wall starts to grind.`;
-    }
+    case 3:
+      // Page 4 lies on another wall of this same vault (beta spec §3, S14).
+      return 'You found this in the dark, so listen. At night the walls move. Look down: a wall that stands on a groove in the floor slides along it, and by morning the way you came is gone. Walls with no groove stay put. I left another page in here, on another wall of this dead end. Take both before its door shuts. Run when the wall starts to grind.';
     case 4:
       // Named from the maze cell outside the core door: the sealed zone lies beyond it.
       return `I came in past the sealed door in ${spot(layout.base.sealed.outside)}. Grey roots grew over it behind me, and grey roots burn. Past it the walls stop moving. A page is in there, ${fromDoor(cells[4])}.`;
@@ -84,7 +86,7 @@ function hintFor(page: number, layout: Layout, cells: number[]): string {
   }
 }
 
-/** Pages 1-2 held (no cell), pages 3-4 in the two vaults, pages 5-6 in the sealed zone; none in the Yard. */
+/** Pages 1-2 held (no cell), pages 3-4 on two walls of the first vault, pages 5-6 in the sealed zone; none in the Yard. */
 export function placePages(layout: Layout, exit: ExitPlacement, hideSpots: HideSpot[]): PagePlacement[] {
   const rng = rngFor(layout.seed, 'pages');
   const used = new Set(hideSpots.map((h) => `${h.cell}:${h.side}`));
@@ -96,7 +98,7 @@ export function placePages(layout: Layout, exit: ExitPlacement, hideSpots: HideS
 
   const cells = [
     ...Array<number>(HELD_PAGES).fill(-1),
-    ...layout.vaults.slice(0, VAULT_PAGES).map((v) => v.cell),
+    ...Array<number>(VAULT_PAGES).fill(layout.vaults[0].cell),
     ...rng.shuffle(sealedCells).slice(0, SEALED_PAGES),
   ];
   // hintFor reads the cells by page - 1, and the exit's, which the last page describes, after them.
@@ -105,8 +107,10 @@ export function placePages(layout: Layout, exit: ExitPlacement, hideSpots: HideS
     const page = i + 1, hint = hintFor(page, layout, hintCells);
     if (cell < 0) return { page, cell, side: 'N', vault: -1, held: true, hint };
     const sides = freeSides(cell);
-    if (sides.length === 0) throw new Error(`seed ${layout.seed}: page ${page} cell ${cell} has no permanent wall free of hide spots`);
+    if (sides.length === 0) throw new Error(`seed ${layout.seed}: page ${page} cell ${cell} has no permanent wall free of hide spots or pages`);
     const inVault = page > HELD_PAGES && page <= HELD_PAGES + VAULT_PAGES;
-    return { page, cell, side: rng.pick(sides), vault: inVault ? page - HELD_PAGES - 1 : -1, held: false, hint };
+    const side = rng.pick(sides);
+    used.add(`${cell}:${side}`); // two pages share the vault: each on its own wall
+    return { page, cell, side, vault: inVault ? 0 : -1, held: false, hint };
   });
 }

@@ -103,19 +103,20 @@ test('pages and hints', () => {
   expect(p.map((x) => x.page)).toEqual([1, 2, 3, 4, 5, 6]);
   expect(p.map((x) => x.cell < 0)).toEqual([true, true, false, false, false, false]); // 1 and 2 are held
   expect(p[2].cell).toBe(W.vaults[0].cell);
-  expect(p[3].cell).toBe(W.vaults[1].cell);
+  expect(p[3].cell).toBe(W.vaults[0].cell); // pages 3 and 4 share the first vault (beta spec §3, S14)
   p.slice(4).forEach((x) => expect(inSealed(W.base.sealed, x.cell)).toBe(true));
   p.slice(2).forEach((x) => expect(isPermanentWall(W, x.cell, x.side)).toBe(true));
   const sec = (c: number) => SECTORS[sectorOfCell(c)];
   expect(p[0].hint).toMatch(/other half/i);
   expect(p[0].hint).toMatch(/middle of the day/);
-  const next = [W.vaults[0].cell, W.vaults[1].cell, W.base.sealed.outside];
-  next.forEach((c, i) => {
-    expect(p[i + 1].hint).toContain(`zone ${sec(c).letter} (${sec(c).name})`);
-    expect(p[i + 1].hint).toContain(nearestLandmark(W, c).name);
+  // Page 2 names the vault holding pages 3 and 4; page 3 sends you to its other wall; page 4 names the sealed door.
+  const next: [number, number][] = [[1, W.vaults[0].cell], [3, W.base.sealed.outside]];
+  next.forEach(([i, c]) => {
+    expect(p[i].hint).toContain(`zone ${sec(c).letter} (${sec(c).name})`);
+    expect(p[i].hint).toContain(nearestLandmark(W, c).name);
   });
   expect(p[1].hint).toContain('every second night');
-  expect(p[2].hint).toContain('every second night');
+  expect(p[2].hint).toContain('another wall of this dead end');
   expect(p[3].hint).toMatch(/sealed door/i);
   expect(p[5].hint).toMatch(/great carved door/i);
 });
@@ -155,7 +156,8 @@ describe('every seed places everything', () => {
       expect(pg.cell).not.toBe(w.exit.cell);
     }
     w.pages.slice(4).forEach((pg) => expect(w.vaults.some((v) => v.cell === pg.cell)).toBe(false));
-    expect(w.pages.map((x) => x.vault)).toEqual([-1, -1, 0, 1, -1, -1]);
+    expect(w.pages.map((x) => x.vault)).toEqual([-1, -1, 0, 0, -1, -1]); // pages 3 and 4 in the first vault (beta spec §3, S14)
+    expect(w.pages[3].side).not.toBe(w.pages[2].side);
   });
 });
 
@@ -172,13 +174,13 @@ test('a hint sets its zone on the compass, so a player who has never been there 
   const place = ['the north of the maze', 'the north-east of the maze', 'the south-east of the maze', 'the south of the maze', 'the south-west of the maze', 'the north-west of the maze'];
   for (let seed = 1; seed <= 30; seed++) {
     const w = createWorld(seed);
-    const named = [w.vaults[0].cell, w.vaults[1].cell, w.base.sealed.outside];
-    named.forEach((c, i) => {
+    const named: [number, number][] = [[1, w.vaults[0].cell], [3, w.base.sealed.outside]]; // page 2 names the vault of pages 3 and 4, page 4 the sealed door
+    named.forEach(([page, c]) => {
       const s = SECTORS[sectorOfCell(c)];
-      expect(w.pages[i + 1].hint).toContain(`zone ${s.letter} (${s.name}), ${place[s.id]}, `);
+      expect(w.pages[page].hint).toContain(`zone ${s.letter} (${s.name}), ${place[s.id]}, `);
     });
   }
   const landmark = '(fallen statue|dry fountain|carved sun|collapsed arch|standing stones|dead tree|broken bell|stone eye)';
   const way = '(north|north-east|east|south-east|south|south-west|west|north-west)';
-  expect(W.pages[2].hint).toMatch(new RegExp(`I left another page in a second sealed dead end, in zone [A-F] \\([A-Z][a-z]+( [A-Z][a-z]+)?\\), the ${way} of the maze, (right by|${way} of) the ${landmark}\\. Its door opens every second night`));
+  expect(W.pages[1].hint).toMatch(new RegExp(`The road I came in by passes a sealed dead end in zone [A-F] \\([A-Z][a-z]+( [A-Z][a-z]+)?\\), the ${way} of the maze, (right by|${way} of) the ${landmark}\\. Its door opens every( [a-z]+)? night`));
 }, 15_000);
