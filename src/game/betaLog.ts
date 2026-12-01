@@ -129,9 +129,13 @@ export class BetaLog implements RunSystem {
     this.logAt(this.host.timePoint(), kind, subject, place, n);
   }
 
-  /** The player was caught: by Husk `husk` (its owner is the subject), or by something else (null: the truck's trap). */
+  /**
+   * The player was caught: by Husk `husk` (its owner is the subject), or by something else (null): shut in a vault at
+   * 03:00 (`vault`, beta stage 08: §7.3), else the truck's trap (`other`).
+   */
   caught(husk: number | null): void {
-    this.logEvent('caught', husk === null ? 'other' : this.ownerOfHusk(husk) ?? `husk${husk}`);
+    const other = this.host.vaultCells.includes(this.lastCell) ? 'vault' : 'other';
+    this.logEvent('caught', husk === null ? other : this.ownerOfHusk(husk) ?? `husk${husk}`);
   }
 
   /** Husk `id` was hit (the fire's swing) or burned (the trap): P6. */

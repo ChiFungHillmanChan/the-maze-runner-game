@@ -96,6 +96,7 @@ import {
 import { screamPlan, spotScreams } from './scream';
 import { BEYOND_SHOWN, StorySystem } from './story';
 import { BetaLog } from './betaLog';
+import { WorldSystem } from './worldSystem';
 import { HuskSystem } from './huskSystem';
 import type { NamePrompt } from './storyHost';
 import type { RunSystem, StepFrame } from './system';
@@ -326,6 +327,8 @@ export class Game {
   readonly systems: RunSystem[] = [];
   /** The dev log (beta stage 02, game/betaLog): the first run system; later stages log to it and fill its patch registry. */
   readonly betaLog: BetaLog;
+  /** The world's edits over the walls (beta stage 08, game/worldSystem); lane 09 sets its `enterGrey`. */
+  readonly worldSys: WorldSystem;
   /** The dev's voice (beta stage 03): the captions, the slips, the dev's moments by the clock. */
   readonly voice: DevVoice;
   /** The run's Husks (beta stage 06): names learned, calling, catches, the raid. Later stages' hooks: Game.husks.learn and the rest. */
@@ -736,7 +739,12 @@ export class Game {
         },
         learn: (source) => void this.husks.learn(source), // beta stage 06: a Husk's name learned
       }, this.story);
-      this.systems.push(this.storySystem);
+      // Beta stage 08: the world's edits (holes, doors, seals, the pink stretch) on the run before the story reads its walls.
+      this.worldSys = new WorldSystem({
+        world: this.world, seed: this.seed, run: this.run, story: this.story, dev: () => this.betaLog.dev, log: this.betaLog, player: this.player,
+        setWalls: (tp) => this.night.setWalls(wallsAt(this.world, tp, this.run)), raid: () => this.husks.raid(),
+      });
+      this.systems.push(this.worldSys, this.storySystem);
       // Beta stage 04: the roster, after the story, whose absent hook it wraps.
       this.cast = new CastSystem({
         people: this.people, sim: this.peopleSystem.sim, registry: this.betaLog.registry, timePoint: () => this.clock.timePoint(),

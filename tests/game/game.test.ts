@@ -904,7 +904,7 @@ test("Game's third-person placing allocates nothing of its own: placeChase, wide
   const query = source.slice(to, source.indexOf('\n  }\n', source.indexOf('private boxesAt(', to)));
   expect(query.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').trim().split('\n').map((l) => l.trim())).toEqual([
     'private boxesAt(tp: TimePoint, x: number, z: number): readonly WallBox[] {',
-    'return liveBoxSource(this.world, tp, this.doors.corePose(), this.held)(x, z);',
+    'return liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits)(x, z);',
   ]);
 });
 
@@ -919,8 +919,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the story, the cast, the climb's looks (beta stage 05), the glow, the breaks and the truck
-    expect(own).toHaveLength(14);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the world's edits (beta stage 08), the story, the cast, the climb's looks (beta stage 05), the glow, the breaks and the truck
+    expect(own).toHaveLength(15);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
