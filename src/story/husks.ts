@@ -16,9 +16,13 @@ export const LOOK_PROMPT = 'Look at the one past the light';
 /** Metres a spot must stand clear of every solid box in the base. */
 const CLEAR = 0.5;
 
-/** 11 for your own Husk's touch while you are not sprinting; every other catch is 10. */
-export function catchEnding(catcher: number | null, sprinting: boolean): 10 | 11 {
-  return catcher === OWN_HUSK && !sprinting ? 11 : 10;
+/**
+ * The ending a catch is: Stand-In (`double`) for your own Husk's touch while you are not sprinting; null for every other
+ * catch, which is no ending but a rollback to this morning (beta spec §7.1). The beta's own Stand-In rule (the same Husk
+ * a third time, S6.3) is the stage that builds it.
+ */
+export function catchEnding(catcher: number | null, sprinting: boolean): 'double' | null {
+  return catcher === OWN_HUSK && !sprinting ? 'double' : null;
 }
 
 const FIRE = BASE_PROPS.find((p) => p.id === 'campfire')!;

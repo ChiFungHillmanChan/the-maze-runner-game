@@ -24,12 +24,11 @@ const dist = (a: Pt, b: Pt): number => Math.hypot(a.x - b.x, a.z - b.z);
 
 const metFlag = (n: Newcomer): string => `met.${n.id}`;
 
-/** One newcomer's night out, as the beat keeps it: the cell picked for the night, the cry's count, and ending 17 cued. */
+/** One newcomer's night out, as the beat keeps it: the cell picked for the night, and the cry's count. */
 interface Night {
   day: number;
   cell: number | null;
   cry: number;
-  ended: boolean;
 }
 
 /** Where `n` and their finder wait inside the gate on the first day: the newcomer, then the finder to their side. */
@@ -57,7 +56,7 @@ export function newcomersBeat(): Beat {
     let night = nights.get(n.id);
     if (!night || night.day !== c.tp.day) {
       const cell = cellsOut(c.world, c.walls, n.gate, NEWCOMER_STEPS, c.seed, n.id, c.tp.day);
-      night = { day: c.tp.day, cell, cry: 0, ended: false };
+      night = { day: c.tp.day, cell, cry: 0 };
       nights.set(n.id, night);
     }
     return night;
@@ -74,7 +73,7 @@ export function newcomersBeat(): Beat {
     }
   }
 
-  /** The night before: the cry every CRY_EVERY s, and ending 17 for the player out of the base who reaches them. */
+  /** The night before: the cry every CRY_EVERY s, until the player out of the base reaches them. */
   function out(c: StoryCtx, n: Newcomer, cues: StoryCue[]): void {
     const night = nightOf(c, n);
     if (night.cell === null) return;
@@ -83,12 +82,6 @@ export function newcomersBeat(): Beat {
     while (night.cry >= CRY_EVERY) {
       night.cry -= CRY_EVERY;
       cues.push({ kind: 'sound', id: 'cry', at: { x: at.x, z: at.z } });
-    }
-    if (!night.ended && !c.player.inBase && dist(c.player, at) <= NEWCOMER_REACH) {
-      night.ended = true;
-      // Its movie is filmed where they lie, facing you, with the newcomer as its crowd of one (stage 10).
-      const yaw = Math.atan2(c.player.x - at.x, -(c.player.z - at.z));
-      cues.push({ kind: 'ending', n: 17, site: { site: { x: at.x, z: at.z, yaw }, crowd: [n.id] } });
     }
   }
 

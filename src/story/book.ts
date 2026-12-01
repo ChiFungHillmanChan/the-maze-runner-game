@@ -1,10 +1,11 @@
 import { readOwners, type HuskOwner } from '../people/husks';
 import { isWhole, LAST_DAY } from '../people/state';
-import { ENDING_NOS, endingDef, type EndingNo } from './endings';
+import { BOOK_IDS, ENDING_IDS, type BookId } from './ids';
 
-// The endings book (spec 10.2): which endings this browser has reached, the day each was first reached and how many
-// times. One per browser, kept apart from the save slots, so nothing here knows a slot. Pure: every function returns a
-// new book and never changes the one it was given; reading and writing storage is src/core/save's.
+// The endings book (spec 10.2; beta spec §7.7, §17.11): which endings this browser has reached, the day each was first
+// reached, the test it was first reached in, and how many times. Keyed by ending id (story/ids BOOK_IDS: the twenty and
+// the egg). One per browser, kept apart from the save slots, so nothing here knows a slot. Pure: every function returns
+// a new book and never changes the one it was given; reading and writing storage is src/core/save's.
 // It also keeps whose Husks have been shot at the exit (`freed`): what a Husk held is knowledge too (spec 6.2, 10.5).
 
 /**
@@ -19,6 +20,8 @@ import { ENDING_NOS, endingDef, type EndingNo } from './endings';
 export interface BookEntry {
   firstDay: number;
   times: number;
+  /** The test number it was first reached in (beta spec §17.11), when the run knew it. */
+  firstTest?: number;
   movieOwed?: true;
 }
 
@@ -27,7 +30,7 @@ export interface BookEntry {
  * any game, in Husk order: the journal's People tab then shows what each held (people/husks HUSK_HOLDS). It is absent
  * while there is nobody, so a book with no such knowledge is stored as it always was.
  */
-export type EndingsBook = Partial<Record<EndingNo, BookEntry>> & { freed?: readonly HuskOwner[] };
+export type EndingsBook = Partial<Record<BookId, BookEntry>> & { freed?: readonly HuskOwner[] };
 
 /** The most times the book counts an ending. */
 export const MAX_TIMES = 9999;
@@ -37,29 +40,35 @@ export const MAX_TIMES = 9999;
  * pure code, so that src/game and src/ui both import it from one place.
  */
 export interface ReachedEnding {
-  n: EndingNo;
+  id: BookId;
   first: boolean;
 }
+
+/** The most a test number counts to (core/keep). */
+export const MAX_TEST = 999_999;
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
 /**
  * The book in `raw`, read leniently, the way src/core/save reads a hand-edited or damaged store: anything that is not
- * an object is an empty book; a key that is not an ending's number, an entry that is not an object, or a `firstDay` that
+ * an object is an empty book; a key that is not an ending's id, an entry that is not an object, or a `firstDay` that
  * is not a whole day 1..LAST_DAY is dropped; `times` is clamped to 1..MAX_TIMES, and read as 1 when missing or not a number.
- * `freed` keeps the Husk owners it names (readOwners) and drops anything else. `movieOwed` is kept when it is `true`,
- * and is no flag otherwise.
+ * `firstTest` is kept when it is a whole number 1..MAX_TEST. `freed` keeps the Husk owners it names (readOwners) and
+ * drops anything else. `movieOwed` is kept when it is `true`, and is no flag otherwise.
  */
 export function readBook(raw: unknown): EndingsBook {
   const book: EndingsBook = {};
   if (!isObject(raw)) return book;
-  for (const n of ENDING_NOS) {
-    const entry = raw[String(n)];
+  for (const id of BOOK_IDS) {
+    const entry = raw[id];
     if (!isObject(entry) || !isWhole(entry.firstDay, 1, LAST_DAY)) continue;
     const t = entry.times;
     const times = typeof t === 'number' && !Number.isNaN(t) ? clamp(Math.floor(t), 1, MAX_TIMES) : 1;
-    book[n] = entry.movieOwed === true ? { firstDay: entry.firstDay, times, movieOwed: true } : { firstDay: entry.firstDay, times };
+    const read: BookEntry = { firstDay: entry.firstDay, times };
+    if (isWhole(entry.firstTest, 1, MAX_TEST)) read.firstTest = entry.firstTest;
+    if (entry.movieOwed === true) read.movieOwed = true;
+    book[id] = read;
   }
   const freed = readOwners(raw.freed);
   if (freed.length > 0) book.freed = freed;
@@ -67,21 +76,26 @@ export function readBook(raw: unknown): EndingsBook {
 }
 
 /**
- * `book` with ending `n` reached on `day`, and whether that was the first time. The first time writes `day` (a whole day,
- * kept within 1..LAST_DAY so the book reads back) as its first day, with its movie owed; each time after counts one
- * more, up to MAX_TIMES, and leaves a movie still owed as it is: reached and movie seen are two things (NG-2).
+ * `book` with ending `id` reached on `day` (in test `test`, when known), and whether that was the first time. The first
+ * time writes `day` (a whole day, kept within 1..LAST_DAY so the book reads back) as its first day and `test` as its
+ * first test, with its movie owed; each time after counts one more, up to MAX_TIMES, and leaves a movie still owed as it
+ * is: reached and movie seen are two things (NG-2).
  */
-export function recordEnding(book: EndingsBook, n: EndingNo, day: number): { book: EndingsBook; first: boolean } {
-  const had = book[n];
-  if (had) return { book: { ...book, [n]: { ...had, times: Math.min(MAX_TIMES, had.times + 1) } }, first: false };
+export function recordEnding(book: EndingsBook, id: BookId, day: number, test?: number): { book: EndingsBook; first: boolean } {
+  const had = book[id];
+  if (had) return { book: { ...book, [id]: { ...had, times: Math.min(MAX_TIMES, had.times + 1) } }, first: false };
   const firstDay = clamp(Math.round(Number.isFinite(day) ? day : 1), 1, LAST_DAY);
-  return { book: { ...book, [n]: { firstDay, times: 1, movieOwed: true } }, first: true };
+  const entry: BookEntry = { firstDay, times: 1, movieOwed: true };
+  if (test !== undefined && isWhole(test, 1, MAX_TEST)) entry.firstTest = test;
+  return { book: { ...book, [id]: entry }, first: true };
 }
 
-/** `book` with ending `n`'s movie seen, to its end or skipped: no longer owed. The book it was given when none is owed. */
-export function movieSeen(book: EndingsBook, n: EndingNo): EndingsBook {
-  const had = book[n];
-  return had?.movieOwed ? { ...book, [n]: { firstDay: had.firstDay, times: had.times } } : book;
+/** `book` with ending `id`'s movie seen, to its end or skipped: no longer owed. The book it was given when none is owed. */
+export function movieSeen(book: EndingsBook, id: BookId): EndingsBook {
+  const had = book[id];
+  if (!had?.movieOwed) return book;
+  const { movieOwed: _owed, ...rest } = had;
+  return { ...book, [id]: rest };
 }
 
 /**
@@ -90,13 +104,15 @@ export function movieSeen(book: EndingsBook, n: EndingNo): EndingsBook {
  */
 export function mergeBooks(a: EndingsBook, b: EndingsBook): EndingsBook {
   const out: EndingsBook = {};
-  for (const n of ENDING_NOS) {
-    const x = a[n], y = b[n];
+  for (const id of BOOK_IDS) {
+    const x = a[id], y = b[id];
     if (x && y) {
       const both: BookEntry = { firstDay: Math.min(x.firstDay, y.firstDay), times: Math.max(x.times, y.times) };
+      const tests = [x.firstTest, y.firstTest].filter((t): t is number => t !== undefined);
+      if (tests.length > 0) both.firstTest = Math.min(...tests);
       if (x.movieOwed && y.movieOwed) both.movieOwed = true;
-      out[n] = both;
-    } else if (x || y) out[n] = { ...(x ?? y)! };
+      out[id] = both;
+    } else if (x || y) out[id] = { ...(x ?? y)! };
   }
   const freed = readOwners([...(a.freed ?? []), ...(b.freed ?? [])]);
   if (freed.length > 0) out.freed = freed;
@@ -108,20 +124,17 @@ export function withFreed(book: EndingsBook, owners: readonly HuskOwner[]): Endi
   return mergeBooks(book, { freed: owners });
 }
 
-/** Whether ending `n` is in the book. */
-export function hasEnding(book: EndingsBook, n: EndingNo): boolean {
-  return book[n] !== undefined;
+/** Whether ending `id` is in the book. */
+export function hasEnding(book: EndingsBook, id: BookId): boolean {
+  return book[id] !== undefined;
 }
 
-/**
- * Whether ending `n` can be reached yet: every ending in its `needs` is in the book (spec 10.4 and 10.5). A `needsNote`
- * is not checked here; it belongs to the ending's own trigger.
- */
-export function endingOpen(book: EndingsBook, n: EndingNo): boolean {
-  return endingDef(n).needs.every((m) => hasEnding(book, m));
-}
-
-/** How many of the twenty endings are in the book. */
+/** How many of the twenty endings are in the book (the egg is not counted). */
 export function reachedCount(book: EndingsBook): number {
-  return ENDING_NOS.filter((n) => hasEnding(book, n)).length;
+  return ENDING_IDS.filter((id) => hasEnding(book, id)).length;
+}
+
+/** How many times ending `id` has been reached: 0 when never. */
+export function timesSeen(book: EndingsBook, id: BookId): number {
+  return book[id]?.times ?? 0;
 }

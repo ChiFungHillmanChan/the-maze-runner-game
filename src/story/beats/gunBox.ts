@@ -41,7 +41,7 @@ export function gunBoxBeat(): Beat {
           taken = true;
           out.push({ kind: 'scene', id: 'gunTaken', site: site() });
         } else out.push({ kind: 'toast', text: SHUT_TOAST });
-      } else if (input.kind === 'sceneDone' && input.id === 'wrongCode') out.push({ kind: 'ending', n: 9 });
+      } else if (input.kind === 'sceneDone' && input.id === 'wrongCode') out.push({ kind: 'caught' }); // a catch: the old ending 9 retired
     }
   }
 

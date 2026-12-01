@@ -13,9 +13,9 @@ import type { RunnerSave } from '../people/runner';
 import { CHART_BOARD } from '../people/runnerPlaces';
 import type { SceneKit } from '../render/scene';
 import type { StoryPropsView } from '../render/storyProps';
-import type { Ending, ExitEndingNo, HuskStand, SceneSite, StoryCtx, StoryCue } from '../story/beat';
+import type { HuskStand, SceneSite, StoryCtx, StoryCue } from '../story/beat';
 import type { EndingsBook } from '../story/book';
-import type { EndingNo } from '../story/endings';
+import type { BookId } from '../story/ids';
 import type { StorySave } from '../story/state';
 import type { CutscenePlayer } from './cutscene';
 import type { Doors } from './doors';
@@ -64,8 +64,6 @@ export interface StoryParts {
   /** The name entry (Game builds it on first use, after the session's pause menu, which shares its layer). */
   names: NamePrompt;
   touch(): boolean;
-  /** The run is over on exit ending `n`, with its roll call: the slot is kept for the retry, and the session hears it (hooks.onEnd). */
-  endRun(n: ExitEndingNo, e: Ending): void;
   /**
    * The New Game's start save again, with the story as it is now (P4-PF12), while it is still the run's latest save:
    * once the arrival is done, so a reload before the first dawn never plays the opening again.
@@ -76,10 +74,12 @@ export interface StoryParts {
   /** The browser's endings book as it stands (GameHooks.book): the missions whose needs name an ending read it. */
   book(): EndingsBook;
   /**
-   * The story reached ending `n` (its `ending` cue): the run fades to its card and runs its endingActions. `site` is
-   * where its first-time movie is filmed (stage 10), when the beat names one.
+   * The story reached ending `id` (its `ending` cue): the run plays its scene the first time, fades to its card and
+   * runs its endingActions. `site` is where its scene is filmed, when the beat names one.
    */
-  reachEnding(n: EndingNo, site?: SceneSite): void;
+  reachEnding(id: BookId, site?: SceneSite): void;
+  /** The story caught the player (its `caught` cue): as a Husk's touch (Game's catch), a rollback to this morning. */
+  caught?(): void;
   /** A breakable set alight by the story (BreakSystem.ignite(id, false)): a root wall. False when it cannot burn. */
   ignite?(id: string): boolean;
   /** The night's Husks cleared and these stood still at the exit (NightFlow.standAll); an empty list sinks every stood one. */
@@ -90,12 +90,10 @@ export interface StoryParts {
   cut?(atOnce?: boolean): void;
   /** `who`'s Husk was shot at the exit: the session keeps it in the endings book (GameHooks), for the journal's People tab. */
   freed?(who: HuskOwner): void;
-  /** Ending `n`'s movie ended, watched or skipped (NG-2): the session's book owes it no longer (GameHooks.onMovieSeen). */
-  movieSeen?(n: EndingNo): void;
+  /** Ending `id`'s scene ended, watched or skipped (NG-2): the session's book owes it no longer (GameHooks.onMovieSeen). */
+  movieSeen?(id: BookId): void;
   /** The box's keypad (stage 7): the story system opens it on a `keypad` cue, and hears it close as a `keyed` input. */
   keypad?: KeypadOpener;
-  /** Ending 6, never shown: black, one shot, the end screen (Game.lastBullet). */
-  lastBullet?(): void;
 }
 
 /**
@@ -182,9 +180,6 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
     case 'watch':
       p.night.watch(cue.at);
       return;
-    case 'end':
-      p.endRun(cue.n, cue.ending);
-      return;
     case 'ignite':
       p.ignite?.(cue.id);
       return;
@@ -202,16 +197,16 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
       p.freed?.(cue.who);
       return;
     case 'ending':
-      p.reachEnding(cue.n, cue.site);
+      p.reachEnding(cue.id, cue.site);
+      return;
+    case 'caught':
+      p.caught?.();
       return;
     case 'home':
       p.night.send(cue.id, cue.at);
       return;
     case 'sinkHusk':
       p.night.sinkAway(cue.id);
-      return;
-    case 'lastBullet':
-      p.lastBullet?.();
       return;
     case 'nameEntry':
     case 'keypad':

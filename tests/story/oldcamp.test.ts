@@ -15,8 +15,8 @@ import { missionBoard } from '../../src/story/missionBoard';
 import { GRAPH } from '../../src/story/missions';
 import { newStory, type StorySave } from '../../src/story/state';
 
-// Hollis's old camp (stage 5, spec 10.3): the bundle he left against the outer wall of zone F, given back to him, is
-// ending 12; and once 12 is in the book, the mission completes by itself with no prop, use or cue.
+// Hollis's old camp (stage 5, spec 10.3): the bundle he left against the outer wall of zone F, given back to him. (Its
+// ending 12, and the book carrying the mission once 12 was in it, retired with the old line: beta stage 01.)
 
 const world = createWorld(1);
 const SECRET = /\b(guns?|rifle|bullets?|child|daughter|son|baby|wife|husband|partner|maker)\b/i;
@@ -117,7 +117,7 @@ describe('taking and giving', () => {
     expect(out.cues).toEqual([]);
   });
 
-  test('given to Hollis: the mission is done, he knows the knot, and ending 12 is cued once', () => {
+  test('given to Hollis: the mission is done, he knows the knot, and no ending is cued', () => {
     const r = rig();
     r.step(13, camp, [take]);
     const near = r.step(13, byHollis);
@@ -126,7 +126,7 @@ describe('taking and giving', () => {
     ]);
     const out = r.step(13, byHollis, [give]);
     expect(flagsOf(r)[mission('oldcamp')]).toBe(13);
-    expect(out.cues).toEqual([{ kind: 'say', who: 'hollis', text: HOLLIS_KNOT }, { kind: 'ending', n: 12 }]);
+    expect(out.cues).toEqual([{ kind: 'say', who: 'hollis', text: HOLLIS_KNOT }]);
     expect([out.uses, out.props]).toEqual([[], []]);
     // Done: nothing more, ever.
     for (let i = 0; i < 3; i++) expect(r.step(13, byHollis, [take, give]).cues).toEqual([]);
@@ -142,30 +142,6 @@ describe('taking and giving', () => {
     const out = r.step(13, { x: hollisAt.x + 3, z: hollisAt.z }, [give]);
     expect(out.cues).toEqual([]);
     expect(flagsOf(r)[mission('oldcamp')]).toBeUndefined();
-  });
-});
-
-describe('the book carries it', () => {
-  test('with 12 in the book, the first step on day 13 completes oldcamp with no cue, prop or use, and no ending 12 ever comes', () => {
-    const r = rig(undefined, { 12: { firstDay: 5, times: 1 } });
-    const first = r.step(13, camp);
-    expect(flagsOf(r)[mission('oldcamp')]).toBe(13);
-    expect([first.cues, first.uses, first.props]).toEqual([[], [], []]);
-    const all: StoryCue[] = [];
-    for (let i = 0; i < 5; i++) {
-      const out = r.step(13, i % 2 ? camp : byHollis, [take, give]);
-      all.push(...out.cues);
-      expect([out.uses, out.props]).toEqual([[], []]);
-    }
-    expect(all.filter((c) => c.kind === 'ending' && c.n === 12)).toEqual([]);
-    expect(all).toEqual([]);
-  });
-
-  test('a bundle already carried when 12 is in the book (an earlier game): completes, with no cue', () => {
-    const r = rig({ [mission('memhollis')]: 12, [heldFlag('oldcamp')]: 13 }, { 12: { firstDay: 5, times: 1 } });
-    const out = r.step(13, byHollis, [give]);
-    expect(flagsOf(r)[mission('oldcamp')]).toBe(13);
-    expect(out.cues).toEqual([]);
   });
 });
 

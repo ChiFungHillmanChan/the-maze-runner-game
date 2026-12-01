@@ -6,33 +6,29 @@ import { createWorld } from '../../src/core/world';
 import { hasFlag, newPeople, setFlag } from '../../src/people/state';
 import type { PropView, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse, StoryUseKind } from '../../src/story/beat';
 import {
-  CLIMB_UP, DOWN_REACH, GO_DOWN_AFTER, GO_DOWN_ROOTS, HEART_REACH, OIL_OUT, PELL_WAY, SHOOT_HEART, TOUCH_HEART, burrowBeat, mouthOpen,
+  CLIMB_UP, DOWN_REACH, GO_DOWN_AFTER, GO_DOWN_ROOTS, HEART_REACH, OIL_OUT, PELL_WAY, SHOOT_HEART, burrowBeat, mouthOpen,
 } from '../../src/story/beats/burrow';
 import type { EndingsBook } from '../../src/story/book';
 import { BURROW_ORIGIN, burrowStart, heartSpot, mouthAt, sleeperSpots, upSpot } from '../../src/story/burrow';
 import { newDeep, type DeepState } from '../../src/story/deep';
-import type { EndingNo } from '../../src/story/endings';
 import { newGunLine, type GunLine } from '../../src/story/gunLine';
 import { F, memoryId, mission } from '../../src/story/ids';
 import { propYawFromScene } from '../../src/story/scene';
 import { newStory } from '../../src/story/state';
 
 // Below the roots (stage 10, Task 7; Review Focus 3, 4 and 5): the ways down and up, the sleepers and the oil, and the
-// heart's two uses. Ending 7 needs the gun line's flight; ending 20 fires nothing.
+// heart's shot on the gun line's flight. The old line's endings here (7, 10, 13, 20) retired with it (beta stage 01): a
+// sleeper woken is a catch, and the mouth needs only Pell's map.
 
 const world = createWorld(1);
 const MOUTH = mouthAt(world);
 const PELL = { [mission(memoryId('pell'))]: 30 };
-const book = (...ns: number[]): EndingsBook => Object.fromEntries(ns.map((n) => [n, { firstDay: 1, times: 1 }])) as EndingsBook;
-const upTo19 = Array.from({ length: 19 }, (_, i) => i + 1);
-const SITE = { heart: heartSpot(), burrow: burrowStart() };
 const flight = (bullets: number): GunLine => ({ ...newGunLine(), phase: 'flight', bullets });
 
 const use = (kind: StoryUseKind): StoryInput => ({ kind: 'use', use: kind });
 const rootsUse: StoryUse = { use: 'goDown', x: MOUTH.x, z: MOUTH.z, reach: DOWN_REACH, priority: 2, ...GO_DOWN_ROOTS };
 const upUse: StoryUse = { use: 'climbUp', x: upSpot().x, z: upSpot().z, reach: DOWN_REACH, priority: 2, ...CLIMB_UP };
 const shootUse: StoryUse = { use: 'shootHeart', x: heartSpot().x, z: heartSpot().z, reach: HEART_REACH, priority: 3, ...SHOOT_HEART };
-const touchUse: StoryUse = { use: 'touchHeart', x: heartSpot().x, z: heartSpot().z, reach: HEART_REACH, priority: 3, ...TOUCH_HEART };
 
 interface Out {
   cues: StoryCue[];
@@ -88,37 +84,30 @@ function rig(o: Opts = {}) {
   return r;
 }
 
-/** Down from the mouth (13 in the book, Pell's toast already given), standing where the way down lands you. */
+/** Down from the mouth (Pell's toast already given), standing where the way down lands you. */
 function below(o: Opts = {}, at: { x: number; z: number } = burrowStart()) {
-  const r = rig({ ...o, flags: { ...PELL, [F.pellWay]: 30, ...o.flags }, book: o.book ?? book(13) });
+  const r = rig({ ...o, flags: { ...PELL, [F.pellWay]: 30, ...o.flags }, book: o.book ?? {} });
   expect(r.step(0.1, use('goDown')).cues).toEqual([{ kind: 'place', spot: burrowStart() }]);
   r.at = { x: at.x, z: at.z };
   return r;
 }
 
 describe('the way down', () => {
-  test('with 13 in the book and Pell remembering, the mouth offers it; going down lands you at the start', () => {
-    const r = rig({ flags: { ...PELL, [F.pellWay]: 30 }, book: book(13) });
+  test('with Pell remembering, the mouth offers it; going down lands you at the start', () => {
+    const r = rig({ flags: { ...PELL, [F.pellWay]: 30 } });
     expect(r.step().uses).toEqual([rootsUse]);
     expect(r.step(0.1, use('goDown')).cues).toEqual([{ kind: 'place', spot: burrowStart() }]);
   });
 
-  test('not without 13, and not with 13 but neither Pell nor ending 20 open', () => {
-    expect(rig({ flags: PELL }).step().uses).toEqual([]);
-    expect(rig({ flags: PELL, book: book(9, 12) }).step().uses).toEqual([]);
-    const r = rig({ book: book(13) });
+  test("not without Pell (the old line's gates on endings 13 and 20 are gone)", () => {
+    const r = rig({});
     expect(r.step().uses).toEqual([]);
     expect(r.step(0.1, use('goDown')).cues).toEqual([]);
-    expect(mouthOpen({ book: book(13), people: r.people } as unknown as StoryCtx)).toBe(false);
-  });
-
-  test('with endings 1 to 19 in the book (20 open), Hollis knows the way', () => {
-    expect(rig({ book: book(...upTo19) }).step().uses).toEqual([rootsUse]);
-    expect(rig({ book: book(...upTo19.filter((n) => n !== 4)) }).step().uses).toEqual([]);
+    expect(mouthOpen({ people: r.people } as unknown as StoryCtx)).toBe(false);
   });
 
   test('not in a talk, not while hidden, and not out of reach', () => {
-    const r = rig({ flags: { ...PELL, [F.pellWay]: 30 }, book: book(13) });
+    const r = rig({ flags: { ...PELL, [F.pellWay]: 30 } });
     r.talking = 'pell';
     expect(r.step().uses).toEqual([]);
     r.talking = null;
@@ -130,12 +119,12 @@ describe('the way down', () => {
   });
 
   test("Pell's toast is given once, with pell.way set", () => {
-    const r = rig({ flags: PELL, book: book(13) });
+    const r = rig({ flags: PELL });
     expect(r.step().cues).toEqual([{ kind: 'toast', text: PELL_WAY }]);
     expect(hasFlag(r.people, F.pellWay)).toBe(true);
     expect(r.run(5)).toEqual([]);
-    // Not before 13 is in the book.
-    const early = rig({ flags: PELL });
+    // Not before Pell remembers.
+    const early = rig({});
     expect(early.run(3)).toEqual([]);
     expect(hasFlag(early.people, F.pellWay)).toBe(false);
   });
@@ -143,7 +132,7 @@ describe('the way down', () => {
   test('a sunk Husk: go down after it within 2 m, and going down clears it', () => {
     const deep = newDeep();
     deep.sunk = { x: 5, z: 5, left: 20 };
-    const r = rig({ deep, book: book(13) });
+    const r = rig({ deep });
     r.at = { x: 6.5, z: 5 };
     expect(r.step().uses).toEqual([{ use: 'goDown', x: 5, z: 5, reach: 2, priority: 3, ...GO_DOWN_AFTER }]);
     r.at = { x: 7.5, z: 5 };
@@ -184,14 +173,14 @@ describe('below', () => {
     expect(dark.step().hud.meter).toEqual({ label: 'Oil', value: 1 });
   });
 
-  test('a sleeper wakes: standing 1 m from it for 1.6 s is ending 10 at that sleeper, once', () => {
+  test('a sleeper wakes: standing 1 m from it for 1.6 s is a catch, once', () => {
     const s = sleeperSpots()[0];
     const r = below({}, { x: s.x + Math.sin(s.yaw), z: s.z - Math.cos(s.yaw) });
     const near = r.step();
     expect(near.hud.meter?.label).toBe('Stirring');
     expect(near.hud.meter?.value).toBeCloseTo(0.1 / 1.5, 9);
     expect(near.cues).toEqual([]);
-    expect(r.run(15)).toEqual([{ kind: 'ending', n: 10, site: { site: s } }]);
+    expect(r.run(15)).toEqual([{ kind: 'caught' }]);
     // Woken does nothing more, but the cave stays held and drawn while you are in it.
     const after = r.step(0.1, use('climbUp'));
     expect(after.cues).toEqual([]);
@@ -232,7 +221,7 @@ describe('below', () => {
   });
 
   test('props only below: the burrow, five sleepers and the heart', () => {
-    const above = rig({ flags: PELL, book: book(13) });
+    const above = rig({ flags: PELL });
     expect(above.step().props).toEqual([]);
     const r = below();
     const heart = heartSpot();
@@ -245,18 +234,15 @@ describe('below', () => {
 });
 
 describe('the heart', () => {
-  const full = book(...upTo19);
-  const withHollis = (): DeepState => ({ ...newDeep(), withHollis: true });
-
-  test('ending 7: on the flight with a bullet left, the shot and then the ending', () => {
-    const r = below({ gun: flight(19), deep: withHollis(), book: full }, heartSpot());
+  test('on the flight with a bullet left, the shot is a sound and nothing more; then nothing is offered', () => {
+    const r = below({ gun: flight(19), deep: { ...newDeep(), withHollis: true } }, heartSpot());
     expect(r.step().uses).toEqual([upUse, shootUse]);
     expect(r.step(0.1, use('touchHeart')).cues).toEqual([]);
-    expect(r.step(0.1, use('shootHeart')).cues).toEqual([{ kind: 'sound', id: 'shot', at: heartSpot() }, { kind: 'ending', n: 7, site: SITE }]);
+    expect(r.step(0.1, use('shootHeart')).cues).toEqual([{ kind: 'sound', id: 'shot', at: heartSpot() }]);
     expect(r.step(0.1, use('shootHeart'))).toMatchObject({ cues: [], uses: [] });
   });
 
-  test('ending 7 needs the gun: no use with an empty gun, with no line, or off the flight', () => {
+  test('the shot needs the gun: no use with an empty gun, with no line, or off the flight', () => {
     for (const gun of [flight(0), null, newGunLine(), { ...newGunLine(), phase: 'done' } as GunLine]) {
       const r = below({ gun }, heartSpot());
       expect(r.step().uses).toEqual([upUse]);
@@ -264,29 +250,10 @@ describe('the heart', () => {
     }
   });
 
-  test('ending 20: with Hollis, no gun line and every other ending, his touch is the one cue, and nothing is fired', () => {
-    for (const gun of [null, { ...newGunLine(), phase: 'done' } as GunLine]) {
-      const r = below({ gun, deep: withHollis(), book: full }, heartSpot());
-      expect(r.step().uses).toEqual([upUse, touchUse]);
-      expect(r.step(0.1, use('shootHeart')).cues).toEqual([]);
-      const cues = r.step(0.1, use('touchHeart')).cues;
-      expect(cues).toEqual([{ kind: 'ending', n: 20, site: SITE }]);
-      expect(cues.some((c) => c.kind === 'sound')).toBe(false);
-      expect(r.run(5)).toEqual([]);
-    }
-  });
-
-  test('ending 20 needs all of it: no touch with 18 endings, without Hollis, or with a line in flight', () => {
-    const eighteen = book(...upTo19.filter((n) => n !== 8));
-    for (const o of [
-      { deep: withHollis(), book: eighteen },
-      { deep: newDeep(), book: full },
-      { deep: withHollis(), book: full, gun: flight(0) },
-    ] satisfies Opts[]) {
-      const r = below(o, heartSpot());
-      expect(r.step().uses).toEqual([upUse]);
-      expect(r.step(0.1, use('touchHeart')).cues).toEqual([]);
-    }
+  test("Hollis's touch is no longer offered (the old line's ending 20 retired)", () => {
+    const r = below({ gun: null, deep: { ...newDeep(), withHollis: true } }, heartSpot());
+    expect(r.step().uses).toEqual([upUse]);
+    expect(r.step(0.1, use('touchHeart')).cues).toEqual([]);
   });
 
   test('out of reach of the heart, neither use does anything', () => {
@@ -296,13 +263,12 @@ describe('the heart', () => {
 });
 
 describe('the endings it cues', () => {
-  test('only 10, 7 and 20', () => {
-    const ns: EndingNo[] = [];
+  test('none: a sleeper woken is a catch, and the shot is a sound', () => {
     const s = sleeperSpots()[2];
     const a = below({}, { x: s.x, z: s.z });
     const b = below({ gun: flight(1) }, heartSpot());
-    b.step(0.1, use('shootHeart')).cues.forEach((c) => c.kind === 'ending' && ns.push(c.n));
-    a.run(20).forEach((c) => c.kind === 'ending' && ns.push(c.n));
-    expect(ns).toEqual([7, 10]);
+    const cues = [...b.step(0.1, use('shootHeart')).cues, ...a.run(20)];
+    expect(cues.some((c) => c.kind === 'ending')).toBe(false);
+    expect(cues.filter((c) => c.kind === 'caught')).toHaveLength(1);
   });
 });

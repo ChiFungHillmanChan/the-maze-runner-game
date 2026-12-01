@@ -33,7 +33,7 @@ import { wreckArrive } from '../../src/people/wrecks';
 import type { TalkView } from '../../src/people/talk';
 import type { ExitProp } from '../../src/render/props';
 import { TWENTY_FIRST } from '../../src/story/husks';
-import type { Beat, Ending, HuskView, PropView, StageCall, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
+import type { Beat, HuskView, PropView, StageCall, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { makeAct1Beats } from '../../src/story/beats/act1';
 import { makeFireBeats } from '../../src/story/beats/fire';
 import { makeOpeningBeats } from '../../src/story/beats/opening';
@@ -343,7 +343,7 @@ test("story inputs from a frame, Phase 3's slams and test results among them, re
 test("stage 5: the beats' context carries the endings book, and a talk's close reaches the beats on the next step, once", () => {
   const p = probe();
   const r = rig({ beats: [p.beat] });
-  const book = { 12: { firstDay: 5, times: 1 } };
+  const book = { strike: { firstDay: 5, times: 1 } };
   r.parts.book = () => book;
   expect(buildCtx(r.parts, r.story, 0).book).toBe(book);
   r.step();
@@ -895,24 +895,21 @@ test('an old save that passed the test unnamed is no longer owed a name (beta st
   expect(hasFlag(r.people, F.named)).toBe(true);
 });
 
-test("the Husk and end cues reach the night and the run's end with the cue's own values", () => {
+test("the Husk cues reach the night with the cue's own values", () => {
   const p = probe();
   const r = rig({ beats: [p.beat] });
   const fire = placeSpot('campfire', 0), gate = placeSpot('gateN', 0);
-  const ending: Ending = { out: ['rook', 'mara'], stayed: ['sol'], lost: ['ivo'] };
   p.cues.push([
     { kind: 'repel', x: fire.x, z: fire.z, yaw: fire.yaw, reach: CONFIG.FIRE.repelReach, seconds: CONFIG.FIRE.repelSeconds },
     { kind: 'lure', x: gate.x, z: gate.z, radius: CONFIG.FIRE.hear, nearest: false },
     { kind: 'watch', at: { x: gate.x, z: gate.z } },
     { kind: 'removeHusk', id: 9 },
-    { kind: 'end', n: 3, ending },
   ]);
   r.step();
   expect(r.night.repel).toHaveBeenCalledExactlyOnceWith(fire.x, fire.z, fire.yaw, CONFIG.FIRE.repelReach, CONFIG.FIRE.repelSeconds);
   expect(r.night.lure).toHaveBeenCalledExactlyOnceWith(gate.x, gate.z, CONFIG.FIRE.hear, false);
   expect(r.night.watch).toHaveBeenCalledExactlyOnceWith({ x: gate.x, z: gate.z });
   expect(r.night.remove).toHaveBeenCalledExactlyOnceWith(9);
-  expect(r.parts.endRun).toHaveBeenCalledExactlyOnceWith(3, ending);
 });
 
 test("stage 6's cues reach their parts: ignite, the stood Husks, one sunk, and the cut", () => {
@@ -996,15 +993,11 @@ test('stage 7: a keypad cue with one already open, or with no keypad, answers nu
   expect(q.heard.at(-1)).toEqual([{ kind: 'keyed', code: null }]);
 });
 
-test("stage 7: the last bullet's cue calls the run's lastBullet once, and a host lacking it does nothing", () => {
-  const p = probe();
-  const r = rig({ beats: [p.beat] });
-  p.cues.push([{ kind: 'lastBullet' }]);
-  r.step();
-  expect(r.parts.lastBullet).toHaveBeenCalledExactlyOnceWith();
-  r.step();
-  expect(r.parts.lastBullet).toHaveBeenCalledOnce();
-  expect(() => runCue({} as unknown as StoryParts, { kind: 'lastBullet' })).not.toThrow();
+test("beta stage 01: a caught cue calls the run's caught once (a rollback, no ending), and a host lacking it does nothing", () => {
+  const caught = vi.fn();
+  runCue({ caught } as unknown as StoryParts, { kind: 'caught' });
+  expect(caught).toHaveBeenCalledExactlyOnceWith();
+  expect(() => runCue({} as unknown as StoryParts, { kind: 'caught' })).not.toThrow();
   expect(() => runCue({} as unknown as StoryParts, { kind: 'keypad' })).not.toThrow();
 });
 
@@ -1026,16 +1019,16 @@ test("a freed cue tells the host whose Husk was shot at the exit, and a host lac
   expect(() => runCue({} as unknown as StoryParts, { kind: 'freed', who: 'you' })).not.toThrow();
 });
 
-test("an ending cue reaches the run's reachEnding once, with its number (stage 3, Task 6)", () => {
+test("an ending cue reaches the run's reachEnding once, with its id (stage 3, Task 6; ids since beta stage 01)", () => {
   const reachEnding = vi.fn();
-  runCue({ reachEnding } as unknown as StoryParts, { kind: 'ending', n: 17 });
-  expect(reachEnding).toHaveBeenCalledExactlyOnceWith(17, undefined); // no site: the ending's own defaults (stage 10)
+  runCue({ reachEnding } as unknown as StoryParts, { kind: 'ending', id: 'clear' });
+  expect(reachEnding).toHaveBeenCalledExactlyOnceWith('clear', undefined); // no site: the ending's own defaults (stage 10)
   // Through the story system, as a beat cues it.
   const p = probe();
   const r = rig({ beats: [p.beat] });
-  p.cues.push([{ kind: 'ending', n: 17 }]);
+  p.cues.push([{ kind: 'ending', id: 'clear' }]);
   r.step();
-  expect(r.parts.reachEnding).toHaveBeenCalledExactlyOnceWith(17, undefined);
+  expect(r.parts.reachEnding).toHaveBeenCalledExactlyOnceWith('clear', undefined);
 });
 
 test("stage 10: an ending's cue carries its movie's site, and a Husk is sent home and sunk through the night", () => {
@@ -1043,9 +1036,9 @@ test("stage 10: an ending's cue carries its movie's site, and a Husk is sent hom
   const r = rig({ beats: [p.beat] });
   const S = { site: { x: 3, z: 4, yaw: 0.5 }, crowd: ['tove' as const] };
   const P = { x: 10, z: -6 };
-  p.cues.push([{ kind: 'ending', n: 13, site: S }, { kind: 'home', id: 3, at: P }, { kind: 'sinkHusk', id: 3 }]);
+  p.cues.push([{ kind: 'ending', id: 'write', site: S }, { kind: 'home', id: 3, at: P }, { kind: 'sinkHusk', id: 3 }]);
   r.step();
-  expect(r.parts.reachEnding).toHaveBeenCalledExactlyOnceWith(13, S);
+  expect(r.parts.reachEnding).toHaveBeenCalledExactlyOnceWith('write', S);
   expect(r.night.send).toHaveBeenCalledExactlyOnceWith(3, P);
   expect(r.night.sinkAway).toHaveBeenCalledExactlyOnceWith(3);
   r.step();
@@ -1072,23 +1065,23 @@ test("stage 10: the story system owns the endings' movies: a movie's scene done 
   r.step();
   const S = { site: { x: 3, z: 4, yaw: 0 } };
   const then = vi.fn();
-  expect(r.system.movies.reach(13, then, S)).toBe(true);
-  expect(r.cutscene.played).toEqual([{ id: 'end13', site: S }]);
+  expect(r.system.movies.reach('write', then, S)).toBe(true);
+  expect(r.cutscene.played).toEqual([{ id: 'end.write', site: S }]);
   expect(r.cutscene.firsts).toEqual([true]); // Task 9: ahead of any scene waiting, for the ending is reached now
-  expect(r.system.movies.pending).toBe(13);
+  expect(r.system.movies.pending).toBe('write');
   r.cutscene.start('found'); // another scene ends first: the movie still waits
   r.cutscene.end();
   expect(then).not.toHaveBeenCalled();
-  r.cutscene.start('end13');
+  r.cutscene.start('end.write');
   expect(then).not.toHaveBeenCalled();
-  r.cutscene.onDone!('end13', false, []);
+  r.cutscene.onDone!('end.write', false, []);
   expect(then).toHaveBeenCalledOnce();
   expect(r.system.movies.pending).toBeNull();
   r.step();
-  expect(p.heard.at(-1)).toContainEqual({ kind: 'sceneDone', id: 'end13', skipped: false });
+  expect(p.heard.at(-1)).toContainEqual({ kind: 'sceneDone', id: 'end.write', skipped: false });
   // In the book, nothing plays: the run goes on as it did before the movies.
-  (r.parts as { book: () => EndingsBook }).book = () => ({ 13: { firstDay: 2, times: 1 } });
-  expect(r.system.movies.reach(13, then, S)).toBe(false);
+  (r.parts as { book: () => EndingsBook }).book = () => ({ write: { firstDay: 2, times: 1 } });
+  expect(r.system.movies.reach('write', then, S)).toBe(false);
   expect(r.cutscene.played).toHaveLength(1);
 });
 
@@ -1249,7 +1242,7 @@ test("a request past the board's three keeps its pin, and its guide arrow works 
   for (const id of ['memlio', 'memhollis'] as const) setFlag(people, mission(id), 9);
   const story = newStory();
   const r = rig({ beats: [truckBeat()], people, story, tp: { day: 10, phase: 'day', t: 30 } });
-  (r.parts as { book: () => EndingsBook }).book = () => ({ 9: { firstDay: 8, times: 1 } });
+  (r.parts as { book: () => EndingsBook }).book = () => ({ idle: { firstDay: 8, times: 1 } });
   const view = () => r.ui.storyView as StoryView;
   r.step();
   expect(view().board.requests.map((c) => c.id)).toEqual(['memrook', 'memmara', 'memivo']);
@@ -1347,7 +1340,7 @@ test('a step with nothing changed builds no board, no Missions tab and no overhe
   expect([story.pin, view().board.pinned]).toEqual([null, 'rescue']);
   expect(view().missions.done.map((d) => d.id)).toContain('memmara');
   // The book, and the name: each builds the views again (the false name the book once opened is retired, beta stage 01).
-  rebuilt('the book', () => (book = { 9: { firstDay: 6, times: 1 } }));
+  rebuilt('the book', () => (book = { idle: { firstDay: 6, times: 1 } }));
   expect(view().board.requests.map((c) => c.id)).toEqual(['memrook']);
   rebuilt('the name', () => (story.name = 'Sam'));
   expect(view().board.requests.map((c) => c.id)).toEqual(['memrook']);
@@ -1555,7 +1548,7 @@ test("a pinned bowl card keeps its pin when trust shifts, and its arrow goes to 
 
 test('the ctx carries the endings book as the parts hold it (stage 4, Task 1)', () => {
   const r = rig({ beats: [] });
-  const book: EndingsBook = { 11: { firstDay: 3, times: 1 } };
+  const book: EndingsBook = { double: { firstDay: 3, times: 1 } };
   (r.parts as { book: () => EndingsBook }).book = () => book;
   expect(buildCtx(r.parts, r.story, 0).book).toBe(book);
 });

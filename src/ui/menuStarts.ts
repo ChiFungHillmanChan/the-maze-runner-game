@@ -30,8 +30,6 @@ export interface MenuStarts {
   newGame(slot: number, seedText: string): void;
   /** The title's Continue of `slot`. */
   continueGame(slot: number): void;
-  /** The end screen's New Game, in the won run's `slot`: the pick asks again, with no card before it. */
-  again(slot: number, seedText: string): void;
 }
 
 export function menuStarts(d: MenuStartDeps): MenuStarts {
@@ -45,6 +43,5 @@ export function menuStarts(d: MenuStartDeps): MenuStarts {
         if (save) pickForSave(d.pick, save, (body) => d.keepBody(slot, save, body), (next) => d.enterRun(() => d.startRun(slot, next.seed, next)));
         else d.lost();
       }),
-    again: fresh,
   };
 }

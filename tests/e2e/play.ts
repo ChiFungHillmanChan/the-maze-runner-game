@@ -12,14 +12,13 @@ import { WHISPERERS } from '../../src/people/routine';
 import { runnerStatusOn } from '../../src/people/runner';
 import { applyTrust, canTakeBowl, hasFlag, takeBowl } from '../../src/people/state';
 import { TalkSession, applyEffects, offers } from '../../src/people/talk';
-import type { ExitEndingNo, StoryInput } from '../../src/story/beat';
+import type { StoryInput } from '../../src/story/beat';
 import type { BeatsOut } from '../../src/story/beats';
 import { cacheSpot, slabPose } from '../../src/story/beats/rescue';
-import { recordEnding, type EndingsBook } from '../../src/story/book';
+import type { EndingsBook } from '../../src/story/book';
 import { boxSite } from '../../src/story/box';
-import type { EndingNo } from '../../src/story/endings';
 import type { ShotTarget } from '../../src/story/gun';
-import { F, heard, type MissionId } from '../../src/story/ids';
+import { F, heard, type BookId, type MissionId } from '../../src/story/ids';
 import { missionBoard, type MissionBoardView } from '../../src/story/missionBoard';
 import { GRAPH, missionStatus, openMissions } from '../../src/story/missions';
 import { rootWalls } from '../../src/story/rootWalls';
@@ -103,14 +102,11 @@ export function storedText(save: SaveData): string {
 
 /**
  * The story rig, noting what the game would do with the cues the rig itself lets by: an ending the story reaches (its
- * `ending` cue, Game.reachEnding), the exit ending the stand's arithmetic gave (the `end` cue's number), and every toast
- * and spoken line.
+ * `ending` cue, Game.reachEnding), and every toast and spoken line.
  */
 export class PlayRig extends StoryRig {
   /** The endings the story reached by its own cue, in order. */
-  readonly reached: EndingNo[] = [];
-  /** The exit ending the stand gave, once it has. */
-  endNo: ExitEndingNo | null = null;
+  readonly reached: BookId[] = [];
   /** Every toast and line said, in order. */
   readonly said: string[] = [];
   /** Each morning playOn stood at, a frame into its day: the day, and the missions open then. */
@@ -147,20 +143,11 @@ export class PlayRig extends StoryRig {
 
   private note(out: BeatsOut): BeatsOut {
     for (const cue of out.cues) {
-      if (cue.kind === 'ending') this.reached.push(cue.n);
-      else if (cue.kind === 'end') this.endNo = cue.n;
+      if (cue.kind === 'ending') this.reached.push(cue.id);
       else if (cue.kind === 'toast' || cue.kind === 'say') this.said.push(cue.text);
     }
     return out;
   }
-}
-
-/**
- * Play goes on after an ordinary ending (spec 10.1): `n` is written in the book, and the run starts again from its last
- * dawn's save with no catch counted (runFlow endingActions and countsCatch). An exit ending's retry is the same reload.
- */
-export function afterEnding(r: PlayRig, n: EndingNo): PlayRig {
-  return PlayRig.resume(r.seed, r.snapshot(), recordEnding(r.book, n, r.day).book);
 }
 
 // ---- what the board shows ----

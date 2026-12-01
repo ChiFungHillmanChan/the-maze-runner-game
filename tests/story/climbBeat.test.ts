@@ -8,17 +8,15 @@ import {
   CLIMB, CLIMB_DOWN, GRIP, KIT_CHALK, KIT_DUSK, KIT_FALL, KIT_LEDGE, KIT_SLIP, KIT_START, REACH_FOR, WINDED, climbBeat,
 } from '../../src/story/beats/climb';
 import { FOOT, ROUTE, TOP, kitWatch, lookAt, perchOf, routeMarks } from '../../src/story/climbRoute';
-import { GARDEN_SPOT } from '../../src/story/deep';
 import { climbSite } from '../../src/story/deepSites';
 import { F, mission } from '../../src/story/ids';
 
-// Kit's route (ending 14, spec 10.3: "The climb itself is a short playable route that Kit shows you, at one fixed place
-// on a wall."): one toast once Kit remembers, then by day the climb at her spot by the north gate, mark by mark, with
-// Kit calling it from the foot. The rim is the ending.
+// Kit's route (spec 10.3: "The climb itself is a short playable route that Kit shows you, at one fixed place on a
+// wall."): one toast once Kit remembers, then by day the climb at her spot by the north gate, mark by mark, with Kit
+// calling it from the foot. The rim is a high spot to rest on (the old line's ending 14 there retired: beta stage 01).
 
 const site = climbSite();
 const climb: StoryInput = { kind: 'use', use: 'climbWall' };
-const ENDING: StoryCue = { kind: 'ending', n: 14, site: { site: climbSite(), garden: GARDEN_SPOT } };
 const says = (text: string, who: 'kit' | null = 'kit'): StoryCue => ({ kind: 'say', who, text });
 
 interface Out {
@@ -208,19 +206,24 @@ describe('the climb itself is a short playable route that Kit shows you (spec 10
     ]);
   });
 
-  test('a clean climb: twelve reaches and two rests, Kit naming each ledge, and the rim is ending 14, cued once, as the one Use was: its movie and its book entry are as they were', () => {
+  test('a clean climb: twelve reaches and two rests, Kit naming each ledge, and the rim cues nothing: you rest there, grip kept, and may climb down', () => {
     const r = rig();
     expect(r.start().cues).toEqual([says(KIT_START)]);
     expect(r.up(0, 3)).toEqual([says(KIT_LEDGE)]);
     expect(r.lift()).toBe(perchOf(3).y);
     expect(r.up(3, 7)).toEqual([says(KIT_LEDGE)]);
     expect(r.up(7, 10)).toEqual([]);
-    expect(r.go(10, TOP)).toEqual([ENDING]);
-    // Over the rim: held there for the ending, with nothing more to press, no grip to lose and nothing cued again.
+    expect(r.go(10, TOP)).toEqual([]);
+    // On the rim: nothing more to reach for, no grip lost, nothing cued.
+    const grip = r.last!.hud.meter!.value;
     const after = r.step('day', [{ kind: 'use', use: 'wallReach' }, climb], 30);
-    expect([after.cues, after.uses, after.hud]).toEqual([[], [], {}]);
+    expect([after.cues, after.uses]).toEqual([[], []]);
+    expect(after.hud.meter!.value).toBe(grip);
     expect(after.rules.perch).toEqual(perchOf(TOP));
-    expect(r.step('dusk').cues).toEqual([]); // the ending's, not the dusk's
+    // The way down is offered while the look is on the mark below, and taken it puts you a mark down.
+    expect(r.look(TOP, TOP - 1).map((u) => u.verb)).toEqual([CLIMB_DOWN.verb]);
+    // And dusk brings you down, as anywhere on the wall.
+    expect(r.step('dusk').cues).toEqual([{ kind: 'cut', atOnce: true }, { kind: 'place', spot: climbSite(), level: true }, says(KIT_DUSK)]);
   });
 
   test('the grip: it drains while you hang and a ledge fills it; let it run out and you fall. The fall is a cut to black, the ground at the foot, the whole climb lost and the route shut while you get your breath', () => {
@@ -314,7 +317,7 @@ describe('the climb itself is a short playable route that Kit shows you (spec 10
       r.step();
       let out = r.step('day', [climb]);
       const said: string[] = out.cues.flatMap((c) => (c.kind === 'say' ? [c.text] : []));
-      let reaches = 1, high = 0, ended = false;
+      let reaches = 1, high = 0, ended = false; // ended: the rim gained
       const TURN = 2.5, DT = 0.05; // radians a second, as a slow drag turns the look
       for (let i = 0; i < 2400 && !ended; i++) {
         const perch = out.rules.perch!;
@@ -334,8 +337,8 @@ describe('the climb itself is a short playable route that Kit shows you (spec 10
         out = r.step('day', offered ? [{ kind: 'use', use: offered.use }] : [], DT);
         for (const c of out.cues) {
           if (c.kind === 'say') said.push(c.text);
-          if (c.kind === 'ending') ended = true;
         }
+        if (out.rules.perch && out.rules.perch.y === perchOf(TOP).y && r.last!.uses.length === 0) ended = true;
       }
       expect([ended, reaches, said], `coarse ${coarse}`).toEqual([true, 12, [KIT_START, KIT_LEDGE, KIT_LEDGE]]);
       expect(out.rules.perch).toEqual(perchOf(TOP)); // and there, at the rim

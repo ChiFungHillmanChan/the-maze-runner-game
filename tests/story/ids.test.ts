@@ -40,7 +40,7 @@ test('the lists have no duplicates, and the gate scenes are scenes', () => {
   expect(new Set(SCENE_IDS).size).toBe(SCENE_IDS.length);
   expect(new Set(MISSION_IDS).size).toBe(MISSION_IDS.length);
   expect(new Set(Object.values(F)).size).toBe(Object.values(F).length);
-  expect(SCENE_IDS).toHaveLength(48);
+  expect(SCENE_IDS).toHaveLength(69); // 48, and the beta's 21 ending scenes (beta stage 01)
   // Found replaces the trailer and the arrival: you wake in the maze, and there is no cage.
   expect(SCENE_IDS[0]).toBe('found');
   for (const gone of ['trailer', 'arrival']) expect(SCENE_IDS as readonly string[]).not.toContain(gone);
@@ -121,10 +121,10 @@ test('stage 7, and beta stage 01: the false name and giving it back are retired;
   expect(SCENE_IDS).toContain('gunTaken');
 });
 
-test("stage 10: giving it back after the false name, the twenty movies' scenes, the deep's props and its toast flags", () => {
+test("stage 10: giving it back after the false name, the endings' scenes (the beta's 21 last), the deep's props and its toast flags", () => {
   for (const id of MOVIE_IDS) expect(SCENE_IDS, id).toContain(id);
-  expect(SCENE_IDS).toContain('end6');
-  expect(SCENE_IDS.slice(-20)).toEqual([...MOVIE_IDS]);
+  expect(SCENE_IDS).toContain('end6'); // the old line's scenes, kept for the dev bench (story/oldMovies)
+  expect(SCENE_IDS.slice(-21)).toEqual([...MOVIE_IDS]);
   for (const prop of ['burrow', 'sleeper', 'heart', 'house', 'garden', 'sap', 'route']) expect(STORY_PROPS as readonly string[], prop).toContain(prop);
   expect([F.kitChalk, F.solNote, F.fenTrack, F.pellWay]).toEqual(['kit.chalk', 'sol.note', 'fen.track', 'pell.way']);
   for (const flag of [F.kitChalk, F.solNote, F.fenTrack, F.pellWay, 'm.giveback']) expect(isFlagName(flag), flag).toBe(true);

@@ -138,8 +138,8 @@ describe('the keypad', () => {
   });
 });
 
-describe('ending 9: the known password', () => {
-  test('it plays wrongCode at the box, and that scene\'s end, skipped or not, is ending 9', () => {
+describe('the known password (its ending 9 retired: beta stage 01)', () => {
+  test('it plays wrongCode at the box, and that scene\'s end, skipped or not, is a catch', () => {
     for (const skipped of [true, false]) {
       const r = rig();
       r.step(day(8), [use]);
@@ -147,7 +147,7 @@ describe('ending 9: the known password', () => {
       expect(out.cues).toEqual([{ kind: 'scene', id: 'wrongCode', site: { box: boxSite().spot } }]);
       // Caught: the box is not keyed again while the ending comes.
       expect(out.uses).toEqual([]);
-      expect(r.step(day(8), [done('wrongCode', skipped)]).cues).toEqual([{ kind: 'ending', n: 9 }]);
+      expect(r.step(day(8), [done('wrongCode', skipped)]).cues).toEqual([{ kind: 'caught' }]);
       expect(r.people.story.flags).toEqual(SET);
     }
   });

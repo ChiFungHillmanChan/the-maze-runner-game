@@ -157,10 +157,11 @@ function on(to: number, arm: number): number {
  * first (NG-1): a look within its aim is a reach, however near a wrong mark it is too; `coarse` (a thumb's look, on a
  * touch screen) widens that aim alone, from ROUTE.aim to ROUTE.wide. Then the mark below, or from the first mark the
  * ground: the way down. Then a mark two away, within ROUTE.arm of the eye: a stray, which is never offered, and a
- * reach for it a fumble. Null with none, and on the ground or at the rim.
+ * reach for it a fumble. Null with none, and on the ground. At the rim there is no mark above, only the way down (beta
+ * stage 01: the rim is no ending now, so you climb down from it as from any mark).
  */
 export function aimAt(at: number, yaw: number, pitch: number, coarse = false): Aim | null {
-  if (at < 0 || at >= TOP) return null;
+  if (at < 0 || at > TOP) return null;
   const p = perchOf(at), cp = Math.cos(pitch);
   LOOK.x = Math.sin(yaw) * cp;
   LOOK.y = Math.sin(pitch);
@@ -168,7 +169,7 @@ export function aimAt(at: number, yaw: number, pitch: number, coarse = false): A
   LOOK.ex = p.x;
   LOOK.ey = p.y + EYE;
   LOOK.ez = p.z;
-  if (on(at + 1, Infinity) > (coarse ? COS_WIDE : COS_AIM)) return 'reach';
+  if (at < TOP && on(at + 1, Infinity) > (coarse ? COS_WIDE : COS_AIM)) return 'reach';
   if (on(at - 1, Infinity) > COS_AIM) return 'down';
   if (at + 2 <= TOP && on(at + 2, ROUTE.arm) > COS_AIM) return 'stray';
   if (at - 2 >= 0 && on(at - 2, ROUTE.arm) > COS_AIM) return 'stray';
@@ -215,9 +216,9 @@ export function reachUp(c: Climb): boolean {
   return true;
 }
 
-/** Down a mark, or from the first to the ground. False, and nothing done, in a move, on the ground or at the rim. */
+/** Down a mark (the rim's too), or from the first to the ground. False, and nothing done, in a move or on the ground. */
 export function climbDown(c: Climb): boolean {
-  if (c.left > 0 || c.at < 0 || c.at >= TOP) return false;
+  if (c.left > 0 || c.at < 0 || c.at > TOP) return false;
   moveTo(c, c.at - 1, 'down');
   return true;
 }

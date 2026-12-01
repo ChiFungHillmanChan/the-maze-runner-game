@@ -10,9 +10,10 @@ import { inSealed } from '../core/sealed';
 import { isYard } from '../core/sectors';
 import type { RunWalls } from '../core/shiftWalls';
 import { copyRunner, newRunner, type RunnerSave } from '../people/runner';
-import type { Ending, ExitEndingNo } from '../story/beat';
 import type { ReachedEnding } from '../story/book';
-import { endingDef, endingTitle, type EndingNo } from '../story/endings';
+import { endingTitle } from '../story/endings';
+import type { BookId } from '../story/ids';
+import { CAUGHT_LINES } from '../story/script/s6';
 import { newPeople, snapshotPeople, type PeopleState } from '../people/state';
 import { copyStory, newStory, type StorySave } from '../story/state';
 import { overlapsAny, resolveCircle, type BoxSource } from './collision';
@@ -21,8 +22,11 @@ import type { PlayerState } from './player';
 // A run's turning points: dawns, catches, sleep, the end. runFlow decides what each one does and Game carries the
 // actions out in order (rulings R4, R20). Nothing here touches the clock, the scene, the DOM or storage.
 
-/** The caption on the fade after a catch: death, and the run reloads its last save (spec §9). */
-export const DEATH_CAPTION = 'The maze took you.';
+/**
+ * The caption on the fade after a catch: a rollback to this morning (beta spec §7.1). The script's first line of the
+ * Humanity-0 pool (S6.3 b); stage 02 picks from the pool by Humanity.
+ */
+export const DEATH_CAPTION = CAUGHT_LINES.b[0];
 
 /** The toast when storage refuses a save (M5): a private window, blocked storage or a full quota. */
 export const SAVE_REFUSED = "Couldn't save to this browser. Use Export save in the pause menu to keep your run.";
@@ -56,7 +60,7 @@ export interface DeathReload {
   saveWarned: boolean;
   /** Whether storage refused the death's own save (deathSave's `stored` false, R18). */
   deathRefused: boolean;
-  /** The ordinary ending the reload comes after, and whether it was the first time (its caption on the fade). */
+  /** The ending the reload comes after, and whether it was the first time (its caption on the fade, its card). */
   ending: ReachedEnding | null;
 }
 
@@ -67,7 +71,7 @@ export function deathReload(stored: boolean, marks: Stroke[], saveWarned: boolea
 
 /** The fade's caption for a reload: the ending's title when it came after one, else DEATH_CAPTION. */
 export function reloadCaption(reload: DeathReload | null | undefined): string {
-  return reload?.ending ? endingTitle(reload.ending.n) : DEATH_CAPTION;
+  return reload?.ending ? endingTitle(reload.ending.id) : DEATH_CAPTION;
 }
 
 /**
@@ -89,10 +93,8 @@ export type FlowEvent =
   | { kind: 'caught'; night: number }
   /** The fade after lying down on the bedroll on night `night` is black. */
   | { kind: 'sleep'; night: number }
-  /** The story's end has played: exit ending `n` (stage 6's arithmetic at the exit), with its roll call, `ending`. */
-  | { kind: 'win'; n: ExitEndingNo; ending: Ending }
-  /** The fade after the story reached ending `n` (its `ending` cue, Game.reachEnding) is black. */
-  | { kind: 'story'; n: EndingNo };
+  /** The fade after the story reached ending `id` (its `ending` cue, Game.reachEnding) is black. */
+  | { kind: 'story'; id: BookId };
 
 export interface FlowState {
   status: RunState['status'];
@@ -124,15 +126,10 @@ export type FlowAction =
   /** Autosave, resuming at the dawn of `cycle`. */
   | { kind: 'save'; cycle: number }
   | { kind: 'clearSave' }
-  /** Ending `n` is reached: the book records it and the card shows it (spec 10.1). */
-  | { kind: 'ending'; n: EndingNo }
-  /**
-   * The end screen for an exit or final ending `endingNo`; `ending` is the story's roll call, when the story ended the
-   * run. `retry` offers the exit again (an exit ending); a final ending ends the run.
-   */
-  | { kind: 'end'; won: boolean; ending?: Ending; endingNo: EndingNo; retry: boolean };
+  /** Ending `id` is reached: the book records it and the card shows it (spec 10.1). */
+  | { kind: 'ending'; id: BookId };
 
-/** What `e` does to the run, in the order Game carries it out. Nothing follows an `end`. */
+/** What `e` does to the run, in the order Game carries it out. Nothing follows a `reload`. */
 export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
   switch (e.kind) {
     case 'dawn':
@@ -140,22 +137,20 @@ export function runFlow(e: FlowEvent, s: FlowState): FlowAction[] {
     case 'vaultClosed':
       return s.playerCell === e.vaultCell && !e.god ? [{ kind: 'catch' }] : [];
     case 'caught':
-      return [{ kind: 'countCaught' }, ...endingActions(10, false)]; // ending 10, on every night, wherever it happened
+      return [{ kind: 'countCaught' }, { kind: 'reload' }]; // no ending: a rollback to this morning (beta spec §7.1)
     case 'sleep':
       return [{ kind: 'wake', cycle: e.night }, ...dawn(e.night, s.status, false)];
-    case 'win':
-      return endingActions(e.n, true, e.ending);
     case 'story':
-      return endingActions(e.n, false); // no countCaught: only a catch counts one
+      return endingActions(e.id); // no countCaught: only a catch counts one
   }
 }
 
 /**
- * Whether the death a reload comes after counts a catch (deathSave's `counted`): a catch (ending 10), or a reload with
- * no ending at all; an ordinary ending the story reached (17, the newcomer) is no death, and counts none (spec 10.1).
+ * Whether the death a reload comes after counts a catch (deathSave's `counted`): a reload with no ending is a catch; an
+ * ending the story reached is no death, and counts none.
  */
 export function countsCatch(ending: ReachedEnding | null): boolean {
-  return ending === null || ending.n === 10;
+  return ending === null;
 }
 
 /** Every dawn the same way: a night outside counts and the fields grow, then the autosave (the run has no last dawn). */
@@ -164,28 +159,12 @@ function dawn(cycle: number, status: RunState['status'], nightOutside: boolean):
 }
 
 /**
- * What reaching ending `n` does to the run, by its continue rule (spec 10.1): an ordinary ending reloads from the dawn
- * before; an exit ending keeps the slot and offers a retry; a final ending clears the slot and ends the run.
+ * What reaching ending `id` does to the run: the book records it, and the run reloads under its card. Every ending
+ * reloads the dawn before for now (`rollback`); the other two kinds of what comes after (`day1`, `reinstall`) are the
+ * run's to start (beta stage 01, task 7).
  */
-export function endingActions(n: EndingNo, won: boolean, roll?: Ending): FlowAction[] {
-  const end = (retry: boolean): FlowAction => (roll ? { kind: 'end', won, ending: roll, endingNo: n, retry } : { kind: 'end', won, endingNo: n, retry });
-  switch (endingDef(n).after) {
-    case 'ordinary':
-      return [{ kind: 'ending', n }, { kind: 'reload' }];
-    case 'exit':
-      return [{ kind: 'ending', n }, end(true)];
-    case 'final':
-      return [{ kind: 'ending', n }, { kind: 'clearSave' }, end(false)];
-  }
-}
-
-/**
- * The save an exit ending's Retry goes on from (spec 10.1: "a retry from the dawn before the exit"): the run's own last
- * save (`own`, Game.lastSave), as a death's reload takes it (GM-8). Storage may have refused that dawn's write and still
- * hold an older one, which would send the retry back further. Only with no run left is the slot read (`stored`).
- */
-export function retrySave(own: SaveData | null | undefined, stored: () => SaveData | null): SaveData | null {
-  return own ?? stored();
+export function endingActions(id: BookId): FlowAction[] {
+  return [{ kind: 'ending', id }, { kind: 'reload' }];
 }
 
 /**

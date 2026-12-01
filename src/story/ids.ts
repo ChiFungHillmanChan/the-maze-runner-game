@@ -1,8 +1,25 @@
 import type { NpcId } from '../people/cast';
-import type { EndingNo } from './endings';
 
 // The story's vocabulary (Phase 4): the names every later part of it codes against. Ids, flags and what each person's
-// script must offer. Pure data: nothing here reads the game.
+// script must offer. Pure data: nothing here reads the game. (It imports nothing of endings.ts, which reaches the
+// script's data: src/people imports this file, and must not reach the story chunk; tests/build/chunks.test.ts.)
+
+/**
+ * The twenty endings' ids (beta spec §12), by group: up, down, out, stay, dev. story/endings holds their table (names,
+ * groups, kinds, what comes after, links, cards and keepsakes); story/script holds their lines.
+ */
+export const ENDING_IDS = [
+  'nowall', 'sunset', 'crash',
+  'write', 'swap', 'double', 'bin',
+  'out', 'stay', 'first', 'white',
+  'ship', 'all', 'coop', 'strike', 'clear',
+  'idle', 'axed', 'scare', 'dc',
+] as const;
+export type EndingId = (typeof ENDING_IDS)[number];
+
+/** What the endings book can hold: the twenty, and the egg A Week Late (§12.8), a secret page and not one of the twenty. */
+export const BOOK_IDS = [...ENDING_IDS, 'late'] as const;
+export type BookId = (typeof BOOK_IDS)[number];
 
 /** Every scene, in the order the story plays them. */
 export const SCENE_IDS = [
@@ -18,9 +35,13 @@ export const SCENE_IDS = [
   'wrongCode', 'gunTaken',
   // The personal stories
   'storyEwan', 'storyFen', 'storySol',
-  // The endings' movies (stage 10)
+  // The old twenty endings' movies (stage 10): retired with their endings, kept as films for the dev tools (story/oldMovies)
   'end1', 'end2', 'end3', 'end4', 'end5', 'end6', 'end7', 'end8', 'end9', 'end10', 'end11', 'end12', 'end13', 'end14', 'end15', 'end16', 'end17',
   'end18', 'end19', 'end20',
+  // The endings' scenes (beta stage 01: a placeholder card scene each, story/scenes/endingCards), BOOK_IDS' order
+  'end.nowall', 'end.sunset', 'end.crash', 'end.write', 'end.swap', 'end.double', 'end.bin', 'end.out', 'end.stay', 'end.first',
+  'end.white', 'end.ship', 'end.all', 'end.coop', 'end.strike', 'end.clear', 'end.idle', 'end.axed', 'end.scare', 'end.dc',
+  'end.late',
 ] as const;
 export type SceneId = (typeof SCENE_IDS)[number];
 
@@ -146,7 +167,7 @@ export function readPinId(x: unknown): PinId | null {
 }
 
 /** What a mission waits on: another mission done, one of its outcomes, an ending in the endings book, or a flag set. */
-export type Need = MissionId | `${MissionId}:${string}` | `ending:${EndingNo}` | `flag:${string}`;
+export type Need = MissionId | `${MissionId}:${string}` | `ending:${BookId}` | `flag:${string}`;
 
 /** The flag a mission's outcome sets beside its done flag: `m.<id>.<outcome>`. */
 export const outcomeFlag = (id: MissionId, outcome: string): string => `${mission(id)}.${outcome}`;

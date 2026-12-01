@@ -571,6 +571,14 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | groups | Up `Climbing` · Down `The lift` · Out `Off the map` · Stay `In the base` · Dev `At the developer` |
 | after | `After: Rollback` · `After: Back to day 1` · `After: Reinstall` |
 | book.count | `Endings found {n} / 20` |
+| card.rollback | `Back to this morning` (added by spine) |
+| card.day1 | `Back to day 1` (added by spine) |
+| card.reinstall | `Reinstall` (added by spine) |
+| book.unfound | `Not found yet` (added by spine) |
+| book.times | `Times seen: {n}` (added by spine) |
+| book.test | `First seen in Test #{n}` (added by spine) |
+| book.day | `First seen on day {n}` (added by spine) |
+| book.keepsake | `Keepsake: {name}` (added by spine) |
 | names | Ending names: nowall `No Walls` · sunset `Sunset` · crash `Not Responding` · write `Write Yourself` · swap `Swap` · double `Stand-In` · bin `Recycle Bin` · out `Off the Map` · stay `Keep Them Company` · first `The First Game` · white `White` · ship `Release` · all `Everyone` · coop `Co-Developer` · strike `Strike` · clear `Nobody Left` · idle `No Response` · axed `Shelved` · scare `Too Soon` · dc `Disconnected` · late `A Week Late` (secret) |
 | axe.label | `BRAM` (handle) |
 | gun.label | `delete_tool (placeholder model)` |

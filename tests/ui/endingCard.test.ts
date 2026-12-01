@@ -8,49 +8,39 @@ import { STYLES, cssDepth, enclosingBlock, ruleHeads } from './css';
 
 // The ending card: its words for each ending, then the layer itself on just enough of a DOM to drive it (Node has none).
 
-test('the full card the first time: the title, the kind, what it reveals, that the book has it, and the button', () => {
-  expect(endingCardView({ n: 10, first: true })).toEqual({
-    heading: 'Ending 10 · Died in the Maze',
-    kind: 'Bad',
-    reveal: 'Revealed: how Husks eat memories.',
-    note: 'Written in your endings book.',
-    button: 'Go on from dawn',
+test('the card the first time (beta spec §17.10): the group, the name, the card line, what comes after, the keepsake, the count, the button', () => {
+  expect(endingCardView({ id: 'sunset', first: true }, 7)).toEqual({
+    group: 'up',
+    groupLabel: 'Climbing',
+    heading: 'Sunset',
+    line: 'One thing in this game is finished.',
+    after: 'After: Reinstall',
+    keepsake: 'Keepsake: A sunset photo',
+    count: 'Endings found 7 / 20',
+    button: 'Reinstall',
   });
 });
 
-test('the short card after: no reveal and no note, the rest the same', () => {
-  expect(endingCardView({ n: 10, first: false })).toEqual({
-    heading: 'Ending 10 · Died in the Maze',
-    kind: 'Bad',
-    reveal: null,
-    note: null,
-    button: 'Go on from dawn',
-  });
+test('after the first time: no keepsake, the rest the same', () => {
+  expect(endingCardView({ id: 'sunset', first: false }, 9)).toMatchObject({ heading: 'Sunset', keepsake: null, count: 'Endings found 9 / 20' });
 });
 
-test('the button follows how play goes on: from dawn, the exit again, or a new run', () => {
-  expect(endingCardView({ n: 10, first: true }).button).toBe('Go on from dawn');
-  expect(endingCardView({ n: 1, first: true }).button).toBe('Try the exit again');
-  expect(endingCardView({ n: 5, first: false }).button).toBe('New Game');
+test('the button follows what comes after: this morning, day 1, or a reinstall', () => {
+  expect(endingCardView({ id: 'dc', first: true }, 1).button).toBe('Back to this morning');
+  expect(endingCardView({ id: 'idle', first: true }, 1).button).toBe('Back to day 1');
+  expect(endingCardView({ id: 'ship', first: true }, 1).button).toBe('Reinstall');
+  expect(endingCardView({ id: 'dc', first: true }, 1).after).toBe('After: Rollback');
+  expect(endingCardView({ id: 'idle', first: true }, 1).after).toBe('After: Back to day 1');
 });
 
-test("the card over a reload: an ordinary ending's full card the first time, and none after a plain death or with no reload", () => {
-  expect(reloadCard({ n: 10, first: true })).toEqual(endingCardView({ n: 10, first: true }));
-  expect(reloadCard(null)).toBeNull();
-  expect(reloadCard(undefined)).toBeNull();
+test('the egg has its card and no keepsake', () => {
+  expect(endingCardView({ id: 'late', first: true }, 3)).toMatchObject({ heading: 'A Week Late', line: 'It got done without you.', keepsake: null });
 });
 
-test('after the first time the reload has the short card: the title, one line, and how play goes on (spec 10.1 step 5, UI-11)', () => {
-  // "After that, the ending is a short card: the title, one line, and how play goes on. This matters most for ending 10."
-  // The one line is what the ending's definition says it reveals, as the book's row has it; the button says how play goes on.
-  expect(reloadCard({ n: 10, first: false })).toEqual({
-    heading: 'Ending 10 · Died in the Maze',
-    kind: 'Bad',
-    reveal: 'Revealed: how Husks eat memories.',
-    note: null,
-    button: 'Go on from dawn',
-  });
-  expect(reloadCard({ n: 17, first: false })).toMatchObject({ heading: 'Ending 17 · The Newcomer', reveal: 'Revealed: they come from the same place as you.', note: null, button: 'Go on from dawn' });
+test('the card over a run after an ending: every ending has one; none after a plain catch or with no reload', () => {
+  expect(reloadCard({ id: 'crash', first: true }, 2)).toEqual(endingCardView({ id: 'crash', first: true }, 2));
+  expect(reloadCard(null, 2)).toBeNull();
+  expect(reloadCard(undefined, 2)).toBeNull();
 });
 
 test('a run that starts under that card asks for no pointer lock: its one button needs the cursor, and its close asks (UI-4)', () => {
@@ -63,10 +53,10 @@ test('a run that starts under that card asks for no pointer lock: its one button
   expect(start).toBeGreaterThan(from);
   const rest = main.slice(start, main.indexOf('\n}\n', start));
   const asks = [...rest.matchAll(/^.*\brequestLock\(\).*$/gm)].map((m) => m[0].trim());
-  expect(asks).toEqual(['if (reloadCard(reload?.ending) === null) run.requestLock();']);
+  expect(asks).toEqual(['if (!reload?.ending) run.requestLock();']);
   // Game puts the card up from the same rule, so the two cannot disagree; its close is what asks (game.test.ts).
   const game = readFileSync(new URL('../../src/game/Game.ts', import.meta.url), 'utf8');
-  expect(game).toMatch(/const card = reloadCard\(opts\.reload\?\.ending\);\s+if \(card\) this\.ui\.endingCard\.show\(card, \(\) => this\.control\.requestLock\(\)\);/);
+  expect(game).toMatch(/const card = reloadCard\(opts\.reload\?\.ending, reachedCount\(opts\.hooks\.book\(\)\)\);\s+if \(card\) this\.ui\.endingCard\.show\(card, \(\) => this\.control\.requestLock\(\)\);/);
 });
 
 class El {
@@ -128,12 +118,16 @@ test('show opens the card with the button focused; the button closes it and call
   const { doc, card, root, go } = build();
   expect(card.isOpen).toBe(false);
   let closed = 0;
-  card.show(endingCardView({ n: 10, first: true }), () => void closed++);
+  card.show(endingCardView({ id: 'dc', first: true }, 4), () => void closed++);
   expect(card.isOpen).toBe(true);
   expect(doc.activeElement).toBe(go);
-  expect(go.textContent).toBe('Go on from dawn');
+  expect(go.textContent).toBe('Back to this morning');
+  expect(root.all().find((e) => e.tag === 'h2')!.textContent).toBe('Disconnected');
   const texts = root.all().filter((e) => e.tag === 'p' && !e.hidden).map((e) => e.textContent);
-  expect(texts).toEqual(['Bad', 'Revealed: how Husks eat memories.', 'Written in your endings book.']);
+  expect(texts).toEqual([
+    'At the developer', 'Build interrupted.', 'After: Rollback', 'Keepsake: A small floating piece of wall', 'Endings found 4 / 20',
+  ]);
+  expect(root.all().find((e) => e.className.startsWith('ending-card-bar'))!.className).toBe('ending-card-bar ending-card-bar-dev');
   go.click();
   expect(closed).toBe(1);
   expect(card.isOpen).toBe(false);
@@ -142,21 +136,13 @@ test('show opens the card with the button focused; the button closes it and call
   expect(closed).toBe(1);
 });
 
-test('the short card hides the reveal and the note', () => {
+test('after the first time the card hides the keepsake line, and the bar takes the group of the ending shown', () => {
   const { card, root } = build();
-  card.show(endingCardView({ n: 10, first: false }), () => {});
-  expect(root.all().filter((e) => e.tag === 'p' && !e.hidden).map((e) => e.textContent)).toEqual(['Bad']);
-});
-
-test("the reload's short card on the layer: the title, the kind, its one line and the button; no note about the book", () => {
-  const { card, root, go } = build();
-  let closed = 0;
-  card.show(reloadCard({ n: 10, first: false })!, () => void closed++);
-  expect(root.all().find((e) => e.tag === 'h2')!.textContent).toBe('Ending 10 · Died in the Maze');
-  expect(root.all().filter((e) => e.tag === 'p' && !e.hidden).map((e) => e.textContent)).toEqual(['Bad', 'Revealed: how Husks eat memories.']);
-  expect(go.textContent).toBe('Go on from dawn');
-  go.click();
-  expect([closed, card.isOpen]).toEqual([1, false]);
+  card.show(endingCardView({ id: 'ship', first: false }, 5), () => {});
+  expect(root.all().filter((e) => e.tag === 'p' && !e.hidden).map((e) => e.textContent)).toEqual([
+    'In the base', 'You were a very good test program.', 'After: Reinstall', 'Endings found 5 / 20',
+  ]);
+  expect(root.all().find((e) => e.className.startsWith('ending-card-bar'))!.className).toBe('ending-card-bar ending-card-bar-stay');
 });
 
 test("while an ending card is up the black under it shows no caption: the card says the title, and on a phone the two were read at once (spec 10.1 step 5)", () => {
@@ -164,9 +150,9 @@ test("while an ending card is up the black under it shows no caption: the card s
   // screen, and Game puts the card over it, whose heading is the same title: the card is the ending now ("a short card:
   // the title, one line, and how play goes on"), so the caption under it says nothing more. A plain death has the
   // caption alone, and no card.
-  const again = { marks: [], saveWarned: false, deathRefused: false, ending: { n: 10, first: false } as const };
-  expect(reloadCaption(again)).toBe(reloadCard(again.ending)!.heading);
-  expect([reloadCaption({ ...again, ending: null }), reloadCard(null)]).toEqual([DEATH_CAPTION, null]);
+  const again = { marks: [], saveWarned: false, deathRefused: false, ending: { id: 'crash', first: false } as const };
+  expect(reloadCaption(again)).toBe(reloadCard(again.ending, 1)!.heading);
+  expect([reloadCaption({ ...again, ending: null }), reloadCard(null, 1)]).toEqual([DEATH_CAPTION, null]);
   // On a full-size screen the card lies over the caption's line (when the title is no wider than the card). A short
   // screen's card sits at the top, so that it can scroll, and the layer behind it lets the black show through: at
   // 568x320 the caption's line, 140 to 180 px down, showed under the short card, which ends at 154; at 640x360 it
@@ -195,7 +181,7 @@ test("while an ending card is up the black under it shows no caption: the card s
   expect(heads).toHaveLength(1);
   expect(enclosingBlock(css, cssDepth(css).depth, heads[0])).toBeNull();
   expect(css.slice(heads[0] + 1, css.indexOf('}', heads[0])).trim()).toBe('visibility: hidden;');
-  card.show(reloadCard(again.ending)!, () => {});
+  card.show(reloadCard(again.ending, 1)!, () => {});
   expect(layer.hidden).toBe(false);
   layer.all().find((e) => e.tag === 'button')!.click();
   expect(layer.hidden).toBe(true);

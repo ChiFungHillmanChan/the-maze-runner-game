@@ -1,124 +1,109 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { ENDING_NOS, ENDINGS, endingDef, endingTitle, isEndingNo, KIND_LABELS, opensFrom, type EndingNo } from '../../src/story/endings';
+import {
+  BOOK_IDS, ENDINGS, ENDING_GROUPS, ENDING_IDS, bookCount, endingDef, endingLinks, endingTitle, isBookId, isEndingId, taughtBy,
+  type EndingAfter, type EndingGroup, type EndingId, type EndingKind,
+} from '../../src/story/endings';
+import { S5 } from '../../src/story/script/s5';
+import { KEEPSAKES } from '../../src/story/script/s12';
+import { ENDING_NAMES } from '../../src/story/script/s18';
 
-const ONE_TO = (n: number): number[] => Array.from({ length: n }, (_, i) => i + 1);
-const numbersWhere = (pick: (e: (typeof ENDINGS)[number]) => boolean): number[] => ENDINGS.filter(pick).map((e) => e.n);
+// The beta's endings table (beta spec §12): twenty endings in five groups, and the egg. Pinned to the spec's lists.
 
-test('numbers 1 to 20 in order', () => {
-  expect(ENDINGS.map((e) => e.n)).toEqual(ONE_TO(20));
-  expect(ENDING_NOS).toEqual(ONE_TO(20));
+const GROUPS: Record<EndingGroup, EndingId[]> = {
+  up: ['nowall', 'sunset', 'crash'],
+  down: ['write', 'swap', 'double', 'bin'],
+  out: ['out', 'stay', 'first', 'white'],
+  stay: ['ship', 'all', 'coop', 'strike', 'clear'],
+  dev: ['idle', 'axed', 'scare', 'dc'],
+};
+const KINDS: Record<EndingKind, EndingId[]> = {
+  normal: ['sunset', 'crash', 'stay', 'white', 'ship', 'strike', 'idle', 'dc'],
+  hard: ['nowall', 'write', 'out', 'coop'],
+  hidden: ['swap', 'first'],
+  bad: ['double', 'bin', 'clear', 'axed', 'scare'],
+  true: ['all'],
+};
+const AFTER: Record<EndingAfter, EndingId[]> = {
+  rollback: ['nowall', 'bin', 'out', 'white', 'strike', 'dc'],
+  day1: ['crash', 'idle'],
+  reinstall: ['sunset', 'write', 'swap', 'double', 'stay', 'first', 'ship', 'all', 'coop', 'clear', 'axed', 'scare'],
+};
+/** §12.6: each ending's link to the one it teaches the way into. */
+const TEACHES: Record<EndingId, EndingId | null> = {
+  crash: 'nowall', nowall: 'out', out: 'stay', stay: 'first', first: 'coop', coop: 'all', sunset: 'all', write: 'swap', swap: 'coop',
+  double: 'all', bin: 'all', white: 'write', ship: 'bin', strike: 'all', clear: 'all', idle: 'axed', axed: 'sunset', scare: 'sunset',
+  dc: 'write', all: null,
+};
+
+const ids = <T extends string>(table: Record<T, EndingId[]>, of: (id: EndingId) => T): Record<T, EndingId[]> => {
+  const out = Object.fromEntries(Object.keys(table).map((k) => [k, [] as EndingId[]])) as Record<T, EndingId[]>;
+  for (const id of ENDING_IDS) out[of(id)].push(id);
+  return out;
+};
+
+test('twenty endings, by group, then the egg', () => {
+  expect(ENDING_IDS).toHaveLength(20);
+  expect([...ENDING_IDS]).toEqual(ENDING_GROUPS.flatMap((g) => GROUPS[g]));
+  expect([...BOOK_IDS]).toEqual([...ENDING_IDS, 'late']);
+  expect(ENDINGS.map((e) => e.id)).toEqual([...BOOK_IDS]);
+  expect(endingDef('late').egg).toBe(true);
+  expect(ENDINGS.filter((e) => e.egg).map((e) => e.id)).toEqual(['late']);
 });
 
-test('kinds by number', () => {
-  expect(numbersWhere((e) => e.kind === 'hard')).toEqual([1, 8, 13, 14, 18]);
-  expect(numbersWhere((e) => e.kind === 'standard')).toEqual([2, 4, 12, 16, 17]);
-  expect(numbersWhere((e) => e.kind === 'bad')).toEqual([5, 6, 9, 10, 15]);
-  expect(numbersWhere((e) => e.kind === 'hidden')).toEqual([3, 7, 11, 19]);
-  expect(numbersWhere((e) => e.kind === 'true')).toEqual([20]);
+test('groups, kinds and what comes after, as the spec lists them', () => {
+  expect(ids(GROUPS, (id) => endingDef(id).group)).toEqual(GROUPS);
+  expect(ids(KINDS, (id) => endingDef(id).kind)).toEqual(KINDS);
+  expect(ids(AFTER, (id) => endingDef(id).after)).toEqual(AFTER);
 });
 
-test('after by number', () => {
-  expect(numbersWhere((e) => e.after === 'exit')).toEqual([1, 2, 3, 4, 8]);
-  expect(numbersWhere((e) => e.after === 'final')).toEqual([5, 6, 7, 20]);
-  expect(numbersWhere((e) => e.after === 'ordinary')).toEqual(ONE_TO(19).slice(8));
+test('§12.6: each ending teaches the way into the next, and every path flows into Everyone', () => {
+  for (const id of ENDING_IDS) expect(endingDef(id).teaches, id).toBe(TEACHES[id]);
+  expect(endingLinks()).toHaveLength(19);
+  expect(taughtBy('all').sort()).toEqual(['bin', 'clear', 'coop', 'double', 'strike', 'sunset']);
+  expect(taughtBy('write').sort()).toEqual(['dc', 'white']);
+  // From every ending, following its links reaches Everyone.
+  for (const id of ENDING_IDS) {
+    let at: EndingId | null = id;
+    for (let k = 0; k < 20 && at !== 'all'; k++) at = endingDef(at!).teaches;
+    expect(at, id).toBe('all');
+  }
 });
 
-test('needs follow the unlock chains', () => {
-  const chains: Partial<Record<EndingNo, number[]>> = { 5: [9], 6: [9], 7: [9, 13], 8: [7, 12], 19: [11], 20: ONE_TO(19) };
-  for (const e of ENDINGS) expect([...e.needs], `ending ${e.n}`).toEqual(chains[e.n] ?? []);
-});
-
-test('needs notes', () => {
-  expect(endingDef(5).needsNote).toBe('finding the false name');
-  expect(endingDef(6).needsNote).toBe('finding the false name');
-  expect(endingDef(8).needsNote).toBe('someone stays at the exit');
-  expect(numbersWhere((e) => e.needsNote !== undefined)).toEqual([5, 6, 8]);
-});
-
-test('names', () => {
-  expect(ENDINGS.map((e) => e.name)).toEqual([
-    'All Together', 'Someone Missing', 'Not One Shot', 'Staying Behind', 'Alone', 'The Last Bullet', 'The Heart', 'The Maker',
-    'Nobody Remembers You', 'Died in the Maze', 'Your Own Husk', 'Where the Gun Came From', 'Following a Husk Home',
-    'The Top of the Wall', 'The Wrong Wall', 'Forgetting', 'The Newcomer', "The Maze's Own", 'The Twenty-First', 'Giving It Back',
-  ]);
-});
-
-test('opensFrom', () => {
-  expect(opensFrom(9)).toEqual([5, 6, 7, 20]);
-  expect(opensFrom(11)).toEqual([19, 20]);
-  expect(opensFrom(20)).toEqual([]);
-});
-
-test('isEndingNo', () => {
-  expect(isEndingNo(1)).toBe(true);
-  expect(isEndingNo(20)).toBe(true);
-  for (const x of [0, 21, 2.5, '3', null]) expect(isEndingNo(x), String(x)).toBe(false);
-});
-
-test('endingTitle', () => {
-  expect(endingTitle(10)).toBe('Ending 10 · Died in the Maze');
-});
-
-test('KIND_LABELS', () => {
-  expect(KIND_LABELS).toEqual({ standard: 'Standard', hard: 'Hard', bad: 'Bad', hidden: 'Hidden', true: 'True ending' });
-});
-
-// Spec 10.2: the book says how each ending was reached, and the secret it revealed.
-
-const sentences = (text: string): number => (text.match(/[.!?](?=\s|$)/g) ?? []).length;
-
-test('every ending says how it was reached, in one sentence, and tells its secret, in one or two', () => {
+test("names, card lines and keepsakes are the script's, word for word", () => {
   for (const e of ENDINGS) {
-    expect(e.how, `ending ${e.n}'s how`).toMatch(/^[A-Z].*\.$/);
-    expect(sentences(e.how), `ending ${e.n}'s how`).toBe(1);
-    expect(e.how.length, `ending ${e.n}'s how`).toBeLessThanOrEqual(100);
-    expect(e.secret, `ending ${e.n}'s secret`).toMatch(/^[A-Z].*\.$/);
-    expect(sentences(e.secret), `ending ${e.n}'s secret`).toBeGreaterThanOrEqual(1);
-    expect(sentences(e.secret), `ending ${e.n}'s secret`).toBeLessThanOrEqual(2);
-    expect(e.secret.length, `ending ${e.n}'s secret`).toBeLessThanOrEqual(200);
+    expect(e.name).toBe(ENDING_NAMES[e.id]);
+    expect(endingTitle(e.id)).toBe(ENDING_NAMES[e.id]);
+    expect(e.card).toBe(S5[e.id].card);
+    if (e.id !== 'late') expect(e.keepsake).toBe(KEEPSAKES[e.id]);
   }
-  // No two endings share a line.
-  expect(new Set(ENDINGS.flatMap((e) => [e.how, e.secret])).size).toBe(40);
+  expect(endingDef('ship').name).toBe('Release');
+  expect(endingDef('ship').card).toBe('You were a very good test program.');
+  expect(endingDef('idle').keepsake?.name).toBe('An alarm clock');
+  expect(endingDef('late').name).toBe('A Week Late');
+  expect(endingDef('late').keepsake).toBeNull();
 });
 
-test('the secret is told, not named: no secret line is the table\'s heading for it', () => {
-  for (const e of ENDINGS) expect(e.secret.toLowerCase(), `ending ${e.n}`).not.toBe(`${e.reveals.toLowerCase()}.`);
-  // The three the review named: who you were, the whole truth, and whom the maker remembers.
-  expect(endingDef(11).secret).toContain('bicycle shop');
-  expect(endingDef(20).secret).toMatch(/Hollis/);
-  expect(endingDef(20).secret).toMatch(/child/);
-  expect(endingDef(8).secret).toMatch(/mother/);
-});
-
-test("ending 6's how line tells nothing of the act (spec 10.6: it is never shown)", () => {
-  expect(endingDef(6).how).not.toMatch(/\b(gun|shot|shoot|shots|fired?|bullets?|kill|killed|yourself|died?|dead|death|trigger)\b/i);
-  expect(endingDef(6).secret).not.toMatch(/\b(gun|shot|shoot|shots|fired?|bullets?|kill|killed|yourself|trigger)\b/i);
-});
-
-test("ending 9's secret says someone uses a false name, and never whose or what it is", () => {
-  expect(endingDef(9).secret).toMatch(/false name/);
+test('the script file holds every line the code quotes (S5, S12, S18)', () => {
+  const md = readFileSync(new URL('../../docs/superpowers/specs/2026-12-01-beta-build-script.md', import.meta.url), 'utf8');
   for (const e of ENDINGS) {
-    expect(`${e.how} ${e.secret}`, `ending ${e.n}`).not.toMatch(/\b(Mara|Lena)\b/);
+    expect(md, e.id).toContain(`\`${e.name}\``);
+    expect(md, e.id).toContain(`"${e.card}"`);
+    if (e.keepsake) expect(md, e.id).toContain(`"${e.keepsake.hint}"`);
+    for (const l of S5[e.id].lines) expect(md, e.id).toContain(`"${l.text}"`);
   }
 });
 
-test("a reveal that says he, his, she or her names the person first: ending 12's gun is Hollis's (UI-14)", () => {
-  // The card shows the reveal under the ending's name alone, and the book's secret under its how line: each must say whose.
-  expect(endingDef(12).reveals).toBe("the first people brought the gun, and it is Hollis's");
-  expect(endingDef(12).secret).toMatch(/^The first people brought the gun in, and it is Hollis's\. He came/);
-  const WHO = /\b(?:Hollis|Sol|Oren|Mara|maker|mother)\b/;
-  for (const d of ENDINGS) {
-    for (const text of [d.reveals, d.secret]) {
-      const at = text.search(/\b(?:he|his|him|she|her|hers)\b/i);
-      if (at >= 0) expect(text.slice(0, at), `ending ${d.n}: ${text}`).toMatch(WHO);
-    }
+test('isEndingId and isBookId', () => {
+  expect(isEndingId('ship')).toBe(true);
+  expect(isEndingId('late')).toBe(false);
+  expect(isBookId('late')).toBe(true);
+  for (const x of [1, '1', 'end1', null, undefined, {}, 'Ship']) {
+    expect(isEndingId(x)).toBe(false);
+    expect(isBookId(x)).toBe(false);
   }
 });
 
-test("ending 16's reveal says what was drunk: the root sap, on the card as in the book", () => {
-  // The card shows the reveal under the name "Forgetting" alone: "it" had nothing to stand for.
-  expect(endingDef(16).reveals).toBe('the happiest people in the base have drunk the root sap');
-  expect(endingDef(16).secret).toMatch(/have drunk the sap/);
-  // No reveal ends on a word that only its movie could explain.
-  for (const d of ENDINGS) expect(d.reveals, `ending ${d.n}`).not.toMatch(/\b(?:it|them|this|that|one)$/);
+test('bookCount', () => {
+  expect(bookCount(7)).toBe('Endings found 7 / 20');
 });

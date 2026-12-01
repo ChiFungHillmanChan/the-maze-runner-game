@@ -4,39 +4,11 @@ import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
 import { ENDINGS_KEY, EXPORT_KIND, LEGACY_SAVE_KEY, SETTINGS_KEY, slotKey, slotMarksKey, slotSummaries, type KV, type SlotState, type SlotSummary } from '../../src/core/save';
 import {
-  ConfirmGate, EndScreen, GAME_NAME, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, LOGO_LEAD, LOGO_NAME, OVERWRITE_PROMPT, QUIT_CONFIRM, START_HERE, TapAgain, TitleScreen, keyGroups,
-  buildLine, endStats, endTitle, exportFileName, firstEmptySlot, overwriteNeedsConfirm, recentSlot, resumable, rollCall, sensitivityLabel,
+  ConfirmGate, GAME_NAME, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, LOGO_LEAD, LOGO_NAME, OVERWRITE_PROMPT, QUIT_CONFIRM, START_HERE, TapAgain, TitleScreen, keyGroups,
+  buildLine, exportFileName, firstEmptySlot, overwriteNeedsConfirm, recentSlot, resumable, sensitivityLabel,
   SETTINGS_TABS, slotLabel, titleEntries,
 } from '../../src/ui/menus';
 import { STYLES, cssDepth, enclosingBlock, ruleHeads } from './css';
-
-const summary = { won: true, day: 4, pages: 6, nightsOutside: 2, caught: 1, seed: 7 };
-
-test('the end screen: "Escaped on day N" or "The maze kept you.", then the run in three lines', () => {
-  expect(endTitle(summary)).toBe('Escaped on day 4');
-  expect(endTitle({ ...summary, won: false })).toBe('The maze kept you.');
-  expect(endTitle({ won: true, day: 41, endingNo: 1 })).toBe('Ending 1 · All Together');
-  expect(endStats({ ...summary, won: false, pages: 3 })).toEqual([
-    ['Pages found', '3 / 6'],
-    ['Nights survived outside', '2'],
-    ['Times caught', '1'],
-  ]);
-});
-
-test('the roll call lists out, stayed and lost, leaving empty ones out', () => {
-  expect(rollCall({ out: ['rook', 'mara', 'ivo'], stayed: ['fen', 'sol'], lost: ['kit'] })).toEqual([
-    'Went out: Rook, Mara and Ivo.',
-    'Stayed: Fen and Sol.',
-    'Lost: Kit.',
-  ]);
-  expect(rollCall({ out: ['rook'], stayed: [], lost: [] })).toEqual(['Went out: Rook.']);
-  expect(rollCall({ out: [], stayed: ['fen'], lost: ['kit', 'oren'] })).toEqual(['Stayed: Fen.', 'Lost: Kit and Oren.']);
-  expect(rollCall({ out: [], stayed: [], lost: [] })).toEqual([]);
-});
-
-test('the roll call shows each person by their cast name, and a name already written is left as it is', () => {
-  expect(rollCall({ out: ['tamsin', 'Ash'], stayed: [], lost: [] })).toEqual(['Went out: Tamsin and Ash.']);
-});
 
 test('M8: the wording of the in-page confirms: Quit asks, a New Game over a save wants a second tap', () => {
   expect(QUIT_CONFIRM).toBe('Quit to title? Progress since dawn is lost.');
@@ -344,10 +316,10 @@ test("the title's name is the game's, in two lines: THE MAZE OF over FORGOTTEN N
   expect(t.root.all().filter((e) => e.tag === 'h1').length).toBe(1);
 });
 
-test('the rename leaves the storage keys and the export kind as they were, so a save made under the old name still loads', () => {
+test('the rename leaves the storage keys and the export kind as they were, so a save made under the old name still loads; the endings book alone moved, to v2, for the beta\'s new endings (beta stage 01)', () => {
   expect(slotKey(1)).toBe('shiftwall.save.v2.slot1');
   expect(slotMarksKey(1)).toBe('shiftwall.marks.v2.slot1');
-  expect(ENDINGS_KEY).toBe('shiftwall.endings.v1');
+  expect(ENDINGS_KEY).toBe('shiftwall.endings.v2');
   expect(SETTINGS_KEY).toBe('shiftwall.settings.v1');
   expect(LEGACY_SAVE_KEY).toBe('shiftwall.save.v1');
   expect(EXPORT_KIND).toBe('shiftwall-save');
@@ -556,43 +528,3 @@ test('reduced motion stops the pause fade and the card fade', () => {
   expect(m).not.toBeNull();
 });
 
-function endScreen() {
-  const doc: El & { createElement(tag: string): El } = Object.assign(new El(null, 'document'), {
-    createElement: (tag: string): El => new El(doc, tag),
-  });
-  const ui = doc.appendChild(new El(doc));
-  const calls: string[] = [];
-  const screen = new EndScreen(ui as unknown as HTMLElement, {
-    newGame: () => void calls.push('newGame'),
-    title: () => void calls.push('title'),
-    retry: () => void calls.push('retry'),
-  });
-  const root = ui.kids[0];
-  const primary = (): El => root.find((e) => e.has('menu-primary'));
-  const lines = (): string[] => root.all().filter((e) => e.tag === 'p' && !e.hidden && e.textContent).map((e) => e.textContent);
-  return { screen, root, primary, lines, calls };
-}
-
-test('the end screen after an exit ending: its title, and the primary button tries the exit again', () => {
-  const e = endScreen();
-  e.screen.show({ ...summary, day: 41, endingNo: 1, first: false, retry: true });
-  expect(e.root.find((x) => x.has('menu-end-title')).textContent).toBe('Ending 1 · All Together');
-  expect(e.primary().textContent).toBe('Try the exit again');
-  e.primary().click();
-  expect(e.calls).toEqual(['retry']);
-  expect(e.lines()).not.toContain('Revealed: what lies outside the maze.'); // not the first time
-});
-
-test('the end screen without a retry offers a New Game, and the first time says what the ending reveals', () => {
-  const e = endScreen();
-  e.screen.show({ ...summary, endingNo: 1, first: true, retry: false });
-  expect(e.primary().textContent).toBe('New Game');
-  expect(e.lines()).toContain('Hard');
-  expect(e.lines()).toContain('Revealed: what lies outside the maze.');
-  e.primary().click();
-  expect(e.calls).toEqual(['newGame']);
-  // An end with no ending number keeps the old title and no ending lines.
-  e.screen.show({ ...summary, won: false });
-  expect(e.root.find((x) => x.has('menu-end-title')).textContent).toBe('The maze kept you.');
-  expect(e.lines()).toEqual(['Seed 7']);
-});

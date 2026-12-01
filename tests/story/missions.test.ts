@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { newPeople, setFlag } from '../../src/people/state';
 import type { EndingsBook } from '../../src/story/book';
-import { ENDING_NOS, isEndingNo } from '../../src/story/endings';
+import { isBookId } from '../../src/story/endings';
 import { F, isMissionId, MEMORY_IDS, MISSION_IDS, mission, outcomeFlag, type MissionId, type Need } from '../../src/story/ids';
 import { MEMORIES, memoryWhere } from '../../src/story/memories';
 import {
@@ -115,7 +115,7 @@ describe('the table', () => {
           continue;
         }
         if (need.startsWith('ending:')) {
-          expect(isEndingNo(Number(need.slice(7))), `${m.id} needs ${need}`).toBe(true);
+          expect(isBookId(need.slice(7)), `${m.id} needs ${need}`).toBe(true);
           continue;
         }
         const [id, outcome] = need.split(':') as [MissionId, string | undefined];
@@ -143,14 +143,15 @@ describe('needMet', () => {
     expect(needMet('rescue', { 'm.rescue': 16 }, {})).toBe(true);
     expect(needMet('rescue:hurt', { 'm.rescue': 16, 'm.rescue.home': 16 }, {})).toBe(false);
     expect(needMet('rescue:hurt', { 'm.rescue': 16, 'm.rescue.hurt': 16 }, {})).toBe(true);
-    expect(needMet('ending:9', {}, {})).toBe(false);
-    expect(needMet('ending:9', {}, { 9: { firstDay: 3, times: 1 } })).toBe(true);
+    expect(needMet('ending:idle', {}, {})).toBe(false);
+    expect(needMet('ending:idle', {}, { idle: { firstDay: 3, times: 1 } })).toBe(true);
+    expect(needMet('ending:idle', {}, { crash: { firstDay: 3, times: 1 } })).toBe(false);
   });
 
   test('a flag need reads its flag', () => {
     expect(needFlag('flag:x')).toBe('x');
     expect(needFlag('flag:came.tove')).toBe('came.tove');
-    expect(needFlag('ending:9')).toBeNull();
+    expect(needFlag('ending:idle')).toBeNull();
     expect(needMet('flag:came.tove', { 'came.tove': 12 }, {})).toBe(true);
     expect(needMet('flag:came.tove', {}, {})).toBe(false);
   });
@@ -212,8 +213,8 @@ describe('ending and outcome needs, on fixture graphs', () => {
   const withNeeds = (needs: readonly Need[]) => missionGraph([{ ...def('maptube'), needs, opens: 'now' }]);
 
   test('an ending need opens only with that ending in the book', () => {
-    const g = withNeeds(['ending:9']);
-    const book: EndingsBook = { 9: { firstDay: 3, times: 1 } };
+    const g = withNeeds(['ending:idle']);
+    const book: EndingsBook = { idle: { firstDay: 3, times: 1 } };
     expect(g.status('maptube', {}, 5)).toBe('locked');
     expect(g.status('maptube', {}, 5, {})).toBe('locked');
     expect(g.status('maptube', {}, 5, book)).toBe('open');
@@ -366,7 +367,7 @@ describe('stage 6: the rows of chapters 3 and 4, and the box', () => {
   test("the rows' titles, objectives and needs", () => {
     expect(def('kill').title).toBe('The root wall');
     expect(def('kill').objective).toBe('One of the root walls by the sealed zone grows over its door. Crouch at it with a firebrand and burn it.');
-    expect(def('kill').bookHint).toEqual({ ending: 15, text: 'Wren knows every root: she says the right one grows over the sealed door itself.' });
+    expect('bookHint' in def('kill')).toBe(false); // Wren's hint went with the old ending 15 (beta stage 01)
     expect(def('whisper').objective).toBe('Kit has seen something out of the way, by day. Find out what, and get your pages back.');
     expect(def('ready').objective).toBe('Ask Ewan for a firebrand. Pell and Bram are working out which root wall seals the zone.');
     expect(def('code').objective).toBe('Find all six of your pages.');

@@ -70,14 +70,15 @@ export default defineConfig({
         // chunk of its own, ahead of the three rule it sits under: it is imported dynamically, so only those browsers fetch it.
         // The story (src/story: its scenes, beats, missions and the endings' movies) is a third chunk of the game's own
         // code, since the redesign took index past its line. src/story is pure, so the chunk imports the people chunk and
-        // nothing of index. The three modules src/people itself imports from it (the ids, the names, the endings' table)
-        // are left unnamed, for rolldown to place with the people as before: named 'story', the two chunks would import
-        // each other (tests/build/chunks.test.ts walks the imports and holds the list to them).
+        // nothing of index. The two modules src/people itself imports from it (the ids and the names) are left unnamed,
+        // for rolldown to place with the people as before: named 'story', the two chunks would import each other
+        // (tests/build/chunks.test.ts walks the imports and holds the list to them). The endings' table reads the script
+        // (src/story/script) and src/people no longer reaches it (beta stage 01), so it is the story chunk's.
         manualChunks: (id) =>
           /[\\/]node_modules[\\/]three[\\/]examples[\\/]jsm[\\/]libs[\\/]fflate\.module\.js$/.test(id) ? 'fflate'
             : /[\\/]node_modules[\\/]three[\\/]/.test(id) ? 'three'
             : /[\\/]src[\\/]people[\\/]/.test(id) ? 'people'
-            : /[\\/]src[\\/]story[\\/]/.test(id) && !/[\\/]src[\\/]story[\\/](?:endings|ids|names)\.ts$/.test(id) ? 'story' : null,
+            : /[\\/]src[\\/]story[\\/]/.test(id) && !/[\\/]src[\\/]story[\\/](?:ids|names)\.ts$/.test(id) ? 'story' : null,
       },
     },
     // three.js alone minifies to about 663 kB, past the default 500 kB warning; the game's own code is split into index

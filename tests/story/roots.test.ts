@@ -14,15 +14,14 @@ import { mission, type MissionId } from '../../src/story/ids';
 import { rootWalls, type RootWall } from '../../src/story/rootWalls';
 import { newStory, type StorySave } from '../../src/story/state';
 
-// The root walls' beat (stage 6, Review Focus 5): the burn, the right wall and the door, a wrong wall and ending 15, and
-// Wren's hint once ending 15 is in the book.
+// The root walls' beat (stage 6, Review Focus 5): the burn, the right wall and the door, and a wrong wall. (Ending 15 at
+// a wrong wall, and Wren's hint once it was in the book, retired with the old line: beta stage 01.)
 
 const DAY = 24;
 const NOON: TimePoint = { day: DAY, phase: 'day', t: 300 };
 const world = createWorld(7);
 const WALLS = rootWalls(world);
 const THROUGH_READY: readonly MissionId[] = ['trailer', 'arrival', 'place', 'test', 'firstrun', 'rescue', 'whisper', 'ready'];
-const ENDING_15: EndingsBook = { 15: { firstDay: 20, times: 1 } };
 
 interface Rig {
   beat: Beat;
@@ -149,13 +148,13 @@ describe('the right wall (Review Focus 5)', () => {
 });
 
 describe('a wrong wall', () => {
-  test('lit here, its burn finishing is ending 15, once', () => {
+  test("lit here, its burn finishing is no ending (the old line's ending 15 retired) and no kill", () => {
     const r = rig();
     r.at(WALLS[2]);
     burn(r);
     expect(endings(r.step())).toEqual([]); // still burning
     burnt(r, 'root.2');
-    expect(r.step()).toEqual([{ kind: 'ending', n: 15 }]);
+    expect(endings(r.step())).toEqual([]);
     expect(r.step()).toEqual([]);
     expect(hasFlag(r.people, mission('kill'))).toBe(false);
   });
@@ -176,11 +175,10 @@ describe('a wrong wall', () => {
 });
 
 describe("Wren's hint (spec 9.5)", () => {
-  test('no target before ending 15; after it, the HUD points at the right wall', () => {
-    expect(rig().beat.hud!(rig().c)).toEqual({});
-    const r = rig({ book: ENDING_15 });
-    expect(r.beat.hud!(r.c).target).toEqual({ x: WALLS[0].at.x, z: WALLS[0].at.z, label: 'The root wall over the sealed door', mission: 'kill' });
-    const done = rig({ book: ENDING_15, done: [...THROUGH_READY, 'kill'] });
-    expect(done.beat.hud!(done.c)).toEqual({});
+  test('retired with ending 15: the HUD points at no wall, whatever the book holds', () => {
+    expect(rig().beat.hud?.(rig().c) ?? {}).toEqual({});
+    const r = rig({ book: { strike: { firstDay: 20, times: 1 } } });
+    expect(r.beat.hud?.(r.c) ?? {}).toEqual({});
   });
 });
+

@@ -8,17 +8,16 @@ import type { Beat, HuskView, Pt, StoryCtx, StoryCue } from '../../src/story/bea
 import { FEN_TIP, GOING_HOME, homeBeat } from '../../src/story/beats/home';
 import { makeBeats, runBeats } from '../../src/story/beats/index';
 import type { EndingsBook } from '../../src/story/book';
-import { burrowStart } from '../../src/story/burrow';
 import { newDeep } from '../../src/story/deep';
 import { F, mission } from '../../src/story/ids';
 
-// Stage 10 Task 6: following a Husk home is ending 13; with 13 in the book the hole stays open; and Fen's tip.
+// Stage 10 Task 6: following a Husk home leaves its hole open, a way down (the old line's ending 13 there retired: beta
+// stage 01); and Fen's tip.
 
 const world = createWorld(1);
 const homes = huskHomes(world).map(cellCenter);
 const H = homes[3];
 const off = (dx: number): Pt => ({ x: H.x + dx, z: H.z });
-const book13: EndingsBook = { 13: { firstDay: 4, times: 1 } };
 
 interface Over { day?: number; t?: number; dt?: number; husks?: HuskView[]; player?: Pt; inBase?: boolean; people?: PeopleState; book?: EndingsBook }
 const ctx = (o: Over = {}): StoryCtx =>
@@ -43,45 +42,51 @@ function follow(beat: Beat, o: Over = {}, n = 16): StoryCue[] {
   for (let i = 1; i <= n; i++) beat.step(ctx({ ...o, t: 110 + i * 0.1 }), [], out);
   return out;
 }
-const ending13: StoryCue = { kind: 'ending', n: 13, site: { site: { x: H.x, z: H.z, yaw: -Math.PI / 2 }, burrow: burrowStart() } };
+const SUNK: StoryCue = { kind: 'sinkHusk', id: 3 };
 
 describe('following a Husk home', () => {
-  test('ending 13, once, filmed at the hole from the way you came and then below', () => {
+  test('followed home unseen, it sinks and its hole stands open: no ending', () => {
     const deep = newDeep();
     const out = follow(homeBeat(deep));
-    expect(out).toEqual([{ kind: 'sinkHusk', id: 3 }, ending13]);
-    expect(deep.sunk).toBeNull();
+    expect(out).toEqual([SUNK]);
+    expect(deep.sunk).toMatchObject({ x: H.x, z: H.z });
+    expect(deep.sunk!.left).toBeGreaterThan(19); // 20 s, a step of it gone
   });
 
-  test('seen, too far or in the base: it sinks with no ending', () => {
-    const seen = homeBeat(newDeep());
+  test('seen, too far or in the base: it sinks, and no hole is left open', () => {
+    const deep = newDeep();
+    const seen = homeBeat(deep);
     seen.step(ctx({ t: 60, husks: [{ ...husk3(10), mode: 'search' }] }), [], []);
     expect(follow(seen)).toEqual([{ kind: 'sinkHusk', id: 3 }]);
+    expect(deep.sunk).toBeNull();
     expect(follow(homeBeat(newDeep()), { player: off(15) })).toEqual([{ kind: 'sinkHusk', id: 3 }]);
     expect(follow(homeBeat(newDeep()), { inBase: true })).toEqual([{ kind: 'sinkHusk', id: 3 }]);
   });
 
   test('a new night clears what the Husks saw', () => {
-    const beat = homeBeat(newDeep());
+    const deep = newDeep();
+    const beat = homeBeat(deep);
     beat.step(ctx({ t: 60, husks: [{ ...husk3(10), mode: 'chase' }] }), [], []);
     expect(follow(beat)).toEqual([{ kind: 'sinkHusk', id: 3 }]);
-    expect(follow(beat, { day: 6 })).toEqual([{ kind: 'sinkHusk', id: 3 }, ending13]);
+    expect(deep.sunk).toBeNull();
+    expect(follow(beat, { day: 6 })).toEqual([SUNK]);
+    expect(deep.sunk).not.toBeNull();
   });
 });
 
-describe('with 13 in the book', () => {
-  test('the hole stands open for 20 s, with no ending', () => {
+describe('the hole', () => {
+  test('stands open for 20 s, with no ending', () => {
     const deep = newDeep();
     const beat = homeBeat(deep);
     const out: StoryCue[] = [];
-    beat.step(ctx({ book: book13, husks: [husk3(1)] }), [], out);
+    beat.step(ctx({ husks: [husk3(1)] }), [], out);
     let i = 1;
-    for (; deep.sunk === null && i <= 16; i++) beat.step(ctx({ book: book13, t: 110 + i * 0.1 }), [], out);
+    for (; deep.sunk === null && i <= 16; i++) beat.step(ctx({ t: 110 + i * 0.1 }), [], out);
     expect(deep.sunk).toEqual({ x: H.x, z: H.z, left: 20 });
     expect(out).toEqual([{ kind: 'sinkHusk', id: 3 }]);
-    for (let k = 0; k < 190; k++, i++) beat.step(ctx({ book: book13, t: 110 + i * 0.1 }), [], out);
+    for (let k = 0; k < 190; k++, i++) beat.step(ctx({ t: 110 + i * 0.1 }), [], out);
     expect(deep.sunk).not.toBeNull();
-    for (let k = 0; k < 11; k++, i++) beat.step(ctx({ book: book13, t: 110 + i * 0.1 }), [], out);
+    for (let k = 0; k < 11; k++, i++) beat.step(ctx({ t: 110 + i * 0.1 }), [], out);
     expect(deep.sunk).toBeNull();
     expect(out).toEqual([{ kind: 'sinkHusk', id: 3 }]);
   });
@@ -93,8 +98,8 @@ describe("at a held night's mark (SL-3)", () => {
   function atTheMark(deep: ReturnType<typeof newDeep>): StoryCue[] {
     const beat = homeBeat(deep);
     const out: StoryCue[] = [];
-    beat.step(ctx({ book: book13, t: HOLD, husks: [husk3(1)] }), [], out);
-    for (let i = 0; i < 16; i++) beat.step(ctx({ book: book13, t: HOLD }), [], out);
+    beat.step(ctx({ t: HOLD, husks: [husk3(1)] }), [], out);
+    for (let i = 0; i < 16; i++) beat.step(ctx({ t: HOLD }), [], out);
     return out;
   }
 
@@ -154,7 +159,7 @@ describe('Fen', () => {
     expect(runBeats([homeBeat(newDeep())], chased, []).hud.target).toBeUndefined();
   });
 
-  test('without her there is no tip and no target, but the follow is still ending 13', () => {
+  test('without her there is no tip and no target, but the follow still opens the hole', () => {
     const people = livePeople(newPeople());
     const beat = homeBeat(newDeep());
     const c = ctx({ people, husks: [husk3(10)] });
@@ -163,7 +168,7 @@ describe('Fen', () => {
     expect(out).toEqual([{ kind: 'home', id: 3, at: H }]);
     expect(beat.hud!(c)).toEqual({});
     expect(hasFlag(people, F.fenTrack)).toBe(false);
-    expect(follow(homeBeat(newDeep()), { people })).toEqual([{ kind: 'sinkHusk', id: 3 }, ending13]);
+    expect(follow(homeBeat(newDeep()), { people })).toEqual([SUNK]);
   });
 });
 

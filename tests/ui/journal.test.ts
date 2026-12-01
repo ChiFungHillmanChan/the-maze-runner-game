@@ -8,6 +8,7 @@ import type { PlayerState } from '../../src/game/player';
 import { EMPTY_TAB, type MissionCard, type MissionsTabView } from '../../src/story/missionBoard';
 import { Journal, TAB_NAMES, TABS, lockedTabs, tabCounts, type JournalStory, type JournalTab } from '../../src/ui/journal';
 import { heldLine, type PeopleRow } from '../../src/ui/peopleTab';
+import { ENDING_IDS } from '../../src/story/ids';
 
 // The journal's tab counts and its refit when a web font lands, on a stand-in DOM (Node has none): it keeps class
 // names, text, hidden, children, style properties and listeners, and measures every box as 0, so each fit takes its
@@ -205,19 +206,19 @@ test('the Endings tab draws the book setEndings last gave, and counts it', () =>
   const { root, journal } = fakeDoc(false);
   const c = counts(root);
   const pane = root.find('journal-endings');
-  journal.setEndings({ 10: { firstDay: 3, times: 2 }, 9: { firstDay: 5, times: 1 } });
+  journal.setEndings({ crash: { firstDay: 3, times: 2 }, idle: { firstDay: 5, times: 1 } });
   journal.open('endings');
   render(journal, [], []);
   expect(c.endings.textContent).toBe('2/20');
-  expect(pane.innerHTML).toContain('2 / 20 found');
-  expect(pane.innerHTML).toContain('Died in the Maze');
+  expect(pane.innerHTML).toContain('Endings found 2 / 20');
+  expect(pane.innerHTML).toContain('Not Responding');
   expect(pane.props.some(([k]) => k === '--endings-fit')).toBe(true);
   journal.setEndings({});
-  expect(pane.innerHTML).toContain('0 / 20 found');
+  expect(pane.innerHTML).toContain('Endings found 0 / 20');
 });
 
 /** Every ending found: the book at its fullest. */
-const FULL_BOOK = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [i + 1, { firstDay: i + 2, times: 1 }]));
+const FULL_BOOK = Object.fromEntries(ENDING_IDS.map((id, i) => [id, { firstDay: i + 2, times: 1 }]));
 
 /**
  * The Endings pane measured as a real one is: `client` px tall, its rows `full` px tall at full size and less in step
@@ -615,7 +616,7 @@ test("the People tab shows what a Husk held as soon as the book says it was shot
   journal.setEndings({ freed: ['bram'] });
   render(journal, [], [person('Bram')]);
   expect(pane.all('journal-person-held').map((e) => e.textContent)).toEqual([heldLine('bram')]);
-  journal.setEndings({ 2: { firstDay: 40, times: 1 }, freed: ['you', 'bram'] });
+  journal.setEndings({ ship: { firstDay: 40, times: 1 }, freed: ['you', 'bram'] });
   render(journal, [], [person('Bram')]);
   expect(pane.all('journal-person-held').map((e) => e.textContent)).toEqual([heldLine('bram'), heldLine('you')]);
 });

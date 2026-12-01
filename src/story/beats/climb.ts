@@ -2,18 +2,17 @@ import { isAlive } from '../../people/lives';
 import { hasFlag, setFlag } from '../../people/state';
 import type { Beat, PropView, StageCall, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../beat';
 import { FOOT, TOP, aimAt, climbDown, fumble, kitWatch, reachUp, routeFoot, routeMarks, startClimb, stepClimb, type Climb } from '../climbRoute';
-import { GARDEN_SPOT } from '../deep';
 import { SITE_REACH, climbSite } from '../deepSites';
 import { F, remembers } from '../ids';
 
-// Kit's route up the north wall (stage 10, ending 14): once Kit remembers, she has chalked a way up beside the north
+// Kit's route up the north wall (stage 10): once Kit remembers, she has chalked a way up beside the north
 // gate. One toast names it, and from then on it can be climbed by day. The climb is yours (spec 10.3: "The climb itself
 // is a short playable route that Kit shows you, at one fixed place on a wall."): the Use at her spot is the first reach,
 // and from then on you look at the next chalk mark and reach for it, with Kit calling the route from the foot
 // (story/climbRoute holds its marks, its look and its grip). Only the next mark is ever offered, and it is the lit one
 // (NG-1); a Use on a wrong mark moves you nowhere and costs a little grip. A grip run out is a fall to the foot, and
-// dusk brings you down; nobody dies on the wall and nothing of it is saved. The reach that gains the rim is the ending. From the top the maze has the shape of a garden: the movie's top view is a
-// drawn prop off the grid (GARDEN_SPOT), never the live maze, and the eye on the wall never tops the rim.
+// dusk brings you down; nobody dies on the wall and nothing of it is saved. The reach that gains the rim holds you there,
+// a high spot, until you climb down (the old line's ending 14 at the rim retired with it: beta stage 01).
 // A step makes nothing (NG-5), on the wall or at its foot: what the beat offers, stages and shows is made once and
 // kept, and the grip's meter is one object written to. Only what happens once makes anything: a line of Kit's, a cue
 // (whose spot is its own, a new one: what a cue hands on is the game's to keep).
@@ -80,8 +79,6 @@ export function climbBeat(): Beat {
   let climb: Climb | null = null;
   /** What the game holds the player to while `climb` is: the perch is the climb's own, written in place. */
   let onWall: Partial<StoryRules> = NO_RULES;
-  /** The rim is gained and the ending cued: held there until the ending takes the run. */
-  let topped = false;
   /** Seconds of breath still owed after a fall: the route is shut until they are up. */
   let winded = 0;
   /** The route's prop by the mark lit (0: none, off the wall), each made once, the first time it is shown. */
@@ -116,7 +113,6 @@ export function climbBeat(): Beat {
   const climbOn = (c: StoryCtx, cl: Climb, inputs: Parameters<Beat['step']>[1], out: StoryCue[]): void => {
     // Come down to the ground at the last step: the foot's perch was held that one step, so you stand on Kit's spot.
     if (cl.at === FOOT && cl.left === 0) return off();
-    if (topped) return;
     if (c.tp.phase !== 'day') return putDown(c, out, KIT_DUSK);
     for (let k = 0; k < inputs.length; k++) {
       const i = inputs[k];
@@ -131,9 +127,6 @@ export function climbBeat(): Beat {
     else if (e === 'fell') {
       winded = WINDED;
       putDown(c, out, KIT_FALL);
-    } else if (e === 'top') {
-      topped = true;
-      out.push({ kind: 'ending', n: 14, site: { site: climbSite(), garden: GARDEN_SPOT } });
     }
   };
 
@@ -157,7 +150,7 @@ export function climbBeat(): Beat {
     },
     uses(c): readonly StoryUse[] {
       if (climb) {
-        if (topped || climb.left > 0 || climb.at === FOOT) return NO_USES;
+        if (climb.left > 0 || climb.at === FOOT) return NO_USES;
         // Only the next mark and the way down are ever offered (NG-1): a wrong mark under the look lights nothing.
         const aim = aimOf(c, climb);
         return aim === 'reach' ? offer().reach : aim === 'down' ? offer().down : NO_USES;
@@ -166,7 +159,7 @@ export function climbBeat(): Beat {
     },
     rules: () => onWall,
     hud() {
-      if (!climb || topped) return NO_HUD;
+      if (!climb) return NO_HUD;
       grip.value = climb.grip;
       return gripHud;
     },
@@ -175,7 +168,7 @@ export function climbBeat(): Beat {
     // the wall the mark to reach for next is the lit one (NG-1), from the start of the reach before it.
     props(c): readonly PropView[] {
       if (!hasFlag(c.people, F.kitChalk)) return NO_PROPS;
-      const next = climb && !topped && climb.at >= 0 && climb.at < TOP ? climb.at + 1 : 0;
+      const next = climb && climb.at >= 0 && climb.at < TOP ? climb.at + 1 : 0;
       return (chalk[next] ??= [{ id: 'route', state: next === 0 ? 'chalked' : `next${next}`, x: routeFoot().x, z: routeMarks()[0].z, yaw: 0 }]);
     },
   };

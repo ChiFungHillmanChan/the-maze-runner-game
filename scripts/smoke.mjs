@@ -58,7 +58,7 @@ const SMALL = { w: 568, h: 320 };
 /** The save slot the smoke plays in. Slots 1 and 2 are never touched. */
 const SLOT = 3;
 const KEYS = {
-  endings: 'shiftwall.endings.v1', notice: 'shiftwall.notice.v1', graphics: 'shiftwall.graphics.v1',
+  endings: 'shiftwall.endings.v2', notice: 'shiftwall.notice.v1', graphics: 'shiftwall.graphics.v1',
   slot: `shiftwall.save.v2.slot${SLOT}`, marks: `shiftwall.marks.v2.slot${SLOT}`,
 };
 

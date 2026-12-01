@@ -1,6 +1,5 @@
 import { hasFlag, setFlag } from '../../people/state';
 import type { Beat, PropView, Pt, StoryCtx, StoryCue, StoryHud, StoryInput, StoryRules, StoryUse } from '../beat';
-import { endingOpen, hasEnding } from '../book';
 import {
   BURROW_ORIGIN, OIL_SECONDS, STIR, burrowStart, heartSpot, isBelow, mouthAt, oilStep, sleeperSpots, stirStep, upSpot, woken,
 } from '../burrow';
@@ -10,12 +9,12 @@ import { F, remembers } from '../ids';
 import { propYawFromScene } from '../scene';
 
 // Below the roots (stage 10, spec 5.5 and 5.7): the ways down and up, the sleepers, the oil and the heart.
-// - Above: with 13 in the book you can go down after a Husk that sank (DeepState.sunk, the home beat's), or at the
-//   mouth by the sealed zone once Pell remembers (her map) or ending 20 is open (Hollis knows the way).
+// - Above: you can go down after a Husk that sank (DeepState.sunk, the home beat's), or at the mouth by the sealed zone
+//   once Pell remembers (her map).
 // - Below: the night is held and sleep refused, so nothing is saved. The lantern burns its oil and may not be lit once
-//   it is dry. Each sleeper stirs while you are within its reach, and one that wakes is ending 10.
-// - The heart: on the stolen-gun line's flight with a bullet left it can be shot (ending 7). With Hollis with you, no
-//   gun line live and every other ending in the book, he can touch its light (ending 20), which fires nothing.
+//   it is dry. Each sleeper stirs while you are within its reach, and one that wakes is a catch (a rollback).
+// - The heart: on the stolen-gun line's flight with a bullet left it can be shot, a sound and nothing more.
+// The old line's endings here (7, 10, 13, 20) retired with it (beta stage 01).
 // `gun` is the stolen-gun line as it stands (GunLineBeat.line), or null before the gun is taken. The beat's state lives
 // only here. Pure.
 
@@ -23,7 +22,6 @@ export const GO_DOWN_AFTER = { prompt: 'Go down after it', verb: 'Go down' } as 
 export const GO_DOWN_ROOTS = { prompt: 'Go down into the roots', verb: 'Go down' } as const;
 export const CLIMB_UP = { prompt: 'Climb back up', verb: 'Climb' } as const;
 export const SHOOT_HEART = { prompt: 'Shoot the first root', verb: 'Fire' } as const;
-export const TOUCH_HEART = { prompt: 'Let Hollis touch the light', verb: 'Give' } as const;
 export const PELL_WAY = "Pell's map has a way down into the roots, by the sealed zone.";
 export const OIL_OUT = 'The lantern is dry.';
 export const DOWN_REACH = 1.6;
@@ -47,10 +45,9 @@ type Phase = 'above' | 'below' | 'woken' | 'ended';
 
 const within = (p: Pt, u: StoryUse): boolean => Math.hypot(p.x - u.x, p.z - u.z) <= u.reach;
 
-/** The way down from the mouth: 13 in the book, and Pell's map or Hollis's memory (ending 20 open). */
-export function mouthOpen(c: Pick<StoryCtx, 'book' | 'people'>): boolean {
-  const book = c.book ?? {};
-  return hasEnding(book, 13) && (remembers(c.people.story.flags, 'pell') || endingOpen(book, 20));
+/** The way down from the mouth: Pell's map (the old line's gates on endings 13 and 20 retired with it: beta stage 01). */
+export function mouthOpen(c: Pick<StoryCtx, 'people'>): boolean {
+  return remembers(c.people.story.flags, 'pell');
 }
 
 export function burrowBeat(deep: DeepState, gun: () => GunLine | null): Beat {
@@ -77,14 +74,12 @@ export function burrowBeat(deep: DeepState, gun: () => GunLine | null): Beat {
     const g = gun();
     if (g?.phase === 'flight') {
       if (g.bullets > 0) out.push({ use: 'shootHeart', x: heart.x, z: heart.z, reach: HEART_REACH, priority: NEAR_PRIORITY, ...SHOOT_HEART });
-    } else if (deep.withHollis && endingOpen(c.book ?? {}, 20) && (g === null || g.phase === 'done')) {
-      out.push({ use: 'touchHeart', x: heart.x, z: heart.z, reach: HEART_REACH, priority: NEAR_PRIORITY, ...TOUCH_HEART });
     }
     return out;
   }
 
   function stepAbove(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
-    if (!hasFlag(c.people, F.pellWay) && remembers(c.people.story.flags, 'pell') && hasEnding(c.book ?? {}, 13)) {
+    if (!hasFlag(c.people, F.pellWay) && remembers(c.people.story.flags, 'pell')) {
       setFlag(c.people, F.pellWay, c.tp.day);
       out.push({ kind: 'toast', text: PELL_WAY });
     }
@@ -106,9 +101,8 @@ export function burrowBeat(deep: DeepState, gun: () => GunLine | null): Beat {
         phase = 'above';
         return;
       }
-      // The heart: the shot is a sound and the ending (7); given back, nothing is fired (20).
+      // The heart: the shot is only a sound now (the old line's endings 7 and 20 retired with it: beta stage 01).
       if (input.use === 'shootHeart') out.push({ kind: 'sound', id: 'shot', at: heartSpot() });
-      out.push({ kind: 'ending', n: input.use === 'shootHeart' ? 7 : 20, site: { heart: heartSpot(), burrow: burrowStart() } });
       phase = 'ended';
       return;
     }
@@ -119,7 +113,7 @@ export function burrowBeat(deep: DeepState, gun: () => GunLine | null): Beat {
     stir = stirStep(stir, { ...c.player, lantern: lit }, c.dt);
     const k = woken(stir);
     if (k < 0) return;
-    out.push({ kind: 'ending', n: 10, site: { site: { ...sleeperSpots()[k] } } });
+    out.push({ kind: 'caught' }); // a sleeper woken is a catch: a rollback (beta spec §7.1)
     phase = 'woken';
   }
 

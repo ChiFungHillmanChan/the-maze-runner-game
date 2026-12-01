@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { BASE_PROPS } from '../../src/core/baseLayout';
 import { cameFlag } from '../../src/people/lives';
 import { newPeople, setFlag } from '../../src/people/state';
-import { ENDING_NOS } from '../../src/story/endings';
+import { ENDING_IDS } from '../../src/story/endings';
 import { askFlag, MEMORY_PEOPLE, mission, type MissionId } from '../../src/story/ids';
 import {
   ANY_TIME, EMPTY_TAB, missionBoard, missionCard, missionsTab, pinLine, pinnedCard, pinTarget, REQUESTS_SHOWN, starsText,
@@ -66,17 +66,12 @@ describe('missionCard', () => {
     expect(missionCard(def('ready')).at).toBe('workshop');
   });
 
-  test("the root wall's card: its objective alone, and Wren's hint once ending 15 is in the book", () => {
-    const HINT = ' Wren knows every root: she says the right one grows over the sealed door itself.';
+  test("the root wall's card: its objective alone, whatever the book holds (Wren's hint went with the old ending 15)", () => {
     expect(missionCard(def('kill')).what).toBe(def('kill').objective);
-    const book: BoardInput['book'] = { 15: { firstDay: 30, times: 1 } };
-    expect(missionCard(def('kill'), book).what).toBe(def('kill').objective + HINT);
-    expect(missionCard(def('kill'), book).what.endsWith(HINT)).toBe(true);
-    // On the board, with kill open: the main card carries it.
+    const book: BoardInput['book'] = { strike: { firstDay: 30, times: 1 } };
     const open: Flags = { ...before('kill', 20), 'm.rescue.home': 20, 'm.whisper.trust': 20 };
     expect(missionBoard(input(open, 21)).main?.id).toBe('kill');
-    expect(missionBoard(input(open, 21)).main?.what).toBe(def('kill').objective);
-    expect(missionBoard(input(open, 21, { book })).main?.what).toBe(def('kill').objective + HINT);
+    expect(missionBoard(input(open, 21, { book })).main?.what).toBe(def('kill').objective);
   });
 });
 
@@ -169,8 +164,8 @@ describe('the pin', () => {
 });
 
 describe('a request past the third (SP-1; spec 9.6 caps the cards, not the missions)', () => {
-  const NINE: BoardInput['book'] = { 9: { firstDay: 8, times: 1 } };
-  /** Ending 9 in the book (it opens nothing now: the false name is retired), Lio's and Hollis's memories given back on day 9, and Rook's, Mara's and Ivo's cards carried. */
+  const NINE: BoardInput['book'] = { idle: { firstDay: 8, times: 1 } };
+  /** An ending in the book (it opens nothing here), Lio's and Hollis's memories given back on day 9, and Rook's, Mara's and Ivo's cards carried. */
   const FIVE: Flags = {
     ...before('rescue', 3), 'ask.rook': 5, 'ask.mara': 5, 'ask.ivo': 5, 'ask.lio': 5, 'ask.hollis': 5, ...done(9, 'memlio', 'memhollis'),
   };
@@ -357,8 +352,8 @@ describe('never waiting on the calendar (Review Focus 3)', () => {
 });
 
 describe('every mission is reachable on every branch (spec 17; SP-13)', () => {
-  /** A later game's book, every ending but the true one: the false name and Giving it back are both open, for good. */
-  const BOOK: BoardInput['book'] = Object.fromEntries(ENDING_NOS.filter((n) => n !== 20).map((n) => [n, { firstDay: 1, times: 1 }]));
+  /** A later game's book, every ending but the true one. */
+  const BOOK: BoardInput['book'] = Object.fromEntries(ENDING_IDS.filter((id) => id !== 'all').map((id) => [id, { firstDay: 1, times: 1 }]));
   const played = MISSIONS.filter((m) => m.kind !== 'hidden' && !m.scene).map((m) => m.id);
   const isRequest = (id: MissionId): boolean => def(id).kind !== 'main';
 

@@ -207,6 +207,41 @@ html.touch-input .name-entry-ok {
   color: var(--c-muted);
 }
 
+/* Beta spec §17.10: the card's bar in its group's colour (Up orange, Down pink, Out grey, Stay green, Dev blue), what
+   comes after it in the UI face, and the count of endings found, muted. */
+.ending-card-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: #c3c8d3;
+}
+
+.ending-card-bar-up {
+  background: #ff9a5c;
+}
+
+.ending-card-bar-down {
+  background: #ff5cb4;
+}
+
+.ending-card-bar-out {
+  background: #c3c8d3;
+}
+
+.ending-card-bar-stay {
+  background: #5fd39a;
+}
+
+.ending-card-bar-dev {
+  background: #8fb0ff;
+}
+
+.ending-card-after,
+.ending-card-count {
+  margin: 0;
+  font: 14px/1.4 var(--font-ui);
+  color: var(--c-muted);
+}
+
 /* Short screens (a phone held sideways, 568 x 320 and up): the entry packs tight and sits at the top, so a soft keyboard
    that takes the lower half still leaves the field and its button in view; the end screen scrolls rather than lose a line. */
 @media (max-height: 500px) {

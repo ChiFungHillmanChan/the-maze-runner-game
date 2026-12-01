@@ -1,7 +1,7 @@
 import { ENDINGS_KEY, loadBook, saveBook, type KV } from '../core/save';
 import type { HuskOwner } from '../people/husks';
 import { mergeBooks, movieSeen, recordEnding, withFreed, type EndingsBook } from '../story/book';
-import type { EndingNo } from '../story/endings';
+import type { BookId } from '../story/ids';
 
 // The page's endings book (spec 10.2): one for the session, kept in memory and written through to storage. Storage
 // that is blocked or refuses every write (a private window) still has the book in memory, so a second death in the
@@ -9,12 +9,12 @@ import type { EndingNo } from '../story/endings';
 
 export interface SessionBook {
   /**
-   * Ending `n` reached on `day`: in the book, written through, and whether it was the first time this browser reached
-   * it. The first time its movie is owed, until `movieSeen`.
+   * Ending `id` reached on `day` (in test `test`, when known): in the book, written through, and whether it was the
+   * first time this browser reached it. The first time its scene is owed, until `movieSeen`.
    */
-  record(n: EndingNo, day: number): boolean;
-  /** Ending `n`'s movie ended, watched or skipped (NG-2): owed no longer, written through. Nothing when none was owed. */
-  movieSeen(n: EndingNo): void;
+  record(id: BookId, day: number, test?: number): boolean;
+  /** Ending `id`'s scene ended, watched or skipped (NG-2): owed no longer, written through. Nothing when none was owed. */
+  movieSeen(id: BookId): void;
   /** `who`'s Husk was shot at the exit: kept in the book and written through, so the journal can show what it held. */
   freed(who: HuskOwner): void;
   /**
@@ -38,14 +38,14 @@ export function sessionBook(kv: KV | null): SessionBook {
   /** What another tab recorded since, merged in, so `first` is the browser's and not only this page's. */
   const fresh = (): EndingsBook => (book = mergeBooks(book, loadBook(kv)));
   return {
-    record(n, day) {
-      const got = recordEnding(fresh(), n, day);
+    record(id, day, test) {
+      const got = recordEnding(fresh(), id, day, test);
       book = got.book;
       saveBook(kv, book);
       return got.first;
     },
-    movieSeen(n) {
-      const now = fresh(), seen = movieSeen(now, n);
+    movieSeen(id) {
+      const now = fresh(), seen = movieSeen(now, id);
       if (seen === now) return;
       book = seen;
       saveBook(kv, book); // the stored entry still owes it, and seen in one book is seen in both (mergeBooks)

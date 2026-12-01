@@ -30,7 +30,7 @@ import { loadGraphics, type Device } from '../render/gfx/settings';
 import type { StoryHud } from '../story/beat';
 import { overheard } from '../story/beats/whisper';
 import type { EndingsBook } from '../story/book';
-import { ENDING_NOS } from '../story/endings';
+import { BOOK_IDS } from '../story/ids';
 import { heard, mission } from '../story/ids';
 import { missionBoard, missionsTab } from '../story/missionBoard';
 import { OBJECTIVES } from '../story/missions';
@@ -43,7 +43,8 @@ import { testedLine } from '../ui/graphicsMenu';
 import { Hud, hudDay, type HudState } from '../ui/hud';
 import { Journal, type JournalTab } from '../ui/journal';
 import { MiniMap } from '../ui/miniMap';
-import { EndScreen, PauseMenu, SettingsPanel, TitleScreen, type SettingsTab } from '../ui/menus';
+import { EndingCard, endingCardView } from '../ui/endingCard';
+import { PauseMenu, SettingsPanel, TitleScreen, type SettingsTab } from '../ui/menus';
 import { NameEntry } from '../ui/nameEntry';
 import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
 import { peopleRows } from '../ui/peopleTab';
@@ -350,7 +351,7 @@ function galleryMarks(): Stroke[] {
 }
 
 /** The endings book at its fullest, every ending found: more rows than the Endings tab shows at once, so it scrolls. */
-const FULL_BOOK: EndingsBook = Object.fromEntries(ENDING_NOS.map((n) => [n, { firstDay: n + 1, times: 1 }]));
+const FULL_BOOK: EndingsBook = Object.fromEntries(BOOK_IDS.map((id, k) => [id, { firstDay: (k % 7) + 1, times: 1 + (k % 3), firstTest: k + 1 }]));
 
 /**
  * The journal open on `tab` over a run at dusk, drawn as GameUi.stepMap draws it; `pen` opens it in draw mode on the
@@ -507,12 +508,10 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
     new NameEntry(l.ui).open(LONG_NAME, noop);
   }),
   {
-    id: 'end-won', touchToo: true, bg: 'base',
+    // Beta stage 01: an ending's card the first time (its keepsake on the shelf), over the black.
+    id: 'ending-card', touchToo: true, bg: 'base',
     mount(root) {
-      new EndScreen(root, { newGame: noop, title: noop, retry: noop }).show({
-        won: true, day: 41, pages: CONFIG.PAGES, nightsOutside: 9, caught: 2, seed: GALLERY_SEED,
-        ending: { out: ['rook', 'mara', 'ivo', 'bram', 'tamsin', 'kit', 'juno'], stayed: ['sol', 'fen'], lost: ['oren'] },
-      });
+      new EndingCard(root).show(endingCardView({ id: 'sunset', first: true }, 7), noop);
     },
   },
 

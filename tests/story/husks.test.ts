@@ -4,16 +4,14 @@ import { OWN_HUSK } from '../../src/people/husks';
 import { cameFlag } from '../../src/people/lives';
 import { livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
 import type { StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
-import type { EndingsBook } from '../../src/story/book';
 import { makeBeats } from '../../src/story/beats/index';
 import { catchEnding, LOOK_PROMPT, TWENTY_FIRST, TWENTY_FIRST_REACH, twentyFirstSpot } from '../../src/story/husks';
 
-// Stage 4 Task 7: your own Husk's touch (ending 11) and the twenty-first at the dusk count (ending 19).
+// Stage 4 Task 7: your own Husk's touch (Stand-In since beta stage 01) and the twenty-first.
 
 const FIRE = BASE_PROPS.find((p) => p.id === 'campfire')!;
 /** Dusk begins 600 s into the cycle: 630 is dusk t 30. */
 const DUSK_30 = 630;
-const book11: EndingsBook = { 11: { firstDay: 3, times: 1 } };
 
 const bothCame = (): PeopleState => {
   const p = livePeople(newPeople());
@@ -23,11 +21,11 @@ const bothCame = (): PeopleState => {
 };
 
 describe('catchEnding (Review Focus 4)', () => {
-  test('your own Husk while you are not sprinting is 11; everything else is 10', () => {
-    expect(catchEnding(OWN_HUSK, false)).toBe(11);
-    expect(catchEnding(OWN_HUSK, true)).toBe(10);
-    expect(catchEnding(13, false)).toBe(10);
-    expect(catchEnding(null, false)).toBe(10);
+  test('your own Husk while you are not sprinting is Stand-In; everything else is no ending (a rollback)', () => {
+    expect(catchEnding(OWN_HUSK, false)).toBe('double');
+    expect(catchEnding(OWN_HUSK, true)).toBeNull();
+    expect(catchEnding(13, false)).toBeNull();
+    expect(catchEnding(null, false)).toBeNull();
   });
 });
 

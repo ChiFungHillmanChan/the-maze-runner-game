@@ -45,7 +45,7 @@ Seventeen people live in the base when you arrive, the last of them Hollis, the 
 - **The whisperers.** Three people meet in secret each day, somewhere with cover nearby. If they see you near, they break it up and walk off. If they catch you creeping up on them, they trust you less.
 - **The dusk count.** From day 2, everyone comes to the fire at dusk and Rook counts them: you and everyone who has come, eighteen at first, then nineteen, then twenty. A missing name is said aloud once.
 - **Wrecks.** The maze swallows wrecks as well as people: buses, boats and planes. Every seventh day one comes down in the maze overnight, and Rook and Ewan bring in seeds, cloth and herbs for the stores.
-- **The newcomers.** Twice in a long game the maze swallows someone new: Tove on day 18 and Arlo on day 34, or each sooner if the story moves faster. The night before, they lie out in the maze beyond a gate and cry out. At dawn a wayfinder finds them at the gate, and you are the one who greets them. Reach one yourself first, out in the maze, and that is an ending of its own, ending 17: the endings book keeps it, and the game goes on from the dawn before, with no catch counted (see [Endings](#endings)).
+- **The newcomers.** Twice in a long game the maze swallows someone new: Tove on day 18 and Arlo on day 34, or each sooner if the story moves faster. The night before, they lie out in the maze beyond a gate and cry out. At dawn a wayfinder finds them at the gate, and you are the one who greets them.
 - **The People tab** in the journal lists everyone you have met: what they do, how far they trust you, what that trust has unlocked, and what they have remembered.
 
 The story that runs through the base is told in [The story](#the-story).
@@ -105,7 +105,7 @@ The story has four chapters: Waking, Remembering, The exit and The bullets. Ever
 - **Get back before dark, or hide.** You can stay out at night and hide behind the vines set into the walls, but you can only hold your breath for 12 seconds at a time. A Husk that sees you slip back in drags you out.
 - **Vaults.** Two vaults, dead ends behind doors, each hold a page. Each one opens only on certain nights, so going in means staying out after dark.
 - **Mark your map.** Once you have a map, press M, or tap Draw on the map, to draw on the journal map. Time stands still while you draw. Your marks stay where you put them when the walls move.
-- **Getting caught.** A Husk that catches you, or a vault that shuts with you inside, kills you. Dying is an ending too, ending 10. The endings book keeps it, and play goes on from your last dawn save, so you lose at most a day.
+- **Getting caught.** A Husk that catches you, or a vault that shuts with you inside, is a rollback, not an ending: play goes on from this morning's save, so you lose at most a day.
 - **Escape.** The six pages spell the code for the panel on the way out, one glyph each, in page order. How you get there is left to the story.
 - **The gun.** The wayfinders keep it in a box by the Chart House door, locked with a password of five letters. Their rule is that it comes out only once the way out is found. When you hold it, a ring in the middle of the screen is your aim, the HUD counts the bullets left, and it names whose Husk, or who, the ring is on. There are twenty bullets and no more, and every shot is a choice.
 - **The truck.** Once Lio remembers, a mission sends you for the two parts the old truck needs. With both fitted, he and Ewan have it running by the next morning. At first only Lio drives: ask him for a ride, then push forward and look where you want to go, and he takes you there. Later he gives you a driving lesson, round three posts and back, and after that you can drive it yourself. The truck stays inside the base. It does not fit through a base gate: drive it into one and it wedges there with you on the maze side, and nobody opens a gate for you before dawn, so the night finds you outside. Lio won't drive at night.
@@ -120,19 +120,19 @@ The story has four chapters: Waking, Remembering, The exit and The bullets. Ever
 
 ## Endings
 
-There are twenty endings: five standard, five hard, five bad, four hidden and one true ending. Each has its own trigger, and each reveals one secret. The first time you reach an ending, its short movie plays. After that it is a short card.
+There are twenty endings in five groups: eight normal, four hard, two hidden, five bad and one true ending. Each has its own trigger. The first time you reach an ending, its short scene plays, then its card. After that it is the card alone.
 
-What happens next depends on the ending:
+What happens next depends on the ending, and its card says which:
 
-- **Most endings**, dying among them, go on from the dawn before, so you keep playing and can look for more.
-- **The endings at the exit** keep your save and offer Try the exit again, so one run can find more than one of them.
-- **A few endings** end the run. After your first ending at the exit or of this kind, New Game lets you pick which of the four chapters to start in.
+- **Rollback**: this morning again, so you keep playing and can look for more.
+- **Back to day 1**: day 1 at noon, with what you have learned kept.
+- **Reinstall**: a new game on a new maze. Only the endings book, the names book, your room and the test count are kept.
 
-Some endings need others first. The book says which, and what each one opens.
+The first time you find an ending, its keepsake goes in your room, and each keepsake hints at the way to another ending.
 
 ### The endings book
 
-The book lists all twenty. An ending you have found shows its name, its kind, the day you first found it, how you reached it, the secret it revealed, which endings it needed first and which it opens. One you have not found is a blank, with only its number and kind.
+The book lists all twenty. An ending you have found shows its name, its group, its card, how many times you have seen it, the test you first found it in and its keepsake. One you have not found is a blank, with only its group.
 
 - It is the journal's Endings tab, and Endings on the title screen.
 - There is one book for each browser, kept apart from the three save slots, so a New Game never clears it.
@@ -158,7 +158,7 @@ The up and down arrows walk the menu, Enter picks, and Escape goes back.
 
 There are three save slots. A New Game saves its start in the slot you pick, and the game saves again at every dawn. A save keeps the people too: how far each one trusts you, what you have done, the stores and the fields, and it keeps the story: your name and which missions are done. Continue picks up from that slot's last save, and a death, or any ending that goes on from the dawn before, reloads it. New Game or Import over a filled slot needs a second tap, so a long game is never replaced by accident. A slot whose save can't be read says so, and is never emptied on its own: it too needs the second tap.
 
-Export save, in the pause menu, downloads the run as a file, and Import, under Load Game on the title screen, brings it back, so a browser clearing its storage can't wipe a long game. If the browser refuses to save (a private window, or full storage), the game says so once, so you can export the run instead. An ending at the exit keeps the slot, so you can try the exit again. An ending that ends the run empties it. The endings book is not in any slot (see [The endings book](#the-endings-book)). A save or export from before the people came still loads at its own day, with everyone's trust, the stores and the fields as they are at the start of a new game. A save keeps your pass on the wayfinder trial, your best time and your forecast; the wayfinders' chart is worked out again from the seed and the days, never stored. A save from before the wayfinders still loads, with no map until you pass the trial. A save from before the game took its new name loads too: an Ivo lost in it comes home alive and hurt, and a newcomer already due is in the base. Saves from before the bigger maze can't be continued.
+Export save, in the pause menu, downloads the run as a file, and Import, under Load Game on the title screen, brings it back, so a browser clearing its storage can't wipe a long game. If the browser refuses to save (a private window, or full storage), the game says so once, so you can export the run instead. An ending that reinstalls starts its slot over, on a new maze. The endings book is not in any slot (see [The endings book](#the-endings-book)). A save or export from before the people came still loads at its own day, with everyone's trust, the stores and the fields as they are at the start of a new game. A save keeps your pass on the wayfinder trial, your best time and your forecast; the wayfinders' chart is worked out again from the seed and the days, never stored. A save from before the wayfinders still loads, with no map until you pass the trial. A save from before the game took its new name loads too: an Ivo lost in it comes home alive and hurt, and a newcomer already due is in the base. Saves from before the bigger maze can't be continued.
 
 ## Controls
 

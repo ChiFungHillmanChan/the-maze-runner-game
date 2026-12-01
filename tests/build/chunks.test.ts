@@ -62,7 +62,8 @@ function reached(roots: string[]): Set<string> {
 }
 
 test('src/story is the story chunk, its scenes, beats and endings\' movies above all, on either kind of slash', () => {
-  expect(manualChunks('/repo/src/story/scenes/endingsOut.ts')).toBe('story');
+  expect(manualChunks('/repo/src/story/scenes/endingCards.ts')).toBe('story');
+  expect(manualChunks('/repo/src/story/endings.ts')).toBe('story'); // beta stage 01: it reads the script, and src/people no longer reaches it
   expect(manualChunks('/repo/src/story/beats/exit.ts')).toBe('story');
   expect(manualChunks('C:\\repo\\src\\story\\missions.ts')).toBe('story');
 });

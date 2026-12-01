@@ -9,10 +9,10 @@ import { DEEP_LOOKS } from '../../src/render/deepProps';
 import { EXIT_DOOR, mergeParts } from '../../src/render/props';
 import type { Ending, SceneSite } from '../../src/story/beat';
 import { burrowBoxes, burrowStart, heartSpot } from '../../src/story/burrow';
-import type { EndingNo } from '../../src/story/endings';
+import type { OldEndingNo as EndingNo } from '../../src/story/oldMovies';
 import { STAND, standLayout } from '../../src/story/exitStand';
 import { MEMORY_PEOPLE } from '../../src/story/ids';
-import { MOVIE_CAP, movieOf, movieSite } from '../../src/story/movies';
+import { MOVIE_CAP, movieOf, movieSite } from '../../src/story/oldMovies';
 import {
   checkScene, resolveAt, sceneFrame, type AnchorCtx, type Scene, type SceneCue, type SceneFrame, type SceneProbe, type Speaker,
 } from '../../src/story/scene';

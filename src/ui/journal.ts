@@ -17,7 +17,7 @@ import {
   MAP_SPANS, MapGestures, PenState, WHEEL_QUIET_MS, clampView, gridToCanvas, mapScale, penExit, type MapView, type PenDone, type PenTool,
 } from './pen';
 import { reachedCount, type EndingsBook } from '../story/book';
-import { ENDING_NOS } from '../story/endings';
+import { ENDING_IDS } from '../story/ids';
 import { isPinId, type PinId } from '../story/ids';
 import { EMPTY_TAB, type MissionCard, type MissionsTabView } from '../story/missionBoard';
 import { bookRows, endingsHtml } from './endingsTab';
@@ -72,7 +72,7 @@ export interface TabCountsOf {
  * there are any.
  */
 export function tabCounts(c: TabCountsOf): Partial<Record<JournalTab, string>> {
-  const out: Partial<Record<JournalTab, string>> = { pages: `${c.pagesHeld}/${c.pagesTotal}`, endings: `${c.endingsReached}/${ENDING_NOS.length}` };
+  const out: Partial<Record<JournalTab, string>> = { pages: `${c.pagesHeld}/${c.pagesTotal}`, endings: `${c.endingsReached}/${ENDING_IDS.length}` };
   if (c.peopleMet > 0) out.people = String(c.peopleMet);
   if (c.missionsOpen > 0) out.missions = String(c.missionsOpen);
   return out;

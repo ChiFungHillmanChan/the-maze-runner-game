@@ -2,7 +2,7 @@ import { CONFIG } from '../config';
 import type { NpcId } from '../people/cast';
 import { setFlag, type PeopleSave } from '../people/state';
 import { hasEnding, type EndingsBook } from './book';
-import { isEndingNo, type EndingNo } from './endings';
+import { isBookId } from './endings';
 import { EVERY_NAME_DEF, MEMORY_DEFS } from './memories';
 import { TRUCK_DEFS } from './truck';
 import {
@@ -56,8 +56,6 @@ export interface MissionDef {
   who?: NpcId;
   /** What it gives. */
   reward?: string;
-  /** A line the card adds once that ending is in the book (Wren's hint after ending 15). */
-  bookHint?: { ending: EndingNo; text: string };
 }
 
 export interface MissionGraph {
@@ -86,8 +84,8 @@ export function needFlag(need: Need): string | null {
 /** Whether a need is met: its mission done, its outcome set, its ending in the book, or its flag set. */
 export function needMet(need: Need, flags: Flags, book: EndingsBook): boolean {
   if (need.startsWith('ending:')) {
-    const n = Number(need.slice('ending:'.length));
-    return isEndingNo(n) && hasEnding(book, n);
+    const id = need.slice('ending:'.length);
+    return isBookId(id) && hasEnding(book, id);
   }
   return has(flags, needFlag(need)!);
 }
@@ -208,7 +206,6 @@ export const GRAPH: MissionGraph = missionGraph([
     id: 'kill', kind: 'main', beat: 11, title: 'The root wall',
     objective: 'One of the root walls by the sealed zone grows over its door. Crouch at it with a firebrand and burn it.', stars: 4,
     where: zone('By the sealed zone'), when: null, outcomes: [], needs: ['ready'], opens: 'now',
-    bookHint: { ending: 15, text: 'Wren knows every root: she says the right one grows over the sealed door itself.' },
   },
   {
     id: 'code', kind: 'main', beat: 12, title: 'The six glyphs', objective: 'Find all six of your pages.', stars: 3,

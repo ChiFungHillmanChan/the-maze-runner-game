@@ -98,7 +98,7 @@ test('an open request past the board\'s three is listed with its Pin button, and
   const flags: Record<string, number> = { 'ask.rook': 5, 'ask.mara': 5, 'ask.ivo': 5, 'ask.lio': 5, 'ask.hollis': 5 };
   for (const id of ['trailer', 'arrival', 'night1', 'place', 'test', 'firstrun'] as const) flags[mission(id)] = 3;
   for (const id of ['memlio', 'memhollis'] as const) flags[mission(id)] = 9;
-  const book = { 9: { firstDay: 8, times: 1 } };
+  const book = { idle: { firstDay: 8, times: 1 } };
   const tab = (pin: 'truck' | null): string =>
     missionsHtml(missionsTab(missionBoard({ flags, day: 10, book, warnings: [], pin, today: null, tonight: null }), flags, GRAPH));
   const html = tab(null);

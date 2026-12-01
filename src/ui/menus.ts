@@ -1,5 +1,4 @@
 import { CONFIG } from '../config';
-import { CAST } from '../people/cast';
 import { MAX_IMPORT_CHARS, type Settings, type SlotState, type SlotSummary } from '../core/save';
 import type { GraphicsController } from '../render/gfx/controller';
 import {
@@ -8,59 +7,10 @@ import {
 } from './controls';
 import { BUILD } from './build';
 import { buildGraphicsTab, type ChipInfo, type GraphicsTab } from './graphicsMenu';
-import { endingTitle, type EndingNo } from '../story/endings';
-import { AFTER_BUTTON, endingCardView } from './endingView';
 import { TitleReel, type ReelMotion } from './titleReel';
 
-// The menus around a run: the title screen, the pause menu, settings and the end screen. Each is a full-screen layer
-// of #ui, hidden until shown. main.ts decides which is up; none of them knows about the others.
-
-/** How a run ended, for the end screen. */
-export interface RunSummary {
-  won: boolean;
-  /** The day as the HUD showed it at the end. */
-  day: number;
-  pages: number;
-  nightsOutside: number;
-  caught: number;
-  seed: number;
-  /** After the final run: who went out, who stayed and who was lost, as names (or cast ids). Absent on any other end. */
-  ending?: { out: readonly string[]; stayed: readonly string[]; lost: readonly string[] };
-  /** The exit or final ending the run reached, titled on the end screen. */
-  endingNo?: EndingNo;
-  /** The first time this ending was reached: the end screen says what it reveals. */
-  first?: boolean;
-  /** An exit ending: the primary button tries the exit again instead of a New Game. */
-  retry?: boolean;
-}
-
-/** The ending's title when the run reached one ("Ending 1 · All Together"), else "Escaped on day N" or "The maze kept you.". */
-export function endTitle(s: Pick<RunSummary, 'won' | 'day' | 'endingNo'>): string {
-  if (s.endingNo !== undefined) return endingTitle(s.endingNo);
-  return s.won ? `Escaped on day ${s.day}` : 'The maze kept you.';
-}
-
-/** The run in three lines, as [label, value]. */
-export function endStats(s: RunSummary): [string, string][] {
-  return [
-    ['Pages found', `${s.pages} / ${CONFIG.PAGES}`],
-    ['Nights survived outside', String(s.nightsOutside)],
-    ['Times caught', String(s.caught)],
-  ];
-}
-
-/** "Rook", "Rook and Mara" or "Rook, Mara and Ivo". */
-const joinNames = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
-
-/** A cast id shown as the cast's name; anything else (a name already written) is left as it is. */
-const shownName = (who: string): string => CAST.find((d) => d.id === who)?.name ?? who;
-
-/** The end screen's roll call: a line each for who went out, who stayed and who was lost. A list with nobody in it has no line. */
-export function rollCall(e: NonNullable<RunSummary['ending']>): string[] {
-  return ([['Went out', e.out], ['Stayed', e.stayed], ['Lost', e.lost]] as const)
-    .filter(([, who]) => who.length > 0)
-    .map(([label, who]) => `${label}: ${joinNames(who.map(shownName))}.`);
-}
+// The menus around a run: the title screen, the pause menu and settings. Each is a full-screen layer of #ui, hidden
+// until shown. main.ts decides which is up; none of them knows about the others.
 
 /** The game's name, as a reader meets it: the tab, the title, the README. */
 export const GAME_NAME = 'The Maze of Forgotten Names';
@@ -941,62 +891,5 @@ export class SettingsPanel extends Layer {
     if (!this.isOpen) return;
     super.hide();
     this.onClose();
-  }
-}
-
-export interface EndActions {
-  newGame(): void;
-  title(): void;
-  /** After an exit ending: the run goes on from its slot's save, to try the exit again. */
-  retry(): void;
-}
-
-/**
- * The ending's title, kind and (the first time) what it reveals, or "Escaped on day N" or "The maze kept you."; the roll
- * call after the final run, the run's stats and seed, then New Game (Try the exit again after an exit ending) or Title.
- */
-export class EndScreen extends Layer {
-  private readonly heading: HTMLElement;
-  private readonly kind: HTMLElement;
-  private readonly revealed: HTMLElement;
-  private readonly stats: HTMLElement;
-  private readonly roll: HTMLElement;
-  private readonly seedText: HTMLElement;
-  private readonly primary: HTMLButtonElement;
-  private retrying = false;
-
-  constructor(uiRoot: HTMLElement, a: EndActions) {
-    super(uiRoot, 'menu-end');
-    const doc = this.doc;
-    const box = el(doc, 'div', 'menu-box');
-    this.heading = el(doc, 'h2', 'menu-heading menu-end-title');
-    this.kind = el(doc, 'p', 'ending-card-kind');
-    this.revealed = el(doc, 'p', 'ending-card-reveal');
-    this.stats = el(doc, 'dl', 'menu-stats');
-    this.roll = el(doc, 'div', 'menu-roll');
-    this.seedText = el(doc, 'p', 'menu-seed-text');
-    const row = el(doc, 'div', 'menu-row');
-    this.primary = button(doc, AFTER_BUTTON.final, () => (this.retrying ? a.retry() : a.newGame()), 'menu-button menu-primary');
-    row.append(this.primary, button(doc, 'Title', () => a.title()));
-    box.append(this.heading, this.kind, this.revealed, this.roll, this.stats, this.seedText, row);
-    this.root.append(box);
-  }
-
-  show(s: RunSummary): void {
-    this.root.classList.toggle('won', s.won);
-    this.heading.textContent = endTitle(s);
-    const view = s.endingNo !== undefined ? endingCardView({ n: s.endingNo, first: s.first === true }) : null;
-    this.kind.textContent = view?.kind ?? '';
-    this.kind.hidden = !view;
-    this.revealed.textContent = view?.reveal ?? '';
-    this.revealed.hidden = !view?.reveal;
-    this.retrying = s.retry === true;
-    this.primary.textContent = this.retrying ? AFTER_BUTTON.exit : AFTER_BUTTON.final;
-    this.stats.replaceChildren(...endStats(s).flatMap(([k, v]) => [el(this.doc, 'dt', '', k), el(this.doc, 'dd', '', v)]));
-    const lines = s.ending ? rollCall(s.ending) : [];
-    this.roll.replaceChildren(...lines.map((line) => el(this.doc, 'p', 'menu-roll-line', line)));
-    this.roll.hidden = lines.length === 0;
-    this.seedText.textContent = `Seed ${s.seed}`;
-    this.reveal();
   }
 }

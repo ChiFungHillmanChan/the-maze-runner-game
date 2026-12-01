@@ -1,7 +1,7 @@
 import { BASE_PROPS } from '../core/baseLayout';
 import { npcDef } from '../people/cast';
 import type { StoryTarget } from './beat';
-import { hasEnding, type EndingsBook } from './book';
+import type { EndingsBook } from './book';
 import { mission, type MissionId, type MissionKind, type PinId } from './ids';
 import { GRAPH, missionOutcome, type Flags, type MissionDef, type MissionGraph } from './missions';
 
@@ -84,18 +84,14 @@ export const REQUESTS_SHOWN = 3;
 /** What a card says for a mission with no time limit: the spec's anti-goal wants every card to say by when. */
 export const ANY_TIME = 'Any time';
 
-/**
- * A mission's card. Its line adds the mission's book hint once that ending is in `book` (Wren's after ending 15), and a
- * mission with no time limit says ANY_TIME.
- */
-export function missionCard(def: MissionDef, book: EndingsBook = {}): MissionCard {
-  const hint = def.bookHint;
+/** A mission's card. A mission with no time limit says ANY_TIME. */
+export function missionCard(def: MissionDef): MissionCard {
   return {
     id: def.id,
     kind: def.kind,
     stars: def.stars,
     title: def.title,
-    what: hint && hasEnding(book, hint.ending) ? `${def.objective} ${hint.text}` : def.objective,
+    what: def.objective,
     where: def.where.label,
     when: def.when ?? ANY_TIME,
     who: def.who === undefined ? null : npcDef(def.who).name,
@@ -118,7 +114,7 @@ const pinnable = (v: MissionBoardView): MissionCard[] => [...(v.main ? [v.main] 
  */
 export function missionBoard(i: BoardInput, graph: MissionGraph = GRAPH): MissionBoardView {
   const open = graph.open(i.flags, i.day, i.book).map((id) => graph.def(id));
-  const card = (m: MissionDef): MissionCard => missionCard(m, i.book);
+  const card = (m: MissionDef): MissionCard => missionCard(m);
   const mains = open.filter((m) => m.kind === 'main' && !m.scene).map(card);
   const requests = [...open.filter((m) => m.kind === 'request' || m.kind === 'memory').map(card), ...(i.people ?? [])];
   const view: MissionBoardView = {

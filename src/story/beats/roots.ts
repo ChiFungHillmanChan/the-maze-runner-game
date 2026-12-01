@@ -1,22 +1,19 @@
 import { burntFlag } from '../../people/breakables';
 import { hasFlag } from '../../people/state';
 import type { Beat, PropView, StoryCtx, StoryCue, StoryUse } from '../beat';
-import { hasEnding } from '../book';
 import { mission } from '../ids';
 import { completeMission, missionStatus } from '../missions';
 import { ROOT_REACH, rightBurnt, rootWalls, type RootWall } from '../rootWalls';
-import { aim, targetSlot } from '../targets';
 import { socketSite } from './fire';
 
 // The root walls (stage 6, spec 9.2, 9.5 and 15; the plan's Decisions 5-8): crouched at a root wall with a firebrand,
 // while the root wall mission is open, the player sets it alight (the game's BreakSystem burns it, and sets its
 // `burnt.root.n` flag when it is done). The right one, over the sealed door, plays the coreDoor scene, whose end opens
-// the door and completes `kill`; an old save whose door is already open counts as burnt. A wrong one, lit this session,
-// is ending 15 as its burn finishes. Once ending 15 is in the book, Wren's hint points the HUD at the right one.
+// the door and completes `kill`; an old save whose door is already open counts as burnt. A wrong one only burns: the old
+// line's ending 15 (and the hint it opened) retired with it (beta stage 01).
 
 /** The use's priority, as the fire beat's others had it. */
 const USE_PRIORITY = 2;
-const LABEL = 'The root wall over the sealed door';
 
 const dist = (a: { x: number; z: number }, b: { x: number; z: number }): number => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -30,7 +27,6 @@ export function makeRootBeats(): Beat[] {
   // What the beat keeps between frames, never in a save: the walls it set alight this session (burning until their flag
   // shows), and whether it has asked for the coreDoor scene.
   const memo = { lit: new Set<string>(), asked: false };
-  const hint = targetSlot('kill');
 
   /** The wall a burn would take: the nearest still grown within reach, when it is not already burning; else null. */
   const burnable = (c: StoryCtx): RootWall | null => {
@@ -80,30 +76,14 @@ export function makeRootBeats(): Beat[] {
         }
       }
 
-      // A wrong wall lit this session: ending 15 as its burn finishes. A flag read from a save does nothing.
-      if (memo.lit.size > 0) {
-        let fired = false;
-        for (const w of rootWalls(c.world)) {
-          if (!memo.lit.has(w.id) || !hasFlag(c.people, burntFlag(w.id))) continue;
-          memo.lit.delete(w.id);
-          if (!w.right && !fired) {
-            fired = true;
-            out.push({ kind: 'ending', n: 15 });
-          }
-        }
-      }
+      // A wall lit this session is no longer burning once its flag shows.
+      for (const w of rootWalls(c.world)) if (memo.lit.has(w.id) && hasFlag(c.people, burntFlag(w.id))) memo.lit.delete(w.id);
     },
 
     uses(c): readonly StoryUse[] {
       const w = burnable(c);
       if (!w) return [];
       return [{ use: 'burnRoot', x: w.at.x, z: w.at.z, reach: ROOT_REACH, priority: USE_PRIORITY, prompt: 'Set the root wall alight', verb: 'Burn' }];
-    },
-
-    hud(c) {
-      if (!killOpen(c) || !hasEnding(c.book, 15)) return {};
-      const { at } = rootWalls(c.world)[0];
-      return { target: aim(hint, at.x, at.z, LABEL) };
     },
 
     props(c): readonly PropView[] {

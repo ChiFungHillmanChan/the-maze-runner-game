@@ -21,7 +21,7 @@ import { testOpen } from '../../src/people/runnerTest';
 import { PeopleSim } from '../../src/people/sim';
 import { applyTrust, livePeople, peopleAtDawn, setFlag, type PeopleState, type Stores } from '../../src/people/state';
 import { TalkSession, applyEffects, offers, openTalk, type TalkCtx } from '../../src/people/talk';
-import type { Ending, HuskView, StageCall, StoryCtx, StoryCue, StoryInput, StoryPlayer, StoryUseKind } from '../../src/story/beat';
+import type { HuskView, StageCall, StoryCtx, StoryCue, StoryInput, StoryPlayer, StoryUseKind } from '../../src/story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
 import type { EndingsBook } from '../../src/story/book';
 import { ROUTE, TOP, lookAt } from '../../src/story/climbRoute';
@@ -102,8 +102,6 @@ export class StoryRig {
   asked: NpcId | null = null;
   /** The talks a beat asked for that could not open (the game's talkTo refuses: they lay hurt, were away or off stage), in order. */
   readonly refused: NpcId[] = [];
-  /** The roll call the story ended on, once it has. */
-  ending: Ending | null = null;
   /** The days Pell's forecast was granted on, as RunnerSystem would grant it. */
   readonly pellGrants: number[] = [];
 
@@ -487,9 +485,6 @@ export class StoryRig {
         this.at(cue.spot.x, cue.spot.z);
         this.player.yaw = cue.spot.yaw;
         if (cue.level) this.player.pitch = 0;
-        break;
-      case 'end':
-        this.ending = cue.ending;
         break;
       default:
         break;

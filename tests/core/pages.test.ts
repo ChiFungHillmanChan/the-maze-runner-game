@@ -167,7 +167,7 @@ test('the public README is the game as it is now: seven tabs, the endings and th
   expect(readme).not.toMatch(/\(Map, Schedule, Pages, Code, People, Missions\)/);
   // What was false: Pell's day, a death with no ending, a run with no end, a slot emptied by any escape.
   expect(readme).not.toMatch(/day 22|You wake at your last dawn save|The days never end|Escaping empties the slot/);
-  expect(readme).toMatch(/Dying is an ending too, ending 10\./);
+  expect(readme).toMatch(/is a rollback, not an ending: play goes on from this morning's save/); // beta spec §7.1
   expect(readme).not.toMatch(/Auto, High or Low/);
   // What a reader looks for, each under a heading or a bullet of its own.
   for (const head of ['## Missions', '## Endings', '### The endings book', '## Content notice', '## Saving', '## Controls']) {
@@ -176,8 +176,8 @@ test('the public README is the game as it is now: seven tabs, the endings and th
   for (const bullet of ['The gun.', 'The truck.', 'Breaking things.', 'Memories.', 'The mission board.']) {
     expect(readme, bullet).toContain(`\n- **${bullet}**`);
   }
-  expect(readme).toMatch(/twenty endings: five standard, five hard, five bad, four hidden and one true ending/);
-  expect(ENDINGS.map((d) => d.kind).sort().join()).toBe([...Array(5).fill('bad'), ...Array(5).fill('hard'), ...Array(4).fill('hidden'), ...Array(5).fill('standard'), 'true'].join());
+  expect(readme).toMatch(/twenty endings in five groups: eight normal, four hard, two hidden, five bad and one true ending/);
+  expect(ENDINGS.filter((d) => !d.egg).map((d) => d.kind).sort().join()).toBe([...Array(5).fill('bad'), ...Array(4).fill('hard'), ...Array(2).fill('hidden'), ...Array(8).fill('normal'), 'true'].join());
   expect(readme).toMatch(/one book for each browser/);
   expect(readme).toMatch(/Export save writes the book into the file/);
   expect(readme).toMatch(/suicide, which is never shown on screen/);
@@ -195,12 +195,14 @@ test('the public README is the game as it is now: seven tabs, the endings and th
   expect(readme).toMatch(/and a table each for the map pen, the exit panel, the truck, the box's keypad and the gun/);
 });
 
-test("the public README gives away none of the endings' names or secrets, or the false name (SP-10)", () => {
+test("the public README gives away none of the endings' cards or what their keepsakes teach, or the false name (SP-10)", () => {
   const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
   const sentences = (text: string) => text.split(/(?<=[.!?])\s+/).filter((t) => t.length > 0);
   for (const d of ENDINGS) {
-    expect(readme, `ending ${d.n}'s name`).not.toContain(d.name);
-    for (const line of sentences(d.secret)) expect(readme, `ending ${d.n}'s secret`).not.toContain(line);
+    // A name of two words or more is the ending's own (one-word names like "Everyone" are ordinary words).
+    if (d.name.includes(' ')) expect(readme, `${d.id}'s name`).not.toContain(d.name);
+    expect(readme, `${d.id}'s card`).not.toContain(d.card);
+    for (const line of sentences(d.keepsake?.hint ?? '')) expect(readme, `${d.id}'s hint`).not.toContain(line);
   }
   expect(readme).not.toMatch(/\bLena\b|false name/i);
   // The act the game never shows is not described here either.

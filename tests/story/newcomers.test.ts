@@ -15,7 +15,7 @@ import {
 import { cellsOut, gateLines, insideGate } from '../../src/story/sites';
 import { newStory } from '../../src/story/state';
 
-// The newcomers (stage 3, Task 5): when each is due, the night they lie out, ending 17, the dawn and the greeting.
+// The newcomers (stage 3, Task 5): when each is due, the night they lie out, the dawn and the greeting.
 
 const tove = NEWCOMERS.find((n) => n.id === 'tove')!;
 const arlo = NEWCOMERS.find((n) => n.id === 'arlo')!;
@@ -188,7 +188,7 @@ describe('the night before', () => {
     ]);
   });
 
-  describe('ending 17 (Review Focus 4)', () => {
+  describe('no ending at the newcomer (the old ending 17 retired: beta stage 01)', () => {
     const reach = (tp: TimePoint, flags: Record<string, number>, inBase: boolean): StoryCue[] => {
       const r = rig(tp, flags);
       const at = cellCenter(cellsOut(WORLD, r.ctx.walls, 'S', NEWCOMER_STEPS, SEED, 'tove', 9)!);
@@ -196,26 +196,14 @@ describe('the night before', () => {
       return [...r.step(), ...r.step(), ...r.step()];
     };
 
-    test('out of the base and within reach: exactly one ending 17 that night', () => {
-      // Its movie's site (stage 10): the newcomer's cell's centre, facing the player (1 m east of it), and the newcomer as the crowd.
-      const at = cellCenter(cellsOut(WORLD, rig(night(), { 'm.rescue': 9 }).ctx.walls, 'S', NEWCOMER_STEPS, SEED, 'tove', 9)!);
-      expect(endings(reach(night(), { 'm.rescue': 9 }, false))).toEqual([
-        { kind: 'ending', n: 17, site: { site: { x: at.x, z: at.z, yaw: Math.PI / 2 }, crowd: ['tove'] } },
-      ]);
-    });
-
-    test('in the base at the same spot: none', () => {
+    test('out of the base and within reach, in the base, by day, once she has come: none', () => {
+      expect(endings(reach(night(), { 'm.rescue': 9 }, false))).toEqual([]);
       expect(endings(reach(night(), { 'm.rescue': 9 }, true))).toEqual([]);
-    });
-
-    test('in the day phase: none', () => {
       expect(endings(reach({ day: 9, phase: 'day', t: 300 }, { 'm.rescue': 9 }, false))).toEqual([]);
-    });
-
-    test('once she has come: none', () => {
       expect(endings(reach(night(), { 'm.rescue': 9, 'came.tove': 10 }, false))).toEqual([]);
     });
   });
+;
 });
 
 describe('the walk (Review Focus 3): both are in before the council opens', () => {

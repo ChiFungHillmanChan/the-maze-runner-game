@@ -1,53 +1,54 @@
 import type { ReachedEnding } from '../story/book';
-import { endingDef, endingTitle, KIND_LABELS, type EndingAfter } from '../story/endings';
+import { AFTER_LABELS, GROUP_LABELS, bookCount, endingDef, type EndingGroup } from '../story/endings';
+import { BOOK_LINES, CARD_BUTTONS } from '../story/script/s18';
 
-// What an ending card says (spec 10.1, step 5), as plain text: the full card the first time an ending is reached, the
-// short one after. Its own file, apart from endingCard.ts, so the end screen in menus.ts can use it without an import
-// cycle (endingCard.ts builds on menus.ts's Layer).
+// What an ending card says (beta spec §17.10), as plain text: the group's colour bar and label, the ending's name, its
+// card line, what comes after it, the first time its keepsake, the count of endings found, and one button. Its own
+// file, apart from endingCard.ts, so other UI can use it without an import cycle (endingCard.ts builds on menus.ts's
+// Layer). The words are the script's (S5, S12, S18).
 
-/**
- * The ending card's text. `note` is null after the first time. `reveal` is null on the end screen's view after the
- * first time; a reload's short card keeps it as its one line (reloadCard).
- */
 export interface EndingCardView {
+  /** The group, for the colour bar. */
+  group: EndingGroup;
+  /** The group's label (S18 groups). */
+  groupLabel: string;
+  /** The ending's name (S18 names). */
   heading: string;
-  kind: string;
-  reveal: string | null;
-  note: string | null;
+  /** The card line (S5). */
+  line: string;
+  /** "After: Rollback" (S18 after). */
+  after: string;
+  /** The keepsake, the first time: it goes on the shelf in your room. Null after. */
+  keepsake: string | null;
+  /** "Endings found n / 20" (S18 book.count). */
+  count: string;
+  /** The one button: how play goes on (S18 card.*). */
   button: string;
 }
 
-/** The primary button after each kind of ending: on from the dawn before, the exit again, or a new run. */
-export const AFTER_BUTTON: Record<EndingAfter, string> = {
-  ordinary: 'Go on from dawn',
-  exit: 'Try the exit again',
-  final: 'New Game',
-};
+/** "Keepsake: {name}" (S18 book.keepsake). */
+export const keepsakeLine = (name: string): string => BOOK_LINES.keepsake.replace('{name}', name);
 
-export const BOOK_NOTE = 'Written in your endings book.';
-
-/**
- * The card that stands over a reload after `ending` (Game puts it up over the black): the full card the first time an
- * ordinary ending is reached, and after that the short one of spec 10.1, "the title, one line, and how play goes on":
- * the one line is what the ending reveals, as its row in the book says it, and the button says how play goes on. None
- * after a plain death or with no reload. While it is up the run asks for no pointer lock (main's startRun): its one
- * button needs the cursor, and its close asks for the lock itself.
- */
-export function reloadCard(ending: ReachedEnding | null | undefined): EndingCardView | null {
-  return ending ? { ...endingCardView(ending), reveal: revealLine(ending) } : null;
+/** The card for ending `r.id`, with `found` of the twenty in the book. Its keepsake shows the first time only. */
+export function endingCardView(r: ReachedEnding, found: number): EndingCardView {
+  const def = endingDef(r.id);
+  return {
+    group: def.group,
+    groupLabel: GROUP_LABELS[def.group],
+    heading: def.name,
+    line: def.card,
+    after: AFTER_LABELS[def.after],
+    keepsake: r.first && def.keepsake ? keepsakeLine(def.keepsake.name) : null,
+    count: bookCount(found),
+    button: CARD_BUTTONS[def.after],
+  };
 }
 
-/** What ending `r.n` reveals, as the card's line. */
-const revealLine = (r: ReachedEnding): string => `Revealed: ${endingDef(r.n).reveals}.`;
-
-/** The card for ending `r.n`: its title and kind, and the first time, what it reveals and that the book has it now. */
-export function endingCardView(r: ReachedEnding): EndingCardView {
-  const def = endingDef(r.n);
-  return {
-    heading: endingTitle(r.n),
-    kind: KIND_LABELS[def.kind],
-    reveal: r.first ? revealLine(r) : null,
-    note: r.first ? BOOK_NOTE : null,
-    button: AFTER_BUTTON[def.after],
-  };
+/**
+ * The card that stands over a run started after `ending` (Game puts it up over the black): every ending has one. None
+ * after a plain catch or with no reload. While it is up the run asks for no pointer lock (main's startRun): its one
+ * button needs the cursor, and its close asks for the lock itself.
+ */
+export function reloadCard(ending: ReachedEnding | null | undefined, found: number): EndingCardView | null {
+  return ending ? endingCardView(ending, found) : null;
 }

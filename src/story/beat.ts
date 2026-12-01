@@ -11,9 +11,8 @@ import type { RunnerSave } from '../people/runner';
 import type { TestEvent } from '../people/runnerTest';
 import type { PeopleState } from '../people/state';
 import type { EndingsBook } from './book';
-import type { EndingNo } from './endings';
 import type { ShotTarget } from './gun';
-import type { AnchorName, MissionId, SceneId, SceneMotion, StoryPropId, StorySignal, StorySound } from './ids';
+import type { AnchorName, BookId, MissionId, SceneId, SceneMotion, StoryPropId, StorySignal, StorySound } from './ids';
 import type { StorySave } from './state';
 
 // The beat's shapes (Phase 4): what a beat is given, what it can be told, and what it can ask for. Types only. A beat
@@ -129,9 +128,6 @@ export interface Ending {
   lost: readonly NpcId[];
 }
 
-/** The exit endings the stand's arithmetic can give (spec 8.1). */
-export type ExitEndingNo = 1 | 2 | 3 | 4 | 8;
-
 /** A Husk stood still at the exit (NightFlow.standAll). */
 export interface HuskStand {
   id: number;
@@ -156,8 +152,6 @@ export type StoryCue =
   | { kind: 'lure'; x: number; z: number; radius: number; nearest: boolean }
   | { kind: 'watch'; at: Pt | null }
   | { kind: 'nameEntry'; suggestion: string }
-  /** The run ends on exit ending `n`, with its roll call: the slot is kept for the retry from the dawn before. */
-  | { kind: 'end'; n: ExitEndingNo; ending: Ending }
   /** A breakable set alight (stage 8's BreakSystem.ignite(id, false)): a root wall, by the story's own use. */
   | { kind: 'ignite'; id: string }
   /** The night's Husks cleared and these stood still (NightFlow.standAll); an empty list sinks every stood one. */
@@ -172,18 +166,18 @@ export type StoryCue =
   /** `who`'s Husk was shot at the exit: the endings book keeps it, so the journal can show what it held (spec 6.2). */
   | { kind: 'freed'; who: HuskOwner }
   /**
-   * An ending the story reaches (17, the newcomer): the game fades to its card and runs endingActions. `site` is where
-   * its first-time movie is filmed (stage 10, story/movies), laid over the ending's own defaults.
+   * An ending the story reaches (beta spec §12): the game plays its scene the first time, fades to its card and runs
+   * endingActions. `site` is where its scene is filmed (story/movies), when the beat names one.
    */
-  | { kind: 'ending'; n: EndingNo; site?: SceneSite }
+  | { kind: 'ending'; id: BookId; site?: SceneSite }
+  /** A catch the story makes (a sleeper woken, the box's trap): as a Husk's touch, a rollback to this morning. */
+  | { kind: 'caught' }
   /** Husk `id` walks to `at` (NightFlow.send): home, before dawn (stage 10). */
   | { kind: 'home'; id: number; at: Pt }
   /** Husk `id` sinks where it stands, seen (NightFlow.sinkAway). */
   | { kind: 'sinkHusk'; id: number }
   /** Open the box's keypad (stage 7): the story system's own, as the name entry is. It answers with a `keyed` input. */
   | { kind: 'keypad' }
-  /** Ending 6, never shown (spec 10.6): black, one shot, the end screen (Game.lastBullet). */
-  | { kind: 'lastBullet' }
   | { kind: 'board' }; // open Phase 3's Chart House board
 
 /** Where a beat puts someone while it runs. */

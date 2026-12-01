@@ -22,8 +22,12 @@ export const SLOTS = 3;
 /** The one save of v1 (one slot, the 31-cell maze). It is never loaded, written or removed: the title only notes it. */
 export const LEGACY_SAVE_KEY = 'shiftwall.save.v1';
 export const SETTINGS_KEY = 'shiftwall.settings.v1';
-/** The endings book (spec 10.2): one per browser, beside the settings and never in a slot. No slot write or clear touches it. */
-export const ENDINGS_KEY = 'shiftwall.endings.v1';
+/**
+ * The endings book (spec 10.2): one per browser, beside the settings and never in a slot. No slot write or clear
+ * touches it. v2 since the beta's endings (beta stage 01): keyed by ending id. The v1 book of the old twenty is left as
+ * it was, and never read.
+ */
+export const ENDINGS_KEY = 'shiftwall.endings.v2';
 /** Where slot `slot`'s run is kept. The key keeps its v2 name whatever version the save inside says (ruling C7). */
 export const slotKey = (slot: number): string => `shiftwall.save.v2.slot${slot}`;
 /** Where slot `slot`'s map marks are kept, beside its run. */

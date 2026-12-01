@@ -9,10 +9,10 @@ import { placeSpot, type Spot } from '../../src/people/places';
 import type { Ending, SceneSite } from '../../src/story/beat';
 import { burrowStart, heartSpot } from '../../src/story/burrow';
 import { GARDEN_SPOT } from '../../src/story/deep';
-import type { EndingNo } from '../../src/story/endings';
+import type { OldEndingNo as EndingNo } from '../../src/story/oldMovies';
 import { exitSites } from '../../src/story/exitStand';
 import type { SceneId, StorySound } from '../../src/story/ids';
-import { MOVIE_IDS, movieOf, movieSite } from '../../src/story/movies';
+import { MOVIE_IDS, movieOf, movieSite } from '../../src/story/oldMovies';
 import { SCENES } from '../../src/story/scenes';
 import { FakeAudioContext, made, resetFake, unlockNow, type FakeNode, type FakeParam } from '../audio/fakeAudio';
 

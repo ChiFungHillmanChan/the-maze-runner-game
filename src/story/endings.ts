@@ -1,180 +1,119 @@
-// The twenty endings (spec 10.1, 10.3 and 10.4): each one's number, name, kind, how play goes on after it, what it
-// reveals and which endings must be in the book first. Pure data: nothing here reads the game or the book.
+import { BOOK_IDS, ENDING_IDS, type BookId, type EndingId } from './ids';
+import { KEEPSAKES, type Keepsake } from './script/s12';
+import { AFTER_LABELS, BOOK_COUNT, ENDING_NAMES, GROUP_LABELS } from './script/s18';
+import { S5 } from './script/s5';
 
-/** An ending's number, 1 to 20. */
-export type EndingNo = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20;
+// The twenty endings (beta spec §12): each one's id, name, group, kind, what comes after it, which ending it teaches the
+// way into (§12.6), its card line and its keepsake (§13). The egg A Week Late (§12.8) has a page in the book but is not
+// one of the twenty. The words are the script's (story/script: S5, S12, S18). Pure data: nothing here reads the game or
+// the book.
 
-/** Every ending's number, in order. */
-export const ENDING_NOS: readonly EndingNo[] = Object.freeze<EndingNo[]>([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+export { BOOK_IDS, ENDING_IDS, type BookId, type EndingId } from './ids';
 
-/** The kinds (spec 10.3): standard 5, hard 5, bad 5, hidden 4 and true 1. */
-export type EndingKind = 'standard' | 'hard' | 'bad' | 'hidden' | 'true';
+/** Where an ending happens (§12.1–§12.5): up a wall, down the lift, off the map, in the base, or at the developer. */
+export type EndingGroup = 'up' | 'down' | 'out' | 'stay' | 'dev';
+export const ENDING_GROUPS: readonly EndingGroup[] = ['up', 'down', 'out', 'stay', 'dev'];
+
+/** The kinds (§12): normal, hard, hidden, bad, and the one true ending. */
+export type EndingKind = 'normal' | 'hard' | 'hidden' | 'bad' | 'true';
 
 /**
- * How play goes on after an ending (spec 10.1, step 4): an ordinary ending goes on from the dawn before, an exit ending
- * offers a retry of the exit, and a final ending ends the run.
+ * What comes after an ending (§12): `rollback`, today's dawn with the log kept; `day1`, day 1 at 12:00 with the log
+ * kept; `reinstall`, a new game on a new seed, with only the endings book, the names book, the room (and the test count
+ * and settings) kept.
  */
-export type EndingAfter = 'ordinary' | 'exit' | 'final';
+export type EndingAfter = 'rollback' | 'day1' | 'reinstall';
 
 export interface EndingDef {
-  n: EndingNo;
+  id: BookId;
+  /** Its name (S18), as the card and the book show it. */
   name: string;
+  group: EndingGroup;
   kind: EndingKind;
   after: EndingAfter;
-  /** The secret it reveals, as a phrase the card puts after "Revealed: ". */
-  reveals: string;
-  /** How it was reached, as the book says it once the ending is found (spec 10.2): one sentence. */
-  how: string;
-  /** The secret itself, as the book tells it once the ending is found (spec 10.2): one or two sentences. */
-  secret: string;
-  /** The endings that must be in the book before this one can be reached (spec 10.4). */
-  needs: readonly EndingNo[];
-  /** A condition beyond `needs`, checked by the ending's own trigger and not by the book. */
-  needsNote?: string;
+  /** The ending it teaches the way into (§12.6), or null: Everyone teaches the end, and the egg nothing. */
+  teaches: EndingId | null;
+  /** The card's line (S5). */
+  card: string;
+  /** Its keepsake (S12; a keepsake's id is its ending's), or null for the egg. */
+  keepsake: Keepsake | null;
+  /** The egg (§12.8): a secret page in the book, never counted in the twenty. */
+  egg?: true;
 }
 
-/** Ending 20 needs every other ending first. */
-const ALL_BUT_TRUE: readonly EndingNo[] = ENDING_NOS.filter((n) => n !== 20);
-
-const FALSE_NAME = 'finding the false name';
-
-/**
- * The twenty, in number order. `how` and `secret` are the book's two lines for a found ending. Their facts are the spec's
- * (10.3, 5.5, 5.7, 6.3, 6.4) and each ending's own movie's (scenes/endingsOut, endingsIn). Ending 6's `how` tells nothing
- * of the act (spec 10.6: it is never shown). Ending 9's `secret` says that someone uses a false name, never whose.
- */
-export const ENDINGS: readonly EndingDef[] = Object.freeze<EndingDef[]>([
-  {
-    n: 1, name: 'All Together', kind: 'hard', after: 'exit', reveals: 'what lies outside the maze', needs: [],
-    how: 'At the exit, all twenty bullets hit a Husk and nobody was left behind.',
-    secret: 'Outside the maze there is grass, wind, and a road somewhere past the hill.',
-  },
-  {
-    n: 2, name: 'Someone Missing', kind: 'standard', after: 'exit', reveals: 'when you leave, the maze swallows a stranger to replace you', needs: [],
-    how: 'At the exit a bullet missed, or hit a person, and someone was left behind.',
-    secret: 'The maze always keeps twenty people. When one leaves, it swallows a stranger to take their place.',
-  },
-  {
-    n: 3, name: 'Not One Shot', kind: 'hidden', after: 'exit', reveals: "the base's houses were built by an earlier group who stayed", needs: [],
-    how: "With all four wayfinders' trust, you asked everyone at the exit not to fire, and all twenty stayed.",
-    secret: "The base's houses were built by an earlier group, who chose to stay as well.",
-  },
-  {
-    n: 4, name: 'Staying Behind', kind: 'standard', after: 'exit', reveals: 'Hollis once stayed behind the same way', needs: [],
-    how: 'At the exit you gave your own bullet to someone else, and stayed behind.',
-    secret: 'Hollis once stayed behind the same way, long ago, so that the rest could go.',
-  },
-  {
-    n: 5, name: 'Alone', kind: 'bad', after: 'final', reveals: 'years have passed outside', needs: [9], needsNote: FALSE_NAME,
-    how: 'With the stolen gun, you shot whoever blocked your way and left the maze alone.',
-    secret: 'Years have passed outside. The road is paved, and there are lights where there was a field.',
-  },
-  {
-    n: 6, name: 'The Last Bullet', kind: 'bad', after: 'final', reveals: 'how the first people ended', needs: [9], needsNote: FALSE_NAME,
-    how: 'The book does not tell this one, and keeps only the empty place that was left behind.',
-    secret: 'The first people ended this way too, one by one, and then it was quiet. The maze never leaves a place empty.',
-  },
-  {
-    n: 7, name: 'The Heart', kind: 'hidden', after: 'final', reveals: "the heart holds the memory of the maker's child", needs: [9, 13],
-    how: 'With the stolen gun, you followed a Husk home to the first root and shot it.',
-    secret: "The heart held the memory of the maker's child. The maze died, and everyone's memories died with it.",
-  },
-  {
-    n: 8, name: 'The Maker', kind: 'hard', after: 'exit', reveals: 'who the maker is and whom she keeps remembering', needs: [7, 12],
-    needsNote: 'someone stays at the exit',
-    how: 'You kept a bullet at the exit, carried the gun out, and shot the maker, who did not run.',
-    secret: 'The maker is a mother in a small house outside the exit. She keeps the maze so that she will never forget her lost child.',
-  },
-  {
-    n: 9, name: 'Nobody Remembers You', kind: 'bad', after: 'ordinary', reveals: 'how people vanished before, and that someone uses a false name', needs: [],
-    how: 'You tried the gun box with the password everyone knows, which was wrong, and you were caught.',
-    secret: 'This is how people vanished before: the base asks the maze to eat every memory of them. And the password was wrong because someone uses a false name.',
-  },
-  {
-    n: 10, name: 'Died in the Maze', kind: 'bad', after: 'ordinary', reveals: 'how Husks eat memories', needs: [],
-    how: 'A Husk caught you, or night fell while you were shut out of the base.',
-    secret: 'Husks eat memories by touch. One touch and a name is gone, and then the next one.',
-  },
-  {
-    n: 11, name: 'Your Own Husk', kind: 'hidden', after: 'ordinary', reveals: 'who you were outside', needs: [],
-    how: 'At night you found your own Husk and let it touch you.',
-    secret: 'You had a bicycle shop by the river, with your name over the door. You were riding home in the rain when the road turned the wrong way.',
-  },
-  {
-    n: 12, name: 'Where the Gun Came From', kind: 'standard', after: 'ordinary', reveals: "the first people brought the gun, and it is Hollis's", needs: [],
-    how: 'You helped Hollis remember who he is.',
-    secret: "The first people brought the gun in, and it is Hollis's. He came to bring someone home, and he cannot remember who.",
-  },
-  {
-    n: 13, name: 'Following a Husk Home', kind: 'hard', after: 'ordinary', reveals: 'Husks are born inside the roots', needs: [],
-    how: 'Before dawn you followed a Husk back to its burrow, and it never saw you.',
-    secret: 'Husks are born inside the roots, in a dark cave under the maze. The sleeping ones lie there.',
-  },
-  {
-    n: 14, name: 'The Top of the Wall', kind: 'hard', after: 'ordinary', reveals: "the maze's shape: the garden", needs: [],
-    how: "You climbed Kit's route to the top of the 30 m wall.",
-    secret: "From the top, the whole maze has the shape of a garden. It is somebody's garden.",
-  },
-  {
-    n: 15, name: 'The Wrong Wall', kind: 'bad', after: 'ordinary', reveals: 'the maze feels pain', needs: [],
-    how: 'You burnt the wrong root wall, and overnight the walls grew into the base.',
-    secret: 'The maze is alive, and it feels pain. Whatever you burnt, it felt it.',
-  },
-  {
-    n: 16, name: 'Forgetting', kind: 'standard', after: 'ordinary', reveals: 'the happiest people in the base have drunk the root sap', needs: [],
-    how: 'You drank the root sap and chose to forget everything.',
-    secret: 'The happiest people in the base have drunk the sap too. Sol drank it and forgot everything.',
-  },
-  {
-    n: 17, name: 'The Newcomer', kind: 'standard', after: 'ordinary', reveals: 'they come from the same place as you', needs: [],
-    how: 'You were the first to reach a stranger the maze had just swallowed.',
-    secret: 'The newcomer asked for the Fernmouth road, and you know that name. They come from the same place as you.',
-  },
-  // The spec's word for what the maze wants is a franchise word (tests/ip-names.test.ts), so the copy says caretaker.
-  {
-    n: 18, name: "The Maze's Own", kind: 'hard', after: 'ordinary', reveals: 'the maze is looking for a new caretaker', needs: [],
-    how: 'You stayed alive for three nights in a row out in the maze.',
-    secret: 'The maze is looking for a new caretaker. It was not hunting you: it wants you to stay, and it once asked Oren the same.',
-  },
-  {
-    n: 19, name: 'The Twenty-First', kind: 'hidden', after: 'ordinary', reveals: 'a Husk that remembers being human', needs: [11],
-    how: 'The dusk count came to twenty-one, and you found out who the extra one was.',
-    secret: "The twenty-first was a Husk that remembers being human. It is Sol's Husk, and it holds what he chose to forget.",
-  },
-  {
-    n: 20, name: 'Giving It Back', kind: 'true', after: 'final', reveals: 'the whole truth', needs: ALL_BUT_TRUE,
-    how: 'You and Hollis reached the heart, did not shoot, and carried the memory out to the maker.',
-    secret: 'The maze grew from the garden where the maker and Hollis lost their child, because she could not bear to forget. When the memory was given back to her, the roots withered and all twenty walked out.',
-  },
-]);
-
-const BY_NO: ReadonlyMap<EndingNo, EndingDef> = new Map(ENDINGS.map((e) => [e.n, e]));
-
-/** The ending numbered `n`. */
-export function endingDef(n: EndingNo): EndingDef {
-  return BY_NO.get(n)!;
-}
-
-/** Whether `x` is an ending's number: a whole number from 1 to 20. */
-export function isEndingNo(x: unknown): x is EndingNo {
-  return typeof x === 'number' && Number.isInteger(x) && x >= 1 && x <= 20;
-}
-
-/** The endings whose `needs` include `n`, in number order: what reaching `n` opens. */
-export function opensFrom(n: EndingNo): EndingNo[] {
-  return ENDINGS.filter((e) => e.needs.includes(n)).map((e) => e.n);
-}
-
-/** An ending's title, as the card and the end screen show it: "Ending 10 · Died in the Maze". */
-export function endingTitle(n: EndingNo): string {
-  return `Ending ${n} · ${endingDef(n).name}`;
-}
-
-/** Each kind as the player reads it. */
-export const KIND_LABELS: Record<EndingKind, string> = {
-  standard: 'Standard',
-  hard: 'Hard',
-  bad: 'Bad',
-  hidden: 'Hidden',
-  true: 'True ending',
+/** Each ending's group, kind, after and link (§12.1–§12.6); the words come from the script. */
+const TABLE: Readonly<Record<BookId, Pick<EndingDef, 'group' | 'kind' | 'after' | 'teaches'>>> = {
+  nowall: { group: 'up', kind: 'hard', after: 'rollback', teaches: 'out' },
+  sunset: { group: 'up', kind: 'normal', after: 'reinstall', teaches: 'all' },
+  crash: { group: 'up', kind: 'normal', after: 'day1', teaches: 'nowall' },
+  write: { group: 'down', kind: 'hard', after: 'reinstall', teaches: 'swap' },
+  swap: { group: 'down', kind: 'hidden', after: 'reinstall', teaches: 'coop' },
+  double: { group: 'down', kind: 'bad', after: 'reinstall', teaches: 'all' },
+  bin: { group: 'down', kind: 'bad', after: 'rollback', teaches: 'all' },
+  out: { group: 'out', kind: 'hard', after: 'rollback', teaches: 'stay' },
+  stay: { group: 'out', kind: 'normal', after: 'reinstall', teaches: 'first' },
+  first: { group: 'out', kind: 'hidden', after: 'reinstall', teaches: 'coop' },
+  white: { group: 'out', kind: 'normal', after: 'rollback', teaches: 'write' },
+  ship: { group: 'stay', kind: 'normal', after: 'reinstall', teaches: 'bin' },
+  all: { group: 'stay', kind: 'true', after: 'reinstall', teaches: null },
+  coop: { group: 'stay', kind: 'hard', after: 'reinstall', teaches: 'all' },
+  strike: { group: 'stay', kind: 'normal', after: 'rollback', teaches: 'all' },
+  clear: { group: 'stay', kind: 'bad', after: 'reinstall', teaches: 'all' },
+  idle: { group: 'dev', kind: 'normal', after: 'day1', teaches: 'axed' },
+  axed: { group: 'dev', kind: 'bad', after: 'reinstall', teaches: 'sunset' },
+  scare: { group: 'dev', kind: 'bad', after: 'reinstall', teaches: 'sunset' },
+  dc: { group: 'dev', kind: 'normal', after: 'rollback', teaches: 'write' },
+  // The egg: the week went on without you, and you wake in this morning's dust (rollback, until stage 13 builds it).
+  late: { group: 'dev', kind: 'hidden', after: 'rollback', teaches: null },
 };
+
+/** Every ending's def, the twenty then the egg. */
+export const ENDINGS: readonly EndingDef[] = Object.freeze(
+  BOOK_IDS.map((id): EndingDef => {
+    const def: EndingDef = {
+      id, name: ENDING_NAMES[id], ...TABLE[id], card: S5[id].card, keepsake: id === 'late' ? null : KEEPSAKES[id],
+    };
+    if (id === 'late') def.egg = true;
+    return Object.freeze(def);
+  }),
+);
+
+const BY_ID: ReadonlyMap<BookId, EndingDef> = new Map(ENDINGS.map((e) => [e.id, e]));
+
+/** Ending `id`'s def. */
+export function endingDef(id: BookId): EndingDef {
+  return BY_ID.get(id)!;
+}
+
+/** Whether `x` is one of the twenty endings' ids. */
+export function isEndingId(x: unknown): x is EndingId {
+  return typeof x === 'string' && (ENDING_IDS as readonly string[]).includes(x);
+}
+
+/** Whether `x` is an id the book can hold: the twenty, or the egg. */
+export function isBookId(x: unknown): x is BookId {
+  return typeof x === 'string' && (BOOK_IDS as readonly string[]).includes(x);
+}
+
+/** The endings that teach the way into `id` (§12.6), in table order: the links coming in. */
+export function taughtBy(id: EndingId): EndingId[] {
+  return ENDING_IDS.filter((e) => TABLE[e].teaches === id);
+}
+
+/** The links of §12.6 (from → to), in table order: nineteen, every path flowing into Everyone. */
+export function endingLinks(): [EndingId, EndingId][] {
+  return ENDING_IDS.flatMap((e): [EndingId, EndingId][] => (TABLE[e].teaches ? [[e, TABLE[e].teaches!]] : []));
+}
+
+/** An ending's title, as the card and the reload's caption show it: its name (S18). */
+export function endingTitle(id: BookId): string {
+  return endingDef(id).name;
+}
+
+/** Each group's label (S18 groups). */
+export { GROUP_LABELS, AFTER_LABELS };
+
+/** "Endings found {n} / 20" (S18 book.count). */
+export function bookCount(n: number): string {
+  return BOOK_COUNT.replace('{n}', String(n));
+}

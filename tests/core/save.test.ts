@@ -1012,8 +1012,8 @@ describe('old saves, the pin and the nights out (stage 2, Review Focus 1)', () =
 });
 
 describe('the endings book in storage, Export and Import (spec 10.2)', () => {
-  test('ENDINGS_KEY keeps the shiftwall prefix', () => {
-    expect(ENDINGS_KEY).toBe('shiftwall.endings.v1');
+  test('ENDINGS_KEY keeps the shiftwall prefix, at v2 for the beta\'s endings by id (beta stage 01)', () => {
+    expect(ENDINGS_KEY).toBe('shiftwall.endings.v2');
   });
 
   test('loadBook reads nothing stored as an empty book: no storage, throwing storage, bad JSON', () => {
@@ -1024,23 +1024,35 @@ describe('the endings book in storage, Export and Import (spec 10.2)', () => {
     expect(loadBook(kv)).toEqual({});
   });
 
+  test("the alpha's numbered book under the v1 key is never read and never touched: the beta's book starts empty under v2 (beta stage 01)", () => {
+    const kv = mem();
+    const alpha = JSON.stringify({ 10: { firstDay: 3, times: 2 }, 2: { firstDay: 40, times: 1 }, freed: ['you'] });
+    kv.setItem('shiftwall.endings.v1', alpha);
+    expect(loadBook(kv)).toEqual({});
+    expect(saveBook(kv, { crash: { firstDay: 3, times: 1 } })).toBe(true);
+    expect(kv.getItem('shiftwall.endings.v1')).toBe(alpha);
+    expect(loadBook(kv)).toEqual({ crash: { firstDay: 3, times: 1 } });
+    // A numbered book in an old Export reads as empty too.
+    expect(readBook(JSON.parse(alpha))).toEqual({ freed: ['you'] });
+  });
+
   test('saveBook merges with what is already stored (Review Focus 4)', () => {
     const kv = mem();
-    kv.setItem(ENDINGS_KEY, JSON.stringify({ 10: { firstDay: 3, times: 1 } }));
-    expect(saveBook(kv, { 9: { firstDay: 5, times: 1 } })).toBe(true);
-    expect(loadBook(kv)).toEqual({ 10: { firstDay: 3, times: 1 }, 9: { firstDay: 5, times: 1 } });
+    kv.setItem(ENDINGS_KEY, JSON.stringify({ crash: { firstDay: 3, times: 1 } }));
+    expect(saveBook(kv, { idle: { firstDay: 5, times: 1 } })).toBe(true);
+    expect(loadBook(kv)).toEqual({ crash: { firstDay: 3, times: 1 }, idle: { firstDay: 5, times: 1 } });
   });
 
   test('saveBook answers false and never throws when the write is refused', () => {
     const refusing: KV = { ...mem(), setItem: () => { throw new DOMException('full', 'QuotaExceededError'); } };
-    expect(saveBook(refusing, { 10: { firstDay: 3, times: 1 } })).toBe(false);
-    expect(saveBook(boomKv(), { 10: { firstDay: 3, times: 1 } })).toBe(false);
-    expect(saveBook(null, { 10: { firstDay: 3, times: 1 } })).toBe(false);
+    expect(saveBook(refusing, { crash: { firstDay: 3, times: 1 } })).toBe(false);
+    expect(saveBook(boomKv(), { crash: { firstDay: 3, times: 1 } })).toBe(false);
+    expect(saveBook(null, { crash: { firstDay: 3, times: 1 } })).toBe(false);
   });
 
   test('the book is kept apart from the slots', () => {
     const kv = mem();
-    expect(saveBook(kv, { 10: { firstDay: 3, times: 1 } })).toBe(true);
+    expect(saveBook(kv, { crash: { firstDay: 3, times: 1 } })).toBe(true);
     expect(keysOf(kv)).toEqual([ENDINGS_KEY]); // saveBook writes only its own key
     const before = kv.getItem(ENDINGS_KEY);
     saveSlot(kv, 3, data, [[1, 1]]);
@@ -1050,36 +1062,36 @@ describe('the endings book in storage, Export and Import (spec 10.2)', () => {
   });
 
   test('Export carries the book when given one, and has no book key otherwise', () => {
-    const book = { 10: { firstDay: 3, times: 1 } };
+    const book = { crash: { firstDay: 3, times: 1 } };
     expect(JSON.parse(exportText(data, [], book))).toMatchObject({ book });
     expect('book' in JSON.parse(exportText(data, []))).toBe(false);
   });
 
   test('NG-2: Export and Import carry a movie still owed, and storage keeps it under the same key', () => {
-    const book = { 20: { firstDay: 9, times: 1, movieOwed: true as const }, 10: { firstDay: 3, times: 2 } };
+    const book = { white: { firstDay: 9, times: 1, movieOwed: true as const }, crash: { firstDay: 3, times: 2 } };
     expect(JSON.parse(exportText(data, [], book)).book).toEqual(book);
     expect(importSave(exportText(data, [], book))?.book).toEqual(book);
     const kv = mem();
     expect(saveBook(kv, book)).toBe(true);
     expect(loadBook(kv)).toEqual(book);
-    expect(JSON.parse(kv.getItem('shiftwall.endings.v1')!)).toEqual(book);
+    expect(JSON.parse(kv.getItem('shiftwall.endings.v2')!)).toEqual(book);
     // A book stored before the flag reads as it always did: nothing owed.
-    kv.setItem('shiftwall.endings.v1', JSON.stringify({ 20: { firstDay: 9, times: 1 } }));
-    expect(loadBook(kv)).toEqual({ 20: { firstDay: 9, times: 1 } });
+    kv.setItem('shiftwall.endings.v2', JSON.stringify({ white: { firstDay: 9, times: 1 } }));
+    expect(loadBook(kv)).toEqual({ white: { firstDay: 9, times: 1 } });
   });
 
   test('Import: no book is null, a damaged book is empty, a good one reads as readBook reads it (Review Focus 3)', () => {
     const file = JSON.parse(exportText(data, [])) as Record<string, unknown>;
     expect(importSave(JSON.stringify(file))).toEqual({ save: data, marks: [], book: null });
     expect(importSave(JSON.stringify({ ...file, book: 'junk' }))).toEqual({ save: data, marks: [], book: {} });
-    const raw = { 10: { firstDay: 3, times: 2 }, 9: { firstDay: 5 }, 21: { firstDay: 1, times: 1 }, 13: { firstDay: 1002, times: 1 } };
+    const raw = { crash: { firstDay: 3, times: 2 }, idle: { firstDay: 5 }, 21: { firstDay: 1, times: 1 }, end21: { firstDay: 1, times: 1 }, strike: { firstDay: 1002, times: 1 } };
     expect(importSave(JSON.stringify({ ...file, book: raw }))?.book).toEqual(readBook(raw));
-    expect(importSave(JSON.stringify({ ...file, book: raw }))?.book).toEqual({ 10: { firstDay: 3, times: 2 }, 9: { firstDay: 5, times: 1 } });
+    expect(importSave(JSON.stringify({ ...file, book: raw }))?.book).toEqual({ crash: { firstDay: 3, times: 2 }, idle: { firstDay: 5, times: 1 } });
   });
 
   test('exportSlot includes the book stored in the store', () => {
     const kv = mem();
-    const book = { 10: { firstDay: 3, times: 1 }, 9: { firstDay: 5, times: 2 } };
+    const book = { crash: { firstDay: 3, times: 1 }, idle: { firstDay: 5, times: 2 } };
     saveSlot(kv, 3, data, []);
     saveBook(kv, book);
     expect(JSON.parse(exportSlot(kv, 3)!).book).toEqual(book);
@@ -1090,18 +1102,18 @@ describe('the endings book in storage, Export and Import (spec 10.2)', () => {
   // optional: a book from before it reads, merges and is written back exactly as it was.
   test('a stored book with no freed list reads and is written back as before; one with a list keeps it', () => {
     const kv = mem();
-    const old = { 10: { firstDay: 3, times: 1 } };
+    const old = { crash: { firstDay: 3, times: 1 } };
     kv.setItem(ENDINGS_KEY, JSON.stringify(old));
     expect(loadBook(kv)).toEqual(old);
     expect('freed' in loadBook(kv)).toBe(false);
-    expect(saveBook(kv, { 9: { firstDay: 5, times: 1 } })).toBe(true);
+    expect(saveBook(kv, { idle: { firstDay: 5, times: 1 } })).toBe(true);
     // No freed key is written where nobody was freed.
-    expect(JSON.parse(kv.getItem(ENDINGS_KEY)!)).toEqual({ 9: { firstDay: 5, times: 1 }, 10: { firstDay: 3, times: 1 } });
+    expect(JSON.parse(kv.getItem(ENDINGS_KEY)!)).toEqual({ idle: { firstDay: 5, times: 1 }, crash: { firstDay: 3, times: 1 } });
     expect(saveBook(kv, { freed: ['cass'] })).toBe(true);
     expect(saveBook(kv, { freed: ['you', 'cass'] })).toBe(true);
-    expect(loadBook(kv)).toEqual({ 9: { firstDay: 5, times: 1 }, 10: { firstDay: 3, times: 1 }, freed: ['you', 'cass'] });
+    expect(loadBook(kv)).toEqual({ idle: { firstDay: 5, times: 1 }, crash: { firstDay: 3, times: 1 }, freed: ['you', 'cass'] });
     // A later write without the list never drops it, and a list damaged by hand never refuses the book.
-    expect(saveBook(kv, { 2: { firstDay: 40, times: 1 } })).toBe(true);
+    expect(saveBook(kv, { all: { firstDay: 40, times: 1 } })).toBe(true);
     expect(loadBook(kv).freed).toEqual(['you', 'cass']);
     kv.setItem(ENDINGS_KEY, JSON.stringify({ ...old, freed: 'everyone' }));
     expect(loadBook(kv)).toEqual(old);
@@ -1109,25 +1121,25 @@ describe('the endings book in storage, Export and Import (spec 10.2)', () => {
 
   test('New Game keeps the freed: a slot cleared and started again leaves the book as it was', () => {
     const kv = mem();
-    saveBook(kv, { 2: { firstDay: 40, times: 1 }, freed: ['rook', 'hollis'] });
+    saveBook(kv, { all: { firstDay: 40, times: 1 }, freed: ['rook', 'hollis'] });
     const before = kv.getItem(ENDINGS_KEY);
     for (const slot of [1, 2, 3]) {
       clearSlot(kv, slot);
       saveSlot(kv, slot, data, []); // the New Game's own start save
     }
     expect(kv.getItem(ENDINGS_KEY)).toBe(before);
-    expect(loadBook(kv)).toEqual({ 2: { firstDay: 40, times: 1 }, freed: ['rook', 'hollis'] });
+    expect(loadBook(kv)).toEqual({ all: { firstDay: 40, times: 1 }, freed: ['rook', 'hollis'] });
   });
 
   test('an Export from before the freed list imports cleanly and takes nothing away; a new Export carries the list', () => {
-    const book = { 10: { firstDay: 3, times: 2 } };
+    const book = { crash: { firstDay: 3, times: 2 } };
     const file = JSON.parse(exportText(data, [], book)) as Record<string, unknown>;
     // The old file: its book has no list, and it reads as it always did.
     const old = importSave(JSON.stringify(file))!;
     expect(old).toEqual({ save: data, marks: [], book });
     // Merged into a browser's book that has a list (main's importFile: the session book's merge), the list is kept.
-    expect(mergeBooks({ 9: { firstDay: 5, times: 1 }, freed: ['mara'] }, old.book!)).toEqual({
-      9: { firstDay: 5, times: 1 }, 10: { firstDay: 3, times: 2 }, freed: ['mara'],
+    expect(mergeBooks({ idle: { firstDay: 5, times: 1 }, freed: ['mara'] }, old.book!)).toEqual({
+      idle: { firstDay: 5, times: 1 }, crash: { firstDay: 3, times: 2 }, freed: ['mara'],
     });
     // A new Export carries the list, and it reads back in Husk order.
     const kv = mem();

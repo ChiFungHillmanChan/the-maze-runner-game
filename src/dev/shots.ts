@@ -46,7 +46,7 @@ import type { StagePose } from '../story/director';
 import { completeMission } from '../story/missions';
 import { resolveAt, type SceneCall, type SceneCue } from '../story/scene';
 import { F, MEMORY_PEOPLE, mission, type SceneId } from '../story/ids';
-import { movieSite } from '../story/movies';
+import { movieSite } from '../story/oldMovies';
 import { rootWalls } from '../story/rootWalls';
 import { SCENES, sceneFor } from '../story/scenes';
 import { insideGate, nearestGate, rescueSite, trapCellOk } from '../story/sites';

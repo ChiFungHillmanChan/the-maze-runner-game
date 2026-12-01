@@ -4,7 +4,7 @@ import { runnerStatusOn } from '../people/runner';
 import { hasFlag, type PeopleState } from '../people/state';
 import { createBeyond } from '../render/beyond';
 import { hasEnding, type EndingsBook } from '../story/book';
-import { ENDING_NOS } from '../story/endings';
+import { BOOK_IDS } from '../story/ids';
 import { FREE_RULES, type Beat, type PropView, type StoryCtx, type StoryCue, type StoryInput, type StoryRules } from '../story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../story/beats/index';
 import { haulTarget } from '../story/beats/truck';
@@ -42,7 +42,9 @@ export const BEYOND_SHOWN = 'on';
 /** Which endings `book` holds, as bits: all the board reads of the book (hasEnding). */
 function endingsIn(book: EndingsBook): number {
   let bits = 0;
-  for (const n of ENDING_NOS) if (hasEnding(book, n)) bits |= 1 << n;
+  BOOK_IDS.forEach((id, k) => {
+    if (hasEnding(book, id)) bits |= 1 << k;
+  });
   return bits;
 }
 

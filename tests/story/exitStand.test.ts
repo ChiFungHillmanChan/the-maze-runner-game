@@ -5,9 +5,8 @@ import { createWorld } from '../../src/core/world';
 import { CAST, type NpcId } from '../../src/people/cast';
 import { ALL_HUSKS, huskOf } from '../../src/people/husks';
 import { newPeople } from '../../src/people/state';
-import type { EndingsBook } from '../../src/story/book';
 import {
-  STAND, allTrust, exitEnding, exitRoll, exitSites, fireAt, newTally, standLayout, standOver, standTargets, standUse, walkOutRoute,
+  STAND, allTrust, exitRoll, exitSites, fireAt, newTally, standLayout, standOver, standTargets, standUse, walkOutRoute,
   type ExitTally, type StandUse,
 } from '../../src/story/exitStand';
 import { GUN_RANGE, type ShotTarget } from '../../src/story/gun';
@@ -15,7 +14,6 @@ import { GUN_RANGE, type ShotTarget } from '../../src/story/gun';
 const H = ALL_HUSKS;
 const C: NpcId[] = CAST.map((d) => d.id);
 const W = createWorld(7);
-const BOOK_7_12: EndingsBook = { 7: { firstDay: 30, times: 1 }, 12: { firstDay: 20, times: 1 } };
 
 const husk = (id: number): ShotTarget => ({ kind: 'husk', id, x: 0, z: 0, size: 1 });
 const person = (id: NpcId): ShotTarget => ({ kind: 'person', id, x: 0, z: 0 });
@@ -25,55 +23,50 @@ function shoot(t: ExitTally, ...hits: (number | NpcId | null)[]): ExitTally {
   return t;
 }
 
+// The stand's endings retired with the old line (beta stage 01: exitEnding is gone). "Was ending n" names the outcome a
+// tally gave then; what is pinned now is the tally, the roll and the uses the stand still keeps.
 describe('the arithmetic of the exit (spec 8.1, Decision 22)', () => {
-  test('A: twenty hits, no miss, is ending 1, and everyone walks out', () => {
+  test('A: twenty hits, no miss, was ending 1, and everyone walks out', () => {
     const t = shoot(newTally(), ...range(0, 19));
     expect(t.bullets).toBe(0);
     expect(standOver(t, H)).toBe(true);
-    expect(exitEnding(t, H, {})).toBe(1);
     expect(exitRoll(t, C)).toEqual({ out: C, stayed: [], lost: [] });
   });
 
-  test('B: a miss, then the last bullet on everyone else, is ending 4: you stay', () => {
+  test('B: a miss, then the last bullet on everyone else, was ending 4: you stay', () => {
     const t = shoot(newTally(), null, ...range(1, 19));
     expect(t.bullets).toBe(0);
     expect(standOver(t, H)).toBe(true);
-    expect(exitEnding(t, H, {})).toBe(4);
     const roll = exitRoll(t, C);
     expect(roll.out).toEqual(C);
     expect(roll.stayed).toEqual([]);
   });
 
-  test('C: a miss, then you and eighteen others, is ending 2: Hollis is stranded', () => {
+  test('C: a miss, then you and eighteen others, was ending 2: Hollis is stranded', () => {
     const t = shoot(newTally(), null, ...range(0, 18));
-    expect(exitEnding(t, H, {})).toBe(2);
     expect(exitRoll(t, C).stayed).toEqual(['hollis']);
   });
 
-  test('D: the gun lowered and agreed is ending 3: all stay', () => {
+  test('D: the gun lowered and agreed was ending 3: all stay', () => {
     const t = newTally();
     t.asked = 'agreed';
     expect(standOver(t, H)).toBe(true);
-    expect(exitEnding(t, H, BOOK_7_12)).toBe(3);
     expect(exitRoll(t, C)).toEqual({ out: [], stayed: C, lost: [] });
   });
 
-  test('E: you and seventeen freed, then Walk out with two bullets: 8 with 7 and 12 in the book, else 2', () => {
+  test('E: you and seventeen freed, then Walk out with two bullets: the two not freed stay', () => {
     const t = shoot(newTally(), ...range(0, 17));
     t.choice = 'walk';
     expect(t.bullets).toBe(2);
     expect(standOver(t, H)).toBe(true);
-    expect(exitEnding(t, H, BOOK_7_12)).toBe(8);
     expect(exitRoll(t, C).stayed).toEqual(['arlo', 'hollis']);
-    expect(exitEnding(t, H, { 7: { firstDay: 30, times: 1 } })).toBe(2);
   });
 
-  test('F: a person shot is lost, their Husk gone with them; ending 2', () => {
+  test('F: a person shot is lost, their Husk gone with them; was ending 2', () => {
     const t = shoot(newTally(), 'cass', ...range(0, 3), ...range(5, 19));
     expect(t.bullets).toBe(0);
     expect(t.gone).toEqual([4]);
     expect(standOver(t, H)).toBe(true);
-    expect(exitEnding(t, H, BOOK_7_12)).toBe(2);
     const roll = exitRoll(t, C);
     expect(roll.lost).toEqual(['cass']);
     expect(roll.out).toEqual(C.filter((id) => id !== 'cass'));
@@ -86,18 +79,16 @@ describe('the arithmetic of the exit (spec 8.1, Decision 22)', () => {
     expect(standOver(t, H)).toBe(false);
   });
 
-  test('H: every other freed, then Stay with a bullet kept, is ending 4', () => {
+  test('H: every other freed, then Stay with a bullet kept, was ending 4', () => {
     const t = shoot(newTally(), ...range(1, 19));
     t.choice = 'stay';
     expect(t.bullets).toBe(1);
-    expect(exitEnding(t, H, {})).toBe(4);
   });
 
-  test('I: a person shot is ending 2 even with every Husk down', () => {
+  test('I: a person shot was ending 2 even with every Husk down', () => {
     const t = shoot(newTally(), 0, 'mara', 1, ...range(3, 19));
     expect(t.bullets).toBe(0);
     expect(standOver(t, H)).toBe(true);
-    expect(exitEnding(t, H, BOOK_7_12)).toBe(2);
     expect(exitRoll(t, C).lost).toEqual(['mara']);
   });
 
@@ -112,7 +103,7 @@ describe('the arithmetic of the exit (spec 8.1, Decision 22)', () => {
     expect(standUse(r, H)).toBeNull();
   });
 
-  test('standUse: Stay behind only when it is ending 4: every other Husk freed, yours standing, nobody shot', () => {
+  test('standUse: Stay behind only when it was ending 4: every other Husk freed, yours standing, nobody shot', () => {
     const t = shoot(newTally(), ...range(1, 18));
     expect(standUse(t, H)).toBeNull();
     shoot(t, 19);
@@ -144,7 +135,7 @@ describe('the arithmetic of the exit (spec 8.1, Decision 22)', () => {
 describe('the exit arithmetic at the edges', () => {
   type Hit = number | NpcId | null;
   const OTHERS = C.filter((id) => id !== 'hollis');
-  function play(hits: readonly Hit[], choice: StandUse | null = null, book: EndingsBook = {}) {
+  function play(hits: readonly Hit[], choice: StandUse | null = null) {
     const t = newTally();
     for (const h of hits) {
       expect(standOver(t, H), 'a shot after the stand was over').toBe(false);
@@ -155,19 +146,18 @@ describe('the exit arithmetic at the edges', () => {
       t.choice = choice === 'walkOut' ? 'walk' : 'stay';
     }
     expect(standOver(t, H)).toBe(true);
-    return { t, n: exitEnding(t, H, book), roll: exitRoll(t, C) };
+    return { t, roll: exitRoll(t, C) };
   }
 
-  test('20 hits, no miss: ending 1', () => {
-    expect(play(range(0, 19)).n).toBe(1);
+  test('20 hits, no miss: was ending 1', () => {
+    play(range(0, 19));
   });
 
-  test('no shot, the ask agreed: ending 3', () => {
+  test('no shot, the ask agreed: was ending 3', () => {
     const t = newTally();
     expect(standUse(t, H)).toBe('lowerGun');
     t.asked = 'agreed';
     expect(standOver(t, H)).toBe(true);
-    expect(exitEnding(t, H, {})).toBe(3);
   });
 
   test('no shot, the ask refused: Use offers nothing, and the stand goes on until the shots (the beat says so: SL-7)', () => {
@@ -175,76 +165,66 @@ describe('the exit arithmetic at the edges', () => {
     t.asked = 'refused';
     expect(standUse(t, H)).toBeNull();
     expect(standOver(t, H)).toBe(false);
-    expect(exitEnding(shoot(t, ...range(0, 19)), H, {})).toBe(1);
+    expect(standOver(shoot(t, ...range(0, 19)), H)).toBe(true);
   });
 
-  test('1 miss, 19 others freed, you stay: ending 4', () => {
-    const { n, roll } = play([null, ...range(1, 19)]);
-    expect(n).toBe(4);
+  test('1 miss, 19 others freed, you stay: was ending 4', () => {
+    const { roll } = play([null, ...range(1, 19)]);
     expect(roll).toEqual({ out: C, stayed: [], lost: [] });
   });
 
-  test('no miss, 19 others freed, 1 bullet in hand: Stay behind is offered, and it is ending 4', () => {
-    const { t, n, roll } = play(range(1, 19), 'stayBehind');
+  test('no miss, 19 others freed, 1 bullet in hand: Stay behind is offered, and it was ending 4', () => {
+    const { t, roll } = play(range(1, 19), 'stayBehind');
     expect(t.bullets).toBe(1);
-    expect(n).toBe(4);
     expect(roll).toEqual({ out: C, stayed: [], lost: [] });
   });
 
-  test('1 miss, your Husk and 18 others freed: ending 2, one stranded', () => {
-    const { n, roll } = play([null, ...range(0, 18)]);
-    expect(n).toBe(2);
+  test('1 miss, your Husk and 18 others freed: was ending 2, one stranded', () => {
+    const { roll } = play([null, ...range(0, 18)]);
     expect(roll).toEqual({ out: OTHERS, stayed: ['hollis'], lost: [] });
   });
 
-  test('2 misses, 18 others freed, you stay: ending 2, someone else is stranded too', () => {
-    const { n, roll } = play([null, null, ...range(1, 18)]);
-    expect(n).toBe(2);
+  test('2 misses, 18 others freed, you stay: was ending 2, someone else is stranded too', () => {
+    const { roll } = play([null, null, ...range(1, 18)]);
     expect(roll).toEqual({ out: OTHERS, stayed: ['hollis'], lost: [] });
   });
 
-  test('Hollis shot, 18 others freed, 1 bullet: no Stay behind; the last bullet, missed or on your own Husk, is ending 2', () => {
+  test('Hollis shot, 18 others freed, 1 bullet: no Stay behind; the last bullet, missed or on your own Husk, was ending 2', () => {
     const shots: Hit[] = ['hollis', ...range(1, 18)];
     const t = shoot(newTally(), ...shots);
     expect(t.bullets).toBe(1);
     expect(standUse(t, H)).toBeNull();
     expect(standOver(t, H)).toBe(false);
     const missed = play([...shots, null]);
-    expect(missed.n).toBe(2);
     expect(missed.roll).toEqual({ out: OTHERS, stayed: [], lost: ['hollis'] });
-    expect(play([...shots, 0]).n).toBe(2);
+    play([...shots, 0]);
   });
 
-  test('your Husk freed, walk out with bullets, 7 and 12 in the book: ending 8; without them, ending 2', () => {
+  test('your Husk freed, walk out with bullets: those not freed stay (was ending 8 or 2, by the book)', () => {
     const shots = range(0, 17);
-    expect(play(shots, 'walkOut', BOOK_7_12).n).toBe(8);
     const plain = play(shots, 'walkOut');
-    expect(plain.n).toBe(2);
     expect(plain.roll.stayed).toEqual(['arlo', 'hollis']);
   });
 
-  test('your Husk freed, Rook shot, walk out with 18 bullets, 7 and 12 in the book: ending 8', () => {
-    const { t, n, roll } = play([0, 'rook'], 'walkOut', BOOK_7_12);
+  test('your Husk freed, Rook shot, walk out with 18 bullets: Rook lost (was ending 8)', () => {
+    const { t, roll } = play([0, 'rook'], 'walkOut');
     expect(t.bullets).toBe(18);
-    expect(n).toBe(8);
     expect(roll.lost).toEqual(['rook']);
   });
 
-  test('20 misses: nobody is freed, you included, so it is no ending 2: ending 10', () => {
-    const { n, roll } = play(Array<Hit>(20).fill(null));
-    expect(n).toBe(10);
+  test('20 misses: nobody is freed, you included, so it was no ending 2: was ending 10', () => {
+    const { roll } = play(Array<Hit>(20).fill(null));
     expect(roll.out).toEqual([]);
   });
 
-  test('all 19 people shot: your own Husk with the last bullet is ending 2, alone; a miss with it is ending 10', () => {
+  test('all 19 people shot: your own Husk with the last bullet was ending 2, alone; a miss with it was ending 10', () => {
     const alone = play([...C, 0]);
-    expect(alone.n).toBe(2);
     expect(alone.roll).toEqual({ out: [], stayed: [], lost: C });
-    expect(play([...C, null]).n).toBe(10);
+    play([...C, null]);
   });
 
-  test('the gun emptied with every Husk left standing, by people shot and by misses: ending 10', () => {
-    expect(play(['rook', 'mara', 'ivo', ...Array<Hit>(17).fill(null)]).n).toBe(10);
+  test('the gun emptied with every Husk left standing, by people shot and by misses: was ending 10', () => {
+    play(['rook', 'mara', 'ivo', ...Array<Hit>(17).fill(null)]);
   });
 
   test('SP-2: one miss, then Stay: it is not offered, and the stand is not over with 19 bullets in the gun', () => {
@@ -253,19 +233,18 @@ describe('the exit arithmetic at the edges', () => {
     expect(standOver(t, H)).toBe(false);
   });
 
-  test('SP-2: 18 freed and one miss: no Stay; the last bullet on the other Husk is ending 4, on your own ending 2', () => {
+  test('SP-2: 18 freed and one miss: no Stay; the last bullet on the other Husk was ending 4, on your own ending 2', () => {
     const shots: Hit[] = [null, ...range(1, 18)];
     const t = shoot(newTally(), ...shots);
     expect(t.bullets).toBe(1);
     expect(standUse(t, H)).toBeNull();
-    expect(play([...shots, 19]).n).toBe(4);
-    expect(play([...shots, 0]).n).toBe(2);
+    play([...shots, 19]);
+    play([...shots, 0]);
   });
 
-  test('ending 2 always has someone walking out: you, or someone you freed', () => {
+  test('what was ending 2 always has someone walking out: you, or someone you freed', () => {
     for (const hits of [[null, ...range(0, 18)], [0, ...Array<Hit>(19).fill(null)], [5, ...Array<Hit>(19).fill(null)]] as Hit[][]) {
-      const { t, n } = play(hits);
-      expect(n).toBe(2);
+      const { t } = play(hits);
       expect(t.freed.length).toBeGreaterThan(0);
     }
   });

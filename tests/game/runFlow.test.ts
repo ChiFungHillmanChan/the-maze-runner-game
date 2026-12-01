@@ -10,7 +10,7 @@ import { createWorld } from '../../src/core/world';
 import { liveBoxSource, staticBoxSource, type BoxSource } from '../../src/game/collision';
 import {
   DEATH_CAPTION, SAVE_REFUSED, SaveWarning, continueSpot, countsCatch, continueTime, dawnCrossed, dawnSave, deathReload, endingActions, holdClock, reloadCaption,
-  retrySave, runFlow, startSave, startStored, trappedAt,
+  runFlow, startSave, startStored, trappedAt,
   type DeathReload, type FlowState,
 } from '../../src/game/runFlow';
 import { newPlayer, stepPlayer, wakeUp } from '../../src/game/player';
@@ -96,15 +96,15 @@ describe('the dawn action carries the cycle it ends', () => {
 });
 
 describe('caught', () => {
-  test('a catch is ending 10, and reloads', () => {
-    expect(runFlow({ kind: 'caught', night: 9 }, state())).toEqual([{ kind: 'countCaught' }, { kind: 'ending', n: 10 }, { kind: 'reload' }]);
-    expect(runFlow({ kind: 'caught', night: 4 }, state())).toEqual([{ kind: 'countCaught' }, { kind: 'ending', n: 10 }, { kind: 'reload' }]);
+  test('a catch is no ending (beta spec §7.1): one more catch, and a rollback', () => {
+    expect(runFlow({ kind: 'caught', night: 9 }, state())).toEqual([{ kind: 'countCaught' }, { kind: 'reload' }]);
+    expect(runFlow({ kind: 'caught', night: 4 }, state())).toEqual([{ kind: 'countCaught' }, { kind: 'reload' }]);
   });
 
   test('on every night, in the Yard or out, the same: one more catch and a reload; it never ends the run or saves', () => {
     for (const night of [1, 3, 6, 7, 8, 40]) {
       for (const s of [state(), state({ playerCell: YARD_CENTRE }), state({ caughtTonight: true })]) {
-        expect(runFlow({ kind: 'caught', night }, s)).toEqual([{ kind: 'countCaught' }, { kind: 'ending', n: 10 }, { kind: 'reload' }]);
+        expect(runFlow({ kind: 'caught', night }, s)).toEqual([{ kind: 'countCaught' }, { kind: 'reload' }]);
       }
     }
   });
@@ -113,12 +113,12 @@ describe('caught', () => {
     const vaultCell = VAULT;
     expect(runFlow({ kind: 'vaultClosed', vaultCell, god: false }, state({ playerCell: vaultCell }))).toEqual([{ kind: 'catch' }]);
     const after = runFlow({ kind: 'caught', night: 8 }, state({ playerCell: vaultCell }));
-    expect(after).toEqual([{ kind: 'countCaught' }, { kind: 'ending', n: 10 }, { kind: 'reload' }]);
-    expect(after.some((a) => a.kind === 'end' || a.kind === 'save' || a.kind === 'clearSave')).toBe(false);
+    expect(after).toEqual([{ kind: 'countCaught' }, { kind: 'reload' }]);
+    expect(after.some((a) => a.kind === 'ending' || a.kind === 'save' || a.kind === 'clearSave')).toBe(false);
   });
 
-  test('the fade reads "The maze took you."', () => {
-    expect(DEATH_CAPTION).toBe('The maze took you.');
+  test('the fade reads "Rollback." (S6.3 b, beta spec §7.1)', () => {
+    expect(DEATH_CAPTION).toBe('Rollback.');
   });
 });
 
@@ -211,72 +211,38 @@ describe('sleep', () => {
   });
 });
 
-test("the exit's win carries its ending and roll call to the end (P4-PF8), and keeps the save for the retry", () => {
-  const ending = { out: ['rook', 'mara'], stayed: ['pell'], lost: ['kit'] } as const;
-  for (const n of [1, 2, 3, 4, 8] as const) {
-    expect(runFlow({ kind: 'win', n, ending }, state()), `ending ${n}`).toEqual([
-      { kind: 'ending', n }, { kind: 'end', won: true, ending, endingNo: n, retry: true },
-    ]);
-  }
-});
-
-test("GM-8: an exit ending's Retry goes on from the run's own last save, as a death's reload does, and only with no run from the slot's", () => {
-  const own = { ...startSave(7), cycle: 43 }, older = { ...startSave(7), cycle: 41 };
-  let read = 0;
-  const slot = (save: typeof own | null) => () => (read++, save);
-  // A dawn write storage refused leaves the slot a dawn or more behind the run: the retry is still the dawn before the exit.
-  expect(retrySave(own, slot(older))).toBe(own);
-  expect(retrySave(own, slot(null))).toBe(own); // storage blocked
-  expect(read).toBe(0); // the slot is not even read
-  expect(retrySave(null, slot(older))).toBe(older);
-  expect(retrySave(undefined, slot(null))).toBeNull();
-  expect(read).toBe(2);
-});
-
 test('the dusk save and the bridge are gone (stage 6): no export writes one', async () => {
   const flow = await import('../../src/game/runFlow');
   expect('finalSave' in flow).toBe(false);
   expect('bridgeEnding' in flow).toBe(false);
 });
 
-describe('endings in the flow (stage 1, Task 4)', () => {
-  test('a win on ending 4 is exactly its card and its end, with no clearSave: an exit ending keeps the slot for the retry', () => {
-    const E = { out: ['rook', 'mara'], stayed: [], lost: [] } as const;
-    expect(runFlow({ kind: 'win', n: 4, ending: E }, state())).toEqual([{ kind: 'ending', n: 4 }, { kind: 'end', won: true, ending: E, endingNo: 4, retry: true }]);
+describe('endings in the flow (beta stage 01)', () => {
+  test('a catch is no ending: no win, no end screen and no retry are left in the flow', async () => {
+    const flow = await import('../../src/game/runFlow');
+    expect('retrySave' in flow).toBe(false);
+    expect(runFlow({ kind: 'caught', night: 1 }, state()).map((a) => a.kind)).toEqual(['countCaught', 'reload']);
   });
 
-  test('a final ending clears the save and ends the run with no retry', () => {
-    expect(endingActions(5, false)).toEqual([{ kind: 'ending', n: 5 }, { kind: 'clearSave' }, { kind: 'end', won: false, endingNo: 5, retry: false }]);
-  });
-
-  test('an ordinary ending reloads', () => {
-    expect(endingActions(15, false)).toEqual([{ kind: 'ending', n: 15 }, { kind: 'reload' }]);
+  test('an ending records it, then reloads under its card', () => {
+    expect(endingActions('nowall')).toEqual([{ kind: 'ending', id: 'nowall' }, { kind: 'reload' }]);
+    expect(runFlow({ kind: 'story', id: 'ship' }, state())).toEqual([{ kind: 'ending', id: 'ship' }, { kind: 'reload' }]);
   });
 
   test('deathReload carries the ending it comes after', () => {
-    expect(deathReload(true, [], false, { n: 10, first: true }).ending).toEqual({ n: 10, first: true });
+    expect(deathReload(true, [], false, { id: 'crash', first: true }).ending).toEqual({ id: 'crash', first: true });
   });
 
-  test("reloadCaption: the ending's title after an ending, else DEATH_CAPTION", () => {
-    expect(reloadCaption(deathReload(true, [], false, { n: 10, first: false }))).toBe('Ending 10 · Died in the Maze');
+  test("reloadCaption: the ending's name after an ending, else DEATH_CAPTION", () => {
+    expect(reloadCaption(deathReload(true, [], false, { id: 'crash', first: false }))).toBe('Not Responding');
     expect(reloadCaption(deathReload(true, [], false, null))).toBe(DEATH_CAPTION);
     expect(reloadCaption(null)).toBe(DEATH_CAPTION);
   });
-});
 
-describe('a story-triggered ending (stage 3, Task 6)', () => {
-  test("the story's ending 17 records it and reloads, with no countCaught", () => {
-    expect(runFlow({ kind: 'story', n: 17 }, state())).toEqual([{ kind: 'ending', n: 17 }, { kind: 'reload' }]);
-  });
-
-  test('countsCatch: a catch (ending 10) or no ending counts one; an ordinary story ending does not', () => {
+  test('countsCatch: only a reload with no ending counts a catch', () => {
     expect(countsCatch(null)).toBe(true);
-    expect(countsCatch({ n: 10, first: true })).toBe(true);
-    expect(countsCatch({ n: 17, first: true })).toBe(false);
-  });
-
-  test("the reload's caption after ending 17 is its title", () => {
-    expect(reloadCaption(deathReload(true, [], false, { n: 17, first: true }))).toBe('Ending 17 · The Newcomer');
+    expect(countsCatch({ id: 'double', first: true })).toBe(false);
+    expect(countsCatch({ id: 'idle', first: true })).toBe(false);
   });
 });
 

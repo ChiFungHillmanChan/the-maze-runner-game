@@ -3,8 +3,6 @@ import type { World } from '../../core/world';
 import { huskHomes } from '../../people/husks';
 import { hasFlag, setFlag } from '../../people/state';
 import type { Beat, Pt, StoryCtx, StoryCue, StoryHud, StoryInput } from '../beat';
-import { hasEnding } from '../book';
-import { burrowStart } from '../burrow';
 import type { DeepState } from '../deep';
 import { SUNK_FOR, homeStep, homeward, newHomeWatch, trackable } from '../homing';
 import { F, remembers } from '../ids';
@@ -41,14 +39,7 @@ export function homeBeat(deep: DeepState): Beat {
       const hole = deep.sunk;
       if (hole && (hole.left -= c.dt) <= 0) deep.sunk = null;
       const spot = homeStep(watch, c, homesOf(c.world), out, deep.followHeld);
-      if (spot) {
-        if (hasEnding(c.book, 13)) deep.sunk = { x: spot.x, z: spot.z, left: SUNK_FOR };
-        else {
-          // The movie is filmed at the hole, looking the way the player came to it, and then below.
-          const yaw = Math.atan2(spot.x - c.player.x, -(spot.z - c.player.z));
-          out.push({ kind: 'ending', n: 13, site: { site: { x: spot.x, z: spot.z, yaw }, burrow: burrowStart() } });
-        }
-      }
+      if (spot) deep.sunk = { x: spot.x, z: spot.z, left: SUNK_FOR }; // its hole is a way down (the old line's ending 13 retired)
       if (fen(c) && !hasFlag(c.people, F.fenTrack)) {
         setFlag(c.people, F.fenTrack, c.tp.day);
         out.push({ kind: 'toast', text: FEN_TIP });

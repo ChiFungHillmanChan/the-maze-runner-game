@@ -16,7 +16,7 @@ import { musicReader } from './dev/musicHook'; // dev only, the same way
 import * as shots from './dev/shots'; // dev only, the same way
 import { followStorage, sessionBook } from './game/endingsSession';
 import { Game } from './game/Game';
-import { countsCatch, deathReload, retrySave, type DeathReload } from './game/runFlow';
+import { countsCatch, deathReload, type DeathReload } from './game/runFlow';
 import { pressEndsTouch, touchModeAtLoad, touchModeWanted } from './game/touch';
 import { BODY_IDS } from './people/bodies';
 import { WARM_STEPS } from './people/warm';
@@ -44,9 +44,8 @@ import { GraphicsCard, GraphicsOverlay, SOFTWARE_NOTICE } from './ui/graphicsCar
 import { createGraphicsFlow } from './ui/graphicsFlow';
 import { presetButtonLabel, testedLine } from './ui/graphicsMenu';
 import { EndingsBookLayer } from './ui/endingsTab';
-import { reloadCard } from './ui/endingView';
 import { ContentNotice } from './ui/contentNotice';
-import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName, recentSlot, resumable } from './ui/menus';
+import { IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName, recentSlot, resumable } from './ui/menus';
 import { ReportPanel } from './ui/reportPanel';
 import { RotateGate } from './ui/rotateGate';
 import { EnteringCover, RunEntry, afterPaint } from './ui/runEntry';
@@ -54,8 +53,8 @@ import { menuStarts } from './ui/menuStarts';
 import { StartPick, type PickDeps } from './ui/startPick';
 import './ui/styles.css';
 
-// The session: the title screen, then runs, each in one of the save slots, ending on the end screen or quitting to the
-// title; a death starts the run again from its slot's last save. One renderer and one AudioEngine serve every run, as
+// The session: the title screen, then runs, each in one of the save slots, quitting to the title; a death or an ending
+// starts the run again from its slot's last save. One renderer and one AudioEngine serve every run, as
 // a page only gets so many WebGL contexts (ruling R19). Around them, graphics: a start that crashed last time comes back
 // a preset lower, Auto tests this computer once the title is quiet, the very first start shows what it picked, and a
 // lost graphics context pauses everything under a cover until it returns.
@@ -266,7 +265,7 @@ const card = new GraphicsCard(ui);
 /** Who you are (man or woman) and the view: asked before a new run, and before a Continue on a save with no body yet. */
 const pick = new StartPick(ui);
 const pickDeps: PickDeps = { pick, settings, keepSettings: () => saveSettings(kv, settings), stopMeasuring: () => flow.stopMeasuring() };
-/** The title's and the end screen's starts: the card where due, the pick, then enterRun's startRun with the body (ui/menuStarts). */
+/** The title's starts: the card where due, the pick, then enterRun's startRun with the body (ui/menuStarts). */
 const starts = menuStarts({
   pick: pickDeps,
   firstStart: (go) => flow.firstStart(go),
@@ -315,18 +314,6 @@ const pause = new PauseMenu(ui, {
     downloadText(document, exportFileName(slotSummary(slot, save)), exportText(save, game.ui.journal.marks, book.refresh()));
   },
   quit: () => toTitle(),
-});
-const end = new EndScreen(ui, {
-  // The slot the won run cleared; the pick asks again, with no card before it.
-  newGame: () => starts.again(slot, title.seedText),
-  title: () => toTitle(),
-  retry: () => {
-    // From the run's own last save, the dawn before the exit, as a death reloads (GM-8): the slot's may be an older
-    // one, where storage refused a dawn's write.
-    const save = retrySave(game?.lastSave, () => loadSlot(kv, slot));
-    if (save) enterRun(() => startRun(slot, save.seed, save));
-    else toTitle();
-  },
 });
 
 /** Touch mode is landscape only: held upright, the card is up and the run lets go of the player (so it pauses). */
@@ -486,7 +473,6 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   title.setStatus('');
   card.hide();
   pick.hide(); // a run started another way while the pick was up (a death's reload, a dev page): it goes, never left over the run
-  end.hide();
   settingsPanel.hide();
   report.hide();
   slot = runSlot;
@@ -505,7 +491,7 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   run.start();
   // Under an ending's card (Game puts it up over a death's reload) the run asks for no lock: the card's one button
   // needs the cursor, and its close asks for the lock itself, or in touch mode engages.
-  if (reloadCard(reload?.ending) === null) run.requestLock();
+  if (!reload?.ending) run.requestLock();
   if (import.meta.env.DEV) {
     console.log(`[shiftwall] seed ${seed}`);
     (window as unknown as { game: Game | null }).game = run;
@@ -525,17 +511,16 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
     hooks: {
       menuOpen: () => settingsPanel.isOpen || title.isOpen,
       onPause: (reason) => (reason === 'focus' ? pause.show(seed) : pause.hide()),
-      onEnd: (summary) => end.show(summary),
-      // Death (spec §9): the run's own last save, held in memory, with one more catch (none after an ordinary ending
-      // the story reached, which was no catch: countsCatch); storage is only written to.
+      // Death (spec §9): the run's own last save, held in memory, with one more catch (none after an ending the story
+      // reached, which was no catch: countsCatch); storage is only written to.
       // The reload is the same run, so whether it has warned of a refused save goes with it: it warns once (M5), and
       // a refused write of the death's own save warns as a dawn's would (R18).
       onDeath: (last, marks, ending) => {
         const { save: next, stored } = deathSave(kv, runSlot, last, marks, countsCatch(ending));
         startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false, ending));
       },
-      onEnding: (n, day) => book.record(n, day),
-      onMovieSeen: (n) => book.movieSeen(n),
+      onEnding: (id, day) => book.record(id, day),
+      onMovieSeen: (id) => book.movieSeen(id),
       book: () => book.get(),
       onFreed: (who) => book.freed(who),
     },
@@ -573,7 +558,6 @@ function closeRun(): void {
 function toTitle(): void {
   closeRun();
   pick.hide(); // the title comes up bare: a pick still up from a start that failed goes with the run
-  end.hide();
   settingsPanel.hide();
   report.hide();
   title.show(hasLegacySave(kv));
