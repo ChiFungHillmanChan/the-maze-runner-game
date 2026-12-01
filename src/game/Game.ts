@@ -28,7 +28,7 @@ import type { CharacterKit } from '../render/characters';
 import type { GraphicsController } from '../render/gfx/controller';
 import { legacyTier } from '../render/gfx/settings';
 import { GuideTrail } from '../render/guideTrail';
-import { PlayerFigure } from '../render/playerFigure';
+import { PlayerFigure, type PlayerWork } from '../render/playerFigure';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
 import type { Tier } from '../render/quality';
 import { VIEW_FOV, createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
@@ -124,6 +124,8 @@ function nearBack(c: Readonly<ChaseCam>, tracked: boolean, x: number, eye: numbe
   return dx * dx + dy * dy + dz * dz <= ARM * ARM;
 }
 
+/** At a duty's work your body turns to the thing worked at from this far off it or more (m): nearer, there is no way to face. */
+const WORK_FACE_MIN = 0.2;
 /** Real seconds to fade to black when falling asleep, and when caught; then wake (or reload) under the black. */
 const SLEEP_FADE_OUT = 1.2;
 const CAUGHT_FADE_OUT = 1.5;
@@ -307,6 +309,8 @@ export class Game {
   private readonly wideCam: ChaseCam = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0, fov: VIEW_FOV };
   /** The chase placed this frame framed a talk (placeChase): that frame is drawn widened, the plain chase never. */
   private talkFramed = false;
+  /** The duty's work your body shows in this frame's chase (placeChase), or null: read only in a frame the chase drew. */
+  private workShown: PlayerWork | null = null;
   /** The name entry (ui/nameEntry), built the first time the story asks for the name: after the session's pause menu. */
   private nameEntry: NameEntry | null = null;
   /** The cutscenes' bars, subtitles and skip ring (ui/cutscene), built when the first scene shows. */
@@ -1224,7 +1228,9 @@ export class Game {
       const you = shot.you!;
       this.you.update(you.x, you.y, you.z, you.yaw, false, third && this.rig.bodyShown && this.bodyIn, realDt);
     } else {
-      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt);
+      // At a duty's work, in a frame the chase draws, it does the work where it stands (placeChase's workShown).
+      const work = third && chase ? this.workShown : null;
+      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt, work, this.duties.workTime);
     }
     // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour
     // in the Yard, the corridor's in the maze, in a scene the same dimmed with the lights. Read once the camera is placed,
@@ -1273,9 +1279,18 @@ export class Game {
    */
   private placeChase(tp: TimePoint, dt: number, realDt: number): boolean {
     const p = this.player, rig = this.rig;
-    rig.face(this.walking, this.walkYaw, p.yaw, dt);
-    const boxes = this.boxesAt(tp, p.x, p.z);
     const talk = this.peopleSystem.talkSpot;
+    // At a duty's work (DutySystem.working) your body does the work, standing, turned to the thing worked at as it turns
+    // to the way it walks: the drawn body only, your own facing stays the camera's. Not while you walk (the gait's) or
+    // talk (the talk frames you at 2 m). Standing on the thing itself, it keeps the way it faces.
+    const work = talk === null && !this.walking ? this.duties.working : null;
+    this.workShown = work;
+    if (work === null) rig.face(this.walking, this.walkYaw, p.yaw, dt);
+    else {
+      const at = this.duties.workSpot, dx = at.x - p.x, dz = at.z - p.z;
+      if (dx * dx + dz * dz > WORK_FACE_MIN * WORK_FACE_MIN) rig.face(true, Math.atan2(dx, -dz), p.yaw, dt);
+    }
+    const boxes = this.boxesAt(tp, p.x, p.z);
     this.talkFramed = talk !== null;
     return talk ? rig.talk(p, this.eye, talk.x, talk.z, boxes) : rig.follow(p, this.eye, boxes, realDt);
   }

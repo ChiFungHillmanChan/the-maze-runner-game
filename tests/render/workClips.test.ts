@@ -1,9 +1,11 @@
+import * as THREE from 'three';
 import { beforeAll, expect, test } from 'vitest';
 import { BODY_IDS, type BodyId } from '../../src/people/bodies';
-import { REACH, TASK_BEATS, TASK_SECONDS } from '../../src/people/work';
+import { REACH, TASK_BEATS, TASK_SECONDS, TASK_STROKES, strokeSeconds, strokeTime } from '../../src/people/work';
 import type { CharacterKit } from '../../src/render/characters';
+import { roundClip } from '../../src/render/clips';
 import { loadKit } from './playerHead';
-import { front, play, posedBody, step, sweep, type Sample } from './workPose';
+import { ARM_BONES, front, middle, play, posedBody, step, sweep, type Sample } from './workPose';
 
 // The work motions' gate: every one of the sixteen real bodies of the committed kit, posed in each clip with the
 // people's proportions on, thirty samples a second over a whole loop, and measured (tests/render/workPose). Lengths are
@@ -286,5 +288,81 @@ test('where people stand to work (people/work REACH) is what the motions reach: 
   for (const work of ['tend', 'gather'] as const) {
     expect(reach(work, ['Head']).most, work).toBeLessThanOrEqual(REACH.foot - 0.1);
     expect(reach(work, FISTS).least, work).toBeGreaterThan(REACH.foot - 0.75);
+  }
+});
+
+test('a round of strokes (people/work TASK_STROKES; render/clips roundClip) goes round with no jump, lands the work where the motion does, and keeps the hands off the head', () => {
+  // Your own body at a duty plays this part for as long as you work (game/duties), a landing to each count.
+  const idle = kit.clips.get('idle')!, a = new THREE.Vector3(), b = new THREE.Vector3();
+  const BONES = [...ARM_BONES, 'Head', 'Torso', 'Hips'];
+  for (const task of ['tend', 'bench', 'pound'] as const) {
+    const s = TASK_STROKES[task], clip = kit.clips.get(task)!, length = s.to - s.from;
+    // Inside the motion, and every landing in it one of the task's beats.
+    expect(s.from).toBeGreaterThanOrEqual(0);
+    expect(s.to).toBeLessThanOrEqual(TASK_SECONDS[task]);
+    expect(s.first).toBeGreaterThanOrEqual(0);
+    expect(s.first).toBeLessThan(length / s.lands);
+    for (let k = 0; k < s.lands; k++) {
+      const at = s.from + s.first + (k * length) / s.lands;
+      expect(TASK_BEATS[task].some((beat) => Math.abs(beat - at) < 1e-9), `${task} landing ${k} at ${at}`).toBe(true);
+      expect(s.from + strokeTime(task, k), `${task} landing ${k}`).toBeCloseTo(at, 9);
+    }
+    expect(strokeSeconds(task)).toBeCloseTo(length / s.lands, 12);
+    const round = roundClip(clip, s.from, s.to);
+    expect(round.duration).toBeCloseTo(length, 12);
+    expect(round.tracks.map((t) => t.name)).toEqual(clip.tracks.map((t) => t.name));
+    let open = 0, seam = 0, drift = 0, clear = Infinity;
+    for (const body of BODY_IDS) {
+      const f = posedBody(kit, body, idle);
+      // The motion's own two ends of the round, which differ by the breath under the work.
+      play(f, clip);
+      const was = new Map<string, THREE.Vector3[]>();
+      for (const bone of BONES) {
+        step(f, s.from);
+        middle(f, bone, a);
+        step(f, s.to);
+        open = Math.max(open, middle(f, bone, b).distanceTo(a));
+        was.set(bone, [0.25, 0.5, 0.75].map((u) => (step(f, s.from + u * length), middle(f, bone, new THREE.Vector3()))));
+      }
+      // The round's: the same pose at both ends, and nowhere further from the motion's own than its ends were apart.
+      play(f, round);
+      for (const bone of BONES) {
+        step(f, 0);
+        middle(f, bone, a);
+        step(f, length - 1e-6);
+        seam = Math.max(seam, middle(f, bone, b).distanceTo(a));
+        [0.25, 0.5, 0.75].forEach((u, i) => {
+          step(f, u * length);
+          drift = Math.max(drift, middle(f, bone, b).distanceTo(was.get(bone)![i]));
+        });
+      }
+      for (const x of sweep(f, round)) clear = Math.min(clear, x.clear);
+    }
+    // Measured: the ends 0.3 mm apart in tend, 21 mm in bench (the head, by the breath) and 3 mm in pound; the round's
+    // seam 0 in all three, and its poses within 0.4, 16 and 3.3 mm of the motion's own.
+    expect(open, `${task} ends`).toBeLessThan(0.025);
+    expect(seam, `${task} seam`).toBeLessThan(0.0005);
+    expect(drift, `${task} drift`).toBeLessThanOrEqual(Math.max(1.5 * open, 0.005));
+    // No fist or forearm nearer the head than the motions' own gate allows.
+    expect(clear, `${task} head`).toBeGreaterThanOrEqual(HEAD_CLEAR);
+  }
+}, 60_000);
+
+test('strokeTime: so many landings into the work, the moment of the round to show', () => {
+  // A landing at every whole count, `first` s into the round; between two, evenly on, and round again at its end.
+  const P = TASK_STROKES.pound, T = TASK_STROKES.tend;
+  expect(strokeTime('pound', 0)).toBeCloseTo(P.first, 12);
+  expect(strokeTime('pound', 7)).toBeCloseTo(P.first, 9);
+  expect(strokeTime('pound', 0.5)).toBeCloseTo(P.first + (P.to - P.from) / 2 - (P.to - P.from), 9); // past the end: round again
+  // tend lands with each hand in turn: two landings to a round, so every other landing is the left hand's.
+  expect(strokeTime('tend', 0)).toBe(0);
+  expect(T.from + strokeTime('tend', 1)).toBeCloseTo(TASK_BEATS.tend[1], 12);
+  expect(strokeTime('tend', 2)).toBe(0);
+  expect(T.from + strokeTime('tend', 3.5)).toBeCloseTo((TASK_BEATS.tend[1] + TASK_BEATS.tend[2]) / 2, 12);
+  for (const task of ['tend', 'bench', 'pound'] as const) {
+    for (let n = 0; n < 9; n += 0.37) {
+      expect(strokeTime(task, n)).toBeGreaterThanOrEqual(0);
+      expect(strokeTime(task, n)).toBeLessThan(TASK_STROKES[task].to - TASK_STROKES[task].from);
+    }
   }
 });

@@ -422,6 +422,45 @@ const PARSE_BATCH = 8;
 const GESTURE_KEYS = 16;
 
 /** A build that stops at each `yield` for its caller to decide whether to hand the browser a turn. */
+/**
+ * The part of `clip` from `from` to `to` s as a clip of its own that goes round with no jump: sampled `rate` times a
+ * second, and what the pose at `to` differs from the pose at `from` by is taken out evenly over the round, so its last
+ * key is its first to the bit and no key moves by more than that difference. For a round of a work's strokes (people/work
+ * TASK_STROKES), played over and over by someone who works for as long as they like: the two ends are the same moment
+ * of the work, but not of the breath under it. Built once when a figure is made, never in a frame.
+ */
+export function roundClip(clip: THREE.AnimationClip, from: number, to: number, rate = 60): THREE.AnimationClip {
+  const length = to - from, keys = Math.max(2, Math.round(length * rate));
+  const times = Float32Array.from({ length: keys + 1 }, (_, k) => (k / keys) * length);
+  const first = new THREE.Quaternion(), last = new THREE.Quaternion(), off = new THREE.Quaternion(), q = new THREE.Quaternion();
+  const none = new THREE.Quaternion();
+  const tracks = clip.tracks.map((track) => {
+    const Kind = track.constructor as new (name: string, times: Float32Array, values: Float32Array) => THREE.KeyframeTrack;
+    const size = track.getValueSize();
+    const interpolant = (track as THREE.KeyframeTrack & { createInterpolant(): THREE.Interpolant }).createInterpolant();
+    const values = new Float32Array((keys + 1) * size);
+    for (let k = 0; k <= keys; k++) values.set(interpolant.evaluate(from + times[k]) as ArrayLike<number>, k * size);
+    const end = keys * size;
+    if (track instanceof THREE.QuaternionKeyframeTrack) {
+      // The turn that takes the last pose to the first, the short way round; so much of it at each key as the round is done.
+      first.fromArray(values, 0);
+      last.fromArray(values, end);
+      if (first.dot(last) < 0) last.set(-last.x, -last.y, -last.z, -last.w);
+      off.copy(first).multiply(last.invert());
+      for (let k = 1; k < keys; k++) {
+        q.copy(none).slerp(off, k / keys).multiply(last.fromArray(values, k * size)).normalize().toArray(values, k * size);
+      }
+    } else {
+      for (let k = 1; k < keys; k++) {
+        for (let i = 0; i < size; i++) values[k * size + i] += (values[i] - values[end + i]) * (k / keys);
+      }
+    }
+    values.copyWithin(end, 0, size);
+    return new Kind(track.name, times, values);
+  });
+  return new THREE.AnimationClip(`${clip.name}:round`, length, tracks);
+}
+
 export type Steps<T> = Generator<void, T>;
 
 /** Runs a build to its end without stopping. */

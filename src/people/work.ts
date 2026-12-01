@@ -41,6 +41,36 @@ export function beatIn(task: Task, from: number, to: number): boolean {
   return false;
 }
 
+/** A task whose work lands in strokes: reaches into the soil, strokes on a sill, the fist coming down. */
+export type StrokeTask = 'tend' | 'bench' | 'pound';
+
+/**
+ * One round of a task's strokes: the part of its motion from `from` to `to`, in seconds into a go, that is played over
+ * and over by someone working for as long as they like and not by the go: your own body at a duty (game/duties;
+ * render/clips roundClip closes it, so it goes round with no jump). The work lands `lands` times in it, evenly, the
+ * first `first` s into the round: tend's two are a reach of each hand; pound's round starts with the fist at rest on
+ * the surface, so the strike lands near its end. tests/render/workClips pins each to its clip.
+ */
+export const TASK_STROKES: Readonly<Record<StrokeTask, { readonly from: number; readonly to: number; readonly lands: number; readonly first: number }>> = Object.freeze({
+  tend: { from: 1.0125, to: 2.2625, lands: 2, first: 0 }, bench: { from: 1, to: 1.8, lands: 1, first: 0 },
+  pound: { from: 0.84, to: 1.68, lands: 1, first: 0.792 },
+});
+
+/** Seconds from one landing of `task` to the next, at the motion's own pace. */
+export function strokeSeconds(task: StrokeTask): number {
+  const s = TASK_STROKES[task];
+  return (s.to - s.from) / s.lands;
+}
+
+/**
+ * The moment of `task`'s round, in seconds into it, `landings` landings into a spell of work: at each whole number the
+ * work lands, and between two the round goes evenly on. It makes nothing: it is read every frame.
+ */
+export function strokeTime(task: StrokeTask, landings: number): number {
+  const s = TASK_STROKES[task], length = s.to - s.from, round = s.first / length + landings / s.lands;
+  return (round - Math.floor(round)) * length;
+}
+
 /** The dusk bell's tolls, in seconds into dusk (game/baseLife sounds them): one to each pull of the rope, a go of `ring` apart. */
 export const BELL_TOLLS: readonly number[] = Object.freeze([1, 3, 5]);
 

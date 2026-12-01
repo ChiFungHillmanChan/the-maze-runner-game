@@ -2,17 +2,18 @@ import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { clockJumped, type TimePoint } from '../../src/core/clock';
-import { DutySystem, STEP_TOOLS, type DutyHost } from '../../src/game/duties';
+import { DutySystem, STEP_TOOLS, STEP_WORK, WORK_BEATS, WORK_TAIL, type DutyHost } from '../../src/game/duties';
 import type { InputFrame } from '../../src/game/input';
 import type { Interaction } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
 import type { StepFrame } from '../../src/game/system';
 import type { NpcId } from '../../src/people/cast';
-import { FELL_ORDER, repairToday, stationSpot, type StationId } from '../../src/people/duties';
+import { FELL_ORDER, repairToday, stationSpot, stationWork, type StationId } from '../../src/people/duties';
 import { placeSpot } from '../../src/people/places';
 import { cycleSeconds, type NpcPose } from '../../src/people/routine';
 import { SPECIALS, hasFlag, livePeople, newPeople, setFlag } from '../../src/people/state';
 import { TASKS, type TaskId } from '../../src/people/tasks';
+import { TASK_SECONDS, TASK_STROKES, strokeSeconds, strokeTime } from '../../src/people/work';
 import type { TaskPanelState } from '../../src/ui/taskHud';
 
 const D = CONFIG.DUTIES;
@@ -486,6 +487,202 @@ describe('STEP_TOOLS follows TASKS', () => {
       const steps = TASKS[id].steps;
       expect(STEP_TOOLS[id].length, id).toBe(steps.length);
       steps.forEach((s, i) => { if (s.gesture === 'carry') expect(STEP_TOOLS[id][i], `${id} step ${i}`).toBeNull(); });
+    }
+  });
+});
+
+describe('your own work, as your body shows it in third person (STEP_WORK, working, workTime, workSpot)', () => {
+  const ids = Object.keys(TASKS) as TaskId[];
+  const frames = (seconds: number): number => Math.round(seconds / DT);
+
+  test('STEP_WORK follows TASKS: a motion to every step, gather for a carry and for nothing else', () => {
+    expect(Object.keys(STEP_WORK).sort()).toEqual([...ids].sort());
+    for (const id of ids) {
+      const steps = TASKS[id].steps;
+      expect(STEP_WORK[id].length, id).toBe(steps.length);
+      steps.forEach((s, i) => expect(STEP_WORK[id][i] === 'gather', `${id} step ${i}`).toBe(s.gesture === 'carry'));
+    }
+    // The same work is the same motion wherever it is done: every hammering and chopping the fist, every digging the soil.
+    expect(STEP_WORK['build.repair'][3]).toBe('pound');
+    expect(STEP_WORK['herd.mend'][2]).toBe('pound');
+    expect(STEP_WORK['wood.fell'][0]).toBe('pound');
+    expect(STEP_WORK['farm.till'][0]).toBe('tend');
+    expect(STEP_WORK['heal.herbs'][0]).toBe('tend');
+  });
+
+  test('a rhythm: from the first press your body works to the task\'s own beats, a stroke landing on every one, turned to the thing worked at; it stops two beats after the last press', () => {
+    const r = rig();
+    r.stand('bed4');
+    expect(r.sys.working).toBeNull();
+    r.frame({ interact: true }, 'duty', 'bed4'); // the press that begins the task is not work
+    expect(r.sys.runner.run!.def.id).toBe('farm.till');
+    expect(r.sys.working).toBeNull();
+    for (let i = 1; i < frames(D.beat); i++) r.frame();
+    expect(r.sys.working).toBeNull(); // nor is standing there
+    r.frame({ interact: true }); // on the first beat
+    expect(r.sys.working).toBe('tend');
+    expect(r.sys.workSpot).toEqual(stationWork('bed4', 1, 1, 0));
+    expect(r.sys.workSpot).toBe(r.sys.workSpot);
+    // On each beat a landing (tend's two hands in turn), and between two beats the round evenly on, pressed or not.
+    expect(r.sys.workTime).toBeCloseTo(strokeTime('tend', 1), 6);
+    for (let beat = 2; beat <= 5; beat++) {
+      for (let i = 1; i < frames(D.beat); i++) {
+        r.frame();
+        expect(r.sys.workTime).toBeCloseTo(strokeTime('tend', beat - 1 + i / frames(D.beat)), 6);
+      }
+      r.frame({ interact: beat !== 3 }); // the third is let pass: one beat missed does not stop the work
+      expect(r.sys.working, `beat ${beat}`).toBe('tend');
+      expect(r.sys.workTime, `beat ${beat}`).toBeCloseTo(strokeTime('tend', beat), 6);
+      // A landing: the right hand's at the round's start on an even beat, the left's half way round on an odd one.
+      const round = TASK_STROKES.tend.to - TASK_STROKES.tend.from, off = Math.abs(r.sys.workTime - (beat % 2) * (round / 2));
+      expect(Math.min(off, round - off), `beat ${beat} lands`).toBeLessThan(1e-6);
+    }
+    // No more presses: it goes on WORK_BEATS beats from the last (to a frame), and stops.
+    for (let i = 1; i < frames(WORK_BEATS * D.beat); i++) {
+      r.frame();
+      expect(r.sys.working, `frame ${i} after`).toBe('tend');
+    }
+    r.frame();
+    r.frame();
+    expect(r.sys.working).toBeNull();
+    // A press off the beat (half way between two) is a miss, and a swing all the same.
+    r.frame();
+    r.frame();
+    r.frame({ interact: true });
+    expect(r.panels.at(-1)!.flash).toBe('miss');
+    expect(r.sys.working).toBe('tend');
+  });
+
+  test('a hold: the stroke rises as it is held and lands as its count does; between holds it rests landed, and let go early it comes back down', () => {
+    const r = rig();
+    const tree = spot('fellTree');
+    r.player.x = tree.x;
+    r.player.z = tree.z;
+    r.frame({ interact: true }, 'duty', 'fellTree');
+    expect(r.sys.runner.run!.def.id).toBe('wood.fell');
+    for (let i = 0; i < 4; i++) r.frame(); // past the opening grace, nothing held
+    expect(r.sys.working).toBeNull();
+    const P = TASK_STROKES.pound, round = P.to - P.from;
+    // Held: seen from the first frame of the hold, the round going on from a landing as the hold fills.
+    const n = frames(D.hold);
+    for (let i = 1; i < n; i++) {
+      r.frame({ useHeld: true });
+      expect(r.sys.working).toBe('pound');
+      expect(r.sys.workTime, `held frame ${i}`).toBeCloseTo(strokeTime('pound', i / n), 6);
+    }
+    expect(r.sys.workSpot).toEqual(stationWork('fellTree', 1, 1, 0));
+    r.frame({ useHeld: true }); // the count
+    expect(r.sys.runner.run!.progress).toBe(1);
+    expect(r.sys.workTime).toBeCloseTo(P.first, 6); // landed, with the chop's sound
+    expect(r.tools.at(-1)![0]).toBe('chop');
+    // Still held after the count (the next needs a fresh hold), and let go: it rests landed.
+    r.frame({ useHeld: true });
+    r.frame();
+    expect(r.sys.workTime).toBeCloseTo(P.first, 6);
+    // A hold let go half way: the stroke comes back down at twice the pace it rose, with no jump, to the landing it left.
+    for (let i = 1; i <= n / 2; i++) r.frame({ useHeld: true });
+    const top = r.sys.workTime;
+    expect(top).toBeCloseTo(strokeTime('pound', 1.5), 6);
+    const back: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      r.frame();
+      back.push(r.sys.workTime);
+    }
+    const went = (a: number, b: number): number => ((a - b + round) % round);
+    expect(went(top, back[0])).toBeCloseTo((2 * DT / D.hold) * round, 6);
+    expect(went(back[0], back[1])).toBeCloseTo((2 * DT / D.hold) * round, 6);
+    expect(back[2]).toBeCloseTo(P.first, 6);
+    // It goes on WORK_TAIL after the last hold, then stops.
+    for (let i = 3; i < frames(WORK_TAIL) - 1; i++) r.frame();
+    expect(r.sys.working).toBe('pound');
+    r.frame();
+    r.frame();
+    expect(r.sys.working).toBeNull();
+  });
+
+  test('a carry is one go of gather from each press, and taps keep the strokes going at the motion\'s own pace', () => {
+    const r = rig();
+    r.stand('bed3'); // tilled: plant it, seed from the store first
+    r.frame({ interact: true }, 'duty', 'bed3');
+    expect(r.sys.runner.run!.def.id).toBe('farm.plant');
+    r.stand('store');
+    for (let i = 0; i < 4; i++) r.frame();
+    expect(r.sys.working).toBeNull();
+    r.frame({ interact: true }); // taken up
+    expect(r.sys.runner.run!.carrying).toBe(true);
+    expect(r.sys.working).toBe('gather');
+    expect(r.sys.workTime).toBeCloseTo(0, 9);
+    expect(r.sys.workSpot).toEqual(stationWork('store', 1, 1, 0));
+    r.frame();
+    r.frame();
+    expect(r.sys.workTime).toBeCloseTo(2 * DT, 9);
+    // Set down at the bed: one go again, from its start, turned to the bed now.
+    r.stand('bed3');
+    r.frame({ interact: true });
+    expect(r.sys.runner.run!.stepIndex).toBe(1);
+    expect(r.sys.working).toBe('gather');
+    expect(r.sys.workTime).toBeCloseTo(0, 9);
+    expect(r.sys.workSpot).toEqual(stationWork('bed3', 1, 1, 0));
+    // Left to itself it is one whole go, then nothing.
+    for (let i = 1; i < frames(TASK_SECONDS.gather) - 1; i++) r.frame();
+    expect(r.sys.working).toBe('gather');
+    expect(r.sys.workTime).toBeCloseTo(TASK_SECONDS.gather - 2 * DT, 6);
+    r.frame();
+    r.frame();
+    expect(r.sys.working).toBeNull();
+    // Sowing, tap by tap: the first tap lands a stroke, and they go on at tend's own pace while the taps come.
+    r.frame({ interact: true });
+    expect(r.sys.working).toBe('tend');
+    expect(r.sys.workTime).toBeCloseTo(0, 9);
+    for (let i = 1; i <= 6; i++) {
+      r.frame({ interact: i % 2 === 0 });
+      expect(r.sys.workTime, `tap frame ${i}`).toBeCloseTo(strokeTime('tend', (i * DT) / strokeSeconds('tend')), 6);
+    }
+    for (let i = 1; i < frames(WORK_TAIL) - 1; i++) r.frame();
+    expect(r.sys.working).toBe('tend');
+    for (let i = 0; i < 3; i++) r.frame();
+    expect(r.sys.working).toBeNull();
+  });
+
+  test('nothing is shown of a press that is not the task\'s, and a task dropped stops your body at once', () => {
+    const r = rig();
+    r.stand('bed4');
+    r.frame({ interact: true }, 'duty', 'bed4');
+    for (let i = 1; i < frames(D.beat); i++) r.frame();
+    r.frame({ interact: true }, null); // E with another target in view: not the task's press
+    expect(r.sys.working).toBeNull();
+    for (let i = 1; i < frames(D.beat); i++) r.frame();
+    r.frame({ interact: true });
+    expect(r.sys.working).toBe('tend');
+    // Walked away: dropped, and the work with it.
+    r.player.x += D.leave + 5;
+    r.frame();
+    expect(r.sys.runner.run).toBeNull();
+    expect(r.sys.working).toBeNull();
+  });
+
+  test('every task, worked through: your body shows each step\'s own motion at its own station\'s thing', () => {
+    // (Not a bed's task that carries to the bed: the rig's patient player is not walked to a bed.)
+    for (const station of ['bed1', 'bed4', 'fellTree', 'resin', 'herbBed', 'penFence', 'penFeed', 'hearth', 'workbench'] as const) {
+      const r = rig();
+      const at = spot(station);
+      r.player.x = at.x;
+      r.player.z = at.z;
+      r.frame({ interact: true }, 'duty', station);
+      const run = r.sys.runner.run!;
+      expect(run, station).not.toBeNull();
+      const seen = new Set<string>();
+      r.work(() => {
+        const w = r.sys.working;
+        if (w !== null) {
+          // What is shown is always some step's motion of this task, and its thing one of the task's stations'.
+          expect(STEP_WORK[run.def.id], `${run.def.id}: ${w}`).toContain(w);
+          expect(Number.isFinite(r.sys.workTime) && r.sys.workTime >= 0).toBe(true);
+          seen.add(w);
+        }
+        return false;
+      });
+      expect([...seen].sort(), run.def.id).toEqual([...new Set(STEP_WORK[run.def.id])].sort());
     }
   });
 });

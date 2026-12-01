@@ -2392,6 +2392,65 @@ describe('third person', () => {
     expect(draw()).toEqual(own);
   });
 
+  test("at a duty's work your body does the work, turned to the thing worked at; walking, a talk and first person show none, and your own facing stays the camera's", async () => {
+    const { r, g, settings, at } = await openRun();
+    const update = vi.spyOn(g.you, 'update');
+    /** The work and its moment the figure was last given, and the facing. */
+    const given = (): unknown[] => update.mock.calls.at(-1)!.slice(7);
+    const faced = (): number => update.mock.calls.at(-1)![3];
+    r.tick(0);
+    r.tick();
+    expect(given()).toEqual([null, 0]); // no task: nothing, as it ever was
+    expect(faced()).toBe(0);
+    // A task's work heard (the duty system's own reading, stood in for): the thing worked at is 3 m east of you.
+    const working = vi.spyOn(g.duties, 'working', 'get').mockReturnValue('pound');
+    vi.spyOn(g.duties, 'workTime', 'get').mockReturnValue(0.5);
+    const spot = vi.spyOn(g.duties, 'workSpot', 'get').mockReturnValue({ x: at.x + 3, z: at.z });
+    r.tick();
+    expect(given()).toEqual(['pound', 0.5]); // from the first frame
+    expect(faced()).toBeGreaterThan(0); // and turning to it at the body's own rate, not at once
+    expect(faced()).toBeLessThan(Math.PI / 2);
+    for (let i = 0; i < 30; i++) r.tick();
+    expect(faced()).toBeCloseTo(Math.PI / 2, 9); // east
+    expect(g.rig.bodyYaw).toBeCloseTo(Math.PI / 2, 9);
+    expect(g.player.yaw).toBe(0); // your own facing is the camera's still
+    expect(bodyShown(g)).toBe(true);
+    // Standing on the thing itself: no way to face, the body keeps its own.
+    spot.mockReturnValue({ x: at.x + 0.1, z: at.z });
+    for (let i = 0; i < 5; i++) r.tick();
+    expect(given()).toEqual(['pound', 0.5]);
+    expect(faced()).toBeCloseTo(Math.PI / 2, 9);
+    spot.mockReturnValue({ x: at.x, z: at.z + 3 }); // south of you now
+    for (let i = 0; i < 30; i++) r.tick();
+    expect(Math.abs(faced())).toBeCloseTo(Math.PI, 9);
+    // Walking: the gait's frame, the body turned the way it walks.
+    r.input.next = { forward: 1 };
+    r.tick();
+    expect(given()[0]).toBeNull();
+    r.tick();
+    expect(given()[0]).toBe('pound'); // standing again
+    // In a talk the body is the talk's: no work shown though one is still read.
+    const talk = vi.spyOn(g.peopleSystem, 'talkSpot', 'get').mockReturnValue({ x: at.x + 1.5, z: at.z });
+    r.tick();
+    expect(given()[0]).toBeNull();
+    talk.mockReturnValue(null);
+    r.tick();
+    expect(given()[0]).toBe('pound');
+    // First person: the figure is given none, and stays hidden.
+    settings.view = 'first';
+    r.tick();
+    expect(given()[0]).toBeNull();
+    expect(bodyShown(g)).toBe(false);
+    settings.view = 'third';
+    r.tick();
+    expect(given()).toEqual(['pound', 0.5]);
+    // The work over: the body turns back to the camera's facing, as it does standing.
+    working.mockReturnValue(null);
+    for (let i = 0; i < 40; i++) r.tick();
+    expect(given()[0]).toBeNull();
+    expect(faced()).toBeCloseTo(0, 9);
+  });
+
   /** A kit that lands when `land` is called: your body's, and the people's. */
   function slowKit(): { characters: Promise<CharacterKit>; land: () => Promise<void> } {
     let go!: (k: CharacterKit) => void;

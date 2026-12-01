@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { BodyId } from '../../src/people/bodies';
+import { TASK_SECONDS, TASK_STROKES } from '../../src/people/work';
 import { CAST, paletteFor } from '../../src/people/cast';
 import { PROPORTIONS, figureYaw, prepareBody, type CharacterKit } from '../../src/render/characters';
 import { BODY_PROGRAM } from '../../src/render/figure/bodyMaterial';
@@ -9,7 +10,7 @@ import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
 import { DEPTH_WAIT_S, FADE, PeopleView } from '../../src/render/people';
 import {
   CLIP_SPEED, GAIT_HOLD, GAIT_HYSTERESIS, GAIT_SWITCH, JUMP_SPEED, PLAYER_BODY, PLAYER_IRIS, PLAYER_PALETTE, PlayerFigure, RATE_MAX, RATE_MIN,
-  STILL_SPEED, playerGait, type Gait, type PlayerMotion, type Stride,
+  STILL_SPEED, playerGait, type Gait, type PlayerMotion, type PlayerWork, type Stride,
 } from '../../src/render/playerFigure';
 import { CONFIG } from '../../src/config';
 import { HIGH, LOW, drawCost, tell } from './drawCost';
@@ -631,10 +632,185 @@ test('it casts on High once its depth is warm, as people do, and never on Low', 
   expect(bodyOf(high).castShadow).toBe(true);
 });
 
+// ---- a duty's work
+
+const WORKS: readonly PlayerWork[] = ['tend', 'gather', 'bench', 'pound'];
+
+/**
+ * A kit of the player's two bodies with the work motions too: each as long as its task's go (people/work), its Hips
+ * turned by the square of its seconds, so the part of it a round is made of still reads as moving once closed.
+ */
+function workKit(without: readonly PlayerWork[] = []): CharacterKit {
+  const kit = kitWith([PLAYER_BODY.man, PLAYER_BODY.woman]), clips = new Map(kit.clips);
+  for (const w of WORKS) {
+    if (without.includes(w)) continue;
+    const seconds = TASK_SECONDS[w], times = Array.from({ length: Math.round(seconds * 20) + 1 }, (_, k) => k / 20);
+    clips.set(w, new THREE.AnimationClip(w, seconds, [new THREE.NumberKeyframeTrack('Hips.rotation[y]', times, times.map((s) => s * s))]));
+  }
+  return { ...kit, clips };
+}
+
+/** A figure of the man's body built from `kit`. */
+function worker(kit: CharacterKit = workKit()): { fig: PlayerFigure; kit: CharacterKit } {
+  const fig = new PlayerFigure('man');
+  fig.setKit(kit);
+  return { fig, kit };
+}
+
+/** The figure's action for the work `w` (made at setKit), or null where its kit has no such motion. */
+const workOf = (fig: PlayerFigure, w: PlayerWork): THREE.AnimationAction | null =>
+  (fig as unknown as { built: { works: Record<PlayerWork, THREE.AnimationAction | null> } }).built.works[w];
+/** The action the figure plays, or fades in. */
+const playing = (fig: PlayerFigure): THREE.AnimationAction | null =>
+  (fig as unknown as { built: { action: THREE.AnimationAction | null } }).built.action;
+
+test('a duty\'s work has a motion of its own: a round of the strokes of tend, bench and pound made once from the kit\'s, and gather whole', () => {
+  const { fig, kit } = worker();
+  expect(fig.ready).toBe(true);
+  for (const w of ['tend', 'bench', 'pound'] as const) {
+    const a = workOf(fig, w)!, s = TASK_STROKES[w];
+    expect(a.getClip()).not.toBe(kit.clips.get(w));
+    expect(a.getClip().duration).toBeCloseTo(s.to - s.from, 12);
+  }
+  expect(workOf(fig, 'gather')!.getClip()).toBe(kit.clips.get('gather'));
+  // The same actions after any number of frames: none is made in one.
+  const made = WORKS.map((w) => workOf(fig, w));
+  for (let k = 0; k < 30; k++) fig.update(0, 0, 0, 0, false, true, 1 / 60, WORKS[k % 4], k / 60);
+  expect(WORKS.map((w) => workOf(fig, w))).toEqual(made);
+  for (const [i, w] of WORKS.entries()) expect(workOf(fig, w)).toBe(made[i]);
+});
+
+test('a kit without the work motions still builds your body: it plays its gaits, and a work named plays none', () => {
+  for (const kit of [kitWith([PLAYER_BODY.man]), workKit(['pound'])]) {
+    const { fig } = worker(kit);
+    expect(fig.ready).toBe(true);
+    expect(workOf(fig, 'pound')).toBeNull();
+    for (let k = 0; k < 20; k++) fig.update(0, 0, 0, 0, false, true, 1 / 60, 'pound', k / 60);
+    expect(weights(fig, kit)).toEqual(STANDING);
+    expect(playing(fig)).toBe(actionOf(fig, kit, 'idle'));
+  }
+});
+
+test('standing, the work named plays from the first frame it is named, at the moment given; no work named is the gait as ever', () => {
+  for (const hz of [60, 120]) {
+    const dt = 1 / hz, { fig, kit } = worker();
+    for (let k = 0; k < hz; k++) fig.update(0, 0, 0, 0, false, true, dt);
+    expect(weights(fig, kit)).toEqual(STANDING);
+    // Named: its action is the one playing on that frame (a deliberate act, not a reading of speed: no two-frame wait),
+    // fading in from idle over FADE, and its moment is the one given however long the frame.
+    const pound = workOf(fig, 'pound')!, loop = pound.getClip().duration;
+    fig.update(0, 0, 0, 0, false, true, dt, 'pound', 0.3);
+    expect(playing(fig)).toBe(pound);
+    expect(pound.isRunning()).toBe(true);
+    expect(pound.time).toBeCloseTo(0.3, 9);
+    expect(pound.timeScale).toBe(1);
+    expect(weightOf(pound)).toBeLessThan(1);
+    // The moment given each frame is the moment shown: past the round's end it goes round, and a held view's frame (dt 0) holds it.
+    for (const at of [0.31, 0.8, loop - 0.001, loop + 0.2, 3 * loop + 0.05, 0.05]) {
+      fig.update(0, 0, 0, 0, false, true, dt, 'pound', at);
+      expect(pound.time, `at ${at}`).toBeCloseTo(at % loop, 9);
+    }
+    fig.update(0, 0, 0, 0, false, true, 0, 'pound', 0.4);
+    expect(pound.time).toBeCloseTo(0.4, 9);
+    for (let k = 0; k < Math.ceil(FADE * hz) + 1; k++) fig.update(0, 0, 0, 0, false, true, dt, 'pound', 0.4 + k * dt);
+    expect(weightOf(pound)).toBe(1);
+    expect(weights(fig, kit)).toEqual({ idle: 0, walk: 0, jog: 0 });
+    // Another work: it fades in from the first, the same way.
+    const tend = workOf(fig, 'tend')!;
+    fig.update(0, 0, 0, 0, false, true, dt, 'tend', 0.2);
+    expect(playing(fig)).toBe(tend);
+    expect(tend.time).toBeCloseTo(0.2, 9);
+    // gather is the kit's own motion, whole: at its end it stands where it began.
+    const gather = workOf(fig, 'gather')!;
+    fig.update(0, 0, 0, 0, false, true, dt, 'gather', 1.5);
+    expect(playing(fig)).toBe(gather);
+    expect(gather.time).toBeCloseTo(1.5, 9);
+    fig.update(0, 0, 0, 0, false, true, dt, 'gather', TASK_SECONDS.gather);
+    expect(gather.time).toBeCloseTo(0, 9);
+    // No work named: back to the gait, idle fading in from the work over FADE.
+    fig.update(0, 0, 0, 0, false, true, dt);
+    expect(playing(fig)).toBe(actionOf(fig, kit, 'idle'));
+    for (let k = 0; k < Math.ceil(FADE * hz) + 1; k++) fig.update(0, 0, 0, 0, false, true, dt);
+    expect(weights(fig, kit)).toEqual(STANDING);
+    for (const w of WORKS) expect(weightOf(workOf(fig, w)), w).toBe(0);
+  }
+});
+
+test('a work is done standing: the frame the body moves over the ground at STILL_SPEED or more, its gait takes over, by its own rules', () => {
+  for (const hz of [60, 120]) {
+    const dt = 1 / hz, { fig, kit } = worker();
+    let x = 0;
+    for (let k = 0; k < hz; k++) fig.update(x, 0, 0, 0, false, true, dt, 'bench', k * dt);
+    const bench = workOf(fig, 'bench')!;
+    expect(playing(fig)).toBe(bench);
+    expect(weightOf(bench)).toBe(1);
+    // Under STILL_SPEED (a nudge) the work goes on.
+    fig.update((x += (STILL_SPEED - 0.05) * dt), 0, 0, 0, false, true, dt, 'bench', 1);
+    expect(playing(fig)).toBe(bench);
+    // Walking off, the work still named: on the first frame the work is left for the gait playing (idle: a new gait waits
+    // its two frames, R23), then the walk; the whole-body work never slides over the ground.
+    fig.update((x += SPEEDS.slow * dt), 0, 0, 0, false, true, dt, 'bench', 1 + dt);
+    expect(playing(fig)).toBe(actionOf(fig, kit, 'idle'));
+    fig.update((x += SPEEDS.slow * dt), 0, 0, 0, false, true, dt, 'bench', 1 + 2 * dt);
+    expect(playing(fig)).toBe(actionOf(fig, kit, 'walk'));
+    expect(gaitOf(fig).motion).toBe('walk');
+    // Standing again with the work named: the work again at once.
+    fig.update(x, 0, 0, 0, false, true, dt, 'bench', 2);
+    expect(playing(fig)).toBe(bench);
+    // A jump in where the body is put reads as no speed (M2): the work named goes on through it.
+    fig.update((x += 50), 0, 0, 0, false, true, dt, 'bench', 2 + dt);
+    expect(playing(fig)).toBe(bench);
+  }
+});
+
+test('a one-frame gap in the work named flashes no step and starts the work nowhere new', () => {
+  const dt = 1 / 60, { fig, kit } = worker();
+  for (let k = 0; k < 60; k++) fig.update(0, 0, 0, 0, false, true, dt, 'pound', k * dt);
+  const pound = workOf(fig, 'pound')!;
+  fig.update(0, 0, 0, 0, false, true, dt); // the gap
+  expect(playing(fig)).toBe(actionOf(fig, kit, 'idle'));
+  expect(weights(fig, kit).walk + weights(fig, kit).jog).toBe(0);
+  expect(weightOf(pound)).toBeGreaterThan(0.9); // still nearly all the work, a frame into the fade
+  fig.update(0, 0, 0, 0, false, true, dt, 'pound', 62 * dt);
+  expect(playing(fig)).toBe(pound);
+  expect(pound.time).toBeCloseTo((62 * dt) % pound.getClip().duration, 9); // where the work is, not its start
+});
+
+test('shown again with a work named, the body cuts to the work at its moment, with nothing of a stale clip faded out (M3); hidden, nothing steps', () => {
+  for (const hz of [60, 120]) {
+    const dt = 1 / hz, { fig, kit } = worker();
+    let x = 0;
+    for (let k = 0; k < hz; k++) fig.update((x += SPEEDS.walk * dt), 0, 0, 0, false, true, dt);
+    expect(weights(fig, kit)).toEqual({ idle: 0, walk: 0, jog: 1 });
+    // Hidden (first person): no mixer step though a work is named, and no work's action started.
+    const stepped = vi.spyOn(mixerOf(fig), 'update');
+    for (let k = 0; k < 6; k++) fig.update(x, 0, 0, 0, false, false, dt, 'tend', k * dt);
+    expect(stepped).not.toHaveBeenCalled();
+    for (const w of WORKS) expect(workOf(fig, w)!.isRunning(), w).toBe(false);
+    // Shown, the work named: the work alone at full weight from the first frame, at the moment given.
+    const tend = workOf(fig, 'tend')!;
+    for (let k = 0; k < hz / 4; k++) {
+      fig.update(x, 0, 0, 0, false, true, dt, 'tend', 0.5 + k * dt);
+      expect(playing(fig)).toBe(tend);
+      expect(weightOf(tend), `${hz} Hz, frame ${k}`).toBe(1);
+      expect(tend.time).toBeCloseTo(0.5 + k * dt, 9);
+      expect(weights(fig, kit), `${hz} Hz, frame ${k}`).toEqual({ idle: 0, walk: 0, jog: 0 });
+    }
+    // Hidden mid-work, shown with none named: idle alone, the work stopped.
+    fig.update(x, 0, 0, 0, false, false, dt);
+    fig.update(x, 0, 0, 0, false, true, dt);
+    expect(weights(fig, kit)).toEqual(STANDING);
+    for (const w of WORKS) expect(workOf(fig, w)!.isRunning(), w).toBe(false);
+  }
+});
+
 test('update allocates nothing', () => {
   const { fig } = built();
   tell(fig, HIGH);
   step(fig); // first sight
+  const { fig: hand } = worker(); // one with the work motions, built and seen before anything is counted
+  tell(hand, HIGH);
+  step(hand);
   const held = [fig.faces.mesh.instanceMatrix.array, fig.faces.mesh.geometry.getAttribute('aBlinkFade').array];
   const spies = [
     vi.spyOn(THREE.Matrix4.prototype, 'clone'), vi.spyOn(THREE.Color.prototype, 'clone'), vi.spyOn(THREE.Vector3.prototype, 'clone'),
@@ -648,6 +824,8 @@ test('update allocates nothing', () => {
     fig.update(x, 0, 0, k * 0.1, k >= 80, k % 7 !== 0, 1 / 60);
     gaits.add((fig as unknown as { gait: Gait }).gait.motion);
   }
+  // And at a duty's work, each of the four, with a frame hidden now and then.
+  for (let k = 0; k < 80; k++) hand.update(0, 0, 0, k * 0.1, false, k % 7 !== 0, 1 / 60, WORKS[Math.floor(k / 20)], k / 30);
   for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   expect([...gaits].sort()).toEqual(['crouchWalk', 'idle', 'jog', 'walk']);
   expect(fig.faces.mesh.instanceMatrix.array).toBe(held[0]);
@@ -655,7 +833,7 @@ test('update allocates nothing', () => {
 
   // What it does itself, and the shared figure code it calls each frame (render/figure/person's fadeInto and putFace):
   // nothing made between their per-call markers, by `new`, a literal, a closure or a copy.
-  const own = ['update(', 'setMotion(', 'cutTo(', 'figureYaw(', 'applyProportions(', 'castsOn(', 'blinkAmount(', 'fadeInto(', 'putFace(', 'playerGait(', 'choose(', 'gaitKind('];
+  const own = ['update(', 'setMotion(', 'fadeTo(', 'putWork(', 'cutTo(', 'figureYaw(', 'applyProportions(', 'castsOn(', 'blinkAmount(', 'fadeInto(', 'putFace(', 'playerGait(', 'choose(', 'gaitKind('];
   for (const [path, names, region] of [
     ['src/render/playerFigure.ts', own, ''],
     ['src/render/playerFigure.ts', ['function playerGait(', 'function strideRate(', 'function gaitKind('], ' (the gait)'],
