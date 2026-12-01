@@ -3,7 +3,7 @@ import { beforeEach, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { segmentEntry, type WallBox } from '../../src/core/wallBoxes';
 import {
-  ARM, ChaseRig, PIVOT_Y, armCut, blendCam, chaseDown, easeArm, handPoint, isThin, pivotHeight, sightClear, stepYaw, talkClear, marginStop, wideFov,
+  ARM, ChaseRig, PIVOT_Y, armCut, blendCam, chaseDown, easeArm, handPoint, isThin, lookNear, lookNearChase, pivotHeight, sightClear, stepYaw, talkClear, marginStop, wideFov,
   type ChaseCam, type ChaseFrom, type Spot3,
 } from '../../src/game/chase';
 import { liveBoxSource } from '../../src/game/collision';
@@ -733,6 +733,72 @@ test('reset puts the arm out full, the orbit and blend away, and the body at a f
   expect([rig.cam.x, rig.cam.y, rig.cam.z]).toEqual([expect.closeTo(0, 9), expect.closeTo(2.65, 9), expect.closeTo(3.2, 9)]);
 });
 
+/** A camera at (x, y, z) looking `yaw` round and `up` radians above level, `len` m to its look point. */
+function looking(x: number, y: number, z: number, yaw: number, up: number, len = 5): ChaseCam {
+  const flat = Math.cos(up) * len;
+  return { x, y, z, lookX: x + Math.sin(yaw) * flat, lookY: y + Math.sin(up) * len, lookZ: z - Math.cos(yaw) * flat, fov: 60 };
+}
+
+test('lookNear and lookNearChase: two looks within sceneTurn (45°), each from its place to its look point; the chase looks at its pivot the same way whatever its arm, so a level look from your eye is 13° off it standing level, and past 45° when you look down more than 32° (R33)', () => {
+  expect(CONFIG.CHASE.sceneTurn).toBe(45);
+  const deg = Math.PI / 180;
+  expect(lookNear(looking(0, 1, 0, 0.3, 0), looking(4, 2, -3, 0.3 + 44 * deg, 0, 0.2))).toBe(true); // places and lengths aside
+  expect(lookNear(looking(0, 1, 0, 0.3, 0), looking(4, 2, -3, 0.3 + 46 * deg, 0))).toBe(false);
+  expect(lookNear(looking(0, 1, 0, 0, 0), looking(0, 1, 0, 0, 44 * deg))).toBe(true); // a tilt counts as a turn too
+  expect(lookNear(looking(0, 1, 0, 0, 0), looking(0, 1, 0, 0, 46 * deg))).toBe(false);
+  expect(lookNear(looking(0, 1, 0, 0, 0), { x: 0, y: 1, z: 0, lookX: 0, lookY: 1, lookZ: 0, fov: 60 })).toBe(false); // no look, never near
+  // The chase as placed, at any facing and pitch, looks the way lookNearChase measures from (its arm only moves it along that look).
+  for (const [yaw, pitch] of [[0, 0], [1.2, -0.4], [-2.5, 0.7]] as const) {
+    const rig = new ChaseRig(70);
+    rig.reset(yaw);
+    expect(rig.follow({ x: 0, z: 0, yaw, pitch, crouched: false } as ChaseFrom, CONFIG.PLAYER.eye, [], 1)).toBe(true);
+    const c = rig.cam, chaseYaw = Math.atan2(c.lookX - c.x, -(c.lookZ - c.z));
+    expect(chaseYaw).toBeCloseTo(yaw, 9);
+    expect(Math.atan2(c.lookY - c.y, Math.hypot(c.lookX - c.x, c.lookZ - c.z))).toBeCloseTo(-chaseDown(pitch), 9);
+    expect(lookNearChase(c, yaw, pitch)).toBe(true);
+    const e = -chaseDown(pitch), toward = e >= 0 ? -1 : 1; // tilted toward level by 44° and 46°: the angle itself
+    expect(lookNearChase(looking(5, 0, 5, yaw, e + toward * 46 * deg), yaw, pitch)).toBe(false);
+    expect(lookNearChase(looking(5, 0, 5, yaw, e + toward * 44 * deg), yaw, pitch)).toBe(true);
+  }
+  // A level look from your eye along your facing (a scene's first-person frame): 13° off the chase standing level...
+  expect(lookNearChase(looking(0, 1.7, 0, 0.3, 0), 0.3, 0)).toBe(true);
+  expect(lookNearChase(looking(0, 1.7, 0, 0.3, 0), 0.3, -31 * deg)).toBe(true); // 44° down
+  expect(lookNearChase(looking(0, 1.7, 0, 0.3, 0), 0.3, -33 * deg)).toBe(false); // 46° down: a tilt past the bound
+  expect(lookNearChase(looking(0, 1.7, 0, 0.3, 0), 0.3, 1.2)).toBe(true); // looking up: the chase's clamp, 10° up
+  // ...and one behind you never.
+  expect(lookNearChase(looking(0, 1.7, 0, 0.3 + Math.PI, 0), 0.3, 0)).toBe(false);
+});
+
+test('blendCam between two cameras looking within sceneTurn never turns past either end: each blended look lies within the angle between the ends of both, and never passes through the camera (R33)', () => {
+  let seed = 7;
+  const rnd = (): number => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const lookOf = (c: ChaseCam): [number, number, number] => [c.lookX - c.x, c.lookY - c.y, c.lookZ - c.z];
+  const angle = (a: number[], b: number[]): number =>
+    Math.acos(Math.max(-1, Math.min(1, (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (Math.hypot(a[0], a[1], a[2]) * Math.hypot(b[0], b[1], b[2])))));
+  const out: ChaseCam = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0, fov: 0 };
+  let pairs = 0, widest = 0;
+  for (let k = 0; k < 4000; k++) {
+    const a = looking(rnd() * 40 - 20, rnd() * 4, rnd() * 40 - 20, rnd() * 7, rnd() * 2.6 - 1.3, 0.2 + rnd() * 20);
+    const b = looking(rnd() * 40 - 20, rnd() * 4, rnd() * 40 - 20, rnd() * 7, rnd() * 2.6 - 1.3, 0.2 + rnd() * 20);
+    if (!lookNear(a, b)) continue;
+    pairs++;
+    const ends = angle(lookOf(a), lookOf(b));
+    widest = Math.max(widest, ends);
+    for (let i = 0; i <= 40; i++) {
+      const l = lookOf(blendCam(a, b, i / 40, out));
+      expect(Math.hypot(l[0], l[1], l[2])).toBeGreaterThan(0.1 * Math.min(...[a, b].map((c) => Math.hypot(...lookOf(c))))); // never through the camera
+      expect(angle(l, lookOf(a))).toBeLessThanOrEqual(ends + 1e-9);
+      expect(angle(l, lookOf(b))).toBeLessThanOrEqual(ends + 1e-9);
+    }
+  }
+  expect(pairs).toBeGreaterThan(200);
+  expect(widest).toBeGreaterThan((44 * Math.PI) / 180); // up to the bound
+  // Two looks nearly opposite (finalStart's way in from the chase) swing the look point through the camera's place.
+  const from = looking(0, 2.6, 3.2, 0, -0.23, 3.3), to = looking(0, 1.7, 0, Math.PI, -0.05, 3.3);
+  const mid = lookOf(blendCam(from, to, 0.5, out));
+  expect(Math.hypot(mid[0], mid[1], mid[2])).toBeLessThan(1); // the look point all but on the camera: the frame tips
+});
+
 test('chase.ts imports no three and no DOM, and the rig allocates nothing per call', () => {
   const src = readFileSync('src/game/chase.ts', 'utf8');
   const bare = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
@@ -746,7 +812,7 @@ test('chase.ts imports no three and no DOM, and the rig allocates nothing per ca
   const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   for (const name of [
     'function chaseDown(', 'function pivotHeight(', 'function armCut(', 'function easeArm(', 'function stepYaw(',
-    'function handPoint(', 'function blendCam(', 'function fromPivot(', 'function marginStop(', 'function marginAt(', 'function blendClear(', 'function sightClear(', 'function wideFov(', 'look(', 'face(', 'follow(', 'talk(', 'ease(', 'film(', 'blendFrom(', 'startEase(', 'reset(',
+    'function handPoint(', 'function blendCam(', 'function turnWithin(', 'function lookNear(', 'function lookNearChase(', 'endBlend(', 'function fromPivot(', 'function marginStop(', 'function marginAt(', 'function blendClear(', 'function sightClear(', 'function wideFov(', 'look(', 'face(', 'follow(', 'talk(', 'ease(', 'film(', 'blendFrom(', 'startEase(', 'reset(',
   ]) expect(code, name).toContain(name);
   expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
   expect(code).not.toMatch(/\breturn\s*[[{]/);

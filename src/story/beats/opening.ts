@@ -33,6 +33,7 @@ function openingBeat(): Beat {
     id: 'opening',
     opensOnScene: trailerDue,
     cuesOnEnd: (id) => id === 'trailer', // the arrival, on the step after the trailer ends
+    talksOnEnd: (id) => id === 'arrival', // Rook's talk, on the step after the arrival ends
     step(c, inputs, out: StoryCue[]) {
       const day = c.tp.day;
       for (const input of inputs) {

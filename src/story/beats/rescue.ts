@@ -406,7 +406,8 @@ function props(c: StoryCtx): readonly PropView[] {
 /** The rescue's beat, with a target of its own for the guide (hud's `out`), made once with it. */
 function rescueBeat(): Beat {
   const at = targetSlot('rescue');
-  return { id: 'rescue', step, uses, stage, rules, hud: (c) => hud(c, at), props };
+  // Ivo's talk on the step after rescueFound, while he is still pinned (step).
+  return { id: 'rescue', step, uses, stage, rules, hud: (c) => hud(c, at), props, talksOnEnd: (id) => id === 'rescueFound' };
 }
 
 /** The forecast mission is done once the map reads ahead: from the rescue's grant, or Pell's later one. */

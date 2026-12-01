@@ -208,6 +208,11 @@ export class ChaseRig {
     this.blendT = 0;
   }
 
+  /** Ends a running hand-back blend: the chase is placed plainly from the next frame (a cut; R33's talk seam). */
+  endBlend(): void {
+    this.blendT = -1;
+  }
+
   /** Starts the ease into a scene filmed as written (ease): from `from`, the camera third person drew last (R29). */
   startEase(from: Readonly<ChaseCam>): void {
     copyCam(from, this.from);
@@ -395,7 +400,13 @@ export function handPoint(x: number, feetY: number, z: number, bodyYaw: number, 
   return out;
 }
 
-/** `from` toward `to` by smoothstep(u) (u clamped to 0..1) on every field, written into `out` (which may be `to`). */
+/**
+ * `from` toward `to` by smoothstep(u) (u clamped to 0..1) on every field, written into `out` (which may be `to`). The
+ * place and the look point move by the same weights, so the blended look (look point less place) is (1 − s)·a + s·b,
+ * a and b the two ends' looks: with a and b less than 180° apart (the eases' sceneTurn bound, R33) that sum never
+ * vanishes and lies between them, so every blended frame looks within the angle between the ends of each end, and the
+ * look point never passes through the camera. Two looks nearly opposite (a turn) would swing through the ground.
+ */
 export function blendCam(from: Readonly<ChaseCam>, to: Readonly<ChaseCam>, u: number, out: ChaseCam): ChaseCam {
   const s = smooth01(u), r = 1 - s;
   out.x = from.x * r + to.x * s;
@@ -406,6 +417,33 @@ export function blendCam(from: Readonly<ChaseCam>, to: Readonly<ChaseCam>, u: nu
   out.lookZ = from.lookZ * r + to.lookZ * s;
   out.fov = from.fov * r + to.fov * s;
   return out;
+}
+
+/** cos CHASE.sceneTurn: two cameras may be eased between only when their looks are nearer than it (R33). */
+const TURN_COS = Math.cos((C.sceneTurn * Math.PI) / 180);
+
+/** Whether the look (ax, ay, az) is within sceneTurn of (bx, by, bz); a look of no length never is. */
+function turnWithin(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+  const la = ax * ax + ay * ay + az * az, lb = bx * bx + by * by + bz * bz;
+  if (la < 1e-12 || lb < 1e-12) return false;
+  return ax * bx + ay * by + az * bz >= TURN_COS * Math.sqrt(la * lb);
+}
+
+/**
+ * Whether cameras `a` and `b` look the same way to within CHASE.sceneTurn, each from its place to its look point (R33):
+ * the way into a scene filmed as written eases only then.
+ */
+export function lookNear(a: Readonly<ChaseCam>, b: Readonly<ChaseCam>): boolean {
+  return turnWithin(a.lookX - a.x, a.lookY - a.y, a.lookZ - a.z, b.lookX - b.x, b.lookY - b.y, b.lookZ - b.z);
+}
+
+/**
+ * Whether camera `c` looks within CHASE.sceneTurn of the chase behind a player facing `yaw` at `pitch`, its orbit at
+ * rest (the chase as reset): the way it looks at its pivot, whatever its arm (R33). The way out of a scene eases only then.
+ */
+export function lookNearChase(c: Readonly<ChaseCam>, yaw: number, pitch: number): boolean {
+  const down = chaseDown(pitch), flat = Math.cos(down);
+  return turnWithin(c.lookX - c.x, c.lookY - c.y, c.lookZ - c.z, Math.sin(yaw) * flat, -Math.sin(down), -Math.cos(yaw) * flat);
 }
 
 /** How far camera `c` stands from the pivot (px, py, pz), in metres. */
