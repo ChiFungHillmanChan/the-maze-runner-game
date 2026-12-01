@@ -209,6 +209,17 @@ describe('the yard things', () => {
     expect(meshOf(board, 'glass')).toBeUndefined();
   });
 
+  test("the board's cap moulding stands at least 4 mm in front of both posts' faces, so none of them z-fight", () => {
+    const p = one('board'), inv = frameOf(p).invert();
+    const wood = verts(meshOf(thing(p), 'wood')).map((v) => v.applyMatrix4(inv));
+    const eps = 1e-6;
+    // The posts' feet (y = 0, outside the backing's width) and the moulding's end corners (x = 1.08, y 2.30-2.36) give each front.
+    const postFront = Math.max(...wood.filter((v) => Math.abs(v.y) < eps && Math.abs(v.x) > 1.0).map((v) => v.z));
+    const capFront = Math.max(...wood.filter((v) => v.y > 2.29 && v.y < 2.37 + eps && Math.abs(Math.abs(v.x) - 1.08) < eps).map((v) => v.z));
+    expect(postFront).toBeCloseTo(0.08, 6);
+    expect(capFront - postFront).toBeGreaterThanOrEqual(0.004);
+  });
+
   test("the board's sheet lies 6 mm before its backing, inside the posts, header at the top", () => {
     const inv = frameOf(one('board')).invert(), q = boardSheet().map((c) => new THREE.Vector3(c.x, c.y, c.z).applyMatrix4(inv));
     const want: readonly (readonly [number, number, number])[] = [[-1.02, 1.025, 0.056], [1.02, 1.025, 0.056], [1.02, 2.3, 0.056], [-1.02, 2.3, 0.056]];

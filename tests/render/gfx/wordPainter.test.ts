@@ -94,6 +94,19 @@ describe('WordPainter', () => {
     expect(g.texts.length).toBeGreaterThan(0);
   });
 
+  it('a font call that throws at once is a font that failed: the painter builds and paints in the fallback face', async () => {
+    const f = fakeEnv();
+    const env: WordsEnv = { ...f.env, fonts: () => { throw new Error('no document.fonts'); } };
+    let p!: WordPainter;
+    expect(() => { p = new WordPainter(1, env); }).not.toThrow();
+    p.show(page());
+    await settle();
+    // The same place a rejected load ends: the fallback face, the words painted once, a late landing nothing to wait for.
+    expect(p.paints).toBe(1);
+    expect(f.texts.length).toBeGreaterThan(0);
+    expect((p as unknown as { state: string }).state).toBe('fallback');
+  });
+
   it('long lines wrap to the sheet and shrink together until they fit, never past its edges', async () => {
     const f = fakeEnv();
     const p = new WordPainter(1, f.env);

@@ -164,9 +164,9 @@ function board(s: Solid): void {
   for (let i = 0; i < 5; i++) {
     s.box('wood', 0, 0.95 + (i * 1.05) / 5, 0, 2.04, 1.05 / 5, plank, { color: shade(BOARD, 0.94 + 0.06 * jitter(i, 41)), band: bands[i] });
   }
-  // The header board above them, oak, its face painted over with the letters; a cap moulding on it, and a ledge rail at the foot.
+  // The header board above them, oak, its face painted over with the letters; a cap moulding on it (its front 5 mm proud of the posts' faces, so the two never z-fight), and a ledge rail at the foot.
   s.box('wood', 0, 2.0, 0, 2.04, 0.3, plank, { color: OAK, band: PLANK_BAND });
-  s.box('wood', 0, 2.3, 0.005, 2.16, 0.06, 0.15, { color: OAK, band: PLANK_BAND });
+  s.box('wood', 0, 2.3, 0.01, 2.16, 0.06, 0.15, { color: OAK, band: PLANK_BAND });
   s.box('wood', 0, 0.92, 0.025, 2.12, 0.06, 0.17, { color: OAK, band: PLANK_BAND });
 
   // The roof, in its own frame: `u` m down the slope from the back edge, `h` m along its normal from the roof board's top.

@@ -3,10 +3,10 @@ import { describe, expect, test } from 'vitest';
 import { SECTORS } from '../../../src/core/sectors';
 import { DUTY_WITH, type DutyId } from '../../../src/people/duties';
 import { STANDING_NOTICES, dutyBoardWords } from '../../../src/people/dutyBoard';
-import { MAP_LINES, chartSheet } from '../../../src/render/base/houses';
-import { BOARD_REGION, CHART_REGION, boardPage, buildBaseWords, chartPx } from '../../../src/render/base/words';
-import { boardSheet } from '../../../src/render/base/yard';
-import type { Page, Sheet } from '../../../src/render/gfx/wordPainter';
+import { MAP_LINES, MAP_SHEET, chartSheet } from '../../../src/render/base/houses';
+import { BOARD_REGION, CHART_REGION, HEADER_PX, boardPage, buildBaseWords, chartPx } from '../../../src/render/base/words';
+import { BOARD_SHEET, boardSheet } from '../../../src/render/base/yard';
+import { DESIGN_H, DESIGN_W, type Page, type Sheet } from '../../../src/render/gfx/wordPainter';
 import { HIGH, LOW, drawCost, tell } from '../drawCost';
 
 // The duty board's and the Chart House map's page (base detail, part 2, Task 4): where each paper and word sits on the one
@@ -143,6 +143,46 @@ describe('the board and the chart page', () => {
   });
 });
 
+describe('the regions and the sizes they are made from', () => {
+  test("the board's and the chart's regions are a 4 px gutter apart, so filtering at one edge never reads the other", () => {
+    expect(CHART_REGION.x - (BOARD_REGION.x + BOARD_REGION.w)).toBeGreaterThanOrEqual(4);
+    expect(CHART_REGION.x + CHART_REGION.w).toBeLessThanOrEqual(DESIGN_W);
+    expect(CHART_REGION.y + CHART_REGION.h).toBeLessThanOrEqual(DESIGN_H);
+    // The parchment keeps its 1.9 : 1.3 aspect (to the px).
+    expect(Math.abs(CHART_REGION.w / CHART_REGION.h - MAP_SHEET.w / MAP_SHEET.h)).toBeLessThan(0.01);
+  });
+
+  test("the chart quad's UVs sit inside the chart region's pixel box", () => {
+    const mesh = buildBaseWords();
+    const uv = mesh.geometry.getAttribute('uv');
+    for (let i = 4; i < 8; i++) {
+      const x = uv.getX(i) * DESIGN_W, y = (1 - uv.getY(i)) * DESIGN_H;
+      expect(x).toBeGreaterThanOrEqual(CHART_REGION.x - 1e-6);
+      expect(x).toBeLessThanOrEqual(CHART_REGION.x + CHART_REGION.w + 1e-6);
+      expect(y).toBeGreaterThanOrEqual(CHART_REGION.y - 1e-6);
+      expect(y).toBeLessThanOrEqual(CHART_REGION.y + CHART_REGION.h + 1e-6);
+    }
+    mesh.dispose();
+  });
+
+  test("the chart's metres are the parchment's: MAP_SHEET is what the quad measures and what chartPx scales by", () => {
+    const q = chartSheet();
+    expect(Math.hypot(q[1].x - q[0].x, q[1].z - q[0].z)).toBeCloseTo(MAP_SHEET.w, 6);
+    expect(q[3].y - q[0].y).toBeCloseTo(MAP_SHEET.h, 6);
+    const tr = chartPx(MAP_SHEET.w / 2, MAP_SHEET.h / 2), bl = chartPx(-MAP_SHEET.w / 2, -MAP_SHEET.h / 2);
+    expect([tr.x, tr.y]).toEqual([CHART_REGION.x + CHART_REGION.w, CHART_REGION.y]);
+    expect([bl.x, bl.y]).toEqual([CHART_REGION.x, CHART_REGION.y + CHART_REGION.h]);
+  });
+
+  test("the header band's height is the sheet's header, in the board's own px a metre", () => {
+    const pxPerM = BOARD_REGION.w / (BOARD_SHEET.x1 - BOARD_SHEET.x0);
+    expect(HEADER_PX).toBe(Math.round(BOARD_SHEET.header * pxPerM));
+    expect(HEADER_PX).toBe(HEADER_BAND);
+    const band = boardPage(null).sheets[0];
+    expect([band.x, band.y, band.w, band.h]).toEqual([BOARD_REGION.x, BOARD_REGION.y, BOARD_REGION.w, HEADER_PX]);
+  });
+});
+
 describe('the base words, one mesh', () => {
   test("one mesh of two quads on the board's sheet and the Chart House's parchment, mapping their regions", () => {
     const mesh = buildBaseWords();
@@ -158,17 +198,17 @@ describe('the base words, one mesh', () => {
       return [Math.min(...v), Math.max(...v)];
     };
     const [b0, b1] = range(0, 'getX'), [bv0, bv1] = range(0, 'getY');
-    expect([b0, b1]).toEqual([0, 0.625]);
-    expect(bv0).toBeCloseTo(1 - BOARD_REGION.h / 512, 6);
+    expect([b0, b1]).toEqual([BOARD_REGION.x / DESIGN_W, (BOARD_REGION.x + BOARD_REGION.w) / DESIGN_W]);
+    expect(bv0).toBeCloseTo(1 - BOARD_REGION.h / DESIGN_H, 6);
     expect(bv1).toBe(1);
     const [c0, c1] = range(4, 'getX'), [cv0, cv1] = range(4, 'getY');
-    expect(c0).toBeCloseTo(0.625, 6);
-    expect(c1).toBe(1);
-    expect(cv0).toBeCloseTo(1 - 262 / 512, 6);
-    expect(cv1).toBe(1);
+    expect(c0).toBeCloseTo(CHART_REGION.x / DESIGN_W, 6);
+    expect(c1).toBeCloseTo((CHART_REGION.x + CHART_REGION.w) / DESIGN_W, 6);
+    expect(cv0).toBeCloseTo(1 - (CHART_REGION.y + CHART_REGION.h) / DESIGN_H, 6);
+    expect(cv1).toBeCloseTo(1 - CHART_REGION.y / DESIGN_H, 6);
     // The bottom-left corner of each quad is the bottom-left of its region.
-    expect([uv.getX(0), uv.getY(0)]).toEqual([0, expect.closeTo(1 - 400 / 512, 6)]);
-    expect([uv.getX(4), uv.getY(4)]).toEqual([expect.closeTo(640 / 1024, 6), expect.closeTo(1 - 262 / 512, 6)]);
+    expect([uv.getX(0), uv.getY(0)]).toEqual([0, expect.closeTo(1 - BOARD_REGION.h / DESIGN_H, 6)]);
+    expect([uv.getX(4), uv.getY(4)]).toEqual([expect.closeTo(CHART_REGION.x / DESIGN_W, 6), expect.closeTo(1 - (CHART_REGION.y + CHART_REGION.h) / DESIGN_H, 6)]);
     // Each quad faces out of its own wall: the normals are the quads' own.
     const nor = mesh.geometry.getAttribute('normal');
     for (const [a, q] of [[0, boardSheet()], [4, chartSheet()]] as const) {

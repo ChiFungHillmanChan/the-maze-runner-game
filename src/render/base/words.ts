@@ -3,30 +3,30 @@ import { SECTORS } from '../../core/sectors';
 import { dutyBoardWords, type DutyBoardWords } from '../../people/dutyBoard';
 import { makeAware } from '../gfx/aware';
 import { DESIGN_H, DESIGN_W, WordPainter, type Mark, type Page, type Rose, type Sheet, type Stroke, type WordsEnv } from '../gfx/wordPainter';
-import { MAP_LINES, PARCHMENT, chartSheet } from './houses';
+import { MAP_LINES, MAP_SHEET, PARCHMENT, chartSheet } from './houses';
 import type { Quad } from './vec3';
-import { boardSheet } from './yard';
+import { BOARD_SHEET, boardSheet } from './yard';
 
 /**
  * The duty board's and the Chart House map's page (base detail, part 2): where each paper, word and stroke sits on the
  * one shared canvas (the WordPainter's, 1024 x 512 design px), and what each says. The board takes 640 x 400 px of it, for
- * the sheet's 2.04 x 1.275 m (313.7 px a metre); the Chart House's parchment takes 384 x 262 px beside it, for its
- * 1.9 x 1.3 m. Pure: a page is data, and the painter draws it.
+ * the sheet's 2.04 x 1.275 m (313.7 px a metre); the Chart House's parchment takes 380 x 260 px beside it (a 4 px gutter between,
+ * so filtering at one region's edge never reads the other), for its 1.9 x 1.3 m (`MAP_SHEET`). Pure: a page is data, and the painter draws it.
  */
 
 /** The board's face on the canvas, in design px. */
 export const BOARD_REGION = { x: 0, y: 0, w: 640, h: 400 } as const;
 /** The Chart House parchment's face on the canvas, in design px. */
-export const CHART_REGION = { x: 640, y: 0, w: 384, h: 262 } as const;
+export const CHART_REGION = { x: 644, y: 0, w: 380, h: 260 } as const;
 
-/** The parchment's size in metres, the sheet the map is drawn on (houses.ts). */
-const CHART_M = { w: 1.9, h: 1.3 } as const;
+/** The header band's height in design px: the sheet's header (metres) at the board's own px a metre, as its papers are scaled. */
+export const HEADER_PX = Math.round((BOARD_SHEET.header * BOARD_REGION.w) / (BOARD_SHEET.x1 - BOARD_SHEET.x0));
 
 /** A point on the parchment (metres from its middle, `sx` right, `sy` up) in design px. */
 export function chartPx(sx: number, sy: number): { x: number; y: number } {
   return {
-    x: CHART_REGION.x + CHART_REGION.w / 2 + (sx * CHART_REGION.w) / CHART_M.w,
-    y: CHART_REGION.y + CHART_REGION.h / 2 - (sy * CHART_REGION.h) / CHART_M.h,
+    x: CHART_REGION.x + CHART_REGION.w / 2 + (sx * CHART_REGION.w) / MAP_SHEET.w,
+    y: CHART_REGION.y + CHART_REGION.h / 2 - (sy * CHART_REGION.h) / MAP_SHEET.h,
   };
 }
 
@@ -52,7 +52,7 @@ function boardSheets(notice: readonly string[], words: DutyBoardWords): Sheet[] 
   });
   return [
     // The header board's dark stain, with its faint grain; its word is a mark.
-    { x: 0, y: 0, w: 640, h: 94, tone: '#3a2d22', nails: 0, lines: [] },
+    { x: BOARD_REGION.x, y: BOARD_REGION.y, w: BOARD_REGION.w, h: HEADER_PX, tone: '#3a2d22', nails: 0, lines: [] },
     {
       x: 20, y: 110, w: 250, h: 272, tone: '#f2ead5', tilt: -0.012, nails: 2, pad: 16,
       lines: notice.map((text, i) => (i === 0 ? { text, em: 34, bold: true } : { text, em: 28 })),

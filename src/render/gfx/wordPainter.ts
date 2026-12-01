@@ -160,10 +160,15 @@ export class WordPainter {
     this.texture = this.makeTexture();
     // With no canvas there is no face to wait for: a paint only records, so it records at once.
     if (!this.canvas) this.state = 'in';
-    env.fonts().then(
-      () => this.fontsEnded(true),
-      () => this.fontsEnded(false),
-    );
+    // A font call that throws at once (no `document.fonts`) is a font that failed, as a rejected load is.
+    try {
+      env.fonts().then(
+        () => this.fontsEnded(true),
+        () => this.fontsEnded(false),
+      );
+    } catch {
+      this.fontsEnded(false);
+    }
     env.after(FONT_WAIT_MS, () => this.fontsEnded(false));
   }
 

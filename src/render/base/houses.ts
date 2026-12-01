@@ -129,6 +129,8 @@ export const MAP_LINES: readonly (readonly [number, number, number, number])[] =
 /** The map board: its middle on the front, right of the door. */
 const MAP_U = 2.6;
 const MAP_Y = 1.75;
+/** The Chart House's parchment, in metres: the sheet the map is drawn on, and the size the painted chart (render/base/words.ts) scales by. */
+export const MAP_SHEET = { w: 1.9, h: 1.3 } as const;
 /** The runners' board on the Chart House's east end (render/runnerProps: 1.7 × 1.2, its middle 1.75 m up). */
 const RUNNER_BOARD: Area = { u0: -0.95, u1: 0.95, y0: 1.05, y1: 2.45 };
 
@@ -402,7 +404,7 @@ function workshopFront(s: Solid): void {
  */
 function mapBoard(s: Solid): void {
   span(s, 'wood', MAP_U - 1.05, MAP_U + 1.05, MAP_Y - 0.75, MAP_Y + 0.75, -0.02, 0.06, { color: DARK_OAK });
-  span(s, 'plaster', MAP_U - 0.95, MAP_U + 0.95, MAP_Y - 0.65, MAP_Y + 0.65, 0.06, 0.09, { color: PARCHMENT });
+  span(s, 'plaster', MAP_U - MAP_SHEET.w / 2, MAP_U + MAP_SHEET.w / 2, MAP_Y - MAP_SHEET.h / 2, MAP_Y + MAP_SHEET.h / 2, 0.06, 0.09, { color: PARCHMENT });
 }
 
 /** How far out of the Chart House's front wall the painted map lies: 5 mm over the parchment's face (0.09). */
@@ -413,7 +415,8 @@ export function chartSheet(): Quad {
   const p = BASE_PROPS.find((q) => q.kind === 'chartHouse')!;
   const to = faceFrame(frameOf(p), 'front', p.w / 2 - INSET, p.d / 2 - INSET);
   const at = (u: number, y: number): Vec3 => { const v = new THREE.Vector3(u, y, CHART_SHEET_Z).applyMatrix4(to); return { x: v.x, y: v.y, z: v.z }; };
-  return [at(MAP_U - 0.95, MAP_Y - 0.65), at(MAP_U + 0.95, MAP_Y - 0.65), at(MAP_U + 0.95, MAP_Y + 0.65), at(MAP_U - 0.95, MAP_Y + 0.65)];
+  const hw = MAP_SHEET.w / 2, hh = MAP_SHEET.h / 2;
+  return [at(MAP_U - hw, MAP_Y - hh), at(MAP_U + hw, MAP_Y - hh), at(MAP_U + hw, MAP_Y + hh), at(MAP_U - hw, MAP_Y + hh)];
 }
 
 /**
