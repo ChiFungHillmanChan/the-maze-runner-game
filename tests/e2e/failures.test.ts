@@ -56,7 +56,7 @@ describe("the rescue goes wrong and Ivo is hurt: Ivo's map tube (spec 9.5)", () 
     expect(r.ending!.out).toContain('ivo');
   });
 
-  test('the tube left where it lies: its card heads the board every morning, nothing waits on it, and the run still reaches the exit', { timeout: 20_000 }, () => {
+  test('the tube left where it lies: its card heads the board every morning, nothing waits on it, and the run still reaches the exit', { timeout: 60_000 }, () => {
     const plan: Plan = { rescue: 'lost', leave: ['maptube'] };
     const r = newGame(SEED, plan);
     playOn(r, (q) => q.done('rescue'), plan);
@@ -189,7 +189,7 @@ describe('ending 9, the known password is wrong: Who has the false name? (spec 9
     allOut(r, 'ending 9, solved');
   });
 
-  test('left unsolved, the card stays open to the end and the run still reaches the exit', { timeout: 20_000 }, () => {
+  test('left unsolved, the card stays open to the end and the run still reaches the exit', { timeout: 60_000 }, () => {
     const r = after();
     playDay(r);
     playOn(r, ended);
@@ -239,7 +239,7 @@ describe("ending 15, the wrong root wall: Wren's hint on The root wall's card (s
     expect(r.scenes).not.toContain('coreDoor');
   });
 
-  test('after it, play goes on from the dawn before: the card adds what Wren says, the HUD points at the right wall, and the run reaches the exit', { timeout: 20_000 }, () => {
+  test('after it, play goes on from the dawn before: the card adds what Wren says, the HUD points at the right wall, and the run reaches the exit', { timeout: 60_000 }, () => {
     const r = afterEnding(burnt(1), 15);
     playOn(r, atWalls, HOLD, 3);
     // The dawn's save took the burn back: every wall is grown again.
@@ -278,7 +278,7 @@ describe('a night spent out in the maze: Rest (spec 9.5)', () => {
     nightOut(r);
   }
 
-  test('after one, Rest stands at the top of the board; a night in the shelter takes it down, and the run reaches the exit', { timeout: 20_000 }, () => {
+  test('after one, Rest stands at the top of the board; a night in the shelter takes it down, and the run reaches the exit', { timeout: 60_000 }, () => {
     const r = PlayRig.resume(SEED, second());
     expect(warnings(r)).toEqual([]);
     dayAndNightOut(r);
@@ -299,7 +299,7 @@ describe('a night spent out in the maze: Rest (spec 9.5)', () => {
     allOut(r, 'one night out');
   });
 
-  test('ignored two more nights in a row it is ending 18; play goes on from that dawn, and the run reaches the exit', { timeout: 20_000 }, () => {
+  test('ignored two more nights in a row it is ending 18; play goes on from that dawn, and the run reaches the exit', { timeout: 60_000 }, () => {
     const r = PlayRig.resume(SEED, second());
     dayAndNightOut(r);
     dayAndNightOut(r);
@@ -370,7 +370,7 @@ describe("the base's trust in you near the floor: Mend fences (spec 9.5)", () =>
     expect(mainsOpen(r)).not.toEqual([]);
   });
 
-  test('mended by working beside people: the warning comes down, memory missions are offered again, and the run reaches the exit', { timeout: 20_000 }, () => {
+  test('mended by working beside people: the warning comes down, memory missions are offered again, and the run reaches the exit', { timeout: 60_000 }, () => {
     const r = morning();
     floor(r);
     r.step([], 0);

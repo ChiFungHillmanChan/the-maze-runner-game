@@ -859,6 +859,16 @@ describe('StoryPropsView', () => {
     expect(cost.triangles).toBeLessThanOrEqual(DEEP_TRIS.route);
     expect(scene.getObjectByName('storyProp-route')!.getObjectByName('storyGlow')).toBeUndefined();
     expect(lightsOf(scene)).toHaveLength(1); // the trap's, and no other
+    // NG-1: the lit mark is a state of the same mesh: its geometry is changed for one as big, and nothing is added.
+    const body = shown[0], plain = body.geometry;
+    v.apply([deep('route', 'next4')]);
+    expect(meshes(scene)).toEqual([body]);
+    expect(body.geometry).not.toBe(plain);
+    expect([drawCost(scene).draws, drawCost(scene).casting, drawCost(scene).triangles]).toEqual([1, 0, cost.triangles]);
+    const lit = body.geometry;
+    v.apply([deep('route', 'chalked')]);
+    v.apply([deep('route', 'next4')]);
+    expect(body.geometry).toBe(lit); // built once, and kept
     v.apply([deep('route', 'rubbed')]); // a state it has no look for
     expect(meshes(scene)).toHaveLength(0);
     v.apply([]);
@@ -884,6 +894,7 @@ describe('StoryPropsView', () => {
     const states: readonly (readonly [PropView['id'], string])[] = [
       ['burrow', 'on'], ['sleeper', 'asleep'], ['sleeper', 'stirring'], ['heart', 'alive'], ['heart', 'given'], ['heart', 'dead'],
       ['house', 'dark'], ['house', 'lit'], ['house', 'door'], ['garden', 'on'], ['sap', 'weeping'], ['route', 'chalked'],
+      ['route', 'next1'], ['route', 'next11'],
     ];
     for (const [id, state] of states) {
       v.apply([deep(id, state)]);

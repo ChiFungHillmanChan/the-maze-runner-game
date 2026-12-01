@@ -1,6 +1,6 @@
 import { ENDINGS_KEY, loadBook, saveBook, type KV } from '../core/save';
 import type { HuskOwner } from '../people/husks';
-import { mergeBooks, recordEnding, withFreed, type EndingsBook } from '../story/book';
+import { mergeBooks, movieSeen, recordEnding, withFreed, type EndingsBook } from '../story/book';
 import type { EndingNo } from '../story/endings';
 
 // The page's endings book (spec 10.2): one for the session, kept in memory and written through to storage. Storage
@@ -8,8 +8,13 @@ import type { EndingNo } from '../story/endings';
 // same session gets the short card, not the full one again (Review Focus 1).
 
 export interface SessionBook {
-  /** Ending `n` reached on `day`: in the book, written through, and whether it was the first time this browser reached it. */
+  /**
+   * Ending `n` reached on `day`: in the book, written through, and whether it was the first time this browser reached
+   * it. The first time its movie is owed, until `movieSeen`.
+   */
   record(n: EndingNo, day: number): boolean;
+  /** Ending `n`'s movie ended, watched or skipped (NG-2): owed no longer, written through. Nothing when none was owed. */
+  movieSeen(n: EndingNo): void;
   /** `who`'s Husk was shot at the exit: kept in the book and written through, so the journal can show what it held. */
   freed(who: HuskOwner): void;
   /**
@@ -38,6 +43,12 @@ export function sessionBook(kv: KV | null): SessionBook {
       book = got.book;
       saveBook(kv, book);
       return got.first;
+    },
+    movieSeen(n) {
+      const now = fresh(), seen = movieSeen(now, n);
+      if (seen === now) return;
+      book = seen;
+      saveBook(kv, book); // the stored entry still owes it, and seen in one book is seen in both (mergeBooks)
     },
     freed(who) {
       book = withFreed(fresh(), [who]);

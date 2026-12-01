@@ -523,6 +523,7 @@ function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: 
         startRun(runSlot, next.seed, next, deathReload(stored, marks, game?.saveWarned ?? false, ending));
       },
       onEnding: (n, day) => book.record(n, day),
+      onMovieSeen: (n) => book.movieSeen(n),
       book: () => book.get(),
       onFreed: (who) => book.freed(who),
     },

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
 import { killNpc } from '../../src/people/lives';
 import { livePeople, newPeople, setFlag, snapshotPeople, type PeopleState } from '../../src/people/state';
@@ -38,7 +39,7 @@ function rig(flags: Record<string, number> = { [mission('memkit')]: 5 }, people:
   const beat = climbBeat();
   const r = {
     people, beat,
-    player: { x: site.x, z: site.z, yaw: 0, pitch: 0 },
+    player: { x: site.x, z: site.z, yaw: 0, pitch: 0, coarse: false },
     talking: null as StoryCtx['talking'],
     last: null as Out | null,
     step(phase: TimePoint['phase'] = 'day', inputs: StoryInput[] = [], dt = 0.1): Out {
@@ -50,7 +51,9 @@ function rig(flags: Record<string, number> = { [mission('memkit')]: 5 }, people:
       } as unknown as StoryCtx;
       const cues: StoryCue[] = [];
       beat.step(c, inputs, cues);
-      for (const cue of cues) if (cue.kind === 'place') Object.assign(r.player, { x: cue.spot.x, z: cue.spot.z, yaw: cue.spot.yaw });
+      for (const cue of cues) {
+        if (cue.kind === 'place') Object.assign(r.player, { x: cue.spot.x, z: cue.spot.z, yaw: cue.spot.yaw }, cue.level ? { pitch: 0 } : {});
+      }
       r.last = { cues, uses: beat.uses!(c), rules: { ...beat.rules!(c) }, hud: beat.hud!(c), stage: beat.stage!(c), props: beat.props!(c) };
       return r.last;
     },
@@ -119,14 +122,32 @@ test('once Kit remembers, one toast names her route, and kit.chalk is set', () =
   expect(r.step('night').cues).toEqual([]);
 });
 
-test("her chalk is on the wall from the step she remembers, by day and by night, on the wall or off it: the route's prop at the foot of its line, on the wall's face", () => {
+test("her chalk is on the wall from the step she remembers, by day and by night: the route's prop at the foot of its line, on the wall's face; on the wall the next mark is the lit one (NG-1)", () => {
   const r = rig();
-  const chalk: PropView = { id: 'route', state: 'chalked', x: site.x, z: routeMarks()[0].z, yaw: 0 };
-  expect(r.step().props).toEqual([chalk]);
-  expect(r.step('night').props).toEqual([chalk]);
-  r.step();
-  expect(r.step('day', [climb]).props).toEqual([chalk]);
+  const chalk = (state: string): PropView[] => [{ id: 'route', state, x: site.x, z: routeMarks()[0].z, yaw: 0 }];
+  expect(r.step().props).toEqual(chalk('chalked'));
+  expect(r.step('night').props).toEqual(chalk('chalked'));
   expect(rig({}).step().props).toEqual([]); // before Kit remembers there is no route to see
+  // On the wall: the mark to reach for next, from the first reach's start (the mark after the one it is to) to the rim.
+  r.step();
+  expect(r.step('day', [climb]).props).toEqual(chalk('next1'));
+  r.settle();
+  expect(r.last!.props).toEqual(chalk('next1'));
+  for (let at = 0; at < TOP - 1; at++) {
+    const [use] = r.look(at, at + 1);
+    expect(r.step('day', [{ kind: 'use', use: use.use }], 0).props, `reaching from ${at}`).toEqual(chalk(`next${at + 2}`)); // already the one after
+    r.settle();
+    if (ROUTE.ledges.includes(at + 1)) r.rest();
+  }
+  expect(r.last!.props).toEqual(chalk(`next${TOP}`)); // the rim
+  r.go(TOP - 1, TOP);
+  expect(r.last!.props).toEqual(chalk('chalked')); // over the rim: nothing more to reach for
+  // And the way down lights the mark above where you are going.
+  const d = rig();
+  d.start();
+  d.up(0, 3);
+  d.go(3, 2);
+  expect(d.last!.props).toEqual(chalk('next3'));
 });
 
 test('by day the climb is offered at her spot; at dusk, at night (the exit night with them), in a talk, or before Kit remembers, it is not', () => {
@@ -175,8 +196,9 @@ describe('the climb itself is a short playable route that Kit shows you (spec 10
     const p = perchOf(2);
     expect(r.look(2, 3)).toEqual([{ use: 'wallReach', x: p.x, z: p.z, reach: 0.5, priority: 9, prompt: REACH_FOR.prompt, verb: REACH_FOR.verb }]);
     expect(r.look(2, 1)).toEqual([{ use: 'wallDown', x: p.x, z: p.z, reach: 0.5, priority: 9, prompt: CLIMB_DOWN.prompt, verb: CLIMB_DOWN.verb }]);
-    // A mark that is not the next reads as any reach does: telling them apart is the climb.
-    expect(r.look(2, 4)).toEqual([{ use: 'wallStray', x: p.x, z: p.z, reach: 0.5, priority: 9, prompt: REACH_FOR.prompt, verb: REACH_FOR.verb }]);
+    // NG-1: a mark that is not the next is never offered, up or down.
+    expect(r.look(2, 4)).toEqual([]);
+    expect(r.look(2, 0)).toEqual([]);
     Object.assign(r.player, { yaw: 0, pitch: 0 });
     expect(r.step('day', [], 0).uses).toEqual([]); // the wall before your face
     Object.assign(r.player, { yaw: Math.PI, pitch: -0.3 });
@@ -209,11 +231,13 @@ describe('the climb itself is a short playable route that Kit shows you (spec 10
     r.step('day', [], 3);
     expect(r.last!.hud.meter!.value).toBeCloseTo(full - 3 / ROUTE.grip);
     let out = r.step();
+    expect(r.player.pitch).toBeGreaterThan(1); // hanging, the look is steeply up at the mark it reached for
     for (let i = 0; i < 260 && out.rules.perch; i++) out = r.step();
-    expect(out.cues).toEqual([{ kind: 'cut' }, { kind: 'place', spot: climbSite() }, says(KIT_FALL)]);
+    // NG-3: the black is up at once, so the drop to the ground is never on show, and you land looking level.
+    expect(out.cues).toEqual([{ kind: 'cut', atOnce: true }, { kind: 'place', spot: climbSite(), level: true }, says(KIT_FALL)]);
     onTheGround(out);
     expect(out.uses).toEqual([]);
-    expect([r.player.x, r.player.z]).toEqual([site.x, site.z]);
+    expect([r.player.x, r.player.z, r.player.yaw, r.player.pitch]).toEqual([site.x, site.z, site.yaw, 0]);
     // Winded: nothing at the foot until the breath is back, and then the route from its first mark.
     expect(r.step('day', [climb], WINDED - 1)).toMatchObject({ cues: [], uses: [] });
     onTheGround(r.last);
@@ -224,21 +248,132 @@ describe('the climb itself is a short playable route that Kit shows you (spec 10
     expect(WINDED).toBe(20);
   });
 
-  test('a reach for a mark that is not the next is a slip: a slide to the last ledge, or to the ground under the first, with Kit saying so; on the ground you may start again at once', () => {
+  /** A Use pressed on the wall with nothing offered, as Game sends it (game/climb MISSED_REACH), with no time passing. */
+  const MISSED: StoryInput = { kind: 'use', use: 'wallStray' };
+
+  test('NG-1: after every reach, with the look left where the reach before it put it (on the mark two up, 10 degrees off), nothing is offered, by mouse or by thumb; only a turn to the next mark lights Reach', () => {
+    for (const coarse of [false, true]) {
+      const r = rig();
+      r.player.coarse = coarse;
+      r.start();
+      for (let k = 1; k < TOP; k++) {
+        r.go(k - 1, k); // the look is on mark k from below, and stays there
+        if (ROUTE.ledges.includes(k)) r.rest();
+        expect(r.step('day', [], 0).uses, `hanging at ${k}, coarse ${coarse}`).toEqual([]);
+        expect(r.lift()).toBe(perchOf(k).y);
+      }
+    }
+  });
+
+  test('NG-1: a Use on a wrong mark keeps your place: Kit says "Not that one", two seconds of grip go and nothing else; on no mark at all a Use is nothing', () => {
     const r = rig();
     r.start();
     r.up(0, 5);
-    expect(r.go(5, 7)).toEqual([says(KIT_SLIP)]);
-    expect(r.lift()).toBe(perchOf(3).y);
-    expect(r.go(3, 5)).toEqual([says(KIT_SLIP)]); // on the ledge there is nowhere to slip to
-    expect(r.lift()).toBe(perchOf(3).y);
-    const low = rig();
-    low.start();
-    low.up(0, 2);
-    expect(low.go(2, 0)).toEqual([says(KIT_SLIP)]); // two down is no way down either
-    onTheGround(low.last);
-    expect(low.last!.uses).toMatchObject([{ use: 'climbWall' }]);
-    expect([low.player.x, low.player.z]).toEqual([site.x, site.z]);
+    for (const wrong of [7, 3]) {
+      expect(r.look(5, wrong)).toEqual([]);
+      const grip = r.last!.hud.meter!.value;
+      expect(r.step('day', [MISSED], 0).cues, `on mark ${wrong}`).toEqual([says(KIT_SLIP)]);
+      expect(r.last!.hud.meter!.value).toBeCloseTo(grip - ROUTE.fumble / ROUTE.grip);
+      for (let i = 0; i < 12; i++) expect(r.step().cues).toEqual([]); // no slide follows
+      expect([r.lift(), r.last!.rules.perch]).toEqual([perchOf(5).y, perchOf(5)]);
+    }
+    // The look on the bare wall, or out over the yard: the press is nothing, and costs nothing.
+    for (const look of [{ yaw: 0, pitch: 0 }, { yaw: Math.PI, pitch: -0.3 }]) {
+      Object.assign(r.player, look);
+      const grip = r.step('day', [], 0).hud.meter!.value;
+      expect(r.step('day', [MISSED], 0).cues).toEqual([]);
+      expect(r.last!.hud.meter!.value).toBe(grip);
+    }
+    // On the next mark the press Game would send is the reach itself; a stray one beside it changes nothing.
+    r.look(5, 6);
+    expect(r.step('day', [MISSED], 0).cues).toEqual([]);
+    // On a ledge too: no slide, and the ledge fills the grip again.
+    r.up(5, 7);
+    r.look(7, 9);
+    expect(r.step('day', [MISSED], 0).cues).toEqual([says(KIT_SLIP)]);
+    expect(r.lift()).toBe(perchOf(7).y);
+    r.rest();
+  });
+
+  test('NG-1: the grip is the one way to fall: fumbled for until the arms give, the fall is the same cut to the foot', () => {
+    const r = rig();
+    r.start();
+    r.up(0, 2);
+    r.look(2, 4);
+    let out = r.last!;
+    for (let i = 0; i < 12 && out.rules.perch; i++) out = r.step('day', [MISSED], 0.1);
+    expect(out.cues.slice(-3)).toEqual([{ kind: 'cut', atOnce: true }, { kind: 'place', spot: climbSite(), level: true }, says(KIT_FALL)]);
+    onTheGround(out);
+    expect([r.player.x, r.player.z]).toEqual([site.x, site.z]);
+  });
+
+  test('NG-1: the whole route by a player who only ever turns toward the lit mark and presses Use whenever Reach is offered: twelve reaches to the rim, never told "Not that one", never down a mark, by mouse and by thumb', () => {
+    for (const coarse of [false, true]) {
+      const r = rig();
+      r.player.coarse = coarse;
+      r.step();
+      let out = r.step('day', [climb]);
+      const said: string[] = out.cues.flatMap((c) => (c.kind === 'say' ? [c.text] : []));
+      let reaches = 1, high = 0, ended = false;
+      const TURN = 2.5, DT = 0.05; // radians a second, as a slow drag turns the look
+      for (let i = 0; i < 2400 && !ended; i++) {
+        const perch = out.rules.perch!;
+        expect(perch.y, `step ${i}`).toBeGreaterThanOrEqual(high - 1e-9);
+        high = Math.max(high, perch.y);
+        // Toward the lit mark, from where the eye is now.
+        const lit = /^next(\d+)$/.exec(out.props[0].state);
+        if (lit) {
+          const m = routeMarks()[Number(lit[1])];
+          const dx = m.x - perch.x, dy = m.y - (perch.y + CONFIG.PLAYER.eye), dz = m.z - perch.z;
+          const yaw = Math.atan2(dx, -dz), pitch = Math.atan2(dy, Math.hypot(dx, dz));
+          r.player.yaw += Math.max(-TURN * DT, Math.min(TURN * DT, yaw - r.player.yaw));
+          r.player.pitch += Math.max(-TURN * DT, Math.min(TURN * DT, pitch - r.player.pitch));
+        }
+        const offered = out.uses.find((u) => u.verb === REACH_FOR.verb);
+        if (offered) reaches++;
+        out = r.step('day', offered ? [{ kind: 'use', use: offered.use }] : [], DT);
+        for (const c of out.cues) {
+          if (c.kind === 'say') said.push(c.text);
+          if (c.kind === 'ending') ended = true;
+        }
+      }
+      expect([ended, reaches, said], `coarse ${coarse}`).toEqual([true, 12, [KIT_START, KIT_LEDGE, KIT_LEDGE]]);
+      expect(out.rules.perch).toEqual(perchOf(TOP)); // and there, at the rim
+    }
+  });
+
+  test("NG-5: a step makes nothing: the use offered, the grip's meter, Kit's staging, the perch and the lit route are the same objects from step to step, on the wall and at its foot", () => {
+    const r = rig();
+    // At the foot, by day: the route's start is one use, kept.
+    const ground = [r.step(), r.step()];
+    expect(ground[0].uses).toMatchObject([{ use: 'climbWall' }]);
+    expect([ground[1].uses === ground[0].uses, ground[1].props === ground[0].props, ground[1].hud === ground[0].hud, ground[1].stage === ground[0].stage])
+      .toEqual([true, true, true, true]);
+    r.start();
+    // Hanging, the look on the next mark: "Reach" is offered step after step.
+    r.look(0, 1);
+    const a = r.step('day', [], 0.05), grip = a.hud.meter!.value, b = r.step('day', [], 0.05);
+    expect(a.uses).toMatchObject([{ use: 'wallReach', x: site.x, z: site.z }]);
+    expect([b.uses === a.uses, b.uses[0] === a.uses[0]]).toEqual([true, true]);
+    expect([b.hud === a.hud, b.hud.meter === a.hud.meter]).toEqual([true, true]);
+    expect(b.hud.meter!.value).toBeCloseTo(grip - 0.05 / ROUTE.grip, 9); // one meter, written to as the grip drains
+    expect([b.stage === a.stage, b.stage[0] === a.stage[0], b.props === a.props, b.rules.perch === a.rules.perch]).toEqual([true, true, true, true]);
+    // The way down is its own use, kept as well; and with nothing looked at, the one empty list.
+    const down = [r.look(0, FOOT), r.step('day', [], 0).uses];
+    expect(down[0]).toMatchObject([{ use: 'wallDown', x: site.x, z: site.z }]);
+    expect(down[1]).toBe(down[0]);
+    expect(down[0]).not.toBe(a.uses);
+    Object.assign(r.player, { yaw: Math.PI, pitch: 0 });
+    expect(r.step('day', [], 0).uses).toBe(r.step('day', [], 0).uses);
+    // In a reach, too: the perch is the same object all the way up, and so is the meter.
+    r.look(0, 1);
+    const moving = r.step('day', [{ kind: 'use', use: 'wallReach' }], 0.1);
+    expect([moving.rules.perch === a.rules.perch, moving.hud.meter === a.hud.meter, moving.stage === a.stage]).toEqual([true, true, true]);
+    // Another run's beat has its own meter and perch: nothing of a climb is shared between two.
+    const other = rig();
+    other.start();
+    expect([other.last!.hud.meter === a.hud.meter, other.last!.rules.perch === a.rules.perch]).toEqual([false, false]);
+    expect(other.last!.hud.meter!.value).not.toBe(a.hud.meter!.value);
   });
 
   test('the way down: a mark at a time by a look at the one below, and from the first mark the ground; nothing is said, and nothing is lost', () => {
@@ -260,7 +395,8 @@ describe('the climb itself is a short playable route that Kit shows you (spec 10
     r.start();
     r.up(0, 6);
     const out = r.step('dusk');
-    expect(out.cues).toEqual([{ kind: 'cut' }, { kind: 'place', spot: climbSite() }, says(KIT_DUSK)]);
+    expect(out.cues).toEqual([{ kind: 'cut', atOnce: true }, { kind: 'place', spot: climbSite(), level: true }, says(KIT_DUSK)]);
+    expect(r.player.pitch).toBe(0);
     onTheGround(out);
     expect(r.step('night', [climb])).toMatchObject({ cues: [], uses: [] });
     onTheGround(r.last);
@@ -284,16 +420,23 @@ describe('the climb itself is a short playable route that Kit shows you (spec 10
     expect(again.last!.uses).toMatchObject([{ use: 'climbWall' }]);
   });
 
-  test('moved off the wall by anything else (a scene handing you back, the story placing you), the climb is over without a word', () => {
+  test('NG-4: the wall does not ask where you stand: the game holds you on the perch before the story steps, so the climb ends by the grip, by dusk, by its own way down or at the rim, and by nothing else', () => {
     const r = rig();
     r.start();
     r.up(0, 4);
-    r.last = null; // nobody holds the player on the perch this step
+    const perch = { ...r.last!.rules.perch! }, grip = r.last!.hud.meter!.value;
+    r.last = null; // this one step nobody holds the player on the perch: the beat is handed a player 50 m off
     Object.assign(r.player, { x: site.x + 30, z: site.z + 40 });
-    expect(r.step().cues).toEqual([]);
-    onTheGround(r.last);
-    expect(r.step('day', [{ kind: 'use', use: 'wallReach' }]).cues).toEqual([]); // and a late press is nothing
-    onTheGround(r.last);
+    const out = r.step();
+    expect(out.cues).toEqual([]);
+    expect(out.rules).toEqual({ pace: 0, sprint: false, sleep: false, perch }); // on the wall still, where you hung
+    expect(out.hud.meter!.label).toBe(GRIP);
+    expect(out.hud.meter!.value).toBeCloseTo(grip - 0.1 / ROUTE.grip, 9); // and the grip runs on as it did
+    // Held again at the next step, as the game holds (the rig's own step does it), the climb goes on.
+    expect(r.look(4, 5)).toMatchObject([{ use: 'wallReach' }]);
+    expect([r.player.x, r.player.z]).toEqual([site.x, site.z]);
+    r.go(4, 5);
+    expect(r.lift()).toBeCloseTo(perchOf(5).y, 9);
   });
 
   test("Kit's lines are hers while she lives; with Kit gone her chalk still stands, the lines are nobody's and nobody is stood at the foot", () => {

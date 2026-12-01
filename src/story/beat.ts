@@ -36,6 +36,8 @@ export interface StoryPlayer {
   lantern?: boolean;
   /** The look's pitch, radians up from level (Kit's route picks a mark by it: story/climbRoute); missing is level. */
   pitch?: number;
+  /** The look is a thumb's, on a touch screen: coarse, so Kit's route widens its aim for the next mark. Missing is a mouse's. */
+  coarse?: boolean;
 }
 
 export interface HuskView {
@@ -83,7 +85,8 @@ export type StoryUseKind =
   | 'keyBox' | 'putDown' | 'leaveAlone' | 'readJacket' | 'callLena'
   // Stage 10: the way down and up, the heart shot or given back, Hollis asked along, Kit's climb, and the sap tasted and drunk.
   | 'goDown' | 'climbUp' | 'shootHeart' | 'touchHeart' | 'askHollis' | 'climbWall' | 'tasteSap' | 'drinkSap'
-  // Ending 14's climb (spec 10.3), on the wall: a reach for the next mark, for a mark that is not the next, and the way down.
+  // Ending 14's climb (spec 10.3), on the wall: a reach for the next mark, the way down, and a Use with neither
+  // offered (wallStray: never offered itself; Game sends it, and it is a fumble when the look is on a wrong mark).
   | 'wallReach' | 'wallStray' | 'wallDown';
 
 export type StoryInput =
@@ -144,7 +147,8 @@ export type StoryCue =
   | { kind: 'say'; who: NpcId | null; text: string }
   | { kind: 'toast'; text: string }
   | { kind: 'sound'; id: StorySound; at?: Pt }
-  | { kind: 'place'; spot: Spot }
+  /** The player put on `spot`, facing its way. With `level` the look is put on the horizon too (a fall from the wall: NG-3). */
+  | { kind: 'place'; spot: Spot; level?: true }
   | { kind: 'page'; page: number }
   | { kind: 'coreDoor' }
   | { kind: 'removeHusk'; id: number }
@@ -160,8 +164,11 @@ export type StoryCue =
   | { kind: 'husks'; stand: readonly HuskStand[] }
   /** One stood Husk sinks (NightFlow.stand(id, null)). */
   | { kind: 'huskDown'; id: number }
-  /** A short cut to black: a person shot at the exit is never shown falling (spec 10.6). */
-  | { kind: 'cut' }
+  /**
+   * A short cut to black: a person shot at the exit is never shown falling (spec 10.6). With `atOnce` it is black from
+   * this very frame, not after its short fade: for a `place` in the same batch that must never be seen (NG-3).
+   */
+  | { kind: 'cut'; atOnce?: true }
   /** `who`'s Husk was shot at the exit: the endings book keeps it, so the journal can show what it held (spec 6.2). */
   | { kind: 'freed'; who: HuskOwner }
   /**

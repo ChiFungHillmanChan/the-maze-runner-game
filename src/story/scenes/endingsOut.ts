@@ -25,14 +25,29 @@ const BURROW_ON: SceneCue = { t: 0, kind: 'prop', id: 'burrow', state: 'on' };
 const toBlack = (t: number, over: number): SceneCue => ({ t, kind: 'fade', to: 1, over });
 
 /**
- * The people who walk out, from `t`. They stand out on the landing just past the door, five abreast at most and four
- * rows deep (a few stand in single file), with a body's width of grass between any two: rows and files are 1.4 m apart,
- * twice the room a person keeps. Then they walk on down it together. Nobody comes through the door in the movie: it is
- * 2.4 m wide and the maze's own walls stand 4 m inside it, so nineteen that far apart would be a file 12 m long. The
- * front row is on the flat until about 7.5 s after they set off, and each movie has cut away, has that row behind its
- * camera or is fading by then (BG-12). `right` m across from the door's axis is the middle of their rows.
+ * The people who walk out down the middle of the landing, from `t`: only where no Husk is left standing on it (1, where
+ * every one is down, and 20, which has no stand). They stand out on the landing just past the door, five abreast at most
+ * and four rows deep (a few stand in single file), with a body's width of grass between any two: rows and files are
+ * 1.4 m apart, twice the room a person keeps. Then they walk on down it together. Nobody comes through the door in the
+ * movie: it is 2.4 m wide and the maze's own walls stand 4 m inside it, so nineteen that far apart would be a file 12 m
+ * long. The front row is on the flat until about 7.5 s after they set off, and each movie has cut away, has that row
+ * behind its camera or is fading by then (BG-12).
  */
-const walkOut = (t: number, right = 0): Crowd => ({ at: door(5.2, right), to: door(30, right), t, rows: 4, gap: 1.4, motion: 'walk' });
+const walkOut = (t: number): Crowd => ({ at: door(5.2), to: door(30), t, rows: 4, gap: 1.4, motion: 'walk' });
+
+/** Along the maze's wall, away from the door on the side the walkers of 2 and 4 take: a turn for those who face that way. */
+const ALONG = -Math.PI / 2;
+/**
+ * The people who walk out where a Husk may be left standing (2 and 4): along the maze's wall, as each freed person
+ * leaves the stand itself (story/exitStand walkOutRoute), and never down the middle of the landing. The stand's twenty
+ * slots lie on two arcs from 7.9 m out of the door, and a Husk nobody shot is still on one of them, the seed says which.
+ * So they keep to the strip by the wall: four files at most, 2.1 to 6.3 m out from it, the rows one behind another, all
+ * 1.4 m apart (BG-12); the row that leads is `right` m across from the door's axis, and from `t` they walk away from the
+ * door. The outer file passes the nearest slot 1.6 m off: a body, and more than a body's width of grass.
+ */
+const alongWall = (t: number, right: number): Crowd => ({
+  at: { ...door(4.2, right), turn: ALONG }, to: { ...door(4.2, right - 30), turn: ALONG }, t, rows: 5, gap: 1.4, motion: 'walk',
+});
 
 /** The shot of them from behind, out through the door from inside it, until the cut at `until`. */
 const fromBehind = (until: number): Scene['camera'] => [
@@ -98,9 +113,12 @@ const end2: Scene = {
   length: 15,
   letterbox: true,
   cast: [],
-  crowd: walkOut(0),
+  // They are out and walking, along the wall: the last of them a step past the door, 3 m and more from the eye.
+  crowd: alongWall(0, -6.6),
   camera: [
-    ...fromBehind(6),
+    // After them, from the doorway and then a step out of it: every one of them is whole in the picture until the cut.
+    { t: 0, eye: door(0, 0.8, 1.8), look: door(4.1, -3.6, 1.3) },
+    { t: 6, eye: door(0.8, 0.6, 1.8), look: door(4.5, -10.8, 1.3) },
     // Someone else's eyes: a stranger wakes on the ground in the maze, outside a gate of the base, and gets up. Nobody is
     // in frame: the stranger is only heard, as ending 6's is.
     { t: 6, cut: true, eye: pastGate(3.2, 0.3, 0.4), look: THE_GATE },
@@ -154,17 +172,19 @@ const end4: Scene = {
   length: 15,
   letterbox: true,
   cast: [{ who: 'hollis', at: { ...HOLLIS_STOPS, turn: Math.PI } }],
-  // The rest are out past him, on the other side of the way through: the walk out's rows, a body's width of grass between
-  // any two, the nearest file as far again from him and from his way down the landing, and nobody within 3 m of the eye.
-  // They walk on as his first line is read ("so the rest could go"), and are on the flat until the black begins (BG-12).
-  crowd: walkOut(5.5, -3.4),
-  // From where you stay, inside the door: his face, and then his back.
+  // The rest are out past him, on the other side of the way through, turned to go along the wall: a body's width of grass
+  // between any two, the nearest as far again from him, and nobody within 3 m of the eye (BG-12). They stand whole in the
+  // picture until his first line comes, and go as it is read ("so the rest could go"), out of your sight past the door's
+  // edge. Your own Husk still stands out on the landing, and nobody's way crosses where it may be.
+  crowd: alongWall(3, -6.2),
+  // From where you stay, inside the door: him to one side of the picture and the rest beyond the other, then his back
+  // as he goes after them.
   camera: [
-    { t: 0, eye: door(-0.7, 0.8, 1.6), look: atFace(HOLLIS_STOPS) },
-    { t: HOLLIS_GOES, eye: door(-0.3, 0.8, 1.6), look: atFace(HOLLIS_STOPS) },
-    { t: 15, eye: door(-0.3, 0.8, 1.6), look: door(9, 1.2, 1.4) },
+    { t: 0, eye: door(-0.3, 0.8, 1.6), look: door(4, -1.7, 1.5) },
+    { t: HOLLIS_GOES, eye: door(-0.1, 0.8, 1.6), look: door(4, -1.7, 1.5) },
+    { t: 15, eye: door(-0.1, 0.8, 1.6), look: door(3.6, -4.4, 1.4) },
   ],
-  marks: [{ who: 'hollis', t: HOLLIS_GOES, to: door(20, 1.4), speed: 1.2 }],
+  marks: [{ who: 'hollis', t: HOLLIS_GOES, to: door(5, -12), speed: 1.2 }],
   lines: [
     { t: 3, who: 'hollis', text: 'I did this once. Stayed, so the rest could go.' },
     { t: 7, who: 'hollis', text: 'Keep the fire lit. Someone always comes.' },
@@ -288,14 +308,16 @@ const end8: Scene = {
   length: 20,
   letterbox: true,
   cast: [],
-  // Those who walked out stand along your way, turned to watch you go by.
-  crowd: { at: { ref: 'exit', fwd: 5, right: -3, turn: Math.PI / 2 }, rows: 2, gap: 0.9, motion: 'idle' },
+  // Those who walked out stand along your way, turned to watch you go by: four deep, 2.8 to 6.4 m out of the door, short
+  // of the slots where the Husks you left still stand (the nearest is 2.3 m from any of them).
+  crowd: { at: { ref: 'exit', fwd: 4.6, right: -1.6, turn: Math.PI / 2 }, rows: 4, gap: 0.9, motion: 'idle' },
   camera: [
     // Your own walk out: them on your left, then round to the lit window.
     { t: 0, eye: door(-0.4), look: door(12, 2, 1.5) },
     { t: 6, eye: door(8, 1.5), look: door(13, 10, 1.5) },
-    // Her door, from 4 m off the house. She opens it, and she does not run.
-    { t: 6, cut: true, eye: door(12.4, 6.6, 1.6), look: HER_DOOR },
+    // Her door, from 4 m off the house. She opens it, and she does not run. The eye is a body's width and more from
+    // every slot of the stand, as your walk's is: a Husk left on one is never at the lens.
+    { t: 6, cut: true, eye: door(13.3, 6.9, 1.6), look: HER_DOOR },
     { t: 10, eye: door(13, 8, 1.6), look: HER_DOOR },
     { t: 20, eye: door(13, 8, 1.6), look: HER_DOOR },
   ],

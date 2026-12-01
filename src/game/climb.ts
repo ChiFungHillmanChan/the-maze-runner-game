@@ -10,8 +10,14 @@ import type { PlayerState } from './player';
 /** Where the story's rules hold the player on the wall. */
 export type Perch = NonNullable<StoryRules['perch']>;
 
-/** The route's own uses, offered on the wall: a reach for the next mark, for a wrong one, and the way down. */
-const ON_WALL: ReadonlySet<StoryUseKind> = new Set<StoryUseKind>(['wallReach', 'wallStray', 'wallDown']);
+/** The route's own uses, offered on the wall: a reach for the next mark, and the way down. */
+const ON_WALL: ReadonlySet<StoryUseKind> = new Set<StoryUseKind>(['wallReach', 'wallDown']);
+
+/**
+ * A Use pressed on the wall with nothing offered (NG-1): what Game hands the story then. It is never shown, so it has
+ * no words. The story says what it is: a fumble when the look is on a wrong mark, and nothing on no mark.
+ */
+export const MISSED_REACH: Interaction = Object.freeze({ kind: 'story', use: 'wallStray', prompt: '', verb: '' });
 
 /** Holds the player on `perch`: there, and upright. The look stays theirs. */
 export function holdOnWall(p: PlayerState, perch: Perch): void {

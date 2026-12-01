@@ -7,10 +7,19 @@ import { ENDING_NOS, endingDef, type EndingNo } from './endings';
 // new book and never changes the one it was given; reading and writing storage is src/core/save's.
 // It also keeps whose Husks have been shot at the exit (`freed`): what a Husk held is knowledge too (spec 6.2, 10.5).
 
-/** One reached ending: the day it was first reached (1..LAST_DAY) and how many times (1..MAX_TIMES). */
+/**
+ * One reached ending: the day it was first reached (1..LAST_DAY) and how many times (1..MAX_TIMES).
+ *
+ * `movieOwed` (NG-2) is on it from the moment it is first reached until its movie has ended, watched or skipped
+ * (movieSeen). An ending is written here as it is reached, before its movie, so that a quit cannot lose it (spec 10.2);
+ * a movie cut off by a tab closed or killed has not played, and "the movie plays in full only the first time" (spec
+ * 10.1.5), so it is still to play. It is absent once the movie is seen and in every book from before it: such an entry
+ * has had its movie, and is stored as it always was.
+ */
 export interface BookEntry {
   firstDay: number;
   times: number;
+  movieOwed?: true;
 }
 
 /**
@@ -39,7 +48,8 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
  * The book in `raw`, read leniently, the way src/core/save reads a hand-edited or damaged store: anything that is not
  * an object is an empty book; a key that is not an ending's number, an entry that is not an object, or a `firstDay` that
  * is not a whole day 1..LAST_DAY is dropped; `times` is clamped to 1..MAX_TIMES, and read as 1 when missing or not a number.
- * `freed` keeps the Husk owners it names (readOwners) and drops anything else.
+ * `freed` keeps the Husk owners it names (readOwners) and drops anything else. `movieOwed` is kept when it is `true`,
+ * and is no flag otherwise.
  */
 export function readBook(raw: unknown): EndingsBook {
   const book: EndingsBook = {};
@@ -49,7 +59,7 @@ export function readBook(raw: unknown): EndingsBook {
     if (!isObject(entry) || !isWhole(entry.firstDay, 1, LAST_DAY)) continue;
     const t = entry.times;
     const times = typeof t === 'number' && !Number.isNaN(t) ? clamp(Math.floor(t), 1, MAX_TIMES) : 1;
-    book[n] = { firstDay: entry.firstDay, times };
+    book[n] = entry.movieOwed === true ? { firstDay: entry.firstDay, times, movieOwed: true } : { firstDay: entry.firstDay, times };
   }
   const freed = readOwners(raw.freed);
   if (freed.length > 0) book.freed = freed;
@@ -58,22 +68,35 @@ export function readBook(raw: unknown): EndingsBook {
 
 /**
  * `book` with ending `n` reached on `day`, and whether that was the first time. The first time writes `day` (a whole day,
- * kept within 1..LAST_DAY so the book reads back) as its first day; each time after counts one more, up to MAX_TIMES.
+ * kept within 1..LAST_DAY so the book reads back) as its first day, with its movie owed; each time after counts one
+ * more, up to MAX_TIMES, and leaves a movie still owed as it is: reached and movie seen are two things (NG-2).
  */
 export function recordEnding(book: EndingsBook, n: EndingNo, day: number): { book: EndingsBook; first: boolean } {
   const had = book[n];
-  if (had) return { book: { ...book, [n]: { firstDay: had.firstDay, times: Math.min(MAX_TIMES, had.times + 1) } }, first: false };
+  if (had) return { book: { ...book, [n]: { ...had, times: Math.min(MAX_TIMES, had.times + 1) } }, first: false };
   const firstDay = clamp(Math.round(Number.isFinite(day) ? day : 1), 1, LAST_DAY);
-  return { book: { ...book, [n]: { firstDay, times: 1 } }, first: true };
+  return { book: { ...book, [n]: { firstDay, times: 1, movieOwed: true } }, first: true };
 }
 
-/** Both books in one: every ending in either, with the earliest first day and the most times. Nothing is ever lost. */
+/** `book` with ending `n`'s movie seen, to its end or skipped: no longer owed. The book it was given when none is owed. */
+export function movieSeen(book: EndingsBook, n: EndingNo): EndingsBook {
+  const had = book[n];
+  return had?.movieOwed ? { ...book, [n]: { firstDay: had.firstDay, times: had.times } } : book;
+}
+
+/**
+ * Both books in one: every ending in either, with the earliest first day and the most times. Nothing is ever lost. A
+ * movie is owed only where every book that has the ending owes it: seen in one (another tab, an imported file), it is seen.
+ */
 export function mergeBooks(a: EndingsBook, b: EndingsBook): EndingsBook {
   const out: EndingsBook = {};
   for (const n of ENDING_NOS) {
     const x = a[n], y = b[n];
-    if (x && y) out[n] = { firstDay: Math.min(x.firstDay, y.firstDay), times: Math.max(x.times, y.times) };
-    else if (x || y) out[n] = { ...(x ?? y)! };
+    if (x && y) {
+      const both: BookEntry = { firstDay: Math.min(x.firstDay, y.firstDay), times: Math.max(x.times, y.times) };
+      if (x.movieOwed && y.movieOwed) both.movieOwed = true;
+      out[n] = both;
+    } else if (x || y) out[n] = { ...(x ?? y)! };
   }
   const freed = readOwners([...(a.freed ?? []), ...(b.freed ?? [])]);
   if (freed.length > 0) out.freed = freed;
