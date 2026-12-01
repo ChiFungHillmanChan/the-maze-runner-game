@@ -116,6 +116,8 @@ export interface TruckHost {
   readonly touch: { setDriving(on: boolean): void };
   readonly audio: Pick<AudioEngine, 'story'>;
   journalOpen(): boolean;
+  /** She hit a wall at speed (the bump's sound): the dev log's P11. */
+  onBump?(): void;
 }
 
 export type TruckMode = 'parked' | 'driving' | 'riding' | 'lesson';
@@ -322,6 +324,7 @@ export class TruckSystem implements RunSystem {
     if (bump.bumped && Math.abs(before.speed) > BUMP_SOUND && this.now - this.bumpAt >= BUMP_EVERY) {
       this.bumpAt = this.now;
       h.audio.story('slab', truckPoint(t, before.speed >= 0 ? HALF_L : -HALF_L));
+      h.onBump?.();
     }
     const undo = (): void => {
       t.x = before.x;

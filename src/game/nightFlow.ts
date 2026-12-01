@@ -106,6 +106,8 @@ export class NightFlow {
    * your own Husk's touch (ending 11) from any other catch.
    */
   catcher: number | null = null;
+  /** Heard when a Husk is hurt: hit by the fire's swing (repel) or held for the trap's burn (burnHusk). The dev log's (P6). */
+  onHurt: ((id: number, how: 'hit' | 'burn') => void) | null = null;
   /** What the Husks were told about the player on the last step. */
   readonly view: PlayerView = { x: 0, z: 0, hiddenIn: -1, lanternOn: false, noisy: false, justHid: false, crouched: false };
   /** The figure for husks[i]. */
@@ -277,6 +279,7 @@ export class NightFlow {
       const dx = h.x - x, dz = h.z - z, d = Math.hypot(dx, dz);
       if (d > reach || (d > 1e-6 && (dx * fx + dz * fz) / d < Math.cos(REPEL_HALF_ARC))) return;
       repelHusk(h, x, z, seconds);
+      this.onHurt?.(h.id, 'hit');
     });
   }
 
@@ -304,6 +307,7 @@ export class NightFlow {
     const i = id === null ? -1 : this.husks.findIndex((h) => h.id === id);
     this.burnt = i >= 0 ? id : null;
     if (i >= 0) this.meshes[i].burn(true);
+    if (i >= 0 && id !== null) this.onHurt?.(id, 'burn');
   }
 
   /** The Husk `id` is gone until dawn: burnt, its figure released at once. An id not out tonight is ignored. */

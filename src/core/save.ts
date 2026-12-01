@@ -4,6 +4,7 @@ import { CONFIG } from '../config';
 import { newRunner, readRunner, type RunnerSave } from '../people/runner';
 import { isWhole, newPeople, readPeople, type PeopleSave } from '../people/state';
 import { mergeBooks, readBook, type EndingsBook } from '../story/book';
+import { readDev, type DevSave } from '../story/devlog';
 import { loadKeep, readKeep, type Keep } from './keep';
 import { migrateOutcomes, readStory, type StorySave } from '../story/state';
 import type { RunState } from './rules';
@@ -93,6 +94,11 @@ export interface SaveData {
   body?: PlayerBody;
   /** 'dusk' for the final run's save, which resumes at the dusk of day `cycle` (a save at cycle 0 has no such dusk, so it reads without it); absent resumes at the dawn of `cycle`. */
   resume?: 'dusk';
+  /**
+   * The dev's memory (story/devlog): the log, Humanity's base, the patch notes and tonight's set. Absent in a save from
+   * before the beta, which starts with an empty one; read leniently (readDev), so a damaged one never loses the run.
+   */
+  dev?: DevSave;
 }
 
 export interface SavedSpot {
@@ -218,6 +224,7 @@ function readSave(raw: unknown): SaveData | null {
   if (s.story !== undefined) out.story = readStory(s.story);
   if (isBody(s.body)) out.body = s.body;
   if (s.resume === 'dusk' && cycle > 0) out.resume = 'dusk';
+  if (s.dev !== undefined) out.dev = readDev(s.dev);
   if (pos === undefined) return out;
   const spot = readSpot(pos);
   return spot && { ...out, pos: spot };

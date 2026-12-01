@@ -467,7 +467,7 @@ test('dawnSave copies the run and the player\'s spot', () => {
   setFlag(people, 'met.kit', 4);
   people.beds[0].stage = 'bare';
   expect(data.people.trust.rook).toBe(44);
-  expect(data.people.story.flags).toEqual({ 'met.rook': 2 });
+  expect(data.people.story.flags).toEqual({ 'met.rook': 2, 'seen.bram': 4 }); // the talk's seen flag (beta stage 02), not the later met.kit
   expect(data.people.beds[0].stage).toBe('ripe');
   // The pages are copied, not aliased: the run taking another page later never changes a save already made.
   expect(data.pages).not.toBe(run.pages);

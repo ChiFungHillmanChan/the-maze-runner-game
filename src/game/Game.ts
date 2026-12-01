@@ -87,6 +87,7 @@ import {
 } from './runFlow';
 import { screamPlan, spotScreams } from './scream';
 import { BEYOND_SHOWN, StorySystem } from './story';
+import { BetaLog } from './betaLog';
 import type { NamePrompt } from './storyHost';
 import type { RunSystem, StepFrame } from './system';
 import { TestStart, touched } from './testStart';
@@ -311,6 +312,8 @@ export class Game {
    * and frees them in order.
    */
   readonly systems: RunSystem[] = [];
+  /** The dev log (beta stage 02, game/betaLog): the first run system; later stages log to it and fill its patch registry. */
+  readonly betaLog: BetaLog;
   /** Everyone in the base, walking their routines (people/sim), drawn as figures (render/people). */
   readonly peopleSystem: PeopleSystem;
   /** The duty board, the fields' work and its tactile tasks, and the beds as they grow (game/duties). */
@@ -590,6 +593,13 @@ export class Game {
         exitLive: () => this.storySystem.rules().exitLive,
         armed: () => this.storySystem.rules().armed, // stage 6: the touch controls' 'aim' set while the gun is up
       }, canvas, opts.touch);
+      // The dev log first: its contacts, builds and log are in before any other system reads them (beta stage 02).
+      this.betaLog = new BetaLog({
+        seed: this.seed, timePoint: () => this.clock.timePoint(), people: this.people, player: this.player, vaultCells: this.world.vaults.map((v) => v.cell),
+        journal: () => this.ui.journal, touch: () => this.control.touch, graphics: opts.graphics, doc: canvas.ownerDocument,
+      }, { dev: save.dev, start, continued: opts.save != null && opts.reload == null });
+      this.systems.push(this.betaLog);
+      this.night.onHurt = (id, how) => this.betaLog.hurt(id, how);
       this.peopleSystem = new PeopleSystem({
         seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
         timePoint: () => this.clock.timePoint(), timeScale: () => this.timeScale, tier: () => this.graphicsTier(), player: this.player,
@@ -697,6 +707,7 @@ export class Game {
         remembers: (id) => (id === 'bram' || id === 'cass') && remembers(this.people.story.flags, id),
         audio: this.audio, notify, journalOpen,
         roots: rootBreakables(this.world), // stage 6: the root walls by the sealed zone, set alight only by the story
+        onBroken: (piece, by) => this.betaLog.broken(piece, by),
       });
       this.systems.push(this.breaks);
       // The mission board's pins, and the Missions tab's, go to the story block; its Close button takes the mouse back
@@ -735,7 +746,7 @@ export class Game {
           if (!this.exitWon) this.act({ kind: 'catch' }); // as a Husk's touch: a won exit is never lost to it (GM-9)
         },
         say: (who, text) => this.cutscene.say(who, text),
-        notify, touch: this.ui.touchSource, audio: this.audio, journalOpen,
+        notify, touch: this.ui.touchSource, audio: this.audio, journalOpen, onBump: () => this.betaLog.bump(),
       });
       this.systems.push(this.truck);
       // Again, now every system is built: the beds, the goats and the cage came after the early compile, which overlaps
@@ -769,9 +780,10 @@ export class Game {
   /**
    * The run's latest save as this session built it: the one it started from (a New Game's start save, a Continue's,
    * a reload's), then each dawn's, whether or not storage took it. A death reloads from it; Export save downloads it.
+   * The dev's memory is the run's as it stands now, so a rollback never forgets what the dev saw (beta stage 02).
    */
   get lastSave(): SaveData {
-    return this.latest;
+    return { ...this.latest, dev: this.betaLog.save() };
   }
 
   /** Whether this run has said storage refused a save (M5); a death's reload carries it (DeathReload.saveWarned). */
@@ -1165,7 +1177,13 @@ export class Game {
    */
   private controlHooks(): GameHooks {
     const hooks = this.opts.hooks;
-    return { ...hooks, menuOpen: () => hooks.menuOpen() || this.ui.endingCard.isOpen || this.ui.missionBoard.isOpen };
+    return {
+      ...hooks, menuOpen: () => hooks.menuOpen() || this.ui.endingCard.isOpen || this.ui.missionBoard.isOpen,
+      onPause: (reason) => {
+        if (reason === 'focus') this.betaLog.meta('pause'); // S16: the dev counts the pauses
+        hooks.onPause(reason);
+      },
+    };
   }
 
   /**
@@ -1239,7 +1257,9 @@ export class Game {
    */
   private rewriteStart(): void {
     if (this.latest.cycle !== 0) return;
-    const data: SaveData = { ...startSave(this.seed, this.body), people: snapshotPeople(this.people), runner: copyRunner(this.runner), story: copyStory(this.story) };
+    const data: SaveData = {
+      ...startSave(this.seed, this.body), people: snapshotPeople(this.people), runner: copyRunner(this.runner), story: copyStory(this.story), dev: this.betaLog.save(),
+    };
     this.latest = data;
     this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
   }
@@ -1250,7 +1270,7 @@ export class Game {
    */
   private liveSave(): SaveData {
     const day = this.clock.timePoint().day;
-    return dawnSave(this.seed, day, this.run, this.player, this.memory.toJSON(), this.people, this.runner, this.story, this.body);
+    return { ...dawnSave(this.seed, day, this.run, this.player, this.memory.toJSON(), this.people, this.runner, this.story, this.body), dev: this.betaLog.save() };
   }
 
   /** The run's gates are held open (RunWalls.gatesHeld, from the story's rules): the walls, the map and the Husks take them. */
@@ -1375,12 +1395,12 @@ export class Game {
         this.run.caught++;
         return this.night.clear();
       case 'reload':
-        return this.opts.hooks.onDeath(this.latest, this.ui.journal.marks.map((s) => [...s]), this.reached, this.liveSave());
+        return this.opts.hooks.onDeath(this.lastSave, this.ui.journal.marks.map((s) => [...s]), this.reached, this.liveSave());
       case 'day1':
       case 'reinstall': {
         const marks = this.ui.journal.marks.map((s) => [...s]);
         const { onRestart, onDeath } = this.opts.hooks;
-        return onRestart ? onRestart(a.kind, this.liveSave(), marks, this.reached) : onDeath(this.latest, marks, this.reached, this.liveSave());
+        return onRestart ? onRestart(a.kind, this.liveSave(), marks, this.reached) : onDeath(this.lastSave, marks, this.reached, this.liveSave());
       }
       case 'wake':
         wakeUp(this.player); // standing, while the screen is black: the eye rises under it
@@ -1396,6 +1416,7 @@ export class Game {
       case 'save': {
         // The marks follow the save: a same-seed New Game that drew nothing never brings back the old run's on Continue.
         const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON(), this.people, this.runner, this.story, this.body);
+        data.dev = this.betaLog.save(); // the dev's memory, its night's builds done (BetaLog.onDawn, above)
         this.latest = data; // held even if storage refuses it: a death still resumes this dawn
         this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
         return;
@@ -1461,6 +1482,7 @@ export class Game {
    */
   private onCaught(): void {
     if (!this.mayBegin('caught', () => this.onCaught())) return;
+    this.betaLog.caught(this.night.catcher); // the Husk's catch, or the truck's trap (null)
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     this.night.noteCaught();

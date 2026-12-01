@@ -7,6 +7,8 @@ import { livePeople, newPeople } from '../../src/people/state';
 import { newRunner } from '../../src/people/runner';
 import { newStory } from '../../src/story/state';
 import type { SaveData } from '../../src/core/save';
+import { newDev, type DevSave } from '../../src/story/devlog';
+import { TOO_SOON_BASE } from '../../src/story/humanity';
 
 // What an ending hands on (beta stage 01, game/carry): a rollback's, Back to day 1's and a Reinstall's saves.
 
@@ -50,10 +52,27 @@ test('Reinstall: a new seed and test, nothing of the run but the body and the op
   const next = reinstallSave(1234, 'woman', 8, 'ship');
   expect(next).toEqual({ ...startSave(1234, 'woman', 8), story: { ...newStory(), test: 8, opener: 'ship' } });
   expect(reinstallSave(1234, undefined, 8, 'clear').body).toBeUndefined();
-  expect(REINSTALL_START).toEqual({}); // stage 02 fills Too Soon's Humanity 5
+  expect(Object.keys(REINSTALL_START)).toEqual(['scare']); // Too Soon's Humanity 5 (stage 02's hook)
   const marked = reinstallSave(1, undefined, 2, 'scare', { scare: (s) => void (s.story!.gateBlocks = 5) });
   expect([marked.story!.gateBlocks, marked.story!.opener]).toEqual([5, 'scare']);
   expect(reinstallSave(1, undefined, 2, 'ship', { scare: (s) => void (s.story!.gateBlocks = 5) }).story!.gateBlocks).toBe(0);
+});
+
+test("the dev's log (SaveData.dev): a rollback keeps the run's, Back to day 1 starts a new pass of it, a Reinstall starts none (Too Soon: Humanity 5)", () => {
+  const dev: DevSave = { ...newDev(), pass: 1, log: [{ p: 1, day: 4, tp: 100, kind: 'talk', subject: 'rook', n: 1 }], notes: [{ day: 3, build: 1, lines: [] }], tonight: { day: 4, ids: ['wall:3'] } };
+  const now: SaveData = { ...live(), dev };
+  const last: SaveData = { ...startSave(99, 'woman', 7), cycle: 3, dev: newDev() };
+  // A rollback: this morning's maze, the run's log as it stands (§7.2).
+  expect(rollbackSave(last, now, null).dev).toEqual(dev);
+  expect(rollbackSave(last, { ...live() }, null).dev).toEqual(newDev()); // a run with no log keeps the dawn's
+  // Back to day 1: the same log and Humanity, one more pass, tonight's notes and set dropped (story/devlog day1Dev).
+  const d1 = day1Save(now, 'nowall').dev!;
+  expect([d1.pass, d1.log, d1.notes, d1.tonight]).toEqual([2, dev.log, [], null]);
+  expect(d1.log).not.toBe(dev.log); // a copy: the new run never writes into the old one's
+  expect(day1Save(live(), 'nowall').dev).toBeUndefined(); // nothing to carry: the new day 1 starts an empty one
+  // A Reinstall: nothing of the old log; after Too Soon the new test starts at Humanity 5.
+  expect(reinstallSave(5, undefined, 9, 'clear').dev).toBeUndefined();
+  expect(reinstallSave(5, undefined, 9, 'scare').dev).toEqual(newDev(TOO_SOON_BASE));
 });
 
 test('main.ts: a rollback stores the carried dawn save; a restart builds its save, stores it and starts the run under the card', () => {

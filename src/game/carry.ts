@@ -1,4 +1,6 @@
 import type { SaveData } from '../core/save';
+import { day1Dev } from '../story/devlog';
+import { reinstallDev } from '../story/humanity';
 import type { BookId } from '../story/ids';
 import type { StorySave } from '../story/state';
 import { copyStory } from '../story/state';
@@ -15,17 +17,21 @@ import { startSave } from './runFlow';
 /**
  * The one list of the run's fields that Back to day 1 carries into its new day 1, and a rollback into the dawn it goes
  * back to (§7.2: "a rollback resets the maze, never the dev's log"): the dev's memory of the run. Keys of the save's
- * story block. The test number (the same test) and the No Response count (open.idle2/idle3). Stage 02 adds the dev's
- * log and Humanity here, and nowhere else.
+ * story block. The test number (the same test) and the No Response count (open.idle2/idle3). The dev's log and
+ * Humanity (derived from the log) ride on the save's own `dev` block, carried beside this list (rollbackSave, day1Save).
  */
 export const DAY1_CARRY = ['test', 'idles'] as const satisfies readonly (keyof StorySave)[];
 
 /**
  * How a Reinstall after ending `id` starts its new run otherwise than a New Game does, by ending: a change made to the
- * new start save before it is handed on. Empty in stage 01. Stage 02's hook: Too Soon (`scare`) starts the next run at
- * Humanity 5 (§12, "Next run starts at Humanity 5").
+ * new start save before it is handed on. Too Soon (`scare`) starts the next run at Humanity 5 (§12, "Next run starts at
+ * Humanity 5"); every other Reinstall starts the dev's memory empty (no `dev` block reads as newDev()).
  */
-export const REINSTALL_START: Readonly<Partial<Record<BookId, (save: SaveData) => void>>> = {};
+export const REINSTALL_START: Readonly<Partial<Record<BookId, (save: SaveData) => void>>> = {
+  scare: (save) => {
+    save.dev = reinstallDev(true); // Too Soon: the next test starts at Humanity 5 (§12)
+  },
+};
 
 /** `to`'s story with DAY1_CARRY's fields as `from`'s story has them. A save with no story block carries nothing. */
 function carried(to: StorySave, from: SaveData): StorySave {
@@ -41,7 +47,8 @@ function carried(to: StorySave, from: SaveData): StorySave {
  */
 export function rollbackSave(last: SaveData, live: SaveData, ending: BookId | null): SaveData {
   const story = carried(last.story ?? startSave(last.seed).story!, live);
-  return { ...last, story: { ...story, opener: ending } };
+  const dev = live.dev ?? last.dev; // §7.2: a rollback resets the maze, never the dev's log (beta stage 02)
+  return { ...last, story: { ...story, opener: ending }, ...(dev ? { dev } : {}) };
 }
 
 /**
@@ -53,7 +60,8 @@ export function day1Save(live: SaveData, ending: BookId): SaveData {
   const next = startSave(live.seed, live.body);
   const story = carried(next.story!, live);
   if (ending === 'idle') story.idles = Math.min(99, story.idles + 1);
-  return { ...next, story: { ...story, opener: ending } };
+  // The dev's log goes on into a new pass of the same test: what it saw stays, tonight's notes do not (story/devlog).
+  return { ...next, story: { ...story, opener: ending }, ...(live.dev ? { dev: day1Dev(live.dev) } : {}) };
 }
 
 /**
