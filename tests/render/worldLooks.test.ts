@@ -64,6 +64,7 @@ describe('the world as it looks (render/worldLooks)', () => {
     expect(seen.size).toBeGreaterThan(1);
     v.update({ ...s, pink: { sides: [side], on: false } }, 5);
     expect(mat.opacity).toBe(0);
+    expect(v.made).toHaveLength(0); // off, nothing is made for it
     v.dispose();
   });
 

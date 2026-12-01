@@ -194,7 +194,8 @@ export class WorldLooksView {
     // The pink stretch: a pink skin a hair over each of its walls, flickering while it is on.
     this.pinkOn = s.pink.on;
     const grow = new THREE.Matrix4().makeScale(1.002, 1.002, 1.08);
-    this.instances(this.maze.walls.geo, this.pinkMat, refs([], s.pink.sides).map((r) => r.matrix.clone().multiply(grow)), 'worldPink');
+    // Made only while it shows: a run that never sees it compiles nothing for it.
+    if (s.pink.on) this.instances(this.maze.walls.geo, this.pinkMat, refs([], s.pink.sides).map((r) => r.matrix.clone().multiply(grow)), 'worldPink');
 
     this.plates(s.plates);
   }

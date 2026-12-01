@@ -12,6 +12,7 @@ import { landmarkSpot, type ExitPlacement } from '../core/placements';
 import { vaultWarningAt, wallsAt } from '../core/timeline';
 import { TRUCK_HOME, doorSpot, truckPoint } from '../core/truck';
 import type { Game } from '../game/Game';
+import { WORLD_VIEWS, worldViews, type WorldView } from './worldShots';
 import type { ChaseRig } from '../game/chase';
 import type { Interaction } from '../game/interact';
 import { guideFor, type Guide, type GuideSource } from '../game/guide';
@@ -108,7 +109,8 @@ export type ShotName =
   | (typeof TRACK_VIEWS)[number]
   | (typeof WIND_VIEWS)[number]
   | (typeof SIGHT_VIEWS)[number]
-  | (typeof BEYOND_VIEWS)[number];
+  | (typeof BEYOND_VIEWS)[number]
+  | WorldView;
 
 /**
  * The night as it plays, measured against today's renderer (Task 8, R8-1): a page's glow on a dark wall from 5 m and
@@ -648,8 +650,12 @@ export function shotsWanted(search: string): ShotName[] | null {
   const only = new URLSearchParams(search).get('only');
   if (only === null) return [...SHOTS];
   const names = only.split(',').map((s) => s.trim());
-  if (names.some((n) => !SHOTS.some((s) => s === n))) return null;
-  return SHOTS.filter((s) => names.includes(s) || names.some((n) => FOLLOWS[n as ShotName] === s));
+  const onAsk: readonly string[] = WORLD_VIEWS; // shot only when named (beta stage 08's world: dev/worldShots)
+  if (names.some((n) => !SHOTS.some((s) => s === n) && !onAsk.includes(n))) return null;
+  return [
+    ...SHOTS.filter((s) => names.includes(s) || names.some((n) => FOLLOWS[n as ShotName] === s)),
+    ...WORLD_VIEWS.filter((n) => names.includes(n)),
+  ];
 }
 
 /** Whether the page asked to draw bare (?bare=1, R3-11): the preset's route, but no finishing pass on it. */
@@ -3647,6 +3653,7 @@ function views(): Record<ShotName, View> {
     trackName(where, tp), heldAt(tp, where === 'corridor' ? (t) => withoutPieces(corridor(t)) : base),
   ]))) as Record<(typeof TRACK_VIEWS)[number], View>;
   return {
+    ...worldViews(), // beta stage 08's world views, shot only when named
     // The crowd at the cookhouse's eating arc, the cookhouse behind them.
     'base-breakfast': async (game) => {
       await jump(game, BREAKFAST);

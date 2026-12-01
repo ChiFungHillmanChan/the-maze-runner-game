@@ -2401,3 +2401,12 @@ describe('the third-person views (?view=third): your body on screen, shot only w
     for (let i = 1; i < order.length; i++) expect(orbit.indexOf(order[i]), order[i]).toBeGreaterThan(orbit.indexOf(order[i - 1]));
   });
 });
+
+describe("the world's views (beta stage 08: dev/worldShots)", () => {
+  test('shot only when named: never in the default run, after the named SHOTS views', async () => {
+    const { WORLD_VIEWS } = await import('../../src/dev/worldShots');
+    expect(SHOTS.some((s) => (WORLD_VIEWS as readonly string[]).includes(s))).toBe(false);
+    expect(shotsWanted('?shots=1&only=world-todo,exit-day,world-hole')).toEqual(['exit-day', 'world-hole', 'world-todo']);
+    expect(shotsWanted('?shots=1&only=world-nope')).toBeNull();
+  });
+});
