@@ -619,6 +619,25 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | deleted.name | `□` for each letter of a deleted name, wherever the name is shown (blank squares; added by tools) |
 | sign.cut | `/assets/characters/_cut/` |
 | bed.plate | `NPC_{nn}` · `Removed: day {d}` (or `Removed: before v0.3` for the first nine and NPC_10) |
+| lift.axe | `Take the axe` · verb `Take` (added by lift) |
+| lift.glass | `Break the glass` · verb `Break` (added by lift) |
+| lift.fireaxe | `Take the fire axe` · verb `Take` (added by lift) |
+| lift.case | `Break glass in case of fire` (the label on the kitchen's case; added by lift) |
+| lift.chain | `Cut the chain` · verb `Cut` (added by lift) |
+| lift.chained | "The lift is chained shut." (toast; added by lift) |
+| lift.thick | "The axe bounces off. The chain is too thick." (toast; added by lift) |
+| lift.down | `Press ↓` · verb `↓` (added by lift) |
+| lift.up | `Press ↑` · verb `↑` (added by lift) |
+| lift.nobutton | "There's no button." (toast; added by lift) |
+| lift.shaft | `Climb the shaft` · verb `Climb` (added by lift) |
+| lift.lid | "There's a lid on the shaft." (toast; added by lift) |
+| lift.fell | `Fell the tree` · verb `Chop` (added by lift) |
+| lift.logs | "Two logs, for the stores." (toast; added by lift) |
+| lift.sleep | `Lie down in the bed` · verb `Sleep` (added by lift) |
+| lift.terminal | `Use the terminal` · verb `Use` (added by lift) |
+| lift.console | `Use the console` · verb `Use` (added by lift) |
+| lift.print | `[ PRINT ]` (the terminal's button) (added by lift) |
+| hud.axe | `Bram's axe` · `Fire axe` (the axe held, on the HUD's items line; added by lift) |
 | exit.todo | `// TODO` |
 | climb.wall | `Climb the wall` · verb `Climb` (added by climb) |
 | climb.stack | `Climb the stack` · verb `Climb` (added by climb) |

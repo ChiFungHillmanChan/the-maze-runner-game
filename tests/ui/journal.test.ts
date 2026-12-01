@@ -7,6 +7,7 @@ import { createWorld, type World } from '../../src/core/world';
 import type { PlayerState } from '../../src/game/player';
 import { EMPTY_TAB, type MissionCard, type MissionsTabView } from '../../src/story/missionBoard';
 import { logHtml } from '../../src/ui/logTab';
+import { S14, pageSeven } from '../../src/story/script/s14';
 import { Journal, TAB_NAMES, TABS, lockedTabs, tabCounts, type JournalStory, type JournalTab } from '../../src/ui/journal';
 import { heldLine, type PeopleRow } from '../../src/ui/peopleTab';
 import { ENDING_IDS } from '../../src/story/ids';
@@ -201,6 +202,22 @@ test('with no pages held, the Pages tab says you wrote them on the road in (stag
   journal.open('pages');
   render(journal, [], []);
   expect(root.find('journal-pages').find('journal-empty').textContent).toBe('No pages yet. You wrote them on the road in, and left them behind you.');
+});
+
+test("beta stage 07: each held page carries the build's words (S14); page 7 is the terminal's, with the dev's footer", () => {
+  const { root, journal } = fakeDoc(false);
+  journal.open('pages');
+  render(journal, [0, 3], []);
+  const pane = root.find('journal-pages');
+  expect(pane.all('journal-page-script-title').map((e) => e.textContent)).toEqual([`"${S14[0].title}"`, `"${S14[3].title}"`]);
+  expect(pane.all('journal-page-script').map((e) => e.textContent)).toEqual([S14[0].text, S14[3].text]);
+  expect(pane.all('journal-page-seven')).toEqual([]);
+  journal.setPageSeven(pageSeven('Ada', 'Grew up here.'));
+  render(journal, [], []);
+  const seven = root.find('journal-pages').find('journal-page-seven');
+  expect(seven.all('journal-page-script').map((e) => e.textContent)).toEqual(['Name: Ada', 'Background: Grew up here.']);
+  expect(seven.find('journal-page-footer').textContent).toBe('(not mine)');
+  expect(root.find('journal-pages').all('journal-empty')).toEqual([]); // page 7 alone is a page held
 });
 
 test('the Endings tab draws the book setEndings last gave, and counts it', () => {

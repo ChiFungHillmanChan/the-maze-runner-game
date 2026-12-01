@@ -28,6 +28,7 @@ const full = (): StorySave => ({
   world: { sealed: [12], doors: ['e40', 'b400N'], tool: true, raid: { day: 4, said: true } },
   tool: { v: 1, taken: true, shots: 17, deleted: [{ who: 'you', day: 2 }, { who: 'ivo', day: 4 }], locked: 5 },
   grey: { seen: ['rally', 'untitled'], sat: true },
+  lift: { v: 1, chain: 'none', thickCut: true, glassBroken: false, axes: ['bram', 'cass'], background: 'A line.', door: true },
 });
 
 describe('readStory', () => {

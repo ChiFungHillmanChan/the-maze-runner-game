@@ -4,6 +4,8 @@ import { newDeep } from '../deep';
 import { makeAct1Beats } from './act1';
 import { makeBoxBeats } from './box';
 import { burrowBeat } from './burrow';
+import { liftBeat } from './lift';
+import { newLiftRun, type LiftRun } from '../lift';
 import { climbBeat } from './climb';
 import { deadlineBeat } from './deadline';
 import { makeFeatBeats } from './feats';
@@ -25,23 +27,27 @@ import { makeWhisperBeats } from './whisper';
 import { worldBeat } from './world';
 
 /**
- * Every beat of the story, in the order they are stepped; the feats come last, to see what every other beat did. The
+ * Every beat of the story, in the order they are stepped (`lift`, the lift's session state, is Game's to read); the feats come last, to see what every other beat did. The
  * deep's beats (stage 10) share one DeepState. The old line's beats are retired (beta stage 01): the stolen-gun line,
  * the false name, the dusk count and its twenty-first, the council, the exit night, giving it back, the sap and Rest,
  * and the old opening (Found, Rook's talk, the tour: beats/opening, kept for the dev bench). The beta's opening steps
  * first. The night-7 deadline (Release) is the default ending: a later stage's own night-7 ending goes ahead of it in
  * this list, and in one step the first ending cued wins (Game's mayBegin).
  */
-export function makeBeats(): Beat[] {
+export function makeBeats(lift: LiftRun = newLiftRun()): Beat[] {
   const deep = newDeep();
   return [
     openBeat(), gunBoxBeat(), leavingBeat(), bellBeat(),
     ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(),
-    ...makeWhisperBeats(), ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), deadlineBeat(),
+    ...makeWhisperBeats(), ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(),
+    // Beta stage 07: the lift, then `_cut/` (the run's LiftRun shared, which Game reads), ahead of the deadline: Recycle
+    // Bin at night 7's 21:00 wins over Release.
+    liftBeat(lift), burrowBeat(deep, lift),
+    deadlineBeat(),
     huskNamesBeat(), // beta stage 06: where the Husks' names are learned
-    worldBeat(), // beta stage 08: shortcuts, the wall notes, the door tool, the sealed zone's ways in
+    worldBeat({ written: (c) => c.story.lift.door }), // beta stage 08: shortcuts, the wall notes, the door tool, the sealed zone's ways in; 07's Write door
     memoriesBeat(), oldCampBeat(), truckBeat(),
-    homeBeat(deep), burrowBeat(deep, () => null), climbBeat(),
+    homeBeat(deep), climbBeat(),
     ...makeFeatBeats(),
   ];
 }

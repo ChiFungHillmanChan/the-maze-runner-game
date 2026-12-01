@@ -99,7 +99,11 @@ export type StoryUseKind =
   // Beta stage 08: the door tool taken in vault 2 and used on a wall, and the `// TODO` cell's Write door walked out of.
   | 'toolTake' | 'doorMake' | 'writeOut'
   // Beta stage 09: Sit beside a protagonist in the grey zone (game/grey answers it, before the story's own).
-  | 'greySit';
+  | 'greySit'
+  // Beta stage 07: the axes, the fire case's glass, the chain, the lift's ↓ and ↑, a tree felled, the shaft climbed, a bed
+  // in `_cut/` slept in and Ewan's bedpost read, the terminal and the console.
+  | 'axeTake' | 'glassBreak' | 'fireAxeTake' | 'chainCut' | 'liftDown' | 'liftUp' | 'treeFell' | 'shaftClimb' | 'bedSleep'
+  | 'bedPost' | 'terminal' | 'console';
 
 export type StoryInput =
   | { kind: 'sceneDone'; id: SceneId; skipped: boolean }
@@ -116,7 +120,11 @@ export type StoryInput =
   /** A shot at the exit (stage 6): the left button under pointer lock, or the touch Fire button, along the look. */
   | { kind: 'fire'; yaw: number; pitch: number }
   /** The box's keypad closed (stage 7): the five letters keyed, or null when the player stepped away. */
-  | { kind: 'keyed'; code: string | null };
+  | { kind: 'keyed'; code: string | null }
+  /** The script terminal wrote a character (beta stage 07): the name and the line, as story/terminal took them. */
+  | { kind: 'typed'; name: string; line: string }
+  /** The console's Take over pressed (beta stage 07). */
+  | { kind: 'takeOver' };
 
 /** Something the player can do here: where, from how far, what it says and which wins when two are in reach. */
 export interface StoryUse {
@@ -199,6 +207,11 @@ export type StoryCue =
   | { kind: 'oob' }
   /** A Husk's name learned at `source` (beta stage 06): the run's flag, the names book and its toast (HuskSystem.learn). */
   | { kind: 'learn'; source: NameSource }
+  /** Beta stage 07: the script terminal and the console open (the story system's own, as the keypad is). */
+  | { kind: 'terminal' }
+  | { kind: 'console' }
+  /** Beta stage 07: someone back from `_cut/` takes a roster slot, or waits for one (CastSystem.arrive). */
+  | { kind: 'arrive'; id: NpcId }
   | { kind: 'board' }; // open Phase 3's Chart House board
 
 /** Where a beat puts someone while it runs. */

@@ -10,6 +10,7 @@ import { newRunner } from '../../src/people/runner';
 import { livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
 import type { Beat, StoryCtx, StoryCue, StoryInput, StoryUseKind } from '../../src/story/beat';
 import { OPEN_DAY, PUSH_SECONDS, worldBeat, type WorldBeatOpts } from '../../src/story/beats/world';
+import { makeBeats } from '../../src/story/beats/index';
 import { newDev } from '../../src/story/devlog';
 import { learnedFlag } from '../../src/story/huskNames';
 import { RIGHT_ROOT, rootWalls } from '../../src/story/rootWalls';
@@ -204,6 +205,20 @@ describe('the sealed zone', () => {
     expect(usesOf(r, 'writeOut')).toEqual([expect.objectContaining({ prompt: S18W['world.write.out'] })]);
     expect(r.step(use('writeOut'))).toEqual([{ kind: 'ending', id: 'write' }]);
   });
+});
+
+test("the run's world beat (makeBeats) reads Write Yourself's door off the save's lift block (stage 07's flag)", () => {
+  const r = rig(), beat = makeBeats().find((b) => b.id === 'world')!;
+  const todo = worldSpots(world).todo;
+  r.at(todo.at.x, todo.at.z);
+  const write = (): StoryCue[] => {
+    const out: StoryCue[] = [];
+    beat.step(r.c, use('writeOut'), out);
+    return out;
+  };
+  expect(write()).toEqual([]);
+  r.story.lift.door = true;
+  expect(write()).toEqual([{ kind: 'ending', id: 'write' }]);
 });
 
 describe('the raid', () => {

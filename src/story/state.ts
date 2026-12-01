@@ -8,6 +8,7 @@ import { copyClimb, copyClimbKept, newClimb, newClimbKept, readClimb, readClimbK
 import { copyGrey, newGrey, readGrey, type GreySave } from './greySave';
 import { copyHuskRun, newHuskRun, readHuskRun, type HuskRun } from './huskRun';
 import { copyTool, newTool, readTool, type ToolSave } from './deleteTool';
+import { copyLift, newLift, readLift, type LiftSave } from './lift';
 import { cleanName } from './names';
 import { copyWorldSave, newWorldSave, readWorldSave, type WorldSave } from './worldSave';
 
@@ -59,6 +60,8 @@ export interface StorySave {
   tool: ToolSave;
   /** The grey zone's (beta stage 09, story/greySave): the worlds you walked into out there, and whether you sat with one. */
   grey: GreySave;
+  /** The lift's (beta stage 07, story/lift): the chain, the glass, the axes taken, the terminal's line, Write Yourself's door. */
+  lift: LiftSave;
 }
 
 export function newStory(): StorySave {
@@ -67,6 +70,7 @@ export function newStory(): StorySave {
     outRow: 0, tube: null, test: 0, idles: 0, opener: null, climb: newClimb(), climbKept: newClimbKept(), husks: newHuskRun(),
     world: newWorldSave(), tool: newTool(),
     grey: newGrey(),
+    lift: newLift(),
   };
 }
 
@@ -157,6 +161,7 @@ export function readStory(raw: unknown): StorySave {
   out.world = readWorldSave(raw.world);
   out.tool = readTool(raw.tool);
   out.grey = readGrey(raw.grey);
+  out.lift = readLift(raw.lift);
   return out;
 }
 
@@ -182,6 +187,7 @@ export function copyStory(s: StorySave): StorySave {
     world: copyWorldSave(s.world),
     tool: copyTool(s.tool),
     grey: copyGrey(s.grey),
+    lift: copyLift(s.lift),
   };
 }
 

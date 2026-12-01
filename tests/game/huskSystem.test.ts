@@ -158,6 +158,40 @@ describe('calling a name (§7.6, §17.8)', () => {
     expect(r.logEvent).toHaveBeenCalledWith('callright', 'ivo');
   });
 
+  test("beta stage 07: the bedside in `_cut/` (no night's Husk near): the ring opens on the sleeper, and the call goes to the lift's hook", () => {
+    const r = huskRig();
+    const player = newPlayer(OUT);
+    let bed: { husk: number; owner: 'ivo' | 'cass' } | null = { husk: 0, owner: 'ivo' };
+    const calls: [number, string, boolean][] = [];
+    r.sys.bedside = () => bed;
+    r.sys.onBedCall = (husk, owner, right) => void calls.push([husk, owner, right]);
+    r.sys.learn('ivo.tube');
+    const call = (): void => {
+      r.sys.step(frame(player));
+      r.sys.step(frame(player, { callHeld: true }));
+      expect(r.sys.ringOpen).toBe(true);
+      const look = frame(player, { callHeld: true, lookDX: 0, lookDY: -60 }).input;
+      r.sys.steal(look);
+      r.sys.step(frame(player, { callHeld: true }));
+      r.sys.step(frame(player)); // let go, on the first name: Ivo
+    };
+    call();
+    expect(calls).toEqual([[0, 'ivo', true]]);
+    expect(r.logEvent).toHaveBeenCalledWith('callright', 'ivo');
+    bed = { husk: 1, owner: 'cass' };
+    call();
+    expect(calls[1]).toEqual([1, 'cass', false]);
+    expect(r.logEvent).toHaveBeenCalledWith('callwrong', 'cass');
+    // Stood up (no sleeper at your side any more) with the ring open: it closes, and nobody is called.
+    r.sys.step(frame(player));
+    r.sys.step(frame(player, { callHeld: true }));
+    bed = null;
+    r.sys.step(frame(player, { callHeld: true }));
+    expect(r.sys.ringOpen).toBe(false);
+    r.sys.step(frame(player));
+    expect(calls).toHaveLength(2);
+  });
+
   test('a release in the dead middle calls nobody; with no names known, the ring never opens', () => {
     const r = nightRig();
     r.sys.step(frame(r.player, { callHeld: true }));

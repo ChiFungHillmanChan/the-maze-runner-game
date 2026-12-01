@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { S14 } from '../../src/story/script/s14';
 import { Blackout, PageOverlay } from '../../src/ui/overlays';
 
 const veil = () => {
@@ -231,4 +232,11 @@ test('a page reads as your own: its second line says it is in your hand (stage 6
   const sheet = ((root.kids[0] as Node).kids[0]) as Node;
   const code = (sheet.kids as Node[]).find((k) => k.className === 'page-code')!;
   expect(code.textContent).toBe('In your own hand. Glyph 4 of 6 for the way out.');
+  expect((sheet.kids as Node[]).some((k) => k.className === 'page-script')).toBe(false);
+  // Beta stage 07: the build's words on the page (S14), under its number.
+  overlay.open(4, 3, 'A hint.', 'E or move to put it away', S14[3]);
+  const sheet2 = ((root.kids[0] as Node).kids[0]) as Node;
+  const kids = sheet2.kids as Node[];
+  expect(kids.map((k) => k.className).slice(0, 3)).toEqual(['page-title', 'page-script-title', 'page-script']);
+  expect([kids[1].textContent, kids[2].textContent]).toEqual([`"${S14[3].title}"`, S14[3].text]);
 });

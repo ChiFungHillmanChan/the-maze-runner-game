@@ -29,6 +29,7 @@ import { penRefusal, type SketchArgs } from '../ui/mapSketch';
 import { MiniMap, miniMapShown } from '../ui/miniMap';
 import { DutyBoardPanel } from '../ui/dutyBoard';
 import type { BoardTab, DutyBoardView } from '../story/dutyBoard';
+import { S14 } from '../story/script/s14';
 import { Blackout, Fade, PageOverlay, pageCloseHint } from '../ui/overlays';
 import { peopleRows, type PeopleRow } from '../ui/peopleTab';
 import { TaskHud } from '../ui/taskHud';
@@ -627,7 +628,7 @@ export class GameUi {
   /** Shows a page just taken, with its glyph and hint. */
   openPage(page: number): void {
     const { world } = this.r;
-    this.pageOverlay.open(page, world.code[page - 1], world.pages[page - 1].hint, pageCloseHint(this.touch));
+    this.pageOverlay.open(page, world.code[page - 1], world.pages[page - 1].hint, pageCloseHint(this.touch), S14[page - 1]); // beta 07: the script's words
     this.pageMoveLatch = true;
   }
 

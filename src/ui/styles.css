@@ -11,6 +11,7 @@
 @import './styles/tokens-voice.css';
 @import './styles/tokens-husks.css';
 @import './styles/tokens-tools.css';
+@import './styles/tokens-lift.css';
 @import './styles/fonts.css';
 @import './styles/00-hidden.css';
 @import './styles/01-base.css';
@@ -34,3 +35,4 @@
 @import './styles/17-voice.css';
 @import './styles/20-husks.css';
 @import './styles/21-tool.css';
+@import './styles/22-lift.css';

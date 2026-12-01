@@ -53,6 +53,11 @@ import { rootBreakables } from '../story/rootWalls';
 import type { SceneFrame } from '../story/scene';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { BoxKeypad } from '../ui/boxKeypad';
+import { CutPlate } from '../ui/cutPlate';
+import { DevConsole } from '../ui/devConsole';
+import { ScriptTerminal } from '../ui/scriptTerminal';
+import { makeBeats } from '../story/beats/index';
+import { LiftSystem } from './liftSystem';
 import { boardLines } from '../ui/chartBoard';
 import { debugRequested } from '../ui/controls';
 import { DevCaption } from '../ui/devCaption';
@@ -343,6 +348,8 @@ export class Game {
   readonly voice: DevVoice;
   /** The run's Husks (beta stage 06): names learned, calling, catches, the raid. Later stages' hooks: Game.husks.learn and the rest. */
   readonly husks: HuskSystem;
+  /** The lift (beta stage 07, game/liftSystem): its run shared with the beats, the terminal and console, the car's door. */
+  readonly lift: LiftSystem;
   /** Everyone in the base, walking their routines (people/sim), drawn as figures (render/people). */
   readonly peopleSystem: PeopleSystem;
   /** The duty board, the fields' work and its tactile tasks, and the beds as they grow (game/duties). */
@@ -724,6 +731,26 @@ export class Game {
         look: new GreyView(this.view.scene),
       });
       this.systems.push(this.grey);
+      // Beta stage 07: the lift, before the story that shares its run (makeBeats) and opens its panels.
+      const release = (): void => {
+        this.input.releaseAll();
+        this.ui.touchSource.release();
+      };
+      this.lift = new LiftSystem({
+        story: this.story, run: this.run, timePoint: () => this.clock.timePoint(), dev: () => this.betaLog.dev, log: this.betaLog, ring: this.husks,
+        terminal: () => new ScriptTerminal(this.opts.uiRoot), console: () => new DevConsole(this.opts.uiRoot),
+        release: () => {
+          release();
+          this.control.freeLock();
+        },
+        relock: () => {
+          release();
+          this.control.requestLock();
+        },
+        plate: this.ui.root.ownerDocument ? new CutPlate(this.ui.root) : null, pageSeven: this.ui.journal, // none on a test's stand-in root
+        readingPages: () => this.ui.journal.isOpen && this.ui.journal.tab === 'pages', learn: (source) => void this.husks.learn(source),
+      });
+      this.systems.push(this.lift);
       // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.
       this.storySystem = new StorySystem({
         seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
@@ -761,11 +788,13 @@ export class Game {
           void this.ui.blackout.start(0, () => {}, CLIMB_UI.oob);
         },
         learn: (source) => void this.husks.learn(source), // beta stage 06: a Husk's name learned
-      }, this.story);
+        lift: this.lift, arrive: (id) => void this.cast.arrive(id), // beta stage 07: the terminal, the console, one restored
+      }, this.story, makeBeats(this.lift.run));
       // Beta stage 08: the world's edits (holes, doors, seals, the pink stretch) on the run before the story reads its walls.
       this.worldSys = new WorldSystem({
         world: this.world, seed: this.seed, run: this.run, story: this.story, dev: () => this.betaLog.dev, log: this.betaLog, player: this.player,
         setWalls: (tp) => this.night.setWalls(wallsAt(this.world, tp, this.run)), raid: () => this.husks.raid(),
+        written: () => this.story.lift.door, // beta 07 → 08: Write Yourself's door in the `// TODO` cell
         enterGrey: (how, cell, dir) => this.grey.enterGrey(fromOpening(cell, dir, how)), // beta 08 → 09: out through the outer wall
         view: { looks: new WorldLooksView(this.maze, this.view.scene), timePoint: () => this.clock.timePoint(), seconds: () => this.viewSeconds },
       });
@@ -818,6 +847,7 @@ export class Game {
         audio: this.audio, notify, journalOpen,
         roots: rootBreakables(this.world), // stage 6: the root walls by the sealed zone, set alight only by the story
         onBroken: (piece, by) => this.betaLog.broken(piece, by),
+        axe: () => this.lift.axe(), // beta stage 07: the player's axe, unseen
       });
       this.systems.push(this.breaks);
       // The Missions tab's pins go to the story block; the duty board's Close button takes the mouse back
@@ -1139,7 +1169,7 @@ export class Game {
     const night = this.night;
     // Walls are posed for the new time first, so one that closed over the player pushes them out this step. Below
     // (stage 10) the walls are the burrow's own, which never move.
-    const boxes = grey ? this.grey.boxes : stepBoxes(below, liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits, this.loadWindow.broken));
+    const boxes = grey ? this.grey.boxes : stepBoxes(below, this.lift.boxes(liveBoxSource(this.world, tp, this.doors.corePose(), this.held, this.run.edits, this.loadWindow.broken))); // beta 07: the car's open door
     const hidden = night.hiddenIn >= 0;
     // ---- stage 9: the seat ----
     // The gun wins over the seat, so nobody is ever seated and armed at once: while the story holds the gun up (stage

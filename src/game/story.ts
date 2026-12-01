@@ -466,6 +466,10 @@ export class StorySystem implements RunSystem {
         this.openKeypad();
         continue;
       }
+      if (cue.kind === 'terminal' || cue.kind === 'console') {
+        this.p.lift?.open(cue.kind, (i) => this.queue(i)); // beta stage 07: answered as `typed` or `takeOver`
+        continue;
+      }
       const next = cues[i + 1];
       if (cue.kind === 'page' && next?.kind === 'toast') {
         this.p.takePage(cue.page, next.text);

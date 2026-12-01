@@ -45,7 +45,8 @@ import type { Interaction } from '../../src/game/interact';
 import { BARRED, CLOSING_OUT, JAMMED } from '../../src/game/truck';
 import { BELOW_LIGHT } from '../../src/game/below';
 import { afterMovie } from '../../src/game/endingMovies';
-import { CLIMB_UP, GO_DOWN_ROOTS, OIL_OUT, SHOOT_HEART, burrowBeat } from '../../src/story/beats/burrow';
+import { CLIMB_UP, OIL_OUT, burrowBeat } from '../../src/story/beats/burrow';
+import { newLiftRun } from '../../src/story/lift';
 import { CLIMB, CLIMB_DOWN, GRIP, KIT_SLIP, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
 import { FOOT, ROUTE, TOP, kitRoute, kitWatch, lookAt, perchOf } from '../../src/story/climbRoute';
 import { OIL_SECONDS, burrowStart, heartSpot, isBelow, mouthAt, upSpot } from '../../src/story/burrow';
@@ -248,6 +249,11 @@ const fakes = vi.hoisted(() => {
         this.books.push(book);
       },
       setLog(): void {},
+      /** Page 7's lines as the lift (beta stage 07) last gave them. */
+      pageSeven: null as readonly string[] | null,
+      setPageSeven(lines: readonly string[] | null): void {
+        this.pageSeven = lines;
+      },
     };
     readonly taskHud = { show() {} };
     /** The name tags: each frame's call, whether it hid them. */
@@ -928,8 +934,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the world's edits (beta stage 08), the grey zone (beta stage 09), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck
-    expect(own).toHaveLength(18);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the world's edits (beta stage 08), the grey zone (beta stage 09), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck
+    expect(own).toHaveLength(19);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -4284,28 +4290,24 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
   });
 });
 
-describe('stage 10, Task 9: the player walks the burrow below', () => {
+describe('stage 10, Task 9 (beta stage 07: `_cut/`): the player walks the burrow below', () => {
   /**
-   * The burrow's beat alone (or `make`'s beats), on a run in play by day (100 s into `day`), with Pell's memory back, so
-   * the mouth is open. `down` goes down there with a Use, as a player does. The scene kit's
-   * camera is stood in for (filmed): the truck's chase view and any scene need it.
+   * The burrow's beat alone (or `make`'s beats), on a run in play by day (100 s into `day`). `down` puts the player at
+   * the lift's bottom, as the lift's ride does (its ride is beats/lift's own test), and steps until the beat has them
+   * below. The scene kit's camera is stood in for (filmed): the truck's chase view and any scene need it.
    */
-  const burrowRig = (make: () => unknown[] = () => [burrowBeat(newDeep(), () => null)], save?: SaveData, day = 3) => {
+  const burrowRig = (make: () => unknown[] = () => [burrowBeat(newDeep(), newLiftRun())], save?: SaveData, day = 3) => {
     fakes.story.make = make;
     const r = rig({ save }), g = r.game;
     filmed(r);
-    setFlag(g.people, mission(memoryId('pell')), 1);
     r.tick(0);
     g.clock.jumpTo({ day, phase: 'day', t: 100 });
     r.tick();
     const down = (): void => {
-      const mouth = mouthAt(g.world);
-      Object.assign(g.player, { x: mouth.x, z: mouth.z, yaw: mouth.yaw });
+      const start = burrowStart();
+      Object.assign(g.player, { x: start.x, z: start.z, yaw: start.yaw });
       r.tick(100);
-      expect(r.ui.use).toMatchObject({ kind: 'story', use: 'goDown', prompt: GO_DOWN_ROOTS.prompt });
-      r.input.next = { interact: true };
-      r.tick(100);
-      expect([g.player.x, g.player.z, g.player.yaw]).toEqual([burrowStart().x, burrowStart().z, burrowStart().yaw]);
+      expect([g.player.x, g.player.z, g.player.yaw]).toEqual([start.x, start.z, start.yaw]);
       r.tick(100);
       r.tick(100); // the beat's rules are on the run from the step after
     };
@@ -4321,8 +4323,10 @@ describe('stage 10, Task 9: the player walks the burrow below', () => {
   };
 
   test("the burrow's walls are the player's (Review Focus 4): the roots hold on every closed side of the first cell, the path north is open to its first corner, and it turns east there", () => {
-    const { g, down, walk } = burrowRig();
+    const { r, g, down, walk } = burrowRig();
     down();
+    g.clock.jumpTo(night(3, 10)); // by night `_cut/`'s beds are empty (beta stage 07): nothing on the path stirs
+    r.tick(100);
     const start = burrowStart(), edge = CONFIG.CELL / 2 - CONFIG.WALL_T / 2 - CONFIG.PLAYER.radius;
     walk(Math.PI, 15); // south, 6 m of walking: a wall of roots 2 m on
     expect(g.player.z).toBeGreaterThan(start.z + 1);
@@ -4346,20 +4350,19 @@ describe('stage 10, Task 9: the player walks the burrow below', () => {
     expect(isBelow(g.player.x, g.player.z)).toBe(true);
   });
 
-  test('below, none of the night\'s Husks above steps, the mini map is held (once, not afresh each frame) and the night is held; climbing back up gives all three back', () => {
+  test('below, none of the night\'s Husks above steps and the mini map is held (once, not afresh each frame), but time runs (beta §8.4); climbing back up gives both back', () => {
     const { r, g, b, down } = burrowRig();
     down();
     g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
     r.tick(100);
     expect(g.night.husks.length).toBeGreaterThan(0); // the night's Husks rise above, as on any night
     const step = vi.spyOn(g.night, 'step'), holds = r.ui.holds.length, written = r.writes();
+    const before = g.clock.timePoint().t;
     for (let i = 0; i < 30; i++) r.tick(100);
     expect(step).not.toHaveBeenCalled();
     expect([r.ui.mapHeld, r.ui.holds.length]).toEqual([true, holds]);
-    expect(g.storySystem.rules()).toMatchObject({ holdNight: true, sleep: false, lantern: true });
-    g.clock.jumpTo(night(3, CONFIG.FINAL.holdAt - 1));
-    for (let i = 0; i < 30; i++) r.tick(100);
-    expect(g.clock.timePoint()).toEqual(night(3, CONFIG.FINAL.holdAt)); // no dawn comes below
+    expect(g.storySystem.rules()).toMatchObject({ holdNight: false, sleep: false, lantern: true });
+    expect(g.clock.timePoint().t).toBeGreaterThan(before); // the night goes on below: `_cut/` keeps the hours (Swap, Recycle Bin)
     expect([r.writes(), b.active, r.deaths]).toEqual([written, false, []]); // nothing saved, and nothing caught you
 
     // The way up, at the branch's end: back at the mouth, and the run is the night's again.
@@ -4462,7 +4465,7 @@ describe('stage 10, Task 9: the player walks the burrow below', () => {
     expect(g.truck.seated).toBe(false);
   });
 
-  test('the whole story and every system below: down at the mouth with the real beats, fifty steps by night with the stick held, and nothing throws, ends or is saved', () => {
+  test('the whole story and every system below: down at the lift\'s bottom with the real beats, fifty steps by night with the stick held, and nothing throws, ends or is saved', () => {
     // A run past its opening (a save of day 5, migrated: the opening's missions done), so none of its scenes plays.
     const old: SaveData = { ...startSave(5), cycle: 5 };
     delete old.story;
@@ -4475,7 +4478,7 @@ describe('stage 10, Task 9: the player walks the burrow below', () => {
     walk(Math.PI, 25);
     expect(isBelow(g.player.x, g.player.z)).toBe(true);
     expect([b.active, r.endings, r.deaths, r.writes()]).toEqual([false, [], [], written]);
-    expect(g.storySystem.rules()).toMatchObject({ holdNight: true, sleep: false });
+    expect(g.storySystem.rules()).toMatchObject({ holdNight: false, sleep: false });
     expect(r.ui.mapHeld).toBe(true);
   });
 });

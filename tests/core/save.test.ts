@@ -906,6 +906,7 @@ describe('the story block and the dusk save (Phase 4, C26)', () => {
     world: { sealed: [], doors: [], tool: false, raid: null },
     tool: { v: 1, taken: true, shots: 18, deleted: [{ who: 'kit', day: 3 }], locked: null },
     grey: { seen: ['jump', 'pal'], sat: false },
+    lift: { v: 1, chain: 'thick', thickCut: false, glassBroken: true, axes: ['bram'], background: 'Grew up here.', door: true },
   };
 
   test('a story block and a dusk resume round-trip through a slot, still v4', () => {

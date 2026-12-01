@@ -21,6 +21,7 @@ import { ENDING_IDS } from '../story/ids';
 import { isPinId, type PinId } from '../story/ids';
 import type { LogRow } from '../story/devLines';
 import { EMPTY_TAB, type MissionCard, type MissionsTabView } from '../story/missionBoard';
+import { S14 } from '../story/script/s14';
 import { S18V } from '../story/script/s18v';
 import { bookRows, endingsHtml } from './endingsTab';
 import { markableIds, missionsHtml, overheardHtml } from './missionsTab';
@@ -243,6 +244,8 @@ export class Journal {
   private args: JournalArgs | null = null;
   /** run.pages as last drawn into the pages and code tabs. */
   private pagesKey = '';
+  /** Page 7's lines (beta stage 07: the terminal's, setPageSeven), or null before it is printed. */
+  private pageSeven: readonly string[] | null = null;
   /** The People tab's rows as last drawn. */
   private peopleKey = '';
   /** The Missions tab's view as last drawn, with its mark; and that view, with the pane size, as last fitted. */
@@ -466,6 +469,13 @@ export class Journal {
   setLog(rows: readonly LogRow[]): void {
     this.logRows = rows;
     if (this.tab === 'log') this.draw();
+  }
+
+  /** Page 7's three lines once the terminal printed it (beta stage 07: story/script/s14 pageSeven), or null; drawn at the next render. */
+  setPageSeven(lines: readonly string[] | null): void {
+    if ((lines?.join('\n') ?? null) === (this.pageSeven?.join('\n') ?? null)) return;
+    this.pageSeven = lines;
+    if (this.tab === 'pages') this.draw();
   }
 
   /** The browser's endings book: the Endings tab and its count show it at the next render, or at once if it is open. */
@@ -989,24 +999,39 @@ export class Journal {
 
   /** Pages and code change only when a page is taken or a fragment heard, so they are rebuilt only then. */
   private drawPages({ world, run, story }: JournalArgs): void {
-    const key = `${run.pages.join()}|${story.overheard.join('\n')}`;
+    const key = `${run.pages.join()}|${story.overheard.join('\n')}|${this.pageSeven?.join('\n') ?? ''}`;
     if (key === this.pagesKey) return;
     this.pagesKey = key;
     const doc = this.doc;
 
     const held = world.pages.filter((p) => run.pages[p.page - 1]);
     this.panes.pages.replaceChildren(
-      ...(held.length === 0 ? [div(doc, 'journal-empty', 'No pages yet. You wrote them on the road in, and left them behind you.')] : []),
+      ...(held.length === 0 && !this.pageSeven ? [div(doc, 'journal-empty', 'No pages yet. You wrote them on the road in, and left them behind you.')] : []),
       ...held.map((p) => {
         const card = div(doc, 'journal-page');
         const mark = div(doc, 'journal-page-glyph');
         mark.append(glyphCanvas(world.code[p.page - 1], 96)!);
         const text = div(doc, 'journal-page-text');
-        text.append(div(doc, 'journal-page-title', `Page ${p.page}`), div(doc, 'journal-page-hint', p.hint));
+        const script = S14[p.page - 1]; // beta stage 07: the build's words on it
+        text.append(
+          div(doc, 'journal-page-title', `Page ${p.page}`),
+          ...(script ? [div(doc, 'journal-page-script-title', `"${script.title}"`), div(doc, 'journal-page-script', script.text)] : []),
+          div(doc, 'journal-page-hint', p.hint),
+        );
         card.append(mark, text);
         return card;
       }),
     );
+    if (this.pageSeven) {
+      // Page 7 (beta stage 07): printed by the terminal, the typed words and the dev's footer. No glyph: it opens nothing.
+      const [name, line, footer] = this.pageSeven;
+      const card = div(doc, 'journal-page journal-page-seven');
+      const text = div(doc, 'journal-page-text');
+      text.append(div(doc, 'journal-page-title', 'Page 7'), div(doc, 'journal-page-script', name), div(doc, 'journal-page-script', line),
+        div(doc, 'journal-page-footer', footer));
+      card.append(text);
+      this.panes.pages.append(card);
+    }
     const heard = overheardHtml(story.overheard);
     if (heard) {
       const overheard = div(doc, 'journal-overheard');

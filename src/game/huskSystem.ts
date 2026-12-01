@@ -69,6 +69,12 @@ export class HuskSystem implements RunSystem {
   /** The ring: the Husk it calls, the names it offers, and the look's travel that picks. */
   private ringFor: number | null = null;
   private ringOwners: HuskOwner[] = [];
+  /** Stage 07: the ring is open on a sleeper at your bedside in `_cut/` (ringFor is its Husk), not on one of the night's. */
+  private atBed = false;
+  /** Stage 07 (game/liftSystem): the sleeper crouched beside in `_cut/` (story/lift LiftRun.bedside), or null; none above. */
+  bedside: (() => { husk: number; owner: HuskOwner } | null) | null = null;
+  /** Stage 07: a bedside call made, right or wrong, for `_cut/`'s beat to hear (LiftRun.calls). */
+  onBedCall: ((husk: number, owner: HuskOwner, right: boolean) => void) | null = null;
   private readonly pointer = { x: 0, y: 0 };
   private wasHeld = false;
   private noneUntil = -Infinity;
@@ -230,18 +236,22 @@ export class HuskSystem implements RunSystem {
     if (line) this.said.set(line.id, line);
     // The ring: open on the press, picked while held, called on the release.
     const held = !this.hidden && ((f.input.callHeld ?? false) || (this.callRing?.touchHeld ?? false));
-    if (held && !this.wasHeld) this.open(views, pl);
-    else if (held && this.ringFor !== null) {
+    const bed = this.bedside?.() ?? null;
+    if (held && !this.wasHeld) this.open(views, pl, bed);
+    else if (held && this.ringFor !== null && this.atBed) {
+      if (bed?.husk !== this.ringFor) this.close(); // stood up, or stepped away from the bed
+    } else if (held && this.ringFor !== null) {
       const h = views.find((v) => v.id === this.ringFor);
       if (!h || h.mode === 'called' || Math.hypot(h.x - pl.x, h.z - pl.z) > CALL_LOST) this.close();
     } else if (!held && this.ringFor !== null) this.release();
     this.wasHeld = held;
-    this.near = callTarget(views, pl.x, pl.z) !== null;
+    this.near = callTarget(views, pl.x, pl.z) !== null || bed !== null;
   }
 
-  private open(views: ReturnType<NightFlow['views']>, pl: PlayerState): void {
-    const id = callTarget(views, pl.x, pl.z);
+  private open(views: ReturnType<NightFlow['views']>, pl: PlayerState, bed: { husk: number } | null = null): void {
+    const id = callTarget(views, pl.x, pl.z) ?? bed?.husk ?? null;
     if (id === null) return;
+    this.atBed = bed !== null && id === bed.husk;
     const owners = this.ring();
     if (owners.length === 0) {
       this.noneUntil = this.now + NONE_SHOW;
@@ -258,14 +268,28 @@ export class HuskSystem implements RunSystem {
   }
 
   private release(): void {
-    const id = this.ringFor, pick = this.pick(), name = pick === null ? null : this.ringOwners[pick];
+    const id = this.ringFor, pick = this.pick(), name = pick === null ? null : this.ringOwners[pick], bed = this.atBed;
     this.close();
-    if (id !== null && name) this.callName(id, name);
+    if (id !== null && name && bed) this.callBed(id, name);
+    else if (id !== null && name) this.callName(id, name);
   }
 
   private close(): void {
     this.ringFor = null;
     this.ringOwners = [];
+    this.atBed = false;
+  }
+
+  /**
+   * Stage 07: sleeper `id` called by `name` at its bedside. Right, its plate types the name in and `_cut/`'s beat has it
+   * follow you; wrong, its plate flashes and the beat makes it a catch (it wakes). Logged as the night's calls are.
+   */
+  private callBed(id: number, name: HuskOwner): void {
+    const owner = this.ownerOf(id), right = owner === name;
+    if (right) this.named.add(id);
+    else this.flashUntil.set(id, this.now + FLASH_TIME);
+    this.p.log.logEvent(right ? 'callright' : 'callwrong', owner ?? `husk${id}`);
+    if (owner) this.onBedCall?.(id, owner, right);
   }
 
   // ---- the plates and the ring on screen ----

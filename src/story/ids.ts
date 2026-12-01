@@ -38,6 +38,8 @@ export const SCENE_IDS = [
   // The old twenty endings' movies (stage 10): retired with their endings, kept as films for the dev tools (story/oldMovies)
   'end1', 'end2', 'end3', 'end4', 'end5', 'end6', 'end7', 'end8', 'end9', 'end10', 'end11', 'end12', 'end13', 'end14', 'end15', 'end16', 'end17',
   'end18', 'end19', 'end20',
+  // Beta stage 07: a ride down and up the lift's shaft, and the shaft climbed.
+  'liftDown', 'liftUp', 'liftClimb',
   // The endings' scenes (beta stage 01: a placeholder card scene each, story/scenes/endingCards), BOOK_IDS' order
   'end.nowall', 'end.sunset', 'end.crash', 'end.write', 'end.swap', 'end.double', 'end.bin', 'end.out', 'end.stay', 'end.first',
   'end.white', 'end.ship', 'end.all', 'end.coop', 'end.strike', 'end.clear', 'end.idle', 'end.axed', 'end.scare', 'end.dc',
@@ -68,6 +70,9 @@ export const STORY_PROPS = [
   'route',
   // Beta stage 05: a stack of logs on a cell, and the dev's sunset bench on a wall top.
   'stack', 'bench',
+  // Beta stage 07: Bram's axe in its block, the fire case, the chain on the lift's door; `_cut/`'s beds, its sign, the
+  // terminal and the console, and a Husk woken calmly that follows you below.
+  'axe', 'fireCase', 'chain', 'bed', 'sign', 'terminal', 'console', 'follower',
 ] as const;
 export type StoryPropId = (typeof STORY_PROPS)[number];
 

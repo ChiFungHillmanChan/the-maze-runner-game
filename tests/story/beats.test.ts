@@ -74,7 +74,7 @@ test('the first non-null hud field wins, and cues, uses and props are gathered i
 });
 
 test('newStory is a blank story, and each call gives a fresh one', () => {
-  expect(newStory()).toEqual({ name: null, gateBlocks: 0, rescue: null, trap: null, core: null, items: { traps: 0, swings: 0 }, final: null, pin: null, outRow: 0, tube: null, test: 0, idles: 0, opener: null, climb: { up: null, stacks: [], carry: null, gloves: false }, climbKept: { stackCap: false, nowallPass: -1, bench: null }, husks: { extra: [], catches: {} }, world: { sealed: [], doors: [], tool: false, raid: null }, tool: { v: 1, taken: false, shots: 20, deleted: [], locked: null }, grey: { seen: [], sat: false } });
+  expect(newStory()).toEqual({ name: null, gateBlocks: 0, rescue: null, trap: null, core: null, items: { traps: 0, swings: 0 }, final: null, pin: null, outRow: 0, tube: null, test: 0, idles: 0, opener: null, climb: { up: null, stacks: [], carry: null, gloves: false }, climbKept: { stackCap: false, nowallPass: -1, bench: null }, husks: { extra: [], catches: {} }, world: { sealed: [], doors: [], tool: false, raid: null }, tool: { v: 1, taken: false, shots: 20, deleted: [], locked: null }, grey: { seen: [], sat: false }, lift: { v: 1, chain: 'thin', thickCut: false, glassBroken: false, axes: [], background: null, door: false } });
   const a = newStory();
   a.items.traps = 2;
   expect(newStory().items.traps).toBe(0);
@@ -112,9 +112,12 @@ test("stage 10: the lantern needs every beat's yes, and is free with none", () =
 
 test("stage 10: the deep's kept beats, each once, right before the feats, which step last (beta stage 01: sap, giving it back and Rest are retired)", () => {
   const ids = makeBeats().map((b) => b.id);
-  const deep = ['deep.home', 'deep.burrow', 'deep.climb'];
-  for (const id of deep) expect(ids.filter((x) => x === id), id).toHaveLength(1);
-  expect(ids.slice(-4)).toEqual([...deep, 'feats']);
+  const deep = ['deep.home', 'deep.climb'];
+  for (const id of [...deep, 'deep.burrow']) expect(ids.filter((x) => x === id), id).toHaveLength(1);
+  expect(ids.slice(-3)).toEqual([...deep, 'feats']);
+  // Beta stage 07: `_cut/` (the burrow's beat) steps right after the lift's, both ahead of the deadline, so Recycle Bin
+  // at night 7's 21:00 wins over Release.
+  expect(ids.slice(ids.indexOf('lift'), ids.indexOf('lift') + 3)).toEqual(['lift', 'deep.burrow', 'deadline']);
   for (const gone of ['gun.line', 'false.name', 'deep.sap', 'deep.giveback', 'deep.rest']) expect(ids, gone).not.toContain(gone);
 });
 

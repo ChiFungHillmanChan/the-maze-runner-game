@@ -44,8 +44,14 @@ describe('the deep props', () => {
       // Beta stage 05: the walls raised and Kit's thirteen marks up them, a stack of 1 to 50 logs, and the dev's bench.
       'route raised', ...Array.from({ length: 13 }, (_, i) => `route rnext${i + 1}`),
       ...Array.from({ length: 50 }, (_, i) => `stack n${i + 1}`), 'bench *',
+      // Beta stage 07 (render/liftProps): Bram's axe in its block, the fire-axe case, the chain, and `_cut/`'s things.
+      'axe block', 'fireCase whole.axe', 'fireCase broken.axe', 'fireCase whole.empty', 'fireCase broken.empty', 'chain thin', 'chain thick',
+      'bed made', 'bed shirt', 'sign *', 'terminal *', 'console *', 'follower *',
     ]);
-    expect(DEEP_TRIS).toEqual({ burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 400, stack: 600, bench: 120 });
+    expect(DEEP_TRIS).toEqual({
+      burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 400, stack: 600, bench: 120,
+      axe: 200, fireCase: 200, chain: 600, bed: 120, sign: 60, terminal: 120, console: 120, follower: 160,
+    });
   });
 
   test('the caps: every state of every prop is one geometry within its triangle cap', () => {

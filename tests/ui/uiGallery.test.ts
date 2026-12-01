@@ -424,10 +424,24 @@ test('the gallery has every screen of the plan, and touch-play only in touch mod
     'dev-caption', 'dev-opening', 'patch-slip',
     'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'journal-log', 'journal-endings', 'pen',
     'page', 'board', 'board-today', 'board-notes', 'board-roster', 'board-cut', 'board-message', 'board-question', 'exit', 'husk-plates', 'call-ring',
-    'tool-lowered', 'tool-raised', 'box-keypad', 'board-deleted', 'fade-caught', 'rotate',
+    'tool-lowered', 'tool-raised', 'box-keypad', 'board-deleted',
+    'hud-axe', 'cut-plate', 'terminal', 'terminal-page7', 'console', // beta stage 07
+    'fade-caught', 'rotate',
     'touch-play',
   ]);
   expect(GALLERY_SCREENS.find((s) => s.id === 'touch-play')?.touchOnly).toBe(true);
+});
+
+test('beta stage 07: the terminal refuses one of the ten, prints page 7 for a new name; the console offers Take over', () => {
+  const at = (id: string) => mount(GALLERY_SCREENS.find((x) => x.id === id)!, false);
+  expect(at('terminal').querySelector('.dev-out')?.textContent).toBe('Name already in use.');
+  const printed = at('terminal-page7');
+  expect(printed.querySelector('.dev-page7')?.hidden).toBe(false);
+  expect(printed.querySelector('.dev-page7-foot')?.textContent).toBe('(not mine)');
+  const con = at('console');
+  expect(con.querySelector('.dev-take')?.textContent).toBe('[ TAKE OVER ]');
+  expect(at('cut-plate').querySelector('.cut-plate-name')?.textContent).toBe('NPC_04');
+  expect(at('hud-axe').textContent).toContain("Bram's axe");
 });
 
 test('the gallery touches no save slot', () => {

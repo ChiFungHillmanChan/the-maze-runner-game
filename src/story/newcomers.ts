@@ -21,10 +21,12 @@ export interface Newcomer {
   gate: Dir;
   /** Their request, done once they have come and been met. */
   mission: MissionId;
+  /** Beta stage 07: they come up in the lift (§8.1: Tove on day 2), not out in the maze to be found at a gate. */
+  lift?: true;
 }
 
 export const NEWCOMERS: readonly Newcomer[] = [
-  { id: 'tove', after: 'rescue', finder: 'mara', gate: 'S', mission: 'meettove' }, // beta: day 2, found by Mara (Cass is cut before the test)
+  { id: 'tove', after: 'rescue', finder: 'mara', gate: 'S', mission: 'meettove', lift: true }, // beta: day 2, up in the lift (stage 07)
   { id: 'arlo', after: 'kill', finder: 'oren', gate: 'W', mission: 'meetarlo' },
 ];
 
@@ -49,8 +51,8 @@ export function foundToast(n: Newcomer): string {
   return `${npcDef(n.finder).name} found someone at the ${GATE_NAMES[n.gate]} at dawn. Go and meet them.`;
 }
 
-/** Whether `n` lies out in the maze now: not come yet, on the dusk or night before the day they are due. */
+/** Whether `n` lies out in the maze now (never one who comes up in the lift): not come yet, on the dusk or night before the day they are due. */
 export function newcomerOut(n: Newcomer, flags: Flags, tp: TimePoint): boolean {
-  if (Object.hasOwn(flags, cameFlag(n.id))) return false;
+  if (n.lift || Object.hasOwn(flags, cameFlag(n.id))) return false;
   return tp.day === dueDay(n, flags) - 1 && (tp.phase === 'dusk' || tp.phase === 'night');
 }

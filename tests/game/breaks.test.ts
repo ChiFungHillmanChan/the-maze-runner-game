@@ -46,6 +46,8 @@ const fresh = (): PeopleState => {
 };
 
 interface RigOpts {
+  /** Beta stage 07: the axe in the player's hand (BreakHost.axe). */
+  axe?: 'bram' | 'cass';
   people?: PeopleState;
   poses?: NpcPose[];
   remembers?: NpcId[];
@@ -92,6 +94,7 @@ function rig(start: TimePoint, o: RigOpts = {}) {
     notify: (text) => void toasts.push(text),
     journalOpen: () => journal,
     roots: o.roots,
+    ...(o.axe ? { axe: () => o.axe! } : {}),
   };
   const sys = new BreakSystem(host);
   const run = newRun();
@@ -175,6 +178,29 @@ describe('the strike (Review Focus 4)', () => {
     for (let i = 0; i < 5; i++) r.sys.use(t, f);
     expect(lookOf(r.people.story.flags, 'pen.gate')).toBe('intact');
     expect(r.tools('chop')).toBe(1);
+  });
+});
+
+describe("the player's axe (beta stage 07, §8.2): fewer strikes, and invisible to people", () => {
+  test('the gate in two strikes with Bram\'s axe: nobody charged, owners or onlookers', () => {
+    const r = rig(at(5, 'day', 150), { axe: 'bram', poses: [pose('cass', GATE.spot.x + 2, GATE.spot.z, {})] });
+    atGate(r);
+    r.strikes(1);
+    expect(breakTarget(r).prompt).toBe('Break the pen gate (1/2)');
+    r.strikes(1);
+    expect(r.people.story.flags['broke.pen.gate']).toBe(5);
+    expect(r.toasts).toEqual(['You broke the pen gate.']);
+    for (const id of ['fen', 'cass'] as const) expect(r.people.trust[id], id).toBe(start(id));
+  });
+
+  test('a house door is no axe\'s: the hand\'s eight strikes, and charged as ever', () => {
+    const r = rig(at(5, 'day', 150), { axe: 'cass' });
+    r.stand(HUT3.spot.x, HUT3.spot.z, HUT3.spot.yaw);
+    r.strikes(7);
+    expect(lookOf(r.people.story.flags, 'door.hut3')).toBe('intact');
+    r.strikes(1);
+    expect(lookOf(r.people.story.flags, 'door.hut3')).toBe('broken');
+    expect(r.people.trust.ivo).toBe(start('ivo') - 8);
   });
 });
 
