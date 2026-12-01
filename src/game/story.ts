@@ -1,4 +1,5 @@
 import type { ClockEvent, TimePoint } from '../core/clock';
+import type { NpcId } from '../people/cast';
 import { runnerStatusOn } from '../people/runner';
 import { hasFlag, type PeopleState } from '../people/state';
 import { createBeyond } from '../render/beyond';
@@ -12,9 +13,9 @@ import { Director } from '../story/director';
 import { keptPassword } from '../story/falseName';
 import { TWENTY_FIRST } from '../story/husks';
 import { mission, personCard, type PinId } from '../story/ids';
-import { missionBoard, missionsTab, type MissionBoardView, type MissionCard, type MissionsTabView } from '../story/missionBoard';
+import { missionBoard, missionsTab, pinnedCard, type MissionBoardView, type MissionCard, type MissionsTabView } from '../story/missionBoard';
 import { actFor, completeMission, GRAPH, openMissions } from '../story/missions';
-import { peopleCardsMemo } from '../story/peopleCards';
+import { cardPerson, peopleCardsMemo } from '../story/peopleCards';
 import { suggestName } from '../story/names';
 import type { Scene, SceneFrame } from '../story/scene';
 import { sceneFor } from '../story/scenes/index';
@@ -53,6 +54,8 @@ interface StepViews {
   board: MissionBoardView;
   missions: MissionsTabView;
   overheard: readonly string[];
+  /** Whom the pinned card sends you to, when it is a person's card (cardPerson): the bowl's is whoever it is for now. */
+  pinNpc: NpcId | null;
   /** The people's cards' list: a new one exactly when the flags, the day, trust or anything else they read changed. */
   cards: readonly MissionCard[];
   pin: PinId | null;
@@ -230,10 +233,9 @@ export class StorySystem implements RunSystem {
     this.sceneLast = [];
     this.stage(this.p.cutscene.actors(), f.dt);
     this.askName(this.ctx!);
-    const { board, missions, overheard: heard } = this.views();
+    const { board, missions, overheard: heard, pinNpc } = this.views();
     // A pinned person's card (SP-6) leads to the person, while they are about in the Yard.
-    const whose = personCard(board.pinned);
-    const pinAt = whose === null ? null : personTarget(this.ctx!, whose.npc, this.pinSlot);
+    const pinAt = pinNpc === null ? null : personTarget(this.ctx!, pinNpc, this.pinSlot);
     this.p.ui.storyView = { hud: this.out!.hud, board, missions, overheard: heard, pinAt };
     // The burnt Husk is gone once its scene is over (the beat's removeHusk); one still about shows again.
     if (this.burning?.started && this.p.cutscene.playingId !== 'huskBurns') {
@@ -261,8 +263,11 @@ export class StorySystem implements RunSystem {
     const { flags } = people.story;
     const board = this.boardView(null, null);
     const heard = [...overheard(flags), ...keptPassword(flags, name)];
+    const pinNpc = personCard(board.pinned) === null ? null : cardPerson(pinnedCard(board));
     // The pin as boardView left it: one it took off (its card gone) is no change at the next step.
-    return (this.built = { board, missions: missionsTab(board, flags), overheard: heard, cards, pin: this.story.pin, outRow, name, quiet, endings });
+    return (this.built = {
+      board, missions: missionsTab(board, flags), overheard: heard, pinNpc, cards, pin: this.story.pin, outRow, name, quiet, endings,
+    });
   }
 
   /**

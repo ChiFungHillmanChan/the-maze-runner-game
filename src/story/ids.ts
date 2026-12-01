@@ -105,21 +105,32 @@ export type ChapterNo = 1 | 2 | 3 | 4;
  */
 export const PERSON_CARDS = ['story', 'bowl', 'herbs', 'resin'] as const;
 export type PersonCardKind = (typeof PERSON_CARDS)[number];
-/** A person's card: what it is for, then whose it is (`story.juno`, `bowl.fen`). */
-export type PersonCardId = `${PersonCardKind}.${NpcId}`;
-export const personCardId = (kind: PersonCardKind, npc: NpcId): PersonCardId => `${kind}.${npc}`;
+/** The kinds whose card is one person's for good, so its id names them. */
+type OwnedCardKind = Exclude<PersonCardKind, 'bowl'>;
+/**
+ * The bowl's card (NF-7): one id whoever the bowl is for, because that is whoever trusts you least and changes as trust
+ * does, and a pin on the card must hold through it. Its text names the person.
+ */
+export const BOWL_CARD = 'bowl.any';
+/** A person's card: what it is for, then whose it is (`story.juno`, `herbs.juno`); or the bowl's one card. */
+export type PersonCardId = `${OwnedCardKind}.${NpcId}` | typeof BOWL_CARD;
+export const personCardId = (kind: OwnedCardKind, npc: NpcId): PersonCardId => `${kind}.${npc}`;
 
 /** The cast: MEMORY_PEOPLE is everyone in the base but you. */
 const EVERYONE: ReadonlySet<string> = new Set<NpcId>(MEMORY_PEOPLE);
 
-/** What a person's card id says, its kind and whose it is, or null for anything that is not one (a mission's id has no dot). */
-export function personCard(id: unknown): { kind: PersonCardKind; npc: NpcId } | null {
+/**
+ * What a person's card id says, its kind and whose it is (null for the bowl's, which its text says), or null for
+ * anything that is not one (a mission's id has no dot).
+ */
+export function personCard(id: unknown): { kind: PersonCardKind; npc: NpcId | null } | null {
   if (typeof id !== 'string') return null;
+  if (id === BOWL_CARD) return { kind: 'bowl', npc: null };
   const dot = id.indexOf('.');
   if (dot <= 0) return null;
   const what = id.slice(0, dot), npc = id.slice(dot + 1);
   const kind = PERSON_CARDS.find((k) => k === what);
-  return kind !== undefined && EVERYONE.has(npc) ? { kind, npc: npc as NpcId } : null;
+  return kind !== undefined && kind !== 'bowl' && EVERYONE.has(npc) ? { kind, npc: npc as NpcId } : null;
 }
 
 /** What the player can pin (spec 9.8): a mission, or a person's card. */
@@ -128,6 +139,15 @@ export type PinId = MissionId | PersonCardId;
 /** Whether `x` is a mission's id or a person's card's. */
 export function isPinId(x: unknown): x is PinId {
   return isMissionId(x) || personCard(x) !== null;
+}
+
+/**
+ * A saved pin: a pin's id as it is; the bowl's card under its id of before NF-7, one for each person (`bowl.fen`), as
+ * the bowl's one card; null for anything else.
+ */
+export function readPinId(x: unknown): PinId | null {
+  if (isPinId(x)) return x;
+  return typeof x === 'string' && x.startsWith('bowl.') && EVERYONE.has(x.slice('bowl.'.length)) ? BOWL_CARD : null;
 }
 
 /** What a mission waits on: another mission done, one of its outcomes, an ending in the endings book, or a flag set. */

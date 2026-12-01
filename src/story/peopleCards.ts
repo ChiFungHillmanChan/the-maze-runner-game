@@ -7,7 +7,7 @@ import type { PlaceId } from '../people/places';
 import type { PeopleState } from '../people/state';
 import { flagsNamed, offers, type Script, type TalkCtx } from '../people/talk';
 import { doneFlag } from '../people/tasks';
-import { mission, personCardId } from './ids';
+import { BOWL_CARD, mission, personCardId } from './ids';
 import type { MissionCard } from './missionBoard';
 import { rescueOutcome } from './missions';
 
@@ -104,6 +104,17 @@ function storyCard(st: PeopleState, npc: NpcId, day: number, rescue: TalkCtx['re
   };
 }
 
+/** The cast by name: a person's card names its person (`who`), and a name is one person's. */
+const BY_NAME: ReadonlyMap<string, NpcId> = new Map(CAST.map((d) => [d.name, d.id]));
+
+/**
+ * Whom a person's card sends you to, for the pin's arrow: the person it names. The bowl's card has one id whoever it
+ * is for (NF-7), so its person is read here and not from its id. Null for no card, or one that names nobody of the cast.
+ */
+export function cardPerson(card: MissionCard | null): NpcId | null {
+  return (card?.who != null ? BY_NAME.get(card.who) : undefined) ?? null;
+}
+
 const daily = (id: MissionCard['id'], title: string, what: string, where: string, who: NpcId, reward: string, at: string | null): MissionCard => ({
   id, kind: 'daily', stars: 1, title, what, where, when: 'Today', who: npcDef(who).name, reward, at,
 });
@@ -126,7 +137,7 @@ function takesBowl(st: PeopleState, npc: NpcId, day: number, rescue: TalkCtx['re
  * A bowl for someone: while there is a meal to bring (one in the stores, or the bowl already in your hands) and no bowl
  * has been given today (the day's trust log, `meal.<id>`), for whoever of `here` trusts you least among those who would
  * take one now (takesBowl), the first in cast order on a tie; no card when nobody would. One bowl's ask a day: given to
- * anyone, it is done until tomorrow.
+ * anyone, it is done until tomorrow. One card, with one id (BOWL_CARD) whoever it is for: its title and text name them.
  */
 function bowlCard(st: PeopleState, day: number, here: readonly NpcId[], rescue: TalkCtx['rescue']): MissionCard | null {
   const inHands = st.hands === 'meal';
@@ -137,7 +148,7 @@ function bowlCard(st: PeopleState, day: number, here: readonly NpcId[], rescue: 
   if (who === null) return null;
   const name = npcDef(who).name;
   return daily(
-    personCardId('bowl', who), `A bowl for ${name}`,
+    BOWL_CARD, `A bowl for ${name}`,
     inHands ? `You have a bowl in your hands. Bring it to ${name}.` : `Take a bowl from the serving table and bring it to ${name}.`,
     'The serving table, at the cookhouse', who, 'Trust', 'cookhouse',
   );

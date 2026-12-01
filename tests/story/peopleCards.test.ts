@@ -7,10 +7,10 @@ import { scriptFor } from '../../src/people/lines/index';
 import { applyTrust, livePeople, newPeople, setFlag, takeBowl, type PeopleState } from '../../src/people/state';
 import { applyEffects, chooseReply, flagsNamed, offers, openTalk, type TalkCtx } from '../../src/people/talk';
 import { doneFlag } from '../../src/people/tasks';
-import { isMissionId, isPinId, MISSION_IDS, mission, personCard, type MissionId } from '../../src/story/ids';
+import { BOWL_CARD, isMissionId, isPinId, MISSION_IDS, mission, personCard, readPinId, type MissionId } from '../../src/story/ids';
 import type { MissionCard } from '../../src/story/missionBoard';
 import { rescueOutcome } from '../../src/story/missions';
-import { peopleCards, peopleCardsMemo } from '../../src/story/peopleCards';
+import { cardPerson, peopleCards, peopleCardsMemo } from '../../src/story/peopleCards';
 
 // The view-only request cards (spec 9.6; SP-6): the next step of each person's story, and the small daily asks. Each is
 // read from what the talk system and the base already hold, and changes none of it.
@@ -103,7 +103,7 @@ describe("the next step of a person's story", () => {
     const st = fresh();
     meet(st, 'juno', 'ivo', 'tove');
     for (const id of ['juno', 'ivo', 'tove'] as const) st.trust[id] = 30;
-    const whose = (day: number): string[] => [...new Set(idsOf(st, day).map((id) => id.slice(id.indexOf('.') + 1)))].sort();
+    const whose = (day: number): string[] => [...new Set(peopleCards(st, day).map((c) => cardPerson(c)!))].sort(); // the bowl's id names nobody (NF-7)
     expect(whose(3)).toEqual(['ivo', 'juno']); // Tove has not come up yet
     setFlag(st, cameFlag('tove'), 3);
     expect(whose(3)).toEqual(['ivo', 'juno', 'tove']);
@@ -120,9 +120,11 @@ describe("the next step of a person's story", () => {
     for (const id of ['bram', 'rook', 'juno'] as const) st.trust[id] = 30;
     // Rook's next talk is the dusk count until it is told: his story is not ready to be heard before it, and that talk
     // takes no bowl, so the bowl is for the next of them (NF-6).
-    expect(idsOf(st, 2)).toEqual(['story.juno', 'story.bram', 'bowl.juno', 'herbs.juno']);
+    expect(idsOf(st, 2)).toEqual(['story.juno', 'story.bram', 'bowl.any', 'herbs.juno']);
+    expect(cardOf(st, 2, 'bowl.any')?.who).toBe('Juno');
     setFlag(st, 'rook.rules', 1);
-    expect(idsOf(st, 2)).toEqual(['story.rook', 'story.juno', 'story.bram', 'bowl.rook', 'herbs.juno']);
+    expect(idsOf(st, 2)).toEqual(['story.rook', 'story.juno', 'story.bram', 'bowl.any', 'herbs.juno']);
+    expect(cardOf(st, 2, 'bowl.any')?.who).toBe('Rook');
   });
 
   test('a card is there exactly when a talk by day reaches the step, and that talk, played, sets it', () => {
@@ -209,24 +211,24 @@ describe('the small daily asks', () => {
     meet(st, 'rook', 'fen', 'sol');
     // Sol takes no bowl; of Rook and Fen, Fen trusts you least.
     expect(st.trust.sol).toBe(st.trust.fen);
-    expect(cardOf(st, 2, 'bowl.fen')).toEqual({
-      id: 'bowl.fen', kind: 'daily', stars: 1, title: 'A bowl for Fen', what: 'Take a bowl from the serving table and bring it to Fen.',
+    expect(cardOf(st, 2, 'bowl.any')).toEqual({
+      id: 'bowl.any', kind: 'daily', stars: 1, title: 'A bowl for Fen', what: 'Take a bowl from the serving table and bring it to Fen.',
       where: 'The serving table, at the cookhouse', when: 'Today', who: 'Fen', reward: 'Trust', at: 'cookhouse',
     });
-    expect(idsOf(st, 2).filter((id) => id.startsWith('bowl.'))).toEqual(['bowl.fen']);
+    expect(idsOf(st, 2).filter((id) => id.startsWith('bowl.'))).toEqual(['bowl.any']);
     // In your hands: the card says who it is for.
     takeBowl(st);
     expect(st.hands).toBe('meal');
-    expect(cardOf(st, 2, 'bowl.fen')?.what).toBe('You have a bowl in your hands. Bring it to Fen.');
+    expect(cardOf(st, 2, 'bowl.any')?.what).toBe('You have a bowl in your hands. Bring it to Fen.');
     // The last meal is in your hands: the card stays.
     st.stores.meals = 0;
-    expect(cardOf(st, 2, 'bowl.fen')).toBeDefined();
+    expect(cardOf(st, 2, 'bowl.any')).toBeDefined();
     // Given: one bowl's ask a day, whoever had it.
     st.hands = null;
     applyTrust(st, 'rook', 'meal', 2);
     st.stores.meals = 3;
     expect(idsOf(st, 2).filter((id) => id.startsWith('bowl.'))).toEqual([]);
-    expect(idsOf(st, 3).filter((id) => id.startsWith('bowl.'))).toEqual(['bowl.fen']);
+    expect(idsOf(st, 3).filter((id) => id.startsWith('bowl.'))).toEqual(['bowl.any']);
     // Nothing in the stores and nothing in hand: nothing to bring.
     st.stores.meals = 0;
     expect(idsOf(st, 3).filter((id) => id.startsWith('bowl.'))).toEqual([]);
@@ -252,7 +254,6 @@ describe('the small daily asks', () => {
       expect(takes(st, 'oren', day), `day ${day}`).toBe(false);
       expect(takes(st, 'rook', day), `day ${day}`).toBe(true);
       expect(bowlFor(st, day), `day ${day}`).toBe('Rook');
-      expect(cardOf(st, day, 'bowl.oren')).toBeUndefined();
     }
     // Rook lost too: nobody about takes a bowl, so there is no card to send you with one.
     killNpc(st, 'rook', 5);
@@ -288,12 +289,41 @@ describe('the small daily asks', () => {
     expect(cards).toBeGreaterThan(30);
   });
 
+  test("the bowl's card has one id whoever it is for, so a pin on it holds when trust shifts (NF-7); its text and its person follow the trust", () => {
+    const st = fresh();
+    meet(st, 'rook', 'fen');
+    setFlag(st, 'rook.rules', 1);
+    st.trust.rook = 30;
+    st.trust.fen = 10;
+    const bowl = (): MissionCard => cardOf(st, 2, BOWL_CARD)!;
+    expect(BOWL_CARD).toBe('bowl.any');
+    expect([bowl().id, bowl().title, bowl().who, cardPerson(bowl())]).toEqual(['bowl.any', 'A bowl for Fen', 'Fen', 'fen']);
+    // Fen comes to trust you more than Rook does, by anything else you did: the same card, for Rook now.
+    st.trust.fen = 45;
+    expect([bowl().id, bowl().title, bowl().who, cardPerson(bowl())]).toEqual(['bowl.any', 'A bowl for Rook', 'Rook', 'rook']);
+    expect(bowl().what).toBe('Take a bowl from the serving table and bring it to Rook.');
+    expect(idsOf(st, 2).filter((id) => id.startsWith('bowl.'))).toEqual(['bowl.any']);
+    // The id is a pin's, and says what the card is for, not whose it is.
+    expect(isPinId(BOWL_CARD)).toBe(true);
+    expect(personCard(BOWL_CARD)).toEqual({ kind: 'bowl', npc: null });
+    // The id of before, one for each person, is no card's now; a save pinned on one reads as the bowl's card.
+    expect([isPinId('bowl.fen'), personCard('bowl.fen')]).toEqual([false, null]);
+    expect([readPinId('bowl.fen'), readPinId('bowl.rook'), readPinId('bowl.any')]).toEqual(['bowl.any', 'bowl.any', 'bowl.any']);
+    expect([readPinId('bowl.nobody'), readPinId('bowl.'), readPinId('bowl'), readPinId(7), readPinId(null)]).toEqual([null, null, null, null, null]);
+    expect([readPinId('rescue'), readPinId('story.juno'), readPinId('story.nobody')]).toEqual(['rescue', 'story.juno', null]);
+    // A card names its person for the pin's arrow; a card that names nobody of the cast has none.
+    expect(cardPerson(null)).toBeNull();
+    expect(cardPerson({ ...bowl(), who: null })).toBeNull();
+    expect(cardPerson({ ...bowl(), who: 'Nobody' })).toBeNull();
+    expect(new Set(CAST.map((d) => d.name)).size).toBe(CAST.length); // a name is one person's
+  });
+
   test('every ask is for what the base already makes: a place that is a prop of the base, or none where there are two', () => {
     const st = fresh();
     meet(st, 'juno', 'ewan', 'fen');
     done(st, 8, 'whisper');
     const asks = peopleCards(st, 9).filter((c) => c.kind === 'daily');
-    expect(asks.map((c) => [c.id, c.at])).toEqual([['bowl.fen', 'cookhouse'], ['herbs.juno', 'herbBed'], ['resin.ewan', null]]);
+    expect(asks.map((c) => [c.id, c.at])).toEqual([['bowl.any', 'cookhouse'], ['herbs.juno', 'herbBed'], ['resin.ewan', null]]);
     for (const c of asks) if (c.at !== null) expect(BASE_PROPS.some((p) => p.id === c.at), c.id).toBe(true);
   });
 });
@@ -327,7 +357,9 @@ describe('view-only', () => {
       expect(isMissionId(c.id), c.id).toBe(false);
       expect(isPinId(c.id), c.id).toBe(true);
       const of = personCard(c.id)!;
-      expect(c.who, c.id).toBe(npcDef(of.npc).name);
+      // Whose it is: in the id, but for the bowl, which names its person in its text alone (NF-7).
+      expect(of.npc === null, c.id).toBe(of.kind === 'bowl');
+      expect(c.who, c.id).toBe(npcDef(of.npc ?? cardPerson(c)!).name);
       expect(c.kind, c.id).toBe(of.kind === 'story' ? 'story' : 'daily');
       // No vague card: what, where, by when, who and the reward.
       for (const text of [c.title, c.what, c.where, c.when, c.who, c.reward]) expect(text, c.id).toBeTruthy();
