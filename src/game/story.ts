@@ -155,7 +155,7 @@ export class StorySystem implements RunSystem {
     // Nobody talks to someone holding the stolen gun (SL-12): the gun line's own beat says when it is out.
     const gun = this.beats.find((b): b is GunLineBeat => b.id === 'gun.line');
     people.gunOut = () => (gun?.line() ?? null) !== null;
-    people.onTalkClosed = (npc) => this.queue({ kind: 'talkClosed', npc, scene: cutscene.filming() || cutscene.waiting() });
+    people.onTalkClosed = (npc, story) => this.queue({ kind: 'talkClosed', npc, scene: cutscene.filming() || cutscene.waiting(), story });
     cutscene.onStart = (id) => {
       if (id !== 'huskBurns' || !this.burning) return; // the Husk the burn's cue named
       this.burning.started = true;
