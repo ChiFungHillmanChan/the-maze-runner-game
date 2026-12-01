@@ -22,6 +22,7 @@ import { knownByName } from '../ui/nameTags';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, openExitWall, type MazeMeshes } from '../render/maze';
 import { buildBase, type BaseProps } from '../render/base';
+import { centreGrassOn } from '../render/base/grass';
 import type { CharacterKit } from '../render/characters';
 import type { GraphicsController } from '../render/gfx/controller';
 import { legacyTier } from '../render/gfx/settings';
@@ -605,6 +606,7 @@ export class Game {
       ...[...this.systems].reverse().map((s) => () => s.dispose()),
       () => this.night.reset(),
       () => this.night.dispose(), // the Husks' herd out of the scene before view.dispose frees what is left in it
+      () => centreGrassOn(null), // the grass round the camera again: no place of this run's is left named
       () => this.soundscape.stop(),
       () => this.opts.music.stop(),
       () => this.debug?.dispose(),
@@ -1166,6 +1168,10 @@ export class Game {
       this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
       this.view.followShadow(p.x, p.z);
     }
+    // The yard's grass stands round you while the chase camera draws (and while a scene filmed as written eases out of
+    // it), not round the camera 3 m behind you; round the camera itself in every other frame: first person, where it is
+    // your eye, and a scene's own camera, which may be a cut-away far from you.
+    centreGrassOn(third && !filming ? p.x : null, p.z);
     // The lantern at your hand each frame third person draws, and back on the camera once as it stops: a run that never
     // draws third person never moves it.
     if (third) this.view.mountLantern(this.rig.hand);

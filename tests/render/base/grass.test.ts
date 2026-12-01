@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { BASE_PATHS } from '../../../src/core/baseLayout';
 import { LOOK_DEVICE } from '../../../src/dev/look';
-import { GRASS_KEY, buildGrass, type GrassUniforms } from '../../../src/render/base/grass';
+import { GRASS_KEY, buildGrass, centreGrassOn, type GrassUniforms } from '../../../src/render/base/grass';
 import {
   BLADE, FADE_FROM, FLOWER, FLOWER_COLOURS, FOOT_SHADE, FORWARD, MADE, MASK_CUT, NEAR, NEAR_WIDTH, PALETTE, SEED_HASH, TROD_CUT,
   TROD_HEIGHT, WORN_CUT, WORN_HEIGHT, WORN_THIN, YARD_REACH, grassDraw,
@@ -83,6 +83,37 @@ test('it draws nothing from out in the maze, and comes back at the gate (Review 
   expect(drawCost(grass).draws).toBe(0); // three issues no draw at an instanceCount of 0
   render(grass, cameraAt(0, 6)); expect(drawn(grass)).toBe(48_000);   // render(): calls onBeforeRender as three does
   expect(drawCost(grass).draws).toBe(1);
+});
+
+test("the tiles stand round the eye on the ground: the camera's own place, or yours while the chase camera draws", () => {
+  const g = buildGrass(new Surfaces('high', null), true), eye = uniformsOf(g).uEye.value; // the base's own
+  tell(g, HIGH);
+  // First person, a scene's camera, any frame the game names no place for: the camera's own, to the bit.
+  const first = cameraAt(3.3, -7.1);
+  render(g, first);
+  expect([eye.x, eye.y]).toEqual([first.matrixWorld.elements[12], first.matrixWorld.elements[14]]);
+  expect(drawn(g)).toBe(48_000);
+  // The chase camera 3.2 m behind you: the tiles are yours, so the near grass is at your feet and not behind them.
+  centreGrassOn(10, 4);
+  const chase = cameraAt(10, 7.2);
+  render(g, chase);
+  expect([eye.x, eye.y]).toEqual([10, 4]);
+  // Not the load test's grass or an exhibit's (built without `follows`): round the camera that draws it, whatever is named.
+  const other = buildGrass(new Surfaces('high', null)), its = uniformsOf(other).uEye.value;
+  render(other, chase);
+  expect([its.x, its.y]).toEqual([chase.matrixWorld.elements[12], chase.matrixWorld.elements[14]]);
+  // In reach is judged from the same place: you at the gate with the camera still out in the maze behind you.
+  centreGrassOn(YARD_HALF + 23, 0);
+  render(g, cameraAt(YARD_HALF + 26.2, 0));
+  expect(drawn(g)).toBe(48_000);
+  // Named no more (first person again, or a scene's cut-away): the camera's own, and out of reach from there.
+  centreGrassOn(null);
+  const away = cameraAt(YARD_HALF + 26.2, 0);
+  render(g, away);
+  expect([eye.x, eye.y]).toEqual([away.matrixWorld.elements[12], away.matrixWorld.elements[14]]);
+  expect(drawn(g)).toBe(0);
+  // The flowers still turn to the camera itself, wherever the tiles stand.
+  expect(shadersOf(g).vertexShader).toContain('vec2 gToSpot = normalize(gSpot - cameraPosition.xz + vec2(1e-4, 0.0));');
 });
 
 test('out of reach and back at each density, with the density told while out of reach', () => {
@@ -229,7 +260,7 @@ test('(Minor a) the GLSL-only logic is pinned: the tier, the tile, the fade from
     'float gNear = step(float(gl_InstanceID) + 0.5, uNear);',
     'float gRadius = mix(uRadius, uNearRadius, gNear);',
     'vec2 gFwd = -vec2(viewMatrix[0][2], viewMatrix[2][2]);',
-    'vec2 gCentre = cameraPosition.xz + gFwd * (FORWARD * gRadius);',
+    'vec2 gCentre = uEye + gFwd * (FORWARD * gRadius);',
     'float gSide = 2.0 * gRadius;',
     'vec2 gLo = gCentre - gRadius;',
     'vec2 gSpot = gLo + mod(aSeed.xy * gSide - gLo, gSide);',

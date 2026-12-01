@@ -141,7 +141,7 @@ const mod = (x: number, y: number): number => x - y * Math.floor(x / y);
  * The centre of the tile of blades for an eye at (eyeX, eyeZ): the eye plus the view's forward on the ground (fwdX, fwdZ),
  * times FORWARD × radius. The forward on the ground is the view's forward with its height dropped, not made whole again:
  * as the view tips toward straight down it shrinks, and the centre comes smoothly in to the eye, with no jump.
- *   GLSL: vec2 centre = cameraPosition.xz + fwd * (FORWARD * uRadius);
+ *   GLSL: vec2 centre = uEye + fwd * (FORWARD * uRadius);   (uEye: the eye on the ground, render/base/grass)
  */
 export function tileCentre(eyeX: number, eyeZ: number, fwdX: number, fwdZ: number, radius: number): { x: number; z: number } {
   return { x: eyeX + fwdX * (FORWARD * radius), z: eyeZ + fwdZ * (FORWARD * radius) };
@@ -181,7 +181,7 @@ export interface GrassTiers {
  * distance from its own tile's centre, so none at its own tile's every edge (P10, in each tier).
  *   GLSL: float gNear = step(float(gl_InstanceID) + 0.5, uNear);
  *         float gRadius = mix(uRadius, uNearRadius, gNear);
- *         vec2 gCentre = cameraPosition.xz + gFwd * (FORWARD * gRadius);
+ *         vec2 gCentre = uEye + gFwd * (FORWARD * gRadius);
  *         float gSide = 2.0 * gRadius; vec2 gLo = gCentre - gRadius;
  *         vec2 gSpot = gLo + mod(aSeed.xy * gSide - gLo, gSide);
  *         float gFade = 1.0 - smoothstep(FADE_FROM * gRadius, gRadius, distance(gSpot, gCentre));

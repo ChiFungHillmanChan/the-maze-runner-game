@@ -29,9 +29,28 @@ import { troddenMask } from './trodden';
 /** The grass material's program key: its own, as it is patched (P5). */
 export const GRASS_KEY = 'baseGrass';
 
+/**
+ * Where the game says the eye stands on the ground this frame, or none: the camera's own place then. The game names
+ * yours while its chase camera draws (game/Game), 3 m behind and over you: the tiles stand round the eye, FORWARD of
+ * their radius ahead of it, so from the chase camera the near tier would lie behind your feet and mostly under the
+ * frame. One place for the session's grass, as the trodden mask is the session's; only the base's own grass goes by it
+ * (buildGrass's `follows`): the load test's and an exhibit's stand round their own cameras whatever a run has named.
+ */
+const eyeOn = { on: false, x: 0, z: 0 };
+/** The tiles stand round (x, z) from the next draw on; `null`: round the camera again, exactly as before any was named. */
+export function centreGrassOn(x: number | null, z = 0): void {
+  eyeOn.on = x !== null;
+  if (x !== null) {
+    eyeOn.x = x;
+    eyeOn.z = z;
+  }
+}
+
 /** The uniforms the grass's shaders read, the same objects for good: the wind's time is WIND's. */
 export interface GrassUniforms {
   readonly uTime: { value: number };
+  /** The eye on the ground (x, z), set before each draw: the camera's own place, or the one centreGrassOn names. */
+  readonly uEye: { value: THREE.Vector2 };
   /** The radius of the main tile round the eye (GRASS[density].radius). */
   readonly uRadius: { value: number };
   /** How many instances, from the first, stand in the near tier (NEAR[detail].blades), and its tile's radius. */
@@ -102,6 +121,7 @@ const PATHS = BASE_PATHS.map((b) => `vec4(${[(b.minX + b.maxX) / 2, (b.minZ + b.
 const VERTEX_HEAD = /* glsl */ `
 uniform float uTime;
 uniform float uRadius;
+uniform vec2 uEye;
 uniform float uNear;
 uniform float uNearRadius;
 uniform float uFlowers;
@@ -172,11 +192,12 @@ float pathDistance(vec2 p) {
 /** Where the blade stands and how far it is grown, whether it flowers, then its normal: in place of beginnormal_vertex. */
 const VERTEX_PLACE = /* glsl */ `
 // bladeAt: the first uNear instances stand in the near tier's tile, the rest in the main tile's; each tile round its own
-// centre (tileCentre: the eye plus the view's forward on the ground, its height dropped, times FORWARD x its radius).
+// centre (tileCentre: the eye on the ground, uEye, plus the view's forward on the ground, its height dropped, times
+// FORWARD x its radius). uEye is the camera's own xz but while the chase camera draws, when it is where you stand.
 float gNear = step(float(gl_InstanceID) + 0.5, uNear);
 float gRadius = mix(uRadius, uNearRadius, gNear);
 vec2 gFwd = -vec2(viewMatrix[0][2], viewMatrix[2][2]);
-vec2 gCentre = cameraPosition.xz + gFwd * (FORWARD * gRadius);
+vec2 gCentre = uEye + gFwd * (FORWARD * gRadius);
 // bladeSpot: the seed times the side, plus whole tiles, in its tile, twice its radius a side.
 float gSide = 2.0 * gRadius;
 vec2 gLo = gCentre - gRadius;
@@ -290,11 +311,13 @@ function patch(src: string, chunk: string, by: string): string {
 /**
  * The yard's grass, 'baseGrass': one draw, casting no shadow, taking them, never frustum-culled (its blades are placed in
  * the shader; P4). It stands at the world's origin. Aware: graphics(v) applies grassDraw(v.grass, v.detail). Before each
- * draw, onBeforeRender sets the geometry's instanceCount (the count three draws: tests read it) to 0 while the eye is out of
- * reach of the yard (grassInReach), else the setting's blades, reading the camera's matrix and making nothing. Callable on
- * its own at any setting, for Auto's load test (P9).
+ * draw, onBeforeRender sets uEye (the camera's place on the ground, or the one centreGrassOn names) and the geometry's
+ * instanceCount (the count three draws: tests read it): 0 while that eye is out of reach of the yard (grassInReach),
+ * else the setting's blades. It reads the camera's matrix and makes nothing. Callable on
+ * its own at any setting, for Auto's load test (P9). `follows`: the base's own grass, which stands round the place
+ * centreGrassOn names; any other (the load test's, an exhibit's) always stands round the camera that draws it.
  */
-export function buildGrass(s: Surfaces = sessionSurfaces()): THREE.Mesh {
+export function buildGrass(s: Surfaces = sessionSurfaces(), follows = false): THREE.Mesh {
   const geo = bladeGeometry();
   const seeds = new Float32Array(MADE * 4), flowers = new Float32Array(MADE), rng = mulberry32(BLADE_SEED);
   for (let i = 0; i < MADE; i++) {
@@ -311,6 +334,7 @@ export function buildGrass(s: Surfaces = sessionSurfaces()): THREE.Mesh {
   let d = grassDraw('normal', 'far');
   const uniforms: GrassUniforms = {
     uTime: WIND.uTime,
+    uEye: { value: new THREE.Vector2() },
     uRadius: { value: d.radius },
     uNear: { value: d.near },
     uNearRadius: { value: d.nearRadius },
@@ -341,8 +365,9 @@ export function buildGrass(s: Surfaces = sessionSurfaces()): THREE.Mesh {
 
   geo.instanceCount = d.blades;
   mesh.onBeforeRender = (_renderer, _scene, camera) => {
-    const e = camera.matrixWorld.elements;
-    geo.instanceCount = grassInReach(e[12], e[14], d.radius) ? d.blades : 0;
+    const e = camera.matrixWorld.elements, named = follows && eyeOn.on, x = named ? eyeOn.x : e[12], z = named ? eyeOn.z : e[14];
+    uniforms.uEye.value.set(x, z);
+    geo.instanceCount = grassInReach(x, z, d.radius) ? d.blades : 0;
   };
   // What the last tell set the draw by: the controller re-tells the same values on a scale-only move, which changes nothing here.
   let heardGrass: GraphicsValues['grass'] | null = null, heardDetail: GraphicsValues['detail'] | null = null;

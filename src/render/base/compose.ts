@@ -68,7 +68,7 @@ export function composeBase(s: Surfaces = sessionSurfaces()): BaseLook {
   look.add(
     ...solid.meshes(m),
     forest,
-    buildGrass(s),
+    buildGrass(s, true), // the base's own: it stands round you while the chase camera draws (centreGrassOn)
     buildPaths(s),
     buildFireFx({ fire: { x: fire.x, y: 0, z: fire.z }, chimneys: chimneyTops() }, s),
   );

@@ -50,6 +50,8 @@ import { Finish } from '../../src/render/gfx/finish';
 import { MainWarm } from '../../src/render/gfx/mainWarm';
 import { ShadowWarm } from '../../src/render/gfx/shadowWarm';
 import { DEPTH_WAIT_S, HIDE_OVER_HEAD, type PeopleView } from '../../src/render/people';
+import { buildGrass, type GrassUniforms } from '../../src/render/base/grass';
+import { Surfaces } from '../../src/render/gfx/surfaces';
 import { fakeRenderer } from '../render/fakeRenderer';
 import { RIG_BONES, synthBody } from '../render/synthBody';
 
@@ -2354,6 +2356,34 @@ describe('third person', () => {
     expect(cams[2]).toMatchObject({ x: near(at.x - 3.2 * Math.sin(1.2)), y: near(2.65), z: near(at.z + 3.2 * Math.cos(1.2)) });
     expect(hands.at(-1)).not.toBeNull();
     expect(bodyShown(g)).toBe(true);
+  });
+
+  test("the yard's grass stands round you while the chase camera draws, and round the camera in first person and once the run is freed", async () => {
+    const { r, g, settings, at } = await openRun();
+    // The yard's grass as the base builds it, drawn from the chase camera's place: 3.2 m behind you.
+    const grass = buildGrass(new Surfaces('high', null), true), eye = ((grass.material as THREE.Material).userData.grass as GrassUniforms).uEye.value;
+    const cam = new THREE.PerspectiveCamera();
+    cam.position.set(at.x, 2.65, at.z + 3.2);
+    cam.updateMatrixWorld(true);
+    const draw = (): number[] => {
+      grass.onBeforeRender({} as THREE.WebGLRenderer, new THREE.Scene(), cam, grass.geometry, grass.material as THREE.Material, null as unknown as THREE.Group);
+      return [eye.x, eye.y];
+    };
+    const own = [cam.matrixWorld.elements[12], cam.matrixWorld.elements[14]];
+    r.tick(0);
+    r.tick();
+    expect(draw()).toEqual([g.player.x, g.player.z]);
+    g.player.x += 1.5; // you walk: the tiles go with you, frame by frame
+    r.tick();
+    expect(draw()).toEqual([g.player.x, g.player.z]);
+    settings.view = 'first';
+    r.tick();
+    expect(draw()).toEqual(own); // the camera is your eye there: its own place, as it always was
+    settings.view = 'third';
+    r.tick();
+    expect(draw()).toEqual([g.player.x, g.player.z]);
+    g.dispose();
+    expect(draw()).toEqual(own);
   });
 
   /** A kit that lands when `land` is called: your body's, and the people's. */
