@@ -223,27 +223,21 @@ export function peopleCards(st: PeopleState, day: number): MissionCard[] {
 /** FNV-1a, 32 bits: where the fold starts, and what each value is multiplied in by. */
 const FNV_START = 0x811c9dc5, FNV_PRIME = 0x01000193;
 
+/** Fifteen sixtieths of a second add up to a hair under a quarter: the memo's clock is read with this much slack. */
+const CLOCK_SLACK_S = 1e-6;
+
 /** Everyone, in cast order: the fold reads their trust by index. */
 const EVERYONE: readonly NpcId[] = CAST.map((d) => d.id);
 
 /**
- * All that peopleCards reads, as one number (NF-8): the story's flags (every name and day, and their count), the day,
- * the act, the hands, whether a bowl was given today, everyone's trust and the stores, each folded in turn into one
- * FNV-1a hash. Asked every step, so it builds nothing: no text, no list, no function. (The engine itself lists the
- * flags' names for the walk over them; only a count of flag writes, which the people's state does not keep, would
- * spare that.) Each number is whole and under 2^30, so one of them changing by itself always changes the result,
- * which is kept to 30 bits: a small integer in every engine, never a boxed one.
+ * What peopleCards reads beside the flags, as one number (NF-8): the day, the act, the hands, whether a bowl was given
+ * today, everyone's trust and the stores, each folded in turn into one FNV-1a hash. Asked every step, so it builds
+ * nothing: no text, no list, no function. Each number is whole and under 2^30, so one of them changing by itself
+ * always changes the result, which is kept to 30 bits: a small integer in every engine, never a boxed one.
  */
-function signature(st: PeopleState, day: number): number {
-  const flags = st.story.flags, s = st.stores, trust = st.trust, hands = st.hands, got = st.today.got;
-  let hash = FNV_START, count = 0;
-  for (const f in flags) {
-    for (let i = 0; i < f.length; i++) hash = Math.imul(hash ^ f.charCodeAt(i), FNV_PRIME);
-    hash = Math.imul(hash ^ flags[f], FNV_PRIME);
-    count++;
-  }
-  hash = Math.imul(hash ^ count, FNV_PRIME);
-  hash = Math.imul(hash ^ day, FNV_PRIME);
+function atHand(st: PeopleState, day: number): number {
+  const s = st.stores, trust = st.trust, hands = st.hands, got = st.today.got;
+  let hash = Math.imul(FNV_START ^ day, FNV_PRIME);
   hash = Math.imul(hash ^ st.story.act, FNV_PRIME);
   if (hands === null) hash = Math.imul(hash, FNV_PRIME);
   else for (let i = 0; i < hands.length; i++) hash = Math.imul(hash ^ hands.charCodeAt(i), FNV_PRIME);
@@ -262,15 +256,44 @@ function signature(st: PeopleState, day: number): number {
 }
 
 /**
- * peopleCards for a caller that asks every frame (game/story): the same list until something the cards read changes
- * (signature), so the talks are walked only then.
+ * The story's flags as one number: every name and day, and their count, folded as atHand folds. The fold builds
+ * nothing, but the walk is not free: past a dozen flags the engine lists their names for it, some 16 bytes a flag
+ * (3 KB for a long game's 200). So the memo walks them a few times a second, not every step (CARDS_EVERY_S).
  */
-export function peopleCardsMemo(): (st: PeopleState, day: number) => readonly MissionCard[] {
-  let key = 0, cards: readonly MissionCard[] | null = null;
-  return (st, day) => {
-    const now = signature(st, day);
-    if (cards === null || now !== key) {
-      key = now;
+function flagsFold(flags: PeopleState['story']['flags']): number {
+  let hash = FNV_START, count = 0;
+  for (const f in flags) {
+    for (let i = 0; i < f.length; i++) hash = Math.imul(hash ^ f.charCodeAt(i), FNV_PRIME);
+    hash = Math.imul(hash ^ flags[f], FNV_PRIME);
+    count++;
+  }
+  return Math.imul(hash ^ count, FNV_PRIME) & 0x3fffffff;
+}
+
+/** Seconds between two walks over the flags by a memo asked every step: a flag written is on a card within this. */
+export const CARDS_EVERY_S = 0.25;
+
+/**
+ * peopleCards for a caller that asks every step (game/story): the same list until something the cards read changes,
+ * so the talks are walked only then. What is at hand is read at every ask (atHand), and a change there shows at once.
+ * The flags are walked (flagsFold) at the first ask, with any change at hand, and otherwise once `dt`, the seconds each
+ * step's ask brings, have added up to CARDS_EVERY_S: on the steps between, the list it has is handed back with the
+ * flags untouched. So a card is never more than CARDS_EVERY_S behind a flag written by itself. An ask with no `dt`
+ * (a board read by hand, or a caller whose own state changed) walks them now.
+ */
+export function peopleCardsMemo(): (st: PeopleState, day: number, dt?: number) => readonly MissionCard[] {
+  let hand = 0, walked = 0, since = 0, cards: readonly MissionCard[] | null = null;
+  return (st, day, dt) => {
+    const now = atHand(st, day);
+    if (cards !== null && now === hand && dt !== undefined) {
+      since += dt;
+      if (since < CARDS_EVERY_S - CLOCK_SLACK_S) return cards;
+    }
+    since = 0;
+    const flags = flagsFold(st.story.flags);
+    if (cards === null || now !== hand || flags !== walked) {
+      hand = now;
+      walked = flags;
       cards = peopleCards(st, day);
     }
     return cards;
