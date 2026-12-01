@@ -655,3 +655,22 @@ test('the delete tool screens (beta stage 10): lowered and raised, the keypad ha
   // The blanking is the board's alone: the next screen shows every name.
   expect(scrubNow()).toEqual([]);
 });
+
+test('beta 15b: the run screens show the beta HUD: the dev\'s clock, no old mission on the card, no old pin, no banned word', () => {
+  for (const id of ['hud-day', 'hud-night-hide', 'dev-caption', 'patch-slip', 'husk-plates', 'call-ring', 'cut-plate', 'tool-raised', 'journal-map', 'board-today']) {
+    const root = mount(GALLERY_SCREENS.find((s) => s.id === id)!, false);
+    const head = root.querySelector('.hud-day-text')?.textContent ?? '';
+    expect(head, id).toMatch(/^DAY [1-7] · \d\d:\d\d$/);
+    expect(root.querySelector('.hud-build-bar')?.hidden, id).toBe(false);
+    const text = root.textContent;
+    for (const old of ['Late from the maze', 'Earn your place', 'Settle in', 'Dusk in', 'Gates close in', 'Dawn in', 'The cage']) expect(text, `${id}: ${old}`).not.toContain(old);
+    expect(root.querySelector('.hud-pin')?.hidden ?? true, id).toBe(true);
+  }
+  // By day the card is the day's TODO under the board's head.
+  const day = mount(GALLERY_SCREENS.find((s) => s.id === 'hud-day')!, false);
+  expect(day.querySelector('.hud-objective-text')?.textContent).toBe('TODO · day 6');
+  // The board's HUD and its header are the same day.
+  const board = mount(GALLERY_SCREENS.find((s) => s.id === 'board-today')!, false);
+  const boardDay = /DAY (\d)/.exec(board.querySelector('.hud-day-text')!.textContent)![1];
+  expect(board.querySelector('.mission-board-heading')?.textContent).toMatch(new RegExp(`^Day ${boardDay} `, 'i'));
+});

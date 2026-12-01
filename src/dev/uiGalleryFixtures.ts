@@ -38,6 +38,7 @@ import { S5 } from '../story/script/s5';
 import { devHistory, duskLines, lunchLines, openLine, saidEntry, type DevLine, type LogRow, type VoiceCtx } from '../story/devLines';
 import { absOf, appendEntry, buildTime, entryAt, newDev, type DevSave, type PatchNote } from '../story/devlog';
 import { hudClock } from '../story/hudClock';
+import { TODO_LINES } from '../story/script/s18';
 import { defaultNameOf, patchLine } from '../story/patches';
 import { LUNCH_REACTIONS } from '../story/script/s3';
 import { DUSK_REACTIONS } from '../story/script/s4';
@@ -134,7 +135,7 @@ export const LONG_NAME = 'Maximilianwright';
 const TOAST_JOIN = ' · ';
 export const TOASTS_JOINED = [
   "You eat with the others. Tomorrow you'll run further before you tire.",
-  'The cage came up: seeds, cloth and herbs.',
+  'A name, remembered: Ivo',
   'The vault door is grinding shut.',
 ].join(TOAST_JOIN);
 /** The title's slots: a dusk save, an empty slot, and one that can't be read ("Slot 3 · Can't be read"). */
@@ -178,7 +179,8 @@ const at = (day: number, phase: Phase, share: number): TimePoint => ({ day, phas
  * the rescue is open (from the morning after the first run, story/missions.ts), so the Missions tab has an open mission
  * to show.
  */
-const TIMES = { day: at(6, 'day', 0.62), dusk: at(16, 'dusk', 0.45), night: at(16, 'night', 0.3) } as const;
+// Within the beta's seven days (15b: the dusk and the night were day 16's, past the build's last day).
+const TIMES = { day: at(6, 'day', 0.62), dusk: at(6, 'dusk', 0.45), night: at(6, 'night', 0.3) } as const;
 type When = keyof typeof TIMES;
 
 /** The map's stage everywhere in the gallery: the forecast's (the Schedule tab reads ahead). */
@@ -275,8 +277,14 @@ function hudState(s: Scene, extra: Partial<HudState>): HudState {
     fed: false,
     duty: null,
     story: null,
+    clock: hudClock(tp, false), // the beta's clock chip (15b), as GameUi gives it
     ...extra,
   };
+}
+
+/** The day's first TODO line (S18), as a beta run's Today card shows it when nothing else applies (15b). */
+function galleryTodo(day: number): string | null {
+  return day >= 1 && day <= 7 ? TODO_LINES[day as 1 | 2 | 3 | 4 | 5 | 6 | 7][0] : null;
 }
 
 /** One run's UI layer, as GameUi builds it: the same classes in the same order, in a .game-ui box. */
@@ -330,6 +338,7 @@ function drawRun(l: RunLayer, s: Scene, o: { reason?: PauseReason | null; hud?: 
   const use = o.use ?? null;
   const guide = o.hud && 'guide' in o.hud ? o.hud.guide ?? null : guideFor({
     tp: s.tp, player: s.player, story: o.hud?.story ?? null, held: false, duties: null, runLine: null, flags: storyFlags(), touch: l.touch, pin: null,
+    beta: { todo: galleryTodo(s.tp.day) },
   });
   const where = guide?.target ? whereText(guide.target, s.player, s.player.yaw) : null;
   const state = hudState(s, { prompt: use && promptText(use, s.run.pages, l.touch), guide, where, ...o.hud });
@@ -385,9 +394,9 @@ function galleryBoard(day: number, asking = false): { dev: DevSave; people: Retu
 /** The duty board, open on `tab` at `t` of `day`'s `phase`; `then` presses what the screen shows pressed. */
 function dutyBoardScreen(id: string, tab: BoardTab, day: number, o: { asking?: boolean; then?: (root: HTMLElement) => void } = {}): GalleryScreen {
   return runScreen(id, o.asking ? 'night' : 'day', o.asking ? 'night' : 'base', 'both', (l, s) => {
-    drawRun(l, s, { hud: { duty: DAY_DUTY, story: dayStory }, mapHeld: true }); // the board holds the mini map (GameUi)
-    const { dev, people } = galleryBoard(day, o.asking);
     const tp: TimePoint = o.asking ? { day, phase: 'night', t: CONFIG.WAVE_TIMES[0] + 5 } : { day, phase: 'day', t: 420 };
+    drawRun(l, { ...s, tp }, { hud: { duty: DAY_DUTY, story: dayStory }, mapHeld: true }); // the board holds the mini map (GameUi); its day the HUD's
+    const { dev, people } = galleryBoard(day, o.asking);
     const now = o.asking ? buildTime(day, 1) + 5 : absOf(day, 420);
     const panel = new DutyBoardPanel(l.root);
     panel.open(dutyBoardView({
@@ -400,7 +409,7 @@ function dutyBoardScreen(id: string, tab: BoardTab, day: number, o: { asking?: b
 
 /** The day's duty line and objective, as the duty and story systems give them. */
 const DAY_DUTY = 'Duty: Farming with Bram';
-const dayStory: StoryHud = { objective: OBJECTIVES.place, meter: null, items: null };
+const dayStory: StoryHud = { objective: null, meter: null, items: null }; // a beta day: no story objective, the card is the TODO (15b)
 
 /**
  * A task part way through: the run stepped as the duty system steps it, `presses` presses at its stations (the start's
