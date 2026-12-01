@@ -704,6 +704,36 @@ describe('what each Husk held, said as it goes down (SP-3)', () => {
     expect(next[0].at + 0.1).toBeGreaterThanOrEqual(readFor(REFUSED) - 1e-6);
     expect(next[0].at + 0.1).toBeLessThan(readFor(REFUSED) + 0.2);
   });
+
+  // NF-3, the stand's half: a person shot says nothing more. The cut that ends them takes the line that was being said
+  // off the strip (Game's `cut`), so the beat counts that line as over: it held the strip for its whole reading time.
+  test("Mara shot as her refusal is up: her words hold the strip no longer, the next Husk's line is up in the step it goes down, and nothing of hers is said after (NF-3)", () => {
+    const r = armed({ mara: 60, ivo: 60, cass: 60, oren: 40 });
+    r.ctx.dt = 0.1;
+    expect(says(r.run({ kind: 'use', use: 'lowerGun' }).cues)).toEqual([{ kind: 'say', who: 'mara', text: REFUSED }]);
+    const mara = r.layout.people.find((p) => p.id === 'mara')!;
+    expect(r.run(fireAt(r, mara.x, mara.z)).cues.filter((c) => c.kind !== 'sound')).toEqual([{ kind: 'cut' }, { kind: 'huskDown', id: huskOf('mara') }]);
+    // Her line had most of its reading time still to run. The next Husk down says its line at once, not after it.
+    expect(readFor(REFUSED)).toBeGreaterThan(1);
+    expect(says(r.run(husk(r, huskOf('ivo'))).cues)).toEqual([{ kind: 'say', who: 'ivo', text: HUSK_HOLDS.ivo }]);
+    // On to the ending: every line after the shot is a Husk's, and none is hers.
+    for (const h of r.layout.husks) if (h.id !== huskOf('ivo') && h.id !== huskOf('mara')) r.run(husk(r, h.id));
+    const after = saidIn(played(r, 30)).map((l) => l.cue.who);
+    expect(after.length).toBeGreaterThan(0);
+    expect(after).not.toContain('mara');
+  });
+
+  test("a Husk's line is up, another waits, and somebody is shot: the one waiting takes the strip in that step, after the cut, so the cut does not take it down too (NF-3)", () => {
+    const r = armed();
+    r.ctx.dt = 0.1;
+    expect(says(r.run(husk(r, huskOf('ivo'))).cues)).toEqual([{ kind: 'say', who: 'ivo', text: HUSK_HOLDS.ivo }]);
+    expect(says(r.run(husk(r, huskOf('cass'))).cues)).toEqual([]); // Ivo's is being read: hers waits its turn
+    const rook = r.layout.people[0];
+    const shot = r.run(fireAt(r, rook.x, rook.z)).cues.filter((c) => c.kind === 'cut' || c.kind === 'say');
+    expect(shot).toEqual([{ kind: 'cut' }, { kind: 'say', who: 'cass', text: HUSK_HOLDS.cass }]);
+    // And hers has its own time from there: the next one down waits for it as for any line.
+    expect(says(r.run(husk(r, huskOf('oren'))).cues)).toEqual([]);
+  });
 });
 
 describe('the scenes', () => {
