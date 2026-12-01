@@ -1,7 +1,8 @@
 import { describe, expect, test, vi } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import type { NpcId } from '../../src/people/cast';
-import { arrive, dropFromRoster, rosterOf, unnamedActors } from '../../src/people/roster';
+import { arrive, dropFromRoster, presence, rosterOf, unnamedActors } from '../../src/people/roster';
+import { arrived } from '../../src/people/lives';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
 import { CastSystem, type CastHost } from '../../src/game/cast';
 import { LEAVE_SECS } from '../../src/story/cast';
@@ -100,6 +101,24 @@ describe("the board's cuts", () => {
     expect([rosterOf(people).reserves, rosterOf(people).waiting]).toEqual([['cass'], null]);
     arrive(rosterOf(people), 'bram', 5);
     expect(rosterOf(people).waiting).toBe('bram');
+  });
+});
+
+describe('a newcomer brought back (beta 15a)', () => {
+  test('Arlo, back from _cut/ into a free slot, is in the base from that day: his own day 34 no longer holds him', () => {
+    const { people, cast } = stand({ day: 5, phase: 'day', t: 100 });
+    dropFromRoster(people, 'pell', 4, 'rule');
+    expect(arrived(people, 'arlo', 5)).toBe(false);
+    expect(cast.arrive('arlo')).toBe('slot');
+    expect(arrived(people, 'arlo', 5)).toBe(true);
+    expect(presence(rosterOf(people), 'arlo', 5)).toBe('routine');
+  });
+
+  test('one who waits comes too, so a Cut… for them later puts them in the base', () => {
+    const { people, cast } = stand({ day: 5, phase: 'day', t: 100 });
+    expect(cast.arrive('arlo')).toBe('full');
+    expect(cast.cutOnBoard('lio')).toBe(true);
+    expect(arrived(people, 'arlo', 5)).toBe(true);
   });
 });
 
