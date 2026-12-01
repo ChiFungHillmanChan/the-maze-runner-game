@@ -239,7 +239,7 @@ describe('extra use anchors (run systems)', () => {
   });
 
   const pose = (id: NpcId, at: { x: number; z: number }, over: Partial<NpcPose> = {}): NpcPose =>
-    ({ id, x: at.x, z: at.z, yaw: 0, gait: 'still', activity: 'work', place: 'fields', onStage: true, ...over });
+    ({ id, x: at.x, z: at.z, yaw: 0, gait: 'still', speed: 0, activity: 'work', place: 'fields', onStage: true, ...over });
 
   test('the nearest NPC in reach and view is the talk target; a nearer page still wins', () => {
     const p = atPage();

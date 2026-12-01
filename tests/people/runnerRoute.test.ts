@@ -9,6 +9,7 @@ import { npcDef } from '../../src/people/cast';
 import { placeSpot } from '../../src/people/places';
 import { mazePoseAt, runnerRoute, type MazeRoute } from '../../src/people/runnerRoute';
 import { GATE_ZONE, NPC_RUNNERS, type RunnerId } from '../../src/people/runnerTypes';
+import { TASK_SECONDS } from '../../src/people/work';
 
 // The NPC runners' routes through their zones (C4): out of a gate, past the zone's landmarks nearest-first, and home.
 
@@ -119,7 +120,7 @@ describe("the runners' routes (C4)", () => {
       // The landmarks it reaches are the zone's nearest by BFS distance from the out cell, in that order.
       const from = bfsDistances(sealedYard(c.walls, c.world), [route.cells[0]]);
       const nearest = c.world.landmarks.filter((l) => l.zone === c.zone).sort((a, b) => from[a.cell] - from[b.cell]);
-      const reached = route.stops.map((s) => s.cell);
+      const reached = route.stops.slice(0, route.landmarks).map((s) => s.cell); // the first round's: later rounds stand again
       expect(reached, where(c)).toEqual(nearest.slice(0, route.landmarks).map((l) => l.cell));
       if (route.landmarks === 0) continue;
 
@@ -142,6 +143,53 @@ describe("the runners' routes (C4)", () => {
     }
     // A route with time to spare really stops, a stop at a time.
     expect(held).toBeGreaterThan(0);
+  });
+
+  test('at every landmark they reach a runner has time to stand and look round once, running faster or reaching one fewer to make it', () => {
+    const ease = CONFIG.PEOPLE.ease;
+    let checked = 0;
+    for (const c of CASES.filter((q) => q.route.landmarks > 0)) {
+      const { route } = c, hold = route.stops[0].hold;
+      // The stand itself: the stop less the slowing into it and the getting away (half the change of speed each).
+      const stand = hold - route.speed / ease;
+      // And they are home in time, the run and the stops together.
+      expect(route.length / route.speed + route.stops.length * hold, where(c)).toBeLessThanOrEqual(OUT_FOR + 1e-6);
+      if (route.landmarks === 1 && stand < TASK_SECONDS.scan - 1e-6) {
+        // The one landmark a run reaches is kept though it leaves no time to stand there: then they are flat out.
+        expect(route.speed, where(c)).toBeCloseTo(maxSpeed, 9);
+        continue;
+      }
+      expect(stand, where(c)).toBeGreaterThanOrEqual(TASK_SECONDS.scan - 1e-6);
+      expect(mazePoseAt(route, leave + route.stops[0].arrive + hold / 2), where(c)).toMatchObject({ moving: false, speed: 0 });
+      checked++;
+    }
+    // Most routes that reach a landmark check it.
+    expect(checked).toBeGreaterThan(CASES.filter((q) => q.route.landmarks > 0).length * 0.8);
+  });
+
+  test('with time in hand they run the round again, and part of it, so no stand is much longer than a look', () => {
+    const ease = CONFIG.PEOPLE.ease;
+    let again = 0, longest = 0;
+    for (const c of CASES.filter((q) => q.route.landmarks > 0)) {
+      const { route } = c, k = route.landmarks, home = route.cells[0];
+      const stand = route.stops[0].hold - route.speed / ease;
+      longest = Math.max(longest, stand);
+      // Never the minutes a short round used to leave: at most five looks (a part round under three cells is stood out).
+      expect(stand, where(c)).toBeLessThanOrEqual(5 * TASK_SECONDS.scan);
+      if (route.stops.length === k) continue;
+      again++;
+      // Going round again is done at their jog, never faster to fit it in.
+      expect(route.speed, where(c)).toBeCloseTo(speed, 9);
+      // The later stands: first the out cell, where the round ends and the next begins; then that, a landmark of the
+      // round, or (the last of all) where a part round turns back.
+      const marks = route.stops.slice(0, k).map((s) => s.cell), later = route.stops.slice(k);
+      expect(later[0].cell, where(c)).toBe(home);
+      later.forEach((s, i) => expect(s.cell === home || marks.includes(s.cell) || i === later.length - 1, `${where(c)} stand ${k + i}`).toBe(true));
+      // And they are home at the end of it.
+      expect(route.cells[route.cells.length - 1], where(c)).toBe(home);
+    }
+    expect(again).toBeGreaterThan(0);
+    expect(longest).toBeGreaterThanOrEqual(TASK_SECONDS.scan - 1e-6);
   });
 
   test('a zone too far for one run drops landmarks until the route fits', () => {
@@ -181,5 +229,58 @@ describe("the runners' routes (C4)", () => {
       const a = mazePoseAt(route, leave + 0.25), b = mazePoseAt(route, leave + 0.75);
       expect(near(a, b), where(c)).toBeLessThanOrEqual(0.5 * route.speed + 1e-9);
     }
+  });
+
+  test('with time to stand at a landmark a runner slows to a stand there and gets away again; through the gate they run', () => {
+    const { ease } = CONFIG.PEOPLE, DT = 0.05;
+    let stood = 0, sidesSeen = 0;
+    for (const c of CASES.filter((q) => q.route.landmarks > 0)) {
+      const { route } = c, hold = route.stops[0].hold, soft = hold >= route.speed / ease + 1;
+      if (soft) stood++;
+      let last = mazePoseAt(route, leave);
+      for (let cs = leave + DT; cs <= back + 1e-9; cs += DT) {
+        const p = mazePoseAt(route, cs);
+        // No jump anywhere, and never over the route's speed.
+        expect(near(p, last), `${where(c)} at ${cs.toFixed(2)}`).toBeLessThanOrEqual(route.speed * DT + 1e-6);
+        expect(p.speed, `${where(c)} at ${cs.toFixed(2)}`).toBeLessThanOrEqual(route.speed + 1e-9);
+        if (!p.moving) expect(p.speed, `${where(c)} at ${cs.toFixed(2)}`).toBe(0);
+        last = p;
+      }
+      // Out through the gate at a run from the first step, and at a run until home.
+      expect(mazePoseAt(route, leave + 0.1).speed, where(c)).toBeCloseTo(route.speed, 9);
+      for (const [j, s] of route.stops.entries()) {
+        const at = leave + s.arrive, there = cellCenter(s.cell);
+        // Through the middle of the stop they stand on the landmark's cell.
+        for (const f of [0.5, 0.25, 0.75]) {
+          // (A route with no time to spare has no stand at all, and one with too little to slow down in stands only briefly.)
+          if (s.hold === 0 || (f !== 0.5 && !soft)) continue;
+          const p = mazePoseAt(route, at + s.hold * f);
+          expect(p, `${where(c)} stop ${j}`).toMatchObject({ moving: false, speed: 0 });
+          expect(near(p, there), `${where(c)} stop ${j}`).toBeLessThan(1e-6);
+        }
+        if (!soft) continue;
+        // A stand of a second or more; half a second before they reach it they are still coming, slower than their
+        // run, and half a second after they leave it they are under way but not yet at it.
+        const lost = route.speed / (2 * ease);
+        expect(s.hold - 2 * lost, `${where(c)} stop ${j}`).toBeGreaterThanOrEqual(1 - 1e-9);
+        // (A run too short to reach their pace on is over sooner than that: those are left to the no-jump check above.)
+        const metres = (k: number): number => (k < 0 ? 0 : k < route.stops.length ? (route.stops[k].arrive - k * s.hold) * route.speed : route.length);
+        const full = route.speed ** 2 / ease;
+        const sides = [
+          ...(metres(j) - metres(j - 1) >= full ? [mazePoseAt(route, at + lost - 0.5)] : []),
+          ...(metres(j + 1) - metres(j) >= full ? [mazePoseAt(route, at + s.hold - lost + 0.5)] : []),
+        ];
+        sidesSeen += sides.length;
+        for (const p of sides) {
+          expect(p.moving, `${where(c)} stop ${j}`).toBe(true);
+          expect(p.speed, `${where(c)} stop ${j}`).toBeGreaterThan(0);
+          expect(p.speed, `${where(c)} stop ${j}`).toBeLessThan(route.speed);
+          expect(near(p, there), `${where(c)} stop ${j}`).toBeLessThan(route.speed * 0.5);
+        }
+      }
+    }
+    // The sample has routes with time in hand, and runs long enough to see the slowing and the getting away on.
+    expect(stood).toBeGreaterThan(0);
+    expect(sidesSeen).toBeGreaterThan(0);
   });
 });

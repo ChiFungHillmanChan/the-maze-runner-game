@@ -5,6 +5,7 @@ import { worldToCell } from '../../src/core/grid';
 import { isYard } from '../../src/core/sectors';
 import { CAST, npcDef, type NpcDef, type NpcId } from '../../src/people/cast';
 import { coverOf } from '../../src/people/cover';
+import { ownPace, topPace, walkSeconds } from '../../src/people/gait';
 import { scriptFor } from '../../src/people/lines';
 import { MEETING_PLACES, placeSpot, type PlaceId } from '../../src/people/places';
 import { CYCLE, cycleSeconds, hurtToday, meetingPlace, poseAt, presentAt, stopsFor, type NpcPose } from '../../src/people/routine';
@@ -16,7 +17,9 @@ import { routeBetween, type Route } from '../../src/people/walkGraph';
 // The people as the run sees them (ruling C2): the routine, plus what the player does to it. Nothing here names a
 // cell or a metre of the layout: positions come from routes, placeSpot and the yard test.
 
-const { walk: WALK, yieldMax: YIELD_MAX, yieldDist: YIELD_DIST } = CONFIG.PEOPLE;
+const { yieldMax: YIELD_MAX, yieldDist: YIELD_DIST } = CONFIG.PEOPLE;
+/** Seconds `def` takes over `length` m with time in hand: at their own pace, a stand at both ends. */
+const walkTime = (def: NpcDef, length: number): number => walkSeconds(length, ownPace(def));
 type Pt = { x: number; z: number };
 const dist = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.z - b.z);
 /** Nobody in the way: the player far outside the base. */
@@ -105,7 +108,7 @@ describe('people on stage (ruling C2, Review Focus 2)', () => {
     const standAt = before + dist(route.points[leg - 1], route.points[leg]) / 2;
     const player = pointAlong(route, standAt);
     const DT = 0.05;
-    const free = route.length / WALK; // when he would arrive with nobody in the way
+    const free = walkTime(BRAM, route.length); // when he would arrive with nobody in the way
 
     // The player stands there for 60 s, then goes; the trace runs on past his next stop.
     const trace = walkBram(new PeopleSim(SEED), 0, next + 20, DT, (cs) => (cs <= 60 ? player : AWAY));
@@ -148,6 +151,40 @@ describe('people on stage (ruling C2, Review Focus 2)', () => {
     expect(there.cs).toBeLessThan(next);
   });
 
+  test('held up on the way to work, nobody is jumped on into their job: the time lost is made up as they stand', () => {
+    // Their job (people/work) begins with a moment's stand on the slot, then a walk to its first step: on time they
+    // would be off the slot already, so a wait dropped at once on arriving would jump them along that walk.
+    const DT = 0.05;
+    let cases = 0, madeUp = 0;
+    for (const id of ['juno', 'ewan', 'pell', 'lio'] as const) for (const seed of [1, 2, 3]) for (const day of [1, 3, 4]) {
+      const def = npcDef(id), stops = stopsFor(def, day, seed), k = stops.findIndex((q) => q.activity === 'work');
+      if (k < 1) continue;
+      const route = routeBetween(stops[k - 1], stops[k]);
+      if (route.length < 5) continue;
+      cases++;
+      // The player stands on their way, 1.5 m short of the slot, until they have waited and walked on through.
+      const player = pointAlong(route, route.length - 1.5), from = stops[k].from, free = walkTime(def, route.length);
+      const sim = new PeopleSim(seed);
+      let last: NpcPose | null = null, waited = false, lastAt = 0;
+      const end = from + free + 45;
+      for (let cs = from - 1; cs <= end + 1e-9; cs += DT) {
+        lastAt = cs;
+        sim.step(at(day, cs), last === null ? 0 : DT, cs < from + free + YIELD_MAX + 1 ? player : AWAY);
+        const pose = poseOf(sim, id);
+        if (pose.activity === 'idle' && pose.gait === 'still') waited = true;
+        if (last) expect(dist(pose, last), `${id} seed ${seed} day ${day} at ${cs.toFixed(2)}`).toBeLessThanOrEqual(topPace(def) * DT + 1e-6);
+        // Standing at their work, but not yet where the routine has them by now: still making the wait up.
+        if (waited && pose.activity === 'work' && pose.gait === 'still' && JSON.stringify(pose) !== JSON.stringify(poseAt(def, at(day, cs), seed))) madeUp++;
+        last = pose;
+      }
+      expect(waited, `${id} seed ${seed} day ${day} waited`).toBe(true);
+      // Long before their next stop they are the routine again.
+      expect(last).toEqual(poseAt(def, at(day, lastAt), seed));
+    }
+    expect(cases).toBeGreaterThan(20);
+    expect(madeUp).toBeGreaterThan(0);
+  });
+
   test('nobody waits for a player beside or behind them', () => {
     const route = routeBetween({ place: BRAM.hut, slot: BRAM.hutSlot }, stopsFor(BRAM, DAY, SEED)[0]);
     // Along the route's longest leg, a metre clear of its corners (where a turn can bring a player beside into the way).
@@ -164,7 +201,7 @@ describe('people on stage (ruling C2, Review Focus 2)', () => {
     const beside = (b: NpcPose) => ({ x: b.x + 0.6 * Math.cos(b.yaw) - 0.05 * Math.sin(b.yaw), z: b.z + 0.6 * Math.sin(b.yaw) + 0.05 * Math.cos(b.yaw) });
     for (const near of [behind, beside]) {
       let followed = 0;
-      const trace = walkBram(new PeopleSim(SEED), 0, route.length / WALK + 2, DT, (_cs, b) => (b && onLeg(b) ? (followed++, near(b)) : AWAY));
+      const trace = walkBram(new PeopleSim(SEED), 0, walkTime(BRAM, route.length) + 2, DT, (_cs, b) => (b && onLeg(b) ? (followed++, near(b)) : AWAY));
       expect(followed).toBeGreaterThan(100);
       const bad = trace.filter((q) => JSON.stringify(q.pose) !== JSON.stringify(poseAt(BRAM, at(DAY, q.cs), SEED)));
       expect(bad.map((q) => q.cs)).toEqual([]);
@@ -175,7 +212,7 @@ describe('people on stage (ruling C2, Review Focus 2)', () => {
   function longMeetingWalk(): { def: NpcDef; from: number; place: PlaceId; slot: number } {
     for (const def of WHISPERERS) {
       const stops = stopsFor(def, DAY, SEED), k = stops.findIndex((s) => s.activity === 'meet');
-      if (routeBetween(stops[k - 1], stops[k]).length / WALK >= 40) return { def, ...stops[k] };
+      if (walkTime(def, routeBetween(stops[k - 1], stops[k]).length) >= 40) return { def, ...stops[k] };
     }
     throw new Error('no long walk to the meeting');
   }
@@ -229,14 +266,15 @@ describe('people on stage (ruling C2, Review Focus 2)', () => {
     sim.cut(long.def.id, DAY, cs);
     // From the cut on he heads back to work, never one step nearer the meeting.
     let last = dist(held, meeting);
-    for (let k = 0; k < 60; k++) {
+    for (let k = 0; k < 100; k++) {
       sim.step(at(DAY, (cs += DT)), DT, player);
       const p = poseOf(sim, long.def.id);
       expect(p.activity).toBe('work');
       expect(dist(p, meeting)).toBeGreaterThanOrEqual(last - 1e-9);
       last = dist(p, meeting);
     }
-    expect(last).toBeGreaterThan(dist(held, meeting) + 2);
+    // Two seconds out when held, at a walk up from a stand: the couple of metres back to the work he left.
+    expect(last).toBeGreaterThan(dist(held, meeting) + 1.5);
     // A second cut that day changes nothing.
     const now = poseOf(sim, long.def.id);
     sim.cut(long.def.id, DAY, cs);
@@ -421,7 +459,7 @@ describe('absence and the maze (lives.ts hooks)', () => {
     const home = stopsFor(RUNNER, DAY, SEED).find((s) => s.activity === 'idle' && s.from > away.from)!;
     return Math.floor((away.from + home.from) / 2);
   })();
-  const IN_MAZE: MazePose = { x: 123.5, z: -7.25, yaw: 1.25, moving: true };
+  const IN_MAZE: MazePose = { x: 123.5, z: -7.25, yaw: 1.25, moving: true, speed: 3.6 };
 
   test('an absent person drops out of the poses', () => {
     const sim = new PeopleSim(SEED);
@@ -447,7 +485,10 @@ describe('absence and the maze (lives.ts hooks)', () => {
     expect(p).toMatchObject({ x: IN_MAZE.x, z: IN_MAZE.z, yaw: IN_MAZE.yaw, gait: 'jog', activity: 'away', onStage: true });
     pose = { ...IN_MAZE, moving: false };
     sim.step(at(DAY, OUT + 1), 1, AWAY);
-    expect(poseOf(sim, RUNNER.id)).toMatchObject({ x: IN_MAZE.x, z: IN_MAZE.z, gait: 'still', activity: 'away', onStage: true });
+    expect(poseOf(sim, RUNNER.id)).toMatchObject({ x: IN_MAZE.x, z: IN_MAZE.z, gait: 'still', speed: 0, activity: 'away', onStage: true });
+    // Stopped at a landmark they look about them; on the run they do not.
+    expect(poseOf(sim, RUNNER.id).task).toBe('scan');
+    expect(p.task).toBeUndefined();
     // Nobody else is touched.
     expect(poseOf(sim, 'bram')).toEqual(poseAt(npcDef('bram'), at(DAY, OUT + 1), SEED));
   });
@@ -470,6 +511,22 @@ describe('absence and the maze (lives.ts hooks)', () => {
     sim.step(at(DAY, OUT + 0.1), 0.1, IN_MAZE);
     expect(poseOf(sim, RUNNER.id)).toEqual(first);
     expect(first).toMatchObject({ x: IN_MAZE.x, z: IN_MAZE.z, gait: 'jog', activity: 'away' });
+  });
+
+  test('a runner on the run out to the maze stops for nobody', () => {
+    // The maze takes them the second they are past their gate (RUNNERS.leave): a wait would land them there late.
+    const out = stopsFor(RUNNER, DAY, SEED).find((s) => s.activity === 'away')!;
+    const sim = new PeopleSim(SEED), DT = 0.05;
+    let inFront = 0;
+    for (let cs = out.from; cs <= CONFIG.RUNNERS.leave + 1; cs += DT) {
+      const routine = poseAt(RUNNER, at(DAY, cs), SEED);
+      // The player stands a metre ahead of them all the way.
+      const player = routine.gait === 'still' ? AWAY : { x: routine.x + Math.sin(routine.yaw), z: routine.z - Math.cos(routine.yaw) };
+      if (routine.gait !== 'still') inFront++;
+      sim.step(at(DAY, cs), cs === out.from ? 0 : DT, player);
+      expect(poseOf(sim, RUNNER.id)).toEqual(routine);
+    }
+    expect(inFront).toBeGreaterThan(100);
   });
 
   test("a hook does not move a runner on their way out or back, only one out past the gate", () => {

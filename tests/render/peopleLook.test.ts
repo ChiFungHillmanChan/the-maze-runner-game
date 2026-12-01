@@ -25,7 +25,7 @@ beforeAll(() => {
 }, 60_000);
 
 const standing = (id: NpcId, x: number, z: number): NpcPose =>
-  ({ id, x, z, yaw: 0, gait: 'still', activity: 'idle', place: 'campfire', onStage: true });
+  ({ id, x, z, yaw: 0, gait: 'still', speed: 0, activity: 'idle', place: 'campfire', onStage: true });
 
 function camera(): THREE.PerspectiveCamera {
   const c = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 130);

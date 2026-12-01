@@ -9,9 +9,15 @@ import { codeClip, finish, type CodeClipName, type Steps } from './clips';
 // each, tinted per person by vertex colour, and the clips they move with. The bodies and clips are built here at bake
 // time (npm run bake:kit, scripts/bakeKit.ts); the page loads what that wrote (render/kitLoad).
 
-/** What a figure can be doing. Every animation goes through CLIP_NAMES. */
+/**
+ * What a figure can be doing. Every animation goes through CLIP_NAMES. The last seven are work, done with empty hands
+ * at something that stands in the base: tend (hands at the ground, weeding a row or bent over someone lying), gather
+ * (picking a thing up and holding it), bench (hands on a surface at the bottom of the chest), pound (the fist as a
+ * mallet), scan (looking round), ring (pulling a bell rope that hangs in front) and chart (writing on a wall board).
+ */
 export type Motion =
-  | 'idle' | 'walk' | 'jog' | 'crouchWalk' | 'talk' | 'chop' | 'dig' | 'carry' | 'sit' | 'lie' | 'hurt' | 'pickUp';
+  | 'idle' | 'walk' | 'jog' | 'crouchWalk' | 'talk' | 'chop' | 'dig' | 'carry' | 'sit' | 'lie' | 'hurt' | 'pickUp'
+  | 'tend' | 'gather' | 'bench' | 'pound' | 'scan' | 'ring' | 'chart';
 
 /**
  * The one clip-name map: each motion's clip in anims.glb, or `code:<name>` for one built in code (render/clips). The
@@ -31,6 +37,13 @@ export const CLIP_NAMES: Record<Motion, string> = {
   lie: 'Death',
   hurt: 'RecieveHit',
   pickUp: 'PickUp',
+  tend: 'code:tend',
+  gather: 'code:gather',
+  bench: 'code:bench',
+  pound: 'code:pound',
+  scan: 'code:scan',
+  ring: 'code:ring',
+  chart: 'code:chart',
 };
 
 /** Motions played once and held on their last frame: sat down, lying. */
@@ -395,11 +408,11 @@ export interface CharacterKit {
   clips: ReadonlyMap<Motion, THREE.AnimationClip>;
 }
 
-/** One motion's clip, or null: a pack clip it names (`byName`), or the code clip built over the pack's Walk and Idle. */
+/** One motion's clip, or null: a pack clip it names (`byName`), or the code clip built over the pack's Walk, Idle and PickUp. */
 function motionClip(name: string, byName: ReadonlyMap<string, THREE.AnimationClip>): THREE.AnimationClip | null {
   if (!name.startsWith(CODE_PREFIX)) return byName.get(name) ?? null;
-  const walk = byName.get(CLIP_NAMES.walk), idle = byName.get(CLIP_NAMES.idle);
-  return walk && idle ? codeClip(name.slice(CODE_PREFIX.length) as CodeClipName, { walk, idle }) : null;
+  const walk = byName.get(CLIP_NAMES.walk), idle = byName.get(CLIP_NAMES.idle), pickUp = byName.get(CLIP_NAMES.pickUp);
+  return walk && idle ? codeClip(name.slice(CODE_PREFIX.length) as CodeClipName, { walk, idle, pickUp }) : null;
 }
 
 /** Each motion's clip, from the pack's clips (anims.glb) and render/clips; a motion with no clip yet is left out. */

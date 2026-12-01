@@ -6,7 +6,7 @@ import { CONFIG } from '../../src/config';
 import { PHASE_LENGTH, clockJumped, type TimePoint } from '../../src/core/clock';
 import { BASE_PROPS } from '../../src/core/baseLayout';
 import { newRun } from '../../src/core/rules';
-import { BaseLife, bellSwing, cageAt, toolAt, workingNear, type BaseLifeHost } from '../../src/game/baseLife';
+import { BaseLife, bellSwing, cageAt, toolOf, workingNear, type BaseLifeHost } from '../../src/game/baseLife';
 import type { InputFrame } from '../../src/game/input';
 import type { Interaction } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
@@ -17,6 +17,7 @@ import type { NpcId } from '../../src/people/cast';
 import { FELL_ORDER, stationSpot } from '../../src/people/duties';
 import { placeSpot, type PlaceId } from '../../src/people/places';
 import { cycleSeconds, type NpcPose } from '../../src/people/routine';
+import { TASK_BEATS, TASK_SECONDS } from '../../src/people/work';
 import { newRunner } from '../../src/people/runner';
 import { MEAL_TIMES, livePeople, newPeople, readPeople, type PeopleState } from '../../src/people/state';
 import { GOAT_COUNT } from '../../src/render/animals';
@@ -35,7 +36,7 @@ const keys = (o: Partial<InputFrame> = {}): InputFrame => ({
 });
 const working = (id: NpcId, place: PlaceId, slot = 0, o: Partial<NpcPose> = {}): NpcPose => {
   const s = placeSpot(place, slot);
-  return { id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', activity: 'work', place, onStage: true, ...o };
+  return { id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', speed: 0, activity: 'work', place, onStage: true, ...o };
 };
 
 /** A BaseLife on a run of seed SEED from `start`, played the way Game plays it: onClock, anchors, use, step and draw. */
@@ -295,14 +296,22 @@ describe('the dusk bell and the base', () => {
     expect(FELL_ORDER.length).toBeGreaterThan(2);
   });
 
-  test('the two nearest people at work within 20 m sound their tools', () => {
-    expect(toolAt('fields')).toBe('till');
-    expect(toolAt('forestEdge')).toBe('chop');
-    expect(toolAt('chartHouse')).toBeNull();
+  test('the two nearest people at work within 20 m are heard at what their hands are at', () => {
+    expect(toolOf({ task: 'tend', place: 'fields' })).toBe('till');
+    expect(toolOf({ task: 'pound', place: 'workshop' })).toBe('hammer');
+    expect(toolOf({ task: 'pound', place: 'pen' })).toBe('hammer');
+    expect(toolOf({ task: 'bench', place: 'cookhouse' })).toBe('stir');
+    // Quiet: wood gathered by hand (no axe is swung), a look round, a rest, a board written on, and nothing to do at all.
+    expect(toolOf({ task: 'gather', place: 'forestEdge' })).toBeNull();
+    expect(toolOf({ task: 'scan', place: 'fields' })).toBeNull();
+    expect(toolOf({ task: 'rest', place: 'fields' })).toBeNull();
+    expect(toolOf({ task: 'chart', place: 'chartHouse' })).toBeNull();
+    expect(toolOf({ place: 'fields' })).toBeNull();
     const fields = placeSpot('fields', 0);
     const crowd = [
-      working('bram', 'fields', 0), working('wren', 'fields', 1), working('tamsin', 'fields', 2),
-      working('pell', 'chartHouse', 0), // quiet work
+      working('bram', 'fields', 0, { task: 'tend', since: 0 }), working('wren', 'fields', 1, { task: 'tend', since: 2 }),
+      working('tamsin', 'fields', 2, { task: 'tend', since: 0 }),
+      working('pell', 'chartHouse', 0, { task: 'chart', since: 0 }), // quiet work
       working('ewan', 'fields', 3, { gait: 'walk' }), // on the way, not working yet
       working('juno', 'fields', 2, { activity: 'eat' }),
     ];
@@ -310,17 +319,39 @@ describe('the dusk bell and the base', () => {
     const near = workingNear(crowd, player);
     expect(near.map((p) => p.id)).toHaveLength(2);
     const dist = (p: NpcPose) => Math.hypot(p.x - player.x, p.z - player.z);
-    const ranked = crowd.filter((p) => p.gait === 'still' && p.activity === 'work' && toolAt(p.place)).sort((a, b) => dist(a) - dist(b));
+    const ranked = crowd.filter((p) => p.gait === 'still' && p.activity === 'work' && toolOf(p)).sort((a, b) => dist(a) - dist(b));
     expect(near.map((p) => p.id)).toEqual(ranked.slice(0, 2).map((p) => p.id));
     expect(workingNear(crowd, { x: fields.x + 30, z: fields.z })).toEqual([]); // nobody within 20 m
-    // In the game: over a few seconds both of them are heard at their places, and nobody else.
+    // In the game: over six seconds both of them are heard at their places, and nobody else; each once at every beat
+    // of their task they pass (people/work TASK_BEATS), which is when their figure's hands land.
     const r = rig(at(2, 'day', 150), livePeople(newPeople()), crowd);
     r.player.x = player.x;
     r.player.z = player.z;
-    for (let i = 0; i < 60; i++) r.frame();
+    const from = new Map(crowd.map((p) => [p.id, p.since ?? 0]));
+    const heard: [string, number][] = [];
+    for (let i = 0; i < 60; i++) {
+      for (const p of crowd) if (p.since !== undefined) p.since += DT;
+      const before = r.sounds.tool.length;
+      r.frame();
+      for (const [, pos] of r.sounds.tool.slice(before)) heard.push([crowd.find((p) => p.x === pos.x && p.z === pos.z)!.id, i]);
+    }
     const heardAt = new Set(r.sounds.tool.map(([, p]) => `${p.x},${p.z}`));
     expect(heardAt).toEqual(new Set(near.map((p) => `${p.x},${p.z}`)));
     expect(new Set(r.sounds.tool.map(([k]) => k))).toEqual(new Set(['till']));
+    for (const p of near) {
+      // The frames in which a beat fell: frame i takes their count from (from + i DT) to (from + (i + 1) DT); the first frame only begins the count.
+      const start = from.get(p.id)!, loop = TASK_SECONDS.tend, want: number[] = [];
+      for (let go = 0; go < 3; go++) for (const b of TASK_BEATS.tend) {
+        const i = Math.ceil((go * loop + b - start) / DT - 1e-9) - 1;
+        if (i >= 1 && i < 60) want.push(i);
+      }
+      expect(heard.filter(([id]) => id === p.id).map(([, i]) => i), p.id).toEqual(want);
+      expect(want.length).toBeGreaterThanOrEqual(5);
+    }
+    // Standing at the step with the count not moving (the clock held), nothing more is heard.
+    const still = r.sounds.tool.length;
+    for (let i = 0; i < 30; i++) r.frame();
+    expect(r.sounds.tool).toHaveLength(still);
   });
 
   test('the cookhouse murmurs while people eat there, louder nearer', () => {

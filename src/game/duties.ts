@@ -6,11 +6,13 @@ import { BASE_PROPS, toWorld } from '../core/baseLayout';
 import { worldToCell } from '../core/grid';
 import { isYard } from '../core/sectors';
 import { npcDef, type NpcId } from '../people/cast';
-import { DUTY_WITH, boardDuty, repairToday, stationSpot, type DutyId, type Repair, type StationId } from '../people/duties';
+import { DUTY_WITH, boardDuty, repairToday, stationSpot, stationWork, type DutyId, type Repair, type StationId } from '../people/duties';
 import { cycleSeconds, type NpcPose } from '../people/routine';
 import { MEAL_TIMES, hasFlag, specialNews, type PeopleState } from '../people/state';
-import { DutyRunner, START_STATIONS, TASKS, taskAt, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
+import { DutyRunner, START_STATIONS, TASKS, taskAt, type Gesture, type StepAt, type StepResult, type TaskId, type TaskRun } from '../people/tasks';
+import { TASK_SECONDS, strokeSeconds, strokeTime } from '../people/work';
 import { BedsView } from '../render/crops';
+import type { PlayerWork } from '../render/playerFigure';
 import { taskPanel, type TaskPanelState } from '../ui/taskHud';
 import type { DutyGuideView, FreeView, GuideTask } from './guide';
 import type { Interaction, UseAnchor } from './interact';
@@ -20,7 +22,8 @@ import type { RunSystem, StepFrame } from './system';
 // field whose bed needs it, the tree to fell, the hearth, the healer's door while someone lies hurt...) starts its
 // task, and the task's mini-steps count the player's E or Use (a press, a hold, a beat) at their stations through the
 // pure DutyRunner (people/tasks), each count sounding the step's tool. The beds are drawn as they stand
-// (render/crops); the stumps and the goats are base life's (game/baseLife).
+// (render/crops); the stumps and the goats are base life's (game/baseLife). What the player does at a step is also what
+// their own body shows in third person (STEP_WORK, `working`): Game hands it to the player's figure.
 
 const D = CONFIG.DUTIES;
 
@@ -82,6 +85,26 @@ export const STEP_TOOLS: Readonly<Record<TaskId, readonly (Tool | null)[]>> = {
   'heal.herbs': ['till', null], 'heal.bandage': ['stir', null], 'build.repair': [null, 'saw', null, 'hammer'],
   'herd.feed': [null, 'pour'], 'herd.mend': [null, 'hammer', 'hammer'],
 };
+
+/**
+ * What your own body does at each task's steps, in step order (render/playerFigure PlayerWork): the motion the people
+ * do the same work with, empty-handed. Bent to the soil for digging, sowing, watering and picking; the fist knocking
+ * home for chopping, splitting and hammering; hands at a sill for the rest; and a carry's taking up and setting down
+ * is gather, one go of it.
+ */
+export const STEP_WORK: Readonly<Record<TaskId, readonly PlayerWork[]>> = {
+  'farm.till': ['tend'], 'farm.plant': ['gather', 'tend', 'gather'], 'farm.water': ['gather', 'tend'], 'farm.harvest': ['tend', 'gather'],
+  'wood.fell': ['pound', 'gather', 'pound'], 'wood.resin': ['bench', 'gather'], 'cook.meal': ['gather', 'bench', 'gather', 'bench'],
+  'heal.herbs': ['tend', 'gather'], 'heal.bandage': ['bench', 'bench'], 'build.repair': ['gather', 'bench', 'gather', 'pound'],
+  'herd.feed': ['gather', 'bench'], 'herd.mend': ['gather', 'bench', 'pound'],
+};
+
+/** Your body goes on working this long after the last tap or hold, real seconds: taps and holds come in a row. */
+export const WORK_TAIL = 1.2;
+/** And this many beats after the last press of a rhythm: one beat missed does not stop it. */
+export const WORK_BEATS = 2;
+/** A hold let go before its count: the stroke comes back down this many times as fast as it went up. */
+const WORK_LOWER = 2;
 
 /** Someone lying at the healer's now, hurt (routine hurtToday): the one a bandage is for, or null. */
 const lyingHurt = (poses: readonly NpcPose[]): NpcId | null =>
@@ -182,6 +205,19 @@ export class DutySystem implements RunSystem {
    * fresh hold (TaskRun's own lock opens on any frame it is fed no hold, which those frames are).
    */
   private latched = false;
+  /**
+   * What your own body shows of the task (working, workTime, workSpot): the work until `workUntil` on `now`, the
+   * gesture it is done by, and where the thing worked at is. `workFrom` is when the spell of work began (a rhythm's: when
+   * its beat grid did), `workLands` the counts landed in a spell of holds, and `workHeld` how far the hold now held is
+   * toward its count, 0 to 1.
+   */
+  private work: PlayerWork | null = null;
+  private workHow: Gesture = 'tap';
+  private workUntil = 0;
+  private workFrom = 0;
+  private workLands = 0;
+  private workHeld = 0;
+  private readonly workAt: Pt = { x: 0, z: 0 };
 
   constructor(private readonly host: DutyHost) {
     this.repair = repairToday(host.seed, 1);
@@ -272,6 +308,8 @@ export class DutySystem implements RunSystem {
     }
     const { player } = f;
     const station = this.stationNow(run), at = this.spot(station, f.tp);
+    // The step this frame is heard at and the trees down, before the frame counts: a count may move both on.
+    const index = run.stepIndex, felled = this.host.people.felled;
     const onTask = f.target?.kind === 'task';
     if (!f.input.useHeld) this.latched = false;
     else if (!onTask) this.latched = true;
@@ -281,7 +319,73 @@ export class DutySystem implements RunSystem {
       now: this.now, dt: f.dt, held: onTask && f.input.useHeld && !this.latched, pressed: onTask && f.input.interact,
       at: Math.hypot(at.x - player.x, at.z - player.z) <= D.reach ? station : null,
     }, this.host.people, f.tp.day, near);
+    this.show(run, index, r, f.dt, station, f.tp.day, felled);
     this.heard(r, run, f.tp, patient, at);
+  }
+
+  /**
+   * The work your own body shows now, in third person (Game hands it to your figure), or null for none: the motion of
+   * the step you last worked at (STEP_WORK), from the frame a press, a missed beat or a hold was heard at its station
+   * until a little after the last (WORK_TAIL, WORK_BEATS beats for a rhythm, one go for a carry's taking up or setting
+   * down), or until the task is dropped.
+   */
+  get working(): PlayerWork | null {
+    return this.now < this.workUntil ? this.work : null;
+  }
+
+  /**
+   * Seconds into that work's motion to show now (PlayerFigure.update's workTime). A rhythm's strokes land on the
+   * task's own beats, every one, whether pressed or not; a hold's stroke rises as it is held and lands as its count
+   * does, each count a landing, and rests landed between holds; taps keep the strokes going at the motion's own pace,
+   * the first landing with the first tap; a carry's is one go of gather from the press. It makes nothing: it is read
+   * every frame.
+   */
+  get workTime(): number {
+    const w = this.work;
+    if (w === null) return 0;
+    if (w === 'gather') return Math.min(this.now - this.workFrom, TASK_SECONDS.gather);
+    if (this.workHow === 'rhythm') return strokeTime(w, (this.now - this.workFrom) / D.beat);
+    if (this.workHow === 'hold') return strokeTime(w, this.workLands + this.workHeld);
+    return strokeTime(w, (this.now - this.workFrom) / strokeSeconds(w));
+  }
+
+  /** Where the thing worked at is (people/duties stationWork): your body turns to it. The same object every frame. */
+  get workSpot(): Readonly<Pt> {
+    return this.workAt;
+  }
+
+  /**
+   * What your body shows of this frame's step result `r`, heard at step `index` of `run` at `station` (see working
+   * and workTime). A spell of work goes on while the same motion is done by the same gesture and has not stopped;
+   * anything else begins one. `felled` is the trees down before the frame counted.
+   */
+  private show(run: TaskRun, index: number, r: StepResult, dt: number, station: StationId, day: number, felled: number): void {
+    const how = run.def.steps[index].gesture, motion = STEP_WORK[run.def.id][index];
+    const counted = r === 'beat' || r === 'step' || r === 'done';
+    const going = this.now < this.workUntil && this.work === motion && this.workHow === how && how !== 'carry';
+    // A hold is seen before it counts; a rhythm's miss is a swing all the same.
+    const acted = how === 'hold' ? counted || run.holding > 0 : how === 'tap' ? counted : r !== 'none';
+    if (how === 'hold' && going) {
+      if (counted) {
+        this.workLands += 1;
+        this.workHeld = 0;
+      } else {
+        const held = run.holding / D.hold;
+        this.workHeld = held >= this.workHeld ? held : Math.max(held, this.workHeld - (WORK_LOWER * dt) / D.hold);
+      }
+    }
+    if (!acted) return;
+    if (!going) {
+      this.work = motion;
+      this.workHow = how;
+      this.workFrom = how === 'rhythm' ? this.startedAt : this.now;
+      this.workLands = 0;
+      this.workHeld = how === 'hold' && !counted ? run.holding / D.hold : 0;
+      const at = stationWork(station, day, this.host.seed, felled);
+      this.workAt.x = at.x;
+      this.workAt.z = at.z;
+    }
+    this.workUntil = this.now + (how === 'carry' ? TASK_SECONDS.gather : how === 'rhythm' ? WORK_BEATS * D.beat : WORK_TAIL);
   }
 
   /** Nightfall and dawn drop the task (DutyRunner.onClock); nightfall says so. */
@@ -442,6 +546,7 @@ export class DutySystem implements RunSystem {
   private drop(): void {
     this.runner.abandon();
     this.restUntil = this.now + REST;
+    this.workUntil = 0; // and your body stops working with it
   }
 
   /** Where the task's next press is: a carry's pick-up until it is carried, else the step's own station. */

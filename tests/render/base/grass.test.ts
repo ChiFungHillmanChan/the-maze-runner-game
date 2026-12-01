@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { expect, test } from 'vitest';
 import { BASE_PATHS } from '../../../src/core/baseLayout';
 import { LOOK_DEVICE } from '../../../src/dev/look';
-import { GRASS_KEY, buildGrass, type GrassUniforms } from '../../../src/render/base/grass';
+import { GRASS_KEY, buildGrass, centreGrassOn, type GrassUniforms } from '../../../src/render/base/grass';
 import {
   BLADE, FADE_FROM, FLOWER, FLOWER_COLOURS, FOOT_SHADE, FORWARD, MADE, MASK_CUT, NEAR, NEAR_WIDTH, PALETTE, SEED_HASH, TROD_CUT,
-  TROD_HEIGHT, YARD_REACH, grassDraw,
+  TROD_HEIGHT, WORN_CUT, WORN_HEIGHT, WORN_THIN, YARD_REACH, grassDraw,
 } from '../../../src/render/base/pure/grassField';
 import { treadPath, troddenMask } from '../../../src/render/base/trodden';
 import { MASK_SPAN, YARD_HALF } from '../../../src/render/gfx/paint/baseMask';
@@ -83,6 +83,37 @@ test('it draws nothing from out in the maze, and comes back at the gate (Review 
   expect(drawCost(grass).draws).toBe(0); // three issues no draw at an instanceCount of 0
   render(grass, cameraAt(0, 6)); expect(drawn(grass)).toBe(48_000);   // render(): calls onBeforeRender as three does
   expect(drawCost(grass).draws).toBe(1);
+});
+
+test("the tiles stand round the eye on the ground: the camera's own place, or yours while the chase camera draws", () => {
+  const g = buildGrass(new Surfaces('high', null), true), eye = uniformsOf(g).uEye.value; // the base's own
+  tell(g, HIGH);
+  // First person, a scene's camera, any frame the game names no place for: the camera's own, to the bit.
+  const first = cameraAt(3.3, -7.1);
+  render(g, first);
+  expect([eye.x, eye.y]).toEqual([first.matrixWorld.elements[12], first.matrixWorld.elements[14]]);
+  expect(drawn(g)).toBe(48_000);
+  // The chase camera 3.2 m behind you: the tiles are yours, so the near grass is at your feet and not behind them.
+  centreGrassOn(10, 4);
+  const chase = cameraAt(10, 7.2);
+  render(g, chase);
+  expect([eye.x, eye.y]).toEqual([10, 4]);
+  // Not the load test's grass or an exhibit's (built without `follows`): round the camera that draws it, whatever is named.
+  const other = buildGrass(new Surfaces('high', null)), its = uniformsOf(other).uEye.value;
+  render(other, chase);
+  expect([its.x, its.y]).toEqual([chase.matrixWorld.elements[12], chase.matrixWorld.elements[14]]);
+  // In reach is judged from the same place: you at the gate with the camera still out in the maze behind you.
+  centreGrassOn(YARD_HALF + 23, 0);
+  render(g, cameraAt(YARD_HALF + 26.2, 0));
+  expect(drawn(g)).toBe(48_000);
+  // Named no more (first person again, or a scene's cut-away): the camera's own, and out of reach from there.
+  centreGrassOn(null);
+  const away = cameraAt(YARD_HALF + 26.2, 0);
+  render(g, away);
+  expect([eye.x, eye.y]).toEqual([away.matrixWorld.elements[12], away.matrixWorld.elements[14]]);
+  expect(drawn(g)).toBe(0);
+  // The flowers still turn to the camera itself, wherever the tiles stand.
+  expect(shadersOf(g).vertexShader).toContain('vec2 gToSpot = normalize(gSpot - cameraPosition.xz + vec2(1e-4, 0.0));');
 });
 
 test('out of reach and back at each density, with the density told while out of reach', () => {
@@ -229,7 +260,7 @@ test('(Minor a) the GLSL-only logic is pinned: the tier, the tile, the fade from
     'float gNear = step(float(gl_InstanceID) + 0.5, uNear);',
     'float gRadius = mix(uRadius, uNearRadius, gNear);',
     'vec2 gFwd = -vec2(viewMatrix[0][2], viewMatrix[2][2]);',
-    'vec2 gCentre = cameraPosition.xz + gFwd * (FORWARD * gRadius);',
+    'vec2 gCentre = uEye + gFwd * (FORWARD * gRadius);',
     'float gSide = 2.0 * gRadius;',
     'vec2 gLo = gCentre - gRadius;',
     'vec2 gSpot = gLo + mod(aSeed.xy * gSide - gLo, gSide);',
@@ -254,6 +285,7 @@ test('(Minor a) every constant the shaders are made with is the pure module\'s',
     ['FLOWER_PATCH', FLOWER.patch], ['FLOWER_NOISE', FLOWER.noise], ['FLOWER_CLEAR', FLOWER.clear], ['FLOWER_HEAD', FLOWER.head],
     ['FLOWER_STEM', FLOWER.stem], ['FLOWER_LEAST', FLOWER.least], ['FLOWER_MORE', FLOWER.more],
     ['TROD_CUT0', TROD_CUT[0]], ['TROD_CUT1', TROD_CUT[1]], ['TROD_HEIGHT', TROD_HEIGHT],
+    ['WORN_CUT0', WORN_CUT[0]], ['WORN_CUT1', WORN_CUT[1]], ['WORN_HEIGHT', WORN_HEIGHT], ['WORN_THIN', WORN_THIN],
   ];
   for (const [name, x] of floats) expect(v, name).toContain(`const float ${name} = ${glsl(x)};`);
   expect(f).toContain(`const float FOOT_SHADE = ${glsl(FOOT_SHADE)};`);
@@ -287,7 +319,8 @@ test('(Minor d) the turn, the tilt, the dry tone and a flower\'s size are drawn 
 test('the flowers: candidates of the main tier only, in patches, clear of the paths, a stem and a head turned to the eye', () => {
   const v = linesOf(shadersOf(grass).vertexShader);
   for (const line of [
-    'if (aFlower > 0.5 && uFlowers > 0.5 && gNear < 0.5 && gShare > 0.0 && gTrod <= 0.0) {', // none where trodden at all
+    // None on ground worn at all, so none where trodden either (the worn cut is the lower): the yard's own ways bear none.
+    'if (aFlower > 0.5 && uFlowers > 0.5 && gNear < 0.5 && gShare > 0.0 && gWorn <= 0.0) {',
     'gFlower = step(FLOWER_PATCH, flowerPatch(gSpot)) * step(FLOWER_CLEAR, pathDistance(gSpot));',
     // Turned to the eye: its across is square to the line from the eye.
     'vec2 gToSpot = normalize(gSpot - cameraPosition.xz + vec2(1e-4, 0.0));',
@@ -302,14 +335,19 @@ test('telling it the values never flips visible, and each preset draws its own b
   }
 });
 
-test('the trodden path (lane trodden): one more fetch at the foot, where uMask is sampled; a trodden blade lies down, its sway with it; no flower', () => {
+test('the trodden path (lane trodden) and the yard\'s own wear: one more fetch at the foot, where uMask is sampled; a trodden blade lies down, its sway with it; a worn one is shorter and one of fewer; no flower', () => {
   const s = shadersOf(grass), v = linesOf(s.vertexShader);
   for (const line of [
-    // troddenShare: the trodden mask at the blade's foot, at the very uv the yard's mask is sampled at.
+    // The trodden mask at the blade's foot, at the very uv the yard's mask is sampled at, read once for both cuts
+    // (the yard's wear lies in the same mask, under the trail's cut): troddenShare and wornShare.
     'vec2 gUv = gSpot / MASK_SPAN + 0.5;',
-    'float gTrod = smoothstep(TROD_CUT0, TROD_CUT1, textureLod(uTrod, gUv, 0.0).r);',
-    // trodPress: pressed down to TROD_HEIGHT of its height...
-    'float gPress = mix(1.0, TROD_HEIGHT, gTrod);',
+    'float gTrodden = textureLod(uTrod, gUv, 0.0).r;',
+    'float gTrod = smoothstep(TROD_CUT0, TROD_CUT1, gTrodden);',
+    'float gWorn = smoothstep(WORN_CUT0, WORN_CUT1, gTrodden);',
+    // wornStands: fewer blades on worn ground, by the shade each already has (no draw more), all of them under the trail.
+    'gShare *= step(WORN_THIN * gWorn * (1.0 - gTrod), fract(aSeed.w));',
+    // trodPress: a worn blade at WORN_HEIGHT of its height, a trodden one pressed down to TROD_HEIGHT...
+    'float gPress = mix(mix(1.0, WORN_HEIGHT, gWorn), TROD_HEIGHT, gTrod);',
     'float gHeight = mix((LEAST + MORE * aSeed.z) * gGrow * gPress, (FLOWER_LEAST + FLOWER_MORE * aSeed.z) * gFade, gFlower);',
     // ...its bend kept (grow alone), so it lies over...
     'gLocal = vec3(position.x * mix(1.0, NEAR_WIDTH, gNear), gT * gHeight, position.z * gGrow);',
@@ -322,11 +360,14 @@ test('the trodden path (lane trodden): one more fetch at the foot, where uMask i
   expect(src.indexOf('textureLod(uTrod')).toBeGreaterThan(src.indexOf('vec2 gUv = '));
   expect(src.indexOf('textureLod(uTrod')).toBeLessThan(src.indexOf('if (aFlower > 0.5'));
   expect(s.fragmentShader).not.toContain('uTrod');
+  // The thinning is settled before the blade's growth is: a blade gone from worn ground has no height, no bend and no sway.
+  expect(src.indexOf('gShare *= step(WORN_THIN')).toBeLessThan(src.indexOf('float gGrow = gShare * gFade;'));
+  expect(src.indexOf('gShare *= step(WORN_THIN')).toBeGreaterThan(src.indexOf('gShare *= step(max(abs(gSpot.x)'));
 });
 
 test("on three's own renderer: the run's compile builds the grass's one program, and a trail's paths, cleared and laid again, link none and keep its key", () => {
   const renderer = threeOnFakeGl();
-  renderer.capabilities.maxTextureSize = 4096; // the fake GL answers 8 for every limit; the mask is 128 px
+  renderer.capabilities.maxTextureSize = 4096; // the fake GL answers 8 for every limit; the mask is 256 px
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   const scene = new THREE.Scene(), g = buildGrass(new Surfaces('high', null));
   scene.fog = new THREE.FogExp2(0x1e2a48, 0.06);

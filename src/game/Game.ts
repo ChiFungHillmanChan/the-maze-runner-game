@@ -18,16 +18,18 @@ import { killNpc } from '../people/lives';
 import { placeSpot, type Spot } from '../people/places';
 import { becomeRunner, copyRunner, grantForecast, runnerStatusOn, type RunnerSave } from '../people/runner';
 import { livePeople, snapshotPeople, type PeopleState } from '../people/state';
+import { REACH } from '../people/work';
 import { knownByName } from '../ui/nameTags';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, openExitWall, type MazeMeshes } from '../render/maze';
 import { buildBase, type BaseProps } from '../render/base';
+import { centreGrassOn } from '../render/base/grass';
 import { FOLIAGE_SEE } from '../render/base/trees';
 import type { CharacterKit } from '../render/characters';
 import type { GraphicsController } from '../render/gfx/controller';
 import { legacyTier } from '../render/gfx/settings';
 import { GuideTrail } from '../render/guideTrail';
-import { PlayerFigure } from '../render/playerFigure';
+import { PlayerFigure, type PlayerWork } from '../render/playerFigure';
 import { buildBurrows, buildExit, buildHideSpots, buildHideVeil, buildPage, type ExitProp } from '../render/props';
 import type { Tier } from '../render/quality';
 import { VIEW_FOV, createScene, disposeObjects, shakeAmplitude, skyView, type SceneKit } from '../render/scene';
@@ -46,7 +48,7 @@ import type { RunSummary } from '../ui/menus';
 import { NameEntry } from '../ui/nameEntry';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
-import { ARM, ChaseRig, copyCam, lookNear, lookNearChase, pivotHeight, wideFov, type ChaseCam } from './chase';
+import { ARM, ChaseRig, bendYaw, copyCam, lookNear, lookNearChase, pivotHeight, wideFov, type ChaseCam } from './chase';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
@@ -123,6 +125,8 @@ function nearBack(c: Readonly<ChaseCam>, tracked: boolean, x: number, eye: numbe
   return dx * dx + dy * dy + dz * dz <= ARM * ARM;
 }
 
+/** At a duty's work your body turns to the thing worked at from this far off it or more (m): nearer, there is no way to face. */
+const WORK_FACE_MIN = 0.2;
 /** Real seconds to fade to black when falling asleep, and when caught; then wake (or reload) under the black. */
 const SLEEP_FADE_OUT = 1.2;
 const CAUGHT_FADE_OUT = 1.5;
@@ -311,6 +315,8 @@ export class Game {
   private readonly wideCam: ChaseCam = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0, fov: VIEW_FOV };
   /** The chase placed this frame framed a talk (placeChase): that frame is drawn widened, the plain chase never. */
   private talkFramed = false;
+  /** The duty's work your body shows in this frame's chase (placeChase), or null: read only in a frame the chase drew. */
+  private workShown: PlayerWork | null = null;
   /** The name entry (ui/nameEntry), built the first time the story asks for the name: after the session's pause menu. */
   private nameEntry: NameEntry | null = null;
   /** The cutscenes' bars, subtitles and skip ring (ui/cutscene), built when the first scene shows. */
@@ -636,6 +642,7 @@ export class Game {
       ...[...this.systems].reverse().map((s) => () => s.dispose()),
       () => this.night.reset(),
       () => this.night.dispose(), // the Husks' herd out of the scene before view.dispose frees what is left in it
+      () => centreGrassOn(null), // the grass round the camera again: no place of this run's is left named
       () => this.soundscape.stop(),
       () => this.opts.music.stop(),
       () => this.debug?.dispose(),
@@ -1214,6 +1221,10 @@ export class Game {
       this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
       this.view.followShadow(p.x, p.z);
     }
+    // The yard's grass stands round you while the chase camera draws (and while a scene filmed as written eases out of
+    // it), not round the camera 3 m behind you; round the camera itself in every other frame: first person, where it is
+    // your eye, and a scene's own camera, which may be a cut-away far from you.
+    centreGrassOn(third && !filming ? p.x : null, p.z);
     // The lantern at your hand each frame third person draws, and back on the camera once as it stops: a run that never
     // draws third person never moves it.
     if (third) this.view.mountLantern(this.rig.hand);
@@ -1228,7 +1239,9 @@ export class Game {
       const you = shot.you!;
       this.you.update(you.x, you.y, you.z, you.yaw, false, third && this.rig.bodyShown && this.bodyIn, realDt);
     } else {
-      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt);
+      // At a duty's work, in a frame the chase draws, it does the work where it stands (placeChase's workShown).
+      const work = third && chase ? this.workShown : null;
+      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt, work, this.duties.workTime);
     }
     // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour
     // in the Yard, the corridor's in the maze, in a scene the same dimmed with the lights. Read once the camera is placed,
@@ -1277,9 +1290,21 @@ export class Game {
    */
   private placeChase(tp: TimePoint, dt: number, realDt: number): boolean {
     const p = this.player, rig = this.rig;
-    rig.face(this.walking, this.walkYaw, p.yaw, dt);
-    const boxes = this.boxesAt(tp, p.x, p.z);
     const talk = this.peopleSystem.talkSpot;
+    // At a duty's work (DutySystem.working) your body does the work, standing, turned to the thing worked at as it turns
+    // to the way it walks: the drawn body only, your own facing stays the camera's. Not while you walk (the gait's) or
+    // talk (the talk frames you at 2 m). Standing on the thing itself, it keeps the way it faces.
+    const work = talk === null && !this.walking ? this.duties.working : null;
+    this.workShown = work;
+    const boxes = this.boxesAt(tp, p.x, p.z);
+    if (work === null) rig.face(this.walking, this.walkYaw, p.yaw, dt);
+    else {
+      const at = this.duties.workSpot, dx = at.x - p.x, dz = at.z - p.z;
+      let to = dx * dx + dz * dz > WORK_FACE_MIN * WORK_FACE_MIN ? Math.atan2(dx, -dz) : rig.bodyYaw;
+      // A work that bends to the ground bends where the head goes into nothing: beside a wall you stand against, not into it.
+      if (work === 'tend' || work === 'gather') to = bendYaw(p.x, p.z, to, REACH.foot, boxes);
+      rig.face(true, to, p.yaw, dt);
+    }
     this.talkFramed = talk !== null;
     return talk ? rig.talk(p, this.eye, talk.x, talk.z, boxes) : rig.follow(p, this.eye, boxes, realDt);
   }

@@ -13,8 +13,9 @@ const PACK_CLIPS = [
   'Idle', 'Walk', 'Run', 'Death', 'RecieveHit', 'PickUp', 'Walk_Carry', 'Run_Carry', 'Roll', 'Jump', 'SitDown', 'StandUp',
   'Victory', 'Defeat', 'Punch', 'SwordSlash', 'Shoot_OneHanded',
 ];
-const CODE_CLIPS = ['crouchWalk', 'talk', 'chop', 'dig'];
-const MOTIONS: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp'];
+const WORK_CLIPS = ['tend', 'gather', 'bench', 'pound', 'scan', 'ring', 'chart'] as const;
+const CODE_CLIPS = ['crouchWalk', 'talk', 'chop', 'dig', ...WORK_CLIPS];
+const MOTIONS: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp', ...WORK_CLIPS];
 
 const PALETTE: Palette = { skin: 0xc68c64, hair: 0x3a2412, shirt: 0x5a7a4a, trousers: 0x40444c, accent: 0x7a5030 };
 

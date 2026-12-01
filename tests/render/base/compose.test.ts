@@ -4,7 +4,10 @@ import { CONFIG } from '../../../src/config';
 import { BASE_PROPS } from '../../../src/core/baseLayout';
 import { FELL_ORDER } from '../../../src/people/duties';
 import { BASE_CALLS_HIGH, composeBase, type BaseLook } from '../../../src/render/base/compose';
+import { centreGrassOn } from '../../../src/render/base/grass';
 import { HOUSE_KINDS, chimneyTops } from '../../../src/render/base/houses';
+import { groundWear } from '../../../src/render/base/pure/wear';
+import { troddenMask } from '../../../src/render/base/trodden';
 import { YARD_KINDS } from '../../../src/render/base/yard';
 import { BedsView } from '../../../src/render/crops';
 import { BASE_SETS } from '../../../src/render/gfx/paint/sets';
@@ -75,6 +78,35 @@ test('one light of glass for the whole base, lit by the sky', () => {
   tellSky(look, skyAt({ day: 1, phase: 'night', t: 60 })); expect(look.glass.emissiveIntensity).toBeGreaterThan(11);
   tellSky(look, skyAt({ day: 1, phase: 'day', t: CONFIG.DAY / 2 })); expect(look.glass.emissiveIntensity).toBe(0);
   expect((look.getObjectByName('base:glass') as THREE.Mesh).material).toBe(look.glass);
+});
+
+test('the base\'s build lays the yard\'s own ground (its people\'s wear, its bare ground and the verge) under its grass, once: the session\'s trodden mask holds it, and a second base sends nothing more', () => {
+  const tex = troddenMask(), data = tex.image.data as Uint8Array, want = new Uint8Array(data.length);
+  groundWear(want);
+  expect(data).toEqual(want); // `look` above was the first base built
+  expect(want.some((v) => v > 0)).toBe(true);
+  const grassOf = (l: BaseLook): { uTrod: { value: THREE.Texture } } => ((l.getObjectByName('baseGrass') as THREE.Mesh).material as THREE.Material).userData.grass;
+  expect(grassOf(look).uTrod.value).toBe(tex);
+  const v = tex.version;
+  expect(grassOf(composeBase(new Surfaces('high', null))).uTrod.value).toBe(tex);
+  expect(tex.version).toBe(v);
+});
+
+test("the base's own grass stands round the place the game names (yours, while the chase camera draws)", () => {
+  const mesh = look.getObjectByName('baseGrass') as THREE.Mesh;
+  const eye = ((mesh.material as THREE.Material).userData.grass as { uEye: { value: THREE.Vector2 } }).uEye.value;
+  const cam = new THREE.PerspectiveCamera();
+  cam.position.set(4, 2.65, 9.2);
+  cam.updateMatrixWorld(true);
+  const draw = (): number[] => {
+    mesh.onBeforeRender({} as THREE.WebGLRenderer, new THREE.Scene(), cam, mesh.geometry, mesh.material as THREE.Material, null as unknown as THREE.Group);
+    return [eye.x, eye.y];
+  };
+  expect(draw()).toEqual([4, 9.2]);
+  centreGrassOn(4, 6);
+  expect(draw()).toEqual([4, 6]);
+  centreGrassOn(null);
+  expect(draw()).toEqual([4, 9.2]);
 });
 
 test('a second base is its own: its trees stand, and it shares the session\'s textures (Review Focus 4 and 5)', () => {

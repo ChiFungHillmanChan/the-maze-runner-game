@@ -109,7 +109,7 @@ export const MASK_CUT = [0.45, 0.5] as const;
  * The trodden mask's share (render/base/trodden: the guide trail's prints, stamped as pure/trodden's soft discs, a half
  * at their radius), as the shader samples it at the blade's foot, is cut: none below TROD_CUT[0], whole by TROD_CUT[1].
  * Its middle is the stamp's half, so the worn path's edge is about the disc's radius from the prints' line, and whole
- * along it, however the 1.25 m texels fall.
+ * along it, however the texels fall.
  */
 export const TROD_CUT = [0.4, 0.6] as const;
 /**
@@ -117,6 +117,16 @@ export const TROD_CUT = [0.4, 0.6] as const;
  * lies over, short and slanting, and the prints show between the blades along the worn path.
  */
 export const TROD_HEIGHT = 0.25;
+/**
+ * The people's own wear (pure/wear: the same mask, held under TROD_CUT[0]) is cut lower: none below WORN_CUT[0], a
+ * well-worn way's from WORN_CUT[1]. So the trail's stamp is worn before it is trodden, and its pressed path has a
+ * shoulder of worn grass a pace wide, not a ruled edge.
+ */
+export const WORN_CUT = [0.12, 0.34] as const;
+/** On a well-worn way a blade stands at this share of its height: grazed and trampled short, but standing. */
+export const WORN_HEIGHT = 0.5;
+/** ...and this share of the blades are gone (wornStands): the sward is thin there, not mown. */
+export const WORN_THIN = 0.55;
 
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
 /** GLSL's smoothstep. */
@@ -131,7 +141,7 @@ const mod = (x: number, y: number): number => x - y * Math.floor(x / y);
  * The centre of the tile of blades for an eye at (eyeX, eyeZ): the eye plus the view's forward on the ground (fwdX, fwdZ),
  * times FORWARD × radius. The forward on the ground is the view's forward with its height dropped, not made whole again:
  * as the view tips toward straight down it shrinks, and the centre comes smoothly in to the eye, with no jump.
- *   GLSL: vec2 centre = cameraPosition.xz + fwd * (FORWARD * uRadius);
+ *   GLSL: vec2 centre = uEye + fwd * (FORWARD * uRadius);   (uEye: the eye on the ground, render/base/grass)
  */
 export function tileCentre(eyeX: number, eyeZ: number, fwdX: number, fwdZ: number, radius: number): { x: number; z: number } {
   return { x: eyeX + fwdX * (FORWARD * radius), z: eyeZ + fwdZ * (FORWARD * radius) };
@@ -171,7 +181,7 @@ export interface GrassTiers {
  * distance from its own tile's centre, so none at its own tile's every edge (P10, in each tier).
  *   GLSL: float gNear = step(float(gl_InstanceID) + 0.5, uNear);
  *         float gRadius = mix(uRadius, uNearRadius, gNear);
- *         vec2 gCentre = cameraPosition.xz + gFwd * (FORWARD * gRadius);
+ *         vec2 gCentre = uEye + gFwd * (FORWARD * gRadius);
  *         float gSide = 2.0 * gRadius; vec2 gLo = gCentre - gRadius;
  *         vec2 gSpot = gLo + mod(aSeed.xy * gSide - gLo, gSide);
  *         float gFade = 1.0 - smoothstep(FADE_FROM * gRadius, gRadius, distance(gSpot, gCentre));
@@ -231,27 +241,51 @@ export function grownShare(own: number, sampled: number): number {
 
 /**
  * How trodden a blade's foot is, 0..1, from the trodden mask's share sampled there: the cut of TROD_CUT (see there).
- *   GLSL: float gTrod = smoothstep(TROD_CUT0, TROD_CUT1, textureLod(uTrod, gUv, 0.0).r);
+ *   GLSL: float gTrodden = textureLod(uTrod, gUv, 0.0).r;
+ *         float gTrod = smoothstep(TROD_CUT0, TROD_CUT1, gTrodden);
  */
 export function troddenShare(sampled: number): number {
   return smoothstep(TROD_CUT[0], TROD_CUT[1], sampled);
 }
 
 /**
- * What a blade trodden `trod` (troddenShare's) keeps of its height and its sway: all of it untrodden, TROD_HEIGHT trodden.
- *   GLSL: float gPress = mix(1.0, TROD_HEIGHT, gTrod);
+ * How worn the ground at a blade's foot is, 0..1, from the same sample: the cut of WORN_CUT (see there). Whole wherever
+ * the foot is trodden at all, since the trail's cut is the higher.
+ *   GLSL: float gWorn = smoothstep(WORN_CUT0, WORN_CUT1, gTrodden);
  */
-export function trodPress(trod: number): number {
-  return 1 + (TROD_HEIGHT - 1) * trod;
+export function wornShare(sampled: number): number {
+  return smoothstep(WORN_CUT[0], WORN_CUT[1], sampled);
+}
+
+/**
+ * Whether a blade still stands on ground worn `worn` (wornShare's) and trodden `trod` (troddenShare's): WORN_THIN of
+ * the blades are gone where the ground is worn through, fewer where less, and none under the trail's press, where the
+ * grass is all there, lying down. Which go is told by `shade`, the blade's own shade of its green (0..1, the fraction
+ * of aSeed.w), a draw every blade already has: the darkest go first, so what is left on a worn way is a little paler,
+ * and the vertex shader makes no draw more for it.
+ *   GLSL: gShare *= step(WORN_THIN * gWorn * (1.0 - gTrod), fract(aSeed.w));
+ */
+export function wornStands(worn: number, trod: number, shade: number): boolean {
+  return shade >= WORN_THIN * worn * (1 - trod);
+}
+
+/**
+ * What a blade keeps of its height and its sway on ground trodden `trod` (troddenShare's) and worn `worn` (wornShare's):
+ * all of it on fresh ground, WORN_HEIGHT on a well-worn way, TROD_HEIGHT under the trail's prints whatever the wear.
+ *   GLSL: float gPress = mix(mix(1.0, WORN_HEIGHT, gWorn), TROD_HEIGHT, gTrod);
+ */
+export function trodPress(trod: number, worn = 0): number {
+  const stood = 1 + (WORN_HEIGHT - 1) * worn;
+  return stood + (TROD_HEIGHT - stood) * trod;
 }
 
 /**
  * A blade's height in metres: (least + more × patch) × share × fade × press, patch its seed's own 0..1, share the cut
- * mask's (maskShare), fade bladeFade's, press trodPress's of how trodden it is (none: 1).
+ * mask's (maskShare), fade bladeFade's, press trodPress's of how trodden and how worn its foot is (neither: 1).
  *   GLSL: float height = (LEAST + MORE * aSeed.z) * grow * gPress;   // grow = share * fade
  */
-export function bladeHeight(patch: number, share: number, fade: number, trod = 0): number {
-  return (BLADE.least + BLADE.more * patch) * share * fade * trodPress(trod);
+export function bladeHeight(patch: number, share: number, fade: number, trod = 0, worn = 0): number {
+  return (BLADE.least + BLADE.more * patch) * share * fade * trodPress(trod, worn);
 }
 
 const fract = (x: number): number => x - Math.floor(x);
@@ -312,13 +346,14 @@ export function pathDistance(x: number, z: number): number {
 
 /**
  * Whether a blade is a flower: a candidate (one instance in FLOWER.every) of the main tier, flowers on (the density's),
- * where the grass grows (`share`, grownShare's, over 0) and is not trodden at all (`trod`, troddenShare's, 0), in a patch
- * (flowerPatch at least FLOWER.patch) and FLOWER.clear m or more from a path (pathDistance), as the mockup keeps them.
- *   GLSL: if (aFlower > 0.5 && uFlowers > 0.5 && gNear < 0.5 && gShare > 0.0 && gTrod <= 0.0)
+ * where the grass grows (`share`, grownShare's, over 0) on ground not worn at all (`worn`, wornShare's, 0: so not
+ * trodden either), in a patch (flowerPatch at least FLOWER.patch) and FLOWER.clear m or more from a path
+ * (pathDistance), as the mockup keeps them.
+ *   GLSL: if (aFlower > 0.5 && uFlowers > 0.5 && gNear < 0.5 && gShare > 0.0 && gWorn <= 0.0)
  *           gFlower = step(FLOWER_PATCH, flowerPatch(gSpot)) * step(FLOWER_CLEAR, pathDistance(gSpot));
  */
-export function flowerShows(candidate: boolean, near: boolean, flowersOn: boolean, share: number, x: number, z: number, trod = 0): boolean {
-  return candidate && !near && flowersOn && share > 0 && trod <= 0 && flowerPatch(x, z) >= FLOWER.patch && pathDistance(x, z) >= FLOWER.clear;
+export function flowerShows(candidate: boolean, near: boolean, flowersOn: boolean, share: number, x: number, z: number, worn = 0): boolean {
+  return candidate && !near && flowersOn && share > 0 && worn <= 0 && flowerPatch(x, z) >= FLOWER.patch && pathDistance(x, z) >= FLOWER.clear;
 }
 
 /**

@@ -3,6 +3,7 @@ import { CONFIG } from '../../config';
 import { probeCardRequested, type ProbeCard } from '../../dev/probeCard';
 import { buildGrass, type GrassUniforms } from '../base/grass';
 import { buildTree, type TreeShape } from '../base/trees';
+import { unwornMask } from '../base/trodden';
 import { HuskHerd, type HerdFigure } from '../husk/herd';
 import { HuskMotion } from '../husk/pure/motionDriver';
 import { idlePhase } from '../husk/pure/rig';
@@ -453,6 +454,9 @@ export function buildProbeScene(aspect: number, cardOf: ProbeCard = 'own'): Prob
   const growth = (grass.material as THREE.Material).userData.grass as GrassUniforms;
   const mask = ownTexture(ownMaskTexels(), growth.uMask.value);
   growth.uMask.value = mask;
+  // No wear either: the yard's own (render/base/trodden) is laid when a base is built, and the test times the same grass
+  // before one and after.
+  growth.uTrod.value = unwornMask();
   const needles = (tree.getObjectByName(`trees:${TREE_SHAPE}:leaves`) as THREE.Mesh).material as THREE.MeshStandardMaterial;
   // The dev server's card split (ledger 249) keeps the session's painted card, which is the session's to free.
   const card = cardOf === 'own' ? ownTexture(ownCardTexels(), needles.map!) : null;
