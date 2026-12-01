@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { CONFIG } from '../../src/config';
 import { ARM, ChaseRig, PIVOT_Y, talkClear } from '../../src/game/chase';
 import { storyCage } from '../../src/game/cutscene';
-import { CAR_H, CageView, propParts } from '../../src/render/base';
+import { CAR_H, CageView, YOKE_TOP, propParts } from '../../src/render/base';
+import { ROPE_R, PULLEY_Y } from '../../src/render/base/lift';
 import { Solid, type Slot } from '../../src/render/base/solid';
 import { addYardThing } from '../../src/render/base/yard';
 import { BASE_PROPS, BASE_SOLIDS, SPAWN } from '../../src/core/baseLayout';
@@ -302,7 +303,7 @@ const DOUBLE: Record<Slot, THREE.Material> = { plaster: double(), wood: double()
 const hatchAsArrival = (() => {
   let made: {
     car: THREE.Mesh; body: THREE.Box3; floor: THREE.Box3; iron: THREE.Box3[]; parts: THREE.Box3[];
-    look: THREE.Mesh[]; wheels: THREE.Mesh; tris: THREE.Triangle[];
+    look: THREE.Mesh[]; wheels: THREE.Mesh; rope: THREE.Mesh; tris: THREE.Triangle[];
   } | null = null;
   return () => {
     if (made) return made;
@@ -342,6 +343,12 @@ const hatchAsArrival = (() => {
     wheels.matrixAutoUpdate = false;
     wheels.matrix.copy(real.matrixWorld);
     wheels.matrixWorld.copy(real.matrixWorld);
+    // The rope hangs on the shaft's axis, the arrival camera's plane: its twin too, from the yoke's top to the sheave.
+    const ropeReal = v.getObjectByName('cageRope') as THREE.Mesh;
+    const rope = new THREE.Mesh(ropeReal.geometry, DOUBLE.stone);
+    rope.matrixAutoUpdate = false;
+    rope.matrix.copy(ropeReal.matrixWorld);
+    rope.matrixWorld.copy(ropeReal.matrixWorld);
     const tris: THREE.Triangle[] = [];
     for (const m of [...look, wheels]) {
       const g = m.geometry, at = g.getAttribute('position'), index = g.index;
@@ -349,7 +356,7 @@ const hatchAsArrival = (() => {
       const pt = (k: number): THREE.Vector3 => new THREE.Vector3().fromBufferAttribute(at, index ? index.getX(k) : k).applyMatrix4(m.matrixWorld);
       for (let k = 0; k + 2 < n; k += 3) tris.push(new THREE.Triangle(pt(k), pt(k + 1), pt(k + 2)));
     }
-    made = { car, body, floor, iron, parts, look, wheels, tris };
+    made = { car, body, floor, iron, parts, look, wheels, rope, tris };
     return made;
   };
 })();
@@ -499,7 +506,7 @@ test('from the moment Rook reaches you to the end, the sight line to his eyes cl
 
 test('the arrival\'s third camera never looks through the car\'s rails or the headframe at a key, and its eye is never in a solid', () => {
   const A = anchorsOf({ crowd: [...crowdOf()] });
-  const { car, body, look: drawn, wheels, iron, floor, tris } = hatchAsArrival();
+  const { car, body, look: drawn, wheels, rope, iron, floor, tris } = hatchAsArrival();
   // The car's way out is the side you step out of, toward the hand-back spot; its other three sides are barred.
   const out = sceneEnd(arrival, A).z > HATCH.z ? body.max.z : body.min.z;
   const rc = new THREE.Raycaster();
@@ -509,11 +516,11 @@ test('the arrival\'s third camera never looks through the car\'s rails or the he
     const eye = new THREE.Vector3(cam.x, cam.y, cam.z), look = new THREE.Vector3(cam.lookX, cam.lookY, cam.lookZ);
     const dir = look.clone().sub(eye).normalize(), len = eye.distanceTo(look);
     // The line to you hits none of the car (its iron, its floor), nor any part of the hatch as drawn in look C (part 3): curb,
-    // legs, beam, bearings, winch, rope run, bell, lamp, and the turning sheave and drum; the legacy parts are no longer drawn.
+    // legs, beam, bearings, winch, rope run, bell, lamp, the turning sheave and drum, and the hanging rope; the legacy parts are no longer drawn.
     rc.set(eye, dir);
     rc.far = len;
     expect(rc.intersectObject(car, false).map((h) => h.point.toArray().map((n) => +n.toFixed(2))), `t ${t}`).toEqual([]);
-    expect(rc.intersectObjects([...drawn, wheels], false).map((h) => [h.object.name, ...h.point.toArray().map((n) => +n.toFixed(2))]), `t ${t}`).toEqual([]);
+    expect(rc.intersectObjects([...drawn, wheels, rope], false).map((h) => [h.object.name, ...h.point.toArray().map((n) => +n.toFixed(2))]), `t ${t}`).toEqual([]);
     // Where it passes one of the car's sides under the car's top, that side is the way out: never between the bars.
     for (const [axis, at] of [['x', body.min.x], ['x', body.max.x], ['z', body.min.z], ['z', body.max.z]] as const) {
       const s = (at - eye[axis]) / (look[axis] - eye[axis]);
@@ -530,7 +537,11 @@ test('the arrival\'s third camera never looks through the car\'s rails or the he
   // (propParts), and the car; each by the view camera's near plane (0.1 m).
   const NEAR = 0.1;
   // Each part of the car is read as itself, so the yoke and its chains are not a box over the whole car.
-  const grown = [...iron, floor].map((b) => b.clone().expandByScalar(NEAR));
+  // The cage's volume (`body`) stays too, so an eye inside the open cage fails, not only one inside a part of it.
+  // The rope hangs on the shaft's axis, the camera's plane: a segment from the yoke's top to the sheave, as thick as the rope.
+  const yokeTop = floor.min.y + CAR_H + YOKE_TOP;
+  const ropeBox = new THREE.Box3(new THREE.Vector3(HATCH.x - ROPE_R, yokeTop, HATCH.z - ROPE_R), new THREE.Vector3(HATCH.x + ROPE_R, PULLEY_Y, HATCH.z + ROPE_R));
+  const grown = [body, ...iron, floor, ropeBox].map((b) => b.clone().expandByScalar(NEAR));
   const onTriangle = new THREE.Vector3();
   const hatchBox = BASE_SOLIDS.find((b) => inside(b, HATCH.x, HATCH.z))!;
   const others = BASE_SOLIDS.filter((b) => b !== hatchBox);

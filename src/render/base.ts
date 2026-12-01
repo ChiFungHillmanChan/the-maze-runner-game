@@ -582,7 +582,7 @@ function carIron(): Part[] {
   add(0.03, 1.9, 0.04, [gx, 1.1, gz1 - 0.02]); // the free stile
   for (const y of [0.2, 1.1, 2.0]) add(0.03, 0.04, gz1 - gz0, [gx, y, (gz0 + gz1) / 2]);
   for (let z = gz0 + 0.22; z < gz1 - 0.04; z += 0.2) add(0.02, 1.8, 0.02, [gx, 1.1, z]);
-  for (const y of [0.5, 1.7]) add(0.04, 0.1, 0.06, [gx - 0.002, y, gz0]); // the hinges, proud 0.02 of the bar's inner face
+  for (const y of [0.5, 1.7]) add(0.038, 0.1, 0.06, [gx - 0.0045, y, gz0]); // the hinges, on the bar's west side: never past its inner face (x -0.705), so none stands in the gap
   add(0.04, 0.06, 0.07, [gx - 0.002, 1.1, gz1 - 0.02]); // the latch on the free stile
 
   // The yoke over the cage, and the four chains from its ends to the top corners.
@@ -639,6 +639,9 @@ function crateGeometry(): THREE.BufferGeometry {
   return woodGeometry(s);
 }
 
+/** The two leaves: instance index and the side of the shaft it comes from (a constant: setLeaves runs every frame of a rise). */
+const LEAF_SIDES: readonly (readonly [number, number])[] = [[0, 1], [1, -1]];
+
 /** The car's depth under the mouth at lift 0: its floor at LEAF_Y - RISE puts the yoke's top 0.05 m below the ground. */
 const RISE = LEAF_Y + CAR_H + YOKE_TOP + 0.05;
 
@@ -654,7 +657,9 @@ function ropeTwist(): THREE.DataTexture {
   }
   const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter; // the repeat runs to hundreds along the rope: mipmaps keep the strands from shimmering
+  tex.generateMipmaps = true;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
@@ -743,7 +748,7 @@ export class CageView extends THREE.Group {
   /** The leaves `open` (0..1) of the way apart. */
   private setLeaves(open: number): void {
     const o = this.o;
-    for (const [i, side] of [[0, 1], [1, -1]] as const) {
+    for (const [i, side] of LEAF_SIDES) {
       o.position.set(side * SHAFT_HALF, LEAF_Y, 0);
       o.rotation.set(0, side === 1 ? 0 : Math.PI, 0);
       o.scale.set(Math.max(1e-3, 1 - open), 1, 1);

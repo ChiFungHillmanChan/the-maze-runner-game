@@ -425,9 +425,12 @@ describe('the base, built (spec §5.3)', () => {
     for (const sx of [-1, 1]) {
       expect(near(sx * 0.4, CAR_H + YOKE_TOP - 0.08, 0), `yoke end ${sx}`).toBeLessThanOrEqual(0.06);
       for (const sz of [-1, 1]) expect(near(sx * 0.97, CAR_H, sz * 0.97), `corner ${sx} ${sz}`).toBeLessThanOrEqual(0.06);
+      // And each chain itself: a link lies at its midpoint, from the yoke's end to the top corner (the posts and the bar are no help here).
+      for (const sz of [-1, 1]) expect(near(sx * 0.685, (CAR_H + YOKE_TOP - 0.08 + CAR_H) / 2, sz * 0.485), `chain ${sx} ${sz}`).toBeLessThanOrEqual(0.03);
     }
-    // The way out (R11): no iron box with its foot on the -z face, below the top band, crosses between the bars (-0.69..0.45).
-    const across = iron.filter((b) => b.min.z < -0.9 && b.min.y < CAR_H - 0.08 && b.max.x > -0.69 && b.min.x < 0.45);
+    // The way out (R11): no iron box with its foot on the -z face, below the top band, crosses between the bars (-0.705..0.465).
+    // Between the bars' inner faces (x -0.705 and 0.465), less float dust: even a hinge a few mm proud of the bar stands in the gap.
+    const across = iron.filter((b) => b.min.z < -0.9 && b.min.y < CAR_H - 0.08 && b.max.x > -0.7049 && b.min.x < 0.4649);
     expect(across.map((b) => [b.min.toArray(), b.max.toArray()])).toEqual([]);
     // The gate stands open on the gap's west bar, lying in its line: its own boxes span from the hinge to z 0.1 and up the frame.
     const inLine = iron.filter((b) => b.min.x >= -0.745 && b.max.x <= -0.695);
