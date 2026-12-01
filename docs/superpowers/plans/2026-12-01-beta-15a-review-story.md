@@ -99,46 +99,53 @@ and keys: lenient readers, Export/Import and smoke's KEYS carry the four kept ke
 
 ## Fixes (tasks, worst first)
 
-Each: a test that fails before the fix, `npm run typecheck`, the nearby tests, a commit.
+Each: a test that fails before the fix, `npm run typecheck`, the nearby tests, a commit. Status after each: **done**
+(landed as planned), **done, changed** (see Deviations), or **left** (see Left).
 
 1. **Retire act 1's old-line beats in a beta run** (findings 1, 20, 21). `beats/act1.ts`: the gate blocks, the first
    night and the duty partners do nothing in a beta run (`StoryCtx.dev` set, as the world beat reads it); the
    `name.take` beat and the `nameEntry` cue go, with their tests. `beats/feats.ts`: no toasts and no MEND_WORD in a beta
    run. Tests: a beta rig crossing a gate by day gets no scene and no `place`; day 1's night plays no `firstNight`.
+   **done.**
 2. **Pages 1–2 in your pocket** (finding 2). `game/runFlow.ts` startSave: `pages[0]`, `pages[1]` true. Test: a new
-   save holds pages 1 and 2, and the terminal counts 2/6.
-3. **Husks in bed on night 7** (finding 3). `people/husks.ts` huskIdsOut: none on day ≥ RUN_DAYS. Test.
+   save holds pages 1 and 2, and the terminal counts 2/6. **done.**
+3. **Husks in bed on night 7** (finding 3). `people/husks.ts` huskIdsOut: none on day ≥ RUN_DAYS. Test. **done.**
 4. **"Let me go." opens the sealed door** (finding 4). `beats/world.ts`: on night 6 with `n6.white` pinned, the core
-   door opens (the same `coreDoor` cue as day 7's). Test.
+   door opens (the same `coreDoor` cue as day 7's). Test. **done.**
 5. **Cut fixed at dusk** (finding 10, decided). `story/cast.ts` cutTonight takes a cut-off: once `dusk.cut` has been
    said on that day, the day's talks count only up to 18:00. Test: say `dusk.cut`, talk to them at 19:00, the 21:00
-   build still cuts them; without the line, the talk saves them.
+   build still cuts them; without the line, the talk saves them. **done** (`cutFixedAt`).
 6. **A second arrival while one waits** (finding 5). `people/roster.ts` arrive: with someone waiting already, the
-   newcomer sits with the reserves ('full' still told). Test.
+   newcomer sits with the reserves ('full' still told). Test. **done.**
 7. **A rescued newcomer comes** (finding 6). `game/cast.ts` arrive sets `came.<id>` for one with `arrivesOn`. Test.
+   **done.**
 8. **The fifth step from a white-model or root climb** (finding 7). `story/patches.ts` P1: at step 5 a `texture`
-   entry counts too. Test.
+   entry counts too. Test. **done, changed.**
 9. **`dusk.sunset3` at the third sunset** (finding 8). `beats/climb.ts`: when the sunset logged makes the run reach
-   the bench (and no P19 yet), the dev says `dusk.sunset3` then (a `say` cue, the dev's stage). Test.
+   the bench (and no P19 yet), the dev says `dusk.sunset3` then (a `say` cue, the dev's stage). Test. **done.**
 10. **No build call on a night with no build** (finding 11). `story/lastNights.ts` lastCall: Shelved's and Too Soon's
-    nights say nothing at 20:59 (`game/lastNights.ts` callFor passes what it knows). Test.
+    nights say nothing at 20:59 (`game/lastNights.ts` callFor passes what it knows). Test. **done, changed.**
 11. **The car waits below for a day rescue** (finding 9). `story/lift.ts`: the 60 s return does not run while the
-    player is below with a Husk following. Test.
-12. **Kit's step saved** (finding 12). `StorySave.climb.kit` (lenient), read by the climb beat. Test.
+    player is below with a Husk following. Test. **done, changed.**
+12. **Kit's step saved** (finding 12). `StorySave.climb.kit` (lenient), read by the climb beat. Test. **done.**
 13. **One 03:00 reading** (finding 13). `story/lift.ts` reads `failingNow`; `failingTonight` goes. Tests follow.
+    **done.**
 14. **P12's note after Not Responding** (finding 15). P12 fires at the first build of the pass after a crash. Test.
+    **done.**
 15. **Old-story leftovers** (finding 20): Ewan mends only when he is in the base; the wreck toast only when Ewan is.
-    Tests.
+    Tests. **done** (`inBase` hooks).
 16. **S8.2 replies spoken at dusk** (finding 17): the reply to yesterday's message is said after the dusk lines. Test.
-17. **The old slip on day 1's board** (finding 18): `patch.first_old` pinned as the oldest note. Test.
-18. **Rook's day-1 board line** (finding 19): on day 1 his first talk counts as morning. Test.
+    **done, changed.**
+17. **The old slip on day 1's board** (finding 18): `patch.first_old` pinned as the oldest note. Test. **done.**
+18. **Rook's day-1 board line** (finding 19): on day 1 his first talk counts as morning. Test. **done.**
 19. **Name sources** (finding 16): the three wall-top notes teach their names when read from a top; Tamsin's and
-    Dace's talk options (`fen.tamsin`, `wren.tape`). Tests.
+    Dace's talk options (`fen.tamsin`, `wren.tape`). Tests. **done, changed** (the talk options; the wall-top notes
+    left).
 20. **The Everyone keepsake's credits** (finding 22): the room keeps the credits of the Everyone run; a reader for the
-    close-up (15b's panel). Test.
+    close-up (15b's panel). Test. **done.**
 21. **A called Husk across a reload** (finding 14): the dawn save keeps the followers' owners; Continue raises them
-    beside you. Test (or Left, with why).
-22. **Unused script ids** (finding 23): a test that lists them, so a new one shows up.
+    beside you. Test (or Left, with why). **left.**
+22. **Unused script ids** (finding 23): a test that lists them, so a new one shows up. **done** (S9 and S17).
 
 ## Left, with why
 - **P7 (asleep 60% of the day), `dusk.sleep`, `lunch.sleep`.** The bedroll works only at night (from night s 14), so a
@@ -158,6 +165,18 @@ Each: a test that fails before the fix, `npm run typecheck`, the nearby tests, a
   re-checked at the hold; `husks.extra` carries over a rollback that undoes a cut; a just-returned person can be cut
   that night; a door-tool Off the Map on a night with no build; `cutStillHas` counts the one waiting.
 - **Script fidelity, finding 24.** The build's climb and burrow prompts stay as they are.
+- **A called Husk across a reload (task 21).** Kept through the dawn in play (NightFlow keepCalled) but not saved. Saving
+  it needs a new save field and a daytime spawn path in NightFlow (the night's figures, the render lane's). What a
+  reload loses is small: by day the Husk is back in its `_cut/` bed (cutBeds bedTime) and walks again at night, so
+  calling it again (in the maze, or at its bed) brings it back. Not lost for the run.
+- **The three wall-top name notes** (`ivo.note`, `cass.note`, `oren.note`). Each needs a note drawn on a wall top
+  (a new prop, the render lane's) and a place by its landmark; each name keeps its other source (the tube, the two
+  mementos).
+- **S9's five question lines** (`mara.lena`, `pell.todo`, `hollis.camp`, `lio.drive`, `sol.leaves`). No beta talk
+  asks them; `tests/story/scriptUse.test.ts` lists them, so whoever adds the asking takes them off.
+- **Unsaid-line test scope.** It covers S9 and S17, whose ids are looked up by name. S2/S4/S16 pools are built by
+  slot and index and the rest of finding 23 (S6.2's `idle` row, S10's extra sleep talk, `book.unfound`, `sign.cut`,
+  `lift.case`, `axe.label`, `bed.plate`) is drawn or built elsewhere; not listed by the test.
 
 ## Decisions for the owner
 - **Cut timing:** once `dusk.cut` has been said at dusk, that night's cut is fixed; a talk before 21:00 no longer
@@ -165,7 +184,17 @@ Each: a test that fails before the fix, `npm run typecheck`, the nearby tests, a
 - **Pages 1–2** are in the pocket from the start (§10.5), so the journal shows them on day 1.
 - **"Let me go."** opens the sealed zone's door that night, as the line says.
 - **No Walls' fifth step** counts a white-model or root climb (§9.3's "how to beat it"), nothing else.
-- **The car waits below** while a called Husk follows you there (§8.1's 60 s is for a car left empty).
+- **The car waits below** while you are in `_cut/` (§8.1's 60 s is for a car left empty). Spawn trips queue at
+  the top until it comes up.
+- **Shelved and Too Soon nights:** the dev says nothing at 20:59 (no build follows). The Strike's night keeps the
+  call: the stand is decided at 21:00 at the fire.
+- **P12's note** prints once, in the pass right after the crash; later passes keep the cap without a note.
+- **Ewan a Husk:** no dawn mends and no wreck toast (the stores still come up in the cage); brought back, both return.
+- **Day 1's old slip** is headed `Patch 0.0.1`, the build before night 1's (no new string), and stays at the foot of
+  Patch notes all run.
+- **Fen's line to Tamsin** is her extra sleep talk, "No ice. Less sweet." (S10), offered once you have been down in
+  `_cut/`, where it is heard; Tamsin's own "Iced lemon tea, less sweet." could not tell them apart. Dace's option is
+  "The tape?" (added by review-story). Both answers end on "…".
 - **Clean Release** is out of reach while day 4's TODO has no detector.
 
 ## Meets other lanes
@@ -174,4 +203,20 @@ Each: a test that fails before the fix, `npm run typecheck`, the nearby tests, a
 - 14: the e2e flows that cross a base gate by day no longer meet a gate scene.
 
 ## Deviations
-(filled in as the fixes land)
+- **Task 8:** from the fifth step P1 reads only a white or root face climbed (`wall` white/root) or a white top
+  reached (`texture`); a finished-wall walk no longer counts there. The plan said a `texture` entry "too"; the
+  Decision above says "nothing else", and a white-model climb logs `wall: white` before any `texture`. The ladder test
+  fixtures climb a white wall on day 5.
+- **Task 10:** the 20:59 call is cut in `LastNights.callFor` with a new pure `endsAtBuild` (story/lastNights), not in
+  `lastCall`; Shelved is foretold from today's share in the base so far (`axedDue` takes it).
+- **Task 11:** the car waits while you are below at all, not only with a Husk following: a far bed's walk outlasts
+  60 s before any call, so the hold had to start on arrival.
+- **Task 16:** the reply is spoken as it comes up (CastSystem.step), so on a dusk it may come before or after the dusk
+  lines. A reply left after dusk while the board holds the frame is caught by reading from the last step's second and
+  keeping each spoken once.
+- **Task 19:** the three wall-top notes are left (see Left).
+- **Task 21:** left (see Left).
+- **Retired name entry:** `ui/nameEntry.ts` and its gallery fixture stay; nothing in the game opens it now (15b/15c
+  may remove them).
+- **Hooks added on hot files:** Game.ts gets `inBase` on BaseLife and BreakSystem, `say` and `learn` on CastSystem,
+  and loses the name entry; main.ts one `keepEveryoneCredits` line.
