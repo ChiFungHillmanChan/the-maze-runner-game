@@ -1,6 +1,6 @@
 import { CONFIG } from '../config';
 import type { TimePoint } from '../core/clock';
-import { SPAWN } from '../core/baseLayout';
+import { ROOM_WAKE } from '../core/baseLayout';
 import { CELL_COUNT, worldToCell } from '../core/grid';
 import type { Layout } from '../core/layout';
 import type { Stroke } from '../core/mapMarks';
@@ -213,7 +213,7 @@ export function continueTime(cycle: number, resume?: 'dusk'): TimePoint {
 
 /**
  * The save a New Game writes to its slot before its first frame (cycle 0): so a death before the first dawn reloads
- * the morning of day 1 on the same seed (Review Focus 2). No spot: it starts at SPAWN. Its people and its runner block
+ * the morning of day 1 on the same seed (Review Focus 2). No spot: it starts in your room (ROOM_WAKE). Its people and its runner block
  * are a new run's; `test` is its test number (core/keep beginTest; beta spec §16), on its story block.
  */
 export function startSave(seed: number, body?: PlayerBody, test = 0): SaveData {
@@ -249,7 +249,7 @@ export function dawnSave(
 /**
  * Whether a player resumed at a dawn in `cell` would be trapped there (M6): inside a vault, whose door is shut at every
  * dawn until its own night, or inside the sealed block while the run (`run`) has its core door shut, as that door
- * answers only from outside. Off the grid is not trapped: continueSpot sends that to SPAWN on its own.
+ * answers only from outside. Off the grid is not trapped: continueSpot sends that to the room on its own.
  */
 export function trappedAt(world: Pick<Layout, 'vaults' | 'base'>, run: Readonly<RunWalls>, cell: number): boolean {
   if (cell < 0) return false;
@@ -259,11 +259,11 @@ export function trappedAt(world: Pick<Layout, 'vaults' | 'base'>, run: Readonly<
 /**
  * Where Continue puts the player (M9): wherever they were at that dawn, pushed clear of its walls (`boxes`) once,
  * facing as they were. A save with no spot, a spot still inside something after the push, or one in a cell where they
- * would be trapped (`trapped`, trappedAt: a hand-edited import can name one) starts at SPAWN (south of the hatch,
- * facing it) as a new run does.
+ * would be trapped (`trapped`, trappedAt: a hand-edited import can name one) starts in your room (ROOM_WAKE, by the
+ * bedroll, facing out) as a new run does.
  */
 export function continueSpot(pos: SavedSpot | undefined, boxes: BoxSource, trapped: (cell: number) => boolean): SavedSpot {
-  const spawn: SavedSpot = { ...SPAWN };
+  const spawn: SavedSpot = { ...ROOM_WAKE };
   if (!pos) return spawn;
   const r = CONFIG.PLAYER.radius;
   const out = resolveCircle(pos.x, pos.z, r, boxes(pos.x, pos.z));

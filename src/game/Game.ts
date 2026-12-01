@@ -3,6 +3,7 @@ import type { AudioEngine } from '../audio/audio';
 import type { MusicDirector, MusicFrame } from '../audio/musicDirector';
 import { Soundscape, type SoundFrame } from '../audio/soundscape';
 import { CONFIG } from '../config';
+import { ROOM_WAKE } from '../core/baseLayout';
 import { GameClock, clockJumped, type ClockEvent, type TimePoint } from '../core/clock';
 import { YARD_CENTRE, worldToCell } from '../core/grid';
 import { MapMemory } from '../core/mapMemory';
@@ -565,9 +566,9 @@ export class Game {
       };
       void this.compileAll();
       // Continue wakes at the dawn of the saved cycle, where the player stood then; a new run (cycle 0) starts at the
-      // afternoon of day 1 (CONFIG.FIRST_DAY_START) at SPAWN, by the hatch; the final run's save (and a death in the run) at the dusk it began, at
+      // afternoon of day 1 (CONFIG.FIRST_DAY_START) in your room (ROOM_WAKE); the final run's save (and a death in the run) at the dusk it began, at
       // its gate (P4-PF7). A core door opened before this session stands open from the first frame.
-      // A spot inside a vault or the shut sealed block (only a hand-edited import names one) starts at SPAWN too (M6).
+      // A spot inside a vault or the shut sealed block (only a hand-edited import names one) starts in the room too (M6).
       const start = continueTime(save.cycle, save.resume);
       this.clock = new GameClock(this.world.vaults, start);
       this.player = newPlayer(YARD_CENTRE);
@@ -1415,7 +1416,8 @@ export class Game {
         return;
       case 'save': {
         // The marks follow the save: a same-seed New Game that drew nothing never brings back the old run's on Continue.
-        const data = dawnSave(this.seed, a.cycle, this.run, this.player, this.memory.toJSON(), this.people, this.runner, this.story, this.body);
+        // Every dawn wake is in your room (beta §7.2): Continue and a rollback put the player by the bedroll.
+        const data = dawnSave(this.seed, a.cycle, this.run, ROOM_WAKE, this.memory.toJSON(), this.people, this.runner, this.story, this.body);
         data.dev = this.betaLog.save(); // the dev's memory, its night's builds done (BetaLog.onDawn, above)
         this.latest = data; // held even if storage refuses it: a death still resumes this dawn
         this.warnIfRefused(saveSlot(this.opts.kv, this.opts.slot, data, this.ui.journal.marks));
