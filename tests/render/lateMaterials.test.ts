@@ -35,6 +35,8 @@ test("the cage: the iron is the shut leaves' material, and the timber is made as
   expect(mesh(cage, 'cageLeaves').material).toBe(iron);
   expect(mesh(cage, 'cageWheels').material).toBe(iron);
   expect(mesh(cage, 'cageWheels').visible).toBe(true);
+  // The rope is drawn from the first frame: its mapped material (the twist) is compiled with the first frame's walk, never mid-play.
+  expect(mesh(cage, 'cageRope').visible).toBe(true);
   expect(mesh(cage, 'cageCar').visible).toBe(false);
   expect(mesh(cage, 'cageCrates').material).toBe(wood);
   // The same program as the houses' timber (shown from the start): the same maps, the same switches.

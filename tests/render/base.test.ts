@@ -6,8 +6,10 @@ import {
 import { PLACE_SLOTS, placeSpot } from '../../src/people/places';
 import { WALK_GRAPH } from '../../src/people/walkGraph';
 import { CONFIG } from '../../src/config';
-import { CageView, FIRE_INTENSITY, buildBase, cagePose, propParts, propYaw } from '../../src/render/base';
+import { CAR_H, CageView, FIRE_INTENSITY, ROPE_LAY, YOKE_TOP, buildBase, cagePose, propParts, propYaw } from '../../src/render/base';
 import { BASE_CALLS_HIGH, type BaseLook } from '../../src/render/base/compose';
+import { PULLEY_Y } from '../../src/render/base/lift';
+import { PLANK_BAND } from '../../src/render/base/materials';
 import { awareIn } from '../../src/render/gfx/aware';
 import { sessionSurfaces } from '../../src/render/gfx/surfaces';
 import { WIND } from '../../src/render/gfx/wind';
@@ -391,7 +393,115 @@ describe('the base, built (spec §5.3)', () => {
     v.dispose();
   });
 
-  test("the cage's timber (the crates, the car's floor) wears the timber set, with UVs in metres", () => {
+  /** The car's iron, in its own frame (its floor's underside at y = 0): each part a box, 36 vertices of a non-indexed geometry in a row. */
+  const carIronBoxes = (car: THREE.Mesh): THREE.Box3[] => {
+    const geo = car.geometry, pos = geo.getAttribute('position'), iron = geo.groups[1], out: THREE.Box3[] = [];
+    expect(geo.index).toBeNull();
+    expect(iron.count % 36).toBe(0);
+    const p = new THREE.Vector3();
+    for (let at = iron.start; at < iron.start + iron.count; at += 36) {
+      const b = new THREE.Box3();
+      for (let i = at; i < at + 36; i++) b.expandByPoint(p.fromBufferAttribute(pos, i));
+      out.push(b);
+    }
+    return out;
+  };
+
+  test('the car: an iron cage of boxes, open at its way out, on a yoke and four chains', () => {
+    const v = new CageView();
+    v.storyPose(1, 1);
+    const car = v.getObjectByName('cageCar') as THREE.Mesh;
+    const iron = carIronBoxes(car), whole = new THREE.Box3();
+    for (const b of iron) whole.union(b);
+    const tris = car.geometry.groups[1].count / 3;
+    expect(tris).toBeLessThanOrEqual(4000);
+    expect(tris + car.geometry.groups[0].count / 3).toBeLessThanOrEqual(4000);
+    // Nothing is below the floor's underside, nor beyond 1.035 m of its middle, and the yoke is the highest point.
+    expect(whole.min.y).toBeGreaterThanOrEqual(-1e-6);
+    for (const n of [whole.min.x, whole.max.x, whole.min.z, whole.max.z]) expect(Math.abs(n)).toBeLessThanOrEqual(1.035 + 1e-6);
+    expect(whole.max.y).toBeCloseTo(CAR_H + YOKE_TOP, 6);
+    // The yoke's ends are the bar's, 0.08 under its top; a box of the iron lies at each of them and at each top corner.
+    const near = (x: number, y: number, z: number): number => Math.min(...iron.map((b) => b.distanceToPoint(new THREE.Vector3(x, y, z))));
+    for (const sx of [-1, 1]) {
+      expect(near(sx * 0.4, CAR_H + YOKE_TOP - 0.08, 0), `yoke end ${sx}`).toBeLessThanOrEqual(0.06);
+      for (const sz of [-1, 1]) expect(near(sx * 0.97, CAR_H, sz * 0.97), `corner ${sx} ${sz}`).toBeLessThanOrEqual(0.06);
+    }
+    // The way out (R11): no iron box with its foot on the -z face, below the top band, crosses between the bars (-0.69..0.45).
+    const across = iron.filter((b) => b.min.z < -0.9 && b.min.y < CAR_H - 0.08 && b.max.x > -0.69 && b.min.x < 0.45);
+    expect(across.map((b) => [b.min.toArray(), b.max.toArray()])).toEqual([]);
+    // The gate stands open on the gap's west bar, lying in its line: its own boxes span from the hinge to z 0.1 and up the frame.
+    const inLine = iron.filter((b) => b.min.x >= -0.745 && b.max.x <= -0.695);
+    expect(Math.min(...inLine.map((b) => b.min.z))).toBeLessThanOrEqual(-0.9);
+    expect(Math.max(...inLine.map((b) => b.max.z))).toBeGreaterThanOrEqual(0.1);
+    expect(Math.min(...inLine.map((b) => b.min.y))).toBeLessThanOrEqual(0.2);
+    expect(Math.max(...inLine.map((b) => b.max.y))).toBeGreaterThanOrEqual(2);
+    // Without the bar itself (its z is -0.985 to -0.955): the gate alone does the same, and nothing of it passes x = -0.70.
+    const gate = inLine.filter((b) => b.min.z > -0.955);
+    expect(Math.max(...gate.map((b) => b.max.z))).toBeGreaterThanOrEqual(0.1);
+    expect(Math.min(...gate.map((b) => b.min.y))).toBeLessThanOrEqual(0.2);
+    expect(Math.max(...gate.map((b) => b.max.y))).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...gate.map((b) => b.max.x))).toBeLessThanOrEqual(-0.7 + 1e-6);
+    // The iron is the one material of two groups, the yoke over it: the floor is the first group's.
+    expect(car.geometry.groups.map((g) => g.materialIndex)).toEqual([0, 1]);
+    v.dispose();
+  });
+
+  test('the rise starts with the whole car under the mouth', () => {
+    const v = new CageView();
+    const car = v.getObjectByName('cageCar')!;
+    v.pose(CONFIG.CAGE.hatch + 0.01, false);
+    expect(car.visible).toBe(true);
+    expect(box(car).max.y).toBeLessThan(0); // the yoke's top too
+    v.dispose();
+  });
+
+  test("the rope hangs on the shaft's axis, from the sheave to the yoke, its strands riding the car", () => {
+    const v = new CageView();
+    const car = v.getObjectByName('cageCar')!, rope = v.getObjectByName('cageRope') as THREE.Mesh;
+    v.pose(CONFIG.CAGE.hatch + CONFIG.CAGE.liftSeconds + 1, false);
+    const r = box(rope), c = r.getCenter(new THREE.Vector3());
+    // The hatch's frame is the view's own: x along the front. The rope is on the shaft's axis, not beside it.
+    const local = rope.position;
+    expect([local.x, local.z]).toEqual([0, 0]);
+    expect(Math.abs(c.x - v.position.x)).toBeLessThan(1e-6);
+    expect(Math.abs(c.z - v.position.z)).toBeLessThan(1e-6);
+    expect(r.max.y).toBeCloseTo(PULLEY_Y, 6);
+    expect(r.min.y).toBeCloseTo(box(car).max.y, 6);
+    const map = (rope.material as THREE.MeshStandardMaterial).map as THREE.DataTexture;
+    expect(map).toBeInstanceOf(THREE.DataTexture);
+    expect([map.wrapS, map.wrapT]).toEqual([THREE.RepeatWrapping, THREE.RepeatWrapping]);
+    expect(map.repeat.y).toBeCloseTo((PULLEY_Y - r.min.y) / ROPE_LAY, 6);
+    expect(map.offset.y).toBe(0);
+    // The map is 8 x 8 diagonal strands, light and dark.
+    const data = map.image.data as Uint8Array;
+    expect(new Set(Array.from({ length: 64 }, (_, k) => data[k * 4])).size).toBe(2);
+    v.dispose();
+  });
+
+  test('each leaf has two straps over its plate, a bolt head at each end', () => {
+    const v = new CageView();
+    const leaves = v.getObjectByName('cageLeaves') as THREE.InstancedMesh;
+    leaves.geometry.computeBoundingBox();
+    expect(leaves.geometry.boundingBox!.min.y).toBeCloseTo(-0.03, 6); // the plate's underside is as it was
+    expect(leaves.geometry.boundingBox!.max.y).toBeCloseTo(0.06, 6); // still the ring handle's top: nothing new rises above today's leaf
+    // The straps are the iron over the plate's top (y 0.03) at z +-0.7: 0.015 thick, their tops at 0.045.
+    const pos = leaves.geometry.getAttribute('position');
+    for (const sg of [-1, 1]) {
+      const ys = new Set<number>(), xs: number[] = [];
+      for (let i = 0; i < pos.count; i++) {
+        if (Math.abs(pos.getZ(i) - sg * 0.7) < 0.04 && pos.getY(i) > 0.0299) {
+          ys.add(+pos.getY(i).toFixed(5));
+          if (pos.getY(i) < 0.0451) xs.push(pos.getX(i));
+        }
+      }
+      expect([...ys].sort((a, b) => a - b).slice(0, 2), `strap at ${sg * 0.7}`).toEqual([0.03, 0.045]);
+      expect(Math.max(...ys), `its bolt heads, a hair proud at ${sg * 0.7}`).toBeLessThan(0.0551);
+      expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(0.9); // the strap runs the plate's length
+    }
+    v.dispose();
+  });
+
+  test("the cage's timber (the crates, the car's floor) wears the timber set; the floor is planks in one band, the crates' slats too", () => {
     const timber = sessionSurfaces().set('timber');
     const v = new CageView();
     const crates = v.getObjectByName('cageCrates') as THREE.Mesh;
@@ -406,16 +516,28 @@ describe('the base, built (spec §5.3)', () => {
     expect(mats[0].map).toBe(timber.map);
     expect(mats[1].map).toBeNull();
     expect(car.geometry.groups.map((g) => g.materialIndex)).toEqual([0, 1]);
-    // UVs in metres: the car's floor is one plain box, so along any of its edges the distance in uv is the distance in space.
-    // (The crates' slats map their short side into one plank's band, as the beams of the houses do.)
-    const pos = car.geometry.getAttribute('position'), uv = car.geometry.getAttribute('uv');
+    // The floor is ten planks: every v inside one plank's band of the timber, and the top faces run the car's whole width in u.
+    // (The crates' slats map their short side into one plank's band too.)
+    const pos = car.geometry.getAttribute('position'), uv = car.geometry.getAttribute('uv'), nrm = car.geometry.getAttribute('normal');
     expect(uv).toBeDefined();
-    for (let i = 0; i + 2 < car.geometry.groups[0].count; i += 3) {
-      for (const [a, b] of [[i, i + 1], [i + 1, i + 2], [i, i + 2]]) {
-        const edge = Math.hypot(pos.getX(a) - pos.getX(b), pos.getY(a) - pos.getY(b), pos.getZ(a) - pos.getZ(b));
-        expect(Math.hypot(uv.getX(a) - uv.getX(b), uv.getY(a) - uv.getY(b)), `floor triangle ${i / 3}`).toBeCloseTo(edge, 3);
+    const floorEnd = car.geometry.groups[0].start + car.geometry.groups[0].count;
+    expect(car.geometry.groups[0].start).toBe(0);
+    const spans = new Map<number, [number, number]>();
+    const lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+    for (let i = 0; i < floorEnd; i++) {
+      expect(uv.getY(i), `floor vertex ${i}`).toBeGreaterThanOrEqual(PLANK_BAND[0] - 1e-6);
+      expect(uv.getY(i), `floor vertex ${i}`).toBeLessThanOrEqual(PLANK_BAND[1] + 1e-6);
+      lo.min(new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)));
+      hi.max(new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)));
+      if (nrm.getY(i) > 0.99) {
+        const face = Math.floor(i / 6), at = spans.get(face) ?? [Infinity, -Infinity];
+        spans.set(face, [Math.min(at[0], uv.getX(i)), Math.max(at[1], uv.getX(i))]);
       }
     }
+    expect(spans.size).toBe(10); // one top face a plank
+    for (const [face, [u0, u1]] of spans) expect(Math.abs(u1 - u0 - 2 * 1.02), `plank top ${face}`).toBeLessThan(0.01);
+    expect([lo.y, hi.y]).toEqual([expect.closeTo(0, 6), expect.closeTo(0.08, 6)]);
+    expect([lo.x, hi.x, lo.z, hi.z].map((n) => +n.toFixed(6))).toEqual([-1.02, 1.02, -1.02, 1.02]);
     expect(Math.max(...Array.from({ length: crates.geometry.getAttribute('uv').count }, (_, i) => crates.geometry.getAttribute('uv').getX(i)))).toBeGreaterThan(0.5);
     v.dispose();
   });
