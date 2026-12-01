@@ -18,6 +18,15 @@ import { AFTER_CHOICE, AFTER_COOP_FIRST, NIGHT_TALK, lastNightLine } from './scr
 /** The demo's last night. */
 export const NIGHT_SEVEN = RUN_DAYS;
 
+/**
+ * Flag: this run reached Co-Developer (the day it did), set as the editor's Done reaches it (game/lastNights), so the
+ * live save handed to the Reinstall still has it: the credits' two-name "Developed by" line reads it (lane 13's credits).
+ */
+export const CO_DEVELOPER = 'end.codeveloper';
+
+/** Whether this run's credits are Co-Developer's: your name beside the dev's. */
+export const coDeveloped = (flags: Readonly<Record<string, number>>): boolean => (flags[CO_DEVELOPER] ?? 0) > 0;
+
 /** Night 7's three ways: the default, and the two the question opens. "Let me go." is White, reached on night 6. */
 export type LastMode = 'release' | 'all' | 'coop';
 

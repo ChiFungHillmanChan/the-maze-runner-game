@@ -15,7 +15,7 @@ import { strikeFlag } from '../../src/story/castLines';
 import { appendEntry, newDev, type DevSave } from '../../src/story/devlog';
 import { newEditor } from '../../src/story/editorNight';
 import type { BookId } from '../../src/story/ids';
-import { NIGHT_SEVEN } from '../../src/story/lastNights';
+import { NIGHT_SEVEN, coDeveloped } from '../../src/story/lastNights';
 import { NIGHT_SIX, n6Flag } from '../../src/story/nightSix';
 import { COOP_CAP } from '../../src/story/script/s5';
 import { AFTER_CHOICE, NIGHT_TALK } from '../../src/story/script/s7night';
@@ -143,6 +143,7 @@ describe('night 7', () => {
     expect(r.editor.open.mock.calls[1]![0]).toBe(r.editor.open.mock.calls[0]![0]); // the same night's edits, kept
     r.editor.done();
     expect(r.endings.map(([id, s]) => [id, s?.crowd?.length])).toEqual([['coop', 10]]);
+    expect(coDeveloped(r.people.story.flags)).toBe(true); // the credits' two names (lane 13)
   });
 });
 

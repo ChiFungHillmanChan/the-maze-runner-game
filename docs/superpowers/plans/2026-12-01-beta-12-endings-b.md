@@ -113,9 +113,11 @@ days). Spec §11, §12.4, §12.5, §12.8, §15, §17.5, §17.10, §17.12; script
   `letgo` tag for its "Let me go." lines; White itself is reached here, by Walk out at the `// TODO` cell on night 6
   after "Let me go." (`LastNights.use` → `letGoOut`, filmed on `exitSites`). Lane 11's endings keep their own sites
   (`endingSite` passes any other id's cue through).
-- **Lane 13 (endings book, card, credits, title):** the card look is untouched (`ui/endingCard.ts`). Facts for it:
-  Co-Developer's credits line needs only that `coop` was reached (the book's `coop` entry) and your name
-  (`Game.story.name`); Release's variant facts are `variantFacts(dev, roster, book, letGo)` (story/endingVariants:
+- **Lane 13 (endings book, card, credits, title):** the card look is untouched (`ui/endingCard.ts`). Co-Developer's
+  two-name "Developed by" line: the run's flag `CO_DEVELOPER` (`story/lastNights.ts`, read with `coDeveloped(flags)`)
+  is set as the editor's Done reaches `coop`, so the live save onRestart hands over carries it; at the merge the
+  credits call `developedBy(name, coDeveloped(live.people.story.flags))` (lane 13's `story/credits.ts`), computed
+  before reinstallSave as now. Release's variant facts are `variantFacts(dev, roster, book, letGo)` (story/endingVariants:
   `knows`, `passedFour`, `todosAll`, `cutObeyed`, `firstSeen`), so a title variant can read the same.
 - **Stage 10 (broken Continue):** `LoadWindow.broken` now stays true after Disconnected's window ends, so its scene
   films the broken maze; the restart under the black clears it.

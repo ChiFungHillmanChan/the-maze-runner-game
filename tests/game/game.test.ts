@@ -85,7 +85,7 @@ import { strikeFlag } from '../../src/story/castLines';
 import { deleteName } from '../../src/story/deleteTool';
 import { appendEntry } from '../../src/story/devlog';
 import { B_ENDINGS } from '../../src/story/endingSites';
-import { NIGHT_SEVEN } from '../../src/story/lastNights';
+import { NIGHT_SEVEN, coDeveloped } from '../../src/story/lastNights';
 import { NIGHT_SIX, n6Flag } from '../../src/story/nightSix';
 import { NIGHT_TALK } from '../../src/story/script/s7night';
 import { worldSpots } from '../../src/story/worldSpots';
@@ -6467,6 +6467,7 @@ describe('beta stage 12: each Stay and Dev ending, from its trigger to its card'
     ed.done();
     c.r.tick();
     toCard(c, 'coop');
+    expect(coDeveloped(c.r.restarts.at(-1)!.live.people.story.flags)).toBe(true); // the live save the credits are read from
   });
 
   test('"Let me go." on night 6: Walk out at the // TODO cell is White, filmed at the door', () => {

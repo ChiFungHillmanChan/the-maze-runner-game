@@ -8,7 +8,7 @@ import type { NpcId } from '../people/cast';
 import { rescuedFlag } from '../people/husks';
 import { placeSpot } from '../people/places';
 import { ROSTER_START, dropFromRoster, fillUnnamed, rosterOf } from '../people/roster';
-import { hasFlag, type PeopleSave } from '../people/state';
+import { hasFlag, setFlag, type PeopleSave } from '../people/state';
 import type { HuskStand, SceneSite } from '../story/beat';
 import type { EndingsBook } from '../story/book';
 import { absOf, buildTime, ctOf, type DevSave, type LogKind } from '../story/devlog';
@@ -20,7 +20,7 @@ import { exitSites } from '../story/exitStand';
 import { humanityOf } from '../story/humanity';
 import type { BookId } from '../story/ids';
 import {
-  NIGHT_SEVEN, STRIKE_REACH, STRIKE_STILL, axedDue, afterPick, buildPlan, cutItems, lastCall, lastMode, strikeReady, strikers, talkOpen,
+  CO_DEVELOPER, NIGHT_SEVEN, STRIKE_REACH, STRIKE_STILL, axedDue, afterPick, buildPlan, cutItems, lastCall, lastMode, strikeReady, strikers, talkOpen,
   type BuildPlan, type SaidLine,
 } from '../story/lastNights';
 import { NIGHT_SIX, pickedChoice, type NightSixChoice } from '../story/nightSix';
@@ -265,6 +265,7 @@ export class LastNights implements RunSystem {
   private reach(id: BookId, cue?: SceneSite): void {
     if (this.reached) return;
     this.reached = true;
+    if (id === 'coop') setFlag(this.host.people, CO_DEVELOPER, this.host.timePoint().day); // the credits read it
     this.host.reachEnding(id, this.siteFor(id, cue));
   }
 
