@@ -182,7 +182,7 @@ To deploy by hand from a machine logged in with `npx wrangler login`:
 npm run build && npx wrangler@4.162.0 deploy
 ```
 
-The game's first address, the `shiftwall` Worker, is retired: it now sends every request on to the same path at the game's address (`deploy/retired-shiftwall/`, deployed once by hand; CI never touches it). Saves stay with the address they were made at, so saves made at the old address do not come across.
+The game's first address is retired: its Worker, under the game's first name, now sends every request on to the same path at the game's address (`deploy/retired-address/`, deployed once by hand; CI never touches it). Saves stay with the address they were made at, so saves made at the old address do not come across.
 
 ### Test switches
 
