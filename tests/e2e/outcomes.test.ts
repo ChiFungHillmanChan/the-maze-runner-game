@@ -216,7 +216,7 @@ describe("the rescue's outcome `hurt` (spec 9.2 mission 9, 9.5 and 7.1)", () => 
   });
 });
 
-describe('the newcomer (beta stage 04: Tove comes on day 2, the rescue or not; 5.2: a wayfinder finds her at a gate at dawn)', () => {
+describe('the newcomer (beta stage 04: Tove comes on day 2, the rescue or not; stage 07: up in the lift, §8.1)', () => {
   /** Day 2's morning of a New Game: Tove has come that day, and her card is up. */
   const come = (): PlayRig => {
     const r = newGame(SEED);
@@ -228,11 +228,11 @@ describe('the newcomer (beta stage 04: Tove comes on day 2, the rescue or not; 5
 
   test('Tove has come on the morning of day 2, and her card is up', () => void come());
 
-  test('you are the one who greets her: she waits inside her gate with her finder, and a word with her does The newcomer', () => {
+  test('you are the one who greets her: she waits by the lift\'s door, alone, and a word with her does The newcomer', () => {
     const r = come();
     const staged = r.step([], 0).stage;
     expect(staged.find((c) => c.id === 'tove')?.role).toMatchObject({ kind: 'hold', motion: 'idle' });
-    expect(staged.find((c) => c.id === TOVE.finder)?.role).toMatchObject({ kind: 'hold' });
+    expect(staged.find((c) => c.id === TOVE.finder)).toBeUndefined();
     expect(r.done('meettove')).toBe(false);
     r.talk('tove', 'met.tove');
     r.step([], 0);
@@ -240,8 +240,8 @@ describe('the newcomer (beta stage 04: Tove comes on day 2, the rescue or not; 5
     expect(board(r).requests.map((c) => c.id)).not.toContain('meettove');
   });
 
-  test('the base is told a wayfinder found her at her gate at dawn', () => {
-    expect(come().said).toContain(foundToast(TOVE));
+  test('nobody tells the base she was found at a gate: the lift brought her', () => {
+    expect(come().said).not.toContain(foundToast(TOVE));
   });
 
   test.each(['home', 'lost', 'left', 'alone'] as const)('%s: the rescue changes nothing: she came on day 2', (way) => {

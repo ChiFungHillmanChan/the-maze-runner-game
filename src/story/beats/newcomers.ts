@@ -8,13 +8,15 @@ import { completeMission } from '../missions';
 import {
   CRY_EVERY, GREET_UNTIL, NEWCOMERS, NEWCOMER_REACH, NEWCOMER_STEPS, dueDay, foundToast, newcomerOut, type Newcomer,
 } from '../newcomers';
+import { LIFT_OUT, TOVE_DAY, TRIP_AT, toveUp, upAt } from '../lift';
 import { cellsOut, gateLines, insideGate } from '../sites';
 import { aim, targetSlot } from '../targets';
 
 // The newcomers (stage 3): the night before, when one lies out in the maze and cries; ending 17 for the player who
 // reaches them first, out of the base; the dawn they are found at a gate; and the greeting, where the finder waits
 // with them inside the gate. `came.<id>` (the day they came) and `met.<id>` are the story's record; the rest is the
-// beat's own, for the night it is about, and goes with a reload.
+// beat's own, for the night it is about, and goes with a reload. Beta stage 07: Tove (`lift`) never lies out; she comes
+// up in the lift on day 2 (her trip's hour, story/lift), untold, and waits by its door until she is met.
 
 /** The newcomer waits this far (m) inside their gate's opening on their first day. */
 const GREET_IN = 3;
@@ -32,8 +34,14 @@ interface Night {
   cry: number;
 }
 
+/** Beta stage 07: one who comes up in the lift waits a step off its door, to its west, facing the yard. */
+const BY_LIFT: Spot = Object.freeze({ x: LIFT_OUT.x - 1, z: LIFT_OUT.z + 0.6, yaw: LIFT_OUT.yaw });
+/** Seconds into their day one who comes in the lift is up: their trip's (story/lift). */
+const UP_AT = upAt(TRIP_AT.tove);
+
 /** Where `n` and their finder wait inside the gate on the first day: the newcomer, then the finder to their side. */
 function greetSpots(n: Newcomer): [Spot, Spot] {
+  if (n.lift) return [BY_LIFT, BY_LIFT];
   const line = gateLines().find((g) => g.gate === n.gate)!;
   const at = insideGate(line, GREET_IN);
   const side = { x: -line.out.z * FINDER_SIDE, z: line.out.x * FINDER_SIDE };
@@ -44,7 +52,8 @@ function greetSpots(n: Newcomer): [Spot, Spot] {
 function greeting(c: StoryCtx, n: Newcomer): boolean {
   const flags = c.people.story.flags;
   const came = flags[cameFlag(n.id)];
-  return came !== undefined && c.tp.day === came && c.tp.phase === 'day' && c.tp.t < GREET_UNTIL && !hasFlag(c.people, metFlag(n));
+  const from = n.lift ? UP_AT : 0; // one who comes in the lift waits from when it is up
+  return came !== undefined && c.tp.day === came && c.tp.phase === 'day' && c.tp.t >= from && c.tp.t < from + GREET_UNTIL && !hasFlag(c.people, metFlag(n));
 }
 
 /** The newcomers the roster holds a slot for (beta stage 04): one cut before the test never comes. */
@@ -69,7 +78,7 @@ export function newcomersBeat(): Beat {
   /** The dawn ending cycle `cycle`: a newcomer due by the coming day is found, and the base is told. */
   function dawn(c: StoryCtx, cycle: number, out: StoryCue[]): void {
     for (const n of due(c)) {
-      if (hasFlag(c.people, cameFlag(n.id))) continue;
+      if (n.lift || hasFlag(c.people, cameFlag(n.id))) continue; // one who comes in the lift is up with it (step)
       const due = dueDay(n, c.people.story.flags);
       if (due > cycle + 1) continue;
       setFlag(c.people, cameFlag(n.id), Math.min(due, cycle + 1));
@@ -97,7 +106,9 @@ export function newcomersBeat(): Beat {
       // The catch-up, for old saves and chapter starts: one already due came on their day, untold. One who comes this
       // very morning waits at the gate, so the base is told as the dawn tells it: their mission was done after that
       // dawn had its word (Ivo walked in as the gates opened).
-      if (!hasFlag(c.people, came)) {
+      if (!hasFlag(c.people, came) && n.lift) {
+        if (toveUp(c.tp)) setFlag(c.people, came, TOVE_DAY); // up in the lift on her day (§8.1), untold: the lift is the news
+      } else if (!hasFlag(c.people, came)) {
         const due = dueDay(n, flags);
         if (due <= c.tp.day) {
           setFlag(c.people, came, due);
@@ -120,7 +131,7 @@ export function newcomersBeat(): Beat {
       } else if (greeting(c, n)) {
         const [them, finder] = greetSpots(n);
         calls.push({ id: n.id, role: { kind: 'hold', spot: them, motion: 'idle' } });
-        if (isAlive(c.people, n.finder)) calls.push({ id: n.finder, role: { kind: 'hold', spot: finder, motion: 'idle' } });
+        if (!n.lift && isAlive(c.people, n.finder)) calls.push({ id: n.finder, role: { kind: 'hold', spot: finder, motion: 'idle' } });
       }
     }
     return calls;

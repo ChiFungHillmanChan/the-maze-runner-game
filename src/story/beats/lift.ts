@@ -10,7 +10,7 @@ import { BOTTOM } from '../cutBeds';
 import { isBelow } from '../burrow';
 import {
   LIFT, LIFT_OUT, LIFT_SPOT, CHAIN_AT, LOGS_A_TREE, axeCuts, buttonHere, doorOpen, glassWhole, heldAxe, inCarBottom, inCarTop, send,
-  spawn, stepMotion, tripsDue, type Arrival, type Cargo, type LiftRun,
+  spawn, stepMotion, tripsDue, type Arrival, type LiftAt, type LiftRun,
 } from '../lift';
 import { HUD_AXE, LIFT_TOAST, LIFT_UI, type LiftPromptId } from '../script/s18lift';
 import { S9 } from '../script/s9';
@@ -61,6 +61,9 @@ export function liftBeat(run: LiftRun): Beat {
   /** The night NPC_05 last reached for the axe (once a night). */
   let woodNight = -1;
 
+  /** Whether the player stands in the car at the top: only through an open door (chained, the car is a closed box). */
+  const inside = (c: StoryCtx): boolean => inCarTop(c.player.x, c.player.z) && doorOpen(c.story.lift, c.dev, c.tp);
+
   function usesAbove(c: StoryCtx): StoryUse[] {
     const lift = c.story.lift, axe = heldAxe(lift), out: StoryUse[] = [];
     if (!lift.axes.includes('bram')) out.push(use('axe', 'axeTake', AXE_SPOT, REACH));
@@ -73,7 +76,7 @@ export function liftBeat(run: LiftRun): Beat {
       if (run.strikes > 0) u.prompt = `${u.prompt} (${run.strikes}/${LIFT.strikes})`;
       out.push(u);
     }
-    if (m.at === 'top' && inCarTop(c.player.x, c.player.z)) out.push(use('down', 'liftDown', LIFT_SPOT, LIFT.buttonReach));
+    if (m.at === 'top' && inside(c)) out.push(use('down', 'liftDown', LIFT_SPOT, LIFT.buttonReach));
     const tree = axe === null ? null : nextTree(c.people.felled);
     if (tree) out.push(use('fell', 'treeFell', tree, tree.r + TREE_REACH));
     return out;
@@ -126,12 +129,12 @@ export function liftBeat(run: LiftRun): Beat {
   let followersRode = false;
 
   /** The car on a step: its motion, and a ride for whoever stands in it as it sets off. */
-  function move(c: StoryCtx, out: StoryCue[]): void {
-    const m = run.motion, was = m.at;
+  function move(c: StoryCtx, was: LiftAt, out: StoryCue[]): void {
+    const m = run.motion;
     const a = stepMotion(m, c.dt);
     arrived(c, a, out);
     if (run.riding !== null) return;
-    if (was === 'top' && m.at === 'down' && inCarTop(c.player.x, c.player.z)) ride('down', out);
+    if (was === 'top' && m.at === 'down' && inside(c)) ride('down', out);
     else if (was === 'bottom' && m.at === 'up' && inCarBottom(c.player.x, c.player.z, BOTTOM)) {
       followersRode = run.followers.length > 0;
       ride('up', out);
@@ -237,7 +240,7 @@ export function liftBeat(run: LiftRun): Beat {
 
   /** A Husk following you (§8.6) at the car's rim at the top: the lift takes it down, and brings its person up. */
   function takeFollowers(c: StoryCtx, out: StoryCue[]): void {
-    if (run.motion.at !== 'top') return;
+    if (run.motion.at !== 'top' || !doorOpen(c.story.lift, c.dev, c.tp)) return; // in only by an open door
     for (const h of c.husks) {
       if (h.mode !== 'called' || Math.hypot(h.x - LIFT_SPOT.x, h.z - LIFT_SPOT.z) > LIFT.huskIn) continue;
       const owner = ownerOf(h.id, c.story.husks.extra);
@@ -258,10 +261,11 @@ export function liftBeat(run: LiftRun): Beat {
 
   function step(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
     for (const i of inputs) if (i.kind === 'sceneDone') rideDone(c, i.id, out);
+    const was = run.motion.at;
     const toveDue = onRoster(rosterOf(c.people), 'tove') && !hasFlag(c.people, 'came.tove');
-    if (last) for (const cargo of tripsDue(last, c.tp, rosterOf(c.people), toveDue)) spawn(run.motion, cargo as Cargo);
+    if (last) for (const cargo of tripsDue(last, c.tp, rosterOf(c.people), toveDue)) spawn(run.motion, cargo);
     last = { ...c.tp };
-    move(c, out);
+    move(c, was, out);
     if (run.riding === null) {
       const here = uses(c);
       for (const i of inputs) {

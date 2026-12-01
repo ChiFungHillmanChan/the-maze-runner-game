@@ -8,15 +8,21 @@ import { newPeople, setFlag, type PeopleSave } from '../../src/people/state';
 import type { Beat, StageCall, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { newcomersBeat } from '../../src/story/beats/newcomers';
 import { mission } from '../../src/story/ids';
-import { GREET_UNTIL, NEWCOMERS, NEWCOMER_STEPS, dueDay, foundToast, newcomerOut } from '../../src/story/newcomers';
-import { cellsOut, gateLines, insideGate } from '../../src/story/sites';
+import { LIFT_OUT, TRIP_AT, upAt } from '../../src/story/lift';
+import { GREET_UNTIL, NEWCOMERS, NEWCOMER_STEPS, dueDay, foundToast, newcomerOut, type Newcomer } from '../../src/story/newcomers';
+import { cellsOut } from '../../src/story/sites';
 import { newStory } from '../../src/story/state';
 
-// The newcomers (stage 3, Task 5; the beta's, stage 04): when each is due, the night they lie out, the dawn and the
-// greeting. In the beta only Tove comes, on day 2, found by Mara; Arlo is one of the nine cut before the test.
+// The newcomers (stage 3, Task 5; the beta's, stage 04 and 07): when each is due, the night they lie out, the dawn and
+// the greeting. In the beta only Tove comes, on day 2, up in the lift (stage 07); Arlo is one of the nine cut before the
+// test. The gate's way (the night out, the dawn's toast) is kept for a newcomer who comes by a gate: `gated` below.
 
 const tove = NEWCOMERS.find((n) => n.id === 'tove')!;
 const arlo = NEWCOMERS.find((n) => n.id === 'arlo')!;
+/** Tove as a newcomer who comes by the south gate (the old way, kept in the beat for one with no `lift`). */
+const gated: Newcomer = { ...tove, lift: undefined };
+/** Seconds into day 2 the lift has Tove up. */
+const UP = upAt(TRIP_AT.tove);
 const SEED = 1;
 const WORLD = createWorld(SEED);
 
@@ -72,35 +78,31 @@ test('foundToast names the finder and the gate', () => {
   expect(foundToast(tove)).toBe('Mara found someone at the south gate at dawn. Go and meet them.');
 });
 
-test('newcomerOut: the dusk and night before they are due, until they have come', () => {
-  expect(newcomerOut(tove, {}, { day: 1, phase: 'dusk', t: 0 })).toBe(true);
-  expect(newcomerOut(tove, {}, { day: 1, phase: 'night', t: 50 })).toBe(true);
-  expect(newcomerOut(tove, {}, { day: 1, phase: 'day', t: 100 })).toBe(false);
-  expect(newcomerOut(tove, {}, { day: 2, phase: 'dusk', t: 0 })).toBe(false);
-  expect(newcomerOut(tove, { 'came.tove': 2 }, { day: 1, phase: 'night', t: 50 })).toBe(false);
+test('newcomerOut: the dusk and night before they are due, until they have come (a gate\'s newcomer); never one in the lift', () => {
+  expect(newcomerOut(gated, {}, { day: 1, phase: 'dusk', t: 0 })).toBe(true);
+  expect(newcomerOut(gated, {}, { day: 1, phase: 'night', t: 50 })).toBe(true);
+  expect(newcomerOut(gated, {}, { day: 1, phase: 'day', t: 100 })).toBe(false);
+  expect(newcomerOut(gated, {}, { day: 2, phase: 'dusk', t: 0 })).toBe(false);
+  expect(newcomerOut(gated, { 'came.tove': 2 }, { day: 1, phase: 'night', t: 50 })).toBe(false);
+  expect(tove.lift).toBe(true);
+  expect(newcomerOut(tove, {}, { day: 1, phase: 'night', t: 50 })).toBe(false);
 });
 
 describe('the dawn they are found', () => {
-  test('the dawn of cycle 1 brings Tove on day 2, told once', () => {
+  test('Tove comes up in the lift on day 2, at its trip\'s hour, untold (the dawn tells nothing)', () => {
     const r = rig({ day: 1, phase: 'dawn', t: 0 });
-    const first = r.step([{ kind: 'dawn', cycle: 1 }]);
-    expect(r.people.story.flags['came.tove']).toBe(2);
-    expect(toasts(first)).toEqual([foundToast(tove)]);
-    r.ctx.tp = { day: 2, phase: 'dawn', t: 0 };
-    expect(toasts(r.step([{ kind: 'dawn', cycle: 2 }]))).toEqual([]);
-    expect(r.people.story.flags['came.tove']).toBe(2);
-  });
-
-  test('a step on day 2 before any dawn (a Continue): she comes as the day begins, told then, once, and waits at her gate', () => {
-    const r = rig({ day: 2, phase: 'day', t: 0 });
-    expect(toasts(r.step())).toEqual([foundToast(tove)]);
-    expect(r.people.story.flags['came.tove']).toBe(2);
-    expect(roleOf(r.stage(), 'tove')).toMatchObject({ kind: 'hold', motion: 'idle' });
+    expect(toasts(r.step([{ kind: 'dawn', cycle: 1 }]))).toEqual([]);
+    expect(r.people.story.flags['came.tove']).toBeUndefined();
+    r.ctx.tp = { day: 2, phase: 'day', t: UP - 1 };
+    r.step();
+    expect(r.people.story.flags['came.tove']).toBeUndefined();
+    r.ctx.tp = { day: 2, phase: 'day', t: UP };
     expect(toasts(r.step())).toEqual([]);
+    expect(r.people.story.flags['came.tove']).toBe(2);
   });
 
-  test('a newcomer who comes by the catch-up past the wait at the gate is untold: nobody stands there to be met (E2E-2)', () => {
-    const r = rig({ day: 2, phase: 'day', t: GREET_UNTIL });
+  test('a step past her hour (a Continue, a chapter start): she has come, on day 2', () => {
+    const r = rig({ day: 4, phase: 'night', t: 10 });
     expect(toasts(r.step())).toEqual([]);
     expect(r.people.story.flags['came.tove']).toBe(2);
   });
@@ -116,30 +118,26 @@ describe('the dawn they are found', () => {
 });
 
 describe('the greeting', () => {
-  const south = gateLines().find((g) => g.gate === 'S')!;
-
-  test('on her first day Tove waits inside the south gate, with Mara 1.2 m to her side', () => {
-    const r = rig({ day: 2, phase: 'day', t: 100 }, { 'came.tove': 2 });
+  test('on her first day Tove waits a step off the lift\'s door once it is up, alone; the guide points at her', () => {
+    const before = rig({ day: 2, phase: 'day', t: UP - 1 }, { 'came.tove': 2 });
+    before.step();
+    expect(before.stage()).toEqual([]);
+    const r = rig({ day: 2, phase: 'day', t: UP + 1 }, { 'came.tove': 2 });
     r.step();
     const calls = r.stage();
-    const at = insideGate(south, 3);
-    const her = roleOf(calls, 'tove'), mara = roleOf(calls, 'mara');
-    expect(her).toEqual({ kind: 'hold', spot: at, motion: 'idle' });
-    expect(mara?.kind).toBe('hold');
-    if (mara?.kind !== 'hold') return;
-    expect(mara.motion).toBe('idle');
-    expect(Math.hypot(mara.spot.x - at.x, mara.spot.z - at.z)).toBeCloseTo(1.2);
-    // Side by side: as far in from the gate as she is.
-    expect((mara.spot.x - at.x) * south.out.x + (mara.spot.z - at.z) * south.out.z).toBeCloseTo(0);
-    const target = r.beat.hud!(r.ctx).target;
-    expect(target).toMatchObject({ x: at.x, z: at.z, mission: 'meettove' });
+    const her = roleOf(calls, 'tove');
+    expect(her).toMatchObject({ kind: 'hold', motion: 'idle' });
+    if (her?.kind !== 'hold') return;
+    expect(Math.hypot(her.spot.x - LIFT_OUT.x, her.spot.z - LIFT_OUT.z)).toBeLessThan(1.5);
+    expect(roleOf(calls, 'mara')).toBeUndefined();
+    expect(r.beat.hud!(r.ctx).target).toMatchObject({ x: her.spot.x, z: her.spot.z, mission: 'meettove' });
   });
 
-  test('met, or past GREET_UNTIL, nobody is held', () => {
-    const met = rig({ day: 2, phase: 'day', t: 100 }, { 'came.tove': 2, 'met.tove': 2 });
+  test('met, or GREET_UNTIL past her hour, nobody is held', () => {
+    const met = rig({ day: 2, phase: 'day', t: UP + 1 }, { 'came.tove': 2, 'met.tove': 2 });
     met.step();
     expect(met.stage()).toEqual([]);
-    const late = rig({ day: 2, phase: 'day', t: GREET_UNTIL }, { 'came.tove': 2 });
+    const late = rig({ day: 2, phase: 'day', t: UP + GREET_UNTIL }, { 'came.tove': 2 });
     late.step();
     expect(late.stage()).toEqual([]);
     expect(late.beat.hud!(late.ctx).target).toBeUndefined();
@@ -159,18 +157,13 @@ describe('the night before', () => {
   const night = (t = 50): TimePoint => ({ day: 1, phase: 'night', t });
   const cellFor = (r: Rig) => cellsOut(WORLD, r.ctx.walls, 'S', NEWCOMER_STEPS, SEED, 'tove', 1)!;
 
-  test('Tove lies at the night\'s cell, and cries twice in 20 s', () => {
+  test('Tove, who comes in the lift, never lies out and never cries', () => {
     const r = rig(night());
-    const cell = cellFor(r);
-    expect(cell).not.toBeNull();
-    const at = cellCenter(cell);
-    let cries: StoryCue[] = [];
-    for (let i = 0; i < 20; i++) cries = cries.concat(r.step().filter((c) => c.kind === 'sound'));
-    expect(roleOf(r.stage(), 'tove')).toEqual({ kind: 'hold', spot: { x: at.x, z: at.z, yaw: 0 }, motion: 'lie' });
-    expect(cries).toEqual([
-      { kind: 'sound', id: 'cry', at: { x: at.x, z: at.z } },
-      { kind: 'sound', id: 'cry', at: { x: at.x, z: at.z } },
-    ]);
+    let cues: StoryCue[] = [];
+    for (let i = 0; i < 20; i++) cues = cues.concat(r.step());
+    expect(roleOf(r.stage(), 'tove')).toBeUndefined();
+    expect(cues.filter((c) => c.kind === 'sound')).toEqual([]);
+    expect(cellFor(r)).not.toBeNull(); // the night's cell is still there to be picked, for a gate's newcomer
   });
 
   describe('no ending at the newcomer (the old ending 17 retired: beta stage 01)', () => {
