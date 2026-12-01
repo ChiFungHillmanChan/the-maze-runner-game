@@ -50,6 +50,23 @@ export function cutTonight(d: DevSave, r: RosterSave, day: number, stayed: (id: 
   return best;
 }
 
+/**
+ * Whom the dev warns about at dusk (S5 dusk.cut_warn): from day 2, of the named people on `r` in the base today
+ * (`stayed`) with no interaction today and not cut tonight, the one with the fewest interactions this pass, the earlier
+ * slot on a tie; null for nobody.
+ */
+export function zeroToday(d: DevSave, r: RosterSave, day: number, stayed: (id: NpcId) => boolean): NpcId | null {
+  if (day < 2) return null;
+  const cut = cutTonight(d, r, day, stayed);
+  let best: NpcId | null = null, fewest = Infinity;
+  for (const id of rosterPeople(r)) {
+    if (id === cut || !stayed(id) || interactionsOn(d, id, day) > 0) continue;
+    const n = interactionsTotal(d, id);
+    if (n < fewest) [best, fewest] = [id, n];
+  }
+  return best;
+}
+
 /** The board's cuts since the last 21:00 build, up to day `day`'s: printed at that build. */
 export function boardCutsFor(r: RosterSave, day: number): RosterCut[] {
   const from = buildTime(day - 1, 1), to = buildTime(day, 1);

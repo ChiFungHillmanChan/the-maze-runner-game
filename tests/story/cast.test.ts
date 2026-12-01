@@ -4,7 +4,7 @@ import { npcDef, type NpcId } from '../../src/people/cast';
 import { killNpc } from '../../src/people/lives';
 import { arrive, dropFromRoster, fillUnnamed, newRoster, rosterOf } from '../../src/people/roster';
 import { newPeople, setFlag, type PeopleSave } from '../../src/people/state';
-import { CUT_FROM_DAY, LIFT_SPOT, boardCutsFor, cutHandler, cutTonight, stayedBoth, wasCut } from '../../src/story/cast';
+import { CUT_FROM_DAY, LIFT_SPOT, boardCutsFor, cutHandler, cutTonight, stayedBoth, wasCut, zeroToday } from '../../src/story/cast';
 import { absOf, appendEntry, buildTime, entryAt, newDev, type DevSave } from '../../src/story/devlog';
 import { PatchRegistry, recordBuild, runBuild } from '../../src/story/patches';
 import { alongPath } from '../../src/story/beats/leaving';
@@ -144,4 +144,17 @@ describe('the walk to the lift', () => {
     expect(LIFT_SPOT).toEqual({ x: 0, z: 0 });
     expect(newRoster().cuts).toEqual([]);
   });
+});
+
+test("zeroToday: the dev's dusk warning, from day 2, of someone at no word today who is not cut tonight", () => {
+  const s = base(), d = newDev();
+  talkAllBut(d, [1], 'kit');
+  talkAllBut(d, [2], 'kit', 'pell');
+  const stayed = (id: NpcId) => stayedBoth(s, id, 2);
+  expect(zeroToday(d, rosterOf(s), 1, stayed)).toBeNull();
+  expect(zeroToday(d, rosterOf(s), 2, stayed)).toBe('kit'); // fewest overall (none), before cuts start
+  talkAllBut(d, [3], 'kit', 'pell');
+  const third = (id: NpcId) => stayedBoth(s, id, 3);
+  expect(cutTonight(d, rosterOf(s), 3, third)).toBe('kit');
+  expect(zeroToday(d, rosterOf(s), 3, third)).toBe('pell'); // Kit is cut tonight: the warning is Pell's
 });

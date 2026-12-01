@@ -65,6 +65,17 @@ export function tooSoonDue(d: DevSave, from: number, to: number): LeftMessage | 
   return messagesLeft(d).find((m) => isTooSoon(m) && tooSoonAt(m) > from && tooSoonAt(m) <= to) ?? null;
 }
 
+/**
+ * The replies that come due in (`from`, `to`] (absOf seconds), oldest first: what the dev says at dusk to the messages
+ * left (stage 03's caption reads it; the board pins the same reply). Too Soon's messages have none.
+ */
+export function messageReplies(d: DevSave, from: number, to: number): { message: LeftMessage; reply: string }[] {
+  return messagesLeft(d).flatMap((m) => {
+    const reply = replyOf(m), at = replyAt(m);
+    return reply !== null && at > from && at <= to ? [{ message: m, reply }] : [];
+  });
+}
+
 export interface MessageSlip {
   id: MessageId;
   text: string;

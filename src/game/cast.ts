@@ -12,7 +12,7 @@ import { canLeave, stageNow, tooSoonDue } from '../story/messages';
 import type { MessageId } from '../story/script/s8';
 import { n6Flag, pickedChoice, type NightSixChoice } from '../story/nightSix';
 import { CUT_DAY, dutyBoardView, type DutyBoardView } from '../story/dutyBoard';
-import { setFlag } from '../people/state';
+import { hasFlag, setFlag } from '../people/state';
 import {
   decorateOpening, isEndPick, isStrikePick, leadLine, strikeFlag, strikeOffered, strikeView, unnamedTalk, zonesTonight,
 } from '../story/castLines';
@@ -44,6 +44,9 @@ export interface CastHost extends Omit<TodoHost, 'roster' | 'absent' | 'log'> {
   /** The next night of the Chart House forecast (its number and the zones it moves): Dace's dusk line. */
   nextNight?(): { night: number; zones: readonly number[] } | null;
 }
+
+/** The flag the duty board's first read sets: the day. */
+export const BOARD_READ = 'board.read';
 
 /** The name a person goes by on the board, in a talk and over their head: the unnamed character's actor is "Unnamed". */
 export function castName(r: RosterSave, id: NpcId): string {
@@ -180,11 +183,13 @@ export class CastSystem implements RunSystem {
 
   /**
    * The duty board as it stands (story/dutyBoard), with `today` (what the duty board says of today's duty) and
-   * `tonight` (the Chart House lines); both are kept for the redraws after a cut, a message or a pick.
+   * `tonight` (the Chart House lines); both are kept for the redraws after a cut, a message or a pick. The first read
+   * sets BOARD_READ.
    */
   boardView(today: string | null = this.boardLines.today, tonight: string | null = this.boardLines.tonight): DutyBoardView {
     this.boardLines = { today, tonight };
     const tp = this.host.timePoint();
+    if (!hasFlag(this.host.people, BOARD_READ)) setFlag(this.host.people, BOARD_READ, tp.day); // stage 03's open.board_hint
     return dutyBoardView({
       dev: this.host.log.dev, people: this.host.people, day: tp.day, now: absOf(tp.day, ctOf(tp)), today, tonight,
       idles: this.host.idles(), nameOf: (id) => this.nameOf(id),

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { TimePoint } from '../../src/core/clock';
 import { PHASE_START, absOf, appendEntry, buildTime, entryAt, newDev, type DevSave } from '../../src/story/devlog';
 import {
-  canLeave, isTooSoon, messagesLeft, pinnedMessages, replyAt, replyOf, slips, stageNow, tooSoonAt, tooSoonDue,
+  canLeave, isTooSoon, messageReplies, messagesLeft, pinnedMessages, replyAt, replyOf, slips, stageNow, tooSoonAt, tooSoonDue,
 } from '../../src/story/messages';
 import { MESSAGES } from '../../src/story/script/s8';
 
@@ -61,4 +61,13 @@ describe('when', () => {
     for (const day of [1, 2, 3, 4, 5]) leave(d, at(day, 'day', 50), 'who', 'b');
     expect(pinnedMessages(d, absOf(6, 0)).map((p) => p.day)).toEqual([5, 4, 3, 2]);
   });
+});
+
+test('messageReplies: the replies due in a span, at dusk or at the leaving after it; none for Too Soon', () => {
+  const d = newDev();
+  appendEntry(d, entryAt(d, { day: 2, phase: 'day', t: 50 }, 'message', 'who', 'b'));
+  appendEntry(d, entryAt(d, { day: 3, phase: 'day', t: 50 }, 'message', 'out', 'b'));
+  const dusk2 = absOf(2, PHASE_START.dusk);
+  expect(messageReplies(d, dusk2 - 1, dusk2).map((r) => [r.message.id, r.reply])).toEqual([['who', 'Who wrote this? Debug message?']]);
+  expect(messageReplies(d, dusk2, absOf(4, 0))).toEqual([]); // "Let me out." at stage b is Too Soon
 });

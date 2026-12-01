@@ -174,3 +174,12 @@ describe("the cast in talks (task 6)", () => {
     expect(cast.talk.nameOf('rook')).toBe('Rook');
   });
 });
+
+describe('hooks for the other lanes', () => {
+  test('the first read of the board sets board.read', () => {
+    const { cast, people } = stand({ day: 1, phase: 'day', t: 300 });
+    expect(people.story.flags['board.read']).toBeUndefined();
+    cast.boardView('Today: x.', null);
+    expect(people.story.flags['board.read']).toBe(1);
+  });
+});
