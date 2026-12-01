@@ -119,6 +119,11 @@ export interface CutsceneHost {
   opening?(): boolean;
   /** Whether a scene must wait for the player's body to come in (Game.bodyComing, R27): none starts meanwhile. */
   waitBody?(): boolean;
+  /**
+   * Whether the story cues a scene as scene `id` ends, on the step after (StorySystem.cuesOnEnd: the arrival after the
+   * trailer). The frames until it starts are drawn black (R25), as are those before a scene already waiting.
+   */
+  handsOn?(id: SceneId): boolean;
 }
 
 /** The scene playing: its anchors, frozen as it started, how far in it is, and how far its cues have played. */
@@ -166,6 +171,13 @@ export class CutscenePlayer implements RunSystem {
    */
   private veiled = true;
   private veilUp = false;
+  /**
+   * A scene ended with another due at once (R25): one already waiting, or one the story cues as it ends (host.handsOn).
+   * Until that one starts, each frame is drawn black, as the opening's (R15). `endFrame` is the end's own frame, before
+   * the story's step has cued it; after it the black holds only while a scene waits.
+   */
+  private bridging = false;
+  private endFrame = false;
 
   constructor(private readonly host: CutsceneHost) {
     host.kit.scene.add(this.shaft.group);
@@ -284,11 +296,15 @@ export class CutscenePlayer implements RunSystem {
     const live = this.liveLine(realDt);
     const p = this.playing, f = this.shot;
     if (!p || !f) {
-      // Before the scene the run opens on, black (R15): not the blackout, which a scene waits for, but its own fade.
+      // Before the scene the run opens on, black (R15): not the blackout, which a scene waits for, but its own fade. And
+      // between two scenes back to back, the same black (R25): the play view never shows between them.
       if (this.veiled) this.veiled = this.host.opening?.() === true;
-      if (this.veiled || live) {
-        this.host.overlay.show({ letterbox: 0, line: null, fade: this.veiled ? 1 : 0, flash: 0, card: null, skip: 0, live: live ?? null, filming: false });
-        this.veilUp = this.veiled;
+      if (this.bridging && !this.endFrame && this.queue.size === 0) this.bridging = false; // none came: a lone scene after all
+      this.endFrame = false;
+      const black = this.veiled || this.bridging;
+      if (black || live) {
+        this.host.overlay.show({ letterbox: 0, line: null, fade: black ? 1 : 0, flash: 0, card: null, skip: 0, live: live ?? null, filming: false });
+        this.veilUp = black;
       } else if (live === undefined || this.veilUp) {
         this.veilUp = false;
         this.host.overlay.hide();
@@ -358,7 +374,7 @@ export class CutscenePlayer implements RunSystem {
       },
     };
     this.skip.reset();
-    this.veiled = this.veilUp = false; // the scene draws its own frames from here
+    this.veiled = this.veilUp = this.bridging = false; // the scene draws its own frames from here
     this.playing = { scene: sceneFor(c.id), anchors, t: 0, cuedTo: -1 };
     this.onStart?.(c.id);
   }
@@ -400,7 +416,15 @@ export class CutscenePlayer implements RunSystem {
       // Its end cannot be placed: the player stays where they stood.
     }
     if (skipped) this.host.audio.hushStory();
-    this.host.overlay.hide();
+    // Another scene due at once (R25): waiting already, or cued by the story as this one ends. Its frames until then are
+    // drawn black (draw); a lone scene hands back as ever.
+    try {
+      this.bridging = this.queue.size > 0 || this.host.handsOn?.(p.scene.id) === true;
+    } catch {
+      this.bridging = this.queue.size > 0;
+    }
+    this.endFrame = this.bridging;
+    if (!this.bridging) this.host.overlay.hide();
     this.host.people.stage('scene', null);
     this.shaft.group.visible = false;
     this.props?.apply([]);

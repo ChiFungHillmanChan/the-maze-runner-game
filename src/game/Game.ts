@@ -466,6 +466,7 @@ export class Game {
         input: () => this.frameInput, gate: () => this.sceneGate(), name: () => this.story.name,
         opening: () => this.storySystem.opensOnScene(), // the story's, built next
         waitBody: () => this.bodyComing(),
+        handsOn: (id) => this.storySystem.cuesOnEnd(id), // the story's, built next
       });
       this.systems.push(this.cutscene);
       // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.

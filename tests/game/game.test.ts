@@ -2930,6 +2930,44 @@ describe('third person', () => {
     }
   });
 
+  test('the opening\'s trailer hands on to the arrival with every frame between black, in both views; a lone scene hands back as ever (R25)', { timeout: 20_000 }, async () => {
+    fakes.story.make = fakes.story.real; // the story as in real play: the arrival is cued as the trailer ends
+    for (const view of ['first', 'third'] as const) {
+      const { r, g } = await thirdRun({ view });
+      let up: { fade: number; filming: boolean } | null = null;
+      const host = g as unknown as { showScene(f: { fade: number; filming: boolean }): void; hideScene(): void; handBackFade(l: number): void };
+      vi.spyOn(host, 'showScene').mockImplementation((f) => void (up = f));
+      vi.spyOn(host, 'hideScene').mockImplementation(() => void (up = null));
+      vi.spyOn(host, 'handBackFade').mockImplementation(() => {});
+      const seen: string[] = [];
+      Object.assign(g.view, { draw: () => void seen.push(up === null ? 'play' : up.filming ? `${g.cutscene.playingId}` : up.fade === 1 ? 'black' : 'say') });
+      r.control.pause = 'focus';
+      r.tick(0);
+      r.tick();
+      r.control.pause = null;
+      for (let n = 0; n < 3000 && !(g.cutscene.playingId === 'arrival' && g.cutscene.sceneTime()! > 0.5); n++) r.tick();
+      expect(g.cutscene.playingId, view).toBe('arrival');
+      // From the black before it, through the trailer, the frame between and into the arrival: never the play view.
+      const from = seen.indexOf('trailer'), to = seen.indexOf('arrival');
+      expect([from, to].every((i) => i > 0), view).toBe(true);
+      expect(seen.slice(0, to + 10).filter((s) => s === 'play'), view).toEqual([]);
+      expect(seen.slice(from, to).filter((s) => s !== 'trailer'), view).toEqual(['black']); // the one frame between
+      g.stop();
+    }
+    // A lone scene (no story to cue another): the frame it ends on is the play view, its overlay down, as ever.
+    fakes.story.make = null;
+    const { r, g } = await openRun();
+    filmed(g);
+    const hide = vi.spyOn(g as unknown as { hideScene(): void }, 'hideScene').mockImplementation(() => {});
+    vi.spyOn(g as unknown as { showScene(): void }, 'showScene').mockImplementation(() => {});
+    r.tick(0);
+    r.tick();
+    g.cutscene.play({ id: 'nameFlash' });
+    playOut(r, g);
+    expect(hide).toHaveBeenCalledOnce();
+    expect(g.cutscene.filming()).toBe(false);
+  });
+
   test('the trailer films its own third camera as it is, with you shown on the car floor', async () => {
     const { r, g, cams, hands } = await openRun();
     r.tick(0);
