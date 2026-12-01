@@ -298,7 +298,7 @@ test('in touch mode the Endings tab keeps its full size and scrolls by finger', 
 
 /** Four open cards (ready pinned) and one left off: the Missions tab's view for the tests of its marks and its scroll. */
 const FIVE_CARDS = (pinned: MissionsTabView['pinned'] = 'ready'): MissionsTabView =>
-  tab([card('rest', 'warning'), card('ready'), card('memrook', 'memory'), card('story.juno', 'story')], [card('code'), card('bowl.fen', 'daily')], pinned);
+  tab([card('rest', 'warning'), card('ready'), card('memrook', 'memory'), card('story.juno', 'story')], [card('code'), card('bowl.any', 'daily')], pinned);
 
 /**
  * The Missions pane measured as a real one is: `client` px tall, its content `full` px tall at full size and less in
@@ -371,20 +371,20 @@ test('a Missions tab too full to fit goes back to full size and scrolls: the whe
   expect(marked()).toBe('code');
   expect(pane.scrollTop).toBe(40 + 5 * 150 - 600);
   expect(wheel(120)).toBe(true);
-  expect(marked()).toBe('bowl.fen');
+  expect(marked()).toBe('bowl.any');
   expect(pane.scrollTop).toBe(40 + 6 * 150 - 600);
   // Past the last card the wheel scrolls the pane, a whole gesture long: Done and the hidden missions are below.
   expect(wheel(120)).toBe(true);
   expect(wheel(120, 30)).toBe(true);
-  expect(marked()).toBe('bowl.fen');
+  expect(marked()).toBe('bowl.any');
   expect(pane.scrollTop).toBe(340 + 240);
   expect(wheel(10000)).toBe(true);
   expect(pane.scrollTop).toBe(2000 - 600); // the foot of the hidden missions
   // Back up: the pane scrolls while the marked card is off the page, and the mark moves once it is back on it.
   expect(wheel(-100)).toBe(true);
   expect(wheel(-600)).toBe(true);
-  expect(marked()).toBe('bowl.fen');
-  expect(pane.scrollTop).toBe(700); // bowl.fen's card, 790 to 940 px down, is on the page again
+  expect(marked()).toBe('bowl.any');
+  expect(pane.scrollTop).toBe(700); // the bowl's card, 790 to 940 px down, is on the page again
   expect(wheel(-100)).toBe(true);
   expect(marked()).toBe('code');
   expect(pane.scrollTop).toBe(640); // and the pane goes up to show code's card whole
@@ -532,8 +532,8 @@ test("a person's card on the Missions tab pins by its own id, and the tab's coun
   journal.open('missions');
   // A main card, a memory card, a story step and a daily ask on the board's list; a main mission and a story step left off.
   render(journal, [], [], tab(
-    [card('ready'), card('memrook', 'memory'), card('story.juno', 'story'), card('bowl.fen', 'daily')], [card('code'), card('story.bram', 'story')], 'ready'));
-  for (const id of ['memrook', 'story.juno', 'bowl.fen', 'code', 'story.bram']) expect(pane.innerHTML, id).toContain(`data-pin="${id}"`);
+    [card('ready'), card('memrook', 'memory'), card('story.juno', 'story'), card('bowl.any', 'daily')], [card('code'), card('story.bram', 'story')], 'ready'));
+  for (const id of ['memrook', 'story.juno', 'bowl.any', 'code', 'story.bram']) expect(pane.innerHTML, id).toContain(`data-pin="${id}"`);
   // The count is the open missions: ready, Rook's memory and code. A person's card is not a mission.
   expect(c.missions.textContent).toBe('3');
   const press = (id: string): void => {
@@ -541,10 +541,10 @@ test("a person's card on the Missions tab pins by its own id, and the tab's coun
     pane.fire('click', { target: { closest: (sel: string) => (sel === '[data-pin]' ? Object.assign(button, { getAttribute: () => id }) : null) } });
   };
   press('story.juno');
-  press('bowl.fen');
+  press('bowl.any');
   press('story.nobody');
   press('rest');
-  expect(pinned).toEqual(['story.juno', 'bowl.fen']);
+  expect(pinned).toEqual(['story.juno', 'bowl.any']);
   // With only people's cards open, the tab carries no count.
   render(journal, [], [], tab([card('story.juno', 'story')], [card('herbs.juno', 'daily')]));
   expect([c.missions.textContent, c.missions.hidden]).toEqual(['', true]);

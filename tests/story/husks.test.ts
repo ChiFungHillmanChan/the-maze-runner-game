@@ -108,9 +108,36 @@ describe('twentyFirstBeat', () => {
     twentyFirstBeat().step(ctxOf(rig({ player: near(1), t: COUNT_AT - 1 })), look, early);
     expect(early).toEqual([]);
   });
+
+  test('with the stolen gun out there is no count, so no twenty-first: no figure, no Look, and a look is nothing; put by again, it stands as ever (NF-2)', () => {
+    let gunOut = true;
+    const beat = twentyFirstBeat(() => gunOut);
+    const c = ctxOf(rig({ player: near(1) }));
+    const out: StoryCue[] = [];
+    expect(beat.props!(c)).toEqual([]);
+    expect(beat.uses!(c)).toEqual([]);
+    beat.step(c, look, out);
+    expect(out).toEqual([]);
+    // The look that came to nothing spent nothing: with no gun out the same dusk has the figure, and the look is ending 19.
+    gunOut = false;
+    expect(beat.props!(c)).toHaveLength(1);
+    expect(beat.uses!(c)).toHaveLength(1);
+    beat.step(c, look, out);
+    expect(out).toEqual([{ kind: 'ending', n: 19, site: { site: twentyFirstSpot() } }]);
+  });
 });
 
 test("registration: the twenty-first's beat comes right after the count", () => {
   const ids = makeBeats().map((b) => b.id);
   expect(ids[ids.indexOf('count') + 1]).toBe('twentyfirst');
+});
+
+test("registration: the twenty-first reads the stolen-gun line as the count does: once the gun is taken, it stands at no dusk (NF-2)", () => {
+  const dusk = { tp: { day: 40, phase: 'dusk', t: 30 }, dt: 0.5, people: bothCame(), book: book11, player: { x: FIRE.x, z: FIRE.z }, poses: [], talking: null } as unknown as StoryCtx;
+  const beats = makeBeats();
+  const twentyFirst = beats.find((b) => b.id === 'twentyfirst')!;
+  expect(twentyFirst.props!(dusk)).toHaveLength(1);
+  beats.find((b) => b.id === 'gun.line')!.step({} as StoryCtx, [{ kind: 'sceneDone', id: 'gunTaken', skipped: false }], []);
+  expect(twentyFirst.props!(dusk)).toEqual([]);
+  expect(twentyFirst.uses!(dusk)).toEqual([]);
 });

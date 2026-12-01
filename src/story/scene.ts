@@ -84,13 +84,18 @@ export function resolveAt(at: At, a: AnchorCtx): Placed {
 
 // --- The tracks ----------------------------------------------------------------------------------------------------
 
-/** A camera key. Keys ease (smoothstep) from the one before; a `cut` key jumps there at its `t`. */
+/**
+ * A camera key. Keys ease (smoothstep) from the one before; a `cut` key jumps there at its `t`. A key `of` someone is a
+ * shot of them: with them gone from the scene (`site.gone`) it is left out, and the camera stays with the keys before
+ * it. The first key always stands.
+ */
 export interface CamKey {
   t: number;
   eye: At;
   look: At;
   fov?: number;
   cut?: boolean;
+  of?: NpcId;
 }
 
 /**
@@ -197,7 +202,9 @@ const byTime = <T extends { t: number }>(xs: readonly T[]): T[] => xs.map((x, i)
 
 // --- Camera --------------------------------------------------------------------------------------------------------
 
-function cameraAt(keys: readonly CamKey[], t: number, a: AnchorCtx): SceneFrame['cam'] {
+function cameraAt(all: readonly CamKey[], t: number, a: AnchorCtx): SceneFrame['cam'] {
+  const gone = a.site.gone;
+  const keys = gone?.length ? all.filter((k, n) => n === 0 || k.of === undefined || !gone.includes(k.of)) : all;
   let i = 0;
   while (i + 1 < keys.length && keys[i + 1].t <= t) i++;
   const k = keys[i], next = keys[i + 1];
