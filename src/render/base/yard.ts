@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BEDROLL_ANCHOR, BED_OFFSET, SHELTER, type BaseProp } from '../../core/baseLayout';
 import { PLACE_SLOTS, placeSpot } from '../../people/places';
 import { SEAT } from '../characters';
+import { PULLEY_Y } from './lift';
 import { OAK, PLANK_BAND } from './materials';
 import { Solid, frameOf } from './solid';
 
@@ -29,8 +30,6 @@ const SEAT_SINK = 0.01;
 /** The hatch's stone curb: CURB m wide and CURB_H tall round the shaft. */
 const CURB = 0.35;
 const CURB_H = 0.45;
-/** The pulley's axle height. */
-const PULLEY_Y = 4.05;
 
 // Colours, 0xRRGGBB as written, as tints over the sets (their own colours are darker: the timber set's base is the oak's).
 const SOIL = 0x4e3a28;

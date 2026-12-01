@@ -4,6 +4,7 @@ import { CONFIG } from '../config';
 import { BASE_PROPS, SHELTER_WALL, frontOf, type BaseProp } from '../core/baseLayout';
 import type { Dir } from '../core/grid';
 import { composeBase, type BaseLook } from './base/compose';
+import { PULLEY_Y } from './base/lift';
 import { OAK, PLANK_BAND, baseMaterials } from './base/materials';
 import { fireFlicker } from './base/pure/flicker';
 import { Solid } from './base/solid';
@@ -289,8 +290,7 @@ function pen(k: Kit): void {
 const CURB = 0.35;
 const CURB_H = 0.45;
 const SHAFT_HALF = 1.5 - CURB;
-/** The pulley's axle height, and the rope's line beside it (render/base CageView). */
-const PULLEY_Y = 4.05;
+/** The rope's line beside the pulley (render/base CageView); the pulley's height is render/base/lift's PULLEY_Y. */
 const ROPE_X = 0.3;
 
 /** The hatch: the curb, the dark mouth of the shaft and the headframe. Its leaves, the cage and the rope move: CageView. */

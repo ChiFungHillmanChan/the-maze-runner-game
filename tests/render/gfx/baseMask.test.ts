@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../../src/config';
-import { BASE_PATHS, BASE_PROPS, BASE_WALL_FACE, TREES, footprint, type BaseBox } from '../../../src/core/baseLayout';
+import { BASE_PATHS, BASE_PROPS, BASE_WALL_FACE, TREES, footprint, winchBox, type BaseBox } from '../../../src/core/baseLayout';
 import { MASK_SPAN, MASK_TEXELS, TRUNK_CLEAR, TRUNK_R, WALL_FOOT, YARD_HALF, grassGrows, grassShare } from '../../../src/render/gfx/paint/baseMask';
 import { COURSE } from '../../../src/people/runnerPlaces';
 import { SETS, setKey } from '../../../src/render/gfx/paint/sets';
@@ -24,6 +24,11 @@ test('none on any prop, solid or not, nor round it: its footprint grown by 0.25 
     for (const x of [b.minX - grow, p.x, b.maxX + grow]) {
       for (const z of [b.minZ - grow, p.z, b.maxZ + grow]) expect(grassShare(x, z), `${p.id} at ${x}, ${z}`).toBe(0);
     }
+  }
+  // The hatch's winch, which stands beyond the hatch's footprint, is bare round it too.
+  const w = winchBox(), wg = 0.25 - 0.01;
+  for (const x of [w.minX - wg, (w.minX + w.maxX) / 2, w.maxX + wg]) {
+    for (const z of [w.minZ - wg, (w.minZ + w.maxZ) / 2, w.maxZ + wg]) expect(grassShare(x, z), `winch at ${x}, ${z}`).toBe(0);
   }
   // Each path, end to end and side to side, less the 0.4 m its ragged edge may bite back.
   for (const r of BASE_PATHS) {

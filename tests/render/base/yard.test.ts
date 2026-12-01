@@ -324,8 +324,13 @@ describe('the yard things', () => {
     const num = (name: string): number => Number(new RegExp(`const ${name} = ([0-9.]+);`).exec(src)![1]);
     const yard = readFileSync(new URL('../../../src/render/base/yard.ts', import.meta.url), 'utf8');
     const mine = (name: string): number => Number(new RegExp(`const ${name} = ([0-9.]+);`).exec(yard)![1]);
-    // The hatch's curb and pulley are still base.ts's (its cage parts, propParts).
-    for (const name of ['CURB', 'CURB_H', 'PULLEY_Y']) expect(mine(name), name).toBe(num(name));
+    // The hatch's curb is still base.ts's (its cage parts, propParts).
+    for (const name of ['CURB', 'CURB_H']) expect(mine(name), name).toBe(num(name));
+    // The pulley's height is one constant now, in render/base/lift.ts, imported by both: nothing left to keep in step.
+    const lift = readFileSync(new URL('../../../src/render/base/lift.ts', import.meta.url), 'utf8');
+    expect(src).not.toMatch(/const PULLEY_Y = /);
+    expect(yard).not.toMatch(/const PULLEY_Y = /);
+    expect(Number(/const PULLEY_Y = ([0-9.]+);/.exec(lift)![1])).toBe(4.05);
     // The seat's log is the yard's own now (Task 13 took the old fire seats out of base.ts): as long as the old one was.
     expect(src).not.toMatch(/const LOG_LENGTH = /);
     expect(mine('LOG_LENGTH')).toBe(0.85);
