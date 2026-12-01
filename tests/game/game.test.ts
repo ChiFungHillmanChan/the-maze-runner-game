@@ -5,7 +5,7 @@ import type { MusicFrame } from '../../src/audio/musicDirector';
 import { PieceLoader, armWhenReady } from '../../src/audio/musicLoader';
 import { CONFIG } from '../../src/config';
 import type { TimePoint } from '../../src/core/clock';
-import { loadBook, loadSlot, saveBook, saveSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
+import { ENDINGS_KEY, loadBook, loadSlot, saveBook, saveSlot, type KV, type SaveData, type Settings } from '../../src/core/save';
 import { SECTOR_OF_CELL, isYard } from '../../src/core/sectors';
 import { sessionBook } from '../../src/game/endingsSession';
 import { Game, MUSIC_ARM_AFTER, type GameOptions } from '../../src/game/Game';
@@ -4632,14 +4632,15 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
 
   describe('an ending is in the book the moment it is reached, whatever the player does next (spec 10.2)', () => {
     /** A run on the real Blackout whose endings go in the session's own book on `kv`, as main's do; `stored` reads it back from storage. */
-    const bookRig = (had: EndingsBook = {}) => {
-      const kv = memoryKv();
+    const bookRig = (had: EndingsBook = {}, kv = memoryKv()) => {
       saveBook(kv, had);
       const session = sessionBook(kv);
       const veil = realBlack();
       const cues: StoryCue[] = [];
       fakes.story.make = () => [{ id: 'cues', step: (_c, _i, out) => void out.push(...cues.splice(0)) } satisfies Beat];
-      const r = rig({ kv, hooks: { onEnding: (n, day) => session.record(n, day), book: () => session.get() } }), g = r.game;
+      const r = rig({
+        kv, hooks: { onEnding: (n, day) => session.record(n, day), book: () => session.get(), onMovieSeen: (n) => session.movieSeen(n) },
+      }), g = r.game;
       r.tick(0);
       r.tick();
       /** Quit to title, as the pause menu's button does (main closeRun): the run is stopped and disposed of where it stands. */
@@ -4692,6 +4693,96 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
         quit();
         expect(stored()[n], `ending ${n}`).toMatchObject({ times: 1 });
       }
+    });
+
+    describe('NG-2: the movie is owed until it has ended (spec 10.1.5: "The movie plays in full only the first time")', () => {
+      const SITE: SceneSite = { heart: heartSpot(), burrow: burrowStart() };
+      /** Ending `n` cued in a run on `kv`'s book, and stepped until its movie plays, or two seconds on. */
+      const reach = (n: 13 | 20, kv: ReturnType<typeof memoryKv>, had: EndingsBook = {}) => {
+        const c = bookRig(had, kv), p = c.g.player;
+        filmed(c.r);
+        // Each as its own beat cues it: 13 where the ground gave (beats/home), 20 at the heart.
+        c.cues.push({ kind: 'ending', n, site: n === 13 ? { site: { x: p.x, z: p.z, yaw: p.yaw }, burrow: burrowStart() } : SITE });
+        c.r.tick();
+        for (let i = 0; i < 20 && c.g.storySystem.movies.pending === n && c.g.cutscene.playingId !== `end${n}`; i++) c.r.tick(100);
+        return c;
+      };
+      /** A movie watched to its end, on the scene's own pause. */
+      const watched = (r: ReturnType<typeof rig>): void => {
+        r.control.pause = 'scene';
+        for (let i = 0; i < 600 && r.game.cutscene.filming(); i++) r.tick(100);
+        expect(r.game.cutscene.filming()).toBe(false);
+        r.control.pause = null;
+      };
+      const owed = (book: EndingsBook, n: EndingNo): boolean => book[n]?.movieOwed === true;
+
+      for (const n of [13, 20] as const) {
+        test(`ending ${n} the first time, the tab closed a second into its movie: reached again its movie plays, from its start and in full; once it has ended there is none`, () => {
+          const kv = memoryKv();
+          const first = reach(n, kv);
+          expect(first.g.cutscene.playingId).toBe(`end${n}`);
+          for (let i = 0; i < 10; i++) first.r.tick(100);
+          expect(first.g.cutscene.filming()).toBe(true);
+          first.quit(); // the tab closed, or killed: nothing more is written
+          expect([first.stored()[n]?.times, owed(first.stored(), n)]).toEqual([1, true]);
+
+          const again = reach(n, kv);
+          expect(again.g.cutscene.playingId).toBe(`end${n}`);
+          expect(again.g.cutscene.sceneTime()).toBeLessThan(0.2); // from its start
+          expect([again.stored()[n]?.times, owed(again.stored(), n)]).toEqual([2, true]); // counted, and owed until it ends
+          watched(again.r);
+          expect([again.stored()[n]?.times, owed(again.stored(), n), 'movieOwed' in again.stored()[n]!]).toEqual([2, false, false]);
+          for (let i = 0; i < 80 && again.r.deaths.length === 0 && again.r.ended.length === 0; i++) again.r.tick(100);
+          // Reached and movie seen are two things: the ending goes on as one reached before does, on the end screen
+          // (20) or with the reload (13), and its card is the short one.
+          expect([...again.r.ended.map((e) => e.first), ...again.r.deathEndings.map((e) => e?.first)]).toEqual([false]);
+          again.g.stop();
+
+          const third = reach(n, kv);
+          expect([third.g.storySystem.movies.pending, third.g.cutscene.playingId, third.stored()[n]]).toEqual([null, null, { firstDay: first.stored()[n]!.firstDay, times: 3 }]);
+          third.g.stop();
+        });
+      }
+
+      test('a first movie skipped is seen, as one watched is: Esc held ends it, and the book owes nothing', () => {
+        const kv = memoryKv();
+        const { r, g, stored } = reach(13, kv);
+        expect([g.cutscene.playingId, owed(stored(), 13)]).toEqual(['end13', true]);
+        r.control.pause = 'scene';
+        for (let held = 0; held < 100 && g.cutscene.filming(); held++) {
+          r.input.next = { skipHeld: true };
+          r.tick(100);
+        }
+        expect(g.cutscene.filming()).toBe(false);
+        expect(stored()[13]).toEqual({ firstDay: stored()[13]!.firstDay, times: 1 });
+        g.stop();
+        const next = reach(13, kv);
+        expect([next.g.storySystem.movies.pending, next.g.cutscene.playingId]).toEqual([null, null]);
+        next.g.stop();
+      });
+
+      test('an old book, from before the flag: its endings have had their movies, and are stored as they always were', () => {
+        const kv = memoryKv();
+        kv.setItem(ENDINGS_KEY, JSON.stringify({ 13: { firstDay: 4, times: 1 }, 20: { firstDay: 9, times: 2 } }));
+        const { r, g, stored } = reach(13, kv);
+        expect([g.storySystem.movies.pending, g.cutscene.playingId]).toEqual([null, null]);
+        expect(stored()).toEqual({ 13: { firstDay: 4, times: 2 }, 20: { firstDay: 9, times: 2 } });
+        for (let i = 0; i < 80 && r.deaths.length === 0; i++) r.tick(100);
+        expect(r.deathEndings.map((e) => e?.first)).toEqual([false]); // the short card
+        expect(JSON.parse(kv.getItem(ENDINGS_KEY)!)).toEqual({ 13: { firstDay: 4, times: 2 }, 20: { firstDay: 9, times: 2 } });
+      });
+
+      test("the last bullet's movie given up unplayed (it could not be placed) is still owed: the ending goes on, and the movie is for the next time", () => {
+        const kv = memoryKv();
+        const { r, g, cues, stored } = bookRig({}, kv);
+        filmed(r);
+        vi.spyOn(g.cutscene, 'startNext').mockImplementation(() => {}); // held back: it never starts
+        cues.push({ kind: 'lastBullet' });
+        r.tick();
+        for (let i = 0; i < 80 && r.ended.length === 0; i++) r.tick(100);
+        expect(r.ended.map((e) => e.endingNo)).toEqual([6]);
+        expect([stored()[6]?.times, stored()[6]?.movieOwed]).toEqual([1, true]);
+      });
     });
 
     test("an ending that waits for the story's cut to lift (the gun line's last bullet into Ivo: cut, then ending 9) is in the book while it waits", () => {

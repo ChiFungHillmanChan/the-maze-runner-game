@@ -40,7 +40,7 @@ import { endingTitle, type EndingNo } from '../story/endings';
 import { catchEnding } from '../story/husks';
 import { aimAt, aimRay, GUN_RECOIL } from '../story/gun';
 import { remembers, type PinId } from '../story/ids';
-import { catchSite, movieOf, movieSite, playsMovie } from '../story/movies';
+import { catchSite, movieOf, movieSite } from '../story/movies';
 import { rootBreakables } from '../story/rootWalls';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { BoxKeypad } from '../ui/boxKeypad';
@@ -142,6 +142,11 @@ export interface GameHooks {
    * whether this was the first time (the full card) or not (the short one). It answers even where storage is blocked.
    */
   onEnding(n: EndingNo, day: number): boolean;
+  /**
+   * Ending `n`'s movie ended, watched or skipped (NG-2): the session's book, which has owed it since the ending was
+   * reached, owes it no longer. A run closed in the movie never says this, and the movie plays the next time.
+   */
+  onMovieSeen?(n: EndingNo): void;
   /** The browser's endings book as it stands: the journal's Endings tab. */
   book(): EndingsBook;
   /** `who`'s Husk was shot at the exit: the session keeps it in the endings book, so the People tab can show what it held. */
@@ -339,8 +344,6 @@ export class Game {
    * ('reload'), or null.
    */
   private reached: ReachedEnding | null = null;
-  /** Whether the book lacked `reached` just before it was written in: its movie plays (playMovie), this first time only. */
-  private unseen = false;
   /**
    * The ending that has begun (GM-2): its movie or its own black is up, and the run ends with it, in a reload or the end
    * screen. Any other black lifts again: the story's cut over a person shot, a sleep, a reload's wake.
@@ -521,6 +524,7 @@ export class Game {
         names: this.namePrompt(), touch: () => this.control.touch,
         endRun: (n, e) => this.endRun(n, e), rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
         book: () => opts.hooks.book(), reachEnding: (n, site) => this.reachEnding(n, site),
+        movieSeen: (n) => opts.hooks.onMovieSeen?.(n),
         // A Husk shot at the exit: the session's book hears whose it was, and the journal is handed the book as it now stands.
         freed: (who) => {
           opts.hooks.onFreed?.(who);
@@ -1274,11 +1278,10 @@ export class Game {
   /**
    * Ending `n` goes in the browser's book (spec 10.2) the moment it is reached, before its fade, its wait for another
    * black or its movie: a quit to the title or a closed tab after that cannot lose it. The session answers whether it
-   * was the first time (the full card, with the reload or on the end screen), and the book as it stood just before says
-   * whether its movie plays (`unseen`).
+   * was the first time (the full card, with the reload or on the end screen). The book owes the movie from here until
+   * it has ended (NG-2, story/book `movieOwed`), which is what says it plays: now, or the next time if this one is cut off.
    */
   private inBook(n: EndingNo): void {
-    this.unseen = playsMovie(n, this.opts.hooks.book());
     this.reached = { n, first: this.opts.hooks.onEnding(n, hudDay(this.clock.timePoint())) };
     this.ui.journal.setEndings(this.opts.hooks.book());
   }
@@ -1329,7 +1332,7 @@ export class Game {
    * player steps out of the vines first.
    */
   private playMovie(n: EndingNo, site: SceneSite, black: () => void): boolean {
-    if (!this.storySystem.movies.reach(n, black, site, this.reached?.n === n && this.unseen)) return false;
+    if (!this.storySystem.movies.reach(n, black, site)) return false;
     if (this.night.hiddenIn >= 0) {
       this.night.stepOut(this.player, liveBoxSource(this.world, this.clock.timePoint(), this.doors.corePose(), this.held));
     }
@@ -1404,7 +1407,7 @@ export class Game {
     if (!this.playMovie(6, movieSite(6, this.world), () => this.blackAfter(6, null, end))) return end();
     this.ui.blackout.clear();
     this.cutscene.startNext();
-    if (this.cutscene.playingId !== movie) return this.storySystem.movies.done(movie);
+    if (this.cutscene.playingId !== movie) return this.storySystem.movies.done(movie, false); // not a frame of it shown: still owed
     this.cutscene.advance(0);
     this.cutscene.draw();
   }

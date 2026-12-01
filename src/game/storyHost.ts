@@ -90,6 +90,8 @@ export interface StoryParts {
   cut?(): void;
   /** `who`'s Husk was shot at the exit: the session keeps it in the endings book (GameHooks), for the journal's People tab. */
   freed?(who: HuskOwner): void;
+  /** Ending `n`'s movie ended, watched or skipped (NG-2): the session's book owes it no longer (GameHooks.onMovieSeen). */
+  movieSeen?(n: EndingNo): void;
   /** The box's keypad (stage 7): the story system opens it on a `keypad` cue, and hears it close as a `keyed` input. */
   keypad?: KeypadOpener;
   /** Ending 6, never shown: black, one shot, the end screen (Game.lastBullet). */

@@ -37,6 +37,13 @@ describe('which movie, and whether it plays', () => {
     expect(playsMovie(13, other)).toBe(true);
   });
 
+  test('NG-2: a movie plays while its ending still owes it: reached, and the movie cut off before its end; an entry from before the flag owes none', () => {
+    expect(playsMovie(20, { 20: { firstDay: 9, times: 1, movieOwed: true } })).toBe(true);
+    expect(playsMovie(20, { 20: { firstDay: 9, times: 3, movieOwed: true } })).toBe(true);
+    expect(playsMovie(20, { 20: { firstDay: 9, times: 1 } })).toBe(false);
+    expect(playsMovie(13, { 20: { firstDay: 9, times: 1, movieOwed: true }, 13: { firstDay: 2, times: 1 } })).toBe(false);
+  });
+
   test('every movie has a scene in the table, under its cap: the stubs until their tasks write them', () => {
     expect(ENDINGS_OUT_SCENES.map((s) => s.id)).toEqual(['end1', 'end2', 'end3', 'end4', 'end5', 'end6', 'end7', 'end8', 'end20']);
     expect(ENDINGS_IN_SCENES.map((s) => s.id)).toEqual(['end9', 'end10', 'end11', 'end12', 'end13', 'end14', 'end15', 'end16', 'end17', 'end18', 'end19']);

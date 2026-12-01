@@ -15,7 +15,7 @@ describe('the session book (sessionBook)', () => {
     const s = sessionBook(refusing);
     expect(s.record(10, 2)).toBe(true);
     expect(s.record(10, 3)).toBe(false);
-    expect(s.get()).toEqual({ 10: { firstDay: 2, times: 2 } });
+    expect(s.get()).toEqual({ 10: { firstDay: 2, times: 2, movieOwed: true } }); // no movie has ended (NG-2)
   });
 
   test('no storage at all works the same way', () => {
@@ -31,8 +31,37 @@ describe('the session book (sessionBook)', () => {
     expect(s.get()).toEqual({ 9: { firstDay: 5, times: 1 } });
     expect(s.record(9, 8)).toBe(false);
     expect(s.record(10, 6)).toBe(true);
-    expect(loadBook(kv)).toEqual({ 9: { firstDay: 5, times: 2 }, 10: { firstDay: 6, times: 1 } });
+    expect(loadBook(kv)).toEqual({ 9: { firstDay: 5, times: 2 }, 10: { firstDay: 6, times: 1, movieOwed: true } });
     expect(kv.getItem(ENDINGS_KEY)).not.toBeNull();
+  });
+
+  test("NG-2: an ending is in the book when reached and owes its movie until movieSeen, written through; a tab closed in the movie still owes it to the next session, and one that saw it does not", () => {
+    const kv = mem();
+    saveBook(kv, { 9: { firstDay: 5, times: 3 } }); // an old book: no flag, and no movie owed
+    const s = sessionBook(kv);
+    expect(s.record(20, 9)).toBe(true);
+    expect(loadBook(kv)[20]).toEqual({ firstDay: 9, times: 1, movieOwed: true });
+    // The tab is closed in the movie. The next session: reached again, it is not the first time, and still owed.
+    const next = sessionBook(kv);
+    expect(next.get()[20]).toEqual({ firstDay: 9, times: 1, movieOwed: true });
+    expect(next.record(20, 11)).toBe(false);
+    expect(loadBook(kv)[20]).toEqual({ firstDay: 9, times: 2, movieOwed: true });
+    next.movieSeen(20);
+    expect(next.get()[20]).toEqual({ firstDay: 9, times: 2 });
+    expect(loadBook(kv)[20]).toEqual({ firstDay: 9, times: 2 }); // through to storage, over the owed one stored
+    expect(next.record(20, 12)).toBe(false);
+    // The old entry never owed one, and telling it seen writes nothing new.
+    next.movieSeen(9);
+    expect(loadBook(kv)[9]).toEqual({ firstDay: 5, times: 3 });
+    // Another tab's stale memory still says owed: the storage it merges with says seen, and seen wins.
+    expect(s.get()[20]).toEqual({ firstDay: 9, times: 1, movieOwed: true });
+    expect(s.refresh()[20]).toEqual({ firstDay: 9, times: 3 });
+    // With storage blocked it lives in memory as the rest does.
+    const blocked = sessionBook(null);
+    blocked.record(13, 2);
+    expect(blocked.get()[13]).toEqual({ firstDay: 2, times: 1, movieOwed: true });
+    blocked.movieSeen(13);
+    expect(blocked.get()[13]).toEqual({ firstDay: 2, times: 1 });
   });
 
   test('an ending another tab recorded since is not the first time here, and is kept (Review Focus 4)', () => {
@@ -90,10 +119,10 @@ describe('the session book (sessionBook)', () => {
     clearSlot(kv, 1);
     expect(saveSlot(kv, 1, startSave(7), [])).toBe(true);
     expect(loadSlot(kv, 1)?.cycle).toBe(0);
-    expect(s.get()).toEqual({ 20: { firstDay: 44, times: 1 } });
-    expect(s.refresh()).toEqual({ 20: { firstDay: 44, times: 1 } });
-    expect(loadBook(kv)).toEqual({ 20: { firstDay: 44, times: 1 } });
-    expect(sessionBook(kv).get()).toEqual({ 20: { firstDay: 44, times: 1 } }); // and the next page load
+    expect(s.get()).toEqual({ 20: { firstDay: 44, times: 1, movieOwed: true } });
+    expect(s.refresh()).toEqual({ 20: { firstDay: 44, times: 1, movieOwed: true } });
+    expect(loadBook(kv)).toEqual({ 20: { firstDay: 44, times: 1, movieOwed: true } });
+    expect(sessionBook(kv).get()).toEqual({ 20: { firstDay: 44, times: 1, movieOwed: true } }); // and the next page load
   });
 
   test('merge never removes an ending, and writes the merged book through', () => {
@@ -101,7 +130,7 @@ describe('the session book (sessionBook)', () => {
     const s = sessionBook(kv);
     s.record(10, 3);
     s.merge({});
-    expect(s.get()).toEqual({ 10: { firstDay: 3, times: 1 } });
+    expect(s.get()).toEqual({ 10: { firstDay: 3, times: 1, movieOwed: true } });
     s.merge({ 9: { firstDay: 5, times: 1 }, 10: { firstDay: 7, times: 4 } });
     expect(s.get()).toEqual({ 9: { firstDay: 5, times: 1 }, 10: { firstDay: 3, times: 4 } });
     expect(loadBook(kv)).toEqual(s.get());
@@ -114,11 +143,13 @@ describe('the session book (sessionBook)', () => {
     s.freed('cass');
     s.freed('you');
     s.freed('cass');
-    expect(s.get()).toEqual({ 2: { firstDay: 40, times: 1 }, freed: ['you', 'cass'] });
+    expect(s.get()).toEqual({ 2: { firstDay: 40, times: 1, movieOwed: true }, freed: ['you', 'cass'] });
     expect(loadBook(kv)).toEqual(s.get());
     // An ending after it keeps them, and a New Game is the same page and the same book: a new session reads them back.
     s.record(4, 41);
-    expect(sessionBook(kv).get()).toEqual({ 2: { firstDay: 40, times: 1 }, 4: { firstDay: 41, times: 1 }, freed: ['you', 'cass'] });
+    expect(sessionBook(kv).get()).toEqual({
+      2: { firstDay: 40, times: 1, movieOwed: true }, 4: { firstDay: 41, times: 1, movieOwed: true }, freed: ['you', 'cass'],
+    });
   });
 
   test('freed with storage refusing every write lives on in memory, and what another tab freed is kept too', () => {
@@ -164,7 +195,7 @@ describe('the session book (sessionBook)', () => {
     const s = sessionBook(kv);
     s.freed('mara');
     s.merge({ 10: { firstDay: 3, times: 1 } }); // an older Export's book
-    expect(s.get()).toEqual({ 10: { firstDay: 3, times: 1 }, freed: ['mara'] });
+    expect(s.get()).toEqual({ 10: { firstDay: 3, times: 1 }, freed: ['mara'] }); // an old book's ending has had its movie (NG-2)
     s.merge({ freed: ['you', 'mara', 'hollis'] });
     expect(s.get().freed).toEqual(['you', 'mara', 'hollis']);
     expect(loadBook(kv)).toEqual(s.get());
@@ -175,6 +206,6 @@ describe('the session book (sessionBook)', () => {
     const s = sessionBook(refusing);
     s.record(10, 2);
     s.merge({ 9: { firstDay: 5, times: 1 } });
-    expect(s.get()).toEqual({ 9: { firstDay: 5, times: 1 }, 10: { firstDay: 2, times: 1 } });
+    expect(s.get()).toEqual({ 9: { firstDay: 5, times: 1 }, 10: { firstDay: 2, times: 1, movieOwed: true } });
   });
 });
