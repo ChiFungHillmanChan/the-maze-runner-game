@@ -6,6 +6,7 @@ import {
   ARM, ChaseRig, PIVOT_Y, armCut, blendCam, chaseDown, easeArm, handPoint, pivotHeight, stepYaw,
   type ChaseCam, type ChaseFrom, type SceneYou, type Spot3,
 } from '../../src/game/chase';
+import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
 import { segmentHitsBox } from '../../src/ui/nameTags';
 
 // The chase camera's maths (game/chase): the pose behind and above you, the wall cut, the arm's eases, the right-button
@@ -148,6 +149,67 @@ test('a pivot inside a grown box measures from the raw box, and one inside the r
   expect(fresh().follow(P0, 1.7, [{ ...wallAt(0.2) }], dt)).toBe(false); // raw entry 0.2 m flat: under minArm
   const r = fresh(); r.follow(P0, 1.7, [{ ...wallAt(-0.1) }], dt); // the pivot inside the raw box: ignored
   expect(r.cam.z).toBeCloseTo(3.2, 6);
+});
+
+/** Whether the camera stands inside box `b` (raw): never, for a placed chase. */
+const insideBox = (c: ChaseCam, b: WallBox): boolean => c.x > b.minX && c.x < b.maxX && c.z > b.minZ && c.z < b.maxZ;
+const WALK = { forward: 1, strafe: 0, sprint: false, lookDX: 0, lookDY: 0, crouch: false };
+/**
+ * The real player step with forward held among `boxes`, the chase following each frame, the yaw turned by `turn(p)` a
+ * frame after the step: the frames drawn first person and the frames the camera stood inside a box.
+ */
+const walkPast = (p: PlayerState, boxes: WallBox[], frames: number, turn: (p: PlayerState) => number) => {
+  const r = fresh(), src = () => boxes;
+  r.reset(p.yaw);
+  let firstPerson = 0, inBox = 0;
+  for (let i = 0; i < frames; i++) {
+    stepPlayer(p, WALK, src, dt);
+    p.yaw += turn(p);
+    if (!r.follow(p, CONFIG.PLAYER.eye, boxes, dt)) firstPerson++;
+    else if (boxes.some((b) => insideBox(r.cam, b))) inBox++;
+  }
+  return { firstPerson, inBox };
+};
+/** A player at (x, z) facing `yaw`. */
+const standing = (x: number, z: number, yaw: number): PlayerState => Object.assign(newPlayer(0), { x, z, yaw, pitch: 0 });
+
+test('a line through a box\'s margin only, out again, does not cut the arm; one meeting the box, or ending in the margin, does (I1)', () => {
+  const post = { minX: -0.2, maxX: 0.2, minZ: 1, maxZ: 1.4, line: 'x' as const, moving: false };
+  const wall = { ...post, minX: -2, maxX: 2 };
+  expect(armCut(0.45, 0, 0, 1, 3.2, [post])).toBe(1); // 0.25 m beside the post: through its margin and out
+  expect(armCut(0.45, 0, 0, 1, 3.2, [wall])).toBeCloseTo(0.7 / 3.2, 9); // the box itself: cut 0.3 m short of it
+  expect(armCut(0.45, 0, 0, 1, 1.5, [post])).toBeCloseTo(0.7 / 1.5, 9); // ends inside the margin: cut at the margin
+  expect(armCut(-0.45, 0, 0, 1, 3.2, [post])).toBe(1); // the other side, the same
+  expect(armCut(0.55, -2, 0, 1, 3.2, [post])).toBe(1); // pivot outside, the line skimming the margin's edge
+});
+
+test('touching a wall end on a quick turn round it never draws first person, nor puts the camera in the wall (I1)', () => {
+  // The review's case: a 4 m wall end, 0.6 m thick; you walk east touching its south face, then turn 90° north round its
+  // end in 0.25, 0.5 or 1 s. The back line then clips the end's margin while the body slides off the corner.
+  const wall = { minX: -4, maxX: 0, minZ: -0.3, maxZ: 0.3, line: 'x' as const, moving: false };
+  for (const gap of [0, 0.05, 0.1]) for (const seconds of [0.25, 0.5, 1]) {
+    let turned = 0;
+    const per = Math.PI / 2 / (seconds * 60);
+    const seen = walkPast(standing(-3, 0.3 + CONFIG.PLAYER.radius + gap, Math.PI / 2), [wall], 240, (p) => {
+      if (p.x <= -0.1 || turned >= Math.PI / 2) return 0;
+      turned += per;
+      return -per;
+    });
+    expect(seen, `gap ${gap}, ${seconds} s`).toEqual({ firstPerson: 0, inBox: 0 });
+  }
+});
+
+test('brushing a trunk with forward held never draws first person, nor puts the camera in the trunk (I1)', () => {
+  // A 0.6 m trunk; you walk at it from 4 m off at a spread of facings and offsets, slide round it and on.
+  const trunk = { minX: -0.3, maxX: 0.3, minZ: -0.3, maxZ: 0.3, line: 'x' as const, moving: false };
+  let walks = 0;
+  for (let off = -0.9; off <= 0.9; off += 0.05) for (let deg = -20; deg <= 20; deg += 5) {
+    const yaw = Math.PI / 2 + deg * DEG; // eastward, give or take
+    const seen = walkPast(standing(-4, off, yaw), [trunk], 180, () => 0);
+    expect(seen, `offset ${off.toFixed(2)}, ${deg}°`).toEqual({ firstPerson: 0, inBox: 0 });
+    walks++;
+  }
+  expect(walks).toBeGreaterThan(300);
 });
 
 test('one box query at the pivot covers the whole arm', () => { expect(ARM + CONFIG.CHASE.clear).toBeLessThan(CONFIG.CELL); });

@@ -250,18 +250,29 @@ export function pivotHeight(eye: number): number {
 /**
  * The share (0..1) of the flat arm from (px, pz) along (dirX, dirZ) over `reach` m that is left before the first box,
  * each grown by `clear`. A pivot inside a grown box measures from the raw box instead, and one inside the raw box too
- * ignores it (the player is already past that wall's face).
+ * ignores it (the player is already past that wall's face). A line that passes only through a box's margin and comes
+ * out again does not cut (the corner rule, I1): it cuts only if it meets the box itself or ends inside the margin. So a
+ * body sliding off a corner, its back line clipping the corner's margin, keeps its arm instead of dropping into its head.
  */
 export function armCut(px: number, pz: number, dirX: number, dirZ: number, reach: number, boxes: readonly WallBox[]): number {
   const bx = px + dirX * reach, bz = pz + dirZ * reach;
   let share = 1;
   for (let i = 0; i < boxes.length; i++) {
-    let entry = segmentEntry(px, pz, bx, bz, boxes[i], C.clear);
-    if (entry === 0) entry = segmentEntry(px, pz, bx, bz, boxes[i], 0);
+    const b = boxes[i];
+    let entry = segmentEntry(px, pz, bx, bz, b, C.clear);
+    if (entry === Infinity) continue;
+    const raw = segmentEntry(px, pz, bx, bz, b, 0);
+    if (entry === 0) entry = raw;
+    else if (raw === Infinity && !within(b, bx, bz, C.clear)) continue; // through the margin only, and out again
     if (entry === 0) continue;
     if (entry < share) share = entry;
   }
   return share;
+}
+
+/** Whether (x, z) is inside box `b` grown by `grow` on every side (its edge counts). */
+function within(b: Readonly<WallBox>, x: number, z: number, grow: number): boolean {
+  return x >= b.minX - grow && x <= b.maxX + grow && z >= b.minZ - grow && z <= b.maxZ + grow;
 }
 
 /** Whether the flat line from (mx, mz) to (x, z), grown by `clear`, meets none of `boxes`: a talk framing stands only where it is whole. */
