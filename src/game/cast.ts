@@ -11,6 +11,7 @@ import type { BookId } from '../story/ids';
 import { canLeave, stageNow, tooSoonDue } from '../story/messages';
 import type { MessageId } from '../story/script/s8';
 import { n6Flag, pickedChoice, type NightSixChoice } from '../story/nightSix';
+import { rescuedFlag } from '../people/husks';
 import { CUT_DAY, dutyBoardView, type DutyBoardView, type NoteSlip } from '../story/dutyBoard';
 import { hasFlag, setFlag } from '../people/state';
 import {
@@ -190,8 +191,12 @@ export class CastSystem implements RunSystem {
     if (pickedChoice(this.host.people.story.flags) !== null) return false;
     setFlag(this.host.people, n6Flag(choice), this.host.timePoint().day);
     this.changed();
+    this.onPicked?.(choice);
     return true;
   }
+
+  /** Night 6's choice was pinned (beta stage 12: the dev's S7.3 line after it, game/lastNights). */
+  onPicked: ((choice: NightSixChoice) => void) | null = null;
 
   /**
    * The duty board as it stands (story/dutyBoard), with `today` (what the duty board says of today's duty) and
@@ -204,7 +209,7 @@ export class CastSystem implements RunSystem {
     if (!hasFlag(this.host.people, BOARD_READ)) setFlag(this.host.people, BOARD_READ, tp.day); // stage 03's open.board_hint
     const view = dutyBoardView({
       dev: this.host.log.dev, people: this.host.people, day: tp.day, now: absOf(tp.day, ctOf(tp)), today, tonight,
-      idles: this.host.idles(), nameOf: (id) => this.nameOf(id),
+      idles: this.host.idles(), nameOf: (id) => this.nameOf(id), remyBack: hasFlag(this.host.people, rescuedFlag('you')), // beta 12: NPC_10 back
     });
     return this.pinned.length === 0 ? view : { ...view, notes: [...this.pinned, ...view.notes] };
   }

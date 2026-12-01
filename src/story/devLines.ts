@@ -11,6 +11,8 @@ import { LUNCH_CLOSERS, LUNCH_OPENERS, LUNCH_REACTIONS, type StageLines, type St
 import { BUILD_CALLS, DUSK_OPENERS, DUSK_REACTIONS, EDIT_REMARKS, NIGHT_LINES } from './script/s4';
 import { CAUGHT_LINES, CAUGHT_TWICE, NEXT_LINE, REPEAT_LINES } from './script/s6';
 import { META_LINES } from './script/s16';
+import { COOP_CAP, S5 } from './script/s5';
+import { AFTER_CHOICE, AFTER_COOP_FIRST, NIGHT_TALK, lastNightLine } from './script/s7night';
 import { fillMarks, finalText, type Fills } from './typer';
 
 // What the dev says, and when (beta spec §15, §16, §17.1, §17.15; script S2, S3, S4, S6, S16): the composer. It picks
@@ -253,6 +255,21 @@ export function lineTemplate(id: string, stage: HumanityStage): string | null {
   if (again && isEnding(again[1])) return REPEAT_LINES[again[1]][again[2] === '3' ? 1 : 0];
   const pool = /^([a-z.]+)\.(\d+)$/.exec(id);
   if (pool && Object.hasOwn(POOLS, pool[1]!)) return poolOf(pool[1]!, stage)[Number(pool[2])] ?? null;
+  return lastNightTemplate(id);
+}
+
+/** Beta stage 12's lines: an ending scene's (S5), S7.3 after the pick, S7.4's talk, S7.5 and S5.1 (game/lastNights). */
+function lastNightTemplate(id: string): string | null {
+  const end = /^end\.([a-z]+)\.(\d)$/.exec(id);
+  if (end && Object.hasOwn(S5, end[1]!)) return S5[end[1] as BookId].lines[Number(end[2])]?.text ?? null;
+  const after = /^n6\.after\.([a-z]+)$/.exec(id);
+  if (after) return after[1] === 'first' ? AFTER_COOP_FIRST : Object.hasOwn(AFTER_CHOICE, after[1]!) ? AFTER_CHOICE[after[1] as keyof typeof AFTER_CHOICE] : null;
+  const last = /^n7\.([bosk])$/.exec(id);
+  if (last) return lastNightLine(last[1] as HumanityStage);
+  if (id === 'coop.cap') return COOP_CAP;
+  const talk = /^n7\.talk\.([a-z]+)(?:\.([012]))?$/.exec(id);
+  const x = talk && NIGHT_TALK.find((e) => e.id === talk[1]);
+  if (x) return talk![2] === undefined ? x.dev : x.answers[Number(talk![2])]!;
   return null;
 }
 

@@ -58,10 +58,17 @@ export class LoadWindow implements RunSystem {
     return !this.over;
   }
 
-  /** The maze is broken now (Disconnected's window): the shift walls, the locks and the sealed door walk through. */
+  /**
+   * The maze is broken now (Disconnected's window): the shift walls, the locks and the sealed door walk through. It stays
+   * broken once the window has ended in the ending, so its scene films the maze as it was (beta stage 12); the run
+   * restarts under the black after it.
+   */
   get broken(): boolean {
-    return !this.over && this.host.broken === 'dc';
+    return (!this.over || this.ended) && this.host.broken === 'dc';
   }
+
+  /** The window ran out and reached its ending. */
+  private ended = false;
 
   /** Real seconds left of the window (0 once it is over). */
   get secondsLeft(): number {
@@ -90,6 +97,7 @@ export class LoadWindow implements RunSystem {
 
   private end(): void {
     this.over = true;
+    this.ended = true;
     this.host.reachEnding(this.host.broken!);
   }
 

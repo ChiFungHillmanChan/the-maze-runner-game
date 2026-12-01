@@ -37,7 +37,7 @@ const div = (doc: Document, className: string, text = ''): HTMLDivElement =>
   Object.assign(doc.createElement('div'), { className, textContent: text });
 
 interface Shown {
-  el: HTMLElement;
+  el: HTMLElement | null;
   state: string;
   t: number;
   /** The part step() keeps moving: a bar's fill, its label, the rows. */
@@ -47,11 +47,14 @@ interface Shown {
 }
 
 export class EndingScreens {
-  private readonly layer: HTMLElement;
+  /** The layer; null on a root with no document (a test's stand-in), where the states are kept and nothing is drawn. */
+  private readonly layer: HTMLElement | null;
   private readonly shown = new Map<ScreenId, Shown>();
 
   constructor(root: HTMLElement, private readonly facts: () => ScreenFacts) {
-    this.layer = div(root.ownerDocument, 'ending-screens');
+    const doc = root.ownerDocument as Document | null | undefined;
+    this.layer = doc ? div(doc, 'ending-screens') : null;
+    if (!this.layer) return;
     this.layer.hidden = true;
     this.layer.setAttribute('aria-hidden', 'true');
     root.append(this.layer);
@@ -72,8 +75,9 @@ export class EndingScreens {
     if (!isScreenId(id)) return;
     this.drop(id);
     if (state === 'off') return;
-    const s = this.make(id, state);
+    const s = this.layer ? this.make(this.layer, id, state) : { el: null, state, t: 0 };
     this.shown.set(id, s);
+    if (!this.layer || !s.el) return;
     this.layer.append(s.el);
     this.layer.hidden = false;
     this.step(0);
@@ -99,19 +103,19 @@ export class EndingScreens {
 
   dispose(): void {
     this.clear();
-    this.layer.remove();
+    this.layer?.remove();
   }
 
   private drop(id: ScreenId): void {
-    this.shown.get(id)?.el.remove();
+    this.shown.get(id)?.el?.remove();
     this.shown.delete(id);
-    if (this.shown.size === 0) this.layer.hidden = true;
+    if (this.shown.size === 0 && this.layer) this.layer.hidden = true;
   }
 
-  private make(id: ScreenId, state: string): Shown {
-    const doc = this.layer.ownerDocument, f = this.facts();
+  private make(layer: HTMLElement, id: ScreenId, state: string): Shown & { el: HTMLElement } {
+    const doc = layer.ownerDocument, f = this.facts();
     const el = div(doc, `ending-screen es-${id}`);
-    const s: Shown = { el, state, t: 0 };
+    const s: Shown & { el: HTMLElement } = { el, state, t: 0 };
     switch (id) {
       case 'cutbar': {
         el.append(div(doc, 'es-cutbar-label', CUT_BAR.replace('{n}', String(f.cut))));

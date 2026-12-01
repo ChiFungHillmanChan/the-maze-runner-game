@@ -8,7 +8,7 @@ import { presetRank } from '../render/gfx/auto';
 import type { Preset } from '../render/gfx/settings';
 import {
   CYCLE, absOf, appendEntry, buildTime, copyDev, ctOf, entryAt, interactionsByPerson, interactionsOn, interactionsTotal, newDev, pruneFrom,
-  todayEvents, zeroTodoDays, countsOn, type DevSave, type LogEntry, type LogKind, type PatchNote,
+  todayEvents, zeroTodoDays, countsOn, type DevSave, type LogEntry, type LogKind, type NoteLine, type PatchNote,
 } from '../story/devlog';
 import { humanityOf, type Humanity, type HumanityStage } from '../story/humanity';
 import { PatchRegistry, recordBuild, runBuild } from '../story/patches';
@@ -72,6 +72,11 @@ export class BetaLog implements RunSystem {
   readonly registry = new PatchRegistry();
   /** Heard after each build is recorded, in time order: the note and the ids it changed (the world's stages act on it). */
   onBuild: ((note: PatchNote, changed: readonly string[]) => void) | null = null;
+  /**
+   * Beta stage 12 (game/lastNights): a build's plan, asked as it runs. Held: no build (no notes, nothing changed); `next`
+   * moves night 6's NEXT line; `first` goes on top of the notes (Release's `EMPTIED  _cut/`).
+   */
+  buildPlan: ((day: number, build: 1 | 2 | 3) => { hold?: true; next?: boolean; first?: NoteLine } | null) | null = null;
   /** The pink stretch's zone (stage 08's world); none: story/patches picks one by the seed. */
   pinkZone: (() => string | undefined) | null = null;
   /** What the handlers later stages set are handed (PatchCtx.extra), read at each build. */
@@ -304,9 +309,13 @@ export class BetaLog implements RunSystem {
   }
 
   private build(day: number, build: 1 | 2 | 3): void {
+    const plan = this.buildPlan?.(day, build) ?? null;
+    if (plan?.hold) return; // no build tonight (beta stage 12): no notes, nothing changed
     const { note, changed } = runBuild(this.dev, {
       seed: this.host.seed, day, build, registry: this.registry, stage: humanityOf(this.dev).stage, pinkZone: this.pinkZone?.(), extra: this.buildExtra?.(),
+      ...(plan?.next !== undefined ? { next: plan.next } : {}),
     });
+    if (plan?.first) note.lines.unshift(plan.first);
     recordBuild(this.dev, note, changed);
     this.onBuild?.(note, changed);
   }
