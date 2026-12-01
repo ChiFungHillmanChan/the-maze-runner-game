@@ -44,7 +44,7 @@ import type { RunSummary } from '../ui/menus';
 import { NameEntry } from '../ui/nameEntry';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
-import { ChaseRig, copyCam, type ChaseCam } from './chase';
+import { ChaseRig, copyCam, wideFov, type ChaseCam } from './chase';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
@@ -248,6 +248,10 @@ export class Game {
   private sceneThird = false;
   /** The camera that frame was placed at, copied field by field (made once): the hand-back blends the chase from it. */
   private readonly lastCam: ChaseCam = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0, fov: VIEW_FOV };
+  /** A third-person talk or scene frame's camera, its fov widened for a narrow screen (widened, R26). */
+  private readonly wideCam: ChaseCam = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0, fov: VIEW_FOV };
+  /** The chase placed this frame framed a talk (placeChase): that frame is drawn widened, the plain chase never. */
+  private talkFramed = false;
   /** The name entry (ui/nameEntry), built the first time the story asks for the name: after the session's pause menu. */
   private nameEntry: NameEntry | null = null;
   /** The cutscenes' bars, subtitles and skip ring (ui/cutscene), built when the first scene shows. */
@@ -1096,7 +1100,7 @@ export class Game {
       this.view.placeCamera(shot.cam);
       this.view.followShadow(shot.cam.x, shot.cam.z);
     } else if (third) {
-      this.view.placeCamera(this.rig.cam);
+      this.view.placeCamera(this.talkFramed ? this.widened(this.rig.cam) : this.rig.cam);
       this.view.followShadow(p.x, p.z);
     } else {
       this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
@@ -1146,7 +1150,19 @@ export class Game {
     rig.face(this.walking, this.walkYaw, p.yaw, dt);
     const boxes = this.boxesAt(tp, p.x, p.z);
     const talk = this.peopleSystem.talkSpot;
+    this.talkFramed = talk !== null;
     return talk ? rig.talk(p, this.eye, talk.x, talk.z, boxes) : rig.follow(p, this.eye, boxes, realDt);
+  }
+
+  /**
+   * `c` at the fov that keeps a 16:9 frame's width on this screen (wideFov, R26), in a camera of Game's own (written in
+   * place; nothing allocates): for a third-person talk and a third-person scene frame only. Only the fov changes, so the
+   * walls the rig measured from that place still hold.
+   */
+  private widened(c: Readonly<ChaseCam>): ChaseCam {
+    copyCam(c, this.wideCam);
+    this.wideCam.fov = wideFov(c.fov, this.view.camera.aspect);
+    return this.wideCam;
   }
 
   /**
@@ -1160,7 +1176,7 @@ export class Game {
     let placed = true;
     if (shot.third) rig.film(you, shot.third);
     else placed = rig.scene(you, key, this.boxesAt(tp, key.x, key.z));
-    const cam = placed ? rig.cam : key;
+    const cam = placed ? this.widened(rig.cam) : key;
     this.view.placeCamera(cam);
     copyCam(cam, this.lastCam);
     return placed;

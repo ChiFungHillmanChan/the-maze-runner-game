@@ -3,7 +3,7 @@ import { beforeEach, expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { segmentEntry, type WallBox } from '../../src/core/wallBoxes';
 import {
-  ARM, ChaseRig, PIVOT_Y, armCut, blendCam, chaseDown, easeArm, handPoint, isThin, pivotHeight, sightClear, stepYaw, talkClear, thinStop,
+  ARM, ChaseRig, PIVOT_Y, armCut, blendCam, chaseDown, easeArm, handPoint, isThin, pivotHeight, sightClear, stepYaw, talkClear, thinStop, wideFov,
   type ChaseCam, type ChaseFrom, type SceneYou, type Spot3,
 } from '../../src/game/chase';
 import { newPlayer, stepPlayer, type PlayerState } from '../../src/game/player';
@@ -294,6 +294,27 @@ test('a scene key pushed back keeps its full arm past a trunk, and stops short o
   expect(rig.cam.z).toBeCloseTo(2.7, 9);
 });
 
+test('wideFov keeps a 16:9 frame\'s width on a narrower screen, its tangent at most 1.5 times; 16:9 and wider as they are (R26)', () => {
+  const tan = (deg: number): number => Math.tan((deg * DEG) / 2);
+  /** The horizontal half-angle's tangent a vertical fov gives at `aspect`: the frame's width. */
+  const width = (fov: number, aspect: number): number => tan(fov) * aspect;
+  expect(wideFov(70, 16 / 9)).toBe(70);
+  expect(wideFov(70, 21 / 9)).toBe(70);
+  expect(wideFov(50, 2)).toBe(50);
+  for (const fov of [45, 50, 55, 70]) {
+    for (const aspect of [16 / 10, 3 / 2, 4 / 3]) {
+      expect(width(wideFov(fov, aspect), aspect), `${fov}° at ${aspect.toFixed(3)}`).toBeCloseTo(width(fov, 16 / 9), 9);
+      expect(tan(wideFov(fov, aspect))).toBeLessThanOrEqual(1.5 * tan(fov) + 1e-12);
+    }
+    // At 1:1 and on a phone held upright, the cap: 1.5 times the tangent, the width then short of 16:9's.
+    for (const aspect of [1, 9 / 16]) expect(tan(wideFov(fov, aspect)), `${fov}° at ${aspect}`).toBeCloseTo(1.5 * tan(fov), 9);
+  }
+  expect(wideFov(70, 16 / 10)).toBeCloseTo(75.77, 2);
+  expect(wideFov(70, 4 / 3)).toBeCloseTo(86.07, 2);
+  expect(wideFov(70, 1)).toBeCloseTo(92.81, 2);
+  expect(wideFov(70, Number.NaN)).toBe(70);
+});
+
 test('one box query at the pivot covers the whole arm', () => { expect(ARM + CONFIG.CHASE.clear).toBeLessThan(CONFIG.CELL); });
 
 test('right held orbits (yaw unlimited, pitch within the clamp); let go, it is back behind in 0.35 s the short way round', () => {
@@ -578,7 +599,7 @@ test('chase.ts imports no three and no DOM, and the rig allocates nothing per ca
   const code = src.slice(from, to).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   for (const name of [
     'function chaseDown(', 'function pivotHeight(', 'function armCut(', 'function easeArm(', 'function stepYaw(',
-    'function handPoint(', 'function blendCam(', 'function thinStop(', 'function sightClear(', 'look(', 'face(', 'follow(', 'talk(', 'scene(', 'film(', 'blendFrom(', 'reset(',
+    'function handPoint(', 'function blendCam(', 'function thinStop(', 'function sightClear(', 'function wideFov(', 'look(', 'face(', 'follow(', 'talk(', 'scene(', 'film(', 'blendFrom(', 'reset(',
   ]) expect(code, name).toContain(name);
   expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
   expect(code).not.toMatch(/\breturn\s*[[{]/);

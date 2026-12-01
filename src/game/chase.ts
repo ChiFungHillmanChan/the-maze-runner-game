@@ -17,6 +17,10 @@ const DOWN = C.down * DEG, DOWN_MIN = C.pitchMin * DEG, DOWN_MAX = C.pitchMax * 
 export const PIVOT_Y = C.headTop + C.overHead - C.back * Math.tan(DOWN);
 /** The full arm from the pivot to the camera: `back` m flat on the 13° line. The orbit's constant radius. */
 export const ARM = C.back / Math.cos(DOWN);
+/** The frame a third-person talk or scene is made for: 16:9. */
+const WIDE = 16 / 9;
+/** How far wideFov may open a fov: its half-angle's tangent at most this many times the given one's. */
+const WIDE_CAP = 1.5;
 /** The talk's camera from the midpoint between you: `talk.dist` m flat, `talk.angle`° off your line, this far back along it and aside. */
 const TALK_BACK = C.talk.dist * Math.cos(C.talk.angle * DEG), TALK_ASIDE = C.talk.dist * Math.sin(C.talk.angle * DEG);
 
@@ -339,6 +343,17 @@ export function talkClear(mx: number, mz: number, x: number, z: number, boxes: r
 export function sightClear(x: number, z: number, tx: number, tz: number, boxes: readonly Pick<WallBox, 'minX' | 'maxX' | 'minZ' | 'maxZ'>[]): boolean {
   for (let i = 0; i < boxes.length; i++) if (segmentEntry(x, z, tx, tz, boxes[i], 0) !== Infinity) return false;
   return true;
+}
+
+/**
+ * The vertical fov (degrees) that keeps a 16:9 frame's width at `fov` on a screen of `aspect` (R26): narrower than 16:9,
+ * 2·atan(tan(fov/2)·(16/9)/aspect), the tangent at most 1.5 times fov's; at 16:9 or wider, `fov` as it is. Game draws a
+ * third-person talk and a third-person scene frame at it; never a first-person frame or the plain chase.
+ */
+export function wideFov(fov: number, aspect: number): number {
+  if (!(aspect < WIDE)) return fov;
+  const t = Math.tan((fov * DEG) / 2);
+  return (2 * Math.atan(Math.min((t * WIDE) / aspect, WIDE_CAP * t))) / DEG;
 }
 
 /** The arm this frame: in to `cut` at once, out toward it at `outSpeed` at most. */

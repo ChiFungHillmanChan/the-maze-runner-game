@@ -9,7 +9,7 @@ import { loadSlot, type KV, type PlayerBody, type SaveData, type Settings } from
 import { SECTOR_OF_CELL, isYard } from '../../src/core/sectors';
 import { Game, MUSIC_ARM_AFTER, type GameOptions } from '../../src/game/Game';
 import type { UiRun } from '../../src/game/gameUi';
-import { ARM, ChaseRig, PIVOT_Y, blendCam, handPoint } from '../../src/game/chase';
+import { ARM, ChaseRig, PIVOT_Y, blendCam, handPoint, wideFov } from '../../src/game/chase';
 import { liveBoxSource } from '../../src/game/collision';
 import type { InputFrame } from '../../src/game/input';
 import { PeopleSystem } from '../../src/game/people';
@@ -2228,15 +2228,17 @@ describe('third person', () => {
   /**
    * A New Game in `view` (third by default) with the people's kit in (or `characters`) and its figures ready (the
    * figuresReady getter, spied: `ready`), after a task for the kit to land; the scene kit's placeCamera and mountLantern
-   * recorded (copies), placeEye spied. `settings` is the run's own: a test flips the view by writing it.
+   * recorded (copies), placeEye spied. `settings` is the run's own: a test flips the view by writing it. The screen is
+   * 16:9 (`aspect` to change it), where a third-person talk or scene frame keeps its own fov (R26 widens it on narrower).
    */
-  async function thirdRun(over: { view?: Settings['view']; characters?: Promise<unknown>; ready?: boolean } = {}) {
+  async function thirdRun(over: { view?: Settings['view']; characters?: Promise<unknown>; ready?: boolean; aspect?: number } = {}) {
     const ready = vi.spyOn(PeopleSystem.prototype, 'figuresReady', 'get').mockReturnValue(over.ready ?? true);
     onTestFinished(() => ready.mockRestore());
     const settings: Settings = { ...SETTINGS, view: over.view ?? 'third' };
     const r = rig({ settings, characters: over.characters ?? Promise.resolve(peopleKit()) });
     await new Promise((go) => setTimeout(go, 0));
     const g = r.game, cams: Cam[] = [], hands: (Hand | null)[] = [];
+    g.view.camera.aspect = over.aspect ?? 16 / 9;
     const placeCamera = vi.fn((c: Cam) => void cams.push({ ...c }));
     const mountLantern = vi.fn((h: Hand | null) => void hands.push(h && { ...h }));
     Object.assign(g.view, { placeCamera, mountLantern, dimLights() {} });
@@ -2720,6 +2722,76 @@ describe('third person', () => {
     expect(first.cams).toHaveLength(360);
     expect(first.hands).toEqual([]);
     expect(first.eyes.mock.calls.length).toBe(eyes);
+  });
+
+  test('on a screen narrower than 16:9 a third-person talk or scene frame widens its fov to keep the 16:9 width; the plain chase and every first-person frame keep theirs (R26)', async () => {
+    const aspect = 4 / 3, wide = wideFov(VIEW_FOV, aspect);
+    expect(wide).toBeGreaterThan(VIEW_FOV + 10);
+    // The plain chase, then a talk framed from the side: the talk's place as on 16:9, at the widened fov.
+    const { r, g, cams, eyes, at } = await openRun(0, { aspect });
+    r.tick(0);
+    r.tick();
+    expect(cams.at(-1)!.fov).toBe(VIEW_FOV);
+    const pose = g.peopleSystem.poses.find((p) => p.id !== 'sol' && p.activity !== 'hurt' && p.onStage)!;
+    expect(g.peopleSystem.use({ kind: 'talk', npc: pose.id }, { tp: g.clock.timePoint() } as StepFrame)).toBe(true);
+    r.control.pause = 'talk';
+    r.tick(100);
+    expect(cams.at(-1)).toEqual({ ...twoShot(at.x, at.z, pose.x, pose.z, 1), fov: near(wide) });
+    g.peopleSystem.endTalk();
+    r.control.pause = null;
+    r.tick();
+    expect(cams.at(-1)!.fov).toBe(VIEW_FOV); // the plain chase again, at its own fov
+    // Drawn first person in play (a wall right behind): the eye places it (placeEye, always at VIEW_FOV), not a camera.
+    Object.assign(g.player, { x: HATCH.x, z: HATCH.z + HATCH.d / 2 + 0.6, yaw: Math.PI, pitch: 0 });
+    const was = { eyes: eyes.mock.calls.length, cams: cams.length };
+    r.tick();
+    expect([eyes.mock.calls.length, cams.length]).toEqual([was.eyes + 1, was.cams]);
+    g.stop();
+    // A scene's key pushed back as the chase: the place the rig gives, at the widened fov; the hand-back then blends that
+    // fov down to the chase's own over 0.6 s.
+    const third = await openRun(0.4, { aspect });
+    third.r.tick(0);
+    third.r.tick();
+    const shots = filmed(third.g);
+    const from = third.cams.length;
+    third.g.cutscene.play({ id: 'nameFlash' });
+    for (let i = 0; i < 60; i++) {
+      third.r.tick();
+      const twin = new ChaseRig(VIEW_FOV);
+      expect(twin.scene(shots[i].you, shots[i].cam, [])).toBe(true);
+      expect(third.cams[from + i], `frame ${i}`).toEqual({ ...twin.cam, fov: wideFov(twin.cam.fov, aspect) });
+    }
+    playOut(third.r, third.g);
+    const last = third.cams.at(-2)!, back = third.cams.at(-1)!;
+    expect(last.fov).toBeCloseTo(wideFov(shots.at(-1)!.cam.fov, aspect), 9);
+    expect(back.fov).toBeLessThan(last.fov);
+    expect(back.fov).toBeGreaterThan(VIEW_FOV);
+    for (let i = 0; i < 40; i++) third.r.tick();
+    expect(third.cams.at(-1)!.fov).toBe(VIEW_FOV);
+    third.g.stop();
+    // The trailer's own third camera: as it is, at the widened fov.
+    const trailer = await openRun(0, { aspect });
+    trailer.r.tick(0);
+    trailer.r.tick();
+    const own = filmed(trailer.g);
+    const at0 = trailer.cams.length;
+    trailer.g.cutscene.play({ id: 'trailer' });
+    for (let i = 0; i < 30; i++) {
+      trailer.r.tick();
+      expect(trailer.cams[at0 + i], `frame ${i}`).toEqual({ ...own[i].third!, fov: wideFov(own[i].third!.fov, aspect) });
+    }
+    trailer.g.stop();
+    // First person: a scene's keys as they are, never widened.
+    const first = await openRun(0.4, { view: 'first', aspect });
+    first.r.tick(0);
+    first.r.tick();
+    expect(first.cams).toEqual([]); // play first person: the eye only
+    const keys = filmed(first.g);
+    first.g.cutscene.play({ id: 'nameFlash' });
+    for (let i = 0; i < 60; i++) {
+      first.r.tick();
+      expect(first.cams[i], `frame ${i}`).toEqual(keys[i].cam);
+    }
   });
 
   test('the trailer films its own third camera as it is, with you shown on the car floor', async () => {
