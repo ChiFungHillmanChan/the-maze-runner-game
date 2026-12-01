@@ -12,7 +12,7 @@ import { BOWL_CARD, isMissionId, isPinId, MISSION_IDS, mission, personCard, read
 import type { MissionCard } from '../../src/story/missionBoard';
 import { rescueOutcome } from '../../src/story/missions';
 import { wreckArrive } from '../../src/people/wrecks';
-import { cardPerson, peopleCards, peopleCardsMemo } from '../../src/story/peopleCards';
+import { CARDS_EVERY_S, cardPerson, peopleCards, peopleCardsMemo } from '../../src/story/peopleCards';
 import { HAUL_CARD, HAUL_CRATES, HAUL_IN, HAUL_STORE, haul } from '../../src/story/truck';
 
 // The view-only request cards (spec 9.6; SP-6): the next step of each person's story, and the small daily asks. Each is
@@ -492,24 +492,116 @@ describe('peopleCardsMemo', () => {
     }
   });
 
-  test('the check a step makes is one number, compared as a number: no string, array, object or closure is made for it (NF-8)', () => {
+  test('the check a step makes is numbers, compared as numbers: no string, array, object or closure is made for it, and the every-step part does not walk the flags (NF-8)', () => {
     const src = readFileSync('src/story/peopleCards.ts', 'utf8');
-    const from = src.indexOf('function signature(');
-    expect(from).toBeGreaterThan(0);
-    const code = src.slice(from, src.indexOf('\n}\n', from)).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-    expect(code).toMatch(/^function signature\(st: PeopleState, day: number\): number \{/);
-    // Everything the cards read is folded into it: the flags, the day, the act, the hands, the day's bowl, trust, the stores.
-    for (const read of ['flags', 'day', '.act', '.hands', '.today', '.trust', 'seeds', 'crops', 'meals', 'logs', 'resin', 'herbs', 'cloth', 'Math.imul(']) {
-      expect(code, read).toContain(read);
+    const codeOf = (head: string): string => {
+      const from = src.indexOf(head);
+      expect(from, head).toBeGreaterThan(0);
+      return src.slice(from, src.indexOf('\n}\n', from)).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    };
+    // What a step always reads: the day, the act, the hands, the day's bowl, trust and the stores. Never the flags.
+    const hand = codeOf('function atHand(st: PeopleState, day: number): number {');
+    for (const read of ['day', '.act', '.hands', '.today', '.trust', 'seeds', 'crops', 'meals', 'logs', 'resin', 'herbs', 'cloth', 'Math.imul(']) {
+      expect(hand, read).toContain(read);
     }
-    // No text built (a template, a joined or added string), nothing listed or wrapped, no function made, no iterator asked for.
-    expect(code).not.toMatch(/`|\+=?\s*['"]|['"]\s*\+|\bString\(|\.(?:toString|join|concat|some|every|map|filter|find|forEach|reduce|slice|keys|values|entries)\(/);
-    expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\.\.\.|\bObject\.|\bArray\s*[.(]|\bof\s/);
-    expect(code).not.toMatch(/[=(,:?]\s*\[|[=(,:?]\s*\{|\breturn\s*[[{]/);
-    // And the memo keeps a number to compare it with.
+    expect(hand).not.toMatch(/flags|\bin\s/);
+    // The walk over the flags, a few times a second: every name and day, and their count.
+    const walk = codeOf("function flagsFold(flags: PeopleState['story']['flags']): number {");
+    for (const read of ['const f in flags', 'charCodeAt(', 'flags[f]', 'count', 'Math.imul(']) expect(walk, read).toContain(read);
+    for (const code of [hand, walk]) {
+      // No text built (a template, a joined or added string), nothing listed or wrapped, no function made, no iterator asked for.
+      expect(code).not.toMatch(/`|\+=?\s*['"]|['"]\s*\+|\bString\(|\.(?:toString|join|concat|some|every|map|filter|find|forEach|reduce|slice|keys|values|entries)\(/);
+      expect(code).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\.\.\.|\bObject\.|\bArray\s*[.(]|\bof\s/);
+      expect(code).not.toMatch(/[=(,:?]\s*\[|[=(,:?]\s*\{|\breturn\s*[[{]/);
+    }
+    // And the memo keeps numbers to compare them with.
     const memo = src.slice(src.indexOf('export function peopleCardsMemo('));
-    expect(memo).toMatch(/let key = 0\b/);
-    expect(memo).not.toMatch(/key = ''/);
+    expect(memo).toMatch(/let hand = 0, walked = 0, since = 0\b/);
+    expect(memo).not.toMatch(/= ''/);
+  });
+
+  /** `st` with 200 flags more, as a long game has, and a count of the walks over its flags (a for…in asks for the keys once). */
+  const counted = (st: PeopleState): { walks: () => number; reset: () => void } => {
+    for (let i = 0; i < 200; i++) setFlag(st, `seen.thing.${i}`, 1 + (i % 5));
+    let walks = 0;
+    st.story.flags = new Proxy(st.story.flags, { ownKeys: (t) => (walks++, Reflect.ownKeys(t)) });
+    return { walks: () => walks, reset: () => void (walks = 0) };
+  };
+  const STEP = 1 / 60;
+
+  test('asked every step, the memo walks the flags about four times a second, and on the steps between it hands back the cards it has (NF-8)', () => {
+    const st = fresh();
+    meet(st, 'juno', 'rook', 'fen');
+    const flags = counted(st);
+    const cards = peopleCardsMemo();
+    const first = cards(st, 4, STEP);
+    expect(first).toEqual(peopleCards(st, 4));
+    expect(flags.walks()).toBe(1); // the first ask reads everything
+    flags.reset();
+    // Ten seconds of steps with nothing changed: the same list each time, and the flags walked 40 times, not 600.
+    for (let i = 0; i < 600; i++) expect(cards(st, 4, STEP)).toBe(first);
+    expect(CARDS_EVERY_S).toBe(0.25);
+    expect(flags.walks()).toBeGreaterThanOrEqual(36);
+    expect(flags.walks()).toBeLessThanOrEqual(40);
+    // A slow machine's steps (10 a second) walk no more often than a fast one's; a step that brings no time, never.
+    flags.reset();
+    for (let i = 0; i < 100; i++) cards(st, 4, 0.1);
+    expect(flags.walks()).toBeLessThanOrEqual(40);
+    flags.reset();
+    for (let i = 0; i < 100; i++) expect(cards(st, 4, 0)).toBe(first);
+    expect(flags.walks()).toBe(0);
+    // An ask that brings no step's time (the board read at the duty board) reads everything, each time.
+    flags.reset();
+    for (let i = 0; i < 3; i++) expect(cards(st, 4)).toBe(first);
+    expect(flags.walks()).toBe(3);
+  });
+
+  test('a flag written shows within a quarter second, whenever in the quarter it is written; what is at hand shows at the next ask (NF-8)', () => {
+    // Whatever the memo's clock says when the flag is written: at most 15 steps of a sixtieth later the cards have it.
+    for (let offset = 0; offset < 16; offset++) {
+      const st = fresh();
+      meet(st, 'juno', 'rook', 'fen');
+      st.trust.juno = 25;
+      const flags = counted(st);
+      const cards = peopleCardsMemo();
+      const before = cards(st, 4, STEP);
+      for (let i = 0; i < offset; i++) cards(st, 4, STEP);
+      setFlag(st, 'story.juno.1', 4);
+      let steps = 1;
+      while (cards(st, 4, STEP) === before && steps < 100) steps++;
+      expect(steps, `written ${offset} steps into the quarter`).toBeLessThanOrEqual(15);
+      expect(steps * STEP).toBeLessThanOrEqual(CARDS_EVERY_S + 1e-9);
+      expect(cards(st, 4, STEP)).toEqual(peopleCards(st, 4));
+      // And an ask that brings no step's time has it at once.
+      setFlag(st, 'story.juno.2', 4);
+      expect(cards(st, 4)).toEqual(peopleCards(st, 4));
+      expect(flags.walks()).toBeGreaterThan(1);
+    }
+    // What is at hand is read every step, so it shows at the very next one, and the flags are walked with it.
+    const st = fresh();
+    for (const d of CAST) meet(st, d.id);
+    const flags = counted(st);
+    const cards = peopleCardsMemo();
+    let last = cards(st, 4, STEP), day = 4;
+    const atOnce = (what: string, change: () => void): void => {
+      cards(st, day, STEP); // a step into the quarter, nothing changed
+      flags.reset();
+      change();
+      const next = cards(st, day, STEP);
+      expect(next, what).not.toBe(last);
+      expect(next, what).toEqual(peopleCards(st, day));
+      expect(flags.walks(), what).toBe(1);
+      expect(cards(st, day, STEP), what).toBe(next);
+      last = next;
+    };
+    atOnce('the day', () => void (day = 5));
+    atOnce('the act', () => void (st.story.act = 2));
+    atOnce('the hands', () => void takeBowl(st));
+    atOnce('a bowl given', () => ((st.hands = null), applyTrust(st, 'rook', 'meal', 5)));
+    atOnce('trust', () => void (st.trust.juno += 1));
+    atOnce('the stores', () => void (st.stores.resin += 1));
+    // A flag written in the same step as one of them is read with it.
+    atOnce('trust, and a flag with it', () => ((st.trust.rook += 10), setFlag(st, 'rook.rules', 5)));
   });
 
   test('any one thing the cards read makes the list afresh, each store and each person\'s trust by itself, and two values changing places too (NF-8)', () => {

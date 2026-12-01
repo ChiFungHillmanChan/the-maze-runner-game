@@ -56,7 +56,7 @@ interface StepViews {
   overheard: readonly string[];
   /** Whom the pinned card sends you to, when it is a person's card (cardPerson): the bowl's is whoever it is for now. */
   pinNpc: NpcId | null;
-  /** The people's cards' list: a new one exactly when the flags, the day, trust or anything else they read changed. */
+  /** The people's cards' list: a new one when the flags (walked a few times a second), the day, trust or anything else they read changed. */
   cards: readonly MissionCard[];
   pin: PinId | null;
   outRow: number;
@@ -233,7 +233,7 @@ export class StorySystem implements RunSystem {
     this.sceneLast = [];
     this.stage(this.p.cutscene.actors(), f.dt);
     this.askName(this.ctx!);
-    const { board, missions, overheard: heard, pinNpc } = this.views();
+    const { board, missions, overheard: heard, pinNpc } = this.views(f.dt);
     // A pinned person's card (SP-6) leads to the person, while they are about in the Yard.
     const pinAt = pinNpc === null ? null : personTarget(this.ctx!, pinNpc, this.pinSlot);
     this.p.ui.storyView = { hud: this.out!.hud, board, missions, overheard: heard, pinAt };
@@ -249,17 +249,21 @@ export class StorySystem implements RunSystem {
    * The step's board, Missions tab and overheard lines (the fragments, then the false name's kept password, SL-9),
    * built again only when something they read changes (GM-11), so a step with nothing changed builds nothing. They
    * read the flags, the day and trust (Mend fences), which the people's cards read too, so their list is a new one
-   * exactly when any of those changed (peopleCardsMemo); the pin; the nights out in a row (Rest); the player's name
-   * (the password is made of it); whether anyone would talk (quiet); and which endings the book holds, from the step's
-   * own book (buildCtx).
+   * when any of those changed (peopleCardsMemo); the pin; the nights out in a row (Rest); the player's name (the
+   * password is made of it); whether anyone would talk (quiet); and which endings the book holds, from the step's own
+   * book (buildCtx).
+   *
+   * The memo walks the flags a few times a second, by the step's `dt`, and not every step (NF-8): so what is here is
+   * at most CARDS_EVERY_S behind a flag written by itself. Everything else is read each step, and a change in any of
+   * it (the day, the act, the hands, trust, the stores; the pin, the gun line or the exit night going live, a night
+   * out, the name, the book) has the flags walked in that same step, so no gate is ever late.
    */
-  private views(): StepViews {
-    const people = this.p.people.state, cards = this.peopleCards(people, this.p.clock.timePoint().day);
+  private views(dt: number): StepViews {
+    const people = this.p.people.state, day = this.p.clock.timePoint().day;
     const endings = endingsIn(this.ctx!.book), quiet = this.quiet(), { pin, outRow, name } = this.story, was = this.built;
-    if (
-      was !== null && was.cards === cards && was.pin === pin && was.outRow === outRow && was.name === name && was.quiet === quiet
-      && was.endings === endings
-    ) return was;
+    const same = was !== null && was.pin === pin && was.outRow === outRow && was.name === name && was.quiet === quiet && was.endings === endings;
+    const cards = same ? this.peopleCards(people, day, dt) : this.peopleCards(people, day);
+    if (same && was.cards === cards) return was;
     const { flags } = people.story;
     const board = this.boardView(null, null);
     const heard = [...overheard(flags), ...keptPassword(flags, name)];
@@ -290,7 +294,8 @@ export class StorySystem implements RunSystem {
   /**
    * The mission board now (spec 9.8), from the graph, the endings book and the warnings up, with the Today card's line
    * and tonight's passed through, and with the people's view-only cards (story/peopleCards, SP-6) after the graph's
-   * requests, none of them while nobody will talk (quiet). A pin on a mission that is no longer open, or on a person's
+   * requests, none of them while nobody will talk (quiet). Read by hand (the duty board), it has every flag as it is
+   * now: the memo is asked with no step's time. A pin on a mission that is no longer open, or on a person's
    * card that is gone, is taken off (Decision 14);
    * one the board's three request cards leave off keeps its pin (SP-1), since the Missions tab still lists it.
    */
