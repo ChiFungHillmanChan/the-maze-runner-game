@@ -177,7 +177,7 @@ test('decoding is a step for the header and the index, then one per body and one
 });
 
 test.each([
-  ['an HTML page', utf8('<!doctype html><html><head><title>Shiftwall</title>'), /not a kit file \(it starts "<!doctype html>/],
+  ['an HTML page', utf8('<!doctype html><html><head><title>The Maze of Forgotten Names</title>'), /not a kit file \(it starts "<!doctype html>/],
   ['a Git LFS pointer', utf8('version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\n'), /not a kit file/],
   ['an empty file', new Uint8Array(0), /not a kit file/],
   ['a cut-off file', file.slice(0, file.length - 1), new RegExp(`cut short \\(${file.length - 1} of ${file.length} bytes\\)`)],

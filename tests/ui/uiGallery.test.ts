@@ -416,7 +416,7 @@ test('every gallery screen id is unique and mounts without throwing', () => {
 
 test('the gallery has every screen of the plan, and touch-play only in touch mode', () => {
   expect(GALLERY_SCREENS.map((s) => s.id)).toEqual([
-    'title', 'title-armed', 'pause', 'pause-confirm', 'settings-game', 'settings-controls', 'settings-graphics', 'settings-sound', 'card', 'pick', 'entering', 'lost', 'name', 'end-won',
+    'title', 'title-first', 'title-armed', 'title-load', 'report', 'pause', 'pause-confirm', 'settings-game', 'settings-controls', 'settings-graphics', 'settings-sound', 'card', 'pick', 'entering', 'lost', 'name', 'end-won',
     'hud-day', 'hud-dusk-task', 'hud-today-task', 'hud-night-hide',
     'dialogue', 'cutscene',
     'journal-map', 'journal-schedule', 'journal-pages', 'journal-code', 'journal-people', 'journal-missions', 'pen',
@@ -458,8 +458,9 @@ test('the screens show the long strings where they belong', () => {
   expect(text('settings-sound')).toContain('Music volume');
   expect(text('hud-day')).toContain(TOASTS_JOINED);
   expect(text('dialogue')).toContain(LONG_NAME);
-  expect(text('title')).toContain("Slot 3 · Can't be read");
+  expect(text('title-load')).toContain("Slot 3 · Can't be read");
   expect(text('title-armed')).toContain('Tap again to overwrite');
+  expect(text('report')).toContain('Goes with your report');
   const confirmBox = (id: string): FakeElement | null => mount(GALLERY_SCREENS.find((s) => s.id === id)!, false).querySelector('.menu-confirm');
   expect(confirmBox('pause')?.hidden).toBe(true);
   expect(confirmBox('pause-confirm')?.hidden).toBe(false);

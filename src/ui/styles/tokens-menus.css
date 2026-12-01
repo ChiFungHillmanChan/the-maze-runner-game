@@ -1,9 +1,7 @@
 /* Look A role tokens owned by the menus lane (one file per lane, so lanes never edit the same lines). */
 :root {
-  /* The title's backdrop: a warm glow in the middle of the page's near-black (index.html's theme colour). */
-  --c-title-glow: #1e1a14;
+  /* Under the title's reel: the page's near-black (index.html's theme colour). */
   --c-title-bg: #0d0c0a;
-  --c-title-edge: #070605;
   /* The scrim made opaque, for while Settings' test scene draws under it. */
   --c-scrim-solid: #060504;
 

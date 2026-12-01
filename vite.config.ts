@@ -1,8 +1,26 @@
+import { execFileSync } from 'node:child_process';
 import { gzipSync } from 'node:zlib';
 import { configDefaults, defineConfig } from 'vitest/config';
 
+/**
+ * The commit the page is built from, in seven characters, for the title's build line and a problem report (src/ui/build.ts).
+ * GitHub's own name for it where the build runs there, else git's; 'dev' with neither. The same commit gives the same
+ * text wherever it is built, so a local build of a commit still names its files as the deployed one does.
+ */
+function buildId(): string {
+  // The whole hash cut to seven both ways: git's own short form grows past seven where seven are not unique.
+  const sha = process.env.GITHUB_SHA;
+  if (sha) return sha.slice(0, 7);
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim().slice(0, 7) || 'dev';
+  } catch {
+    return 'dev';
+  }
+}
+
 export default defineConfig({
   server: { port: 5173 },
+  define: { __BUILD__: JSON.stringify(buildId()) },
   plugins: [
     {
       // Dev only (it is not in the build): a shots URL with look=1 is served by the base look page (baselook.html), look=maze by the maze's (mazelook.html),

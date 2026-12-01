@@ -2749,7 +2749,7 @@ export function woodEye(day: number, seed: number, felled: number): { eye: Eye; 
 /**
  * guide-day's task, worked through the duties' own runner (people/tasks DutyRunner) as far as the view shows it: the
  * woodcutting (wood.fell) begun at `now`, then fed the frames the player's own work gives it, each one it counts (past
- * TALK.openGrace, at the step's station): its chop held DUTIES.hold s at the tree a count and let go between, its carry's
+ * TALK.openGrace, at the step's station): its chop held DUTIES.hold s at the tree a count (let go between, so no rest is waited), its carry's
  * first load taken up at the tree and put down at the woodpile, and the second taken up. So the carry is the step now,
  * 1 of its 2 loads in, the logs in hand. The stores are untouched: a task takes and gives only at its end. Pure; throws
  * when the task is refused or does not come to stand there (a task re-tuned).
@@ -2765,7 +2765,7 @@ export function woodAtCarry(runner: DutyRunner, people: PeopleState, day: number
     runner.step({ ...f, now: t }, people, day, []);
   };
   for (let n = 0; run.stepIndex === 0 && n <= def.steps[0].count; n++) {
-    feed({ dt: 0, held: false, pressed: false, at: tree }); // let go: a hold counts only from a fresh one
+    feed({ dt: 0, held: false, pressed: false, at: tree }); // let go: the next hold starts at once, with no rest after the count
     feed({ dt: CONFIG.DUTIES.hold, held: true, pressed: false, at: tree });
   }
   for (const at of [tree, pile, tree]) feed({ dt: 1, held: false, pressed: true, at }); // up at the tree, down at the pile, up again

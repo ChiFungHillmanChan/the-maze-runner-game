@@ -2,11 +2,11 @@ import { expect, test } from 'vitest';
 import { PANEL_CONTROLS, PEN_CONTROLS, TOUCH_CONTROLS, TOUCH_PANEL_CONTROLS, TOUCH_PEN_CONTROLS, groupOf } from '../../src/ui/controls';
 import { CONFIG } from '../../src/config';
 import { CELL_COUNT } from '../../src/core/grid';
-import { slotKey, slotSummaries, type KV, type SlotState, type SlotSummary } from '../../src/core/save';
+import { EXPORT_KIND, LEGACY_SAVE_KEY, SETTINGS_KEY, slotKey, slotMarksKey, slotSummaries, type KV, type SlotState, type SlotSummary } from '../../src/core/save';
 import {
-  ConfirmGate, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, OVERWRITE_PROMPT, QUIT_CONFIRM, TapAgain, TitleScreen, keyGroups,
-  endStats, endTitle, exportFileName, firstEmptySlot, overwriteNeedsConfirm, recentSlot, resumable, rollCall, sensitivityLabel,
-  SETTINGS_TABS, slotLabel,
+  ConfirmGate, GAME_NAME, IMPORT_NOT_STORED, IMPORT_REFUSED, LEGACY_NOTE, LOGO_LEAD, LOGO_NAME, OVERWRITE_PROMPT, QUIT_CONFIRM, START_HERE, TapAgain, TitleScreen, keyGroups,
+  buildLine, endStats, endTitle, exportFileName, firstEmptySlot, overwriteNeedsConfirm, recentSlot, resumable, rollCall, sensitivityLabel,
+  SETTINGS_TABS, slotLabel, titleEntries,
 } from '../../src/ui/menus';
 import { STYLES, cssDepth, enclosingBlock, ruleHeads } from './css';
 
@@ -70,13 +70,13 @@ test('M4: a slot that can\'t be read says so, offers no Continue, and New Game o
 });
 
 test('the title\'s other lines: an old save, and an import that was refused or not stored', () => {
-  expect(LEGACY_NOTE).toBe("A save from an older version of Shiftwall can't be continued.");
-  expect(IMPORT_REFUSED).toBe("That file isn't a Shiftwall save.");
+  expect(LEGACY_NOTE).toBe("A save from an older version of the game can't be continued.");
+  expect(IMPORT_REFUSED).toBe("That file isn't a save from The Maze of Forgotten Names.");
   expect(IMPORT_NOT_STORED).toBe("The save couldn't be stored in this browser.");
 });
 
 test('an export is named for its slot and day', () => {
-  expect(exportFileName({ slot: 2, day: 14, seed: 7 })).toBe('shiftwall-slot2-day14.json');
+  expect(exportFileName({ slot: 2, day: 14, seed: 7 })).toBe('forgotten-names-slot2-day14.json');
 });
 
 test('Enter in the seed field starts in the first empty slot, or nowhere when every slot is full', () => {
@@ -202,7 +202,7 @@ test('a migrated v2 slot reads as a normal slot', () => {
   expect(one).toEqual({ slot: 1, day: 40, seed: 9 });
   expect(slotLabel(one, 1)).toBe('Slot 1 · Day 40');
   expect(resumable(one)).toBe(true);
-  expect(exportFileName(one as SlotSummary)).toBe('shiftwall-slot1-day40.json');
+  expect(exportFileName(one as SlotSummary)).toBe('forgotten-names-slot1-day40.json');
 });
 
 test('recentSlot picks the furthest run, evening after the same day\'s dawn, ties to the lower slot', () => {
@@ -272,6 +272,10 @@ class El {
   click(): void {
     this.fire('click');
   }
+  /** The keyboard's focus lands here: the fake document remembers the last one. */
+  focus(): void {
+    (this.ownerDocument as { focused?: El } | null ?? {}).focused = this;
+  }
 }
 
 /** The input types whose Enter submits their form in a browser when they are its only such field (HTML's implicit submission). */
@@ -294,64 +298,192 @@ function pressEnter(field: El): boolean {
 }
 
 function title(slots: SlotState[]) {
-  const doc: El & { createElement(tag: string): El } = Object.assign(new El(null, 'document'), {
+  const doc: El & { createElement(tag: string): El; focused?: El } = Object.assign(new El(null, 'document'), {
     createElement: (tag: string): El => new El(doc, tag),
   });
   const ui = doc.appendChild(new El(doc));
   const started: [number, string][] = [];
   const continued: number[] = [];
+  const opened: string[] = [];
   const screen = new TitleScreen(ui as unknown as HTMLElement, {
     newGame: (slot, seedText) => void started.push([slot, seedText]),
     continueGame: (slot) => void continued.push(slot),
     importFile: () => null,
     slots: () => slots,
-    settings: () => {},
+    settings: () => void opened.push('settings'),
+    report: () => void opened.push('report'),
   });
   screen.show(false);
   const root = ui.kids[0];
-  const rows = root.find((e) => e.has('menu-slots')).kids;
-  const button = (row: El, text: string): El => row.find((e) => e.tag === 'button' && e.textContent === text);
-  return { root, rows, button, started, continued, seed: root.find((e) => e.tag === 'input' && e.type === 'text'), options: root.find((e) => e.tag === 'details') };
+  const pane = (cls: string): El => root.find((e) => e.has(cls));
+  const button = (within: El, text: string): El => within.find((e) => e.tag === 'button' && e.textContent === text);
+  const rows = (cls: string): El[] => pane(cls).find((e) => e.has('menu-slots')).kids;
+  return {
+    doc, screen, root, pane, button, rows, started, continued, opened,
+    menu: pane('title-menu'),
+    seed: root.find((e) => e.tag === 'input' && e.type === 'text'),
+    /** Which of the three panes is up: exactly one is not hidden. */
+    showing: (): string[] => ['title-menu', 'title-new', 'title-load'].filter((cls) => !pane(cls).hidden),
+  };
 }
 
-test("the recent slot's Continue is the primary button, and its row is listed first", () => {
+test("the title's name is the game's, in two lines: THE MAZE OF over FORGOTTEN NAMES, and read aloud as written", () => {
+  expect(GAME_NAME).toBe('The Maze of Forgotten Names');
+  expect(`${LOGO_LEAD} ${LOGO_NAME}`).toBe(GAME_NAME.toUpperCase());
+  const t = title([null, null, null]);
+  const logo = t.root.find((e) => e.tag === 'h1' && e.has('menu-logo'));
+  expect(logo.kids.map((k) => [k.tag, k.className, k.textContent])).toEqual([['span', 'menu-logo-lead', 'THE MAZE OF'], ['span', 'menu-logo-name', 'FORGOTTEN NAMES']]);
+  expect(logo.attrs['aria-label']).toBe('The Maze of Forgotten Names');
+  expect(t.root.all().filter((e) => e.tag === 'h1').length).toBe(1);
+});
+
+test('the rename leaves the storage keys and the export kind as they were, so a save made under the old name still loads', () => {
+  expect(slotKey(1)).toBe('shiftwall.save.v2.slot1');
+  expect(slotMarksKey(1)).toBe('shiftwall.marks.v2.slot1');
+  expect(SETTINGS_KEY).toBe('shiftwall.settings.v1');
+  expect(LEGACY_SAVE_KEY).toBe('shiftwall.save.v1');
+  expect(EXPORT_KIND).toBe('shiftwall-save');
+});
+
+test('the name is set to the column\'s width, the small line over the large one', () => {
+  const logo = topRule('.menu-title .menu-logo');
+  expect(logo).toMatch(/display: flex;\s*flex-direction: column;/);
+  // A size in plain units first, for a browser that does not know container units; then the column's width.
+  expect(logo).toMatch(/font-size: clamp\([^;]+\);\s*font-size: min\(100cqi \/ [\d.]+, 48px\);/);
+  expect(logo).toMatch(/white-space: nowrap;/);
+  expect(topRule('.menu-title .title-column')).toMatch(/container-type: inline-size;/);
+  expect(topRule('.menu-logo-lead')).toMatch(/font-size: max\(0\.36em, 10px\);/);
+});
+
+test('the main menu: Continue only with a run to continue, then New Game, Load Game, Settings and Report a Problem', () => {
+  expect(titleEntries(2)).toEqual(['Continue', 'New Game', 'Load Game', 'Settings', 'Report a Problem']);
+  expect(titleEntries(null)).toEqual(['New Game', 'Load Game', 'Settings', 'Report a Problem']);
   const t = title([{ slot: 1, day: 3, seed: 1 }, { slot: 2, day: 14, seed: 2, evening: true }, null]);
-  expect(t.rows.map((r) => r.className)).toEqual(['menu-slot recent', 'menu-slot', 'menu-slot empty']);
-  expect(t.rows.map((r) => r.find((e) => e.has('menu-slot-label')).textContent)).toEqual(['Slot 2 · Day 14 · evening', 'Slot 1 · Day 3', 'Slot 3 · Empty']);
-  const [recent, older, empty] = t.rows;
-  const button = t.button;
-  expect(button(recent, 'Continue').has('menu-primary')).toBe(true);
-  // The one primary button on the title: not the older run's Continue, nor an empty slot's New Game.
-  expect(button(older, 'Continue').has('menu-primary')).toBe(false);
-  expect(button(empty, 'New Game').has('menu-primary')).toBe(false);
-  expect(t.root.all().filter((e) => e.has('menu-primary')).length).toBe(1);
-  button(recent, 'Continue').click();
+  expect(t.menu.kids.map((b) => [b.tag, b.textContent])).toEqual(titleEntries(2).map((text) => ['button', text]));
+  expect(t.showing()).toEqual(['title-menu']);
+  // A button with no type would submit the form, and Enter in the seed field would stop starting a run.
+  expect(t.root.all().filter((e) => e.tag === 'button').every((b) => b.type === 'button')).toBe(true);
+});
+
+test("Continue is the menu's primary entry: it names the furthest run and goes back to it", () => {
+  const t = title([{ slot: 1, day: 3, seed: 1 }, { slot: 2, day: 14, seed: 2, evening: true }, null]);
+  const go = t.button(t.menu, 'Continue');
+  expect(go.has('title-primary')).toBe(true);
+  expect(go.find((e) => e.has('title-item-note')).textContent).toBe('Slot 2 · Day 14 · evening');
+  expect(t.menu.all().filter((e) => e.has('title-primary')).length).toBe(1);
+  go.click();
   expect(t.continued).toEqual([2]);
 });
 
-test('with no run to continue there is no recent row, and an empty slot\'s New Game stays primary', () => {
+test('with no run to continue there is no Continue, and New Game is the primary entry', () => {
   const t = title([null, { slot: 2, unreadable: true }, null]);
-  expect(t.rows.map((r) => r.className)).toEqual(['menu-slot empty', 'menu-slot', 'menu-slot empty']);
-  expect(t.button(t.rows[0], 'New Game').has('menu-primary')).toBe(true);
-  expect(t.button(t.rows[1], 'New Game').has('menu-primary')).toBe(false); // it can't be read: a second tap, never the primary
+  expect(t.menu.kids.map((b) => b.textContent)).toEqual(['New Game', 'Load Game', 'Settings', 'Report a Problem']);
+  expect(t.button(t.menu, 'New Game').has('title-primary')).toBe(true);
+  expect(t.menu.all().filter((e) => e.has('title-primary')).length).toBe(1);
 });
 
-test('the seed waits under "New game options", closed at first', () => {
+test('Settings and Report a Problem go to their panels, and the menu stays up under them', () => {
   const t = title([null, null, null]);
-  expect(t.options.has('menu-seed')).toBe(true);
-  expect(t.options.open).toBe(false);
-  expect(t.options.kids[0].tag).toBe('summary');
-  expect(t.options.kids[0].textContent).toBe('New game options');
-  const label = t.options.find((e) => e.tag === 'label');
+  t.button(t.menu, 'Settings').click();
+  t.button(t.menu, 'Report a Problem').click();
+  expect(t.opened).toEqual(['settings', 'report']);
+  expect(t.showing()).toEqual(['title-menu']);
+});
+
+test('New Game opens its pane: a row per slot in slot order, Start here on each, and Back to the menu', () => {
+  const t = title([{ slot: 1, day: 3, seed: 1 }, null, null]);
+  t.button(t.menu, 'New Game').click();
+  expect(t.showing()).toEqual(['title-new']);
+  const rows = t.rows('title-new');
+  expect(rows.map((r) => r.className)).toEqual(['menu-slot', 'menu-slot empty', 'menu-slot empty']);
+  expect(rows.map((r) => r.find((e) => e.has('menu-slot-label')).textContent)).toEqual(['Slot 1 · Day 3', 'Slot 2 · Empty', 'Slot 3 · Empty']);
+  // The first empty slot's Start here is the pane's one primary button, and where the keyboard lands.
+  expect(rows.map((r) => t.button(r, START_HERE).has('menu-primary'))).toEqual([false, true, false]);
+  expect(t.doc.focused).toBe(t.button(rows[1], START_HERE));
+  t.seed.value = 'pine';
+  t.button(rows[2], START_HERE).click();
+  expect(t.started).toEqual([[3, 'pine']]);
+  t.button(t.pane('title-new'), 'Back').click();
+  expect(t.showing()).toEqual(['title-menu']);
+  expect(t.doc.focused).toBe(t.button(t.menu, 'New Game'));
+});
+
+test('Start here over a slot that is not empty wants a second tap, and leaving the pane takes the first back', () => {
+  const t = title([{ slot: 1, day: 3, seed: 1 }, { slot: 2, unreadable: true }, null]);
+  t.button(t.menu, 'New Game').click();
+  const [run, unreadable] = t.rows('title-new');
+  const start = t.button(run, START_HERE);
+  start.click();
+  expect([start.textContent, start.has('armed'), t.started]).toEqual([OVERWRITE_PROMPT, true, []]);
+  start.click();
+  expect(t.started).toEqual([[1, '']]);
+  expect(start.textContent).toBe(START_HERE);
+  // A save that can't be read is not empty either (M4): one tap never replaces it.
+  const over = t.button(unreadable, START_HERE);
+  over.click();
+  expect(over.has('armed')).toBe(true);
+  t.button(t.pane('title-new'), 'Back').click();
+  expect([over.textContent, over.has('armed')]).toEqual([START_HERE, false]);
+  expect(t.started).toEqual([[1, '']]);
+});
+
+test('with every slot full, no Start here is primary: each would overwrite a run', () => {
+  const t = title([{ slot: 1, day: 5, seed: 1 }, { slot: 2, day: 5, seed: 1 }, { slot: 3, day: 5, seed: 1 }]);
+  t.button(t.menu, 'New Game').click();
+  expect(t.pane('title-new').all().filter((e) => e.has('menu-primary')).length).toBe(0);
+});
+
+test("Load Game opens its pane: the recent run's row first with the primary Continue, and Import on every slot", () => {
+  const t = title([{ slot: 1, day: 3, seed: 1 }, { slot: 2, day: 14, seed: 2, evening: true }, null]);
+  t.button(t.menu, 'Load Game').click();
+  expect(t.showing()).toEqual(['title-load']);
+  const rows = t.rows('title-load');
+  expect(rows.map((r) => r.className)).toEqual(['menu-slot recent', 'menu-slot', 'menu-slot empty']);
+  expect(rows.map((r) => r.find((e) => e.has('menu-slot-label')).textContent)).toEqual(['Slot 2 · Day 14 · evening', 'Slot 1 · Day 3', 'Slot 3 · Empty']);
+  const [recent, older, empty] = rows;
+  expect(t.button(recent, 'Continue').has('menu-primary')).toBe(true);
+  expect(t.button(older, 'Continue').has('menu-primary')).toBe(false);
+  expect(t.pane('title-load').all().filter((e) => e.has('menu-primary')).length).toBe(1);
+  expect(empty.all().filter((e) => e.tag === 'button').map((b) => b.textContent)).toEqual(['Import']);
+  expect(t.doc.focused).toBe(t.button(recent, 'Continue'));
+  t.button(older, 'Continue').click();
+  expect(t.continued).toEqual([1]);
+  // Import over a run arms first, as Start here does (R9).
+  const load = t.button(recent, 'Import');
+  load.click();
+  expect([load.textContent, load.has('armed')]).toEqual([OVERWRITE_PROMPT, true]);
+  t.button(t.pane('title-load'), 'Back').click();
+  expect(t.doc.focused).toBe(t.button(t.menu, 'Load Game'));
+});
+
+test("a slot that can't be read offers no Continue in Load Game, only Import", () => {
+  const t = title([null, { slot: 2, unreadable: true }, null]);
+  t.button(t.menu, 'Load Game').click();
+  const rows = t.rows('title-load');
+  expect(rows.map((r) => r.className)).toEqual(['menu-slot empty', 'menu-slot', 'menu-slot empty']);
+  expect(rows[1].all().filter((e) => e.tag === 'button').map((b) => b.textContent)).toEqual(['Import']);
+});
+
+test('the title comes back on the main menu, whichever pane it was left on', () => {
+  const t = title([null, null, null]);
+  t.button(t.menu, 'Load Game').click();
+  expect(t.showing()).toEqual(['title-load']);
+  t.screen.show(false); // as main.ts's toTitle does after a run
+  expect(t.showing()).toEqual(['title-menu']);
+});
+
+test('the seed is in the New Game pane, under its rows', () => {
+  const t = title([null, null, null]);
+  const label = t.pane('title-new').find((e) => e.tag === 'label');
   expect([label.has('menu-seed-row'), label.contains(t.seed)]).toEqual([true, true]);
   expect(t.seed).toMatchObject({ type: 'text', placeholder: 'random', autocomplete: 'off', spellcheck: false });
 });
 
-test('Enter in the seed field still starts a New Game in the first empty slot, with the disclosure closed or open', () => {
+test('Enter in the seed field starts a New Game in the first empty slot', () => {
   const t = title([{ slot: 1, day: 5, seed: 1 }, null, null]);
+  t.button(t.menu, 'New Game').click();
   t.seed.value = '1234';
   expect(pressEnter(t.seed)).toBe(true);
-  t.options.open = true;
   t.seed.value = 'pine';
   expect(pressEnter(t.seed)).toBe(true);
   expect(t.started).toEqual([[2, '1234'], [2, 'pine']]);
@@ -359,6 +491,12 @@ test('Enter in the seed field still starts a New Game in the first empty slot, w
   const full = title([{ slot: 1, day: 5, seed: 1 }, { slot: 2, day: 5, seed: 1 }, { slot: 3, day: 5, seed: 1 }]);
   expect(pressEnter(full.seed)).toBe(true);
   expect(full.started).toEqual([]);
+});
+
+test('the build line names the commit', () => {
+  expect(buildLine('a1b2c3d')).toBe('Build a1b2c3d');
+  const t = title([null, null, null]);
+  expect(t.root.find((e) => e.has('title-build')).textContent).toMatch(/^Build \S+$/);
 });
 
 /** The declarations of the top-level rules with exactly this selector, joined. */
@@ -376,8 +514,23 @@ test('long strings stay inside their boxes: the slot label shrinks and ellipsise
   expect(topRule('.menu-slot')).toMatch(/grid-template-columns: minmax\(0, 1fr\) auto;/);
 });
 
-test('menu buttons and the disclosure draw a focus ring in the accent', () => {
-  expect(STYLES).toMatch(/^\.menu-button:focus-visible,\n\.menu-seed > summary:focus-visible \{\s*outline: 2px solid var\(--c-accent\);/m);
+test('menu buttons, the main menu\'s entries and the scene tiles draw a focus ring in the accent', () => {
+  expect(STYLES).toMatch(/^\.menu-button:focus-visible \{\s*outline: 2px solid var\(--c-accent\);/m);
+  expect(STYLES).toMatch(/^\.title-item:focus-visible,\n\.title-tile:focus-visible \{\s*outline: 2px solid var\(--c-accent\);/m);
+});
+
+test('the title stands over an opaque colour of its own, and its blocks are lifted over the reel', () => {
+  // The graphics test draws on the page's one canvas under the title: nothing of it may show through.
+  expect(topRule('.menu-title')).toMatch(/background: var\(--c-title-bg\);/);
+  expect(topRule('.title-reel')).toMatch(/z-index: 0;/);
+  for (const block of ['.menu-title .title-column', '.title-scenes', '.title-foot']) expect(topRule(block), block).toMatch(/position: relative;\s*z-index: 1;/);
+  // No blur on the title: a backdrop blur costs a weak graphics chip every frame.
+  expect(STYLES).not.toMatch(/backdrop-filter/);
+});
+
+test('reduced motion: the title comes up at once and the video does not fade', () => {
+  const m = /@media \(prefers-reduced-motion: reduce\) \{\s*\.menu-title \.title-column,\s*\.title-scenes \{\s*animation: none;\s*\}\s*\.title-video \{\s*transition: none;/.exec(STYLES);
+  expect(m).not.toBeNull();
 });
 
 test('reduced motion stops the pause fade and the card fade', () => {

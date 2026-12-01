@@ -567,30 +567,9 @@
     padding: 6px 0;
   }
 
-  /* The title packs closer to fit three slots on a phone held sideways; should it still outgrow the screen (the
-     old-save line), it scrolls, as Settings does. */
-  .menu-title .menu-box {
-    gap: 6px;
-    max-height: calc(100% - 26px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-
-  .menu-title .menu-tag {
-    margin: 0;
-  }
-
+  /* The title's own packing is in 16-title.css; the slot rows and the seed, which its panes hold, pack closer here. */
   .menu-title .menu-seed-field {
     padding: 5px 10px;
-  }
-
-  .menu-foot {
-    gap: 6px 12px;
-    margin-top: 0;
-  }
-
-  .menu-seed > summary {
-    min-height: 32px;
   }
 
   .menu-seed-row {
@@ -613,10 +592,6 @@
   .menu-slot-buttons .menu-button {
     min-height: 32px;
     padding: 5px 12px;
-  }
-
-  .menu-logo {
-    font-size: clamp(32px, 7vw, 60px);
   }
 
   .menu-tag {
