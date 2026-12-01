@@ -2818,6 +2818,51 @@ describe('stage 6, Task 9: the root walls, the box and the stand join the run', 
     expect(held.drone.slice(from).every(([level, hushed]) => level === 0 || hushed)).toBe(true);
   });
 
+  // GM-6, the rest of it: the rise was held only while a figure stood. With the door opened before the rise and the last
+  // stood Husk shot down, the night rose in the seconds the stand's last lines and the wait before the ending take, and
+  // a fresh Husk could reach you there: a won exit turned into a catch. No night rises from the stand's start on.
+  test("the door opened before the rise and every stood Husk brought down: the rise comes and no Husk spawns, and the ending is the exit's, not a catch (GM-6)", () => {
+    const { r, g, layout, shoot } = standRig({ book: seen(1, 2) });
+    expect(g.clock.timePoint().phase).toBe('dusk'); // the door opened at dusk: the night and its rise are still to come
+    for (const h of layout.husks) shoot(h.id);
+    expect([g.night.standingCount, g.night.husks.length, r.ended.length]).toEqual([0, 0, 0]);
+    // The night comes, and its rise half a second on, while the last lines are read.
+    g.clock.jumpTo(night(1, CONFIG.NIGHTS.riseAt - 0.5));
+    let frames = 0;
+    for (; r.ended.length === 0 && frames < 200; frames++) {
+      r.tick(100);
+      expect(g.night.husks, `frame ${frames}`).toHaveLength(0);
+    }
+    expect(frames).toBeGreaterThan(30); // seconds of it
+    expect(g.clock.timePoint()).toMatchObject({ day: 1, phase: 'night' });
+    expect(g.clock.timePoint().t).toBeGreaterThan(CONFIG.NIGHTS.riseAt + 2);
+    expect(g.night.takeRisen()).toEqual([]);
+    expect(r.ended).toHaveLength(1);
+    expect(r.ended[0]).toMatchObject({ won: true, endingNo: 1 });
+    expect([r.deaths, r.deathEndings]).toEqual([[], []]);
+  });
+
+  test("the same with one Husk left standing and the stand ended by Walk out: no Husk spawns then either, and the ending is the exit's (GM-6)", () => {
+    const { r, g, layout, shoot } = standRig({ book: seen(1, 2) });
+    const left = layout.husks.find((h) => h.id !== OWN_HUSK)!;
+    for (const h of layout.husks) if (h.id !== left.id) shoot(h.id);
+    expect([g.night.standingCount, g.night.husks.length, r.ended.length]).toEqual([1, 0, 0]);
+    g.clock.jumpTo(night(1, CONFIG.NIGHTS.riseAt - 0.5));
+    r.tick();
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'walkOut' });
+    r.input.next = { interact: true };
+    let frames = 0;
+    for (; r.ended.length === 0 && frames < 200; frames++) {
+      r.tick(100);
+      expect(g.night.husks, `frame ${frames}`).toHaveLength(0);
+    }
+    expect(g.clock.timePoint().t).toBeGreaterThan(CONFIG.NIGHTS.riseAt + 2);
+    expect(g.night.standingCount).toBe(1);
+    expect(r.ended).toHaveLength(1);
+    expect(r.ended[0]).toMatchObject({ won: true, endingNo: 2 });
+    expect([r.deaths, r.deathEndings]).toEqual([[], []]);
+  });
+
   test('a cut cue fades to black with no caption (a person shot is never shown falling)', () => {
     const { r, cues } = cueRig();
     cues.push({ kind: 'cut' });
@@ -3770,6 +3815,15 @@ describe("stage 7, Task 7: the box's keypad and the last bullet join the run", (
     expect(loadBook(kv).freed).toEqual(['you']); // written through, as at the exit
     expect(r.ui.journal.books.at(-1)).toBe(session.get()); // and the journal's People tab is handed it
     expect(r.ui.use).toMatchObject({ kind: 'story', use: 'leaveAlone' });
+
+    // The door was opened by day, and nothing stands now: however long you stay in the doorway, the night that comes
+    // rises no Husk to find you there (GM-6: the story's stand is up until the run ends).
+    g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt - 0.5));
+    draws(null, 30);
+    expect(g.clock.timePoint()).toMatchObject({ day: 3, phase: 'night' });
+    expect(g.clock.timePoint().t).toBeGreaterThan(CONFIG.NIGHTS.riseAt + 2);
+    expect([g.night.husks.length, g.night.takeRisen().length, g.night.standingCount]).toEqual([0, 0, 0]);
+    expect(r.ui.use).toMatchObject({ kind: 'story', use: 'leaveAlone' });
   });
 });
 
@@ -4632,6 +4686,55 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       r.tick();
       r.tick();
       expect(r.ui.use).toEqual(DRIVE);
+    });
+
+    test("with the stolen gun out the truck offers no use and no drive goes on, in every phase of its line: the trapped silence too, which holds neither the gun up nor the gates (NG-7)", () => {
+      fakes.story.make = () => [gunLineBeat()];
+      const r = rig(), g = r.game, b = r.ui.blackout;
+      r.tick(0);
+      g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
+      r.tick();
+      g.people.story.flags['m.drivelesson'] = 1; // you can drive
+      filmed(r); // Mara's lines go up on the scene overlay's strip, which is DOM
+      /** Stood down by her cab, in reach of it and facing it. */
+      const byCab = (): void => void Object.assign(g.player, seatOf(g.truck.pose, 'driver'), { yaw: Math.PI / 2, pitch: 0 });
+      const truckUse = (): boolean => (r.ui.use as Interaction | null)?.kind === 'truck';
+      byCab();
+      r.tick();
+      expect(r.ui.use).toEqual(DRIVE); // before the gun is taken her cab offers the drive, as on any day
+
+      // The gun taken: the block, with the gun up. Ivo shot with no way on, then Mara where he stood: the silence.
+      g.cutscene.onDone!('gunTaken', false, []);
+      r.tick();
+      r.tick();
+      expect(g.storySystem.rules()).toMatchObject({ armed: true, pace: 0 });
+      for (const _who of ['ivo', 'mara']) {
+        g.player.pitch = 0;
+        r.input.next = { fire: true };
+        r.tick(100);
+        expect(b.active).toBe(true);
+        b.finish();
+        r.tick(100);
+        r.tick(100);
+      }
+      expect(g.storySystem.rules()).toMatchObject({ armed: false, gatesHeld: false, pace: 0, holdNight: true, sleep: false });
+      expect(r.endings).toEqual([]);
+
+      // In reach of her cab through the silence: no use of hers, press as you may.
+      byCab();
+      for (let i = 0; i < 10; i++) {
+        r.input.next = { interact: true };
+        r.tick(100);
+        expect([truckUse(), r.ui.use, g.truck.seated], `frame ${i}`).toEqual([false, null, false]);
+      }
+      // And a drive, were one going, ends where it is.
+      const frame = { dt: 0, tp: g.clock.timePoint(), jumped: false, input: {}, player: g.player, target: null } as unknown as StepFrame;
+      expect(g.truck.use(DRIVE, frame)).toBe(true);
+      expect(g.truck.seated).toBe(true);
+      r.input.next = { forward: 1 };
+      r.tick(100);
+      expect([g.truck.seated, g.truck.pose.speed]).toEqual([false, 0]);
+      expect(b.active).toBe(false); // still the silence: the one cue has not come yet
     });
 
     test("a won exit is never lost to her gate trap's night death: from the right code at the live panel on, it kills nobody; before it, it is a catch as ever", () => {

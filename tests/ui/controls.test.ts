@@ -130,13 +130,40 @@ test("the Missions tab's Pin key is listed, in one row that names the wheel too:
     caps: ['T'], how: 'on the Missions tab', title: 'Pin the marked card',
     detail: 'It stays on screen while you play, with an arrow to its place. The wheel moves the mark from card to card.', of: ['T'],
   });
-  // One row for the tab's keys in each list, so the lists' other rows are left as they were.
-  expect(GAME_CONTROLS.filter((c) => /Missions tab/.test(c.action))).toHaveLength(1);
+  // One row for the tab's own key in each list, and one for the arrows (NF-10), so the lists' other rows are left as they were.
+  expect(GAME_CONTROLS.filter((c) => /Missions tab/.test(c.action)).map((c) => c.keys)).toEqual(['T', '↑ or ↓']);
   expect(GAME_CONTROLS.map((c) => c.keys)).not.toContain('Wheel (missions)');
   // T and not P: P is the debug overlay's, and no plain debug key takes a letter the game uses (ruling R12).
   expect(GAME_CONTROLS.filter((c) => c.keys.split(/[ /]+/).includes('T'))).toHaveLength(1);
   expect(Object.keys(DEBUG_CONTROLS)).not.toContain('T');
   expect(Object.keys(DEBUG_CONTROLS)).toContain('P');
+});
+
+test('the arrows are listed for a player with no wheel, in one row after T: the mark on the Missions tab, the book on the Endings tab (NF-10)', () => {
+  const row = {
+    keys: '↑ or ↓',
+    action: 'With the journal open, do what the wheel does there: on the Missions tab, move the mark from card to card and scroll on past the last; on the Endings tab, scroll the book',
+  };
+  expect(GAME_CONTROLS).toContainEqual(row);
+  const keys = GAME_CONTROLS.map((c) => c.keys);
+  expect(keys.indexOf('↑ or ↓')).toBe(keys.indexOf('T') + 1);
+  expect(keys.slice(keys.indexOf('Q'), keys.indexOf('R') + 1)).toEqual(['Q', 'M', 'Wheel', 'T', '↑ or ↓', 'R']);
+  const journal = keyGroups(false).find((g) => g.title === 'Journal and map')!;
+  expect(journal.rows.map((r) => r.title)).toEqual(['Open or close the journal', 'Next journal tab', 'Draw on the map', 'Zoom the map', 'Move the mark, or scroll', 'Centre the map', 'Move the map']);
+  expect(journal.rows).toContainEqual({
+    caps: ['↑', '↓'], join: 'or', how: 'in the journal', title: 'Move the mark, or scroll',
+    detail: 'What the wheel does there. On the Missions tab the mark goes from card to card, and on past the last. On the Endings tab the book scrolls.',
+    of: ['↑ or ↓'],
+  });
+  // Drawn as keys, and free: the game moves on W A S D, and no debug key is an arrow.
+  for (const cap of ['↑', '↓']) expect(capKind(cap)).toBe('key');
+  expect(Object.keys(DEBUG_CONTROLS).filter((k) => /[↑↓]|Arrow/.test(k))).toEqual([]);
+  // The touch lists have no such row: a finger drags the lists.
+  expect(TOUCH_CONTROLS.filter((c) => /[↑↓]/.test(c.keys))).toEqual([]);
+  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
+  expect(readme).toContain('| ↑ or ↓ (with the journal open) | Drag the list | What the wheel does, for a player with no wheel: on the Missions tab, move the mark from card to card and scroll on past the last; on the Endings tab, scroll the book |');
+  expect(readme.indexOf('| ↑ or ↓ (with the journal open)')).toBeGreaterThan(readme.indexOf('| T (on the Missions tab)'));
+  expect(readme.indexOf('| ↑ or ↓ (with the journal open)')).toBeLessThan(readme.indexOf('| R | Centre on the map'));
 });
 
 test('no plain debug key takes a letter the game uses: the debug reveal is Alt+R, so R centres the map (ruling R12)', () => {

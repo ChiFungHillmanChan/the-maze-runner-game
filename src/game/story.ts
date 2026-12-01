@@ -8,6 +8,7 @@ import { ENDING_NOS } from '../story/endings';
 import { FREE_RULES, type Beat, type PropView, type StoryCtx, type StoryCue, type StoryInput, type StoryRules } from '../story/beat';
 import type { GunLineBeat } from '../story/beats/gunLine';
 import { makeBeats, runBeats, type BeatsOut } from '../story/beats/index';
+import { haulTarget } from '../story/beats/truck';
 import { overheard } from '../story/beats/whisper';
 import { Director } from '../story/director';
 import { keptPassword } from '../story/falseName';
@@ -22,6 +23,7 @@ import { sceneFor } from '../story/scenes/index';
 import type { StorySave } from '../story/state';
 import { personTarget, targetSlot } from '../story/targets';
 import { offerTest } from '../story/testHooks';
+import { HAUL_CARD } from '../story/truck';
 import { warningCards } from '../story/warnings';
 import { EndingMovies } from './endingMovies';
 import { storyAnchors, type Interaction, type UseAnchor } from './interact';
@@ -155,7 +157,7 @@ export class StorySystem implements RunSystem {
     // Nobody talks to someone holding the stolen gun (SL-12): the gun line's own beat says when it is out.
     const gun = this.beats.find((b): b is GunLineBeat => b.id === 'gun.line');
     people.gunOut = () => (gun?.line() ?? null) !== null;
-    people.onTalkClosed = (npc) => this.queue({ kind: 'talkClosed', npc, scene: cutscene.filming() || cutscene.waiting() });
+    people.onTalkClosed = (npc, story) => this.queue({ kind: 'talkClosed', npc, scene: cutscene.filming() || cutscene.waiting(), story });
     cutscene.onStart = (id) => {
       if (id !== 'huskBurns' || !this.burning) return; // the Husk the burn's cue named
       this.burning.started = true;
@@ -234,8 +236,10 @@ export class StorySystem implements RunSystem {
     this.stage(this.p.cutscene.actors(), f.dt);
     this.askName(this.ctx!);
     const { board, missions, overheard: heard, pinNpc } = this.views();
-    // A pinned person's card (SP-6) leads to the person, while they are about in the Yard.
-    const pinAt = pinNpc === null ? null : personTarget(this.ctx!, pinNpc, this.pinSlot);
+    // A pinned person's card (SP-6) leads to the person, while they are about in the Yard; the haul's (SP-7) to its
+    // crates, then the store, and never to Lio, where neither step is done (NG-8).
+    const pinAt = board.pinned === HAUL_CARD ? haulTarget(this.ctx!, this.pinSlot)
+      : pinNpc === null ? null : personTarget(this.ctx!, pinNpc, this.pinSlot);
     this.p.ui.storyView = { hud: this.out!.hud, board, missions, overheard: heard, pinAt };
     // The burnt Husk is gone once its scene is over (the beat's removeHusk); one still about shows again.
     if (this.burning?.started && this.p.cutscene.playingId !== 'huskBurns') {

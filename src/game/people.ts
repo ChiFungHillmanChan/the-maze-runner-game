@@ -151,8 +151,8 @@ export class PeopleSystem implements RunSystem {
   private stopDeadline: () => void = () => {};
   /** The figures are in (ruling C8): until then, and for good after a failed load, nobody is there to see or be seen. */
   private figuresIn = false;
-  /** The talk open now: who with, its session, and where they stand. */
-  private talk: { npc: NpcId; session: TalkSession; x: number; z: number } | null = null;
+  /** The talk open now: who with, its session, where they stand, and whether the story opened it (talkTo). */
+  private talk: { npc: NpcId; session: TalkSession; x: number; z: number; story: boolean } | null = null;
   /** A talk's look easing in (meetEyes): the pitch from `from` to `to` over LOOK_EASE, `t` real seconds in; t < 0 when still. */
   private readonly look = { from: 0, to: 0, t: -1 };
   /** Who today's duty is worked beside, or null: the duties (DutySystem) say, and a talk with them knows it (dutyToday). */
@@ -164,11 +164,14 @@ export class PeopleSystem implements RunSystem {
    * hear (game/story). None until the story is wired in.
    */
   onStory: ((npc: NpcId, scenes: SceneId[], signals: StorySignal[]) => void) | null = null;
-  /** A talk with `npc` has closed, however it ended (end): the story hears it as a `talkClosed` input. */
-  onTalkClosed: ((npc: NpcId) => void) | null = null;
+  /**
+   * A talk with `npc` has closed, however it ended (end): the story hears it as a `talkClosed` input. `story`: the
+   * story itself had opened it (talkTo), and not a press on them.
+   */
+  onTalkClosed: ((npc: NpcId, story: boolean) => void) | null = null;
   /** The name the player gave, for `{name}` in talks and in a whisperer's caught line: null before one (the story sets it). */
   storyName: () => string | null = () => null;
-  /** Whether the stolen gun is in the player's hand (the story's gun line): nobody talks to them then (gunToast). */
+  /** Whether the stolen gun is in the player's hand (the story's gun line): nobody talks to them then (gunToast), and the truck offers no use (Game). */
   gunOut: () => boolean = () => false;
 
   constructor(private readonly host: PeopleHost) {
@@ -271,7 +274,7 @@ export class PeopleSystem implements RunSystem {
    * silent line, or someone lying hurt.
    */
   talkTo(id: NpcId): boolean {
-    return this.open(id, this.host.timePoint());
+    return this.open(id, this.host.timePoint(), true);
   }
 
   /**
@@ -279,7 +282,7 @@ export class PeopleSystem implements RunSystem {
    * carries the story's act (written each step by the story), the player's name, how the rescue ended, the stores and
    * the place they stand at (placeAt).
    */
-  private open(npc: NpcId, tp: TimePoint): boolean {
+  private open(npc: NpcId, tp: TimePoint, story = false): boolean {
     const pose = this.poses.find((p) => p.id === npc);
     if (!pose || !pose.onStage || this.talk) return false;
     // Someone lying hurt (routine hurtToday) is not up to talking: no script opens, and the toast says why.
@@ -314,7 +317,7 @@ export class PeopleSystem implements RunSystem {
     const change = applyTrust(st, npc, 'talk', day);
     const after = new TalkSession(script, ctxNow(), realNow());
     const session = after.view ? after : before;
-    this.talk = { npc, session, x: pose.x, z: pose.z };
+    this.talk = { npc, session, x: pose.x, z: pose.z, story };
     this.meetEyes(pose);
     this.tell([change]);
     this.host.freeLock();
@@ -463,6 +466,6 @@ export class PeopleSystem implements RunSystem {
     t.session.close();
     this.host.dialogue.close();
     this.host.audio.hush();
-    this.onTalkClosed?.(t.npc);
+    this.onTalkClosed?.(t.npc, t.story);
   }
 }
