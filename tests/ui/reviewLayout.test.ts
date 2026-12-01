@@ -176,3 +176,11 @@ test("a toast on a phone: its top under the clock chip, the card and task aside 
   expect(rule('.game-ui:has(> .toast.show) :is(.hud-objective, .hud-pin, .hud-glow, .hud-duty, .task-hud)', COMPACT).visibility).toBe('hidden');
   expect(rule('.game-ui:has(> .dev-caption:not([hidden])) .toast', COMPACT).top).toBe('calc(34% + var(--safe-top))');
 });
+
+test("the journal's book map on a phone: the web fills the pane under the page bar, its head and the tap line; on a narrow touch map the labels give way to the tap line", () => {
+  expect(rule('.journal-endings .book-map', COMPACT)['max-height']).toBe('calc(var(--map-h) - 48px - 3.3em - 12px)');
+  expect(rule('.book-page').container).toBe('book-page / inline-size');
+  expect(rule('.book-page.touch .book-label', '@container book-page (max-width: 419px)').display).toBe('none');
+  expect(rule('.book-tapname').display).toBe('none');
+  expect(rule('.book-page.touch .book-tapname').display).toBe('block');
+});

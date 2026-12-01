@@ -65,11 +65,16 @@ const fill = (text: string, n: number): string => text.replace('{n}', String(n))
 /** A page's key, for data-page attributes: `ending:crash`, or the page's kind. */
 export const pageKey = (p: BookPage): string => (p.kind === 'ending' ? `ending:${p.id}` : p.kind);
 
-/** Page `p` of the book `v`, as HTML. */
-export function pageHtml(p: BookPage, v: BookView): string {
+/** The map's line under the web by touch (beta 15b: a phone draws the web too small to read its labels). */
+export const TAP_HINT = 'Tap an ending for its name';
+/** Said after the name of the node tapped: a second tap opens its page. */
+export const TAP_AGAIN = 'tap again to open';
+
+/** Page `p` of the book `v`, as HTML; on the map, `named` is the node a finger has named. */
+export function pageHtml(p: BookPage, v: BookView, named: string | null = null): string {
   switch (p.kind) {
     case 'map':
-      return mapHtml(v.book);
+      return mapHtml(v.book, named);
     case 'ending':
       return endingHtml(rowOf(v.book, p.id), false);
     case 'names':
@@ -86,8 +91,10 @@ const rowOf = (book: EndingsBook, id: BookId): BookRow => bookRows(book).find((r
 /**
  * The map page: "Endings found n / 20", then the web. A link is a line (dashed while only its source is found); a found
  * node is lit in its group's colour with its name under it, and turns to its page when pressed; the rest are `???`.
+ * Under the web, a line shown only by touch (beta 15b): what a tap does, or the name of the node `named` (the pager's:
+ * the first tap names a node, the second opens it).
  */
-export function mapHtml(book: EndingsBook): string {
+export function mapHtml(book: EndingsBook, named: string | null = null): string {
   const web = mapWeb(book);
   const at = new Map(web.nodes.map((n) => [n.id, n]));
   const links = web.links.map((l) => {
@@ -98,14 +105,16 @@ export function mapHtml(book: EndingsBook): string {
     const r = n.end ? 16 : 11;
     // The lines step in ems from just under the node (beta 15b), so a phone's bigger label keeps them apart.
     const text = n.label.map((line, i) => (i === 0 ? `<tspan x="${n.x}" y="${n.y + r + 3}" dy="0.8em">` : `<tspan x="${n.x}" dy="1.1em">`) + `${esc(line)}</tspan>`).join('');
-    const cls = `book-node ${n.found ? 'found' : 'unfound'} book-g-${n.group}${n.end ? ' end' : ''}`;
-    const page = n.found ? ` data-page="ending:${n.id}"` : '';
+    const cls = `book-node ${n.found ? 'found' : 'unfound'} book-g-${n.group}${n.end ? ' end' : ''}${n.found && n.id === named ? ' named' : ''}`;
+    const page = n.found ? ` data-page="ending:${n.id}" data-name="${esc(n.label.join(' '))}"` : '';
     return `<g class="${cls}"${page}><circle cx="${n.x}" cy="${n.y}" r="${r}"/><text class="book-label">${text}</text></g>`;
   });
   const head = `<div class="book-head"><span class="book-title">${esc(BOOK_UI.map)}</span>` +
     `<span class="book-found">${esc(bookCount(reachedCount(book)))}</span></div>`;
+  const node = web.nodes.find((n) => n.found && n.id === named);
+  const tap = `<div class="book-tapname" aria-live="polite">${esc(node ? `${node.label.join(' ')} · ${TAP_AGAIN}` : TAP_HINT)}</div>`;
   return `${head}<svg class="book-map" viewBox="0 0 ${MAP_VIEW.w} ${MAP_VIEW.h}" role="img" aria-label="${esc(BOOK_UI.map)}">` +
-    `${links.join('')}${nodes.join('')}</svg>`;
+    `${links.join('')}${nodes.join('')}</svg>${tap}`;
 }
 
 /**

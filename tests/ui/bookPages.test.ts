@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import type { EndingsBook } from '../../src/story/book';
 import { ENDINGS, endingDef } from '../../src/story/endings';
 import { BookPager, NO_HOLD, keyTurn, padHold, padTurn, type PadLike } from '../../src/ui/bookPager';
-import { barHtml, bookRows, endingHtml, gamesHtml, mapHtml, namesHtml, pageHtml, type BookRow } from '../../src/ui/bookPages';
+import { TAP_AGAIN, TAP_HINT, barHtml, bookRows, endingHtml, gamesHtml, mapHtml, namesHtml, pageHtml, type BookRow } from '../../src/ui/bookPages';
 import { KEEPSAKE_ART, keepsakeSvg } from '../../src/ui/keepsakeArt';
 import { STYLES } from './css';
 
@@ -194,4 +194,33 @@ test("beta 15b: a label's lines step in ems from under its node, so a bigger lab
   // Not Responding (crash, at 60, 40, r 11): its first line just under the node, the next a line below it.
   expect(html).toContain('<tspan x="60" y="54" dy="0.8em">Not</tspan><tspan x="60" dy="1.1em">Responding</tspan>');
   expect(html).not.toMatch(/<tspan [^>]*y="\d+" dy="1\.1em"/);
+});
+
+test('beta 15b: by touch a tap on a found node names it under the map, a second opens its page; a mouse opens at once', () => {
+  // The map's HTML: each found node carries its name; the line under the web says what a tap does, or the node named.
+  const blank = mapHtml(book);
+  expect(blank).toContain('data-name="Not Responding"');
+  expect(text(blank)).toContain(TAP_HINT);
+  const named = mapHtml(book, 'crash');
+  expect(text(named)).toContain(`Not Responding · ${TAP_AGAIN}`);
+  expect(named).toMatch(/<g class="book-node found [^"]*named"[^>]*data-page="ending:crash"/);
+  const node = (id: string) => ({ target: { closest: () => ({ getAttribute: (a: string) => (a === 'data-page' ? `ending:${id}` : null) }) } });
+  const p = pane();
+  const pager = new BookPager(p.el, () => true);
+  pager.set({ book, names: [], deleted: [] });
+  pager.touch = true;
+  expect(p.html()).toContain('class="book-page touch"');
+  p.on.click(node('idle'));
+  expect(pager.page).toEqual({ kind: 'map' }); // named, not opened
+  expect(text(p.html())).toContain(`No Response · ${TAP_AGAIN}`);
+  p.on.click(node('crash'));
+  expect(text(p.html())).toContain(`Not Responding · ${TAP_AGAIN}`); // another node: named instead
+  p.on.click(node('crash'));
+  expect(pager.page).toEqual({ kind: 'ending', id: 'crash' });
+  pager.goTo({ kind: 'map' });
+  expect(text(p.html())).toContain(TAP_HINT); // back on the map, nothing named
+  // With a mouse a click opens the page at once (its label is on the map).
+  pager.touch = false;
+  p.on.click(node('idle'));
+  expect(pager.page).toEqual({ kind: 'ending', id: 'idle' });
 });
