@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { vi } from 'vitest';
 import { CONFIG } from '../../src/config';
 import { PHASE_LENGTH, type TimePoint } from '../../src/core/clock';
@@ -6,7 +7,10 @@ import type { KV, SaveData, Settings } from '../../src/core/save';
 import { Game, type GameOptions } from '../../src/game/Game';
 import type { Interaction } from '../../src/game/interact';
 import type { InputFrame } from '../../src/game/input';
+import { BODY_IDS } from '../../src/people/bodies';
+import { prepareBody, type CharacterKit, type Motion } from '../../src/render/characters';
 import { presetValues } from '../../src/render/gfx/settings';
+import { RIG_BONES, synthBody } from '../render/synthBody';
 import type { EndingsBook, ReachedEnding } from '../../src/story/book';
 import { BOOK_IDS, type BookId } from '../../src/story/ids';
 
@@ -21,10 +25,13 @@ const fakes = vi.hoisted(() => {
   /** The talk panel as Game's people drive it. */
   class Panel {
     isOpen = false;
+    /** What it shows (a talk's: its lines and replies), as the last open gave it. */
+    view: unknown = null;
     onChoose: (shown: number) => void = () => {};
     onClose: () => void = () => {};
-    open(): void {
+    open(_name?: string, view?: unknown): void {
       this.isOpen = true;
+      this.view = view ?? null;
     }
     close(): void {
       this.isOpen = false;
@@ -416,7 +423,30 @@ export interface RigOver {
   testStart?: boolean;
   broken?: 'dc' | 'late';
   settings?: Settings;
+  /** The people's figures (kit()): with them in, people can be met, talked to and aimed at. None by default. */
+  characters?: Promise<CharacterKit>;
 }
+
+/**
+ * A character kit for the rig (game.test's peopleKit): plain bodies and clips, so the figures come in (after a settle:
+ * the kit's compile is a promise) and the people answer a talk.
+ */
+export function kit(): CharacterKit {
+  const motions: Motion[] = ['idle', 'walk', 'jog', 'crouchWalk', 'talk', 'chop', 'dig', 'carry', 'sit', 'lie', 'hurt', 'pickUp'];
+  const clip = (name: string) => new THREE.AnimationClip(name, 1, [
+    new THREE.NumberKeyframeTrack('Hips.rotation[y]', [0, 1], [0, 1]),
+    ...RIG_BONES.map((b) => new THREE.VectorKeyframeTrack(`${b}.scale`, [0, 1], [1, 1, 1, 1.1, 1.1, 1.1])),
+  ]);
+  return {
+    bodies: new Map(BODY_IDS.map((id) => [id, prepareBody(synthBody(['Skin', 'Shirt', 'Pants', 'Face'], { rig: true }))])),
+    clips: new Map(motions.map((m) => [m, clip(m)])),
+  };
+}
+
+/** A few macrotasks: a kit handed in lands, and its compile resolves (the figures are in). */
+export const settle = async (): Promise<void> => {
+  for (let i = 0; i < 5; i++) await new Promise((t) => setTimeout(t, 0));
+};
 
 export type Rig = ReturnType<typeof rig>;
 
@@ -437,7 +467,7 @@ export function rig(over: RigOver = {}) {
   const opts = {
     uiRoot: {}, renderer, audio: new Proxy({}, { get: () => () => {} }), seed: over.seed ?? over.save?.seed ?? 5, slot: 3, kv,
     save: over.save ?? null, reload: null, testStart: over.testStart, broken: over.broken ?? null, settings: over.settings ?? SETTINGS,
-    touch: false, graphics, characters: new Promise(() => {}), music: { update() {}, stop() {} }, armMusic: () => true,
+    touch: false, graphics, characters: over.characters ?? new Promise(() => {}), music: { update() {}, stop() {} }, armMusic: () => true,
     hooks: {
       menuOpen: () => false, onPause() {},
       onDeath: (save: SaveData, _marks: unknown, ending: ReachedEnding | null) => void deaths.push({ save, ending }),

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import { rig, type Rig } from './gameRig';
-import { BASE_PROPS, ROOM_WAKE, toWorld } from '../../src/core/baseLayout';
-import { N, SIDE_UNIT, anchorOf, cellCenter, type Dir } from '../../src/core/grid';
+import { BOARD_AT, BOARD_FROM, atTodo, atWall, openBoard } from './flows';
+import { ROOM_WAKE } from '../../src/core/baseLayout';
+import { N, SIDE_UNIT } from '../../src/core/grid';
 import { tpAt } from '../../src/core/hours';
-import type { DutyBoardView } from '../../src/story/dutyBoard';
 import { endingTitle } from '../../src/story/endings';
 import { FIVE, GREY_ENTRY, MAZE_CELL, greyWorld, heroSpot } from '../../src/story/grey';
 import { WEST } from '../../src/story/sunset';
@@ -135,12 +135,6 @@ describe('The First Game (`first`, §12.3): all five worlds visited without sitt
 });
 
 describe('White (`white`, §12.3): out of the `// TODO` exit with no name ("Let me go." on night 6)', () => {
-  const BOARD = BASE_PROPS.find((p) => p.kind === 'board')!;
-  const BOARD_AT = toWorld(BOARD, 0, BOARD.d / 2), BOARD_FROM = toWorld(BOARD, 0, BOARD.d / 2 + 1);
-  function openBoard(r: Rig): DutyBoardView {
-    expect(r.useAt(BOARD_AT, BOARD_FROM)).toEqual({ kind: 'board' });
-    return r.ui.missionBoard.view as DutyBoardView;
-  }
   /**
    * Days 1 to 5, each afternoon out and back for a sunset watched in the base (+2 each, §6); on day 5, at Humanity 10,
    * "I'm human." left on the board (+5: the dev knows) unless `quiet`. Day 6 to 21:00 (out in the maze till then).
@@ -165,12 +159,6 @@ describe('White (`white`, §12.3): out of the `// TODO` exit with no name ("Let 
     r.to(tpAt(6, '21:01'));
     r.run(20); // the build's ten seconds
   }
-  /** A step back into the exit cell from the `// TODO` wall, facing it, and E. */
-  function atTodo(r: Rig): unknown {
-    const todo = worldSpots(r.game.world).todo, mid = cellCenter(todo.cell), d = Math.hypot(mid.x - todo.at.x, mid.z - todo.at.z);
-    return r.useAt(todo.at, { x: todo.at.x + ((mid.x - todo.at.x) / d) * 0.8, z: todo.at.z + ((mid.z - todo.at.z) / d) * 0.8 });
-  }
-
   test('the dev knows by day 5; night 6 asks, "Let me go." is picked, and Walk out at the // TODO cell is White; then the rollback', () => {
     const r = start();
     toNightSix(r);
@@ -185,11 +173,6 @@ describe('White (`white`, §12.3): out of the `// TODO` exit with no name ("Let 
     expect(r.deaths).toHaveLength(1);
   });
 
-  /** A step back into `cell` from its `side` wall, facing it, and E. */
-  function atWall(r: Rig, cell: number, side: Dir): unknown {
-    const at = anchorOf(cell, side), mid = cellCenter(cell), d = Math.hypot(mid.x - at.x, mid.z - at.z);
-    return r.useAt(at, { x: at.x + ((mid.x - at.x) / d) * 0.8, z: at.z + ((mid.z - at.z) / d) * 0.8 });
-  }
   /** The door tool from vault 2 on night 2 (open 00:00-03:00), out before it shuts; day 3's afternoon out in the maze. */
   function doorTool(r: Rig): void {
     for (const day of [1, 2]) {

@@ -1,13 +1,12 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import { memoryKv, rig, type Rig } from './gameRig';
-import { BASE_PROPS, ROOM_WAKE, toWorld } from '../../src/core/baseLayout';
+import { openBoard, watchSunset } from './flows';
+import { ROOM_WAKE } from '../../src/core/baseLayout';
 import { tpAt } from '../../src/core/hours';
 import { savePlayed } from '../../src/core/keep';
 import { loadSlot } from '../../src/core/save';
 import { BUILDING_KEY, brokenStart } from '../../src/game/buildGuard';
-import type { DutyBoardView } from '../../src/story/dutyBoard';
 import { endingTitle } from '../../src/story/endings';
-import { WEST } from '../../src/story/sunset';
 
 // The Dev endings (beta spec §12.5, §12.8), each reached in the real run from the conditions its trigger reads, and
 // each with its negative: the same flow with one condition missing, and no ending.
@@ -23,18 +22,6 @@ afterEach(() => {
   live = [];
 });
 
-const BOARD = BASE_PROPS.find((p) => p.kind === 'board')!;
-/** The duty board's face, and a step back from it facing it. */
-const BOARD_AT = toWorld(BOARD, 0, BOARD.d / 2), BOARD_FROM = toWorld(BOARD, 0, BOARD.d / 2 + 1);
-const DAY_MS = 86_400_000;
-
-/** Up to the duty board and E: its panel is open. */
-function openBoard(r: Rig): DutyBoardView {
-  expect(r.useAt(BOARD_AT, BOARD_FROM)).toEqual({ kind: 'board' });
-  expect(r.ui.missionBoard.isOpen).toBe(true);
-  return r.ui.missionBoard.view as DutyBoardView;
-}
-
 /** The 21:00 build of `day` come by the clock: from 20:59, frames until 21:01 (or an ending). */
 function throughNine(r: Rig, day: number): void {
   r.to(tpAt(day, '20:59'));
@@ -43,17 +30,6 @@ function throughNine(r: Rig, day: number): void {
 
 /** The 21:00 build of `day` printed its notes (a held build prints none). */
 const built = (r: Rig, day: number): boolean => r.game.betaLog.dev.notes.some((n) => n.day === day && n.build === 1);
-
-/**
- * The afternoon out in the maze (so the day is not one spent in the base: no Shelved), then back in the base for
- * thirty-odd still seconds at dusk facing west: a sunset watched (+2 Humanity, once a day).
- */
-function watchSunset(r: Rig, day: number): void {
-  r.atCell(r.game.world.vaults[0]!.cell);
-  r.to(tpAt(day, '18:30'));
-  r.at(ROOM_WAKE.x, ROOM_WAKE.z + 3, WEST);
-  r.run(320);
-}
 
 describe('No Response (`idle`, §12.5): after waking, touch nothing for 2 real minutes', () => {
   test('woken on day 1 and left alone: two minutes on, No Response; its black, then Back to day 1', () => {
@@ -185,6 +161,8 @@ describe('Disconnected (`dc`, §12.5): the game closed during a build\'s 10 s; t
     expect(r.game.loadWindow.active).toBe(false);
   });
 });
+
+const DAY_MS = 86_400_000;
 
 describe('A Week Late (`late`, §12.8): the real date jumped 7+ days between two plays', () => {
   /** A run put away at `then` (the time played main.ts writes at pagehide), and its Continue `days` later. */

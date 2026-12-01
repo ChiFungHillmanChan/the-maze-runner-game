@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import { fakes, rig, type Rig } from './gameRig';
+import { atTodo, below, daysTo, goDown } from './flows';
 import { anchorOf, cellCenter } from '../../src/core/grid';
 import { tpAt } from '../../src/core/hours';
-import { AXE_SPOT } from '../../src/story/beats/lift';
-import { isBelow, upSpot } from '../../src/story/burrow';
+import { upSpot } from '../../src/story/burrow';
 import { BOTTOM, CONSOLE_SPOT, TERMINAL_SPOT, bedsOf } from '../../src/story/cutBeds';
 import { endingTitle } from '../../src/story/endings';
-import { CHAIN_AT, LIFT, LIFT_SPOT } from '../../src/story/lift';
 import { worldSpots } from '../../src/story/worldSpots';
 
 // The Down endings (beta spec §12.2), each reached in the real run from the conditions its trigger reads, and each
@@ -22,42 +21,6 @@ afterEach(() => {
   for (const r of live) r.dispose();
   live = [];
 });
-
-const use = (r: Rig): string | null => (r.ui.use as { use?: string } | null)?.use ?? null;
-const below = (r: Rig): boolean => isBelow(r.game.player.x, r.game.player.z);
-
-/** Each day to `day`'s morning, its afternoon out in the maze to `hhmm` (no day spent in the base: no Shelved). */
-function daysTo(r: Rig, day: number, hhmm: string): void {
-  for (let d = r.game.clock.day; d <= day; d++) {
-    if (d > r.game.clock.day) r.sleepTo(d);
-    r.atCell(r.game.world.vaults[1]!.cell);
-    r.to(tpAt(d, d === day ? hhmm : '20:30'));
-  }
-}
-
-/**
- * Down to `_cut/` the way §8.2 has it: Bram's axe from its block, five strikes at the chain, into the car and its
- * button; the ride (its cut and scene) to the bottom.
- */
-function goDown(r: Rig): void {
-  const g = r.game;
-  // The car runs on play's seconds, not the clock's: a trip under way when the hours were jumped is still under way.
-  r.atCell(r.game.world.vaults[1]!.cell);
-  r.until(() => g.lift.run.motion.at === 'top' && g.lift.run.motion.queue.length === 0, 3000);
-  expect(g.lift.run.motion.at).toBe('top');
-  if (!g.story.lift.axes.includes('bram')) expect(r.useAt(AXE_SPOT, { x: AXE_SPOT.x, z: AXE_SPOT.z + 1 })).toMatchObject({ use: 'axeTake' });
-  for (let i = 0; i < LIFT.strikes && g.story.lift.chain !== 'none'; i++) {
-    expect(r.useAt(CHAIN_AT, { x: CHAIN_AT.x, z: CHAIN_AT.z + 1 })).toMatchObject({ use: 'chainCut' });
-  }
-  expect(g.story.lift.chain).toBe('none');
-  r.at(LIFT_SPOT.x, LIFT_SPOT.z, 0);
-  expect(r.use()).toMatchObject({ use: 'liftDown' });
-  r.until(() => r.ui.blackout.active || below(r), 200);
-  r.passBlack();
-  r.until(() => below(r) && g.cutscene.playingId === null, 600);
-  r.passBlack();
-  expect(below(r)).toBe(true);
-}
 
 /** At `spot` below (facing its machine), E: what was offered. */
 const useBelow = (r: Rig, spot: { x: number; z: number; yaw: number }): string | null => {
@@ -108,8 +71,7 @@ describe('Write Yourself (`write`, §12.2): all six pages, and the terminal', ()
     expect(r.use()).toMatchObject({ use: 'climbUp' });
     r.run(5);
     expect(below(r)).toBe(false);
-    const todo = worldSpots(r.game.world).todo, mid = cellCenter(todo.cell), d = Math.hypot(mid.x - todo.at.x, mid.z - todo.at.z);
-    expect(r.useAt(todo.at, { x: todo.at.x + ((mid.x - todo.at.x) / d) * 0.8, z: todo.at.z + ((mid.z - todo.at.z) / d) * 0.8 })).toMatchObject({ use: 'writeOut' });
+    expect(atTodo(r)).toMatchObject({ use: 'writeOut' });
     r.run(3);
     expect(r.ids).toEqual(['write']);
     expect(r.black()).toBe(endingTitle('write'));
@@ -221,4 +183,3 @@ describe('Recycle Bin (`bin`, §12.2): in `_cut/` at 21:00 on night 7', () => {
   });
 });
 
-void use;
