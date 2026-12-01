@@ -591,6 +591,8 @@ function rig(over: {
   armMusic?: () => boolean; reload?: DeathReload; first?: boolean; book?: EndingsBook; hooks?: Partial<GameOptions['hooks']>; body?: PlayerBody; settings?: Settings;
   /** The session's day-1 wait and a New Game's opening black (beta stage 01); a rig has neither unless asked. */
   testStart?: boolean; opening?: string;
+  /** What a Continue opens on (beta stage 10, game/buildGuard): the broken maze or a week late. */
+  broken?: 'dc' | 'late';
 } = {}) {
   const kv = over.kv ?? memoryKv();
   /** What the session heard: the save each death handed it to reload. */
@@ -636,7 +638,7 @@ function rig(over: {
   const audio = over.audio ?? new Proxy({}, { get: () => () => {} });
   const opts = {
     uiRoot: {}, renderer, audio, seed: 5, slot: 3, kv, save: over.save ?? null, reload: over.reload ?? null, body: over.body,
-    testStart: over.testStart, opening: over.opening, settings: over.settings ?? SETTINGS, touch: false, graphics, characters: over.characters ?? new Promise(() => {}),
+    testStart: over.testStart, opening: over.opening, broken: over.broken ?? null, settings: over.settings ?? SETTINGS, touch: false, graphics, characters: over.characters ?? new Promise(() => {}),
     music: over.music ?? { update() {}, stop() {} }, armMusic: over.armMusic ?? (() => true),
     hooks: {
       menuOpen: () => false, onPause() {},
@@ -919,8 +921,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the story, the cast, the delete tool (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck
-    expect(own).toHaveLength(15);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck
+    expect(own).toHaveLength(16);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -6203,5 +6205,31 @@ describe('the delete tool wired in (beta stage 10)', () => {
     r.input.next = { tool: true };
     r.tick();
     expect(g.tool.raised).toBe(false);
+  });
+});
+
+describe('a broken Continue wired in (beta stage 10)', () => {
+  test("Disconnected: the clock stands still, the maze is broken, and the window's end is the ending (a rollback)", () => {
+    const r = rig({ save: startSave(5), broken: 'dc', book: seen('dc') }), g = r.game;
+    expect(g.systems.indexOf(g.loadWindow)).toBe(g.systems.indexOf(g.tool) + 1);
+    r.tick(0);
+    const t = g.clock.t;
+    for (let i = 0; i < 30; i++) r.tick(100);
+    expect([g.loadWindow.active, g.loadWindow.broken, g.clock.t]).toEqual([true, true, t]);
+    (g.loadWindow as unknown as { left: number }).left = 0.01;
+    r.tick(100);
+    expect(r.endings.map((e) => e.id)).toEqual(['dc']);
+    expect(g.loadWindow.active).toBe(false);
+  });
+
+  test('A Week Late: the seven slips on the board; the run as saved has no window and its clock runs', () => {
+    const late = rig({ save: startSave(5), broken: 'late' });
+    expect(late.game.cast.pinned.map((s) => s.header).at(-1)).toBe('Patch 0.7.7');
+    expect(late.game.loadWindow.broken).toBe(false);
+    const r = rig({ save: startSave(5) }), g = r.game;
+    r.tick(0);
+    const t = g.clock.t;
+    for (let i = 0; i < 10; i++) r.tick(100);
+    expect([g.loadWindow.active, g.clock.t > t, g.cast.pinned]).toEqual([false, true, []]);
   });
 });

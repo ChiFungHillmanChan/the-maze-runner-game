@@ -62,8 +62,10 @@ const KEYS = {
   slot: `shiftwall.save.v2.slot${SLOT}`, marks: `shiftwall.marks.v2.slot${SLOT}`,
   // What survives a Reinstall besides the book (src/core/keep KEEP_KEYS): cleared with the book by every fresh load.
   names: 'shiftwall.names.v1', room: 'shiftwall.room.v1', test: 'shiftwall.test.v1', played: 'shiftwall.played.v1',
+  // A build under way when the page went (src/game/buildGuard BUILDING_KEY): a Continue of that run opens broken.
+  building: 'shiftwall.building.v1',
 };
-const KEPT_CLEAR = { [KEYS.names]: null, [KEYS.room]: null, [KEYS.test]: null, [KEYS.played]: null };
+const KEPT_CLEAR = { [KEYS.names]: null, [KEYS.room]: null, [KEYS.test]: null, [KEYS.played]: null, [KEYS.building]: null };
 
 function usage(problem) {
   console.error(`smoke: ${problem}\n${USAGE}`);

@@ -30,6 +30,7 @@ import { guardContext } from './render/gfx/contextGuard';
 import { GraphicsController } from './render/gfx/controller';
 import { crashNotice } from './render/gfx/copy';
 import { lastStartLabel, markStarted } from './render/gfx/crashGuard';
+import { brokenStart, type Broken } from './game/buildGuard';
 import { warmEnv } from './render/gfx/envLight';
 import { denyFloatTargets, floatTargets } from './render/gfx/finish';
 import { PAINT_NAMES } from './render/gfx/painters';
@@ -489,12 +490,14 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   slot = runSlot;
   // A New Game is a new test (core/keep beginTest: "the test number counts runs"); a Continue or a reload is the same one.
   if (save === null && reload === null) saveTest(kv, beginTest(loadTest(kv)));
+  // Beta stage 10: a Continue closed mid-build (Disconnected), or a week since the last play (A Week Late), read first.
+  const broken = brokenStart(kv, runSlot, seed, save !== null && reload === null, Date.now());
   savePlayed(kv, Date.now()); // the last time played (the egg, A Week Late, reads the gap)
   // The start is marked before the run builds its scene, and cleared once it is built and START_OK_MS have passed: a
   // mark still there on the next load means it crashed or hung. A build that throws is that crash, now (R22m).
   flow.runBuilding();
   try {
-    buildRun(runSlot, seed, save, reload, body);
+    buildRun(runSlot, seed, save, reload, body, broken);
   } catch (e) {
     startFailed(e);
     return;
@@ -518,10 +521,10 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
 }
 
 /** Builds the run startRun describes, as `game`, with graphics applied to it; throws as its build does. */
-function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null, body?: PlayerBody): void {
+function buildRun(runSlot: number, seed: number, save: SaveData | null, reload: DeathReload | null, body?: PlayerBody, broken: Broken | null = null): void {
   book.refresh(); // once a run, from storage: in play the book is read from memory, every step (GM-4)
   game = new Game({
-    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, body, test: loadTest(kv).n, kv, settings,
+    uiRoot: ui, renderer, audio, seed, save, slot: runSlot, reload, body, test: loadTest(kv).n, kv, settings, broken,
     // A New Game opens on black: `Test #{n} started.` (S2 open.black); every run's day 1 waits for the first input.
     opening: save === null && reload === null ? spoken(S2['open.black'], loadTest(kv).n) : null, testStart: true, touch: touchOn(), graphics, characters, music, armMusic,
     hooks: {

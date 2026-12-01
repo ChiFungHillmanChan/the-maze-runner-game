@@ -26,3 +26,15 @@ export const TOOL_UI = Object.freeze({
   /** S18 deleted.name: one of these for each letter of a deleted name. */
   blank: '□',
 } as const);
+
+/**
+ * S5.2 late.board: A Week Late's seven slips on the duty board's Patch notes tab, `Patch 0.7.1` … `Patch 0.7.7`, the
+ * last with the line the script gives it (two spaces after REMOVED, as every patch line has). The six before it are
+ * headers only: the script gives them no lines.
+ */
+export const LATE_SLIPS: readonly { header: string; lines: { text: string; mine: boolean }[] }[] = Object.freeze(
+  [1, 2, 3, 4, 5, 6, 7].map((n) => ({
+    header: `Patch 0.7.${n}`,
+    lines: n === 7 ? [{ text: 'REMOVED  Test bot (unresponsive 7 days).', mine: false }] : [],
+  })),
+);

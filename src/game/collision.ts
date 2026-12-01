@@ -124,15 +124,17 @@ interface Mover {
   maxX: number;
   minZ: number;
   maxZ: number;
+  /** A piece a broken build leaves passable (beta stage 10, Disconnected): a shift wall, the core door, a lock. */
+  breaks: boolean;
   boxFor(p: PosesAt): WallBox | null;
 }
 
-function mover(extent: WallBox[], boxFor: (p: PosesAt) => WallBox | null): Mover {
+function mover(extent: WallBox[], boxFor: (p: PosesAt) => WallBox | null, breaks = false): Mover {
   const g = CONFIG.CELL;
   return {
     minX: Math.min(...extent.map((b) => b.minX)) - g, maxX: Math.max(...extent.map((b) => b.maxX)) + g,
     minZ: Math.min(...extent.map((b) => b.minZ)) - g, maxZ: Math.max(...extent.map((b) => b.maxZ)) + g,
-    boxFor,
+    breaks, boxFor,
   };
 }
 
@@ -153,7 +155,7 @@ function buildMovers(world: Layout): Mover[] {
     out.push(mover(sw.edges.map(edgeBox), (p) => {
       const c = shiftWallCenter(sw, p.shiftPose(sw.id));
       return boxAt(c.x, c.z, line, WALL_LENGTH, true);
-    }));
+    }, true));
   }
   for (const d of DIRS) {
     const e = world.base.gateEdges[d];
@@ -166,10 +168,10 @@ function buildMovers(world: Layout): Mover[] {
     out.push(mover([door], (p) => (p.doorPose(i) > DOOR_BLOCKS_ABOVE ? door : null)));
   });
   const core: WallBox = { ...edgeBox(world.base.sealed.door), moving: true };
-  out.push(mover([core], (p) => (p.corePose > DOOR_BLOCKS_ABOVE ? core : null)));
+  out.push(mover([core], (p) => (p.corePose > DOOR_BLOCKS_ABOVE ? core : null), true));
   for (const { edge } of world.passages) {
     const lock: WallBox = { ...edgeBox(edge), moving: true };
-    out.push(mover([lock], (p) => (p.lockPose(edge) > DOOR_BLOCKS_ABOVE ? lock : null)));
+    out.push(mover([lock], (p) => (p.lockPose(edge) > DOOR_BLOCKS_ABOVE ? lock : null), true));
   }
   return out;
 }
@@ -250,9 +252,11 @@ const PROP_NEAR = CONFIG.CELL;
  * bucketed by cell), plus the moving pieces at their poses. Only props and movers listed in the cell of (x, z) are
  * checked, and the poses are worked out once per source. `corePose` is the core door's (coreDoorPoseAt): 1 while the
  * run has it shut. It is required, never a default (I3). `held` is RunWalls.gatesHeld: the gates stand open all night, so
- * their leaves have no box (a ruled exception to I3, as the story is the only thing that holds them).
+ * their leaves have no box (a ruled exception to I3, as the story is the only thing that holds them). `broken` is a
+ * build stuck mid-way (beta stage 10, Disconnected's two minutes: game/loadWindow): the shift walls, the core door and
+ * the locks have no box, so they walk through; the gates and the vault doors stand as ever.
  */
-export function liveBoxSource(world: World, tp: TimePoint, corePose: number, held = false): BoxSource {
+export function liveBoxSource(world: World, tp: TimePoint, corePose: number, held = false, broken = false): BoxSource {
   let parts = liveParts.get(world);
   if (!parts) {
     const props = byCell(propBoxes(world), PROP_NEAR);
@@ -266,7 +270,7 @@ export function liveBoxSource(world: World, tp: TimePoint, corePose: number, hel
     const cell = cellIdx(clampCell(gridIndex(x)), clampCell(gridIndex(z)));
     for (const b of props[cell] ?? NONE) if (x >= b.minX - g && x <= b.maxX + g && z >= b.minZ - g && z <= b.maxZ + g) out.push(b);
     for (const m of movers[cell] ?? NONE) {
-      if (x < m.minX || x > m.maxX || z < m.minZ || z > m.maxZ) continue;
+      if ((broken && m.breaks) || x < m.minX || x > m.maxX || z < m.minZ || z > m.maxZ) continue;
       const b = m.boxFor(poses);
       if (b) out.push(b);
     }
