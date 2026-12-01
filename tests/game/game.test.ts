@@ -2822,7 +2822,7 @@ describe('third person', () => {
       const into = seen.findIndex((s) => s.id === 'arrival');
       expect(into, `${hz} Hz`).toBeGreaterThan(0);
       // The seam: the trailer's last half second, every frame between, and the arrival's first 2.4 s, where you stand in the car.
-      const seam = seen.slice(Math.max(0, seen.findLastIndex((s) => s.id === 'trailer') - hz / 2));
+      const seam = seen.slice(Math.max(0, into - 1 - hz / 2)); // the trailer runs up to the hand-back before `into`
       expect(seam.length, `${hz} Hz`).toBeGreaterThan(2.4 * hz);
       for (const [i, s] of seam.entries()) if (s.shown) expect(s.w, `${hz} Hz, seam frame ${i} (${s.id} ${s.t.toFixed(3)})`).toEqual({ idle: 1, walk: 0, jog: 0 });
       expect(seam.filter((s) => s.shown).length, `${hz} Hz`).toBeGreaterThan(2 * hz);
