@@ -60,7 +60,7 @@ Some players don't like first person. Third person lets them see themselves: "ju
       - **`arrival`:** the chase camera follows behind you as you step out.
       - Your legs keep pace with how fast the track moves you (goal 4) *(revised R18)*.
     - **A New Game's start:** each frame is black, as the trailer's own opening fade draws it, from the run's first frame until the trailer starts, in both views. Nothing opens under that black. *(my call, R15, R17)*
-    - **Back to back:** when a scene ends and another is due at once (one already waiting, or one the story cues as the first ends, as the arrival after the trailer), each frame until it starts is that same black, in both views. A lone scene hands back as above. *(my call, R25)*
+    - **Back to back:** when a scene ends and another is due at once (one already waiting, or one the story cues as the first ends, as the arrival after the trailer), each frame until it starts is that same black, in both views. A pause on the frames between (an Esc skip's lost pointer lock) keeps the black under the pause menu; if no scene comes after all, the first step of play ends it. A lone scene hands back as above. *(my call, R25; re-review B)*
     - **The HUD:** while a scene films, the play HUD is hidden in both views: the crosshair, the compass, the top stacks, the prompts, the bottom stack and the toast. A say line in play keeps it. *(my call, R24)*
     - **First person:** scenes stay exactly as today.
 

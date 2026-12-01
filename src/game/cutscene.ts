@@ -176,8 +176,10 @@ export class CutscenePlayer implements RunSystem {
   private veilUp = false;
   /**
    * A scene ended with another due at once (R25): one already waiting, or one the story cues as it ends (host.handsOn).
-   * Until that one starts, each frame is drawn black, as the opening's (R15). `endFrame` is the end's own frame, before
-   * the story's step has cued it; after it the black holds only while a scene waits.
+   * Until that one starts, each frame is drawn black, as the opening's (R15). `endFrame` holds from the end until the
+   * next step of play (startNext), which is where the story cues it: frames drawn before that step (the end's own, and
+   * any paused after it, as an Esc skip's lost pointer lock pauses) keep the black; after it the black holds only while
+   * a scene waits (B).
    */
   private bridging = false;
   private endFrame = false;
@@ -259,6 +261,7 @@ export class CutscenePlayer implements RunSystem {
    * Not RunSystem.step, which runs before the Husks.
    */
   startNext(): void {
+    this.endFrame = false; // a step of play since the end: the story has had its say (R25, B)
     const head = this.queue.head;
     if (this.playing || head === null || (sceneFor(head.id).third !== undefined && this.host.waitBody?.() === true)) return;
     const next = this.queue.next(sceneMayStart(this.host.gate()));
@@ -314,7 +317,6 @@ export class CutscenePlayer implements RunSystem {
       // between two scenes back to back, the same black (R25): the play view never shows between them.
       if (this.veiled) this.veiled = this.host.opening?.() === true;
       if (this.bridging && !this.endFrame && this.queue.size === 0) this.bridging = false; // none came: a lone scene after all
-      this.endFrame = false;
       const black = this.veiled || this.bridging;
       if (black || live) {
         this.host.overlay.show({ letterbox: 0, line: null, fade: black ? 1 : 0, flash: 0, card: null, skip: 0, live: live ?? null, filming: false });

@@ -3108,6 +3108,43 @@ describe('third person', () => {
     expect(g.cutscene.filming()).toBe(false);
   });
 
+  test('an Esc skip of the trailer, its lost pointer lock pausing the frames after it ends, keeps the black under the pause until the arrival starts, in both views (R25, B)', { timeout: 20_000 }, async () => {
+    fakes.story.make = fakes.story.real; // the story as in real play: the arrival is cued on the step after the trailer ends
+    for (const view of ['first', 'third'] as const) {
+      const { r, g } = await thirdRun({ view });
+      let up: { fade: number; filming: boolean } | null = null;
+      const host = g as unknown as { showScene(f: { fade: number; filming: boolean }): void; hideScene(): void; handBackFade(l: number): void };
+      vi.spyOn(host, 'showScene').mockImplementation((f) => void (up = f));
+      vi.spyOn(host, 'hideScene').mockImplementation(() => void (up = null));
+      vi.spyOn(host, 'handBackFade').mockImplementation(() => {});
+      const seen: string[] = [];
+      Object.assign(g.view, { draw: () => void seen.push(up === null ? 'play' : up.filming ? `${g.cutscene.playingId}` : up.fade === 1 ? 'black' : 'say') });
+      r.control.pause = 'focus';
+      r.tick(0);
+      r.tick();
+      r.control.pause = null;
+      for (let n = 0; n < 600 && g.cutscene.playingId !== 'trailer'; n++) r.tick();
+      expect(g.cutscene.playingId, view).toBe('trailer');
+      for (let i = 0; i < 60; i++) r.tick(); // a second in
+      // Esc held to skip it: it ends on this frame, drawn black.
+      let held = 0;
+      while (g.cutscene.playingId === 'trailer' && held < 120) {
+        r.input.next = { skipHeld: true };
+        r.tick();
+        held++;
+      }
+      expect([g.cutscene.playingId, g.cutscene.lastSkipped], view).toEqual([null, true]);
+      const end = seen.length - 1;
+      // The pointer lock lost to that Esc: the next frames are paused, so no step of play cues the arrival.
+      r.control.pause = 'focus';
+      for (let i = 0; i < 10; i++) r.tick();
+      r.control.pause = null;
+      r.tick(); // the click back in: the step cues the arrival, and it starts
+      expect(seen.slice(end), view).toEqual([...Array(11).fill('black'), 'arrival']);
+      g.stop();
+    }
+  });
+
   test('the trailer films its own third camera as it is, with you shown on the car floor', async () => {
     const { r, g, cams, hands } = await openRun();
     r.tick(0);
