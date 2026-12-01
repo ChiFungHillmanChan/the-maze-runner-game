@@ -24,6 +24,7 @@ import { EMPTY_TAB, type MissionCard, type MissionsTabView } from '../story/miss
 import { S14 } from '../story/script/s14';
 import { S18V } from '../story/script/s18v';
 import { BookPager } from './bookPager';
+import type { BookPage } from '../story/endingsBook';
 import type { HuskOwner } from '../people/husks';
 import { markableIds, missionsHtml, overheardHtml } from './missionsTab';
 import { peopleCards, type PeopleRow } from './peopleTab';
@@ -750,6 +751,12 @@ export class Journal {
     const pane = this.panes.log;
     pane.innerHTML = logHtml((this.logDrawn = this.logRows));
     pane.scrollTop = pane.scrollHeight;
+  }
+
+  /** Turns the Endings tab's book to page `p` (beta stage 13: the UI gallery's book pages). */
+  showBookPage(p: BookPage): void {
+    this.drawEndings();
+    this.bookPager.goTo(p);
   }
 
   /** The Endings tab: the book, page by page (ui/bookPager), written only when the page or the book changes. */
