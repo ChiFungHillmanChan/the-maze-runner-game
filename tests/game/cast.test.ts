@@ -26,12 +26,14 @@ function stand(tp: TimePoint = { day: 1, phase: 'day', t: 100 }) {
   const world = { vaults: [], base: { sealed: { x0: 0, y0: 0, x1: 0, y1: 0 } } } as unknown as CastHost['world'];
   const faceless = vi.fn();
   const said: [string, string][] = [];
+  const learned: string[] = [];
   const cast = new CastSystem({
     people, sim, registry, timePoint: () => clock.tp, log, world, husks: () => [], idles: () => 0, reachEnding, faceless, say: (id, text) => void said.push([id, text]),
+    learn: (source) => void learned.push(source),
   });
   const changed = vi.fn();
   cast.onChange = changed;
-  return { people, sim, registry, cast, clock, changed, dev, reachEnding, faceless, said };
+  return { people, sim, registry, cast, clock, changed, dev, reachEnding, faceless, said, learned };
 }
 
 const NIGHT = PHASE_START.night;
@@ -212,6 +214,17 @@ describe("the cast in talks (task 6)", () => {
     clock.tp = { day: 1, phase: 'dusk', t: 5 };
     cast.talk.silent('sol');
     expect(interactionsOn(dev, 'sol', 1)).toBe(1);
+  });
+
+  test("Dace's tape: asked, his answer, and Wren's name learned (§8.5 wren.tape; beta 15a)", () => {
+    const { cast, learned } = stand({ day: 2, phase: 'day', t: 30 });
+    const v = cast.talk.opening('dace', { ...VIEW, npc: 'dace' });
+    const at = v.replies.findIndex((r) => r.text === 'The tape?');
+    expect(at).toBe(2);
+    const answer = cast.talk.pick('dace', v, at)!;
+    expect(answer.lines).toEqual(['Found it in the maze. Someone whispering. Take it, it scares me.']);
+    expect(learned).toEqual(['wren.tape']);
+    expect(cast.talk.pick('dace', answer, 0)).toBeNull();
   });
 
   test('the unnamed: named "Unnamed", "(unwritten)" whatever their script, and drawn faceless', () => {

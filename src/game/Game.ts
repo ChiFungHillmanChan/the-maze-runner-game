@@ -847,6 +847,7 @@ export class Game {
         faceless: (ids) => this.peopleSystem.setFaceless(ids),
         nextNight: () => this.runnerSystem.knowledge(this.clock.timePoint()).board.next,
         say: (id, text) => this.voice.sayCue(id, text), // beta 15a: S8.2's replies, spoken
+        learn: (source) => void this.husks.learn(source), // beta 15a: Tamsin's and Dace's names (§8.5)
       });
       this.peopleSystem.beta = this.cast.talk; // the cast's lines, names and "Don't move tonight." in talks
       this.systems.push(this.cast);

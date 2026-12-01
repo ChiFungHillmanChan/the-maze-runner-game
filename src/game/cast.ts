@@ -13,10 +13,11 @@ import type { MessageId } from '../story/script/s8';
 import { n6Flag, pickedChoice, type NightSixChoice } from '../story/nightSix';
 import { rescuedFlag } from '../people/husks';
 import { cameFlag } from '../people/lives';
+import type { NameSource } from '../story/huskNames';
 import { CUT_DAY, dutyBoardView, type DutyBoardView, type NoteSlip } from '../story/dutyBoard';
 import { hasFlag, setFlag } from '../people/state';
 import {
-  decorateOpening, isEndPick, isStrikePick, leadLine, strikeFlag, strikeOffered, strikeView, unnamedTalk, zonesTonight,
+  decorateOpening, isEndPick, isNamePick, isStrikePick, leadLine, nameOption, nameView, strikeFlag, strikeOffered, strikeView, unnamedTalk, zonesTonight,
 } from '../story/castLines';
 import type { TalkBeta } from './people';
 import type { PatchRegistry } from '../story/patches';
@@ -47,6 +48,8 @@ export interface CastHost extends Omit<TodoHost, 'roster' | 'absent' | 'log'> {
   nextNight?(): { night: number; zones: readonly number[] } | null;
   /** A line the dev says (DevVoice.sayCue): the reply to a message as it is up (S8.2, "also spoken"; beta 15a). */
   say?(id: string, text: string): void;
+  /** A Husk's name learned (HuskSystem.learn): a talk's name option (§8.5 fen.tamsin, wren.tape; beta 15a). */
+  learn?(source: NameSource): void;
 }
 
 /**
@@ -105,10 +108,17 @@ export class CastSystem implements RunSystem {
         id, day: tp.day, ct: ctOf(tp), phase: tp.phase, trust, dev: h.log.dev, roster: this.roster, flags: st.story.flags,
         idles: h.idles(), zone: zonesTonight(h.nextNight?.() ?? null, tp.day),
       });
-      return decorateOpening(view, lead, strikeOffered(id, trust, tp.phase, st.story.flags, tp.day));
+      const name = nameOption(id, st.story.flags, h.log.dev);
+      return decorateOpening(view, lead, strikeOffered(id, trust, tp.phase, st.story.flags, tp.day), name?.text ?? null);
     },
     pick: (id, view, shown) => {
       if (isEndPick(view, shown)) return null;
+      if (isNamePick(view, shown)) {
+        const name = nameOption(id, this.host.people.story.flags, this.host.log.dev);
+        if (name === null) return null;
+        this.host.learn?.(name.source);
+        return nameView(id, name.answer);
+      }
       if (!isStrikePick(view, shown)) return undefined;
       setFlag(this.host.people, strikeFlag(id), this.host.timePoint().day);
       return strikeView(id);
