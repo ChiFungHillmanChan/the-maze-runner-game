@@ -21,7 +21,7 @@ export class PatchSlip {
 
   constructor(uiRoot: HTMLElement) {
     const doc = uiRoot.ownerDocument;
-    this.root = Object.assign(doc.createElement('div'), { className: 'patch-slip', hidden: true });
+    this.root = Object.assign(doc.createElement('div'), { className: 'patch-slip dev-slip', hidden: true });
     this.head = this.root.appendChild(Object.assign(doc.createElement('div'), { className: 'patch-slip-head' }));
     this.list = this.root.appendChild(Object.assign(doc.createElement('ul'), { className: 'patch-slip-lines' }));
     uiRoot.append(this.root);

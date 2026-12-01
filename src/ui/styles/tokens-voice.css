@@ -21,7 +21,7 @@
 
   /* Layers: the caption and the slip over the HUD and its toast, under a scene's overlay (z 18); the opening's typed
      line over the blackout (z 20), under the menus. */
-  --z-dev: 16;
+  --z-dev: 15; /* beta 15b: over the toast, under the endings' screens (16) and effects (17) */
   --z-dev-system: 21;
 }
 

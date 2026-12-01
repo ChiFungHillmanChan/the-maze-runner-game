@@ -80,7 +80,7 @@ export class EndingFxView {
     this.barFill = bar.fill;
 
     // A slip of board text, its lines as written.
-    this.slipEl = div(doc, 'endfx-slip', true);
+    this.slipEl = div(doc, 'endfx-slip dev-slip', true); // the run's patch slip's paper (17-voice.css .dev-slip)
 
     // Not Responding: black, and the system's message in the middle.
     this.crashEl = div(doc, 'endfx-crash', true);

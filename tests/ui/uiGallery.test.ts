@@ -674,3 +674,17 @@ test('beta 15b: the run screens show the beta HUD: the dev\'s clock, no old miss
   const boardDay = /DAY (\d)/.exec(board.querySelector('.hud-day-text')!.textContent)![1];
   expect(board.querySelector('.mission-board-heading')?.textContent).toMatch(new RegExp(`^Day ${boardDay} `, 'i'));
 });
+
+test("beta 15b: the endings' special screens are shown as the game shows them, in the run's box under a filming scene (its bars where the scene has them)", () => {
+  const at = (id: string): FakeElement => mount(GALLERY_SCREENS.find((s) => s.id === id)!, false);
+  for (const [id, bars] of [['end-release', true], ['end-strike', true], ['end-folder', true], ['end-roster', true], ['end-uninstall', false]] as const) {
+    const root = at(id);
+    const box = root.querySelector('.game-ui');
+    expect(box, id).not.toBeNull();
+    expect(box!.querySelector('.cutscene')?.classList.contains('filming'), id).toBe(true);
+    expect(box!.querySelector('.ending-screens'), id).not.toBeNull();
+    expect(box!.style.getPropertyValue('--cutscene-bar') !== '0px', `${id} bars`).toBe(bars);
+  }
+  // The in-run bar (the last nights' `_cut/` bar) is not a scene's: no overlay.
+  expect(at('end-cutbar').querySelector('.cutscene')).toBeNull();
+});

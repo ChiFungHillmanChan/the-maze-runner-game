@@ -83,7 +83,7 @@ test("the ending card's group bar spans the card (a centred column would give it
 });
 
 test("the endings' screens: Release's title below its slip on a phone, the credits readable, the monitor's light and the void clear of the skip hint", () => {
-  expect(rule('.es-title', COMPACT).inset).toBe('calc(64px + var(--safe-top)) 0 auto 0');
+  expect(rule('.es-title', COMPACT).inset).toBe('calc(max(var(--cutscene-bar, 0px), var(--safe-top)) + 64px) 0 auto 0');
   const tokens = readFileSync(new URL('../../src/ui/styles/tokens-endings-a.css', import.meta.url), 'utf8').split('@media all and (max-height: 500px)');
   const tok = (name: string, compact: boolean): string => new RegExp(`${name}:\\s*([^;]+);`).exec(tokens[compact ? 1 : 0])![1];
   expect(parseFloat(tok('--endfx-credits-size', false))).toBeGreaterThanOrEqual(14);
@@ -129,4 +129,38 @@ test("the console's '……' log reads as a log, not a speck: bigger, spaced", (
 test("the board's line you caused: one unbroken pink underline under the text, as the slip's", () => {
   const m = rule('.duty-slip-line.mine');
   expect([m['text-decoration'], m['text-underline-offset'], m['text-decoration-skip-ink']]).toEqual(['underline 2px var(--c-stamp)', '3px', 'none']);
+});
+
+/** A z token's value, from whichever tokens file defines it. */
+function zOf(name: string): number {
+  const m = new RegExp(`${name}:\\s*(\\d+);`).exec(STYLES);
+  expect(m, name).not.toBeNull();
+  return Number(m![1]);
+}
+
+test("the endings' two layers in a set order: the dev's caption, then the screens put up in the picture, then the effects the picture is seen through, all under the scene's bars, subtitles, card and fade", () => {
+  const order = ['--z-toast', '--z-dev', '--z-ending-screens', '--z-endfx', '--z-cutscene', '--z-handback', '--z-fade', '--z-card'].map(zOf);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  expect(new Set(order).size).toBe(order.length); // no two layers tie (a tie is the DOM's order, not ours)
+  expect(zOf('--z-ending-screens')).toBeGreaterThan(zOf('--z-panel'));
+});
+
+test("the endings' slips have one look, the run's patch slip's: the receipt paper, the dev's ink and face, the perforated top", () => {
+  const paper = rule('.dev-slip');
+  expect(paper.background).toContain('var(--c-dev-paper)');
+  expect([paper.color, paper.font]).toEqual(['var(--c-dev-ink)', '500 var(--dev-slip-size)/1.45 var(--font-dev)']);
+  expect(paper.mask).toContain('radial-gradient');
+  // Each slip keeps only its place and its size: no paper, ink, face, frame or tilt of its own.
+  for (const s of ['.patch-slip', '.endfx-slip', '.es-slip']) {
+    const own = rule(s);
+    for (const k of ['background', 'color', 'font-family', 'border', 'mask', 'box-shadow']) expect(own[k], `${s} ${k}`).toBeUndefined();
+    expect(own.transform ?? '', s).not.toContain('rotate');
+  }
+  expect(css).not.toMatch(/\.endfx-slip::before/); // the old pin
+});
+
+test("the screens near the top stand inside a filming scene's bars (Release's slip and title were under the top bar)", () => {
+  expect(rule('.es-slip').inset).toBe('calc(max(var(--cutscene-bar, 0px), var(--safe-top)) + 18px) auto auto calc(18px + var(--safe-left))');
+  expect(rule('.es-title').inset).toBe('calc(max(var(--cutscene-bar, 0px), var(--safe-top)) + 4vh) 0 auto 0');
+  expect(rule('.es-title', COMPACT).inset).toBe('calc(max(var(--cutscene-bar, 0px), var(--safe-top)) + 64px) 0 auto 0');
 });

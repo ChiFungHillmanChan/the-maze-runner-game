@@ -1,5 +1,7 @@
-/* Beta stage 12: the endings' special screens (ui/endingScreens, §17.10). Under the scene's bars, subtitles and fade
-   (z 17), over the world; they take no input. The dev's layer: mono, cream on near-black. */
+/* Beta stage 12: the endings' special screens (ui/endingScreens, §17.10). Over the world and the dev's caption, under
+   the endings' effects (25-endings-a.css: they are put up in the picture, the effects are how it is seen) and the
+   scene's bars, subtitles and fade (z 16 < 17 < 18; beta 15b). They take no input. The dev's layer: mono, cream on
+   near-black. */
 
 .ending-screens {
   position: absolute;
@@ -33,20 +35,18 @@
   background: var(--c-es-pink);
 }
 
-/* The last patch notes: one slip, top left, as the build's patch slip sits. */
+/* The last patch notes: the dev's slip (17-voice.css .dev-slip, beta 15b: the run's patch slip's look), top left, inside
+   the scene's top bar (--cutscene-bar, which Game.showScene keeps; the bar hid it). */
 .es-slip {
-  inset: calc(18px + var(--safe-top)) auto auto calc(18px + var(--safe-left));
+  inset: calc(max(var(--cutscene-bar, 0px), var(--safe-top)) + 18px) auto auto calc(18px + var(--safe-left));
   max-width: min(560px, calc(100vw - 36px));
-  padding: 12px 16px;
-  border: 1px solid var(--c-es-edge);
-  background: var(--c-es-bg);
   font-size: clamp(13px, 1.8vw, 17px);
   white-space: pre-wrap;
 }
 
-/* Release's title screen: the logo above you. */
+/* Release's title screen: the logo above you, under the scene's top bar (beta 15b: at 9vh the bar cut it). */
 .es-title {
-  inset: calc(9vh + var(--safe-top)) 0 auto 0;
+  inset: calc(max(var(--cutscene-bar, 0px), var(--safe-top)) + 4vh) 0 auto 0;
   text-align: center;
 }
 
@@ -369,7 +369,7 @@
 
   /* Beta 15b: Release's title below the last patch notes' slip (top left), which it overlapped on a phone. */
   .es-title {
-    inset: calc(64px + var(--safe-top)) 0 auto 0;
+    inset: calc(max(var(--cutscene-bar, 0px), var(--safe-top)) + 64px) 0 auto 0;
   }
 
   .editor-box {

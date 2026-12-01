@@ -2,7 +2,7 @@
    The endings' special screens (§17.10), the editor night (§17.12) and night 7's talk card: the dev's layer, mono,
    cream on near-black, missing-texture pink for what the dev made; Strike's error in red. */
 :root {
-  --z-ending-screens: 17;
+  --z-ending-screens: 16; /* beta 15b: under the effects (--z-endfx 17): put up in the picture, seen through them */
   --c-es-bg: rgba(10, 10, 12, 0.94);
   --c-es-edge: rgba(241, 231, 207, 0.22);
   --c-es-text: #f1e7cf;

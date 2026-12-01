@@ -115,7 +115,7 @@ export class EndingScreens {
 
   private make(layer: HTMLElement, id: ScreenId, state: string): Shown & { el: HTMLElement } {
     const doc = layer.ownerDocument, f = this.facts();
-    const el = div(doc, `ending-screen es-${id}`);
+    const el = div(doc, id === 'slip' ? 'ending-screen es-slip dev-slip' : `ending-screen es-${id}`); // the slip: the run's patch slip's paper
     const s: Shown & { el: HTMLElement } = { el, state, t: 0 };
     switch (id) {
       case 'cutbar': {

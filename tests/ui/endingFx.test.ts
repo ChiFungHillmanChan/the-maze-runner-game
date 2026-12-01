@@ -123,6 +123,7 @@ test("the slip shows its lines as written, one to a line; Off the Map's log for 
   view.show(fxScreens({ slip: { state: 'double', at: 0, over: 0 } }, 1, { items: 0 }));
   expect(upNow(at)).toEqual(['endfx-slip']);
   expect(at('endfx-slip').textContent).toBe('REMOVED  Protagonist.\nADDED    Protagonist (v0.2 restored).');
+  expect(at('endfx-slip').className.split(' ')).toContain('dev-slip'); // beta 15b: the run's patch slip's look
   const writes = at('endfx-slip').writes;
   view.show(fxScreens({ slip: { state: 'double', at: 0, over: 0 } }, 2, { items: 0 })); // new arrays, the same lines
   expect(at('endfx-slip').writes).toBe(writes);

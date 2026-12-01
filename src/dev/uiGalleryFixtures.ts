@@ -51,7 +51,7 @@ import { dutyBoardView, type BoardTab } from '../story/dutyBoard';
 import { boardHeading } from '../ui/missionBoard';
 import { DutyBoardPanel } from '../ui/dutyBoard';
 import { huskName } from '../story/huskNames';
-import { CALL_PROMPT, CALL_PROMPT_TOUCH, huskScript } from '../story/script/s10';
+import { CALL_PROMPT, CALL_PROMPT_TOUCH, NAME_LEARNED, huskScript } from '../story/script/s10';
 import { CallRing } from '../ui/callRing';
 import { bedPlate, bedsOf, sleepLine } from '../story/cutBeds';
 import { HUD_AXE } from '../story/script/s18lift';
@@ -135,7 +135,7 @@ export const LONG_NAME = 'Maximilianwright';
 const TOAST_JOIN = ' · ';
 export const TOASTS_JOINED = [
   "You eat with the others. Tomorrow you'll run further before you tire.",
-  'A name, remembered: Ivo',
+  NAME_LEARNED.replace('{name}', 'Ivo'), // a Husk's name learned (huskSystem), in place of the old story's cage toast
   'The vault door is grinding shut.',
 ].join(TOAST_JOIN);
 /** The title's slots: a dusk save, an empty slot, and one that can't be read ("Slot 3 · Can't be read"). */

@@ -37,7 +37,7 @@ test("the dev's layer: JetBrains Mono, cream on near-black, missing-texture pink
   expect(token('tokens-voice.css', '--font-dev')).toBe("'JetBrains Mono', var(--font-mono)");
   expect(token('tokens-voice.css', '--c-dev-pink')).toBe('#ff5cb4');
   expect(rule('.dev-caption').font).toContain('var(--font-dev)');
-  expect(rule('.patch-slip').font).toContain('var(--font-dev)');
+  expect(rule('.dev-slip').font).toContain('var(--font-dev)'); // the patch slip's paper and face, shared by every slip (beta 15b)
   expect(rule('.patch-slip-line.mine .patch-slip-text')['text-decoration']).toContain('var(--c-dev-pink)');
   expect(rule('.hud-build-tick.pink').background).toBe('var(--c-dev-pink)');
 });

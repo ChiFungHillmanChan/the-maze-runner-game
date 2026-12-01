@@ -85,6 +85,7 @@ test("the texts: Strike's error, the folder, the last notes (Release's count fil
   facts.cut = 3;
   s.set('slip', 'ship');
   expect(layer.one('es-slip-line').textContent).toBe('EMPTIED  _cut/ (3 items)');
+  expect(layer.one('es-slip').className.split(' ')).toContain('dev-slip'); // beta 15b: the run's patch slip's look
   s.set('slip', 'all');
   expect(layer.all('es-slip-line').map((e) => e.textContent)).toEqual([ALL_NOTES]); // one slip: the new state replaces it
   s.set('slip', 'clear');
