@@ -95,16 +95,19 @@ export class HuskPlates {
     const w = this.root.clientWidth, h = this.root.clientHeight;
     for (const p of this.plates.values()) p.shown = false;
     if (!hidden && w > 0 && h > 0) {
-      for (const pose of poses) {
-        if (!plateSpot(pose, camera, w, h, walls, this.spot)) continue;
-        const p = this.plateFor(pose.id);
-        p.shown = true;
-        this.write(p, textOf(pose.id));
-        p.el.style.transform = `translate(${this.spot.x.toFixed(1)}px, ${this.spot.y.toFixed(1)}px) translate(-50%, -100%)`;
-        p.el.style.opacity = this.spot.alpha.toFixed(2);
-      }
+      for (const pose of poses) if (plateSpot(pose, camera, w, h, walls, this.spot)) this.place(pose.id, this.spot, textOf(pose.id));
     }
     for (const p of this.plates.values()) if (p.el.hidden === p.shown) p.el.hidden = !p.shown;
+  }
+
+  /** Plate `id` on show at `at` (px on the layer, its foot's middle there) saying `t`: update's own, and the UI gallery's. */
+  place(id: number, at: PlateSpot, t: PlateText): void {
+    const p = this.plateFor(id);
+    p.shown = true;
+    if (p.el.hidden) p.el.hidden = false;
+    this.write(p, t);
+    p.el.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px) translate(-50%, -100%)`;
+    p.el.style.opacity = at.alpha.toFixed(2);
   }
 
   /** The plate's text and look, touched only where they changed. */

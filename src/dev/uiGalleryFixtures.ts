@@ -17,6 +17,7 @@ import { DEATH_CAPTION } from '../game/runFlow';
 import { controlsShown } from '../game/touch';
 import type { PauseReason } from '../game/pause';
 import { boardView, type BoardView } from '../people/board';
+import { plateOf, type HuskOwner } from '../people/husks';
 import type { NpcId } from '../people/cast';
 import { lastDusk, rotaOfDay } from '../people/rota';
 import type { MapStage } from '../people/runnerTypes';
@@ -34,6 +35,10 @@ import { BOOK_IDS } from '../story/ids';
 import { heard, mission } from '../story/ids';
 import { missionBoard, missionsTab } from '../story/missionBoard';
 import { OBJECTIVES } from '../story/missions';
+import { huskName } from '../story/huskNames';
+import { CALL_PROMPT, CALL_PROMPT_TOUCH, huskScript } from '../story/script/s10';
+import { CallRing } from '../ui/callRing';
+import { HuskPlates, type PlateText } from '../ui/huskPlates';
 import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
 import { CutsceneOverlay, letterboxPx, speakerName } from '../ui/cutscene';
 import { DialoguePanel } from '../ui/dialogue';
@@ -600,6 +605,31 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
       for (const g of s.world.code.slice(0, 3)) keys.find((b) => b.dataset.glyph === String(g))?.click();
     },
   },
+  // Beta stage 06: the Husks' plates over three Husks at night, and the call ring held open on one.
+  runScreen('husk-plates', 'night', 'night', 'both', (l, s, d) => {
+    drawRun(l, s, { hud: { story: { objective: OBJECTIVES.kill, meter: null, items: null } } });
+    const plates = new HuskPlates(l.root), w = d.defaultView?.innerWidth ?? 1280, h = d.defaultView?.innerHeight ?? 820;
+    // Juno's Husk saying its old line; Ivo's just called right (the name typed in, its reply under it); Fen's, farther,
+    // flashed pink for a wrong name.
+    const juno = huskScript('juno')!, ivo = huskScript('ivo')!;
+    plates.place(3, { x: w * 0.3, y: h * 0.4, alpha: 1 }, plateText(plateOf(3), juno.old[0]));
+    plates.place(0, { x: w * 0.6, y: h * 0.42, alpha: 1 }, { ...plateText(huskName('ivo'), ivo.reply), named: true });
+    plates.place(6, { x: w * 0.78, y: h * 0.34, alpha: 0.7 }, { ...plateText(plateOf(6), null), flash: true });
+    const ring = new CallRing(l.root);
+    ring.hint(l.touch ? CALL_PROMPT_TOUCH : CALL_PROMPT);
+    ring.showMouth(l.touch);
+  }),
+  runScreen('call-ring', 'night', 'night', 'both', (l, s, d) => {
+    drawRun(l, s, { hud: { story: { objective: OBJECTIVES.kill, meter: null, items: null } } });
+    const w = d.defaultView?.innerWidth ?? 1280, h = d.defaultView?.innerHeight ?? 820;
+    new HuskPlates(l.root).place(1, { x: w * 0.52, y: h * 0.3, alpha: 0.8 }, plateText(plateOf(1), null));
+    // Seven names learned, the oldest at the top; the look has gone down and to the right, to Bram.
+    const learned: HuskOwner[] = ['ivo', 'cass', 'oren', 'juno', 'bram', 'ewan', 'you'];
+    const ring = new CallRing(l.root);
+    ring.show({ names: learned.map(huskName), pick: 3, plate: plateOf(1) });
+    ring.showMouth(l.touch);
+    ring.mouth.classList.add('down'); // the thumb is on it
+  }),
   runScreen('fade-caught', 'night', 'night', 'desktop', (l, s) => {
     drawRun(l, s, { hud: { story: { objective: OBJECTIVES.kill, meter: null, items: null } } });
     new Blackout(l.fade).start(0, noop, DEATH_CAPTION); // black at once with the caption, as a death's reload starts
@@ -628,6 +658,11 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
     }
   }),
 ];
+
+/** A plate's text with no flash, not named, at its usual pace. */
+function plateText(plate: string, line: string | null): PlateText {
+  return { plate, named: false, line, slow: false, flash: false };
+}
 
 /**
  * The lengths Game.showScene keeps on the run's layer beside the overlay: the bar's height, and how far up from the
