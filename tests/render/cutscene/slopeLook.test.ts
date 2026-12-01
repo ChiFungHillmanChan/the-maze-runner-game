@@ -7,7 +7,7 @@ import { spawnHusks } from '../../../src/game/nightFlow';
 import { CAST } from '../../../src/people/cast';
 import { huskHomes } from '../../../src/people/husks';
 import { createBeyond } from '../../../src/render/beyond';
-import { SLOPE_SET, slopeMaterial } from '../../../src/render/cutscene/slopeLook';
+import { SLOPE_SET, slopeKey, slopeMaterial } from '../../../src/render/cutscene/slopeLook';
 import { flatGain, PROJECT_UV_KEY, projectedUv } from '../../../src/render/gfx/projectUv';
 import { sessionSurfaces } from '../../../src/render/gfx/surfaces';
 import { ACT34_SCENES } from '../../../src/story/scenes/act34';
@@ -37,10 +37,14 @@ test('B8: the slope lies outside the grid and every Husk stands on a grid cell a
 
 test('the slope\'s material: meadow, projected from above, faces up as the slope does, its palette kept', () => {
   expect(SLOPE_SET).toBe('meadow'); // short grass without blades (turf, the mockup's soil under its blades, read as mud and flecks)
-  const m = slopeMaterial();
+  const m = slopeMaterial(0xf2d6b8);
   expect(m.map).toBe(sessionSurfaces().set(SLOPE_SET).map);
   expect(m.normalMap).toBe(sessionSurfaces().set(SLOPE_SET).normalMap);
-  expect(m.customProgramCacheKey()).toBe(PROJECT_UV_KEY);
+  // Projected, with the haze its far ground ends in (BG-4): a key of its own, and another for another haze.
+  expect(m.customProgramCacheKey()).toBe(slopeKey(0xf2d6b8));
+  expect(slopeKey(0xf2d6b8)).toBe(`${PROJECT_UV_KEY}:haze:f2d6b8`);
+  expect(slopeMaterial(0x102030).customProgramCacheKey()).toBe(`${PROJECT_UV_KEY}:haze:102030`);
+  expect(slopeMaterial(0xf2d6b8).onBeforeCompile).toBe(m.onBeforeCompile); // one patch a haze, made once
   expect(m.side).toBe(THREE.FrontSide);
   expect(m.vertexColors).toBe(true); // Q5: the slope's own colours stay under the meadow
   expect(m.color.equals(flatGain(SLOPE_SET))).toBe(true);
