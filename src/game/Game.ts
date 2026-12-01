@@ -298,9 +298,14 @@ export class Game {
   private sceneId: SceneId | null = null;
   /**
    * A hand-back blend started into a talk that may follow its scene, turned past sceneTurn from the chase (R33): on the
-   * next frame the talk's framing ends it, or, with no talk open, it is ended there (a cut).
+   * next frame drawn after a step the talk's framing ends it, or, with no talk open, it is ended there (a cut).
    */
   private talkSeam = false;
+  /**
+   * The run's systems stepped (the story among them) since the last frame drawn: only then can a talk cued by a scene's
+   * end have opened, so only then is talkSeam judged (re-review 3: a pause on the seam steps nothing).
+   */
+  private stepped = false;
   /**
    * The camera the last third-person frame was placed at (play or scene), copied field by field (made once): the hand-back
    * blends the chase from a scene's last, and the ease into a scene filmed as written starts from play's last (R29).
@@ -606,6 +611,7 @@ export class Game {
   stop(): void {
     cancelAnimationFrame(this.raf);
     this.raf = 0;
+    FOLIAGE_SEE.uSee.value = 0; // no fade left for what draws next (the graphics test, the title, a bench) (R32, re-review 3)
   }
 
   /** Turns touch mode on or off, mid-run too (RunControl.setTouch). */
@@ -654,7 +660,6 @@ export class Game {
       },
       () => this.view.dispose(),
       () => disposeObjects(...this.pageProps), // taken pages are no longer in the scene
-      () => void (FOLIAGE_SEE.uSee.value = 0), // no fade left for a page after the run (the title's, a bench's) (R32)
     ]);
   }
 
@@ -827,6 +832,7 @@ export class Game {
     }
     if (this.doors.escaping) return;
     for (const s of this.systems) s.step?.(f);
+    this.stepped = true;
     night.sync(tp);
     const event = night.step(dt, input.forward !== 0 || input.strafe !== 0, this.player, boxes);
     // The Husks that rose this frame (once the big shift is done, or after a debug jump) scream from their burrows: the
@@ -1163,9 +1169,13 @@ export class Game {
     const written = shot !== null && !filming && wanted;
     const chase = !shot && wanted;
     if (chase && !this.chaseOn) this.rig.reset(p.yaw); // a switch into third: the chase as new, the body facing your way
-    // The frame after a hand-back into a talk (talkSeam): the talk opened ends the blend (ChaseRig.talk); with none, the
-    // blend toward the chase, a turn, is ended here, a cut (R33).
-    if (this.talkSeam) {
+    // The first frame after a hand-back into a talk (talkSeam) drawn after a step: the talk opened ends the blend
+    // (ChaseRig.talk); with none, the blend toward the chase, a turn, is ended here, a cut (R33). Until a step, as under a
+    // pause landing on the seam, the kept frame holds: the story has had no step in which to open the talk, and a held
+    // view's blend does not move (re-review 3).
+    const stepped = this.stepped;
+    this.stepped = false;
+    if (this.talkSeam && stepped) {
       this.talkSeam = false;
       if (chase && this.peopleSystem.talkSpot === null) this.rig.endBlend();
     }

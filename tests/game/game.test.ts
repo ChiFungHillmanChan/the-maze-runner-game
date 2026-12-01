@@ -3331,7 +3331,11 @@ describe('third person', () => {
       const you = shots.at(-1)!.you!;
       expect(see(), `frame ${i}`).toBeCloseTo(off(trailer.cams.at(-1)!, you.x, you.y + EYE, you.z) + past, 9);
     }
+    // A run stopped from a third-person frame (Settings' "Test again" stops it, and the graphics test draws the same
+    // foliage) leaves no fade behind (re-review 3).
+    expect(see()).toBeGreaterThan(1);
     trailer.g.stop();
+    expect(see()).toBe(0);
     // View first: 0 every frame, whatever was left before.
     const first = await openRun(0.4, { view: 'first' });
     FOLIAGE_SEE.uSee.value = 5;
@@ -3341,7 +3345,7 @@ describe('third person', () => {
       expect(see()).toBe(0);
     }
     first.g.stop();
-    // A run that ends leaves no fade for the page after it.
+    // A run that ends leaves no fade for the page after it (dispose stops it).
     FOLIAGE_SEE.uSee.value = 5;
     first.g.dispose();
     expect(see()).toBe(0);
@@ -3569,6 +3573,91 @@ describe('third person', () => {
         r.tick();
         expect(cams.at(-1), follows).toEqual(closeCam(chase));
       }
+      g.stop();
+    }
+  });
+
+  test('a pause landing on the seam into a talk keeps the kept frame while it holds, and the talk opened on the first step after frames it, with no cut to the chase between: the arrival into Rook\'s talk, the council into Rook\'s; with no talk opened on that step, it cuts then (re-review 3)', { timeout: 60_000 }, async () => {
+    const dist = (a: Cam, b: Cam): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+    /** Ten frames under a focus pause (the pointer lost: an Esc tap, alt-tab, the tab hidden): each the kept frame, no step. */
+    const pausedTen = (r: ReturnType<typeof rig>, g: Game, cams: Cam[], kept: Cam): void => {
+      r.control.pause = 'focus';
+      for (let i = 0; i < 10; i++) {
+        const placed = cams.length;
+        r.tick();
+        expect(cams.length, `paused ${i}`).toBe(placed + 1);
+        expect(cams.at(-1), `paused ${i}`).toEqual(kept);
+        expect(g.peopleSystem.talkSpot, `paused ${i}`).toBeNull();
+      }
+      r.control.pause = null;
+    };
+    // The arrival as in real play, its end handed to Rook's talk (the reviewer's probe).
+    fakes.story.make = fakes.story.real;
+    {
+      const { r, g, cams } = await thirdRun({ view: 'third' });
+      const host = g as unknown as { showScene(): void; hideScene(): void; handBackFade(l: number): void };
+      for (const m of ['showScene', 'hideScene', 'handBackFade'] as const) vi.spyOn(host, m).mockImplementation(() => {}); // the overlay (DOM) aside
+      r.control.pause = 'focus';
+      r.tick(0);
+      r.tick();
+      r.control.pause = null;
+      for (let n = 0; n < 600 && g.cutscene.playingId !== 'trailer'; n++) r.tick();
+      for (let held = 0; g.cutscene.playingId === 'trailer' && held < 120; held++) {
+        r.input.next = { skipHeld: true };
+        r.tick();
+      }
+      for (let n = 0; n < 600 && g.cutscene.playingId !== 'arrival'; n++) r.tick();
+      for (let n = 0; n < 3000 && g.cutscene.playingId === 'arrival'; n++) r.tick();
+      expect([g.cutscene.playingId, g.cutscene.lastSkipped]).toEqual([null, false]);
+      const last = { ...cams.at(-2)! }, kept = { ...cams.at(-1)! };
+      expect(turnOf(last, kept)).toBeLessThan(0.5); // the hand-back's first frame: the last key, all but
+      expect(dist(last, kept)).toBeLessThan(0.05);
+      pausedTen(r, g, cams, kept);
+      r.tick(); // the first step: Rook's talk opens, framed as the arrival's last key framed it
+      expect(g.peopleSystem.talkSpot).not.toBeNull();
+      expect(turnOf(last, cams.at(-1)!)).toBeLessThan(0.01);
+      expect(dist(last, cams.at(-1)!)).toBeLessThan(0.05);
+      g.stop();
+    }
+    // The council, its end handed to Rook's talk by the council's own beat; its last camera is near and 13° off the
+    // chase, so its hand-back blends as ever, and a pause holds that blend still.
+    fakes.story.make = () => (fakes.story.real() as Beat[]).filter((b) => b.id === 'final.council');
+    {
+      const { r, g, cams, eyes } = await openRun(0.4);
+      r.tick(0);
+      r.tick();
+      const shots = filmed(g);
+      g.cutscene.play({ id: 'council', site: { crowd: [] } });
+      playOut(r, g);
+      expect(g.cutscene.lastSkipped).toBe(false);
+      const last = shots.at(-1)!.cam, kept = { ...cams.at(-1)! }, chase = closeCam(chaseOf(g.player.x, g.player.z, g.player.yaw));
+      expect(cams.at(-2)).toEqual(last);
+      expect(dist(last, kept)).toBeLessThan(0.05); // the blend's first frame
+      pausedTen(r, g, cams, kept);
+      const eyed = eyes.mock.calls.length;
+      r.tick(); // the first step: Rook's talk opens
+      expect(g.peopleSystem.talkSpot).not.toBeNull();
+      expect(cams.at(-1)).not.toEqual(chase); // never the chase between
+      expect(eyes.mock.calls.length).toBe(eyed);
+      expect(cams.at(-1)!.lookY).toBe(CONFIG.CHASE.talk.lookUp); // Rook's two-shot
+      g.stop();
+    }
+    // A talk that may follow but is not opened on that first step: the kept frame holds through the pause, then cuts.
+    const yaw = 0.4, EYE = CONFIG.PLAYER.eye;
+    fakes.story.make = () => [{ id: 'seam', step() {}, talksOnEnd: (id: SceneId) => id === 'nameFlash' }];
+    {
+      const { r, g, cams, at } = await openRun(yaw);
+      r.tick(0);
+      r.tick();
+      filmed(g, (f) => ({ ...f, cam: { x: at.x, y: EYE, z: at.z, lookX: at.x - 5 * Math.sin(yaw), lookY: EYE, lookZ: at.z + 5 * Math.cos(yaw), fov: VIEW_FOV } }));
+      g.cutscene.play({ id: 'nameFlash' });
+      playOut(r, g);
+      const last = cams.at(-2)!, kept = { ...cams.at(-1)! }, chase = closeCam(chaseOf(at.x, at.z, yaw));
+      expect(turnOf(last, chaseOf(at.x, at.z, yaw))).toBeGreaterThan(160);
+      expect(kept).not.toEqual(chase);
+      pausedTen(r, g, cams, kept);
+      r.tick(); // the first step, no talk: the cut
+      expect(cams.at(-1)).toEqual(chase);
       g.stop();
     }
   });
