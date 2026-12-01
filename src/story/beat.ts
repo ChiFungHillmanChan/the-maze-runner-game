@@ -13,7 +13,7 @@ import type { PeopleState } from '../people/state';
 import type { EndingsBook } from './book';
 import type { EndingNo } from './endings';
 import type { ShotTarget } from './gun';
-import type { AnchorName, MissionId, SceneId, SceneMotion, StoryPropId, StorySignal, StorySound } from './ids';
+import type { AnchorName, MissionId, PersonCardId, SceneId, SceneMotion, StoryPropId, StorySignal, StorySound } from './ids';
 import type { StorySave } from './state';
 
 // The beat's shapes (Phase 4): what a beat is given, what it can be told, and what it can ask for. Types only. A beat
@@ -215,6 +215,8 @@ export interface StoryTarget {
   z: number;
   label: string;
   mission?: MissionId;
+  /** The person's card the place is for (the haul's, SP-7): pinned, that card's arrow leads here. Never a mission's. */
+  card?: PersonCardId;
   /** What the guide's card says to do there, in place of the mission's objective (Earn your place: who, and what). */
   step?: string;
 }
