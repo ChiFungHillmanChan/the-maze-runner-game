@@ -51,9 +51,9 @@ test('aimAt follows the yaw, and a Husk is as wide as its size', () => {
 });
 
 test('aimLabel names whose Husk it is, or the person', () => {
-  expect(huskOf('cass')).toBe(4);
-  expect(aimLabel(husk(4, 0, 0, 1))).toBe("Cass's Husk");
-  expect(aimLabel(husk(0, 0, 0, 1))).toBe('Your own Husk');
+  expect(huskOf('cass')).toBe(1);
+  expect(aimLabel(husk(1, 0, 0, 1))).toBe("Cass's Husk");
+  expect(aimLabel(husk(9, 0, 0, 1))).toBe('Your own Husk');
   expect(aimLabel(husk(20, 0, 0, 1))).toBe('A Husk');
   expect(aimLabel(person('mara', 0, 0))).toBe('Mara');
   expect(aimLabel(null)).toBe('');

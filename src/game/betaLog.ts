@@ -2,7 +2,7 @@ import type { ClockEvent, TimePoint } from '../core/clock';
 import { worldToCell } from '../core/grid';
 import { isYard } from '../core/sectors';
 import type { Breakable, Breaker } from '../people/breakables';
-import { ownerOf } from '../people/husks';
+import { ownerOf, type HuskOwner } from '../people/husks';
 import { takeContacts, type PeopleState } from '../people/state';
 import { presetRank } from '../render/gfx/auto';
 import type { Preset } from '../render/gfx/settings';
@@ -121,6 +121,9 @@ export class BetaLog implements RunSystem {
 
   // ---- what others call ----
 
+  /** Whose Husk an id is: the ten's by default; the run's Husk system (beta stage 06) gives one that knows NPC_11+. */
+  ownerOfHusk: (id: number) => HuskOwner | null = (id) => ownerOf(id);
+
   /** Writes `kind` at the run's time now (later stages' events too). A subject or place is cut to a log label. */
   logEvent(kind: LogKind, subject?: string, place?: string, n = 1): void {
     this.logAt(this.host.timePoint(), kind, subject, place, n);
@@ -128,12 +131,12 @@ export class BetaLog implements RunSystem {
 
   /** The player was caught: by Husk `husk` (its owner is the subject), or by something else (null: the truck's trap). */
   caught(husk: number | null): void {
-    this.logEvent('caught', husk === null ? 'other' : ownerOf(husk) ?? `husk${husk}`);
+    this.logEvent('caught', husk === null ? 'other' : this.ownerOfHusk(husk) ?? `husk${husk}`);
   }
 
   /** Husk `id` was hit (the fire's swing) or burned (the trap): P6. */
   hurt(id: number, how: 'hit' | 'burn'): void {
-    this.logEvent('hithusk', ownerOf(id) ?? `husk${id}`, how);
+    this.logEvent('hithusk', this.ownerOfHusk(id) ?? `husk${id}`, how);
   }
 
   /** `piece` was broken: a house door is P10's. */

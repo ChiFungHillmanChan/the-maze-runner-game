@@ -42,7 +42,6 @@ import type { PropView, SceneSite, StoryRules } from '../story/beat';
 import { reachedCount, type EndingsBook, type ReachedEnding } from '../story/book';
 import { isBelow } from '../story/burrow';
 import { endingTitle } from '../story/endings';
-import { catchEnding } from '../story/husks';
 import { aimAt, aimRay, GUN_RECOIL } from '../story/gun';
 import { remembers, type BookId, type PinId, type SceneId } from '../story/ids';
 import { catchSite, movieSite } from '../story/movies';
@@ -94,6 +93,7 @@ import {
 import { screamPlan, spotScreams } from './scream';
 import { BEYOND_SHOWN, StorySystem } from './story';
 import { BetaLog } from './betaLog';
+import { HuskSystem } from './huskSystem';
 import type { NamePrompt } from './storyHost';
 import type { RunSystem, StepFrame } from './system';
 import { TestStart, touched } from './testStart';
@@ -325,6 +325,8 @@ export class Game {
   readonly betaLog: BetaLog;
   /** The dev's voice (beta stage 03): the captions, the slips, the dev's moments by the clock. */
   readonly voice: DevVoice;
+  /** The run's Husks (beta stage 06): names learned, calling, catches, the raid. Later stages' hooks: Game.husks.learn and the rest. */
+  readonly husks: HuskSystem;
   /** Everyone in the base, walking their routines (people/sim), drawn as figures (render/people). */
   readonly peopleSystem: PeopleSystem;
   /** The duty board, the fields' work and its tactile tasks, and the beds as they grow (game/duties). */
@@ -545,7 +547,7 @@ export class Game {
       // The Husks' lights are counted once, here: the values' huskLights at the build (Low's 3), fixed for the run. A
       // night's Husks are those whose people have come by then (stage 4: 18, then 19, then 20).
       this.night = new NightFlow(
-        this.world, this.view.scene, veil, this.run, this.opts.graphics.effective().huskLights, (day) => huskIdsOut(this.people, day),
+        this.world, this.view.scene, veil, this.run, this.opts.graphics.effective().huskLights, (day) => huskIdsOut(this.people, day, this.story.husks.extra),
       );
       // The glow's green bodies (spec 7.2): in the scene beside the night's figures from the first compile, hidden until a glow.
       const glowLayer = new HuskGlowLayer(HUSK_POOL);
@@ -616,6 +618,13 @@ export class Game {
       this.systems.push(this.betaLog);
       this.betaLog.registry.set('P19', benchHandler); // beta stage 05: the sunset bench
       this.night.onHurt = (id, how) => this.betaLog.hurt(id, how);
+      this.husks = new HuskSystem({
+        seed: this.seed, kv, story: this.story, people: this.people, night: this.night, player: this.player, timePoint: () => this.clock.timePoint(),
+        notify: (text) => this.ui.notify(text), log: this.betaLog, dev: () => this.betaLog.dev, uiRoot: this.ui.root, touch: () => this.control.touch,
+        smash: (piece) => this.breaks.smash(piece),
+      });
+      this.systems.push(this.husks);
+      this.betaLog.ownerOfHusk = (id) => this.husks.ownerOf(id);
       this.peopleSystem = new PeopleSystem({
         seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
         timePoint: () => this.clock.timePoint(), timeScale: () => this.timeScale, tier: () => this.graphicsTier(), player: this.player,
@@ -719,6 +728,7 @@ export class Game {
           this.cutscene.unsay();
           void this.ui.blackout.start(0, () => {}, CLIMB_UI.oob);
         },
+        learn: (source) => void this.husks.learn(source), // beta stage 06: a Husk's name learned
       }, this.story);
       this.systems.push(this.storySystem);
       // Beta stage 05: the finished walls raised, the spikes and air wall round you while up, the dev's floating notes.
@@ -997,6 +1007,7 @@ export class Game {
     const input = this.input.poll(); // polled while paused too, so nothing queues up for the resume
     this.frameInput = input;
     if (this.opts.settings.invertY) input.lookDY = -input.lookDY;
+    this.husks.steal(input); // beta stage 06: the call ring, open, takes the mouse's travel and the view holds still
     // E or Esc puts the mission board away, as Done and M end the map pen, and takes the mouse back: the board holds the
     // run, so this is heard paused, and the press goes no further. In touch mode Pause does it: it is the one control
     // left up under the board (controlsShown's 'board' set; Use is away), beside its own Close and a tap off the sheet.
@@ -1150,9 +1161,9 @@ export class Game {
     if (night.airEvent === 'in') this.ui.journal.close(); // no journal from inside the vines, as with a hide by hand
     if (event === 'flush') this.ui.journal.close();
     else if (event === 'caught' && !this.exitWon) {
-      // Your own Husk's touch, let come without a sprint, is Stand-In (beta stage 01: catchEnding); every other catch is
-      // a rollback to this morning.
-      const ending = catchEnding(night.catcher, this.player.noisy);
+      // Stand-In for the same Husk's third catch, or your own Husk's touch let come without a sprint (beta stage 06:
+      // HuskSystem.caught tallies it); every other catch is a rollback to this morning.
+      const ending = this.husks.caught(night.catcher, this.player.noisy);
       if (ending) this.reachEnding(ending, this.catchSpot());
       else this.act({ kind: 'catch' });
     }
@@ -1734,6 +1745,7 @@ export class Game {
     // The names over heads, from the camera as just rendered; none while a scene films, a pause holds the game (a talk,
     // a menu) or the journal is open.
     this.ui.nameTags.update(this.peopleSystem.poses, this.view.camera, paused || shot !== null || this.ui.journal.isOpen, this.tagged);
+    this.husks.drawPlates(this.view.camera, paused || shot !== null || this.ui.journal.isOpen); // beta stage 06: the plates and the ring
   }
 
   /**

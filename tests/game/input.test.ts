@@ -407,3 +407,14 @@ describe('the right button (the third-person orbit)', () => {
     expect(orbit()).toBe(false);
   });
 });
+
+describe('Q held: the call ring (beta stage 06)', () => {
+  test('callHeld is set while Q is down and only then; a frame with it up leaves it out', () => {
+    expect(input.poll().callHeld).toBeUndefined();
+    key('keydown', 'KeyQ');
+    expect(input.poll().callHeld).toBe(true);
+    expect(input.poll().callHeld).toBe(true); // held, not a press
+    key('keyup', 'KeyQ');
+    expect(input.poll().callHeld).toBeUndefined();
+  });
+});

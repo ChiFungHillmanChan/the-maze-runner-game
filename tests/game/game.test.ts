@@ -908,8 +908,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the story, the climb's looks (beta stage 05), the glow, the breaks and the truck
-    expect(own).toHaveLength(12);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the story, the climb's looks (beta stage 05), the glow, the breaks and the truck
+    expect(own).toHaveLength(13);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -2836,19 +2836,20 @@ describe('stage 4, Task 8: the twenty Husks, the glow and your own Husk in the r
     expect(r.renderer.compiledWith[0].glow).toBe(true);
   });
 
-  test("a new game's night 3 has 18 Husks: yours and the people who have come", () => {
+  test("a new game's night 3 has the ten Husks, NPC_01 to NPC_10 (beta §7.6)", () => {
     const r = rig(), g = r.game;
     r.tick(0);
     g.clock.jumpTo(night(3, CONFIG.NIGHTS.riseAt + 1));
     r.tick();
-    expect(g.night.husks.map((h) => h.id)).toEqual([...Array.from({ length: 17 }, (_, i) => i), 19]);
+    expect(g.night.husks.map((h) => h.id)).toEqual([...Array(10).keys()]);
   });
 
   /** A run whose next night step is a catch by `catcher`, the player sprinting or not then. */
-  const caughtBy = (catcher: number, noisy: boolean) => {
+  const caughtBy = (catcher: number, noisy: boolean, before: Partial<Record<HuskOwner, number>> = {}) => {
     const r = rig({ book: seen('double') }), g = r.game;
     r.tick(0);
     r.tick();
+    Object.assign(g.story.husks.catches, before);
     vi.spyOn(g.night, 'step').mockImplementationOnce(() => {
       g.night.catcher = catcher;
       g.player.noisy = noisy;
@@ -2859,22 +2860,35 @@ describe('stage 4, Task 8: the twenty Husks, the glow and your own Husk in the r
     return { r, g, caught, day };
   };
 
-  test('your own Husk, let come at a walk, is Stand-In (an interim for the beta\'s third catch): its name on the black, the book once, no catch counted (Review Focus 4)', () => {
-    const { r, g, caught, day } = caughtBy(OWN_HUSK, false);
-    expect(r.ui.blackout.active).toBe(true);
-    expect(r.ui.blackout.caption).toBe(endingTitle('double'));
-    r.ui.blackout.finish();
-    expect(r.endings).toEqual([{ id: 'double', day }]);
-    expect(g.run.caught).toBe(caught);
-  });
+  for (const [what, catcher, noisy, before] of [
+    ['your own Husk, let come at a walk,', OWN_HUSK, false, {}],
+    ["Ivo's Husk's third catch, even at a sprint,", 0, true, { ivo: 2 }],
+  ] as const) {
+    test(`${what} is Stand-In: its name on the black, the book once, no catch counted, Remy's name learned (beta stage 06)`, () => {
+      const { r, g, caught, day } = caughtBy(catcher, noisy, before);
+      expect(r.ui.blackout.active).toBe(true);
+      expect(r.ui.blackout.caption).toBe(endingTitle('double'));
+      r.ui.blackout.finish();
+      expect(r.endings).toEqual([{ id: 'double', day }]);
+      expect(g.run.caught).toBe(caught);
+      expect(g.husks.learned).toContain('remy');
+    });
+  }
 
-  for (const [what, catcher, noisy] of [['your own Husk at a sprint', OWN_HUSK, true], ["Sol's Husk", 13, false]] as const) {
-    test(`${what} is a plain catch: no ending, the rollback's caption, and one catch counted`, () => {
-      const { r, g, caught } = caughtBy(catcher, noisy);
+  for (const [what, catcher, noisy, before] of [
+    ['your own Husk at a sprint', OWN_HUSK, true, {}],
+    ["Ivo's Husk's second catch", 0, false, { ivo: 1 }],
+    ['a Husk no one owns (debug H)', 20, false, {}],
+  ] as const) {
+    test(`${what} is a plain catch: no ending, the rollback's caption, one catch counted, and the Husk's own tally`, () => {
+      const { r, g, caught } = caughtBy(catcher, noisy, before);
       expect(r.ui.blackout.caption).toBe(DEATH_CAPTION);
       r.ui.blackout.finish();
       expect(r.endings).toEqual([]);
       expect(g.run.caught).toBe(caught + 1);
+      const owner = g.husks.ownerOf(catcher);
+      if (owner) expect(g.husks.catchesBy(owner)).toBe(((before as Partial<Record<HuskOwner, number>>)[owner] ?? 0) + 1);
+      else expect(g.story.husks.catches).toEqual({});
     });
   }
 });

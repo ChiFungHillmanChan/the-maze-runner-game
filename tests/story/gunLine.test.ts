@@ -4,7 +4,7 @@ import { DIRS, worldToCell } from '../../src/core/grid';
 import { isYard } from '../../src/core/sectors';
 import { GATE_MOUTHS, YARD_EDGE } from '../../src/core/truck';
 import { createWorld } from '../../src/core/world';
-import { OWN_HUSK } from '../../src/people/husks';
+import { STAND_OWN as OWN_HUSK } from '../../src/story/exitStand';
 import { boxSite } from '../../src/story/box';
 import { standLayout } from '../../src/story/exitStand';
 import type { ShotTarget } from '../../src/story/gun';

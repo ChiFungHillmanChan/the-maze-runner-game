@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import type { ShotTarget } from '../../src/story/gun';
 import { FIRE_HINT, GunHud, gunView } from '../../src/ui/gunHud';
 
-const cass: ShotTarget = { kind: 'husk', id: 4, x: 0, z: -10, size: 1 };
+const cass: ShotTarget = { kind: 'husk', id: 1, x: 0, z: -10, size: 1 }; // NPC_02, Cass's (beta stage 06's owners)
 
 test("gunView: null while the gun is down; else the count, the label, and the hint on a desktop only", () => {
   const gun = { bullets: 20, targets: [cass] };

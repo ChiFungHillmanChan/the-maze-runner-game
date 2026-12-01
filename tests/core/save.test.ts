@@ -902,6 +902,7 @@ describe('the story block and the dusk save (Phase 4, C26)', () => {
     outRow: 2, tube: null, test: 0, idles: 0, opener: null,
     climb: { up: { x: 4, z: -69.5, y: 30, sit: true }, stacks: [{ cell: 9, n: 3 }], carry: 'log', gloves: true },
     climbKept: { stackCap: true, nowallPass: -1, bench: null },
+    husks: { extra: ['pell'], catches: { ivo: 2 } },
   };
 
   test('a story block and a dusk resume round-trip through a slot, still v4', () => {

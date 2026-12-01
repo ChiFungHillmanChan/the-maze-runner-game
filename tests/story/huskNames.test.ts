@@ -1,0 +1,95 @@
+import { describe, expect, test } from 'vitest';
+import { createWorld } from '../../src/core/world';
+import { HUSK_OWNERS } from '../../src/people/husks';
+import { livePeople, newPeople, setFlag } from '../../src/people/state';
+import type { StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
+import { huskNamesBeat } from '../../src/story/beats/huskNames';
+import { makeBeats } from '../../src/story/beats/index';
+import {
+  NAME_REACH, NAME_SOURCES, RING_MAX, huskName, isNameSource, learnedFlag, nameSpots, ownerOfName, ringNames, sourceOwner,
+} from '../../src/story/huskNames';
+import { NAME_LOOK } from '../../src/story/script/s10';
+
+const W = createWorld(5);
+
+describe('the twenty places (§8.5)', () => {
+  test('two for each of the ten, each its own; seven are this stage\'s (six places and the Stand-In ending)', () => {
+    for (const o of HUSK_OWNERS) expect(NAME_SOURCES.filter((d) => d.owner === o), o).toHaveLength(2);
+    expect(new Set(NAME_SOURCES.map((d) => d.source)).size).toBe(20);
+    expect(NAME_SOURCES.filter((d) => d.stage === '06').map((d) => d.source))
+      .toEqual(['ivo.tube', 'cass.statue', 'oren.fountain', 'bram.sheet', 'ewan.fence', 'fen.chalk', 'remy.standin']);
+    expect(isNameSource('wren.tape')).toBe(true);
+    expect(isNameSource('wren')).toBe(false);
+    expect(sourceOwner('remy.page2')).toBe('you');
+  });
+
+  test('names and flags: Remy for NPC_10; the book ids back to owners', () => {
+    expect(huskName('you')).toBe('Remy');
+    expect(huskName('juno')).toBe('Juno');
+    expect(learnedFlag('you')).toBe('learned.remy');
+    expect(learnedFlag('bram')).toBe('learned.bram');
+    expect([ownerOfName('remy'), ownerOfName('you'), ownerOfName('pell'), ownerOfName('nobody')]).toEqual(['you', null, 'pell', null]);
+  });
+
+  test("the six world spots: fixed for the world, apart from each other, by their landmarks and the base's fence", () => {
+    const spots = nameSpots(W);
+    expect(spots.map((s) => s.source)).toEqual(['ivo.tube', 'cass.statue', 'oren.fountain', 'fen.chalk', 'bram.sheet', 'ewan.fence']);
+    expect(nameSpots(W)).toBe(spots);
+    expect(nameSpots(createWorld(5)).map((s) => [s.x, s.z])).toEqual(spots.map((s) => [s.x, s.z]));
+    for (let i = 0; i < spots.length; i++) for (let j = i + 1; j < spots.length; j++) {
+      expect(Math.hypot(spots[i].x - spots[j].x, spots[i].z - spots[j].z), `${spots[i].source} and ${spots[j].source}`).toBeGreaterThan(2 * NAME_REACH);
+    }
+    expect(spots.find((s) => s.source === 'ewan.fence')!.prop).toBeNull(); // a carving: nothing drawn
+  });
+});
+
+describe('the ring (§17.8)', () => {
+  test('the book in the order learned, then the met people cut this run; deleted absent; twelve at most', () => {
+    const p = newPeople();
+    expect(ringNames([], p, [])).toEqual([]);
+    setFlag(p, 'met.pell', 1);
+    expect(ringNames(['cass', 'remy', 'nobody', 'cass'], p, ['kit', 'pell'])).toEqual(['cass', 'you', 'pell']);
+    setFlag(p, 'deleted.remy', 3);
+    expect(ringNames(['cass', 'remy'], p, [])).toEqual(['cass']);
+    const many = ['ivo', 'cass', 'oren', 'juno', 'bram', 'ewan', 'fen', 'wren', 'arlo', 'rook', 'mara', 'kit', 'tove'];
+    expect(ringNames(many, newPeople(), [])).toEqual(many.slice(0, RING_MAX));
+  });
+});
+
+describe('the names beat', () => {
+  const ctx = (at: { x: number; z: number }, people = livePeople(newPeople())): StoryCtx =>
+    ({ world: W, people, player: { x: at.x, z: at.z }, tp: { day: 2, phase: 'day', t: 10 } }) as unknown as StoryCtx;
+  const run = (c: StoryCtx, inputs: StoryInput[]): StoryCue[] => {
+    const out: StoryCue[] = [];
+    huskNamesBeat().step(c, inputs, out);
+    return out;
+  };
+
+  test('is in the run\'s beats', () => {
+    expect(makeBeats().some((b) => b.id === 'huskNames')).toBe(true);
+  });
+
+  test('each unread place offers Look closer; a look cues learn for the nearest in reach; a learned one offers none', () => {
+    const cass = nameSpots(W).find((s) => s.source === 'cass.statue')!;
+    const c = ctx({ x: cass.x + 0.5, z: cass.z });
+    const uses = huskNamesBeat().uses!(c);
+    expect(uses).toHaveLength(6);
+    expect(uses.every((u) => u.use === 'nameRead' && u.prompt === NAME_LOOK && u.reach === NAME_REACH)).toBe(true);
+    expect(run(c, [{ kind: 'use', use: 'nameRead' }])).toEqual([{ kind: 'learn', source: 'cass.statue' }]);
+    expect(run(ctx({ x: cass.x + 5, z: cass.z }), [{ kind: 'use', use: 'nameRead' }])).toEqual([]); // out of reach
+    setFlag(c.people, learnedFlag('cass'), 2);
+    expect(huskNamesBeat().uses!(c)).toHaveLength(5);
+    expect(run(c, [{ kind: 'use', use: 'nameRead' }])).toEqual([]);
+  });
+
+  test('its props: the tube and four keepsakes, all run, read or not', () => {
+    const c = ctx({ x: 0, z: 0 });
+    const props = huskNamesBeat().props!(c);
+    expect(props.map((v) => [v.id, v.key, v.state])).toEqual([
+      ['tube', 'name.ivo.tube', 'lying'], ['keepsake', 'name.cass.statue', 'small'], ['keepsake', 'name.oren.fountain', 'small'],
+      ['keepsake', 'name.fen.chalk', 'small'], ['keepsake', 'name.bram.sheet', 'flat'],
+    ]);
+    for (const o of ['ivo', 'cass', 'oren', 'fen', 'bram'] as const) setFlag(c.people, learnedFlag(o), 1);
+    expect(huskNamesBeat().props!(c)).toHaveLength(5);
+  });
+});
