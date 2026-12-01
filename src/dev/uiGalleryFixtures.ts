@@ -33,6 +33,8 @@ import { loadGraphics, type Device } from '../render/gfx/settings';
 import type { StoryHud } from '../story/beat';
 import { overheard } from '../story/beats/whisper';
 import type { EndingsBook } from '../story/book';
+import { fxScreens, type FxActive, type FxOn } from '../story/endingFx';
+import { S5 } from '../story/script/s5';
 import { devHistory, duskLines, lunchLines, openLine, saidEntry, type DevLine, type LogRow, type VoiceCtx } from '../story/devLines';
 import { absOf, appendEntry, buildTime, entryAt, newDev, type DevSave, type PatchNote } from '../story/devlog';
 import { hudClock } from '../story/hudClock';
@@ -68,6 +70,7 @@ import { Hud, hudDay, type HudState } from '../ui/hud';
 import { Journal, type JournalTab } from '../ui/journal';
 import { MiniMap } from '../ui/miniMap';
 import { EndingCard, endingCardView } from '../ui/endingCard';
+import { EndingFxView } from '../ui/endingFx';
 import { PauseMenu, SettingsPanel, TitleScreen, type SettingsTab } from '../ui/menus';
 import { NameEntry } from '../ui/nameEntry';
 import { PatchSlip } from '../ui/patchSlip';
@@ -830,6 +833,16 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
     drawRun(l, s, {});
     new DevConsole(l.root).open('console.open', true, noop);
   }),
+  // Beta stage 11: the endings' special screens over a filming scene: Not Responding's black, Sunset's camera with the
+  // dev's line over the top bar, Swap's monitor, Stand-In's slip, Recycle Bin's bar half full of 11 items, MAZE!!'s
+  // credits all up, and White's void at full.
+  endFxScreen('endfx-crash', 'day', 'day', 'desktop', { crash: fxOn('on') }, 1),
+  endFxScreen('endfx-camera', 'dusk', 'base', 'both', { camera: fxOn('on') }, 1, (l) => new DevCaption(l.root).show(finalText(S5.sunset.lines[0]!.text), null, true)),
+  endFxScreen('endfx-monitor', 'day', 'day', 'both', { monitor: fxOn('on') }, 1),
+  endFxScreen('endfx-slip', 'day', 'base', 'both', { slip: fxOn('double') }, 1),
+  endFxScreen('endfx-bar', 'night', 'night', 'both', { bar: fxOn('on', 10) }, 5),
+  endFxScreen('endfx-credits', 'night', 'night', 'desktop', { credits: fxOn('on', 8) }, 8),
+  endFxScreen('endfx-white', 'day', 'day', 'desktop', { white: fxOn('on', 2) }, 2),
   runScreen('fade-caught', 'night', 'night', 'desktop', (l, s) => {
     drawRun(l, s, { hud: { story: { objective: OBJECTIVES.kill, meter: null, items: null } } });
     new Blackout(l.fade).start(0, noop, DEATH_CAPTION); // black at once with the caption, as a death's reload starts
@@ -869,6 +882,27 @@ function galleryTerminal(root: HTMLElement, name: string, line = ''): void {
   field('dev-field-name').dispatchEvent?.(new Event('input'));
   root.querySelector<HTMLButtonElement>('.script-terminal .dev-primary')!.disabled = false;
   root.querySelector<HTMLButtonElement>('.script-terminal .dev-primary')!.click();
+}
+
+/** An effect's cue at scene time 0, changing over `over` seconds (0: at once). */
+function fxOn(state: string, over = 0): FxOn {
+  return { state, at: 0, over };
+}
+
+/**
+ * An ending's special screen (beta stage 11) as a filming scene shows it: the run as a scene leaves it, the overlay's bars
+ * in, and the screens the effects `active` show at scene time `t` (story/endingFx), Recycle Bin's count 11 items; `then`
+ * adds what the scene shows over them.
+ */
+function endFxScreen(id: string, when: When, bg: GalleryBg, m: Modes, active: FxActive, t: number, then?: (l: RunLayer) => void): GalleryScreen {
+  return runScreen(id, when, bg, m, (l, s, doc) => {
+    drawRun(l, s, { reason: 'scene', mapHeld: true });
+    const frame = { letterbox: CONFIG.SCENES.letterbox, fade: 0, flash: 0, card: null, skip: 0, live: null, line: null, filming: true };
+    new CutsceneOverlay(l.root).show(frame);
+    sceneLengths(l.root, doc, frame.letterbox);
+    new EndingFxView(l.root).show(fxScreens(active, t, { items: 11 }));
+    then?.(l);
+  });
 }
 
 /** A plate's text with no flash, not named, at its usual pace. */
