@@ -846,6 +846,7 @@ export class Game {
         log: this.betaLog, world: this.world, husks: () => this.night.husks, idles: () => this.story.idles, reachEnding: (id) => this.reachEnding(id),
         faceless: (ids) => this.peopleSystem.setFaceless(ids),
         nextNight: () => this.runnerSystem.knowledge(this.clock.timePoint()).board.next,
+        say: (id, text) => this.voice.sayCue(id, text), // beta 15a: S8.2's replies, spoken
       });
       this.peopleSystem.beta = this.cast.talk; // the cast's lines, names and "Don't move tonight." in talks
       this.systems.push(this.cast);

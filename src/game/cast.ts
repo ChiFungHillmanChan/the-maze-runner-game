@@ -8,7 +8,7 @@ import type { PeopleState } from '../people/state';
 import { LEAVE_SECS, cutHandler, cutTonight, stayedBoth, zeroToday } from '../story/cast';
 import { absOf, buildTime, ctOf, type DevSave, type LogKind } from '../story/devlog';
 import type { BookId } from '../story/ids';
-import { canLeave, stageNow, tooSoonDue } from '../story/messages';
+import { canLeave, messageReplies, stageNow, tooSoonDue } from '../story/messages';
 import type { MessageId } from '../story/script/s8';
 import { n6Flag, pickedChoice, type NightSixChoice } from '../story/nightSix';
 import { rescuedFlag } from '../people/husks';
@@ -45,6 +45,8 @@ export interface CastHost extends Omit<TodoHost, 'roster' | 'absent' | 'log'> {
   faceless?(ids: readonly NpcId[]): void;
   /** The next night of the Chart House forecast (its number and the zones it moves): Dace's dusk line. */
   nextNight?(): { night: number; zones: readonly number[] } | null;
+  /** A line the dev says (DevVoice.sayCue): the reply to a message as it is up (S8.2, "also spoken"; beta 15a). */
+  say?(id: string, text: string): void;
 }
 
 /**
@@ -79,6 +81,8 @@ export class CastSystem implements RunSystem {
   readonly todos: TodoWatch;
   /** absOf seconds of the last step: Too Soon comes at the first 21:00 a step passes after the message. */
   private lastNow = -1;
+  /** The replies spoken this session (S8.2), by the message's second and id. */
+  private readonly spoken = new Set<string>();
   /** Slips pinned on the board's Patch notes tab over the dev's own (beta stage 10: A Week Late's seven, game/loadWindow). */
   pinned: readonly NoteSlip[] = [];
   /** The board's duty and Chart House lines as last read. */
@@ -184,6 +188,19 @@ export class CastSystem implements RunSystem {
     return out;
   }
 
+  /**
+   * S8.2: the reply is pinned under the slip (the board) and also spoken, as it is up (beta 15a). From the last step's
+   * second on, so one left after dusk in a held frame (the board open) is caught; each once.
+   */
+  private speakReplies(now: number): void {
+    for (const { message, reply } of messageReplies(this.host.log.dev, this.lastNow - 1e-6, now)) {
+      const key = `${message.at}|${message.id}`;
+      if (this.spoken.has(key)) continue;
+      this.spoken.add(key);
+      this.host.say?.(`reply.${message.id}`, reply);
+    }
+  }
+
   /** Whether a message can be left today: one a day. */
   canMessage(): boolean {
     return canLeave(this.host.log.dev, this.host.timePoint().day);
@@ -252,7 +269,10 @@ export class CastSystem implements RunSystem {
   step(f: StepFrame): void {
     this.todos.step(f);
     const now = absOf(f.tp.day, ctOf(f.tp));
-    if (this.lastNow >= 0 && now > this.lastNow && tooSoonDue(this.host.log.dev, this.lastNow, now)) this.host.reachEnding('scare');
+    if (this.lastNow >= 0 && now > this.lastNow) {
+      if (tooSoonDue(this.host.log.dev, this.lastNow, now)) this.host.reachEnding('scare');
+    }
+    if (this.lastNow >= 0 && now >= this.lastNow) this.speakReplies(now);
     this.lastNow = now;
   }
 

@@ -8,6 +8,7 @@ import { CastSystem, type CastHost } from '../../src/game/cast';
 import { LEAVE_SECS } from '../../src/story/cast';
 import { PHASE_START, absOf, appendEntry, buildTime, entryAt, interactionsOn, newDev, type LogKind } from '../../src/story/devlog';
 import { PatchRegistry, runBuild } from '../../src/story/patches';
+import { REPLIES } from '../../src/story/script/s8';
 
 
 // Beta stage 04 (cast), task 5: the roster as the run plays it (game/cast).
@@ -24,10 +25,13 @@ function stand(tp: TimePoint = { day: 1, phase: 'day', t: 100 }) {
   const reachEnding = vi.fn();
   const world = { vaults: [], base: { sealed: { x0: 0, y0: 0, x1: 0, y1: 0 } } } as unknown as CastHost['world'];
   const faceless = vi.fn();
-  const cast = new CastSystem({ people, sim, registry, timePoint: () => clock.tp, log, world, husks: () => [], idles: () => 0, reachEnding, faceless });
+  const said: [string, string][] = [];
+  const cast = new CastSystem({
+    people, sim, registry, timePoint: () => clock.tp, log, world, husks: () => [], idles: () => 0, reachEnding, faceless, say: (id, text) => void said.push([id, text]),
+  });
   const changed = vi.fn();
   cast.onChange = changed;
-  return { people, sim, registry, cast, clock, changed, dev, reachEnding, faceless };
+  return { people, sim, registry, cast, clock, changed, dev, reachEnding, faceless, said };
 }
 
 const NIGHT = PHASE_START.night;
@@ -138,6 +142,35 @@ describe('the messages', () => {
     expect(reachEnding.mock.calls).toEqual([['scare']]);
     clock.tp = { day: 3, phase: 'day', t: 10 };
     expect(cast.canMessage()).toBe(true);
+  });
+
+  test("the dev's reply is spoken when it is up: at the day's dusk, or at once when left after it (S8.2; beta 15a)", () => {
+    const { cast, clock, said } = stand({ day: 2, phase: 'day', t: 100 });
+    cast.leaveMessage('who');
+    for (const t of [200, 300]) {
+      clock.tp = { day: 2, phase: 'day', t };
+      cast.step(frame(clock.tp));
+    }
+    expect(said).toEqual([]);
+    for (const t of [0, 1, 2]) {
+      clock.tp = { day: 2, phase: 'dusk', t };
+      cast.step(frame(clock.tp));
+    }
+    expect(said).toEqual([['reply.who', REPLIES.who.b]]);
+    // Left at dusk: said at once, at the stage it was left at.
+    clock.tp = { day: 3, phase: 'dusk', t: 50 };
+    cast.step(frame(clock.tp));
+    cast.leaveMessage('walls');
+    clock.tp = { day: 3, phase: 'dusk', t: 51 };
+    cast.step(frame(clock.tp));
+    expect(said.at(-1)).toEqual(['reply.walls', REPLIES.walls.b]);
+    // Too Soon has no reply.
+    clock.tp = { day: 4, phase: 'day', t: 10 };
+    cast.step(frame(clock.tp));
+    cast.leaveMessage('out');
+    clock.tp = { day: 4, phase: 'dusk', t: 5 };
+    cast.step(frame(clock.tp));
+    expect(said).toHaveLength(2);
   });
 
   test('a question is no Too Soon', () => {
