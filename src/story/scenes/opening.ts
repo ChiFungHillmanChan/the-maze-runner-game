@@ -1,6 +1,6 @@
 import { CONFIG } from '../../config';
 import { BASE_PROPS, SPAWN } from '../../core/baseLayout';
-import type { At, CamKey, Scene, SceneCue, YouKey } from '../scene';
+import type { At, CamKey, Scene, SceneCue, ThirdScene, YouKey } from '../scene';
 import type { SceneId } from '../ids';
 
 // The opening's two scenes (beats 1 and 2): the trailer in the rising cage, and the arrival on the grass. Both are
@@ -104,7 +104,7 @@ const RIDE: readonly (readonly [number, number])[] = [
 const RIDE_UP = 2.6;
 const RIDE_BACK = 0.8;
 
-const trailer: Scene = {
+const trailer: ThirdScene = {
   id: 'trailer',
   length: TRAILER_LENGTH,
   letterbox: true,
@@ -233,7 +233,7 @@ const ARRIVAL_THIRD_CAMERA: readonly CamKey[] = (() => {
   ];
 })();
 
-const arrival: Scene = {
+const arrival: ThirdScene = {
   id: 'arrival',
   length: ARRIVAL_LENGTH,
   letterbox: true,
@@ -275,4 +275,4 @@ const arrival: Scene = {
   third: { you: ARRIVAL_YOU.map(([k]) => k), camera: ARRIVAL_THIRD_CAMERA },
 };
 
-export const OPENING_SCENES: Partial<Record<SceneId, Scene>> = { trailer, arrival };
+export const OPENING_SCENES: Partial<Record<SceneId, Scene>> & { trailer: ThirdScene; arrival: ThirdScene } = { trailer, arrival };

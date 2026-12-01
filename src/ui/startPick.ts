@@ -55,9 +55,13 @@ export class StartPick extends Layer {
   private readonly bodies: Group<PlayerBody>;
   private readonly views: Group<ViewSetting>;
   private readonly startButton: HTMLButtonElement;
+  private readonly uiRoot: HTMLElement;
+  /** What was up under the card as it came up (the title, or the end screen), made inert until it goes (M1). */
+  private under: HTMLElement[] = [];
 
   constructor(uiRoot: HTMLElement) {
     super(uiRoot, 'menu-card start-pick');
+    this.uiRoot = uiRoot;
     const doc = this.doc;
     const box = el(doc, 'div', 'menu-box');
     this.bodies = group<PlayerBody>(doc, [['man', PICK_COPY.man], ['woman', PICK_COPY.woman]], (b) => {
@@ -79,14 +83,29 @@ export class StartPick extends Layer {
     this.root.append(box);
   }
 
-  /** Up with `choice` as given; Start calls `done` with the pair and closes the card. Focus: Start when a body is given, else the first body. */
+  /**
+   * Up with `choice` as given; Start calls `done` with the pair and closes the card. Focus: Start when a body is given,
+   * else the first body. What is up under it takes no focus meanwhile, and no click: Tab stays on the card (M1).
+   */
   show(choice: PickChoice, done: (c: StartChoice) => void): void {
     this.body = choice.body;
     this.view = choice.view;
     this.done = done;
     this.draw();
     this.reveal();
+    for (const e of Array.from(this.uiRoot.children) as HTMLElement[]) {
+      if (e === this.root || e.hidden || e.inert) continue; // hidden: nothing to reach; inert: another's to give back
+      e.inert = true;
+      this.under.push(e);
+    }
     (this.body ? this.startButton : this.bodies.first).focus();
+  }
+
+  /** Down, and what was under it can be reached again: Start, or a run or the title taking over (main.ts). */
+  override hide(): void {
+    super.hide();
+    for (const e of this.under) e.inert = false;
+    this.under = [];
   }
 
   private draw(): void {

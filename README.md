@@ -1,6 +1,6 @@
 # Shiftwall
 
-An original first-person maze game that runs in the browser. You climb out of a cage hatch into the base, a walled clearing in the middle of a huge stone maze, where sixteen people already live. None of them remembers how they got there either. By day you work beside them and explore. At dusk the base gates close, the walls grind along their rails into new routes, and the Husks come out of their burrows to hunt.
+An original maze game that runs in the browser, seen from behind and above your own body (third person, the standard view) or through your eyes (first person). You climb out of a cage hatch into the base, a walled clearing in the middle of a huge stone maze, where sixteen people already live. None of them remembers how they got there either. By day you work beside them and explore. At dusk the base gates close, the walls grind along their rails into new routes, and the Husks come out of their burrows to hunt.
 
 Find the six pages. Together they spell the code for the way out.
 
@@ -91,6 +91,7 @@ Then comes Mara's course, and with it a name: at full sprint you hit a wall, a m
 
 ## How to play
 
+- **Pick who you are.** A New Game starts with one card: Man or Woman, and Third person or First person. Third person is the standard view: the camera sits behind and above you, and walls pull it in. You can switch the view any time in Settings → Game. Continuing a save from before the pick asks for the body once.
 - **Explore by day.** Once you carry a runner's map, your journal's map sketches every cell you have seen, with the runners' chart laid over it. Zoom out to see the whole maze. Pages give hints toward the next page and, later, toward the way out.
 - **Get back before dark, or hide.** You can stay out at night and hide behind the vines set into the walls, but you can only hold your breath for 12 seconds at a time. A Husk that sees you slip back in drags you out.
 - **Vaults.** Two vaults, dead ends behind doors, each hold a page. Each one opens only on certain nights, so going in means staying out after dark.
@@ -110,6 +111,7 @@ Export save, in the pause menu, downloads the run as a file, and Import on the t
 |---|---|---|
 | Click | Tap | Start, or resume after a pause |
 | Mouse | Drag on the right half | Look around |
+| Right mouse (hold) | none | In third person, stop and look round at yourself. Let go and the camera comes back behind you |
 | W A S D | Thumb on the left half | Move |
 | Shift (hold) | Push the stick to the edge | Sprint while the stamina bar lasts. Shift also stands you up from a crouch. On touch a crouched player stays crouched at full tilt, and only Stand stands you up |
 | C | Crouch (then Stand) | Crouch or stand up |
@@ -129,7 +131,7 @@ Export save, in the pause menu, downloads the run as a file, and Import on the t
 | Right-drag (while drawing) | Drag (two fingers while drawing) | Move the map |
 | Esc (any other time) | Pause | Pause. While you draw on the map, Esc also ends the pen |
 
-Settings lists every control in tables grouped by what you are doing (moving, talking, working, the journal and map, missions, the night), and has volume, look sensitivity, invert Y and a Graphics setting (Auto, High or Low).
+Settings lists every control in tables grouped by what you are doing (moving, talking, working, the journal and map, missions, the night), and has the view (Third person, on by default; off is first person), volume, look sensitivity, invert Y and a Graphics setting (Auto, High or Low).
 
 ## Run it yourself
 

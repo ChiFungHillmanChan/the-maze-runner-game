@@ -44,7 +44,7 @@ import type { RunSummary } from '../ui/menus';
 import { NameEntry } from '../ui/nameEntry';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
-import { ChaseRig, copyCam, type ChaseCam } from './chase';
+import { ARM, ChaseRig, copyCam, pivotHeight, wideFov, type ChaseCam } from './chase';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
@@ -54,7 +54,7 @@ import { Input, type InputFrame } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
 import { pauseKeyLetsGo, viewHeld, type PauseReason } from './pause';
-import { PeopleSystem } from './people';
+import { COMPILE_DEADLINE_MS, PeopleSystem } from './people';
 import { LOOK_RATE, eyeHeight, followRules, newPlayer, stepPlayer, wakeUp, type MoveInput, type PlayerState } from './player';
 import { RunControl } from './runControl';
 import { RunnerSystem } from './runner';
@@ -84,6 +84,25 @@ function freeAll(parts: readonly (() => void)[]): void {
     }
   }
   if (thrown) throw thrown.error;
+}
+
+/** Whether camera `c` stands within CHASE.sceneNear of the eye at (x, eye, z): a scene opening there is eased into (R29). */
+function nearEye(c: Readonly<ChaseCam>, x: number, eye: number, z: number): boolean {
+  const dx = c.x - x, dy = c.y - eye, dz = c.z - z;
+  return dx * dx + dy * dy + dz * dz <= CONFIG.CHASE.sceneNear * CONFIG.CHASE.sceneNear;
+}
+
+/**
+ * Whether the hand-back may blend the chase out of a scene's last camera `c`, you at (x, z) with your eye at `eye` (R30).
+ * A scene filmed as written must end within CHASE.sceneNear of your eye, as its way in must open there (R29); a scene
+ * with a third track (`tracked`) within the chase's own full arm (ARM) of your head's pivot, as the arrival's last key,
+ * the talk's two-shot about 2 m off, does. Inside that reach the blend's start lies in the walls queried round you, which
+ * it is checked against (ChaseRig.follow, A); a camera further off (a scene ending at a gate across the base) cuts.
+ */
+function nearBack(c: Readonly<ChaseCam>, tracked: boolean, x: number, eye: number, z: number): boolean {
+  if (!tracked) return nearEye(c, x, eye, z);
+  const dx = c.x - x, dy = c.y - pivotHeight(eye), dz = c.z - z;
+  return dx * dx + dy * dy + dz * dz <= ARM * ARM;
 }
 
 /** Real seconds to fade to black when falling asleep, and when caught; then wake (or reload) under the black. */
@@ -229,7 +248,8 @@ export class Game {
   private trailOn: boolean;
   /**
    * The third-person chase camera (game/chase): its arm, the right-button orbit and the body's facing. Placed in each
-   * frame third person draws (chaseWanted): the chase out of a scene, a scene's own third camera or its key pushed back in one.
+   * frame third person draws (chaseWanted): the chase out of a scene, a scene's own third camera in one with a third track,
+   * and the ease into one filmed as written (R29).
    */
   readonly rig = new ChaseRig(VIEW_FOV);
   /**
@@ -244,10 +264,23 @@ export class Game {
   private chaseOn = false;
   /** The last frame drawn was third person (the chase placed): the lantern hangs at the hand, and a talk's look is measured from the eye. */
   private lastThird = false;
-  /** The last frame drawn was a scene's, filmed in third person: the first frame after it hands back blended from lastCam. */
+  /** The last frame drawn was a scene's, in third person: the first frame after it hands back blended from lastCam. */
   private sceneThird = false;
-  /** The camera that frame was placed at, copied field by field (made once): the hand-back blends the chase from it. */
+  /** That frame was a third track's (filmThird): its hand-back is near within ARM of your pivot, not sceneNear (R30). */
+  private sceneTracked = false;
+  /** The last frame drawn was a scene's, in either view: a scene's first frame is the one after none. */
+  private lastShot = false;
+  /** A scene filmed as written is being eased into from the chase (filmWritten, R29). */
+  private easing = false;
+  /**
+   * The camera the last third-person frame was placed at (play or scene), copied field by field (made once): the hand-back
+   * blends the chase from a scene's last, and the ease into a scene filmed as written starts from play's last (R29).
+   */
   private readonly lastCam: ChaseCam = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0, fov: VIEW_FOV };
+  /** A third-person talk or scene frame's camera, its fov widened for a narrow screen (widened, R26). */
+  private readonly wideCam: ChaseCam = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0, fov: VIEW_FOV };
+  /** The chase placed this frame framed a talk (placeChase): that frame is drawn widened, the plain chase never. */
+  private talkFramed = false;
   /** The name entry (ui/nameEntry), built the first time the story asks for the name: after the session's pause menu. */
   private nameEntry: NameEntry | null = null;
   /** The cutscenes' bars, subtitles and skip ring (ui/cutscene), built when the first scene shows. */
@@ -275,6 +308,14 @@ export class Game {
   private readonly musicFrame: MusicFrame = { now: 0, tp: { day: 1, phase: 'day', t: 0 }, place: 'base', zone: -1, talking: false, cutscene: false };
   /** The rAF time (ms) of the run's first frame drawn, -1 before it; and whether armMusic has said to stop asking. */
   private firstDrawn = -1;
+  /**
+   * Your body's wait (R27): the kit failed, or none came that could build it; the page time of the run's first frame;
+   * and whether COMPILE_DEADLINE_MS of it has passed since (the people's own bound). Past it, a body not yet in counts as
+   * gone (bodyGone) until it comes.
+   */
+  private kitFailed = false;
+  private bodyFrom = -1;
+  private bodyLate = false;
   private armSettled = false;
   private readonly dust = new WallDust();
   /** Indexed by page - 1. */
@@ -369,7 +410,10 @@ export class Game {
       // kit's landing asks for finds your body in the scene as well.
       this.you = new PlayerFigure(this.body);
       this.view.scene.add(this.you);
-      opts.characters.then((kit) => this.you.setKit(kit), () => {});
+      opts.characters.then((kit) => {
+        this.you.setKit(kit);
+        if (!this.you.ready) this.kitFailed = true; // the kit came without your body or one of its clips
+      }, () => void (this.kitFailed = true));
       this.trailOn = opts.settings.guideTrail;
       this.trail.setEnabled(this.trailOn);
       // The ending's world beyond the door is seen through the open exit: its light plane makes way, and the outer wall
@@ -450,6 +494,8 @@ export class Game {
         anchors: () => ({ player: { x: this.player.x, z: this.player.z, yaw: this.player.yaw }, npc: (id) => this.npcSpot(id), place: placeSpot, site: {} }),
         input: () => this.frameInput, gate: () => this.sceneGate(), name: () => this.story.name,
         opening: () => this.storySystem.opensOnScene(), // the story's, built next
+        waitBody: () => this.bodyComing(),
+        handsOn: (id) => this.storySystem.cuesOnEnd(id), // the story's, built next
       });
       this.systems.push(this.cutscene);
       // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.
@@ -583,6 +629,8 @@ export class Game {
     this.raf = requestAnimationFrame(this.frame);
     const elapsed = this.last < 0 ? 0 : (now - this.last) / 1000;
     this.last = now;
+    if (this.bodyFrom < 0) this.bodyFrom = now;
+    else if (!this.bodyLate && now - this.bodyFrom >= COMPILE_DEADLINE_MS) this.bodyLate = true;
     const workStart = performance.now();
 
     const paused = this.control.checkPause();
@@ -1074,29 +1122,45 @@ export class Game {
     const p = this.player;
     // The grind shakes only the rendered camera; the player's own position never sees it.
     this.eye = eyeHeight(this.eye, p.crouched, dt);
-    // Third person (chaseWanted): a scene filmed with you in it (filmThird), else the chase behind you, or a talk from the
-    // side. A frame the rig cannot place (its arm under minArm, or a talk walled on both sides) is drawn first person, the
-    // body hidden.
-    const wanted = this.chaseWanted(), filming = shot !== null && wanted;
+    // Third person (chaseWanted): a scene with a third track filmed with you in it (filmThird); a scene with none filmed as
+    // written, from its own camera with no body, the frame first person draws (filmWritten, R29); else the chase behind
+    // you, or a talk from the side. A frame the rig cannot place (its arm under minArm, or a talk walled on both sides) is
+    // drawn first person, the body hidden.
+    const wanted = this.chaseWanted(), filming = shot !== null && shot.third !== null && wanted;
+    const written = shot !== null && !filming && wanted;
     const chase = !shot && wanted;
     if (chase && !this.chaseOn) this.rig.reset(p.yaw); // a switch into third: the chase as new, the body facing your way
-    // The hand-back from a scene filmed in third and watched to its end: the chase blends from the scene's last camera.
+    // The hand-back from a scene seen in third and watched to its end: the chase blends from the scene's last camera.
     // After the reset, which would end the blend: a scene's frames are never the chase's, so the first frame after one
-    // always resets. A skipped scene (or one that could not be placed) hands back with a plain cut, the reset alone: its
-    // camera was mid-scene, and the blend is not cut by walls (R8).
-    if (chase && this.sceneThird && !this.cutscene.lastSkipped) this.rig.blendFrom(this.lastCam);
+    // always resets. A skipped scene hands back with a plain cut, the reset alone: its camera was mid-scene, and the blend
+    // is not cut by walls (R8). So does one last drawn first person (sceneThird false), and one whose last camera is not
+    // near you (nearBack: a scene ending at a gate across the base, R30).
+    if (chase && this.sceneThird && !this.cutscene.lastSkipped && nearBack(this.lastCam, this.sceneTracked, p.x, this.eye, p.z)) {
+      this.rig.blendFrom(this.lastCam);
+    }
+    // A scene filmed as written, on its first frame: eased into from play's last third-person camera when its own first
+    // camera is within sceneNear of your eye and the frame is not black; cut to when it opens on a cut-away or a full
+    // fade's black, after a first-person frame, or under the black before it (R15, R25's two scenes back to back) (R29).
+    if (written && !this.lastShot) {
+      this.easing = this.lastThird && !this.cutscene.startedOnBlack && shot.fade < 1 && nearEye(shot.cam, p.x, this.eye, p.z);
+      if (this.easing) this.rig.startEase(this.lastCam);
+    } else if (!written) this.easing = false;
     this.chaseOn = chase;
-    this.sceneThird = filming;
-    const third = filming ? this.filmThird(shot, tp) : chase && this.placeChase(tp, dt, realDt);
+    this.sceneThird = shot !== null && wanted;
+    this.sceneTracked = filming;
+    this.lastShot = shot !== null;
+    const third = filming ? this.filmThird(shot) : written ? this.filmWritten(tp, shot) : chase && this.placeChase(tp, dt, realDt);
     if (filming) {
       // A scene filmed with you in it (filmThird placed its camera), the sun's shadows following you.
-      this.view.followShadow(shot.you.x, shot.you.z);
+      this.view.followShadow(shot.you!.x, shot.you!.z);
     } else if (shot) {
-      // A scene films from its own camera, the sun's shadows following it.
-      this.view.placeCamera(shot.cam);
+      // A scene films from its own camera (filmWritten placed it in third person), the sun's shadows following it.
+      if (!written) this.view.placeCamera(shot.cam);
       this.view.followShadow(shot.cam.x, shot.cam.z);
     } else if (third) {
-      this.view.placeCamera(this.rig.cam);
+      const cam = this.talkFramed ? this.widened(this.rig.cam) : this.rig.cam;
+      this.view.placeCamera(cam);
+      copyCam(cam, this.lastCam); // where an ease into a scene filmed as written starts (R29)
       this.view.followShadow(p.x, p.z);
     } else {
       this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
@@ -1109,12 +1173,13 @@ export class Game {
     this.lastThird = third;
     // Your body, shown only then and with the camera out of your head. Its legs keep pace with how far it really moved
     // since the last frame drawn (R18: the figure reads it off the places it is given), so a walk into a wall stands; a
-    // crouch with no step holds its clip where it is. In a scene filmed in third, where the scene has you.
+    // crouch with no step holds its clip where it is. In a scene with a third track, where the scene has you; in one
+    // filmed as written, where you are, shown only while its ease in still draws the camera out of your head (R29).
     if (filming) {
-      const you = shot.you;
-      this.you.update(you.x, you.y, you.z, you.yaw, false, third && this.rig.bodyShown, realDt);
+      const you = shot.you!;
+      this.you.update(you.x, you.y, you.z, you.yaw, false, third && this.rig.bodyShown && this.bodyIn, realDt);
     } else {
-      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown, realDt);
+      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt);
     }
     // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour
     // in the Yard, the corridor's in the maze, in a scene the same dimmed with the lights. Read once the camera is placed,
@@ -1128,13 +1193,33 @@ export class Game {
   }
 
   /**
-   * Whether third person draws this frame: Settings has it, your figure is built and the people's are in (their compile
-   * settled; before then, and with the kit failed, it is first person), and you are not hidden in the vines.
+   * Whether third person draws this frame: Settings has it, your body is in or still coming (R27: the chase is placed
+   * from the first frame while it loads, and the body appears once in; first person only with the kit failed, or past
+   * its deadline with no body), and you are not hidden in the vines.
    */
   private chaseWanted(): boolean {
-    return this.opts.settings.view === 'third' && this.you.ready && this.peopleSystem.figuresReady && this.night.hiddenIn < 0;
+    return this.opts.settings.view === 'third' && !this.bodyGone && this.night.hiddenIn < 0;
   }
 
+  /** Your body is in: your figure built and the people's in too (their compile settled, or its deadline passed). */
+  private get bodyIn(): boolean {
+    return this.you.ready && this.peopleSystem.figuresReady;
+  }
+
+  /** Your body is not coming: the kit failed, or COMPILE_DEADLINE_MS passed from the run's first frame with it not in. */
+  private get bodyGone(): boolean {
+    return this.kitFailed || (this.bodyLate && !this.bodyIn);
+  }
+
+  /**
+   * A scene waits for your body (R27): in third person, until it is in, failed, or past its deadline, so no scene films
+   * without it. The opening's black (R15) holds meanwhile, and R17's hold with it. First person never waits.
+   */
+  private bodyComing(): boolean {
+    return this.opts.settings.view === 'third' && !this.bodyIn && !this.bodyGone;
+  }
+
+  // ---- per call (the third-person placing, M4): nothing made here; the box query (boxesAt, below) makes its own
   /**
    * The chase for this frame drawn: the body turns to the way you walk, or standing to the camera's facing; then a talk
    * open frames you both from the side (on your left if walls stand on your right, and first person if on both), or else
@@ -1146,27 +1231,62 @@ export class Game {
     rig.face(this.walking, this.walkYaw, p.yaw, dt);
     const boxes = this.boxesAt(tp, p.x, p.z);
     const talk = this.peopleSystem.talkSpot;
+    this.talkFramed = talk !== null;
     return talk ? rig.talk(p, this.eye, talk.x, talk.z, boxes) : rig.follow(p, this.eye, boxes, realDt);
   }
 
   /**
-   * A scene's frame filmed in third person: its own third camera as it is (film), else its first-person key pushed back
-   * as the chase (scene), cut by the walls, doors and props at the key; one the rig cannot place films the key as it is,
-   * the body hidden. The camera placed is kept (lastCam) for the hand-back. True when the rig placed it: rig.hand is this
-   * frame's only then.
+   * `c` at the fov that keeps a 16:9 frame's width on this screen (wideFov, R26), in a camera of Game's own (written in
+   * place; nothing allocates): for a third-person talk and a third-person scene frame only. Only the fov changes, so the
+   * walls the rig measured from that place still hold.
    */
-  private filmThird(shot: SceneFrame, tp: TimePoint): boolean {
-    const rig = this.rig, you = shot.you, key = shot.cam;
-    let placed = true;
-    if (shot.third) rig.film(you, shot.third);
-    else placed = rig.scene(you, key, this.boxesAt(tp, key.x, key.z));
-    const cam = placed ? rig.cam : key;
-    this.view.placeCamera(cam);
-    copyCam(cam, this.lastCam);
-    return placed;
+  private widened(c: Readonly<ChaseCam>): ChaseCam {
+    copyCam(c, this.wideCam);
+    this.wideCam.fov = wideFov(c.fov, this.view.camera.aspect);
+    return this.wideCam;
   }
 
-  /** The walls, doors and props of one box query at (x, z), as they stand at `tp`: all the chase's arm can meet from there. */
+  /**
+   * A frame of a scene with a third track, filmed in third person: its own third camera as it is (film), widened for a
+   * narrow screen (R26), you where the track has you. The camera placed is kept (lastCam) for the hand-back. Always
+   * placed: rig.hand is this frame's.
+   */
+  private filmThird(shot: SceneFrame): boolean {
+    this.rig.film(shot.you!, shot.third!); // a third track's frame has both
+    const cam = this.widened(this.rig.cam);
+    this.view.placeCamera(cam);
+    copyCam(cam, this.lastCam);
+    return true;
+  }
+
+  /**
+   * A frame of a scene with no third track, in third person: filmed as written, from its own camera as first person draws
+   * it, with no body, no lantern at the hand and nothing else of third person's (R29); but while its ease in runs (its
+   * first `sceneBlend` s on its own seconds), the camera eased from play's last to it (ChaseRig.ease), the lantern at
+   * your hand and the body shown from `bodyArm` out; a frame whose eased camera would stand in a box's margin ends the ease
+   * (A). The camera placed is kept (lastCam) for the hand-back. True for an ease frame (drawn as third person), false
+   * once the scene's own camera is drawn.
+   */
+  private filmWritten(tp: TimePoint, shot: SceneFrame): boolean {
+    const u = (this.cutscene.sceneTime() ?? 0) / CONFIG.CHASE.sceneBlend;
+    const p = this.player;
+    if (this.easing && u < 1 && this.rig.ease(p, this.eye, shot.cam, u, this.boxesAt(tp, p.x, p.z))) {
+      this.view.placeCamera(this.rig.cam);
+      copyCam(this.rig.cam, this.lastCam);
+      return true;
+    }
+    this.easing = false;
+    this.view.placeCamera(shot.cam);
+    copyCam(shot.cam, this.lastCam);
+    return false;
+  }
+  // ---- end of per call (the third-person placing, M4)
+
+  /**
+   * The walls, doors and props of one box query at (x, z), as they stand at `tp`: all the chase's arm can meet from there.
+   * It allocates, as the step's query does (liveBoxSource: a PosesAt, a closure and a list per call, and a box per moving
+   * piece in reach); an allocation-free query would reach into collision, core/timeline and core/wallBoxes (M4, left).
+   */
   private boxesAt(tp: TimePoint, x: number, z: number): readonly WallBox[] {
     return liveBoxSource(this.world, tp, this.doors.corePose(), this.held)(x, z);
   }

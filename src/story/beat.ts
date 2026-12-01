@@ -185,4 +185,9 @@ export interface Beat {
    * are drawn black, as the scene's own opening fade draws it (game/cutscene, R15).
    */
   opensOnScene?(people: PeopleState, day: number): boolean;
+  /**
+   * Whether this beat cues a scene as scene `id` ends (the opening's arrival as the trailer ends), on the step after it.
+   * The frames between the two are drawn black, as a scene's own fade draws it, never the play view (game/cutscene, R25).
+   */
+  cuesOnEnd?(id: SceneId): boolean;
 }

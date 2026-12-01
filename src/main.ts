@@ -43,7 +43,8 @@ import { testedLine } from './ui/graphicsMenu';
 import { EndScreen, IMPORT_NOT_STORED, IMPORT_REFUSED, PauseMenu, SettingsPanel, TitleScreen, downloadText, exportFileName } from './ui/menus';
 import { RotateGate } from './ui/rotateGate';
 import { EnteringCover, RunEntry, afterPaint } from './ui/runEntry';
-import { StartPick, pickForNew, pickForSave, type PickDeps } from './ui/startPick';
+import { menuStarts } from './ui/menuStarts';
+import { StartPick, type PickDeps } from './ui/startPick';
 import './ui/styles.css';
 
 // The session: the title screen, then runs, each in one of the save slots, ending on the end screen or quitting to the
@@ -212,14 +213,8 @@ const settingsPanel = new SettingsPanel(
 const title = new TitleScreen(ui, {
   // The start pick comes after the card's Play (firstStart's callback) and before enterRun, whose gesture it keeps: Start's
   // click is the one that enters, so the pick's go runs inside it.
-  newGame: (s, text) =>
-    flow.firstStart(() => pickForNew(pickDeps, (body) => enterRun(() => startRun(s, seedFromText(text) ?? randomSeed(), null, null, body)))),
-  continueGame: (s) =>
-    flow.firstStart(() => {
-      const save = loadSlot(kv, s);
-      if (save) pickForSave(pickDeps, save, (body) => saveBody(kv, s, save, body), (next) => enterRun(() => startRun(s, next.seed, next)));
-      else title.show(hasLegacySave(kv)); // the save went bad since the title came up
-    }),
+  newGame: (s, text) => starts.newGame(s, text),
+  continueGame: (s) => starts.continueGame(s),
   importFile: (s, text) => {
     const got = importSave(text); // a refused file never touches the slot (Review Focus 3)
     if (!got) return IMPORT_REFUSED;
@@ -232,6 +227,17 @@ const card = new GraphicsCard(ui);
 /** Who comes up in the cage and the view: asked before a new run, and before a Continue on a save with no body yet. */
 const pick = new StartPick(ui);
 const pickDeps: PickDeps = { pick, settings, keepSettings: () => saveSettings(kv, settings), stopMeasuring: () => flow.stopMeasuring() };
+/** The title's and the end screen's starts: the card where due, the pick, then enterRun's startRun with the body (ui/menuStarts). */
+const starts = menuStarts({
+  pick: pickDeps,
+  firstStart: (go) => flow.firstStart(go),
+  enterRun,
+  startRun,
+  seed: (text) => seedFromText(text) ?? randomSeed(),
+  load: (s) => loadSlot(kv, s),
+  keepBody: (s, save, body) => saveBody(kv, s, save, body),
+  lost: () => title.show(hasLegacySave(kv)), // the save went bad since the title came up
+});
 const overlay = new GraphicsOverlay(ui);
 /** "Entering the maze…" over the menu while a run started from it builds: see RunEntry. */
 const entry = new RunEntry(new EnteringCover(ui), afterPaint(window));
@@ -273,7 +279,7 @@ const pause = new PauseMenu(ui, {
 });
 const end = new EndScreen(ui, {
   // The slot the won run cleared; the pick asks again, with no card before it.
-  newGame: () => pickForNew(pickDeps, (body) => enterRun(() => startRun(slot, seedFromText(title.seedText) ?? randomSeed(), null, null, body))),
+  newGame: () => starts.again(slot, title.seedText),
   title: () => toTitle(),
 });
 
@@ -432,6 +438,7 @@ function startRun(runSlot: number, seed: number, save: SaveData | null = null, r
   titleMusic(false);
   title.setStatus('');
   card.hide();
+  pick.hide(); // a run started another way while the pick was up (a death's reload, a dev page): it goes, never left over the run
   end.hide();
   settingsPanel.hide();
   slot = runSlot;
@@ -509,6 +516,7 @@ function closeRun(): void {
 
 function toTitle(): void {
   closeRun();
+  pick.hide(); // the title comes up bare: a pick still up from a start that failed goes with the run
   end.hide();
   settingsPanel.hide();
   title.show(hasLegacySave(kv));

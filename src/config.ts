@@ -93,7 +93,9 @@ export const CONFIG = {
    * measured flat, `overHead` m over a `headTop` m head, on a line `down`° down through the pivot it looks at; the
    * down-angle is clamped to `pitchMin`…`pitchMax`°. Walls cut the arm `clear` m short of them; under `minArm` the frame
    * is first person, and under `bodyArm` your body is hidden. The arm comes in at once and goes out at `outSpeed` m/s; a
-   * let-go orbit returns in `orbitBack` s and a scene hands back over `sceneBlend` s. The body turns at `turnRate` rad/s.
+   * let-go orbit returns in `orbitBack` s and a scene hands back over `sceneBlend` s. A scene filmed as written (no third
+   * track, R29) whose first camera is within `sceneNear` m of your eye is eased into from the chase over `sceneBlend` s
+   * too; one farther off (a cut-away) is cut to. The body turns at `turnRate` rad/s.
    * The lantern hangs at the right hand by the body's facing. A talk is a two-shot from the side (R16): the camera
    * `talk.dist` m from the midpoint between you, `talk.angle`° off the line through you both on the side behind you, at
    * the eye, looking at the midpoint `talk.lookUp` m up. `talk.angle` is the smallest multiple of 5° at which the sight
@@ -105,9 +107,9 @@ export const CONFIG = {
    */
   CHASE: {
     back: 3.2, overHead: 0.9, headTop: 1.75, down: 13, pitchMin: -10, pitchMax: 65, clear: 0.3, minArm: 0.5,
-    bodyArm: 0.7, outSpeed: 4, orbitBack: 0.35, sceneBlend: 0.6, turnRate: 12,
+    bodyArm: 0.7, outSpeed: 4, orbitBack: 0.35, sceneBlend: 0.6, sceneNear: 1.0, turnRate: 12,
     lantern: { right: 0.25, up: 1.0, ahead: 0.15 }, talk: { dist: 2.0, angle: 55, lookUp: 1.2 },
-    hidePeople: 0.6,
+    hidePeople: 0.6, thin: 0.8,
   },
 
   HUSK: {
