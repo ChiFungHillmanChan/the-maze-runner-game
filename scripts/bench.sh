@@ -12,7 +12,7 @@
 # frame-rate limit instead, as a player has them: an uncapped run queues frames ahead, so one slow frame reads as a
 # second-long stall; the stall rule (no frame over 50 ms after the start settles) is judged from VSYNC=1 runs.
 # Overrides: PORT, CHROME, SIZE (CSS px, default 1512,945), DPR (default 2), TIMEOUT (seconds per preset, default 240),
-# VSYNC (1: vsync on), SCENE (one of the scenes run only when named, as ?scene=: gate-out, base-music, grey).
+# VSYNC (1: vsync on), SCENE (one of the scenes run only when named, as ?scene=: gate-out, base-music, grey, endings-b).
 set -u
 
 PORT="${PORT:-5199}"

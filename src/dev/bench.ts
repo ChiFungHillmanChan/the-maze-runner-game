@@ -1,5 +1,5 @@
 import { CONFIG } from '../config';
-import { SPAWN } from '../core/baseLayout';
+import { ROOM_WAKE, SPAWN } from '../core/baseLayout';
 import { DIRS, MID, canPass, cellCenter, cellIdx, cellXY, neighbor, type Dir, type Walls } from '../core/grid';
 import { glowStart } from '../core/glow';
 import { wallsAt } from '../core/timeline';
@@ -21,7 +21,7 @@ import { WATCHERS } from '../story/beats/opening';
 import { boxSite } from '../story/box';
 import type { StagePose } from '../story/director';
 import { STAND, STAND_HUSKS, exitSites, standLayout, standLook, walkOutRoute, type StandLayout } from '../story/exitStand';
-import { F, MEMORY_PEOPLE, mission, type SceneId } from '../story/ids';
+import { F, MEMORY_PEOPLE, mission, type BookId, type SceneId } from '../story/ids';
 import { movieSite } from '../story/oldMovies';
 import { completeMission } from '../story/missions';
 import { ACTOR_SPEED, type SceneCall } from '../story/scene';
@@ -982,7 +982,7 @@ async function setUp(game: Game, set: FilmSet): Promise<void> {
 
 /** One film's account: how it went (and why, if it threw), and its timed frames and worst one, as collectCourse timed them. */
 interface FilmAccount {
-  id: StoryFilm;
+  id: SceneId;
   end: FilmEnd;
   why: string;
   frames: number;
@@ -1010,8 +1010,10 @@ const filmNote = (f: FilmAccount): string => `${f.id}=${f.end}${f.why ? `(${f.wh
  *   for any film that did not run to its end.
  * Last in PHASES but for exit-stand, as once the ending's slope has shown the run is drawn in the morning's light to its end.
  */
-export function storyPhase(): Phase {
-  const films: FilmAccount[] = STORY_FILMS.map((id) => ({ id, end: 'pending', why: '', frames: 0, worstMs: 0 }));
+export function storyPhase(
+  name = 'story', ids: readonly SceneId[] = STORY_FILMS, setOf: (game: Game, id: SceneId) => FilmSet = (game, id) => filmSet(game.world, game.seed, id as StoryFilm),
+): Phase {
+  const films: FilmAccount[] = ids.map((id) => ({ id, end: 'pending', why: '', frames: 0, worstMs: 0 }));
   /** The film the course is on, from just before it is asked for until it is seen over: its frames on screen are its takes. */
   let filming: FilmAccount | null = null;
   /** The films asked for that will not end of themselves (unstarted, unended, or thrown on after asking), until they end. */
@@ -1022,8 +1024,8 @@ export function storyPhase(): Phase {
     console.warn(`[shiftwall] the bench's story phase: ${f.id} threw`, e);
   };
   return {
-    name: 'story',
-    films: STORY_FILMS,
+    name,
+    films: ids,
     note: () => films.map((f) => (f.end === 'pending' ? `${f.id}=pending` : filmNote(f))).join(' '),
     verdict() {
       const off = films.filter((f) => f.end !== 'end').map((f) => `${f.id} ${f.end}${f.why ? `: ${f.why}` : ''}`);
@@ -1036,7 +1038,7 @@ export function storyPhase(): Phase {
       stale.clear();
       game.night.god = true;
       try {
-        await setUp(game, filmSet(game.world, game.seed, STORY_FILMS[0]));
+        await setUp(game, setOf(game, ids[0]!));
       } catch (e) {
         threw(films[0], e);
       }
@@ -1071,7 +1073,7 @@ export function storyPhase(): Phase {
         const film = async (f: FilmAccount, first: boolean): Promise<void> => {
           let asked = false;
           try {
-            const set = filmSet(game.world, game.seed, f.id);
+            const set = setOf(game, f.id);
             if (!first) {
               await setUp(game, set);
               await settle(SETTLE_MS);
@@ -1415,11 +1417,28 @@ export function greyPhase(): Phase {
   };
 }
 
+/** Beta stage 12's heaviest ending scene of each kind: Everyone's walk out (Stay) and Shelved's supper (Dev). */
+export const ENDINGS_B_FILMS = ['end.all', 'end.axed'] as const satisfies readonly SceneId[];
+
+/**
+ * endings-b (beta stage 12): ENDINGS_B_FILMS filmed once each as the story phase films its own, at their endings' sites
+ * (Game.lastNights.siteFor: the exit's places, your room, the hatch, the crowd), the player in your room. Both at
+ * nightfall on day 1 (Everyone's comes at night 7's dawn in play; a jump to it would run the week and its deadline).
+ * Run only when named (?bench=1&scene=endings-b; SCENE=endings-b scripts/bench.sh low).
+ */
+export function endingsBPhase(): Phase {
+  return storyPhase('endings-b', ENDINGS_B_FILMS, (game, id) => ({
+    tp: NIGHTFALL,
+    call: { id, site: game.lastNights.siteFor(id.slice('end.'.length) as BookId) },
+    stand: { x: ROOM_WAKE.x, z: ROOM_WAKE.z, yaw: ROOM_WAKE.yaw },
+  }));
+}
+
 /**
  * The scenes run only when named, never in PHASES' run, whose scenes, order and numbers W1 and W2 compare: gate-out and
  * base-music. A page names one with ?bench=1&scene=<name> (benchScenes), and it runs alone.
  */
-export const NAMED_SCENES: readonly Phase[] = [/* @__PURE__ */ gateOutPhase(), /* @__PURE__ */ basePhase(), /* @__PURE__ */ greyPhase()]; // pure: a build that never reads NAMED_SCENES drops the scenes
+export const NAMED_SCENES: readonly Phase[] = [/* @__PURE__ */ gateOutPhase(), /* @__PURE__ */ basePhase(), /* @__PURE__ */ greyPhase(), /* @__PURE__ */ endingsBPhase()]; // pure: a build that never reads NAMED_SCENES drops the scenes
 
 /**
  * Whether the page names a scene that holds the run's own music arm back (Phase.holdsMusicArm): main.ts holds it before
