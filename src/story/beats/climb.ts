@@ -114,8 +114,6 @@ export function climbBeat(): Beat {
   let site: Site | null = null;
   let up: Up | null = null;
   let winded = 0;
-  /** The ladder step whose line Kit said last (-1: none yet this run). */
-  let kitSaid = -1;
   /** The day Mara was asked with too little cloth: no asking again that day (her talk is hers again). */
   let askedOn = 0;
   /** The rim was reached and a fix holds you under it (the air wall): every step looks again. */
@@ -367,9 +365,9 @@ export function climbBeat(): Beat {
   const stepGround = (c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[], step: number): void => {
     winded = Math.max(0, winded - c.dt);
     const foot = routeFoot(), line = kitLine(step);
-    if (line && kitSaid !== step && c.talking === null && c.tp.phase !== 'night' && isAlive(c.people, 'kit')
+    if (line && c.story.climb.kit !== step && c.talking === null && c.tp.phase !== 'night' && isAlive(c.people, 'kit')
       && Math.hypot(c.player.x - foot.x, c.player.z - foot.z) <= KIT_HEARD) {
-      kitSaid = step;
+      c.story.climb.kit = step; // on the story block: a reload does not say it again (beta 15a)
       out.push(say(c, 'kit', S9_CLIMB[line]));
     }
     sunset(c, out, false);

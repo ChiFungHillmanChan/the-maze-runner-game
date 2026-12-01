@@ -18,6 +18,7 @@ import { S9_CLIMB } from '../../src/story/script/s9climb';
 import { CLIMB_UI } from '../../src/story/script/s18';
 import { newStory, type StorySave } from '../../src/story/state';
 import { STACK } from '../../src/story/stacks';
+import { copyClimb, readClimb } from '../../src/story/climbSave';
 import { WEST, benchHandler, spotOf } from '../../src/story/sunset';
 import { DUSK_REACTIONS } from '../../src/story/script/s4';
 import { WHITE_RING, stepTop } from '../../src/story/tops';
@@ -129,6 +130,17 @@ describe("Kit's route by the ladder (spec §9.3)", () => {
     expect(out.cues).toEqual([says(KIT_START), { kind: 'log', log: 'wall', subject: 'kit' }]);
     expect(out.rules.perch).toBeDefined();
     expect(r.logs()).toEqual(['wall kit']);
+  });
+
+  test("Kit's line for a step is said once a run, across a reload: the step she announced rides on the story's climb block (beta 15a)", () => {
+    const r = rig();
+    expect(r.step().cues).toEqual([says(S9_CLIMB['kit.chalk1'])]);
+    expect(r.story.climb.kit).toBe(0);
+    const again = rig({ story: r.story }); // a load: a new beat on the saved story
+    expect(again.step().cues).toEqual([]);
+    expect(readClimb(JSON.parse(JSON.stringify(r.story.climb))).kit).toBe(0);
+    expect(copyClimb(r.story.climb).kit).toBe(0);
+    expect(readClimb({ kit: 9.5 }).kit).toBeUndefined();
   });
 
   test('a clean climb puts you on the north wall\'s top: the rules hold you up there at 30 m, and nothing is held on a perch', () => {
