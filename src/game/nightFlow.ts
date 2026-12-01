@@ -141,6 +141,12 @@ export class NightFlow {
   private readonly stood = new Map<number, { mesh: HuskMesh; husk: Husk; x: number; z: number; yaw: number }>();
   /** Stood figures let go of (stand(id, null)), sinking until the pool takes them back. */
   private readonly unstood: { husk: Husk; mesh: HuskMesh }[] = [];
+  /**
+   * The story's own stand is up: standAll has stood someone (the exit's twenty, the stolen gun's one). It stays up
+   * through the ones shot down (stand(id, null)), the last of them too, until standAll([]): the run ends at that stand,
+   * and nothing in it lets go of them all.
+   */
+  private storyStand = false;
   private justHid = false;
   private caught = false;
   /** The Husk whose figure is kept hidden (hideHusk): the one burning in the trap's scene, or null. */
@@ -182,11 +188,13 @@ export class NightFlow {
    * spawns them once it reaches NIGHTS.riseAt (after the big shift), and day or dusk clears any left. Also puts the
    * lantern out by day, unless it may burn at `anyHour` (below the roots, stage 10). No night rises while figures stand
    * (GM-6): the exit's stand is the night's Husks, stood by the story, and a door opened before the rise would
-   * otherwise have a second set walk up to it.
+   * otherwise have a second set walk up to it. Nor does one rise once the story's stand is up (standUp), the last of its
+   * figures shot down or not: the stand's last lines and the wait before the ending are still to come, and a Husk that
+   * rose then could catch the player before the exit's ending.
    */
   sync(tp: TimePoint, anyHour = false): void {
     if (tp.phase === 'night') {
-      if (this.spawnedFor !== tp.day && tp.t >= CONFIG.NIGHTS.riseAt && this.stood.size === 0) this.spawnNight(tp);
+      if (this.spawnedFor !== tp.day && tp.t >= CONFIG.NIGHTS.riseAt && this.stood.size === 0 && !this.storyStand) this.spawnNight(tp);
     } else if (tp.phase !== 'dawn' && (this.husks.length > 0 || this.sinking.length > 0)) this.clear();
     if (!anyHour && !lanternAllowed(tp.phase)) this.lanternOn = false;
   }
@@ -535,11 +543,20 @@ export class NightFlow {
   standAll(list: readonly HuskStand[]): void {
     for (const id of [...this.stood.keys()]) if (!list.some((h) => h.id === id)) this.stand(id, null);
     for (const h of list) this.stand(h.id, h);
+    this.storyStand = list.length > 0;
   }
 
   /** How many figures stand still (stand, standAll), the ones sinking away not counted. */
   get standingCount(): number {
     return this.stood.size;
+  }
+
+  /**
+   * Whether the story's stand is up: from standAll with someone in it, through the ones shot down, until standAll([]).
+   * No night rises under it (sync), and Game starts no glow (RN-6).
+   */
+  get standUp(): boolean {
+    return this.storyStand;
   }
 
   /** Debug H: one more Husk out of the burrow nearest the player. Returns the toast to show. */
