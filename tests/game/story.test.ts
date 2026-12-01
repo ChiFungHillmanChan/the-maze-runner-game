@@ -48,7 +48,6 @@ import { F, MISSION_IDS, heard, mission, type SceneId } from '../../src/story/id
 import { missionsTab, pinTarget, pinnedCard } from '../../src/story/missionBoard';
 import { CARDS_EVERY_S } from '../../src/story/peopleCards';
 import { GRAPH, rescueOutcome } from '../../src/story/missions';
-import { suggestName } from '../../src/story/names';
 import { sceneMayStart, type SceneCall, type SceneFrame } from '../../src/story/scene';
 import { sceneFor } from '../../src/story/scenes/index';
 import { newStory, type StorySave } from '../../src/story/state';
@@ -138,24 +137,6 @@ class Cutscene {
   }
 }
 
-/** The name entry: open on a suggestion until a test types the name. */
-class Names {
-  isOpen = false;
-  suggestion: string | null = null;
-  private done: ((name: string) => void) | null = null;
-  opened = 0;
-  open(suggestion: string, onDone: (name: string) => void): void {
-    this.isOpen = true;
-    this.suggestion = suggestion;
-    this.done = onDone;
-    this.opened++;
-  }
-  type(name: string): void {
-    this.isOpen = false;
-    this.done?.(name);
-  }
-}
-
 /** The box's keypad (stage 7): open until a test keys a code or steps away. */
 class Keypad {
   isOpen = false;
@@ -234,7 +215,6 @@ function rig(o: RigOptions = {}) {
   });
   const kit = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(70, 1.6, 0.1, 130) };
   const props = { apply: vi.fn(), dispose: vi.fn() };
-  const names = new Names();
   const keypad = new Keypad();
   const built: { system: StorySystem | null } = { system: null }; // the story system, for the real player's gate
   const real = o.realCutscene
@@ -250,7 +230,7 @@ function rig(o: RigOptions = {}) {
     : null;
   const parts = {
     seed: SEED, world: WORLD, clock, run, player, people: crowd, runner, runnerSys, night, doors,
-    ui, audio: { story: vi.fn() }, cutscene: real ?? cutscene, kit, props, names, touch: () => false, endRun: vi.fn(),
+    ui, audio: { story: vi.fn() }, cutscene: real ?? cutscene, kit, props, touch: () => false, endRun: vi.fn(),
     rewriteStart: vi.fn(), takePage: vi.fn(), book: () => ({}), reachEnding: vi.fn(),
     ignite: vi.fn(() => true), husks: vi.fn(), huskDown: vi.fn(), cut: vi.fn(), keypad, lastBullet: vi.fn(),
   } as unknown as StoryParts;
@@ -268,7 +248,7 @@ function rig(o: RigOptions = {}) {
    * second, not every step): one step that long has it there, whenever in the quarter it was written.
    */
   const settle = (): void => step(CARDS_EVERY_S);
-  return { tp, people, runner, story, player, panel, crowd, runnerSys, night, cutscene, real, ui, run, kit, props, names, keypad, parts, system, step, settle };
+  return { tp, people, runner, story, player, panel, crowd, runnerSys, night, cutscene, real, ui, run, kit, props, keypad, parts, system, step, settle };
 }
 
 /** A point `m` metres west of the Yard's edge, on the row through its centre: out in the maze. */
@@ -683,20 +663,6 @@ test("a scene's last frame of props stays laid over the beats' until they have h
   expect(r.props.apply).toHaveBeenLastCalledWith([theirs]);
 });
 
-test('the name entry opens when a beat asks, holds time, and its name reaches the beats as a named input', () => {
-  const p = probe();
-  const r = rig({ beats: [p.beat] });
-  p.cues.push([{ kind: 'nameEntry', suggestion: 'Ash' }]);
-  r.step();
-  expect(r.names.opened).toBe(1);
-  expect(r.names.suggestion).toBe('Ash');
-  expect(r.system.holding()).toBe(true);
-  r.names.type('Sable-Ash');
-  expect(r.system.holding()).toBe(false);
-  r.step();
-  expect(p.heard.at(-1)).toEqual([{ kind: 'named', name: 'Sable-Ash' }]);
-});
-
 test("a page the story hands over shows one toast, the story's, with the count folded in by the page's taking", () => {
   const p = probe();
   const r = rig({ beats: [p.beat] });
@@ -819,81 +785,6 @@ test("a board cue opens Phase 3's board with today's lines, only within reach of
   p.cues.push([{ kind: 'board' }]);
   away.step();
   expect(away.ui.board.opened).toBe(0);
-});
-
-test('a name entry blocks scenes until named: a scene asked for with it waits, and plays once the name is given', () => {
-  const p = probe();
-  const r = rig({ beats: [p.beat], realCutscene: true });
-  const cut = r.real!;
-  p.cues.push([{ kind: 'nameEntry', suggestion: 'Ash' }, { kind: 'scene', id: 'nameFlash' }]);
-  r.step();
-  expect(r.names.isOpen).toBe(true);
-  expect(sceneMayStart(gateWith(r.system.holding()))).toBe(false);
-  for (let i = 0; i < 3; i++) cut.startNext(); // the end of each step: the scene waits its turn
-  expect(cut.filming()).toBe(false);
-  r.names.type('Sable');
-  cut.startNext();
-  expect(cut.playingId).toBe('nameFlash');
-});
-
-test('a name entry asked for during a talk or a scene waits, and opens once neither is up (P4-X17)', () => {
-  const p = probe();
-  const r = rig({ beats: [p.beat] });
-  r.step();
-  expect(r.crowd.talkTo('rook')).toBe(true);
-  p.cues.push([{ kind: 'nameEntry', suggestion: 'Ash' }]);
-  r.step();
-  r.step();
-  expect(r.names.opened).toBe(0);
-  r.crowd.endTalk();
-  r.step();
-  expect(r.names.opened).toBe(1);
-  expect(r.names.suggestion).toBe('Ash');
-  r.names.type('Sable');
-  // A talk the same step opened (a talk cue ahead of it) holds it too.
-  p.cues.push([{ kind: 'talk', npc: 'rook' }, { kind: 'nameEntry', suggestion: 'Robin' }]);
-  r.step();
-  expect(r.crowd.talkingTo).toBe('rook');
-  expect(r.names.opened).toBe(1);
-  r.crowd.endTalk();
-  r.step();
-  expect(r.names.opened).toBe(2);
-  expect(r.names.suggestion).toBe('Robin');
-  r.names.type('Sable');
-  // A scene up.
-  r.cutscene.playing = 'found';
-  p.cues.push([{ kind: 'nameEntry', suggestion: 'Sam' }]);
-  r.step();
-  expect(r.names.opened).toBe(2);
-  r.cutscene.end();
-  r.step();
-  expect(r.names.opened).toBe(3);
-  expect(r.names.suggestion).toBe('Sam');
-  // One already open is not opened again.
-  p.cues.push([{ kind: 'nameEntry', suggestion: 'Jo' }]);
-  r.step();
-  r.step();
-  expect(r.names.opened).toBe(3);
-});
-
-test('an old save that passed the test unnamed is no longer owed a name (beta stage 01): the entry opens only when asked, and its name is kept', () => {
-  const people = livePeople(newPeople());
-  for (const id of ['trailer', 'arrival', 'place', 'test'] as const) setFlag(people, mission(id), 2);
-  const p = probe();
-  const nameTake = makeAct1Beats().find((b) => b.id === 'act1.nameTake')!; // the beat the name goes to
-  const r = rig({ beats: [p.beat, nameTake], people, tp: { day: 3, phase: 'day', t: 40 } });
-  Object.assign(r.player, cellCenter(YARD_CENTRE));
-  for (let i = 0; i < 5; i++) r.step();
-  expect(r.names.opened).toBe(0);
-  // Asked (as the terminal will, stage 07): the entry opens, and the name typed is the story's.
-  p.cues.push([{ kind: 'nameEntry', suggestion: suggestName(SEED) }]);
-  r.step();
-  expect(r.names.opened).toBe(1);
-  r.names.type('Sable');
-  r.step();
-  expect(p.heard.at(-1)).toContainEqual({ kind: 'named', name: 'Sable' });
-  expect(r.story.name).toBe('Sable');
-  expect(hasFlag(r.people, F.named)).toBe(true);
 });
 
 test("the Husk cues reach the night with the cue's own values", () => {

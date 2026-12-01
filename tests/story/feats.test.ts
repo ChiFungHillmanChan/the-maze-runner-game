@@ -39,6 +39,19 @@ const says = (cues: StoryCue[]) => cues.filter((c) => c.kind === 'say');
 const flags = (r: Rig) => r.people.story.flags;
 const dawn: StoryInput = { kind: 'dawn', cycle: 10 };
 
+test('in a beta run (the dev\'s log there) no feat is toasted and Rook keeps his old word (beta 15a)', () => {
+  const r = rig(10, (p) => setFlag(p, F.pageDace, 1));
+  (r.ctx as { dev?: unknown }).dev = { pass: 0, log: [], notes: [] };
+  r.ctx.player.inBase = false;
+  r.step();
+  for (const id of Object.keys(r.people.trust)) r.people.trust[id as keyof typeof r.people.trust] = 0;
+  setFlag(r.people, F.pageWren, 1);
+  const cues = [...r.step([dawn]), ...r.step([{ kind: 'test', e: { kind: 'pass', seconds: 10 } }])];
+  expect(toasts(cues)).toEqual([]);
+  expect(says(cues)).toEqual([]);
+  expect(flags(r)[mission('allnight')]).toBeUndefined();
+});
+
 test('featToast names the hidden mission', () => {
   expect(featToast('Quick feet')).toBe('Hidden mission: Quick feet');
 });

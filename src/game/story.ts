@@ -15,7 +15,6 @@ import { mission, personCard, type PinId, type SceneId } from '../story/ids';
 import { missionBoard, missionsTab, pinnedCard, type MissionBoardView, type MissionCard, type MissionsTabView } from '../story/missionBoard';
 import { actFor, completeMission, GRAPH, openMissions } from '../story/missions';
 import { cardPerson, peopleCardsMemo } from '../story/peopleCards';
-import { suggestName } from '../story/names';
 import type { Scene, SceneFrame } from '../story/scene';
 import { sceneFor } from '../story/scenes/index';
 import type { StorySave } from '../story/state';
@@ -33,7 +32,7 @@ import type { RunSystem, StepFrame } from './system';
 // talks read, carries out their cues, stages the people their roles name (story/director) and gives the UI the story's
 // lines and missions. A dawn runs the beats at once, so the dawn's save holds what it did. Phase 3's runner test and
 // days are heard through their hooks, set once here. It draws the story's props and owns the slope beyond the exit door,
-// and opens the name entry when it is asked for and nothing is in its way (Task 34). It owns the endings' movies
+// and opens the box's keypad when a beat asks (the old name entry is retired: the terminal names you). It owns the endings' movies
 // (stage 10, EndingMovies): Game holds an ending back on them, and they hear each scene end here.
 
 /** The state of the ending's `beyond` prop (scenes/act34) that shows the slope beyond the exit door. */
@@ -121,8 +120,6 @@ export class StorySystem implements RunSystem {
    * (NightFlow.standAll, stage 6) stand Sol's Husk under the same id, and a sink sent every draw would take it down.
    */
   private stood21 = false;
-  /** The name entry a beat asked for (its suggestion), waiting while a scene or a talk is up (P4-X17); null with none. */
-  private nameAsked: string | null = null;
   /** The endings' movies (stage 10): an ending reached for the first time waits on its movie, which plays as any scene does. */
   readonly movies: EndingMovies;
   /** The people's view-only cards for the board (SP-6), made again only when what they read changes. */
@@ -254,7 +251,6 @@ export class StorySystem implements RunSystem {
     this.run(f.dt, this.take());
     this.sceneLast = [];
     this.stage(this.p.cutscene.actors(), f.dt);
-    this.askName(this.ctx!);
     const { board, missions, overheard: heard, pinNpc } = this.views(f.dt);
     // A pinned person's card (SP-6) leads to the person, while they are about in the Yard; the haul's (SP-7) to its
     // crates, then the store, and never to Lio, where neither step is done (NG-8).
@@ -333,9 +329,9 @@ export class StorySystem implements RunSystem {
     return board;
   }
 
-  /** The name entry or the box's keypad holds time still while it is open (a talk's pause), and scenes wait for it. */
+  /** The box's keypad holds time still while it is open (a talk's pause), and scenes wait for it. */
   holding(): boolean {
-    return this.p.names.isOpen || (this.p.keypad?.isOpen ?? false);
+    return this.p.keypad?.isOpen ?? false;
   }
 
   /** The beats' props, drawn; while a scene plays it draws them with its own laid over (setProps). */
@@ -382,20 +378,6 @@ export class StorySystem implements RunSystem {
     if (at) this.p.night.stand(TWENTY_FIRST, { x: at.x, z: at.z, yaw: at.yaw }, TWENTY_FIRST_LOOK);
     else if (this.stood21) this.p.night.stand(TWENTY_FIRST, null);
     this.stood21 = at !== undefined;
-  }
-
-  /**
-   * The name entry opens once it is asked for and no scene or talk is up (P4-X17): a beat's ask waits for them. It
-   * answers with a `named` input, which act1's name.take beat keeps. Nothing asks in act 1 any more (beta stage 01):
-   * the `nameEntry` cue is the script terminal's to send (stage 07), and an old save is no longer owed a name.
-   */
-  private askName(c: StoryCtx): void {
-    const { names, cutscene, people } = this.p;
-    if (names.isOpen || cutscene.filming() || people.talkingTo !== null) return;
-    const suggestion = this.nameAsked;
-    if (suggestion === null) return;
-    this.nameAsked = null;
-    names.open(suggestion, (name) => this.queue({ kind: 'named', name }));
   }
 
   /**
@@ -451,17 +433,13 @@ export class StorySystem implements RunSystem {
   }
 
   /**
-   * The cues, in order (runCue). The name entry waits its moment (askName), and the box's keypad opens at once (openKeypad); a page handed over with the story's own toast
+   * The cues, in order (runCue). The box's keypad opens at once (openKeypad); a page handed over with the story's own toast
    * shows that toast alone, the count folded in (Game.takePage); a placing is a jump for the trail; and the Husk a burn's
    * cue names is the one its scene hides.
    */
   private carryOut(cues: readonly StoryCue[]): void {
     for (let i = 0; i < cues.length; i++) {
       const cue = cues[i];
-      if (cue.kind === 'nameEntry') {
-        if (!this.p.names.isOpen) this.nameAsked = cue.suggestion;
-        continue;
-      }
       if (cue.kind === 'keypad') {
         this.openKeypad();
         continue;

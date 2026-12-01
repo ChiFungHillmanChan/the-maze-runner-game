@@ -2213,36 +2213,6 @@ describe('the story wired in (Task 12)', () => {
     expect(g.cutscene.playingId).toBe('nameFlash');
   });
 
-  test('the name entry frees the mouse and lets go of every key as it opens and closes, and its name reaches the beats', () => {
-    let named: string | null = null;
-    const asker: Beat = {
-      id: 'asker',
-      step(c, inputs, out) {
-        if (c.tp.t > 0 && !c.people.story.flags['probe.asked']) {
-          setFlag(c.people, 'probe.asked', 1);
-          out.push({ kind: 'nameEntry', suggestion: 'Ash' });
-        }
-        for (const i of inputs) if (i.kind === 'named') named = i.name;
-      },
-    };
-    fakes.story.make = () => [asker];
-    const r = rig(), g = r.game;
-    const release = vi.spyOn(r.input, 'releaseAll'), free = vi.spyOn(r.control, 'freeLock'), lock = vi.spyOn(r.control, 'requestLock');
-    r.tick(0);
-    r.tick();
-    const names = fakes.Names.last!;
-    expect(names.isOpen).toBe(true);
-    expect(names.suggestion).toBe('Ash');
-    expect(release).toHaveBeenCalledOnce();
-    expect(free).toHaveBeenCalled();
-    expect(g.systems.some((s) => s.holding?.() ?? false)).toBe(true); // time stands still while it is open
-    names.type('Sable');
-    expect(release).toHaveBeenCalledTimes(2);
-    expect(lock).toHaveBeenCalledOnce();
-    r.tick();
-    expect(named).toBe('Sable');
-  });
-
   test('Alt+X marks the first open mission done, with a toast', () => {
     vi.stubGlobal('location', { search: '?debug=1' });
     try {

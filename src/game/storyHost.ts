@@ -34,13 +34,6 @@ import type { RunnerSystem } from './runner';
 // context built from them each step, and the cues carried out on them. Game hands the parts over whole when it builds
 // the story system, so later tasks reach the run through here and never through Game.
 
-/** The name entry as the story opens it (ui/nameEntry, through Game): it frees the mouse and lets go of every key first. */
-export interface NamePrompt {
-  readonly isOpen: boolean;
-  /** Shows the entry on `suggestion`; `onDone` gets the clean name once it closes, inside the press that closed it. */
-  open(suggestion: string, onDone: (name: string) => void): void;
-}
-
 /** The box's keypad as the story opens it (game/keypadPrompt, through Game): it frees the mouse and lets go of every key first. */
 export interface KeypadOpener {
   readonly isOpen: boolean;
@@ -68,8 +61,6 @@ export interface StoryParts {
   kit: SceneKit;
   /** The story's props in the world (render/storyProps), made once a run with its trap light; the story system frees it. */
   props: Pick<StoryPropsView, 'apply' | 'dispose'>;
-  /** The name entry (Game builds it on first use, after the session's pause menu, which shares its layer). */
-  names: NamePrompt;
   touch(): boolean;
   /**
    * The New Game's start save again, with the story as it is now (P4-PF12), while it is still the run's latest save:
@@ -154,8 +145,7 @@ export function buildCtx(p: StoryParts, story: StorySave, dt: number): StoryCtx 
  * (Game.reachEnding); and a Husk is sent home or sunk where it stands (NightFlow.send, sinkAway). A root
  * wall is set alight, the exit's Husks are stood and sunk, a shot person is cut away, the session hears whose Husk was
  * shot at the exit, and the last bullet falls (ending 6), through the parts the host has: one it lacks does nothing.
- * The name entry and the box's keypad are the story system's own: the entry waits for a scene or a talk to close and
- * answers with a `named` input, the keypad with a `keyed` one.
+ * The box's keypad is the story system's own: it answers with a `keyed` input.
  */
 export function runCue(p: StoryParts, cue: StoryCue): void {
   switch (cue.kind) {
@@ -234,7 +224,6 @@ export function runCue(p: StoryParts, cue: StoryCue): void {
     case 'learn':
       p.learn?.(cue.source);
       return;
-    case 'nameEntry':
     case 'keypad':
     case 'terminal':
     case 'console':

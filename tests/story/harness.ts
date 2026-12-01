@@ -123,7 +123,6 @@ export class StoryRig {
   private pending: StoryInput[] = [];
   /** Scenes waiting to play, in order, as SceneQueue holds them (a duplicate is dropped while it waits). */
   private queue: SceneId[] = [];
-  private naming: string | null = null;
   private skipNext = false;
   private stepDay = 0;
   private gatesHeld = false;
@@ -248,7 +247,7 @@ export class StoryRig {
   /** Frames of no time until no scene waits and no name is asked for. */
   settle(): this {
     for (let i = 0; i < SETTLE_MAX; i++) {
-      if (this.queue.length === 0 && this.naming === null && this.pending.length === 0) return this;
+      if (this.queue.length === 0 && this.pending.length === 0) return this;
       this.step([], 0);
     }
     throw new Error(`the story never settled: ${this.queue.join(', ')}`);
@@ -410,7 +409,6 @@ export class StoryRig {
     this.stageCalls = [];
     this.pending = [];
     this.queue = [];
-    this.naming = null;
     this.stepDay = 0;
     this.gatesHeld = false;
     this.sleepOk = true;
@@ -438,10 +436,6 @@ export class StoryRig {
       all.push({ kind: 'sceneDone', id: playing, skipped: this.skipNext });
       this.skipNext = !this.skipNext;
     }
-    if (this.naming !== null) {
-      all.push({ kind: 'named', name: this.naming });
-      this.naming = null;
-    }
     if (dawnCycle !== null) all.push({ kind: 'dawn', cycle: dawnCycle });
     const run = this.run;
     const ctx: StoryCtx = {
@@ -461,15 +455,12 @@ export class StoryRig {
     return out;
   }
 
-  /** Answers a cue as the game would: scenes queue, the name entry is filled in, pages and the core door open, Husks go. */
+  /** Answers a cue as the game would: scenes queue, pages and the core door open, Husks go. */
   private cue(cue: StoryCue): void {
     switch (cue.kind) {
       case 'scene':
         if (!this.queue.includes(cue.id)) this.queue.push(cue.id);
         this.scenes.push(cue.id);
-        break;
-      case 'nameEntry':
-        this.naming = cue.suggestion;
         break;
       case 'talk':
         // As the game's talkTo: the talk opens now or never. Refused, the story does not ask again.
