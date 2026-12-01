@@ -49,6 +49,8 @@ import { CLIMB_UP, GO_DOWN_ROOTS, OIL_OUT, SHOOT_HEART, burrowBeat } from '../..
 import { CLIMB, CLIMB_DOWN, GRIP, KIT_SLIP, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
 import { FOOT, ROUTE, TOP, kitRoute, kitWatch, lookAt, perchOf } from '../../src/story/climbRoute';
 import { OIL_SECONDS, burrowStart, heartSpot, isBelow, mouthAt, upSpot } from '../../src/story/burrow';
+import { GREY_ORIGIN, isGray } from '../../src/story/grey';
+import { GREY } from '../../src/render/grey/greySky';
 import { GARDEN_SPOT, newDeep } from '../../src/story/deep';
 import { climbSite } from '../../src/story/deepSites';
 import { exitSites, standLayout } from '../../src/story/exitStand';
@@ -517,6 +519,7 @@ vi.mock('../../src/render/scene', async (orig) => {
       finish?.bind(scene, camera, { night: 0, dim: 1, sun: 1 });
       return {
         keepSkyFog() {}, // the ending's switch (stage 3 Task 15): this fake's fog is the Sky's wherever it stands
+        showSky() {}, // the grey zone's (beta stage 09): no sky out there
         renderer, scene, camera, lights: { hemi: new THREE.HemisphereLight(), sun: new THREE.DirectionalLight() }, sunDir: new THREE.Vector3(),
         start, quality: { tier: 'low', scale: 1 }, applyGraphics: () => false, setQuality: () => false, resize() {}, followShadow() {}, setLantern() {}, fitFarToFog() {}, setFar() {},
         placeEye() {},
@@ -900,10 +903,12 @@ test("Game's third-person placing allocates nothing of its own: placeChase, wide
   for (const name of ['function atEye(', 'function nearEye(', 'function distTo(', 'function nearBack(']) expect(helpers, name).toContain(name);
   expect(helpers).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind|clone)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
   expect(helpers).not.toMatch(/[=(,:?]\s*[[{]/);
-  // The box query is the one call out that allocates, and it is that alone: liveBoxSource at the place asked.
+  // The box query is the one call out that allocates, and it is that alone: liveBoxSource at the place asked, or out in
+  // the grey zone (beta stage 09) the zone's own query there, which allocates as liveBoxSource does (its list near).
   const query = source.slice(to, source.indexOf('\n  }\n', source.indexOf('private boxesAt(', to)));
   expect(query.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').trim().split('\n').map((l) => l.trim())).toEqual([
     'private boxesAt(tp: TimePoint, x: number, z: number): readonly WallBox[] {',
+    'if (isGray(x, z)) return this.grey.boxes(x, z);',
     'return liveBoxSource(this.world, tp, this.doors.corePose(), this.held)(x, z);',
   ]);
 });
@@ -919,8 +924,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the story, the cast, the climb's looks (beta stage 05), the glow, the breaks and the truck
-    expect(own).toHaveLength(14);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the grey zone (beta stage 09), the story, the cast, the climb's looks (beta stage 05), the glow, the breaks and the truck
+    expect(own).toHaveLength(15);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -6184,5 +6189,47 @@ describe('third person', () => {
     expect(cams.at(-1)).toEqual(far);
     playOut(r, g);
     expect(cams.at(-1)).toEqual(closeCam(blendCam(far, chaseOf(at.x, at.z, 0.4), 1 / 60 / CONFIG.CHASE.sceneBlend, { ...far })));
+  });
+});
+
+describe('beta stage 09: out in the grey zone', () => {
+  /** `n` steps of 0.1 s with the stick held forward, facing `yaw` (0 is north, -z), while `more` says so. */
+  const walk = (r: ReturnType<typeof rig>, yaw: number, n: number, more: () => boolean = () => true): void => {
+    for (let i = 0; i < n && more(); i++) {
+      r.game.player.yaw = yaw;
+      r.input.next = { forward: 1 };
+      r.tick(100);
+    }
+  };
+
+  test('enterGrey puts you out there in its flat grey, the sky dome hidden, the map held, the wall yours; through the opening you are home', () => {
+    const r = rig(), g = r.game;
+    filmed(r);
+    r.tick(0);
+    g.clock.jumpTo({ day: 2, phase: 'day', t: 100 });
+    r.tick();
+    const showSky = vi.spyOn(g.view, 'showSky'), held = vi.spyOn(r.ui, 'holdMap');
+    const from = { x: g.player.x, z: g.player.z, yaw: 0.5, way: 'hole' as const };
+    g.grey.enterGrey(from);
+    g.view.camera.position.set(g.player.x, 1.7, g.player.z); // this kit's placeEye stands still: the eye put by hand
+    r.tick(100);
+    expect(isGray(g.player.x, g.player.z)).toBe(true);
+    expect((g.view.scene.background as THREE.Color).getHex()).toBe(GREY);
+    expect(showSky).toHaveBeenLastCalledWith(false);
+    expect(held).toHaveBeenLastCalledWith(true);
+    expect(g.view.scene.getObjectByName('grey')!.visible).toBe(true);
+    // Beside the opening the wall holds you on its face.
+    Object.assign(g.player, { x: GREY_ORIGIN.x + 10, z: GREY_ORIGIN.z - 2 });
+    walk(r, Math.PI, 12);
+    expect(g.player.z).toBeLessThanOrEqual(GREY_ORIGIN.z - CONFIG.WALL_T / 2 - CONFIG.PLAYER.radius + 1e-3);
+    expect(isGray(g.player.x, g.player.z)).toBe(true);
+    // Through the opening while it is open: home, where you left from, facing in; the grey hidden, the sky back.
+    Object.assign(g.player, { x: GREY_ORIGIN.x, z: GREY_ORIGIN.z - 2 });
+    walk(r, Math.PI, 12, () => isGray(g.player.x, g.player.z));
+    expect([g.player.x, g.player.z, g.player.yaw]).toEqual([from.x, from.z, from.yaw + Math.PI]);
+    g.view.camera.position.set(g.player.x, 1.7, g.player.z);
+    r.tick(100);
+    expect(g.view.scene.getObjectByName('grey')!.visible).toBe(false);
+    expect(showSky).toHaveBeenLastCalledWith(true);
   });
 });

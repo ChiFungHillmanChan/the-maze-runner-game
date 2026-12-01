@@ -921,3 +921,55 @@ test('beta stage 05: sat on a wall top, the body plays the kit\'s sit once and s
   const { fig: plain } = worker(kitWith([PLAYER_BODY.man]));
   expect(workOf(plain, 'sit')).toBeNull();
 });
+
+// ---- beta stage 09: the grey zone's outline
+
+test('outlined (the grey zone): the body writes depth alone, a hull on its own skeleton draws its edge; no face, no shadow; and back', () => {
+  const { fig } = built();
+  tell(fig, HIGH);
+  for (let t = 0; t <= DEPTH_WAIT_S + 0.1; t += 0.1) step(fig, 0.1);
+  expect(drawCost(fig)).toMatchObject({ draws: 2, casting: 1 });
+  const body = bodyOf(fig), own = body.material;
+  fig.outline(true);
+  expect(fig.outlinedNow).toBe(true);
+  expect((body.material as THREE.Material).colorWrite).toBe(false);
+  const hull = skinnedMeshes(fig).find((m) => m.name === 'youOutline')!;
+  expect(hull.geometry).toBe(body.geometry);
+  expect(hull.skeleton).toBe(body.skeleton);
+  expect((hull.material as THREE.MeshBasicMaterial).side).toBe(THREE.BackSide);
+  expect((hull.material as THREE.MeshBasicMaterial).toneMapped).toBe(false);
+  step(fig, 0.1);
+  // Shown: the body's depth and the hull, neither casting; no face.
+  expect(drawCost(fig)).toMatchObject({ draws: 2, casting: 0 });
+  expect(fig.faces.mesh.count).toBe(0);
+  // The hull's program pushes it out along its normals in view space, after the body's skinning.
+  const s = { vertexShader: THREE.ShaderLib.basic.vertexShader, fragmentShader: THREE.ShaderLib.basic.fragmentShader, uniforms: {} };
+  (hull.material as THREE.Material).onBeforeCompile(s as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+  expect(s.vertexShader).toMatch(/#include <project_vertex>\s*mvPosition\.xyz \+= normalize\( normalMatrix \* objectNormal \)/);
+  fig.outline(true); // no change: nothing new
+  expect(skinnedMeshes(fig).filter((m) => m.name === 'youOutline')).toHaveLength(1);
+  fig.outline(false);
+  expect(body.material).toBe(own);
+  expect(hull.visible).toBe(false);
+  step(fig, 0.1);
+  expect(drawCost(fig)).toMatchObject({ draws: 2, casting: 1 });
+  expect(fig.faces.mesh.count).toBe(1);
+});
+
+test('outlined before the kit comes, the figure built is outlined; freeing it frees the hull and gives the body its own material back', () => {
+  const fig = new PlayerFigure('man');
+  fig.outline(true);
+  const kit = kitWith([PLAYER_BODY.man, PLAYER_BODY.woman]);
+  fig.setKit(kit);
+  const body = bodyOf(fig), own = (fig as unknown as { built: { material: THREE.Material } }).built.material;
+  expect((body.material as THREE.Material).colorWrite).toBe(false);
+  const hull = skinnedMeshes(fig).find((m) => m.name === 'youOutline')!;
+  const freed = vi.spyOn(hull.material as THREE.Material, 'dispose');
+  fig.setKit(kit); // a new figure: the old one freed, the new one outlined
+  expect(freed).toHaveBeenCalledTimes(1);
+  expect(hull.parent).toBeNull();
+  expect(body.material).toBe(own);
+  expect(skinnedMeshes(fig).filter((m) => m.name === 'youOutline')).toHaveLength(1);
+  fig.dispose();
+  expect(skinnedMeshes(fig)).toHaveLength(0);
+});
