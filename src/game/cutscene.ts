@@ -117,6 +117,8 @@ export interface CutsceneHost {
    * drawn until a scene starts or it answers false (none: false); while it says yes, the frame is drawn black (R15).
    */
   opening?(): boolean;
+  /** Whether a scene must wait for the player's body to come in (Game.bodyComing, R27): none starts meanwhile. */
+  waitBody?(): boolean;
 }
 
 /** The scene playing: its anchors, frozen as it started, how far in it is, and how far its cues have played. */
@@ -227,11 +229,12 @@ export class CutscenePlayer implements RunSystem {
 
   /**
    * At the end of a step of play, once the step has settled (Game calls it after the Husks: a catch in that very step
-   * has started the death fade, and no scene starts over it), the next scene waiting starts if nothing is in its way.
+   * has started the death fade, and no scene starts over it), the next scene waiting starts if nothing is in its way
+   * (SceneGate), and the player's body is not still coming (waitBody).
    * Not RunSystem.step, which runs before the Husks.
    */
   startNext(): void {
-    if (this.playing || this.queue.size === 0) return;
+    if (this.playing || this.queue.size === 0 || this.host.waitBody?.() === true) return;
     const next = this.queue.next(sceneMayStart(this.host.gate()));
     if (next) this.start(next);
   }

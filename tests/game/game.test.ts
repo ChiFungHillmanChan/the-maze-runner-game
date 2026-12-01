@@ -12,7 +12,7 @@ import type { UiRun } from '../../src/game/gameUi';
 import { ARM, ChaseRig, PIVOT_Y, blendCam, handPoint, wideFov } from '../../src/game/chase';
 import { liveBoxSource } from '../../src/game/collision';
 import type { InputFrame } from '../../src/game/input';
-import { PeopleSystem } from '../../src/game/people';
+import { COMPILE_DEADLINE_MS, PeopleSystem } from '../../src/game/people';
 import { LOOK_RATE, MAX_PITCH } from '../../src/game/player';
 import { RunnerSystem } from '../../src/game/runner';
 import { startSave, type FlowEvent } from '../../src/game/runFlow';
@@ -1285,7 +1285,7 @@ describe('the story wired in (Task 12)', () => {
     expect(c.game.cutscene.filming()).toBe(false);
   });
 
-  test('a New Game opens on black: each frame drawn before the trailer starts is black, in both views; the trailer then starts and plays; a save past it, or one marked past it before its first frame (the dev pages), is never black (R15)', { timeout: 20_000 }, () => {
+  test('a New Game opens on black: each frame drawn before the trailer starts is black, in both views; the trailer then starts and plays; a save past it, or one marked past it before its first frame (the dev pages), is never black (R15)', { timeout: 20_000 }, async () => {
     fakes.story.make = fakes.story.real; // the story as in real play
     /** What each frame drawn shows over the world: the scene overlay's fade at 1 is black, the trailer's own frames are its. */
     const watch = (g: Game): string[] => {
@@ -1302,7 +1302,13 @@ describe('the story wired in (Task 12)', () => {
       return seen;
     };
     for (const view of ['first', 'third'] as const) {
-      const r = rig({ settings: { ...SETTINGS, view } }), g = r.game, seen = watch(g);
+      // Third person with your body in (R27: a scene waits for it), first person with the kit still loading (it never waits).
+      const r = rig({ settings: { ...SETTINGS, view }, characters: view === 'third' ? Promise.resolve(peopleKit()) : undefined }), g = r.game, seen = watch(g);
+      if (view === 'third') {
+        await new Promise((go) => setTimeout(go, 0));
+        const ready = vi.spyOn(PeopleSystem.prototype, 'figuresReady', 'get').mockReturnValue(true);
+        onTestFinished(() => ready.mockRestore());
+      }
       // The pointer lock not yet taken (a focus pause): no step of play, so the story has cued nothing yet.
       r.control.pause = 'focus';
       r.tick(0);
@@ -2231,11 +2237,11 @@ describe('third person', () => {
    * recorded (copies), placeEye spied. `settings` is the run's own: a test flips the view by writing it. The screen is
    * 16:9 (`aspect` to change it), where a third-person talk or scene frame keeps its own fov (R26 widens it on narrower).
    */
-  async function thirdRun(over: { view?: Settings['view']; characters?: Promise<unknown>; ready?: boolean; aspect?: number } = {}) {
+  async function thirdRun(over: { view?: Settings['view']; characters?: Promise<unknown>; ready?: boolean; aspect?: number; save?: SaveData } = {}) {
     const ready = vi.spyOn(PeopleSystem.prototype, 'figuresReady', 'get').mockReturnValue(over.ready ?? true);
     onTestFinished(() => ready.mockRestore());
     const settings: Settings = { ...SETTINGS, view: over.view ?? 'third' };
-    const r = rig({ settings, characters: over.characters ?? Promise.resolve(peopleKit()) });
+    const r = rig({ settings, characters: over.characters ?? Promise.resolve(peopleKit()), save: over.save });
     await new Promise((go) => setTimeout(go, 0));
     const g = r.game, cams: Cam[] = [], hands: (Hand | null)[] = [];
     g.view.camera.aspect = over.aspect ?? 16 / 9;
@@ -2327,31 +2333,125 @@ describe('third person', () => {
     expect(bodyShown(g)).toBe(true);
   });
 
-  test('until the figures are in, or with the kit failed, third person draws first person', async () => {
-    // The kit still loading: no figure to show.
-    const loading = await thirdRun({ characters: new Promise(() => {}) });
-    loading.r.tick(0);
-    loading.r.tick();
-    expect(loading.g.you.ready).toBe(false);
-    expect([loading.eyes.mock.calls.length, loading.cams.length, loading.hands.length]).toEqual([2, 0, 0]);
-    loading.g.stop(); // its frames off the shared queue
-    // In, but the people's compile not settled: their figures are held, and the chase with them.
-    const held = await thirdRun({ ready: false });
-    held.r.tick(0);
-    held.r.tick();
-    expect(held.g.you.ready).toBe(true);
-    expect([held.eyes.mock.calls.length, held.cams.length, held.hands.length]).toEqual([2, 0, 0]);
-    expect(bodyShown(held.g)).toBe(false);
-    held.ready.mockReturnValue(true); // settled
-    held.r.tick();
-    expect([held.eyes.mock.calls.length, held.cams.length]).toEqual([2, 1]);
-    held.g.stop();
-    // The kit failed: first person for the run.
+  /** A kit that lands when `land` is called: your body's, and the people's. */
+  function slowKit(): { characters: Promise<CharacterKit>; land: () => Promise<void> } {
+    let go!: (k: CharacterKit) => void;
+    const characters = new Promise<CharacterKit>((resolve) => (go = resolve));
+    return { characters, land: async () => { go(peopleKit()); await new Promise((t) => setTimeout(t, 0)); } };
+  }
+
+  test('in third person the chase is placed from the first frame while your body loads, and the body appears once in: never a first-person frame (R27)', async () => {
+    // Continue (a save past the opening) in third person, the kit still loading.
+    const past = startSave(5);
+    setFlag(past.people, mission('trailer'), 1);
+    const kit = slowKit();
+    const { r, g, cams, hands, eyes, ready } = await thirdRun({ characters: kit.characters, ready: false, save: past });
+    r.tick(0);
+    r.tick();
+    expect(g.you.ready).toBe(false);
+    expect([cams.length, eyes.mock.calls.length]).toEqual([2, 0]); // the chase from frame one, never the eye
+    expect(cams[0].lookY).toBeCloseTo(PIVOT_Y, 9);
+    expect(hands).toHaveLength(2); // the lantern at the hand, as third person hangs it
+    expect(hands.every((h) => h !== null)).toBe(true);
+    expect(bodyShown(g)).toBe(false); // no body yet
+    // Your figure built, the people's compile not settled: still the chase, the body still away.
+    await kit.land();
+    r.tick();
+    expect(g.you.ready).toBe(true);
+    expect(bodyShown(g)).toBe(false);
+    // In: the body appears where it stands, and the frames go on as they were.
+    ready.mockReturnValue(true); // the people's compile settled
+    r.tick();
+    expect(bodyShown(g)).toBe(true);
+    for (let i = 0; i < 5; i++) r.tick();
+    expect([cams.length, eyes.mock.calls.length]).toEqual([9, 0]);
+  });
+
+  test('a failed kit, one without your body, or one not in by its deadline draws first person; a body coming after the deadline brings third person back (R27)', async () => {
+    // The kit failed: first person from the first frame, for the run.
     const failed = await thirdRun({ characters: Promise.reject(new Error('the kit failed to load')) });
     failed.r.tick(0);
     for (let i = 0; i < 3; i++) failed.r.tick();
     expect(failed.g.you.ready).toBe(false);
     expect([failed.eyes.mock.calls.length, failed.cams.length, failed.hands.length]).toEqual([4, 0, 0]);
+    failed.g.stop();
+    // A kit that came without the player's bodies: the same.
+    const bare = await thirdRun({ characters: Promise.resolve({ ...peopleKit(), bodies: new Map() }) });
+    bare.r.tick(0);
+    bare.r.tick();
+    expect([bare.eyes.mock.calls.length, bare.cams.length]).toEqual([2, 0]);
+    bare.g.stop();
+    // A kit still loading: the chase until COMPILE_DEADLINE_MS of page time from the run's first frame, then first person.
+    const kit = slowKit();
+    const late = await thirdRun({ characters: kit.characters });
+    late.r.tick(0);
+    late.r.tick(COMPILE_DEADLINE_MS - 20);
+    expect([late.cams.length, late.eyes.mock.calls.length]).toEqual([2, 0]);
+    late.r.tick(20);
+    late.r.tick();
+    expect([late.cams.length, late.eyes.mock.calls.length]).toEqual([2, 2]);
+    expect(late.hands.at(-1)).toBeNull(); // the lantern back on the camera
+    // It lands after all: third person again, the body shown.
+    await kit.land();
+    late.r.tick();
+    expect([late.cams.length, late.eyes.mock.calls.length]).toEqual([3, 2]);
+    expect(bodyShown(late.g)).toBe(true);
+  });
+
+  test('a New Game in third person waits black for your body before the trailer starts; past the deadline it starts without; in first person nothing waits (R27)', { timeout: 20_000 }, async () => {
+    fakes.story.make = fakes.story.real; // the story as in real play: the trailer opens a New Game
+    /** What each frame drawn shows over the world: the overlay's fade at 1 is black; and whether the trailer plays. */
+    const watch = (g: Game): string[] => {
+      const seen: string[] = [];
+      let up: { fade: number; filming: boolean } | null = null;
+      const host = g as unknown as { showScene(f: { fade: number; filming: boolean }): void; hideScene(): void; handBackFade(l: number): void };
+      vi.spyOn(host, 'showScene').mockImplementation((f) => void (up = f));
+      vi.spyOn(host, 'hideScene').mockImplementation(() => void (up = null));
+      vi.spyOn(host, 'handBackFade').mockImplementation(() => {});
+      Object.assign(g.view, { draw: () => void seen.push(up === null ? 'world' : up.fade === 1 ? (up.filming ? 'scene black' : 'black') : up.filming ? 'scene' : `fade ${up.fade}`) });
+      return seen;
+    };
+    /** The first frames: the pointer lock not yet taken (nothing steps), then `n` frames of play `ms` apart. */
+    const play = (r: ReturnType<typeof rig>, n: number, ms = 1000 / 60) => {
+      r.control.pause = 'focus';
+      r.tick(0);
+      r.tick();
+      r.control.pause = null;
+      for (let i = 0; i < n; i++) r.tick(ms);
+    };
+    // A slow kit: the trailer is cued on the first step, and waits; every frame black, nothing opens under it (R17).
+    const kit = slowKit();
+    const slow = await thirdRun({ characters: kit.characters, ready: false }), seen = watch(slow.g);
+    play(slow.r, 30);
+    expect(slow.g.cutscene.playingId).toBeNull();
+    expect(slow.g.cutscene.openingBlack).toBe(true);
+    expect(seen).toEqual(Array(32).fill('black'));
+    // The body in: the trailer starts on the next step, on its own black, and films you in it.
+    await kit.land();
+    slow.ready.mockReturnValue(true);
+    slow.r.tick();
+    expect(slow.g.cutscene.playingId).toBe('trailer');
+    expect(seen.at(-1)).toBe('scene black');
+    for (let i = 0; i < 5; i++) slow.r.tick();
+    expect(bodyShown(slow.g)).toBe(true);
+    slow.g.stop();
+    // A kit that never comes: black until the deadline, then the trailer starts, filmed first person.
+    const never = await thirdRun({ characters: new Promise(() => {}) }), seenNever = watch(never.g);
+    play(never.r, 9, 1000);
+    expect(never.g.cutscene.playingId).toBeNull();
+    expect(seenNever.every((s) => s === 'black')).toBe(true);
+    never.r.tick(1000);
+    never.r.tick();
+    expect(never.g.cutscene.playingId).toBe('trailer');
+    never.r.tick();
+    expect(bodyShown(never.g)).toBe(false); // filmed first person: no body
+    expect(never.hands.at(-1)).toBeNull(); // the lantern back on the camera since the deadline
+    never.g.stop();
+    // First person with a slow kit: the trailer starts on the first step of play, as ever.
+    const first = await thirdRun({ view: 'first', characters: new Promise(() => {}) }), seenFirst = watch(first.g);
+    play(first.r, 1);
+    expect(first.g.cutscene.playingId).toBe('trailer');
+    expect(seenFirst).toEqual(['black', 'black', 'scene black']);
   });
 
   test('right held stops you: sprint off, crouch kept, movement and look ignored (Review Focus 2)', async () => {

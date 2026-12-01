@@ -54,7 +54,7 @@ import { Input, type InputFrame } from './input';
 import { findInteraction, type Interaction } from './interact';
 import { NightFlow } from './nightFlow';
 import { pauseKeyLetsGo, viewHeld, type PauseReason } from './pause';
-import { PeopleSystem } from './people';
+import { COMPILE_DEADLINE_MS, PeopleSystem } from './people';
 import { LOOK_RATE, eyeHeight, followRules, newPlayer, stepPlayer, wakeUp, type MoveInput, type PlayerState } from './player';
 import { RunControl } from './runControl';
 import { RunnerSystem } from './runner';
@@ -279,6 +279,14 @@ export class Game {
   private readonly musicFrame: MusicFrame = { now: 0, tp: { day: 1, phase: 'day', t: 0 }, place: 'base', zone: -1, talking: false, cutscene: false };
   /** The rAF time (ms) of the run's first frame drawn, -1 before it; and whether armMusic has said to stop asking. */
   private firstDrawn = -1;
+  /**
+   * Your body's wait (R27): the kit failed, or none came that could build it; the page time of the run's first frame;
+   * and whether COMPILE_DEADLINE_MS of it has passed since (the people's own bound). Past it, a body not yet in counts as
+   * gone (bodyGone) until it comes.
+   */
+  private kitFailed = false;
+  private bodyFrom = -1;
+  private bodyLate = false;
   private armSettled = false;
   private readonly dust = new WallDust();
   /** Indexed by page - 1. */
@@ -373,7 +381,10 @@ export class Game {
       // kit's landing asks for finds your body in the scene as well.
       this.you = new PlayerFigure(this.body);
       this.view.scene.add(this.you);
-      opts.characters.then((kit) => this.you.setKit(kit), () => {});
+      opts.characters.then((kit) => {
+        this.you.setKit(kit);
+        if (!this.you.ready) this.kitFailed = true; // the kit came without your body or one of its clips
+      }, () => void (this.kitFailed = true));
       this.trailOn = opts.settings.guideTrail;
       this.trail.setEnabled(this.trailOn);
       // The ending's world beyond the door is seen through the open exit: its light plane makes way, and the outer wall
@@ -454,6 +465,7 @@ export class Game {
         anchors: () => ({ player: { x: this.player.x, z: this.player.z, yaw: this.player.yaw }, npc: (id) => this.npcSpot(id), place: placeSpot, site: {} }),
         input: () => this.frameInput, gate: () => this.sceneGate(), name: () => this.story.name,
         opening: () => this.storySystem.opensOnScene(), // the story's, built next
+        waitBody: () => this.bodyComing(),
       });
       this.systems.push(this.cutscene);
       // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.
@@ -587,6 +599,8 @@ export class Game {
     this.raf = requestAnimationFrame(this.frame);
     const elapsed = this.last < 0 ? 0 : (now - this.last) / 1000;
     this.last = now;
+    if (this.bodyFrom < 0) this.bodyFrom = now;
+    else if (!this.bodyLate && now - this.bodyFrom >= COMPILE_DEADLINE_MS) this.bodyLate = true;
     const workStart = performance.now();
 
     const paused = this.control.checkPause();
@@ -1116,9 +1130,9 @@ export class Game {
     // crouch with no step holds its clip where it is. In a scene filmed in third, where the scene has you.
     if (filming) {
       const you = shot.you;
-      this.you.update(you.x, you.y, you.z, you.yaw, false, third && this.rig.bodyShown, realDt);
+      this.you.update(you.x, you.y, you.z, you.yaw, false, third && this.rig.bodyShown && this.bodyIn, realDt);
     } else {
-      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown, realDt);
+      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt);
     }
     // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour
     // in the Yard, the corridor's in the maze, in a scene the same dimmed with the lights. Read once the camera is placed,
@@ -1132,11 +1146,30 @@ export class Game {
   }
 
   /**
-   * Whether third person draws this frame: Settings has it, your figure is built and the people's are in (their compile
-   * settled; before then, and with the kit failed, it is first person), and you are not hidden in the vines.
+   * Whether third person draws this frame: Settings has it, your body is in or still coming (R27: the chase is placed
+   * from the first frame while it loads, and the body appears once in; first person only with the kit failed, or past
+   * its deadline with no body), and you are not hidden in the vines.
    */
   private chaseWanted(): boolean {
-    return this.opts.settings.view === 'third' && this.you.ready && this.peopleSystem.figuresReady && this.night.hiddenIn < 0;
+    return this.opts.settings.view === 'third' && !this.bodyGone && this.night.hiddenIn < 0;
+  }
+
+  /** Your body is in: your figure built and the people's in too (their compile settled, or its deadline passed). */
+  private get bodyIn(): boolean {
+    return this.you.ready && this.peopleSystem.figuresReady;
+  }
+
+  /** Your body is not coming: the kit failed, or COMPILE_DEADLINE_MS passed from the run's first frame with it not in. */
+  private get bodyGone(): boolean {
+    return this.kitFailed || (this.bodyLate && !this.bodyIn);
+  }
+
+  /**
+   * A scene waits for your body (R27): in third person, until it is in, failed, or past its deadline, so no scene films
+   * without it. The opening's black (R15) holds meanwhile, and R17's hold with it. First person never waits.
+   */
+  private bodyComing(): boolean {
+    return this.opts.settings.view === 'third' && !this.bodyIn && !this.bodyGone;
   }
 
   /**
