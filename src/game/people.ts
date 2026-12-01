@@ -168,7 +168,7 @@ export class PeopleSystem implements RunSystem {
   onTalkClosed: ((npc: NpcId) => void) | null = null;
   /** The name the player gave, for `{name}` in talks and in a whisperer's caught line: null before one (the story sets it). */
   storyName: () => string | null = () => null;
-  /** Whether the stolen gun is in the player's hand (the story's gun line): nobody talks to them then (gunToast). */
+  /** Whether the stolen gun is in the player's hand (the story's gun line): nobody talks to them then (gunToast), and the truck offers no use (Game). */
   gunOut: () => boolean = () => false;
 
   constructor(private readonly host: PeopleHost) {

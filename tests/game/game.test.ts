@@ -4688,6 +4688,55 @@ describe("the whole-branch review's fixes to the game loop: no ending is lost, a
       expect(r.ui.use).toEqual(DRIVE);
     });
 
+    test("with the stolen gun out the truck offers no use and no drive goes on, in every phase of its line: the trapped silence too, which holds neither the gun up nor the gates (NG-7)", () => {
+      fakes.story.make = () => [gunLineBeat()];
+      const r = rig(), g = r.game, b = r.ui.blackout;
+      r.tick(0);
+      g.clock.jumpTo({ day: 3, phase: 'day', t: 100 });
+      r.tick();
+      g.people.story.flags['m.drivelesson'] = 1; // you can drive
+      filmed(r); // Mara's lines go up on the scene overlay's strip, which is DOM
+      /** Stood down by her cab, in reach of it and facing it. */
+      const byCab = (): void => void Object.assign(g.player, seatOf(g.truck.pose, 'driver'), { yaw: Math.PI / 2, pitch: 0 });
+      const truckUse = (): boolean => (r.ui.use as Interaction | null)?.kind === 'truck';
+      byCab();
+      r.tick();
+      expect(r.ui.use).toEqual(DRIVE); // before the gun is taken her cab offers the drive, as on any day
+
+      // The gun taken: the block, with the gun up. Ivo shot with no way on, then Mara where he stood: the silence.
+      g.cutscene.onDone!('gunTaken', false, []);
+      r.tick();
+      r.tick();
+      expect(g.storySystem.rules()).toMatchObject({ armed: true, pace: 0 });
+      for (const _who of ['ivo', 'mara']) {
+        g.player.pitch = 0;
+        r.input.next = { fire: true };
+        r.tick(100);
+        expect(b.active).toBe(true);
+        b.finish();
+        r.tick(100);
+        r.tick(100);
+      }
+      expect(g.storySystem.rules()).toMatchObject({ armed: false, gatesHeld: false, pace: 0, holdNight: true, sleep: false });
+      expect(r.endings).toEqual([]);
+
+      // In reach of her cab through the silence: no use of hers, press as you may.
+      byCab();
+      for (let i = 0; i < 10; i++) {
+        r.input.next = { interact: true };
+        r.tick(100);
+        expect([truckUse(), r.ui.use, g.truck.seated], `frame ${i}`).toEqual([false, null, false]);
+      }
+      // And a drive, were one going, ends where it is.
+      const frame = { dt: 0, tp: g.clock.timePoint(), jumped: false, input: {}, player: g.player, target: null } as unknown as StepFrame;
+      expect(g.truck.use(DRIVE, frame)).toBe(true);
+      expect(g.truck.seated).toBe(true);
+      r.input.next = { forward: 1 };
+      r.tick(100);
+      expect([g.truck.seated, g.truck.pose.speed]).toEqual([false, 0]);
+      expect(b.active).toBe(false); // still the silence: the one cue has not come yet
+    });
+
     test("a won exit is never lost to her gate trap's night death: from the right code at the live panel on, it kills nobody; before it, it is a catch as ever", () => {
       const atPanel = () => {
         const held = gates();
