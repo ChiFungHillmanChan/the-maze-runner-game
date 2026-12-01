@@ -33,7 +33,7 @@ import { makeWhisperBeats } from './whisper';
  * held, then hidden) and its HUD win over every other beat's; the feats come last, to see what every other beat did, but
  * for `rest` (stage 10), which reads the feats' `outRow`. The deep's beats (stage 10) share one DeepState, and the
  * burrow reads the gun line as it stands. So does the exit night, which never starts once the gun is stolen, and the dusk
- * count, which is not said then, and its twenty-first, who does not come.
+ * count, which is not said then, and its twenty-first, who does not come; and Hollis, who is not asked along then.
  */
 export function makeBeats(): Beat[] {
   const deep = newDeep();
@@ -44,7 +44,7 @@ export function makeBeats(): Beat[] {
     countBeat(() => gun.line() !== null), twentyFirstBeat(() => gun.line() !== null), ...makeWhisperBeats(),
     ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), ...makeCouncilBeats(), ...makeExitBeats(() => gun.line() !== null),
     memoriesBeat(), oldCampBeat(), truckBeat(),
-    homeBeat(deep), burrowBeat(deep, () => gun.line()), climbBeat(), sapBeat(), giveBackBeat(deep),
+    homeBeat(deep), burrowBeat(deep, () => gun.line()), climbBeat(), sapBeat(), giveBackBeat(deep, () => gun.line() !== null),
     ...makeFeatBeats(), restBeat(),
   ];
 }
