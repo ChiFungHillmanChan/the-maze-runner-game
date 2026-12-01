@@ -83,6 +83,11 @@ export interface SceneKit {
    */
   keepSkyFog(on: boolean): void;
   /**
+   * Shows or hides the sky dome (beta stage 09): hidden in the grey zone, which has no sky, only its flat grey background
+   * (render/grey/greySky). It holds until it is changed; shown from the start.
+   */
+  showSky(on: boolean): void;
+  /**
    * Compiles every material in the scene, a hidden mesh's too, for the target it is drawn into, and the Finish's
    * passes, without waiting on each shader where the browser can (renderer.compileAsync, through the Finish). In three
    * 0.187 the compile visits every mesh, shown or hidden (WebGLRenderer.compile's scene.traverse); only the lights it
@@ -502,6 +507,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
   const fogHere = (s: Sky, out: THREE.Color): THREE.Color => (skyFog ? out.setHex(s.fogColor) : placedFog(s, camera.position.x, camera.position.z, out));
   const placedFogColor = (out: THREE.Color): THREE.Color => (skyNow === null ? out.copy(fog.color) : fogHere(skyNow, out).multiplyScalar(fogK));
   const keepSkyFog = (on: boolean): void => void (skyFog = on);
+  const showSky = (on: boolean): void => void (sky.group.visible = on);
   const draw = (): void => {
     tellEye(); // after placeEye or placeCamera, before the frame: each aware thing hears where the eye is now
     placeFog(); // and the fog is the new place's on a cut's first frame (story rule 1)
@@ -613,7 +619,7 @@ export function createScene(renderer: THREE.WebGLRenderer, start: Tier | Readonl
 
   return {
     renderer, scene, camera, lights: { hemi, sun }, sunDir, get quality() { return quality; }, applyGraphics: applyGraphicsNow, setQuality, resize, followShadow, setLantern, mountLantern,
-    draw, placedFogColor, keepSkyFog, compile,
+    draw, placedFogColor, keepSkyFog, showSky, compile,
     fitFarToFog, setFar, placeEye, placeCamera, dimLights, dispose,
   };
 }
