@@ -1574,9 +1574,12 @@ describe('runProbe ends with an answer (R15h, R15i, R15j)', () => {
 
   test('fix round 1, M-2: a step waits for an idle slice with WARM_STEP_MIN_IDLE_MS left, or for the slice\'s timeout', async () => {
     const rig = rigProbe();
-    let ahead = 0; // the page's clock, moved on by the waits for the slices
-    const now = performance.now.bind(performance);
-    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + ahead);
+    // the page's clock, moved on by the waits for the slices alone: the machine's own time between two slices is not in
+    // it (each comes a real task later, and on a busy machine that task alone has been 20 ms), so the timeouts read the
+    // same on a slow machine as on a fast one. A whole-number start keeps the sums below exact.
+    let ahead = 0;
+    const start = Math.ceil(performance.now());
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => start + ahead);
     const waited = (ms: number) => (): void => void (ahead += ms);
     // the first two slices are nearly spent, the third has timed out though spent: the first step runs in the third
     rig.idleSlices([
