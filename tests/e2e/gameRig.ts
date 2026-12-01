@@ -241,11 +241,11 @@ const fakes = vi.hoisted(() => {
     }
     dispose(): void {}
   }
-  /** The script terminal (ui/scriptTerminal): what it was opened on, and a name and line typed (null: closed). */
+  /** The script terminal (ui/scriptTerminal): what it was opened on, and a name and line typed, PRINT, then stepped away. */
   class Terminal {
     static last: Terminal | null = null;
     isOpen = false;
-    view: { locked?: number; reply?: (name: string, line: string) => { ok: boolean } & Record<string, unknown> } | null = null;
+    view: { locked: number } | { reply(name: string, line: string): { id: string; name?: string; line?: string } } | null = null;
     private done: ((typed: { name: string; line: string } | null) => void) | null = null;
     constructor() {
       Terminal.last = this;
@@ -253,15 +253,19 @@ const fakes = vi.hoisted(() => {
     open(view: Terminal['view'], onDone: (typed: { name: string; line: string } | null) => void): void {
       Object.assign(this, { isOpen: true, view, done: onDone });
     }
-    /** The two fields typed and Enter: the terminal's own reply first (the real panel prints it), then page 7 if it takes them. */
-    type(name: string, line: string): unknown {
-      const reply = this.view?.reply?.(name, line) ?? null;
-      const ok = reply !== null && (reply as { ok?: boolean }).ok === true;
+    /**
+     * The two fields typed and PRINT, then Step away, as the real panel takes them: page 7 is printed for a reply of
+     * term.ok or term.rude (with the name as the reply cleaned it), and the panel's close hands it on; else nothing.
+     */
+    type(name: string, line: string): string | null {
+      const v = this.view;
+      const r = v && !('locked' in v) ? v.reply(name, line) : null;
+      const took = r !== null && (r.id === 'term.ok' || r.id === 'term.rude');
       const done = this.done;
       this.isOpen = false;
       this.done = null;
-      done?.(ok ? { name, line } : null);
-      return reply;
+      done?.(took ? { name: r!.name!, line: r!.line! } : null);
+      return r?.id ?? null;
     }
     dispose(): void {}
   }
@@ -521,6 +525,7 @@ export function rig(over: RigOver = {}) {
     useAt(at: { x: number; z: number }, from: { x: number; z: number } = at): Interaction | null {
       const dx = at.x - from.x, dz = at.z - from.z;
       Object.assign(game.player, { x: from.x, z: from.z, yaw: dx === 0 && dz === 0 ? game.player.yaw : Math.atan2(dx, -dz) });
+      tick(); // the story sees where you stand in one step, and Use offers what it said in the next
       tick();
       const offered = ui.use as Interaction | null;
       input.next = { interact: true };
@@ -529,6 +534,7 @@ export function rig(over: RigOver = {}) {
     },
     /** E pressed where the player stands: what was offered. */
     use(): Interaction | null {
+      tick();
       tick();
       const offered = ui.use as Interaction | null;
       input.next = { interact: true };
