@@ -34,7 +34,7 @@ const PUSH_COS = Math.cos((50 * Math.PI) / 180);
 export const SHORTCUT_GAP = 5;
 /** The door tool's use point stands this far into the corridor from the wall faced, answering within DOOR_REACH. */
 const DOOR_OUT = 0.3, DOOR_REACH = 1.6;
-/** The day the dev opens the sealed door at its first build (spec §3.2; TODO 7 asks you to walk in after it). */
+/** The day the dev opens the sealed door at its first build (spec §3.2; TODO 7 asks you to walk in after it), in a beta run. */
 export const OPEN_DAY = 7;
 
 export interface WorldBeatOpts {
@@ -138,7 +138,8 @@ export function worldBeat(opts: WorldBeatOpts = {}): Beat {
         else if (input.use === 'writeOut' && written(c) && near(c, spots.todo.at, NAME_REACH)) out.push({ kind: 'ending', id: 'write' });
       }
       rootPush(c, out);
-      if (c.tp.day >= OPEN_DAY && c.tp.phase === 'night' && !c.run.coreDoorOpen && !memo.opened) {
+      // A beta run's (its dev memory there): an old rig's story opens the core door by its own fire (beats/roots).
+      if (c.dev && c.tp.day >= OPEN_DAY && c.tp.phase === 'night' && !c.run.coreDoorOpen && !memo.opened) {
         memo.opened = true;
         out.push({ kind: 'coreDoor' });
       }

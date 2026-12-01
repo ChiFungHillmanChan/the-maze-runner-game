@@ -10,6 +10,7 @@ import { newRunner } from '../../src/people/runner';
 import { livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
 import type { Beat, StoryCtx, StoryCue, StoryInput, StoryUseKind } from '../../src/story/beat';
 import { OPEN_DAY, PUSH_SECONDS, worldBeat, type WorldBeatOpts } from '../../src/story/beats/world';
+import { newDev } from '../../src/story/devlog';
 import { learnedFlag } from '../../src/story/huskNames';
 import { RIGHT_ROOT, rootWalls } from '../../src/story/rootWalls';
 import { S18W } from '../../src/story/script/s18w';
@@ -179,8 +180,12 @@ describe('the sealed zone', () => {
     for (let t = 0; t < 8; t++) expect(r.step([], 0.5)).toEqual([]);
   });
 
-  test('day 7: the first build opens the sealed door, once', () => {
+  test('day 7: the first build opens the sealed door, once, in a beta run (an old rig has no dev memory)', () => {
+    const old = rig();
+    old.time({ day: OPEN_DAY, phase: 'night', t: 1 });
+    expect(old.step()).toEqual([]);
     const r = rig();
+    r.c.dev = newDev();
     r.time({ day: OPEN_DAY, phase: 'dusk', t: 30 });
     expect(r.step()).toEqual([]);
     r.time({ day: OPEN_DAY, phase: 'night', t: 1 });
