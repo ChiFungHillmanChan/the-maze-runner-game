@@ -9,7 +9,7 @@ import { loadSlot, type KV, type PlayerBody, type SaveData, type Settings } from
 import { SECTOR_OF_CELL, isYard } from '../../src/core/sectors';
 import { Game, MUSIC_ARM_AFTER, type GameOptions } from '../../src/game/Game';
 import type { UiRun } from '../../src/game/gameUi';
-import { ARM, ChaseRig, PIVOT_Y, blendCam, handPoint, wideFov } from '../../src/game/chase';
+import { ARM, ChaseRig, PIVOT_Y, blendCam, handPoint, lookNearChase, wideFov } from '../../src/game/chase';
 import { FOLIAGE_SEE } from '../../src/render/base/trees';
 import { liveBoxSource } from '../../src/game/collision';
 import type { InputFrame } from '../../src/game/input';
@@ -587,6 +587,11 @@ test("Game's third-person placing allocates nothing of its own: placeChase, wide
   expect(code).not.toMatch(/[=(,:?]\s*\[/);
   expect(code).not.toMatch(/[=(,:?]\s*\{/);
   expect(code).not.toMatch(/\b(?:of|in)\s*[[{]/);
+  // The helpers the frame calls outside the class: the gates' tests (R29, R30, R33) and the fade's distance (R32).
+  const helpers = source.slice(source.indexOf('function atEye('), source.indexOf('const SLEEP_FADE_OUT')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  for (const name of ['function atEye(', 'function nearEye(', 'function distTo(', 'function nearBack(']) expect(helpers, name).toContain(name);
+  expect(helpers).not.toMatch(/\bnew\s|=>|\bfunction\s*\(|\bArray\s*[.(]|\.(?:slice|map|filter|concat|from|assign|push|splice|reduce|forEach|bind|clone)\(|\.\.\.|\bObject\.|`|Math\.hypot\(/);
+  expect(helpers).not.toMatch(/[=(,:?]\s*[[{]/);
   // The box query is the one call out that allocates, and it is that alone: liveBoxSource at the place asked.
   const query = source.slice(to, source.indexOf('\n  }\n', source.indexOf('private boxesAt(', to)));
   expect(query.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').trim().split('\n').map((l) => l.trim())).toEqual([
@@ -2802,10 +2807,11 @@ describe('third person', () => {
     x: near(c.x), y: near(c.y), z: near(c.z), lookX: near(c.lookX), lookY: near(c.lookY), lookZ: near(c.lookZ), fov: near(c.fov),
   });
   /**
-   * A hand-made third camera, off the chase's place but within its arm (ARM) of your pivot at `at` (2.65 m), so a third
-   * track ending on it hands back with the blend (R30).
+   * A hand-made third camera, off the chase's place but within its arm (ARM) of your pivot at `at` (2.60 m), and looking
+   * 38° off the chase behind you facing 0.4 (within sceneTurn), so a third track ending on it hands back with the blend
+   * (R30, R33).
    */
-  const farFrom = (at: { x: number; z: number }): Cam => ({ x: at.x + 2, y: 2.8, z: at.z - 1.5, lookX: at.x + 0.5, lookY: 1, lookZ: at.z + 1, fov: 55 });
+  const farFrom = (at: { x: number; z: number }): Cam => ({ x: at.x + 1.2, y: 2.6, z: at.z + 2.2, lookX: at.x + 0.3, lookY: 1.2, lookZ: at.z - 1, fov: 55 });
   /** A frame given a stand-in third track: the hand-made camera `far`, you standing at `at` facing 0.4 (a third track has both). */
   const tracked = (far: Cam, at: { x: number; z: number }) => (f: SceneFrame): SceneFrame => ({ ...f, third: { ...far }, you: { x: at.x, y: 0, z: at.z, yaw: 0.4 } });
   const rootOf = (g: Game) => g.you.children.find((o) => o !== g.you.faces.mesh)!;
@@ -2817,13 +2823,13 @@ describe('third person', () => {
    * after it: each frame drawn, as the camera placed (null: the eye), the body, the lantern's calls and where you stand.
    * `shots` are the scene's frames as advance gave them; frame i < shots.length is shots[i]'s.
    */
-  async function sceneRun(view: Settings['view'], id: SceneId, site?: SceneSite, yaw = 0.4, after = 50) {
+  async function sceneRun(view: Settings['view'], id: SceneId, site?: SceneSite | ((at: { x: number; z: number }) => SceneSite), yaw = 0.4, after = 50) {
     const run = await openRun(yaw, { view });
     run.r.tick(0);
     for (let i = 0; i < 5; i++) run.r.tick();
     const shots = filmed(run.g);
     const chase = run.cams.at(-1) ?? null; // the camera third person drew last, in play
-    run.g.cutscene.play({ id, site });
+    run.g.cutscene.play({ id, site: typeof site === 'function' ? site(run.at) : site });
     const frames: { cam: Cam | null; body: boolean; hands: (Hand | null)[]; x: number; z: number; t: number | null }[] = [];
     const frame = (): void => {
       const c = run.cams.length, h = run.hands.length, e = run.eyes.mock.calls.length;
@@ -3372,12 +3378,92 @@ describe('third person', () => {
     expect(off).toBeLessThanOrEqual(ARM);
     expect(Math.hypot(last.x - p.x, last.y - CONFIG.PLAYER.eye, last.z - p.z)).toBeGreaterThan(CONFIG.CHASE.sceneNear); // a test at your eye would cut it
     expect(Math.hypot(back.x - last.x, back.y - last.y, back.z - last.z)).toBeLessThan(0.05); // a 36th of the blend from it
+    expect(lookNearChase(last, p.yaw, p.pitch)).toBe(false); // 53° off the chase: kept only for the talk that follows (R33)
     // The step after: Rook's talk opens, framed from the side as the arrival's last key framed it.
     r.tick();
     expect(g.peopleSystem.talkSpot).not.toBeNull();
     const talk = cams.at(-1)!;
     expect(Math.hypot(talk.x - last.x, talk.y - last.y, talk.z - last.z)).toBeLessThan(0.05);
     g.stop();
+  });
+
+  /** The angle in degrees between the looks of cameras `a` and `b`, each from its place to its look point. */
+  const turnOf = (a: Cam, b: Cam): number => {
+    const ax = a.lookX - a.x, ay = a.lookY - a.y, az = a.lookZ - a.z, bx = b.lookX - b.x, by = b.lookY - b.y, bz = b.lookZ - b.z;
+    return (Math.acos(Math.min(1, (ax * bx + ay * by + az * bz) / (Math.hypot(ax, ay, az) * Math.hypot(bx, by, bz)))) * 180) / Math.PI;
+  };
+
+  test('an ease between the chase and a scene\'s camera is a push in or out, never a turn: finalStart at your eye, entered facing away from its first shot, cuts in, and facing it within sceneTurn eases in; its last camera at your eye looking behind you cuts out, and looking your way eases out (R33)', { timeout: 30_000 }, async () => {
+    const G = -Math.PI / 2, blend = CONFIG.CHASE.sceneBlend, EYE = CONFIG.PLAYER.eye;
+    const gate = (at: { x: number; z: number }): SceneSite => ({ gate: { x: at.x, z: at.z, yaw: G } }); // the gate where you stand
+    // Facing the gate's way: its first shot, at your eye, looks back the other way.
+    const away = await sceneRun('third', 'finalStart', gate, G, 2);
+    const A = away.shots.length, first = away.shots[0].cam;
+    expect(Math.hypot(first.x - away.at.x, first.y - EYE, first.z - away.at.z)).toBeLessThan(CONFIG.CHASE.sceneNear); // R29 alone would ease
+    expect(turnOf(away.chase!, first)).toBeGreaterThan(150);
+    for (let i = 0; i < A; i++) expect(away.frames[i].cam, `frame ${i}`).toEqual(away.shots[i].cam); // cut: no eased frame
+    expect(away.frames[0].body).toBe(false);
+    // Its last camera, at your eye, looks your way (13° off the chase): the way out eases, the blend's first frame.
+    const end = away.shots[A - 1].cam, chaseA = chaseOf(away.at.x, away.at.z, G);
+    expect(turnOf(end, chaseA)).toBeLessThan(CONFIG.CHASE.sceneTurn);
+    expect(away.frames[A].cam).toEqual(closeCam(blendCam(end, chaseA, 1 / 60 / blend, { ...chaseA })));
+    // Facing its first shot, 0.3 rad off it: eased in from the chase over 0.6 s.
+    const yaw = -G + 0.3, facing = await sceneRun('third', 'finalStart', gate, yaw, 2);
+    const F = facing.shots.length;
+    expect(turnOf(facing.chase!, facing.shots[0].cam)).toBeLessThan(CONFIG.CHASE.sceneTurn);
+    let eased = 0;
+    for (let i = 0; i < F && facing.frames[i].t! / blend < 1; i++, eased++) {
+      expect(facing.frames[i].cam, `frame ${i}`).toEqual(closeCam(blendCam(facing.chase!, facing.shots[i].cam, facing.frames[i].t! / blend, { ...facing.chase! })));
+    }
+    expect(eased).toBeGreaterThanOrEqual(35);
+    for (let i = eased; i < F; i++) expect(facing.frames[i].cam, `frame ${i}`).toEqual(facing.shots[i].cam);
+    // Its last camera is at your eye (you stood at the gate), looking behind you: the way out cuts to the chase.
+    const last = facing.shots[F - 1].cam, chaseF = chaseOf(facing.at.x, facing.at.z, yaw);
+    expect(Math.hypot(last.x - facing.at.x, last.y - EYE, last.z - facing.at.z)).toBeLessThan(CONFIG.CHASE.sceneNear); // R30 alone would ease
+    expect(turnOf(last, chaseF)).toBeGreaterThan(150);
+    expect(facing.frames[F].cam).toEqual(closeCam(chaseF));
+    expect(facing.frames[F + 1].cam).toEqual(closeCam(chaseF));
+  });
+
+  test('a hand-back into a talk that may follow its scene (Beat.talksOnEnd: Rook after the arrival) keeps its first blend frame however turned, which the talk opening on the step after ends; with no talk open, that next frame cuts to the chase; with no talk to follow, a turned way out cuts at once (R33)', { timeout: 20_000 }, async () => {
+    const yaw = 0.4, EYE = CONFIG.PLAYER.eye, u = 1 / 60 / CONFIG.CHASE.sceneBlend;
+    /** Every frame of the scene at your eye, looking straight behind you. */
+    const behind = (at: { x: number; z: number }) => (f: SceneFrame): SceneFrame => ({
+      ...f, cam: { x: at.x, y: EYE, z: at.z, lookX: at.x - 5 * Math.sin(yaw), lookY: EYE, lookZ: at.z + 5 * Math.cos(yaw), fov: VIEW_FOV },
+    });
+    for (const follows of ['none', 'refused', 'talk'] as const) {
+      fakes.story.make = () => [{ id: 'seam', step() {}, talksOnEnd: (id: SceneId) => follows !== 'none' && id === 'nameFlash' }];
+      const { r, g, cams, at } = await openRun(yaw);
+      r.tick(0);
+      r.tick();
+      const shots = filmed(g, behind(at));
+      g.cutscene.play({ id: 'nameFlash' });
+      playOut(r, g);
+      const last = shots.at(-1)!.cam, chase = chaseOf(at.x, at.z, yaw);
+      expect(cams.at(-2)).toEqual(last);
+      expect(turnOf(last, chase)).toBeGreaterThan(160);
+      if (follows === 'none') {
+        expect(cams.at(-1), follows).toEqual(closeCam(chase)); // a cut, as a far camera's
+        g.stop();
+        continue;
+      }
+      expect(cams.at(-1), follows).toEqual(closeCam(blendCam(last, chase, u, { ...chase }))); // the scene's last camera, to within a 400th
+      if (follows === 'talk') {
+        // The talk the story opened on the step after: its framing, the blend ended (R14).
+        const pose = g.peopleSystem.poses.find((q) => q.id !== 'sol' && q.activity !== 'hurt' && q.onStage)!;
+        expect(g.peopleSystem.use({ kind: 'talk', npc: pose.id }, { tp: g.clock.timePoint() } as StepFrame)).toBe(true);
+        partnerAt(g, at.x + 0.5, at.z - 1.2);
+        r.control.pause = 'talk';
+        r.tick(100);
+        expect(cams.at(-1)).toEqual(twoShot(at.x, at.z, at.x + 0.5, at.z - 1.2, 1));
+      } else {
+        r.tick(); // no talk opened: the blend toward the chase, a turn, is ended here
+        expect(cams.at(-1), follows).toEqual(closeCam(chase));
+        r.tick();
+        expect(cams.at(-1), follows).toEqual(closeCam(chase));
+      }
+      g.stop();
+    }
   });
 
   test('a view flip mid-scene applies on the next frame, and a scene ended in first person hands back with no blend (Review Focus 3)', async () => {

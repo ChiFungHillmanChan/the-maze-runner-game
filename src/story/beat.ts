@@ -190,4 +190,10 @@ export interface Beat {
    * The frames between the two are drawn black, as a scene's own fade draws it, never the play view (game/cutscene, R25).
    */
   cuesOnEnd?(id: SceneId): boolean;
+  /**
+   * Whether this beat may open a talk as scene `id` ends (Rook's after the arrival and after the council, Ivo's after
+   * rescueFound), on the step after it. Third person's way out of that scene is judged by the talk it hands to, whose
+   * framing ends the hand-back on the step after, not by the chase (game/Game, R33).
+   */
+  talksOnEnd?(id: SceneId): boolean;
 }

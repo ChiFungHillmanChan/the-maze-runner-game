@@ -35,6 +35,7 @@ import { applySky, skyAt } from '../render/sky';
 import { StoryPropsView } from '../render/storyProps';
 import { makeTextures } from '../render/textures';
 import type { Ending, PropView, StoryRules } from '../story/beat';
+import type { SceneId } from '../story/ids';
 import type { SceneFrame } from '../story/scene';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { debugRequested } from '../ui/controls';
@@ -45,7 +46,7 @@ import type { RunSummary } from '../ui/menus';
 import { NameEntry } from '../ui/nameEntry';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
-import { ARM, ChaseRig, copyCam, pivotHeight, wideFov, type ChaseCam } from './chase';
+import { ARM, ChaseRig, copyCam, lookNear, lookNearChase, pivotHeight, wideFov, type ChaseCam } from './chase';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
@@ -87,10 +88,19 @@ function freeAll(parts: readonly (() => void)[]): void {
   if (thrown) throw thrown.error;
 }
 
-/** Whether camera `c` stands within CHASE.sceneNear of the eye at (x, eye, z): a scene opening there is eased into (R29). */
-function nearEye(c: Readonly<ChaseCam>, x: number, eye: number, z: number): boolean {
+/** Whether camera `c` stands within CHASE.sceneNear of the eye at (x, eye, z) (R29). */
+function atEye(c: Readonly<ChaseCam>, x: number, eye: number, z: number): boolean {
   const dx = c.x - x, dy = c.y - eye, dz = c.z - z;
   return dx * dx + dy * dy + dz * dz <= CONFIG.CHASE.sceneNear * CONFIG.CHASE.sceneNear;
+}
+
+/**
+ * Whether a scene filmed as written opening on camera `c` is eased into from `from`, the camera third person drew last:
+ * `c` stands within CHASE.sceneNear of the eye at (x, eye, z) (R29), and looks within CHASE.sceneTurn of `from` (R33),
+ * so the ease is a push in, never a turn (finalStart's first camera at your eye looks back at the gate).
+ */
+function nearEye(c: Readonly<ChaseCam>, from: Readonly<ChaseCam>, x: number, eye: number, z: number): boolean {
+  return atEye(c, x, eye, z) && lookNear(from, c);
 }
 
 /** How far camera `c` stands from the point (x, y, z), in metres. */
@@ -104,10 +114,11 @@ function distTo(c: Readonly<ChaseCam>, x: number, y: number, z: number): number 
  * A scene filmed as written must end within CHASE.sceneNear of your eye, as its way in must open there (R29); a scene
  * with a third track (`tracked`) within the chase's own full arm (ARM) of your head's pivot, as the arrival's last key,
  * the talk's two-shot about 2 m off, does. Inside that reach the blend's start lies in the walls queried round you, which
- * it is checked against (ChaseRig.follow, A); a camera further off (a scene ending at a gate across the base) cuts.
+ * it is checked against (ChaseRig.follow, A); a camera further off (a scene ending at a gate across the base) cuts. The
+ * turn is the hand-back's own test (lookNearChase, R33).
  */
 function nearBack(c: Readonly<ChaseCam>, tracked: boolean, x: number, eye: number, z: number): boolean {
-  if (!tracked) return nearEye(c, x, eye, z);
+  if (!tracked) return atEye(c, x, eye, z);
   const dx = c.x - x, dy = c.y - pivotHeight(eye), dz = c.z - z;
   return dx * dx + dy * dy + dz * dz <= ARM * ARM;
 }
@@ -279,6 +290,13 @@ export class Game {
   private lastShot = false;
   /** A scene filmed as written is being eased into from the chase (filmWritten, R29). */
   private easing = false;
+  /** The scene the last scene frame drawn was of: the hand-back asks the story whether a talk follows it (R33). */
+  private sceneId: SceneId | null = null;
+  /**
+   * A hand-back blend started into a talk that may follow its scene, turned past sceneTurn from the chase (R33): on the
+   * next frame the talk's framing ends it, or, with no talk open, it is ended there (a cut).
+   */
+  private talkSeam = false;
   /**
    * The camera the last third-person frame was placed at (play or scene), copied field by field (made once): the hand-back
    * blends the chase from a scene's last, and the ease into a scene filmed as written starts from play's last (R29).
@@ -1138,25 +1156,37 @@ export class Game {
     const written = shot !== null && !filming && wanted;
     const chase = !shot && wanted;
     if (chase && !this.chaseOn) this.rig.reset(p.yaw); // a switch into third: the chase as new, the body facing your way
+    // The frame after a hand-back into a talk (talkSeam): the talk opened ends the blend (ChaseRig.talk); with none, the
+    // blend toward the chase, a turn, is ended here, a cut (R33).
+    if (this.talkSeam) {
+      this.talkSeam = false;
+      if (chase && this.peopleSystem.talkSpot === null) this.rig.endBlend();
+    }
     // The hand-back from a scene seen in third and watched to its end: the chase blends from the scene's last camera.
     // After the reset, which would end the blend: a scene's frames are never the chase's, so the first frame after one
     // always resets. A skipped scene hands back with a plain cut, the reset alone: its camera was mid-scene, and the blend
-    // is not cut by walls (R8). So does one last drawn first person (sceneThird false), and one whose last camera is not
-    // near you (nearBack: a scene ending at a gate across the base, R30).
+    // is not cut by walls (R8). So does one last drawn first person (sceneThird false), one whose last camera is not
+    // near you (nearBack: a scene ending at a gate across the base, R30), and one whose last camera looks more than
+    // sceneTurn away from the chase (R33: an ease is never a turn). Unless a talk may follow the scene (the arrival's
+    // last key is the talk's framing, 53° off the chase): the talk, opening on the step after, ends the blend at its
+    // first frame, which is the scene's last camera to within a 400th of the way; with no talk, the next frame cuts.
     if (chase && this.sceneThird && !this.cutscene.lastSkipped && nearBack(this.lastCam, this.sceneTracked, p.x, this.eye, p.z)) {
-      this.rig.blendFrom(this.lastCam);
+      const turned = !lookNearChase(this.lastCam, p.yaw, p.pitch);
+      this.talkSeam = turned && this.sceneId !== null && this.storySystem.talksOnEnd(this.sceneId);
+      if (!turned || this.talkSeam) this.rig.blendFrom(this.lastCam);
     }
     // A scene filmed as written, on its first frame: eased into from play's last third-person camera when its own first
     // camera is within sceneNear of your eye and the frame is not black; cut to when it opens on a cut-away or a full
     // fade's black, after a first-person frame, or under the black before it (R15, R25's two scenes back to back) (R29).
     if (written && !this.lastShot) {
-      this.easing = this.lastThird && !this.cutscene.startedOnBlack && shot.fade < 1 && nearEye(shot.cam, p.x, this.eye, p.z);
+      this.easing = this.lastThird && !this.cutscene.startedOnBlack && shot.fade < 1 && nearEye(shot.cam, this.lastCam, p.x, this.eye, p.z);
       if (this.easing) this.rig.startEase(this.lastCam);
     } else if (!written) this.easing = false;
     this.chaseOn = chase;
     this.sceneThird = shot !== null && wanted;
     this.sceneTracked = filming;
     this.lastShot = shot !== null;
+    if (shot) this.sceneId = this.cutscene.playingId ?? this.sceneId; // a scene's frames, its last too
     const third = filming ? this.filmThird(shot) : written ? this.filmWritten(tp, shot) : chase && this.placeChase(tp, dt, realDt);
     if (filming) {
       // A scene filmed with you in it (filmThird placed its camera), the sun's shadows following you.

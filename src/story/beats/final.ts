@@ -91,6 +91,7 @@ export function makeFinalBeats(): Beat[] {
 
   const council: Beat = {
     id: 'final.council',
+    talksOnEnd: (id) => id === 'council', // Rook's talk, on the step after the council ends
     step(c, inputs, out: StoryCue[]) {
       const flags = c.people.story.flags;
       if (inputs.some((i) => i.kind === 'sceneDone' && i.id === 'council')) out.push({ kind: 'talk', npc: 'rook' });

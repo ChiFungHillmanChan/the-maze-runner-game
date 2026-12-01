@@ -1,8 +1,10 @@
+import { readFileSync, readdirSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import type { Beat, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { FREE_RULES } from '../../src/story/beat';
 import { makeBeats, runBeats } from '../../src/story/beats';
 import { SCENES } from '../../src/story/scenes';
+import { SCENE_IDS } from '../../src/story/ids';
 import { FRAGMENTS } from '../../src/story/fragments';
 import { newStory } from '../../src/story/state';
 
@@ -68,4 +70,22 @@ test('the registries are in place: makeBeats has unique ids and the scene and fr
   expect(new Set(ids).size).toBe(ids.length);
   expect(typeof SCENES).toBe('object');
   expect(Array.isArray(FRAGMENTS)).toBe(true);
+});
+
+test('the beats say which scenes a talk may follow (Beat.talksOnEnd, R33): Rook after the arrival and the council, Ivo after rescueFound; every talk a beat opens on a scene\'s end is one of them', () => {
+  const beats = makeBeats();
+  const said = SCENE_IDS.filter((id) => beats.some((b) => b.talksOnEnd?.(id) === true));
+  expect([...said].sort()).toEqual(['arrival', 'council', 'rescueFound']);
+  // The talks the beats push as a scene ends: each `kind: 'talk'` cue, the scene's id on its line or the line before.
+  const pushed: string[] = [];
+  for (const file of readdirSync('src/story/beats')) {
+    const lines = readFileSync(`src/story/beats/${file}`, 'utf8').split('\n');
+    lines.forEach((line, i) => {
+      if (!line.includes("kind: 'talk'")) return;
+      const id = /id === '(\w+)'/.exec(`${lines[i - 1] ?? ''}\n${line}`);
+      expect(id, `${file}:${i + 1}`).not.toBeNull();
+      pushed.push(id![1]);
+    });
+  }
+  expect([...pushed].sort()).toEqual(['arrival', 'council', 'rescueFound']);
 });

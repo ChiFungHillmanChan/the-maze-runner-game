@@ -138,6 +138,12 @@ export class StorySystem implements RunSystem {
     return false;
   }
 
+  /** Whether a beat may open a talk as scene `id` ends (Beat.talksOnEnd: Rook's after the arrival), on the step after (R33). */
+  talksOnEnd(id: SceneId): boolean {
+    for (const b of this.beats) if (b.talksOnEnd?.(id) === true) return true;
+    return false;
+  }
+
   /** The story's props now, as the beats place them. */
   props(): readonly PropView[] {
     return this.out?.props ?? [];
