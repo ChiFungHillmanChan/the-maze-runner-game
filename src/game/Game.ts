@@ -720,11 +720,11 @@ export class Game {
         onBroken: (piece, by) => this.betaLog.broken(piece, by),
       });
       this.systems.push(this.breaks);
-      // The mission board's pins, and the Missions tab's, go to the story block; its Close button takes the mouse back
+      // The Missions tab's pins go to the story block; the duty board's Close button takes the mouse back
       // in that click (a refusal lands on "Click to resume", as a lost lock does). E and Esc are update's.
       const pin = (id: PinId): void => this.storySystem.pin(id);
-      this.ui.missionBoard.onPin = pin;
       this.ui.journal.onPin = pin;
+      this.cast.wireBoard(this.ui.missionBoard); // beta stage 04: the duty board's cuts, messages and night-6 pick
       this.ui.missionBoard.onClose = () => this.control.requestLock();
 
       // The map pen: a Continue brings back the slot's marks, and each finished stroke is saved (RunControl gives the
@@ -1208,7 +1208,7 @@ export class Game {
     const tonight = boardLines(this.runnerSystem.knowledge(tp).board, tp, this.world).slice(0, 2).join(' ');
     this.ui.journal.close();
     this.ui.board.close();
-    this.ui.openMissionBoard(this.storySystem.boardView(today, tonight), boardHeading(tp));
+    this.ui.openMissionBoard(this.cast.boardView(today, tonight), boardHeading(tp));
     this.control.freeLock();
   }
 

@@ -1,0 +1,310 @@
+/* The duty board (beta stage 04, ui/dutyBoard): the mission board's paper shell (05-panels.css) with four paper tags
+   over a cork body. Cards are pinned paper; the dev's ticks, notes and replies are in a blue pen; a cut card wears a
+   pink stamp; night 6's question is a single handwritten card. Every button is 44 px in touch mode, and the cards
+   shrink to fit 568 x 320 in the compact layout. */
+.duty-board .mission-board-sheet {
+  width: min(640px, 94vw);
+}
+
+.duty-tabs {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 -1px;
+  padding-left: 4px;
+}
+
+.duty-tabs[hidden] {
+  display: none;
+}
+
+.duty-tab {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--c-cork-edge);
+  border-bottom: 0;
+  border-radius: var(--r-1) var(--r-1) 0 0;
+  background: var(--c-cast-tab);
+  color: var(--c-ink);
+  cursor: pointer;
+  font: 600 13px var(--font-ui);
+  opacity: 0.8;
+}
+
+.duty-tab.on {
+  background: var(--c-cast-tab-on);
+  opacity: 1;
+}
+
+.duty-tab:focus-visible,
+.duty-button:focus-visible,
+.duty-card.cuttable:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
+}
+
+.duty-board-body {
+  padding: 10px;
+  border: 1px solid var(--c-cork-edge);
+  border-radius: 0 var(--r-1) var(--r-1) var(--r-1);
+  background: var(--c-cork);
+}
+
+.duty-todo,
+.duty-slip,
+.duty-msg,
+.duty-dev-note,
+.duty-question,
+.duty-confirm,
+.duty-roster-full {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--c-cast-card-line);
+  border-radius: 2px;
+  background: var(--c-cast-card);
+  box-shadow: var(--sh-cast-card);
+}
+
+.duty-todo-head,
+.duty-slip-head {
+  font: 600 12px var(--font-ui);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  opacity: 0.65;
+}
+
+.duty-todo-line {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.duty-tick {
+  flex: 0 0 1em;
+  color: var(--c-dev-pen);
+  font: var(--font-hand);
+  font-size: 18px;
+}
+
+.duty-dev-note,
+.duty-reply,
+.duty-q-ask {
+  color: var(--c-dev-pen);
+  font: var(--font-hand);
+  font-size: 17px;
+}
+
+.duty-slip {
+  background: var(--c-slip);
+  font: 13px / 1.45 var(--font-mono);
+  white-space: pre-wrap;
+}
+
+.duty-slip-line.mine {
+  text-decoration: underline var(--c-stamp) 2px;
+}
+
+.duty-pick-hint {
+  margin-bottom: 8px;
+  color: var(--c-slip);
+  font: 600 13px var(--font-ui);
+}
+
+.duty-roster {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.duty-card {
+  position: relative;
+  min-height: 64px;
+  padding: 8px 6px;
+  border: 1px solid var(--c-cast-card-line);
+  border-radius: 2px;
+  background: var(--c-cast-card);
+  box-shadow: var(--sh-cast-card);
+  color: var(--c-ink);
+  font: 14px / 1.3 var(--font-serif);
+  text-align: center;
+}
+
+.duty-card.cuttable {
+  cursor: pointer;
+}
+
+.duty-card.cuttable:hover,
+.duty-card.picked {
+  outline: 2px solid var(--c-stamp);
+}
+
+.duty-card.unnamed {
+  background: var(--c-unnamed);
+  color: var(--c-pencil);
+}
+
+.duty-card.pending {
+  border-style: dashed;
+  opacity: 0.6;
+}
+
+.duty-card.empty {
+  background: transparent;
+  box-shadow: none;
+  border-style: dashed;
+}
+
+.duty-card-name {
+  font-weight: 600;
+}
+
+.duty-card-job {
+  font: 11px / 1.3 var(--font-ui);
+  opacity: 0.7;
+}
+
+.duty-stamp {
+  margin-top: 4px;
+  color: var(--c-stamp);
+  font: 700 11px var(--font-ui);
+  letter-spacing: 0.08em;
+  transform: rotate(-6deg);
+}
+
+.duty-pin {
+  width: 8px;
+  height: 8px;
+  margin: 4px auto 0;
+  border-radius: 50%;
+  background: var(--c-cork-edge);
+}
+
+.duty-reserves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 10px;
+  color: var(--c-slip);
+  font: 13px var(--font-ui);
+}
+
+.duty-reserves-label {
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.duty-reserve {
+  padding: 2px 8px;
+  border-radius: 2px;
+  background: var(--c-cast-card);
+  color: var(--c-ink);
+}
+
+.duty-button {
+  min-height: 32px;
+  margin: 6px 6px 0 0;
+  padding: 4px 14px;
+  border: 0;
+  border-radius: var(--r-1);
+  background: var(--c-button);
+  color: var(--c-text);
+  cursor: pointer;
+  font: 600 13px var(--font-ui);
+}
+
+.duty-button:hover:not(:disabled) {
+  background: var(--c-button-hover);
+}
+
+.duty-button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.duty-msg-slips {
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.duty-q-intro {
+  font: 13px var(--font-ui);
+  opacity: 0.7;
+}
+
+.duty-q-ask {
+  margin: 4px 0 6px;
+  font-size: 22px;
+}
+
+.duty-q-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.duty-q-choice.on {
+  outline: 2px solid var(--c-dev-pen);
+}
+
+.duty-q-reason {
+  color: var(--c-pencil);
+  font: var(--font-hand);
+  font-size: 15px;
+}
+
+.duty-q-pin {
+  margin-top: 10px;
+}
+
+/* A finger's tags, cards and buttons: 44 px, as the game's other touch buttons are. */
+.touch-mode .duty-tab,
+.touch-mode .duty-button,
+.touch-mode .duty-card.cuttable {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+/* The compact layout (568 x 320 and the like): smaller tags, cards and type, so a row of five cards and the confirm
+   fit under the heading; the body scrolls the rest. */
+@media (max-height: 500px) {
+  .duty-board .mission-board-sheet {
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+
+  .duty-board-body {
+    padding: 6px;
+  }
+
+  .duty-roster {
+    gap: 4px;
+  }
+
+  .duty-card {
+    min-height: 44px;
+    padding: 4px 3px;
+    font-size: 12px;
+  }
+
+  .duty-card-job {
+    display: none;
+  }
+
+  .duty-todo,
+  .duty-slip,
+  .duty-msg,
+  .duty-dev-note,
+  .duty-question,
+  .duty-confirm,
+  .duty-roster-full {
+    margin-bottom: 6px;
+    padding: 6px 8px;
+  }
+
+  .duty-q-ask {
+    font-size: 18px;
+  }
+}

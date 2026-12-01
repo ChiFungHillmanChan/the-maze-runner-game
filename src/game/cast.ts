@@ -11,6 +11,7 @@ import type { BookId } from '../story/ids';
 import { canLeave, stageNow, tooSoonDue } from '../story/messages';
 import type { MessageId } from '../story/script/s8';
 import { n6Flag, pickedChoice, type NightSixChoice } from '../story/nightSix';
+import { CUT_DAY, dutyBoardView, type DutyBoardView } from '../story/dutyBoard';
 import { setFlag } from '../people/state';
 import type { PatchRegistry } from '../story/patches';
 import { BOARD_LINES } from '../story/script/s18';
@@ -41,6 +42,17 @@ export function castName(r: RosterSave, id: NpcId): string {
   return unnamedSlotOf(r, id) >= 0 ? BOARD_LINES.unnamed : npcDef(id).name;
 }
 
+/** What the cast needs of the duty board's panel (ui/dutyBoard DutyBoardPanel). */
+export interface BoardPanel {
+  readonly isOpen: boolean;
+  update(view: DutyBoardView): void;
+  onCut: (id: NpcId) => void;
+  onDont: () => void;
+  onWait: () => void;
+  onMessage: (id: MessageId) => void;
+  onPick: (choice: NightSixChoice) => void;
+}
+
 export class CastSystem implements RunSystem {
   /** Heard when the roster changes (a cut, an unnamed character's coming, an arrival): the board redraws. */
   onChange: (() => void) | null = null;
@@ -48,6 +60,8 @@ export class CastSystem implements RunSystem {
   readonly todos: TodoWatch;
   /** absOf seconds of the last step: Too Soon comes at the first 21:00 a step passes after the message. */
   private lastNow = -1;
+  /** The board's duty and Chart House lines as last read. */
+  private boardLines: { today: string | null; tonight: string | null } = { today: null, tonight: null };
 
   constructor(private readonly host: CastHost) {
     this.todos = new TodoWatch({ ...host, log: host.log, roster: () => this.roster, absent: (id, day, cs) => host.sim.absent(id, day, cs) });
@@ -129,6 +143,33 @@ export class CastSystem implements RunSystem {
     setFlag(this.host.people, n6Flag(choice), this.host.timePoint().day);
     this.onChange?.();
     return true;
+  }
+
+  /**
+   * The duty board as it stands (story/dutyBoard), with `today` (what the duty board says of today's duty) and
+   * `tonight` (the Chart House lines); both are kept for the redraws after a cut, a message or a pick.
+   */
+  boardView(today: string | null = this.boardLines.today, tonight: string | null = this.boardLines.tonight): DutyBoardView {
+    this.boardLines = { today, tonight };
+    const tp = this.host.timePoint();
+    return dutyBoardView({
+      dev: this.host.log.dev, people: this.host.people, day: tp.day, now: absOf(tp.day, ctOf(tp)), today, tonight,
+      idles: this.host.idles(), nameOf: (id) => this.nameOf(id),
+    });
+  }
+
+  /** Hands the duty board's buttons to the cast, and redraws it, while open, whenever the roster or the board changes. */
+  wireBoard(panel: BoardPanel): void {
+    panel.onCut = (id) => void this.cutOnBoard(id);
+    panel.onDont = () => {
+      if (this.host.timePoint().day === CUT_DAY) this.host.log.logEvent('refuse_cut');
+    };
+    panel.onWait = () => this.waitOnBoard();
+    panel.onMessage = (id) => void this.leaveMessage(id);
+    panel.onPick = (choice) => void this.pickNightSix(choice);
+    this.onChange = () => {
+      if (panel.isOpen) panel.update(this.boardView());
+    };
   }
 
   step(f: StepFrame): void {

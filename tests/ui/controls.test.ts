@@ -434,16 +434,17 @@ describe('the controls a player meets late: the gun, the truck, the box keypad a
     const missions = (groups: readonly KeyGroup[]) => groups.find((g) => g.title === 'Missions')!.rows;
     const pin = { caps: ['Pin'], how: 'on a card', title: 'Pin a mission', detail: 'It stays on screen while you play, with an arrow to its place.' };
     expect(missions(KEY_GROUPS).slice(0, 2)).toEqual([
-      { caps: ['E'], how: 'at the duty board', title: 'Read the mission board', detail: 'The clock stops while you read. E, Esc or its Close button puts it away.' },
+      { caps: ['E'], how: 'at the duty board', title: 'Read the duty board', detail: 'The clock stops while you read. E, Esc or its Close button puts it away.' },
       pin,
     ]);
     expect(missions(TOUCH_GROUPS).slice(0, 2)).toEqual([
-      { caps: ['Use'], how: 'at the duty board', title: 'Read the mission board', detail: 'The clock stops while you read. Its Close button puts it away.' },
+      { caps: ['Use'], how: 'at the duty board', title: 'Read the duty board', detail: 'The clock stops while you read. Its Close button puts it away.' },
       pin,
     ]);
-    // The board's own two buttons; and in touch mode it holds the run as a menu does, with no button of the glass up.
-    expect(src('ui/missionBoard.ts')).toContain("'mission-board-close', 'Close'");
-    expect(src('ui/missionBoard.ts')).toContain("'mission-card-pin', 'Pin'");
+    // The board's Close (the duty board's, in the mission board's shell: beta stage 04) and the Missions tab's Pin; and in
+    // touch mode the board holds the run as a menu does, with no button of the glass up.
+    expect(src('ui/dutyBoard.ts')).toContain("'mission-board-close', 'Close'");
+    expect(src('ui/missionsTab.ts')).toContain('class="journal-pin"'); // the Pin row is the Missions tab's now
     expect(controlsShown(true, 'menu', false)).toBe('none');
   });
 });

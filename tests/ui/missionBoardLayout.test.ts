@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { STYLES, cssDepth, enclosingBlock } from './css';
-import { MissionBoardPanel } from '../../src/ui/missionBoard';
-import type { MissionBoardView } from '../../src/story/missionBoard';
+import { DutyBoardPanel } from '../../src/ui/dutyBoard';
+import { EMPTY_DUTY_BOARD, type DutyBoardView } from '../../src/story/dutyBoard';
 
 // The mission board's ways out (review UI-1), pinned in the stylesheet (Node has no layout engine; the boxes below were
 // measured in a browser at 800x360, 844x390, 667x375 and 568x320 before the fix, where the touch mini map stood over
@@ -191,12 +191,12 @@ class El {
   }
 }
 
-const VIEW: MissionBoardView = { warnings: [], main: null, requests: [], more: [], today: 'Today: Farming with Bram.', tonight: null, pinned: null };
+const VIEW: DutyBoardView = { ...EMPTY_DUTY_BOARD, today: 'Today: Farming with Bram.' };
 
 test('a tap or click beside the sheet closes the board as its Close button does; one on the sheet does not', () => {
   const doc = { createElement: (): El => new El(doc) };
   const root = new El(doc);
-  const panel = new MissionBoardPanel(root as unknown as HTMLElement);
+  const panel = new DutyBoardPanel(root as unknown as HTMLElement); // the duty board, in the mission board's shell (beta stage 04)
   let closed = 0;
   panel.onClose = () => void closed++;
   panel.open(VIEW, 'Day 4 · gates close in 7:20');
