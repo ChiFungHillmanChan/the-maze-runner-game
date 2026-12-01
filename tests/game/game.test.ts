@@ -2824,6 +2824,63 @@ describe('third person', () => {
     expect(first.eyes.mock.calls.length).toBe(eyes);
   });
 
+  test("a scene frame the rig cannot place in third (a wall at your back) is drawn first person: the scene's own key, no lantern at the hand, the body hidden (M8)", async () => {
+    const { r, g, cams, hands, eyes } = await thirdRun({ aspect: 4 / 3 }); // narrower than 16:9: an unplaced frame is not widened either
+    // Your back to a Yard wall, 5 cm clear of your radius: the scene's key at your eye, looking ahead, leaves the arm short.
+    const boxes = liveBoxSource(g.world, g.clock.timePoint(), 0), twin = new ChaseRig(VIEW_FOV);
+    const R = CONFIG.PLAYER.radius, EYE = CONFIG.PLAYER.eye;
+    let spot: { x: number; z: number; yaw: number } | null = null;
+    for (let c = 0; c < SECTOR_OF_CELL.length && !spot; c++) {
+      if (!isYard(c)) continue;
+      const m = cellCenter(c);
+      for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+        const bx = -Math.sin(yaw), bz = Math.cos(yaw); // your back
+        for (let d = 0; d < 3 && !spot; d += 0.05) {
+          const x = m.x + bx * d, z = m.z + bz * d;
+          const near = boxes(x, z);
+          if (near.some((b) => x > b.minX - R - 0.05 && x < b.maxX + R + 0.05 && z > b.minZ - R - 0.05 && z < b.maxZ + R + 0.05)) break;
+          const key = { x, y: EYE, z, lookX: x - 5 * bx, lookY: EYE, lookZ: z - 5 * bz, fov: VIEW_FOV };
+          if (!twin.scene({ x, y: 0, z, yaw }, key, near)) spot = { x, z, yaw };
+        }
+        if (spot) break;
+      }
+    }
+    expect(spot).not.toBeNull();
+    Object.assign(g.player, { x: spot!.x, z: spot!.z, yaw: spot!.yaw, pitch: 0 });
+    r.tick(0);
+    r.tick();
+    const shots = filmed(g);
+    const from = { cams: cams.length, hands: hands.length, eyes: eyes.mock.calls.length };
+    g.cutscene.play({ id: 'nameFlash' });
+    // Each frame as the rig finds it: one it cannot place is the key as it is, as first person films it (not widened), no
+    // lantern at the hand (taken back to the camera once, as it stops), the body hidden; one it can is the chase of the
+    // key, widened, the body shown at a full enough arm. nameFlash's key turns away from the wall later: both are drawn.
+    let unplaced = 0, lastThird = hands.at(-1) != null;
+    for (let i = 0; i < 120; i++) {
+      const handsAt = hands.length;
+      r.tick();
+      const shot = shots[i];
+      expect(shot.third).toBeNull();
+      const placed = twin.scene(shot.you, shot.cam, boxes(shot.cam.x, shot.cam.z));
+      if (!placed) {
+        unplaced++;
+        expect(cams[from.cams + i], `frame ${i}`).toEqual(shot.cam);
+        expect(hands.slice(handsAt), `frame ${i}`).toEqual(lastThird ? [null] : []);
+        expect(bodyShown(g), `frame ${i}`).toBe(false);
+      } else {
+        expect(cams[from.cams + i], `frame ${i}`).toEqual({ ...twin.cam, fov: wideFov(twin.cam.fov, 4 / 3) });
+        expect(hands.slice(handsAt), `frame ${i}`).toEqual([twin.hand]);
+        expect(bodyShown(g), `frame ${i}`).toBe(twin.bodyShown); // an arm under bodyArm still hides it
+      }
+      lastThird = placed;
+    }
+    expect(unplaced).toBeGreaterThanOrEqual(30); // the scene's first half second at least
+    expect(cams.length - from.cams).toBe(120);
+    expect(eyes.mock.calls.length).toBe(from.eyes); // the scene films: never the play eye
+    expect(g.cutscene.filming()).toBe(true);
+    g.stop();
+  });
+
   test('on a screen narrower than 16:9 a third-person talk or scene frame widens its fov to keep the 16:9 width; the plain chase and every first-person frame keep theirs (R26)', async () => {
     const aspect = 4 / 3, wide = wideFov(VIEW_FOV, aspect);
     expect(wide).toBeGreaterThan(VIEW_FOV + 10);
