@@ -697,7 +697,7 @@ export class Game {
       // Beta stage 04: the roster, after the story, whose absent hook it wraps.
       this.cast = new CastSystem({
         people: this.people, sim: this.peopleSystem.sim, registry: this.betaLog.registry, timePoint: () => this.clock.timePoint(),
-        log: this.betaLog, world: this.world, husks: () => this.night.husks, idles: () => this.story.idles,
+        log: this.betaLog, world: this.world, husks: () => this.night.husks, idles: () => this.story.idles, reachEnding: (id) => this.reachEnding(id),
       });
       this.systems.push(this.cast);
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.

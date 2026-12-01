@@ -6,7 +6,10 @@ import {
 import type { PeopleSim } from '../people/sim';
 import type { PeopleState } from '../people/state';
 import { LEAVE_SECS, cutHandler } from '../story/cast';
-import { absOf, buildTime, ctOf } from '../story/devlog';
+import { absOf, buildTime, ctOf, type DevSave, type LogKind } from '../story/devlog';
+import type { BookId } from '../story/ids';
+import { canLeave, stageNow, tooSoonDue } from '../story/messages';
+import type { MessageId } from '../story/script/s8';
 import type { PatchRegistry } from '../story/patches';
 import { BOARD_LINES } from '../story/script/s18';
 import type { RunSystem, StepFrame } from './system';
@@ -18,8 +21,12 @@ import { TodoWatch, type TodoHost } from './todoWatch';
 // slot with the unnamed character at the next dawn, and makes the board's cuts. The roster itself rides on the people
 // block (people/roster), so a save holds it and a rollback restores it.
 
-export interface CastHost extends Omit<TodoHost, 'roster' | 'absent'> {
+export interface CastHost extends Omit<TodoHost, 'roster' | 'absent' | 'log'> {
   people: PeopleState;
+  /** The dev log: the TODOs and the messages write to it. */
+  log: { readonly dev: DevSave; logEvent(kind: LogKind, subject?: string, place?: string): void };
+  /** Ends the run with ending `id` (Too Soon, at the 21:00 after the message). */
+  reachEnding(id: BookId): void;
   /** The people's sim, whose `absent` hook the cast wraps (after the runner's and the story's). */
   sim: Pick<PeopleSim, 'absent'>;
   /** The dev log's patch registry: P5's handler is the cast's. */
@@ -37,6 +44,8 @@ export class CastSystem implements RunSystem {
   onChange: (() => void) | null = null;
   /** The TODOs' detectors (game/todoWatch), stepped with the cast. Later stages mark their lines with `todos.done`. */
   readonly todos: TodoWatch;
+  /** absOf seconds of the last step: Too Soon comes at the first 21:00 a step passes after the message. */
+  private lastNow = -1;
 
   constructor(private readonly host: CastHost) {
     this.todos = new TodoWatch({ ...host, log: host.log, roster: () => this.roster, absent: (id, day, cs) => host.sim.absent(id, day, cs) });
@@ -99,8 +108,24 @@ export class CastSystem implements RunSystem {
     return out;
   }
 
+  /** Whether a message can be left today: one a day. */
+  canMessage(): boolean {
+    return canLeave(this.host.log.dev, this.host.timePoint().day);
+  }
+
+  /** The board's Message: slip `id` is left now, read at the dev's stage as it stands. False: one is up today already. */
+  leaveMessage(id: MessageId): boolean {
+    if (!this.canMessage()) return false;
+    this.host.log.logEvent('message', id, stageNow(this.host.log.dev));
+    this.onChange?.();
+    return true;
+  }
+
   step(f: StepFrame): void {
     this.todos.step(f);
+    const now = absOf(f.tp.day, ctOf(f.tp));
+    if (this.lastNow >= 0 && now > this.lastNow && tooSoonDue(this.host.log.dev, this.lastNow, now)) this.host.reachEnding('scare');
+    this.lastNow = now;
   }
 
   onDawn(cycle: number): void {

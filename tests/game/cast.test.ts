@@ -5,7 +5,7 @@ import { arrive, rosterOf } from '../../src/people/roster';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
 import { CastSystem, type CastHost } from '../../src/game/cast';
 import { LEAVE_SECS } from '../../src/story/cast';
-import { PHASE_START, absOf, appendEntry, buildTime, entryAt, newDev } from '../../src/story/devlog';
+import { PHASE_START, absOf, appendEntry, buildTime, entryAt, newDev, type LogKind } from '../../src/story/devlog';
 import { PatchRegistry, runBuild } from '../../src/story/patches';
 
 
@@ -19,12 +19,13 @@ function stand(tp: TimePoint = { day: 1, phase: 'day', t: 100 }) {
   const registry = new PatchRegistry();
   const clock = { tp };
   const dev = newDev();
-  const log = { dev, logEvent: vi.fn() };
+  const log = { dev, logEvent: vi.fn((kind: LogKind, subject?: string, place?: string) => void appendEntry(dev, entryAt(dev, clock.tp, kind, subject, place))) };
+  const reachEnding = vi.fn();
   const world = { vaults: [], base: { sealed: { x0: 0, y0: 0, x1: 0, y1: 0 } } } as unknown as CastHost['world'];
-  const cast = new CastSystem({ people, sim, registry, timePoint: () => clock.tp, log, world, husks: () => [], idles: () => 0 });
+  const cast = new CastSystem({ people, sim, registry, timePoint: () => clock.tp, log, world, husks: () => [], idles: () => 0, reachEnding });
   const changed = vi.fn();
   cast.onChange = changed;
-  return { people, sim, registry, cast, clock, changed };
+  return { people, sim, registry, cast, clock, changed, dev, reachEnding };
 }
 
 const NIGHT = PHASE_START.night;
@@ -98,5 +99,34 @@ describe("the board's cuts", () => {
     expect([rosterOf(people).reserves, rosterOf(people).waiting]).toEqual([['cass'], null]);
     arrive(rosterOf(people), 'bram', 5);
     expect(rosterOf(people).waiting).toBe('bram');
+  });
+});
+
+describe('the messages', () => {
+  const frame = (tp: TimePoint) => ({ dt: 0.1, tp, jumped: false, input: {} as never, player: { x: 0, z: 0 } as never, target: null });
+
+  test('one a day, read at the stage the dev is at; Too Soon ends the run at the next 21:00, once', () => {
+    const { cast, clock, dev, reachEnding } = stand({ day: 2, phase: 'day', t: 100 });
+    expect(cast.leaveMessage('out')).toBe(true);
+    expect(cast.leaveMessage('who')).toBe(false);
+    expect(dev.log.filter((e) => e.kind === 'message').map((e) => [e.subject, e.place])).toEqual([['out', 'b']]);
+    const b = buildTime(2, 1) - absOf(2, 0);
+    for (const cs of [b - 2, b - 1, b, b + 1, b + 2]) {
+      clock.tp = { day: 2, phase: 'night', t: cs - PHASE_START.night };
+      cast.step(frame(clock.tp));
+    }
+    expect(reachEnding.mock.calls).toEqual([['scare']]);
+    clock.tp = { day: 3, phase: 'day', t: 10 };
+    expect(cast.canMessage()).toBe(true);
+  });
+
+  test('a question is no Too Soon', () => {
+    const { cast, clock, reachEnding } = stand({ day: 2, phase: 'day', t: 100 });
+    cast.leaveMessage('walls');
+    for (const t of [0, 100]) {
+      clock.tp = { day: 2, phase: 'night', t };
+      cast.step(frame(clock.tp));
+    }
+    expect(reachEnding).not.toHaveBeenCalled();
   });
 });
