@@ -10,7 +10,7 @@ import type { EndingNo } from '../../src/story/endings';
 import { twentyFirstSpot } from '../../src/story/husks';
 import type { StorySound } from '../../src/story/ids';
 import { MOVIE_CAP, movieOf, movieSite, type MovieId } from '../../src/story/movies';
-import { checkScene, propYawFromScene, resolveAt, sceneFrame, type AnchorCtx, type Scene, type SceneCue, type SceneProbe, type Speaker } from '../../src/story/scene';
+import { atFace, checkScene, propYawFromScene, resolveAt, sceneFrame, type AnchorCtx, type Scene, type SceneCue, type SceneProbe, type Speaker } from '../../src/story/scene';
 import { SCENES } from '../../src/story/scenes';
 import { ENDINGS_IN_SCENES } from '../../src/story/scenes/endingsIn';
 
@@ -283,6 +283,33 @@ describe("ending 9's fire, after the stolen gun's line", () => {
       const a = at(gone);
       for (let t = 0; t <= s.length; t += 0.5) expect(cast(a, t), `${gone} at ${t}`).toEqual(left);
       expect(s.lines.map((l) => sceneFrame(s, l.t + 0.1, a).line)).toEqual(s.lines.map((l) => ({ who: 'rook', text: l.text })));
+    }
+  });
+
+  // NF-9: the scene's last shot is Mara turning away. With her shot it held on her empty seat from 8.5 s to the end.
+  test('with Mara shot the camera never turns to her empty seat: it stays on Rook to the black; with her there it turns to her as ever (NF-9)', () => {
+    const whole = at(), noIvo = at(['ivo']), noMara = at(['ivo', 'mara']);
+    const faceAt = (slot: number, a: AnchorCtx) => {
+      const f = resolveAt(atFace({ ref: { place: 'campfire', slot } }), a);
+      return [f.x, f.y, f.z];
+    };
+    const looks = (t: number, a: AnchorCtx) => {
+      const { lookX, lookY, lookZ } = sceneFrame(s, t, a).cam;
+      return [lookX, lookY, lookZ];
+    };
+    // Every frame of it looks at Rook, the one who is there.
+    for (let t = 0; t <= s.length; t += 0.25) {
+      looks(t, noMara).forEach((v, i) => expect(v, `at ${t}`).toBeCloseTo(faceAt(0, noMara)[i], 6));
+    }
+    // The shot on him is the scene's own, frame for frame, up to its last key on him; from there it holds to the end.
+    for (const t of [0, 2, 4, 5.5]) expect(sceneFrame(s, t, noMara).cam).toEqual(sceneFrame(s, t, whole).cam);
+    for (const t of [6, 8.5, 9, 12, 14]) expect(sceneFrame(s, t, noMara).cam, `at ${t}`).toEqual(sceneFrame(s, 5.5, whole).cam);
+    // And it still ends black, on its two lines.
+    expect(sceneFrame(s, s.length, noMara).fade).toBe(1);
+    // With Mara at the fire (nobody shot, or Ivo alone) the last shot is hers, as it was.
+    for (const a of [whole, noIvo]) {
+      for (const t of [8.5, 11, 14]) looks(t, a).forEach((v, i) => expect(v, `at ${t}`).toBeCloseTo(faceAt(1, a)[i], 6));
+      expect(sceneFrame(s, 14, a).cam).not.toEqual(sceneFrame(s, 5.5, a).cam);
     }
   });
 });

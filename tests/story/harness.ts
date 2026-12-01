@@ -103,6 +103,8 @@ export class StoryRig {
   readonly saves = new Map<number, SaveData>();
   /** The last talk a beat asked to open, until it is had. */
   asked: NpcId | null = null;
+  /** The talks a beat asked for that could not open (the game's talkTo refuses: they lay hurt, were away or off stage), in order. */
+  readonly refused: NpcId[] = [];
   /** The roll call the story ended on, once it has. */
   ending: Ending | null = null;
   /** The days Pell's forecast was granted on, as RunnerSystem would grant it. */
@@ -383,8 +385,9 @@ export class StoryRig {
       }
     }
     session.close();
-    if (this.asked === npc) this.asked = null;
-    this.pending.push({ kind: 'talkClosed', npc, scene: this.queue.length > 0 }); // a scene its reply asked for waits, as in Game
+    const story = this.asked === npc; // the talk the story opened, and not a press on them
+    if (story) this.asked = null;
+    this.pending.push({ kind: 'talkClosed', npc, scene: this.queue.length > 0, story }); // a scene its reply asked for waits, as in Game
     this.logMissions();
     return this;
   }
@@ -485,7 +488,9 @@ export class StoryRig {
         this.naming = cue.suggestion;
         break;
       case 'talk':
-        this.asked = cue.npc;
+        // As the game's talkTo: the talk opens now or never. Refused, the story does not ask again.
+        if (this.canTalk(cue.npc)) this.asked = cue.npc;
+        else this.refused.push(cue.npc);
         break;
       case 'page':
         this.run.pages[cue.page - 1] = true;

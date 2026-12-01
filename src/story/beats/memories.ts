@@ -125,20 +125,18 @@ function give(c: StoryCtx, out: StoryCue[]): void {
  * A person asks when a talk with them closes in ordinary play, and at no other close (BS-3: Rook's line stood over the
  * council's first words). Not at a talk that hands over to a scene: one filming or waiting as it closed (the input's
  * `scene`: a reply's own), or one an earlier beat cued in this very step (the council). Not at a talk the story itself
- * opened, a scene's own (`staged`: Rook's answer after the council, Ivo under the stone). Nothing is marked then, so
- * they ask at the next talk with them. Returns who the story has a talk open with after this step.
+ * opened, a scene's own (the input's `story`: Rook's answer after the council, Ivo under the stone). Nothing is marked
+ * then, so they ask at the next talk with them. The talk says who opened it as it closes, so a story's talk that was
+ * refused (someone hurt, off stage, a talk already open) holds no later ask back (NG-6).
  */
-function step(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[], staged: NpcId | null): NpcId | null {
+function step(c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[]): void {
   const intoScene = out.some((cue) => cue.kind === 'scene');
   for (const input of inputs) {
     if (input.kind === 'talkClosed') {
-      if (input.npc === staged) staged = null;
-      else if (!input.scene && !intoScene && MEMORY_SET.has(input.npc)) ask(c, input.npc as MemoryNpc, out);
+      if (!input.story && !input.scene && !intoScene && MEMORY_SET.has(input.npc)) ask(c, input.npc as MemoryNpc, out);
     } else if (input.kind === 'use' && input.use === 'memoryTake') take(c, out);
     else if (input.kind === 'use' && input.use === 'memoryGive') give(c, out);
   }
-  for (const cue of out) if (cue.kind === 'talk') staged = cue.npc;
-  return staged;
 }
 
 function uses(c: StoryCtx): readonly StoryUse[] {
@@ -195,13 +193,5 @@ function hud(c: StoryCtx, slots: Map<MemoryId, StoryTarget>): Partial<StoryHud> 
 /** The memory missions, with a target of its own for each card the pin points at, made once at its first pin. */
 export function memoriesBeat(): Beat {
   const slots = new Map<MemoryId, StoryTarget>();
-  /** Who the story has opened a talk with (an earlier beat's `talk` cue), until that talk closes. Never in the save. */
-  let staged: NpcId | null = null;
-  return {
-    id: 'memories',
-    step(c, inputs, out) {
-      staged = step(c, inputs, out, staged);
-    },
-    uses, props, hud: (c) => hud(c, slots),
-  };
+  return { id: 'memories', step, uses, props, hud: (c) => hud(c, slots) };
 }

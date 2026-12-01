@@ -22,13 +22,13 @@ import { buildCtx, runCue, type StoryParts } from '../../src/game/storyHost';
 import type { StepFrame } from '../../src/game/system';
 import { boardView, type BoardView } from '../../src/people/board';
 import { setBroken } from '../../src/people/breakables';
-import { CAST, type NpcId } from '../../src/people/cast';
+import { CAST, npcDef, type NpcId } from '../../src/people/cast';
 import { cameFlag } from '../../src/people/lives';
 import { placeSpot } from '../../src/people/places';
 import { movedLastNight, rotaFor } from '../../src/people/rota';
 import { becomeRunner, mapStage, newRunner, type RunnerSave } from '../../src/people/runner';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
-import { hasFlag, livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
+import { applyTrust, hasFlag, livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
 import type { TalkView } from '../../src/people/talk';
 import type { ExitProp } from '../../src/render/props';
 import { TWENTY_FIRST } from '../../src/story/husks';
@@ -290,6 +290,11 @@ function probe(stage: (c: StoryCtx) => readonly StageCall[] = () => []) {
 }
 
 const at = (poses: StoryCtx['poses'], id: NpcId) => poses.find((p) => p.id === id && p.onStage);
+/** The player's own press on `npc`: a talk opens as in ordinary play, and not as the story opens one (talkTo). */
+const press = (r: ReturnType<typeof rig>, npc: NpcId): boolean => {
+  r.crowd.use({ kind: 'talk', npc }, { tp: { ...r.tp } } as StepFrame);
+  return r.crowd.talkingTo === npc;
+};
 
 test("story inputs from a frame, Phase 3's slams and test results among them, reach the beats on the next step, once", () => {
   const p = probe();
@@ -336,11 +341,11 @@ test("stage 5: the beats' context carries the endings book, and a talk's close r
   r.parts.book = () => book;
   expect(buildCtx(r.parts, r.story, 0).book).toBe(book);
   r.step();
-  expect(r.crowd.talkTo('bram')).toBe(true);
+  expect(press(r, 'bram')).toBe(true);
   r.crowd.endTalk();
   expect(p.heard).toHaveLength(1); // it waits for the step
   r.step();
-  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'bram', scene: false }]);
+  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'bram', scene: false, story: false }]);
   r.step();
   expect(p.heard.at(-1)).toEqual([]); // once
 });
@@ -351,21 +356,51 @@ test('BS-3: a talk that closes with a scene waiting says so to the beats, so nob
   const cut = r.real!;
   r.step();
   expect(cut.waiting()).toBe(false);
-  expect(r.crowd.talkTo('fen')).toBe(true);
+  expect(press(r, 'fen')).toBe(true);
   r.crowd.onStory!('fen', ['storyFen'], []); // her last reply's scene (people/lines/fen): it waits for the talk to close
   expect(cut.waiting()).toBe(true);
   cut.startNext(); // the end of a step: the talk holds it
   expect(cut.filming()).toBe(false);
   r.crowd.endTalk();
   r.step();
-  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'fen', scene: true }]);
+  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'fen', scene: true, story: false }]);
   // A talk that closes with none waiting is ordinary play.
   const plain = rig({ beats: [p.beat], realCutscene: true });
   plain.step();
-  expect(plain.crowd.talkTo('fen')).toBe(true);
+  expect(press(plain, 'fen')).toBe(true);
   plain.crowd.endTalk();
   plain.step();
-  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'fen', scene: false }]);
+  expect(p.heard.at(-1)).toEqual([{ kind: 'talkClosed', npc: 'fen', scene: false, story: false }]);
+});
+
+test("NG-6: a talk's close says whether the story opened it, so a talk of the story's that was refused holds nobody's keepsake ask back", () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const p = probe();
+  const r = rig({ beats: [p.beat] });
+  const closed = (): StoryInput[] | undefined => {
+    r.crowd.endTalk();
+    r.step();
+    return p.heard.at(-1);
+  };
+  r.step();
+  // The story asks for a talk with Mara while the player's own with Rook is open: refused, and only logged.
+  expect(press(r, 'rook')).toBe(true);
+  p.cues.push([{ kind: 'talk', npc: 'mara' }]);
+  r.step();
+  expect(warn).toHaveBeenCalledOnce();
+  expect(r.crowd.talkingTo).toBe('rook');
+  expect(closed()).toEqual([{ kind: 'talkClosed', npc: 'rook', scene: false, story: false }]);
+  // The next talk with Mara is the player's own, and closes as ordinary play: nothing of the refused one clings to it.
+  expect(press(r, 'mara')).toBe(true);
+  expect(closed()).toEqual([{ kind: 'talkClosed', npc: 'mara', scene: false, story: false }]);
+  // A talk the story does open says so as it closes; the one after it is the player's again.
+  p.cues.push([{ kind: 'talk', npc: 'mara' }]);
+  r.step();
+  expect(r.crowd.talkingTo).toBe('mara');
+  expect(closed()).toEqual([{ kind: 'talkClosed', npc: 'mara', scene: false, story: true }]);
+  expect(press(r, 'mara')).toBe(true);
+  expect(closed()).toEqual([{ kind: 'talkClosed', npc: 'mara', scene: false, story: false }]);
+  expect(warn).toHaveBeenCalledOnce();
 });
 
 test('a dawn runs the beats at once on what was already queued, then the dawn, in one batch: nothing is lost or put after it', () => {
@@ -1347,7 +1382,7 @@ test("the people's cards reach the board (SP-6): a story step and the daily asks
   r.step();
   // Juno's story, a bowl for Fen (who trusts you least) and herbs for Juno: view-only cards after the graph's requests (none here).
   expect(view().board.requests.map((c) => [c.id, c.kind, c.who])).toEqual([
-    ['story.juno', 'story', 'Juno'], ['bowl.fen', 'daily', 'Fen'], ['herbs.juno', 'daily', 'Juno'],
+    ['story.juno', 'story', 'Juno'], ['bowl.any', 'daily', 'Fen'], ['herbs.juno', 'daily', 'Juno'],
   ]);
   expect(view().board.pinned).toBe('rescue');
   expect(view().pinAt ?? null).toBeNull();
@@ -1366,13 +1401,98 @@ test("the people's cards reach the board (SP-6): a story step and the daily asks
   setFlag(people, 'story.juno.1', 2);
   setFlag(people, 'story.juno.2', 2);
   r.step();
-  expect(view().board.requests.map((c) => c.id)).toEqual(['bowl.fen', 'herbs.juno']);
+  expect(view().board.requests.map((c) => c.id)).toEqual(['bowl.any', 'herbs.juno']);
   expect(story.pin).toBeNull();
   expect(view().pinAt ?? null).toBeNull();
   // A memory mission asked for goes ahead of them on the board.
   setFlag(people, 'ask.rook', 2);
   r.step();
-  expect(view().board.requests.map((c) => c.id)).toEqual(['memrook', 'bowl.fen', 'herbs.juno']);
+  expect(view().board.requests.map((c) => c.id)).toEqual(['memrook', 'bowl.any', 'herbs.juno']);
+});
+
+test("no people's cards while nobody will talk (NF-5): with the stolen gun out, and through the exit night's stand, they leave the board and the tab, and a pin on one falls back as a gone card's does", () => {
+  const start = () => {
+    const people = livePeople(newPeople());
+    for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('firstrun') + 1)) setFlag(people, mission(id), 1);
+    for (const npc of ['juno', 'fen'] as const) setFlag(people, `met.${npc}`, 1);
+    setFlag(people, 'ask.rook', 1);
+    people.trust.juno = 25;
+    const story = newStory();
+    const r = rig({ beats: [gunLineBeat()], people, story });
+    const view = () => r.ui.storyView as StoryView;
+    /** The cards of the board and of the tab (the board's, then the ones it leaves off). */
+    const ids = (): string[][] => [view().board.requests.map((c) => c.id), [...view().missions.cards, ...view().missions.more].map((c) => c.id)];
+    r.step();
+    expect(ids()[0]).toEqual(['memrook', 'story.juno', 'bowl.any']);
+    expect(ids()[1]).toEqual(['rescue', 'memrook', 'story.juno', 'bowl.any', 'herbs.juno']);
+    r.system.pin('story.juno');
+    r.step();
+    expect([story.pin, view().board.pinned, view().pinAt?.label]).toEqual(['story.juno', 'story.juno', 'Juno']);
+    return { r, story, view, ids };
+  };
+  /** Nobody talks now: only the graph's own cards are left, and the pin is the main mission's again, with no arrow to Juno. */
+  const quiet = ({ r, story, view, ids }: ReturnType<typeof start>): void => {
+    r.step();
+    expect(ids()).toEqual([['memrook'], ['rescue', 'memrook']]);
+    expect([story.pin, view().board.pinned, view().missions.pinned, view().pinAt ?? null]).toEqual([null, 'rescue', 'rescue', null]);
+    // The board read at the duty board says the same.
+    expect(r.system.boardView(null, null).requests.map((c) => c.id)).toEqual(['memrook']);
+    // And it stays so, step after step, with nothing built again.
+    const board = view().board;
+    for (let i = 0; i < 3; i++) r.step();
+    expect(view().board).toBe(board);
+  };
+  // The stolen gun: the right password's scene ends, and everyone "keeps away from the gun, and says nothing" (gunToast).
+  const gun = start();
+  gun.r.cutscene.start('gunTaken');
+  gun.r.cutscene.end();
+  gun.r.step();
+  expect(gun.r.crowd.gunOut()).toBe(true);
+  expect(gun.r.crowd.talkTo('juno')).toBe(false);
+  quiet(gun);
+  // The exit night's stand: the night is live (beats/exit), and the people are in the column, not at their talks.
+  const stand = start();
+  stand.story.final = { day: 2, live: true, column: [], taken: [] };
+  quiet(stand);
+  // The night over, the cards are back; the pin is not put back by itself.
+  stand.story.final.live = false;
+  stand.r.step();
+  expect(stand.ids()[0]).toEqual(['memrook', 'story.juno', 'bowl.any']);
+  expect(stand.story.pin).toBeNull();
+});
+
+test("a pinned bowl card keeps its pin when trust shifts, and its arrow goes to whoever the bowl is for now (NF-7)", () => {
+  const people = livePeople(newPeople());
+  for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('firstrun') + 1)) setFlag(people, mission(id), 1);
+  for (const npc of ['juno', 'rook'] as const) setFlag(people, `met.${npc}`, 1);
+  setFlag(people, 'rook.rules', 1);
+  people.trust.juno = 10;
+  people.trust.rook = 30;
+  const story = newStory();
+  const r = rig({ beats: [], people, story });
+  const view = () => r.ui.storyView as StoryView;
+  const bowl = () => [...view().missions.cards, ...view().missions.more].find((c) => c.id === 'bowl.any');
+  const where = (npc: NpcId) => {
+    const pose = at(buildCtx(r.parts, r.story, 0).poses, npc)!;
+    return { x: pose.x, z: pose.z, label: npcDef(npc).name };
+  };
+  r.step();
+  expect(bowl()?.title).toBe('A bowl for Juno');
+  r.system.pin('bowl.any');
+  for (let i = 0; i < 3; i++) r.step();
+  expect([story.pin, view().board.pinned, view().missions.pinned]).toEqual(['bowl.any', 'bowl.any', 'bowl.any']);
+  expect(view().pinAt).toEqual(where('juno'));
+  // Juno comes to trust you more than Rook does: the bowl is Rook's now. The pin holds, and its arrow goes to Rook.
+  people.trust.juno = 55;
+  for (let i = 0; i < 3; i++) r.step();
+  expect(bowl()?.title).toBe('A bowl for Rook');
+  expect([story.pin, view().board.pinned, view().missions.pinned]).toEqual(['bowl.any', 'bowl.any', 'bowl.any']);
+  expect(view().pinAt).toEqual(where('rook'));
+  // The bowl given: the card is gone until tomorrow, and the pin with it, as any gone card's.
+  applyTrust(people, 'rook', 'meal', r.tp.day);
+  r.step();
+  expect(bowl()).toBeUndefined();
+  expect([story.pin, view().board.pinned, view().pinAt ?? null]).toEqual([null, 'rescue', null]);
 });
 
 test("each step gives the journal what it keeps (SL-9): the fragments overheard, and after them the box's real password once the false name is found, never before", () => {

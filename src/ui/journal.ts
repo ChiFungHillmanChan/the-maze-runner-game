@@ -124,6 +124,9 @@ export const endingsFitFloor = (touch: boolean): number => (touch ? PEOPLE_FIT_M
 /** CSS px a wheel's line is worth, for a mouse that counts its wheel in lines. */
 const WHEEL_LINE_PX = 16;
 
+/** CSS px one press of ↑ or ↓ scrolls a pane (Journal arrowKey): a browser's own step for an arrow key. */
+const ARROW_PX = 40;
+
 /**
  * Nothing in the journal can scroll under pointer lock, so a pane is fitted instead: from `max`, a size shrinks by
  * `step` until `fits` holds, and never below `floor`. `fits` sets the pane to the size it is asked about and measures
@@ -499,10 +502,11 @@ export class Journal {
 
   /**
    * The game loop is paused while drawing, so M and Esc are heard here. Q turns no tab: the pen needs the map. R
-   * re-centres the map, drawing or not (the debug reveal is Alt+R, ruling R12).
+   * re-centres the map, drawing or not (the debug reveal is Alt+R, ruling R12). The arrows are heard first, and held
+   * down too (arrowKey); every other key acts once a press.
    */
   private readonly onKeyDown = (e: KeyboardEvent): void => {
-    if (!this.isOpen || e.repeat) return;
+    if (!this.isOpen || this.arrowKey(e) || e.repeat) return;
     if (e.code === 'KeyR' && this.tab === 'map') {
       this.centre();
       return;
@@ -754,8 +758,12 @@ export class Journal {
    * pointer (touch mode), which the browser scrolls.
    */
   private takesWheel(pane: HTMLElement, e: WheelEvent): boolean {
+    return !pane.contains(e.target as Node | null) && this.ours(e);
+  }
+
+  /** Whether the document's event `e` is the journal's, and no other layer's of the UI (a menu's slider or its list). */
+  private ours(e: Event): boolean {
     const target = e.target as Node | null;
-    if (pane.contains(target)) return false;
     return !!this.doc.pointerLockElement || !this.uiRoot.contains(target) || this.root.contains(target);
   }
 
@@ -763,8 +771,32 @@ export class Journal {
   private scrollPane(pane: HTMLElement, e: WheelEvent): void {
     if (pane.scrollHeight <= pane.clientHeight || !this.takesWheel(pane, e)) return;
     e.preventDefault();
-    const px = e.deltaMode === 1 ? e.deltaY * WHEEL_LINE_PX : e.deltaMode === 2 ? e.deltaY * pane.clientHeight : e.deltaY;
+    this.scrollBy(pane, e.deltaMode === 1 ? e.deltaY * WHEEL_LINE_PX : e.deltaMode === 2 ? e.deltaY * pane.clientHeight : e.deltaY);
+  }
+
+  /** Scrolls `pane` by `px`, no further than its top or its foot. */
+  private scrollBy(pane: HTMLElement, px: number): void {
     pane.scrollTop = Math.max(0, Math.min(pane.scrollHeight - pane.clientHeight, pane.scrollTop + px));
+  }
+
+  /**
+   * ↑ and ↓ with the journal open (NF-10): the wheel's work, for a player with no wheel. On the Missions tab a press
+   * moves the mark one card, and with no card that way it scrolls the pane a step, on to Done and the hidden missions
+   * and back (stepMark's own rule, as the wheel has it); on the Endings tab, and in touch mode where there is no mark,
+   * it scrolls a step. A held key repeats. True when the key was the journal's: not on another tab, nor with Alt, Ctrl
+   * or the command key held, nor pressed in another layer of the UI (a menu's slider takes its own arrows), nor with
+   * nothing to step to or scroll. The arrows are free: the game moves on W A S D.
+   */
+  private arrowKey(e: KeyboardEvent): boolean {
+    const dir = e.code === 'ArrowDown' ? 1 : e.code === 'ArrowUp' ? -1 : 0;
+    if (dir === 0 || e.altKey || e.ctrlKey || e.metaKey || (this.tab !== 'missions' && this.tab !== 'endings') || !this.ours(e)) return false;
+    const pane = this.panes[this.tab];
+    if (this.tab !== 'missions' || this.touch || !this.stepMark(dir)) {
+      if (pane.scrollHeight <= pane.clientHeight) return false;
+      this.scrollBy(pane, dir * ARROW_PX);
+    }
+    e.preventDefault(); // the page under the journal is not scrolled as well
+    return true;
   }
 
   /**

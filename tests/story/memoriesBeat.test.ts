@@ -77,7 +77,7 @@ function rig(people: PeopleState = livePeople(newPeople()), fresh = true): Rig {
   return r;
 }
 
-const talked = (npc: NpcId, scene = false): StoryInput[] => [{ kind: 'talkClosed', npc, scene }];
+const talked = (npc: NpcId, scene = false, story = false): StoryInput[] => [{ kind: 'talkClosed', npc, scene, story }];
 const TAKE: StoryInput[] = [{ kind: 'use', use: 'memoryTake' }];
 const GIVE: StoryInput[] = [{ kind: 'use', use: 'memoryGive' }];
 
@@ -119,7 +119,7 @@ describe('asking', () => {
   test('a talk with someone who has no memory to find asks nothing', () => {
     const r = rig();
     const before = { ...r.flags };
-    r.step([{ kind: 'talkClosed', npc: 'nobody' as NpcId, scene: false }]);
+    r.step([{ kind: 'talkClosed', npc: 'nobody' as NpcId, scene: false, story: false }]);
     expect(r.flags).toEqual(before);
   });
 
@@ -155,13 +155,19 @@ describe('asking', () => {
     r.beat.step(r.ctx(), [], opened);
     expect(opened).toHaveLength(1);
     expect(r.step().cues).toEqual([]); // the talk is open: frames go by
-    expect(r.step(talked('tamsin')).cues).toEqual([]);
+    expect(r.step(talked('tamsin', false, true)).cues).toEqual([]); // it closes, and says the story opened it
     expect(r.flags['ask.tamsin']).toBeUndefined();
     expect(r.step(talked('tamsin')).cues).toEqual(ASKS);
-    // A talk the story opens with one person holds nobody else's ask back.
-    const other = rig();
-    other.beat.step(other.ctx(), [], [{ kind: 'talk', npc: 'rook' }]);
-    expect(other.step(talked('tamsin')).cues).toEqual(ASKS);
+  });
+
+  test("a story's talk that could not open swallows nothing: the next talk with them that closes in ordinary play asks (NG-6)", () => {
+    const r = rig();
+    // The story asks for a talk with her, and it is refused (she lies hurt, is off stage, or a talk is open): none
+    // opens, so none of the story's closes. The beat keeps no mark of the asking.
+    r.beat.step(r.ctx(), [], [{ kind: 'talk', npc: 'tamsin' }]);
+    expect(r.step().cues).toEqual([]);
+    expect(r.step(talked('tamsin')).cues).toEqual(ASKS);
+    expect(r.flags['ask.tamsin']).toBe(DAY);
   });
 });
 

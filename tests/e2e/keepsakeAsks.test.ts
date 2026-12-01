@@ -57,6 +57,30 @@ describe('a keepsake is asked for in ordinary play only (BS-3)', () => {
     expect(asked(r, 'ivo')).toBe(r.day);
   });
 
+  test("a story's talk that cannot open swallows no ask (NG-6): the council runs into the night, Rook is abed when it ends, and at the next word with him he asks", () => {
+    const r = PlayRig.resume(SEED, chapterSave(4, SEED), BOOK);
+    dayOf(r, chapterDef(4).startDay);
+    // Told at the evening fire, and the council sits. The clock runs on under a scene: this one ends after dark.
+    r.jump({ day: r.day, phase: 'dusk', t: 30 });
+    r.step([], 0);
+    r.talk('rook', F.council);
+    r.step([], 0);
+    expect(r.scenes.at(-1)).toBe('council');
+    r.jump({ day: r.day, phase: 'night', t: 100 });
+    r.settle();
+    // The story's own talk with him, his "when?", is refused: he is in his hut, asleep. No talk of the story's opened.
+    expect(r.canTalk('rook')).toBe(false);
+    expect([r.refused, r.asked]).toEqual([['rook'], null]);
+    expect(r.story.final).toBeNull();
+    for (const line of asking('rook')) expect(r.said).not.toContain(line);
+    // The morning after, a word with him in ordinary play: nothing of the story's stands over it, so he asks now.
+    r.jump({ day: r.day + 1, phase: 'day', t: 50 });
+    r.step([], 0);
+    expect(asked(r, 'rook')).toBeUndefined();
+    expect(word(r, 'rook')).toEqual(asking('rook'));
+    expect(asked(r, 'rook')).toBe(r.day);
+  });
+
   test("a talk whose reply plays a scene: Sol tells what he saw, his scene plays, and he asks at the next word", () => {
     const r = newGame(SEED);
     const flags = r.people.story.flags;
