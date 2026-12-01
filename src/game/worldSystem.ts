@@ -1,13 +1,17 @@
 import type { TimePoint } from '../core/clock';
 import { N, cellIdx, gridIndex, type Dir } from '../core/grid';
 import type { RunState } from '../core/rules';
-import { sameEdits, sideKey, type WallEdits } from '../core/wallEdits';
+import { NO_EDITS, sameEdits, sideKey, type WallEdits } from '../core/wallEdits';
 import type { World } from '../core/world';
 import type { DevSave, PatchNote } from '../story/devlog';
 import { defaultPinkZone, inThreeAm } from '../story/patches';
 import { isShortcut } from '../story/shortcuts';
 import type { StorySave } from '../story/state';
-import { baseHole, pinkStretch, worldEdits } from '../story/worldEdits';
+import type { WorldLookState, WorldLooksView } from '../render/worldLooks';
+import { S18W } from '../story/script/s18w';
+import { threeAmHoles } from '../story/threeAm';
+import { baseHole, pinkShown, pinkStretch, texturedWalls, worldEdits } from '../story/worldEdits';
+import { worldSpots } from '../story/worldSpots';
 import { MAX_SEALS, parseWallId } from '../story/worldSave';
 import type { RunSystem, StepFrame } from './system';
 
@@ -41,6 +45,25 @@ export interface WorldSystemDeps {
   raid(): number;
   /** The player stepped out past the outer wall (lane 09's grey zone), and how; null: nothing happens here. */
   enterGrey?: ((how: OutWay) => void) | null;
+  /** What draws the world's edits (render/worldLooks), the clock it reads and the real seconds its flicker runs on. */
+  view?: { looks: WorldLooksView; timePoint(): TimePoint; seconds(): number } | null;
+  /** Write Yourself's door flag (lane 07): the `// TODO` cell shows its door. Never, by default. */
+  written?: () => boolean;
+}
+
+/** The heights a wall plate hangs at: a note at eye height, the `// TODO` sign above the door. */
+const NOTE_Y = 1.6, SIGN_Y = 3.4;
+
+/** Wall ids split into edges and sides. */
+function split(ids: readonly string[]): { edges: number[]; sides: number[] } {
+  const edges: number[] = [], sides: number[] = [];
+  for (const id of ids) {
+    const w = parseWallId(id);
+    if (!w) continue;
+    if ('edge' in w) edges.push(w.edge);
+    else sides.push(sideKey(w.cell, w.side));
+  }
+  return { edges, sides };
 }
 
 export class WorldSystem implements RunSystem {
@@ -121,8 +144,40 @@ export class WorldSystem implements RunSystem {
     }
   }
 
+  /** P2's textured stretches, kept until the log or the notes change. */
+  private textured: { key: string; ids: string[] } = { key: '', ids: [] };
+
+  /** What the world shows at `tp` (render/worldLooks). */
+  lookState(tp: TimePoint): WorldLookState {
+    const d = this.d, dev = d.dev(), w = d.story.world, world = d.world, edits = d.run.edits ?? NO_EDITS;
+    const three = inThreeAm(tp), holes = threeAmHoles(dev, tp);
+    const pink = pinkStretch(world, this.pinkZone()).map((p) => sideKey(p.cell, p.side));
+    const tKey = `${dev.pass}|${dev.log.length}|${dev.notes.length}`;
+    if (tKey !== this.textured.key) this.textured = { key: tKey, ids: texturedWalls(dev) };
+    const spots = worldSpots(world), doors = split(w.doors);
+    if (d.written?.()) doors.sides.push(sideKey(spots.todo.cell, spots.todo.side));
+    return {
+      holes: { edges: holes.edges.filter((e) => world.fixed[e] === 1), sides: three ? [...holes.sides, ...pink] : holes.sides },
+      doors,
+      seals: edits.closed,
+      pink: { sides: pink, on: pinkShown(dev) && !three },
+      textured: split(this.textured.ids),
+      plates: [
+        { text: spots.juno.text, ...spots.juno.wall, y: NOTE_Y, pink: false },
+        { text: spots.arlo.text, ...spots.arlo.wall, y: NOTE_Y, pink: false },
+        { text: S18W['exit.todo'], ...spots.todo.wall, y: SIGN_Y, pink: true },
+      ],
+    };
+  }
+
+  draw(): void {
+    const v = this.d.view;
+    if (v) v.looks.update(this.lookState(v.timePoint()), v.seconds());
+  }
+
   dispose(): void {
     this.d.log.onBuild = this.chained;
     this.d.run.edits = undefined;
+    this.d.view?.looks.dispose();
   }
 }

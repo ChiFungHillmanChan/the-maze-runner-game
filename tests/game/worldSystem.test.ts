@@ -109,3 +109,20 @@ describe('the world system (game/worldSystem)', () => {
     expect(sideKey(cellIdx(0, 5), 'W')).toBeGreaterThan(0);
   });
 });
+
+describe('what the world shows', () => {
+  test('the look state: doors, seals, the pink stretch and its ghosts at 03:00, the notes and the TODO sign', () => {
+    const r = rig();
+    r.story.world.doors = ['e40'];
+    r.story.world.sealed = [500];
+    r.step(noon);
+    const s = r.sys.lookState(noon);
+    expect(s.doors).toEqual({ edges: [40], sides: [] });
+    expect(s.seals).toEqual([500]);
+    expect(s.pink.sides).toHaveLength(3);
+    expect(s.pink.on).toBe(false);
+    expect(s.plates.map((p) => p.text)).toEqual(['// Juno waited too long. cut.', '// Arlo came in too late. cut.', '// TODO']);
+    const at3 = r.sys.lookState(night(three + 1));
+    expect(at3.holes.sides).toEqual(s.pink.sides);
+  });
+});

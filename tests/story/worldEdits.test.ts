@@ -66,3 +66,19 @@ describe("the world's edits (story/worldEdits)", () => {
     expect(baseHole({ fixed: new Uint8Array(world.fixed.length) }, { open: [north], closed: [], sides: [] })).toBe(-1);
   });
 });
+
+describe('textured stretches (P2)', () => {
+  test('a climbed stretch is textured once a build printed P2 after it; not before, not from another pass', async () => {
+    const { texturedWalls } = await import('../../src/story/worldEdits');
+    const d = newDev(10);
+    d.log = [
+      { p: 0, day: 2, tp: 100, kind: 'texture', subject: 'e40', place: 'Mossdeep', n: 1 },
+      { p: 0, day: 2, tp: 200, kind: 'texture', subject: 'b400N', n: 1 },
+      { p: 0, day: 2, tp: 700, kind: 'texture', subject: 'e41', n: 1 }, // after the 21:00 build
+      { p: 1, day: 1, tp: 100, kind: 'texture', subject: 'e42', n: 1 }, // another pass
+    ];
+    expect(texturedWalls(d)).toEqual([]);
+    d.notes = [{ day: 2, build: 1, lines: [{ id: 'patch.texture', text: 'x', mine: true, rule: 'P2' }] }];
+    expect(texturedWalls(d)).toEqual(['e40', 'b400N']);
+  });
+});

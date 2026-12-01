@@ -97,6 +97,7 @@ import { screamPlan, spotScreams } from './scream';
 import { BEYOND_SHOWN, StorySystem } from './story';
 import { BetaLog } from './betaLog';
 import { WorldSystem } from './worldSystem';
+import { WorldLooksView } from '../render/worldLooks';
 import { HuskSystem } from './huskSystem';
 import type { NamePrompt } from './storyHost';
 import type { RunSystem, StepFrame } from './system';
@@ -743,6 +744,7 @@ export class Game {
       this.worldSys = new WorldSystem({
         world: this.world, seed: this.seed, run: this.run, story: this.story, dev: () => this.betaLog.dev, log: this.betaLog, player: this.player,
         setWalls: (tp) => this.night.setWalls(wallsAt(this.world, tp, this.run)), raid: () => this.husks.raid(),
+        view: { looks: new WorldLooksView(this.maze, this.view.scene), timePoint: () => this.clock.timePoint(), seconds: () => this.viewSeconds },
       });
       this.systems.push(this.worldSys, this.storySystem);
       // Beta stage 04: the roster, after the story, whose absent hook it wraps.

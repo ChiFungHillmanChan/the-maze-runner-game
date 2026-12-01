@@ -3,7 +3,7 @@ import { MID, N, cellIdx, cellXY, edgeCells, type Dir } from '../core/grid';
 import { SECTORS, isYard } from '../core/sectors';
 import { sideKey, type WallEdits } from '../core/wallEdits';
 import type { World } from '../core/world';
-import type { DevSave } from './devlog';
+import { absOf, buildTime, type DevSave } from './devlog';
 import { inThreeAm } from './patches';
 import { threeAmHoles } from './threeAm';
 import { parseWallId, type WorldSave } from './worldSave';
@@ -113,4 +113,20 @@ export function baseHole(world: Pick<World, 'fixed'>, edits: WallEdits): number 
     if (cellXY(out)[1] < cellXY(inside)[1]) return e;
   }
   return -1;
+}
+
+/**
+ * The white-model and missing-ring stretches the dev has textured (P2: "ADDED  Textures, outer ring"): every stretch
+ * this pass's log has climbed onto (`texture`, its top's id the subject) with a build since that printed P2's line.
+ * Their wall ids (story/worldSave), the oldest first; render/worldLooks lays the stone on them.
+ */
+export function texturedWalls(dev: Pick<DevSave, 'pass' | 'log' | 'notes'>): string[] {
+  const p2 = dev.notes.filter((n) => n.lines.some((l) => l.rule === 'P2')).map((n) => buildTime(n.day, n.build));
+  if (p2.length === 0) return [];
+  const last = Math.max(...p2), out = new Set<string>();
+  for (const e of dev.log) {
+    if (e.p !== dev.pass || e.kind !== 'texture' || !e.subject || !parseWallId(e.subject)) continue;
+    if (absOf(e.day, e.tp) < last) out.add(e.subject);
+  }
+  return [...out];
 }
