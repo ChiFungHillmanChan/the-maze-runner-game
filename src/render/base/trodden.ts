@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { TROD_TEXELS, stampTrodden, type TreadPoint } from './pure/trodden';
-import { yardWear } from './pure/wear';
+import { groundWear } from './pure/wear';
 
 // The trodden mask: the yard's worn ground, where its people walk and where the guide trail runs (lane trodden). One R8
 // DataTexture for the session, TROD_TEXELS a side over MASK_SPAN (0.625 m a texel, 64 KB), made at the first call and
 // never freed; it starts all none, so nothing is trodden. The grass binds it as `uTrod` from its build (grass.ts), always
-// the same texture, so its program never changes. It has two writers. The base's build (compose.ts) lays the people's
-// own wear (wearYard), once a session: the base every stamp starts from. The guide trail (render/guideTrail) calls
+// the same texture, so its program never changes. It has two writers. The base's build (compose.ts) lays the yard's own
+// ground (wearYard: the people's wear, and the bare ground and its verge), once a session: the base every stamp starts
+// from. The yard's plane reads it too, to show the earth (ground.ts). The guide trail (render/guideTrail) calls
 // treadPath when it lays its prints afresh (at most twice a second) and when it is hidden, pathless or freed (count 0):
 // the stamp is made again over that base (pure/trodden), and the texture is sent up only when its bytes change. Nothing
 // here runs per frame, and the re-lay makes nothing.
@@ -66,15 +67,16 @@ export function unwornMask(): THREE.DataTexture {
 }
 
 /**
- * Lays the people's own wear (pure/wear's yardWear) as the mask's base, once a session: the first base built does it,
- * and a later run's finds it laid. What the trail has trodden already stays over it. It reads everyone's days, so it
- * is for a build, never a frame.
+ * Lays the yard's own ground (pure/wear's groundWear: the people's wear, the bare ground and its verge) as the mask's
+ * base, once a session: the first base built does it, and a later run's finds it laid. What the trail has trodden
+ * already stays over it. It reads everyone's days and the grass's share at every texel, so it is for a build, never a
+ * frame.
  */
 export function wearYard(): void {
   if (worn) return;
   worn = true;
   const t = made();
-  yardWear(t.base);
+  groundWear(t.base);
   for (let i = 0; i < t.base.length; i++) if (t.base[i] > t.shown[i]) t.shown[i] = t.base[i];
   t.texture.needsUpdate = true;
 }

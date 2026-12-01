@@ -11,9 +11,9 @@ import { setSpec } from './paint/sets';
 
 /**
  * The version of every painter's bytes: the cache keeps only this version's records. 2: the texture sets. 3: the Husk's
- * stone and root. 4: the yard's mask keeps grass off the runner test's start line.
+ * stone and root. 4: the yard's mask keeps grass off the runner test's start line. 5: and off the foot of the base's walls.
  */
-export const PAINT_VERSION = 4;
+export const PAINT_VERSION = 5;
 
 export type PaintName = 'stone' | 'floor' | 'grass' | 'groove' | 'burrow' | 'vine' | 'paper';
 
