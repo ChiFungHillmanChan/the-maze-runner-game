@@ -443,6 +443,14 @@
     overflow: visible;
   }
 
+  /* On a phone held sideways in a browser with its bars showing (about 320 px tall, a 21 px home bar), the bottom 40% is
+     no taller than the two rows of replies, and the lines were left a sliver, cut through the middle of the words. So the
+     box may rise past 40% as far as it needs to show three lines over two rows of replies (6 + 4 px, 2 x 32 + 2 px,
+     3 x 17 px, and a little over), and the lines scroll from there. Time stands still while it is open. */
+  .dialogue-touch .dialogue-box {
+    max-height: max(calc(40 * var(--vh) - 6px - var(--safe-bottom)), 140px);
+  }
+
   .journal-people {
     grid-template-columns: repeat(auto-fill, minmax(calc(160px * var(--fit)), 1fr));
     gap: calc(4px * var(--fit)) calc(10px * var(--fit));
