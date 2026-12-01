@@ -83,11 +83,14 @@
   opacity: 0.75;
 }
 
-/* The map: the web at the pane's width, its height in step with the text (so the journal's fit shrinks it too). */
+/* The map: the web at the pane's width and its own shape, no taller than a height in step with the text (so the
+   journal's fit shrinks it too); on a narrow pane it is no taller than its width needs, with no band above or below. */
 .book-map {
   display: block;
   width: 100%;
-  height: 22em;
+  height: auto;
+  aspect-ratio: 700 / 380;
+  max-height: 22em;
   overflow: visible;
 }
 
@@ -305,7 +308,7 @@
 }
 
 .menu-endings .book-map {
-  height: min(52vh, 380px);
+  max-height: min(52vh, 380px);
 }
 
 /* Short screens (568 x 320 and up): the bar packs tight, the plates go two rows of five still, smaller. */
@@ -334,7 +337,7 @@
   }
 
   .menu-endings .book-map {
-    height: 56vh;
+    max-height: 56vh;
   }
 }
 
@@ -526,7 +529,8 @@
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 0 8px;
+  /* At its end the last row stands clear of the view's faded foot (the mask's last 12 %). */
+  padding: 0 8px calc(var(--credits-h) * 0.14);
   text-align: center;
   color: var(--c-text);
   font: 17px/1.35 var(--font-serif);
