@@ -791,10 +791,18 @@ function player(S) {
       }
     },
 
-    /** A button of slot 3's row on the title. */
+    /**
+     * A button of slot 3's row on the title. Since the title's redesign the rows sit in panes: New Game's ('Start here')
+     * and Load Game's (Continue, Import), so the pane is opened first from the title's list.
+     */
     slot: async (name) => {
-      const at = await S.eval(`(() => { const row = [...document.querySelectorAll('.menu-slot')].find((r) => (r.querySelector('.menu-slot-label')?.textContent ?? '').startsWith('Slot ${SLOT}'));
-        const b = row && [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === ${q(name)} && __smoke.shown(b)); if (!b) return null;
+      const pane = name === 'New Game' ? 'New Game' : 'Load Game', label = name === 'New Game' ? 'Start here' : name;
+      if (await S.eval(`!!__smoke.find('button', ${q(pane)}, true)`)) {
+        await S.press('button', pane, true);
+        await sleep(300);
+      }
+      const at = await S.eval(`(() => { const row = [...document.querySelectorAll('.menu-slot')].find((r) => __smoke.shown(r) && (r.querySelector('.menu-slot-label')?.textContent ?? '').startsWith('Slot ${SLOT}'));
+        const b = row && [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === ${q(label)} && __smoke.shown(b)); if (!b) return null;
         const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
       if (!at) throw new Error(`slot ${SLOT} has no ${name} button`);
       await S.click(at.x, at.y);
@@ -810,6 +818,13 @@ function player(S) {
       if (got === 'card') {
         if (onCard) await onCard();
         await S.press('button', 'Play', true);
+      }
+      // Third person's "Who are you?" card (a body and a view) before a first run: a body, the view as it stands, Start.
+      const who = await S.wait(`(window.game && game.run.status === 'playing') ? 'run' : __smoke.find('button', 'Start', true) ? 'who' : null`, 60, 'the run or the who-are-you card');
+      if (who === 'who') {
+        await S.press('button', 'Man', true);
+        await sleep(200);
+        await S.press('button', 'Start', true);
       }
       await S.wait(`!!window.game && game.run.status === 'playing' && __smoke.locked`, 180, 'the run, with the pointer held');
       await sleep(600);
@@ -1071,7 +1086,7 @@ function steps(S, G) {
       await G.both('notice');
       await S.press('button', 'Continue', true);
       await S.wait(`!__smoke.find('.menu-notice')`, 5, 'the notice to close');
-      G.check((await S.text()).includes('THE MAZE OF FORGOTTEN NAMES'), 'Continue brings the title, and it carries the new name');
+      G.check((await S.text()).join(' ').replace(/\s+/g, ' ').includes('THE MAZE OF FORGOTTEN NAMES'), 'Continue brings the title, and it carries the new name');
       G.check((await S.eval('document.title')) === 'The Maze of Forgotten Names', "the tab's name is The Maze of Forgotten Names");
       G.check((await stored(KEYS.notice)) === '1', 'the notice is marked seen');
       await hint('on the title');
@@ -2029,7 +2044,7 @@ function steps(S, G) {
       G.check((await S.has('.menu-notice')) && (await S.text()).includes('Before you play'), 'a first visit meets the content notice');
       await S.press('button', 'Continue', true);
       await S.wait(`!__smoke.find('.menu-notice')`, 5, 'the notice to close');
-      G.check((await S.text()).includes('THE MAZE OF FORGOTTEN NAMES') && (await S.eval('document.title')) === 'The Maze of Forgotten Names', 'the title comes up, the new name on it and on the tab');
+      G.check((await S.text()).join(' ').replace(/\s+/g, ' ').includes('THE MAZE OF FORGOTTEN NAMES') && (await S.eval('document.title')) === 'The Maze of Forgotten Names', 'the title comes up, the new name on it and on the tab');
       await G.both('built-title');
 
       // New Game in slot 3: the first-start card, then the opening, watched to its end.
