@@ -235,15 +235,29 @@ function curb(s: Solid, p: BaseProp): void {
   }
 }
 
+/** The leg's centre line in x (a leg's two timbers share it) and the timbers' thickness. */
+const LEG_X = 1.32;
+const TIMBER = 0.2;
+
+/** The two timbers of the leg at x = `x`, front (toward the way out) then back, each from its sole plate to the beam's underside. */
+function timbersAt(x: number): readonly (readonly [V3, V3])[] {
+  return [[v3(x, CURB_H, -0.8), v3(x, BEAM_Y, 0.26)], [v3(x, CURB_H, 1.25), v3(x, BEAM_Y, 0.46)]];
+}
+
+/** The point on timber `i` of the leg at x = `x` (0 front, 1 back) at height `y`, on its axis. */
+function onAxis(x: number, i: number, y: number): V3 {
+  const [a, b] = timbersAt(x)[i];
+  return a.clone().lerp(b, (y - a.y) / (b.y - a.y));
+}
+
 /** The braced legs and the capping beam over the shaft, with their strap plates and bolts. */
 function headframe(s: Solid): void {
   const wood = { color: OAK, band: PLANK_BAND } as const;
-  const LEG_X = 1.32, T = 0.2;
+  const T = TIMBER;
   for (const sg of [-1, 1]) {
     const x = sg * LEG_X;
-    const timbers = [[v3(x, CURB_H, -0.8), v3(x, BEAM_Y, 0.26)], [v3(x, CURB_H, 1.25), v3(x, BEAM_Y, 0.46)]] as const;
-    // At height y, the point on a timber's axis.
-    const onAxis = (i: number, y: number): V3 => { const [a, b] = timbers[i]; return a.clone().lerp(b, (y - a.y) / (b.y - a.y)); };
+    const timbers = timbersAt(x);
+    const at = (i: number, y: number): V3 => onAxis(x, i, y);
     for (const [a, b] of timbers) {
       s.box('wood', a.x, a.y, a.z, 0.3, 0.08, 0.3, wood); // its sole plate on the curb
       strut(s, 'wood', a, b, T, wood);
@@ -251,10 +265,10 @@ function headframe(s: Solid): void {
       strap(s, b.clone().addScaledVector(dir, -0.2).add(v3(sg * (T / 2), 0, 0)), dir, rot, sg, 0.3, 0.22);
     }
     // The tie at y 2.2 and the brace from the front timber at y 1.0 up to the back one at y 2.2.
-    strut(s, 'wood', onAxis(0, 2.2), onAxis(1, 2.2), 0.15, wood);
-    strut(s, 'wood', onAxis(0, 1.0), onAxis(1, 2.2), 0.12, wood);
+    strut(s, 'wood', at(0, 2.2), at(1, 2.2), 0.15, wood);
+    strut(s, 'wood', at(0, 1.0), at(1, 2.2), 0.12, wood);
     for (const i of [0, 1]) {
-      const e = onAxis(i, 2.2).add(v3(sg * (T / 2), 0, 0));
+      const e = at(i, 2.2).add(v3(sg * (T / 2), 0, 0));
       s.box('stone', e.x + sg * 0.006, e.y - 0.11, e.z, 0.012, 0.22, 0.3, { color: IRON });
       for (const k of [-1, 1]) s.box('stone', e.x + sg * 0.03, e.y - 0.02, e.z + k * 0.08, 0.04, 0.04, 0.04, { color: IRON });
     }
@@ -306,17 +320,22 @@ function ropeBars(s: Solid): void {
   for (let i = 0; i + 1 < pts.length; i++) rod(s, 'plaster', pts[i], pts[i + 1], ROPE_R, 8, { color: ROPE_TINT });
 }
 
-/** The bell on its bracket over the west leg, and the oil lamp on its hook over the east one. */
+/**
+ * The bell on its bracket over the west leg, and the oil lamp on its hook over the east one. Each mount is bolted to the outer
+ * face of its leg's front timber (|x| 1.42) at the height it hangs from, so its z follows that timber's axis there.
+ */
 function trimmings(s: Solid): void {
-  s.box('stone', -1.57, 2.58, 0.2, 0.3, 0.04, 0.04, { color: IRON });
-  s.box('stone', -1.6, 2.48, 0.2, 0.02, 0.1, 0.02, { color: IRON });
-  s.cyl('stone', -1.6, 2.3, 0.2, 0.12, 0.18, 12, { top: 0.05, color: BRONZE });
-  s.box('stone', 1.55, 2.73, 0.2, 0.26, 0.04, 0.04, { color: IRON });
-  s.box('stone', 1.6, 2.61, 0.2, 0.015, 0.14, 0.015, { color: IRON });
-  s.cyl('stone', 1.6, 2.57, 0.2, 0.07, 0.04, 8, { color: IRON });
-  s.box('glass', 1.6, 2.43, 0.2, 0.1, 0.14, 0.1, { color: 0xffe2a8 });
-  s.box('stone', 1.6, 2.41, 0.2, 0.12, 0.02, 0.12, { color: IRON });
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) s.box('stone', 1.6 + sx * 0.05, 2.43, 0.2 + sz * 0.05, 0.012, 0.14, 0.012, { color: IRON });
+  const BELL_Y = 2.6, LAMP_Y = 2.75;
+  const bz = onAxis(-LEG_X, 0, BELL_Y).z, lz = onAxis(LEG_X, 0, LAMP_Y).z;
+  s.box('stone', -1.57, BELL_Y - 0.02, bz, 0.3, 0.04, 0.04, { color: IRON });
+  s.box('stone', -1.6, 2.48, bz, 0.02, 0.1, 0.02, { color: IRON });
+  s.cyl('stone', -1.6, 2.3, bz, 0.12, 0.18, 12, { top: 0.05, color: BRONZE });
+  s.box('stone', 1.55, LAMP_Y - 0.02, lz, 0.26, 0.04, 0.04, { color: IRON });
+  s.box('stone', 1.6, 2.61, lz, 0.015, 0.14, 0.015, { color: IRON });
+  s.cyl('stone', 1.6, 2.57, lz, 0.07, 0.04, 8, { color: IRON });
+  s.box('glass', 1.6, 2.43, lz, 0.1, 0.14, 0.1, { color: 0xffe2a8 });
+  s.box('stone', 1.6, 2.41, lz, 0.12, 0.02, 0.12, { color: IRON });
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) s.box('stone', 1.6 + sx * 0.05, 2.43, lz + sz * 0.05, 0.012, 0.14, 0.012, { color: IRON });
 }
 
 /**

@@ -257,6 +257,16 @@ describe('the yard things', () => {
     expect(dark.length).toBeGreaterThanOrEqual(24);
     // The lamp's glass hangs out past the east leg, over head height.
     expect(gv.some((v) => Math.abs(v.x) > 1.4 && v.y > 2.3)).toBe(true);
+    // The bell's bracket (y 2.6, west) and the lamp's arm (y 2.75, east) are bolted to the front timber: their inner ends sit on its
+    // outer face (|x| 1.42) and their z is on its axis at that height (the front timber runs from z -0.8 at y 0.45 to 0.26 at the beam).
+    for (const [sg, y, outer] of [[-1, 2.6, 1.72], [1, 2.75, 1.68]] as const) {
+      const bar = sv.filter((v) => Math.abs(v.y - y) <= 0.0201 && v.x * sg > 1.41);
+      expect(bar.length, `mount at ${y}`).toBeGreaterThanOrEqual(8);
+      const axisZ = -0.8 + (1.06 * (y - 0.45)) / (BEAM_Y - 0.45);
+      expect(Math.min(...bar.map((v) => Math.abs(v.x))), `mount at ${y}`).toBeCloseTo(1.42, 6);
+      expect(Math.max(...bar.map((v) => Math.abs(v.x))), `mount at ${y}`).toBeCloseTo(outer, 6);
+      for (const v of bar) expect(Math.abs(v.z - axisZ), `mount at ${y}`).toBeLessThanOrEqual(0.1);
+    }
     // The rope's run: a plaster vertex by every point of it.
     for (const q of ropeRun()) expect(Math.min(...pv.map((v) => v.distanceTo(q))), `rope at ${q.x.toFixed(2)},${q.y.toFixed(2)}`).toBeLessThanOrEqual(ROPE_R + 0.01);
     // In the winch's frame everything out beside the curb, below head height, fits its box (the rope's thin tether to the sheave aside).
