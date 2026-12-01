@@ -549,77 +549,7 @@ export function burn(r: StoryRig, n = 0): void {
 /** Through the open core door to the exit. */
 export const toExit = (r: StoryRig): void => void r.atCell(r.world.exit.cell).step();
 
-// ---- chapter 4 ----
-
-/** The evening fire's hour: supper is over and everyone is at the fire or on the way to it (routine AT.fire is dusk's 10 s). */
-const FIRE_T = 12;
-
-/** On to the evening fire, in the base, unless the day has already got there. */
-function toTheFire(r: StoryRig): void {
-  if (r.tp.phase !== 'day') return;
-  r.atCell(YARD_CENTRE).jump({ day: r.day, phase: 'dusk', t: FIRE_T });
-  r.step([], 0);
-}
-
-/** At the evening fire, where he calls it with the wayfinders home, Rook hears the way out is found, the council sits, and he asks when: tomorrow night. */
-export function askCouncil(r: StoryRig): void {
-  toTheFire(r);
-  r.talk('rook', F.council);
-  r.step([], 0);
-  r.settle();
-  expect(r.scenes.at(-1)).toBe('council');
-  expect(r.asked).toBe('rook');
-  r.talk('rook', F.tomorrow);
-  r.step([], 0);
-}
-
-/** The exit night's dusk: the column forms in the base. No dusk save: the latest is still the dawn save of its day. */
-export function finalDusk(r: StoryRig): void {
-  const day = r.story.final!.day;
-  if (r.day < day) dayOf(r, day);
-  r.atCell(YARD_CENTRE).jump({ day: r.day, phase: 'dusk', t: 1 });
-  r.settle();
-  expect(r.story.final?.live).toBe(true);
-}
-
-/** What stands to be hit at the door now: the bullets left, the Husks and the people. */
-export function standOf(r: StoryRig): { bullets: number; husks: Extract<ShotTarget, { kind: 'husk' }>[]; people: Extract<ShotTarget, { kind: 'person' }>[] } {
-  const gun = r.step([], 0).hud.gun;
-  if (!gun) throw new Error('the gun is not up');
-  return {
-    bullets: gun.bullets,
-    husks: gun.targets.filter((t): t is Extract<ShotTarget, { kind: 'husk' }> => t.kind === 'husk'),
-    people: gun.targets.filter((t): t is Extract<ShotTarget, { kind: 'person' }> => t.kind === 'person'),
-  };
-}
-
-/** From the walk to the stand: the exit's panel takes the code, the ending plays, and you stand in the doorway armed. */
-export function openDoor(r: StoryRig): void {
-  r.atCell(r.world.exit.cell).openExit();
-  r.settle();
-  expect(r.done('final')).toBe(true);
-}
-
-/** A shot at the sky: a bullet lost. */
-export const miss = (r: StoryRig): BeatsOut => r.step([{ kind: 'fire', yaw: r.player.yaw, pitch: 1.2 }], 0);
-
-/** Every Husk standing is hit, one bullet each (ending 1 when none was spent before). */
-export function hitAll(r: StoryRig): void {
-  for (const h of standOf(r).husks) r.fire(h.x, h.z);
-}
-
-/** The stand is over: the story ends on its exit ending once the lines said there have had their time (StoryRig.resolveStand). */
-export function resolve(r: StoryRig): void {
-  r.resolveStand();
-}
-
-/** The exit night whole: the dusk, the walk, the door, the plan's stand and the end. */
-export function exitNight(r: PlayRig, plan: Plan = {}): void {
-  finalDusk(r);
-  openDoor(r);
-  (plan.stand ?? hitAll)(r);
-  resolve(r);
-}
+// The council, the exit night and its stand are retired with the old line (beta stage 01).
 
 // ---- the policy ----
 
@@ -658,13 +588,6 @@ export function playDay(r: PlayRig, plan: Plan = {}): void {
   if (r.tp.phase !== 'day') return; // the rescue's night is had
   if (plan.evening?.length && byDay(r, EVENING)) eveningRound(r, plan);
   if (open('test') && byDay(r, EVENING) && canGive(r, 'mara', F.test)) takeTest(r);
-  if (r.story.final && r.story.final.day <= day && (open('final') || open('end'))) return exitNight(r, plan);
-  // The council is the evening fire's, so it is the day's last go: Rook calls it at dusk, never by day.
-  if (open('council')) {
-    toTheFire(r);
-    if (canGive(r, 'rook', F.council)) askCouncil(r);
-    return;
-  }
   r.atCell(YARD_CENTRE).step([], 0);
 }
 
@@ -693,7 +616,7 @@ export function newGame(seed: number, plan: Plan = {}): PlayRig {
   return r;
 }
 
-/** The story is over: the stand at the door has ended. */
+/** The story is over: the old line's stand at the door has ended (retired with it: never true now). */
 export const ended = (r: PlayRig): boolean => r.done('end');
 
 /** A value worked out once, the first time it is asked for. */

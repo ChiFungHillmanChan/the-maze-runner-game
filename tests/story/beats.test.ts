@@ -4,7 +4,6 @@ import type { Beat, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat'
 import { FREE_RULES } from '../../src/story/beat';
 import { makeBeats, runBeats } from '../../src/story/beats';
 import { GARDEN_SPOT, newDeep } from '../../src/story/deep';
-import { gunLineBeat } from '../../src/story/beats/gunLine';
 import { SCENES } from '../../src/story/scenes';
 import { SCENE_IDS } from '../../src/story/ids';
 import { FRAGMENTS } from '../../src/story/fragments';
@@ -87,17 +86,13 @@ test('the registries are in place: makeBeats has unique ids and the scene and fr
   expect(Array.isArray(FRAGMENTS)).toBe(true);
 });
 
-test('stage 3: no forecast beat; the map tube, the newcomers and the count follow the rescue, in that order', () => {
+test('stage 3: no forecast beat; the map tube and the newcomers follow the rescue, in that order (the count and the twenty-first are retired, beta stage 01)', () => {
   const ids = makeBeats().map((b) => b.id);
   expect(ids).not.toContain('forecast');
   const at = ids.indexOf('rescue');
   expect(at).toBeGreaterThanOrEqual(0);
-  expect(ids.slice(at + 1, at + 4)).toEqual(['maptube', 'newcomers', 'count']);
-});
-
-test('stage 4: the twenty-first follows the count', () => {
-  const ids = makeBeats().map((b) => b.id);
-  expect(ids.slice(ids.indexOf('count'), ids.indexOf('count') + 2)).toEqual(['count', 'twentyfirst']);
+  expect(ids.slice(at + 1, at + 3)).toEqual(['maptube', 'newcomers']);
+  for (const gone of ['count', 'twentyfirst']) expect(ids).not.toContain(gone);
 });
 
 test("stage 5: the memories and the old camp step before the truck, the deep's beats and the feats", () => {
@@ -114,31 +109,18 @@ test("stage 10: the lantern needs every beat's yes, and is free with none", () =
   expect(runBeats([beat('a', { rules: () => ({ lantern: true }) }), beat('b')], ctx, []).rules.lantern).toBe(true);
 });
 
-test("stage 10: the deep's beats, each once, before the feats; rest alone after them, last of all", () => {
+test("stage 10: the deep's kept beats, each once, right before the feats, which step last (beta stage 01: sap, giving it back and Rest are retired)", () => {
   const ids = makeBeats().map((b) => b.id);
-  const deep = ['deep.home', 'deep.burrow', 'deep.climb', 'deep.sap', 'deep.giveback', 'deep.rest'];
+  const deep = ['deep.home', 'deep.burrow', 'deep.climb'];
   for (const id of deep) expect(ids.filter((x) => x === id), id).toHaveLength(1);
-  expect(ids.slice(-7)).toEqual(['deep.home', 'deep.burrow', 'deep.climb', 'deep.sap', 'deep.giveback', 'feats', 'deep.rest']);
-  expect(ids.indexOf('deep.rest')).toBeGreaterThan(ids.lastIndexOf('feats'));
-});
-
-test("stage 10: the gun line's beat hands out its line: null before the gun is taken", () => {
-  const gun = gunLineBeat();
-  expect(gun.id).toBe('gun.line');
-  expect(gun.line()).toBeNull();
-  gun.step(ctx, [{ kind: 'sceneDone', id: 'gunTaken', skipped: false }], []);
-  expect(gun.line()).toMatchObject({ phase: 'block' });
-  expect(gunLineBeat(newDeep()).line()).toBeNull();
+  expect(ids.slice(-4)).toEqual([...deep, 'feats']);
+  for (const gone of ['gun.line', 'false.name', 'deep.sap', 'deep.giveback', 'deep.rest']) expect(ids, gone).not.toContain(gone);
 });
 
 test('stage 9: the truck steps right after the old camp, before the feats', () => {
   const ids = makeBeats().map((b) => b.id);
   expect(ids[ids.indexOf('oldcamp') + 1]).toBe('truck');
   expect(ids.indexOf('truck')).toBeLessThan(ids.indexOf('feats'));
-});
-
-test("stage 7: the stolen-gun line's beats step first, so its staging and HUD win", () => {
-  expect(makeBeats().map((b) => b.id).slice(0, 3)).toEqual(['gun.line', 'gun.box', 'false.name']);
 });
 
 test("stage 10: the deep's shared state starts empty, each call its own, and the garden lies off the grid to the east", () => {
@@ -149,10 +131,10 @@ test("stage 10: the deep's shared state starts empty, each call its own, and the
   expect(GARDEN_SPOT).toEqual({ x: 1000, z: 0, yaw: 0 });
 });
 
-test('the beats say which scenes a talk may follow (Beat.talksOnEnd, R33): Rook after Found and the council, Ivo after rescueFound; every talk a beat opens on a scene\'s end is one of them', () => {
+test('the beats say which scenes a talk may follow (Beat.talksOnEnd, R33): Rook after Found, Ivo after rescueFound (the council is retired); every talk a beat opens on a scene\'s end is one of them', () => {
   const beats = makeBeats();
   const said = SCENE_IDS.filter((id) => beats.some((b) => b.talksOnEnd?.(id) === true));
-  expect([...said].sort()).toEqual(['council', 'found', 'rescueFound']);
+  expect([...said].sort()).toEqual(['found', 'rescueFound']);
   // The talks the beats push as a scene ends: each `kind: 'talk'` cue, the scene's id on its line or the line before.
   const pushed: string[] = [];
   for (const file of readdirSync('src/story/beats')) {
@@ -164,5 +146,5 @@ test('the beats say which scenes a talk may follow (Beat.talksOnEnd, R33): Rook 
       pushed.push(id![1]);
     });
   }
-  expect([...pushed].sort()).toEqual(['council', 'found', 'rescueFound']);
+  expect([...pushed].sort()).toEqual(['found', 'rescueFound']);
 });

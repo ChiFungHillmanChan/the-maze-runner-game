@@ -93,15 +93,16 @@ test('the tab built from the graph shows a done rescue with its outcome', () => 
 });
 
 test('an open request past the board\'s three is listed with its Pin button, and reads Pinned once pinned (SP-1)', () => {
-  // Ending 9 in the book, Lio's and Hollis's memories back, Rook's and Mara's asked for: five requests open on day 10.
-  const flags: Record<string, number> = { 'ask.rook': 5, 'ask.mara': 5, 'ask.lio': 5, 'ask.hollis': 5 };
+  // Lio's and Hollis's memories back, Rook's, Mara's and Ivo's asked for: five requests open on day 10. (Ending 9's false
+  // name was one of them; it is retired, beta stage 01, so Ivo's card stands in.)
+  const flags: Record<string, number> = { 'ask.rook': 5, 'ask.mara': 5, 'ask.ivo': 5, 'ask.lio': 5, 'ask.hollis': 5 };
   for (const id of ['trailer', 'arrival', 'night1', 'place', 'test', 'firstrun'] as const) flags[mission(id)] = 3;
   for (const id of ['memlio', 'memhollis'] as const) flags[mission(id)] = 9;
   const book = { 9: { firstDay: 8, times: 1 } };
   const tab = (pin: 'truck' | null): string =>
     missionsHtml(missionsTab(missionBoard({ flags, day: 10, book, warnings: [], pin, today: null, tonight: null }), flags, GRAPH));
   const html = tab(null);
-  for (const title of ['Who has the false name?', 'Hollis: the old camp', 'Lio: the old truck']) expect(html, title).toContain(title);
+  for (const title of ['Hollis: the old camp', 'Lio: the old truck']) expect(html, title).toContain(title);
   expect(html).toContain('<button type="button" class="journal-pin" data-pin="oldcamp">Pin</button>');
   expect(html).toContain('<button type="button" class="journal-pin" data-pin="truck">Pin</button>');
   // The truck's card says where and by when, who asks and the reward.

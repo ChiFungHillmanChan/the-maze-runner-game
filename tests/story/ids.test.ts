@@ -52,7 +52,7 @@ test('stage 3: the missions in graph order, flag needs, Ivo hurt and the map tub
   expect(MISSION_IDS).toEqual([
     'trailer', 'arrival', 'night1', 'place', 'test', 'firstrun', 'rescue', 'maptube', 'whisper', 'ready', 'kill', 'code', 'exit',
     'box', 'council', 'final', 'end',
-    'meettove', 'meetarlo', 'falsename', 'giveback',
+    'meettove', 'meetarlo',
     ...MEMORY_IDS, 'oldcamp',
     'truck', 'drivelesson',
     'allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname',
@@ -78,14 +78,14 @@ test('stage 5: the memory ids, their flags, remembers, and the keepsake prop', (
   expect(isFlagName(heldFlag('oldcamp'))).toBe(true);
   expect(remembers({}, 'lio')).toBe(false);
   expect(remembers({ 'm.memlio': 9 }, 'lio')).toBe(true);
-  expect(MISSION_IDS.slice(21, 40)).toEqual([...MEMORY_IDS]);
-  expect(MISSION_IDS[40]).toBe('oldcamp');
+  expect(MISSION_IDS.slice(19, 38)).toEqual([...MEMORY_IDS]);
+  expect(MISSION_IDS[38]).toBe('oldcamp');
   expect(MISSION_IDS.slice(-5)).toEqual(['allnight', 'unseen', 'quickfeet', 'earlyout', 'everyname']);
   expect(STORY_PROPS).toContain('keepsake');
 });
 
 test('stage 9: the truck\'s two rows right after the old camp, and the part prop', () => {
-  expect(MISSION_IDS).toHaveLength(48);
+  expect(MISSION_IDS).toHaveLength(46);
   const camp = MISSION_IDS.indexOf('oldcamp');
   expect(MISSION_IDS.indexOf('truck')).toBe(camp + 1);
   expect(MISSION_IDS.indexOf('drivelesson')).toBe(MISSION_IDS.indexOf('truck') + 1);
@@ -94,7 +94,7 @@ test('stage 9: the truck\'s two rows right after the old camp, and the part prop
 });
 
 test('stage 6: the box mission after the exit, the box scenes, the roots and box props, and the new flags', () => {
-  expect(MISSION_IDS).toHaveLength(48);
+  expect(MISSION_IDS).toHaveLength(46);
   expect(MISSION_IDS.indexOf('box')).toBe(MISSION_IDS.indexOf('exit') + 1);
   expect(SCENE_IDS).toContain('boxSet');
   expect(SCENE_IDS).toContain('boxOpen');
@@ -112,18 +112,16 @@ test("stage 6, Task 8: the exit's shot among the story's own sounds, after the g
   expect(STORY_SOUNDS.indexOf('shot')).toBe(STORY_SOUNDS.indexOf('glow') + 1);
 });
 
-test('stage 7: the false name after the newcomers, the stolen gun\'s scenes, and the clue flags', () => {
-  expect(MISSION_IDS).toHaveLength(48);
-  expect(MISSION_IDS.indexOf('falsename')).toBe(MISSION_IDS.indexOf('meetarlo') + 1);
+test('stage 7, and beta stage 01: the false name and giving it back are retired; the memories follow the newcomers; the stolen gun\'s scenes stay', () => {
+  expect(MISSION_IDS).toHaveLength(46);
+  expect(MISSION_IDS).not.toContain('falsename' as never);
+  expect(MISSION_IDS).not.toContain('giveback' as never);
+  expect(MISSION_IDS.indexOf('memrook')).toBe(MISSION_IDS.indexOf('meetarlo') + 1);
   expect(SCENE_IDS).toContain('wrongCode');
   expect(SCENE_IDS).toContain('gunTaken');
-  expect([F.clueHusk, F.clueJacket, F.clueCall]).toEqual(['clue.husk', 'clue.jacket', 'clue.call']);
-  for (const flag of [F.clueHusk, F.clueJacket, F.clueCall, 'm.falsename']) expect(isFlagName(flag), flag).toBe(true);
 });
 
 test("stage 10: giving it back after the false name, the twenty movies' scenes, the deep's props and its toast flags", () => {
-  expect(MISSION_IDS).toHaveLength(48);
-  expect(MISSION_IDS.indexOf('giveback')).toBe(MISSION_IDS.indexOf('falsename') + 1);
   for (const id of MOVIE_IDS) expect(SCENE_IDS, id).toContain(id);
   expect(SCENE_IDS).toContain('end6');
   expect(SCENE_IDS.slice(-20)).toEqual([...MOVIE_IDS]);

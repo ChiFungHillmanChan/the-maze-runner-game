@@ -10,8 +10,7 @@ import { F, mission, outcomeFlag, type MissionId } from '../../src/story/ids';
 import { openMissions } from '../../src/story/missions';
 import { rightBurnt } from '../../src/story/rootWalls';
 import {
-  PlayRig, bringTube, dayOf, dayOne, ended, hitAll, mainsOpen, neverStranded, newGame, once, openDoor, outCell, playDay, playOn, resolve,
-  standOf, storedText, type Branch, type Plan,
+  PlayRig, bringTube, dayOf, dayOne, mainsOpen, neverStranded, newGame, once, outCell, playDay, playOn, storedText, type Branch, type Plan,
 } from './play';
 
 // Old saves, played on (spec 15 and 17; the roadmap's end-to-end test: "a save from before the redesign loads and lands
@@ -81,7 +80,8 @@ const RUNS: Record<Branch, () => PlayRig> = (() => {
   const run = (way: Branch) => once(() => {
     const plan: Plan = { from: OLD_DAYS, rescue: way, leave: way === 'home' ? [] : ['maptube'] };
     const r = newGame(SEED, plan);
-    playOn(r, way === 'home' ? ended : (q) => q.day >= 23, plan, 60);
+    // The council and the exit night are retired (beta stage 01): the home run plays to the old council's day instead.
+    playOn(r, (q) => q.day >= (way === 'home' ? 41 : 23), plan, 60);
     return r;
   });
   return { home: run('home'), lost: run('lost'), left: run('left'), alone: run('alone') };
@@ -106,43 +106,54 @@ function morning(text: string): PlayRig {
 
 const flagsOf = (r: PlayRig): Readonly<Record<string, number>> => r.people.story.flags;
 
-/** Played on from the morning it loaded into, through the council to the exit night: never stranded, and everyone out. */
+/**
+ * The old game's save past its whole story: the home run's at the old council's day, with what the council left in it
+ * (its mission and Rook's `council.tomorrow`, and the final run set for the next dusk). The council itself is retired
+ * (beta stage 01), so the run no longer writes them: the old save's own fields are put back as the old game had them.
+ */
+const pastCouncil = (edit: (old: OldSave) => void = () => {}): string =>
+  toOld(saveOf('home', 40), (old) => {
+    old.people.story.flags['m.council'] = 40;
+    old.people.story.flags['council.tomorrow'] = 40;
+    old.story!.final = { day: 41, live: false, column: [], taken: [] };
+    edit(old);
+  });
+
+/**
+ * Played on a week from the morning it loaded into: never stranded on the way. (Before beta stage 01 it played on through
+ * the council to the exit night and checked everyone got out; those are retired with the old line.)
+ */
 function toTheDoor(r: PlayRig, label: string): void {
+  const from = r.day;
   playDay(r);
-  playOn(r, ended, {}, 40);
+  playOn(r, (q) => q.day >= from + 7, {}, 10);
   neverStranded(r, label);
-  expect(r.done('council'), label).toBe(true);
-  expect(r.story.final!.column, label).toHaveLength(19);
-  expect(r.endNo, label).toBe(1);
-  expect(r.ending, label).toEqual({ out: CAST.map((d) => d.id), stayed: [], lost: [] });
 }
 
 describe('the old saves these tests load are the old game\'s', () => {
   test('a save past the whole old story holds the old story block, eighteen people, and no flag or mission of the redesign', () => {
-    const old = JSON.parse(toOld(saveOf('home', 40))) as OldSave;
+    const old = JSON.parse(pastCouncil()) as OldSave;
     expect(Object.keys(old.story!)).toEqual(['name', 'gateBlocks', 'rescue', 'trap', 'core', 'items', 'final']);
     expect(Object.keys(old.people.trust)).toHaveLength(18);
     const flags = Object.keys(old.people.story.flags);
     expect(flags.filter((f) => f.startsWith('m.')).map((f) => f.slice(2)).filter((id) => !OLD_MISSIONS.has(id))).toEqual([]);
     expect(flags).toEqual(expect.arrayContaining(['m.rescue', 'rescue.home', 'm.forecast', 'm.whisper', 'm.kill', 'm.exit', 'm.council', 'council.tomorrow']));
     for (const gone of ['m.rescue.home', 'm.whisper.confront', 'm.box', 'box.set', 'came.tove', 'came.arlo']) expect(flags, gone).not.toContain(gone);
-    // The old calendar: the rescue on day 15 at the soonest, act 3 from day 20, the council on day 40.
+    // The old calendar: the rescue on day 15 at the soonest, act 3 from day 20. The council (day 40) is retired.
     expect(doneOn('home', 'rescue')).toBeGreaterThanOrEqual(15);
     expect(doneOn('home', 'whisper')).toBeGreaterThanOrEqual(20);
-    expect(doneOn('home', 'council')).toBe(40);
+    expect(doneOn('home', 'council')).toBeUndefined();
   });
 });
 
 describe('an old save from day 1 and from act 1 (spec 15)', () => {
-  test("day 1, the New Game's own save: the opening plays, and the run goes from Found to the exit", { timeout: 20_000 }, () => {
+  test("day 1, the New Game's own save: the opening plays, and the run plays on a week from Found, never stranded", { timeout: 20_000 }, () => {
     const r = PlayRig.fromStored(toOld(new PlayRig(SEED).snapshot()));
     expect(r.tp).toMatchObject({ day: 1, phase: 'day' });
     expect(openMissions(flagsOf(r), 1)).toEqual(['trailer']);
     dayOne(r);
-    playOn(r, ended);
+    playOn(r, (q) => q.day >= 8);
     neverStranded(r, 'day 1');
-    expect(r.endNo).toBe(1);
-    expect(r.ending!.out).toHaveLength(19);
   });
 
   // The old game opened the rescue on day 15 whatever was done: a save between the first run and then had nothing open.
@@ -227,7 +238,7 @@ describe('an old save after the rescue, each way it ended (spec 15, 7.1)', () =>
     expect(r.story.tube).toMatchObject({ carried: false });
     toTheDoor(r, way);
     expect(r.pellGrants).toEqual([flagsOf(r)[mission('maptube')] + 1]);
-    expect(r.ending!.out).toContain('ivo');
+    expect(isAlive(r.people, 'ivo')).toBe(true);
   });
 
   test("lost, and Pell's forecast read on the old game's day 22: his map tube is done that day, and it lands on The whisperers", { timeout: 20_000 }, () => {
@@ -371,6 +382,7 @@ describe('an old save with the trap, the core or the socket (spec 15: an open co
   });
 });
 
+// The council and the old final run are retired (beta stage 01): their saves still load, with what they held read.
 describe("an old save at the council and at the old final run (spec 15, 8.1)", () => {
   /** The old game's column (its columnFor): everyone alive who trusts you at the final's trust level, the most trusting first. */
   const oldColumn = (old: OldSave): NpcId[] =>
@@ -378,60 +390,33 @@ describe("an old save at the council and at the old final run (spec 15, 8.1)", (
       .filter((id) => old.people.trust[id] !== undefined && trustLevel(old.people.trust[id]) >= CONFIG.FINAL.trustLevel)
       .sort((a, b) => old.people.trust[b] - old.people.trust[a]);
 
-  test('the morning after the council, the run set for that dusk: the box counts as set and opened, it lands on The exit, and everyone goes', { timeout: 20_000 }, () => {
-    const text = toOld(saveOf('home', 40));
+  test('the morning after the council, the run set for that dusk: it loads with the box set and the run set, and plays on', { timeout: 20_000 }, () => {
+    const text = pastCouncil();
     const old = JSON.parse(text) as OldSave;
     expect(old.story!.final).toEqual({ day: 41, live: false, column: [], taken: [] });
     const r = morning(text);
     expect(flagsOf(r)[F.boxSet]).toBe(flagsOf(r)[mission('test')]);
-    expect(flagsOf(r)[mission('box')]).toBe(40);
-    expect(mainsOpen(r)).toEqual(['final']);
+    expect(flagsOf(r)[mission('council')]).toBe(40);
+    expect(r.story.final).toEqual({ day: 41, live: false, column: [], taken: [] });
     toTheDoor(r, 'the council held');
-    expect(flagsOf(r)[mission('end')]).toBe(41);
   });
 
-  /** The old final run's own save: written at its dusk, the run live, the column picked by trust. */
-  const duskSave = once((): { text: string; column: NpcId[] } => {
+  test("the final run's dusk save: it resumes at that dusk, its live night read as not begun and its trust-picked column dropped", () => {
     let column: NpcId[] = [];
-    const text = toOld(saveOf('home', 40), (old) => {
+    const text = pastCouncil((old) => {
       column = oldColumn(old);
       old.cycle = 41;
       old.resume = 'dusk';
       old.story!.final = { day: 41, live: true, column, taken: [] };
     });
-    return { text, column };
-  });
-
-  test("the final run's dusk save: it resumes at that dusk with the run live, the door opens, and the night ends in an ending", () => {
-    const { text, column } = duskSave();
     // The old game left behind whoever did not trust you: its column was never everyone.
     expect(column.length).toBeGreaterThan(0);
     expect(column.length).toBeLessThan(18);
     const r = PlayRig.fromStored(text);
     expect(r.tp).toMatchObject({ day: 41, phase: 'dusk' });
+    expect(r.story.final).toEqual({ day: 41, live: false, column: [], taken: [] });
     r.step([], 0);
     r.settle();
-    expect(r.story.final).toMatchObject({ day: 41, live: true });
-    openDoor(r);
-    hitAll(r);
-    resolve(r);
-    expect(r.done('end')).toBe(true);
-    expect(r.endNo).not.toBeNull();
-  });
-
-  // The old save's night reads as not begun, its trust-picked column dropped (readFinal), so the exit beat begins it at
-  // that dusk by today's rules: those the old game left out follow, have their Husk at the door and are in the roll call.
-  test('the final run\'s dusk save: everyone alive and come follows, and twenty Husks stand at the door (spec 5.1, 8.1)', () => {
-    const r = PlayRig.fromStored(duskSave().text);
-    r.step([], 0);
-    r.settle();
-    openDoor(r);
-    const stand = standOf(r);
-    expect(r.story.final!.column).toHaveLength(19);
-    expect(stand.husks).toHaveLength(20);
-    expect(stand.husks.map((h) => h.id)).toContain(OWN_HUSK);
-    hitAll(r);
-    resolve(r);
-    expect([...r.ending!.out, ...r.ending!.stayed, ...r.ending!.lost].sort()).toEqual(CAST.map((d) => d.id).sort());
   });
 });
+

@@ -36,7 +36,6 @@ import { TWENTY_FIRST } from '../../src/story/husks';
 import type { Beat, Ending, HuskView, PropView, StageCall, StoryCtx, StoryCue, StoryInput } from '../../src/story/beat';
 import { makeAct1Beats } from '../../src/story/beats/act1';
 import { makeFireBeats } from '../../src/story/beats/fire';
-import { gunLineBeat } from '../../src/story/beats/gunLine';
 import { makeOpeningBeats } from '../../src/story/beats/opening';
 import { makeRescueBeats } from '../../src/story/beats/rescue';
 import { makeRootBeats } from '../../src/story/beats/roots';
@@ -44,7 +43,6 @@ import { truckBeat } from '../../src/story/beats/truck';
 import { rootWalls } from '../../src/story/rootWalls';
 import type { EndingsBook } from '../../src/story/book';
 import { overheard } from '../../src/story/beats/whisper';
-import { foundToast } from '../../src/story/falseName';
 import { F, MISSION_IDS, heard, mission, type SceneId } from '../../src/story/ids';
 import { missionsTab, pinTarget, pinnedCard } from '../../src/story/missionBoard';
 import { CARDS_EVERY_S } from '../../src/story/peopleCards';
@@ -1243,17 +1241,18 @@ test('each step gives the UI the board (stage 2, Task 9): the warnings up, the p
 });
 
 test("a request past the board's three keeps its pin, and its guide arrow works while pinned (SP-1)", () => {
-  // The review's scenario: ending 9 in the book, Lio's and Hollis's memories given back, Rook's and Mara's cards carried.
+  // The review's scenario: Lio's and Hollis's memories given back, Rook's, Mara's and Ivo's cards carried. (It had ending
+  // 9's false name as the first request; that is retired, beta stage 01, so Ivo's card stands in.)
   const people = livePeople(newPeople());
   for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('firstrun') + 1)) setFlag(people, mission(id), 3);
-  for (const npc of ['rook', 'mara', 'lio', 'hollis']) setFlag(people, `ask.${npc}`, 5);
+  for (const npc of ['rook', 'mara', 'ivo', 'lio', 'hollis']) setFlag(people, `ask.${npc}`, 5);
   for (const id of ['memlio', 'memhollis'] as const) setFlag(people, mission(id), 9);
   const story = newStory();
   const r = rig({ beats: [truckBeat()], people, story, tp: { day: 10, phase: 'day', t: 30 } });
   (r.parts as { book: () => EndingsBook }).book = () => ({ 9: { firstDay: 8, times: 1 } });
   const view = () => r.ui.storyView as StoryView;
   r.step();
-  expect(view().board.requests.map((c) => c.id)).toEqual(['falsename', 'memrook', 'memmara']);
+  expect(view().board.requests.map((c) => c.id)).toEqual(['memrook', 'memmara', 'memivo']);
   expect(view().missions.more.map((c) => c.id)).toEqual(['oldcamp', 'truck']);
   r.system.pin('truck');
   for (let i = 0; i < 3; i++) r.step();
@@ -1267,13 +1266,13 @@ test("a request past the board's three keeps its pin, and its guide arrow works 
   expect(story.pin).toBeNull();
 });
 
-test('a memory card you were following stays listed and pinned when Tove is found, and when ending 9 opens the false name (UI-3)', () => {
+test('a memory card you were following stays listed and pinned when Tove is found, and when Arlo is found as well (UI-3)', () => {
   const people = livePeople(newPeople());
   for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('firstrun') + 1)) setFlag(people, mission(id), 3);
   for (const npc of ['rook', 'mara', 'ivo']) setFlag(people, `ask.${npc}`, 5);
   const story = newStory();
   const r = rig({ beats: [], people, story, tp: { day: 6, phase: 'day', t: 30 } });
-  let book: EndingsBook = {};
+  const book: EndingsBook = {};
   (r.parts as { book: () => EndingsBook }).book = () => book;
   const view = () => r.ui.storyView as StoryView;
   const ids = (cards: readonly { id: string }[]): string[] => cards.map((c) => c.id);
@@ -1294,10 +1293,11 @@ test('a memory card you were following stays listed and pinned when Tove is foun
   expect(ids(view().missions.more)).toEqual(['memivo']);
   expect([story.pin, view().board.pinned]).toEqual(['memivo', 'memivo']);
   expect(ivoPinned()).toBe(true);
-  // Ending 9 in the book opens the false name as well: two memory cards are left off now, both listed, the pin where it was.
-  book = { 9: { firstDay: 6, times: 1 } };
+  // Arlo found at his gate as well (the false name that once did this is retired): two memory cards are left off now, both listed, the pin where it was.
+  setFlag(people, cameFlag('arlo'), 6);
+  r.settle();
   for (let i = 0; i < 3; i++) r.step();
-  expect(ids(view().board.requests)).toEqual(['meettove', 'falsename', 'memrook']);
+  expect(ids(view().board.requests)).toEqual(['meettove', 'meetarlo', 'memrook']);
   expect(ids(view().missions.more)).toEqual(['memmara', 'memivo']);
   expect([story.pin, view().board.pinned]).toEqual(['memivo', 'memivo']);
   expect(ivoPinned()).toBe(true);
@@ -1346,14 +1346,10 @@ test('a step with nothing changed builds no board, no Missions tab and no overhe
   within('a pinned mission done', () => setFlag(people, mission('memmara'), 6));
   expect([story.pin, view().board.pinned]).toEqual([null, 'rescue']);
   expect(view().missions.done.map((d) => d.id)).toContain('memmara');
-  // The book: ending 9 opens the false name.
+  // The book, and the name: each builds the views again (the false name the book once opened is retired, beta stage 01).
   rebuilt('the book', () => (book = { 9: { firstDay: 6, times: 1 } }));
-  expect(view().board.requests.map((c) => c.id)).toEqual(['falsename', 'memrook']);
-  // The false name found: the journal keeps the box's password (SL-9), which is made of the player's name, so a name builds too.
-  within('the false name found', () => setFlag(people, mission('falsename'), 6));
-  expect(view().overheard).toEqual([...overheard(people.story.flags), foundToast(null)]);
+  expect(view().board.requests.map((c) => c.id)).toEqual(['memrook']);
   rebuilt('the name', () => (story.name = 'Sam'));
-  expect(view().overheard[1]).toBe(foundToast('Sam'));
   expect(view().board.requests.map((c) => c.id)).toEqual(['memrook']);
   // The day: the rescue's day is past, so its card says so (or goes), whatever the graph rules; the views are new.
   rebuilt('the day', () => (r.tp.day = 7));
@@ -1386,7 +1382,7 @@ test('the flags are walked a few times a second, not every step (NF-8): ten seco
   let walks = 0;
   people.story.flags = new Proxy(people.story.flags, { ownKeys: (t) => (walks++, Reflect.ownKeys(t)) });
   const story = newStory();
-  const r = rig({ beats: [gunLineBeat()], people, story });
+  const r = rig({ beats: [], people, story });
   const view = () => r.ui.storyView as StoryView;
   const requests = (): string[] => view().board.requests.map((c) => c.id);
   const listed = (): string[] => [...view().missions.cards, ...view().missions.more].map((c) => c.id);
@@ -1430,16 +1426,7 @@ test('the flags are walked a few times a second, not every step (NF-8): ten seco
   setFlag(people, 'ask.hollis', 3);
   r.step();
   expect(listed()).toContain('memhollis');
-  // And the gate (NF-5): the gun line live takes the people's cards off in that very step, with the flags read afresh.
-  for (let i = 0; i < 3; i++) r.step();
-  expect(listed()).toContain('story.juno');
-  r.cutscene.start('gunTaken');
-  r.cutscene.end();
-  setFlag(people, 'ask.kit', 3);
-  r.step();
-  expect(r.crowd.gunOut()).toBe(true);
-  expect(listed().filter((id) => /\./.test(id))).toEqual([]);
-  expect(listed()).toContain('memkit');
+  // (The gate it checked here, the gun line taking the people's cards off, is retired with the line: beta stage 01.)
   // Quiet again for ten seconds: still four walks a second.
   walks = 0;
   for (let i = 0; i < 600; i++) r.step();
@@ -1484,57 +1471,6 @@ test("the people's cards reach the board (SP-6): a story step and the daily asks
   setFlag(people, 'ask.rook', 2);
   r.settle();
   expect(view().board.requests.map((c) => c.id)).toEqual(['memrook', 'bowl.any', 'herbs.juno']);
-});
-
-test("no people's cards while nobody will talk (NF-5): with the stolen gun out, and through the exit night's stand, they leave the board and the tab, and a pin on one falls back as a gone card's does", () => {
-  const start = () => {
-    const people = livePeople(newPeople());
-    for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('firstrun') + 1)) setFlag(people, mission(id), 1);
-    for (const npc of ['juno', 'fen'] as const) setFlag(people, `met.${npc}`, 1);
-    setFlag(people, 'ask.rook', 1);
-    people.trust.juno = 25;
-    const story = newStory();
-    const r = rig({ beats: [gunLineBeat()], people, story });
-    const view = () => r.ui.storyView as StoryView;
-    /** The cards of the board and of the tab (the board's, then the ones it leaves off). */
-    const ids = (): string[][] => [view().board.requests.map((c) => c.id), [...view().missions.cards, ...view().missions.more].map((c) => c.id)];
-    r.step();
-    expect(ids()[0]).toEqual(['memrook', 'story.juno', 'bowl.any']);
-    expect(ids()[1]).toEqual(['rescue', 'memrook', 'story.juno', 'bowl.any', 'herbs.juno']);
-    r.system.pin('story.juno');
-    r.step();
-    expect([story.pin, view().board.pinned, view().pinAt?.label]).toEqual(['story.juno', 'story.juno', 'Juno']);
-    return { r, story, view, ids };
-  };
-  /** Nobody talks now: only the graph's own cards are left, and the pin is the main mission's again, with no arrow to Juno. */
-  const quiet = ({ r, story, view, ids }: ReturnType<typeof start>): void => {
-    r.step();
-    expect(ids()).toEqual([['memrook'], ['rescue', 'memrook']]);
-    expect([story.pin, view().board.pinned, view().missions.pinned, view().pinAt ?? null]).toEqual([null, 'rescue', 'rescue', null]);
-    // The board read at the duty board says the same.
-    expect(r.system.boardView(null, null).requests.map((c) => c.id)).toEqual(['memrook']);
-    // And it stays so, step after step, with nothing built again.
-    const board = view().board;
-    for (let i = 0; i < 3; i++) r.step();
-    expect(view().board).toBe(board);
-  };
-  // The stolen gun: the right password's scene ends, and everyone "keeps away from the gun, and says nothing" (gunToast).
-  const gun = start();
-  gun.r.cutscene.start('gunTaken');
-  gun.r.cutscene.end();
-  gun.r.step();
-  expect(gun.r.crowd.gunOut()).toBe(true);
-  expect(gun.r.crowd.talkTo('juno')).toBe(false);
-  quiet(gun);
-  // The exit night's stand: the night is live (beats/exit), and the people are in the column, not at their talks.
-  const stand = start();
-  stand.story.final = { day: 2, live: true, column: [], taken: [] };
-  quiet(stand);
-  // The night over, the cards are back; the pin is not put back by itself.
-  stand.story.final.live = false;
-  stand.r.step();
-  expect(stand.ids()[0]).toEqual(['memrook', 'story.juno', 'bowl.any']);
-  expect(stand.story.pin).toBeNull();
 });
 
 test("a pinned haul card leads to the wreck's crates, then to the store, and never to Lio, with a story objective up or not (NG-8)", () => {
@@ -1583,54 +1519,6 @@ test("a pinned haul card leads to the wreck's crates, then to the store, and nev
   expect([story.pin, view().board.pinned, view().pinAt ?? null]).toEqual([null, 'rescue', null]);
 });
 
-test("the haul's card is under the same gate as the other people's cards (NG-7, by NF-5): on the stolen-gun line, which can run by day, and through the exit night's stand, it leaves the board and the tab, and its pin and its arrow go with it", () => {
-  const WRECK: TimePoint = { day: 7, phase: 'day', t: 100 };
-  const start = () => {
-    const people = livePeople(newPeople());
-    for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('firstrun') + 1)) setFlag(people, mission(id), 1);
-    setFlag(people, 'met.lio', 1);
-    setFlag(people, mission('truck'), 3); // she runs
-    expect(wreckArrive(people, WRECK.day)).toBe(true); // the wreck's crates stand in the yard
-    const story = newStory();
-    const r = rig({ beats: [gunLineBeat(), truckBeat()], people, story, tp: WRECK });
-    const view = () => r.ui.storyView as StoryView;
-    /** Whether the board, or the Missions tab, holds the haul's card. */
-    const listed = (): boolean => [...view().board.requests, ...view().missions.cards, ...view().missions.more].some((c) => c.id === HAUL_CARD);
-    r.step();
-    expect(listed()).toBe(true);
-    r.system.pin(HAUL_CARD);
-    r.step();
-    expect([story.pin, view().board.pinned, view().pinAt?.label]).toEqual([HAUL_CARD, HAUL_CARD, "the wreck's crates"]);
-    return { r, people, story, view, listed };
-  };
-  /** Nobody talks now, and nobody asks for a haul: the card is off both lists, the pin is the main mission's again, and no arrow leads to the crates. */
-  const quiet = ({ r, people, story, view, listed }: ReturnType<typeof start>): void => {
-    r.step();
-    expect(r.tp.phase).toBe('day'); // by day, with the wreck's crates still in the yard and the job still open
-    expect(haulStep(people, r.tp)).toBe('load');
-    expect(listed()).toBe(false);
-    expect([story.pin, view().board.pinned, view().missions.pinned, view().pinAt ?? null]).toEqual([null, 'rescue', 'rescue', null]);
-    expect(r.system.boardView(null, null).requests.some((c) => c.id === HAUL_CARD)).toBe(false); // the board read at the duty board too
-    for (let i = 0; i < 3; i++) r.step();
-    expect([listed(), view().pinAt ?? null]).toEqual([false, null]);
-  };
-  // The stolen gun, taken by day: the right password's scene ends, and the line is live from then on.
-  const gun = start();
-  gun.r.cutscene.start('gunTaken');
-  gun.r.cutscene.end();
-  gun.r.step();
-  expect(gun.r.crowd.gunOut()).toBe(true);
-  quiet(gun);
-  // The exit night's stand is live.
-  const stand = start();
-  stand.story.final = { day: WRECK.day, live: true, column: [], taken: [] };
-  quiet(stand);
-  // Over, the card is back while there is still a haul to do; the pin is not put back by itself.
-  stand.story.final.live = false;
-  stand.r.step();
-  expect([stand.listed(), stand.story.pin]).toEqual([true, null]);
-});
-
 test("a pinned bowl card keeps its pin when trust shifts, and its arrow goes to whoever the bowl is for now (NF-7)", () => {
   const people = livePeople(newPeople());
   for (const id of MISSION_IDS.slice(0, MISSION_IDS.indexOf('firstrun') + 1)) setFlag(people, mission(id), 1);
@@ -1663,44 +1551,6 @@ test("a pinned bowl card keeps its pin when trust shifts, and its arrow goes to 
   r.step();
   expect(bowl()).toBeUndefined();
   expect([story.pin, view().board.pinned, view().pinAt ?? null]).toEqual([null, 'rescue', null]);
-});
-
-test("each step gives the journal what it keeps (SL-9): the fragments overheard, and after them the box's real password once the false name is found, never before", () => {
-  const people = livePeople(newPeople());
-  const story = newStory();
-  story.name = 'Sam';
-  const r = rig({ beats: [], people, story });
-  const kept = () => (r.ui.storyView as StoryView).overheard;
-  r.step();
-  expect(kept()).toEqual([]);
-  // Both clues held, and a fragment heard: the card is not done yet, so nothing of the password shows.
-  setFlag(people, heard(1), 3);
-  setFlag(people, F.clueHusk, 3);
-  setFlag(people, F.clueJacket, 3);
-  r.settle();
-  expect(kept()).toEqual(overheard(people.story.flags));
-  expect(kept()).toHaveLength(1);
-  setFlag(people, mission('falsename'), 3);
-  r.settle();
-  expect(kept()).toEqual([...overheard(people.story.flags), foundToast('Sam')]);
-  expect(kept()[1]).toContain('SLICO');
-});
-
-test('nobody talks to someone holding the stolen gun (SL-12): the people are told by the gun line itself, from the gun taken on', () => {
-  const r = rig({ beats: [gunLineBeat()] });
-  r.step();
-  expect(r.crowd.gunOut()).toBe(false);
-  expect(r.crowd.talkTo('rook')).toBe(true);
-  r.crowd.endTalk();
-  // The right password's scene ends: the line is live, and it stays so to the run's end.
-  r.cutscene.start('gunTaken');
-  r.cutscene.end();
-  r.step();
-  expect(r.crowd.gunOut()).toBe(true);
-  expect(r.crowd.talkTo('rook')).toBe(false);
-  expect(r.crowd.talkingTo).toBeNull();
-  // A story with no gun line in it (a test's own beats) never holds one.
-  expect(rig({ beats: [] }).crowd.gunOut()).toBe(false);
 });
 
 test('the ctx carries the endings book as the parts hold it (stage 4, Task 1)', () => {

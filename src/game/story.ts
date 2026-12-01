@@ -6,12 +6,10 @@ import { createBeyond } from '../render/beyond';
 import { hasEnding, type EndingsBook } from '../story/book';
 import { ENDING_NOS } from '../story/endings';
 import { FREE_RULES, type Beat, type PropView, type StoryCtx, type StoryCue, type StoryInput, type StoryRules } from '../story/beat';
-import type { GunLineBeat } from '../story/beats/gunLine';
 import { makeBeats, runBeats, type BeatsOut } from '../story/beats/index';
 import { haulTarget } from '../story/beats/truck';
 import { overheard } from '../story/beats/whisper';
 import { Director } from '../story/director';
-import { keptPassword } from '../story/falseName';
 import { TWENTY_FIRST } from '../story/husks';
 import { mission, personCard, type PinId, type SceneId } from '../story/ids';
 import { missionBoard, missionsTab, pinnedCard, type MissionBoardView, type MissionCard, type MissionsTabView } from '../story/missionBoard';
@@ -152,9 +150,7 @@ export class StorySystem implements RunSystem {
       for (const signal of signals) this.queue({ kind: 'signal', signal, npc });
     };
     people.storyName = () => this.story.name;
-    // Nobody talks to someone holding the stolen gun (SL-12): the gun line's own beat says when it is out.
-    const gun = this.beats.find((b): b is GunLineBeat => b.id === 'gun.line');
-    people.gunOut = () => (gun?.line() ?? null) !== null;
+    // The stolen-gun line is retired (beta stage 01): people.gunOut keeps its default, never out.
     people.onTalkClosed = (npc, story) => this.queue({ kind: 'talkClosed', npc, scene: cutscene.filming() || cutscene.waiting(), story });
     cutscene.onStart = (id) => {
       if (id !== 'huskBurns' || !this.burning) return; // the Husk the burn's cue named
@@ -292,7 +288,7 @@ export class StorySystem implements RunSystem {
     if (same && was.cards === cards) return was;
     const { flags } = people.story;
     const board = this.boardView(null, null);
-    const heard = [...overheard(flags), ...keptPassword(flags, name)];
+    const heard = overheard(flags);
     const pinNpc = personCard(board.pinned) === null ? null : cardPerson(pinnedCard(board));
     // The pin as boardView left it: one it took off (its card gone) is no change at the next step.
     return (this.built = {

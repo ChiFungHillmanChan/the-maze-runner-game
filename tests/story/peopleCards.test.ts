@@ -452,7 +452,7 @@ describe('view-only', () => {
       // No vague card: what, where, by when, who and the reward.
       for (const text of [c.title, c.what, c.where, c.when, c.who, c.reward]) expect(text, c.id).toBeTruthy();
     }
-    expect(MISSION_IDS.length).toBe(48);
+    expect(MISSION_IDS.length).toBe(46);
     expect(personCard('rescue')).toBeNull();
     expect(personCard('story.nobody')).toBeNull();
     expect(personCard('truck.lio')).toBeNull();

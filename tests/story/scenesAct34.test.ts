@@ -14,8 +14,6 @@ import type { NpcPose } from '../../src/people/routine';
 import { newRunner } from '../../src/people/runner';
 import { livePeople, newPeople, setFlag } from '../../src/people/state';
 import type { StoryCtx, StoryCue } from '../../src/story/beat';
-import { makeCouncilBeats } from '../../src/story/beats/council';
-import { makeExitBeats } from '../../src/story/beats/exit';
 import { standLayout } from '../../src/story/exitStand';
 import { huskOf } from '../../src/people/husks';
 import { trapSpot } from '../../src/story/beats/fire';
@@ -35,7 +33,8 @@ const SEEDS = [1, 2, 3, 4, 5];
 /** A world is built once per seed, for the whole file. */
 const worlds = new Map<number, ReturnType<typeof createWorld>>();
 const worldOf = (seed: number) => (worlds.has(seed) ? worlds.get(seed)! : worlds.set(seed, createWorld(seed)).get(seed)!);
-const IDS = ['huskBurns', 'coreDoor', 'council', 'finalStart', 'ending'] as const satisfies readonly SceneId[];
+// The council's, the exit night's and the exit ending's scenes went with their beats (beta stage 01).
+const IDS = ['huskBurns', 'coreDoor'] as const satisfies readonly SceneId[];
 const scene = (id: (typeof IDS)[number]): Scene => ACT34_SCENES[id]!;
 const EVERYONE: readonly NpcId[] = CAST.map((d) => d.id);
 /** The days these tests play Act 3 and Act 4 on. */
@@ -47,9 +46,6 @@ const COUNCIL_DAY = 40;
 interface Sites {
   huskBurns: AnchorCtx['site'];
   coreDoor: AnchorCtx['site'];
-  council: AnchorCtx['site'];
-  finalStart: AnchorCtx['site'];
-  ending: AnchorCtx['site'];
 }
 
 const sceneCue = (cues: readonly StoryCue[], id: SceneId): Extract<StoryCue, { kind: 'scene' }> => {
@@ -82,40 +78,7 @@ function fireSites(seed: number): Pick<Sites, 'huskBurns' | 'coreDoor'> {
   return { huskBurns: { trap, site: trap }, coreDoor: sceneCue(doorCues, 'coreDoor').site ?? {} };
 }
 
-/** The council's and the exit's three sites: the council at the fire, the dusk at the fire, and the win at the exit. */
-function finalSites(seed: number, everyone: readonly NpcId[] = EVERYONE): Pick<Sites, 'council' | 'finalStart' | 'ending'> {
-  const world = worldOf(seed);
-  const people = newPeople();
-  for (const id of ['code', 'exit', 'box'] as const) setFlag(people, mission(id), 1);
-  for (const id of everyone) people.trust[id] = CONFIG.TRUST.levels[CONFIG.FINAL.trustLevel - 1];
-  const story = newStory();
-  const poses = CAST.map((d, i): NpcPose => {
-    const s = placeSpot('campfire', i);
-    return { id: d.id, x: s.x, z: s.z, yaw: s.yaw, gait: 'still', speed: 0, activity: 'idle', place: 'campfire', onStage: true };
-  }).filter((p) => everyone.includes(p.id));
-  const ctx = {
-    // The council sits at the evening fire (SE-2): at dusk, with the wayfinders home.
-    seed, world, tp: { day: COUNCIL_DAY, phase: 'dusk', t: 20 }, dt: 0.1, people, story, run: newRun(), talking: null, husks: [], poses,
-    player: { x: 0, z: 0, yaw: 0, cell: 0, crouched: false, sprinting: false, hidden: false, inBase: true },
-  } as unknown as StoryCtx;
-  const beats = [...makeCouncilBeats(), ...makeExitBeats()];
-  const step = (...inputs: Parameters<(typeof beats)[0]['step']>[1]): StoryCue[] => {
-    const cues: StoryCue[] = [];
-    for (const b of beats) b.step(ctx, inputs, cues);
-    return cues;
-  };
-  setFlag(people, F.council, COUNCIL_DAY);
-  const council = sceneCue(step(), 'council');
-  step({ kind: 'sceneDone', id: 'council', skipped: false });
-  setFlag(people, F.tomorrow, COUNCIL_DAY);
-  step();
-  ctx.tp = { day: COUNCIL_DAY + 1, phase: 'dusk', t: 0 };
-  const finalStart = sceneCue(step({ kind: 'clock', e: { type: 'phase', phase: 'dusk', day: COUNCIL_DAY + 1 } }), 'finalStart');
-  const ending = sceneCue(step({ kind: 'panel', result: 'win' }), 'ending');
-  return { council: council.site ?? {}, finalStart: finalStart.site ?? {}, ending: ending.site ?? {} };
-}
-
-const sitesOf = (seed: number): Sites => ({ ...fireSites(seed), ...finalSites(seed) });
+const sitesOf = (seed: number): Sites => fireSites(seed);
 const bySeed = new Map(SEEDS.map((seed) => [seed, sitesOf(seed)]));
 
 // --- Probes -----------------------------------------------------------------------------------------------------------
@@ -133,11 +96,6 @@ function playerFor(id: SceneId, seed: number, site: AnchorCtx['site']): Spot {
   switch (id) {
     case 'huskBurns': return { ...cellCenter(world.base.sealed.outside), yaw: 0 };
     case 'coreDoor': return site.socket!;
-    case 'ending': {
-      const [ux, uz] = SIDE_UNIT[world.exit.side];
-      const centre = cellCenter(world.exit.cell);
-      return { x: centre.x + ux * 1.2, z: centre.z + uz * 1.2, yaw: Math.atan2(ux, -uz) };
-    }
     default: return placeSpot('chartHouse', 1);
   }
 }
@@ -152,16 +110,6 @@ test('every scene passes checkScene for the anchors of seeds 1..5', () => {
     expect(scene(id).id).toBe(id);
     expect(checkScene(scene(id), probesFor(id)), id).toEqual([]);
   }
-});
-
-test('the finalStart passes checkScene with everyone at the fire, and with nobody', () => {
-  const probes = [EVERYONE, []].map((crowd): SceneProbe => ({
-    anchors: anchorsOf({ campfire: placeSpot('campfire', 0), crowd }, placeSpot('campfire', 13)),
-    blocked: blockedIn(1),
-  }));
-  expect(checkScene(scene('finalStart'), probes.slice(0, 1))).toEqual([]);
-  // With nobody there, the only faults are the named lines nobody can say, which play no line (scene lineAt drops them).
-  for (const f of checkScene(scene('finalStart'), probes.slice(1))) expect(f).toMatch(/speaks but is not in the cast or the crowd/);
 });
 
 test('speakers are the cast or the crowd', () => {
@@ -179,7 +127,7 @@ test('speakers are the cast or the crowd', () => {
   for (const id of IDS) if (scene(id).lines.some((l) => typeof l.who === 'object' && l.who !== null)) expect(scene(id).crowd, id).toBeDefined();
 });
 
-test('the five scenes are registered, so sceneFor gives them and not a placeholder', () => {
+test('the kept scenes are registered, so sceneFor gives them and not a placeholder', () => {
   for (const id of IDS) {
     expect(SCENES[id], id).toBe(scene(id));
     expect(sceneFor(id).cues.some((c) => c.kind === 'card' && c.text === id)).toBe(false);
@@ -302,143 +250,9 @@ describe('coreDoor', () => {
 
 // --- The council -----------------------------------------------------------------------------------------------------
 
-describe('council', () => {
-  const s = scene('council');
-
-  test('is a conversation and not a speech: short lines, no one talking three times running', () => {
-    for (const l of s.lines) expect(l.text.length, l.text).toBeLessThanOrEqual(70);
-    for (let i = 2; i < s.lines.length; i++) {
-      const same = (k: number) => JSON.stringify(s.lines[k].who);
-      expect(same(i) === same(i - 1) && same(i - 1) === same(i - 2), `three in a row at line ${i}`).toBe(false);
-    }
-    expect(s.lines.length).toBeGreaterThanOrEqual(7);
-    // The player's own part is small: the council is the people's.
-    expect(s.lines.filter((l) => l.who === 'you').length).toBeLessThanOrEqual(Math.ceil(s.lines.length / 3));
-  });
-
-  test('has Rook and the crowd and nobody else cast, and stands the crowd across the fire from the player', () => {
-    // The beat puts Rook in the crowd with everyone present; casting him too would stand him twice.
-    expect(s.cast).toEqual([]);
-    expect(s.lines.some((l) => l.who === 'rook')).toBe(true);
-    const site = bySeed.get(1)!.council;
-    expect(site.crowd).toContain('rook');
-    const a = A('council');
-    const end = sceneEnd(s, a);
-    const first = sceneFrame(s, 0, a).actors;
-    expect(first).toHaveLength(site.crowd!.length);
-    // The player is handed back on the fire's ring, and the crowd stands on the far side of the fire from them.
-    const centre = { x: first.reduce((n, p) => n + p.x, 0) / first.length, z: first.reduce((n, p) => n + p.z, 0) / first.length };
-    const ring = Array.from({ length: 18 }, (_, i) => placeSpot('campfire', i));
-    expect(ring.some((r) => Math.hypot(r.x - end.x, r.z - end.z) < 0.01)).toBe(true);
-    expect(Math.hypot(centre.x - end.x, centre.z - end.z)).toBeGreaterThan(5);
-  });
-
-  test('no crowd voice says it will stay: whoever stands there may yet walk out in the column', () => {
-    // A crowd voice is whoever is present at that place in the cast's order (often Mara), and the column is drawn from the same people.
-    for (const l of s.lines) {
-      if (typeof l.who !== 'object' || l.who === null) continue;
-      expect(l.text, l.text).not.toMatch(/\bI won't\b|\bI'm (staying|not)\b|\bnot me\b|\bI'll stay\b/i);
-    }
-  });
-
-  test('ends before Rook asks when, so the talk that follows it asks the question', () => {
-    const text = s.lines.map((l) => l.text).join(' ');
-    expect(text).not.toMatch(/\bwhen\b|tonight|tomorrow/i);
-  });
-});
-
 // --- The exit night's start -------------------------------------------------------------------------------------------
 
-describe('finalStart', () => {
-  const s = scene('finalStart');
-
-  test('shows timber at every gate, each jammed in the middle of its opening, with a thud', () => {
-    const timber = new Map<string, { x: number; z: number; state: string }>();
-    for (let t = 0; t <= s.length; t += 0.1) {
-      for (const p of sceneFrame(s, t, A('finalStart')).props) if (p.id === 'timber') timber.set(`${p.x.toFixed(2)},${p.z.toFixed(2)}`, p);
-    }
-    for (const g of gateLines()) {
-      const opening = insideGate(g, 0);
-      expect([...timber.values()].some((p) => Math.hypot(p.x - opening.x, p.z - opening.z) < 0.1 && p.state === 'jammed'), `timber in the ${g.gate} gate`).toBe(true);
-    }
-    expect(s.cues.filter((c) => c.kind === 'sound' && c.id === 'timber').length).toBeGreaterThanOrEqual(4);
-  });
-
-  test('each beam lies across the way through its gate, whichever side the gate is on', () => {
-    // The prop runs along its own x and its +z is the way through, so its yaw is the gate's own, to a half turn.
-    const seen = new Map<string, number>();
-    for (let t = 0; t <= s.length; t += 0.1) {
-      for (const p of sceneFrame(s, t, A('finalStart')).props) if (p.id === 'timber') seen.set(`${p.x.toFixed(2)},${p.z.toFixed(2)}`, p.yaw);
-    }
-    for (const g of gateLines()) {
-      const opening = insideGate(g, 0);
-      const [, yaw] = [...seen.entries()].find(([k]) => {
-        const [px, pz] = k.split(',').map(Number);
-        return Math.hypot(px - opening.x, pz - opening.z) < 0.1;
-      })!;
-      expect(Math.abs(Math.cos(yaw) * g.out.x - Math.sin(yaw) * g.out.z), `${g.gate} gate`).toBeLessThan(1e-6);
-    }
-  });
-
-  test("stands everyone across the fire, as the council does, and hands back in the council's seat", () => {
-    const council = scene('council');
-    expect(s.crowd).toEqual(council.crowd);
-    expect(s.endAt).toEqual(council.endAt);
-    expect(s.cast).toEqual([]);
-    expect(s.lines.map((l) => [l.who, l.text])).toEqual([
-      ['rook', 'It is time. Close behind, all of you.'],
-      ['mara', 'Nobody runs ahead. Nobody falls behind.'],
-      ['ivo', 'The gates are held. Walk.'],
-    ]);
-  });
-
-  test('a speaker who is not at the fire says nothing: no line is ever shown with nobody to say it', () => {
-    for (const crowd of [[], ['rook'], ['mara', 'kit']] as NpcId[][]) {
-      const a = anchorsOf({ ...bySeed.get(1)!.finalStart, crowd }, placeSpot('campfire', 13));
-      for (let t = 0; t <= s.length; t += 0.1) {
-        const line = sceneFrame(s, t, a).line;
-        if (line) expect(crowd, `"${line.text}" at ${t.toFixed(1)} s`).toContain(line.who);
-      }
-    }
-  });
-});
-
 // --- The exit door ---------------------------------------------------------------------------------------------------
-
-describe('ending', () => {
-  const s = scene('ending');
-
-  test('Mara and Rook are cast inside the door, with no crowd, and stand clear of every wall', () => {
-    expect(s.cast.map((c) => c.who)).toEqual(['mara', 'rook']);
-    expect(s.crowd).toBeUndefined();
-    for (const seed of SEEDS) {
-      const blocked = blockedIn(seed);
-      for (const p of sceneFrame(s, 0, A('ending', seed)).actors) expect(blocked(p.x, p.z), `seed ${seed}: ${p.who}`).toBe(false);
-    }
-  });
-
-  test("the camera stands on the stand's spot all through, looking out, and hands back there", () => {
-    for (const seed of SEEDS) {
-      const world = worldOf(seed);
-      const column = CAST.filter((d) => d.arrivesOn === undefined).map((d) => d.id);
-      const you = standLayout(world.exit, seed, [0, ...column.map((id) => huskOf(id))].sort((a, b) => a - b), column).you;
-      const a = A('ending', seed);
-      const end = sceneEnd(s, a);
-      expect(Math.hypot(end.x - you.x, end.z - you.z), `seed ${seed}`).toBeLessThan(1e-9);
-      for (let t = 0; t <= s.length; t += 0.5) {
-        const c = sceneFrame(s, t, a).cam;
-        expect(Math.hypot(c.x - you.x, c.z - you.z)).toBeLessThan(1e-9);
-        expect(Math.cos(Math.atan2(c.lookX - c.x, -(c.lookZ - c.z)) - you.yaw)).toBeGreaterThan(0.999);
-      }
-    }
-  });
-
-  test('shows the grass beyond once the door is down, in a flash of light', () => {
-    expect(sceneFrame(s, 0, A('ending')).props.find((p) => p.id === 'beyond')).toBeUndefined();
-    expect(lastFrame('ending').props.find((p) => p.id === 'beyond')?.state).toBe('on');
-    expect(s.cues.some((c) => c.kind === 'flash')).toBe(true);
-  });
-});
 
 // --- The words -------------------------------------------------------------------------------------------------------
 

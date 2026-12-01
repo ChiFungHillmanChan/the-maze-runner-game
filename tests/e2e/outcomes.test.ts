@@ -11,7 +11,7 @@ import { F, mission, outcomeFlag, type MissionId } from '../../src/story/ids';
 import { MISSIONS, missionOutcome, missionStatus } from '../../src/story/missions';
 import { NEWCOMERS, foundToast } from '../../src/story/newcomers';
 import {
-  LATE, PlayRig, beginRescue, board, bringTube, canGive, dayOf, endRescue, ended, heardCount, mainsOpen, neverStranded, newGame, once,
+  LATE, PlayRig, beginRescue, board, bringTube, canGive, dayOf, endRescue, heardCount, mainsOpen, neverStranded, newGame, once,
   playOn, toIvo, type Branch, type Plan,
 } from './play';
 
@@ -20,6 +20,11 @@ import {
 // outcome is reached through the real beats and talks from a New Game, and what the spec says follows it is read: the
 // flags, the trust, who is hurt, and which missions open. Every other main mission has the one outcome, done, and each
 // run here walks all of them on its way to the door.
+
+/** The furthest the kept main line goes: the exit door reached (the council and the exit night are retired, beta stage 01). */
+const atDoor = (r: PlayRig): boolean => r.done('exit');
+/** The old line's main missions past the door: their beats are retired, so no run does them now. */
+const RETIRED: readonly MissionId[] = ['council', 'final', 'end'];
 
 const SEED = 1;
 const T = CONFIG.TRUST;
@@ -132,13 +137,12 @@ describe("the rescue's outcome `home` (spec 9.2, mission 9)", () => {
     expect(board(r).main?.id).toBe('whisper');
     expect(status(r, 'maptube')).toBe('locked');
     // Played on to the door: no morning ever shows the map tube, and Pell's own forecast never comes.
-    playOn(r, ended);
+    playOn(r, atDoor);
     expect([...r.dawns, ...r.mornings].filter((d) => d.open.includes('maptube'))).toEqual([]);
     expect(r.done('maptube')).toBe(false);
     expect(r.pellGrants).toEqual([]);
     neverStranded(r, 'home');
-    expect(r.endNo).toBe(1);
-    expect(r.ending!.out).toContain('ivo');
+    expect(isAlive(r.people, 'ivo')).toBe(true);
   });
 });
 
@@ -306,9 +310,8 @@ describe("the whisperers' outcome `trust` (spec 9.2, mission 12)", () => {
     const next = PlayRig.resume(SEED, (dayOf(r, day + 1), r.saves.get(day)!));
     dayOf(next, day + 1);
     expect(mainsOpen(next)).toEqual(['ready', 'code']);
-    playOn(next, ended);
+    playOn(next, atDoor);
     neverStranded(next, 'trust');
-    expect(next.endNo).toBe(1);
   });
 });
 
@@ -349,10 +352,8 @@ describe("the whisperers' outcome `confront` (spec 9.2, mission 12)", () => {
     const next = PlayRig.resume(SEED, (dayOf(r, day + 1), r.saves.get(day)!));
     dayOf(next, day + 1);
     expect(mainsOpen(next)).toEqual(['ready', 'code']);
-    playOn(next, ended);
+    playOn(next, atDoor);
     neverStranded(next, 'confront');
-    expect(next.endNo).toBe(1);
-    expect(next.ending!.out).toEqual(expect.arrayContaining(['dace', 'wren']));
   });
 });
 
@@ -377,14 +378,15 @@ describe('the whisperers, one page each way', () => {
   });
 });
 
-describe('every main mission is walked on each outcome', () => {
+describe('every main mission to the exit door is walked on each outcome', () => {
   test('a run on each rescue outcome does every main mission of its branch, each after what it needs', { timeout: 30_000 }, () => {
     for (const way of ['home', 'lost', 'left', 'alone'] as const) {
       const r = morningAfter(way);
-      playOn(r, ended, {}, 40);
+      playOn(r, atDoor, {}, 40);
       neverStranded(r, way);
       const flags = flagsOf(r);
-      const mains = MISSIONS.filter((m) => m.kind === 'main' && (m.id !== 'maptube' || way !== 'home'));
+      // The mains as far as the door, which the run stops at: the box opens the morning after it, and the rest are retired.
+      const mains = MISSIONS.filter((m) => m.kind === 'main' && (m.id !== 'maptube' || way !== 'home') && !RETIRED.includes(m.id) && m.id !== 'box');
       for (const m of mains) {
         expect(flags[mission(m.id)], `${way}: ${m.id}`).toBeDefined();
         for (const need of m.needs) {
@@ -393,8 +395,6 @@ describe('every main mission is walked on each outcome', () => {
         }
       }
       expect(flags[mission('maptube')] === undefined, way).toBe(way === 'home');
-      expect(r.endNo, way).toBe(1);
-      expect(r.ending!.out, way).toHaveLength(19);
       expect(r.reached, way).toEqual([]);
     }
   });

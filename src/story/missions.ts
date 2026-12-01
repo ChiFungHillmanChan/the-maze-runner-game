@@ -3,8 +3,6 @@ import type { NpcId } from '../people/cast';
 import { setFlag, type PeopleSave } from '../people/state';
 import { hasEnding, type EndingsBook } from './book';
 import { isEndingNo, type EndingNo } from './endings';
-import { FALSE_NAME_DEF } from './falseName';
-import { GIVE_BACK_DEF } from './giveBack';
 import { EVERY_NAME_DEF, MEMORY_DEFS } from './memories';
 import { TRUCK_DEFS } from './truck';
 import {
@@ -252,8 +250,6 @@ export const GRAPH: MissionGraph = missionGraph([
     objective: 'Oren found someone at the west gate. Go and meet them.', stars: 1, where: base('The west gate'), when: null,
     outcomes: [], needs: ['flag:came.arlo'], opens: 'now', who: 'oren', reward: 'Trust',
   },
-  FALSE_NAME_DEF,
-  GIVE_BACK_DEF,
   // The memory missions and Hollis's old camp (stage 5, story/memories).
   ...MEMORY_DEFS,
   // The old truck's two requests from Lio (stage 9, story/truck).

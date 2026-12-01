@@ -23,7 +23,6 @@ import { applyTrust, livePeople, peopleAtDawn, setFlag, type PeopleState, type S
 import { TalkSession, applyEffects, offers, openTalk, type TalkCtx } from '../../src/people/talk';
 import type { Ending, HuskView, StageCall, StoryCtx, StoryCue, StoryInput, StoryPlayer, StoryUseKind } from '../../src/story/beat';
 import { makeBeats, runBeats, type BeatsOut } from '../../src/story/beats';
-import { RESOLVE_SECONDS } from '../../src/story/beats/exit';
 import type { EndingsBook } from '../../src/story/book';
 import { ROUTE, TOP, lookAt } from '../../src/story/climbRoute';
 import { MISSION_IDS, mission, type MissionId, type SceneId, type StorySignal } from '../../src/story/ids';
@@ -42,8 +41,6 @@ import { offerTest } from '../../src/story/testHooks';
 const SLOT = 3;
 /** At most this many frames of scenes and entries one after another: a cue that never stops coming is a bug. */
 const SETTLE_MAX = 30;
-/** At most this many frames of RESOLVE_SECONDS from the stand's end to its ending: it comes within RESOLVE_MAX, the second frame, with room to spare. */
-const RESOLVE_FRAMES = 4;
 /** Real seconds after a talk opens at which its replies are pressed: past TALK.openGrace. */
 const PRESS_AT = 1;
 
@@ -299,25 +296,6 @@ export class StoryRig {
   fire(x: number, z: number, y = 1.2): BeatsOut {
     const dx = x - this.player.x, dz = z - this.player.z;
     return this.step([{ kind: 'fire', yaw: Math.atan2(dx, -dz), pitch: Math.atan2(y - CONFIG.PLAYER.eye, Math.hypot(dx, dz)) }], 0);
-  }
-
-  /**
-   * The exit's stand is over: frames of RESOLVE_SECONDS until its ending is cued (an `end`, or ending 10's `ending`).
-   * The ending waits for the lines said at the stand, RESOLVE_MAX at the most (beats/exit), so it is a second frame
-   * away when Husks went down. The clock runs for the first frame alone and stands for the rest, as the stand's night
-   * is held (rules.holdNight), so the wait for the lines moves nobody's day on. At most RESOLVE_FRAMES, where no
-   * ending comes; the last frame's answer.
-   */
-  resolveStand(): BeatsOut {
-    const over = (o: BeatsOut): boolean => o.cues.some((c) => c.kind === 'end' || c.kind === 'ending');
-    let out = this.step([], RESOLVE_SECONDS);
-    this.clockHeld = true;
-    try {
-      for (let i = 1; i < RESOLVE_FRAMES && !over(out); i++) out = this.step([], RESOLVE_SECONDS);
-    } finally {
-      this.clockHeld = false;
-    }
-    return out;
   }
 
   /**

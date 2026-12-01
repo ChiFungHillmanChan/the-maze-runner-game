@@ -5,47 +5,35 @@ import { makeAct1Beats } from './act1';
 import { makeBoxBeats } from './box';
 import { burrowBeat } from './burrow';
 import { climbBeat } from './climb';
-import { countBeat } from './count';
-import { makeCouncilBeats } from './council';
-import { makeExitBeats } from './exit';
 import { makeFeatBeats } from './feats';
-import { falseNameBeat } from './falseName';
 import { makeFireBeats } from './fire';
-import { giveBackBeat } from './giveBack';
 import { gunBoxBeat } from './gunBox';
-import { gunLineBeat } from './gunLine';
 import { homeBeat } from './home';
-import { twentyFirstBeat } from './husks';
 import { maptubeBeat } from './maptube';
 import { memoriesBeat } from './memories';
 import { newcomersBeat } from './newcomers';
 import { oldCampBeat } from './oldcamp';
 import { makeOpeningBeats } from './opening';
 import { makeRescueBeats } from './rescue';
-import { restBeat } from './rest';
 import { makeRootBeats } from './roots';
-import { sapBeat } from './sap';
 import { truckBeat } from './truck';
 import { makeWhisperBeats } from './whisper';
 
 /**
- * Every beat of the story, in the order they are stepped. The stolen-gun line comes first (stage 7), so its staging (Ivo
- * held, then hidden) and its HUD win over every other beat's; the feats come last, to see what every other beat did, but
- * for `rest` (stage 10), which reads the feats' `outRow`. The deep's beats (stage 10) share one DeepState, and the
- * burrow reads the gun line as it stands. So does the exit night, which never starts once the gun is stolen, and the dusk
- * count, which is not said then, and its twenty-first, who does not come; and Hollis, who is not asked along then.
+ * Every beat of the story, in the order they are stepped; the feats come last, to see what every other beat did. The
+ * deep's beats (stage 10) share one DeepState. The old line's beats are retired (beta stage 01): the stolen-gun line,
+ * the false name, the dusk count and its twenty-first, the council, the exit night, giving it back, the sap and Rest.
+ * The burrow is never handed a gun line now.
  */
 export function makeBeats(): Beat[] {
   const deep = newDeep();
-  const gun = gunLineBeat(deep);
   return [
-    gun, gunBoxBeat(), falseNameBeat(),
+    gunBoxBeat(),
     ...makeOpeningBeats(), ...makeAct1Beats(), ...makeRescueBeats(), maptubeBeat(), newcomersBeat(),
-    countBeat(() => gun.line() !== null), twentyFirstBeat(() => gun.line() !== null), ...makeWhisperBeats(),
-    ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(), ...makeCouncilBeats(), ...makeExitBeats(() => gun.line() !== null),
+    ...makeWhisperBeats(), ...makeFireBeats(), ...makeRootBeats(), ...makeBoxBeats(),
     memoriesBeat(), oldCampBeat(), truckBeat(),
-    homeBeat(deep), burrowBeat(deep, () => gun.line()), climbBeat(), sapBeat(), giveBackBeat(deep, () => gun.line() !== null),
-    ...makeFeatBeats(), restBeat(),
+    homeBeat(deep), burrowBeat(deep, () => null), climbBeat(),
+    ...makeFeatBeats(),
   ];
 }
 

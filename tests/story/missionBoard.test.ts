@@ -53,7 +53,7 @@ describe('missionCard', () => {
     expect(ANY_TIME).toBe('Any time');
     for (const m of MISSIONS) expect(missionCard(m).when, m.id).toBe(m.when ?? ANY_TIME);
     expect(missionCard(def('rescue')).when).toBe('Late on a day you run');
-    for (const id of ['arrival', 'ready', 'code', 'meettove', 'falsename', 'giveback', 'memrook', 'oldcamp'] as const) {
+    for (const id of ['arrival', 'ready', 'code', 'meettove', 'memrook', 'oldcamp'] as const) {
       expect(missionCard(def(id)).when, id).toBe('Any time');
     }
     // On the board: every mission card says when; a warning is a state, with none.
@@ -133,13 +133,6 @@ describe('missionBoard', () => {
     expect(v.requests[0]).toMatchObject({ kind: 'memory', who: 'Rook', reward: "Rook can keep the peace when the base can't agree." });
   });
 
-  test("stage 7: with the trial passed and ending 9 in the book, the false name leads the requests", () => {
-    const v = missionBoard(input({ 'm.test': 6 }, 20, { book: { 9: { firstDay: 8, times: 1 } } }));
-    expect(v.requests[0]?.id).toBe('falsename');
-    expect(v.requests[0]).toMatchObject({ kind: 'request', stars: 4, reward: "The box's real password", at: null });
-    expect(missionBoard(input({ 'm.test': 6 }, 20)).requests.map((c) => c.id)).not.toContain('falsename');
-  });
-
   test('hidden missions are never on the board, done or not', () => {
     const hidden = new Set<string>(MISSIONS.filter((m) => m.kind === 'hidden').map((m) => m.id));
     const flags = { ...W5, ...done(5, 'allnight', 'quickfeet') };
@@ -177,14 +170,14 @@ describe('the pin', () => {
 
 describe('a request past the third (SP-1; spec 9.6 caps the cards, not the missions)', () => {
   const NINE: BoardInput['book'] = { 9: { firstDay: 8, times: 1 } };
-  /** Ending 9 in the book, Lio's and Hollis's memories given back on day 9, and Rook's and Mara's cards carried. */
+  /** Ending 9 in the book (it opens nothing now: the false name is retired), Lio's and Hollis's memories given back on day 9, and Rook's, Mara's and Ivo's cards carried. */
   const FIVE: Flags = {
-    ...before('rescue', 3), 'ask.rook': 5, 'ask.mara': 5, 'ask.lio': 5, 'ask.hollis': 5, ...done(9, 'memlio', 'memhollis'),
+    ...before('rescue', 3), 'ask.rook': 5, 'ask.mara': 5, 'ask.ivo': 5, 'ask.lio': 5, 'ask.hollis': 5, ...done(9, 'memlio', 'memhollis'),
   };
 
   test('five open requests: the board keeps three cards, and the old camp and the truck go to more', () => {
     const v = missionBoard(input(FIVE, 10, { book: NINE }));
-    expect(ids(v.requests)).toEqual(['falsename', 'memrook', 'memmara']);
+    expect(ids(v.requests)).toEqual(['memrook', 'memmara', 'memivo']);
     expect(v.main?.id).toBe('rescue');
     expect(ids(v.more)).toEqual(['oldcamp', 'truck']);
     expect(v.more[1]).toEqual(missionCard(def('truck')));
@@ -202,18 +195,18 @@ describe('a request past the third (SP-1; spec 9.6 caps the cards, not the missi
 
   test('the Missions tab lists them after the main missions left off, and carries the pin', () => {
     // Day 6 with the whisperers done: ready is the main card, and code is the main mission left off.
-    const flags: Flags = { ...W5, 'ask.rook': 5, 'ask.mara': 5, 'ask.lio': 5, 'ask.hollis': 5, ...done(5, 'memlio', 'memhollis') };
+    const flags: Flags = { ...W5, 'ask.rook': 5, 'ask.mara': 5, 'ask.ivo': 5, 'ask.lio': 5, 'ask.hollis': 5, ...done(5, 'memlio', 'memhollis') };
     const tab = missionsTab(missionBoard(input(flags, 6, { book: NINE, pin: 'truck' })), flags);
-    expect(ids(tab.cards)).toEqual(['ready', 'falsename', 'memrook', 'memmara']);
+    expect(ids(tab.cards)).toEqual(['ready', 'memrook', 'memmara', 'memivo']);
     expect(ids(tab.more)).toEqual(['code', 'oldcamp', 'truck']);
     expect(tab.pinned).toBe('truck');
   });
 
-  test('a third memory card pushed off by the false name keeps its pin', () => {
+  test('a third memory card pushed off by a newcomer\'s request keeps its pin', () => {
     const three: Flags = { ...before('rescue', 3), 'ask.rook': 5, 'ask.mara': 5, 'ask.ivo': 5 };
     expect(ids(missionBoard(input(three, 6, { pin: 'memivo' })).requests)).toEqual(['memrook', 'memmara', 'memivo']);
-    const v = missionBoard(input(three, 6, { book: NINE, pin: 'memivo' }));
-    expect(ids(v.requests)).toEqual(['falsename', 'memrook', 'memmara']);
+    const v = missionBoard(input({ ...three, 'came.tove': 5 }, 6, { pin: 'memivo' }));
+    expect(ids(v.requests)).toEqual(['meettove', 'memrook', 'memmara']);
     expect(ids(v.more)).toEqual(['memivo']);
     expect(v.pinned).toBe('memivo');
   });

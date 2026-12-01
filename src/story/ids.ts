@@ -67,8 +67,8 @@ export const askFlag = (npc: MemoryNpc): string => `ask.${npc}`;
 export const heldFlag = (key: MemoryNpc | 'oldcamp'): string => `held.${key}`;
 
 /**
- * The missions, in graph order: the story's seventeen, then the two newcomer requests, the false name and giving it
- * back, the nineteen memories and Hollis's old camp, the truck's two, then the five hidden ones. A
+ * The missions, in graph order: the story's seventeen, then the two newcomer requests (the false name and giving it
+ * back are retired, beta stage 01), the nineteen memories and Hollis's old camp, the truck's two, then the five hidden ones. A
  * mission is done when its flag, `mission(id)`, is set; a mission with outcomes also sets `outcomeFlag(id, outcome)`
  * beside it.
  */
@@ -77,10 +77,6 @@ export const MISSION_IDS = [
   'box', 'council', 'final', 'end',
   // The newcomer requests: open once the newcomer has come (`flag:came.<id>`).
   'meettove', 'meetarlo',
-  // Who has the false name? (stage 7): open once ending 9 is in the book.
-  'falsename',
-  // Giving it back (stage 10): open once the other nineteen endings are in the book.
-  'giveback',
   // The memory missions (stage 5): open once their person has asked (`flag:ask.<npc>`). Then Hollis's old camp.
   ...MEMORY_IDS, 'oldcamp',
   // The old truck (stage 9): Lio's two requests once he remembers, the parts and then the lesson.

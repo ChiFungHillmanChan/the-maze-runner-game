@@ -1742,10 +1742,12 @@ describe("stage 5 Part C's views (C1): the story pieces in close-up, the ending 
     expect(steps.slice(steps.indexOf('ending') - below.length, steps.indexOf('ending'))).toEqual(below);
     // the pieces from before the redesign that a beat still shows are kept; the trap's burn, which none cues, is not played
     expect(PROGRAM_CLOSE_UPS).toEqual({ stone: 'story-stone', slab: 'story-slab', socket: 'story-socket', 'socket-filled': 'story-socket-filled', timber: 'story-timber' });
-    const beats = ['rescue', 'roots', 'exit'].map((b) => source(`story/beats/${b}.ts`)).join('\n');
-    for (const view of Object.values(PROGRAM_CLOSE_UPS)) expect(beats, view).toContain(`kind: 'scene', id: '${CLOSE_UP_SCENE[view]}'`);
+    // (the exit night's beat and the twenty-first's are retired, beta stage 01: their files are gone)
+    const beats = ['rescue', 'roots'].map((b) => source(`story/beats/${b}.ts`)).join('\n');
+    // The timber's scene (finalStart) was the exit night's: it stays a close-up, with no beat to cue it now.
+    for (const view of Object.values(PROGRAM_CLOSE_UPS)) if (view !== 'story-timber') expect(beats, view).toContain(`kind: 'scene', id: '${CLOSE_UP_SCENE[view]}'`);
     expect(CLOSE_UP_SCENE['story-trap-burnt']).toBe('huskBurns');
-    for (const b of ['fire', 'rescue', 'roots', 'exit', 'husks']) expect(source(`story/beats/${b}.ts`), b).not.toContain("id: 'huskBurns'");
+    for (const b of ['fire', 'rescue', 'roots']) expect(source(`story/beats/${b}.ts`), b).not.toContain("id: 'huskBurns'");
   });
 
   test("the break's step stands out in front of the pen's gate looking at it, and rams the gate alone; the shot's is a Husk down and its person walking out", () => {
