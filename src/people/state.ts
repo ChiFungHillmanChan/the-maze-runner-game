@@ -65,11 +65,25 @@ export interface PeopleSave {
   hands: Carry | null;
 }
 
-/** The people block as a run holds it: the save's, plus the once-a-day log, which is never saved. */
+/** The people block as a run holds it: the save's, plus the once-a-day log and the contacts queue, which are never saved. */
 export interface PeopleState extends PeopleSave {
   /** The once-a-day trust events counted on `day`, as `<event>.<id>`; applyTrust starts it afresh on a new day. */
   today: { day: number; got: string[] };
+  /**
+   * Every interaction applyTrust saw (a talk opened, a duty done), counted before the once-a-day rule, oldest first:
+   * the dev log (game/betaLog) takes them each frame with takeContacts. At most MAX_CONTACTS wait; the oldest go first.
+   */
+  contacts: Contact[];
 }
+
+/** One interaction with a person, for the dev log's counts (beta spec §4.2 P4, P5, §6). */
+export interface Contact {
+  npc: NpcId;
+  day: number;
+  e: 'talk' | 'duty';
+}
+/** The most contacts waiting to be taken: far more than a frame brings. */
+export const MAX_CONTACTS = 64;
 
 /** The last day a save can know of: the one opened by the latest dawn a save may name (save.ts MAX_CYCLE, 1000). */
 export const LAST_DAY = 1001;
@@ -85,8 +99,11 @@ export const MAX_FLAGS = 2000;
 export const CAGE_FLAG = 'cage';
 /** A cage flag as saves before CAGE_FLAG kept them, one a day (`cage.<day>`): readPeople folds them into it. */
 const OLD_CAGE_FLAG = /^cage\.\d+$/;
-/** Whether the flag cap (MAX_FLAGS) keeps `name` before any other: a death, the cage's, or a newcomer's coming. */
-const keptFirst = (name: string): boolean => name === CAGE_FLAG || name.startsWith('dead.') || name.startsWith('came.');
+/** A person's `seen.<id>` flag: the last day the player talked to them or did their duty (applyTrust). Only a cast id's is kept first. */
+export const SEEN_FLAG = 'seen.';
+/** Whether the flag cap (MAX_FLAGS) keeps `name` before any other: a death, the cage's, a newcomer's coming, or a person seen. */
+const keptFirst = (name: string): boolean =>
+  name === CAGE_FLAG || name.startsWith('dead.') || name.startsWith('came.') || (name.startsWith(SEEN_FLAG) && CAST.some((c) => SEEN_FLAG + c.id === name));
 /** Whether the flag cap keeps `name` next, after those first: a keep-out. */
 const keptNext = (name: string): boolean => name.startsWith('out.');
 
@@ -135,7 +152,7 @@ function copyPeople(s: PeopleSave): PeopleSave {
 
 /** The state a run plays with, from a save's block (copied: the save never moves with it), with an empty day log. */
 export function livePeople(s: PeopleSave): PeopleState {
-  return { ...copyPeople(s), today: { day: 0, got: [] } };
+  return { ...copyPeople(s), today: { day: 0, got: [] }, contacts: [] };
 }
 
 /** The block a dawn save holds: a copy of the run's state, without its day log. */
@@ -359,10 +376,12 @@ export interface TrustChange {
  * `spied` and `rule` count once per person per day, and `intro` once ever (the flag `intro.<id>`); a new `day` starts
  * the day log afresh. A special unlocks, and sets `special.<id>`, the first time trust stands at its level after an event (of
  * its `on` kind, for one that names it), and stays unlocked whatever trust does later. Null when nothing changed: an
- * event already counted, or trust already at the end it was pushed toward, with no special to unlock.
+ * event already counted, or trust already at the end it was pushed toward, with no special to unlock. Every `talk` and
+ * `duty`, counted or not, is an interaction: it sets `seen.<id>` to `day` and queues a contact for the dev log.
  */
 export function applyTrust(s: PeopleState, npc: NpcId, e: TrustEvent, day: number): TrustChange | null {
   npcDef(npc);
+  if (e === 'talk' || e === 'duty') noteContact(s, npc, e, day);
   if (s.today.day !== day) s.today = { day, got: [] };
   if (e === 'intro') {
     if (hasFlag(s, `intro.${npc}`)) return null;
@@ -379,6 +398,21 @@ export function applyTrust(s: PeopleState, npc: NpcId, e: TrustEvent, day: numbe
   if (to === from && !unlocked) return null;
   const level = trustLevel(to);
   return { npc, from, to, levelUp: level > trustLevel(from) ? level : null, special: unlocked };
+}
+
+/** An interaction with `npc` on `day`: their `seen.<id>` flag, and a contact queued for the dev log. */
+function noteContact(s: PeopleState, npc: NpcId, e: 'talk' | 'duty', day: number): void {
+  setFlag(s, `${SEEN_FLAG}${npc}`, day);
+  const q = (s.contacts ??= []);
+  q.push({ npc, day, e });
+  if (q.length > MAX_CONTACTS) q.splice(0, q.length - MAX_CONTACTS);
+}
+
+/** The contacts waiting since the last take, oldest first; the queue is left empty. */
+export function takeContacts(s: PeopleState): Contact[] {
+  const q = s.contacts ?? [];
+  s.contacts = [];
+  return q;
 }
 
 /**
