@@ -7,6 +7,7 @@ import { kitRoute, perchOf, topOf } from '../story/climbRoute';
 import { STACK } from '../story/stacks';
 import { climbSite } from '../story/deepSites';
 import { gardenPlan } from '../story/garden';
+import { LIFT_LOOKS, LIFT_TRIS, type LiftKind } from './liftProps';
 import { CAP_H, CAP_W } from './maze/shapes';
 import { part, type Part } from './props';
 import type { Glow, Look } from './storyProps';
@@ -26,11 +27,14 @@ import type { Glow, Look } from './storyProps';
 //    scene's yaw is turned over on its way into the prop frame (story/scene, propYawFromScene), which puts -z toward
 //    the door's axis. Its width (4 m) runs along x.
 
-type DeepKind = 'burrow' | 'sleeper' | 'heart' | 'house' | 'garden' | 'sap' | 'route' | 'stack' | 'bench';
+type DeepKind = 'burrow' | 'sleeper' | 'heart' | 'house' | 'garden' | 'sap' | 'route' | 'stack' | 'bench' | LiftKind;
 type V3 = readonly [number, number, number];
 
 /** Each look's triangle cap (Review Focus 3). */
-export const DEEP_TRIS = { burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 400, stack: 600, bench: 120 } as const;
+export const DEEP_TRIS = {
+  burrow: 4000, garden: 3000, house: 800, heart: 600, sleeper: 400, sap: 300, route: 400, stack: 600, bench: 120,
+  ...LIFT_TRIS, // beta stage 07 (render/liftProps)
+} as const;
 
 const box = (w: number, h: number, d: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d);
 /** A low ball: 36 triangles. */
@@ -503,6 +507,7 @@ export const DEEP_LOOKS: Record<DeepKind, Record<string, Look>> = {
   // Beta stage 05: a stack of logs, `n<items>`, each the first time it is shown; the dev's bench on a wall top.
   stack: Object.fromEntries(Array.from({ length: STACK.crash }, (_, i): [string, Look] => [`n${i + 1}`, { parts: () => stackParts(i + 1) }])),
   bench: { '*': { parts: benchParts } },
+  ...LIFT_LOOKS, // beta stage 07: the axe, the case, the chain, and `_cut/`'s beds, sign, machines and followers (render/liftProps)
 };
 
 // ---- beta stage 05: stacks and the bench ----

@@ -50,6 +50,12 @@ import { DutyBoardPanel } from '../ui/dutyBoard';
 import { huskName } from '../story/huskNames';
 import { CALL_PROMPT, CALL_PROMPT_TOUCH, huskScript } from '../story/script/s10';
 import { CallRing } from '../ui/callRing';
+import { bedPlate, bedsOf, sleepLine } from '../story/cutBeds';
+import { HUD_AXE } from '../story/script/s18lift';
+import { terminalReply } from '../story/terminal';
+import { CutPlate } from '../ui/cutPlate';
+import { DevConsole } from '../ui/devConsole';
+import { ScriptTerminal } from '../ui/scriptTerminal';
 import { HuskPlates, type PlateText } from '../ui/huskPlates';
 import { ChartBoardPanel, boardLines, boardLocks } from '../ui/chartBoard';
 import { CutsceneOverlay, letterboxPx, speakerName } from '../ui/cutscene';
@@ -762,6 +768,29 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
     ring.showMouth(l.touch);
     ring.mouth.classList.add('down'); // the thumb is on it
   }),
+  // Beta stage 07: the axe held (the HUD's items line), a bed's plate in `_cut/`, the script terminal (a name refused,
+  // then page 7 printed) and the console at 03:00 offering Take over.
+  runScreen('hud-axe', 'day', 'day', 'both', (l, s) => {
+    drawRun(l, s, { hud: { duty: DAY_DUTY, story: { ...dayStory, items: HUD_AXE.bram } } });
+  }),
+  runScreen('cut-plate', 'night', 'night', 'both', (l, s) => {
+    drawRun(l, s, { hud: { story: { objective: null, meter: { label: 'Oil', value: 0.7 }, items: null } } });
+    const juno = bedsOf([]).find((b) => b.owner === 'juno')!;
+    const plate = bedPlate(juno, {});
+    new CutPlate(l.root).show({ ...plate, line: sleepLine('juno', 3) });
+  }),
+  runScreen('terminal', 'night', 'night', 'both', (l, s) => {
+    drawRun(l, s, {});
+    galleryTerminal(l.root, 'Rook');
+  }),
+  runScreen('terminal-page7', 'night', 'night', 'both', (l, s) => {
+    drawRun(l, s, {});
+    galleryTerminal(l.root, LONG_NAME, 'Grew up by the sea; came down the lift once, and stayed to see how it ends.');
+  }),
+  runScreen('console', 'night', 'night', 'both', (l, s) => {
+    drawRun(l, s, {});
+    new DevConsole(l.root).open('console.open', true, noop);
+  }),
   runScreen('fade-caught', 'night', 'night', 'desktop', (l, s) => {
     drawRun(l, s, { hud: { story: { objective: OBJECTIVES.kill, meter: null, items: null } } });
     new Blackout(l.fade).start(0, noop, DEATH_CAPTION); // black at once with the caption, as a death's reload starts
@@ -790,6 +819,18 @@ export const GALLERY_SCREENS: readonly GalleryScreen[] = [
     }
   }),
 ];
+
+/** The script terminal with every page held, `name` and `line` typed and [ PRINT ] pressed: refused, or page 7 printed. */
+function galleryTerminal(root: HTMLElement, name: string, line = ''): void {
+  const t = new ScriptTerminal(root);
+  t.open({ reply: (n, b) => terminalReply(n, b, { pages: [true, true, true, true, true, true], extra: [] }) }, noop);
+  const field = (cls: string): HTMLInputElement => root.querySelector<HTMLInputElement>(`.script-terminal .${cls} .dev-input`)!;
+  field('dev-field-name').value = name;
+  field('dev-field-line').value = line;
+  field('dev-field-name').dispatchEvent?.(new Event('input'));
+  root.querySelector<HTMLButtonElement>('.script-terminal .dev-primary')!.disabled = false;
+  root.querySelector<HTMLButtonElement>('.script-terminal .dev-primary')!.click();
+}
 
 /** A plate's text with no flash, not named, at its usual pace. */
 function plateText(plate: string, line: string | null): PlateText {

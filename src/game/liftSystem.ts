@@ -2,6 +2,7 @@ import { BASE_PROPS, footprint, type BaseBox } from '../core/baseLayout';
 import type { TimePoint } from '../core/clock';
 import type { RunState } from '../core/rules';
 import type { HuskOwner } from '../people/husks';
+import type { NameSource } from '../story/huskNames';
 import type { StoryInput } from '../story/beat';
 import type { DevSave, PatchNote } from '../story/devlog';
 import { applyBuild, doorOpen, heldAxe, newLiftRun, type AxeId, type LiftRun, type PlateView } from '../story/lift';
@@ -61,6 +62,10 @@ export interface LiftParts {
   /** The plate card (ui/cutPlate) and the journal's page 7. */
   plate: { show(v: PlateView | null): void } | null;
   pageSeven: { setPageSeven(lines: readonly string[] | null): void } | null;
+  /** Whether the journal is open on its Pages tab: page 2, read there, gives Remy's name (S10 remy.page2). */
+  readingPages?(): boolean;
+  /** A Husk's name learned (HuskSystem.learn). */
+  learn?(source: NameSource): void;
 }
 
 /** The landing's footprint (core/baseLayout BASE_SOLIDS): the car, solid while its door is shut or it is away. */
@@ -73,6 +78,8 @@ export class LiftSystem implements RunSystem {
   private terminalPad: TerminalPad | null = null;
   private consolePad: ConsolePad | null = null;
   private readonly chained: BuildHook['onBuild'];
+  /** Page 2 has been read this session (its name learned once). */
+  private page2Read = false;
 
   constructor(private readonly p: LiftParts) {
     this.chained = p.log.onBuild;
@@ -135,6 +142,11 @@ export class LiftSystem implements RunSystem {
 
   step(): void {
     this.p.plate?.show(this.run.plate);
+    // Page 2 in your pocket (S14: the v0.2 protagonist, Remy), read in the journal: NPC_10's name (§7.2).
+    if (!this.page2Read && this.p.run.pages[1] && (this.p.readingPages?.() ?? false)) {
+      this.page2Read = true;
+      this.p.learn?.('remy.page2');
+    }
     const { lift, name } = this.p.story;
     this.p.pageSeven?.setPageSeven(lift.door && name ? pageSeven(name, lift.background ?? '') : null);
   }

@@ -722,6 +722,7 @@ export class Game {
           this.control.requestLock();
         },
         plate: this.ui.root.ownerDocument ? new CutPlate(this.ui.root) : null, pageSeven: this.ui.journal, // none on a test's stand-in root
+        readingPages: () => this.ui.journal.isOpen && this.ui.journal.tab === 'pages', learn: (source) => void this.husks.learn(source),
       });
       this.systems.push(this.lift);
       // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.

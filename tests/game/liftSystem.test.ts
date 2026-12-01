@@ -28,12 +28,15 @@ function rig(tp: TimePoint = { day: 3, phase: 'day', t: 100 }) {
   const plate = { show: vi.fn() }, journal = { setPageSeven: vi.fn() };
   const calls: string[] = [];
   const first = log.onBuild!;
-  const sys = new LiftSystem({
+  const parts: LiftParts = {
     story, run, timePoint: () => tp, dev: () => dev, log, ring, terminal: () => term, console: () => cons,
     release: () => void calls.push('release'), relock: () => void calls.push('relock'), plate, pageSeven: journal,
-  });
-  return { sys, story, run, dev, log, ring, first, terminalOpened, consoleOpened, plate, journal, calls };
+  };
+  const sys = new LiftSystem(parts);
+  return { sys, parts, story, run, dev, log, ring, first, terminalOpened, consoleOpened, plate, journal, calls };
 }
+
+const partsOf = (r: ReturnType<typeof rig>): LiftParts => ({ ...r.parts, log: { onBuild: null }, ring: null });
 
 describe('the car\'s door (§8.1): walked into only while open and up', () => {
   test('chained: the car is solid; cut, and up, it is not; away, solid again', () => {
@@ -108,6 +111,18 @@ describe('what the beats leave', () => {
     r.ring!.onBedCall!(3, 'juno', true);
     expect(r.sys.run.calls).toEqual([{ husk: 3, owner: 'juno', right: true }]);
     expect(r.sys.axe()).toBeNull();
+    // Page 2, held and read in the journal's Pages tab: Remy's name, once.
+    const learn = vi.fn();
+    let reading = false;
+    const p2 = new LiftSystem({ ...partsOf(r), readingPages: () => reading, learn });
+    p2.step();
+    r.run.pages[1] = true;
+    p2.step();
+    expect(learn).not.toHaveBeenCalled();
+    reading = true;
+    p2.step();
+    p2.step();
+    expect(learn.mock.calls).toEqual([['remy.page2']]);
     r.story.lift.axes = ['bram', 'cass'];
     expect(r.sys.axe()).toBe('cass');
   });

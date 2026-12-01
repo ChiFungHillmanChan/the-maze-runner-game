@@ -290,7 +290,7 @@ export function liftBeat(run: LiftRun): Beat {
     const lift = c.story.lift, out: PropView[] = [];
     if (!lift.axes.includes('bram')) out.push({ id: 'axe', state: 'block', x: AXE_SPOT.x, z: AXE_SPOT.z, yaw: 0 });
     const glass = glassWhole(lift, c.dev, c.tp) ? 'whole' : 'broken', axe = lift.axes.includes('cass') ? 'empty' : 'axe';
-    out.push({ id: 'fireCase', state: `${glass}.${axe}`, x: CASE_SPOT.x, z: CASE_SPOT.z, yaw: 0 });
+    out.push({ id: 'fireCase', state: `${glass}.${axe}`, x: CASE_SPOT.x, z: CASE_SPOT.z, yaw: Math.PI }); // on the cookhouse's north wall, facing out
     if (lift.chain !== 'none' && !doorOpen(lift, c.dev, c.tp)) out.push({ id: 'chain', state: lift.chain, x: CHAIN_AT.x, z: CHAIN_AT.z, yaw: 0 });
     return out;
   }
