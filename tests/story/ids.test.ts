@@ -5,7 +5,7 @@ import { F, GATE_PAIRS, GATE_SCENES, heard, MISSION_IDS, mission, SCENE_IDS, SCE
 
 test('SCENE_MOTIONS equals the keys of CLIP_NAMES', () => {
   expect([...SCENE_MOTIONS].sort()).toEqual(Object.keys(CLIP_NAMES).sort());
-  expect(SCENE_MOTIONS).toHaveLength(12);
+  expect(SCENE_MOTIONS).toHaveLength(19);
 });
 
 test('every flag in F, every heard(1..6) and every mission flag matches FLAG_NAME', () => {
