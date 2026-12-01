@@ -1,9 +1,11 @@
 import { expect, test } from 'vitest';
 import { CONFIG } from '../../src/config';
-import type { Guide } from '../../src/game/guide';
+import { ARROWS, whereText, type Guide } from '../../src/game/guide';
 import type { StoryHud } from '../../src/story/beat';
+import { missionCard, pinLine } from '../../src/story/missionBoard';
+import { GRAPH, MISSIONS } from '../../src/story/missions';
 import {
-  Hud, TOAST_MAX_MS, TOAST_MS, TOAST_MS_PER_CHAR, cycleFraction, dayLabel, headingDeg, hideMeterText, hudDay, promptParts, toastMs,
+  Hud, TOAST_MAX_MS, TOAST_MS, TOAST_MS_PER_CHAR, cycleFraction, dayLabel, headingDeg, hideMeterText, hudDay, pinParts, promptParts, toastMs,
   type HudState,
 } from '../../src/ui/hud';
 import { GunHud } from '../../src/ui/gunHud';
@@ -282,22 +284,65 @@ test('the story meter writes only on change, and a label holding a bar is kept w
   expect([writes, transform]).toEqual([2, 'scaleX(0.750)']);
 });
 
-test('the pinned mission shows on one line under the Today card: its title, then where it is when there is a where, each in its own part (UI-9)', () => {
+test("BS-8: pinParts splits the pin's line into what may be cut and what never is: the stars, the title's first word, the marker and the distance stay", () => {
+  expect(pinParts('★★★★★ Twenty bullets', null)).toEqual({ stars: 5, first: 'Twenty', rest: ' bullets', mark: '', place: '', far: '' });
+  expect(pinParts('★★ Lio: a driving lesson', '↗ The truck, by the workshop · 120 m')).toEqual({
+    stars: 2, first: 'Lio:', rest: ' a driving lesson', mark: ' · ↗ ', place: 'The truck, by the workshop', far: ' · 120 m',
+  });
+  // Under the where line's HERE there is no arrow: the dot alone leads to the place.
+  expect(pinParts('★★★★ The council', 'Rook, at the fire · here')).toEqual({
+    stars: 4, first: 'The', rest: ' council', mark: ' · ', place: 'Rook, at the fire', far: ' · here',
+  });
+  // No stars, a title of one word, and a place with a dot of its own: the distance is what follows the last dot.
+  expect(pinParts('Rest', '← Zone C · the collapsed arch · 300 m')).toEqual({
+    stars: 0, first: 'Rest', rest: '', mark: ' · ← ', place: 'Zone C · the collapsed arch', far: ' · 300 m',
+  });
+  // Every card's own line (pinLine) and the where line to its place (whereText), far in each direction and here: the
+  // parts are the card's, and read one after another they are the line as it was written.
+  const joined = (p: ReturnType<typeof pinParts>): string => `${'★'.repeat(p.stars)}${p.stars > 0 ? ' ' : ''}${p.first}${p.rest}${p.mark}${p.place}${p.far}`;
+  const player = { x: 0, z: 0 };
+  let seen = 0;
+  for (const m of MISSIONS) {
+    const card = missionCard(GRAPH.def(m.id)), text = pinLine(card);
+    for (const [x, z] of [[0, -400], [300, 300], [-1015, 0], [0, 0.5]]) {
+      const where = whereText({ x, z, label: card.where }, player, 0), p = pinParts(text, where);
+      expect([p.stars, p.first + p.rest, p.place], text).toEqual([card.stars, card.title, card.where]);
+      expect(p.first, text).not.toContain(' ');
+      expect(joined(p)).toBe(`${text} · ${where}`);
+      if (p.far !== ' · here') expect(ARROWS.map((a) => ` · ${a} `), where).toContain(p.mark);
+      else expect(p.mark).toBe(' · ');
+      seen++;
+    }
+    expect(joined(pinParts(text, null))).toBe(text);
+  }
+  expect(seen).toBeGreaterThan(100);
+});
+
+test('the pinned mission shows on one line under the Today card, each part of it in its own box: the stars, the title in two, then the marker, the place and how far (UI-9, BS-8)', () => {
   const { hud, root } = built();
   const pin = root.find('hud-pin')!;
-  const title = root.find('hud-pin-text')!, where = root.find('hud-pin-where')!;
-  expect(pin.kids).toEqual([title, where]);
+  const parts = ['stars', 'first', 'rest', 'mark', 'place', 'far'].map((c) => root.find(`hud-pin-${c}`)!);
+  expect(pin.kids).toEqual(parts);
+  const texts = (): string[] => parts.map((e) => e.textContent);
   // No pin given: hidden.
   hud.update(state(null));
   expect(pin.hidden).toBe(true);
   hud.update({ ...state(null), pin: { text: '★★★ Late from the maze', where: "↗ Ivo's cache · 40 m" } });
   expect(pin.hidden).toBe(false);
   // Read together they are the one line, `★★★ Late from the maze · ↗ Ivo's cache · 40 m`; apart, so that the stylesheet
-  // cuts only the title short and the direction marker is always read (hudLayout.test.ts).
-  expect([pin.textContent, title.textContent, where.textContent, where.hidden]).toEqual(['', '★★★ Late from the maze', " · ↗ Ivo's cache · 40 m", false]);
-  hud.update({ ...state(null), pin: { text: '★★★ Late from the maze', where: null } });
-  expect([title.textContent, where.textContent, where.hidden]).toEqual(['★★★ Late from the maze', '', true]);
+  // cuts only the title's end and then the place's, and the rest is always read (hudLayout.test.ts).
+  expect(texts()).toEqual(['★★★ ', 'Late', ' from the maze', ' · ↗ ', "Ivo's cache", ' · 40 m']);
+  expect(texts().join('')).toBe("★★★ Late from the maze · ↗ Ivo's cache · 40 m");
+  // The stars as a number, for the short screen's chip to show in place of the row (10-compact.css).
+  expect(pin.attrs['data-count']).toBe('3★ ');
+  hud.update({ ...state(null), pin: { text: '★★★★★ Twenty bullets', where: null } });
+  expect(texts()).toEqual(['★★★★★ ', 'Twenty', ' bullets', '', '', '']);
+  expect(pin.attrs['data-count']).toBe('5★ ');
   expect(pin.hidden).toBe(false);
+  // A line with no stars has no number either.
+  hud.update({ ...state(null), pin: { text: 'Rest', where: 'the shelter · here' } });
+  expect(texts()).toEqual(['', 'Rest', '', ' · ', 'the shelter', ' · here']);
+  expect(pin.attrs['data-count']).toBe('');
   hud.update({ ...state(null), pin: null });
   expect(pin.hidden).toBe(true);
   hud.update({ ...state(null), pin: { text: '★ The six glyphs', where: null } });
