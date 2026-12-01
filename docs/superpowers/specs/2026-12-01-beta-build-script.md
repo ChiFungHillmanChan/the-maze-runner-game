@@ -501,6 +501,7 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | cr.did | `You did` heading; `climbed walls {n} · sunsets {n} · names called right {n} · chains cut {n} · people rescued {n}`; then one blank row `________: 0` naming an act with 0 count, shown as blanks |
 | cr.human | `Humanity {n} · found you human on day {day}` or `Humanity {n} · never found out` |
 | cr.dev | `Developed by` · `the dev` (+ the player after Co-Developer) |
+| cr.next | `Continue` (the special credits' button, before the ending's card; added by book) |
 
 ---
 
@@ -603,6 +604,20 @@ Called right, each Husk says once, softly: "…Yes." (Juno: "I'm here.", Remy: "
 | book.test | `First seen in Test #{n}` (added by spine) |
 | book.day | `First seen on day {n}` (added by spine) |
 | book.keepsake | `Keepsake: {name}` (added by spine) |
+| book.map | `The map` (the book's first page, the link web; added by book) |
+| book.names | `Names` (the names book's page: the ten plates; added by book) |
+| book.games | `Abandoned games` (the page after Keep Them Company; added by book) |
+| book.secret | `Secret page` (A Week Late's page; added by book) |
+| book.page | `{n} / {total}` (the page bar's count; added by book) |
+| book.turn | `Previous page` · `Next page` (the page bar's two buttons, read aloud; added by book) |
+| book.keys | `← → turn the page` · touch `Swipe or tap ‹ › to turn the page` (added by book) |
+| room.look | `{name}` · verb `Look` (a keepsake on your room's shelf; added by book) |
+| room.place | `Put it in your room` · verb `Put` (a carried log, in your room; added by book) |
+| room.take | `Pick it up` · verb `Take` (a log you put in your room; added by book) |
+| closeup.back | `Put it back` · keys `E · Esc` (the keepsake close-up's button and its hint; added by book) |
+| title.v1 | `v1.0` (the sticker on the logo after Release; added by book) |
+| title.reinstalled | `reinstalled` (under the logo after Too Soon; added by book) |
+| title.test | `Test #{n}` (the title's bottom right; added by book) |
 | names | Ending names: nowall `No Walls` · sunset `Sunset` · crash `Not Responding` · write `Write Yourself` · swap `Swap` · double `Stand-In` · bin `Recycle Bin` · out `Off the Map` · stay `Keep Them Company` · first `The First Game` · white `White` · ship `Release` · all `Everyone` · coop `Co-Developer` · strike `Strike` · clear `Nobody Left` · idle `No Response` · axed `Shelved` · scare `Too Soon` · dc `Disconnected` · late `A Week Late` (secret) |
 | axe.label | `BRAM` (handle) |
 | gun.label | `delete_tool (placeholder model)` |
