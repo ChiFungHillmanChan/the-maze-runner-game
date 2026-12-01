@@ -275,6 +275,18 @@ describe('on a top (spec §9.4)', () => {
     expect(r.logs()).toContain(`climb e${edgeOfSide(worldToCell(r.player.x, r.player.z), 'S')}`);
   });
 
+  test('the save is the truth: a top taken out of it from outside lets go of you, no fall, no log', () => {
+    const r = upTop();
+    r.step();
+    expect(r.story.climb.up).not.toBeNull();
+    const logs = r.logs().length;
+    r.story.climb.up = null;
+    const out = r.step();
+    expect(out.rules).toEqual({});
+    expect(out.cues).toEqual([]);
+    expect(r.logs()).toHaveLength(logs);
+  });
+
   test('a reload on a top is on that top, sitting if you sat', () => {
     const story = newStory();
     const foot = routeFoot();

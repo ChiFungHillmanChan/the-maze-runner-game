@@ -98,6 +98,8 @@ interface Up {
   lastZ: number;
   logged: boolean;
   upN: { x: number; z: number } | null;
+  /** Written to the save at least once: from then on the save is the truth (stepTopOf). */
+  kept: boolean;
 }
 
 const say = (c: StoryCtx, who: 'kit' | 'mara', text: string): StoryCue => ({ kind: 'say', who: isAlive(c.people, who) ? who : null, text });
@@ -154,7 +156,7 @@ export function climbBeat(): Beat {
     c.story.climb.up = null;
   };
   const onTop = (c: StoryCtx, y: number, sitting: boolean, step: number, upN: Up['upN'], logged: boolean): void => {
-    up = { rule: { y, sit: sitting, raised: isRaised(step), pads: padsOf(c.story.climb.stacks) }, walked: 0, lastX: c.player.x, lastZ: c.player.z, logged, upN };
+    up = { rule: { y, sit: sitting, raised: isRaised(step), pads: padsOf(c.story.climb.stacks) }, walked: 0, lastX: c.player.x, lastZ: c.player.z, logged, upN, kept: false };
     topRules = { pace: sitting ? 0 : TOP_PACE, sprint: false, sleep: false, top: up.rule };
     climb = null;
     site = null;
@@ -311,6 +313,9 @@ export function climbBeat(): Beat {
   };
 
   const stepTopOf = (c: StoryCtx, u: Up, inputs: readonly StoryInput[], out: StoryCue[], step: number): void => {
+    // The save is the truth: a top taken out of it from outside (a day put back, a dev's shot undone) lets go of you
+    // where you stand; whoever took it places you.
+    if (u.kept && c.story.climb.up === null) return toGround(c);
     const w = topWorld(c, step);
     u.rule.raised = w.raised;
     u.rule.pads = w.pads;
@@ -346,6 +351,7 @@ export function climbBeat(): Beat {
     const save = c.story.climb;
     if (save.up) Object.assign(save.up, { x: c.player.x, z: c.player.z, y: u.rule.y, sit: u.rule.sit });
     else save.up = { x: c.player.x, z: c.player.z, y: u.rule.y, sit: u.rule.sit };
+    u.kept = true;
   };
 
   const stepGround = (c: StoryCtx, inputs: readonly StoryInput[], out: StoryCue[], step: number): void => {
