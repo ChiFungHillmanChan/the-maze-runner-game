@@ -2423,6 +2423,24 @@ describe('third person', () => {
     spot.mockReturnValue({ x: at.x, z: at.z + 3 }); // south of you now
     for (let i = 0; i < 30; i++) r.tick();
     expect(Math.abs(faced())).toBeCloseTo(Math.PI, 9);
+    // A work that bends to the ground, hard against something solid in the way it would face: the body bends beside it,
+    // a quarter turn off, where a work done standing faces it. (The thing is north now, ahead of you: the chase is clear.)
+    const way = (): number[] => [Math.sin(faced()), -Math.cos(faced())]; // the way the body faces, as (x, z)
+    spot.mockReturnValue({ x: at.x, z: at.z - 3 });
+    const wall = { minX: -500, maxX: 500, minZ: g.player.z - 3, maxZ: g.player.z - 0.5, line: 'x' as const, moving: false };
+    const boxes = vi.spyOn(g as unknown as { boxesAt(): unknown[] }, 'boxesAt').mockReturnValue([wall]);
+    for (let i = 0; i < 30; i++) r.tick();
+    expect(given()[0]).toBe('pound');
+    expect(way()).toEqual([near(0), near(-1)]); // pound: at the wall
+    working.mockReturnValue('tend');
+    for (let i = 0; i < 30; i++) r.tick();
+    expect(given()[0]).toBe('tend');
+    expect(Math.abs(way()[0])).toBeCloseTo(1, 9); // tend: along it
+    expect(way()[1]).toBeCloseTo(0, 9);
+    boxes.mockRestore();
+    for (let i = 0; i < 30; i++) r.tick();
+    expect(way()).toEqual([near(0), near(-1)]); // nothing in the way: to the thing itself
+    working.mockReturnValue('pound');
     // Walking: the gait's frame, the body turned the way it walks.
     r.input.next = { forward: 1 };
     r.tick();
@@ -2448,7 +2466,7 @@ describe('third person', () => {
     working.mockReturnValue(null);
     for (let i = 0; i < 40; i++) r.tick();
     expect(given()[0]).toBeNull();
-    expect(faced()).toBeCloseTo(0, 9);
+    expect([Math.sin(faced()), Math.cos(faced())]).toEqual([near(0), near(1)]);
   });
 
   /** A kit that lands when `land` is called: your body's, and the people's. */

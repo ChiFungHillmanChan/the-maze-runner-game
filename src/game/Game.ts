@@ -18,6 +18,7 @@ import { killNpc } from '../people/lives';
 import { placeSpot, type Spot } from '../people/places';
 import { becomeRunner, copyRunner, grantForecast, runnerStatusOn, type RunnerSave } from '../people/runner';
 import { livePeople, snapshotPeople, type PeopleState } from '../people/state';
+import { REACH } from '../people/work';
 import { knownByName } from '../ui/nameTags';
 import { buildLandmarks } from '../render/landmarks';
 import { WallDust, applyPoses, applyVaultGlyphs, buildMazeMeshes, openExitWall, type MazeMeshes } from '../render/maze';
@@ -47,7 +48,7 @@ import type { RunSummary } from '../ui/menus';
 import { NameEntry } from '../ui/nameEntry';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
-import { ARM, ChaseRig, copyCam, lookNear, lookNearChase, pivotHeight, wideFov, type ChaseCam } from './chase';
+import { ARM, ChaseRig, bendYaw, copyCam, lookNear, lookNearChase, pivotHeight, wideFov, type ChaseCam } from './chase';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
@@ -1285,12 +1286,15 @@ export class Game {
     // talk (the talk frames you at 2 m). Standing on the thing itself, it keeps the way it faces.
     const work = talk === null && !this.walking ? this.duties.working : null;
     this.workShown = work;
+    const boxes = this.boxesAt(tp, p.x, p.z);
     if (work === null) rig.face(this.walking, this.walkYaw, p.yaw, dt);
     else {
       const at = this.duties.workSpot, dx = at.x - p.x, dz = at.z - p.z;
-      if (dx * dx + dz * dz > WORK_FACE_MIN * WORK_FACE_MIN) rig.face(true, Math.atan2(dx, -dz), p.yaw, dt);
+      let to = dx * dx + dz * dz > WORK_FACE_MIN * WORK_FACE_MIN ? Math.atan2(dx, -dz) : rig.bodyYaw;
+      // A work that bends to the ground bends where the head goes into nothing: beside a wall you stand against, not into it.
+      if (work === 'tend' || work === 'gather') to = bendYaw(p.x, p.z, to, REACH.foot, boxes);
+      rig.face(true, to, p.yaw, dt);
     }
-    const boxes = this.boxesAt(tp, p.x, p.z);
     this.talkFramed = talk !== null;
     return talk ? rig.talk(p, this.eye, talk.x, talk.z, boxes) : rig.follow(p, this.eye, boxes, realDt);
   }
