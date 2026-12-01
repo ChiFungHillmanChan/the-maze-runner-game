@@ -141,6 +141,8 @@ export type StoryCue =
   | { kind: 'scene'; id: SceneId; site?: SceneSite; husk?: number }
   | { kind: 'talk'; npc: NpcId }
   | { kind: 'say'; who: NpcId | null; text: string }
+  /** A line the dev says (beta stage 03): typed in the dev's caption (game/devVoice); `text` keeps its markup, `fills` fill it. */
+  | { kind: 'say'; who: 'dev'; text: string; id: string; fills?: Readonly<Record<string, string | number>> }
   | { kind: 'toast'; text: string }
   | { kind: 'sound'; id: StorySound; at?: Pt }
   /** The player put on `spot`, facing its way. With `level` the look is put on the horizon too (a fall from the wall: NG-3). */

@@ -101,6 +101,11 @@ function fromPool(c: VoiceCtx, slot: string, glyph: Glyph, fills: Fills = {}): D
   return line(c, `${slot}.${i}`, pool[i]!, glyph, fills);
 }
 
+/** Whether line `id` has been said this pass (a Back to Day 1 starts a pass: day 1's S2 lines are said again). */
+export function saidThisPass(dev: Pick<DevSave, 'log' | 'pass'>, id: string): boolean {
+  return dev.log.some((e) => e.p === dev.pass && e.kind === 'said' && e.subject === id);
+}
+
 /** An S2 line (the opening's), with the glyph of when it is said: the fork through day 1's lunch hour, the editor at dusk. */
 export function openLine(c: VoiceCtx, id: S2Id, fills: Fills = {}): DevLine {
   const glyph: Glyph = id === 'open.dusk1' || id === 'open.build1' ? 'editor' : id === 'open.black' || id === 'open.idle2' || id === 'open.idle3' ? null : 'lunch';
@@ -167,7 +172,7 @@ const CUT_WARN_RANK = DUSK_PRIORITY.indexOf('talkmany') + 0.5;
  * is nothing), and one editing remark, with the editor glyph. `zone` fills the remark's {zone}.
  */
 export function duskLines(c: VoiceCtx, day: number, zone: string, extra: DuskExtra = {}): DevLine[] {
-  const opener = day <= 1 ? openLine(c, 'open.dusk1') : fromPool(c, 'dusk.open', 'editor');
+  const opener = day <= 1 && !saidThisPass(c.dev, 'open.dusk1') ? openLine(c, 'open.dusk1') : fromPool(c, 'dusk.open', 'editor');
   const { from, to } = duskWindow(day);
   const found: { id: string; rank: number; subject?: string; n?: number }[] = [];
   if (extra.cut !== undefined) found.push({ id: 'dusk.cut', rank: -1, subject: extra.cut });
@@ -188,9 +193,9 @@ export function duskLines(c: VoiceCtx, day: number, zone: string, extra: DuskExt
   return [opener, ...said.slice(0, MAX_REACTIONS), fromPool(c, 'dusk.edit', 'editor', { zone })];
 }
 
-/** The build call at 20:59 (S4.4; S2's open.build1 on day 1), with the editor glyph. */
+/** The build call at 20:59 (S4.4; S2's open.build1 on day 1, the first time this pass), with the editor glyph. */
 export function buildCall(c: VoiceCtx, day: number): DevLine {
-  return day <= 1 ? openLine(c, 'open.build1') : fromPool(c, 'dusk.build', 'editor');
+  return day <= 1 && !saidThisPass(c.dev, 'open.build1') ? openLine(c, 'open.build1') : fromPool(c, 'dusk.build', 'editor');
 }
 
 /** S4.5: at the 00:00 build (`2`), `night.00` for Suspicion and Knows; at the 05:00 hotfix (`dawn`), `night.dawn` for Knows; at 03:00 nothing. */

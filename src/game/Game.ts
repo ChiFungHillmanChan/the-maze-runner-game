@@ -52,6 +52,7 @@ import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { BoxKeypad } from '../ui/boxKeypad';
 import { boardLines } from '../ui/chartBoard';
 import { debugRequested } from '../ui/controls';
+import { DevCaption } from '../ui/devCaption';
 import { reloadCard } from '../ui/endingView';
 import { gunView } from '../ui/gunHud';
 import { CutsceneOverlay, letterboxPx, type OverlayFrame } from '../ui/cutscene';
@@ -59,6 +60,7 @@ import { DebugOverlay, FrameStats } from '../ui/debug';
 import { hudDay } from '../ui/hud';
 import { boardHeading } from '../ui/missionBoard';
 import { NameEntry } from '../ui/nameEntry';
+import { PatchSlip } from '../ui/patchSlip';
 import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
 import { lightPoint, stepBoxes } from './below';
@@ -66,6 +68,7 @@ import { BreakSystem } from './breaks';
 import { ARM, ChaseRig, bendYaw, copyCam, lookNear, lookNearChase, pivotHeight, wideFov, type ChaseCam } from './chase';
 import { MISSED_REACH, holdOnWall, wallTarget, withoutClimb } from './climb';
 import { CutscenePlayer, type SceneGate } from './cutscene';
+import { DevVoice } from './devVoice';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
 import { DutySystem } from './duties';
@@ -225,7 +228,8 @@ export interface GameOptions {
   test?: number;
   /**
    * A New Game's opening black (beta spec §16; S2 open.black, the session's `Test #{n} started.`): the run starts under
-   * black with this caption, held OPEN_HOLD s, then fades in on the waking. None starts as ever.
+   * black, the dev's voice types the line over it (game/devVoice opening), held OPEN_HOLD s, then fades in on the
+   * waking. None starts as ever.
    */
   opening?: string | null;
   /**
@@ -314,6 +318,8 @@ export class Game {
   readonly systems: RunSystem[] = [];
   /** The dev log (beta stage 02, game/betaLog): the first run system; later stages log to it and fill its patch registry. */
   readonly betaLog: BetaLog;
+  /** The dev's voice (beta stage 03): the captions, the slips, the dev's moments by the clock. */
+  readonly voice: DevVoice;
   /** Everyone in the base, walking their routines (people/sim), drawn as figures (render/people). */
   readonly peopleSystem: PeopleSystem;
   /** The duty board, the fields' work and its tactile tasks, and the beds as they grow (game/duties). */
@@ -643,6 +649,13 @@ export class Game {
         handsOn: (id) => this.storySystem.cuesOnEnd(id), // the story's, built next
       });
       this.systems.push(this.cutscene);
+      // The dev's voice (beta stage 03), after the cutscenes and before the story, whose dev lines it types.
+      this.voice = new DevVoice({
+        seed: this.seed, timePoint: () => this.clock.timePoint(), log: this.betaLog, caption: new DevCaption(this.ui.root), slip: new PatchSlip(this.ui.root),
+        audio: this.audio, instantText: () => this.opts.settings.instantText === true, veiled: () => this.ui.blackout.active || this.ui.endingCard.isOpen,
+        captioning: () => this.ui.blackout.captioning, test: () => this.story.test, waited: () => this.testStart.waited, setLog: (rows) => this.ui.journal.setLog(rows),
+      }, { caught: opts.reload != null && opts.reload.ending == null });
+      this.systems.push(this.voice);
       // ---- stage 7: the box's keypad, before the story that opens it ----
       // It takes the keyboard, so every key and touch is let go of and the mouse freed as it opens, and again as it closes,
       // which takes the pointer back: the name entry's own steps (namePrompt). Step away is Escape too, a press the browser
@@ -662,7 +675,7 @@ export class Game {
       // The story, after the cutscenes and Phase 3's runner system, whose hooks it sets as it is built.
       this.storySystem = new StorySystem({
         seed: this.seed, world: this.world, clock: this.clock, run: this.run, player: this.player, people: this.peopleSystem, runner: this.runner,
-        runnerSys: this.runnerSystem, night: this.night, doors: this.doors, ui: this.ui, audio: this.audio, cutscene: this.cutscene, kit: this.view,
+        runnerSys: this.runnerSystem, night: this.night, doors: this.doors, ui: this.ui, audio: this.audio, cutscene: this.cutscene, kit: this.view, voice: this.voice,
         props: { apply: showProps, dispose: () => storyProps.dispose() },
         names: this.namePrompt(), touch: () => this.control.touch,
         rewriteStart: () => this.rewriteStart(), takePage: (page, toast) => this.takePage(page, toast),
@@ -727,7 +740,7 @@ export class Game {
       this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
       journal.setEndings(opts.hooks.book());
       if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload));
-      else if (opts.opening) this.ui.blackout.start(0, () => {}, opts.opening, { then: { after: OPEN_HOLD, work: () => {} } });
+      else if (opts.opening && this.ui.blackout.start(0, () => {}, '', { then: { after: OPEN_HOLD, work: () => {} } })) this.voice.opening(); // typed over the black
       // The ending's card over the black (beta spec §17.10; its keepsake the first time only); the run is held until it
       // goes, and its button takes the mouse back (the session asks for no lock under it: reloadCard).
       const card = reloadCard(opts.reload?.ending, reachedCount(opts.hooks.book()));
@@ -1196,6 +1209,7 @@ export class Game {
   private openMissionBoard(today: string): void {
     const tp = this.clock.timePoint();
     const tonight = boardLines(this.runnerSystem.knowledge(tp).board, tp, this.world).slice(0, 2).join(' ');
+    this.voice.noteBoard(); // day 1's 12:15 hint is not needed
     this.ui.journal.close();
     this.ui.board.close();
     this.ui.openMissionBoard(this.storySystem.boardView(today, tonight), boardHeading(tp));
