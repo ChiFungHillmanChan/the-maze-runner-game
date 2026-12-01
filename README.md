@@ -125,7 +125,7 @@ Export save, in the pause menu, downloads the run as a file, and Import, under L
 | Mouse | Drag on the right half | Look around |
 | Right mouse (hold) | none | In third person, stop and look round at yourself. Let go and the camera comes back behind you |
 | W A S D | Thumb on the left half | Move |
-| Shift (hold) | Push the stick to the edge | Sprint while the stamina bar lasts. Shift also stands you up from a crouch. On touch a crouched player stays crouched at full tilt, and only Stand stands you up |
+| Shift (hold) | Push the stick out past its ring and hold it there 1.5 s | Sprint while the stamina bar lasts. A push to the ring itself only walks. Shift also stands you up from a crouch. On touch a crouched player stays crouched however far the stick goes, and only Stand stands you up |
 | C | Crouch (then Stand) | Crouch or stand up |
 | E | Use | Use what you face: talk, read a board, work at your duty, eat or take a bowl, start the runner test, take a page, hide or step out, sleep, open a door or the exit panel. Also carry and set things down, and swing what you hold |
 | Space or Esc (hold) | Hold the Skip button | Skip a short movie. Hold for half a second, so a stray press does not skip it |
@@ -181,6 +181,8 @@ To deploy by hand from a machine logged in with `npx wrangler login`:
 ```bash
 npm run build && npx wrangler@4.162.0 deploy
 ```
+
+The game's first address is retired: its Worker, under the game's first name, now sends every request on to the same path at the game's address (`deploy/retired-address/`, deployed once by hand; CI never touches it). Saves stay with the address they were made at, so saves made at the old address do not come across.
 
 ### Test switches
 

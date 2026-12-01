@@ -1,0 +1,11 @@
+// The game's first address, retired: the old "shiftwall" Worker, now only a redirect to the game's new address
+// (worker.js). CI never deploys this; it was deployed once by hand from the repo's root:
+//   npx wrangler@4.162.0 deploy -c deploy/retired-address/wrangler.jsonc
+// No account ID: the repo is public (see the root wrangler.jsonc).
+{
+  "name": "shiftwall",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false
+}

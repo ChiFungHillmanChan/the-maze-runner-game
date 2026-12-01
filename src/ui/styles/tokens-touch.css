@@ -13,6 +13,7 @@
   --c-touch-down: rgba(241, 231, 207, 0.28);
   --c-touch-skip-down: rgba(241, 231, 207, 0.12);
   --c-touch-stick-ring: rgba(241, 231, 207, 0.4);
+  --c-touch-stick-sprint: rgba(226, 194, 135, 0.9);
   --c-touch-stick-bg: rgba(18, 15, 12, 0.22);
   --c-touch-knob: rgba(241, 231, 207, 0.55);
   --c-touch-knob-shadow: rgba(0, 0, 0, 0.5);

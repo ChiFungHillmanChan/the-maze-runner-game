@@ -167,7 +167,7 @@ test('Settings in touch mode: "Look sensitivity", and the thumbs and buttons ins
       'Lantern', 'Journal', 'Tap the mini map', 'Pinch, drag', 'Pause', 'Skip (hold)']);
   const left = thumbs[0].action;
   expect(left).toMatch(/^Move/);
-  expect(left).toMatch(/edge of the ring to sprint/);
+  expect(left).toMatch(/push out past the ring and hold your thumb there a moment/);
   expect(thumbs[1].action).toMatch(/^Look around/);
   const pen = TOUCH_PEN_CONTROLS, panel = TOUCH_PANEL_CONTROLS;
   expect(pen.map((c) => c.keys)).toEqual(['Draw', 'Pen', 'Eraser', 'Undo', 'Clear (tap twice)', 'Done']);
