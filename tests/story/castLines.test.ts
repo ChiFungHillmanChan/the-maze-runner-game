@@ -9,7 +9,6 @@ import {
   unnamedTalk, zonesTonight, type LeadCtx,
 } from '../../src/story/castLines';
 import { LUNCH_START, appendEntry, entryAt, newDev, type DevSave, type LogKind } from '../../src/story/devlog';
-import { patchLine } from '../../src/story/patches';
 
 // Beta stage 04 (cast), task 6: people's beta lines (S9), Tove's copy rule, "Don't move tonight." and the unnamed.
 
@@ -37,14 +36,8 @@ describe('the lead lines', () => {
     expect(leadLine(ctx('rook', { day: 4, roster: rosterOf(p) }))).toBe("New one in the lift. No face. Don't stare.");
   });
 
-  test("Kit's chalk by the climb ladder's step; Pell's map in the morning; Tamsin's tea always; Mara after a catch", () => {
-    expect(leadLine(ctx('kit', { day: 1 }))).toBe("Hey. Try my route. Eleven marks. Don't look down.");
-    expect(leadLine(ctx('kit', { day: 2 }))).toBeNull();
-    const d = newDev();
-    d.notes.push({ day: 1, build: 1, lines: [patchLine('patch.climb.1', {}, { rule: 'P1' })] });
-    expect(leadLine(ctx('kit', { dev: d }))).toBe('They raised it. I added two marks.');
-    d.notes.push({ day: 2, build: 1, lines: [patchLine('patch.climb.2', {}, { rule: 'P1' })] });
-    expect(leadLine(ctx('kit', { dev: d }))).toBe("Spikes now. You'll want gloves. Mara can sew.");
+  test("Pell's map in the morning; Tamsin's tea always; Mara after a catch; Kit's chalk is the climb's, not a talk's", () => {
+    expect(leadLine(ctx('kit', { day: 1 }))).toBeNull();
     expect(leadLine(ctx('pell'))).toBe("Map's updated. Still no exit. I've walked every corridor.");
     expect(leadLine(ctx('tamsin', { phase: 'dusk' }))).toBe('Iced lemon tea, less sweet.');
     expect(leadLine(ctx('mara'))).toBeNull();

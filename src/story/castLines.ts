@@ -4,14 +4,14 @@ import { zoneLetter } from '../people/runnerTypes';
 import { ROSTER_START, type RosterSave } from '../people/roster';
 import type { TalkView } from '../people/talk';
 import { LUNCH_START, countKind, interactionsOn, todayEvents, type DevSave, type LogKind } from './devlog';
-import { fill, timesFired } from './patches';
-import { S9, plainLine, type S9Id } from './script/s9';
+import { fill } from './patches';
+import { S9, plainLine } from './script/s9';
 import { devNote, nextTodo } from './todos';
 
 // People's beta lines (beta spec §7.8, S9): the line a talk opens with, ahead of the person's own; Tove's copy rule;
 // the "Don't move tonight." option; the unnamed character's talk. The lines that answer a question asked or an act
-// seen (the gloves, the chain, the tape, the glass, the camp, the trees, Bram) are the stages that build those things.
-// Kit's "Bell!" is the bell beat's (story/beats/bell). Pure.
+// seen (the gloves, the chain, the tape, the glass, the camp, the trees, Bram) are the stages that build those things;
+// Kit's chalk lines are the climb's, said at the wall (beats/climb). Kit's "Bell!" is the bell beat's (beats/bell). Pure.
 
 export interface LeadCtx {
   id: NpcId;
@@ -52,9 +52,6 @@ export const COPY_KINDS: readonly { id: 'climb' | 'doors' | 'sunset' | 'talk'; k
   { id: 'talk', kinds: ['talk'] },
 ]);
 
-/** Kit's chalk line for each step of the climb ladder fired (P1): before the first, on day 1 only. */
-const KIT_STEPS: readonly S9Id[] = ['kit.chalk1', 'kit.chalk2', 'kit.spikes', 'kit.air', 'kit.smooth'];
-
 /** A TODO line as Rook reads it: its parenthesis and full stop dropped, its first letter lower case. */
 export function spokenTodo(text: string): string {
   const t = text.replace(/\s*\([^)]*\)\s*$/, '').replace(/\.$/, '').trim();
@@ -94,12 +91,6 @@ export function leadLine(c: LeadCtx): string | null {
       return first && chasedSince(c.dev, c.day) ? S9['mara.patch'] : null;
     case 'pell':
       return first && morning ? S9['pell.map'] : null;
-    case 'kit': {
-      if (!first) return null;
-      const step = timesFired(c.dev, 'P1');
-      if (step === 0) return c.day === 1 && c.phase === 'day' ? S9['kit.chalk1'] : null;
-      return S9[KIT_STEPS[Math.min(step, KIT_STEPS.length - 1)]];
-    }
     case 'tamsin':
       return S9['tamsin.tea'];
     case 'dace':

@@ -5,7 +5,10 @@
 // move tonight." (added by cast); `any.strike_end` and `unnamed.leave` are your replies that end those talks (added by
 // cast). Pure data.
 
+import { S9_CLIMB } from './s9climb';
+
 export const S9 = Object.freeze({
+  ...S9_CLIMB, // the climb's eight (Kit's ladder, Mara's gloves, Bram's stack): lane 05's, said by beats/climb
   'rook.todo': "Board's up. Today it wants: {todo}.",
   'rook.todo_none': "Board's got a note on it, not a list. Never seen that.",
   'rook.trustlow': "You've been doing things that get people hurt. Stop.",
@@ -14,16 +17,9 @@ export const S9 = Object.freeze({
   'rook.unnamed': "New one in the lift. No face. Don't stare.",
   'rook.strike': 'Nobody moves. Got it.',
   'mara.patch': "Sit. You're bleeding. Again.",
-  'mara.gloves_ask': 'Gloves? Bring me two cloth.',
-  'mara.gloves_give': "Here. Don't touch the spikes anyway.",
   'mara.lena': "Someone used to call me something else. I don't remember what.",
   'pell.map': "Map's updated. Still no exit. I've walked every corridor.",
   'pell.todo': "It's like it was never drawn.",
-  'kit.chalk1': "Hey. Try my route. Eleven marks. Don't look down.",
-  'kit.chalk2': 'They raised it. I added two marks.',
-  'kit.spikes': "Spikes now. You'll want gloves. Mara can sew.",
-  'kit.air': "There's something up top you can't see. Like glass. Try at night.",
-  'kit.smooth': 'Finished walls have no gaps. Try the white ones out past the edge.',
   'kit.bell': 'Bell!',
   'hollis.camp': "There's an old camp by the Duskmere wall. Older than us. There's a list of names there.",
   'lio.drive': "I'll teach you. Husks come to the noise, so don't stop.",
@@ -39,7 +35,6 @@ export const S9 = Object.freeze({
   'tove.copy.sunset': 'I sat and watched it go down. Like you.',
   'tove.copy.talk': 'I talked to everyone. Like you.',
   'bram.wood': 'Wood…',
-  'bram.enough': '…That\'s enough.',
   'unnamed.any': '(unwritten)',
   'any.strike_opt': "Don't move tonight.",
   'any.strike_ok': "By the fire at nine. I won't move.",
