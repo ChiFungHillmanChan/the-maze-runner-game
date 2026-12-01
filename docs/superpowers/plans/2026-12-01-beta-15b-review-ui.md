@@ -171,6 +171,13 @@ Worst first. Each has its failing test first (layout as stylesheet text in `test
 13. **The picture script** (`73a92f41`): the first after run hung at 37 of 172 (the fixtures were edited under its dev
     server; it does not happen on a rerun). Each shot now has 25 s in all; past that it is `FAIL <file> timeout`, its tab
     is closed and the run goes on in a fresh one.
+14. **J1–J2 on a phone, again** (`9816137c`, `4ddff808`, `207d82ac`, `92f49301`, after the first merge): the journal's
+    book sized its web from `--map`, the Map tab's square, which on a phone is the pane less both zoom strips, so the
+    web was a 70 x 40 px thumbnail. It now takes the height under the HUD row (`--map-h`) less the page bar, the head and
+    a tap line. By touch the tap line names the node tapped (`Name · tap again to open`); a second tap opens its page,
+    and a mouse still opens at once. On a short screen under 700 px wide (the web under about 400 px, labels under 11
+    px) the labels give way to the tap line; at 844x390 they stay (about 12 px). The page's touch class is `book-touch`:
+    `touch` took the touch layer's root rule. The title's book leaves the tap line its room above Close.
 
 ## Left
 1. **L4, a UI-scale token.** §17.1 says "text size follows the UI scale", but the game has no UI scale setting to

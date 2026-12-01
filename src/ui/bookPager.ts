@@ -61,6 +61,8 @@ export class BookPager {
   /** What the pane holds now (its page, the view, touch), so it is written only on a change. */
   private drawn = '';
   private touchMode = false;
+  /** The map's node a finger has named (beta 15b): a second tap on it opens its page. */
+  private named: string | null = null;
   private padWas: PadHold = NO_HOLD;
   private padRaf = 0;
   private swipeFrom: { id: number; x: number; y: number } | null = null;
@@ -114,6 +116,7 @@ export class BookPager {
     const to = Math.max(0, Math.min(this.pages.length - 1, this.at + d));
     if (to === this.at) return false;
     this.at = to;
+    this.named = null;
     this.render();
     return true;
   }
@@ -121,6 +124,7 @@ export class BookPager {
   /** Opens on page `p` (the map when it is not a page of the book). */
   goTo(p: BookPage): void {
     this.at = Math.max(0, pageIndex(this.pages, p));
+    this.named = null;
     this.render();
   }
 
@@ -135,10 +139,11 @@ export class BookPager {
 
   /** Writes the pane when what it shows has changed, and reads the gamepad while the book is on show. */
   render(): void {
-    const key = `${this.viewKey}|${this.at}|${this.pages.length}|${this.touchMode}`;
+    const key = `${this.viewKey}|${this.at}|${this.pages.length}|${this.touchMode}|${this.named}`;
     if (key !== this.drawn) {
       this.drawn = key;
-      this.pane.innerHTML = barHtml(this.at, this.pages.length, this.touchMode) + `<div class="book-page" data-page="${pageKey(this.page)}">${pageHtml(this.page, this.view)}</div>`;
+      const page = `<div class="book-page${this.touchMode ? ' book-touch' : ''}" data-page="${pageKey(this.page)}">${pageHtml(this.page, this.view, this.named)}</div>`;
+      this.pane.innerHTML = barHtml(this.at, this.pages.length, this.touchMode) + page;
       this.onChange?.();
     }
     this.watchPad();
@@ -162,9 +167,16 @@ export class BookPager {
     }
     const page = hit.getAttribute('data-page') ?? '';
     const id = page.startsWith('ending:') ? page.slice(7) : null;
+    // By touch the first tap names the node (the phone's web is too small to read), the second opens it (beta 15b).
+    if (this.touchMode && id !== null && this.named !== id) {
+      this.named = id;
+      this.render();
+      return;
+    }
     const at = this.pages.findIndex((p) => p.kind === 'ending' && p.id === id);
     if (at >= 0) {
       this.at = at;
+      this.named = null;
       this.render();
     }
   };

@@ -176,3 +176,15 @@ test("a toast on a phone: its top under the clock chip, the card and task aside 
   expect(rule('.game-ui:has(> .toast.show) :is(.hud-objective, .hud-pin, .hud-glow, .hud-duty, .task-hud)', COMPACT).visibility).toBe('hidden');
   expect(rule('.game-ui:has(> .dev-caption:not([hidden])) .toast', COMPACT).top).toBe('calc(34% + var(--safe-top))');
 });
+
+test("the journal's book map on a phone: the web fills the pane under the page bar, its head and the tap line; on a narrow touch map the labels give way to the tap line", () => {
+  expect(rule('.journal-endings .book-map', COMPACT)['max-height']).toBe('calc(var(--map-h) - 48px - 3.3em - 12px)');
+  expect(rule('.book-page.book-touch .book-label', '@media (max-height: 500px) and (max-width: 699px)').display).toBe('none');
+  expect(css).not.toMatch(/\.book-[a-z-]+[^{]*\{[^}]*container(-type)?:/); // no size container on the book
+  // The page's touch class is its own: the touch layer's root is `.touch` (absolute over the whole screen).
+  expect(css).not.toMatch(/\.book-page\.touch\b/);
+  expect(rule('.book-tapname').display).toBe('none');
+  // The title's book scrolls: by touch its map leaves the tap line's room above Close, so the line is in view.
+  expect(rule('.menu-endings .book-touch .book-map', COMPACT)['max-height']).toBe('calc(100 * var(--vh) - 150px - 1.6em - var(--safe-top) - var(--safe-bottom))');
+  expect(rule('.book-page.book-touch .book-tapname').display).toBe('block');
+});
