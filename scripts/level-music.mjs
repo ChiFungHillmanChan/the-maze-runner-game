@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Levels one piece of the base music to an even loudness and encodes it as AAC .m4a, with macOS afconvert (no ffmpeg):
 //
-//   node scripts/level-music.mjs <in> <out.m4a> [--lufs -20] [--tp -1.5] [--max 125] [--fade 2] [--kbps 96] [--start 0]
+//   node scripts/level-music.mjs <in> <out.m4a> [--lufs -20] [--tp -1.5] [--max 125] [--fade 2] [--kbps 96] [--start 0] [--mono]
 //
 // <in> is anything afconvert reads (mp3, flac, wav, aac...; not Ogg Vorbis, which CoreAudio cannot open: decode it to
 // wav or flac first). The steps:
-//   1. decode to a float WAV at the source's own rate (mono is doubled to stereo);
+//   1. decode to a float WAV at the source's own rate (mono is doubled to stereo; with --mono, for a sound effect placed
+//      in the world, a stereo source is mixed down to one channel instead and the file is written mono);
 //   2. measure integrated loudness (ITU-R BS.1770-4 / EBU R128, scripts/loudness.mjs) and true peak;
 //   3. keep [--start, --start + --max) s of it, with a 10 ms fade-in and, if the end was cut, an equal-power
 //      fade-out of --fade s (a piece that ends by itself inside the window keeps its own ending);
@@ -34,9 +35,11 @@ function fail(message) {
 function parseArgs(argv) {
   const opts = { lufs: -20, tp: -1.5, max: 125, fade: 2, kbps: 96, start: 0 };
   const pos = [];
+  let mono = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a.startsWith('--')) {
+    if (a === '--mono') mono = true;
+    else if (a.startsWith('--')) {
       const key = a.slice(2);
       if (!(key in opts)) fail(`unknown option ${a}`);
       const v = Number(argv[++i]);
@@ -44,14 +47,14 @@ function parseArgs(argv) {
       opts[key] = v;
     } else pos.push(a);
   }
-  if (pos.length !== 2) fail('usage: node scripts/level-music.mjs <in> <out.m4a> [--lufs -20] [--tp -1.5] [--max 125] [--fade 2] [--kbps 96] [--start 0]');
+  if (pos.length !== 2) fail('usage: node scripts/level-music.mjs <in> <out.m4a> [--lufs -20] [--tp -1.5] [--max 125] [--fade 2] [--kbps 96] [--start 0] [--mono]');
   if (opts.max <= 0 || opts.fade < 0 || opts.start < 0 || opts.kbps <= 0) fail('--max and --kbps must be above 0, --fade and --start not below 0');
   const input = resolve(pos[0]), output = resolve(pos[1]);
   if (extname(output).toLowerCase() !== '.m4a') fail(`the output must end in .m4a (got ${pos[1]})`);
   if (input === output || (existsSync(output) && existsSync(input) && realpathSync(input) === realpathSync(output))) {
     fail('the output is the input file: it would be overwritten');
   }
-  return { opts, input, output };
+  return { opts, mono, input, output };
 }
 
 function run(cmd, args) {
@@ -124,7 +127,7 @@ function writeFloatWav(file, channels, rate) {
 const round = (v, d = 2) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : v === -Infinity ? '-inf' : null);
 
 function main() {
-  const { opts, input, output } = parseArgs(process.argv.slice(2));
+  const { opts, mono, input, output } = parseArgs(process.argv.slice(2));
   statSync(input); // throws a clear ENOENT for a bad path
   if (isOgg(input)) {
     fail('Ogg Vorbis is not readable by macOS CoreAudio (afconvert). Decode this file to WAV or FLAC with an Ogg decoder first, then run this script on that.');
@@ -136,8 +139,9 @@ function main() {
     run('afconvert', [input, decoded, '-f', 'WAVE', '-d', `LEF32@${sourceRate(input)}`]);
     const src = readFloatWav(decoded);
     let ch = src.channels;
-    if (ch.length === 1) ch = [ch[0], Float32Array.from(ch[0])]; // mono: the same on both
-    else if (ch.length !== 2) fail(`${ch.length} channels: only mono and stereo are handled`);
+    if (ch.length !== 1 && ch.length !== 2) fail(`${ch.length} channels: only mono and stereo are handled`);
+    if (mono) ch = ch.length === 1 ? ch : [ch[0].map((v, i) => (v + ch[1][i]) / 2)]; // --mono: one channel, the mean
+    else if (ch.length === 1) ch = [ch[0], Float32Array.from(ch[0])]; // mono: the same on both
     const rate = src.rate;
 
     // 2. measure the source
