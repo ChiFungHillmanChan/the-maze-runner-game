@@ -217,6 +217,9 @@ export function continueTime(cycle: number, resume?: 'dusk'): TimePoint {
   return cycle === 0 ? { day: 1, phase: 'day', t: CONFIG.FIRST_DAY_START } : { day: cycle, phase: 'dawn', t: 0 };
 }
 
+/** Script pages 1 and 2 (your v0.1 and v0.2 backgrounds) are in your pocket from a New Game's start (beta spec §10.5). */
+export const POCKET_PAGES = 2;
+
 /**
  * The save a New Game writes to its slot before its first frame (cycle 0): so a death before the first dawn reloads
  * the morning of day 1 on the same seed (Review Focus 2). No spot: it starts in your room (ROOM_WAKE). Its people and its runner block
@@ -224,6 +227,7 @@ export function continueTime(cycle: number, resume?: 'dusk'): TimePoint {
  */
 export function startSave(seed: number, body?: PlayerBody, test = 0): SaveData {
   const { pages, caught, nightsOutside, coreDoorOpen } = newRun();
+  pages.fill(true, 0, POCKET_PAGES); // beta spec §10.5: your two backgrounds are in your pocket at the start
   const seen = new Array<number>(CELL_COUNT).fill(-1);
   const story = { ...newStory(), test };
   const save: SaveData = { v: 4, seed, cycle: 0, pages, caught, nightsOutside, seen, coreDoorOpen, people: newPeople(), runner: newRunner(), story };

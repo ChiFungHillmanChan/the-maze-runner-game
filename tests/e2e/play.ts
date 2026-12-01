@@ -25,6 +25,7 @@ import { rootWalls } from '../../src/story/rootWalls';
 import { firstRunRoute, gatesShutIn, homeMetres, rescueSite, rescueWindow } from '../../src/story/sites';
 import { migrateStory } from '../../src/story/state';
 import { warningCards } from '../../src/story/warnings';
+import { startSave } from '../../src/game/runFlow';
 import { StoryRig, type DawnLog, type Want } from '../story/harness';
 
 // The end-to-end suite's rig and policy (the roadmap's "end-to-end test"): tests/story/harness's StoryRig, with the
@@ -105,6 +106,15 @@ export function storedText(save: SaveData): string {
  * `ending` cue, Game.reachEnding), and every toast and spoken line.
  */
 export class PlayRig extends StoryRig {
+  /**
+   * A New Game of the old story on `seed` (or a run taken up from `from`): its pages all still to find, as that story's
+   * New Game had them. The beta's starts with pages 1 and 2 in your pocket (runFlow POCKET_PAGES, beta stage 14), which
+   * the old story hands over by its own talks (Dace's and Wren's), and those are what these suites play.
+   */
+  constructor(seed: number, from?: SaveData) {
+    super(seed, from ?? { ...startSave(seed), pages: startSave(seed).pages.map(() => false) });
+  }
+
   /** The endings the story reached by its own cue, in order. */
   readonly reached: BookId[] = [];
   /** Every toast and line said, in order. */

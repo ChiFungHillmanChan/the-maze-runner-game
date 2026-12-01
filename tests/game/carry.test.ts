@@ -43,7 +43,8 @@ test('Back to day 1: the same seed and body on day 1 at 12:00, a new run but for
   const from = live();
   const crash = day1Save(from, 'crash');
   expect(crash).toEqual({ ...startSave(99, 'woman'), story: { ...newStory(), test: 7, idles: 2, opener: 'crash' } });
-  expect([crash.cycle, crash.caught, crash.pos, crash.pages.some(Boolean)]).toEqual([0, 0, undefined, false]);
+  // Nothing found but the two pages in your pocket from the start (beta spec §10.5).
+  expect([crash.cycle, crash.caught, crash.pos, crash.pages.map(Boolean)]).toEqual([0, 0, undefined, [true, true, false, false, false, false]]);
   expect(day1Save(from, 'idle').story).toMatchObject({ test: 7, idles: 3, opener: 'idle' });
   expect(from.story!.idles).toBe(2);
 });
