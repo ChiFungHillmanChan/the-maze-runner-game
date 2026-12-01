@@ -1753,8 +1753,8 @@ describe('the story wired in (Task 12)', () => {
     expect(g.people.story.flags[F.boxSet]).toBe(3);
   });
 
-  // SL-10. Spec 8: "Your letter is the first letter of the name you typed. Before that day the box cannot be opened."
-  test('a Phase 3 save with the trial passed has no name, and is not asked for one any more (beta stage 01); its box is not keyed without a name (SL-10)', () => {
+  // SL-10 retired (beta stage 10): the box's code is LICO, with no letter of your own, so a nameless run keys it too.
+  test('a Phase 3 save with the trial passed has no name, and is not asked for one any more (beta stage 01); its box is keyed all the same (beta stage 10)', () => {
     const old: SaveData = { ...startSave(5), cycle: 5 };
     delete old.story;
     becomeRunner(old.runner, 3, 25);
@@ -1771,7 +1771,7 @@ describe('the story wired in (Task 12)', () => {
     r.tick();
     r.tick();
     expect(fakes.Names.last).toBeNull(); // by day in the base: still no entry
-    expect(keyUse()).toBe(false); // at the box with no letter of your own: nothing to key
+    expect(keyUse()).toBe(true); // at the box: LICO has no letter of your own
   });
 
   // Two runs built: 0.4 s alone, once 1.1 s cold.

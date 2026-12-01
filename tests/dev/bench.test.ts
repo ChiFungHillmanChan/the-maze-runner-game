@@ -368,8 +368,10 @@ test('the story phase is last but for the exit\'s stand: the found, the gun take
   expect(PHASES.at(-2)!.films).toEqual(['found', 'gunTaken', 'coreDoor', 'ending', 'end8']);
   // every film but the exit ending's is a scene a beat still cues (the trap's burn, huskBurns, is none: the trap went from
   // play). The exit night's beat is retired (beta stage 01); its ending and ending 8's movie stay filmed as a load for now.
-  const beats = ['opening', 'gunBox', 'roots'].map((b) => source(`story/beats/${b}.ts`)).join('\n');
-  for (const id of ['found', 'gunTaken', 'coreDoor']) expect(beats, id).toContain(`kind: 'scene', id: '${id}'`);
+  // So does gunTaken: the box's beat takes the delete tool with no scene (beta stage 10, story/beats/gunBox).
+  const beats = ['opening', 'roots'].map((b) => source(`story/beats/${b}.ts`)).join('\n');
+  for (const id of ['found', 'coreDoor']) expect(beats, id).toContain(`kind: 'scene', id: '${id}'`);
+  expect(source('story/beats/gunBox.ts')).not.toContain("id: 'gunTaken'");
   expect(source('story/beats/fire.ts')).not.toContain("id: 'huskBurns'");
   expect(PHASES.at(-1)!.name).toBe('exit-stand'); // the one scene after it: it needs the door down and the slope shown
   expect(PHASES.filter((p) => p.course !== undefined).map((p) => p.name)).toEqual(['story']); // the one scene timed over its own course

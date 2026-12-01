@@ -144,12 +144,12 @@ export const TOUCH_TRUCK_CONTROLS: readonly Control[] = [
 ];
 
 const LAST_BACK = 'Take the last letter back';
-const TRY_IT = 'Try the five letters. Nothing happens until all five are in';
+const TRY_IT = 'Try the four letters. Nothing happens until all four are in';
 const LEAVE_BOX = 'Leave the box as it is';
 
 /** At the box's keypad (stage 7): the pad takes the keyboard while it is open, and each key has a button of the pad's. */
 export const KEYPAD_CONTROLS: readonly Control[] = [
-  { keys: 'A–Z', action: 'Type a letter, five in all. You can click the letters on the pad instead' },
+  { keys: 'A–Z', action: 'Type a letter, four in all. You can click the letters on the pad instead' },
   { keys: 'Backspace or Back', action: LAST_BACK },
   { keys: 'Enter or Key it', action: TRY_IT },
   { keys: 'Esc or Step away', action: LEAVE_BOX },
@@ -157,7 +157,7 @@ export const KEYPAD_CONTROLS: readonly Control[] = [
 
 /** The box's keypad in touch mode: its letters and its three buttons. */
 export const TOUCH_KEYPAD_CONTROLS: readonly Control[] = [
-  { keys: 'Tap a letter', action: 'Put it in the next cell, five in all' },
+  { keys: 'Tap a letter', action: 'Put it in the next cell, four in all' },
   { keys: 'Back', action: LAST_BACK },
   { keys: 'Key it', action: TRY_IT },
   { keys: 'Step away', action: LEAVE_BOX },

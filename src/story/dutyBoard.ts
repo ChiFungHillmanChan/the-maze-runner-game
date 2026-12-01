@@ -44,6 +44,8 @@ export interface DutyBoardView {
   /** What the duty board says about today's duty (the Today tab's foot), and tonight's Chart House lines. */
   today: string | null;
   tonight: string | null;
+  /** The paper scrap pinned at the Today tab's foot: S18 box.board, the box's code as the board gives it (wrong). */
+  scrap: string | null;
   todo: { cards: (TodoCard & { head: string })[]; note: string | null };
   notes: NoteSlip[];
   roster: {
@@ -101,6 +103,7 @@ export function dutyBoardView(i: BoardInput): DutyBoardView {
     tabs: BOARD_TAB_IDS.map((id) => ({ id, label: BOARD_TABS[id] })),
     today: i.today,
     tonight: i.tonight,
+    scrap: BOARD_LINES.box,
     todo: {
       cards: note === null ? todayCards(i.dev, i.day, i.now, i.idles ?? 0).map((c) => ({ ...c, head: fill(BOARD_LINES.todo, { day: c.day }) })) : [],
       note,
@@ -122,6 +125,7 @@ export const EMPTY_DUTY_BOARD: DutyBoardView = Object.freeze({
   tabs: BOARD_TAB_IDS.map((id) => ({ id, label: BOARD_TABS[id] })),
   today: null,
   tonight: null,
+  scrap: null,
   todo: { cards: [], note: null },
   notes: [],
   roster: { cards: [], reserves: [], waiting: null, canCut: false },

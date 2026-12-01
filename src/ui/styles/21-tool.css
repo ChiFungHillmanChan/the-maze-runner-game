@@ -1,0 +1,15 @@
+/* Beta stage 10, the delete tool (ui/toolHud, game/deleteTool) and its box's code on the duty board. */
+
+/* The board's scrap (story/dutyBoard `scrap`, S18 box.board): a torn bit of paper pinned under the Today tab's lines,
+   the code in pencil, tilted as it was pinned. */
+.duty-scrap {
+  display: inline-block;
+  margin: 6px 0 4px 12px;
+  padding: 6px 12px;
+  background: var(--c-scrap);
+  color: var(--c-scrap-ink);
+  font: italic 500 14px/1.2 var(--font-serif);
+  letter-spacing: 0.04em;
+  box-shadow: var(--sh-cast-card);
+  transform: rotate(-2deg);
+}

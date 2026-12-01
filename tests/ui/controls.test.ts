@@ -408,26 +408,26 @@ describe('the controls a player meets late: the gun, the truck, the box keypad a
   });
 
   test("the box's keypad: the letters, Backspace, Enter and Esc, each beside the pad's own button", () => {
-    expect(KEYPAD_LENGTH).toBe(5);
+    expect(KEYPAD_LENGTH).toBe(4); // beta stage 10: LICO
     expect(KEYPAD_CONTROLS.map((c) => c.keys)).toEqual(['A–Z', `Backspace or ${BACK}`, `Enter or ${KEY_IT}`, `Esc or ${STEP_AWAY}`]);
     expect(TOUCH_KEYPAD_CONTROLS.map((c) => c.keys)).toEqual(['Tap a letter', BACK, KEY_IT, STEP_AWAY]);
     // What each key does on the open pad (keypadKey), and the row that says so.
     expect(keypadKey('a', 'AB')).toMatchObject({ code: 'ABA', submit: null, cancel: false });
-    expect(action(KEYPAD_CONTROLS, 'A–Z')).toBe('Type a letter, five in all. You can click the letters on the pad instead');
+    expect(action(KEYPAD_CONTROLS, 'A–Z')).toBe('Type a letter, four in all. You can click the letters on the pad instead');
     expect(keypadKey('Backspace', 'AB').code).toBe('A');
-    expect(keypadKey('Enter', 'ABCDE').submit).toBe('ABCDE');
-    expect(keypadKey('Enter', 'ABCD').submit).toBeNull();
+    expect(keypadKey('Enter', 'ABCD').submit).toBe('ABCD');
+    expect(keypadKey('Enter', 'ABC').submit).toBeNull();
     expect(keypadKey('Escape', 'AB').cancel).toBe(true);
     const rows: [string, string, string][] = [
       [`Backspace or ${BACK}`, BACK, 'Take the last letter back'],
-      [`Enter or ${KEY_IT}`, KEY_IT, 'Try the five letters. Nothing happens until all five are in'],
+      [`Enter or ${KEY_IT}`, KEY_IT, 'Try the four letters. Nothing happens until all four are in'],
       [`Esc or ${STEP_AWAY}`, STEP_AWAY, 'Leave the box as it is'],
     ];
     for (const [keys, tap, says] of rows) {
       expect(action(KEYPAD_CONTROLS, keys)).toBe(says);
       expect(action(TOUCH_KEYPAD_CONTROLS, tap)).toBe(says);
     }
-    expect(action(TOUCH_KEYPAD_CONTROLS, 'Tap a letter')).toBe('Put it in the next cell, five in all');
+    expect(action(TOUCH_KEYPAD_CONTROLS, 'Tap a letter')).toBe('Put it in the next cell, four in all');
   });
 
   test('the mission board leads the Missions table: read at the duty board, a card pinned, and put away', () => {

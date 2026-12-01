@@ -5,25 +5,24 @@ import { worldToCell } from '../../src/core/grid';
 import type { RunState } from '../../src/core/rules';
 import { createWorld } from '../../src/core/world';
 import { placeSpot, type Spot } from '../../src/people/places';
-import { livePeople, newPeople, setFlag, type PeopleState } from '../../src/people/state';
+import { livePeople, newPeople, type PeopleState } from '../../src/people/state';
 import type { StoryCtx, StoryCue, StoryInput, StoryUse } from '../../src/story/beat';
 import { makeBeats } from '../../src/story/beats';
 import { gunBoxBeat } from '../../src/story/beats/gunBox';
 import type { EndingsBook } from '../../src/story/book';
 import { boxSite } from '../../src/story/box';
 import { blockSpots } from '../../src/story/gunLine';
-import { F, mission } from '../../src/story/ids';
 import { checkScene, resolveAt, sceneEnd, type AnchorCtx, type Scene, type SceneProbe } from '../../src/story/scene';
 import { sceneFor } from '../../src/story/scenes';
 import { GUN_SCENES } from '../../src/story/scenes/gun';
+import { TOOL_UI } from '../../src/story/script/s18tools';
 import { newStory, type StorySave } from '../../src/story/state';
 
-// The keypad at the box (stage 7, spec 8): a password keyed into the set box. The one the base knows is wrong, and is
-// ending 9; the true one hands you the gun, on a first play too; anything else leaves the box shut.
+// The delete tool's box (beta stage 10, §10.6): from day 1, by day, dusk and dawn. LICO takes the tool, with twenty
+// shots; any other code (the board's MICO too) is the dev's line and the box locked till tomorrow.
 
 const world = createWorld(1);
 const { at, spot } = boxSite();
-const SET = { [F.boxSet]: 6 };
 
 interface Out {
   cues: StoryCue[];
@@ -38,11 +37,9 @@ interface Rig {
   step(tp: TimePoint, inputs?: StoryInput[]): Out;
 }
 
-function rig(flags: Record<string, number> = SET, name: string | null = 'Sam'): Rig {
+function rig(): Rig {
   const people = livePeople(newPeople());
-  for (const [k, v] of Object.entries(flags)) setFlag(people, k, v);
   const story = newStory();
-  story.name = name;
   const beat = gunBoxBeat();
   const r: Rig = {
     people, story, book: {}, talking: null,
@@ -63,8 +60,8 @@ function rig(flags: Record<string, number> = SET, name: string | null = 'Sam'): 
 const day = (d: number, phase: TimePoint['phase'] = 'day'): TimePoint => ({ day: d, phase, t: 30 });
 const use: StoryInput = { kind: 'use', use: 'keyBox' };
 const keyed = (code: string | null): StoryInput => ({ kind: 'keyed', code });
-const done = (id: 'wrongCode' | 'gunTaken', skipped = false): StoryInput => ({ kind: 'sceneDone', id, skipped });
-const KEY_USE: StoryUse = { use: 'keyBox', x: at.x, z: at.z, reach: 1.6, priority: 2, prompt: 'Key a password into the box', verb: 'Key' };
+const KEY_USE: StoryUse = { use: 'keyBox', x: at.x, z: at.z, reach: 1.6, priority: 2, prompt: TOOL_UI.key.prompt, verb: TOOL_UI.key.verb };
+const WRONG: StoryCue = { kind: 'say', who: 'dev', id: 'box.wrong', text: 'Away from the box. Now.' };
 
 test('the beat is in the story', () => {
   expect(makeBeats().map((b) => b.id)).toContain('gun.box');
@@ -72,105 +69,58 @@ test('the beat is in the story', () => {
 });
 
 describe('the use', () => {
-  test('with the box set it is offered by day, dusk and dawn, on a first play', () => {
+  test('offered from day 1 by day, dusk and dawn, on a first play; never at night or in a talk', () => {
     const r = rig();
-    expect(r.book).toEqual({});
-    for (const phase of ['day', 'dusk', 'dawn'] as const) expect(r.step(day(8, phase)).uses, phase).toEqual([KEY_USE]);
-  });
-
-  test('never with the box not set, at night, or in a talk', () => {
-    expect(rig({}).step(day(8)).uses).toEqual([]);
-    expect(rig().step(day(8, 'night')).uses).toEqual([]);
-    const r = rig();
+    for (const phase of ['day', 'dusk', 'dawn'] as const) expect(r.step(day(1, phase)).uses, phase).toEqual([KEY_USE]);
+    expect(r.step(day(1, 'night')).uses).toEqual([]);
     r.talking = 'mara';
-    expect(r.step(day(8)).uses).toEqual([]);
-    r.talking = null;
-    expect(r.step(day(8)).uses).toEqual([KEY_USE]);
+    expect(r.step(day(1)).uses).toEqual([]);
   });
 
-  // SL-10. Spec 8: "Your letter is the first letter of the name you typed. Before that day the box cannot be opened."
-  test('never with no name yet (an old save past the trial, before it is asked for one): no letter is yours to key; named, it is offered (SL-10)', () => {
-    const r = rig(SET, null);
-    for (const phase of ['day', 'dusk', 'dawn'] as const) expect(r.step(day(8, phase)).uses, phase).toEqual([]);
-    expect(r.step(day(8), [use]).cues).toEqual([]);
-    r.story.name = 'Sam';
-    expect(r.step(day(8)).uses).toEqual([KEY_USE]);
-  });
-
-  test('never from the exit night on: m.final set, or the final run live; a night only chosen leaves it', () => {
-    expect(rig({ ...SET, [mission('final')]: 41 }).step(day(41, 'dusk')).uses).toEqual([]);
-    const r = rig();
-    r.story.final = { day: 41, live: false, column: [], taken: [] };
-    expect(r.step(day(40)).uses).toEqual([KEY_USE]);
-    r.story.final.live = true;
-    expect(r.step(day(41, 'dusk')).uses).toEqual([]);
-  });
-
-  test('never while the box mission is open (its own Open use stands there); before and after it, it is offered', () => {
-    const found = { ...SET, [mission('test')]: 6, [mission('exit')]: 30 };
-    expect(rig(found).step(day(30)).uses).toEqual([KEY_USE]);
-    expect(rig(found).step(day(31)).uses).toEqual([]);
-    expect(rig({ ...found, [mission('box')]: 31 }).step(day(32)).uses).toEqual([KEY_USE]);
-  });
-});
-
-describe('the keypad', () => {
   test('the use cues the keypad, and no use is offered until it answers; stepping away costs nothing', () => {
     const r = rig();
-    const asked = r.step(day(8), [use]);
+    const asked = r.step(day(2), [use]);
     expect(asked.cues).toEqual([{ kind: 'keypad' }]);
     expect(asked.uses).toEqual([]);
-    expect(r.step(day(8), [use])).toEqual({ cues: [], uses: [] });
-    expect(r.step(day(8), [keyed(null)])).toEqual({ cues: [], uses: [KEY_USE] });
+    expect(r.step(day(2), [use])).toEqual({ cues: [], uses: [] });
+    expect(r.step(day(2), [keyed(null)])).toEqual({ cues: [], uses: [KEY_USE] });
+    expect(r.story.tool).toEqual(newStory().tool);
   });
 
   test('a use it does not offer, and an answer it did not ask for, do nothing', () => {
-    expect(rig().step(day(8, 'night'), [use]).cues).toEqual([]);
-    expect(rig({}).step(day(8), [use]).cues).toEqual([]);
-    expect(rig().step(day(8), [keyed('SLICO')]).cues).toEqual([]);
-  });
-
-  test('a code that is neither leaves the box shut, and you can try again', () => {
+    expect(rig().step(day(2, 'night'), [use]).cues).toEqual([]);
     const r = rig();
-    r.step(day(8), [use]);
-    expect(r.step(day(8), [keyed('ABCDE')])).toEqual({ cues: [{ kind: 'toast', text: 'The box stays shut.' }], uses: [KEY_USE] });
-    expect(r.step(day(8), [use]).cues).toEqual([{ kind: 'keypad' }]);
+    expect(r.step(day(2), [keyed('LICO')]).cues).toEqual([]);
+    expect(r.story.tool.taken).toBe(false);
   });
 });
 
-describe('the known password (its ending 9 retired: beta stage 01)', () => {
-  test('it plays wrongCode at the box, and that scene\'s end, skipped or not, is a catch', () => {
-    for (const skipped of [true, false]) {
-      const r = rig();
-      r.step(day(8), [use]);
-      const out = r.step(day(8), [keyed('smico')]);
-      expect(out.cues).toEqual([{ kind: 'scene', id: 'wrongCode', site: { box: boxSite().spot } }]);
-      // Caught: the box is not keyed again while the ending comes.
-      expect(out.uses).toEqual([]);
-      expect(r.step(day(8), [done('wrongCode', skipped)]).cues).toEqual([{ kind: 'caught' }]);
-      expect(r.people.story.flags).toEqual(SET);
-    }
-  });
-
-  test('your own letter leads it: for Wren it is WMICO, and SMICO is only wrong', () => {
-    const r = rig(SET, 'Wren');
-    r.step(day(8), [use]);
-    expect(r.step(day(8), [keyed('SMICO')]).cues).toEqual([{ kind: 'toast', text: 'The box stays shut.' }]);
-    r.step(day(8), [use]);
-    expect(r.step(day(8), [keyed('WMICO')]).cues).toEqual([{ kind: 'scene', id: 'wrongCode', site: { box: boxSite().spot } }]);
-  });
-});
-
-describe('the theft: the right password', () => {
-  test('it plays gunTaken at the box, with no ending, and the box is never keyed again by this beat', () => {
+describe('the codes', () => {
+  test('LICO: the tool is taken with twenty shots, the chains sound at the box, and the box is offered no more', () => {
     const r = rig();
-    r.step(day(8), [use]);
-    const out = r.step(day(8), [keyed('SLICO')]);
-    expect(out.cues).toEqual([{ kind: 'scene', id: 'gunTaken', site: { box: boxSite().spot } }]);
+    r.step(day(1), [use]);
+    const out = r.step(day(1), [keyed('lico')]);
+    expect(out.cues).toEqual([{ kind: 'sound', id: 'chains', at: boxSite().at }]);
     expect(out.uses).toEqual([]);
-    expect(r.step(day(8), [done('gunTaken')])).toEqual({ cues: [], uses: [] });
-    expect(r.step(day(9), [use])).toEqual({ cues: [], uses: [] });
-    expect(r.people.story.flags).toEqual(SET);
+    expect([r.story.tool.taken, r.story.tool.shots]).toEqual([true, 20]);
+    expect(r.step(day(5), [use])).toEqual({ cues: [], uses: [] });
+  });
+
+  test('the board\'s MICO, and any other code: the dev\'s line, and the box locked till tomorrow', () => {
+    for (const code of ['MICO', 'ABCD']) {
+      const r = rig();
+      r.step(day(3), [use]);
+      expect(r.step(day(3), [keyed(code)]).cues, code).toEqual([WRONG]);
+      expect(r.story.tool.locked).toBe(3);
+      // A Use on it today only says it is locked; the keypad stays shut.
+      expect(r.step(day(3)).uses).toEqual([KEY_USE]);
+      expect(r.step(day(3), [use]).cues).toEqual([{ kind: 'toast', text: TOOL_UI.locked }]);
+      expect(r.step(day(3, 'dusk'), [use]).cues).toEqual([{ kind: 'toast', text: TOOL_UI.locked }]);
+      // Tomorrow it opens to the pad again, and LICO works.
+      expect(r.step(day(4), [use]).cues).toEqual([{ kind: 'keypad' }]);
+      r.step(day(4), [keyed('LICO')]);
+      expect(r.story.tool.taken).toBe(true);
+    }
   });
 });
 

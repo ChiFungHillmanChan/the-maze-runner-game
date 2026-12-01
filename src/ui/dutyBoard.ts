@@ -165,6 +165,7 @@ export class DutyBoardPanel {
       row.append(div(doc, 'mission-board-text', line));
       parts.push(row);
     }
+    if (view.scrap !== null) parts.push(div(doc, 'duty-scrap', view.scrap)); // beta stage 10: the box's code, as the board has it
     return parts;
   }
 

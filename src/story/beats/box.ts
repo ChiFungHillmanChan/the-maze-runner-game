@@ -75,8 +75,9 @@ function boxOpenBeat(): Beat {
     return canOpen(c) ? [{ use: 'openBox', x: AT.x, z: AT.z, reach: BOX_REACH, priority: PRIORITY, prompt: PROMPT, verb: 'Open' }] : [];
   }
 
-  function props(): readonly PropView[] {
-    return [{ id: 'box', state: opening || emptied ? 'open' : 'shut', x: AT.x, z: AT.z, yaw: PROP_YAW }];
+  /** Beta stage 10: the delete tool taken (beats/gunBox), the lid stays up on the empty box for the run. */
+  function props(c: StoryCtx): readonly PropView[] {
+    return [{ id: 'box', state: opening || emptied || c.story.tool.taken ? 'open' : 'shut', x: AT.x, z: AT.z, yaw: PROP_YAW }];
   }
 
   function hud(c: StoryCtx): Partial<StoryHud> {

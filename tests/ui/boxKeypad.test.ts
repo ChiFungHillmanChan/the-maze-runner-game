@@ -4,16 +4,17 @@ import { BACK, BoxKeypad, KEYPAD_HINT, KEYPAD_LENGTH, KEYPAD_TITLE, KEY_IT, STEP
 // The box's keypad: its one pure key rule, then the panel itself on just enough of a DOM to drive it (Node has none),
 // the same stand-in as the name entry's test.
 
-test('a letter adds itself in upper case, up to five', () => {
+test('a letter adds itself in upper case, up to four (beta stage 10: LICO)', () => {
+  expect(KEYPAD_LENGTH).toBe(4);
   expect(keypadKey('a', '')).toEqual({ code: 'A', submit: null, cancel: false });
-  expect(keypadKey('Q', 'ABCD').code).toBe('ABCDQ');
-  expect(keypadKey('x', 'ABCDE')).toEqual({ code: 'ABCDE', submit: null, cancel: false });
+  expect(keypadKey('Q', 'ABC').code).toBe('ABCQ');
+  expect(keypadKey('x', 'ABCD')).toEqual({ code: 'ABCD', submit: null, cancel: false });
 });
 
 test('Backspace drops the last letter, Enter submits only a full code, and Escape cancels', () => {
   expect(keypadKey('Backspace', 'AB').code).toBe('A');
   expect(keypadKey('Backspace', '')).toEqual({ code: '', submit: null, cancel: false });
-  expect(keypadKey('Enter', 'SLICO')).toEqual({ code: 'SLICO', submit: 'SLICO', cancel: false });
+  expect(keypadKey('Enter', 'LICO')).toEqual({ code: 'LICO', submit: 'LICO', cancel: false });
   expect(keypadKey('Enter', 'SLI')).toEqual({ code: 'SLI', submit: null, cancel: false });
   expect(keypadKey('Escape', 'AB')).toEqual({ code: 'AB', submit: null, cancel: true });
 });
@@ -133,13 +134,13 @@ function build() {
   };
 }
 
-test('open shows the layer with five empty cells and the letters A to Z, under its own words', () => {
+test('open shows the layer with four empty cells and the letters A to Z, under its own words', () => {
   const k = build();
   expect([k.pad.isOpen, k.root.hidden]).toEqual([false, true]);
   k.open();
   expect([k.pad.isOpen, k.root.hidden]).toEqual([true, false]);
   expect(k.root.has('menu') && k.root.has('box-keypad')).toBe(true);
-  expect(k.cells()).toEqual(['', '', '', '', '']);
+  expect(k.cells()).toEqual(['', '', '', '']);
   expect(k.cells()).toHaveLength(KEYPAD_LENGTH);
   expect(k.letters.map((b) => b.textContent).join('')).toBe('ABCDEFGHIJKLMNOPQRSTUVWXYZ');
   expect(k.letters.every((b) => b.tag === 'button' && b.type === 'button')).toBe(true);
@@ -152,33 +153,33 @@ test('open shows the layer with five empty cells and the letters A to Z, under i
   expect(k.keyIt.has('menu-primary')).toBe(true);
 });
 
-test("tapping five letters fills the cells, and 'Key it' is enabled only at five", () => {
+test("tapping four letters fills the cells, and 'Key it' is enabled only at four", () => {
   const k = build();
   k.open();
   expect(k.keyIt.disabled).toBe(true);
-  k.tap('SLIC');
-  expect(k.cells()).toEqual(['S', 'L', 'I', 'C', '']);
+  k.tap('LIC');
+  expect(k.cells()).toEqual(['L', 'I', 'C', '']);
   expect(k.keyIt.disabled).toBe(true);
   k.tap('O');
-  expect(k.cells()).toEqual(['S', 'L', 'I', 'C', 'O']);
+  expect(k.cells()).toEqual(['L', 'I', 'C', 'O']);
   expect(k.keyIt.disabled).toBe(false);
-  k.tap('X'); // a sixth letter has nowhere to go
-  expect(k.cells()).toEqual(['S', 'L', 'I', 'C', 'O']);
+  k.tap('X'); // a fifth letter has nowhere to go
+  expect(k.cells()).toEqual(['L', 'I', 'C', 'O']);
   expect(k.done).toEqual([]);
 });
 
-test("'Key it' closes the pad and hands the five letters over, once; on fewer it does nothing", () => {
+test("'Key it' closes the pad and hands the four letters over, once; on fewer it does nothing", () => {
   const k = build();
   k.open();
-  k.tap('SLIC');
+  k.tap('LIC');
   k.keyIt.fire('click');
   expect([k.pad.isOpen, k.done]).toEqual([true, []]);
   k.tap('O');
   k.keyIt.fire('click');
-  expect([k.pad.isOpen, k.root.hidden, k.done]).toEqual([false, true, ['SLICO']]);
+  expect([k.pad.isOpen, k.root.hidden, k.done]).toEqual([false, true, ['LICO']]);
   k.keyIt.fire('click'); // a second press after it closed does nothing
   k.tap('A');
-  expect(k.done).toEqual(['SLICO']);
+  expect(k.done).toEqual(['LICO']);
 });
 
 test("'Step away' closes it with nothing, and Back drops the last letter", () => {
@@ -186,11 +187,11 @@ test("'Step away' closes it with nothing, and Back drops the last letter", () =>
   k.open();
   k.tap('AB');
   k.back.fire('click');
-  expect(k.cells()).toEqual(['A', '', '', '', '']);
+  expect(k.cells()).toEqual(['A', '', '', '']);
   k.back.fire('click');
   k.back.fire('click'); // nothing left to drop
-  expect(k.cells()).toEqual(['', '', '', '', '']);
-  k.tap('ABCDE');
+  expect(k.cells()).toEqual(['', '', '', '']);
+  k.tap('ABCD');
   k.away.fire('click');
   expect([k.pad.isOpen, k.done]).toEqual([false, [null]]);
 });
@@ -198,19 +199,19 @@ test("'Step away' closes it with nothing, and Back drops the last letter", () =>
 test('typed, it is the same pad: letters in either case, Backspace, Enter to key it, Escape to step away', () => {
   const k = build();
   k.open();
-  for (const key of ['s', 'L', 'x', 'Backspace', 'i', 'c']) k.body.fire('keydown', { key });
-  expect(k.cells()).toEqual(['S', 'L', 'I', 'C', '']);
-  expect(k.body.fire('keydown', { key: 'Enter' }).defaultPrevented).toBe(true); // four letters: nothing, and no button's click
+  for (const key of ['l', 'I', 'x', 'Backspace', 'c']) k.body.fire('keydown', { key });
+  expect(k.cells()).toEqual(['L', 'I', 'C', '']);
+  expect(k.body.fire('keydown', { key: 'Enter' }).defaultPrevented).toBe(true); // three letters: nothing, and no button's click
   expect([k.pad.isOpen, k.done]).toEqual([true, []]);
   k.body.fire('keyup', { key: 'Enter' });
   k.body.fire('keydown', { key: 'o' });
   k.body.fire('keydown', { key: 'Enter' });
-  expect([k.pad.isOpen, k.done]).toEqual([false, ['SLICO']]);
+  expect([k.pad.isOpen, k.done]).toEqual([false, ['LICO']]);
   k.open();
-  expect(k.cells()).toEqual(['', '', '', '', '']); // opened again, it starts empty
+  expect(k.cells()).toEqual(['', '', '', '']); // opened again, it starts empty
   k.body.fire('keydown', { key: 'a' });
   k.body.fire('keydown', { key: 'Escape' });
-  expect([k.pad.isOpen, k.done]).toEqual([false, ['SLICO', null]]);
+  expect([k.pad.isOpen, k.done]).toEqual([false, ['LICO', null]]);
 });
 
 test('while it is open no key reaches the game, and once closed or disposed the keys go to the game again', () => {
@@ -238,12 +239,12 @@ test('a key held down from before it opened (the E that used the box) keys nothi
   k.open();
   for (let i = 0; i < 4; i++) k.body.fire('keydown', { key: 'e', code: 'KeyE', repeat: true });
   k.body.fire('keydown', { key: 'Enter', code: 'Enter', repeat: true });
-  expect(k.cells()).toEqual(['', '', '', '', '']);
+  expect(k.cells()).toEqual(['', '', '', '']);
   // Let go and pressed again, here: it keys, and so does its own repeat.
   k.body.fire('keyup', { key: 'e', code: 'KeyE' });
   k.body.fire('keydown', { key: 'e', code: 'KeyE' });
   k.body.fire('keydown', { key: 'e', code: 'KeyE', repeat: true });
-  expect(k.cells()).toEqual(['E', 'E', '', '', '']);
+  expect(k.cells()).toEqual(['E', 'E', '', '']);
   expect(k.reached).toEqual([]);
 });
 
@@ -279,9 +280,9 @@ test('the pad takes the focus as it opens, on the dialog itself, and gives it ba
   before.focus();
   k.open();
   expect(k.doc.activeElement).toBe(box);
-  k.tap('SLICO');
+  k.tap('LICO');
   k.keyIt.fire('click');
-  expect([k.done.at(-1), k.doc.activeElement === before]).toEqual(['SLICO', true]);
+  expect([k.done.at(-1), k.doc.activeElement === before]).toEqual(['LICO', true]);
   k.open();
   k.body.fire('keydown', { key: 'Escape', code: 'Escape' });
   expect([k.pad.isOpen, k.doc.activeElement === before]).toEqual([false, true]);

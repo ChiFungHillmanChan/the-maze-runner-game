@@ -1,14 +1,17 @@
+import { CODE_LENGTH } from '../story/deleteTool';
+import { TOOL_UI } from '../story/script/s18tools';
 import { button, el } from './menus';
 
-// The box's keypad (stage 7): the one panel where the player keys a password into the box. Five cells, the letters A to
-// Z as buttons, and three buttons under them, so it is typed, or clicked or tapped letter by letter. The panel owns the
-// keyboard while it is open, as the name entry does. Whoever opens it (the story, through game/keypadPrompt) decides
-// when, and gets the five letters back; the panel knows nothing of the game, or of which password is right.
+// The box's keypad (stage 7; beta stage 10: the delete tool's box, four letters, LICO): the one panel where the player
+// keys a password into the box. Four cells, the letters A to Z as buttons, and three buttons under them, so it is
+// typed, or clicked or tapped letter by letter. The panel owns the keyboard while it is open, as the name entry does.
+// Whoever opens it (the story, through game/keypadPrompt) decides when, and gets the four letters back; the panel knows
+// nothing of the game, or of which password is right.
 
-export const KEYPAD_LENGTH = 5;
-/** Lower-case b: the name scan's phrase is the capital one. */
-export const KEYPAD_TITLE = 'The box';
-export const KEYPAD_HINT = 'Five letters. Type them, or tap them.';
+export const KEYPAD_LENGTH = CODE_LENGTH;
+/** Lower-case b: the name scan's phrase is the capital one (S18 box.pad). */
+export const KEYPAD_TITLE = TOOL_UI.padTitle;
+export const KEYPAD_HINT = TOOL_UI.padHint;
 export const KEY_IT = 'Key it';
 export const STEP_AWAY = 'Step away';
 export const BACK = 'Back';
@@ -18,7 +21,7 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const OWN_KEYS: ReadonlySet<string> = new Set(['Backspace', 'Enter', 'Escape', 'Tab']);
 
 /**
- * One key on the open keypad, pure. A letter A–Z (either case) adds itself, upper case, while fewer than five are in.
+ * One key on the open keypad, pure. A letter A–Z (either case) adds itself, upper case, while fewer than four are in.
  * Backspace drops the last. Enter submits a full code and does nothing on fewer. Escape cancels. Anything else
  * changes nothing. The panel consumes every key while open.
  */
@@ -30,7 +33,7 @@ export function keypadKey(key: string, code: string): { code: string; submit: st
 }
 
 /**
- * The box's keypad: a menu layer (z 50) with five cells, an A–Z grid of buttons, Back, 'Key it' (enabled at five
+ * The box's keypad: a menu layer (z 50) with four cells, an A–Z grid of buttons, Back, 'Key it' (enabled at four
  * letters) and 'Step away'. It owns the keyboard in the capture phase while open, as NameEntry does (its guardKeys).
  * It is a modal dialog, so it takes the focus as it opens (on the dialog itself: a screen reader is then inside it,
  * and no button is under a key) and gives it back as it closes.
@@ -77,7 +80,7 @@ export class BoxKeypad {
     return !this.root.hidden;
   }
 
-  /** Shows the pad empty; `onDone` gets the five letters (Key it, Enter) or null (Step away, Escape), once, as it closes. */
+  /** Shows the pad empty; `onDone` gets the four letters (Key it, Enter) or null (Step away, Escape), once, as it closes. */
   open(onDone: (code: string | null) => void): void {
     this.onDone = onDone;
     this.code = '';

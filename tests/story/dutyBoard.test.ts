@@ -15,6 +15,7 @@ describe('the duty board', () => {
     expect(v.tabs.map((t) => [t.id, t.label])).toEqual([['today', 'Today'], ['notes', 'Patch notes'], ['roster', 'Roster'], ['message', 'Message']]);
     expect(v.todo.cards.map((c) => c.head)).toEqual(['TODO · day 1']);
     expect([v.today, v.tonight, v.question]).toEqual(['Today: x.', 'Night: y.', null]);
+    expect([v.scrap, EMPTY_DUTY_BOARD.scrap]).toEqual(['Box code: MICO', null]); // beta stage 10: the board's code, wrong
     expect(v.message.slips).toHaveLength(5);
     expect(EMPTY_DUTY_BOARD.tabs).toHaveLength(4);
   });
