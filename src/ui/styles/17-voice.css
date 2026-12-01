@@ -273,6 +273,16 @@
 }
 
 @media (max-height: 500px) {
+  /* Beta 15b: on a phone a toast shares the top left with the card and the task: they step aside while it is up. While
+     the dev speaks it stands under the caption (at 30% its top line was under the caption's box). */
+  .game-ui:has(> .toast.show) :is(.hud-objective, .hud-pin, .hud-glow, .hud-duty, .task-hud) {
+    visibility: hidden;
+  }
+
+  .game-ui:has(> .dev-caption:not([hidden])) .toast {
+    top: calc(34% + var(--safe-top));
+  }
+
   /* A short screen has no room between the corner stacks: the caption takes the middle down to the mini map's edge,
      and while it speaks the Today card, the pin, the glow and the duty step aside (visibility: nothing reflows). */
   .dev-caption {

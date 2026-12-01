@@ -147,7 +147,11 @@
     font-size: 13px;
   }
 
+  /* Beta 15b: its top edge under the clock chip (centred at 16% it ran over the chip and the card; 17-voice.css puts the
+     card aside while it is up, and the toast under the dev's caption while one is). */
   .toast {
+    top: calc(56px + var(--safe-top));
+    transform: translateX(-50%);
     font-size: 18px;
   }
 
@@ -181,7 +185,7 @@
   .touch-mode .toast {
     left: calc(8px + var(--safe-left));
     max-width: calc(100% - 232px - var(--safe-left) - var(--safe-right));
-    transform: translateY(-50%);
+    transform: none;
   }
 
   .game-ui.touch-mode:has(.chart-board:not([hidden])) .toast {

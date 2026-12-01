@@ -35,7 +35,9 @@ function screens(root: HTMLElement, up: readonly [string, string][], seconds = 0
 // Too Soon's uninstall has none).
 export const ENDINGS_B_GALLERY: readonly GalleryScreen[] = [
   { id: 'end-cutbar', touchToo: true, bg: 'night', mount: (root) => screens(root, [['cutbar', 'on']], 6) },
-  { id: 'end-release', touchToo: true, bg: 'day', mount: (root) => screens(root, [['slip', 'ship'], ['title', 'on']], 0, 'bars') },
+  // Release's last notes (0.6–7.5 s) and its title (from 9 s) are never up together: a screen each.
+  { id: 'end-release', touchToo: true, bg: 'day', mount: (root) => screens(root, [['slip', 'ship']], 0, 'bars') },
+  { id: 'end-title', touchToo: true, bg: 'day', mount: (root) => screens(root, [['title', 'on']], 0, 'bars') },
   { id: 'end-strike', touchToo: false, bg: 'night', mount: (root) => screens(root, [['error', 'on']], 0, 'bars') },
   { id: 'end-folder', touchToo: false, bg: 'base', mount: (root) => screens(root, [['folder', 'on']], 0, 'bars') },
   {

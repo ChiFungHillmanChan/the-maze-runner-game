@@ -432,7 +432,7 @@ test('the gallery has every screen of the plan, and touch-play only in touch mod
     'hud-axe', 'cut-plate', 'terminal', 'terminal-page7', 'console', // beta stage 07
     'endfx-crash', 'endfx-camera', 'endfx-monitor', 'endfx-slip', 'endfx-bar', 'endfx-credits', 'endfx-white', // beta stage 11
     'fade-caught', 'rotate',
-    'end-cutbar', 'end-release', 'end-strike', 'end-folder', 'end-uninstall', 'end-roster', 'editor-night', 'night-talk', // beta stage 12
+    'end-cutbar', 'end-release', 'end-title', 'end-strike', 'end-folder', 'end-uninstall', 'end-roster', 'editor-night', 'night-talk', // beta stage 12
     'touch-play',
   ]);
   expect(GALLERY_SCREENS.find((s) => s.id === 'touch-play')?.touchOnly).toBe(true);
@@ -677,7 +677,11 @@ test('beta 15b: the run screens show the beta HUD: the dev\'s clock, no old miss
 
 test("beta 15b: the endings' special screens are shown as the game shows them, in the run's box under a filming scene (its bars where the scene has them)", () => {
   const at = (id: string): FakeElement => mount(GALLERY_SCREENS.find((s) => s.id === id)!, false);
-  for (const [id, bars] of [['end-release', true], ['end-strike', true], ['end-folder', true], ['end-roster', true], ['end-uninstall', false]] as const) {
+  // Release's slip (0.6–7.5 s) and its title (from 9 s) are never up together: a screen each.
+  expect(at('end-release').querySelector('.es-title')).toBeNull();
+  expect(at('end-title').querySelector('.es-title-logo')).not.toBeNull();
+  expect(at('end-title').querySelector('.es-slip')).toBeNull();
+  for (const [id, bars] of [['end-release', true], ['end-title', true], ['end-strike', true], ['end-folder', true], ['end-roster', true], ['end-uninstall', false]] as const) {
     const root = at(id);
     const box = root.querySelector('.game-ui');
     expect(box, id).not.toBeNull();

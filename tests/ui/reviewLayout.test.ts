@@ -82,8 +82,9 @@ test("the ending card's group bar spans the card (a centred column would give it
   expect(rule('.ending-card-bar')['align-self']).toBe('stretch');
 });
 
-test("the endings' screens: Release's title below its slip on a phone, the credits readable, the monitor's light and the void clear of the skip hint", () => {
-  expect(rule('.es-title', COMPACT).inset).toBe('calc(max(var(--cutscene-bar, 0px), var(--safe-top)) + 64px) 0 auto 0');
+test("the endings' screens: the credits readable, the monitor's light and the void clear of the skip hint", () => {
+  // Release's title and slip are never up together (0.6–7.5 s, then 9 s on), so the title has no place of its own on a phone.
+  expect(css).not.toMatch(/@media \(max-height: 500px\)[^@]*\n  \.es-title \{/);
   const tokens = readFileSync(new URL('../../src/ui/styles/tokens-endings-a.css', import.meta.url), 'utf8').split('@media all and (max-height: 500px)');
   const tok = (name: string, compact: boolean): string => new RegExp(`${name}:\\s*([^;]+);`).exec(tokens[compact ? 1 : 0])![1];
   expect(parseFloat(tok('--endfx-credits-size', false))).toBeGreaterThanOrEqual(14);
@@ -162,5 +163,16 @@ test("the endings' slips have one look, the run's patch slip's: the receipt pape
 test("the screens near the top stand inside a filming scene's bars (Release's slip and title were under the top bar)", () => {
   expect(rule('.es-slip').inset).toBe('calc(max(var(--cutscene-bar, 0px), var(--safe-top)) + 18px) auto auto calc(18px + var(--safe-left))');
   expect(rule('.es-title').inset).toBe('calc(max(var(--cutscene-bar, 0px), var(--safe-top)) + 4vh) 0 auto 0');
-  expect(rule('.es-title', COMPACT).inset).toBe('calc(max(var(--cutscene-bar, 0px), var(--safe-top)) + 64px) 0 auto 0');
+});
+
+test("the duty board on a phone in touch mode reaches the right edge too (the touch rule kept Pause's column clear)", () => {
+  expect(rule('.touch-mode .duty-board', COMPACT)['padding-right']).toBe('var(--safe-right)');
+});
+
+test("a toast on a phone: its top under the clock chip, the card and task aside while it is up, and under the dev's caption while one is", () => {
+  const t = rule('.toast', COMPACT);
+  expect([t.top, t.transform]).toEqual(['calc(56px + var(--safe-top))', 'translateX(-50%)']);
+  expect(rule('.touch-mode .toast', COMPACT).transform).toBe('none');
+  expect(rule('.game-ui:has(> .toast.show) :is(.hud-objective, .hud-pin, .hud-glow, .hud-duty, .task-hud)', COMPACT).visibility).toBe('hidden');
+  expect(rule('.game-ui:has(> .dev-caption:not([hidden])) .toast', COMPACT).top).toBe('calc(34% + var(--safe-top))');
 });
