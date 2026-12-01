@@ -145,8 +145,15 @@ function jobOf(
   });
 }
 
-/** How far from a wall, a rail or a sill someone stands to work at it with their hands (m): an arm's reach, clear of it. */
-const AT_HAND = 0.6;
+/**
+ * How far someone stands from what they work at, in metres from its face to their own middle. Each is what the
+ * motions reach, measured on every body (tests/render/workClips pins them): at a wall, a rail or a post the fists of
+ * bench and pound come 0.55 m forward, so they meet it; a sill, a window box or the map board stands out up to 0.2 m
+ * from its wall, so they stand that much further off; and bending to the foot of something solid (tend, gather) the
+ * head comes 0.98 m forward, so they stand clear of it by that and a hand's breadth.
+ */
+export const REACH = Object.freeze({ hand: 0.6, sill: 0.75, foot: 1.15 });
+const AT_HAND = REACH.hand, AT_SILL = REACH.sill, AT_FOOT = REACH.foot;
 /** How far outside a plot's edge someone stands to work its edge, and walks along it (m). */
 const BESIDE = 0.45;
 
@@ -169,12 +176,10 @@ function farm(slot: Readonly<Spot>): Job {
   ], { close: [corner, at(s * 3.6, lane)] });
 }
 
-/** How far off a trunk's bark someone stands to gather under it (m). */
-const UNDER = 0.9;
-/** A step under tree `i`, on its side toward the base, facing it. */
+/** A step under tree `i`, on its side toward the base, facing it: off its bark by a bend's reach. */
 function under(i: number, task: Task, goes: number): Station {
   const t = TREES[i];
-  return step({ x: t.x, z: t.z + t.r + UNDER }, t, task, goes);
+  return step({ x: t.x, z: t.z + t.r + AT_FOOT }, t, task, goes);
 }
 
 /** The trees nearest `slot` among those at the forest's edge (their bark within EDGE_DEEP m of the tree line), on the side `dir` of it along x. */
@@ -198,8 +203,8 @@ function wood(slot: Readonly<Spot>, slotIndex: number): Job {
   const stations = [onSlot(slot, 'gather', 2), ...trees.map((i) => under(i, 'gather', 2))];
   if (slotIndex !== 0) {
     const pile = prop('woodpile');
-    // The pile's back, away from where the newcomer stacks (people/duties woodpile station).
-    stations.push(step(toWorld(pile, 0, -(pile.d / 2 + AT_HAND)), pile, 'tend', 2, undefined, true));
+    // The pile's back, away from where the newcomer stacks (people/duties woodpile station): set down at its foot.
+    stations.push(step(toWorld(pile, 0, -(pile.d / 2 + AT_FOOT)), pile, 'tend', 2, undefined, true));
   }
   return jobOf(slot, stations);
 }
@@ -218,13 +223,13 @@ function build(slot: Readonly<Spot>, slotIndex: number): Job {
     return jobOf(slot, [
       step(at(3.6, face), wall(3.6), 'pound', 3),
       step(at(5, face), wall(5), 'bench', 3),
-      step(at(hw + AT_HAND, 0), at(0, 0), 'bench', 2, [corner]),
+      step(at(hw + AT_SILL, 0), at(0, 0), 'bench', 2, [corner]),
     ], { close: [corner], idle: 'rest', idleYaw: slot.yaw });
   }
   const pile = prop('woodpile');
   // Out from the wall and along, clear of the slot beside (the leader's on his round), to the pile's near end.
   const out = at(-3.6, face + 2.3), by = at(-6.5, face + 2.3);
-  const end = toWorld(pile, pile.w / 2 + AT_HAND, 0);
+  const end = toWorld(pile, pile.w / 2 + AT_FOOT, 0);
   return jobOf(slot, [
     step(at(-3.6, face), wall(-3.6), 'pound', 3),
     step(end, pile, 'gather', 2, [out, by]),
@@ -233,26 +238,18 @@ function build(slot: Readonly<Spot>, slotIndex: number): Job {
 }
 
 /**
- * The cookhouse. The cook (the lower of its two work slots) works at the sill of the window nearer her stores, fetches
- * from the foot of the end wall and pounds at the sill; the hand works along the other window's sill. Neither stands on
- * the door step, where the newcomer cooks.
+ * The cookhouse. The cook works at the box under the window nearer her stores and fetches from the foot of that end's
+ * wall; the hand works at the other window's box and fetches from the other end. Each goes round their own corner, and
+ * neither stands on the door step, where the newcomer cooks.
  */
 function cook(slot: Readonly<Spot>, hand: boolean): Job {
-  const c = prop('cookhouse'), face = c.d / 2 + AT_HAND;
+  const c = prop('cookhouse'), face = c.d / 2 + AT_SILL, s = hand ? 1 : -1;
   const at = (u: number, v: number): Pt => toWorld(c, u, v);
-  const wall = (u: number): Pt => at(u, c.d / 2);
-  if (hand) {
-    return jobOf(slot, [
-      step(at(3.2, face), wall(3.2), 'bench', 3),
-      step(at(4.4, face), wall(4.4), 'pound', 3),
-    ], { idle: 'rest', idleYaw: slot.yaw });
-  }
-  const end = -(c.w / 2 + AT_HAND), corner = at(end, face);
+  const end = s * (c.w / 2 + AT_FOOT), corner = at(end, face);
   return jobOf(slot, [
-    step(at(-3.2, face), wall(-3.2), 'bench', 3),
+    step(at(s * 3.2, face), at(s * 3.2, c.d / 2), 'bench', 3),
     step(at(end, 2.2), at(0, 2.2), 'gather', 2, [corner]),
-    step(at(-3.2, face), wall(-3.2), 'pound', 3, [corner]),
-  ], { idle: 'rest', idleYaw: slot.yaw });
+  ], { close: [corner], idle: 'rest', idleYaw: slot.yaw });
 }
 
 /**
@@ -260,7 +257,7 @@ function cook(slot: Readonly<Spot>, hand: boolean): Job {
  * near edge at two places, and back the same way (the other end's front is where the hurt lie and the newcomer works).
  */
 function heal(slot: Readonly<Spot>): Job {
-  const h = prop('healer'), bed = prop('herbBed'), face = h.d / 2 + AT_HAND;
+  const h = prop('healer'), bed = prop('herbBed'), face = h.d / 2 + AT_SILL;
   const end = -(h.w / 2 + 0.7), front = toWorld(h, end, face), back = toWorld(h, end, -(h.d / 2 + 0.8));
   const edge = bed.d / 2 + BESIDE;
   const box = toWorld(h, -3.4, face);
@@ -290,7 +287,7 @@ function herd(slot: Readonly<Spot>): Job {
 
 /** The Chart House's front: drafting at the window's sill, then across to mark the map board. */
 function charts(slot: Readonly<Spot>): Job {
-  const c = prop('chartHouse'), face = c.d / 2 + AT_HAND;
+  const c = prop('chartHouse'), face = c.d / 2 + AT_SILL;
   const at = (u: number, v: number): Pt => toWorld(c, u, v);
   return jobOf(slot, [
     step(at(-2.8, face), at(-2.8, c.d / 2), 'bench', 3),

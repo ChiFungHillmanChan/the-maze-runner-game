@@ -8,7 +8,7 @@ import { ownPace } from '../../src/people/gait';
 import { placeSpot, type PlaceId } from '../../src/people/places';
 import { CYCLE, plannedStops, poseAt, presentAt, type NpcPose } from '../../src/people/routine';
 import { segmentClear } from '../../src/people/walkGraph';
-import { BELL_TOLLS, TASK_BEATS, TASK_SECONDS, beatIn, jobFor, layOut, momentAt, type Job, type Leg, type Moment, type Round, type Task, type WorkStop } from '../../src/people/work';
+import { BELL_TOLLS, REACH, TASK_BEATS, TASK_SECONDS, beatIn, jobFor, layOut, momentAt, type Job, type Leg, type Moment, type Round, type Task, type WorkStop } from '../../src/people/work';
 
 // What people do at their work (people/work): a round of steps at things that stand in the base, fitted whole into the
 // stop's time, from the stop's slot and back to it.
@@ -137,7 +137,8 @@ describe('the jobs', () => {
   });
 
   test('the woodcutters gather under trees that are there, and only the hand carries to the woodpile', () => {
-    const underTree = (s: Pt) => TREES.some((t) => Math.abs(dist(s, t) - (t.r + 0.9)) < 1e-6);
+    // A bend's reach off the bark (work REACH.foot): the head clears the trunk as they stoop.
+    const underTree = (s: Pt) => TREES.some((t) => Math.abs(dist(s, t) - (t.r + REACH.foot)) < 1e-6);
     const bram = jobOf('bram', 'forestEdge'), dace = jobOf('dace', 'forestEdge');
     for (const job of [bram, dace]) {
       const [, ...trees] = job.rounds[job.rounds.length - 1].stations;

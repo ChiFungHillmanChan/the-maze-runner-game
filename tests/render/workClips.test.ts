@@ -1,9 +1,9 @@
 import { beforeAll, expect, test } from 'vitest';
 import { BODY_IDS, type BodyId } from '../../src/people/bodies';
-import { TASK_BEATS, TASK_SECONDS } from '../../src/people/work';
+import { REACH, TASK_BEATS, TASK_SECONDS } from '../../src/people/work';
 import type { CharacterKit } from '../../src/render/characters';
 import { loadKit } from './playerHead';
-import { posedBody, sweep, type Sample } from './workPose';
+import { front, play, posedBody, step, sweep, type Sample } from './workPose';
 
 // The work motions' gate: every one of the sixteen real bodies of the committed kit, posed in each clip with the
 // people's proportions on, thirty samples a second over a whole loop, and measured (tests/render/workPose). Lengths are
@@ -246,4 +246,45 @@ test('the beats of a task (people/work TASK_BEATS) are when its motion lands: th
   });
   // The quiet tasks have none.
   for (const task of ['gather', 'scan', 'chart', 'rest'] as const) expect(TASK_BEATS[task]).toEqual([]);
+});
+
+test('where people stand to work (people/work REACH) is what the motions reach: hands meet the thing, and no head goes into it', () => {
+  // The fists' foremost point in the motions done at a wall, a rail or a post, and at something standing out from a
+  // wall; and the head's in the two that bend to the ground. Lengths forward of the figure's own middle.
+  const idle = kit.clips.get('idle')!;
+  const reach = (work: Work, bones: readonly string[]): { least: number; most: number } => {
+    let lo = Infinity, hi = -Infinity;
+    for (const body of BODY_IDS) {
+      const f = posedBody(kit, body, idle), clip = kit.clips.get(work)!;
+      let far = -Infinity;
+      play(f, clip);
+      for (let t = 0; t < clip.duration - 1e-6; t += 1 / 15) {
+        step(f, t);
+        for (const b of bones) far = Math.max(far, front(f, b));
+      }
+      lo = Math.min(lo, far);
+      hi = Math.max(hi, far);
+    }
+    return { least: lo, most: hi };
+  };
+  const FISTS = ['FistL', 'FistR'];
+  // At a wall, a rail or a post: every body's fists come within 0.2 m of its face, and none goes through it.
+  for (const work of ['bench', 'pound'] as const) {
+    const r = reach(work, FISTS);
+    expect(r.most, work).toBeLessThanOrEqual(REACH.hand);
+    expect(r.least, work).toBeGreaterThan(REACH.hand - 0.2);
+  }
+  // At a sill, a window box or the map board, which stand out 0.1 to 0.2 m from their wall: the fists reach to within
+  // 0.25 m of the wall, and never through the wall itself.
+  for (const work of ['bench', 'chart'] as const) {
+    const r = reach(work, FISTS);
+    expect(r.most, work).toBeLessThan(REACH.sill);
+    expect(r.least, work).toBeGreaterThan(REACH.sill - 0.35);
+  }
+  // Bending to the foot of something solid: the head stays 0.1 m or more short of it, and the hands come down within
+  // 0.75 m of it.
+  for (const work of ['tend', 'gather'] as const) {
+    expect(reach(work, ['Head']).most, work).toBeLessThanOrEqual(REACH.foot - 0.1);
+    expect(reach(work, FISTS).least, work).toBeGreaterThan(REACH.foot - 0.75);
+  }
 });
