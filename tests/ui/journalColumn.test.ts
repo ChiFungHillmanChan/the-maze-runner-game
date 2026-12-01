@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest';
 import { STYLES, cssDepth, enclosingBlock } from './css';
-import { TABS } from '../../src/ui/journal';
+import { CONFIG } from '../../src/config';
+import { CAST } from '../../src/people/cast';
+import { MISSIONS } from '../../src/story/missions';
+import { TABS, tabCounts, type JournalTab } from '../../src/ui/journal';
 
 // The compact journal's side column (review UI-5), counted from the stylesheet (Node has no layout engine): the ✕, the
 // tabs, the pen's bar and the foot stand in one column beside the pane, and the book is as tall as that column when it
@@ -193,4 +196,54 @@ test("BS-5: the Code tab fits that pane at 568 x 320 in touch mode: its six glyp
   const title = num(decls('.journal-code-title', null)['font-size'], 'the title') * 1.45;
   const tall = title + num(code.gap, "the code's gap") * 2 + 40 + 4 * line;
   expect(tall, String(tall)).toBeLessThanOrEqual(mapH);
+});
+
+// The column's width. A tab is its name and, on four of them, a count in another face; the tabs stand at the column's
+// left edge and a tab wider than the column runs out to the right, where the sheet ends 8 px on. "Endings 20/20" was
+// 98 px in the column's 84: its count touched the paper's edge and its rule ran 6 px past it, with a mouse and in touch
+// mode alike. Node measures no text, so the names and the count's figures are as Chrome draws them, in em.
+
+/** Each tab's name in the tab's italic serif, in em (measured at 15 px: 28.67, 48.25, 30.67, 28.03, 35, 49.42, 46.75 px). */
+const NAME_EM: Record<JournalTab, number> = {
+  map: 28.67 / 15, schedule: 48.25 / 15, pages: 30.67 / 15, code: 28.03 / 15, people: 35 / 15, missions: 49.42 / 15, endings: 46.75 / 15,
+};
+/** The count's face (600, tabular figures): a digit and the slash, in em (measured at 12 px: "0/6" 20.08 px, "20/20" 35.16 px). */
+const DIGIT_EM = (35.16 - 20.08) / 2 / 12, SLASH_EM = (20.08 - 2 * ((35.16 - 20.08) / 2)) / 12;
+const countEm = (text: string): number => [...text].reduce((w, ch) => w + (ch === '/' ? SLASH_EM : DIGIT_EM), 0);
+
+/** A `padding` shorthand's right and left, in px (`a`, `a b`, `a b c` or `a b c d`). */
+function rightLeft(v: string | undefined, what: string): [number, number] {
+  expect(v, what).toBeTypeOf('string');
+  const parts = v!.split(/\s+/).map((part) => num(part, what));
+  const right = parts[1] ?? parts[0];
+  return [right, parts[3] ?? right];
+}
+
+/** A font's size from `font-size`, or from the `font` shorthand under it. */
+function sizeOf(d: Record<string, string>, what: string): number {
+  const size = d['font-size'] ? num(d['font-size'], `${what} font-size`) : parseFloat(/(\d+(?:\.\d+)?)px/.exec(d.font ?? '')?.[1] ?? 'NaN');
+  expect(Number.isFinite(size), `${what}: a font size`).toBe(true);
+  return size;
+}
+
+test('every tab with its longest count ends inside the sheet, its rule with it: "Endings 20/20" keeps 4 px of paper to its right', () => {
+  const side = num(compact('.journal')['--side'], 'the side column');
+  const [paperRight] = rightLeft(compact('.journal-book').padding, "the book's padding");
+  expect(compact('.journal-tabs')['align-items']).toBe('flex-start'); // a tab starts at the column's left edge
+  // The most each tab can say: every page held, everyone met, every mission open at once, every ending found.
+  const counts = tabCounts({
+    pagesHeld: CONFIG.PAGES, pagesTotal: CONFIG.PAGES, peopleMet: CAST.length, missionsOpen: MISSIONS.length, endingsReached: 20,
+  });
+  expect(counts.endings).toBe('20/20');
+  const count = compact('.journal-tab-count');
+  for (const touch of [false, true]) {
+    const tab = compact('.journal-tab', ...(touch ? ['.touch-mode .journal-tab'] : []));
+    const [padRight, padLeft] = rightLeft(tab.padding, "a tab's padding");
+    for (const t of TABS) {
+      const text = counts[t];
+      const counted = text === undefined ? 0 : num(count['margin-left'], "the count's margin") + countEm(text) * sizeOf(count, 'the count');
+      const width = padLeft + NAME_EM[t] * sizeOf(tab, 'a tab') + counted + padRight;
+      expect(width, `${t}${touch ? ', touch' : ''}: ${width.toFixed(1)} px of ${side} + ${paperRight}`).toBeLessThanOrEqual(side + paperRight - 4);
+    }
+  }
 });

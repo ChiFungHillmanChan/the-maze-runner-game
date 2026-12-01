@@ -12,6 +12,7 @@ import { canEat, canTakeBowl, eat, sprintScaleOn, takeBowl, type PeopleState } f
 import { WRECK_AT, wreckArrive, wreckDay, wreckDays } from '../people/wrecks';
 import { Goats } from '../render/animals';
 import { CageView } from '../render/base';
+import { cratesGone } from '../story/truck';
 import type { Interaction, UseAnchor } from './interact';
 import { voiceOf } from './people';
 import type { RunSystem, StepFrame } from './system';
@@ -175,7 +176,8 @@ export class BaseLife implements RunSystem {
     }
     this.goats.update(this.now);
     const tp = this.host.timePoint();
-    this.cage.pose(null, storesAt(tp));
+    // Loaded onto the truck, or set down at the store from her (SP-7), they are gone from the yard's grass.
+    this.cage.pose(null, storesAt(tp) && !cratesGone(this.host.people.story.flags, tp.day));
     this.host.base.bell.rotation.x = tp.day === this.ringDay && tp.phase === 'dusk' ? bellSwing(tp.t) : 0;
   }
 

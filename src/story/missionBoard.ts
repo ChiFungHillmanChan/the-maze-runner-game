@@ -195,9 +195,10 @@ export function pinLine(card: MissionCard): string {
 }
 
 /**
- * Where the HUD pin points: the story's own target when it is for this mission; else `person`, where the person a
- * people's card is for stands now (the story's `pinAt`, given only for such a card, while they are about in the Yard);
- * else the card's base prop, labelled with its `where`; null when none is known.
+ * Where the HUD pin points: the story's own target when it is for this mission; else `person`, where a people's card
+ * leads now (the story's `pinAt`, given only for such a card: the person it is for, while they are about in the Yard,
+ * or for the haul's card its crates, then the store); else the card's base prop, labelled with its `where`; null when
+ * none is known.
  */
 export function pinTarget(
   card: MissionCard | null,

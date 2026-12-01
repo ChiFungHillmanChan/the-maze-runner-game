@@ -25,12 +25,16 @@ const BURROW_ON: SceneCue = { t: 0, kind: 'prop', id: 'burrow', state: 'on' };
 const toBlack = (t: number, over: number): SceneCue => ({ t, kind: 'fade', to: 1, over });
 
 /**
- * The people who walk out, from `t`: through the door four abreast at most (a few go in single file) and on down the
- * landing. They are on the flat until about 11 s after they set off, and each movie has cut away or is fading by then.
+ * The people who walk out, from `t`. They stand out on the landing just past the door, five abreast at most and four
+ * rows deep (a few stand in single file), with a body's width of grass between any two: rows and files are 1.4 m apart,
+ * twice the room a person keeps. Then they walk on down it together. Nobody comes through the door in the movie: it is
+ * 2.4 m wide and the maze's own walls stand 4 m inside it, so nineteen that far apart would be a file 12 m long. The
+ * front row is on the flat until about 7.5 s after they set off, and each movie has cut away, has that row behind its
+ * camera or is fading by then (BG-12). `right` m across from the door's axis is the middle of their rows.
  */
-const walkOut = (t: number): Crowd => ({ at: door(1), to: door(30), t, rows: 5, gap: 0.7, motion: 'walk' });
+const walkOut = (t: number, right = 0): Crowd => ({ at: door(5.2, right), to: door(30, right), t, rows: 4, gap: 1.4, motion: 'walk' });
 
-/** The shot of the column from behind it, inside the door, until the cut at `until`. */
+/** The shot of them from behind, out through the door from inside it, until the cut at `until`. */
 const fromBehind = (until: number): Scene['camera'] => [
   { t: 0, eye: door(-3, 0, 1.8), look: door(8, 0, 1.3) },
   { t: until, eye: door(-2.2, 0, 1.8), look: door(10, 0, 1.3) },
@@ -58,12 +62,14 @@ const end1: Scene = {
   length: 14,
   letterbox: true,
   cast: [],
-  crowd: walkOut(1),
+  // They stand a breath before the open world, and go as Rook's line is read: at the cut, and as you speak, all of them
+  // are whole before the wide shot's eye, which stands at the landing's edge.
+  crowd: walkOut(4),
   camera: [
     ...fromBehind(7),
     // Wide, from out on the landing: the door behind them, and all of them coming.
-    { t: 7, cut: true, eye: grass(5, 4, 2.2), look: door(0, 0, 1.6) },
-    { t: 14, eye: grass(6, 4.6, 2.4), look: door(2, 0, 1.6) },
+    { t: 7, cut: true, eye: grass(7, 4, 2.2), look: door(0, 0, 1.6) },
+    { t: 14, eye: grass(8, 4.6, 2.4), look: door(2, 0, 1.6) },
   ],
   marks: [],
   lines: [
@@ -148,8 +154,10 @@ const end4: Scene = {
   length: 15,
   letterbox: true,
   cast: [{ who: 'hollis', at: { ...HOLLIS_STOPS, turn: Math.PI } }],
-  // The rest go past him on the other side of the way through, three abreast at most.
-  crowd: { at: door(1, -0.7), to: door(30, -3), t: 0, rows: 6, gap: 0.55, motion: 'walk' },
+  // The rest are out past him, on the other side of the way through: the walk out's rows, a body's width of grass between
+  // any two, the nearest file as far again from him and from his way down the landing, and nobody within 3 m of the eye.
+  // They walk on as his first line is read ("so the rest could go"), and are on the flat until the black begins (BG-12).
+  crowd: walkOut(5.5, -3.4),
   // From where you stay, inside the door: his face, and then his back.
   camera: [
     { t: 0, eye: door(-0.7, 0.8, 1.6), look: atFace(HOLLIS_STOPS) },
@@ -310,9 +318,13 @@ const end8: Scene = {
 const TO_THE_HOUSE = 10;
 /** The house's shot ends, and everyone walks out. */
 const ALL_OUT = 20;
-/** Where Hollis stands at the heart, and where he stops before her door: under a metre from her, a step to the maze's side. */
+/**
+ * Where Hollis stands at the heart, and where he stops before her door: under a metre from her, clear of her step, and
+ * far enough to the maze's side that the house shot's eye sees all of her past him. He is nearer that eye than she is,
+ * so it is the lines from it to her figure's edges he stands clear of, by his half-width and more (BG-6).
+ */
 const AT_THE_LIGHT: At = heart(-1.2, 0.6);
-const BEFORE_HER: At = door(12.2, 10.3);
+const BEFORE_HER: At = door(11.8, 10.45);
 
 /**
  * Nothing is fired. Hollis touches the light and remembers his child; he carries that out to the maker, and the roots
@@ -331,9 +343,9 @@ const end20: Scene = {
     // Her house: he walks up to the open door. Side by side in the frame: him, her in the door, its leaf, and the window.
     { t: TO_THE_HOUSE, cut: true, eye: door(13.8, 7.6, 1.65), look: HER_DOOR },
     { t: ALL_OUT, eye: door(13.6, 8, 1.65), look: HER_DOOR },
-    // The door of the maze, from out on the landing: everyone.
-    { t: ALL_OUT, cut: true, eye: grass(4, -4, 2), look: door(0, 0, 1.5) },
-    { t: 30, eye: grass(5, -4.6, 2.2), look: door(2, 0, 1.5) },
+    // The door of the maze, from out on the landing: everyone, whole in the picture until they come up to the eye.
+    { t: ALL_OUT, cut: true, eye: grass(6, -4, 2), look: door(0, 0, 1.5) },
+    { t: 30, eye: grass(7, -4.6, 2.2), look: door(2, 0, 1.5) },
   ],
   marks: [
     { who: 'hollis', t: 0, face: heart() },

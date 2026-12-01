@@ -95,9 +95,14 @@ describe('the table', () => {
       rescue: ['Late from the maze', "Wayfinders don't all come back. On a day you run, stay out late in your zone, and look."],
       maptube: ["Ivo's map tube", 'Go back by day to where Ivo fell, bring his map tube home, and give it to Pell.'],
       meettove: ['The newcomer', 'Cass found someone at the south gate. Go and meet them.'],
-      meetarlo: ['The newcomer', 'Oren found someone at the west gate. Go and meet them.'],
+      meetarlo: ['Another newcomer', 'Oren found someone at the west gate. Go and meet them.'],
     };
     for (const [id, text] of Object.entries(TEXT)) expect([def(id as MissionId).title, def(id as MissionId).objective], id).toEqual(text);
+  });
+
+  test('no two missions share a title: the Done list never reads as the same row twice (the browser pass)', () => {
+    const titles = MISSIONS.map((m) => m.title);
+    expect(titles.filter((t, i) => titles.indexOf(t) !== i)).toEqual([]);
   });
 
   test('the rescue\'s outcomes are home and hurt, the whisperers\' trust and confront; no other mission has any', () => {

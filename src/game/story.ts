@@ -1,4 +1,5 @@
 import type { ClockEvent, TimePoint } from '../core/clock';
+import type { NpcId } from '../people/cast';
 import { runnerStatusOn } from '../people/runner';
 import { hasFlag, type PeopleState } from '../people/state';
 import { createBeyond } from '../render/beyond';
@@ -7,20 +8,22 @@ import { ENDING_NOS } from '../story/endings';
 import { FREE_RULES, type Beat, type PropView, type StoryCtx, type StoryCue, type StoryInput, type StoryRules } from '../story/beat';
 import type { GunLineBeat } from '../story/beats/gunLine';
 import { makeBeats, runBeats, type BeatsOut } from '../story/beats/index';
+import { haulTarget } from '../story/beats/truck';
 import { overheard } from '../story/beats/whisper';
 import { Director } from '../story/director';
 import { keptPassword } from '../story/falseName';
 import { TWENTY_FIRST } from '../story/husks';
 import { mission, personCard, type PinId } from '../story/ids';
-import { missionBoard, missionsTab, type MissionBoardView, type MissionCard, type MissionsTabView } from '../story/missionBoard';
+import { missionBoard, missionsTab, pinnedCard, type MissionBoardView, type MissionCard, type MissionsTabView } from '../story/missionBoard';
 import { actFor, completeMission, GRAPH, openMissions } from '../story/missions';
-import { peopleCardsMemo } from '../story/peopleCards';
+import { cardPerson, peopleCardsMemo } from '../story/peopleCards';
 import { suggestName } from '../story/names';
 import type { Scene, SceneFrame } from '../story/scene';
 import { sceneFor } from '../story/scenes/index';
 import type { StorySave } from '../story/state';
 import { personTarget, targetSlot } from '../story/targets';
 import { offerTest } from '../story/testHooks';
+import { HAUL_CARD } from '../story/truck';
 import { warningCards } from '../story/warnings';
 import { EndingMovies } from './endingMovies';
 import { storyAnchors, type Interaction, type UseAnchor } from './interact';
@@ -45,17 +48,24 @@ function endingsIn(book: EndingsBook): number {
   return bits;
 }
 
+/** The people's cards while nobody will talk (StorySystem.quiet): none. */
+const NO_CARDS: readonly MissionCard[] = [];
+
 /** The step's board, Missions tab and overheard lines (StoryView), with what they were built from (StorySystem.views). */
 interface StepViews {
   board: MissionBoardView;
   missions: MissionsTabView;
   overheard: readonly string[];
-  /** The people's cards' list: a new one exactly when the flags, the day, trust or anything else they read changed. */
+  /** Whom the pinned card sends you to, when it is a person's card (cardPerson): the bowl's is whoever it is for now. */
+  pinNpc: NpcId | null;
+  /** The people's cards' list: a new one when the flags (walked a few times a second), the day, trust or anything else they read changed. */
   cards: readonly MissionCard[];
   pin: PinId | null;
   outRow: number;
   /** The player's name, which the kept password is made of. */
   name: string | null;
+  /** Whether nobody would talk (StorySystem.quiet): the people's cards are left off then. */
+  quiet: boolean;
   /** endingsIn the book. */
   endings: number;
 }
@@ -147,7 +157,7 @@ export class StorySystem implements RunSystem {
     // Nobody talks to someone holding the stolen gun (SL-12): the gun line's own beat says when it is out.
     const gun = this.beats.find((b): b is GunLineBeat => b.id === 'gun.line');
     people.gunOut = () => (gun?.line() ?? null) !== null;
-    people.onTalkClosed = (npc) => this.queue({ kind: 'talkClosed', npc, scene: cutscene.filming() || cutscene.waiting() });
+    people.onTalkClosed = (npc, story) => this.queue({ kind: 'talkClosed', npc, scene: cutscene.filming() || cutscene.waiting(), story });
     cutscene.onStart = (id) => {
       if (id !== 'huskBurns' || !this.burning) return; // the Husk the burn's cue named
       this.burning.started = true;
@@ -225,10 +235,11 @@ export class StorySystem implements RunSystem {
     this.sceneLast = [];
     this.stage(this.p.cutscene.actors(), f.dt);
     this.askName(this.ctx!);
-    const { board, missions, overheard: heard } = this.views();
-    // A pinned person's card (SP-6) leads to the person, while they are about in the Yard.
-    const whose = personCard(board.pinned);
-    const pinAt = whose === null ? null : personTarget(this.ctx!, whose.npc, this.pinSlot);
+    const { board, missions, overheard: heard, pinNpc } = this.views(f.dt);
+    // A pinned person's card (SP-6) leads to the person, while they are about in the Yard; the haul's (SP-7) to its
+    // crates, then the store, and never to Lio, where neither step is done (NG-8).
+    const pinAt = board.pinned === HAUL_CARD ? haulTarget(this.ctx!, this.pinSlot)
+      : pinNpc === null ? null : personTarget(this.ctx!, pinNpc, this.pinSlot);
     this.p.ui.storyView = { hud: this.out!.hud, board, missions, overheard: heard, pinAt };
     // The burnt Husk is gone once its scene is over (the beat's removeHusk); one still about shows again.
     if (this.burning?.started && this.p.cutscene.playingId !== 'huskBurns') {
@@ -242,18 +253,38 @@ export class StorySystem implements RunSystem {
    * The step's board, Missions tab and overheard lines (the fragments, then the false name's kept password, SL-9),
    * built again only when something they read changes (GM-11), so a step with nothing changed builds nothing. They
    * read the flags, the day and trust (Mend fences), which the people's cards read too, so their list is a new one
-   * exactly when any of those changed (peopleCardsMemo); the pin; the nights out in a row (Rest); the player's name
-   * (the password is made of it); and which endings the book holds, from the step's own book (buildCtx).
+   * when any of those changed (peopleCardsMemo); the pin; the nights out in a row (Rest); the player's name (the
+   * password is made of it); whether anyone would talk (quiet); and which endings the book holds, from the step's own
+   * book (buildCtx).
+   *
+   * The memo walks the flags a few times a second, by the step's `dt`, and not every step (NF-8): so what is here is
+   * at most CARDS_EVERY_S behind a flag written by itself. Everything else is read each step, and a change in any of
+   * it (the day, the act, the hands, trust, the stores; the pin, the gun line or the exit night going live, a night
+   * out, the name, the book) has the flags walked in that same step, so no gate is ever late.
    */
-  private views(): StepViews {
-    const people = this.p.people.state, cards = this.peopleCards(people, this.p.clock.timePoint().day);
-    const endings = endingsIn(this.ctx!.book), { pin, outRow, name } = this.story, was = this.built;
-    if (was !== null && was.cards === cards && was.pin === pin && was.outRow === outRow && was.name === name && was.endings === endings) return was;
+  private views(dt: number): StepViews {
+    const people = this.p.people.state, day = this.p.clock.timePoint().day;
+    const endings = endingsIn(this.ctx!.book), quiet = this.quiet(), { pin, outRow, name } = this.story, was = this.built;
+    const same = was !== null && was.pin === pin && was.outRow === outRow && was.name === name && was.quiet === quiet && was.endings === endings;
+    const cards = same ? this.peopleCards(people, day, dt) : this.peopleCards(people, day);
+    if (same && was.cards === cards) return was;
     const { flags } = people.story;
     const board = this.boardView(null, null);
     const heard = [...overheard(flags), ...keptPassword(flags, name)];
+    const pinNpc = personCard(board.pinned) === null ? null : cardPerson(pinnedCard(board));
     // The pin as boardView left it: one it took off (its card gone) is no change at the next step.
-    return (this.built = { board, missions: missionsTab(board, flags), overheard: heard, cards, pin: this.story.pin, outRow, name, endings });
+    return (this.built = {
+      board, missions: missionsTab(board, flags), overheard: heard, pinNpc, cards, pin: this.story.pin, outRow, name, quiet, endings,
+    });
+  }
+
+  /**
+   * Whether nobody will talk now (NF-5): the stolen gun is out, and everyone keeps away from it and says nothing
+   * (people gunToast, SL-12), or the exit night's stand is live. The people's cards send you to a talk or a small ask,
+   * so the board holds none of them then, and a pin on one falls back as a gone card's does (boardView).
+   */
+  private quiet(): boolean {
+    return this.p.people.gunOut() || this.story.final?.live === true;
   }
 
   /**
@@ -267,14 +298,16 @@ export class StorySystem implements RunSystem {
   /**
    * The mission board now (spec 9.8), from the graph, the endings book and the warnings up, with the Today card's line
    * and tonight's passed through, and with the people's view-only cards (story/peopleCards, SP-6) after the graph's
-   * requests. A pin on a mission that is no longer open, or on a person's card that is gone, is taken off (Decision 14);
+   * requests, none of them while nobody will talk (quiet). Read by hand (the duty board), it has every flag as it is
+   * now: the memo is asked with no step's time. A pin on a mission that is no longer open, or on a person's
+   * card that is gone, is taken off (Decision 14);
    * one the board's three request cards leave off keeps its pin (SP-1), since the Missions tab still lists it.
    */
   boardView(today: string | null, tonight: string | null): MissionBoardView {
     const people = this.p.people.state, pin = this.story.pin, day = this.p.clock.timePoint().day;
     const board = missionBoard({
       flags: people.story.flags, day, book: this.p.book(), warnings: warningCards({ outRow: this.story.outRow, people }),
-      people: this.peopleCards(people, day), pin, today, tonight,
+      people: this.quiet() ? NO_CARDS : this.peopleCards(people, day), pin, today, tonight,
     });
     if (pin !== null && board.pinned !== pin) this.story.pin = null;
     return board;

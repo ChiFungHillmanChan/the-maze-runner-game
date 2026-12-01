@@ -11,9 +11,10 @@ const NOTHING_TO_DO = 'Nothing to do yet. Talk to people, and see what the day b
 
 /**
  * The tab's keys, over its cards: under pointer lock there is no cursor for a Pin button, so the wheel moves a mark
- * from card to card and T pins the marked one (Journal; UI-2). Hidden in touch mode, where the buttons are pressed.
+ * from card to card, ↑ and ↓ do too for a player with no wheel (NF-10), and T pins the marked one (Journal; UI-2).
+ * Hidden in touch mode, where the buttons are pressed.
  */
-export const MISSIONS_KEYS = 'Wheel  next card  ·  T  pin it';
+export const MISSIONS_KEYS = 'Wheel or ↑ ↓  next card  ·  T  pin it';
 
 /** The cards the mark can stand on, in the tab's order: every open card that can be pinned, so all but the warnings. */
 export function markableIds(v: MissionsTabView): string[] {

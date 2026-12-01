@@ -224,7 +224,7 @@ describe("the people's cards: story steps and daily asks (SP-6; spec 9.6)", () =
     id, kind, stars: 1, title: `${who}: ${id}`, what: `Go to ${who}.`, where: `${who}, in the base`, when: 'By day', who, reward: 'Trust', at: null,
   });
   const JUNO = person('story.juno', 'story', 'Juno'), BRAM = person('story.bram', 'story', 'Bram');
-  const BOWL = person('bowl.fen', 'daily', 'Fen'), HERBS = { ...person('herbs.juno', 'daily', 'Juno'), at: 'herbBed' };
+  const BOWL = person('bowl.any', 'daily', 'Fen'), HERBS = { ...person('herbs.juno', 'daily', 'Juno'), at: 'herbBed' };
   const PEOPLE = [JUNO, BRAM, BOWL, HERBS];
 
   test('with no request open, the first three are the board\'s request cards and the rest go to more', () => {
@@ -239,15 +239,15 @@ describe("the people's cards: story steps and daily asks (SP-6; spec 9.6)", () =
     const one: Flags = { ...W5, 'ask.rook': 5, 'came.tove': 5 };
     const v = missionBoard(input(one, 6, { people: PEOPLE }));
     expect(ids(v.requests)).toEqual(['meettove', 'memrook', 'story.juno']);
-    expect(ids(v.more)).toEqual(['code', 'story.bram', 'bowl.fen', 'herbs.juno']);
+    expect(ids(v.more)).toEqual(['code', 'story.bram', 'bowl.any', 'herbs.juno']);
     // With three requests of the graph's open, every one of the people's is in the tab's list.
     const three: Flags = { ...one, 'ask.mara': 5 };
     const full = missionBoard(input(three, 6, { people: PEOPLE }));
     expect(ids(full.requests)).toEqual(['meettove', 'memrook', 'memmara']);
     expect(full.requests).toHaveLength(REQUESTS_SHOWN);
-    expect(ids(full.more)).toEqual(['code', 'story.juno', 'story.bram', 'bowl.fen', 'herbs.juno']);
+    expect(ids(full.more)).toEqual(['code', 'story.juno', 'story.bram', 'bowl.any', 'herbs.juno']);
     const tab = missionsTab(full, three);
-    expect(ids([...tab.cards, ...tab.more])).toEqual(['ready', 'meettove', 'memrook', 'memmara', 'code', 'story.juno', 'story.bram', 'bowl.fen', 'herbs.juno']);
+    expect(ids([...tab.cards, ...tab.more])).toEqual(['ready', 'meettove', 'memrook', 'memmara', 'code', 'story.juno', 'story.bram', 'bowl.any', 'herbs.juno']);
   });
 
   test('each can be pinned, on the board or left off it; the pin comes off when the card is gone', () => {

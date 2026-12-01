@@ -60,6 +60,50 @@ export interface HudState {
 }
 
 /**
+ * The pin's line in the parts the chip lays out. On a narrow stack a full-size screen cuts `rest`, then `place`
+ * (02-hud.css); a short screen leaves `place` out whole, with `sep`, and only then cuts `rest` (10-compact.css). The
+ * others are never cut. Read one after another they are the line as it was written.
+ */
+export interface PinParts {
+  /** How many stars the line starts with: 3 for `★★★ Late from the maze`, 0 for a line with none. */
+  stars: number;
+  /** The title's first word, and the rest of the title with the space before it ('' for a title of one word). */
+  first: string;
+  rest: string;
+  /** The dot and the direction marker, ` · ↗ `; ` · ` alone when the place is here; '' with no place. */
+  mark: string;
+  /** The place's name: `The truck, by the workshop`. */
+  place: string;
+  /** The dot between the place's name and how far, ` · `: the name's own, so the line reads without both ('' with no distance). */
+  sep: string;
+  /** How far: `120 m`, or `here`. */
+  far: string;
+}
+
+/** A where line's direction marker and the space after it (game/guide ARROWS). */
+const WHERE_ARROW = /^[↑↗→↘↓↙←↖] /;
+
+/**
+ * Splits the pin's line (story/missionBoard pinLine: `★★★ Late from the maze`) and its where line (game/guide whereText:
+ * `↗ Ivo's cache · 40 m`, or `Ivo's cache · here`, or null). How far is what follows the where line's last dot, so a
+ * place with a dot of its own (`Zone C · the collapsed arch`) stays whole.
+ */
+export function pinParts(text: string, where: string | null): PinParts {
+  const stars = /^★*/.exec(text)![0].length;
+  const title = stars > 0 ? text.slice(stars).replace(/^ /, '') : text;
+  const space = title.indexOf(' ');
+  const first = space < 0 ? title : title.slice(0, space), rest = space < 0 ? '' : title.slice(space);
+  if (where === null) return { stars, first, rest, mark: '', place: '', sep: '', far: '' };
+  const arrow = WHERE_ARROW.exec(where)?.[0] ?? '';
+  const dot = where.lastIndexOf(' · ');
+  const end = dot < arrow.length ? where.length : dot, sep = where.slice(end, end + 3);
+  return { stars, first, rest, mark: ` · ${arrow}`, place: where.slice(arrow.length, end), sep, far: where.slice(end + sep.length) };
+}
+
+/** The pin's parts, in the order they are read: each a `hud-pin-<name>` box. */
+const PIN_BOXES = ['stars', 'first', 'rest', 'mark', 'place', 'sep', 'far'] as const;
+
+/**
  * A prompt as the HUD draws it: the key as a keycap, then the verb. A desktop prompt comes as `'E  Take the page'`
  * (the key, two spaces, the words); touch mode's, and the exit panel's dark line, come with no key.
  */
@@ -157,8 +201,8 @@ export class Hud {
   private readonly crouchEl: HTMLElement;
   private readonly dutyEl: HTMLElement;
   private readonly pinEl: HTMLElement;
-  private readonly pinText: HTMLElement;
-  private readonly pinWhere: HTMLElement;
+  /** The pin's boxes, as PIN_BOXES orders them. */
+  private readonly pinBoxes: HTMLElement[];
   private readonly glowEl: HTMLElement;
   private readonly card: GuideCard;
   private readonly storyMeter: HTMLElement;
@@ -235,10 +279,16 @@ export class Hud {
     day.append(svg, clockText);
 
     this.card = new GuideCard(doc);
-    // The pin's line in two parts, so that a narrow stack cuts only the title short and the place's marker is read.
+    // The pin's line in its parts (pinParts), so that a narrow stack cuts only what its screen's rules let it. The
+    // place's name and its dot share a box (`named`), and that box shares one with how far (`tail`): a short screen
+    // leaves the name out whole and closes how far up to the marker; on a full-size screen the two are no boxes at all.
     this.pinEl = div(doc, 'hud-pin hud-chip');
-    this.pinText = this.pinEl.appendChild(div(doc, 'hud-pin-text'));
-    this.pinWhere = this.pinEl.appendChild(div(doc, 'hud-pin-where'));
+    this.pinBoxes = PIN_BOXES.map((name) => div(doc, `hud-pin-${name}`));
+    const [stars, first, rest, mark, place, sep, far] = this.pinBoxes;
+    const named = div(doc, 'hud-pin-named'), tail = div(doc, 'hud-pin-tail');
+    named.append(place, sep);
+    tail.append(named, far);
+    this.pinEl.append(stars, first, rest, mark, tail);
     this.pinEl.hidden = true;
     this.glowEl = div(doc, 'hud-glow hud-chip', GLOW_LINE);
     this.glowEl.hidden = true;
@@ -338,9 +388,11 @@ export class Hud {
       shown.pin = pin;
       this.pinEl.hidden = !s.pin;
       if (s.pin) {
-        this.pinText.textContent = s.pin.text;
-        this.pinWhere.textContent = s.pin.where === null ? '' : ` · ${s.pin.where}`;
-        this.pinWhere.hidden = s.pin.where === null;
+        const p = pinParts(s.pin.text, s.pin.where);
+        // The row of stars is the line's own text; a short screen shows the number in its place (10-compact.css).
+        const texts = [p.stars > 0 ? `${'★'.repeat(p.stars)} ` : '', p.first, p.rest, p.mark, p.place, p.sep, p.far];
+        this.pinBoxes.forEach((box, i) => (box.textContent = texts[i]));
+        this.pinEl.setAttribute('data-count', p.stars > 0 ? `${p.stars}★ ` : '');
       }
     }
 

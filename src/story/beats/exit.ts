@@ -199,6 +199,9 @@ export function makeExitBeats(gunOut: () => boolean = () => false): Beat[] {
       if (owner !== null && owner !== 'you' && !walking.has(owner)) walking.set(owner, 0);
     } else {
       out.push({ kind: 'cut' }, { kind: 'huskDown', id: huskOf(hit.id) });
+      // The cut takes the line that was being said off the strip (a person shot says no more: NF-3), so that line's
+      // time is over here too: one waiting is said after the cut, in this step, and the ending waits for none that is gone.
+      upFor = 0;
     }
   }
 

@@ -464,13 +464,28 @@ test('a talk closing tells onTalkClosed once, with the partner: by its × and by
     now += 1;
     end(h);
     expect(people.holding(), how).toBe(false);
-    expect(closed.mock.calls, how).toEqual([['rook']]);
+    expect(closed.mock.calls, how).toEqual([['rook', false]]); // a press on him: not the story's
     h.panel.onClose(); // nothing open: nothing more
     people.endTalk();
     expect(closed, how).toHaveBeenCalledTimes(1);
     people.dispose();
     vi.restoreAllMocks();
   }
+});
+
+test('a talk the story opened (talkTo) says so as it closes, and a press on them after it does not (NG-6)', () => {
+  const { h, ph } = host(Promise.resolve(kit()));
+  const people = new PeopleSystem(ph);
+  const closed = vi.fn();
+  people.onTalkClosed = closed;
+  people.step(frame(h.tp, 0));
+  expect(people.talkTo('rook')).toBe(true);
+  people.endTalk();
+  people.use({ kind: 'talk', npc: 'rook' }, frame(h.tp, 1 / 60));
+  expect(people.talkingTo).toBe('rook');
+  people.endTalk();
+  expect(closed.mock.calls).toEqual([['rook', true], ['rook', false]]);
+  people.dispose();
 });
 
 test("a live special's unlock is a toast, once; a hook special's unlocks without a word", () => {
