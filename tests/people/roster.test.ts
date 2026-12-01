@@ -106,6 +106,16 @@ describe('cuts and arrivals', () => {
     expect(r.deleted).toEqual(['rook']);
   });
 
+  test('two back in one ride with the roster full: the first waits for Cut… or Wait, the next sits with the reserves (none lost)', () => {
+    const s = people(), r = rosterOf(s);
+    expect(arrive(r, 'juno', 4)).toBe('full');
+    expect(arrive(r, 'bram', 4)).toBe('full');
+    expect([r.waiting, r.reserves]).toEqual(['juno', ['bram']]);
+    expect(arrive(r, 'bram', 4)).toBe('slot'); // already back: nothing
+    waitReserve(r);
+    expect([r.waiting, r.reserves]).toEqual([null, ['bram', 'juno']]);
+  });
+
   test('Cut… for the one waiting: the cut person goes and the waiting one takes the slot at once', () => {
     const s = people(), r = rosterOf(s);
     arrive(r, 'juno', 4);

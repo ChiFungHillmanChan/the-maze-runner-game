@@ -200,14 +200,18 @@ export function freeSlot(r: RosterSave): number {
 
 /**
  * Someone back from `_cut/` (stage 07's rescue) on `day`: they take a free slot (the unnamed character in it steps into
- * the lift and is gone) and 'slot' is said; with the roster full they wait for the board's Cut… or Wait ('full').
+ * the lift and is gone) and 'slot' is said; with the roster full they wait for the board's Cut… or Wait ('full'), or
+ * sit with the reserves when someone waits already ('full').
  * Someone already on it, waiting or in reserve changes nothing ('slot').
  */
 export function arrive(r: RosterSave, id: NpcId, day: number): 'slot' | 'full' {
   if (onRoster(r, id) || r.reserves.includes(id) || r.waiting === id) return 'slot';
   const at = freeSlot(r);
   if (at < 0) {
-    r.waiting = id;
+    // One waits for the board at a time: a second back in the same ride (followers come up together) sits with the
+    // reserves, as Wait would have it, never written over the first (beta stage 14: the first was lost).
+    if (r.waiting !== null) r.reserves.push(id);
+    else r.waiting = id;
     return 'full';
   }
   r.slots[at] = { who: id, since: day };
