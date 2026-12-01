@@ -680,7 +680,7 @@ export class Game {
         captioning: () => this.ui.blackout.captioning, test: () => this.story.test, waited: () => this.testStart.waited, setLog: (rows) => this.ui.journal.setLog(rows),
       }, { caught: opts.reload != null && opts.reload.ending == null });
       this.systems.push(this.voice);
-      this.voice.duskExtra = (day) => ({ sunset3: sunsetThirdToday(this.betaLog.dev, day) }); // beta 05 → 03: the bench's dusk line
+      this.voice.duskExtra = (day) => ({ sunset3: sunsetThirdToday(this.betaLog.dev, day), ...this.cast.duskExtra(day) }); // beta 05 → 03: the bench's dusk line; 04 → 03: tonight's cut and the warning
       this.voice.nameOf = (s) => this.husks.spoken(s) ?? defaultNameOf(s); // beta 06 → 03: a Husk is its plate until its name is learned
       // ---- stage 7: the box's keypad, before the story that opens it ----
       // It takes the keyboard, so every key and touch is let go of and the mouse freed as it opens, and again as it closes,
@@ -1907,7 +1907,7 @@ export class Game {
    * their name), whose figure is drawn (in, and not culled). A stranger has none.
    */
   private readonly tagged = (id: NpcId): boolean =>
-    knownByName(this.people, id) && this.peopleSystem.view.figure(id)?.root.visible === true;
+    (knownByName(this.people, id) || this.cast.isUnnamed(id)) && this.peopleSystem.view.figure(id)?.root.visible === true; // the unnamed's "Unnamed" plate, met or not
 
   private createDebug(uiRoot: HTMLElement): DebugOverlay {
     const debug = new DebugOverlay(uiRoot, this.world);

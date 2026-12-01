@@ -5,7 +5,7 @@ import {
 } from '../people/roster';
 import type { PeopleSim } from '../people/sim';
 import type { PeopleState } from '../people/state';
-import { LEAVE_SECS, cutHandler } from '../story/cast';
+import { LEAVE_SECS, cutHandler, cutTonight, stayedBoth, zeroToday } from '../story/cast';
 import { absOf, buildTime, ctOf, type DevSave, type LogKind } from '../story/devlog';
 import type { BookId } from '../story/ids';
 import { canLeave, stageNow, tooSoonDue } from '../story/messages';
@@ -45,6 +45,12 @@ export interface CastHost extends Omit<TodoHost, 'roster' | 'absent' | 'log'> {
   nextNight?(): { night: number; zones: readonly number[] } | null;
 }
 
+/**
+ * The log's subject for a talk with the unnamed character: their actor's id is a Husk owner's too, so a talk logged
+ * under it would read as that Husk; the dev names this one "Unnamed" (patches defaultNameOf).
+ */
+export const UNNAMED_SUBJECT = 'unnamed';
+
 /** The flag the duty board's first read sets: the day. */
 export const BOARD_READ = 'board.read';
 
@@ -80,8 +86,12 @@ export class CastSystem implements RunSystem {
    */
   readonly talk: TalkBeta = {
     nameOf: (id) => this.nameOf(id),
+    own: (id) => {
+      if (!this.isUnnamed(id)) return null;
+      this.host.log.logEvent('talk', UNNAMED_SUBJECT); // their actor's id names a Husk too: the log keeps them apart
+      return unnamedTalk(id);
+    },
     opening: (id, view) => {
-      if (this.isUnnamed(id)) return unnamedTalk(id);
       const h = this.host, tp = h.timePoint(), st = h.people, trust = st.trust[id] ?? 0;
       const lead = leadLine({
         id, day: tp.day, ct: ctOf(tp), phase: tp.phase, trust, dev: h.log.dev, roster: this.roster, flags: st.story.flags,
@@ -194,6 +204,16 @@ export class CastSystem implements RunSystem {
       dev: this.host.log.dev, people: this.host.people, day: tp.day, now: absOf(tp.day, ctOf(tp)), today, tonight,
       idles: this.host.idles(), nameOf: (id) => this.nameOf(id),
     });
+  }
+
+  /**
+   * The dev's dusk lines on the roster (S4 dusk.cut, dusk.cut_warn; DevVoice.duskExtra): whom tonight's build cuts
+   * (P5, as it stands at 18:00) and whom to warn about, as log subjects (their ids).
+   */
+  duskExtra(day: number): { cut?: string; cutWarn?: string } {
+    const s = this.host.people, d = this.host.log.dev, stayed = (id: NpcId): boolean => stayedBoth(s, id, day);
+    const cut = cutTonight(d, this.roster, day, stayed), warn = zeroToday(d, this.roster, day, stayed);
+    return { ...(cut !== null && { cut }), ...(warn !== null && { cutWarn: warn }) };
   }
 
   /** Hands the duty board's buttons to the cast, and redraws it, while open, whenever the roster or the board changes. */

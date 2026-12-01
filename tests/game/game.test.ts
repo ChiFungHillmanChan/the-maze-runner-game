@@ -26,7 +26,7 @@ import { placeSpot, type Spot } from '../../src/people/places';
 import { becomeRunner, grantForecast } from '../../src/people/runner';
 import { CHART_BOARD } from '../../src/people/runnerPlaces';
 import { applyTrust, hasFlag, setFlag } from '../../src/people/state';
-import { newDev } from '../../src/story/devlog';
+import { newDev, zeroTodoDays } from '../../src/story/devlog';
 import { type Beat, type PropView, type SceneSite, type StoryCue, type StoryInput, type StoryRules } from '../../src/story/beat';
 import { F, MISSION_IDS, memoryId, mission, type BookId, type MissionId, type SceneId } from '../../src/story/ids';
 import { suggestName } from '../../src/story/names';
@@ -37,7 +37,7 @@ import { WOKE } from '../../src/story/beats/open';
 import { newStory } from '../../src/story/state';
 import { testLabel, type EndingsBook, type ReachedEnding } from '../../src/story/book';
 import { endingTitle } from '../../src/story/endings';
-import { HUSK_HOLDS, OWN_HUSK, huskOf, type HuskOwner } from '../../src/people/husks';
+import { HUSK_COUNT, HUSK_HOLDS, OWN_HUSK, huskOf, type HuskOwner } from '../../src/people/husks';
 import { burntFlag } from '../../src/people/breakables';
 import { BURN_SECONDS } from '../../src/game/breaks';
 import { TRUCK_HOME, YARD_EDGE, jamPose, seatOf, shutOutSpot, type TruckPose } from '../../src/core/truck';
@@ -2852,6 +2852,27 @@ describe('the duty board, in the mission board\'s place (stage 2, Task 9; Review
     r.tick();
     const note = g.betaLog.dev.notes.find((n) => n.day === 6 && n.build === 1);
     expect(note?.lines.map((l) => l.text)).toContain(`REMOVED  ${card.name}. (cut from the roster)`);
+    // The cut walks that night as a Husk (stage 06's NPC_11+, from the cut's `dropped.` flag).
+    g.clock.jumpTo(night(6, CONFIG.NIGHTS.riseAt + 1));
+    r.tick();
+    const k = g.story.husks.extra.indexOf(card.id!);
+    expect(k).toBeGreaterThanOrEqual(0);
+    expect(g.night.husks.map((h) => h.id)).toContain(HUSK_COUNT + k);
+    // TODO 6 done: the dev's todo_none skips day 6 (betaLog zeroTodoDays reads the same entries).
+    expect(zeroTodoDays(g.betaLog.dev, 7)).not.toContain(6);
+  });
+
+  test("the cast's wiring to the dev's voice: tonight's cut and the warning at dusk, and the unnamed named \"Unnamed\"", () => {
+    const r = rig(), g = r.game;
+    g.clock.jumpTo({ day: 3, phase: 'day', t: 30 });
+    r.tick(0);
+    r.tick();
+    const dusk = g.voice.duskExtra!(3); // nobody talked to on days 2 and 3: someone is cut tonight, someone else warned
+    expect(dusk.sunset3).toBe(false);
+    expect(dusk.cut).toBe(g.cast.duskExtra(3).cut);
+    expect(typeof dusk.cut).toBe('string');
+    expect(typeof dusk.cutWarn).toBe('string');
+    expect(g.voice.nameOf!('unnamed')).toBe('Unnamed'); // the unnamed's talks are logged under "unnamed"
   });
 });
 

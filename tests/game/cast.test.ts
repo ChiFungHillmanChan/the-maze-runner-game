@@ -163,15 +163,19 @@ describe("the cast in talks (task 6)", () => {
   });
 
   test('the unnamed: named "Unnamed", "(unwritten)" whatever their script, and drawn faceless', () => {
-    const { cast, people, faceless } = stand({ day: 3, phase: 'night', t: 1 });
+    const { cast, people, faceless, dev } = stand({ day: 3, phase: 'night', t: 1 });
     expect(faceless).toHaveBeenLastCalledWith([]);
     dropFromRoster(people, 'kit', 3, 'rule', 1);
     cast.onDawn(3);
     const actor = [...unnamedActors(rosterOf(people)).values()][0];
     expect(faceless).toHaveBeenLastCalledWith([actor]);
     expect(cast.talk.nameOf(actor)).toBe('Unnamed');
-    expect(cast.talk.opening(actor, { ...VIEW, npc: actor }).lines).toEqual(['(unwritten)']);
+    expect(cast.talk.own(actor)?.lines).toEqual(['(unwritten)']);
+    expect(cast.talk.own('rook')).toBeNull();
     expect(cast.talk.nameOf('rook')).toBe('Rook');
+    // The talk counts under "unnamed", not the actor's id, which names their Husk too: the dev says "Unnamed".
+    expect(interactionsOn(dev, 'unnamed', 3)).toBe(1);
+    expect(interactionsOn(dev, actor, 3)).toBe(0);
   });
 });
 
@@ -182,4 +186,15 @@ describe('hooks for the other lanes', () => {
     cast.boardView('Today: x.', null);
     expect(people.story.flags['board.read']).toBe(1);
   });
+});
+
+test("the dev's dusk on the roster: tonight's cut and the warning, as ids (DevVoice.duskExtra)", () => {
+  const { cast, dev, clock } = stand({ day: 3, phase: 'dusk', t: 1 });
+  const TEN: NpcId[] = ['rook', 'mara', 'pell', 'kit', 'hollis', 'lio', 'tamsin', 'sol', 'dace', 'tove'];
+  for (const day of [2, 3]) for (const id of TEN) if (id !== 'kit' && !(day === 3 && id === 'pell')) {
+    clock.tp = { day, phase: 'day', t: 50 };
+    cast.talk.silent(id); // a talk with each, as the log has it
+  }
+  expect(cast.duskExtra(3)).toEqual({ cut: 'kit', cutWarn: 'pell' });
+  expect(cast.duskExtra(1)).toEqual({});
 });

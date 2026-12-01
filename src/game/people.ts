@@ -28,6 +28,8 @@ import type { RunSystem, StepFrame } from './system';
  */
 export interface TalkBeta {
   nameOf(id: NpcId): string;
+  /** A talk of the beta's own in place of `id`'s script (the unnamed's), with no trust and no contact; null: theirs. */
+  own(id: NpcId): TalkView | null;
   opening(id: NpcId, view: TalkView): TalkView;
   /** Reply `shown` of `view`: the beta's, the view to show next or null to end the talk; undefined: the session's. */
   pick(id: NpcId, view: TalkView, shown: number): TalkView | null | undefined;
@@ -350,6 +352,15 @@ export class PeopleSystem implements RunSystem {
       name: this.storyName(), rescue: rescueOutcome(st.story.flags), stores: st.stores, at,
     });
     const before = new TalkSession(script, ctxNow(), realNow());
+    const own = this.beta?.own(npc) ?? null;
+    if (own) {
+      // The beta's own talk (the unnamed character's): their script and trust stay out of it; the beta counts it.
+      this.talk = { npc, session: before, x: pose.x, z: pose.z, story };
+      this.meetEyes(pose);
+      this.host.freeLock();
+      this.show(own);
+      return true;
+    }
     if (!before.view) {
       // A silent line, or nothing to say (never so for a sound script: checkScript).
       const opened = openTalk(script, ctxNow());
