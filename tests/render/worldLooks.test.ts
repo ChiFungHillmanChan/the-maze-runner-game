@@ -82,3 +82,19 @@ describe('the world as it looks (render/worldLooks)', () => {
     expect(f.boundingBox!.max.z).toBeGreaterThan(CONFIG.WALL_T / 2);
   });
 });
+
+describe('the wall plates', () => {
+  test('each plate is a plane facing the corridor, off its face, at its height', () => {
+    const ctx = { font: '', fillStyle: '', textBaseline: '', measureText: (t: string) => ({ width: t.length * 20 }), fillRect: () => {}, fillText: () => {} };
+    const make = (w: number, h: number) => ({ width: w, height: h, getContext: () => ctx }) as unknown as HTMLCanvasElement;
+    const scene = new THREE.Scene(), v = new WorldLooksView(maze, scene, make);
+    v.update({ ...blank(), plates: [{ text: '// TODO', x: 10, z: 20, yaw: -Math.PI / 2, pink: true, y: 8.2 }, { text: 'note', x: 0, z: 0, yaw: 0, pink: false, y: 1.6 }] }, 0);
+    const plates = v.made.filter((o) => o.name === 'worldPlate') as THREE.Mesh[];
+    expect(plates).toHaveLength(2);
+    expect(plates[0].position.x).toBeCloseTo(10 - 0.8);
+    expect(plates[0].position.y).toBeCloseTo(8.2);
+    expect(plates[1].position.z).toBeCloseTo(0.04);
+    expect(plates[0].visible).toBe(true);
+    v.dispose();
+  });
+});

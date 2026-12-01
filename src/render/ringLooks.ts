@@ -69,8 +69,11 @@ export function checkerTexture(): THREE.DataTexture {
 /** The white model's face: white, with the edges of its polygons (a square and its diagonal) in a soft grey. */
 export function polygonTexture(): THREE.DataTexture {
   const S = 32;
-  const t = dataTexture(S, (x, y) => (x === 0 || y === 0 || x === y ? [168, 172, 178] : [242, 242, 240]));
+  const t = dataTexture(S, (x, y) => (x === 0 || y === 0 || x === y ? [196, 199, 204] : [244, 244, 242]));
   t.repeat.set(1 / POLY_M, 1 / POLY_M);
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
   t.anisotropy = 4;
   return t;
 }

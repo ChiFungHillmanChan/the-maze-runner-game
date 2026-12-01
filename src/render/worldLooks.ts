@@ -216,8 +216,10 @@ export class WorldLooksView {
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.repeat.set(w / 512, 1);
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry((PLATE_H * w) / 64, PLATE_H), new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
-      // A hair off the face, toward the corridor (the plate's yaw faces it: three's planes face +z, turned by yaw).
-      mesh.position.set(p.x + Math.sin(p.yaw) * 0.04, p.y, p.z + Math.cos(p.yaw) * 0.04);
+      // Off the face toward the corridor (the plate's yaw faces it: three's planes face +z, turned by yaw); the sign
+      // stands clear of the old exit door's frame.
+      const off = p.pink ? 0.8 : 0.04; // the exit frame's lintel stands 0.7 m out
+      mesh.position.set(p.x + Math.sin(p.yaw) * off, p.y, p.z + Math.cos(p.yaw) * off);
       mesh.rotation.y = p.yaw;
       mesh.name = 'worldPlate';
       this.group.add(mesh);

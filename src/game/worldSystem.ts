@@ -52,7 +52,7 @@ export interface WorldSystemDeps {
 }
 
 /** The heights a wall plate hangs at: a note at eye height, the `// TODO` sign above the door. */
-const NOTE_Y = 1.6, SIGN_Y = 3.4;
+const NOTE_Y = 1.6, SIGN_Y = 8.75; // the sign over the old exit door's lintel (render/props: its top at 8.2 m)
 
 /** Wall ids split into edges and sides. */
 function split(ids: readonly string[]): { edges: number[]; sides: number[] } {

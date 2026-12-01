@@ -19,7 +19,7 @@ export type WorldView = (typeof WORLD_VIEWS)[number];
 type View = (game: Game) => Promise<(() => Promise<void>) | void>;
 
 const DAY: TimePoint = { day: 2, phase: 'day', t: CONFIG.DAY * 0.45 };
-const THREE_AM: TimePoint = { day: 2, phase: 'night', t: CONFIG.WAVE_TIMES[2] + 8 };
+const THREE_AM: TimePoint = { day: 2, phase: 'night', t: CONFIG.WAVE_TIMES[2] + 25 }; // after the 03:00 build's run
 
 const yawOf = (d: Dir): number => Math.atan2(SIDE_UNIT[d][0], -SIDE_UNIT[d][1]);
 
@@ -32,18 +32,26 @@ function face(game: Game, tp: TimePoint, cell: number, d: Dir, pitch = 0.12): vo
   Object.assign(game.player, { x: c.x + ux * off, z: c.z + uz * off, yaw: yawOf(d), pitch });
 }
 
-/** A cell near ring `ring` on the east axis with a fixed wall on a side, and that side. */
+/** Whether a hide spot's vines or a page hang on `cell`'s side `d`, or on the same wall from the other side. */
+function dressed(game: Game, cell: number, d: Dir): boolean {
+  const other = neighbor(cell, d), back = DIRS[(DIRS.indexOf(d) + 2) % 4];
+  const on = (c: number, s: Dir): boolean =>
+    game.world.hideSpots.some((h) => h.cell === c && h.side === s) || game.world.pages.some((p) => !p.held && p.cell === c && p.side === s);
+  return on(cell, d) || (other >= 0 && on(other, back));
+}
+
+/** A cell near ring `ring` on the east axis with a bare fixed wall on a side (no vines, no page), and that side. */
 function walledAt(game: Game, ring: number): { cell: number; side: Dir; edge: number } {
   for (let k = 0; k < 12; k++) {
     for (const dy of [k, -k]) {
       const cell = cellIdx(MID + ring, MID + dy);
       for (const d of DIRS) {
         const e = edgeOfSide(cell, d);
-        if (e >= 0 && game.world.fixed[e] === 1) return { cell, side: d, edge: e };
+        if (e >= 0 && game.world.fixed[e] === 1 && !dressed(game, cell, d)) return { cell, side: d, edge: e };
       }
     }
   }
-  throw new Error(`no fixed wall near ring ${ring}`);
+  throw new Error(`no bare fixed wall near ring ${ring}`);
 }
 
 /** The longest open run from `cell` by today's walls: the way to look down a corridor. */
@@ -88,7 +96,7 @@ export function worldViews(): Record<WorldView, View> {
       const dev = game.betaLog.dev, notes = dev.notes;
       dev.notes = [...notes, { day: 1, build: 1, lines: [{ id: 'patch.pink', text: 'KNOWN', mine: false }] }];
       await jump(game, DAY);
-      const mid = pinkStretch(game.world, game.worldSys.pinkZone())[1];
+      const st = pinkStretch(game.world, game.worldSys.pinkZone()), mid = st.find((p) => !dressed(game, p.cell, p.side)) ?? st[1];
       face(game, DAY, mid.cell, mid.side, 0.3);
       return async () => {
         dev.notes = notes;
@@ -97,7 +105,7 @@ export function worldViews(): Record<WorldView, View> {
     'world-todo': async (game) => {
       await jump(game, DAY);
       const t = worldSpots(game.world).todo;
-      face(game, DAY, t.cell, t.side, 0.2);
+      face(game, DAY, t.cell, t.side, 0.55);
     },
     'world-door': async (game) => {
       const w = walledAt(game, 20), doors = game.story.world.doors;
