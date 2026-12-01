@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
+import { missionCard } from '../../src/story/missionBoard';
+import { GRAPH, MISSIONS } from '../../src/story/missions';
 import { STYLES, cssDepth, enclosingBlock, ruleHeads } from './css';
 
 // The HUD's layout in look A, pinned in the stylesheet's text (Node has no layout engine): corner stacks placed from
@@ -80,7 +82,7 @@ test('long strings stay inside their boxes', () => {
     expect(r['max-width'], `${s} max-width`).toBeTruthy();
     expect(r['overflow-wrap'], `${s} wraps`).toBe('anywhere');
   }
-  for (const s of ['.hud-items', '.hud-duty', '.hud-pin-text', '.hud-pin-where', '.hud-glow', '.prompt-verb']) {
+  for (const s of ['.hud-items', '.hud-duty', '.hud-pin-rest', '.hud-pin-place', '.hud-glow', '.prompt-verb']) {
     const r = rule(s);
     expect(r['text-overflow'], `${s} ellipsis`).toBe('ellipsis');
     expect(r.overflow, `${s} overflow`).toBe('hidden');
@@ -93,20 +95,84 @@ test('long strings stay inside their boxes', () => {
   expect(rule('.prompt-verb')['min-width']).toBe('0');
 });
 
-test("the pin's line cuts only its title short, so the direction marker to its place is always read (spec 9.8, UI-9)", () => {
+test("the pin's line gives way at its title's end, then at its place's: the stars, the title's first word, the marker and the distance are never cut (spec 9.8, UI-9, BS-8)", () => {
   // `★★★ Late from the maze · ↗ Ivo's cache · 40 m` in a stack 173 px wide at 568x320: one ellipsis on the whole line
-  // ended it inside the title, and the marker was never seen.
-  const pin = rule('.hud-pin'), title = rule('.hud-pin-text'), where = rule('.hud-pin-where');
-  // One line, its two parts side by side, nothing outside the chip, and no ellipsis of the line's own.
+  // ended it inside the title, and the marker was never seen (UI-9). Then the title alone gave way, down to "★..".
+  const pin = rule('.hud-pin'), part = rule('.hud-pin > *'), rest = rule('.hud-pin-rest'), place = rule('.hud-pin-place');
+  // One line, its parts side by side, nothing outside the chip, and no ellipsis of the line's own. The chip is as wide
+  // as the stack lets it be, which is the Today card's width over it.
   expect([pin.display, pin['white-space'], pin.overflow, pin['max-width']]).toEqual(['flex', 'nowrap', 'hidden', '100%']);
   expect(pin['text-overflow']).toBeUndefined();
-  // The title gives way, down to nothing, with an ellipsis.
-  expect([title.flex, title['min-width']]).toEqual(['0 1 auto', '0']);
-  // The place's part never shrinks for the title's sake. Alone wider than the chip, it is cut at its far end, so the
-  // marker at its start is the last thing to go.
-  expect([where.flex, where['max-width']]).toEqual(['none', '100%']);
-  // Its text starts ` · `: the space at the start of its own box is kept.
-  expect(where['white-space']).toBe('pre');
+  // No part shrinks unless it says so, and each keeps the spaces its text starts or ends with.
+  expect([part.flex, part['white-space']]).toEqual(['none', 'pre']);
+  for (const fixed of ['.hud-pin-stars', '.hud-pin-first', '.hud-pin-mark', '.hud-pin-far']) expect(css, fixed).not.toMatch(new RegExp(`\\${fixed}[^{]*\\{[^}]*flex`));
+  // The title after its first word goes first, down to nothing, and only then the place's name: a thousand to one.
+  expect([rest.flex, rest['min-width']]).toEqual(['0 1000 auto', '0']);
+  expect([place.flex, place['min-width']]).toEqual(['0 1 auto', '0']);
+  // The two rules that cut come after the one that holds every part, which they outrank by their place alone.
+  expect(css.indexOf('.hud-pin > * {')).toBeLessThan(Math.min(css.indexOf('.hud-pin-rest {'), css.indexOf('.hud-pin-place {')));
+});
+
+// The pin's font as Chrome draws it (13 px, 0.02em apart), in px: each string measured in the chip at 568x320.
+const PIN_PX: Record<string, number> = {
+  '★★★★★ ': 70.41, '5★ ': 24.59, '2★ ': 24.39, Twenty: 44.73, ' bullets': 43.95, 'Lio:': 21.64, ' a driving lesson': 97.22,
+  ' · ↗ ': 24.09, 'The truck, by the workshop': 164.31, ' · 120 m': 47.05,
+};
+const pinPx = (...parts: string[]): number => parts.reduce((w, t) => {
+  expect(PIN_PX[t], `"${t}" has a measured width`).toBeTypeOf('number');
+  return w + PIN_PX[t];
+}, 0);
+
+/** The room the pin's text has at a screen `w` px wide: the top-left stack's width, less the chip's two sides. */
+function pinRoom(w: number, compact: boolean): number {
+  // A token's px: its own, or the spacing step it names (`var(--s-2)`).
+  const px = (file: string, name: string, small = compact): number => {
+    const v = token(file, name, small), step = /^var\((--s-\d)\)$/.exec(v);
+    const n = parseFloat(step ? token('tokens.css', step[1]) : v);
+    expect(Number.isFinite(n), `${name}: ${v}`).toBe(true);
+    return n;
+  };
+  const tl = rule('.hud-stack-tl')['max-width'];
+  expect(tl).toBe('min(var(--stack-tl-w), calc(50% - var(--story-meter-w) / 2 - var(--gap) - var(--hud-edge) - var(--safe-left)))');
+  const stack = Math.min(
+    px('tokens-hud.css', '--stack-tl-w'),
+    w / 2 - px('tokens-hud.css', '--story-meter-w') / 2 - px('tokens.css', '--gap', false) - px('tokens-hud.css', '--hud-edge'),
+  );
+  expect(rule('.hud-pin').padding).toBe('5px 10px');
+  return stack - 20;
+}
+
+test('on a short screen the pin counts its stars, "5★ Twenty bullets", so the title has the row\'s room; a full-size screen keeps the row (BS-8)', () => {
+  // The chip's rooms, as the browser lays them out: 153 px at 568x320, 189 at 640x360 and 300 on a desktop.
+  expect([pinRoom(568, true), pinRoom(640, true), pinRoom(1512, false)]).toEqual([153, 189, 300]);
+  // With the row, "★★★★★ Twenty bullets" was 6 px too wide at 568x320 and read "Twenty bull…".
+  expect(pinPx('★★★★★ ', 'Twenty', ' bullets')).toBeGreaterThan(pinRoom(568, true));
+  // The short screen hides the row and writes the number the HUD gives the chip (hud.test.ts), before the title.
+  expect(rule('.hud-pin-stars', true).display).toBe('none');
+  expect(rule('.hud-pin::before', true)).toMatchObject({ content: 'attr(data-count)', flex: 'none', 'white-space': 'pre' });
+  // Only there: at full size the row stays and no number is written.
+  expect(ruleHeads(css, '.hud-pin::before').filter((at) => enclosingBlock(css, depth, at) !== COMPACT)).toEqual([]);
+  expect(ruleHeads(css, '.hud-pin-stars').filter((at) => enclosingBlock(css, depth, at) !== COMPACT)).toEqual([]);
+  expect(pinPx('★★★★★ ', 'Twenty', ' bullets')).toBeLessThanOrEqual(pinRoom(1512, false));
+  // Whole at both phone sizes.
+  for (const w of [568, 640]) expect(pinPx('5★ ', 'Twenty', ' bullets'), `at ${w}`).toBeLessThanOrEqual(pinRoom(w, true));
+});
+
+test('the longest title beside a place keeps its first word, the marker and the distance on a phone, with room left for the start of the place\'s name (BS-8)', () => {
+  // Of the cards the pin can point from (those with a place in the base), the longest title, by the longest place.
+  const placed = MISSIONS.map((m) => missionCard(GRAPH.def(m.id))).filter((c) => c.at !== null).sort((a, b) => b.title.length - a.title.length);
+  expect([placed[0].stars, placed[0].title, placed[0].where]).toEqual([2, 'Lio: a driving lesson', 'The truck, by the workshop']);
+  expect(Math.max(...placed.map((c) => c.where.length))).toBe(placed[0].where.length);
+  // `2★ Lio: a driving lesson · ↗ The truck, by the workshop · 120 m` is 379 px: it fits no phone's chip.
+  const never = pinPx('2★ ', 'Lio:', ' · ↗ ', ' · 120 m'), all = never + pinPx(' a driving lesson', 'The truck, by the workshop');
+  for (const w of [568, 640]) {
+    const room = pinRoom(w, true);
+    expect(all).toBeGreaterThan(room);
+    // What is never cut fits, and what is left over goes to the place's name: at least three letters and the ellipsis.
+    expect(room - never, `at ${w}`).toBeGreaterThanOrEqual(30);
+    // The title's end gives way wholly before the place's name loses a letter, and here it has to.
+    expect(never + pinPx('The truck, by the workshop')).toBeGreaterThan(room);
+  }
 });
 
 test('touch: the mini map starts below Journal and Pause, from the size tokens, never literal sums', () => {

@@ -50,6 +50,20 @@
     gap: var(--s-1);
   }
 
+  /* The pin counts its stars here, a number and one star ("5★ Twenty bullets"), so the title has the row's room: the
+     stack is 173 px wide at 568x320, and "★★★★★ Twenty bullets" was 6 px too wide for it and lost its end. The row is
+     the line's own text and is put away; the number is the chip's ::before, from the count Hud writes on the chip, so
+     the line reads the same to whatever reads the page at every size. */
+  .hud-pin-stars {
+    display: none;
+  }
+
+  .hud-pin::before {
+    content: attr(data-count);
+    flex: none;
+    white-space: pre;
+  }
+
   .hud-bottom {
     bottom: calc(var(--s-3) + var(--safe-bottom));
     gap: var(--s-1);
