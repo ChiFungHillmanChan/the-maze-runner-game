@@ -66,6 +66,8 @@ export const STORY_PROPS = [
   'burrow', 'sleeper', 'heart', 'house', 'garden', 'sap',
   // Kit's chalked route up the north wall (ending 14's climb, spec 10.3).
   'route',
+  // Beta stage 05: a stack of logs on a cell, and the dev's sunset bench on a wall top.
+  'stack', 'bench',
 ] as const;
 export type StoryPropId = (typeof STORY_PROPS)[number];
 

@@ -1,5 +1,12 @@
 import { expect, test } from 'vitest';
-import { MISSED_REACH, holdOnWall, wallTarget, withoutClimb } from '../../src/game/climb';
+import { MISSED_REACH, SIT_EYE, TopWalk, eyeOver, holdOnWall, liftOf, wallTarget, withoutClimb } from '../../src/game/climb';
+import { CONFIG } from '../../src/config';
+import type { TimePoint } from '../../src/core/clock';
+import { edgeIsVertical } from '../../src/core/grid';
+import { shiftPoseAt } from '../../src/core/timeline';
+import { shiftWallCenter } from '../../src/core/wallBoxes';
+import { createWorld } from '../../src/core/world';
+import { FREE_RULES } from '../../src/story/beat';
 import type { Interaction, UseAnchor } from '../../src/game/interact';
 import { newPlayer } from '../../src/game/player';
 import type { StoryUseKind } from '../../src/story/beat';
@@ -37,4 +44,38 @@ test("no way onto the wall seated or armed: the route's start is taken out, and 
   expect(withoutClimb(rest)).toEqual(rest);
   const kinds = (a: readonly UseAnchor[]): Interaction['kind'][] => a.map((x) => x.target.kind);
   expect(kinds(withoutClimb([story('climbWall')]))).toEqual([]);
+});
+
+test('beta stage 05: the lift is the perch\'s or the top\'s; a sitter\'s eye is low; on a top Use is the top\'s own', () => {
+  expect(liftOf(FREE_RULES)).toBe(0);
+  expect(liftOf({ ...FREE_RULES, perch: { x: 0, z: 0, y: 5 } })).toBe(5);
+  const top = { y: 32, sit: true, raised: true, pads: [] };
+  expect(liftOf({ ...FREE_RULES, top })).toBe(32);
+  expect(eyeOver({ ...FREE_RULES, top }, CONFIG.PLAYER.eye)).toBe(SIT_EYE);
+  expect(eyeOver({ ...FREE_RULES, top: { ...top, sit: false } }, CONFIG.PLAYER.eye)).toBe(CONFIG.PLAYER.eye);
+  expect(wallTarget([talk, story('topSit')])).toMatchObject({ use: 'topSit' });
+  expect(wallTarget([talk, story('topStand')])).toMatchObject({ use: 'topStand' });
+});
+
+test('beta stage 05: the walk on the tops keeps you on the strip, and a sliding shift wall carries you', () => {
+  const world = createWorld(77), t0 = CONFIG.WAVE_TIMES[0];
+  // A shift wall the first wave of night 1 moves: it slides over SHIFT_DURATION from t0.
+  const k = 1, sw = world.shiftWalls.find((w) => world.states[k][w.id] !== world.states[k - 1][w.id])!;
+  expect(sw).toBeDefined();
+  const at = (t: number): TimePoint => ({ day: 1, phase: 'night', t });
+  const top = { y: CONFIG.WALL_H, sit: false, raised: false, pads: [] };
+  const from = shiftWallCenter(sw, shiftPoseAt(world, at(t0 + 1))[sw.id]);
+  const p = { x: from.x, z: from.z }, walk = new TopWalk();
+  walk.step(p, top, world, at(t0 + 1));
+  expect([p.x, p.z]).toEqual([from.x, from.z]);
+  walk.step(p, top, world, at(t0 + 4));
+  const to = shiftWallCenter(sw, shiftPoseAt(world, at(t0 + 4))[sw.id]);
+  expect(Math.hypot(to.x - from.x, to.z - from.z)).toBeGreaterThan(0.1);
+  expect(p.x).toBeCloseTo(to.x, 6);
+  expect(p.z).toBeCloseTo(to.z, 6);
+  // A step off the strip's side is put back on it.
+  p.x += edgeIsVertical(sw.edges[0]) ? 1 : 0;
+  p.z += edgeIsVertical(sw.edges[0]) ? 0 : 1;
+  walk.step(p, top, world, at(t0 + 4));
+  expect(Math.hypot(p.x - to.x, p.z - to.z)).toBeCloseTo(CONFIG.WALL_T / 2, 6);
 });

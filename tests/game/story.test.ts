@@ -1,3 +1,4 @@
+import { newDev } from '../../src/story/devlog';
 import * as THREE from 'three';
 import { afterEach, expect, test, vi } from 'vitest';
 import { CONFIG } from '../../src/config';
@@ -1571,4 +1572,19 @@ test("the twenty-first (stage 4, Task 8): a beat's husk21 prop stands Sol's Husk
   r.step();
   r.system.draw();
   expect(r.night.stand).toHaveBeenCalledTimes(calls);
+});
+
+test("beta stage 05: the beats read the dev's memory, and the climb's log and OUT OF BOUNDS cues reach the game", () => {
+  const r = rig({ beats: [] });
+  const dev = newDev();
+  expect(buildCtx(r.parts, r.story, 0).dev).toBeUndefined();
+  r.parts.dev = () => dev;
+  expect(buildCtx(r.parts, r.story, 0).dev).toBe(dev);
+  const logged: unknown[][] = [];
+  let oob = 0;
+  const parts = { log: (...a: unknown[]) => void logged.push(a), oob: () => void oob++ } as unknown as StoryParts;
+  runCue(parts, { kind: 'log', log: 'stack', place: '9', n: 3 });
+  runCue(parts, { kind: 'oob' });
+  expect([logged, oob]).toEqual([[['stack', undefined, '9', 3]], 1]);
+  expect(() => runCue({} as unknown as StoryParts, { kind: 'oob' })).not.toThrow();
 });

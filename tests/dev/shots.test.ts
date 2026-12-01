@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { newStory } from '../../src/story/state';
 import { describe, expect, test, vi } from 'vitest';
 import { drillRequested } from '../../src/dev/drill';
 import { pageBody, source } from './mainPages';
@@ -1940,8 +1941,8 @@ describe("the redesign's sights: the new things in the world, each from its own 
     expect(ROUTE_HELD['route-up']).toBeLessThan(TOP - 2); // with marks still over it
     expect(REACH_FRAMES / 60).toBeGreaterThan(ROUTE.reach * 3); // a reach's time at 60 frames a second, three times over
     // The beat itself, stepped as the game steps it: the player held on the perch its rules gave at the last step.
-    const rig = (phase: 'day' | 'dusk' = 'day') => {
-      const people = livePeople(newPeople());
+    const rig = (talking: StoryCtx['talking'] = null) => {
+      const people = livePeople(newPeople()), story = newStory();
       setFlag(people, mission('memkit'), 1);
       setFlag(people, F.kitChalk, 1);
       const beat = climbBeat();
@@ -1949,7 +1950,7 @@ describe("the redesign's sights: the new things in the world, each from its own 
       let queued: StoryInput[] = [], rules: Partial<StoryRules> = {}, steps = 0;
       const said: StoryCue[] = [];
       const ctx = (): StoryCtx => ({
-        tp: { day: 2, phase, t: 300 }, dt: 1 / 30, people, talking: null,
+        tp: { day: 2, phase: 'day', t: 300 }, dt: 1 / 30, people, talking, story,
         player: { ...player, coarse: false, cell: 0, crouched: false, sprinting: false, hidden: false, inBase: true },
       }) as unknown as StoryCtx;
       const game: RouteGame = {
@@ -1983,8 +1984,8 @@ describe("the redesign's sights: the new things in the world, each from its own 
       await climbOff(r.game, r.step); // on the ground already: nothing to do
       expect(r.perch()).toBeNull();
     }
-    // A route that does not open (dusk) throws, and is not waited on for ever.
-    const shut = rig('dusk');
+    // A route that does not open (in a talk: beta stage 05 opens it at every hour) throws, and is not waited on for ever.
+    const shut = rig('kit');
     await expect(climbTo(shut.game, 0, shut.step)).rejects.toThrow("Kit's route was not started");
     expect(shut.steps()).toBeLessThanOrEqual(REACH_FRAMES + 2);
   });

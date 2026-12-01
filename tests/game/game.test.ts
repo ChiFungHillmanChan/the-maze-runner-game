@@ -46,8 +46,8 @@ import { BARRED, CLOSING_OUT, JAMMED } from '../../src/game/truck';
 import { BELOW_LIGHT } from '../../src/game/below';
 import { afterMovie } from '../../src/game/endingMovies';
 import { CLIMB_UP, GO_DOWN_ROOTS, OIL_OUT, SHOOT_HEART, burrowBeat } from '../../src/story/beats/burrow';
-import { CLIMB, CLIMB_DOWN, GRIP, KIT_CHALK, KIT_SLIP, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
-import { FOOT, ROUTE, TOP, kitWatch, lookAt, perchOf } from '../../src/story/climbRoute';
+import { CLIMB, CLIMB_DOWN, GRIP, KIT_SLIP, REACH_FOR, climbBeat } from '../../src/story/beats/climb';
+import { FOOT, ROUTE, TOP, kitRoute, kitWatch, lookAt, perchOf } from '../../src/story/climbRoute';
 import { OIL_SECONDS, burrowStart, heartSpot, isBelow, mouthAt, upSpot } from '../../src/story/burrow';
 import { GARDEN_SPOT, newDeep } from '../../src/story/deep';
 import { climbSite } from '../../src/story/deepSites';
@@ -4425,7 +4425,7 @@ describe("the climb (A1, spec 10.3: 'The climb itself is a short playable route 
     return { r, g, b: r.ui.blackout, eyes, press, meter, look, up, eye: () => eyes[eyes.length - 1] };
   };
 
-  test('from the foot to the rim: Use at her chalk is the first reach, the eye rises mark by mark with the player held on the wall, and the reach to the rim is no ending (the old ending 14 retired)', () => {
+  test('from the foot to the top: Use at her chalk is the first reach, the eye rises mark by mark with the player held on the wall, and the rim puts you on the wall\'s top (beta stage 05), no ending', () => {
     const { r, g, b, eyes, press, meter, look, up, eye } = climbRig();
     const play = vi.spyOn(g.cutscene, 'play').mockImplementation(() => {});
     const day = hudDay(g.clock.timePoint()), written = r.writes();
@@ -4433,7 +4433,7 @@ describe("the climb (A1, spec 10.3: 'The climb itself is a short playable route 
     expect([eye(), meter()]).toEqual([WALKING, null]);
     press();
     expect(r.endings).toEqual([]); // the first reach, and no ending
-    expect(r.ui.toasts).toEqual([KIT_CHALK]);
+    expect(r.ui.toasts).toEqual([]); // Kit says her line now (beta stage 05): no toast
     // On the wall: held on the route's line whatever the stick does, upright, and the eye lifting through the reach.
     const from = eyes.length;
     for (let i = 0; i < 12; i++) {
@@ -4462,13 +4462,24 @@ describe("the climb (A1, spec 10.3: 'The climb itself is a short playable route 
     expect([r.endings, play.mock.calls, b.active]).toEqual([[], [], false]);
     up(TOP - 1, TOP);
     for (let i = 0; i < 12; i++) r.tick(100);
-    // The rim is no ending now (beta stage 01): you rest there, held, with nothing played.
+    // The rim is no ending (beta stage 01): it puts you on the wall's top (beta stage 05), with nothing played.
     expect([r.endings, play.mock.calls, b.active, g.storySystem.movies.pending]).toEqual([[], [], false, null]);
-    expect(g.storySystem.rules()).toMatchObject({ perch: perchOf(TOP) });
-    // The eye never topped the wall (the live maze is never looked down on), and nothing was saved or lost on it.
-    expect(Math.max(...eyes)).toBeCloseTo(CONFIG.WALL_H - ROUTE.eyeUnder, 6);
-    expect(Math.max(...eyes)).toBeLessThan(CONFIG.WALL_H);
-    expect([r.writes(), r.deaths, day]).toEqual([written, [], day]);
+    expect(g.storySystem.rules().perch).toBeUndefined();
+    expect(g.storySystem.rules().top).toMatchObject({ y: CONFIG.WALL_H, sit: false });
+    expect(eye()).toBeCloseTo(WALKING + CONFIG.WALL_H, 6);
+    // On the top you walk the strip, 0.6 m wide: a walk off its side is put back on it, and no Husk reaches you.
+    const line = kitRoute().base.z - CONFIG.WALL_T / 2;
+    expect(g.player.z).toBeCloseTo(line, 6);
+    Object.assign(g.player, { yaw: 0, pitch: 0 });
+    for (let i = 0; i < 20; i++) {
+      r.input.next = { forward: 1 };
+      r.tick(100);
+    }
+    expect(Math.abs(g.player.z - line)).toBeLessThanOrEqual(CONFIG.WALL_T / 2 + 1e-9);
+    expect(eye()).toBeCloseTo(WALKING + CONFIG.WALL_H, 6);
+    expect(g.night.up).toBe(true);
+    expect([r.deaths, day]).toEqual([[], day]);
+    void written;
   });
 
   test('NG-1: after a reach the look is where it was, and nothing is offered; a Use there, on the wrong mark, is heard by the story, which keeps your place and takes two seconds of grip; the mark to reach for is the lit one', () => {
@@ -4562,7 +4573,7 @@ describe("the climb (A1, spec 10.3: 'The climb itself is a short playable route 
   });
 
   test('NG-3: a fall, and dusk, are under the black from their first frame: the drop to the ground is never on show, and you land at the foot looking level', () => {
-    for (const how of ['fall', 'dusk'] as const) {
+    for (const how of ['fall'] as const) { // dusk no longer brings you down (beta stage 05)
       const veil = { level: 0, set(v: number): void { this.level = v; }, caption(): void {} };
       fakes.black.make = () => new RealBlackout(veil);
       const { r, g, press, up, eye } = climbRig();
@@ -4580,7 +4591,6 @@ describe("the climb (A1, spec 10.3: 'The climb itself is a short playable route 
       expect([eye(), b.active], how).toEqual([WALKING + perchOf(2).y, false]);
       expect(g.player.pitch, how).toBeGreaterThan(0.5); // the look is up the wall
       shown.length = 0;
-      if (how === 'dusk') g.clock.jumpTo({ day: 3, phase: 'dusk', t: 1 });
       for (let i = 0; i < 260 && !b.active; i++) r.tick(100); // hanging until the arms give, or the one step dusk takes
       expect(b.active, how).toBe(true);
       // The frame the fall is in: the eye is on the ground already, and it is drawn under a veil that is fully black.
@@ -4597,7 +4607,7 @@ describe("the climb (A1, spec 10.3: 'The climb itself is a short playable route 
     }
   });
 
-  test('dusk on the wall puts you at the foot, and from the truck\'s seat there is no way onto it', () => {
+  test('dusk on the wall is nothing to the climb (beta stage 05: the ladder\'s 03:00 needs the night), and from the truck\'s seat there is no way onto it', () => {
     const { r, g, b, press, up } = climbRig();
     // Seated at the foot: the route's start is not hers to offer.
     expect(r.ui.use).toMatchObject({ use: 'climbWall' });
@@ -4613,10 +4623,8 @@ describe("the climb (A1, spec 10.3: 'The climb itself is a short playable route 
     up(0, 1);
     g.clock.jumpTo({ day: 3, phase: 'dusk', t: 1 });
     r.tick(100);
-    expect([b.active, g.player.x, g.player.z, g.storySystem.rules().perch]).toEqual([true, site.x, site.z, undefined]);
-    b.finish();
-    r.tick(100);
-    expect([r.ui.use, r.endings, r.deaths]).toEqual([null, [], []]); // no route at dusk
+    expect([b.active, g.player.x, g.player.z, g.storySystem.rules().perch !== undefined]).toEqual([false, site.x, site.z, true]); // still on the wall
+    expect([r.endings, r.deaths]).toEqual([[], []]);
   });
 });
 

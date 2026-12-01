@@ -64,7 +64,9 @@ import { BaseLife } from './baseLife';
 import { lightPoint, stepBoxes } from './below';
 import { BreakSystem } from './breaks';
 import { ARM, ChaseRig, bendYaw, copyCam, lookNear, lookNearChase, pivotHeight, wideFov, type ChaseCam } from './chase';
-import { MISSED_REACH, holdOnWall, wallTarget, withoutClimb } from './climb';
+import { benchHandler } from '../story/sunset';
+import { CLIMB_UI } from '../story/script/s18';
+import { MISSED_REACH, TopWalk, UP_SAFE, eyeOver, holdOnWall, liftOf, wallTarget, withoutClimb } from './climb';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
@@ -163,6 +165,8 @@ export const MUSIC_ARM_AFTER = 3;
 const ENDING_LIGHT: TimePoint = { day: 1, phase: 'day', t: 0 };
 /** A hidden player is locked in place and skips collision: no wall slides through a hide spot. */
 const NO_BOXES: BoxSource = () => [];
+/** No wall box: the chase's arm up on a top (beta stage 05). */
+const NO_WALL_BOXES: readonly WallBox[] = Object.freeze([]);
 /** Real seconds to black for the story's `cut` (stage 6): a person shot at the exit is gone when it lifts (spec 10.6). */
 const CUT_FADE = 0.12;
 /**
@@ -345,6 +349,8 @@ export class Game {
    * and the ease into one filmed as written (R29).
    */
   readonly rig = new ChaseRig(VIEW_FOV);
+  /** Beta stage 05: the walk on the wall tops while the story holds you up there. */
+  private readonly topWalk = new TopWalk();
   /**
    * The player's own figure (render/playerFigure), in the body picked: in the scene from the build, untransformed at the
    * world's origin, and shown only while third person draws with the camera out of the head (ChaseRig.bodyShown).
@@ -599,6 +605,7 @@ export class Game {
         journal: () => this.ui.journal, touch: () => this.control.touch, graphics: opts.graphics, doc: canvas.ownerDocument,
       }, { dev: save.dev, start, continued: opts.save != null && opts.reload == null });
       this.systems.push(this.betaLog);
+      this.betaLog.registry.set('P19', benchHandler); // beta stage 05: the sunset bench
       this.night.onHurt = (id, how) => this.betaLog.hurt(id, how);
       this.peopleSystem = new PeopleSystem({
         seed: this.seed, scene: this.view.scene, camera: this.view.camera, characters: opts.characters, compile: () => this.compileAll(),
@@ -688,6 +695,13 @@ export class Game {
         },
         // Stage 7: the box's keypad.
         keypad: this.keypad,
+        // Beta stage 05: the dev's memory for the climb ladder and the sunset, its log, and a fall's OUT OF BOUNDS.
+        dev: () => this.betaLog.dev,
+        log: (kind, subject, place, n) => this.betaLog.logEvent(kind, subject, place, n),
+        oob: () => {
+          this.cutscene.unsay();
+          void this.ui.blackout.start(0, () => {}, CLIMB_UI.oob);
+        },
       }, this.story);
       this.systems.push(this.storySystem);
       // The glow (spec 7.2), each drawn frame: the green bodies, the roots, the HUD's line, the map marks and its sound.
@@ -1037,9 +1051,10 @@ export class Game {
     // Nobody walks or sits in the truck there: only the look turns, Use is the route's own (game/climb), and draw
     // lifts the eye by the perch's height.
     const perch = rules.perch ?? null;
+    const top = rules.top ?? null; // beta stage 05: on a wall top you walk the tops (game/climb TopWalk)
     // Nor with the stolen gun out (NG-7), from the moment it is taken to its line's ending, whatever the phase's rules:
     // the silence before the last bullet holds neither the gun up nor the gates, and nothing is offered in it.
-    const noTruck = rules.armed || rules.gatesHeld || below || perch !== null || this.peopleSystem.gunOut();
+    const noTruck = rules.armed || rules.gatesHeld || below || perch !== null || top !== null || this.peopleSystem.gunOut();
     if (noTruck) this.truck.endDrive();
     // Seated, nobody walks: the stick is hers (the move call below zeroes the walk and keeps the look).
     const free = this.ui.overlayKeys(input) && !hidden && !this.truck.seated && perch === null;
@@ -1056,13 +1071,16 @@ export class Game {
       this.walking = false;
     } else {
       const move = orbiting ? ORBIT_STILL : free ? input : { ...input, forward: 0, strafe: 0, sprint: false, crouch: false };
-      stepPlayer(this.player, move, hidden ? NO_BOXES : boxes, dt, look);
+      stepPlayer(this.player, move, hidden || top ? NO_BOXES : boxes, dt, look);
       this.walking = move.forward !== 0 || move.strafe !== 0;
       this.walkYaw = this.player.yaw + Math.atan2(move.strafe, move.forward);
       this.ui.gun.show(null);
     }
     this.rig.look(orbiting, input.lookDX * look, -input.lookDY * look, this.player.pitch);
     if (perch) holdOnWall(this.player, perch);
+    if (top) this.topWalk.step(this.player, top, this.world, tp);
+    else this.topWalk.reset();
+    night.up = liftOf(rules) > UP_SAFE;
     night.holdView(this.player);
     // Under the opening's black (a New Game's Found due, not yet started) no panel opens and nothing is offered: the
     // journal, the pen, a page, the exit panel, the board or a talk would hold Found, unseen under the black (R17).
@@ -1079,7 +1097,7 @@ export class Game {
     const anchors = this.systems.flatMap((s) => (noTruck && s === this.truck ? [] : s.anchors?.(tp) ?? [])); // stage 9: no truck with the gun up (stage 10: or below; GM-9: or the gates held)
     // On the wall nothing but the route's own offer; and no way onto it from the seat or with the gun up.
     const target = hidden || busy || covered ? null
-      : perch ? wallTarget(anchors)
+      : perch || top ? wallTarget(anchors)
       : findInteraction(this.player, this.world, this.run, tp, rules.armed || this.truck.seated ? withoutClimb(anchors) : anchors, rules);
     // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
     const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, passed), input, player: this.player, target };
@@ -1656,7 +1674,7 @@ export class Game {
       this.view.followShadow(p.x, p.z);
     } else {
       // On Kit's route (ending 14) the eye is the perch's height up the wall.
-      this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye + (this.storySystem.rules().perch?.y ?? 0));
+      this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, eyeOver(this.storySystem.rules(), this.eye) + liftOf(this.storySystem.rules()));
       this.view.followShadow(p.x, p.z);
     }
     // The yard's grass stands round you while the chase camera draws (and while a scene filmed as written eases out of
@@ -1679,7 +1697,7 @@ export class Game {
     } else {
       // At a duty's work, in a frame the chase draws, it does the work where it stands (placeChase's workShown).
       const work = third && chase ? this.workShown : null;
-      this.you.update(p.x, 0, p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt, work, this.duties.workTime);
+      this.you.update(p.x, liftOf(this.storySystem.rules()), p.z, this.rig.bodyYaw, p.crouched, third && this.rig.bodyShown && this.bodyIn, realDt, work, this.duties.workTime);
     }
     // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour
     // in the Yard, the corridor's in the maze, in a scene the same dimmed with the lights. Read once the camera is placed,
@@ -1748,7 +1766,9 @@ export class Game {
       rig.face(true, to, p.yaw, dt);
     }
     this.talkFramed = talk !== null;
-    return talk ? rig.talk(p, this.eye, talk.x, talk.z, boxes) : rig.follow(p, this.eye, boxes, realDt);
+    // Up on a top (beta stage 05) the chase is lifted with you, and no wall down there cuts its arm.
+    const rules = this.storySystem.rules(), lift = liftOf(rules);
+    return talk ? rig.talk(p, this.eye, talk.x, talk.z, boxes) : rig.follow(p, eyeOver(rules, this.eye), lift > 0 ? NO_WALL_BOXES : boxes, realDt, lift);
   }
 
   /**

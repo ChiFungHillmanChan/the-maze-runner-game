@@ -1,5 +1,6 @@
 import type { TimePoint } from '../core/clock';
 import type { DevSave, LogEntry } from './devlog';
+import { patchLine, type PatchHandler } from './patches';
 
 // The sunset (beta spec §9.4, Sunset §12): at dusk, still for 30 real seconds facing west, at one spot. On a wall top
 // that is the Sunset route: the same high spot seven dusks in a row (days 1 to 7), with no walking on the tops that day
@@ -80,4 +81,25 @@ export function sunsetRun(dev: Pick<DevSave, 'log' | 'pass'>, day: number, spot:
     n++;
   }
   return n;
+}
+
+/**
+ * P19's handler (§4.2: "Sat on a wall top at sunset, no walking: nothing; day 3 on, a bench appears there"): at the
+ * first build after a sunset on a top whose run has reached SUNSET.bench, the one line `patch.bench`, changing
+ * `bench:<spot>`; never again this pass. Registered on the dev log's registry (game/betaLog) by Game.
+ */
+export const benchHandler: PatchHandler = (ctx) => {
+  if (ctx.notes.some((n) => n.lines.some((l) => l.rule === 'P19'))) return [];
+  const e = ctx.span.filter((k) => k.kind === 'sunset' && k.place === 'top' && k.subject !== undefined).pop();
+  if (!e || sunsetRun(ctx.dev, e.day, e.subject!) < SUNSET.bench) return [];
+  return [patchLine('patch.bench', {}, { rule: 'P19', changed: [`bench:${e.subject}`] })];
+};
+
+/** Where the bench went: the spot of this pass's last sunset on a top whose run reached SUNSET.bench, or null. */
+export function benchSpot(dev: Pick<DevSave, 'log' | 'pass'>): { x: number; z: number } | null {
+  for (let i = dev.log.length - 1; i >= 0; i--) {
+    const e = dev.log[i];
+    if (e.p === dev.pass && e.kind === 'sunset' && e.place === 'top' && e.subject && sunsetRun(dev, e.day, e.subject) >= SUNSET.bench) return spotXZ(e.subject);
+  }
+  return null;
 }
