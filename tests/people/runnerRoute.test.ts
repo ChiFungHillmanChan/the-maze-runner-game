@@ -9,6 +9,7 @@ import { npcDef } from '../../src/people/cast';
 import { placeSpot } from '../../src/people/places';
 import { mazePoseAt, runnerRoute, type MazeRoute } from '../../src/people/runnerRoute';
 import { GATE_ZONE, NPC_RUNNERS, type RunnerId } from '../../src/people/runnerTypes';
+import { TASK_SECONDS } from '../../src/people/work';
 
 // The NPC runners' routes through their zones (C4): out of a gate, past the zone's landmarks nearest-first, and home.
 
@@ -142,6 +143,28 @@ describe("the runners' routes (C4)", () => {
     }
     // A route with time to spare really stops, a stop at a time.
     expect(held).toBeGreaterThan(0);
+  });
+
+  test('at every landmark they reach a runner has time to stand and look round once, running faster or reaching one fewer to make it', () => {
+    const ease = CONFIG.PEOPLE.ease;
+    let checked = 0;
+    for (const c of CASES.filter((q) => q.route.landmarks > 0)) {
+      const { route } = c, hold = route.stops[0].hold;
+      // The stand itself: the stop less the slowing into it and the getting away (half the change of speed each).
+      const stand = hold - route.speed / ease;
+      // And they are home in time, the run and the stops together.
+      expect(route.length / route.speed + route.stops.length * hold, where(c)).toBeLessThanOrEqual(OUT_FOR + 1e-6);
+      if (route.landmarks === 1 && stand < TASK_SECONDS.scan - 1e-6) {
+        // The one landmark a run reaches is kept though it leaves no time to stand there: then they are flat out.
+        expect(route.speed, where(c)).toBeCloseTo(maxSpeed, 9);
+        continue;
+      }
+      expect(stand, where(c)).toBeGreaterThanOrEqual(TASK_SECONDS.scan - 1e-6);
+      expect(mazePoseAt(route, leave + route.stops[0].arrive + hold / 2), where(c)).toMatchObject({ moving: false, speed: 0 });
+      checked++;
+    }
+    // Most routes that reach a landmark check it.
+    expect(checked).toBeGreaterThan(CASES.filter((q) => q.route.landmarks > 0).length * 0.8);
   });
 
   test('a zone too far for one run drops landmarks until the route fits', () => {
