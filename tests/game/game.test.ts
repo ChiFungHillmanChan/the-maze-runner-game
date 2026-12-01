@@ -78,6 +78,17 @@ import { SIDE_UNIT, anchorOf, cellCenter, worldToCell } from '../../src/core/gri
 import { BASE_PROPS, BEDROLL_ANCHOR, toWorld } from '../../src/core/baseLayout';
 import type { ExitProp } from '../../src/render/props';
 import { skyAt } from '../../src/render/sky';
+import { ROOM_WAKE } from '../../src/core/baseLayout';
+import { tpAt } from '../../src/core/hours';
+import { ROSTER_START, rosterOf } from '../../src/people/roster';
+import { strikeFlag } from '../../src/story/castLines';
+import { deleteName } from '../../src/story/deleteTool';
+import { appendEntry } from '../../src/story/devlog';
+import { B_ENDINGS } from '../../src/story/endingSites';
+import { NIGHT_SEVEN } from '../../src/story/lastNights';
+import { NIGHT_SIX, n6Flag } from '../../src/story/nightSix';
+import { NIGHT_TALK } from '../../src/story/script/s7night';
+import { worldSpots } from '../../src/story/worldSpots';
 import { WallDust } from '../../src/render/maze';
 import { endingCardView } from '../../src/ui/endingView';
 import { Blackout as RealBlackout } from '../../src/ui/overlays';
@@ -453,7 +464,46 @@ const fakes = vi.hoisted(() => {
   const sound = { last: null as { silentSteps: boolean; hidden: boolean } | null, updates: 0, stops: 0 };
   /** The dev's voice's line over the opening's black, as its caption shows it (null: none up). */
   const voice = { system: null as string | null };
-  return { Ui, Input, Control, Overlay, Names, Pad, freed, story, kits, sound, black, voice };
+  /**
+   * Beta stage 12's panels (they build their own DOM): Co-Developer's editor and night 7's talk, each the last one made,
+   * with what it was opened with and the callbacks a test answers through.
+   */
+  class Editor {
+    static last: Editor | null = null;
+    isOpen = false;
+    state: unknown = null;
+    done: () => void = () => {};
+    stand: () => void = () => {};
+    constructor() {
+      Editor.last = this;
+    }
+    open(state: unknown, done: () => void, stand: () => void): void {
+      Object.assign(this, { isOpen: true, state, done, stand });
+    }
+    close(): void {
+      this.isOpen = false;
+    }
+    step(): void {}
+    dispose(): void {}
+  }
+  class Talk {
+    static last: Talk | null = null;
+    isOpen = false;
+    shown: { id: string } | null = null;
+    reply: (i: number) => void = () => {};
+    shut: () => void = () => {};
+    constructor() {
+      Talk.last = this;
+    }
+    open(shown: { id: string }, reply: (i: number) => void, shut: () => void): void {
+      Object.assign(this, { isOpen: true, shown, reply, shut });
+    }
+    close(): void {
+      this.isOpen = false;
+    }
+    dispose(): void {}
+  }
+  return { Ui, Input, Control, Overlay, Names, Pad, freed, story, kits, sound, black, voice, Editor, Talk };
 });
 
 /**
@@ -490,6 +540,8 @@ vi.mock('../../src/ui/devCaption', () => ({
     dispose(): void {}
   },
 }));
+vi.mock('../../src/ui/editorNight', () => ({ EditorPanel: fakes.Editor }));
+vi.mock('../../src/ui/nightTalk', () => ({ NightTalkPanel: fakes.Talk }));
 vi.mock('../../src/ui/patchSlip', () => ({ PatchSlip: class { show(): void {} step(): void {} dispose(): void {} } }));
 
 vi.mock('../../src/game/gameUi', async (orig) => ({ ...(await orig<object>()), GameUi: fakes.Ui }));
@@ -696,6 +748,8 @@ afterEach(() => {
   fakes.black.make = null;
   fakes.Names.last = null;
   fakes.Pad.last = null;
+  fakes.Editor.last = null;
+  fakes.Talk.last = null;
   fakes.kits.made.splice(0);
   fakes.kits.finish = false;
   fakes.kits.throwOnDispose = false;
@@ -934,8 +988,8 @@ describe('Game.dispose', () => {
         throw new Error('broken dispose');
       },
     };
-    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck
-    expect(own).toHaveLength(20);
+    const own = g.systems.map((s) => vi.spyOn(s, 'dispose')); // the dev log, the Husks, the people, the duties, base life, the runner test, the cutscenes, the dev's voice, the world's edits (beta stage 08), the grey zone (beta stage 09), your room (beta stage 13), the lift (beta stage 07), the story, the cast, the delete tool and the load window (beta stage 10), the climb's looks (beta stage 05), the glow, the breaks and the truck, and the last nights (beta stage 12)
+    expect(own).toHaveLength(21);
     g.systems.push(a.sys, broken, b.sys);
     expect(() => g.dispose()).toThrow('broken dispose'); // the first throw still surfaces, once all is freed
     expect(fakes.freed).toEqual(['input', 'control', 'b', 'broken', 'a', 'ui']);
@@ -6314,5 +6368,179 @@ describe('beta stage 09: out in the grey zone', () => {
     r.tick(100);
     expect(g.view.scene.getObjectByName('grey')!.visible).toBe(false);
     expect(showSky).toHaveBeenLastCalledWith(true);
+  });
+});
+
+describe('beta stage 12: each Stay and Dev ending, from its trigger to its card', () => {
+  /** A run where every ending is new (its scene is asked for), the scenes kept and not played: a test ends each by hand. */
+  const endRig = (over: Parameters<typeof rig>[0] = {}) => {
+    const r = rig({ book: {}, ...over }), g = r.game;
+    const play = vi.spyOn(g.cutscene, 'play').mockImplementation(() => {});
+    const start = vi.spyOn(r.ui.blackout, 'start');
+    const said = vi.spyOn(g.voice, 'sayCue');
+    r.tick(0);
+    r.tick();
+    return { r, g, play, start, said };
+  };
+  type EndRig = ReturnType<typeof endRig>;
+  /** `n` steps of 0.1 s, or until an ending is reached. */
+  const until = (c: EndRig, n: number): void => {
+    for (let i = 0; i < n && c.r.endings.length === 0; i++) c.r.tick(100);
+  };
+  /** The player put at `from` facing `at`, and E pressed there: the use offered just before. */
+  const useAt = (c: EndRig, at: { x: number; z: number }, from = at): Interaction | null => {
+    const dx = at.x - from.x, dz = at.z - from.z;
+    Object.assign(c.g.player, { x: from.x, z: from.z, yaw: dx === 0 && dz === 0 ? c.g.player.yaw : Math.atan2(dx, -dz) });
+    c.r.tick();
+    const offered = c.r.ui.use as Interaction | null;
+    c.r.input.next = { interact: true };
+    c.r.tick();
+    return offered;
+  };
+  /**
+   * `id` reached, once: its scene asked for at its site (story/endingSites: the exit's places, your room, the hatch, the
+   * gone), and after it the card (its name on the black); under the black the next run is told which ending it follows,
+   * which its first line answers (S6.1 and S6.2: tests/story/endingsBScript).
+   */
+  const toCard = (c: EndRig, id: BookId): SceneSite => {
+    expect(c.r.endings.map((e) => e.id)).toEqual([id]);
+    const asked = c.play.mock.calls.map(([q]) => q as { id: string; site?: SceneSite });
+    const scene = asked.find((q) => q.id === `end.${id}`);
+    expect(scene, `end.${id} among ${asked.map((q) => q.id)}`).toBeDefined();
+    const site = scene!.site!;
+    expect(site.exit).toBeDefined();
+    if ((B_ENDINGS as readonly string[]).includes(id)) expect([site.site, site.cage?.x, Array.isArray(site.gone)]).toEqual([{ x: ROOM_WAKE.x, z: ROOM_WAKE.z, yaw: ROOM_WAKE.yaw }, expect.any(Number), true]);
+    c.g.cutscene.onDone!(`end.${id}`, false, []);
+    expect(c.start.mock.calls.at(-1)![2]).toBe(endingTitle(id));
+    c.r.ui.blackout.finish();
+    expect(c.r.deathEndings.at(-1)).toEqual({ id, first: true });
+    return site;
+  };
+  /** A step back into the exit cell from the `// TODO` wall, facing it. */
+  const atTodo = (c: EndRig): Interaction | null => {
+    const todo = worldSpots(c.g.world).todo, mid = cellCenter(todo.cell), d = Math.hypot(mid.x - todo.at.x, mid.z - todo.at.z);
+    return useAt(c, todo.at, { x: todo.at.x + ((mid.x - todo.at.x) / d) * 0.8, z: todo.at.z + ((mid.z - todo.at.z) / d) * 0.8 });
+  };
+  const builtOn = (g: Game, day: number, build: number): boolean => g.betaLog.dev.notes.some((n) => n.day === day && n.build === build);
+  const lastNight = (choice?: 'all' | 'coop' | 'white'): SaveData => {
+    const save = { ...startSave(5), cycle: NIGHT_SEVEN - 1 };
+    if (choice) setFlag(save.people, n6Flag(choice), NIGHT_SIX);
+    return save;
+  };
+
+  test("Release: night 7's 21:00 has the _cut/ bar across the sky and EMPTIED on the notes; Walk out at the // TODO cell", () => {
+    const c = endRig({ save: lastNight() }), g = c.g;
+    g.clock.jumpTo(tpAt(NIGHT_SEVEN, '21:00'));
+    c.r.tick();
+    expect(g.lastNights.screenState('cutbar')).toBe('on');
+    expect(g.betaLog.dev.notes.find((n) => n.day === NIGHT_SEVEN && n.build === 1)!.lines[0]!.text).toMatch(/^EMPTIED {2}_cut\/ \(\d+ items\)$/);
+    expect(atTodo(c)).toMatchObject({ kind: 'story', use: 'shipOut' });
+    toCard(c, 'ship');
+  });
+
+  test("Everyone: no builds on night 7, the talk typed and answered on the board, and its dawn ahead of the deadline's Release", () => {
+    fakes.story.make = fakes.story.real; // the run's own beats: the deadline would cue Release at the hold
+    const c = endRig({ save: lastNight('all') }), g = c.g;
+    g.clock.jumpTo(tpAt(NIGHT_SEVEN, '21:00'));
+    c.r.tick();
+    expect(c.said.mock.calls.map(([id]) => id)).toContain('n7.talk.why');
+    const board = BASE_PROPS.find((p) => p.kind === 'board')!;
+    expect(useAt(c, toWorld(board, 0, board.d / 2), toWorld(board, 0, board.d / 2 + 1))).toEqual({ kind: 'board' });
+    expect([fakes.Talk.last!.isOpen, fakes.Talk.last!.shown, c.r.ui.board.isOpen, g.lastNights.holding()]).toEqual([true, NIGHT_TALK[0], false, true]);
+    fakes.Talk.last!.isOpen = false;
+    fakes.Talk.last!.reply(1);
+    expect(c.said.mock.calls.at(-1)!.slice(0, 2)).toEqual(['n7.talk.why.1', NIGHT_TALK[0]!.answers[1]]);
+    g.clock.jumpTo(night(NIGHT_SEVEN, CONFIG.FINAL.holdAt - 0.02));
+    until(c, 20);
+    expect([1, 2, 3].map((b) => builtOn(g, NIGHT_SEVEN, b))).toEqual([false, false, false]);
+    expect(toCard(c, 'all').crowd!.length).toBeGreaterThanOrEqual(10);
+  });
+
+  test('Co-Developer: the desk in your room opens the editor and holds the night; Done is the ending', () => {
+    const c = endRig({ save: lastNight('coop') }), g = c.g;
+    g.clock.jumpTo(tpAt(NIGHT_SEVEN, '22:00'));
+    c.r.tick();
+    expect(useAt(c, ROOM_WAKE)).toMatchObject({ kind: 'story', use: 'editorSit' });
+    const ed = fakes.Editor.last!;
+    expect([ed.isOpen, g.lastNights.holding()]).toEqual([true, true]); // it holds the night (RunControl's talk pause)
+    ed.isOpen = false;
+    ed.done();
+    c.r.tick();
+    toCard(c, 'coop');
+  });
+
+  test('"Let me go." on night 6: Walk out at the // TODO cell is White, filmed at the door', () => {
+    const save = { ...startSave(5), cycle: NIGHT_SIX - 1 };
+    setFlag(save.people, n6Flag('white'), NIGHT_SIX);
+    const c = endRig({ save }), g = c.g;
+    g.clock.jumpTo(tpAt(NIGHT_SIX, '23:00'));
+    c.r.tick();
+    expect(atTodo(c)).toMatchObject({ kind: 'story', use: 'letGoOut' });
+    toCard(c, 'white');
+  });
+
+  test('the Strike: eight told today and you still at the fire at 21:00: no build, then Strike', () => {
+    const save = { ...startSave(5), cycle: 2 };
+    ROSTER_START.slice(0, 8).forEach((id) => setFlag(save.people, strikeFlag(id), 3));
+    const c = endRig({ save }), g = c.g;
+    g.clock.jumpTo(tpAt(3, '20:59'));
+    const fire = BASE_PROPS.find((p) => p.id === 'campfire')!;
+    Object.assign(g.player, { x: fire.x + 2.5, z: fire.z });
+    until(c, 400);
+    expect(builtOn(g, 3, 1)).toBe(false);
+    expect(g.betaLog.dev.log.some((e) => e.kind === 'strike' && e.day === 3)).toBe(true);
+    toCard(c, 'strike');
+  });
+
+  test('Shelved: two days mostly in the base with no TODO, and a third in the base: its 21:00 has no build, and it is Shelved', () => {
+    const dev = newDev();
+    for (const day of [1, 2]) appendEntry(dev, { day, tp: 650, kind: 'inbase', n: 80, p: dev.pass });
+    const c = endRig({ save: { ...startSave(5), cycle: 2, dev } }), g = c.g;
+    g.clock.jumpTo(tpAt(3, '20:58'));
+    until(c, 400);
+    expect(g.betaLog.dev.log.filter((e) => e.kind === 'inbase').map((e) => [e.day, e.n])).toEqual([[1, 80], [2, 80], [3, 100]]);
+    expect(builtOn(g, 3, 1)).toBe(false);
+    toCard(c, 'axed');
+  });
+
+  test('Too Soon: a message left with no reply; its 21:00 has no build, and it is Too Soon', () => {
+    const c = endRig({ save: { ...startSave(5), cycle: 1 } }), g = c.g;
+    expect(g.cast.leaveMessage('out')).toBe(true);
+    g.clock.jumpTo(tpAt(2, '20:59'));
+    until(c, 400);
+    expect(builtOn(g, 2, 1)).toBe(false);
+    toCard(c, 'scare');
+  });
+
+  test('Nobody Left: the tenth name deleted', () => {
+    const c = endRig({ save: { ...startSave(5), cycle: 1 } }), g = c.g;
+    for (const who of ['ivo', 'cass', 'oren', 'juno', 'bram', 'ewan', 'fen', 'wren', 'arlo'] as const) deleteName(g.story.tool, who, 1);
+    (g.tool as unknown as { hit(t: ShotTarget, day: number): void }).hit({ kind: 'person', id: 'kit', x: 0, z: 0 }, 2);
+    toCard(c, 'clear');
+  });
+
+  test('No Response: two still minutes on day 1', { timeout: 60_000 }, () => {
+    const c = endRig({ testStart: true });
+    until(c, 1300);
+    toCard(c, 'idle');
+  });
+
+  test("Disconnected: Husks stuck in the walls from the start; the window's end is the ending, the maze still broken under its scene", () => {
+    const c = endRig({ save: startSave(5), broken: 'dc' }), g = c.g;
+    expect(g.night.standingCount).toBe(4);
+    (g.loadWindow as unknown as { left: number }).left = 0.01;
+    c.r.tick(100);
+    expect(g.loadWindow.broken).toBe(true);
+    toCard(c, 'dc');
+  });
+
+  test('A Week Late: dust, three of the ten gone for the unnamed, the sealed door open; the window\'s end is the ending', () => {
+    const c = endRig({ save: startSave(5), broken: 'late' }), g = c.g;
+    expect(g.lastNights.screenState('dust')).toBe('on');
+    expect(rosterOf(g.people).slots.filter((s) => s.who === 'unnamed')).toHaveLength(3);
+    expect(g.run.coreDoorOpen).toBe(true);
+    (g.loadWindow as unknown as { left: number }).left = 0.01;
+    c.r.tick(100);
+    expect(toCard(c, 'late').gone).toHaveLength(3);
   });
 });

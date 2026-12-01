@@ -41,7 +41,8 @@ describe('Disconnected', () => {
     for (let i = 0; i < WINDOW_SECONDS - 1; i++) r.step();
     expect([r.out.endings, r.win.broken, r.win.secondsLeft]).toEqual([[], true, 1]);
     r.step();
-    expect([r.out.endings, r.win.active, r.win.broken, r.win.secondsLeft]).toEqual([['dc'], false, false, 0]);
+    // Over, and the ending reached; the maze stays broken for its scene (beta stage 12), until the run restarts.
+    expect([r.out.endings, r.win.active, r.win.broken, r.win.secondsLeft]).toEqual([['dc'], false, true, 0]);
     r.step();
     expect(r.out.endings).toEqual(['dc']);
   });

@@ -5,6 +5,8 @@ import { ACT2_SCENES } from './act2';
 import { ACT34_SCENES } from './act34';
 import { BOX_SCENES } from './box';
 import { ENDING_CARD_SCENES } from './endingCards';
+import { ENDINGS_DEV_SCENES } from './endingsDev';
+import { ENDINGS_STAY_SCENES } from './endingsStay';
 import { ENDINGS_IN_SCENES } from './endingsIn';
 import { ENDINGS_OUT_SCENES } from './endingsOut';
 import { GUN_SCENES } from './gun';
@@ -22,6 +24,8 @@ export const SCENES: Partial<Record<SceneId, Scene>> = {
   // The old endings' movies (stage 10; retired, kept as the dev tools' films) and the beta's ending scenes (beta stage
   // 01's placeholders) are lists, one scene each: here by their ids.
   ...Object.fromEntries([...ENDINGS_OUT_SCENES, ...ENDINGS_IN_SCENES, ...ENDING_CARD_SCENES].map((s): [SceneId, Scene] => [s.id, s])),
+  // Beta stage 12: the Stay and Dev endings' scenes, in place of their placeholder cards.
+  ...Object.fromEntries([...ENDINGS_STAY_SCENES, ...ENDINGS_DEV_SCENES].map((s): [SceneId, Scene] => [s.id, s])),
 };
 
 /** The written scene for `id`. Every id has one; an id with none is a mistake, so it throws. */

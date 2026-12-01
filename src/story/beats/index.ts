@@ -13,6 +13,7 @@ import { makeFireBeats } from './fire';
 import { gunBoxBeat } from './gunBox';
 import { homeBeat } from './home';
 import { leavingBeat } from './leaving';
+import { strikeBeat } from './strike';
 import { bellBeat } from './bell';
 import { huskNamesBeat } from './huskNames';
 import { maptubeBeat } from './maptube';
@@ -44,6 +45,7 @@ export function makeBeats(lift: LiftRun = newLiftRun()): Beat[] {
     // Bin at night 7's 21:00 wins over Release.
     liftBeat(lift), burrowBeat(deep, lift),
     deadlineBeat(),
+    strikeBeat(), // beta stage 12: the Strike's stand at the fire
     huskNamesBeat(), // beta stage 06: where the Husks' names are learned
     worldBeat({ written: (c) => c.story.lift.door }), // beta stage 08: shortcuts, the wall notes, the door tool, the sealed zone's ways in; 07's Write door
     memoriesBeat(), oldCampBeat(), truckBeat(),

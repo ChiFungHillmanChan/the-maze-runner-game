@@ -1,0 +1,25 @@
+/* Look A role tokens owned by the endings-b lane (beta stage 12; one file per lane, so lanes never edit the same lines).
+   The endings' special screens (§17.10), the editor night (§17.12) and night 7's talk card: the dev's layer, mono,
+   cream on near-black, missing-texture pink for what the dev made; Strike's error in red. */
+:root {
+  --z-ending-screens: 17;
+  --c-es-bg: rgba(10, 10, 12, 0.94);
+  --c-es-edge: rgba(241, 231, 207, 0.22);
+  --c-es-text: #f1e7cf;
+  --c-es-dim: rgba(241, 231, 207, 0.55);
+  --c-es-pink: #ff5cb4;
+  --c-es-red: #ff4a3d;
+  --c-es-bar: rgba(241, 231, 207, 0.14);
+  --c-es-window: #d9d6cf;
+  --c-es-window-ink: #1d1c1a;
+  --c-es-window-head: #2f4f8f;
+  --c-es-folder: #e9c46a;
+  --c-es-dust: rgba(214, 204, 186, 0.5);
+  /* The editor's grid: the sealed zone's floor, its walls, what you placed (pink first, then rough). */
+  --c-ed-floor: #24211d;
+  --c-ed-line: rgba(241, 231, 207, 0.1);
+  --c-ed-wall: #8d877c;
+  --c-ed-placed: #ff5cb4;
+  --c-ed-rough: #a7826b;
+  --c-ed-todo: rgba(255, 92, 180, 0.18);
+}

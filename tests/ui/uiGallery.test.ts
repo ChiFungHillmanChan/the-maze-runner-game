@@ -431,6 +431,7 @@ test('the gallery has every screen of the plan, and touch-play only in touch mod
     'tool-lowered', 'tool-raised', 'box-keypad', 'board-deleted',
     'hud-axe', 'cut-plate', 'terminal', 'terminal-page7', 'console', // beta stage 07
     'fade-caught', 'rotate',
+    'end-cutbar', 'end-release', 'end-strike', 'end-folder', 'end-uninstall', 'end-roster', 'editor-night', 'night-talk', // beta stage 12
     'touch-play',
   ]);
   expect(GALLERY_SCREENS.find((s) => s.id === 'touch-play')?.touchOnly).toBe(true);
@@ -482,6 +483,23 @@ test('beta stage 13: a card per group, the credits, the book\'s pages, the close
   expect(up.querySelector('.keepsake-closeup')?.hidden).toBe(false);
   expect(up.querySelector('.keepsake-closeup-hint')?.textContent?.length).toBeGreaterThan(20);
   expect(up.querySelector('.game-ui')?.className).toContain('keepsake-up');
+});
+
+test("beta stage 12: the special screens, the editor and night 7's talk say the script's words", () => {
+  const at = (id: string) => mount(GALLERY_SCREENS.find((x) => x.id === id)!, false);
+  expect(at('end-cutbar').querySelector('.es-cutbar-label')?.textContent).toBe('Emptying _cut/ (11 items)');
+  expect(at('end-release').querySelector('.es-slip-line')?.textContent).toBe('EMPTIED  _cut/ (11 items)');
+  expect(at('end-strike').querySelector('.es-error-line')?.textContent).toBe('ERROR  All characters unresponsive.');
+  expect(at('end-folder').querySelector('.es-folder-modified')?.textContent).toBe('Last modified: 3 days ago');
+  expect(at('end-uninstall').querySelector('.es-window-pct')?.textContent).toBe('9%');
+  expect(at('end-roster').querySelectorAll('.es-roster-slot').length).toBe(10);
+  const ed = at('editor-night');
+  expect(ed.querySelector('.dev-screen-head')?.textContent).toBe('Editor · sealed zone');
+  expect(ed.querySelectorAll('.editor-cell').length).toBe(63);
+  expect(ed.querySelectorAll('.ed-door').length).toBe(1);
+  expect(ed.querySelectorAll('.ed-rough').length).toBe(6); // the five walls and the door
+  const talk = at('night-talk');
+  expect(talk.querySelectorAll('.night-talk-reply').map((b) => b.textContent)).toEqual(['They waited for you.', "You could've told me.", 'Juno was still waiting.']);
 });
 
 test('the gallery touches no save slot', () => {

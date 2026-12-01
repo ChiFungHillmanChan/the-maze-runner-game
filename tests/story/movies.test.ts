@@ -4,6 +4,8 @@ import { BOOK_IDS, SCENE_IDS } from '../../src/story/ids';
 import { MOVIE_CAP, MOVIE_IDS, catchSite, movieOf, movieSite, playsMovie } from '../../src/story/movies';
 import { SCENES } from '../../src/story/scenes';
 import { ENDING_CARD_SCENES } from '../../src/story/scenes/endingCards';
+import { ENDINGS_DEV_SCENES } from '../../src/story/scenes/endingsDev';
+import { ENDINGS_STAY_SCENES } from '../../src/story/scenes/endingsStay';
 import { S5 } from '../../src/story/script/s5';
 
 // The endings' scenes (beta stage 01): which scene is whose, whether it plays, and where it is filmed. Each is a
@@ -30,11 +32,14 @@ describe('which scene, and whether it plays', () => {
   });
 });
 
+/** The endings whose own scenes have replaced their placeholders (beta stage 12: the Stay and Dev endings, and the egg). */
+const BUILT = new Map([...ENDINGS_STAY_SCENES, ...ENDINGS_DEV_SCENES].map((s) => [s.id, s]));
+
 describe('the placeholder card scenes', () => {
-  test("every ending's is registered, letterboxed, under the cap, and ends black", () => {
+  test("every ending's is registered (or replaced by its own), letterboxed, under the cap, and ends black", () => {
     expect(ENDING_CARD_SCENES.map((s) => s.id)).toEqual([...MOVIE_IDS]);
     for (const s of ENDING_CARD_SCENES) {
-      expect(SCENES[s.id], s.id).toBe(s);
+      expect(SCENES[s.id], s.id).toBe(BUILT.get(s.id) ?? s);
       expect(s.letterbox, s.id).toBe(true);
       expect(s.length, s.id).toBeLessThanOrEqual(MOVIE_CAP);
       const fade = s.cues.find((c) => c.kind === 'fade');

@@ -9,7 +9,7 @@ import { worldToCell } from '../../src/core/grid';
 import { isYard } from '../../src/core/sectors';
 import type { Game } from '../../src/game/Game';
 import {
-  NAMED_SCENES, PHASES, PHASE_MS, SETTLE_MS, basePhase, benchHoldsMusicArm, benchLines, benchScenes, runBench, setBenchMusic, splitMark,
+  ENDINGS_B_FILMS, NAMED_SCENES, PHASES, PHASE_MS, SETTLE_MS, basePhase, benchHoldsMusicArm, benchLines, benchScenes, runBench, setBenchMusic, splitMark,
   type BenchMusic, type BenchOptions, type BenchReport, type Phase, type PhaseCheck,
 } from '../../src/dev/bench';
 import { completeMission } from '../../src/story/missions';
@@ -122,7 +122,7 @@ function playWindow(
 
 test('base-music runs only when named (?bench=1&scene=base-music), alone, after gate-out; PHASES and its order are unchanged', () => {
   expect(PHASES.map((p) => p.name)).toEqual(['base-noon', 'maze-nightfall', 'base-dusk', 'maze-run', 'maze-husks', 'maze-night-own', 'maze-glow', 'burrow', 'story', 'exit-stand']);
-  expect(NAMED_SCENES.map((p) => p.name)).toEqual(['gate-out', 'base-music', 'grey']); // beta stage 09: the grey zone's
+  expect(NAMED_SCENES.map((p) => p.name)).toEqual(['gate-out', 'base-music', 'grey', 'endings-b']); // beta stage 09: the grey zone's; 12: the endings'
   expect(benchScenes('?bench=1&preset=low')).toBe(PHASES);
   const named = benchScenes('?bench=1&preset=low&scene=base-music');
   expect(named).toHaveLength(1);
@@ -427,7 +427,7 @@ test('main.ts holds the run\'s music arm only on the dev server, before startRun
 
 test('NAMED_SCENES\' scene calls are annotated pure, so a production build drops the scenes (no dev code in the bundle)', () => {
   const bench = source('dev/bench.ts');
-  expect(bench).toContain('export const NAMED_SCENES: readonly Phase[] = [/* @__PURE__ */ gateOutPhase(), /* @__PURE__ */ basePhase(), /* @__PURE__ */ greyPhase()];'); // beta stage 09: grey
+  expect(bench).toContain('export const NAMED_SCENES: readonly Phase[] = [/* @__PURE__ */ gateOutPhase(), /* @__PURE__ */ basePhase(), /* @__PURE__ */ greyPhase(), /* @__PURE__ */ endingsBPhase()];'); // beta stage 09: grey; 12: endings-b
   // base-music's void has its own reason, not gate-out's place-counting clause; gate-out's text is untouched.
   const base = bench.slice(bench.indexOf('export function basePhase('), bench.indexOf('export const NAMED_SCENES'));
   expect(base).not.toContain('never counts the place');
@@ -542,6 +542,16 @@ test('runBench keeps its checks: it hands the scenes their hooks, then runs them
   expect(wrapper).toContain('setBenchMusic(options.music ?? null);');
   expect(wrapper).toContain('return await runScenes(game, options);');
   expect(wrapper).toMatch(/\} finally \{[\s\S]*benchMusic\?\.arm\(\);[\s\S]*\}/);
+});
+
+test("beta stage 12: endings-b runs only when named, and films the heaviest Stay and Dev ending scenes once each at their endings' sites", () => {
+  const named = benchScenes('?bench=1&preset=low&scene=endings-b');
+  expect(named).toHaveLength(1);
+  expect([named![0].name, named![0].films]).toEqual(['endings-b', ENDINGS_B_FILMS]);
+  expect(ENDINGS_B_FILMS).toEqual(['end.all', 'end.axed']);
+  expect(PHASES.some((p) => p.name === 'endings-b')).toBe(false);
+  const bench = source('dev/bench.ts');
+  expect(bench.slice(bench.indexOf('export function endingsBPhase('), bench.indexOf('export const NAMED_SCENES'))).toContain('game.lastNights.siteFor(');
 });
 
 test('beta stage 09: grey runs only when named, out in the grey zone in the middle of the worlds\' arc, MAZE!! shown, a full turn', () => {

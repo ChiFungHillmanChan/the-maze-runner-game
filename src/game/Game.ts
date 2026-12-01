@@ -79,6 +79,10 @@ import { CastSystem } from './cast';
 import { ToolSystem } from './deleteTool';
 import type { Broken } from './buildGuard';
 import { LoadWindow } from './loadWindow';
+import { LastNights } from './lastNights';
+import { EditorPanel } from '../ui/editorNight';
+import { EndingScreens } from '../ui/endingScreens';
+import { NightTalkPanel } from '../ui/nightTalk';
 import { ARM, ChaseRig, bendYaw, copyCam, lookNear, lookNearChase, pivotHeight, wideFov, type ChaseCam } from './chase';
 import { defaultNameOf } from '../story/patches';
 import { benchHandler, sunsetThirdToday } from '../story/sunset';
@@ -370,6 +374,8 @@ export class Game {
   readonly tool: ToolSystem;
   /** A broken Continue's two minutes, and the build mark for the next load (beta stage 10, game/loadWindow). */
   readonly loadWindow: LoadWindow;
+  /** The last nights and the Stay and Dev endings' triggers, scenes' dev lines and special screens (beta stage 12, game/lastNights). */
+  readonly lastNights: LastNights;
   /** The grey zone outside the outer wall (beta stage 09, game/grey): stage 08's ways out call Game.grey.enterGrey(from). */
   readonly grey: GreySystem;
   /** Beta stage 13: your room's keepsakes and the things put down in it (game/roomSystem). */
@@ -703,6 +709,10 @@ export class Game {
         opening: () => this.storySystem.opensOnScene(), // the story's, built next
         waitBody: () => this.bodyComing(),
         handsOn: (id) => this.storySystem.cuesOnEnd(id), // the story's, built next
+        // Beta stage 12: a scene's dev lines and special screens (game/lastNights, built below).
+        dev: (id, text, only) => this.lastNights.sceneDev(id, text, only),
+        screen: (id, state) => this.lastNights.sceneScreen(id, state),
+        screensOff: () => this.lastNights.screensOff(),
       });
       this.systems.push(this.cutscene);
       // The dev's voice (beta stage 03), after the cutscenes and before the story, whose dev lines it types.
@@ -843,6 +853,46 @@ export class Game {
         pin: (slips) => void (this.cast.pinned = slips),
       });
       this.systems.push(this.loadWindow);
+      // Beta stage 12: the last nights and the Stay and Dev endings. It steps before the duties and the story, whose
+      // board and `story` uses it may take first (night 7's talk, the walks out, the editor's desk).
+      const relock = (): void => {
+        this.input.releaseAll();
+        this.ui.touchSource.release();
+        this.control.requestLock();
+      };
+      let editor: EditorPanel | null = null, talk: NightTalkPanel | null = null;
+      this.lastNights = new LastNights({
+        world: this.world, people: this.people, player: this.player, timePoint: () => this.clock.timePoint(), dev: () => this.betaLog.dev,
+        logEvent: (kind, subject, place, n) => this.betaLog.logEvent(kind, subject, place, n), book: () => opts.hooks.book(),
+        say: (id, text) => this.voice.sayCue(id, text), reachEnding: (id, site) => this.reachEnding(id, site),
+        screens: new EndingScreens(this.ui.root, () => this.lastNights.facts(this.story.name)),
+        editor: () => (editor ??= new EditorPanel(this.opts.uiRoot)), talk: () => (talk ??= new NightTalkPanel(this.opts.uiRoot)),
+        release: () => {
+          this.input.releaseAll();
+          this.ui.touchSource.release();
+          this.control.freeLock();
+        },
+        relock, freeze: (on) => void (this.peopleSystem.frozen = on),
+        standHusks: (list) => {
+          this.night.clear();
+          this.night.standAll(list);
+        },
+        broken: opts.broken ?? null, filming: () => this.cutscene.filming(),
+        // A Week Late's sealed door: open from the first frame, with no toast (doors.corePose: no opening time).
+        openCoreDoor: () => {
+          if (this.run.coreDoorOpen) return;
+          this.run.coreDoorOpen = true;
+          this.night.setWalls(wallsAt(this.world, this.clock.timePoint(), this.run));
+        },
+        closePanels: () => {
+          editor?.dispose();
+          talk?.dispose();
+        },
+      });
+      this.systems.splice(this.systems.indexOf(this.duties), 0, this.lastNights);
+      this.betaLog.buildPlan = (day, build) => this.lastNights.plan(day, build);
+      this.voice.buildCallFor = (day) => this.lastNights.callFor(day);
+      this.cast.onPicked = (choice) => this.lastNights.picked(choice);
       // Beta stage 05: the finished walls raised, the spikes and air wall round you while up, the dev's floating notes.
       this.systems.push(new ClimbLooks({
         scene: this.view.scene, world: this.world, seed: this.seed, maze: this.maze, player: this.player, story: this.story,
@@ -1674,7 +1724,7 @@ export class Game {
     this.peopleSystem.endTalk();
     this.ui.closeOverlays();
     const go = (): void => this.flow({ kind: 'story', id });
-    if (this.playMovie(id, movieSite(id, site), () => this.blackAfter(id, endingTitle(id), go))) return;
+    if (this.playMovie(id, movieSite(id, this.lastNights.siteFor(id, site)), () => this.blackAfter(id, endingTitle(id), go))) return;
     this.ui.blackout.start(CAUGHT_FADE_OUT, go, endingTitle(id));
   }
 

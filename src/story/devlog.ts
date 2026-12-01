@@ -93,6 +93,7 @@ export const LOG_KINDS = Object.freeze({
   fell: kind('lines', 'S4.0, §9.1: fell more than 10 m.'),
   gray: kind('lines', 'S4.0: came back from outside the outer wall.'),
   console: kind('lines', 'S4.0: stood at the console by day.'),
+  inbase: kind('lines', "§12.5 Shelved: the day's share in the base, 06:00 to 21:00, logged at its 21:00 (beta stage 12). n: percent."),
   // S3.2, the dev's lunch reactions
   maze: kind('lines', 'S3.2: went out of the base into the maze.'),
   wall: kind('lines', 'S3.2: started climbing a wall (any surface). subject: the site.'),

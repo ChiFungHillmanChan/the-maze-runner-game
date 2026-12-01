@@ -157,6 +157,13 @@ export type SceneCue = { t: number } & (
   /** `over`: for a cage `rising`, how many seconds its ease up takes, so a later `open` cue can come while the car is still rising (see storyCage); without it the ease runs to the next cage cue. */
   | { kind: 'prop'; id: StoryPropId; state: string; at?: At; over?: number }
   | { kind: 'card'; text: string; for: number }
+  /**
+   * A line the dev types in their caption (the dev's layer, never a subtitle: S0), id'd for the Log tab. `only`: a tag
+   * of story/endingVariants that must hold for the run (`clean`, `knows`, `first`…), else the line is not said.
+   */
+  | { kind: 'dev'; id: string; text: string; only?: string }
+  /** A special screen over the world (§17.10: the uninstall window, the folder, the `_cut/` bar…) put in `state`; `off` takes it down. A scene's end takes every one down. */
+  | { kind: 'screen'; id: string; state: string }
 );
 
 export interface CastMember {
