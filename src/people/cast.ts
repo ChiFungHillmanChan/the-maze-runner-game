@@ -16,7 +16,8 @@ export type Duty = 'leader' | 'runner' | 'chartmaker' | 'healer' | 'farmer' | 'c
 /**
  * One person. `work` and `workSlot` are where their duty keeps them (Rook goes round three places and Bram two:
  * routine.ts); a runner's is their own gate, where they stand when everyone is kept home. `gate` is the runner's gate,
- * `arrivesOn` the day an arrival comes up in the cage, and `trustStart` their trust in the newcomer at the start, 0..100.
+ * `arrivesOn` a newcomer's own day, when a wayfinder finds them at a gate at dawn unless the story brought them sooner
+ * (story/newcomers dueDay), and `trustStart` their trust in the newcomer at the start, 0..100.
  */
 export interface NpcDef {
   id: NpcId;

@@ -40,13 +40,13 @@ import { endingTitle, type EndingNo } from '../story/endings';
 import { catchEnding } from '../story/husks';
 import { aimAt, aimRay, GUN_RECOIL } from '../story/gun';
 import { remembers, type PinId } from '../story/ids';
-import { catchSite, movieOf, movieSite } from '../story/movies';
+import { catchSite, movieOf, movieSite, playsMovie } from '../story/movies';
 import { rootBreakables } from '../story/rootWalls';
 import { copyStory, migrateStory, type StorySave } from '../story/state';
 import { BoxKeypad } from '../ui/boxKeypad';
 import { boardLines } from '../ui/chartBoard';
 import { debugRequested } from '../ui/controls';
-import { endingCardView } from '../ui/endingView';
+import { reloadCard } from '../ui/endingView';
 import { gunView } from '../ui/gunHud';
 import { CutsceneOverlay, letterboxPx, type OverlayFrame } from '../ui/cutscene';
 import { DebugOverlay, FrameStats } from '../ui/debug';
@@ -58,6 +58,7 @@ import { liveBoxSource, type BoxSource } from './collision';
 import { BaseLife } from './baseLife';
 import { lightPoint, stepBoxes } from './below';
 import { BreakSystem } from './breaks';
+import { holdOnWall, wallTarget, withoutClimb } from './climb';
 import { CutscenePlayer, type SceneGate } from './cutscene';
 import { addDebugKeys } from './debugKeys';
 import { Doors } from './doors';
@@ -333,8 +334,13 @@ export class Game {
   private beyondShown = false;
   /** The run's one toast for a save storage refused (M5). */
   private readonly saveWarning: SaveWarning;
-  /** The last ending this run reached ('ending'), handed on with a death's reload ('reload'), or null. */
+  /**
+   * The last ending this run reached, in the book since that moment (inBook), handed on with a death's reload
+   * ('reload'), or null.
+   */
   private reached: ReachedEnding | null = null;
+  /** Whether the book lacked `reached` just before it was written in: its movie plays (playMovie), this first time only. */
+  private unseen = false;
   /**
    * The ending that has begun (GM-2): its movie or its own black is up, and the run ends with it, in a reload or the end
    * screen. Any other black lifts again: the story's cut over a person shot, a sleep, a reload's wake.
@@ -571,9 +577,11 @@ export class Game {
       this.debug = debugRequested(location.search) ? this.createDebug(this.ui.root) : null;
       journal.setEndings(opts.hooks.book());
       if (opts.reload) this.ui.blackout.start(0, () => {}, reloadCaption(opts.reload));
-      // The first time an ordinary ending is reached, its full card over the black; the run is held until it goes.
-      const ending = opts.reload?.ending;
-      if (ending?.first) this.ui.endingCard.show(endingCardView(ending), () => this.control.requestLock());
+      // An ordinary ending's card over the black, the full one the first time and the short one after (spec 10.1: "the
+      // title, one line, and how play goes on"); the run is held until it goes, and its button takes the mouse back
+      // (the session asks for no lock under it: reloadCard).
+      const card = reloadCard(opts.reload?.ending);
+      if (card) this.ui.endingCard.show(card, () => this.control.requestLock());
       this.warnIfRefused(stored); // blocked storage refuses even the start save: say so from the first frame
       // ---- stage 9: the truck, the last system, in the scene (her posts hidden) for the last compile ----
       // She rams through the breaks, lures through the night, and her gate trap's death is a catch: ending 10 (spec 11.2).
@@ -788,8 +796,9 @@ export class Game {
     const input = this.input.poll(); // polled while paused too, so nothing queues up for the resume
     this.frameInput = input;
     if (this.opts.settings.invertY) input.lookDY = -input.lookDY;
-    // E or Esc (Use or Pause in touch mode) puts the mission board away, as Done and M end the map pen, and takes the
-    // mouse back: the board holds the run, so this is heard paused, and the press goes no further.
+    // E or Esc puts the mission board away, as Done and M end the map pen, and takes the mouse back: the board holds the
+    // run, so this is heard paused, and the press goes no further. In touch mode Pause does it: it is the one control
+    // left up under the board (controlsShown's 'board' set; Use is away), beside its own Close and a tap off the sheet.
     if (this.ui.missionBoard.isOpen && (input.interact || input.pause)) {
       this.ui.missionBoard.close();
       this.control.requestLock();
@@ -856,10 +865,14 @@ export class Game {
     // Stage 10: nor is anybody seated below the roots. The way down is a jump too, and this says so outright.
     // Nor while the story holds the gates (the exit night's walk, the gun line's flight: GM-9, SL-6): nobody wedges her
     // in a gate, and is shut out to die, on the way to the door.
-    const noTruck = rules.armed || rules.gatesHeld || below;
+    // Ending 14's climb (spec 10.3): on Kit's route the story's rules hold the player on a perch (StoryRules.perch).
+    // Nobody walks or sits in the truck there: only the look turns, Use is the route's own (game/climb), and draw
+    // lifts the eye by the perch's height.
+    const perch = rules.perch ?? null;
+    const noTruck = rules.armed || rules.gatesHeld || below || perch !== null;
     if (noTruck) this.truck.endDrive();
     // Seated, nobody walks: the stick is hers (the move call below zeroes the walk and keeps the look).
-    const free = this.ui.overlayKeys(input) && !hidden && !this.truck.seated;
+    const free = this.ui.overlayKeys(input) && !hidden && !this.truck.seated && perch === null;
     const look = LOOK_RATE * this.opts.settings.sensitivity;
     // GM-3: no shot under what hides the world, as no Use is offered there (`covered`, below). The journal keeps the
     // pointer lock, so a click on it is Fire.
@@ -869,6 +882,7 @@ export class Game {
       stepPlayer(this.player, free ? input : { ...input, forward: 0, strafe: 0, sprint: false, crouch: false }, hidden ? NO_BOXES : boxes, dt, look);
       this.ui.gun.show(null);
     }
+    if (perch) holdOnWall(this.player, perch);
     night.holdView(this.player);
     const busy = this.ui.pageOverlay.isOpen || this.ui.exitPanel.isOpen || this.doors.escaping;
     if (input.journal && !busy && !hidden) this.ui.toggleJournal(); // no journal from inside the vines
@@ -881,7 +895,10 @@ export class Game {
     // No prompt over the Chart House board or the journal, which hide the world: nothing is offered under them.
     const covered = this.ui.board.isOpen || this.ui.missionBoard.isOpen || this.ui.journal.isOpen;
     const anchors = this.systems.flatMap((s) => (noTruck && s === this.truck ? [] : s.anchors?.(tp) ?? [])); // stage 9: no truck with the gun up (stage 10: or below; GM-9: or the gates held)
-    const target = hidden || busy || covered ? null : findInteraction(this.player, this.world, this.run, tp, anchors, rules);
+    // On the wall nothing but the route's own offer; and no way onto it from the seat or with the gun up.
+    const target = hidden || busy || covered ? null
+      : perch ? wallTarget(anchors)
+      : findInteraction(this.player, this.world, this.run, tp, rules.armed || this.truck.seated ? withoutClimb(anchors) : anchors, rules);
     // Whether the clock jumped since the last step, once for every system (a sleep, a wake, a debug jump, the first step).
     const f: StepFrame = { dt, tp, jumped: clockJumped(this.stepTp, tp, passed), input, player: this.player, target };
     this.stepTp = tp;
@@ -982,15 +999,16 @@ export class Game {
   /**
    * The duty board read (DutyHost.openBoard): the mission board opens over the run on the story's board (StorySystem
    * boardView) with `today`, what the duty board says, and tonight's first two lines from the Chart House board, under
-   * the day and the gates (boardHeading). The journal and the Chart House board are put away first; the mouse is freed
-   * so Pin and Close can be clicked, and the run is held under it (controlHooks).
+   * the day and the gates (boardHeading). The journal and the Chart House board are put away first, and the mini map
+   * with them (GameUi.openMissionBoard); the mouse is freed so Pin and Close can be clicked, and the run is held under
+   * it (controlHooks).
    */
   private openMissionBoard(today: string): void {
     const tp = this.clock.timePoint();
     const tonight = boardLines(this.runnerSystem.knowledge(tp).board, tp, this.world).slice(0, 2).join(' ');
     this.ui.journal.close();
     this.ui.board.close();
-    this.ui.missionBoard.open(this.storySystem.boardView(today, tonight), boardHeading(tp));
+    this.ui.openMissionBoard(this.storySystem.boardView(today, tonight), boardHeading(tp));
     this.control.freeLock();
   }
 
@@ -1214,9 +1232,10 @@ export class Game {
       case 'clearSave':
         return clearSlot(this.opts.kv, this.opts.slot);
       case 'ending':
-        // In the book, which says whether it was the first time; the card shows with the reload or on the end screen.
-        this.reached = { n: a.n, first: this.opts.hooks.onEnding(a.n, hudDay(this.clock.timePoint())) };
-        return this.ui.journal.setEndings(this.opts.hooks.book());
+        // In the book since it was reached (mayBegin), which said whether it was the first time; the card shows with
+        // the reload or on the end screen. One that came by no trigger of the run's (a debug key) is written in here.
+        if (this.reached?.n !== a.n) this.inBook(a.n);
+        return;
       case 'end':
         return this.end(a);
     }
@@ -1239,6 +1258,7 @@ export class Game {
       console.warn(`[shiftwall] ending ${n} was reached with ${first}: it is ignored`);
       return false;
     }
+    if (this.reached?.n !== n) this.inBook(n); // once, as it is reached, and not again when a black it waited for has lifted
     if (this.asleep) {
       this.asleep = false;
       this.ui.blackout.clear();
@@ -1249,6 +1269,18 @@ export class Game {
     }
     this.begun = n;
     return true;
+  }
+
+  /**
+   * Ending `n` goes in the browser's book (spec 10.2) the moment it is reached, before its fade, its wait for another
+   * black or its movie: a quit to the title or a closed tab after that cannot lose it. The session answers whether it
+   * was the first time (the full card, with the reload or on the end screen), and the book as it stood just before says
+   * whether its movie plays (`unseen`).
+   */
+  private inBook(n: EndingNo): void {
+    this.unseen = playsMovie(n, this.opts.hooks.book());
+    this.reached = { n, first: this.opts.hooks.onEnding(n, hudDay(this.clock.timePoint())) };
+    this.ui.journal.setEndings(this.opts.hooks.book());
   }
 
   /**
@@ -1297,7 +1329,7 @@ export class Game {
    * player steps out of the vines first.
    */
   private playMovie(n: EndingNo, site: SceneSite, black: () => void): boolean {
-    if (!this.storySystem.movies.reach(n, black, site)) return false;
+    if (!this.storySystem.movies.reach(n, black, site, this.reached?.n === n && this.unseen)) return false;
     if (this.night.hiddenIn >= 0) {
       this.night.stepOut(this.player, liveBoxSource(this.world, this.clock.timePoint(), this.doors.corePose(), this.held));
     }
@@ -1448,7 +1480,8 @@ export class Game {
       this.view.placeCamera(chase);
       this.view.followShadow(this.truck.pose.x, this.truck.pose.z); // the sun's shadows follow her
     } else {
-      this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye);
+      // On Kit's route (ending 14) the eye is the perch's height up the wall.
+      this.view.placeEye(p, paused ? 0 : shakeAmplitude(this.maze.moving, p.x, p.z), this.viewSeconds, this.eye + (this.storySystem.rules().perch?.y ?? 0));
       this.view.followShadow(p.x, p.z);
     }
     // The fog as this frame draws it, from where the camera now stands (the placed fog, stage 3 Task 15): the Sky's colour

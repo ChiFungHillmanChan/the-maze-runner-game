@@ -33,9 +33,20 @@
   background: var(--c-touch-skip-down);
 }
 
-/* A scene is filmed, not aimed: no crosshair over it while it plays. A say line in play keeps it (the overlay is up for
-   that too, but not `filming`). */
-.game-ui:has(> .cutscene.filming:not([hidden])) > .crosshair {
+/* A scene is filmed, not played: while one films (a scene, or an ending's movie) the whole HUD is put away, and it is
+   back as it was when the scene ends. The overlay draws over the HUD but is clear between its bars, so whatever stood
+   there lay on the film:
+   - the crosshair, and the gun's ring, count and label (a movie that starts at the stand);
+   - the top-left stack: the clock chip, the Today card, the pin and the chips and task panel under them. The bar
+     covered its top and cut the card in half below it (the bars are 12% of the height: on a 320px phone that is 38px,
+     8px short of the clock chip's foot);
+   - the prompt's group: the Use prompt, and the story's meter, which is the lantern's Oil below the roots and sat in
+     the middle of every movie that starts there;
+   - the compass, the top-right stack (the pages count, the mini map) and the bottom one (the stamina bar and the chips
+     over it), which a bar hides only while it is tall enough, and the toast.
+   The scene's own stay: the overlay's bars, lines and skip hint, and the touch layer with Skip alone (above). A say
+   line in play keeps the HUD (the overlay is up for that too, but not `filming`). */
+.game-ui:has(> .cutscene.filming:not([hidden])) > :is(.crosshair, .gun-hud, .hud-compass, .hud-stack-tl, .hud-stack-tr, .hud-prompt-group, .hud-bottom, .toast) {
   display: none;
 }
 

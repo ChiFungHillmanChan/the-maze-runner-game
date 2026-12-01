@@ -53,6 +53,15 @@ describe('EndingMovies', () => {
     expect(play).toHaveBeenCalledOnce();
   });
 
+  test("the caller's own answer wins over the book: Game writes an ending in the book as it is reached, and says whether the book lacked it just before", () => {
+    const written = rig({ 13: { firstDay: 4, times: 1 } }); // in the book already, by this very reach
+    expect(written.movies.reach(13, () => {}, S, true)).toBe(true);
+    expect(written.play).toHaveBeenCalledExactlyOnceWith({ id: 'end13', site: S });
+    const seen = rig(); // the book is empty, and the caller knows the ending was seen
+    expect(seen.movies.reach(13, () => {}, S, false)).toBe(false);
+    expect(seen.play).not.toHaveBeenCalled();
+  });
+
   test("ending 6's movie is end6, like any other", () => {
     const { play, movies } = rig();
     const then = vi.fn();

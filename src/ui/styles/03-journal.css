@@ -56,7 +56,7 @@
 }
 
 /* The tabs, in the italic serif on a faint rule, the open one in red pencil and underlined in it. The ✕ stands at the
-   row's right end, so the row leaves it room and wraps (never under the ✕) where a narrow book cannot hold six tabs
+   row's right end, so the row leaves it room and wraps (never under the ✕) where a narrow book cannot hold seven tabs
    and their counts. */
 .journal-tabs {
   display: flex;

@@ -60,6 +60,47 @@ export interface HudState {
 }
 
 /**
+ * The pin's line in the parts the chip lays out: on a narrow stack only `rest` gives way, then `place`, and the others
+ * are never cut (02-hud.css). Read one after another they are the line as it was written.
+ */
+export interface PinParts {
+  /** How many stars the line starts with: 3 for `★★★ Late from the maze`, 0 for a line with none. */
+  stars: number;
+  /** The title's first word, and the rest of the title with the space before it ('' for a title of one word). */
+  first: string;
+  rest: string;
+  /** The dot and the direction marker, ` · ↗ `; ` · ` alone when the place is here; '' with no place. */
+  mark: string;
+  /** The place's name: `The truck, by the workshop`. */
+  place: string;
+  /** How far: ` · 120 m`, or ` · here`. */
+  far: string;
+}
+
+/** A where line's direction marker and the space after it (game/guide ARROWS). */
+const WHERE_ARROW = /^[↑↗→↘↓↙←↖] /;
+
+/**
+ * Splits the pin's line (story/missionBoard pinLine: `★★★ Late from the maze`) and its where line (game/guide whereText:
+ * `↗ Ivo's cache · 40 m`, or `Ivo's cache · here`, or null). How far is what follows the where line's last dot, so a
+ * place with a dot of its own (`Zone C · the collapsed arch`) stays whole.
+ */
+export function pinParts(text: string, where: string | null): PinParts {
+  const stars = /^★*/.exec(text)![0].length;
+  const title = stars > 0 ? text.slice(stars).replace(/^ /, '') : text;
+  const space = title.indexOf(' ');
+  const first = space < 0 ? title : title.slice(0, space), rest = space < 0 ? '' : title.slice(space);
+  if (where === null) return { stars, first, rest, mark: '', place: '', far: '' };
+  const arrow = WHERE_ARROW.exec(where)?.[0] ?? '';
+  const dot = where.lastIndexOf(' · ');
+  const end = dot < arrow.length ? where.length : dot;
+  return { stars, first, rest, mark: ` · ${arrow}`, place: where.slice(arrow.length, end), far: where.slice(end) };
+}
+
+/** The pin's parts, in the order the chip holds them: each a `hud-pin-<name>` box. */
+const PIN_BOXES = ['stars', 'first', 'rest', 'mark', 'place', 'far'] as const;
+
+/**
  * A prompt as the HUD draws it: the key as a keycap, then the verb. A desktop prompt comes as `'E  Take the page'`
  * (the key, two spaces, the words); touch mode's, and the exit panel's dark line, come with no key.
  */
@@ -157,6 +198,8 @@ export class Hud {
   private readonly crouchEl: HTMLElement;
   private readonly dutyEl: HTMLElement;
   private readonly pinEl: HTMLElement;
+  /** The pin's boxes, as PIN_BOXES orders them. */
+  private readonly pinBoxes: HTMLElement[];
   private readonly glowEl: HTMLElement;
   private readonly card: GuideCard;
   private readonly storyMeter: HTMLElement;
@@ -233,7 +276,9 @@ export class Hud {
     day.append(svg, clockText);
 
     this.card = new GuideCard(doc);
+    // The pin's line in its parts (pinParts), so that a narrow stack cuts only the title's end, then the place's.
     this.pinEl = div(doc, 'hud-pin hud-chip');
+    this.pinBoxes = PIN_BOXES.map((name) => this.pinEl.appendChild(div(doc, `hud-pin-${name}`)));
     this.pinEl.hidden = true;
     this.glowEl = div(doc, 'hud-glow hud-chip', GLOW_LINE);
     this.glowEl.hidden = true;
@@ -330,8 +375,15 @@ export class Hud {
 
     const pin = s.pin ? (s.pin.where === null ? s.pin.text : `${s.pin.text} · ${s.pin.where}`) : null;
     if (pin !== shown.pin) {
-      this.pinEl.textContent = (shown.pin = pin) ?? '';
-      this.pinEl.hidden = pin === null;
+      shown.pin = pin;
+      this.pinEl.hidden = !s.pin;
+      if (s.pin) {
+        const p = pinParts(s.pin.text, s.pin.where);
+        // The row of stars is the line's own text; a short screen shows the number in its place (10-compact.css).
+        const texts = [p.stars > 0 ? `${'★'.repeat(p.stars)} ` : '', p.first, p.rest, p.mark, p.place, p.far];
+        this.pinBoxes.forEach((box, i) => (box.textContent = texts[i]));
+        this.pinEl.setAttribute('data-count', p.stars > 0 ? `${p.stars}★ ` : '');
+      }
     }
 
     const glow = s.glow === true;

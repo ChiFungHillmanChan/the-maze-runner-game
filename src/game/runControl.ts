@@ -89,7 +89,9 @@ export class RunControl {
    * - On (the session's first touch): a run playing under the pointer lock plays on engaged, with the mouse freed, so
    *   the Pause button (not the lock) is what pauses it.
    * - Off (a mouse press after a late first touch): engagement lets go, as it no longer stands in for the lock. A run
-   *   that was playing asks for the lock in that press (a user gesture); a refusal lands on "Click to resume".
+   *   that was playing asks for the lock in that press (a user gesture); a refusal lands on "Click to resume". Not
+   *   under the final run's exit panel, which plays on with the mouse free (checkPause): a lock taken there would hold
+   *   the cursor under the panel, and its glyphs could not be clicked until Esc. Its close asks for the lock.
    */
   setTouch(on: boolean): void {
     if (on === this.touchMode) return;
@@ -101,7 +103,7 @@ export class RunControl {
       return;
     }
     this.disengage('pause');
-    if (playing) this.requestLock();
+    if (playing && !this.h.ui.exitPanel.isOpen) this.requestLock();
   }
 
   /** Touch mode with the pointer lock held: the run plays on engaged instead, and the lock goes. */
@@ -201,7 +203,7 @@ export class RunControl {
       if (soundOff) audio.suspend();
       else audio.resume();
     }
-    ui.touchSource.show(controlsShown(this.touch, reason, ui.journal.drawing, this.h.armed?.() ?? false));
+    ui.touchSource.show(controlsShown(this.touch, reason, ui.journal.drawing, this.h.armed?.() ?? false, ui.missionBoard.isOpen));
     return reason;
   }
 
