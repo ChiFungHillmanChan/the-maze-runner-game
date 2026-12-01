@@ -30,9 +30,9 @@ const toBlack = (t: number, over: number): SceneCue => ({ t, kind: 'fade', to: 1
  * twice the room a person keeps. Then they walk on down it together. Nobody comes through the door in the movie: it is
  * 2.4 m wide and the maze's own walls stand 4 m inside it, so nineteen that far apart would be a file 12 m long. The
  * front row is on the flat until about 7.5 s after they set off, and each movie has cut away, has that row behind its
- * camera or is fading by then (BG-12).
+ * camera or is fading by then (BG-12). `right` m across from the door's axis is the middle of their rows.
  */
-const walkOut = (t: number): Crowd => ({ at: door(5.2), to: door(30), t, rows: 4, gap: 1.4, motion: 'walk' });
+const walkOut = (t: number, right = 0): Crowd => ({ at: door(5.2, right), to: door(30, right), t, rows: 4, gap: 1.4, motion: 'walk' });
 
 /** The shot of them from behind, out through the door from inside it, until the cut at `until`. */
 const fromBehind = (until: number): Scene['camera'] => [
@@ -154,8 +154,10 @@ const end4: Scene = {
   length: 15,
   letterbox: true,
   cast: [{ who: 'hollis', at: { ...HOLLIS_STOPS, turn: Math.PI } }],
-  // The rest go past him on the other side of the way through, three abreast at most.
-  crowd: { at: door(1, -0.7), to: door(30, -3), t: 0, rows: 6, gap: 0.55, motion: 'walk' },
+  // The rest are out past him, on the other side of the way through: the walk out's rows, a body's width of grass between
+  // any two, the nearest file as far again from him and from his way down the landing, and nobody within 3 m of the eye.
+  // They walk on as his first line is read ("so the rest could go"), and are on the flat until the black begins (BG-12).
+  crowd: walkOut(5.5, -3.4),
   // From where you stay, inside the door: his face, and then his back.
   camera: [
     { t: 0, eye: door(-0.7, 0.8, 1.6), look: atFace(HOLLIS_STOPS) },
